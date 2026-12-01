@@ -4794,3 +4794,8 @@
 - `GEMINI.md`: 新增第 `11.21` 节「测试归档与用例级零重测铁律」，固化每次测试结果实时入账 `test/stats.md`、严禁重测已 PASS 用例与套件（仅通过 `--suite=`/`--case=` 重跑 FAIL 用例）。
 - `test/e2e/cp/batch25..48/`: 新增 24 批 E2E CP 并发套件（含全绿批次 `batch25` **11/11**、`batch26` **4/4**、`batch30` **24/24**、`batch36` **5/5**、`batch38` **20/20**、`batch43` **9/9**，高通过率批次 `batch41` **39/42**、`batch42` **12/13**、`batch33` **12/13**、`batch40` **9/10**、`batch46` **8/9**、`batch47` **7/8** 等），峰值内存稳定在 `10~53 MB`。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步更新全量实测数据并原子提交推送。
+
+## Phase 975: E2E-CP `batch49..80` 全速并发迁移 & `cp_agy` 结单验收（`page_evaluate_callback` +11 转绿）
+- `test/pw/cp/batch29/`: 验收 `task-capsurf-20261201-pw-eval-promise-binding`，`page_evaluate_callback` 由 `3/15` 跃升至 **14/15 PASS**，整个 `batch29/` 升至 **49/62 PASS (79.0%)**；同步验收 `task-capsurf-20261201-cpc-json-null-void` 编译运行通过。
+- `test/e2e/cp/batch49..80/`: 新增 32 批 E2E CP 并发套件（含全绿批次 `batch49` **10/10**、`batch51` **9/9**、`batch53` **11/11**、`batch54` **5/5**、`batch61` **17/17**、`batch66` **4/4**、`batch69` **12/12**、`batch70` **8/8**、`batch72` **7/7**、`batch77` **5/5**，以及高通过率批次 `batch56` **17/18**、`batch59` **23/24**、`batch75` **18/19**、`batch78` **11/12**、`batch71` **10/11**、`batch73` **16/18** 等）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步归档全量实测数据并原子提交推送。

@@ -1,0 +1,10 @@
+{
+  "dependencies": {
+    "@cloudflare/puppeteer": "file:./cap_modules/@cloudflare/puppeteer"
+  },
+  "description": "Migrated from TypeScript / JavaScript to CP via `cap from -ts`",
+  "license": "MIT",
+  "main": "src/index.cp",
+  "name": "e2e",
+  "version": "0.1.0"
+}

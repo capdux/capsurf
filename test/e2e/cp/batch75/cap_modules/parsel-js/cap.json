@@ -1,0 +1,15 @@
+{
+  "description": "Absorbed from npm 'parsel-js' (https://github.com/LeaVerou/parsel)",
+  "license": "MIT",
+  "main": "src/index.cp",
+  "name": "parsel-js",
+  "types": "src/index.d.cp",
+  "upstream": {
+    "license": "MIT",
+    "name": "parsel-js",
+    "registry": "npm",
+    "repository": "https://github.com/LeaVerou/parsel",
+    "version": "1.2.3"
+  },
+  "ver": "1.2.3"
+}

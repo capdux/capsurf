@@ -1,0 +1,15 @@
+{
+  "description": "Absorbed from npm 'urlpattern-polyfill' (https://github.com/kenchris/urlpattern-polyfill)",
+  "license": "MIT",
+  "main": "src/index.cp",
+  "name": "urlpattern-polyfill",
+  "types": "src/index.d.cp",
+  "upstream": {
+    "license": "MIT",
+    "name": "urlpattern-polyfill",
+    "registry": "npm",
+    "repository": "https://github.com/kenchris/urlpattern-polyfill",
+    "version": "10.1.0"
+  },
+  "ver": "10.1.0"
+}

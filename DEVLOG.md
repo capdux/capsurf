@@ -3766,3 +3766,7 @@
 ## Phase 974 — E2E-CP `batch25..48` 大规模并发迁移与用例级零重测固化
 - **E2E CP 并发迁移突破**：连续完成 `batch25`~`batch48` 共 96 个独立 E2E 测试套件的 CP 迁移与 `std.Thread.spawn` 4 线程并发实测，`batch30` (24/24)、`batch38` (20/20)、`batch41` (`inline_metrics_regressions` 33/33)、`batch25` (11/11)、`batch43` (9/9) 等核心渲染、布局、iframe、Canvas 套件均 100% 全绿。
 - **单用例级精准复测**：在 `GEMINI.md` 固化 `--suite=`/`--case=` 单用例级零重测铁律，后续所有修复验证仅针对 FAIL 用例定向重跑，避免已通过用例重复消耗时间与 Token。
+
+## Phase 975 — E2E-CP `batch49..80` 规模化收官逼近与 `exposeBinding` Promise 闭环
+- **上游协同加速**：`cp_agy` 结单 `Page.exposeBinding` Promise 包装与 `Runtime.bindingCalled` 自动分发后，`pw/cp/batch29/` `page_evaluate_callback` 单项净增 +11 转绿（`3/15 -> 14/15`）。
+- **高通过率并发批次**：`batch49..80` 新增 128 个 E2E 套件 CP 并发迁移，其中 `batch61` (17/17)、`batch69` (12/12)、`batch53` (11/11)、`batch49` (10/10)、`batch51` (9/9)、`batch70` (8/8)、`batch72` (7/7)、`batch54` (5/5)、`batch77` (5/5)、`batch66` (4/4) 等 10 批实现 100% 全绿，`VmHWM` 稳定在 `10~20 MB`。

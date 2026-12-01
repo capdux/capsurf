@@ -1,0 +1,18 @@
+{
+  "dep": {
+    "undici-types": "^1.0.0"
+  },
+  "description": "Absorbed from npm '@types/node' (https://github.com/DefinitelyTyped/DefinitelyTyped)",
+  "license": "MIT",
+  "main": "src/index.cp",
+  "name": "@types/node",
+  "types": "src/index.d.cp",
+  "upstream": {
+    "license": "MIT",
+    "name": "@types/node",
+    "registry": "npm",
+    "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped",
+    "version": "26.6.11"
+  },
+  "ver": "26.6.11"
+}
