@@ -1,0 +1,23 @@
+{
+  "dep": {
+    "@types/node": "^1.0.0",
+    "mitt": "^1.0.0",
+    "parsel-js": "^1.0.0",
+    "rxjs": "^1.0.0",
+    "typed-query-selector": "^1.0.0",
+    "urlpattern-polyfill": "^1.0.0"
+  },
+  "description": "Absorbed from npm '@cloudflare/puppeteer' (https://github.com/cloudflare/browser-run)",
+  "license": "Apache-2.0",
+  "main": "src/index.cp",
+  "name": "@cloudflare/puppeteer",
+  "types": "src/index.d.cp",
+  "upstream": {
+    "license": "Apache-2.0",
+    "name": "@cloudflare/puppeteer",
+    "registry": "npm",
+    "repository": "https://github.com/cloudflare/browser-run",
+    "version": "2.0.1"
+  },
+  "ver": "2.0.1"
+}

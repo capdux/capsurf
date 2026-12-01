@@ -3758,3 +3758,7 @@
 - **模块化测试消除 85 个伪编译失败**：使用 `cap test -m test/unit/` 模块化编译取代单文件合并模式，直接消除全部 85 个因符号重复与跨模块 `enum` 展开引发的 `CompileFailed`/`BuildFailed`，初跑即达 `134/138 PASS`。
 - **清零剩余 4 项真失败实现 138/138 全绿**：修复 `test_canvas2d.cp` 变量遮蔽、`test_cdp.cp`/`test_playwright_e2e.cp` 线程栈大小及 `window.js` `keypress` `charCode` 缺失，达成白盒单测 **138/138 (100% PASS)**。
 - **测试资产统一归位**：将 `pw_cp`、`pptr_cp`、`e2e_cp`、`panda_runner.cp`、`wpt_runner.cp` 迁入 `test/` 对应原测试目录，与原 `.ts`/`.js`/HTML 资产并置，成为仓库一等测试资产。
+
+## Phase 973 — PW/PPTR/E2E CP 并发套件规模化迁移与上游生态双向闭环
+- **零绕过提单驱动上游包演进**：在迁移 Playwright `ElementHandle`/`Locator`/`FrameLocator`/`AriaSnapshot(AI)`/`addScriptTag`/`addStyleTag`/`route` 与 Puppeteer `Aria`/`Coverage`/`Locator` 套件过程中，对缺失 API 与行为偏差严格提炼 `<=15` 行最小复现提交 `cp_agy` 修复，累计完成 17+ 条工单的实测验收与 `ack` 闭环，显著推高各批次通过率（如 `batch25` 升至 **27/28**、`batch26` 升至 **28/31**、`batch28` 升至 **18/23**、`batch30` `page_aria_snapshot_ai` **10/10**）。
+- **轻量多线并发与端口硬隔离**：所有 `batch*` 统一采用 `std.Thread.spawn(32MB stack)` + 独立 CDP/HTTP 端口段 + `--suite=`/`--case=` 过滤，确保零串扰与 PASS 用例零重测。

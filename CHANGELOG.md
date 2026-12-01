@@ -4783,3 +4783,9 @@
 - `test/unit/dom/test_canvas2d.cp`, `test/unit/cdp/test_cdp.cp`, `test/unit/cdp/test_playwright_e2e.cp`: 重命名局部变量 `ctx` -> `canvas_ctx` 消除与 `cp_main_Context` 的作用域遮蔽；为 `CdpServer` 测试线程显式指定 `stack_size = 32 * 1024 * 1024` 防止 Debug 下栈溢出。
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 在 `dispatchKeyEvent` 的 `keypress` 分支补全 `charCode`（Enter 为 `13`，其余取 `kpKey.charCodeAt(0)`），修复 `test_screenshot_input.cp` 5/5 全通。
 - `test/cap.json`, `test/cap.lock`, `test/{pw,pptr,e2e}/cp/`, `test/wpt/wpt_runner.cp`: 将 CP 并行测试与运行器迁入 `test/` 正式目录并完成 `cap test -m test/unit/` **138/138 (100% PASS)**、`smoke.e2e.test.ts` **2/2**、`bench_e2e_parallel.cp` **19/19** 验证。
+
+## Phase 973: Playwright/Puppeteer/E2E 全量 CP 多线程并发迁移与 `cp_agy` 工单闭环
+- `test/pw/cp/batch5..30/`: 完成 Playwright `batch5`~`batch30`（含 `batch6` **33/33**、`batch23` **29/29**、`batch25` **27/28 (96.4%)**、`batch26` **28/31 (90.3%)**、`batch30` **47/50 (94.0%)** 等）多线程并发套件转换与实测，并发峰值内存稳定在 `11~27 MB`。
+- `test/pptr/cp/suite_c..j/`: 完成 `pptr-tests.json` 全部 10 个 spec + `locator.test.ts` 向 CP 多线程并发套件迁移（`suite_c` **34/34 (100%)**、`suite_d` **27/29**、`suite_e` **32/41**、`suite_f` **18/22**、`suite_h` **35/44** 等）。
+- `test/e2e/cp/batch2..24/`: 完成 E2E `batch2`~`batch24` 共 23 批 CP 并发套件转写与实测（含 `batch3` **9/9**、`batch4` **14/14**、`batch8` **6/6**、`batch14` **7/7**、`batch16` **4/4**、`batch17` **5/5**、`batch19` **13/13**、`batch20` **5/5** 全绿）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录全部实测数据及与上游 `cp_agy` 17+ 条工单的提交/验收/`ack` 全闭环。

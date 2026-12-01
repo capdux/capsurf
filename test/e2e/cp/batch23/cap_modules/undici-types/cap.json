@@ -1,0 +1,15 @@
+{
+  "description": "Absorbed from npm 'undici-types' (https://github.com/nodejs/undici)",
+  "license": "MIT",
+  "main": "src/index.cp",
+  "name": "undici-types",
+  "types": "src/index.d.cp",
+  "upstream": {
+    "license": "MIT",
+    "name": "undici-types",
+    "registry": "npm",
+    "repository": "https://github.com/nodejs/undici",
+    "version": "8.14.0"
+  },
+  "ver": "8.14.0"
+}

@@ -162,16 +162,74 @@
 
 ### 4.1.3 四阶段 CP 多线程并发测试体系实测（2026-12-01）
 
-- **Stage 1（Playwright CP 并发测试，`temp/pkg_test/pw_cp/`）**：
+- **Puppeteer CP 并发测试（`test/pptr/cp/`）**：
+  - `suite_c/`（4 套件 4 线程并发）：`jshandle` **8/8**、`navigation` **10/10**、`waittask` **8/8**、`frame` **8/8**，**34/34 (100% PASS)**（并发 **3.29s**，`VmHWM 11.40 MB`）。
+  - `suite_d/`（4 套件 4 线程并发）：`keyboard` **8/8**、`mouse` **8/8**（modifier keys 复测转绿）、`cookies` **7/8**、`dialog` **4/5**，**27/29 PASS**（并发 **3.61s**，`VmHWM 14.48–15.27 MB`）。
+  - `suite_e/`（4 套件 4 线程并发）：`accessibility` **9/10**、`browser` **8/9**、`input` **8/8 (100%)**（FileChooser.isMultiple 复测转绿）、`emulation` **7/14**，**32/41 PASS**（并发 **4.13s**，`VmHWM 13.39 MB`）。
+  - `suite_f/`（4 套件 4 线程并发）：`browsercontext` **5/7**、`browsercontext-cookies` **6/6 (100%)**、`console` **6/6 (100%)**（复测转绿 +5）、`connect` **1/3**，**18/22 PASS (81.8%)**（并发 **2.85s**，`VmHWM 16.17 MB`）。
+  - `suite_g/`（4 套件 4 线程并发）：`acceptInsecureCerts` **3/3**、`download` **2/2**、`defaultbrowsercontext` **1/3**、`drag-and-drop` **1/3**，**7/11 PASS**（并发 **1.79s**，`VmHWM 15.19 MB`）。
+  - `suite_h/`（4 套件 4 线程并发）：`screenshot` **10/10 (100%)**、`requestinterception` **9/10**、`network` **7/10**、`page` **9/14**，**35/44 PASS (79.5%)**（并发 **4.53s**，`VmHWM 16.98 MB`）。
+  - `suite_i/`（4 套件 4 线程并发）：`ariaqueryhandler` **2/11**、`coverage` **5/24**、`autofill` **0/2**、`idle_override` **0/1**，**7/38 PASS**（并发 **8.69s**，`VmHWM 24.79 MB`）。
+  - `suite_j/`（`locator.test.ts` 4 套件 4 线程并发）：`locator_click` **1/10**、`locator_fill_hover` **3/15**、`locator_filter_wait` **4/6**（复测转绿 +2）、`locator_scroll_misc` **1/5**，**9/36 PASS**（`VmHWM 18.23–24.91 MB`）。
+- **Stage 1（Playwright CP 并发测试，`test/pw/cp/`）**：
   - `pending/`（4 套件并发）：`extra_headers` **4/4**、`page_basic` **6/7**、`screenshot` **4/5**、`click` **1/3**（并发 **2.45s**，`VmHWM 15.9 MB`）。
   - `pending2/`（3 套件并发）：`aria_ai` **5/5**、`goto` **6/6**、`input_files` **4/4**，**15/15 全绿**（并发 **4.70s**，`VmHWM 13.8 MB`）。
   - `batch2/`（4 套件并发）：`keyboard` **7/7**、`fill` **9/9**、`wait_for_selector` **7/7**、`route` **5/5**，**28/28 全绿**（并发 **8.30s**，`VmHWM 13.0 MB`）。
   - `batch3/`（4 套件并发）：`evaluate` **13/13**、`history` **6/6**、`dialog` **6/6**、`selectors_misc` **9/10**，**34/35 PASS**（并发 **4.36s**，`VmHWM 11.5 MB`）。
   - `batch4/`（4 套件并发）：`net_req` **6/7**、`net_resp` **6/7**、`emulate_media` **6/6**、`add_tag` **4/6**，**22/26 PASS**（并发 **3.55s**，`VmHWM 14.5 MB`）。
+  - `batch5/`（4 套件并发，`test/pw/cp/batch5/`）：`frame_hierarchy` **7/7**、`page_event_console` **6/6**、`page_localstorage` **7/7**、`frame_frame_element` **5/6**，**25/26 PASS**（并发 **4.96s**，`VmHWM 15.22 MB`）。
+  - `batch6/`（4 套件并发，`test/pw/cp/batch6/`）：`page_dispatchevent` **9/9**、`page_listeners` **5/5**、`page_set_content` **10/10**、`page_select_option` **9/9**，**33/33 (100% PASS)**（并发 **9.14s**，`VmHWM 15.20 MB`）。
+  - `batch7/`（4 套件并发，`test/pw/cp/batch7/`）：`page_navigation` **4/4**、`page_autowaiting_no_hang` **10/11**、`page_autowaiting_basic` **8/12**（Case 11 复测转绿）、`page_strict` **0/10**（待适配 `StrictOptions`），**22/37 PASS**（并发 **13.04s**，`VmHWM 14.19 MB`）。
+  - `batch8/`（4 套件并发，`test/pw/cp/batch8/`）：`page_wait_for_function` **12/14**（Case 7/8/9/13 复测转绿）、`page_wait_for_load_state` **9/9 (100%)**、`page_wait_for_url` **8/9**、`page_wait_for_navigation` **1/8**，**30/40 PASS**（并发 **4.92s**，`VmHWM 15.24 MB`）。
+  - `batch9/`（4 套件并发，`test/pw/cp/batch9/`）：`page_event_load` **2/2**、`page_event_network` **4/4**、`page_expose_function` **6/6**、`page_event_pageerror` **6/7**，**18/19 PASS**（并发 **3.25s**，`VmHWM 15.20 MB`）。
+  - `batch10/`（4 套件并发，`test/pw/cp/batch10/`）：`page_request_continue` **6/7**（复测转绿 +3）、`page_request_fallback` **5/6**（复测转绿 +4）、`page_request_fulfill` **3/7**、`page_request_intercept` **4/6**，**18/26 PASS**（并发 **2.66s**，`VmHWM 14.49 MB`）。
+  - `batch11/`（4 套件并发，`test/pw/cp/batch11/`）：`jshandle_as_element` **4/4**、`jshandle_evaluate` **2/2**、`jshandle_json_value` **2/3**、`jshandle_properties` **6/7**，**14/16 PASS**（并发 **1.39s**，`VmHWM 12.21 MB`）。
+  - `batch12/`（4 套件并发，`test/pw/cp/batch12/`）：`locator_click` **3/5**、`locator_convenience` **9/22**、`locator_evaluate` **3/5**、`locator_is_visible` **3/8**，**18/40 PASS**（并发 **21.97s**，`VmHWM 13.77 MB`）。
+  - `batch13/`（4 套件并发，`test/pw/cp/batch13/`）：`elementhandle_bounding_box` **7/9**、`elementhandle_click` **3/9**、`elementhandle_convenience` **8/14**、`elementhandle_misc` **5/10**，**23/42 PASS**（并发 **6.12s**，`VmHWM 15.23 MB`）。
+  - `batch14/`（4 套件并发，`test/pw/cp/batch14/`）：`expect_boolean` **20/20 (100%)**（toBeChecked: with role 复测转绿）、`expect_builtins` **9/9**、`expect_to_have_text` **9/10**、`expect_to_have_value` **4/4**，**42/43 PASS (97.7%)**（并发 **6.53s**，`VmHWM 11.39 MB`）。
+  - `batch15/`（4 套件并发，`test/pw/cp/batch15/`）：`queryselector` **12/17**（复测转绿 +7）、`selectors_css` **8/27**、`selectors_text` **5/22**、`wheel` **7/7 (100%)**（modifiers 复测转绿），**32/73 PASS**（并发 **9.69s**，`VmHWM 27.54 MB`）。
+  - `batch16/`（4 套件并发，`test/pw/cp/batch16/`）：`retarget` **2/11**、`selectors_frame` **6/11**、`selectors_get_by` **10/16**（复测转绿 +9）、`selectors_role` **1/15**（+1），**19/53 PASS**（`VmHWM 12.17 MB`）。
+  - `batch17/`（4 套件并发，`test/pw/cp/batch17/`）：`page_drag` **4/6**、`page_filechooser` **6/6 (100%)**（复测转绿 +2）、`workers` **2/4**、`page_drop` **0/6**，**12/22 PASS**（并发 **3.05s**，`VmHWM 13.75 MB`）。
+  - `batch18/`（4 套件并发，`test/pw/cp/batch18/`）：`page_add_init_script` **7/11**、`page_click_timeout_1` **1/2**、`page_click_scroll` **3/11**、`page_wait_for_request` **5/8**，**16/32 PASS**（并发 **24.22s**，`VmHWM 13.74 MB`）。
+  - `batch19/`（4 套件并发，`test/pw/cp/batch19/`）：`page_click_timeout_2` **2/2**、`page_click_timeout_3` **3/3 (100%)**（hit-target 复测转绿 +2）、`page_click_timeout_4` **2/3**、`page_wait_for_response` **6/6**，**13/14 PASS (92.9%)**（并发 **5.25s**，`VmHWM 15.23 MB`）。
+  - `batch20/`（4 套件并发，`test/pw/cp/batch20/`）：`locator_misc_2` **6/16**、`locator_query` **6/24**、`locator_list` **0/1**、`locator_wait_for_function` **0/10**，**12/51 PASS**（并发 **58.84s**，`VmHWM 13.44 MB`）。
+  - `batch21/`（4 套件并发，`test/pw/cp/batch21/`）：`page_add_locator_handler` **8/14**、`page_evaluate_handle` **5/11**、`page_aria_snapshot` **2/41**、`page_evaluate_no_stall` **0/3**，**15/69 PASS**（并发 **11.46s**，`VmHWM 13.76 MB`）。
+  - `batch22/`（4 套件并发，`test/pw/cp/batch22/`）：`frame_evaluate` **8/9**（复测转绿 +6）、`page_network_sizes` **9/12**（复测转绿 +6）、`selectors_register` **6/6 (100%)**（接入 `selectors.register` 全绿）、`to_match_aria_snapshot` **1/15**，**24/42 PASS**（并发 **5.02s**，`VmHWM 14.49 MB`）。
+  - `batch23/`（4 套件并发，`test/pw/cp/batch23/`）：`expect_matcher_result` **4/4**、`expect_misc` **13/13**、`expect_timeout` **7/7**、`expect_to_have_accessible` **5/5**，**29/29 (100% PASS)**（并发 **6.05s**，`VmHWM 12.87 MB`）。
+  - `batch24/`（`test/pw/cp/batch24/`）：`expect_with_snapshot` **9/14**、`jshandle_to_string` **2/6**、`interception` **1/14**（`rrredirect` + `route("**/*")` 挂起）、`matchers_misc` **1/2**，**13/36 PASS**（`VmHWM 12.15 MB`）。
+  - `batch25/`（4 套件 4 线程并发，`test/pw/cp/batch25/`）：`elementhandle_eval_on_selector` **6/6 (100%)**、`elementhandle_press` **4/5**、`elementhandle_query_selector` **7/7 (100%)**（xpath 复测转绿 +2）、`elementhandle_screenshot` **10/10 (100%)**（visible 复测转绿 +1），**27/28 PASS (96.4%)**（并发 **5.64s**，`VmHWM 14.28 MB`）。
+  - `batch26/`（4 套件 4 线程并发，`test/pw/cp/batch26/`）：`elementhandle_scroll_into_view` **8/9**（detached/display:none/timeout 复测转绿 +4）、`elementhandle_select_text` **5/5 (100%)**、`elementhandle_type` **4/5**、`elementhandle_wait_for_element_state` **11/12**，**28/31 PASS (90.3%)**（并发 **10.26s**，`VmHWM 14.43 MB`）。
+  - `batch27/`（4 套件 4 线程并发，`test/pw/cp/batch27/`）：`eval_on_selector_all` **5/9**、`eval_on_selector` **15/26**、`locator_element_handle` **0/5**、`locator_frame` **18/22**，**38/62 PASS**（并发 **12.07s**，`VmHWM 14.49 MB`）。
+  - `batch28/`（4 套件 4 线程并发，`test/pw/cp/batch28/`）：`page_add_init_script_callback` **5/6**、`page_add_script_tag` **6/9**（no options/path 复测转绿 +2）、`page_add_style_tag` **6/7**（no options/path 复测转绿 +2）、`page_click_during_navigation` **1/1 (100%)**，**18/23 PASS (78.3%)**（并发 **9.57s**，`VmHWM 13.77 MB`）。
+  - `batch29/`（4 套件 4 线程并发，`test/pw/cp/batch29/`）：`page_click_react` **1/3**、`page_click` **27/34**、`page_evaluate_callback` **3/15**、`page_event_request` **7/10**，**38/62 PASS**（并发 **70.92s**，`VmHWM 15.20 MB`）。
+  - `batch30/`（4 套件 4 线程并发，`test/pw/cp/batch30/`）：`page_network_idle` **9/9 (100%)**、`page_wait_for_selector_1` **11/12**、`page_wait_for_selector_2` **17/19**、`page_aria_snapshot_ai` **10/10 (100%)**，**47/50 PASS (94.0%)**（并发 **11.49s**，`VmHWM 15.59 MB`）。
 - **Stage 2（Panda CP 8 线程运行器，`temp/pkg_test/panda_cp/panda_runner.cp`）**：
   - 全量 517 项：`245 PASS / 181 FAIL / 91 TIMEOUT`（`tmp/panda_cp_res2.json`，`93.6s`，`VmHWM 20.2 MB`）。
-- **Stage 3（E2E CP 6 线程并发，`temp/pkg_test/e2e_cp/bench_e2e_parallel.cp`）**：
-  - 6 套件（19 用例）：`navigation` **5/5**、`frame` **4/4**、`cdp_box_scroll` **2/2**、`storage_cookies` **4/4**、`worker` **2/2**、`pdf_screenshot` **2/2**，**19/19 (100% PASS)**（并发 **3.0s**）。
+- **Stage 3（E2E CP 多线程并发，`test/e2e/cp/`）**：
+  - `bench_e2e_parallel.cp`（6 套件 6 线程并发，19 用例）：`navigation` **5/5**、`frame` **4/4**、`cdp_box_scroll` **2/2**、`storage_cookies` **4/4**、`worker` **2/2**、`pdf_screenshot` **2/2**，**19/19 (100% PASS)**（并发 **3.0s**）。
+  - `batch2/`（4 套件 4 线程并发，`test/e2e/cp/batch2/`）：`dom_rect` **2/2**、`cssom_cascade` **1/1**、`mouse_input` **2/4**、`attributes_namednodemap` **0/1**，**5/8 PASS**（并发 **2.28s**，`VmHWM 10.63 MB`）。
+  - `batch3/`（4 套件 4 线程并发，`test/e2e/cp/batch3/`）：`dialog_methods` **1/1**、`fetch_init_headers` **2/2**、`shadow_dom` **2/2**、`xpath` **4/4**，**9/9 (100% PASS)**（并发 **2.66s**，`VmHWM 10.67 MB`）。
+  - `batch4/`（4 套件 4 线程并发，`test/e2e/cp/batch4/`）：`e2e_shadow_dom` **2/2**、`e2e_xpath` **9/9**、`e2e_canvas_context_interface` **1/1**、`e2e_css_supports_condition` **2/2**，**14/14 (100% PASS)**（并发 **3.77s**，`VmHWM 11.77 MB`）。
+  - `batch5/`（4 套件 4 线程并发，`test/e2e/cp/batch5/`）：`range_contextual_fragment` **1/1**、`event_target_listeners` **1/1**、`form_controls_named_item` **0/1**、`mutation_observer` **0/2**，**2/5 PASS**（并发 **15.89s**，`VmHWM 11.71 MB`）。
+  - `batch6/`（4 套件 4 线程并发，`test/e2e/cp/batch6/`）：`dom_parser_dataset` **1/1**、`template_content_parse` **1/1**、`svg_shape_client_rect` **1/1**、`computed_custom_property` **0/1**，**3/4 PASS**（并发 **1.10s**，`VmHWM 10.70 MB`）。
+  - `batch7/`（4 套件 4 线程并发，`test/e2e/cp/batch7/`）：`check_visibility` **1/1**、`cssom_insert_rule_cascade` **1/1**、`dommatrix_transform_string` **1/2**、`document_node_members` **0/1**，**3/5 PASS**（并发 **15.97s**，`VmHWM 10.73 MB`）。
+  - `batch8/`（4 套件 4 线程并发，`test/e2e/cp/batch8/`）：`invalid_selector_throws` **2/2**、`pseudo_computed_style` **1/1**、`blob_mime_type` **2/2**、`form_data_blob_entries` **1/1**，**6/6 (100% PASS)**（并发 **1.23s**，`VmHWM 10.70 MB`）。
+  - `batch9/`（4 套件 4 线程并发，`test/e2e/cp/batch9/`）：`domexception_binding_shape` **2/2**、`constraint_validity` **2/2**、`children_options_sameobject` **1/1**、`document_collections` **0/2**，**5/7 PASS**（并发 **17.33s**，`VmHWM 11.48 MB`）。
+  - `batch10/`（4 套件 4 线程并发，`test/e2e/cp/batch10/`）：`computed_style_used_values` **8/9**、`checkbox_remove_attribute_ns` **1/1**、`computed_style_cache` **2/2**、`collection_named_shadowing` **0/1**，**11/13 PASS (84.6%)**（并发 **4.07s**，`VmHWM 10.73 MB`）。
+  - `batch11/`（4 套件 4 线程并发，`test/e2e/cp/batch11/`）：`cssom_rule_interfaces` **1/2**、`style_declaration_object_members` **3/3**、`dom_attribute_namespace_wire` **4/4**、`offset_geometry` **1/1**，**9/10 PASS (90.0%)**（并发 **2.70s**，`VmHWM 10.65 MB`）。
+  - `batch12/`（4 套件 4 线程并发，`test/e2e/cp/batch12/`）：`style_declaration_object_members` **3/3**、`document_title_svg` **2/2**、`custom_element_attributes` **1/1**、`computed_transform_matrix` **1/2**，**7/8 PASS (87.5%)**（并发 **2.05s**，`VmHWM 10.72 MB`）。
+  - `batch13/`（4 套件 4 线程并发，`test/e2e/cp/batch13/`）：`html_element_chain` **1/1**、`domparser_fragment_remove_child` **1/1**、`flex_wrap_stretch_fit` **2/2**、`element_own_properties` **0/1**，**4/5 PASS (80.0%)**（并发 **1.47s**，`VmHWM 10.95 MB`）。
+  - `batch14/`（4 套件 4 线程并发，`test/e2e/cp/batch14/`）：`window_constructors` **1/1**、`static_node_list_item` **1/1**、`stale_node_matches` **2/2**、`classic_regex_globals` **3/3**，**7/7 (100% PASS)**（并发 **1.80s**，`VmHWM 10.69 MB`）。
+  - `batch15/`（4 套件 4 线程并发，`test/e2e/cp/batch15/`）：`computed_style_reads` **1/2**、`custom_element_import_node` **1/1**、`inner_text_getter` **0/1**、`event_own_properties` **0/1**，**2/5 PASS**（并发 **51.10s**，`VmHWM 11.48 MB`）。
+  - `batch16/`（4 套件 4 线程并发，`test/e2e/cp/batch16/`）：`attr_type_url` **1/1**、`anchor_invalid_url_protocol` **1/1**、`svg_animated_string` **1/1**、`no_set_immediate` **1/1**，**4/4 (100% PASS)**（并发 **1.12s**，`VmHWM 11.47 MB`）。
+  - `batch17/`（4 套件 4 线程并发，`test/e2e/cp/batch17/`）：`raw_text_inner_html` **1/1**、`svg_attribute_case` **1/1**、`options_collection_interface` **1/1**、`prefixed_attribute_writes` **2/2**，**5/5 (100% PASS)**（并发 **1.25s**，`VmHWM 10.71 MB`）。
+  - `batch18/`（4 套件 4 线程并发，`test/e2e/cp/batch18/`）：`document_legacy_members` **0/1**、`options_collection_interface` **1/1**、`raw_text_inner_html` **1/1**、`element_measurement` **4/5**，**6/8 PASS**（并发 **10.97s**，`VmHWM 10.66 MB`）。
+  - `batch19/`（4 套件 4 线程并发，`test/e2e/cp/batch19/`）：`abspos_escapes_overflow_clip` **1/1**、`accept_encoding` **3/3**、`accessibility` **7/7**、`accessibility_live_select` **2/2**，**13/13 (100% PASS)**（并发 **3.99s**，`VmHWM 18.84 MB`）。
+  - `batch20/`（4 套件 4 线程并发，`test/e2e/cp/batch20/`）：`ancestor_dir_lang_restyle` **2/2**、`anchor_positioning_parsing` **1/1**、`anonymous_block_style_flush` **1/1**、`asset_import_stub` **1/1**，**5/5 (100% PASS)**（并发 **1.71s**，`VmHWM 22.64 MB`）。
+  - `batch21/`（4 套件 4 线程并发，`test/e2e/cp/batch21/`）：`attributes_live_namednodemap` **0/1**、`author_webfont` **2/2**、`author_webfont_custody` **1/1**、`awaited_eval_message_channel` **3/3**，**6/7 PASS (85.7%)**（并发 **3.50s**，`VmHWM 28.74 MB`）。
+  - `batch22/`（4 套件 4 线程并发，`test/e2e/cp/batch22/`）：`awaited_eval_no_deadline` **2/2**、`background_reopen_lifecycle` **1/2**、`bg_image_capture` **1/1**、`blank_page_fetch` **1/1**，**5/6 PASS (83.3%)**（并发 **23.43s**，`VmHWM 13.66 MB`）。
+  - `batch23/`（4 套件 4 线程并发，`test/e2e/cp/batch23/`）：`blank_page_document` **3/3**、`boa_accessor_descriptor` **1/1**、`boa_bridged_intrinsic_proto` **0/2**、`boa_bridge_fidelity` **2/2**，**6/8 PASS (75.0%)**（并发 **1.41s**，`VmHWM 11.37 MB`）。
+  - `batch24/`（4 套件 4 线程并发，`test/e2e/cp/batch24/`）：`boa_call_receiver` **1/1**、`boa_code_stats` **0/1**、`boa_contextual_class_name` **1/1**、`boa_ctx_reentry` **0/6**（依赖 V8+Boa `Kitesurf.getMemoryStats` 内部指标），**2/9 PASS**（并发 **2.93s**，`VmHWM 10.69 MB`）。
 - **Stage 4（WPT CP 8 线程运行器，`temp/pkg_test/wpt_cp/wpt_runner.cp`）**：
   - 4 个子目录前 80 项 `testharness` 用例实测：`/dom/` **14/20**（7.63s）、`/url/` **0/20**（12.47s）、`/css/css-flexbox/` **19/20**（22.63s）、`/css/css-grid/parsing/` **18/20**（13.42s）；合计 **51/80 PASS**，总耗时 **56.14s**（0.70s/项），Runner `VmHWM` **18.2–24.9 MB**。
   - CSS 扩展跑批（152 项）：`/css/css-sizing/` **32/32 (100%)**（5.82s）、`/css/css-color/` **21/40**（24.50s）、`/css/css-values/` **10/40**（17.67s）、`/css/css-position/` **5/40**（20.77s，35 项为非 testharness 视觉页）；总耗时 **68.7s**，`VmHWM` **19.7–21.2 MB**。

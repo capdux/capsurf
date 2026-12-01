@@ -1,0 +1,15 @@
+{
+  "description": "Absorbed from npm 'rxjs' (https://github.com/reactivex/rxjs)",
+  "license": "Apache-2.0",
+  "main": "src/index.cp",
+  "name": "rxjs",
+  "types": "src/index.d.cp",
+  "upstream": {
+    "license": "Apache-2.0",
+    "name": "rxjs",
+    "registry": "npm",
+    "repository": "https://github.com/reactivex/rxjs",
+    "version": "7.8.2"
+  },
+  "ver": "7.8.2"
+}

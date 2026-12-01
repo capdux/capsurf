@@ -1,0 +1,15 @@
+{
+  "description": "Absorbed from npm 'typed-query-selector' (https://github.com/g-plane/typed-query-selector)",
+  "license": "MIT",
+  "main": "src/index.cp",
+  "name": "typed-query-selector",
+  "types": "src/index.d.cp",
+  "upstream": {
+    "license": "MIT",
+    "name": "typed-query-selector",
+    "registry": "npm",
+    "repository": "https://github.com/g-plane/typed-query-selector",
+    "version": "2.12.4"
+  },
+  "ver": "2.12.4"
+}
