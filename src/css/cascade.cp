@@ -5829,10 +5829,13 @@ pub struct StyleSheet {
         }
     }
 
-    static fn parse(css_text: []const u8, viewport_w: f32, is_dark: bool): StyleSheet {
-        let sheet = StyleSheet{};
+    static fn parseInto(sheet: *StyleSheet, css_text: []const u8, viewport_w: f32, is_dark: bool) {
+        sheet.rule_count = 0;
+        sheet.container_rule_count = 0;
+        sheet.font_face_count = 0;
+        sheet.page_margin = PageMarginRule{};
         let raw_rules_opt = std.heap.page_allocator.alloc(CssRule, 64) catch null;
-        if (raw_rules_opt == null) return sheet;
+        if (raw_rules_opt == null) return;
         let raw_rules = raw_rules_opt.?;
         defer std.heap.page_allocator.free(raw_rules);
         let ri_init: usize = 0;
@@ -5846,7 +5849,7 @@ pub struct StyleSheet {
             const r = &raw_rules[i];
             if (r.kind == CssRuleKind.Style) {
                 if (sheet.rule_count < 64) {
-                    StyleSheet.appendStyleRule(&sheet, r);
+                    StyleSheet.appendStyleRule(sheet, r);
                 }
             } else if (r.kind == CssRuleKind.Page) {
                 let pi: usize = 0;
@@ -5878,16 +5881,21 @@ pub struct StyleSheet {
                     media_matched = r.media.matches(@as(f64, viewport_w), is_dark);
                 }
                 if (media_matched) {
-                    StyleSheet.appendNestedRules(&sheet, r.nested_body);
+                    StyleSheet.appendNestedRules(sheet, r.nested_body);
                 }
             } else if (r.kind == CssRuleKind.Supports) {
                 if (StyleSheet.evalSupportsCondition(r.prelude)) {
-                    StyleSheet.appendNestedRules(&sheet, r.nested_body);
+                    StyleSheet.appendNestedRules(sheet, r.nested_body);
                 }
             } else if (r.kind == CssRuleKind.Container && sheet.container_rule_count < 8) {
-                StyleSheet.appendContainerRule(&sheet, r);
+                StyleSheet.appendContainerRule(sheet, r);
             }
         }
+    }
+
+    static fn parse(css_text: []const u8, viewport_w: f32, is_dark: bool): StyleSheet {
+        let sheet = StyleSheet{};
+        StyleSheet.parseInto(&sheet, css_text, viewport_w, is_dark);
         return sheet;
     }
 

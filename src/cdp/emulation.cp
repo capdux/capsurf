@@ -2,7 +2,7 @@
 // CDP Emulation Domain & Viewport Clamping for CapSurf
 // Migrated from vendor/kitesurf/packages/engine/src/cdp/viewport.ts
 
-import { CdpRequest, CdpResponse, extractJsonString, extractJsonInt, extractJsonFloat, extractJsonArray } from "./types.cp";
+import { CdpRequest, CdpResponse, extractJsonString, extractJsonInt, extractJsonFloat, extractJsonBool, extractJsonArray } from "./types.cp";
 import { CdpPageSession } from "./session.cp";
 
 pub const DEFAULT_VIEWPORT_WIDTH: f32 = 1280.0;
@@ -157,10 +157,53 @@ pub struct EmulationHandler {
             return CdpResponse.ok(req.id, "{}");
         }
 
-        // 4. Timezone, Locale & Touch Emulation
+        // 4. Touch emulation
+        if (std.mem.eql(u8, req.method, "Emulation.setTouchEmulationEnabled")) {
+            const enabled = extractJsonBool(req.params_raw, "enabled") ?? false;
+            const mtp_opt = extractJsonInt(req.params_raw, "maxTouchPoints");
+            session.touch_emulation_enabled = enabled;
+            if (enabled) {
+                session.max_touch_points = if (mtp_opt != null && mtp_opt.? > 0) @as(i32, @intCast(mtp_opt.?)) else 1;
+            } else {
+                session.max_touch_points = 0;
+            }
+            session.applyTouchEmulationToJs();
+            return CdpResponse.ok(req.id, "{}");
+        }
+
+        // 5. Script execution disabled
+        if (std.mem.eql(u8, req.method, "Emulation.setScriptExecutionDisabled")) {
+            const disabled = extractJsonBool(req.params_raw, "value") ?? false;
+            session.script_execution_disabled = disabled;
+            session.applyScriptExecutionDisabledToJs();
+            return CdpResponse.ok(req.id, "{}");
+        }
+
+        // 6. Geolocation override
+        if (std.mem.eql(u8, req.method, "Emulation.setGeolocationOverride")) {
+            const lat_opt = extractJsonFloat(req.params_raw, "latitude");
+            const lon_opt = extractJsonFloat(req.params_raw, "longitude");
+            if (lat_opt != null && lon_opt != null) {
+                session.has_geolocation_override = true;
+                session.geo_latitude = lat_opt.?;
+                session.geo_longitude = lon_opt.?;
+                session.geo_accuracy = extractJsonFloat(req.params_raw, "accuracy") ?? 1.0;
+            } else {
+                session.has_geolocation_override = false;
+            }
+            session.applyGeolocationOverrideToJs();
+            return CdpResponse.ok(req.id, "{}");
+        }
+
+        if (std.mem.eql(u8, req.method, "Emulation.clearGeolocationOverride")) {
+            session.has_geolocation_override = false;
+            session.applyGeolocationOverrideToJs();
+            return CdpResponse.ok(req.id, "{}");
+        }
+
+        // 7. Timezone, Locale & Focus/VirtualTime stubs
         if (std.mem.eql(u8, req.method, "Emulation.setTimezoneOverride") ||
             std.mem.eql(u8, req.method, "Emulation.setLocaleOverride") ||
-            std.mem.eql(u8, req.method, "Emulation.setTouchEmulationEnabled") ||
             std.mem.eql(u8, req.method, "Emulation.setFocusEmulationEnabled") ||
             std.mem.eql(u8, req.method, "Emulation.setVirtualTimePolicy")) {
             return CdpResponse.ok(req.id, "{}");

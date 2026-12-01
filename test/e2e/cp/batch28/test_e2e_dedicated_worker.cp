@@ -543,6 +543,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
 
     // Case 11: uncaught worker errors fire error unless handled
     if (shouldRunCase(case_filter, "uncaught-worker-errors-fire-error-unless-handled")) {
+        * = client.navigate("about:blank");
         const set_ok = client.setContent("<p>x</p>");
         const ok = set_ok && client.evalTrue(
             "(() => new Promise(async (resolve) => {" ++
@@ -651,7 +652,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
 
     // Case 17: the page's CSP gates blob: and data: workers
     if (shouldRunCase(case_filter, "page-CSP-gates-blob-and-data-workers")) {
-        const set_ok = client.setContent("<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'unsafe-inline' blob:\">");
+        const set_ok = client.navigate("data:text/html;charset=utf-8,%3Cmeta%20http-equiv%3D%22Content-Security-Policy%22%20content%3D%22script-src%20'unsafe-inline'%20blob%3A%22%3E");
         const ok = set_ok && client.evalTrue(
             "(() => new Promise(async (resolve) => {" ++
             "  const firstReply = (url) => new Promise((res) => {" ++

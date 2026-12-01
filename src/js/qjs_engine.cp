@@ -31,6 +31,13 @@ pub @c {
     fn JS_SetMaxStackSize(rt: *JSRuntime, stack_size: usize);
     fn JS_UpdateStackTop(rt: *JSRuntime);
     fn JS_SetInterruptHandler(rt: *JSRuntime, cb: (@c fn(rt: *JSRuntime, opaque_ptr: *!?): i32)?, opaque_ptr: *!?);
+    fn JS_SetRuntimeOpaque(rt: *JSRuntime, opaque_ptr: *!?);
+    fn JS_GetRuntimeOpaque(rt: *JSRuntime): *!?;
+    fn JS_SetHostPromiseRejectionTracker(
+        rt: *JSRuntime,
+        cb: (@c fn(ctx: *JSContext, promise: JSValue, reason: JSValue, is_handled: bool, opaque_ptr: *!?))?,
+        opaque_ptr: *!?,
+    );
     fn JS_SetModuleLoaderFunc(
         rt: *JSRuntime,
         module_normalize: *!?,
@@ -224,10 +231,17 @@ pub fn defineGetterSetter(
     * = JS_DefinePropertyGetSet(ctx, obj, atom, getter_val, setter_val, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
 }
 
+pub struct UnhandledRejection {
+    ctx: *JSContext,
+    promise: JSValue,
+    reason: JSValue,
+}
+
 pub struct ReductionState {
     reduction_limit: u32 = 100000,
     reduction_count: u32 = 0,
     interrupted: bool = false,
+    unhandled_rejections: std.ArrayListUnmanaged(UnhandledRejection) = std.ArrayListUnmanaged(UnhandledRejection).empty,
 }
 
 /// Reduction counter and timeout interrupt handler preventing infinite loops.
@@ -241,6 +255,59 @@ pub struct ReductionState {
         return 1; // Interrupt execution in QuickJS!
     }
     return 0;
+}
+
+@c fn jsHostPromiseRejectionTracker(
+    ctx: *JSContext,
+    promise: JSValue,
+    reason: JSValue,
+    is_handled: bool,
+    opaque_ptr: *!?,
+) {
+    if (opaque_ptr == null) return;
+    const state: *ReductionState = unsafe { @ptrCast(@alignCast(opaque_ptr.?)) };
+    if (is_handled) {
+        let i: usize = 0;
+        while (i < state.unhandled_rejections.items.len) : (i += 1) {
+            const entry = state.unhandled_rejections.items[i];
+            if (entry.promise.tag == promise.tag && entry.promise.u.uint64 == promise.u.uint64) {
+                JS_FreeValue(entry.ctx, entry.promise);
+                JS_FreeValue(entry.ctx, entry.reason);
+                * = state.unhandled_rejections.orderedRemove(i);
+                return;
+            }
+        }
+        return;
+    }
+    let i: usize = 0;
+    while (i < state.unhandled_rejections.items.len) : (i += 1) {
+        const entry = state.unhandled_rejections.items[i];
+        if (entry.promise.tag == promise.tag && entry.promise.u.uint64 == promise.u.uint64) {
+            return;
+        }
+    }
+    const dup_p = JS_DupValue(ctx, promise);
+    const dup_r = JS_DupValue(ctx, reason);
+    state.unhandled_rejections.append(std.heap.c_allocator, UnhandledRejection {
+        ctx: ctx,
+        promise: dup_p,
+        reason: dup_r,
+    }) catch {
+        JS_FreeValue(ctx, dup_p);
+        JS_FreeValue(ctx, dup_r);
+    };
+}
+
+fn reportUnhandledRejection(ctx: *JSContext, reason: JSValue) {
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const fn_val = JS_GetPropertyStr(ctx, global_obj, "__capsurf_report_exception");
+    defer JS_FreeValue(ctx, fn_val);
+    if (JS_IsFunction(ctx, fn_val)) {
+        let args: [1]JSValue = [reason];
+        const res = JS_Call(ctx, fn_val, global_obj, 1, unsafe { @ptrCast(&args) });
+        JS_FreeValue(ctx, res);
+    }
 }
 
 /// Drain all pending QuickJS microtask jobs, extracting and freeing any job exception.
@@ -259,6 +326,16 @@ pub fn drainPendingJobs(raw_rt: *JSRuntime) {
             }
         }
         break;
+    }
+    const rt_opaque = JS_GetRuntimeOpaque(raw_rt);
+    if (rt_opaque != null) {
+        const state: *ReductionState = unsafe { @ptrCast(@alignCast(rt_opaque.?)) };
+        while (state.unhandled_rejections.items.len > 0) {
+            const entry = state.unhandled_rejections.orderedRemove(0);
+            reportUnhandledRejection(entry.ctx, entry.reason);
+            JS_FreeValue(entry.ctx, entry.promise);
+            JS_FreeValue(entry.ctx, entry.reason);
+        }
     }
 }
 
@@ -514,7 +591,11 @@ pub struct JsRuntime {
             reduction_count: 0,
             interrupted: false,
         };
-        unsafe { JS_SetInterruptHandler(rt, jsInterruptHandler, @ptrCast(st)); }
+        unsafe {
+            JS_SetRuntimeOpaque(rt, @ptrCast(st));
+            JS_SetInterruptHandler(rt, jsInterruptHandler, @ptrCast(st));
+            JS_SetHostPromiseRejectionTracker(rt, jsHostPromiseRejectionTracker, @ptrCast(st));
+        }
         return JsRuntime {
             raw_rt: rt,
             state: st,
@@ -522,6 +603,16 @@ pub struct JsRuntime {
     }
 
     fn deinit(*_) {
+        JS_SetHostPromiseRejectionTracker(_.raw_rt, null, null);
+        JS_SetInterruptHandler(_.raw_rt, null, null);
+        JS_SetRuntimeOpaque(_.raw_rt, null);
+        let i: usize = 0;
+        while (i < _.state.unhandled_rejections.items.len) : (i += 1) {
+            const entry = _.state.unhandled_rejections.items[i];
+            JS_FreeValue(entry.ctx, entry.promise);
+            JS_FreeValue(entry.ctx, entry.reason);
+        }
+        _.state.unhandled_rejections.deinit(std.heap.c_allocator);
         JS_FreeRuntime(_.raw_rt);
         std.heap.c_allocator.destroy(_.state);
     }

@@ -983,6 +983,14 @@ pub struct NetworkHandler {
         }
 
         // 6. Network emulation & response body stubs
+        if (std.mem.eql(u8, req.method, "Network.emulateNetworkConditions")) {
+            const offline = extractJsonBool(req.params_raw, "offline") ?? false;
+            const prev_offline = session.network_offline;
+            session.network_offline = offline;
+            session.applyNetworkConditionsToJs(prev_offline != offline);
+            return CdpResponse.ok(req.id, "{}");
+        }
+
         if (std.mem.eql(u8, req.method, "Network.emulateNetworkConditionsByRule")) {
             return CdpResponse.ok(req.id, "{\"ruleIds\":[]}");
         }

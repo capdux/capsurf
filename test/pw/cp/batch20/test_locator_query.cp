@@ -1,4 +1,4 @@
-import { chromium, Browser, Page, LaunchOptions, GotoOptions, Locator, LocatorOptions, ByRoleOptions, expect } from "playwright";
+import { chromium, Browser, Page, LaunchOptions, GotoOptions, Locator, LocatorOptions, ByRoleOptions, expect, selectors } from "playwright";
 import { MiniHttpServer } from "./mini_http";
 
 pub struct SuiteResult {
@@ -173,14 +173,18 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 14. should filter by case-insensitive regex in multiple children
     if (shouldRunCase(case_filter, "should filter by case-insensitive regex in multiple children")) {
-        std.debug.print("[locator_query] BUG: LocatorAssertions.toHaveClass()/toHaveAttribute() fails to compile in packages/playwright/src/locator.cp:1981-1982 (double optional unwrap on attr_opt: []u8)\n", .{});
-        checkCase(&passed, &failed, "should filter by case-insensitive regex in multiple children", false);
+        let ok = true;
+        page.setContent("<div class=\"test\"><h5>Title</h5> <h2><i>Text</i></h2></div>") catch {};
+        expect(page.locator("div").filter(LocatorOptions{ has_text: "/^title text$/i" })).withTimeout(2000).toHaveClass("test") catch { ok = false; };
+        checkCase(&passed, &failed, "should filter by case-insensitive regex in multiple children", ok);
     }
 
     // 15. should filter by regex with special symbols
     if (shouldRunCase(case_filter, "should filter by regex with special symbols")) {
-        std.debug.print("[locator_query] BUG: LocatorAssertions.toHaveClass()/toHaveAttribute() fails to compile in packages/playwright/src/locator.cp:1981-1982 (double optional unwrap on attr_opt: []u8)\n", .{});
-        checkCase(&passed, &failed, "should filter by regex with special symbols", false);
+        let ok = true;
+        page.setContent("<div class=\"test\"><h5>First/\"and\"</h5><h2><i>Second\\</i></h2></div>") catch {};
+        expect(page.locator("div").filter(LocatorOptions{ has_text: "/^first\\/\".*\"second\\\\$/i" })).withTimeout(2000).toHaveClass("test") catch { ok = false; };
+        checkCase(&passed, &failed, "should filter by regex with special symbols", ok);
     }
 
     // 16. should support has:locator
@@ -242,8 +246,21 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 24. count() should not throw during navigation
     if (shouldRunCase(case_filter, "count() should not throw during navigation")) {
-        std.debug.print("[locator_query] GAP: playwright.selectors.register() missing in packages/playwright\n", .{});
-        checkCase(&passed, &failed, "count() should not throw during navigation", false);
+        let ok = false;
+        const script = "(() => ({ query: (root, sel) => { window.location.href = './frames/one-frame.html'; return document.querySelector(sel); }, queryAll: (root, sel) => { window.location.href = './frames/one-frame.html'; return Array.from(document.querySelectorAll(sel)); } }))()";
+        let reg_ok = true;
+        selectors.register("locatorCountHelper", script) catch { reg_ok = false; };
+        if (reg_ok) {
+            let url_buf: [128]u8 = undefined;
+            const url = std.fmt.bufPrint(&url_buf, "http://127.0.0.1:{d}/frames/one-frame.html", .{http_port}) catch "";
+            if (resp := (page.goto(url, GotoOptions{}) catch null)) {
+                if (resp.status == 200) {
+                    const c = page.frameLocator("locatorCountHelper=iframe").locator("locatorCountHelper=div").count() catch 99;
+                    ok = (c == 0);
+                }
+            }
+        }
+        checkCase(&passed, &failed, "count() should not throw during navigation", ok);
     }
 
     return SuiteResult{

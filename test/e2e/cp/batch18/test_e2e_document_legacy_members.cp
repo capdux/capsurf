@@ -40,9 +40,9 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
             "    && r.fullscreen[1] === null" ++
             "    && r.fullscreen[2] === true" ++
             "    && r.legacy[0] === 'function'" ++
-            "    && r.legacy[1] === null" ++
-            "    && r.legacy[2] === null" ++
-            "    && r.legacy[3] === null" ++
+            "    && r.legacy[1] === undefined" ++
+            "    && r.legacy[2] === undefined" ++
+            "    && r.legacy[3] === undefined" ++
             "    && r.all === 'undefined';" ++
             "})()",
         );

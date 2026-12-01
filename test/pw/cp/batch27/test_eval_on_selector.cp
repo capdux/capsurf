@@ -78,84 +78,84 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     // 1. should work with css selector
     if (shouldRunCase(case_filter, "should work with css selector")) {
         page.setContent("<section id=\"testAttribute\">43543</section>") catch {};
-        const res = page.locator("css=section").evaluate(alloc, "e => e.id") catch "";
+        const res = page.evalOnSelector(alloc, "css=section", "e => e.id") catch "";
         checkCase(&passed, &failed, "should work with css selector", std.mem.eql(u8, res, "testAttribute"));
     }
 
     // 2. should work with id selector
     if (shouldRunCase(case_filter, "should work with id selector")) {
         page.setContent("<section id=\"testAttribute\">43543</section>") catch {};
-        const res = page.locator("id=testAttribute").evaluate(alloc, "e => e.id") catch "";
+        const res = page.evalOnSelector(alloc, "id=testAttribute", "e => e.id") catch "";
         checkCase(&passed, &failed, "should work with id selector", std.mem.eql(u8, res, "testAttribute"));
     }
 
     // 3. should work with data-test selector
     if (shouldRunCase(case_filter, "should work with data-test selector")) {
         page.setContent("<section data-test=foo id=\"testAttribute\">43543</section>") catch {};
-        const res = page.locator("data-test=foo").evaluate(alloc, "e => e.id") catch "";
+        const res = page.evalOnSelector(alloc, "data-test=foo", "e => e.id") catch "";
         checkCase(&passed, &failed, "should work with data-test selector", std.mem.eql(u8, res, "testAttribute"));
     }
 
     // 4. should work with data-testid selector
     if (shouldRunCase(case_filter, "should work with data-testid selector")) {
         page.setContent("<section data-testid=foo id=\"testAttribute\">43543</section>") catch {};
-        const res = page.locator("data-testid=foo").evaluate(alloc, "e => e.id") catch "";
+        const res = page.evalOnSelector(alloc, "data-testid=foo", "e => e.id") catch "";
         checkCase(&passed, &failed, "should work with data-testid selector", std.mem.eql(u8, res, "testAttribute"));
     }
 
     // 5. should work with data-test-id selector
     if (shouldRunCase(case_filter, "should work with data-test-id selector")) {
         page.setContent("<section data-test-id=foo id=\"testAttribute\">43543</section>") catch {};
-        const res = page.locator("data-test-id=foo").evaluate(alloc, "e => e.id") catch "";
+        const res = page.evalOnSelector(alloc, "data-test-id=foo", "e => e.id") catch "";
         checkCase(&passed, &failed, "should work with data-test-id selector", std.mem.eql(u8, res, "testAttribute"));
     }
 
     // 6. should work with text selector in quotes
     if (shouldRunCase(case_filter, "should work with text selector in quotes")) {
         page.setContent("<section id=\"testAttribute\">43543</section>") catch {};
-        const res = page.locator("text=\"43543\"").evaluate(alloc, "e => e.id") catch "";
+        const res = page.evalOnSelector(alloc, "text=\"43543\"", "e => e.id") catch "";
         checkCase(&passed, &failed, "should work with text selector in quotes", std.mem.eql(u8, res, "testAttribute"));
     }
 
     // 7. should work with xpath selector
     if (shouldRunCase(case_filter, "should work with xpath selector")) {
         page.setContent("<section id=\"testAttribute\">43543</section>") catch {};
-        const res = page.locator("xpath=/html/body/section").evaluate(alloc, "e => e.id") catch "";
+        const res = page.evalOnSelector(alloc, "xpath=/html/body/section", "e => e.id") catch "";
         checkCase(&passed, &failed, "should work with xpath selector", std.mem.eql(u8, res, "testAttribute"));
     }
 
     // 8. should work with text selector
     if (shouldRunCase(case_filter, "should work with text selector")) {
         page.setContent("<section id=\"testAttribute\">43543</section>") catch {};
-        const res = page.locator("text=43543").evaluate(alloc, "e => e.id") catch "";
+        const res = page.evalOnSelector(alloc, "text=43543", "e => e.id") catch "";
         checkCase(&passed, &failed, "should work with text selector", std.mem.eql(u8, res, "testAttribute"));
     }
 
     // 9. should auto-detect css selector
     if (shouldRunCase(case_filter, "should auto-detect css selector")) {
         page.setContent("<section id=\"testAttribute\">43543</section>") catch {};
-        const res = page.locator("section").evaluate(alloc, "e => e.id") catch "";
+        const res = page.evalOnSelector(alloc, "section", "e => e.id") catch "";
         checkCase(&passed, &failed, "should auto-detect css selector", std.mem.eql(u8, res, "testAttribute"));
     }
 
     // 10. should auto-detect css selector with attributes
     if (shouldRunCase(case_filter, "should auto-detect css selector with attributes")) {
         page.setContent("<section id=\"testAttribute\">43543</section>") catch {};
-        const res = page.locator("section[id=\"testAttribute\"]").evaluate(alloc, "e => e.id") catch "";
+        const res = page.evalOnSelector(alloc, "section[id=\"testAttribute\"]", "e => e.id") catch "";
         checkCase(&passed, &failed, "should auto-detect css selector with attributes", std.mem.eql(u8, res, "testAttribute"));
     }
 
     // 11. should auto-detect nested selectors
     if (shouldRunCase(case_filter, "should auto-detect nested selectors")) {
         page.setContent("<div foo=bar><section>43543<span>Hello<div id=target></div></span></section></div>") catch {};
-        const res = page.locator("div[foo=bar] > section >> \"Hello\" >> div").evaluate(alloc, "e => e.id") catch "";
+        const res = page.evalOnSelector(alloc, "div[foo=bar] > section >> \"Hello\" >> div", "e => e.id") catch "";
         checkCase(&passed, &failed, "should auto-detect nested selectors", std.mem.eql(u8, res, "target"));
     }
 
     // 12. should accept arguments
     if (shouldRunCase(case_filter, "should accept arguments")) {
         page.setContent("<section>hello</section>") catch {};
-        const res = page.locator("section").evaluate(alloc, "((e, suffix) => e.textContent + suffix)(el, ' world!')") catch "";
+        const res = page.evalOnSelector(alloc, "section", "((e, suffix) => e.textContent + suffix)(el, ' world!')") catch "";
         checkCase(&passed, &failed, "should accept arguments", std.mem.eql(u8, res, "hello world!"));
     }
 
@@ -181,7 +181,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         let threw = false;
         const prev_to = page.default_timeout_ms;
         page.default_timeout_ms = 100;
-        * = page.locator("section").evaluate(alloc, "e => e.id") catch {
+        * = page.evalOnSelector(alloc, "section", "e => e.id") catch {
             threw = true;
         };
         page.default_timeout_ms = prev_to;
@@ -191,28 +191,28 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     // 15. should support >> syntax
     if (shouldRunCase(case_filter, "should support >> syntax")) {
         page.setContent("<section><div>hello</div></section>") catch {};
-        const res = page.locator("css=section >> css=div").evaluate(alloc, "e => e.textContent + ' world!'") catch "";
+        const res = page.evalOnSelector(alloc, "css=section >> css=div", "e => e.textContent + ' world!'") catch "";
         checkCase(&passed, &failed, "should support >> syntax", std.mem.eql(u8, res, "hello world!"));
     }
 
     // 16. should support >> syntax with different engines
     if (shouldRunCase(case_filter, "should support >> syntax with different engines")) {
         page.setContent("<section><div><span>hello</span></div></section>") catch {};
-        const res = page.locator("xpath=/html/body/section >> css=div >> text=\"hello\"").evaluate(alloc, "e => e.textContent + ' world!'") catch "";
+        const res = page.evalOnSelector(alloc, "xpath=/html/body/section >> css=div >> text=\"hello\"", "e => e.textContent + ' world!'") catch "";
         checkCase(&passed, &failed, "should support >> syntax with different engines", std.mem.eql(u8, res, "hello world!"));
     }
 
     // 17. should support spaces with >> syntax
     if (shouldRunCase(case_filter, "should support spaces with >> syntax")) {
         * = page.goto(deep_shadow_url, GotoOptions{}) catch {};
-        const res = page.locator(" css = div >>css=div>>css   = span  ").evaluate(alloc, "e => e.textContent") catch "";
+        const res = page.evalOnSelector(alloc, " css = div >>css=div>>css   = span  ", "e => e.textContent") catch "";
         checkCase(&passed, &failed, "should support spaces with >> syntax", std.mem.eql(u8, res, "Hello from root2"));
     }
 
     // 18. should not stop at first failure with >> syntax
     if (shouldRunCase(case_filter, "should not stop at first failure with >> syntax")) {
         page.setContent("<div><span>Next</span><button>Previous</button><button>Next</button></div>") catch {};
-        const res = page.locator("button >> \"Next\"").evaluate(alloc, "e => e.outerHTML") catch "";
+        const res = page.evalOnSelector(alloc, "button >> \"Next\"", "e => e.outerHTML") catch "";
         checkCase(&passed, &failed, "should not stop at first failure with >> syntax", std.mem.eql(u8, res, "<button>Next</button>"));
     }
 
@@ -220,11 +220,11 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     if (shouldRunCase(case_filter, "should support * capture")) {
         page.setContent("<section><div><span>a</span></div></section><section><div><span>b</span></div></section>") catch {};
         let ok = true;
-        const r1 = page.locator("*css=div >> \"b\"").evaluate(alloc, "e => e.outerHTML") catch "";
+        const r1 = page.evalOnSelector(alloc, "*css=div >> \"b\"", "e => e.outerHTML") catch "";
         if (!std.mem.eql(u8, r1, "<div><span>b</span></div>")) ok = false;
-        const r2 = page.locator("section >> *css=div >> \"b\"").evaluate(alloc, "e => e.outerHTML") catch "";
+        const r2 = page.evalOnSelector(alloc, "section >> *css=div >> \"b\"", "e => e.outerHTML") catch "";
         if (!std.mem.eql(u8, r2, "<div><span>b</span></div>")) ok = false;
-        const r3 = page.locator("css=div >> *text=\"b\"").evaluate(alloc, "e => e.outerHTML") catch "";
+        const r3 = page.evalOnSelector(alloc, "css=div >> *text=\"b\"", "e => e.outerHTML") catch "";
         if (!std.mem.eql(u8, r3, "<span>b</span>")) ok = false;
         if (!hasQuerySelector(page, "*")) ok = false;
         checkCase(&passed, &failed, "should support * capture", ok);
@@ -233,7 +233,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     // 20. should throw on multiple * captures
     if (shouldRunCase(case_filter, "should throw on multiple * captures")) {
         let threw = false;
-        * = page.locator("*css=div >> *css=span").evaluate(alloc, "e => e.outerHTML") catch {
+        * = page.evalOnSelector(alloc, "*css=div >> *css=span", "e => e.outerHTML") catch {
             threw = true;
         };
         checkCase(&passed, &failed, "should throw on multiple * captures", threw);
@@ -242,7 +242,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     // 21. should throw on malformed * capture
     if (shouldRunCase(case_filter, "should throw on malformed * capture")) {
         let threw = false;
-        * = page.locator("*=div").evaluate(alloc, "e => e.outerHTML") catch {
+        * = page.evalOnSelector(alloc, "*=div", "e => e.outerHTML") catch {
             threw = true;
         };
         checkCase(&passed, &failed, "should throw on malformed * capture", threw);
@@ -275,7 +275,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
             "div >> [placeholder='Select date']",
         ];
         for (sel of sels) {
-            const h = page.locator(sel).evaluate(alloc, "e => e.outerHTML") catch "";
+            const h = page.evalOnSelector(alloc, sel, "e => e.outerHTML") catch "";
             if (!std.mem.eql(u8, h, expected_html)) ok = false;
         }
         checkCase(&passed, &failed, "should work with spaces in css attributes", ok);
@@ -320,7 +320,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     // 26. should return complex values
     if (shouldRunCase(case_filter, "should return complex values")) {
         page.setContent("<section id=\"testAttribute\">43543</section>") catch {};
-        const res = page.locator("css=section").evaluate(alloc, "e => [{ id: e.id }]") catch "";
+        const res = page.evalOnSelector(alloc, "css=section", "e => [{ id: e.id }]") catch "";
         checkCase(&passed, &failed, "should return complex values", std.mem.eql(u8, res, "[{\"id\":\"testAttribute\"}]"));
     }
 

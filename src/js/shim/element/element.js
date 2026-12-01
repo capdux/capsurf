@@ -1636,7 +1636,9 @@ function installElementExtensions(proto) {
       }
     }
     if (key.toLowerCase() === "id") {
-      this.id = "";
+      if (!origRemoveAttribute && Object.prototype.hasOwnProperty.call(this, "id")) {
+        this.id = "";
+      }
     } else if (key.toLowerCase() === "slot") {
       if (this.parentNode && this.parentNode._shadowRoot && typeof global.__capsurf_scheduleSlotChange === "function") {
         global.__capsurf_scheduleSlotChange(this.parentNode);
@@ -2571,6 +2573,17 @@ function installElementExtensions(proto) {
         return [];
       }
       const rect = this.getBoundingClientRect();
+      if (rect && rect.width === 0 && rect.height === 0) {
+        const cs = (typeof getComputedStyle === "function") ? getComputedStyle(this) : null;
+        const disp = cs ? String(cs.display || "").toLowerCase() : "";
+        const hasChild = Boolean(this.firstChild) || (this.childNodes && this.childNodes.length > 0);
+        if (disp === "inline" && !hasChild) {
+          if (typeof global.__capsurf_createDOMRectList === "function") {
+            return global.__capsurf_createDOMRectList([]);
+          }
+          return [];
+        }
+      }
       if (typeof global.__capsurf_createDOMRectList === "function") {
         return global.__capsurf_createDOMRectList([rect]);
       }
@@ -3797,11 +3810,7 @@ function installElementExtensions(proto) {
       try {
         const snid = global.__capsurf_attach_shadow_native(this, shadow);
         if (typeof snid === "number" && snid > 0) {
-          Object.defineProperty(shadow, "_nid", {
-            value: snid,
-            writable: true,
-            configurable: true,
-          });
+          shadow._nid = snid;
         }
       } catch (e) {}
     }

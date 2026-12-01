@@ -66,52 +66,73 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         return SuiteResult{};
     };
 
-    // 1. should work (Page.waitForNavigation missing in playwright CP package)
+    // 1. should work
     if (shouldRunCase(case_filter, "1. should work")) {
-        * = page.goto(empty_url, GotoOptions{}) catch {};
+        let ok = true;
+        * = page.goto(empty_url, GotoOptions{}) catch { ok = false; };
         let js_buf: [256]u8 = undefined;
         const js = std.fmt.bufPrint(&js_buf, "window.location.href = '{s}'", .{grid_url}) catch "";
-        * = page.evaluate(js) catch {};
-        checkCase(&passed, &failed, "1. should work", false, "missing Page.waitForNavigation in playwright CP");
+        * = page.evaluate(js) catch { ok = false; };
+        const nav_url = page.waitForNavigation(3000) catch "";
+        ok = ok && (nav_url.len > 0 || std.mem.indexOf(u8, page.url(), "/grid.html") != null);
+        checkCase(&passed, &failed, "1. should work", ok, "");
     }
 
-    // 2. should respect timeout (Page.waitForNavigation missing)
+    // 2. should respect timeout
     if (shouldRunCase(case_filter, "2. should respect timeout")) {
+        let timed_out = false;
         * = page.goto(empty_url, GotoOptions{}) catch {};
-        checkCase(&passed, &failed, "2. should respect timeout", false, "missing Page.waitForNavigation in playwright CP");
+        while (true) {
+            * = page.waitForEvent("framenavigated", 1) catch break;
+        }
+        * = page.waitForNavigation(200) catch {
+            timed_out = true;
+        };
+        checkCase(&passed, &failed, "2. should respect timeout", timed_out, "");
     }
 
-    // 3. should work with clicking on anchor links (Page.waitForNavigation missing)
+    // 3. should work with clicking on anchor links
     if (shouldRunCase(case_filter, "3. should work with clicking on anchor links")) {
-        * = page.goto(empty_url, GotoOptions{}) catch {};
-        page.setContent("<a href='#foobar'>foobar</a>") catch {};
-        page.click("a") catch {};
-        checkCase(&passed, &failed, "3. should work with clicking on anchor links", false, "missing Page.waitForNavigation in playwright CP");
+        let ok = true;
+        * = page.goto(empty_url, GotoOptions{}) catch { ok = false; };
+        page.setContent("<a href='#foobar'>foobar</a>") catch { ok = false; };
+        page.click("a") catch { ok = false; };
+        * = page.waitForNavigation(2000) catch { ok = false; };
+        checkCase(&passed, &failed, "3. should work with clicking on anchor links", ok, "");
     }
 
-    // 4. should work with history.pushState() (Page.waitForNavigation missing)
+    // 4. should work with history.pushState()
     if (shouldRunCase(case_filter, "4. should work with history.pushState()")) {
-        * = page.goto(empty_url, GotoOptions{}) catch {};
-        page.setContent("<a onclick='pushState()'>SPA</a><script>function pushState() { history.pushState({}, '', 'wow.html'); }</script>") catch {};
-        page.click("a") catch {};
-        checkCase(&passed, &failed, "4. should work with history.pushState()", false, "missing Page.waitForNavigation in playwright CP");
+        let ok = true;
+        * = page.goto(empty_url, GotoOptions{}) catch { ok = false; };
+        page.setContent("<a onclick='pushState()'>SPA</a><script>function pushState() { history.pushState({}, '', 'wow.html'); }</script>") catch { ok = false; };
+        page.click("a") catch { ok = false; };
+        * = page.waitForNavigation(2000) catch { ok = false; };
+        ok = ok && std.mem.indexOf(u8, page.url(), "/wow.html") != null;
+        checkCase(&passed, &failed, "4. should work with history.pushState()", ok, "");
     }
 
-    // 5. should work with history.replaceState() (Page.waitForNavigation missing)
+    // 5. should work with history.replaceState()
     if (shouldRunCase(case_filter, "5. should work with history.replaceState()")) {
-        * = page.goto(empty_url, GotoOptions{}) catch {};
-        page.setContent("<a onclick='replaceState()'>SPA</a><script>function replaceState() { history.replaceState({}, '', '/replaced.html'); }</script>") catch {};
-        page.click("a") catch {};
-        checkCase(&passed, &failed, "5. should work with history.replaceState()", false, "missing Page.waitForNavigation in playwright CP");
+        let ok = true;
+        * = page.goto(empty_url, GotoOptions{}) catch { ok = false; };
+        page.setContent("<a onclick='replaceState()'>SPA</a><script>function replaceState() { history.replaceState({}, '', '/replaced.html'); }</script>") catch { ok = false; };
+        page.click("a") catch { ok = false; };
+        * = page.waitForNavigation(2000) catch { ok = false; };
+        ok = ok && std.mem.indexOf(u8, page.url(), "/replaced.html") != null;
+        checkCase(&passed, &failed, "5. should work with history.replaceState()", ok, "");
     }
 
-    // 6. should work with DOM history.back()/history.forward() (Page.waitForNavigation missing)
+    // 6. should work with DOM history.back()/history.forward()
     if (shouldRunCase(case_filter, "6. should work with DOM history.back()/history.forward()")) {
-        * = page.goto(empty_url, GotoOptions{}) catch {};
-        page.setContent("<a id=back onclick='goBack()'>back</a><a id=forward onclick='goForward()'>forward</a><script>function goBack(){history.back();}function goForward(){history.forward();}history.pushState({}, '', '/first.html');history.pushState({}, '', '/second.html');</script>") catch {};
-        page.click("a#back") catch {};
-        page.click("a#forward") catch {};
-        checkCase(&passed, &failed, "6. should work with DOM history.back()/history.forward()", false, "missing Page.waitForNavigation in playwright CP");
+        let ok = true;
+        * = page.goto(empty_url, GotoOptions{}) catch { ok = false; };
+        page.setContent("<a id=back onclick='goBack()'>back</a><a id=forward onclick='goForward()'>forward</a><script>function goBack(){history.back();}function goForward(){history.forward();}history.pushState({}, '', '/first.html');history.pushState({}, '', '/second.html');</script>") catch { ok = false; };
+        page.click("a#back") catch { ok = false; };
+        * = page.waitForNavigation(2000) catch { ok = false; };
+        page.click("a#forward") catch { ok = false; };
+        * = page.waitForNavigation(2000) catch { ok = false; };
+        checkCase(&passed, &failed, "6. should work with DOM history.back()/history.forward()", ok, "");
     }
 
     // 7. should work when subframe issues window.stop()
@@ -131,10 +152,25 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         checkCase(&passed, &failed, "7. should work when subframe issues window.stop()", ok, "");
     }
 
-    // 8. should work on frame (Frame.waitForNavigation missing)
+    // 8. should work on frame
     if (shouldRunCase(case_filter, "8. should work on frame")) {
-        * = page.goto(one_frame_url, GotoOptions{}) catch {};
-        checkCase(&passed, &failed, "8. should work on frame", false, "missing Frame.waitForNavigation in playwright CP");
+        let ok = true;
+        * = page.goto(one_frame_url, GotoOptions{}) catch { ok = false; };
+        const frames = page.frames(alloc) catch {
+            checkCase(&passed, &failed, "8. should work on frame", false, "frames() failed");
+            return SuiteResult{ ok: false, passed: passed, failed: failed };
+        };
+        defer alloc.free(frames);
+        if (frames.len >= 2) {
+            let fjs_buf: [256]u8 = undefined;
+            const fjs = std.fmt.bufPrint(&fjs_buf, "window.location.href = '{s}'", .{grid_url}) catch "";
+            * = frames[1].evaluate(fjs) catch { ok = false; };
+            const nav_url = frames[1].waitForNavigation(2000) catch "";
+            ok = ok && nav_url.len > 0;
+        } else {
+            ok = false;
+        }
+        checkCase(&passed, &failed, "8. should work on frame", ok, "");
     }
 
     std.debug.print("[page_wait_for_navigation] Summary: {d} passed, {d} failed\n", .{ passed, failed });

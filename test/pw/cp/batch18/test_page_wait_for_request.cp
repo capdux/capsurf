@@ -92,8 +92,13 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 4. should respect default timeout
     if (shouldRunCase(case_filter, "should respect default timeout")) {
-        // Gap: Page.setDefaultTimeout not implemented in playwright package
-        checkCase(&passed, &failed, "should respect default timeout", false);
+        page.setDefaultTimeout(1);
+        let timed_out = false;
+        * = page.waitForEvent("request", page.default_timeout_ms) catch {
+            timed_out = true;
+        };
+        page.setDefaultTimeout(30000);
+        checkCase(&passed, &failed, "should respect default timeout", timed_out);
     }
 
     // 5. should log the url

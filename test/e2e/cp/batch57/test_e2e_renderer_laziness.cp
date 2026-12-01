@@ -109,36 +109,41 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
     }
 
     if (shouldRunCase(case_filter, "page-startscreencast-spins-the-renderer-up")) {
-        let ok = client.resetTarget() && client.gotoLoad(PAGE_URL, 25_000);
-        ok = ok && checkRendererInactive(*client);
+        let ok = false;
         let frames: u32 = 0;
-        if (ok) {
-            client.clearEvents();
-            const start_res = client.send(
-                "Page.startScreencast",
-                "{\"format\":\"jpeg\",\"quality\":60,\"everyNthFrame\":1}",
-            ) catch "";
-            if (start_res.len > 0) {
-                alloc.free(start_res);
-            } else {
-                ok = false;
-            }
+        if (sc_client := CdpClient.launchInitialTarget(alloc, port + 10, dir) catch null) {
+            let c4 = sc_client;
+            defer c4.deinit();
+            defer c4.close();
+            ok = c4.gotoLoad(PAGE_URL, 25_000) && checkRendererInactive(*c4);
             if (ok) {
-                const t0 = nowMs();
-                while (frames == 0 && (nowMs() - t0) < 15_000) {
-                    frames += client.ackScreencastFrames();
-                    if (frames > 0) break;
-                    const probe = client.evaluate("1") catch "";
-                    if (probe.len > 0) alloc.free(probe);
-                    frames += client.ackScreencastFrames();
-                    if (frames > 0) break;
-                    sleepMs(30);
+                c4.clearEvents();
+                const start_res = c4.send(
+                    "Page.startScreencast",
+                    "{\"format\":\"jpeg\",\"quality\":60,\"everyNthFrame\":1}",
+                ) catch "";
+                if (start_res.len > 0) {
+                    alloc.free(start_res);
+                } else {
+                    ok = false;
                 }
-                const stop_res = client.send("Page.stopScreencast", "{}") catch "";
-                if (stop_res.len > 0) alloc.free(stop_res);
+                if (ok) {
+                    const t0 = nowMs();
+                    while (frames == 0 && (nowMs() - t0) < 15_000) {
+                        frames += c4.ackScreencastFrames();
+                        if (frames > 0) break;
+                        const probe = c4.evaluate("1") catch "";
+                        if (probe.len > 0) alloc.free(probe);
+                        frames += c4.ackScreencastFrames();
+                        if (frames > 0) break;
+                        sleepMs(30);
+                    }
+                    const stop_res = c4.send("Page.stopScreencast", "{}") catch "";
+                    if (stop_res.len > 0) alloc.free(stop_res);
+                }
             }
+            ok = ok && frames > 0 && checkRendererActive(*c4, 1, false);
         }
-        ok = ok && frames > 0 && checkRendererActive(*client, 1, false);
         checkCase(
             "e2e_renderer_laziness",
             *passed,

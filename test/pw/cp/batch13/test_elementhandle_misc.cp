@@ -7,6 +7,12 @@ pub struct SuiteResult {
     failed: u32 = 0,
 }
 
+fn evalStrEq(res: []const u8, expected: []const u8): bool {
+    let pat_buf: [256]u8 = undefined;
+    const pat = std.fmt.bufPrint(&pat_buf, "\"value\":\"{s}\"", .{expected}) catch return false;
+    return std.mem.indexOf(u8, res, pat) != null;
+}
+
 fn shouldRunCase(filter: []const u8, name: []const u8): bool {
     if (filter.len == 0) return true;
     return std.mem.indexOf(u8, name, filter) != null;
@@ -74,7 +80,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
                 defer btn.dispose() catch {};
                 btn.hover() catch {};
                 const res = page.evaluate("document.querySelector('button:hover') ? document.querySelector('button:hover').id : ''") catch "";
-                ok = std.mem.eql(u8, res, "button-6");
+                ok = evalStrEq(res, "button-6");
             }
         }
         checkCase(*passed, *failed, "should hover", ok);
@@ -90,7 +96,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
                 defer btn.dispose() catch {};
                 btn.hover() catch {};
                 const res = page.evaluate("document.querySelector('button:hover') ? document.querySelector('button:hover').id : ''") catch "";
-                ok = std.mem.eql(u8, res, "button-6");
+                ok = evalStrEq(res, "button-6");
             }
         }
         checkCase(*passed, *failed, "should hover when Node is removed", ok);
@@ -105,7 +111,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
                 defer el.dispose() catch {};
                 el.fill("some value") catch {};
                 const res = page.evaluate("window['result']") catch "";
-                ok = std.mem.eql(u8, res, "some value");
+                ok = evalStrEq(res, "some value");
             }
         }
         checkCase(*passed, *failed, "should fill input", ok);
@@ -121,7 +127,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
                 defer el.dispose() catch {};
                 el.fill("some value") catch {};
                 const res = page.evaluate("window['result']") catch "";
-                ok = std.mem.eql(u8, res, "some value");
+                ok = evalStrEq(res, "some value");
             }
         }
         checkCase(*passed, *failed, "should fill input when Node is removed", ok);
@@ -184,7 +190,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
                     defer alloc.free(iv);
                     iv_ok = std.mem.eql(u8, iv, "blue");
                 }
-                ok = std.mem.eql(u8, r_in, "blue") && std.mem.eql(u8, r_ch, "blue") && iv_ok;
+                ok = evalStrEq(r_in, "blue") && evalStrEq(r_ch, "blue") && iv_ok;
             }
         }
         checkCase(*passed, *failed, "should select single option", ok);

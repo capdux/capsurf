@@ -151,6 +151,17 @@
     return prefix + body.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
   }
 
+  const FONT_FACE_DESCRIPTORS = new Set([
+    "src", "font-family", "font-style", "font-weight", "font-stretch", "font-width",
+    "font-display", "font-variant", "font-feature-settings", "font-variation-settings",
+    "unicode-range", "size-adjust", "ascent-override", "descent-override", "line-gap-override"
+  ]);
+  function isFontFaceDescriptor(prop) {
+    if (typeof prop !== "string" || !prop || prop !== prop.trim()) return false;
+    const kebab = cssPropCamelToKebab(prop);
+    return FONT_FACE_DESCRIPTORS.has(kebab);
+  }
+
   function isCssPropertySupported(prop) {
     if (typeof prop !== "string") return false;
     if (!prop || prop !== prop.trim()) return false;
@@ -8965,7 +8976,7 @@
         const key = rawName.startsWith("--") ? rawName : lowerName;
         if (key === "--") continue;
         if (!key.startsWith("--") && /(?:^|[^a-z0-9_-])env\(/i.test(val) && !isValidEnvCalls(val)) continue;
-        if (!key.startsWith("--") && /[{}]/.test(val) && !/(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(val)) continue;
+        if (!key.startsWith("--") && /[{}]/.test(val.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "")) && !/(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(val)) continue;
         if (context === "style" && !key.startsWith("--") &&
             !/^(?:inherit|initial|unset|revert|revert-layer)$/i.test(val.trim()) &&
             !/(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(val) &&
@@ -9386,7 +9397,8 @@
       }
             return target.getPropertyValue ? target.getPropertyValue("transform") : (target.transform || "");
           }
-          if (!prop.startsWith("--") && !isCssPropertySupported(prop)) {
+          const allowProp = (context === "font-face") ? isFontFaceDescriptor(prop) : isCssPropertySupported(prop);
+          if (!prop.startsWith("--") && !allowProp) {
             return undefined;
           }
           const kebab = cssPropCamelToKebab(prop);
@@ -9413,6 +9425,7 @@
         if (pStr.startsWith("--")) return false;
         if (/^(?:webkit|moz|ms|o)-/.test(pStr)) return false;
         if (!pStr.includes("-") && /^(?:moz|ms|o)[A-Z]/.test(pStr)) return false;
+        if (context === "font-face") return isFontFaceDescriptor(pStr);
         return isCssPropertySupported(pStr);
       },
       ownKeys: function (target) {
@@ -11202,7 +11215,7 @@
     get: function () {
       this._syncFromOwner();
       if (this._isCrossOriginOpaque()) {
-        return makeRuleList([]);
+        throw new DOMException("Failed to read the 'cssRules' property from 'CSSStyleSheet': Cannot access rules", "SecurityError");
       }
       return getSheetSt(this)._rulesList;
     },
@@ -11254,13 +11267,13 @@
     } catch (e) {}
     const isSameOrigin = Boolean(docOrigin && finalOrigin && finalOrigin === docOrigin);
 
-    // Load CSS text from native fixture loader (or known fixture aliases)
+    // Load CSS text from native preload, fixture loader, or HTTP
     const finalPath = finalUrl.split("?")[0].split("#")[0];
-    let cssText = null;
+    let cssText = (typeof this._preloadedCssText === "string") ? this._preloadedCssText : null;
     const loader = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_native_load_fixture === "function")
       ? globalThis.__capsurf_native_load_fixture
       : null;
-    if (loader) {
+    if (cssText === null && loader) {
       cssText = loader(finalUrl);
       if ((cssText === null || cssText === undefined) &&
           (finalPath.endsWith("/cors-sheet-acao.css") || finalPath.endsWith("/cors-sheet-bare.css"))) {
@@ -11337,21 +11350,26 @@
   };
 
   CSSStyleSheet.prototype._reparseText = function (text) {
-    for (let i = 0; i < this._rules.length; i++) {
-      const r = this._rules[i];
-      if (r) {
-        r.parentStyleSheet = null;
-        r.parentRule = null;
+    this._reparsing = true;
+    try {
+      for (let i = 0; i < this._rules.length; i++) {
+        const r = this._rules[i];
+        if (r) {
+          r.parentStyleSheet = null;
+          r.parentRule = null;
+        }
       }
+      this._rules.length = 0;
+      const chunks = splitStylesheetRules(text);
+      for (let i = 0; i < chunks.length; i++) {
+        const rule = constructRule(chunks[i], this, null, () => this._remirror());
+        if (rule) this._rules.push(rule);
+      }
+      this._lastParsedText = text;
+      this._cascadeCssText = text;
+    } finally {
+      this._reparsing = false;
     }
-    this._rules.length = 0;
-    const chunks = splitStylesheetRules(text);
-    for (let i = 0; i < chunks.length; i++) {
-      const rule = constructRule(chunks[i], this, null, () => this._remirror());
-      if (rule) this._rules.push(rule);
-    }
-    this._lastParsedText = text;
-    this._cascadeCssText = text;
   };
 
   const _docShadowRootsMap = new WeakMap();
@@ -11407,6 +11425,7 @@
   }
 
   CSSStyleSheet.prototype._remirror = function () {
+    if (this._reparsing) return;
     const text = this._rules.map((r) => r.cssText).join("\n");
     this._cascadeCssText = text;
     if (!this.ownerNode) {
@@ -11415,7 +11434,12 @@
     }
     const tag = String(this.ownerNode.localName || this.ownerNode.tagName || "").toLowerCase();
     if (tag !== "link") {
-      this._lastParsedText = String(this.ownerNode.textContent || "");
+      this._lastParsedText = text;
+      const prevSheet = this.ownerNode._sheet;
+      this.ownerNode.textContent = text;
+      if (!this.ownerNode._sheet && prevSheet) {
+        this.ownerNode._sheet = prevSheet;
+      }
     }
     syncAdoptedAndInvalidate(this.ownerNode.ownerDocument || null);
   };
@@ -12538,7 +12562,7 @@
   let _capturedGetComputedStyle = null;
 
   function formatCssMatrixNumber(n) {
-    if (!isFinite(n) || Math.abs(n) < 1e-18) return "0";
+    if (!isFinite(n) || Math.abs(n) < 1e-12) return "0";
     const expStr = n.toExponential(5);
     const parts = expStr.split("e");
     const exp = parseInt(parts[1], 10);

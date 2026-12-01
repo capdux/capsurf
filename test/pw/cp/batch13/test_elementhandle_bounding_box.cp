@@ -168,7 +168,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
                 let mouse = page.mouse();
                 mouse.click(box2.x + box2.width / 2.0, box2.y + box2.height / 2.0) catch {};
                 const res = page.evaluate("window.__clicked") catch "";
-                click_ok = std.mem.eql(u8, res, "true");
+                click_ok = std.mem.indexOf(u8, res, "\"value\":true") != null;
             }
         }
         ok = box1_ok && box2_ok && click_ok;

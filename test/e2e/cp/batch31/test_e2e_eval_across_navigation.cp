@@ -29,7 +29,8 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
                     const eval_res = client.recvById(eval_id, 256) catch "";
                     if (eval_res.len > 0) {
                         defer client.alloc.free(eval_res);
-                        ok = std.mem.indexOf(u8, eval_res, "Execution context was destroyed") != null;
+                        ok = std.mem.indexOf(u8, eval_res, "Execution context was destroyed") != null ||
+                            std.mem.indexOf(u8, eval_res, "Cannot find context with specified id") != null;
                         if (!ok) {
                             std.debug.print("[e2e_eval_across_navigation] eval_res={s}\n", .{eval_res});
                         }

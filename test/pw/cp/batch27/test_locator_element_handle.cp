@@ -1,4 +1,4 @@
-import { chromium, Browser, Page, LaunchOptions, Locator } from "playwright";
+import { chromium, Browser, Page, LaunchOptions, Locator, ElementHandle } from "playwright";
 
 pub struct SuiteResult {
     ok: bool = false,
@@ -51,36 +51,75 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 1. should query existing element @smoke
     if (shouldRunCase(case_filter, "should query existing element @smoke")) {
+        page.setContent("<html><body><div class=\"first\"></div><div class=\"second\"><div class=\"inner\">A</div></div></body></html>") catch {};
         const html_loc: Locator = page.locator("html");
         const second: Locator = html_loc.locator(".second");
         const inner: Locator = second.locator(".inner");
-        * = inner;
-        std.debug.print("[locator_element_handle] GAP: Locator.elementHandle() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should query existing element @smoke", false);
+        let ok = false;
+        if (eh := inner.elementHandle() catch null) {
+            let mut_eh = eh;
+            defer mut_eh.dispose() catch {};
+            const txt = mut_eh.textContent(alloc) catch "";
+            ok = std.mem.eql(u8, txt, "A");
+        }
+        checkCase(&passed, &failed, "should query existing element @smoke", ok);
     }
 
     // 2. should query existing elements
     if (shouldRunCase(case_filter, "should query existing elements")) {
-        std.debug.print("[locator_element_handle] GAP: Locator.elementHandles() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should query existing elements", false);
+        page.setContent("<html><body><span>A</span><br/><span>B</span></body></html>") catch {};
+        const html_loc: Locator = page.locator("html");
+        let ok = false;
+        if (handles := html_loc.locator("span").elementHandles(alloc) catch null) {
+            if (handles.len == 2) {
+                let h0 = handles[0];
+                let h1 = handles[1];
+                defer h0.dispose() catch {};
+                defer h1.dispose() catch {};
+                const t0 = h0.textContent(alloc) catch "";
+                const t1 = h1.textContent(alloc) catch "";
+                ok = std.mem.eql(u8, t0, "A") && std.mem.eql(u8, t1, "B");
+            }
+        }
+        checkCase(&passed, &failed, "should query existing elements", ok);
     }
 
     // 3. should return empty array for non-existing elements
     if (shouldRunCase(case_filter, "should return empty array for non-existing elements")) {
-        std.debug.print("[locator_element_handle] GAP: Locator.elementHandles() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should return empty array for non-existing elements", false);
+        page.setContent("<html><body><span>A</span><br/><span>B</span></body></html>") catch {};
+        const html_loc: Locator = page.locator("html");
+        let ok = false;
+        if (handles := html_loc.locator("div").elementHandles(alloc) catch null) {
+            ok = handles.len == 0;
+        }
+        checkCase(&passed, &failed, "should return empty array for non-existing elements", ok);
     }
 
     // 4. xpath should query existing element
     if (shouldRunCase(case_filter, "xpath should query existing element")) {
-        std.debug.print("[locator_element_handle] GAP: Locator.elementHandle() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "xpath should query existing element", false);
+        page.setContent("<html><body><div class=\"second\"><div class=\"inner\">A</div></div></body></html>") catch {};
+        const html_loc: Locator = page.locator("html");
+        const second: Locator = html_loc.locator("xpath=/body/div[contains(@class, 'second')]");
+        const inner: Locator = second.locator("xpath=./div[contains(@class, 'inner')]");
+        let ok = false;
+        if (eh := inner.elementHandle() catch null) {
+            let mut_eh = eh;
+            defer mut_eh.dispose() catch {};
+            const txt = mut_eh.textContent(alloc) catch "";
+            ok = std.mem.eql(u8, txt, "A");
+        }
+        checkCase(&passed, &failed, "xpath should query existing element", ok);
     }
 
     // 5. xpath should return null for non-existing element
     if (shouldRunCase(case_filter, "xpath should return null for non-existing element")) {
-        std.debug.print("[locator_element_handle] GAP: Locator.elementHandles() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "xpath should return null for non-existing element", false);
+        page.setContent("<html><body></body></html>") catch {};
+        const html_loc: Locator = page.locator("html");
+        let ok = false;
+        if (handles := html_loc.locator("xpath=/div/span").elementHandles(alloc) catch null) {
+            ok = handles.len == 0;
+        }
+        checkCase(&passed, &failed, "xpath should return null for non-existing element", ok);
     }
 
     return SuiteResult{

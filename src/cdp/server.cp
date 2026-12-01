@@ -4,7 +4,7 @@
 // Uses direct POSIX C-FFI sockets for maximum concurrency, zero-GC, and zero Zig version fragility.
 
 import { CdpBoxModel, CdpTarget, CdpRequest, CdpResponse, CdpEvent, extractJsonString, extractJsonInt, extractJsonFloat, extractJsonBool, unescapeJsonString, MAX_CDP_EVENTS } from "./types.cp";
-import { CdpPageSession, escapeJsonString, DEFAULT_HTTP_USER_AGENT } from "./session.cp";
+import { CdpPageSession, escapeJsonString, DEFAULT_HTTP_USER_AGENT, noteIsolateKilled } from "./session.cp";
 import { CdpDispatcher } from "./dispatch.cp";
 import { drainDomMutationEvents, ByteSlice } from "./dom.cp";
 import { performPendingNavigation, markFetchNavPreAnnounced, emitNewChildFrameEvents, canUseAsyncHttpNav, buildAsyncNavHttpRequest, parseRawHttpToLoaderResult, takePendingJsNavUrl, completePageNavigationFromResult, completePendingNavigationFromResult, consumeFetchNavPreAnnounced } from "./page.cp";
@@ -77,6 +77,7 @@ fn serverNowMs(): i64 {
 
 pub struct PendingPromise {
     active: bool = false,
+    client_fd: i32 = -1,
     req_id: i64 = 0,
     raw_id_buf: [64]u8 = [0; 64],
     raw_id_len: usize = 0,
@@ -182,6 +183,31 @@ pub struct PendingNavState {
     pending_evals: [8]PendingSlowEval = [PendingSlowEval{}; 8],
     pending_eval_count: usize = 0,
     async_navs: [MAX_ASYNC_NAVS]AsyncNavSlot = [AsyncNavSlot{}; MAX_ASYNC_NAVS],
+
+    fn initInPlace(*_) {
+        _.pending_nav_active = false;
+        _.pending_nav_deadline_ms = 0;
+        _.pending_nav_payload_len = 0;
+        _.pending_nav_sid_len = 0;
+        _.pending_nav_tid_len = 0;
+        _.pending_fetch_nav_active = false;
+        _.pending_fetch_nav_payload_len = 0;
+        _.pending_fetch_nav_req_id_len = 0;
+        _.pending_eval_count = 0;
+        let pei: usize = 0;
+        while (pei < _.pending_evals.len) : (pei += 1) {
+            _.pending_evals[pei].active = false;
+            _.pending_evals[pei].req_id = 0;
+            _.pending_evals[pei].payload_len = 0;
+            _.pending_evals[pei].session_id_len = 0;
+        }
+        let ani: usize = 0;
+        while (ani < MAX_ASYNC_NAVS) : (ani += 1) {
+            _.async_navs[ani].fd = -1;
+            _.async_navs[ani].recv_buf = null;
+            _.async_navs[ani].reset();
+        }
+    }
 }
 
 pub struct PendingWheelReply {
@@ -391,6 +417,7 @@ fn wakeServer(port: u16) {
 }
 
 const MAX_TAB_SESSIONS: usize = 64;
+const MAX_WS_CLIENTS: usize = 16;
 
 struct TabSessionSlot {
     active: bool = false,
@@ -534,100 +561,138 @@ fn serverDialogHook(
         params_json: open_params_buf[0..pos],
         session_id: sid,
     };
-    CdpServer.emitCdpEventsToFd(client_fd, &open_evts, 1) catch return false;
+    if (!srv.broadcastCdpEvents(&open_evts, 1)) return false;
 
     const frame_payload = std.heap.c_allocator.alloc(u8, 65536) catch return false;
     defer std.heap.c_allocator.free(frame_payload);
 
     while (srv.running) {
-        let pfd = PollFd{ fd: client_fd, events: POLLIN, revents: 0 };
-        const pr = poll(&pfd, 1, 15);
+        let pfds: [MAX_WS_CLIENTS]PollFd = [PollFd{ fd: -1, events: 0, revents: 0 }; MAX_WS_CLIENTS];
+        let pfd_fds: [MAX_WS_CLIENTS]i32 = [-1; MAX_WS_CLIENTS];
+        let nfds: usize = 0;
+        let wi: usize = 0;
+        while (wi < MAX_WS_CLIENTS) : (wi += 1) {
+            const wfd = srv.ws_client_fds[wi];
+            if (wfd >= 0) {
+                pfds[nfds] = PollFd{ fd: wfd, events: POLLIN, revents: 0 };
+                pfd_fds[nfds] = wfd;
+                nfds += 1;
+            }
+        }
+        if (nfds == 0) {
+            pfds[0] = PollFd{ fd: client_fd, events: POLLIN, revents: 0 };
+            pfd_fds[0] = client_fd;
+            nfds = 1;
+        }
+        const pr = poll(&pfds[0], @as(u64, @intCast(nfds)), 15);
         if (pr < 0) return false;
         if (pr == 0) continue;
-        if ((pfd.revents & (POLLERR | POLLNVAL)) != 0) return false;
 
-        const frame_opt = readWsTextFrame(client_fd, frame_payload) catch return false;
-        const payload = frame_opt orelse return false;
-        if (payload.len == 0) continue;
+        let pi: usize = 0;
+        while (pi < nfds) : (pi += 1) {
+            const cur_fd = pfd_fds[pi];
+            if ((pfds[pi].revents & (POLLERR | POLLNVAL)) != 0) {
+                if (cur_fd == client_fd) return false;
+                srv.removeWsClient(cur_fd);
+                * = std.c.close(cur_fd);
+                continue;
+            }
+            if ((pfds[pi].revents & POLLIN) == 0) continue;
 
-        const req = CdpRequest.parse(payload);
-        if (std.mem.eql(u8, req.method, "Page.handleJavaScriptDialog")) {
-            const dlg_accept = extractJsonBool(req.params_raw, "accept") ?? false;
-            let ptext_buf: [4096]u8 = [0; 4096];
-            let final_len: usize = 0;
-            if (raw_pt := extractJsonString(req.params_raw, "promptText")) {
-                const pt = unescapeJsonString(raw_pt, &ptext_buf);
-                const n = @min(pt.len, prompt_buf.len);
-                if (n > 0) @memcpy(prompt_buf[0..n], pt[0..n]);
-                final_len = n;
-            } else if (std.mem.eql(u8, dlg_type, "prompt") && dlg_accept) {
-                const n = @min(default_prompt.len, prompt_buf.len);
-                if (n > 0) @memcpy(prompt_buf[0..n], default_prompt[0..n]);
-                final_len = n;
-            }
-            accepted_out.* = dlg_accept;
-            prompt_len_out.* = final_len;
-
-            let close_params_buf = std.heap.c_allocator.alloc(u8, 8192) catch return true;
-            defer std.heap.c_allocator.free(close_params_buf);
-            let cpos: usize = 0;
-            const c_prefix = if (dlg_accept) "{\"result\":true,\"" else "{\"result\":false,\"";
-            let ci: usize = 0;
-            while (ci < c_prefix.len && cpos < close_params_buf.len) : (ci += 1) {
-                close_params_buf[cpos] = c_prefix[ci];
-                cpos += 1;
-            }
-            const u_key = "userInput\":\"";
-            ci = 0;
-            while (ci < u_key.len && cpos < close_params_buf.len) : (ci += 1) {
-                close_params_buf[cpos] = u_key[ci];
-                cpos += 1;
-            }
-            CdpServer.appendEscapedJsonStr(prompt_buf[0..final_len], close_params_buf, &cpos);
-            if (cpos + 2 <= close_params_buf.len) {
-                close_params_buf[cpos] = '"';
-                cpos += 1;
-                close_params_buf[cpos] = '}';
-                cpos += 1;
-            }
-
-            let close_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
-            close_evts[0] = CdpEvent{
-                method: "Page.javascriptDialogClosed",
-                params_json: close_params_buf[0..cpos],
-                session_id: sid,
+            const frame_opt = readWsTextFrame(cur_fd, frame_payload) catch {
+                if (cur_fd == client_fd) return false;
+                srv.removeWsClient(cur_fd);
+                * = std.c.close(cur_fd);
+                continue;
             };
-            CdpServer.emitCdpEventsToFd(client_fd, &close_evts, 1) catch {};
-
-            let reply_buf: [512]u8 = [0; 512];
-            const has_sid = req.session_id.len > 0;
-            const reply_msg = if (req.raw_id.len > 0)
-                (if (has_sid)
-                    (std.fmt.bufPrint(&reply_buf, "{{\"id\":\"{s}\",\"result\":{{}},\"sessionId\":\"{s}\"}}", .{ req.raw_id, req.session_id }) catch "")
-                else
-                    (std.fmt.bufPrint(&reply_buf, "{{\"id\":\"{s}\",\"result\":{{}}}}", .{req.raw_id}) catch ""))
-            else
-                (if (has_sid)
-                    (std.fmt.bufPrint(&reply_buf, "{{\"id\":{d},\"result\":{{}},\"sessionId\":\"{s}\"}}", .{ req.id, req.session_id }) catch "")
-                else
-                    (std.fmt.bufPrint(&reply_buf, "{{\"id\":{d},\"result\":{{}}}}", .{req.id}) catch ""));
-            if (reply_msg.len > 0) {
-                writeWsTextFrame(client_fd, reply_msg) catch {};
+            if (frame_opt == null) {
+                if (cur_fd == client_fd) return false;
+                srv.removeWsClient(cur_fd);
+                * = std.c.close(cur_fd);
+                continue;
             }
-            return true;
-        }
+            const payload = frame_opt.?;
+            if (payload.len == 0) continue;
 
-        if (std.mem.eql(u8, req.method, "Browser.close") ||
-            std.mem.eql(u8, req.method, "Target.closeTarget") ||
-            std.mem.eql(u8, req.method, "Target.disposeBrowserContext"))
-        {
-            accepted_out.* = false;
-            prompt_len_out.* = 0;
+            const req = CdpRequest.parse(payload);
+            if (std.mem.eql(u8, req.method, "Page.handleJavaScriptDialog")) {
+                const dlg_accept = extractJsonBool(req.params_raw, "accept") ?? false;
+                let ptext_buf: [4096]u8 = [0; 4096];
+                let final_len: usize = 0;
+                if (raw_pt := extractJsonString(req.params_raw, "promptText")) {
+                    const pt = unescapeJsonString(raw_pt, &ptext_buf);
+                    const n = @min(pt.len, prompt_buf.len);
+                    if (n > 0) @memcpy(prompt_buf[0..n], pt[0..n]);
+                    final_len = n;
+                } else if (std.mem.eql(u8, dlg_type, "prompt") && dlg_accept) {
+                    const n = @min(default_prompt.len, prompt_buf.len);
+                    if (n > 0) @memcpy(prompt_buf[0..n], default_prompt[0..n]);
+                    final_len = n;
+                }
+                accepted_out.* = dlg_accept;
+                prompt_len_out.* = final_len;
+
+                let close_params_buf = std.heap.c_allocator.alloc(u8, 8192) catch return true;
+                defer std.heap.c_allocator.free(close_params_buf);
+                let cpos: usize = 0;
+                const c_prefix = if (dlg_accept) "{\"result\":true,\"" else "{\"result\":false,\"";
+                let ci: usize = 0;
+                while (ci < c_prefix.len && cpos < close_params_buf.len) : (ci += 1) {
+                    close_params_buf[cpos] = c_prefix[ci];
+                    cpos += 1;
+                }
+                const u_key = "userInput\":\"";
+                ci = 0;
+                while (ci < u_key.len && cpos < close_params_buf.len) : (ci += 1) {
+                    close_params_buf[cpos] = u_key[ci];
+                    cpos += 1;
+                }
+                CdpServer.appendEscapedJsonStr(prompt_buf[0..final_len], close_params_buf, &cpos);
+                if (cpos + 2 <= close_params_buf.len) {
+                    close_params_buf[cpos] = '"';
+                    cpos += 1;
+                    close_params_buf[cpos] = '}';
+                    cpos += 1;
+                }
+
+                let close_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
+                close_evts[0] = CdpEvent{
+                    method: "Page.javascriptDialogClosed",
+                    params_json: close_params_buf[0..cpos],
+                    session_id: sid,
+                };
+                * = srv.broadcastCdpEvents(&close_evts, 1);
+
+                let reply_buf: [512]u8 = [0; 512];
+                const has_sid = req.session_id.len > 0;
+                const reply_msg = if (req.raw_id.len > 0)
+                    (if (has_sid)
+                        (std.fmt.bufPrint(&reply_buf, "{{\"id\":\"{s}\",\"result\":{{}},\"sessionId\":\"{s}\"}}", .{ req.raw_id, req.session_id }) catch "")
+                    else
+                        (std.fmt.bufPrint(&reply_buf, "{{\"id\":\"{s}\",\"result\":{{}}}}", .{req.raw_id}) catch ""))
+                else
+                    (if (has_sid)
+                        (std.fmt.bufPrint(&reply_buf, "{{\"id\":{d},\"result\":{{}},\"sessionId\":\"{s}\"}}", .{ req.id, req.session_id }) catch "")
+                    else
+                        (std.fmt.bufPrint(&reply_buf, "{{\"id\":{d},\"result\":{{}}}}", .{req.id}) catch ""));
+                if (reply_msg.len > 0) {
+                    writeWsTextFrame(cur_fd, reply_msg) catch {};
+                }
+                return true;
+            }
+
+            if (std.mem.eql(u8, req.method, "Browser.close") ||
+                std.mem.eql(u8, req.method, "Target.closeTarget") ||
+                std.mem.eql(u8, req.method, "Target.disposeBrowserContext"))
+            {
+                accepted_out.* = false;
+                prompt_len_out.* = 0;
+                srv.enqueueDeferredReq(payload);
+                return false;
+            }
+
             srv.enqueueDeferredReq(payload);
-            return false;
         }
-
-        srv.enqueueDeferredReq(payload);
     }
     return false;
 }
@@ -834,6 +899,7 @@ pub struct CdpServer {
     tab_sessions: [MAX_TAB_SESSIONS]TabSessionSlot = [TabSessionSlot{}; MAX_TAB_SESSIONS],
     running: bool = false,
     active_client_fd: i32 = -1,
+    ws_client_fds: [MAX_WS_CLIENTS]i32 = [-1; MAX_WS_CLIENTS],
     active_dialog_session_id_buf: [128]u8 = [0; 128],
     active_dialog_session_id_len: usize = 0,
     deferred_reqs: [32][4096]u8 = [[0; 4096]; 32],
@@ -841,6 +907,7 @@ pub struct CdpServer {
     deferred_req_count: usize = 0,
     net_scheduler: NetScheduler = NetScheduler.init(),
     net_idle_tracker: NetworkIdleTracker = NetworkIdleTracker.init(),
+    server_wall_cap_ms: i64 = 0,
 
     fn setActiveDialogSessionId(*_, sid: []const u8) {
         const n = @min(sid.len, _.active_dialog_session_id_buf.len);
@@ -850,6 +917,95 @@ pub struct CdpServer {
 
     fn activeDialogSessionId(): []const u8 {
         return _.active_dialog_session_id_buf[0.._.active_dialog_session_id_len];
+    }
+
+    fn resetWsClients(*_) {
+        let i: usize = 0;
+        while (i < MAX_WS_CLIENTS) : (i += 1) {
+            _.ws_client_fds[i] = -1;
+        }
+    }
+
+    fn addWsClient(*_, fd: i32): bool {
+        if (fd < 0) return false;
+        let i: usize = 0;
+        while (i < MAX_WS_CLIENTS) : (i += 1) {
+            if (_.ws_client_fds[i] == fd) return true;
+        }
+        i = 0;
+        while (i < MAX_WS_CLIENTS) : (i += 1) {
+            if (_.ws_client_fds[i] < 0) {
+                _.ws_client_fds[i] = fd;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    fn removeWsClient(*_, fd: i32) {
+        let i: usize = 0;
+        while (i < MAX_WS_CLIENTS) : (i += 1) {
+            if (_.ws_client_fds[i] == fd) {
+                _.ws_client_fds[i] = -1;
+            }
+        }
+        if (_.active_client_fd == fd) {
+            _.active_client_fd = _.firstWsClient();
+        }
+    }
+
+    fn firstWsClient(): i32 {
+        let i: usize = 0;
+        while (i < MAX_WS_CLIENTS) : (i += 1) {
+            if (_.ws_client_fds[i] >= 0) return _.ws_client_fds[i];
+        }
+        return -1;
+    }
+
+    fn closeAllWsClients(*_) {
+        let i: usize = 0;
+        while (i < MAX_WS_CLIENTS) : (i += 1) {
+            const fd = _.ws_client_fds[i];
+            if (fd >= 0) {
+                * = std.c.close(fd);
+                _.ws_client_fds[i] = -1;
+            }
+        }
+        _.active_client_fd = -1;
+    }
+
+    fn broadcastWsClose(*_, code: u16, reason: []const u8) {
+        let i: usize = 0;
+        while (i < MAX_WS_CLIENTS) : (i += 1) {
+            const fd = _.ws_client_fds[i];
+            if (fd >= 0) {
+                writeWsCloseFrame(fd, code, reason) catch {};
+            }
+        }
+    }
+
+    fn broadcastCdpEvents(*_, events: *[MAX_CDP_EVENTS]CdpEvent, event_count: usize): bool {
+        if (event_count == 0) return true;
+        let sent_any = false;
+        let i: usize = 0;
+        while (i < MAX_WS_CLIENTS) : (i += 1) {
+            const fd = _.ws_client_fds[i];
+            if (fd >= 0) {
+                let emit_ok = true;
+                CdpServer.emitCdpEventsToFd(fd, events, event_count) catch {
+                    emit_ok = false;
+                };
+                if (emit_ok) {
+                    sent_any = true;
+                } else {
+                    * = std.c.close(fd);
+                    _.ws_client_fds[i] = -1;
+                    if (_.active_client_fd == fd) _.active_client_fd = -1;
+                }
+            }
+        }
+        if (_.active_client_fd < 0) _.active_client_fd = _.firstWsClient();
+        return sent_any;
     }
 
     fn enqueueDeferredReq(*_, payload: []const u8) {
@@ -891,6 +1047,7 @@ pub struct CdpServer {
             if (_.tab_sessions[i].active) {
                 if (_.tab_sessions[i].page_session != null) {
                     _.tab_sessions[i].page_session.?.deinit();
+                    noteIsolateKilled();
                 }
                 _.tab_sessions[i] = TabSessionSlot{};
             }
@@ -904,6 +1061,7 @@ pub struct CdpServer {
             if (_.tab_sessions[i].active && _.tab_sessions[i].key_len > 0 && std.mem.eql(u8, _.tab_sessions[i].key_buf[0.._.tab_sessions[i].key_len], sid)) {
                 if (_.tab_sessions[i].page_session != null) {
                     _.tab_sessions[i].page_session.?.deinit();
+                    noteIsolateKilled();
                 }
                 _.tab_sessions[i] = TabSessionSlot{};
             }
@@ -938,6 +1096,7 @@ pub struct CdpServer {
             if (matched) {
                 if (_.tab_sessions[i].page_session != null) {
                     _.tab_sessions[i].page_session.?.deinit();
+                    noteIsolateKilled();
                 }
                 _.tab_sessions[i] = TabSessionSlot{};
             }
@@ -1060,6 +1219,7 @@ pub struct CdpServer {
             if (match_bctx || match_sid) {
                 if (_.tab_sessions[i].page_session != null) {
                     _.tab_sessions[i].page_session.?.deinit();
+                    noteIsolateKilled();
                 }
                 _.tab_sessions[i] = TabSessionSlot{};
             }
@@ -1113,6 +1273,7 @@ pub struct CdpServer {
         if (!found_slot) return _.session;
 
         const new_sess = CdpPageSession.init(_.allocator) catch return _.session;
+        new_sess.wall_cap_ms = _.server_wall_cap_ms;
         new_sess.setSyncFetchHook(unsafe { @ptrCast(_) }, &serverSyncFetchHook);
         new_sess.skip_raster = _.session.skip_raster;
         new_sess.viewport_width = _.session.viewport_width;
@@ -1366,8 +1527,11 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
 
     /// Handles a single incoming client connection (HTTP Discovery or WebSocket Session).
     pub fn handleClient(*_, client_fd: i32)! {
+        let close_on_exit = true;
         defer {
-            * = std.c.close(client_fd);
+            if (close_on_exit) {
+                * = std.c.close(client_fd);
+            }
         }
 
         let req_buf: [4096]u8 = [0; 4096];
@@ -1379,6 +1543,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         if (findHeaderCaseInsensitive(req_str, "upgrade: websocket") != null or
             (findHeaderCaseInsensitive(req_str, "upgrade") != null and findHeaderCaseInsensitive(req_str, "websocket") != null))
         {
+            close_on_exit = false;
             _.handleWebSocketUpgrade(client_fd, req_str)? ;
             return;
         }
@@ -1714,6 +1879,12 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
     }
 
     fn handleWebSocketUpgrade(*_, client_fd: i32, req: []const u8)! {
+        let close_on_err = true;
+        defer {
+            if (close_on_err) {
+                * = std.c.close(client_fd);
+            }
+        }
         if (!CdpServer.isAllowedWsOrigin(req)) {
             sendHttpResponse(client_fd, "403 Forbidden", "text/plain", "Forbidden")?;
             return;
@@ -1739,6 +1910,9 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
 
         const idle_ms = extractQueryInt(req, "ksIdleMs");
         const max_session_ms = extractQueryInt(req, "ksMaxSessionMs");
+        const wall_cap_ms = extractQueryInt(req, "ksWallCapMs");
+        _.server_wall_cap_ms = if (wall_cap_ms > 0) wall_cap_ms else 0;
+        _.session.wall_cap_ms = _.server_wall_cap_ms;
         let initial_url_buf: [2048]u8 = [0; 2048];
         const initial_url = extractQueryString(req, "initialUrl", &initial_url_buf) ?? "";
         const skip_hdr = CdpServer.extractHttpHeader(req, "x-kitesurf-skip-raster");
@@ -1750,8 +1924,58 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         _.session.outbound_reject_pattern_count = 0;
         _.session.outbound_reject_websocket = false;
 
-        // Enter WebSocket Frame Processing Loop
+        // Enter WebSocket Frame Processing Loop (runWebSocketSession owns client_fd)
+        close_on_err = false;
         _.runWebSocketSession(client_fd, idle_ms, max_session_ms, initial_url)? ;
+    }
+
+    fn handleExtraConnection(*_, extra_fd: i32) {
+        setTcpNoDelay(extra_fd);
+        let extra_buf: [4096]u8 = [0; 4096];
+        const en = recv(extra_fd, &extra_buf, extra_buf.len, 0);
+        if (en <= 0) {
+            * = std.c.close(extra_fd);
+            return;
+        }
+        const extra_req = extra_buf[0..@as(usize, @intCast(en))];
+        const is_ws = findHeaderCaseInsensitive(extra_req, "upgrade: websocket") != null ||
+            (findHeaderCaseInsensitive(extra_req, "upgrade") != null && findHeaderCaseInsensitive(extra_req, "websocket") != null);
+        if (is_ws) {
+            if (!CdpServer.isAllowedWsOrigin(extra_req)) {
+                sendHttpResponse(extra_fd, "403 Forbidden", "text/plain", "Forbidden") catch {};
+                * = std.c.close(extra_fd);
+                return;
+            }
+            const key = CdpServer.extractHttpHeader(extra_req, "Sec-WebSocket-Key") ?? "";
+            let accept_buf: [64]u8 = [0; 64];
+            const accept_len = computeSecWebSocketAccept(key, &accept_buf) catch {
+                * = std.c.close(extra_fd);
+                return;
+            };
+            const accept_str = accept_buf[0..accept_len];
+            let resp_buf: [512]u8 = [0; 512];
+            const resp = std.fmt.bufPrint(
+                &resp_buf,
+                "HTTP/1.1 101 Switching Protocols\r\n" ++
+                "Upgrade: websocket\r\n" ++
+                "Connection: Upgrade\r\n" ++
+                "Sec-WebSocket-Accept: {s}\r\n\r\n",
+                .{accept_str},
+            ) catch {
+                * = std.c.close(extra_fd);
+                return;
+            };
+            socketWriteAll(extra_fd, resp) catch {
+                * = std.c.close(extra_fd);
+                return;
+            };
+            if (!_.addWsClient(extra_fd)) {
+                * = std.c.close(extra_fd);
+            }
+            return;
+        }
+        _.handleHttpRequest(extra_fd, extra_req) catch {};
+        * = std.c.close(extra_fd);
     }
 
     fn flushDomEvents(*_, client_fd: i32)! {
@@ -2063,6 +2287,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             nav_url_clean = unescapeJsonString(nav_url_raw, &unesc_nav_buf);
         }
         if (!canUseAsyncHttpNav(nav_sess, nav_url_clean)) return false;
+        nav_sess.resetAutoReloadLoop();
         const bctx = extractJsonString(cdp_req.params_raw, "browserContextId") ?? "";
         if (bctx.len > 0) nav_sess.setContextId(bctx);
         nav_sess.nextLoaderId();
@@ -2592,6 +2817,9 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             _.net_scheduler.abortAll();
             _.net_idle_tracker.resetForNavigation();
         }
+        _.resetWsClients();
+        * = _.addWsClient(client_fd);
+        defer _.closeAllWsClients();
         _.active_client_fd = client_fd;
         defer _.active_client_fd = -1;
         _.deferred_req_count = 0;
@@ -2616,7 +2844,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             }
             std.heap.c_allocator.destroy(nav_state);
         }
-        nav_state.* = PendingNavState{};
+        nav_state.initInPlace();
         defer markFetchNavPreAnnounced("");
         let pending_promises = std.heap.c_allocator.alloc(PendingPromise, 16) catch return;
         defer {
@@ -2636,9 +2864,14 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         }
         let pending_wheel = std.heap.c_allocator.create(PendingWheelBatch) catch return;
         defer std.heap.c_allocator.destroy(pending_wheel);
-        pending_wheel.* = PendingWheelBatch{};
+        pending_wheel.reset();
 
         while (_.running) {
+            const primary_fd = _.firstWsClient();
+            if (primary_fd < 0) break;
+            if (_.active_client_fd < 0) _.active_client_fd = primary_fd;
+            const cur_active_fd = _.active_client_fd;
+
             if (_.deferred_req_count > 0) {
                 let close_after_drain = false;
                 while (_.deferred_req_count > 0 && _.running) {
@@ -2656,12 +2889,12 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     if (def_len == 0) continue;
                     const def_req = CdpRequest.parse(def_buf[0..def_len]);
                     const is_def_close = std.mem.eql(u8, def_req.method, "Browser.close");
-                    _.dispatchCdpCommand(client_fd, def_req, pending_promises, nav_state) catch {
+                    _.dispatchCdpCommand(cur_active_fd, def_req, pending_promises, nav_state) catch {
                         close_after_drain = true;
                         break;
                     };
                     if (is_def_close) {
-                        writeWsCloseFrame(client_fd, 1000, "Browser.close") catch {};
+                        _.broadcastWsClose(1000, "Browser.close");
                         close_after_drain = true;
                         break;
                     }
@@ -2670,23 +2903,23 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             }
             const loop_now_ms = serverNowMs();
             if (max_session_ms > 0 && (loop_now_ms - session_start_ms) >= max_session_ms) {
-                writeWsCloseFrame(client_fd, 1001, "Max session exceeded") catch {};
+                _.broadcastWsClose(1001, "Max session exceeded");
                 break;
             }
             if (idle_ms > 0 && (loop_now_ms - last_client_activity_ms) >= idle_ms) {
-                writeWsCloseFrame(client_fd, 1001, "Session idle timeout") catch {};
+                _.broadcastWsClose(1001, "Session idle timeout");
                 break;
             }
             if (nav_state.pending_nav_active && loop_now_ms >= nav_state.pending_nav_deadline_ms) {
                 nav_state.pending_nav_active = false;
                 const nav_req = CdpRequest.parse(nav_state.pending_nav_payload_buf[0..nav_state.pending_nav_payload_len]);
-                _.dispatchCdpCommand(client_fd, nav_req, pending_promises, nav_state) catch break;
+                _.dispatchCdpCommand(cur_active_fd, nav_req, pending_promises, nav_state) catch break;
                 let ei: usize = 0;
                 while (ei < nav_state.pending_eval_count) : (ei += 1) {
                     if (nav_state.pending_evals[ei].active) {
                         nav_state.pending_evals[ei].active = false;
                         const ev_req = CdpRequest.parse(nav_state.pending_evals[ei].payload_buf[0..nav_state.pending_evals[ei].payload_len]);
-                        _.dispatchCdpCommand(client_fd, ev_req, pending_promises, nav_state) catch break;
+                        _.dispatchCdpCommand(cur_active_fd, ev_req, pending_promises, nav_state) catch break;
                     }
                 }
                 nav_state.pending_eval_count = 0;
@@ -2708,14 +2941,28 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                             params_raw: nav_params,
                         };
                         * = CdpDispatcher.dispatch(_.session, init_req, init_res_buf.?, &init_events, &init_event_count);
-                        emitCdpEventsToFd(client_fd, &init_events, init_event_count) catch break;
+                        * = _.broadcastCdpEvents(&init_events, init_event_count);
                     }
                 }
             }
 
-            let pfds: [2 + MAX_SCHEDULER_SLOTS + MAX_ASYNC_NAVS]PollFd = [PollFd{ fd: -1, events: 0, revents: 0 }; 2 + MAX_SCHEDULER_SLOTS + MAX_ASYNC_NAVS];
-            pfds[0] = PollFd{ fd: client_fd, events: POLLIN, revents: 0 };
-            pfds[1] = PollFd{ fd: _.listen_fd, events: POLLIN, revents: 0 };
+            let pfds: [MAX_WS_CLIENTS + 1 + MAX_SCHEDULER_SLOTS + MAX_ASYNC_NAVS]PollFd = [PollFd{ fd: -1, events: 0, revents: 0 }; MAX_WS_CLIENTS + 1 + MAX_SCHEDULER_SLOTS + MAX_ASYNC_NAVS];
+            let pfd_ws_fds: [MAX_WS_CLIENTS]i32 = [-1; MAX_WS_CLIENTS];
+            let ws_nfds: usize = 0;
+            let wci: usize = 0;
+            while (wci < MAX_WS_CLIENTS) : (wci += 1) {
+                const wfd = _.ws_client_fds[wci];
+                if (wfd >= 0) {
+                    pfds[ws_nfds] = PollFd{ fd: wfd, events: POLLIN, revents: 0 };
+                    pfd_ws_fds[ws_nfds] = wfd;
+                    ws_nfds += 1;
+                }
+            }
+            if (ws_nfds == 0) break;
+            const listen_pfd_idx: usize = ws_nfds;
+            if (_.listen_fd >= 0) {
+                pfds[listen_pfd_idx] = PollFd{ fd: _.listen_fd, events: POLLIN, revents: 0 };
+            }
             let fast_poll = _.session.screencast_handler.isActive() && _.session.screencast_handler.state.min_frame_interval_ms <= 16;
             if (!fast_poll) {
                 if (st := _.session.facade.stream_mgr.getPrimaryStream()) {
@@ -2767,7 +3014,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 }
             }
             const poll_ms: i32 = if (pending_wheel.active || has_active_promise || has_active_async_nav || async_fetch_active > 0) 1 else base_poll_ms;
-            const base_nfds: usize = if (_.listen_fd >= 0) 2 else 1;
+            const base_nfds: usize = if (_.listen_fd >= 0) ws_nfds + 1 else ws_nfds;
             let net_pfds: [MAX_SCHEDULER_SLOTS]NetPollFd = [NetPollFd{ fd: -1, events: 0, revents: 0 }; MAX_SCHEDULER_SLOTS];
             let slot_indices: [MAX_SCHEDULER_SLOTS]usize = [0; MAX_SCHEDULER_SLOTS];
             const net_nfds = _.net_scheduler.fillPollFds(&net_pfds, &slot_indices);
@@ -2816,7 +3063,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     const rev = pfds[base_nfds + net_nfds + afi].revents;
                     if ((rev & (POLLERR | POLLNVAL)) != 0) {
                         aslot.closeFd();
-                        _.completeAsyncNavSlot(client_fd, aslot, pending_promises, nav_state, false) catch break;
+                        _.completeAsyncNavSlot(cur_active_fd, aslot, pending_promises, nav_state, false) catch {};
                         continue;
                     }
                     if (aslot.phase == .connecting) {
@@ -2828,7 +3075,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                 aslot.phase = if (aslot.send_len > 0) .writing else .reading;
                             } else {
                                 aslot.closeFd();
-                                _.completeAsyncNavSlot(client_fd, aslot, pending_promises, nav_state, false) catch break;
+                                _.completeAsyncNavSlot(cur_active_fd, aslot, pending_promises, nav_state, false) catch {};
                             }
                         }
                     } else if (aslot.phase == .writing) {
@@ -2842,7 +3089,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                     aslot.send_offset += @as(usize, @intCast(sent));
                                 } else if (sent == 0) {
                                     aslot.closeFd();
-                                    _.completeAsyncNavSlot(client_fd, aslot, pending_promises, nav_state, false) catch break;
+                                    _.completeAsyncNavSlot(cur_active_fd, aslot, pending_promises, nav_state, false) catch {};
                                     continue;
                                 }
                             }
@@ -2856,7 +3103,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                 const avail = rb.len - aslot.recv_len;
                                 if (avail == 0) {
                                     aslot.closeFd();
-                                    _.completeAsyncNavSlot(client_fd, aslot, pending_promises, nav_state, true) catch break;
+                                    _.completeAsyncNavSlot(cur_active_fd, aslot, pending_promises, nav_state, true) catch {};
                                 } else {
                                     const recv_slice = rb[aslot.recv_len..];
                                     const rn = HttpScheduler.recv(aslot.fd, recv_slice.ptr, avail, HttpScheduler.MSG_DONTWAIT);
@@ -2864,7 +3111,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                         aslot.recv_len += @as(usize, @intCast(rn));
                                     } else if (rn == 0 || (rev & POLLHUP) != 0) {
                                         aslot.closeFd();
-                                        _.completeAsyncNavSlot(client_fd, aslot, pending_promises, nav_state, true) catch break;
+                                        _.completeAsyncNavSlot(cur_active_fd, aslot, pending_promises, nav_state, true) catch {};
                                     }
                                 }
                             }
@@ -2903,73 +3150,61 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     lc_cnt += 1;
                 }
                 if (lc_cnt > 0) {
-                    emitCdpEventsToFd(client_fd, &lc_evts, lc_cnt) catch break;
+                    * = _.broadcastCdpEvents(&lc_evts, lc_cnt);
                 }
             }
-            if (_.listen_fd >= 0 && (pfds[1].revents & POLLIN) != 0) {
+            if (_.listen_fd >= 0 && (pfds[listen_pfd_idx].revents & POLLIN) != 0) {
                 const extra_fd = accept(_.listen_fd, null, null);
                 if (extra_fd >= 0) {
-                    setTcpNoDelay(extra_fd);
-                    let extra_buf: [4096]u8 = [0; 4096];
-                    const en = recv(extra_fd, &extra_buf, extra_buf.len, 0);
-                    if (en > 0) {
-                        const extra_req = extra_buf[0..@as(usize, @intCast(en))];
-                        _.handleHttpRequest(extra_fd, extra_req) catch {};
-                    }
-                    * = std.c.close(extra_fd);
+                    _.handleExtraConnection(extra_fd);
                 }
             }
             const should_run_idle_tick = (pr == 0) || ((tick_now_ms - last_idle_tick_ms) >= @as(i64, base_poll_ms));
             if (should_run_idle_tick) {
                 last_idle_tick_ms = tick_now_ms;
                 if (pending_wheel.active) {
-                    _.flushPendingWheelBatch(client_fd, pending_wheel) catch break;
+                    _.flushPendingWheelBatch(cur_active_fd, pending_wheel) catch {};
                 }
-                pumpPendingPromises(client_fd, pending_promises) catch break;
+                pumpPendingPromises(cur_active_fd, pending_promises) catch {};
                 if (_.session.has_document) {
                     _.setActiveDialogSessionId("");
                     _.session.pumpTimers();
-                    _.flushReopenLoadEvents(client_fd) catch break;
-                    flushDeferredLoadEventsForSession(client_fd, _.session, "") catch break;
+                    _.flushReopenLoadEvents(cur_active_fd) catch {};
+                    flushDeferredLoadEventsForSession(cur_active_fd, _.session, "") catch {};
                     if (shouldSyncChildFrames(_.session)) {
                         let cf_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
                         let cf_cnt: usize = 0;
                         emitNewChildFrameEvents(_.session, &cf_evts, &cf_cnt);
-                        if (cf_cnt > 0) emitCdpEventsToFd(client_fd, &cf_evts, cf_cnt) catch break;
+                        if (cf_cnt > 0) * = _.broadcastCdpEvents(&cf_evts, cf_cnt);
                     }
                     if (!tryStartAsyncPendingNav(nav_state, _.session, "")) {
-                        _.flushPendingNavigation(client_fd) catch break;
+                        _.flushPendingNavigation(cur_active_fd) catch {};
                     }
                     if (_.session.binding_count > 0) {
                         let b_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
                         const b_cnt = _.session.pollBindingEvents(&b_evts);
-                        if (b_cnt > 0) emitCdpEventsToFd(client_fd, &b_evts, b_cnt) catch break;
+                        if (b_cnt > 0) * = _.broadcastCdpEvents(&b_evts, b_cnt);
                     }
                     if (_.session.intercept_file_chooser) {
                         let fc_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
                         const fc_cnt = _.session.pollFileChooserEvents(&fc_evts);
-                        if (fc_cnt > 0) emitCdpEventsToFd(client_fd, &fc_evts, fc_cnt) catch break;
+                        if (fc_cnt > 0) * = _.broadcastCdpEvents(&fc_evts, fc_cnt);
                     }
                     if (_.session.network_enabled) {
                         let net_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
                         const net_cnt = _.session.pollNetworkEvents(&net_evts);
-                        if (net_cnt > 0) emitCdpEventsToFd(client_fd, &net_evts, net_cnt) catch break;
+                        if (net_cnt > 0) * = _.broadcastCdpEvents(&net_evts, net_cnt);
                     }
                     {
                         let f_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
-                        let f_emit_ok = true;
                         while (true) {
                             const f_cnt = _.session.pollFetchEvents(&f_evts);
                             if (f_cnt == 0) break;
-                            emitCdpEventsToFd(client_fd, &f_evts, f_cnt) catch {
-                                f_emit_ok = false;
-                                break;
-                            };
+                            * = _.broadcastCdpEvents(&f_evts, f_cnt);
                         }
-                        if (!f_emit_ok) break;
                     }
                     if (_.session.dom_document_sent) {
-                        _.flushDomEvents(client_fd) catch break;
+                        _.flushDomEvents(cur_active_fd) catch {};
                     }
                 }
                 if (_.session.dedicated_workers.cdp_event_count > 0) {
@@ -2988,19 +3223,55 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                 }
                             }
                         }
-                        emitCdpEventsToFd(client_fd, &w_evts, w_cnt) catch break;
+                        * = _.broadcastCdpEvents(&w_evts, w_cnt);
                     }
+                }
+                if (_.session.wall_cap_ms > 0 && _.session.wall_cap_start_ms > 0 && !_.session.wall_cap_killed &&
+                    (serverNowMs() - _.session.wall_cap_start_ms) >= _.session.wall_cap_ms)
+                {
+                    _.session.wall_cap_killed = true;
+                    _.session.wall_cap_killed_ms = _.session.wall_cap_ms;
+                    let wc_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
+                    let wc_cnt: usize = 0;
+                    _.session.appendWallCapCrashEvents(&wc_evts, &wc_cnt);
+                    const main_sid = if (_.session.target_registry.targets[0].session_id_len > 0)
+                        _.session.target_registry.targets[0].sessionId()
+                    else
+                        "";
+                    if (main_sid.len > 0) {
+                        let wci_m: usize = 0;
+                        while (wci_m < wc_cnt) : (wci_m += 1) {
+                            wc_evts[wci_m].session_id = main_sid;
+                        }
+                    }
+                    * = _.broadcastCdpEvents(&wc_evts, wc_cnt);
                 }
                 let ti: usize = 0;
                 while (ti < MAX_TAB_SESSIONS) : (ti += 1) {
                     if (_.tab_sessions[ti].active && _.tab_sessions[ti].page_session != null) {
                         const tab_sess = _.tab_sessions[ti].page_session.?;
                         const tab_sid = _.tab_sessions[ti].key_buf[0.._.tab_sessions[ti].key_len];
+                        if (tab_sess.wall_cap_ms > 0 && tab_sess.wall_cap_start_ms > 0 && !tab_sess.wall_cap_killed &&
+                            (serverNowMs() - tab_sess.wall_cap_start_ms) >= tab_sess.wall_cap_ms)
+                        {
+                            tab_sess.wall_cap_killed = true;
+                            tab_sess.wall_cap_killed_ms = tab_sess.wall_cap_ms;
+                            let twc_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
+                            let twc_cnt: usize = 0;
+                            tab_sess.appendWallCapCrashEvents(&twc_evts, &twc_cnt);
+                            if (tab_sid.len > 0) {
+                                let wci_t: usize = 0;
+                                while (wci_t < twc_cnt) : (wci_t += 1) {
+                                    twc_evts[wci_t].session_id = tab_sid;
+                                }
+                            }
+                            * = _.broadcastCdpEvents(&twc_evts, twc_cnt);
+                        }
                         if (tab_sess.has_document) {
                             _.setActiveDialogSessionId(tab_sid);
                             tab_sess.pumpTimers();
-                            flushReopenLoadEventsForSession(client_fd, tab_sess, tab_sid) catch break;
-                            flushDeferredLoadEventsForSession(client_fd, tab_sess, tab_sid) catch break;
+                            flushReopenLoadEventsForSession(cur_active_fd, tab_sess, tab_sid) catch {};
+                            flushDeferredLoadEventsForSession(cur_active_fd, tab_sess, tab_sid) catch {};
                             if (shouldSyncChildFrames(tab_sess)) {
                                 let tcf_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
                                 let tcf_cnt: usize = 0;
@@ -3010,11 +3281,11 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                     while (tcfi < tcf_cnt) : (tcfi += 1) {
                                         if (tcf_evts[tcfi].session_id.len == 0 && tab_sid.len > 0) tcf_evts[tcfi].session_id = tab_sid;
                                     }
-                                    emitCdpEventsToFd(client_fd, &tcf_evts, tcf_cnt) catch break;
+                                    * = _.broadcastCdpEvents(&tcf_evts, tcf_cnt);
                                 }
                             }
                             if (!tryStartAsyncPendingNav(nav_state, tab_sess, tab_sid)) {
-                                flushPendingNavigationForSession(client_fd, tab_sess, tab_sid) catch break;
+                                flushPendingNavigationForSession(cur_active_fd, tab_sess, tab_sid) catch {};
                             }
                             if (tab_sess.binding_count > 0) {
                                 let tb_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
@@ -3024,7 +3295,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                     while (tbi < tb_cnt) : (tbi += 1) {
                                         if (tb_evts[tbi].session_id.len == 0 && tab_sid.len > 0) tb_evts[tbi].session_id = tab_sid;
                                     }
-                                    emitCdpEventsToFd(client_fd, &tb_evts, tb_cnt) catch break;
+                                    * = _.broadcastCdpEvents(&tb_evts, tb_cnt);
                                 }
                             }
                             if (tab_sess.intercept_file_chooser) {
@@ -3035,7 +3306,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                     while (tfci < tfc_cnt) : (tfci += 1) {
                                         if (tfc_evts[tfci].session_id.len == 0 && tab_sid.len > 0) tfc_evts[tfci].session_id = tab_sid;
                                     }
-                                    emitCdpEventsToFd(client_fd, &tfc_evts, tfc_cnt) catch break;
+                                    * = _.broadcastCdpEvents(&tfc_evts, tfc_cnt);
                                 }
                             }
                             if (tab_sess.network_enabled) {
@@ -3046,12 +3317,11 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                     while (tneti < tnet_cnt) : (tneti += 1) {
                                         if (tnet_evts[tneti].session_id.len == 0 && tab_sid.len > 0) tnet_evts[tneti].session_id = tab_sid;
                                     }
-                                    emitCdpEventsToFd(client_fd, &tnet_evts, tnet_cnt) catch break;
+                                    * = _.broadcastCdpEvents(&tnet_evts, tnet_cnt);
                                 }
                             }
                             {
                                 let tf_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
-                                let tf_emit_ok = true;
                                 while (true) {
                                     const tf_cnt = tab_sess.pollFetchEvents(&tf_evts);
                                     if (tf_cnt == 0) break;
@@ -3059,15 +3329,11 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                     while (tfi < tf_cnt) : (tfi += 1) {
                                         if (tf_evts[tfi].session_id.len == 0 && tab_sid.len > 0) tf_evts[tfi].session_id = tab_sid;
                                     }
-                                    emitCdpEventsToFd(client_fd, &tf_evts, tf_cnt) catch {
-                                        tf_emit_ok = false;
-                                        break;
-                                    };
+                                    * = _.broadcastCdpEvents(&tf_evts, tf_cnt);
                                 }
-                                if (!tf_emit_ok) break;
                             }
                             if (tab_sess.dom_document_sent) {
-                                flushDomEventsForSession(client_fd, tab_sess) catch break;
+                                flushDomEventsForSession(cur_active_fd, tab_sess) catch {};
                             }
                         }
                         if (tab_sess.dedicated_workers.cdp_event_count > 0) {
@@ -3078,28 +3344,60 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                 while (twi < tw_cnt) : (twi += 1) {
                                     if (tw_evts[twi].session_id.len == 0 && tab_sid.len > 0) tw_evts[twi].session_id = tab_sid;
                                 }
-                                emitCdpEventsToFd(client_fd, &tw_evts, tw_cnt) catch break;
+                                * = _.broadcastCdpEvents(&tw_evts, tw_cnt);
                             }
                         }
                     }
                 }
                 let did_pump_main_sc = false;
                 if (_.session.has_document && _.session.screencast_handler.canSendFrame()) {
-                    did_pump_main_sc = _.pumpScreencastFrame(client_fd, tick_now_ms) catch false;
+                    did_pump_main_sc = _.pumpScreencastFrame(cur_active_fd, tick_now_ms) catch false;
                 }
-                _.pumpAllSceneStreams(client_fd, tick_now_ms, did_pump_main_sc) catch break;
+                _.pumpAllSceneStreams(cur_active_fd, tick_now_ms, did_pump_main_sc) catch {};
                 if (pr == 0) continue;
             }
-            if ((pfds[0].revents & (POLLERR | POLLNVAL)) != 0) {
-                break;
+            let close_whole_session = false;
+            let wi_p: usize = 0;
+            while (wi_p < ws_nfds) : (wi_p += 1) {
+                const cur_fd = pfd_ws_fds[wi_p];
+                const rev = pfds[wi_p].revents;
+                if ((rev & (POLLERR | POLLNVAL)) != 0) {
+                    _.removeWsClient(cur_fd);
+                    * = std.c.close(cur_fd);
+                    continue;
+                }
+                if ((rev & (POLLIN | POLLERR | POLLNVAL)) == 0) {
+                    continue;
+                }
+                const frame_opt = readWsTextFrame(cur_fd, frame_payload) catch {
+                    _.removeWsClient(cur_fd);
+                    * = std.c.close(cur_fd);
+                    continue;
+                };
+                if (payload := frame_opt) {
+                    if (payload.len == 0) continue;
+                    last_client_activity_ms = serverNowMs();
+                    _.active_client_fd = cur_fd;
+                    const keep_going = _.handleWsClientPayload(cur_fd, payload, pending_promises, nav_state, pending_wheel) catch {
+                        _.removeWsClient(cur_fd);
+                        * = std.c.close(cur_fd);
+                        continue;
+                    };
+                    if (!keep_going) {
+                        close_whole_session = true;
+                        break;
+                    }
+                } else {
+                    _.removeWsClient(cur_fd);
+                    * = std.c.close(cur_fd);
+                    continue;
+                }
             }
-            if ((pfds[0].revents & (POLLIN | POLLERR | POLLNVAL)) == 0) {
-                continue;
-            }
-            const frame_opt = readWsTextFrame(client_fd, frame_payload) catch break;
-            if (payload := frame_opt) {
-                if (payload.len == 0) continue;
-                last_client_activity_ms = serverNowMs();
+            if (close_whole_session) break;
+        }
+    }
+
+    fn handleWsClientPayload(*_, client_fd: i32, payload: []const u8, pending_promises: *[]PendingPromise, nav_state: *PendingNavState, pending_wheel: *PendingWheelBatch): bool! {
                 const cdp_req = CdpRequest.parse(payload);
 
                 if (std.mem.eql(u8, cdp_req.method, "Input.dispatchMouseEvent")) {
@@ -3135,7 +3433,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                             const wbtns = extractJsonInt(cdp_req.params_raw, "buttons") ?? 0;
 
                             if (pending_wheel.active && !pending_wheel.matches(wx, wy, wmods, wbtn, wbtns, cdp_req.session_id)) {
-                                _.flushPendingWheelBatch(client_fd, pending_wheel) catch break;
+                                _.flushPendingWheelBatch(client_fd, pending_wheel)?;
                             }
                             if (!pending_wheel.active) {
                                 pending_wheel.reset();
@@ -3154,14 +3452,14 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                             pending_wheel.delta_x += wdx;
                             pending_wheel.delta_y += wdy;
                             pending_wheel.addReply(cdp_req.id, cdp_req.raw_id);
-                            continue;
+                            return true;
                             }
                         }
                     }
                 }
 
                 if (pending_wheel.active) {
-                    _.flushPendingWheelBatch(client_fd, pending_wheel) catch break;
+                    _.flushPendingWheelBatch(client_fd, pending_wheel)?;
                 }
 
                 // Intercept Page.navigate / Page.reload / Page.navigateToHistoryEntry when Fetch interception is enabled and emit Fetch.requestPaused
@@ -3289,7 +3587,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                 fevt_count += 1;
                             }
                             if (fevt_count > 0) {
-                                emitCdpEventsToFd(client_fd, &fevts, fevt_count) catch break;
+                                emitCdpEventsToFd(client_fd, &fevts, fevt_count)?;
                             }
                             @memcpy(nav_state.pending_fetch_nav_payload_buf[0..payload.len], payload);
                             nav_state.pending_fetch_nav_payload_len = payload.len;
@@ -3297,7 +3595,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                             @memcpy(nav_state.pending_fetch_nav_req_id_buf[0..rlen], req_id[0..rlen]);
                             nav_state.pending_fetch_nav_req_id_len = rlen;
                             nav_state.pending_fetch_nav_active = true;
-                            continue;
+                            return true;
                         }
                     }
                 }
@@ -3321,7 +3619,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                         nav_state.pending_nav_deadline_ms = serverNowMs() + delay_ms;
                         nav_state.pending_nav_active = true;
                         nav_state.pending_eval_count = 0;
-                        continue;
+                        return true;
                     }
                 }
 
@@ -3337,17 +3635,17 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                         nav_state.pending_evals[nav_state.pending_eval_count].session_id_len = slen;
                         nav_state.pending_eval_count += 1;
                     }
-                    continue;
+                    return true;
                 }
 
                 // Intercept plain http:// Page.navigate for non-blocking concurrent navigation
-                const async_nav_started = _.tryInterceptAsyncPageNav(client_fd, cdp_req, payload, nav_state) catch break;
+                const async_nav_started = _.tryInterceptAsyncPageNav(client_fd, cdp_req, payload, nav_state)?;
                 if (async_nav_started) {
-                    continue;
+                    return true;
                 }
 
                 const is_browser_close = std.mem.eql(u8, cdp_req.method, "Browser.close");
-                _.dispatchCdpCommand(client_fd, cdp_req, pending_promises, nav_state) catch break;
+                _.dispatchCdpCommand(client_fd, cdp_req, pending_promises, nav_state)?;
                 if (nav_state.pending_fetch_nav_active) {
                     const is_fetch_verdict = std.mem.eql(u8, cdp_req.method, "Fetch.continueRequest") ||
                         std.mem.eql(u8, cdp_req.method, "Fetch.fulfillRequest") ||
@@ -3356,13 +3654,13 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     if (is_fetch_disable || (is_fetch_verdict && std.mem.eql(u8, extractJsonString(cdp_req.params_raw, "requestId") ?? "", nav_state.pending_fetch_nav_req_id_buf[0..nav_state.pending_fetch_nav_req_id_len]))) {
                         nav_state.pending_fetch_nav_active = false;
                         const fnav_req = CdpRequest.parse(nav_state.pending_fetch_nav_payload_buf[0..nav_state.pending_fetch_nav_payload_len]);
-                        _.dispatchCdpCommand(client_fd, fnav_req, pending_promises, nav_state) catch break;
+                        _.dispatchCdpCommand(client_fd, fnav_req, pending_promises, nav_state)?;
                     }
                 }
-                pumpPendingPromises(client_fd, pending_promises) catch break;
+                pumpPendingPromises(client_fd, pending_promises)?;
                 if (is_browser_close) {
-                    writeWsCloseFrame(client_fd, 1000, "Browser.close") catch {};
-                    break;
+                    _.broadcastWsClose(1000, "Browser.close");
+                    return false;
                 }
                 const post_now_ms = serverNowMs();
                 let did_post_sc = false;
@@ -3373,11 +3671,8 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     }
                     did_post_sc = _.pumpScreencastFrame(client_fd, post_now_ms) catch false;
                 }
-                _.pumpAllSceneStreams(client_fd, post_now_ms, did_post_sc) catch break;
-            } else {
-                break;
-            }
-        }
+                _.pumpAllSceneStreams(client_fd, post_now_ms, did_post_sc)?;
+                return true;
     }
 
     fn flushPendingWheelBatch(*_, client_fd: i32, batch: *PendingWheelBatch)! {
@@ -3481,19 +3776,20 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             sess.freeParkedPromiseSlot(pp.slot);
             pp.active = false;
 
+            const target_fd = if (pp.client_fd >= 0) pp.client_fd else client_fd;
             const has_sid = sid.len > 0;
             const rid = pp.raw_id_buf[0..pp.raw_id_len];
             if (st == 3) {
                 let err_buf: [512]u8 = [0; 512];
                 const err_slice = if (rid.len > 0) (if (has_sid) std.fmt.bufPrint(&err_buf, "{{\"id\":\"{s}\",\"error\":{{\"code\":-32000,\"message\":\"Cannot find context with specified id\"}},\"sessionId\":\"{s}\"}}", .{ rid, sid }) catch "" else std.fmt.bufPrint(&err_buf, "{{\"id\":\"{s}\",\"error\":{{\"code\":-32000,\"message\":\"Cannot find context with specified id\"}}}}", .{rid}) catch "") else (if (has_sid) std.fmt.bufPrint(&err_buf, "{{\"id\":{d},\"error\":{{\"code\":-32000,\"message\":\"Cannot find context with specified id\"}},\"sessionId\":\"{s}\"}}", .{ pp.req_id, sid }) catch "" else std.fmt.bufPrint(&err_buf, "{{\"id\":{d},\"error\":{{\"code\":-32000,\"message\":\"Cannot find context with specified id\"}}}}", .{pp.req_id}) catch "");
-                if (err_slice.len > 0) writeWsTextFrame(client_fd, err_slice)?;
+                if (err_slice.len > 0) writeWsTextFrame(target_fd, err_slice)?;
                 continue;
             }
             const res_json = res_buf[0..res_len];
             const dyn_buf = std.heap.c_allocator.alloc(u8, res_json.len + rid.len + sid.len + 64) catch continue;
             defer std.heap.c_allocator.free(dyn_buf);
             const msg_slice = if (rid.len > 0) (if (has_sid) std.fmt.bufPrint(dyn_buf, "{{\"id\":\"{s}\",\"result\":{s},\"sessionId\":\"{s}\"}}", .{ rid, res_json, sid }) catch "" else std.fmt.bufPrint(dyn_buf, "{{\"id\":\"{s}\",\"result\":{s}}}", .{ rid, res_json }) catch "") else (if (has_sid) std.fmt.bufPrint(dyn_buf, "{{\"id\":{d},\"result\":{s},\"sessionId\":\"{s}\"}}", .{ pp.req_id, res_json, sid }) catch "" else std.fmt.bufPrint(dyn_buf, "{{\"id\":{d},\"result\":{s}}}", .{ pp.req_id, res_json }) catch "");
-            if (msg_slice.len > 0) writeWsTextFrame(client_fd, msg_slice)?;
+            if (msg_slice.len > 0) writeWsTextFrame(target_fd, msg_slice)?;
         }
     }
 
@@ -3635,6 +3931,19 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 }
             }
         }
+        if (target_sess.wall_cap_killed) {
+            if (std.mem.eql(u8, req.method, "Runtime.evaluate") ||
+                std.mem.eql(u8, req.method, "Runtime.callFunctionOn") ||
+                std.mem.eql(u8, req.method, "Page.navigate") ||
+                std.mem.eql(u8, req.method, "Page.reload") ||
+                std.mem.eql(u8, req.method, "Page.setDocumentContent"))
+            {
+                let wc_msg_buf: [128]u8 = undefined;
+                const wc_msg = target_sess.wallCapErrMsg(&wc_msg_buf);
+                CdpServer.sendCdpErrorById(client_fd, req.id, req.raw_id, req.session_id, -32000, wc_msg);
+                return;
+            }
+        }
         const resp = CdpDispatcher.dispatch(target_sess, req, res_buf, &events, &event_count);
 
         if (std.mem.eql(u8, req.method, "Fetch.continueRequest") ||
@@ -3703,6 +4012,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     if (!pending_promises[ppi_s].active) {
                         let pp = &pending_promises[ppi_s];
                         pp.active = true;
+                        pp.client_fd = client_fd;
                         pp.req_id = req.id;
                         pp.raw_id_len = @min(req.raw_id.len, pp.raw_id_buf.len);
                         if (pp.raw_id_len > 0) @memcpy(pp.raw_id_buf[0..pp.raw_id_len], req.raw_id[0..pp.raw_id_len]);

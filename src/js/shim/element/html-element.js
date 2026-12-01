@@ -541,6 +541,12 @@ function installHtmlElementExtensions(proto) {
           }
         }
         document.activeElement = this;
+        const focusTag = this.tagName ? String(this.tagName).toUpperCase() : "";
+        if ((focusTag === "INPUT" || focusTag === "TEXTAREA") && typeof this.selectionStart === "number") {
+          this._selectionStart = 0;
+          this._selectionEnd = 0;
+          this._selectionDirection = "none";
+        }
       }
       if (!(options && options.preventScroll)) {
         if (typeof this.scrollIntoViewIfNeeded === "function") {

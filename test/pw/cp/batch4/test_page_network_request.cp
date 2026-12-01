@@ -33,8 +33,8 @@ fn onCaptureRoute(ctx_ptr: usize, route: *Route) {
                     ctx.saw_custom_header = true;
                 }
             }
-            if (std.mem.eql(u8, route.request.resourceType(), "fetch") ||
-                std.mem.eql(u8, route.request.resourceType(), "xhr"))
+            if (std.ascii.eqlIgnoreCase(route.request.resourceType(), "fetch") ||
+                std.ascii.eqlIgnoreCase(route.request.resourceType(), "xhr"))
             {
                 ctx.saw_resource_type_fetch = true;
             }

@@ -122,6 +122,7 @@ pub enum AttrOperator {
 
 pub enum PseudoKind {
     Root,
+    Scope,
     Empty,
     FirstChild,
     LastChild,
@@ -232,10 +233,23 @@ pub struct SelectorList {
         let i: usize = 0;
         let paren_depth: usize = 0;
         let bracket_depth: usize = 0;
+        let quote: u8 = 0;
 
         while (i < input.len) : (i += 1) {
             const c = input[i];
-            if (c == '(') {
+            if (quote != 0) {
+                if (c == '\\' && i + 1 < input.len) {
+                    i += 1;
+                    continue;
+                }
+                if (c == quote) {
+                    quote = 0;
+                }
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '(') {
                 paren_depth += 1;
             } else if (c == ')' && paren_depth > 0) {
                 paren_depth -= 1;
@@ -601,6 +615,9 @@ pub struct SelectorParser {
                 if (std.ascii.eqlIgnoreCase(p_name, "root")) {
                     p_comp.pseudo_kind = PseudoKind.Root;
                     spec.class_like_selectors += 1;
+                } else if (std.ascii.eqlIgnoreCase(p_name, "scope")) {
+                    p_comp.pseudo_kind = PseudoKind.Scope;
+                    spec.class_like_selectors += 1;
                 } else if (std.ascii.eqlIgnoreCase(p_name, "empty")) {
                     p_comp.pseudo_kind = PseudoKind.Empty;
                     spec.class_like_selectors += 1;
@@ -773,6 +790,8 @@ pub struct SelectorCacheSlot {
     key_buf: [256]u8 = [0; 256];
     list: SelectorList = SelectorList{};
 }
+
+@tls let g_scope_root_node: NodeId = NULL_NODE;
 
 pub struct SelectorClockCache {
     slots: [64]SelectorCacheSlot = [SelectorCacheSlot{}; 64];
@@ -951,6 +970,10 @@ pub struct Matcher {
 
         return switch (comp.pseudo_kind) {
             .Root => node_id == doc.root_element,
+            .Scope => {
+                const scope_id = if (g_scope_root_node != NULL_NODE) g_scope_root_node else doc.root_element;
+                return node_id != NULL_NODE && node_id == scope_id;
+            },
             .Empty => doc.isEmptyElement(node_id),
             .FirstChild => node.element_index_in_parent == 1,
             .LastChild => {
@@ -1295,6 +1318,22 @@ pub struct Matcher {
             return null;
         }
         return max_spec;
+    }
+
+    /// Cache-friendly O(N) linear scan over `doc.nodes.items[1..]` returning the first matching `NodeId` with an explicit `:scope` root.
+    static fn querySelectorScoped(doc: *const Document, root_scope_node: NodeId, selector_str: []const u8): NodeId {
+        const prev_scope = g_scope_root_node;
+        g_scope_root_node = root_scope_node;
+        defer g_scope_root_node = prev_scope;
+        return Matcher.querySelector(doc, selector_str);
+    }
+
+    /// Cache-friendly O(N) linear scan over `doc.nodes.items[1..]` writing all matching `NodeId`s into `out_ids` with an explicit `:scope` root.
+    static fn querySelectorAllScoped(doc: *const Document, root_scope_node: NodeId, selector_str: []const u8, out_ids: []NodeId): usize {
+        const prev_scope = g_scope_root_node;
+        g_scope_root_node = root_scope_node;
+        defer g_scope_root_node = prev_scope;
+        return Matcher.querySelectorAll(doc, selector_str, out_ids);
     }
 
     /// Cache-friendly O(N) linear scan over `doc.nodes.items[1..]` returning the first matching `NodeId`.

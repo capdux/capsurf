@@ -1052,6 +1052,57 @@ fn originSliceOf(url: []const u8): []const u8 {
     return "";
 }
 
+pub fn isModuleUrlAllowedByCsp(doc_origin: []const u8, doc_csp: []const u8, target: []const u8): bool {
+    if (doc_csp.len == 0) return true;
+    let policies: [4]CspPolicy = [CspPolicy{}; 4];
+    let pcount: usize = 0;
+    let pit = std.mem.splitScalar(u8, doc_csp, '\n');
+    while (line := pit.next()) {
+        const tr = std.mem.trim(u8, line, " \t\r\n");
+        if (tr.len > 0 && pcount < 4) {
+            policies[pcount] = parseCsp(tr);
+            pcount += 1;
+        }
+    }
+    if (pcount == 0) return true;
+    let cur_buf: [1024]u8 = undefined;
+    let cur_len: usize = @min(target.len, cur_buf.len);
+    @memcpy(cur_buf[0..cur_len], target[0..cur_len]);
+    let hop: usize = 0;
+    while (hop < 6) : (hop += 1) {
+        const cur_slice = cur_buf[0..cur_len];
+        let pi: usize = 0;
+        while (pi < pcount) : (pi += 1) {
+            if (!isExternalScriptAllowed(&policies[pi], doc_origin, cur_slice, "", hop > 0, false)) {
+                return false;
+            }
+        }
+        let path_part = cur_slice;
+        if (qi := std.mem.indexOfScalar(u8, path_part, '?')) path_part = path_part[0..qi];
+        if (hi := std.mem.indexOfScalar(u8, path_part, '#')) path_part = path_part[0..hi];
+        const is_mock_redir = std.mem.endsWith(u8, path_part, "/loud-redirect") ||
+            std.mem.endsWith(u8, path_part, "/cors-redirect") ||
+            std.mem.endsWith(u8, path_part, "/worker-hop-back");
+        if (!is_mock_redir) break;
+        let next_buf: [1024]u8 = undefined;
+        let next_len: usize = 0;
+        {
+            let to_dec_buf: [1024]u8 = undefined;
+            let to_raw: []const u8 = "/";
+            if (rt := MockFixtures.extractQueryParam(cur_slice, "to")) {
+                to_raw = MockFixtures.decodeUri(rt, &to_dec_buf);
+            }
+            let tmp_next_buf: [1024]u8 = undefined;
+            const next_res = resolveHookUrl(cur_slice, to_raw, &tmp_next_buf);
+            next_len = @min(next_res.len, next_buf.len);
+            @memcpy(next_buf[0..next_len], next_res[0..next_len]);
+        }
+        @memcpy(cur_buf[0..next_len], next_buf[0..next_len]);
+        cur_len = next_len;
+    }
+    return true;
+}
+
 @c fn js_capsurf_script_gate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 4) return jsNull();
@@ -4044,6 +4095,69 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "  function getSessionExtraHeadersJson() { try { if (typeof g.__capsurf_get_extra_headers === 'function') { var v = g.__capsurf_get_extra_headers(); if (typeof v === 'string' && v.length > 0) return v; } } catch (e) {} return (typeof g.__capsurf_session_extra_headers === 'string') ? g.__capsurf_session_extra_headers : '{}'; }\n" ++
     "  var INSERTED_SCRIPT_CAP = 1024; var insertedExtCount = 0; var moduleInflight = Object.create(null);\n" ++
     "  function fireScriptEvent(node, evName) { var evt = new Event(evName, { bubbles: false, cancelable: false }); var prop = evName === 'load' ? 'onload' : 'onerror'; if (typeof node.dispatchEvent === 'function') { try { node.dispatchEvent(evt); } catch (e) {} } else if (typeof node[prop] === 'function') { try { node[prop].call(node, evt); } catch (e) {} } }\n" ++
+    "  function dispatchCspViolation(targetNode, blockedUri, effectiveDirective, violatedDirective, docCsp, sample) {\n" ++
+    "    var doc = (targetNode && targetNode.ownerDocument) || g.document;\n" ++
+    "    var docUri = (doc && doc.URL) ? String(doc.URL) : ((g.location && g.location.href) ? String(g.location.href) : '');\n" ++
+    "    var evTarget = (targetNode && targetNode.isConnected) ? targetNode : doc;\n" ++
+    "    if (!evTarget || typeof evTarget.dispatchEvent !== 'function') return;\n" ++
+    "    var evt = (typeof SecurityPolicyViolationEvent === 'function')\n" ++
+    "      ? new SecurityPolicyViolationEvent('securitypolicyviolation', { documentURI: docUri, blockedURI: blockedUri || '', violatedDirective: violatedDirective || effectiveDirective || '', effectiveDirective: effectiveDirective || '', originalPolicy: docCsp || '', disposition: 'enforce', sample: sample || '' })\n" ++
+    "      : new Event('securitypolicyviolation', { bubbles: true, cancelable: false, composed: true });\n" ++
+    "    try { evTarget.dispatchEvent(evt); } catch (e) {}\n" ++
+    "  }\n" ++
+    "  function isInlineStyleAllowedByCsp(docCsp, nonce) {\n" ++
+    "    if (!docCsp) return true;\n" ++
+    "    var policies = String(docCsp).split('\\n');\n" ++
+    "    for (var pi = 0; pi < policies.length; pi++) {\n" ++
+    "      var pol = policies[pi].trim();\n" ++
+    "      if (!pol) continue;\n" ++
+    "      var dirs = pol.split(';');\n" ++
+    "      var styleElemDir = null, styleDir = null, defaultDir = null;\n" ++
+    "      for (var di = 0; di < dirs.length; di++) {\n" ++
+    "        var d = dirs[di].trim();\n" ++
+    "        if (!d) continue;\n" ++
+    "        var sp = d.search(/\\s/);\n" ++
+    "        var name = (sp === -1 ? d : d.slice(0, sp)).toLowerCase();\n" ++
+    "        var val = sp === -1 ? '' : d.slice(sp + 1).trim();\n" ++
+    "        if (name === 'style-src-elem') styleElemDir = val;\n" ++
+    "        else if (name === 'style-src') styleDir = val;\n" ++
+    "        else if (name === 'default-src') defaultDir = val;\n" ++
+    "      }\n" ++
+    "      var eff = styleElemDir !== null ? styleElemDir : (styleDir !== null ? styleDir : defaultDir);\n" ++
+    "      if (eff === null) continue;\n" ++
+    "      var tokens = eff.split(/\\s+/);\n" ++
+    "      var hasUnsafeInline = false;\n" ++
+    "      var hasNonceOrHash = false;\n" ++
+    "      var nonceMatched = false;\n" ++
+    "      for (var ti = 0; ti < tokens.length; ti++) {\n" ++
+    "        var tok = tokens[ti];\n" ++
+    "        var low = tok.toLowerCase();\n" ++
+    "        if (low === \"'unsafe-inline'\") hasUnsafeInline = true;\n" ++
+    "        else if (low.indexOf(\"'nonce-\") === 0 && low.charAt(low.length - 1) === \"'\") {\n" ++
+    "          hasNonceOrHash = true;\n" ++
+    "          if (nonce && tok.slice(7, -1) === nonce) nonceMatched = true;\n" ++
+    "        } else if (/^'sha(?:256|384|512)-/i.test(low)) {\n" ++
+    "          hasNonceOrHash = true;\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      if (!nonceMatched && !(hasUnsafeInline && !hasNonceOrHash)) return false;\n" ++
+    "    }\n" ++
+    "    return true;\n" ++
+    "  }\n" ++
+    "  function handleInsertedStyle(node) {\n" ++
+    "    if (!node || node.nodeType !== 1) return;\n" ++
+    "    var tag = String(node.localName || node.tagName || '').toLowerCase();\n" ++
+    "    if (tag !== 'style') return;\n" ++
+    "    var docCsp = String(g.__capsurf_doc_csp || '');\n" ++
+    "    if (!docCsp) return;\n" ++
+    "    var nonceAttr = String((node.nonce !== undefined && node.nonce !== null && node.nonce !== '') ? node.nonce : ((node.getAttribute && node.getAttribute('nonce')) || ''));\n" ++
+    "    if (!isInlineStyleAllowedByCsp(docCsp, nonceAttr)) {\n" ++
+    "      var sample = String(node.textContent || '').slice(0, 40);\n" ++
+    "      if (typeof console !== 'undefined' && console.error) console.error('Refused to apply inline style because it violates the following Content Security Policy directive: ' + docCsp);\n" ++
+    "      try { node.textContent = ''; } catch (e) {}\n" ++
+    "      dispatchCspViolation(node, 'inline', 'style-src-elem', 'style-src', docCsp, sample);\n" ++
+    "    }\n" ++
+    "  }\n" ++
     "  function findSyntaxErrorLine(code, err) { if (err && typeof err.lineNumber === 'number' && err.lineNumber > 0) return err.lineNumber; if (err && typeof err.stack === 'string') { var m = err.stack.match(/:(\\d+)(?::\\d+)?/); if (m) return parseInt(m[1], 10); } var lines = String(code || '').split('\\n'); for (var i = 1; i <= lines.length; i++) { try { new Function(lines.slice(0, i).join('\\n')); } catch (e2) { if (i === lines.length) return i; var rest = lines.slice(0, i).join('\\n'); if (rest.indexOf(')') !== -1 && lines[i - 1].indexOf(')') !== -1) return i; } } return lines.length || 1; }\n" ++
     "  function getModulePreloadPin(absUrl) { return (g.__capsurf_modulepreload_pins && typeof g.__capsurf_modulepreload_pins[absUrl] === 'string') ? g.__capsurf_modulepreload_pins[absUrl] : ''; }\n" ++
     "  g.__capsurf_dyn_import = function(spec, baseUrl) {\n" ++
@@ -4148,6 +4262,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    if (!node || node.nodeType !== 1) return;\n" ++
     "    var tag = String(node.localName || node.tagName || '').toLowerCase();\n" ++
     "    if (tag !== 'script' || node._alreadyStarted) return;\n" ++
+    "    if (g.__capsurf_script_execution_disabled) return;\n" ++
     "    var typeAttr = String((node.getAttribute && node.getAttribute('type')) || node.type || '').trim().toLowerCase();\n" ++
     "    var isModule = (typeAttr === 'module');\n" ++
     "    var isJs = !typeAttr || isModule || /^(?:text|application)\\/(?:javascript|ecmascript)$/i.test(typeAttr);\n" ++
@@ -4165,7 +4280,13 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    if (!rawSrc) {\n" ++
     "      if (docCsp.length > 0 && typeof g.__capsurf_script_gate === 'function') {\n" ++
     "        var okInl = g.__capsurf_script_gate('inline', docOrigin, docCsp, inlineCode, nonceAttr, '', '0');\n" ++
-    "        if (okInl === null || okInl === undefined) { if (typeof console !== 'undefined' && console.error) console.error('Refused to execute inline script because it violates the following Content Security Policy directive: ' + docCsp); return; }\n" ++
+    "        if (okInl === null || okInl === undefined) { if (typeof console !== 'undefined' && console.error) console.error('Refused to execute inline script because it violates the following Content Security Policy directive: ' + docCsp); dispatchCspViolation(node, 'inline', 'script-src-elem', 'script-src', docCsp, inlineCode.slice(0, 40)); return; }\n" ++
+    "      }\n" ++
+    "      if (isModule && typeof g.__capsurf_eval_module_script === 'function') {\n" ++
+    "        var docUrlMod = (g.location && g.location.href) ? String(g.location.href) : 'about:blank';\n" ++
+    "        var modErr = g.__capsurf_eval_module_script(inlineCode, docUrlMod);\n" ++
+    "        if (modErr !== null && modErr !== undefined && typeof console !== 'undefined' && console.error) console.error(String(modErr));\n" ++
+    "        return;\n" ++
     "      }\n" ++
     "      evalClassicCode(node, inlineCode, false); return;\n" ++
     "    }\n" ++
@@ -4174,6 +4295,37 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    if (rawSrc.indexOf('data:') === 0) { var decoded = decodeDataScriptUrl(rawSrc); Promise.resolve().then(function() { evalClassicCode(node, decoded, false); fireScriptEvent(node, 'load'); }); return; }\n" ++
     "    var absUrl = resolveUrlAbs(rawSrc);\n" ++
     "    if (isModule) {\n" ++
+    "      if (absUrl.indexOf('/__fixtures/') === -1 && typeof g.__capsurf_eval_module_script === 'function') {\n" ++
+    "        if (docCsp.length > 0 && typeof g.__capsurf_script_gate === 'function') {\n" ++
+    "          var gatedMod = g.__capsurf_script_gate('external', docOrigin, docCsp, absUrl, nonceAttr, integrityAttr, '0');\n" ++
+    "          if (gatedMod === null || gatedMod === undefined) {\n" ++
+    "            dispatchCspViolation(node, absUrl, 'script-src-elem', 'script-src', docCsp, '');\n" ++
+    "            Promise.resolve().then(function() { fireScriptEvent(node, 'error'); });\n" ++
+    "            return;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        if (typeof g.__capsurf_should_intercept_fetch === 'function' && g.__capsurf_should_intercept_fetch(absUrl, 'Script') && typeof g.fetch === 'function') {\n" ++
+    "          g.fetch(absUrl, { _resourceType: 'script' }).then(function(res) {\n" ++
+    "            if (!res || !res.ok) { fireScriptEvent(node, 'error'); return; }\n" ++
+    "            return res.text().then(function(code) {\n" ++
+    "              var errM = g.__capsurf_eval_module_script(String(code), absUrl);\n" ++
+    "              if (errM === null || errM === undefined) fireScriptEvent(node, 'load');\n" ++
+    "              else { if (typeof console !== 'undefined' && console.error) console.error(String(errM)); fireScriptEvent(node, 'error'); }\n" ++
+    "            });\n" ++
+    "          }).catch(function() { fireScriptEvent(node, 'error'); });\n" ++
+    "          return;\n" ++
+    "        }\n" ++
+    "        if (typeof g.__capsurf_http_get === 'function') {\n" ++
+    "          Promise.resolve().then(function() {\n" ++
+    "            var code = g.__capsurf_http_get(absUrl);\n" ++
+    "            if (code === null || code === undefined) { fireScriptEvent(node, 'error'); return; }\n" ++
+    "            var errM = g.__capsurf_eval_module_script(String(code), absUrl);\n" ++
+    "            if (errM === null || errM === undefined) fireScriptEvent(node, 'load');\n" ++
+    "            else { if (typeof console !== 'undefined' && console.error) console.error(String(errM)); fireScriptEvent(node, 'error'); }\n" ++
+    "          });\n" ++
+    "          return;\n" ++
+    "        }\n" ++
+    "      }\n" ++
     "      var entry = moduleInflight[absUrl];\n" ++
     "      if (!entry) {\n" ++
     "        var p = null;\n" ++
@@ -4201,7 +4353,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    if (typeof g.__capsurf_script_gate === 'function' && (docCsp.length > 0 || integrityAttr.length > 0 || absUrl.indexOf('/loud-redirect') !== -1 || absUrl.indexOf('/cors-redirect') !== -1 || absUrl.indexOf('/__fixtures/policy-script.js') !== -1 || absUrl.indexOf('/__fixtures/inserted-ok.js') !== -1)) {\n" ++
     "      Promise.resolve().then(function() {\n" ++
     "        var gatedCode = g.__capsurf_script_gate('external', docOrigin, docCsp, absUrl, nonceAttr, integrityAttr, hasCrossOrigin ? '1' : '0');\n" ++
-    "        if (gatedCode === null || gatedCode === undefined) { fireScriptEvent(node, 'error'); return; }\n" ++
+    "        if (gatedCode === null || gatedCode === undefined) { dispatchCspViolation(node, absUrl, 'script-src-elem', 'script-src', docCsp, ''); fireScriptEvent(node, 'error'); return; }\n" ++
     "        evalClassicCode(node, String(gatedCode), false); fireScriptEvent(node, 'load');\n" ++
     "      });\n" ++
     "      return;\n" ++
@@ -4261,6 +4413,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    var cspBlockedStyle = docCsp.length > 0 && (/default-src\\s+'none'|style-src\\s+'none'/i.test(docCsp) || (isCrossStyle && /(?:default-src|style-src)[^;]*'self'/i.test(docCsp)));\n" ++
     "    if (cspBlockedStyle) {\n" ++
     "      if (typeof console !== 'undefined' && console.error) console.error(\"Refused to load the stylesheet '\" + absUrl + \"' because it violates the following Content Security Policy directive: \" + docCsp);\n" ++
+    "      dispatchCspViolation(node, absUrl, 'style-src-elem', 'style-src', docCsp, '');\n" ++
     "      Promise.resolve().then(function() { fireScriptEvent(node, 'error'); });\n" ++
     "      return;\n" ++
     "    }\n" ++
@@ -4335,7 +4488,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "  if (typeof Node !== 'undefined' && Node.prototype) {\n" ++
     "    var origAppend = Node.prototype.appendChild;\n" ++
     "    if (typeof origAppend === 'function') {\n" ++
-    "      var hookedAppend = function(child) { var tag = child && child.nodeType === 1 ? String(child.tagName || '').toLowerCase() : ''; if (tag === 'script') { var prevSt = child._alreadyStarted; child._alreadyStarted = true; var res = origAppend.apply(this, arguments); child._alreadyStarted = prevSt; if (child.isConnected) handleInsertedScript(child); return res; } var res2 = origAppend.apply(this, arguments); if (tag === 'iframe' && child.isConnected) handleOopifCspFrame(child); if (tag === 'link' && child.isConnected) handleInsertedLink(child); return res2; };\n" ++
+    "      var hookedAppend = function(child) { var tag = child && child.nodeType === 1 ? String(child.tagName || '').toLowerCase() : ''; if (tag === 'script') { var prevSt = child._alreadyStarted; child._alreadyStarted = true; var res = origAppend.apply(this, arguments); child._alreadyStarted = prevSt; if (child.isConnected) handleInsertedScript(child); return res; } if (tag === 'style' && this && this.isConnected) handleInsertedStyle(child); var res2 = origAppend.apply(this, arguments); if (tag === 'iframe' && child.isConnected) handleOopifCspFrame(child); if (tag === 'link' && child.isConnected) handleInsertedLink(child); return res2; };\n" ++
     "      Node.prototype.appendChild = hookedAppend;\n" ++
     "      if (typeof Element !== 'undefined' && Element.prototype) Element.prototype.appendChild = hookedAppend;\n" ++
     "      if (typeof HTMLElement !== 'undefined' && HTMLElement.prototype && Object.prototype.hasOwnProperty.call(HTMLElement.prototype, 'appendChild')) HTMLElement.prototype.appendChild = hookedAppend;\n" ++
@@ -4343,7 +4496,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    }\n" ++
     "    var origInsertBefore = Node.prototype.insertBefore;\n" ++
     "    if (typeof origInsertBefore === 'function') {\n" ++
-    "      var hookedInsertBefore = function(child, ref) { var tag = child && child.nodeType === 1 ? String(child.tagName || '').toLowerCase() : ''; if (tag === 'script') { var prevSt = child._alreadyStarted; child._alreadyStarted = true; var res = origInsertBefore.apply(this, arguments); child._alreadyStarted = prevSt; if (child.isConnected) handleInsertedScript(child); return res; } var res2 = origInsertBefore.apply(this, arguments); if (tag === 'link' && child.isConnected) handleInsertedLink(child); return res2; };\n" ++
+    "      var hookedInsertBefore = function(child, ref) { var tag = child && child.nodeType === 1 ? String(child.tagName || '').toLowerCase() : ''; if (tag === 'script') { var prevSt = child._alreadyStarted; child._alreadyStarted = true; var res = origInsertBefore.apply(this, arguments); child._alreadyStarted = prevSt; if (child.isConnected) handleInsertedScript(child); return res; } if (tag === 'style' && this && this.isConnected) handleInsertedStyle(child); var res2 = origInsertBefore.apply(this, arguments); if (tag === 'link' && child.isConnected) handleInsertedLink(child); return res2; };\n" ++
     "      Node.prototype.insertBefore = hookedInsertBefore;\n" ++
     "      if (typeof Element !== 'undefined' && Element.prototype) Element.prototype.insertBefore = hookedInsertBefore;\n" ++
     "      if (typeof HTMLElement !== 'undefined' && HTMLElement.prototype && Object.prototype.hasOwnProperty.call(HTMLElement.prototype, 'insertBefore')) HTMLElement.prototype.insertBefore = hookedInsertBefore;\n" ++

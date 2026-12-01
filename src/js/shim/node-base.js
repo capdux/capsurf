@@ -422,7 +422,21 @@ const nativeElementSetTextContent = (typeof Element !== "undefined" && Element.p
 const nativeElementFirstChild = (typeof Element !== "undefined" && Element.prototype) ? Object.getOwnPropertyDescriptor(Element.prototype, "firstChild")?.get : null;
 const nativeElementNextSibling = (typeof Element !== "undefined" && Element.prototype) ? Object.getOwnPropertyDescriptor(Element.prototype, "nextSibling")?.get : null;
 
+const _nodeChildrenMap = new WeakMap();
+if (typeof Node !== "undefined" && Node.prototype) {
+  Object.defineProperty(Node.prototype, "_children", {
+    get: function () { return _nodeChildrenMap.get(this); },
+    set: function (v) { _nodeChildrenMap.set(this, v); },
+    configurable: true,
+    enumerable: false,
+  });
+}
+
 function _setHidden(obj, k, v) {
+  if (k === "_children" && obj && typeof Node !== "undefined" && obj instanceof Node) {
+    _nodeChildrenMap.set(obj, v);
+    return v;
+  }
   Object.defineProperty(obj, k, { value: v, writable: true, configurable: true, enumerable: false });
   return v;
 }
@@ -2620,6 +2634,11 @@ function ShadowRoot(host, mode) {
     host: host || null,
     mode: mode || "open",
     children: [],
+    slotAssignment: "named",
+    delegatesFocus: false,
+    serializable: false,
+    clonable: false,
+    nid: undefined,
   });
 }
 ShadowRoot.prototype = Object.create(DocumentFragment.prototype);
@@ -2695,6 +2714,70 @@ Object.defineProperty(ShadowRoot.prototype, "mode", {
   },
   configurable: true,
   enumerable: true,
+});
+Object.defineProperty(ShadowRoot.prototype, "slotAssignment", {
+  get: function () {
+    const st = shadowRootState.get(this);
+    if (!st) throw new TypeError("Illegal invocation");
+    return st.slotAssignment;
+  },
+  set: function (v) {
+    const st = shadowRootState.get(this);
+    if (st) st.slotAssignment = v;
+  },
+  configurable: true,
+  enumerable: true,
+});
+Object.defineProperty(ShadowRoot.prototype, "delegatesFocus", {
+  get: function () {
+    const st = shadowRootState.get(this);
+    if (!st) throw new TypeError("Illegal invocation");
+    return st.delegatesFocus;
+  },
+  set: function (v) {
+    const st = shadowRootState.get(this);
+    if (st) st.delegatesFocus = v;
+  },
+  configurable: true,
+  enumerable: true,
+});
+Object.defineProperty(ShadowRoot.prototype, "serializable", {
+  get: function () {
+    const st = shadowRootState.get(this);
+    if (!st) throw new TypeError("Illegal invocation");
+    return st.serializable;
+  },
+  set: function (v) {
+    const st = shadowRootState.get(this);
+    if (st) st.serializable = v;
+  },
+  configurable: true,
+  enumerable: true,
+});
+Object.defineProperty(ShadowRoot.prototype, "clonable", {
+  get: function () {
+    const st = shadowRootState.get(this);
+    if (!st) throw new TypeError("Illegal invocation");
+    return st.clonable;
+  },
+  set: function (v) {
+    const st = shadowRootState.get(this);
+    if (st) st.clonable = v;
+  },
+  configurable: true,
+  enumerable: true,
+});
+Object.defineProperty(ShadowRoot.prototype, "_nid", {
+  get: function () {
+    const st = shadowRootState.get(this);
+    return st ? st.nid : undefined;
+  },
+  set: function (v) {
+    const st = shadowRootState.get(this);
+    if (st) st.nid = v;
+  },
+  configurable: true,
+  enumerable: false,
 });
 Object.defineProperty(ShadowRoot.prototype, "_children", {
   get: function () {

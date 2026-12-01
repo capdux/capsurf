@@ -608,7 +608,20 @@ function RadioNodeList(itemsOrGetter) {
       ownKeys: function (target) {
         const l = getItems();
         const keys = [];
-        for (let i = 0; i < l.length; i++) keys.push(String(i));
+        const seen = new Set();
+        for (let i = 0; i < l.length; i++) {
+          const k = String(i);
+          keys.push(k);
+          seen.add(k);
+        }
+        const targetKeys = Reflect.ownKeys(target);
+        for (let i = 0; i < targetKeys.length; i++) {
+          const k = targetKeys[i];
+          if (!seen.has(k)) {
+            seen.add(k);
+            keys.push(k);
+          }
+        }
         return keys;
       },
       getOwnPropertyDescriptor: function (target, prop) {

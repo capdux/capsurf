@@ -135,6 +135,9 @@ pub struct MockFixtures {
         if (std.mem.indexOf(u8, path_or_url, "euckr-child.html") != null) {
             return "text/html; charset=euc-kr";
         }
+        if (std.mem.indexOf(u8, path_or_url, "latin1.css") != null) {
+            return "text/css; charset=iso-8859-15";
+        }
         if (std.mem.indexOf(u8, path_or_url, "/slow-css") != null) {
             return "text/css; charset=utf-8";
         }
@@ -233,6 +236,8 @@ pub struct MockFixtures {
             target_name = "ce-mixin-chunk.js";
         } else if (std.mem.eql(u8, filename, "euckr-child.html")) {
             target_name = "euckr-child.html.bin";
+        } else if (std.mem.eql(u8, filename, "latin1.css")) {
+            target_name = "latin1.css.bin";
         }
 
         // 1. Try relative path: test/e2e/page/<filename>
@@ -375,6 +380,40 @@ pub struct MockFixtures {
         } else if (b_pos := std.mem.indexOfScalar(u8, extra_headers, '{')) {
             start_pos = b_pos + 1;
         } else {
+            let line_it = std.mem.splitScalar(u8, extra_headers, '\n');
+            while (raw_line := line_it.next()) {
+                const line = std.mem.trim(u8, raw_line, " \t\r");
+                if (line.len == 0) continue;
+                if (colon := std.mem.indexOfScalar(u8, line, ':')) {
+                    const raw_k = std.mem.trim(u8, line[0..colon], " \t");
+                    const raw_v = std.mem.trim(u8, line[colon + 1 ..], " \t");
+                    let lk_buf: [128]u8 = undefined;
+                    if (raw_k.len == 0 || raw_k.len >= lk_buf.len) continue;
+                    let ki: usize = 0;
+                    while (ki < raw_k.len) : (ki += 1) {
+                        lk_buf[ki] = std.ascii.toLower(raw_k[ki]);
+                    }
+                    const lk = lk_buf[0..raw_k.len];
+                    if (std.mem.startsWith(u8, lk, "x-kitesurf-")) continue;
+                    if (std.mem.eql(u8, lk, "user-agent") || std.mem.eql(u8, lk, "accept")) continue;
+                    if (strip_credentials && (std.mem.eql(u8, lk, "authorization") || std.mem.eql(u8, lk, "cookie"))) continue;
+                    if (has_jar_cookie && std.mem.eql(u8, lk, "cookie")) continue;
+                    let val_to_esc = raw_v;
+                    if (std.mem.eql(u8, lk, "referer")) {
+                        if (hash_pos := std.mem.indexOfScalar(u8, raw_v, '#')) {
+                            val_to_esc = raw_v[0..hash_pos];
+                        }
+                    }
+                    let esc_val_buf: [1024]u8 = undefined;
+                    const esc_val = MockFixtures.escapeJson(val_to_esc, &esc_val_buf);
+                    const chunk = std.fmt.bufPrint(
+                        dst[dst_len.*..],
+                        ",\"{s}\":\"{s}\"",
+                        .{ lk, esc_val },
+                    ) catch break;
+                    dst_len.* += chunk.len;
+                }
+            }
             return;
         }
 

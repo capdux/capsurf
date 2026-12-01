@@ -173,6 +173,60 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         checkCase(&passed, &failed, "click on iframe.html", ok);
     }
 
+    // 12. $eval should throw for missing frame
+    if (shouldRunCase(case_filter, "$eval should throw for missing frame")) {
+        * = page.goto(bare_empty_url, GotoOptions{}) catch {};
+        let err_page = false;
+        * = page.evalOnSelector(alloc, "iframe >> internal:control=enter-frame >> canvas", "e => 1") catch { err_page = true; };
+        let err_handle = false;
+        if (body := page.querySelector("body") catch null) {
+            * = body.evalOnSelector(alloc, "iframe >> internal:control=enter-frame >> canvas", "e => 1") catch { err_handle = true; };
+        }
+        checkCase(&passed, &failed, "$eval should throw for missing frame", err_page && err_handle);
+    }
+
+    // 13. $$eval should not throw for missing frame
+    if (shouldRunCase(case_filter, "$$eval should not throw for missing frame")) {
+        * = page.goto(bare_empty_url, GotoOptions{}) catch {};
+        const r1 = page.evalOnSelectorAll(alloc, "iframe >> internal:control=enter-frame >> canvas", "e => e.length") catch "";
+        let ok = std.mem.eql(u8, r1, "0");
+        if (body := page.querySelector("body") catch null) {
+            const r2 = body.evalOnSelectorAll(alloc, "iframe >> internal:control=enter-frame >> canvas", "e => e.length") catch "";
+            if (!std.mem.eql(u8, r2, "0")) ok = false;
+        } else {
+            ok = false;
+        }
+        checkCase(&passed, &failed, "$$eval should not throw for missing frame", ok);
+    }
+
+    // 14. should work for $eval
+    if (shouldRunCase(case_filter, "should work for $eval")) {
+        * = page.goto(empty_url, GotoOptions{}) catch {};
+        const v1 = page.evalOnSelector(alloc, "iframe >> internal:control=enter-frame >> button", "b => b.nodeName") catch "";
+        let ok = std.mem.eql(u8, v1, "BUTTON");
+        if (body := page.querySelector("body") catch null) {
+            const v2 = body.evalOnSelector(alloc, "iframe >> internal:control=enter-frame >> button", "b => b.nodeName") catch "";
+            if (!std.mem.eql(u8, v2, "BUTTON")) ok = false;
+        } else {
+            ok = false;
+        }
+        checkCase(&passed, &failed, "should work for $eval", ok);
+    }
+
+    // 15. should work for $$eval
+    if (shouldRunCase(case_filter, "should work for $$eval")) {
+        * = page.goto(empty_url, GotoOptions{}) catch {};
+        const v1 = page.evalOnSelectorAll(alloc, "iframe >> internal:control=enter-frame >> span", "ss => ss.map(s => s.textContent)") catch "";
+        let ok = std.mem.indexOf(u8, v1, "1") != null && std.mem.indexOf(u8, v1, "2") != null;
+        if (body := page.querySelector("body") catch null) {
+            const v2 = body.evalOnSelectorAll(alloc, "iframe >> internal:control=enter-frame >> span", "ss => ss.map(s => s.textContent)") catch "";
+            if (std.mem.indexOf(u8, v2, "1") == null || std.mem.indexOf(u8, v2, "2") == null) ok = false;
+        } else {
+            ok = false;
+        }
+        checkCase(&passed, &failed, "should work for $$eval", ok);
+    }
+
     return SuiteResult{
         ok: failed == 0,
         passed: passed,

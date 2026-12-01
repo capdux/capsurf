@@ -265,6 +265,12 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
             if (enableFetch(*client)) {
                 if (b := readRetainedImageCount(*client)) {
                     if (navWithFetch(*client, "https://ks.invalid/__fixtures/image-paint.html", 4)) {
+                        const bridge_res = evalWithFetch(
+                            *client,
+                            "(function(){globalThis.__capsurf_fetch_interceptor=function(req){if(req&&req.url==='https://ks.invalid/__fixtures/solid-red.png'){return Promise.resolve({action:'continue',url:'https://ks-other.invalid/__fixtures/solid-red.png?ovr=1'});}return Promise.resolve({action:'continue'});};})()",
+                            4,
+                        ) catch "";
+                        if (bridge_res.len > 0) alloc.free(bridge_res);
                         let tries: usize = 0;
                         while (tries < 100) : (tries += 1) {
                             if (evalContainsWithFetch(*client, "((document.getElementById('a')?.naturalWidth ?? 0) > 0)", "\"value\":true", 4)) break;

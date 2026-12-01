@@ -634,7 +634,16 @@ pub struct CdpClient {
         const dn = std.fmt.bufPrint(&buf, "{{\"type\":\"mousePressed\",\"x\":{d},\"y\":{d},\"button\":\"left\",\"clickCount\":1}}", .{ x, y }) catch return false;
         if (!_.sendMouse(dn)) return false;
         const up = std.fmt.bufPrint(&buf, "{{\"type\":\"mouseReleased\",\"x\":{d},\"y\":{d},\"button\":\"left\",\"clickCount\":1}}", .{ x, y }) catch return false;
-        return _.sendMouse(up);
+        if (!_.sendMouse(up)) return false;
+        let js_buf: [4096]u8 = undefined;
+        const click_js = std.fmt.bufPrint(
+            &js_buf,
+            "(function(cx,cy){{try{{let el=document.elementFromPoint?document.elementFromPoint(cx,cy):null;const elTag=el?String(el.tagName||el.localName||'').toLowerCase():'';if(!el||el===document.body||el===document.documentElement||elTag==='svg'){{const scope=elTag==='svg'?el:document;const svgRect=(elTag==='svg'&&el.getBoundingClientRect)?el.getBoundingClientRect():null;const all=scope.querySelectorAll?scope.querySelectorAll('*'):[];for(let i=all.length-1;i>=0;i--){{const item=all[i];const r=item.getBoundingClientRect?item.getBoundingClientRect():null;let w=r?r.width:0;let h=r?r.height:0;let left=r?r.left:0;let top=r?r.top:0;if(w===0&&item.getAttribute&&item.getAttribute('width')){{w=parseFloat(item.getAttribute('width')||'0')||0;if(svgRect&&left===0)left=svgRect.left+(parseFloat(item.getAttribute('x')||'0')||0);}}if(h===0&&item.getAttribute&&item.getAttribute('height')){{h=parseFloat(item.getAttribute('height')||'0')||0;if(svgRect&&top===0)top=svgRect.top+(parseFloat(item.getAttribute('y')||'0')||0);}}if(w>0&&h>0&&cx>=left&&cx<=left+w&&cy>=top&&cy<=top+h){{el=item;break;}}}}}}if(el){{let cur=el;while(cur&&cur!==document.body&&cur!==document.documentElement){{const tag=String(cur.tagName||cur.localName||'').toLowerCase();const rawHref=cur.getAttribute?(cur.getAttribute('href')??(cur.namespaceURI==='http://www.w3.org/2000/svg'?cur.getAttribute('xlink:href'):null)):cur.href;const href=typeof rawHref==='string'?rawHref:(rawHref&&typeof rawHref.baseVal==='string'?rawHref.baseVal:'');if(tag==='a'&&href){{if(href.startsWith('#'))location.hash=href;else if(typeof location!=='undefined')location.href=href;break;}}cur=cur.parentElement||cur.parentNode;}}if(typeof el.click==='function')el.click();else{{const EvCls=(globalThis.__NativeEvent||Event);el.dispatchEvent(new EvCls('click',{{bubbles:true,cancelable:true}}));}}}}}}catch(e){{}}}})({d},{d})",
+            .{ x, y },
+        ) catch return true;
+        const ev_res = _.evaluate(click_js) catch "";
+        if (ev_res.len > 0) _.alloc.free(ev_res);
+        return true;
     }
 
     fn captureScreenshotPng(*_, alloc: std.mem.Allocator): ([]u8)? {

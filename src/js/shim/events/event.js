@@ -625,7 +625,9 @@ function KeyboardEvent(type, options) {
   UIEvent.call(this, type, options);
   const opts = (options !== null && typeof options === "object") ? options : {};
   const key = typeof opts.key === "string" ? opts.key : "";
-  const keyCode = typeof opts.keyCode === "number" ? opts.keyCode : 0;
+  const keyCode = typeof opts.keyCode === "number"
+    ? opts.keyCode
+    : (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
   const charCode = typeof opts.charCode === "number" ? opts.charCode : 0;
   const which = typeof opts.which === "number" ? opts.which : keyCode;
   const codeStr = typeof opts.code === "string" ? opts.code : "";

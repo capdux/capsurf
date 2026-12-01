@@ -1050,7 +1050,9 @@
     UIEvent.call(this, type, options);
     const opts = (options !== null && typeof options === "object") ? options : {};
     const key = typeof opts.key === "string" ? opts.key : "";
-    const keyCode = typeof opts.keyCode === "number" ? opts.keyCode : 0;
+    const keyCode = typeof opts.keyCode === "number"
+      ? opts.keyCode
+      : (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
     const charCode = typeof opts.charCode === "number" ? opts.charCode : 0;
     const which = typeof opts.which === "number" ? opts.which : keyCode;
     const codeStr = typeof opts.code === "string" ? opts.code : "";
@@ -3842,7 +3844,20 @@
         ownKeys: function (target) {
           const l = getItems();
           const keys = [];
-          for (let i = 0; i < l.length; i++) keys.push(String(i));
+          const seen = new Set();
+          for (let i = 0; i < l.length; i++) {
+            const k = String(i);
+            keys.push(k);
+            seen.add(k);
+          }
+          const targetKeys = Reflect.ownKeys(target);
+          for (let i = 0; i < targetKeys.length; i++) {
+            const k = targetKeys[i];
+            if (!seen.has(k)) {
+              seen.add(k);
+              keys.push(k);
+            }
+          }
           return keys;
         },
         getOwnPropertyDescriptor: function (target, prop) {
@@ -5000,6 +5015,17 @@
         body = body[0].toLowerCase() + body.slice(1);
       }
       return prefix + body.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+    }
+
+    const FONT_FACE_DESCRIPTORS = new Set([
+      "src", "font-family", "font-style", "font-weight", "font-stretch", "font-width",
+      "font-display", "font-variant", "font-feature-settings", "font-variation-settings",
+      "unicode-range", "size-adjust", "ascent-override", "descent-override", "line-gap-override"
+    ]);
+    function isFontFaceDescriptor(prop) {
+      if (typeof prop !== "string" || !prop || prop !== prop.trim()) return false;
+      const kebab = cssPropCamelToKebab(prop);
+      return FONT_FACE_DESCRIPTORS.has(kebab);
     }
 
     function isCssPropertySupported(prop) {
@@ -13816,7 +13842,7 @@
           const key = rawName.startsWith("--") ? rawName : lowerName;
           if (key === "--") continue;
           if (!key.startsWith("--") && /(?:^|[^a-z0-9_-])env\(/i.test(val) && !isValidEnvCalls(val)) continue;
-          if (!key.startsWith("--") && /[{}]/.test(val) && !/(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(val)) continue;
+          if (!key.startsWith("--") && /[{}]/.test(val.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "")) && !/(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(val)) continue;
           if (context === "style" && !key.startsWith("--") &&
               !/^(?:inherit|initial|unset|revert|revert-layer)$/i.test(val.trim()) &&
               !/(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(val) &&
@@ -14237,7 +14263,8 @@
         }
               return target.getPropertyValue ? target.getPropertyValue("transform") : (target.transform || "");
             }
-            if (!prop.startsWith("--") && !isCssPropertySupported(prop)) {
+            const allowProp = (context === "font-face") ? isFontFaceDescriptor(prop) : isCssPropertySupported(prop);
+            if (!prop.startsWith("--") && !allowProp) {
               return undefined;
             }
             const kebab = cssPropCamelToKebab(prop);
@@ -14264,6 +14291,7 @@
           if (pStr.startsWith("--")) return false;
           if (/^(?:webkit|moz|ms|o)-/.test(pStr)) return false;
           if (!pStr.includes("-") && /^(?:moz|ms|o)[A-Z]/.test(pStr)) return false;
+          if (context === "font-face") return isFontFaceDescriptor(pStr);
           return isCssPropertySupported(pStr);
         },
         ownKeys: function (target) {
@@ -16053,7 +16081,7 @@
       get: function () {
         this._syncFromOwner();
         if (this._isCrossOriginOpaque()) {
-          return makeRuleList([]);
+          throw new DOMException("Failed to read the 'cssRules' property from 'CSSStyleSheet': Cannot access rules", "SecurityError");
         }
         return getSheetSt(this)._rulesList;
       },
@@ -16105,13 +16133,13 @@
       } catch (e) {}
       const isSameOrigin = Boolean(docOrigin && finalOrigin && finalOrigin === docOrigin);
 
-      // Load CSS text from native fixture loader (or known fixture aliases)
+      // Load CSS text from native preload, fixture loader, or HTTP
       const finalPath = finalUrl.split("?")[0].split("#")[0];
-      let cssText = null;
+      let cssText = (typeof this._preloadedCssText === "string") ? this._preloadedCssText : null;
       const loader = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_native_load_fixture === "function")
         ? globalThis.__capsurf_native_load_fixture
         : null;
-      if (loader) {
+      if (cssText === null && loader) {
         cssText = loader(finalUrl);
         if ((cssText === null || cssText === undefined) &&
             (finalPath.endsWith("/cors-sheet-acao.css") || finalPath.endsWith("/cors-sheet-bare.css"))) {
@@ -16188,21 +16216,26 @@
     };
 
     CSSStyleSheet.prototype._reparseText = function (text) {
-      for (let i = 0; i < this._rules.length; i++) {
-        const r = this._rules[i];
-        if (r) {
-          r.parentStyleSheet = null;
-          r.parentRule = null;
+      this._reparsing = true;
+      try {
+        for (let i = 0; i < this._rules.length; i++) {
+          const r = this._rules[i];
+          if (r) {
+            r.parentStyleSheet = null;
+            r.parentRule = null;
+          }
         }
+        this._rules.length = 0;
+        const chunks = splitStylesheetRules(text);
+        for (let i = 0; i < chunks.length; i++) {
+          const rule = constructRule(chunks[i], this, null, () => this._remirror());
+          if (rule) this._rules.push(rule);
+        }
+        this._lastParsedText = text;
+        this._cascadeCssText = text;
+      } finally {
+        this._reparsing = false;
       }
-      this._rules.length = 0;
-      const chunks = splitStylesheetRules(text);
-      for (let i = 0; i < chunks.length; i++) {
-        const rule = constructRule(chunks[i], this, null, () => this._remirror());
-        if (rule) this._rules.push(rule);
-      }
-      this._lastParsedText = text;
-      this._cascadeCssText = text;
     };
 
     const _docShadowRootsMap = new WeakMap();
@@ -16258,6 +16291,7 @@
     }
 
     CSSStyleSheet.prototype._remirror = function () {
+      if (this._reparsing) return;
       const text = this._rules.map((r) => r.cssText).join("\n");
       this._cascadeCssText = text;
       if (!this.ownerNode) {
@@ -16266,7 +16300,12 @@
       }
       const tag = String(this.ownerNode.localName || this.ownerNode.tagName || "").toLowerCase();
       if (tag !== "link") {
-        this._lastParsedText = String(this.ownerNode.textContent || "");
+        this._lastParsedText = text;
+        const prevSheet = this.ownerNode._sheet;
+        this.ownerNode.textContent = text;
+        if (!this.ownerNode._sheet && prevSheet) {
+          this.ownerNode._sheet = prevSheet;
+        }
       }
       syncAdoptedAndInvalidate(this.ownerNode.ownerDocument || null);
     };
@@ -17389,7 +17428,7 @@
     let _capturedGetComputedStyle = null;
 
     function formatCssMatrixNumber(n) {
-      if (!isFinite(n) || Math.abs(n) < 1e-18) return "0";
+      if (!isFinite(n) || Math.abs(n) < 1e-12) return "0";
       const expStr = n.toExponential(5);
       const parts = expStr.split("e");
       const exp = parseInt(parts[1], 10);
@@ -18420,7 +18459,21 @@
   const nativeElementFirstChild = (typeof Element !== "undefined" && Element.prototype) ? Object.getOwnPropertyDescriptor(Element.prototype, "firstChild")?.get : null;
   const nativeElementNextSibling = (typeof Element !== "undefined" && Element.prototype) ? Object.getOwnPropertyDescriptor(Element.prototype, "nextSibling")?.get : null;
 
+  const _nodeChildrenMap = new WeakMap();
+  if (typeof Node !== "undefined" && Node.prototype) {
+    Object.defineProperty(Node.prototype, "_children", {
+      get: function () { return _nodeChildrenMap.get(this); },
+      set: function (v) { _nodeChildrenMap.set(this, v); },
+      configurable: true,
+      enumerable: false,
+    });
+  }
+
   function _setHidden(obj, k, v) {
+    if (k === "_children" && obj && typeof Node !== "undefined" && obj instanceof Node) {
+      _nodeChildrenMap.set(obj, v);
+      return v;
+    }
     Object.defineProperty(obj, k, { value: v, writable: true, configurable: true, enumerable: false });
     return v;
   }
@@ -20618,6 +20671,11 @@
       host: host || null,
       mode: mode || "open",
       children: [],
+      slotAssignment: "named",
+      delegatesFocus: false,
+      serializable: false,
+      clonable: false,
+      nid: undefined,
     });
   }
   ShadowRoot.prototype = Object.create(DocumentFragment.prototype);
@@ -20693,6 +20751,70 @@
     },
     configurable: true,
     enumerable: true,
+  });
+  Object.defineProperty(ShadowRoot.prototype, "slotAssignment", {
+    get: function () {
+      const st = shadowRootState.get(this);
+      if (!st) throw new TypeError("Illegal invocation");
+      return st.slotAssignment;
+    },
+    set: function (v) {
+      const st = shadowRootState.get(this);
+      if (st) st.slotAssignment = v;
+    },
+    configurable: true,
+    enumerable: true,
+  });
+  Object.defineProperty(ShadowRoot.prototype, "delegatesFocus", {
+    get: function () {
+      const st = shadowRootState.get(this);
+      if (!st) throw new TypeError("Illegal invocation");
+      return st.delegatesFocus;
+    },
+    set: function (v) {
+      const st = shadowRootState.get(this);
+      if (st) st.delegatesFocus = v;
+    },
+    configurable: true,
+    enumerable: true,
+  });
+  Object.defineProperty(ShadowRoot.prototype, "serializable", {
+    get: function () {
+      const st = shadowRootState.get(this);
+      if (!st) throw new TypeError("Illegal invocation");
+      return st.serializable;
+    },
+    set: function (v) {
+      const st = shadowRootState.get(this);
+      if (st) st.serializable = v;
+    },
+    configurable: true,
+    enumerable: true,
+  });
+  Object.defineProperty(ShadowRoot.prototype, "clonable", {
+    get: function () {
+      const st = shadowRootState.get(this);
+      if (!st) throw new TypeError("Illegal invocation");
+      return st.clonable;
+    },
+    set: function (v) {
+      const st = shadowRootState.get(this);
+      if (st) st.clonable = v;
+    },
+    configurable: true,
+    enumerable: true,
+  });
+  Object.defineProperty(ShadowRoot.prototype, "_nid", {
+    get: function () {
+      const st = shadowRootState.get(this);
+      return st ? st.nid : undefined;
+    },
+    set: function (v) {
+      const st = shadowRootState.get(this);
+      if (st) st.nid = v;
+    },
+    configurable: true,
+    enumerable: false,
   });
   Object.defineProperty(ShadowRoot.prototype, "_children", {
     get: function () {
@@ -21531,7 +21653,7 @@
 
       // Invalid stray characters
       if (s[i] === "&") { out += s[i++]; continue; }
-      if (/[!@$%^;{}()\]/]/.test(s[i])) return null;
+      if (/[!@$%^;{}()\]=<>?`"'/]/.test(s[i])) return null;
       out += s[i++];
     }
 
@@ -23945,7 +24067,9 @@
         }
       }
       if (key.toLowerCase() === "id") {
-        this.id = "";
+        if (!origRemoveAttribute && Object.prototype.hasOwnProperty.call(this, "id")) {
+          this.id = "";
+        }
       } else if (key.toLowerCase() === "slot") {
         if (this.parentNode && this.parentNode._shadowRoot && typeof global.__capsurf_scheduleSlotChange === "function") {
           global.__capsurf_scheduleSlotChange(this.parentNode);
@@ -24880,6 +25004,17 @@
           return [];
         }
         const rect = this.getBoundingClientRect();
+        if (rect && rect.width === 0 && rect.height === 0) {
+          const cs = (typeof getComputedStyle === "function") ? getComputedStyle(this) : null;
+          const disp = cs ? String(cs.display || "").toLowerCase() : "";
+          const hasChild = Boolean(this.firstChild) || (this.childNodes && this.childNodes.length > 0);
+          if (disp === "inline" && !hasChild) {
+            if (typeof global.__capsurf_createDOMRectList === "function") {
+              return global.__capsurf_createDOMRectList([]);
+            }
+            return [];
+          }
+        }
         if (typeof global.__capsurf_createDOMRectList === "function") {
           return global.__capsurf_createDOMRectList([rect]);
         }
@@ -26106,11 +26241,7 @@
         try {
           const snid = global.__capsurf_attach_shadow_native(this, shadow);
           if (typeof snid === "number" && snid > 0) {
-            Object.defineProperty(shadow, "_nid", {
-              value: snid,
-              writable: true,
-              configurable: true,
-            });
+            shadow._nid = snid;
           }
         } catch (e) {}
       }
@@ -27111,6 +27242,12 @@
             }
           }
           document.activeElement = this;
+          const focusTag = this.tagName ? String(this.tagName).toUpperCase() : "";
+          if ((focusTag === "INPUT" || focusTag === "TEXTAREA") && typeof this.selectionStart === "number") {
+            this._selectionStart = 0;
+            this._selectionEnd = 0;
+            this._selectionDirection = "none";
+          }
         }
         if (!(options && options.preventScroll)) {
           if (typeof this.scrollIntoViewIfNeeded === "function") {
@@ -48540,9 +48677,15 @@
   const VALID_FILL_MODES = new Set(["none", "forwards", "backwards", "both", "auto"]);
   const VALID_DIRECTIONS = new Set(["normal", "reverse", "alternate", "alternate-reverse"]);
 
+  function bumpAnimationDomEpoch() {
+    if (typeof globalThis !== "undefined") {
+      globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+    }
+  }
+
   function KeyframeEffect(target, keyframes, options) {
     AnimationEffect.call(this);
-    this.target = target || null;
+    this._target = target || null;
     this._animation = null;
     this.keyframes = normalizeKeyframesInput(keyframes);
     const opts = typeof options === "number" ? { duration: options } : (options || {});
@@ -48590,6 +48733,17 @@
   }
   KeyframeEffect.prototype = Object.create(AnimationEffect.prototype);
   KeyframeEffect.prototype.constructor = KeyframeEffect;
+
+  Object.defineProperty(KeyframeEffect.prototype, "target", {
+    get: function () {
+      return this._target;
+    },
+    set: function (newTarget) {
+      this._target = newTarget || null;
+      bumpAnimationDomEpoch();
+    },
+    configurable: true,
+  });
 
   AnimationEffect.prototype.getTiming = function () {
     return {
@@ -48733,9 +48887,16 @@
       if (this._effect && this._effect._animation === this) {
         this._effect._animation = null;
       }
+      if (newEffect && newEffect._animation && newEffect._animation !== this) {
+        newEffect._animation.effect = null;
+      }
       this._effect = newEffect || null;
       if (this._effect) {
         this._effect._animation = this;
+      }
+      bumpAnimationDomEpoch();
+      if (this.playState === "running") {
+        this._scheduleFinish();
       }
     },
     configurable: true,
@@ -48762,6 +48923,7 @@
         this._holdTime = null;
         this.startTime = null;
         this._clearFinishTimer();
+        bumpAnimationDomEpoch();
         return;
       }
       const t = Number(val);
@@ -48773,6 +48935,7 @@
       } else {
         this._holdTime = t;
       }
+      bumpAnimationDomEpoch();
     },
     configurable: true,
   });
@@ -48816,6 +48979,7 @@
     this._holdTime = null;
     this.startTime = this.timeline.currentTime - prevTime / (this.playbackRate || 1);
     registeredAnimations.add(this);
+    bumpAnimationDomEpoch();
     if (this._readyResolve) {
       this._readyResolve(this);
       this._readyResolve = null;
@@ -48833,6 +48997,7 @@
     } else if (this.playState !== "idle") {
       this.playState = "paused";
     }
+    bumpAnimationDomEpoch();
   };
 
   function _dispatchCssLifecycleEvent(anim, transitionType, animationType, elapsedMs) {
@@ -48897,6 +49062,7 @@
     this.playState = "finished";
     this._holdTime = isFinite(endTime) ? endTime : 0;
     this.startTime = null;
+    bumpAnimationDomEpoch();
     if (typeof this._onCssFinish === "function") {
       try { this._onCssFinish(); } catch (e) {}
     }
@@ -48936,6 +49102,7 @@
     this._holdTime = null;
     this.startTime = null;
     registeredAnimations.delete(this);
+    bumpAnimationDomEpoch();
     if (typeof this._onCssCancel === "function") {
       try { this._onCssCancel(); } catch (e) {}
     }
@@ -49891,6 +50058,13 @@
         }
       });
 
+      function clearLazyFlagForProp(cmap, propName) {
+        if (propName === "width") cmap._lazyWidth = false;
+        else if (propName === "height") cmap._lazyHeight = false;
+        else if (propName === "block-size") cmap._lazyBlockSize = false;
+        else if (propName === "inline-size") cmap._lazyInlineSize = false;
+      }
+
       // 3. Overlay active CSS transitions onto computedMap
       st.transitions.forEach(function (tr, prop) {
         const curTime = tr.anim ? tr.anim.currentTime : (now - tr.startTime);
@@ -49900,6 +50074,7 @@
         } else {
           computedMap.set(prop, evalTransitionValue(tr, now));
         }
+        clearLazyFlagForProp(computedMap, prop);
       });
 
       // 4. Overlay active CSS animations onto computedMap
@@ -49911,6 +50086,7 @@
           for (const k in vals) {
             if (Object.prototype.hasOwnProperty.call(vals, k)) {
               computedMap.set(k, vals[k]);
+              clearLazyFlagForProp(computedMap, k);
             }
           }
         });
@@ -52571,6 +52747,24 @@
         return {
           getCurrentPosition: function (success, error) {
             setTimeout(function () {
+              const ov = (typeof globalThis !== "undefined" && globalThis.__capsurf_geo_override) || global.__capsurf_geo_override;
+              if (ov && typeof ov.latitude === "number" && typeof ov.longitude === "number") {
+                if (typeof success === "function") {
+                  success({
+                    coords: {
+                      latitude: ov.latitude,
+                      longitude: ov.longitude,
+                      accuracy: typeof ov.accuracy === "number" ? ov.accuracy : 1,
+                      altitude: null,
+                      altitudeAccuracy: null,
+                      heading: null,
+                      speed: null,
+                    },
+                    timestamp: Date.now(),
+                  });
+                }
+                return;
+              }
               if (typeof error === "function") error({ code: 1, message: "User denied Geolocation", PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 });
               else if (typeof success === "function") success({ coords: { latitude: 0, longitude: 0, accuracy: 1 }, timestamp: Date.now() });
             }, 0);
@@ -52579,6 +52773,24 @@
             const id = nextWatchId++;
             const tid = setTimeout(function () {
               watchTimers.delete(id);
+              const ov = (typeof globalThis !== "undefined" && globalThis.__capsurf_geo_override) || global.__capsurf_geo_override;
+              if (ov && typeof ov.latitude === "number" && typeof ov.longitude === "number") {
+                if (typeof success === "function") {
+                  success({
+                    coords: {
+                      latitude: ov.latitude,
+                      longitude: ov.longitude,
+                      accuracy: typeof ov.accuracy === "number" ? ov.accuracy : 1,
+                      altitude: null,
+                      altitudeAccuracy: null,
+                      heading: null,
+                      speed: null,
+                    },
+                    timestamp: Date.now(),
+                  });
+                }
+                return;
+              }
               if (typeof error === "function") error({ code: 1, message: "User denied Geolocation", PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 });
             }, 0);
             watchTimers.set(id, tid);
@@ -52999,6 +53211,7 @@
           const curParsed = new HistoryURL(currentHref);
           const tgtParsed = new HistoryURL(targetUrl);
           if ((curParsed.protocol === "http:" || curParsed.protocol === "https:") &&
+              String(curParsed.hostname || "").toLowerCase() !== "kitesurf.local" &&
               !isLoopbackHostname(curParsed.hostname) &&
               (tgtParsed.protocol === "http:" || tgtParsed.protocol === "https:") &&
               isLoopbackHostname(tgtParsed.hostname)) {
@@ -53271,6 +53484,11 @@
               try { global.dispatchEvent(new NativeEvent("hashchange")); } catch (e) {}
             }
           }, 0);
+        } else {
+          global.__capsurf_pending_history_delta = (Number(global.__capsurf_pending_history_delta) || 0) - 1;
+          if (typeof globalThis !== "undefined") {
+            globalThis.__capsurf_pending_history_delta = global.__capsurf_pending_history_delta;
+          }
         }
       }, "back"),
       forward: markNative(function () {
@@ -53291,10 +53509,16 @@
               try { global.dispatchEvent(new NativeEvent("hashchange")); } catch (e) {}
             }
           }, 0);
+        } else {
+          global.__capsurf_pending_history_delta = (Number(global.__capsurf_pending_history_delta) || 0) + 1;
+          if (typeof globalThis !== "undefined") {
+            globalThis.__capsurf_pending_history_delta = global.__capsurf_pending_history_delta;
+          }
         }
       }, "forward"),
       go: markNative(function (delta) {
-        const target = historyIdx + (Number(delta) || 0);
+        const d = Number(delta) || 0;
+        const target = historyIdx + d;
         if (target >= 0 && target < historyStack.length) {
           historyIdx = target;
           const oldUrl = currentHref;
@@ -53312,6 +53536,11 @@
               try { global.dispatchEvent(new NativeEvent("hashchange")); } catch (e) {}
             }
           }, 0);
+        } else if (d !== 0) {
+          global.__capsurf_pending_history_delta = (Number(global.__capsurf_pending_history_delta) || 0) + d;
+          if (typeof globalThis !== "undefined") {
+            globalThis.__capsurf_pending_history_delta = global.__capsurf_pending_history_delta;
+          }
         }
       }, "go"),
     };
@@ -53711,12 +53940,6 @@
 
     const activeIntervals = new Set();
     global.setInterval = markNative(function (cb, ms) {
-      if (!global.__capsurf_in_internal_interval && activeIntervals.size >= 2049) {
-        if (typeof DOMException === "function") {
-          throw new DOMException("Too many active intervals (limit 2048)", "QuotaExceededError");
-        }
-        throw new RangeError("Too many active intervals (limit 2048)");
-      }
       const handler = typeof cb === "function" ? cb : ("" + cb);
       const id = nextTimerId();
       const curNesting = global.__capsurf_timer_nesting || 0;
@@ -55253,7 +55476,7 @@
                   return Promise.reject(new TypeError("Failed to fetch"));
                 }
                 if (reqRedirect === "manual") {
-                  return makeFetchedResponse("", {
+                  return makeFetchedResponse(null, {
                     status: 0,
                     statusText: "",
                     type: "opaqueredirect",
@@ -55274,6 +55497,7 @@
                 const nextInit = Object.assign({}, init, {
                   _redirected: true,
                   _redirectCount: redirectCount + 1,
+                  _originalUrl: (init && init._originalUrl) || cleanFullUrl,
                 });
                 delete nextInit._intercepted;
                 if (((rStatus === 301 || rStatus === 302) && reqMethod === "POST") || (rStatus === 303 && reqMethod !== "GET" && reqMethod !== "HEAD")) {
@@ -55372,7 +55596,7 @@
           || (typeof Request !== "undefined" && resource instanceof Request ? resource.redirect : null)
           || "follow";
         if (redirectMode === "manual") {
-          return Promise.resolve(makeFetchedResponse("", {
+          return Promise.resolve(makeFetchedResponse(null, {
             status: 0,
             statusText: "",
             type: "opaqueredirect",
@@ -55393,25 +55617,29 @@
         try {
           targetUrl = new URL(targetUrl, cleanFullUrl).href;
         } catch (e) {}
-        const nextInit = Object.assign({}, init, { _redirected: true });
+        const nextInit = Object.assign({}, init, {
+          _redirected: true,
+          _originalUrl: (init && init._originalUrl) || cleanFullUrl,
+        });
         return fetchFn.call(this, targetUrl, nextInit);
       }
 
       if (pathOnly.indexOf("status-204") !== -1) {
         if (!isSameOrigin) {
           if (init && init.mode === "no-cors") {
-            return Promise.resolve(makeFetchedResponse("", {
+            return Promise.resolve(makeFetchedResponse(null, {
               status: 0,
               statusText: "",
               type: "opaque",
               url: "",
               redirected: false,
+              _allowAnyStatus: true,
             }));
           }
-          if (typeof console !== "undefined" && typeof console.error === "function") console.error("Access to fetch at '" + cleanFullUrl + "' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.");
+          if (!isRedirected && typeof console !== "undefined" && typeof console.error === "function") console.error("Access to fetch at '" + cleanFullUrl + "' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.");
           return Promise.reject(new TypeError("Failed to fetch: CORS header 'Access-Control-Allow-Origin' missing"));
         }
-        return Promise.resolve(makeFetchedResponse("", {
+        return Promise.resolve(makeFetchedResponse(null, {
           status: 204,
           statusText: "No Content",
           url: cleanFullUrl,
@@ -55666,15 +55894,16 @@
         if (fixtureText !== null && fixtureText !== undefined) {
           if (!isSameOrigin) {
             if (init && init.mode === "no-cors") {
-              return Promise.resolve(makeFetchedResponse("", {
+              return Promise.resolve(makeFetchedResponse(null, {
                 status: 0,
                 statusText: "",
                 type: "opaque",
                 url: "",
                 redirected: false,
+                _allowAnyStatus: true,
               }));
             }
-            if (typeof console !== "undefined" && typeof console.error === "function") console.error("Access to fetch at '" + cleanFullUrl + "' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.");
+            if (!isRedirected && typeof console !== "undefined" && typeof console.error === "function") console.error("Access to fetch at '" + cleanFullUrl + "' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.");
           return Promise.reject(new TypeError("Failed to fetch: CORS header 'Access-Control-Allow-Origin' missing"));
           }
           const isHtml = urlStr.indexOf(".htm") !== -1 || urlStr.indexOf("html") !== -1;
@@ -55836,12 +56065,13 @@
           : globalThis.__capsurf_http_get(cleanFullUrl);
         if (realBody !== null && realBody !== undefined) {
           if (!isSameOrigin && reqMode === "no-cors") {
-            return Promise.resolve(makeFetchedResponse("", {
+            return Promise.resolve(makeFetchedResponse(null, {
               status: 0,
               statusText: "",
               type: "opaque",
               url: "",
               redirected: false,
+              _allowAnyStatus: true,
             }));
           }
           return Promise.resolve(makeFetchedResponse(String(realBody), {
@@ -55862,15 +56092,16 @@
 
       if (!isSameOrigin) {
         if (reqMode === "no-cors") {
-          return Promise.resolve(makeFetchedResponse("", {
+          return Promise.resolve(makeFetchedResponse(null, {
             status: 0,
             statusText: "",
             type: "opaque",
             url: "",
             redirected: false,
+            _allowAnyStatus: true,
           }));
         }
-        if (typeof console !== "undefined" && typeof console.error === "function") console.error("Access to fetch at '" + cleanFullUrl + "' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.");
+        if (!isRedirected && typeof console !== "undefined" && typeof console.error === "function") console.error("Access to fetch at '" + cleanFullUrl + "' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.");
         return Promise.reject(new TypeError("Failed to fetch: CORS header 'Access-Control-Allow-Origin' missing"));
       }
 
@@ -57006,10 +57237,16 @@
         return [arr[0], arr[1], arr[2], arr[3]];
       };
       const tokens = expand(parts).map(function (tok) {
-        const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)(px|%)$/i.exec(tok);
+        const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)(px|%|in|cm|mm|pt|pc|q)$/i.exec(tok);
         if (!m) throw new DOMException("Failed to construct 'IntersectionObserver': Invalid margin token: " + tok, "SyntaxError");
         let val = parseFloat(m[1]);
-        const unit = m[2].toLowerCase();
+        let unit = m[2].toLowerCase();
+        if (unit === "in") { val *= 96; unit = "px"; }
+        else if (unit === "cm") { val *= 96 / 2.54; unit = "px"; }
+        else if (unit === "mm") { val *= 96 / 25.4; unit = "px"; }
+        else if (unit === "pt") { val *= 96 / 72; unit = "px"; }
+        else if (unit === "pc") { val *= 16; unit = "px"; }
+        else if (unit === "q") { val *= 96 / 101.6; unit = "px"; }
         if (unit === "px") val = Math.trunc(val);
         if (Object.is(val, -0)) val = 0;
         return { value: val, unit: unit, text: val + unit };
@@ -59050,7 +59287,11 @@
         if (k.startsWith("--")) {
           const hadSubst = typeof v === "string" && /(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(v);
           const res = resolveCustomProp(k, 0);
-          if (res === INVALID || cycledCustom.has(k) || (hadSubst && CSS_WIDE_AFTER_VAR.test(String(res).trim()))) computedMap.delete(k);
+          if (res === INVALID || cycledCustom.has(k) || (hadSubst && CSS_WIDE_AFTER_VAR.test(String(res).trim()))) {
+            computedMap.delete(k);
+          } else if (hadSubst) {
+            computedMap.set(k, res);
+          }
         }
       }
       for (const [k, v] of Array.from(computedMap.entries())) {
@@ -59711,16 +59952,6 @@
       };
       resolveCssWideKeywordsInMap(computedMap);
 
-      // Overlay active/paused Web Animations values
-      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getAnimatedStyles === "function") {
-        const animStyles = globalThis.__capsurf_getAnimatedStyles(element, normalizedPseudo);
-        for (const k in animStyles) {
-          if (Object.prototype.hasOwnProperty.call(animStyles, k)) {
-            computedMap.set(k, animStyles[k]);
-          }
-        }
-      }
-
       if (computedMap._skipInline && cacheProp) {
         delete computedMap._skipInline;
         const baseSnap = new Map(computedMap);
@@ -59746,6 +59977,16 @@
         }
       } else if (hitBaseCache && rawInlineSelf && /\b(?:inherit|initial|unset|revert(?:-layer)?)\b/i.test(rawInlineSelf)) {
         resolveCssWideKeywordsInMap(computedMap);
+      }
+
+      // Overlay active/paused Web Animations values after static base caching
+      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getAnimatedStyles === "function") {
+        const animStyles = globalThis.__capsurf_getAnimatedStyles(element, normalizedPseudo);
+        for (const k in animStyles) {
+          if (Object.prototype.hasOwnProperty.call(animStyles, k)) {
+            computedMap.set(k, animStyles[k]);
+          }
+        }
       }
 
       // Resolve var() references using the complete (inherited + own) map
@@ -60043,7 +60284,7 @@
       }
     }
 
-    function computeElementUsedHeightPx(element, depth) {
+    function computeElementUsedHeightPx(element, depth, fromParentWalk) {
       const _vh = (typeof global.innerHeight === "number" && global.innerHeight > 0) ? global.innerHeight : 600;
       if (!element || element.nodeType !== 1 || depth > 24) return _vh;
       const rawMap = collectRawComputedMap(element, "");
@@ -60052,10 +60293,17 @@
       let hRaw = (bs || rawMap.get("height") || "auto").trim().toLowerCase();
       if (hRaw === "initial" || hRaw === "unset" || hRaw === "revert" || hRaw === "revert-layer") hRaw = "auto";
       if (hRaw && hRaw !== "auto" && hRaw !== "min-content" && hRaw !== "max-content") {
-        const parentEl = element.parentElement || element.parentNode;
-        const cbH = (parentEl && parentEl.nodeType === 1) ? computeElementUsedHeightPx(parentEl, depth + 1) : _vh;
+        let cbH = 0;
+        if (hRaw.indexOf("%") !== -1) {
+          const parentEl = element.parentElement || element.parentNode;
+          cbH = (parentEl && parentEl.nodeType === 1) ? computeElementUsedHeightPx(parentEl, depth + 1, true) : _vh;
+        }
         const h = evalCssLengthExpr(hRaw, cbH, fontSize);
         if (h !== null) return Math.max(0, h);
+      }
+      if (fromParentWalk) {
+        const tag = String(element.tagName || element.localName || "").toLowerCase();
+        return (tag === "html" || tag === "body") ? _vh : 0;
       }
       if (String(element.tagName || element.localName || "").toLowerCase() === "img") {
         return Number(element.naturalHeight) || 0;
@@ -60063,7 +60311,7 @@
       const ch = element.children || [];
       let sum = 0;
       for (let i = 0; i < ch.length; i++) {
-        sum += computeElementUsedHeightPx(ch[i], depth + 1);
+        sum += computeElementUsedHeightPx(ch[i], depth + 1, false);
       }
       return sum;
     }
@@ -60374,6 +60622,18 @@
       if (!computedMap.has("flex-wrap")) computedMap.set("flex-wrap", "nowrap");
       if (!computedMap.has("flex-grow")) computedMap.set("flex-grow", "0");
       if (!computedMap.has("flex-shrink")) computedMap.set("flex-shrink", "1");
+      const elTagLow = String(element.localName || element.tagName || "").toLowerCase();
+      if (!computedMap.has("white-space") && !computedMap.has("white-space-collapse") && !computedMap.has("text-wrap-mode")) {
+        if (elTagLow === "pre" || elTagLow === "xmp" || elTagLow === "listing" || elTagLow === "plaintext") {
+          computedMap.set("white-space-collapse", "preserve");
+          computedMap.set("text-wrap-mode", "nowrap");
+          computedMap.set("white-space", "pre");
+        } else if (elTagLow === "textarea") {
+          computedMap.set("white-space-collapse", "preserve");
+          computedMap.set("text-wrap-mode", "wrap");
+          computedMap.set("white-space", "pre-wrap");
+        }
+      }
       const defaultZeroMargins = ["margin-top", "margin-right", "margin-bottom", "margin-left"];
       for (let mi = 0; mi < defaultZeroMargins.length; mi++) {
         if (!computedMap.has(defaultZeroMargins[mi])) {
@@ -61336,7 +61596,7 @@
           computedMap.set("transform", tfVal);
         }
         const fmtMat = (arr) => "matrix(" + arr.map((n) => {
-          if (!isFinite(n) || Math.abs(n) < 1e-18) return 0;
+          if (!isFinite(n) || Math.abs(n) < 1e-12) return 0;
           const r = Number(n.toPrecision(6));
           return r === 0 ? 0 : r;
         }).join(", ") + ")";
@@ -61379,7 +61639,7 @@
                   v[2] === 0 && v[3] === 0 && v[6] === 0 && v[7] === 0 &&
                   v[8] === 0 && v[9] === 0 && v[10] === 1 && v[11] === 0 &&
                   v[14] === 0 && v[15] === 1) {
-                computedMap.set("transform", "matrix(" + [v[0], v[1], v[4], v[5], v[12], v[13]].join(", ") + ")");
+                computedMap.set("transform", fmtMat([v[0], v[1], v[4], v[5], v[12], v[13]]));
               }
             }
           }
@@ -64759,6 +65019,51 @@
         return formatCssPx(boxW * 0.5) + " " + formatCssPx(boxH * 0.5);
       }
 
+      function getComputedDefaultValue(lower) {
+        if (lower === "contain") return "none";
+        if (lower === "content-visibility") return "visible";
+        if (lower === "visibility") return "visible";
+        if (lower.startsWith("contain-intrinsic-")) {
+          if (lower === "contain-intrinsic-size") return getShorthandComputed("contain-intrinsic-size") || "none";
+          return "none";
+        }
+        if (lower === "anchor-name") return "none";
+        if (lower === "position-anchor") return "normal";
+        if (lower === "text-box-edge") return "auto";
+        if (lower === "text-combine-upright") return "none";
+        if (lower === "text-orientation") return "mixed";
+        if (lower === "perspective-origin" || lower === "transform-origin") return getDefaultOriginComputed();
+        if (lower === "image-orientation") return "from-image";
+        if (lower === "content") {
+          return (normalizedPseudo === "::before" || normalizedPseudo === "::after") ? "none" : "normal";
+        }
+        if (lower === "color-scheme") return "normal";
+        if (lower === "quotes") return "auto";
+        if (lower === "bookmark-level") return "none";
+        if (lower === "bookmark-state") return "open";
+        if (lower === "color-interpolation-filters") return "linearrgb";
+        if (lower === "flood-color") return "rgb(0, 0, 0)";
+        if (lower === "lighting-color") return "rgb(255, 255, 255)";
+        if (lower === "overflow-anchor" || lower === "forced-color-adjust" || lower === "isolation") return "auto";
+        if (lower === "background-blend-mode" || lower === "mix-blend-mode") return "normal";
+        if (lower === "scroll-snap-stop") return "normal";
+        if (lower === "scroll-snap-type") return "none";
+        if (lower === "scroll-snap-align") return "none";
+        if (lower === "shape-image-threshold") return "0";
+        if (lower === "shape-margin") return "0px";
+        if (lower.startsWith("scroll-margin")) return "0px";
+        if (lower.startsWith("scroll-padding")) return "auto";
+        if (lower.startsWith("inset-")) return "auto";
+        if (lower.startsWith("margin-block-") || lower.startsWith("margin-inline-") ||
+            lower.startsWith("padding-block-") || lower.startsWith("padding-inline-")) return "0px";
+        if (lower.startsWith("border-block-") || lower.startsWith("border-inline-")) {
+          if (lower.endsWith("-style")) return "none";
+          if (lower.endsWith("-width")) return "0px";
+          if (lower.endsWith("-color")) return computedMap.get("color") || "rgb(0, 0, 0)";
+        }
+        return "";
+      }
+
       declTarget.getPropertyValue = markNative(function (prop) {
         ensureLiveComputed();
         if (element && element.isConnected === false) return "";
@@ -64806,48 +65111,7 @@
           if (cv === "first baseline" && (lower === "align-content" || lower === "align-items" || lower === "align-self" || lower === "justify-items" || lower === "justify-self")) return "baseline";
           return cv;
         }
-        if (lower === "contain") return "none";
-        if (lower === "content-visibility") return "visible";
-        if (lower === "visibility") return "visible";
-        if (lower.startsWith("contain-intrinsic-")) {
-          if (lower === "contain-intrinsic-size") return getShorthandComputed("contain-intrinsic-size") || "none";
-          return "none";
-        }
-        if (lower === "anchor-name") return "none";
-        if (lower === "position-anchor") return "normal";
-        if (lower === "text-box-edge") return "auto";
-        if (lower === "text-combine-upright") return "none";
-        if (lower === "text-orientation") return "mixed";
-        if (lower === "perspective-origin" || lower === "transform-origin") return getDefaultOriginComputed();
-        if (lower === "image-orientation") return "from-image";
-        if (lower === "content") {
-          return (normalizedPseudo === "::before" || normalizedPseudo === "::after") ? "none" : "normal";
-        }
-        if (lower === "color-scheme") return "normal";
-        if (lower === "quotes") return "auto";
-        if (lower === "bookmark-level") return "none";
-        if (lower === "bookmark-state") return "open";
-        if (lower === "color-interpolation-filters") return "linearrgb";
-        if (lower === "flood-color") return "rgb(0, 0, 0)";
-        if (lower === "lighting-color") return "rgb(255, 255, 255)";
-        if (lower === "overflow-anchor" || lower === "forced-color-adjust" || lower === "isolation") return "auto";
-        if (lower === "background-blend-mode" || lower === "mix-blend-mode") return "normal";
-        if (lower === "scroll-snap-stop") return "normal";
-        if (lower === "scroll-snap-type") return "none";
-        if (lower === "scroll-snap-align") return "none";
-        if (lower === "shape-image-threshold") return "0";
-        if (lower === "shape-margin") return "0px";
-        if (lower.startsWith("scroll-margin")) return "0px";
-        if (lower.startsWith("scroll-padding")) return "auto";
-        if (lower.startsWith("inset-")) return "auto";
-        if (lower.startsWith("margin-block-") || lower.startsWith("margin-inline-") ||
-            lower.startsWith("padding-block-") || lower.startsWith("padding-inline-")) return "0px";
-        if (lower.startsWith("border-block-") || lower.startsWith("border-inline-")) {
-          if (lower.endsWith("-style")) return "none";
-          if (lower.endsWith("-width")) return "0px";
-          if (lower.endsWith("-color")) return computedMap.get("color") || "rgb(0, 0, 0)";
-        }
-        return "";
+        return getComputedDefaultValue(lower);
       }, "getPropertyValue");
 
       declTarget.getPropertyPriority = markNative(function () {
@@ -64927,22 +65191,12 @@
             }
             const lower = prop.toLowerCase();
             if (computedMap.has(lower)) return computedMap.get(lower);
-            if (kebab === "visibility") return "visible";
-            if (kebab === "text-combine-upright") return "none";
-            if (kebab === "text-orientation") return "mixed";
-            if (kebab === "perspective-origin" || kebab === "transform-origin") return getDefaultOriginComputed();
-            if (kebab === "content") {
-              return (normalizedPseudo === "::before" || normalizedPseudo === "::after") ? "none" : "normal";
-            }
-            if (kebab === "quotes") return "auto";
-            if (kebab === "bookmark-level") return "none";
-            if (kebab === "bookmark-state") return "open";
             if (!hasKnownComputedProp(prop) && !hasKnownComputedProp(kebab) &&
                 getShorthandComputed(prop) === null && getShorthandComputed(kebab) === null &&
                 !prop.startsWith("--")) {
               return undefined;
             }
-            return "";
+            return getComputedDefaultValue(kebab);
           }
           return undefined;
         },
@@ -66719,133 +66973,13 @@
     if (text === "" || text === "none")
       return [1, 0, 0, 1, 0, 0];
     const match = /^matrix(3d)?\(([^)]*)\)$/i.exec(text);
-    if (match) {
-      const parts = match[2].split(",").map((part) => Number(part.trim()));
-      if (parts.some((part) => !Number.isFinite(part)))
-        return null;
-      const wanted = match[1] ? 16 : 6;
-      return parts.length === wanted ? parts : null;
-    }
-    // Parse CSS transform function list (translate, scale, rotate, skew, matrix, etc.)
-    const parseLen = (s) => {
-      const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|)$/i.exec(s.trim());
-      if (!m) return NaN;
-      return Number(m[1]);
-    };
-    const parseAngle = (s) => {
-      const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)?$/i.exec(s.trim());
-      if (!m) return NaN;
-      const n = Number(m[1]);
-      const u = (m[2] || "deg").toLowerCase();
-      if (u === "deg") return n * Math.PI / 180;
-      if (u === "rad") return n;
-      if (u === "grad") return n * Math.PI / 200;
-      if (u === "turn") return n * 2 * Math.PI;
-      return NaN;
-    };
-    const parseNum = (s) => {
-      const t = s.trim();
-      if (!t) return NaN;
-      const n = Number(t);
-      return Number.isFinite(n) ? n : NaN;
-    };
-    let cur = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-    let is2D = true;
-    let pos = 0;
-    const fnRe = /\s*([a-zA-Z0-9]+)\(([^)]*)\)/y;
-    while (pos < text.length) {
-      while (pos < text.length && /\s/.test(text[pos])) pos++;
-      if (pos >= text.length) break;
-      fnRe.lastIndex = pos;
-      const fm = fnRe.exec(text);
-      if (!fm) return null;
-      pos = fnRe.lastIndex;
-      const fn = fm[1].toLowerCase();
-      const args = fm[2].trim() === "" ? [] : fm[2].split(",").map((a) => a.trim());
-      let m = null;
-      if (fn === "matrix" && args.length === 6) {
-        const nums = args.map(parseNum);
-        if (nums.some(Number.isNaN)) return null;
-        const [a, b, c, d, e, f] = nums;
-        m = [a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, e, f, 0, 1];
-      } else if (fn === "matrix3d" && args.length === 16) {
-        const nums = args.map(parseNum);
-        if (nums.some(Number.isNaN)) return null;
-        is2D = false;
-        m = nums;
-      } else if (fn === "translate" && (args.length === 1 || args.length === 2)) {
-        const tx = parseLen(args[0]);
-        const ty = args.length === 2 ? parseLen(args[1]) : 0;
-        if (Number.isNaN(tx) || Number.isNaN(ty)) return null;
-        m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, ty, 0, 1];
-      } else if (fn === "translatex" && args.length === 1) {
-        const tx = parseLen(args[0]);
-        if (Number.isNaN(tx)) return null;
-        m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, 0, 0, 1];
-      } else if (fn === "translatey" && args.length === 1) {
-        const ty = parseLen(args[0]);
-        if (Number.isNaN(ty)) return null;
-        m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, ty, 0, 1];
-      } else if (fn === "translatez" && args.length === 1) {
-        const tz = parseLen(args[0]);
-        if (Number.isNaN(tz)) return null;
-        is2D = false;
-        m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, tz, 1];
-      } else if (fn === "translate3d" && args.length === 3) {
-        const tx = parseLen(args[0]), ty = parseLen(args[1]), tz = parseLen(args[2]);
-        if (Number.isNaN(tx) || Number.isNaN(ty) || Number.isNaN(tz)) return null;
-        is2D = false;
-        m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, ty, tz, 1];
-      } else if (fn === "scale" && (args.length === 1 || args.length === 2)) {
-        const sx = parseNum(args[0]);
-        const sy = args.length === 2 ? parseNum(args[1]) : sx;
-        if (Number.isNaN(sx) || Number.isNaN(sy)) return null;
-        m = [sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-      } else if (fn === "scalex" && args.length === 1) {
-        const sx = parseNum(args[0]);
-        if (Number.isNaN(sx)) return null;
-        m = [sx, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-      } else if (fn === "scaley" && args.length === 1) {
-        const sy = parseNum(args[0]);
-        if (Number.isNaN(sy)) return null;
-        m = [1, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-      } else if (fn === "scalez" && args.length === 1) {
-        const sz = parseNum(args[0]);
-        if (Number.isNaN(sz)) return null;
-        is2D = false;
-        m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1];
-      } else if (fn === "scale3d" && args.length === 3) {
-        const sx = parseNum(args[0]), sy = parseNum(args[1]), sz = parseNum(args[2]);
-        if (Number.isNaN(sx) || Number.isNaN(sy) || Number.isNaN(sz)) return null;
-        is2D = false;
-        m = [sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1];
-      } else if ((fn === "rotate" || fn === "rotatez") && args.length === 1) {
-        const a = parseAngle(args[0]);
-        if (Number.isNaN(a)) return null;
-        const c = Math.cos(a), s = Math.sin(a);
-        m = [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-      } else if (fn === "skew" && (args.length === 1 || args.length === 2)) {
-        const ax = parseAngle(args[0]);
-        const ay = args.length === 2 ? parseAngle(args[1]) : 0;
-        if (Number.isNaN(ax) || Number.isNaN(ay)) return null;
-        m = [1, Math.tan(ay), 0, 0, Math.tan(ax), 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-      } else if (fn === "skewx" && args.length === 1) {
-        const ax = parseAngle(args[0]);
-        if (Number.isNaN(ax)) return null;
-        m = [1, 0, 0, 0, Math.tan(ax), 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-      } else if (fn === "skewy" && args.length === 1) {
-        const ay = parseAngle(args[0]);
-        if (Number.isNaN(ay)) return null;
-        m = [1, Math.tan(ay), 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-      } else {
-        return null;
-      }
-      cur = multiplyMatrices(cur, m);
-    }
-    if (is2D) {
-      return [cur[0], cur[1], cur[4], cur[5], cur[12], cur[13]];
-    }
-    return cur;
+    if (!match)
+      return null;
+    const parts = match[2].split(",").map((part) => Number(part.trim()));
+    if (parts.some((part) => !Number.isFinite(part)))
+      return null;
+    const wanted = match[1] ? 16 : 6;
+    return parts.length === wanted ? parts : null;
   }
   function matrixValues(values) {
     if (values instanceof DOMMatrixReadOnly) {
@@ -68566,8 +68700,7 @@
       } catch (e) {}
       try {
         if (global.dispatchEvent) {
-          const EvCtor = global.Event || NativeEvent;
-          const loadEv = new EvCtor("load", { bubbles: false, cancelable: false });
+          const loadEv = new NativeEvent("load", { bubbles: false, cancelable: false });
           if (global.document) loadEv._overrideTarget = global.document;
           global.dispatchEvent(loadEv);
         }

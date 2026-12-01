@@ -214,7 +214,35 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 9. should work when owner frame detaches
     if (shouldRunCase(case_filter, "should work when owner frame detaches")) {
-        checkCase(&passed, &failed, "should work when owner frame detaches", false, "GAP: FrameLocator missing in packages/playwright");
+        * = page.setContent("<div id='root'></div>") catch {};
+        * = page.evaluate(
+            "(() => {" ++
+            "const iframe = document.createElement('iframe');" ++
+            "iframe.src = 'data:text/html,<body>hello from iframe</body>';" ++
+            "document.body.append(iframe);" ++
+            "const target = document.createElement('button');" ++
+            "target.textContent = 'Click me';" ++
+            "target.id = 'target';" ++
+            "target.addEventListener('click', () => window._clicked = true);" ++
+            "document.body.appendChild(target);" ++
+            "const closeButton = document.createElement('button');" ++
+            "closeButton.textContent = 'close';" ++
+            "closeButton.id = 'close';" ++
+            "closeButton.addEventListener('click', () => iframe.remove());" ++
+            "document.body.appendChild(closeButton);" ++
+            "})()",
+        ) catch "";
+        let st = HandlerState{ page: page };
+        const frame_body_loc = page.frameLocator("iframe").locator("body");
+        page.addLocatorHandler(frame_body_loc, onSimpleCount, unsafe { @intFromPtr(&st) }) catch {};
+        defer page.removeLocatorHandler(frame_body_loc);
+
+        const triggered = page.runLocatorHandlers();
+        page.locator("#target").click() catch {};
+        const iframe_cnt = page.locator("iframe").count() catch 99;
+        const clk = page.evaluate("window._clicked") catch "";
+        const ok = triggered == 1 && st.called == 1 && iframe_cnt == 0 && std.mem.indexOf(u8, clk, "true") != null;
+        checkCase(&passed, &failed, "should work when owner frame detaches", ok, "owner frame detach handler failed");
     }
 
     // 10. should work with times: option

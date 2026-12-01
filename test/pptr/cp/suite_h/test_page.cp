@@ -147,8 +147,10 @@ pub fn runPageSuite(port: u16, http_port: u16, user_data_dir: []const u8, case_f
         page.addScriptTag(script_url, true) catch {};
         page.addScriptTag("window.__inline_script = 123;", false) catch {};
         page.addStyleTag("body { color: rgb(1, 2, 3); }", false) catch {};
-        const r1 = page.evaluate("window.__loaded_script === true && window.__inline_script === 123", &ebuf) catch EvaluateResult{};
-        const r2 = page.evaluate("getComputedStyle(document.body).color", &ebuf) catch EvaluateResult{};
+        let ebuf1: [64]u8 = undefined;
+        let ebuf2: [64]u8 = undefined;
+        const r1 = page.evaluate("window.__loaded_script === true && window.__inline_script === 123", &ebuf1) catch EvaluateResult{};
+        const r2 = page.evaluate("getComputedStyle(document.body).color", &ebuf2) catch EvaluateResult{};
         const ok = (std.mem.eql(u8, r1.value_json, "true") && std.mem.indexOf(u8, r2.value_json, "1, 2, 3") != null);
         checkCase(ok, "8. Page.addScriptTag & addStyleTag", *passed, *failed);
     }
@@ -157,9 +159,11 @@ pub fn runPageSuite(port: u16, http_port: u16, user_data_dir: []const u8, case_f
     if (matchCase(case_filter, "exposeFunction")) {
         page.goto(empty_url, GoToOptions{}) catch {};
         page.exposeFunction("computeDouble") catch {};
-        const r1 = page.evaluate("typeof window.computeDouble", &ebuf) catch EvaluateResult{};
+        let ebuf1: [64]u8 = undefined;
+        let ebuf2: [64]u8 = undefined;
+        const r1 = page.evaluate("typeof window.computeDouble", &ebuf1) catch EvaluateResult{};
         page.removeExposedFunction("computeDouble") catch {};
-        const r2 = page.evaluate("typeof window.computeDouble", &ebuf) catch EvaluateResult{};
+        const r2 = page.evaluate("typeof window.computeDouble", &ebuf2) catch EvaluateResult{};
         const ok = (std.mem.indexOf(u8, r1.value_json, "function") != null && std.mem.indexOf(u8, r2.value_json, "undefined") != null);
         checkCase(ok, "9. Page.exposeFunction & removeExposedFunction", *passed, *failed);
     }

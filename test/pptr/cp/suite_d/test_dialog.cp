@@ -195,10 +195,8 @@ pub fn runDialogSuite(port: u16, http_port: u16, user_data_dir: []const u8, case
             let ubuf: [128]u8 = undefined;
             const empty_url = std.fmt.bufPrint(&ubuf, "http://127.0.0.1:{d}/empty.html", .{http_port}) catch "";
             if (empty_url.len > 0 && (page.goto(empty_url, GoToOptions{}) catch null) != null) {
-                const b2_opt = Puppeteer.connect(alloc, browser.wsEndpoint()) catch null;
-                if (b2_opt != null) {
-                    let browser2 = b2_opt.?;
-                    defer browser2.deinit();
+                let b2_opt = Puppeteer.connect(alloc, browser.wsEndpoint()) catch null;
+                if (*browser2 := b2_opt) {
                     if (browser2.isConnected()) {
                         state.reset(true, "cross-conn");
                         let ebuf: [256]u8 = undefined;

@@ -751,12 +751,14 @@ pub struct CssHandler {
                 }
             }
             const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
-            const sheet = StyleSheet.parse(full_css, session.viewport_width, session.dark_color_scheme);
+            let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
+            defer if (sheet_ptr != null) std.heap.c_allocator.destroy(sheet_ptr.?);
             const count = @max(@as(usize, 1), session.doc.nodeCount());
             let styles = session.allocator.alloc(ComputedStyle, count) catch null;
             defer if (styles != null) session.allocator.free(styles.?);
-            if (styles != null) {
-                Cascade.computeStyles(&session.doc, &sheet, styles.?, 16.0);
+            if (sheet_ptr != null && styles != null) {
+                StyleSheet.parseInto(sheet_ptr.?, full_css, session.viewport_width, session.dark_color_scheme);
+                Cascade.computeStyles(&session.doc, sheet_ptr.?, styles.?, 16.0);
             }
 
             let style = ComputedStyle{};

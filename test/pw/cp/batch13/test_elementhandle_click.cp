@@ -7,6 +7,16 @@ pub struct SuiteResult {
     failed: u32 = 0,
 }
 
+fn evalBoolTrue(res: []const u8): bool {
+    return std.mem.indexOf(u8, res, "\"value\":true") != null;
+}
+
+fn evalStrEq(res: []const u8, expected: []const u8): bool {
+    let pat_buf: [256]u8 = undefined;
+    const pat = std.fmt.bufPrint(&pat_buf, "\"value\":\"{s}\"", .{expected}) catch return false;
+    return std.mem.indexOf(u8, res, pat) != null;
+}
+
 fn shouldRunCase(filter: []const u8, name: []const u8): bool {
     if (filter.len == 0) return true;
     return std.mem.indexOf(u8, name, filter) != null;
@@ -70,7 +80,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
                 defer btn.dispose() catch {};
                 btn.click() catch {};
                 const res = page.evaluate("window['result']") catch "";
-                ok = std.mem.eql(u8, res, "Clicked");
+                ok = evalStrEq(res, "Clicked");
             }
         }
         checkCase(*passed, *failed, "should work", ok);
@@ -86,7 +96,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
                 defer btn.dispose() catch {};
                 btn.click() catch {};
                 const res = page.evaluate("window['result']") catch "";
-                ok = std.mem.eql(u8, res, "Clicked");
+                ok = evalStrEq(res, "Clicked");
             }
         }
         checkCase(*passed, *failed, "should work with Node removed", ok);
@@ -104,7 +114,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
                     defer el.dispose() catch {};
                     el.click() catch {};
                     const res = page.evaluate("clicked") catch "";
-                    ok = std.mem.eql(u8, res, "true");
+                    ok = evalBoolTrue(res);
                 }
             }
         }
@@ -127,7 +137,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
                 defer el.dispose() catch {};
                 el.click() catch {};
                 const res = page.evaluate("window['result']") catch "";
-                ok = std.mem.eql(u8, res, "Clicked outer");
+                ok = evalStrEq(res, "Clicked outer");
             }
         }
         checkCase(*passed, *failed, "should work for TextNodes", ok);
@@ -223,7 +233,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
                 defer btn.dispose() catch {};
                 btn.dblclick() catch {};
                 const res = page.evaluate("window.dbl") catch "";
-                ok = std.mem.eql(u8, res, "true");
+                ok = evalBoolTrue(res);
             }
         }
         checkCase(*passed, *failed, "should double click the button", ok);

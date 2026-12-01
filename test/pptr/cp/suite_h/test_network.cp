@@ -239,9 +239,11 @@ pub fn runNetworkSuite(port: u16, http_port: u16, user_data_dir: []const u8, cas
     if (matchCase(case_filter, "setOfflineMode")) {
         let ok = false;
         page.setOfflineMode(true) catch {};
-        const r1 = page.evaluate("navigator.onLine", &ebuf) catch EvaluateResult{};
+        let ebuf1: [64]u8 = undefined;
+        let ebuf2: [64]u8 = undefined;
+        const r1 = page.evaluate("navigator.onLine", &ebuf1) catch EvaluateResult{};
         page.setOfflineMode(false) catch {};
-        const r2 = page.evaluate("navigator.onLine", &ebuf) catch EvaluateResult{};
+        const r2 = page.evaluate("navigator.onLine", &ebuf2) catch EvaluateResult{};
         if (std.mem.eql(u8, r1.value_json, "false") && std.mem.eql(u8, r2.value_json, "true")) {
             ok = true;
         }

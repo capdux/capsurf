@@ -4443,6 +4443,12 @@ pub struct LayoutTree {
             while (ai < abs_count) : (ai += 1) {
                 _.layoutFlexAbsChild(doc, styles, pstyle, is_row, abs_children[ai], content_x, content_y, container_w, container_h);
             }
+            if (pstyle.overflow_visible && pstyle.display.isInlineFlex()) {
+                const pbox_bh = _.boxes.items[@as(usize, parent_id)].borderBoxHeight();
+                if (pbox_bh > 0.0) {
+                    _.boxes.items[@as(usize, parent_id)].baseline_offset = @min(pbox_bh, pbox_bh * 0.5 + pstyle.naturalAscent() * 0.5);
+                }
+            }
             return;
         }
 
@@ -4820,7 +4826,7 @@ pub struct LayoutTree {
         const pstyle_flex = &styles[@as(usize, parent_id)];
         if (pstyle_flex.overflow_visible && pstyle_flex.display.isInlineFlex()) {
             const pbox_y = _.boxes.items[@as(usize, parent_id)].rect.y;
-            const pbox_h = _.boxes.items[@as(usize, parent_id)].rect.height;
+            const pbox_h = _.boxes.items[@as(usize, parent_id)].borderBoxHeight();
             let fch = doc.nodes.items[@as(usize, LayoutTree.effectiveContentParent(doc, parent_id))].first_child;
             while (fch != NULL_NODE && @as(usize, fch) < doc.nodes.items.len) {
                 const fn_d = &doc.nodes.items[@as(usize, fch)];
@@ -4843,6 +4849,9 @@ pub struct LayoutTree {
                     }
                 }
                 fch = fn_d.next_sibling;
+            }
+            if (_.boxes.items[@as(usize, parent_id)].baseline_offset < 0.0 && pbox_h > 0.0) {
+                _.boxes.items[@as(usize, parent_id)].baseline_offset = @min(pbox_h, pbox_h * 0.5 + pstyle_flex.naturalAscent() * 0.5);
             }
         }
     }

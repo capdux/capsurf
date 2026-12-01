@@ -261,9 +261,13 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         expect(button3).withTimeout(2000).toHaveText("Hello iframe") catch { ok = false; };
         const input1: Locator = fl.getByLabel("Name", false);
         expect(input1).withTimeout(2000).toHaveValue("") catch { ok = false; };
-        * = ok;
-        std.debug.print("[locator_frame] GAP: FrameLocator.getByPlaceholder/getByAltText/getByTitle missing in packages/playwright/src/page.cp\n", .{});
-        checkCase(&passed, &failed, "getBy coverage", false);
+        const input2: Locator = fl.getByPlaceholder("Placeholder", false);
+        expect(input2).withTimeout(2000).toHaveValue("") catch { ok = false; };
+        const input3: Locator = fl.getByAltText("Alternative", false);
+        expect(input3).withTimeout(2000).toHaveValue("") catch { ok = false; };
+        const input4: Locator = fl.getByTitle("Title", false);
+        expect(input4).withTimeout(2000).toHaveValue("") catch { ok = false; };
+        checkCase(&passed, &failed, "getBy coverage", ok);
     }
 
     // 19. wait for hidden should succeed when frame is not in dom
@@ -307,8 +311,12 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 22. frameLocator.owner should work
     if (shouldRunCase(case_filter, "frameLocator.owner should work")) {
-        std.debug.print("[locator_frame] GAP: FrameLocator.owner() missing in packages/playwright/src/page.cp\n", .{});
-        checkCase(&passed, &failed, "frameLocator.owner should work", false);
+        * = page.goto(frame_empty_url, GotoOptions{}) catch {};
+        const fl: FrameLocator = page.frameLocator("iframe");
+        const owner_loc: Locator = fl.owner();
+        let ok = true;
+        expect(owner_loc).withTimeout(2000).toHaveAttribute("name", "frame1") catch { ok = false; };
+        checkCase(&passed, &failed, "frameLocator.owner should work", ok);
     }
 
     return SuiteResult{

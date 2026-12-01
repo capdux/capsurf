@@ -61,6 +61,20 @@ pub struct TreeBuilder {
     frameset_ok: bool = true,
     foster_parenting: bool = false,
 
+    static fn initInPlace(tb: *TreeBuilder, doc: *Document) {
+        tb.doc = doc;
+        tb.mode = InsertionMode.Initial;
+        tb.orig_mode = InsertionMode.Initial;
+        tb.text_tokenizer_state = NextTokenizerState.Data;
+        tb.open_elements_len = 0;
+        tb.active_formatting_len = 0;
+        tb.template_modes_len = 0;
+        tb.head_element = NULL_NODE;
+        tb.form_element = NULL_NODE;
+        tb.frameset_ok = true;
+        tb.foster_parenting = false;
+    }
+
     static fn init(doc: *Document): TreeBuilder {
         return TreeBuilder {
             doc: doc,
@@ -82,12 +96,12 @@ pub struct TreeBuilder {
 
     // Stack of Open Elements Operations
 
-    fn currentNode(): NodeId {
+    fn currentNode(*_): NodeId {
         if (_.open_elements_len == 0) return NULL_NODE;
         return _.open_elements[_.open_elements_len - 1];
     }
 
-    fn currentTag(): HtmlTag {
+    fn currentTag(*_): HtmlTag {
         const nid = _.currentNode();
         if (nid == NULL_NODE || @as(usize, nid) >= _.doc.nodes.items.len) {
             return HtmlTag.Unknown;
@@ -135,7 +149,7 @@ pub struct TreeBuilder {
         }
     }
 
-    fn isElementInStack(nid: NodeId): bool {
+    fn isElementInStack(*_, nid: NodeId): bool {
         let i: usize = 0;
         while (i < _.open_elements_len) : (i += 1) {
             if (_.open_elements[i] == nid) return true;
@@ -143,7 +157,7 @@ pub struct TreeBuilder {
         return false;
     }
 
-    fn findTagInStack(tag: HtmlTag): NodeId {
+    fn findTagInStack(*_, tag: HtmlTag): NodeId {
         let i: usize = 0;
         while (i < _.open_elements_len) : (i += 1) {
             const nid = _.open_elements[i];
@@ -156,7 +170,7 @@ pub struct TreeBuilder {
         return NULL_NODE;
     }
 
-    fn isTagInStack(tag: HtmlTag): bool {
+    fn isTagInStack(*_, tag: HtmlTag): bool {
         return _.findTagInStack(tag) != NULL_NODE;
     }
 
@@ -277,7 +291,7 @@ pub struct TreeBuilder {
         }
     }
 
-    fn isInActiveFormatting(nid: NodeId): bool {
+    fn isInActiveFormatting(*_, nid: NodeId): bool {
         let i: usize = 0;
         while (i < _.active_formatting_len) : (i += 1) {
             if (!_.active_formatting[i].is_marker && _.active_formatting[i].node_id == nid) {
@@ -287,7 +301,7 @@ pub struct TreeBuilder {
         return false;
     }
 
-    fn findInActiveFormatting(nid: NodeId): usize? {
+    fn findInActiveFormatting(*_, nid: NodeId): usize? {
         let i: usize = 0;
         while (i < _.active_formatting_len) : (i += 1) {
             if (!_.active_formatting[i].is_marker && _.active_formatting[i].node_id == nid) {
@@ -343,7 +357,7 @@ pub struct TreeBuilder {
 
     // Scope Checks
 
-    fn inDefaultScope(tag: HtmlTag): bool {
+    fn inDefaultScope(*_, tag: HtmlTag): bool {
         if (_.open_elements_len == 0) return false;
         let i = _.open_elements_len;
         while (i > 0) {
@@ -357,7 +371,7 @@ pub struct TreeBuilder {
         return false;
     }
 
-    fn inDefaultScopeName(tag: HtmlTag, name: []const u8): bool {
+    fn inDefaultScopeName(*_, tag: HtmlTag, name: []const u8): bool {
         if (_.open_elements_len == 0) return false;
         let i = _.open_elements_len;
         while (i > 0) {
@@ -376,7 +390,7 @@ pub struct TreeBuilder {
         return false;
     }
 
-    fn inListItemScope(tag: HtmlTag): bool {
+    fn inListItemScope(*_, tag: HtmlTag): bool {
         if (_.open_elements_len == 0) return false;
         let i = _.open_elements_len;
         while (i > 0) {
@@ -390,7 +404,7 @@ pub struct TreeBuilder {
         return false;
     }
 
-    fn inButtonScope(tag: HtmlTag): bool {
+    fn inButtonScope(*_, tag: HtmlTag): bool {
         if (_.open_elements_len == 0) return false;
         let i = _.open_elements_len;
         while (i > 0) {
@@ -404,7 +418,7 @@ pub struct TreeBuilder {
         return false;
     }
 
-    fn inTableScope(tag: HtmlTag): bool {
+    fn inTableScope(*_, tag: HtmlTag): bool {
         if (_.open_elements_len == 0) return false;
         let i = _.open_elements_len;
         while (i > 0) {
@@ -418,7 +432,7 @@ pub struct TreeBuilder {
         return false;
     }
 
-    fn isElementInDefaultScope(nid: NodeId): bool {
+    fn isElementInDefaultScope(*_, nid: NodeId): bool {
         if (_.open_elements_len == 0) return false;
         let i = _.open_elements_len;
         while (i > 0) {
@@ -455,7 +469,7 @@ pub struct TreeBuilder {
 
     // Node Insertion & Foster Parenting
 
-    fn currentAppropriatePlace(): NodeId {
+    fn currentAppropriatePlace(*_): NodeId {
         if (_.foster_parenting) {
             let i = _.open_elements_len;
             while (i > 0) {
@@ -590,7 +604,7 @@ pub struct TreeBuilder {
         return name;
     }
 
-    fn isInSvgContext(): bool {
+    fn isInSvgContext(*_): bool {
         let idx: usize = _.open_elements_len;
         while (idx > 0) {
             idx -= 1;

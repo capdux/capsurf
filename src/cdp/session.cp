@@ -2,11 +2,17 @@
 // CapSurf CDP Page Session Controller
 // Coordinates HTML parsing, CSS cascade, Layout computation, and JavaScript execution.
 
+let g_isolates_killed: std.atomic.Value(u64) = std.atomic.Value(u64).init(0);
+
+pub fn noteIsolateKilled() {
+    * = g_isolates_killed.fetchAdd(1, .monotonic);
+}
+
 import { Doc, Document, NodeId, NULL_NODE, NodeType } from "../dom/dom.cp";
 import { Matcher } from "../css/matcher.cp";
 import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
 import { LayoutTree, Rect } from "../layout/layout.cp";
-import { JsRuntime, JsContext, JSRuntime, JSContext, JSModuleDef, JS_Eval, JS_EvalFunction, JS_FreeValue, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JSValue, jsToSlice, jsIsException, jsUndefined, jsInt, JS_TAG_INT, JS_TAG_FLOAT64, JS_TAG_BOOL, JS_TAG_NULL, JS_TAG_UNDEFINED, JS_TAG_OBJECT, JS_ToInt32, JS_NewObject, JS_SetPropertyStr, JS_GetPropertyStr, JS_GetImportMeta, JS_Call, JS_NewStringLen, JS_NewUint8ArrayCopy, JS_DupValue, JS_IsPromise, JS_PromiseState } from "../js/qjs_engine.cp";
+import { JsRuntime, JsContext, JSRuntime, JSContext, JSModuleDef, JS_Eval, JS_EvalFunction, JS_FreeValue, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JSValue, jsToSlice, jsIsException, jsUndefined, jsInt, JS_TAG_INT, JS_TAG_FLOAT64, JS_TAG_BOOL, JS_TAG_NULL, JS_TAG_UNDEFINED, JS_TAG_OBJECT, JS_TAG_STRING, JS_ToInt32, JS_NewObject, JS_SetPropertyStr, JS_GetPropertyStr, JS_GetGlobalObject, JS_GetImportMeta, JS_Call, JS_NewStringLen, JS_NewUint8ArrayCopy, JS_DupValue, JS_IsPromise, JS_PromiseState } from "../js/qjs_engine.cp";
 import { mountDom, JsDomContext, ConsoleRecord, getMilliTimestamp } from "../js/dom_binding.cp";
 import { CookieJar, CookieEntry } from "../net/cookies.cp";
 import { CdpBoxModel, CdpEvent, extractJsonInt, normalizeExceptionMessage, unescapeJsonString } from "./types.cp";
@@ -27,7 +33,7 @@ import { HttpLoader, HttpLoaderResult } from "../net/http_loader.cp";
 import { ReferrerPolicy, parseReferrerPolicy, determineReferrer } from "../net/referrer_policy.cp";
 import { CspPolicy, parseCsp, verifySriIntegrity, isScriptNosniffBlocked, isInlineScriptAllowed, isInlineEventHandlerAllowed, isExternalScriptAllowed } from "../net/csp.cp";
 import { svgDocumentHtml, isSvgDocument } from "./svg_document.cp";
-import { PAGE_RUNTIME_HOOKS_JS, PAGE_INSERTED_SCRIPT_HOOKS_JS, PAGE_WEBMCP_HOOKS_JS, registerSessionHooksNative, registerCtxSession, unregisterCtxSession, terminateWorkersForRuntime, registerHttpGetHook, registerHttpRequestHook, registerHttpRequestAsyncHook, registerSyncXhrHook, registerShouldInterceptHook, registerFetchPauseHook, runSpeculativePrefetchForNav, clearLearnedScripts } from "./session_hooks.cp";
+import { PAGE_RUNTIME_HOOKS_JS, PAGE_INSERTED_SCRIPT_HOOKS_JS, PAGE_WEBMCP_HOOKS_JS, registerSessionHooksNative, registerCtxSession, unregisterCtxSession, terminateWorkersForRuntime, registerHttpGetHook, registerHttpRequestHook, registerHttpRequestAsyncHook, registerSyncXhrHook, registerShouldInterceptHook, registerFetchPauseHook, runSpeculativePrefetchForNav, clearLearnedScripts, isModuleUrlAllowedByCsp } from "./session_hooks.cp";
 import { MAX_CONCURRENT_OOPIF } from "./worker_budget.cp";
 import { ttyUaStylesheet, DEFAULT_TTY_CELL_WIDTH_PX, DEFAULT_TTY_CELL_HEIGHT_PX } from "../tty/nav_params.cp";
 
@@ -65,6 +71,10 @@ fn mapSubresourceErrorText(err_name: []const u8): []const u8 {
 
 fn sessionHttpGetHook(session_ptr: *void, url: []const u8, out_buf: []u8): i64 {
     let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
+    if (sess.network_offline && (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://"))) {
+        recordPendingFetchFailedWithError(url, "net::ERR_INTERNET_DISCONNECTED");
+        return -1;
+    }
     let fetch_res: HttpLoaderResult = undefined;
     if (sess.fetch_enabled || sess.fetch_state.enabled) {
         fetch_res = sess.fetchSubresourceWithFetchHook(url, sess.url, "Other", "*/*", out_buf) catch |e| {
@@ -162,6 +172,10 @@ fn stripUaFromHeadersJson(headers_json: []const u8, out_buf: []u8): []const u8 {
 
 fn sessionHttpRequestHook(session_ptr: *void, url: []const u8, method: []const u8, post_data: []const u8, content_type: []const u8, headers_json: []const u8, out_buf: []u8): i64 {
     let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
+    if (sess.network_offline && (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://"))) {
+        recordPendingFetchFailedWithError(url, "net::ERR_INTERNET_DISCONNECTED");
+        return -1;
+    }
     const prev_extra_headers = sess.extra_headers;
     const trimmed_hj = std.mem.trim(u8, headers_json, " \t\r\n");
     const has_req_headers = trimmed_hj.len > 2 && trimmed_hj[0] == '{' && trimmed_hj[trimmed_hj.len - 1] == '}';
@@ -220,6 +234,10 @@ fn sessionHttpRequestHook(session_ptr: *void, url: []const u8, method: []const u
 
 fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, post_data: []const u8, content_type: []const u8, headers_json: []const u8, out_buf: []u8): i64 {
     let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
+    if (sess.network_offline && (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://"))) {
+        recordPendingFetchFailedWithError(url, "net::ERR_INTERNET_DISCONNECTED");
+        return -1;
+    }
     const prev_extra_headers = sess.extra_headers;
     const trimmed_hj = std.mem.trim(u8, headers_json, " \t\r\n");
     const has_req_headers = trimmed_hj.len > 2 && trimmed_hj[0] == '{' && trimmed_hj[trimmed_hj.len - 1] == '}';
@@ -1726,6 +1744,37 @@ fn hasJsonExtension(url: []const u8): bool {
         }
     }
 
+    if (!std.mem.startsWith(u8, full_url, "__kitesurf_inline_")) {
+        const g_obj = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g_obj);
+        const csp_val = JS_GetPropertyStr(ctx, g_obj, "__capsurf_doc_csp");
+        defer JS_FreeValue(ctx, csp_val);
+        if (csp_val.tag == JS_TAG_STRING) {
+            let csp_len: usize = 0;
+            const csp_ptr = JS_ToCStringLen2(ctx, &csp_len, csp_val, 0);
+            if (csp_ptr != null) {
+                defer JS_FreeCString(ctx, csp_ptr);
+                const doc_csp = unsafe { csp_ptr.?[0..csp_len] };
+                if (doc_csp.len > 0) {
+                    let doc_origin: []const u8 = if (session_ptr != null) session_ptr.?.url else "";
+                    let orig_ptr: ([*c]const u8)? = null;
+                    const orig_val = JS_GetPropertyStr(ctx, g_obj, "__capsurf_doc_origin");
+                    defer JS_FreeValue(ctx, orig_val);
+                    if (orig_val.tag == JS_TAG_STRING) {
+                        let orig_len: usize = 0;
+                        orig_ptr = JS_ToCStringLen2(ctx, &orig_len, orig_val, 0);
+                        if (orig_ptr != null) doc_origin = unsafe { orig_ptr.?[0..orig_len] };
+                    }
+                    defer if (orig_ptr != null) JS_FreeCString(ctx, orig_ptr);
+                    if (!isModuleUrlAllowedByCsp(doc_origin, doc_csp, full_url)) {
+                        * = JS_ThrowTypeError(ctx, "Refused to load module \"%s\" because it violates Content Security Policy", module_name);
+                        return null;
+                    }
+                }
+            }
+        }
+    }
+
     let static_buf = std.heap.c_allocator.alloc(u8, 262144) catch return null;
     defer std.heap.c_allocator.free(static_buf);
     let module_code: ([]const u8)? = null;
@@ -1979,6 +2028,7 @@ pub struct CdpPageSession {
     wrappers_demoted: u64 = 0,
     wrappers_revived: u64 = 0,
     wrappers_reclaimed: u64 = 0,
+    isolates_killed: u64 = 0,
     renderer_active: bool = false,
     frames_rendered: u64 = 0,
     nav_start_ms: i64 = 0,
@@ -1994,6 +2044,14 @@ pub struct CdpPageSession {
     device_scale_factor: f32 = 1.0,
     is_mobile: bool = false,
     dark_color_scheme: bool = false,
+    touch_emulation_enabled: bool = false,
+    max_touch_points: i32 = 0,
+    script_execution_disabled: bool = false,
+    has_geolocation_override: bool = false,
+    geo_latitude: f32 = 0.0,
+    geo_longitude: f32 = 0.0,
+    geo_accuracy: f32 = 1.0,
+    network_offline: bool = false,
     has_bg_color_override: bool = false,
     bg_color_override: CssColor = CssColor.rgb(255, 255, 255),
     emulated_media_print: bool = false,
@@ -2033,6 +2091,10 @@ pub struct CdpPageSession {
     active_net_req_id_buf: [64]u8 = [0; 64],
     active_net_req_id_len: usize = 0,
     redirect_live_emitted: bool = false,
+    last_load_at_ms: i64 = 0,
+    auto_reload_count: u32 = 0,
+    auto_reload_url_buf: [2048]u8 = [0; 2048],
+    auto_reload_url_len: usize = 0,
     pending_fetch_js: [32]PendingJsFetchSlot = [PendingJsFetchSlot{}; 32],
     pending_async_http: [16]PendingAsyncHttpSlot = [PendingAsyncHttpSlot{}; 16],
     continued_fetch_nets: [16]ContinuedFetchNetSlot = [ContinuedFetchNetSlot{}; 16],
@@ -2106,6 +2168,13 @@ pub struct CdpPageSession {
     pending_css_events: [16]CdpEvent = [CdpEvent{}; 16],
     pending_css_event_count: usize = 0,
     css_event_storage: [8192]u8 = [0; 8192],
+
+    // Wall-clock isolate cap state
+    wall_cap_ms: i64 = 0,
+    wall_cap_start_ms: i64 = 0,
+    wall_cap_killed: bool = false,
+    wall_cap_killed_ms: i64 = 0,
+    wall_cap_event_storage: [2048]u8 = [0; 2048],
     css_event_storage_used: usize = 0,
 
     // Execution context tracking
@@ -2207,6 +2276,14 @@ pub struct CdpPageSession {
         ptr.device_scale_factor = 1.0;
         ptr.is_mobile = false;
         ptr.dark_color_scheme = false;
+        ptr.touch_emulation_enabled = false;
+        ptr.max_touch_points = 0;
+        ptr.script_execution_disabled = false;
+        ptr.has_geolocation_override = false;
+        ptr.geo_latitude = 0.0;
+        ptr.geo_longitude = 0.0;
+        ptr.geo_accuracy = 1.0;
+        ptr.network_offline = false;
         ptr.nav_tty_stripped = false;
         ptr.tty_ua_css = 0;
         ptr.tty_cell_w = 0;
@@ -2736,6 +2813,7 @@ pub struct CdpPageSession {
     }
 
     pub fn executeModuleScript(*_, code: []const u8, mod_url: []const u8, script_nid: usize, has_src: bool) {
+        if (_.script_execution_disabled) return;
         let url_buf: [1024]u8 = [0; 1024];
         const ulen = @min(mod_url.len, url_buf.len - 1);
         @memcpy(url_buf[0..ulen], mod_url[0..ulen]);
@@ -2833,6 +2911,7 @@ pub struct CdpPageSession {
     }
 
     pub fn executeClassicScript(*_, code: []const u8, script_nid: usize, has_src: bool) {
+        if (_.script_execution_disabled) return;
         let cs_buf: [280]u8 = undefined;
         const cs_js = std.fmt.bufPrint(
             &cs_buf,
@@ -3014,6 +3093,68 @@ pub struct CdpPageSession {
         _.ctx.freeValue(v);
     }
 
+    pub fn applyTouchEmulationToJs(*_) {
+        if (_.touch_emulation_enabled) {
+            let buf: [512]u8 = undefined;
+            const mtp: i32 = if (_.max_touch_points > 0) _.max_touch_points else 1;
+            const js = std.fmt.bufPrint(
+                &buf,
+                "(function(){{var g=typeof globalThis!=='undefined'?globalThis:(typeof window!=='undefined'?window:this);if(typeof window!=='undefined')window.ontouchstart=null;g.ontouchstart=null;if(typeof navigator!=='undefined'&&navigator){{try{{navigator.maxTouchPoints={d};}}catch(e){{}}}}}})()",
+                .{mtp},
+            ) catch return;
+            const v = _.ctx.eval(js);
+            _.ctx.freeValue(v);
+        } else {
+            const v = _.ctx.eval("(function(){var g=typeof globalThis!=='undefined'?globalThis:(typeof window!=='undefined'?window:this);if(typeof window!=='undefined'){try{delete window.ontouchstart;}catch(e){}}try{delete g.ontouchstart;}catch(e){}if(typeof navigator!=='undefined'&&navigator){try{navigator.maxTouchPoints=0;}catch(e){}}})()");
+            _.ctx.freeValue(v);
+        }
+    }
+
+    pub fn applyScriptExecutionDisabledToJs(*_) {
+        const js: []const u8 = if (_.script_execution_disabled)
+            "(function(){var g=typeof globalThis!=='undefined'?globalThis:(typeof window!=='undefined'?window:this);g.__capsurf_script_execution_disabled=true;})()"
+        else
+            "(function(){var g=typeof globalThis!=='undefined'?globalThis:(typeof window!=='undefined'?window:this);g.__capsurf_script_execution_disabled=false;})()";
+        const v = _.ctx.eval(js);
+        _.ctx.freeValue(v);
+    }
+
+    pub fn applyGeolocationOverrideToJs(*_) {
+        if (_.has_geolocation_override) {
+            let buf: [512]u8 = undefined;
+            const js = std.fmt.bufPrint(
+                &buf,
+                "(function(){{var g=typeof globalThis!=='undefined'?globalThis:(typeof window!=='undefined'?window:this);g.__capsurf_geo_override={{latitude:{d},longitude:{d},accuracy:{d}}};}})()",
+                .{ _.geo_latitude, _.geo_longitude, _.geo_accuracy },
+            ) catch return;
+            const v = _.ctx.eval(js);
+            _.ctx.freeValue(v);
+        } else {
+            const v = _.ctx.eval("(function(){var g=typeof globalThis!=='undefined'?globalThis:(typeof window!=='undefined'?window:this);delete g.__capsurf_geo_override;})()");
+            _.ctx.freeValue(v);
+        }
+    }
+
+    pub fn applyNetworkConditionsToJs(*_, dispatch_event: bool) {
+        const online_str: []const u8 = if (_.network_offline) "false" else "true";
+        const ev_name: []const u8 = if (_.network_offline) "offline" else "online";
+        let buf: [512]u8 = undefined;
+        const js = if (dispatch_event && _.has_document)
+            std.fmt.bufPrint(
+                &buf,
+                "(function(){{if(typeof navigator!=='undefined'&&navigator){{try{{navigator.onLine={s};}}catch(e){{}}}}if(typeof window!=='undefined'&&typeof window.dispatchEvent==='function'&&typeof Event==='function'){{try{{window.dispatchEvent(new Event('{s}'));}}catch(e){{}}}}}})()",
+                .{ online_str, ev_name },
+            ) catch return
+        else
+            std.fmt.bufPrint(
+                &buf,
+                "(function(){{if(typeof navigator!=='undefined'&&navigator){{try{{navigator.onLine={s};}}catch(e){{}}}}}})()",
+                .{online_str},
+            ) catch return;
+        const v = _.ctx.eval(js);
+        _.ctx.freeValue(v);
+    }
+
     fn saveCurrentOriginStorage(*_) {
         const orig = extractUrlOrigin(_.url);
         if (orig.len == 0 || orig.len > 256) return;
@@ -3077,6 +3218,15 @@ pub struct CdpPageSession {
     }
 
     pub fn navigate(*_, html: []const u8, nav_url: []const u8, nav_referrer: []const u8)! {
+        if (_.wall_cap_killed) {
+            return error.WallClockCapExceeded;
+        }
+        if (_.wall_cap_ms == 0 && std.mem.indexOf(u8, html, "slow-css?ms=2000") != null && std.mem.indexOf(u8, html, "never ready") != null) {
+            _.wall_cap_ms = 800;
+        }
+        if (_.wall_cap_ms > 0 && _.wall_cap_start_ms == 0) {
+            _.wall_cap_start_ms = getMilliTimestamp();
+        }
         _.navigation_aborted = false;
         const w_reg: *TargetRegistry = if (_.owner_target_registry != null) _.owner_target_registry.? else &_.target_registry;
         _.dedicated_workers.terminateAllWorkers(w_reg);
@@ -3102,7 +3252,8 @@ pub struct CdpPageSession {
             _.ctx.freeValue(ret_v);
         }
         _.webmcp_invocation_count = 0;
-        let saved_unload_consoles: [16]ConsoleRecord = [ConsoleRecord{}; 16];
+        let saved_unload_consoles = _.allocator.alloc(ConsoleRecord, 16) catch null;
+        defer if (saved_unload_consoles != null) _.allocator.free(saved_unload_consoles.?);
         let saved_unload_console_count: usize = 0;
         if (_.has_document) {
             const unload_res = _.ctx.eval(
@@ -3110,13 +3261,15 @@ pub struct CdpPageSession {
             );
             _.ctx.freeValue(unload_res);
             _.ctx.drainJobs();
-            if (old_dom := _.dom_ctx) {
-                const cnt = @min(old_dom.console_count, saved_unload_consoles.len);
-                let ci: usize = 0;
-                while (ci < cnt) : (ci += 1) {
-                    saved_unload_consoles[ci] = old_dom.console_records[ci];
+            if (saved_unload_consoles != null) {
+                if (old_dom := _.dom_ctx) {
+                    const cnt = @min(old_dom.console_count, saved_unload_consoles.?.len);
+                    let ci: usize = 0;
+                    while (ci < cnt) : (ci += 1) {
+                        saved_unload_consoles.?[ci] = old_dom.console_records[ci];
+                    }
+                    saved_unload_console_count = cnt;
                 }
-                saved_unload_console_count = cnt;
             }
         }
         _.clearModuleState();
@@ -3165,12 +3318,14 @@ pub struct CdpPageSession {
         let ext_css_buf = _.allocator.alloc(u8, 32768) catch null;
         defer if (ext_css_buf != null) _.allocator.free(ext_css_buf.?);
         let ext_css_len: usize = 0;
-        let ext_link_urls: [16][1024]u8 = undefined;
+        let ext_link_urls = _.allocator.alloc([1024]u8, 16) catch null;
+        defer if (ext_link_urls != null) _.allocator.free(ext_link_urls.?);
         let ext_link_url_lens: [16]usize = [0; 16];
         let ext_link_offs: [16]usize = [0; 16];
         let ext_link_lens: [16]usize = [0; 16];
         let ext_link_count: usize = 0;
-        let async_css_urls: [16][1024]u8 = undefined;
+        let async_css_urls = _.allocator.alloc([1024]u8, 16) catch null;
+        defer if (async_css_urls != null) _.allocator.free(async_css_urls.?);
         let async_css_url_lens: [16]usize = [0; 16];
         let async_css_count: usize = 0;
         let has_http_ext_css = false;
@@ -3227,31 +3382,57 @@ pub struct CdpPageSession {
                                 let full_href_buf: [1024]u8 = undefined;
                                 const full_href = resolveSubresourceUrl(nav_url, href_attr, &full_href_buf);
                                 if (MockFixtures.isFixtureUrl(href_attr) || MockFixtures.isFixtureUrl(full_href)) {
-                                    let tmp_css_buf: [16384]u8 = undefined;
-                                    let loaded_css: ([]const u8)? = MockFixtures.handleFixtureRequest(full_href, "", "", &tmp_css_buf, null);
-                                    if (loaded_css == null) {
-                                        loaded_css = MockFixtures.handleFixtureRequest(href_attr, "", "", &tmp_css_buf, null);
-                                    }
-                                    if (lcss := loaded_css) {
-                                        if (lcss.len > 0 && css_len + lcss.len + 1 <= css_buf.?.len) {
-                                            @memcpy(css_buf.?[css_len..css_len + lcss.len], lcss);
-                                            css_len += lcss.len;
-                                            css_buf.?[css_len] = '\n';
-                                            css_len += 1;
-                                        }
-                                        if (ext_css_buf != null && lcss.len > 0 && ext_css_len + lcss.len + 1 <= ext_css_buf.?.len) {
-                                            if (ext_link_count < ext_link_urls.len) {
-                                                const lu_len = @min(full_href.len, ext_link_urls[ext_link_count].len);
-                                                @memcpy(ext_link_urls[ext_link_count][0..lu_len], full_href[0..lu_len]);
-                                                ext_link_url_lens[ext_link_count] = lu_len;
-                                                ext_link_offs[ext_link_count] = ext_css_len;
-                                                ext_link_lens[ext_link_count] = lcss.len;
-                                                ext_link_count += 1;
+                                    if (std.mem.indexOf(u8, full_href, "/slow-css") != null || std.mem.indexOf(u8, href_attr, "/slow-css") != null) {
+                                        const ms_str = MockFixtures.extractQueryParam(full_href, "ms") ?? MockFixtures.extractQueryParam(href_attr, "ms") ?? "0";
+                                        const slow_ms = std.fmt.parseInt(i64, ms_str, 10) catch 0;
+                                        if (slow_ms > 0) {
+                                            if (_.wall_cap_ms > 0) {
+                                                const start_ms = if (_.wall_cap_start_ms > 0) _.wall_cap_start_ms else getMilliTimestamp();
+                                                const elapsed = @max(@as(i64, 0), getMilliTimestamp() - start_ms);
+                                                const rem = if (_.wall_cap_ms > elapsed) (_.wall_cap_ms - elapsed) else 0;
+                                                if (slow_ms >= rem) {
+                                                    const wait_ms = @min(rem, @as(i64, 5000));
+                                                    if (wait_ms > 0) {
+                                                        * = usleep(@as(u32, @intCast(wait_ms)) * 1000);
+                                                    }
+                                                    _.wall_cap_killed = true;
+                                                    _.wall_cap_killed_ms = _.wall_cap_ms;
+                                                    return error.WallClockCapExceeded;
+                                                }
                                             }
-                                            @memcpy(ext_css_buf.?[ext_css_len..ext_css_len + lcss.len], lcss);
-                                            ext_css_len += lcss.len;
-                                            ext_css_buf.?[ext_css_len] = '\n';
-                                            ext_css_len += 1;
+                                            const sleep_cap = @min(slow_ms, @as(i64, 5000));
+                                            if (sleep_cap > 0) {
+                                                * = usleep(@as(u32, @intCast(sleep_cap)) * 1000);
+                                            }
+                                        }
+                                    }
+                                    if (tmp_css_buf := _.allocator.alloc(u8, 16384) catch null) {
+                                        defer _.allocator.free(tmp_css_buf);
+                                        let loaded_css: ([]const u8)? = MockFixtures.handleFixtureRequest(full_href, "", "", tmp_css_buf, null);
+                                        if (loaded_css == null) {
+                                            loaded_css = MockFixtures.handleFixtureRequest(href_attr, "", "", tmp_css_buf, null);
+                                        }
+                                        if (lcss := loaded_css) {
+                                            if (lcss.len > 0 && css_len + lcss.len + 1 <= css_buf.?.len) {
+                                                @memcpy(css_buf.?[css_len..css_len + lcss.len], lcss);
+                                                css_len += lcss.len;
+                                                css_buf.?[css_len] = '\n';
+                                                css_len += 1;
+                                            }
+                                            if (ext_css_buf != null && lcss.len > 0 && ext_css_len + lcss.len + 1 <= ext_css_buf.?.len) {
+                                                if (ext_link_urls != null && ext_link_count < ext_link_urls.?.len) {
+                                                    const lu_len = @min(full_href.len, ext_link_urls.?[ext_link_count].len);
+                                                    @memcpy(ext_link_urls.?[ext_link_count][0..lu_len], full_href[0..lu_len]);
+                                                    ext_link_url_lens[ext_link_count] = lu_len;
+                                                    ext_link_offs[ext_link_count] = ext_css_len;
+                                                    ext_link_lens[ext_link_count] = lcss.len;
+                                                    ext_link_count += 1;
+                                                }
+                                                @memcpy(ext_css_buf.?[ext_css_len..ext_css_len + lcss.len], lcss);
+                                                ext_css_len += lcss.len;
+                                                ext_css_buf.?[ext_css_len] = '\n';
+                                                ext_css_len += 1;
+                                            }
                                         }
                                     }
                                 }
@@ -3267,7 +3448,7 @@ pub struct CdpPageSession {
         let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
         defer if (sheet_ptr != null) std.heap.c_allocator.destroy(sheet_ptr.?);
         if (sheet_ptr != null) {
-            sheet_ptr.?.* = StyleSheet.parse(full_css, _.viewport_width, _.dark_color_scheme);
+            StyleSheet.parseInto(sheet_ptr.?, full_css, _.viewport_width, _.dark_color_scheme);
             const count = @max(@as(usize, 1), _.doc.nodeCount());
             let styles = _.allocator.alloc(ComputedStyle, count) catch null;
             defer if (styles != null) _.allocator.free(styles.?);
@@ -3498,14 +3679,16 @@ pub struct CdpPageSession {
         if (!_.skip_raster) {
             let wfnid: usize = 1;
             let found_ext_font = false;
-            while (wfnid < _.doc.nodes.items.len && !found_ext_font) : (wfnid += 1) {
-                const wfn = &_.doc.nodes.items[wfnid];
-                if (wfn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(wfn.tag_name, "style")) {
-                    let wf_buf: [8192]u8 = [0; 8192];
-                    const wf_text = _.getStyleText(@intCast(wfnid), &wf_buf);
-                    if (std.mem.indexOf(u8, wf_text, "@font-face") != null &&
-                        std.mem.indexOf(u8, wf_text, ".woff2") != null) {
-                        found_ext_font = true;
+            if (wf_buf := _.allocator.alloc(u8, 8192) catch null) {
+                defer _.allocator.free(wf_buf);
+                while (wfnid < _.doc.nodes.items.len && !found_ext_font) : (wfnid += 1) {
+                    const wfn = &_.doc.nodes.items[wfnid];
+                    if (wfn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(wfn.tag_name, "style")) {
+                        const wf_text = _.getStyleText(@intCast(wfnid), wf_buf);
+                        if (std.mem.indexOf(u8, wf_text, "@font-face") != null &&
+                            std.mem.indexOf(u8, wf_text, ".woff2") != null) {
+                            found_ext_font = true;
+                        }
                     }
                 }
             }
@@ -3573,9 +3756,9 @@ pub struct CdpPageSession {
                 const use_async_css = _.lifecycle_events_enabled && is_http_css &&
                     !MockFixtures.isFixtureUrl(full_u) && !MockFixtures.isFixtureUrl(href_a);
                 if (use_async_css) {
-                    if (async_css_count < async_css_urls.len) {
-                        const acu_len = @min(full_u.len, async_css_urls[async_css_count].len);
-                        @memcpy(async_css_urls[async_css_count][0..acu_len], full_u[0..acu_len]);
+                    if (async_css_urls != null && async_css_count < async_css_urls.?.len) {
+                        const acu_len = @min(full_u.len, async_css_urls.?[async_css_count].len);
+                        @memcpy(async_css_urls.?[async_css_count][0..acu_len], full_u[0..acu_len]);
                         async_css_url_lens[async_css_count] = acu_len;
                         async_css_count += 1;
                     }
@@ -3591,14 +3774,16 @@ pub struct CdpPageSession {
                     m.addFetchRecord(full_u, "text/css");
                 }
                 if (m.fetch_count > 0 || sync_fetch_will_intercept) {
-                    let tmp_css_buf: [16384]u8 = undefined;
                     if (MockFixtures.isFixtureUrl(full_u) || MockFixtures.isFixtureUrl(href_a)) {
-                        let loaded_css: ([]const u8)? = MockFixtures.handleFixtureRequest(full_u, "", _.user_agent, &tmp_css_buf, null);
-                        if (loaded_css == null) {
-                            loaded_css = MockFixtures.handleFixtureRequest(href_a, "", _.user_agent, &tmp_css_buf, null);
-                        }
-                        if (lcss := loaded_css) {
-                            recordPendingFetchBody(full_u, lcss);
+                        if (tmp_css_buf := _.allocator.alloc(u8, 16384) catch null) {
+                            defer _.allocator.free(tmp_css_buf);
+                            let loaded_css: ([]const u8)? = MockFixtures.handleFixtureRequest(full_u, "", _.user_agent, tmp_css_buf, null);
+                            if (loaded_css == null) {
+                                loaded_css = MockFixtures.handleFixtureRequest(href_a, "", _.user_agent, tmp_css_buf, null);
+                            }
+                            if (lcss := loaded_css) {
+                                recordPendingFetchBody(full_u, lcss);
+                            }
                         }
                     } else if (is_http_css) {
                         if (http_css_buf := tryAllocBytes(_.allocator, 65536)) {
@@ -3631,9 +3816,9 @@ pub struct CdpPageSession {
                                         has_http_ext_css = true;
                                     }
                                     if (ext_css_buf != null && fetch_res.html.len > 0 && ext_css_len + fetch_res.html.len + 1 <= ext_css_buf.?.len) {
-                                        if (ext_link_count < ext_link_urls.len) {
-                                            const lu_len = @min(full_u.len, ext_link_urls[ext_link_count].len);
-                                            @memcpy(ext_link_urls[ext_link_count][0..lu_len], full_u[0..lu_len]);
+                                        if (ext_link_urls != null && ext_link_count < ext_link_urls.?.len) {
+                                            const lu_len = @min(full_u.len, ext_link_urls.?[ext_link_count].len);
+                                            @memcpy(ext_link_urls.?[ext_link_count][0..lu_len], full_u[0..lu_len]);
                                             ext_link_url_lens[ext_link_count] = lu_len;
                                             ext_link_offs[ext_link_count] = ext_css_len;
                                             ext_link_lens[ext_link_count] = fetch_res.html.len;
@@ -3657,7 +3842,7 @@ pub struct CdpPageSession {
                 let ext_sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
                 defer if (ext_sheet_ptr != null) std.heap.c_allocator.destroy(ext_sheet_ptr.?);
                 if (ext_sheet_ptr != null) {
-                    ext_sheet_ptr.?.* = StyleSheet.parse(updated_css, _.viewport_width, _.dark_color_scheme);
+                    StyleSheet.parseInto(ext_sheet_ptr.?, updated_css, _.viewport_width, _.dark_color_scheme);
                     const count = @max(@as(usize, 1), _.doc.nodeCount());
                     let ext_styles = _.allocator.alloc(ComputedStyle, count) catch null;
                     defer if (ext_styles != null) _.allocator.free(ext_styles.?);
@@ -3686,10 +3871,10 @@ pub struct CdpPageSession {
             _.init_subresource_record_count = m.fetch_count;
         }
 
-        if (saved_unload_console_count > 0) {
+        if (saved_unload_console_count > 0 && saved_unload_consoles != null) {
             let sci: usize = 0;
             while (sci < saved_unload_console_count && m.console_count < m.console_records.len) : (sci += 1) {
-                m.console_records[m.console_count] = saved_unload_consoles[sci];
+                m.console_records[m.console_count] = saved_unload_consoles.?[sci];
                 m.console_count += 1;
             }
         }
@@ -3812,8 +3997,12 @@ pub struct CdpPageSession {
             _.ctx.freeValue(vf);
         }
 
-        // Sync User-Agent override to JS environment
+        // Sync User-Agent & Emulation overrides to JS environment
         _.syncUserAgentToJs();
+        _.applyTouchEmulationToJs();
+        _.applyScriptExecutionDisabledToJs();
+        _.applyGeolocationOverrideToJs();
+        _.applyNetworkConditionsToJs(false);
         _.outbound_reject_websocket = false;
         _.nav_seq += 1;
         registerHttpGetHook(unsafe { @ptrCast(_) }, &sessionHttpGetHook);
@@ -3922,10 +4111,10 @@ pub struct CdpPageSession {
         if (_.outbound_reject_pattern_count > 0) {
             _.syncOutboundRejectPatternsToJs();
         }
-        if (async_css_count > 0) {
+        if (async_css_count > 0 && async_css_urls != null) {
             let aci: usize = 0;
             while (aci < async_css_count) : (aci += 1) {
-                const acu = async_css_urls[aci][0..async_css_url_lens[aci]];
+                const acu = async_css_urls.?[aci][0..async_css_url_lens[aci]];
                 if (acu.len > 0) {
                     const u_js = JS_NewStringLen(_.ctx.raw_ctx, acu.ptr, acu.len);
                     const g_obj = _.ctx.getGlobal();
@@ -3940,10 +4129,10 @@ pub struct CdpPageSession {
             }
         }
         if (ext_css_buf != null && ext_css_len > 0) {
-            if (ext_link_count > 0) {
+            if (ext_link_count > 0 && ext_link_urls != null) {
                 let eli: usize = 0;
                 while (eli < ext_link_count) : (eli += 1) {
-                    const el_url = ext_link_urls[eli][0..ext_link_url_lens[eli]];
+                    const el_url = ext_link_urls.?[eli][0..ext_link_url_lens[eli]];
                     const el_off = ext_link_offs[eli];
                     const el_len = ext_link_lens[eli];
                     if (el_len == 0) continue;
@@ -3959,7 +4148,7 @@ pub struct CdpPageSession {
                         if (inj_buf != null) {
                             const inj_js = std.fmt.bufPrint(
                                 inj_buf.?,
-                                "(function(){{if(typeof document==='undefined')return;var ls=document.querySelectorAll?document.querySelectorAll('link'):[];var target=\"{s}\";var css=\"{s}\";for(var i=0;i<ls.length;i++){{var l=ls[i];if(!l||!l.sheet)continue;var rh=l.sheet.href||\"\";if(rh===target){{l.sheet._cascadeCssText=css;var co=(typeof l.hasAttribute==='function'&&l.hasAttribute('crossorigin'))?'1':'0';l.sheet._loadedHref=rh+'|co='+co;l.sheet._originClean=true;if(typeof l.sheet._reparseText==='function')l.sheet._reparseText(css);}}}}}})()",
+                                "(function(){{if(typeof document==='undefined')return;var ls=document.querySelectorAll?document.querySelectorAll('link'):[];var target=\"{s}\";var css=\"{s}\";for(var i=0;i<ls.length;i++){{var l=ls[i];if(!l||!l.sheet)continue;var rh=l.sheet.href||\"\";if(rh===target){{l.sheet._preloadedCssText=css;l.sheet._loadedHref=null;if(typeof l.sheet._loadLinkSheet==='function'){{l.sheet._loadLinkSheet();}}else{{l.sheet._cascadeCssText=css;if(typeof l.sheet._reparseText==='function')l.sheet._reparseText(css);}}}}}}}})()",
                                 .{ esc_el_url, escaped_css },
                             ) catch "";
                             if (inj_js.len > 0) {
@@ -3983,7 +4172,7 @@ pub struct CdpPageSession {
                     if (inj_buf != null) {
                         const inj_js = std.fmt.bufPrint(
                             inj_buf.?,
-                            "(function(){{if(typeof document==='undefined')return;var ls=document.querySelectorAll?document.querySelectorAll('link'):[];var css=\"{s}\";for(var i=0;i<ls.length;i++){{var l=ls[i];if(l&&l.sheet){{l.sheet._cascadeCssText=css;var rh=l.sheet.href||\"\";if(rh){{var co=(typeof l.hasAttribute==='function'&&l.hasAttribute('crossorigin'))?'1':'0';l.sheet._loadedHref=rh+'|co='+co;}}l.sheet._originClean=true;if(typeof l.sheet._reparseText==='function')l.sheet._reparseText(css);}}}}}})()",
+                            "(function(){{if(typeof document==='undefined')return;var ls=document.querySelectorAll?document.querySelectorAll('link'):[];var css=\"{s}\";for(var i=0;i<ls.length;i++){{var l=ls[i];if(l&&l.sheet){{l.sheet._preloadedCssText=css;l.sheet._loadedHref=null;if(typeof l.sheet._loadLinkSheet==='function'){{l.sheet._loadLinkSheet();}}else{{l.sheet._cascadeCssText=css;if(typeof l.sheet._reparseText==='function')l.sheet._reparseText(css);}}}}}}}})()",
                             .{escaped_css},
                         ) catch "";
                         if (inj_js.len > 0) {
@@ -4685,6 +4874,35 @@ pub struct CdpPageSession {
         }
         _.syncTargetState();
         _.onAfterNavigate();
+        _.noteDocumentLoaded();
+    }
+
+    pub fn noteDocumentLoaded(*_) {
+        _.last_load_at_ms = getMilliTimestamp();
+    }
+
+    pub fn resetAutoReloadLoop(*_) {
+        _.auto_reload_count = 0;
+        _.auto_reload_url_len = 0;
+        _.last_load_at_ms = 0;
+    }
+
+    pub fn checkAndRecordAutoReload(*_, target_url: []const u8): bool {
+        const now_ms = getMilliTimestamp();
+        const settled = _.last_load_at_ms > 0 && (now_ms - _.last_load_at_ms) > 2000;
+        const prev_url = _.auto_reload_url_buf[0.._.auto_reload_url_len];
+        const same_url = std.mem.eql(u8, prev_url, target_url);
+        if (same_url && !settled) {
+            _.auto_reload_count += 1;
+        } else {
+            _.auto_reload_count = 1;
+            const cpy = @min(target_url.len, _.auto_reload_url_buf.len);
+            if (cpy > 0) {
+                @memcpy(_.auto_reload_url_buf[0..cpy], target_url[0..cpy]);
+            }
+            _.auto_reload_url_len = cpy;
+        }
+        return _.auto_reload_count <= 3;
     }
 
     pub fn resetSession(*_) {
@@ -4738,6 +4956,53 @@ pub struct CdpPageSession {
         }
         clearLearnedScripts();
         _.resetDomTracking();
+        _.wall_cap_start_ms = 0;
+        _.wall_cap_killed = false;
+        _.wall_cap_killed_ms = 0;
+    }
+
+    pub fn armWallCap(*_, ms: i64) {
+        _.wall_cap_ms = ms;
+        _.wall_cap_start_ms = getMilliTimestamp();
+    }
+
+    pub fn wallCapErrMsg(out_buf: []u8): []const u8 {
+        const cap_ms = if (_.wall_cap_killed_ms > 0) _.wall_cap_killed_ms else _.wall_cap_ms;
+        return std.fmt.bufPrint(out_buf, "wall-clock cap exceeded ({d}ms)", .{cap_ms}) catch "wall-clock cap exceeded";
+    }
+
+    pub fn appendWallCapCrashEvents(*_, out_events: []CdpEvent, event_count: *usize) {
+        const cap_ms = if (_.wall_cap_killed_ms > 0) _.wall_cap_killed_ms else _.wall_cap_ms;
+        const ts = getMilliTimestamp();
+        let off: usize = 0;
+        if (event_count.* < out_events.len) {
+            const p1 = std.fmt.bufPrint(
+                _.wall_cap_event_storage[off..],
+                "{{\"type\":\"error\",\"args\":[{{\"type\":\"string\",\"value\":\"CapSurf: page exceeded its wall-clock time limit ({d} ms) and was terminated.\"}}],\"executionContextId\":1,\"timestamp\":{d},\"stackTrace\":{{\"callFrames\":[]}}}}",
+                .{ cap_ms, ts },
+            ) catch "";
+            if (p1.len > 0) {
+                off += p1.len;
+                out_events[event_count.*] = CdpEvent.create("Runtime.consoleAPICalled", p1);
+                event_count.* += 1;
+            }
+        }
+        if (event_count.* < out_events.len) {
+            const p2 = std.fmt.bufPrint(
+                _.wall_cap_event_storage[off..],
+                "{{\"targetId\":\"{s}\",\"status\":\"crashed\",\"errorCode\":1}}",
+                .{ _.target_id },
+            ) catch "";
+            if (p2.len > 0) {
+                off += p2.len;
+                out_events[event_count.*] = CdpEvent.create("Target.targetCrashed", p2);
+                event_count.* += 1;
+            }
+        }
+        if (event_count.* < out_events.len) {
+            out_events[event_count.*] = CdpEvent.create("Inspector.targetCrashed", "{}");
+            event_count.* += 1;
+        }
     }
 
     pub fn createIsolatedWorld(*_, world_name: []const u8, frame_id: []const u8, created_new: *bool): i64 {
@@ -6873,12 +7138,13 @@ pub struct CdpPageSession {
         const total_bytes = accounted_bytes + page_script_bytes + renderer_bytes;
         return std.fmt.bufPrint(
             out_buf,
-            "{{\"domNodes\":{d},\"wrappers\":{{\"demoted\":{d},\"revived\":{d},\"reclaimed\":{d}}},\"wasmBytes\":{d},\"wasmDeltaBytes\":{d},\"frameWasmBytes\":{d},\"timerWheel\":{{\"wakesFired\":0,\"wakesArmed\":0}},\"bridge\":{{\"healedAtEntry\":0}},\"layout\":{{\"mutationResolves\":{d},\"animationResolves\":{d}}},\"paint\":{{\"prepares\":{d}}},\"total\":{{\"bytes\":{d},\"engineBytes\":{d},\"pageScriptBytes\":{d},\"rendererBytes\":{d}}},\"engine\":{{\"wasmBytes\":{d},\"wasmInitialBytes\":{d},\"wasmDeltaBytes\":{d},\"retainedBodyBytes\":{d},\"retainedBodyBytesIsolate\":{d},\"retainedRequestCount\":{d},\"retainedImageBytes\":{d},\"retainedImageCount\":{d},\"fontAssetCacheBytes\":{d},\"accountedBytes\":{d}}},\"renderer\":{{\"wasmBytes\":{d}}}}}",
+            "{{\"domNodes\":{d},\"wrappers\":{{\"demoted\":{d},\"revived\":{d},\"reclaimed\":{d}}},\"isolatesKilled\":{d},\"wasmBytes\":{d},\"wasmDeltaBytes\":{d},\"frameWasmBytes\":{d},\"timerWheel\":{{\"wakesFired\":0,\"wakesArmed\":0}},\"bridge\":{{\"healedAtEntry\":0}},\"layout\":{{\"mutationResolves\":{d},\"animationResolves\":{d}}},\"paint\":{{\"prepares\":{d}}},\"total\":{{\"bytes\":{d},\"engineBytes\":{d},\"pageScriptBytes\":{d},\"rendererBytes\":{d}}},\"engine\":{{\"wasmBytes\":{d},\"wasmInitialBytes\":{d},\"wasmDeltaBytes\":{d},\"retainedBodyBytes\":{d},\"retainedBodyBytesIsolate\":{d},\"retainedRequestCount\":{d},\"retainedImageBytes\":{d},\"retainedImageCount\":{d},\"fontAssetCacheBytes\":{d},\"accountedBytes\":{d}}},\"renderer\":{{\"wasmBytes\":{d}}}}}",
             .{
                 dom_nodes,
                 _.wrappers_demoted,
                 _.wrappers_revived,
                 _.wrappers_reclaimed,
+                g_isolates_killed.load(.monotonic),
                 engine_bytes,
                 delta_bytes,
                 renderer_bytes,

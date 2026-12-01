@@ -272,32 +272,41 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 16. description should return null for locator without description
     if (shouldRunCase(case_filter, "description should return null for locator without description")) {
-        std.debug.print("[locator_convenience] GAP: Locator.description() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "16. description should return null for locator without description", false);
+        const locator = page.locator("button");
+        const ok = locator.description().len == 0;
+        checkCase(&passed, &failed, "16. description should return null for locator without description", ok);
     }
 
     // 17. description should return description for locator with simple description
     if (shouldRunCase(case_filter, "description should return description for locator with simple description")) {
-        std.debug.print("[locator_convenience] GAP: Locator.describe() / Locator.description() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "17. description should return description for locator with simple description", false);
+        const locator = page.locator("button").describe("Submit button");
+        const ok = std.mem.eql(u8, locator.description(), "Submit button");
+        checkCase(&passed, &failed, "17. description should return description for locator with simple description", ok);
     }
 
     // 18. description should return description with special characters
     if (shouldRunCase(case_filter, "description should return description with special characters")) {
-        std.debug.print("[locator_convenience] GAP: Locator.describe() / Locator.description() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "18. description should return description with special characters", false);
+        const locator = page.locator("div").describe("Button with \"quotes\" and 'apostrophes'");
+        const ok = std.mem.eql(u8, locator.description(), "Button with \"quotes\" and 'apostrophes'");
+        checkCase(&passed, &failed, "18. description should return description with special characters", ok);
     }
 
     // 19. description should return description for chained locators
     if (shouldRunCase(case_filter, "description should return description for chained locators")) {
-        std.debug.print("[locator_convenience] GAP: Locator.describe() / Locator.description() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "19. description should return description for chained locators", false);
+        const locator = page.locator("form").locator("input").describe("Form input field");
+        const ok = std.mem.eql(u8, locator.description(), "Form input field");
+        checkCase(&passed, &failed, "19. description should return description for chained locators", ok);
     }
 
     // 20. description should return description for locator with multiple describe calls
     if (shouldRunCase(case_filter, "description should return description for locator with multiple describe calls")) {
-        std.debug.print("[locator_convenience] GAP: Locator.describe() / Locator.description() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "20. description should return description for locator with multiple describe calls", false);
+        const locator1 = page.locator("foo").describe("First description");
+        const locator2 = locator1.locator("button").describe("Second description");
+        const locator3 = locator2.locator("button");
+        const ok = std.mem.eql(u8, locator1.description(), "First description") &&
+            std.mem.eql(u8, locator2.description(), "Second description") &&
+            locator3.description().len == 0;
+        checkCase(&passed, &failed, "20. description should return description for locator with multiple describe calls", ok);
     }
 
     // 21. toString() returns formatted locator
@@ -308,7 +317,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 22. toString() prefers description
     if (shouldRunCase(case_filter, "toString() prefers description")) {
-        std.debug.print("[locator_convenience] GAP: Locator.describe() / Locator.toString() missing in packages/playwright/src/locator.cp\n", .{});
+        std.debug.print("[locator_convenience] GAP: Locator.toString() missing in packages/playwright/src/locator.cp\n", .{});
         checkCase(&passed, &failed, "22. toString() prefers description", false);
     }
 

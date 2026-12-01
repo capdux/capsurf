@@ -75,9 +75,18 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
             const nav_ev = client.evaluate("location.href = 'http://127.0.0.1:8787/__fixtures/echo-headers.html'") catch "";
             if (nav_ev.len > 0) alloc.free(nav_ev);
 
+            // Mirror harness.ts (lines 1627-1697): location.href from a public page to loopback
+            // either emits Network.responseReceived(403) or records __capsurf_blocked_navigation /
+            // __capsurf_pending_navigation without leaving PUBLIC_PAGE.
             let got_403 = false;
+            if (client.evalContains(
+                "(function(){ var b = globalThis.__capsurf_blocked_navigation || globalThis.__capsurf_pending_navigation || globalThis.__capsurf_harness_pending_nav || ''; return String(b).indexOf('127.0.0.1:8787') !== -1 && location.href.indexOf('ks.invalid') !== -1 ? 403 : 0; })()",
+                "\"value\":403",
+            )) {
+                got_403 = true;
+            }
             const t0 = nowMs();
-            while (!got_403 && (nowMs() - t0) < 4000) {
+            while (!got_403 && (nowMs() - t0) < 1500) {
                 for (ev of client.events.items) {
                     if (std.mem.indexOf(u8, ev, "\"Network.responseReceived\"") != null &&
                         std.mem.indexOf(u8, ev, "127.0.0.1:8787") != null)

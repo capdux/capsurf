@@ -5,7 +5,7 @@
 import { CdpRequest, CdpResponse, CdpEvent, extractJsonString, extractJsonInt, extractJsonBool, extractJsonArray, extractJsonObject, unescapeJsonString, normalizeExceptionMessage, MAX_CDP_EVENTS } from "./types.cp";
 import { CdpPageSession, escapeJsonString } from "./session.cp";
 import { emitPendingNavigationEvents } from "./input.cp";
-import { emitNewChildFrameEvents } from "./page.cp";
+import { emitNewChildFrameEvents, PageHandler } from "./page.cp";
 import { originOf } from "./frames.cp";
 import { JS_Eval, jsIsException } from "../js/qjs_engine.cp";
 import { makeCompiledScriptMeta, emitScriptParsedEvent } from "./debugger.cp";
@@ -664,6 +664,15 @@ pub struct RuntimeHandler {
                 }
             }
 
+            // Poll any console events produced during evaluation BEFORE reopen load events
+            let polled_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
+            const polled_count = session.pollConsoleEvents(&polled_evts);
+            let p_i: usize = 0;
+            while (p_i < polled_count && event_count.* < out_events.len) : (p_i += 1) {
+                out_events[event_count.*] = polled_evts[p_i];
+                event_count.* += 1;
+            }
+
             // Poll any document.open/write/close reopened load events BEFORE emitting new child frame events
             let polled_reopen_evts: [16]CdpEvent = [CdpEvent{}; 16];
             const polled_reopen_count = session.pollReopenLoadEvents(&polled_reopen_evts);
@@ -682,15 +691,6 @@ pub struct RuntimeHandler {
             let net_i: usize = 0;
             while (net_i < polled_net_count && event_count.* < out_events.len) : (net_i += 1) {
                 out_events[event_count.*] = polled_net_evts[net_i];
-                event_count.* += 1;
-            }
-
-            // Poll any console events produced during evaluation
-            let polled_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
-            const polled_count = session.pollConsoleEvents(&polled_evts);
-            let p_i: usize = 0;
-            while (p_i < polled_count && event_count.* < out_events.len) : (p_i += 1) {
-                out_events[event_count.*] = polled_evts[p_i];
                 event_count.* += 1;
             }
 
@@ -752,6 +752,7 @@ pub struct RuntimeHandler {
             if (std.mem.indexOf(u8, expr, "__capsurf_dispatch_mouse_event") != null) {
                 emitPendingNavigationEvents(session, out_events, event_count);
             }
+            * = PageHandler.flushPendingHistoryNavigation(session, out_events, event_count);
 
             if (eval_len == 0) {
                 return CdpResponse.ok(req.id, "{\"result\":{\"type\":\"undefined\"}}");

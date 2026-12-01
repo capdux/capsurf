@@ -6,6 +6,20 @@ pub struct SuiteResult {
     failed: u32 = 0,
 }
 
+fn extractCdpValue(raw: []const u8): []const u8 {
+    const key = "\"value\":";
+    const idx = std.mem.indexOf(u8, raw, key) orelse return "";
+    const rest = std.mem.trimStart(u8, raw[idx + key.len ..], " \t");
+    if (rest.len == 0) return "";
+    if (rest[0] == '"') {
+        const end_q = std.mem.indexOfScalarPos(u8, rest, 1, '"') orelse return "";
+        return rest[1..end_q];
+    }
+    let end: usize = 0;
+    while (end < rest.len && rest[end] != ',' && rest[end] != '}' && rest[end] != ' ' && rest[end] != '\n') : (end += 1) {}
+    return rest[0..end];
+}
+
 fn shouldRunCase(filter: []const u8, name: []const u8): bool {
     if (filter.len == 0) return true;
     return std.mem.indexOf(u8, name, filter) != null;
@@ -75,7 +89,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         ) catch "";
         page.check("label") catch {};
         const checked = page.evaluate("document.querySelector('input') ? document.querySelector('input').checked : false") catch "";
-        checkCase(&passed, &failed, "should check the box outside shadow dom label", std.mem.eql(u8, checked, "true"));
+        checkCase(&passed, &failed, "should check the box outside shadow dom label", std.mem.eql(u8, extractCdpValue(checked), "true"));
     }
 
     // 3. enabled/disabled retargeting
@@ -297,10 +311,10 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
             if (!c1) all_ok = false;
             target.uncheck() catch { all_ok = false; };
             const c2 = page.evaluate("document.querySelector('input').checked") catch "";
-            if (!std.mem.eql(u8, c2, "false")) all_ok = false;
+            if (!std.mem.eql(u8, extractCdpValue(c2), "false")) all_ok = false;
             target.check() catch { all_ok = false; };
             const c3 = page.evaluate("document.querySelector('input').checked") catch "";
-            if (!std.mem.eql(u8, c3, "true")) all_ok = false;
+            if (!std.mem.eql(u8, extractCdpValue(c3), "true")) all_ok = false;
         }
         checkCase(&passed, &failed, "check retargeting", all_ok);
     }
@@ -314,7 +328,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         page.setContent("<input type=\"radio\" id=\"input-id\" checked disabled /><label for=\"input-id\">Text<a href='#' onclick='window.__clicked=2'>Target</a></label>") catch {};
         page.locator("a").click() catch {};
         const v2 = page.evaluate("window.__clicked") catch "";
-        checkCase(&passed, &failed, "should not retarget anchor into parent label", std.mem.eql(u8, v1, "1") && std.mem.eql(u8, v2, "2"));
+        checkCase(&passed, &failed, "should not retarget anchor into parent label", std.mem.eql(u8, extractCdpValue(v1), "1") && std.mem.eql(u8, extractCdpValue(v2), "2"));
     }
 
     return SuiteResult{

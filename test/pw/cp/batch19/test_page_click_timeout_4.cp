@@ -8,6 +8,20 @@ pub struct SuiteResult {
     failed: u32 = 0,
 }
 
+fn extractCdpValue(raw: []const u8): []const u8 {
+    const key = "\"value\":";
+    const idx = std.mem.indexOf(u8, raw, key) orelse return "";
+    const rest = std.mem.trimStart(u8, raw[idx + key.len ..], " \t");
+    if (rest.len == 0) return "";
+    if (rest[0] == '"') {
+        const end_q = std.mem.indexOfScalarPos(u8, rest, 1, '"') orelse return "";
+        return rest[1..end_q];
+    }
+    let end: usize = 0;
+    while (end < rest.len && rest[end] != ',' && rest[end] != '}' && rest[end] != ' ' && rest[end] != '\n') : (end += 1) {}
+    return rest[0..end];
+}
+
 fn shouldRunCase(filter: []const u8, name: []const u8): bool {
     if (filter.len == 0) return true;
     return std.mem.indexOf(u8, name, filter) != null;
@@ -109,7 +123,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
             &passed,
             &failed,
             "should fail to click the button behind a large header after scrolling around",
-            timed_out && !std.mem.eql(u8, clicked, "true"),
+            timed_out && !std.mem.eql(u8, extractCdpValue(clicked), "true"),
         );
     }
 

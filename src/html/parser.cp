@@ -10,7 +10,9 @@ import { Token, NextTokenizerState } from "./tokens.cp";
 pub struct HtmlParser {
     static fn parse(doc: *Document, html: []const u8)! {
         let tok = Tokenizer.init(html);
-        let tb = TreeBuilder.init(doc);
+        let tb = std.heap.c_allocator.create(TreeBuilder) catch return error.OutOfMemory;
+        defer std.heap.c_allocator.destroy(tb);
+        TreeBuilder.initInPlace(tb, doc);
 
         while (t := tok.next()) {
             const next_state = tb.processToken(t);

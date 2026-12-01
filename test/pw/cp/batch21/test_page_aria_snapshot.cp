@@ -1,5 +1,5 @@
 // Transpiled & adapted from Playwright test/pw/.playwright/tests/page/page-aria-snapshot.spec.ts
-import { chromium, Browser, Page, LaunchOptions, GotoOptions, AriaSnapshot } from "playwright";
+import { chromium, Browser, Page, LaunchOptions, GotoOptions, AriaSnapshot, AriaSnapshotOptions } from "playwright";
 import { MiniHttpServer } from "./mini_http";
 
 pub struct SuiteResult {
@@ -572,12 +572,39 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 35. should limit depth
     if (shouldRunCase(case_filter, "should limit depth")) {
-        checkCase(&passed, &failed, "should limit depth", false, "GAP: AriaSnapshotOptions { depth } missing in packages/playwright");
+        page.setContent("<ul id=\"target\"><li>item2</li><li><ul><li>item3</li></ul></li></ul>") catch {};
+        if (yaml := page.locator("#target").ariaSnapshotWithOptions(alloc, AriaSnapshotOptions{ depth: 1 }) catch null) {
+            defer alloc.free(yaml);
+            const has_list = std.mem.indexOf(u8, yaml, "list") != null;
+            const has_item2 = std.mem.indexOf(u8, yaml, "item2") != null;
+            const no_item3 = std.mem.indexOf(u8, yaml, "item3") == null;
+            checkCase(&passed, &failed, "should limit depth", has_list && has_item2 && no_item3, yaml);
+        } else {
+            checkCase(&passed, &failed, "should limit depth", false, "ariaSnapshotWithOptions failed");
+        }
     }
 
     // 36. should snapshot a locator inside an iframe
     if (shouldRunCase(case_filter, "should snapshot a locator inside an iframe")) {
-        checkCase(&passed, &failed, "should snapshot a locator inside an iframe", false, "GAP: Locator.ariaSnapshot() missing in packages/playwright");
+        page.setContent("<h1>Main Page</h1><iframe srcdoc=\"<ul><li>Item 1</li><li>Item 2</li></ul>\"></iframe>") catch {};
+        if (frame_list := page.frames(alloc) catch null) {
+            defer alloc.free(frame_list);
+            if (frame_list.len < 2) {
+                checkCase(&passed, &failed, "should snapshot a locator inside an iframe", false, "expected >= 2 frames");
+            } else if (snap := frame_list[1].locator("ul").ariaSnapshot(alloc) catch null) {
+                let s = snap;
+                defer s.deinit();
+                const yaml = s.toYamlString(alloc) catch "";
+                defer alloc.free(yaml);
+                const has_item1 = std.mem.indexOf(u8, yaml, "Item 1") != null;
+                const has_item2 = std.mem.indexOf(u8, yaml, "Item 2") != null;
+                checkCase(&passed, &failed, "should snapshot a locator inside an iframe", has_item1 && has_item2, yaml);
+            } else {
+                checkCase(&passed, &failed, "should snapshot a locator inside an iframe", false, "Locator.ariaSnapshot failed");
+            }
+        } else {
+            checkCase(&passed, &failed, "should snapshot a locator inside an iframe", false, "page.frames failed");
+        }
     }
 
     // 37. should include frames on frameset pages
@@ -588,7 +615,17 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 38. should snapshot a locator inside a frameset frame
     if (shouldRunCase(case_filter, "should snapshot a locator inside a frameset frame")) {
-        checkCase(&passed, &failed, "should snapshot a locator inside a frameset frame", false, "GAP: FrameLocator / Locator.ariaSnapshot() missing in packages/playwright");
+        * = page.goto("http://127.0.0.1:19807/frames/frameset.html", GotoOptions{}) catch {};
+        if (snap := page.frameLocator("frame").locator("body").ariaSnapshot(alloc) catch null) {
+            let s = snap;
+            defer s.deinit();
+            const yaml = s.toYamlString(alloc) catch "";
+            defer alloc.free(yaml);
+            const ok = std.mem.indexOf(u8, yaml, "Hi, I'm frame") != null;
+            checkCase(&passed, &failed, "should snapshot a locator inside a frameset frame", ok, yaml);
+        } else {
+            checkCase(&passed, &failed, "should snapshot a locator inside a frameset frame", false, "FrameLocator.locator.ariaSnapshot failed");
+        }
     }
 
     // 39. should snapshot with box from page

@@ -179,7 +179,7 @@ fn isValidCookieValue(s: []const u8): bool {
         v = v[1..v.len - 1];
     }
     for (ch of v) {
-        if (ch < 0x21 || ch > 0x7e) return false;
+        if (ch < 0x20 || ch > 0x7e) return false;
         if (ch == '"' || ch == ',' || ch == ';' || ch == '\\') return false;
     }
     return true;

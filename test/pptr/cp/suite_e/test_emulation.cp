@@ -10,6 +10,7 @@ import {
     LaunchOptions,
     GoToOptions,
     EvaluateResult,
+    ClickOptions,
 } from "puppeteer";
 import { MiniHttpServer } from "./mini_http.cp";
 
@@ -141,13 +142,14 @@ pub fn runEmulationSuite(port: u16, http_port: u16, user_data_dir: []const u8, c
         let ubuf: [128]u8 = undefined;
         const url = std.fmt.bufPrint(&ubuf, "http://127.0.0.1:{d}/resolution.html", .{http_port}) catch "";
         if (url.len > 0) {
-            let ebuf: [64]u8 = undefined;
+            let ebuf1: [64]u8 = undefined;
+            let ebuf2: [64]u8 = undefined;
             * = page.setViewport(Viewport{ width: 800, height: 600, device_scale_factor: 1.0 }) catch {};
             * = page.goto(url, GoToOptions{}) catch {};
-            const ev1 = page.evaluate("parseInt(getComputedStyle(document.querySelector('p')).fontSize, 10)", &ebuf) catch EvaluateResult{};
+            const ev1 = page.evaluate("parseInt(getComputedStyle(document.querySelector('p')).fontSize, 10)", &ebuf1) catch EvaluateResult{};
             * = page.setViewport(Viewport{ width: 800, height: 600, device_scale_factor: 2.0 }) catch {};
             * = page.goto(url, GoToOptions{}) catch {};
-            const ev2 = page.evaluate("parseInt(getComputedStyle(document.querySelector('p')).fontSize, 10)", &ebuf) catch EvaluateResult{};
+            const ev2 = page.evaluate("parseInt(getComputedStyle(document.querySelector('p')).fontSize, 10)", &ebuf2) catch EvaluateResult{};
             if (std.mem.eql(u8, ev1.value_json, "1") && std.mem.eql(u8, ev2.value_json, "2")) {
                 ok = true;
             }
@@ -178,7 +180,11 @@ pub fn runEmulationSuite(port: u16, http_port: u16, user_data_dir: []const u8, c
     // 7. Page.emulate: should work twice on about:blank
     if (matchCase(case_filter, "twice on about:blank")) {
         let ok = false;
-        if ((page.goto("about:blank", GoToOptions{}) catch null) != null) {
+        let nav_ok = true;
+        * = page.goto("about:blank", GoToOptions{}) catch {
+            nav_ok = false;
+        };
+        if (nav_ok) {
             const d1 = KnownDevices.iPhone13();
             const d2 = KnownDevices.iPadPro();
             if ((page.emulate(d1) catch null) != null && (page.emulate(d2) catch null) != null) {
@@ -188,21 +194,37 @@ pub fn runEmulationSuite(port: u16, http_port: u16, user_data_dir: []const u8, c
         checkCase(ok, "7. Page.emulate twice on about:blank", *passed, *failed);
     }
 
-    // 8. Page.emulate: should support clicking (BLOCKED by puppeteer/src/input.cp:132 InputMouseEventParams missing modifiers)
+    // 8. Page.emulate: should support clicking
     if (matchCase(case_filter, "support clicking")) {
-        checkCase(false, "8. Page.emulate support clicking (BLOCKED: puppeteer input.cp:132 InputMouseEventParams.modifiers)", *passed, *failed);
+        let ok = false;
+        const iphone = KnownDevices.iPhone12();
+        if ((page.emulate(iphone) catch null) != null &&
+            (page.setContent("<button id='btn' onclick='window.__emu_clicked = true'>Click</button>") catch null) != null)
+        {
+            if ((page.click("#btn", ClickOptions{}) catch null) != null) {
+                let ebuf: [64]u8 = undefined;
+                const ev = page.evaluate("Boolean(window.__emu_clicked)", &ebuf) catch EvaluateResult{};
+                if (std.mem.eql(u8, ev.value_json, "true")) {
+                    ok = true;
+                }
+            }
+        }
+        checkCase(ok, "8. Page.emulate support clicking", *passed, *failed);
     }
 
     // 9. Page.emulateMediaType: should work
     if (matchCase(case_filter, "emulateMediaType")) {
         let ok = false;
-        let ebuf: [64]u8 = undefined;
-        const s0 = page.evaluate("matchMedia('screen').matches", &ebuf) catch EvaluateResult{};
+        let ebuf0: [64]u8 = undefined;
+        let ebuf1: [64]u8 = undefined;
+        let ebuf2: [64]u8 = undefined;
+        let ebuf3: [64]u8 = undefined;
+        const s0 = page.evaluate("matchMedia('screen').matches", &ebuf0) catch EvaluateResult{};
         * = page.emulateMediaType("print") catch {};
-        const p1 = page.evaluate("matchMedia('print').matches", &ebuf) catch EvaluateResult{};
-        const s1 = page.evaluate("matchMedia('screen').matches", &ebuf) catch EvaluateResult{};
+        const p1 = page.evaluate("matchMedia('print').matches", &ebuf1) catch EvaluateResult{};
+        const s1 = page.evaluate("matchMedia('screen').matches", &ebuf2) catch EvaluateResult{};
         * = page.emulateMediaType("") catch {};
-        const s2 = page.evaluate("matchMedia('screen').matches", &ebuf) catch EvaluateResult{};
+        const s2 = page.evaluate("matchMedia('screen').matches", &ebuf3) catch EvaluateResult{};
         if (std.mem.eql(u8, s0.value_json, "true") &&
             std.mem.eql(u8, p1.value_json, "true") &&
             std.mem.eql(u8, s1.value_json, "false") &&
@@ -261,10 +283,11 @@ pub fn runEmulationSuite(port: u16, http_port: u16, user_data_dir: []const u8, c
     if (matchCase(case_filter, "NetworkConditions")) {
         let ok = false;
         if ((page.setOfflineMode(true) catch null) != null) {
-            let ebuf: [64]u8 = undefined;
-            const off1 = page.evaluate("navigator.onLine", &ebuf) catch EvaluateResult{};
+            let ebuf1: [64]u8 = undefined;
+            let ebuf2: [64]u8 = undefined;
+            const off1 = page.evaluate("navigator.onLine", &ebuf1) catch EvaluateResult{};
             * = page.emulateNetworkConditions(NetworkConditions{ offline: false }) catch {};
-            const off2 = page.evaluate("navigator.onLine", &ebuf) catch EvaluateResult{};
+            const off2 = page.evaluate("navigator.onLine", &ebuf2) catch EvaluateResult{};
             if (std.mem.eql(u8, off1.value_json, "false") && std.mem.eql(u8, off2.value_json, "true")) {
                 ok = true;
             }

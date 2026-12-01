@@ -237,6 +237,24 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         checkCase(&passed, &failed, "getByRole escaping", ok);
     }
 
+    // 17. getByAltText should work
+    if (shouldRunCase(case_filter, "getByAltText should work")) {
+        page.setContent("<div><input alt='Hello'><input alt='Hello World'></div>") catch {};
+        const c1 = page.getByAltText("hello", false).count() catch 0;
+        const c2 = page.getByAltText("Hello", true).count() catch 0;
+        const c3 = page.locator("div").getByAltText("hello", false).count() catch 0;
+        checkCase(&passed, &failed, "getByAltText should work", c1 == 2 && c2 == 1 && c3 == 2);
+    }
+
+    // 18. getByTitle should work
+    if (shouldRunCase(case_filter, "getByTitle should work")) {
+        page.setContent("<div><input title='Hello'><input title='Hello World'></div>") catch {};
+        const c1 = page.getByTitle("hello", false).count() catch 0;
+        const c2 = page.getByTitle("Hello", true).count() catch 0;
+        const c3 = page.locator("div").getByTitle("hello", false).count() catch 0;
+        checkCase(&passed, &failed, "getByTitle should work", c1 == 2 && c2 == 1 && c3 == 2);
+    }
+
     return SuiteResult{
         ok: failed == 0,
         passed: passed,

@@ -1,5 +1,12 @@
-import { chromium, Browser, Page, LaunchOptions, GotoOptions, ScriptTagOptions } from "playwright";
+import { chromium, Browser, Page, LaunchOptions, GotoOptions, ScriptTagOptions, InitScriptOptions } from "playwright";
 import { MiniHttpServer } from "./mini_http";
+
+@c {
+    fn fopen(path: [*:0]const u8, mode: [*:0]const u8): *!?;
+    fn fwrite(ptr: [*]const u8!, size: usize, nmemb: usize, stream: *!): usize;
+    fn fclose(stream: *!): i32;
+    fn unlink(path: [*:0]const u8): i32;
+}
 
 pub struct SuiteResult {
     ok: bool = false,
@@ -76,8 +83,26 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 2. should work with a path
     if (shouldRunCase(case_filter, "should work with a path")) {
-        // Gap: Page.addInitScript only accepts script: []const u8, no { path } option
-        checkCase(&passed, &failed, "should work with a path", false);
+        const page: *Page = browser.newPage() catch return SuiteResult{};
+        defer page.close();
+        const script_bytes: []const u8 = "window['injected'] = 123;";
+        let wrote = false;
+        if (fp := fopen("/tmp/pw-add-init-script-path.js", "w")) {
+            * = fwrite(script_bytes.ptr, 1, script_bytes.len, fp);
+            * = fclose(fp);
+            wrote = true;
+        }
+        defer * = unlink("/tmp/pw-add-init-script-path.js");
+        let ok = false;
+        if (wrote) {
+            if (disp_opt := (page.addInitScriptFromPath("/tmp/pw-add-init-script-path.js") catch null)) {
+                let disp = disp_opt;
+                defer disp.dispose() catch {};
+                * = page.goto(tamper_url, GotoOptions{}) catch {};
+                ok = evalContains(page, "window['result']", "123");
+            }
+        }
+        checkCase(&passed, &failed, "should work with a path", ok);
     }
 
     // 3. should work with content @smoke
@@ -92,8 +117,13 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 4. should throw without path and content
     if (shouldRunCase(case_filter, "should throw without path and content")) {
-        // Gap: static CP addInitScript(script: []const u8) does not accept options object
-        checkCase(&passed, &failed, "should throw without path and content", false);
+        const page: *Page = browser.newPage() catch return SuiteResult{};
+        defer page.close();
+        let threw = false;
+        * = page.addInitScriptWithOptions(InitScriptOptions{}) catch {
+            threw = true;
+        };
+        checkCase(&passed, &failed, "should throw without path and content", threw);
     }
 
     // 5. should work with trailing comments
@@ -144,14 +174,42 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 9. should remove init script after dispose
     if (shouldRunCase(case_filter, "should remove init script after dispose")) {
-        // Gap: Page.addInitScript returns void, no Disposable.dispose()
-        checkCase(&passed, &failed, "should remove init script after dispose", false);
+        const page: *Page = browser.newPage() catch return SuiteResult{};
+        defer page.close();
+        let ok = false;
+        if (disp_opt := (page.addInitScriptDisposable("window['injected'] = 123;") catch null)) {
+            let disp = disp_opt;
+            * = page.goto(tamper_url, GotoOptions{}) catch {};
+            const before = evalContains(page, "window['result']", "123");
+            disp.dispose() catch {};
+            * = page.goto(tamper_url, GotoOptions{}) catch {};
+            const after = !evalContains(page, "window['result']", "123");
+            ok = before && after;
+        }
+        checkCase(&passed, &failed, "should remove init script after dispose", ok);
     }
 
     // 10. should remove one of multiple init scripts after dispose
     if (shouldRunCase(case_filter, "should remove one of multiple init scripts after dispose")) {
-        // Gap: Page.addInitScript returns void, no Disposable.dispose()
-        checkCase(&passed, &failed, "should remove one of multiple init scripts after dispose", false);
+        const page: *Page = browser.newPage() catch return SuiteResult{};
+        defer page.close();
+        let ok = false;
+        if (d1_opt := (page.addInitScriptDisposable("window['script1'] = 1;") catch null)) {
+            let d1 = d1_opt;
+            if (d2_opt := (page.addInitScriptDisposable("window['script2'] = 2;") catch null)) {
+                let d2 = d2_opt;
+                defer d2.dispose() catch {};
+                * = page.goto(tamper_url, GotoOptions{}) catch {};
+                const b1 = evalContains(page, "window['script1']", "1");
+                const b2 = evalContains(page, "window['script2']", "2");
+                d1.dispose() catch {};
+                * = page.goto(tamper_url, GotoOptions{}) catch {};
+                const a1 = !evalContains(page, "window['script1']", "1");
+                const a2 = evalContains(page, "window['script2']", "2");
+                ok = b1 && b2 && a1 && a2;
+            }
+        }
+        checkCase(&passed, &failed, "should remove one of multiple init scripts after dispose", ok);
     }
 
     // 11. init script should run only once in iframe

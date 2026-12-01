@@ -485,7 +485,7 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
 
     // Invalid stray characters
     if (s[i] === "&") { out += s[i++]; continue; }
-    if (/[!@$%^;{}()\]/]/.test(s[i])) return null;
+    if (/[!@$%^;{}()\]=<>?`"'/]/.test(s[i])) return null;
     out += s[i++];
   }
 

@@ -440,9 +440,15 @@ function interpolateAnimValue(prop, fromVal, toVal, p) {
 const VALID_FILL_MODES = new Set(["none", "forwards", "backwards", "both", "auto"]);
 const VALID_DIRECTIONS = new Set(["normal", "reverse", "alternate", "alternate-reverse"]);
 
+function bumpAnimationDomEpoch() {
+  if (typeof globalThis !== "undefined") {
+    globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+  }
+}
+
 function KeyframeEffect(target, keyframes, options) {
   AnimationEffect.call(this);
-  this.target = target || null;
+  this._target = target || null;
   this._animation = null;
   this.keyframes = normalizeKeyframesInput(keyframes);
   const opts = typeof options === "number" ? { duration: options } : (options || {});
@@ -490,6 +496,17 @@ function KeyframeEffect(target, keyframes, options) {
 }
 KeyframeEffect.prototype = Object.create(AnimationEffect.prototype);
 KeyframeEffect.prototype.constructor = KeyframeEffect;
+
+Object.defineProperty(KeyframeEffect.prototype, "target", {
+  get: function () {
+    return this._target;
+  },
+  set: function (newTarget) {
+    this._target = newTarget || null;
+    bumpAnimationDomEpoch();
+  },
+  configurable: true,
+});
 
 AnimationEffect.prototype.getTiming = function () {
   return {
@@ -633,9 +650,16 @@ Object.defineProperty(Animation.prototype, "effect", {
     if (this._effect && this._effect._animation === this) {
       this._effect._animation = null;
     }
+    if (newEffect && newEffect._animation && newEffect._animation !== this) {
+      newEffect._animation.effect = null;
+    }
     this._effect = newEffect || null;
     if (this._effect) {
       this._effect._animation = this;
+    }
+    bumpAnimationDomEpoch();
+    if (this.playState === "running") {
+      this._scheduleFinish();
     }
   },
   configurable: true,
@@ -662,6 +686,7 @@ Object.defineProperty(Animation.prototype, "currentTime", {
       this._holdTime = null;
       this.startTime = null;
       this._clearFinishTimer();
+      bumpAnimationDomEpoch();
       return;
     }
     const t = Number(val);
@@ -673,6 +698,7 @@ Object.defineProperty(Animation.prototype, "currentTime", {
     } else {
       this._holdTime = t;
     }
+    bumpAnimationDomEpoch();
   },
   configurable: true,
 });
@@ -716,6 +742,7 @@ Animation.prototype.play = function () {
   this._holdTime = null;
   this.startTime = this.timeline.currentTime - prevTime / (this.playbackRate || 1);
   registeredAnimations.add(this);
+  bumpAnimationDomEpoch();
   if (this._readyResolve) {
     this._readyResolve(this);
     this._readyResolve = null;
@@ -733,6 +760,7 @@ Animation.prototype.pause = function () {
   } else if (this.playState !== "idle") {
     this.playState = "paused";
   }
+  bumpAnimationDomEpoch();
 };
 
 function _dispatchCssLifecycleEvent(anim, transitionType, animationType, elapsedMs) {
@@ -797,6 +825,7 @@ Animation.prototype.finish = function () {
   this.playState = "finished";
   this._holdTime = isFinite(endTime) ? endTime : 0;
   this.startTime = null;
+  bumpAnimationDomEpoch();
   if (typeof this._onCssFinish === "function") {
     try { this._onCssFinish(); } catch (e) {}
   }
@@ -836,6 +865,7 @@ Animation.prototype.cancel = function () {
   this._holdTime = null;
   this.startTime = null;
   registeredAnimations.delete(this);
+  bumpAnimationDomEpoch();
   if (typeof this._onCssCancel === "function") {
     try { this._onCssCancel(); } catch (e) {}
   }
@@ -1791,6 +1821,13 @@ if (typeof globalThis !== "undefined") {
       }
     });
 
+    function clearLazyFlagForProp(cmap, propName) {
+      if (propName === "width") cmap._lazyWidth = false;
+      else if (propName === "height") cmap._lazyHeight = false;
+      else if (propName === "block-size") cmap._lazyBlockSize = false;
+      else if (propName === "inline-size") cmap._lazyInlineSize = false;
+    }
+
     // 3. Overlay active CSS transitions onto computedMap
     st.transitions.forEach(function (tr, prop) {
       const curTime = tr.anim ? tr.anim.currentTime : (now - tr.startTime);
@@ -1800,6 +1837,7 @@ if (typeof globalThis !== "undefined") {
       } else {
         computedMap.set(prop, evalTransitionValue(tr, now));
       }
+      clearLazyFlagForProp(computedMap, prop);
     });
 
     // 4. Overlay active CSS animations onto computedMap
@@ -1811,6 +1849,7 @@ if (typeof globalThis !== "undefined") {
         for (const k in vals) {
           if (Object.prototype.hasOwnProperty.call(vals, k)) {
             computedMap.set(k, vals[k]);
+            clearLazyFlagForProp(computedMap, k);
           }
         }
       });

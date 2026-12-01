@@ -259,10 +259,9 @@ pub fn runCoverageSuite(port: u16, http_port: u16, user_data_dir: []const u8, ca
         if (startJS(page, JSCoverageOptions{ include_raw_script_coverage: true })) {
             page.goto(mkUrl(&ubuf, http_port, "/jscoverage/simple.html"), GoToOptions{}) catch {};
             const rep = page.coverage().stopJSCoverage() catch CoverageReport{};
-            // Gap: CoverageEntry in packages/puppeteer/src/coverage.cp lacks raw_script_coverage field
-            if (rep.slice().len == 1 && false) ok = true;
+            if (rep.slice().len == 1 && rep.slice()[0].raw_script_coverage.len > 0) ok = true;
         }
-        checkCase(ok, "13. JSCoverage includeRawScriptCoverage (CoverageEntry lacks raw_script_coverage)", *passed, *failed);
+        checkCase(ok, "13. JSCoverage includeRawScriptCoverage", *passed, *failed);
     }
 
     // 14. CSSCoverage should work

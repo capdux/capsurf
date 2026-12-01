@@ -861,6 +861,9 @@ pub struct HttpLoader {
         inherited_intercepted_headers: bool,
     ): (HttpLoaderResult)! {
         const effective_type = if (resource_type.len > 0) resource_type else "Document";
+        if (session.network_offline && (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://"))) {
+            return error.InternetDisconnected;
+        }
         if (redirect_depth > 20) {
             return error.TooManyRedirects;
         }
@@ -1023,7 +1026,7 @@ pub struct HttpLoader {
         // 2.5. Check for test fixtures (e.g. echo-headers, static pages, dynamic endpoints)
         if (MockFixtures.isFixtureUrl(url)) {
             const ua = session.user_agent;
-            const extra = if (redirect_depth == 0) session.extra_headers else "";
+            const extra = if (redirect_depth == 0) session.extra_headers else inherited_headers;
             const active_jar = session.getActiveCookieJar();
             let req_ctx = RequestContext {
                 initiator_origin: initiator_url,

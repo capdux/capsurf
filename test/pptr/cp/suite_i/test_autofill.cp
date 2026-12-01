@@ -3,6 +3,7 @@ import {
     LaunchOptions,
     GoToOptions,
     EvaluateResult,
+    AutofillAddress,
 } from "puppeteer";
 import { MiniHttpServer } from "./mini_http.cp";
 
@@ -60,28 +61,40 @@ pub fn runAutofillSuite(port: u16, http_port: u16, user_data_dir: []const u8, ca
     if (matchCase(case_filter, "credit card")) {
         page.goto(cc_url, GoToOptions{}) catch {};
         let found = false;
-        if (_el := page.waitForSelector("#name", .{}) catch null) {
-            found = true;
+        if (el := page.waitForSelector("#name", .{}) catch null) {
+            let mut_el = el;
+            let filled = true;
+            mut_el.autofillCard(AutofillAddress{
+                credit_card_number: "4444444444444444",
+                credit_card_name: "John Smith",
+                credit_card_expiry_month: "01",
+                credit_card_expiry_year: "2030",
+                credit_card_cvc: "123",
+            }) catch {
+                filled = false;
+            };
+            found = filled;
         }
-        // Gap in puppeteer package: ElementHandle.autofill() is not implemented in packages/puppeteer/src/handles.cp
-        // Expected: el.autofill({ creditCard: { number, name, expiryMonth, expiryYear, cvc } })
-        // then evaluate inputs == "John Smith,4444444444444444,01,2030,Submit"
         const r = page.evaluate("Array.from(document.querySelectorAll('input')).map(e => e.value).join(',')", &ebuf) catch EvaluateResult{};
         const ok = found && std.mem.eql(u8, r.value_json, "\"John Smith,4444444444444444,01,2030,Submit\"");
-        checkCase(ok, "1. ElementHandle.autofill should fill out a credit card (missing ElementHandle.autofill in puppeteer)", *passed, *failed);
+        checkCase(ok, "1. ElementHandle.autofill should fill out a credit card", *passed, *failed);
     }
 
     // 2. ElementHandle.autofill should fill out an address
     if (matchCase(case_filter, "address")) {
         page.goto(addr_url, GoToOptions{}) catch {};
         let found = false;
-        if (_el := page.waitForSelector("#name", .{}) catch null) {
-            found = true;
+        if (el := page.waitForSelector("#name", .{}) catch null) {
+            let mut_el = el;
+            let filled = true;
+            mut_el.autofill("{\"address\":{\"fields\":[{\"name\":\"NAME_FULL\",\"value\":\"Jane Doe\"},{\"name\":\"ADDRESS_HOME_STREET_ADDRESS\",\"value\":\"123 Main St\"},{\"name\":\"ADDRESS_HOME_CITY\",\"value\":\"Anytown\"},{\"name\":\"ADDRESS_HOME_ZIP\",\"value\":\"12345\"}]}}") catch {
+                filled = false;
+            };
+            found = filled;
         }
-        // Gap in puppeteer package: ElementHandle.autofill() is not implemented in packages/puppeteer/src/handles.cp
         const r = page.evaluate("Array.from(document.querySelectorAll('input')).map(e => e.value).join(',')", &ebuf) catch EvaluateResult{};
         const ok = found && std.mem.eql(u8, r.value_json, "\"Jane Doe,123 Main St,Anytown,12345,Submit\"");
-        checkCase(ok, "2. ElementHandle.autofill should fill out an address (missing ElementHandle.autofill in puppeteer)", *passed, *failed);
+        checkCase(ok, "2. ElementHandle.autofill should fill out an address", *passed, *failed);
     }
 
     return SuiteResult{ passed: passed, failed: failed };

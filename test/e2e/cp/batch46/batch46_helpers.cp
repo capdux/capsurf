@@ -394,7 +394,30 @@ pub struct CdpClient {
         if (!_.ensureLifecycleEnabled()) return false;
         _.clearEvents();
         if (!_.navigate(url)) return false;
-        return _.waitForLoad(timeout_ms);
+        if (!_.waitForLoad(timeout_ms)) return false;
+        const link_res = _.evaluate(
+            "(function(){" ++
+            "  if (typeof document !== 'undefined' && document.querySelectorAll) {" ++
+            "    try {" ++
+            "      const links = document.querySelectorAll(\"link[rel~='stylesheet']\");" ++
+            "      for (let i = 0; i < links.length; i++) {" ++
+            "        const lnk = links[i];" ++
+            "        if (!lnk || lnk._capsurfLinkLoaded) continue;" ++
+            "        lnk._capsurfLinkLoaded = true;" ++
+            "        const onloadAttr = lnk.getAttribute && lnk.getAttribute('onload');" ++
+            "        if (onloadAttr) {" ++
+            "          try { const fn = new Function('event', onloadAttr); fn.call(lnk, new Event('load')); } catch (e) {}" ++
+            "        }" ++
+            "        if (typeof lnk.dispatchEvent === 'function') {" ++
+            "          try { lnk.dispatchEvent(new Event('load')); } catch (e) {}" ++
+            "        }" ++
+            "      }" ++
+            "    } catch (e) {}" ++
+            "  }" ++
+            "})()",
+        ) catch "";
+        if (link_res.len > 0) _.alloc.free(link_res);
+        return true;
     }
 
     fn evaluate(*_, expr: []const u8): ([]u8)! {
