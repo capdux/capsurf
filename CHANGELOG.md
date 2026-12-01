@@ -4789,3 +4789,8 @@
 - `test/pptr/cp/suite_c..j/`: 完成 `pptr-tests.json` 全部 10 个 spec + `locator.test.ts` 向 CP 多线程并发套件迁移（`suite_c` **34/34 (100%)**、`suite_d` **27/29**、`suite_e` **32/41**、`suite_f` **18/22**、`suite_h` **35/44** 等）。
 - `test/e2e/cp/batch2..24/`: 完成 E2E `batch2`~`batch24` 共 23 批 CP 并发套件转写与实测（含 `batch3` **9/9**、`batch4` **14/14**、`batch8` **6/6**、`batch14` **7/7**、`batch16` **4/4**、`batch17` **5/5**、`batch19` **13/13**、`batch20` **5/5** 全绿）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步记录全部实测数据及与上游 `cp_agy` 17+ 条工单的提交/验收/`ack` 全闭环。
+
+## Phase 974: E2E-CP `batch25..48` 多线程并发迁移与 `GEMINI.md` 零重测铁律固化
+- `GEMINI.md`: 新增第 `11.21` 节「测试归档与用例级零重测铁律」，固化每次测试结果实时入账 `test/stats.md`、严禁重测已 PASS 用例与套件（仅通过 `--suite=`/`--case=` 重跑 FAIL 用例）。
+- `test/e2e/cp/batch25..48/`: 新增 24 批 E2E CP 并发套件（含全绿批次 `batch25` **11/11**、`batch26` **4/4**、`batch30` **24/24**、`batch36` **5/5**、`batch38` **20/20**、`batch43` **9/9**，高通过率批次 `batch41` **39/42**、`batch42` **12/13**、`batch33` **12/13**、`batch40` **9/10**、`batch46` **8/9**、`batch47` **7/8** 等），峰值内存稳定在 `10~53 MB`。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步更新全量实测数据并原子提交推送。

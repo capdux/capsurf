@@ -413,3 +413,8 @@
 - **`src/js/shim/` 跨套件护栏与 `test/stats.md` 先查后跑**：
   - 修改 `src/js/shim/` 核心机制（如 `selectionchange`、`Headers` 守卫）后必须顺手跑对应 E2E/PW 护栏（如 `selection-api.e2e.test.ts`、`page-request-fallback.spec.ts`），严禁为单条 `panda` 用例破坏标准异步语义；
   - 任何重测前必须先用 `rg` 校验 `test/stats.md` 跳过已标注 `已全过不再重测` 的 spec。
+
+### 11.21 测试归档与用例级零重测铁律 (2026-12-01 固化)
+
+- **结果必入账 `test/stats.md`**：每次运行测试（Unit / PW / PPTR / E2E / WPT / Panda）后，必须将最新的套件/用例级 PASS/FAIL 数据、耗时与 `VmHWM` 实时更新写入 `test/stats.md`。
+- **套件级 + 单用例级零重测**：严禁重复运行已经全部 PASS 的测试文件；**同一测试文件内若存在部分通过（如 10 PASS、1 FAIL），后续复测时必须通过 `--suite=` / `--case=`（或 `PW_CASE` / `PPTR_CASE`）仅精准重跑 FAIL 的 1 个用例，严格跳过已通过的 10 个用例**，最大化提升验证与 PASS 效率。

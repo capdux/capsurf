@@ -1,0 +1,456 @@
+import {
+    CdpNativeWsTransport,
+    CdpBrowserLaunchOptions,
+    CdpFrameScanner,
+} from "cap:cdp";
+import { inflate } from "cap:pack";
+
+@c {
+    struct Timespec {
+        tv_sec: i64,
+        tv_nsec: i64,
+    }
+    fn clock_gettime(clk_id: i32, tp: *Timespec): i32;
+    fn fopen(path: [*:0]const u8, mode: [*:0]const u8): *!?;
+    fn fread(ptr: [*]u8!, size: usize, nmemb: usize, stream: *!): usize;
+    fn fclose(stream: *!): i32;
+    fn usleep(usec: u32): i32;
+}
+
+pub fn sleepMs(ms: u32) {
+    * = usleep(ms * 1000);
+}
+
+pub fn nowMs(): i64 {
+    let ts = Timespec{ tv_sec: 0, tv_nsec: 0 };
+    * = clock_gettime(1, *ts);
+    return ts.tv_sec * 1000 + @divTrunc(ts.tv_nsec, 1_000_000);
+}
+
+pub fn readCmdline(buf: []u8): []const u8 {
+    const fp = fopen("/proc/self/cmdline", "r") orelse return "";
+    defer * = fclose(fp);
+    const n = fread(buf.ptr, 1, buf.len, fp);
+    return buf[0..n];
+}
+
+pub fn readVmHwmKb(): u64 {
+    const fp = fopen("/proc/self/status", "r") orelse return 0;
+    defer * = fclose(fp);
+    let buf: [4096]u8 = undefined;
+    const n = fread(&buf, 1, buf.len, fp);
+    const content = buf[0..n];
+    let it = std.mem.splitScalar(u8, content, '\n');
+    while (line := it.next()) {
+        if (std.mem.startsWith(u8, line, "VmHWM:")) {
+            const rest = std.mem.trim(u8, line["VmHWM:".len..], " \tkB");
+            return std.fmt.parseInt(u64, rest, 10) catch 0;
+        }
+    }
+    return 0;
+}
+
+pub fn appendJsonEscaped(alloc: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8)! {
+    for (c of s) {
+        if (c == '"') {
+            out.appendSlice(alloc, "\\\"")?;
+        } else if (c == '\\') {
+            out.appendSlice(alloc, "\\\\")?;
+        } else if (c == '\n') {
+            out.appendSlice(alloc, "\\n")?;
+        } else if (c == '\r') {
+            out.appendSlice(alloc, "\\r")?;
+        } else if (c == '\t') {
+            out.appendSlice(alloc, "\\t")?;
+        } else if (c < 0x20) {
+            let esc: [6]u8 = undefined;
+            const hex = std.fmt.bufPrint(&esc, "\\u{x:0>4}", .{c})?;
+            out.appendSlice(alloc, hex)?;
+        } else {
+            out.append(alloc, c)?;
+        }
+    }
+}
+
+pub fn extractJsonString(json: []const u8, key: []const u8): ([]const u8)? {
+    let pat_buf: [128]u8 = undefined;
+    const pat = std.fmt.bufPrint(&pat_buf, "\"{s}\":\"", .{key}) catch return null;
+    const pos = std.mem.indexOf(u8, json, pat) orelse return null;
+    const start = pos + pat.len;
+    let i = start;
+    while (i < json.len) : (i += 1) {
+        if (json[i] == '\\') {
+            i += 1;
+            continue;
+        }
+        if (json[i] == '"') {
+            return json[start..i];
+        }
+    }
+    return null;
+}
+
+pub fn shouldRunCase(case_filter: []const u8, name: []const u8): bool {
+    if (case_filter.len == 0) return true;
+    return std.mem.indexOf(u8, name, case_filter) != null;
+}
+
+pub fn checkCase(suite: []const u8, passed: *u32, failed: *u32, name: []const u8, ok: bool) {
+    if (ok) {
+        std.debug.print("[{s}] PASS: {s}\n", .{ suite, name });
+        passed.* += 1;
+    } else {
+        std.debug.print("[{s}] FAIL: {s}\n", .{ suite, name });
+        failed.* += 1;
+    }
+}
+
+fn readU32Be(b: []const u8): u32 {
+    return (@as(u32, b[0]) << 24) | (@as(u32, b[1]) << 16) | (@as(u32, b[2]) << 8) | @as(u32, b[3]);
+}
+
+fn paethPredictor(a: u8, b: u8, c: u8): u8 {
+    const ia = @as(i32, a);
+    const ib = @as(i32, b);
+    const ic = @as(i32, c);
+    const p = ia + ib - ic;
+    const pa = @abs(p - ia);
+    const pb = @abs(p - ib);
+    const pc = @abs(p - ic);
+    if (pa <= pb && pa <= pc) return a;
+    if (pb <= pc) return b;
+    return c;
+}
+
+pub fn countBlueishPixelsInPngBox(
+    alloc: std.mem.Allocator,
+    png: []const u8,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+): usize? {
+    if (png.len < 8) return null;
+    if (png[0] != 0x89 || png[1] != 'P' || png[2] != 'N' || png[3] != 'G') return null;
+
+    let width: u32 = 0;
+    let height: u32 = 0;
+    let color_type: u8 = 0;
+    let idat: std.ArrayList(u8) = .empty;
+    defer idat.deinit(alloc);
+
+    let pos: usize = 8;
+    while (pos + 12 <= png.len) {
+        const clen = readU32Be(png[pos .. pos + 4]);
+        const ctype = png[pos + 4 .. pos + 8];
+        const dstart = pos + 8;
+        const dend = dstart + @as(usize, clen);
+        if (dend + 4 > png.len) break;
+        const cdata = png[dstart..dend];
+
+        if (std.mem.eql(u8, ctype, "IHDR")) {
+            if (cdata.len < 13) return null;
+            width = readU32Be(cdata[0..4]);
+            height = readU32Be(cdata[4..8]);
+            color_type = cdata[9];
+        } else if (std.mem.eql(u8, ctype, "IDAT")) {
+            idat.appendSlice(alloc, cdata) catch return null;
+        } else if (std.mem.eql(u8, ctype, "IEND")) {
+            break;
+        }
+        pos = dend + 4;
+    }
+
+    if (width == 0 || height == 0 || idat.items.len == 0) return null;
+    const raw = inflate(idat.items) orelse return null;
+
+    const bpp: usize = if (color_type == 6) 4 else 3;
+    const stride: usize = @as(usize, width) * bpp;
+    const expected_raw: usize = @as(usize, height) * (1 + stride);
+    if (raw.len < expected_raw) return null;
+
+    let line = alloc.alloc(u8, stride) catch return null;
+    defer alloc.free(line);
+    const prev = alloc.alloc(u8, stride) catch return null;
+    defer alloc.free(prev);
+    @memset(prev, 0);
+
+    const x0: i32 = @max(0, bx);
+    const y0: i32 = @max(0, by);
+    const x1: i32 = @min(@as(i32, @intCast(width)), bx + bw);
+    const y1: i32 = @min(@as(i32, @intCast(height)), by + bh);
+
+    let blueish: usize = 0;
+    let src: usize = 0;
+    let y: u32 = 0;
+    while (y < height) : (y += 1) {
+        const filter = raw[src];
+        src += 1;
+        let i: usize = 0;
+        while (i < stride) : (i += 1) {
+            const x = raw[src + i];
+            const a: u8 = if (i >= bpp) line[i - bpp] else 0;
+            const b: u8 = prev[i];
+            const c: u8 = if (i >= bpp) prev[i - bpp] else 0;
+            let val: u16 = @as(u16, x);
+            if (filter == 1) {
+                val = @as(u16, x) + @as(u16, a);
+            } else if (filter == 2) {
+                val = @as(u16, x) + @as(u16, b);
+            } else if (filter == 3) {
+                val = @as(u16, x) + ((@as(u16, a) + @as(u16, b)) >> 1);
+            } else if (filter == 4) {
+                val = @as(u16, x) + @as(u16, paethPredictor(a, b, c));
+            }
+            line[i] = @truncate(val & 0xFF);
+        }
+        src += stride;
+
+        const iy: i32 = @as(i32, @intCast(y));
+        if (iy >= y0 && iy < y1) {
+            let ix: i32 = x0;
+            while (ix < x1) : (ix += 1) {
+                const px = @as(usize, @intCast(ix)) * bpp;
+                const r = line[px];
+                const g = line[px + 1];
+                const b = line[px + 2];
+                if (b > 120 && r < 100 && g < 120) {
+                    blueish += 1;
+                }
+            }
+        }
+        @memcpy(prev, line);
+    }
+    return blueish;
+}
+
+pub struct CdpClient {
+    alloc: std.mem.Allocator,
+    tr: CdpNativeWsTransport,
+    next_id: i64 = 1,
+    target_id_buf: [128]u8 = undefined,
+    target_id_len: usize = 0,
+    session_id_buf: [128]u8 = undefined,
+    session_id_len: usize = 0,
+    intercept_suffix: []const u8 = "",
+    intercept_html_b64: []const u8 = "",
+
+    static fn launch(alloc: std.mem.Allocator, port: u16, dir: []const u8): CdpClient! {
+        let tr = CdpNativeWsTransport.init(alloc);
+        errdefer tr.deinit();
+
+        const opts = CdpBrowserLaunchOptions{
+            headless: true,
+            executable_path: "/data/dev/capsurf/bin_dev/main",
+            remote_debugging_port: port,
+            user_data_dir: dir,
+            timeout_ms: 30000,
+        };
+        tr.launchAndConnect(opts)?;
+
+        let client = CdpClient{
+            alloc: alloc,
+            tr: tr,
+            next_id: 1,
+            target_id_len: 0,
+            session_id_len: 0,
+            intercept_suffix: "",
+            intercept_html_b64: "",
+        };
+
+        const create_res = client.sendRoot("Target.createTarget", "{\"url\":\"about:blank\"}")?;
+        defer alloc.free(create_res);
+        if (tid := extractJsonString(create_res, "targetId")) {
+            const n = @min(tid.len, client.target_id_buf.len);
+            @memcpy(client.target_id_buf[0..n], tid[0..n]);
+            client.target_id_len = n;
+        } else {
+            return error.NoTargetId;
+        }
+
+        let attach_buf: [256]u8 = undefined;
+        const attach_params = std.fmt.bufPrint(
+            &attach_buf,
+            "{{\"targetId\":\"{s}\",\"flatten\":true}}",
+            .{client.targetId()},
+        )?;
+        const attach_res = client.sendRoot("Target.attachToTarget", attach_params)?;
+        defer alloc.free(attach_res);
+        if (sid := extractJsonString(attach_res, "sessionId")) {
+            const n = @min(sid.len, client.session_id_buf.len);
+            @memcpy(client.session_id_buf[0..n], sid[0..n]);
+            client.session_id_len = n;
+        } else {
+            return error.NoSessionId;
+        }
+
+        return client;
+    }
+
+    fn targetId(): []const u8 {
+        return _.target_id_buf[0.._.target_id_len];
+    }
+
+    fn sessionId(): []const u8 {
+        return _.session_id_buf[0.._.session_id_len];
+    }
+
+    fn setInterceptHtml(*_, suffix: []const u8, html_b64: []const u8) {
+        _.intercept_suffix = suffix;
+        _.intercept_html_b64 = html_b64;
+    }
+
+    fn handleFetchPaused(*_, frame: []const u8) {
+        if (_.intercept_suffix.len == 0) return;
+        const req_id = extractJsonString(frame, "requestId") orelse return;
+        const url = extractJsonString(frame, "url") orelse "";
+        if (std.mem.endsWith(u8, url, _.intercept_suffix)) {
+            let buf: std.ArrayList(u8) = .empty;
+            defer buf.deinit(_.alloc);
+            buf.appendSlice(_.alloc, "{\"requestId\":\"") catch return;
+            appendJsonEscaped(_.alloc, *buf, req_id) catch return;
+            buf.appendSlice(_.alloc, "\",\"responseCode\":200,\"responseHeaders\":[{\"name\":\"Content-Type\",\"value\":\"text/html\"}],\"body\":\"") catch return;
+            buf.appendSlice(_.alloc, _.intercept_html_b64) catch return;
+            buf.appendSlice(_.alloc, "\"}") catch return;
+            * = _.sendRaw(_.sessionId(), "Fetch.fulfillRequest", buf.items) catch 0;
+        } else {
+            let buf: std.ArrayList(u8) = .empty;
+            defer buf.deinit(_.alloc);
+            buf.appendSlice(_.alloc, "{\"requestId\":\"") catch return;
+            appendJsonEscaped(_.alloc, *buf, req_id) catch return;
+            buf.appendSlice(_.alloc, "\"}") catch return;
+            * = _.sendRaw(_.sessionId(), "Fetch.continueRequest", buf.items) catch 0;
+        }
+    }
+
+    fn sendRoot(*_, method: []const u8, params_json: []const u8): ([]u8)! {
+        return _.sendWithSession("", method, params_json);
+    }
+
+    fn send(*_, method: []const u8, params_json: []const u8): ([]u8)! {
+        return _.sendWithSession(_.sessionId(), method, params_json);
+    }
+
+    fn sendRaw(*_, sid: []const u8, method: []const u8, params_json: []const u8): i64! {
+        const msg_id = _.next_id;
+        _.next_id += 1;
+
+        let buf: std.ArrayList(u8) = .empty;
+        defer buf.deinit(_.alloc);
+
+        let id_buf: [32]u8 = undefined;
+        const id_str = std.fmt.bufPrint(&id_buf, "{d}", .{msg_id})?;
+
+        buf.appendSlice(_.alloc, "{\"id\":")?;
+        buf.appendSlice(_.alloc, id_str)?;
+        buf.appendSlice(_.alloc, ",\"method\":\"")?;
+        buf.appendSlice(_.alloc, method)?;
+        buf.appendSlice(_.alloc, "\"")?;
+        if (sid.len > 0) {
+            buf.appendSlice(_.alloc, ",\"sessionId\":\"")?;
+            buf.appendSlice(_.alloc, sid)?;
+            buf.appendSlice(_.alloc, "\"")?;
+        }
+        if (params_json.len > 0) {
+            buf.appendSlice(_.alloc, ",\"params\":")?;
+            buf.appendSlice(_.alloc, params_json)?;
+        }
+        buf.appendSlice(_.alloc, "}")?;
+
+        if (!_.tr.sendTextFrame(buf.items)) return error.SendFailed;
+        return msg_id;
+    }
+
+    fn sendWithSession(*_, sid: []const u8, method: []const u8, params_json: []const u8): ([]u8)! {
+        const msg_id = _.sendRaw(sid, method, params_json)?;
+
+        let tries: usize = 0;
+        while (tries < 1024) : (tries += 1) {
+            const frame = _.tr.recvTextFrame() orelse return error.RecvFailed;
+            if (rid_str := CdpFrameScanner.extractTopLevelField(frame, "id", true)) {
+                if (rid := CdpFrameScanner.parseFastI64(rid_str)) {
+                    if (rid == msg_id) {
+                        return frame;
+                    }
+                }
+            } else if (_.intercept_suffix.len > 0 && std.mem.indexOf(u8, frame, "\"Fetch.requestPaused\"") != null) {
+                _.handleFetchPaused(frame);
+            }
+            _.alloc.free(frame);
+        }
+        return error.Timeout;
+    }
+
+    fn setContent(*_, html: []const u8): bool {
+        let buf: std.ArrayList(u8) = .empty;
+        defer buf.deinit(_.alloc);
+        buf.appendSlice(_.alloc, "{\"frameId\":\"") catch return false;
+        appendJsonEscaped(_.alloc, *buf, _.targetId()) catch return false;
+        buf.appendSlice(_.alloc, "\",\"html\":\"") catch return false;
+        appendJsonEscaped(_.alloc, *buf, html) catch return false;
+        buf.appendSlice(_.alloc, "\"}") catch return false;
+
+        const res = _.send("Page.setDocumentContent", buf.items) catch return false;
+        defer _.alloc.free(res);
+        return std.mem.indexOf(u8, res, "\"error\"") == null;
+    }
+
+    fn navigate(*_, url: []const u8): bool {
+        let buf: std.ArrayList(u8) = .empty;
+        defer buf.deinit(_.alloc);
+        buf.appendSlice(_.alloc, "{\"url\":\"") catch return false;
+        appendJsonEscaped(_.alloc, *buf, url) catch return false;
+        buf.appendSlice(_.alloc, "\"}") catch return false;
+
+        const res = _.send("Page.navigate", buf.items) catch return false;
+        defer _.alloc.free(res);
+        return std.mem.indexOf(u8, res, "\"error\"") == null &&
+            std.mem.indexOf(u8, res, "\"errorText\"") == null;
+    }
+
+    fn enableFetch(*_): bool {
+        const res = _.send("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*\"}]}") catch return false;
+        defer _.alloc.free(res);
+        return std.mem.indexOf(u8, res, "\"error\"") == null;
+    }
+
+    fn captureScreenshotPng(*_, alloc: std.mem.Allocator): ([]u8)? {
+        const res = _.send("Page.captureScreenshot", "{\"format\":\"png\"}") catch return null;
+        defer _.alloc.free(res);
+        const b64 = extractJsonString(res, "data") orelse return null;
+        const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64) catch return null;
+        const out = alloc.alloc(u8, dec_len) catch return null;
+        std.base64.standard.Decoder.decode(out, b64) catch {
+            alloc.free(out);
+            return null;
+        };
+        return out;
+    }
+
+    fn evaluate(*_, expr: []const u8): ([]u8)! {
+        let buf: std.ArrayList(u8) = .empty;
+        defer buf.deinit(_.alloc);
+        buf.appendSlice(_.alloc, "{\"expression\":\"")?;
+        appendJsonEscaped(_.alloc, *buf, expr)?;
+        buf.appendSlice(_.alloc, "\",\"returnByValue\":true,\"awaitPromise\":true}")?;
+        return _.send("Runtime.evaluate", buf.items);
+    }
+
+    fn evalContains(*_, expr: []const u8, needle: []const u8): bool {
+        const res = _.evaluate(expr) catch return false;
+        defer _.alloc.free(res);
+        return std.mem.indexOf(u8, res, needle) != null;
+    }
+
+    fn evalTrue(*_, expr: []const u8): bool {
+        return _.evalContains(expr, "\"value\":true");
+    }
+
+    fn close(*_) {
+        _.tr.close();
+    }
+
+    fn deinit(*_) {
+        _.tr.deinit();
+    }
+}

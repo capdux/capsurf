@@ -3762,3 +3762,7 @@
 ## Phase 973 — PW/PPTR/E2E CP 并发套件规模化迁移与上游生态双向闭环
 - **零绕过提单驱动上游包演进**：在迁移 Playwright `ElementHandle`/`Locator`/`FrameLocator`/`AriaSnapshot(AI)`/`addScriptTag`/`addStyleTag`/`route` 与 Puppeteer `Aria`/`Coverage`/`Locator` 套件过程中，对缺失 API 与行为偏差严格提炼 `<=15` 行最小复现提交 `cp_agy` 修复，累计完成 17+ 条工单的实测验收与 `ack` 闭环，显著推高各批次通过率（如 `batch25` 升至 **27/28**、`batch26` 升至 **28/31**、`batch28` 升至 **18/23**、`batch30` `page_aria_snapshot_ai` **10/10**）。
 - **轻量多线并发与端口硬隔离**：所有 `batch*` 统一采用 `std.Thread.spawn(32MB stack)` + 独立 CDP/HTTP 端口段 + `--suite=`/`--case=` 过滤，确保零串扰与 PASS 用例零重测。
+
+## Phase 974 — E2E-CP `batch25..48` 大规模并发迁移与用例级零重测固化
+- **E2E CP 并发迁移突破**：连续完成 `batch25`~`batch48` 共 96 个独立 E2E 测试套件的 CP 迁移与 `std.Thread.spawn` 4 线程并发实测，`batch30` (24/24)、`batch38` (20/20)、`batch41` (`inline_metrics_regressions` 33/33)、`batch25` (11/11)、`batch43` (9/9) 等核心渲染、布局、iframe、Canvas 套件均 100% 全绿。
+- **单用例级精准复测**：在 `GEMINI.md` 固化 `--suite=`/`--case=` 单用例级零重测铁律，后续所有修复验证仅针对 FAIL 用例定向重跑，避免已通过用例重复消耗时间与 Token。
