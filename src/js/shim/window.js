@@ -20516,9 +20516,11 @@ const CSS_TYPED_OM_GLOBALS = {
       }
       const isEnter = keyStr === "Enter" || keyStr === "\r" || keyStr === "\\r" || codeStr === "Enter";
       const kpKey = isEnter ? "Enter" : keyStr;
+      const kpCharCode = isEnter ? 13 : (kpKey.length > 0 ? kpKey.charCodeAt(0) : 0);
       const kpEvt = new _NativeKeyboardEvent("keypress", {
         key: kpKey,
         code: codeStr,
+        charCode: kpCharCode,
         ctrlKey: isCtrl,
         altKey: isAlt,
         metaKey: isMeta,

@@ -1,0 +1,8 @@
+{
+  "name": "pkg_test",
+  "ver": "0.1.0",
+  "dep": {
+    "puppeteer": "latest",
+    "playwright": "latest"
+  }
+}

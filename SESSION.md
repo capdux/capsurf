@@ -8426,3 +8426,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **Stage 2（Panda CP 8 线程并发）**：构建 `panda_runner.cp`（8 线程，`VmHWM ~22MB`），连续完成 Batch 23/24/25，由 `224 -> 245 -> 249 -> 252 PASS / 175 FAIL / 90 TIMEOUT`（0 回归）。
   - **Stage 3（E2E CP 6 线程并发）**：修复 `src/cdp/page.cp` 异步导航 `Set-Cookie` 解析、`src/cdp/session_hooks.cp` Worker `importScripts` `NetworkError` 异常及联合上游修复 `Page.setContent`，`bench_e2e_parallel.cp` 达成 **19/19 (100% PASS)**（2.51s，`VmHWM 15.88MB`）；`smoke.e2e.test.ts` **2/2 PASS**。
   - **Stage 4（WPT CP 8 线程并发）**：完成第 1–12 批抽样跑批并补齐 `wpt_runner.cp` `.sub.*` 模板替换、`RESOURCES_DIR` 路径归一化与 `.py` 动态端点支持，结合 `URL.searchParams` / `blob:` / `Request.prototype.formData` / `Headers` 修复，`/fetch/` 由 `4/40 -> 7/40`、`/FileAPI/` 由 `19/36 -> 21/36`。
+- [Phase 972] `test/unit/**/*.cp` 白盒单测 **138/138 (100% PASS)** & CP 测试迁入 `test/` 正式目录：
+  - 将 `temp/pkg_test/` 下的 PW/PPTR/E2E/Panda/WPT `.cp` 测试与运行器正式迁入 `test/{pw,pptr,e2e}/cp/`、`test/panda/panda_runner.cp`、`test/wpt/wpt_runner.cp`，配置 `test/cap.json` 依赖。
+  - 启用 `cap test -m test/unit/` 模块化模式（`53 -> 134`），并修复剩余 4 项：`test_canvas2d.cp` 作用域 `ctx` 遮蔽、`test_cdp.cp` 与 `test_playwright_e2e.cp` 线程栈扩展至 32MB、以及 `src/js/shim/window.js` `keypress` 事件 `charCode`（打通 `test_screenshot_input.cp`）。全量 `cap test -m test/unit/` 达成 **138/138 (100% PASS)**。
+  - 重建 `bin_dev/main`（22.02s），`smoke.e2e.test.ts` **2/2 PASS**，`test/e2e/cp/bench_e2e_parallel.cp` **19/19 (100% PASS)**（2.14s）。

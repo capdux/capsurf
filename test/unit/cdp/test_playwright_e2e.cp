@@ -120,7 +120,7 @@ fn testPlaywrightE2eFlow()! {
     defer srv.deinit();
 
     srv.start() catch unreachable;
-    let thread = std.Thread.spawn(.{}, serverRunner, .{srv}) catch unreachable;
+    let thread = std.Thread.spawn(.{ .stack_size = 32 * 1024 * 1024 }, serverRunner, .{srv}) catch unreachable;
     defer {
         srv.stop();
         thread.join();

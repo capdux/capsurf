@@ -116,7 +116,7 @@ fn runHttpDiscoveryTest()! {
     srv.start() catch unreachable;
     const port = srv.getPort();
 
-    const t = std.Thread.spawn(.{}, serverWorker, .{srv}) catch unreachable;
+    const t = std.Thread.spawn(.{ .stack_size = 32 * 1024 * 1024 }, serverWorker, .{srv}) catch unreachable;
     defer {
         srv.stop();
         t.join();
@@ -168,7 +168,7 @@ fn runWebSocketCdpTest()! {
     srv.start() catch unreachable;
     const port = srv.getPort();
 
-    const t = std.Thread.spawn(.{}, serverWorker, .{srv}) catch unreachable;
+    const t = std.Thread.spawn(.{ .stack_size = 32 * 1024 * 1024 }, serverWorker, .{srv}) catch unreachable;
     defer {
         srv.stop();
         t.join();

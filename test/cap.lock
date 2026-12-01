@@ -1,0 +1,22 @@
+{
+  "version": "2",
+  "dependencies": {
+    "puppeteer": "latest",
+    "playwright": "latest"
+  },
+  "dev_dependencies": {},
+  "packages": {
+    "puppeteer": {
+      "version": "25.19.0",
+      "spec": "latest",
+      "resolved": "local-pkg:/data/dev/cp/packages/puppeteer",
+      "integrity": "sha256-8e6382a1d7b1d265549477c140d7bdbf171e6db2de1771bf799b95d854a5b7b3"
+    },
+    "playwright": {
+      "version": "1.0.0",
+      "spec": "latest",
+      "resolved": "local-pkg:/data/dev/cp/packages/playwright",
+      "integrity": "sha256-bfffd30a0217e60ce9a65f16f37b8d4f970e26d9ed160414ae79a22e235f3746"
+    }
+  }
+}

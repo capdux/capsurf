@@ -3753,3 +3753,8 @@
 - **Native CP 多线程跑批替换 Node/Bun**：基于 `std.Thread.spawn` 构建 `pw_cp`、`panda_runner.cp`、`e2e_cp` 与 `wpt_runner.cp` 并发运行器，Playwright 对比 `bun` 提速 **6.04x**、Runner RSS 降低 **96.9%**（`14.1MB` vs `451.5MB`），Panda 8 线程全量 517 项跑批仅需 ~93s（`VmHWM ~22MB`）。
 - **E2E CP 6 线程全绿 (19/19)**：通过补齐异步导航 `Set-Cookie` 入库、Worker `importScripts` `NetworkError` 转换及协作上游 `cp_agy` 修复 `playwright` `Page.setContent` 动态缓冲与 JSON 转义，`bench_e2e_parallel.cp` 6 套件 19 用例 100% 通过（`2.51s`）。
 - **WPT Runner 动态化与 `URL`/`Fetch` 对齐**：在 `wpt_runner.cp` 中实现 `.sub.*` 模板变量替换、相对路径归一化与常用 `.py` 端点（`inspect-headers.py`、`status.py`、`redirect.py`、`echo-content.py`）模拟，配合 `URL.searchParams`、`blob:`、`Request.prototype.formData` 与 `Headers` 校验，使 `/fetch/` 从 `4/40` 升至 `7/40`、`/FileAPI/` 从 `19/36` 升至 `21/36`。
+
+## Phase 972 — Unit 白盒单测 138/138 全绿 & CP 测试正式收编 `test/`
+- **模块化测试消除 85 个伪编译失败**：使用 `cap test -m test/unit/` 模块化编译取代单文件合并模式，直接消除全部 85 个因符号重复与跨模块 `enum` 展开引发的 `CompileFailed`/`BuildFailed`，初跑即达 `134/138 PASS`。
+- **清零剩余 4 项真失败实现 138/138 全绿**：修复 `test_canvas2d.cp` 变量遮蔽、`test_cdp.cp`/`test_playwright_e2e.cp` 线程栈大小及 `window.js` `keypress` `charCode` 缺失，达成白盒单测 **138/138 (100% PASS)**。
+- **测试资产统一归位**：将 `pw_cp`、`pptr_cp`、`e2e_cp`、`panda_runner.cp`、`wpt_runner.cp` 迁入 `test/` 对应原测试目录，与原 `.ts`/`.js`/HTML 资产并置，成为仓库一等测试资产。
