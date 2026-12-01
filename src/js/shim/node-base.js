@@ -623,12 +623,13 @@ function executeConnectedScripts(node) {
         } catch (e) {}
         const evName = isErr ? "error" : "load";
         const evt = new Event(evName, { bubbles: false, cancelable: false });
-        const handlerProp = isErr ? "onerror" : "onload";
-        if (typeof node[handlerProp] === "function") {
-          try { node[handlerProp].call(node, evt); } catch (e) {}
-        }
         if (typeof node.dispatchEvent === "function") {
           try { node.dispatchEvent(evt); } catch (e) {}
+        } else {
+          const handlerProp = isErr ? "onerror" : "onload";
+          if (typeof node[handlerProp] === "function") {
+            try { node[handlerProp].call(node, evt); } catch (e) {}
+          }
         }
       });
     }

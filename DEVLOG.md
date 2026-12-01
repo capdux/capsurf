@@ -3774,3 +3774,8 @@
 ## Phase 976 — E2E-CP `batch81..98` 收官 & 引擎栈限/Worker 重入崩溃根治
 - **QuickJS 栈限保护与跨线程安全**：此前 `qjs_engine.cp` 为支持跨线程执行将 `JS_SetMaxStackSize` 设为 `0`，导致递归场景（`bridge_proxy_stack_limit`、`document_created_legacy_members` 等）直接打爆 OS 栈 Segfault；利用已有 `resetReductions` 中的 `JS_UpdateStackTop`，将上限设为 `1MB` 后安全抛出 `RangeError` 并使 `batch98/` 达成 **4/4 (100% PASS)**。
 - **Worker 上行队列重入下溢根治**：`session_hooks.cp` 中 `g_worker_upstream_count` 在 `JS_Call` 回调重入 `resetWorkers()` 清零后继续 `-= 1` 触发 panic，改为先出队更新计数再派发 JS 回调后彻底消除。
+
+## Phase 977 — JS Shim / CDP / Layout 引擎高发缺陷集中修复与精准转绿
+- **`createHTMLDocument` 递归与 `document.all` 修复**：切断 `documentElement -> childNodes -> doctype -> documentElement` 循环调用，配合 `qjs_engine.cp` `1MB` 栈限彻底消除崩溃并使 `document_created_legacy_members` 转绿。
+- **`Target.getTargets` 与 `Emulation` 视口链路贯通**：通过 `syncTargetState()` 在导航/同文档历史变更/分发前同步刷新 `target_registry`，并在 `setDeviceMetricsOverride` + `computeLayout` 中重置 `fixed_cb`，一次性打通 `same_document_origin`、`fixed_position_viewport` 与 `page_get_layout_metrics`。
+- **动态 `<script>` 事件去重**：修复 `session_hooks.cp` `fireScriptEvent` 同时调用 `dispatchEvent` 与 `node[prop].call` 的双重派发 Bug，使 `script_nomodule` 与 `inserted_script_module` 全绿。

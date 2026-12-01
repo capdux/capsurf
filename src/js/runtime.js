@@ -18621,12 +18621,13 @@
           } catch (e) {}
           const evName = isErr ? "error" : "load";
           const evt = new Event(evName, { bubbles: false, cancelable: false });
-          const handlerProp = isErr ? "onerror" : "onload";
-          if (typeof node[handlerProp] === "function") {
-            try { node[handlerProp].call(node, evt); } catch (e) {}
-          }
           if (typeof node.dispatchEvent === "function") {
             try { node.dispatchEvent(evt); } catch (e) {}
+          } else {
+            const handlerProp = isErr ? "onerror" : "onload";
+            if (typeof node[handlerProp] === "function") {
+              try { node[handlerProp].call(node, evt); } catch (e) {}
+            }
           }
         });
       }
@@ -40092,7 +40093,7 @@
       dataMap: new Map(),
       itemList: createDataTransferItemList(this),
       dropEffect: "none",
-      effectAllowed: "none",
+      effectAllowed: "uninitialized",
     });
   }
 
@@ -68877,26 +68878,32 @@
       Object.defineProperty(docProto, "doctype", {
         get: function () {
           if (this._doctype !== undefined) return this._doctype;
-          if (this._isJsDocument) {
-            const kids = this._children || [];
-            for (let i = 0; i < kids.length; i++) {
-              if (kids[i] && kids[i].nodeType === 10) return kids[i];
-            }
-            return null;
-          }
-          if (this === (global.document || (typeof document !== "undefined" ? document : null)) ||
-              (this.documentElement && String(this.documentElement.tagName).toUpperCase() === "HTML")) {
-            if (this.compatMode === "BackCompat") {
-              this._doctype = null;
+          if (this._gettingDoctype) return null;
+          this._gettingDoctype = true;
+          try {
+            if (this._isJsDocument) {
+              const kids = this._children || [];
+              for (let i = 0; i < kids.length; i++) {
+                if (kids[i] && kids[i].nodeType === 10) return kids[i];
+              }
               return null;
             }
-            const dt = new DocumentType("html", "", "");
-            dt.parentNode = this;
-            dt.ownerDocument = this;
-            this._doctype = dt;
-            return dt;
+            if (this === (global.document || (typeof document !== "undefined" ? document : null)) ||
+                (this.documentElement && String(this.documentElement.tagName).toUpperCase() === "HTML")) {
+              if (this.compatMode === "BackCompat") {
+                this._doctype = null;
+                return null;
+              }
+              const dt = new DocumentType("html", "", "");
+              dt.parentNode = this;
+              dt.ownerDocument = this;
+              this._doctype = dt;
+              return dt;
+            }
+            return null;
+          } finally {
+            this._gettingDoctype = false;
           }
-          return null;
         },
         configurable: true,
       });
@@ -69595,11 +69602,8 @@
     // designMode
     if (!Object.getOwnPropertyDescriptor(docProto, "designMode")) {
       Object.defineProperty(docProto, "designMode", {
-        get: function () { return this._designMode || "off"; },
-        set: function (v) {
-          const s = String(v).toLowerCase();
-          if (s === "on" || s === "off") this._designMode = s;
-        },
+        get: function () { return "off"; },
+        set: function (_v) {},
         configurable: true,
       });
     }
@@ -76856,9 +76860,6 @@
       if (!Object.getOwnPropertyDescriptor(docProto, "all")) {
         Object.defineProperty(docProto, "all", {
           get: function () {
-            if (typeof makeHtmlAllCollection === "function") {
-              return makeHtmlAllCollection(this);
-            }
             return undefined;
           },
           configurable: true,
@@ -77835,9 +77836,9 @@
                     const origDocElRemove = cachedDocEl.remove;
                     Object.defineProperty(doc, "documentElement", {
                       get: function () {
-                        if (this.childNodes) {
-                          for (let i = 0; i < this.childNodes.length; i++) {
-                            if (this.childNodes[i].nodeType === 1) return upgradeElement(this.childNodes[i]);
+                        if (this._children) {
+                          for (let i = 0; i < this._children.length; i++) {
+                            if (this._children[i].nodeType === 1) return upgradeElement(this._children[i]);
                           }
                         }
                         return (!docElRemoved && cachedDocEl && cachedDocEl.parentNode === this) ? cachedDocEl : null;

@@ -79,6 +79,7 @@ pub struct EmulationHandler {
                     const val = session.ctx.eval(e);
                     session.ctx.freeValue(val);
                 }
+                session.ensureLayout();
             }
 
             return CdpResponse.ok(req.id, "{}");
@@ -98,6 +99,7 @@ pub struct EmulationHandler {
             if (session.has_document) {
                 const rst = session.ctx.eval("(() => { if (typeof window !== 'undefined') window.devicePixelRatio = 1; if (typeof global !== 'undefined') global.devicePixelRatio = 1; if (typeof globalThis !== 'undefined') globalThis.devicePixelRatio = 1; })()");
                 session.ctx.freeValue(rst);
+                session.ensureLayout();
             }
             return CdpResponse.ok(req.id, "{}");
         }

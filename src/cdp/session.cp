@@ -3695,6 +3695,7 @@ pub struct CdpPageSession {
         }
         _.dom_ctx = m;
         _.url = nav_url;
+        _.syncTargetState();
         _.referrer = nav_referrer;
         _.has_document = true;
         _.applyEmulatedMediaToJs();
@@ -4682,6 +4683,7 @@ pub struct CdpPageSession {
         if (_.nav_entry_count > 0 && _.current_nav_index < _.nav_entry_count) {
             _.url = _.nav_entries[_.current_nav_index].url;
         }
+        _.syncTargetState();
         _.onAfterNavigate();
     }
 
@@ -6426,6 +6428,8 @@ pub struct CdpPageSession {
         let styles = _.allocator.alloc(ComputedStyle, count) catch return;
         defer _.allocator.free(styles);
         Cascade.computeStyles(&_.doc, &sheet, styles, 16.0);
+        _.layout.viewport_width = _.viewport_width;
+        _.layout.viewport_height = _.viewport_height;
         _.layout.computeLayout(&_.doc, styles) catch {};
         _.paint_prepares += 1;
     }
@@ -9546,12 +9550,33 @@ pub struct CdpPageSession {
         }
     }
 
+    pub fn syncTargetState(*_) {
+        let reg: *TargetRegistry = if (_.owner_target_registry != null) _.owner_target_registry.? else &_.target_registry;
+        let idx_opt = reg.findTargetIndex(_.target_id);
+        if (idx_opt == null && _.owner_target_registry == null && reg.targets[0].active) {
+            idx_opt = 0;
+        }
+        if (idx := idx_opt) {
+            if (_.title.len > 0) {
+                const t_len = @min(_.title.len, reg.targets[idx].title_buf.len);
+                @memcpy(reg.targets[idx].title_buf[0..t_len], _.title[0..t_len]);
+                reg.targets[idx].title_len = t_len;
+            }
+            if (_.url.len > 0) {
+                const u_len = @min(_.url.len, reg.targets[idx].url_buf.len);
+                @memcpy(reg.targets[idx].url_buf[0..u_len], _.url[0..u_len]);
+                reg.targets[idx].url_len = u_len;
+            }
+        }
+    }
+
     pub fn navigateToHistoryEntry(*_, entry_id: i32): bool {
         let i: usize = 0;
         while (i < _.nav_entry_count) : (i += 1) {
             if (_.nav_entries[i].id == entry_id) {
                 _.current_nav_index = i;
                 _.url = _.nav_entries[i].url;
+                _.syncTargetState();
                 return true;
             }
         }
@@ -9591,6 +9616,7 @@ pub struct CdpPageSession {
                 _.url = _.nav_entries[_.current_nav_index].url;
             }
         }
+        _.syncTargetState();
     }
 
     pub fn pollNavigatedWithinDocEvents(*_, out_events: []CdpEvent): usize {
@@ -10066,6 +10092,18 @@ pub struct CdpPageSession {
             out_cw.* = _.viewport_width;
             out_ch.* = _.viewport_height;
             return;
+        }
+
+        let need_layout = _.layout.boxes.items.len == 0;
+        if (!need_layout) {
+            if (dctx := _.dom_ctx) {
+                if (dctx.layout_dirty) {
+                    need_layout = true;
+                }
+            }
+        }
+        if (need_layout) {
+            _.ensureLayout();
         }
 
         let max_w: f32 = _.viewport_width;

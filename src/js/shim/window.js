@@ -18751,26 +18751,32 @@ const CSS_TYPED_OM_GLOBALS = {
     Object.defineProperty(docProto, "doctype", {
       get: function () {
         if (this._doctype !== undefined) return this._doctype;
-        if (this._isJsDocument) {
-          const kids = this._children || [];
-          for (let i = 0; i < kids.length; i++) {
-            if (kids[i] && kids[i].nodeType === 10) return kids[i];
-          }
-          return null;
-        }
-        if (this === (global.document || (typeof document !== "undefined" ? document : null)) ||
-            (this.documentElement && String(this.documentElement.tagName).toUpperCase() === "HTML")) {
-          if (this.compatMode === "BackCompat") {
-            this._doctype = null;
+        if (this._gettingDoctype) return null;
+        this._gettingDoctype = true;
+        try {
+          if (this._isJsDocument) {
+            const kids = this._children || [];
+            for (let i = 0; i < kids.length; i++) {
+              if (kids[i] && kids[i].nodeType === 10) return kids[i];
+            }
             return null;
           }
-          const dt = new DocumentType("html", "", "");
-          dt.parentNode = this;
-          dt.ownerDocument = this;
-          this._doctype = dt;
-          return dt;
+          if (this === (global.document || (typeof document !== "undefined" ? document : null)) ||
+              (this.documentElement && String(this.documentElement.tagName).toUpperCase() === "HTML")) {
+            if (this.compatMode === "BackCompat") {
+              this._doctype = null;
+              return null;
+            }
+            const dt = new DocumentType("html", "", "");
+            dt.parentNode = this;
+            dt.ownerDocument = this;
+            this._doctype = dt;
+            return dt;
+          }
+          return null;
+        } finally {
+          this._gettingDoctype = false;
         }
-        return null;
       },
       configurable: true,
     });
@@ -19469,11 +19475,8 @@ const CSS_TYPED_OM_GLOBALS = {
   // designMode
   if (!Object.getOwnPropertyDescriptor(docProto, "designMode")) {
     Object.defineProperty(docProto, "designMode", {
-      get: function () { return this._designMode || "off"; },
-      set: function (v) {
-        const s = String(v).toLowerCase();
-        if (s === "on" || s === "off") this._designMode = s;
-      },
+      get: function () { return "off"; },
+      set: function (_v) {},
       configurable: true,
     });
   }

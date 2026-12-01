@@ -3621,6 +3621,20 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         } else {
             _.setActiveDialogSessionId(req.session_id);
         }
+        if (std.mem.eql(u8, req.method, "Target.getTargets") ||
+            std.mem.eql(u8, req.method, "Target.getTargetInfo") ||
+            std.mem.eql(u8, req.method, "Target.setDiscoverTargets"))
+        {
+            _.session.syncTargetState();
+            let sti: usize = 0;
+            while (sti < MAX_TAB_SESSIONS) : (sti += 1) {
+                if (_.tab_sessions[sti].active) {
+                    if (ts := _.tab_sessions[sti].page_session) {
+                        ts.syncTargetState();
+                    }
+                }
+            }
+        }
         const resp = CdpDispatcher.dispatch(target_sess, req, res_buf, &events, &event_count);
 
         if (std.mem.eql(u8, req.method, "Fetch.continueRequest") ||

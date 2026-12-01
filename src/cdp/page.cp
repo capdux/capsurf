@@ -2067,6 +2067,7 @@ pub struct PageHandler {
                 const delta: i64 = @as(i64, @intCast(target_idx)) - @as(i64, @intCast(session.current_nav_index));
                 session.current_nav_index = target_idx;
                 session.url = session.nav_entries[target_idx].url;
+                session.syncTargetState();
 
                 if (delta != 0) {
                     let js_buf: [512]u8 = [0; 512];
@@ -2132,6 +2133,7 @@ pub struct PageHandler {
             }
             session.current_nav_index = target_idx;
             session.url = session.nav_entries[target_idx].url;
+            session.syncTargetState();
             syncIframeTargets(session, true);
 
             if (event_count.* < out_events.len) {

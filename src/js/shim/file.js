@@ -2062,7 +2062,7 @@ function DataTransfer() {
     dataMap: new Map(),
     itemList: createDataTransferItemList(this),
     dropEffect: "none",
-    effectAllowed: "none",
+    effectAllowed: "uninitialized",
   });
 }
 

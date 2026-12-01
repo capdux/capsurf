@@ -2357,9 +2357,6 @@ function installShim(global) {
     if (!Object.getOwnPropertyDescriptor(docProto, "all")) {
       Object.defineProperty(docProto, "all", {
         get: function () {
-          if (typeof makeHtmlAllCollection === "function") {
-            return makeHtmlAllCollection(this);
-          }
           return undefined;
         },
         configurable: true,
@@ -3336,9 +3333,9 @@ function installShim(global) {
                   const origDocElRemove = cachedDocEl.remove;
                   Object.defineProperty(doc, "documentElement", {
                     get: function () {
-                      if (this.childNodes) {
-                        for (let i = 0; i < this.childNodes.length; i++) {
-                          if (this.childNodes[i].nodeType === 1) return upgradeElement(this.childNodes[i]);
+                      if (this._children) {
+                        for (let i = 0; i < this._children.length; i++) {
+                          if (this._children[i].nodeType === 1) return upgradeElement(this._children[i]);
                         }
                       }
                       return (!docElRemoved && cachedDocEl && cachedDocEl.parentNode === this) ? cachedDocEl : null;

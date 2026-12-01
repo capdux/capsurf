@@ -4857,6 +4857,10 @@ pub struct LayoutTree {
         _.abs_cb_y = 0.0;
         _.abs_cb_w = _.viewport_width;
         _.abs_cb_h = _.viewport_height;
+        _.fixed_cb_x = 0.0;
+        _.fixed_cb_y = 0.0;
+        _.fixed_cb_w = _.viewport_width;
+        _.fixed_cb_h = _.viewport_height;
         const total = doc.nodes.items.len;
         _.boxes.clearRetainingCapacity();
         let i: usize = 0;

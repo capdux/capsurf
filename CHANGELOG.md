@@ -4806,3 +4806,8 @@
 - `src/cdp/session_hooks.cp`: 修复 `g_worker_upstream_count` 环形队列消费顺序（先出队再回调 `JS_Call`），消除 Worker 回调重入 `resetWorkers` 导致的无符号下溢 panic，`dedicated_worker` `uncaught-worker-errors` 复测转绿。
 - `src/js/shim/window.js`, `src/js/shim/file.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `opaqueredirect`/`opaque` `Response` 构造与 `clone()` 漏传 `_allowAnyStatus: true` 问题。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步归档并原子提交推送。
+
+## Phase 977: JS Shim & CDP/Layout 引擎缺陷修复，7 个 E2E 套件精准复测转绿
+- `src/js/shim/{window,index,node-base,file}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `createHTMLDocument` `doc.body`/`documentElement`/`childNodes`/`doctype` 递归死循环、`designMode` 默认 `"off"`、`document.all` 为 `undefined`、`<link>` 重复派发事件及 `DataTransfer.effectAllowed` 默认 `"uninitialized"`。
+- `src/cdp/{session,page,server,emulation,input,session_hooks}.cp`, `src/layout/layout.cp`: 实现 `syncTargetState()` 同步 `Target.getTargets` URL、`Emulation.setDeviceMetricsOverride` 视口实时重算与 `fixed_cb` 重置、Pointer/Mouse 边界事件顺序修正，以及 `fireScriptEvent` 消除动态 `<script>` `onload`/`onerror` 重复触发。
+- `test/stats.md`: 精准单用例复测验证 **7 个套件全部转绿**：`document_created_legacy_members` **1/1**（`batch29` **13/13**）、`fixed_position_viewport` **2/2**（`batch34` **8/8**）、`page_get_layout_metrics` **4/4**（`batch52` **12/13**）、`same_document_origin` **2/2**（`batch57` **8/9**）、`script_nomodule` **2/2**（`batch60` **6/8**）、`inserted_script_module` **7/7**（`batch82` **15/15**）、`interface_own_properties` **1/1**（`batch83` **3/5**）。
