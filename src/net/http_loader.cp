@@ -428,6 +428,7 @@ pub struct HttpLoader {
 
     static fn isPublicHttpUrl(url: []const u8): bool {
         if (parsed := HttpLoader.parseHttpUrl(url)) {
+            if (std.ascii.eqlIgnoreCase(parsed.host, "kitesurf.local")) return false;
             return !HttpLoader.isLoopbackHost(parsed.host);
         }
         return false;

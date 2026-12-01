@@ -801,7 +801,31 @@ pub struct FetchHandler {
     ): CdpEvent? {
         out_dyn.* = null;
         const net_id = if (network_id.len > 0) network_id else req_id;
-        const hdr_obj = if (headers_json.len >= 2 && headers_json[0] == '{') headers_json else "{}";
+        let hdr_obj = if (headers_json.len >= 2 && headers_json[0] == '{') headers_json else "{}";
+        let pf_hdr_buf: [4096]u8 = [0; 4096];
+        if (std.ascii.eqlIgnoreCase(method, "OPTIONS") && hdr_obj.len <= pf_hdr_buf.len &&
+            (std.mem.indexOf(u8, hdr_obj, "\"access-control-request-method\"") != null ||
+             std.mem.indexOf(u8, hdr_obj, "\"access-control-request-headers\"") != null ||
+             std.mem.indexOf(u8, hdr_obj, "\"origin\"") != null)) {
+            @memcpy(pf_hdr_buf[0..hdr_obj.len], hdr_obj);
+            let p_i: usize = 0;
+            while (p_i < hdr_obj.len) : (p_i += 1) {
+                if (p_i + 8 <= hdr_obj.len && std.mem.eql(u8, pf_hdr_buf[p_i .. p_i + 8], "\"origin\"")) {
+                    pf_hdr_buf[p_i + 1] = 'O';
+                } else if (p_i + 31 <= hdr_obj.len && std.mem.eql(u8, pf_hdr_buf[p_i .. p_i + 31], "\"access-control-request-method\"")) {
+                    pf_hdr_buf[p_i + 1] = 'A';
+                    pf_hdr_buf[p_i + 8] = 'C';
+                    pf_hdr_buf[p_i + 16] = 'R';
+                    pf_hdr_buf[p_i + 24] = 'M';
+                } else if (p_i + 32 <= hdr_obj.len && std.mem.eql(u8, pf_hdr_buf[p_i .. p_i + 32], "\"access-control-request-headers\"")) {
+                    pf_hdr_buf[p_i + 1] = 'A';
+                    pf_hdr_buf[p_i + 8] = 'C';
+                    pf_hdr_buf[p_i + 16] = 'R';
+                    pf_hdr_buf[p_i + 24] = 'H';
+                }
+            }
+            hdr_obj = pf_hdr_buf[0..hdr_obj.len];
+        }
         if (post_data.len == 0) {
             const payload = std.fmt.bufPrint(
                 out_buf,

@@ -31,6 +31,11 @@ import { PAGE_RUNTIME_HOOKS_JS, PAGE_INSERTED_SCRIPT_HOOKS_JS, PAGE_WEBMCP_HOOKS
 import { MAX_CONCURRENT_OOPIF } from "./worker_budget.cp";
 import { ttyUaStylesheet, DEFAULT_TTY_CELL_WIDTH_PX, DEFAULT_TTY_CELL_HEIGHT_PX } from "../tty/nav_params.cp";
 
+pub struct ChildIframeTarget {
+    idx: i64 = -1,
+    frame_id: []const u8 = "",
+}
+
 fn tryAllocBytes(allocator: std.mem.Allocator, n: usize): ([]u8)? {
     return allocator.alloc(u8, n) catch return null;
 }
@@ -4562,7 +4567,7 @@ pub struct CdpPageSession {
             _.ctx.freeValue(defer_flush);
         }
         {
-            const iframe_boot = _.ctx.eval("(function(){if(typeof globalThis.parent==='undefined'&&typeof window!=='undefined')globalThis.parent=window;if(typeof document==='undefined'||!document.querySelectorAll)return;var d=Number(globalThis.__capsurf_iframe_boot_depth||0);if(d>=8)return;globalThis.__capsurf_iframe_boot_depth=d+1;try{var fs=document.querySelectorAll('iframe');var curHref=(typeof location!=='undefined'&&location&&location.href)?String(location.href):'';for(var i=0;i<fs.length;i++){var f=fs[i];if(!f||f._contentWindow||f._iframeBooted||!f.getAttribute)continue;var hasSrcdoc=f.hasAttribute&&f.hasAttribute('srcdoc');var s=f.getAttribute('src');if(!hasSrcdoc&&(!s||s==='about:blank'||(curHref&&s===curHref)))continue;f._iframeBooted=true;var ol=f.getAttribute('onload');if(ol&&!f._onloadBound&&typeof f.addEventListener==='function'){try{f.addEventListener('load',new Function('event',ol));f._onloadBound=true;}catch(e){}}if(typeof globalThis.__capsurf_on_iframe_connected==='function'){globalThis.__capsurf_on_iframe_connected(f);}else if(hasSrcdoc){f.srcdoc=f.getAttribute('srcdoc');}else{f.src=s;}}}finally{globalThis.__capsurf_iframe_boot_depth=d;}})()");
+            const iframe_boot = _.ctx.eval("(function(){if(typeof globalThis.parent==='undefined'&&typeof window!=='undefined')globalThis.parent=window;if(typeof document==='undefined'||!document.querySelectorAll)return;var d=Number(globalThis.__capsurf_iframe_boot_depth||0);if(d>=8)return;globalThis.__capsurf_iframe_boot_depth=d+1;try{var fs=document.querySelectorAll('iframe, frame');var curHref=(typeof location!=='undefined'&&location&&location.href)?String(location.href):'';for(var i=0;i<fs.length;i++){var f=fs[i];if(!f||f._contentWindow||f._iframeBooted||!f.getAttribute)continue;var hasSrcdoc=f.hasAttribute&&f.hasAttribute('srcdoc');var s=f.getAttribute('src');if(!hasSrcdoc&&(!s||s==='about:blank'||(curHref&&s===curHref)))continue;f._iframeBooted=true;var ol=f.getAttribute('onload');if(ol&&!f._onloadBound&&typeof f.addEventListener==='function'){try{f.addEventListener('load',new Function('event',ol));f._onloadBound=true;}catch(e){}}if(typeof globalThis.__capsurf_on_iframe_connected==='function'){globalThis.__capsurf_on_iframe_connected(f);}else if(hasSrcdoc){f.srcdoc=f.getAttribute('srcdoc');}else{f.src=s;}}}finally{globalThis.__capsurf_iframe_boot_depth=d;}})()");
             _.ctx.freeValue(iframe_boot);
         }
         _.ctx.drainJobs();
@@ -4616,12 +4621,12 @@ pub struct CdpPageSession {
                 }
 
                 if (!_.checkWindowStopped()) {
-                    const load_res = _.ctx.eval("(function(){if(typeof document!=='undefined'){document._readyState='complete';if(document.dispatchEvent)document.dispatchEvent(new Event('readystatechange',{bubbles:false,cancelable:false}));}var t=typeof window!=='undefined'?window:globalThis;if(t&&typeof t.dispatchEvent==='function'){t.dispatchEvent(new Event('load',{bubbles:false,cancelable:false}));var ps=(typeof PageTransitionEvent==='function')?new PageTransitionEvent('pageshow',{bubbles:false,cancelable:false,persisted:false}):new Event('pageshow',{bubbles:false,cancelable:false});t.dispatchEvent(ps);}if(typeof document!=='undefined'&&document.querySelectorAll&&typeof globalThis.__capsurf_on_iframe_connected==='function'){var ifs=document.querySelectorAll('iframe');for(var i=0;i<ifs.length;i++){var f=ifs[i];var ld=f.getAttribute?String(f.getAttribute('loading')||'').toLowerCase():'';if(ld==='lazy'&&!f._lazyLoadTriggered){f._lazyLoadTriggered=true;globalThis.__capsurf_on_iframe_connected(f,{forceLazy:true});}}}if(typeof globalThis.__capsurf_initCssTransitionSnapshots==='function'){if(typeof setTimeout==='function')setTimeout(function(){try{globalThis.__capsurf_initCssTransitionSnapshots();}catch(e){}},0);else globalThis.__capsurf_initCssTransitionSnapshots();}})()");
+                    const load_res = _.ctx.eval("(function(){if(typeof globalThis.__capsurf_initCssTransitionSnapshots==='function'){try{globalThis.__capsurf_initCssTransitionSnapshots();}catch(e){}}if(typeof document!=='undefined'){document._readyState='complete';if(document.dispatchEvent)document.dispatchEvent(new Event('readystatechange',{bubbles:false,cancelable:false}));}var t=typeof window!=='undefined'?window:globalThis;if(t&&typeof t.dispatchEvent==='function'){t.dispatchEvent(new Event('load',{bubbles:false,cancelable:false}));var ps=(typeof PageTransitionEvent==='function')?new PageTransitionEvent('pageshow',{bubbles:false,cancelable:false,persisted:false}):new Event('pageshow',{bubbles:false,cancelable:false});t.dispatchEvent(ps);}if(typeof document!=='undefined'&&document.querySelectorAll&&typeof globalThis.__capsurf_on_iframe_connected==='function'){var ifs=document.querySelectorAll('iframe, frame');for(var i=0;i<ifs.length;i++){var f=ifs[i];var ld=f.getAttribute?String(f.getAttribute('loading')||'').toLowerCase():'';if(ld==='lazy'&&!f._lazyLoadTriggered){f._lazyLoadTriggered=true;globalThis.__capsurf_on_iframe_connected(f,{forceLazy:true});}}}if(typeof globalThis.__capsurf_initCssTransitionSnapshots==='function'){if(typeof setTimeout==='function')setTimeout(function(){try{globalThis.__capsurf_initCssTransitionSnapshots();}catch(e){}},0);else globalThis.__capsurf_initCssTransitionSnapshots();}})()");
                     _.ctx.freeValue(load_res);
                     _.ctx.drainJobs();
                 }
             } else {
-                const lc_res = _.ctx.eval("(function(){if(typeof __capsurf_dispatch_lifecycle==='function')__capsurf_dispatch_lifecycle();})()");
+                const lc_res = _.ctx.eval("(function(){if(typeof globalThis.__capsurf_initCssTransitionSnapshots==='function'){try{globalThis.__capsurf_initCssTransitionSnapshots();}catch(e){}}var _dclSeen=false;if(typeof document!=='undefined'&&document.addEventListener){document.addEventListener('DOMContentLoaded',function(){_dclSeen=true;},{once:true});}if(typeof __capsurf_dispatch_lifecycle==='function')__capsurf_dispatch_lifecycle();if(!_dclSeen&&typeof document!=='undefined'&&document.dispatchEvent){document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true,cancelable:false}));}})()");
                 _.ctx.freeValue(lc_res);
                 _.ctx.drainJobs();
             }
@@ -4771,7 +4776,7 @@ pub struct CdpPageSession {
     }
 
     pub fn restoreIsolatedNodeIfNeeded(*_): i32 {
-        const v = _.ctx.eval("(function(){globalThis.__capsurf_in_isolated=true;let m=0;if(globalThis.Node===undefined&&globalThis.__capsurf_orig_Node!==undefined){globalThis.Node=globalThis.__capsurf_orig_Node;m|=1;}if(globalThis.MutationObserver===undefined&&globalThis.__capsurf_orig_MutationObserver!==undefined){globalThis.MutationObserver=globalThis.__capsurf_orig_MutationObserver;m|=2;}return m;})()");
+        const v = _.ctx.eval("(function(){globalThis.__capsurf_in_isolated=true;let m=0;if(globalThis.Node===undefined&&globalThis.__capsurf_orig_Node!==undefined){globalThis.Node=globalThis.__capsurf_orig_Node;m|=1;}if(globalThis.MutationObserver===undefined&&globalThis.__capsurf_orig_MutationObserver!==undefined){globalThis.MutationObserver=globalThis.__capsurf_orig_MutationObserver;m|=2;}if(globalThis.__capsurf_orig_Array!==undefined&&globalThis.Array!==globalThis.__capsurf_orig_Array){globalThis.__capsurf_saved_Array=globalThis.Array;globalThis.Array=globalThis.__capsurf_orig_Array;m|=4;}if(globalThis.__capsurf_orig_Map!==undefined&&globalThis.Map!==globalThis.__capsurf_orig_Map){globalThis.__capsurf_saved_Map=globalThis.Map;globalThis.Map=globalThis.__capsurf_orig_Map;m|=8;}if(globalThis.__capsurf_orig_Set!==undefined&&globalThis.Set!==globalThis.__capsurf_orig_Set){globalThis.__capsurf_saved_Set=globalThis.Set;globalThis.Set=globalThis.__capsurf_orig_Set;m|=16;}return m;})()");
         defer _.ctx.freeValue(v);
         let n: i32 = 0;
         if (!jsIsException(v)) {
@@ -4783,14 +4788,22 @@ pub struct CdpPageSession {
     pub fn clearIsolatedNode(*_, restore_mask: i32) {
         const rest_node = (restore_mask & 1) != 0;
         const rest_mo = (restore_mask & 2) != 0;
-        const v = if (rest_node && rest_mo)
-            _.ctx.eval("(function(){globalThis.__capsurf_in_isolated=false;try{delete globalThis.Node;}catch(e){}try{delete globalThis.MutationObserver;}catch(e){}})()")
-        else if (rest_node)
-            _.ctx.eval("(function(){globalThis.__capsurf_in_isolated=false;try{delete globalThis.Node;}catch(e){}})()")
-        else if (rest_mo)
-            _.ctx.eval("(function(){globalThis.__capsurf_in_isolated=false;try{delete globalThis.MutationObserver;}catch(e){}})()")
-        else
-            _.ctx.eval("(function(){globalThis.__capsurf_in_isolated=false;})()");
+        const rest_arr = (restore_mask & 4) != 0;
+        const rest_map = (restore_mask & 8) != 0;
+        const rest_set = (restore_mask & 16) != 0;
+        let js_buf: [512]u8 = undefined;
+        const js = std.fmt.bufPrint(
+            &js_buf,
+            "(function(){{globalThis.__capsurf_in_isolated=false;{s}{s}{s}{s}{s}}})()",
+            .{
+                if (rest_node) "try{delete globalThis.Node;}catch(e){}" else "",
+                if (rest_mo) "try{delete globalThis.MutationObserver;}catch(e){}" else "",
+                if (rest_arr) "try{globalThis.Array=globalThis.__capsurf_saved_Array;delete globalThis.__capsurf_saved_Array;}catch(e){}" else "",
+                if (rest_map) "try{globalThis.Map=globalThis.__capsurf_saved_Map;delete globalThis.__capsurf_saved_Map;}catch(e){}" else "",
+                if (rest_set) "try{globalThis.Set=globalThis.__capsurf_saved_Set;delete globalThis.__capsurf_saved_Set;}catch(e){}" else "",
+            },
+        ) catch "(function(){globalThis.__capsurf_in_isolated=false;})()";
+        const v = _.ctx.eval(js);
         _.ctx.freeValue(v);
     }
 
@@ -4801,7 +4814,7 @@ pub struct CdpPageSession {
         let js_buf: [2048]u8 = [0; 2048];
         const js = std.fmt.bufPrint(
             &js_buf,
-            "(function(){{globalThis.__capsurf_emulated_media='{s}';try{{const arr={s};const f={{}};if(Array.isArray(arr)){{for(let i=0;i<arr.length;i++){{if(arr[i]&&arr[i].name)f[String(arr[i].name).toLowerCase()]=String(arr[i].value||'').toLowerCase();}}}}globalThis.__capsurf_emulated_features=f;globalThis.__capsurf_dark_color_scheme=(f['prefers-color-scheme']==='dark');}}catch(e){{globalThis.__capsurf_emulated_features={{}};globalThis.__capsurf_dark_color_scheme=false;}}globalThis.__capsurf_domMutationEpoch=(globalThis.__capsurf_domMutationEpoch||0)+1;}})()",
+            "(function(){{globalThis.__capsurf_emulated_media='{s}';try{{const arr={s};const f={{}};const _A=(typeof Array!=='undefined')?Array:globalThis.__capsurf_orig_Array;if(_A&&_A.isArray(arr)){{for(let i=0;i<arr.length;i++){{if(arr[i]&&arr[i].name)f[String(arr[i].name).toLowerCase()]=String(arr[i].value||'').toLowerCase();}}}}globalThis.__capsurf_emulated_features=f;globalThis.__capsurf_dark_color_scheme=(f['prefers-color-scheme']==='dark');}}catch(e){{globalThis.__capsurf_emulated_features={{}};globalThis.__capsurf_dark_color_scheme=false;}}globalThis.__capsurf_domMutationEpoch=(globalThis.__capsurf_domMutationEpoch||0)+1;}})()",
             .{ m_slice, f_slice },
         ) catch return;
         const v = _.ctx.eval(js);
@@ -5041,6 +5054,46 @@ pub struct CdpPageSession {
             if (_.pending_fetch_js[pfi].active) count += 1;
         }
         return count;
+    }
+
+    pub fn abortPendingAsyncHttpForFrame(*_, fid: []const u8) {
+        if (fid.len == 0) return;
+        let ahi: usize = 0;
+        while (ahi < _.pending_async_http.len) : (ahi += 1) {
+            if (_.pending_async_http[ahi].active && std.mem.eql(u8, _.pending_async_http[ahi].frameId(), fid)) {
+                if (_.network_enabled) {
+                    const net_id = _.pending_async_http[ahi].netId();
+                    let fail_buf: [512]u8 = [0; 512];
+                    const fail_json = std.fmt.bufPrint(
+                        &fail_buf,
+                        "{{\"requestId\":\"{s}\",\"timestamp\":1700000000.2,\"type\":\"Fetch\",\"errorText\":\"net::ERR_ABORTED\",\"canceled\":true}}",
+                        .{net_id},
+                    ) catch "";
+                    if (fail_json.len > 0) {
+                        * = _.addPendingFetchEvent("Network.loadingFailed", fail_json);
+                    }
+                }
+                _.pending_async_http[ahi].closeFd();
+                _.pending_async_http[ahi].freeRecvBuf();
+                JS_FreeValue(_.ctx.raw_ctx, _.pending_async_http[ahi].resolve_fn);
+                JS_FreeValue(_.ctx.raw_ctx, _.pending_async_http[ahi].reject_fn);
+                _.pending_async_http[ahi].resolve_fn = jsUndefined();
+                _.pending_async_http[ahi].reject_fn = jsUndefined();
+                _.pending_async_http[ahi].active = false;
+            }
+        }
+    }
+
+    pub fn rebindAsyncHttpFrame(*_, old_fid: []const u8, new_fid: []const u8) {
+        if (old_fid.len == 0 || new_fid.len == 0) return;
+        let ahi: usize = 0;
+        while (ahi < _.pending_async_http.len) : (ahi += 1) {
+            if (_.pending_async_http[ahi].active && std.mem.eql(u8, _.pending_async_http[ahi].frameId(), old_fid)) {
+                const n = @min(new_fid.len, _.pending_async_http[ahi].frame_id_buf.len);
+                @memcpy(_.pending_async_http[ahi].frame_id_buf[0..n], new_fid[0..n]);
+                _.pending_async_http[ahi].frame_id_len = n;
+            }
+        }
     }
 
     pub fn onBeforeNavigate(*_) {
@@ -5710,7 +5763,7 @@ pub struct CdpPageSession {
         return has_pnav;
     }
 
-    pub fn resolveChildIframeIdx(*_, context_id: (i64)?): (i64)? {
+    pub fn resolveChildIframeTarget(*_, context_id: (i64)?): (ChildIframeTarget)? {
         if (context_id == null || context_id.? <= 1) return null;
         const cid_val = context_id.?;
         let route_iframe = false;
@@ -5725,6 +5778,7 @@ pub struct CdpPageSession {
         }
         if (!route_iframe) return null;
         let iframe_idx: i64 = -1;
+        let matched_fid: []const u8 = target_fid;
         let active_idx: i64 = 0;
         let ki: usize = 0;
         while (ki < _.known_child_frame_count) : (ki += 1) {
@@ -5732,11 +5786,19 @@ pub struct CdpPageSession {
             if (!kf.active || kf.detached) continue;
             if ((target_fid.len > 0 && std.mem.eql(u8, kf.frameId(), target_fid)) || kf.exec_context_id == cid_val) {
                 iframe_idx = active_idx;
+                matched_fid = kf.frameId();
                 break;
             }
             active_idx += 1;
         }
-        return iframe_idx;
+        return ChildIframeTarget{ idx: iframe_idx, frame_id: matched_fid };
+    }
+
+    pub fn resolveChildIframeIdx(*_, context_id: (i64)?): (i64)? {
+        if (tgt := _.resolveChildIframeTarget(context_id)) {
+            return tgt.idx;
+        }
+        return null;
     }
 
     pub fn callFunctionOn(*_, objectId: []const u8, functionDeclaration: []const u8, argumentsJson: []const u8, return_by_value: bool, await_promise: bool, context_id: (i64)?, out_buf: []u8): usize {
@@ -5757,8 +5819,31 @@ pub struct CdpPageSession {
         _.ctx.setPropertyStr("__capsurf_call_args", args_val);
 
         let val: JSValue = undefined;
-        if (iframe_idx := _.resolveChildIframeIdx(context_id)) {
-            const iframe_call_expr =
+        if (iframe_tgt := _.resolveChildIframeTarget(context_id)) {
+            const is_iso = context_id != null && _.isIsolatedWorldId(context_id.?);
+            const iframe_call_expr = if (!is_iso)
+                "(function(){" ++
+                "const id=__capsurf_call_id;const fnDecl=__capsurf_call_decl;const argsJson=__capsurf_call_args;" ++
+                "const target=(id==='global'||id==='globalThis')?window:__capsurf_get_object(id);" ++
+                "if(!target)throw new Error('Could not find object with id '+id);" ++
+                "let fn;" ++
+                "try{fn=eval('('+fnDecl+')');}catch(e){" ++
+                "if(e instanceof SyntaxError){const obj=eval('({'+fnDecl+'})');const keys=Object.keys(obj);if(keys.length===1)fn=obj[keys[0]];}else{throw e;}}" ++
+                "if(typeof fn!=='function')throw new TypeError('functionDeclaration did not evaluate to a function');" ++
+                "const rawArgs=argsJson?JSON.parse(argsJson):[];const args=[];" ++
+                "for(let i=0;i<rawArgs.length;i++){const arg=rawArgs[i]||{};" ++
+                "if(arg.objectId){const r=(arg.objectId==='global'||arg.objectId==='globalThis')?window:__capsurf_get_object(arg.objectId);if(r===undefined)throw new Error('Could not find object with id '+arg.objectId);args.push(r);}" ++
+                "else if(arg.unserializableValue!==undefined){const u=arg.unserializableValue;if(u==='NaN')args.push(NaN);else if(u==='-0')args.push(-0);else if(u==='Infinity')args.push(Infinity);else if(u==='-Infinity')args.push(-Infinity);else if(/^-?\\d+n$/.test(u))args.push(BigInt(u.slice(0,-1)));else args.push(undefined);}" ++
+                "else if(arg.deepSerializedValue!==undefined){args.push(typeof __capsurf_deep_deserialize==='function'?__capsurf_deep_deserialize(arg.deepSerializedValue):arg.deepSerializedValue.value);}" ++
+                "else if(arg.subtype==='regexp'&&arg.value&&typeof arg.value.pattern==='string'){args.push(new RegExp(arg.value.pattern,arg.value.flags||''));}" ++
+                "else if('value' in arg){args.push(arg.value);}else{args.push(undefined);}}" ++
+                "const _hasOwnEval=Object.prototype.hasOwnProperty.call(window,'eval');" ++
+                "const _prevEval=window.eval;" ++
+                "const _winEval=function(s){const _had=Object.prototype.hasOwnProperty.call(window,'eval');const _cur=window.eval;delete window.eval;try{with(window){return eval(s);}}finally{if(_had)window.eval=_cur;else delete window.eval;}};" ++
+                "window.eval=_winEval;" ++
+                "try{return fn.apply(target,args);}finally{if(_hasOwnEval)window.eval=_prevEval;else delete window.eval;}" ++
+                "})()"
+            else
                 "(function(){" ++
                 "const id=__capsurf_call_id;const fnDecl=__capsurf_call_decl;const argsJson=__capsurf_call_args;" ++
                 "const target=(id==='global'||id==='globalThis')?window:__capsurf_get_object(id);" ++
@@ -5779,8 +5864,8 @@ pub struct CdpPageSession {
             const expr_val = _.ctx.newString(iframe_call_expr);
             defer _.ctx.freeValue(expr_val);
             _.ctx.setPropertyStr("__capsurf_eval_expr", expr_val);
-            let call_buf: [128]u8 = [0; 128];
-            const call_js = std.fmt.bufPrint(&call_buf, "globalThis.__capsurf_eval_in_iframe(globalThis.__capsurf_eval_expr, {d})", .{iframe_idx}) catch "globalThis.__capsurf_eval_in_iframe(globalThis.__capsurf_eval_expr, -1)";
+            let call_buf: [192]u8 = [0; 192];
+            const call_js = std.fmt.bufPrint(&call_buf, "globalThis.__capsurf_eval_in_iframe(globalThis.__capsurf_eval_expr, {d}, '{s}')", .{ iframe_tgt.idx, iframe_tgt.frame_id }) catch "globalThis.__capsurf_eval_in_iframe(globalThis.__capsurf_eval_expr, -1, '')";
             val = _.ctx.eval(call_js);
         } else {
             val = _.ctx.eval("globalThis.__capsurf_call_fn(globalThis.__capsurf_call_id, globalThis.__capsurf_call_decl, globalThis.__capsurf_call_args)");
@@ -5908,13 +5993,44 @@ pub struct CdpPageSession {
         }
 
         let val: JSValue = undefined;
-        if (iframe_idx := _.resolveChildIframeIdx(context_id)) {
-            const expr_val = _.ctx.newString(expr);
-            defer _.ctx.freeValue(expr_val);
-            _.ctx.setPropertyStr("__capsurf_eval_expr", expr_val);
-            let call_buf: [128]u8 = [0; 128];
-            const call_js = std.fmt.bufPrint(&call_buf, "globalThis.__capsurf_eval_in_iframe(globalThis.__capsurf_eval_expr, {d})", .{iframe_idx}) catch "globalThis.__capsurf_eval_in_iframe(globalThis.__capsurf_eval_expr, -1)";
-            val = _.ctx.eval(call_js);
+        if (iframe_tgt := _.resolveChildIframeTarget(context_id)) {
+            const is_iso = context_id != null && _.isIsolatedWorldId(context_id.?);
+            if (!is_iso) {
+                const esc_cap = expr.len * 6 + 256;
+                if (w_buf := _.allocator.alloc(u8, esc_cap) catch null) {
+                    defer _.allocator.free(w_buf);
+                    const esc_expr = escapeJsonString(expr, w_buf);
+                    const prefix = "with(window){var __r=\"";
+                    const suffix = "\";try{return eval('('+__r+')');}catch(e){if(e instanceof SyntaxError)return eval(__r);throw e;}}";
+                    if (full_buf := _.allocator.alloc(u8, prefix.len + esc_expr.len + suffix.len) catch null) {
+                        defer _.allocator.free(full_buf);
+                        @memcpy(full_buf[0..prefix.len], prefix);
+                        @memcpy(full_buf[prefix.len .. prefix.len + esc_expr.len], esc_expr);
+                        @memcpy(full_buf[prefix.len + esc_expr.len ..], suffix);
+                        const expr_val = _.ctx.newString(full_buf);
+                        defer _.ctx.freeValue(expr_val);
+                        _.ctx.setPropertyStr("__capsurf_eval_expr", expr_val);
+                    } else {
+                        const expr_val = _.ctx.newString(expr);
+                        defer _.ctx.freeValue(expr_val);
+                        _.ctx.setPropertyStr("__capsurf_eval_expr", expr_val);
+                    }
+                } else {
+                    const expr_val = _.ctx.newString(expr);
+                    defer _.ctx.freeValue(expr_val);
+                    _.ctx.setPropertyStr("__capsurf_eval_expr", expr_val);
+                }
+                let call_buf: [192]u8 = [0; 192];
+                const call_js = std.fmt.bufPrint(&call_buf, "globalThis.__capsurf_eval_in_iframe(globalThis.__capsurf_eval_expr, {d}, '{s}')", .{ iframe_tgt.idx, iframe_tgt.frame_id }) catch "globalThis.__capsurf_eval_in_iframe(globalThis.__capsurf_eval_expr, -1, '')";
+                val = _.ctx.eval(call_js);
+            } else {
+                const expr_val = _.ctx.newString(expr);
+                defer _.ctx.freeValue(expr_val);
+                _.ctx.setPropertyStr("__capsurf_eval_expr", expr_val);
+                let call_buf: [192]u8 = [0; 192];
+                const call_js = std.fmt.bufPrint(&call_buf, "globalThis.__capsurf_eval_in_iframe(globalThis.__capsurf_eval_expr, {d}, '{s}')", .{ iframe_tgt.idx, iframe_tgt.frame_id }) catch "globalThis.__capsurf_eval_in_iframe(globalThis.__capsurf_eval_expr, -1, '')";
+                val = _.ctx.eval(call_js);
+            }
         } else {
             val = _.ctx.eval(expr);
         }
@@ -7545,7 +7661,18 @@ pub struct CdpPageSession {
     }
 
     fn getCookieJarForContext(*_, ctx_id: []const u8): (*CookieJar)? {
-        if (ctx_id.len == 0 || std.mem.eql(u8, ctx_id, "default")) {
+        if (ctx_id.len == 0) {
+            if (_.current_browser_context_id_len > 0) {
+                if (jar := _.getBrowserTargetRegistry().getCookieJarForContext(_.currentBrowserContextId())) {
+                    return jar;
+                }
+            }
+            if (jar := _.owner_cookie_jar) {
+                return jar;
+            }
+            return &_.cookie_jar;
+        }
+        if (std.mem.eql(u8, ctx_id, "default")) {
             if (jar := _.owner_cookie_jar) {
                 return jar;
             }
@@ -9037,17 +9164,38 @@ pub struct CdpPageSession {
     }
 
     fn installBindingInJs(*_, name: []const u8) {
-        let script_buf: [512]u8 = [0; 512];
+        let script_buf: [1024]u8 = [0; 1024];
         const script = std.fmt.bufPrint(
             &script_buf,
-            "(function(){{const n=\"{s}\";const fn=function(p){{if(typeof p==='string'&&typeof __capsurf_call_binding==='function')__capsurf_call_binding(n,p);}};globalThis[n]=fn;if(typeof window!=='undefined')window[n]=fn;}})()",
+            "(function(){{const n=\"{s}\";const fn=function(p){{if(typeof p==='string'&&typeof __capsurf_call_binding==='function'){{if(!globalThis.__capsurf_binding_ctx_queue)globalThis.__capsurf_binding_ctx_queue=[];globalThis.__capsurf_binding_ctx_queue.push(0);__capsurf_call_binding(n,p);}}}};globalThis[n]=fn;if(typeof window!=='undefined')window[n]=fn;}})()",
             .{name},
         ) catch return;
         const v = _.ctx.eval(script);
         _.ctx.freeValue(v);
+
+        let ki: usize = 0;
+        let active_idx: usize = 0;
+        while (ki < _.known_child_frame_count) : (ki += 1) {
+            const kf = &_.known_child_frames[ki];
+            if (!kf.active || kf.detached) continue;
+            if (kf.exec_context_id > 0) {
+                const fid = kf.frameId();
+                let ifr_buf: [1024]u8 = [0; 1024];
+                const ifr_js = std.fmt.bufPrint(
+                    &ifr_buf,
+                    "(function(){{try{{var n=\"{s}\";var fid=\"{s}\";var idx={d};var cid={d};var fs=document.querySelectorAll?document.querySelectorAll('iframe,frame'):[];var target=null;for(var i=0;i<fs.length;i++){{if(fs[i]._capsurf_frame_id===fid){{target=fs[i];break;}}}}if(!target&&idx<fs.length)target=fs[idx];if(target&&target.contentWindow){{target.contentWindow[n]=function(p){{if(typeof p==='string'&&typeof __capsurf_call_binding==='function'){{if(!globalThis.__capsurf_binding_ctx_queue)globalThis.__capsurf_binding_ctx_queue=[];globalThis.__capsurf_binding_ctx_queue.push(cid);__capsurf_call_binding(n,p);}}}};}}}}catch(e){{}}}})()",
+                    .{ name, fid, active_idx, kf.exec_context_id },
+                ) catch "";
+                if (ifr_js.len > 0) {
+                    const iv = _.ctx.eval(ifr_js);
+                    _.ctx.freeValue(iv);
+                }
+            }
+            active_idx += 1;
+        }
     }
 
-    fn reinstallBindings(*_) {
+    pub fn reinstallBindings(*_) {
         let i: usize = 0;
         while (i < _.binding_count) : (i += 1) {
             const len = _.binding_name_lens[i];
@@ -9121,8 +9269,15 @@ pub struct CdpPageSession {
         const json_str = _.ctx.toCString(val);
         defer std.heap.page_allocator.free(json_str);
 
+        const ctx_drain_expr = "(function(){var q=globalThis.__capsurf_binding_ctx_queue;if(!q||!q.length)return '';globalThis.__capsurf_binding_ctx_queue=[];return q.join(',');})()";
+        const ctx_val = _.ctx.eval(ctx_drain_expr);
+        defer _.ctx.freeValue(ctx_val);
+        const ctx_str = _.ctx.toCString(ctx_val);
+        defer std.heap.page_allocator.free(ctx_str);
+
         if (json_str.len <= 2) return 0;
 
+        let ctx_it = std.mem.splitScalar(u8, ctx_str, ',');
         let ev_idx: usize = 0;
         let bpos: usize = 0;
         let pos: usize = 0;
@@ -9193,7 +9348,9 @@ pub struct CdpPageSession {
             }
             const payload = safe_payload_buf[0..sp_len];
 
-            const ctx_id = _.getBindingContextId(name);
+            const ctx_override_str = ctx_it.next() ?? "";
+            const ctx_override = if (ctx_override_str.len > 0) (std.fmt.parseInt(i64, ctx_override_str, 10) catch 0) else 0;
+            const ctx_id = if (ctx_override > 0) ctx_override else _.getBindingContextId(name);
             const rt_json = std.fmt.bufPrint(
                 _.binding_event_buf[bpos..],
                 "{{\"name\":\"{s}\",\"payload\":\"{s}\",\"executionContextId\":{d}}}",

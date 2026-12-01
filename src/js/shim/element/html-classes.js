@@ -131,6 +131,9 @@ function installHtmlClasses(global) {
       if (typeof this.getAttribute === "function") {
         const attr = this.getAttribute(prop);
         if (typeof attr === "string") {
+          if (typeof global.__capsurf_markHtmlEventHandlerHydrated === "function") {
+            global.__capsurf_markHtmlEventHandlerHydrated(this, prop);
+          }
           try {
             const fn = prop === "onerror"
               ? new Function("event", "source", "lineno", "colno", "error", attr)
@@ -142,7 +145,15 @@ function installHtmlClasses(global) {
             }
             map[prop] = fn;
             return fn;
-          } catch (_) {}
+          } catch (e) {
+            let map = m;
+            if (!map) {
+              map = Object.create(null);
+              _htmlEventHandlers.set(this, map);
+            }
+            map[prop] = null;
+            if (typeof reportError === "function") reportError(e);
+          }
         }
       }
       return null;
@@ -157,7 +168,11 @@ function installHtmlClasses(global) {
         m = Object.create(null);
         _htmlEventHandlers.set(this, m);
       }
-      m[prop] = (v !== null && (typeof v === "object" || typeof v === "function")) ? v : null;
+      const val = (v !== null && (typeof v === "object" || typeof v === "function")) ? v : null;
+      m[prop] = val;
+      if (typeof global.__capsurf_setEventHandlerSlot === "function") {
+        global.__capsurf_setEventHandlerSlot(this, prop.slice(2), val);
+      }
     };
     Object.defineProperty(getter, "name", { value: "get " + prop, configurable: true });
     Object.defineProperty(setter, "name", { value: "set " + prop, configurable: true });
@@ -168,6 +183,12 @@ function installHtmlClasses(global) {
       set: setter,
     });
   }
+  global.__capsurf_clearHtmlEventHandlerCache = function (el, prop) {
+    const m = _htmlEventHandlers.get(el);
+    if (m && Object.prototype.hasOwnProperty.call(m, prop)) {
+      delete m[prop];
+    }
+  };
   if (typeof Document !== "undefined" && Document.prototype) {
     const _docEventHandlers = new WeakMap();
     const docHandlerNames = GLOBAL_EVENT_HANDLER_NAMES.concat(["onvisibilitychange", "onsecuritypolicyviolation"]);
@@ -186,7 +207,11 @@ function installHtmlClasses(global) {
             m = Object.create(null);
             _docEventHandlers.set(this, m);
           }
-          m[prop] = (v !== null && (typeof v === "function" || typeof v === "object")) ? v : null;
+          const val = (v !== null && (typeof v === "function" || typeof v === "object")) ? v : null;
+          m[prop] = val;
+          if (typeof global.__capsurf_setEventHandlerSlot === "function") {
+            global.__capsurf_setEventHandlerSlot(this, evType, val);
+          }
         },
         enumerable: true,
         configurable: true,
@@ -1081,14 +1106,18 @@ function installHtmlClasses(global) {
   Object.defineProperty(HTMLStyleElement.prototype, "blocking", {
     get: function () {
       if (!this._blockingList && typeof DOMTokenList === "function") {
-        const list = new DOMTokenList(this, "blocking");
-        list.supports = function (tok) { return String(tok) === "render"; };
+        const self = this;
+        const list = new DOMTokenList(
+          function () { return self.getAttribute ? (self.getAttribute("blocking") || "") : ""; },
+          function (val) { if (self.setAttribute) self.setAttribute("blocking", String(val)); },
+          new Set(["render"])
+        );
         this._blockingList = list;
       }
       return this._blockingList;
     },
     set: function (v) {
-      if (this.setAttribute) this.setAttribute("blocking", String(v));
+      if (this.blocking) this.blocking.value = v;
     },
     configurable: true,
   });
@@ -1250,13 +1279,38 @@ function installHtmlClasses(global) {
     configurable: true,
   });
   installHyperlinkDecomposition(HTMLAreaElement.prototype);
-  Object.defineProperty(HTMLAreaElement.prototype, "alt", {
-    get: function () { return this.getAttribute("alt") || ""; },
-    set: function (v) { this.setAttribute("alt", String(v)); },
+  const AREA_STRING_ATTRS = ["alt", "coords", "shape", "target", "download", "rel"];
+  for (let i = 0; i < AREA_STRING_ATTRS.length; i++) {
+    const attrName = AREA_STRING_ATTRS[i];
+    Object.defineProperty(HTMLAreaElement.prototype, attrName, {
+      get: function () { return this.getAttribute(attrName) || ""; },
+      set: function (v) { this.setAttribute(attrName, String(v)); },
+      configurable: true,
+    });
+  }
+  defineAttrTokenList(HTMLAreaElement.prototype, "relList", "rel", new Set(["noopener", "noreferrer", "opener"]));
+  const VALID_REFERRER_POLICIES = new Set([
+    "no-referrer",
+    "no-referrer-when-downgrade",
+    "origin",
+    "origin-when-cross-origin",
+    "same-origin",
+    "strict-origin",
+    "strict-origin-when-cross-origin",
+    "unsafe-url",
+  ]);
+  Object.defineProperty(HTMLAreaElement.prototype, "referrerPolicy", {
+    get: function () {
+      const v = String(this.getAttribute("referrerpolicy") || "").toLowerCase();
+      return VALID_REFERRER_POLICIES.has(v) ? v : "";
+    },
+    set: function (v) { this.setAttribute("referrerpolicy", String(v)); },
     configurable: true,
   });
   markNative(HTMLAreaElement, "HTMLAreaElement");
   global.HTMLAreaElement = HTMLAreaElement;
+  if (typeof globalThis !== "undefined") globalThis.HTMLAreaElement = HTMLAreaElement;
+  if (typeof window !== "undefined") window.HTMLAreaElement = HTMLAreaElement;
 
   // Fast Base64 byte decoding
   function decodeBase64ToBytes(b64) {
@@ -2398,7 +2452,11 @@ function installHtmlClasses(global) {
     "performance", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
     "PerformanceResourceTiming", "PerformanceNavigationTiming", "PerformanceTiming", "PerformanceNavigation",
     "Worker", "SharedWorker", "ErrorEvent",
-    "getComputedStyle", "CSS", "matchMedia"
+    "getComputedStyle", "CSS", "matchMedia",
+    "navigator", "crypto", "btoa", "atob", "queueMicrotask", "structuredClone",
+    "TextEncoder", "TextDecoder", "EventTarget", "MutationObserver", "ResizeObserver",
+    "IntersectionObserver", "screen", "devicePixelRatio", "Option", "Image",
+    "XPathResult", "NodeFilter"
   ];
 
   function decorateIframeWindow(win) {
@@ -2408,6 +2466,37 @@ function installHtmlClasses(global) {
       if (win[key] === undefined && pageGlobal[key] !== undefined) {
         win[key] = pageGlobal[key];
       }
+    }
+    if (typeof pageGlobal.DOMParser === "function" && (!win.DOMParser || win.DOMParser === pageGlobal.DOMParser)) {
+      function FrameDOMParser() {
+        this._realmWindow = win;
+      }
+      FrameDOMParser.prototype = pageGlobal.DOMParser.prototype;
+      win.DOMParser = FrameDOMParser;
+    }
+    if (!Object.getOwnPropertyDescriptor(win, "isSecureContext")) {
+      try {
+        Object.defineProperty(win, "isSecureContext", {
+          get: function () {
+            try {
+              const loc = win.location || pageGlobal.location;
+              if (!loc) return Boolean(pageGlobal.isSecureContext);
+              const href = String(loc.href || "");
+              if (href === "about:blank" || href === "about:srcdoc" || href === "") {
+                return Boolean(pageGlobal.isSecureContext);
+              }
+              const proto = String(loc.protocol || "").toLowerCase();
+              if (proto === "https:" || proto === "file:") return true;
+              const host = String(loc.hostname || "").toLowerCase();
+              return host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host.endsWith(".localhost");
+            } catch (e) {
+              return Boolean(pageGlobal.isSecureContext);
+            }
+          },
+          configurable: true,
+          enumerable: true,
+        });
+      } catch (e) {}
     }
     if (win.__capsurf_is_oopif && typeof pageGlobal.Worker === "function") {
       const OopifWorker = function Worker(scriptURL, options) {
@@ -3521,7 +3610,9 @@ function installHtmlClasses(global) {
           ? document.baseURI
           : (global.location ? global.location.href : "about:blank"));
         resolved = new URL(rawSrc, base).href;
-      } catch (e) {}
+      } catch (e) {
+        resolved = "about:blank";
+      }
       handleIframeNavigation(iframeEl, resolved);
       return;
     }
@@ -3623,7 +3714,7 @@ function installHtmlClasses(global) {
         try {
           resolved = new URL(strVal, base).href;
         } catch (e) {
-          resolved = strVal;
+          resolved = "about:blank";
         }
         handleIframeNavigation(this, resolved);
       }
@@ -3741,7 +3832,7 @@ function installHtmlClasses(global) {
         try {
           resolved = new URL(strVal, base).href;
         } catch (e) {
-          resolved = strVal;
+          resolved = "about:blank";
         }
         handleIframeNavigation(this, resolved);
       }
@@ -4130,13 +4221,276 @@ function installHtmlClasses(global) {
   if (typeof globalThis !== "undefined") globalThis.HTMLTrackElement = HTMLTrackElement;
   if (typeof window !== "undefined") window.HTMLTrackElement = HTMLTrackElement;
 
-  function HTMLMediaElement() {}
+  const _mediaState = new WeakMap();
+  function getMediaState(el) {
+    let st = _mediaState.get(el);
+    if (!st) {
+      st = {
+        paused: true,
+        volume: 1.0,
+        muted: false,
+        playbackRate: 1.0,
+        defaultPlaybackRate: 1.0,
+        currentTime: 0,
+        duration: NaN,
+        ended: false,
+        seeking: false,
+        readyState: 0,
+        networkState: 0,
+        currentSrc: "",
+      };
+      _mediaState.set(el, st);
+    }
+    return st;
+  }
+
+  function resolveMediaUrl(el, raw) {
+    if (!raw) return "";
+    try {
+      const base = (el && el.ownerDocument && el.ownerDocument.baseURI && el.ownerDocument.baseURI !== "about:blank")
+        ? el.ownerDocument.baseURI
+        : ((typeof location !== "undefined" && location.href) ? location.href : "about:blank");
+      return new URL(String(raw), base).href;
+    } catch (_) {
+      return String(raw);
+    }
+  }
+
+  function HTMLMediaElement() {
+    throw new TypeError("Illegal constructor");
+  }
   HTMLMediaElement.prototype = Object.create(HTMLElementProto);
   HTMLMediaElement.prototype.constructor = HTMLMediaElement;
   Object.defineProperty(HTMLMediaElement.prototype, Symbol.toStringTag, {
     value: "HTMLMediaElement",
     configurable: true,
   });
+  const MEDIA_CONSTANTS = {
+    NETWORK_EMPTY: 0,
+    NETWORK_IDLE: 1,
+    NETWORK_LOADING: 2,
+    NETWORK_NO_SOURCE: 3,
+    HAVE_NOTHING: 0,
+    HAVE_METADATA: 1,
+    HAVE_CURRENT_DATA: 2,
+    HAVE_FUTURE_DATA: 3,
+    HAVE_ENOUGH_DATA: 4,
+  };
+  for (const [k, v] of Object.entries(MEDIA_CONSTANTS)) {
+    Object.defineProperty(HTMLMediaElement, k, { value: v, enumerable: true });
+    Object.defineProperty(HTMLMediaElement.prototype, k, { value: v, enumerable: true });
+  }
+  Object.defineProperty(HTMLMediaElement.prototype, "paused", {
+    get: function () { return getMediaState(this).paused; },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "volume", {
+    get: function () { return getMediaState(this).volume; },
+    set: function (v) {
+      const num = Number(v);
+      if (!isFinite(num) || num < 0 || num > 1) {
+        throw new DOMException("Failed to set the 'volume' property on 'HTMLMediaElement': The volume provided (" + num + ") is outside the range [0, 1].", "IndexSizeError");
+      }
+      getMediaState(this).volume = num;
+    },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "muted", {
+    get: function () { return getMediaState(this).muted; },
+    set: function (v) { getMediaState(this).muted = Boolean(v); },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "playbackRate", {
+    get: function () { return getMediaState(this).playbackRate; },
+    set: function (v) {
+      const num = Number(v);
+      if (!isFinite(num)) throw new TypeError("Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided double value is non-finite.");
+      getMediaState(this).playbackRate = num;
+    },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "defaultPlaybackRate", {
+    get: function () { return getMediaState(this).defaultPlaybackRate; },
+    set: function (v) {
+      const num = Number(v);
+      if (!isFinite(num)) throw new TypeError("Failed to set the 'defaultPlaybackRate' property on 'HTMLMediaElement': The provided double value is non-finite.");
+      getMediaState(this).defaultPlaybackRate = num;
+    },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+    get: function () { return getMediaState(this).currentTime; },
+    set: function (v) {
+      const num = Number(v);
+      if (!isFinite(num)) throw new TypeError("Failed to set the 'currentTime' property on 'HTMLMediaElement': The provided double value is non-finite.");
+      getMediaState(this).currentTime = num < 0 ? 0 : num;
+    },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "duration", {
+    get: function () { return getMediaState(this).duration; },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "ended", {
+    get: function () { return getMediaState(this).ended; },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "seeking", {
+    get: function () { return getMediaState(this).seeking; },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "readyState", {
+    get: function () { return getMediaState(this).readyState; },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "networkState", {
+    get: function () { return getMediaState(this).networkState; },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "src", {
+    get: function () {
+      const raw = this.getAttribute("src");
+      return raw === null ? "" : resolveMediaUrl(this, raw);
+    },
+    set: function (v) {
+      const s = String(v);
+      this.setAttribute("src", s);
+      getMediaState(this).currentSrc = resolveMediaUrl(this, s);
+    },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "currentSrc", {
+    get: function () {
+      const st = getMediaState(this);
+      if (st.currentSrc) return st.currentSrc;
+      const raw = this.getAttribute("src");
+      return raw ? resolveMediaUrl(this, raw) : "";
+    },
+    configurable: true,
+  });
+  const MEDIA_BOOL_ATTRS = ["autoplay", "controls", "loop", "defaultMuted"];
+  for (let i = 0; i < MEDIA_BOOL_ATTRS.length; i++) {
+    const propName = MEDIA_BOOL_ATTRS[i];
+    const attrName = propName === "defaultMuted" ? "muted" : propName;
+    Object.defineProperty(HTMLMediaElement.prototype, propName, {
+      get: function () { return this.hasAttribute(attrName); },
+      set: function (v) {
+        if (v) this.setAttribute(attrName, "");
+        else this.removeAttribute(attrName);
+      },
+      configurable: true,
+    });
+  }
+  Object.defineProperty(HTMLMediaElement.prototype, "preload", {
+    get: function () {
+      const raw = this.getAttribute("preload");
+      if (raw === null) return "metadata";
+      const lower = String(raw).toLowerCase();
+      if (lower === "" || lower === "auto") return "auto";
+      if (lower === "none") return "none";
+      return "metadata";
+    },
+    set: function (v) { this.setAttribute("preload", String(v)); },
+    configurable: true,
+  });
+  HTMLMediaElement.prototype.play = markNative(function () {
+    const st = getMediaState(this);
+    if (st.paused) {
+      st.paused = false;
+      try {
+        this.dispatchEvent(new Event("play"));
+      } catch (_) {}
+    }
+    return new Promise(function (resolve, reject) {
+      st._pendingPlayReject = reject;
+      queueMicrotask(function () {
+        if (st._pendingPlayReject === reject) {
+          st._pendingPlayReject = null;
+          if (!st.paused) resolve();
+          else reject(new DOMException("The play() request was interrupted by a call to pause().", "AbortError"));
+        }
+      });
+    });
+  }, "play");
+  HTMLMediaElement.prototype.pause = markNative(function () {
+    const st = getMediaState(this);
+    if (!st.paused) {
+      st.paused = true;
+      if (st._pendingPlayReject) {
+        const rej = st._pendingPlayReject;
+        st._pendingPlayReject = null;
+        try { rej(new DOMException("The play() request was interrupted by a call to pause().", "AbortError")); } catch (_) {}
+      }
+      try {
+        this.dispatchEvent(new Event("pause"));
+      } catch (_) {}
+    }
+  }, "pause");
+  HTMLMediaElement.prototype.load = markNative(function () {
+    const st = getMediaState(this);
+    st.paused = true;
+    st.readyState = 0;
+    st.networkState = 0;
+    if (st._pendingPlayReject) {
+      const rej = st._pendingPlayReject;
+      st._pendingPlayReject = null;
+      try { rej(new DOMException("The play() request was interrupted by a new load request.", "AbortError")); } catch (_) {}
+    }
+    try {
+      this.dispatchEvent(new Event("emptied"));
+    } catch (_) {}
+  }, "load");
+  HTMLMediaElement.prototype.canPlayType = markNative(function (type) {
+    if (arguments.length < 1) return "";
+    const orig = String(type || "").trim();
+    if (!orig) return "";
+    const semiOrig = orig.indexOf(";");
+    const mime = (semiOrig === -1 ? orig : orig.slice(0, semiOrig)).trim().toLowerCase();
+    const paramsOrig = semiOrig === -1 ? "" : orig.slice(semiOrig + 1).trim();
+    const SINGLE_CODEC_NO_PARAMS = new Set(["audio/mp3", "audio/aac", "audio/flac"]);
+    const CONTAINERS = {
+      "audio/mpeg": ["mp3"],
+      "video/mp4": ["avc1", "avc3", "mp4a", "hev1", "hvc1", "vp09", "av01"],
+      "audio/mp4": ["mp4a", "ac-3", "ec-3", "opus", "flac"],
+      "video/webm": ["vp8", "vp9", "vp09", "av01", "vorbis", "opus"],
+      "audio/webm": ["vorbis", "opus"],
+      "video/ogg": ["theora", "opus", "vorbis", "flac"],
+      "audio/ogg": ["vorbis", "opus", "flac", "speex"],
+      "audio/wav": ["1"],
+      "audio/wave": [],
+    };
+    if ((!SINGLE_CODEC_NO_PARAMS.has(mime) && !(mime in CONTAINERS)) || mime === "audio/wave") {
+      return "";
+    }
+    let codecsVal = null;
+    if (paramsOrig) {
+      const m = paramsOrig.match(/(?:^|;)\s*codecs\s*=\s*(?:"([^"]*)"|'([^']*)'|([^;\s]*))/i);
+      if (m) {
+        codecsVal = (m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : m[3])).trim();
+      }
+    }
+    if (SINGLE_CODEC_NO_PARAMS.has(mime)) {
+      if (codecsVal) return "";
+      return "probably";
+    }
+    if (!codecsVal) return mime === "audio/mpeg" ? "probably" : "maybe";
+    const allowed = CONTAINERS[mime];
+    const parts = codecsVal.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+    if (parts.length === 0) return mime === "audio/mpeg" ? "probably" : "maybe";
+    let allHaveProfile = true;
+    for (let i = 0; i < parts.length; i++) {
+      const c = parts[i];
+      const dot = c.indexOf(".");
+      const baseCodec = dot === -1 ? c : c.slice(0, dot);
+      if (allowed.indexOf(baseCodec) === -1) return "";
+      if (baseCodec === "mp4a") {
+        if (c.split(".").length < 3) allHaveProfile = false;
+      } else if (dot === -1 && baseCodec !== "vp8" && baseCodec !== "vp9" && baseCodec !== "opus" && baseCodec !== "vorbis" && baseCodec !== "flac" && baseCodec !== "1" && baseCodec !== "mp3") {
+        allHaveProfile = false;
+      }
+    }
+    return allHaveProfile ? "probably" : "maybe";
+  }, "canPlayType");
   Object.defineProperty(HTMLMediaElement.prototype, "textTracks", {
     get: function () {
       if (!this._textTracks) {
@@ -4160,23 +4514,43 @@ function installHtmlClasses(global) {
     return tr;
   };
   markNative(HTMLMediaElement, "HTMLMediaElement");
-  global.HTMLMediaElement = HTMLMediaElement;
-  if (typeof globalThis !== "undefined") globalThis.HTMLMediaElement = HTMLMediaElement;
-  if (typeof window !== "undefined") window.HTMLMediaElement = HTMLMediaElement;
+  Object.defineProperty(global, "HTMLMediaElement", { value: HTMLMediaElement, writable: true, enumerable: false, configurable: true });
+  if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "HTMLMediaElement", { value: HTMLMediaElement, writable: true, enumerable: false, configurable: true });
+  if (typeof window !== "undefined") Object.defineProperty(window, "HTMLMediaElement", { value: HTMLMediaElement, writable: true, enumerable: false, configurable: true });
 
-  function HTMLVideoElement() {}
+  function HTMLVideoElement() {
+    throw new TypeError("Illegal constructor");
+  }
   HTMLVideoElement.prototype = Object.create(HTMLMediaElement.prototype);
   HTMLVideoElement.prototype.constructor = HTMLVideoElement;
   Object.defineProperty(HTMLVideoElement.prototype, Symbol.toStringTag, {
     value: "HTMLVideoElement",
     configurable: true,
   });
+  Object.defineProperty(HTMLVideoElement.prototype, "poster", {
+    get: function () {
+      const raw = this.getAttribute("poster");
+      return raw === null ? "" : resolveMediaUrl(this, raw);
+    },
+    set: function (v) { this.setAttribute("poster", String(v)); },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", {
+    get: function () { return 0; },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", {
+    get: function () { return 0; },
+    configurable: true,
+  });
   markNative(HTMLVideoElement, "HTMLVideoElement");
-  global.HTMLVideoElement = HTMLVideoElement;
-  if (typeof globalThis !== "undefined") globalThis.HTMLVideoElement = HTMLVideoElement;
-  if (typeof window !== "undefined") window.HTMLVideoElement = HTMLVideoElement;
+  Object.defineProperty(global, "HTMLVideoElement", { value: HTMLVideoElement, writable: true, enumerable: false, configurable: true });
+  if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "HTMLVideoElement", { value: HTMLVideoElement, writable: true, enumerable: false, configurable: true });
+  if (typeof window !== "undefined") Object.defineProperty(window, "HTMLVideoElement", { value: HTMLVideoElement, writable: true, enumerable: false, configurable: true });
 
-  function HTMLAudioElement() {}
+  function HTMLAudioElement() {
+    throw new TypeError("Illegal constructor");
+  }
   HTMLAudioElement.prototype = Object.create(HTMLMediaElement.prototype);
   HTMLAudioElement.prototype.constructor = HTMLAudioElement;
   Object.defineProperty(HTMLAudioElement.prototype, Symbol.toStringTag, {
@@ -4184,9 +4558,32 @@ function installHtmlClasses(global) {
     configurable: true,
   });
   markNative(HTMLAudioElement, "HTMLAudioElement");
-  global.HTMLAudioElement = HTMLAudioElement;
-  if (typeof globalThis !== "undefined") globalThis.HTMLAudioElement = HTMLAudioElement;
-  if (typeof window !== "undefined") window.HTMLAudioElement = HTMLAudioElement;
+  Object.defineProperty(global, "HTMLAudioElement", { value: HTMLAudioElement, writable: true, enumerable: false, configurable: true });
+  if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "HTMLAudioElement", { value: HTMLAudioElement, writable: true, enumerable: false, configurable: true });
+  if (typeof window !== "undefined") Object.defineProperty(window, "HTMLAudioElement", { value: HTMLAudioElement, writable: true, enumerable: false, configurable: true });
+
+  function Audio() {
+    if (!new.target) {
+      throw new TypeError("Failed to construct 'Audio': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    const doc = (typeof document !== "undefined" && document) || global.document;
+    const el = doc.createElement("audio");
+    el.setAttribute("preload", "auto");
+    if (arguments.length > 0 && arguments[0] !== undefined) {
+      el.setAttribute("src", String(arguments[0]));
+    }
+    return el;
+  }
+  Object.defineProperty(Audio, "prototype", {
+    value: HTMLAudioElement.prototype,
+    writable: false,
+    enumerable: false,
+    configurable: false,
+  });
+  markNative(Audio, "Audio");
+  Object.defineProperty(global, "Audio", { value: Audio, writable: true, enumerable: false, configurable: true });
+  if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "Audio", { value: Audio, writable: true, enumerable: false, configurable: true });
+  if (typeof window !== "undefined") Object.defineProperty(window, "Audio", { value: Audio, writable: true, enumerable: false, configurable: true });
 
   const SIMPLE_HTML_CLASSES = [
     "HTMLDivElement",
@@ -4663,7 +5060,10 @@ function installHtmlClasses(global) {
     tblProto.deleteRow = function (index) {
       let idx = Number(index) | 0;
       const rows = getTableRows(this);
-      if (idx === -1) idx = rows.length - 1;
+      if (idx === -1) {
+        if (rows.length === 0) return;
+        idx = rows.length - 1;
+      }
       if (idx < 0 || idx >= rows.length) throwIdxErr("Failed to execute 'deleteRow' on 'HTMLTableElement': The index provided (" + idx + ") is out of range.");
       const row = rows[idx];
       if (row && row.parentNode) row.parentNode.removeChild(row);
@@ -4715,7 +5115,10 @@ function installHtmlClasses(global) {
     secProto.deleteRow = function (index) {
       let idx = Number(index) | 0;
       const rows = childTags(this, new Set(["tr"]));
-      if (idx === -1) idx = rows.length - 1;
+      if (idx === -1) {
+        if (rows.length === 0) return;
+        idx = rows.length - 1;
+      }
       if (idx < 0 || idx >= rows.length) throwIdxErr("Failed to execute 'deleteRow' on 'HTMLTableSectionElement': index out of range.");
       this.removeChild(rows[idx]);
     };
@@ -4749,7 +5152,7 @@ function installHtmlClasses(global) {
         if (!p) return -1;
         const pt = String(p.tagName || "").toLowerCase();
         if (pt !== "thead" && pt !== "tbody" && pt !== "tfoot" && pt !== "table") return -1;
-        const rows = childTags(p, new Set(["tr"]));
+        const rows = pt === "table" ? getTableRows(p) : childTags(p, new Set(["tr"]));
         for (let i = 0; i < rows.length; i++) {
           if (rows[i] === this || (this._nid && rows[i]._nid === this._nid)) return i;
         }
@@ -4860,14 +5263,14 @@ function installHtmlClasses(global) {
         if (!_isValidHtmlElementReceiver(this)) {
           throw new TypeError("Illegal invocation");
         }
-        const win = typeof window !== "undefined" ? window : global;
+        const win = (this.ownerDocument && this.ownerDocument.defaultView) || (typeof window !== "undefined" ? window : global);
         return win ? win[prop] : null;
       };
       const setter = function (v) {
         if (!_isValidHtmlElementReceiver(this)) {
           throw new TypeError("Illegal invocation");
         }
-        const win = typeof window !== "undefined" ? window : global;
+        const win = (this.ownerDocument && this.ownerDocument.defaultView) || (typeof window !== "undefined" ? window : global);
         if (win) win[prop] = v;
       };
       Object.defineProperty(getter, "name", { value: "get " + prop, configurable: true });
@@ -4888,7 +5291,7 @@ function installHtmlClasses(global) {
         const res = origSetAttr.apply(this, arguments);
         const lower = typeof name === "string" ? name.toLowerCase() : "";
         if (windowReflectingSet.has(lower)) {
-          const win = typeof window !== "undefined" ? window : global;
+          const win = (this.ownerDocument && this.ownerDocument.defaultView) || (typeof window !== "undefined" ? window : global);
           if (win) {
             try {
               const codeStr = String(val == null ? "" : val);
@@ -4910,7 +5313,7 @@ function installHtmlClasses(global) {
         const res = origRemoveAttr.apply(this, arguments);
         const lower = typeof name === "string" ? name.toLowerCase() : "";
         if (windowReflectingSet.has(lower)) {
-          const win = typeof window !== "undefined" ? window : global;
+          const win = (this.ownerDocument && this.ownerDocument.defaultView) || (typeof window !== "undefined" ? window : global);
           if (win) win[lower] = null;
           if (typeof document !== "undefined" && this === document.body && typeof global.__capsurf_invalidateWindowEventHandler === "function") {
             global.__capsurf_invalidateWindowEventHandler(lower);
@@ -4974,6 +5377,34 @@ function installHtmlClasses(global) {
       }
     },
     configurable: true,
+  });
+
+  Object.defineProperty(HTMLTemplateElement.prototype, "shadowRootMode", {
+    get: function () {
+      const v = String(this.getAttribute("shadowrootmode") || "").toLowerCase();
+      return (v === "open" || v === "closed") ? v : "";
+    },
+    set: function (v) { this.setAttribute("shadowrootmode", String(v)); },
+    configurable: true,
+    enumerable: true,
+  });
+  Object.defineProperty(HTMLTemplateElement.prototype, "shadowRootDelegatesFocus", {
+    get: function () { return this.hasAttribute("shadowrootdelegatesfocus"); },
+    set: function (v) { if (v) this.setAttribute("shadowrootdelegatesfocus", ""); else this.removeAttribute("shadowrootdelegatesfocus"); },
+    configurable: true,
+    enumerable: true,
+  });
+  Object.defineProperty(HTMLTemplateElement.prototype, "shadowRootClonable", {
+    get: function () { return this.hasAttribute("shadowrootclonable"); },
+    set: function (v) { if (v) this.setAttribute("shadowrootclonable", ""); else this.removeAttribute("shadowrootclonable"); },
+    configurable: true,
+    enumerable: true,
+  });
+  Object.defineProperty(HTMLTemplateElement.prototype, "shadowRootSerializable", {
+    get: function () { return this.hasAttribute("shadowrootserializable"); },
+    set: function (v) { if (v) this.setAttribute("shadowrootserializable", ""); else this.removeAttribute("shadowrootserializable"); },
+    configurable: true,
+    enumerable: true,
   });
 
   markNative(HTMLTemplateElement, "HTMLTemplateElement");
@@ -5484,24 +5915,27 @@ function processSubtreeTemplates(root) {
               serializable: Boolean(tpl.hasAttribute && tpl.hasAttribute("shadowrootserializable")),
               clonable: Boolean(tpl.hasAttribute && tpl.hasAttribute("shadowrootclonable")),
             });
+            if (shadow) shadow._declarative = true;
           } catch (e) {
-            shadow = host.shadowRoot || host._shadowRoot;
+            shadow = null;
           }
-          if (shadow && content) {
-            while (content.firstChild) {
-              const ch = content.firstChild;
-              try { content.removeChild(ch); } catch (e) {}
-              shadow.appendChild(ch);
+          if (shadow) {
+            if (content) {
+              while (content.firstChild) {
+                const ch = content.firstChild;
+                try { content.removeChild(ch); } catch (e) {}
+                shadow.appendChild(ch);
+              }
+              processSubtreeTemplates(shadow);
             }
-            processSubtreeTemplates(shadow);
+            try {
+              if (typeof tpl.remove === "function") {
+                tpl.remove();
+              } else if (host.removeChild) {
+                host.removeChild(tpl);
+              }
+            } catch (e) {}
           }
-          try {
-            if (typeof tpl.remove === "function") {
-              tpl.remove();
-            } else if (host.removeChild) {
-              host.removeChild(tpl);
-            }
-          } catch (e) {}
         }
       }
     }

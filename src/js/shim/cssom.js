@@ -91,7 +91,7 @@
     "scroll-padding-inline-start", "scroll-padding-left", "scroll-padding-right",
     "scroll-initial-target", "scroll-axis-lock", "scroll-marker-group", "scroll-target-group", "scroll-padding-top", "scroll-snap-align", "scroll-snap-stop", "scroll-snap-type",
     "scrollbar-color", "scrollbar-gutter", "scrollbar-width", "shape-image-threshold",
-    "shape-margin", "shape-outside", "size", "src", "tab-size", "table-layout",
+    "shape-margin", "shape-outside", "size", "tab-size", "table-layout",
     "text-align", "text-align-all", "text-align-last", "text-autospace", "text-combine-upright", "text-decoration",
     "text-box-edge", "text-decoration-color", "text-decoration-inset", "text-decoration-line", "text-decoration-skip-ink",
     "text-decoration-skip-spaces", "text-decoration-style", "text-decoration-thickness", "text-emphasis",
@@ -105,14 +105,15 @@
     "user-select", "vertical-align", "view-transition-class", "view-transition-group", "view-transition-name",
     "visibility", "white-space", "white-space-collapse", "widows", "width",
     "will-change", "word-break", "word-space-transform", "word-spacing", "word-wrap", "writing-mode", "z-index",
-    // Vendor prefixed
-    "-webkit-transform", "-webkit-transform-origin", "-webkit-perspective", "-webkit-transition", "-webkit-animation",
+    // Vendor prefixed & anchor positioning
+    "position-area",
+    "-webkit-border-radius", "-webkit-transform", "-webkit-transform-origin", "-webkit-perspective", "-webkit-transition", "-webkit-animation",
     "-webkit-user-select", "-webkit-box-sizing", "-webkit-appearance", "-webkit-line-clamp",
     "-webkit-align-content", "-webkit-align-items", "-webkit-align-self", "-webkit-flex",
     "-webkit-flex-basis", "-webkit-flex-direction", "-webkit-flex-flow", "-webkit-flex-grow",
     "-webkit-flex-shrink", "-webkit-flex-wrap", "-webkit-justify-content", "-webkit-order",
     "-webkit-box-orient", "-webkit-box-direction", "-webkit-background-clip",
-    "-moz-animation", "-moz-transform", "-moz-user-select", "-moz-box-sizing", "-moz-appearance"
+    "-moz-animation", "-moz-transform", "-moz-box-sizing", "-moz-appearance"
   ]);
 
   const SHORTHAND_LONGHANDS = {
@@ -152,10 +153,10 @@
 
   function isCssPropertySupported(prop) {
     if (typeof prop !== "string") return false;
-    const p = prop.trim();
-    if (!p) return false;
+    if (!prop || prop !== prop.trim()) return false;
+    const p = prop;
     if (p.startsWith("--")) return p.length > 2;
-    if (STANDARD_CSS_PROPERTIES.has(p)) return true;
+    if (STANDARD_CSS_PROPERTIES.has(p) || STANDARD_CSS_PROPERTIES.has(p.toLowerCase())) return true;
     const kebab = cssPropCamelToKebab(p);
     return STANDARD_CSS_PROPERTIES.has(kebab);
   }
@@ -5027,7 +5028,10 @@
 
   function normalizeCssSpecifiedValue(key, raw) {
     if (!raw || key.startsWith("--")) return raw;
-    const s = String(raw).trim();
+    let s = String(raw).trim();
+    if (key !== "content" && s.indexOf('"') === -1 && s.indexOf("'") === -1 && !/url\(/i.test(s)) {
+      s = s.replace(/(^|[\s,(/])([+-]?)\.(\d)/g, "$1$20.$3");
+    }
     if (/^(?:inherit|initial|unset|revert|revert-layer)$/i.test(s)) return s.toLowerCase();
     if (key === "display") return canonicalizeDisplayValue(s) || s.toLowerCase();
     if (key === "text-orientation" && s.toLowerCase() === "sideways-right") return "sideways";
@@ -5544,6 +5548,7 @@
       for (let i = 0; i < parts.length; i++) {
         if (parts[i] === "0" || parts[i] === "+0" || parts[i] === "-0") parts[i] = "0px";
         else if (/^calc\(/i.test(parts[i])) parts[i] = canonicalizeCalcToken(parts[i]);
+        else parts[i] = parts[i].replace(/^([+-]?)\.(\d)/, "$10.$2");
       }
       if (parts.length === 1) {
         const a = parts[0].toLowerCase();
@@ -8039,7 +8044,7 @@
     if (vals.length > 0 && /^(?:initial|inherit|unset|revert|revert-layer)$/i.test(vals[0]) && vals.every((v) => v.toLowerCase() === vals[0].toLowerCase())) {
       return vals[0].toLowerCase();
     }
-    if (key === "overscroll-behavior") {
+    if (key === "overscroll-behavior" || key === "overflow") {
       return vals[0] === vals[1] ? vals[0] : (vals[0] + " " + vals[1]);
     }
     if (key === "grid-template") {
@@ -8455,7 +8460,9 @@
   function declSupported(name, value) {
     if (!name || typeof name !== "string") return false;
     if (name.startsWith("--")) return name.length > 2 && typeof value === "string" && value.trim() !== "";
-    const kebab = cssPropCamelToKebab(name);
+    if (name !== name.trim()) return false;
+    const lower = name.toLowerCase();
+    const kebab = STANDARD_CSS_PROPERTIES.has(lower) ? lower : cssPropCamelToKebab(name);
     if (!isCssPropertySupported(kebab)) return false;
     return isValidCssValue(kebab, value);
   }
@@ -8464,6 +8471,20 @@
     if (typeof selector !== "string") return false;
     if (/::slotted\([\s\S]*\)\s*:(?:is|where)\(/i.test(selector)) return false;
     if (/::part\([^)]*\)\s*:(?:is|where)\([^)]*:(?:empty|first-child|first-of-type|last-child|last-of-type|nth-|only-|host|has|scope|left|right|first)\b/i.test(selector)) return false;
+    // selector() in @supports takes a single <complex-selector>, not a selector list with top-level commas
+    {
+      let pDepth = 0, bDepth = 0, q = null;
+      for (let i = 0; i < selector.length; i++) {
+        const ch = selector[i];
+        if (q) { if (ch === "\\") i++; else if (ch === q) q = null; continue; }
+        if (ch === '"' || ch === "'") q = ch;
+        else if (ch === "(") pDepth++;
+        else if (ch === ")") pDepth = Math.max(0, pDepth - 1);
+        else if (ch === "[") bDepth++;
+        else if (ch === "]") bDepth = Math.max(0, bDepth - 1);
+        else if (ch === "," && pDepth === 0 && bDepth === 0) return false;
+      }
+    }
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeSelector === "function") {
       return globalThis.__capsurf_canonicalizeSelector(selector, false) !== null;
     }
@@ -8620,9 +8641,9 @@
 
   const CSS = {
     escape(ident) {
-      const s = String(ident);
+      const s = String(ident).replace(/\0/g, "\uFFFD");
       if (s === "-") return "\\-";
-      return s.replace(/[^a-zA-Z0-9_-]/g, (c) => "\\" + c).replace(/^-?[0-9]/, (m) => (m.length === 2 ? "-\\3" + m[1] + " " : "\\3" + m[0] + " "));
+      return s.replace(/[^\x80-\uFFFFa-zA-Z0-9_-]/g, (c) => "\\" + c).replace(/^-?[0-9]/, (m) => (m.length === 2 ? "-\\3" + m[1] + " " : "\\3" + m[0] + " "));
     },
     supports(propertyOrCondition, value) {
       if (typeof propertyOrCondition === "string" && typeof value === "string") {
@@ -8665,6 +8686,7 @@
   try {
     Object.defineProperty(CSS, Symbol.toStringTag, { value: "CSS", configurable: true });
   } catch (e) {}
+  global.__capsurf_evalSupportsCondition = evalCondition;
   global.CSS = CSS;
   if (typeof globalThis !== "undefined") globalThis.CSS = CSS;
   if (typeof window !== "undefined") window.CSS = CSS;
@@ -8963,6 +8985,9 @@
             }
             continue;
           }
+        }
+        if (context === "style" && !key.startsWith("--")) {
+          val = normalizeCssSpecifiedValue(key, val);
         }
         if (!data.has(key)) {
           authoredOrder.push(key);

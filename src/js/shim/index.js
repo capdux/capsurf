@@ -351,6 +351,7 @@ function installShim(global) {
     const nativeDocProto = global.Document.prototype;
     const DocumentCtor = function Document() {
       this._children = [];
+      this._isJsDocument = true;
       try {
         if (this.nodeType !== 9) Object.defineProperty(this, "nodeType", { value: 9, writable: true, configurable: true });
         if (this.nodeName !== "#document") Object.defineProperty(this, "nodeName", { value: "#document", writable: true, configurable: true });
@@ -450,28 +451,80 @@ function installShim(global) {
             elProto[cdMethod] = global.CharacterData.prototype[cdMethod];
           }
         }
-        const origElNvDesc = Object.getOwnPropertyDescriptor(elProto, "nodeValue");
-        if (origElNvDesc && origElNvDesc.get && origElNvDesc.configurable) {
-          const origElNvGet = origElNvDesc.get;
-          const origElNvSet = origElNvDesc.set;
-          Object.defineProperty(elProto, "nodeValue", {
-            get: function () {
-              const v = origElNvGet.call(this);
-              if (v === null && (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8)) {
-                if (this._data !== undefined) return this._data;
-                const tc = this.textContent;
-                return typeof tc === "string" ? tc : "";
-              }
-              return v;
-            },
-            set: function (v) {
-              if (origElNvSet) origElNvSet.call(this, v);
-              if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) {
-                this._data = v === null ? "" : String(v);
-              }
-            },
-            configurable: true,
-          });
+        const nativeNodeProto = Object.getPrototypeOf(elProto);
+        const targetsToPatch = (nativeNodeProto && nativeNodeProto !== Object.prototype && nativeNodeProto !== elProto)
+          ? [elProto, nativeNodeProto]
+          : [elProto];
+        for (const tp of targetsToPatch) {
+          if (tp === nativeNodeProto && global.CharacterData && global.CharacterData.prototype) {
+            if (!Object.getOwnPropertyDescriptor(tp, "data")) {
+              Object.defineProperty(tp, "data", {
+                get: function () {
+                  if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) {
+                    if (this._data !== undefined) return this._data;
+                    const tc = this.textContent;
+                    return typeof tc === "string" ? tc : "";
+                  }
+                  return undefined;
+                },
+                set: function (v) {
+                  if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) {
+                    const s = v === null ? "" : String(v);
+                    this._data = s;
+                    this.textContent = s;
+                  }
+                },
+                configurable: true,
+              });
+            }
+          }
+          const origNvDesc = Object.getOwnPropertyDescriptor(tp, "nodeValue");
+          const origNvGet = origNvDesc && origNvDesc.get ? origNvDesc.get : null;
+          const origNvSet = origNvDesc && origNvDesc.set ? origNvDesc.set : null;
+          if (!origNvDesc || origNvDesc.configurable) {
+            Object.defineProperty(tp, "nodeValue", {
+              get: function () {
+                const v = origNvGet ? origNvGet.call(this) : null;
+                if (v === null && (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8)) {
+                  if (this._data !== undefined) return this._data;
+                  const tc = this.textContent;
+                  return typeof tc === "string" ? tc : "";
+                }
+                return v;
+              },
+              set: function (v) {
+                if (origNvSet) origNvSet.call(this, v);
+                if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) {
+                  const s = v === null || v === undefined ? "" : String(v);
+                  this._data = s;
+                  if (!origNvSet) {
+                    try { this.textContent = s; } catch (_) {}
+                  }
+                }
+              },
+              configurable: true,
+            });
+          }
+          const origTcDesc = Object.getOwnPropertyDescriptor(tp, "textContent");
+          if (origTcDesc && origTcDesc.get && origTcDesc.set && origTcDesc.configurable) {
+            const origTcGet = origTcDesc.get;
+            const origTcSet = origTcDesc.set;
+            Object.defineProperty(tp, "textContent", {
+              get: function () {
+                if ((this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) && this._data !== undefined) {
+                  return this._data;
+                }
+                return origTcGet.call(this);
+              },
+              set: function (v) {
+                if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) {
+                  this._data = v === null || v === undefined ? "" : String(v);
+                }
+                origTcSet.call(this, v);
+              },
+              configurable: true,
+            });
+          }
         }
       }
     } catch (e) {}
@@ -1058,6 +1111,17 @@ function installShim(global) {
         configurable: true,
       });
     }
+    const _docNodeMethods = ["appendChild", "insertBefore", "removeChild", "replaceChild"];
+    for (let dmIdx = 0; dmIdx < _docNodeMethods.length; dmIdx++) {
+      const mName = _docNodeMethods[dmIdx];
+      const origDocMethod = Object.prototype.hasOwnProperty.call(docProto, mName) ? docProto[mName] : null;
+      docProto[mName] = function () {
+        if (this._isJsDocument || !origDocMethod) {
+          return Node.prototype[mName].apply(this, arguments);
+        }
+        return origDocMethod.apply(this, arguments);
+      };
+    }
 
     const origQS = docProto.querySelector;
     docProto.querySelector = wrapQuerySelector(origQS);
@@ -1110,6 +1174,24 @@ function installShim(global) {
         const origSet = ownDesc.set;
         Object.defineProperty(docProto, propName, {
           get: function () {
+            if (this._isJsDocument) {
+              const kids = this._children || [];
+              let de = null;
+              for (let ki = 0; ki < kids.length; ki++) {
+                if (kids[ki] && kids[ki].nodeType === 1) { de = kids[ki]; break; }
+              }
+              if (propName === "documentElement") return de ? upgradeElement(de) : null;
+              if (!de) return null;
+              const deKids = de._children || (de.children ? Array.from(de.children) : []);
+              for (let ki = 0; ki < deKids.length; ki++) {
+                const k = deKids[ki];
+                if (!k || k.nodeType !== 1) continue;
+                const tn = String(k.localName || k.tagName || "").toLowerCase();
+                if (propName === "head" && tn === "head") return upgradeElement(k);
+                if (propName === "body" && (tn === "body" || tn === "frameset")) return upgradeElement(k);
+              }
+              return null;
+            }
             return upgradeElement(origGet.call(this));
           },
           set: propName === "body" ? function (val) {
@@ -1164,6 +1246,10 @@ function installShim(global) {
     const origDocFirstChildGet = origDocFirstChildDesc && origDocFirstChildDesc.get;
     Object.defineProperty(docProto, "firstChild", {
       get: function () {
+        if (this._isJsDocument) {
+          const kids = this._children || [];
+          return kids.length > 0 ? kids[0] : (this.doctype || null);
+        }
         const orig = origDocFirstChildGet ? origDocFirstChildGet.call(this) : null;
         const dt = this.doctype;
         if (dt && (!orig || orig.nodeType !== 10)) {
@@ -1175,11 +1261,29 @@ function installShim(global) {
       enumerable: true,
     });
 
+    const origDocLastChildDesc = Object.getOwnPropertyDescriptor(docProto, "lastChild")
+      || Object.getOwnPropertyDescriptor(Node.prototype, "lastChild");
+    const origDocLastChildGet = origDocLastChildDesc && origDocLastChildDesc.get;
+    Object.defineProperty(docProto, "lastChild", {
+      get: function () {
+        if (this._isJsDocument) {
+          const kids = this._children || [];
+          return kids.length > 0 ? kids[kids.length - 1] : (this.doctype || null);
+        }
+        return origDocLastChildGet ? origDocLastChildGet.call(this) : null;
+      },
+      configurable: true,
+      enumerable: true,
+    });
+
     const origDocChildNodesDesc = Object.getOwnPropertyDescriptor(docProto, "childNodes")
       || Object.getOwnPropertyDescriptor(Node.prototype, "childNodes");
     const origDocChildNodesGet = origDocChildNodesDesc && origDocChildNodesDesc.get;
     Object.defineProperty(docProto, "childNodes", {
       get: function () {
+        if (this._isJsDocument) {
+          return new NodeList(this._children || []);
+        }
         const orig = origDocChildNodesGet ? origDocChildNodesGet.call(this) : null;
         const arr = orig ? Array.from(orig) : [];
         const dt = this.doctype;
@@ -1223,6 +1327,31 @@ function installShim(global) {
                 });
               } catch (_) {}
             }
+          } else {
+            el._namespaceURI = null;
+            try {
+              Object.defineProperty(el, "namespaceURI", {
+                value: null,
+                writable: true,
+                configurable: true,
+                enumerable: true,
+              });
+            } catch (_) {}
+            const rawTag = String(tagName);
+            if (el.tagName !== rawTag) {
+              el._tagNameOverride = rawTag;
+              try {
+                Object.defineProperty(el, "tagName", {
+                  value: rawTag,
+                  writable: false,
+                  configurable: true,
+                  enumerable: true,
+                });
+              } catch (_) {}
+            }
+            if (el.localName !== rawTag) {
+              el._localNameOverride = rawTag;
+            }
           }
           el = upgradeElement(el);
         }
@@ -1231,6 +1360,12 @@ function installShim(global) {
       docProto.createElement = function (tagName) {
         const options = arguments.length > 1 ? arguments[1] : undefined;
         let el = origCreateElement.call(this, tagName);
+        if (!el && this && this !== global.document && global.document) {
+          el = origCreateElement.call(global.document, tagName);
+          if (el) {
+            try { el.ownerDocument = this; } catch (_) {}
+          }
+        }
         if (el) {
           const docContentType = this && this.contentType;
           const isHtmlDoc = !docContentType || docContentType === "text/html";
@@ -1255,6 +1390,31 @@ function installShim(global) {
                   enumerable: true,
                 });
               } catch (_) {}
+            }
+          } else {
+            el._namespaceURI = null;
+            try {
+              Object.defineProperty(el, "namespaceURI", {
+                value: null,
+                writable: true,
+                configurable: true,
+                enumerable: true,
+              });
+            } catch (_) {}
+            const rawTag = String(tagName);
+            if (el.tagName !== rawTag) {
+              el._tagNameOverride = rawTag;
+              try {
+                Object.defineProperty(el, "tagName", {
+                  value: rawTag,
+                  writable: false,
+                  configurable: true,
+                  enumerable: true,
+                });
+              } catch (_) {}
+            }
+            if (el.localName !== rawTag) {
+              el._localNameOverride = rawTag;
             }
           }
           const isOpt = (options && typeof options === "object" && options.is !== undefined && options.is !== null) ? String(options.is) : null;
@@ -1298,9 +1458,39 @@ function installShim(global) {
       markNative(docProto.createElement, "createElement");
       global.__capsurf_native_createElement = docProto.createElement;
       if (typeof docProto.createDocumentFragment === "function") {
+        const origCreateDocumentFragment = docProto.createDocumentFragment;
+        docProto.createDocumentFragment = markNative(function () {
+          if (this && this._isJsDocument && typeof DocumentFragment === "function") {
+            const frag = new DocumentFragment();
+            frag.ownerDocument = this;
+            return frag;
+          }
+          const frag = origCreateDocumentFragment.call(this);
+          if (!frag && this && this !== global.document && global.document) {
+            const f2 = origCreateDocumentFragment.call(global.document);
+            if (f2) { try { f2.ownerDocument = this; } catch (_) {} }
+            return f2;
+          }
+          return frag;
+        }, "createDocumentFragment");
         global.__capsurf_native_createDocumentFragment = docProto.createDocumentFragment;
       }
       if (typeof docProto.createTextNode === "function") {
+        const origCreateTextNode = docProto.createTextNode;
+        docProto.createTextNode = markNative(function (data) {
+          if (this && this._isJsDocument && typeof Text === "function") {
+            const tn = new Text(data);
+            tn.ownerDocument = this;
+            return tn;
+          }
+          const tn = origCreateTextNode.call(this, data);
+          if (!tn && this && this !== global.document && global.document) {
+            const t2 = origCreateTextNode.call(global.document, data);
+            if (t2) { try { t2.ownerDocument = this; } catch (_) {} }
+            return t2;
+          }
+          return tn;
+        }, "createTextNode");
         global.__capsurf_native_createTextNode = docProto.createTextNode;
         try {
           if (global.document && global.Text && global.Text.prototype) {
@@ -1332,22 +1522,52 @@ function installShim(global) {
                 });
               }
               if (global.CharacterData && global.CharacterData.prototype) {
-                if (!Object.getOwnPropertyDescriptor(nativeTextProto, "data")) {
-                  Object.defineProperty(nativeTextProto, "data", {
+                Object.defineProperty(nativeTextProto, "data", {
+                  get: function () {
+                    if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) {
+                      if (this._data !== undefined) return this._data;
+                      const tc = this.textContent;
+                      return typeof tc === "string" ? tc : "";
+                    }
+                    return undefined;
+                  },
+                  set: function (v) {
+                    if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) {
+                      const s = v === null ? "" : String(v);
+                      this._data = s;
+                      this.textContent = s;
+                    }
+                  },
+                  configurable: true,
+                });
+                Object.defineProperty(nativeTextProto, "nodeValue", {
+                  get: function () {
+                    if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) {
+                      return this.data;
+                    }
+                    return null;
+                  },
+                  set: function (v) {
+                    if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) {
+                      this.data = v === null || v === undefined ? "" : String(v);
+                    }
+                  },
+                  configurable: true,
+                });
+                const origTextContentDesc = Object.getOwnPropertyDescriptor(nativeTextProto, "textContent") ||
+                  (global.Node && global.Node.prototype ? Object.getOwnPropertyDescriptor(global.Node.prototype, "textContent") : null);
+                if (origTextContentDesc && origTextContentDesc.get && origTextContentDesc.set) {
+                  const origTcGet = origTextContentDesc.get;
+                  const origTcSet = origTextContentDesc.set;
+                  Object.defineProperty(nativeTextProto, "textContent", {
                     get: function () {
-                      if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) {
-                        const nv = this.nodeValue;
-                        if (typeof nv === "string") return nv;
-                        const tc = this.textContent;
-                        return typeof tc === "string" ? tc : "";
-                      }
-                      return undefined;
+                      if (this._data !== undefined) return this._data;
+                      return origTcGet.call(this);
                     },
                     set: function (v) {
-                      if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) {
-                        const s = v === null ? "" : String(v);
-                        this.nodeValue = s;
-                      }
+                      const s = v === null || v === undefined ? "" : String(v);
+                      this._data = s;
+                      origTcSet.call(this, s);
                     },
                     configurable: true,
                   });
@@ -1383,6 +1603,21 @@ function installShim(global) {
         } catch (e) {}
       }
       if (typeof docProto.createComment === "function") {
+        const origCreateComment = docProto.createComment;
+        docProto.createComment = markNative(function (data) {
+          if (this && this._isJsDocument && typeof Comment === "function") {
+            const cm = new Comment(data);
+            cm.ownerDocument = this;
+            return cm;
+          }
+          const cm = origCreateComment.call(this, data);
+          if (!cm && this && this !== global.document && global.document) {
+            const c2 = origCreateComment.call(global.document, data);
+            if (c2) { try { c2.ownerDocument = this; } catch (_) {} }
+            return c2;
+          }
+          return cm;
+        }, "createComment");
         global.__capsurf_native_createComment = docProto.createComment;
       }
       if (true) {
@@ -1508,6 +1743,12 @@ function installShim(global) {
       const isHtmlNs = nsVal === "http://www.w3.org/1999/xhtml";
       const desiredTagName = isHtmlNs ? qName.replace(/[a-z]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 32)) : qName;
       let el = origCreateElementNS.call(this, ns, tagName);
+      if (!el && this && this !== global.document && global.document) {
+        el = origCreateElementNS.call(global.document, ns, tagName);
+        if (el) {
+          try { el.ownerDocument = this; } catch (_) {}
+        }
+      }
       if (el) {
         el._namespaceURI = nsVal;
         el._prefix = prefixVal;
@@ -1594,8 +1835,23 @@ function installShim(global) {
           } catch (e) {
             try { n.ownerDocument = newDoc; } catch (e2) {}
           }
-          if (n.nodeType === 1 && oldDoc !== newDoc && typeof n.adoptedCallback === "function") {
-            try { n.adoptedCallback(oldDoc, newDoc); } catch (e) {}
+          if (n.nodeType === 1) {
+            const attrs = n.attributes;
+            if (attrs && attrs.length) {
+              for (let ai = 0; ai < attrs.length; ai++) {
+                const a = attrs[ai];
+                if (a && typeof a === "object") {
+                  try {
+                    Object.defineProperty(a, "ownerDocument", { value: newDoc, writable: true, configurable: true });
+                  } catch (e) {
+                    try { a.ownerDocument = newDoc; } catch (e2) {}
+                  }
+                }
+              }
+            }
+            if (oldDoc !== newDoc && typeof n.adoptedCallback === "function") {
+              try { n.adoptedCallback(oldDoc, newDoc); } catch (e) {}
+            }
           }
           const kids = n.childNodes || n._children;
           if (kids && kids.length) {
@@ -1622,7 +1878,9 @@ function installShim(global) {
     };
     const findLightElementById = (root, targetId) => {
       if (!root) return null;
-      const kids = root.childNodes || root._children;
+      const kids = (!root._isJsDocument && typeof root._nid === "number" && root._nid > 0 && root.childNodes)
+        ? root.childNodes
+        : (Array.isArray(root._children) ? root._children : (root._children || root.childNodes));
       if (!kids) return null;
       for (let i = 0; i < kids.length; i++) {
         const k = kids[i];
@@ -1638,7 +1896,7 @@ function installShim(global) {
     if (docProto.getElementById) {
       const origGetElementById = docProto.getElementById;
       docProto.getElementById = function (id) {
-        let raw = this._capsurfIdDirty
+        let raw = (this._isJsDocument || this._capsurfIdDirty)
           ? findLightElementById(this.documentElement || this, String(id))
           : origGetElementById.call(this, id);
         if (raw && isInShadowTree(raw)) {
@@ -1651,6 +1909,9 @@ function installShim(global) {
         return el;
       };
       markNative(docProto.getElementById, "getElementById");
+      if (global.document && Object.prototype.hasOwnProperty.call(global.document, "getElementById")) {
+        try { global.document.getElementById = docProto.getElementById; } catch (e) {}
+      }
     }
 
     const checkDirSelector = (selStr) => {
@@ -1674,6 +1935,12 @@ function installShim(global) {
       const origQuerySelector = docProto.querySelector;
       docProto.querySelector = function (sel) {
         checkDirSelector(sel);
+        if ((this._isJsDocument || this._capsurfIdDirty) && typeof sel === "string") {
+          const idm = /^#([a-zA-Z_-][a-zA-Z0-9_-]*)$/.exec(sel.trim());
+          if (idm && typeof this.getElementById === "function") {
+            return this.getElementById(idm[1]);
+          }
+        }
         let raw = origQuerySelector.call(this, sel);
         if (raw && isInShadowTree(raw) && docProto.querySelectorAll) {
           const all = docProto.querySelectorAll.call(this, sel);
@@ -1967,6 +2234,12 @@ function installShim(global) {
 
     docProto.createAttribute = markNative(function (localName) {
       const name = String(localName);
+      if (!name || /[\t\n\f\r \0=/>]/.test(name)) {
+        const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+        const e = new DOMEx("Failed to execute 'createAttribute' on 'Document': The string provided ('" + name + "') is not a valid attribute name.", "InvalidCharacterError");
+        try { Object.defineProperty(e, "code", { value: 5, configurable: true }); } catch (_) {}
+        throw e;
+      }
       const isHtmlDoc = !this.contentType || String(this.contentType).toLowerCase() === "text/html";
       const finalName = isHtmlDoc ? name.toLowerCase() : name;
       const attr = new Attr(finalName, "", null, null, finalName, null);
@@ -2329,20 +2602,32 @@ function installShim(global) {
         }
       }
 
-      const evt = new Event("toolchange");
-      this.dispatchEvent(evt);
-
       return new Promise(function (resolve, reject) {
+        let settled = false;
         if (signal && signal.addEventListener) {
           signal.addEventListener("abort", function () {
+            if (settled) {
+              self._tools.delete(name);
+              if (typeof window !== "undefined" && window[name]) delete window[name];
+              if (typeof globalThis !== "undefined" && globalThis[name]) delete globalThis[name];
+              self.dispatchEvent(new Event("toolchange"));
+              return;
+            }
+            settled = true;
             self._tools.delete(name);
             if (typeof window !== "undefined" && window[name]) delete window[name];
             if (typeof globalThis !== "undefined" && globalThis[name]) delete globalThis[name];
             self.dispatchEvent(new Event("toolchange"));
-            reject(signal.reason !== undefined ? signal.reason : (typeof DOMException !== "undefined" ? new DOMException("This operation was aborted", "AbortError") : new Error("Aborted")));
+            const err = (signal.reason !== undefined && signal.reason !== null)
+              ? signal.reason
+              : (typeof DOMException !== "undefined" ? new DOMException("This operation was aborted", "AbortError") : Object.assign(new Error("Aborted"), { name: "AbortError" }));
+            reject(err);
           }, { once: true });
         }
         Promise.resolve().then(function () {
+          if (settled) return;
+          settled = true;
+          self.dispatchEvent(new Event("toolchange"));
           resolve(undefined);
         });
       });

@@ -3748,3 +3748,8 @@
 ## Phase 970 — `page-set-content` / `frame-evaluate` / `elementhandle-misc` 全绿 & Panda 224/517
 - **JS 中断片调优与子帧隔离世界生命周期**：`reduction_slice` 从 1000000 降至 40000 使无限循环在 1s 超时与 30s teardown 之间优雅中断；`pollReopenLoadEvents` 销毁子帧 `isolated_worlds` 并配合 `doc.open` `_navSeq` 取消占位微任务，打通 `page-set-content` (16/16) 与 `frame-evaluate` (8/8)；同步 `tab_session` `dom_ctx.frame_id_buf` 与 preflight Title-Case 推高 `page-event-request` 至 9/13，`elementhandle-misc` 达成 10/10。
 - **Web Streams & DOM/Canvas 批量对齐**：新增 `src/js/shim/streams.js` 并批量补齐 `Canvas2D`、`CookieStore`、`PerformanceObserver`、`FontFace`、`Window->EventTarget` 等规范接口，`test/panda/` 跃升至 **224/517 PASS**。因配额暂停后续测试并完成收口提交。
+
+## Phase 971 — CP 多线程并行测试体系落地、E2E 19/19 (100%) & Panda 252/517
+- **Native CP 多线程跑批替换 Node/Bun**：基于 `std.Thread.spawn` 构建 `pw_cp`、`panda_runner.cp`、`e2e_cp` 与 `wpt_runner.cp` 并发运行器，Playwright 对比 `bun` 提速 **6.04x**、Runner RSS 降低 **96.9%**（`14.1MB` vs `451.5MB`），Panda 8 线程全量 517 项跑批仅需 ~93s（`VmHWM ~22MB`）。
+- **E2E CP 6 线程全绿 (19/19)**：通过补齐异步导航 `Set-Cookie` 入库、Worker `importScripts` `NetworkError` 转换及协作上游 `cp_agy` 修复 `playwright` `Page.setContent` 动态缓冲与 JSON 转义，`bench_e2e_parallel.cp` 6 套件 19 用例 100% 通过（`2.51s`）。
+- **WPT Runner 动态化与 `URL`/`Fetch` 对齐**：在 `wpt_runner.cp` 中实现 `.sub.*` 模板变量替换、相对路径归一化与常用 `.py` 端点（`inspect-headers.py`、`status.py`、`redirect.py`、`echo-content.py`）模拟，配合 `URL.searchParams`、`blob:`、`Request.prototype.formData` 与 `Headers` 校验，使 `/fetch/` 从 `4/40` 升至 `7/40`、`/FileAPI/` 从 `19/36` 升至 `21/36`。

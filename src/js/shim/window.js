@@ -155,8 +155,6 @@ function installWindow(global) {
       if (s === ".") {
         if (isLast) resolved.push("");
         continue;
-      } else if (s === "" && i > 0 && !isLast) {
-        continue;
       } else if (s === "..") {
         if (resolved.length > 1) {
           resolved.pop();
@@ -171,6 +169,77 @@ function installWindow(global) {
     return res;
   }
 
+  function punycodeEncodeLabel(input) {
+    // RFC 3492 Punycode encode for a single lowercased Unicode label
+    const base = 36, tMin = 1, tMax = 26, skew = 38, damp = 700, initialBias = 72, initialN = 128;
+    const codePoints = [];
+    for (let i = 0; i < input.length; i++) {
+      const cp = input.codePointAt(i);
+      codePoints.push(cp);
+      if (cp > 0xFFFF) i++;
+    }
+    let output = [];
+    let basicCount = 0;
+    for (let i = 0; i < codePoints.length; i++) {
+      if (codePoints[i] < 0x80) {
+        output.push(String.fromCharCode(codePoints[i]));
+        basicCount++;
+      }
+    }
+    if (basicCount === codePoints.length) return input;
+    if (basicCount > 0) output.push("-");
+    let n = initialN, delta = 0, bias = initialBias, handled = basicCount;
+    function adapt(deltaVal, numPoints, firstTime) {
+      let d = firstTime ? Math.floor(deltaVal / damp) : (deltaVal >> 1);
+      d += Math.floor(d / numPoints);
+      let k = 0;
+      while (d > ((base - tMin) * tMax) >> 1) {
+        d = Math.floor(d / (base - tMin));
+        k += base;
+      }
+      return k + Math.floor(((base - tMin + 1) * d) / (d + skew));
+    }
+    function encodeDigit(d) {
+      return String.fromCharCode(d + 22 + 75 * (d < 26 ? 1 : 0));
+    }
+    while (handled < codePoints.length) {
+      let m = 0x7FFFFFFF;
+      for (let i = 0; i < codePoints.length; i++) {
+        if (codePoints[i] >= n && codePoints[i] < m) m = codePoints[i];
+      }
+      delta += (m - n) * (handled + 1);
+      n = m;
+      for (let i = 0; i < codePoints.length; i++) {
+        const c = codePoints[i];
+        if (c < n) delta++;
+        if (c === n) {
+          let q = delta;
+          for (let k = base; ; k += base) {
+            const t = k <= bias ? tMin : (k >= bias + tMax ? tMax : k - bias);
+            if (q < t) break;
+            output.push(encodeDigit(t + ((q - t) % (base - t))));
+            q = Math.floor((q - t) / (base - t));
+          }
+          output.push(encodeDigit(q));
+          bias = adapt(delta, handled + 1, handled === basicCount);
+          delta = 0;
+          handled++;
+        }
+      }
+      delta++;
+      n++;
+    }
+    return "xn--" + output.join("");
+  }
+
+  function domainToAscii(domain) {
+    if (!/[^\x00-\x7F]/.test(domain)) return domain.toLowerCase();
+    return domain.toLowerCase().split(".").map(function (label) {
+      if (!label || !/[^\x00-\x7F]/.test(label)) return label;
+      return punycodeEncodeLabel(label);
+    }).join(".");
+  }
+
   function parseHostPort(authHost) {
     let hostname = "";
     let port = "";
@@ -178,10 +247,14 @@ function installWindow(global) {
       const closeBracket = authHost.indexOf("]");
       if (closeBracket !== -1) {
         hostname = authHost.slice(0, closeBracket + 1);
+        const ipv6Inner = hostname.slice(1, -1);
+        if (!ipv6Inner || !ipv6Inner.includes(":") || !/^[0-9a-fA-F:.]+$/.test(ipv6Inner)) {
+          throw new TypeError("Invalid IPv6 host in URL: " + authHost);
+        }
         const after = authHost.slice(closeBracket + 1);
         if (after.startsWith(":")) {
           port = after.slice(1);
-          if (port === "" || !/^[0-9]+$/.test(port)) {
+          if (port === "" || !/^[0-9]+$/.test(port) || Number(port) > 65535) {
             throw new TypeError("Invalid URL port: " + port);
           }
         } else if (after.length > 0) {
@@ -192,6 +265,7 @@ function installWindow(global) {
       } else {
         throw new TypeError("Unclosed IPv6 bracket in URL: " + authHost);
       }
+      hostname = hostname.toLowerCase();
     } else {
       const colons = authHost.split(":");
       if (colons.length > 2) {
@@ -200,20 +274,21 @@ function installWindow(global) {
       if (colons.length === 2) {
         hostname = colons[0];
         port = colons[1];
-        if (port === "" || !/^[0-9]+$/.test(port)) {
+        if (port === "" || !/^[0-9]+$/.test(port) || Number(port) > 65535) {
           throw new TypeError("Invalid URL port: " + port);
         }
       } else {
         hostname = authHost;
         port = "";
       }
+      hostname = domainToAscii(hostname);
     }
     const host = port ? hostname + ":" + port : hostname;
     return { hostname, port, host };
   }
 
   function parseUrlString(input, base) {
-    let inStr = String(input).trim();
+    let inStr = String(input).trim().replace(/[\t\n\r]/g, "");
     let baseObj = null;
     if (base !== undefined && base !== null) {
       if (base instanceof URL) {
@@ -262,6 +337,7 @@ function installWindow(global) {
     const isSpecial = (protocol === "http:" || protocol === "https:" || protocol === "ws:" || protocol === "wss:" || protocol === "ftp:");
 
     if (isSpecial) {
+      rest = rest.replace(/\\/g, "/");
       if (schemeMatch && rest.startsWith("//")) {
         rest = rest.slice(2);
         const slashIdx = rest.indexOf("/");
@@ -284,8 +360,11 @@ function installWindow(global) {
         const hp1 = parseHostPort(authHost);
         hostname = hp1.hostname;
         port = hp1.port;
-        host = hp1.host;
-        if (/\s/.test(hostname)) {
+        if ((protocol === "http:" || protocol === "ws:") && port === "80") port = "";
+        else if ((protocol === "https:" || protocol === "wss:") && port === "443") port = "";
+        else if (protocol === "ftp:" && port === "21") port = "";
+        host = port ? hostname + ":" + port : hostname;
+        if (!hostname || /\s/.test(hostname)) {
           throw new TypeError("Invalid URL: " + inStr);
         }
         pathname = resolveRelativePath(pathname || "/");
@@ -307,7 +386,7 @@ function installWindow(global) {
           host = hp2.host;
         } else if (rest.startsWith("/")) {
           pathname = rest;
-        } else if (rest === "" && search === "" && hash !== "") {
+        } else if (rest === "" && search === "") {
           pathname = baseObj.pathname;
           search = baseObj.search;
         } else if (rest === "" && search !== "") {
@@ -325,7 +404,7 @@ function installWindow(global) {
       if (schemeMatch) {
         pathname = rest;
       } else if (baseObj) {
-        if (rest === "" && search === "" && hash !== "") {
+        if (rest === "" && search === "") {
           pathname = baseObj.pathname;
           search = baseObj.search;
         } else {
@@ -356,11 +435,19 @@ function installWindow(global) {
     let origin = "null";
     if (isSpecial && host) {
       origin = `${protocol}//${host}`;
+    } else if (protocol === "blob:") {
+      try {
+        const inner = parseUrlString(pathname);
+        if (inner.protocol === "http:" || inner.protocol === "https:") {
+          origin = inner.origin;
+        }
+      } catch (e) {}
     }
 
     let href = `${protocol}`;
     if (host || isSpecial) {
-      href += `//${host}${pathname}${search}${hash}`;
+      const auth = username ? (password ? `${username}:${password}@` : `${username}@`) : (password ? `:${password}@` : "");
+      href += `//${auth}${host}${pathname}${search}${hash}`;
     } else {
       href += `${pathname}${search}${hash}`;
     }
@@ -380,14 +467,32 @@ function installWindow(global) {
     };
   }
 
+  function rebuildUrlHref(p) {
+    const isSpecial = (p.protocol === "http:" || p.protocol === "https:" || p.protocol === "ws:" || p.protocol === "wss:" || p.protocol === "ftp:");
+    let href = `${p.protocol}`;
+    if (p.host || isSpecial) {
+      const auth = p.username ? (p.password ? `${p.username}:${p.password}@` : `${p.username}@`) : (p.password ? `:${p.password}@` : "");
+      href += `//${auth}${p.host}${p.pathname}${p.search}${p.hash}`;
+    } else {
+      href += `${p.pathname}${p.search}${p.hash}`;
+    }
+    return href;
+  }
+
   function URL(url, base) {
     if (arguments.length === 0) throw new TypeError("Failed to construct 'URL': 1 argument required, but only 0 present.");
     this._parsed = parseUrlString(url, base);
+    Object.defineProperty(this, "_searchParams", { value: null, writable: true, configurable: true, enumerable: false });
   }
   Object.defineProperties(URL.prototype, {
     href: {
       get: function () { return this._parsed.href; },
-      set: function (val) { this._parsed = parseUrlString(val); },
+      set: function (val) {
+        this._parsed = parseUrlString(val);
+        if (this._searchParams) {
+          this._searchParams._list = parseSearchParamsString(this._parsed.search);
+        }
+      },
       enumerable: true,
       configurable: true,
     },
@@ -408,16 +513,92 @@ function installWindow(global) {
     },
     host: {
       get: function () { return this._parsed.host; },
+      set: function (val) {
+        try {
+          const p = this._parsed;
+          if (!p.host && p.protocol !== "file:") return;
+          let v = String(val);
+          if (v.endsWith(":") && (!v.startsWith("[") || v.endsWith("]:"))) {
+            v = v.slice(0, -1);
+          }
+          const hp = parseHostPort(v);
+          if (!hp.hostname) return;
+          const newHost = hp.port ? hp.host : (p.port ? `${hp.hostname}:${p.port}` : hp.hostname);
+          const auth = p.username ? (p.password ? `${p.username}:${p.password}@` : `${p.username}@`) : (p.password ? `:${p.password}@` : "");
+          this._parsed = parseUrlString(`${p.protocol}//${auth}${newHost}${p.pathname}${p.search}${p.hash}`);
+        } catch (e) {}
+      },
       enumerable: true,
       configurable: true,
     },
     hostname: {
       get: function () { return this._parsed.hostname; },
+      set: function (val) {
+        try {
+          const p = this._parsed;
+          if (!p.host && p.protocol !== "file:") return;
+          const v = String(val);
+          if (!v || /\s|:/.test(v) && !v.startsWith("[")) {
+            if (!v) return;
+          }
+          const hp = parseHostPort(v);
+          if (!hp.hostname || hp.port) return;
+          const newHost = p.port ? `${hp.hostname}:${p.port}` : hp.hostname;
+          const auth = p.username ? (p.password ? `${p.username}:${p.password}@` : `${p.username}@`) : (p.password ? `:${p.password}@` : "");
+          this._parsed = parseUrlString(`${p.protocol}//${auth}${newHost}${p.pathname}${p.search}${p.hash}`);
+        } catch (e) {}
+      },
       enumerable: true,
       configurable: true,
     },
     port: {
       get: function () { return this._parsed.port; },
+      set: function (val) {
+        try {
+          const p = this._parsed;
+          if (!p.host || p.protocol === "file:") return;
+          const raw = String(val).trim();
+          let v = "";
+          if (raw !== "") {
+            const m = raw.match(/^([0-9]+)/);
+            if (!m) return;
+            const num = Number(m[1]);
+            if (num > 65535) return;
+            v = String(num);
+          }
+          const newHost = v === "" ? p.hostname : `${p.hostname}:${v}`;
+          const auth = p.username ? (p.password ? `${p.username}:${p.password}@` : `${p.username}@`) : (p.password ? `:${p.password}@` : "");
+          this._parsed = parseUrlString(`${p.protocol}//${auth}${newHost}${p.pathname}${p.search}${p.hash}`);
+        } catch (e) {}
+      },
+      enumerable: true,
+      configurable: true,
+    },
+    username: {
+      get: function () { return this._parsed.username; },
+      set: function (val) {
+        const p = this._parsed;
+        if (!p.host || p.protocol === "file:") return;
+        const enc = String(val).replace(/[\u0000-\u0020"<>`?{}#/:;=@\[\\\]^\|\u007F-\u{10FFFF}]/gu, function (ch) {
+          return encodeURIComponent(ch);
+        });
+        const auth = enc ? (p.password ? `${enc}:${p.password}@` : `${enc}@`) : (p.password ? `:${p.password}@` : "");
+        this._parsed = parseUrlString(`${p.protocol}//${auth}${p.host}${p.pathname}${p.search}${p.hash}`);
+      },
+      enumerable: true,
+      configurable: true,
+    },
+    password: {
+      get: function () { return this._parsed.password; },
+      set: function (val) {
+        const p = this._parsed;
+        if (!p.host || p.protocol === "file:") return;
+        const enc = String(val).replace(/[\u0000-\u0020"<>`?{}#/:;=@\[\\\]^\|\u007F-\u{10FFFF}]/gu, function (ch) {
+          return encodeURIComponent(ch);
+        });
+        const auth = p.username ? (enc ? `${p.username}:${enc}@` : `${p.username}@`) : (enc ? `:${enc}@` : "");
+        this._parsed = parseUrlString(`${p.protocol}//${auth}${p.host}${p.pathname}${p.search}${p.hash}`);
+      },
       enumerable: true,
       configurable: true,
     },
@@ -427,7 +608,7 @@ function installWindow(global) {
         let v = String(val);
         if (!v.startsWith("/")) v = "/" + v;
         this._parsed.pathname = v;
-        this._parsed = parseUrlString(this._parsed.href);
+        this._parsed = parseUrlString(rebuildUrlHref(this._parsed));
       },
       enumerable: true,
       configurable: true,
@@ -438,7 +619,10 @@ function installWindow(global) {
         let v = String(val);
         if (v && !v.startsWith("?")) v = "?" + v;
         this._parsed.search = v;
-        this._parsed = parseUrlString(this._parsed.href);
+        this._parsed = parseUrlString(rebuildUrlHref(this._parsed));
+        if (this._searchParams) {
+          this._searchParams._list = parseSearchParamsString(this._parsed.search);
+        }
       },
       enumerable: true,
       configurable: true,
@@ -447,9 +631,10 @@ function installWindow(global) {
       get: function () { return this._parsed.hash; },
       set: function (val) {
         let v = String(val);
-        if (v && !v.startsWith("#")) v = "#" + v;
+        if (v === "#") v = "";
+        else if (v && !v.startsWith("#")) v = "#" + v;
         this._parsed.hash = v;
-        this._parsed = parseUrlString(this._parsed.href);
+        this._parsed = parseUrlString(rebuildUrlHref(this._parsed));
       },
       enumerable: true,
       configurable: true,
@@ -457,6 +642,23 @@ function installWindow(global) {
   });
   URL.prototype.toString = function () { return this._parsed.href; };
   URL.prototype.toJSON = function () { return this._parsed.href; };
+  URL.canParse = function (url, base) {
+    if (arguments.length === 0) return false;
+    try {
+      new URL(url, base);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  };
+  URL.parse = function (url, base) {
+    if (arguments.length === 0) return null;
+    try {
+      return new URL(url, base);
+    } catch (e) {
+      return null;
+    }
+  };
 
   function encodeFormComponent(str) {
     return encodeURIComponent(String(str)).replace(/[!'()~]|%20/g, function (c) {
@@ -487,25 +689,31 @@ function installWindow(global) {
     return String(s).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");
   }
 
+  function parseSearchParamsString(init) {
+    const list = [];
+    const s = String(init).startsWith("?") ? String(init).slice(1) : String(init);
+    if (s.length > 0) {
+      const parts = s.split("&");
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i];
+        if (part === "") continue;
+        const eq = part.indexOf("=");
+        if (eq === -1) {
+          list.push([decodeFormComponent(part), ""]);
+        } else {
+          list.push([decodeFormComponent(part.slice(0, eq)), decodeFormComponent(part.slice(eq + 1))]);
+        }
+      }
+    }
+    return list;
+  }
+
   function URLSearchParams(init) {
     Object.defineProperty(this, "_list", { value: [], writable: true, configurable: true, enumerable: false });
     Object.defineProperty(this, "_url", { value: null, writable: true, configurable: true, enumerable: false });
     if (init === undefined || init === null) return;
     if (typeof init === "string") {
-      const s = init.startsWith("?") ? init.slice(1) : init;
-      if (s.length > 0) {
-        const parts = s.split("&");
-        for (let i = 0; i < parts.length; i++) {
-          const part = parts[i];
-          if (part === "") continue;
-          const eq = part.indexOf("=");
-          if (eq === -1) {
-            this._list.push([decodeFormComponent(part), ""]);
-          } else {
-            this._list.push([decodeFormComponent(part.slice(0, eq)), decodeFormComponent(part.slice(eq + 1))]);
-          }
-        }
-      }
+      this._list = parseSearchParamsString(init);
     } else if (Array.isArray(init)) {
       for (let i = 0; i < init.length; i++) {
         const pair = init[i];
@@ -543,7 +751,7 @@ function installWindow(global) {
     if (this._url) {
       const s = this.toString();
       this._url._parsed.search = s ? ("?" + s) : "";
-      this._url._parsed = parseUrlString(this._url._parsed.href);
+      this._url._parsed = parseUrlString(rebuildUrlHref(this._url._parsed));
     }
   };
   URLSearchParams.prototype.append = function (name, value) {
@@ -665,9 +873,12 @@ function installWindow(global) {
 
   Object.defineProperty(URL.prototype, "searchParams", {
     get: function () {
-      const sp = new URLSearchParams(this._parsed.search);
-      sp._url = this;
-      return sp;
+      if (!this._searchParams) {
+        const sp = new URLSearchParams(this._parsed.search);
+        sp._url = this;
+        this._searchParams = sp;
+      }
+      return this._searchParams;
     },
     enumerable: true,
     configurable: true,
@@ -2203,7 +2414,7 @@ function installWindow(global) {
     appCodeName: "Mozilla",
     product: "Gecko",
     productSub: "20030107",
-    vendor: "",
+    vendor: "Google Inc.",
     vendorSub: "",
     language: "en-US",
     languages: ["en-US", "en"],
@@ -2214,21 +2425,47 @@ function installWindow(global) {
     maxTouchPoints: 0,
     webdriver: true,
     pdfViewerEnabled: true,
-    geolocation: {
-      getCurrentPosition: function (success, error) {
-        setTimeout(function () {
-          if (typeof error === "function") error({ code: 1, message: "User denied Geolocation", PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 });
-          else if (typeof success === "function") success({ coords: { latitude: 0, longitude: 0, accuracy: 1 }, timestamp: Date.now() });
-        }, 0);
-      },
-      watchPosition: function (success, error) {
-        setTimeout(function () {
-          if (typeof error === "function") error({ code: 1, message: "User denied Geolocation", PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 });
-        }, 0);
-        return 1;
-      },
-      clearWatch: function () {},
-    },
+    geolocation: (function () {
+      function GeolocationPositionError() {
+        throw new TypeError("Illegal constructor");
+      }
+      GeolocationPositionError.PERMISSION_DENIED = 1;
+      GeolocationPositionError.POSITION_UNAVAILABLE = 2;
+      GeolocationPositionError.TIMEOUT = 3;
+      GeolocationPositionError.prototype.PERMISSION_DENIED = 1;
+      GeolocationPositionError.prototype.POSITION_UNAVAILABLE = 2;
+      GeolocationPositionError.prototype.TIMEOUT = 3;
+      global.GeolocationPositionError = GeolocationPositionError;
+      if (typeof window !== "undefined") window.GeolocationPositionError = GeolocationPositionError;
+      if (typeof globalThis !== "undefined") globalThis.GeolocationPositionError = GeolocationPositionError;
+
+      const watchTimers = new Map();
+      let nextWatchId = 1;
+      return {
+        getCurrentPosition: function (success, error) {
+          setTimeout(function () {
+            if (typeof error === "function") error({ code: 1, message: "User denied Geolocation", PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 });
+            else if (typeof success === "function") success({ coords: { latitude: 0, longitude: 0, accuracy: 1 }, timestamp: Date.now() });
+          }, 0);
+        },
+        watchPosition: function (success, error) {
+          const id = nextWatchId++;
+          const tid = setTimeout(function () {
+            watchTimers.delete(id);
+            if (typeof error === "function") error({ code: 1, message: "User denied Geolocation", PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 });
+          }, 0);
+          watchTimers.set(id, tid);
+          return id;
+        },
+        clearWatch: function (id) {
+          const tid = watchTimers.get(id);
+          if (tid !== undefined) {
+            clearTimeout(tid);
+            watchTimers.delete(id);
+          }
+        },
+      };
+    })(),
     sendBeacon: markNative(function (url, data) {
       if (arguments.length === 0) {
         throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': 1 argument required, but only 0 present.");
@@ -2236,6 +2473,30 @@ function installWindow(global) {
       const base = (global.document && global.document.URL) || (global.location && global.location.href) || currentHref || "about:blank";
       const fullUrl = new URL(String(url), base).href;
       const bodyBytes = bodyToPostBytes(data);
+      let byteLen = 0;
+      if (typeof bodyBytes === "string") {
+        byteLen = encodePostUtf8(bodyBytes).byteLength;
+      } else if (bodyBytes && typeof bodyBytes.byteLength === "number") {
+        byteLen = bodyBytes.byteLength;
+      } else if (bodyBytes && typeof bodyBytes.length === "number") {
+        byteLen = bodyBytes.length;
+      }
+      const curInFlight = global.__capsurf_inFlightBeaconBytes || 0;
+      if (curInFlight + byteLen > 65536) {
+        return false;
+      }
+      global.__capsurf_inFlightBeaconBytes = curInFlight + byteLen;
+      if (typeof queueMicrotask === "function") {
+        queueMicrotask(function () {
+          global.__capsurf_inFlightBeaconBytes = Math.max(0, (global.__capsurf_inFlightBeaconBytes || 0) - byteLen);
+        });
+      } else if (typeof setTimeout === "function") {
+        setTimeout(function () {
+          global.__capsurf_inFlightBeaconBytes = Math.max(0, (global.__capsurf_inFlightBeaconBytes || 0) - byteLen);
+        }, 0);
+      } else {
+        global.__capsurf_inFlightBeaconBytes = Math.max(0, (global.__capsurf_inFlightBeaconBytes || 0) - byteLen);
+      }
       if (typeof __capsurf_native_record_fetch === "function") {
         __capsurf_native_record_fetch(fullUrl, "text/plain", "POST", bodyBytes);
       } else if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_native_record_fetch === "function") {
@@ -3278,16 +3539,19 @@ function installWindow(global) {
   }
 
   global.setTimeout = markNative(function (cb, ms) {
+    const handler = typeof cb === "function" ? cb : ("" + cb);
     const id = nextTimerId();
     const curNesting = global.__capsurf_timer_nesting || 0;
-    const rawDelay = Math.max(0, Number(ms) || 0);
+    let rawDelay = Number(ms) || 0;
+    if (!Number.isFinite(rawDelay) || rawDelay < 0 || rawDelay > 2147483647) rawDelay = 0;
+    rawDelay = Math.trunc(rawDelay);
     const delay = (curNesting > 5 && rawDelay < 4) ? 4 : rawDelay;
     const due = nativeDateNow() + delay;
     const args = _arraySlice.call(arguments, 2);
     const item = {
       id: id,
       order: timerOrderCounter++,
-      cb: cb,
+      cb: handler,
       args: args,
       delay: delay,
       due: due,
@@ -3326,16 +3590,19 @@ function installWindow(global) {
       }
       throw new RangeError("Too many active intervals (limit 2048)");
     }
+    const handler = typeof cb === "function" ? cb : ("" + cb);
     const id = nextTimerId();
     const curNesting = global.__capsurf_timer_nesting || 0;
-    const rawDelay = Math.max(0, Number(ms) || 0);
+    let rawDelay = Number(ms) || 0;
+    if (!Number.isFinite(rawDelay) || rawDelay < 0 || rawDelay > 2147483647) rawDelay = 0;
+    rawDelay = Math.trunc(rawDelay);
     const delay = (curNesting > 5 && rawDelay < 4) ? 4 : rawDelay;
     const due = nativeDateNow() + delay;
     const args = _arraySlice.call(arguments, 2);
     const item = {
       id: id,
       order: timerOrderCounter++,
-      cb: cb,
+      cb: handler,
       args: args,
       delay: delay,
       due: due,
@@ -3455,7 +3722,11 @@ function installWindow(global) {
       return this._onabort;
     },
     set: function (handler) {
-      this._onabort = typeof handler === "function" ? handler : null;
+      const val = typeof handler === "function" ? handler : null;
+      this._onabort = val;
+      if (typeof global.__capsurf_setEventHandlerSlot === "function") {
+        global.__capsurf_setEventHandlerSlot(this, "abort", val);
+      }
     },
     configurable: true,
     enumerable: true,
@@ -4494,6 +4765,7 @@ function installWindow(global) {
         status: 200,
         statusText: "OK",
         url: noFrag,
+        type: "basic",
         redirected: Boolean(init._redirected),
         headers: { "content-type": mime },
       }));
@@ -4672,7 +4944,8 @@ function installWindow(global) {
     }
 
     if (urlStr.startsWith("blob:")) {
-      const blobObj = blobUrlRegistry.get(urlStr);
+      const blobKey = urlStr.split("#")[0];
+      const blobObj = blobUrlRegistry.get(blobKey);
       if (!blobObj) {
         return Promise.reject(new TypeError("Failed to fetch blob URL: " + urlStr));
       }
@@ -4681,7 +4954,8 @@ function installWindow(global) {
         return makeFetchedResponse(txt, {
           status: 200,
           statusText: "OK",
-          url: urlStr,
+          url: blobKey,
+          type: "basic",
           redirected: false,
           headers: {
             "content-type": blobObj.type || "application/octet-stream",
@@ -6591,7 +6865,9 @@ function installWindow(global) {
   global.IntersectionObserverEntry = IntersectionObserverEntry;
 
   function parseIoMarginTokens(raw) {
-    const str = String(raw === undefined || raw === null ? "" : raw).trim();
+    const str = String(raw === undefined || raw === null ? "" : raw)
+      .replace(/\/\*[\s\S]*?\*\//g, " ")
+      .trim();
     const parts = str ? str.split(/\s+/) : ["0px"];
     if (parts.length > 4) throw new DOMException("Failed to construct 'IntersectionObserver': Extra pixels in margin.", "SyntaxError");
     const expand = function (arr) {
@@ -6601,20 +6877,13 @@ function installWindow(global) {
       return [arr[0], arr[1], arr[2], arr[3]];
     };
     const tokens = expand(parts).map(function (tok) {
-      const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(px|%|in|cm|mm|q|pc|pt)?$/i.exec(tok);
+      const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)(px|%)$/i.exec(tok);
       if (!m) throw new DOMException("Failed to construct 'IntersectionObserver': Invalid margin token: " + tok, "SyntaxError");
-      const val = parseFloat(m[1]);
-      const unit = (m[2] || "px").toLowerCase();
-      if (unit === "%") return { value: val, unit: "%", text: val + "%" };
-      let px = val;
-      if (unit === "in") px = val * 96;
-      else if (unit === "cm") px = val * 96 / 2.54;
-      else if (unit === "mm") px = val * 96 / 25.4;
-      else if (unit === "q") px = val * 96 / 101.6;
-      else if (unit === "pc") px = val * 16;
-      else if (unit === "pt") px = val * 96 / 72;
-      const truncated = Math.trunc(px);
-      return { value: truncated, unit: "px", text: truncated + "px" };
+      let val = parseFloat(m[1]);
+      const unit = m[2].toLowerCase();
+      if (unit === "px") val = Math.trunc(val);
+      if (Object.is(val, -0)) val = 0;
+      return { value: val, unit: unit, text: val + unit };
     });
     return {
       tokens: tokens,
@@ -6820,7 +7089,9 @@ function installWindow(global) {
       try {
         st.callback.call(obs, newEntries, obs);
       } catch (e) {
-        if (typeof global.onerror === "function") {
+        if (typeof reportError === "function") {
+          try { reportError(e); } catch (e2) {}
+        } else if (typeof global.onerror === "function") {
           try { global.onerror(e && e.message ? e.message : String(e), "", 0, 0, e); } catch (e2) {}
         }
       }
@@ -6846,29 +7117,41 @@ function installWindow(global) {
       throw new TypeError("Failed to construct 'IntersectionObserver': parameter 1 is not of type 'Function'.");
     }
     const opts = options && typeof options === "object" ? options : {};
-    const root = opts.root !== undefined ? opts.root : null;
-    const rootMarginParsed = parseIoMarginTokens(opts.rootMargin);
-    const scrollMarginParsed = parseIoMarginTokens(opts.scrollMargin);
+    const root = (opts.root !== undefined && opts.root !== null) ? opts.root : null;
+    if (root !== null && (!root || typeof root !== "object" || (root.nodeType !== 1 && root.nodeType !== 9))) {
+      throw new TypeError("Failed to construct 'IntersectionObserver': Failed to read the 'root' property from 'IntersectionObserverInit': Failed to convert value to 'Element or Document'.");
+    }
     let threshArr;
-    if (opts.threshold === undefined) {
+    if (opts.threshold === undefined || opts.threshold === null) {
       threshArr = [0];
     } else if (Array.isArray(opts.threshold)) {
-      threshArr = opts.threshold.length === 0 ? [0] : opts.threshold.map(Number);
+      threshArr = opts.threshold.length === 0 ? [0] : opts.threshold.map(function (v) { return Math.fround(Number(v)); });
     } else {
-      threshArr = [Number(opts.threshold)];
+      threshArr = [Math.fround(Number(opts.threshold))];
     }
     for (let i = 0; i < threshArr.length; i++) {
-      if (isNaN(threshArr[i]) || threshArr[i] < 0 || threshArr[i] > 1) {
+      if (!Number.isFinite(threshArr[i])) {
+        throw new TypeError("Failed to construct 'IntersectionObserver': The provided double value is non-finite.");
+      }
+    }
+    const rootMarginParsed = parseIoMarginTokens(opts.rootMargin);
+    const scrollMarginParsed = parseIoMarginTokens(opts.scrollMargin);
+    for (let i = 0; i < threshArr.length; i++) {
+      if (threshArr[i] < 0 || threshArr[i] > 1) {
         throw new RangeError("Failed to construct 'IntersectionObserver': Thresholds must be in the range [0, 1].");
       }
     }
-    threshArr = Array.from(new Set(threshArr)).sort(function (a, b) { return a - b; });
+    threshArr = threshArr.slice().sort(function (a, b) { return a - b; });
+    const delayVal = opts.delay !== undefined ? Math.max(0, Math.trunc(Number(opts.delay)) || 0) : 0;
+    const trackVis = Boolean(opts.trackVisibility);
     ioStateMap.set(this, {
       callback: callback,
       root: root,
       rootMarginParsed: rootMarginParsed,
       scrollMarginParsed: scrollMarginParsed,
       thresholds: Object.freeze(threshArr),
+      delay: delayVal,
+      trackVisibility: trackVis,
       targets: new Map(),
       records: [],
       pendingMicrotask: false,
@@ -6888,6 +7171,14 @@ function installWindow(global) {
   });
   Object.defineProperty(IntersectionObserver.prototype, "thresholds", {
     get: function () { const st = ioStateMap.get(this); if (!st) throw new TypeError("Illegal invocation"); return st.thresholds; },
+    configurable: true, enumerable: true,
+  });
+  Object.defineProperty(IntersectionObserver.prototype, "delay", {
+    get: function () { const st = ioStateMap.get(this); if (!st) throw new TypeError("Illegal invocation"); return st.delay; },
+    configurable: true, enumerable: true,
+  });
+  Object.defineProperty(IntersectionObserver.prototype, "trackVisibility", {
+    get: function () { const st = ioStateMap.get(this); if (!st) throw new TypeError("Illegal invocation"); return st.trackVisibility; },
     configurable: true, enumerable: true,
   });
   IntersectionObserver.prototype.observe = markNative(function (el) {
@@ -8116,7 +8407,10 @@ function installWindow(global) {
             if (cur.trim()) args.push(cur);
             let maxSub = 0;
             for (let k = 0; k < args.length; k++) {
-              const sub = calcSingleSelectorSpecificity(args[k].replace(/^\s*[>+~]\s*/, ""));
+              const argTrim = args[k].replace(/^\s*[>+~]\s*/, "").trim();
+              if (!argTrim) continue;
+              if (/(?:^|[^:])(::[a-zA-Z_-]+|:(?:before|after|first-line|first-letter)\b)/i.test(argTrim)) continue;
+              const sub = calcSingleSelectorSpecificity(argTrim);
               if (sub > maxSub) maxSub = sub;
             }
             a += (maxSub >> 16) & 0xff;
@@ -8209,7 +8503,9 @@ function installWindow(global) {
       }
       return sa.length > sb.length ? -1 : 1;
     };
-    const collectFromText = (text, layerPrefix, scopeRoot, scopeProx) => {
+    const collectFromText = (text, layerPrefix, scopeRoot, scopeProx, depth) => {
+      const curDepth = depth || 0;
+      if (curDepth >= 32) return;
       const curProx = scopeProx === undefined ? Infinity : scopeProx;
       if (typeof parseFn === "function") {
         const rules = getParsedRules(text);
@@ -8240,16 +8536,19 @@ function installWindow(global) {
             const full = nm
               ? registerLayerPath(layerPrefix ? (layerPrefix + "." + nm) : nm)
               : registerLayerPath((layerPrefix ? (layerPrefix + ".") : "") + "__anon_" + (anonLayerSeq++));
-            collectFromText(r.declText || "", full, scopeRoot, curProx);
-          } else if (sel.startsWith("@media")) {
+            collectFromText(r.declText || "", full, scopeRoot, curProx, curDepth + 1);
+          } else if (/^@media\b/i.test(sel)) {
             const query = sel.replace(/^@media\s*/i, "");
             if (evaluateMediaQuery(query)) {
-              collectFromText(r.declText || "", layerPrefix, scopeRoot, curProx);
+              collectFromText(r.declText || "", layerPrefix, scopeRoot, curProx, curDepth + 1);
             }
-          } else if (sel.startsWith("@supports")) {
+          } else if (/^@supports\b/i.test(sel)) {
             const cond = sel.replace(/^@supports\s*/i, "").trim();
-            if (typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports(cond)) {
-              collectFromText(r.declText || "", layerPrefix, scopeRoot, curProx);
+            const ok = (typeof global.__capsurf_evalSupportsCondition === "function")
+              ? (global.__capsurf_evalSupportsCondition(cond) === true)
+              : (typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports(cond));
+            if (ok) {
+              collectFromText(r.declText || "", layerPrefix, scopeRoot, curProx, curDepth + 1);
             }
           } else if (/^@scope\b/i.test(sel)) {
             const parseScopeFn = global.parseScopePrelude || (typeof globalThis !== "undefined" && globalThis.parseScopePrelude);
@@ -8322,8 +8621,32 @@ function installWindow(global) {
                 const sr = subRules[si];
                 if (!sr) continue;
                 const sSel = String(sr.selectorText || "").trim();
-                if (sSel) {
-                  const fullSel = sSel.indexOf("&") !== -1 ? sSel.replace(/&/g, curSel) : (curSel + " " + sSel);
+                if (/^@media\b/i.test(sSel)) {
+                  const mq = sSel.replace(/^@media\s*/i, "");
+                  if (evaluateMediaQuery(mq) && (sr.declText || "").length < dText.length) {
+                    collectNested(curSel, sr.declText || "", nestDepth + 1);
+                  }
+                } else if (/^@supports\b/i.test(sSel)) {
+                  const sc = sSel.replace(/^@supports\s*/i, "").trim();
+                  const ok = (typeof global.__capsurf_evalSupportsCondition === "function")
+                    ? (global.__capsurf_evalSupportsCondition(sc) === true)
+                    : (typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports(sc));
+                  if (ok && (sr.declText || "").length < dText.length) {
+                    collectNested(curSel, sr.declText || "", nestDepth + 1);
+                  }
+                } else if (/^@layer\b/i.test(sSel)) {
+                  if ((sr.declText || "").length < dText.length) {
+                    collectNested(curSel, sr.declText || "", nestDepth + 1);
+                  }
+                } else if (sSel.startsWith("@")) {
+                  continue;
+                } else if (sSel) {
+                  const parentRef = (curSel.indexOf(",") !== -1 || curSel.indexOf(" ") !== -1 || curSel.indexOf(">") !== -1 || curSel.indexOf("+") !== -1 || curSel.indexOf("~") !== -1)
+                    ? (":is(" + curSel + ")")
+                    : curSel;
+                  const fullSel = sSel.indexOf("&") !== -1
+                    ? sSel.replace(/&/g, parentRef)
+                    : (parentRef + " " + sSel);
                   if ((sr.declText || "").length < dText.length) {
                     collectNested(fullSel, sr.declText || "", nestDepth + 1);
                   }
@@ -9190,7 +9513,7 @@ function installWindow(global) {
         }
       }
     }
-    const valCheckProps = ["text-combine-upright", "text-orientation", "writing-mode", "align-items", "align-self", "flex-direction", "flex-grow", "flex-shrink", "flex-basis", "flex-wrap", "order", "column-gap", "row-gap", "gap", "grid-column-gap", "grid-row-gap", "grid-gap", "shape-outside", "clip-path"];
+    const valCheckProps = ["text-transform", "text-combine-upright", "text-orientation", "writing-mode", "align-items", "align-self", "flex-direction", "flex-grow", "flex-shrink", "flex-basis", "flex-wrap", "order", "column-gap", "row-gap", "gap", "grid-column-gap", "grid-row-gap", "grid-gap", "shape-outside", "clip-path"];
     const preOwn = new Map();
     for (let vi = 0; vi < valCheckProps.length; vi++) {
       const vp = valCheckProps[vi];
@@ -16267,15 +16590,139 @@ function parseMatrixString(value) {
   if (text === "" || text === "none")
     return [1, 0, 0, 1, 0, 0];
   const match = /^matrix(3d)?\(([^)]*)\)$/i.exec(text);
-  if (!match)
-    return null;
-  const parts = match[2].split(",").map((part) => Number(part.trim()));
-  if (parts.some((part) => !Number.isFinite(part)))
-    return null;
-  const wanted = match[1] ? 16 : 6;
-  return parts.length === wanted ? parts : null;
+  if (match) {
+    const parts = match[2].split(",").map((part) => Number(part.trim()));
+    if (parts.some((part) => !Number.isFinite(part)))
+      return null;
+    const wanted = match[1] ? 16 : 6;
+    return parts.length === wanted ? parts : null;
+  }
+  // Parse CSS transform function list (translate, scale, rotate, skew, matrix, etc.)
+  const parseLen = (s) => {
+    const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|)$/i.exec(s.trim());
+    if (!m) return NaN;
+    return Number(m[1]);
+  };
+  const parseAngle = (s) => {
+    const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)?$/i.exec(s.trim());
+    if (!m) return NaN;
+    const n = Number(m[1]);
+    const u = (m[2] || "deg").toLowerCase();
+    if (u === "deg") return n * Math.PI / 180;
+    if (u === "rad") return n;
+    if (u === "grad") return n * Math.PI / 200;
+    if (u === "turn") return n * 2 * Math.PI;
+    return NaN;
+  };
+  const parseNum = (s) => {
+    const t = s.trim();
+    if (!t) return NaN;
+    const n = Number(t);
+    return Number.isFinite(n) ? n : NaN;
+  };
+  let cur = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  let is2D = true;
+  let pos = 0;
+  const fnRe = /\s*([a-zA-Z0-9]+)\(([^)]*)\)/y;
+  while (pos < text.length) {
+    while (pos < text.length && /\s/.test(text[pos])) pos++;
+    if (pos >= text.length) break;
+    fnRe.lastIndex = pos;
+    const fm = fnRe.exec(text);
+    if (!fm) return null;
+    pos = fnRe.lastIndex;
+    const fn = fm[1].toLowerCase();
+    const args = fm[2].trim() === "" ? [] : fm[2].split(",").map((a) => a.trim());
+    let m = null;
+    if (fn === "matrix" && args.length === 6) {
+      const nums = args.map(parseNum);
+      if (nums.some(Number.isNaN)) return null;
+      const [a, b, c, d, e, f] = nums;
+      m = [a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, e, f, 0, 1];
+    } else if (fn === "matrix3d" && args.length === 16) {
+      const nums = args.map(parseNum);
+      if (nums.some(Number.isNaN)) return null;
+      is2D = false;
+      m = nums;
+    } else if (fn === "translate" && (args.length === 1 || args.length === 2)) {
+      const tx = parseLen(args[0]);
+      const ty = args.length === 2 ? parseLen(args[1]) : 0;
+      if (Number.isNaN(tx) || Number.isNaN(ty)) return null;
+      m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, ty, 0, 1];
+    } else if (fn === "translatex" && args.length === 1) {
+      const tx = parseLen(args[0]);
+      if (Number.isNaN(tx)) return null;
+      m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, 0, 0, 1];
+    } else if (fn === "translatey" && args.length === 1) {
+      const ty = parseLen(args[0]);
+      if (Number.isNaN(ty)) return null;
+      m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, ty, 0, 1];
+    } else if (fn === "translatez" && args.length === 1) {
+      const tz = parseLen(args[0]);
+      if (Number.isNaN(tz)) return null;
+      is2D = false;
+      m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, tz, 1];
+    } else if (fn === "translate3d" && args.length === 3) {
+      const tx = parseLen(args[0]), ty = parseLen(args[1]), tz = parseLen(args[2]);
+      if (Number.isNaN(tx) || Number.isNaN(ty) || Number.isNaN(tz)) return null;
+      is2D = false;
+      m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, ty, tz, 1];
+    } else if (fn === "scale" && (args.length === 1 || args.length === 2)) {
+      const sx = parseNum(args[0]);
+      const sy = args.length === 2 ? parseNum(args[1]) : sx;
+      if (Number.isNaN(sx) || Number.isNaN(sy)) return null;
+      m = [sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    } else if (fn === "scalex" && args.length === 1) {
+      const sx = parseNum(args[0]);
+      if (Number.isNaN(sx)) return null;
+      m = [sx, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    } else if (fn === "scaley" && args.length === 1) {
+      const sy = parseNum(args[0]);
+      if (Number.isNaN(sy)) return null;
+      m = [1, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    } else if (fn === "scalez" && args.length === 1) {
+      const sz = parseNum(args[0]);
+      if (Number.isNaN(sz)) return null;
+      is2D = false;
+      m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1];
+    } else if (fn === "scale3d" && args.length === 3) {
+      const sx = parseNum(args[0]), sy = parseNum(args[1]), sz = parseNum(args[2]);
+      if (Number.isNaN(sx) || Number.isNaN(sy) || Number.isNaN(sz)) return null;
+      is2D = false;
+      m = [sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1];
+    } else if ((fn === "rotate" || fn === "rotatez") && args.length === 1) {
+      const a = parseAngle(args[0]);
+      if (Number.isNaN(a)) return null;
+      const c = Math.cos(a), s = Math.sin(a);
+      m = [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    } else if (fn === "skew" && (args.length === 1 || args.length === 2)) {
+      const ax = parseAngle(args[0]);
+      const ay = args.length === 2 ? parseAngle(args[1]) : 0;
+      if (Number.isNaN(ax) || Number.isNaN(ay)) return null;
+      m = [1, Math.tan(ay), 0, 0, Math.tan(ax), 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    } else if (fn === "skewx" && args.length === 1) {
+      const ax = parseAngle(args[0]);
+      if (Number.isNaN(ax)) return null;
+      m = [1, 0, 0, 0, Math.tan(ax), 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    } else if (fn === "skewy" && args.length === 1) {
+      const ay = parseAngle(args[0]);
+      if (Number.isNaN(ay)) return null;
+      m = [1, Math.tan(ay), 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    } else {
+      return null;
+    }
+    cur = multiplyMatrices(cur, m);
+  }
+  if (is2D) {
+    return [cur[0], cur[1], cur[4], cur[5], cur[12], cur[13]];
+  }
+  return cur;
 }
 function matrixValues(values) {
+  if (values instanceof DOMMatrixReadOnly) {
+    const st = matrixState(values);
+    return { values: st.values.slice(), is2D: st.is2D };
+  }
   let input;
   if (typeof values === "string") {
     const parsed = parseMatrixString(values);
@@ -16305,6 +16752,39 @@ function multiplyMatrices(left, right) {
   }
   return result;
 }
+function invertMatrix4x4(m) {
+  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+  const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+  const a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+  const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10;
+  const b03 = a01 * a12 - a02 * a11, b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12;
+  const b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30, b08 = a20 * a33 - a23 * a30;
+  const b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+  const det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (!det || !Number.isFinite(det)) {
+    return [NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN];
+  }
+  const invDet = 1 / det;
+  return [
+    (a11 * b11 - a12 * b10 + a13 * b09) * invDet,
+    (a02 * b10 - a01 * b11 - a03 * b09) * invDet,
+    (a31 * b05 - a32 * b04 + a33 * b03) * invDet,
+    (a22 * b04 - a21 * b05 - a23 * b03) * invDet,
+    (a12 * b08 - a10 * b11 - a13 * b07) * invDet,
+    (a00 * b11 - a02 * b08 + a03 * b07) * invDet,
+    (a32 * b02 - a30 * b05 - a33 * b01) * invDet,
+    (a20 * b05 - a22 * b02 + a23 * b01) * invDet,
+    (a10 * b10 - a11 * b08 + a13 * b06) * invDet,
+    (a01 * b08 - a00 * b10 - a03 * b06) * invDet,
+    (a30 * b04 - a31 * b02 + a33 * b00) * invDet,
+    (a21 * b02 - a20 * b04 - a23 * b00) * invDet,
+    (a11 * b07 - a10 * b09 - a12 * b06) * invDet,
+    (a00 * b09 - a01 * b07 + a02 * b06) * invDet,
+    (a31 * b01 - a30 * b03 - a32 * b00) * invDet,
+    (a20 * b03 - a21 * b01 + a22 * b00) * invDet,
+  ];
+}
 function matrixFrom4x4(values, is2D) {
   const matrix = new DOMMatrix(values);
   matrixState(matrix).is2D = is2D;
@@ -16317,6 +16797,20 @@ function twoDimensionalValues(values) {
 class DOMMatrixReadOnly {
   constructor(values = [1, 0, 0, 1, 0, 0]) {
     matrixStates.set(this, matrixValues(values));
+  }
+  static fromFloat32Array(arr) {
+    if (!(arr instanceof Float32Array) || (arr.length !== 6 && arr.length !== 16)) {
+      throw new TypeError("Failed to execute 'fromFloat32Array' on 'DOMMatrixReadOnly': The array must have 6 or 16 elements.");
+    }
+    const Ctor = (typeof this === "function") ? this : DOMMatrixReadOnly;
+    return new Ctor(arr);
+  }
+  static fromFloat64Array(arr) {
+    if (!(arr instanceof Float64Array) || (arr.length !== 6 && arr.length !== 16)) {
+      throw new TypeError("Failed to execute 'fromFloat64Array' on 'DOMMatrixReadOnly': The array must have 6 or 16 elements.");
+    }
+    const Ctor = (typeof this === "function") ? this : DOMMatrixReadOnly;
+    return new Ctor(arr);
   }
   static fromMatrix(other) {
     const Ctor = (typeof this === "function") ? this : DOMMatrixReadOnly;
@@ -16444,9 +16938,19 @@ class DOMMatrixReadOnly {
            v[8] === 0 && v[9] === 0 && v[10] === 1 && v[11] === 0 &&
            v[12] === 0 && v[13] === 0 && v[14] === 0 && v[15] === 1;
   }
+  inverse() {
+    const st = matrixState(this);
+    return matrixFrom4x4(invertMatrix4x4(st.values), st.is2D);
+  }
   multiply(other) {
-    if (!(other instanceof DOMMatrixReadOnly))
-      throw new TypeError("Matrix required");
+    if (other === undefined) return DOMMatrix.fromMatrix(this);
+    if (!(other instanceof DOMMatrixReadOnly)) {
+      if (typeof other === "object" && other !== null) {
+        other = DOMMatrixReadOnly.fromMatrix(other);
+      } else {
+        throw new TypeError("Matrix required");
+      }
+    }
     return matrixFrom4x4(multiplyMatrices(matrixState(this).values, matrixState(other).values), this.is2D && other.is2D);
   }
   translate(tx = 0, ty = 0, tz = 0) {
@@ -16496,6 +17000,24 @@ class DOMMatrixReadOnly {
     const tangent = Math.tan(Number(angle) * Math.PI / 180);
     return this.multiply(new DOMMatrix([1, tangent, 0, 1, 0, 0]));
   }
+  flipX() {
+    return this.multiply(new DOMMatrix([-1, 0, 0, 1, 0, 0]));
+  }
+  flipY() {
+    return this.multiply(new DOMMatrix([1, 0, 0, -1, 0, 0]));
+  }
+  scaleNonUniform(scaleX = 1, scaleY = 1) {
+    return this.scale(scaleX, scaleY, 1);
+  }
+  scale3d(scale = 1, originX = 0, originY = 0, originZ = 0) {
+    return this.translate(originX, originY, originZ).scale(scale, scale, scale).translate(-originX, -originY, -originZ);
+  }
+  rotateFromVector(x = 0, y = 0) {
+    const nx = Number(x), ny = Number(y);
+    if (nx === 0 && ny === 0) return DOMMatrix.fromMatrix(this);
+    const angle = Math.atan2(ny, nx) * 180 / Math.PI;
+    return this.rotate(angle);
+  }
   toFloat32Array() {
     return new Float32Array(matrixState(this).values);
   }
@@ -16540,6 +17062,15 @@ class DOMMatrix extends DOMMatrixReadOnly {
   rotateSelf(angle = 0) {
     const result = this.rotate(angle);
     matrixStates.set(this, { values: matrixState(result).values.slice(), is2D: result.is2D });
+    return this;
+  }
+  invertSelf() {
+    const st = matrixState(this);
+    const inv = invertMatrix4x4(st.values);
+    if (Number.isNaN(inv[0])) {
+      st.is2D = false;
+    }
+    st.values = inv;
     return this;
   }
 }
@@ -18177,6 +18708,15 @@ const CSS_TYPED_OM_GLOBALS = {
     DocCtor = function Document() {
       if (global.Node) global.Node.call(this);
       this._nid = 0;
+      this._isJsDocument = true;
+      this._children = [];
+      try {
+        if (this.nodeType !== 9) Object.defineProperty(this, "nodeType", { value: 9, writable: true, configurable: true });
+        if (this.nodeName !== "#document") Object.defineProperty(this, "nodeName", { value: "#document", writable: true, configurable: true });
+        if (this.contentType === undefined) Object.defineProperty(this, "contentType", { value: "application/xml", writable: true, configurable: true });
+        if (this.URL === undefined) Object.defineProperty(this, "URL", { value: "about:blank", writable: true, configurable: true });
+        if (this.readyState === undefined) Object.defineProperty(this, "readyState", { value: "complete", writable: true, configurable: true });
+      } catch (e) {}
       defineDocLocation(this);
     };
     DocCtor.prototype = docProto;
@@ -18189,6 +18729,7 @@ const CSS_TYPED_OM_GLOBALS = {
     const origDocCtor = DocCtor;
     const WrappedDocCtor = function Document() {
       const inst = new origDocCtor();
+      if (inst && !inst._nid) inst._isJsDocument = true;
       defineDocLocation(inst);
       return inst;
     };
@@ -18208,8 +18749,19 @@ const CSS_TYPED_OM_GLOBALS = {
     Object.defineProperty(docProto, "doctype", {
       get: function () {
         if (this._doctype !== undefined) return this._doctype;
+        if (this._isJsDocument) {
+          const kids = this._children || [];
+          for (let i = 0; i < kids.length; i++) {
+            if (kids[i] && kids[i].nodeType === 10) return kids[i];
+          }
+          return null;
+        }
         if (this === (global.document || (typeof document !== "undefined" ? document : null)) ||
             (this.documentElement && String(this.documentElement.tagName).toUpperCase() === "HTML")) {
+          if (this.compatMode === "BackCompat") {
+            this._doctype = null;
+            return null;
+          }
           const dt = new DocumentType("html", "", "");
           dt.parentNode = this;
           dt.ownerDocument = this;
@@ -18578,6 +19130,7 @@ const CSS_TYPED_OM_GLOBALS = {
   // XMLHttpRequest shim
   if (typeof global.XMLHttpRequest !== "function") {
     function XMLHttpRequest() {
+      this._isEventTarget = true;
       this.readyState = 0;
       this.status = 0;
       this.statusText = "";
@@ -18586,12 +19139,7 @@ const CSS_TYPED_OM_GLOBALS = {
       this.responseType = "";
       this.responseURL = "";
       this.withCredentials = false;
-      this.onreadystatechange = null;
-      this.onloadstart = null;
-      this.onload = null;
-      this.onerror = null;
-      this.onabort = null;
-      this.onloadend = null;
+      this._xhrHandlers = Object.create(null);
       this._method = "GET";
       this._url = "";
       this._async = true;
@@ -18600,6 +19148,24 @@ const CSS_TYPED_OM_GLOBALS = {
       this._listeners = {};
       this._aborted = false;
     }
+    ["onreadystatechange", "onloadstart", "onload", "onerror", "onabort", "onloadend", "onprogress", "ontimeout"].forEach(function (prop) {
+      const evType = prop.slice(2);
+      Object.defineProperty(XMLHttpRequest.prototype, prop, {
+        get: function () {
+          return (this._xhrHandlers && this._xhrHandlers[prop]) || null;
+        },
+        set: function (v) {
+          const val = typeof v === "function" ? v : null;
+          if (!this._xhrHandlers) this._xhrHandlers = Object.create(null);
+          this._xhrHandlers[prop] = val;
+          if (typeof global.__capsurf_setEventHandlerSlot === "function") {
+            global.__capsurf_setEventHandlerSlot(this, evType, val);
+          }
+        },
+        configurable: true,
+        enumerable: true,
+      });
+    });
     Object.defineProperty(XMLHttpRequest.prototype, "responseText", {
       get: function () {
         if (this.responseType && this.responseType !== "text") {
@@ -18626,10 +19192,24 @@ const CSS_TYPED_OM_GLOBALS = {
     XMLHttpRequest.prototype.HEADERS_RECEIVED = 2;
     XMLHttpRequest.prototype.LOADING = 3;
     XMLHttpRequest.prototype.DONE = 4;
-    XMLHttpRequest.prototype.addEventListener = function (type, fn) {
+    XMLHttpRequest.prototype.addEventListener = function (type, fn, opts) {
+      if (typeof EventTarget === "function" && EventTarget.prototype.addEventListener) {
+        return EventTarget.prototype.addEventListener.call(this, type, fn, opts);
+      }
       if (typeof fn !== "function") return;
       if (!this._listeners[type]) this._listeners[type] = [];
       this._listeners[type].push(fn);
+    };
+    XMLHttpRequest.prototype.removeEventListener = function (type, fn, opts) {
+      if (typeof EventTarget === "function" && EventTarget.prototype.removeEventListener) {
+        return EventTarget.prototype.removeEventListener.call(this, type, fn, opts);
+      }
+    };
+    XMLHttpRequest.prototype.dispatchEvent = function (ev) {
+      if (typeof EventTarget === "function" && EventTarget.prototype.dispatchEvent) {
+        return EventTarget.prototype.dispatchEvent.call(this, ev);
+      }
+      return true;
     };
     XMLHttpRequest.prototype.removeEventListener = function (type, fn) {
       const arr = this._listeners[type];
@@ -20327,7 +20907,7 @@ const CSS_TYPED_OM_GLOBALS = {
   if (typeof window !== "undefined") window.postMessage = windowPostMessage;
   if (typeof globalThis !== "undefined") globalThis.postMessage = windowPostMessage;
 
-  function evalInIframe(expr, iframeIdx) {
+  function evalInIframe(expr, iframeIdx, iframeFid) {
     function collectEvalFrames(doc, out) {
       if (!doc || typeof doc.querySelectorAll !== "function") return;
       const list = doc.querySelectorAll("iframe, frame");
@@ -20335,16 +20915,26 @@ const CSS_TYPED_OM_GLOBALS = {
         const f = list[i];
         out.push(f);
         try {
-          const cd = f.contentDocument;
+          const cd = f._contentDocument || (f._contentWindow && f._contentWindow.document) || f.contentDocument;
           if (cd) collectEvalFrames(cd, out);
         } catch (e) {}
       }
     }
     const evalFrames = [];
     collectEvalFrames(document, evalFrames);
-    const iframeEl = (typeof iframeIdx === "number" && iframeIdx >= 0)
+    let matchedByFid = null;
+    if (typeof iframeFid === "string" && iframeFid.length > 0) {
+      for (let i = 0; i < evalFrames.length; i++) {
+        const f = evalFrames[i];
+        if (f && (f._capsurf_frame_id === iframeFid || (f._contentWindow && f._contentWindow.__capsurf_frame_id === iframeFid))) {
+          matchedByFid = f;
+          break;
+        }
+      }
+    }
+    const iframeEl = matchedByFid || ((typeof iframeIdx === "number" && iframeIdx >= 0)
       ? (evalFrames[iframeIdx] || evalFrames[0] || document.querySelector("iframe, frame"))
-      : (evalFrames[0] || document.querySelector("iframe, frame"));
+      : (evalFrames[0] || document.querySelector("iframe, frame")));
     const win = (iframeEl && iframeEl.contentWindow) || (typeof window !== "undefined" ? window : global);
     const args = [
       win,
@@ -20564,6 +21154,14 @@ const CSS_TYPED_OM_GLOBALS = {
         check = check.parentElement || (check.parentNode && check.parentNode.nodeType === 11 ? check.parentNode.host : null);
       }
       hit = highestNonInert;
+      while (hit && typeof hit.getRootNode === "function") {
+        const rn = hit.getRootNode();
+        if (rn && rn.nodeType === 11 && rn.host) {
+          hit = rn.host;
+        } else {
+          break;
+        }
+      }
       return _resolvePseudoHit(hit, x, y);
     }, "elementFromPoint");
     if (global.document && typeof global.document.elementFromPoint === "function") {
@@ -21644,7 +22242,11 @@ const CSS_TYPED_OM_GLOBALS = {
         return null;
       };
       const setter = function (v) {
-        _windowEventHandlers[prop] = typeof v === "function" ? v : null;
+        const val = typeof v === "function" ? v : null;
+        _windowEventHandlers[prop] = val;
+        if (prop !== "onerror" && typeof global.__capsurf_setEventHandlerSlot === "function") {
+          global.__capsurf_setEventHandlerSlot(this, prop.slice(2), val);
+        }
       };
       Object.defineProperty(getter, "name", { value: "get " + prop, configurable: true });
       Object.defineProperty(setter, "name", { value: "set " + prop, configurable: true });

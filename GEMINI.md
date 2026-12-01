@@ -403,3 +403,13 @@
 
 - **TS 黑盒 vs CP 原生黑盒分工**：强依赖 Node SDK 的 `test/pw/` 与 `test/pptr/` 坚持多端口段隔离并发跑批（`9930`/`9940`/`9950`）；纯 CDP 协议黑盒、高并发压测与核心回归逐步沉淀为 CP 原生测试（测试本身未改时不重编，只重编 `bin_dev/main`）。
 - **暂停/交接零丢失收口**：收到暂停或配额切换指令时，立即 `kill_all`、提取尚未入账的 `tmp/*.json` 实测数据写入 `test/stats.md`，确保 `cpc brief -n 8` + `bin_dev` 构建通过后执行唯一 1 次原子提交推送。
+
+### 11.20 3小时自进化固化：Debug 运行栈上限、端口清理语法与跨套件护栏 (2026-11-28 第5轮自进化)
+
+- **Debug 运行必须前置 `ulimit -s 65536`**：Debug 构建下 `CdpPageSession.navigate` 等函数栈帧较大，默认 8MB 栈会触发栈溢出 Segfault 进而表现为 `kitesurfBrowser` / `CDP connection closed` 假超时；不仅 `cap build`，所有运行 Debug 二进制的命令（`pw-run.mjs`、`pptr-run.mjs`、`panda_run.mjs`、`bun test`、`cap test`）均必须前置 `ulimit -s 65536`。
+- **`lsof` 多端口清理写法与 `panda_run.mjs` 并发甜点**：
+  - `lsof -ti :P1,:P2` 为无效语法会导致残留进程未杀，必须使用 `lsof -ti :9930-9939` 或多个 `-i :P`。
+  - Debug 构建下 `panda_run.mjs` 使用 `-j 8 --timeout 2000`（替代 `-j 16 --timeout 1500`）可消除约 29 个并发抢 CPU 假超时，省去二次单独复测超时项的轮次与 Token。
+- **`src/js/shim/` 跨套件护栏与 `test/stats.md` 先查后跑**：
+  - 修改 `src/js/shim/` 核心机制（如 `selectionchange`、`Headers` 守卫）后必须顺手跑对应 E2E/PW 护栏（如 `selection-api.e2e.test.ts`、`page-request-fallback.spec.ts`），严禁为单条 `panda` 用例破坏标准异步语义；
+  - 任何重测前必须先用 `rg` 校验 `test/stats.md` 跳过已标注 `已全过不再重测` 的 spec。

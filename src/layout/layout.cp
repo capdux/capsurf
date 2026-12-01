@@ -3957,7 +3957,11 @@ pub struct LayoutTree {
                 }
             }
             if (!is_p_rep) {
-                _.boxes.items[@as(usize, parent_id)].content_height = if (pstyle_blk.contain_size) 0.0 else auto_h;
+                let eff_auto_h = auto_h;
+                if (eff_auto_h == 0.0 && pstyle_blk.display.isListItem() && pstyle_blk.list_style_type != ListStyleType.None) {
+                    eff_auto_h = if (pstyle_blk.has_line_height && pstyle_blk.line_height_px > 0.0) pstyle_blk.line_height_px else (pstyle_blk.font_size_px * 1.2);
+                }
+                _.boxes.items[@as(usize, parent_id)].content_height = if (pstyle_blk.contain_size) 0.0 else eff_auto_h;
             }
         }
     }

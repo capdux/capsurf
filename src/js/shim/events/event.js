@@ -521,6 +521,10 @@ const _flooredMouseProps = new Set(["screenX", "screenY", "clientX", "clientY", 
         const rect = this.target.getBoundingClientRect();
         return s.clientY - ((rect ? rect.top : 0) + (Number(this.target.clientTop) || 0));
       }
+      if (prop === "relatedTarget") {
+        const evSt = typeof _eventState !== "undefined" ? _eventState.get(this) : null;
+        if (evSt && evSt._hasRetargetedRelated) return evSt.relatedTarget;
+      }
       const val = s[prop];
       if (_flooredMouseProps.has(prop) && !(typeof PointerEvent === "function" && this instanceof PointerEvent)) {
         return Math.floor(val);
@@ -721,6 +725,8 @@ Object.defineProperty(FocusEvent.prototype, "relatedTarget", {
   get: function () {
     const s = _focusEventState.get(this);
     if (!s) throw new TypeError("Illegal invocation");
+    const evSt = typeof _eventState !== "undefined" ? _eventState.get(this) : null;
+    if (evSt && evSt._hasRetargetedRelated) return evSt.relatedTarget;
     return s.relatedTarget;
   },
   enumerable: false,

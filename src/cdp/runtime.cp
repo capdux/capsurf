@@ -515,6 +515,15 @@ pub struct RuntimeHandler {
                 event_count.* += 1;
             }
 
+            // Poll any document.open/write/close reopened load events BEFORE emitting new child frame events
+            let polled_reopen_evts: [16]CdpEvent = [CdpEvent{}; 16];
+            const polled_reopen_count = session.pollReopenLoadEvents(&polled_reopen_evts);
+            let r_i: usize = 0;
+            while (r_i < polled_reopen_count && event_count.* < out_events.len) : (r_i += 1) {
+                out_events[event_count.*] = polled_reopen_evts[r_i];
+                event_count.* += 1;
+            }
+
             // Emit newly attached child frames before polling subresource network events
             emitNewChildFrameEvents(session, out_events, event_count);
 
@@ -533,14 +542,6 @@ pub struct RuntimeHandler {
             let c_i: usize = 0;
             while (c_i < polled_c_count && event_count.* < out_events.len) : (c_i += 1) {
                 out_events[event_count.*] = polled_ctx_evts[c_i];
-                event_count.* += 1;
-            }
-            // Poll any document.open/write/close reopened load events before emitting new child frame events
-            let polled_reopen_evts: [16]CdpEvent = [CdpEvent{}; 16];
-            const polled_reopen_count = session.pollReopenLoadEvents(&polled_reopen_evts);
-            let r_i: usize = 0;
-            while (r_i < polled_reopen_count && event_count.* < out_events.len) : (r_i += 1) {
-                out_events[event_count.*] = polled_reopen_evts[r_i];
                 event_count.* += 1;
             }
 
@@ -663,6 +664,15 @@ pub struct RuntimeHandler {
                 }
             }
 
+            // Poll any document.open/write/close reopened load events BEFORE emitting new child frame events
+            let polled_reopen_evts: [16]CdpEvent = [CdpEvent{}; 16];
+            const polled_reopen_count = session.pollReopenLoadEvents(&polled_reopen_evts);
+            let r_i: usize = 0;
+            while (r_i < polled_reopen_count && event_count.* < out_events.len) : (r_i += 1) {
+                out_events[event_count.*] = polled_reopen_evts[r_i];
+                event_count.* += 1;
+            }
+
             // Emit dynamic child iframe lifecycle events before polling subresource network events
             emitNewChildFrameEvents(session, out_events, event_count);
 
@@ -681,15 +691,6 @@ pub struct RuntimeHandler {
             let p_i: usize = 0;
             while (p_i < polled_count && event_count.* < out_events.len) : (p_i += 1) {
                 out_events[event_count.*] = polled_evts[p_i];
-                event_count.* += 1;
-            }
-
-            // Poll any document.open/write/close reopened load events (strictly after console events)
-            let polled_reopen_evts: [16]CdpEvent = [CdpEvent{}; 16];
-            const polled_reopen_count = session.pollReopenLoadEvents(&polled_reopen_evts);
-            let r_i: usize = 0;
-            while (r_i < polled_reopen_count && event_count.* < out_events.len) : (r_i += 1) {
-                out_events[event_count.*] = polled_reopen_evts[r_i];
                 event_count.* += 1;
             }
 

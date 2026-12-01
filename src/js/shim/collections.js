@@ -1062,7 +1062,12 @@ function NodeList(items) {
   for (let i = 0; i < list.length; i++) {
     this[i] = list[i];
   }
-  this.length = list.length;
+  Object.defineProperty(this, "length", {
+    value: list.length,
+    writable: false,
+    enumerable: false,
+    configurable: true,
+  });
 }
 function makeLiveNodeList(getter) {
   const base = Object.create(NodeList.prototype);
@@ -1200,7 +1205,6 @@ markNative(NodeList, "NodeList");
 function Attr(name, value, ownerElement, namespaceURI, localName, prefix) {
   this.name = String(name);
   this._value = value == null ? "" : String(value);
-  this.specified = true;
   this.ownerElement = ownerElement || null;
   this._namespaceURI = namespaceURI !== undefined ? namespaceURI : null;
   const colon = this.name.indexOf(":");
@@ -1274,6 +1278,38 @@ Attr.prototype.isSameNode = function (otherNode) {
   return this === otherNode;
 };
 markNative(Attr.prototype.isSameNode, "isSameNode");
+
+Object.defineProperty(Attr.prototype, "ownerDocument", {
+  get: function () {
+    if (this.ownerElement && this.ownerElement.ownerDocument) {
+      return this.ownerElement.ownerDocument;
+    }
+    return this._ownerDocument !== undefined
+      ? this._ownerDocument
+      : (typeof document !== "undefined" ? document : null);
+  },
+  set: function (v) {
+    this._ownerDocument = v;
+  },
+  configurable: true,
+});
+
+Attr.prototype.cloneNode = function () {
+  const clone = new Attr(this.name, this._value, null, this._namespaceURI, this._localName, this._prefix);
+  clone._ownerDocument = this.ownerDocument;
+  return clone;
+};
+markNative(Attr.prototype.cloneNode, "cloneNode");
+
+Object.defineProperty(Attr.prototype, "specified", {
+  get: function () { return true; },
+  configurable: true,
+});
+
+Object.defineProperty(Attr.prototype, Symbol.toStringTag, {
+  value: "Attr",
+  configurable: true,
+});
 
 markNative(Attr, "Attr");
 
@@ -1382,23 +1418,27 @@ NamedNodeMap.prototype._sync = function () {
   this._list = [];
   this._byName = Object.create(null);
 
+  const ownerNs = this._owner.namespaceURI;
+  const isHtmlOwner = !ownerNs || ownerNs === "http://www.w3.org/1999/xhtml";
   for (let i = 0; i < currentAttrs.length; i++) {
     const item = currentAttrs[i];
-    const colon = item.name.indexOf(":");
-    const pfx = item.prefix !== undefined ? item.prefix : (colon !== -1 ? item.name.slice(0, colon) : null);
-    const loc = item.localName !== undefined ? item.localName : (colon !== -1 ? item.name.slice(colon + 1) : item.name);
+    const effName = isHtmlOwner ? String(item.name).toLowerCase() : String(item.name);
+    const colon = effName.indexOf(":");
+    const pfx = item.prefix !== undefined ? item.prefix : (colon !== -1 ? effName.slice(0, colon) : null);
+    const loc = item.localName !== undefined ? (isHtmlOwner ? String(item.localName).toLowerCase() : item.localName) : (colon !== -1 ? effName.slice(colon + 1) : effName);
     const ns = item.namespaceURI !== undefined ? item.namespaceURI : null;
-    const key = item.name.toLowerCase();
+    const key = effName.toLowerCase();
     let attrNode = prevByName && prevByName[key];
     if (attrNode) {
-      attrNode.name = String(item.name);
+      attrNode.name = effName;
       attrNode._value = item.value == null ? "" : String(item.value);
       attrNode.ownerElement = this._owner;
       attrNode._namespaceURI = ns;
       attrNode._localName = loc;
       attrNode._prefix = pfx;
     } else {
-      attrNode = new Attr(item.name, item.value, this._owner, ns, loc, pfx);
+      attrNode = new Attr(effName, item.value, this._owner, ns, loc, pfx);
+      attrNode._ownerDocument = this._owner ? this._owner.ownerDocument : null;
     }
     this._list.push(attrNode);
     this._byName[key] = attrNode;
@@ -1406,6 +1446,9 @@ NamedNodeMap.prototype._sync = function () {
   if (prevByName) {
     for (const k in prevByName) {
       if (!this._byName[k]) {
+        if (this._owner && this._owner.ownerDocument) {
+          prevByName[k]._ownerDocument = this._owner.ownerDocument;
+        }
         prevByName[k].ownerElement = null;
       }
     }
@@ -1436,7 +1479,20 @@ NamedNodeMap.prototype.getNamedItem = function (name) {
 
 NamedNodeMap.prototype.setNamedItem = function (attr) {
   if (!attr || !attr.name) throw new TypeError("Attr required");
+  if (attr.ownerElement && attr.ownerElement !== this._owner) {
+    const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+    const e = new DOMEx("InUseAttributeError: Attr is already in use by another element", "InUseAttributeError");
+    try { Object.defineProperty(e, "code", { value: 10, configurable: true }); } catch (_) {}
+    throw e;
+  }
   const old = this.getNamedItem(attr.name);
+  if (old === attr) return attr;
+  const key = attr.name.toLowerCase();
+  if (old) {
+    old.ownerElement = null;
+  }
+  this._byName[key] = attr;
+  attr.ownerElement = this._owner;
   if (this._owner && typeof this._owner.setAttribute === "function") {
     this._owner.setAttribute(attr.name, attr.value);
   }
@@ -1449,13 +1505,16 @@ NamedNodeMap.prototype.removeNamedItem = function (name) {
   const key = String(name).toLowerCase();
   const old = this._byName[key];
   if (!old) {
-    const err = new Error("NotFoundError: No attribute named '" + name + "'");
-    err.name = "NotFoundError";
-    throw err;
+    const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+    throw new DOMEx("NotFoundError: No attribute named '" + name + "'", "NotFoundError");
+  }
+  if (this._owner && this._owner.ownerDocument) {
+    old._ownerDocument = this._owner.ownerDocument;
   }
   if (this._owner && typeof this._owner.removeAttribute === "function") {
     this._owner.removeAttribute(old.name);
   }
+  old.ownerElement = null;
   this._sync();
   return old;
 };
@@ -1464,8 +1523,9 @@ NamedNodeMap.prototype.getNamedItemNS = function (namespace, localName) {
   this._sync();
   const ns = (namespace === undefined || namespace === null || namespace === "") ? null : String(namespace);
   const loc = String(localName).toLowerCase();
-  for (let i = 0; i < this._length; i++) {
+  for (let i = 0; i < this._list.length; i++) {
     const a = this._list[i];
+    if (!a) continue;
     const aNs = a.namespaceURI || null;
     const aLoc = (a.localName || a.name).toLowerCase();
     if (aNs === ns && aLoc === loc) return a;
@@ -1475,7 +1535,18 @@ NamedNodeMap.prototype.getNamedItemNS = function (namespace, localName) {
 
 NamedNodeMap.prototype.setNamedItemNS = function (attr) {
   if (!attr || !attr.name) throw new TypeError("Attr required");
+  if (attr.ownerElement && attr.ownerElement !== this._owner) {
+    const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+    const e = new DOMEx("InUseAttributeError: Attr is already in use by another element", "InUseAttributeError");
+    try { Object.defineProperty(e, "code", { value: 10, configurable: true }); } catch (_) {}
+    throw e;
+  }
   const old = this.getNamedItemNS(attr.namespaceURI, attr.localName || attr.name);
+  if (old === attr) return attr;
+  const key = attr.name.toLowerCase();
+  if (old) old.ownerElement = null;
+  this._byName[key] = attr;
+  attr.ownerElement = this._owner;
   if (this._owner && typeof this._owner.setAttributeNS === "function") {
     this._owner.setAttributeNS(attr.namespaceURI, attr.name, attr.value);
   }
@@ -1487,13 +1558,16 @@ NamedNodeMap.prototype.removeNamedItemNS = function (namespace, localName) {
   this._sync();
   const old = this.getNamedItemNS(namespace, localName);
   if (!old) {
-    const err = new Error("NotFoundError: No attribute matching namespace and localName");
-    err.name = "NotFoundError";
-    throw err;
+    const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+    throw new DOMEx("NotFoundError: No attribute matching namespace and localName", "NotFoundError");
+  }
+  if (this._owner && this._owner.ownerDocument) {
+    old._ownerDocument = this._owner.ownerDocument;
   }
   if (this._owner && typeof this._owner.removeAttributeNS === "function") {
     this._owner.removeAttributeNS(namespace, localName);
   }
+  old.ownerElement = null;
   this._sync();
   return old;
 };

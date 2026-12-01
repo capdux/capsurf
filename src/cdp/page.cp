@@ -76,7 +76,7 @@ fn emitChildFrameNetworkEvents(
         const req_json = std.fmt.allocPrint(
             session.allocator,
             "{{\"requestId\":\"{s}\",\"loaderId\":\"{s}\",\"documentURL\":\"{s}\",\"request\":{{\"url\":\"{s}\",\"method\":\"GET\",\"headers\":{{}}}},\"timestamp\":1700000000.0,\"wallTime\":1700000000.0,\"initiator\":{{\"type\":\"other\"}},\"type\":\"Document\",\"frameId\":\"{s}\"}}",
-            .{ cf_req_id, cf_req_id, esc_u, esc_u, cf.frame_id },
+            .{ cf_req_id, cf.loader_id, esc_u, esc_u, cf.frame_id },
         ) catch "{}";
         out_events[event_count.*] = CdpEvent.create("Network.requestWillBeSent", req_json);
         event_count.* += 1;
@@ -85,7 +85,7 @@ fn emitChildFrameNetworkEvents(
         const resp_json = std.fmt.allocPrint(
             session.allocator,
             "{{\"requestId\":\"{s}\",\"loaderId\":\"{s}\",\"timestamp\":1700000000.0,\"type\":\"Document\",\"response\":{{\"url\":\"{s}\",\"status\":200,\"statusText\":\"OK\",\"headers\":{{}},\"mimeType\":\"{s}\"}},\"frameId\":\"{s}\"}}",
-            .{ cf_req_id, cf_req_id, esc_u, mime_out, cf.frame_id },
+            .{ cf_req_id, cf.loader_id, esc_u, mime_out, cf.frame_id },
         ) catch "{}";
         out_events[event_count.*] = CdpEvent.create("Network.responseReceived", resp_json);
         event_count.* += 1;
@@ -466,7 +466,7 @@ fn collectFrameStates(
     let count: usize = 1;
 
     if (session.has_document || std.mem.eql(u8, session.url, "about:blank")) {
-        const js_iframes = "(function(){try{if(typeof document==='undefined'||!document.documentElement)return '';var out=[];var seen=new Set();function walk(r,parentIdx,depth){if(!r)return;var cs=r.childNodes||r.children||[];for(var i=0;i<cs.length;i++){var el=cs[i];if(!el||el.nodeType!==1)continue;var t=String(el.localName||el.tagName||'').toLowerCase();if(t==='template')continue;if((t==='iframe'||t==='frame')&&!seen.has(el)){seen.add(el);const myIdx=out.length+1;var hasSd=el.hasAttribute&&el.hasAttribute('srcdoc');var s=hasSd?'about:srcdoc':((el.getAttribute&&el.getAttribute('src'))||'');var n=(el.getAttribute&&el.getAttribute('name'))||'';var id=(el.getAttribute&&el.getAttribute('id'))||'';var sb=(el.hasAttribute&&el.hasAttribute('sandbox'))?(el.getAttribute('sandbox')||''):'__NONE__';var fid=el._capsurf_frame_id||'';out.push(parentIdx+'\\x1f'+s+'\\x1f'+n+'\\x1f'+id+'\\x1f'+sb+'\\x1f'+fid);if(depth<4){const cdoc=el.contentDocument||(el.contentWindow&&el.contentWindow.document)||el._contentDocument||null;if(cdoc&&cdoc.documentElement)walk(cdoc.documentElement,myIdx,depth+1);}}if(el._shadowRoot)walk(el._shadowRoot,parentIdx,depth);walk(el,parentIdx,depth);}}walk(document.documentElement,0,1);return out.join('\\x1e');}catch(e){return '';}})()";
+        const js_iframes = "(function(){try{if(typeof document==='undefined'||!document.documentElement)return '';var out=[];var seen=new Set();function walk(r,parentIdx,depth){if(!r)return;var cs=r.childNodes||r.children||[];for(var i=0;i<cs.length;i++){var el=cs[i];if(!el||el.nodeType!==1)continue;var t=String(el.localName||el.tagName||'').toLowerCase();if(t==='template')continue;if((t==='iframe'||t==='frame')&&!seen.has(el)){seen.add(el);const myIdx=out.length+1;var hasSd=el.hasAttribute&&el.hasAttribute('srcdoc');var s=hasSd?'about:srcdoc':((el.getAttribute&&el.getAttribute('src'))||'');var n=(el.getAttribute&&el.getAttribute('name'))||'';var id=(el.getAttribute&&el.getAttribute('id'))||'';var sb=(el.hasAttribute&&el.hasAttribute('sandbox'))?(el.getAttribute('sandbox')||''):'__NONE__';var fid=el._capsurf_frame_id||'';var pfid=el._capsurf_pending_fid||'';out.push(parentIdx+'\\x1f'+s+'\\x1f'+n+'\\x1f'+id+'\\x1f'+sb+'\\x1f'+fid+'\\x1f'+pfid);if(depth<4){const cdoc=el.contentDocument||(el.contentWindow&&el.contentWindow.document)||el._contentDocument||null;if(cdoc&&cdoc.documentElement)walk(cdoc.documentElement,myIdx,depth+1);}}if(el._shadowRoot)walk(el._shadowRoot,parentIdx,depth);walk(el,parentIdx,depth);}}walk(document.documentElement,0,1);return out.join('\\x1e');}catch(e){return '';}})()";
         const val = session.ctx.eval(js_iframes);
         defer session.ctx.freeValue(val);
         const cstr = session.ctx.toCString(val);
@@ -486,6 +486,7 @@ fn collectFrameStates(
                 const owner_id = cols.next() ?? "";
                 const raw_sb = cols.next() ?? "__NONE__";
                 const raw_fid = cols.next() ?? "";
+                const pending_fid = cols.next() ?? "";
                 const sb_opt: ([]const u8)? = if (std.mem.eql(u8, raw_sb, "__NONE__")) null else raw_sb;
                 const valid_existing = raw_fid.len > 0 && std.mem.startsWith(u8, raw_fid, "capsurf-child-") && !isKnownChildFrameDetached(session, raw_fid);
                 const existing_fid: []const u8 = if (valid_existing) raw_fid else "";
@@ -509,6 +510,9 @@ fn collectFrameStates(
                     sb_opt,
                     existing_fid,
                 );
+                if (pending_fid.len > 0 && child_slot < count) {
+                    session.rebindAsyncHttpFrame(pending_fid, out_frames[child_slot].frame_id);
+                }
                 if (!valid_existing && child_slot < count) {
                     const assigned_id = out_frames[child_slot].frame_id;
                     let set_js_buf: [1536]u8 = undefined;
@@ -865,6 +869,7 @@ pub fn emitNewChildFrameEvents(
                     event_count.* += 1;
                 }
                 kf.exec_context_id = 0;
+                session.abortPendingAsyncHttpForFrame(det_fid);
                 deactivateChildFrameIsolatedWorlds(session, det_fid, out_events, event_count);
             }
         }
@@ -1061,6 +1066,9 @@ pub fn emitNewChildFrameEvents(
     }
     session.emitted_child_frame_count = active_total_children;
     recordAttachedChildFrames(session, nav_frames[0..nav_frame_count]);
+    if (session.binding_count > 0) {
+        session.reinstallBindings();
+    }
     syncIframeTargets(session, true);
 }
 
@@ -1205,6 +1213,22 @@ pub struct PageHandler {
             std.mem.eql(u8, req.method, "Page.setBypassCSP") ||
             std.mem.eql(u8, req.method, "Page.bringToFront") ||
             std.mem.eql(u8, req.method, "Page.handleJavaScriptDialog")) {
+            if (std.mem.eql(u8, req.method, "Page.enable")) {
+                if (dom := session.dom_ctx) {
+                    if (dom.frame_id_len == 0 || std.mem.eql(u8, dom.frame_id_buf[0..dom.frame_id_len], "capsurf-frame-001")) {
+                        if (!std.mem.eql(u8, session.frame_id, "capsurf-frame-001")) {
+                            const fl = @min(session.frame_id.len, dom.frame_id_buf.len);
+                            @memcpy(dom.frame_id_buf[0..fl], session.frame_id[0..fl]);
+                            dom.frame_id_len = fl;
+                        }
+                    }
+                    if (dom.loader_id_len == 0) {
+                        const ll = @min(session.loader_id.len, dom.loader_id_buf.len);
+                        @memcpy(dom.loader_id_buf[0..ll], session.loader_id[0..ll]);
+                        dom.loader_id_len = ll;
+                    }
+                }
+            }
             return CdpResponse.ok(req.id, "{}");
         }
 
@@ -3559,9 +3583,54 @@ pub fn buildAsyncNavHttpRequest(
 
     let ref_line_buf: [2200]u8 = [0; 2200];
     let ref_line: []const u8 = "";
-    if (referrer.len > 0) {
+    if (referrer.len > 0 && !HttpLoader.containsIgnoreCase(session.extra_headers, "referer")) {
         ref_line = std.fmt.bufPrint(&ref_line_buf, "Referer: {s}\r\n", .{referrer}) catch "";
     }
+
+    let extra_buf: [2048]u8 = [0; 2048];
+    let extra_len: usize = 0;
+    const active_eh = std.mem.trim(u8, session.extra_headers, " \t\r\n");
+    if (active_eh.len > 0 && !std.mem.eql(u8, active_eh, "{}")) {
+        if (active_eh.len >= 2 && active_eh[0] == '{') {
+            let p: usize = 1;
+            while (p < active_eh.len) {
+                while (p < active_eh.len && (active_eh[p] == ' ' || active_eh[p] == ',' || active_eh[p] == '\t' || active_eh[p] == '\r' || active_eh[p] == '\n')) : (p += 1) {}
+                if (p >= active_eh.len || active_eh[p] == '}') break;
+                if (active_eh[p] != '"') break;
+                p += 1;
+                const k_start = p;
+                while (p < active_eh.len && active_eh[p] != '"') : (p += 1) {
+                    if (active_eh[p] == '\\' && p + 1 < active_eh.len) p += 1;
+                }
+                const key = active_eh[k_start..p];
+                if (p < active_eh.len && active_eh[p] == '"') p += 1;
+                while (p < active_eh.len && (active_eh[p] == ' ' || active_eh[p] == ':' || active_eh[p] == '\t')) : (p += 1) {}
+                if (p >= active_eh.len || active_eh[p] != '"') break;
+                p += 1;
+                const v_start = p;
+                while (p < active_eh.len && active_eh[p] != '"') : (p += 1) {
+                    if (active_eh[p] == '\\' && p + 1 < active_eh.len) p += 1;
+                }
+                const val = active_eh[v_start..p];
+                if (p < active_eh.len && active_eh[p] == '"') p += 1;
+                if (std.ascii.eqlIgnoreCase(key, "cookie") || std.ascii.eqlIgnoreCase(key, "__capsurf_keep_auth")) continue;
+                if (key.len > 0 && extra_len + key.len + val.len + 4 < extra_buf.len) {
+                    const h_line = std.fmt.bufPrint(extra_buf[extra_len..], "{s}: {s}\r\n", .{ key, val }) catch break;
+                    extra_len += h_line.len;
+                }
+            }
+        } else if (std.mem.indexOf(u8, active_eh, ":") != null) {
+            const add_len = @min(active_eh.len, extra_buf.len - 2);
+            @memcpy(extra_buf[0..add_len], active_eh[0..add_len]);
+            extra_len += add_len;
+            if (!std.mem.endsWith(u8, active_eh, "\r\n")) {
+                extra_buf[extra_len] = '\r';
+                extra_buf[extra_len + 1] = '\n';
+                extra_len += 2;
+            }
+        }
+    }
+    const extra_lines = extra_buf[0..extra_len];
 
     let cookie_line_buf: [2200]u8 = [0; 2200];
     let cookie_line: []const u8 = "";
@@ -3575,8 +3644,8 @@ pub fn buildAsyncNavHttpRequest(
 
     const req_slice = std.fmt.bufPrint(
         out_buf,
-        "GET {s} HTTP/1.1\r\nHost: {s}\r\nUser-Agent: {s}\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\n{s}{s}Connection: close\r\n\r\n",
-        .{ parsed.path, host_hdr, ua_val, ref_line, cookie_line },
+        "GET {s} HTTP/1.1\r\nHost: {s}\r\nUser-Agent: {s}\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\n{s}{s}{s}Connection: close\r\n\r\n",
+        .{ parsed.path, host_hdr, ua_val, extra_lines, ref_line, cookie_line },
     ) catch return 0;
     return req_slice.len;
 }
@@ -3847,6 +3916,19 @@ pub fn completePageNavigationFromResult(
     fetch_res: HttpLoaderResult,
 ): CdpResponse {
     const doc_req_id = session.loader_id;
+
+    if (fetch_res.raw_headers.len > 0) {
+        let sc_it = std.mem.splitSequence(u8, fetch_res.raw_headers, "\r\n");
+        while (sc_line := sc_it.next()) {
+            if (sc_line.len >= 11 && std.ascii.eqlIgnoreCase(sc_line[0..11], "Set-Cookie:")) {
+                const sc_val = std.mem.trim(u8, sc_line[11..], " \t");
+                const sc_dupe = session.allocator.dupe(u8, sc_val) catch "";
+                if (sc_dupe.len > 0) {
+                    * = session.getActiveCookieJar().setFromHeader(fetch_res.final_url, sc_dupe, null);
+                }
+            }
+        }
+    }
 
     const kind = documentKind(fetch_res.content_type, fetch_res.content_disposition);
     if (kind == DocumentKind.blocked || fetch_res.status_code == 204 || fetch_res.status_code == 205) {

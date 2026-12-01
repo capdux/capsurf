@@ -49,8 +49,22 @@ for (const k in nodeTypes) {
 }
 
 Object.defineProperty(Node.prototype, "nodeValue", {
-  get: function () { return null; },
-  set: function () {},
+  get: function () {
+    if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) {
+      if (this._data !== undefined) return this._data;
+      if (typeof this.data === "string") return this.data;
+      const tc = this.textContent;
+      return typeof tc === "string" ? tc : "";
+    }
+    return null;
+  },
+  set: function (v) {
+    if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) {
+      const s = v === null || v === undefined ? "" : String(v);
+      this._data = s;
+      try { this.textContent = s; } catch (e) {}
+    }
+  },
   configurable: true,
 });
 
@@ -429,11 +443,11 @@ function ensureChildren(node) {
       let child = null;
       if (node.nodeType === 9) { // DOCUMENT_NODE
         child = node.documentElement;
-      } else if (nativeElementFirstChild) {
-        child = nativeElementFirstChild.call(node);
+      } else {
+        child = nativeElementFirstChild ? nativeElementFirstChild.call(node) : node.firstChild;
       }
       while (child) {
-        const nextChild = nativeElementNextSibling ? nativeElementNextSibling.call(child) : null;
+        const nextChild = nativeElementNextSibling ? nativeElementNextSibling.call(child) : child.nextSibling;
         if (child.nodeType === 1 && typeof upgradeElement === "function") {
           try { upgradeElement(child); } catch (e) {}
         }
@@ -449,10 +463,12 @@ function executeConnectedScripts(node) {
   if (!node || typeof node !== "object") return;
   if (!node.isConnected) return;
   const tag = String(node.localName || node.tagName || "").toLowerCase();
-  if (tag === "img" && node._pendingFramelessLoad && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_triggerImageLoad === "function") {
-    const pSrc = node._pendingFramelessLoad;
+  if (tag === "img" && !node._imgLoadStarted && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_triggerImageLoad === "function") {
+    const pSrc = node._pendingFramelessLoad || (typeof node.getAttribute === "function" ? node.getAttribute("src") : "");
     delete node._pendingFramelessLoad;
-    globalThis.__capsurf_triggerImageLoad(node, pSrc, true);
+    if (pSrc) {
+      globalThis.__capsurf_triggerImageLoad(node, pSrc, true);
+    }
   }
   if (tag === "script" && node._alreadyStarted) {
     if (!node._capsurfPendingScriptCheck) {
@@ -479,8 +495,27 @@ function executeConnectedScripts(node) {
         ? Element.prototype.hasAttribute
         : (node.hasAttribute ? node.hasAttribute.bind(node) : null);
       const hasNoModule = nativeHasAttr ? nativeHasAttr.call(node, "nomodule") : (node.hasAttribute ? node.hasAttribute("nomodule") : false);
-      const src = (nativeGetAttr ? nativeGetAttr.call(node, "src") : null) || node.src || null;
+      const hasSrcAttr = nativeHasAttr ? nativeHasAttr.call(node, "src") : (node.hasAttribute ? node.hasAttribute("src") : false);
+      const rawSrcAttr = nativeGetAttr ? nativeGetAttr.call(node, "src") : null;
       const code = node.text || node.textContent || "";
+
+      if (hasSrcAttr && !String(rawSrcAttr || "").trim()) {
+        if (type !== "module" && hasNoModule) {
+          return;
+        }
+        const sched = typeof setTimeout === "function" ? function (fn) { setTimeout(fn, 0); } : function (fn) { fn(); };
+        sched(function () {
+          const evt = new Event("error", { bubbles: false, cancelable: false });
+          if (typeof global !== "undefined" && typeof global.__capsurf_dispatchTrustedEvent === "function") {
+            try { global.__capsurf_dispatchTrustedEvent(node, evt); } catch (e) {}
+          } else if (typeof node.dispatchEvent === "function") {
+            try { node.dispatchEvent(evt); } catch (e) {}
+          }
+        });
+        return;
+      }
+
+      const src = (rawSrcAttr && String(rawSrcAttr).trim()) ? node.src : (node.src || null);
 
       if (!src && !code) {
         node._alreadyStarted = false;
@@ -714,7 +749,10 @@ function adoptSubtreeOnInsert(node, oldDoc, newDoc) {
 function detachChildInternal(parent, child, suppressLifecycle) {
   if (!parent || !child) return;
   const children = ensureChildren(parent);
-  const idx = children.indexOf(child);
+  let idx = children.indexOf(child);
+  if (idx === -1 && child && typeof child._nid === "number" && child._nid > 0) {
+    idx = children.findIndex(function (c) { return c && c._nid === child._nid; });
+  }
   if (idx === -1 && child.parentNode !== parent) return;
   const prevSib = idx > 0 ? children[idx - 1] : null;
   const nextSib = idx >= 0 && idx + 1 < children.length ? children[idx + 1] : null;
@@ -891,11 +929,29 @@ Node.prototype.appendChild = function (child) {
     if ((ctag === "iframe" || ctag === "frame") && typeof global !== "undefined" && typeof global.__capsurf_on_iframe_connected === "function") {
       global.__capsurf_on_iframe_connected(child);
     }
+    if (ctag === "style" && (!child.type || String(child.type).toLowerCase() === "text/css" || String(child.type).trim() === "")) {
+      const stEl = child;
+      const sched = typeof queueMicrotask === "function" ? queueMicrotask : function (fn) { setTimeout(fn, 0); };
+      sched(function () {
+        if (stEl.isConnected) {
+          const ev = new Event("load", { bubbles: false, cancelable: false, composed: false });
+          if (typeof global !== "undefined" && typeof global.__capsurf_dispatchTrustedEvent === "function") {
+            global.__capsurf_dispatchTrustedEvent(stEl, ev);
+          } else if (typeof stEl.dispatchEvent === "function") {
+            stEl.dispatchEvent(ev);
+          }
+        }
+      });
+    }
   }
   if (this.nodeType === 1 && String(this.localName || this.tagName || "").toLowerCase() === "style") {
     this._sheet = null;
   }
-  { const _idDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || null); if (_idDoc) { try { _idDoc._capsurfIdDirty = true; } catch (e) {} } }
+  {
+    const _idDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || (typeof document !== "undefined" ? document : null));
+    if (_idDoc) { try { _idDoc._capsurfIdDirty = true; } catch (e) {} }
+    if (typeof document !== "undefined" && document && _idDoc !== document) { try { document._capsurfIdDirty = true; } catch (e) {} }
+  }
   if (this.isConnected && typeof global !== "undefined" && typeof global.__capsurf_syncNamedGlobals === "function") {
     const mayHaveNamed = child && child.nodeType === 1 && (
       (typeof child.hasAttribute === "function" && (child.hasAttribute("id") || child.hasAttribute("name"))) ||
@@ -1046,11 +1102,29 @@ Node.prototype.insertBefore = function (newChild, refChild) {
     if ((ctag === "iframe" || ctag === "frame") && typeof global !== "undefined" && typeof global.__capsurf_on_iframe_connected === "function") {
       global.__capsurf_on_iframe_connected(newChild);
     }
+    if (ctag === "style" && (!newChild.type || String(newChild.type).toLowerCase() === "text/css" || String(newChild.type).trim() === "")) {
+      const stEl = newChild;
+      const sched = typeof queueMicrotask === "function" ? queueMicrotask : function (fn) { setTimeout(fn, 0); };
+      sched(function () {
+        if (stEl.isConnected) {
+          const ev = new Event("load", { bubbles: false, cancelable: false, composed: false });
+          if (typeof global !== "undefined" && typeof global.__capsurf_dispatchTrustedEvent === "function") {
+            global.__capsurf_dispatchTrustedEvent(stEl, ev);
+          } else if (typeof stEl.dispatchEvent === "function") {
+            stEl.dispatchEvent(ev);
+          }
+        }
+      });
+    }
   }
   if (this.nodeType === 1 && String(this.localName || this.tagName || "").toLowerCase() === "style") {
     this._sheet = null;
   }
-  { const _idDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || null); if (_idDoc) { try { _idDoc._capsurfIdDirty = true; } catch (e) {} } }
+  {
+    const _idDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || (typeof document !== "undefined" ? document : null));
+    if (_idDoc) { try { _idDoc._capsurfIdDirty = true; } catch (e) {} }
+    if (typeof document !== "undefined" && document && _idDoc !== document) { try { document._capsurfIdDirty = true; } catch (e) {} }
+  }
   if (this.isConnected && typeof global !== "undefined" && typeof global.__capsurf_syncNamedGlobals === "function") {
     const mayHaveNamed = newChild && newChild.nodeType === 1 && (
       (typeof newChild.hasAttribute === "function" && (newChild.hasAttribute("id") || newChild.hasAttribute("name"))) ||
@@ -1368,6 +1442,12 @@ if (typeof Element !== "undefined" && Element.prototype) {
         this._children.push(t);
         newKids.push(t);
       }
+      if (String(this.localName || this.tagName || "").toLowerCase() === "style") {
+        this._sheet = null;
+      }
+      if (typeof globalThis !== "undefined") {
+        globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+      }
       if ((oldKids.length > 0 || newKids.length > 0) && typeof notifyMutation === "function") {
         const rec = new MutationRecord("childList", this);
         rec.removedNodes = oldKids;
@@ -1553,6 +1633,41 @@ if (typeof Element !== "undefined" && Element.prototype) {
         this._children = null;
         origSetInnerHtml.call(this, v);
         try {
+          if (this.namespaceURI === "http://www.w3.org/2000/svg" &&
+              String(this.localName || this.tagName || "").toLowerCase() !== "foreignobject" &&
+              typeof v === "string" && v.toLowerCase().indexOf("foreignobject") !== -1) {
+            const doc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
+            if (doc && typeof doc.createElementNS === "function") {
+              const fixSvgCamel = function (parent) {
+                const kids = Array.from(parent.childNodes || []);
+                for (let ki = 0; ki < kids.length; ki++) {
+                  const k = kids[ki];
+                  if (!k || k.nodeType !== 1) continue;
+                  const tn = String(k.localName || k.tagName || "");
+                  if (tn.toLowerCase() === "foreignobject" && (k.nodeName !== "foreignObject" || k.namespaceURI !== "http://www.w3.org/2000/svg")) {
+                    const fo = doc.createElementNS("http://www.w3.org/2000/svg", "foreignObject");
+                    if (k.attributes) {
+                      for (let ai = 0; ai < k.attributes.length; ai++) {
+                        const a = k.attributes[ai];
+                        if (a) fo.setAttribute(a.name, a.value);
+                      }
+                    }
+                    const tmpHtml = doc.createElement("div");
+                    tmpHtml.innerHTML = k.innerHTML || "";
+                    while (tmpHtml.firstChild) {
+                      fo.appendChild(tmpHtml.firstChild);
+                    }
+                    parent.replaceChild(fo, k);
+                  } else {
+                    fixSvgCamel(k);
+                  }
+                }
+              };
+              fixSvgCamel(this);
+            }
+          }
+        } catch (e) {}
+        try {
           const ctxTag = String(this.localName || this.tagName || "").toLowerCase();
           const TABLE_CTX = { table: 1, thead: 1, tbody: 1, tfoot: 1, tr: 1, colgroup: 1, caption: 1, template: 1 };
           const ORPHAN_TABLE = { tr: 1, td: 1, th: 1, tbody: 1, thead: 1, tfoot: 1, caption: 1, colgroup: 1, col: 1 };
@@ -1611,7 +1726,13 @@ if (typeof Element !== "undefined" && Element.prototype) {
           };
           for (let i = 0; i < newKids.length; i++) upgradeTree(newKids[i]);
         }
-        if ((oldKids.length > 0 || newKids.length > 0) && typeof notifyMutation === "function") {
+        if (String(this.localName || this.tagName || "").toLowerCase() === "style") {
+        this._sheet = null;
+      }
+      if (typeof globalThis !== "undefined") {
+        globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+      }
+      if ((oldKids.length > 0 || newKids.length > 0) && typeof notifyMutation === "function") {
           const rec = new MutationRecord("childList", this);
           rec.removedNodes = oldKids;
           rec.addedNodes = newKids;
@@ -1643,16 +1764,18 @@ Node.prototype.lookupNamespaceURI = function (prefix) {
           if (!a) continue;
           const aPrefix = a.prefix || null;
           const aLocal = a.localName || a.name;
-          if (p === null) {
-            if (a.name === "xmlns" || (aPrefix === null && aLocal === "xmlns")) {
-              return a.value || null;
-            }
-          } else {
-            if (aPrefix === "xmlns" && aLocal === p) {
-              return a.value || null;
-            }
-            if (a.name === "xmlns:" + p) {
-              return a.value || null;
+          if (a.namespaceURI === "http://www.w3.org/2000/xmlns/") {
+            if (p === null) {
+              if (a.name === "xmlns" || (aPrefix === null && aLocal === "xmlns")) {
+                return a.value || null;
+              }
+            } else {
+              if (aPrefix === "xmlns" && aLocal === p) {
+                return a.value || null;
+              }
+              if (a.name === "xmlns:" + p) {
+                return a.value || null;
+              }
             }
           }
         }
@@ -1742,7 +1865,10 @@ function computeDocumentBaseURI(doc) {
     const bHref = baseEl.getAttribute("href");
     if (bHref !== null) {
       try {
-        return new URL(String(bHref).trim(), docUrl).href;
+        const resolved = new URL(String(bHref).trim(), docUrl);
+        if (resolved.protocol !== "data:" && resolved.protocol !== "javascript:") {
+          return resolved.href;
+        }
       } catch (e) {}
     }
   }
@@ -1849,11 +1975,16 @@ markNative(Node.prototype.replaceChild, "replaceChild");
 markNative(Node.prototype.hasChildNodes, "hasChildNodes");
 markNative(Node.prototype.lookupNamespaceURI, "lookupNamespaceURI");
 markNative(Node.prototype.lookupPrefix, "lookupPrefix");
-if (typeof Attr !== "undefined" && Attr.prototype && !Attr.prototype.lookupNamespaceURI) {
-  Attr.prototype.lookupNamespaceURI = Node.prototype.lookupNamespaceURI;
-}
-if (typeof Attr !== "undefined" && Attr.prototype && !Attr.prototype.lookupPrefix) {
-  Attr.prototype.lookupPrefix = Node.prototype.lookupPrefix;
+if (typeof Attr !== "undefined" && Attr.prototype) {
+  if (Object.getPrototypeOf(Attr.prototype) === Object.prototype) {
+    try { Object.setPrototypeOf(Attr.prototype, Node.prototype); } catch (e) {}
+  }
+  if (!Attr.prototype.lookupNamespaceURI) {
+    Attr.prototype.lookupNamespaceURI = Node.prototype.lookupNamespaceURI;
+  }
+  if (!Attr.prototype.lookupPrefix) {
+    Attr.prototype.lookupPrefix = Node.prototype.lookupPrefix;
+  }
 }
 markNative(Node.prototype.getRootNode, "getRootNode");
 markNative(Node.prototype.normalize, "normalize");
@@ -2611,6 +2742,26 @@ ShadowRoot.prototype.elementFromPoint = markNative(function (x, y) {
   const vx = Number(x);
   const vy = Number(y);
   if (Number.isNaN(vx) || Number.isNaN(vy)) return null;
+  function isElInert(el) {
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      if ((!cur.namespaceURI || cur.namespaceURI === "http://www.w3.org/1999/xhtml") &&
+          typeof cur.hasAttribute === "function" && cur.hasAttribute("inert")) {
+        return true;
+      }
+      cur = cur.parentElement || (cur.parentNode && cur.parentNode.nodeType === 11 ? cur.parentNode.host : null);
+    }
+    return false;
+  }
+  if (this.host && isElInert(this.host)) {
+    if (typeof this.host.getRootNode === "function") {
+      const parentRoot = this.host.getRootNode();
+      if (parentRoot && parentRoot !== this && typeof parentRoot.elementFromPoint === "function") {
+        return parentRoot.elementFromPoint(vx, vy);
+      }
+    }
+    return null;
+  }
   let best = null;
   function hitWalk(root) {
     const kids = (root && (root.children || root._children || root.childNodes)) || [];
@@ -2621,6 +2772,23 @@ ShadowRoot.prototype.elementFromPoint = markNative(function (x, y) {
       if (tag === "style" || tag === "script" || tag === "template") continue;
       if ((!k.namespaceURI || k.namespaceURI === "http://www.w3.org/1999/xhtml") &&
           typeof k.hasAttribute === "function" && k.hasAttribute("inert")) continue;
+      if (tag === "slot" && typeof k.assignedElements === "function") {
+        const assigned = k.assignedElements();
+        for (let ai = 0; ai < assigned.length; ai++) {
+          const ak = assigned[ai];
+          if (!ak || ak.nodeType !== 1) continue;
+          if ((!ak.namespaceURI || ak.namespaceURI === "http://www.w3.org/1999/xhtml") &&
+              typeof ak.hasAttribute === "function" && ak.hasAttribute("inert")) continue;
+          if (typeof ak.getBoundingClientRect === "function") {
+            const ar = ak.getBoundingClientRect();
+            if (ar && ar.width > 0 && ar.height > 0 && vx >= ar.left && vx <= ar.right && vy >= ar.top && vy <= ar.bottom) {
+              best = ak;
+            }
+          }
+          hitWalk(ak);
+        }
+        continue;
+      }
       let pe = "";
       let vis = "";
       let disp = "";
@@ -2645,10 +2813,6 @@ ShadowRoot.prototype.elementFromPoint = markNative(function (x, y) {
     }
   }
   hitWalk(this);
-  if (best && best._shadowRoot && typeof best._shadowRoot.elementFromPoint === "function") {
-    const deeper = best._shadowRoot.elementFromPoint(vx, vy);
-    if (deeper) return deeper;
-  }
   if (!best && this.host && typeof this.host.getBoundingClientRect === "function") {
     const h = this.host;
     const isInertHost = (!h.namespaceURI || h.namespaceURI === "http://www.w3.org/1999/xhtml") &&
@@ -2659,6 +2823,12 @@ ShadowRoot.prototype.elementFromPoint = markNative(function (x, y) {
         return h;
       }
     }
+    if (typeof h.getRootNode === "function") {
+      const parentRoot = h.getRootNode();
+      if (parentRoot && parentRoot !== this && typeof parentRoot.elementFromPoint === "function") {
+        return parentRoot.elementFromPoint(vx, vy);
+      }
+    }
   }
   return best;
 }, "elementFromPoint");
@@ -2666,10 +2836,26 @@ ShadowRoot.prototype.elementFromPoint = markNative(function (x, y) {
 ShadowRoot.prototype.elementsFromPoint = markNative(function (x, y) {
   const out = [];
   let cur = this.elementFromPoint(x, y);
-  while (cur && cur.nodeType === 1) {
-    out.push(cur);
-    cur = cur.parentNode || cur.parentElement;
-    if (cur && cur === this) break;
+  while (cur) {
+    if (cur.nodeType === 1) {
+      out.push(cur);
+    }
+    if (cur.assignedSlot) {
+      let slotCur = cur.assignedSlot;
+      while (slotCur) {
+        if (slotCur.nodeType === 1) {
+          const tag = String(slotCur.localName || slotCur.tagName || "").toLowerCase();
+          if (tag !== "slot") out.push(slotCur);
+        }
+        let nextSlot = slotCur.assignedSlot || slotCur.parentNode || slotCur.parentElement;
+        if (nextSlot && nextSlot.nodeType === 11) nextSlot = nextSlot.host;
+        slotCur = nextSlot;
+      }
+      break;
+    }
+    let next = cur.parentNode || cur.parentElement;
+    if (next && next.nodeType === 11) next = next.host;
+    cur = next;
   }
   return out;
 }, "elementsFromPoint");
@@ -2816,20 +3002,42 @@ if (typeof Document !== "undefined" && Document.prototype) {
     };
     markNative(Document.prototype.createDocumentFragment, "createDocumentFragment");
   }
-  if (!Document.prototype.importNode) {
-    Document.prototype.importNode = function (node, deep) {
-      if (!node || typeof node !== "object") {
-        throw new TypeError("Failed to execute 'importNode' on 'Document': parameter 1 is not of type 'Node'.");
+  const origImportNode = Document.prototype.importNode;
+  Document.prototype.importNode = function (node, deep) {
+    if (!node || typeof node !== "object") {
+      throw new TypeError("Failed to execute 'importNode' on 'Document': parameter 1 is not of type 'Node'.");
+    }
+    const targetDoc = this;
+    function setOwnerDocRec(n) {
+      if (!n || typeof n !== "object") return;
+      try { Object.defineProperty(n, "ownerDocument", { value: targetDoc, writable: true, configurable: true }); }
+      catch (e) { try { n.ownerDocument = targetDoc; } catch (e2) {} }
+      const kids = n._children || n.childNodes;
+      if (kids && kids.length) {
+        for (let i = 0; i < kids.length; i++) setOwnerDocRec(kids[i]);
       }
-      const cloned = node.cloneNode(Boolean(deep));
-      const ce = (typeof customElements !== "undefined" && customElements) ||
-        (typeof global !== "undefined" && global.customElements) ||
-        (typeof globalThis !== "undefined" && globalThis.customElements);
-      if (ce && typeof ce.upgrade === "function" && !this._isInertTemplateDocument) {
-        ce.upgrade(cloned);
-      }
-      return cloned;
-    };
-    markNative(Document.prototype.importNode, "importNode");
+    }
+    if (!isParsedNode(node) && typeof origImportNode === "function") {
+      try {
+        const nativeCloned = origImportNode.call(this, node, Boolean(deep));
+        if (nativeCloned) {
+          setOwnerDocRec(nativeCloned);
+          return nativeCloned;
+        }
+      } catch (e) {}
+    }
+    const cloned = node.cloneNode(Boolean(deep));
+    setOwnerDocRec(cloned);
+    const ce = (typeof customElements !== "undefined" && customElements) ||
+      (typeof global !== "undefined" && global.customElements) ||
+      (typeof globalThis !== "undefined" && globalThis.customElements);
+    if (ce && typeof ce.upgrade === "function" && !this._isInertTemplateDocument) {
+      ce.upgrade(cloned);
+    }
+    return cloned;
+  };
+  markNative(Document.prototype.importNode, "importNode");
+  if (typeof global !== "undefined" && global.document && Object.prototype.hasOwnProperty.call(global.document, "importNode")) {
+    try { global.document.importNode = Document.prototype.importNode; } catch (e) {}
   }
 }

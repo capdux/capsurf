@@ -744,20 +744,22 @@ function compareBoundaryPoints(nodeA, offsetA, nodeB, offsetB) {
   return 0;
 }
 
-let _docSelectionChangeScheduled = false;
+const _pendingSelectionChangeDocs = new WeakSet();
 
 function scheduleDocumentSelectionChange(doc) {
-  if (_docSelectionChangeScheduled) return;
-  _docSelectionChangeScheduled = true;
-  setTimeout(function () {
-    _docSelectionChangeScheduled = false;
-    const targetDoc = doc || (typeof document !== "undefined" ? document : null);
-    if (targetDoc && typeof targetDoc.dispatchEvent === "function") {
-      try {
-        targetDoc.dispatchEvent(new Event("selectionchange"));
-      } catch (e) {}
-    }
-  }, 0);
+  const targetDoc = doc || (typeof document !== "undefined" ? document : null);
+  if (!targetDoc || typeof targetDoc.dispatchEvent !== "function") return;
+  if (_pendingSelectionChangeDocs.has(targetDoc)) return;
+  _pendingSelectionChangeDocs.add(targetDoc);
+  const sched = typeof setTimeout === "function"
+    ? function (fn) { setTimeout(fn, 0); }
+    : (typeof queueMicrotask === "function" ? queueMicrotask : function (fn) { fn(); });
+  sched(function () {
+    _pendingSelectionChangeDocs.delete(targetDoc);
+    try {
+      targetDoc.dispatchEvent(new Event("selectionchange"));
+    } catch (e) {}
+  });
 }
 
 const _selState = new WeakMap();
@@ -786,7 +788,10 @@ function selScheduleChange(sel) {
   scheduleDocumentSelectionChange(st ? st.doc : null);
 }
 
+let _selSuppressDepth = 0;
+
 function selOnRangeMutated(sel, range) {
+  if (_selSuppressDepth > 0) return;
   const st = _selState.get(sel);
   if (st && range === st.range) {
     selScheduleChange(sel);
@@ -893,7 +898,12 @@ Selection.prototype.getRangeAt = function (index) {
 Selection.prototype.deleteFromDocument = function () {
   const r = selLive(this);
   if (r) {
-    r.deleteContents();
+    _selSuppressDepth++;
+    try {
+      r.deleteContents();
+    } finally {
+      _selSuppressDepth--;
+    }
     selScheduleChange(this);
   }
 };
@@ -1032,8 +1042,13 @@ Selection.prototype.extend = function (node, offset) {
     endOffset = o;
   }
 
-  r.setStart(startNode, startOffset);
-  r.setEnd(endNode, endOffset);
+  _selSuppressDepth++;
+  try {
+    r.setStart(startNode, startOffset);
+    r.setEnd(endNode, endOffset);
+  } finally {
+    _selSuppressDepth--;
+  }
   st.direction = (startNode === endNode && startOffset === endOffset) ? "none" : (isBackward ? "backward" : "forward");
   selScheduleChange(this);
 };
@@ -1124,6 +1139,129 @@ Selection.prototype.containsNode = function (node, allowPartialContainment) {
   }
   return compareBoundaryPoints(parent, idx, r.startContainer, r.startOffset) >= 0 &&
          compareBoundaryPoints(parent, idx + 1, r.endContainer, r.endOffset) <= 0;
+};
+
+Selection.prototype.modify = function (alter, direction, granularity) {
+  const st = _selState.get(this);
+  const r = selLive(this);
+  if (!st || !r) return;
+  const alt = String(alter || "move").toLowerCase();
+  const dir = String(direction || "forward").toLowerCase();
+  const gran = String(granularity || "character").toLowerCase();
+  const isFwd = dir === "forward" || dir === "right";
+
+  let curNode = this.focusNode;
+  let curOffset = this.focusOffset;
+  if (!curNode) return;
+
+  const doc = st.doc || (typeof document !== "undefined" ? document : null);
+  const root = (doc && (doc.body || doc.documentElement)) || getNodeRoot(curNode);
+  const textNodes = [];
+  (function collectText(n) {
+    if (!n) return;
+    if (n.nodeType === 3) {
+      textNodes.push(n);
+      return;
+    }
+    const kids = n.childNodes || n._children || [];
+    for (let i = 0; i < kids.length; i++) collectText(kids[i]);
+  })(root);
+
+  const findNextText = (fromNode, fromOffset, forward) => {
+    for (let i = 0; i < textNodes.length; i++) {
+      const tn = forward ? textNodes[i] : textNodes[textNodes.length - 1 - i];
+      const len = getNodeLength(tn);
+      if (len === 0) continue;
+      if (forward) {
+        if (compareBoundaryPoints(tn, 0, fromNode, fromOffset) >= 0) return tn;
+      } else {
+        if (compareBoundaryPoints(tn, len, fromNode, fromOffset) <= 0) return tn;
+      }
+    }
+    return null;
+  };
+
+  if (curNode.nodeType !== 3) {
+    const nextTn = findNextText(curNode, curOffset, isFwd);
+    if (!nextTn) return;
+    curNode = nextTn;
+    curOffset = isFwd ? 0 : getNodeLength(nextTn);
+  }
+
+  const txt = String(curNode.data !== undefined ? curNode.data : (curNode.textContent || ""));
+  let newNode = curNode;
+  let newOffset = curOffset;
+
+  if (gran === "character") {
+    if (isFwd) {
+      if (curOffset < txt.length) {
+        newOffset = curOffset + 1;
+      } else {
+        const idx = textNodes.indexOf(curNode);
+        for (let i = idx + 1; i < textNodes.length; i++) {
+          if (getNodeLength(textNodes[i]) > 0) {
+            newNode = textNodes[i];
+            newOffset = 1;
+            break;
+          }
+        }
+      }
+    } else {
+      if (curOffset > 0) {
+        newOffset = curOffset - 1;
+      } else {
+        const idx = textNodes.indexOf(curNode);
+        for (let i = idx - 1; i >= 0; i--) {
+          const l = getNodeLength(textNodes[i]);
+          if (l > 0) {
+            newNode = textNodes[i];
+            newOffset = l - 1;
+            break;
+          }
+        }
+      }
+    }
+  } else if (gran === "word") {
+    if (isFwd) {
+      let i = curOffset;
+      while (i < txt.length && /\s/.test(txt[i])) i++;
+      while (i < txt.length && !/\s/.test(txt[i])) i++;
+      if (i === curOffset && curOffset >= txt.length) {
+        const idx = textNodes.indexOf(curNode);
+        for (let j = idx + 1; j < textNodes.length; j++) {
+          const nt = String(textNodes[j].data !== undefined ? textNodes[j].data : (textNodes[j].textContent || ""));
+          if (nt.length > 0) {
+            newNode = textNodes[j];
+            let k = 0;
+            while (k < nt.length && /\s/.test(nt[k])) k++;
+            while (k < nt.length && !/\s/.test(nt[k])) k++;
+            newOffset = k;
+            break;
+          }
+        }
+      } else {
+        newOffset = i;
+      }
+    } else {
+      let i = curOffset;
+      while (i > 0 && /\s/.test(txt[i - 1])) i--;
+      while (i > 0 && !/\s/.test(txt[i - 1])) i--;
+      newOffset = i;
+    }
+  } else if (gran === "line" || gran === "paragraph" || gran === "sentence") {
+    newOffset = isFwd ? txt.length : 0;
+  } else if (gran === "documentboundary") {
+    if (textNodes.length > 0) {
+      newNode = isFwd ? textNodes[textNodes.length - 1] : textNodes[0];
+      newOffset = isFwd ? getNodeLength(newNode) : 0;
+    }
+  }
+
+  if (alt === "extend") {
+    this.extend(newNode, newOffset);
+  } else {
+    this.collapse(newNode, newOffset);
+  }
 };
 
 Selection.prototype.toString = function () {

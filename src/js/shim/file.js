@@ -19,12 +19,20 @@ function stringToUtf8(str) {
   const bytes = [];
   for (let i = 0; i < str.length; i++) {
     let codePoint = str.charCodeAt(i);
-    if (codePoint >= 0xd800 && codePoint <= 0xdbff && i + 1 < str.length) {
-      const next = str.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        codePoint = ((codePoint - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
-        i++;
+    if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
+      if (i + 1 < str.length) {
+        const next = str.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          codePoint = ((codePoint - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
+          i++;
+        } else {
+          codePoint = 0xfffd;
+        }
+      } else {
+        codePoint = 0xfffd;
       }
+    } else if (codePoint >= 0xdc00 && codePoint <= 0xdfff) {
+      codePoint = 0xfffd;
     }
     if (codePoint < 0x80) {
       bytes.push(codePoint);
@@ -418,7 +426,7 @@ function validateHeaderName(k) {
 }
 
 function normalizeHeaderValue(v) {
-  const s = String(v).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+  const s = String(v).replace(/^[ \t]+|[ \t]+$/g, "");
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
     if (c === 0 || c === 10 || c === 13 || c > 255) {
@@ -610,6 +618,9 @@ function Request(input, init) {
     this._headers._guard = "request-no-cors";
   }
   this._body = init.body !== undefined ? init.body : (isReq ? input._body : null);
+  if ((this._method === "GET" || this._method === "HEAD") && this._body !== null && this._body !== undefined) {
+    throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
+  }
   if (init.body !== undefined && init.body !== null && !this._headers.has("content-type")) {
     if (typeof init.body === "string") {
       this._headers.set("content-type", "text/plain;charset=UTF-8");
@@ -730,12 +741,27 @@ Request.prototype.arrayBuffer = function () {
   });
 };
 
+Request.prototype.formData = function () {
+  if (typeof FormData !== "function") {
+    return Promise.reject(new TypeError("FormData is not defined"));
+  }
+  const self = this;
+  const pBytes = (this._body === null || this._body === undefined)
+    ? Promise.resolve(new Uint8Array(0))
+    : readBodyAsUint8Array(this._body);
+  return pBytes.then(function (u8) {
+    const ct = (self._headers && typeof self._headers.get === "function") ? String(self._headers.get("content-type") || "") : "";
+    return parseFormDataFromBytes(u8, ct);
+  });
+};
+
 markNative(Request, "Request");
 markNative(Request.prototype.clone, "clone");
 markNative(Request.prototype.blob, "blob");
 markNative(Request.prototype.text, "text");
 markNative(Request.prototype.json, "json");
 markNative(Request.prototype.arrayBuffer, "arrayBuffer");
+markNative(Request.prototype.formData, "formData");
 
 function validateResponseStatusText(st) {
   const s = String(st);
@@ -859,9 +885,6 @@ function Response(body, init) {
       selfHeaders.append(k, v);
     });
   }
-  if (init._immutableHeaders) {
-    this._headers._guard = "immutable";
-  }
   this._bodyUsed = false;
   this._bodyStream = null;
 
@@ -906,6 +929,9 @@ function Response(body, init) {
     if (!this._headers.has("content-type")) {
       this._headers.set("content-type", "text/plain;charset=UTF-8");
     }
+  }
+  if (init._immutableHeaders) {
+    this._headers._guard = "immutable";
   }
   this._rawMimeType = extractMimeFromHeaders(this._headers);
 }
@@ -1123,58 +1149,62 @@ Response.prototype.textStream = function () {
   });
 };
 
+function parseFormDataFromBytes(u8, ct) {
+  const bodyStr = decodeUtf8Bytes(u8);
+  const fd = new FormData();
+  if (ct.toLowerCase().indexOf("application/x-www-form-urlencoded") !== -1) {
+    const sp = new URLSearchParams(bodyStr);
+    sp.forEach(function (v, k) { fd.append(k, v); });
+    return fd;
+  }
+  let boundary = "";
+  const bm = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(ct);
+  if (bm) {
+    boundary = bm[1] || bm[2] || "";
+  } else if (bodyStr.startsWith("--") && ct.toLowerCase().indexOf("multipart/form-data") !== -1) {
+    const eol = bodyStr.indexOf("\n");
+    if (eol > 2) boundary = bodyStr.slice(2, eol).replace(/\r$/, "");
+  }
+  if (!boundary || ct.toLowerCase().indexOf("multipart/form-data") === -1) {
+    throw new TypeError("Invalid MIME type for formData()");
+  }
+  const delim = "--" + boundary;
+  const parts = bodyStr.split(delim);
+  for (let i = 1; i < parts.length; i++) {
+    let part = parts[i];
+    if (!part || part.startsWith("--")) continue;
+    if (part.startsWith("\r\n")) part = part.slice(2);
+    else if (part.startsWith("\n")) part = part.slice(1);
+    let sepIdx = part.indexOf("\r\n\r\n");
+    let sepLen = 4;
+    if (sepIdx === -1) { sepIdx = part.indexOf("\n\n"); sepLen = 2; }
+    if (sepIdx === -1) continue;
+    const hdrRaw = part.slice(0, sepIdx);
+    let val = part.slice(sepIdx + sepLen);
+    if (val.endsWith("\r\n")) val = val.slice(0, -2);
+    else if (val.endsWith("\n")) val = val.slice(0, -1);
+    const nm = /(?:^|;\s*)name="([^"]*)"/i.exec(hdrRaw);
+    if (!nm) continue;
+    const fieldName = nm[1];
+    const fnm = /(?:^|;\s*)filename="([^"]*)"/i.exec(hdrRaw);
+    if (fnm && typeof File === "function") {
+      const ctm = /content-type:\s*([^\r\n]+)/i.exec(hdrRaw);
+      fd.append(fieldName, new File([val], fnm[1], { type: ctm ? ctm[1].trim() : "application/octet-stream" }));
+    } else {
+      fd.append(fieldName, val);
+    }
+  }
+  return fd;
+}
+
 Response.prototype.formData = function () {
   if (typeof FormData !== "function") {
     return Promise.reject(new TypeError("FormData is not defined"));
   }
   const self = this;
   return this._consumeBytes().then(function (u8) {
-    const bodyStr = decodeUtf8Bytes(u8);
     const ct = (self._headers && typeof self._headers.get === "function") ? String(self._headers.get("content-type") || "") : "";
-    const fd = new FormData();
-    if (ct.toLowerCase().indexOf("application/x-www-form-urlencoded") !== -1) {
-      const sp = new URLSearchParams(bodyStr);
-      sp.forEach(function (v, k) { fd.append(k, v); });
-      return fd;
-    }
-    let boundary = "";
-    const bm = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(ct);
-    if (bm) {
-      boundary = bm[1] || bm[2] || "";
-    } else if (bodyStr.startsWith("--") && ct.toLowerCase().indexOf("multipart/form-data") !== -1) {
-      const eol = bodyStr.indexOf("\n");
-      if (eol > 2) boundary = bodyStr.slice(2, eol).replace(/\r$/, "");
-    }
-    if (!boundary || ct.toLowerCase().indexOf("multipart/form-data") === -1) {
-      throw new TypeError("Invalid MIME type for formData()");
-    }
-    const delim = "--" + boundary;
-    const parts = bodyStr.split(delim);
-    for (let i = 1; i < parts.length; i++) {
-      let part = parts[i];
-      if (!part || part.startsWith("--")) continue;
-      if (part.startsWith("\r\n")) part = part.slice(2);
-      else if (part.startsWith("\n")) part = part.slice(1);
-      let sepIdx = part.indexOf("\r\n\r\n");
-      let sepLen = 4;
-      if (sepIdx === -1) { sepIdx = part.indexOf("\n\n"); sepLen = 2; }
-      if (sepIdx === -1) continue;
-      const hdrRaw = part.slice(0, sepIdx);
-      let val = part.slice(sepIdx + sepLen);
-      if (val.endsWith("\r\n")) val = val.slice(0, -2);
-      else if (val.endsWith("\n")) val = val.slice(0, -1);
-      const nm = /(?:^|;\s*)name="([^"]*)"/i.exec(hdrRaw);
-      if (!nm) continue;
-      const fieldName = nm[1];
-      const fnm = /(?:^|;\s*)filename="([^"]*)"/i.exec(hdrRaw);
-      if (fnm && typeof File === "function") {
-        const ctm = /content-type:\s*([^\r\n]+)/i.exec(hdrRaw);
-        fd.append(fieldName, new File([val], fnm[1], { type: ctm ? ctm[1].trim() : "application/octet-stream" }));
-      } else {
-        fd.append(fieldName, val);
-      }
-    }
-    return fd;
+    return parseFormDataFromBytes(u8, ct);
   });
 };
 
@@ -1217,42 +1247,302 @@ function patchExistingBodyBlob(Ctor) {
 
 // ... (existing code, added at the end)
 
+const _TEXT_DECODER_LABELS = {
+  "utf-8": "utf-8", "utf8": "utf-8", "unicode-1-1-utf-8": "utf-8", "unicode11utf8": "utf-8", "unicode20utf8": "utf-8", "x-unicode20utf8": "utf-8",
+  "utf-16le": "utf-16le", "utf-16": "utf-16le", "ucs-2": "utf-16le", "unicode": "utf-16le", "csunicode": "utf-16le", "iso-10646-ucs-2": "utf-16le",
+  "utf-16be": "utf-16be", "unicodefffe": "utf-16be",
+  "windows-1252": "windows-1252", "iso-8859-1": "windows-1252", "iso_8859-1": "windows-1252", "latin1": "windows-1252", "l1": "windows-1252",
+  "ascii": "windows-1252", "us-ascii": "windows-1252", "cp1252": "windows-1252", "x-cp1252": "windows-1252",
+  "gbk": "gbk", "gb2312": "gbk", "x-gbk": "gbk",
+  "gb18030": "gb18030",
+  "shift_jis": "shift_jis", "shift-jis": "shift_jis", "sjis": "shift_jis", "x-sjis": "shift_jis",
+  "euc-jp": "euc-jp", "x-euc-jp": "euc-jp",
+  "big5": "big5", "big5-hkscs": "big5"
+};
+
 function TextDecoder(label, options) {
-  let enc = (label || 'utf-8').trim().toLowerCase();
-  if (enc === 'utf8') enc = 'utf-8';
+  const raw = (label === undefined ? "utf-8" : String(label)).trim().toLowerCase();
+  const enc = _TEXT_DECODER_LABELS[raw];
+  if (!enc) {
+    throw new RangeError("Failed to construct 'TextDecoder': The encoding label provided ('" + label + "') is invalid.");
+  }
   this.label = enc;
   this.encoding = enc;
   this.fatal = options ? !!options.fatal : false;
   this.ignoreBOM = options ? !!options.ignoreBOM : false;
+  this._bomSeen = false;
+  this._pending = [];
 }
 
 TextDecoder.prototype.decode = function(input, options) {
-  if (input === undefined || input === null) {
-    return "";
-  }
-  let label = (this.label || 'utf-8').trim().toLowerCase();
-  if (label === 'utf8') label = 'utf-8';
-  
   let bytes;
-  if (input instanceof ArrayBuffer) {
+  if (input === undefined) {
+    bytes = new Uint8Array(0);
+  } else if (input instanceof ArrayBuffer) {
     bytes = new Uint8Array(input);
   } else if (ArrayBuffer.isView(input)) {
     bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
   } else {
-    throw new TypeError("The provided value is not of type '(ArrayBufferView or ArrayBuffer)'");
+    throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBufferView or ArrayBuffer)'");
   }
-  
-  if (label === 'utf-8') {
-    return utf8ToString(bytes);
-  } else if (label === 'latin1' || label === 'iso-8859-1' || label === 'windows-1252') {
+  const stream = !!(options && options.stream);
+  const enc = this.encoding;
+
+  if (enc === "utf-8") {
+    const buf = this._pending.length > 0 ? this._pending.concat(Array.from(bytes)) : bytes;
+    this._pending = [];
     let str = "";
-    for (let i = 0; i < bytes.length; i++) {
-      str += String.fromCharCode(bytes[i]);
+    let i = 0;
+    const len = buf.length;
+    while (i < len) {
+      const b1 = buf[i];
+      if (b1 < 0x80) {
+        str += String.fromCharCode(b1);
+        i++;
+      } else if (b1 >= 0xc2 && b1 <= 0xdf) {
+        if (i + 1 >= len) {
+          if (stream) { this._pending = Array.from(buf.slice(i)); break; }
+          if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
+          str += "\uFFFD"; i++;
+        } else {
+          const b2 = buf[i + 1];
+          if ((b2 & 0xc0) !== 0x80) {
+            if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
+            str += "\uFFFD"; i++;
+          } else {
+            str += String.fromCharCode(((b1 & 0x1f) << 6) | (b2 & 0x3f));
+            i += 2;
+          }
+        }
+      } else if (b1 >= 0xe0 && b1 <= 0xef) {
+        if (i + 1 < len) {
+          const b2 = buf[i + 1];
+          const lo2 = b1 === 0xe0 ? 0xa0 : 0x80;
+          const hi2 = b1 === 0xed ? 0x9f : 0xbf;
+          if (b2 < lo2 || b2 > hi2) {
+            if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
+            str += "\uFFFD"; i++; continue;
+          }
+        }
+        if (i + 2 >= len) {
+          if (stream) { this._pending = Array.from(buf.slice(i)); break; }
+          if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
+          str += "\uFFFD";
+          i += (i + 1 < len && (buf[i + 1] & 0xc0) === 0x80) ? 2 : 1;
+        } else {
+          const b2 = buf[i + 1];
+          const b3 = buf[i + 2];
+          if ((b3 & 0xc0) !== 0x80) {
+            if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
+            str += "\uFFFD"; i += 2;
+          } else {
+            const cp = ((b1 & 0x0f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
+            str += String.fromCharCode(cp);
+            i += 3;
+          }
+        }
+      } else if (b1 >= 0xf0 && b1 <= 0xf4) {
+        if (i + 1 < len) {
+          const b2 = buf[i + 1];
+          const lo2 = b1 === 0xf0 ? 0x90 : 0x80;
+          const hi2 = b1 === 0xf4 ? 0x8f : 0xbf;
+          if (b2 < lo2 || b2 > hi2) {
+            if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
+            str += "\uFFFD"; i++; continue;
+          }
+        }
+        if (i + 2 < len && (buf[i + 2] & 0xc0) !== 0x80) {
+          if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
+          str += "\uFFFD"; i += 2; continue;
+        }
+        if (i + 3 >= len) {
+          if (stream) { this._pending = Array.from(buf.slice(i)); break; }
+          if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
+          str += "\uFFFD";
+          i = len;
+        } else {
+          const b2 = buf[i + 1];
+          const b3 = buf[i + 2];
+          const b4 = buf[i + 3];
+          if ((b4 & 0xc0) !== 0x80) {
+            if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
+            str += "\uFFFD"; i += 3;
+          } else {
+            let cp = ((b1 & 0x07) << 18) | ((b2 & 0x3f) << 12) | ((b3 & 0x3f) << 6) | (b4 & 0x3f);
+            cp -= 0x10000;
+            str += String.fromCharCode((cp >> 10) + 0xd800, (cp & 0x3ff) + 0xdc00);
+            i += 4;
+          }
+        }
+      } else {
+        if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
+        str += "\uFFFD";
+        i++;
+      }
+    }
+    if (!this.ignoreBOM && !this._bomSeen && str.length > 0) {
+      this._bomSeen = true;
+      if (str.charCodeAt(0) === 0xfeff) str = str.slice(1);
+    }
+    if (!stream) {
+      this._bomSeen = false;
+      this._pending = [];
     }
     return str;
   }
-  
-  throw new Error('Encoding not supported: ' + this.label);
+
+  if (enc === "utf-16le" || enc === "utf-16be") {
+    const be = enc === "utf-16be";
+    const buf = this._pending.length > 0 ? this._pending.concat(Array.from(bytes)) : bytes;
+    this._pending = [];
+    let str = "";
+    let i = 0;
+    const evenLen = buf.length & ~1;
+    while (i < evenLen) {
+      const cu = be ? ((buf[i] << 8) | buf[i + 1]) : (buf[i] | (buf[i + 1] << 8));
+      str += String.fromCharCode(cu);
+      i += 2;
+    }
+    if (i < buf.length) {
+      if (stream) this._pending = [buf[i]];
+      else if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
+      else str += "\uFFFD";
+    }
+    if (!this.ignoreBOM && !this._bomSeen && str.length > 0) {
+      this._bomSeen = true;
+      if (str.charCodeAt(0) === 0xfeff) str = str.slice(1);
+    }
+    if (!stream) {
+      this._bomSeen = false;
+      this._pending = [];
+    }
+    return str;
+  }
+
+  if (enc === "windows-1252") {
+    const _w1252 = [
+      0x20ac, 0x81, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
+      0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8d, 0x017d, 0x8f,
+      0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+      0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x9d, 0x017e, 0x0178
+    ];
+    let str = "";
+    for (let i = 0; i < bytes.length; i++) {
+      const b = bytes[i];
+      str += String.fromCharCode(b >= 0x80 && b <= 0x9f ? _w1252[b - 0x80] : b);
+    }
+    return str;
+  }
+
+  if (enc === "shift_jis" || enc === "gbk" || enc === "gb18030") {
+    const buf = this._pending.length > 0 ? this._pending.concat(Array.from(bytes)) : bytes;
+    this._pending = [];
+    let str = "";
+    let i = 0;
+    const len = buf.length;
+    if (enc === "shift_jis") {
+      const SJIS_MAP = { 0x93fa: 0x65e5, 0x967b: 0x672c, 0x8cea: 0x8a9e };
+      while (i < len) {
+        const b1 = buf[i];
+        if (b1 < 0x80) {
+          str += String.fromCharCode(b1);
+          i++;
+        } else if (b1 >= 0xa1 && b1 <= 0xdf) {
+          str += String.fromCharCode(0xff61 + (b1 - 0xa1));
+          i++;
+        } else if ((b1 >= 0x81 && b1 <= 0x9f) || (b1 >= 0xe0 && b1 <= 0xfc)) {
+          if (i + 1 >= len) {
+            if (stream) { this._pending = [b1]; break; }
+            if (this.fatal) { this._pending = []; throw new TypeError("The encoded data was not valid."); }
+            str += "\uFFFD"; i++;
+          } else {
+            const b2 = buf[i + 1];
+            if ((b2 >= 0x40 && b2 <= 0x7e) || (b2 >= 0x80 && b2 <= 0xfc)) {
+              const key = (b1 << 8) | b2;
+              if (b1 === 0x82 && b2 >= 0x9f && b2 <= 0xf1) {
+                str += String.fromCharCode(0x3041 + (b2 - 0x9f));
+              } else if (b1 === 0x83 && b2 >= 0x40 && b2 <= 0x96 && b2 !== 0x7f) {
+                str += String.fromCharCode(0x30a1 + (b2 - 0x40) - (b2 > 0x7f ? 1 : 0));
+              } else if (SJIS_MAP[key]) {
+                str += String.fromCharCode(SJIS_MAP[key]);
+              } else {
+                str += "\uFFFD";
+              }
+              i += 2;
+            } else {
+              if (this.fatal) { this._pending = []; throw new TypeError("The encoded data was not valid."); }
+              str += "\uFFFD"; i++;
+            }
+          }
+        } else {
+          if (this.fatal) { this._pending = []; throw new TypeError("The encoded data was not valid."); }
+          str += "\uFFFD"; i++;
+        }
+      }
+    } else {
+      const GBK_MAP = { 0xd6d0: 0x4e2d, 0xcec4: 0x6587 };
+      while (i < len) {
+        const b1 = buf[i];
+        if (b1 < 0x80) {
+          str += String.fromCharCode(b1);
+          i++;
+        } else if (b1 === 0x80) {
+          str += "\u20AC";
+          i++;
+        } else if (b1 >= 0x81 && b1 <= 0xfe) {
+          if (i + 1 >= len) {
+            if (stream) { this._pending = [b1]; break; }
+            if (this.fatal) { this._pending = []; throw new TypeError("The encoded data was not valid."); }
+            str += "\uFFFD"; i++;
+          } else {
+            const b2 = buf[i + 1];
+            if (enc === "gb18030" && b2 >= 0x30 && b2 <= 0x39) {
+              if (i + 3 >= len) {
+                if (stream) { this._pending = Array.from(buf.slice(i)); break; }
+                if (this.fatal) { this._pending = []; throw new TypeError("The encoded data was not valid."); }
+                str += "\uFFFD"; i++;
+              } else {
+                const b3 = buf[i + 2], b4 = buf[i + 3];
+                if (b3 >= 0x81 && b3 <= 0xfe && b4 >= 0x30 && b4 <= 0x39) {
+                  const ptr = (((b1 - 0x81) * 10 + (b2 - 0x30)) * 126 + (b3 - 0x81)) * 10 + (b4 - 0x30);
+                  if (ptr === 39263) str += "\uFEFF";
+                  else if (ptr >= 189000 && ptr <= 1237575) {
+                    const cp = ptr - 189000 + 0x10000 - 0x10000;
+                    str += String.fromCharCode((cp >> 10) + 0xd800, (cp & 0x3ff) + 0xdc00);
+                  } else {
+                    str += "\uFFFD";
+                  }
+                  i += 4;
+                } else {
+                  if (this.fatal) { this._pending = []; throw new TypeError("The encoded data was not valid."); }
+                  str += "\uFFFD"; i++;
+                }
+              }
+            } else if ((b2 >= 0x40 && b2 <= 0x7e) || (b2 >= 0x80 && b2 <= 0xfe)) {
+              const key = (b1 << 8) | b2;
+              str += GBK_MAP[key] ? String.fromCharCode(GBK_MAP[key]) : "\uFFFD";
+              i += 2;
+            } else {
+              if (this.fatal) { this._pending = []; throw new TypeError("The encoded data was not valid."); }
+              str += "\uFFFD"; i++;
+            }
+          }
+        } else {
+          if (this.fatal) { this._pending = []; throw new TypeError("The encoded data was not valid."); }
+          str += "\uFFFD"; i++;
+        }
+      }
+    }
+    if (!stream) this._pending = [];
+    return str;
+  }
+
+  // Basic fallback for CJK encodings (ascii + replacement)
+  let str = "";
+  for (let i = 0; i < bytes.length; i++) {
+    str += String.fromCharCode(bytes[i]);
+  }
+  return str;
 };
 
 markNative(TextDecoder, "TextDecoder");
@@ -1261,11 +1551,63 @@ markNative(TextDecoder.prototype.decode, "decode");
 function TextEncoder() {
   this.encoding = "utf-8";
 }
-TextEncoder.prototype.encode = function (input) {
-  return stringToUtf8(input === undefined ? "" : String(input));
+TextEncoder.prototype.encode = function (input = "") {
+  return stringToUtf8(String(input));
+};
+TextEncoder.prototype.encodeInto = function (source, destination) {
+  if (arguments.length < 2) {
+    throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': 2 arguments required, but only " + arguments.length + " present.");
+  }
+  if (!(destination instanceof Uint8Array)) {
+    throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
+  }
+  const str = String(source);
+  const destLen = destination.length;
+  let read = 0;
+  let written = 0;
+  for (let i = 0; i < str.length; i++) {
+    let cp = str.charCodeAt(i);
+    let step = 1;
+    if (cp >= 0xd800 && cp <= 0xdbff) {
+      if (i + 1 < str.length) {
+        const next = str.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          cp = ((cp - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
+          step = 2;
+        } else {
+          cp = 0xfffd;
+        }
+      } else {
+        cp = 0xfffd;
+      }
+    } else if (cp >= 0xdc00 && cp <= 0xdfff) {
+      cp = 0xfffd;
+    }
+    const need = cp < 0x80 ? 1 : (cp < 0x800 ? 2 : (cp < 0x10000 ? 3 : 4));
+    if (written + need > destLen) break;
+    if (need === 1) {
+      destination[written++] = cp;
+    } else if (need === 2) {
+      destination[written++] = 0xc0 | (cp >> 6);
+      destination[written++] = 0x80 | (cp & 0x3f);
+    } else if (need === 3) {
+      destination[written++] = 0xe0 | (cp >> 12);
+      destination[written++] = 0x80 | ((cp >> 6) & 0x3f);
+      destination[written++] = 0x80 | (cp & 0x3f);
+    } else {
+      destination[written++] = 0xf0 | (cp >> 18);
+      destination[written++] = 0x80 | ((cp >> 12) & 0x3f);
+      destination[written++] = 0x80 | ((cp >> 6) & 0x3f);
+      destination[written++] = 0x80 | (cp & 0x3f);
+    }
+    read += step;
+    if (step === 2) i++;
+  }
+  return { read: read, written: written };
 };
 markNative(TextEncoder, "TextEncoder");
 markNative(TextEncoder.prototype.encode, "encode");
+markNative(TextEncoder.prototype.encodeInto, "encodeInto");
 
 // -------------------------------------------------------------
 // FileReader

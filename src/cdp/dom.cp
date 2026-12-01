@@ -560,18 +560,18 @@ fn resolveNodeIdFromObjectId(session: *CdpPageSession, object_id: []const u8): N
 
 fn queryJsObjectRect(session: *CdpPageSession, obj_id: []const u8, node_id_val: i64, out_x: *f32, out_y: *f32, out_w: *f32, out_h: *f32): bool {
     if (!session.has_document) return false;
-    let js_buf: [640]u8 = [0; 640];
+    let js_buf: [1536]u8 = [0; 1536];
     let js_expr: []const u8 = "";
     if (obj_id.len > 0) {
         js_expr = std.fmt.bufPrint(
             &js_buf,
-            "(() => {{ const el = globalThis.__capsurf_get_object ? globalThis.__capsurf_get_object('{s}') : null; if (!el || !el.getBoundingClientRect) return ''; const r = el.getBoundingClientRect(); if (!r || (r.width <= 0 && r.height <= 0)) return ''; return r.left + ',' + r.top + ',' + r.width + ',' + r.height; }})()",
+            "(() => {{ const el = globalThis.__capsurf_get_object ? globalThis.__capsurf_get_object('{s}') : null; if (!el || !el.getBoundingClientRect) return ''; const r = el.getBoundingClientRect(); if (!r || (r.width <= 0 && r.height <= 0)) return ''; let x = r.left, y = r.top; let cw = (el.ownerDocument && el.ownerDocument.defaultView) || null; let d = 0; while (cw && cw.frameElement && d < 16) {{ d++; const fe = cw.frameElement; const fr = fe.getBoundingClientRect ? fe.getBoundingClientRect() : null; if (fr) {{ x += fr.left; y += fr.top; const pw = (fe.ownerDocument && fe.ownerDocument.defaultView) || window; if (pw && typeof pw.getComputedStyle === 'function') {{ try {{ const cs = pw.getComputedStyle(fe); if (cs) {{ x += (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.paddingLeft) || 0); y += (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.paddingTop) || 0); }} }} catch (e) {{}} }} }} cw = (cw.parent && cw.parent !== cw) ? cw.parent : null; }} return x + ',' + y + ',' + r.width + ',' + r.height; }})()",
             .{obj_id},
         ) catch "";
     } else if (node_id_val > 0) {
         js_expr = std.fmt.bufPrint(
             &js_buf,
-            "(() => {{ const el = globalThis.__capsurf_get_object ? globalThis.__capsurf_get_object('node:{d}') : null; if (!el || !el.getBoundingClientRect) return ''; const r = el.getBoundingClientRect(); if (!r || (r.width <= 0 && r.height <= 0)) return ''; return r.left + ',' + r.top + ',' + r.width + ',' + r.height; }})()",
+            "(() => {{ const el = globalThis.__capsurf_get_object ? globalThis.__capsurf_get_object('node:{d}') : null; if (!el || !el.getBoundingClientRect) return ''; const r = el.getBoundingClientRect(); if (!r || (r.width <= 0 && r.height <= 0)) return ''; let x = r.left, y = r.top; let cw = (el.ownerDocument && el.ownerDocument.defaultView) || null; let d = 0; while (cw && cw.frameElement && d < 16) {{ d++; const fe = cw.frameElement; const fr = fe.getBoundingClientRect ? fe.getBoundingClientRect() : null; if (fr) {{ x += fr.left; y += fr.top; const pw = (fe.ownerDocument && fe.ownerDocument.defaultView) || window; if (pw && typeof pw.getComputedStyle === 'function') {{ try {{ const cs = pw.getComputedStyle(fe); if (cs) {{ x += (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.paddingLeft) || 0); y += (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.paddingTop) || 0); }} }} catch (e) {{}} }} }} cw = (cw.parent && cw.parent !== cw) ? cw.parent : null; }} return x + ',' + y + ',' + r.width + ',' + r.height; }})()",
             .{node_id_val},
         ) catch "";
     }
@@ -595,11 +595,11 @@ fn queryJsObjectRect(session: *CdpPageSession, obj_id: []const u8, node_id_val: 
 
 fn applyAncestorScrollAndFixed(session: *CdpPageSession, node_id: NodeId, sx: *f32, sy: *f32) {
     if (!session.has_document || node_id == NULL_NODE) return;
-    let js_buf: [640]u8 = [0; 640];
+    let js_buf: [1024]u8 = [0; 1024];
     const js_expr = std.fmt.bufPrint(
         &js_buf,
-        "(() => {{ let el = globalThis.__capsurf_get_object ? globalThis.__capsurf_get_object('node:{d}') : null; if (!el) return ''; let ax = 0, ay = 0, fixed = false, cur = el; while (cur && cur.nodeType === 1) {{ const st = globalThis.getComputedStyle ? globalThis.getComputedStyle(cur) : null; if (st && st.position === 'fixed') {{ fixed = true; break; }} if (cur !== el) {{ const tag = String(cur.tagName || '').toLowerCase(); if (tag !== 'html' && tag !== 'body') {{ ax += Number(cur.scrollLeft || 0); ay += Number(cur.scrollTop || 0); }} }} cur = cur.parentElement; }} return (fixed ? '1,' : '0,') + ax + ',' + ay; }})()",
-        .{node_id},
+        "(() => {{ let el = (globalThis.__capsurf_wrappers && globalThis.__capsurf_wrappers[{d}]) || (globalThis.__capsurf_get_object ? globalThis.__capsurf_get_object('node:{d}') : null); if (!el && {d} > 0 && typeof document !== 'undefined' && document.querySelectorAll) {{ const all = document.querySelectorAll('*'); for (let i = 0; i < all.length; i++) {{ if (all[i]._nid === {d}) {{ el = all[i]; break; }} }} }} if (!el) return ''; let ax = 0, ay = 0, fixed = false, cur = el; while (cur && cur.nodeType === 1) {{ const st = globalThis.getComputedStyle ? globalThis.getComputedStyle(cur) : null; if (st && st.position === 'fixed') {{ fixed = true; break; }} if (cur !== el) {{ const tag = String(cur.tagName || '').toLowerCase(); if (tag !== 'html' && tag !== 'body') {{ ax += Number(cur._scrollLeft !== undefined ? cur._scrollLeft : (cur.scrollLeft || 0)); ay += Number(cur._scrollTop !== undefined ? cur._scrollTop : (cur.scrollTop || 0)); }} }} cur = cur.parentElement; }} return (fixed ? '1,' : '0,') + ax + ',' + ay; }})()",
+        .{ node_id, node_id, node_id, node_id },
     ) catch return;
     const val = session.ctx.eval(js_expr);
     defer session.ctx.freeValue(val);

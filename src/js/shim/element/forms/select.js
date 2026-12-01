@@ -97,8 +97,8 @@ function computeSelectedIndex(selectEl) {
   for (let i = 0; i < opts.length; i++) {
     if (!opts[i].disabled) return i;
   }
-  // Fallback to first option if all are disabled
-  return 0;
+  // Every option disabled: nothing selected
+  return -1;
 }
 
 function installSelectElement(global) {
@@ -107,7 +107,13 @@ function installSelectElement(global) {
 
   // 1. HTMLOptionElement
   function HTMLOptionElement() {
-    this._selected = undefined;
+    if (global.HTMLElement && global.HTMLElement._upgradeTarget) {
+      const target = global.HTMLElement._upgradeTarget;
+      global.HTMLElement._upgradeTarget = null;
+      target._selected = undefined;
+      return target;
+    }
+    throw new TypeError("Illegal constructor");
   }
   HTMLOptionElement.prototype = Object.create(HTMLElementProto);
   HTMLOptionElement.prototype.constructor = HTMLOptionElement;
@@ -189,9 +195,10 @@ function installSelectElement(global) {
       return isSameElement(owner.options[selIdx], this);
     },
     set: function (v) {
+      const owner = findOwnerSelect(this);
+      const curIdx = owner ? owner.selectedIndex : -1;
       const ost = getOptionState(this);
       ost.selected = Boolean(v);
-      const owner = findOwnerSelect(this);
       if (owner) {
         const selState = getSelectState(owner);
         if (!owner.multiple) {
@@ -205,7 +212,6 @@ function installSelectElement(global) {
               }
             }
           } else {
-            const curIdx = owner.selectedIndex;
             const isListBox = owner.size > 1;
             if (curIdx !== -1 && isSameElement(opts[curIdx], this)) {
               if (isListBox) {
@@ -315,15 +321,18 @@ function installSelectElement(global) {
   };
 
   markNative(HTMLOptionElement, "HTMLOptionElement");
-  global.HTMLOptionElement = HTMLOptionElement;
+  Object.defineProperty(global, "HTMLOptionElement", { value: HTMLOptionElement, writable: true, enumerable: false, configurable: true });
   if (typeof globalThis !== "undefined") {
-    globalThis.HTMLOptionElement = HTMLOptionElement;
+    Object.defineProperty(globalThis, "HTMLOptionElement", { value: HTMLOptionElement, writable: true, enumerable: false, configurable: true });
   }
   if (typeof window !== "undefined") {
-    window.HTMLOptionElement = HTMLOptionElement;
+    Object.defineProperty(window, "HTMLOptionElement", { value: HTMLOptionElement, writable: true, enumerable: false, configurable: true });
   }
 
-  global.Option = function () {
+  const OptionCtor = function () {
+    if (!new.target) {
+      throw new TypeError("Failed to construct 'Option': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
     const text = arguments.length > 0 ? arguments[0] : undefined;
     const value = arguments.length > 1 ? arguments[1] : undefined;
     const defaultSelected = arguments.length > 2 ? arguments[2] : undefined;
@@ -332,20 +341,22 @@ function installSelectElement(global) {
     if (text !== undefined && String(text) !== "") opt.text = text;
     if (value !== undefined) opt.value = value;
     if (defaultSelected !== undefined) opt.defaultSelected = Boolean(defaultSelected);
-    if (selected !== undefined) opt.selected = Boolean(selected);
+    if (selected !== undefined || defaultSelected) opt.selected = Boolean(selected);
     return opt;
   };
-  Object.defineProperty(global.Option, "prototype", {
+  Object.defineProperty(OptionCtor, "name", { value: "Option", configurable: true });
+  Object.defineProperty(OptionCtor, "prototype", {
     value: HTMLOptionElement.prototype,
     writable: false,
     enumerable: false,
     configurable: false,
   });
+  Object.defineProperty(global, "Option", { value: OptionCtor, writable: true, enumerable: false, configurable: true });
   if (typeof globalThis !== "undefined") {
-    globalThis.Option = global.Option;
+    Object.defineProperty(globalThis, "Option", { value: OptionCtor, writable: true, enumerable: false, configurable: true });
   }
   if (typeof window !== "undefined") {
-    window.Option = global.Option;
+    Object.defineProperty(window, "Option", { value: OptionCtor, writable: true, enumerable: false, configurable: true });
   }
 
   // 2. HTMLOptGroupElement
@@ -409,6 +420,21 @@ function installSelectElement(global) {
 
   Object.defineProperty(HTMLSelectElement.prototype, "type", {
     get: function () { return this.multiple ? "select-multiple" : "select-one"; },
+    configurable: true,
+  });
+
+  Object.defineProperty(HTMLSelectElement.prototype, "size", {
+    get: function () {
+      const raw = this.getAttribute ? this.getAttribute("size") : null;
+      if (raw == null) return 0;
+      const n = parseInt(String(raw), 10);
+      return Number.isFinite(n) && n >= 0 ? n : 0;
+    },
+    set: function (v) {
+      let n = Number(v) | 0;
+      if (n < 0) n = 0;
+      if (this.setAttribute) this.setAttribute("size", String(n));
+    },
     configurable: true,
   });
 
@@ -560,7 +586,7 @@ function installSelectElement(global) {
 
   HTMLSelectElement.prototype.remove = function (index) {
     getSelectState(this).selectedIndex = undefined;
-    if (index === undefined) {
+    if (arguments.length === 0) {
       const p = this.parentElement || this.parentNode;
       if (p && p.removeChild) p.removeChild(this);
       return;

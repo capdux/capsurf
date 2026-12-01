@@ -179,7 +179,7 @@ function setEntryInStyleMap(map, key, rawName, val, pri) {
       return;
     }
   }
-  if (key === "grid" || key === "grid-template") {
+  if (key === "grid" || key === "grid-template" || key === "overscroll-behavior" || key === "overflow") {
     const expFn = typeof globalThis !== "undefined" && typeof globalThis.__capsurf_expandShorthand === "function" ? globalThis.__capsurf_expandShorthand : null;
     const expanded = expFn ? expFn(key, val) : null;
     if (expanded) {
@@ -231,6 +231,9 @@ function setEntryInStyleMap(map, key, rawName, val, pri) {
     }
     return;
   }
+  if (!key.startsWith("--") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_normalizeCssValue === "function") {
+    val = globalThis.__capsurf_normalizeCssValue(key, val);
+  }
   map.set(key, { name: key.startsWith("--") ? rawName : key, value: val, priority: pri });
 }
 
@@ -256,7 +259,7 @@ function removeKeyFromStyleMap(map, key) {
     if (map.has("column-gap")) { if (!oldVal) oldVal = map.get("column-gap").value; map.delete("column-gap"); }
     return oldVal;
   }
-  if (key === "grid" || key === "grid-template") {
+  if (key === "grid" || key === "grid-template" || key === "overscroll-behavior" || key === "overflow") {
     const lhs = typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[key];
     if (lhs) {
       if (map.has(key)) { oldVal = map.get(key).value; map.delete(key); }
@@ -297,8 +300,8 @@ function removeKeyFromStyleMap(map, key) {
 }
 
 function createStyleProxy(element) {
-  function parseStyleMap() {
-    const raw = element.getAttribute("style") || "";
+  function parseStyleMap(rawOverride) {
+    const raw = rawOverride !== undefined ? rawOverride : (element.getAttribute("style") || "");
     const map = new Map();
     const parts = raw.split(";");
     for (let i = 0; i < parts.length; i++) {
@@ -315,9 +318,15 @@ function createStyleProxy(element) {
           v = v.replace(/\s*!\s*important\s*$/i, "").trim();
         }
         if (v !== "") {
+          if (!k.startsWith("--") && typeof globalThis !== "undefined" &&
+              typeof globalThis.__isCssPropertySupported === "function" &&
+              !globalThis.__isCssPropertySupported(k) &&
+              !Object.prototype.hasOwnProperty.call(LEGACY_CSS_ALIASES, k)) {
+            continue;
+          }
           if (k === "place-self" || k === "place-items" || k === "place-content") {
             if (isValidInlinePropValue(k, v)) setEntryWithShorthand(map, k, rawKey, v, pri);
-          } else if (k === "border-radius" || k === "column-rule" || k === "columns" || k === "border-color" || k === "border-style" || k === "border-width" ||
+          } else if (k === "border-radius" || k === "column-rule" || k === "columns" || k === "border-color" || k === "border-style" || k === "border-width" || k === "overscroll-behavior" || k === "overflow" ||
               (v.indexOf("var(") !== -1 && (k === "margin" || k === "padding" || (typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[k])))) {
             setEntryWithShorthand(map, k, rawKey, v, pri);
           } else {
@@ -378,6 +387,8 @@ function createStyleProxy(element) {
       if (!foldShorthand("grid", ["grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns"])) {
         foldShorthand("grid-template", ["grid-template-rows", "grid-template-columns", "grid-template-areas"]);
       }
+      foldShorthand("overscroll-behavior", ["overscroll-behavior-x", "overscroll-behavior-y"]);
+      foldShorthand("overflow", ["overflow-x", "overflow-y"]);
     }
     for (const [k, entry] of map.entries()) {
       if (folded.has(k)) {
@@ -644,7 +655,19 @@ function createStyleProxy(element) {
       const map = parseStyleMap();
       const key = normalizeStylePropKey(p);
       const entry = map.get(key);
-      return entry ? entry.priority : "";
+      if (entry) return entry.priority;
+      if (typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[key]) {
+        const lhs = globalThis.__capsurf_shorthandLonghands[key];
+        let pri = null;
+        for (let i = 0; i < lhs.length; i++) {
+          const le = map.get(lhs[i]);
+          if (!le) return "";
+          if (pri === null) pri = le.priority;
+          else if (pri !== le.priority) return "";
+        }
+        return pri || "";
+      }
+      return "";
     },
     setProperty: function (p, val, priority) {
       if (priority !== undefined && priority !== null && priority !== "") {
@@ -656,15 +679,19 @@ function createStyleProxy(element) {
       const key = normalizeStylePropKey(rawStr);
       const vStr = val === null || val === undefined ? "" : String(val).trim();
       if (vStr === "") {
-        removeKeyWithShorthand(map, key);
+        const prev = removeKeyWithShorthand(map, key);
         if (key === "display") element._displayNone = false;
-        serializeStyleMap(map);
+        if (prev) serializeStyleMap(map);
         return;
       }
       if (!isValidInlinePropValue(key, vStr)) return;
       const normV = (!key.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
         ? globalThis.__capsurf_normalizeCssValue(key, vStr)
         : vStr;
+      const existing = map.get(key);
+      if (existing && existing.value === normV && existing.priority === pPriority && !existing.pendingVar) {
+        return;
+      }
       setEntryWithShorthand(map, key, rawStr, normV, pPriority);
       if (key === "display") {
         element._displayNone = (vStr.toLowerCase() === "none");
@@ -678,7 +705,7 @@ function createStyleProxy(element) {
       if (key === "display") {
         element._displayNone = false;
       }
-      serializeStyleMap(map);
+      if (prev) serializeStyleMap(map);
       return prev;
     },
   };
@@ -736,42 +763,51 @@ function createStyleProxy(element) {
       if (typeof prop !== "string") return true;
       if (prop === "cssText") {
         const valStr = String(value);
-        element.setAttribute("style", valStr);
-        serializeStyleMap(parseStyleMap());
+        serializeStyleMap(parseStyleMap(valStr));
         element._displayNone = /(?:^|;)\s*display\s*:\s*none\b/i.test(valStr);
         return true;
       }
       if (prop === "cssFloat" || prop === "float") {
         const map = parseStyleMap();
-        map.delete("css-float");
-        const vStr = value === null || value === undefined ? "" : String(value).trim();
+        const hadCssFloat = map.delete("css-float");
+        const vStr = value === null ? "" : String(value).trim();
         if (vStr === "") {
-          map.delete("float");
+          const hadFloat = map.delete("float");
+          if (hadFloat || hadCssFloat) serializeStyleMap(map);
         } else {
           if (!isValidInlinePropValue("float", vStr)) return true;
+          const existingFloat = map.get("float");
+          if (existingFloat && existingFloat.value === vStr && existingFloat.priority === "" && !hadCssFloat) {
+            return true;
+          }
           map.set("float", { name: "float", value: vStr, priority: "" });
+          serializeStyleMap(map);
         }
-        serializeStyleMap(map);
         return true;
       }
       const rawKey = propToKebab(prop);
       const normKey = normalizeStylePropKey(rawKey);
       const map = parseStyleMap();
-      const vStr = value === null || value === undefined ? "" : String(value).trim();
+      const vStr = value === null ? "" : String(value).trim();
       if (vStr === "") {
-        removeKeyWithShorthand(map, normKey);
+        const prev = removeKeyWithShorthand(map, normKey);
         if (normKey === "display") element._displayNone = false;
+        if (prev) serializeStyleMap(map);
       } else {
         if (!isValidInlinePropValue(normKey, vStr)) return true;
         const normV = (!normKey.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
           ? globalThis.__capsurf_normalizeCssValue(normKey, vStr)
           : vStr;
+        const existing = map.get(normKey);
+        if (existing && existing.value === normV && existing.priority === "" && !existing.pendingVar) {
+          return true;
+        }
         setEntryWithShorthand(map, normKey, rawKey, normV, "");
         if (normKey === "display") {
           element._displayNone = (vStr.toLowerCase() === "none");
         }
+        serializeStyleMap(map);
       }
-      serializeStyleMap(map);
       return true;
     },
     has: function (target, prop) {
@@ -1000,6 +1036,7 @@ function installElementExtensions(proto) {
       let curr = this;
       while (curr) {
         const tag = String(curr.tagName || "").toLowerCase();
+        if (curr !== this && tag === "foreignobject") break;
         if (tag === "svg") return "http://www.w3.org/2000/svg";
         if (tag === "math") return "http://www.w3.org/1998/Math/MathML";
         curr = curr.parentElement || curr.parentNode;
@@ -1360,15 +1397,19 @@ function installElementExtensions(proto) {
           for (let i = 0; i < raw.length; i++) {
             const item = raw[i];
             if (item && item.name) {
-              const lowerItemName = SVG_ATTR_CASE ? item.name.toLowerCase() : item.name;
-              const adjName = (SVG_ATTR_CASE && SVG_ATTR_CASE[lowerItemName]) ? SVG_ATTR_CASE[lowerItemName] : item.name;
+              const lowerItemName = item.name.toLowerCase();
+              const adjName = isHtml
+                ? lowerItemName
+                : ((SVG_ATTR_CASE && SVG_ATTR_CASE[lowerItemName]) ? SVG_ATTR_CASE[lowerItemName] : item.name);
               const colon = adjName.indexOf(":");
               const prefix = colon !== -1 ? adjName.slice(0, colon) : null;
               const localName = colon !== -1 ? adjName.slice(colon + 1) : adjName;
               let ns = null;
-              if (prefix === "xml") ns = "http://www.w3.org/XML/1998/namespace";
-              else if (prefix === "xmlns" || adjName === "xmlns") ns = "http://www.w3.org/2000/xmlns/";
-              else if (prefix === "xlink") ns = "http://www.w3.org/1999/xlink";
+              if (!isHtml) {
+                if (prefix === "xml") ns = "http://www.w3.org/XML/1998/namespace";
+                else if (prefix === "xmlns" || adjName === "xmlns") ns = "http://www.w3.org/2000/xmlns/";
+                else if (prefix === "xlink") ns = "http://www.w3.org/1999/xlink";
+              }
               const entry = {
                 name: adjName,
                 value: item.value || "",
@@ -1440,8 +1481,15 @@ function installElementExtensions(proto) {
   // setAttribute
   const origSetAttribute = proto.setAttribute;
   proto.setAttribute = function (name, value) {
+    const rawName = String(name);
+    if (!rawName || /[\t\n\f\r \0=/>]/.test(rawName)) {
+      const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+      const e = new DOMEx("Failed to execute 'setAttribute' on 'Element': '" + rawName + "' is not a valid attribute name.", "InvalidCharacterError");
+      try { Object.defineProperty(e, "code", { value: 5, configurable: true }); } catch (_) {}
+      throw e;
+    }
     const isHtml = isHtmlElement(this);
-    const key = isHtml ? String(name).toLowerCase() : String(name);
+    const key = isHtml ? rawName.toLowerCase() : rawName;
     const val = String(value);
     if ((key === "class" || key === "style") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
       globalThis.__capsurf_ensureBeforeChangeSnapshot(this);
@@ -1467,9 +1515,6 @@ function installElementExtensions(proto) {
       const prefix = colon !== -1 ? key.slice(0, colon) : null;
       const localName = colon !== -1 ? key.slice(colon + 1) : key;
       let ns = null;
-      if (prefix === "xml") ns = "http://www.w3.org/XML/1998/namespace";
-      else if (prefix === "xmlns" || key === "xmlns") ns = "http://www.w3.org/2000/xmlns/";
-      else if (prefix === "xlink") ns = "http://www.w3.org/1999/xlink";
       const entry = {
         name: key,
         value: val,
@@ -1535,6 +1580,9 @@ function installElementExtensions(proto) {
     }
     if (origSetAttribute) {
       origSetAttribute.call(this, key, val);
+    }
+    if (key.length > 2 && key[0] === "o" && key[1] === "n" && typeof global.__capsurf_syncContentEventHandlerAttr === "function") {
+      global.__capsurf_syncContentEventHandlerAttr(this, key, val);
     }
     if (this._attributesMap) {
       this._attributesMap._sync();
@@ -1618,6 +1666,10 @@ function installElementExtensions(proto) {
     if (origRemoveAttribute) {
       origRemoveAttribute.call(this, name);
     }
+    const remKey = String(name).toLowerCase();
+    if (remKey.length > 2 && remKey[0] === "o" && remKey[1] === "n" && typeof global.__capsurf_syncContentEventHandlerAttr === "function") {
+      global.__capsurf_syncContentEventHandlerAttr(this, remKey, null);
+    }
     if (typeof globalThis !== "undefined") {
       globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
       globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
@@ -1642,11 +1694,15 @@ function installElementExtensions(proto) {
 
   // removeAttributeNode
   proto.removeAttributeNode = function (attr) {
-    if (!attr || !attr.name) return null;
-    if (attr.ownerElement && attr.ownerElement !== this) {
-      const err = new Error("NotFoundError: Attr does not belong to this element");
-      err.name = "NotFoundError";
-      throw err;
+    if (!attr || !attr.name) throw new TypeError("Attr required");
+    if (attr.ownerElement !== this) {
+      const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+      const e = new DOMEx("NotFoundError: Attr does not belong to this element", "NotFoundError");
+      try { Object.defineProperty(e, "code", { value: 8, configurable: true }); } catch (_) {}
+      throw e;
+    }
+    if (this.ownerDocument) {
+      attr._ownerDocument = this.ownerDocument;
     }
     this.removeAttribute(attr.name);
     attr.ownerElement = null;
@@ -1673,6 +1729,13 @@ function installElementExtensions(proto) {
     return this._attributesMap.setNamedItem(attr);
   };
   markNative(proto.setAttributeNode, "setAttributeNode");
+
+  proto.setAttributeNodeNS = function (attr) {
+    if (!attr || !attr.name) throw new TypeError("Attr required");
+    if (!this._attributesMap) this._attributesMap = new NamedNodeMap(this);
+    return this._attributesMap.setNamedItemNS(attr);
+  };
+  markNative(proto.setAttributeNodeNS, "setAttributeNodeNS");
 
   // getAttribute
   const origGetAttribute = proto.getAttribute;
@@ -2074,6 +2137,13 @@ function installElementExtensions(proto) {
   // toggleAttribute
   if (!proto.toggleAttribute) {
     proto.toggleAttribute = function (name, force) {
+      const rawName = String(name);
+      if (!rawName || /[\t\n\f\r \0=/>]/.test(rawName)) {
+        const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+        const e = new DOMEx("Failed to execute 'toggleAttribute' on 'Element': '" + rawName + "' is not a valid attribute name.", "InvalidCharacterError");
+        try { Object.defineProperty(e, "code", { value: 5, configurable: true }); } catch (_) {}
+        throw e;
+      }
       const has = this.hasAttribute(name);
       if (force === true) {
         if (!has) this.setAttribute(name, "");
@@ -2375,6 +2445,10 @@ function installElementExtensions(proto) {
     }
     if (typeof validateSelector === "function") {
       selector = validateSelector(selector);
+    }
+    if (typeof stripPseudoElementSelectors === "function") {
+      selector = stripPseudoElementSelectors(String(selector));
+      if (!selector) return false;
     }
     const s = String(selector).trim();
     const dirCheckRe = /:dir\(([^)]*)\)/gi;
@@ -3642,8 +3716,8 @@ function installElementExtensions(proto) {
     const selfDisplay = getProp(this, "display").toLowerCase();
     if (selfDisplay === "none" || selfDisplay === "contents") return false;
 
-    const checkOpacity = Boolean(options && options.checkOpacity === true);
-    const checkVisibilityCSS = Boolean(options && options.checkVisibilityCSS === true);
+    const checkOpacity = Boolean(options && (options.opacityProperty === true || options.checkOpacity === true));
+    const checkVisibilityCSS = Boolean(options && (options.visibilityProperty === true || options.checkVisibilityCSS === true));
 
     if (checkOpacity) {
       const selfOpacity = getProp(this, "opacity");
@@ -3686,7 +3760,23 @@ function installElementExtensions(proto) {
     if (mode !== "open" && mode !== "closed") {
       throw new TypeError("Failed to execute 'attachShadow' on 'Element': The provided value '" + mode + "' is not a valid enum value of type ShadowRootMode.");
     }
-    if (elementShadowRootMap.get(this)) {
+    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasDisabledFeature === "function" && globalThis.__capsurf_hasDisabledFeature(this, "shadow")) {
+      if (typeof DOMException !== "undefined") {
+        throw new DOMException("Shadow root cannot be attached to this custom element because 'shadow' is disabled", "NotSupportedError");
+      }
+      const err = new Error("Shadow root cannot be attached to this custom element because 'shadow' is disabled");
+      err.name = "NotSupportedError";
+      throw err;
+    }
+    const existingSr = elementShadowRootMap.get(this);
+    if (existingSr) {
+      if (existingSr._declarative && existingSr.mode === mode) {
+        existingSr._declarative = false;
+        while (existingSr.firstChild) {
+          existingSr.removeChild(existingSr.firstChild);
+        }
+        return existingSr;
+      }
       if (typeof DOMException !== "undefined") {
         throw new DOMException("Shadow root cannot be created on a host which already hosts a shadow tree", "NotSupportedError");
       }
@@ -3939,12 +4029,6 @@ function installElementExtensions(proto) {
     configurable: true,
   });
 
-  Object.defineProperty(proto, "required", {
-    get: function () { return this.hasAttribute("required"); },
-    set: function (v) { if (v) this.setAttribute("required", ""); else this.removeAttribute("required"); },
-    configurable: true,
-  });
-
   Object.defineProperty(proto, "readOnly", {
     get: function () { return this.hasAttribute("readonly"); },
     set: function (v) { if (v) this.setAttribute("readonly", ""); else this.removeAttribute("readonly"); },
@@ -4105,7 +4189,7 @@ function installElementExtensions(proto) {
       e.name = "SyntaxError";
       throw e;
     }
-    if ((pos === "beforebegin" || pos === "afterend") && !this.parentNode) {
+    if ((pos === "beforebegin" || pos === "afterend") && (!this.parentNode || this.parentNode.nodeType === 9)) {
       if (typeof DOMException !== "undefined") {
         throw new DOMException("The element has no parent.", "NoModificationAllowedError");
       }
@@ -4119,24 +4203,33 @@ function installElementExtensions(proto) {
     const ctxNs = ctxNode && ctxNode.nodeType === 1 ? ctxNode.namespaceURI : "http://www.w3.org/1999/xhtml";
     let ctxTag = ctxNode && ctxNode.nodeType === 1 ? String(ctxNode.localName || ctxNode.tagName || "div") : "body";
     if (ctxTag.toLowerCase() === "html") ctxTag = "body";
-    let temp = null;
-    if (ctxNs === "http://www.w3.org/2000/svg" && typeof doc.createElementNS === "function") {
-      temp = doc.createElementNS("http://www.w3.org/2000/svg", ctxTag);
-    } else if (typeof doc.createElement === "function") {
-      temp = doc.createElement(ctxTag.toLowerCase());
-    }
-    if (!temp) return;
-    if (ctxNs === "http://www.w3.org/2000/svg" && typeof global !== "undefined" && typeof global.__capsurf_raw_setInnerHTML === "function") {
-      temp.innerHTML = String(text);
-    } else {
-      temp.innerHTML = String(text);
-    }
     const nodes = [];
-    let ch = temp.firstChild;
-    while (ch) {
-      const next = ch.nextSibling;
-      nodes.push(ch);
-      ch = next;
+    const ctxLower = ctxTag.toLowerCase();
+    const isHtmlRawCtx = (!ctxNs || ctxNs === "http://www.w3.org/1999/xhtml") && (
+      ctxLower === "script" || ctxLower === "style" || ctxLower === "title" ||
+      ctxLower === "textarea" || ctxLower === "xmp" || ctxLower === "iframe" ||
+      ctxLower === "noembed" || ctxLower === "noframes" || ctxLower === "plaintext" || ctxLower === "noscript"
+    );
+    if (isHtmlRawCtx) {
+      const s = String(text);
+      if (s.length > 0 && typeof doc.createTextNode === "function") {
+        nodes.push(doc.createTextNode(s));
+      }
+    } else {
+      let temp = null;
+      if (ctxNs === "http://www.w3.org/2000/svg" && ctxLower !== "foreignobject" && typeof doc.createElementNS === "function") {
+        temp = doc.createElementNS("http://www.w3.org/2000/svg", ctxTag);
+      } else if (typeof doc.createElement === "function") {
+        temp = doc.createElement(ctxLower);
+      }
+      if (!temp) return;
+      temp.innerHTML = String(text);
+      let ch = temp.firstChild;
+      while (ch) {
+        const next = ch.nextSibling;
+        nodes.push(ch);
+        ch = next;
+      }
     }
     if (pos === "beforebegin") {
       const parent = this.parentNode;

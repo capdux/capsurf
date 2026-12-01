@@ -144,18 +144,56 @@ function matchesSelector(el, sel) {
     return false;
   }
 
-  const parts = s.split(/\s+/);
-  if (parts.length > 1) {
-    if (!matchesSimpleSelector(el, parts[parts.length - 1])) return false;
-    let curr = el.parentNode;
-    let pIdx = parts.length - 2;
-    while (curr && pIdx >= 0) {
-      if (curr.nodeType === 1 && matchesSimpleSelector(curr, parts[pIdx])) {
-        pIdx--;
+  const tokens = s.replace(/\s*([>+~])\s*/g, " $1 ").trim().split(/\s+/);
+  if (tokens.length > 1) {
+    if (!matchesSimpleSelector(el, tokens[tokens.length - 1])) return false;
+    let curr = el;
+    let i = tokens.length - 2;
+    while (i >= 0) {
+      const tok = tokens[i];
+      if (tok === ">") {
+        i--;
+        if (i < 0) return false;
+        curr = curr.parentNode;
+        if (!curr || curr.nodeType !== 1 || !matchesSimpleSelector(curr, tokens[i])) return false;
+        i--;
+      } else if (tok === "+") {
+        i--;
+        if (i < 0) return false;
+        curr = curr.previousElementSibling;
+        if (!curr || curr.nodeType !== 1 || !matchesSimpleSelector(curr, tokens[i])) return false;
+        i--;
+      } else if (tok === "~") {
+        i--;
+        if (i < 0) return false;
+        let sib = curr.previousElementSibling;
+        let matched = false;
+        while (sib) {
+          if (sib.nodeType === 1 && matchesSimpleSelector(sib, tokens[i])) {
+            curr = sib;
+            matched = true;
+            break;
+          }
+          sib = sib.previousElementSibling;
+        }
+        if (!matched) return false;
+        i--;
+      } else {
+        let anc = curr.parentNode;
+        let matched = false;
+        while (anc) {
+          if (anc.nodeType === 1 && matchesSimpleSelector(anc, tok)) {
+            curr = anc;
+            matched = true;
+            break;
+          }
+          anc = anc.parentNode;
+        }
+        if (!matched) return false;
+        i--;
       }
-      curr = curr.parentNode;
     }
-    return pIdx < 0;
+    return true;
   }
 
   return matchesSimpleSelector(el, s);
@@ -290,43 +328,138 @@ Object.defineProperty(ParsedFragment.prototype, "lastChild", {
   configurable: true,
 });
 
-function ParsedElement(tagName, ownerDoc) {
+function ParsedElement(tagName, ownerDoc, namespaceURI) {
   this.nodeType = ELEMENT_NODE;
   const isHtml = !ownerDoc || ownerDoc.contentType === "text/html";
-  this.localName = String(tagName).toLowerCase();
-  this.tagName = isHtml ? String(tagName).toUpperCase() : this.localName;
+  const rawName = String(tagName);
+  const colonIdx = rawName.indexOf(":");
+  if (isHtml) {
+    this.localName = rawName.toLowerCase();
+    this.prefix = null;
+    this.tagName = rawName.toUpperCase();
+    this.namespaceURI = namespaceURI !== undefined ? namespaceURI : "http://www.w3.org/1999/xhtml";
+  } else {
+    if (colonIdx !== -1) {
+      this.prefix = rawName.slice(0, colonIdx);
+      this.localName = rawName.slice(colonIdx + 1);
+    } else {
+      this.prefix = null;
+      this.localName = rawName;
+    }
+    this.tagName = rawName;
+    this.namespaceURI = namespaceURI !== undefined ? (namespaceURI || null) : null;
+  }
   this.nodeName = this.tagName;
   this.ownerDocument = ownerDoc || null;
   this.parentNode = null;
   this._attrs = new Map();
   this._attrCases = new Map();
+  this._nsAttrs = new Map();
   this._children = [];
   registerParsedNode(this);
 }
 
 ParsedElement.prototype.getAttribute = function (name) {
-  const k = String(name).toLowerCase();
-  return this._attrs.has(k) ? this._attrs.get(k) : null;
+  const isHtml = !this.ownerDocument || this.ownerDocument.contentType === "text/html";
+  const k = isHtml ? String(name).toLowerCase() : String(name);
+  if (this._attrs.has(k)) return this._attrs.get(k);
+  if (!isHtml) {
+    const kl = k.toLowerCase();
+    if (this._attrs.has(kl)) return this._attrs.get(kl);
+  }
+  return null;
 };
 
 ParsedElement.prototype.setAttribute = function (name, value) {
-  const k = String(name).toLowerCase();
+  const isHtml = !this.ownerDocument || this.ownerDocument.contentType === "text/html";
+  const rawName = String(name);
+  const k = isHtml ? rawName.toLowerCase() : rawName;
   const val = String(value);
   this._attrs.set(k, val);
   if (!this._attrCases.has(k)) {
-    this._attrCases.set(k, String(name));
+    this._attrCases.set(k, rawName);
   }
 };
 
 ParsedElement.prototype.hasAttribute = function (name) {
-  const k = String(name).toLowerCase();
-  return this._attrs.has(k);
+  const isHtml = !this.ownerDocument || this.ownerDocument.contentType === "text/html";
+  const k = isHtml ? String(name).toLowerCase() : String(name);
+  if (this._attrs.has(k)) return true;
+  if (!isHtml) return this._attrs.has(k.toLowerCase());
+  return false;
 };
 
 ParsedElement.prototype.removeAttribute = function (name) {
-  const k = String(name).toLowerCase();
+  const isHtml = !this.ownerDocument || this.ownerDocument.contentType === "text/html";
+  const k = isHtml ? String(name).toLowerCase() : String(name);
   this._attrs.delete(k);
   this._attrCases.delete(k);
+};
+
+ParsedElement.prototype.setAttributeNS = function (ns, qname, value) {
+  const normNs = (ns === "" || ns === null || ns === undefined) ? "" : String(ns);
+  const rawName = String(qname);
+  const colonIdx = rawName.indexOf(":");
+  const local = colonIdx !== -1 ? rawName.slice(colonIdx + 1) : rawName;
+  const val = String(value);
+  if (!this._nsAttrs) this._nsAttrs = new Map();
+  this._nsAttrs.set(normNs + "\0" + local, { ns: normNs || null, qname: rawName, localName: local, value: val });
+  this._attrs.set(rawName, val);
+  if (!this._attrCases.has(rawName)) this._attrCases.set(rawName, rawName);
+};
+
+ParsedElement.prototype.getAttributeNS = function (ns, localName) {
+  const normNs = (ns === "" || ns === null || ns === undefined) ? "" : String(ns);
+  const key = normNs + "\0" + String(localName);
+  if (this._nsAttrs && this._nsAttrs.has(key)) {
+    return this._nsAttrs.get(key).value;
+  }
+  if (normNs === "") {
+    return this.getAttribute(localName);
+  }
+  return null;
+};
+
+ParsedElement.prototype.hasAttributeNS = function (ns, localName) {
+  const normNs = (ns === "" || ns === null || ns === undefined) ? "" : String(ns);
+  const key = normNs + "\0" + String(localName);
+  if (this._nsAttrs && this._nsAttrs.has(key)) return true;
+  if (normNs === "") return this.hasAttribute(localName);
+  return false;
+};
+
+ParsedElement.prototype.removeAttributeNS = function (ns, localName) {
+  const normNs = (ns === "" || ns === null || ns === undefined) ? "" : String(ns);
+  const key = normNs + "\0" + String(localName);
+  if (this._nsAttrs && this._nsAttrs.has(key)) {
+    const entry = this._nsAttrs.get(key);
+    this._nsAttrs.delete(key);
+    this._attrs.delete(entry.qname);
+    this._attrCases.delete(entry.qname);
+  }
+};
+
+ParsedElement.prototype.lookupNamespaceURI = function (prefix) {
+  const p = (prefix === undefined || prefix === null) ? "" : String(prefix);
+  let cur = this;
+  while (cur && cur.nodeType === ELEMENT_NODE) {
+    if (p === "") {
+      if (cur.hasAttribute && cur.hasAttribute("xmlns")) {
+        const v = cur.getAttribute("xmlns");
+        return v === "" ? null : v;
+      }
+      if (cur.namespaceURI && !cur.prefix) return cur.namespaceURI;
+    } else {
+      const attrName = "xmlns:" + p;
+      if (cur.hasAttribute && cur.hasAttribute(attrName)) {
+        const v = cur.getAttribute(attrName);
+        return v === "" ? null : v;
+      }
+      if (cur.namespaceURI && cur.prefix === p) return cur.namespaceURI;
+    }
+    cur = cur.parentNode;
+  }
+  return null;
 };
 
 ParsedElement.prototype.getAttributeNames = function () {
@@ -339,15 +472,43 @@ Object.defineProperty(ParsedElement.prototype, "attributes", {
     const byName = new Map();
     const map = {};
     if (this._attrs instanceof Map) {
+      const self = this;
       this._attrs.forEach((val, key) => {
         const name = (this._attrCases && this._attrCases.get(key)) || key;
-        const attr = {
-          name: name,
-          value: val,
-          nodeName: name,
-          nodeValue: val,
-          specified: true,
-        };
+        let nsUri = null;
+        let prefix = null;
+        let localName = name;
+        if (this._nsAttrs instanceof Map) {
+          this._nsAttrs.forEach((entry) => {
+            if (entry && entry.qname === name) {
+              nsUri = entry.ns || null;
+              localName = entry.localName || name;
+              const cIdx = name.indexOf(":");
+              prefix = cIdx !== -1 ? name.slice(0, cIdx) : null;
+            }
+          });
+        }
+        let attr;
+        if (typeof Attr === "function") {
+          attr = new Attr(name, val, self);
+          attr._ownerDocument = self.ownerDocument || null;
+          if (nsUri !== null) attr._namespaceURI = nsUri;
+          if (prefix !== null) attr._prefix = prefix;
+          if (localName !== name) attr._localName = localName;
+        } else {
+          attr = {
+            name: name,
+            value: val,
+            nodeName: name,
+            nodeValue: val,
+            namespaceURI: nsUri,
+            prefix: prefix,
+            localName: localName,
+            specified: true,
+            ownerElement: self,
+            ownerDocument: self.ownerDocument || null,
+          };
+        }
         map[items.length] = attr;
         items.push(attr);
         byName.set(String(key).toLowerCase(), attr);
@@ -690,26 +851,128 @@ ParsedElement.prototype.getElementById = function (id) {
 };
 
 ParsedElement.prototype.getElementsByTagName = function (tag) {
-  return this.querySelectorAll(tag);
+  const isHtml = !this.ownerDocument || this.ownerDocument.contentType === "text/html";
+  if (isHtml) return this.querySelectorAll(tag);
+  const q = String(tag);
+  const results = [];
+  function walk(node) {
+    const cs = node._children || [];
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i];
+      if (c.nodeType === ELEMENT_NODE) {
+        if (q === "*" || c.tagName === q) results.push(c);
+        walk(c);
+      }
+    }
+  }
+  walk(this);
+  return new NodeList(results);
+};
+
+ParsedElement.prototype.getElementsByTagNameNS = function (ns, localName) {
+  const targetNs = (ns === "" || ns === null || ns === undefined) ? null : String(ns);
+  const targetLocal = String(localName);
+  const results = [];
+  function walk(node) {
+    const cs = node._children || [];
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i];
+      if (c.nodeType === ELEMENT_NODE) {
+        const cNs = c.namespaceURI || null;
+        if ((ns === "*" || cNs === targetNs) && (targetLocal === "*" || c.localName === targetLocal)) {
+          results.push(c);
+        }
+        walk(c);
+      }
+    }
+  }
+  walk(this);
+  return new NodeList(results);
 };
 
 ParsedElement.prototype.getElementsByClassName = function (cls) {
   return this.querySelectorAll("." + cls);
 };
 
+function serializeHtmlNode(node) {
+  if (!node || typeof node !== "object") return "";
+  const nt = node.nodeType;
+  if (nt === 3) {
+    return String(node.data !== undefined ? node.data : (node.textContent || ""))
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\u00A0/g, "&nbsp;");
+  }
+  if (nt === 8) return "<!--" + String(node.data !== undefined ? node.data : (node.textContent || "")) + "-->";
+  if (nt === 10) return serializeXmlDoctype(node);
+  if (nt === 11) {
+    const cs = node.childNodes || node._children || [];
+    let out = "";
+    for (let i = 0; i < cs.length; i++) out += serializeHtmlNode(cs[i]);
+    return out;
+  }
+  if (nt === 1) {
+    const tag = String(node.localName || node.tagName || "div").toLowerCase();
+    let attrsStr = "";
+    if (node._attrs instanceof Map) {
+      node._attrs.forEach((val, key) => {
+        const origName = (node._attrCases && node._attrCases.get(key)) || key;
+        const v = String(val)
+          .replace(/&/g, "&amp;")
+          .replace(/"/g, "&quot;")
+          .replace(/\u00A0/g, "&nbsp;");
+        attrsStr += " " + origName + '="' + v + '"';
+      });
+    } else if (node.attributes) {
+      const attrs = node.attributes;
+      for (let i = 0; i < attrs.length; i++) {
+        const a = attrs[i];
+        if (!a) continue;
+        const v = String(a.value || "")
+          .replace(/&/g, "&amp;")
+          .replace(/"/g, "&quot;")
+          .replace(/\u00A0/g, "&nbsp;");
+        attrsStr += " " + a.name + '="' + v + '"';
+      }
+    }
+    if (HTML_VOID_TAGS.has(tag)) {
+      return "<" + tag + attrsStr + ">";
+    }
+    const rawText = tag === "script" || tag === "style" || tag === "xmp" || tag === "iframe" ||
+      tag === "noembed" || tag === "noframes" || tag === "plaintext" || tag === "noscript";
+    const cs = (tag === "template" && node.content && (!node._children || node._children.length === 0))
+      ? (node.content.childNodes || node.content._children || [])
+      : (node.childNodes || node._children || []);
+    let inner = "";
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i];
+      if (rawText && c && c.nodeType === 3) {
+        inner += String(c.data !== undefined ? c.data : (c.textContent || ""));
+      } else {
+        inner += serializeHtmlNode(c);
+      }
+    }
+    return "<" + tag + attrsStr + ">" + inner + "</" + tag + ">";
+  }
+  return "";
+}
+
 Object.defineProperty(ParsedElement.prototype, "outerHTML", {
   get: function () {
-    return serializeXmlNode(this, true);
+    const isHtml = !this.ownerDocument || this.ownerDocument.contentType === "text/html";
+    return isHtml ? serializeHtmlNode(this) : serializeXmlNode(this, true);
   },
   configurable: true,
 });
 
 Object.defineProperty(ParsedElement.prototype, "innerHTML", {
   get: function () {
+    const isHtml = !this.ownerDocument || this.ownerDocument.contentType === "text/html";
     const kids = this._children || [];
     let out = "";
     for (let i = 0; i < kids.length; i++) {
-      out += serializeXmlNode(kids[i]);
+      out += isHtml ? serializeHtmlNode(kids[i]) : serializeXmlNode(kids[i]);
     }
     return out;
   },
@@ -742,8 +1005,12 @@ Object.defineProperty(ParsedElement.prototype, "innerHTML", {
   configurable: true,
 });
 
+ParsedElement.prototype.getAttributeNode = function (name) {
+  return this.attributes.getNamedItem(name);
+};
+
 ParsedElement.prototype.lookupNamespaceURI = function (prefix) {
-  const p = prefix === "" || prefix === undefined ? null : String(prefix);
+  const p = (prefix === "" || prefix === undefined || prefix === null) ? null : String(prefix);
   if (p === "xml") return "http://www.w3.org/XML/1998/namespace";
   if (p === "xmlns") return "http://www.w3.org/2000/xmlns/";
   let n = this;
@@ -839,6 +1106,77 @@ ParsedElement.prototype.closest = function (sel) {
   }
   return null;
 };
+
+ParsedElement.prototype.cloneNode = function (deep) {
+  const doc = this.ownerDocument || null;
+  const clone = new ParsedElement(this.localName || this.tagName, doc);
+  clone.namespaceURI = this.namespaceURI;
+  const attrNames = this.getAttributeNames ? this.getAttributeNames() : [];
+  for (let i = 0; i < attrNames.length; i++) {
+    clone.setAttribute(attrNames[i], this.getAttribute(attrNames[i]));
+  }
+  if (deep && this._children && this._children.length) {
+    for (let i = 0; i < this._children.length; i++) {
+      const child = this._children[i];
+      if (!child) continue;
+      if (typeof child.cloneNode === "function") {
+        clone.appendChild(child.cloneNode(true));
+      } else if (child.nodeType === TEXT_NODE) {
+        const t = doc && typeof doc.createTextNode === "function"
+          ? doc.createTextNode(child.textContent || child.nodeValue || "")
+          : { nodeType: TEXT_NODE, nodeName: "#text", textContent: child.textContent || "", nodeValue: child.textContent || "", ownerDocument: doc, parentNode: clone };
+        clone.appendChild(t);
+      } else if (child.nodeType === COMMENT_NODE) {
+        const c = doc && typeof doc.createComment === "function"
+          ? doc.createComment(child.textContent || child.nodeValue || "")
+          : { nodeType: COMMENT_NODE, nodeName: "#comment", textContent: child.textContent || "", nodeValue: child.textContent || "", ownerDocument: doc, parentNode: clone };
+        clone.appendChild(c);
+      }
+    }
+  }
+  return clone;
+};
+
+Object.defineProperty(ParsedElement.prototype, Symbol.toStringTag, {
+  get: function () {
+    const t = String(this.localName || this.tagName || "").toLowerCase();
+    if (t === "div") return "HTMLDivElement";
+    if (t === "span") return "HTMLSpanElement";
+    if (t === "p") return "HTMLParagraphElement";
+    if (t === "a") return "HTMLAnchorElement";
+    if (t === "img") return "HTMLImageElement";
+    if (t === "input") return "HTMLInputElement";
+    if (t === "button") return "HTMLButtonElement";
+    if (t === "form") return "HTMLFormElement";
+    if (t === "select") return "HTMLSelectElement";
+    if (t === "option") return "HTMLOptionElement";
+    if (t === "textarea") return "HTMLTextAreaElement";
+    if (t === "label") return "HTMLLabelElement";
+    if (t === "iframe") return "HTMLIFrameElement";
+    if (t === "script") return "HTMLScriptElement";
+    if (t === "style") return "HTMLStyleElement";
+    if (t === "link") return "HTMLLinkElement";
+    if (t === "meta") return "HTMLMetaElement";
+    if (t === "title") return "HTMLTitleElement";
+    if (t === "head") return "HTMLHeadElement";
+    if (t === "body") return "HTMLBodyElement";
+    if (t === "html") return "HTMLHtmlElement";
+    if (t === "canvas") return "HTMLCanvasElement";
+    if (t === "template") return "HTMLTemplateElement";
+    if (t === "table") return "HTMLTableElement";
+    if (t === "tr") return "HTMLTableRowElement";
+    if (t === "td" || t === "th") return "HTMLTableCellElement";
+    if (t === "ul") return "HTMLUListElement";
+    if (t === "ol") return "HTMLOListElement";
+    if (t === "li") return "HTMLLIElement";
+    if (t === "br") return "HTMLBRElement";
+    if (t === "hr") return "HTMLHRElement";
+    if (t === "pre") return "HTMLPreElement";
+    if (/^h[1-6]$/.test(t)) return "HTMLHeadingElement";
+    return "HTMLElement";
+  },
+  configurable: true,
+});
 
 Object.defineProperty(ParsedElement.prototype, "type", {
   get: function () {
@@ -1136,6 +1474,13 @@ ParsedDocument.prototype.createCDATASection = function (data) {
   if (this.contentType === "text/html") {
     throw new DOMException("Operation is not supported for HTML documents.", "NotSupportedError");
   }
+  if (typeof CDATASection === "function") {
+    const node = new CDATASection(s);
+    node.ownerDocument = this;
+    node.parentNode = null;
+    registerParsedNode(node);
+    return node;
+  }
   const node = new ParsedText(s, this);
   node.nodeType = 4;
   node.nodeName = "#cdata-section";
@@ -1177,8 +1522,47 @@ ParsedDocument.prototype.getElementById = function (id) {
   return this.querySelector("#" + id);
 };
 
+ParsedDocument.prototype.createElementNS = function (ns, qname) {
+  return new ParsedElement(qname, this, ns ? String(ns) : null);
+};
+
 ParsedDocument.prototype.getElementsByTagName = function (tag) {
-  return this.querySelectorAll(tag);
+  if (this.contentType === "text/html") return this.querySelectorAll(tag);
+  const q = String(tag);
+  const results = [];
+  function walk(node) {
+    const cs = node._children || [];
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i];
+      if (c.nodeType === ELEMENT_NODE) {
+        if (q === "*" || c.tagName === q) results.push(c);
+        walk(c);
+      }
+    }
+  }
+  walk(this);
+  return new NodeList(results);
+};
+
+ParsedDocument.prototype.getElementsByTagNameNS = function (ns, localName) {
+  const targetNs = (ns === "" || ns === null || ns === undefined) ? null : String(ns);
+  const targetLocal = String(localName);
+  const results = [];
+  function walk(node) {
+    const cs = node._children || [];
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i];
+      if (c.nodeType === ELEMENT_NODE) {
+        const cNs = c.namespaceURI || null;
+        if ((ns === "*" || cNs === targetNs) && (targetLocal === "*" || c.localName === targetLocal)) {
+          results.push(c);
+        }
+        walk(c);
+      }
+    }
+  }
+  walk(this);
+  return new NodeList(results);
 };
 
 ParsedDocument.prototype.getElementsByClassName = function (cls) {
@@ -1234,7 +1618,7 @@ function parseDocument(str, mime) {
     );
   }
 
-  let input = typeof str === "string" ? str : String(str ?? "");
+  let input = (typeof str === "string" ? str : String(str ?? "")).replace(/\r\n?/g, "\n");
   const trimmed = input.replace(/^\uFEFF/, "").trim();
   const isHtml = type === "text/html";
   const compatMode = isHtml ? (/^<!doctype\s+html\s*>/i.test(trimmed) ? "CSS1Compat" : "BackCompat") : "CSS1Compat";
@@ -1357,6 +1741,11 @@ function parseDocument(str, mime) {
     // XML / SVG mode
     const tokenRegex = /<!--([\s\S]*?)-->|<!\[CDATA\[([\s\S]*?)\]\]>|<!doctype[^>]*>|<\?([\s\S]*?)\?>|<\/([a-zA-Z0-9_:-]+)\s*>|<([a-zA-Z0-9_:-]+)((?:\s+[^=>/\s]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^>\s]+))?)*)\s*(\/?)>/gi;
     let stack = [doc];
+    let nsStack = [{
+      "": null,
+      "xml": "http://www.w3.org/XML/1998/namespace",
+      "xmlns": "http://www.w3.org/2000/xmlns/"
+    }];
     let lastIndex = 0;
     let match;
 
@@ -1403,10 +1792,11 @@ function parseDocument(str, mime) {
           }
         }
       } else if (match[4] !== undefined) {
-        const endTag = match[4].toLowerCase();
+        const endTag = match[4];
         for (let i = stack.length - 1; i > 0; i--) {
-          if (stack[i].localName === endTag) {
+          if (stack[i].tagName === endTag || stack[i].localName === endTag.toLowerCase()) {
             stack.length = i;
+            nsStack.length = i;
             break;
           }
         }
@@ -1415,8 +1805,48 @@ function parseDocument(str, mime) {
         const attrStr = match[6] || "";
         const isSelfClosing = Boolean(match[7]);
 
-        const el = doc.createElement(tagName);
-        applyAttributes(el, attrStr);
+        const scope = Object.assign({}, nsStack[nsStack.length - 1]);
+        const nsDecls = [];
+        const otherAttrs = [];
+        if (attrStr) {
+          const attrRegex = /([a-zA-Z0-9_:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+          let am;
+          while ((am = attrRegex.exec(attrStr)) !== null) {
+            const name = am[1];
+            const val = unescapeEntities(am[2] !== undefined ? am[2] : (am[3] !== undefined ? am[3] : (am[4] !== undefined ? am[4] : "")));
+            if (name === "xmlns") {
+              scope[""] = val === "" ? null : val;
+              nsDecls.push([name, val]);
+            } else if (name.startsWith("xmlns:")) {
+              const pfx = name.slice(6);
+              scope[pfx] = val === "" ? null : val;
+              nsDecls.push([name, val]);
+            } else {
+              otherAttrs.push([name, val]);
+            }
+          }
+        }
+
+        const colonIdx = tagName.indexOf(":");
+        const elPrefix = colonIdx !== -1 ? tagName.slice(0, colonIdx) : "";
+        const elNs = scope[elPrefix] !== undefined ? scope[elPrefix] : null;
+        const el = doc.createElementNS(elNs, tagName);
+
+        for (let i = 0; i < nsDecls.length; i++) {
+          el.setAttributeNS("http://www.w3.org/2000/xmlns/", nsDecls[i][0], nsDecls[i][1]);
+        }
+        for (let i = 0; i < otherAttrs.length; i++) {
+          const aName = otherAttrs[i][0];
+          const aVal = otherAttrs[i][1];
+          const aColon = aName.indexOf(":");
+          if (aColon !== -1) {
+            const aPrefix = aName.slice(0, aColon);
+            const aNs = scope[aPrefix] !== undefined ? scope[aPrefix] : null;
+            el.setAttributeNS(aNs, aName, aVal);
+          } else {
+            el.setAttribute(aName, aVal);
+          }
+        }
 
         if (stack.length === 1) {
           el.parentNode = doc;
@@ -1424,11 +1854,13 @@ function parseDocument(str, mime) {
           doc.documentElement = el;
           if (!isSelfClosing) {
             stack.push(el);
+            nsStack.push(scope);
           }
         } else {
           stack[stack.length - 1].appendChild(el);
           if (!isSelfClosing) {
             stack.push(el);
+            nsStack.push(scope);
           }
         }
       }
@@ -1469,9 +1901,19 @@ function DOMParser() {}
 
 DOMParser.prototype.parseFromString = function (str, mimeType) {
   const doc = parseDocument(str, mimeType);
-  if (doc && typeof location !== "undefined" && location && location.href && location.href !== "about:blank") {
-    doc.URL = String(location.href);
-    doc.documentURI = String(location.href);
+  const realmWin = (this && this._realmWindow) || null;
+  let realmUrl = "";
+  if (realmWin && realmWin.location && realmWin.location.href && realmWin.location.href !== "about:blank") {
+    realmUrl = String(realmWin.location.href);
+  } else if (realmWin && realmWin.document && realmWin.document.URL && realmWin.document.URL !== "about:blank") {
+    realmUrl = String(realmWin.document.URL);
+  } else if (typeof location !== "undefined" && location && location.href && location.href !== "about:blank") {
+    realmUrl = String(location.href);
+  }
+  if (doc && realmUrl) {
+    doc.URL = realmUrl;
+    doc.documentURI = realmUrl;
+    doc.baseURI = realmUrl;
   }
   return doc;
 };

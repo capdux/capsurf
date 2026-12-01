@@ -251,11 +251,23 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
       if (j >= s.length || !/[a-zA-Z_-]/.test(s[j])) return null;
       while (j < s.length && /[a-zA-Z0-9_-]/.test(s[j])) j++;
       const pName = s.slice(i, j).toLowerCase();
+      let chainedPseudoOk = false;
       if (seenTerminalPseudoEl) {
         const allowChain = (isDouble && (
           (pName === "::column" && (lastPseudoEl === "::before" || lastPseudoEl === "::after")) ||
           (pName === "::marker" && (lastPseudoEl === "::before" || lastPseudoEl === "::after")) ||
           (pName === "::scroll-marker" && lastPseudoEl === "::column")
+        )) || (!isDouble && lastPseudoEl.startsWith("::-webkit-scrollbar") && (
+          pName === ":hover" || pName === ":active" || pName === ":focus" ||
+          pName === ":horizontal" || pName === ":vertical" || pName === ":decrement" || pName === ":increment" ||
+          pName === ":start" || pName === ":end" || pName === ":double-button" || pName === ":single-button" ||
+          pName === ":no-button" || pName === ":corner-present" || pName === ":window-inactive"
+        )) || (!isDouble && lastPseudoEl === "::selection" && (
+          pName === ":window-inactive"
+        )) || (!isDouble && lastPseudoEl === "::scroll-marker" && (
+          pName === ":target-current"
+        )) || (!isDouble && (lastPseudoEl === "::before" || lastPseudoEl === "::after") && (
+          pName === ":is" || pName === ":where"
         )) || (!isDouble && lastPseudoEl === "::file-selector-button" && (
           pName === ":hover" || pName === ":focus" || pName === ":active" || pName === ":focus-visible" || pName === ":focus-within" ||
           pName === ":is" || pName === ":where"
@@ -278,12 +290,13 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
           lastPseudoEl === "::view-transition-old"
         ) && pName === ":only-child");
         if (!allowChain) return null;
+        chainedPseudoOk = true;
       }
       if (seenPart && PART_DISALLOWED_PSEUDOS.has(pName)) return null;
       if (isDouble) {
-        if (inFunc || !KNOWN_PSEUDO_ELEMENTS.has(pName)) return null;
+        if (inFunc || (!KNOWN_PSEUDO_ELEMENTS.has(pName) && !(pName.startsWith("::-webkit-") && pName !== "::-webkit-autofill"))) return null;
       } else {
-        if (!KNOWN_PSEUDO_CLASSES.has(pName)) return null;
+        if (!KNOWN_PSEUDO_CLASSES.has(pName) && !chainedPseudoOk) return null;
       }
       if (j < s.length && s[j] === "(") {
         if (pName === "::view-transition" || pName === ":current") return null;
@@ -529,9 +542,38 @@ function validateSelector(selector) {
   return res;
 }
 
-function isPurePseudoElementSelector(s) {
-  return /::(before|after|selection|marker|placeholder|first-line|first-letter)$/i.test(s) ||
-         /:(before|after|first-line|first-letter)$/i.test(s);
+function hasTopLevelPseudoElement(sel) {
+  let dp = 0, db = 0, q = "";
+  for (let i = 0; i < sel.length; i++) {
+    const ch = sel[i];
+    if (q) {
+      if (ch === "\\" && i + 1 < sel.length) { i++; continue; }
+      if (ch === q) q = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") { q = ch; continue; }
+    if (ch === "(") { dp++; continue; }
+    if (ch === ")") { if (dp > 0) dp--; continue; }
+    if (ch === "[") { db++; continue; }
+    if (ch === "]") { if (db > 0) db--; continue; }
+    if (dp === 0 && db === 0 && ch === ":") {
+      if (sel[i + 1] === ":") return true;
+      const rest = sel.slice(i + 1).toLowerCase();
+      if (/^(?:before|after|first-line|first-letter)(?![a-z0-9_-])/.test(rest)) return true;
+    }
+  }
+  return false;
+}
+
+function stripPseudoElementSelectors(s) {
+  const parts = splitTopLevelSelectorList(s);
+  if (!parts) return s;
+  const kept = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i].trim();
+    if (p && !hasTopLevelPseudoElement(p)) kept.push(p);
+  }
+  return kept.join(", ");
 }
 
 function wrapQuerySelector(origFn) {
@@ -539,22 +581,25 @@ function wrapQuerySelector(origFn) {
     if (arguments.length === 0) throw new TypeError("querySelector: 1 argument required");
     const s = String(sel).trim();
     validateSelector(s);
-    if (isPurePseudoElementSelector(s)) {
+    const eff = stripPseudoElementSelectors(s);
+    if (!eff) {
       return null;
     }
-    if ((s.includes(":checked") || s.includes(":scope") || s.includes("&") || s.includes(":has(") ||
-         (s.includes("[") && (s.includes("\\") || s.includes("\0"))) ||
-         ((this === document || this.nodeType === 11) && /:(?:first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(s))) &&
+    const docForId = this.nodeType === 9 ? this : (this.ownerDocument || null);
+    if ((eff.includes(":checked") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
+         (docForId && docForId._capsurfIdDirty && eff.includes("#")) ||
+         (eff.includes("[") && (eff.includes("\\") || eff.includes("\0"))) ||
+         ((this === document || this.nodeType === 11) && /:(?:first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(eff))) &&
         typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
       const scopeEl = this === document ? (document.documentElement || document) : this;
       const found = findInSubtree(this, function (el) {
         const up = typeof upgradeElement === "function" ? upgradeElement(el) : el;
-        return matchesElementSelector(up, s, scopeEl, true);
+        return matchesElementSelector(up, eff, scopeEl, true);
       }, true);
       return found ? (typeof upgradeElement === "function" ? upgradeElement(found) : found) : null;
     }
     if (origFn) {
-      const res = origFn.call(this, s);
+      const res = origFn.call(this, eff);
       return typeof upgradeElement === "function" ? upgradeElement(res) : res;
     }
     return null;
@@ -566,17 +611,20 @@ function wrapQuerySelectorAll(origFn) {
     if (arguments.length === 0) throw new TypeError("querySelectorAll: 1 argument required");
     const s = String(sel).trim();
     validateSelector(s);
-    if (isPurePseudoElementSelector(s)) {
+    const eff = stripPseudoElementSelectors(s);
+    if (!eff) {
       return new NodeList([]);
     }
-    if ((s.includes(":checked") || s.includes(":scope") || s.includes("&") || s.includes(":has(") ||
-         (s.includes("[") && (s.includes("\\") || s.includes("\0"))) ||
-         ((this === document || this.nodeType === 11) && /:(?:first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(s))) &&
+    const docForId = this.nodeType === 9 ? this : (this.ownerDocument || null);
+    if ((eff.includes(":checked") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
+         (docForId && docForId._capsurfIdDirty && eff.includes("#")) ||
+         (eff.includes("[") && (eff.includes("\\") || eff.includes("\0"))) ||
+         ((this === document || this.nodeType === 11) && /:(?:first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(eff))) &&
         typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
       const scopeEl = this === document ? (document.documentElement || document) : this;
       const matched = findInSubtree(this, function (el) {
         const up = typeof upgradeElement === "function" ? upgradeElement(el) : el;
-        return matchesElementSelector(up, s, scopeEl, true);
+        return matchesElementSelector(up, eff, scopeEl, true);
       }, false);
       const out = [];
       for (let i = 0; i < matched.length; i++) {
@@ -586,7 +634,7 @@ function wrapQuerySelectorAll(origFn) {
     }
     let raw = null;
     if (origFn) {
-      raw = origFn.call(this, s);
+      raw = origFn.call(this, eff);
     }
     const list = [];
     if (raw && raw.length) {

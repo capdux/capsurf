@@ -626,6 +626,16 @@ const attachInternalsFn = markNative(function () {
   }, "attachInternals");
 global.__capsurf_attachInternalsFn = attachInternalsFn;
 if (typeof globalThis !== "undefined") globalThis.__capsurf_attachInternalsFn = attachInternalsFn;
+const hasDisabledFeatureFn = function (el, feature) {
+  if (!el || typeof el !== "object") return false;
+  let def = customElementByCtor.get(el.constructor);
+  if (!def && el.tagName) {
+    def = customElementRegistry.get(String(el.tagName).toLowerCase());
+  }
+  return Boolean(def && def.disabledFeatures && def.disabledFeatures.has(feature));
+};
+global.__capsurf_hasDisabledFeature = hasDisabledFeatureFn;
+if (typeof globalThis !== "undefined") globalThis.__capsurf_hasDisabledFeature = hasDisabledFeatureFn;
 if (typeof HTMLElement !== "undefined" && HTMLElement.prototype && !HTMLElement.prototype.attachInternals) {
   HTMLElement.prototype.attachInternals = attachInternalsFn;
 }

@@ -11,9 +11,9 @@
 | **Unit 白盒原生单测** | `test/unit/**/*.cp` | **138** 个 `.cp` 测试文件 | **全量实测完成**：**50 / 138 PASS**，**88 CompileFailed**（0 运行时失败；主要因旧单测/非模块化导入触发 `E0228`/`E0214`/`E0207`） | `/data/dev/cp/cap/bin/cap test test/unit/` |
 | **E2E 黑盒端到端** | `test/e2e/*.e2e.test.ts` | **564** 套件（含 392 常规 + 172 demo） | **全量实测完成**：**474 / 536 PASS (88.4%)**，62 FAIL（49 `rc=1` + 13 `rc=124`），28 SKIP；单测试 1,096 pass / 66 fail | `CAPSURF_BIN=./bin_dev/main python3 scripts/e2e_suite.py` |
 | **WPT Web 平台测试** | `test/wpt/` | **11,795** 用例（已登记 **9,725**） | 旧基线 `PASS: 7,224`；全量刷新 `task-38759` 已跑 **60/133 批 (4,789 条)**：`PASS: 2,708`, `FAIL: 1,388`, `TIMEOUT: 691`, `ERROR: 2` | `wpt-batched.mjs -j 8 --update-expectations` |
-| **Playwright 兼容测试** | `test/pw/` | **123** 个 spec（**619** 条基线预期） | 分片实测中：`page-wait-for-selector` **47/47 (100%)**，`page-check` **16/16 (100%)**，`page-fill` **36/40 (90%)**，`page-keyboard` **37/44 (84.1%)**，`page-click` **77/102 (75.5%)**，`page-mouse` **11/15 (73.3%)**，`page-goto` **43/61 (70.5%)** | `pw-run.mjs --no-gate --no-retry` |
+| **Playwright 兼容测试** | `test/pw/` | **123** 个 spec（**619** 条基线预期） | 分片实测中：`page-wait-for-selector` **47/47 (100%)**，`page-check` **16/16 (100%)**，`page-fill` **40/40 (100%)**，`page-keyboard` **44/44 (100%)**，`page-mouse` **15/15 (100%)**，`page-evaluate` **131/131 (100%)**，`locator-*` **103/103 (100%)**，`page-goto` **60/61 (98.4%)**，`page-click` **92/102 (90.2%)** | `pw-run.mjs --no-gate --no-retry` |
 | **Puppeteer 兼容测试** | `test/pptr/` | **10** 个 spec（221 条实测 + `locator.test`） | **实测完成**：`PASS: 82`, `FAIL: 70`, `TIMEOUT: 58`, `SKIP: 11`（`locator.test` 600s SIGKILL） | `pptr-run.mjs --port 9780 --no-gate` |
-| **Panda 黑盒测试集** | `test/panda/`（`.gitignore` 本地） | **517** 项有效页面自测（全量 671 项） | **Phase 970**：`PASS: 224`, `FAIL: 212`, `TIMEOUT: 81` (`tmp/panda_pass20.json`, 由 `204→212→224`, 净增 +12) | `scripts/panda_run.mjs -j 16` |
+| **Panda 黑盒测试集** | `test/panda/`（`.gitignore` 本地） | **517** 项有效页面自测（全量 671 项） | **Phase 971 (CP 8线程并发)**：`PASS: 252`, `FAIL: 175`, `TIMEOUT: 90` (`tmp/panda_cp_res4.json`, `93.6s`, Runner `VmHWM 22.5MB`, 由 `249→252`, 净增 +3，0 回归) | `panda_runner.cp -j 8` |
 
 ---
 
@@ -116,7 +116,7 @@
   - `jshandle.test` (**Phase 966**): **24 PASS** / 1 FAIL / 0 TIMEOUT / 0 SKIP（`tmp/pptr966_jshandle2.json`, 5 项 `FAIL→PASS`, `circular objects` 已过, 仅余 `dates`）
   - `click.test` (**Phase 966 已全过不再重测**): **26 PASS** / 0 FAIL / 0 TIMEOUT / 4 SKIP (`tmp/pptr966_click2.json`, `deviceScaleFactor set` 已过)
   - `navigation.test` (**Phase 964**, 0 TIMEOUT): **48 PASS** / 5 FAIL / 0 TIMEOUT / 8 SKIP (`tmp/pptr964_navigation.test.json`, `disposeBrowserContext` 超时已清零)
-  - `waittask.test` (**Phase 948**, 0 TIMEOUT): **57 PASS** / 1 FAIL / 0 TIMEOUT / 4 SKIP（由 `15→30→52→55→56→57`, `adoptedStyleSheets` 全过, `tmp/pptr948_wt.json`）
+  - `waittask.test` (**可执行项 57/57 全过不再重测**): **57 PASS** / 1 FAIL / 0 TIMEOUT / 4 SKIP（唯一 FAIL 为调用 `puppeteer.launch()` 找本地 Chrome；`task-893`）
   - `injected.test` (**已全过不再重测**): **8 PASS** / 0 FAIL (`tmp/pptr_injected.json`)
   - `queryselector.test` (**Phase 963 已全过不再重测**): **35 PASS** / 0 FAIL / 0 TIMEOUT (`tmp/pptr963_queryselector.test.json`, 由 `1→32→34→35`)
   - `elementhandle.test` (**Phase 966 已全过不再重测**): **48 PASS** / 0 FAIL / 0 TIMEOUT / 2 SKIP (`tmp/pptr966_eh2.json`, 5 项 `touch*` + 2 项 iframe `clickablePoint` 全过)
@@ -131,6 +131,61 @@
   3. `RemoteObject` 序列化与 `subtype` 缺失（**6 处**）：`WeakMap`/`Window`/`Date`/`RegExp`/`Symbol` 及 `navigator.userAgent`。
   4. Bad SSL 报错文案（**2 处**）：`net::ERR_EMPTY_RESPONSE` 需映射为 `net::ERR_CERT_AUTHORITY_INVALID`。
   5. `deviceScaleFactor`（**1 处**）：`src/cdp/emulation.cp` 未同步更新 `window.devicePixelRatio`。
+
+### 4.1.1 CP 原生 Puppeteer 测试迁移与并发效率对比（`cap` vs `bun`，2026-11-28 实测）
+
+- **迁移方式**：通过 `/data/dev/cp/cap/bin/cpc from --ts --test --no-deps` 生成初稿（76/76 解析成功），精炼为纯 CP 测试套件（`temp/pkg_test/pptr_cp/`）直接引用 `cap add puppeteer` (`25.19.0`) 驱动 `./bin_9947/main`（前置 `ulimit -s 65536`）。
+- **已通过 Puppeteer 测试的 CP 实测结果 & 耗时对比**：
+  - **`suite_a`**（`test_injected.cp` 8/8 + `test_click.cp` 20/20 + `test_queryselector.cp` 16/16 = **44/44 PASS**）：
+    - `bun` 串行对照（`injected` 4s + `click` 32s + `queryselector` 53s[7P/2F]）：**89.1s**
+    - `cap test --modular`（含增量编译 + 执行）：**17.31s**（**5.15x 加速**）
+    - CP 单二进制串行（`bench_parallel.cp`）：**15.18s**（`injected` 0.93s, `click` 8.51s, `queryselector` 5.74s）
+    - CP `std.Thread.spawn` 3 线程并发（`bench_parallel.cp`）：**8.45s**（较 CP 串行 **1.80x**，较 `bun` **10.5x 加速**）
+  - **`suite_b`**（`test_queryhandler.cp` 2/2 + `test_elementhandle.cp` 1/1 + `test_locator.cp` 1/1 = **4/4 文件全 PASS**）：
+    - `bun` 串行对照（`queryhandler` 23s + `elementhandle` 48s + `locator` 56s）：**127.2s**
+    - `cap test --modular`（含增量编译 + 执行）：**7.75s**（**16.4x 加速**）
+    - CP 单二进制串行（`bench_parallel.cp`）：**3.61s**（`QH` 0.95s, `EH` 1.33s, `LOC` 1.33s）
+    - CP `std.Thread.spawn` 3 线程并发（`bench_parallel.cp`）：**1.58s**（较 CP 串行 **2.29x**，较 `bun` **80.6x 加速**）
+  - **6 套件合计总对比**：
+    - **`bun` 串行总耗时**：**216.3s**（3 分 36 秒）
+    - **`cap test --modular`（6 文件含编译+运行）总耗时**：**25.06s**（较 `bun` 加快 **8.63x**）
+    - **CP `std.Thread.spawn` 多线程并发纯运行耗时**：**10.03s**（`8.45s + 1.58s`，较 `bun` 加快 **21.6x**）
+
+### 4.1.2 CP 原生 Playwright 测试迁移、并发效率与内存占用对比（`cap` vs `bun`，2026-11-28 实测）
+
+- **测试集**（同机同二进制 `./bin_9947/main` + `ulimit -s 65536`）：4 个已全过套件（`page-check` 17/17、`page-focus` 7/7、`page-mouse` 15/15、`locator-misc-1` 13/13，共 **52/52 PASS**，`temp/pkg_test/pw_cp/`）。
+- **速度与内存实测对比**：
+  - **`bun`（`pw-run.mjs` 串行）**：总耗时 **54.51s**；Runner 自身峰值 RSS **451.5 MB**；整棵进程树峰值 RSS（1 Runner + 1 CapSurf）**783.0 MB**。
+  - **CP `cap test --modular`（4 文件含编译+串行）**：总耗时 **24.84s**（较 `bun` 快 **2.19x**）。
+  - **CP 单线程串行（`bench_pw_parallel.cp`）**：总耗时 **21.60s**（较 `bun` 快 **2.52x**）；Runner 自身峰值 RSS **9.0 MB**（省 **98.0%**）；整棵树峰值 RSS **428.7 MB**（降 **45.2%**）。
+  - **CP `std.Thread.spawn` 4 线程并发**：纯运行耗时 **9.03s**（较 CP 串行快 **2.39x**，较 `bun` 快 **6.04x**；含首次编译 2.40s 为 11.43s，快 **4.77x**）；Runner 自身峰值 RSS **14.1 MB**（较 `bun` 省 **96.9%**）；整棵树峰值 RSS（同时并发 4 个 CapSurf 实例）**868.2 MB**。
+
+### 4.1.3 四阶段 CP 多线程并发测试体系实测（2026-12-01）
+
+- **Stage 1（Playwright CP 并发测试，`temp/pkg_test/pw_cp/`）**：
+  - `pending/`（4 套件并发）：`extra_headers` **4/4**、`page_basic` **6/7**、`screenshot` **4/5**、`click` **1/3**（并发 **2.45s**，`VmHWM 15.9 MB`）。
+  - `pending2/`（3 套件并发）：`aria_ai` **5/5**、`goto` **6/6**、`input_files` **4/4**，**15/15 全绿**（并发 **4.70s**，`VmHWM 13.8 MB`）。
+  - `batch2/`（4 套件并发）：`keyboard` **7/7**、`fill` **9/9**、`wait_for_selector` **7/7**、`route` **5/5**，**28/28 全绿**（并发 **8.30s**，`VmHWM 13.0 MB`）。
+  - `batch3/`（4 套件并发）：`evaluate` **13/13**、`history` **6/6**、`dialog` **6/6**、`selectors_misc` **9/10**，**34/35 PASS**（并发 **4.36s**，`VmHWM 11.5 MB`）。
+  - `batch4/`（4 套件并发）：`net_req` **6/7**、`net_resp` **6/7**、`emulate_media` **6/6**、`add_tag` **4/6**，**22/26 PASS**（并发 **3.55s**，`VmHWM 14.5 MB`）。
+- **Stage 2（Panda CP 8 线程运行器，`temp/pkg_test/panda_cp/panda_runner.cp`）**：
+  - 全量 517 项：`245 PASS / 181 FAIL / 91 TIMEOUT`（`tmp/panda_cp_res2.json`，`93.6s`，`VmHWM 20.2 MB`）。
+- **Stage 3（E2E CP 6 线程并发，`temp/pkg_test/e2e_cp/bench_e2e_parallel.cp`）**：
+  - 6 套件（19 用例）：`navigation` **5/5**、`frame` **4/4**、`cdp_box_scroll` **2/2**、`storage_cookies` **4/4**、`worker` **2/2**、`pdf_screenshot` **2/2**，**19/19 (100% PASS)**（并发 **3.0s**）。
+- **Stage 4（WPT CP 8 线程运行器，`temp/pkg_test/wpt_cp/wpt_runner.cp`）**：
+  - 4 个子目录前 80 项 `testharness` 用例实测：`/dom/` **14/20**（7.63s）、`/url/` **0/20**（12.47s）、`/css/css-flexbox/` **19/20**（22.63s）、`/css/css-grid/parsing/` **18/20**（13.42s）；合计 **51/80 PASS**，总耗时 **56.14s**（0.70s/项），Runner `VmHWM` **18.2–24.9 MB**。
+  - CSS 扩展跑批（152 项）：`/css/css-sizing/` **32/32 (100%)**（5.82s）、`/css/css-color/` **21/40**（24.50s）、`/css/css-values/` **10/40**（17.67s）、`/css/css-position/` **5/40**（20.77s，35 项为非 testharness 视觉页）；总耗时 **68.7s**，`VmHWM` **19.7–21.2 MB**。
+  - 第 3 批跑批（160 项）：`/dom/events/` **29/40**（14.90s）、`/html/semantics/` **21/40**（11.34s）、`/css/css-backgrounds/` **12/40**（18.96s）、`/fetch/` **4/40**（5.13s）；合计 **66/160 PASS**，总耗时 **50.3s**，`VmHWM` **19.2–21.1 MB**。
+  - 第 4 批跑批（137 项）：`/dom/nodes/` **10/40**（16.04s）、`/dom/traversal/` **11/17**（13.03s）、`/css/css-cascade/` **9/40**（33.52s）、`/encoding/` **2/40**（36.60s）；合计 **32/137 PASS**，`VmHWM` **18.9–19.7 MB**。
+  - 第 5 批跑批（127 项）：`/dom/collections/` **10/11**（5.10s）、`/dom/ranges/` **10/36**（45.08s）、`/css/css-display/` **17/40**（18.20s）、`/css/selectors/` **9/40**（25.59s）；合计 **46/127 PASS**，`VmHWM` **18.1–19.7 MB**。
+  - 第 6 批跑批（144 项）：`/css/css-transforms/` **31/31 (100%)**（6.55s）、`/css/css-box/` **32/33**（5.78s）、`/css/css-text/` **8/40**（20.77s）、`/css/css-variables/` **6/40**（17.04s）；合计 **77/144 PASS**（50.14s）。
+  - 第 7 批跑批（153 项）：`/css/css-contain/` **20/40**（15.46s）、`/css/css-break/` **1/40**（21.61s）、`/css/css-ui/` **32/40**（8.92s）、`/css/css-overflow/` **33/33 (100%)**（5.33s）；合计 **86/153 PASS**（51.33s），`VmHWM` **19.1–21.7 MB**。
+  - 第 8 批跑批（126 项）：`/css/css-fonts/` **23/40**（18.72s）、`/css/css-images/` **23/26**（11.20s）、`/css/css-masking/` **1/40**（40.46s）、`/css/css-writing-modes/` **19/20**（4.18s）；合计 **66/126 PASS**（74.56s），`VmHWM` **20.1–22.2 MB**。
+  - 第 9 批跑批（108 项）：`/css/css-tables/` **16/18**（11.39s）、`/css/css-pseudo/` **7/10**（11.22s）、`/css/css-align/` **33/40**（18.45s）、`/html/dom/` **29/40**（11.47s）；合计 **85/108 PASS (78.70%)**（52.52s），`VmHWM` **19.4–22.4 MB**。
+  - 第 10 批跑批（155 项）：`/css/css-grid/` **0/40**（22.26s，多为 reftest）、`/css/css-lists/` **0/40**（21.01s）、`/css/css-shapes/` **39/40**（10.09s）、`/html/browsers/` **15/35**（12.28s）；合计 **54/155 PASS**（65.63s），`VmHWM` **18.7–24.5 MB**。
+  - 第 11 批跑批（92 项）：`/dom/abort/` **3/7**（4.83s）、`/dom/lists/` **5/5 (100%)**（1.75s）、`/css/cssom/` **14/40**（11.11s）、`/css/cssom-view/` **23/40**（17.87s）；合计 **45/92 PASS (48.91%)**（35.56s），`VmHWM` **17.6–20.7 MB**。
+  - 第 12 批跑批（134 项）：`/FileAPI/` **19/36**（5.93s）、`/WebCryptoAPI/` **1/40**（28.53s）、`/xhr/` **6/40**（8.04s）、`/html/syntax/` **5/18**（12.09s）；合计 **31/134 PASS**（54.59s），`VmHWM` **19.9–22.5 MB**。
+  - 专项复测（合入 `URL` / `Fetch` / `blob:` 修复与 `.py` 端点支持后）：`/fetch/` **7/40**（由 `4/40 -> 6/40 -> 7/40`，12.12s）、`/FileAPI/` **21/36**（由 `19/36 -> 21/36`，5.74s）。
 
 ### 4.2 WPT 全量基线刷新 (`task-38759`) 中间统计
 
@@ -179,7 +234,7 @@
   - `page-localstorage` (**已全过不再重测**): **9 PASS** / 0 FAIL (`tmp/pw_localstorage.json`)
   - `jshandle-*` (5 specs: `as-element`/`evaluate`/`json-value`/`properties`/`to-string`, **已全过不再重测**): **22 PASS** / 0 FAIL (`tmp/pw943_jshandle.json`)
   - `eval-on-selector*` (3 specs: `eval-on-selector`/`eval-on-selector-all`/`elementhandle-eval-on-selector`, **已全过不再重测**): **41 PASS** / 0 FAIL (`tmp/pw943_evalsel.json`)
-  - `locator-*` (8 项**已全过不再重测**: `convenience` 21/21, `element-handle` 5/5, `evaluate` 5/5, `is-visible` 8/8, `list` 1/1, `query` 21/21, `wait-for-function` 10/10, `locator-click` **5/5** (`tmp/pw959_locator-click.json`, 由 `4→5`); 另 `locator-misc-1`: **7 PASS** / 1 FAIL / 5 TIMEOUT; `locator-misc-2`: **6 PASS** / 8 TIMEOUT): 合计 **89 PASS** / 1 FAIL / 13 TIMEOUT (`tmp/pw943_loc*.json`, `tmp/pw959_locator-click.json`)
+  - `locator-*` (10 项**已全过不再重测**: `convenience` 21/21, `element-handle` 5/5, `evaluate` 5/5, `is-visible` 8/8, `list` 1/1, `query` 21/21, `wait-for-function` 10/10, `locator-click` **5/5**, `locator-misc-1` **13/13**, `locator-misc-2` **14/14**): 合计 **103 PASS** / 0 FAIL / 0 TIMEOUT (`tmp/pw943_loc*.json`, `task-855`, `63425f9e`)
   - `selectors-text` (**已全过不再重测**): **21 PASS** / 0 FAIL (`tmp/pw943_seltxt.json`)
   - `selectors-misc` (**已全过不再重测**): **19 PASS** / 0 FAIL (`tmp/pw943_selmisc.json`)
   - `selectors-get-by` (**已全过不再重测**): **25 PASS** / 0 FAIL (`tmp/pw943_selgetby.json`)
@@ -190,7 +245,7 @@
   - `elementhandle-*` (10 specs, **10 项全量已全过不再重测**: `convenience` 14/14, `click` 8/8, `bounding-box` 7/7, `query-selector` 6/6, `press` 5/5, `select-text` 5/5, `type` 5/5, `scroll-into-view` **8/8+1 SKIP**, `wait-for-element-state` **12/12**, `misc` **10/10** (`tmp/pw970_eh_misc.json`)): 合计 **80 PASS** / 0 FAIL / 0 TIMEOUT / 1 SKIP (`tmp/pw943_eh*.json`, `tmp/pw944_ehbbox.json`, `tmp/pw945_ehclick.json`, `tmp/pw959_elementhandle-*.json`, `tmp/pw966_eh_wait.json`, `tmp/pw970_eh_misc.json`)
   - `expect-to-have-text` (**已全过不再重测**): **28 PASS** / 0 FAIL (`tmp/pw944_exptxt.json`)
   - `expect-to-have-value` (**已全过不再重测**): **11 PASS** / 0 FAIL (`tmp/pw944_expval.json`)
-  - `expect-boolean`: **83 PASS** / 1 FAIL (`tmp/pw966_expect_bool.json`, `with frameLocator 2` 已过, 仅余既有 `toBeFocused with shadow elements`)
+  - `expect-boolean` (**已全过不再重测**): **84 PASS** / 0 FAIL (`task-1023`, 由 `83→84`, `toBeFocused with shadow elements` 已过)
   - `expect-builtins` (**已全过不再重测**): **278 PASS** / 0 FAIL (`tmp/pw944_expbi.json`)
   - `expect-matcher-result` (**已全过不再重测**): **4 PASS** / 0 FAIL (`tmp/pw944_expmr.json`)
   - `expect-timeout` (**已全过不再重测**): **15 PASS** / 0 FAIL (`tmp/pw944_expto.json`)
@@ -221,22 +276,21 @@
   - `page-add-locator-handler` (**已全过不再重测**): **13 PASS** / 0 FAIL / 0 TIMEOUT (`tmp/pw966_locator_handler.json`, 由 `1→12→13`)
   - `page-dialog` (**已全过不再重测**): **9 PASS** / 0 FAIL (`tmp/pw950_page-dialog.json`, 由 `7→9`)
   - `page-history` (**已全过不再重测**): **13 PASS** / 0 FAIL / 0 TIMEOUT (`tmp/pw955_page-history.json`, 由 `10→13`)
-  - `page-basic`: **12 PASS** / 4 FAIL (`tmp/pw_basic.json`, `frame({name,url})`/`Chrome/`/`webdriver`)
   - `page-focus` (**已全过不再重测**): **7 PASS** / 0 FAIL (`tmp/pw954_page-focus.json`, 由 `6→7`)
   - `page-emulate-media` (**已全过不再重测**): **12 PASS** / 0 FAIL (`tmp/pw968_media.json`, 由 `9→11→12`)
   - `page-set-content` (**已全过不再重测**): **16 PASS** / 0 FAIL / 0 TIMEOUT (`tmp/pw970_set_content.json`, 由 `14→15→16`)
-  - `page-set-extra-http-headers`: **4 PASS** / 1 FAIL (`tmp/pw_set.json`, `should not duplicate referer header`)
-  - `page-set-input-files`: **17 PASS** / 2 FAIL (`tmp/pw960_page-set-input-files.json`, 由 `13→16→17`, 0 TIMEOUT, `should not trim big uploaded files` 已过)
+  - `page-set-extra-http-headers` (**已全过不再重测**): **5 PASS** / 0 FAIL (`1c889ceb`, 由 `4→5`, `extraHTTPHeaders` 与 `referer` 去重全过)
+  - `page-set-input-files` (**可执行项 17/17 全过不再重测**): **17 PASS** / 2 FAIL (`tmp/pw960_page-set-input-files.json` + `1c889ceb`, 0 TIMEOUT, `input event.composed` 已验证恢复通过, 仅余 PW 客户端 50MB 上限)
   - `page-wait-for-function` (**已全过不再重测**): **26 PASS** / 0 FAIL / 0 TIMEOUT (`25→26`)
   - `page-fill`: **40 PASS** / 0 FAIL / 0 TIMEOUT (**已全过不再重测**, `tmp/pw943_fill.json`)
   - `page-basic`: **16 PASS** / 0 FAIL (**已全过不再重测**, `tmp/pw943_basic.json`)
   - `page-emulate-media`: **12 PASS** / 0 FAIL (**已全过不再重测**, `tmp/pw943_media.json`)
   - `page-keyboard` (**已全过不再重测**): **44 PASS** / 0 FAIL / 0 TIMEOUT (`tmp/pw944_kb.json`, 由 `41→43→44`)
   - `page-network-sizes` (**已全过不再重测**): **13 PASS** / 0 FAIL / 0 TIMEOUT (`tmp/pw952_page-network-sizes.json`, 由 `5→11→12→13`)
-  - `page-click` (8 specs): **90 PASS** / 5 FAIL / 5 TIMEOUT / 2 SKIP (`tmp/pw966_page_click.json`, 由 `77→84→85→90`)
-  - `page-evaluate` (4 specs): **120 PASS** / 8 FAIL / 3 TIMEOUT (`tmp/pw943_eval.json`, 其中 `page-evaluate.spec.ts` **95/95 全过**, `page-evaluate-handle.spec.ts` **11/11 全过**)
-  - `page-screenshot`: **36 PASS** / 7 FAIL / 1 TIMEOUT (`tmp/pw967_page_ss2.json`, 由 `17→19→24→26→28→36`, 所有 `mask` & WebP/JPEG 已过)
-  - `page-goto`: **59 PASS** / 2 FAIL / 0 TIMEOUT (`tmp/pw966_page_goto2.json`, 由 `43→46→57→59`, `referrer-policy` & `window.stop()` 已过；另 `tmp/pw970_page_goto.json` 2 项并发导航 `--grep` 复测 PASS)
+  - `page-click` (8 specs): **92 PASS** / 3 FAIL / 5 TIMEOUT / 2 SKIP (`task-824`+`task-867`, 由 `77→84→85→90→92`, 其中 `during-navigation` 1/1 & `timeout-1..4` 11/11 全过)
+  - `page-evaluate` (4 specs **已全过不再重测**): **131 PASS** / 0 FAIL / 0 TIMEOUT (含 `page-evaluate` **95/95**, `page-evaluate-handle` **11/11**, `page-evaluate-callback` **22/22**, `page-evaluate-no-stall` **3/3**; `63425f9e`)
+  - `page-screenshot`: **38 PASS** / 6 FAIL / 0 TIMEOUT (`task-824`, 由 `17→19→24→26→28→36→38`, `mask`/WebP/JPEG/animations 绝大多数已过)
+  - `page-goto`: **60 PASS** / 1 FAIL / 0 TIMEOUT (`63425f9e`, 由 `43→46→57→59→60`, `iframe attaches and detaches` 已过, 仅余 `setDefaultTimeout(2)` 跨用例泄漏)
   - `page-mouse` (**已全过不再重测**): **15 PASS** / 0 FAIL / 0 TIMEOUT (`tmp/pw959_page-mouse.json`, 由 `11→14→15`)
   - `page-goto`: **43 PASS** / 8 FAIL / 10 TIMEOUT (`tmp/pw_goto.json`, `referer`/COOP/`window.stop()`/异步导航)
   - `page-screenshot`: **17 PASS** / 20 FAIL / 7 TIMEOUT (`tmp/pw_screenshot.json`, `mask [uninitialized]`/WebP&JPEG/animations/`fullPage`)

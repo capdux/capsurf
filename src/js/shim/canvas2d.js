@@ -416,7 +416,12 @@ function TextMetrics(text, font) {
 }
 markNative(TextMetrics, "TextMetrics");
 
-function ImageData(w, h, data) {
+function ImageData(w, h) {
+  if (arguments.length < 2) {
+    throw new TypeError("Failed to construct 'ImageData': 2 arguments required, but only " + arguments.length + " present.");
+  }
+  const arg2 = arguments[2];
+  const arg3 = arguments[3];
   if (typeof w === "object" && w instanceof Uint8ClampedArray) {
     if (w.length === 0 || w.length % 4 !== 0) {
       throw new DOMException("The input data length is not a nonzero multiple of 4.", "InvalidStateError");
@@ -425,9 +430,19 @@ function ImageData(w, h, data) {
     if (width === 0 || (w.length / 4) % width !== 0) {
       throw new DOMException("The input data length is not a multiple of (4 * width).", "IndexSizeError");
     }
-    const height = data === undefined ? (w.length / 4 / width) : (Number(data) >>> 0);
-    if (height * width * 4 !== w.length) {
+    const hasSettings = arguments.length >= 4 && arg3 !== undefined;
+    const height = (!hasSettings && arg2 === undefined) ? (w.length / 4 / width) : (Number(arg2) >>> 0);
+    if (height === 0 || height * width * 4 !== w.length) {
       throw new DOMException("The input data length is not equal to (4 * width * height).", "IndexSizeError");
+    }
+    if (hasSettings && arg3 !== null && typeof arg3 === "object" && arg3.colorSpace !== undefined) {
+      const cs = String(arg3.colorSpace);
+      if (cs !== "srgb" && cs !== "display-p3") {
+        throw new TypeError("Failed to construct 'ImageData': The provided value '" + cs + "' is not a valid enum value of type PredefinedColorSpace.");
+      }
+      this.colorSpace = cs;
+    } else {
+      this.colorSpace = "srgb";
     }
     this.data = w;
     this.width = width;
@@ -438,15 +453,23 @@ function ImageData(w, h, data) {
     if (width === 0 || height === 0) {
       throw new DOMException("The source width and height must be non-zero.", "IndexSizeError");
     }
+    if (arg2 !== undefined && arg2 !== null && typeof arg2 === "object" && !(arg2 instanceof Uint8ClampedArray) && arg2.colorSpace !== undefined) {
+      const cs = String(arg2.colorSpace);
+      if (cs !== "srgb" && cs !== "display-p3") {
+        throw new TypeError("Failed to construct 'ImageData': The provided value '" + cs + "' is not a valid enum value of type PredefinedColorSpace.");
+      }
+      this.colorSpace = cs;
+    } else {
+      this.colorSpace = "srgb";
+    }
     this.width = width;
     this.height = height;
     try {
-      this.data = data instanceof Uint8ClampedArray ? data : new Uint8ClampedArray(this.width * this.height * 4);
+      this.data = arg2 instanceof Uint8ClampedArray ? arg2 : new Uint8ClampedArray(this.width * this.height * 4);
     } catch (e) {
       throw new DOMException("Failed to construct 'ImageData': The requested image size exceeds the supported range.", "IndexSizeError");
     }
   }
-  this.colorSpace = "srgb";
   this.pixelFormat = "rgba-unorm8";
 }
 markNative(ImageData, "ImageData");

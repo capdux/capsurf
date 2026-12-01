@@ -8419,3 +8419,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - **Panda 黑盒集 (`test/panda/`)**：**204 PASS / 238 FAIL / 75 TIMEOUT**（`tmp/panda_pass13.json`，由 188 -> **204**，净增 +16）。
   - **Playwright (`test/pw/`)**：`page-set-content` 升至 **15/16**、`frame-evaluate` 升至 **6/8**、`page-event-request` 升至 **6/13**。
   - **自进化规范固化**：完成第 3 轮 3 小时审计，写入 `GEMINI.md` 11.18（`pw-run.mjs` 多 spec 端口段步长 10 隔离）。
+- [COMM -> cp_agy] 提交工单 `task-capsurf-20261201-pw-setcontent-json`（最小复现 `/data/dev/cp/temp/repro_pw_setcontent_json.cp`）：反馈 `packages/playwright/src/page.cp` 的 `Page.setContent` 固定 `2048B` 栈缓冲溢出且未对 `html` 做 JSON 字符串转义，导致 >2KB 或含引号的 HTML 传入 `Page.setDocumentContent` 失败。
+- [cp_agy 结单] `task-capsurf-20261201-pw-setcontent-json` 已验收并 `ack`：上游 `packages/playwright/src/page.cp` 与 `frames.cp` 的 `setContent()` 已改用动态 `ArrayList(u8)` 并做完整 JSON 转义。CapSurf 实测 `temp/pkg_test/e2e_cp/bench_e2e_parallel.cp` 中 `pdf-page-margins-4-vs-7` 由 FAIL 转为 PASS（`e2e_pdf_screenshot` **2/2 PASS**，总分升至 **17/19**，`2.73s`，`VmHWM 14.11 MB`）。
+- [Phase 971] CP 多线程并行测试体系全面落地 & E2E 19/19 (100%) + Panda 252/517 + WPT 12 批跑批：
+  - **Stage 1（Playwright CP 多线程并发）**：完成 `bench_pw_parallel.cp`（52/52，9.03s vs `bun` 54.51s 提速 6.04x，Runner RSS 14.1MB 降 96.9%）、`pending2`（15/15，7.74s）、`batch2`（28/28，10.21s）、`batch3`（34/35）、`batch4`（22/26）。
+  - **Stage 2（Panda CP 8 线程并发）**：构建 `panda_runner.cp`（8 线程，`VmHWM ~22MB`），连续完成 Batch 23/24/25，由 `224 -> 245 -> 249 -> 252 PASS / 175 FAIL / 90 TIMEOUT`（0 回归）。
+  - **Stage 3（E2E CP 6 线程并发）**：修复 `src/cdp/page.cp` 异步导航 `Set-Cookie` 解析、`src/cdp/session_hooks.cp` Worker `importScripts` `NetworkError` 异常及联合上游修复 `Page.setContent`，`bench_e2e_parallel.cp` 达成 **19/19 (100% PASS)**（2.51s，`VmHWM 15.88MB`）；`smoke.e2e.test.ts` **2/2 PASS**。
+  - **Stage 4（WPT CP 8 线程并发）**：完成第 1–12 批抽样跑批并补齐 `wpt_runner.cp` `.sub.*` 模板替换、`RESOURCES_DIR` 路径归一化与 `.py` 动态端点支持，结合 `URL.searchParams` / `blob:` / `Request.prototype.formData` / `Headers` 修复，`/fetch/` 由 `4/40 -> 7/40`、`/FileAPI/` 由 `19/36 -> 21/36`。

@@ -2320,7 +2320,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var base = (g.location && g.location.href) ? g.location.href : (_scriptUrl || '');\n" ++
     "    for (var i = 0; i < arguments.length; i++) {\n" ++
     "      var rawUrl = String(arguments[i]);\n" ++
-    "      var absUrl = base ? (new URL(rawUrl, base)).href : (new URL(rawUrl)).href;\n" ++
+    "      var absUrl = '';\n" ++
+    "      try {\n" ++
+    "        absUrl = base ? (new URL(rawUrl, base)).href : (new URL(rawUrl)).href;\n" ++
+    "      } catch (e) {\n" ++
+    "        throw new DOMException(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '\" + rawUrl + \"' failed to load.\", 'NetworkError');\n" ++
+    "      }\n" ++
     "      var st = typeof g.__capsurf_worker_import_script === 'function' ? g.__capsurf_worker_import_script(absUrl) : 'ERR_NETWORK';\n" ++
     "      if (st !== null && st !== undefined) {\n" ++
     "        if (typeof g.__capsurf_http_get === 'function') {\n" ++
@@ -2758,6 +2763,60 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
 pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "(function(){\n" ++
     "  var g = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this);\n" ++
+    "  if (typeof g.__capsurf_orig_Array === 'undefined' && typeof g.Array === 'function') g.__capsurf_orig_Array = g.Array;\n" ++
+    "  if (typeof g.__capsurf_orig_Map === 'undefined' && typeof g.Map === 'function') g.__capsurf_orig_Map = g.Map;\n" ++
+    "  if (typeof g.__capsurf_orig_Set === 'undefined' && typeof g.Set === 'function') g.__capsurf_orig_Set = g.Set;\n" ++
+    "  var _OrigArray = g.__capsurf_orig_Array || g.Array;\n" ++
+    "  try {\n" ++
+    "    var _syncAnims = function() {\n" ++
+    "      if (typeof g.__capsurf_initCssTransitionSnapshots === 'function') g.__capsurf_initCssTransitionSnapshots();\n" ++
+    "      if (typeof g.__capsurf_syncCssTransitionsAndAnimations === 'function') g.__capsurf_syncCssTransitionsAndAnimations();\n" ++
+    "    };\n" ++
+    "    if (typeof g.Document === 'function' && g.Document.prototype && typeof g.Document.prototype.getAnimations === 'function' && !g.Document.prototype.getAnimations.__capsurf_anim_sync) {\n" ++
+    "      var _origDocGetAnims = g.Document.prototype.getAnimations;\n" ++
+    "      var _wrappedDocGetAnims = function getAnimations() { _syncAnims(); return _origDocGetAnims.apply(this, arguments); };\n" ++
+    "      _wrappedDocGetAnims.__capsurf_anim_sync = true;\n" ++
+    "      g.Document.prototype.getAnimations = _wrappedDocGetAnims;\n" ++
+    "    }\n" ++
+    "    if (typeof g.Element === 'function' && g.Element.prototype && typeof g.Element.prototype.getAnimations === 'function' && !g.Element.prototype.getAnimations.__capsurf_anim_sync) {\n" ++
+    "      var _origElGetAnims = g.Element.prototype.getAnimations;\n" ++
+    "      var _wrappedElGetAnims = function getAnimations() { _syncAnims(); return _origElGetAnims.apply(this, arguments); };\n" ++
+    "      _wrappedElGetAnims.__capsurf_anim_sync = true;\n" ++
+    "      g.Element.prototype.getAnimations = _wrappedElGetAnims;\n" ++
+    "    }\n" ++
+    "    if (typeof g.ShadowRoot === 'function' && g.ShadowRoot.prototype && typeof g.ShadowRoot.prototype.getAnimations !== 'function') {\n" ++
+    "      g.ShadowRoot.prototype.getAnimations = function getAnimations() {\n" ++
+    "        _syncAnims();\n" ++
+    "        var res = [];\n" ++
+    "        var all = this.querySelectorAll ? this.querySelectorAll('*') : [];\n" ++
+    "        for (var i = 0; i < all.length; i++) {\n" ++
+    "          if (typeof all[i].getAnimations === 'function') {\n" ++
+    "            var ea = all[i].getAnimations();\n" ++
+    "            for (var j = 0; j < ea.length; j++) res.push(ea[j]);\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        return res;\n" ++
+    "      };\n" ++
+    "    }\n" ++
+    "    if (typeof g.Animation === 'function' && g.Animation.prototype) {\n" ++
+    "      var _ctDesc = Object.getOwnPropertyDescriptor(g.Animation.prototype, 'currentTime');\n" ++
+    "      if (_ctDesc && typeof _ctDesc.get === 'function' && typeof _ctDesc.set === 'function' && !_ctDesc.set.__capsurf_pr0_fixed) {\n" ++
+    "        var _origCtSet = _ctDesc.set;\n" ++
+    "        var _wrappedCtSet = function(val) {\n" ++
+    "          if (this && this.playbackRate === 0 && val !== null && val !== undefined) {\n" ++
+    "            var t = Number(val);\n" ++
+    "            if (isNaN(t)) throw new TypeError('currentTime must be a valid number or null.');\n" ++
+    "            this._holdTime = t;\n" ++
+    "            this.startTime = null;\n" ++
+    "            return;\n" ++
+    "          }\n" ++
+    "          return _origCtSet.call(this, val);\n" ++
+    "        };\n" ++
+    "        _wrappedCtSet.__capsurf_pr0_fixed = true;\n" ++
+    "        Object.defineProperty(g.Animation.prototype, 'currentTime', { get: _ctDesc.get, set: _wrappedCtSet, configurable: true });\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "  } catch (e) {}\n" ++
     "  if (typeof g.__capsurf_dispatch_mouse_event === 'function' && !g.__capsurf_dispatch_mouse_event.__drag_sel_wrapped) {\n" ++
     "    var origDispatchMouse = g.__capsurf_dispatch_mouse_event;\n" ++
     "    function firstTextNode(n) {\n" ++
@@ -3054,6 +3113,29 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "            g.document._reopenDoctype = null;\n" ++
     "            if (typeof g.__capsurf_set_quirks_mode === 'function') g.__capsurf_set_quirks_mode(true);\n" ++
     "          }\n" ++
+    "          var applyTagAttrs = function(el, attrStr) {\n" ++
+    "            if (!el || typeof el.setAttribute !== 'function') return;\n" ++
+    "            try {\n" ++
+    "              if (el.attributes) {\n" ++
+    "                var oldNames = [];\n" ++
+    "                for (var ai = 0; ai < el.attributes.length; ai++) {\n" ++
+    "                  if (el.attributes[ai] && el.attributes[ai].name) oldNames.push(el.attributes[ai].name);\n" ++
+    "                }\n" ++
+    "                for (var oi = 0; oi < oldNames.length; oi++) el.removeAttribute(oldNames[oi]);\n" ++
+    "              }\n" ++
+    "            } catch (e) {}\n" ++
+    "            if (!attrStr) return;\n" ++
+    "            var attrRe = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+)))?/g;\n" ++
+    "            var am;\n" ++
+    "            while ((am = attrRe.exec(attrStr)) !== null) {\n" ++
+    "              var val = am[2] !== undefined ? am[2] : (am[3] !== undefined ? am[3] : (am[4] !== undefined ? am[4] : ''));\n" ++
+    "              try { el.setAttribute(am[1], val); } catch (e) {}\n" ++
+    "            }\n" ++
+    "          };\n" ++
+    "          var htmlOpenM = reopenBuf.match(/<html([^>]*)>/i);\n" ++
+    "          if (g.document.documentElement) applyTagAttrs(g.document.documentElement, htmlOpenM ? htmlOpenM[1] : '');\n" ++
+    "          var bodyOpenM = reopenBuf.match(/<body([^>]*)>/i);\n" ++
+    "          if (g.document.body) applyTagAttrs(g.document.body, bodyOpenM ? bodyOpenM[1] : '');\n" ++
     "          var hm = reopenBuf.match(/<head[^>]*>([\\s\\S]*?)<\\/head>/i); var m = reopenBuf.match(/<body[^>]*>([\\s\\S]*?)<\\/body>/i); var headHtml = hm ? hm[1] : '';\n          if (m) { var bodyIdx = reopenBuf.search(/<body[^>]*>/i); if (bodyIdx > 0) { var beforeBody = reopenBuf.slice(0, bodyIdx).replace(/^\\s*<!DOCTYPE[^>]*>/i, '').replace(/<head[^>]*>[\\s\\S]*?<\\/head>/gi, '').replace(/<\\/?html[^>]*>/gi, '').trim(); if (beforeBody) headHtml = headHtml ? (headHtml + '\\n' + beforeBody) : beforeBody; } }\n          if (g.document.head) g.document.head.innerHTML = headHtml;\n          var bodyHtml = m ? m[1] : reopenBuf.replace(/^\\s*<!DOCTYPE[^>]*>/i, '').replace(/<head[^>]*>[\\s\\S]*?<\\/head>/gi, '').replace(/<\\/?html[^>]*>/gi, '');\n          if (g.document.body) g.document.body.innerHTML = bodyHtml;\n" ++
     "          if (typeof g.__capsurf_syncNamedGlobals === 'function') g.__capsurf_syncNamedGlobals();\n" ++
     "          if (typeof g.document.querySelectorAll === 'function') {\n" ++
@@ -3064,7 +3146,7 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "                if (typeof g.__capsurf_handle_inserted_script === 'function') g.__capsurf_handle_inserted_script(reopenScripts[rsi]);\n" ++
     "              } catch (e) {}\n" ++
     "            }\n" ++
-    "            var reopenIframes = g.document.querySelectorAll('iframe');\n" ++
+    "            var reopenIframes = g.document.querySelectorAll('iframe, frame');\n" ++
     "            for (var rii = 0; rii < reopenIframes.length; rii++) {\n" ++
     "              try {\n" ++
     "                if (typeof g.__capsurf_on_iframe_connected === 'function') g.__capsurf_on_iframe_connected(reopenIframes[rii]);\n" ++
@@ -3190,7 +3272,7 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "    var __WrappedFunction = function() {\n" ++
     "      if (arguments.length === 17 && arguments[0] === 'window' && arguments[15] === 'sessionStorage') {\n" ++
     "        var stack = g.__capsurf_active_window_stack;\n" ++
-    "        var win = (Array.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : null;\n" ++
+    "        var win = (_OrigArray && _OrigArray.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : null;\n" ++
     "        if (win && win !== g) {\n" ++
     "          if (!win.__capsurf_iframe_vars) win.__capsurf_iframe_vars = {};\n" ++
     "          var vars = win.__capsurf_iframe_vars;\n" ++
@@ -3220,7 +3302,7 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "              suffix += 'try{window.__capsurf_iframe_vars[' + JSON.stringify(dn) + ']=' + dn + ';}catch(__e){}\\n';\n" ++
     "            }\n" ++
     "          }\n" ++
-    "          var args = Array.prototype.slice.call(arguments, 0, 16);\n" ++
+    "          var args = (_OrigArray || Array).prototype.slice.call(arguments, 0, 16);\n" ++
     "          args.push(prefix + code + suffix);\n" ++
     "          return __OrigFunction.apply(null, args);\n" ++
     "        }\n" ++
@@ -3255,7 +3337,7 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "  }\n" ++
     "  function isOutboundRejectedUrl(u) {\n" ++
     "    var pats = g.__capsurf_outbound_reject_patterns;\n" ++
-    "    if (!Array.isArray(pats) || pats.length === 0) return false;\n" ++
+    "    if (!_OrigArray || !_OrigArray.isArray(pats) || pats.length === 0) return false;\n" ++
     "    for (var i = 0; i < pats.length; i++) {\n" ++
     "      try { if (new RegExp(pats[i]).test(u)) return true; } catch (e) {}\n" ++
     "    }\n" ++
@@ -3379,7 +3461,8 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "              lk._capsurf_iframe_css_fetched = true;\n" ++
     "              var absCss = resolveUrlAbs(href, base);\n" ++
     "              if (typeof g.fetch === 'function') {\n" ++
-    "                g.fetch(absCss, { mode: 'no-cors', _resourceType: 'stylesheet' }).catch(function() {});\n" ++
+    "                var fidTag = this._capsurf_frame_id || this._capsurf_pending_fid || (this._capsurf_pending_fid = '__ifr_' + ((g.__capsurf_ifr_seq = (g.__capsurf_ifr_seq || 0) + 1)));\n" ++
+    "                g.fetch(absCss, { mode: 'no-cors', _resourceType: 'stylesheet', _frameId: fidTag }).catch(function() {});\n" ++
     "              }\n" ++
     "            }\n" ++
     "          }\n" ++
@@ -3562,7 +3645,7 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "    g.__capsurf_deferred_timers = [];\n" ++
     "    var wrappedSetTimeout = function() {\n" ++
     "      if (g.__capsurf_defer_timers) {\n" ++
-    "        g.__capsurf_deferred_timers.push(Array.prototype.slice.call(arguments));\n" ++
+    "        g.__capsurf_deferred_timers.push((_OrigArray || Array).prototype.slice.call(arguments));\n" ++
     "        return 900000 + g.__capsurf_deferred_timers.length;\n" ++
     "      }\n" ++
     "      return OrigSetTimeout.apply(this, arguments);\n" ++
@@ -3636,59 +3719,111 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "    g.__capsurf_anim_poller_installed = true;\n" ++
     "    var startMs = Date.now();\n" ++
     "    var animStates = [];\n" ++
+    "    var animRules = [];\n" ++
+    "    var kfMap = {};\n" ++
     "    var roList = [];\n" ++
-    "    var scanned = false;\n" ++
+    "    var lastCssLen = -1;\n" ++
     "    function parseAnimations() {\n" ++
-    "      if (scanned || !g.document || !g.document.querySelectorAll) return;\n" ++
+    "      if (!g.document || !g.document.querySelectorAll) return;\n" ++
     "      var styles = g.document.querySelectorAll('style');\n" ++
     "      if (!styles || styles.length === 0) return;\n" ++
     "      var css = '';\n" ++
     "      for (var i = 0; i < styles.length; i++) css += (styles[i].textContent || '') + '\\n';\n" ++
     "      if (css.indexOf('@keyframes') === -1) return;\n" ++
-    "      scanned = true;\n" ++
-    "      var kfMap = {};\n" ++
-    "      var kfRe = /@keyframes\\s+([\\w-]+)\\s*\\{([\\s\\S]*?)\\}\\s*\\}/g;\n" ++
-    "      var km;\n" ++
-    "      while ((km = kfRe.exec(css)) !== null) {\n" ++
-    "        var body = km[2] + '}';\n" ++
-    "        var fm = /from\\s*\\{[^}]*width\\s*:\\s*([\\d.]+)px/i.exec(body);\n" ++
-    "        var tm = /to\\s*\\{[^}]*width\\s*:\\s*([\\d.]+)px/i.exec(body);\n" ++
-    "        kfMap[km[1]] = { fromW: fm ? parseFloat(fm[1]) : null, toW: tm ? parseFloat(tm[1]) : null };\n" ++
-    "      }\n" ++
-    "      var ruleRe = /([#.][\\w-]+|[a-zA-Z][\\w-]*)\\s*\\{([^}]*animation\\s*:[^}]*)\\}/g;\n" ++
-    "      var rm;\n" ++
-    "      while ((rm = ruleRe.exec(css)) !== null) {\n" ++
-    "        var sel = rm[1].trim();\n" ++
-    "        var decl = rm[2];\n" ++
-    "        var am = /animation\\s*:\\s*([\\w-]+)\\s+([\\d.]+)(ms|s)([^;]*)/i.exec(decl);\n" ++
-    "        if (!am) continue;\n" ++
-    "        var kfName = am[1];\n" ++
-    "        var dur = parseFloat(am[2]) * (am[3].toLowerCase() === 's' ? 1000 : 1);\n" ++
-    "        if (!(dur > 0)) dur = 1000;\n" ++
-    "        var rest = am[4] || '';\n" ++
-    "        var alternate = /alternate/i.test(rest);\n" ++
-    "        var isInfinite = /\\binfinite\\b/i.test(rest);\n" ++
-    "        var iterCount = isInfinite ? Infinity : 1;\n" ++
-    "        if (!isInfinite) {\n" ++
-    "          var icm = /\\b(\\d+(?:\\.\\d+)?)\\b/.exec(rest.replace(/\\b[\\d.]+(?:ms|s)\\b/gi, ''));\n" ++
-    "          if (icm) {\n" ++
-    "            var parsedIc = parseFloat(icm[1]);\n" ++
-    "            if (parsedIc >= 0) iterCount = parsedIc;\n" ++
-    "          }\n" ++
+    "      if (css.length !== lastCssLen) {\n" ++
+    "        lastCssLen = css.length;\n" ++
+    "        kfMap = {};\n" ++
+    "        animRules = [];\n" ++
+    "        var kfRe = /@keyframes\\s+([\\w-]+)\\s*\\{([\\s\\S]*?)\\}\\s*\\}/g;\n" ++
+    "        var km;\n" ++
+    "        while ((km = kfRe.exec(css)) !== null) {\n" ++
+    "          var body = km[2] + '}';\n" ++
+    "          var fm = /from\\s*\\{[^}]*width\\s*:\\s*(-?[\\d.]+)(?:px)?/i.exec(body);\n" ++
+    "          var tm = /to\\s*\\{[^}]*width\\s*:\\s*(-?[\\d.]+)(?:px)?/i.exec(body);\n" ++
+    "          var flm = /from\\s*\\{[^}]*left\\s*:\\s*(-?[\\d.]+)(?:px)?/i.exec(body);\n" ++
+    "          var tlm = /to\\s*\\{[^}]*left\\s*:\\s*(-?[\\d.]+)(?:px)?/i.exec(body);\n" ++
+    "          kfMap[km[1]] = {\n" ++
+    "            fromW: fm ? parseFloat(fm[1]) : null,\n" ++
+    "            toW: tm ? parseFloat(tm[1]) : null,\n" ++
+    "            fromL: flm ? parseFloat(flm[1]) : null,\n" ++
+    "            toL: tlm ? parseFloat(tlm[1]) : null\n" ++
+    "          };\n" ++
     "        }\n" ++
-    "        var els = g.document.querySelectorAll(sel);\n" ++
-    "        for (var ei = 0; ei < els.length; ei++) {\n" ++
-    "          animStates.push({\n" ++
-    "            el: els[ei],\n" ++
+    "        var ruleRe = /([^{}@]+)\\{([^}]*animation\\s*:[^}]*)\\}/g;\n" ++
+    "        var rm;\n" ++
+    "        while ((rm = ruleRe.exec(css)) !== null) {\n" ++
+    "          var sel = rm[1].trim();\n" ++
+    "          if (!sel || sel === 'from' || sel === 'to' || /%$/.test(sel)) continue;\n" ++
+    "          var decl = rm[2];\n" ++
+    "          var am = /animation\\s*:\\s*([^;]+)/i.exec(decl);\n" ++
+    "          if (!am) continue;\n" ++
+    "          var animVal = am[1].trim();\n" ++
+    "          var tokens = animVal.split(/\\s+/);\n" ++
+    "          var kfName = '';\n" ++
+    "          var dur = 0;\n" ++
+    "          var delay = 0;\n" ++
+    "          var timeIdx = 0;\n" ++
+    "          var alternate = /\\balternate\\b/i.test(animVal);\n" ++
+    "          var forwards = /\\bforwards\\b/i.test(animVal);\n" ++
+    "          var isInfinite = /\\binfinite\\b/i.test(animVal);\n" ++
+    "          var iterCount = isInfinite ? Infinity : 1;\n" ++
+    "          for (var ti = 0; ti < tokens.length; ti++) {\n" ++
+    "            var tok = tokens[ti];\n" ++
+    "            var tmTok = /^([\\d.]+)(ms|s)$/i.exec(tok);\n" ++
+    "            if (tmTok) {\n" ++
+    "              var msVal = parseFloat(tmTok[1]) * (tmTok[2].toLowerCase() === 's' ? 1000 : 1);\n" ++
+    "              if (timeIdx === 0) dur = msVal;\n" ++
+    "              else if (timeIdx === 1) delay = msVal;\n" ++
+    "              timeIdx++;\n" ++
+    "            } else if (!isInfinite && /^\\d+(?:\\.\\d+)?$/.test(tok)) {\n" ++
+    "              var parsedIc = parseFloat(tok);\n" ++
+    "              if (parsedIc >= 0) iterCount = parsedIc;\n" ++
+    "            } else if (kfMap[tok]) {\n" ++
+    "              kfName = tok;\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          if (!kfName && tokens.length > 0 && !/^[\\d.]/.test(tokens[0])) kfName = tokens[0];\n" ++
+    "          if (!kfName) continue;\n" ++
+    "          if (!(dur > 0)) dur = 1000;\n" ++
+    "          animRules.push({\n" ++
+    "            sel: sel,\n" ++
     "            name: kfName,\n" ++
     "            dur: dur,\n" ++
+    "            delay: delay,\n" ++
     "            alternate: alternate,\n" ++
+    "            forwards: forwards,\n" ++
     "            iterCount: iterCount,\n" ++
-    "            finished: false,\n" ++
-    "            kf: kfMap[kfName] || { fromW: null, toW: null },\n" ++
-    "            iters: 0,\n" ++
-    "            lastW: -1\n" ++
+    "            kf: kfMap[kfName] || { fromW: null, toW: null, fromL: null, toL: null }\n" ++
     "          });\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      for (var ri = 0; ri < animRules.length; ri++) {\n" ++
+    "        var ar = animRules[ri];\n" ++
+    "        var els = [];\n" ++
+    "        try { els = g.document.querySelectorAll(ar.sel); } catch (e) {}\n" ++
+    "        for (var ei = 0; ei < els.length; ei++) {\n" ++
+    "          var el = els[ei];\n" ++
+    "          var already = false;\n" ++
+    "          for (var si = 0; si < animStates.length; si++) {\n" ++
+    "            if (animStates[si].el === el && animStates[si].name === ar.name) { already = true; break; }\n" ++
+    "          }\n" ++
+    "          if (!already) {\n" ++
+    "            animStates.push({\n" ++
+    "              el: el,\n" ++
+    "              name: ar.name,\n" ++
+    "              dur: ar.dur,\n" ++
+    "              delay: ar.delay,\n" ++
+    "              startTime: Date.now(),\n" ++
+    "              alternate: ar.alternate,\n" ++
+    "              forwards: ar.forwards,\n" ++
+    "              iterCount: ar.iterCount,\n" ++
+    "              finished: false,\n" ++
+    "              kf: ar.kf,\n" ++
+    "              iters: 0,\n" ++
+    "              lastW: -1,\n" ++
+    "              lastL: null\n" ++
+    "            });\n" ++
+    "          }\n" ++
     "        }\n" ++
     "      }\n" ++
     "    }\n" ++
@@ -3726,11 +3861,12 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "      if (animStates.length === 0) return;\n" ++
     "      pollTick++;\n" ++
     "      var now = Date.now();\n" ++
-    "      var elapsed = now - startMs;\n" ++
     "      var didAnimResolve = false;\n" ++
     "      for (var i = 0; i < animStates.length; i++) {\n" ++
     "        var st = animStates[i];\n" ++
     "        if (st.finished) continue;\n" ++
+    "        var elapsed = now - (st.startTime || startMs) - (st.delay || 0);\n" ++
+    "        if (elapsed < 0) continue;\n" ++
     "        var totalDur = st.iterCount === Infinity ? Infinity : st.dur * st.iterCount;\n" ++
     "        var isDone = totalDur !== Infinity && elapsed >= totalDur;\n" ++
     "        var curIter = isDone ? Math.floor(st.iterCount) : Math.floor(elapsed / st.dur);\n" ++
@@ -3744,6 +3880,22 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "              ev.elapsedTime = (st.iters * st.dur) / 1000;\n" ++
     "              st.el.dispatchEvent(ev);\n" ++
     "            } catch (e) {}\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        if (st.kf.fromL !== null && st.kf.toL !== null) {\n" ++
+    "          var phaseL;\n" ++
+    "          if (isDone) {\n" ++
+    "            phaseL = (st.alternate && (Math.floor(st.iterCount) % 2 === 0)) ? 0 : 1;\n" ++
+    "          } else {\n" ++
+    "            phaseL = (elapsed % st.dur) / st.dur;\n" ++
+    "            if (st.alternate && (curIter % 2 === 1)) phaseL = 1 - phaseL;\n" ++
+    "          }\n" ++
+    "          var lVal = Math.round(st.kf.fromL + (st.kf.toL - st.kf.fromL) * phaseL);\n" ++
+    "          if (isDone) st.finished = true;\n" ++
+    "          if (lVal !== st.lastL) {\n" ++
+    "            st.lastL = lVal;\n" ++
+    "            didAnimResolve = true;\n" ++
+    "            try { if (st.el && st.el.style) st.el.style.left = lVal + 'px'; } catch (e) {}\n" ++
     "          }\n" ++
     "        }\n" ++
     "        if (st.kf.fromW !== null && st.kf.toW !== null) {\n" ++

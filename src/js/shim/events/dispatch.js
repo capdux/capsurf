@@ -3,6 +3,130 @@
 
 const nodeListenersMap = new WeakMap();
 const hydratedHandlersMap = new WeakMap();
+const eventHandlerSlotsMap = new WeakMap();
+
+function _invokeEventHandlerFn(target, eventType, fn, event) {
+  if (typeof fn !== "function") return;
+  try {
+    const ret = fn.call(target, event);
+    if (eventType === "beforeunload") {
+      if (typeof BeforeUnloadEvent === "function" && event instanceof BeforeUnloadEvent) {
+        if (ret !== null && ret !== undefined) {
+          if (event.returnValue === "") {
+            try { event.returnValue = String(ret); } catch (_) {}
+          }
+          event.preventDefault();
+        }
+      }
+    } else if (ret === false) {
+      event.preventDefault();
+    }
+  } catch (e) {
+    if (typeof reportError === "function") reportError(e);
+    else if (typeof console !== "undefined" && console.error) console.error(e);
+  }
+}
+
+function setEventHandlerSlot(target, eventType, fn) {
+  if (!target || typeof target !== "object") return;
+  const t = String(eventType).toLowerCase();
+  let slots = eventHandlerSlotsMap.get(target);
+  if (!slots) {
+    if (fn === null || fn === undefined) return;
+    slots = new Map();
+    eventHandlerSlotsMap.set(target, slots);
+  }
+  const existing = slots.get(t);
+  if (fn !== null && (typeof fn === "function" || typeof fn === "object")) {
+    if (existing) {
+      existing.fn = fn;
+    } else {
+      const slot = {
+        fn: fn,
+        wrapper: function (event) {
+          if (event && typeof event === "object") event._handledByOnProp = true;
+          _invokeEventHandlerFn(this, t, slot.fn, event);
+        },
+      };
+      slots.set(t, slot);
+      if (typeof target.addEventListener === "function") {
+        target.addEventListener(t, slot.wrapper, false);
+      }
+    }
+  } else if (existing) {
+    slots.delete(t);
+    if (typeof target.removeEventListener === "function") {
+      target.removeEventListener(t, existing.wrapper, false);
+    }
+  }
+}
+global.__capsurf_setEventHandlerSlot = setEventHandlerSlot;
+
+function _hydrateContentAttrHandler(target, eventType) {
+  if (!target || typeof target !== "object") return;
+  const t = String(eventType).toLowerCase();
+  const propName = "on" + t;
+  const slots = eventHandlerSlotsMap.get(target);
+  if (slots && slots.has(t)) return;
+  let hydrated = hydratedHandlersMap.get(target);
+  if (!hydrated) {
+    hydrated = Object.create(null);
+    hydratedHandlersMap.set(target, hydrated);
+  }
+  if (hydrated[propName]) return;
+  hydrated[propName] = true;
+  if (
+    typeof target.getAttribute === "function" &&
+    propName !== "ontouchstart" && propName !== "ontouchmove" &&
+    propName !== "ontouchend" && propName !== "ontouchcancel"
+  ) {
+    const attrVal = target.getAttribute(propName);
+    if (typeof attrVal === "string") {
+      try {
+        const fn = propName === "onerror"
+          ? new Function("event", "source", "lineno", "colno", "error", attrVal)
+          : new Function("event", attrVal);
+        setEventHandlerSlot(target, t, fn);
+      } catch (e) {
+        if (typeof reportError === "function") reportError(e);
+      }
+    }
+  }
+}
+
+global.__capsurf_markHtmlEventHandlerHydrated = function (target, propName) {
+  if (!target || typeof target !== "object") return;
+  let hydrated = hydratedHandlersMap.get(target);
+  if (!hydrated) {
+    hydrated = Object.create(null);
+    hydratedHandlersMap.set(target, hydrated);
+  }
+  hydrated[String(propName).toLowerCase()] = true;
+};
+
+global.__capsurf_syncContentEventHandlerAttr = function (el, propName, attrVal) {
+  if (!el || typeof el !== "object") return;
+  const p = String(propName).toLowerCase();
+  if (!p.startsWith("on") || p.length <= 2) return;
+  if (p === "ontouchstart" || p === "ontouchmove" || p === "ontouchend" || p === "ontouchcancel") return;
+  const t = p.slice(2);
+  if (typeof global.__capsurf_clearHtmlEventHandlerCache === "function") {
+    global.__capsurf_clearHtmlEventHandlerCache(el, p);
+  }
+  if (attrVal === null || attrVal === undefined) {
+    setEventHandlerSlot(el, t, null);
+    return;
+  }
+  try {
+    const fn = p === "onerror"
+      ? new Function("event", "source", "lineno", "colno", "error", String(attrVal))
+      : new Function("event", String(attrVal));
+    setEventHandlerSlot(el, t, fn);
+  } catch (e) {
+    setEventHandlerSlot(el, t, null);
+    if (typeof reportError === "function") reportError(e);
+  }
+};
 
 function getListeners(target) {
   if (!target || typeof target !== "object") return null;
@@ -83,6 +207,7 @@ EventTarget.prototype.addEventListener = function addEventListener(type, callbac
   const map = getListeners(this);
   if (!map) return;
   const t = String(type).toLowerCase();
+  _hydrateContentAttrHandler(this, t);
   if (passive === undefined) {
     const isPassiveEvent = t === "touchstart" || t === "touchmove" || t === "wheel" || t === "mousewheel";
     const isPassiveTarget = this === global ||
@@ -122,6 +247,7 @@ EventTarget.prototype.removeEventListener = function removeEventListener(type, c
   const map = getListeners(this);
   if (!map) return;
   const t = String(type).toLowerCase();
+  _hydrateContentAttrHandler(this, t);
   const list = map.get(t);
   if (!list) return;
   for (let i = 0; i < list.length; i++) {
@@ -249,6 +375,10 @@ function internalDispatch(target, event, trusted) {
   }
 
   const prevWindowEvent = typeof window !== "undefined" ? window.event : undefined;
+  let _postDispatchPath = null;
+  let _postDispatchOrigRelated = null;
+  let _postDispatchComposed = false;
+  let _postDispatchTarget = target;
   try {
     if (target && typeof target === "object") {
       const targetId = target._id;
@@ -268,6 +398,7 @@ function internalDispatch(target, event, trusted) {
     const eventType = rawType.toLowerCase();
     const isBubbles = eventState ? Boolean(eventState.bubbles) : Boolean(event.bubbles);
     const isComposed = eventState ? Boolean(eventState.composed) : Boolean(event.composed);
+    _postDispatchComposed = isComposed;
 
     if (typeof _setEventTrusted === "function") {
       _setEventTrusted(event, Boolean(trusted));
@@ -278,12 +409,14 @@ function internalDispatch(target, event, trusted) {
     // Access relatedTarget while event is locked so re-entrant getters throw InvalidStateError
     // and thrown getters cleanly unlock in finally
     const origRelated = event.relatedTarget;
+    _postDispatchOrigRelated = origRelated;
     void origRelated;
 
     if (typeof window !== "undefined") {
       try { window.event = event; } catch (e) {}
     }
     const eventTarget = (event && event._overrideTarget) ? event._overrideTarget : target;
+    _postDispatchTarget = eventTarget;
     if (eventState) {
       eventState.target = eventTarget;
     } else {
@@ -349,6 +482,24 @@ function internalDispatch(target, event, trusted) {
       curr = parent;
     }
 
+    if (origRelated && origRelated !== eventTarget) {
+      let skipAll = false;
+      for (let i = 0; i < path.length; i++) {
+        if (retargetEventTarget(origRelated, path[i]) === retargetEventTarget(eventTarget, path[i])) {
+          if (i === 0) {
+            skipAll = true;
+          } else {
+            path.length = i;
+          }
+          break;
+        }
+      }
+      if (skipAll) {
+        return true;
+      }
+    }
+
+    _postDispatchPath = path;
     if (eventState) {
       eventState.path = path;
     }
@@ -392,10 +543,15 @@ function internalDispatch(target, event, trusted) {
 
     function invoke(entry, phase) {
       const retargeted = retargetEventTarget(eventTarget, entry);
+      const retargetedRelated = origRelated ? retargetEventTarget(origRelated, entry) : null;
       if (eventState) {
         eventState.target = retargeted;
         eventState.currentTarget = entry;
         eventState.eventPhase = phase;
+        if (origRelated) {
+          eventState.relatedTarget = retargetedRelated;
+          eventState._hasRetargetedRelated = true;
+        }
       } else {
         event.target = retargeted;
         event.currentTarget = entry;
@@ -457,7 +613,8 @@ function internalDispatch(target, event, trusted) {
       }
 
       // Inline event handler (e.g. element.onclick, element.onsubmit)
-      if ((phase === PHASE_AT_TARGET || phase === PHASE_BUBBLING) && !event._handledByOnProp) {
+      const _entrySlots = eventHandlerSlotsMap.get(entry);
+      if ((phase === PHASE_AT_TARGET || phase === PHASE_BUBBLING) && !event._handledByOnProp && !(_entrySlots && _entrySlots.has(eventType))) {
         const propName = "on" + eventType;
         let hydrated = hydratedHandlersMap.get(entry);
         if (!hydrated) {
@@ -584,6 +741,10 @@ function internalDispatch(target, event, trusted) {
     }
   } finally {
     _eventsInFlight.delete(event);
+    const outermost = (_postDispatchPath && _postDispatchPath.length > 0) ? _postDispatchPath[_postDispatchPath.length - 1] : _postDispatchTarget;
+    const outRoot = getNodeRoot(outermost);
+    const tRoot = getNodeRoot(_postDispatchTarget);
+    const clearTarget = isShadowRootNode(tRoot) && (outRoot === tRoot || !_postDispatchComposed);
     if (eventState) {
       eventState.isDispatching = false;
       eventState.eventPhase = PHASE_NONE;
@@ -591,10 +752,27 @@ function internalDispatch(target, event, trusted) {
       eventState.stopPropagation = false;
       eventState.stopImmediatePropagation = false;
       eventState.path = null;
+      if (clearTarget) {
+        eventState.target = null;
+      } else {
+        eventState.target = retargetEventTarget(_postDispatchTarget, outermost);
+      }
+      if (_postDispatchOrigRelated) {
+        const rRoot = getNodeRoot(_postDispatchOrigRelated);
+        eventState._hasRetargetedRelated = true;
+        if (clearTarget || (isShadowRootNode(rRoot) && outRoot === rRoot)) {
+          eventState.relatedTarget = null;
+        } else {
+          eventState.relatedTarget = retargetEventTarget(_postDispatchOrigRelated, outermost);
+        }
+      }
     } else {
       event._isDispatching = false;
       event.eventPhase = PHASE_NONE;
       event.currentTarget = null;
+      if (clearTarget) {
+        try { event.target = null; } catch (e) {}
+      }
     }
     if (typeof window !== "undefined") {
       try { window.event = prevWindowEvent; } catch (e) {}
