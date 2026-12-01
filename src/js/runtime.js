@@ -39095,7 +39095,7 @@
       url: this._url,
       redirected: this._redirected,
       headers: clonedHeaders,
-      _allowAnyStatus: this._type === "error",
+      _allowAnyStatus: this._type === "error" || this._type === "opaque" || this._type === "opaqueredirect",
       _immutableHeaders: this._headers._guard === "immutable",
     });
   };
@@ -55259,6 +55259,7 @@
                     url: cleanFullUrl,
                     redirected: false,
                     headers: {},
+                    _allowAnyStatus: true,
                   });
                 }
                 const redirectCount = Number(init._redirectCount || 0);
@@ -55377,6 +55378,7 @@
             url: cleanFullUrl,
             redirected: false,
             headers: {},
+            _allowAnyStatus: true,
           }));
         }
         if (redirectMode === "error") {

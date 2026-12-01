@@ -507,7 +507,7 @@ pub struct JsRuntime {
         if (mem_limit_bytes > 0) {
             JS_SetMemoryLimit(rt, mem_limit_bytes);
         }
-        JS_SetMaxStackSize(rt, 0); // Disable static thread stack limit to support cross-thread execution
+        JS_SetMaxStackSize(rt, 1024 * 1024); // 1MB JS stack cap (resetReductions calls JS_UpdateStackTop)
         let st = std.heap.c_allocator.create(ReductionState) catch return error.ReductionStateAllocFailed;
         st.* = ReductionState {
             reduction_limit: reduction_slice,

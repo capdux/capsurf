@@ -5133,6 +5133,7 @@ function installWindow(global) {
                   url: cleanFullUrl,
                   redirected: false,
                   headers: {},
+                  _allowAnyStatus: true,
                 });
               }
               const redirectCount = Number(init._redirectCount || 0);
@@ -5251,6 +5252,7 @@ function installWindow(global) {
           url: cleanFullUrl,
           redirected: false,
           headers: {},
+          _allowAnyStatus: true,
         }));
       }
       if (redirectMode === "error") {

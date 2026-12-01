@@ -3770,3 +3770,7 @@
 ## Phase 975 — E2E-CP `batch49..80` 规模化收官逼近与 `exposeBinding` Promise 闭环
 - **上游协同加速**：`cp_agy` 结单 `Page.exposeBinding` Promise 包装与 `Runtime.bindingCalled` 自动分发后，`pw/cp/batch29/` `page_evaluate_callback` 单项净增 +11 转绿（`3/15 -> 14/15`）。
 - **高通过率并发批次**：`batch49..80` 新增 128 个 E2E 套件 CP 并发迁移，其中 `batch61` (17/17)、`batch69` (12/12)、`batch53` (11/11)、`batch49` (10/10)、`batch51` (9/9)、`batch70` (8/8)、`batch72` (7/7)、`batch54` (5/5)、`batch77` (5/5)、`batch66` (4/4) 等 10 批实现 100% 全绿，`VmHWM` 稳定在 `10~20 MB`。
+
+## Phase 976 — E2E-CP `batch81..98` 收官 & 引擎栈限/Worker 重入崩溃根治
+- **QuickJS 栈限保护与跨线程安全**：此前 `qjs_engine.cp` 为支持跨线程执行将 `JS_SetMaxStackSize` 设为 `0`，导致递归场景（`bridge_proxy_stack_limit`、`document_created_legacy_members` 等）直接打爆 OS 栈 Segfault；利用已有 `resetReductions` 中的 `JS_UpdateStackTop`，将上限设为 `1MB` 后安全抛出 `RangeError` 并使 `batch98/` 达成 **4/4 (100% PASS)**。
+- **Worker 上行队列重入下溢根治**：`session_hooks.cp` 中 `g_worker_upstream_count` 在 `JS_Call` 回调重入 `resetWorkers()` 清零后继续 `-= 1` 触发 panic，改为先出队更新计数再派发 JS 回调后彻底消除。

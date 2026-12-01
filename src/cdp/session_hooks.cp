@@ -2734,25 +2734,26 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     const pg = JS_GetGlobalObject(ctx);
     while (g_worker_upstream_count > 0) {
         const idx = g_worker_upstream_head;
-        if (g_worker_upstream[idx].used) {
+        const item = g_worker_upstream[idx];
+        g_worker_upstream[idx] = WorkerUpstreamItem{};
+        g_worker_upstream_head = (g_worker_upstream_head + 1) % MAX_WORKER_UPSTREAM;
+        g_worker_upstream_count -= 1;
+        if (item.used) {
             if (has_up) {
                 let uargs: [3]JSValue = [
-                    jsInt(g_worker_upstream[idx].worker_id),
-                    jsNewString(ctx, g_worker_upstream[idx].ev_buf[0..g_worker_upstream[idx].ev_len]),
-                    jsNewString(ctx, g_worker_upstream[idx].payload),
+                    jsInt(item.worker_id),
+                    jsNewString(ctx, item.ev_buf[0..item.ev_len]),
+                    jsNewString(ctx, item.payload),
                 ];
                 const ur = JS_Call(ctx, up_fn, pg, 3, &uargs);
                 JS_FreeValue(ctx, ur);
                 JS_FreeValue(ctx, uargs[1]);
                 JS_FreeValue(ctx, uargs[2]);
             }
-            if (g_worker_upstream[idx].payload.len > 0) {
-                std.heap.page_allocator.free(g_worker_upstream[idx].payload);
+            if (item.payload.len > 0) {
+                std.heap.page_allocator.free(item.payload);
             }
-            g_worker_upstream[idx] = WorkerUpstreamItem{};
         }
-        g_worker_upstream_head = (g_worker_upstream_head + 1) % MAX_WORKER_UPSTREAM;
-        g_worker_upstream_count -= 1;
     }
     JS_FreeValue(ctx, pg);
     JS_FreeValue(ctx, up_fn);

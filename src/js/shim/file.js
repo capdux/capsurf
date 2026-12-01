@@ -1065,7 +1065,7 @@ Response.prototype.clone = function () {
     url: this._url,
     redirected: this._redirected,
     headers: clonedHeaders,
-    _allowAnyStatus: this._type === "error",
+    _allowAnyStatus: this._type === "error" || this._type === "opaque" || this._type === "opaqueredirect",
     _immutableHeaders: this._headers._guard === "immutable",
   });
 };

@@ -4799,3 +4799,10 @@
 - `test/pw/cp/batch29/`: 验收 `task-capsurf-20261201-pw-eval-promise-binding`，`page_evaluate_callback` 由 `3/15` 跃升至 **14/15 PASS**，整个 `batch29/` 升至 **49/62 PASS (79.0%)**；同步验收 `task-capsurf-20261201-cpc-json-null-void` 编译运行通过。
 - `test/e2e/cp/batch49..80/`: 新增 32 批 E2E CP 并发套件（含全绿批次 `batch49` **10/10**、`batch51` **9/9**、`batch53` **11/11**、`batch54` **5/5**、`batch61` **17/17**、`batch66` **4/4**、`batch69` **12/12**、`batch70` **8/8**、`batch72` **7/7**、`batch77` **5/5**，以及高通过率批次 `batch56` **17/18**、`batch59` **23/24**、`batch75` **18/19**、`batch78` **11/12**、`batch71` **10/11**、`batch73` **16/18** 等）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步归档全量实测数据并原子提交推送。
+
+## Phase 976: E2E-CP `batch81..98` 全量收官 & QuickJS 栈限/Worker 重入修复
+- `test/e2e/cp/batch81..98/`: 完成全部剩余常规 Web/CDP/Layout/SVG/Table E2E 测试及首批 `bridge-*`/`boa-*` 套件并发迁移（含全绿批次 `batch87` **19/19**、`batch92` **8/8**、`batch93` **5/5**、`batch90` **4/4**、`batch91` **4/4**、`batch98` **4/4** 及高通过率 `batch84` **21/24**、`batch75` **18/19**、`batch78` **11/12** 等）。
+- `src/js/qjs_engine.cp`: 将 `JS_SetMaxStackSize` 由 `0`（无限）恢复为 `1024 * 1024`（配合 `resetReductions` `JS_UpdateStackTop`），根治深层 JS 递归导致的操作系统栈溢出 Segfault，`bridge_proxy_stack_limit` 复测转绿达成 `batch98/` **4/4 (100% PASS)**。
+- `src/cdp/session_hooks.cp`: 修复 `g_worker_upstream_count` 环形队列消费顺序（先出队再回调 `JS_Call`），消除 Worker 回调重入 `resetWorkers` 导致的无符号下溢 panic，`dedicated_worker` `uncaught-worker-errors` 复测转绿。
+- `src/js/shim/window.js`, `src/js/shim/file.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `opaqueredirect`/`opaque` `Response` 构造与 `clone()` 漏传 `_allowAnyStatus: true` 问题。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步归档并原子提交推送。
