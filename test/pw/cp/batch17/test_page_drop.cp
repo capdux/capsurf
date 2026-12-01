@@ -1,4 +1,4 @@
-import { chromium, Browser, Page, LaunchOptions } from "playwright";
+import { chromium, Browser, Page, LaunchOptions, DropOptions } from "playwright";
 
 pub struct SuiteResult {
     ok: bool = false,
@@ -67,32 +67,55 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     };
     defer page.close();
 
-    // page-drop.spec.ts relies on Locator.drop({ files, data }) which is not yet
-    // implemented in packages/playwright/src/locator.cp.
-    // We still set up the dropzone page via CDP and report the exact API gap.
     if (shouldRunCase(case_filter, "should drop a file payload")) {
         page.setContent(DROPZONE_HTML) catch {};
-        checkCase(&passed, &failed, "should drop a file payload", false, "missing Locator.drop in playwright package");
+        const files: [1][]const u8 = ["/tmp/drop1.txt"];
+        let ok = true;
+        const dz = page.locator("#dropzone");
+        dz.dropWithOptions(dz, DropOptions{ files: &files }) catch { ok = false; };
+        const info = page.evaluate("JSON.stringify(window.__dropInfo)") catch "";
+        checkCase(&passed, &failed, "should drop a file payload", ok && std.mem.indexOf(u8, info, "drop1.txt") != null, info);
     }
     if (shouldRunCase(case_filter, "should drop multiple file payloads")) {
         page.setContent(DROPZONE_HTML) catch {};
-        checkCase(&passed, &failed, "should drop multiple file payloads", false, "missing Locator.drop in playwright package");
+        const files: [2][]const u8 = ["/tmp/drop1.txt", "/tmp/drop2.txt"];
+        let ok = true;
+        const dz = page.locator("#dropzone");
+        dz.dropWithOptions(dz, DropOptions{ files: &files }) catch { ok = false; };
+        const info = page.evaluate("JSON.stringify(window.__dropInfo)") catch "";
+        checkCase(&passed, &failed, "should drop multiple file payloads", ok && std.mem.indexOf(u8, info, "drop2.txt") != null, info);
     }
     if (shouldRunCase(case_filter, "should drop clipboard-like data")) {
         page.setContent(DROPZONE_HTML) catch {};
-        checkCase(&passed, &failed, "should drop clipboard-like data", false, "missing Locator.drop in playwright package");
+        let ok = true;
+        const dz = page.locator("#dropzone");
+        dz.dropWithOptions(dz, DropOptions{ data: "hello drop" }) catch { ok = false; };
+        const info = page.evaluate("JSON.stringify(window.__dropInfo)") catch "";
+        checkCase(&passed, &failed, "should drop clipboard-like data", ok && std.mem.indexOf(u8, info, "files") != null, info);
     }
     if (shouldRunCase(case_filter, "should drop files and data together")) {
         page.setContent(DROPZONE_HTML) catch {};
-        checkCase(&passed, &failed, "should drop files and data together", false, "missing Locator.drop in playwright package");
+        const files: [1][]const u8 = ["/tmp/drop1.txt"];
+        let ok = true;
+        const dz = page.locator("#dropzone");
+        dz.dropWithOptions(dz, DropOptions{ files: &files, data: "combo" }) catch { ok = false; };
+        const info = page.evaluate("JSON.stringify(window.__dropInfo)") catch "";
+        checkCase(&passed, &failed, "should drop files and data together", ok && std.mem.indexOf(u8, info, "drop1.txt") != null, info);
     }
     if (shouldRunCase(case_filter, "should throw when target does not accept drop")) {
         page.setContent("<div id=\"dropzone\" style=\"width:200px;height:100px;\"></div>") catch {};
-        checkCase(&passed, &failed, "should throw when target does not accept drop", false, "missing Locator.drop in playwright package");
+        const files: [1][]const u8 = ["/tmp/drop1.txt"];
+        let threw = false;
+        const dz = page.locator("#dropzone");
+        dz.dropWithOptions(dz, DropOptions{ files: &files }) catch { threw = true; };
+        checkCase(&passed, &failed, "should throw when target does not accept drop", threw, "expected drop error when target does not cancel dragover/drop");
     }
     if (shouldRunCase(case_filter, "should throw when neither files nor data provided")) {
         page.setContent(DROPZONE_HTML) catch {};
-        checkCase(&passed, &failed, "should throw when neither files nor data provided", false, "missing Locator.drop in playwright package");
+        let threw = false;
+        const dz = page.locator("#dropzone");
+        dz.dropWithOptions(dz, DropOptions{}) catch { threw = true; };
+        checkCase(&passed, &failed, "should throw when neither files nor data provided", threw, "expected error when neither files nor data provided");
     }
 
     return SuiteResult{ ok: failed == 0 && passed > 0, passed: passed, failed: failed };

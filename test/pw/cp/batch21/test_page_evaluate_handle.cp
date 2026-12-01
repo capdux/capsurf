@@ -1,5 +1,5 @@
 // Transpiled & adapted from Playwright test/pw/.playwright/tests/page/page-evaluate-handle.spec.ts
-import { chromium, Browser, Page, LaunchOptions } from "playwright";
+import { chromium, Browser, Page, LaunchOptions, JSHandle } from "playwright";
 
 pub struct SuiteResult {
     ok: bool = false,
@@ -99,13 +99,73 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         checkCase(&passed, &failed, "should accept object handle to primitive types", ok, reason);
     }
 
-    // 4-8, 10: require Page.evaluate(fn, arg) with JSHandle / nested object serialization
-    const eval_arg_gap = "GAP: Page.evaluate(fn, arg) with JSHandle/object argument serialization missing in packages/playwright";
-    const arg_cases: [6][]const u8 = [
-        "should accept nested handle",
-        "should accept nested window handle",
-        "should accept multiple nested handles",
-        "should accept same handle multiple times",
+    // 4. should accept nested handle
+    if (shouldRunCase(case_filter, "should accept nested handle")) {
+        let ok = false;
+        if (h_opt := (page.evaluateHandle("document") catch null)) {
+            let h = h_opt;
+            defer h.dispose() catch {};
+            const hs: [1]JSHandle = [h];
+            if (res := (page.evaluateWithHandles(alloc, "(d) => d.nodeType", &hs) catch null)) {
+                defer alloc.free(res);
+                ok = std.mem.eql(u8, res, "9");
+            }
+        }
+        checkCase(&passed, &failed, "should accept nested handle", ok, "evaluateWithHandles nested handle failed");
+    }
+
+    // 5. should accept nested window handle
+    if (shouldRunCase(case_filter, "should accept nested window handle")) {
+        let ok = false;
+        if (h_opt := (page.evaluateHandle("window") catch null)) {
+            let h = h_opt;
+            defer h.dispose() catch {};
+            const hs: [1]JSHandle = [h];
+            if (res := (page.evaluateWithHandles(alloc, "(w) => w === window", &hs) catch null)) {
+                defer alloc.free(res);
+                ok = std.mem.eql(u8, res, "true");
+            }
+        }
+        checkCase(&passed, &failed, "should accept nested window handle", ok, "evaluateWithHandles window handle failed");
+    }
+
+    // 6. should accept multiple nested handles
+    if (shouldRunCase(case_filter, "should accept multiple nested handles")) {
+        let ok = false;
+        if (h1_opt := (page.evaluateHandle("10") catch null)) {
+            let h1 = h1_opt;
+            defer h1.dispose() catch {};
+            if (h2_opt := (page.evaluateHandle("32") catch null)) {
+                let h2 = h2_opt;
+                defer h2.dispose() catch {};
+                const hs: [2]JSHandle = [h1, h2];
+                if (res := (page.evaluateWithHandles(alloc, "(a, b) => a + b", &hs) catch null)) {
+                    defer alloc.free(res);
+                    ok = std.mem.eql(u8, res, "42");
+                }
+            }
+        }
+        checkCase(&passed, &failed, "should accept multiple nested handles", ok, "evaluateWithHandles multiple handles failed");
+    }
+
+    // 7. should accept same handle multiple times
+    if (shouldRunCase(case_filter, "should accept same handle multiple times")) {
+        let ok = false;
+        if (h_opt := (page.evaluateHandle("7") catch null)) {
+            let h = h_opt;
+            defer h.dispose() catch {};
+            const hs: [2]JSHandle = [h, h];
+            if (res := (page.evaluateWithHandles(alloc, "(a, b) => a * b", &hs) catch null)) {
+                defer alloc.free(res);
+                ok = std.mem.eql(u8, res, "49");
+            }
+        }
+        checkCase(&passed, &failed, "should accept same handle multiple times", ok, "evaluateWithHandles same handle failed");
+    }
+
+    // 8, 10: still require deep JS object-wrapping handle serialization
+    const eval_arg_gap = "GAP: Page.evaluate(fn, arg) with nested object wrapping JSHandle";
+    const arg_cases: [2][]const u8 = [
         "should accept same nested object multiple times",
         "should pass configurable args",
     ];

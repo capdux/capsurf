@@ -21,6 +21,11 @@ fn checkCase(passed: *u32, failed: *u32, name: []const u8, ok: bool) {
     }
 }
 
+fn onBeforePointerHook(ctx: usize) {
+    const called: *bool = unsafe { @ptrFromInt(ctx) };
+    called.* = true;
+}
+
 pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResult {
     let gpa: std.heap.DebugAllocator(.{}) = .init;
     defer * = gpa.deinit();
@@ -49,8 +54,19 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 1. should avoid side effects after timeout
     if (shouldRunCase(case_filter, "should avoid side effects after timeout")) {
-        // Gap: ClickOptions does not support __testHookBeforePointerAction
-        checkCase(&passed, &failed, "should avoid side effects after timeout", false);
+        page.setContent("<button onclick=\"window.__CLICKED=true;\" style=\"display:none\">Click</button>") catch {};
+        let hook_called = false;
+        let timed_out = false;
+        page.clickWithOptions("button", ClickOptions{
+            timeout_ms: 200,
+            before_pointer_action_hook: onBeforePointerHook,
+            hook_ctx: unsafe { @intFromPtr(&hook_called) },
+        }) catch {
+            timed_out = true;
+        };
+        const clicked_res = page.evaluate("!!window.__CLICKED") catch "";
+        const not_clicked = std.mem.indexOf(u8, clicked_res, "false") != null;
+        checkCase(&passed, &failed, "should avoid side effects after timeout", timed_out && hook_called && not_clicked);
     }
 
     // 2. should timeout waiting for button to be enabled

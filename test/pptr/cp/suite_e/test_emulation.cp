@@ -98,18 +98,22 @@ pub fn runEmulationSuite(port: u16, http_port: u16, user_data_dir: []const u8, c
         let ubuf: [128]u8 = undefined;
         const url = std.fmt.bufPrint(&ubuf, "http://127.0.0.1:{d}/mobile.html", .{http_port}) catch "";
         if (url.len > 0 && (page.goto(url, GoToOptions{}) catch null) != null) {
-            let ebuf: [64]u8 = undefined;
-            const ev0 = page.evaluate("'ontouchstart' in window", &ebuf) catch EvaluateResult{};
+            let ebuf0: [64]u8 = undefined;
+            let ebuf1: [64]u8 = undefined;
+            let ebuf2: [64]u8 = undefined;
+            const ev0 = page.evaluate("'ontouchstart' in window", &ebuf0) catch EvaluateResult{};
             const iphone = KnownDevices.iPhone12();
             * = page.setViewport(iphone.viewport) catch {};
-            const ev1 = page.evaluate("'ontouchstart' in window", &ebuf) catch EvaluateResult{};
+            const ev1 = page.evaluate("'ontouchstart' in window", &ebuf1) catch EvaluateResult{};
             * = page.setViewport(Viewport{ width: 100, height: 100, has_touch: false }) catch {};
-            const ev2 = page.evaluate("'ontouchstart' in window", &ebuf) catch EvaluateResult{};
+            const ev2 = page.evaluate("'ontouchstart' in window", &ebuf2) catch EvaluateResult{};
             if (std.mem.eql(u8, ev0.value_json, "false") &&
                 std.mem.eql(u8, ev1.value_json, "true") &&
                 std.mem.eql(u8, ev2.value_json, "false"))
             {
                 ok = true;
+            } else {
+                std.debug.print("[emulation] touch-emulation got ev0='{s}' ev1='{s}' ev2='{s}'\n", .{ ev0.value_json, ev1.value_json, ev2.value_json });
             }
         }
         checkCase(ok, "3. Page.viewport touch emulation", *passed, *failed);
@@ -123,14 +127,17 @@ pub fn runEmulationSuite(port: u16, http_port: u16, user_data_dir: []const u8, c
         if (url.len > 0) {
             * = page.setViewport(Viewport{ width: 800, height: 600, has_touch: false }) catch {};
             * = page.goto(url, GoToOptions{}) catch {};
-            let ebuf: [64]u8 = undefined;
-            const ev0 = page.evaluate("document.body.textContent.trim()", &ebuf) catch EvaluateResult{};
+            let ebuf0: [64]u8 = undefined;
+            let ebuf1: [64]u8 = undefined;
+            const ev0 = page.evaluate("document.body.textContent.trim()", &ebuf0) catch EvaluateResult{};
             const iphone = KnownDevices.iPhone12();
             * = page.setViewport(iphone.viewport) catch {};
             * = page.goto(url, GoToOptions{}) catch {};
-            const ev1 = page.evaluate("document.body.textContent.trim()", &ebuf) catch EvaluateResult{};
-            if (std.mem.eql(u8, ev0.value_json, "NO") && std.mem.eql(u8, ev1.value_json, "YES")) {
+            const ev1 = page.evaluate("document.body.textContent.trim()", &ebuf1) catch EvaluateResult{};
+            if (std.mem.indexOf(u8, ev0.value_json, "NO") != null && std.mem.indexOf(u8, ev1.value_json, "YES") != null) {
                 ok = true;
+            } else {
+                std.debug.print("[emulation] detect-touch got ev0='{s}' ev1='{s}'\n", .{ ev0.value_json, ev1.value_json });
             }
         }
         checkCase(ok, "4. Page.viewport detect touch on navigation", *passed, *failed);

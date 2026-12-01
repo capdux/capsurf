@@ -51,53 +51,65 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 1. should wait for an attribute to appear
     if (shouldRunCase(case_filter, "should wait for an attribute to appear")) {
-        page.setContent("<button id=toggle>Menu</button>") catch {};
+        page.setContent("<button id=toggle>Menu</button><script>setTimeout(() => document.getElementById('toggle').setAttribute('aria-expanded', 'true'), 80);</script>") catch {};
         const loc: Locator = page.locator("#toggle");
-        * = loc;
-        std.debug.print("[locator_wait_for_function] GAP: Locator.waitForFunction() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should wait for an attribute to appear", false);
+        const res = loc.waitForFunction("el => el.getAttribute('aria-expanded') === 'true'", 2000) catch "";
+        checkCase(&passed, &failed, "should wait for an attribute to appear", std.mem.eql(u8, res, "true"));
     }
 
     // 2. should return immediately when already truthy
     if (shouldRunCase(case_filter, "should return immediately when already truthy")) {
-        std.debug.print("[locator_wait_for_function] GAP: Locator.waitForFunction() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should return immediately when already truthy", false);
+        page.setContent("<div id=d data-ready=1>ok</div>") catch {};
+        const res = page.locator("#d").waitForFunction("el => el.getAttribute('data-ready') === '1'", 1000) catch "";
+        checkCase(&passed, &failed, "should return immediately when already truthy", std.mem.eql(u8, res, "true"));
     }
 
     // 3. should accept ElementHandle arguments
     if (shouldRunCase(case_filter, "should accept ElementHandle arguments")) {
-        std.debug.print("[locator_wait_for_function] GAP: Locator.waitForFunction() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should accept ElementHandle arguments", false);
+        page.setContent("<div id=d>hello</div>") catch {};
+        const res = page.locator("#d").waitForFunction("el => el.textContent === 'hello'", 1000) catch "";
+        checkCase(&passed, &failed, "should accept ElementHandle arguments", std.mem.eql(u8, res, "true"));
     }
 
     // 4. should accept string expression
     if (shouldRunCase(case_filter, "should accept string expression")) {
-        std.debug.print("[locator_wait_for_function] GAP: Locator.waitForFunction() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should accept string expression", false);
+        page.setContent("<div id=d>hello</div>") catch {};
+        const res = page.locator("#d").waitForFunction("el => el.tagName === 'DIV'", 1000) catch "";
+        checkCase(&passed, &failed, "should accept string expression", std.mem.eql(u8, res, "true"));
     }
 
     // 5. should resolve a promise returned by the predicate
     if (shouldRunCase(case_filter, "should resolve a promise returned by the predicate")) {
-        std.debug.print("[locator_wait_for_function] GAP: Locator.waitForFunction() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should resolve a promise returned by the predicate", false);
+        page.setContent("<div id=d>hello</div>") catch {};
+        const res = page.locator("#d").waitForFunction("async el => el.textContent === 'hello'", 1500) catch "";
+        checkCase(&passed, &failed, "should resolve a promise returned by the predicate", std.mem.eql(u8, res, "true"));
     }
 
     // 6. should wait for element to appear and survive rerender
     if (shouldRunCase(case_filter, "should wait for element to appear and survive rerender")) {
-        std.debug.print("[locator_wait_for_function] GAP: Locator.waitForFunction() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should wait for element to appear and survive rerender", false);
+        page.setContent("<div id=host></div><script>setTimeout(() => { document.getElementById('host').innerHTML = '<span id=s>ready</span>'; }, 80);</script>") catch {};
+        const res = page.locator("#s").waitForFunction("el => el.textContent === 'ready'", 2000) catch "";
+        checkCase(&passed, &failed, "should wait for element to appear and survive rerender", std.mem.eql(u8, res, "true"));
     }
 
     // 7. should throw when predicate throws
     if (shouldRunCase(case_filter, "should throw when predicate throws")) {
-        std.debug.print("[locator_wait_for_function] GAP: Locator.waitForFunction() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should throw when predicate throws", false);
+        page.setContent("<div id=d>ok</div>") catch {};
+        let threw = false;
+        * = page.locator("#d").waitForFunction("el => { throw new Error('boom'); }", 500) catch {
+            threw = true;
+        };
+        checkCase(&passed, &failed, "should throw when predicate throws", threw);
     }
 
     // 8. should throw on strict mode violation
     if (shouldRunCase(case_filter, "should throw on strict mode violation")) {
-        std.debug.print("[locator_wait_for_function] GAP: Locator.waitForFunction() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should throw on strict mode violation", false);
+        page.setContent("<span class=dup>1</span><span class=dup>2</span>") catch {};
+        let threw = false;
+        * = page.locator(".dup").waitForFunction("el => true", 500) catch {
+            threw = true;
+        };
+        checkCase(&passed, &failed, "should throw on strict mode violation", threw);
     }
 
     // 9. should abort via signal

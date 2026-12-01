@@ -79,16 +79,10 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
             grid_url: "http://127.0.0.1:19876/grid.html",
         };
         const th = std.Thread.spawn(.{}, delayedNavWorker, .{&nav_args}) catch null;
-        // GAP: LocatorAssertions.toBeEmpty() not implemented; verify toBeAttached() + toHaveText("") outlives navigation.
         let ok = true;
-        expect(page.locator(".box").first()).withTimeout(4000).toBeAttached() catch {
+        expect(page.locator(".box").first()).withTimeout(4000).toBeEmpty() catch {
             ok = false;
         };
-        if (ok) {
-            expect(page.locator(".box").first()).withTimeout(2000).toHaveText("") catch {
-                ok = false;
-            };
-        }
         if (t := th) t.join();
         checkCase(&passed, &failed, "should outlive frame navigation", ok);
     }
@@ -102,11 +96,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         exp.toBeAttached() catch |e| {
             if (e != PlaywrightError.Timeout) all_timed_out = false;
         };
-        // Note: toHaveJSProperty is missing in LocatorAssertions; test toHaveText / toContainText.
-        exp.not().toHaveText("abc") catch {
-            all_timed_out = false;
-        };
-        exp.toContainText("abc") catch |e| {
+        exp.toHaveJSProperty("foo", "bar") catch |e| {
             if (e != PlaywrightError.Timeout) all_timed_out = false;
         };
 

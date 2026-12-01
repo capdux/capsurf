@@ -1,4 +1,4 @@
-import { chromium, Browser, Page, LaunchOptions, GotoOptions } from "playwright";
+import { chromium, Browser, Page, LaunchOptions, GotoOptions, StrictOptions } from "playwright";
 import { MiniHttpServer } from "./mini_http";
 
 pub struct SuiteResult {
@@ -61,8 +61,20 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 1. should have a nice preview
     if (shouldRunCase(case_filter, "should have a nice preview")) {
-        std.debug.print("[locator_convenience] GAP: Locator.evaluateHandle() & Locator.toString() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "1. should have a nice preview", false);
+        page.setContent("<div><span>hello</span></div>") catch {};
+        const loc = page.locator("div >> span");
+        const preview = loc.toString();
+        let ok = std.mem.indexOf(u8, preview, "locator(") != null;
+        if (h_opt := (loc.evaluateHandle("el => el") catch null)) {
+            let h = h_opt;
+            defer h.dispose() catch {};
+            const text = h.evaluate(alloc, "el => el.textContent") catch "";
+            if (text.len > 0) alloc.free(text);
+            ok = ok && std.mem.indexOf(u8, text, "hello") != null;
+        } else {
+            ok = false;
+        }
+        checkCase(&passed, &failed, "1. should have a nice preview", ok);
     }
 
     // 2. getAttribute should work
@@ -158,8 +170,14 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 7. innerText should produce log
     if (shouldRunCase(case_filter, "innerText should produce log")) {
-        std.debug.print("[locator_convenience] GAP: Locator.innerTextWithOptions(timeout) waiting log missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "7. innerText should produce log", false);
+        page.setContent("<div id=missing></div>") catch {};
+        let threw = false;
+        if (v := (page.locator("#does-not-exist").innerTextWithOptions(alloc, StrictOptions{}) catch null)) {
+            alloc.free(v);
+        } else {
+            threw = true;
+        }
+        checkCase(&passed, &failed, "7. innerText should produce log", threw);
     }
 
     // 8. textContent should work
@@ -266,8 +284,13 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 15. should return page
     if (shouldRunCase(case_filter, "should return page")) {
-        std.debug.print("[locator_convenience] GAP: Locator.page() & Frame.locator() missing in packages/playwright/src/\n", .{});
-        checkCase(&passed, &failed, "15. should return page", false);
+        const loc = page.locator("body");
+        let ok = std.mem.eql(u8, loc.session_id, page.session_id);
+        if (mf := (page.mainFrame() catch null)) {
+            const fl = mf.locator("body");
+            ok = ok && std.mem.eql(u8, fl.session_id, page.session_id);
+        }
+        checkCase(&passed, &failed, "15. should return page", ok);
     }
 
     // 16. description should return null for locator without description
@@ -311,14 +334,18 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 21. toString() returns formatted locator
     if (shouldRunCase(case_filter, "toString() returns formatted locator")) {
-        std.debug.print("[locator_convenience] GAP: Locator.toString() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "21. toString() returns formatted locator", false);
+        const loc = page.locator("button");
+        const s = loc.toString();
+        const ok = std.mem.indexOf(u8, s, "locator('button')") != null || std.mem.indexOf(u8, s, "button") != null;
+        checkCase(&passed, &failed, "21. toString() returns formatted locator", ok);
     }
 
     // 22. toString() prefers description
     if (shouldRunCase(case_filter, "toString() prefers description")) {
-        std.debug.print("[locator_convenience] GAP: Locator.toString() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "22. toString() prefers description", false);
+        const loc = page.locator("button").describe("Submit button");
+        const s = loc.toString();
+        const ok = std.mem.indexOf(u8, s, "Submit button") != null;
+        checkCase(&passed, &failed, "22. toString() prefers description", ok);
     }
 
     return SuiteResult{

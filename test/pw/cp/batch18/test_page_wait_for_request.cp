@@ -1,5 +1,10 @@
-import { chromium, Browser, Page, LaunchOptions, GotoOptions } from "playwright";
+import { chromium, Browser, Page, LaunchOptions, GotoOptions, Request } from "playwright";
 import { MiniHttpServer } from "./mini_http";
+
+fn isDigit2Request(ctx: usize, req: Request): bool {
+    * = ctx;
+    return std.mem.indexOf(u8, req.url, "/digits/2.png") != null;
+}
 
 pub struct SuiteResult {
     ok: bool = false,
@@ -77,8 +82,14 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 2. should work with predicate
     if (shouldRunCase(case_filter, "should work with predicate")) {
-        // Gap: Page.waitForEvent does not accept a predicate callback
-        checkCase(&passed, &failed, "should work with predicate", false);
+        * = page.goto(empty_url, GotoOptions{}) catch {};
+        * = page.evaluate("fetch('/digits/1.png'); fetch('/digits/2.png');") catch "";
+        page.waitForTimeout(100) catch {};
+        let ok = false;
+        if (req := page.waitForRequestWithPredicate(isDigit2Request, 0, 3000) catch null) {
+            ok = std.mem.eql(u8, req.url, d2_url);
+        }
+        checkCase(&passed, &failed, "should work with predicate", ok);
     }
 
     // 3. should respect timeout

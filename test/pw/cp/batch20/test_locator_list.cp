@@ -53,9 +53,16 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     if (shouldRunCase(case_filter, "locator.all should work")) {
         page.setContent("<div><p>A</p><p>B</p><p>C</p></div>") catch {};
         const loc: Locator = page.locator("div >> p");
-        * = loc;
-        std.debug.print("[locator_list] GAP: Locator.all() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "locator.all should work", false);
+        let ok = false;
+        if (all_locs := (loc.all(alloc) catch null)) {
+            if (all_locs.len == 3) {
+                const t0 = all_locs[0].textContent(alloc) catch "";
+                const t1 = all_locs[1].textContent(alloc) catch "";
+                const t2 = all_locs[2].textContent(alloc) catch "";
+                ok = std.mem.eql(u8, t0, "A") && std.mem.eql(u8, t1, "B") && std.mem.eql(u8, t2, "C");
+            }
+        }
+        checkCase(&passed, &failed, "locator.all should work", ok);
     }
 
     return SuiteResult{

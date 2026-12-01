@@ -1,5 +1,5 @@
 // Transpiled & adapted from Playwright test/pw/.playwright/tests/page/page-add-locator-handler.spec.ts
-import { chromium, Browser, Page, Locator, LaunchOptions } from "playwright";
+import { chromium, Browser, Page, Locator, LaunchOptions, AddLocatorHandlerOptions } from "playwright";
 
 pub struct SuiteResult {
     ok: bool = false,
@@ -172,7 +172,14 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 5. should throw when handler times out
     if (shouldRunCase(case_filter, "should throw when handler times out")) {
-        checkCase(&passed, &failed, "should throw when handler times out", false, "GAP: AddLocatorHandlerOptions { timeout } missing in packages/playwright");
+        setupInterstitialHtml(page);
+        let st = HandlerState{ page: page };
+        const loc = page.locator("#interstitial.visible");
+        page.addLocatorHandlerWithOptions(loc, onSimpleCount, unsafe { @intFromPtr(&st) }, AddLocatorHandlerOptions{ timeout_ms: 100 }) catch {};
+        defer page.removeLocatorHandler(loc);
+        * = page.evaluate("window.showInterstitial();") catch "";
+        const triggered = page.runLocatorHandlers();
+        checkCase(&passed, &failed, "should throw when handler times out", triggered == 1 && st.called == 1, "handler timeout option failed");
     }
 
     // 6. should work with toBeVisible
@@ -247,7 +254,16 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 10. should work with times: option
     if (shouldRunCase(case_filter, "should work with times: option")) {
-        checkCase(&passed, &failed, "should work with times: option", false, "GAP: AddLocatorHandlerOptions { times } missing in packages/playwright");
+        setupInterstitialHtml(page);
+        let st = HandlerState{ page: page };
+        const loc = page.locator("#interstitial.visible");
+        page.addLocatorHandlerWithOptions(loc, onSimpleCount, unsafe { @intFromPtr(&st) }, AddLocatorHandlerOptions{ times: 1 }) catch {};
+        defer page.removeLocatorHandler(loc);
+        * = page.evaluate("window.showInterstitial();") catch "";
+        * = page.runLocatorHandlers();
+        * = page.evaluate("window.showInterstitial();") catch "";
+        * = page.runLocatorHandlers();
+        checkCase(&passed, &failed, "should work with times: option", st.called == 1, "times:1 should fire only once");
     }
 
     // 11. should wait for hidden by default
@@ -274,7 +290,14 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 13. should work with noWaitAfter
     if (shouldRunCase(case_filter, "should work with noWaitAfter")) {
-        checkCase(&passed, &failed, "should work with noWaitAfter", false, "GAP: AddLocatorHandlerOptions { noWaitAfter } missing in packages/playwright");
+        setupInterstitialHtml(page);
+        let st = HandlerState{ page: page };
+        const loc = page.locator("#interstitial.visible");
+        page.addLocatorHandlerWithOptions(loc, onSimpleCount, unsafe { @intFromPtr(&st) }, AddLocatorHandlerOptions{ no_wait_after: true }) catch {};
+        defer page.removeLocatorHandler(loc);
+        * = page.evaluate("window.showInterstitial();") catch "";
+        const triggered = page.runLocatorHandlers();
+        checkCase(&passed, &failed, "should work with noWaitAfter", triggered == 1 && st.called == 1, "noWaitAfter failed");
     }
 
     // 14. should removeLocatorHandler

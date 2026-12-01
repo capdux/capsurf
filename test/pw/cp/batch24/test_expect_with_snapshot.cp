@@ -1,4 +1,4 @@
-import { chromium, Browser, Page, LaunchOptions, expect, PlaywrightError } from "playwright";
+import { chromium, Browser, Page, LaunchOptions, expect, expectPage, PlaywrightError } from "playwright";
 
 pub struct SuiteResult {
     ok: bool = false,
@@ -98,10 +98,13 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         checkCase(&passed, &failed, "toHaveAttribute failure clips descendant subtree", ok);
     }
 
-    // 5. toHaveRole failure prints just the element line (GAP: LocatorAssertions.toHaveRole missing)
+    // 5. toHaveRole failure prints just the element line
     if (shouldRunCase(case_filter, "toHaveRole failure prints just the element line")) {
-        std.debug.print("[expect_with_snapshot] GAP: LocatorAssertions.toHaveRole not implemented\n", .{});
-        checkCase(&passed, &failed, "toHaveRole failure prints just the element line", false);
+        page.setContent("<div role=\"button\" id=btn>Press</div>") catch {};
+        let ok = true;
+        expect(page.locator("#btn")).withTimeout(500).toHaveRole("button") catch { ok = false; };
+        const timed_out = expectTimeout(expect(page.locator("#btn")).withTimeout(300).toHaveRole("heading"));
+        checkCase(&passed, &failed, "toHaveRole failure prints just the element line", ok && timed_out);
     }
 
     // 6. toHaveValue failure prints the input element
@@ -112,10 +115,13 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         checkCase(&passed, &failed, "toHaveValue failure prints the input element", ok);
     }
 
-    // 7. toHaveCSS failure prints the element line (GAP: LocatorAssertions.toHaveCSS missing)
+    // 7. toHaveCSS failure prints the element line
     if (shouldRunCase(case_filter, "toHaveCSS failure prints the element line")) {
-        std.debug.print("[expect_with_snapshot] GAP: LocatorAssertions.toHaveCSS not implemented\n", .{});
-        checkCase(&passed, &failed, "toHaveCSS failure prints the element line", false);
+        page.setContent("<div id=c style=\"display: flex\">x</div>") catch {};
+        let ok = true;
+        expect(page.locator("#c")).withTimeout(500).toHaveCSS("display", "flex") catch { ok = false; };
+        const timed_out = expectTimeout(expect(page.locator("#c")).withTimeout(300).toHaveCSS("display", "grid"));
+        checkCase(&passed, &failed, "toHaveCSS failure prints the element line", ok && timed_out);
     }
 
     // 8. toBeVisible on hidden element prints full page snapshot
@@ -142,10 +148,13 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         checkCase(&passed, &failed, "toHaveText on missing element prints full page snapshot", ok);
     }
 
-    // 11. toHaveTitle failure prints full page snapshot (GAP: PageAssertions / expect(page).toHaveTitle missing)
+    // 11. toHaveTitle failure prints full page snapshot
     if (shouldRunCase(case_filter, "toHaveTitle failure prints full page snapshot")) {
-        std.debug.print("[expect_with_snapshot] GAP: expect(page).toHaveTitle not implemented\n", .{});
-        checkCase(&passed, &failed, "toHaveTitle failure prints full page snapshot", false);
+        page.setContent("<title>My Title</title><h1>Body</h1>") catch {};
+        let ok = true;
+        expectPage(page).withTimeout(500).toHaveTitle("My Title") catch { ok = false; };
+        const timed_out = expectTimeout(expectPage(page).withTimeout(300).toHaveTitle("Other Title"));
+        checkCase(&passed, &failed, "toHaveTitle failure prints full page snapshot", ok && timed_out);
     }
 
     // 12. toHaveCount failure has no aria snapshot
@@ -155,16 +164,24 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         checkCase(&passed, &failed, "toHaveCount failure has no aria snapshot", timed_out);
     }
 
-    // 13. toHaveText with array has no aria snapshot (GAP: toHaveText array overload missing)
+    // 13. toHaveText with array has no aria snapshot
     if (shouldRunCase(case_filter, "toHaveText with array has no aria snapshot")) {
-        std.debug.print("[expect_with_snapshot] GAP: LocatorAssertions.toHaveText([]const []const u8) not implemented\n", .{});
-        checkCase(&passed, &failed, "toHaveText with array has no aria snapshot", false);
+        page.setContent("<ul><li>a</li><li>b</li></ul>") catch {};
+        let ok = true;
+        const expected: [2][]const u8 = ["a", "b"];
+        expect(page.locator("li")).withTimeout(500).toHaveTextList(&expected) catch { ok = false; };
+        const wrong: [2][]const u8 = ["a", "c"];
+        const timed_out = expectTimeout(expect(page.locator("li")).withTimeout(300).toHaveTextList(&wrong));
+        checkCase(&passed, &failed, "toHaveText with array has no aria snapshot", ok && timed_out);
     }
 
-    // 14. toMatchAriaSnapshot failure has no extra aria snapshot (GAP: toMatchAriaSnapshot missing)
+    // 14. toMatchAriaSnapshot failure has no extra aria snapshot
     if (shouldRunCase(case_filter, "toMatchAriaSnapshot failure has no extra aria snapshot")) {
-        std.debug.print("[expect_with_snapshot] GAP: LocatorAssertions.toMatchAriaSnapshot not implemented\n", .{});
-        checkCase(&passed, &failed, "toMatchAriaSnapshot failure has no extra aria snapshot", false);
+        page.setContent("<div id=m><button>Click</button></div>") catch {};
+        let ok = true;
+        expect(page.locator("#m")).withTimeout(500).toMatchAriaSnapshot("- button \"Click\"") catch { ok = false; };
+        const timed_out = expectTimeout(expect(page.locator("#m")).withTimeout(300).toMatchAriaSnapshot("- button \"Other\""));
+        checkCase(&passed, &failed, "toMatchAriaSnapshot failure has no extra aria snapshot", ok && timed_out);
     }
 
     return SuiteResult{

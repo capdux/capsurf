@@ -197,8 +197,15 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 11. should not scroll on hover when scroll is "none"
     if (shouldRunCase(case_filter, "should not scroll on hover when scroll is \"none\"")) {
-        // Gap: Locator.hoverWithOptions only takes StrictOptions, no scroll_into_view option
-        checkCase(&passed, &failed, "should not scroll on hover when scroll is \"none\"", false);
+        page.setContent("<div style='height:2000px'></div><button style='margin-top:20px'>Hover</button>") catch {};
+        let threw = false;
+        page.locator("button").hoverWithOptions(ActionabilityOptions{
+            scroll_into_view: false,
+            timeout_ms: 200,
+        }) catch {
+            threw = true;
+        };
+        checkCase(&passed, &failed, "should not scroll on hover when scroll is \"none\"", threw);
     }
 
     return SuiteResult{

@@ -1,4 +1,4 @@
-import { chromium, Browser, Page, LaunchOptions, StrictOptions, WaitForOptions } from "playwright";
+import { chromium, Browser, Page, LaunchOptions, StrictOptions, WaitForOptions, lastStrictViolation } from "playwright";
 
 pub struct SuiteResult {
     ok: bool = false,
@@ -83,8 +83,11 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     // 4. should fail page.$ in strict mode
     if (shouldRunCase(case_filter, "4. should fail page.$ in strict mode")) {
         page.setContent("<span>span1</span><div><span>target</span></div>") catch {};
-        std.debug.print("[page_strict] GAP: page.querySelectorWithOptions(selector, StrictOptions) missing in packages/playwright/src/page.cp\n", .{});
-        checkCase(&passed, &failed, "4. should fail page.$ in strict mode", false);
+        let threw = false;
+        * = page.querySelectorWithOptions("span", StrictOptions{ strict: true }) catch {
+            threw = true;
+        };
+        checkCase(&passed, &failed, "4. should fail page.$ in strict mode", threw);
     }
 
     // 5. should fail page.waitForSelector in strict mode
@@ -113,9 +116,14 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
             "<div><div></div><div><div></div><div></div></div></div>" ++
             "<div><div class='foo'></div><div class='foo'></div></div>",
         ) catch {};
-        const cnt = page.locator(".foo").count() catch 0;
-        std.debug.print("[page_strict] GAP: enforceStrict() returns ProtocolError without formatted :nth-child() strict mode message (matched {d} .foo)\n", .{cnt});
-        checkCase(&passed, &failed, "7. should properly format :nth-child() in strict mode message", false);
+        let threw = false;
+        * = page.textContentWithOptions(alloc, ".foo", StrictOptions{ strict: true }) catch {
+            threw = true;
+        };
+        const msg = lastStrictViolation();
+        const ok = threw && std.mem.indexOf(u8, msg, "resolved to 2 elements") != null &&
+            std.mem.indexOf(u8, msg, "foo") != null;
+        checkCase(&passed, &failed, "7. should properly format :nth-child() in strict mode message", ok);
     }
 
     // 8. should escape class names
@@ -124,9 +132,14 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
             "<div><div></div><div><div></div><div></div></div></div>" ++
             "<div><div class='foo bar:0'></div><div class='foo bar:1'></div></div>",
         ) catch {};
-        const cnt = page.locator(".foo").count() catch 0;
-        std.debug.print("[page_strict] GAP: enforceStrict() returns ProtocolError without escaped class name strict mode message (matched {d} .foo)\n", .{cnt});
-        checkCase(&passed, &failed, "8. should escape class names", false);
+        let threw = false;
+        * = page.textContentWithOptions(alloc, ".foo", StrictOptions{ strict: true }) catch {
+            threw = true;
+        };
+        const msg = lastStrictViolation();
+        const ok = threw && std.mem.indexOf(u8, msg, "resolved to 2 elements") != null &&
+            std.mem.indexOf(u8, msg, "bar:0") != null;
+        checkCase(&passed, &failed, "8. should escape class names", ok);
     }
 
     // 9. should escape tag names
@@ -136,15 +149,25 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
             "<span>special test description</span>" ++
             "<q:template hidden=\"\" aria-hidden=\"true\"><span>special test description</span></q:template>",
         ) catch {};
-        std.debug.print("[page_strict] GAP: enforceStrict() returns ProtocolError without escaped tag name strict mode message\n", .{});
-        checkCase(&passed, &failed, "9. should escape tag names", false);
+        let threw = false;
+        * = page.textContentWithOptions(alloc, "span", StrictOptions{ strict: true }) catch {
+            threw = true;
+        };
+        const msg = lastStrictViolation();
+        const ok = threw && std.mem.indexOf(u8, msg, "resolved to 2 elements") != null;
+        checkCase(&passed, &failed, "9. should escape tag names", ok);
     }
 
     // 10. should keep the engine name for a "text=.." selector in strict mode
     if (shouldRunCase(case_filter, "10. should keep the engine name for a text=.. selector in strict mode")) {
         page.setContent("<div>..loading</div><div>..loading</div>") catch {};
-        std.debug.print("[page_strict] GAP: enforceStrict() returns ProtocolError without text=.. engine name in strict mode message\n", .{});
-        checkCase(&passed, &failed, "10. should keep the engine name for a text=.. selector in strict mode", false);
+        let threw = false;
+        * = page.textContentWithOptions(alloc, "text=..loading", StrictOptions{ strict: true }) catch {
+            threw = true;
+        };
+        const msg = lastStrictViolation();
+        const ok = threw && std.mem.indexOf(u8, msg, "text=..loading") != null;
+        checkCase(&passed, &failed, "10. should keep the engine name for a text=.. selector in strict mode", ok);
     }
 
     std.debug.print("[page_strict] Summary: {d} passed, {d} failed\n", .{ passed, failed });

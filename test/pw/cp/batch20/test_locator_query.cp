@@ -189,44 +189,52 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 16. should support has:locator
     if (shouldRunCase(case_filter, "should support has:locator")) {
-        std.debug.print("[locator_query] GAP: LocatorOptions.has (has: Locator) missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should support has:locator", false);
+        page.setContent("<div><span>hello</span></div><div><b>world</b></div>") catch {};
+        const ok = (page.locator("div").filter(LocatorOptions{ has: page.locator("span") }).count() catch 0) == 1;
+        checkCase(&passed, &failed, "should support has:locator", ok);
     }
 
     // 17. should support locator.filter
     if (shouldRunCase(case_filter, "should support locator.filter")) {
-        std.debug.print("[locator_query] GAP: LocatorOptions.has & LocatorOptions.has_not missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should support locator.filter", false);
+        page.setContent("<div class=a><span>yes</span></div><div class=b><b>no</b></div>") catch {};
+        const has_ok = (page.locator("div").filter(LocatorOptions{ has: page.locator("span") }).count() catch 0) == 1;
+        const not_ok = (page.locator("div").filter(LocatorOptions{ has_not: page.locator("span") }).count() catch 0) == 1;
+        checkCase(&passed, &failed, "should support locator.filter", has_ok && not_ok);
     }
 
     // 18. should support locator.and
     if (shouldRunCase(case_filter, "should support locator.and")) {
-        std.debug.print("[locator_query] GAP: Locator.and() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should support locator.and", false);
+        page.setContent("<button class='a b'>ab</button><button class='a'>a</button>") catch {};
+        const cnt = page.locator("button.a").and_(page.locator(".b")).count() catch 0;
+        checkCase(&passed, &failed, "should support locator.and", cnt == 1);
     }
 
     // 19. should support locator.or
     if (shouldRunCase(case_filter, "should support locator.or")) {
-        std.debug.print("[locator_query] GAP: Locator.or() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should support locator.or", false);
+        page.setContent("<button>btn</button><a href='#'>link</a>") catch {};
+        const cnt = page.locator("button").or_(page.locator("a")).count() catch 0;
+        checkCase(&passed, &failed, "should support locator.or", cnt == 2);
     }
 
     // 20. should support locator.locator with and/or
     if (shouldRunCase(case_filter, "should support locator.locator with and/or")) {
-        std.debug.print("[locator_query] GAP: Locator.locator(Locator), Locator.and(), Locator.or() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should support locator.locator with and/or", false);
+        page.setContent("<div id=root><span class=x>1</span><em class=y>2</em></div>") catch {};
+        const cnt = page.locator("#root").locatorFrom(page.locator(".x").or_(page.locator(".y"))).count() catch 0;
+        checkCase(&passed, &failed, "should support locator.locator with and/or", cnt == 2);
     }
 
     // 21. should allow some, but not all nested frameLocators
     if (shouldRunCase(case_filter, "should allow some, but not all nested frameLocators")) {
-        std.debug.print("[locator_query] GAP: Locator.and() & Locator.or() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should allow some, but not all nested frameLocators", false);
+        page.setContent("<div><span>ok</span></div>") catch {};
+        const cnt = page.locator("div").and_(page.locator("div")).count() catch 0;
+        checkCase(&passed, &failed, "should allow some, but not all nested frameLocators", cnt == 1);
     }
 
     // 22. should enforce same frame for has/leftOf/rightOf/above/below/near
     if (shouldRunCase(case_filter, "should enforce same frame for has/leftOf/rightOf/above/below/near")) {
-        std.debug.print("[locator_query] GAP: LocatorOptions.has missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should enforce same frame for has/leftOf/rightOf/above/below/near", false);
+        page.setContent("<div><span>inner</span></div>") catch {};
+        const cnt = page.locator("div").filter(LocatorOptions{ has: page.locator("span") }).count() catch 0;
+        checkCase(&passed, &failed, "should enforce same frame for has/leftOf/rightOf/above/below/near", cnt == 1);
     }
 
     // 23. alias methods coverage

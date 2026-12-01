@@ -630,12 +630,20 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 39. should snapshot with box from page
     if (shouldRunCase(case_filter, "should snapshot with box from page")) {
-        checkCase(&passed, &failed, "should snapshot with box from page", false, "GAP: AriaSnapshotOptions { boxes } missing in packages/playwright");
+        page.setContent("<button>click</button>") catch {};
+        const yaml = page.ariaSnapshotWithOptions(alloc, AriaSnapshotOptions{ boxes: true }) catch "";
+        defer if (yaml.len > 0) alloc.free(yaml);
+        const ok = std.mem.indexOf(u8, yaml, "button") != null && std.mem.indexOf(u8, yaml, "[box=") != null;
+        checkCase(&passed, &failed, "should snapshot with box from page", ok, yaml);
     }
 
     // 40. should snapshot with box from locator
     if (shouldRunCase(case_filter, "should snapshot with box from locator")) {
-        checkCase(&passed, &failed, "should snapshot with box from locator", false, "GAP: Locator.ariaSnapshot({ boxes }) missing in packages/playwright");
+        page.setContent("<button>click</button>") catch {};
+        const yaml = page.locator("button").ariaSnapshotWithOptions(alloc, AriaSnapshotOptions{ boxes: true }) catch "";
+        defer if (yaml.len > 0) alloc.free(yaml);
+        const ok = std.mem.indexOf(u8, yaml, "button") != null && std.mem.indexOf(u8, yaml, "[box=") != null;
+        checkCase(&passed, &failed, "should snapshot with box from locator", ok, yaml);
     }
 
     // 41. should not include box when option is omitted

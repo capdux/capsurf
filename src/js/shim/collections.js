@@ -632,6 +632,10 @@ function RadioNodeList(itemsOrGetter) {
         }
         return Reflect.getOwnPropertyDescriptor(target, prop);
       },
+      set: function (target, prop, value, receiver) {
+        if (typeof prop === "string" && /^\d+$/.test(prop)) return false;
+        return Reflect.set(target, prop, value, receiver);
+      },
     });
   }
   const list = itemsOrGetter || [];

@@ -1,4 +1,4 @@
-import { chromium, Browser, Page, LaunchOptions, GotoOptions, Locator, WaitForOptions, WaitForState, ByRoleOptions, expect } from "playwright";
+import { chromium, Browser, Page, LaunchOptions, GotoOptions, Locator, LocatorOptions, ScreenshotOptions, WaitForOptions, WaitForState, ByRoleOptions, expect } from "playwright";
 import { MiniHttpServer } from "./mini_http";
 
 pub struct SuiteResult {
@@ -116,8 +116,11 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 3. should scroll zero-sized element into view
     if (shouldRunCase(case_filter, "should scroll zero-sized element into view")) {
-        std.debug.print("[locator_misc_2] GAP: Locator.boundingBox() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should scroll zero-sized element into view", false);
+        page.setContent("<div style='height:1000px'></div><div id=z style='width:0;height:0'></div>") catch {};
+        const z = page.locator("#z");
+        z.scrollIntoViewIfNeeded() catch {};
+        const box = (z.boundingBox() catch null);
+        checkCase(&passed, &failed, "should scroll zero-sized element into view", box != null);
     }
 
     // 4. should select textarea
@@ -139,26 +142,35 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 5. should type
     if (shouldRunCase(case_filter, "should type")) {
-        std.debug.print("[locator_misc_2] GAP: Locator.type() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should type", false);
+        page.setContent("<input id=in>") catch {};
+        page.locator("#in").typeText("hello") catch {};
+        const v = page.locator("#in").inputValue(alloc) catch "";
+        checkCase(&passed, &failed, "should type", std.mem.eql(u8, v, "hello"));
     }
 
     // 6. should pressSequentially
     if (shouldRunCase(case_filter, "should pressSequentially")) {
-        std.debug.print("[locator_misc_2] GAP: Locator.pressSequentially() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should pressSequentially", false);
+        page.setContent("<input id=in>") catch {};
+        page.locator("#in").pressSequentially("world") catch {};
+        const v = page.locator("#in").inputValue(alloc) catch "";
+        checkCase(&passed, &failed, "should pressSequentially", std.mem.eql(u8, v, "world"));
     }
 
     // 7. should take screenshot
     if (shouldRunCase(case_filter, "should take screenshot")) {
-        std.debug.print("[locator_misc_2] GAP: Locator.screenshot() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should take screenshot", false);
+        page.setContent("<div id=box style='width:40px;height:40px;background:red'></div>") catch {};
+        const png = page.locator("#box").screenshot(ScreenshotOptions{}) catch "";
+        checkCase(&passed, &failed, "should take screenshot", png.len > 0);
     }
 
     // 8. should return bounding box
     if (shouldRunCase(case_filter, "should return bounding box")) {
-        std.debug.print("[locator_misc_2] GAP: Locator.boundingBox() missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should return bounding box", false);
+        page.setContent("<div id=box style='position:absolute;left:10px;top:20px;width:50px;height:30px'></div>") catch {};
+        let ok = false;
+        if (b := (page.locator("#box").boundingBox() catch null)) {
+            ok = b.width == 50 && b.height == 30;
+        }
+        checkCase(&passed, &failed, "should return bounding box", ok);
     }
 
     // 9. should waitFor
@@ -199,8 +211,9 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 12. should support filter(visible)
     if (shouldRunCase(case_filter, "should support filter(visible)")) {
-        std.debug.print("[locator_misc_2] GAP: LocatorOptions.visible missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should support filter(visible)", false);
+        page.setContent("<div><span style='display:none'>a</span><span>b</span></div>") catch {};
+        const cnt = page.locator("span").filter(LocatorOptions{ visible: true }).count() catch 0;
+        checkCase(&passed, &failed, "should support filter(visible)", cnt == 1);
     }
 
     // 13. locator.count should work with deleted Map in main world
@@ -216,8 +229,9 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 14. Locator.locator() and FrameLocator.locator() should accept locator
     if (shouldRunCase(case_filter, "Locator.locator() and FrameLocator.locator() should accept locator")) {
-        std.debug.print("[locator_misc_2] GAP: Locator.locator(Locator) & FrameLocator.locator(Locator) missing in packages/playwright/src/locator.cp & page.cp\n", .{});
-        checkCase(&passed, &failed, "Locator.locator() and FrameLocator.locator() should accept locator", false);
+        page.setContent("<div id=p><span class=c>ok</span></div>") catch {};
+        const cnt = page.locator("#p").locatorFrom(page.locator(".c")).count() catch 0;
+        checkCase(&passed, &failed, "Locator.locator() and FrameLocator.locator() should accept locator", cnt == 1);
     }
 
     // 15. should fill programmatically enabled textarea

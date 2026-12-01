@@ -62,9 +62,11 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         };
         defer str_h.dispose() catch {};
 
-        // GAP: JSHandle.toString() does not exist in playwright/src/js_handle.cp; check primitiveJson() instead.
-        const ok = std.mem.eql(u8, num_h.primitiveJson(), "2") &&
-            std.mem.eql(u8, str_h.primitiveJson(), "\"a\"");
+        const s_num = num_h.toString(alloc) catch "";
+        defer alloc.free(s_num);
+        const s_str = str_h.toString(alloc) catch "";
+        defer alloc.free(s_str);
+        const ok = std.mem.eql(u8, s_num, "2") && std.mem.eql(u8, s_str, "a");
         checkCase(&passed, &failed, "should work for primitives", ok);
     }
 

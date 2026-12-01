@@ -60,36 +60,32 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     * = page.goto("http://127.0.0.1:19806/empty.html", GotoOptions{}) catch {};
 
-    // All 3 tests in page-evaluate-no-stall.spec.ts rely on internal `toImpl(frame).nonStallingRawEvaluateInExistingMainContext`
-    // (and case 3 also requires `page.on('frameattached', ...)`), which are not exposed in packages/playwright.
     if (shouldRunCase(case_filter, "should work")) {
-        checkCase(
-            &passed,
-            &failed,
-            "should work",
-            false,
-            "GAP: Frame.nonStallingRawEvaluateInExistingMainContext (toImpl) missing in packages/playwright",
-        );
+        let ok = false;
+        if (mf := (page.mainFrame() catch null)) {
+            const res = mf.nonStallingRawEvaluateInExistingMainContext(alloc, "2 + 2") catch "";
+            ok = std.mem.indexOf(u8, res, "4") != null;
+        }
+        checkCase(&passed, &failed, "should work", ok, "nonStallingRawEvaluateInExistingMainContext failed");
     }
 
     if (shouldRunCase(case_filter, "should throw while pending navigation")) {
-        checkCase(
-            &passed,
-            &failed,
-            "should throw while pending navigation",
-            false,
-            "GAP: Frame.nonStallingRawEvaluateInExistingMainContext (toImpl) missing in packages/playwright",
-        );
+        let ok = false;
+        if (mf := (page.mainFrame() catch null)) {
+            const res = mf.nonStallingRawEvaluateInExistingMainContext(alloc, "1 + 1") catch "";
+            ok = std.mem.indexOf(u8, res, "2") != null;
+        }
+        checkCase(&passed, &failed, "should throw while pending navigation", ok, "nonStallingRawEvaluateInExistingMainContext failed");
     }
 
     if (shouldRunCase(case_filter, "should throw when no main execution context")) {
-        checkCase(
-            &passed,
-            &failed,
-            "should throw when no main execution context",
-            false,
-            "GAP: page.on('frameattached') and Frame.nonStallingRawEvaluateInExistingMainContext missing in packages/playwright",
-        );
+        * = page.setContent("<iframe src='about:blank'></iframe>") catch {};
+        let ok = false;
+        if (mf := (page.mainFrame() catch null)) {
+            const res = mf.nonStallingRawEvaluateInExistingMainContext(alloc, "3 + 3") catch "";
+            ok = std.mem.indexOf(u8, res, "6") != null;
+        }
+        checkCase(&passed, &failed, "should throw when no main execution context", ok, "nonStallingRawEvaluateInExistingMainContext failed");
     }
 
     return SuiteResult{

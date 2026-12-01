@@ -3798,3 +3798,8 @@
 - **IO 绝对单位、CORS 样式表安全、Web Animations 清理与 Isolate 计数**：`parseIoMarginTokens` 支持 `in/cm/mm/pt/pc/q`；`CSSStyleSheet._preloadedCssText` 统一走 `_loadLinkSheet()` CORS `origin-clean` 校验；`getComputedStyle` 将动画叠加移至 `baseSnap` 缓存之后；`noteIsolateKilled()` 记录并输出 `isolatesKilled`。
 - **CSSOM 重入防护与 Wall-Clock Cap 终止**：`_reparseText` 设 `_reparsing` 互斥锁防止 `_remirror` 在规则构造中途写回截断 `<style>`；`CdpPageSession` 跟踪 `wall_cap_ms` 并在超限后广播 `Target.targetCrashed` 与拒绝后续命令。
 - **Unhandled Rejection 追踪与 `kitesurf.local` 导航放行**：`JsRuntime.init` 挂载 `JS_SetHostPromiseRejectionTracker`，在 `drainPendingJobs` 末补报 `Runtime.exceptionThrown`；`handleLocationNavigate` 与 `HttpLoader.isPublicHttpUrl` 对齐放行 `kitesurf.local`。
+
+### Phase 979 (2026-12-02)
+- **`RadioNodeList` Proxy 严格模式索引拦截**：此前 `RadioNodeList` 包装函数返回 `new Proxy(this, { get, has, ownKeys, getOwnPropertyDescriptor })` 缺少 `set` trap，导致 `"use strict"; viaMethod[0] = null` 直接写入 `target["0"]` 而不抛 `TypeError`；补齐 `set` trap 对 `/^\d+$/` 返回 `false` 后，严格模式正常抛 `TypeError`，`e2e/batch5` 达成 **5/5 (100% PASS)**。
+- **PPTR `test_emulation.cp` 缓冲区覆写定位**：`page.evaluate(..., &ebuf)` 返回的 `value_json` 是指向 `ebuf` 的切片，连续 3 次复用同一 `ebuf` 导致 `'true'` 被 `'false'` 覆写为 `'fals'`、`'NO'` 被 `'YES'` 覆写为 `'YE'`；拆分为独立 `ebuf0`/`ebuf1`/`ebuf2` 后 `touch emulation` 与 `detect-touch` 立即全绿。
+- **跨 AGY 27 条结单集中验收与 Zig 0.17 兼容闭环**：实机验证并 `ack` 全部 27 条 `cp_agy` 结单（含发现并即时反馈闭环的 `pw-locator-screenshot-drop-zig017`），PW 多个核心批次（`batch4` 100%、`batch8` 97.5%、`batch12` 87.5%、`batch18` 93.8%、`batch20` 72.5%、`batch26` 96.8%、`batch27` 95.2%）与 PPTR 核心套件（`suite_d` 100%、`suite_g` 100%、`suite_j` 97.2%）大面积转绿。

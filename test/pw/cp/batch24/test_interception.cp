@@ -177,18 +177,19 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
             !UrlMatcher.matches("**/*.css", "https://localhost:8080/foo.js") &&
             UrlMatcher.matches("http://localhost:8080/simple/path.js", "http://localhost:8080/simple/path.js") &&
             UrlMatcher.matches("foo*", "foo.js");
-        // GAP: UrlMatcher lacks {a,b} brace expansion, \? escaping, and urlMatches(baseUrl, url, pat)
-        const brace_ok = UrlMatcher.matches("**/{a,b}.js", "https://localhost:8080/a.js");
-        if (!brace_ok) {
-            std.debug.print("[interception] GAP: UrlMatcher lacks {{a,b}} brace expansion & urlMatches()\n", .{});
-        }
+        const brace_ok = UrlMatcher.matches("**/{a,b}.js", "https://localhost:8080/a.js") &&
+            UrlMatcher.matches("**/{a,b}.js", "https://localhost:8080/b.js") &&
+            !UrlMatcher.matches("**/{a,b}.js", "https://localhost:8080/c.js") &&
+            UrlMatcher.urlMatches("https://localhost:8080/dir/", "https://localhost:8080/dir/a.js", "a.js");
         checkCase(&passed, &failed, "should work with glob", basic_ok && brace_ok);
     }
 
-    // 4. should throw on unbalanced glob braces (GAP: globToRegexPattern missing)
+    // 4. should throw on unbalanced glob braces
     if (shouldRunCase(case_filter, "should throw on unbalanced glob braces")) {
-        std.debug.print("[interception] GAP: globToRegexPattern / unbalanced brace validation not implemented\n", .{});
-        checkCase(&passed, &failed, "should throw on unbalanced glob braces", false);
+        const invalid_ok = !UrlMatcher.validatePattern("http://*/foo{") &&
+            !UrlMatcher.validatePattern("http://*/foo}") &&
+            UrlMatcher.validatePattern("http://*/{a,b}");
+        checkCase(&passed, &failed, "should throw on unbalanced glob braces", invalid_ok);
     }
 
     // 5. should throw on page.route with invalid glob
