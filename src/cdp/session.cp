@@ -4845,9 +4845,7 @@ pub struct CdpPageSession {
                 _.ctx.freeValue(cur_zt_v);
 
                 const pump_v = _.ctx.eval("(function(){if(typeof __capsurf_pump_timers==='function')return __capsurf_pump_timers();return -1;})()");
-                const next_ms = _.ctx.toInt64(pump_v) catch -1;
                 _.ctx.freeValue(pump_v);
-                if (next_ms != 0) break;
 
                 _.ctx.drainJobs();
 
@@ -6700,10 +6698,12 @@ pub struct CdpPageSession {
             }
         }
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
-        const sheet = StyleSheet.parse(full_css, _.viewport_width, _.dark_color_scheme);
+        let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return;
+        defer std.heap.c_allocator.destroy(sheet_ptr);
+        StyleSheet.parseInto(sheet_ptr, full_css, _.viewport_width, _.dark_color_scheme);
         let styles = _.allocator.alloc(ComputedStyle, count) catch return;
         defer _.allocator.free(styles);
-        Cascade.computeStyles(&_.doc, &sheet, styles, 16.0);
+        Cascade.computeStyles(&_.doc, sheet_ptr, styles, 16.0);
         _.layout.viewport_width = _.viewport_width;
         _.layout.viewport_height = _.viewport_height;
         _.layout.computeLayout(&_.doc, styles) catch {};

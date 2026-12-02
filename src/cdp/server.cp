@@ -7,7 +7,7 @@ import { CdpBoxModel, CdpTarget, CdpRequest, CdpResponse, CdpEvent, extractJsonS
 import { CdpPageSession, escapeJsonString, DEFAULT_HTTP_USER_AGENT, noteIsolateKilled } from "./session.cp";
 import { CdpDispatcher } from "./dispatch.cp";
 import { drainDomMutationEvents, ByteSlice } from "./dom.cp";
-import { performPendingNavigation, markFetchNavPreAnnounced, emitNewChildFrameEvents, canUseAsyncHttpNav, buildAsyncNavHttpRequest, parseRawHttpToLoaderResult, takePendingJsNavUrl, completePageNavigationFromResult, completePendingNavigationFromResult, consumeFetchNavPreAnnounced } from "./page.cp";
+import { performPendingNavigation, markFetchNavPreAnnounced, emitNewChildFrameEvents, canUseAsyncHttpNav, buildAsyncNavHttpRequest, parseRawHttpToLoaderResult, takePendingJsNavUrl, completePageNavigationFromResult, completePendingNavigationFromResult, consumeFetchNavPreAnnounced, syncIframeTargets } from "./page.cp";
 import { FetchHandler, InterceptVerdict } from "./fetch.cp";
 import { MockFixtures } from "../net/mock_fixtures.cp";
 import { NodeId, NULL_NODE, NodeType } from "../dom/dom.cp";
@@ -1398,6 +1398,23 @@ pub struct CdpServer {
                 return _.session;
             }
             if (_.session.target_registry.findFrameIdBySessionId(req.session_id) != null) {
+                if (tid := _.session.target_registry.findTargetIdBySessionId(req.session_id)) {
+                    if (t_idx := _.session.target_registry.findTargetIndex(tid)) {
+                        const op_fid = _.session.target_registry.targets[t_idx].openerFrameId();
+                        if (op_fid.len > 0) {
+                            let ti_f: usize = 0;
+                            while (ti_f < MAX_TAB_SESSIONS) : (ti_f += 1) {
+                                if (_.tab_sessions[ti_f].active) {
+                                    if (ts_f := _.tab_sessions[ti_f].page_session) {
+                                        if (std.mem.eql(u8, ts_f.frame_id, op_fid)) {
+                                            return ts_f;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 return _.session;
             }
             if (_.session.dedicated_workers.findWorkerBySessionId(req.session_id) != null) {
@@ -3927,6 +3944,9 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 if (_.tab_sessions[sti].active) {
                     if (ts := _.tab_sessions[sti].page_session) {
                         ts.syncTargetState();
+                        if (ts.has_document) {
+                            syncIframeTargets(ts, false);
+                        }
                     }
                 }
             }

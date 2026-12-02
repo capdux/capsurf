@@ -1204,6 +1204,8 @@ function findInSubtree(root, predicate, single) {
     let kids = null;
     if (node._children && node._children.length > 0) {
       kids = node._children;
+    } else if (node.nodeType === 9 && !node._isJsDocument && node.documentElement) {
+      kids = [node.documentElement];
     } else if (node.firstChild) {
       kids = [];
       for (let c = node.firstChild; c; c = c.nextSibling) kids.push(c);

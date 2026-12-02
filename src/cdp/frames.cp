@@ -648,7 +648,22 @@ pub fn writeFrameJson(writer: *FrameJsonWriter, frame: *const FrameState, all_fr
         writer.writeEscapedString(pid);
         let name_str = frame.name;
         if (name_str.len == 0) {
-            name_str = frame.owner_element_id;
+            let allow_id_fallback = true;
+            if (!inheritsCreatorOrigin(frame.url)) {
+                if (pf := findFrame(pid, all_frames)) {
+                    const parent_origin = frameOriginOf(pf);
+                    if (parent_origin.site != null && origin.site != null) {
+                        if (!std.mem.eql(u8, parent_origin.site.?, origin.site.?)) {
+                            allow_id_fallback = false;
+                        }
+                    } else if (parent_origin.site != null || origin.site != null) {
+                        allow_id_fallback = false;
+                    }
+                }
+            }
+            if (allow_id_fallback) {
+                name_str = frame.owner_element_id;
+            }
         }
         writer.writeRaw(",\"name\":");
         writer.writeEscapedString(name_str);

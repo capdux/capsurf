@@ -3811,3 +3811,9 @@
 ### Phase 981 (2026-12-02)
 - **`HTMLOptionsCollection` 内部属性隐藏与原型防遮蔽**：`Object.getOwnPropertyNames(options)` 会暴露不可枚举自有属性 `_owner`/`_isOptionsCollection`，且 `makeHtmlCollection` 的 `getOwnPropertyDescriptor`/`deleteProperty` 仅检查 `hasOwnProperty` 导致原型方法 `add` 被同名 `<option id="add">` 误判；迁入 `WeakMap` 并统一检查 `prop in t` 后，`collection_named_shadowing` 一次通过。
 - **Live `CSSStyleDeclaration` 时序对齐**：`getComputedStyle()` 返回实时反射对象，`test_e2e_computed_style_used_values.cp` 将 `after.width` 读取置于 `target.style.width = '25%'` 之后导致读出 `25px` 而非 `40px`，调整读取顺序后 `e2e/batch10` 达成 **13/13 (100% PASS)**。
+
+### Phase 982 (2026-12-02)
+- **UA `!important` 与 Author `!important` 级联优先级修复**：`collectElementOwnDeclarations` 此前将 `__capsurf_tty_ua_css_text` 与页面 `<style>` 依次写入同一 `targetMap`，导致页面 `a:focus { text-decoration: none !important }` 覆盖终端焦点红线 UA 样式；拆分 `parseCssRulesInto` 为 `"normal"` 与 `"important"` 两阶段后严格遵守 CSS Cascade（UA `!important` > Author `!important`）。
+- **Post-load settle loop 微任务链式定时器排空**：`__capsurf_pump_timers()` 返回下一次定时器延迟（而非本次是否执行了定时器），当 `setTimeout` 回调内通过 `Promise.resolve().then(() => setTimeout(...))` 调度后续任务时返回 `-1`，旧逻辑在 `drainJobs()` 前 `break` 导致漏算 settle turn；移至 `drainJobs()` 后统一由 `cur_zt`/`mut_cnt` 判定即可完整排空。
+- **Tab Session `owner_target_registry` 与 OOPIF 帧元数据对齐**：`Target.createTarget` 创建的 tab 持有独立 `owner_target_registry`，需在 `syncIframeTargets`、`Page.getFrameTree` 与 `resolveSessionForRequest` 中穿透使用该注册表，并对跨站 OOPIF 清空 `owner_element_id` 回退的 `frame.name`。
+- **原生 `Document.firstChild` 与 `[LegacyOverrideBuiltIns]` 防遮蔽**：原生 `Document` 在首次访问 `firstChild` 时会返回 `doctype` 并惰性初始化 `_children`，`findInSubtree` 应直接遍历 `[node.documentElement]`；`findLightElementById` 应优先 `getAttribute("id")` 以免被表单同名控件遮蔽。

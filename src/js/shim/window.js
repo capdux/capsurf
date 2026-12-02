@@ -8522,7 +8522,7 @@ function installWindow(global) {
   }
 
   const _parsedRulesCache = new Map();
-  function parseCssRulesInto(element, cssText, computedMap, normalizedPseudo) {
+  function parseCssRulesInto(element, cssText, computedMap, normalizedPseudo, mode) {
     const rawText = String(cssText || "");
     const parseFn = global.splitStylesheetRules || (typeof globalThis !== "undefined" && globalThis.splitStylesheetRules);
     const getParsedRules = (txt) => {
@@ -8739,25 +8739,27 @@ function installWindow(global) {
     collectFromText(cleanCss, "");
     if (matched.length > 0) {
       const hasRevertLayer = cleanCss.indexOf("revert-layer") !== -1;
-      const normalSorted = matched.slice().sort((x, y) => {
-        const lc = cmpLayer(x.layer, y.layer);
-        if (lc !== 0) return lc;
-        if (x.spec !== y.spec) return x.spec - y.spec;
-        const px = x.prox === undefined ? Infinity : x.prox;
-        const py = y.prox === undefined ? Infinity : y.prox;
-        if (px !== py) return py - px;
-        return x.order - y.order;
-      });
-      let curLayer = normalSorted[0].layer;
-      let prevLayerSnapshot = hasRevertLayer ? new Map(computedMap) : null;
-      for (let i = 0; i < normalSorted.length; i++) {
-        if (hasRevertLayer && normalSorted[i].layer !== curLayer) {
-          curLayer = normalSorted[i].layer;
-          prevLayerSnapshot = new Map(computedMap);
+      if (mode !== "important") {
+        const normalSorted = matched.slice().sort((x, y) => {
+          const lc = cmpLayer(x.layer, y.layer);
+          if (lc !== 0) return lc;
+          if (x.spec !== y.spec) return x.spec - y.spec;
+          const px = x.prox === undefined ? Infinity : x.prox;
+          const py = y.prox === undefined ? Infinity : y.prox;
+          if (px !== py) return py - px;
+          return x.order - y.order;
+        });
+        let curLayer = normalSorted[0].layer;
+        let prevLayerSnapshot = hasRevertLayer ? new Map(computedMap) : null;
+        for (let i = 0; i < normalSorted.length; i++) {
+          if (hasRevertLayer && normalSorted[i].layer !== curLayer) {
+            curLayer = normalSorted[i].layer;
+            prevLayerSnapshot = new Map(computedMap);
+          }
+          parseDeclarationsBlockInto(element, normalSorted[i].decl, computedMap, "normal", prevLayerSnapshot);
         }
-        parseDeclarationsBlockInto(element, normalSorted[i].decl, computedMap, "normal", prevLayerSnapshot);
       }
-      const hasAnyImp = matched.some((m) => m.decl.toLowerCase().indexOf("!important") !== -1);
+      const hasAnyImp = mode !== "normal" && matched.some((m) => m.decl.toLowerCase().indexOf("!important") !== -1);
       if (hasAnyImp) {
         const impSorted = matched.slice().sort((x, y) => {
           const lc = cmpLayer(y.layer, x.layer);
@@ -9010,7 +9012,7 @@ function installWindow(global) {
 
   function collectElementOwnDeclarations(element, styleNodes, normalizedPseudo, targetMap) {
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_ua_css_text === "string" && globalThis.__capsurf_tty_ua_css_text) {
-      parseCssRulesInto(element, globalThis.__capsurf_tty_ua_css_text, targetMap, normalizedPseudo);
+      parseCssRulesInto(element, globalThis.__capsurf_tty_ua_css_text, targetMap, normalizedPseudo, "normal");
     }
     if (!normalizedPseudo && element && element.getAttribute) {
       const elTagUa = String(element.localName || element.tagName || "").toLowerCase();
@@ -9445,6 +9447,9 @@ function installWindow(global) {
             }
           }
         }
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_ua_css_text === "string" && globalThis.__capsurf_tty_ua_css_text && globalThis.__capsurf_tty_ua_css_text.indexOf("!important") !== -1) {
+          parseCssRulesInto(element, globalThis.__capsurf_tty_ua_css_text, targetMap, normalizedPseudo, "important");
+        }
         return;
       }
     }
@@ -9467,6 +9472,9 @@ function installWindow(global) {
           parseDeclarationsBlockInto(element, hostImpLayers[hi][di], targetMap, "important");
         }
       }
+    }
+    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_ua_css_text === "string" && globalThis.__capsurf_tty_ua_css_text && globalThis.__capsurf_tty_ua_css_text.indexOf("!important") !== -1) {
+      parseCssRulesInto(element, globalThis.__capsurf_tty_ua_css_text, targetMap, normalizedPseudo, "important");
     }
   }
 

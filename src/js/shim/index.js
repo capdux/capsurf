@@ -1885,7 +1885,8 @@ function installShim(global) {
       for (let i = 0; i < kids.length; i++) {
         const k = kids[i];
         if (!k || k.nodeType !== 1) continue;
-        const kid = k.id || (typeof k.getAttribute === "function" ? k.getAttribute("id") : "");
+        const attrId = (typeof k.getAttribute === "function") ? k.getAttribute("id") : null;
+        const kid = (attrId !== null && attrId !== undefined) ? attrId : (typeof k.id === "string" ? k.id : "");
         if (kid === targetId) return k;
         const found = findLightElementById(k, targetId);
         if (found) return found;

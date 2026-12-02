@@ -659,8 +659,9 @@ fn isRefusedKindFrameUrl(url: []const u8): bool {
 }
 
 pub fn syncIframeTargets(session: *CdpPageSession, clear_existing: bool) {
+    const reg = if (session.owner_target_registry != null) session.owner_target_registry.? else &session.target_registry;
     if (clear_existing) {
-        session.target_registry.clearIframeTargets();
+        reg.clearIframeTargets();
     }
     const f_arr = session.allocator.alloc(FrameState, 48) catch return;
     defer session.allocator.free(f_arr);
@@ -675,7 +676,7 @@ pub fn syncIframeTargets(session: *CdpPageSession, clear_existing: bool) {
     while (i < f_count) : (i += 1) {
         const cf = &f_arr[i];
         const opener_fid = cf.parent_frame_id ?? session.frame_id;
-        * = session.target_registry.registerIframeTarget(cf.url, cf.frame_id, opener_fid, bctx);
+        * = reg.registerIframeTarget(cf.url, cf.frame_id, opener_fid, bctx);
     }
 }
 
@@ -1418,9 +1419,16 @@ pub struct PageHandler {
             const f_count = collectFrameStates(session, f_arr, url_storage, id_storage);
             let fid_buf: [64]u8 = [0; 64];
             let fid_len: usize = 0;
-            if (iframe_fid := session.target_registry.findFrameIdBySessionId(req.session_id)) {
-                fid_len = @min(iframe_fid.len, fid_buf.len);
-                @memcpy(fid_buf[0..fid_len], iframe_fid[0..fid_len]);
+            if (session.owner_target_registry != null) {
+                if (iframe_fid := session.owner_target_registry.?.findFrameIdBySessionId(req.session_id)) {
+                    fid_len = @min(iframe_fid.len, fid_buf.len);
+                    @memcpy(fid_buf[0..fid_len], iframe_fid[0..fid_len]);
+                }
+            } else {
+                if (iframe_fid := session.target_registry.findFrameIdBySessionId(req.session_id)) {
+                    fid_len = @min(iframe_fid.len, fid_buf.len);
+                    @memcpy(fid_buf[0..fid_len], iframe_fid[0..fid_len]);
+                }
             }
             const tree_json = if (fid_len > 0)
                 buildFrameTreeAt(f_arr[0..f_count], fid_buf[0..fid_len], tree_buf)

@@ -56,7 +56,7 @@ fn frameHttpServerWorker(ctx: *FrameHttpServerCtx) {
         "<!doctype html>\n" ++
         "<html><head><meta charset=\"utf-8\" /><title>oopif-host-quads</title></head>\n" ++
         "<body style=\"margin:0;background:#ffffff\">\n" ++
-        "<iframe id=\"child\" src=\"http://127.0.0.1:20622/__fixtures/oopif-child-quads.html\" width=\"400\" height=\"300\" style=\"border:0;display:inline-block;margin:20px 0 0 20px\"></iframe>\n" ++
+        "<iframe id=\"child\" src=\"http://127.0.0.1:20622/__local/oopif-child-quads.html\" width=\"400\" height=\"300\" style=\"border:0;display:inline-block;margin:20px 0 0 20px\"></iframe>\n" ++
         "</body></html>";
 
     const oopif_child_html =
@@ -81,9 +81,9 @@ fn frameHttpServerWorker(ctx: *FrameHttpServerCtx) {
             sendHttpHtml(cfd, iframe_host_html);
         } else if (std.mem.indexOf(u8, req, "GET /__fixtures/iframe-child.html") != null) {
             sendHttpHtml(cfd, iframe_child_html);
-        } else if (std.mem.indexOf(u8, req, "GET /__fixtures/oopif-host-quads.html") != null) {
+        } else if (std.mem.indexOf(u8, req, "GET /__local/oopif-host-quads.html") != null) {
             sendHttpHtml(cfd, oopif_host_html);
-        } else if (std.mem.indexOf(u8, req, "GET /__fixtures/oopif-child-quads.html") != null) {
+        } else if (std.mem.indexOf(u8, req, "GET /__local/oopif-child-quads.html") != null) {
             sendHttpHtml(cfd, oopif_child_html);
         } else {
             const not_found = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -280,7 +280,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
 
     if (shouldRunCase(case_filter, "a child frame's own session reports the same Page.Frame")) {
         let ok = false;
-        if (client.navigate("http://localhost:20622/__fixtures/oopif-host-quads.html")) {
+        if (client.navigate("http://localhost:20622/__local/oopif-host-quads.html")) {
             let iframe_tid_buf: [128]u8 = undefined;
             let iframe_tid_len: usize = 0;
 
@@ -354,7 +354,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
                             "  return de(rest, {" ++
                             "    parentId: ft.frame.id," ++
                             "    name: ''," ++
-                            "    url: 'http://127.0.0.1:20622/__fixtures/oopif-child-quads.html'," ++
+                            "    url: 'http://127.0.0.1:20622/__local/oopif-child-quads.html'," ++
                             "    domainAndRegistry: ''," ++
                             "    securityOrigin: 'http://127.0.0.1:20622'," ++
                             "    securityOriginDetails: { isLocalhost: true }," ++

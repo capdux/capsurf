@@ -22379,6 +22379,8 @@
       let kids = null;
       if (node._children && node._children.length > 0) {
         kids = node._children;
+      } else if (node.nodeType === 9 && !node._isJsDocument && node.documentElement) {
+        kids = [node.documentElement];
       } else if (node.firstChild) {
         kids = [];
         for (let c = node.firstChild; c; c = c.nextSibling) kids.push(c);
@@ -58832,7 +58834,7 @@
     }
 
     const _parsedRulesCache = new Map();
-    function parseCssRulesInto(element, cssText, computedMap, normalizedPseudo) {
+    function parseCssRulesInto(element, cssText, computedMap, normalizedPseudo, mode) {
       const rawText = String(cssText || "");
       const parseFn = global.splitStylesheetRules || (typeof globalThis !== "undefined" && globalThis.splitStylesheetRules);
       const getParsedRules = (txt) => {
@@ -59049,25 +59051,27 @@
       collectFromText(cleanCss, "");
       if (matched.length > 0) {
         const hasRevertLayer = cleanCss.indexOf("revert-layer") !== -1;
-        const normalSorted = matched.slice().sort((x, y) => {
-          const lc = cmpLayer(x.layer, y.layer);
-          if (lc !== 0) return lc;
-          if (x.spec !== y.spec) return x.spec - y.spec;
-          const px = x.prox === undefined ? Infinity : x.prox;
-          const py = y.prox === undefined ? Infinity : y.prox;
-          if (px !== py) return py - px;
-          return x.order - y.order;
-        });
-        let curLayer = normalSorted[0].layer;
-        let prevLayerSnapshot = hasRevertLayer ? new Map(computedMap) : null;
-        for (let i = 0; i < normalSorted.length; i++) {
-          if (hasRevertLayer && normalSorted[i].layer !== curLayer) {
-            curLayer = normalSorted[i].layer;
-            prevLayerSnapshot = new Map(computedMap);
+        if (mode !== "important") {
+          const normalSorted = matched.slice().sort((x, y) => {
+            const lc = cmpLayer(x.layer, y.layer);
+            if (lc !== 0) return lc;
+            if (x.spec !== y.spec) return x.spec - y.spec;
+            const px = x.prox === undefined ? Infinity : x.prox;
+            const py = y.prox === undefined ? Infinity : y.prox;
+            if (px !== py) return py - px;
+            return x.order - y.order;
+          });
+          let curLayer = normalSorted[0].layer;
+          let prevLayerSnapshot = hasRevertLayer ? new Map(computedMap) : null;
+          for (let i = 0; i < normalSorted.length; i++) {
+            if (hasRevertLayer && normalSorted[i].layer !== curLayer) {
+              curLayer = normalSorted[i].layer;
+              prevLayerSnapshot = new Map(computedMap);
+            }
+            parseDeclarationsBlockInto(element, normalSorted[i].decl, computedMap, "normal", prevLayerSnapshot);
           }
-          parseDeclarationsBlockInto(element, normalSorted[i].decl, computedMap, "normal", prevLayerSnapshot);
         }
-        const hasAnyImp = matched.some((m) => m.decl.toLowerCase().indexOf("!important") !== -1);
+        const hasAnyImp = mode !== "normal" && matched.some((m) => m.decl.toLowerCase().indexOf("!important") !== -1);
         if (hasAnyImp) {
           const impSorted = matched.slice().sort((x, y) => {
             const lc = cmpLayer(y.layer, x.layer);
@@ -59320,7 +59324,7 @@
 
     function collectElementOwnDeclarations(element, styleNodes, normalizedPseudo, targetMap) {
       if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_ua_css_text === "string" && globalThis.__capsurf_tty_ua_css_text) {
-        parseCssRulesInto(element, globalThis.__capsurf_tty_ua_css_text, targetMap, normalizedPseudo);
+        parseCssRulesInto(element, globalThis.__capsurf_tty_ua_css_text, targetMap, normalizedPseudo, "normal");
       }
       if (!normalizedPseudo && element && element.getAttribute) {
         const elTagUa = String(element.localName || element.tagName || "").toLowerCase();
@@ -59755,6 +59759,9 @@
               }
             }
           }
+          if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_ua_css_text === "string" && globalThis.__capsurf_tty_ua_css_text && globalThis.__capsurf_tty_ua_css_text.indexOf("!important") !== -1) {
+            parseCssRulesInto(element, globalThis.__capsurf_tty_ua_css_text, targetMap, normalizedPseudo, "important");
+          }
           return;
         }
       }
@@ -59777,6 +59784,9 @@
             parseDeclarationsBlockInto(element, hostImpLayers[hi][di], targetMap, "important");
           }
         }
+      }
+      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_ua_css_text === "string" && globalThis.__capsurf_tty_ua_css_text && globalThis.__capsurf_tty_ua_css_text.indexOf("!important") !== -1) {
+        parseCssRulesInto(element, globalThis.__capsurf_tty_ua_css_text, targetMap, normalizedPseudo, "important");
       }
     }
 
@@ -76528,7 +76538,8 @@
         for (let i = 0; i < kids.length; i++) {
           const k = kids[i];
           if (!k || k.nodeType !== 1) continue;
-          const kid = k.id || (typeof k.getAttribute === "function" ? k.getAttribute("id") : "");
+          const attrId = (typeof k.getAttribute === "function") ? k.getAttribute("id") : null;
+          const kid = (attrId !== null && attrId !== undefined) ? attrId : (typeof k.id === "string" ? k.id : "");
           if (kid === targetId) return k;
           const found = findLightElementById(k, targetId);
           if (found) return found;

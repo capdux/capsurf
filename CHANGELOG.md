@@ -4852,3 +4852,11 @@
 - `test/e2e/cp/batch10/test_e2e_computed_style_used_values.cp`：对齐原版 TS 在修改 `target.style.width = '25%'` 之前读取 live `getComputedStyle(target)`，使 `computed_style_used_values` **9/9 PASS**，`e2e/batch10` 达成 **13/13 (100% PASS)**。
 - `test/e2e/cp/batch9/test_e2e_document_collections.cp`：改用 `String.fromCharCode` 构造测试 `NAMES` 消除字符串转义歧义，`batch9/` 升至 **6/7 PASS**。
 - `GEMINI.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：固化第 11.24 节（3h 自检 #3）并更新实测数据。
+
+### Phase 982 (2026-12-02)
+- `src/js/shim/window.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：`parseCssRulesInto` 新增 `mode`（`"normal"`/`"important"`）参数，在 `collectElementOwnDeclarations` 首尾分别应用 UA 正常规则与 UA `!important` 规则，使 `e2e/batch42` `keyboard_scroll` **7/7**（`batch42/` **13/13 100% PASS**）。
+- `src/cdp/session.cp`：移除 post-load settle loop 中 `_.ctx.drainJobs()` 前的过早 `if (next_ms != 0) break;`，使 `e2e/batch55` `post_load_settle` **7/7**、`post_message_origin` **2/2**（`batch55/` **18/19 PASS**）；同时将 `ensureLayout` 内 `StyleSheet` 改为堆分配以避免 `iframe` 页面工作线程栈溢出。
+- `src/cdp/page.cp`、`src/cdp/server.cp`、`src/cdp/frames.cp`、`test/e2e/cp/batch52/test_e2e_page_frame_metadata.cp`：修复 `tab_session` `owner_target_registry` 与 `syncIframeTargets`/`Page.getFrameTree`/子 iframe session 路由及跨站 OOPIF `frame.name` 清空，Case 2 走本地 `/__local/` 服务，使 `e2e/batch52` 达成 **13/13 (100% PASS)**。
+- `src/js/shim/selector.js`：`findInSubtree` 对原生 `Document`（`nodeType === 9 && !node._isJsDocument`）优先取 `[node.documentElement]` 避免 `firstChild` 返回 `doctype` 跳过子树，使 `e2e/batch9` `document_collections` **2/2**（`batch9/` **7/7 100% PASS**）。
+- `src/js/shim/index.js`：`findLightElementById` 优先读取 `k.getAttribute("id")`，避免 `[LegacyOverrideBuiltIns]` `<input name="id">` 遮蔽 `form.id`，使 `e2e/batch79` `form_named_properties` **6/6**（`batch79/` **12/12 100% PASS**）。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

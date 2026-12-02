@@ -8526,3 +8526,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - [3h 自审计 #3] 触发定时自检 `task-4018`（iteration 1）：总结并固化 `GEMINI.md` 第 11.24 节（杜绝多路 `cap run` 争抢 `.cap/zig-cache` 锁改用单条串行链、仅改引擎时复用预编译测试二进制、近全绿 E2E 探针前置）。
 - [Phase 981 探针] 实测 `e2e/batch9/document_collections` `created-document-collections-are-live-htmlcollections` 转绿（**1/2**，总计 **6/7 PASS**），正在排查 `getElementsByName-matches-name-literally`。
 - [Phase 981 收口] 修复 `collections.js` `_optionsOwnerMap` 迁入 `WeakMap` 及原型防遮蔽（`collection_named_shadowing` **1/1 PASS**），对齐 `test_e2e_computed_style_used_values.cp` live `CSSStyleDeclaration` 读取时序（`computed_style_used_values` **9/9 PASS**），达成 `e2e/batch10` **13/13 (100% PASS)**；同步更新四线文档与 `test/stats.md` 并原子提交推送。
+
+- [User] 测试成果如何? / 每大类测试, 总通过率是多少? 不要停, 继续你的工作
+- [Agent] 汇总 Unit (138/138 100%)、E2E TS (474/536 88.4%)、E2E CP (946/1,077 87.8%)、PPTR CP (219/255 85.9%)、PW CP (930/1,128 82.4%)、WPT (2,708/4,789 56.5%)、Panda (252/517 48.7%) 各大类总通过率，并立即启动 Phase 982 双路子智能体并行推进近绿 E2E-CP 批次转绿。
+- [Phase 982 收口] 完成 5 个近绿 E2E-CP 批次合批修复与并发复测：`batch9` **7/7 (100% PASS)**、`batch42` **13/13 (100% PASS)**、`batch52` **13/13 (100% PASS)**、`batch55` **18/19 (94.7% PASS，其中 `post_load_settle` 7/7、`post_message_origin` 2/2 转绿)**、`batch79` **12/12 (100% PASS)**；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 983。
