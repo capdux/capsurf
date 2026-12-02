@@ -5141,3 +5141,8 @@
 ## Phase 1031 (2026-12-03)
 - `src/js/shim/cssom.js`: `_c4.parseNumOrNone` 接入 `evalColorExpr` 解析无单位 `calc(...)`；`isValidColor`/`normalizeSingleColor` 支持 2 参数 `color-mix()` 默认 `in oklab`；`_c4.parseAnyColor` 递归调用 `resolveRelativeColor`；`MediaList.appendMedium`/`deleteMedium` 补全 `TypeError`/`NotFoundError`；`CSSStyleSheet` 构造器同步读取 `ownerNode` 的 `media`/`title`/`disabled`。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成最新 runtime chunks。
+
+## Phase 1032 (2026-12-03)
+- `src/js/shim/cssom.js`: `canonicalizeCalcToken` 补全除零 `NaN`/`infinity` 与三角/幂指常量折叠；`normalizeCssSpecifiedValue` 与 `prop === "transform"` 补全 `canonicalizeCalcToken` 与 `checkMathExprDim` 维度校验；`VALID_CALC_UNITS` 与单位正则补全 `svi/svb/.../dvb/...`；`NUM_NORM_PROPS` 补全 `orphans` 等括号化简。
+- `src/js/shim/window.js`: `evaluateAttr` 支持单位小写化与关键字拼接；`evalCssLengthExpr`/`evalSignCalls` 扩展 `pow/sqrt/hypot/log/exp/sin/cos/tan/asin/acos/atan/atan2/round/mod/rem` 与 `sibling-index()`/`sibling-count()`。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成最新 runtime chunks。

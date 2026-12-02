@@ -8403,6 +8403,27 @@ function installWindow(global) {
       return fallback != null ? fallback : "";
     }
 
+    if (typePart.indexOf("length") !== -1 || typePart.indexOf("angle") !== -1 || typePart.indexOf("time") !== -1 || typePart.indexOf("percentage") !== -1) {
+      if (attrVal !== null && attrVal !== "") {
+        const trimmed = attrVal.trim();
+        const dm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]+)$/i.exec(trimmed);
+        if (dm) return dm[1] + dm[2].toLowerCase();
+        if (trimmed === "0" && typePart.indexOf("length") !== -1) return "0px";
+        if (!isNaN(Number(trimmed))) return trimmed;
+      }
+      return fallback != null ? fallback : "";
+    }
+
+    if (/^(?:em|ex|ch|cap|ic|rem|lh|rlh|rcap|rch|rex|ric|px|cm|mm|q|in|pt|pc|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|%|deg|rad|grad|turn|s|ms|hz|khz|dpi|dpcm|dppx)$/.test(typePart)) {
+      if (attrVal !== null && attrVal !== "") {
+        const trimmed = attrVal.trim();
+        if (!isNaN(Number(trimmed))) {
+          return trimmed + (typePart === "q" ? "Q" : typePart);
+        }
+      }
+      return fallback != null ? fallback : "";
+    }
+
     if (attrVal !== null) {
       return attrVal;
     }
@@ -10515,7 +10536,7 @@ function installWindow(global) {
     }
 
     // Fast path for simple length/percentage
-    const simple = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)?$/i);
+    const simple = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)?$/i);
     if (simple) {
       return resolveUnitPx(parseFloat(simple[1]), (simple[2] || "").toLowerCase());
     }
@@ -10524,7 +10545,7 @@ function installWindow(global) {
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_eval_css_math === "function" &&
         (/\b(?:round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp|pi|infinity|nan)\b|\be\b/i.test(s))) {
       let hasUnresolvedUnit = false;
-      let norm = s.replace(/;+$/, "").replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|(?:px|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)\b)/gi, (m, n, u) => {
+      let norm = s.replace(/;+$/, "").replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|(?:px|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)\b)/gi, (m, n, u) => {
         const px = resolveUnitPx(parseFloat(n), u.toLowerCase());
         if (px === null) { hasUnresolvedUnit = true; return m; }
         return String(px);
@@ -10591,8 +10612,8 @@ function installWindow(global) {
         if (s[pos] === ")") pos++;
         return v;
       }
-      // Function call: calc, min, max, clamp, sign, abs
-      const fnMatch = s.slice(pos).match(/^(calc|min|max|clamp|sign|abs)\s*\(/i);
+      // Function call: calc, min, max, clamp, sign, abs, pow, sqrt, hypot, log, exp, trig, round, mod, rem
+      const fnMatch = s.slice(pos).match(/^(calc|min|max|clamp|sign|abs|pow|sqrt|hypot|log|exp|sin|cos|tan|asin|acos|atan|atan2|round|mod|rem)\s*\(/i);
       if (fnMatch) {
         const fnName = fnMatch[1].toLowerCase();
         pos += fnMatch[0].length;
@@ -10621,9 +10642,31 @@ function installWindow(global) {
           if (args.length !== 3) return null;
           return Math.max(args[0], Math.min(args[1], args[2]));
         }
+        if (fnName === "pow") return args.length === 2 ? Math.pow(args[0], args[1]) : null;
+        if (fnName === "sqrt") return args.length === 1 ? Math.sqrt(args[0]) : null;
+        if (fnName === "hypot") return args.length > 0 ? Math.hypot.apply(null, args) : null;
+        if (fnName === "exp") return args.length === 1 ? Math.exp(args[0]) : null;
+        if (fnName === "log") return args.length === 1 ? Math.log(args[0]) : (args.length === 2 ? Math.log(args[0]) / Math.log(args[1]) : null);
+        if (fnName === "sin") return args.length === 1 ? Math.sin(args[0]) : null;
+        if (fnName === "cos") return args.length === 1 ? Math.cos(args[0]) : null;
+        if (fnName === "tan") return args.length === 1 ? Math.tan(args[0]) : null;
+        if (fnName === "asin") return args.length === 1 ? Math.asin(args[0]) : null;
+        if (fnName === "acos") return args.length === 1 ? Math.acos(args[0]) : null;
+        if (fnName === "atan") return args.length === 1 ? Math.atan(args[0]) : null;
+        if (fnName === "atan2") return args.length === 2 ? Math.atan2(args[0], args[1]) : null;
+        if (fnName === "round") return args.length === 1 ? Math.round(args[0]) : (args.length === 2 && args[1] !== 0 ? Math.round(args[0] / args[1]) * args[1] : null);
+        if (fnName === "mod") return args.length === 2 && args[1] !== 0 ? (args[0] - Math.floor(args[0] / args[1]) * args[1]) : null;
+        if (fnName === "rem") return args.length === 2 && args[1] !== 0 ? (args[0] % args[1]) : null;
+      }
+      // Math constants
+      const constMatch = s.slice(pos).match(/^(pi|e|infinity|nan)(?![a-z0-9_-])/i);
+      if (constMatch) {
+        pos += constMatch[0].length;
+        const ck = constMatch[1].toLowerCase();
+        return ck === "pi" ? Math.PI : (ck === "e" ? Math.E : (ck === "infinity" ? Infinity : NaN));
       }
       // Number + optional unit
-      const numMatch = s.slice(pos).match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)?/i);
+      const numMatch = s.slice(pos).match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)?/i);
       if (numMatch) {
         pos += numMatch[0].length;
         return resolveUnitPx(parseFloat(numMatch[1]), (numMatch[2] || "").toLowerCase());
@@ -12205,12 +12248,25 @@ function installWindow(global) {
       return 800;
     };
     const evalSignCalls = (rawExpr, el) => {
-      if (rawExpr.indexOf("sign(") === -1) return rawExpr;
+      let cur = rawExpr;
+      if (/sibling-(?:index|count)\(\)/i.test(cur)) {
+        let sibIdx = 1, sibCnt = 1;
+        const p = el && el.parentNode;
+        if (p && p.children) {
+          const ch = p.children;
+          sibCnt = ch.length || 1;
+          for (let i = 0; i < ch.length; i++) {
+            if (ch[i] === el) { sibIdx = i + 1; break; }
+          }
+        }
+        cur = cur.replace(/sibling-index\(\)/gi, String(sibIdx)).replace(/sibling-count\(\)/gi, String(sibCnt));
+      }
+      if (cur.indexOf("sign(") === -1) return cur;
       const cw = resolveContainerW(el);
       const fs = parseFloat(computedMap.get("font-size")) || 16;
       const rootEl = el && el.ownerDocument ? el.ownerDocument.documentElement : null;
       const rootFs = (rootEl && rootEl !== el && typeof getComputedStyle === "function") ? (parseFloat(getComputedStyle(rootEl).fontSize) || 16) : fs;
-      return rawExpr.replace(/sign\(([^()]+)\)/gi, (full, inner) => {
+      return cur.replace(/sign\(([^()]+)\)/gi, (full, inner) => {
         const rep = inner
           .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))cqw\b/gi, (_, n) => String(Number(n) * cw / 100))
           .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))px\b/gi, (_, n) => String(Number(n)))
@@ -12922,15 +12978,11 @@ function installWindow(global) {
     for (let ii = 0; ii < intCalcProps.length; ii++) {
       const ik = intCalcProps[ii];
       const iv = computedMap.get(ik);
-      if (iv && /^calc\(/i.test(iv)) {
-        const inner = iv.slice(5, -1).trim();
-        if (/^[\d+\-*/().\s]+$/.test(inner)) {
-          try {
-            const num = Function("return (" + inner + ")")();
-            if (typeof num === "number" && isFinite(num)) {
-              computedMap.set(ik, String(Math.max(1, Math.round(num))));
-            }
-          } catch (_) {}
+      if (iv && /^(?:calc|min|max|clamp|pow|sqrt|hypot|log|exp|sin|cos|tan|asin|acos|atan|atan2|abs|sign|round|mod|rem)\(/i.test(iv)) {
+        const inner = evalSignCalls(iv, element);
+        const num = evalCssLengthExpr(inner, 16, fontSize);
+        if (typeof num === "number" && isFinite(num)) {
+          computedMap.set(ik, String(Math.max(1, Math.round(num))));
         }
       }
     }
@@ -12965,15 +13017,10 @@ function installWindow(global) {
         }
         if (cur) toks.push(cur);
         const mapped = toks.map((t) => {
-          if (/^(?:calc|sign)\(/i.test(t)) {
-            const raw = /^calc\(/i.test(t) ? t.slice(5, -1) : t;
-            const inner = evalSignCalls(raw, element);
-            if (/^[\d+\-*/().\s]+$/.test(inner)) {
-              try {
-                const v = Function("return (" + inner + ")")();
-                if (typeof v === "number" && isFinite(v)) return String(Math.round(v));
-              } catch (_) {}
-            }
+          if (/^(?:calc|sign|pow|sqrt|hypot|log|exp|sin|cos|tan|asin|acos|atan|atan2|abs|min|max|clamp|round|mod|rem)\(/i.test(t)) {
+            const inner = evalSignCalls(t, element);
+            const v = evalCssLengthExpr(inner, 16, fontSize);
+            if (typeof v === "number" && isFinite(v)) return String(Math.round(v));
           }
           return t;
         });

@@ -4045,3 +4045,6 @@
 ### Phase 1031: `contrast-color` 内嵌表达式与 `MediaList`/`CSSStyleSheet` 接口合规
 - **`contrast-color()` 嵌套求值链补齐**：打通 `_c4.parseNumOrNone` 对 `calc(...)` 的无单位求值、`color-mix()` 缺省 `in oklab` 两参数形态及 `_c4.parseAnyColor` 对 `from` 相对色的前置展开，使 `/css/css-color/` 前 50 项通过数从 29 升至 31。
 - **CSSOM 接口规范异常与初始状态**：补齐 `MediaList.deleteMedium`/`appendMedium` 缺参 `TypeError` 与未命中 `NotFoundError`，并从 `<style>`/`<link>` 宿主属性初始化 `CSSStyleSheet` 的 `media`/`title`/`disabled`，使 `medialist` 3/3 与 `CSSGroupingRule-insertRule`/`CSSConditionRule-conditionText` 全绿。
+
+### Phase 1032: CSS Values 除零 `NaN`/三角/幂指折叠与 `transform` 维度校验
+- **`canonicalizeCalcToken` 与计算期数学引擎对齐**：统一了指定值阶段与计算值阶段的三角/幂指/除零（`0/0 -> NaN * 1<unit>`、`x/0 -> infinity * 1<unit>`）求值序列化路径，并补齐 `transform` 参数 `checkMathExprDim` 维度拦截，使 `acos-asin-atan-atan2-{invalid,serialize}`、`calc-catch-divide-by-0`、`calc-complex-unresolved-serialize`、`attr-length-specified` 全部 100% 转绿（`/css/css-values/` 12 -> 17/50）。

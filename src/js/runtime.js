@@ -5893,7 +5893,7 @@
         const tl = t.toLowerCase();
         if (/^(?:calc|min|max|clamp)\(/i.test(tl)) return true;
         if (tl === "0" || tl === "+0") return true;
-        return /^(?:\+?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)$/i.test(tl);
+        return /^(?:\+?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)$/i.test(tl);
       };
       const isFontSizeTok = (t) => SIZE_KW.has(t.toLowerCase()) || isLenPctTok(t);
       const isLineHeightTok = (t) => {
@@ -6507,7 +6507,7 @@
       }
 
       function hasInvalidCalcUnitMix(tok) {
-        if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\s*\*\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\b/i.test(tok)) return true;
+        if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\s*\*\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\b/i.test(tok)) return true;
         const mm = /^(?:min|max|clamp)\((.*)\)$/i.exec(tok);
         if (mm) {
           const args = splitTopLevelComma(mm[1]);
@@ -6515,7 +6515,7 @@
           for (let ai = 0; ai < args.length; ai++) {
             const a = args[ai].trim();
             if (/^[+-]?0(?:\.0+)?$/.test(a)) hasBareZero = true;
-            if (/(?:\d|\.)(?:(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b|%)/i.test(a)) hasUnit = true;
+            if (/(?:\d|\.)(?:(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b|%)/i.test(a)) hasUnit = true;
           }
           if (hasBareZero && hasUnit) return true;
         }
@@ -6526,14 +6526,14 @@
           for (let pi = 0; pi < pargs.length; pi++) {
             const pa = pargs[pi].trim();
             if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/.test(pa)) hasBareNum = true;
-            else if (/(?:\d|\.)(?:(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b|%)/i.test(pa)) hasUnit = true;
+            else if (/(?:\d|\.)(?:(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b|%)/i.test(pa)) hasUnit = true;
           }
           if (hasBareNum && hasUnit) return true;
         }
         const sm = /\b(?:sign|abs)\(([^()]+)\)/i.exec(tok);
         if (sm) {
           const sBody = sm[1];
-          const hasLen = /(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc)\b/i.test(sBody);
+          const hasLen = /(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc)\b/i.test(sBody);
           const hasAngTime = /(?:\d|\.)(?:deg|rad|grad|turn|s|ms|hz|khz)\b/i.test(sBody);
           if (hasLen && hasAngTime) return true;
         }
@@ -6543,7 +6543,7 @@
       function isValidCalcSyntax(tok) {
         if (hasInvalidCalcUnitMix(tok)) return false;
         if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_math === "function" &&
-            !/\b(?:progress|media-progress|container-progress|calc-mix|calc-size)\(/i.test(tok)) {
+            !/\b(?:progress|media-progress|container-progress|calc-mix|calc-size|svi|svb|svmin|svmax|lvi|lvb|lvmin|lvmax|dvi|dvb|dvmin|dvmax|sibling-index|sibling-count)\b/i.test(tok)) {
           return globalThis.__capsurf_is_valid_css_math(tok);
         }
         if (/^env\(/i.test(tok)) return isValidEnvSyntax(tok);
@@ -6555,9 +6555,9 @@
         if (!body) return false;
         if (/\/\*|\*\//.test(body)) return false;
         if (/\b(?:var|env|attr)\(/i.test(body)) return true;
-        if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\s*\*\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\b/i.test(body)) return false;
+        if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\s*\*\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\b/i.test(body)) return false;
         // Reject unknown bare identifiers (e.g., calc(7px * up), calc((0.25turn error)))
-        const VALID_CALC_UNITS = new Set(["px","em","rem","ex","rex","cap","rcap","ch","rch","ic","ric","lh","rlh","vw","vh","vi","vb","vmin","vmax","svw","svh","lvw","lvh","dvw","dvh","cqw","cqh","cqi","cqb","cqmin","cqmax","cm","mm","q","in","pt","pc","%","deg","rad","grad","turn","s","ms","hz","khz","dpi","dpcm","dppx"]);
+        const VALID_CALC_UNITS = new Set(["px","em","rem","ex","rex","cap","rcap","ch","rch","ic","ric","lh","rlh","vw","vh","vi","vb","vmin","vmax","svw","svh","svi","svb","svmin","svmax","lvw","lvh","lvi","lvb","lvmin","lvmax","dvw","dvh","dvi","dvb","dvmin","dvmax","cqw","cqh","cqi","cqb","cqmin","cqmax","cm","mm","q","in","pt","pc","%","deg","rad","grad","turn","s","ms","hz","khz","dpi","dpcm","dppx"]);
         let i = 0, expectVal = true;
         const topAddTerms = [""];
         let depth = 0, topCommas = 0;
@@ -6645,7 +6645,7 @@
           for (let k = 0; k < topAddTerms.length; k++) {
             const t = topAddTerms[k].trim();
             if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t)) hasNumOnly = true;
-            else if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)$/i.test(t)) hasUnit = true;
+            else if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)$/i.test(t)) hasUnit = true;
           }
           if (hasNumOnly && hasUnit) return false;
         }
@@ -6676,7 +6676,7 @@
         }
         if (/^(?:calc|min|max|clamp)\(/i.test(tok) && !/\b(?:var|env|attr|anchor|anchor-size|sign|abs|sibling-)/i.test(tok)) {
           const inner = tok.replace(/^(?:calc|min|max|clamp)\((.*)\)$/i, "$1");
-          const hasLenPct = /(?:\d|\.)(?:(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc)\b|%)/i.test(inner);
+          const hasLenPct = /(?:\d|\.)(?:(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc)\b|%)/i.test(inner);
           if (!hasLenPct) return false;
           const folded = canonicalizeCalcToken(tok);
           if (/(?:^|[(+\-,\s])(?:\d+\.?\d*|\.\d+)\s*[+\-]|[+\-]\s*(?:\d+\.?\d*|\.\d+)(?=$|[\s),+\-])/.test(folded)) return false;
@@ -6689,7 +6689,7 @@
           }
           if (bal > 0) tok = tok + ")".repeat(bal);
         }
-        if (/^calc\(\s*[+-]?(?:\d+\.?\d*|\.\d+)\s*\/\s*(?:max|min)?\(?[+-]?(?:\d+\.?\d*|\.\d+)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|in|pt|pc)\b/i.test(tok)) {
+        if (/^calc\(\s*[+-]?(?:\d+\.?\d*|\.\d+)\s*\/\s*(?:max|min)?\(?[+-]?(?:\d+\.?\d*|\.\d+)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|in|pt|pc)\b/i.test(tok)) {
           return false;
         }
         if (/^(?:calc|min|max|clamp)\(/i.test(tok) && hasInvalidCalcUnitMix(tok)) {
@@ -6704,13 +6704,13 @@
         if (/^(?:calc|min|max|clamp)\(/i.test(tok)) {
           if (!isValidCalcSyntax(tok)) return false;
           if (/(?:\d|\.)(?:deg|rad|grad|turn|ms|s|hz|khz|dpi|dpcm|dppx)\b/i.test(tok)) return false;
-          if (!/(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)/i.test(tok) && !/(?:var|env)\(/i.test(tok)) {
+          if (!/(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)/i.test(tok) && !/(?:var|env)\(/i.test(tok)) {
             return false;
           }
           return true;
         }
         if (tok === "0" || tok === "+0" || tok === "-0") return allowNegative || tok !== "-0";
-        const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)$/i.exec(tok);
+        const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)$/i.exec(tok);
         if (!m) return false;
         if (!allowNegative && Number(m[1]) < 0) return false;
         return true;
@@ -6958,7 +6958,7 @@
         if (/^(?:calc|min|max|clamp)\(/i.test(t)) {
           if (t.includes("%")) return false;
           const tNoUnitless = t.replace(/\b(?:sign|abs)\([^()]*\)/gi, "0");
-          if (/(?:^|[^a-z])(?:\d+\.?\d*|\.\d+)(?:px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc|cap|ic|lh|rlh|vi|vb|svw|svh|lvw|lvh|dvw|dvh)\b/i.test(tNoUnitless)) {
+          if (/(?:^|[^a-z])(?:\d+\.?\d*|\.\d+)(?:px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc|cap|ic|lh|rlh|vi|vb|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax)\b/i.test(tNoUnitless)) {
             if (/(?:^|[(+\-,\s])(?:\d+\.?\d*|\.\d+)\s*[+\-]|[+\-]\s*(?:\d+\.?\d*|\.\d+)(?=$|[\s),+\-])/.test(tNoUnitless)) return false;
             return isValidLenPct(t, false);
           }
@@ -6985,7 +6985,7 @@
         if (/^(?:var|env)\(/i.test(t)) return true;
         if (/^(?:calc|min|max|clamp)\(/i.test(t)) {
           if (!isValidCalcSyntax(t)) return false;
-          if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms|hz|khz|dpi|dpcm|dppx|fr)\b/i.test(t)) return false;
+          if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms|hz|khz|dpi|dpcm|dppx|fr)\b/i.test(t)) return false;
           if (/^(?:min|max|clamp)\(/i.test(t) && t.includes("%")) {
             const args = splitTopLevelComma(t.slice(t.indexOf("(") + 1, -1));
             let hasPct = false, hasNum = false;
@@ -7388,7 +7388,7 @@
         if (t === "normal" || t === "bold" || t === "bolder" || t === "lighter") return true;
         if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) {
           const noSign = t.replace(/\bsign\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
-          if (/^(?:calc|min|max|clamp)\(/i.test(noSign) && /(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\b/i.test(noSign)) return false;
+          if (/^(?:calc|min|max|clamp)\(/i.test(noSign) && /(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\b/i.test(noSign)) return false;
           return true;
         }
         if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t)) return false;
@@ -7630,8 +7630,188 @@
           }
         }
         if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_transform === "function") {
-          return globalThis.__capsurf_is_valid_css_transform(balT);
+          if (!globalThis.__capsurf_is_valid_css_transform(balT)) return false;
+          if (!/\b(?:calc|min|max|clamp|abs|sign|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\s*\(/i.test(balT)) {
+            return true;
+          }
         }
+        const VALID_MATH_UNITS = new Set(["px","em","rem","ex","rex","cap","rcap","ch","rch","ic","ric","lh","rlh","vw","vh","vi","vb","vmin","vmax","svw","svh","svi","svb","svmin","svmax","lvw","lvh","lvi","lvb","lvmin","lvmax","dvw","dvh","dvi","dvb","dvmin","dvmax","cqw","cqh","cqi","cqb","cqmin","cqmax","cm","mm","q","in","pt","pc","%","deg","rad","grad","turn","s","ms","hz","khz","dpi","dpcm","dppx"]);
+        const unitToDim = (u) => {
+          if (!u) return "number";
+          if (u === "%") return "pct";
+          if (u === "deg" || u === "rad" || u === "grad" || u === "turn") return "angle";
+          if (u === "s" || u === "ms") return "time";
+          if (u === "hz" || u === "khz") return "freq";
+          if (u === "dpi" || u === "dpcm" || u === "dppx") return "res";
+          return "length";
+        };
+        const checkMathExprDim = (exprSrc) => {
+          let p = 0;
+          const skip = () => { while (p < exprSrc.length && /\s/.test(exprSrc[p])) p++; };
+          const combineAdd = (a, b) => {
+            if (!a.ok || !b.ok) return { ok: false, dim: null };
+            if (a.dim === "unknown" || b.dim === "unknown") return { ok: true, dim: "unknown" };
+            if (a.dim === b.dim) return { ok: true, dim: a.dim };
+            if ((a.dim === "length" && b.dim === "pct") || (a.dim === "pct" && b.dim === "length")) return { ok: true, dim: "length-pct" };
+            if ((a.dim === "length-pct" && (b.dim === "length" || b.dim === "pct")) || (b.dim === "length-pct" && (a.dim === "length" || a.dim === "pct"))) return { ok: true, dim: "length-pct" };
+            return { ok: false, dim: null };
+          };
+          const parseE = () => {
+            let l = parseT();
+            if (!l.ok) return l;
+            while (true) {
+              skip();
+              if (p >= exprSrc.length || (exprSrc[p] !== "+" && exprSrc[p] !== "-")) break;
+              p++;
+              const r = parseT();
+              if (!r.ok) return r;
+              l = combineAdd(l, r);
+              if (!l.ok) return l;
+            }
+            return l;
+          };
+          const parseT = () => {
+            let l = parseF();
+            if (!l.ok) return l;
+            while (true) {
+              skip();
+              if (p >= exprSrc.length || (exprSrc[p] !== "*" && exprSrc[p] !== "/")) break;
+              const op = exprSrc[p++];
+              const r = parseF();
+              if (!r.ok) return r;
+              if (l.dim === "unknown" || r.dim === "unknown") { l = { ok: true, dim: "unknown" }; continue; }
+              if (op === "*") {
+                if (l.dim === "number") l = { ok: true, dim: r.dim };
+                else if (r.dim === "number") l = { ok: true, dim: l.dim };
+                else return { ok: false, dim: null };
+              } else {
+                if (r.dim === "number") l = { ok: true, dim: l.dim };
+                else return { ok: false, dim: null };
+              }
+            }
+            return l;
+          };
+          const parseF = () => {
+            skip();
+            if (p >= exprSrc.length) return { ok: false, dim: null };
+            if ((exprSrc[p] === "+" || exprSrc[p] === "-") && !/^[+-]?(?:\d|\.)/.test(exprSrc.slice(p))) {
+              p++;
+              if (p < exprSrc.length && /\s/.test(exprSrc[p])) {
+                skip();
+                if (p < exprSrc.length && /^[0-9.]/.test(exprSrc[p])) return { ok: false, dim: null };
+              }
+              return parseF();
+            }
+            const fnM = /^([a-z0-9-]+)\s*\(/i.exec(exprSrc.slice(p));
+            if (fnM) {
+              const fn = fnM[1].toLowerCase();
+              p += fnM[0].length;
+              if (fn === "var" || fn === "env" || fn === "attr") {
+                let d = 1;
+                while (p < exprSrc.length && d > 0) {
+                  if (exprSrc[p] === "(") d++;
+                  else if (exprSrc[p] === ")") d--;
+                  p++;
+                }
+                return d === 0 ? { ok: true, dim: "unknown" } : { ok: false, dim: null };
+              }
+              const args = [];
+              skip();
+              if (p >= exprSrc.length || exprSrc[p] === ")") return { ok: false, dim: null };
+              while (p < exprSrc.length) {
+                const a = parseE();
+                if (!a.ok) return a;
+                args.push(a);
+                skip();
+                if (exprSrc[p] === ",") { p++; skip(); if (p >= exprSrc.length || exprSrc[p] === ")") return { ok: false, dim: null }; continue; }
+                if (exprSrc[p] === ")") { p++; break; }
+                return { ok: false, dim: null };
+              }
+              if (fn === "calc") return args.length === 1 ? args[0] : { ok: false, dim: null };
+              if (fn === "abs") return args.length === 1 ? args[0] : { ok: false, dim: null };
+              if (fn === "sign") return args.length === 1 ? { ok: true, dim: "number" } : { ok: false, dim: null };
+              if (fn === "min" || fn === "max") {
+                let d = args[0].dim;
+                for (let i = 1; i < args.length; i++) {
+                  const c = combineAdd({ ok: true, dim: d }, args[i]);
+                  if (!c.ok) return c;
+                  d = c.dim;
+                }
+                return { ok: true, dim: d };
+              }
+              if (fn === "clamp") {
+                if (args.length !== 3) return { ok: false, dim: null };
+                const c1 = combineAdd(args[0], args[1]);
+                if (!c1.ok) return c1;
+                return combineAdd(c1, args[2]);
+              }
+              if (fn === "asin" || fn === "acos" || fn === "atan") {
+                if (args.length !== 1) return { ok: false, dim: null };
+                if (args[0].dim !== "number" && args[0].dim !== "unknown") return { ok: false, dim: null };
+                return { ok: true, dim: "angle" };
+              }
+              if (fn === "atan2") {
+                if (args.length !== 2) return { ok: false, dim: null };
+                const a0 = args[0].dim, a1 = args[1].dim;
+                if (a0 !== "unknown" && a1 !== "unknown" && a0 !== a1) return { ok: false, dim: null };
+                return { ok: true, dim: "angle" };
+              }
+              if (fn === "sin" || fn === "cos" || fn === "tan") {
+                if (args.length !== 1) return { ok: false, dim: null };
+                if (args[0].dim !== "number" && args[0].dim !== "angle" && args[0].dim !== "unknown") return { ok: false, dim: null };
+                return { ok: true, dim: "number" };
+              }
+              if (fn === "pow") {
+                if (args.length !== 2) return { ok: false, dim: null };
+                if ((args[0].dim !== "number" && args[0].dim !== "unknown") || (args[1].dim !== "number" && args[1].dim !== "unknown")) return { ok: false, dim: null };
+                return { ok: true, dim: "number" };
+              }
+              if (fn === "sqrt" || fn === "exp") {
+                if (args.length !== 1) return { ok: false, dim: null };
+                if (args[0].dim !== "number" && args[0].dim !== "unknown") return { ok: false, dim: null };
+                return { ok: true, dim: "number" };
+              }
+              if (fn === "log") {
+                if (args.length < 1 || args.length > 2) return { ok: false, dim: null };
+                for (const a of args) if (a.dim !== "number" && a.dim !== "unknown") return { ok: false, dim: null };
+                return { ok: true, dim: "number" };
+              }
+              if (fn === "hypot") {
+                let d = args[0].dim;
+                for (let i = 1; i < args.length; i++) {
+                  const c = combineAdd({ ok: true, dim: d }, args[i]);
+                  if (!c.ok) return c;
+                  d = c.dim;
+                }
+                return { ok: true, dim: d };
+              }
+              return { ok: false, dim: null };
+            }
+            if (exprSrc[p] === "(") {
+              p++;
+              const inner = parseE();
+              skip();
+              if (exprSrc[p] !== ")") return { ok: false, dim: null };
+              p++;
+              return inner;
+            }
+            const cm = /^(pi|e|infinity|nan)\b/i.exec(exprSrc.slice(p));
+            if (cm) {
+              p += cm[0].length;
+              return { ok: true, dim: "number" };
+            }
+            const nm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)/i.exec(exprSrc.slice(p));
+            if (!nm) return { ok: false, dim: null };
+            p += nm[0].length;
+            const u = (nm[2] || "").toLowerCase();
+            if (u && !VALID_MATH_UNITS.has(u)) return { ok: false, dim: null };
+            return { ok: true, dim: unitToDim(u) };
+          };
+          const res = parseE();
+          skip();
+          if (!res.ok || p !== exprSrc.length) return { ok: false, dim: null };
+          return res;
+        };
         const toks = splitCssTokens(balT);
         if (toks.length === 1 && toks[0] === "none") return true;
         if (toks.length < 1) return false;
@@ -7665,8 +7845,16 @@
           args.push(cur.trim());
           if (args.some(a => !a) || args.length < range[0] || args.length > range[1]) return false;
           for (let ai = 0; ai < args.length; ai++) {
-            if (/^(?:calc|min|max|clamp|round|mod|rem|abs|sign|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(args[ai]) && !isValidCalcSyntax(args[ai])) return false;
-            if ((fn.startsWith("rotate") || fn.startsWith("skew")) && !(fn === "rotate3d" && ai < 3)) {
+            if (/^(?:calc|min|max|clamp|round|mod|rem|abs|sign|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(args[ai])) {
+              const mr = checkMathExprDim(args[ai]);
+              if (!mr.ok) return false;
+              if ((fn.startsWith("rotate") || fn.startsWith("skew")) && !(fn === "rotate3d" && ai < 3)) {
+                if (mr.dim !== "angle" && mr.dim !== "unknown") return false;
+              }
+              if ((fn.startsWith("translate") || fn === "perspective") && mr.dim !== "length" && mr.dim !== "pct" && mr.dim !== "length-pct" && mr.dim !== "unknown") {
+                return false;
+              }
+            } else if ((fn.startsWith("rotate") || fn.startsWith("skew")) && !(fn === "rotate3d" && ai < 3)) {
               if (/^(?:sin|cos|tan|pow|sqrt|log|exp)\(/i.test(args[ai])) return false;
             }
           }
@@ -7708,7 +7896,7 @@
           if (/^(?:calc|min|max|clamp)\(/i.test(t)) {
             if (!isValidCalcSyntax(t)) return false;
             const tNoSign = t.replace(/\bsign\([^()]+\)/gi, "1");
-            if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|hz|khz|dpi|dpcm|dppx)\b/i.test(tNoSign)) return false;
+            if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|hz|khz|dpi|dpcm|dppx)\b/i.test(tNoSign)) return false;
             if (!/(?:\d|\.)(?:ms|s)\b/i.test(tNoSign) && !/\b(?:var|env)\(/i.test(tNoSign)) return false;
             if (/^(?:min|max|clamp)\(/i.test(t)) {
               const inner = t.slice(t.indexOf("(") + 1, -1);
@@ -7858,7 +8046,7 @@
               .replace(/\b(?:sibling-index|sibling-count)\(\)/gi, "1")
               .replace(/\b(?:sign|progress|sin|cos|tan|asin|acos|atan|atan2)\([^()]+\)/gi, "")
               .replace(/\b(?:sin|cos|tan)\([^()]+\)/gi, "");
-            if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|ms|s|hz|khz|dpi|dpcm|dppx)\b/i.test(stripped)) return false;
+            if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|ms|s|hz|khz|dpi|dpcm|dppx)\b/i.test(stripped)) return false;
             continue;
           }
           if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i.test(t)) return false;
@@ -8891,7 +9079,7 @@
               if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%$/i.test(tok)) return true;
               if (/^(?:calc|min|max|clamp)\(/i.test(tok)) {
                 if (!isValidCalcSyntax(tok)) return false;
-                if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms|hz|khz|dpi|dpcm|dppx|fr)\b/i.test(tok)) return false;
+                if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms|hz|khz|dpi|dpcm|dppx|fr)\b/i.test(tok)) return false;
                 if (!tok.includes("%") && !/(?:var|env)\(/i.test(tok)) return false;
                 return true;
               }
@@ -10051,7 +10239,8 @@
       "overflow", "gap", "grid-gap"
     ]);
     function canonicalizeCalcToken(t) {
-      if (/^(?:calc|min|max|clamp)\(/i.test(t)) {
+      const MATH_TOP_RE = /^(calc|min|max|clamp|abs|sign|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i;
+      if (MATH_TOP_RE.test(t)) {
         let bal = 0;
         for (let bi = 0; bi < t.length; bi++) {
           if (t[bi] === "(") bal++;
@@ -10059,7 +10248,7 @@
         }
         if (bal > 0) t = t + ")".repeat(bal);
       }
-      const topM = /^(calc|min|max|clamp)\(\s*(.+)\s*\)$/i.exec(t);
+      const topM = /^(calc|min|max|clamp|abs|sign|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(\s*(.+)\s*\)$/i.exec(t);
       if (!topM) return t;
       const topFn = topM[1].toLowerCase();
       const topSrc = topM[2].trim();
@@ -10094,13 +10283,22 @@
         const first = m.entries().next().value;
         return { unit: first[0], val: first[1] };
       };
+      const formatNonFinite = (v, unit) => {
+        const sym = isNaN(v) ? "NaN" : (v < 0 ? "-infinity" : "infinity");
+        return unit ? (sym + " * 1" + unit) : sym;
+      };
       const formatLinearMap = (combined, wrapCalc) => {
         const entries = [];
         for (const [u, v] of combined.entries()) {
-          const r = Number(v.toFixed(6));
-          if (r !== 0 || combined.size === 1 || u === "%" || u === "px" || u === "deg") entries.push({ unit: u, val: r });
+          if (!isFinite(v)) {
+            entries.push({ unit: u, val: v, nonFinite: true });
+          } else {
+            let r = Number(v.toFixed(6));
+            if (Object.is(r, -0)) r = 0;
+            if (r !== 0 || combined.size === 1 || u === "%" || u === "px" || u === "deg") entries.push({ unit: u, val: r, nonFinite: false });
+          }
         }
-        if (entries.length === 0) entries.push({ unit: combined.has("px") ? "px" : "", val: 0 });
+        if (entries.length === 0) entries.push({ unit: combined.has("px") ? "px" : "", val: 0, nonFinite: false });
         entries.sort((a, b) => {
           const ra = a.unit === "" ? 0 : (a.unit === "%" ? 1 : 2);
           const rb = b.unit === "" ? 0 : (b.unit === "%" ? 1 : 2);
@@ -10110,9 +10308,16 @@
         let out = "";
         for (let i = 0; i < entries.length; i++) {
           const e = entries[i];
-          const absMag = String(Math.abs(e.val)) + e.unit;
-          if (i === 0) out += (e.val < 0 ? "-" : "") + absMag;
-          else out += (e.val < 0 ? " - " : " + ") + absMag;
+          if (e.nonFinite) {
+            const nf = formatNonFinite(e.val, e.unit);
+            if (i === 0) out += nf;
+            else if (nf.startsWith("-")) out += " - " + nf.slice(1);
+            else out += " + " + nf;
+          } else {
+            const absMag = String(Math.abs(e.val)) + e.unit;
+            if (i === 0) out += (e.val < 0 ? "-" : "") + absMag;
+            else out += (e.val < 0 ? " - " : " + ") + absMag;
+          }
         }
         return wrapCalc ? ("calc(" + out + ")") : out;
       };
@@ -10150,7 +10355,6 @@
             } else {
               if (right.size !== 1 || !right.has("")) return null;
               const d = right.get("");
-              if (d === 0 || !isFinite(d)) return null;
               left = scaleMap(left, 1 / d);
             }
           }
@@ -10164,7 +10368,7 @@
             const inner = parseFactor();
             return inner ? scaleMap(inner, sgn) : null;
           }
-          const fnM = /^(calc|min|max|clamp|abs|sign)\s*\(/i.exec(src.slice(pos));
+          const fnM = /^(calc|min|max|clamp|abs|sign|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\s*\(/i.exec(src.slice(pos));
           if (fnM) {
             const fn = fnM[1].toLowerCase();
             pos += fnM[0].length;
@@ -10189,7 +10393,63 @@
               if (args.length !== 1) return null;
               const su = getSingleUnit(args[0]);
               if (!su) return null;
-              return new Map([["", su.val > 0 ? 1 : (su.val < 0 ? -1 : 0)]]);
+              return new Map([["", isNaN(su.val) ? NaN : (su.val > 0 ? 1 : (su.val < 0 ? -1 : 0))]]);
+            }
+            if (fn === "sin" || fn === "cos" || fn === "tan") {
+              if (args.length !== 1) return null;
+              const su = getSingleUnit(args[0]);
+              if (!su || (su.unit !== "" && su.unit !== "deg")) return null;
+              const rad = su.unit === "deg" ? (su.val * Math.PI / 180) : su.val;
+              let r = fn === "sin" ? Math.sin(rad) : (fn === "cos" ? Math.cos(rad) : Math.tan(rad));
+              return new Map([["", r]]);
+            }
+            if (fn === "asin" || fn === "acos" || fn === "atan") {
+              if (args.length !== 1) return null;
+              const su = getSingleUnit(args[0]);
+              if (!su || su.unit !== "") return null;
+              const rad = fn === "asin" ? Math.asin(su.val) : (fn === "acos" ? Math.acos(su.val) : Math.atan(su.val));
+              return new Map([["deg", rad * 180 / Math.PI]]);
+            }
+            if (fn === "atan2") {
+              if (args.length !== 2) return null;
+              const y = getSingleUnit(args[0]);
+              const x = getSingleUnit(args[1]);
+              if (!y || !x || y.unit !== x.unit) return null;
+              return new Map([["deg", Math.atan2(y.val, x.val) * 180 / Math.PI]]);
+            }
+            if (fn === "pow") {
+              if (args.length !== 2) return null;
+              const a = getSingleUnit(args[0]);
+              const b = getSingleUnit(args[1]);
+              if (!a || !b || a.unit !== "" || b.unit !== "") return null;
+              return new Map([["", Math.pow(a.val, b.val)]]);
+            }
+            if (fn === "sqrt" || fn === "exp") {
+              if (args.length !== 1) return null;
+              const su = getSingleUnit(args[0]);
+              if (!su || su.unit !== "") return null;
+              return new Map([["", fn === "sqrt" ? Math.sqrt(su.val) : Math.exp(su.val)]]);
+            }
+            if (fn === "log") {
+              if (args.length < 1 || args.length > 2) return null;
+              const a = getSingleUnit(args[0]);
+              if (!a || a.unit !== "") return null;
+              if (args.length === 1) return new Map([["", Math.log(a.val)]]);
+              const b = getSingleUnit(args[1]);
+              if (!b || b.unit !== "") return null;
+              return new Map([["", Math.log(a.val) / Math.log(b.val)]]);
+            }
+            if (fn === "hypot") {
+              if (args.length === 0) return null;
+              const first = getSingleUnit(args[0]);
+              if (!first) return null;
+              const vals = [first.val];
+              for (let ai = 1; ai < args.length; ai++) {
+                const s = getSingleUnit(args[ai]);
+                if (!s || s.unit !== first.unit) return null;
+                vals.push(s.val);
+              }
+              return new Map([[first.unit, Math.hypot.apply(null, vals)]]);
             }
             if (fn === "min" || fn === "max" || fn === "clamp") {
               if (args.length === 0) return null;
@@ -10218,11 +10478,17 @@
             pos++;
             return inner;
           }
+          const cm = /^(pi|e|infinity|nan)(?![a-z0-9_-])/i.exec(src.slice(pos));
+          if (cm) {
+            pos += cm[0].length;
+            const k = cm[1].toLowerCase();
+            const cv = k === "pi" ? Math.PI : (k === "e" ? Math.E : (k === "infinity" ? Infinity : NaN));
+            return new Map([["", cv]]);
+          }
           const nm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)/i.exec(src.slice(pos));
           if (!nm) return null;
           pos += nm[0].length;
           const val = Number(nm[1]);
-          if (!isFinite(val)) return null;
           let unit = (nm[2] || "").toLowerCase();
           let scaled = val;
           if (Object.prototype.hasOwnProperty.call(UNIT_SCALE, unit)) {
@@ -10240,10 +10506,10 @@
         return combined;
       };
 
-      if (topFn === "calc") {
-        const combined = parseLinearSrc(topSrc);
+      if (topFn !== "min" && topFn !== "max" && topFn !== "clamp") {
+        const combined = topFn === "calc" ? parseLinearSrc(topSrc) : parseLinearSrc(t);
         if (!combined) {
-          if (topSrc[0] === "(") {
+          if (topFn === "calc" && topSrc[0] === "(") {
             let d = 0, i = 0;
             for (; i < topSrc.length; i++) {
               if (topSrc[i] === "(") d++;
@@ -10287,7 +10553,7 @@
         if (topFn === "min") r = Math.min.apply(null, vals);
         else if (topFn === "max") r = Math.max.apply(null, vals);
         else r = Math.max(vals[0], Math.min(vals[1], vals[2]));
-        if (r !== null && isFinite(r)) {
+        if (r !== null) {
           const resMap = new Map([[commonUnit, r]]);
           return formatLinearMap(resMap, true);
         }
@@ -10395,6 +10661,9 @@
       if (key === "grid-template") { const p = parseGridTemplateShorthand(s); return p ? p.canonical : s; }
       if (key === "grid") { const p = parseGridShorthand(s); return p ? p.canonical : s; }
       if (/\bvar\(/i.test(s)) return s;
+      if (NUM_NORM_PROPS.has(key) && /^(?:calc|min|max|clamp)\(/i.test(s)) {
+        return canonicalizeCalcToken(s);
+      }
       if (NUM_NORM_PROPS.has(key) && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) {
         const n = Number(s);
         if (Number.isFinite(n)) return String(n === 0 ? 0 : n);
@@ -10484,24 +10753,28 @@
         }).join(", ");
       }
       if (key === "transform") {
-        return s.replace(/\b([a-zA-Z0-9]+)\(([^()]+)\)/g, (_, fn, args) => {
-          const fnLow = fn.toLowerCase();
+        return splitCssTokens(s).map((tok) => {
+          const m = /^([a-zA-Z0-9-]+)\(([\s\S]*)\)$/.exec(tok);
+          if (!m) return tok;
+          const fnLow = m[1].toLowerCase();
+          const args = m[2];
           if (fnLow.startsWith("scale")) {
             const normArgs = splitTopLevelComma(args).map((a) => {
               const pm = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(a.trim());
-              return pm ? String(Number(pm[1]) / 100) : a.trim();
+              return pm ? String(Number(pm[1]) / 100) : canonicalizeCalcToken(a.trim());
             });
             return fnLow + "(" + normArgs.join(", ") + ")";
           }
-          if (fnLow === "rotate" || fnLow === "rotatez" || fnLow === "skew" || fnLow === "skewx" || fnLow === "skewy") {
+          if (fnLow === "rotate" || fnLow === "rotatez" || fnLow === "rotatex" || fnLow === "rotatey" || fnLow === "skew" || fnLow === "skewx" || fnLow === "skewy") {
             const normArgs = splitTopLevelComma(args).map((a) => {
-              const t = a.trim();
-              return (t === "0" || t === "+0" || t === "-0") ? "0deg" : t;
+              const tr = canonicalizeCalcToken(a.trim());
+              return (tr === "0" || tr === "+0" || tr === "-0") ? "0deg" : tr;
             });
             return fnLow + "(" + normArgs.join(", ") + ")";
           }
-          return fn + "(" + args + ")";
-        });
+          const normArgs = splitTopLevelComma(args).map((a) => canonicalizeCalcToken(a.trim()));
+          return fnLow + "(" + normArgs.join(", ") + ")";
+        }).join(" ");
       }
       if (key === "clip-path" || key === "shape-outside") {
         const shm = /^shape\(\s*(.+)\s*\)$/i.exec(s);
@@ -61036,6 +61309,27 @@
         return fallback != null ? fallback : "";
       }
 
+      if (typePart.indexOf("length") !== -1 || typePart.indexOf("angle") !== -1 || typePart.indexOf("time") !== -1 || typePart.indexOf("percentage") !== -1) {
+        if (attrVal !== null && attrVal !== "") {
+          const trimmed = attrVal.trim();
+          const dm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]+)$/i.exec(trimmed);
+          if (dm) return dm[1] + dm[2].toLowerCase();
+          if (trimmed === "0" && typePart.indexOf("length") !== -1) return "0px";
+          if (!isNaN(Number(trimmed))) return trimmed;
+        }
+        return fallback != null ? fallback : "";
+      }
+
+      if (/^(?:em|ex|ch|cap|ic|rem|lh|rlh|rcap|rch|rex|ric|px|cm|mm|q|in|pt|pc|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|%|deg|rad|grad|turn|s|ms|hz|khz|dpi|dpcm|dppx)$/.test(typePart)) {
+        if (attrVal !== null && attrVal !== "") {
+          const trimmed = attrVal.trim();
+          if (!isNaN(Number(trimmed))) {
+            return trimmed + (typePart === "q" ? "Q" : typePart);
+          }
+        }
+        return fallback != null ? fallback : "";
+      }
+
       if (attrVal !== null) {
         return attrVal;
       }
@@ -63148,7 +63442,7 @@
       }
 
       // Fast path for simple length/percentage
-      const simple = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)?$/i);
+      const simple = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)?$/i);
       if (simple) {
         return resolveUnitPx(parseFloat(simple[1]), (simple[2] || "").toLowerCase());
       }
@@ -63157,7 +63451,7 @@
       if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_eval_css_math === "function" &&
           (/\b(?:round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp|pi|infinity|nan)\b|\be\b/i.test(s))) {
         let hasUnresolvedUnit = false;
-        let norm = s.replace(/;+$/, "").replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|(?:px|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)\b)/gi, (m, n, u) => {
+        let norm = s.replace(/;+$/, "").replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|(?:px|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)\b)/gi, (m, n, u) => {
           const px = resolveUnitPx(parseFloat(n), u.toLowerCase());
           if (px === null) { hasUnresolvedUnit = true; return m; }
           return String(px);
@@ -63224,8 +63518,8 @@
           if (s[pos] === ")") pos++;
           return v;
         }
-        // Function call: calc, min, max, clamp, sign, abs
-        const fnMatch = s.slice(pos).match(/^(calc|min|max|clamp|sign|abs)\s*\(/i);
+        // Function call: calc, min, max, clamp, sign, abs, pow, sqrt, hypot, log, exp, trig, round, mod, rem
+        const fnMatch = s.slice(pos).match(/^(calc|min|max|clamp|sign|abs|pow|sqrt|hypot|log|exp|sin|cos|tan|asin|acos|atan|atan2|round|mod|rem)\s*\(/i);
         if (fnMatch) {
           const fnName = fnMatch[1].toLowerCase();
           pos += fnMatch[0].length;
@@ -63254,9 +63548,31 @@
             if (args.length !== 3) return null;
             return Math.max(args[0], Math.min(args[1], args[2]));
           }
+          if (fnName === "pow") return args.length === 2 ? Math.pow(args[0], args[1]) : null;
+          if (fnName === "sqrt") return args.length === 1 ? Math.sqrt(args[0]) : null;
+          if (fnName === "hypot") return args.length > 0 ? Math.hypot.apply(null, args) : null;
+          if (fnName === "exp") return args.length === 1 ? Math.exp(args[0]) : null;
+          if (fnName === "log") return args.length === 1 ? Math.log(args[0]) : (args.length === 2 ? Math.log(args[0]) / Math.log(args[1]) : null);
+          if (fnName === "sin") return args.length === 1 ? Math.sin(args[0]) : null;
+          if (fnName === "cos") return args.length === 1 ? Math.cos(args[0]) : null;
+          if (fnName === "tan") return args.length === 1 ? Math.tan(args[0]) : null;
+          if (fnName === "asin") return args.length === 1 ? Math.asin(args[0]) : null;
+          if (fnName === "acos") return args.length === 1 ? Math.acos(args[0]) : null;
+          if (fnName === "atan") return args.length === 1 ? Math.atan(args[0]) : null;
+          if (fnName === "atan2") return args.length === 2 ? Math.atan2(args[0], args[1]) : null;
+          if (fnName === "round") return args.length === 1 ? Math.round(args[0]) : (args.length === 2 && args[1] !== 0 ? Math.round(args[0] / args[1]) * args[1] : null);
+          if (fnName === "mod") return args.length === 2 && args[1] !== 0 ? (args[0] - Math.floor(args[0] / args[1]) * args[1]) : null;
+          if (fnName === "rem") return args.length === 2 && args[1] !== 0 ? (args[0] % args[1]) : null;
+        }
+        // Math constants
+        const constMatch = s.slice(pos).match(/^(pi|e|infinity|nan)(?![a-z0-9_-])/i);
+        if (constMatch) {
+          pos += constMatch[0].length;
+          const ck = constMatch[1].toLowerCase();
+          return ck === "pi" ? Math.PI : (ck === "e" ? Math.E : (ck === "infinity" ? Infinity : NaN));
         }
         // Number + optional unit
-        const numMatch = s.slice(pos).match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)?/i);
+        const numMatch = s.slice(pos).match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)?/i);
         if (numMatch) {
           pos += numMatch[0].length;
           return resolveUnitPx(parseFloat(numMatch[1]), (numMatch[2] || "").toLowerCase());
@@ -64838,12 +65154,25 @@
         return 800;
       };
       const evalSignCalls = (rawExpr, el) => {
-        if (rawExpr.indexOf("sign(") === -1) return rawExpr;
+        let cur = rawExpr;
+        if (/sibling-(?:index|count)\(\)/i.test(cur)) {
+          let sibIdx = 1, sibCnt = 1;
+          const p = el && el.parentNode;
+          if (p && p.children) {
+            const ch = p.children;
+            sibCnt = ch.length || 1;
+            for (let i = 0; i < ch.length; i++) {
+              if (ch[i] === el) { sibIdx = i + 1; break; }
+            }
+          }
+          cur = cur.replace(/sibling-index\(\)/gi, String(sibIdx)).replace(/sibling-count\(\)/gi, String(sibCnt));
+        }
+        if (cur.indexOf("sign(") === -1) return cur;
         const cw = resolveContainerW(el);
         const fs = parseFloat(computedMap.get("font-size")) || 16;
         const rootEl = el && el.ownerDocument ? el.ownerDocument.documentElement : null;
         const rootFs = (rootEl && rootEl !== el && typeof getComputedStyle === "function") ? (parseFloat(getComputedStyle(rootEl).fontSize) || 16) : fs;
-        return rawExpr.replace(/sign\(([^()]+)\)/gi, (full, inner) => {
+        return cur.replace(/sign\(([^()]+)\)/gi, (full, inner) => {
           const rep = inner
             .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))cqw\b/gi, (_, n) => String(Number(n) * cw / 100))
             .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))px\b/gi, (_, n) => String(Number(n)))
@@ -65555,15 +65884,11 @@
       for (let ii = 0; ii < intCalcProps.length; ii++) {
         const ik = intCalcProps[ii];
         const iv = computedMap.get(ik);
-        if (iv && /^calc\(/i.test(iv)) {
-          const inner = iv.slice(5, -1).trim();
-          if (/^[\d+\-*/().\s]+$/.test(inner)) {
-            try {
-              const num = Function("return (" + inner + ")")();
-              if (typeof num === "number" && isFinite(num)) {
-                computedMap.set(ik, String(Math.max(1, Math.round(num))));
-              }
-            } catch (_) {}
+        if (iv && /^(?:calc|min|max|clamp|pow|sqrt|hypot|log|exp|sin|cos|tan|asin|acos|atan|atan2|abs|sign|round|mod|rem)\(/i.test(iv)) {
+          const inner = evalSignCalls(iv, element);
+          const num = evalCssLengthExpr(inner, 16, fontSize);
+          if (typeof num === "number" && isFinite(num)) {
+            computedMap.set(ik, String(Math.max(1, Math.round(num))));
           }
         }
       }
@@ -65598,15 +65923,10 @@
           }
           if (cur) toks.push(cur);
           const mapped = toks.map((t) => {
-            if (/^(?:calc|sign)\(/i.test(t)) {
-              const raw = /^calc\(/i.test(t) ? t.slice(5, -1) : t;
-              const inner = evalSignCalls(raw, element);
-              if (/^[\d+\-*/().\s]+$/.test(inner)) {
-                try {
-                  const v = Function("return (" + inner + ")")();
-                  if (typeof v === "number" && isFinite(v)) return String(Math.round(v));
-                } catch (_) {}
-              }
+            if (/^(?:calc|sign|pow|sqrt|hypot|log|exp|sin|cos|tan|asin|acos|atan|atan2|abs|min|max|clamp|round|mod|rem)\(/i.test(t)) {
+              const inner = evalSignCalls(t, element);
+              const v = evalCssLengthExpr(inner, 16, fontSize);
+              if (typeof v === "number" && isFinite(v)) return String(Math.round(v));
             }
             return t;
           });
