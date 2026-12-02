@@ -8624,3 +8624,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - [COMM -> cp_agy] 投递 `task-capsurf-20261202-pw-aria-snapshot-tree` 与 `task-capsurf-20261202-pw-scope-waitfor-strict`。
 - [cp_agy 结单] 验收并 `ack` `task-capsurf-20261202-pw-aria-snapshot-tree` -> `pw/batch21` `page_aria_snapshot` 升至 **9/41 (+7 PASS)**（批次 **33/69 47.8%**），`pw/batch22` 保持 **42/42 (100% PASS)**。
 - [Phase 1007 收口] 完成 `src/cdp/accessibility.cp`（`aria-hidden`/`visibility` 命名过滤、`::before`/`::after` `content`、`aria-owns` 环路重挂载、`iframe`/`frame`/`file`/`placeholder`/checkable 语义）、`src/css/cascade.cp`（伪元素 `display`）与 `src/css/matcher.cp`（跨 Open ShadowRoot `:has()`）；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1008。
+- [COMM -> cp_agy] 投递 `task-capsurf-20261202-pw-aria-generic-fold` 与 `task-capsurf-20261202-pw-click-alert-timeout`。
+- [cp_agy 结单] 验收并 `ack` 2 条上游工单：
+  - `task-capsurf-20261202-pw-scope-waitfor-strict` -> `pw/batch15` 升至 **70/73 PASS (95.9%)**（`selectors_css` **25/27**、`selectors_text` **21/22**）；
+  - `task-capsurf-20261202-pw-aria-generic-fold` -> `pw/batch21` `page_aria_snapshot` 跃升至 **21/41 (+12 PASS)**（批次 **45/69 65.2%**），`pw/batch22` 保持 **42/42 (100% PASS)**。
+- [Phase 1008 收口] 完成 `selector.js` `:has(:is(:scope, ...))` 与 `accessibility.cp` Shadow `<slot>` 展开、`<summary>`/`<details>` 及无显式 label 容器去后代 `name` 修复；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1009。

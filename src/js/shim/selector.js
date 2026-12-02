@@ -910,6 +910,12 @@ function matchesCompoundSelector(el, compound, scopeRoot) {
           const matchScope = el;
           const matchAnchor = hasScopeHead ? null : el;
           const hasDescendantComb = subParts.includes(" ") || subParts.includes(">");
+          if (leadComb === " " && subParts.length === 1 && /:scope\b/i.test(subParts[0])) {
+            if (matchesComplexParts(el, subParts, matchScope, null)) {
+              anyHas = true;
+              continue;
+            }
+          }
           if (hasScopeHead) {
             if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true)) {
               anyHas = true;

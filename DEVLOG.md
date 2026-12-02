@@ -3925,3 +3925,7 @@
 ### Phase 1007 (2026-12-02)
 - **AXTree 语义与伪元素文本对齐**：在 `accessibility.cp` 接入 `StyleSheet`/`Cascade` 计算 `::before`/`::after` 伪元素 `display` 与 `content` 文本，`aria-owns` 通过 first-owner-wins + 祖先环路检测安全重挂载，`vis_hidden` 严格继承，使 `page_aria_snapshot` 一次净增 +7 PASS。
 - **跨 Open ShadowRoot `:has()` 穿透**：`matcher.cp` `subtreeMatchesPtr` 检查节点关联的 `shadow_root` 并递归匹配。
+
+### Phase 1008 (2026-12-02)
+- **AXTree `<slot>` 槽位分发与无 name-from-contents 容器收敛**：`accessibility.cp` 复用 `LayoutTree` 槽位映射逻辑遍历 Shadow `<slot>` 分布节点，并将 `generic`/`group`/`list`/`summary` 排除出后代文本命名回退，使 `aria.cp` 透明折叠与伪元素/slot 用例大批量转绿（`page_aria_snapshot` 9 -> **21/41**）。
+- **`:has(:is(:scope, ...))` 复合伪类锚点匹配**：`selector.js` 在 `subParts` 仅含单个带 `:scope` 的复合伪类时对锚点元素自身求值，打通 `pw/batch15/selectors_css` `:is`（**25/27**）。

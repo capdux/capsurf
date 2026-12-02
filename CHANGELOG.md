@@ -5025,3 +5025,8 @@
 - `src/cdp/accessibility.cp`、`src/css/cascade.cp`：`collectSubtreeTextInternal` 跳过 `aria-hidden`/`display:none`/`visibility:hidden` 并采集 `::before`/`::after` `content` 文本；新增 `aria-owns` 环路保护重挂载、`iframe`/`frame` 小写角色、`<input type=file>` 默认名 `"Choose File"`、`placeholder` 属性及 `checkbox`/`radio` value 清除，配合 `cp_agy` `task-capsurf-20261202-pw-aria-snapshot-tree` 使 `pw/batch21` `page_aria_snapshot` 升至 **9/41**（批次 **33/69 47.8%**，`pw/batch22` 保持 **42/42 100% PASS**）。
 - `src/css/matcher.cp`：`subtreeMatchesPtr` 递归穿透 Open `ShadowRoot`。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 1008 (2026-12-02)
+- `src/js/shim/selector.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：修复 `:has(:is(:scope, ...))` 锚点匹配，配合 `cp_agy` `task-capsurf-20261202-pw-scope-waitfor-strict` 使 `pw/batch15` 升至 **70/73 PASS (95.9%)**（`selectors_css` **25/27**、`selectors_text` **21/22**）。
+- `src/cdp/accessibility.cp`：`<summary>` 映射 `"generic"`、无 name-from-contents 容器去除后代 `name` 回退，并接入 Shadow DOM `<slot>` 分发与闭合 `<details>` 过滤，配合 `cp_agy` `task-capsurf-20261202-pw-aria-generic-fold` 使 `pw/batch21` `page_aria_snapshot` 跃升至 **21/41**（批次 **45/69 65.2%**，`pw/batch22` **42/42 100% PASS**）。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

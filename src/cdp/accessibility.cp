@@ -527,7 +527,7 @@ fn computeImplicitRole(tag: []const u8, node: *const NodeData): []const u8 {
     if (std.ascii.eqlIgnoreCase(tag, "p")) return "paragraph";
     if (std.ascii.eqlIgnoreCase(tag, "hr")) return "separator";
     if (std.ascii.eqlIgnoreCase(tag, "dialog")) return "dialog";
-    if (std.ascii.eqlIgnoreCase(tag, "summary")) return "button";
+    if (std.ascii.eqlIgnoreCase(tag, "summary")) return "generic";
     if (std.ascii.eqlIgnoreCase(tag, "figure")) return "figure";
     if (std.ascii.eqlIgnoreCase(tag, "caption") || std.ascii.eqlIgnoreCase(tag, "figcaption")) return "caption";
     if (std.ascii.eqlIgnoreCase(tag, "blockquote")) return "blockquote";
@@ -706,6 +706,98 @@ pub struct AXTree {
         return false;
     }
 
+    static fn effectiveContentParent(doc: *const Document, parent_id: NodeId): NodeId {
+        if (parent_id != NULL_NODE && @as(usize, parent_id) < doc.nodes.items.len) {
+            const sr = doc.nodes.items[@as(usize, parent_id)].shadow_root;
+            if (sr != NULL_NODE && @as(usize, sr) < doc.nodes.items.len) {
+                return sr;
+            }
+        }
+        return parent_id;
+    }
+
+    static fn findShadowHostForSlot(doc: *const Document, slot_id: NodeId): NodeId {
+        if (slot_id == NULL_NODE || @as(usize, slot_id) >= doc.nodes.items.len) return NULL_NODE;
+        let cur = doc.nodes.items[@as(usize, slot_id)].parent;
+        let guard: usize = 0;
+        while (cur != NULL_NODE && @as(usize, cur) < doc.nodes.items.len && guard < 128) : (guard += 1) {
+            const n = &doc.nodes.items[@as(usize, cur)];
+            if (n.node_type == NodeType.Document && std.mem.eql(u8, n.tag_name, "#shadow-root")) {
+                return n.parent;
+            }
+            cur = n.parent;
+        }
+        return NULL_NODE;
+    }
+
+    static fn appendSlottedOrFallback(
+        doc: *const Document,
+        alloc: std.mem.Allocator,
+        slot_id: NodeId,
+        out: *std.ArrayListUnmanaged(NodeId),
+        depth: usize,
+    ) {
+        if (depth > 8 || slot_id == NULL_NODE || @as(usize, slot_id) >= doc.nodes.items.len) return;
+        const slot_node = &doc.nodes.items[@as(usize, slot_id)];
+        const host_id = AXTree.findShadowHostForSlot(doc, slot_id);
+        let matched: usize = 0;
+        if (host_id != NULL_NODE && @as(usize, host_id) < doc.nodes.items.len) {
+            const slot_name = slot_node.getAttribute("name") orelse "";
+            let lc = doc.nodes.items[@as(usize, host_id)].first_child;
+            while (lc != NULL_NODE && @as(usize, lc) < doc.nodes.items.len) {
+                const lnode = &doc.nodes.items[@as(usize, lc)];
+                let matches = false;
+                if (lnode.node_type == NodeType.Element) {
+                    const target_slot = lnode.getAttribute("slot") orelse "";
+                    matches = std.mem.eql(u8, target_slot, slot_name);
+                } else if (lnode.node_type == NodeType.Text) {
+                    matches = (slot_name.len == 0);
+                }
+                if (matches) {
+                    if (lnode.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(lnode.tag_name, "slot")) {
+                        AXTree.appendSlottedOrFallback(doc, alloc, lc, out, depth + 1);
+                    } else {
+                        out.append(alloc, lc) catch {};
+                    }
+                    matched += 1;
+                }
+                lc = lnode.next_sibling;
+            }
+        }
+        if (matched == 0) {
+            let fc = slot_node.first_child;
+            while (fc != NULL_NODE && @as(usize, fc) < doc.nodes.items.len) {
+                const fnode = &doc.nodes.items[@as(usize, fc)];
+                if (fnode.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(fnode.tag_name, "slot")) {
+                    AXTree.appendSlottedOrFallback(doc, alloc, fc, out, depth + 1);
+                } else {
+                    out.append(alloc, fc) catch {};
+                }
+                fc = fnode.next_sibling;
+            }
+        }
+    }
+
+    static fn collectEffectiveChildren(
+        doc: *const Document,
+        alloc: std.mem.Allocator,
+        parent_id: NodeId,
+        out: *std.ArrayListUnmanaged(NodeId),
+    ) {
+        const eff = AXTree.effectiveContentParent(doc, parent_id);
+        if (eff == NULL_NODE || @as(usize, eff) >= doc.nodes.items.len) return;
+        let ch = doc.nodes.items[@as(usize, eff)].first_child;
+        while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+            const cnode = &doc.nodes.items[@as(usize, ch)];
+            if (cnode.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(cnode.tag_name, "slot")) {
+                AXTree.appendSlottedOrFallback(doc, alloc, ch, out, 0);
+            } else {
+                out.append(alloc, ch) catch {};
+            }
+            ch = cnode.next_sibling;
+        }
+    }
+
     fn collectSubtreeTextInternal(
         *_,
         doc: *const Document,
@@ -798,8 +890,11 @@ pub struct AXTree {
         }
 
         let seen_summary = false;
-        let curr = doc.getFirstChild(node_id);
-        while (curr != NULL_NODE && offset < out.len) {
+        let eff_kids: std.ArrayListUnmanaged(NodeId) = .empty;
+        defer eff_kids.deinit(std.heap.page_allocator);
+        AXTree.collectEffectiveChildren(doc, std.heap.page_allocator, node_id, &eff_kids);
+        for (curr of eff_kids.items) {
+            if (offset >= out.len) break;
             if (n := doc.getNode(curr)) {
                 let skip_child = false;
                 if (is_closed_details) {
@@ -844,9 +939,6 @@ pub struct AXTree {
                         }
                     }
                 }
-                curr = n.next_sibling;
-            } else {
-                break;
             }
         }
 
@@ -1193,7 +1285,6 @@ pub struct AXTree {
         // 4. Content naming tags / roles
         if (std.ascii.eqlIgnoreCase(tag, "button") ||
             std.ascii.eqlIgnoreCase(tag, "a") ||
-            std.ascii.eqlIgnoreCase(tag, "summary") ||
             std.ascii.eqlIgnoreCase(tag, "li") ||
             std.ascii.eqlIgnoreCase(tag, "dt") ||
             std.ascii.eqlIgnoreCase(tag, "th") ||
@@ -1231,9 +1322,17 @@ pub struct AXTree {
             if (trimmed.len > 0) return trimmed;
         }
 
-        // 6. Subtree text fallback
-        const fallback_txt = _.collectSubtreeText(doc, node.id);
-        if (fallback_txt.len > 0) return fallback_txt;
+        // 6. Subtree text fallback (skip container/generic roles without name-from-contents)
+        if (!std.mem.eql(u8, role, "generic") &&
+            !std.mem.eql(u8, role, "none") &&
+            !std.mem.eql(u8, role, "presentation") &&
+            !std.mem.eql(u8, role, "group") &&
+            !std.mem.eql(u8, role, "list") &&
+            !std.mem.eql(u8, role, "document") &&
+            !std.mem.eql(u8, role, "RootWebArea")) {
+            const fallback_txt = _.collectSubtreeText(doc, node.id);
+            if (fallback_txt.len > 0) return fallback_txt;
+        }
 
         return "";
     }
@@ -1698,13 +1797,14 @@ pub struct AXTree {
                 return ax_idx;
             }
 
-            // Recurse children (closed <details> only exposes its first <summary> child)
+            // Recurse children (closed <details> only exposes its first <summary> child; shadow hosts & <slot> expand effective children)
             const is_closed_details = std.ascii.eqlIgnoreCase(node.tag_name, "details") && node.getAttribute("open") == null;
             let seen_summary = false;
-            let child_id = node.first_child;
-            while (child_id != NULL_NODE) {
+            let eff_kids: std.ArrayListUnmanaged(NodeId) = .empty;
+            defer eff_kids.deinit(std.heap.page_allocator);
+            AXTree.collectEffectiveChildren(doc, std.heap.page_allocator, dom_id, &eff_kids);
+            for (child_id of eff_kids.items) {
                 if (c_node := doc.getNode(child_id)) {
-                    const next_sib = c_node.next_sibling;
                     let skip_child = false;
                     if (is_closed_details) {
                         if (!seen_summary && c_node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(c_node.tag_name, "summary")) {
@@ -1721,9 +1821,6 @@ pub struct AXTree {
                             * = _.buildNode(doc, child_id, ax_idx, frame_id, node_hidden, aria_hidden, vis_hidden, in_layout_table);
                         }
                     }
-                    child_id = next_sib;
-                } else {
-                    break;
                 }
             }
 
