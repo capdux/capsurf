@@ -3933,3 +3933,7 @@
 ### Phase 1009 (2026-12-02)
 - **`selectors_css` 27/27 全绿与 `:is`/跨 Shadow `:has`**：`selector.js` 将 `:(?:is|where)\(` 纳入 `findInScope` 路由并为 `:has(...)` 传入 `pierceShadow = true`，彻底打通 `deep-shadow.html` 下 `:has` 与 `:scope`。
 - **子帧 AXTree 与 `paragraph`/`listitem` 文本分离**：`accessibility.cp` 不再将 `paragraph`/`listitem` 子文本提权为 `name`（保留在 `StaticText` 子节点由 `aria.cp` 内联为 `- paragraph: ...` / `- listitem: ...`），同时 `getFullAXTree(frameId)` 与 `getPartialAXTree` 支持跨 `iframe`/`frameset` 提取子帧子树。
+
+### Phase 1010 (2026-12-02)
+- **`elementFromPoint` 前序 DFS 与 React 节点复用命中**：`js_document_element_from_point` 此前按 `nid` 分配顺序线性扫描，遇到 React 先建子节点再挂载父容器时返回最后一个子孙；改为 DOM 树前序 DFS 后，后序/深层子节点正确优先于父容器命中，`page_click_react` `recycled on hover` 转绿。
+- **`pw/batch15` 73/73 全绿收口**：配合 `cp_agy` 移除 `emitSegmentMatchesJs` `:has-text(...)` 抢先截断分支，`queryselector` (17/17)、`selectors_css` (27/27)、`selectors_text` (22/22)、`wheel` (7/7) 全批 **73/73 (100% PASS)**。

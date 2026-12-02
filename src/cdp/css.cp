@@ -406,7 +406,7 @@ fn isInheritedProperty(name: []const u8): bool {
     return false;
 }
 
-fn fetchExternalStylesheet(session: *CdpPageSession, href: []const u8, out_buf: []u8): []const u8 {
+pub fn fetchExternalStylesheet(session: *CdpPageSession, href: []const u8, out_buf: []u8): []const u8 {
     if (href.len == 0) return "";
     let url_buf: [1024]u8 = undefined;
     const full_url = HttpLoader.resolveRelativeUrl(session.url, href, &url_buf);

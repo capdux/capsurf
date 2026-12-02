@@ -8,6 +8,7 @@ import { CdpPageSession } from "./session.cp";
 import { NodeId, NULL_NODE, NodeData, NodeType, Document } from "../dom/dom.cp";
 import { resolveUrl } from "../eval/script_gate.cp";
 import { StyleSheet, Cascade, ComputedStyle, Display, DisplayKeyword, DisplayOutside, Visibility } from "../css/cascade.cp";
+import { fetchExternalStylesheet } from "./css.cp";
 
 pub const MAX_AX_NODES: usize = 256;
 pub const MAX_CHILDREN_PER_AX_NODE: usize = 32;
@@ -1318,11 +1319,21 @@ pub struct AXTree {
             if (trimmed.len > 0) return trimmed;
         }
 
-        // 6. Subtree text fallback (skip container/generic/non-name-from-contents roles)
-        if (!std.mem.eql(u8, role, "generic") &&
+        // 6. Subtree text fallback (skip container/generic/non-name-from-contents roles and form controls)
+        if (!std.ascii.eqlIgnoreCase(tag, "input") &&
+            !std.ascii.eqlIgnoreCase(tag, "textarea") &&
+            !std.ascii.eqlIgnoreCase(tag, "select") &&
+            !std.mem.eql(u8, role, "generic") &&
             !std.mem.eql(u8, role, "none") &&
             !std.mem.eql(u8, role, "presentation") &&
             !std.mem.eql(u8, role, "group") &&
+            !std.mem.eql(u8, role, "region") &&
+            !std.mem.eql(u8, role, "textbox") &&
+            !std.mem.eql(u8, role, "searchbox") &&
+            !std.mem.eql(u8, role, "combobox") &&
+            !std.mem.eql(u8, role, "listbox") &&
+            !std.mem.eql(u8, role, "slider") &&
+            !std.mem.eql(u8, role, "spinbutton") &&
             !std.mem.eql(u8, role, "list") &&
             !std.mem.eql(u8, role, "paragraph") &&
             !std.mem.eql(u8, role, "listitem") &&
@@ -1659,6 +1670,31 @@ pub struct AXTree {
         }
     }
 
+    fn addPseudoTextNode(*_, parent_ax_idx: usize, dom_id: NodeId, suffix: []const u8, txt: []const u8, frame_id: []const u8) {
+        if (txt.len == 0) return;
+        const remain = TEXT_POOL_SIZE - _.text_pool_len;
+        if (remain == 0) return;
+        const copy_len = @min(txt.len, remain);
+        const start = _.text_pool_len;
+        @memcpy(_.text_pool[start .. start + copy_len], txt[0..copy_len]);
+        _.text_pool_len += copy_len;
+        const pooled_txt = _.text_pool[start .. start + copy_len];
+
+        const ax_opt = _.allocNode();
+        if (ax_opt == null) return;
+        const p_ax_idx = ax_opt.?;
+
+        const id_str = std.fmt.bufPrint(_.getIdBuffer(p_ax_idx), "{d}:{s}", .{ dom_id, suffix }) catch "0";
+        _.nodes[p_ax_idx].node_id = id_str;
+        _.nodes[p_ax_idx].backend_dom_node_id = 0;
+        _.nodes[p_ax_idx].frame_id = frame_id;
+        _.nodes[p_ax_idx].parent_id = _.nodes[parent_ax_idx].node_id;
+        _.nodes[p_ax_idx].ignored = false;
+        _.nodes[p_ax_idx].role = AxValue.fromRole("StaticText", true);
+        _.nodes[p_ax_idx].name = AxValue.fromComputedString(pooled_txt);
+        _.nodes[parent_ax_idx].addChildId(id_str);
+    }
+
     fn buildNode(
         *_,
         doc: *const Document,
@@ -1799,6 +1835,18 @@ pub struct AXTree {
                 return ax_idx;
             }
 
+            // ::before pseudo-element StaticText child
+            const node_style_opt = if (!node_hidden && !aria_hidden) _.getNodeStyle(dom_id) else null;
+            if (st := node_style_opt) {
+                if (st.has_before_content && st.before_content_len > 0) {
+                    const before_hidden = (st.before_visibility != null && st.before_visibility.? == Visibility.Hidden) ||
+                        (st.before_display != null && st.before_display.?.is_keyword && st.before_display.?.keyword == DisplayKeyword.None);
+                    if (!before_hidden) {
+                        _.addPseudoTextNode(ax_idx, dom_id, "before", st.before_content_buf[0..st.before_content_len], frame_id);
+                    }
+                }
+            }
+
             // Recurse children (closed <details> only exposes its first <summary> child; shadow hosts & <slot> expand effective children)
             const is_closed_details = std.ascii.eqlIgnoreCase(node.tag_name, "details") && node.getAttribute("open") == null;
             let seen_summary = false;
@@ -1822,6 +1870,17 @@ pub struct AXTree {
                         if (!is_reowned) {
                             * = _.buildNode(doc, child_id, ax_idx, frame_id, node_hidden, aria_hidden, vis_hidden, in_layout_table);
                         }
+                    }
+                }
+            }
+
+            // ::after pseudo-element StaticText child
+            if (st := node_style_opt) {
+                if (st.has_after_content && st.after_content_len > 0) {
+                    const after_hidden = (st.after_visibility != null && st.after_visibility.? == Visibility.Hidden) ||
+                        (st.after_display != null && st.after_display.?.is_keyword && st.after_display.?.keyword == DisplayKeyword.None);
+                    if (!after_hidden) {
+                        _.addPseudoTextNode(ax_idx, dom_id, "after", st.after_content_buf[0..st.after_content_len], frame_id);
                     }
                 }
             }
@@ -1921,6 +1980,19 @@ pub struct AXTree {
                                 const copy_len = @min(scn.text_content.len, cb.len - css_len);
                                 @memcpy(cb[css_len .. css_len + copy_len], scn.text_content[0..copy_len]);
                                 css_len += copy_len;
+                            }
+                        }
+                    } else if (sn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(sn.tag_name, "link")) {
+                        const rel_a = sn.getAttribute("rel") ?? "";
+                        const href_a = sn.getAttribute("href") ?? "";
+                        if (std.ascii.eqlIgnoreCase(rel_a, "stylesheet") && href_a.len > 0 && css_len + 2 < cb.len) {
+                            const ext_text = fetchExternalStylesheet(session, href_a, cb[css_len..]);
+                            if (ext_text.len > 0) {
+                                css_len += ext_text.len;
+                                if (css_len < cb.len) {
+                                    cb[css_len] = '\n';
+                                    css_len += 1;
+                                }
                             }
                         }
                     }

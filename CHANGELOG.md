@@ -5035,3 +5035,9 @@
 - `src/cdp/accessibility.cp`：`computeName` 移除 `paragraph`/`listitem`/`blockquote`/`caption`/`definition`/`term` 后代文本回退，并支持 `getFullAXTree(frameId)` 与 `getPartialAXTree` 跨 `iframe`/`frame`/ShadowRoot 解析，配合 `cp_agy` `task-capsurf-20261202-pw-aria-snapshot-gaps` 使 `pw/batch21` `page_aria_snapshot` 升至 **30/41**（批次 **54/69 78.3%**）。
 - `src/js/shim/selector.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：`wrapQuerySelector`/`All` 路由 `:is/:where` 并为 `:has()` 启用 `pierceShadow`，使 `pw/batch15` `selectors_css` 达成 **27/27 (100% PASS)**（批次 **72/73 98.6%**）。
 - 验收 `cp_agy` `task-capsurf-20261202-pw-click-alert-timeout` 并 `ack`；`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md` 同步更新。
+
+### Phase 1010 (2026-12-02)
+- `src/cdp/accessibility.cp`、`src/cdp/css.cp`：`computeName` 排除 `<input>`/`<textarea>`/`<select>` 与 `region`/`textbox` 等非内容命名角色，接入 `<link rel="stylesheet">` 样式计算与 `addPseudoTextNode`，使 `pw/batch21` `page_aria_snapshot` 升至 **33/41**（批次 **57/69 82.6%**）。
+- `src/js/dom_binding.cp`：`js_document_element_from_point` 改为从 `doc.root_element` 出发的前序 DFS 遍历，使 `pw/batch29` `page_click_react` 升至 **2/3**（批次 **61/62 98.4%**）。
+- 验收 `cp_agy` `task-capsurf-20261202-pw-has-text-chain` 与 `task-capsurf-20261202-pw-aria-yaml-escape` 并 `ack`：**`pw/batch15` 达成 73/73 (100% PASS)**，`pw/batch22` 保持 **42/42 (100% PASS)**。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

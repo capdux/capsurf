@@ -2337,12 +2337,29 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
         let best_local_z: i32 = -2147483647;
         let best_local_pos: i32 = -1;
 
-        let nid: usize = 1;
-        while (nid < doc.nodes.items.len && nid < lt.boxes.items.len) : (nid += 1) {
+        let stack: [512]NodeId = [NULL_NODE; 512];
+        let sp: usize = 0;
+        if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < doc.nodes.items.len) {
+            stack[sp] = doc.root_element;
+            sp += 1;
+        }
+        let steps: usize = 0;
+        while (sp > 0 && steps < 65536) : (steps += 1) {
+            sp -= 1;
+            const node_id = stack[sp];
+            const nid: usize = @as(usize, node_id);
+            if (node_id == NULL_NODE || nid >= doc.nodes.items.len || nid >= lt.boxes.items.len) continue;
             const node = &doc.nodes.items[nid];
+            if (node.next_sibling != NULL_NODE && sp < 512) {
+                stack[sp] = node.next_sibling;
+                sp += 1;
+            }
+            if (node.first_child != NULL_NODE && sp < 512) {
+                stack[sp] = node.first_child;
+                sp += 1;
+            }
             if (node.node_type != NodeType.Element) continue;
             if (node.hasTag("head") || node.hasTag("style") || node.hasTag("script") || node.hasTag("title") || node.hasTag("meta") || node.hasTag("link")) continue;
-            const node_id: NodeId = @intCast(nid);
             const box = &lt.boxes.items[nid];
             if (!box.rect.visible || box.rect.width <= 0.0 || box.rect.height <= 0.0) continue;
             if (box.pointer_events_none) continue;
