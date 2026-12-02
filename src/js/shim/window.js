@@ -10241,6 +10241,12 @@ function installWindow(global) {
   }
 
   function collectRawComputedMap(element, normalizedPseudo) {
+    if (normalizedPseudo === "::first-letter" && element && element.nodeType === 1) {
+      const hostDisp = String(collectRawComputedMap(element, "").get("display") || "").trim().toLowerCase();
+      if (hostDisp === "flex" || hostDisp === "inline-flex" || hostDisp === "grid" || hostDisp === "inline-grid") {
+        return new Map();
+      }
+    }
     const styleNodes = getStyleNodesForElement(element);
     const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
     const curCssomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;

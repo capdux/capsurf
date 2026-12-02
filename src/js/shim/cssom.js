@@ -1338,7 +1338,21 @@
     if (prop === "word-break" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_word_break === "function") return globalThis.__capsurf_is_valid_css_word_break(vLower);
     if ((prop === "overflow-wrap" || prop === "word-wrap") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_overflow_wrap === "function") return globalThis.__capsurf_is_valid_css_overflow_wrap(vLower);
     if (prop === "flex-direction" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_flex_direction === "function") return globalThis.__capsurf_is_valid_css_flex_direction(vLower);
-    if (prop === "flex-wrap" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_flex_wrap === "function") return globalThis.__capsurf_is_valid_css_flex_wrap(vLower);
+    if (prop === "flex-wrap") {
+      const toks = vLower.split(/\s+/).filter(Boolean);
+      if (toks.length === 1) {
+        return toks[0] === "nowrap" || toks[0] === "wrap" || toks[0] === "wrap-reverse" || toks[0] === "balance";
+      }
+      if (toks.length === 2) {
+        const hasBal = toks[0] === "balance" || toks[1] === "balance";
+        const other = toks[0] === "balance" ? toks[1] : toks[0];
+        return hasBal && (other === "wrap" || other === "wrap-reverse");
+      }
+      return false;
+    }
+    if (prop === "flex-line-count") {
+      return vLower === "none" || /^[1-9][0-9]*$/.test(vLower);
+    }
     if (prop === "pointer-events" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_pointer_events === "function") return globalThis.__capsurf_is_valid_css_pointer_events(vLower);
     if (prop === "user-select" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_user_select === "function") return globalThis.__capsurf_is_valid_css_user_select(vLower);
     if (prop === "resize" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_resize === "function") return globalThis.__capsurf_is_valid_css_resize(vLower);

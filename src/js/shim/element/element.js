@@ -3181,6 +3181,14 @@ function installElementExtensions(proto) {
           }
         }
       }
+      if (childW === 0 && childH === 0 && (tag === "IFRAME" || tag === "VIDEO" || tag === "SVG")) {
+        const hasAttrW = typeof this.hasAttribute === "function" && this.hasAttribute("width");
+        const hasAttrH = typeof this.hasAttribute === "function" && this.hasAttribute("height");
+        if (!hasAttrW && !hasAttrH) {
+          childW = 300;
+          childH = 150;
+        }
+      }
       if (childW === 0 && childH === 0 && typeof this._nid !== "number" && this.ownerDocument && (this.ownerDocument._iframeElement || (this.ownerDocument.defaultView && this.ownerDocument.defaultView.frameElement) || (typeof document !== "undefined" && this.ownerDocument !== document))) {
         const ownerIframe = this.ownerDocument._iframeElement || (this.ownerDocument.defaultView && this.ownerDocument.defaultView.frameElement) || null;
         if (tag === "HTML" || tag === "BODY" || tag === "FRAMESET") {
@@ -3197,6 +3205,14 @@ function installElementExtensions(proto) {
             childW = Math.max(20, txt.length * 8 + 16);
             childH = 24;
           }
+        }
+      }
+      if (childW === 0 && childH === 0 && (tag === "IFRAME" || tag === "VIDEO" || tag === "SVG")) {
+        const hasAttrW = typeof this.hasAttribute === "function" && this.hasAttribute("width");
+        const hasAttrH = typeof this.hasAttribute === "function" && this.hasAttribute("height");
+        if (!hasAttrW && !hasAttrH) {
+          childW = 300;
+          childH = 150;
         }
       }
       if (parent && parent.nodeType === 1 && (childW > 0 || childH > 0)) {

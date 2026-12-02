@@ -5185,3 +5185,10 @@
 - `src/js/shim/events/dispatch.js`: `skipAll` 分支清空 `target`/`relatedTarget` 并返回 `!canceled`；激活行为前重置 `eventPhase`/`currentTarget`/`path` 及 ShadowRoot 目标。
 - `src/js/shim/element/forms/input.js`, `src/js/shim/element/forms/textarea.js`: `type` 切换重跑 `sanitizeForInput` 与选区夹紧/重置；`textarea` 增加 `_valueDirty` 标记与 `defaultValue` 选区重置。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 291 chunks。
+
+## Phase 1039 (2026-12-03)
+- `src/js/shim/window.js`: `collectRawComputedMap` 对 `flex`/`inline-flex`/`grid`/`inline-grid` 容器跳过 `::first-letter` 规则收集。
+- `src/js/shim/element/element.js`: 主文档无宽高属性 `IFRAME`/`VIDEO`/`SVG` 兜底 `300x150` 默认尺寸。
+- `src/js/shim/cssom.js`: 补齐 `flex-wrap`（含 `balance` 组合校验）与 `flex-line-count` CSSOM 校验。
+- `src/js/shim/node-base.js`: `hitWalk` 对 flex/grid 容器按 `order` 升序排列子节点。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 292 chunks。

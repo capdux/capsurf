@@ -4068,3 +4068,6 @@
 
 ### Phase 1038: `GamepadEvent`、`dispatch` `skipAll`/激活清理与表单选区同步
 - **`Event-timestamp-high-resolution` 2/2 全绿**：补充 `GamepadEvent` 构造器使其继承 `Event` 高精度 `timeStamp`，并对齐 `dispatch.js` `skipAll` 与激活行为前状态清理，以及 `input.type` 切换与 `textarea.defaultValue` 的选区边界同步。
+
+### Phase 1039: Flexbox `::first-letter`/平衡换行校验与替换元素 `300x150` 兜底
+- **Flex/Sizing 与 Events 收尾**：通过禁用 Flex/Grid `::first-letter`、补全主文档替换元素 `300x150` 默认框与 `flex-wrap`/`flex-line-count` 校验，并连带验证 `AddEventListenerOptions-signal` 与 `Event-dispatch-detached-input-and-change`，单轮新增 6 项 100% PASS（+ `Event-dispatch-throwing` 1/2）。

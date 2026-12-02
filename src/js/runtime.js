@@ -6532,7 +6532,21 @@
       if (prop === "word-break" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_word_break === "function") return globalThis.__capsurf_is_valid_css_word_break(vLower);
       if ((prop === "overflow-wrap" || prop === "word-wrap") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_overflow_wrap === "function") return globalThis.__capsurf_is_valid_css_overflow_wrap(vLower);
       if (prop === "flex-direction" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_flex_direction === "function") return globalThis.__capsurf_is_valid_css_flex_direction(vLower);
-      if (prop === "flex-wrap" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_flex_wrap === "function") return globalThis.__capsurf_is_valid_css_flex_wrap(vLower);
+      if (prop === "flex-wrap") {
+        const toks = vLower.split(/\s+/).filter(Boolean);
+        if (toks.length === 1) {
+          return toks[0] === "nowrap" || toks[0] === "wrap" || toks[0] === "wrap-reverse" || toks[0] === "balance";
+        }
+        if (toks.length === 2) {
+          const hasBal = toks[0] === "balance" || toks[1] === "balance";
+          const other = toks[0] === "balance" ? toks[1] : toks[0];
+          return hasBal && (other === "wrap" || other === "wrap-reverse");
+        }
+        return false;
+      }
+      if (prop === "flex-line-count") {
+        return vLower === "none" || /^[1-9][0-9]*$/.test(vLower);
+      }
       if (prop === "pointer-events" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_pointer_events === "function") return globalThis.__capsurf_is_valid_css_pointer_events(vLower);
       if (prop === "user-select" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_user_select === "function") return globalThis.__capsurf_is_valid_css_user_select(vLower);
       if (prop === "resize" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_resize === "function") return globalThis.__capsurf_is_valid_css_resize(vLower);
@@ -22771,7 +22785,19 @@
     }
     let best = null;
     function hitWalk(root) {
-      const kids = (root && (root.children || root._children || root.childNodes)) || [];
+      let kids = (root && (root.children || root._children || root.childNodes)) || [];
+      if (root && root.nodeType === 1 && kids.length > 1 && typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+        try {
+          const rDisp = String((window.getComputedStyle(root) || {}).display || "").trim().toLowerCase();
+          if (rDisp === "flex" || rDisp === "inline-flex" || rDisp === "grid" || rDisp === "inline-grid") {
+            kids = Array.from(kids).sort(function (a, b) {
+              const oa = (a && a.nodeType === 1) ? (Number(window.getComputedStyle(a).order) || 0) : 0;
+              const ob = (b && b.nodeType === 1) ? (Number(window.getComputedStyle(b).order) || 0) : 0;
+              return oa - ob;
+            });
+          }
+        } catch (e) {}
+      }
       for (let i = 0; i < kids.length; i++) {
         const k = kids[i];
         if (!k || k.nodeType !== 1) continue;
@@ -27923,6 +27949,14 @@
             }
           }
         }
+        if (childW === 0 && childH === 0 && (tag === "IFRAME" || tag === "VIDEO" || tag === "SVG")) {
+          const hasAttrW = typeof this.hasAttribute === "function" && this.hasAttribute("width");
+          const hasAttrH = typeof this.hasAttribute === "function" && this.hasAttribute("height");
+          if (!hasAttrW && !hasAttrH) {
+            childW = 300;
+            childH = 150;
+          }
+        }
         if (childW === 0 && childH === 0 && typeof this._nid !== "number" && this.ownerDocument && (this.ownerDocument._iframeElement || (this.ownerDocument.defaultView && this.ownerDocument.defaultView.frameElement) || (typeof document !== "undefined" && this.ownerDocument !== document))) {
           const ownerIframe = this.ownerDocument._iframeElement || (this.ownerDocument.defaultView && this.ownerDocument.defaultView.frameElement) || null;
           if (tag === "HTML" || tag === "BODY" || tag === "FRAMESET") {
@@ -27939,6 +27973,14 @@
               childW = Math.max(20, txt.length * 8 + 16);
               childH = 24;
             }
+          }
+        }
+        if (childW === 0 && childH === 0 && (tag === "IFRAME" || tag === "VIDEO" || tag === "SVG")) {
+          const hasAttrW = typeof this.hasAttribute === "function" && this.hasAttribute("width");
+          const hasAttrH = typeof this.hasAttribute === "function" && this.hasAttribute("height");
+          if (!hasAttrW && !hasAttrH) {
+            childW = 300;
+            childH = 150;
           }
         }
         if (parent && parent.nodeType === 1 && (childW > 0 || childH > 0)) {
@@ -63664,6 +63706,12 @@
     }
 
     function collectRawComputedMap(element, normalizedPseudo) {
+      if (normalizedPseudo === "::first-letter" && element && element.nodeType === 1) {
+        const hostDisp = String(collectRawComputedMap(element, "").get("display") || "").trim().toLowerCase();
+        if (hostDisp === "flex" || hostDisp === "inline-flex" || hostDisp === "grid" || hostDisp === "inline-grid") {
+          return new Map();
+        }
+      }
       const styleNodes = getStyleNodesForElement(element);
       const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
       const curCssomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;

@@ -2941,7 +2941,19 @@ ShadowRoot.prototype.elementFromPoint = markNative(function (x, y) {
   }
   let best = null;
   function hitWalk(root) {
-    const kids = (root && (root.children || root._children || root.childNodes)) || [];
+    let kids = (root && (root.children || root._children || root.childNodes)) || [];
+    if (root && root.nodeType === 1 && kids.length > 1 && typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+      try {
+        const rDisp = String((window.getComputedStyle(root) || {}).display || "").trim().toLowerCase();
+        if (rDisp === "flex" || rDisp === "inline-flex" || rDisp === "grid" || rDisp === "inline-grid") {
+          kids = Array.from(kids).sort(function (a, b) {
+            const oa = (a && a.nodeType === 1) ? (Number(window.getComputedStyle(a).order) || 0) : 0;
+            const ob = (b && b.nodeType === 1) ? (Number(window.getComputedStyle(b).order) || 0) : 0;
+            return oa - ob;
+          });
+        }
+      } catch (e) {}
+    }
     for (let i = 0; i < kids.length; i++) {
       const k = kids[i];
       if (!k || k.nodeType !== 1) continue;
