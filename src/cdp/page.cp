@@ -23,7 +23,7 @@ import {
     textDocumentHtml,
     jsonViewerHtml,
 } from "./document_kind.cp";
-import { nextDocRequestId, recordResponseBody, clearDocResponseBodies, formatHttpHeadersJson, recordCachedDoc, findCachedDoc } from "./network.cp";
+import { nextDocRequestId, recordResponseBody, recordResponseBodyForSession, clearDocResponseBodies, formatHttpHeadersJson, recordCachedDoc, findCachedDoc } from "./network.cp";
 import { executeDownload } from "./download.cp";
 import { getDownloadConfigStore } from "./browser.cp";
 
@@ -2722,22 +2722,22 @@ fn navigateChildFrame(
                 alloc_b64 = Base64.encodeAlloc(session.allocator, fetch_res.html) catch return CdpResponse.err(req.id, -32000, "Base64 encoding failed");
                 b64_str = alloc_b64.?;
             }
-            recordResponseBody(child_loader_id, b64_str, true);
+            recordResponseBodyForSession(session, child_loader_id, b64_str, true);
             const needed = b64_str.len + 4096;
             synth_buf = session.allocator.alloc(u8, needed) catch return CdpResponse.err(req.id, -32000, "Out of memory");
             nav_html = imageDocumentHtml(fetch_res.html, b64_str, fetch_res.content_type, fetch_res.final_url, synth_buf.?);
         } else if (kind == DocumentKind.text) {
-            recordResponseBody(child_loader_id, fetch_res.raw_body, fetch_res.raw_body_base64);
+            recordResponseBodyForSession(session, child_loader_id, fetch_res.raw_body, fetch_res.raw_body_base64);
             const needed = fetch_res.html.len * 6 + fetch_res.final_url.len * 6 + 1024;
             synth_buf = session.allocator.alloc(u8, needed) catch return CdpResponse.err(req.id, -32000, "Out of memory");
             nav_html = textDocumentHtml(fetch_res.html, fetch_res.final_url, synth_buf.?);
         } else if (kind == DocumentKind.json) {
-            recordResponseBody(child_loader_id, fetch_res.raw_body, fetch_res.raw_body_base64);
+            recordResponseBodyForSession(session, child_loader_id, fetch_res.raw_body, fetch_res.raw_body_base64);
             const needed = fetch_res.html.len * 16 + fetch_res.final_url.len * 6 + 16384;
             synth_buf = session.allocator.alloc(u8, needed) catch return CdpResponse.err(req.id, -32000, "Out of memory");
             nav_html = jsonViewerHtml(fetch_res.html, fetch_res.final_url, synth_buf.?);
         } else {
-            recordResponseBody(child_loader_id, fetch_res.raw_body, fetch_res.raw_body_base64);
+            recordResponseBodyForSession(session, child_loader_id, fetch_res.raw_body, fetch_res.raw_body_base64);
         }
     }
 
@@ -3428,22 +3428,22 @@ pub fn performPendingNavigation(
             alloc_b64 = Base64.encodeAlloc(session.allocator, fetch_res.html) catch return false;
             b64_str = alloc_b64.?;
         }
-        recordResponseBody(doc_req_id, b64_str, true);
+        recordResponseBodyForSession(session, doc_req_id, b64_str, true);
         const needed = b64_str.len + 4096;
         synth_buf = session.allocator.alloc(u8, needed) catch return false;
         nav_html = imageDocumentHtml(fetch_res.html, b64_str, fetch_res.content_type, fetch_res.final_url, synth_buf.?);
     } else if (kind == DocumentKind.text) {
-        recordResponseBody(doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
+        recordResponseBodyForSession(session, doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
         const needed = fetch_res.html.len * 6 + fetch_res.final_url.len * 6 + 1024;
         synth_buf = session.allocator.alloc(u8, needed) catch return false;
         nav_html = textDocumentHtml(fetch_res.html, fetch_res.final_url, synth_buf.?);
     } else if (kind == DocumentKind.json) {
-        recordResponseBody(doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
+        recordResponseBodyForSession(session, doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
         const needed = fetch_res.html.len * 16 + fetch_res.final_url.len * 6 + 16384;
         synth_buf = session.allocator.alloc(u8, needed) catch return false;
         nav_html = jsonViewerHtml(fetch_res.html, fetch_res.final_url, synth_buf.?);
     } else {
-        recordResponseBody(doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
+        recordResponseBodyForSession(session, doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
     }
 
     session.nav_tty_stripped = false;
@@ -3647,7 +3647,7 @@ pub fn navigatePendingPopupUrl(
     };
 
     clearDocResponseBodies();
-    recordResponseBody(doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
+    recordResponseBodyForSession(session, doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
     session.navigate(fetch_res.html, fetch_res.final_url, "") catch return;
 
     if (session.network_enabled && event_count.* < out_events.len) {
@@ -3960,22 +3960,22 @@ pub fn completePendingNavigationFromResult(
             alloc_b64 = Base64.encodeAlloc(session.allocator, fetch_res.html) catch return false;
             b64_str = alloc_b64.?;
         }
-        recordResponseBody(doc_req_id, b64_str, true);
+        recordResponseBodyForSession(session, doc_req_id, b64_str, true);
         const needed = b64_str.len + 4096;
         synth_buf = session.allocator.alloc(u8, needed) catch return false;
         nav_html = imageDocumentHtml(fetch_res.html, b64_str, fetch_res.content_type, fetch_res.final_url, synth_buf.?);
     } else if (kind == DocumentKind.text) {
-        recordResponseBody(doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
+        recordResponseBodyForSession(session, doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
         const needed = fetch_res.html.len * 6 + fetch_res.final_url.len * 6 + 1024;
         synth_buf = session.allocator.alloc(u8, needed) catch return false;
         nav_html = textDocumentHtml(fetch_res.html, fetch_res.final_url, synth_buf.?);
     } else if (kind == DocumentKind.json) {
-        recordResponseBody(doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
+        recordResponseBodyForSession(session, doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
         const needed = fetch_res.html.len * 16 + fetch_res.final_url.len * 6 + 16384;
         synth_buf = session.allocator.alloc(u8, needed) catch return false;
         nav_html = jsonViewerHtml(fetch_res.html, fetch_res.final_url, synth_buf.?);
     } else {
-        recordResponseBody(doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
+        recordResponseBodyForSession(session, doc_req_id, fetch_res.raw_body, fetch_res.raw_body_base64);
     }
 
     session.nav_tty_stripped = false;
@@ -4172,22 +4172,22 @@ pub fn completePageNavigationFromResult(
             alloc_b64 = Base64.encodeAlloc(session.allocator, eff_html) catch return CdpResponse.err(req_id, -32000, "Base64 encoding failed");
             b64_str = alloc_b64.?;
         }
-        recordResponseBody(doc_req_id, b64_str, true);
+        recordResponseBodyForSession(session, doc_req_id, b64_str, true);
         const needed = b64_str.len + 4096;
         synth_buf = session.allocator.alloc(u8, needed) catch return CdpResponse.err(req_id, -32000, "Out of memory");
         nav_html = imageDocumentHtml(eff_html, b64_str, eff_content_type, fetch_res.final_url, synth_buf.?);
     } else if (kind == DocumentKind.text) {
-        recordResponseBody(doc_req_id, eff_raw_body, eff_raw_body_b64);
+        recordResponseBodyForSession(session, doc_req_id, eff_raw_body, eff_raw_body_b64);
         const needed = eff_html.len * 6 + fetch_res.final_url.len * 6 + 1024;
         synth_buf = session.allocator.alloc(u8, needed) catch return CdpResponse.err(req_id, -32000, "Out of memory");
         nav_html = textDocumentHtml(eff_html, fetch_res.final_url, synth_buf.?);
     } else if (kind == DocumentKind.json) {
-        recordResponseBody(doc_req_id, eff_raw_body, eff_raw_body_b64);
+        recordResponseBodyForSession(session, doc_req_id, eff_raw_body, eff_raw_body_b64);
         const needed = eff_html.len * 16 + fetch_res.final_url.len * 6 + 16384;
         synth_buf = session.allocator.alloc(u8, needed) catch return CdpResponse.err(req_id, -32000, "Out of memory");
         nav_html = jsonViewerHtml(eff_html, fetch_res.final_url, synth_buf.?);
     } else {
-        recordResponseBody(doc_req_id, eff_raw_body, eff_raw_body_b64);
+        recordResponseBodyForSession(session, doc_req_id, eff_raw_body, eff_raw_body_b64);
     }
 
     let effective_referrer: []const u8 = referrer;

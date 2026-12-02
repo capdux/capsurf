@@ -3960,3 +3960,8 @@
 - **技术要点**：
   1. `Runtime.getHeapUsage` -> `computePageScriptBytes` 此前未调用 `sweepWrappersAndReclaimNodes()`，导致 churn 产生的 detached DOM wrapper 长期滞留 `__capsurf_wrappers` 强引用表无法被 `runGC()` 回收。
   2. 同步 `Runtime.evaluate` 返回非 Promise 时，原先 `evaluateInContextWithSerialization` 尾部与 `server.cp` 10ms 周期 `pumpTimers()` 会提前执行 `drainJobs()`，导致 `MutationObserver` 的微任务在 `getHeapUsage` 之前即清空 `st.records`。收窄后 `style_churn_memory` 3/3、`text_content_memory` 4/4 全绿。
+
+## Phase 1015: 吸收 Kitesurf `889903f`、`f2623d8`(XML) 与 `4b21461` (`Network.getResponseBody` 会话隔离)
+- **技术要点**：
+  1. `DetachedDocument.createDocument`/`createHTMLDocument` 与 `Node.prototype.cloneNode` 统一维护 `_isHtml`、`_createElementNs`、`_xmlOwned`、`_viaNS` 与 `_qname`，确保 XML `null` 命名空间冒号名与 XHTML 大小写经浅/深克隆后无损保留。
+  2. `CdpPageSession` 独立追踪各 `sessionId` 的 `Network.enable` 状态，`StoredResponseBody` 记录请求发起时的 `reader_session_ids`，禁止未开启 `Network` 的其他会话通过 `Network.getResponseBody` 越权读取响应体。

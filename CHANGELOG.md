@@ -5066,3 +5066,8 @@
 - `src/cdp/session.cp`: `computePageScriptBytes` 调用 `_.rt.runGC()` 前先执行 `_.sweepWrappersAndReclaimNodes()`；`evaluateInContext`/`evaluateInContextWithSerialization` 移除同步非 Promise 结果尾部无条件 `drainJobs()`。
 - `src/cdp/server.cp`: 空闲 tick 触发收窄为 `pr == 0`（防止同步 eval 与 `getHeapUsage` 之间抢先 `pumpTimers()`），并补齐 `main_sid` 赋值修复 `Fetch.requestPaused` `sessionId` 为空问题。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `e2e/cp/batch63` **13/13 (100% PASS)** 基线。
+
+## Phase 1015 (2026-12-03)
+- `src/js/shim/index.js`, `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 吸收 `vendor/kitesurf` `889903f` & `f2623d8` XML 补丁（`createHTMLDocument`/`createDocument` 状态与 `ownerDocument` 预置、XML `createElement` `isXmlName` 校验与冒号名/`null` NS 保留、Element & Document `cloneNode` 保留 `_isHtml`/`_createElementNs`/`_xmlOwned`/`_qname`）。
+- `src/cdp/session.cp`, `src/cdp/network.cp`, `src/cdp/page.cp`: 吸收 `vendor/kitesurf` `4b21461`，按 `sessionId` 记录 `Network.enable` 激活会话并在 `Network.getResponseBody` 校验 `reader_session_ids`。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `pw/batch24` (**33/36, 91.7%**) 基线，验证 `e2e/cp/batch87`、`pw/batch4`、`e2e/cp/batch21` 全绿零回归。

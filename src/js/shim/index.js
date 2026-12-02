@@ -587,8 +587,9 @@ function installShim(global) {
       global.Element.prototype.cloneNode = markNative(function (deep) {
         const ns = this._namespaceURI !== undefined ? this._namespaceURI : this.namespaceURI;
         const isNonHtmlNs = Boolean(ns && ns !== "http://www.w3.org/1999/xhtml");
+        const isXmlOrNullNs = (ns === null) || Boolean(this._xmlOwned);
         const hasJsChildren = Array.isArray(this._children) && this._children.some((c) => c && (c.nodeType === 8 || c.nodeType === 4 || c.nodeType === 7));
-        if ((isNonHtmlNs || hasJsChildren) && typeof Node !== "undefined" && Node.prototype && typeof Node.prototype.cloneNode === "function") {
+        if ((isNonHtmlNs || isXmlOrNullNs || hasJsChildren) && typeof Node !== "undefined" && Node.prototype && typeof Node.prototype.cloneNode === "function") {
           const cloned = Node.prototype.cloneNode.call(this, Boolean(deep));
           if (!cloned) return cloned;
           return copyCloneFormState(this, upgradeElement(cloned), Boolean(deep));
@@ -1324,6 +1325,17 @@ function installShim(global) {
       };
       docProto.createElement = function (tagName) {
         const options = arguments.length > 1 ? arguments[1] : undefined;
+        const rawTag = String(tagName);
+        const docContentType = this && this.contentType;
+        const isHtmlDoc = (this && this._isHtml !== undefined)
+          ? Boolean(this._isHtml)
+          : (!docContentType || docContentType === "text/html");
+        if (!isHtmlDoc) {
+          if (typeof isXmlName === "function" && !isXmlName(rawTag)) {
+            const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+            throw new DOMEx("Failed to execute 'createElement' on 'Document': The tag name provided ('" + rawTag + "') is not a valid name.", "InvalidCharacterError");
+          }
+        }
         let el = origCreateElement.call(this, tagName);
         if (!el && this && this !== global.document && global.document) {
           el = origCreateElement.call(global.document, tagName);
@@ -1332,8 +1344,6 @@ function installShim(global) {
           }
         }
         if (el) {
-          const docContentType = this && this.contentType;
-          const isHtmlDoc = !docContentType || docContentType === "text/html";
           if (isHtmlDoc) {
             el._namespaceURI = "http://www.w3.org/1999/xhtml";
             try {
@@ -1344,7 +1354,7 @@ function installShim(global) {
                 enumerable: true,
               });
             } catch (_) {}
-            const upperTag = String(tagName).replace(/[a-z]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 32));
+            const upperTag = rawTag.replace(/[a-z]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 32));
             if (el.tagName !== upperTag) {
               el._tagNameOverride = upperTag;
               try {
@@ -1357,40 +1367,41 @@ function installShim(global) {
               } catch (_) {}
             }
           } else {
-            el._namespaceURI = null;
+            const HTML_NS = "http://www.w3.org/1999/xhtml";
+            const xmlNs = (this && this._createElementNs === HTML_NS) ? HTML_NS : null;
+            el._namespaceURI = xmlNs;
+            el._prefix = null;
+            el._qname = rawTag;
+            el._viaNS = false;
+            el._xmlOwned = true;
+            el._localNameOverride = rawTag;
+            el._tagNameOverride = rawTag;
             try {
               Object.defineProperty(el, "namespaceURI", {
-                value: null,
+                value: xmlNs,
                 writable: true,
                 configurable: true,
                 enumerable: true,
               });
             } catch (_) {}
-            const rawTag = String(tagName);
-            if (el.tagName !== rawTag) {
-              el._tagNameOverride = rawTag;
-              try {
-                Object.defineProperty(el, "tagName", {
-                  value: rawTag,
-                  writable: false,
-                  configurable: true,
-                  enumerable: true,
-                });
-              } catch (_) {}
-            }
-            if (el.localName !== rawTag) {
-              el._localNameOverride = rawTag;
-            }
+            try {
+              Object.defineProperty(el, "tagName", {
+                value: rawTag,
+                writable: false,
+                configurable: true,
+                enumerable: true,
+              });
+            } catch (_) {}
           }
           const isOpt = (options && typeof options === "object" && options.is !== undefined && options.is !== null) ? String(options.is) : null;
           el._isValue = isOpt;
           if (isOpt !== null && typeof el.setAttribute === "function") {
             try { el.setAttribute("is", isOpt); } catch (_) {}
           }
-          const tag = String(tagName).toLowerCase();
+          const tag = rawTag.toLowerCase();
           const getDef = typeof globalThis !== "undefined" ? globalThis.__capsurf_getCustomElementDefinition : null;
           let def = null;
-          if (typeof getDef === "function") {
+          if (isHtmlDoc && typeof getDef === "function") {
             if (isOpt !== null) {
               const extDef = getDef(isOpt);
               if (extDef && extDef.extendsTag === tag) def = extDef;
@@ -1717,6 +1728,8 @@ function installShim(global) {
       if (el) {
         el._namespaceURI = nsVal;
         el._prefix = prefixVal;
+        el._qname = qName;
+        el._viaNS = true;
         el._localNameOverride = localVal;
         try {
           Object.defineProperty(el, "namespaceURI", {
@@ -3305,6 +3318,9 @@ function installShim(global) {
             implProto.createHTMLDocument = markNative(function (title) {
               const doc = origCreateHTMLDoc.apply(this, arguments);
               if (doc && typeof doc === "object") {
+                doc._isHtml = true;
+                doc._createElementNs = "http://www.w3.org/1999/xhtml";
+                doc._contentType = "text/html";
                 try {
                   Object.defineProperty(doc, "location", { value: null, configurable: true });
                 } catch (e) {
@@ -3354,6 +3370,21 @@ function installShim(global) {
                   setDocOwner(cachedHead);
                   setParent(cachedHead, cachedDocEl || doc);
                   Object.defineProperty(doc, "head", { value: cachedHead, configurable: true });
+                  const setSubtreeOwner = function (node) {
+                    if (!node || typeof node !== "object") return;
+                    setDocOwner(node);
+                    const kids = node._children || node.childNodes;
+                    if (kids && kids.length) {
+                      for (let i = 0; i < kids.length; i++) setSubtreeOwner(kids[i]);
+                    } else {
+                      let c = node.firstChild;
+                      while (c) {
+                        setSubtreeOwner(c);
+                        c = c.nextSibling;
+                      }
+                    }
+                  };
+                  setSubtreeOwner(cachedHead);
                 }
                 if (cachedBody) {
                   setDocOwner(cachedBody);
@@ -3443,11 +3474,33 @@ function installShim(global) {
           if (impl && typeof impl.createDocument !== "function" && implProto) {
             const createHtmlDocFn = implProto.createHTMLDocument || impl.createHTMLDocument;
             implProto.createDocument = markNative(function (namespaceURI, qualifiedNameStr, _doctype) {
+              const HTML_NS = "http://www.w3.org/1999/xhtml";
+              const SVG_NS = "http://www.w3.org/2000/svg";
+              const ns = (namespaceURI !== undefined && namespaceURI !== null && String(namespaceURI) !== "") ? String(namespaceURI) : null;
               const doc = typeof createHtmlDocFn === "function" ? createHtmlDocFn.call(this, "") : Object.create(docProto);
               if (doc && typeof doc === "object") {
+                if (doc.documentElement && typeof doc.documentElement.remove === "function") {
+                  try { doc.documentElement.remove(); } catch (e) {}
+                }
+                if (Array.isArray(doc._children)) {
+                  doc._children.length = 0;
+                }
+                while (doc.firstChild && typeof doc.removeChild === "function") {
+                  try { doc.removeChild(doc.firstChild); } catch (e) { break; }
+                }
+                try {
+                  Object.defineProperty(doc, "head", { value: null, writable: true, configurable: true });
+                  Object.defineProperty(doc, "body", { value: null, writable: true, configurable: true });
+                } catch (e) {}
+                doc._isHtml = false;
+                doc._createElementNs = (ns === HTML_NS) ? HTML_NS : null;
+                const ct = ns === HTML_NS ? "application/xhtml+xml" : (ns === SVG_NS ? "image/svg+xml" : "application/xml");
+                doc._contentType = ct;
+                try {
+                  Object.defineProperty(doc, "contentType", { value: ct, writable: true, configurable: true });
+                } catch (e) {}
                 let rootEl = null;
                 if (qualifiedNameStr) {
-                  const ns = namespaceURI !== undefined && namespaceURI !== null ? String(namespaceURI) : null;
                   const nativeNS = global.__capsurf_native_createElementNS || doc.createElementNS;
                   if (typeof nativeNS === "function") {
                     rootEl = nativeNS.call(doc, ns, String(qualifiedNameStr));
@@ -3456,6 +3509,25 @@ function installShim(global) {
                     try {
                       Object.defineProperty(rootEl, "ownerDocument", { value: doc, writable: true, configurable: true });
                     } catch (e) {}
+                    if (ns === HTML_NS) {
+                      const qn = String(qualifiedNameStr);
+                      rootEl._xmlOwned = true;
+                      rootEl._viaNS = true;
+                      rootEl._namespaceURI = HTML_NS;
+                      rootEl._qname = qn;
+                      rootEl._tagNameOverride = qn;
+                      try {
+                        Object.defineProperty(rootEl, "tagName", {
+                          value: qn,
+                          writable: false,
+                          configurable: true,
+                          enumerable: true,
+                        });
+                      } catch (e) {}
+                    }
+                    if (typeof doc.appendChild === "function") {
+                      try { doc.appendChild(rootEl); } catch (e) {}
+                    }
                   }
                 }
                 try {

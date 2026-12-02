@@ -342,18 +342,45 @@ Node.prototype.cloneNode = function (deep) {
     return frag;
   }
   if (this.nodeType === ELEMENT_NODE) {
+    const HTML_NS = "http://www.w3.org/1999/xhtml";
     const doc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
     const nativeCreate = typeof globalThis !== "undefined" ? globalThis.__capsurf_native_createElement : null;
+    const nativeCreateNS = typeof globalThis !== "undefined" ? globalThis.__capsurf_native_createElementNS : null;
     const ns = this._namespaceURI !== undefined ? this._namespaceURI : this.namespaceURI;
-    const isNonHtmlNs = Boolean(ns && ns !== "http://www.w3.org/1999/xhtml");
-    const rawTag = String(this.tagName || "div");
-    const tag = isNonHtmlNs ? rawTag : String(this.localName || rawTag).toLowerCase();
-    const clone = (isNonHtmlNs && doc && typeof doc.createElementNS === "function")
-      ? doc.createElementNS(ns, rawTag)
-      : ((doc && typeof nativeCreate === "function")
+    const isXmlOwned = Boolean(this._xmlOwned);
+    const viaNS = this._viaNS !== false;
+    const qname = String(this._qname || this.tagName || "div");
+    const tag = String(this.localName || qname).toLowerCase();
+    let clone = null;
+    if (ns && ns !== HTML_NS && viaNS) {
+      const createNsFn = (doc && typeof doc.createElementNS === "function") ? doc.createElementNS : nativeCreateNS;
+      clone = typeof createNsFn === "function" ? createNsFn.call(doc || document, ns, qname) : null;
+    } else if (ns === null || (ns && ns !== HTML_NS) || isXmlOwned) {
+      const createNsFn = (doc && typeof doc.createElementNS === "function") ? doc.createElementNS : nativeCreateNS;
+      clone = typeof createNsFn === "function"
+        ? createNsFn.call(doc || document, ns, qname)
+        : ((doc && typeof nativeCreate === "function") ? nativeCreate.call(doc, qname) : null);
+      if (clone) {
+        clone._namespaceURI = ns;
+        clone._prefix = this._prefix !== undefined ? this._prefix : null;
+        clone._qname = qname;
+        clone._viaNS = viaNS;
+        clone._localNameOverride = this._localNameOverride !== undefined ? this._localNameOverride : (viaNS ? clone._localNameOverride : qname);
+        clone._tagNameOverride = qname;
+        try {
+          Object.defineProperty(clone, "namespaceURI", { value: ns, writable: true, configurable: true, enumerable: true });
+        } catch (_) {}
+        try {
+          Object.defineProperty(clone, "tagName", { value: qname, writable: false, configurable: true, enumerable: true });
+        } catch (_) {}
+      }
+    } else {
+      clone = (doc && typeof nativeCreate === "function")
         ? nativeCreate.call(doc, tag)
-        : ((typeof document !== "undefined" && document.createElement) ? document.createElement(tag) : null));
+        : ((typeof document !== "undefined" && document.createElement) ? document.createElement(tag) : null);
+    }
     if (!clone) return this;
+    if (isXmlOwned) clone._xmlOwned = true;
     if (this.id) clone.id = this.id;
     if (this.className) clone.className = this.className;
     if (typeof this.getAttributeNames === "function") {
@@ -377,7 +404,7 @@ Node.prototype.cloneNode = function (deep) {
       }
     }
     const upgraded = typeof upgradeElement === "function" ? upgradeElement(clone) : clone;
-    if (!upgraded._namespaceURI || upgraded._namespaceURI === "http://www.w3.org/1999/xhtml") {
+    if ((!upgraded._namespaceURI || upgraded._namespaceURI === HTML_NS) && !isXmlOwned) {
       const registry = (typeof customElements !== "undefined" && customElements) || (typeof global !== "undefined" && global.customElements);
       const Ctor = (registry && typeof registry.get === "function") ? registry.get(tag) : null;
       if (Ctor && typeof Ctor === "function" && !Ctor.prototype.isPrototypeOf(upgraded) && typeof globalThis !== "undefined" && typeof globalThis.upgradeCustomElement === "function") {
@@ -399,6 +426,44 @@ Node.prototype.cloneNode = function (deep) {
       }
     }
     return upgraded;
+  }
+  if (this.nodeType === DOCUMENT_NODE) {
+    const impl = (typeof document !== "undefined" && document && document.implementation) || null;
+    let c = null;
+    if (this._isHtml && impl && typeof impl.createHTMLDocument === "function") {
+      c = impl.createHTMLDocument("");
+      while (c && c.firstChild && typeof c.removeChild === "function") {
+        try { c.removeChild(c.firstChild); } catch (_) { break; }
+      }
+      if (c && Array.isArray(c._children)) c._children.length = 0;
+      if (c) {
+        try { Object.defineProperty(c, "documentElement", { value: null, writable: true, configurable: true }); } catch (_) {}
+        try { Object.defineProperty(c, "head", { value: null, writable: true, configurable: true }); } catch (_) {}
+        try { Object.defineProperty(c, "body", { value: null, writable: true, configurable: true }); } catch (_) {}
+      }
+    } else if (impl && typeof impl.createDocument === "function") {
+      c = impl.createDocument(this._createElementNs !== undefined ? this._createElementNs : null, "", null);
+    }
+    if (!c) return this;
+    if (this._isHtml !== undefined) c._isHtml = this._isHtml;
+    if (this._createElementNs !== undefined) c._createElementNs = this._createElementNs;
+    if (this._contentType !== undefined) {
+      c._contentType = this._contentType;
+      try { Object.defineProperty(c, "contentType", { value: this._contentType, writable: true, configurable: true }); } catch (_) {}
+    }
+    if (deep) {
+      const kids = ensureChildren(this);
+      for (let i = 0; i < kids.length; i++) {
+        if (kids[i] && typeof kids[i].cloneNode === "function") {
+          const clonedChild = kids[i].cloneNode(true);
+          try { c.appendChild(clonedChild); } catch (_) {}
+          if (clonedChild && clonedChild.nodeType === ELEMENT_NODE && !c.documentElement) {
+            try { Object.defineProperty(c, "documentElement", { value: clonedChild, writable: true, configurable: true }); } catch (_) {}
+          }
+        }
+      }
+    }
+    return c;
   }
   return this;
 };

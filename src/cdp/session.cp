@@ -21,7 +21,7 @@ import { ScreenshotOptions, CanvasBitmap, SelectionSpan, FormControlValue, Scrol
 import { CssColor } from "cap:css";
 import { Base64 } from "cap:encoding";
 import { uncompress } from "cap:pack";
-import { recordResponseBody, recordPendingFetchBody, recordPendingFetchMeta, recordPendingFetchMetaWithRedirects, recordPendingFetchFailed, recordPendingFetchFailedWithError, consumePendingFetchBody, formatHttpHeadersJson, formatHttpHeadersExtraInfoJson } from "./network.cp";
+import { recordResponseBody, recordResponseBodyForSession, recordPendingFetchBody, recordPendingFetchMeta, recordPendingFetchMetaWithRedirects, recordPendingFetchFailed, recordPendingFetchFailedWithError, consumePendingFetchBody, formatHttpHeadersJson, formatHttpHeadersExtraInfoJson } from "./network.cp";
 import { TargetRegistry } from "./target.cp";
 import { DedicatedWorkerPool } from "./workers.cp";
 import { DebuggerState, makeCompiledScriptMeta, emitScriptParsedEvent } from "./debugger.cp";
@@ -445,7 +445,7 @@ fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, p
     const st_esc = escapeJsonString(status_text, &st_esc_buf);
 
     if (sess.network_enabled && net_id.len > 0) {
-        recordResponseBody(net_id, fetch_res.html, false);
+        recordResponseBodyForSession(sess, net_id, fetch_res.html, false);
         let mime_esc_buf: [128]u8 = [0; 128];
         const mime_esc = escapeJsonString(fetch_res.content_type, &mime_esc_buf);
         let nev_buf: [4096]u8 = [0; 4096];
@@ -2193,6 +2193,9 @@ pub struct CdpPageSession {
     owner_target_registry: (*TargetRegistry)? = null,
     owner_cookie_jar: (*CookieJar)? = null,
     network_enabled: bool = false,
+    network_enabled_sids: [8][64]u8 = [[0; 64]; 8],
+    network_enabled_sid_lens: [8]usize = [0; 8],
+    network_enabled_sid_count: usize = 0,
     child_network_session_id_buf: [64]u8 = [0; 64],
     child_network_session_id_len: usize = 0,
     current_browser_context_id_buf: [64]u8 = [0; 64],
@@ -2413,6 +2416,7 @@ pub struct CdpPageSession {
         ptr.owner_target_registry = null;
         ptr.owner_cookie_jar = null;
         ptr.network_enabled = false;
+        ptr.network_enabled_sid_count = 0;
         ptr.runtime_enabled = true;
         ptr.log_enabled = false;
         ptr.dedicated_workers = DedicatedWorkerPool.init();
@@ -2600,7 +2604,7 @@ pub struct CdpPageSession {
             return e;
         };
         if (sync_hooked && _.network_enabled) {
-            recordResponseBody(net_id, res.html, false);
+            recordResponseBodyForSession(_, net_id, res.html, false);
             const resp_url = if (res.final_url.len > 0) res.final_url else target_url;
             let esc_url_buf: [2048]u8 = [0; 2048];
             const esc_url = escapeJsonString(resp_url, &esc_url_buf);
@@ -5192,6 +5196,7 @@ pub struct CdpPageSession {
         _.log_enabled = false;
         _.binding_count = 0;
         _.network_enabled = false;
+        _.network_enabled_sid_count = 0;
         _.fetch_enabled = false;
         _.dom_enabled = false;
         _.intercept_file_chooser = false;
@@ -5231,6 +5236,46 @@ pub struct CdpPageSession {
         _.wall_cap_start_ms = 0;
         _.wall_cap_killed = false;
         _.wall_cap_killed_ms = 0;
+    }
+
+    fn enableNetworkSession(*_, sid: []const u8) {
+        _.network_enabled = true;
+        if (sid.len == 0) return;
+        let i: usize = 0;
+        while (i < _.network_enabled_sid_count) : (i += 1) {
+            if (std.mem.eql(u8, _.network_enabled_sids[i][0.._.network_enabled_sid_lens[i]], sid)) return;
+        }
+        if (_.network_enabled_sid_count < 8) {
+            const idx = _.network_enabled_sid_count;
+            const n = @min(sid.len, 64);
+            @memcpy(_.network_enabled_sids[idx][0..n], sid[0..n]);
+            _.network_enabled_sid_lens[idx] = n;
+            _.network_enabled_sid_count += 1;
+        }
+    }
+
+    fn disableNetworkSession(*_, sid: []const u8) {
+        if (sid.len == 0) {
+            _.network_enabled = false;
+            _.network_enabled_sid_count = 0;
+            return;
+        }
+        let i: usize = 0;
+        while (i < _.network_enabled_sid_count) : (i += 1) {
+            if (std.mem.eql(u8, _.network_enabled_sids[i][0.._.network_enabled_sid_lens[i]], sid)) {
+                let j = i + 1;
+                while (j < _.network_enabled_sid_count) : (j += 1) {
+                    const len_j = _.network_enabled_sid_lens[j];
+                    @memcpy(_.network_enabled_sids[j - 1][0..len_j], _.network_enabled_sids[j][0..len_j]);
+                    _.network_enabled_sid_lens[j - 1] = len_j;
+                }
+                _.network_enabled_sid_count -= 1;
+                break;
+            }
+        }
+        if (_.network_enabled_sid_count == 0) {
+            _.network_enabled = false;
+        }
     }
 
     pub fn armWallCap(*_, ms: i64) {
@@ -9116,7 +9161,7 @@ pub struct CdpPageSession {
             }
 
             if (_.network_enabled) {
-                recordResponseBody(net_id, body_slice, false);
+                recordResponseBodyForSession(_, net_id, body_slice, false);
                 let esc_url_buf: [2048]u8 = [0; 2048];
                 const esc_url = escapeJsonString(resp_url, &esc_url_buf);
                 let st_esc_buf: [128]u8 = [0; 128];
@@ -9288,7 +9333,7 @@ pub struct CdpPageSession {
                     }
                     const wire_total = pending.resp_headers_text.len + pending.wire_body_len;
                     resp_body_len = if (pending.has_meta && wire_total > 0) wire_total else pending.body.len;
-                    recordResponseBody(eff_req_id, pending.body, false);
+                    recordResponseBodyForSession(_, eff_req_id, pending.body, false);
                     if (pending.body.len > 0) {
                         std.heap.c_allocator.free(pending.body);
                     }

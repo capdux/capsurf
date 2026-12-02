@@ -13,6 +13,10 @@ pub struct StoredResponseBody {
     body: []u8 = [],
     base64_encoded: bool = false,
     used: bool = false,
+    reader_session_bufs: [8][64]u8 = [[0; 64]; 8],
+    reader_session_lens: [8]usize = [0; 8],
+    reader_session_count: usize = 0,
+    has_reader_scope: bool = false,
 }
 
 const MAX_STORED_BODIES: usize = 256;
@@ -126,7 +130,12 @@ pub fn clearDocResponseBodies() {
     }
 }
 
-pub fn recordResponseBody(request_id: []const u8, body: []const u8, base64_encoded: bool) {
+fn recordResponseBodyImpl(
+    request_id: []const u8,
+    body: []const u8,
+    base64_encoded: bool,
+    session_opt: (*const CdpPageSession)?,
+) {
     if (request_id.len == 0) return;
     let slot: *StoredResponseBody = &g_stored_bodies[0];
     let found_existing = false;
@@ -150,6 +159,38 @@ pub fn recordResponseBody(request_id: []const u8, body: []const u8, base64_encod
     @memcpy(slot.request_id_buf[0..id_len], request_id[0..id_len]);
     slot.request_id_len = id_len;
     slot.base64_encoded = base64_encoded;
+    slot.reader_session_count = 0;
+    slot.has_reader_scope = false;
+    if (sess := session_opt) {
+        slot.has_reader_scope = true;
+        let si: usize = 0;
+        while (si < sess.network_enabled_sid_count && slot.reader_session_count < 8) : (si += 1) {
+            const slen = sess.network_enabled_sid_lens[si];
+            if (slen > 0) {
+                const dst_idx = slot.reader_session_count;
+                @memcpy(slot.reader_session_bufs[dst_idx][0..slen], sess.network_enabled_sids[si][0..slen]);
+                slot.reader_session_lens[dst_idx] = slen;
+                slot.reader_session_count += 1;
+            }
+        }
+        if (sess.child_network_session_id_len > 0 && slot.reader_session_count < 8) {
+            const csid = sess.child_network_session_id_buf[0..sess.child_network_session_id_len];
+            let dup_sid = false;
+            let ci: usize = 0;
+            while (ci < slot.reader_session_count) : (ci += 1) {
+                if (std.mem.eql(u8, slot.reader_session_bufs[ci][0..slot.reader_session_lens[ci]], csid)) {
+                    dup_sid = true;
+                    break;
+                }
+            }
+            if (!dup_sid) {
+                const dst_idx = slot.reader_session_count;
+                @memcpy(slot.reader_session_bufs[dst_idx][0..csid.len], csid);
+                slot.reader_session_lens[dst_idx] = csid.len;
+                slot.reader_session_count += 1;
+            }
+        }
+    }
     if (body.len > 0) {
         const dup = std.heap.c_allocator.alloc(u8, body.len) catch {
             slot.body = [];
@@ -162,6 +203,14 @@ pub fn recordResponseBody(request_id: []const u8, body: []const u8, base64_encod
         slot.body = [];
     }
     slot.used = true;
+}
+
+pub fn recordResponseBody(request_id: []const u8, body: []const u8, base64_encoded: bool) {
+    recordResponseBodyImpl(request_id, body, base64_encoded, null);
+}
+
+pub fn recordResponseBodyForSession(session: *const CdpPageSession, request_id: []const u8, body: []const u8, base64_encoded: bool) {
+    recordResponseBodyImpl(request_id, body, base64_encoded, session);
 }
 
 pub fn findResponseBody(request_id: []const u8): (*const StoredResponseBody)? {
@@ -619,7 +668,7 @@ pub struct NetworkHandler {
             }
             const max_buf = extractJsonInt(req.params_raw, "maxTotalBufferSize");
             * = max_buf;
-            session.network_enabled = true;
+            session.enableNetworkSession(req.session_id);
             if (req.session_id.len > 0 && !std.mem.eql(u8, req.session_id, "capsurf-session-001")) {
                 if (session.target_registry.findFrameIdBySessionId(req.session_id) != null) {
                     const slen = @min(req.session_id.len, session.child_network_session_id_buf.len);
@@ -631,7 +680,7 @@ pub struct NetworkHandler {
         }
 
         if (std.mem.eql(u8, req.method, "Network.disable")) {
-            session.network_enabled = false;
+            session.disableNetworkSession(req.session_id);
             return CdpResponse.ok(req.id, "{}");
         }
 
@@ -1002,6 +1051,19 @@ pub struct NetworkHandler {
                 return CdpResponse.err(req.id, -32000, "No resource with given identifier found");
             }
             const rec = rec_opt.?;
+            if (req.session_id.len > 0 && rec.has_reader_scope) {
+                let allowed = false;
+                let ri: usize = 0;
+                while (ri < rec.reader_session_count) : (ri += 1) {
+                    if (std.mem.eql(u8, rec.reader_session_bufs[ri][0..rec.reader_session_lens[ri]], req.session_id)) {
+                        allowed = true;
+                        break;
+                    }
+                }
+                if (!allowed) {
+                    return CdpResponse.err(req.id, -32000, "No resource with given identifier found");
+                }
+            }
             const prefix = "{\"body\":\"";
             const suffix = if (rec.base64_encoded) "\",\"base64Encoded\":true}" else "\",\"base64Encoded\":false}";
 

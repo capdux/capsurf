@@ -454,3 +454,9 @@
 
 - **实测统一前置 `ulimit -s unlimited`**：`./bin_dev/main` 在默认 `8192KB` 栈下处理深层 `StyleSheet.parse` / `CdpPageSession.navigate` 易触及栈上限引发伪段错误，所有 `CAPSURF_BIN=./bin_dev/main` 实测命令统一前置 `ulimit -s unlimited`。
 - **同源脚本桩兼容 `globalThis`**：`mini_http.cp` 等本地测试服务同时被页面 `<script>` 与 Worker `importScripts` 加载的脚本，统一使用 `globalThis.*` 替代 `window.*`，避免 Worker 中 `ReferenceError` 掩盖真实拦截行为。
+
+### 11.28 3小时自进化固化：Fixer 无超时挂死防护、CP 线程函数顶层提升与 `ack` 命令固化 (2026-12-03 第7轮自进化)
+
+- **Fixer A 禁止无超时 `cap run` 与盲目基线复测**：当 Fixer A 已收到 Auditor B 的精确根因与行号时，严禁先跑基线 `cap run`；直接改码 -> `cpc fix` -> `cpc brief` -> `cap build`。且所有 `cap run` / `bin_dev` 实测命令**必须强制前缀 `timeout <N>`**（如 `timeout 60` / `timeout 90`），杜绝单批挂死耗尽 30 分钟等待窗口。
+- **CP `std.Thread.spawn` 顶层提升与 `usleep` 规范**：`std.Thread.spawn` 禁止传入函数内局部匿名 `struct { fn run(...) }`（`cpc` 会将其生成为带 `self: @This()` 的实例方法导致参数个数不匹配），统一提升为模块顶层 `fn`；Zig 0.17/CP 中无 `std.Thread.sleep`，统一使用 `@c { "unistd.h", fn usleep(usec: u32): i32; }`。
+- **`task_queue.py ack` 位置参数规范**：`ack` 接收位置参数 `python3 /root/.agy/comm/task_queue.py ack --agent capsurf_agy <task_id>`（非 `--id` / `--task`），避免无谓试错调用。

@@ -16304,8 +16304,20 @@
           srSet.add(doc);
         }
         if (typeof globalThis.__capsurf_set_adopted_css === "function") {
+          const dedupLastOccurrence = (arr) => {
+            const seen = new Set();
+            const out = [];
+            for (let i = arr.length - 1; i >= 0; i--) {
+              const s = arr[i];
+              if (!s || seen.has(s)) continue;
+              seen.add(s);
+              out.push(s);
+            }
+            out.reverse();
+            return out;
+          };
           const parts = [];
-          const sheets = targetDoc ? getAdoptedStyleSheets(targetDoc) : [];
+          const sheets = dedupLastOccurrence(targetDoc ? getAdoptedStyleSheets(targetDoc) : []);
           for (let i = 0; i < sheets.length; i++) {
             const s = sheets[i];
             if (s && !s.disabled && s._cascadeCssText) {
@@ -16315,7 +16327,7 @@
           const srSet = targetDoc ? _docShadowRootsMap.get(targetDoc) : null;
           if (srSet) {
             for (const sr of srSet) {
-              const srSheets = getAdoptedStyleSheets(sr);
+              const srSheets = dedupLastOccurrence(getAdoptedStyleSheets(sr));
               for (let i = 0; i < srSheets.length; i++) {
                 const s = srSheets[i];
                 if (s && !s.disabled && s._cascadeCssText) {
@@ -16324,7 +16336,7 @@
               }
             }
           } else if (isShadow) {
-            const srSheets = getAdoptedStyleSheets(doc);
+            const srSheets = dedupLastOccurrence(getAdoptedStyleSheets(doc));
             for (let i = 0; i < srSheets.length; i++) {
               const s = srSheets[i];
               if (s && !s.disabled && s._cascadeCssText) {
@@ -16406,11 +16418,17 @@
     };
 
     CSSStyleSheet.prototype.replaceSync = function (text) {
+      if (this.ownerNode != null) {
+        throw new DOMException("Failed to execute 'replaceSync' on 'CSSStyleSheet': This operation is not allowed on non-constructed stylesheets.", "NotAllowedError");
+      }
       this._reparseText(String(text == null ? "" : text));
       this._remirror();
     };
 
     CSSStyleSheet.prototype.replace = function (text) {
+      if (this.ownerNode != null) {
+        return Promise.reject(new DOMException("Failed to execute 'replace' on 'CSSStyleSheet': This operation is not allowed on non-constructed stylesheets.", "NotAllowedError"));
+      }
       try {
         this.replaceSync(text);
       } catch (e) {
@@ -18425,18 +18443,45 @@
       return frag;
     }
     if (this.nodeType === ELEMENT_NODE) {
+      const HTML_NS = "http://www.w3.org/1999/xhtml";
       const doc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
       const nativeCreate = typeof globalThis !== "undefined" ? globalThis.__capsurf_native_createElement : null;
+      const nativeCreateNS = typeof globalThis !== "undefined" ? globalThis.__capsurf_native_createElementNS : null;
       const ns = this._namespaceURI !== undefined ? this._namespaceURI : this.namespaceURI;
-      const isNonHtmlNs = Boolean(ns && ns !== "http://www.w3.org/1999/xhtml");
-      const rawTag = String(this.tagName || "div");
-      const tag = isNonHtmlNs ? rawTag : String(this.localName || rawTag).toLowerCase();
-      const clone = (isNonHtmlNs && doc && typeof doc.createElementNS === "function")
-        ? doc.createElementNS(ns, rawTag)
-        : ((doc && typeof nativeCreate === "function")
+      const isXmlOwned = Boolean(this._xmlOwned);
+      const viaNS = this._viaNS !== false;
+      const qname = String(this._qname || this.tagName || "div");
+      const tag = String(this.localName || qname).toLowerCase();
+      let clone = null;
+      if (ns && ns !== HTML_NS && viaNS) {
+        const createNsFn = (doc && typeof doc.createElementNS === "function") ? doc.createElementNS : nativeCreateNS;
+        clone = typeof createNsFn === "function" ? createNsFn.call(doc || document, ns, qname) : null;
+      } else if (ns === null || (ns && ns !== HTML_NS) || isXmlOwned) {
+        const createNsFn = (doc && typeof doc.createElementNS === "function") ? doc.createElementNS : nativeCreateNS;
+        clone = typeof createNsFn === "function"
+          ? createNsFn.call(doc || document, ns, qname)
+          : ((doc && typeof nativeCreate === "function") ? nativeCreate.call(doc, qname) : null);
+        if (clone) {
+          clone._namespaceURI = ns;
+          clone._prefix = this._prefix !== undefined ? this._prefix : null;
+          clone._qname = qname;
+          clone._viaNS = viaNS;
+          clone._localNameOverride = this._localNameOverride !== undefined ? this._localNameOverride : (viaNS ? clone._localNameOverride : qname);
+          clone._tagNameOverride = qname;
+          try {
+            Object.defineProperty(clone, "namespaceURI", { value: ns, writable: true, configurable: true, enumerable: true });
+          } catch (_) {}
+          try {
+            Object.defineProperty(clone, "tagName", { value: qname, writable: false, configurable: true, enumerable: true });
+          } catch (_) {}
+        }
+      } else {
+        clone = (doc && typeof nativeCreate === "function")
           ? nativeCreate.call(doc, tag)
-          : ((typeof document !== "undefined" && document.createElement) ? document.createElement(tag) : null));
+          : ((typeof document !== "undefined" && document.createElement) ? document.createElement(tag) : null);
+      }
       if (!clone) return this;
+      if (isXmlOwned) clone._xmlOwned = true;
       if (this.id) clone.id = this.id;
       if (this.className) clone.className = this.className;
       if (typeof this.getAttributeNames === "function") {
@@ -18460,7 +18505,7 @@
         }
       }
       const upgraded = typeof upgradeElement === "function" ? upgradeElement(clone) : clone;
-      if (!upgraded._namespaceURI || upgraded._namespaceURI === "http://www.w3.org/1999/xhtml") {
+      if ((!upgraded._namespaceURI || upgraded._namespaceURI === HTML_NS) && !isXmlOwned) {
         const registry = (typeof customElements !== "undefined" && customElements) || (typeof global !== "undefined" && global.customElements);
         const Ctor = (registry && typeof registry.get === "function") ? registry.get(tag) : null;
         if (Ctor && typeof Ctor === "function" && !Ctor.prototype.isPrototypeOf(upgraded) && typeof globalThis !== "undefined" && typeof globalThis.upgradeCustomElement === "function") {
@@ -18482,6 +18527,44 @@
         }
       }
       return upgraded;
+    }
+    if (this.nodeType === DOCUMENT_NODE) {
+      const impl = (typeof document !== "undefined" && document && document.implementation) || null;
+      let c = null;
+      if (this._isHtml && impl && typeof impl.createHTMLDocument === "function") {
+        c = impl.createHTMLDocument("");
+        while (c && c.firstChild && typeof c.removeChild === "function") {
+          try { c.removeChild(c.firstChild); } catch (_) { break; }
+        }
+        if (c && Array.isArray(c._children)) c._children.length = 0;
+        if (c) {
+          try { Object.defineProperty(c, "documentElement", { value: null, writable: true, configurable: true }); } catch (_) {}
+          try { Object.defineProperty(c, "head", { value: null, writable: true, configurable: true }); } catch (_) {}
+          try { Object.defineProperty(c, "body", { value: null, writable: true, configurable: true }); } catch (_) {}
+        }
+      } else if (impl && typeof impl.createDocument === "function") {
+        c = impl.createDocument(this._createElementNs !== undefined ? this._createElementNs : null, "", null);
+      }
+      if (!c) return this;
+      if (this._isHtml !== undefined) c._isHtml = this._isHtml;
+      if (this._createElementNs !== undefined) c._createElementNs = this._createElementNs;
+      if (this._contentType !== undefined) {
+        c._contentType = this._contentType;
+        try { Object.defineProperty(c, "contentType", { value: this._contentType, writable: true, configurable: true }); } catch (_) {}
+      }
+      if (deep) {
+        const kids = ensureChildren(this);
+        for (let i = 0; i < kids.length; i++) {
+          if (kids[i] && typeof kids[i].cloneNode === "function") {
+            const clonedChild = kids[i].cloneNode(true);
+            try { c.appendChild(clonedChild); } catch (_) {}
+            if (clonedChild && clonedChild.nodeType === ELEMENT_NODE && !c.documentElement) {
+              try { Object.defineProperty(c, "documentElement", { value: clonedChild, writable: true, configurable: true }); } catch (_) {}
+            }
+          }
+        }
+      }
+      return c;
     }
     return this;
   };
@@ -26526,10 +26609,30 @@
 
     function isValidShadowHostName(localName) {
       if (SHADOW_HOST_SAFELIST.has(localName)) return true;
-      return (
-        /^[a-z][a-z0-9._-]*-[a-z0-9._-]*$/.test(localName) &&
-        !FORBIDDEN_CUSTOM_ELEMENT_NAMES.has(localName)
-      );
+      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isValidCustomElementName === "function") {
+        return globalThis.__capsurf_isValidCustomElementName(localName);
+      }
+      if (typeof localName !== "string" || localName.length === 0) return false;
+      const first = localName.charCodeAt(0);
+      if (first < 0x61 || first > 0x7a) return false;
+      if (localName.indexOf("-") === -1) return false;
+      if (FORBIDDEN_CUSTOM_ELEMENT_NAMES.has(localName)) return false;
+      for (let i = 1; i < localName.length; ) {
+        const cp = localName.codePointAt(i);
+        const isPcen =
+          cp === 0x2d || cp === 0x2e || cp === 0x5f || cp === 0xb7 ||
+          (cp >= 0x30 && cp <= 0x39) ||
+          (cp >= 0x61 && cp <= 0x7a) ||
+          (cp >= 0xc0 && cp <= 0xd6) || (cp >= 0xd8 && cp <= 0xf6) ||
+          (cp >= 0xf8 && cp <= 0x37d) || (cp >= 0x37f && cp <= 0x1fff) ||
+          (cp >= 0x200c && cp <= 0x200d) || (cp >= 0x203f && cp <= 0x2040) ||
+          (cp >= 0x2070 && cp <= 0x218f) || (cp >= 0x2c00 && cp <= 0x2fef) ||
+          (cp >= 0x3001 && cp <= 0xd7ff) || (cp >= 0xf900 && cp <= 0xfdcf) ||
+          (cp >= 0xfdf0 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0xeffff);
+        if (!isPcen) return false;
+        i += cp > 0xffff ? 2 : 1;
+      }
+      return true;
     }
 
     proto.attachShadow = function (init) {
@@ -27103,6 +27206,11 @@
       let result;
       try {
         result = dispatch();
+      } catch (e) {
+        setCheckedRawOn(el, preChecked);
+        el.indeterminate = preIndeterminate;
+        if (prevCheckedRadio) setCheckedRawOn(prevCheckedRadio, true);
+        throw e;
       } finally {
         activeCheckableClicks.delete(el);
       }
@@ -27139,7 +27247,10 @@
       : null;
     if (baseDispatchEvent) {
       proto.dispatchEvent = function (event) {
-        if (event && typeof event === "object" && event.type === "click") {
+        const MouseEventCtor = typeof MouseEvent === "function"
+          ? MouseEvent
+          : (global.MouseEvent || (typeof globalThis !== "undefined" ? globalThis.MouseEvent : null));
+        if (event && typeof event === "object" && event.type === "click" && (typeof MouseEventCtor !== "function" || event instanceof MouseEventCtor)) {
           const self = this;
           return runCheckableClickActivation(this, event, function () {
             return baseDispatchEvent.call(self, event);
@@ -60014,9 +60125,17 @@
       const ownerDoc = element.ownerDocument || (typeof document !== "undefined" ? document : null);
       const adopted = ownerDoc && ownerDoc.adoptedStyleSheets;
       if (adopted && adopted.length > 0) {
-        for (let ai = 0; ai < adopted.length; ai++) {
+        const seenAdopted = new Set();
+        const dedupAdopted = [];
+        for (let ai = adopted.length - 1; ai >= 0; ai--) {
           const sheet = adopted[ai];
-          if (!sheet || sheet.disabled) continue;
+          if (!sheet || seenAdopted.has(sheet)) continue;
+          seenAdopted.add(sheet);
+          dedupAdopted.push(sheet);
+        }
+        for (let ai = dedupAdopted.length - 1; ai >= 0; ai--) {
+          const sheet = dedupAdopted[ai];
+          if (sheet.disabled) continue;
           const text = sheet._cascadeCssText || "";
           if (text) {
             if (!collectRawComputedMap._sheetTexts) collectRawComputedMap._sheetTexts = [];
@@ -60049,9 +60168,17 @@
         if (sc.nodeType === 11) scan(sc);
         else { if (sc.head) scan(sc.head); if (sc.body) scan(sc.body); }
         if (Array.isArray(sc.adoptedStyleSheets)) {
-          for (let ai = 0; ai < sc.adoptedStyleSheets.length; ai++) {
+          const seenSc = new Set();
+          const dedupSc = [];
+          for (let ai = sc.adoptedStyleSheets.length - 1; ai >= 0; ai--) {
             const sh = sc.adoptedStyleSheets[ai];
-            if (sh && !sh.disabled && sh._cascadeCssText) texts.push(sh._cascadeCssText);
+            if (!sh || seenSc.has(sh)) continue;
+            seenSc.add(sh);
+            dedupSc.push(sh);
+          }
+          for (let ai = dedupSc.length - 1; ai >= 0; ai--) {
+            const sh = dedupSc[ai];
+            if (!sh.disabled && sh._cascadeCssText) texts.push(sh._cascadeCssText);
           }
         }
         return texts.join("\n");
@@ -73623,7 +73750,10 @@
               dispatchWorkerEvent(ws, new Event("error"));
               return;
             }
-            if (protocol !== "blob:" && protocol !== "data:") {
+            const shouldInterceptWorker =
+              typeof globalThis.__capsurf_should_intercept_fetch === "function" &&
+              globalThis.__capsurf_should_intercept_fetch(href, "Script");
+            if (protocol !== "blob:" && protocol !== "data:" && !shouldInterceptWorker) {
               source = String(gateRes);
             }
           }
@@ -73644,6 +73774,25 @@
               return;
             } else if (protocol === "data:") {
               source = decodeDataUrl(href);
+            } else if (
+              typeof globalThis.__capsurf_should_intercept_fetch === "function" &&
+              globalThis.__capsurf_should_intercept_fetch(href, "Script") &&
+              typeof globalThis.fetch === "function"
+            ) {
+              globalThis.fetch(href, { _resourceType: "script" }).then(function (res) {
+                if (!res || !res.ok) {
+                  finishWorker(ws);
+                  dispatchWorkerEvent(ws, new Event("error"));
+                  return;
+                }
+                return res.text().then(function (txt) {
+                  startNativeWorker(String(txt));
+                });
+              }, function () {
+                finishWorker(ws);
+                dispatchWorkerEvent(ws, new Event("error"));
+              });
+              return;
             } else if (typeof globalThis.__capsurf_script_gate === "function") {
               const fetched = globalThis.__capsurf_script_gate("worker", origin, docCsp, href, "", "", "0");
               if (fetched === null || fetched === undefined) {
@@ -76298,8 +76447,9 @@
         global.Element.prototype.cloneNode = markNative(function (deep) {
           const ns = this._namespaceURI !== undefined ? this._namespaceURI : this.namespaceURI;
           const isNonHtmlNs = Boolean(ns && ns !== "http://www.w3.org/1999/xhtml");
+          const isXmlOrNullNs = (ns === null) || Boolean(this._xmlOwned);
           const hasJsChildren = Array.isArray(this._children) && this._children.some((c) => c && (c.nodeType === 8 || c.nodeType === 4 || c.nodeType === 7));
-          if ((isNonHtmlNs || hasJsChildren) && typeof Node !== "undefined" && Node.prototype && typeof Node.prototype.cloneNode === "function") {
+          if ((isNonHtmlNs || isXmlOrNullNs || hasJsChildren) && typeof Node !== "undefined" && Node.prototype && typeof Node.prototype.cloneNode === "function") {
             const cloned = Node.prototype.cloneNode.call(this, Boolean(deep));
             if (!cloned) return cloned;
             return copyCloneFormState(this, upgradeElement(cloned), Boolean(deep));
@@ -77035,6 +77185,17 @@
         };
         docProto.createElement = function (tagName) {
           const options = arguments.length > 1 ? arguments[1] : undefined;
+          const rawTag = String(tagName);
+          const docContentType = this && this.contentType;
+          const isHtmlDoc = (this && this._isHtml !== undefined)
+            ? Boolean(this._isHtml)
+            : (!docContentType || docContentType === "text/html");
+          if (!isHtmlDoc) {
+            if (typeof isXmlName === "function" && !isXmlName(rawTag)) {
+              const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+              throw new DOMEx("Failed to execute 'createElement' on 'Document': The tag name provided ('" + rawTag + "') is not a valid name.", "InvalidCharacterError");
+            }
+          }
           let el = origCreateElement.call(this, tagName);
           if (!el && this && this !== global.document && global.document) {
             el = origCreateElement.call(global.document, tagName);
@@ -77043,8 +77204,6 @@
             }
           }
           if (el) {
-            const docContentType = this && this.contentType;
-            const isHtmlDoc = !docContentType || docContentType === "text/html";
             if (isHtmlDoc) {
               el._namespaceURI = "http://www.w3.org/1999/xhtml";
               try {
@@ -77055,7 +77214,7 @@
                   enumerable: true,
                 });
               } catch (_) {}
-              const upperTag = String(tagName).replace(/[a-z]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 32));
+              const upperTag = rawTag.replace(/[a-z]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 32));
               if (el.tagName !== upperTag) {
                 el._tagNameOverride = upperTag;
                 try {
@@ -77068,40 +77227,41 @@
                 } catch (_) {}
               }
             } else {
-              el._namespaceURI = null;
+              const HTML_NS = "http://www.w3.org/1999/xhtml";
+              const xmlNs = (this && this._createElementNs === HTML_NS) ? HTML_NS : null;
+              el._namespaceURI = xmlNs;
+              el._prefix = null;
+              el._qname = rawTag;
+              el._viaNS = false;
+              el._xmlOwned = true;
+              el._localNameOverride = rawTag;
+              el._tagNameOverride = rawTag;
               try {
                 Object.defineProperty(el, "namespaceURI", {
-                  value: null,
+                  value: xmlNs,
                   writable: true,
                   configurable: true,
                   enumerable: true,
                 });
               } catch (_) {}
-              const rawTag = String(tagName);
-              if (el.tagName !== rawTag) {
-                el._tagNameOverride = rawTag;
-                try {
-                  Object.defineProperty(el, "tagName", {
-                    value: rawTag,
-                    writable: false,
-                    configurable: true,
-                    enumerable: true,
-                  });
-                } catch (_) {}
-              }
-              if (el.localName !== rawTag) {
-                el._localNameOverride = rawTag;
-              }
+              try {
+                Object.defineProperty(el, "tagName", {
+                  value: rawTag,
+                  writable: false,
+                  configurable: true,
+                  enumerable: true,
+                });
+              } catch (_) {}
             }
             const isOpt = (options && typeof options === "object" && options.is !== undefined && options.is !== null) ? String(options.is) : null;
             el._isValue = isOpt;
             if (isOpt !== null && typeof el.setAttribute === "function") {
               try { el.setAttribute("is", isOpt); } catch (_) {}
             }
-            const tag = String(tagName).toLowerCase();
+            const tag = rawTag.toLowerCase();
             const getDef = typeof globalThis !== "undefined" ? globalThis.__capsurf_getCustomElementDefinition : null;
             let def = null;
-            if (typeof getDef === "function") {
+            if (isHtmlDoc && typeof getDef === "function") {
               if (isOpt !== null) {
                 const extDef = getDef(isOpt);
                 if (extDef && extDef.extendsTag === tag) def = extDef;
@@ -77428,6 +77588,8 @@
         if (el) {
           el._namespaceURI = nsVal;
           el._prefix = prefixVal;
+          el._qname = qName;
+          el._viaNS = true;
           el._localNameOverride = localVal;
           try {
             Object.defineProperty(el, "namespaceURI", {
@@ -79016,6 +79178,9 @@
               implProto.createHTMLDocument = markNative(function (title) {
                 const doc = origCreateHTMLDoc.apply(this, arguments);
                 if (doc && typeof doc === "object") {
+                  doc._isHtml = true;
+                  doc._createElementNs = "http://www.w3.org/1999/xhtml";
+                  doc._contentType = "text/html";
                   try {
                     Object.defineProperty(doc, "location", { value: null, configurable: true });
                   } catch (e) {
@@ -79065,6 +79230,21 @@
                     setDocOwner(cachedHead);
                     setParent(cachedHead, cachedDocEl || doc);
                     Object.defineProperty(doc, "head", { value: cachedHead, configurable: true });
+                    const setSubtreeOwner = function (node) {
+                      if (!node || typeof node !== "object") return;
+                      setDocOwner(node);
+                      const kids = node._children || node.childNodes;
+                      if (kids && kids.length) {
+                        for (let i = 0; i < kids.length; i++) setSubtreeOwner(kids[i]);
+                      } else {
+                        let c = node.firstChild;
+                        while (c) {
+                          setSubtreeOwner(c);
+                          c = c.nextSibling;
+                        }
+                      }
+                    };
+                    setSubtreeOwner(cachedHead);
                   }
                   if (cachedBody) {
                     setDocOwner(cachedBody);
@@ -79154,11 +79334,33 @@
             if (impl && typeof impl.createDocument !== "function" && implProto) {
               const createHtmlDocFn = implProto.createHTMLDocument || impl.createHTMLDocument;
               implProto.createDocument = markNative(function (namespaceURI, qualifiedNameStr, _doctype) {
+                const HTML_NS = "http://www.w3.org/1999/xhtml";
+                const SVG_NS = "http://www.w3.org/2000/svg";
+                const ns = (namespaceURI !== undefined && namespaceURI !== null && String(namespaceURI) !== "") ? String(namespaceURI) : null;
                 const doc = typeof createHtmlDocFn === "function" ? createHtmlDocFn.call(this, "") : Object.create(docProto);
                 if (doc && typeof doc === "object") {
+                  if (doc.documentElement && typeof doc.documentElement.remove === "function") {
+                    try { doc.documentElement.remove(); } catch (e) {}
+                  }
+                  if (Array.isArray(doc._children)) {
+                    doc._children.length = 0;
+                  }
+                  while (doc.firstChild && typeof doc.removeChild === "function") {
+                    try { doc.removeChild(doc.firstChild); } catch (e) { break; }
+                  }
+                  try {
+                    Object.defineProperty(doc, "head", { value: null, writable: true, configurable: true });
+                    Object.defineProperty(doc, "body", { value: null, writable: true, configurable: true });
+                  } catch (e) {}
+                  doc._isHtml = false;
+                  doc._createElementNs = (ns === HTML_NS) ? HTML_NS : null;
+                  const ct = ns === HTML_NS ? "application/xhtml+xml" : (ns === SVG_NS ? "image/svg+xml" : "application/xml");
+                  doc._contentType = ct;
+                  try {
+                    Object.defineProperty(doc, "contentType", { value: ct, writable: true, configurable: true });
+                  } catch (e) {}
                   let rootEl = null;
                   if (qualifiedNameStr) {
-                    const ns = namespaceURI !== undefined && namespaceURI !== null ? String(namespaceURI) : null;
                     const nativeNS = global.__capsurf_native_createElementNS || doc.createElementNS;
                     if (typeof nativeNS === "function") {
                       rootEl = nativeNS.call(doc, ns, String(qualifiedNameStr));
@@ -79167,6 +79369,25 @@
                       try {
                         Object.defineProperty(rootEl, "ownerDocument", { value: doc, writable: true, configurable: true });
                       } catch (e) {}
+                      if (ns === HTML_NS) {
+                        const qn = String(qualifiedNameStr);
+                        rootEl._xmlOwned = true;
+                        rootEl._viaNS = true;
+                        rootEl._namespaceURI = HTML_NS;
+                        rootEl._qname = qn;
+                        rootEl._tagNameOverride = qn;
+                        try {
+                          Object.defineProperty(rootEl, "tagName", {
+                            value: qn,
+                            writable: false,
+                            configurable: true,
+                            enumerable: true,
+                          });
+                        } catch (e) {}
+                      }
+                      if (typeof doc.appendChild === "function") {
+                        try { doc.appendChild(rootEl); } catch (e) {}
+                      }
                     }
                   }
                   try {
