@@ -81,8 +81,6 @@ pub fn appendUrlEncoded(alloc: std.mem.Allocator, out: *std.ArrayList(u8), s: []
             c == '-' || c == '_' || c == '.' || c == '~';
         if (is_unreserved) {
             out.append(alloc, c)?;
-        } else if (c == ' ') {
-            out.append(alloc, '+')?;
         } else {
             out.append(alloc, '%')?;
             out.append(alloc, hex_chars[c >> 4])?;

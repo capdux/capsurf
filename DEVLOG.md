@@ -3841,3 +3841,8 @@
 - **CSS Color 5 `none` 与相对颜色语法求值**：`normalizeSingleColor` 保留 `rgb(none none none)` 指定值以便 `style.getPropertyValue` 序列化为 `"rgb(0, 0, 0)"`，同时 `resolveRelativeColor` 使用括号感知的 `/` 分割支持 `"rgb(from rgb(...) r g b)"`。
 - **`CdpPageSession` 值接收者栈溢出修复**：`computeEngineBytes()` 与 `computeRendererBytes()` 省略 `*_` 会导致 Zig 按值拷贝整个 `CdpPageSession` 到栈上触发 Segfault，统一补齐 `*_` 后 `Kitesurf.getMemoryStats` 零崩溃。
 - **V8+Boa 架构专属边界确认**：确认 `batch23/boa_bridged_intrinsic_proto`、`batch94/wasm_crash_surface` 与 `batch95/bridge_array_lazy` 余下 4 项均依赖 V8+Boa 双 Realm 隔离 / Wasm 沙箱 trap，不适用于单 QuickJS 引擎。
+
+### Phase 988 (2026-12-02)
+- **`data:` URL 空格编码差异**：`appendUrlEncoded` 将 `' '` 编为 `'+'` 仅适用于 `application/x-www-form-urlencoded`，`data:` URL 需保留 `%20`，否则子文档与模块脚本语法被破坏。
+- **同目标多 CDP Session 共享 `CdpPageSession`**：`Target.attachToTarget` 二次附加同一 `targetId` 时必须分配独立 `sessionId`（`extra_session_bufs`），同时 `CdpServer.getOrCreateTabSession` 按 `targetId` 共享底层 `CdpPageSession`，使跨会话隔离与状态同步同时成立。
+- **RFC 9421 + Ed25519 Web Bot Auth 闭环**：基于 `std.crypto.sign.Ed25519` 与 `Sha256` JWK thumbprint 实现真实签名生成与 `--wba-jwk`/`--wba-signature-agent` 透传，并在导航与 `echo-headers` 路径清理伪造头后注入真实签名。

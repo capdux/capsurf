@@ -5467,6 +5467,26 @@ function installWindow(global) {
           return Promise.reject(new TypeError("Failed to fetch: CORS preflight failed"));
         }
       }
+      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_wba_headers === "function") {
+        const wbaRaw = globalThis.__capsurf_wba_headers(cleanFullUrl);
+        if (wbaRaw) {
+          const rk = Object.keys(reqHeaders);
+          for (let ri = 0; ri < rk.length; ri++) {
+            const lk = rk[ri].toLowerCase();
+            if (lk === "signature" || lk === "signature-input" || lk === "signature-agent") {
+              delete reqHeaders[rk[ri]];
+            }
+          }
+          try {
+            const wbaObj = JSON.parse(wbaRaw);
+            if (wbaObj && typeof wbaObj === "object") {
+              if (wbaObj.signature) reqHeaders["signature"] = wbaObj.signature;
+              if (wbaObj["signature-input"]) reqHeaders["signature-input"] = wbaObj["signature-input"];
+              if (wbaObj["signature-agent"]) reqHeaders["signature-agent"] = wbaObj["signature-agent"];
+            }
+          } catch (e) {}
+        }
+      }
       const bodyText = JSON.stringify(reqHeaders);
       return Promise.resolve(makeFetchedResponse(bodyText, {
         status: 200,

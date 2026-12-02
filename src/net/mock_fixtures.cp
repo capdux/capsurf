@@ -5,6 +5,7 @@
 import { read, lseek } from "../cdp/server.cp";
 import { CookieJar, RequestContext } from "./cookies.cp";
 import { parseCsp, isInlineScriptAllowed } from "./csp.cp";
+import { WbaHeaders, wbaHeadersForUrl } from "../eval/web_bot_auth.cp";
 
 pub struct MockFixtures {
     static fn extractHost(url: []const u8): []const u8 {
@@ -363,6 +364,23 @@ pub struct MockFixtures {
         return null;
     }
 
+    static fn appendWbaHeadersJson(url: []const u8, dst: []u8, dst_len: *usize) {
+        let wba = WbaHeaders{};
+        if (!wbaHeadersForUrl(url, &wba)) return;
+        let esc_sig_buf: [512]u8 = undefined;
+        let esc_in_buf: [512]u8 = undefined;
+        let esc_ag_buf: [256]u8 = undefined;
+        const esc_sig = MockFixtures.escapeJson(wba.signature, &esc_sig_buf);
+        const esc_in = MockFixtures.escapeJson(wba.signature_input, &esc_in_buf);
+        const esc_ag = MockFixtures.escapeJson(wba.signature_agent, &esc_ag_buf);
+        const chunk = std.fmt.bufPrint(
+            dst[dst_len.*..],
+            ",\"signature\":\"{s}\",\"signature-input\":\"{s}\",\"signature-agent\":\"{s}\"",
+            .{ esc_sig, esc_in, esc_ag },
+        ) catch return;
+        dst_len.* += chunk.len;
+    }
+
     static fn appendExtraHeadersJson(
         extra_headers: []const u8,
         dst: []u8,
@@ -555,6 +573,7 @@ pub struct MockFixtures {
             if (extra_headers.len > 0 && !std.mem.eql(u8, extra_headers, "{}")) {
                 MockFixtures.appendExtraHeadersJson(extra_headers, h_buf[0..], &h_len, strip_credentials, has_jar_ck);
             }
+            MockFixtures.appendWbaHeadersJson(url, h_buf[0..], &h_len);
 
             if (h_len < h_buf.len) {
                 h_buf[h_len] = '}';
@@ -613,6 +632,7 @@ pub struct MockFixtures {
             if (extra_headers.len > 0 && !std.mem.eql(u8, extra_headers, "{}")) {
                 MockFixtures.appendExtraHeadersJson(extra_headers, h_buf[0..], &h_len, strip_credentials, has_jar_ck);
             }
+            MockFixtures.appendWbaHeadersJson(url, h_buf[0..], &h_len);
 
             if (h_len < h_buf.len) {
                 h_buf[h_len] = '}';
@@ -666,6 +686,7 @@ pub struct MockFixtures {
             if (extra_headers.len > 0 && !std.mem.eql(u8, extra_headers, "{}")) {
                 MockFixtures.appendExtraHeadersJson(extra_headers, h_buf[0..], &h_len, strip_credentials, has_jar_ck);
             }
+            MockFixtures.appendWbaHeadersJson(url, h_buf[0..], &h_len);
 
             if (h_len < h_buf.len) {
                 h_buf[h_len] = '}';

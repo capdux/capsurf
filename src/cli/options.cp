@@ -5,6 +5,8 @@
 import { extractJsonInt } from "../cdp/types.cp";
 import { read } from "../cdp/server.cp";
 
+let g_cmdline_buf: [4096]u8 = [0; 4096];
+
 pub struct CliOptions {
     port: u16 = 9222,
     address: []const u8 = "127.0.0.1",
@@ -16,6 +18,8 @@ pub struct CliOptions {
     show_help: bool = false,
     show_version: bool = false,
     is_demo: bool = false,
+    wba_jwk: []const u8 = "",
+    wba_signature_agent: []const u8 = "",
 
     static fn parseFromArgs(args: []const []const u8): CliOptions {
         let opts = CliOptions{};
@@ -73,6 +77,14 @@ pub struct CliOptions {
                 opts.user_data_dir = arg["--user-data-dir=".len..];
                 continue;
             }
+            if (std.mem.startsWith(u8, arg, "--wba-jwk=")) {
+                opts.wba_jwk = arg["--wba-jwk=".len..];
+                continue;
+            }
+            if (std.mem.startsWith(u8, arg, "--wba-signature-agent=")) {
+                opts.wba_signature_agent = arg["--wba-signature-agent=".len..];
+                continue;
+            }
             if (std.mem.eql(u8, arg, "--headless") || std.mem.startsWith(u8, arg, "--headless=")) {
                 opts.headless = true;
                 continue;
@@ -99,8 +111,7 @@ pub struct CliOptions {
         if (fd < 0) return CliOptions{};
         defer * = std.c.close(fd);
 
-        let buf: [4096]u8 = [0; 4096];
-        const bytes_read = read(fd, &buf, buf.len);
+        const bytes_read = read(fd, &g_cmdline_buf, g_cmdline_buf.len);
         if (bytes_read <= 0) return CliOptions{};
         const u_bytes_read: usize = @intCast(bytes_read);
 
@@ -110,9 +121,9 @@ pub struct CliOptions {
         let start: usize = 0;
         let idx: usize = 0;
         while (idx < u_bytes_read && arg_count < args_arr.len) : (idx += 1) {
-            if (buf[idx] == 0) {
+            if (g_cmdline_buf[idx] == 0) {
                 if (idx > start) {
-                    args_arr[arg_count] = buf[start..idx];
+                    args_arr[arg_count] = g_cmdline_buf[start..idx];
                     arg_count += 1;
                 }
                 start = idx + 1;

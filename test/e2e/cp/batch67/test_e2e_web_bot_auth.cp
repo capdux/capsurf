@@ -60,7 +60,11 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
     let passed: u32 = 0;
     let failed: u32 = 0;
 
-    let client = CdpClient.launch(alloc, port, dir) catch |e| {
+    const wba_args: [2][]const u8 = [
+        "--wba-jwk={\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"7pzqD9n5DowPqQg1YpyAUxtlBeilLiLt3HqAIrdcl3c\",\"d\":\"IJvUpx56CeH9lJfzqbwqROWL9mu-i-TlEB3-_in1GjI\"}",
+        "--wba-signature-agent=https://wba-test.kitesurf.invalid",
+    ];
+    let client = CdpClient.launchWithArgs(alloc, port, dir, &wba_args) catch |e| {
         std.debug.print("[e2e_web_bot_auth] launch error: {any}\n", .{e});
         return false;
     };

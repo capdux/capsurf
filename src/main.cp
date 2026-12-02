@@ -11,6 +11,7 @@ import { CdpServer } from "./cdp/server.cp";
 import { AccessibilityHandler } from "./cdp/accessibility.cp";
 import { WebMcpHandler } from "./cdp/webmcp.cp";
 import { CliOptions } from "./cli/options.cp";
+import { setGlobalWbaConfig } from "./eval/web_bot_auth.cp";
 
 fn printUsage() {
     std.debug.print(
@@ -111,6 +112,9 @@ pub fn runDemo() {
 
 pub fn main()! {
     const opts = CliOptions.parseFromProcess();
+    if (opts.wba_jwk.len > 0 || opts.wba_signature_agent.len > 0) {
+        setGlobalWbaConfig(opts.wba_jwk, opts.wba_signature_agent);
+    }
 
     if (opts.show_help) {
         printUsage();

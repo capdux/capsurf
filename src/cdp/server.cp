@@ -1239,6 +1239,23 @@ pub struct CdpServer {
                 if (_.tab_sessions[i].page_session != null) return _.tab_sessions[i].page_session.?;
             }
         }
+        if (sid.len > 0) {
+            if (tid := _.session.target_registry.findTargetIdBySessionId(sid)) {
+                if (std.mem.eql(u8, tid, "capsurf-target-001")) {
+                    return _.session;
+                }
+                let ti: usize = 0;
+                while (ti < MAX_TAB_SESSIONS) : (ti += 1) {
+                    if (_.tab_sessions[ti].active) {
+                        if (ts := _.tab_sessions[ti].page_session) {
+                            if (ts.target_id.len > 0 && std.mem.eql(u8, ts.target_id, tid)) {
+                                return ts;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (sid.len > 0 && bctx.len > 0) {
             let j: usize = 0;
             while (j < MAX_TAB_SESSIONS) : (j += 1) {

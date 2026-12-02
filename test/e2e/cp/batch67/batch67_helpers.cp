@@ -198,6 +198,10 @@ pub struct CdpClient {
     events: std.ArrayList([]u8) = .empty,
 
     static fn launch(alloc: std.mem.Allocator, port: u16, dir: []const u8): CdpClient! {
+        return CdpClient.launchWithArgs(alloc, port, dir, &.{});
+    }
+
+    static fn launchWithArgs(alloc: std.mem.Allocator, port: u16, dir: []const u8, extra_args: []const []const u8): CdpClient! {
         let tr = CdpNativeWsTransport.init(alloc);
         errdefer tr.deinit();
 
@@ -206,6 +210,7 @@ pub struct CdpClient {
             executable_path: "/data/dev/capsurf/bin_dev/main",
             remote_debugging_port: port,
             user_data_dir: dir,
+            args: extra_args,
             timeout_ms: 15000,
         };
         tr.launchAndConnect(opts)?;

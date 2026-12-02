@@ -6058,7 +6058,7 @@ pub struct CdpPageSession {
         return 2;
     }
 
-    fn hasPendingNavigation(): bool {
+    fn hasPendingNavigation(*_): bool {
         const pnav_v = _.ctx.eval("(globalThis.__capsurf_pending_navigation || globalThis.__capsurf_pending_navigation_post) ? 1 : 0");
         const has_pnav = (_.ctx.toInt64(pnav_v) catch 0) != 0;
         _.ctx.freeValue(pnav_v);

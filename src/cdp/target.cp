@@ -30,6 +30,8 @@ pub struct TargetItem {
     browser_context_id_len: usize = 0,
     session_id_buf: [64]u8 = [0; 64],
     session_id_len: usize = 0,
+    extra_session_bufs: [8][64]u8 = [[0; 64]; 8],
+    extra_session_lens: [8]usize = [0; 8],
     frame_id_buf: [64]u8 = [0; 64],
     frame_id_len: usize = 0,
     opener_frame_id_buf: [64]u8 = [0; 64],
@@ -62,6 +64,17 @@ pub struct TargetItem {
 
     fn sessionId(*_): []const u8 {
         return _.session_id_buf[0.._.session_id_len];
+    }
+
+    fn hasSessionId(*_, sid: []const u8): bool {
+        if (sid.len == 0) return false;
+        if (_.session_id_len > 0 && std.mem.eql(u8, _.sessionId(), sid)) return true;
+        let ei: usize = 0;
+        while (ei < _.extra_session_lens.len) : (ei += 1) {
+            const elen = _.extra_session_lens[ei];
+            if (elen > 0 && std.mem.eql(u8, _.extra_session_bufs[ei][0..elen], sid)) return true;
+        }
+        return false;
     }
 
     fn frameId(*_): []const u8 {
@@ -331,12 +344,21 @@ pub struct TargetRegistry {
         }
         if (!found) return "";
 
+        const sid = _.next_session_id;
+        _.next_session_id += 1;
+
         if (_.targets[target_idx].session_id_len > 0 && _.targets[target_idx].attached) {
+            let ei: usize = 0;
+            while (ei < _.targets[target_idx].extra_session_lens.len) : (ei += 1) {
+                if (_.targets[target_idx].extra_session_lens[ei] == 0) {
+                    const extra_str = std.fmt.bufPrint(&_.targets[target_idx].extra_session_bufs[ei], "capsurf-session-{d:0>3}", .{sid}) catch return "";
+                    _.targets[target_idx].extra_session_lens[ei] = extra_str.len;
+                    return _.targets[target_idx].extra_session_bufs[ei][0..extra_str.len];
+                }
+            }
             return _.targets[target_idx].sessionId();
         }
 
-        const sid = _.next_session_id;
-        _.next_session_id += 1;
         const sid_str = std.fmt.bufPrint(&_.targets[target_idx].session_id_buf, "capsurf-session-{d:0>3}", .{sid}) catch return "";
         _.targets[target_idx].session_id_len = sid_str.len;
         _.targets[target_idx].attached = true;
@@ -346,10 +368,34 @@ pub struct TargetRegistry {
     fn detachFromTarget(*_, session_id: []const u8): bool {
         let i: usize = 0;
         while (i < _.targets.len) : (i += 1) {
-            if (_.targets[i].active && _.targets[i].attached && std.mem.eql(u8, _.targets[i].sessionId(), session_id)) {
-                _.targets[i].attached = false;
+            if (!_.targets[i].active || !_.targets[i].attached) continue;
+            if (_.targets[i].session_id_len > 0 && std.mem.eql(u8, _.targets[i].sessionId(), session_id)) {
                 _.targets[i].session_id_len = 0;
+                // Promote an extra session if any remain attached
+                let ei: usize = 0;
+                let promoted = false;
+                while (ei < _.targets[i].extra_session_lens.len) : (ei += 1) {
+                    const elen = _.targets[i].extra_session_lens[ei];
+                    if (elen > 0) {
+                        @memcpy(_.targets[i].session_id_buf[0..elen], _.targets[i].extra_session_bufs[ei][0..elen]);
+                        _.targets[i].session_id_len = elen;
+                        _.targets[i].extra_session_lens[ei] = 0;
+                        promoted = true;
+                        break;
+                    }
+                }
+                if (!promoted) {
+                    _.targets[i].attached = false;
+                }
                 return true;
+            }
+            let ei: usize = 0;
+            while (ei < _.targets[i].extra_session_lens.len) : (ei += 1) {
+                const elen = _.targets[i].extra_session_lens[ei];
+                if (elen > 0 && std.mem.eql(u8, _.targets[i].extra_session_bufs[ei][0..elen], session_id)) {
+                    _.targets[i].extra_session_lens[ei] = 0;
+                    return true;
+                }
             }
         }
         return false;
@@ -486,7 +532,7 @@ pub struct TargetRegistry {
         if (session_id.len == 0) return null;
         let i: usize = 0;
         while (i < _.targets.len) : (i += 1) {
-            if (_.targets[i].active && _.targets[i].attached && std.mem.eql(u8, _.targets[i].sessionId(), session_id)) {
+            if (_.targets[i].active && _.targets[i].attached && _.targets[i].hasSessionId(session_id)) {
                 return _.targets[i].targetId();
             }
         }
@@ -497,7 +543,7 @@ pub struct TargetRegistry {
         if (session_id.len == 0) return null;
         let i: usize = 0;
         while (i < _.targets.len) : (i += 1) {
-            if (_.targets[i].active && _.targets[i].attached && std.mem.eql(u8, _.targets[i].sessionId(), session_id)) {
+            if (_.targets[i].active && _.targets[i].attached && _.targets[i].hasSessionId(session_id)) {
                 if (_.targets[i].frame_id_len > 0) {
                     return _.targets[i].frameId();
                 }
@@ -824,7 +870,7 @@ pub struct TargetHandler {
             let tid: []const u8 = "";
             let i: usize = 0;
             while (i < session.target_registry.targets.len) : (i += 1) {
-                if (session.target_registry.targets[i].active && session.target_registry.targets[i].attached && std.mem.eql(u8, session.target_registry.targets[i].sessionId(), sid)) {
+                if (session.target_registry.targets[i].active && session.target_registry.targets[i].attached && session.target_registry.targets[i].hasSessionId(sid)) {
                     tid = session.target_registry.targets[i].targetId();
                     break;
                 }

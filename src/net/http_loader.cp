@@ -12,6 +12,7 @@ import { InterceptVerdict, httpStatusText } from "../cdp/fetch.cp";
 import { formatHttpHeadersJson } from "../cdp/network.cp";
 import { MockFixtures } from "./mock_fixtures.cp";
 import { ReferrerPolicy, determineReferrer } from "./referrer_policy.cp";
+import { WbaHeaders, wbaHeadersForUrl } from "../eval/web_bot_auth.cp";
 import {
     SockAddrIn,
     AF_INET,
@@ -1040,7 +1041,25 @@ pub struct HttpLoader {
                 method: if (method.len > 0) method else "GET",
             };
             const ctx_ptr: (*const RequestContext)? = if (initiator_url.len > 0 || !std.ascii.eqlIgnoreCase(req_ctx.method, "GET")) &req_ctx else null;
-            if (fixture_res := MockFixtures.handleFixtureRequestWithBody(url, "", ua, out_buf, active_jar, extra, ctx_ptr, strip_credentials, post_data)) {
+            let wba_hdrs = WbaHeaders{};
+            let wba_extra_buf: [2048]u8 = undefined;
+            let eff_extra = extra;
+            if (wbaHeadersForUrl(url, &wba_hdrs)) {
+                if (extra.len == 0) {
+                    eff_extra = std.fmt.bufPrint(
+                        &wba_extra_buf,
+                        "signature: {s}\nsignature-input: {s}\nsignature-agent: {s}",
+                        .{ wba_hdrs.signature, wba_hdrs.signature_input, wba_hdrs.signature_agent },
+                    ) catch extra;
+                } else if (std.mem.indexOfScalar(u8, extra, '{') == null) {
+                    eff_extra = std.fmt.bufPrint(
+                        &wba_extra_buf,
+                        "{s}\nsignature: {s}\nsignature-input: {s}\nsignature-agent: {s}",
+                        .{ extra, wba_hdrs.signature, wba_hdrs.signature_input, wba_hdrs.signature_agent },
+                    ) catch extra;
+                }
+            }
+            if (fixture_res := MockFixtures.handleFixtureRequestWithBody(url, "", ua, out_buf, active_jar, eff_extra, ctx_ptr, strip_credentials, post_data)) {
                 const st_code: u32 = if (std.mem.indexOf(u8, url, "/status-204") != null) 204 else 200;
                 return HttpLoaderResult{
                     status_code: st_code,

@@ -12,6 +12,7 @@ import { DedicatedWorkerPool, MAX_DEDICATED_WORKERS } from "./workers.cp";
 import { TargetRegistry } from "./target.cp";
 import { CdpEvent } from "./types.cp";
 import { CdpPageSession, escapeJsonString } from "./session.cp";
+import { wbaHeadersJsonForUrl } from "../eval/web_bot_auth.cp";
 
 @c {
     fn usleep(usec: u32): i32;
@@ -131,6 +132,21 @@ pub fn runSpeculativePrefetchForNav(bctx: []const u8, origin: []const u8, nav_se
         return JS_NewStringLen(ctx, body.ptr, body.len);
     }
     return jsNull();
+}
+
+@c fn js_capsurf_wba_headers(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNull();
+    let url_len: usize = 0;
+    const url_ptr = JS_ToCStringLen2(ctx, &url_len, unsafe { argv[0] }, 0);
+    if (url_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, url_ptr);
+    const url = unsafe { url_ptr.?[0..url_len] };
+
+    let out_buf: [2048]u8 = [0; 2048];
+    const json_str = wbaHeadersJsonForUrl(url, &out_buf);
+    if (json_str.len == 0) return jsNull();
+    return JS_NewStringLen(ctx, json_str.ptr, json_str.len);
 }
 
 struct CtxSessionEntry {
@@ -1508,6 +1524,7 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     const global_obj = JS_GetGlobalObject(raw_ctx);
     defer JS_FreeValue(raw_ctx, global_obj);
     defineMethod(raw_ctx, global_obj, "__capsurf_fixture_fetch", js_capsurf_fixture_fetch, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_wba_headers", js_capsurf_wba_headers, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_http_get", js_capsurf_http_get, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_http_request", js_capsurf_http_request, 5);
     defineMethod(raw_ctx, global_obj, "__capsurf_http_request_async", js_capsurf_http_request_async, 4);
@@ -2576,6 +2593,7 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     defineMethod(w_ctx, wg, "__capsurf_worker_close", js_capsurf_worker_close, 1);
     defineMethod(w_ctx, wg, "__capsurf_worker_import_script", js_capsurf_worker_import_script, 1);
     defineMethod(w_ctx, wg, "__capsurf_fixture_fetch", js_capsurf_fixture_fetch, 2);
+    defineMethod(w_ctx, wg, "__capsurf_wba_headers", js_capsurf_wba_headers, 1);
     defineMethod(w_ctx, wg, "__capsurf_http_get", js_capsurf_http_get, 1);
     defineMethod(w_ctx, wg, "__capsurf_http_request", js_capsurf_http_request, 5);
     defineMethod(w_ctx, wg, "__capsurf_sync_xhr", js_capsurf_sync_xhr, 5);

@@ -4896,3 +4896,9 @@
 - `src/net/mock_fixtures.cp`：在 `handleFixtureRequestWithBody` 新增 `/inline-wasm.js` 占位符替换，使 `e2e/batch80` 达成 **7/7 (100% PASS)**。
 - `src/cdp/session.cp`：`computeEngineBytes` 与 `computeRendererBytes` 改用可变指针接收者 `*_`，消除 `Kitesurf.getMemoryStats` 按值拷贝 `CdpPageSession` 引发的栈溢出 Segfault，使 `e2e/batch95` 升至 **19/23 PASS**（零崩溃）。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 988 (2026-12-02)
+- `test/e2e/cp/batch62/batch62_helpers.cp`：`appendUrlEncoded` 空格统一编码为 `%20` 替代 `+`，使 `e2e/batch62` `source_script_pipeline` **7/7**（`batch62/` **12/12 100% PASS**），同步实测 `e2e/batch39` 达成 **21/21 (100% PASS)**。
+- `src/cdp/target.cp`、`src/cdp/server.cp`：`TargetItem` 支持 `extra_session_bufs` 为同一目标二次 `attachToTarget` 分配独立 `sessionId`，`getOrCreateTabSession` 按 `targetId` 复用同一 `CdpPageSession`，使 `e2e/batch67` `webmcp` **12/12 PASS**。
+- `src/eval/web_bot_auth.cp`、`src/cli/options.cp`、`src/main.cp`、`src/net/http_loader.cp`、`src/net/mock_fixtures.cp`、`src/cdp/session.cp`、`src/cdp/session_hooks.cp`、`src/js/shim/window.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`、`test/e2e/cp/batch67/batch67_helpers.cp`、`test/e2e/cp/batch67/test_e2e_web_bot_auth.cp`：完整实现 RFC 9421 + Ed25519 Web Bot Auth 签名、`--wba-jwk`/`--wba-signature-agent` CLI 参数、fixture/fetch 头注入及 `hasPendingNavigation(*_)` 栈溢出修复，使 `e2e/batch67` `web_bot_auth` **4/4**（`batch67/` **17/18 PASS**）。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
