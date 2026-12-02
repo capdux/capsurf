@@ -346,17 +346,25 @@ pub struct RuntimeHandler {
         if (std.mem.eql(u8, req.method, "Runtime.getProperties")) {
             const obj_id = extractJsonString(req.params_raw, "objectId") ?? "";
             const accessor_only = extractJsonBool(req.params_raw, "accessorPropertiesOnly") ?? false;
+            const own_only = extractJsonBool(req.params_raw, "ownProperties") ?? false;
             if (obj_id.len > 0 && !accessor_only) {
                 const id_val = session.ctx.newString(obj_id);
                 defer session.ctx.freeValue(id_val);
                 session.ctx.setPropertyStr("__capsurf_props_id", id_val);
+                const own_val = session.ctx.newString(if (own_only) "1" else "");
+                defer session.ctx.freeValue(own_val);
+                session.ctx.setPropertyStr("__capsurf_props_own", own_val);
                 const js_val = session.ctx.eval(
                     "(function(){var o=globalThis.__capsurf_get_object?globalThis.__capsurf_get_object(globalThis.__capsurf_props_id):undefined;" ++
                     "if(o===null||(typeof o!=='object'&&typeof o!=='function'))return '{\"result\":[]}';" ++
-                    "var ks=Object.getOwnPropertyNames(o);var out=[];" ++
-                    "for(var i=0;i<ks.length;i++){var k=ks[i];var d=Object.getOwnPropertyDescriptor(o,k);if(!d)continue;" ++
-                    "var e={name:String(k),configurable:!!d.configurable,enumerable:!!d.enumerable,writable:!!d.writable,isOwn:true};" ++
+                    "var ownOnly=(globalThis.__capsurf_props_own==='1');var out=[];var seen=new Set();var cur=o;" ++
+                    "while(cur!==null&&cur!==undefined){" ++
+                    "var ks=Object.getOwnPropertyNames(cur);" ++
+                    "for(var i=0;i<ks.length;i++){var k=ks[i];if(seen.has(k))continue;seen.add(k);" ++
+                    "var d=Object.getOwnPropertyDescriptor(cur,k);if(!d)continue;" ++
+                    "var e={name:String(k),configurable:!!d.configurable,enumerable:!!d.enumerable,writable:!!d.writable,isOwn:(cur===o)};" ++
                     "if('value' in d)e.value=globalThis.__capsurf_format_remote_object(d.value,false);out.push(e);}" ++
+                    "if(ownOnly)break;cur=Object.getPrototypeOf(cur);}" ++
                     "return JSON.stringify({result:out});})()",
                 );
                 defer session.ctx.freeValue(js_val);

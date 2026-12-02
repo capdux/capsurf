@@ -537,10 +537,10 @@ fn resolveNodeIdFromObjectId(session: *CdpPageSession, object_id: []const u8): N
     }
 
     if (session.has_document) {
-        let js_buf: [256]u8 = [0; 256];
+        let js_buf: [640]u8 = [0; 640];
         const js_expr = std.fmt.bufPrint(
             &js_buf,
-            "(() => {{ const o = (globalThis.__capsurf_get_object) ? globalThis.__capsurf_get_object('{s}') : null; return (o && typeof o._nid === 'number') ? o._nid : 0; }})()",
+            "(() => {{ const o = (globalThis.__capsurf_get_object) ? globalThis.__capsurf_get_object('{s}') : null; if (!o) return 0; if (typeof o._nid === 'number' && o._nid > 0) return o._nid; if (typeof o.nodeType === 'number') {{ if (typeof o.__capsurf_child_nid === 'number' && o.__capsurf_child_nid >= 1000000) return o.__capsurf_child_nid; const m = globalThis.__capsurf_child_dom_nodes = globalThis.__capsurf_child_dom_nodes || {{}}; const next = (globalThis.__capsurf_child_nid_seq = (globalThis.__capsurf_child_nid_seq || 1000000) + 1); m[next] = o; o.__capsurf_child_nid = next; return next; }} return 0; }})()",
             .{object_id},
         ) catch null;
         if (e := js_expr) {
@@ -548,7 +548,7 @@ fn resolveNodeIdFromObjectId(session: *CdpPageSession, object_id: []const u8): N
             defer session.ctx.freeValue(val);
             if (val.tag == 0 && val.u.uint64 > 0) {
                 const nid = @as(u32, @truncate(val.u.uint64));
-                if (nid > 0 && nid < session.doc.nodeCount()) {
+                if ((nid > 0 && nid < session.doc.nodeCount()) || nid >= 1000000) {
                     return nid;
                 }
             }
@@ -571,8 +571,8 @@ fn queryJsObjectRect(session: *CdpPageSession, obj_id: []const u8, node_id_val: 
     } else if (node_id_val > 0) {
         js_expr = std.fmt.bufPrint(
             &js_buf,
-            "(() => {{ const el = globalThis.__capsurf_get_object ? globalThis.__capsurf_get_object('node:{d}') : null; if (!el || !el.getBoundingClientRect) return ''; const r = el.getBoundingClientRect(); if (!r || (r.width <= 0 && r.height <= 0)) return ''; let x = r.left, y = r.top; let cw = (el.ownerDocument && el.ownerDocument.defaultView) || null; let d = 0; while (cw && cw.frameElement && d < 16) {{ d++; const fe = cw.frameElement; const fr = fe.getBoundingClientRect ? fe.getBoundingClientRect() : null; if (fr) {{ x += fr.left; y += fr.top; const pw = (fe.ownerDocument && fe.ownerDocument.defaultView) || window; if (pw && typeof pw.getComputedStyle === 'function') {{ try {{ const cs = pw.getComputedStyle(fe); if (cs) {{ x += (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.paddingLeft) || 0); y += (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.paddingTop) || 0); }} }} catch (e) {{}} }} }} cw = (cw.parent && cw.parent !== cw) ? cw.parent : null; }} return x + ',' + y + ',' + r.width + ',' + r.height; }})()",
-            .{node_id_val},
+            "(() => {{ const cm = globalThis.__capsurf_child_dom_nodes; const sm = globalThis.__capsurf_sr_bmap; let el = (cm && cm[{d}]) || null; if (!el && sm && globalThis.__capsurf_get_object) {{ const oid = sm.get({d}); if (oid) el = globalThis.__capsurf_get_object(oid); }} if (!el && globalThis.__capsurf_get_object) el = globalThis.__capsurf_get_object('node:{d}'); if (!el || !el.getBoundingClientRect) return ''; const r = el.getBoundingClientRect(); if (!r || (r.width <= 0 && r.height <= 0)) return ''; let x = r.left, y = r.top; let cw = (el.ownerDocument && el.ownerDocument.defaultView) || null; let d = 0; while (cw && cw.frameElement && d < 16) {{ d++; const fe = cw.frameElement; const fr = fe.getBoundingClientRect ? fe.getBoundingClientRect() : null; if (fr) {{ x += fr.left; y += fr.top; const pw = (fe.ownerDocument && fe.ownerDocument.defaultView) || window; if (pw && typeof pw.getComputedStyle === 'function') {{ try {{ const cs = pw.getComputedStyle(fe); if (cs) {{ x += (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.paddingLeft) || 0); y += (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.paddingTop) || 0); }} }} catch (e) {{}} }} }} cw = (cw.parent && cw.parent !== cw) ? cw.parent : null; }} return x + ',' + y + ',' + r.width + ',' + r.height; }})()",
+            .{ node_id_val, node_id_val, node_id_val },
         ) catch "";
     }
     if (js_expr.len == 0) return false;

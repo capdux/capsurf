@@ -4301,10 +4301,9 @@ pub fn mountDom(
         "      if (returnByValue && !isDeep) {" +
         "        if (isWin) return { type: 'object', subtype: 'window', className: 'Window', description: 'Window' };" +
         "        const _seen = typeof WeakSet !== 'undefined' ? new WeakSet() : null;" +
-        "        let _hasCycle = false;" +
         "        const _chkDepth = function(x, d) {" +
         "          if (!x || typeof x !== 'object') return;" +
-        "          if (_seen) { if (_seen.has(x)) { _hasCycle = true; return; } _seen.add(x); }" +
+        "          if (_seen) { if (_seen.has(x)) throw new Error('Object reference chain is too long'); _seen.add(x); }" +
         "          if (d > 100) throw new Error('Object reference chain is too long');" +
         "          if (Array.isArray(x)) { for (let i = 0; i < x.length; i++) _chkDepth(x[i], d + 1); }" +
         "          else { const ks = Object.keys(x); for (let i = 0; i < ks.length; i++) _chkDepth(x[ks[i]], d + 1); }" +
@@ -4312,24 +4311,7 @@ pub fn mountDom(
         "        };" +
         "        _chkDepth(val, 0);" +
         "        if (obj.subtype === 'regexp' || obj.subtype === 'date') { obj.description = String(val); }" +
-        "        if (obj.subtype !== 'regexp') {" +
-        "          if (_hasCycle) {" +
-        "            const _cseen = new WeakSet();" +
-        "            const _clone = function(x) {" +
-        "              if (!x || typeof x !== 'object') return x;" +
-        "              if (_cseen.has(x)) return undefined;" +
-        "              _cseen.add(x);" +
-        "              let out;" +
-        "              if (Array.isArray(x)) { out = []; for (let i = 0; i < x.length; i++) out.push(_clone(x[i])); }" +
-        "              else { out = {}; const ks = Object.keys(x); for (let i = 0; i < ks.length; i++) out[ks[i]] = _clone(x[ks[i]]); }" +
-        "              _cseen.delete(x);" +
-        "              return out;" +
-        "            };" +
-        "            obj.value = _clone(val);" +
-        "          } else {" +
-        "            obj.value = val;" +
-        "          }" +
-        "        }" +
+        "        if (obj.subtype !== 'regexp') obj.value = val;" +
         "      } else {" +
         "        if (!returnByValue) {" +
         "          obj.objectId = globalThis.__capsurf_store_object(val);" +

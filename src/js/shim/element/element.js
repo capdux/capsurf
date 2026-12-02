@@ -1005,11 +1005,12 @@ function installElementExtensions(proto) {
     get: function () {
       if (this._localNameOverride !== undefined) return this._localNameOverride;
       const tag = this.tagName || "";
-      const colon = tag.indexOf(":");
-      const local = colon !== -1 ? tag.slice(colon + 1) : tag;
       const ns = this._namespaceURI !== undefined ? this._namespaceURI : this.namespaceURI;
-      if (ns && ns !== "http://www.w3.org/1999/xhtml") return local;
-      return local.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+      if (ns && ns !== "http://www.w3.org/1999/xhtml") {
+        const colon = tag.indexOf(":");
+        return colon !== -1 ? tag.slice(colon + 1) : tag;
+      }
+      return tag.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
     },
     configurable: true,
   });

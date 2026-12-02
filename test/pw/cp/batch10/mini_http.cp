@@ -225,12 +225,40 @@ fn serverLoop(srv: *MiniHttpServer) {
     }
 }
 
+fn parseContentLength(hdrs: []const u8): usize {
+    let it = std.mem.splitScalar(u8, hdrs, '\n');
+    while (raw_line := it.next()) {
+        const line = std.mem.trim(u8, raw_line, " \t\r");
+        if (line.len >= 15 && std.ascii.eqlIgnoreCase(line[0..15], "content-length:")) {
+            const val = std.mem.trim(u8, line[15..], " \t");
+            return std.fmt.parseInt(usize, val, 10) catch 0;
+        }
+    }
+    return 0;
+}
+
 fn handleConn(srv: *MiniHttpServer, fd: i32) {
-    let req_buf: [4096]u8 = undefined;
-    const n_isize = unsafe { recv(fd, &req_buf, req_buf.len, 0) };
-    if (n_isize <= 0) return;
-    const n: usize = @intCast(n_isize);
-    const raw = req_buf[0..n];
+    let req_buf: [8192]u8 = undefined;
+    let total: usize = 0;
+    let hdr_end_opt: usize? = null;
+    let expected_total: usize = 0;
+    while (total < req_buf.len) {
+        const n_isize = unsafe { recv(fd, req_buf[total..].ptr, req_buf.len - total, 0) };
+        if (n_isize <= 0) break;
+        total += @as(usize, @intCast(n_isize));
+        if (hdr_end_opt == null) {
+            if (he := std.mem.indexOf(u8, req_buf[0..total], "\r\n\r\n")) {
+                hdr_end_opt = he;
+                const first_crlf = std.mem.indexOf(u8, req_buf[0..he], "\r\n") ?? he;
+                const hdr_start = if (first_crlf + 2 <= he) first_crlf + 2 else he;
+                const cl = parseContentLength(req_buf[hdr_start..he]);
+                expected_total = he + 4 + cl;
+            }
+        }
+        if (hdr_end_opt != null && total >= expected_total) break;
+    }
+    if (total == 0) return;
+    const raw = req_buf[0..total];
 
     const first_crlf = std.mem.indexOf(u8, raw, "\r\n") ?? raw.len;
     const req_line = raw[0..first_crlf];

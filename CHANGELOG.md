@@ -4908,3 +4908,12 @@
 - `src/cdp/scene_host.cp`、`src/cdp/kitesurf_facade.cp`、`src/cdp/dispatch.cp`、`src/cdp/scene_stream.cp`、`src/cdp/browser.cp`、`test/e2e/cp/batch27/test_e2e_cdp_scene_stream.cp`：实现 `/rbi/scene_host.wasm`、`handleReadSceneHost`、`/rbi/fonts/` ETag/304、`isAllowedWsUpgradePath` 与 `Kitesurf.*` `"__ERR__:<code>:<msg>"` 错误返回约定，使 `e2e/batch27` 达成 **13/13 (100% PASS)**。
 - `src/cdp/server.cp`：`flushPendingWheelBatch` 改用 `_.resolveSessionForRequest(synth_req)`，且 `pumpScreencastFrame` 拆出 `pumpScreencastFrameForSession` 遍历 `_.session` 与 `_.tab_sessions`，使 `e2e/batch58` 达成 **10/10 (100% PASS)**。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线（含 `batch63/` **10/13**）与日志。
+
+### Phase 990 & 991 (2026-12-02)
+- `src/cdp/dom.cp`：`resolveNodeIdFromObjectId` 为子 iframe DOM 节点分配 `>= 1000000` 虚拟 `nodeId`，`queryJsObjectRect` 按 `nodeId` 回退查找 `__capsurf_child_dom_nodes` / `__capsurf_sr_bmap`；配合 `cp_agy` `task-capsurf-20261202-pptr-frame-locator`，使 `pptr/suite_j` 达成 **36/36 (100% PASS)**。
+- `src/js/shim/element/element.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：HTML 命名空间 `localName` 不再按 `:` 误切分 `<q:template>`，使 `pw/batch7` `page_strict` **10/10**（`batch7/` **35/37**）。
+- `src/js/dom_binding.cp`、`src/cdp/runtime.cp`：`__capsurf_format_remote_object` 循环引用抛 `Object reference chain is too long`，`Runtime.getProperties` 支持 `ownProperties=false` 原型链遍历，使 `pw/batch11` 达成 **16/16 (100% PASS)**。
+- `test/pw/cp/batch10/mini_http.cp`：`handleConn` 按 `Content-Length` 循环读满 POST body。
+- `test/pw/cp/batch26/test_elementhandle_scroll_into_view.cp`：对齐 detached / timeout 用例并配合 `cp_agy` `task-capsurf-20261202-pw-scroll-nested-display-none`，使 `pw/batch26` 达成 **31/31 (100% PASS)**。
+- 配合 `cp_agy` `task-capsurf-20261202-pw-nav-within-doc` 与 `task-capsurf-20261202-pw-force-click-hidden`，使 `pw/batch8` 达成 **40/40 (100% PASS)**、`pw/batch14` **43/43 (100% PASS)**、`pw/batch30` **50/50 (100% PASS)**、`pw/batch18` **31/32 PASS**。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

@@ -117,14 +117,11 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     if (shouldRunCase(case_filter, "should throw for detached element")) {
         page.setContent("<div>Hello</div>") catch {};
         let threw = false;
-        if (div := page.querySelector("div") catch null) {
+        if (div_opt := page.querySelector("div") catch null) {
+            let div = div_opt;
+            defer div.dispose() catch {};
             * = div.evaluate(alloc, "div => div.remove()") catch "";
-            // ElementHandle.scrollIntoViewIfNeeded() missing; verify detached element state
-            const connected = div.evaluate(alloc, "div => String(div.isConnected)") catch "true";
-            if (std.mem.eql(u8, connected, "false")) {
-                // Locator on removed element should fail
-                page.locator("div").scrollIntoViewIfNeeded() catch { threw = true; };
-            }
+            div.scrollIntoViewIfNeeded() catch { threw = true; };
         }
         checkCase(&passed, &failed, "should throw for detached element", threw);
     }
@@ -205,8 +202,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     if (shouldRunCase(case_filter, "should timeout waiting for visible")) {
         page.setContent("<div style=\"display:none\">Hello</div>") catch {};
         let timed_out = false;
-        // Locator.scrollIntoViewIfNeeded does not check visibility or accept timeout options yet
-        page.locator("div").scrollIntoViewIfNeeded() catch { timed_out = true; };
+        page.locator("div").scrollIntoViewIfNeededWithTimeout(1000) catch { timed_out = true; };
         checkCase(&passed, &failed, "should timeout waiting for visible", timed_out);
     }
 

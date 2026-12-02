@@ -3851,3 +3851,8 @@
 - **`CdpPageSession` 只读方法补全 `*_` 消除隐式值拷贝 Segfault**：`CdpPageSession` 结构体较大，省略 `*_` 的只读方法在 Debug 模式下每次调用都会按值压栈导致栈溢出；集中为 `isOutboundUrlRejected` 等 9 个方法补全 `*_` 后彻底消除。
 - **Tab Session `mouseWheel` 合批路由与 `Page.screencastFrame` 泵送**：`flushPendingWheelBatch` 此前固定派发给 `_.session`、`pumpScreencastFrame` 仅泵送 `_.session`，导致 `Target.createTarget` 新建 tab 会话收不到滚轮事件与 screencast 帧；统一通过 `resolveSessionForRequest` 与遍历 `tab_sessions` 后 `batch58` 一次全绿。
 - **RBI Scene Host 资产校验与 WebSocket Upgrade 路径白名单**：`scene_host.cp` 基于 SHA-256 校验 `readSceneHost` 请求并支持 `/rbi/fonts/` `If-None-Match` 304，`server.cp` 仅对 `/devtools/*` 与 `/` 放行 WS 升级，使退役端点 `/tui`、`/rbi/ws` 正确返回 404。
+
+### Phase 990 & 991 (2026-12-02)
+- **子 iframe 虚拟 `nodeId` 与 `queryJsObjectRect` 贯通**：`DOM.requestNode` 对无 `_nid` 的子 iframe DOM 节点动态登记进 `__capsurf_child_dom_nodes`（`>= 1000000`），同时 `queryJsObjectRect` 在仅传 `nodeId` 时回退检索 `__capsurf_child_dom_nodes` 并向上累加 `frameElement` 偏移，打通 `child_frame.locator("button").click()` 全链路。
+- **HTML `localName` 与 `:` 命名空间**：HTML 文档中 `<q:template>` 的 `localName` 必须保留完整的 `"q:template"`（不能按 XML 前缀切分），否则 `upgradeElement` 会误将其原型设为 `HTMLTemplateElement` 并把子节点移入 `.content`。
+- **CDP `Runtime.getProperties` 原型链与循环引用异常**：`Runtime.getProperties` 解析 `ownProperties`（默认 `false`）遍历原型链并去重，`returnByValue` 遇循环引用直接抛 `Object reference chain is too long`。
