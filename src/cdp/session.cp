@@ -34,7 +34,7 @@ import { HttpLoader, HttpLoaderResult } from "../net/http_loader.cp";
 import { ReferrerPolicy, parseReferrerPolicy, determineReferrer } from "../net/referrer_policy.cp";
 import { CspPolicy, parseCsp, verifySriIntegrity, isScriptNosniffBlocked, isInlineScriptAllowed, isInlineEventHandlerAllowed, isExternalScriptAllowed } from "../net/csp.cp";
 import { svgDocumentHtml, isSvgDocument } from "./svg_document.cp";
-import { PAGE_RUNTIME_HOOKS_JS, PAGE_INSERTED_SCRIPT_HOOKS_JS, PAGE_WEBMCP_HOOKS_JS, registerSessionHooksNative, registerCtxSession, unregisterCtxSession, terminateWorkersForRuntime, registerHttpGetHook, registerHttpRequestHook, registerHttpRequestAsyncHook, registerSyncXhrHook, registerShouldInterceptHook, registerFetchPauseHook, runSpeculativePrefetchForNav, clearLearnedScripts, isModuleUrlAllowedByCsp } from "./session_hooks.cp";
+import { PAGE_RUNTIME_HOOKS_JS, PAGE_INSERTED_SCRIPT_HOOKS_JS, PAGE_WEBMCP_HOOKS_JS, registerSessionHooksNative, registerCtxSession, unregisterCtxSession, terminateWorkersForRuntime, registerHttpGetHook, registerHttpGetWithTypeHook, registerHttpRequestHook, registerHttpRequestAsyncHook, registerSyncXhrHook, registerShouldInterceptHook, registerFetchPauseHook, runSpeculativePrefetchForNav, clearLearnedScripts, isModuleUrlAllowedByCsp } from "./session_hooks.cp";
 import { MAX_CONCURRENT_OOPIF } from "./worker_budget.cp";
 import { ttyUaStylesheet, DEFAULT_TTY_CELL_WIDTH_PX, DEFAULT_TTY_CELL_HEIGHT_PX } from "../tty/nav_params.cp";
 
@@ -71,6 +71,10 @@ fn mapSubresourceErrorText(err_name: []const u8): []const u8 {
 }
 
 fn sessionHttpGetHook(session_ptr: *void, url: []const u8, out_buf: []u8): i64 {
+    return sessionHttpGetWithType(session_ptr, url, "Other", out_buf);
+}
+
+fn sessionHttpGetWithType(session_ptr: *void, url: []const u8, rtype: []const u8, out_buf: []u8): i64 {
     let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
     if (sess.network_offline && (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://"))) {
         recordPendingFetchFailedWithError(url, "net::ERR_INTERNET_DISCONNECTED");
@@ -78,12 +82,12 @@ fn sessionHttpGetHook(session_ptr: *void, url: []const u8, out_buf: []u8): i64 {
     }
     let fetch_res: HttpLoaderResult = undefined;
     if (sess.fetch_enabled || sess.fetch_state.enabled) {
-        fetch_res = sess.fetchSubresourceWithFetchHook(url, sess.url, "Other", "*/*", out_buf) catch |e| {
+        fetch_res = sess.fetchSubresourceWithFetchHook(url, sess.url, rtype, "*/*", out_buf) catch |e| {
             recordPendingFetchFailedWithError(url, mapSubresourceErrorText(@errorName(e)));
             return -1;
         };
     } else {
-        fetch_res = HttpLoader.fetchDocumentWithReferrerType(sess, url, out_buf, 0, sess.url, "Other") catch |e| {
+        fetch_res = HttpLoader.fetchDocumentWithReferrerType(sess, url, out_buf, 0, sess.url, rtype) catch |e| {
             const ename = @errorName(e);
             recordPendingFetchFailedWithError(url, mapSubresourceErrorText(ename));
             if (std.mem.eql(u8, ename, "TruncatedHttpResponse")) return -2;
@@ -4115,6 +4119,7 @@ pub struct CdpPageSession {
         _.outbound_reject_websocket = false;
         _.nav_seq += 1;
         registerHttpGetHook(unsafe { @ptrCast(_) }, &sessionHttpGetHook);
+        registerHttpGetWithTypeHook(&sessionHttpGetWithType);
         registerHttpRequestHook(&sessionHttpRequestHook);
         registerHttpRequestAsyncHook(&sessionHttpRequestAsyncHook);
         registerSyncXhrHook(&sessionSyncXhrHook);

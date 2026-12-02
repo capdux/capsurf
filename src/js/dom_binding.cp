@@ -4324,7 +4324,24 @@ pub fn mountDom(
         "        }" +
         "        if (obj.subtype === 'regexp' || obj.subtype === 'date') obj.description = String(val);" +
         "        else if (obj.subtype === 'error') obj.description = String(val.stack || val).replace(/\\bat evaluate \\(/g, 'at UtilityScript.evaluate (');" +
+        "        else if (obj.subtype === 'array') obj.description = 'Array(' + val.length + ')';" +
         "        else obj.description = className;" +
+        "        if (obj.subtype === 'array' && !returnByValue) {" +
+        "          try {" +
+        "            const keys = Object.keys(val);" +
+        "            const props = [];" +
+        "            const limit = Math.min(keys.length, 100);" +
+        "            for (let pi = 0; pi < limit; pi++) {" +
+        "              const pk = keys[pi];" +
+        "              const pv = val[pk];" +
+        "              const pt = typeof pv;" +
+        "              if (pv === null) props.push({ name: pk, type: 'object', subtype: 'null', value: 'null' });" +
+        "              else if (pt === 'undefined' || pt === 'boolean' || pt === 'number' || pt === 'string') props.push({ name: pk, type: pt, value: String(pv) });" +
+        "              else props.push({ name: pk, type: pt === 'function' ? 'function' : 'object', value: pt === 'function' ? '' : (Array.isArray(pv) ? ('Array(' + pv.length + ')') : 'Object') });" +
+        "            }" +
+        "            obj.preview = { type: 'object', subtype: 'array', description: obj.description, overflow: keys.length > 100, properties: props };" +
+        "          } catch (e) {}" +
+        "        }" +
         "        if (isDeep) obj.deepSerializedValue = globalThis.__capsurf_deep_serialize(val, maxDepth);" +
         "        if (globalThis.__capsurf_fmt_hook) return globalThis.__capsurf_fmt_hook(obj, val);" +
         "      }" +

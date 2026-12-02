@@ -4976,3 +4976,9 @@
 - `src/js/shim/index.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：吸收 Kitesurf `c6ef3eb`，`docProto.write` 在 `!_reopened` 且存在 `_currentScript` 时通过 `_writeAnchors` 锚定 `nextSibling` 并用 `insertBefore` 插入标记。
 - 回归验证 `e2e/batch2` **8/8 (100%)**、`e2e/batch10` **13/13 (100%)**；向 `cp_agy` 投递 `task-capsurf-20261202-pw-retarget-disabled` 与 `task-capsurf-20261202-pw-role-filters`。
 - `SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新日志。
+
+### Phase 1000 (2026-12-02)
+- `src/js/dom_binding.cp`：`__capsurf_format_remote_object` 为 `array` 生成 `Array(N)` 描述与稀疏下标 CDP `preview`，配合 `cp_agy` `task-capsurf-20261202-pw-eval-handle-console` 使 `pw/batch24` `jshandle_to_string` 达成 **6/6 (100% PASS)**。
+- `src/cdp/page.cp`、`src/cdp/session.cp`、`src/cdp/session_hooks.cp`、`test/pw/cp/batch24/mini_http.cp`：新增真实 HTTP `<iframe>` `Document` Fetch 拦截与 Worker `importScripts` `Script` 拦截路径，修正 `/frames/script.js` 为 `globalThis.__frame_script = 1;`，使 `pw/batch24` `interception` 升至 **8/14**（批次 **29/36 80.6%**）。
+- 验收 `cp_agy` 工单并 `ack`：`pw/batch16` **54/59 (91.5%)**、`pw/batch29` `page_click` **32/34**（批次 **58/62 93.5%**）。
+- `GEMINI.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：固化第 11.27 节自审计规则并同步更新实测基线与日志。

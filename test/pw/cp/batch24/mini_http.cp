@@ -192,7 +192,7 @@ pub struct MiniHttpServer {
             return;
         }
         if (std.mem.eql(u8, path, "/frames/script.js")) {
-            sendResponse(cfd, "200 OK", "application/javascript", "window.__frame_script = 1;");
+            sendResponse(cfd, "200 OK", "application/javascript", "globalThis.__frame_script = 1;");
             return;
         }
         if (std.mem.eql(u8, path, "/frames/style.css")) {

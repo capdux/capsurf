@@ -8590,3 +8590,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - [Phase 998 收口] 完成 `blob:` URL 与 Worker `fetch` 拦截（含 `PendingFetchJs.js_ctx` 跨上下文安全）及 `Emulation.setIdleOverride`/`IdleDetector`、`Autofill.trigger`，使 `pptr/suite_i` 达成 `ariaqueryhandler` **11/11**、`autofill` **2/2**、`idle_override` **1/1**（批次 **18/38**），`pw/batch22` **42/42 (100% PASS)**；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 999。
 - [COMM -> cp_agy] 投递 `task-capsurf-20261202-pw-retarget-disabled` 与 `task-capsurf-20261202-pw-role-filters`（覆盖 `pw/batch16` 剩余 12 项 `retarget`/`selectors_role` 缺口）。
 - [Phase 999 收口] 吸收 `vendor/kitesurf` `origin/main` 三项排版/样式/写入改进：`getComputedStyle` `auto` margin 解析为 used pixel 值（`dc481cb`）、`transform`-aware `scrollWidth`/`scrollHeight` 与 `<body>` 视口传播（`bdb4c3f`+`ee2c604`）、`document.write` 活跃 `<script>` 固定锚点插入（`c6ef3eb`），回归 `e2e/batch2` **8/8**、`e2e/batch10` **13/13** 全绿；同步完成 `pw/batch24`、`pw/batch16` 与 `pptr/suite_i/coverage` 根因摸底；更新四线文档并原子提交推送 `main`，随即自主推进 Phase 1000。
+- [3h 自审计 #6] 触发定时自检 `task-5698`（iteration 1）：提炼并固化 `GEMINI.md` 第 11.27 节（`CAPSURF_BIN=./bin_dev/main` 统一前置 `ulimit -s unlimited`、本地测试脚本桩使用 `globalThis.*` 兼容 Worker `importScripts`）。
+- [User] 昨天到今天, 各大分类汇总下, 通过率 增加了多少?
+- [Agent] 按 `test/stats.md` 昨日收盘（`01e013e`）与 Phase 998 后实测对比：E2E-CP `80.6% -> 95.7%`（`+528 PASS`）、PPTR-CP `66.3% -> 92.6%`（`+146 PASS`）、PW-CP `66.5% -> 91.7%`（`+394 PASS`），三大并发集合计由 `72.0%` 升至 `93.6%`（`+1,068 PASS` / `+21.6%`）。
+- [COMM -> cp_agy] 投递 `task-capsurf-20261202-pptr-css-coverage`、`task-capsurf-20261202-pw-click-actionability` 与 `task-capsurf-20261202-pw-eval-handle-console`。
+- [cp_agy 结单] 验收并 `ack` 5 条上游工单：
+  - `task-capsurf-20261202-pw-retarget-disabled` + `task-capsurf-20261202-pw-role-filters` -> `pw/batch16` **54/59 PASS (91.5%)**（`+7 PASS`：`retarget` **9/11**、`selectors_role` **12/15**）；
+  - `task-capsurf-20261202-pw-click-actionability` -> `pw/batch29` `page_click` **32/34**（4 项 `pointer-events:none` 爬升全绿，批次 **58/62 93.5%**）；
+  - `task-capsurf-20261202-pw-eval-handle-console` + `task-capsurf-20261202-pw-worker-route-console` -> `pw/batch24` `jshandle_to_string` **6/6 (100% PASS)**、`interception` **8/14**（批次 **29/36 80.6%**）。
+- [Phase 1000 收口] 完成 `dom_binding.cp` 稀疏数组 CDP `preview`、`page.cp` HTTP `<iframe>` `Fetch.requestPaused`、`session_hooks.cp` Worker `importScripts` `Script` 拦截与 `mini_http.cp` `globalThis` 修复，并完成 `CSSCoverage` (#14–#24) 逐行方案；同步更新四线文档、`GEMINI.md` 11.27 与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1001。

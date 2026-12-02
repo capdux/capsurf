@@ -53,11 +53,10 @@ fn consumeFetchNavPreAnnounced(loader_id: []const u8): bool {
 
 fn emitChildFrameNetworkEvents(
     session: *CdpPageSession,
-    cf: *const FrameState,
+    cf: *FrameState,
     out_events: *[]CdpEvent,
     event_count: *usize,
 ) {
-    if (!session.network_enabled) return;
     if (cf.url.len == 0 || isRefusedKindFrameUrl(cf.url)) return;
     if (cf.request_blocked || cf.frame_policy_blocked) return;
     if (std.ascii.eqlIgnoreCase(cf.url, "about:blank") ||
@@ -65,6 +64,30 @@ fn emitChildFrameNetworkEvents(
         std.mem.startsWith(u8, cf.url, "about:blank#") ||
         std.mem.startsWith(u8, cf.url, "about:srcdoc") ||
         std.mem.startsWith(u8, cf.url, "data:")) return;
+
+    const is_http_url = std.mem.startsWith(u8, cf.url, "http://") || std.mem.startsWith(u8, cf.url, "https://");
+    if (is_http_url && !MockFixtures.isFixtureUrl(cf.url) && (session.fetch_enabled || session.fetch_state.enabled)) {
+        const http_buf = std.heap.c_allocator.alloc(u8, 262144) catch null;
+        if (buf := http_buf) {
+            defer std.heap.c_allocator.free(buf);
+            const was_hooked = session.fetch_state.shouldIntercept(cf.url, "Document") &&
+                session.sync_fetch_hook != null &&
+                session.sync_fetch_server_ptr != null;
+            const fetch_res = session.fetchSubresourceWithFetchHook(
+                cf.url,
+                session.url,
+                "Document",
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                buf,
+            ) catch null;
+            if (fetch_res == null) {
+                cf.request_blocked = true;
+                return;
+            }
+            if (was_hooked) return;
+        }
+    }
+    if (!session.network_enabled) return;
 
     let req_id_buf: [64]u8 = [0; 64];
     const cf_req_id = nextDocRequestId(&req_id_buf);

@@ -3893,3 +3893,7 @@
   - `getComputedStyle` 在存在非空 `LayoutBox` 时将 `auto` margin（含 `margin-block-*`/`margin-inline-*`）映射为已求解像素值，同时保留 `position: absolute/fixed` 的既有分支；
   - 区分无未裁剪 transform 的快速滚动尺寸路径与 `parseCssTransform2D` 仿射盒模型路径，修正 `<body>` 视口 overflow 传播导致的 `scrollHeight` 误裁剪；
   - `document.write` 通过 `Map` 固定锚定活跃 `<script>` 的 `nextSibling`，避免内联脚本写入内容被追加到 `<body>` 末尾。
+
+### Phase 1000 (2026-12-02)
+- **稀疏数组 CDP `preview` 与 Worker `importScripts` 拦截**：`__capsurf_format_remote_object` 遍历 `Object.keys(val)` 仅导出稀疏数组真实存在的下标，匹配 Chrome DevTools `Array(N)` 预览格式；`js_capsurf_worker_import_script` 接入 `HttpGetWithTypeHookFn`（`resourceType: "Script"`）经由 `fetchSubresourceWithFetchHook` 触发 `Fetch.requestPaused`。
+- **`CSSCoverage` (#14–#24) 与 `page_click_react` #3 方案就绪**：完成 `CSS.startRuleUsageTracking` / `takeCoverageDelta` / `stopRuleUsageTracking` 数据结构与 `@media` 递归偏移扫描设计，并确认 `cp_agy` 已修复 `coverage.cp` `reset_on_navigation` 与空 `sourceURL` 过滤，供 Phase 1001 落地闭环。

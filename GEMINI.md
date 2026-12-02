@@ -449,3 +449,8 @@
 - **`cap run -B` 仅在 `cp_agy` 结单后首次验收使用**：`cp_agy` 更新 `/data/dev/cp/packages/` 后旧 `.cap/run-mod/` 缓存不会自动失效，首测需加 `-B` 强制重编（严禁在 Fixer 重编 `./bin_dev/main` 期间并发触发 `-B` 验收）；同批次后续复测去掉 `-B` 直接复用缓存。
 - **高耗时套件分级超时**：含 30s 默认超时用例的套件（如 `batch13/elementhandle_click` 总耗时 ~84s）避免用 `timeout 35s` 强杀导致误判超时截断，应按最长线程耗时设限或单套件串行精准跑完。
 - **测试文件 `DebugAllocator` Use-After-Free 预防**：`.cp` 测试中必须在 `std.mem.indexOf` 等读取断言完成后再 `alloc.free(text)`，杜绝释放后读取触发伪失败。
+
+### 11.27 3小时自进化固化：`ulimit -s unlimited` 栈保护与 Worker HTTP 桩全局兼容 (2026-12-02 第6轮自进化)
+
+- **实测统一前置 `ulimit -s unlimited`**：`./bin_dev/main` 在默认 `8192KB` 栈下处理深层 `StyleSheet.parse` / `CdpPageSession.navigate` 易触及栈上限引发伪段错误，所有 `CAPSURF_BIN=./bin_dev/main` 实测命令统一前置 `ulimit -s unlimited`。
+- **同源脚本桩兼容 `globalThis`**：`mini_http.cp` 等本地测试服务同时被页面 `<script>` 与 Worker `importScripts` 加载的脚本，统一使用 `globalThis.*` 替代 `window.*`，避免 Worker 中 `ReferenceError` 掩盖真实拦截行为。
