@@ -592,7 +592,7 @@ function wrapQuerySelector(origFn) {
          ((this === document || this.nodeType === 11) && /:(?:first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(eff))) &&
         typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
       const scopeEl = this === document ? (document.documentElement || document) : this;
-      const found = findInSubtree(this, function (el) {
+      const found = findInScope(this, eff, function (el) {
         const up = typeof upgradeElement === "function" ? upgradeElement(el) : el;
         return matchesElementSelector(up, eff, scopeEl, true);
       }, true);
@@ -622,7 +622,7 @@ function wrapQuerySelectorAll(origFn) {
          ((this === document || this.nodeType === 11) && /:(?:first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(eff))) &&
         typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
       const scopeEl = this === document ? (document.documentElement || document) : this;
-      const matched = findInSubtree(this, function (el) {
+      const matched = findInScope(this, eff, function (el) {
         const up = typeof upgradeElement === "function" ? upgradeElement(el) : el;
         return matchesElementSelector(up, eff, scopeEl, true);
       }, false);
@@ -909,8 +909,8 @@ function matchesCompoundSelector(el, compound, scopeRoot) {
           const hasDescendantComb = subParts.includes(" ") || subParts.includes(">");
           if (leadComb === "+" || leadComb === "~") {
             for (let ns = el.nextElementSibling; ns && !anyHas; ns = ns.nextElementSibling) {
-              if (matchesComplexParts(ns, relParts, scopeRoot, el)) { anyHas = true; break; }
-              if (hasDescendantComb && findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, scopeRoot, el), true)) {
+              if (matchesComplexParts(ns, relParts, el, el)) { anyHas = true; break; }
+              if (hasDescendantComb && findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, el, el), true)) {
                 anyHas = true;
                 break;
               }
@@ -919,10 +919,10 @@ function matchesCompoundSelector(el, compound, scopeRoot) {
           } else {
             if (leadComb === ">" && !hasDescendantComb) {
               for (let c = el.firstElementChild; c; c = c.nextElementSibling) {
-                if (matchesComplexParts(c, relParts, scopeRoot, el)) { anyHas = true; break; }
+                if (matchesComplexParts(c, relParts, el, el)) { anyHas = true; break; }
               }
             } else {
-              if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, scopeRoot, el), true)) {
+              if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, el, el), true)) {
                 anyHas = true;
               }
             }
@@ -1229,6 +1229,131 @@ function findInSubtree(root, predicate, single) {
   }
   const r = walk(root);
   return single ? r : result;
+}
+
+function hasTopLevelScope(sel) {
+  if (!sel || sel.indexOf(":scope") === -1) return false;
+  let i = 0;
+  const len = sel.length;
+  let inBracket = 0;
+  let quote = "";
+  while (i < len) {
+    const ch = sel[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < len) { i += 2; continue; }
+      if (ch === quote) quote = "";
+      i++;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < len) { i += 2; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; i++; continue; }
+    if (ch === "[") { inBracket++; i++; continue; }
+    if (ch === "]") { if (inBracket > 0) inBracket--; i++; continue; }
+    if (inBracket === 0) {
+      if (sel.slice(i, i + 5).toLowerCase() === ":has(") {
+        i += 5;
+        let depth = 1;
+        let hQuote = "";
+        while (i < len && depth > 0) {
+          const hc = sel[i];
+          if (hQuote) {
+            if (hc === "\\" && i + 1 < len) { i += 2; continue; }
+            if (hc === hQuote) hQuote = "";
+          } else {
+            if (hc === "\\" && i + 1 < len) { i += 2; continue; }
+            if (hc === '"' || hc === "'") hQuote = hc;
+            else if (hc === "(") depth++;
+            else if (hc === ")") depth--;
+          }
+          i++;
+        }
+        continue;
+      }
+      if (sel.slice(i, i + 6).toLowerCase() === ":scope") {
+        const nextCh = i + 6 < len ? sel[i + 6] : "";
+        if (!nextCh || !/[a-zA-Z0-9_-]/.test(nextCh)) return true;
+      }
+    }
+    i++;
+  }
+  return false;
+}
+
+function hasTopLevelSiblingCombinator(sel) {
+  if (!sel || (sel.indexOf("+") === -1 && sel.indexOf("~") === -1)) return false;
+  let i = 0;
+  const len = sel.length;
+  let inBracket = 0;
+  let quote = "";
+  while (i < len) {
+    const ch = sel[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < len) { i += 2; continue; }
+      if (ch === quote) quote = "";
+      i++;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < len) { i += 2; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; i++; continue; }
+    if (ch === "[") { inBracket++; i++; continue; }
+    if (ch === "]") { if (inBracket > 0) inBracket--; i++; continue; }
+    if (inBracket === 0) {
+      if (sel.slice(i, i + 5).toLowerCase() === ":has(") {
+        i += 5;
+        let depth = 1;
+        let hQuote = "";
+        while (i < len && depth > 0) {
+          const hc = sel[i];
+          if (hQuote) {
+            if (hc === "\\" && i + 1 < len) { i += 2; continue; }
+            if (hc === hQuote) hQuote = "";
+          } else {
+            if (hc === "\\" && i + 1 < len) { i += 2; continue; }
+            if (hc === '"' || hc === "'") hQuote = hc;
+            else if (hc === "(") depth++;
+            else if (hc === ")") depth--;
+          }
+          i++;
+        }
+        continue;
+      }
+      if (ch === "+" || ch === "~") return true;
+    }
+    i++;
+  }
+  return false;
+}
+
+function findInScope(root, eff, predicate, single) {
+  if (!root || root.nodeType !== 1 || !hasTopLevelScope(eff)) {
+    return findInSubtree(root, predicate, single);
+  }
+  const result = single ? null : [];
+  if (predicate(root)) {
+    if (single) return root;
+    result.push(root);
+  }
+  const sub = findInSubtree(root, predicate, single);
+  if (single) {
+    if (sub) return sub;
+  } else {
+    for (let i = 0; i < sub.length; i++) result.push(sub[i]);
+  }
+  if (hasTopLevelSiblingCombinator(eff)) {
+    for (let sib = root.nextElementSibling; sib; sib = sib.nextElementSibling) {
+      if (predicate(sib)) {
+        if (single) return sib;
+        result.push(sib);
+      }
+      const sibSub = findInSubtree(sib, predicate, single);
+      if (single) {
+        if (sibSub) return sibSub;
+      } else {
+        for (let j = 0; j < sibSub.length; j++) result.push(sibSub[j]);
+      }
+    }
+  }
+  return single ? null : result;
 }
 
 if (typeof DocumentFragment !== "undefined" && DocumentFragment.prototype) {

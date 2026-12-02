@@ -6933,6 +6933,7 @@ pub struct CdpPageSession {
         const base_bytes: u64 = 1572864;
         const html_bytes: u64 = @as(u64, _.raw_html.len);
         let mu: JSMemoryUsage = std.mem.zeroes(JSMemoryUsage);
+        _.rt.runGC();
         JS_ComputeMemoryUsage(_.rt.raw_rt, &mu);
         const js_bytes: u64 = if (mu.malloc_size > 0) @as(u64, @intCast(mu.malloc_size)) else 0;
         return base_bytes + html_bytes + js_bytes;

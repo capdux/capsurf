@@ -4944,3 +4944,10 @@
 - `src/cdp/accessibility.cp`：`populateProperties` 补齐 `aria-selected`、`aria-disabled`、`aria-required`、`aria-readonly` 提取至 `Accessibility.getFullAXTree`。
 - 验收 `cp_agy` 3 条上游工单并 `ack`：`pw/batch27` **62/62 (100% PASS)**、`pw/batch20` **48/51**（`locator_query` **24/24**）、`pw/batch13` **41/42**、`pw/batch21` **26/69**（`page_evaluate_handle` **9/11**），并实测 `pw/batch24` **23/36**（`expect_with_snapshot` **14/14**）。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 996 (2026-12-02)
+- `src/cdp/session.cp`：`computePageScriptBytes` 调用 `JS_ComputeMemoryUsage` 前先执行 `_.rt.runGC()`。
+- `src/js/shim/selector.js`、`src/js/shim/index.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`、`src/css/matcher.cp`：实现 `hasTopLevelScope` / `findInScope` 与 `.Has` `g_scope_root_node` 作用域传递，支持 `:scope` 自身与 `+`/`~` 兄弟组合子查询，`pw/batch15` `selectors_css` 升至 **17/27**（`should work with ~` 与 `should work with :scope and class` 转绿）。
+- 验收 `cp_agy` 工单 `task-capsurf-20261202-pw-aria-snapshot-attrs` 并 `ack`：`pw/batch22` `to_match_aria_snapshot` 由 7/15 跃升至 **14/15**（批次 **40/42 95.2% PASS**）。
+- 向 `cp_agy` 投递 `task-capsurf-20261202-pw-role-retarget` 与 `task-capsurf-20261202-pw-jshandle-route-req`，并完成 `vendor/kitesurf` `origin/main`（`3db146d`/`9573945`/`b6b4b2e`）吸收方案设计。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

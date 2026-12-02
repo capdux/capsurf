@@ -714,6 +714,11 @@ function installShim(global) {
     global.Element.prototype.querySelector = wrapQuerySelector(function(sel) {
         const root = typeof this.getRootNode === "function" ? this.getRootNode() : null;
         if (!this.isConnected || (root && root !== document)) {
+            if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
+                return findInScope(this, sel, function (el) {
+                    return matchesElementSelector(el, sel, this);
+                }.bind(this), true);
+            }
             if (typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
                 return findInSubtree(this, function (el) {
                     return matchesElementSelector(el, sel, root);
@@ -729,6 +734,11 @@ function installShim(global) {
             return null;
         } catch (e) {
             if (e && e.name === "SyntaxError") throw e;
+            if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
+                return findInScope(this, sel, function (el) {
+                    return matchesElementSelector(el, sel, this);
+                }.bind(this), true);
+            }
             if (typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
                 return findInSubtree(this, function (el) {
                     return matchesElementSelector(el, sel, root);
@@ -740,6 +750,11 @@ function installShim(global) {
     global.Element.prototype.querySelectorAll = wrapQuerySelectorAll(function(sel) {
         const root = typeof this.getRootNode === "function" ? this.getRootNode() : null;
         if (!this.isConnected || (root && root !== document)) {
+            if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
+                return findInScope(this, sel, function (el) {
+                    return matchesElementSelector(el, sel, this);
+                }.bind(this), false) || [];
+            }
             if (typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
                 return findInSubtree(this, function (el) {
                     return matchesElementSelector(el, sel, root);
@@ -756,6 +771,11 @@ function installShim(global) {
             return matches;
         } catch (e) {
             if (e && e.name === "SyntaxError") throw e;
+            if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
+                return findInScope(this, sel, function (el) {
+                    return matchesElementSelector(el, sel, this);
+                }.bind(this), false) || [];
+            }
             if (typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
                 return findInSubtree(this, function (el) {
                     return matchesElementSelector(el, sel, root);

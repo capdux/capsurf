@@ -3873,3 +3873,7 @@
 ### Phase 995 (2026-12-02)
 - **Shadow DOM `<slot>` 分布布局**：`layout.cp` 此前直接遍历 `<slot>` 的默认子节点而忽略 ShadowHost 下带匹配 `slot="..."` 的 light DOM 节点；通过 `collectEffectiveChildren` 展开 `<slot>` 分布列表并接入 inline/block/flex/grid 四大布局路径，解决 slotted 元素 `0x0` 盒模型问题。
 - **AXTree 状态属性补全与 `aria.cp` 边界定位**：`accessibility.cp` 补齐 `selected`/`disabled`/`required`/`readonly` 后，`Accessibility.getFullAXTree` 已完整输出状态属性；剩余 `to_match_aria_snapshot` 格式化差异已通过 `task-capsurf-20261202-pw-aria-snapshot-attrs` 交由 `cp_agy` 修复。
+
+### Phase 996 (2026-12-02)
+- **元素级 `:scope` 与 `:has(:scope ...)` 组合子贯通**：在 `selector.js`/`index.js` 区分顶层 `:scope` 与 `:has(...)` 内部 `:scope`，使 `Element.querySelectorAll` 遇到 `:scope ~ ...` / `:scope + ...` 时扫描自身与后续兄弟；`matcher.cp` 在 `.Has` 求值中设置并恢复 `g_scope_root_node = node_id`。
+- **`Runtime.getHeapUsage` 前置 `JS_RunGC`**：在 `computePageScriptBytes` 统计 `JS_ComputeMemoryUsage` 前主动触发 QuickJS GC，减少脱离节点的延迟回收干扰。

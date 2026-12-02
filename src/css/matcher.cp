@@ -1090,6 +1090,9 @@ pub struct Matcher {
                 return true;
             },
             .Has => {
+                const prev_scope = g_scope_root_node;
+                g_scope_root_node = node_id;
+                defer g_scope_root_node = prev_scope;
                 let fallback_list = SelectorList{};
                 const cached_idx = g_selector_cache.acquire(comp.sub_selector_raw);
                 defer {
@@ -1129,6 +1132,17 @@ pub struct Matcher {
                         return false;
                     },
                     .Descendant => {
+                        if (std.mem.indexOf(u8, comp.sub_selector_raw, ":scope") != null) {
+                            if (Matcher.matchesSelectorListPtr(doc, node_id, list_ptr)) return true;
+                            if (Matcher.subtreeMatchesPtr(doc, node_id, list_ptr)) return true;
+                            let nxt = doc.nextElementSibling(node_id);
+                            while (nxt != NULL_NODE) {
+                                if (Matcher.matchesSelectorListPtr(doc, nxt, list_ptr)) return true;
+                                if (Matcher.subtreeMatchesPtr(doc, nxt, list_ptr)) return true;
+                                nxt = doc.nextElementSibling(nxt);
+                            }
+                            return false;
+                        }
                         return Matcher.subtreeMatchesPtr(doc, node_id, list_ptr);
                     },
                 };
