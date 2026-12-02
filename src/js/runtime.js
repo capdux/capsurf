@@ -21444,7 +21444,7 @@
           }
           if ((attrVal.startsWith('"') && attrVal.endsWith('"')) || (attrVal.startsWith("'") && attrVal.endsWith("'"))) {
             if (!validateQuotedCssString(attrVal)) return null;
-            const innerV = attrVal.slice(1, -1).replace(/\\'/g, "'").replace(/(?<!\\)"/g, '\\"');
+            const innerV = attrVal.slice(1, -1).replace(/\\'/g, "'").replace(/\\.|"/g, function (m) { return m === '"' ? '\\"' : m; });
             attrVal = '"' + innerV + '"';
           } else {
             if (!isValidUnquotedAttrIdent(rawAttrVal)) return null;
@@ -22121,14 +22121,13 @@
             if (subParts.length === 0) continue;
             const hasScopeHead = (leadComb === " " && subParts[0] === ":scope");
             const relParts = hasScopeHead ? subParts : ["__HAS_ANCHOR__", leadComb].concat(subParts);
-            const matchScope = hasScopeHead ? scopeRoot : el;
+            const matchScope = el;
             const matchAnchor = hasScopeHead ? null : el;
             const hasDescendantComb = subParts.includes(" ") || subParts.includes(">");
             if (hasScopeHead) {
-              if (matchesComplexParts(el, relParts, matchScope, matchAnchor) ||
-                  findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true)) {
+              if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true)) {
                 anyHas = true;
-              } else {
+              } else if (subParts.includes("+") || subParts.includes("~")) {
                 for (let ns = el.nextElementSibling; ns && !anyHas; ns = ns.nextElementSibling) {
                   if (matchesComplexParts(ns, relParts, matchScope, matchAnchor) ||
                       findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true)) {

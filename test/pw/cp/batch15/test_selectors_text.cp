@@ -23,7 +23,7 @@ fn checkCase(passed: *u32, failed: *u32, name: []const u8, ok: bool) {
 }
 
 fn evalOneEq(page: *Page, alloc: std.mem.Allocator, sel: []const u8, expr: []const u8, expected: []const u8): bool {
-    const res = page.locator(sel).evaluate(alloc, expr) catch return false;
+    const res = page.locator(sel).first().evaluate(alloc, expr) catch return false;
     defer alloc.free(res);
     return std.mem.eql(u8, res, expected);
 }

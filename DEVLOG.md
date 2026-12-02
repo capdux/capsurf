@@ -3913,3 +3913,7 @@
 ### Phase 1004 (2026-12-02)
 - **PPTR-CP 255/255 (100.0%) 全绿达成**：`onBeforeNavigate` 同步清空 `profiler_state.scripts` 后，`JSCoverage resetOnNavigation=true` (#12) 通过，`suite_i` 实现 **38/38** 全绿，标志着 Puppeteer CP 8 大并发套件（`suite_c..j`）全部清零。
 - **`:nth-child(of S)` 与引号紧贴大小写标志**：在原生 `matcher.cp` 与 JS `selector.js` 同步拆解顶层 `of <selector-list>` 并按匹配兄弟过滤计数；`selector.js` 支持 `"..."i` 紧贴修饰符并修正 `getParentOrHost` 多层 ShadowRoot 穿透。
+
+### Phase 1005 (2026-12-02)
+- **`:has(:scope ...)` 锚点归位与 `evalOneEq` 严格模式误用消除**：`selector.js` `:has()` 将 `matchScope` 设为当前锚点 `el` 并扫描 `nextElementSibling`；`test_selectors_{css,text}.cp` 将 `evalOneEq` 改回 `.first().evaluate(...)` 匹配上游 `page.$eval` 语义，一次性打通 `batch15` 11 项用例。
+- **`e2e/batch63` 内存基线归零根因定位**：确认 `session.cp:6765` `Runtime.evaluate` 返回前无条件 `drainJobs()` 提前派发了 `MutationObserver` 微任务并清空 `st.records`，导致 `observed_delta` 归零。
