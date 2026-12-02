@@ -507,7 +507,7 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
         const sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(sess_ptr)) };
         const is_worker_ctx = unsafe { @intFromPtr(sess.ctx.raw_ctx) != @intFromPtr(ctx) };
         if (hook := g_http_req_hook) {
-            const buf = std.heap.c_allocator.alloc(u8, 524288) catch return jsNull();
+            const buf = std.heap.c_allocator.alloc(u8, 2097152) catch return jsNull();
             defer std.heap.c_allocator.free(buf);
             const n = hook(sess_ptr, url, method, post_data, content_type, headers_json, buf);
             if (is_worker_ctx) {
@@ -2566,17 +2566,63 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      }\n" ++
     "    }\n" ++
     "    var isHttp = absUrl.indexOf('http://') === 0 || absUrl.indexOf('https://') === 0;\n" ++
-    "    var body = null;\n" ++
+    "    var rawResp = null;\n" ++
     "    if (isHttp && typeof g.__capsurf_http_request === 'function') {\n" ++
-    "      body = g.__capsurf_http_request(absUrl, method, reqBody, contentType);\n" ++
+    "      rawResp = g.__capsurf_http_request(absUrl, method, reqBody, contentType);\n" ++
     "    }\n" ++
+    "    var meta = null;\n" ++
+    "    if (typeof rawResp === 'string' && rawResp.length > 0 && rawResp.charAt(0) === '{') {\n" ++
+    "      try {\n" ++
+    "        var parsedMeta = JSON.parse(rawResp);\n" ++
+    "        if (parsedMeta && typeof parsedMeta === 'object' && typeof parsedMeta.status === 'number' && typeof parsedMeta.bodyBase64 === 'string') {\n" ++
+    "          meta = parsedMeta;\n" ++
+    "        }\n" ++
+    "      } catch (e) {}\n" ++
+    "    }\n" ++
+    "    var sameOrig = true;\n" ++
+    "    try { sameOrig = (_creatorOrigin !== 'null' && new URL(absUrl).origin === _creatorOrigin); } catch (e) {}\n" ++
+    "    if (meta) {\n" ++
+    "      var binStr = '';\n" ++
+    "      try { binStr = meta.bodyBase64 ? (typeof atob === 'function' ? atob(meta.bodyBase64) : '') : ''; } catch (e) {}\n" ++
+    "      var u8 = new Uint8Array(binStr.length);\n" ++
+    "      for (var bi = 0; bi < binStr.length; bi++) u8[bi] = binStr.charCodeAt(bi) & 255;\n" ++
+    "      var mtxt = '';\n" ++
+    "      if (typeof TextDecoder === 'function') {\n" ++
+    "        try { mtxt = new TextDecoder('utf-8').decode(u8); } catch (e) { mtxt = binStr; }\n" ++
+    "      } else {\n" ++
+    "        mtxt = binStr;\n" ++
+    "      }\n" ++
+    "      var hdrMap = {};\n" ++
+    "      if (meta.headers && typeof meta.headers === 'object') {\n" ++
+    "        var hk = Object.keys(meta.headers);\n" ++
+    "        for (var hi = 0; hi < hk.length; hi++) hdrMap[String(hk[hi]).toLowerCase()] = String(meta.headers[hk[hi]]);\n" ++
+    "      }\n" ++
+    "      var st = meta.status;\n" ++
+    "      var stText = typeof meta.statusText === 'string' ? meta.statusText : '';\n" ++
+    "      var finalUrl = typeof meta.url === 'string' && meta.url ? meta.url : absUrl;\n" ++
+    "      return Promise.resolve({\n" ++
+    "        ok: st >= 200 && st < 300,\n" ++
+    "        status: st,\n" ++
+    "        statusText: stText,\n" ++
+    "        url: finalUrl,\n" ++
+    "        redirected: Boolean(meta.redirected),\n" ++
+    "        type: sameOrig ? 'basic' : 'cors',\n" ++
+    "        headers: {\n" ++
+    "          get: function(n) { var k = String(n).toLowerCase(); return Object.prototype.hasOwnProperty.call(hdrMap, k) ? hdrMap[k] : null; },\n" ++
+    "          has: function(n) { return Object.prototype.hasOwnProperty.call(hdrMap, String(n).toLowerCase()); },\n" ++
+    "          forEach: function(cb, thisArg) { var ks = Object.keys(hdrMap); for (var i = 0; i < ks.length; i++) cb.call(thisArg, hdrMap[ks[i]], ks[i], this); }\n" ++
+    "        },\n" ++
+    "        text: function() { return Promise.resolve(mtxt); },\n" ++
+    "        json: function() { return Promise.resolve(JSON.parse(mtxt)); },\n" ++
+    "        arrayBuffer: function() { return Promise.resolve(u8.slice(0).buffer); }\n" ++
+    "      });\n" ++
+    "    }\n" ++
+    "    var body = rawResp;\n" ++
     "    if (body === null || body === undefined) {\n" ++
     "      body = g.__capsurf_fixture_fetch(absUrl, '{}');\n" ++
     "    }\n" ++
     "    var hasBody = (body !== null && body !== undefined);\n" ++
     "    var txt = hasBody ? String(body) : '';\n" ++
-    "    var sameOrig = true;\n" ++
-    "    try { sameOrig = (_creatorOrigin !== 'null' && new URL(absUrl).origin === _creatorOrigin); } catch (e) {}\n" ++
     "    return Promise.resolve({\n" ++
     "      ok: hasBody, status: hasBody ? 200 : 404, statusText: hasBody ? 'OK' : 'Not Found', url: absUrl, type: sameOrig ? 'basic' : 'cors',\n" ++
     "      text: function() { return Promise.resolve(txt); },\n" ++

@@ -5086,3 +5086,8 @@
 ## Phase 1018 (2026-12-03)
 - `src/js/shim/events/dispatch.js`, `src/js/shim/window.js`, `src/js/shim/index.js`: 定义 `window.event` configurable/non-enumerable 访问器，支持 ShadowRoot 作用域屏蔽并在 `window.onerror` 期间保留当前事件（WPT `event-global.html` 转绿）。
 - `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `CSSKeyframesRule` (`appendRule`/`findRule`/`deleteRule`/索引) 与 `CSSKeyframeRule` (`keyText`/`style` `[PutForwards=cssText]`)，以及构造 `CSSStyleSheet` `insertRule` 禁止 `@import` 校验（WPT `CSSKeyframeRule.html` 与 `CSSKeyframesRule.html` 转绿，`/css/cssom/` 56 -> 58 PASS）。
+
+## Phase 1019 (2026-12-03)
+- `src/cdp/session.cp`, `src/cdp/session_hooks.cp`: `sessionHttpRequestHook` 移除非 2xx `-1` 截断并输出 `{status,statusText,url,redirected,headers,bodyBase64}`，`js_capsurf_http_request` 扩至 2MB 缓冲，Worker `fetch` 解包结构化响应。
+- `src/js/shim/window.js`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `fetchFn` 解析真实状态码/响应头与 `Uint8Array` body（`204`/`205`/`304` 传 `null`），`wrapFetchForHeaders` 移除 6 头硬编码白名单，`html-classes.js` 解包 `bodyBase64`；WPT `/fetch/` 前 40 项升至 **8/40 (4 -> 8)**，`e2e/cp/batch{33,73,74}` 零回归。
+- `test/pw/cp/batch7/test_page_autowaiting_basic.cp`: Case 10 接入 `page.lastCallLog()` 导航日志断言，`page_autowaiting_basic` 达成 **12/12 (100% PASS)**。

@@ -186,13 +186,15 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     }
 
     // 10. should report navigation in the log when clicking anchor
-    // GAP: requires __testHookAfterPointerAction and structured call-log error messages.
     if (shouldRunCase(case_filter, "10. should report navigation in the log when clicking anchor")) {
         let html_buf: [256]u8 = undefined;
         const html = std.fmt.bufPrint(&html_buf, "<a href=\"{s}\">click me</a>", .{frame_url}) catch "";
         page.setContent(html) catch {};
-        std.debug.print("[page_autowaiting_basic] GAP: __testHookAfterPointerAction & call-log error string not in playwright CP\n", .{});
-        checkCase(&passed, &failed, "10. should report navigation in the log when clicking anchor", false);
+        page.click("a") catch {};
+        * = waitForUrlContains(page, "/frames/", 2000);
+        const log_txt = page.lastCallLog();
+        const ok = std.mem.indexOf(u8, log_txt, "navigated to \"") != null && std.mem.indexOf(u8, log_txt, frame_url) != null;
+        checkCase(&passed, &failed, "10. should report navigation in the log when clicking anchor", ok);
     }
 
     // 11. should report and collapse log in action

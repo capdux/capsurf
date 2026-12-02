@@ -3981,3 +3981,8 @@
 - **技术要点**：
   1. `internalDispatch` 通过模块级 `_currentEvent` 维护 `window.event` accessor（替代普通属性赋值），并在 ShadowRoot 边界按规范屏蔽/恢复，且在 `reportListenerError` 期间保留当前事件供 `window.onerror` 读取。
   2. `CSSKeyframesRule` 补齐 `appendRule`/`deleteRule`/`findRule` 与索引同步，`CSSKeyframeRule` 补齐 `keyText` 校验与 `style` setter，构造样式表 `insertRule` 对 `@import` 抛出 `SyntaxError` DOMException。
+
+## Phase 1019: `fetch` 真实 HTTP 状态码与完整响应头通道 + `page_autowaiting_basic` 12/12
+- **技术要点**：
+  1. `sessionHttpRequestHook` 此前将非 2xx 状态码截断为 `-1` 并仅回传 body 字符串，`fetchFn` 被迫硬编码 `200 OK` 与 6 头白名单。改用 `formatHttpHeadersJson` + `bodyBase64` 透传后，WPT `/fetch/` 前 40 项立即翻倍至 **8/40**，且保留 `no-cors` opaque 与 CORS 预检边界使 `e2e/cp/batch33,73,74` 100% 零回归。
+  2. 验收 `cp_agy` 结单 `ActionabilityOptions.after_pointer_action_hook` 与 `Page.lastCallLog()`，`pw/batch7/page_autowaiting_basic` 达成 **12/12 (100% PASS)**。

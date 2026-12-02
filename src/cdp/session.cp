@@ -233,12 +233,32 @@ fn sessionHttpRequestHook(session_ptr: *void, url: []const u8, method: []const u
             fetch_res.redirect_hops,
         );
     }
-    if (fetch_res.status_code < 200 || fetch_res.status_code >= 300) return -1;
-    const n = @min(fetch_res.html.len, out_buf.len);
-    if (n > 0 && unsafe { @intFromPtr(fetch_res.html.ptr) != @intFromPtr(out_buf.ptr) }) {
-        std.mem.copyForwards(u8, out_buf[0..n], fetch_res.html[0..n]);
-    }
-    return @as(i64, @intCast(n));
+    if (fetch_res.status_code == 0) return -1;
+    const resp_url = if (fetch_res.final_url.len > 0) fetch_res.final_url else url;
+    const status_text = if (fetch_res.status_text.len > 0 && !(fetch_res.status_code != 200 && std.mem.eql(u8, fetch_res.status_text, "OK")))
+        fetch_res.status_text
+    else
+        httpStatusText(@as(u16, @intCast(@min(fetch_res.status_code, 65535))));
+    const hdrs_json = formatHttpHeadersJson(fetch_res.raw_headers, sess.allocator);
+    defer if (hdrs_json.len > 2) sess.allocator.free(hdrs_json);
+
+    let esc_url_buf: [2048]u8 = [0; 2048];
+    const esc_url = escapeJsonString(resp_url, &esc_url_buf);
+    let st_esc_buf: [128]u8 = [0; 128];
+    const st_esc = escapeJsonString(status_text, &st_esc_buf);
+    const redirected_str: []const u8 = if (fetch_res.redirect_count > 0) "true" else "false";
+
+    const enc_len = std.base64.standard.Encoder.calcSize(fetch_res.html.len);
+    const b64_buf = std.heap.c_allocator.alloc(u8, enc_len) catch return -1;
+    defer std.heap.c_allocator.free(b64_buf);
+    const b64_str = if (enc_len > 0) std.base64.standard.Encoder.encode(b64_buf, fetch_res.html) else "";
+
+    const out_json = std.fmt.bufPrint(
+        out_buf,
+        "{{\"status\":{d},\"statusText\":\"{s}\",\"url\":\"{s}\",\"redirected\":{s},\"headers\":{s},\"bodyBase64\":\"{s}\"}}",
+        .{ fetch_res.status_code, st_esc, esc_url, redirected_str, hdrs_json, b64_str },
+    ) catch return -1;
+    return @as(i64, @intCast(out_json.len));
 }
 
 fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, post_data: []const u8, content_type: []const u8, headers_json: []const u8, out_buf: []u8): i64 {

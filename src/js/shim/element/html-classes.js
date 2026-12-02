@@ -3291,7 +3291,30 @@ function installHtmlClasses(global) {
             ? globalThis.__capsurf_http_request(resolvedUrl, "GET", "", "", "{}")
             : (typeof globalThis.__capsurf_http_get === "function" ? globalThis.__capsurf_http_get(resolvedUrl) : null);
           if (body !== null && body !== undefined) {
-            return { html: String(body), charset: null };
+            let htmlStr = String(body);
+            let hdrCharset = null;
+            if (typeof body === "string" && body.length > 0 && body.charAt(0) === "{") {
+              try {
+                const meta = JSON.parse(body);
+                if (meta && typeof meta === "object" && typeof meta.status === "number" && typeof meta.bodyBase64 === "string") {
+                  const binStr = meta.bodyBase64 && typeof atob === "function" ? atob(meta.bodyBase64) : "";
+                  const u8 = new Uint8Array(binStr.length);
+                  for (let bi = 0; bi < binStr.length; bi++) u8[bi] = binStr.charCodeAt(bi) & 255;
+                  if (typeof TextDecoder === "function") {
+                    try { htmlStr = new TextDecoder("utf-8").decode(u8); } catch (e) { htmlStr = binStr; }
+                  } else {
+                    htmlStr = binStr;
+                  }
+                  if (meta.headers && typeof meta.headers === "object") {
+                    const ct = meta.headers["content-type"] || meta.headers["Content-Type"];
+                    if (ct && typeof global.__capsurf_extractCharsetFromContentType === "function") {
+                      hdrCharset = global.__capsurf_extractCharsetFromContentType(String(ct));
+                    }
+                  }
+                }
+              } catch (e) {}
+            }
+            return { html: htmlStr, charset: hdrCharset };
           }
         }
         throw err;

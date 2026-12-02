@@ -5995,6 +5995,46 @@ function installWindow(global) {
             _allowAnyStatus: true,
           }));
         }
+        let respMeta = null;
+        if (typeof realBody === "string" && realBody.length > 0 && realBody.charAt(0) === "{") {
+          try {
+            const parsedMeta = JSON.parse(realBody);
+            if (parsedMeta && typeof parsedMeta === "object" && typeof parsedMeta.status === "number" && typeof parsedMeta.bodyBase64 === "string") {
+              respMeta = parsedMeta;
+            }
+          } catch (e) {}
+        }
+        if (respMeta) {
+          const st = respMeta.status;
+          const stText = typeof respMeta.statusText === "string" ? respMeta.statusText : "";
+          const respUrl = (typeof respMeta.url === "string" && respMeta.url) ? respMeta.url : cleanFullUrl;
+          const respRedirected = Boolean(respMeta.redirected || isRedirected);
+          const respHeaders = (respMeta.headers && typeof respMeta.headers === "object") ? respMeta.headers : {};
+          const isNullBodyStatus = st === 204 || st === 205 || st === 304;
+          let respBody = null;
+          if (!isNullBodyStatus) {
+            const b64 = respMeta.bodyBase64;
+            if (b64.length > 0 && typeof atob === "function") {
+              const binStr = atob(b64);
+              const u8 = new Uint8Array(binStr.length);
+              for (let bi = 0; bi < binStr.length; bi++) {
+                u8[bi] = binStr.charCodeAt(bi) & 255;
+              }
+              respBody = u8;
+            } else {
+              respBody = new Uint8Array(0);
+            }
+          }
+          return Promise.resolve(makeFetchedResponse(respBody, {
+            status: st,
+            statusText: stText,
+            url: respUrl,
+            redirected: respRedirected,
+            headers: respHeaders,
+            type: isSameOrigin ? "basic" : "cors",
+            _allowAnyStatus: true,
+          }));
+        }
         return Promise.resolve(makeFetchedResponse(String(realBody), {
           status: 200,
           statusText: "OK",
@@ -6044,11 +6084,43 @@ function installWindow(global) {
             const origHdrs = res.headers;
             if (typeof Headers === "function") {
               const h = new Headers();
-              if (res.type !== "opaque" && res.type !== "opaqueredirect" && origHdrs && typeof origHdrs.get === "function") {
-                const common = ["content-type", "content-length", "cache-control", "location", "etag", "last-modified"];
-                for (let i = 0; i < common.length; i++) {
-                  const v = origHdrs.get(common[i]);
-                  if (v !== null && v !== undefined) h.set(common[i], String(v));
+              if (res.type !== "opaque" && res.type !== "opaqueredirect" && origHdrs) {
+                if (typeof origHdrs.forEach === "function") {
+                  origHdrs.forEach(function (v, k) {
+                    if (v !== null && v !== undefined) h.append(k, String(v));
+                  });
+                } else if (typeof origHdrs.entries === "function") {
+                  const it = origHdrs.entries();
+                  let step = it.next();
+                  while (!step.done) {
+                    const entry = step.value;
+                    if (entry && entry.length >= 2 && entry[1] !== null && entry[1] !== undefined) {
+                      h.append(entry[0], String(entry[1]));
+                    }
+                    step = it.next();
+                  }
+                } else if (typeof Symbol === "function" && Symbol.iterator && typeof origHdrs[Symbol.iterator] === "function") {
+                  const it = origHdrs[Symbol.iterator]();
+                  let step = it.next();
+                  while (!step.done) {
+                    const entry = step.value;
+                    if (entry && entry.length >= 2 && entry[1] !== null && entry[1] !== undefined) {
+                      h.append(entry[0], String(entry[1]));
+                    }
+                    step = it.next();
+                  }
+                } else if (typeof origHdrs === "object" && typeof origHdrs.get !== "function") {
+                  const ks = Object.keys(origHdrs);
+                  for (let i = 0; i < ks.length; i++) {
+                    const v = origHdrs[ks[i]];
+                    if (v !== null && v !== undefined) h.set(ks[i], String(v));
+                  }
+                } else if (typeof origHdrs.get === "function") {
+                  const common = ["content-type", "content-length", "cache-control", "location", "etag", "last-modified"];
+                  for (let i = 0; i < common.length; i++) {
+                    const v = origHdrs.get(common[i]);
+                    if (v !== null && v !== undefined) h.set(common[i], String(v));
+                  }
                 }
               }
               h._guard = "immutable";
