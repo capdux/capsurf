@@ -69913,7 +69913,7 @@
             get: function () {
               if (typeof activeWindowStack !== "undefined" && activeWindowStack.length > 0) {
                 const aw = activeWindowStack[activeWindowStack.length - 1];
-                if (aw && aw.document) return aw.document;
+                if (aw && aw !== global && aw.document) return aw.document;
               }
               return docRef;
             },

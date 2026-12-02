@@ -4786,6 +4786,7 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "font")) {
             let it = std.mem.tokenizeAny(u8, val, " \t\r\n");
             let found_size = false;
+            let expect_lh = false;
             let fam_pos: usize = 0;
             while (tok := it.next()) {
                 if (!found_size) {
@@ -4806,7 +4807,9 @@ pub struct ComputedStyle {
                             if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) _.font_size_px = fs;
                             found_size = true;
                         }
-                        if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, lh_str, " \t\r\n"), "normal")) {
+                        if (lh_str.len == 0) {
+                            expect_lh = true;
+                        } else if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, lh_str, " \t\r\n"), "normal")) {
                             if (_.tryClaimSlot(PROP_LINE_HEIGHT, weight)) {
                                 _.has_line_height = false;
                                 _.line_height_is_number = false;
@@ -4857,6 +4860,44 @@ pub struct ComputedStyle {
                                 _.line_height_px = 0.0;
                             }
                             found_size = true;
+                        }
+                    }
+                } else if (fam_pos == 0 && (expect_lh || std.mem.eql(u8, tok, "/") || std.mem.startsWith(u8, tok, "/"))) {
+                    if (std.mem.eql(u8, tok, "/")) {
+                        expect_lh = true;
+                        continue;
+                    }
+                    expect_lh = false;
+                    const lh_str = if (std.mem.startsWith(u8, tok, "/")) tok[1..] else tok;
+                    if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, lh_str, " \t\r\n"), "normal")) {
+                        if (_.tryClaimSlot(PROP_LINE_HEIGHT, weight)) {
+                            _.has_line_height = false;
+                            _.line_height_is_number = false;
+                            _.line_height_number = 0.0;
+                            _.line_height_px = 0.0;
+                        }
+                    } else if (lh_l := CssLength.parse(lh_str)) {
+                        let lh_px: f32 = 0.0;
+                        let is_num = false;
+                        let num_v: f32 = 0.0;
+                        if (lh_l.unit == CssUnit.Unitless) {
+                            is_num = true;
+                            num_v = @floatCast(lh_l.value);
+                            lh_px = _.font_size_px * num_v;
+                        } else if (lh_l.unit == CssUnit.Em) {
+                            const mult: f32 = @floatCast(lh_l.value);
+                            lh_px = _.font_size_px * mult;
+                        } else if (lh_l.unit == CssUnit.Percent) {
+                            const ratio: f32 = @floatCast(lh_l.value / 100.0);
+                            lh_px = _.font_size_px * ratio;
+                        } else {
+                            lh_px = @floatCast(lh_l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                        }
+                        if (_.tryClaimSlot(PROP_LINE_HEIGHT, weight)) {
+                            _.has_line_height = true;
+                            _.line_height_is_number = is_num;
+                            _.line_height_number = num_v;
+                            _.line_height_px = lh_px;
                         }
                     }
                 } else {

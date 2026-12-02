@@ -503,6 +503,20 @@ pub struct MockFixtures {
         req_ctx: (*const RequestContext)? = null,
         strip_credentials: bool = false,
     ): ([]const u8)? {
+        return MockFixtures.handleFixtureRequestWithBody(url, origin, user_agent, out_buf, cookie_jar, extra_headers, req_ctx, strip_credentials, "");
+    }
+
+    static fn handleFixtureRequestWithBody(
+        url: []const u8,
+        origin: []const u8,
+        user_agent: []const u8,
+        out_buf: []u8,
+        cookie_jar: (*CookieJar)? = null,
+        extra_headers: []const u8 = "",
+        req_ctx: (*const RequestContext)? = null,
+        strip_credentials: bool = false,
+        req_body: []const u8 = "",
+    ): ([]const u8)? {
         // 1. /echo-headers.json
         if (std.mem.indexOf(u8, url, "/echo-headers.json") != null) {
             const ua = if (user_agent.len == 0) "CapSurf/1.0.0" else user_agent;
@@ -1051,10 +1065,12 @@ pub struct MockFixtures {
             if (q_idx := std.mem.indexOfScalar(u8, url, '?')) {
                 query_str = url[q_idx..];
             }
+            const m_str: []const u8 = if (ctx := req_ctx) (if (ctx.method.len > 0) ctx.method else "GET") else "GET";
+            const ctype_str: []const u8 = if (std.ascii.eqlIgnoreCase(m_str, "POST") && req_body.len > 0) "application/x-www-form-urlencoded" else "";
             const res = std.fmt.bufPrint(
                 out_buf,
-                "<!doctype html><html><head><meta charset=\"utf-8\"><title>form-echo</title></head><body><div id=\"method\">GET</div><div id=\"ctype\"></div><div id=\"body\"></div><div id=\"query\">{s}</div></body></html>",
-                .{query_str},
+                "<!doctype html><html><head><meta charset=\"utf-8\"><title>form-echo</title></head><body><div id=\"method\">{s}</div><div id=\"ctype\">{s}</div><div id=\"body\">{s}</div><div id=\"query\">{s}</div></body></html>",
+                .{ m_str, ctype_str, req_body, query_str },
             ) catch return null;
             return res;
         }

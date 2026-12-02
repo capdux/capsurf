@@ -2214,6 +2214,7 @@ pub struct CdpPageSession {
     scroll_x: f32 = 0.0,
     scroll_y: f32 = 0.0,
     mouse_buttons: i32 = 0,
+    pointer_down_prevented: bool = false,
     has_last_mouse_pos: bool = false,
     last_mouse_x: f32 = 0.0,
     last_mouse_y: f32 = 0.0,
@@ -7300,7 +7301,9 @@ pub struct CdpPageSession {
             }
         }
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
-        const sheet = StyleSheet.parse(full_css, _.viewport_width, _.dark_color_scheme);
+        let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return error.OutOfMemory;
+        defer std.heap.c_allocator.destroy(sheet_ptr);
+        StyleSheet.parseInto(sheet_ptr, full_css, _.viewport_width, _.dark_color_scheme);
 
         let anim_nids: [64]u32 = [0; 64];
         let anim_orig_styles: [64][]const u8 = [""; 64];
@@ -7357,10 +7360,10 @@ pub struct CdpPageSession {
 
         let styles = _.allocator.alloc(ComputedStyle, count)?;
         defer _.allocator.free(styles);
-        Cascade.computeStyles(&_.doc, &sheet, styles, 16.0);
+        Cascade.computeStyles(&_.doc, sheet_ptr, styles, 16.0);
 
         _.layout.computeLayout(&_.doc, styles) catch {};
-        if (sheet.container_rule_count > 0) {
+        if (sheet_ptr.container_rule_count > 0) {
             let box_w = _.allocator.alloc(f32, count) catch null;
             let box_h = _.allocator.alloc(f32, count) catch null;
             defer if (box_w != null) _.allocator.free(box_w.?);
@@ -7374,7 +7377,7 @@ pub struct CdpPageSession {
                         box_w.?[bi] = br.width;
                         box_h.?[bi] = br.height;
                     }
-                    Cascade.computeStylesWithContainers(&_.doc, &sheet, styles, box_w.?, box_h.?, 16.0);
+                    Cascade.computeStylesWithContainers(&_.doc, sheet_ptr, styles, box_w.?, box_h.?, 16.0);
                     _.layout.computeLayout(&_.doc, styles) catch {};
                 }
             }
@@ -7567,8 +7570,10 @@ pub struct CdpPageSession {
                 const c_count = @max(@as(usize, 1), child_doc.nodeCount());
                 let c_styles = _.allocator.alloc(ComputedStyle, c_count) catch continue;
                 defer _.allocator.free(c_styles);
-                const c_sheet = StyleSheet.parse("", @as(f32, @floatFromInt(iw)), false);
-                Cascade.computeStyles(&child_doc, &c_sheet, c_styles, 16.0);
+                let c_sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch continue;
+                defer std.heap.c_allocator.destroy(c_sheet_ptr);
+                StyleSheet.parseInto(c_sheet_ptr, "", @as(f32, @floatFromInt(iw)), false);
+                Cascade.computeStyles(&child_doc, c_sheet_ptr, c_styles, 16.0);
                 c_layout.computeLayout(&child_doc, c_styles) catch {};
 
                 let c_rects = _.allocator.alloc(Rect, c_count) catch continue;

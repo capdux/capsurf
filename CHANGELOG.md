@@ -4883,3 +4883,10 @@
 - `src/cdp/input.cp`：`emitPendingNavigationEvents` 提前格式化 `capsurf-loader-{loader_seq + 1}` 对齐 `nextLoaderId`，使 `e2e/batch81` `input_navigation_reply` **4/4 PASS**。
 - `test/e2e/cp/batch81/test_e2e_inserted_script_bake.cp`：Case 5 使用两个独立 `browserContext` 隔离 bake 缓存，使 `inserted_script_bake` **9/9**（`batch81/` **15/15 100% PASS**）。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线（含 `batch50/` **14/15 PASS**）与日志。
+
+### Phase 986 (2026-12-02)
+- `src/cdp/session_hooks.cp`、`src/js/shim/window.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：将 `MAX_WORKER_SLOTS` 设为 `1`，并修复 `window.js` `global.document` getter 避免 `aw === global` 自递归栈溢出，使 `e2e/batch28` `dedicated_worker` **22/22**（`batch28/` **28/28 100% PASS**）。
+- `src/cdp/session.cp`：`captureSceneInternal` 中两处 `StyleSheet.parse` 改为 `StyleSheet.parseInto` 堆分配，消除默认 8MB 栈溢出崩溃，使 `e2e/batch41` 达成 **42/42 (100% PASS)**、`e2e/batch80` `inline_visibility_hidden` **1/1 PASS**。
+- `src/net/http_loader.cp`、`src/net/mock_fixtures.cp`：新增 `MockFixtures.handleFixtureRequestWithBody` 透传 POST `method` 与 `req_body` 给 `/form-echo`；`src/cdp/input.cp`、`src/cdp/session.cp`：`pointerdown` `defaultPrevented` 抑制同次按压内兼容鼠标事件；使 `e2e/batch48` 达成 **10/10 (100% PASS)**。
+- `src/css/cascade.cp`：`font` 简写解析支持带空格的 `/` 行高分隔符（如 `100px / 120px serif`），使 `e2e/batch80` `inline_svg_vertical_align` **2/2 PASS**（`batch80/` **4/7**）。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

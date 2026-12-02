@@ -3831,3 +3831,8 @@
 ### Phase 985 (2026-12-02)
 - **`anyerror` 与具名错误常量相等性陷阱 (`cp_eq`)**：`if (e == error.TruncatedHttpResponse)` 在 `e` 为 `anyerror` 时被 `cpc` lower 为 `cp_eq` 并在编译期因 `Ta != Tb` 返回 `false`；统一改用 `std.mem.eql(u8, @errorName(e), "TruncatedHttpResponse")` 后准确区分传输截断与 HTTP 错误。
 - **跨导航 `loaderId` 预对齐与 `TargetItem.url_buf` 扩容**：`Page.frameStartedNavigating` 必须在点击派发阶段就使用即将分配的 `loader_seq + 1`，才能与随后 `Page.frameNavigated` 的 `loaderId` 一致；`TargetItem.url_buf` 扩至 2048 字节后完整保留长 `data:` URL。
+
+### Phase 986 (2026-12-02)
+- **OOPIF Worker `postMessage` 与 `global.document` 自递归**：`dispatchPostMessage` 将 `global` 压入 `activeWindowStack` 后，若 `global.document` getter 再访问 `aw.document` 会无限递归；增加 `aw !== global` 守卫后解决。
+- **`captureSceneInternal` 堆分配 `StyleSheet` 防栈溢出**：Debug 模式下按值构造 `StyleSheet` 易超默认 8MB 线程栈，统一改为 `c_allocator.create(StyleSheet)` + `StyleSheet.parseInto`。
+- **Pointer/Mouse 兼容抑制与 `font` 简写空格 `/`**：`pointerdown` 被 `preventDefault()` 时记录 `pointer_down_prevented` 并抑制同周期 `mousedown`/`mousemove`/`mouseup`（保留 `click`）；`cascade.cp` 补齐 `font: <size> / <line-height> <family>` 解析，避免 `/` 混入 `font_family_buf`。

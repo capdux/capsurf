@@ -1037,10 +1037,10 @@ pub struct HttpLoader {
             let req_ctx = RequestContext {
                 initiator_origin: initiator_url,
                 top_level: true,
-                method: "GET",
+                method: if (method.len > 0) method else "GET",
             };
-            const ctx_ptr: (*const RequestContext)? = if (initiator_url.len > 0) &req_ctx else null;
-            if (fixture_res := MockFixtures.handleFixtureRequest(url, "", ua, out_buf, active_jar, extra, ctx_ptr, strip_credentials)) {
+            const ctx_ptr: (*const RequestContext)? = if (initiator_url.len > 0 || !std.ascii.eqlIgnoreCase(req_ctx.method, "GET")) &req_ctx else null;
+            if (fixture_res := MockFixtures.handleFixtureRequestWithBody(url, "", ua, out_buf, active_jar, extra, ctx_ptr, strip_credentials, post_data)) {
                 const st_code: u32 = if (std.mem.indexOf(u8, url, "/status-204") != null) 204 else 200;
                 return HttpLoaderResult{
                     status_code: st_code,
