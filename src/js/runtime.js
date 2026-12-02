@@ -6680,7 +6680,7 @@
           }
           if (bal > 0) tok = tok + ")".repeat(bal);
         }
-        if (/^calc\(\s*[+-]?(?:\d+\.?\d*|\.\d+)\s*\/\s*(?:max|min)?\(?[+-]?(?:\d+\.?\d*|\.\d+)(?:px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|in|pt|pc)\b/i.test(tok)) {
+        if (/^calc\(\s*[+-]?(?:\d+\.?\d*|\.\d+)\s*\/\s*(?:max|min)?\(?[+-]?(?:\d+\.?\d*|\.\d+)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|in|pt|pc)\b/i.test(tok)) {
           return false;
         }
         if (/^(?:calc|min|max|clamp)\(/i.test(tok) && hasInvalidCalcUnitMix(tok)) {
@@ -10050,139 +10050,252 @@
         }
         if (bal > 0) t = t + ")".repeat(bal);
       }
-      const m = /^calc\(\s*(.+)\s*\)$/i.exec(t);
-      if (!m) return t;
-      const ABS_PX = { px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 96 / 72, pc: 16 };
-      const src = m[1].trim();
-      if (!src) return t;
-      let pos = 0;
-      const skipWs = () => { while (pos < src.length && /\s/.test(src[pos])) pos++; };
+      const topM = /^(calc|min|max|clamp)\(\s*(.+)\s*\)$/i.exec(t);
+      if (!topM) return t;
+      const topFn = topM[1].toLowerCase();
+      const topSrc = topM[2].trim();
+      if (!topSrc) return t;
+
+      const UNIT_SCALE = {
+        px: ["px", 1], in: ["px", 96], cm: ["px", 96 / 2.54], mm: ["px", 96 / 25.4],
+        q: ["px", 96 / 101.6], pt: ["px", 96 / 72], pc: ["px", 16],
+        deg: ["deg", 1], rad: ["deg", 180 / Math.PI], grad: ["deg", 0.9], turn: ["deg", 360],
+        s: ["s", 1], ms: ["s", 0.001],
+        hz: ["hz", 1], khz: ["hz", 1000],
+        dppx: ["dppx", 1], x: ["dppx", 1], dpi: ["dppx", 1 / 96], dpcm: ["dppx", 2.54 / 96]
+      };
+
       const addMaps = (a, b, sgn) => {
         const res = new Map(a);
         for (const [u, v] of b.entries()) res.set(u, (res.get(u) || 0) + sgn * v);
         return res;
       };
-      const mulMaps = (a, b) => {
-        if (a.size === 1 && a.has("")) {
-          const k = a.get("");
-          const res = new Map();
-          for (const [u, v] of b.entries()) res.set(u, k * v);
-          return res;
-        }
-        if (b.size === 1 && b.has("")) {
-          const k = b.get("");
-          const res = new Map();
-          for (const [u, v] of a.entries()) res.set(u, v * k);
-          return res;
-        }
-        return null;
-      };
-      const parseExpr = () => {
-        let left = parseTerm();
-        if (!left) return null;
-        while (true) {
-          skipWs();
-          const op = src[pos];
-          if (op !== "+" && op !== "-") break;
-          pos++;
-          const right = parseTerm();
-          if (!right) return null;
-          left = addMaps(left, right, op === "-" ? -1 : 1);
-        }
-        return left;
-      };
-      const parseTerm = () => {
-        let left = parseFactor();
-        if (!left) return null;
-        while (true) {
-          skipWs();
-          const op = src[pos];
-          if (op !== "*" && op !== "/") break;
-          pos++;
-          const right = parseFactor();
-          if (!right) return null;
-          if (op === "*") {
-            left = mulMaps(left, right);
-            if (!left) return null;
-          } else {
-            if (right.size !== 1 || !right.has("")) return null;
-            const d = right.get("");
-            if (d === 0 || !isFinite(d)) return null;
-            const res = new Map();
-            for (const [u, v] of left.entries()) res.set(u, v / d);
-            left = res;
-          }
-        }
-        return left;
-      };
-      const parseFactor = () => {
-        skipWs();
-        if (src.slice(pos, pos + 5).toLowerCase() === "calc(") {
-          pos += 4;
-        }
-        if (src[pos] === "(") {
-          pos++;
-          const inner = parseExpr();
-          skipWs();
-          if (src[pos] !== ")") return null;
-          pos++;
-          return inner;
-        }
-        const nm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)/i.exec(src.slice(pos));
-        if (!nm) return null;
-        pos += nm[0].length;
-        const val = Number(nm[1]);
-        if (!isFinite(val)) return null;
-        let unit = (nm[2] || "").toLowerCase();
-        let scaled = val;
-        if (Object.prototype.hasOwnProperty.call(ABS_PX, unit)) {
-          scaled = val * ABS_PX[unit];
-          unit = "px";
-        }
+      const scaleMap = (m, k) => {
         const res = new Map();
-        res.set(unit, scaled);
+        for (const [u, v] of m.entries()) res.set(u, v * k);
         return res;
       };
-      const combined = parseExpr();
-      skipWs();
-      if (!combined || pos !== src.length) {
-        if (src[0] === "(") {
-          let d = 0, i = 0;
-          for (; i < src.length; i++) {
-            if (src[i] === "(") d++;
-            else if (src[i] === ")") { d--; if (d === 0) break; }
+      const mulMaps = (a, b) => {
+        if (a.size === 1 && a.has("")) return scaleMap(b, a.get(""));
+        if (b.size === 1 && b.has("")) return scaleMap(a, b.get(""));
+        return null;
+      };
+      const getSingleUnit = (m) => {
+        if (!m || m.size !== 1) return null;
+        const first = m.entries().next().value;
+        return { unit: first[0], val: first[1] };
+      };
+      const formatLinearMap = (combined, wrapCalc) => {
+        const entries = [];
+        for (const [u, v] of combined.entries()) {
+          const r = Number(v.toFixed(6));
+          if (r !== 0 || combined.size === 1 || u === "%" || u === "px" || u === "deg") entries.push({ unit: u, val: r });
+        }
+        if (entries.length === 0) entries.push({ unit: combined.has("px") ? "px" : "", val: 0 });
+        entries.sort((a, b) => {
+          const ra = a.unit === "" ? 0 : (a.unit === "%" ? 1 : 2);
+          const rb = b.unit === "" ? 0 : (b.unit === "%" ? 1 : 2);
+          if (ra !== rb) return ra - rb;
+          return a.unit < b.unit ? -1 : (a.unit > b.unit ? 1 : 0);
+        });
+        let out = "";
+        for (let i = 0; i < entries.length; i++) {
+          const e = entries[i];
+          const absMag = String(Math.abs(e.val)) + e.unit;
+          if (i === 0) out += (e.val < 0 ? "-" : "") + absMag;
+          else out += (e.val < 0 ? " - " : " + ") + absMag;
+        }
+        return wrapCalc ? ("calc(" + out + ")") : out;
+      };
+
+      const parseLinearSrc = (src) => {
+        let pos = 0;
+        const skipWs = () => { while (pos < src.length && /\s/.test(src[pos])) pos++; };
+        const parseExpr = () => {
+          let left = parseTerm();
+          if (!left) return null;
+          while (true) {
+            skipWs();
+            const op = src[pos];
+            if (op !== "+" && op !== "-") break;
+            pos++;
+            const right = parseTerm();
+            if (!right) return null;
+            left = addMaps(left, right, op === "-" ? -1 : 1);
           }
-          if (d === 0 && i < src.length - 1) {
-            const leftExpr = src.slice(0, i + 1);
-            const rightRest = src.slice(i + 1).trim();
-            const rm = /^\*\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)$/i.exec(rightRest);
-            if (rm) {
-              return "calc(" + Number(rm[1]) + " * " + leftExpr + ")";
+          return left;
+        };
+        const parseTerm = () => {
+          let left = parseFactor();
+          if (!left) return null;
+          while (true) {
+            skipWs();
+            const op = src[pos];
+            if (op !== "*" && op !== "/") break;
+            pos++;
+            const right = parseFactor();
+            if (!right) return null;
+            if (op === "*") {
+              left = mulMaps(left, right);
+              if (!left) return null;
+            } else {
+              if (right.size !== 1 || !right.has("")) return null;
+              const d = right.get("");
+              if (d === 0 || !isFinite(d)) return null;
+              left = scaleMap(left, 1 / d);
             }
           }
+          return left;
+        };
+        const parseFactor = () => {
+          skipWs();
+          if (pos >= src.length) return null;
+          if ((src[pos] === "+" || src[pos] === "-") && !/^[+-]?(?:\d|\.)/.test(src.slice(pos))) {
+            const sgn = src[pos++] === "-" ? -1 : 1;
+            const inner = parseFactor();
+            return inner ? scaleMap(inner, sgn) : null;
+          }
+          const fnM = /^(calc|min|max|clamp|abs|sign)\s*\(/i.exec(src.slice(pos));
+          if (fnM) {
+            const fn = fnM[1].toLowerCase();
+            pos += fnM[0].length;
+            const args = [];
+            while (pos < src.length) {
+              const arg = parseExpr();
+              if (!arg) return null;
+              args.push(arg);
+              skipWs();
+              if (src[pos] === ",") { pos++; continue; }
+              if (src[pos] === ")") { pos++; break; }
+              return null;
+            }
+            if (fn === "calc") return args.length === 1 ? args[0] : null;
+            if (fn === "abs") {
+              if (args.length !== 1) return null;
+              const su = getSingleUnit(args[0]);
+              if (!su) return null;
+              return new Map([[su.unit, Math.abs(su.val)]]);
+            }
+            if (fn === "sign") {
+              if (args.length !== 1) return null;
+              const su = getSingleUnit(args[0]);
+              if (!su) return null;
+              return new Map([["", su.val > 0 ? 1 : (su.val < 0 ? -1 : 0)]]);
+            }
+            if (fn === "min" || fn === "max" || fn === "clamp") {
+              if (args.length === 0) return null;
+              if (fn === "clamp" && args.length !== 3) return null;
+              const first = getSingleUnit(args[0]);
+              if (!first) return null;
+              const vals = [first.val];
+              for (let ai = 1; ai < args.length; ai++) {
+                const s = getSingleUnit(args[ai]);
+                if (!s || s.unit !== first.unit) return null;
+                vals.push(s.val);
+              }
+              let r = null;
+              if (fn === "min") r = Math.min.apply(null, vals);
+              else if (fn === "max") r = Math.max.apply(null, vals);
+              else r = Math.max(vals[0], Math.min(vals[1], vals[2]));
+              return new Map([[first.unit, r]]);
+            }
+            return null;
+          }
+          if (src[pos] === "(") {
+            pos++;
+            const inner = parseExpr();
+            skipWs();
+            if (src[pos] !== ")") return null;
+            pos++;
+            return inner;
+          }
+          const nm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)/i.exec(src.slice(pos));
+          if (!nm) return null;
+          pos += nm[0].length;
+          const val = Number(nm[1]);
+          if (!isFinite(val)) return null;
+          let unit = (nm[2] || "").toLowerCase();
+          let scaled = val;
+          if (Object.prototype.hasOwnProperty.call(UNIT_SCALE, unit)) {
+            const info = UNIT_SCALE[unit];
+            unit = info[0];
+            scaled = val * info[1];
+          }
+          const res = new Map();
+          res.set(unit, scaled);
+          return res;
+        };
+        const combined = parseExpr();
+        skipWs();
+        if (!combined || pos !== src.length) return null;
+        return combined;
+      };
+
+      if (topFn === "calc") {
+        const combined = parseLinearSrc(topSrc);
+        if (!combined) {
+          if (topSrc[0] === "(") {
+            let d = 0, i = 0;
+            for (; i < topSrc.length; i++) {
+              if (topSrc[i] === "(") d++;
+              else if (topSrc[i] === ")") { d--; if (d === 0) break; }
+            }
+            if (d === 0 && i < topSrc.length - 1) {
+              const leftExpr = topSrc.slice(0, i + 1);
+              const rightRest = topSrc.slice(i + 1).trim();
+              const rm = /^\*\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)$/i.exec(rightRest);
+              if (rm) {
+                return "calc(" + Number(rm[1]) + " * " + leftExpr + ")";
+              }
+            }
+          }
+          return t;
         }
-        return t;
+        return formatLinearMap(combined, true);
       }
-      const entries = [];
-      for (const [u, v] of combined.entries()) {
-        const r = Number(v.toFixed(6));
-        if (r !== 0 || combined.size === 1 || u === "%" || u === "px" || u === "deg") entries.push({ unit: u, val: r });
+
+      // min(), max(), clamp(): try full simplification to a single calc(...) first
+      const args = splitTopLevelComma(topSrc);
+      if (args.length === 0 || (topFn === "clamp" && args.length !== 3)) return t;
+      const parsedArgs = [];
+      let allSameSingle = true;
+      let commonUnit = null;
+      for (let ai = 0; ai < args.length; ai++) {
+        const pm = parseLinearSrc(args[ai].trim());
+        parsedArgs.push(pm);
+        const su = getSingleUnit(pm);
+        if (!su) {
+          allSameSingle = false;
+        } else if (commonUnit === null) {
+          commonUnit = su.unit;
+        } else if (su.unit !== commonUnit) {
+          allSameSingle = false;
+        }
       }
-      if (entries.length === 0) entries.push({ unit: combined.has("px") ? "px" : "", val: 0 });
-      entries.sort((a, b) => {
-        const ra = a.unit === "" ? 0 : (a.unit === "%" ? 1 : 2);
-        const rb = b.unit === "" ? 0 : (b.unit === "%" ? 1 : 2);
-        if (ra !== rb) return ra - rb;
-        return a.unit < b.unit ? -1 : (a.unit > b.unit ? 1 : 0);
+      if (allSameSingle && commonUnit !== null) {
+        const vals = parsedArgs.map((pm) => getSingleUnit(pm).val);
+        let r = null;
+        if (topFn === "min") r = Math.min.apply(null, vals);
+        else if (topFn === "max") r = Math.max.apply(null, vals);
+        else r = Math.max(vals[0], Math.min(vals[1], vals[2]));
+        if (r !== null && isFinite(r)) {
+          const resMap = new Map([[commonUnit, r]]);
+          return formatLinearMap(resMap, true);
+        }
+      }
+      // Partial simplification for each argument in min/max/clamp
+      const normArgs = args.map((a, idx) => {
+        const tr = a.trim();
+        const pm = parsedArgs[idx];
+        if (pm) return formatLinearMap(pm, false);
+        if (/^(?:calc|min|max|clamp)\(/i.test(tr)) {
+          const sub = canonicalizeCalcToken(tr);
+          if (/^calc\((.+)\)$/i.test(sub)) return sub.slice(5, -1).trim();
+          return sub;
+        }
+        return tr;
       });
-      let out = "";
-      for (let i = 0; i < entries.length; i++) {
-        const e = entries[i];
-        const absMag = String(Math.abs(e.val)) + e.unit;
-        if (i === 0) out += (e.val < 0 ? "-" : "") + absMag;
-        else out += (e.val < 0 ? " - " : " + ") + absMag;
-      }
-      return "calc(" + out + ")";
+      return topFn + "(" + normArgs.join(", ") + ")";
     }
 
     function canonicalizeDisplayValue(raw) {
@@ -10336,7 +10449,7 @@
       }
       if (ZERO_PX_PROPS.has(key)) {
         if (s === "0" || s === "+0" || s === "-0") return "0px";
-        if (/^calc\(/i.test(s)) return canonicalizeCalcToken(s);
+        if (/^(?:calc|min|max|clamp)\(/i.test(s)) return canonicalizeCalcToken(s);
       }
       if (key === "background-position") {
         return splitTopLevelComma(s).map((layer) => normalizePositionLayer(layer.trim(), false)).join(", ");
@@ -10606,7 +10719,7 @@
           const t = parts[i], tl = t.toLowerCase();
           if (STY.has(tl)) st = tl;
           else if (tl === "thin" || tl === "medium" || tl === "thick" || tl === "hairline" || /^[+-]?(?:\d|\.)/.test(tl) || /^(?:calc|min|max|clamp)\(/i.test(tl)) {
-            w = (tl === "0" || tl === "+0" || tl === "-0") ? "0px" : (/^calc\(/i.test(t) ? canonicalizeCalcToken(t) : t);
+            w = (tl === "0" || tl === "+0" || tl === "-0") ? "0px" : (/^(?:calc|min|max|clamp)\(/i.test(t) ? canonicalizeCalcToken(t) : t);
           } else c = (key === "outline" && tl === "invert") ? "invert" : t;
         }
         if (key === "outline") {
@@ -11672,7 +11785,7 @@
       if (key === "shape-margin") {
         const tl = s.trim();
         if (tl === "0" || tl === "+0") return "0px";
-        if (/^calc\(/i.test(tl)) return canonicalizeCalcToken(tl);
+        if (/^(?:calc|min|max|clamp)\(/i.test(tl)) return canonicalizeCalcToken(tl);
         return tl.replace(/^\+/, "").replace(/^(-?)\.(\d)/, "$10.$2");
       }
       if (key === "scroll-snap-type") {
@@ -12923,7 +13036,7 @@
           const t = p[i], tl = t.toLowerCase();
           if (STY.has(tl)) st = tl;
           else if (tl === "thin" || tl === "medium" || tl === "thick" || tl === "hairline" || /^[+-]?(?:\d|\.)/.test(tl) || /^(?:calc|min|max|clamp)\(/i.test(tl)) {
-            w = (tl === "0" || tl === "+0" || tl === "-0") ? "0px" : (/^calc\(/i.test(t) ? canonicalizeCalcToken(t) : t);
+            w = (tl === "0" || tl === "+0" || tl === "-0") ? "0px" : (/^(?:calc|min|max|clamp)\(/i.test(t) ? canonicalizeCalcToken(t) : t);
           } else c = (key === "outline" && tl === "invert") ? "invert" : t;
         }
         if (key !== "border") return [[key + "-width", w], [key + "-style", st], [key + "-color", c]];
@@ -12947,7 +13060,7 @@
           const t = p[i], tl = t.toLowerCase();
           if (STY.has(tl)) st = tl;
           else if (tl === "thin" || tl === "medium" || tl === "thick" || tl === "hairline" || /^[+-]?(?:\d|\.)/.test(tl) || /^(?:calc|min|max|clamp)\(/i.test(tl)) {
-            w = (tl === "0" || tl === "+0" || tl === "-0") ? "0px" : (/^calc\(/i.test(t) ? canonicalizeCalcToken(t) : t);
+            w = (tl === "0" || tl === "+0" || tl === "-0") ? "0px" : (/^(?:calc|min|max|clamp)\(/i.test(t) ? canonicalizeCalcToken(t) : t);
           } else c = (key === "outline" && tl === "invert") ? "invert" : t;
         }
         return [[key + "-width", w], [key + "-style", st], [key + "-color", c]];
@@ -13082,7 +13195,7 @@
           const t = p[i], tl = t.toLowerCase();
           if (STY.has(tl)) st = tl;
           else if (tl === "thin" || tl === "medium" || tl === "thick" || tl === "hairline" || /^[+-]?(?:\d|\.)/.test(tl) || /^(?:calc|min|max|clamp)\(/i.test(tl)) {
-            w = (tl === "0" || tl === "+0" || tl === "-0") ? "0px" : (/^calc\(/i.test(t) ? canonicalizeCalcToken(t) : t);
+            w = (tl === "0" || tl === "+0" || tl === "-0") ? "0px" : (/^(?:calc|min|max|clamp)\(/i.test(t) ? canonicalizeCalcToken(t) : t);
           } else c = (key === "outline" && tl === "invert") ? "invert" : t;
         }
         if (key === "border-block" || key === "border-inline") {
@@ -61224,7 +61337,7 @@
           } else {
           const parts = splitCssTopLevelWhitespace(val);
           const isNum = (s) => /^[+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s) ||
-            (/^(?:calc|min|max|clamp)\(/i.test(s) && !/(?:px|em|rem|ex|ch|vw|vh|cqw|cqh|cqi|cqb|cqmin|cqmax|vmin|vmax|cm|mm|q|in|pt|pc|%)/i.test(s.replace(/sign\([^()]+\)/gi, "")));
+            (/^(?:calc|min|max|clamp)\(/i.test(s) && !/(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|vmin|vmax|cm|mm|q|in|pt|pc|%)/i.test(s.replace(/sign\([^()]+\)/gi, "")));
           if (parts.length === 1 && parts[0].toLowerCase() === "none") {
             setDecl("flex-grow", "0", isImp);
             setDecl("flex-shrink", "0", isImp);
@@ -62907,24 +63020,49 @@
       if (!s) return null;
       if (s === "0") return 0;
 
+      function getRootFontSize() {
+        let rFs = 16;
+        if (!evalCssLengthExpr._inRootFs && typeof document !== "undefined" && document && document.documentElement && document.documentElement.nodeType === 1) {
+          evalCssLengthExpr._inRootFs = true;
+          try {
+            const rMap = collectRawComputedMap(document.documentElement, "");
+            const rRaw = (rMap.get("font-size") || "16px").trim();
+            const rVal = evalCssLengthExpr(rRaw, 16, 16, 19.2);
+            if (rVal !== null && rVal > 0) rFs = rVal;
+          } catch (e) {}
+          evalCssLengthExpr._inRootFs = false;
+        }
+        return rFs;
+      }
+
+      function getRootLineHeightPx() {
+        const rFs = getRootFontSize();
+        let rLh = rFs * 1.2;
+        if (!evalCssLengthExpr._inRootLh && typeof document !== "undefined" && document && document.documentElement && document.documentElement.nodeType === 1) {
+          evalCssLengthExpr._inRootLh = true;
+          try {
+            const rMap = collectRawComputedMap(document.documentElement, "");
+            const rLhRaw = (rMap.get("line-height") || "normal").trim().toLowerCase();
+            if (rLhRaw && rLhRaw !== "normal") {
+              if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(rLhRaw)) {
+                const n = Number(rLhRaw);
+                if (isFinite(n) && n >= 0) rLh = n * rFs;
+              } else {
+                const v = evalCssLengthExpr(rLhRaw, rFs, rFs, rFs * 1.2);
+                if (v !== null && isFinite(v) && v >= 0) rLh = v;
+              }
+            }
+          } catch (e) {}
+          evalCssLengthExpr._inRootLh = false;
+        }
+        return rLh;
+      }
+
       function resolveUnitPx(num, unit) {
         if (unit === "px" || unit === "") return num;
         if (unit === "%") return refPx !== null ? (num / 100) * refPx : null;
         if (unit === "em") return num * (fontSizePx || 16);
-        if (unit === "rem") {
-          let rFs = 16;
-          if (!evalCssLengthExpr._inRootFs && typeof document !== "undefined" && document && document.documentElement && document.documentElement.nodeType === 1) {
-            evalCssLengthExpr._inRootFs = true;
-            try {
-              const rMap = collectRawComputedMap(document.documentElement, "");
-              const rRaw = (rMap.get("font-size") || "16px").trim();
-              const rVal = evalCssLengthExpr(rRaw, 16, 16, 19.2);
-              if (rVal !== null && rVal > 0) rFs = rVal;
-            } catch (e) {}
-            evalCssLengthExpr._inRootFs = false;
-          }
-          return num * rFs;
-        }
+        if (unit === "rem") return num * getRootFontSize();
         if (unit === "pt") return num * (96 / 72);
         if (unit === "pc") return num * 16;
         if (unit === "in") return num * 96;
@@ -62933,25 +63071,37 @@
         if (unit === "q") return num * (96 / 101.6);
         const _vw = (typeof global.innerWidth === "number" && global.innerWidth > 0) ? global.innerWidth : 800;
         const _vh = (typeof global.innerHeight === "number" && global.innerHeight > 0) ? global.innerHeight : 600;
-        if (unit === "vw") return (num / 100) * _vw;
-        if (unit === "vh") return (num / 100) * _vh;
+        if (unit === "vw" || unit === "vi" || unit === "svw" || unit === "lvw" || unit === "dvw") return (num / 100) * _vw;
+        if (unit === "vh" || unit === "vb" || unit === "svh" || unit === "lvh" || unit === "dvh") return (num / 100) * _vh;
         if (unit === "vmin") return (num / 100) * Math.min(_vw, _vh);
         if (unit === "vmax") return (num / 100) * Math.max(_vw, _vh);
         if (unit === "ex") return num * (fontSizePx || 16) * 0.8;
-        if (unit === "cqw" || unit === "cqi" || unit === "cqh" || unit === "cqb") return num;
+        if (unit === "rex") return num * getRootFontSize() * 0.8;
+        if (unit === "cap") return num * (fontSizePx || 16) * 0.7;
+        if (unit === "rcap") return num * getRootFontSize() * 0.7;
+        if (unit === "ic") return num * (fontSizePx || 16);
+        if (unit === "ric") return num * getRootFontSize();
+        if (unit === "cqw" || unit === "cqi" || unit === "cqh" || unit === "cqb" || unit === "cqmin" || unit === "cqmax") return num;
         if (unit === "ch") {
           const cw = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_w === "number" && globalThis.__capsurf_tty_cell_w > 0) ? globalThis.__capsurf_tty_cell_w : 8;
           return num * cw;
         }
+        if (unit === "rch") {
+          const cw = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_w === "number" && globalThis.__capsurf_tty_cell_w > 0) ? globalThis.__capsurf_tty_cell_w : (getRootFontSize() * 0.5);
+          return num * cw;
+        }
         if (unit === "lh") {
-          const ch = (typeof lhPx === "number" && lhPx > 0) ? lhPx : ((typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_h === "number" && globalThis.__capsurf_tty_cell_h > 0) ? globalThis.__capsurf_tty_cell_h : 17);
+          const ch = (typeof lhPx === "number" && lhPx > 0) ? lhPx : ((typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_h === "number" && globalThis.__capsurf_tty_cell_h > 0) ? globalThis.__capsurf_tty_cell_h : ((fontSizePx || 16) * 1.2));
           return num * ch;
+        }
+        if (unit === "rlh") {
+          return num * getRootLineHeightPx();
         }
         return null;
       }
 
       // Fast path for simple length/percentage
-      const simple = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vmin|vmax|ex|ch|lh|cqw|cqi|cqh|cqb)?$/i);
+      const simple = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)?$/i);
       if (simple) {
         return resolveUnitPx(parseFloat(simple[1]), (simple[2] || "").toLowerCase());
       }
@@ -62960,7 +63110,7 @@
       if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_eval_css_math === "function" &&
           (/\b(?:round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp|pi|infinity|nan)\b|\be\b/i.test(s))) {
         let hasUnresolvedUnit = false;
-        let norm = s.replace(/;+$/, "").replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vmin|vmax|ex|ch|lh|cqw|cqi|cqh|cqb)\b/gi, (m, n, u) => {
+        let norm = s.replace(/;+$/, "").replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|(?:px|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)\b)/gi, (m, n, u) => {
           const px = resolveUnitPx(parseFloat(n), u.toLowerCase());
           if (px === null) { hasUnresolvedUnit = true; return m; }
           return String(px);
@@ -63015,6 +63165,11 @@
       function parsePrimary() {
         skipWs();
         if (pos >= len) return null;
+        if ((s[pos] === "+" || s[pos] === "-") && !/^[+-]?(?:\d|\.)/.test(s.slice(pos))) {
+          const sign = s[pos++] === "-" ? -1 : 1;
+          const v = parsePrimary();
+          return v === null ? null : sign * v;
+        }
         if (s[pos] === "(") {
           pos++;
           const v = parseAddSub();
@@ -63054,7 +63209,7 @@
           }
         }
         // Number + optional unit
-        const numMatch = s.slice(pos).match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|ch|lh|cqw|cqi|cqh|cqb)?/i);
+        const numMatch = s.slice(pos).match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)?/i);
         if (numMatch) {
           pos += numMatch[0].length;
           return resolveUnitPx(parseFloat(numMatch[1]), (numMatch[2] || "").toLowerCase());
@@ -63744,7 +63899,7 @@
               if (px !== null) return formatCssPx(nonNeg ? Math.max(0, px) : px);
             }
           }
-          if (tl.endsWith("em") || tl.endsWith("px") || tl.endsWith("rem") || tl.endsWith("lh")) {
+          if (/(?:em|px|rem|lh|rlh|ex|rex|ch|rch|ic|ric|cap|rcap|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|pt|pc|in|cm|mm|q)$/i.test(tl)) {
             const lhRawV = (computedMap.get("line-height") || "").trim().toLowerCase();
             let elLh = fontSize * 1.2;
             if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(lhRawV)) elLh = Number(lhRawV) * fontSize;
@@ -64662,7 +64817,7 @@
         if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(lhExpr)) {
           const lhNum = Number(lhExpr);
           if (isFinite(lhNum)) computedMap.set("line-height", formatCssPx(Math.max(0, lhNum * fontSize)));
-        } else if (/^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i.test(lhExpr) && !/(?:px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc|%)/i.test(lhExpr)) {
+        } else if (/^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i.test(lhExpr) && !/(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)/i.test(lhExpr)) {
           const lhNum = evalCssLengthExpr(lhExpr, fontSize, fontSize);
           if (lhNum !== null && isFinite(lhNum)) {
             computedMap.set("line-height", formatCssPx(Math.max(0, lhNum * fontSize)));
@@ -67272,7 +67427,7 @@
           const rawOut = [];
           const resolveGridTrack = (t) => {
             if (t === "0" || t === "+0" || t === "-0") return "0px";
-            if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|cm|mm|in|pt|pc|q|vw|vh|%)$/i.test(t) || /^(?:calc|min|max|clamp)\(/i.test(t)) {
+            if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cm|mm|in|pt|pc|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|%)$/i.test(t) || /^(?:calc|min|max|clamp)\(/i.test(t)) {
               if (!isGrid && t.endsWith("%")) return t;
               const px = evalCssLengthExpr(t, pctBase, fsG);
               if (px !== null && isFinite(px)) return formatCssPx(px);

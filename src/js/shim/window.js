@@ -8751,7 +8751,7 @@ function installWindow(global) {
         } else {
         const parts = splitCssTopLevelWhitespace(val);
         const isNum = (s) => /^[+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s) ||
-          (/^(?:calc|min|max|clamp)\(/i.test(s) && !/(?:px|em|rem|ex|ch|vw|vh|cqw|cqh|cqi|cqb|cqmin|cqmax|vmin|vmax|cm|mm|q|in|pt|pc|%)/i.test(s.replace(/sign\([^()]+\)/gi, "")));
+          (/^(?:calc|min|max|clamp)\(/i.test(s) && !/(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|vmin|vmax|cm|mm|q|in|pt|pc|%)/i.test(s.replace(/sign\([^()]+\)/gi, "")));
         if (parts.length === 1 && parts[0].toLowerCase() === "none") {
           setDecl("flex-grow", "0", isImp);
           setDecl("flex-shrink", "0", isImp);
@@ -10434,24 +10434,49 @@ function installWindow(global) {
     if (!s) return null;
     if (s === "0") return 0;
 
+    function getRootFontSize() {
+      let rFs = 16;
+      if (!evalCssLengthExpr._inRootFs && typeof document !== "undefined" && document && document.documentElement && document.documentElement.nodeType === 1) {
+        evalCssLengthExpr._inRootFs = true;
+        try {
+          const rMap = collectRawComputedMap(document.documentElement, "");
+          const rRaw = (rMap.get("font-size") || "16px").trim();
+          const rVal = evalCssLengthExpr(rRaw, 16, 16, 19.2);
+          if (rVal !== null && rVal > 0) rFs = rVal;
+        } catch (e) {}
+        evalCssLengthExpr._inRootFs = false;
+      }
+      return rFs;
+    }
+
+    function getRootLineHeightPx() {
+      const rFs = getRootFontSize();
+      let rLh = rFs * 1.2;
+      if (!evalCssLengthExpr._inRootLh && typeof document !== "undefined" && document && document.documentElement && document.documentElement.nodeType === 1) {
+        evalCssLengthExpr._inRootLh = true;
+        try {
+          const rMap = collectRawComputedMap(document.documentElement, "");
+          const rLhRaw = (rMap.get("line-height") || "normal").trim().toLowerCase();
+          if (rLhRaw && rLhRaw !== "normal") {
+            if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(rLhRaw)) {
+              const n = Number(rLhRaw);
+              if (isFinite(n) && n >= 0) rLh = n * rFs;
+            } else {
+              const v = evalCssLengthExpr(rLhRaw, rFs, rFs, rFs * 1.2);
+              if (v !== null && isFinite(v) && v >= 0) rLh = v;
+            }
+          }
+        } catch (e) {}
+        evalCssLengthExpr._inRootLh = false;
+      }
+      return rLh;
+    }
+
     function resolveUnitPx(num, unit) {
       if (unit === "px" || unit === "") return num;
       if (unit === "%") return refPx !== null ? (num / 100) * refPx : null;
       if (unit === "em") return num * (fontSizePx || 16);
-      if (unit === "rem") {
-        let rFs = 16;
-        if (!evalCssLengthExpr._inRootFs && typeof document !== "undefined" && document && document.documentElement && document.documentElement.nodeType === 1) {
-          evalCssLengthExpr._inRootFs = true;
-          try {
-            const rMap = collectRawComputedMap(document.documentElement, "");
-            const rRaw = (rMap.get("font-size") || "16px").trim();
-            const rVal = evalCssLengthExpr(rRaw, 16, 16, 19.2);
-            if (rVal !== null && rVal > 0) rFs = rVal;
-          } catch (e) {}
-          evalCssLengthExpr._inRootFs = false;
-        }
-        return num * rFs;
-      }
+      if (unit === "rem") return num * getRootFontSize();
       if (unit === "pt") return num * (96 / 72);
       if (unit === "pc") return num * 16;
       if (unit === "in") return num * 96;
@@ -10460,25 +10485,37 @@ function installWindow(global) {
       if (unit === "q") return num * (96 / 101.6);
       const _vw = (typeof global.innerWidth === "number" && global.innerWidth > 0) ? global.innerWidth : 800;
       const _vh = (typeof global.innerHeight === "number" && global.innerHeight > 0) ? global.innerHeight : 600;
-      if (unit === "vw") return (num / 100) * _vw;
-      if (unit === "vh") return (num / 100) * _vh;
+      if (unit === "vw" || unit === "vi" || unit === "svw" || unit === "lvw" || unit === "dvw") return (num / 100) * _vw;
+      if (unit === "vh" || unit === "vb" || unit === "svh" || unit === "lvh" || unit === "dvh") return (num / 100) * _vh;
       if (unit === "vmin") return (num / 100) * Math.min(_vw, _vh);
       if (unit === "vmax") return (num / 100) * Math.max(_vw, _vh);
       if (unit === "ex") return num * (fontSizePx || 16) * 0.8;
-      if (unit === "cqw" || unit === "cqi" || unit === "cqh" || unit === "cqb") return num;
+      if (unit === "rex") return num * getRootFontSize() * 0.8;
+      if (unit === "cap") return num * (fontSizePx || 16) * 0.7;
+      if (unit === "rcap") return num * getRootFontSize() * 0.7;
+      if (unit === "ic") return num * (fontSizePx || 16);
+      if (unit === "ric") return num * getRootFontSize();
+      if (unit === "cqw" || unit === "cqi" || unit === "cqh" || unit === "cqb" || unit === "cqmin" || unit === "cqmax") return num;
       if (unit === "ch") {
         const cw = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_w === "number" && globalThis.__capsurf_tty_cell_w > 0) ? globalThis.__capsurf_tty_cell_w : 8;
         return num * cw;
       }
+      if (unit === "rch") {
+        const cw = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_w === "number" && globalThis.__capsurf_tty_cell_w > 0) ? globalThis.__capsurf_tty_cell_w : (getRootFontSize() * 0.5);
+        return num * cw;
+      }
       if (unit === "lh") {
-        const ch = (typeof lhPx === "number" && lhPx > 0) ? lhPx : ((typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_h === "number" && globalThis.__capsurf_tty_cell_h > 0) ? globalThis.__capsurf_tty_cell_h : 17);
+        const ch = (typeof lhPx === "number" && lhPx > 0) ? lhPx : ((typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_h === "number" && globalThis.__capsurf_tty_cell_h > 0) ? globalThis.__capsurf_tty_cell_h : ((fontSizePx || 16) * 1.2));
         return num * ch;
+      }
+      if (unit === "rlh") {
+        return num * getRootLineHeightPx();
       }
       return null;
     }
 
     // Fast path for simple length/percentage
-    const simple = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vmin|vmax|ex|ch|lh|cqw|cqi|cqh|cqb)?$/i);
+    const simple = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)?$/i);
     if (simple) {
       return resolveUnitPx(parseFloat(simple[1]), (simple[2] || "").toLowerCase());
     }
@@ -10487,7 +10524,7 @@ function installWindow(global) {
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_eval_css_math === "function" &&
         (/\b(?:round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp|pi|infinity|nan)\b|\be\b/i.test(s))) {
       let hasUnresolvedUnit = false;
-      let norm = s.replace(/;+$/, "").replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vmin|vmax|ex|ch|lh|cqw|cqi|cqh|cqb)\b/gi, (m, n, u) => {
+      let norm = s.replace(/;+$/, "").replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|(?:px|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)\b)/gi, (m, n, u) => {
         const px = resolveUnitPx(parseFloat(n), u.toLowerCase());
         if (px === null) { hasUnresolvedUnit = true; return m; }
         return String(px);
@@ -10542,6 +10579,11 @@ function installWindow(global) {
     function parsePrimary() {
       skipWs();
       if (pos >= len) return null;
+      if ((s[pos] === "+" || s[pos] === "-") && !/^[+-]?(?:\d|\.)/.test(s.slice(pos))) {
+        const sign = s[pos++] === "-" ? -1 : 1;
+        const v = parsePrimary();
+        return v === null ? null : sign * v;
+      }
       if (s[pos] === "(") {
         pos++;
         const v = parseAddSub();
@@ -10581,7 +10623,7 @@ function installWindow(global) {
         }
       }
       // Number + optional unit
-      const numMatch = s.slice(pos).match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|ch|lh|cqw|cqi|cqh|cqb)?/i);
+      const numMatch = s.slice(pos).match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%|em|rem|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cqw|cqi|cqh|cqb|cqmin|cqmax)?/i);
       if (numMatch) {
         pos += numMatch[0].length;
         return resolveUnitPx(parseFloat(numMatch[1]), (numMatch[2] || "").toLowerCase());
@@ -11271,7 +11313,7 @@ function installWindow(global) {
             if (px !== null) return formatCssPx(nonNeg ? Math.max(0, px) : px);
           }
         }
-        if (tl.endsWith("em") || tl.endsWith("px") || tl.endsWith("rem") || tl.endsWith("lh")) {
+        if (/(?:em|px|rem|lh|rlh|ex|rex|ch|rch|ic|ric|cap|rcap|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|pt|pc|in|cm|mm|q)$/i.test(tl)) {
           const lhRawV = (computedMap.get("line-height") || "").trim().toLowerCase();
           let elLh = fontSize * 1.2;
           if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(lhRawV)) elLh = Number(lhRawV) * fontSize;
@@ -12189,7 +12231,7 @@ function installWindow(global) {
       if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(lhExpr)) {
         const lhNum = Number(lhExpr);
         if (isFinite(lhNum)) computedMap.set("line-height", formatCssPx(Math.max(0, lhNum * fontSize)));
-      } else if (/^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i.test(lhExpr) && !/(?:px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc|%)/i.test(lhExpr)) {
+      } else if (/^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i.test(lhExpr) && !/(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)/i.test(lhExpr)) {
         const lhNum = evalCssLengthExpr(lhExpr, fontSize, fontSize);
         if (lhNum !== null && isFinite(lhNum)) {
           computedMap.set("line-height", formatCssPx(Math.max(0, lhNum * fontSize)));
@@ -14799,7 +14841,7 @@ function installWindow(global) {
         const rawOut = [];
         const resolveGridTrack = (t) => {
           if (t === "0" || t === "+0" || t === "-0") return "0px";
-          if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|cm|mm|in|pt|pc|q|vw|vh|%)$/i.test(t) || /^(?:calc|min|max|clamp)\(/i.test(t)) {
+          if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cm|mm|in|pt|pc|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|%)$/i.test(t) || /^(?:calc|min|max|clamp)\(/i.test(t)) {
             if (!isGrid && t.endsWith("%")) return t;
             const px = evalCssLengthExpr(t, pctBase, fsG);
             if (px !== null && isFinite(px)) return formatCssPx(px);

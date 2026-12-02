@@ -5132,3 +5132,8 @@
 - `src/cdp/session_hooks.cp`, `src/js/shim/node-base.js`, `src/js/shim/cssom.js`: 记录并同步清理 `<link>` 镜像节点 `_capsurfLinkMirror`，`createStyleSheetListProxy`/`getDynamicLinkOverrides` 跳过断开/禁用及 ShadowRoot 边界外样式；新增 CSS Color 4 引擎 `_c4`，补齐全色域 `color-mix()`、`contrast-color()`、嵌套 `currentcolor` 与非 sRGB `resolveRelativeColor`。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 286 chunks。
 - `GEMINI.md`: 固化第 11.30–11.31 节（`cpc brief` 串行防竞态、`test_bak/` 隔离、ad-hoc 探针双层硬超时与 `task_queue.py` 提交规范）。
+
+## Phase 1030 (2026-12-03)
+- `src/js/shim/window.js`: 在 `evalCssLengthExpr` 新增 `getRootFontSize()`/`getRootLineHeightPx()`，补齐 `rlh`/`ic`/`ric`/`cap`/`rcap`/`rex`/`rch`/`vi`/`vb`/`sv*`/`lv*`/`dv*`/`cqmin`/`cqmax` 单位求值，修复 `norm` 正则 `%` 匹配及 `parsePrimary()` 一元 `+`/`-`。
+- `src/js/shim/cssom.js`: 增强 `canonicalizeCalcToken(t)` 与 `isValidLenPct`/`normalizeCssSpecifiedValue`，支持嵌套 `min()`/`max()`/`clamp()`/`abs()`/`sign()` 归一化序列化。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 287 chunks。

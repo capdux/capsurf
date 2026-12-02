@@ -4037,3 +4037,7 @@
 ### Phase 1029: CSS Color 4 引擎与 `<link>` 镜像节点生命周期同步
 - **镜像 `<style>` 孤儿节点根除**：`<link rel="stylesheet">` 在 `session_hooks.cp` 加载时生成的 `data-capsurf-link-mirror` 镜像节点过去在 `link.remove()` 时残留在 DOM 中，导致 `document.querySelectorAll("style, link")` 误命中及后续级联污染；通过在 `node._capsurfLinkMirror` 建立弱/属性关联并在 `Node.prototype.removeChild` 同步摘除，同时在 `getDynamicLinkOverrides` 隔离 `ShadowRoot` 与 `isConnected === false` 节点，使 `CSSStyleSheet-constructable-disallow-import` 达到 4/4。
 - **CSS Color 4 `_c4` 插值与相对色引擎**：统一 `srgb`/`srgb-linear`/`hsl`/`hwb`/`lab`/`lch`/`oklab`/`oklch`/`display-p3`/`a98-rgb`/`prophoto-rgb`/`rec2020`/`xyz*` 转换矩阵，实现 `color-mix()` analogous `none` 分量转发、`contrast-color()` 与非 sRGB origin `resolveRelativeColor`，WPT `/css/css-color/` `FAIL` 从 16 降至 11。
+
+### Phase 1030: CSS Values 相对单位与 `min()`/`max()`/`clamp()` 规范化
+- **字体/容器相对单位与正则修复**：在 `evalCssLengthExpr` 加入带重入保护的根元素 `fontSize`/`lineHeight` 解析以支持 `rlh`/`cap`/`ic` 等单位，并修正 `norm` 正则中 `%\b` 无法匹配 `%` 导致 `hasUnresolvedUnit` 误判的问题。
+- **数学函数规范化序列化**：`canonicalizeCalcToken` 支持递归归约 `min()`/`max()`/`clamp()`/`abs()`/`sign()`，在同单位下直接求值为 `calc(<val><unit>)`，混合单位下按规范保留并化简各参数，提升 `/css/css-values/` 序列化与计算值一致性。
