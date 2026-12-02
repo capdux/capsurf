@@ -223,7 +223,24 @@ pub struct EmulationHandler {
             return CdpResponse.ok(req.id, "{}");
         }
 
-        // 8. Locale & Focus/VirtualTime stubs
+        // 8. Idle Override
+        if (std.mem.eql(u8, req.method, "Emulation.setIdleOverride")) {
+            session.has_idle_override = true;
+            session.idle_is_user_active = extractJsonBool(req.params_raw, "isUserActive") ?? true;
+            session.idle_is_screen_unlocked = extractJsonBool(req.params_raw, "isScreenUnlocked") ?? true;
+            session.applyIdleOverrideToJs(true);
+            return CdpResponse.ok(req.id, "{}");
+        }
+
+        if (std.mem.eql(u8, req.method, "Emulation.clearIdleOverride")) {
+            session.has_idle_override = false;
+            session.idle_is_user_active = true;
+            session.idle_is_screen_unlocked = true;
+            session.applyIdleOverrideToJs(true);
+            return CdpResponse.ok(req.id, "{}");
+        }
+
+        // 9. Locale & Focus/VirtualTime stubs
         if (std.mem.eql(u8, req.method, "Emulation.setLocaleOverride") ||
             std.mem.eql(u8, req.method, "Emulation.setFocusEmulationEnabled") ||
             std.mem.eql(u8, req.method, "Emulation.setVirtualTimePolicy")) {

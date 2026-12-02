@@ -4960,3 +4960,12 @@
   - 新增 `handleSelectKeyDown`（吸收 Kitesurf `9573945`），支持聚焦 `<select>` 方向键/`Home`/`End`/首字母 typeahead 导航并派发 `input`/`change`。
 - 回归验证 `e2e/batch3` **9/9**、`e2e/batch5` **5/5**、`pw/batch6` **33/33** 全部 **100% PASS**；实测 `pptr/suite_i` `ariaqueryhandler` **11/11 (100%)**（批次 **15/38**）；向 `cp_agy` 投递 `task-capsurf-20261202-pw-isvisible-atomic` 与 `task-capsurf-20261202-cp-regexp-digits`。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 998 (2026-12-02)
+- `src/cdp/fetch.cp`、`src/cdp/session.cp`、`src/cdp/session_hooks.cp`、`src/js/shim/window.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：
+  - 支持 `blob:` URL 走 `Fetch.requestPaused` 拦截，`pw/batch24` `interception` `should intercept blob url requests` 转绿；
+  - 为 `PendingJsFetchSlot` 补充 `js_ctx: (*JSContext)?` 并向 Worker 注入 `__capsurf_should_intercept_fetch` / `__capsurf_fetch_pause` 接入 `g.fetch` 拦截。
+- `src/cdp/emulation.cp`、`src/cdp/dispatch.cp`、`src/cdp/session.cp`、`src/js/shim/window.js`、`test/pptr/cp/suite_i/{test_idle_override,test_autofill}.cp`：
+  - 实现 `Emulation.setIdleOverride` / `clearIdleOverride` + `window.IdleDetector` 与 `Autofill.trigger` + `__capsurf_autofill_trigger`，使 `pptr/suite_i` `autofill` **2/2 (100%)**、`idle_override` **1/1 (100%)**（`suite_i/` **18/38**）。
+- 验收 `cp_agy` 5 条上游工单并 `ack`：`pw/batch22` **42/42 (100% PASS)**、`pw/batch16` **47/59**、`pw/batch24` **27/36**、`pw/pending/` **17/19**。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

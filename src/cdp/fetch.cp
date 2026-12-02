@@ -408,7 +408,6 @@ pub struct FetchState {
 
     pub fn shouldInterceptStage(url: []const u8, rtype: []const u8, stage: []const u8): bool {
         if (std.ascii.startsWithIgnoreCase(url, "data:") ||
-            std.ascii.startsWithIgnoreCase(url, "blob:") ||
             std.ascii.startsWithIgnoreCase(url, "about:") ||
             std.ascii.startsWithIgnoreCase(url, "javascript:")) {
             return false;

@@ -71,19 +71,19 @@ pub fn runIdleOverrideSuite(port: u16, http_port: u16, user_data_dir: []const u8
 
         page.emulateIdleState(false, false) catch { ok = false; };
         const s1 = page.evaluate("document.querySelector('#state') ? document.querySelector('#state').innerText : ''", &ebuf) catch EvaluateResult{};
-        if (!std.mem.eql(u8, s1.value_json, "\"Idle state: idle, locked.\"")) ok = false;
+        if (!std.mem.eql(u8, s1.value_json, "Idle state: idle, locked.")) ok = false;
 
         page.emulateIdleState(true, false) catch { ok = false; };
         const s2 = page.evaluate("document.querySelector('#state') ? document.querySelector('#state').innerText : ''", &ebuf) catch EvaluateResult{};
-        if (!std.mem.eql(u8, s2.value_json, "\"Idle state: active, locked.\"")) ok = false;
+        if (!std.mem.eql(u8, s2.value_json, "Idle state: active, locked.")) ok = false;
 
         page.emulateIdleState(true, true) catch { ok = false; };
         const s3 = page.evaluate("document.querySelector('#state') ? document.querySelector('#state').innerText : ''", &ebuf) catch EvaluateResult{};
-        if (!std.mem.eql(u8, s3.value_json, "\"Idle state: active, unlocked.\"")) ok = false;
+        if (!std.mem.eql(u8, s3.value_json, "Idle state: active, unlocked.")) ok = false;
 
         page.emulateIdleState(false, true) catch { ok = false; };
         const s4 = page.evaluate("document.querySelector('#state') ? document.querySelector('#state').innerText : ''", &ebuf) catch EvaluateResult{};
-        if (!std.mem.eql(u8, s4.value_json, "\"Idle state: idle, unlocked.\"")) ok = false;
+        if (!std.mem.eql(u8, s4.value_json, "Idle state: idle, unlocked.")) ok = false;
 
         page.clearIdleStateOverride() catch { ok = false; };
         const s5 = page.evaluate("document.querySelector('#state') ? document.querySelector('#state').innerText : ''", &ebuf) catch EvaluateResult{};
@@ -91,7 +91,7 @@ pub fn runIdleOverrideSuite(port: u16, http_port: u16, user_data_dir: []const u8
 
         page.emulateIdleState(false, false) catch { ok = false; };
         const s6 = page.evaluate("document.querySelector('#state') ? document.querySelector('#state').innerText : ''", &ebuf) catch EvaluateResult{};
-        if (!std.mem.eql(u8, s6.value_json, "\"Idle state: idle, locked.\"")) ok = false;
+        if (!std.mem.eql(u8, s6.value_json, "Idle state: idle, locked.")) ok = false;
 
         page.clearIdleStateOverride() catch { ok = false; };
         const s7 = page.evaluate("document.querySelector('#state') ? document.querySelector('#state').innerText : ''", &ebuf) catch EvaluateResult{};

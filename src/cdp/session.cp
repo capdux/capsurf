@@ -487,6 +487,7 @@ fn sessionShouldInterceptHook(session_ptr: *void, url: []const u8, rtype: []cons
 
 fn sessionFetchPauseHook(
     session_ptr: *void,
+    js_ctx: *JSContext,
     url: []const u8,
     method: []const u8,
     headers_json: []const u8,
@@ -522,6 +523,7 @@ fn sessionFetchPauseHook(
     } else {
         sess.pending_fetch_js[idx].net_id_len = 0;
     }
+    sess.pending_fetch_js[idx].js_ctx = js_ctx;
     sess.pending_fetch_js[idx].resolve_fn = resolve_fn;
     sess.pending_fetch_js[idx].reject_fn = reject_fn;
     sess.pending_fetch_js[idx].active = true;
@@ -1041,6 +1043,7 @@ fn sessionHttpRequestAsyncHook(
 
 pub struct PendingJsFetchSlot {
     active: bool = false,
+    js_ctx: (*JSContext)? = null,
     req_id_buf: [64]u8 = [0; 64],
     req_id_len: usize = 0,
     net_id_buf: [64]u8 = [0; 64],
@@ -2102,6 +2105,9 @@ pub struct CdpPageSession {
     geo_latitude: f32 = 0.0,
     geo_longitude: f32 = 0.0,
     geo_accuracy: f32 = 1.0,
+    has_idle_override: bool = false,
+    idle_is_user_active: bool = true,
+    idle_is_screen_unlocked: bool = true,
     network_offline: bool = false,
     has_bg_color_override: bool = false,
     bg_color_override: CssColor = CssColor.rgb(255, 255, 255),
@@ -2346,6 +2352,9 @@ pub struct CdpPageSession {
         ptr.geo_latitude = 0.0;
         ptr.geo_longitude = 0.0;
         ptr.geo_accuracy = 1.0;
+        ptr.has_idle_override = false;
+        ptr.idle_is_user_active = true;
+        ptr.idle_is_screen_unlocked = true;
         ptr.network_offline = false;
         ptr.nav_tty_stripped = false;
         ptr.tty_ua_css = 0;
@@ -3085,10 +3094,12 @@ pub struct CdpPageSession {
         let pfi: usize = 0;
         while (pfi < _.pending_fetch_js.len) : (pfi += 1) {
             if (_.pending_fetch_js[pfi].active) {
-                JS_FreeValue(_.ctx.raw_ctx, _.pending_fetch_js[pfi].resolve_fn);
-                JS_FreeValue(_.ctx.raw_ctx, _.pending_fetch_js[pfi].reject_fn);
+                const slot_ctx = _.pending_fetch_js[pfi].js_ctx ?? _.ctx.raw_ctx;
+                JS_FreeValue(slot_ctx, _.pending_fetch_js[pfi].resolve_fn);
+                JS_FreeValue(slot_ctx, _.pending_fetch_js[pfi].reject_fn);
                 _.pending_fetch_js[pfi].resolve_fn = jsUndefined();
                 _.pending_fetch_js[pfi].reject_fn = jsUndefined();
+                _.pending_fetch_js[pfi].js_ctx = null;
                 _.pending_fetch_js[pfi].active = false;
                 _.pending_fetch_js[pfi].req_id_len = 0;
                 _.pending_fetch_js[pfi].net_id_len = 0;
@@ -3194,6 +3205,30 @@ pub struct CdpPageSession {
             _.ctx.freeValue(v);
         } else {
             const v = _.ctx.eval("(function(){var g=typeof globalThis!=='undefined'?globalThis:(typeof window!=='undefined'?window:this);delete g.__capsurf_geo_override;})()");
+            _.ctx.freeValue(v);
+        }
+    }
+
+    pub fn applyIdleOverrideToJs(*_, notify: bool) {
+        if (!_.has_document) return;
+        if (_.has_idle_override) {
+            const ua_str: []const u8 = if (_.idle_is_user_active) "true" else "false";
+            const su_str: []const u8 = if (_.idle_is_screen_unlocked) "true" else "false";
+            const notify_str: []const u8 = if (notify) "if(typeof g.__capsurf_notify_idle_detectors==='function')g.__capsurf_notify_idle_detectors();" else "";
+            let buf: [512]u8 = undefined;
+            const js = std.fmt.bufPrint(
+                &buf,
+                "(function(){{var g=typeof globalThis!=='undefined'?globalThis:(typeof window!=='undefined'?window:this);g.__capsurf_idle_override={{isUserActive:{s},isScreenUnlocked:{s}}};{s}}})()",
+                .{ ua_str, su_str, notify_str },
+            ) catch return;
+            const v = _.ctx.eval(js);
+            _.ctx.freeValue(v);
+        } else {
+            const js: []const u8 = if (notify)
+                "(function(){var g=typeof globalThis!=='undefined'?globalThis:(typeof window!=='undefined'?window:this);delete g.__capsurf_idle_override;if(typeof g.__capsurf_notify_idle_detectors==='function')g.__capsurf_notify_idle_detectors();})()"
+            else
+                "(function(){var g=typeof globalThis!=='undefined'?globalThis:(typeof window!=='undefined'?window:this);delete g.__capsurf_idle_override;})()";
+            const v = _.ctx.eval(js);
             _.ctx.freeValue(v);
         }
     }
@@ -4074,6 +4109,7 @@ pub struct CdpPageSession {
         _.applyTouchEmulationToJs();
         _.applyScriptExecutionDisabledToJs();
         _.applyGeolocationOverrideToJs();
+        _.applyIdleOverrideToJs(false);
         _.applyNetworkConditionsToJs(false);
         _.applyPermissionsToJs();
         _.outbound_reject_websocket = false;
@@ -5491,10 +5527,12 @@ pub struct CdpPageSession {
         let pfi: usize = 0;
         while (pfi < _.pending_fetch_js.len) : (pfi += 1) {
             if (_.pending_fetch_js[pfi].active) {
-                JS_FreeValue(_.ctx.raw_ctx, _.pending_fetch_js[pfi].resolve_fn);
-                JS_FreeValue(_.ctx.raw_ctx, _.pending_fetch_js[pfi].reject_fn);
+                const slot_ctx = _.pending_fetch_js[pfi].js_ctx ?? _.ctx.raw_ctx;
+                JS_FreeValue(slot_ctx, _.pending_fetch_js[pfi].resolve_fn);
+                JS_FreeValue(slot_ctx, _.pending_fetch_js[pfi].reject_fn);
                 _.pending_fetch_js[pfi].resolve_fn = jsUndefined();
                 _.pending_fetch_js[pfi].reject_fn = jsUndefined();
+                _.pending_fetch_js[pfi].js_ctx = null;
                 _.pending_fetch_js[pfi].active = false;
                 _.pending_fetch_js[pfi].req_id_len = 0;
                 _.pending_fetch_js[pfi].net_id_len = 0;
@@ -8479,16 +8517,18 @@ pub struct CdpPageSession {
                 if (parked_opt != null && parked_opt.?.verdict == InterceptVerdict.None && !fetch_disabled) {
                     continue;
                 }
-                const obj = JS_NewObject(raw_ctx);
-                * = JS_SetPropertyStr(raw_ctx, obj, "action", JS_NewStringLen(raw_ctx, "continue", 8));
+                const slot_ctx = slot.js_ctx ?? raw_ctx;
+                const obj = JS_NewObject(slot_ctx);
+                * = JS_SetPropertyStr(slot_ctx, obj, "action", JS_NewStringLen(slot_ctx, "continue", 8));
                 let call_args: [1]JSValue = [obj];
-                const call_res = JS_Call(raw_ctx, slot.resolve_fn, jsUndefined(), 1, unsafe { @ptrCast(&call_args) });
-                JS_FreeValue(raw_ctx, call_res);
-                JS_FreeValue(raw_ctx, obj);
-                JS_FreeValue(raw_ctx, slot.resolve_fn);
-                JS_FreeValue(raw_ctx, slot.reject_fn);
+                const call_res = JS_Call(slot_ctx, slot.resolve_fn, jsUndefined(), 1, unsafe { @ptrCast(&call_args) });
+                JS_FreeValue(slot_ctx, call_res);
+                JS_FreeValue(slot_ctx, obj);
+                JS_FreeValue(slot_ctx, slot.resolve_fn);
+                JS_FreeValue(slot_ctx, slot.reject_fn);
                 slot.resolve_fn = jsUndefined();
                 slot.reject_fn = jsUndefined();
+                slot.js_ctx = null;
                 slot.active = false;
                 slot.req_id_len = 0;
                 slot.net_id_len = 0;
@@ -8499,22 +8539,23 @@ pub struct CdpPageSession {
             let p = parked_opt.?;
             if (p.verdict == InterceptVerdict.None) continue;
 
-            const obj = JS_NewObject(raw_ctx);
+            const slot_ctx = slot.js_ctx ?? raw_ctx;
+            const obj = JS_NewObject(slot_ctx);
             if (p.verdict == InterceptVerdict.Continue) {
                 const cont_net_id = if (slot.net_id_len > 0) slot.net_id_buf[0..slot.net_id_len] else p.networkId();
                 if (cont_net_id.len > 0) {
                     const cont_url = if (p.url().len > 0) p.url() else p.origUrl();
                     _.recordContinuedFetchNet(cont_url, cont_net_id);
                 }
-                * = JS_SetPropertyStr(raw_ctx, obj, "action", JS_NewStringLen(raw_ctx, "continue", 8));
+                * = JS_SetPropertyStr(slot_ctx, obj, "action", JS_NewStringLen(slot_ctx, "continue", 8));
                 if (p.url().len > 0) {
-                    * = JS_SetPropertyStr(raw_ctx, obj, "url", JS_NewStringLen(raw_ctx, p.url().ptr, p.url().len));
+                    * = JS_SetPropertyStr(slot_ctx, obj, "url", JS_NewStringLen(slot_ctx, p.url().ptr, p.url().len));
                 }
                 if (p.method().len > 0) {
-                    * = JS_SetPropertyStr(raw_ctx, obj, "method", JS_NewStringLen(raw_ctx, p.method().ptr, p.method().len));
+                    * = JS_SetPropertyStr(slot_ctx, obj, "method", JS_NewStringLen(slot_ctx, p.method().ptr, p.method().len));
                 }
                 if (p.mockHeaders().len > 0) {
-                    * = JS_SetPropertyStr(raw_ctx, obj, "headers", CdpPageSession.buildHeadersJsObject(raw_ctx, p.mockHeaders()));
+                    * = JS_SetPropertyStr(slot_ctx, obj, "headers", CdpPageSession.buildHeadersJsObject(slot_ctx, p.mockHeaders()));
                 }
                 if (p.has_mock_body) {
                     const raw_post = p.mockBody();
@@ -8523,25 +8564,25 @@ pub struct CdpPageSession {
                             defer _.allocator.free(dec_buf);
                             const dec_len = Base64.decode(dec_buf, raw_post) catch 0;
                             if (dec_len > 0) {
-                                * = JS_SetPropertyStr(raw_ctx, obj, "body", JS_NewUint8ArrayCopy(raw_ctx, dec_buf.ptr, dec_len));
+                                * = JS_SetPropertyStr(slot_ctx, obj, "body", JS_NewUint8ArrayCopy(slot_ctx, dec_buf.ptr, dec_len));
                             } else {
-                                * = JS_SetPropertyStr(raw_ctx, obj, "body", JS_NewUint8ArrayCopy(raw_ctx, raw_post.ptr, raw_post.len));
+                                * = JS_SetPropertyStr(slot_ctx, obj, "body", JS_NewUint8ArrayCopy(slot_ctx, raw_post.ptr, raw_post.len));
                             }
                         } else {
-                            * = JS_SetPropertyStr(raw_ctx, obj, "body", JS_NewUint8ArrayCopy(raw_ctx, raw_post.ptr, raw_post.len));
+                            * = JS_SetPropertyStr(slot_ctx, obj, "body", JS_NewUint8ArrayCopy(slot_ctx, raw_post.ptr, raw_post.len));
                         }
                     } else {
                         const empty_bytes: []const u8 = "";
-                        * = JS_SetPropertyStr(raw_ctx, obj, "body", JS_NewUint8ArrayCopy(raw_ctx, empty_bytes.ptr, 0));
+                        * = JS_SetPropertyStr(slot_ctx, obj, "body", JS_NewUint8ArrayCopy(slot_ctx, empty_bytes.ptr, 0));
                     }
                 }
             } else if (p.verdict == InterceptVerdict.Fulfill) {
                 const status_text = p.mockStatusText();
-                * = JS_SetPropertyStr(raw_ctx, obj, "action", JS_NewStringLen(raw_ctx, "respond", 7));
-                * = JS_SetPropertyStr(raw_ctx, obj, "status", jsInt(@as(i32, @intCast(p.mock_status))));
-                * = JS_SetPropertyStr(raw_ctx, obj, "statusText", JS_NewStringLen(raw_ctx, status_text.ptr, status_text.len));
+                * = JS_SetPropertyStr(slot_ctx, obj, "action", JS_NewStringLen(slot_ctx, "respond", 7));
+                * = JS_SetPropertyStr(slot_ctx, obj, "status", jsInt(@as(i32, @intCast(p.mock_status))));
+                * = JS_SetPropertyStr(slot_ctx, obj, "statusText", JS_NewStringLen(slot_ctx, status_text.ptr, status_text.len));
                 if (p.mockHeaders().len > 0) {
-                    * = JS_SetPropertyStr(raw_ctx, obj, "headers", CdpPageSession.buildHeadersJsObject(raw_ctx, p.mockHeaders()));
+                    * = JS_SetPropertyStr(slot_ctx, obj, "headers", CdpPageSession.buildHeadersJsObject(slot_ctx, p.mockHeaders()));
                 }
                 const raw_b64 = p.mockBody();
                 let resp_body_len: usize = 0;
@@ -8551,17 +8592,17 @@ pub struct CdpPageSession {
                         const dec_len = Base64.decode(dec_buf, raw_b64) catch 0;
                         if (dec_len > 0) {
                             resp_body_len = dec_len;
-                            * = JS_SetPropertyStr(raw_ctx, obj, "body", JS_NewStringLen(raw_ctx, dec_buf.ptr, dec_len));
+                            * = JS_SetPropertyStr(slot_ctx, obj, "body", JS_NewStringLen(slot_ctx, dec_buf.ptr, dec_len));
                         } else {
                             resp_body_len = raw_b64.len;
-                            * = JS_SetPropertyStr(raw_ctx, obj, "body", JS_NewStringLen(raw_ctx, raw_b64.ptr, raw_b64.len));
+                            * = JS_SetPropertyStr(slot_ctx, obj, "body", JS_NewStringLen(slot_ctx, raw_b64.ptr, raw_b64.len));
                         }
                     } else {
                         resp_body_len = raw_b64.len;
-                        * = JS_SetPropertyStr(raw_ctx, obj, "body", JS_NewStringLen(raw_ctx, raw_b64.ptr, raw_b64.len));
+                        * = JS_SetPropertyStr(slot_ctx, obj, "body", JS_NewStringLen(slot_ctx, raw_b64.ptr, raw_b64.len));
                     }
                 } else {
-                    * = JS_SetPropertyStr(raw_ctx, obj, "body", JS_NewStringLen(raw_ctx, "", 0));
+                    * = JS_SetPropertyStr(slot_ctx, obj, "body", JS_NewStringLen(slot_ctx, "", 0));
                 }
                 if (_.network_enabled) {
                     const net_id = if (slot.net_id_len > 0) slot.net_id_buf[0..slot.net_id_len] else if (p.networkId().len > 0) p.networkId() else req_id;
@@ -8593,9 +8634,9 @@ pub struct CdpPageSession {
                     }
                 }
             } else if (p.verdict == InterceptVerdict.Fail) {
-                * = JS_SetPropertyStr(raw_ctx, obj, "action", JS_NewStringLen(raw_ctx, "abort", 5));
+                * = JS_SetPropertyStr(slot_ctx, obj, "action", JS_NewStringLen(slot_ctx, "abort", 5));
                 if (p.errorReason().len > 0) {
-                    * = JS_SetPropertyStr(raw_ctx, obj, "errorReason", JS_NewStringLen(raw_ctx, p.errorReason().ptr, p.errorReason().len));
+                    * = JS_SetPropertyStr(slot_ctx, obj, "errorReason", JS_NewStringLen(slot_ctx, p.errorReason().ptr, p.errorReason().len));
                 }
                 if (_.network_enabled) {
                     const net_id = if (slot.net_id_len > 0) slot.net_id_buf[0..slot.net_id_len] else if (p.networkId().len > 0) p.networkId() else req_id;
@@ -8616,13 +8657,14 @@ pub struct CdpPageSession {
             }
 
             let call_args: [1]JSValue = [obj];
-            const call_res = JS_Call(raw_ctx, slot.resolve_fn, jsUndefined(), 1, unsafe { @ptrCast(&call_args) });
-            JS_FreeValue(raw_ctx, call_res);
-            JS_FreeValue(raw_ctx, obj);
-            JS_FreeValue(raw_ctx, slot.resolve_fn);
-            JS_FreeValue(raw_ctx, slot.reject_fn);
+            const call_res = JS_Call(slot_ctx, slot.resolve_fn, jsUndefined(), 1, unsafe { @ptrCast(&call_args) });
+            JS_FreeValue(slot_ctx, call_res);
+            JS_FreeValue(slot_ctx, obj);
+            JS_FreeValue(slot_ctx, slot.resolve_fn);
+            JS_FreeValue(slot_ctx, slot.reject_fn);
             slot.resolve_fn = jsUndefined();
             slot.reject_fn = jsUndefined();
+            slot.js_ctx = null;
             slot.active = false;
             slot.req_id_len = 0;
             slot.net_id_len = 0;

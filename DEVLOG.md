@@ -3883,3 +3883,7 @@
   - `AbortSignal` 在 `callback == null` 早退前先校验合法性，避免静默忽略非 `AbortSignal` 对象，并在摘除监听时解除 `abort` 回调防止闭包泄漏；
   - 统一 `Element.dispatchEvent(MouseEvent("click"))` 与合成点击的 checkbox/radio 预激活及取消回滚状态机，避免 `html-element.js` 与 `window.js` 双重翻转；
   - 为聚焦 `<select>` 补齐键盘方向键/`Home`/`End`/typeahead 选值并忽略禁用 `option`/`optgroup`。
+
+### Phase 998 (2026-12-02)
+- **Worker `fetch` 跨 `JSContext` 拦截与 `blob:` URL**：Worker 创建的 Promise `resolving_funcs` 隶属 `w_ctx`，在 `PendingJsFetchSlot` 中保存发起方 `js_ctx` 后，`pumpPendingFetchJs` 即可安全在对应 `JSContext` 上兑现 `Fetch.continueRequest`/`fulfillRequest`/`failRequest`。
+- **`Emulation.setIdleOverride` + `IdleDetector` 与 `Autofill.trigger`**：在 `emulation.cp`/`session.cp` 维护 idle override 状态并在文档加载与变更时通知 JS `IdleDetector` 实例；`Autofill.trigger` 通过 `fieldId` 定位目标元素所属 `<form>` 按 `autocomplete`/`name`/`id` 填充信用卡与地址字段并派发 `input`/`change`。

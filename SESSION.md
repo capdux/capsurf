@@ -8579,3 +8579,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - [Phase 996 收口] 完成 `src/cdp/session.cp` `JS_RunGC`、`src/js/shim/{selector,index}.js` 与 `src/css/matcher.cp` `:scope`/`+`/`~`/`:has(:scope ...)` 修复（`pw/batch15/selectors_css` 17/27），整理 `vendor/kitesurf` `origin/main` 吸收蓝图，并验收 `pw/batch22` **40/42**；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 997。
 - [COMM -> cp_agy] 提交 `task-capsurf-20261202-pw-isvisible-atomic`（`Locator.isVisible` 调用 `enforceStrict()` 破坏原子性）与 `task-capsurf-20261202-cp-regexp-digits`（CP 内置 `RegExp` 不支持 `\d`）。
 - [Phase 997 收口] 吸收 `vendor/kitesurf` `origin/main`（`3db146d`/`9573945`）高价值 DOM/Event 改进：`AbortSignal` 类型校验与 `detachAbort` 解绑、`runCheckableClickActivation`（`MouseEvent("click")` 预激活与取消回滚）、`attachShadow` DOM §4.9 宿主白名单、聚焦 `<select>` 方向键/`Home`/`End`/typeahead 导航，回归 `e2e/batch3` (9/9)、`e2e/batch5` (5/5)、`pw/batch6` (33/33) 全部 100% PASS；同步实测 `pptr/suite_i/ariaqueryhandler` **11/11 (100% PASS)**（`suite_i` 升至 **15/38**）；更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 998。
+- [User] 昨天到今天, 各大分类汇总下, 通过率 增加了多少?
+- [Agent] 按 `test/stats.md` 昨日收盘（`01e013e`）与今日实测对比：E2E-CP `80.6% -> 95.7%`（`+528 PASS` / `+15.1%`）、PPTR-CP `66.3% -> 91.8%`（`+143 PASS` / `+25.5%`）、PW-CP `66.5% -> 90.4%`（`+378 PASS` / `+23.9%`），三大并发集合计由 `72.0%` 跃升至 `92.9%`（`+1,049 PASS` / `+20.9%`）。
+- [COMM -> cp_agy] 投递 `task-capsurf-20261202-pw-frame-locator-ctx`（`Frame.locator()` 丢失 `execution_context_id`）。
+- [cp_agy 结单] 全部 5 条上游工单已实机验收并 `ack` 清零：
+  - `task-capsurf-20261202-pw-isvisible-atomic` + `task-capsurf-20261202-cp-regexp-digits` -> `pw/batch22` **42/42 (100% PASS)**；
+  - `task-capsurf-20261202-pw-role-retarget` -> `pw/batch16` **47/59 PASS (79.7%)**（`+10 PASS`）；
+  - `task-capsurf-20261202-pw-jshandle-route-req` -> `pw/batch24` `jshandle_to_string` **5/6**（`+3 PASS`）；
+  - `task-capsurf-20261202-pw-frame-locator-ctx` -> `pw/pending/` **17/19 PASS (89.5%)**（`click_pending` `frameset` 转绿）。
+- [Phase 998 收口] 完成 `blob:` URL 与 Worker `fetch` 拦截（含 `PendingFetchJs.js_ctx` 跨上下文安全）及 `Emulation.setIdleOverride`/`IdleDetector`、`Autofill.trigger`，使 `pptr/suite_i` 达成 `ariaqueryhandler` **11/11**、`autofill` **2/2**、`idle_override` **1/1**（批次 **18/38**），`pw/batch22` **42/42 (100% PASS)**；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 999。

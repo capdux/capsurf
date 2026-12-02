@@ -262,6 +262,7 @@ pub fn registerShouldInterceptHook(session_ptr: *void, hook: ShouldInterceptHook
 
 pub type FetchPauseHookFn = *const fn (
     session_ptr: *void,
+    js_ctx: *JSContext,
     url: []const u8,
     method: []const u8,
     headers_json: []const u8,
@@ -357,7 +358,7 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
             if (jsIsException(promise)) {
                 return promise;
             }
-            const ok = hook(sess_ptr, url, method, headers_json, post_data, rtype, resolving_funcs[0], resolving_funcs[1]);
+            const ok = hook(sess_ptr, ctx, url, method, headers_json, post_data, rtype, resolving_funcs[0], resolving_funcs[1]);
             if (!ok) {
                 let call_args: [1]JSValue = [jsUndefined()];
                 const cres = JS_Call(ctx, resolving_funcs[0], jsUndefined(), 1, unsafe { @ptrCast(&call_args) });
@@ -2478,16 +2479,80 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var absUrl = uStr;\n" ++
     "    try { absUrl = new URL(uStr, base).href; } catch (e) {}\n" ++
     "    var method = (init && init.method) ? String(init.method).toUpperCase() : ((resource && typeof resource === 'object' && resource.method) ? String(resource.method).toUpperCase() : 'GET');\n" ++
-    "    var reqBody = (init && init.body !== undefined && init.body !== null) ? String(init.body) : '';\n" ++
+    "    var reqBody = '';\n" ++
+    "    if (init && init.body !== undefined && init.body !== null) {\n" ++
+    "      if (init.body instanceof Uint8Array) {\n" ++
+    "        for (var bi = 0; bi < init.body.length; bi++) reqBody += String.fromCharCode(init.body[bi]);\n" ++
+    "      } else {\n" ++
+    "        reqBody = String(init.body);\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    var reqHeaders = {};\n" ++
     "    var contentType = '';\n" ++
     "    if (init && init.headers) {\n" ++
-    "      if (typeof init.headers.get === 'function') {\n" ++
+    "      if (typeof init.headers.forEach === 'function') {\n" ++
+    "        init.headers.forEach(function(v, k) { reqHeaders[String(k).toLowerCase()] = String(v); });\n" ++
+    "        contentType = reqHeaders['content-type'] || '';\n" ++
+    "      } else if (typeof init.headers.get === 'function') {\n" ++
     "        contentType = init.headers.get('content-type') || '';\n" ++
+    "        if (contentType) reqHeaders['content-type'] = contentType;\n" ++
     "      } else if (typeof init.headers === 'object') {\n" ++
     "        var hk = Object.keys(init.headers);\n" ++
     "        for (var hi = 0; hi < hk.length; hi++) {\n" ++
-    "          if (hk[hi].toLowerCase() === 'content-type') { contentType = String(init.headers[hk[hi]]); break; }\n" ++
+    "          var lk = hk[hi].toLowerCase();\n" ++
+    "          reqHeaders[lk] = String(init.headers[hk[hi]]);\n" ++
+    "          if (lk === 'content-type') contentType = String(init.headers[hk[hi]]);\n" ++
     "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    var cleanAbsUrl = absUrl.split('#')[0];\n" ++
+    "    if (!(init && init._intercepted) && typeof g.__capsurf_should_intercept_fetch === 'function' && g.__capsurf_should_intercept_fetch(cleanAbsUrl, 'Fetch') && typeof g.__capsurf_fetch_pause === 'function') {\n" ++
+    "      var hdrJson = '{}';\n" ++
+    "      try { hdrJson = JSON.stringify(reqHeaders); } catch (e) {}\n" ++
+    "      var pausePromise = g.__capsurf_fetch_pause(cleanAbsUrl, method, hdrJson, reqBody, 'Fetch');\n" ++
+    "      if (pausePromise && typeof pausePromise.then === 'function') {\n" ++
+    "        return pausePromise.then(function(verdict) {\n" ++
+    "          if (!verdict || verdict.action === 'continue') {\n" ++
+    "            var nextUrl = (verdict && verdict.url) ? String(verdict.url) : absUrl;\n" ++
+    "            var nextInit = Object.assign({}, init || {}, { _intercepted: true });\n" ++
+    "            if (verdict && verdict.method) nextInit.method = verdict.method;\n" ++
+    "            if (verdict && verdict.headers) nextInit.headers = verdict.headers;\n" ++
+    "            if (verdict && verdict.body !== undefined) nextInit.body = verdict.body;\n" ++
+    "            return g.fetch(nextUrl, nextInit);\n" ++
+    "          }\n" ++
+    "          if (verdict.action === 'abort') {\n" ++
+    "            return Promise.reject(new TypeError('Failed to fetch'));\n" ++
+    "          }\n" ++
+    "          if (verdict.action === 'respond') {\n" ++
+    "            var rStatus = Number(verdict.status) || 200;\n" ++
+    "            var rStatusText = verdict.statusText || 'OK';\n" ++
+    "            var txt = verdict.body !== undefined && verdict.body !== null ? String(verdict.body) : '';\n" ++
+    "            var rHeaders = verdict.headers || {};\n" ++
+    "            var sameOrig = true;\n" ++
+    "            try { sameOrig = (_creatorOrigin !== 'null' && new URL(cleanAbsUrl).origin === _creatorOrigin); } catch (e) {}\n" ++
+    "            return {\n" ++
+    "              ok: rStatus >= 200 && rStatus < 300,\n" ++
+    "              status: rStatus,\n" ++
+    "              statusText: rStatusText,\n" ++
+    "              url: cleanAbsUrl,\n" ++
+    "              type: sameOrig ? 'basic' : 'cors',\n" ++
+    "              headers: {\n" ++
+    "                get: function(name) {\n" ++
+    "                  var ln = String(name).toLowerCase();\n" ++
+    "                  var ks = Object.keys(rHeaders);\n" ++
+    "                  for (var ki = 0; ki < ks.length; ki++) {\n" ++
+    "                    if (ks[ki].toLowerCase() === ln) return String(rHeaders[ks[ki]]);\n" ++
+    "                  }\n" ++
+    "                  return null;\n" ++
+    "                }\n" ++
+    "              },\n" ++
+    "              text: function() { return Promise.resolve(txt); },\n" ++
+    "              json: function() { return Promise.resolve(JSON.parse(txt)); },\n" ++
+    "              arrayBuffer: function() { var b = new Uint8Array(txt.length); for (var i = 0; i < txt.length; i++) b[i] = txt.charCodeAt(i) & 255; return Promise.resolve(b.buffer); }\n" ++
+    "            };\n" ++
+    "          }\n" ++
+    "          return g.fetch(absUrl, Object.assign({}, init || {}, { _intercepted: true }));\n" ++
+    "        });\n" ++
     "      }\n" ++
     "    }\n" ++
     "    var isHttp = absUrl.indexOf('http://') === 0 || absUrl.indexOf('https://') === 0;\n" ++
@@ -2619,6 +2684,8 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     defineMethod(w_ctx, wg, "__capsurf_http_request", js_capsurf_http_request, 5);
     defineMethod(w_ctx, wg, "__capsurf_sync_xhr", js_capsurf_sync_xhr, 5);
     defineMethod(w_ctx, wg, "__capsurf_hr_now", js_capsurf_hr_now, 0);
+    defineMethod(w_ctx, wg, "__capsurf_should_intercept_fetch", js_capsurf_should_intercept_fetch, 2);
+    defineMethod(w_ctx, wg, "__capsurf_fetch_pause", js_capsurf_fetch_pause, 5);
     JS_FreeValue(w_ctx, wg);
 
     const boot_res = JS_Eval(w_ctx, WORKER_BOOTSTRAP_JS.ptr, WORKER_BOOTSTRAP_JS.len, "<worker-bootstrap>", 0);

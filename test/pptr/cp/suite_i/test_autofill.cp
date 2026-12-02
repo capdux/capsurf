@@ -76,7 +76,7 @@ pub fn runAutofillSuite(port: u16, http_port: u16, user_data_dir: []const u8, ca
             found = filled;
         }
         const r = page.evaluate("Array.from(document.querySelectorAll('input')).map(e => e.value).join(',')", &ebuf) catch EvaluateResult{};
-        const ok = found && std.mem.eql(u8, r.value_json, "\"John Smith,4444444444444444,01,2030,Submit\"");
+        const ok = found && std.mem.eql(u8, r.value_json, "John Smith,4444444444444444,01,2030,Submit");
         checkCase(ok, "1. ElementHandle.autofill should fill out a credit card", *passed, *failed);
     }
 
@@ -93,7 +93,7 @@ pub fn runAutofillSuite(port: u16, http_port: u16, user_data_dir: []const u8, ca
             found = filled;
         }
         const r = page.evaluate("Array.from(document.querySelectorAll('input')).map(e => e.value).join(',')", &ebuf) catch EvaluateResult{};
-        const ok = found && std.mem.eql(u8, r.value_json, "\"Jane Doe,123 Main St,Anytown,12345,Submit\"");
+        const ok = found && std.mem.eql(u8, r.value_json, "Jane Doe,123 Main St,Anytown,12345,Submit");
         checkCase(ok, "2. ElementHandle.autofill should fill out an address", *passed, *failed);
     }
 

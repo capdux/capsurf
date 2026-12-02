@@ -5117,6 +5117,77 @@ function installWindow(global) {
 
     if (urlStr.startsWith("blob:")) {
       const blobKey = urlStr.split("#")[0];
+      if (!init._intercepted) {
+        const fetchInterceptor = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_fetch_interceptor === "function")
+          ? globalThis.__capsurf_fetch_interceptor
+          : null;
+        const selfCtx = this;
+        const reqMethod = String((init && init.method) || (typeof Request !== "undefined" && resource instanceof Request ? resource.method : "GET") || "GET").toUpperCase();
+        const rType = (init && init._resourceType) ? String(init._resourceType) : "fetch";
+        const rTypeLow = rType.toLowerCase();
+        const cdpRtype = rTypeLow === "xhr" ? "XHR"
+          : rTypeLow === "script" ? "Script"
+          : rTypeLow === "stylesheet" ? "Stylesheet"
+          : rTypeLow === "image" ? "Image"
+          : rTypeLow === "font" ? "Font"
+          : rTypeLow === "document" ? "Document"
+          : "Fetch";
+        let pausePromise = null;
+        if (fetchInterceptor) {
+          pausePromise = fetchInterceptor({
+            url: blobKey,
+            method: reqMethod,
+            headers: reqHeaders,
+            resourceType: rType,
+          });
+        } else if (
+          typeof globalThis !== "undefined" &&
+          typeof globalThis.__capsurf_should_intercept_fetch === "function" &&
+          globalThis.__capsurf_should_intercept_fetch(blobKey, cdpRtype) &&
+          typeof globalThis.__capsurf_fetch_pause === "function"
+        ) {
+          let hdrJson = "{}";
+          try { hdrJson = JSON.stringify(reqHeaders || {}); } catch (e) {}
+          pausePromise = globalThis.__capsurf_fetch_pause(blobKey, reqMethod, hdrJson, serializedBody, cdpRtype);
+        }
+        if (pausePromise && typeof pausePromise.then === "function") {
+          return pausePromise.then(function (verdict) {
+            if (!verdict || verdict.action === "continue") {
+              const nextUrl = (verdict && verdict.url) ? String(verdict.url) : blobKey;
+              const nextInit = Object.assign({}, init, {
+                _intercepted: true,
+                _pageHeaderNames: Array.from(pageHeaderNames),
+              });
+              if (verdict && verdict.method) nextInit.method = verdict.method;
+              if (verdict && verdict.headers) {
+                nextInit.headers = verdict.headers;
+                nextInit._interceptedHeaders = true;
+              }
+              if (verdict && verdict.body !== undefined) nextInit.body = verdict.body;
+              return fetchFn.call(selfCtx, nextUrl, nextInit);
+            }
+            if (verdict.action === "abort") {
+              return Promise.reject(new TypeError("Failed to fetch"));
+            }
+            if (verdict.action === "respond") {
+              const rStatus = Number(verdict.status) || 200;
+              const rHeaders = Object.assign({}, verdict.headers || {});
+              if (verdict.contentType && !rHeaders["content-type"]) {
+                rHeaders["content-type"] = verdict.contentType;
+              }
+              return makeFetchedResponse(verdict.body != null ? String(verdict.body) : "", {
+                status: rStatus,
+                statusText: verdict.statusText || "OK",
+                url: blobKey,
+                type: "basic",
+                redirected: false,
+                headers: rHeaders,
+              });
+            }
+            return fetchFn.call(selfCtx, blobKey, Object.assign({}, init, { _intercepted: true }));
+          });
+        }
+      }
       const blobObj = blobUrlRegistry.get(blobKey);
       if (!blobObj) {
         return Promise.reject(new TypeError("Failed to fetch blob URL: " + urlStr));
@@ -23248,6 +23319,182 @@ const CSS_TYPED_OM_GLOBALS = {
       if (typeof window !== "undefined" && typeof window[k] === "undefined") window[k] = v;
       if (typeof globalThis !== "undefined" && typeof globalThis[k] === "undefined") globalThis[k] = v;
     });
+
+    if (typeof global.IdleDetector === "undefined") {
+      var gIdle = typeof globalThis !== "undefined" ? globalThis : global;
+      if (!gIdle.__capsurf_idle_detectors) gIdle.__capsurf_idle_detectors = new Set();
+      function getIdleStates() {
+        var ov = gIdle.__capsurf_idle_override;
+        if (ov && typeof ov === "object") {
+          return {
+            userState: ov.isUserActive ? "active" : "idle",
+            screenState: ov.isScreenUnlocked ? "unlocked" : "locked",
+          };
+        }
+        return { userState: "active", screenState: "unlocked" };
+      }
+      function IdleDetector(options) {
+        this.userState = null;
+        this.screenState = null;
+        this.onchange = null;
+        this._signal = options && options.signal ? options.signal : null;
+        this._started = false;
+        this._listeners = {};
+      }
+      IdleDetector.requestPermission = function () {
+        return Promise.resolve("granted");
+      };
+      IdleDetector.prototype.addEventListener = function (type, fn) {
+        if (typeof fn !== "function") return;
+        var list = this._listeners[type] || (this._listeners[type] = []);
+        if (list.indexOf(fn) === -1) list.push(fn);
+      };
+      IdleDetector.prototype.removeEventListener = function (type, fn) {
+        var list = this._listeners[type];
+        if (!list) return;
+        var idx = list.indexOf(fn);
+        if (idx !== -1) list.splice(idx, 1);
+      };
+      IdleDetector.prototype.dispatchEvent = function (ev) {
+        if (!ev || !ev.type) return true;
+        if (ev.type === "change" && typeof this.onchange === "function") {
+          try { this.onchange.call(this, ev); } catch (e) {}
+        }
+        var list = (this._listeners[ev.type] || []).slice();
+        for (var i = 0; i < list.length; i++) {
+          try { list[i].call(this, ev); } catch (e) {}
+        }
+        return !ev.defaultPrevented;
+      };
+      IdleDetector.prototype.start = function (options) {
+        var sig = (options && options.signal) || this._signal;
+        if (sig && sig.aborted) {
+          return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+        }
+        var selfDet = this;
+        if (sig && typeof sig.addEventListener === "function") {
+          sig.addEventListener("abort", function () {
+            selfDet._started = false;
+            gIdle.__capsurf_idle_detectors.delete(selfDet);
+          });
+        }
+        var st = getIdleStates();
+        this.userState = st.userState;
+        this.screenState = st.screenState;
+        this._started = true;
+        gIdle.__capsurf_idle_detectors.add(this);
+        this.dispatchEvent(new Event("change"));
+        return Promise.resolve();
+      };
+      gIdle.__capsurf_notify_idle_detectors = function () {
+        var st = getIdleStates();
+        gIdle.__capsurf_idle_detectors.forEach(function (det) {
+          if (!det || !det._started) return;
+          det.userState = st.userState;
+          det.screenState = st.screenState;
+          det.dispatchEvent(new Event("change"));
+        });
+      };
+      global.IdleDetector = IdleDetector;
+      if (typeof window !== "undefined") window.IdleDetector = IdleDetector;
+      if (typeof globalThis !== "undefined") globalThis.IdleDetector = IdleDetector;
+    }
+
+    if (typeof global.__capsurf_autofill_trigger === "undefined") {
+      global.__capsurf_autofill_trigger = function (params) {
+        if (!params || typeof params !== "object") return false;
+        var el = (typeof __capsurf_get_object === "function" && params.fieldId)
+          ? __capsurf_get_object("node:" + params.fieldId)
+          : null;
+        if (!el && typeof document !== "undefined") {
+          el = document.activeElement || document.querySelector("form input, input");
+        }
+        var root = (el && (el.form || (typeof el.closest === "function" ? el.closest("form") : null)))
+          || (typeof document !== "undefined" ? document : null);
+        if (!root) return false;
+        var inputs = root.querySelectorAll ? Array.from(root.querySelectorAll("input, select, textarea")) : (el ? [el] : []);
+        if (inputs.length === 0 && el) inputs = [el];
+
+        function setVal(inp, val) {
+          if (val === undefined || val === null) return;
+          inp.value = String(val);
+          if (typeof inp.dispatchEvent === "function" && typeof Event === "function") {
+            inp.dispatchEvent(new Event("input", { bubbles: true }));
+            inp.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        }
+
+        for (var i = 0; i < inputs.length; i++) {
+          var inp = inputs[i];
+          var itype = String(inp.getAttribute ? (inp.getAttribute("type") || inp.type || "") : (inp.type || "")).toLowerCase();
+          if (itype === "submit" || itype === "button" || itype === "reset" || itype === "image" || itype === "hidden" || itype === "file") {
+            continue;
+          }
+          var ac = String(inp.getAttribute ? (inp.getAttribute("autocomplete") || "") : (inp.autocomplete || "")).trim().toLowerCase();
+          var nm = String(inp.getAttribute ? (inp.getAttribute("name") || "") : (inp.name || "")).trim().toLowerCase();
+          var id = String(inp.getAttribute ? (inp.getAttribute("id") || "") : (inp.id || "")).trim().toLowerCase();
+
+          if (params.card && typeof params.card === "object") {
+            var c = params.card;
+            if (ac === "cc-name" || ac === "name" || nm === "ccname" || nm === "card_name" || nm === "name" || id === "name" || id.indexOf("card_name") !== -1 || nm.indexOf("holder") !== -1) {
+              if (c.name !== undefined) { setVal(inp, c.name); continue; }
+            }
+            if (ac === "cc-number" || nm === "cardnumber" || nm === "card_number" || nm === "ccnumber" || nm === "number" || id === "number" || id === "card_number" || id === "cardnumber") {
+              if (c.number !== undefined) { setVal(inp, c.number); continue; }
+            }
+            if (ac === "cc-exp-month" || nm === "ccmonth" || nm === "exp_month" || nm === "expmonth" || id === "expiration_month" || id === "ccmonth" || (nm.indexOf("month") !== -1 && nm.indexOf("exp") !== -1)) {
+              if (c.expiryMonth !== undefined) { setVal(inp, c.expiryMonth); continue; }
+            }
+            if (ac === "cc-exp-year" || nm === "ccyear" || nm === "exp_year" || nm === "expyear" || id === "expiration_year" || id === "ccyear" || (nm.indexOf("year") !== -1 && nm.indexOf("exp") !== -1)) {
+              if (c.expiryYear !== undefined) { setVal(inp, c.expiryYear); continue; }
+            }
+            if (ac === "cc-csc" || nm === "cvc" || nm === "cvv" || nm === "csc" || id === "cvc" || id === "cvv" || id === "csc") {
+              if (c.cvc !== undefined) { setVal(inp, c.cvc); continue; }
+            }
+            if (ac === "cc-exp") {
+              if (c.expiryMonth !== undefined || c.expiryYear !== undefined) {
+                setVal(inp, String(c.expiryMonth || "") + "/" + String(c.expiryYear || ""));
+                continue;
+              }
+            }
+          }
+
+          if (params.address && Array.isArray(params.address.fields)) {
+            var fields = params.address.fields;
+            var fmap = {};
+            for (var fi = 0; fi < fields.length; fi++) {
+              if (fields[fi] && fields[fi].name) {
+                fmap[String(fields[fi].name).toUpperCase()] = fields[fi].value;
+              }
+            }
+            var matched = undefined;
+            if (ac === "name" || nm === "name" || id === "name" || nm === "fullname") matched = fmap["NAME_FULL"];
+            else if (ac === "given-name" || nm === "firstname" || nm === "first_name" || id === "firstname") matched = fmap["NAME_FIRST"];
+            else if (ac === "family-name" || nm === "lastname" || nm === "last_name" || id === "lastname") matched = fmap["NAME_LAST"];
+            else if (ac === "street-address" || ac === "address-line1" || nm === "street" || nm === "address" || nm === "address1" || id === "street" || id === "address") matched = fmap["ADDRESS_HOME_STREET_ADDRESS"] !== undefined ? fmap["ADDRESS_HOME_STREET_ADDRESS"] : fmap["ADDRESS_HOME_LINE1"];
+            else if (ac === "address-line2" || nm === "address2" || id === "address2") matched = fmap["ADDRESS_HOME_LINE2"];
+            else if (ac === "address-level2" || nm === "city" || id === "city") matched = fmap["ADDRESS_HOME_CITY"];
+            else if (ac === "address-level1" || nm === "state" || id === "state") matched = fmap["ADDRESS_HOME_STATE"];
+            else if (ac === "postal-code" || nm === "zip" || nm === "zipcode" || nm === "postal" || nm === "postal_code" || id === "zip" || id === "zipcode" || id === "postal") matched = fmap["ADDRESS_HOME_ZIP"];
+            else if (ac === "country" || ac === "country-name" || nm === "country" || id === "country") matched = fmap["ADDRESS_HOME_COUNTRY"];
+            else if (ac === "email" || nm === "email" || id === "email") matched = fmap["EMAIL_ADDRESS"];
+            else if (ac === "tel" || nm === "phone" || nm === "tel" || id === "phone") matched = fmap["PHONE_HOME_WHOLE_NUMBER"];
+            if (matched === undefined) {
+              for (var fj = 0; fj < fields.length; fj++) {
+                var fnLow = String(fields[fj].name || "").toLowerCase();
+                if (fnLow && (ac === fnLow || nm === fnLow || id === fnLow)) {
+                  matched = fields[fj].value;
+                  break;
+                }
+              }
+            }
+            if (matched !== undefined) setVal(inp, matched);
+          }
+        }
+        return true;
+      };
+      if (typeof globalThis !== "undefined") globalThis.__capsurf_autofill_trigger = global.__capsurf_autofill_trigger;
+    }
   })();
 
   // Minimal Intl.DateTimeFormat fallback if QuickJS built without Intl
