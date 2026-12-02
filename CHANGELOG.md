@@ -5127,3 +5127,8 @@
 ## Phase 1028 (2026-12-03)
 - `src/css/matcher.cp`: 新增 `ComponentKind.PseudoElement`（防止 `::before`/`::after` 等纯伪元素误匹配元素自身）、`parseAttributeComponent` 剥离 `*|"`/`|"`、`parseSingleSelector` 支持 `|div`/`*|*`/`ns|ident`。
 - `src/js/shim/{cssom,window,element/element}.js`, `scripts/bundle_runtime.py`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `<link>` `PerformanceResourceTiming`、构造表 `_cascadeCssText` 剔除 `@import`、inline `style` `url()` 基准固化与 `all` 简写展开、`_rawBaseCache` 绑定 `__capsurf_cssom_epoch`；`CSSStyleRule-set-selectorText` (82/82)、`constructable-invalidation` (3/3)、`css-style-attr-decl-block` (7/7) 全绿，WPT `/css/cssom/` 升至 **71/122**，`e2e/cp/batch{10,11,35}` 零回归。
+
+## Phase 1029 (2026-12-03)
+- `src/cdp/session_hooks.cp`, `src/js/shim/node-base.js`, `src/js/shim/cssom.js`: 记录并同步清理 `<link>` 镜像节点 `_capsurfLinkMirror`，`createStyleSheetListProxy`/`getDynamicLinkOverrides` 跳过断开/禁用及 ShadowRoot 边界外样式；新增 CSS Color 4 引擎 `_c4`，补齐全色域 `color-mix()`、`contrast-color()`、嵌套 `currentcolor` 与非 sRGB `resolveRelativeColor`。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 286 chunks。
+- `GEMINI.md`: 固化第 11.30–11.31 节（`cpc brief` 串行防竞态、`test_bak/` 隔离、ad-hoc 探针双层硬超时与 `task_queue.py` 提交规范）。

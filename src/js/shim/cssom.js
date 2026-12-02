@@ -223,7 +223,7 @@
     }
     if (/(?:^|[^a-z0-9_-])env\(/i.test(rawTrimmed)) return isValidEnvCalls(rawTrimmed);
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_color === "function" &&
-        !/\b(?:from|contrast-color|device-cmyk|calc)\b/i.test(rawTrimmed)) {
+        !/\b(?:from|contrast-color|color-mix|device-cmyk|calc)\b/i.test(rawTrimmed)) {
       return globalThis.__capsurf_is_valid_css_color(rawTrimmed);
     }
     const v = rawTrimmed.toLowerCase();
@@ -242,7 +242,44 @@
       }
       if (fn === "color-mix") {
         const parts = splitTopLevelComma(inner);
-        return parts.length === 3 && /^in\s+/i.test(parts[0].trim());
+        if (parts.length !== 3 || !/^in\s+/i.test(parts[0].trim())) return false;
+        const spToks = splitCssTokens(parts[0].trim().slice(3).trim().toLowerCase());
+        if (spToks.length === 0) return false;
+        const sp = spToks[0];
+        const RECT_SP = new Set(["srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "lab", "oklab", "xyz", "xyz-d50", "xyz-d65"]);
+        const POLAR_SP = new Set(["hsl", "hwb", "lch", "oklch"]);
+        const HUE_METHODS = new Set(["shorter", "longer", "increasing", "decreasing"]);
+        if (RECT_SP.has(sp)) {
+          if (spToks.length !== 1) return false;
+        } else if (POLAR_SP.has(sp)) {
+          if (spToks.length !== 1 && !(spToks.length === 3 && HUE_METHODS.has(spToks[1]) && spToks[2] === "hue")) return false;
+        } else {
+          return false;
+        }
+        const parseMixCheck = (itemStr) => {
+          const toks = splitCssTokens(itemStr.trim());
+          if (toks.length === 1) {
+            return isValidColor(toks[0]) ? { ok: true, pct: null } : { ok: false };
+          }
+          if (toks.length === 2) {
+            const isPctTok = (t) => /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && (!_isValidCalcSyntax || _isValidCalcSyntax(t)));
+            let pctTok = null, colTok = null;
+            if (isPctTok(toks[0]) && isValidColor(toks[1])) { pctTok = toks[0]; colTok = toks[1]; }
+            else if (isValidColor(toks[0]) && isPctTok(toks[1])) { colTok = toks[0]; pctTok = toks[1]; }
+            else return { ok: false };
+            if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%$/i.test(pctTok)) {
+              const pv = parseFloat(pctTok);
+              if (!isFinite(pv) || pv < 0 || pv > 100) return { ok: false };
+              return { ok: true, pct: pv };
+            }
+            return { ok: true, pct: null };
+          }
+          return { ok: false };
+        };
+        const c1 = parseMixCheck(parts[1]), c2 = parseMixCheck(parts[2]);
+        if (!c1.ok || !c2.ok) return false;
+        if (c1.pct !== null && c2.pct !== null && c1.pct + c2.pct === 0) return false;
+        return true;
       }
       if (fn === "light-dark") {
         const parts = splitTopLevelComma(inner);
@@ -11932,7 +11969,7 @@
 
       for (let i = 0; i < elements.length; i++) {
         const el = elements[i];
-        if (!el) continue;
+        if (!el || el.isConnected === false) continue;
         const tag = String(el.localName || el.tagName || "").toLowerCase();
         if (tag === "style") {
           const s = el.sheet;
@@ -12228,6 +12265,454 @@
     white: "rgb(255, 255, 255)", whitesmoke: "rgb(245, 245, 245)", yellow: "rgb(255, 255, 0)",
     yellowgreen: "rgb(154, 205, 50)", transparent: "rgba(0, 0, 0, 0)",
   };
+
+  const _c4 = (function () {
+    const srgbToLin = (c) => (Math.abs(c) <= 0.04045 ? c / 12.92 : Math.sign(c) * Math.pow((Math.abs(c) + 0.055) / 1.055, 2.4));
+    const linToSrgb = (c) => (Math.abs(c) <= 0.0031308 ? 12.92 * c : Math.sign(c) * (1.055 * Math.pow(Math.abs(c), 1 / 2.4) - 0.055));
+    const a98ToLin = (c) => Math.sign(c) * Math.pow(Math.abs(c), 563 / 256);
+    const linToA98 = (c) => Math.sign(c) * Math.pow(Math.abs(c), 256 / 563);
+    const prophotoToLin = (c) => (Math.abs(c) <= 16 / 512 ? c / 16 : Math.sign(c) * Math.pow(Math.abs(c), 1.8));
+    const linToProphoto = (c) => (Math.abs(c) < 1 / 512 ? 16 * c : Math.sign(c) * Math.pow(Math.abs(c), 1 / 1.8));
+    const rec2020ToLin = (c) => {
+      const a = 1.09929682680944, b = 0.018053968510807;
+      return Math.abs(c) < b * 4.5 ? c / 4.5 : Math.sign(c) * Math.pow((Math.abs(c) + a - 1) / a, 1 / 0.45);
+    };
+    const linToRec2020 = (c) => {
+      const a = 1.09929682680944, b = 0.018053968510807;
+      return Math.abs(c) < b ? 4.5 * c : Math.sign(c) * (a * Math.pow(Math.abs(c), 0.45) - (a - 1));
+    };
+
+    const linSrgbToXyzD65 = (r, g, b) => [
+      0.4123907992659595 * r + 0.357584339383878 * g + 0.1804807884018343 * b,
+      0.21263900587151036 * r + 0.715168678767756 * g + 0.07219231536073371 * b,
+      0.01933081871559185 * r + 0.11919477979462599 * g + 0.9505321522496607 * b,
+    ];
+    const xyzD65ToLinSrgb = (x, y, z) => [
+      3.2409699419045213 * x - 1.5373831775700935 * y - 0.4986107602930033 * z,
+      -0.9692436362808798 * x + 1.8759675015077206 * y + 0.04155505740717561 * z,
+      0.05563007969699361 * x - 0.20397695888897657 * y + 1.0569715142428786 * z,
+    ];
+    const linP3ToXyzD65 = (r, g, b) => [
+      0.4865709486482162 * r + 0.26566769316909306 * g + 0.1982172852343625 * b,
+      0.2289745640697488 * r + 0.6917385218365064 * g + 0.079286914093745 * b,
+      0.04511338185890264 * g + 1.043944368900976 * b,
+    ];
+    const xyzD65ToLinP3 = (x, y, z) => [
+      2.493496911941425 * x - 0.9313836179191239 * y - 0.40271078445071684 * z,
+      -0.8294889695615747 * x + 1.7626640603183463 * y + 0.023624685841943577 * z,
+      0.03584583024378447 * x - 0.07617238926804182 * y + 0.9568845240076872 * z,
+    ];
+    const linA98ToXyzD65 = (r, g, b) => [
+      0.5766690429101305 * r + 0.1855582379065463 * g + 0.1882286462349947 * b,
+      0.29734497525053605 * r + 0.6273635662554661 * g + 0.07529145849399788 * b,
+      0.02703136138641234 * r + 0.07068885253582723 * g + 0.9913375368376388 * b,
+    ];
+    const xyzD65ToLinA98 = (x, y, z) => [
+      2.0415879038107465 * x - 0.5650069742788596 * y - 0.34473135077832956 * z,
+      -0.9692436362808795 * x + 1.8759675015077202 * y + 0.04155505740717557 * z,
+      0.013444280632031142 * x - 0.11836239223101838 * y + 1.0151749943912054 * z,
+    ];
+    const linRec2020ToXyzD65 = (r, g, b) => [
+      0.6369580483012914 * r + 0.14461690358620832 * g + 0.1688809751641721 * b,
+      0.2627002120112671 * r + 0.6779980715188708 * g + 0.05930171646986196 * b,
+      0.028072693049087428 * g + 1.060985057710791 * b,
+    ];
+    const xyzD65ToLinRec2020 = (x, y, z) => [
+      1.7166511879712674 * x - 0.35567078377639233 * y - 0.25336628137365974 * z,
+      -0.6666843518324892 * x + 1.6164812366349395 * y + 0.01576854581391113 * z,
+      0.017639857445310783 * x - 0.042770613257808524 * y + 0.9421031212354738 * z,
+    ];
+    const linProphotoToXyzD50 = (r, g, b) => [
+      0.7977604896723027 * r + 0.13518583717574031 * g + 0.0313493495815248 * b,
+      0.2880711282292934 * r + 0.7118432178101014 * g + 0.00008565396060525902 * b,
+      0.8251046025104601 * b,
+    ];
+    const xyzD50ToLinProphoto = (x, y, z) => [
+      1.3457989731028281 * x - 0.25558010007997534 * y - 0.05110628506753401 * z,
+      -0.5446224939028347 * x + 1.5082327413132781 * y + 0.02053603239147973 * z,
+      1.2119675456389454 * z,
+    ];
+    const xyzD65ToXyzD50 = (x, y, z) => [
+      1.0479298208405488 * x + 0.022946793341019088 * y - 0.05019222954313557 * z,
+      0.029627815688159344 * x + 0.990434484573249 * y - 0.01707382502938514 * z,
+      -0.009243058152591178 * x + 0.015055144896577895 * y + 0.7518742899580008 * z,
+    ];
+    const xyzD50ToXyzD65 = (x, y, z) => [
+      0.9554734527042182 * x - 0.023098536874261423 * y + 0.0632593086610217 * z,
+      -0.028369706963208136 * x + 1.0099954580058226 * y + 0.021041398966943008 * z,
+      0.012314001688319899 * x - 0.020507696433477912 * y + 1.3303659366080753 * z,
+    ];
+
+    const D50_X = 0.3457 / 0.3585, D50_Y = 1.0, D50_Z = (1 - 0.3457 - 0.3585) / 0.3585;
+    const xyzD50ToLab = (x, y, z) => {
+      const f = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
+      const fx = f(x / D50_X), fy = f(y / D50_Y), fz = f(z / D50_Z);
+      return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+    };
+    const labToXyzD50 = (L, a, b) => {
+      const k = 24389 / 27, e = 216 / 24389;
+      const f1 = (L + 16) / 116, f0 = a / 500 + f1, f2 = f1 - b / 200;
+      const xr = f0 * f0 * f0 > e ? f0 * f0 * f0 : (116 * f0 - 16) / k;
+      const yr = L > k * e ? Math.pow((L + 16) / 116, 3) : L / k;
+      const zr = f2 * f2 * f2 > e ? f2 * f2 * f2 : (116 * f2 - 16) / k;
+      return [xr * D50_X, yr * D50_Y, zr * D50_Z];
+    };
+    const linSrgbToOklab = (lr, lg, lb) => {
+      const l_ = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+      const m_ = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+      const s_ = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+      return [
+        0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+        1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+        0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_,
+      ];
+    };
+    const oklabToLinSrgb = (L, a, b) => {
+      const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+      const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+      const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+      const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+      return [
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+      ];
+    };
+    const srgbToHsl = (r, g, b) => {
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+      const l = (min + max) / 2;
+      let h = null, s = 0;
+      if (d > 1e-7) {
+        s = (l === 0 || l === 1) ? 0 : (max - l) / Math.min(l, 1 - l);
+        if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+        else if (max === g) h = (b - r) / d + 2;
+        else h = (r - g) / d + 4;
+        h *= 60;
+        if (s < 0) { h = (h + 180) % 360; s = -s; }
+      }
+      return [h, s * 100, l * 100];
+    };
+    const hslToSrgb = (h, sPct, lPct) => {
+      const hh = h === null ? 0 : (((h % 360) + 360) % 360);
+      const s = sPct / 100, l = lPct / 100;
+      const a = s * Math.min(l, 1 - l);
+      const f = (n) => { const k = (n + hh / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+      return [f(0), f(8), f(4)];
+    };
+    const srgbToHwb = (r, g, b) => {
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+      let h = null;
+      if (d > 1e-7) {
+        if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+        else if (max === g) h = (b - r) / d + 2;
+        else h = (r - g) / d + 4;
+        h *= 60;
+      }
+      const w = min * 100, bk = (1 - max) * 100;
+      if (w + bk >= 100 - 1e-5) h = null;
+      return [h, w, bk];
+    };
+    const hwbToSrgb = (h, wPct, bPct) => {
+      const w = wPct / 100, bk = bPct / 100;
+      if (w + bk >= 1) { const g = w / (w + bk); return [g, g, g]; }
+      const hh = h === null ? 0 : (((h % 360) + 360) % 360);
+      const f = (n) => { const k = (n + hh / 30) % 12; return 0.5 - 0.5 * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+      const fac = 1 - w - bk;
+      return [f(0) * fac + w, f(8) * fac + w, f(4) * fac + w];
+    };
+
+    const CAT_MAP = {
+      "srgb": ["r", "g", "b"], "srgb-linear": ["r", "g", "b"],
+      "display-p3": ["r", "g", "b"], "display-p3-linear": ["r", "g", "b"],
+      "a98-rgb": ["r", "g", "b"], "prophoto-rgb": ["r", "g", "b"], "rec2020": ["r", "g", "b"],
+      "xyz-d65": ["r", "g", "b"], "xyz-d50": ["r", "g", "b"],
+      "lab": ["L", "a", "b"], "oklab": ["L", "a", "b"],
+      "lch": ["L", "C", "H"], "oklch": ["L", "C", "H"],
+      "hsl": ["H", "C", "L"], "hwb": ["H", "W", "B"],
+    };
+
+    const parseNumOrNone = (tok) => {
+      if (!tok) return null;
+      let t = tok.trim().toLowerCase();
+      if (t === "none") return null;
+      if (/^calc\((.+)\)$/i.test(t)) {
+        const inner = t.slice(5, -1).trim();
+        if (/^[0-9eE.+\-*/()\s]+$/.test(inner)) {
+          try {
+            const rv = Function('"use strict"; return (' + inner + ');')();
+            if (typeof rv === "number" && isFinite(rv)) return rv;
+          } catch (e) {}
+        }
+        return NaN;
+      }
+      if (/^(?:var|env|min|max|clamp)\(/i.test(t)) return NaN;
+      const v = parseFloat(t);
+      if (isNaN(v)) return NaN;
+      return t.endsWith("%") ? (v / 100) : v;
+    };
+
+    const parseAnyColor = (cStr) => {
+      if (!cStr || typeof cStr !== "string") return null;
+      const raw = cStr.trim();
+      if (!raw || /^(?:currentcolor|inherit|initial|unset|revert|revert-layer)$/i.test(raw)) return null;
+      if (/^contrast-color\(/i.test(raw)) {
+        const cc = evalContrastColor(raw);
+        if (!cc) return null;
+        return parseAnyColor(cc);
+      }
+      if (/^rgba?\s*\(/i.test(raw) && /\bnone\b/i.test(raw)) {
+        const m = raw.match(/^rgba?\(\s*([^\s,/]+)\s+([^\s,/]+)\s+([^\s,/]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i);
+        if (m) {
+          const to01 = (tok) => {
+            const tl = tok.toLowerCase();
+            if (tl === "none") return null;
+            const n = parseFloat(tl);
+            if (isNaN(n)) return NaN;
+            return tl.endsWith("%") ? n / 100 : n / 255;
+          };
+          const r = to01(m[1]), g = to01(m[2]), b = to01(m[3]);
+          const a = m[4] !== undefined ? parseNumOrNone(m[4]) : 1;
+          if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b) && !Number.isNaN(a)) {
+            return { space: "srgb", ch: [r, g, b, a] };
+          }
+        }
+      }
+      const nc = normalizeSingleColor(raw);
+      if (!nc || typeof nc !== "string") return null;
+      const low = nc.trim().toLowerCase();
+      if (low === "transparent") return { space: "srgb", ch: [0, 0, 0, 0] };
+      const rm = /^rgba?\(\s*([0-9.eE+-]+)\s*,\s*([0-9.eE+-]+)\s*,\s*([0-9.eE+-]+)(?:\s*,\s*([0-9.eE+-]+))?\s*\)$/.exec(low);
+      if (rm) {
+        return { space: "srgb", ch: [Number(rm[1]) / 255, Number(rm[2]) / 255, Number(rm[3]) / 255, rm[4] !== undefined ? Number(rm[4]) : 1] };
+      }
+      const cm = /^color\(\s*([a-z0-9-]+)\s+([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/.exec(low);
+      if (cm) {
+        let sp = cm[1]; if (sp === "xyz") sp = "xyz-d65";
+        if (!CAT_MAP[sp]) return null;
+        const c0 = parseNumOrNone(cm[2]), c1 = parseNumOrNone(cm[3]), c2 = parseNumOrNone(cm[4]);
+        const ca = cm[5] !== undefined ? parseNumOrNone(cm[5]) : 1;
+        if (Number.isNaN(c0) || Number.isNaN(c1) || Number.isNaN(c2) || Number.isNaN(ca)) return null;
+        return { space: sp, ch: [c0, c1, c2, ca] };
+      }
+      const lm = /^(lab|lch|oklab|oklch)\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/.exec(low);
+      if (lm) {
+        const sp = lm[1];
+        const c0 = parseNumOrNone(lm[2]), c1 = parseNumOrNone(lm[3]), c2 = parseNumOrNone(lm[4]);
+        const ca = lm[5] !== undefined ? parseNumOrNone(lm[5]) : 1;
+        if (Number.isNaN(c0) || Number.isNaN(c1) || Number.isNaN(c2) || Number.isNaN(ca)) return null;
+        if ((sp === "lch" || sp === "oklch") && c1 !== null && c1 < 1e-6) return { space: sp, ch: [c0, c1, null, ca] };
+        return { space: sp, ch: [c0, c1, c2, ca] };
+      }
+      const hm = /^(hsl|hwb)\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/.exec(low);
+      if (hm) {
+        const sp = hm[1];
+        const c0 = parseNumOrNone(hm[2]), c1 = parseNumOrNone(hm[3]), c2 = parseNumOrNone(hm[4]);
+        const ca = hm[5] !== undefined ? parseNumOrNone(hm[5]) : 1;
+        if (Number.isNaN(c0) || Number.isNaN(c1) || Number.isNaN(c2) || Number.isNaN(ca)) return null;
+        return { space: sp, ch: [c0, c1, c2, ca] };
+      }
+      return null;
+    };
+
+    const toXyzD65 = (parsed) => {
+      const sp = parsed.space;
+      const c0 = parsed.ch[0] === null ? 0 : parsed.ch[0];
+      const c1 = parsed.ch[1] === null ? 0 : parsed.ch[1];
+      const c2 = parsed.ch[2] === null ? 0 : parsed.ch[2];
+      if (sp === "xyz-d65") return [c0, c1, c2];
+      if (sp === "xyz-d50") return xyzD50ToXyzD65(c0, c1, c2);
+      if (sp === "srgb") return linSrgbToXyzD65(srgbToLin(c0), srgbToLin(c1), srgbToLin(c2));
+      if (sp === "srgb-linear") return linSrgbToXyzD65(c0, c1, c2);
+      if (sp === "display-p3") return linP3ToXyzD65(srgbToLin(c0), srgbToLin(c1), srgbToLin(c2));
+      if (sp === "display-p3-linear") return linP3ToXyzD65(c0, c1, c2);
+      if (sp === "a98-rgb") return linA98ToXyzD65(a98ToLin(c0), a98ToLin(c1), a98ToLin(c2));
+      if (sp === "prophoto-rgb") {
+        const d50 = linProphotoToXyzD50(prophotoToLin(c0), prophotoToLin(c1), prophotoToLin(c2));
+        return xyzD50ToXyzD65(d50[0], d50[1], d50[2]);
+      }
+      if (sp === "rec2020") return linRec2020ToXyzD65(rec2020ToLin(c0), rec2020ToLin(c1), rec2020ToLin(c2));
+      if (sp === "lab") {
+        const d50 = labToXyzD50(c0, c1, c2);
+        return xyzD50ToXyzD65(d50[0], d50[1], d50[2]);
+      }
+      if (sp === "lch") {
+        const rad = c2 * Math.PI / 180;
+        const d50 = labToXyzD50(c0, c1 * Math.cos(rad), c1 * Math.sin(rad));
+        return xyzD50ToXyzD65(d50[0], d50[1], d50[2]);
+      }
+      if (sp === "oklab") {
+        const lrgb = oklabToLinSrgb(c0, c1, c2);
+        return linSrgbToXyzD65(lrgb[0], lrgb[1], lrgb[2]);
+      }
+      if (sp === "oklch") {
+        const rad = c2 * Math.PI / 180;
+        const lrgb = oklabToLinSrgb(c0, c1 * Math.cos(rad), c1 * Math.sin(rad));
+        return linSrgbToXyzD65(lrgb[0], lrgb[1], lrgb[2]);
+      }
+      if (sp === "hsl") {
+        const rgb = hslToSrgb(c0, c1, c2);
+        return linSrgbToXyzD65(srgbToLin(rgb[0]), srgbToLin(rgb[1]), srgbToLin(rgb[2]));
+      }
+      if (sp === "hwb") {
+        const rgb = hwbToSrgb(c0, c1, c2);
+        return linSrgbToXyzD65(srgbToLin(rgb[0]), srgbToLin(rgb[1]), srgbToLin(rgb[2]));
+      }
+      return [0, 0, 0];
+    };
+
+    const fromXyzD65 = (xyz, targetSpace) => {
+      const [x, y, z] = xyz;
+      if (targetSpace === "xyz-d65") return [x, y, z];
+      if (targetSpace === "xyz-d50") return xyzD65ToXyzD50(x, y, z);
+      if (targetSpace === "srgb" || targetSpace === "srgb-linear" || targetSpace === "hsl" || targetSpace === "hwb") {
+        const lr = xyzD65ToLinSrgb(x, y, z);
+        if (targetSpace === "srgb-linear") return lr;
+        const sr = [linToSrgb(lr[0]), linToSrgb(lr[1]), linToSrgb(lr[2])];
+        if (targetSpace === "srgb") return sr;
+        if (targetSpace === "hsl") return srgbToHsl(sr[0], sr[1], sr[2]);
+        return srgbToHwb(sr[0], sr[1], sr[2]);
+      }
+      if (targetSpace === "display-p3" || targetSpace === "display-p3-linear") {
+        const lr = xyzD65ToLinP3(x, y, z);
+        return targetSpace === "display-p3-linear" ? lr : [linToSrgb(lr[0]), linToSrgb(lr[1]), linToSrgb(lr[2])];
+      }
+      if (targetSpace === "a98-rgb") {
+        const lr = xyzD65ToLinA98(x, y, z);
+        return [linToA98(lr[0]), linToA98(lr[1]), linToA98(lr[2])];
+      }
+      if (targetSpace === "prophoto-rgb") {
+        const d50 = xyzD65ToXyzD50(x, y, z);
+        const lr = xyzD50ToLinProphoto(d50[0], d50[1], d50[2]);
+        return [linToProphoto(lr[0]), linToProphoto(lr[1]), linToProphoto(lr[2])];
+      }
+      if (targetSpace === "rec2020") {
+        const lr = xyzD65ToLinRec2020(x, y, z);
+        return [linToRec2020(lr[0]), linToRec2020(lr[1]), linToRec2020(lr[2])];
+      }
+      if (targetSpace === "lab" || targetSpace === "lch") {
+        const d50 = xyzD65ToXyzD50(x, y, z);
+        const lab = xyzD50ToLab(d50[0], d50[1], d50[2]);
+        if (targetSpace === "lab") return lab;
+        const C = Math.hypot(lab[1], lab[2]);
+        const H = C < 1e-6 ? null : ((Math.atan2(lab[2], lab[1]) * 180 / Math.PI + 360) % 360);
+        return [lab[0], C, H];
+      }
+      if (targetSpace === "oklab" || targetSpace === "oklch") {
+        const lr = xyzD65ToLinSrgb(x, y, z);
+        const ok = linSrgbToOklab(lr[0], lr[1], lr[2]);
+        if (targetSpace === "oklab") return ok;
+        const C = Math.hypot(ok[1], ok[2]);
+        const H = C < 1e-6 ? null : ((Math.atan2(ok[2], ok[1]) * 180 / Math.PI + 360) % 360);
+        return [ok[0], C, H];
+      }
+      return [0, 0, 0];
+    };
+
+    const convertColor = (parsed, targetSpace) => {
+      if (!parsed) return null;
+      const sp = targetSpace === "xyz" ? "xyz-d65" : targetSpace;
+      if (parsed.space === sp) return parsed.ch.slice();
+      const missingCats = new Set();
+      const srcCats = CAT_MAP[parsed.space];
+      if (srcCats) {
+        for (let i = 0; i < 3; i++) {
+          if (parsed.ch[i] === null) missingCats.add(srcCats[i]);
+        }
+      }
+      const xyz = toXyzD65(parsed);
+      const out = fromXyzD65(xyz, sp);
+      const dstCats = CAT_MAP[sp];
+      if (dstCats) {
+        for (let i = 0; i < 3; i++) {
+          if (missingCats.has(dstCats[i])) out[i] = null;
+        }
+      }
+      return [out[0], out[1], out[2], parsed.ch[3]];
+    };
+
+    const fmtNum = (n) => {
+      if (n === null) return "none";
+      if (typeof n !== "number" || !isFinite(n)) return "0";
+      if (Math.abs(n) < 1e-7) return "0";
+      return String(Number(n.toFixed(6)));
+    };
+
+    const mixColors = (rawSpace, hueMethod, c1Str, p1, c2Str, p2) => {
+      let space = rawSpace === "xyz" ? "xyz-d65" : rawSpace;
+      if (!CAT_MAP[space]) return null;
+      const parsed1 = parseAnyColor(c1Str), parsed2 = parseAnyColor(c2Str);
+      if (!parsed1 || !parsed2) return null;
+      const c1 = convertColor(parsed1, space), c2 = convertColor(parsed2, space);
+      if (!c1 || !c2) return null;
+      const sum = p1 + p2;
+      const alphaMult = sum < 100 ? (sum / 100) : 1;
+      const t1 = p1 / sum, t2 = p2 / sum;
+      const a1 = c1[3], a2 = c2[3];
+      let a;
+      if (a1 === null && a2 === null) a = null;
+      else if (a1 === null) a = a2;
+      else if (a2 === null) a = a1;
+      else a = a1 * t1 + a2 * t2;
+      const pa1 = a1 === null ? 1 : a1, pa2 = a2 === null ? 1 : a2, pa = a === null ? 1 : a;
+
+      const cats = CAT_MAP[space];
+      const res = [0, 0, 0];
+      for (let i = 0; i < 3; i++) {
+        const v1 = c1[i], v2 = c2[i];
+        if (v1 === null && v2 === null) { res[i] = null; continue; }
+        if (v1 === null) { res[i] = v2; continue; }
+        if (v2 === null) { res[i] = v1; continue; }
+        if (cats[i] === "H") {
+          let h1 = v1, h2 = v2, diff = h2 - h1;
+          if (hueMethod.startsWith("shorter")) {
+            if (diff > 180) h1 += 360; else if (diff < -180) h2 += 360;
+          } else if (hueMethod.startsWith("longer")) {
+            if (diff > 0 && diff < 180) h1 += 360; else if (diff > -180 && diff <= 0) h2 += 360;
+          } else if (hueMethod.startsWith("increasing")) {
+            if (h2 < h1) h2 += 360;
+          } else if (hueMethod.startsWith("decreasing")) {
+            if (h1 < h2) h1 += 360;
+          }
+          res[i] = ((h1 * t1 + h2 * t2) % 360 + 360) % 360;
+        } else {
+          res[i] = pa > 0 ? (v1 * pa1 * t1 + v2 * pa2 * t2) / pa : (v1 * t1 + v2 * t2);
+        }
+      }
+
+      let outSpace = space;
+      let outCh = res;
+      if (space === "hsl" || space === "hwb") {
+        const tmp = convertColor({ space, ch: [res[0], res[1], res[2], a] }, "srgb");
+        outSpace = "srgb";
+        outCh = [tmp[0], tmp[1], tmp[2]];
+      }
+      const fa = a === null ? null : a * alphaMult;
+      const aStr = fa === null ? " / none" : (fa >= 1 - 1e-6 ? "" : " / " + fmtNum(fa));
+      if (outSpace === "lab" || outSpace === "lch" || outSpace === "oklab" || outSpace === "oklch") {
+        return outSpace + "(" + fmtNum(outCh[0]) + " " + fmtNum(outCh[1]) + " " + fmtNum(outCh[2]) + aStr + ")";
+      }
+      return "color(" + outSpace + " " + fmtNum(outCh[0]) + " " + fmtNum(outCh[1]) + " " + fmtNum(outCh[2]) + aStr + ")";
+    };
+
+    const evalContrastColor = (val) => {
+      if (!val || typeof val !== "string") return null;
+      const m = /^contrast-color\(\s*([\s\S]+)\s*\)$/i.exec(val.trim());
+      if (!m) return null;
+      const parsed = parseAnyColor(m[1].trim());
+      if (!parsed) return null;
+      const srgb = convertColor(parsed, "srgb");
+      if (!srgb) return null;
+      const r = srgb[0] === null ? 0 : srgb[0];
+      const g = srgb[1] === null ? 0 : srgb[1];
+      const b = srgb[2] === null ? 0 : srgb[2];
+      const Y = 0.21263900587151036 * srgbToLin(r) + 0.715168678767756 * srgbToLin(g) + 0.07219231536073371 * srgbToLin(b);
+      return Y <= 0.179128784747792 ? "rgb(255, 255, 255)" : "rgb(0, 0, 0)";
+    };
+
+    return {
+      srgbToLin, linToSrgb, parseAnyColor, convertColor, mixColors, evalContrastColor, fmtNum,
+    };
+  })();
 
   function normalizeSingleColor(val) {
     if (!val || typeof val !== "string") return val;
@@ -12685,90 +13170,8 @@
           const sum = p1 + p2;
           if (sum < 100) alphaMult = sum / 100;
           const t1 = p1 / sum, t2 = p2 / sum;
-          const toSrgb01 = (cStr) => {
-            const nc = normalizeSingleColor(cStr);
-            if (!nc || typeof nc !== "string") return null;
-            const low = nc.trim().toLowerCase();
-            if (low === "transparent") return [0, 0, 0, 0];
-            const rm = /^rgba?\(\s*([0-9.eE+-]+)\s*,\s*([0-9.eE+-]+)\s*,\s*([0-9.eE+-]+)(?:\s*,\s*([0-9.eE+-]+))?\s*\)$/.exec(low);
-            if (rm) return [Number(rm[1]) / 255, Number(rm[2]) / 255, Number(rm[3]) / 255, rm[4] !== undefined ? Number(rm[4]) : 1];
-            const cm = /^color\(\s*srgb\s+([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/.exec(low);
-            if (cm) return [cm[1] === "none" ? 0 : Number(cm[1]), cm[2] === "none" ? 0 : Number(cm[2]), cm[3] === "none" ? 0 : Number(cm[3]), cm[4] !== undefined ? (cm[4] === "none" ? 0 : Number(cm[4])) : 1];
-            return null;
-          };
-          const srgbToLin = (c) => (Math.abs(c) <= 0.04045 ? c / 12.92 : Math.sign(c) * Math.pow((Math.abs(c) + 0.055) / 1.055, 2.4));
-          const srgbToLch = (rgba) => {
-            const r = srgbToLin(rgba[0]), g = srgbToLin(rgba[1]), b = srgbToLin(rgba[2]);
-            // sRGB -> XYZ D65 -> XYZ D50 (Bradford) -> Lab -> LCH
-            const x65 = 0.4123907992659595 * r + 0.357584339383878 * g + 0.1804807884018343 * b;
-            const y65 = 0.21263900587151036 * r + 0.715168678767756 * g + 0.07219231536073371 * b;
-            const z65 = 0.01933081871559185 * r + 0.11919477979462599 * g + 0.9505321522496607 * b;
-            const x50 = 1.0479298208405488 * x65 + 0.022946793341019088 * y65 - 0.05019222954313557 * z65;
-            const y50 = 0.029627815688159344 * x65 + 0.990434484573249 * y65 - 0.01707382502938514 * z65;
-            const z50 = -0.009243058152591178 * x65 + 0.015055144896577895 * y65 + 0.7518742899580008 * z65;
-            const f = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
-            const fx = f(x50 / 0.3457 / (1 / 0.3585) * (0.3585 / 0.3457)); // D50 white: [0.3457/0.3585, 1.0, (1-0.3457-0.3585)/0.3585]
-            const d50X = 0.3457 / 0.3585, d50Y = 1.0, d50Z = (1 - 0.3457 - 0.3585) / 0.3585;
-            const fX = f(x50 / d50X), fY = f(y50 / d50Y), fZ = f(z50 / d50Z);
-            const L = 116 * fY - 16;
-            const a = 500 * (fX - fY);
-            const bb = 200 * (fY - fZ);
-            const C = Math.hypot(a, bb);
-            let H = C < 1e-6 ? null : (Math.atan2(bb, a) * 180 / Math.PI + 360) % 360;
-            return [L, C, H, rgba[3]];
-          };
-          const toLch = (cStr) => {
-            const nc = normalizeSingleColor(cStr);
-            if (!nc || typeof nc !== "string") return null;
-            const lm = /^lch\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i.exec(nc.trim());
-            if (lm) return [lm[1] === "none" ? 0 : parseFloat(lm[1]), lm[2] === "none" ? 0 : parseFloat(lm[2]), lm[3] === "none" ? null : parseFloat(lm[3]), lm[4] !== undefined ? (lm[4] === "none" ? 0 : parseFloat(lm[4])) : 1];
-            const srgb = toSrgb01(nc);
-            return srgb ? srgbToLch(srgb) : null;
-          };
-          const fmtMixNum = (n) => {
-            if (Math.abs(n) < 1e-7) return "0";
-            return String(Number(n.toFixed(6)));
-          };
-          if (space === "srgb") {
-            const c1 = toSrgb01(m1.col), c2 = toSrgb01(m2.col);
-            if (c1 && c2) {
-              const a = c1[3] * t1 + c2[3] * t2;
-              const r = a > 0 ? (c1[0] * c1[3] * t1 + c2[0] * c2[3] * t2) / a : 0;
-              const g = a > 0 ? (c1[1] * c1[3] * t1 + c2[1] * c2[3] * t2) / a : 0;
-              const b = a > 0 ? (c1[2] * c1[3] * t1 + c2[2] * c2[3] * t2) / a : 0;
-              const fa = a * alphaMult;
-              return fa >= 1 - 1e-6
-                ? "color(srgb " + fmtMixNum(r) + " " + fmtMixNum(g) + " " + fmtMixNum(b) + ")"
-                : "color(srgb " + fmtMixNum(r) + " " + fmtMixNum(g) + " " + fmtMixNum(b) + " / " + fmtMixNum(fa) + ")";
-            }
-          } else if (space === "lch") {
-            const c1 = toLch(m1.col), c2 = toLch(m2.col);
-            if (c1 && c2) {
-              const a = c1[3] * t1 + c2[3] * t2;
-              const L = a > 0 ? (c1[0] * c1[3] * t1 + c2[0] * c2[3] * t2) / a : 0;
-              const C = a > 0 ? (c1[1] * c1[3] * t1 + c2[1] * c2[3] * t2) / a : 0;
-              let H = null;
-              if (c1[2] !== null && c2[2] !== null) {
-                let h1 = c1[2], h2 = c2[2], diff = h2 - h1;
-                if (hueMethod.startsWith("shorter")) {
-                  if (diff > 180) h1 += 360; else if (diff < -180) h2 += 360;
-                } else if (hueMethod.startsWith("longer")) {
-                  if (diff > 0 && diff < 180) h1 += 360; else if (diff > -180 && diff <= 0) h2 += 360;
-                } else if (hueMethod.startsWith("increasing")) {
-                  if (h2 < h1) h2 += 360;
-                } else if (hueMethod.startsWith("decreasing")) {
-                  if (h1 < h2) h1 += 360;
-                }
-                H = ((h1 * t1 + h2 * t2) % 360 + 360) % 360;
-              } else if (c1[2] !== null) H = c1[2];
-              else if (c2[2] !== null) H = c2[2];
-              const hStr = (H === null || C < 1e-6) ? "none" : fmtMixNum(H);
-              const fa = a * alphaMult;
-              return fa >= 1 - 1e-6
-                ? "lch(" + fmtMixNum(L) + " " + fmtMixNum(C) + " " + hStr + ")"
-                : "lch(" + fmtMixNum(L) + " " + fmtMixNum(C) + " " + hStr + " / " + fmtMixNum(fa) + ")";
-            }
-          }
+          const mixed = _c4.mixColors(space, hueMethod, m1.col, p1, m2.col, p2);
+          if (mixed) return mixed;
         }
       }
     }
@@ -12845,24 +13248,14 @@
     };
 
     // Parse origin into sRGB [r, g, b, a] in 0..1 (plus native channels if already in target space)
-    let or = 0, og = 0, ob = 0, oa = 1;
-    const rgbM = originStr.match(/^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+))?\s*\)$/i);
-    if (rgbM) {
-      or = parseFloat(rgbM[1]) / 255;
-      og = parseFloat(rgbM[2]) / 255;
-      ob = parseFloat(rgbM[3]) / 255;
-      if (rgbM[4] !== undefined) oa = parseFloat(rgbM[4]);
-    } else {
-      const srgbM = originStr.match(/^color\(srgb\s+([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^\s)]+))?\)$/i);
-      if (srgbM) {
-        or = srgbM[1] === "none" ? 0 : parseFloat(srgbM[1]);
-        og = srgbM[2] === "none" ? 0 : parseFloat(srgbM[2]);
-        ob = srgbM[3] === "none" ? 0 : parseFloat(srgbM[3]);
-        if (srgbM[4] !== undefined) oa = srgbM[4] === "none" ? 0 : parseFloat(srgbM[4]);
-      } else {
-        return val;
-      }
-    }
+    const parsedOrigin = _c4.parseAnyColor(originStr);
+    if (!parsedOrigin) return val;
+    const srgbOrigin = _c4.convertColor(parsedOrigin, "srgb");
+    if (!srgbOrigin) return val;
+    const or = srgbOrigin[0] === null ? 0 : srgbOrigin[0];
+    const og = srgbOrigin[1] === null ? 0 : srgbOrigin[1];
+    const ob = srgbOrigin[2] === null ? 0 : srgbOrigin[2];
+    const oa = parsedOrigin.ch[3] === null ? 0 : parsedOrigin.ch[3];
 
     const evalRelExpr = function (expr, vars, pctScale, isAngle) {
       const e = String(expr).trim().toLowerCase();
@@ -13001,17 +13394,10 @@
     }
 
     if (fn === "lab" || fn === "lch") {
-      const lr = srgbToLin(or), lg = srgbToLin(og), lb = srgbToLin(ob);
-      const x65 = 0.4123907992659595 * lr + 0.357584339383878 * lg + 0.1804807884018343 * lb;
-      const y65 = 0.21263900587151036 * lr + 0.715168678767756 * lg + 0.07219231536073371 * lb;
-      const z65 = 0.01933081871559185 * lr + 0.11919477979462599 * lg + 0.9505321522496607 * lb;
-      const x50 = 1.0479298208405488 * x65 + 0.022946793341019088 * y65 - 0.05019222954313557 * z65;
-      const y50 = 0.029627815688159344 * x65 + 0.990434484573249 * y65 - 0.01707382502938514 * z65;
-      const z50 = -0.009243058152591178 * x65 + 0.015055144896577895 * y65 + 0.7518742899580008 * z65;
-      const f = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
-      const d50X = 0.3457 / 0.3585, d50Y = 1.0, d50Z = (1 - 0.3457 - 0.3585) / 0.3585;
-      const fX = f(x50 / d50X), fY = f(y50 / d50Y), fZ = f(z50 / d50Z);
-      const oL = 116 * fY - 16, oaLab = 500 * (fX - fY), obLab = 200 * (fY - fZ);
+      const labCh = _c4.convertColor(parsedOrigin, "lab");
+      const oL = labCh[0] === null ? 0 : labCh[0];
+      const oaLab = labCh[1] === null ? 0 : labCh[1];
+      const obLab = labCh[2] === null ? 0 : labCh[2];
       if (fn === "lab") {
         const vars = { l: oL, a: oaLab, b: obLab, alpha: oa };
         const cL = evalRelExpr(toks[1], vars, 100, false);
@@ -13031,13 +13417,10 @@
     }
 
     if (fn === "oklab" || fn === "oklch") {
-      const lr = srgbToLin(or), lg = srgbToLin(og), lb = srgbToLin(ob);
-      const l_ = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
-      const m_ = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
-      const s_ = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
-      const oL = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
-      const oaOk = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_;
-      const obOk = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_;
+      const okCh = _c4.convertColor(parsedOrigin, "oklab");
+      const oL = okCh[0] === null ? 0 : okCh[0];
+      const oaOk = okCh[1] === null ? 0 : okCh[1];
+      const obOk = okCh[2] === null ? 0 : okCh[2];
       if (fn === "oklab") {
         const vars = { l: oL, a: oaOk, b: obOk, alpha: oa };
         const cL = evalRelExpr(toks[1], vars, 1, false);
@@ -13058,34 +13441,18 @@
 
     if (fn === "color") {
       const space = toks[1].trim().toLowerCase();
-      const lr = srgbToLin(or), lg = srgbToLin(og), lb = srgbToLin(ob);
-      const x65 = 0.4123907992659595 * lr + 0.357584339383878 * lg + 0.1804807884018343 * lb;
-      const y65 = 0.21263900587151036 * lr + 0.715168678767756 * lg + 0.07219231536073371 * lb;
-      const z65 = 0.01933081871559185 * lr + 0.11919477979462599 * lg + 0.9505321522496607 * lb;
-      let v1 = or, v2 = og, v3 = ob;
-      let isXyz = false;
-      if (space === "srgb-linear") {
-        v1 = lr; v2 = lg; v3 = lb;
-      } else if (space === "display-p3" || space === "display-p3-linear") {
-        const p3r = 2.493496911941425 * x65 - 0.9313836179191239 * y65 - 0.40271078445071684 * z65;
-        const p3g = -0.8294889695615747 * x65 + 1.7626640603183463 * y65 + 0.023624685841943577 * z65;
-        const p3b = 0.03584583024378447 * x65 - 0.07617238926804182 * y65 + 0.9568845240076872 * z65;
-        if (space === "display-p3") { v1 = linToSrgb(p3r); v2 = linToSrgb(p3g); v3 = linToSrgb(p3b); }
-        else { v1 = p3r; v2 = p3g; v3 = p3b; }
-      } else if (space === "xyz" || space === "xyz-d65") {
-        v1 = x65; v2 = y65; v3 = z65; isXyz = true;
-      } else if (space === "xyz-d50") {
-        v1 = 1.0479298208405488 * x65 + 0.022946793341019088 * y65 - 0.05019222954313557 * z65;
-        v2 = 0.029627815688159344 * x65 + 0.990434484573249 * y65 - 0.01707382502938514 * z65;
-        v3 = -0.009243058152591178 * x65 + 0.015055144896577895 * y65 + 0.7518742899580008 * z65;
-        isXyz = true;
-      }
+      const targetSp = space === "xyz" ? "xyz-d65" : space;
+      const conv = _c4.convertColor(parsedOrigin, targetSp);
+      if (!conv) return val;
+      const v1 = conv[0] === null ? 0 : conv[0];
+      const v2 = conv[1] === null ? 0 : conv[1];
+      const v3 = conv[2] === null ? 0 : conv[2];
+      const isXyz = targetSp === "xyz-d65" || targetSp === "xyz-d50";
       const vars = isXyz ? { x: v1, y: v2, z: v3, alpha: oa } : { r: v1, g: v2, b: v3, alpha: oa };
       const c1 = evalRelExpr(toks[2], vars, 1, false);
       const c2 = evalRelExpr(toks[3], vars, 1, false);
       const c3 = evalRelExpr(toks[4], vars, 1, false);
-      const outSpace = space === "xyz" ? "xyz-d65" : space;
-      return appendAlpha("color(" + outSpace + " " + (c1 === "none" ? "none" : fmtN(c1)) + " " + (c2 === "none" ? "none" : fmtN(c2)) + " " + (c3 === "none" ? "none" : fmtN(c3)) + ")", resolveAlpha());
+      return appendAlpha("color(" + targetSp + " " + (c1 === "none" ? "none" : fmtN(c1)) + " " + (c2 === "none" ? "none" : fmtN(c2)) + " " + (c3 === "none" ? "none" : fmtN(c3)) + ")", resolveAlpha());
     }
 
     return val;
@@ -13461,6 +13828,8 @@
 
   function getDynamicLinkOverrides(element) {
     if (!element || element.nodeType !== 1) return null;
+    const rn = typeof element.getRootNode === "function" ? element.getRootNode() : null;
+    if (rn && rn.nodeType === 11 && rn.host) return null;
     const doc = element.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
     if (!doc || typeof doc.querySelectorAll !== "function") return null;
     const links = doc.querySelectorAll("link");
@@ -13468,13 +13837,14 @@
     let overrides = null;
     for (let i = 0; i < links.length; i++) {
       const link = links[i];
-      if (!link || typeof link.getAttribute !== "function") continue;
+      if (!link || link.isConnected === false || typeof link.getAttribute !== "function") continue;
+      if (link.disabled || (link.hasAttribute && link.hasAttribute("disabled"))) continue;
       const rel = String(link.getAttribute("rel") || "").trim().toLowerCase().split(/\s+/);
       if (!rel.includes("stylesheet")) continue;
       const mediaAttr = link.getAttribute("media");
       if (!evalLinkMediaMatchesScreen(mediaAttr)) continue;
       const sheet = link.sheet;
-      if (!sheet) continue;
+      if (!sheet || sheet.disabled) continue;
       if (typeof sheet._loadLinkSheet === "function") {
         sheet._loadLinkSheet();
       }
@@ -13543,7 +13913,19 @@
         return normalizeCssColor(t);
       }).join(" ");
     }
-    const out = normalizeCssColor(val);
+    let resolvedVal = val;
+    if (/\bcurrentcolor\b/i.test(resolvedVal)) {
+      const cc = curColor || "rgb(0, 0, 0)";
+      resolvedVal = resolvedVal.replace(/\bcurrentcolor\b/gi, cc);
+    }
+    if (/\bfrom\s+/i.test(resolvedVal)) {
+      resolvedVal = resolveRelativeColor(resolvedVal, curColor || "rgb(0, 0, 0)");
+    }
+    if (/^contrast-color\(/i.test(resolvedVal.trim())) {
+      const evaluated = _c4.evalContrastColor(resolvedVal);
+      if (evaluated) return evaluated;
+    }
+    const out = normalizeCssColor(resolvedVal);
     if (out.startsWith("hwb(")) {
       return out.replace(/^hwb\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(\s*\/[^)]+)?\s*\)$/i, (_, h, w, b, a) => {
         const addPct = (x) => (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(x) ? (x + "%") : x);
@@ -13628,7 +14010,11 @@
           // If color is unstyled, default to rgb(0, 0, 0)
           if (kebab === "color") {
             let val = target.getPropertyValue ? target.getPropertyValue("color") : target[prop];
-            if (val) val = normalizePropColors("color", val, val);
+            if (val) {
+              const parentEl = element && element.parentElement;
+              const parentCol = (parentEl && typeof getComputedStyle === "function") ? getComputedStyle(parentEl).color : "rgb(0, 0, 0)";
+              val = normalizePropColors("color", val, parentCol);
+            }
             return val || "rgb(0, 0, 0)";
           }
 

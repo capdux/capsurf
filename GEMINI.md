@@ -460,3 +460,18 @@
 - **Fixer A 禁止无超时 `cap run` 与盲目基线复测**：当 Fixer A 已收到 Auditor B 的精确根因与行号时，严禁先跑基线 `cap run`；直接改码 -> `cpc fix` -> `cpc brief` -> `cap build`。且所有 `cap run` / `bin_dev` 实测命令**必须强制前缀 `timeout <N>`**（如 `timeout 60` / `timeout 90`），杜绝单批挂死耗尽 30 分钟等待窗口。
 - **CP `std.Thread.spawn` 顶层提升与 `usleep` 规范**：`std.Thread.spawn` 禁止传入函数内局部匿名 `struct { fn run(...) }`（`cpc` 会将其生成为带 `self: @This()` 的实例方法导致参数个数不匹配），统一提升为模块顶层 `fn`；Zig 0.17/CP 中无 `std.Thread.sleep`，统一使用 `@c { "unistd.h", fn usleep(usec: u32): i32; }`。
 - **`task_queue.py ack` 位置参数规范**：`ack` 接收位置参数 `python3 /root/.agy/comm/task_queue.py ack --agent capsurf_agy <task_id>`（非 `--id` / `--task`），避免无谓试错调用。
+
+### 11.29 3小时自进化固化：测试二进制路径统一与模态弹窗防死锁纪律 (2026-12-03 第8轮自进化)
+
+- **严禁在测试 `.cp` 中硬编码历史 `bin_<id>/main` 路径**：所有 `test/{pw,pptr,e2e}/cp/` 中的 `executable_path` 统一使用 `/data/dev/capsurf/bin_dev/main`（或通过 `CAPSURF_BIN` 环境变量读取），禁止残留 `bin_9948/main` 等旧版本号路径，防止上游 `lib/`/`packages/` 更新并重编 `bin_dev/main` 后实测仍运行旧二进制产生假阴性。
+- **单批超过 `timeout` 截断优先排查服务端模态/死锁阻塞**：若同一批中前置用例触发 `alert`/`confirm`/`prompt` 未处理或未闭环关闭，后续用例连续 30s 超时往往是 `serverSyncDialogHook` 挂起所致，应优先检查 `Page.close()`/`Target.closeTarget` 清理链路而非盲调超时时间。
+
+### 11.30 3小时自进化固化：`cpc brief` 串行批量防竞态与 `test_bak/` 隔离纪律 (2026-12-03 第9轮自进化)
+
+- **`cpc brief` 严禁多进程并发调用**：`cpc brief` 内部共享临时 `.zig`/校验路径，多路并发执行会触发 `pointless discard` 等竞态假阴性；批量门禁检查统一采用单命令传入多文件或串行分批执行（`cpc brief -n 8 f1 f2 ...`），消除假失败与重复排查。
+- **`cap from` 对照目录 `test_bak/` 严禁 `git add`**：所有 `cap from --ts`/`--js` 自动转换对比产物仅存于本地 `test_bak/` 供门禁与对照统计，原子提交时仅精确 `git add` 源码、有效测试与四线文档。
+
+### 11.31 3小时自进化固化：ad-hoc 探针双层硬超时防挂死与 `task_queue.py` 提交规范 (2026-12-03 第10轮自进化)
+
+- **ad-hoc `Bun.spawn`/WebSocket 探针双层硬超时**：任何临时 `bun -e` 或 Python CDP 探针启动 `./bin_dev/main` 时，**命令行外层必须加 `timeout <N>`** 且 **脚本内必须设硬超时定时器（如 `setTimeout(() => { try { p.kill(); } catch {}; process.exit(1); }, 8000)`）+ `ws.onerror` + 退出前 `p.kill()`**；严禁无超时裸等 `ws.onmessage` 导致子智能体永久卡死在 `waiting_for_dependents` 并空转 CPU。
+- **`cp_agy` 最小复现先验再投递**：每次提交 `task_queue.py submit` 前，先本地用 `cap from` / `cpc brief -n 8` 验证 `<= 10` 行最小复现确能触发目标报错，再提交工单并用位置参数 `ack`。

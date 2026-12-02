@@ -4587,9 +4587,11 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "        return res.text().then(function(css) {\n" ++
     "          var doc = node.ownerDocument || g.document;\n" ++
     "          if (doc && doc.createElement && node.parentNode) {\n" ++
+    "            if (node._capsurfLinkMirror && node._capsurfLinkMirror.parentNode) { try { node._capsurfLinkMirror.parentNode.removeChild(node._capsurfLinkMirror); } catch (e) {} }\n" ++
     "            var st = doc.createElement('style');\n" ++
     "            st.setAttribute('data-capsurf-link-mirror', '1');\n" ++
     "            st.textContent = String(css);\n" ++
+    "            node._capsurfLinkMirror = st;\n" ++
     "            node.parentNode.insertBefore(st, node.nextSibling);\n" ++
     "          }\n" ++
     "          fireScriptEvent(node, 'load');\n" ++
@@ -4603,9 +4605,11 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "        if (css === null || css === undefined) { fireScriptEvent(node, 'error'); return; }\n" ++
     "        var doc = node.ownerDocument || g.document;\n" ++
     "        if (doc && doc.createElement && node.parentNode) {\n" ++
+    "          if (node._capsurfLinkMirror && node._capsurfLinkMirror.parentNode) { try { node._capsurfLinkMirror.parentNode.removeChild(node._capsurfLinkMirror); } catch (e) {} }\n" ++
     "          var st = doc.createElement('style');\n" ++
     "          st.setAttribute('data-capsurf-link-mirror', '1');\n" ++
     "          st.textContent = String(css);\n" ++
+    "          node._capsurfLinkMirror = st;\n" ++
     "          node.parentNode.insertBefore(st, node.nextSibling);\n" ++
     "        }\n" ++
     "        fireScriptEvent(node, 'load');\n" ++

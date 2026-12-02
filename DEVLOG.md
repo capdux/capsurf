@@ -4033,3 +4033,7 @@
 - **技术要点**：
   1. `matcher.cp` 引入 `ComponentKind.PseudoElement` 使伪元素选择器不匹配宿主元素自身，并完善 `parseAttributeComponent` 与 `parseSingleSelector` 命名空间前缀处理，一次性打通 `CSSStyleRule-set-selectorText.html` (82/82)。
   2. `element.js` + `cssom.js` + `window.js` 固化 inline `style` 的 `baseURI`、补齐 `all` 简写展开与 `PerformanceResourceTiming`，打通 `css-style-attr-decl-block` (7/7) 与 `constructable-invalidation` (3/3)。
+
+### Phase 1029: CSS Color 4 引擎与 `<link>` 镜像节点生命周期同步
+- **镜像 `<style>` 孤儿节点根除**：`<link rel="stylesheet">` 在 `session_hooks.cp` 加载时生成的 `data-capsurf-link-mirror` 镜像节点过去在 `link.remove()` 时残留在 DOM 中，导致 `document.querySelectorAll("style, link")` 误命中及后续级联污染；通过在 `node._capsurfLinkMirror` 建立弱/属性关联并在 `Node.prototype.removeChild` 同步摘除，同时在 `getDynamicLinkOverrides` 隔离 `ShadowRoot` 与 `isConnected === false` 节点，使 `CSSStyleSheet-constructable-disallow-import` 达到 4/4。
+- **CSS Color 4 `_c4` 插值与相对色引擎**：统一 `srgb`/`srgb-linear`/`hsl`/`hwb`/`lab`/`lch`/`oklab`/`oklch`/`display-p3`/`a98-rgb`/`prophoto-rgb`/`rec2020`/`xyz*` 转换矩阵，实现 `color-mix()` analogous `none` 分量转发、`contrast-color()` 与非 sRGB origin `resolveRelativeColor`，WPT `/css/css-color/` `FAIL` 从 16 降至 11。

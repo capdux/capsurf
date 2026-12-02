@@ -8686,3 +8686,31 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - [cp_agy 结单] 收到 `task-capsurf-20261203-cap-from-v5-eval-tpl` 结单通知，立即启动 `CapFrom V6` 复测验收与对照。
 - [cp_agy 结单] 验收 `task-capsurf-20261203-cap-from-v5-eval-tpl`（`repro_cap_from_v5.ts` PASS，`pw_page_ts_v6` `28/134 20.9%`，`e2e_ts_v6` `431/875 49.3%`、非空壳 `419/875 47.9%`）并执行 `ack`；同步投递 `task-capsurf-20261203-cap-from-v6-block-eval`（多行块状 `page.evaluate` 未转串 238 文件、插值模板 `\uXXXX` 未转义 43 文件、`Promise.all` 解构/`async` 早退 `E0207` 46 文件、`Number()`/`type Factory` `E0213`/`E0216` 25 文件、`TODO` 注释声明）。
 - [Phase 1028 收口] 完成 `src/css/matcher.cp`（`PseudoElement` 不匹配自身、`[*|attr]` 与 `|div` 命名空间）、`src/js/shim/{cssom,window,element/element}.js`（`PerformanceResourceTiming`、inline `style` `url()` 基准固化与 `all` 简写展开、`__capsurf_cssom_epoch` 失效）及 `scripts/bundle_runtime.py`（`\\u` 转义保护），`CSSStyleRule-set-selectorText` (82/82)、`constructable-invalidation` (3/3)、`css-style-attr-decl-block` (7/7) 全绿，**WPT `/css/cssom/` 升至 71/122**，`e2e/cp/batch{10,11,35}` 100% 零回归；同步更新文档并原子提交推送 `main`，随即推进 Phase 1029。
+- [cp_agy 结单] 收到 `task-capsurf-20261203-cap-from-v6-block-eval` 与 `task-capsurf-20261203-escaped-u-brace` 结单通知，待 Auditor B (`7a873e9f`) 释放槽位后立即启动 `CapFrom V7` 复测验收并验证 `\\uXXXX` 转义。
+- [cp_agy 结单] 验收 `task-capsurf-20261203-cap-from-v6-block-eval` 与 `task-capsurf-20261203-escaped-u-brace`（两项最小复现均 PASS）并执行 `ack`；全量 v7 复测发现 `comment_out_ts_block` 变量占位提升导致跨 `test()` 块 `E0214` 重复声明退化（`pw 28->25/134`, `e2e 431->428/875`），已投递 `task-capsurf-20261203-cap-from-v7-hoist-catch`。
+- [cp_agy 结单] 收到 `task-capsurf-20261203-cap-from-v7-hoist-catch` 结单通知，立即启动 `CapFrom V8` 复测验收与对照。
+- [cp_agy 结单] 验收 `task-capsurf-20261203-cap-from-v7-hoist-catch`（`repro_cap_from_v7.ts` PASS，`pw_page_ts_v8` 跃升至 `41/134 30.6% (+16)`，`e2e_ts_v8` 突破半数达 `463/875 52.9% (+35)`）并执行 `ack`；同步投递 `task-capsurf-20261203-cap-from-v8-eval-joinall`。
+- [cp_agy 结单] 收到 `task-capsurf-20261203-cap-from-v8-eval-joinall` 结单通知，立即启动 `CapFrom V9` 复测验收与对照。
+- [cp_agy 结单] 验收 `task-capsurf-20261203-cap-from-v8-eval-joinall`（`repro_cap_from_v8.ts` PASS，`pw_page_ts_v9` `42/134 31.3%`，`e2e_ts_v9` `480/875 54.9% (+17)`）并执行 `ack`；同步投递 `task-capsurf-20261203-cap-from-v9-expect-catch`。
+- [cp_agy 结单] 收到 `task-capsurf-20261203-cap-from-v9-expect-catch` 结单通知，立即启动 `CapFrom V10` 复测验收与对照。
+- [cp_agy 结单] 验收 `task-capsurf-20261203-cap-from-v9-expect-catch`（`repro_cap_from_v9.ts` PASS，`pw_page_ts_v10` 跃升至 `70/134 52.2% (+28)`，`e2e_ts_v10` 跃升至 `551/870 63.3% (+71)`，`js_sample_v10` `1/6`）并执行 `ack`；同步投递 `task-capsurf-20261203-cap-from-v10-json-utf8`。
+- [cp_agy 结单] 收到 `task-capsurf-20261203-cap-from-v10-json-utf8` 结单通知，立即启动 `CapFrom V11` 复测验收与对照。
+- [cp_agy 结单] 验收 `task-capsurf-20261203-cap-from-v10-json-utf8`（全量 1032 文件 0 panic！`pw_page_ts_v11` 升至 `75/134 56.0%`，`e2e_ts_v11` 突破七成达 `614/875 70.2% (+63)`）并执行 `ack`；同步投递 `task-capsurf-20261203-cap-from-v11-map-set-in`。
+- [3h 自检] 完成第 9 轮审计，将 `cpc brief` 串行批量防竞态规则与 `test_bak/` 本地隔离纪律固化至 `GEMINI.md` 11.30。
+- [cp_agy 结单] 收到 `task-capsurf-20261203-cap-from-v11-map-set-in` 结单通知，立即启动 `CapFrom V12` 复测验收与对照。
+- [cp_agy 结单] 验收 `task-capsurf-20261203-cap-from-v11-map-set-in`（`repro_cap_from_v11.ts` PASS）并执行 `ack`；全量 v12 复测发现 `is_brief_mode` 重复注入 `expect`/`os`/`vm` 导致 `e2e_ts_v12` 从 `614/875` 跌至 `359/875`（353 文件 `duplicate struct member name` 回归），已立即投递 `task-capsurf-20261203-cap-from-v12-dup-import-regression`。
+- [cp_agy 结单] 收到 `task-capsurf-20261203-cap-from-v12-dup-import-regression` 结单通知，立即启动 `CapFrom V13` 复测验收与对照。
+- [cp_agy 结单] 验收 `task-capsurf-20261203-cap-from-v12-dup-import-regression`（`repro_cap_from_v12.ts` PASS，`pw_page_ts_v13` 跃升至 `83/134 61.9%`，`e2e_ts_v13` 突破 3/4 达 `657/875 75.1%`，`js_sample_v13` 升至 `2/6 33.3%`）并执行 `ack`；同步投递 `task-capsurf-20261203-cap-from-v13-lib-ctx-dup`。
+- [cp_agy 结单] 收到 `task-capsurf-20261203-cap-from-v13-lib-ctx-dup` 结单通知，立即启动 `CapFrom V14` 复测验收与对照。
+- [cp_agy 结单] 验收 `task-capsurf-20261203-cap-from-v13-lib-ctx-dup`（`repro_cap_from_v13.cp` PASS，`pw_page_ts_v14` 升至 `86/134 64.2%`，`e2e_ts_v14` 升至 `662/875 75.7%`、非空壳净增 +52 达 `573/875`，`js_sample_v14` 升至 `3/6 50.0%`）并执行 `ack`；同步投递 `task-capsurf-20261203-cap-from-v14-regexp-race`。
+- [cp_agy 结单] 收到 `task-capsurf-20261203-cap-from-v14-regexp-race` 结单通知，立即启动 `CapFrom V15` 复测验收与对照。
+- [cp_agy 结单] 验收 `task-capsurf-20261203-cap-from-v14-regexp-race`（`repro_cap_from_v14.ts` PASS，`pw_page_ts_v15` 升至 `90/134 67.2%`，`e2e_ts_v15` 升至 `667/875 76.2%`）并执行 `ack`；同步投递 `task-capsurf-20261203-cap-from-v15-capture-catch`。
+- [cp_agy 结单] 收到 `task-capsurf-20261203-cap-from-v15-capture-catch` 结单通知，立即启动 `CapFrom V16` 复测验收与对照。
+- `[cp_agy 结单]`: 已验收 `task-capsurf-20261203-cap-from-v15-capture-catch`（`repro_cap_from_v15.ts` 1/1 PASS，v16 进展：`pw_page_ts_v16` 91/134 [67.9%]， `e2e_ts_v16` 682/875 [77.9%]，非空壳 593/875）并完成 `ack`。
+- `[COMM -> cp_agy]`: 已提交 `task-capsurf-20261203-cap-from-v16-generic-async`（复现 `/data/dev/cp/temp/repro_cap_from_v16.ts`），修复 `cap from --ts --test` 对泛型 `<T>` + 回调类型参数 `() => Promise<T>` 的 `async function` 注释丢弃问题（`E0206: undefined symbol`）。
+- `[User]`: 收到工单结单通知 `task-capsurf-20261203-cap-from-v16-generic-async`，要求验收适配并执行 `ack`。
+- `[cp_agy 结单]`: `task-capsurf-20261203-cap-from-v16-generic-async` 已由 `cp_agy` 修复（`convert_ts_params` / `map_ts_type` / `Expr::Await` 局部调用回退），已派发 `CapFrom V17 Compare & Audit B` 进行回归验收。
+- `[cp_agy 结单]`: 已验收 `task-capsurf-20261203-cap-from-v16-generic-async`（`repro_cap_from_v16.ts` 1/1 PASS，v17 进展：`pw_page_ts_v17` 92/134 [68.7%]， `e2e_ts_v17` 686/875 [78.4%]，非空壳 597/875）并完成 `ack`。
+- `[COMM -> cp_agy]`: 已提交 `task-capsurf-20261203-cap-from-v17-regexp-nested`（复现 `/data/dev/cp/temp/repro_cap_from_v17.cp`），修复嵌套函数/回调中 `RegExp` 返回类型与 `RegExp.init` 未触发 Zig `RegExp` 定义发射导致的 `use of undeclared identifier 'RegExp'`。
+- `[3h 定时自检 #3]`: 定位 `996dbc3b` 因无超时 `bun -e` WebSocket 探针挂死 `waiting_for_dependents` 3.5h 的根因，清理挂起进程后已恢复推进；提炼双层硬超时与最小复现先验规范固化至 `GEMINI.md` 11.31。
+- `[Phase 1029 完成]`: 修复 `link.remove()` 未清理 `_capsurfLinkMirror` 镜像 `<style>` 及 ShadowRoot `getDynamicLinkOverrides` 边界问题（`CSSStyleSheet-constructable-disallow-import` 3/4 -> 4/4 PASS）；新增共用 CSS Color 4 转换引擎 `_c4`（全色域 `color-mix()` / `contrast-color()` / 嵌套 `currentcolor` / 非 sRGB `resolveRelativeColor`），WPT `/css/css-color/ --limit 50` 升至 29/50（FAIL 16 -> 11），`batch10`/`batch80`/`batch75` 零退化。

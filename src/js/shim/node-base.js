@@ -878,6 +878,11 @@ function detachChildInternal(parent, child, suppressLifecycle) {
     children.splice(idx, 1);
   }
   child.parentNode = null;
+  if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
+    const m = child._capsurfLinkMirror;
+    child._capsurfLinkMirror = null;
+    try { m.parentNode.removeChild(m); } catch (e) {}
+  }
 
   if (nativeElementRemoveChild && typeof nativeElementRemoveChild === "function") {
     try {
@@ -1251,6 +1256,11 @@ Node.prototype.removeChild = function (child) {
     children.splice(idx, 1);
   }
   child.parentNode = null;
+  if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
+    const m = child._capsurfLinkMirror;
+    child._capsurfLinkMirror = null;
+    try { m.parentNode.removeChild(m); } catch (e) {}
+  }
 
   if (nativeElementRemoveChild && typeof nativeElementRemoveChild === "function") {
     try {
@@ -2418,6 +2428,11 @@ DocumentFragment.prototype.removeChild = function (child) {
   if (idx >= 0) kids.splice(idx, 1);
   if (child._ownerFragment === this) child._ownerFragment = null;
   child.parentNode = null;
+  if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
+    const m = child._capsurfLinkMirror;
+    child._capsurfLinkMirror = null;
+    try { m.parentNode.removeChild(m); } catch (e) {}
+  }
   if (typeof this._nid === "number" && this._nid > 0 && typeof global.__capsurf_node_remove_child === "function") {
     try {
       global.__capsurf_node_remove_child(this._nid, child);
