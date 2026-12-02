@@ -11393,8 +11393,20 @@
         srSet.add(doc);
       }
       if (typeof globalThis.__capsurf_set_adopted_css === "function") {
+        const dedupLastOccurrence = (arr) => {
+          const seen = new Set();
+          const out = [];
+          for (let i = arr.length - 1; i >= 0; i--) {
+            const s = arr[i];
+            if (!s || seen.has(s)) continue;
+            seen.add(s);
+            out.push(s);
+          }
+          out.reverse();
+          return out;
+        };
         const parts = [];
-        const sheets = targetDoc ? getAdoptedStyleSheets(targetDoc) : [];
+        const sheets = dedupLastOccurrence(targetDoc ? getAdoptedStyleSheets(targetDoc) : []);
         for (let i = 0; i < sheets.length; i++) {
           const s = sheets[i];
           if (s && !s.disabled && s._cascadeCssText) {
@@ -11404,7 +11416,7 @@
         const srSet = targetDoc ? _docShadowRootsMap.get(targetDoc) : null;
         if (srSet) {
           for (const sr of srSet) {
-            const srSheets = getAdoptedStyleSheets(sr);
+            const srSheets = dedupLastOccurrence(getAdoptedStyleSheets(sr));
             for (let i = 0; i < srSheets.length; i++) {
               const s = srSheets[i];
               if (s && !s.disabled && s._cascadeCssText) {
@@ -11413,7 +11425,7 @@
             }
           }
         } else if (isShadow) {
-          const srSheets = getAdoptedStyleSheets(doc);
+          const srSheets = dedupLastOccurrence(getAdoptedStyleSheets(doc));
           for (let i = 0; i < srSheets.length; i++) {
             const s = srSheets[i];
             if (s && !s.disabled && s._cascadeCssText) {
@@ -11495,11 +11507,17 @@
   };
 
   CSSStyleSheet.prototype.replaceSync = function (text) {
+    if (this.ownerNode != null) {
+      throw new DOMException("Failed to execute 'replaceSync' on 'CSSStyleSheet': This operation is not allowed on non-constructed stylesheets.", "NotAllowedError");
+    }
     this._reparseText(String(text == null ? "" : text));
     this._remirror();
   };
 
   CSSStyleSheet.prototype.replace = function (text) {
+    if (this.ownerNode != null) {
+      return Promise.reject(new DOMException("Failed to execute 'replace' on 'CSSStyleSheet': This operation is not allowed on non-constructed stylesheets.", "NotAllowedError"));
+    }
     try {
       this.replaceSync(text);
     } catch (e) {

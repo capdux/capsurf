@@ -3949,3 +3949,9 @@
   1. 验收 `cp_agy` 结单的 `ElementHandle.toString`、`Locator.waitForFunction` strict mode + `AbortSignal`、`Page.evaluateWithJsonArg` 与 `Locator.resolveActionPoint` 稳定性校验，一举将 `pw/batch13` (42/42) 与 `pw/batch20` (51/51) 推至 100% PASS，并将 `pw/pending` 推至 18/19 (`click_pending` 3/3)。
   2. 修复 `test_page_aria_snapshot.cp:398` 的 HTML 标签间空白压缩问题，达成 `page_aria_snapshot` **41/41 (100% PASS)**。
   3. 同步梳理了 `test/pw/cp/batch24` (`interception` 3 处 `src/` 缺陷)、`test/e2e/cp/batch50` (`navigator_user_agent_data`) 与 `vendor/kitesurf` `0051d13`/`889903f`/`f2623d8` 的精确补丁清单，转入 Phase 1013 实施。
+
+## Phase 1013: `pw/batch21` 68/69、`pw/batch24` 32/36 与 Kitesurf `0051d13`/`f2623d8` 吸收
+- **技术要点**：
+  1. `server.cp` 在消费 `ParkedRequest` 完成导航放行后立即 `p.reset()`，避免历史回退 (`goBack()`) 误命中已决缓存而跳过 `Fetch.requestPaused`；`fetch_interception.cp` 移除 `blob:` 拦截排除，使 `blob:` URL 拦截用例一次通过。
+  2. 吸收 `vendor/kitesurf` `0051d13` 与 `f2623d8` 的 `CSSStyleSheet.replaceSync`/`replace` `NotAllowedError`、`adoptedStyleSheets` last-occurrence wins 去重、checkable `MouseEvent` 激活门控与回滚及非 ASCII 自定义元素名校验。
+  3. 修复 `test_page_add_locator_handler.cp` Case #12 误用点击关闭按钮的 `onSimpleCount`，改用 `onNoopCount` 后正确触发 300ms hidden 等待超时，`pw/batch21` 仅余 `toHaveScreenshot` 1 项 GAP（68/69）。

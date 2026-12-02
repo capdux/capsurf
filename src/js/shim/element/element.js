@@ -3872,10 +3872,30 @@ function installElementExtensions(proto) {
 
   function isValidShadowHostName(localName) {
     if (SHADOW_HOST_SAFELIST.has(localName)) return true;
-    return (
-      /^[a-z][a-z0-9._-]*-[a-z0-9._-]*$/.test(localName) &&
-      !FORBIDDEN_CUSTOM_ELEMENT_NAMES.has(localName)
-    );
+    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isValidCustomElementName === "function") {
+      return globalThis.__capsurf_isValidCustomElementName(localName);
+    }
+    if (typeof localName !== "string" || localName.length === 0) return false;
+    const first = localName.charCodeAt(0);
+    if (first < 0x61 || first > 0x7a) return false;
+    if (localName.indexOf("-") === -1) return false;
+    if (FORBIDDEN_CUSTOM_ELEMENT_NAMES.has(localName)) return false;
+    for (let i = 1; i < localName.length; ) {
+      const cp = localName.codePointAt(i);
+      const isPcen =
+        cp === 0x2d || cp === 0x2e || cp === 0x5f || cp === 0xb7 ||
+        (cp >= 0x30 && cp <= 0x39) ||
+        (cp >= 0x61 && cp <= 0x7a) ||
+        (cp >= 0xc0 && cp <= 0xd6) || (cp >= 0xd8 && cp <= 0xf6) ||
+        (cp >= 0xf8 && cp <= 0x37d) || (cp >= 0x37f && cp <= 0x1fff) ||
+        (cp >= 0x200c && cp <= 0x200d) || (cp >= 0x203f && cp <= 0x2040) ||
+        (cp >= 0x2070 && cp <= 0x218f) || (cp >= 0x2c00 && cp <= 0x2fef) ||
+        (cp >= 0x3001 && cp <= 0xd7ff) || (cp >= 0xf900 && cp <= 0xfdcf) ||
+        (cp >= 0xfdf0 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0xeffff);
+      if (!isPcen) return false;
+      i += cp > 0xffff ? 2 : 1;
+    }
+    return true;
   }
 
   proto.attachShadow = function (init) {
@@ -4449,6 +4469,11 @@ function installElementExtensions(proto) {
     let result;
     try {
       result = dispatch();
+    } catch (e) {
+      setCheckedRawOn(el, preChecked);
+      el.indeterminate = preIndeterminate;
+      if (prevCheckedRadio) setCheckedRawOn(prevCheckedRadio, true);
+      throw e;
     } finally {
       activeCheckableClicks.delete(el);
     }
@@ -4485,7 +4510,10 @@ function installElementExtensions(proto) {
     : null;
   if (baseDispatchEvent) {
     proto.dispatchEvent = function (event) {
-      if (event && typeof event === "object" && event.type === "click") {
+      const MouseEventCtor = typeof MouseEvent === "function"
+        ? MouseEvent
+        : (global.MouseEvent || (typeof globalThis !== "undefined" ? globalThis.MouseEvent : null));
+      if (event && typeof event === "object" && event.type === "click" && (typeof MouseEventCtor !== "function" || event instanceof MouseEventCtor)) {
         const self = this;
         return runCheckableClickActivation(this, event, function () {
           return baseDispatchEvent.call(self, event);

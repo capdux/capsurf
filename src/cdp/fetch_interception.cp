@@ -149,7 +149,7 @@ pub struct FetchInterceptionState {
 
     fn matches(url: []const u8, resource_type: []const u8): bool {
         if (!_.enabled) return false;
-        if (std.mem.startsWith(u8, url, "data:") || std.mem.startsWith(u8, url, "blob:")) {
+        if (std.mem.startsWith(u8, url, "data:")) {
             return false;
         }
         if (_.pattern_count == 0) return false;

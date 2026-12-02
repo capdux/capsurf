@@ -5054,3 +5054,10 @@
 - `test/pw/cp/batch21/test_page_evaluate_handle.cp`: 接入 `Page.evaluateWithJsonArg` 断言，达成 `page_evaluate_handle` **11/11 (100% PASS)**（`batch21` 升至 **67/69 97.1%**）。
 - `test/pw/cp/batch21/test_page_add_locator_handler.cp`: 接入 `runLocatorHandlersChecked()` 断言（待排查 Case #12 超时细节）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步 `batch13`、`batch20`、`batch21`、`pending` 最新全绿/提分基线。
+
+## Phase 1013 (2026-12-03)
+- `src/cdp/server.cp`: `Page.navigate` / `Page.navigateToHistoryEntry` 消费 `ParkedRequest` 后调用 `p.reset()` 清除，修复 `goBack()` 跳过拦截问题（`interception` Case 13 转绿）。
+- `src/cdp/fetch_interception.cp`: 移除 `FetchInterceptionState.matches` 对 `"blob:"` 的硬编码排除（Case 14 转绿）。
+- `src/js/shim/window.js`, `src/js/shim/cssom.js`, `src/js/shim/element/element.js`: 接入 Worker `http:` 脚本 `__capsurf_should_intercept_fetch` 门控，并吸收 `vendor/kitesurf` `0051d13` & `f2623d8`（非构造 `CSSStyleSheet.replaceSync`/`replace` 抛 `NotAllowedError`、`adoptedStyleSheets` 末次生效去重、checkable `MouseEvent` 门控与异常回滚、`isValidCustomElementName`）。
+- `test/pw/cp/batch21/test_page_add_locator_handler.cp`: Case #12 改用只计数 `onNoopCount`，`batch21` 升至 **68/69 (98.6%)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `pw/batch21` (**68/69**) 与 `pw/batch24` (**32/36**) 实测基线。

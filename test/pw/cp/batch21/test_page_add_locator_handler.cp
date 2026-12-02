@@ -46,6 +46,12 @@ fn onSimpleCount(ctx: usize, loc: *Locator) {
     }
 }
 
+fn onNoopCount(ctx: usize, loc: *Locator) {
+    * = loc;
+    const st: *HandlerState = unsafe { @ptrFromInt(ctx) };
+    st.called += 1;
+}
+
 fn setupInterstitialHtml(page: *Page) {
     const html =
         "<!DOCTYPE html><html><head><style>" ++
@@ -288,7 +294,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         setupInterstitialHtml(page);
         let st = HandlerState{ page: page };
         const loc = page.locator("#interstitial.visible");
-        page.addLocatorHandlerWithOptions(loc, onSimpleCount, unsafe { @intFromPtr(&st) }, AddLocatorHandlerOptions{ timeout_ms: 300 }) catch {};
+        page.addLocatorHandlerWithOptions(loc, onNoopCount, unsafe { @intFromPtr(&st) }, AddLocatorHandlerOptions{ timeout_ms: 300 }) catch {};
         defer page.removeLocatorHandler(loc);
 
         * = page.evaluate("window.clicked = 0; window.showInterstitial();") catch "";

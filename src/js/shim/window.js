@@ -9285,9 +9285,17 @@ function installWindow(global) {
     const ownerDoc = element.ownerDocument || (typeof document !== "undefined" ? document : null);
     const adopted = ownerDoc && ownerDoc.adoptedStyleSheets;
     if (adopted && adopted.length > 0) {
-      for (let ai = 0; ai < adopted.length; ai++) {
+      const seenAdopted = new Set();
+      const dedupAdopted = [];
+      for (let ai = adopted.length - 1; ai >= 0; ai--) {
         const sheet = adopted[ai];
-        if (!sheet || sheet.disabled) continue;
+        if (!sheet || seenAdopted.has(sheet)) continue;
+        seenAdopted.add(sheet);
+        dedupAdopted.push(sheet);
+      }
+      for (let ai = dedupAdopted.length - 1; ai >= 0; ai--) {
+        const sheet = dedupAdopted[ai];
+        if (sheet.disabled) continue;
         const text = sheet._cascadeCssText || "";
         if (text) {
           if (!collectRawComputedMap._sheetTexts) collectRawComputedMap._sheetTexts = [];
@@ -9320,9 +9328,17 @@ function installWindow(global) {
       if (sc.nodeType === 11) scan(sc);
       else { if (sc.head) scan(sc.head); if (sc.body) scan(sc.body); }
       if (Array.isArray(sc.adoptedStyleSheets)) {
-        for (let ai = 0; ai < sc.adoptedStyleSheets.length; ai++) {
+        const seenSc = new Set();
+        const dedupSc = [];
+        for (let ai = sc.adoptedStyleSheets.length - 1; ai >= 0; ai--) {
           const sh = sc.adoptedStyleSheets[ai];
-          if (sh && !sh.disabled && sh._cascadeCssText) texts.push(sh._cascadeCssText);
+          if (!sh || seenSc.has(sh)) continue;
+          seenSc.add(sh);
+          dedupSc.push(sh);
+        }
+        for (let ai = dedupSc.length - 1; ai >= 0; ai--) {
+          const sh = dedupSc[ai];
+          if (!sh.disabled && sh._cascadeCssText) texts.push(sh._cascadeCssText);
         }
       }
       return texts.join("\n");
@@ -22894,7 +22910,10 @@ const CSS_TYPED_OM_GLOBALS = {
             dispatchWorkerEvent(ws, new Event("error"));
             return;
           }
-          if (protocol !== "blob:" && protocol !== "data:") {
+          const shouldInterceptWorker =
+            typeof globalThis.__capsurf_should_intercept_fetch === "function" &&
+            globalThis.__capsurf_should_intercept_fetch(href, "Script");
+          if (protocol !== "blob:" && protocol !== "data:" && !shouldInterceptWorker) {
             source = String(gateRes);
           }
         }
@@ -22915,6 +22934,25 @@ const CSS_TYPED_OM_GLOBALS = {
             return;
           } else if (protocol === "data:") {
             source = decodeDataUrl(href);
+          } else if (
+            typeof globalThis.__capsurf_should_intercept_fetch === "function" &&
+            globalThis.__capsurf_should_intercept_fetch(href, "Script") &&
+            typeof globalThis.fetch === "function"
+          ) {
+            globalThis.fetch(href, { _resourceType: "script" }).then(function (res) {
+              if (!res || !res.ok) {
+                finishWorker(ws);
+                dispatchWorkerEvent(ws, new Event("error"));
+                return;
+              }
+              return res.text().then(function (txt) {
+                startNativeWorker(String(txt));
+              });
+            }, function () {
+              finishWorker(ws);
+              dispatchWorkerEvent(ws, new Event("error"));
+            });
+            return;
           } else if (typeof globalThis.__capsurf_script_gate === "function") {
             const fetched = globalThis.__capsurf_script_gate("worker", origin, docCsp, href, "", "", "0");
             if (fetched === null || fetched === undefined) {

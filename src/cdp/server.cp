@@ -3039,6 +3039,9 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     p.verdict = InterceptVerdict.Continue;
                 }
                 _.dispatchCdpCommand(cur_active_fd, fnav_req, pending_promises, nav_state) catch break;
+                if (p := fnav_sess.fetch_state.findParked(req_id)) {
+                    p.reset();
+                }
             }
 
             if (pending_initial_url.len > 0) {
@@ -3778,6 +3781,11 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                         nav_state.pending_fetch_nav_active = false;
                         const fnav_req = CdpRequest.parse(nav_state.pending_fetch_nav_payload_buf[0..nav_state.pending_fetch_nav_payload_len]);
                         _.dispatchCdpCommand(client_fd, fnav_req, pending_promises, nav_state)?;
+                        const fnav_sess = _.resolveSessionForRequest(fnav_req);
+                        const fnav_rid = nav_state.pending_fetch_nav_req_id_buf[0..nav_state.pending_fetch_nav_req_id_len];
+                        if (p := fnav_sess.fetch_state.findParked(fnav_rid)) {
+                            p.reset();
+                        }
                     }
                 }
                 pumpPendingPromises(client_fd, pending_promises)?;
