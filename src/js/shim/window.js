@@ -1866,7 +1866,69 @@ function installWindow(global) {
   if (typeof window !== "undefined") window.MediaError = MediaError;
   if (typeof globalThis !== "undefined") globalThis.MediaError = MediaError;
 
-  function Navigation() {}
+  function NavigateEvent(type, eventInitDict) {
+    const init = eventInitDict || {};
+    if (typeof NativeEvent === "function") {
+      NativeEvent.call(this, type, { bubbles: false, cancelable: Boolean(init.cancelable), composed: false });
+    }
+    this.navigationType = init.navigationType || "push";
+    this.destination = init.destination || {
+      url: "",
+      key: "",
+      id: "",
+      index: -1,
+      sameDocument: false,
+      getState: function () { return undefined; },
+    };
+    this.canIntercept = Boolean(init.canIntercept);
+    this.userInitiated = Boolean(init.userInitiated);
+    this.hashChange = Boolean(init.hashChange);
+    this.signal = init.signal || {
+      aborted: false,
+      reason: undefined,
+      addEventListener: function () {},
+      removeEventListener: function () {},
+    };
+    this.formData = init.formData !== undefined ? init.formData : null;
+    this.downloadRequest = init.downloadRequest !== undefined ? init.downloadRequest : null;
+    this.info = init.info;
+    this._intercepted = false;
+    this._interceptHandlers = [];
+  }
+  if (typeof NativeEvent === "function") {
+    NavigateEvent.prototype = Object.create(NativeEvent.prototype);
+    NavigateEvent.prototype.constructor = NavigateEvent;
+    Object.setPrototypeOf(NavigateEvent, NativeEvent);
+  }
+  NavigateEvent.prototype.intercept = function (options) {
+    if (!this.canIntercept) {
+      throw new Error("Failed to execute 'intercept' on 'NavigateEvent': Cannot intercept cross-origin navigation.");
+    }
+    if (this.defaultPrevented) return;
+    this._intercepted = true;
+    if (options && typeof options.handler === "function") {
+      this._interceptHandlers.push(options.handler);
+    }
+  };
+  NavigateEvent.prototype.scroll = function () {};
+  Object.defineProperty(NavigateEvent.prototype, Symbol.toStringTag, {
+    value: "NavigateEvent",
+    configurable: true,
+  });
+  markNative(NavigateEvent, "NavigateEvent");
+  global.NavigateEvent = NavigateEvent;
+  if (typeof window !== "undefined") window.NavigateEvent = NavigateEvent;
+  if (typeof globalThis !== "undefined") globalThis.NavigateEvent = NavigateEvent;
+
+  function Navigation() {
+    if (typeof EventTarget === "function") {
+      EventTarget.call(this);
+    }
+    this.onnavigate = null;
+    this.onnavigatesuccess = null;
+    this.onnavigateerror = null;
+    this.oncurrententrychange = null;
+  }
   if (typeof EventTarget === "function") {
     Navigation.prototype = Object.create(EventTarget.prototype);
     Navigation.prototype.constructor = Navigation;
@@ -1880,6 +1942,11 @@ function installWindow(global) {
   global.Navigation = Navigation;
   if (typeof window !== "undefined") window.Navigation = Navigation;
   if (typeof globalThis !== "undefined") globalThis.Navigation = Navigation;
+
+  const navigationInstance = new Navigation();
+  global.navigation = navigationInstance;
+  if (typeof window !== "undefined") window.navigation = navigationInstance;
+  if (typeof globalThis !== "undefined") globalThis.navigation = navigationInstance;
 
   function Navigator() {
     throw new TypeError("Illegal constructor");
@@ -2889,6 +2956,64 @@ function installWindow(global) {
     }
 
     const sameDoc = (targetUrl.split("#")[0] === currentHref.split("#")[0]);
+    let canIntercept = false;
+    try {
+      const curParsedNav = new HistoryURL(currentHref);
+      const tgtParsedNav = new HistoryURL(targetUrl);
+      if (curParsedNav.origin && curParsedNav.origin !== "null" && tgtParsedNav.origin && tgtParsedNav.origin !== "null") {
+        canIntercept = (curParsedNav.origin === tgtParsedNav.origin);
+      } else {
+        canIntercept = (curParsedNav.protocol === tgtParsedNav.protocol && curParsedNav.host === tgtParsedNav.host);
+      }
+    } catch (e) {
+      canIntercept = sameDoc;
+    }
+
+    if (typeof navigationInstance !== "undefined" && navigationInstance && typeof navigationInstance.dispatchEvent === "function") {
+      const navEv = new NavigateEvent("navigate", {
+        cancelable: true,
+        canIntercept: canIntercept,
+        navigationType: isReplace ? "replace" : "push",
+        hashChange: Boolean(sameDoc && targetUrl.includes("#")),
+        userInitiated: true,
+        destination: {
+          url: targetUrl,
+          key: "",
+          id: "",
+          index: isReplace ? historyIdx : historyIdx + 1,
+          sameDocument: sameDoc,
+          getState: function () { return undefined; },
+        },
+      });
+      try {
+        navigationInstance.dispatchEvent(navEv);
+      } catch (e) {}
+      if (navEv.defaultPrevented) {
+        return;
+      }
+      if (navEv._intercepted) {
+        currentHref = targetUrl;
+        if (isReplace) {
+          historyStack[historyIdx] = { state: null, url: currentHref };
+        } else {
+          historyIdx++;
+          historyStack.splice(historyIdx, historyStack.length - historyIdx, { state: null, url: currentHref });
+        }
+        if (!global.__capsurf_same_doc_nav) global.__capsurf_same_doc_nav = [];
+        global.__capsurf_same_doc_nav.push({ url: currentHref, type: isReplace ? "replaceState" : "intercept" });
+        for (let hi = 0; hi < navEv._interceptHandlers.length; hi++) {
+          const h = navEv._interceptHandlers[hi];
+          if (typeof h === "function") {
+            try {
+              const res = h();
+              if (res && typeof res.catch === "function") res.catch(function () {});
+            } catch (e) {}
+          }
+        }
+        return;
+      }
+    }
+
     if (sameDoc && targetUrl.includes("#")) {
       currentHref = targetUrl;
       if (isReplace) {

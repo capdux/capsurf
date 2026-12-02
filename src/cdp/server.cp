@@ -488,7 +488,7 @@ fn serverWorkerContextHook(
                         const dc_ptr: *void = unsafe { @ptrCast(dc) };
                         if (dc_ptr == dptr) {
                             out_pool.* = &ts.dedicated_workers;
-                            out_registry.* = &ts.target_registry;
+                            out_registry.* = ts.getBrowserTargetRegistry();
                             return true;
                         }
                     }
@@ -3321,7 +3321,10 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                         if (main_sid.len > 0) {
                             let wi: usize = 0;
                             while (wi < w_cnt) : (wi += 1) {
-                                if (w_evts[wi].session_id.len == 0) {
+                                if (w_evts[wi].session_id.len == 0 &&
+                                    !std.mem.startsWith(u8, w_evts[wi].method, "Target.") &&
+                                    !std.mem.startsWith(u8, w_evts[wi].method, "Browser."))
+                                {
                                     w_evts[wi].session_id = main_sid;
                                 }
                             }
@@ -3445,7 +3448,12 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                             if (tw_cnt > 0) {
                                 let twi: usize = 0;
                                 while (twi < tw_cnt) : (twi += 1) {
-                                    if (tw_evts[twi].session_id.len == 0 && tab_sid.len > 0) tw_evts[twi].session_id = tab_sid;
+                                    if (tw_evts[twi].session_id.len == 0 && tab_sid.len > 0 &&
+                                        !std.mem.startsWith(u8, tw_evts[twi].method, "Target.") &&
+                                        !std.mem.startsWith(u8, tw_evts[twi].method, "Browser."))
+                                    {
+                                        tw_evts[twi].session_id = tab_sid;
+                                    }
                                 }
                                 * = _.broadcastCdpEvents(&tw_evts, tw_cnt);
                             }
@@ -4071,6 +4079,44 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             }
         }
         const resp = CdpDispatcher.dispatch(target_sess, req, res_buf, &events, &event_count);
+
+        if (std.mem.eql(u8, req.method, "Target.setAutoAttach") && _.session.target_registry.auto_attach) {
+            let wti: usize = 0;
+            while (wti < MAX_TAB_SESSIONS) : (wti += 1) {
+                if (_.tab_sessions[wti].active) {
+                    if (wts := _.tab_sessions[wti].page_session) {
+                        let wi: usize = 0;
+                        while (wi < wts.dedicated_workers.workers.len) : (wi += 1) {
+                            let w = &wts.dedicated_workers.workers[wi];
+                            if (w.alive && !w.attached) {
+                                const wtid = w.getTargetId();
+                                if (wtid.len > 0) {
+                                    const wsid = _.session.target_registry.attachToTarget(wtid);
+                                    const wsid_len = @min(wsid.len, w.session_id.len);
+                                    if (wsid_len > 0) @memcpy(w.session_id[0..wsid_len], wsid[0..wsid_len]);
+                                    w.session_id_len = wsid_len;
+                                    w.attached = wsid_len > 0;
+                                    if (w.attached) {
+                                        w.state = .attached;
+                                        if (event_count < events.len) {
+                                            const att_w_json = std.fmt.allocPrint(
+                                                wts.allocator,
+                                                "{{\"sessionId\":\"{s}\",\"targetInfo\":{{\"targetId\":\"{s}\",\"type\":\"worker\",\"title\":\"{s}\",\"url\":\"{s}\",\"attached\":true,\"browserContextId\":\"\"}},\"waitingForDebugger\":false}}",
+                                                .{ w.getSessionId(), wtid, w.getTitle(), w.getUrl() },
+                                            ) catch "";
+                                            if (att_w_json.len > 0) {
+                                                events[event_count] = CdpEvent.create("Target.attachedToTarget", att_w_json);
+                                                event_count += 1;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         if (std.mem.eql(u8, req.method, "Fetch.continueRequest") ||
             std.mem.eql(u8, req.method, "Fetch.fulfillRequest") ||

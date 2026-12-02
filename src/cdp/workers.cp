@@ -8,6 +8,7 @@ import { TargetRegistry } from "./target.cp";
 pub const MAX_DEDICATED_WORKERS: usize = 8;
 pub const MAX_WORKER_MSG_QUEUE: usize = 32;
 pub const MAX_WORKER_CDP_EVENTS: usize = 64;
+pub const MAX_WORKER_PENDING_RT: usize = 16;
 
 pub enum WorkerTargetState {
     idle,
@@ -134,6 +135,10 @@ pub struct DedicatedWorkerEntry {
     down_head: usize = 0,
     down_tail: usize = 0,
     down_count: usize = 0,
+    pending_rt_events: [MAX_WORKER_PENDING_RT]WorkerCdpEventItem = [WorkerCdpEventItem{}; MAX_WORKER_PENDING_RT],
+    pending_rt_head: usize = 0,
+    pending_rt_tail: usize = 0,
+    pending_rt_count: usize = 0,
 
     fn getTargetId(*_): []const u8 {
         return _.target_id[0.._.target_id_len];
@@ -191,6 +196,39 @@ pub struct DedicatedWorkerEntry {
         _.down_tail = 0;
         _.down_count = 0;
     }
+
+    fn pushPendingRuntimeEvent(*_, method: []const u8, params_json: []const u8): bool {
+        if (_.pending_rt_count >= MAX_WORKER_PENDING_RT) return false;
+        let slot = &_.pending_rt_events[_.pending_rt_tail];
+        slot.freeParams();
+        const m_len = @min(method.len, slot.method.len);
+        if (m_len > 0) @memcpy(slot.method[0..m_len], method[0..m_len]);
+        slot.method_len = m_len;
+        slot.session_id_len = 0;
+        if (params_json.len > 0) {
+            const dup = dupeHeapBytes(params_json);
+            if (dup.len == 0) {
+                slot.method_len = 0;
+                return false;
+            }
+            slot.params_json = dup;
+        }
+        _.pending_rt_tail = (_.pending_rt_tail + 1) % MAX_WORKER_PENDING_RT;
+        _.pending_rt_count += 1;
+        return true;
+    }
+
+    fn clearPendingRuntimeEvents(*_) {
+        let i: usize = 0;
+        while (i < MAX_WORKER_PENDING_RT) : (i += 1) {
+            _.pending_rt_events[i].freeParams();
+            _.pending_rt_events[i].method_len = 0;
+            _.pending_rt_events[i].session_id_len = 0;
+        }
+        _.pending_rt_head = 0;
+        _.pending_rt_tail = 0;
+        _.pending_rt_count = 0;
+    }
 }
 
 pub struct DedicatedWorkerPool {
@@ -222,6 +260,7 @@ pub struct DedicatedWorkerPool {
         let i: usize = 0;
         while (i < MAX_DEDICATED_WORKERS) : (i += 1) {
             _.workers[i].clearDownQueue();
+            _.workers[i].clearPendingRuntimeEvents();
             _.workers[i].alive = false;
             _.workers[i].started = false;
             _.workers[i].attached = false;
@@ -341,6 +380,7 @@ pub struct DedicatedWorkerPool {
         entry.alive = true;
         entry.started = true;
         entry.runtime_enabled = false;
+        entry.clearPendingRuntimeEvents();
         _.count += 1;
 
         const tid = registry.createTargetWithType(url, "worker", bctx);
@@ -453,6 +493,7 @@ pub struct DedicatedWorkerPool {
         event_count.* = ev_idx;
 
         entry.clearDownQueue();
+        entry.clearPendingRuntimeEvents();
         entry.attached = false;
         entry.state = .detached;
         entry.alive = false;
@@ -474,6 +515,22 @@ pub struct DedicatedWorkerPool {
             } else {
                 _.workers[i].clearDownQueue();
             }
+        }
+    }
+
+    fn flushPendingRuntimeEvents(*_, entry: *DedicatedWorkerEntry) {
+        const sid = entry.getSessionId();
+        while (entry.pending_rt_count > 0) {
+            let slot = &entry.pending_rt_events[entry.pending_rt_head];
+            const method = slot.method[0..slot.method_len];
+            const params = if (slot.params_json.len > 0) slot.params_json else "{}";
+            if (sid.len > 0 && method.len > 0) {
+                * = _.pushCdpEvent(method, params, sid);
+            }
+            slot.freeParams();
+            slot.method_len = 0;
+            entry.pending_rt_head = (entry.pending_rt_head + 1) % MAX_WORKER_PENDING_RT;
+            entry.pending_rt_count -= 1;
         }
     }
 

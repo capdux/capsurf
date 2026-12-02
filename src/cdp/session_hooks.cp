@@ -1549,7 +1549,7 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_delete", js_capsurf_cache_delete, 3);
 }
 
-const MAX_WORKER_SLOTS: usize = 1;
+const MAX_WORKER_SLOTS: usize = 8;
 const MAX_WORKER_UPSTREAM: usize = 64;
 
 pub type WorkerContextHookFn = *const fn (server_ptr: *void, dom_ctx_ptr: (*void)?, out_pool: *(*DedicatedWorkerPool)?, out_registry: *(*TargetRegistry)?): bool;
@@ -1605,7 +1605,7 @@ fn resolveWorkerPoolAndRegistry(
             }
         }
     }
-    if (sess_ptr := g_http_session_ptr) {
+    if (sess_ptr := lookupSessionByCtx(ctx) ?? g_http_session_ptr) {
         const sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(sess_ptr)) };
         out_pool.* = &sess.dedicated_workers;
         out_registry.* = sess.getBrowserTargetRegistry();
@@ -1991,15 +1991,23 @@ fn findPoolForNativeWid(wid: i32): (*DedicatedWorkerPool)? {
             } else if (std.mem.eql(u8, ev_name, "worker.console")) {
                 if (entry := pool.findWorkerByNativeWid(uwid)) {
                     const sid = entry.getSessionId();
-                    if (entry.alive && entry.runtime_enabled && sid.len > 0) {
-                        * = pool.pushCdpEvent("Runtime.consoleAPICalled", payload, sid);
+                    if (entry.alive) {
+                        if (entry.runtime_enabled && sid.len > 0) {
+                            * = pool.pushCdpEvent("Runtime.consoleAPICalled", payload, sid);
+                        } else {
+                            * = entry.pushPendingRuntimeEvent("Runtime.consoleAPICalled", payload);
+                        }
                     }
                 }
             } else if (std.mem.eql(u8, ev_name, "worker.exception")) {
                 if (entry := pool.findWorkerByNativeWid(uwid)) {
                     const sid = entry.getSessionId();
-                    if (entry.alive && entry.runtime_enabled && sid.len > 0) {
-                        * = pool.pushCdpEvent("Runtime.exceptionThrown", payload, sid);
+                    if (entry.alive) {
+                        if (entry.runtime_enabled && sid.len > 0) {
+                            * = pool.pushCdpEvent("Runtime.exceptionThrown", payload, sid);
+                        } else {
+                            * = entry.pushPendingRuntimeEvent("Runtime.exceptionThrown", payload);
+                        }
                     }
                 }
             }
@@ -2568,8 +2576,21 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     let slot_idx: usize = MAX_WORKER_SLOTS;
     let i: usize = 0;
     while (i < MAX_WORKER_SLOTS) : (i += 1) {
-        if (g_worker_slots[i].active && g_worker_slots[i].closing) {
-            freeWorkerSlot(i);
+        if (g_worker_slots[i].active) {
+            let stale = g_worker_slots[i].closing;
+            if (!stale && g_worker_slots[i].worker_id > 0) {
+                if (p := g_worker_slots[i].pool_ptr) {
+                    const uwid_check = @as(u32, @intCast(g_worker_slots[i].worker_id));
+                    if (we := p.findWorkerByNativeWid(uwid_check)) {
+                        if (!we.alive) stale = true;
+                    } else {
+                        stale = true;
+                    }
+                }
+            }
+            if (stale) {
+                freeWorkerSlot(i);
+            }
         }
         if (!g_worker_slots[i].active) {
             slot_idx = i;
@@ -3510,7 +3531,7 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "          json: function(){ return Promise.resolve(JSON.parse(txt)); }\n" ++
     "        });\n" ++
     "      }\n" ++
-    "      if (typeof g.__capsurf_http_request_async === 'function' && typeof input === 'string' && absCheck.indexOf('http://') === 0 && !isRedirFixture && absCheck.indexOf('/__fixtures/') === -1) {\n        var sameOriginAsync = false; try { sameOriginAsync = (pageOrigin !== 'null' && new URL(absCheck).origin.toLowerCase() === pageOrigin.toLowerCase()); } catch (e) {}\n        var interceptAsync = (typeof g.__capsurf_should_intercept_fetch === 'function' && g.__capsurf_should_intercept_fetch(absCheck, 'Fetch'));\n        var simpleOptsAsync = (!init || ((!init.mode || init.mode === 'cors' || init.mode === 'same-origin' || init.mode === 'no-cors') && (!init.redirect || init.redirect === 'follow') && !init.signal && (init.body === undefined || init.body === null || typeof init.body === 'string')));\n        if (sameOriginAsync && !interceptAsync && simpleOptsAsync) {\n          var aMethod = (init && init.method) ? String(init.method).toUpperCase() : 'GET'; var aHeaders = {};\n          if (init && init.headers) { try { if (typeof init.headers.forEach === 'function') { init.headers.forEach(function(v, k) { aHeaders[String(k).toLowerCase()] = String(v); }); } else if (typeof init.headers === 'object') { var ahk = Object.keys(init.headers); for (var ahi = 0; ahi < ahk.length; ahi++) aHeaders[String(ahk[ahi]).toLowerCase()] = String(init.headers[ahk[ahi]]); } } catch (e) {} }\n          var aBody = (init && init.body !== undefined && init.body !== null) ? String(init.body) : '';\n          var reqFrameId = (init && init._frameId) ? String(init._frameId) : '';\n          var asyncP = g.__capsurf_http_request_async(absCheck, aMethod, JSON.stringify(aHeaders), aBody, reqFrameId);\n          if (asyncP && typeof asyncP.then === 'function') {\n            return asyncP.then(function(resObj) {\n              if (!resObj || resObj.error) return Promise.reject(new TypeError('Failed to fetch'));\n              var b64 = resObj.bodyBase64 || ''; var bin = b64 ? atob(b64) : ''; var u8 = new Uint8Array(bin.length); for (var bi = 0; bi < bin.length; bi++) u8[bi] = bin.charCodeAt(bi) & 255;\n              var hdrsObj = {}; try { hdrsObj = JSON.parse(resObj.headersJson || '{}'); } catch (e) {}\n              var hdrPairs = []; var hks = Object.keys(hdrsObj);\n              for (var hi2 = 0; hi2 < hks.length; hi2++) { var hk2 = hks[hi2]; var hv2 = String(hdrsObj[hk2]); if (hv2.indexOf('\\n') !== -1) { var parts2 = hv2.split('\\n'); for (var pi2 = 0; pi2 < parts2.length; pi2++) hdrPairs.push([hk2, parts2[pi2]]); } else { hdrPairs.push([hk2, hv2]); } }\n              return new Response(u8, { status: resObj.status, statusText: resObj.statusText || '', url: resObj.url || absCheck, headers: hdrPairs, _allowAnyStatus: true, _immutableHeaders: true });\n            });\n          }\n        }\n      }\n" ++
+    "      if (typeof g.__capsurf_http_request_async === 'function' && typeof input === 'string' && absCheck.indexOf('http://') === 0 && !isRedirFixture && absCheck.indexOf('/__fixtures/') === -1) {\n        var sameOriginAsync = false; try { sameOriginAsync = (pageOrigin !== 'null' && new URL(absCheck).origin.toLowerCase() === pageOrigin.toLowerCase()); } catch (e) {}\n        var interceptAsync = (typeof g.__capsurf_should_intercept_fetch === 'function' && g.__capsurf_should_intercept_fetch(absCheck, 'Fetch'));\n        var simpleOptsAsync = (!init || ((!init.mode || init.mode === 'cors' || init.mode === 'same-origin' || init.mode === 'no-cors') && (!init.redirect || init.redirect === 'follow') && !init.signal && (init.body === undefined || init.body === null || typeof init.body === 'string')));\n        if (sameOriginAsync && !interceptAsync && simpleOptsAsync) {\n          var aMethod = (init && init.method) ? String(init.method).toUpperCase() : 'GET'; var aHeaders = {};\n          if (init && init.headers) { try { if (typeof init.headers.forEach === 'function') { init.headers.forEach(function(v, k) { aHeaders[String(k).toLowerCase()] = String(v); }); } else if (typeof init.headers === 'object') { var ahk = Object.keys(init.headers); for (var ahi = 0; ahi < ahk.length; ahi++) aHeaders[String(ahk[ahi]).toLowerCase()] = String(init.headers[ahk[ahi]]); } } catch (e) {} }\n          var aBody = (init && init.body !== undefined && init.body !== null) ? String(init.body) : '';\n          var reqFrameId = (init && init._frameId) ? String(init._frameId) : '';\n          var asyncP = g.__capsurf_http_request_async(absCheck, aMethod, JSON.stringify(aHeaders), aBody, reqFrameId);\n          if (asyncP && typeof asyncP.then === 'function') {\n            return asyncP.then(function(resObj) {\n              if (!resObj || resObj.error) return Promise.reject(new TypeError('Failed to fetch'));\n              var b64 = resObj.bodyBase64 || ''; var bin = b64 ? atob(b64) : ''; var u8 = new Uint8Array(bin.length); for (var bi = 0; bi < bin.length; bi++) u8[bi] = bin.charCodeAt(bi) & 255;\n              var hdrsObj = {}; try { hdrsObj = JSON.parse(resObj.headersJson || '{}'); } catch (e) {}\n              var hdrPairs = []; var hks = Object.keys(hdrsObj);\n              for (var hi2 = 0; hi2 < hks.length; hi2++) { var hk2 = hks[hi2]; var hv2 = String(hdrsObj[hk2]); if (hv2.indexOf('\\n') !== -1) { var parts2 = hv2.split('\\n'); for (var pi2 = 0; pi2 < parts2.length; pi2++) hdrPairs.push([hk2, parts2[pi2]]); } else { hdrPairs.push([hk2, hv2]); } }\n              var respBody = (resObj.status === 204 || resObj.status === 205 || resObj.status === 304) ? null : u8;\n              return new Response(respBody, { status: resObj.status, statusText: resObj.statusText || '', url: resObj.url || absCheck, headers: hdrPairs, _allowAnyStatus: true, _immutableHeaders: true });\n            });\n          }\n        }\n      }\n" ++
     "      return OrigFetch.apply(this, arguments).catch(function(err) { if (err && err.name === 'TypeError' && typeof err.message === 'string' && err.message.indexOf('CORS header') !== -1 && (isRedirFixture || (init && init._redirected))) { return Promise.reject(new TypeError('Failed to fetch')); } return Promise.reject(err); });\n    };\n    g.fetch = wrappedFetch; if (typeof window !== 'undefined') window.fetch = wrappedFetch;\n  }\n" ++
     "  if (typeof EventTarget === 'function' && EventTarget.prototype && typeof EventTarget.prototype.dispatchEvent === 'function' && !EventTarget.prototype.dispatchEvent.__capsurf_iframe_css_wrapped) {\n" ++
     "    var origETDispatch = EventTarget.prototype.dispatchEvent;\n" ++

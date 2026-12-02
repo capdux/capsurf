@@ -4930,3 +4930,11 @@
 - `test/pw/cp/batch29/test_page_click.cp`：修复 `/input/rotatedButton.html` 路径与 `#btn{d}` + `console.log` 收集，`pw/batch29` 升至 **53/62 PASS**（`page_evaluate_callback` **15/15**）。
 - 验收 `cp_agy` 5 条上游工单并 `ack`：`pw/batch10` **26/26 (100% PASS)**、`pw/batch12` **39/40**、`pw/batch17` **20/22**、`pw/batch27` `eval_on_selector` **26/26 (100% PASS)**、`pptr/suite_h` **44/44 (100% PASS)**。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 994 (2026-12-02)
+- `src/cdp/session.cp`、`src/cdp/session_hooks.cp`、`src/cdp/page.cp`：补齐 `sessionSyncXhrHook` 在 `network_enabled` 下的 `Network.*` 事件与 204/301-308 重定向链事件，`wrappedFetch` 对 `204/205/304` 传 `null` body，`page.cp` 主文档 `encodedDataLength` 对齐响应体长度，使 `pw/batch22` `page_network_sizes` **12/12 (100% PASS)**、`pw/batch29` `page_event_request` **10/10 (100% PASS)**。
+- `src/js/shim/window.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：新增 `NavigateEvent` 与 `window.navigation` 实例并支持同文档 `e.intercept(...)`，使 `pw/batch7` `page_autowaiting_no_hang` **11/11 (100% PASS)**（批次 **36/37**）。
+- `src/cdp/workers.cp`、`src/cdp/session_hooks.cp`、`src/cdp/runtime.cp`、`src/cdp/server.cp`、`src/cdp/target.cp`：为 `DedicatedWorkerEntry` 新增 `pending_rt_events` 队列缓冲初始 `consoleAPICalled`、`MAX_WORKER_SLOTS` 扩至 8 并接入 `Target.setAutoAttach`/事件泵 `pollWorkerCdpEvents`，配合 `cp_agy` `task-capsurf-20261202-pw-workers-clear-nav` 使 `pw/batch17` 达成 **22/22 (100% PASS)**。
+- `test/pw/cp/batch12/test_locator_convenience.cp`：修复 `free(text)` Use-After-Free，使 `pw/batch12` 达成 **40/40 (100% PASS)**。
+- 验收 `cp_agy` 5 条上游工单并 `ack`：`pw/batch20` **47/51**（`locator_misc_2` **16/16**、`locator_query` **23/24**）、`pw/batch27` **61/62**（`locator_frame` **22/22**）、`pw/batch16` **37/59**（`selectors_frame` **15/15**、`selectors_get_by` **18/18**）、`pw/batch13` **39/42**（`elementhandle_click` **9/9**、`elementhandle_misc` **10/10**）。
+- `GEMINI.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：固化第 11.26 节自审计规则并同步更新实测基线与日志。

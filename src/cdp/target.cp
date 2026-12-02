@@ -665,6 +665,36 @@ pub struct TargetHandler {
                 out_events[0] = CdpEvent.create("Target.attachedToTarget", att_json);
                 event_count.* = 1;
             }
+            if (auto_attach) {
+                let wi: usize = 0;
+                while (wi < session.dedicated_workers.workers.len) : (wi += 1) {
+                    let w = &session.dedicated_workers.workers[wi];
+                    if (w.alive && !w.attached) {
+                        const tid = w.getTargetId();
+                        if (tid.len > 0) {
+                            const wsid = session.target_registry.attachToTarget(tid);
+                            const wsid_len = @min(wsid.len, w.session_id.len);
+                            if (wsid_len > 0) @memcpy(w.session_id[0..wsid_len], wsid[0..wsid_len]);
+                            w.session_id_len = wsid_len;
+                            w.attached = wsid_len > 0;
+                            if (w.attached) {
+                                w.state = .attached;
+                                if (event_count.* < out_events.len) {
+                                    const att_w_json = std.fmt.allocPrint(
+                                        session.allocator,
+                                        "{{\"sessionId\":\"{s}\",\"targetInfo\":{{\"targetId\":\"{s}\",\"type\":\"worker\",\"title\":\"{s}\",\"url\":\"{s}\",\"attached\":true,\"browserContextId\":\"\"}},\"waitingForDebugger\":false}}",
+                                        .{ w.getSessionId(), tid, w.getTitle(), w.getUrl() },
+                                    ) catch "";
+                                    if (att_w_json.len > 0) {
+                                        out_events[event_count.*] = CdpEvent.create("Target.attachedToTarget", att_w_json);
+                                        event_count.* += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             return CdpResponse.ok(req.id, "{}");
         }
 

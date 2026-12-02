@@ -4337,8 +4337,7 @@ pub fn completePageNavigationFromResult(
     }
 
     if (session.network_enabled && !std.ascii.eqlIgnoreCase(fetch_res.final_url, "about:blank") && event_count.* < out_events.len) {
-        const wire_total = fetch_res.wire_headers_len + fetch_res.wire_body_len;
-        const enc_len = if (wire_total > 0) wire_total else fetch_res.raw_body.len;
+        const enc_len = if (fetch_res.wire_body_len > 0) fetch_res.wire_body_len else fetch_res.raw_body.len;
         const fin_json = std.fmt.allocPrint(
             session.allocator,
             "{{\"requestId\":\"{s}\",\"timestamp\":1700000000.0,\"encodedDataLength\":{d}}}",

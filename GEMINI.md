@@ -17,8 +17,8 @@
   - **`cap:encoding`（已实装，路径 `/data/dev/cp/lib/encoding`）**：支持 Base64 等标准编码算法。
   - **其他已实装标准库**：`cap:http`、`cap:ws`、`cap:url`、`cap:conf`、`cap:event`（含 `event_loop`）、`cap:io`、`cap:sync`、`cap:net`、`cap:pack`（压缩/归档）、`cap:crypto`。
 - **参考文档策略**：
-  - 仓库根目录必须维护精简版 **`CP_PITFALLS.md`**（约 3KB，与本文件第 2 节同源维护）。
-  - **严禁子智能体全文读取 57KB 的 `/data/dev/cp/cp_agent_ref.md`**！子智能体启动只读 `CP_PITFALLS.md`；仅当主智能体遇到生僻语法时，才用 `rg -n` 按行检索 `/data/dev/cp/cp_agent_ref.md`。
+  - cp规范精简版 **`/data/dev/cp/CP_PITFALLS.md`**（约 3KB，与本文件第 2 节同源维护）。
+  - **严禁子智能体全文读取 57KB 的 `/data/dev/cp/cp_agent_ref.md`**！子智能体启动只读 `/data/dev/cp/CP_PITFALLS.md`；仅当主智能体遇到生僻语法时，才用 `rg -n` 按行检索 `/data/dev/cp/cp_agent_ref.md`。
 
 ---
 
@@ -142,7 +142,7 @@
 2. **子智能体「用完即弃」与并发上限 `<= 2` 铁律**：
    - 同时运行的子智能体严格限制在 **最多 2 路**。
    - **彻底禁止通过 `send_message` 向已完成上一批任务的子智能体追加新任务**（复用会导致 200k+ Tokens $O(N^2)$ 爆炸）！每批任务必须通过 `invoke_subagent` 启动**全新子智能体**（从 0 上下文起步）。
-   - **踩坑表驱动 Prompt**：给子智能体的 Prompt 只写「先读 `CP_PITFALLS.md`，按规范完成指定文件并通过 `cpc fix` 与 `cpc brief` 门禁」，不再内联长篇语法说明，也不包含复杂正则字符串。
+   - **踩坑表驱动 Prompt**：给子智能体的 Prompt 只写「先读 `/data/dev/cp/CP_PITFALLS.md`，按规范完成指定文件并通过 `cpc fix` 与 `cpc brief` 门禁」，不再内联长篇语法说明，也不包含复杂正则字符串。
    - **步数熔断与大文件拆分**：子智能体单文件 `<= 50` 步仍未过门禁立即汇报 `BLOCKED` 并停止；`> 2,500` 行的大文件（如 `tree_builder`）按状态段拆给多个全新子智能体分治。
    - **主智能体禁止轮询**：发出子任务后只等唤醒，不得重复调用 `manage_subagents list` 或解析 transcript。
 3. **临时文件与中性化汇报规范**：
@@ -163,7 +163,6 @@
 - 当前项目名称为`capsurf`，agy名称为`capsurf_agy`。
 - **主智能体 (`capsurf_agy`) 与子智能体严禁直接修改 `/data/dev/cp/cpc/src` 编译器源码！**
 - 所有 `cpc` 编译器 Bug 或缺失特性，必须且只能通过 `COMM.md` 中约定的方式提交给上游 `cp agy` 修复。
-- **CP 语法更新双端广播**：当上游 `cp agy` 更新 CP 语法规范并广播时，`capsurf_agy` 唤醒后须第一时间同步更新本地 `CP_PITFALLS.md`。
 
 3. **遇到`cp`编译器缺陷时的标准上报流程（绝不单点死锁、绝不用非标语法绕过）**：
 
@@ -292,7 +291,7 @@
 - **执行规范**：派发全新子智能体时，严禁在 Prompt 中内联长篇背景、代码大纲或复杂正则字符串。统一使用 4 要素极简模板（消耗 `< 500` Tokens）：
   ```text
   你负责 Phase XX Track Y：[模块名称与核心目标]
-  1. 先读根目录下 CP_PITFALLS.md；
+  1. 先读下 `/data/dev/cp/CP_PITFALLS.md`；
   2. 核心修改点：[3~5 行明确的代码位置与逻辑动作]；
   3. 门禁验证：运行 cpc fix 与 /data/dev/cp/cap/bin/cpc brief -n 8；
   4. 目标测试：运行 bun test e2e/<target>.e2e.test.ts 确保 100% PASS。
@@ -444,3 +443,9 @@
 
 - **共享 `./bin_dev/main` 构建独占权隔离**：当双路子智能体并行时，严禁一路在测试 `./bin_dev/main` 的同时由另一路直接覆盖 `bin_dev/main`（会导致测试读取到半写入的 10MB 产物引发假超时）；仅允许拥有构建权的 Fixer 或主智能体在独占窗口执行 `cap build -o bin_dev`，审计路若需同时跑测试应先在构建前完成，或由主智能体在双路汇报后统一合批构建验收。
 - **跨模块 API 签名 `rg` 先查**：修改 `.cp` 调用跨文件静态函数（如 `CdpResponse.ok`、`CdpClient.launch`）前，先用 `rg -n` 确认参数个数与类型（避免如 3 参误写触发整轮 `cap build` 失败重编）。
+
+### 11.26 3小时自进化固化：`cap run -B` 精准触发、长超时分片与 UAF 排查 (2026-12-02 第5轮自进化)
+
+- **`cap run -B` 仅在 `cp_agy` 结单后首次验收使用**：`cp_agy` 更新 `/data/dev/cp/packages/` 后旧 `.cap/run-mod/` 缓存不会自动失效，首测需加 `-B` 强制重编（严禁在 Fixer 重编 `./bin_dev/main` 期间并发触发 `-B` 验收）；同批次后续复测去掉 `-B` 直接复用缓存。
+- **高耗时套件分级超时**：含 30s 默认超时用例的套件（如 `batch13/elementhandle_click` 总耗时 ~84s）避免用 `timeout 35s` 强杀导致误判超时截断，应按最长线程耗时设限或单套件串行精准跑完。
+- **测试文件 `DebugAllocator` Use-After-Free 预防**：`.cp` 测试中必须在 `std.mem.indexOf` 等读取断言完成后再 `alloc.free(text)`，杜绝释放后读取触发伪失败。

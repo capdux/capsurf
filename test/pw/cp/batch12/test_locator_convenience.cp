@@ -69,8 +69,8 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
             let h = h_opt;
             defer h.dispose() catch {};
             const text = h.evaluate(alloc, "el => el.textContent") catch "";
-            if (text.len > 0) alloc.free(text);
             ok = ok && std.mem.indexOf(u8, text, "hello") != null;
+            if (text.len > 0) alloc.free(text);
         } else {
             ok = false;
         }

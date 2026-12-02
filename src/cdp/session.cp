@@ -336,9 +336,46 @@ fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, p
             }
         }
     }
-    if (net_id.len == 0 && (sess.fetch_enabled || sess.fetch_state.enabled)) {
+    if (net_id.len == 0 && (sess.network_enabled || sess.fetch_enabled || sess.fetch_state.enabled)) {
         sess.net_req_seq += 1;
         net_id = std.fmt.bufPrint(&net_id_buf, "req-{d}", .{sess.net_req_seq}) catch "req-1";
+    }
+    if (sess.network_enabled && !sync_hooked && net_id.len > 0) {
+        let esc_doc_buf: [2048]u8 = [0; 2048];
+        const esc_doc = escapeJsonString(sess.url, &esc_doc_buf);
+        let esc_url_buf: [2048]u8 = [0; 2048];
+        const esc_url = escapeJsonString(url, &esc_url_buf);
+        let ua_esc_buf: [1024]u8 = [0; 1024];
+        const ua_val = if (sess.user_agent.len > 0) sess.user_agent else DEFAULT_HTTP_USER_AGENT;
+        const esc_ua = escapeJsonString(ua_val, &ua_esc_buf);
+        let ref_kv_buf: [2048]u8 = [0; 2048];
+        let ref_kv: []const u8 = "";
+        if (sess.url.len > 0 && !std.mem.eql(u8, sess.url, "about:blank")) {
+            ref_kv = std.fmt.bufPrint(&ref_kv_buf, ",\"referer\":\"{s}\"", .{esc_doc}) catch "";
+        }
+        let req_hdrs_buf: [4096]u8 = [0; 4096];
+        const req_hdrs_json = if (has_req_headers)
+            trimmed_hj
+        else
+            (std.fmt.bufPrint(&req_hdrs_buf, "{{\"user-agent\":\"{s}\",\"accept\":\"*/*\"{s}}}", .{ esc_ua, ref_kv }) catch "{}");
+        let pd_kv_buf: [2048]u8 = [0; 2048];
+        let pd_kv: []const u8 = "";
+        if (post_data.len > 0) {
+            const pd_b64 = Base64.encodeAlloc(sess.allocator, post_data) catch "";
+            defer if (pd_b64.len > 0) sess.allocator.free(pd_b64);
+            let pd_esc_buf: [1024]u8 = [0; 1024];
+            const pd_esc = escapeJsonString(post_data, &pd_esc_buf);
+            pd_kv = std.fmt.bufPrint(&pd_kv_buf, ",\"hasPostData\":true,\"postData\":\"{s}\",\"postDataEntries\":[{{\"bytes\":\"{s}\"}}]", .{ pd_esc, pd_b64 }) catch "";
+        }
+        let nev_buf: [4096]u8 = [0; 4096];
+        const req_json = std.fmt.bufPrint(
+            &nev_buf,
+            "{{\"requestId\":\"{s}\",\"loaderId\":\"{s}\",\"documentURL\":\"{s}\",\"request\":{{\"url\":\"{s}\",\"method\":\"{s}\",\"headers\":{s},\"initialPriority\":\"High\",\"referrerPolicy\":\"no-referrer\"{s}}},\"timestamp\":1700000000.0,\"wallTime\":1700000000.0,\"initiator\":{{\"type\":\"script\"}},\"type\":\"XHR\",\"frameId\":\"{s}\"}}",
+            .{ net_id, sess.loader_id, esc_doc, esc_url, method, req_hdrs_json, pd_kv, sess.frame_id },
+        ) catch "";
+        if (req_json.len > 0) {
+            * = sess.addPendingFetchEvent("Network.requestWillBeSent", req_json);
+        }
     }
     sess.setActiveNetReqId(net_id);
     sess.redirect_live_emitted = false;
@@ -348,7 +385,7 @@ fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, p
     defer std.heap.c_allocator.free(http_buf);
 
     const fetch_res = HttpLoader.fetchDocumentWithMethod(sess, url, method, post_data, http_buf, 0, "XHR") catch e => {
-        if (sync_hooked && sess.network_enabled) {
+        if (sess.network_enabled && net_id.len > 0) {
             let err_text: []const u8 = "net::ERR_FAILED";
             if (e == error.EmptyResponse) {
                 err_text = "net::ERR_EMPTY_RESPONSE";
@@ -401,7 +438,7 @@ fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, p
     let st_esc_buf: [128]u8 = [0; 128];
     const st_esc = escapeJsonString(status_text, &st_esc_buf);
 
-    if (sync_hooked && sess.network_enabled) {
+    if (sess.network_enabled && net_id.len > 0) {
         recordResponseBody(net_id, fetch_res.html, false);
         let mime_esc_buf: [128]u8 = [0; 128];
         const mime_esc = escapeJsonString(fetch_res.content_type, &mime_esc_buf);
@@ -574,6 +611,9 @@ pub struct PendingAsyncHttpSlot {
     frame_id_len: usize = 0,
     url_buf: [2048]u8 = [0; 2048],
     url_len: usize = 0,
+    method_buf: [16]u8 = [0; 16],
+    method_len: usize = 0,
+    redirect_count: u8 = 0,
     recv_buf: ([]u8)? = null,
     recv_len: usize = 0,
     resolve_fn: JSValue = JSValue{ .u = .{ .uint64 = 0 }, .tag = 0 },
@@ -604,6 +644,10 @@ pub struct PendingAsyncHttpSlot {
 
     fn url(): []const u8 {
         return _.url_buf[0.._.url_len];
+    }
+
+    fn method(): []const u8 {
+        return if (_.method_len > 0) _.method_buf[0.._.method_len] else "GET";
     }
 }
 
@@ -983,6 +1027,10 @@ fn sessionHttpRequestAsyncHook(
     const u_n = @min(url.len, slot.url_buf.len);
     @memcpy(slot.url_buf[0..u_n], url[0..u_n]);
     slot.url_len = u_n;
+    const m_n = @min(method.len, slot.method_buf.len);
+    if (m_n > 0) @memcpy(slot.method_buf[0..m_n], method[0..m_n]);
+    slot.method_len = m_n;
+    slot.redirect_count = 0;
     slot.recv_buf = rbuf;
     slot.recv_len = 0;
     slot.resolve_fn = resolve_fn;
@@ -8734,6 +8782,84 @@ pub struct CdpPageSession {
             const extra_hdrs_json = formatHttpHeadersExtraInfoJson(raw_hdrs, _.allocator);
             defer if (extra_hdrs_json.len > 2) _.allocator.free(extra_hdrs_json);
             const mime_type = extractAsyncMime(raw_hdrs);
+
+            if ((status_code == 301 || status_code == 302 || status_code == 303 || status_code == 307 || status_code == 308) && slot.redirect_count < 8) {
+                let loc_val: []const u8 = "";
+                let loc_it = std.mem.splitSequence(u8, raw_hdrs, "\r\n");
+                while (hline := loc_it.next()) {
+                    if (hline.len >= 9 && std.ascii.eqlIgnoreCase(hline[0..9], "location:")) {
+                        loc_val = std.mem.trim(u8, hline[9..], " \t\r");
+                        break;
+                    }
+                }
+                if (loc_val.len > 0) {
+                    let next_url_buf: [2048]u8 = [0; 2048];
+                    const next_url = HttpLoader.resolveRelativeUrl(resp_url, loc_val, &next_url_buf);
+                    if (next_parsed := HttpLoader.parseHttpUrl(next_url)) {
+                        const next_is_localhost = std.ascii.eqlIgnoreCase(next_parsed.host, "localhost");
+                        const next_ip_opt = HttpLoader.parseIpv4(next_parsed.host);
+                        if (!next_parsed.secure && (next_ip_opt != null || next_is_localhost)) {
+                            const next_ip = next_ip_opt ?? 0x0100007F;
+                            const next_fd = socket(SESS_AF_INET, SESS_SOCK_STREAM, 0);
+                            if (next_fd >= 0) {
+                                const next_addr = SessSockAddrIn{
+                                    sin_family: @as(u16, @intCast(SESS_AF_INET)),
+                                    sin_port: std.mem.nativeToBig(u16, next_parsed.port),
+                                    sin_addr: next_ip,
+                                    sin_zero: [0; 8],
+                                };
+                                if (connect(next_fd, &next_addr, @sizeOf(SessSockAddrIn)) >= 0) {
+                                    const cur_method = slot.method();
+                                    const next_method: []const u8 = if ((status_code == 301 || status_code == 302 || status_code == 303) && std.ascii.eqlIgnoreCase(cur_method, "POST")) "GET" else cur_method;
+                                    const ua = if (_.user_agent.len > 0) _.user_agent else DEFAULT_HTTP_USER_AGENT;
+                                    let rreq_buf: [4096]u8 = undefined;
+                                    const rreq_hdr = if (next_parsed.port != 80)
+                                        (std.fmt.bufPrint(&rreq_buf, "{s} {s} HTTP/1.1\r\nHost: {s}:{d}\r\nUser-Agent: {s}\r\nAccept: */*\r\nConnection: close\r\n\r\n", .{ next_method, next_parsed.path, next_parsed.host, next_parsed.port, ua }) catch "")
+                                    else
+                                        (std.fmt.bufPrint(&rreq_buf, "{s} {s} HTTP/1.1\r\nHost: {s}\r\nUser-Agent: {s}\r\nAccept: */*\r\nConnection: close\r\n\r\n", .{ next_method, next_parsed.path, next_parsed.host, ua }) catch "");
+                                    if (rreq_hdr.len > 0 && sessSendAll(next_fd, rreq_hdr)) {
+                                        if (_.network_enabled) {
+                                            let esc_doc_buf: [2048]u8 = [0; 2048];
+                                            const esc_doc = escapeJsonString(_.url, &esc_doc_buf);
+                                            let esc_prev_buf: [2048]u8 = [0; 2048];
+                                            const esc_prev = escapeJsonString(resp_url, &esc_prev_buf);
+                                            let esc_next_buf: [2048]u8 = [0; 2048];
+                                            const esc_next = escapeJsonString(next_url, &esc_next_buf);
+                                            let esc_ua_buf: [1024]u8 = [0; 1024];
+                                            const esc_ua = escapeJsonString(ua, &esc_ua_buf);
+                                            let st_esc_buf: [128]u8 = [0; 128];
+                                            const st_esc = escapeJsonString(status_text, &st_esc_buf);
+                                            let mime_esc_buf: [128]u8 = [0; 128];
+                                            const mime_esc = escapeJsonString(mime_type, &mime_esc_buf);
+                                            const eff_frame_id = if (slot.frameId().len > 0) slot.frameId() else _.frame_id;
+                                            let redir_buf: [8192]u8 = [0; 8192];
+                                            const redir_json = std.fmt.bufPrint(
+                                                &redir_buf,
+                                                "{{\"requestId\":\"{s}\",\"loaderId\":\"{s}\",\"documentURL\":\"{s}\",\"request\":{{\"url\":\"{s}\",\"method\":\"{s}\",\"headers\":{{\"user-agent\":\"{s}\",\"accept\":\"*/*\"}},\"initialPriority\":\"High\",\"referrerPolicy\":\"no-referrer\"}},\"timestamp\":1700000000.0,\"wallTime\":1700000000.0,\"initiator\":{{\"type\":\"script\"}},\"redirectResponse\":{{\"url\":\"{s}\",\"status\":{d},\"statusText\":\"{s}\",\"headers\":{s},\"mimeType\":\"{s}\"}},\"type\":\"{s}\",\"frameId\":\"{s}\"}}",
+                                                .{ net_id, _.loader_id, esc_doc, esc_next, next_method, esc_ua, esc_prev, status_code, st_esc, hdrs_json, mime_esc, slot_rtype, eff_frame_id },
+                                            ) catch "";
+                                            if (redir_json.len > 0) {
+                                                * = _.addPendingFetchEvent("Network.requestWillBeSent", redir_json);
+                                            }
+                                        }
+                                        slot.fd = next_fd;
+                                        slot.recv_len = 0;
+                                        slot.redirect_count += 1;
+                                        const nu_n = @min(next_url.len, slot.url_buf.len);
+                                        @memcpy(slot.url_buf[0..nu_n], next_url[0..nu_n]);
+                                        slot.url_len = nu_n;
+                                        const nm_n = @min(next_method.len, slot.method_buf.len);
+                                        @memcpy(slot.method_buf[0..nm_n], next_method[0..nm_n]);
+                                        slot.method_len = nm_n;
+                                        continue;
+                                    }
+                                }
+                                * = std.c.close(next_fd);
+                            }
+                        }
+                    }
+                }
+            }
 
             if (_.network_enabled) {
                 recordResponseBody(net_id, body_slice, false);

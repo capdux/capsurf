@@ -113,6 +113,7 @@ pub struct RuntimeHandler {
                     session_id: w_entry.getSessionId(),
                 };
                 event_count.* = 1;
+                session.dedicated_workers.flushPendingRuntimeEvents(w_entry);
                 pollWorkerCdpEvents(session, out_events, event_count);
                 return CdpResponse.ok(req.id, "{}");
             }

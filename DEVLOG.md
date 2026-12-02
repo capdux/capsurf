@@ -3864,3 +3864,8 @@
 ### Phase 993 (2026-12-02)
 - **`Fetch.authRequired` / `Fetch.continueWithAuth` 与 detached frame 隔离世界校验**：在 `fetch.cp`/`http_loader.cp` 支持 HTTP Basic Auth 挑战回调与凭据重试；`session.cp` `createIsolatedWorld` 对已分离或未知 `frameId` 返回 `-32000 "No frame for given id found"`。
 - **CDP `Runtime.removeBinding` 与 Puppeteer `removeExposedFunction` 语义分离**：按 CDP 规范 `Runtime.removeBinding` 保留 `window[name]` 为 no-op 函数（保障 `e2e/batch32` 8/8），而删除 `globalThis[name]` 由 `cap:pptr` `Page.removeExposedFunction` 在上层执行（`task-capsurf-20261202-pptr-remove-exposed-fn` 结单后 `pptr/suite_h` 44/44 全绿）。
+
+### Phase 994 (2026-12-02)
+- **XHR/302 重定向链与 204 空响应体积对齐**：`sessionSyncXhrHook` 在 `network_enabled`（即使未开 `Fetch`）下发射 `Network.requestWillBeSent`/`responseReceived`/`loadingFinished`；`pumpAsyncHttpFetches` 追踪 `301/302/303/307/308` 并附带 `redirectResponse`；`wrappedFetch` 对 `204/205/304` 传入 `null` body 避免 QuickJS `TypeError`。
+- **Navigation API (`window.navigation`) 与同文档拦截**：在 `window.js` 实例化 `navigation` 与 `NavigateEvent`，在 `handleLocationNavigate` 触发 `navigate` 事件并支持 `e.intercept({ handler })`，阻止跨文档重加载。
+- **DedicatedWorker 初始化日志缓冲与多槽位自动附着**：Worker 创建与同步 `JS_Eval` 早于客户端 `Runtime.enable`，在 `DedicatedWorkerEntry` 中暂存初始 `Runtime.consoleAPICalled`/`exceptionThrown`，待 `Runtime.enable` 到达时刷出，并将 `serverWorkerContextHook` 对齐到 `getBrowserTargetRegistry()`。
