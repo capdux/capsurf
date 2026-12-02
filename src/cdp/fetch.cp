@@ -2,7 +2,7 @@
 // CDP Fetch Interception Domain for CapSurf
 // Migrated from vendor/kitesurf/packages/engine/src/cdp/fetch.ts and fetch-interception.ts
 
-import { CdpRequest, CdpResponse, CdpEvent, extractJsonString, extractJsonInt, extractJsonArray } from "./types.cp";
+import { CdpRequest, CdpResponse, CdpEvent, extractJsonString, extractJsonInt, extractJsonBool, extractJsonArray, extractJsonObject } from "./types.cp";
 import { CdpPageSession } from "./session.cp";
 import { Base64 } from "cap:encoding";
 
@@ -278,11 +278,67 @@ pub struct ParkedRequest {
 
 pub struct FetchState {
     enabled: bool = false;
-    patterns: [32]InterceptPattern = [InterceptPattern{}; 32],
+    handle_auth_requests: bool = false;
+    auth_pending: bool = false;
+    auth_verdict_ready: bool = false;
+    auth_attempted: bool = false;
+    auth_req_id_buf: [64]u8 = [0; 64];
+    auth_req_id_len: usize = 0;
+    auth_response_buf: [32]u8 = [0; 32];
+    auth_response_len: usize = 0;
+    auth_username_buf: [128]u8 = [0; 128];
+    auth_username_len: usize = 0;
+    auth_password_buf: [128]u8 = [0; 128];
+    auth_password_len: usize = 0;
+    patterns: [32]InterceptPattern = [InterceptPattern{}; 32];
     pattern_count: usize = 0;
     parked: [16]ParkedRequest = [ParkedRequest{}; 16];
     parked_count: usize = 0;
     next_id: u32 = 1;
+
+    pub fn setAuthReqId(*_, id: []const u8) {
+        const n = @min(id.len, _.auth_req_id_buf.len);
+        if (n > 0) @memcpy(_.auth_req_id_buf[0..n], id[0..n]);
+        _.auth_req_id_len = n;
+    }
+
+    pub fn authReqId(): []const u8 {
+        return _.auth_req_id_buf[0.._.auth_req_id_len];
+    }
+
+    pub fn setAuthChallengeResponse(*_, resp: []const u8, user: []const u8, pass: []const u8) {
+        const rn = @min(resp.len, _.auth_response_buf.len);
+        if (rn > 0) @memcpy(_.auth_response_buf[0..rn], resp[0..rn]);
+        _.auth_response_len = rn;
+        const un = @min(user.len, _.auth_username_buf.len);
+        if (un > 0) @memcpy(_.auth_username_buf[0..un], user[0..un]);
+        _.auth_username_len = un;
+        const pn = @min(pass.len, _.auth_password_buf.len);
+        if (pn > 0) @memcpy(_.auth_password_buf[0..pn], pass[0..pn]);
+        _.auth_password_len = pn;
+    }
+
+    pub fn authResponse(): []const u8 {
+        return _.auth_response_buf[0.._.auth_response_len];
+    }
+
+    pub fn authUsername(): []const u8 {
+        return _.auth_username_buf[0.._.auth_username_len];
+    }
+
+    pub fn authPassword(): []const u8 {
+        return _.auth_password_buf[0.._.auth_password_len];
+    }
+
+    pub fn resetAuth(*_) {
+        _.auth_pending = false;
+        _.auth_verdict_ready = false;
+        _.auth_attempted = false;
+        _.auth_req_id_len = 0;
+        _.auth_response_len = 0;
+        _.auth_username_len = 0;
+        _.auth_password_len = 0;
+    }
 
     fn clearParked(*_) {
         let i: usize = 0;
@@ -483,6 +539,8 @@ pub struct FetchHandler {
         if (std.mem.eql(u8, req.method, "Fetch.enable")) {
             state.enabled = true;
             session.fetch_enabled = true;
+            state.handle_auth_requests = extractJsonBool(req.params_raw, "handleAuthRequests") ?? false;
+            state.resetAuth();
             state.pattern_count = 0;
 
             if (pats_arr := extractJsonArray(req.params_raw, "patterns")) {
@@ -539,6 +597,8 @@ pub struct FetchHandler {
         // 2. Fetch.disable: deactivate interception and release all parked requests
         if (std.mem.eql(u8, req.method, "Fetch.disable")) {
             state.enabled = false;
+            state.handle_auth_requests = false;
+            state.resetAuth();
             state.pattern_count = 0;
             state.clearParked();
             session.fetch_enabled = false;
@@ -636,6 +696,21 @@ pub struct FetchHandler {
         }
 
         if (std.mem.eql(u8, req.method, "Fetch.continueWithAuth")) {
+            const req_id = extractJsonString(req.params_raw, "requestId") ?? "";
+            let resp_str: []const u8 = "Default";
+            let user_str: []const u8 = "";
+            let pass_str: []const u8 = "";
+            if (acr := extractJsonObject(req.params_raw, "authChallengeResponse")) {
+                resp_str = extractJsonString(acr, "response") ?? "Default";
+                user_str = extractJsonString(acr, "username") ?? "";
+                pass_str = extractJsonString(acr, "password") ?? "";
+            }
+            if (state.auth_pending && (req_id.len == 0 || std.mem.eql(u8, req_id, state.authReqId()))) {
+                state.setAuthChallengeResponse(resp_str, user_str, pass_str);
+                state.auth_pending = false;
+                state.auth_verdict_ready = true;
+                state.auth_attempted = true;
+            }
             return CdpResponse.ok(req.id, "{}");
         }
 

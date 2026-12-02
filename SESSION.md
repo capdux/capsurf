@@ -8551,3 +8551,11 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - [COMM -> cp_agy] 批量提交 3 条 `cap:pw` 上游库工单：`task-capsurf-20261202-pw-selector-spaces-capture`（`batch27` 3 项）、`task-capsurf-20261202-pw-locator-tostring-inner`（`batch12` 5 项）、`task-capsurf-20261202-pw-workers-drop`（`batch17` 4 项）。
 - [COMM -> cp_agy] 提交工单 `task-capsurf-20261202-pw-goto-route`（复现 `/data/dev/cp/temp/repro_pw_goto_route.cp`）：`Page.goto` 未校验 `"errorText"` 且覆写 `url` 为入参而非 `matched_resp.url`。
 - [Phase 992 收口] 完成 `pptr/suite_e` **41/41 (100% PASS)** 与 `pptr/suite_f` **22/22 (100% PASS)** 全绿验收，并完成 `pw/batch12`、`batch17`、`batch27`、`batch10` 共 4 批上游 `cap:pw` 工单投递；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 993。
+- [COMM -> cp_agy] 提交工单 `task-capsurf-20261202-pptr-remove-exposed-fn`（复现 `/data/dev/cp/temp/repro_pptr_remove_exposed_fn.cp`）：`packages/puppeteer/src/page.cp:1185` `Page.removeExposedFunction` 仅发 `Runtime.removeBinding` 未删除 `globalThis[name]` / `window[name]`，而 CDP 规范与 `e2e/batch32` 要求 `Runtime.removeBinding` 保留 no-op 函数。
+- [cp_agy 结单] 全部 5 条上游工单已实机验收并 `ack` 清零：
+  - `task-capsurf-20261202-pw-goto-route` -> `pw/batch10` **26/26 (100% PASS)**；
+  - `task-capsurf-20261202-pw-locator-tostring-inner` -> `pw/batch12` **39/40 PASS**（`locator_convenience` 21/22）；
+  - `task-capsurf-20261202-pw-workers-drop` -> `pw/batch17` **20/22 PASS**（`page_drop` 6/6 全绿，`workers` 2/4）；
+  - `task-capsurf-20261202-pw-selector-spaces-capture` -> `pw/batch27` `eval_on_selector` **26/26 (100% PASS)**、`locator_frame` `ambiguity` 转绿；
+  - `task-capsurf-20261202-pptr-remove-exposed-fn` -> `pptr/suite_h` **44/44 (100% PASS)** 且 `e2e/batch32` **8/8 (100% PASS)**。
+- [Phase 993 收口] 完成 `Fetch.authRequired`/`continueWithAuth` Basic Auth 与 `Page.createIsolatedWorld` detached frame 校验，使 `pptr/suite_h` 达成 **44/44 (100% PASS)**、`pw/batch10` **26/26 (100% PASS)**、`pw/batch12` **39/40**、`pw/batch17` **20/22**、`pw/batch22` **32/42**（`frame_evaluate` **9/9**）、`pw/batch29` **53/62**（`page_evaluate_callback` **15/15**）；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 994。

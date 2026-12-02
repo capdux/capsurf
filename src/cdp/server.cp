@@ -3588,7 +3588,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                             }
                         }
                     }
-                    if (has_nav_url && (nav_sess.fetch_enabled || nav_sess.fetch_state.enabled) && nav_sess.fetch_state.shouldIntercept(nav_url, "Document")) {
+                    if (has_nav_url && !nav_sess.fetch_state.auth_verdict_ready && (nav_sess.fetch_enabled || nav_sess.fetch_state.enabled) && nav_sess.fetch_state.shouldIntercept(nav_url, "Document")) {
                         let already_decided = false;
                         if (existing_p := nav_sess.fetch_state.findParkedByUrl(nav_url)) {
                             if (existing_p.verdict != InterceptVerdict.None) already_decided = true;
@@ -3750,7 +3750,8 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 if (nav_state.pending_fetch_nav_active) {
                     const is_fetch_verdict = std.mem.eql(u8, cdp_req.method, "Fetch.continueRequest") ||
                         std.mem.eql(u8, cdp_req.method, "Fetch.fulfillRequest") ||
-                        std.mem.eql(u8, cdp_req.method, "Fetch.failRequest");
+                        std.mem.eql(u8, cdp_req.method, "Fetch.failRequest") ||
+                        std.mem.eql(u8, cdp_req.method, "Fetch.continueWithAuth");
                     const is_fetch_disable = std.mem.eql(u8, cdp_req.method, "Fetch.disable");
                     if (is_fetch_disable || (is_fetch_verdict && std.mem.eql(u8, extractJsonString(cdp_req.params_raw, "requestId") ?? "", nav_state.pending_fetch_nav_req_id_buf[0..nav_state.pending_fetch_nav_req_id_len]))) {
                         nav_state.pending_fetch_nav_active = false;
@@ -4127,6 +4128,16 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 }
                 emitCdpEventsToFd(client_fd, &f_evts, f_cnt)?;
             }
+        }
+
+        if (resp.isOk() && std.mem.eql(u8, resp.result_json, "{\"__capsurf_auth_pending\":true}")) {
+            const auth_rid = target_sess.fetch_state.authReqId();
+            const arlen = @min(auth_rid.len, nav_state.pending_fetch_nav_req_id_buf.len);
+            if (arlen > 0) @memcpy(nav_state.pending_fetch_nav_req_id_buf[0..arlen], auth_rid[0..arlen]);
+            nav_state.pending_fetch_nav_req_id_len = arlen;
+            nav_state.pending_fetch_nav_deadline_ms = serverNowMs() + 5000;
+            nav_state.pending_fetch_nav_active = true;
+            return;
         }
 
         if (resp.isOk() && std.mem.eql(u8, resp.result_json, "{\"__capsurf_promise_pending\":true}")) {

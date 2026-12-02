@@ -44,7 +44,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     const cross_button_url = "http://localhost:20503/input/button.html";
     const checkbox_url = "http://127.0.0.1:20503/input/checkbox.html";
     const scrollable_url = "http://127.0.0.1:20503/input/scrollable.html";
-    const rotated_url = "http://127.0.0.1:20503/input/rotated-button.html";
+    const rotated_url = "http://127.0.0.1:20503/input/rotatedButton.html";
     const wrapped_url = "http://127.0.0.1:20503/wrappedlink.html";
     const offscreen_url = "http://127.0.0.1:20503/offscreenbuttons.html";
     const empty_url = "http://127.0.0.1:20503/empty.html";
@@ -173,13 +173,14 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     // 11. should click offscreen buttons
     if (shouldRunCase(case_filter, "should click offscreen buttons")) {
         * = page.goto(offscreen_url, GotoOptions{}) catch {};
+        * = page.evaluate("window.__offscreen_logs = []; const __origLog = console.log; console.log = (...a) => { window.__offscreen_logs.push(a.join(' ')); if (__origLog) __origLog(...a); };") catch "";
         let i: u32 = 0;
         while (i < 11) : (i += 1) {
             let sel_buf: [32]u8 = undefined;
-            const sel = std.fmt.bufPrint(&sel_buf, "#btn-{d}", .{i}) catch "#btn-0";
+            const sel = std.fmt.bufPrint(&sel_buf, "#btn{d}", .{i}) catch "#btn0";
             page.clickWithOptions(sel, ClickOptions{ timeout_ms: 500 }) catch {};
         }
-        const res = page.evaluate("window.result") catch "";
+        const res = page.evaluate("window.__offscreen_logs.join('\\n')") catch "";
         checkCase(&passed, &failed, "should click offscreen buttons", evalContains(res, "button #10 clicked"));
     }
 

@@ -1290,6 +1290,9 @@ pub struct PageHandler {
         if (std.mem.eql(u8, req.method, "Page.createIsolatedWorld")) {
             const world_name = extractJsonString(req.params_raw, "worldName") ?? "";
             const frame_id = extractJsonString(req.params_raw, "frameId") ?? session.frame_id;
+            if (session.isFrameDetachedOrUnknown(frame_id)) {
+                return CdpResponse.err(req.id, -32000, "No frame for given id found");
+            }
             let created_new = false;
             const cid = session.createIsolatedWorld(world_name, frame_id, &created_new);
             if (created_new && event_count.* < out_events.len) {
@@ -2031,6 +2034,36 @@ pub struct PageHandler {
         session.setActiveNetReqId(session.loader_id);
         session.redirect_live_emitted = false;
         defer session.active_net_req_id_len = 0;
+
+        const prev_extra_headers = session.extra_headers;
+        let auth_hdr_buf: [1024]u8 = undefined;
+        if (session.fetch_state.auth_verdict_ready) {
+            session.fetch_state.auth_verdict_ready = false;
+            if (std.mem.eql(u8, session.fetch_state.authResponse(), "ProvideCredentials")) {
+                let raw_cred_buf: [256]u8 = undefined;
+                if (raw_cred := std.fmt.bufPrint(&raw_cred_buf, "{s}:{s}", .{ session.fetch_state.authUsername(), session.fetch_state.authPassword() }) catch null) {
+                    if (b64_cred := Base64.encodeAlloc(session.allocator, raw_cred) catch null) {
+                        defer session.allocator.free(b64_cred);
+                        const trimmed_eh = std.mem.trim(u8, prev_extra_headers, " \t\r\n");
+                        if (trimmed_eh.len == 0 || std.mem.eql(u8, trimmed_eh, "{}")) {
+                            if (hdr := std.fmt.bufPrint(&auth_hdr_buf, "Authorization: Basic {s}\r\n", .{b64_cred}) catch null) {
+                                session.extra_headers = hdr;
+                            }
+                        } else if (trimmed_eh.len >= 2 && trimmed_eh[0] == '{' && trimmed_eh[trimmed_eh.len - 1] == '}') {
+                            const prefix = trimmed_eh[0 .. trimmed_eh.len - 1];
+                            if (hdr := std.fmt.bufPrint(&auth_hdr_buf, "{s},\"Authorization\":\"Basic {s}\"}}", .{ prefix, b64_cred }) catch null) {
+                                session.extra_headers = hdr;
+                            }
+                        } else {
+                            if (hdr := std.fmt.bufPrint(&auth_hdr_buf, "{s}\r\nAuthorization: Basic {s}\r\n", .{ trimmed_eh, b64_cred }) catch null) {
+                                session.extra_headers = hdr;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        defer session.extra_headers = prev_extra_headers;
 
         const fetch_res = HttpLoader.fetchDocumentWithReferrer(session, url, fetch_buf, 0, referrer) catch |e| {
             const err_name = @errorName(e);
@@ -4002,6 +4035,34 @@ pub fn completePageNavigationFromResult(
     fetch_res: HttpLoaderResult,
 ): CdpResponse {
     const doc_req_id = session.loader_id;
+
+    if ((fetch_res.status_code == 401 || fetch_res.status_code == 407) &&
+        session.fetch_state.handle_auth_requests &&
+        !session.fetch_state.auth_attempted)
+    {
+        let aid_buf: [64]u8 = [0; 64];
+        const auth_req_id = std.fmt.bufPrint(&aid_buf, "fetch-auth-{d}", .{session.fetch_state.next_id}) catch "fetch-auth-1";
+        session.fetch_state.next_id += 1;
+        session.fetch_state.setAuthReqId(auth_req_id);
+        session.fetch_state.auth_pending = true;
+        if (event_count.* < out_events.len) {
+            let esc_u_buf: [2048]u8 = [0; 2048];
+            const esc_u = escapeJsonString(fetch_res.final_url, &esc_u_buf);
+            const raw_orig = originOf(fetch_res.final_url);
+            let esc_orig_buf: [512]u8 = [0; 512];
+            const esc_orig = escapeJsonString(if (raw_orig.len > 0) raw_orig else fetch_res.final_url, &esc_orig_buf);
+            const src_str: []const u8 = if (fetch_res.status_code == 407) "Proxy" else "Server";
+            const auth_json = std.fmt.allocPrint(
+                session.allocator,
+                "{{\"requestId\":\"{s}\",\"request\":{{\"url\":\"{s}\",\"method\":\"GET\",\"headers\":{{}}}},\"frameId\":\"{s}\",\"resourceType\":\"Document\",\"authChallenge\":{{\"source\":\"{s}\",\"origin\":\"{s}\",\"scheme\":\"Basic\",\"realm\":\"\"}}}}",
+                .{ auth_req_id, esc_u, session.frame_id, src_str, esc_orig },
+            ) catch "{}";
+            out_events[event_count.*] = CdpEvent.create("Fetch.authRequired", auth_json);
+            event_count.* += 1;
+        }
+        return CdpResponse.ok(req_id, "{\"__capsurf_auth_pending\":true}");
+    }
+    session.fetch_state.auth_attempted = false;
 
     if (fetch_res.raw_headers.len > 0) {
         let sc_it = std.mem.splitSequence(u8, fetch_res.raw_headers, "\r\n");

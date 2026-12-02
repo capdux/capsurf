@@ -1290,7 +1290,7 @@ pub struct HttpLoader {
                     }
                 }
             } else {
-                if (redirect_depth == 0 && std.mem.eql(u8, effective_type, "Document")) {
+                if (redirect_depth == 0 && std.mem.eql(u8, effective_type, "Document") && !session.fetch_state.auth_attempted) {
                     return error.BlockedByClient;
                 }
             }

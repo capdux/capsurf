@@ -4923,3 +4923,10 @@
 - `src/cdp/permission_store.cp`（新增）、`src/cdp/browser.cp`、`src/cdp/session.cp`、`src/cdp/server.cp`、`src/js/shim/window.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：实现 `Browser.grantPermissions`/`resetPermissions` 与 `navigator.permissions.query`，使 `pptr/suite_f` `browsercontext` **7/7**（`suite_f/` **22/22 100% PASS**）。
 - `src/net/http_loader.cp`：`Fetch.continueRequest` 覆写 URL 时保留 `fetch_url` 至 `HttpLoaderResult.final_url`。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 993 (2026-12-02)
+- `src/cdp/fetch.cp`、`src/cdp/page.cp`、`src/cdp/server.cp`、`src/net/http_loader.cp`：实现 `Fetch.authRequired` / `Fetch.continueWithAuth` Basic Auth 流程，使 `pptr/suite_h` `requestinterception` **10/10**（配合 `cp_agy` `task-capsurf-20261202-pptr-remove-exposed-fn` 使 `suite_h/` **44/44 100% PASS**）。
+- `src/cdp/session.cp`：`Page.createIsolatedWorld` 新增 `isFrameDetachedOrUnknown` 检查并返回 `-32000 "No frame for given id found"`，使 `pw/batch22` `frame_evaluate` **9/9 (100% PASS)**；同时保持 `Runtime.removeBinding` 留存 no-op 函数以兼容 `e2e/batch32` **8/8 (100% PASS)**。
+- `test/pw/cp/batch29/test_page_click.cp`：修复 `/input/rotatedButton.html` 路径与 `#btn{d}` + `console.log` 收集，`pw/batch29` 升至 **53/62 PASS**（`page_evaluate_callback` **15/15**）。
+- 验收 `cp_agy` 5 条上游工单并 `ack`：`pw/batch10` **26/26 (100% PASS)**、`pw/batch12` **39/40**、`pw/batch17` **20/22**、`pw/batch27` `eval_on_selector` **26/26 (100% PASS)**、`pptr/suite_h` **44/44 (100% PASS)**。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

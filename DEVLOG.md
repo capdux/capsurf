@@ -3860,3 +3860,7 @@
 ### Phase 992 (2026-12-02)
 - **进程级时区覆写与 `Browser.grantPermissions`**：`Emulation.setTimezoneOverride` 通过 `setenv("TZ", ...)` + `tzset()` 让 QuickJS `localtime_r` 实时生效；新增 `PermissionStore` 按 `browserContextId` + `origin` 管理权限并在导航与授权变更时注入 `__capsurf_permissions`，使 `navigator.permissions.query` 与 `grantPermissions`/`resetPermissions` 全链路打通。
 - **跨 AGY 集中诊断提单**：完成 `pw/batch10`、`batch12`、`batch17`、`batch27` 剩余 14 项失败根因定位，全部收敛为 4 条 `cap:pw` 上游工单并投递 `cp_agy`。
+
+### Phase 993 (2026-12-02)
+- **`Fetch.authRequired` / `Fetch.continueWithAuth` 与 detached frame 隔离世界校验**：在 `fetch.cp`/`http_loader.cp` 支持 HTTP Basic Auth 挑战回调与凭据重试；`session.cp` `createIsolatedWorld` 对已分离或未知 `frameId` 返回 `-32000 "No frame for given id found"`。
+- **CDP `Runtime.removeBinding` 与 Puppeteer `removeExposedFunction` 语义分离**：按 CDP 规范 `Runtime.removeBinding` 保留 `window[name]` 为 no-op 函数（保障 `e2e/batch32` 8/8），而删除 `globalThis[name]` 由 `cap:pptr` `Page.removeExposedFunction` 在上层执行（`task-capsurf-20261202-pptr-remove-exposed-fn` 结单后 `pptr/suite_h` 44/44 全绿）。

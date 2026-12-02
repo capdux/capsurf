@@ -5041,6 +5041,18 @@ pub struct CdpPageSession {
         }
     }
 
+    pub fn isFrameDetachedOrUnknown(frame_id: []const u8): bool {
+        if (frame_id.len == 0 || std.mem.eql(u8, frame_id, _.frame_id)) return false;
+        let i: usize = 0;
+        while (i < _.known_child_frame_count) : (i += 1) {
+            const kf = &_.known_child_frames[i];
+            if (std.mem.eql(u8, kf.frame_id_buf[0..kf.frame_id_len], frame_id)) {
+                return kf.detached || !kf.active;
+            }
+        }
+        return false;
+    }
+
     pub fn createIsolatedWorld(*_, world_name: []const u8, frame_id: []const u8, created_new: *bool): i64 {
         let i: usize = 0;
         while (i < _.isolated_world_count) : (i += 1) {
