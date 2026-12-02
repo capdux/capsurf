@@ -4006,3 +4006,8 @@
 - **技术要点**：
   1. `element.js` 补齐 `styleProxy.set` 的 `__isCssPropertySupported` 校验与逻辑简写（`margin-inline`/`margin-block`/`padding-inline`/`padding-block`）展开与连续组折叠，`window.js` 将 `getComputedStyle().cssText` 对齐规范返回 `""`。
   2. `selector.js` + `cssom.js` 打通 `parentStyleSheet._rules` 中 `@namespace` 规则收集与 `<ns>|` 规范化序列化，拦截非法 `-`/`.`/`#` 及未闭合 `[`/`(`，将 WPT `/css/cssom/` 推至 **60/122**。
+
+## Phase 1024: DOM Events 统一单次 `activationTarget` 与 `LEGACY_EVENT_MAP`
+- **技术要点**：
+  1. 在 `dispatch.js` `internalDispatch` 实现符合 WHATWG DOM 的单次 `activationTarget` 选择与取消回滚，精简 `html-element.js` `proto.click()` 重复祖先遍历，并在 `window.js` / `input.cp` 补充 `_activationHandled` 守卫防止二次激活。
+  2. `form.js` `submitForm` 拦截断连表单提交，`element.js` 放开 disabled checkbox/radio 的 `dispatchEvent` 激活，`dispatch.js` 补齐 `transitionend`/`animation*` 的 `webkit*` legacy 映射。

@@ -4483,11 +4483,9 @@ function installElementExtensions(proto) {
     const type = tag === "INPUT"
       ? String((el.getAttribute ? el.getAttribute("type") : "") || el.type || "text").toLowerCase()
       : "";
-    const isDisabled = el.disabled === true || (el.hasAttribute && el.hasAttribute("disabled"));
     const isCheckable =
       tag === "INPUT" &&
       (type === "checkbox" || type === "radio") &&
-      !isDisabled &&
       !activeCheckableClicks.has(el);
     if (!isCheckable) return dispatch();
 
@@ -4495,6 +4493,7 @@ function installElementExtensions(proto) {
     const preIndeterminate = Boolean(el.indeterminate);
     const prevCheckedRadio = type === "radio" && !preChecked ? findCheckedRadioPeer(el) : null;
     activeCheckableClicks.add(el);
+    if (ev && typeof ev === "object") ev._checkablePreClickHandled = true;
     setCheckedRawOn(el, type === "checkbox" ? !preChecked : true);
     el.indeterminate = false;
     let result;
@@ -4531,6 +4530,8 @@ function installElementExtensions(proto) {
     return result;
   }
 
+  global.__capsurf_setCheckedRawOn = setCheckedRawOn;
+  global.__capsurf_findCheckedRadioPeer = findCheckedRadioPeer;
   global.__capsurf_runCheckableClickActivation = runCheckableClickActivation;
   if (typeof globalThis !== "undefined") {
     globalThis.__capsurf_runCheckableClickActivation = runCheckableClickActivation;

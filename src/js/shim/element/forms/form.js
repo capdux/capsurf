@@ -359,7 +359,7 @@ function performFormSubmission(form, submitter) {
 }
 
 function submitForm(form, submitter) {
-  if (!form) return;
+  if (!form || !form.isConnected) return;
   const subMethod = (submitter && typeof submitter.getAttribute === "function")
     ? String(submitter.getAttribute("formmethod") || "").toLowerCase()
     : "";

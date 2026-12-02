@@ -22168,7 +22168,7 @@ const CSS_TYPED_OM_GLOBALS = {
               } else {
                 dispatchFwd();
               }
-              if (!fwdClickEv.defaultPrevented) {
+              if (!fwdClickEv.defaultPrevented && !fwdClickEv._activationHandled) {
                 activateControl(control, isTrustedClick);
               }
             }
@@ -22371,7 +22371,7 @@ const CSS_TYPED_OM_GLOBALS = {
         } else {
           _dispatchTrusted(target, clickEv);
         }
-        if (!clickEv.defaultPrevented) {
+        if (!clickEv.defaultPrevented && !clickEv._activationHandled) {
           activateClickedElement(target, true, x, y, detail);
         }
       }

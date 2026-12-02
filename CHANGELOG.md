@@ -5107,3 +5107,6 @@
 - `src/js/shim/element/element.js`: `styleProxy.set` 过滤不支持属性（保留 `--*` 与 `STYLE_LEGACY_ALIASES`），`setEntryInStyleMap` 展开 `SHORTHAND_EXPAND_LONGHANDS` 并移动重复声明至末尾，`formatStyleMap` 折叠连续同优先级简写组。
 - `src/js/shim/window.js`: `getComputedStyle(elm).cssText` getter 返回 `""`、setter 抛出 `NoModificationAllowedError`。
 - `src/js/shim/selector.js`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 新增 `consumeSelectorIdent` 与 `@namespace` 命名空间前缀序列化、省略无前缀 `*`、单冒号伪元素转双冒号；WPT `/css/cssom/` 升至 **60/122 (59 -> 60)**，`e2e/cp/batch{10,11,12}` 零回归。
+
+## Phase 1024 (2026-12-03)
+- `src/js/shim/events/dispatch.js`, `src/js/shim/element/html-element.js`, `src/js/shim/element/element.js`, `src/js/shim/element/forms/form.js`, `src/js/shim/window.js`, `src/cdp/input.cp`: 统一 `internalDispatch` 单次 `activationTarget` 选择与回滚（移除重复祖先遍历）、`submitForm` 断连拦截、放开 disabled checkbox/radio `dispatchEvent` 激活及补充 `LEGACY_EVENT_MAP`；`e2e/cp/batch{48,71}` 与 `pw/batch29` 零回归。

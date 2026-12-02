@@ -395,6 +395,114 @@ global.__capsurf_filterComposedPath = filterComposedPath;
 
 const _eventsInFlight = new WeakSet();
 
+const LEGACY_EVENT_MAP = {
+  transitionend: "webkitTransitionEnd",
+  animationend: "webkitAnimationEnd",
+  animationstart: "webkitAnimationStart",
+};
+
+function _isElementDisabledForActivation(el) {
+  return Boolean(el && (el.disabled === true || (typeof el.hasAttribute === "function" && el.hasAttribute("disabled"))));
+}
+
+function _getAnchorHref(el) {
+  if (!el || typeof el.getAttribute !== "function") return null;
+  const raw = el.getAttribute("href");
+  if (raw !== null && raw !== undefined) return raw;
+  if (el.namespaceURI === "http://www.w3.org/2000/svg") {
+    return el.getAttribute("xlink:href");
+  }
+  return null;
+}
+
+function _isFirstSummaryOfDetails(el) {
+  if (!el || el.nodeType !== 1) return false;
+  const tag = String(el.localName || el.tagName || "").toLowerCase();
+  if (tag !== "summary") return false;
+  const parent = el.parentElement || el.parentNode;
+  if (!parent || parent.nodeType !== 1) return false;
+  if (String(parent.localName || parent.tagName || "").toLowerCase() !== "details") return false;
+  const kids = parent._children || (parent.childNodes ? Array.from(parent.childNodes) : []);
+  for (let i = 0; i < kids.length; i++) {
+    const k = kids[i];
+    if (k && k.nodeType === 1 && String(k.localName || k.tagName || "").toLowerCase() === "summary") {
+      return k === el;
+    }
+  }
+  return false;
+}
+
+function _findActivationTarget(path, isBubbles, target) {
+  if (!path || path.length === 0) return null;
+  const maxIdx = isBubbles ? path.length - 1 : 0;
+  let sawInteractiveDescendant = false;
+  for (let i = 0; i <= maxIdx; i++) {
+    const node = path[i];
+    if (!node || node.nodeType !== 1) continue;
+    const tag = String(node.localName || node.tagName || "").toLowerCase();
+    if (tag === "input") {
+      const iType = String((typeof node.getAttribute === "function" ? node.getAttribute("type") : "") || node.type || "text").toLowerCase();
+      if (iType === "checkbox" || iType === "radio") {
+        return { node: node, kind: iType };
+      }
+      if (typeof isSubmitOrResetButton === "function" && isSubmitOrResetButton(node)) {
+        return { node: node, kind: "button" };
+      }
+      if (iType === "file" && !_isElementDisabledForActivation(node)) {
+        return { node: node, kind: "file" };
+      }
+      if (iType !== "hidden") {
+        sawInteractiveDescendant = true;
+      }
+    } else if (tag === "button") {
+      if (typeof isSubmitOrResetButton === "function" && isSubmitOrResetButton(node)) {
+        return { node: node, kind: "button" };
+      }
+      sawInteractiveDescendant = true;
+    } else if (tag === "a" || tag === "area") {
+      const href = _getAnchorHref(node);
+      if (href !== null && href !== "") {
+        return { node: node, kind: "anchor" };
+      }
+    } else if (tag === "summary") {
+      if (_isFirstSummaryOfDetails(node)) {
+        return { node: node, kind: "summary" };
+      }
+    } else if (tag === "label") {
+      if (!sawInteractiveDescendant) {
+        if (typeof global.__capsurf_upgradeElement === "function") {
+          global.__capsurf_upgradeElement(node);
+        }
+        const ctrl = node.control;
+        if (ctrl && typeof global.__capsurf_upgradeElement === "function") {
+          global.__capsurf_upgradeElement(ctrl);
+        }
+        if (ctrl && ctrl !== target && !(typeof ctrl.contains === "function" && ctrl.contains(target))) {
+          if (!_isElementDisabledForActivation(ctrl)) {
+            return { node: node, kind: "label", control: ctrl };
+          }
+        }
+        sawInteractiveDescendant = true;
+      }
+    } else if (tag === "select") {
+      if (!_isElementDisabledForActivation(node)) {
+        return { node: node, kind: "select" };
+      }
+      sawInteractiveDescendant = true;
+    } else if (
+      tag === "textarea" ||
+      tag === "details" ||
+      tag === "embed" ||
+      tag === "iframe" ||
+      ((tag === "audio" || tag === "video") && node.hasAttribute && node.hasAttribute("controls")) ||
+      ((tag === "img" || tag === "object") && node.hasAttribute && node.hasAttribute("usemap"))
+    ) {
+      sawInteractiveDescendant = true;
+    }
+  }
+  return null;
+}
+
 function internalDispatch(target, event, trusted) {
   if (!event || typeof event !== "object") {
     throw new TypeError("Failed to execute 'dispatchEvent': parameter 1 is not of type 'Event'.");
@@ -537,6 +645,37 @@ function internalDispatch(target, event, trusted) {
       eventState.path = path;
     }
 
+    let lookupEventType = eventType;
+    const legacyType = LEGACY_EVENT_MAP[eventType];
+    if (legacyType) {
+      const legacyKey = legacyType.toLowerCase();
+      let hasStandard = false;
+      let hasLegacy = false;
+      const stdPropName = "on" + eventType;
+      for (let i = 0; i < path.length; i++) {
+        const n = path[i];
+        const m = getListeners(n);
+        if (m) {
+          const stdList = m.get(eventType);
+          if (stdList && stdList.length > 0) {
+            hasStandard = true;
+            break;
+          }
+          const legList = m.get(legacyKey);
+          if (legList && legList.length > 0) {
+            hasLegacy = true;
+          }
+        }
+        if (n && typeof n === "object" && typeof n[stdPropName] === "function") {
+          hasStandard = true;
+          break;
+        }
+      }
+      if (!hasStandard && hasLegacy) {
+        lookupEventType = legacyKey;
+      }
+    }
+
     function isStopped() {
       return eventState ? eventState.stopPropagation : Boolean(event._stopped);
     }
@@ -610,7 +749,7 @@ function internalDispatch(target, event, trusted) {
 
       const map = getListeners(entry);
       if (map) {
-        const list = map.get(eventType);
+        const list = map.get(lookupEventType);
         if (list && list.length > 0) {
           const copy = list.slice();
           const passes = phase === PHASE_AT_TARGET ? [true, false] : [null];
@@ -630,7 +769,7 @@ function internalDispatch(target, event, trusted) {
                   item.detachAbort = undefined;
                 }
                 item.removed = true;
-                entry.removeEventListener(eventType, item.callback, item.capture);
+                entry.removeEventListener(lookupEventType, item.callback, item.capture);
               }
               const prevPassive = eventState ? eventState.inPassiveListener : false;
               if (eventState) eventState.inPassiveListener = Boolean(item.passive);
@@ -732,12 +871,35 @@ function internalDispatch(target, event, trusted) {
       }
     }
 
-    let activatedButton = null;
-
-    function checkActivation(entry) {
-      if (!activatedButton && typeof isSubmitOrResetButton === "function" && isSubmitOrResetButton(entry)) {
-        activatedButton = entry;
+    const MouseEventCtor = typeof MouseEvent === "function"
+      ? MouseEvent
+      : (typeof global !== "undefined" && typeof global.MouseEvent === "function" ? global.MouseEvent : null);
+    const isClickActivationEvent = eventType === "click" && (!MouseEventCtor || event instanceof MouseEventCtor);
+    const activationInfo = isClickActivationEvent ? _findActivationTarget(path, isBubbles, target) : null;
+    let preClickState = null;
+    if (activationInfo && (activationInfo.kind === "checkbox" || activationInfo.kind === "radio") && !event._checkablePreClickHandled) {
+      const actEl = activationInfo.node;
+      const setRaw = global.__capsurf_setCheckedRawOn;
+      const findPeer = global.__capsurf_findCheckedRadioPeer;
+      const preChecked = Boolean(actEl.checked);
+      const preIndeterminate = Boolean(actEl.indeterminate);
+      const prevCheckedRadio = (activationInfo.kind === "radio" && !preChecked && typeof findPeer === "function")
+        ? findPeer(actEl)
+        : null;
+      event._checkablePreClickHandled = true;
+      if (typeof setRaw === "function") {
+        setRaw(actEl, activationInfo.kind === "checkbox" ? !preChecked : true);
+      } else {
+        actEl.checked = activationInfo.kind === "checkbox" ? !preChecked : true;
       }
+      actEl.indeterminate = false;
+      preClickState = {
+        el: actEl,
+        kind: activationInfo.kind,
+        preChecked: preChecked,
+        preIndeterminate: preIndeterminate,
+        prevCheckedRadio: prevCheckedRadio,
+      };
     }
 
     // Phase 1: Capturing (from top down to target's parent)
@@ -749,9 +911,6 @@ function internalDispatch(target, event, trusted) {
     // Phase 2: At Target
     if (!isStopped()) {
       invoke(target, PHASE_AT_TARGET);
-      if (eventType === "click") {
-        checkActivation(target);
-      }
     }
 
     // Phase 3: Bubbling (from target's parent up to top, if bubbles is true)
@@ -759,27 +918,90 @@ function internalDispatch(target, event, trusted) {
       for (let i = 1; i < path.length; i++) {
         if (isStopped()) break;
         invoke(path[i], PHASE_BUBBLING);
-        if (eventType === "click") {
-          checkActivation(path[i]);
-        }
       }
     }
 
     // Activation behavior for click events
     const wasCanceled = eventState ? eventState.canceled : Boolean(event._canceled);
-    if (eventType === "click" && !wasCanceled) {
-      if (activatedButton && typeof handleButtonActivation === "function") {
-        handleButtonActivation(activatedButton);
-      } else if (!event._ksSelectHandled && typeof global.__capsurf_toggleSelectDropdown === "function") {
-        let selCur = target;
-        while (selCur && selCur.nodeType === 1) {
-          const selTag = String(selCur.localName || selCur.tagName || "").toLowerCase();
-          if (selTag === "select") {
-            event._ksSelectHandled = true;
-            global.__capsurf_toggleSelectDropdown(selCur);
-            break;
+    if (wasCanceled) {
+      if (preClickState) {
+        const setRaw = global.__capsurf_setCheckedRawOn;
+        if (typeof setRaw === "function") {
+          setRaw(preClickState.el, preClickState.preChecked);
+        } else {
+          preClickState.el.checked = preClickState.preChecked;
+        }
+        preClickState.el.indeterminate = preClickState.preIndeterminate;
+        if (preClickState.prevCheckedRadio) {
+          if (typeof setRaw === "function") {
+            setRaw(preClickState.prevCheckedRadio, true);
+          } else {
+            preClickState.prevCheckedRadio.checked = true;
           }
-          selCur = selCur.parentNode;
+        }
+      }
+    } else if (activationInfo) {
+      event._activationHandled = true;
+      const actEl = activationInfo.node;
+      if (activationInfo.kind === "checkbox" || activationInfo.kind === "radio") {
+        if (preClickState && actEl.isConnected) {
+          try {
+            const EventCtor = typeof Event === "function" ? Event : (global.Event || null);
+            if (EventCtor && (preClickState.kind === "checkbox" || !preClickState.preChecked)) {
+              dispatchTrustedEvent(actEl, new EventCtor("input", { bubbles: true, cancelable: false, composed: true }));
+              dispatchTrustedEvent(actEl, new EventCtor("change", { bubbles: true, cancelable: false }));
+            }
+          } catch (e) {}
+        }
+      } else if (activationInfo.kind === "button") {
+        if (typeof handleButtonActivation === "function") {
+          handleButtonActivation(actEl);
+        }
+      } else if (activationInfo.kind === "file") {
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_notifyFileChooser === "function") {
+          globalThis.__capsurf_notifyFileChooser(actEl);
+        }
+      } else if (activationInfo.kind === "anchor") {
+        const rawHref = _getAnchorHref(actEl) ?? actEl.href;
+        const href = typeof rawHref === "string" ? rawHref : (rawHref && typeof rawHref.baseVal === "string" ? rawHref.baseVal : "");
+        if (href) {
+          const tgtAttr = String((typeof actEl.getAttribute === "function" ? actEl.getAttribute("target") : actEl.target) || "").toLowerCase();
+          if (tgtAttr === "_blank" && typeof globalThis.open === "function") {
+            const relAttr = String((typeof actEl.getAttribute === "function" ? actEl.getAttribute("rel") : actEl.rel) || "").toLowerCase();
+            const isNoop = /(?:^|\s)(noopener|noreferrer)(?:$|\s)/.test(relAttr);
+            globalThis.open(href, "_blank", isNoop ? "noopener" : "");
+          } else {
+            const loc = (typeof location !== "undefined") ? location : ((typeof window !== "undefined") ? window.location : null);
+            if (loc) {
+              if (href.startsWith("#")) {
+                loc.hash = href;
+              } else {
+                loc.href = href;
+              }
+            }
+          }
+        }
+      } else if (activationInfo.kind === "summary") {
+        const parent = actEl.parentElement || actEl.parentNode;
+        if (parent) {
+          parent.open = !parent.open;
+          if (typeof parent.dispatchEvent === "function") {
+            try {
+              parent.dispatchEvent(new Event("toggle", { bubbles: false, cancelable: false }));
+            } catch (e) {}
+          }
+        }
+      } else if (activationInfo.kind === "label") {
+        const ctrl = activationInfo.control;
+        if (ctrl && typeof ctrl.dispatchEvent === "function") {
+          const MC = MouseEventCtor || Event;
+          const fwdEvt = new MC("click", { bubbles: true, cancelable: true, composed: true });
+          ctrl.dispatchEvent(fwdEvt);
+        }
+      } else if (activationInfo.kind === "select") {
+        if (!event._ksSelectHandled && typeof global.__capsurf_toggleSelectDropdown === "function") {
+          event._ksSelectHandled = true;
+          global.__capsurf_toggleSelectDropdown(actEl);
         }
       }
     }
