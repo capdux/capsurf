@@ -4065,3 +4065,6 @@
 
 ### Phase 1037: `HTMLLinkElement-disabled-006`、`HTMLStyleElement-load-event` 与 `ARIA`/`dataset` 隔离
 - **`<link>` `alternate` 样式隔离与 `load` 派发**：在 `getDynamicLinkOverrides` 补充 `alternate && !link._explicitlyEnabled` 过滤，使 `HTMLLinkElement-disabled-006` 1/1 转绿，并验证 `HTMLStyleElement-load-event` 1/1 全绿；同步补全 `Element.prototype.aria*` 43 项属性反射（`aria-attribute-reflection` 2/3）与 `dataset` `null` 命名空间隔离。
+
+### Phase 1038: `GamepadEvent`、`dispatch` `skipAll`/激活清理与表单选区同步
+- **`Event-timestamp-high-resolution` 2/2 全绿**：补充 `GamepadEvent` 构造器使其继承 `Event` 高精度 `timeStamp`，并对齐 `dispatch.js` `skipAll` 与激活行为前状态清理，以及 `input.type` 切换与 `textarea.defaultValue` 的选区边界同步。

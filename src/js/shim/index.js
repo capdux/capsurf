@@ -108,6 +108,7 @@ function installShim(global) {
   global.CompositionEvent = CompositionEvent;
   global.StorageEvent = StorageEvent;
   global.ErrorEvent = ErrorEvent;
+  global.GamepadEvent = GamepadEvent;
   global.HashChangeEvent = HashChangeEvent;
   global.PopStateEvent = PopStateEvent;
   global.PageTransitionEvent = PageTransitionEvent;
@@ -144,6 +145,7 @@ function installShim(global) {
     globalThis.CompositionEvent = CompositionEvent;
     globalThis.StorageEvent = StorageEvent;
     globalThis.ErrorEvent = ErrorEvent;
+    globalThis.GamepadEvent = GamepadEvent;
     globalThis.HashChangeEvent = HashChangeEvent;
     globalThis.PopStateEvent = PopStateEvent;
     globalThis.PageTransitionEvent = PageTransitionEvent;

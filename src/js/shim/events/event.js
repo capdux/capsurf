@@ -1181,6 +1181,36 @@ markNative(ErrorEvent, "ErrorEvent");
 });
 
 // -------------------------------------------------------------
+// GamepadEvent
+// -------------------------------------------------------------
+const _gamepadEventState = new WeakMap();
+function GamepadEvent(type, options) {
+  Event.call(this, type, options);
+  const opts = (options !== null && typeof options === "object") ? options : {};
+  _gamepadEventState.set(this, {
+    gamepad: opts.gamepad !== undefined ? opts.gamepad : null,
+  });
+}
+GamepadEvent.prototype = Object.create(Event.prototype);
+GamepadEvent.prototype.constructor = GamepadEvent;
+Object.defineProperty(GamepadEvent.prototype, Symbol.toStringTag, {
+  value: "GamepadEvent",
+  writable: false,
+  enumerable: false,
+  configurable: true,
+});
+markNative(GamepadEvent, "GamepadEvent");
+Object.defineProperty(GamepadEvent.prototype, "gamepad", {
+  get: function () {
+    const s = _gamepadEventState.get(this);
+    if (!s) throw new TypeError("Illegal invocation");
+    return s.gamepad;
+  },
+  enumerable: true,
+  configurable: true,
+});
+
+// -------------------------------------------------------------
 // PromiseRejectionEvent
 // -------------------------------------------------------------
 function PromiseRejectionEvent(type, options) {

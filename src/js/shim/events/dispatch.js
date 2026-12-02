@@ -636,7 +636,12 @@ function internalDispatch(target, event, trusted) {
         }
       }
       if (skipAll) {
-        return true;
+        if (eventState) {
+          eventState.target = null;
+          eventState.relatedTarget = null;
+          eventState._hasRetargetedRelated = true;
+        }
+        return eventState ? !eventState.canceled : !event._canceled;
       }
     }
 
@@ -918,6 +923,27 @@ function internalDispatch(target, event, trusted) {
       for (let i = 1; i < path.length; i++) {
         if (isStopped()) break;
         invoke(path[i], PHASE_BUBBLING);
+      }
+    }
+
+    // Reset eventPhase/currentTarget/path (and shadow-scoped targets) before activation behavior
+    {
+      const preOut = (_postDispatchPath && _postDispatchPath.length > 0) ? _postDispatchPath[_postDispatchPath.length - 1] : _postDispatchTarget;
+      const preOutRoot = getNodeRoot(preOut);
+      const preTRoot = getNodeRoot(_postDispatchTarget);
+      const preClear = isShadowRootNode(preTRoot) && (preOutRoot === preTRoot || !_postDispatchComposed);
+      if (eventState) {
+        eventState.eventPhase = PHASE_NONE;
+        eventState.currentTarget = null;
+        eventState.path = null;
+        if (preClear) eventState.target = null;
+        if (_postDispatchOrigRelated) {
+          const preRRoot = getNodeRoot(_postDispatchOrigRelated);
+          if (preClear || (isShadowRootNode(preRRoot) && preOutRoot === preRRoot)) {
+            eventState.relatedTarget = null;
+            eventState._hasRetargetedRelated = true;
+          }
+        }
       }
     }
 

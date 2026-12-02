@@ -7,6 +7,7 @@ function installTextAreaElement(global) {
 
   function HTMLTextAreaElement() {
     this._value = undefined;
+    this._valueDirty = false;
     this._customValidityMessage = "";
     this._selectionStart = 0;
     this._selectionEnd = 0;
@@ -49,6 +50,7 @@ function installTextAreaElement(global) {
       const cur = this._value !== undefined ? this._value : getTextAreaDefaultValue(this).replace(/\r\n?/g, "\n");
       const next = String(v).replace(/\r\n?/g, "\n");
       this._value = next;
+      this._valueDirty = true;
       if (next !== cur) {
         this._selectionStart = next.length;
         this._selectionEnd = next.length;
@@ -60,7 +62,16 @@ function installTextAreaElement(global) {
 
   Object.defineProperty(HTMLTextAreaElement.prototype, "defaultValue", {
     get: function () { return getTextAreaDefaultValue(this); },
-    set: function (v) { this.textContent = String(v); },
+    set: function (v) {
+      const prev = getTextAreaDefaultValue(this).replace(/\r\n?/g, "\n");
+      this.textContent = String(v);
+      const next = getTextAreaDefaultValue(this).replace(/\r\n?/g, "\n");
+      if (!this._valueDirty && next !== prev) {
+        this._selectionStart = 0;
+        this._selectionEnd = 0;
+        this._selectionDirection = "none";
+      }
+    },
     configurable: true,
   });
 

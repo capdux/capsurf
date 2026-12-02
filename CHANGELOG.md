@@ -5179,3 +5179,9 @@
 - `src/js/shim/element/element.js`: 新增 43 个 `Element.prototype.aria*` 字符串反射属性及 `ariaActiveDescendantElement`/`aria*Elements` 元素引用反射。
 - `src/js/shim/element/html-element.js`: `getDatasetKeys`/`createDatasetProxy` 改用 `getAttributeNS`/`setAttributeNS`/`removeAttributeNS`/`hasAttributeNS(null, ...)` 隔离命名空间属性。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 291 chunks。
+
+## Phase 1038 (2026-12-03)
+- `src/js/shim/events/event.js`, `src/js/shim/index.js`: 新增 `GamepadEvent` 构造器与 `gamepad` getter 并挂载至全局。
+- `src/js/shim/events/dispatch.js`: `skipAll` 分支清空 `target`/`relatedTarget` 并返回 `!canceled`；激活行为前重置 `eventPhase`/`currentTarget`/`path` 及 ShadowRoot 目标。
+- `src/js/shim/element/forms/input.js`, `src/js/shim/element/forms/textarea.js`: `type` 切换重跑 `sanitizeForInput` 与选区夹紧/重置；`textarea` 增加 `_valueDirty` 标记与 `defaultValue` 选区重置。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 291 chunks。

@@ -1606,6 +1606,36 @@
   });
 
   // -------------------------------------------------------------
+  // GamepadEvent
+  // -------------------------------------------------------------
+  const _gamepadEventState = new WeakMap();
+  function GamepadEvent(type, options) {
+    Event.call(this, type, options);
+    const opts = (options !== null && typeof options === "object") ? options : {};
+    _gamepadEventState.set(this, {
+      gamepad: opts.gamepad !== undefined ? opts.gamepad : null,
+    });
+  }
+  GamepadEvent.prototype = Object.create(Event.prototype);
+  GamepadEvent.prototype.constructor = GamepadEvent;
+  Object.defineProperty(GamepadEvent.prototype, Symbol.toStringTag, {
+    value: "GamepadEvent",
+    writable: false,
+    enumerable: false,
+    configurable: true,
+  });
+  markNative(GamepadEvent, "GamepadEvent");
+  Object.defineProperty(GamepadEvent.prototype, "gamepad", {
+    get: function () {
+      const s = _gamepadEventState.get(this);
+      if (!s) throw new TypeError("Illegal invocation");
+      return s.gamepad;
+    },
+    enumerable: true,
+    configurable: true,
+  });
+
+  // -------------------------------------------------------------
   // PromiseRejectionEvent
   // -------------------------------------------------------------
   function PromiseRejectionEvent(type, options) {
@@ -2842,7 +2872,12 @@
           }
         }
         if (skipAll) {
-          return true;
+          if (eventState) {
+            eventState.target = null;
+            eventState.relatedTarget = null;
+            eventState._hasRetargetedRelated = true;
+          }
+          return eventState ? !eventState.canceled : !event._canceled;
         }
       }
 
@@ -3124,6 +3159,27 @@
         for (let i = 1; i < path.length; i++) {
           if (isStopped()) break;
           invoke(path[i], PHASE_BUBBLING);
+        }
+      }
+
+      // Reset eventPhase/currentTarget/path (and shadow-scoped targets) before activation behavior
+      {
+        const preOut = (_postDispatchPath && _postDispatchPath.length > 0) ? _postDispatchPath[_postDispatchPath.length - 1] : _postDispatchTarget;
+        const preOutRoot = getNodeRoot(preOut);
+        const preTRoot = getNodeRoot(_postDispatchTarget);
+        const preClear = isShadowRootNode(preTRoot) && (preOutRoot === preTRoot || !_postDispatchComposed);
+        if (eventState) {
+          eventState.eventPhase = PHASE_NONE;
+          eventState.currentTarget = null;
+          eventState.path = null;
+          if (preClear) eventState.target = null;
+          if (_postDispatchOrigRelated) {
+            const preRRoot = getNodeRoot(_postDispatchOrigRelated);
+            if (preClear || (isShadowRootNode(preRRoot) && preOutRoot === preRRoot)) {
+              eventState.relatedTarget = null;
+              eventState._hasRetargetedRelated = true;
+            }
+          }
         }
       }
 
@@ -37259,9 +37315,12 @@
         return normalizeInputType(this.getAttribute("type"));
       },
       set: function (v) {
-        const oldMode = inputValueMode(this.type);
+        const oldType = this.type;
+        const oldMode = inputValueMode(oldType);
+        const oldSelectable = oldType === "text" || oldType === "search" || oldType === "url" || oldType === "tel" || oldType === "password";
         const newType = normalizeInputType(String(v));
         const newMode = inputValueMode(newType);
+        const newSelectable = newType === "text" || newType === "search" || newType === "url" || newType === "tel" || newType === "password";
         this.setAttribute("type", String(v));
         if (oldMode === "value" && (newMode === "default" || newMode === "default/on")) {
           if (this._valueDirty && this._value !== undefined && this._value !== "") {
@@ -37277,6 +37336,17 @@
         } else if (oldMode === "filename" && newMode !== "filename") {
           this._valueDirty = false;
           this._value = "";
+        } else if (newMode === "value" && this._valueDirty && this._value !== undefined) {
+          this._value = sanitizeForInput(this, this._value);
+        }
+        if (!oldSelectable && newSelectable) {
+          this._selectionStart = 0;
+          this._selectionEnd = 0;
+          this._selectionDirection = "none";
+        } else if (newSelectable) {
+          const len = String(this.value || "").length;
+          if (this._selectionStart > len) this._selectionStart = len;
+          if (this._selectionEnd > len) this._selectionEnd = len;
         }
       },
       configurable: true,
@@ -37787,6 +37857,7 @@
 
     function HTMLTextAreaElement() {
       this._value = undefined;
+      this._valueDirty = false;
       this._customValidityMessage = "";
       this._selectionStart = 0;
       this._selectionEnd = 0;
@@ -37829,6 +37900,7 @@
         const cur = this._value !== undefined ? this._value : getTextAreaDefaultValue(this).replace(/\r\n?/g, "\n");
         const next = String(v).replace(/\r\n?/g, "\n");
         this._value = next;
+        this._valueDirty = true;
         if (next !== cur) {
           this._selectionStart = next.length;
           this._selectionEnd = next.length;
@@ -37840,7 +37912,16 @@
 
     Object.defineProperty(HTMLTextAreaElement.prototype, "defaultValue", {
       get: function () { return getTextAreaDefaultValue(this); },
-      set: function (v) { this.textContent = String(v); },
+      set: function (v) {
+        const prev = getTextAreaDefaultValue(this).replace(/\r\n?/g, "\n");
+        this.textContent = String(v);
+        const next = getTextAreaDefaultValue(this).replace(/\r\n?/g, "\n");
+        if (!this._valueDirty && next !== prev) {
+          this._selectionStart = 0;
+          this._selectionEnd = 0;
+          this._selectionDirection = "none";
+        }
+      },
       configurable: true,
     });
 
@@ -79156,6 +79237,7 @@
     global.CompositionEvent = CompositionEvent;
     global.StorageEvent = StorageEvent;
     global.ErrorEvent = ErrorEvent;
+    global.GamepadEvent = GamepadEvent;
     global.HashChangeEvent = HashChangeEvent;
     global.PopStateEvent = PopStateEvent;
     global.PageTransitionEvent = PageTransitionEvent;
@@ -79192,6 +79274,7 @@
       globalThis.CompositionEvent = CompositionEvent;
       globalThis.StorageEvent = StorageEvent;
       globalThis.ErrorEvent = ErrorEvent;
+      globalThis.GamepadEvent = GamepadEvent;
       globalThis.HashChangeEvent = HashChangeEvent;
       globalThis.PopStateEvent = PopStateEvent;
       globalThis.PageTransitionEvent = PageTransitionEvent;

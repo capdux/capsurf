@@ -127,9 +127,12 @@ function installInputElement(global) {
       return normalizeInputType(this.getAttribute("type"));
     },
     set: function (v) {
-      const oldMode = inputValueMode(this.type);
+      const oldType = this.type;
+      const oldMode = inputValueMode(oldType);
+      const oldSelectable = oldType === "text" || oldType === "search" || oldType === "url" || oldType === "tel" || oldType === "password";
       const newType = normalizeInputType(String(v));
       const newMode = inputValueMode(newType);
+      const newSelectable = newType === "text" || newType === "search" || newType === "url" || newType === "tel" || newType === "password";
       this.setAttribute("type", String(v));
       if (oldMode === "value" && (newMode === "default" || newMode === "default/on")) {
         if (this._valueDirty && this._value !== undefined && this._value !== "") {
@@ -145,6 +148,17 @@ function installInputElement(global) {
       } else if (oldMode === "filename" && newMode !== "filename") {
         this._valueDirty = false;
         this._value = "";
+      } else if (newMode === "value" && this._valueDirty && this._value !== undefined) {
+        this._value = sanitizeForInput(this, this._value);
+      }
+      if (!oldSelectable && newSelectable) {
+        this._selectionStart = 0;
+        this._selectionEnd = 0;
+        this._selectionDirection = "none";
+      } else if (newSelectable) {
+        const len = String(this.value || "").length;
+        if (this._selectionStart > len) this._selectionStart = len;
+        if (this._selectionEnd > len) this._selectionEnd = len;
       }
     },
     configurable: true,
