@@ -1551,6 +1551,9 @@ function installElementExtensions(proto) {
     }
     const isHtml = isHtmlElement(this);
     const key = isHtml ? rawName.toLowerCase() : rawName;
+    if (key === "popovertarget" && !this._settingPopoverTarget) {
+      this._popoverTargetExplicit = null;
+    }
     const val = String(value);
     if ((key === "class" || key === "style") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
       globalThis.__capsurf_ensureBeforeChangeSnapshot(this);
@@ -1672,6 +1675,9 @@ function installElementExtensions(proto) {
   proto.removeAttribute = function (name) {
     const isHtml = isHtmlElement(this);
     const key = isHtml ? String(name).toLowerCase() : String(name);
+    if (key === "popovertarget" && !this._settingPopoverTarget) {
+      this._popoverTargetExplicit = null;
+    }
     if ((key === "class" || key === "style") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
       globalThis.__capsurf_ensureBeforeChangeSnapshot(this);
     }
@@ -1806,6 +1812,9 @@ function installElementExtensions(proto) {
   proto.getAttribute = function (name) {
     const isHtml = isHtmlElement(this);
     const key = isHtml ? String(name).toLowerCase() : String(name);
+    if (key === "popovertarget" && !this._settingPopoverTarget) {
+      this._popoverTargetExplicit = null;
+    }
     if (!this._attrs) this._syncAttrs();
     if (this._attrList) {
       for (let i = 0; i < this._attrList.length; i++) {
@@ -1846,6 +1855,9 @@ function installElementExtensions(proto) {
   proto.hasAttribute = function (name) {
     const isHtml = isHtmlElement(this);
     const key = isHtml ? String(name).toLowerCase() : String(name);
+    if (key === "popovertarget" && !this._settingPopoverTarget) {
+      this._popoverTargetExplicit = null;
+    }
     if (!this._attrs) this._syncAttrs();
     if (this._attrList) {
       for (let i = 0; i < this._attrList.length; i++) {

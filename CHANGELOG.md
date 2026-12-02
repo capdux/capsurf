@@ -5165,3 +5165,10 @@
 - `src/js/shim/element/html-classes.js`: `ensureParsedElementLayoutProps` 将 `Element.prototype.style` 描述符挂载至 `ParsedElement.prototype`。
 - `test/pw/.playwright/tests/kitesurf/kitesurfTest.ts`: 在 `page` teardown 重置 `setDefaultTimeout(undefined)` 与 `setDefaultNavigationTimeout(undefined)`。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 290 chunks。
+
+## Phase 1036 (2026-12-03)
+- `src/js/shim/element/html-element.js`: 新增 `HTMLElement.prototype.translate`（ASCII 小写匹配与 HTML 祖先继承）。
+- `src/js/shim/element/html-classes.js`: 为 `HTMLLinkElement.prototype` 与 `HTMLScriptElement.prototype` 补充 `blocking` (`DOMTokenList`, `["render"]`)。
+- `src/js/shim/element/forms/button.js`, `src/js/shim/element/forms/input.js`, `src/js/shim/element/element.js`: 实现 `popoverTargetElement` 与 `popovertarget` 内容属性双向反射同步。
+- `src/js/shim/parser.js`, `src/js/shim/node-base.js`: `serializeHtmlNode` 与 `Element.prototype.innerHTML` 支持 HTML 文档下 `CDATASection (nodeType === 4)` 文本转义序列化。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 290 chunks。

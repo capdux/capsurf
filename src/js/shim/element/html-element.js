@@ -154,6 +154,35 @@ function installHtmlElementExtensions(proto) {
     configurable: true,
   });
 
+  function asciiLower(s) {
+    return String(s).replace(/[A-Z]/g, function (c) { return c.toLowerCase(); });
+  }
+  Object.defineProperty(proto, "translate", {
+    get: function () {
+      let cur = this;
+      while (cur && cur.nodeType === 1) {
+        const ns = cur.namespaceURI;
+        if (!ns || ns === "http://www.w3.org/1999/xhtml") {
+          const has = cur.hasAttribute ? cur.hasAttribute("translate") : (nativeHasAttribute && nativeHasAttribute.call(cur, "translate"));
+          if (has) {
+            const raw = cur.getAttribute ? cur.getAttribute("translate") : "";
+            const low = asciiLower(raw == null ? "" : raw);
+            if (low === "" || low === "yes") return true;
+            if (low === "no") return false;
+          }
+        }
+        cur = cur.parentNode;
+      }
+      return true;
+    },
+    set: function (v) {
+      if (nativeSetAttribute) nativeSetAttribute.call(this, "translate", v ? "yes" : "no");
+      else if (this.setAttribute) this.setAttribute("translate", v ? "yes" : "no");
+    },
+    configurable: true,
+    enumerable: true,
+  });
+
   Object.defineProperty(proto, "hidden", {
     get: function () {
       if (nativeHasAttribute) return nativeHasAttribute.call(this, "hidden");

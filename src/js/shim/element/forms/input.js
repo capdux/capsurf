@@ -589,26 +589,45 @@ function installInputElement(global) {
     return this.checkValidity();
   };
 
-  const inputPopoverTargetMap = new WeakMap();
   Object.defineProperty(HTMLInputElement.prototype, "popoverTargetElement", {
     get: markNative(function () {
       if (!(this instanceof HTMLInputElement)) {
         throw new TypeError("Illegal invocation");
       }
-      return inputPopoverTargetMap.get(this) || null;
+      if (this._popoverTargetExplicit !== undefined && this._popoverTargetExplicit !== null) {
+        const t = this._popoverTargetExplicit;
+        if (typeof this.getRootNode === "function" && typeof t.getRootNode === "function" && this.getRootNode() === t.getRootNode()) {
+          return t;
+        }
+        return null;
+      }
+      const id = this.getAttribute ? this.getAttribute("popovertarget") : null;
+      if (!id) return null;
+      const root = typeof this.getRootNode === "function" ? this.getRootNode() : this.ownerDocument;
+      if (root && typeof root.getElementById === "function") return root.getElementById(id) || null;
+      if (this.ownerDocument && typeof this.ownerDocument.getElementById === "function") return this.ownerDocument.getElementById(id) || null;
+      return null;
     }, "get popoverTargetElement"),
     set: markNative(function (v) {
       if (!(this instanceof HTMLInputElement)) {
         throw new TypeError("Illegal invocation");
       }
       if (v === null || v === undefined) {
-        inputPopoverTargetMap.delete(this);
+        this._popoverTargetExplicit = null;
+        if (this.removeAttribute) {
+          this._settingPopoverTarget = true;
+          try { this.removeAttribute("popovertarget"); } finally { this._settingPopoverTarget = false; }
+        }
         return;
       }
       if (typeof Element === "function" && !(v instanceof Element)) {
         throw new TypeError("Failed to set the 'popoverTargetElement' property on 'HTMLInputElement': parameter 1 is not of type 'Element'.");
       }
-      inputPopoverTargetMap.set(this, v);
+      this._popoverTargetExplicit = v;
+      if (this.setAttribute) {
+        this._settingPopoverTarget = true;
+        try { this.setAttribute("popovertarget", ""); } finally { this._settingPopoverTarget = false; }
+      }
     }, "set popoverTargetElement"),
     enumerable: true,
     configurable: true,

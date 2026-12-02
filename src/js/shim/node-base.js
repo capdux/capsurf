@@ -1699,7 +1699,7 @@ if (typeof Element !== "undefined" && Element.prototype) {
             if (!k) continue;
             if (k.nodeType === 1) {
               html += k.outerHTML || "";
-            } else if (k.nodeType === 3) {
+            } else if (k.nodeType === 3 || k.nodeType === 4) {
               const txt = k.data !== undefined ? String(k.data) : String(k.textContent || "");
               html += isRawText ? txt : escapeHtmlText(txt);
             } else if (k.nodeType === 8) {

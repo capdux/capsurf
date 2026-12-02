@@ -4059,3 +4059,6 @@
 ### Phase 1035: `NodeIterator` pre-removing 规范化与 `ParsedElement.style` 补齐
 - **`NodeIterator-removal` 全绿**：补齐 `nextSibling` 传递与 `isInclusiveAncestor` 边界，修复 `pointerBeforeReferenceNode === true` 时保持前向指针及 `prevSibling` 取最深最右后代逻辑。
 - **子帧与测试夹具收尾**：为 `DOMParser` 生成的 `ParsedElement.prototype` 补挂 `style` 访问器，为 `ParsedDocument` 补充 `createProcessingInstruction`，并在 `kitesurfTest.ts` 修复 `setDefaultTimeout(2)` 跨用例泄漏。
+
+### Phase 1036: HTML `translate`/`blocking`/`popoverTargetElement` 与 `CDATASection` 序列化全绿
+- **HTML 全局/反射属性与片段序列化补齐**：在单次合批迭代中落地 `HTMLElement.translate`（规避 U+017F 非 ASCII 小写误判）、`HTMLLinkElement`/`HTMLScriptElement` `blocking`、`popoverTargetElement` 双向反射清理及 `CDATASection` 转义序列化，推动 9 项 `/html/` WPT 测试一次全部转绿。

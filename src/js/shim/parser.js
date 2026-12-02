@@ -932,7 +932,7 @@ ParsedElement.prototype.getElementsByClassName = function (cls) {
 function serializeHtmlNode(node) {
   if (!node || typeof node !== "object") return "";
   const nt = node.nodeType;
-  if (nt === 3) {
+  if (nt === 3 || nt === 4) {
     return String(node.data !== undefined ? node.data : (node.textContent || ""))
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
@@ -2082,7 +2082,7 @@ function serializeXmlNode(node, parentNs) {
     }
     return serializeXmlDoctype(node);
   }
-  if (nt === 3) {
+  if (nt === 3 || nt === 4) {
     return String(node.data !== undefined ? node.data : (node.textContent || ""))
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")

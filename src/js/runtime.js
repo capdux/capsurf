@@ -21472,7 +21472,7 @@
               if (!k) continue;
               if (k.nodeType === 1) {
                 html += k.outerHTML || "";
-              } else if (k.nodeType === 3) {
+              } else if (k.nodeType === 3 || k.nodeType === 4) {
                 const txt = k.data !== undefined ? String(k.data) : String(k.textContent || "");
                 html += isRawText ? txt : escapeHtmlText(txt);
               } else if (k.nodeType === 8) {
@@ -26235,6 +26235,9 @@
       }
       const isHtml = isHtmlElement(this);
       const key = isHtml ? rawName.toLowerCase() : rawName;
+      if (key === "popovertarget" && !this._settingPopoverTarget) {
+        this._popoverTargetExplicit = null;
+      }
       const val = String(value);
       if ((key === "class" || key === "style") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
         globalThis.__capsurf_ensureBeforeChangeSnapshot(this);
@@ -26356,6 +26359,9 @@
     proto.removeAttribute = function (name) {
       const isHtml = isHtmlElement(this);
       const key = isHtml ? String(name).toLowerCase() : String(name);
+      if (key === "popovertarget" && !this._settingPopoverTarget) {
+        this._popoverTargetExplicit = null;
+      }
       if ((key === "class" || key === "style") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
         globalThis.__capsurf_ensureBeforeChangeSnapshot(this);
       }
@@ -26490,6 +26496,9 @@
     proto.getAttribute = function (name) {
       const isHtml = isHtmlElement(this);
       const key = isHtml ? String(name).toLowerCase() : String(name);
+      if (key === "popovertarget" && !this._settingPopoverTarget) {
+        this._popoverTargetExplicit = null;
+      }
       if (!this._attrs) this._syncAttrs();
       if (this._attrList) {
         for (let i = 0; i < this._attrList.length; i++) {
@@ -26530,6 +26539,9 @@
     proto.hasAttribute = function (name) {
       const isHtml = isHtmlElement(this);
       const key = isHtml ? String(name).toLowerCase() : String(name);
+      if (key === "popovertarget" && !this._settingPopoverTarget) {
+        this._popoverTargetExplicit = null;
+      }
       if (!this._attrs) this._syncAttrs();
       if (this._attrList) {
         for (let i = 0; i < this._attrList.length; i++) {
@@ -29430,6 +29442,35 @@
       configurable: true,
     });
 
+    function asciiLower(s) {
+      return String(s).replace(/[A-Z]/g, function (c) { return c.toLowerCase(); });
+    }
+    Object.defineProperty(proto, "translate", {
+      get: function () {
+        let cur = this;
+        while (cur && cur.nodeType === 1) {
+          const ns = cur.namespaceURI;
+          if (!ns || ns === "http://www.w3.org/1999/xhtml") {
+            const has = cur.hasAttribute ? cur.hasAttribute("translate") : (nativeHasAttribute && nativeHasAttribute.call(cur, "translate"));
+            if (has) {
+              const raw = cur.getAttribute ? cur.getAttribute("translate") : "";
+              const low = asciiLower(raw == null ? "" : raw);
+              if (low === "" || low === "yes") return true;
+              if (low === "no") return false;
+            }
+          }
+          cur = cur.parentNode;
+        }
+        return true;
+      },
+      set: function (v) {
+        if (nativeSetAttribute) nativeSetAttribute.call(this, "translate", v ? "yes" : "no");
+        else if (this.setAttribute) this.setAttribute("translate", v ? "yes" : "no");
+      },
+      configurable: true,
+      enumerable: true,
+    });
+
     Object.defineProperty(proto, "hidden", {
       get: function () {
         if (nativeHasAttribute) return nativeHasAttribute.call(this, "hidden");
@@ -30971,6 +31012,7 @@
       configurable: true,
     });
     defineAttrTokenList(HTMLLinkElement.prototype, "sizes", "sizes", null);
+    defineAttrTokenList(HTMLLinkElement.prototype, "blocking", "blocking", new Set(["render"]));
     Object.defineProperty(HTMLLinkElement.prototype, "as", {
       get: function () { return this.getAttribute("as") || ""; },
       set: function (v) { this.setAttribute("as", String(v)); },
@@ -32031,6 +32073,7 @@
       configurable: true,
       enumerable: true,
     });
+    defineAttrTokenList(HTMLScriptElement.prototype, "blocking", "blocking", new Set(["render"]));
 
     markNative(HTMLScriptElement, "HTMLScriptElement");
     HTMLScriptElement.supports = markNative(function (type) {
@@ -37524,26 +37567,45 @@
       return this.checkValidity();
     };
 
-    const inputPopoverTargetMap = new WeakMap();
     Object.defineProperty(HTMLInputElement.prototype, "popoverTargetElement", {
       get: markNative(function () {
         if (!(this instanceof HTMLInputElement)) {
           throw new TypeError("Illegal invocation");
         }
-        return inputPopoverTargetMap.get(this) || null;
+        if (this._popoverTargetExplicit !== undefined && this._popoverTargetExplicit !== null) {
+          const t = this._popoverTargetExplicit;
+          if (typeof this.getRootNode === "function" && typeof t.getRootNode === "function" && this.getRootNode() === t.getRootNode()) {
+            return t;
+          }
+          return null;
+        }
+        const id = this.getAttribute ? this.getAttribute("popovertarget") : null;
+        if (!id) return null;
+        const root = typeof this.getRootNode === "function" ? this.getRootNode() : this.ownerDocument;
+        if (root && typeof root.getElementById === "function") return root.getElementById(id) || null;
+        if (this.ownerDocument && typeof this.ownerDocument.getElementById === "function") return this.ownerDocument.getElementById(id) || null;
+        return null;
       }, "get popoverTargetElement"),
       set: markNative(function (v) {
         if (!(this instanceof HTMLInputElement)) {
           throw new TypeError("Illegal invocation");
         }
         if (v === null || v === undefined) {
-          inputPopoverTargetMap.delete(this);
+          this._popoverTargetExplicit = null;
+          if (this.removeAttribute) {
+            this._settingPopoverTarget = true;
+            try { this.removeAttribute("popovertarget"); } finally { this._settingPopoverTarget = false; }
+          }
           return;
         }
         if (typeof Element === "function" && !(v instanceof Element)) {
           throw new TypeError("Failed to set the 'popoverTargetElement' property on 'HTMLInputElement': parameter 1 is not of type 'Element'.");
         }
-        inputPopoverTargetMap.set(this, v);
+        this._popoverTargetExplicit = v;
+        if (this.setAttribute) {
+          this._settingPopoverTarget = true;
+          try { this.setAttribute("popovertarget", ""); } finally { this._settingPopoverTarget = false; }
+        }
       }, "set popoverTargetElement"),
       enumerable: true,
       configurable: true,
@@ -38772,26 +38834,45 @@
         .replace(/\r/g, "\n");
     };
 
-    const buttonPopoverTargetMap = new WeakMap();
     Object.defineProperty(HTMLButtonElement.prototype, "popoverTargetElement", {
       get: markNative(function () {
         if (!(this instanceof HTMLButtonElement)) {
           throw new TypeError("Illegal invocation");
         }
-        return buttonPopoverTargetMap.get(this) || null;
+        if (this._popoverTargetExplicit !== undefined && this._popoverTargetExplicit !== null) {
+          const t = this._popoverTargetExplicit;
+          if (typeof this.getRootNode === "function" && typeof t.getRootNode === "function" && this.getRootNode() === t.getRootNode()) {
+            return t;
+          }
+          return null;
+        }
+        const id = this.getAttribute ? this.getAttribute("popovertarget") : null;
+        if (!id) return null;
+        const root = typeof this.getRootNode === "function" ? this.getRootNode() : this.ownerDocument;
+        if (root && typeof root.getElementById === "function") return root.getElementById(id) || null;
+        if (this.ownerDocument && typeof this.ownerDocument.getElementById === "function") return this.ownerDocument.getElementById(id) || null;
+        return null;
       }, "get popoverTargetElement"),
       set: markNative(function (v) {
         if (!(this instanceof HTMLButtonElement)) {
           throw new TypeError("Illegal invocation");
         }
         if (v === null || v === undefined) {
-          buttonPopoverTargetMap.delete(this);
+          this._popoverTargetExplicit = null;
+          if (this.removeAttribute) {
+            this._settingPopoverTarget = true;
+            try { this.removeAttribute("popovertarget"); } finally { this._settingPopoverTarget = false; }
+          }
           return;
         }
         if (typeof Element === "function" && !(v instanceof Element)) {
           throw new TypeError("Failed to set the 'popoverTargetElement' property on 'HTMLButtonElement': parameter 1 is not of type 'Element'.");
         }
-        buttonPopoverTargetMap.set(this, v);
+        this._popoverTargetExplicit = v;
+        if (this.setAttribute) {
+          this._settingPopoverTarget = true;
+          try { this.setAttribute("popovertarget", ""); } finally { this._settingPopoverTarget = false; }
+        }
       }, "set popoverTargetElement"),
       enumerable: true,
       configurable: true,
@@ -46222,7 +46303,7 @@
   function serializeHtmlNode(node) {
     if (!node || typeof node !== "object") return "";
     const nt = node.nodeType;
-    if (nt === 3) {
+    if (nt === 3 || nt === 4) {
       return String(node.data !== undefined ? node.data : (node.textContent || ""))
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
@@ -47372,7 +47453,7 @@
       }
       return serializeXmlDoctype(node);
     }
-    if (nt === 3) {
+    if (nt === 3 || nt === 4) {
       return String(node.data !== undefined ? node.data : (node.textContent || ""))
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")

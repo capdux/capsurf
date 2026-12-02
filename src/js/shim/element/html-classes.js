@@ -1198,6 +1198,7 @@ function installHtmlClasses(global) {
     configurable: true,
   });
   defineAttrTokenList(HTMLLinkElement.prototype, "sizes", "sizes", null);
+  defineAttrTokenList(HTMLLinkElement.prototype, "blocking", "blocking", new Set(["render"]));
   Object.defineProperty(HTMLLinkElement.prototype, "as", {
     get: function () { return this.getAttribute("as") || ""; },
     set: function (v) { this.setAttribute("as", String(v)); },
@@ -2258,6 +2259,7 @@ function installHtmlClasses(global) {
     configurable: true,
     enumerable: true,
   });
+  defineAttrTokenList(HTMLScriptElement.prototype, "blocking", "blocking", new Set(["render"]));
 
   markNative(HTMLScriptElement, "HTMLScriptElement");
   HTMLScriptElement.supports = markNative(function (type) {
