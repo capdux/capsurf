@@ -88,7 +88,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
             "(() => { const div = document.querySelector('div'); const root = div.attachShadow({ mode: 'open' }); const label = document.createElement('label'); label.setAttribute('for', 'target'); label.textContent = 'Click me'; root.appendChild(label); const input = document.createElement('input'); input.setAttribute('type', 'checkbox'); input.setAttribute('id', 'target'); root.appendChild(input); })()",
         ) catch "";
         page.check("label") catch {};
-        const checked = page.evaluate("document.querySelector('input') ? document.querySelector('input').checked : false") catch "";
+        const checked = page.evaluate("document.querySelector('div').shadowRoot.querySelector('input').checked") catch "";
         checkCase(&passed, &failed, "should check the box outside shadow dom label", std.mem.eql(u8, extractCdpValue(checked), "true"));
     }
 

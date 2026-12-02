@@ -3897,3 +3897,7 @@
 ### Phase 1000 (2026-12-02)
 - **稀疏数组 CDP `preview` 与 Worker `importScripts` 拦截**：`__capsurf_format_remote_object` 遍历 `Object.keys(val)` 仅导出稀疏数组真实存在的下标，匹配 Chrome DevTools `Array(N)` 预览格式；`js_capsurf_worker_import_script` 接入 `HttpGetWithTypeHookFn`（`resourceType: "Script"`）经由 `fetchSubresourceWithFetchHook` 触发 `Fetch.requestPaused`。
 - **`CSSCoverage` (#14–#24) 与 `page_click_react` #3 方案就绪**：完成 `CSS.startRuleUsageTracking` / `takeCoverageDelta` / `stopRuleUsageTracking` 数据结构与 `@media` 递归偏移扫描设计，并确认 `cp_agy` 已修复 `coverage.cp` `reset_on_navigation` 与空 `sourceURL` 过滤，供 Phase 1001 落地闭环。
+
+### Phase 1001 (2026-12-02)
+- **`CSSCoverage` 规则字节偏移扫描与 `@media` 递归统计**：`css.cp` 仅扫描已连接的 `<style>` 与 `<link rel="stylesheet">` 并过滤 `ua_sheet_0`，通过 `extractCssSourceUrl` 与 `initial_html_max_nid` 区分初始样式表与 JS 动态注入 `<style>`；对 `@media` 仅在条件求值为真且至少一条子规则命中 DOM 时标记头部条件区间为 `used: true`。
+- **Shadow DOM retarget 与 `selectors_role` 全绿闭环**：修复 `test_retarget.cp:91` 未穿透 `shadowRoot` 查询后，配合 `cp_agy` 完成 `pw/batch16` 全批 **59/59 (100% PASS)**。

@@ -638,6 +638,7 @@ fn deliverMouseMove(session: *CdpPageSession, x: f32, y: f32, btn_num: i32, butt
             dctx.layout_dirty = true;
         }
         session.ensureLayout();
+        session.ctx.drainJobs();
     }
     * = dispatchMouseDomEvent(session, mv_target, "mousemove", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
     if (session.has_document && (buttons & 1) != 0) {

@@ -4982,3 +4982,10 @@
 - `src/cdp/page.cp`、`src/cdp/session.cp`、`src/cdp/session_hooks.cp`、`test/pw/cp/batch24/mini_http.cp`：新增真实 HTTP `<iframe>` `Document` Fetch 拦截与 Worker `importScripts` `Script` 拦截路径，修正 `/frames/script.js` 为 `globalThis.__frame_script = 1;`，使 `pw/batch24` `interception` 升至 **8/14**（批次 **29/36 80.6%**）。
 - 验收 `cp_agy` 工单并 `ack`：`pw/batch16` **54/59 (91.5%)**、`pw/batch29` `page_click` **32/34**（批次 **58/62 93.5%**）。
 - `GEMINI.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：固化第 11.27 节自审计规则并同步更新实测基线与日志。
+
+### Phase 1001 (2026-12-02)
+- `src/cdp/css.cp`、`src/cdp/session.cp`：实现 `CSS.startRuleUsageTracking` / `takeCoverageDelta` / `stopRuleUsageTracking`、`/*# sourceURL=... */` 提取、`ua_sheet_0` 过滤与 `@media` 递归偏移扫描，配合 `cp_agy` `task-capsurf-20261202-pptr-css-coverage` 使 `pptr/suite_i` `CSSCoverage` 达成 **10/11 PASS**（`suite_i/` **27/38 71.1%**）。
+- `src/cdp/input.cp`：`mouseMoved` 派发 `mouseover`/`mouseenter` 后补充 `session.ctx.drainJobs()`。
+- `test/pw/cp/batch16/test_retarget.cp`：修复 ShadowRoot 内 `input` 查询，配合 `cp_agy` `task-capsurf-20261202-pw-retarget-role-force` 使 `pw/batch16` 达成 **59/59 (100% PASS)**、`pw/batch29` `page_click` **33/34**（批次 **59/62 95.2%**）。
+- 验收 `cp_agy` `task-capsurf-20261202-pw-selectors-text` 并 `ack`：`pw/batch15` `selectors_text` 升至 **10/22**（批次 **51/73 69.9%**）。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

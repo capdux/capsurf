@@ -7,9 +7,52 @@ import { CdpPageSession, escapeJsonString, hashStyleBytes } from "./session.cp";
 import { Document, NodeId, NULL_NODE, NodeType, NodeData } from "../dom/dom.cp";
 import { StyleSheet, Cascade, ComputedStyle, Display, DisplayOutside, DisplayInside, BoxSizing, Visibility, LengthPercentageOrAuto } from "../css/cascade.cp";
 import { SelectorList, Matcher } from "../css/matcher.cp";
-import { CssProperty, CssRule, CssRuleKind, CssStylesheetParser, CssColor, CssUnit } from "cap:css";
+import { CssProperty, CssRule, CssRuleKind, CssStylesheetParser, CssColor, CssUnit, MediaQueryList, MediaEnv, MediaType } from "cap:css";
 import { HttpLoader } from "../net/http_loader.cp";
 import { MockFixtures } from "../net/mock_fixtures.cp";
+
+pub struct CssCoverageRuleEntry {
+    start_offset: usize = 0,
+    end_offset: usize = 0,
+    used: bool = false,
+}
+
+pub struct CssCoverageSheetMeta {
+    sheet_id_buf: [64]u8 = [0; 64],
+    sheet_id_len: usize = 0,
+    url_buf: [1024]u8 = [0; 1024],
+    url_len: usize = 0,
+    is_link: bool = false,
+    owner_node: NodeId = NULL_NODE,
+    rules: [128]CssCoverageRuleEntry = [CssCoverageRuleEntry{}; 128],
+    rule_count: usize = 0,
+}
+
+pub fn extractCssSourceUrl(css_text: []const u8): []const u8 {
+    let result: []const u8 = "";
+    let i: usize = 0;
+    while (i + 3 < css_text.len) : (i += 1) {
+        if (css_text[i] == '/' && css_text[i + 1] == '*' && (css_text[i + 2] == '#' || css_text[i + 2] == '@')) {
+            let j = i + 3;
+            while (j < css_text.len && (css_text[j] == ' ' || css_text[j] == '\t')) : (j += 1) {}
+            const prefix = "sourceURL=";
+            if (j + prefix.len <= css_text.len && std.mem.eql(u8, css_text[j .. j + prefix.len], prefix)) {
+                const val_start = j + prefix.len;
+                let k = val_start;
+                while (k < css_text.len) : (k += 1) {
+                    if (k + 1 < css_text.len && css_text[k] == '*' && css_text[k + 1] == '/') break;
+                    if (css_text[k] == '\n' || css_text[k] == '\r') break;
+                }
+                let val_end = k;
+                while (val_end > val_start && (css_text[val_end - 1] == ' ' || css_text[val_end - 1] == '\t' || css_text[val_end - 1] == '\r' || css_text[val_end - 1] == '\n')) : (val_end -= 1) {}
+                if (val_end > val_start) {
+                    result = css_text[val_start..val_end];
+                }
+            }
+        }
+    }
+    return result;
+}
 
 pub struct DefaultProp {
     name: []const u8 = "",
@@ -393,6 +436,359 @@ fn getExternalStylesheetMeta(session: *CdpPageSession, href: []const u8, ext_len
     end_col.* = ext_text.len - last_line_start;
 }
 
+pub fn formatLinkStyleSheetAddedPayload(session: *CdpPageSession, snid: usize, href_a: []const u8, out_chunk: []u8): usize {
+    let url_buf: [1024]u8 = undefined;
+    const full_url = HttpLoader.resolveRelativeUrl(session.url, href_a, &url_buf);
+    let ext_len: usize = 0;
+    let end_line: usize = 0;
+    let end_col: usize = 0;
+    getExternalStylesheetMeta(session, href_a, &ext_len, &end_line, &end_col);
+    let esc_url_buf: [1024]u8 = [0; 1024];
+    const esc_url = escapeJsonString(full_url, &esc_url_buf);
+    const s = std.fmt.bufPrint(
+        out_chunk,
+        "{{\"header\":{{\"styleSheetId\":\"link_{d}\",\"frameId\":\"{s}\",\"sourceURL\":\"{s}\",\"origin\":\"regular\",\"title\":\"\",\"disabled\":false,\"isInline\":false,\"isMutable\":false,\"isConstructed\":false,\"startLine\":0,\"startColumn\":0,\"length\":{d},\"endLine\":{d},\"endColumn\":{d},\"ownerNode\":{d}}}}}",
+        .{ snid, session.frame_id, esc_url, ext_len, end_line, end_col, snid },
+    ) catch return 0;
+    return s.len;
+}
+
+fn skipCssWsAndComments(css_text: []const u8, start_pos: usize): usize {
+    let i = start_pos;
+    while (i < css_text.len) {
+        const c = css_text[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            i += 1;
+        } else if (c == '/' && i + 1 < css_text.len && css_text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < css_text.len) : (i += 1) {
+                if (css_text[i] == '*' && css_text[i + 1] == '/') {
+                    i += 2;
+                    break;
+                }
+            }
+            if (i >= css_text.len) break;
+        } else {
+            break;
+        }
+    }
+    return i;
+}
+
+fn findCssMatchingBrace(css_text: []const u8, open_pos: usize): usize {
+    let depth: usize = 1;
+    let i = open_pos + 1;
+    let in_sq = false;
+    let in_dq = false;
+    while (i < css_text.len) : (i += 1) {
+        const c = css_text[i];
+        if (in_sq) {
+            if (c == '\\' && i + 1 < css_text.len) {
+                i += 1;
+            } else if (c == '\'') {
+                in_sq = false;
+            }
+            continue;
+        }
+        if (in_dq) {
+            if (c == '\\' && i + 1 < css_text.len) {
+                i += 1;
+            } else if (c == '"') {
+                in_dq = false;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < css_text.len && css_text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < css_text.len) : (i += 1) {
+                if (css_text[i] == '*' && css_text[i + 1] == '/') {
+                    i += 1;
+                    break;
+                }
+            }
+            continue;
+        }
+        if (c == '\'') {
+            in_sq = true;
+        } else if (c == '"') {
+            in_dq = true;
+        } else if (c == '{') {
+            depth += 1;
+        } else if (c == '}') {
+            depth -= 1;
+            if (depth == 0) return i;
+        }
+    }
+    return css_text.len;
+}
+
+fn anyDocElementMatchesSelector(doc: *const Document, sel_text: []const u8): bool {
+    const trimmed = std.mem.trim(u8, sel_text, " \t\r\n");
+    if (trimmed.len == 0) return false;
+    const sel_list = SelectorList.parse(trimmed);
+    if (sel_list.count == 0) return false;
+    let nid: usize = 1;
+    while (nid < doc.nodes.items.len) : (nid += 1) {
+        const n = &doc.nodes.items[nid];
+        if (n.node_type == NodeType.Element && doc.isConnectedNode(@intCast(nid))) {
+            if (Matcher.matchesSelectorList(doc, @intCast(nid), sel_list)) return true;
+        }
+    }
+    return false;
+}
+
+fn scanCssRulesUsage(
+    doc: *const Document,
+    viewport_w: f32,
+    viewport_h: f32,
+    is_dark: bool,
+    css_text: []const u8,
+    base_offset: usize,
+    parent_active: bool,
+    rules: *[128]CssCoverageRuleEntry,
+    rule_count: *usize,
+) {
+    let i: usize = 0;
+    while (i < css_text.len) {
+        i = skipCssWsAndComments(css_text, i);
+        if (i >= css_text.len) break;
+
+        if (css_text[i] == '@') {
+            let j = i + 1;
+            let in_sq = false;
+            let in_dq = false;
+            let found_brace = false;
+            let found_semi = false;
+            while (j < css_text.len) : (j += 1) {
+                const c = css_text[j];
+                if (in_sq) {
+                    if (c == '\\' && j + 1 < css_text.len) { j += 1; } else if (c == '\'') in_sq = false;
+                    continue;
+                }
+                if (in_dq) {
+                    if (c == '\\' && j + 1 < css_text.len) { j += 1; } else if (c == '"') in_dq = false;
+                    continue;
+                }
+                if (c == '/' && j + 1 < css_text.len && css_text[j + 1] == '*') {
+                    j += 2;
+                    while (j + 1 < css_text.len) : (j += 1) {
+                        if (css_text[j] == '*' && css_text[j + 1] == '/') { j += 1; break; }
+                    }
+                    continue;
+                }
+                if (c == '\'') { in_sq = true; }
+                else if (c == '"') { in_dq = true; }
+                else if (c == '{') { found_brace = true; break; }
+                else if (c == ';') { found_semi = true; break; }
+            }
+            if (found_semi) {
+                i = j + 1;
+                continue;
+            }
+            if (!found_brace) break;
+
+            const close_pos = findCssMatchingBrace(css_text, j);
+            const is_media = (i + 6 <= j && std.ascii.eqlIgnoreCase(css_text[i .. i + 6], "@media") &&
+                (i + 6 == j || css_text[i + 6] == ' ' || css_text[i + 6] == '\t' || css_text[i + 6] == '\r' || css_text[i + 6] == '\n' || css_text[i + 6] == '('));
+
+            if (is_media) {
+                let cond_rel_start = i + 6;
+                while (cond_rel_start < j && (css_text[cond_rel_start] == ' ' || css_text[cond_rel_start] == '\t' || css_text[cond_rel_start] == '\r' || css_text[cond_rel_start] == '\n')) : (cond_rel_start += 1) {}
+                const cond_raw = css_text[cond_rel_start..j];
+                const cond_trimmed = std.mem.trim(u8, cond_raw, " \t\r\n");
+
+                let media_matched = false;
+                if (parent_active) {
+                    if (cond_trimmed.len == 0) {
+                        media_matched = true;
+                    } else if (mql := MediaQueryList.parse(cond_trimmed) catch null) {
+                        const env = MediaEnv{
+                            media_type: MediaType.screen,
+                            width: @as(f64, viewport_w),
+                            height: @as(f64, viewport_h),
+                            color_scheme: if (is_dark) .dark else .light,
+                        };
+                        media_matched = mql.evaluate(env);
+                    }
+                }
+
+                let media_entry_idx: usize = rule_count.*;
+                let has_media_entry = false;
+                if (rule_count.* < rules.len) {
+                    rules[media_entry_idx] = CssCoverageRuleEntry{
+                        start_offset: base_offset + cond_rel_start,
+                        end_offset: base_offset + j,
+                        used: false,
+                    };
+                    rule_count.* += 1;
+                    has_media_entry = true;
+                }
+
+                const before_sub_count = rule_count.*;
+                if (j + 1 < close_pos) {
+                    scanCssRulesUsage(
+                        doc,
+                        viewport_w,
+                        viewport_h,
+                        is_dark,
+                        css_text[j + 1 .. close_pos],
+                        base_offset + j + 1,
+                        parent_active && media_matched,
+                        rules,
+                        rule_count,
+                    );
+                }
+                if (has_media_entry && parent_active && media_matched) {
+                    let k = before_sub_count;
+                    while (k < rule_count.*) : (k += 1) {
+                        if (rules[k].used) {
+                            rules[media_entry_idx].used = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            i = if (close_pos < css_text.len) close_pos + 1 else css_text.len;
+            continue;
+        }
+
+        // Normal StyleRule
+        const rule_start = base_offset + i;
+        let j = i;
+        let in_sq = false;
+        let in_dq = false;
+        let found_brace = false;
+        let found_semi = false;
+        while (j < css_text.len) : (j += 1) {
+            const c = css_text[j];
+            if (in_sq) {
+                if (c == '\\' && j + 1 < css_text.len) { j += 1; } else if (c == '\'') in_sq = false;
+                continue;
+            }
+            if (in_dq) {
+                if (c == '\\' && j + 1 < css_text.len) { j += 1; } else if (c == '"') in_dq = false;
+                continue;
+            }
+            if (c == '/' && j + 1 < css_text.len && css_text[j + 1] == '*') {
+                j += 2;
+                while (j + 1 < css_text.len) : (j += 1) {
+                    if (css_text[j] == '*' && css_text[j + 1] == '/') { j += 1; break; }
+                }
+                continue;
+            }
+            if (c == '\'') { in_sq = true; }
+            else if (c == '"') { in_dq = true; }
+            else if (c == '{') { found_brace = true; break; }
+            else if (c == ';') { found_semi = true; break; }
+        }
+        if (found_semi) {
+            i = j + 1;
+            continue;
+        }
+        if (!found_brace) break;
+
+        const close_pos = findCssMatchingBrace(css_text, j);
+        const rule_end = base_offset + (if (close_pos < css_text.len) close_pos + 1 else css_text.len);
+        const sel_text = css_text[i..j];
+        const is_used = if (parent_active) anyDocElementMatchesSelector(doc, sel_text) else false;
+        if (rule_count.* < rules.len) {
+            rules[rule_count.*] = CssCoverageRuleEntry{
+                start_offset: rule_start,
+                end_offset: rule_end,
+                used: is_used,
+            };
+            rule_count.* += 1;
+        }
+        i = if (close_pos < css_text.len) close_pos + 1 else css_text.len;
+    }
+}
+
+fn collectSheetRuleUsage(session: *CdpPageSession) {
+    session.css_cov_sheet_count = 0;
+    const vw = if (session.viewport_width > 0.0) session.viewport_width else 1280.0;
+    const vh = if (session.viewport_height > 0.0) session.viewport_height else 720.0;
+
+    let snid: usize = 0;
+    while (snid < session.doc.nodes.items.len && session.css_cov_sheet_count < session.css_cov_sheets.len) : (snid += 1) {
+        const sn = &session.doc.nodes.items[snid];
+        if (sn.node_type != NodeType.Element || !session.doc.isConnectedNode(@intCast(snid))) continue;
+
+        if (std.ascii.eqlIgnoreCase(sn.tag_name, "style")) {
+            let st_buf: [8192]u8 = [0; 8192];
+            const st_text = session.getStyleText(@intCast(snid), &st_buf);
+            const parsed_url = extractCssSourceUrl(st_text);
+            const raw_url = if (parsed_url.len > 0) parsed_url else if (snid < session.initial_html_max_nid) session.url else "";
+            if (raw_url.len == 0) continue;
+
+            let meta = CssCoverageSheetMeta{};
+            const sid = std.fmt.bufPrint(&meta.sheet_id_buf, "sheet_{d}", .{snid}) catch "";
+            meta.sheet_id_len = sid.len;
+            const uc = @min(raw_url.len, meta.url_buf.len);
+            if (uc > 0) @memcpy(meta.url_buf[0..uc], raw_url[0..uc]);
+            meta.url_len = uc;
+            meta.is_link = false;
+            meta.owner_node = @intCast(snid);
+            scanCssRulesUsage(&session.doc, vw, vh, session.dark_color_scheme, st_text, 0, true, &meta.rules, &meta.rule_count);
+            const idx = session.css_cov_sheet_count;
+            session.css_cov_sheets[idx] = meta;
+            session.css_cov_sheet_count += 1;
+        } else if (std.ascii.eqlIgnoreCase(sn.tag_name, "link")) {
+            const rel_a = sn.getAttribute("rel") ?? "";
+            const href_a = sn.getAttribute("href") ?? "";
+            if (std.ascii.eqlIgnoreCase(rel_a, "stylesheet") && href_a.len > 0) {
+                let url_buf: [1024]u8 = undefined;
+                const full_url = HttpLoader.resolveRelativeUrl(session.url, href_a, &url_buf);
+                let ext_buf: [16384]u8 = [0; 16384];
+                const ext_text = fetchExternalStylesheet(session, href_a, &ext_buf);
+
+                let meta = CssCoverageSheetMeta{};
+                const sid = std.fmt.bufPrint(&meta.sheet_id_buf, "link_{d}", .{snid}) catch "";
+                meta.sheet_id_len = sid.len;
+                const uc = @min(full_url.len, meta.url_buf.len);
+                if (uc > 0) @memcpy(meta.url_buf[0..uc], full_url[0..uc]);
+                meta.url_len = uc;
+                meta.is_link = true;
+                meta.owner_node = @intCast(snid);
+                scanCssRulesUsage(&session.doc, vw, vh, session.dark_color_scheme, ext_text, 0, true, &meta.rules, &meta.rule_count);
+                const idx = session.css_cov_sheet_count;
+                session.css_cov_sheets[idx] = meta;
+                session.css_cov_sheet_count += 1;
+            }
+        }
+    }
+}
+
+fn formatCoverageArrayResponse(session: *CdpPageSession, req_id: i64, field_name: []const u8, out_buf: []u8): CdpResponse {
+    let pos: usize = 0;
+    const prefix = std.fmt.bufPrint(out_buf[pos..], "{{\"{s}\":[", .{field_name}) catch return CdpResponse.err(req_id, -32000, "Buffer overflow");
+    pos += prefix.len;
+    let first = true;
+    let si: usize = 0;
+    while (si < session.css_cov_sheet_count) : (si += 1) {
+        const meta = &session.css_cov_sheets[si];
+        const sid = meta.sheet_id_buf[0..meta.sheet_id_len];
+        let ri: usize = 0;
+        while (ri < meta.rule_count) : (ri += 1) {
+            const r = &meta.rules[ri];
+            const sep = if (first) "" else ",";
+            const used_str = if (r.used) "true" else "false";
+            const item = std.fmt.bufPrint(
+                out_buf[pos..],
+                "{s}{{\"styleSheetId\":\"{s}\",\"startOffset\":{d},\"endOffset\":{d},\"used\":{s}}}",
+                .{ sep, sid, r.start_offset, r.end_offset, used_str },
+            ) catch break;
+            pos += item.len;
+            first = false;
+        }
+    }
+    const suffix = "]}";
+    if (pos + suffix.len <= out_buf.len) {
+        @memcpy(out_buf[pos .. pos + suffix.len], suffix);
+        pos += suffix.len;
+    }
+    return CdpResponse.ok(req_id, out_buf[0..pos]);
+}
+
 fn formatRuleMatch(
     doc: *const Document,
     target_nid: NodeId,
@@ -552,10 +948,14 @@ pub struct CssHandler {
                             }
                         }
                         const end_col = st_text.len - last_line_start;
+                        const parsed_url = extractCssSourceUrl(st_text);
+                        const raw_url = if (parsed_url.len > 0) parsed_url else if (snid < session.initial_html_max_nid) session.url else "";
+                        let esc_url_buf: [1024]u8 = [0; 1024];
+                        const esc_url = escapeJsonString(raw_url, &esc_url_buf);
                         const evt_json = std.fmt.bufPrint(
                             chunk,
-                            "{{\"header\":{{\"styleSheetId\":\"sheet_{d}\",\"frameId\":\"{s}\",\"sourceURL\":\"\",\"origin\":\"regular\",\"title\":\"\",\"disabled\":false,\"isInline\":true,\"isMutable\":false,\"isConstructed\":false,\"startLine\":0,\"startColumn\":0,\"length\":{d},\"endLine\":{d},\"endColumn\":{d},\"ownerNode\":{d}}}}}",
-                            .{ snid, session.frame_id, st_text.len, end_line, end_col, snid },
+                            "{{\"header\":{{\"styleSheetId\":\"sheet_{d}\",\"frameId\":\"{s}\",\"sourceURL\":\"{s}\",\"origin\":\"regular\",\"title\":\"\",\"disabled\":false,\"isInline\":true,\"isMutable\":false,\"isConstructed\":false,\"startLine\":0,\"startColumn\":0,\"length\":{d},\"endLine\":{d},\"endColumn\":{d},\"ownerNode\":{d}}}}}",
+                            .{ snid, session.frame_id, esc_url, st_text.len, end_line, end_col, snid },
                         ) catch "";
                         if (evt_json.len > 0) {
                             out_events[event_count.*] = CdpEvent.create("CSS.styleSheetAdded", evt_json);
@@ -566,24 +966,18 @@ pub struct CssHandler {
                     const rel_a = sn.getAttribute("rel") ?? "";
                     const href_a = sn.getAttribute("href") ?? "";
                     if (std.ascii.eqlIgnoreCase(rel_a, "stylesheet") && href_a.len > 0) {
-                        let url_buf: [1024]u8 = undefined;
-                        const full_url = HttpLoader.resolveRelativeUrl(session.url, href_a, &url_buf);
-                        let ext_len: usize = 0;
-                        let end_line: usize = 0;
-                        let end_col: usize = 0;
-                        getExternalStylesheetMeta(session, href_a, &ext_len, &end_line, &end_col);
-                        let esc_url_buf: [1024]u8 = [0; 1024];
-                        const esc_url = escapeJsonString(full_url, &esc_url_buf);
+                        if (session.tracked_style_count < session.tracked_style_nodes.len) {
+                            session.tracked_style_nodes[session.tracked_style_count] = @intCast(snid);
+                            session.tracked_style_hashes[session.tracked_style_count] = hashStyleBytes(href_a);
+                            session.tracked_style_lens[session.tracked_style_count] = href_a.len;
+                            session.tracked_style_count += 1;
+                        }
                         const offset = event_count.* * 512;
                         if (offset + 512 <= session.css_event_buf.len) {
                             const chunk = session.css_event_buf[offset .. offset + 512];
-                            const evt_json = std.fmt.bufPrint(
-                                chunk,
-                                "{{\"header\":{{\"styleSheetId\":\"link_{d}\",\"frameId\":\"{s}\",\"sourceURL\":\"{s}\",\"origin\":\"regular\",\"title\":\"\",\"disabled\":false,\"isInline\":false,\"isMutable\":false,\"isConstructed\":false,\"startLine\":0,\"startColumn\":0,\"length\":{d},\"endLine\":{d},\"endColumn\":{d},\"ownerNode\":{d}}}}}",
-                                .{ snid, session.frame_id, esc_url, ext_len, end_line, end_col, snid },
-                            ) catch "";
-                            if (evt_json.len > 0) {
-                                out_events[event_count.*] = CdpEvent.create("CSS.styleSheetAdded", evt_json);
+                            const evt_len = formatLinkStyleSheetAddedPayload(session, snid, href_a, chunk);
+                            if (evt_len > 0) {
+                                out_events[event_count.*] = CdpEvent.create("CSS.styleSheetAdded", chunk[0..evt_len]);
                                 event_count.* += 1;
                             }
                         }
@@ -614,6 +1008,8 @@ pub struct CssHandler {
         if (std.mem.eql(u8, req.method, "CSS.disable") ||
             std.mem.eql(u8, req.method, "CSS.reset")) {
             session.css_enabled = false;
+            session.css_rule_usage_tracking = false;
+            session.css_cov_sheet_count = 0;
             session.outbound_reject_pattern_count = 0;
             session.outbound_reject_websocket = false;
             session.tracked_style_count = 0;
@@ -626,6 +1022,26 @@ pub struct CssHandler {
                 session.tracked_style_lens[clr_i] = 0;
             }
             return CdpResponse.ok(req.id, "{}");
+        }
+
+        if (std.mem.eql(u8, req.method, "CSS.startRuleUsageTracking")) {
+            session.css_rule_usage_tracking = true;
+            session.css_cov_sheet_count = 0;
+            return CdpResponse.ok(req.id, "{}");
+        }
+
+        if (std.mem.eql(u8, req.method, "CSS.takeCoverageDelta")) {
+            if (!session.css_rule_usage_tracking) {
+                return CdpResponse.ok(req.id, "{\"coverage\":[]}");
+            }
+            collectSheetRuleUsage(session);
+            return formatCoverageArrayResponse(session, req.id, "coverage", out_buf);
+        }
+
+        if (std.mem.eql(u8, req.method, "CSS.stopRuleUsageTracking")) {
+            session.css_rule_usage_tracking = false;
+            collectSheetRuleUsage(session);
+            return formatCoverageArrayResponse(session, req.id, "ruleUsage", out_buf);
         }
 
         if (std.mem.eql(u8, req.method, "CSS.setStyleSheetText")) {

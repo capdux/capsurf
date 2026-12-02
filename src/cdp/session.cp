@@ -37,6 +37,7 @@ import { svgDocumentHtml, isSvgDocument } from "./svg_document.cp";
 import { PAGE_RUNTIME_HOOKS_JS, PAGE_INSERTED_SCRIPT_HOOKS_JS, PAGE_WEBMCP_HOOKS_JS, registerSessionHooksNative, registerCtxSession, unregisterCtxSession, terminateWorkersForRuntime, registerHttpGetHook, registerHttpGetWithTypeHook, registerHttpRequestHook, registerHttpRequestAsyncHook, registerSyncXhrHook, registerShouldInterceptHook, registerFetchPauseHook, runSpeculativePrefetchForNav, clearLearnedScripts, isModuleUrlAllowedByCsp } from "./session_hooks.cp";
 import { MAX_CONCURRENT_OOPIF } from "./worker_budget.cp";
 import { ttyUaStylesheet, DEFAULT_TTY_CELL_WIDTH_PX, DEFAULT_TTY_CELL_HEIGHT_PX } from "../tty/nav_params.cp";
+import { CssCoverageSheetMeta, extractCssSourceUrl, formatLinkStyleSheetAddedPayload } from "./css.cp";
 
 pub struct ChildIframeTarget {
     idx: i64 = -1,
@@ -2216,6 +2217,10 @@ pub struct CdpPageSession {
 
     // CSS domain state & Dynamic StyleSheet Tracking
     css_enabled: bool = false,
+    css_rule_usage_tracking: bool = false,
+    css_cov_sheets: [32]CssCoverageSheetMeta = [CssCoverageSheetMeta{}; 32],
+    css_cov_sheet_count: usize = 0,
+    initial_html_max_nid: usize = 0,
     tracked_style_nodes: [32]NodeId = [NULL_NODE; 32],
     tracked_style_hashes: [32]u64 = [0; 32],
     tracked_style_lens: [32]usize = [0; 32],
@@ -3412,6 +3417,7 @@ pub struct CdpPageSession {
         _.raw_html = _.allocator.dupe(u8, wrapped_html) catch return error.AllocFailed;
         _.doc = Document.init(_.allocator) catch return error.DocReinitFailed;
         _.doc.parseHtml(_.raw_html) catch return error.HtmlParseFailed;
+        _.initial_html_max_nid = _.doc.nodes.items.len;
 
         // Extract Title
         const title_node = Matcher.querySelector(&_.doc, "title");
@@ -5032,6 +5038,13 @@ pub struct CdpPageSession {
 
     pub fn resetSession(*_) {
         _.css_enabled = false;
+        _.css_rule_usage_tracking = false;
+        _.css_cov_sheet_count = 0;
+        _.initial_html_max_nid = 0;
+        let cov_i: usize = 0;
+        while (cov_i < _.css_cov_sheets.len) : (cov_i += 1) {
+            _.css_cov_sheets[cov_i] = CssCoverageSheetMeta{};
+        }
         _.tracked_style_count = 0;
         _.pending_css_event_count = 0;
         _.css_event_storage_used = 0;
@@ -5426,10 +5439,14 @@ pub struct CdpPageSession {
             }
         }
         const end_col = st_text.len - last_line_start;
+        const parsed_url = extractCssSourceUrl(st_text);
+        const raw_url = if (parsed_url.len > 0) parsed_url else if (snid < _.initial_html_max_nid) _.url else "";
+        let esc_url_buf: [1024]u8 = [0; 1024];
+        const esc_url = escapeJsonString(raw_url, &esc_url_buf);
         return std.fmt.bufPrint(
             out_chunk,
-            "{{\"header\":{{\"styleSheetId\":\"sheet_{d}\",\"frameId\":\"{s}\",\"sourceURL\":\"\",\"origin\":\"regular\",\"title\":\"\",\"disabled\":false,\"isInline\":true,\"isMutable\":false,\"isConstructed\":false,\"startLine\":0,\"startColumn\":0,\"length\":{d},\"endLine\":{d},\"endColumn\":{d},\"ownerNode\":{d}}}}}",
-            .{ snid, _.frame_id, st_text.len, end_line, end_col, snid },
+            "{{\"header\":{{\"styleSheetId\":\"sheet_{d}\",\"frameId\":\"{s}\",\"sourceURL\":\"{s}\",\"origin\":\"regular\",\"title\":\"\",\"disabled\":false,\"isInline\":true,\"isMutable\":false,\"isConstructed\":false,\"startLine\":0,\"startColumn\":0,\"length\":{d},\"endLine\":{d},\"endColumn\":{d},\"ownerNode\":{d}}}}}",
+            .{ snid, _.frame_id, esc_url, st_text.len, end_line, end_col, snid },
         ) catch "";
     }
 
@@ -5577,6 +5594,22 @@ pub struct CdpPageSession {
                 if (added_payload.len > 0) {
                     * = _.addPendingCssEvent("CSS.styleSheetAdded", added_payload);
                 }
+            } else if (sn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(sn.tag_name, "link") && _.doc.isConnectedNode(@intCast(snid))) {
+                const rel_a = sn.getAttribute("rel") ?? "";
+                const href_a = sn.getAttribute("href") ?? "";
+                if (std.ascii.eqlIgnoreCase(rel_a, "stylesheet") && href_a.len > 0) {
+                    const current_nid: NodeId = @intCast(snid);
+                    _.tracked_style_nodes[_.tracked_style_count] = current_nid;
+                    _.tracked_style_hashes[_.tracked_style_count] = hashStyleBytes(href_a);
+                    _.tracked_style_lens[_.tracked_style_count] = href_a.len;
+                    _.tracked_style_count += 1;
+
+                    let added_buf: [512]u8 = [0; 512];
+                    const added_len = formatLinkStyleSheetAddedPayload(_, snid, href_a, &added_buf);
+                    if (added_len > 0) {
+                        * = _.addPendingCssEvent("CSS.styleSheetAdded", added_buf[0..added_len]);
+                    }
+                }
             }
         }
     }
@@ -5593,10 +5626,20 @@ pub struct CdpPageSession {
         while (ti < _.tracked_style_count) : (ti += 1) {
             const nid = _.tracked_style_nodes[ti];
             let is_valid = false;
+            let is_link = false;
             if (nid != NULL_NODE && @as(usize, nid) < _.doc.nodes.items.len) {
                 const sn = &_.doc.nodes.items[@as(usize, nid)];
-                if (sn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(sn.tag_name, "style") && _.doc.isConnectedNode(nid)) {
-                    is_valid = true;
+                if (sn.node_type == NodeType.Element && _.doc.isConnectedNode(nid)) {
+                    if (std.ascii.eqlIgnoreCase(sn.tag_name, "style")) {
+                        is_valid = true;
+                    } else if (std.ascii.eqlIgnoreCase(sn.tag_name, "link")) {
+                        const rel_a = sn.getAttribute("rel") ?? "";
+                        const href_a = sn.getAttribute("href") ?? "";
+                        if (std.ascii.eqlIgnoreCase(rel_a, "stylesheet") && href_a.len > 0) {
+                            is_valid = true;
+                            is_link = true;
+                        }
+                    }
                 }
             }
 
@@ -5609,7 +5652,8 @@ pub struct CdpPageSession {
                 }
             } else {
                 let evt_chunk: [128]u8 = [0; 128];
-                const payload = std.fmt.bufPrint(&evt_chunk, "{{\"styleSheetId\":\"sheet_{d}\"}}", .{nid}) catch "";
+                const prefix = if (is_link) "link_" else "sheet_";
+                const payload = std.fmt.bufPrint(&evt_chunk, "{{\"styleSheetId\":\"{s}{d}\"}}", .{ prefix, nid }) catch "";
                 if (payload.len > 0) {
                     * = _.addPendingCssEvent("CSS.styleSheetRemoved", payload);
                 }
@@ -5664,6 +5708,36 @@ pub struct CdpPageSession {
                 new_tracked_hashes[new_tracked_count] = current_hash;
                 new_tracked_lens[new_tracked_count] = current_len;
                 new_tracked_count += 1;
+            } else if (sn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(sn.tag_name, "link") && _.doc.isConnectedNode(@intCast(snid))) {
+                const rel_a = sn.getAttribute("rel") ?? "";
+                const href_a = sn.getAttribute("href") ?? "";
+                if (std.ascii.eqlIgnoreCase(rel_a, "stylesheet") && href_a.len > 0) {
+                    const current_nid: NodeId = @intCast(snid);
+                    const current_hash = hashStyleBytes(href_a);
+                    const current_len = href_a.len;
+
+                    let found = false;
+                    let ri: usize = 0;
+                    while (ri < remaining_count) : (ri += 1) {
+                        if (remaining_nodes[ri] == current_nid) {
+                            found = true;
+                            break;
+                        }
+                    }
+
+                    if (!found) {
+                        let added_buf: [512]u8 = [0; 512];
+                        const added_len = formatLinkStyleSheetAddedPayload(_, snid, href_a, &added_buf);
+                        if (added_len > 0) {
+                            * = _.addPendingCssEvent("CSS.styleSheetAdded", added_buf[0..added_len]);
+                        }
+                    }
+
+                    new_tracked_nodes[new_tracked_count] = current_nid;
+                    new_tracked_hashes[new_tracked_count] = current_hash;
+                    new_tracked_lens[new_tracked_count] = current_len;
+                    new_tracked_count += 1;
+                }
             }
         }
 

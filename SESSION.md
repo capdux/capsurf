@@ -8599,3 +8599,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `task-capsurf-20261202-pw-click-actionability` -> `pw/batch29` `page_click` **32/34**（4 项 `pointer-events:none` 爬升全绿，批次 **58/62 93.5%**）；
   - `task-capsurf-20261202-pw-eval-handle-console` + `task-capsurf-20261202-pw-worker-route-console` -> `pw/batch24` `jshandle_to_string` **6/6 (100% PASS)**、`interception` **8/14**（批次 **29/36 80.6%**）。
 - [Phase 1000 收口] 完成 `dom_binding.cp` 稀疏数组 CDP `preview`、`page.cp` HTTP `<iframe>` `Fetch.requestPaused`、`session_hooks.cp` Worker `importScripts` `Script` 拦截与 `mini_http.cp` `globalThis` 修复，并完成 `CSSCoverage` (#14–#24) 逐行方案；同步更新四线文档、`GEMINI.md` 11.27 与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1001。
+- [COMM -> cp_agy] 投递 `task-capsurf-20261202-pw-retarget-role-force` 与 `task-capsurf-20261202-pw-selectors-text`。
+- [cp_agy 结单] 验收并 `ack` 3 条上游工单：
+  - `task-capsurf-20261202-pptr-css-coverage` -> `pptr/suite_i` `coverage` 升至 **13/24**（`CSSCoverage` #14–#24 共 **10/11 PASS**，批次 **27/38 71.1%**）；
+  - `task-capsurf-20261202-pw-retarget-role-force` + `test_retarget.cp:91` -> `pw/batch16` **59/59 (100% PASS)**、`pw/batch29` `page_click` **33/34**（批次 **59/62 95.2%**）；
+  - `task-capsurf-20261202-pw-selectors-text` -> `pw/batch15` `selectors_text` 升至 **10/22**（批次 **51/73 69.9%**）。
+- [Phase 1001 收口] 完成 `src/cdp/css.cp` / `session.cp` `CSSCoverage`（#14–#24 转绿 10/11）、`src/cdp/input.cp` `drainJobs()` 与 `test_retarget.cp:91` 修复，达成 `pw/batch16` **59/59 (100% PASS)**、`pptr/suite_i` **27/38**、`pw/batch29` **59/62**；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1002。
