@@ -235,12 +235,14 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
             "  const initWidth = before.width;" ++
             "  container.style.width = '100px';" ++
             "  const after = getComputedStyle(target);" ++
+            "  const afterMargin = after.marginLeft;" ++
+            "  const afterWidth = after.width;" ++
             "  const hiddenStyle = getComputedStyle(hidden);" ++
             "  const typedAuto = autoBlock.computedStyleMap().get('width').toString();" ++
             "  target.style.width = '25%';" ++
             "  const typedPct = target.computedStyleMap().get('width').toString();" ++
-            "  return initMargin === '20px' && initWidth === '220px'" ++
-            "    && after.marginLeft === '10px' && after.width === '40px'" ++
+            "  const ok = initMargin === '20px' && initWidth === '220px'" ++
+            "    && afterMargin === '10px' && afterWidth === '40px'" ++
             "    && getComputedStyle(autoBlock).width === '200px'" ++
             "    && getComputedStyle(inline).width === 'calc(50% - 10px)'" ++
             "    && getComputedStyle(inlineMargin).marginLeft === '17px'" ++
@@ -254,6 +256,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
             "    && typedAuto === 'auto' && typedPct === '25%'" ++
             "    && hiddenStyle.marginLeft === 'min(20px, 10%)'" ++
             "    && hiddenStyle.width === 'calc(60% - 20px)';" ++
+            "  return ok;" ++
             "})()",
         );
         checkCase(

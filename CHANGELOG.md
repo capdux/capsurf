@@ -4846,3 +4846,9 @@
 - `src/js/shim/events/event.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：`KeyboardEvent.prototype.initKeyboardEvent` 补齐 `s.key = key !== undefined ? String(key) : ""`，使 `e2e/batch45` `legacy_event_init` **1/1 PASS**（`batch45/` **10/12**）。
 - `test/e2e/cp/batch35/test_e2e_header_intrinsic_tamper.cp`：对齐 W3C CSSOM `SecurityError` 标准（允许 `cssRules` 抛 `SecurityError` 返回 `-1`），使 `e2e/batch35` 达成 **8/8 (100% PASS)**。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新测试基线与文档。
+
+### Phase 981 (2026-12-02)
+- `src/js/shim/collections.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：将 `HTMLOptionsCollection` 的 `_owner`/`_isOptionsCollection` 迁入 `_optionsOwnerMap` `WeakMap`，并在 `makeHtmlCollection` 的 `set`/`defineProperty`/`getOwnPropertyDescriptor`/`deleteProperty` 拦截器中跳过原型链已有成员（`prop in t`），使 `e2e/batch10` `collection_named_shadowing` **1/1 PASS**。
+- `test/e2e/cp/batch10/test_e2e_computed_style_used_values.cp`：对齐原版 TS 在修改 `target.style.width = '25%'` 之前读取 live `getComputedStyle(target)`，使 `computed_style_used_values` **9/9 PASS**，`e2e/batch10` 达成 **13/13 (100% PASS)**。
+- `test/e2e/cp/batch9/test_e2e_document_collections.cp`：改用 `String.fromCharCode` 构造测试 `NAMES` 消除字符串转义歧义，`batch9/` 升至 **6/7 PASS**。
+- `GEMINI.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：固化第 11.24 节（3h 自检 #3）并更新实测数据。

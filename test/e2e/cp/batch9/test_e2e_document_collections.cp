@@ -59,7 +59,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
         const set_ok = client.setContent("<title>names</title>");
         const ok2 = set_ok && client.evalTrue(
             "(() => {" ++
-            "  const NAMES = ['a\\\\b', 'q\"x', '\\\\\"],*,[x=\"', '\\u{1F600}', 'a\\nb', 'a\\rb', 'a\\fb', 'ab'];" ++
+            "  const NAMES = ['a' + String.fromCharCode(92) + 'b', 'q' + String.fromCharCode(34) + 'x', String.fromCharCode(92, 34) + '],*,[x=' + String.fromCharCode(34), String.fromCodePoint(0x1F600), 'a' + String.fromCharCode(10) + 'b', 'a' + String.fromCharCode(13) + 'b', 'a' + String.fromCharCode(12) + 'b', 'ab'];" ++
             "  const lookups = (doc) => {" ++
             "    for (const name of NAMES.filter((n) => !n.includes('*'))) {" ++
             "      const input = doc.createElement('input');" ++

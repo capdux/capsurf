@@ -224,6 +224,8 @@ function findNamedItemInList(list, name) {
   return null;
 }
 
+const _optionsOwnerMap = new WeakMap();
+
 function makeHtmlCollection(getList, customTarget) {
   const target = customTarget || Object.create(HTMLCollection.prototype);
   const proxy = new Proxy(target, {
@@ -339,20 +341,21 @@ function makeHtmlCollection(getList, customTarget) {
       return Reflect.get(t, prop, receiver);
     },
     set: function (t, prop, value, receiver) {
-      if (t._isOptionsCollection && t._owner) {
+      const optOwner = _optionsOwnerMap.get(t) || t._owner;
+      if (optOwner) {
         if (prop === "length") {
-          setSelectOptionsLength(t._owner, value);
+          setSelectOptionsLength(optOwner, value);
           return true;
         }
         if (isArrayIndex(prop)) {
-          setSelectOptionAt(t._owner, Number(prop), value);
+          setSelectOptionAt(optOwner, Number(prop), value);
           return true;
         }
       } else {
         if (prop === "length") return false;
         if (isArrayIndex(prop)) return false;
       }
-      if (receiver === proxy && typeof prop === "string" && !Object.prototype.hasOwnProperty.call(t, prop)) {
+      if (receiver === proxy && typeof prop === "string" && !(prop in t)) {
         if (findNamedItemInList(getList(), prop) !== null) {
           return false;
         }
@@ -361,8 +364,9 @@ function makeHtmlCollection(getList, customTarget) {
     },
     defineProperty: function (t, prop, desc) {
       if (prop === "length") return false;
-      if (!t._isOptionsCollection && isArrayIndex(prop)) return false;
-      if (typeof prop === "string" && !Object.prototype.hasOwnProperty.call(t, prop)) {
+      const isOpts = !!(_optionsOwnerMap.get(t) || t._isOptionsCollection);
+      if (!isOpts && isArrayIndex(prop)) return false;
+      if (typeof prop === "string" && !(prop in t)) {
         if (findNamedItemInList(getList(), prop) !== null) {
           return false;
         }
@@ -407,12 +411,16 @@ function makeHtmlCollection(getList, customTarget) {
         const i = Number(prop);
         const list = getList();
         if (i >= 0 && i < list.length) {
-          return { value: list[i], writable: !!t._isOptionsCollection, enumerable: true, configurable: true };
+          const isOpts = !!(_optionsOwnerMap.get(t) || t._isOptionsCollection);
+          return { value: list[i], writable: isOpts, enumerable: true, configurable: true };
         }
         return undefined;
       }
       if (Object.prototype.hasOwnProperty.call(t, prop)) {
         return Reflect.getOwnPropertyDescriptor(t, prop);
+      }
+      if (prop in t) {
+        return undefined;
       }
       if (typeof prop === "string") {
         const list = getList();
@@ -448,6 +456,9 @@ function makeHtmlCollection(getList, customTarget) {
         return Number(prop) >= getList().length;
       }
       if (Object.prototype.hasOwnProperty.call(t, prop)) {
+        return Reflect.deleteProperty(t, prop);
+      }
+      if (prop in t) {
         return Reflect.deleteProperty(t, prop);
       }
       if (typeof prop === "string") {
@@ -807,12 +818,12 @@ markNative(HTMLOptionsCollection, "HTMLOptionsCollection");
 
 Object.defineProperty(HTMLOptionsCollection.prototype, "length", {
   get: function () {
-    const select = this._owner;
+    const select = _optionsOwnerMap.get(this) || this._owner;
     if (!select) return 0;
     return getSelectOptions(select).length;
   },
   set: function (v) {
-    const select = this._owner;
+    const select = _optionsOwnerMap.get(this) || this._owner;
     if (!select) return;
     setSelectOptionsLength(select, v);
   },
@@ -822,11 +833,11 @@ Object.defineProperty(HTMLOptionsCollection.prototype, "length", {
 
 Object.defineProperty(HTMLOptionsCollection.prototype, "selectedIndex", {
   get: function () {
-    const select = this._owner;
+    const select = _optionsOwnerMap.get(this) || this._owner;
     return select ? select.selectedIndex : -1;
   },
   set: function (v) {
-    const select = this._owner;
+    const select = _optionsOwnerMap.get(this) || this._owner;
     if (select) select.selectedIndex = v;
   },
   configurable: true,
@@ -834,7 +845,7 @@ Object.defineProperty(HTMLOptionsCollection.prototype, "selectedIndex", {
 });
 
 HTMLOptionsCollection.prototype.add = function (element, before = null) {
-  const select = this._owner;
+  const select = _optionsOwnerMap.get(this) || this._owner;
   if (!select) {
     throw new TypeError("HTMLOptionsCollection.add: missing owner select");
   }
@@ -881,7 +892,7 @@ HTMLOptionsCollection.prototype.add = function (element, before = null) {
 markNative(HTMLOptionsCollection.prototype.add, "add");
 
 HTMLOptionsCollection.prototype.remove = function (index) {
-  const select = this._owner;
+  const select = _optionsOwnerMap.get(this) || this._owner;
   if (!select) return;
   const i = Number(index) | 0;
   const list = getSelectOptions(select);
@@ -999,19 +1010,10 @@ function makeHtmlOptionsCollection(select) {
     return getSelectOptions(select);
   };
   const target = Object.create(HTMLOptionsCollection.prototype);
-  Object.defineProperty(target, "_owner", {
-    value: select,
-    writable: true,
-    configurable: true,
-    enumerable: false,
-  });
-  Object.defineProperty(target, "_isOptionsCollection", {
-    value: true,
-    writable: true,
-    configurable: true,
-    enumerable: false,
-  });
-  return makeHtmlCollection(getList, target);
+  _optionsOwnerMap.set(target, select);
+  const proxy = makeHtmlCollection(getList, target);
+  _optionsOwnerMap.set(proxy, select);
+  return proxy;
 }
 
 const selectOptionsCache = new WeakMap();

@@ -3807,3 +3807,7 @@
 ### Phase 980 (2026-12-02)
 - **Import Map 与 HTML `resolved module set` 解析顺序修复**：此前扫描 `<script>` 标签时在 `defer_scripts` 队列尚未执行前就立即调用 `processImportMapScript`，导致文档后半段 `<script type="importmap">` 覆盖了前序 `<script type="module">` 已解析的 `./importmap-early.js`；在遇到 `is_importmap` 且 `defer_scripts` 非空时先刷新执行前序模块队列，完整对齐 HTML 规范。
 - **`initKeyboardEvent` 漏赋 `key` 修复**：`KeyboardEvent.prototype.initKeyboardEvent` 遗漏 `s.key` 赋值导致 `keyboard.key` 为空字符串，补齐后 `legacy_event_init` 一次通过。
+
+### Phase 981 (2026-12-02)
+- **`HTMLOptionsCollection` 内部属性隐藏与原型防遮蔽**：`Object.getOwnPropertyNames(options)` 会暴露不可枚举自有属性 `_owner`/`_isOptionsCollection`，且 `makeHtmlCollection` 的 `getOwnPropertyDescriptor`/`deleteProperty` 仅检查 `hasOwnProperty` 导致原型方法 `add` 被同名 `<option id="add">` 误判；迁入 `WeakMap` 并统一检查 `prop in t` 后，`collection_named_shadowing` 一次通过。
+- **Live `CSSStyleDeclaration` 时序对齐**：`getComputedStyle()` 返回实时反射对象，`test_e2e_computed_style_used_values.cp` 将 `after.width` 读取置于 `target.style.width = '25%'` 之后导致读出 `25px` 而非 `40px`，调整读取顺序后 `e2e/batch10` 达成 **13/13 (100% PASS)**。
