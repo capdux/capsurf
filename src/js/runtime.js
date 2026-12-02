@@ -31010,7 +31010,7 @@
       let loadPromise = null;
       const nativeFetch = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
       if (typeof nativeFetch === "function") {
-        loadPromise = nativeFetch(resolvedUrl).then(function (res) {
+        loadPromise = nativeFetch(resolvedUrl, { _resourceType: "document" }).then(function (res) {
           const ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;
           const headerCharset = (ct && typeof global.__capsurf_extractCharsetFromContentType === "function")
             ? global.__capsurf_extractCharsetFromContentType(ct)

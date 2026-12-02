@@ -3901,3 +3901,7 @@
 ### Phase 1001 (2026-12-02)
 - **`CSSCoverage` 规则字节偏移扫描与 `@media` 递归统计**：`css.cp` 仅扫描已连接的 `<style>` 与 `<link rel="stylesheet">` 并过滤 `ua_sheet_0`，通过 `extractCssSourceUrl` 与 `initial_html_max_nid` 区分初始样式表与 JS 动态注入 `<style>`；对 `@media` 仅在条件求值为真且至少一条子规则命中 DOM 时标记头部条件区间为 `used: true`。
 - **Shadow DOM retarget 与 `selectors_role` 全绿闭环**：修复 `test_retarget.cp:91` 未穿透 `shadowRoot` 查询后，配合 `cp_agy` 完成 `pw/batch16` 全批 **59/59 (100% PASS)**。
+
+### Phase 1002 (2026-12-02)
+- **CDP `click` 接通 checkable 预激活与 `iframe` 导航 `_resourceType`**：`input.cp` `dispatchMouseDomEvent` 统一走 `__capsurf_runCheckableClickActivation`，解决直接点击 `<input type="checkbox">` 不翻转状态的问题；`html-classes.js` `handleIframeNavigation` 传入 `_resourceType: "document"`，使 `Fetch.requestPaused` 正确携带 `resourceType: "Document"` 与 `isNavigationRequest: true`。
+- **`CSSCoverage` 11/11 全绿与 `JSCoverage` 方案就绪**：`test_coverage.cp` #23 补齐前置页复位后，`CSSCoverage` 全套 **11/11** 通过；已完成 `debugger.cp` + `profiler.cp` 精确 JS 覆盖率统计方案，供 Phase 1003 实施。

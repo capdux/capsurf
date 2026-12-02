@@ -394,6 +394,7 @@ pub fn runCoverageSuite(port: u16, http_port: u16, user_data_dir: []const u8, ca
     // 23. CSSCoverage resetOnNavigation: false
     if (matchCase(case_filter, "CSSCoverage resetOnNavigation false")) {
         let ok = false;
+        page.goto(empty_url, GoToOptions{}) catch {};
         if (startCSS(page, CSSCoverageOptions{ reset_on_navigation: false })) {
             page.goto(mkUrl(&ubuf, http_port, "/csscoverage/multiple.html"), GoToOptions{}) catch {};
             page.goto(empty_url, GoToOptions{}) catch {};

@@ -909,6 +909,9 @@ fn formatRuleMatch(
 pub struct CssHandler {
     pub static fn handle(session: *CdpPageSession, req: CdpRequest, out_buf: []u8, out_events: *[MAX_CDP_EVENTS]CdpEvent, event_count: *usize): CdpResponse {
         if (std.mem.eql(u8, req.method, "CSS.enable")) {
+            if (session.css_enabled) {
+                return CdpResponse.ok(req.id, "{}");
+            }
             session.css_enabled = true;
             session.tracked_style_count = 0;
             session.pending_css_event_count = 0;

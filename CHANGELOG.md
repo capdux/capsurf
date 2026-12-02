@@ -4989,3 +4989,10 @@
 - `test/pw/cp/batch16/test_retarget.cp`：修复 ShadowRoot 内 `input` 查询，配合 `cp_agy` `task-capsurf-20261202-pw-retarget-role-force` 使 `pw/batch16` 达成 **59/59 (100% PASS)**、`pw/batch29` `page_click` **33/34**（批次 **59/62 95.2%**）。
 - 验收 `cp_agy` `task-capsurf-20261202-pw-selectors-text` 并 `ack`：`pw/batch15` `selectors_text` 升至 **10/22**（批次 **51/73 69.9%**）。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 1002 (2026-12-02)
+- `src/cdp/input.cp`：`dispatchMouseDomEvent` 派发 `'click'` 接入 `__capsurf_runCheckableClickActivation`，使 `pw/batch29` `page_click` 达成 **34/34 (100% PASS)**（批次 **60/62 96.8%**）。
+- `src/js/shim/element/html-classes.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：`handleIframeNavigation` 为 `nativeFetch` 显式传入 `_resourceType: "document"`，使 `pw/batch24` `interception` `should work with navigation` 转绿（**9/14**，批次 **30/36 83.3%**）。
+- `src/cdp/css.cp`、`test/pptr/cp/suite_i/test_coverage.cp`：`CSS.enable` 增加 `css_enabled` 幂等保护，#23 补齐前置页面复位，使 `pptr/suite_i` `CSSCoverage` 达成 **11/11 (100% PASS)**（`suite_i/` **28/38 73.7%**）。
+- 验收 `cp_agy` `task-capsurf-20261202-pw-selectors-text-gaps` 并 `ack`：`pw/batch15` **52/73 (71.2%)**；完成 `JSCoverage` (#1–#13) 设计方案。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

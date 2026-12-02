@@ -8605,3 +8605,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `task-capsurf-20261202-pw-retarget-role-force` + `test_retarget.cp:91` -> `pw/batch16` **59/59 (100% PASS)**、`pw/batch29` `page_click` **33/34**（批次 **59/62 95.2%**）；
   - `task-capsurf-20261202-pw-selectors-text` -> `pw/batch15` `selectors_text` 升至 **10/22**（批次 **51/73 69.9%**）。
 - [Phase 1001 收口] 完成 `src/cdp/css.cp` / `session.cp` `CSSCoverage`（#14–#24 转绿 10/11）、`src/cdp/input.cp` `drainJobs()` 与 `test_retarget.cp:91` 修复，达成 `pw/batch16` **59/59 (100% PASS)**、`pptr/suite_i` **27/38**、`pw/batch29` **59/62**；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1002。
+- [COMM -> cp_agy] 投递 `task-capsurf-20261202-pw-selectors-text-gaps`。
+- [cp_agy 结单] 验收并 `ack` `task-capsurf-20261202-pw-selectors-text-gaps` -> `pw/batch15` `selectors_text` 升至 **11/22**（批次 **52/73 71.2%**）。
+- [Phase 1002 收口] 完成 `src/cdp/input.cp:413` `__capsurf_runCheckableClickActivation`（`pw/batch29` `page_click` **34/34 100% PASS**，批次 **60/62 96.8%**）、`html-classes.js` `handleIframeNavigation` `_resourceType: "document"`（`pw/batch24` `interception` **9/14**，批次 **30/36 83.3%**）、`css.cp` `CSS.enable` 幂等与 `test_coverage.cp` #23 前置复位（`pptr/suite_i` `CSSCoverage` **11/11 100% PASS**，批次 **28/38 73.7%**），并完成 `JSCoverage` (#1–#13) 精确设计方案；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1003。
