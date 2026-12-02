@@ -1301,6 +1301,12 @@ pub struct Matcher {
             }
             ch = doc.nodes.items[@as(usize, ch)].next_sibling;
         }
+        const sr = doc.nodes.items[@as(usize, root_id)].shadow_root;
+        if (sr != NULL_NODE && @as(usize, sr) < doc.nodes.items.len) {
+            if (Matcher.subtreeMatchesPtr(doc, sr, sub_list)) {
+                return true;
+            }
+        }
         return false;
     }
 

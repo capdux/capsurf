@@ -5020,3 +5020,8 @@
 - `src/js/dom_binding.cp`：`ensureLayoutUpToDate` 在 `anim_slice.len > 0` 期间保持 `layout_dirty = true`，使过渡结束后重算最终静态布局，`e2e/batch18` 恢复 **8/8 (100% PASS)**。
 - 验收 `cp_agy` `task-capsurf-20261202-pw-batch15-selector` 并 `ack`：`pw/batch15` 升至 **67/73 (91.8%)**（`selectors_css` **23/27**、`selectors_text` **20/22**）；完成 `pw/batch21/page_aria_snapshot` 系统性根因拆解。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 1007 (2026-12-02)
+- `src/cdp/accessibility.cp`、`src/css/cascade.cp`：`collectSubtreeTextInternal` 跳过 `aria-hidden`/`display:none`/`visibility:hidden` 并采集 `::before`/`::after` `content` 文本；新增 `aria-owns` 环路保护重挂载、`iframe`/`frame` 小写角色、`<input type=file>` 默认名 `"Choose File"`、`placeholder` 属性及 `checkbox`/`radio` value 清除，配合 `cp_agy` `task-capsurf-20261202-pw-aria-snapshot-tree` 使 `pw/batch21` `page_aria_snapshot` 升至 **9/41**（批次 **33/69 47.8%**，`pw/batch22` 保持 **42/42 100% PASS**）。
+- `src/css/matcher.cp`：`subtreeMatchesPtr` 递归穿透 Open `ShadowRoot`。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

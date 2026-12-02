@@ -7,6 +7,7 @@ import { CdpRequest, CdpResponse, CdpEvent, extractJsonString, extractJsonInt, e
 import { CdpPageSession } from "./session.cp";
 import { NodeId, NULL_NODE, NodeData, NodeType, Document } from "../dom/dom.cp";
 import { resolveUrl } from "../eval/script_gate.cp";
+import { StyleSheet, Cascade, ComputedStyle, Display, DisplayKeyword, DisplayOutside, Visibility } from "../css/cascade.cp";
 
 pub const MAX_AX_NODES: usize = 256;
 pub const MAX_CHILDREN_PER_AX_NODE: usize = 32;
@@ -468,7 +469,8 @@ fn computeImplicitRole(tag: []const u8, node: *const NodeData): []const u8 {
         if (std.ascii.eqlIgnoreCase(typ, "button") ||
             std.ascii.eqlIgnoreCase(typ, "submit") ||
             std.ascii.eqlIgnoreCase(typ, "reset") ||
-            std.ascii.eqlIgnoreCase(typ, "image")) {
+            std.ascii.eqlIgnoreCase(typ, "image") ||
+            std.ascii.eqlIgnoreCase(typ, "file")) {
             return "button";
         }
         if (std.ascii.eqlIgnoreCase(typ, "checkbox")) return "checkbox";
@@ -547,7 +549,7 @@ fn computeImplicitRole(tag: []const u8, node: *const NodeData): []const u8 {
     if (std.ascii.eqlIgnoreCase(tag, "meter")) return "meter";
     if (std.ascii.eqlIgnoreCase(tag, "progress")) return "progressbar";
     if (std.ascii.eqlIgnoreCase(tag, "search")) return "search";
-    if (std.ascii.eqlIgnoreCase(tag, "iframe")) return "Iframe";
+    if (std.ascii.eqlIgnoreCase(tag, "iframe") || std.ascii.eqlIgnoreCase(tag, "frame")) return "iframe";
     return "generic";
 }
 
@@ -576,57 +578,63 @@ fn isFocusable(tag: []const u8, node: *const NodeData): bool {
     return false;
 }
 
-fn collectSubtreeTextInternal(
-    doc: *const Document,
-    node_id: NodeId,
-    out: []u8,
-    depth: usize,
-): usize {
-    if (depth > 16 || out.len == 0) return 0;
-    let is_closed_details = false;
-    if (p := doc.getNode(node_id)) {
-        if (p.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(p.tag_name, "details") && p.getAttribute("open") == null) {
-            is_closed_details = true;
-        }
-    }
-    let seen_summary = false;
-    let offset: usize = 0;
-    let curr = doc.getFirstChild(node_id);
-    while (curr != NULL_NODE && offset < out.len) {
-        if (n := doc.getNode(curr)) {
-            let skip_child = false;
-            if (is_closed_details) {
-                if (!seen_summary && n.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(n.tag_name, "summary")) {
-                    seen_summary = true;
-                } else {
-                    skip_child = true;
-                }
-            }
-            if (!skip_child) {
-                if (n.node_type == NodeType.Text) {
-                    const txt = std.mem.trim(u8, n.text_content, " \t\r\n");
-                    if (txt.len > 0) {
-                        if (offset > 0 && offset < out.len && out[offset - 1] != ' ') {
-                            out[offset] = ' ';
-                            offset += 1;
-                        }
-                        const copy_len = @min(txt.len, out.len - offset);
-                        @memcpy(out[offset .. offset + copy_len], txt[0..copy_len]);
-                        offset += copy_len;
-                    }
-                } else if (n.node_type == NodeType.Element) {
-                    if (!isSkipTag(n.tag_name)) {
-                        const sub_len = collectSubtreeTextInternal(doc, curr, out[offset..], depth + 1);
-                        offset += sub_len;
-                    }
-                }
-            }
-            curr = n.next_sibling;
+fn isInlineTag(tag: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(tag, "span") ||
+        std.ascii.eqlIgnoreCase(tag, "a") ||
+        std.ascii.eqlIgnoreCase(tag, "em") ||
+        std.ascii.eqlIgnoreCase(tag, "strong") ||
+        std.ascii.eqlIgnoreCase(tag, "b") ||
+        std.ascii.eqlIgnoreCase(tag, "i") ||
+        std.ascii.eqlIgnoreCase(tag, "u") ||
+        std.ascii.eqlIgnoreCase(tag, "s") ||
+        std.ascii.eqlIgnoreCase(tag, "small") ||
+        std.ascii.eqlIgnoreCase(tag, "sub") ||
+        std.ascii.eqlIgnoreCase(tag, "sup") ||
+        std.ascii.eqlIgnoreCase(tag, "code") ||
+        std.ascii.eqlIgnoreCase(tag, "label") ||
+        std.ascii.eqlIgnoreCase(tag, "abbr") ||
+        std.ascii.eqlIgnoreCase(tag, "cite") ||
+        std.ascii.eqlIgnoreCase(tag, "q") ||
+        std.ascii.eqlIgnoreCase(tag, "mark") ||
+        std.ascii.eqlIgnoreCase(tag, "time") ||
+        std.ascii.eqlIgnoreCase(tag, "del") ||
+        std.ascii.eqlIgnoreCase(tag, "ins");
+}
+
+fn isAncestorOrSelf(doc: *const Document, node_id: NodeId, candidate_ancestor: NodeId): bool {
+    if (node_id == NULL_NODE || candidate_ancestor == NULL_NODE) return false;
+    let cur = node_id;
+    let guard: usize = 0;
+    while (cur != NULL_NODE && guard < 512) : (guard += 1) {
+        if (cur == candidate_ancestor) return true;
+        if (n := doc.getNode(cur)) {
+            cur = n.parent;
         } else {
             break;
         }
     }
-    return offset;
+    return false;
+}
+
+fn isWhitespaceByte(c: u8): bool {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+fn writeCollapsedText(src: []const u8, out: []u8, offset_ptr: *usize) {
+    let i: usize = 0;
+    while (i < src.len && offset_ptr.* < out.len) {
+        if (isWhitespaceByte(src[i])) {
+            while (i < src.len && isWhitespaceByte(src[i])) : (i += 1) {}
+            if (offset_ptr.* > 0 && out[offset_ptr.* - 1] != ' ' && offset_ptr.* < out.len) {
+                out[offset_ptr.*] = ' ';
+                offset_ptr.* += 1;
+            }
+        } else {
+            out[offset_ptr.*] = src[i];
+            offset_ptr.* += 1;
+            i += 1;
+        }
+    }
 }
 
 pub struct LiveSelect {
@@ -658,6 +666,8 @@ pub struct AXTree {
     input_pool: [4096]u8 = [0; 4096],
     input_pool_len: usize = 0,
     has_live_state: bool = false,
+    owned_by: [1024]NodeId = [NULL_NODE; 1024],
+    styles: ([]ComputedStyle)? = null,
 
     fn allocNode(*_): usize? {
         if (_.node_count >= MAX_AX_NODES) return null;
@@ -672,12 +682,230 @@ pub struct AXTree {
         return _.id_buffers[start .. start + 16];
     }
 
+    fn getNodeStyle(dom_id: NodeId): ComputedStyle? {
+        if (st_slice := _.styles) {
+            const idx = @as(usize, dom_id);
+            if (idx < st_slice.len) {
+                return st_slice[idx];
+            }
+        }
+        return null;
+    }
+
+    fn isElementHiddenByStyle(doc: *const Document, node: *const NodeData): bool {
+        if (ah := node.getAttribute("aria-hidden")) {
+            if (std.ascii.eqlIgnoreCase(ah, "true")) return true;
+        }
+        if (isNoBox(node)) return true;
+        if (node.inline_style.len > 0 && inlineStyleVisibilityHidden(node.inline_style)) return true;
+        if (st := _.getNodeStyle(node.id)) {
+            if (st.display.is_keyword && st.display.keyword == DisplayKeyword.None) return true;
+            if (st.visibility == Visibility.Hidden) return true;
+        }
+        * = doc;
+        return false;
+    }
+
+    fn collectSubtreeTextInternal(
+        *_,
+        doc: *const Document,
+        node_id: NodeId,
+        out: []u8,
+        depth: usize,
+        pending_space_ptr: *bool,
+    ): usize {
+        if (depth > 16 || out.len == 0) return 0;
+        let is_closed_details = false;
+        let elem_node: NodeData? = null;
+        if (p := doc.getNode(node_id)) {
+            if (p.node_type == NodeType.Element) {
+                if (_.isElementHiddenByStyle(doc, &p)) return 0;
+                elem_node = p;
+                if (std.ascii.eqlIgnoreCase(p.tag_name, "details") && p.getAttribute("open") == null) {
+                    is_closed_details = true;
+                }
+            }
+        }
+
+        let offset: usize = 0;
+
+        // If element is <input> or <textarea>, extract its value if applicable
+        if (en := elem_node) {
+            if (std.ascii.eqlIgnoreCase(en.tag_name, "input")) {
+                const typ = en.getAttribute("type") ?? "text";
+                if (!std.ascii.eqlIgnoreCase(typ, "hidden") &&
+                    !std.ascii.eqlIgnoreCase(typ, "checkbox") &&
+                    !std.ascii.eqlIgnoreCase(typ, "radio") &&
+                    !std.ascii.eqlIgnoreCase(typ, "file") &&
+                    !std.ascii.eqlIgnoreCase(typ, "password")) {
+                    let inp_val: []const u8 = "";
+                    if (li := _.findLiveInput(node_id)) {
+                        if (li.has_value) {
+                            inp_val = _.input_pool[li.val_offset .. li.val_offset + li.val_len];
+                        }
+                    } else if (v := en.getAttribute("value")) {
+                        inp_val = v;
+                    }
+                    const trimmed_v = std.mem.trim(u8, inp_val, " \t\r\n");
+                    if (trimmed_v.len > 0) {
+                        if (pending_space_ptr.* && offset < out.len) {
+                            out[offset] = ' ';
+                            offset += 1;
+                        }
+                        writeCollapsedText(trimmed_v, out, &offset);
+                        pending_space_ptr.* = true;
+                    }
+                }
+                return offset;
+            }
+            if (std.ascii.eqlIgnoreCase(en.tag_name, "textarea")) {
+                if (li := _.findLiveInput(node_id)) {
+                    if (li.has_value) {
+                        const trimmed_v = std.mem.trim(u8, _.input_pool[li.val_offset .. li.val_offset + li.val_len], " \t\r\n");
+                        if (trimmed_v.len > 0) {
+                            if (pending_space_ptr.* && offset < out.len) {
+                                out[offset] = ' ';
+                                offset += 1;
+                            }
+                            writeCollapsedText(trimmed_v, out, &offset);
+                            pending_space_ptr.* = true;
+                            return offset;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ::before pseudo-element content
+        const node_style = _.getNodeStyle(node_id);
+        if (st := node_style) {
+            if (st.has_before_content && st.before_content_len > 0) {
+                const before_hidden = (st.before_visibility != null && st.before_visibility.? == Visibility.Hidden) ||
+                    (st.before_display != null && st.before_display.?.is_keyword && st.before_display.?.keyword == DisplayKeyword.None);
+                if (!before_hidden) {
+                    const before_is_block = st.before_display != null && !st.before_display.?.is_keyword && st.before_display.?.pair.outside == DisplayOutside.Block;
+                    const b_txt = st.before_content_buf[0..st.before_content_len];
+                    if ((before_is_block || pending_space_ptr.*) && offset < out.len) {
+                        out[offset] = ' ';
+                        offset += 1;
+                    }
+                    const copy_len = @min(b_txt.len, out.len - offset);
+                    @memcpy(out[offset .. offset + copy_len], b_txt[0..copy_len]);
+                    offset += copy_len;
+                    pending_space_ptr.* = before_is_block;
+                }
+            }
+        }
+
+        let seen_summary = false;
+        let curr = doc.getFirstChild(node_id);
+        while (curr != NULL_NODE && offset < out.len) {
+            if (n := doc.getNode(curr)) {
+                let skip_child = false;
+                if (is_closed_details) {
+                    if (!seen_summary && n.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(n.tag_name, "summary")) {
+                        seen_summary = true;
+                    } else {
+                        skip_child = true;
+                    }
+                }
+                if (!skip_child) {
+                    if (n.node_type == NodeType.Text) {
+                        const raw = n.text_content;
+                        const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+                        if (trimmed.len == 0) {
+                            if (raw.len > 0) {
+                                pending_space_ptr.* = true;
+                            }
+                        } else {
+                            if (isWhitespaceByte(raw[0])) {
+                                pending_space_ptr.* = true;
+                            }
+                            if (pending_space_ptr.* && offset < out.len) {
+                                if (offset == 0 || out[offset - 1] != ' ') {
+                                    out[offset] = ' ';
+                                    offset += 1;
+                                }
+                            }
+                            writeCollapsedText(trimmed, out, &offset);
+                            pending_space_ptr.* = isWhitespaceByte(raw[raw.len - 1]);
+                        }
+                    } else if (n.node_type == NodeType.Element) {
+                        if (!isSkipTag(n.tag_name) && !_.isElementHiddenByStyle(doc, &n)) {
+                            const child_is_inline = isInlineTag(n.tag_name);
+                            if (!child_is_inline) {
+                                pending_space_ptr.* = true;
+                            }
+                            const sub_len = _.collectSubtreeTextInternal(doc, curr, out[offset..], depth + 1, pending_space_ptr);
+                            offset += sub_len;
+                            if (!child_is_inline && sub_len > 0) {
+                                pending_space_ptr.* = true;
+                            }
+                        }
+                    }
+                }
+                curr = n.next_sibling;
+            } else {
+                break;
+            }
+        }
+
+        // ::after pseudo-element content
+        if (st := node_style) {
+            if (st.has_after_content && st.after_content_len > 0) {
+                const after_hidden = (st.after_visibility != null && st.after_visibility.? == Visibility.Hidden) ||
+                    (st.after_display != null && st.after_display.?.is_keyword && st.after_display.?.keyword == DisplayKeyword.None);
+                if (!after_hidden) {
+                    const after_is_block = st.after_display != null && !st.after_display.?.is_keyword && st.after_display.?.pair.outside == DisplayOutside.Block;
+                    const a_txt = st.after_content_buf[0..st.after_content_len];
+                    if ((after_is_block || pending_space_ptr.*) && offset < out.len) {
+                        if (offset == 0 || out[offset - 1] != ' ') {
+                            out[offset] = ' ';
+                            offset += 1;
+                        }
+                    }
+                    const copy_len = @min(a_txt.len, out.len - offset);
+                    @memcpy(out[offset .. offset + copy_len], a_txt[0..copy_len]);
+                    offset += copy_len;
+                    pending_space_ptr.* = after_is_block;
+                }
+            }
+        }
+
+        // aria-owns text contribution (with circular ownership protection)
+        if (en := elem_node) {
+            if (owns_str := en.getAttribute("aria-owns")) {
+                let it = std.mem.tokenizeAny(u8, owns_str, " \t\r\n");
+                while (id_tok := it.next()) {
+                    if (offset >= out.len) break;
+                    const target_id = doc.getElementById(id_tok);
+                    if (target_id == NULL_NODE) continue;
+                    if (isAncestorOrSelf(doc, node_id, target_id)) continue;
+                    pending_space_ptr.* = true;
+                    const sub_len = _.collectSubtreeTextInternal(doc, target_id, out[offset..], depth + 1, pending_space_ptr);
+                    offset += sub_len;
+                    if (sub_len > 0) {
+                        pending_space_ptr.* = true;
+                    }
+                }
+            }
+        }
+
+        return offset;
+    }
+
     fn collectSubtreeText(*_, doc: *const Document, dom_id: NodeId): []const u8 {
         const remain = TEXT_POOL_SIZE - _.text_pool_len;
         if (remain < 16) return "";
         const out_slice = _.text_pool[_.text_pool_len..];
-        const written = collectSubtreeTextInternal(doc, dom_id, out_slice, 0);
-        const result = _.text_pool[_.text_pool_len .. _.text_pool_len + written];
+        let pending_space = false;
+        const written = _.collectSubtreeTextInternal(doc, dom_id, out_slice, 0, &pending_space);
+        let trim_start: usize = 0;
+        while (trim_start < written && out_slice[trim_start] == ' ') : (trim_start += 1) {}
+        let trim_end: usize = written;
+        while (trim_end > trim_start && out_slice[trim_end - 1] == ' ') : (trim_end -= 1) {}
+        if (trim_end <= trim_start) return "";
+        const result = _.text_pool[_.text_pool_len + trim_start .. _.text_pool_len + trim_end];
         _.text_pool_len += written;
         return result;
     }
@@ -925,6 +1153,9 @@ pub struct AXTree {
                 if (lbl := _.findLabelFor(doc, id_val)) return lbl;
             }
             if (lbl := _.findWrappingLabel(doc, node.id)) return lbl;
+            if (std.ascii.eqlIgnoreCase(typ, "file")) {
+                return "Choose File";
+            }
             if (ph := node.getAttribute("placeholder")) return ph;
         }
 
@@ -1035,14 +1266,16 @@ pub struct AXTree {
         if (vn := node.getAttribute("aria-valuenow")) return vn;
         if (std.ascii.eqlIgnoreCase(node.tag_name, "input")) {
             const typ = node.getAttribute("type") ?? "text";
-            const is_checkable = std.ascii.eqlIgnoreCase(typ, "checkbox") || std.ascii.eqlIgnoreCase(typ, "radio");
-            if (!is_checkable) {
-                if (li := _.findLiveInput(node.id)) {
-                    if (li.has_value) {
-                        return _.input_pool[li.val_offset .. li.val_offset + li.val_len];
-                    }
-                    return null;
+            if (std.ascii.eqlIgnoreCase(typ, "checkbox") ||
+                std.ascii.eqlIgnoreCase(typ, "radio") ||
+                std.ascii.eqlIgnoreCase(typ, "file")) {
+                return null;
+            }
+            if (li := _.findLiveInput(node.id)) {
+                if (li.has_value) {
+                    return _.input_pool[li.val_offset .. li.val_offset + li.val_len];
                 }
+                return null;
             }
             if (v := node.getAttribute("value")) return v;
         }
@@ -1156,6 +1389,14 @@ pub struct AXTree {
         } else if (ad := node.getAttribute("aria-disabled")) {
             if (std.ascii.eqlIgnoreCase(ad, "true")) {
                 node_ref.addProperty(AXProperty.create("disabled", AxValue.fromBool("boolean", true)));
+            }
+        }
+
+        if (std.ascii.eqlIgnoreCase(node.tag_name, "input") || std.ascii.eqlIgnoreCase(node.tag_name, "textarea")) {
+            if (ph := node.getAttribute("placeholder")) {
+                if (ph.len > 0) {
+                    node_ref.addProperty(AXProperty.create("placeholder", AxValue.fromString("string", ph)));
+                }
             }
         }
 
@@ -1283,6 +1524,40 @@ pub struct AXTree {
         }
     }
 
+    fn collectAriaOwns(*_, doc: *const Document, dom_id: NodeId, depth: usize) {
+        if (dom_id == NULL_NODE || depth > 64) return;
+        const opt = doc.getNode(dom_id);
+        if (opt == null) return;
+        const node = opt.?;
+        if (node.node_type != NodeType.Element) return;
+        if (isSkipTag(node.tag_name)) return;
+
+        if (owns_str := node.getAttribute("aria-owns")) {
+            let it = std.mem.tokenizeAny(u8, owns_str, " \t\r\n");
+            while (id_tok := it.next()) {
+                const target_id = doc.getElementById(id_tok);
+                if (target_id == NULL_NODE) continue;
+                if (@as(usize, target_id) >= _.owned_by.len) continue;
+                if (_.owned_by[@as(usize, target_id)] != NULL_NODE) continue;
+                if (isAncestorOrSelf(doc, dom_id, target_id)) continue;
+                _.owned_by[@as(usize, target_id)] = dom_id;
+            }
+        }
+
+        let child_id = node.first_child;
+        while (child_id != NULL_NODE) {
+            if (c_node := doc.getNode(child_id)) {
+                const next_sib = c_node.next_sibling;
+                if (c_node.node_type == NodeType.Element) {
+                    _.collectAriaOwns(doc, child_id, depth + 1);
+                }
+                child_id = next_sib;
+            } else {
+                break;
+            }
+        }
+    }
+
     fn buildNode(
         *_,
         doc: *const Document,
@@ -1347,20 +1622,21 @@ pub struct AXTree {
                 self_aria_hidden = std.ascii.eqlIgnoreCase(ah, "true");
             }
             const aria_hidden = inherited_aria_hidden || self_aria_hidden;
-            const self_no_box = isNoBox(&node);
+            let self_no_box = isNoBox(&node);
             let self_vis_hidden = false;
-            let self_vis_visible = false;
             if (node.inline_style.len > 0) {
                 self_vis_hidden = inlineStyleVisibilityHidden(node.inline_style);
-                self_vis_visible = inlineStyleVisibilityVisible(node.inline_style);
+            }
+            if (st := _.getNodeStyle(dom_id)) {
+                if (st.display.is_keyword && st.display.keyword == DisplayKeyword.None) {
+                    self_no_box = true;
+                }
+                if (st.visibility == Visibility.Hidden) {
+                    self_vis_hidden = true;
+                }
             }
 
-            let vis_hidden = inherited_vis_hidden;
-            if (self_vis_visible) {
-                vis_hidden = false;
-            } else if (self_vis_hidden) {
-                vis_hidden = true;
-            }
+            const vis_hidden = inherited_vis_hidden || self_vis_hidden;
 
             const node_hidden = self_no_box || aria_hidden || vis_hidden;
 
@@ -1438,11 +1714,29 @@ pub struct AXTree {
                         }
                     }
                     if (!skip_child) {
-                        * = _.buildNode(doc, child_id, ax_idx, frame_id, node_hidden, aria_hidden, vis_hidden, in_layout_table);
+                        const is_reowned = @as(usize, child_id) < _.owned_by.len &&
+                            _.owned_by[@as(usize, child_id)] != NULL_NODE &&
+                            _.owned_by[@as(usize, child_id)] != dom_id;
+                        if (!is_reowned) {
+                            * = _.buildNode(doc, child_id, ax_idx, frame_id, node_hidden, aria_hidden, vis_hidden, in_layout_table);
+                        }
                     }
                     child_id = next_sib;
                 } else {
                     break;
+                }
+            }
+
+            // Append nodes owned via aria-owns
+            if (owns_str := node.getAttribute("aria-owns")) {
+                let it = std.mem.tokenizeAny(u8, owns_str, " \t\r\n");
+                while (id_tok := it.next()) {
+                    const target_id = doc.getElementById(id_tok);
+                    if (target_id == NULL_NODE) continue;
+                    if (@as(usize, target_id) >= _.owned_by.len) continue;
+                    if (_.owned_by[@as(usize, target_id)] == dom_id) {
+                        * = _.buildNode(doc, target_id, ax_idx, frame_id, node_hidden, aria_hidden, vis_hidden, in_layout_table);
+                    }
                 }
             }
 
@@ -1462,6 +1756,11 @@ pub struct AXTree {
         _.node_count = 0;
         _.text_pool_len = 0;
         _.root_url = root_url;
+        @memset(_.owned_by[0..], NULL_NODE);
+
+        if (doc.root_element != NULL_NODE) {
+            _.collectAriaOwns(doc, doc.root_element, 0);
+        }
 
         // Allocate node 0: RootWebArea
         const root_ax_opt = _.allocNode();
@@ -1490,8 +1789,70 @@ pub struct AXTree {
         _.live_inputs_len = 0;
         _.input_pool_len = 0;
         _.has_live_state = false;
+        _.styles = null;
+
+        let css_buf: ([]u8)? = null;
+        let styles_buf: ([]ComputedStyle)? = null;
+        defer {
+            _.styles = null;
+            if (sb := styles_buf) session.allocator.free(sb);
+            if (cb := css_buf) session.allocator.free(cb);
+        }
+
         if (session.has_document) {
             _.fetchLiveState(session);
+
+            css_buf = session.allocator.alloc(u8, 65536) catch null;
+            if (css_buf != null) {
+                let cb = css_buf.?;
+                let css_len: usize = 0;
+                let snid: usize = 0;
+                while (snid < session.doc.nodes.items.len) : (snid += 1) {
+                    const sn = &session.doc.nodes.items[snid];
+                    if (sn.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(sn.tag_name, "style")) {
+                        if (sn.text_content.len > 0 && css_len < cb.len) {
+                            const copy_len = @min(sn.text_content.len, cb.len - css_len);
+                            @memcpy(cb[css_len .. css_len + copy_len], sn.text_content[0..copy_len]);
+                            css_len += copy_len;
+                        }
+                        let child = sn.first_child;
+                        while (child != NULL_NODE && @as(usize, child) < session.doc.nodes.items.len) : (child = session.doc.nodes.items[@as(usize, child)].next_sibling) {
+                            const scn = &session.doc.nodes.items[@as(usize, child)];
+                            if (scn.node_type == NodeType.Text && scn.text_content.len > 0 && css_len < cb.len) {
+                                const copy_len = @min(scn.text_content.len, cb.len - css_len);
+                                @memcpy(cb[css_len .. css_len + copy_len], scn.text_content[0..copy_len]);
+                                css_len += copy_len;
+                            }
+                        }
+                    }
+                }
+                if (dctx := session.dom_ctx) {
+                    if (ac := dctx.adopted_css) {
+                        if (ac.len > 0 && css_len < cb.len) {
+                            if (css_len > 0) {
+                                cb[css_len] = '\n';
+                                css_len += 1;
+                            }
+                            const copy_len = @min(ac.len, cb.len - css_len);
+                            if (copy_len > 0) {
+                                @memcpy(cb[css_len .. css_len + copy_len], ac[0..copy_len]);
+                                css_len += copy_len;
+                            }
+                        }
+                    }
+                }
+                let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch null;
+                defer if (sheet_ptr != null) std.heap.c_allocator.destroy(sheet_ptr.?);
+                if (sheet_ptr != null) {
+                    StyleSheet.parseInto(sheet_ptr.?, cb[0..css_len], session.viewport_width, session.dark_color_scheme);
+                    const count = @max(@as(usize, 1), session.doc.nodeCount());
+                    styles_buf = session.allocator.alloc(ComputedStyle, count) catch null;
+                    if (sb := styles_buf) {
+                        Cascade.computeStyles(&session.doc, sheet_ptr.?, sb, 16.0);
+                        _.styles = sb;
+                    }
+                }
+            }
         }
         _.buildFromDoc(&session.doc, session.title, session.url, session.frame_id);
     }

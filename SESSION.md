@@ -8621,3 +8621,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - [COMM -> cp_agy] 投递 `task-capsurf-20261202-pw-batch15-selector`（`internal:text="..."s` 全节点子树匹配与 `emitCssQueryJs` 链式 `:scope`）。
 - [cp_agy 结单] 验收并 `ack` `task-capsurf-20261202-pw-batch15-selector` -> `pw/batch15` 升至 **67/73 PASS (91.8%)**（`selectors_css` **23/27**、`selectors_text` **20/22**）。
 - [Phase 1006 收口] 完成 `src/cdp/page.cp` `appendDetachedKnownFrames`（**`e2e/batch37` 5/5 100% PASS**）与 `src/js/dom_binding.cp` `ensureLayoutUpToDate` 过渡结束重算（**`e2e/batch18` 8/8 100% PASS**），并完成 `pw/batch21/page_aria_snapshot`（2/41）全部 39 项缺口系统归类；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1007。
+- [COMM -> cp_agy] 投递 `task-capsurf-20261202-pw-aria-snapshot-tree` 与 `task-capsurf-20261202-pw-scope-waitfor-strict`。
+- [cp_agy 结单] 验收并 `ack` `task-capsurf-20261202-pw-aria-snapshot-tree` -> `pw/batch21` `page_aria_snapshot` 升至 **9/41 (+7 PASS)**（批次 **33/69 47.8%**），`pw/batch22` 保持 **42/42 (100% PASS)**。
+- [Phase 1007 收口] 完成 `src/cdp/accessibility.cp`（`aria-hidden`/`visibility` 命名过滤、`::before`/`::after` `content`、`aria-owns` 环路重挂载、`iframe`/`frame`/`file`/`placeholder`/checkable 语义）、`src/css/cascade.cp`（伪元素 `display`）与 `src/css/matcher.cp`（跨 Open ShadowRoot `:has()`）；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1008。

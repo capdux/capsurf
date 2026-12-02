@@ -3921,3 +3921,7 @@
 ### Phase 1006 (2026-12-02)
 - **CSS 过渡结束静态布局重算**：`ensureLayoutUpToDate` 在 `anim_slice.len > 0` 覆盖样式重算期间不再将 `layout_dirty` 清为 `false`，确保动画结束后的首次 `getBoundingClientRect()`/`ResizeObserver` 采样回落到最终静态 CSS 尺寸。
 - **Detached iframe `getFrameTree` 保活**：`Page.getFrameTree`/`getFrameResourceTree` 调用 `appendDetachedKnownFrames` 保留已分离 iframe 记录，满足 `e2e/batch37` **5/5** 全绿。
+
+### Phase 1007 (2026-12-02)
+- **AXTree 语义与伪元素文本对齐**：在 `accessibility.cp` 接入 `StyleSheet`/`Cascade` 计算 `::before`/`::after` 伪元素 `display` 与 `content` 文本，`aria-owns` 通过 first-owner-wins + 祖先环路检测安全重挂载，`vis_hidden` 严格继承，使 `page_aria_snapshot` 一次净增 +7 PASS。
+- **跨 Open ShadowRoot `:has()` 穿透**：`matcher.cp` `subtreeMatchesPtr` 检查节点关联的 `shadow_root` 并递归匹配。

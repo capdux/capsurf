@@ -2476,12 +2476,14 @@ pub struct ComputedStyle {
     before_content_len: usize = 0,
     has_before_content: bool = false,
     before_visibility: Visibility? = null,
+    before_display: Display? = null,
     before_content_expr_buf: [128]u8 = [0; 128],
     before_content_expr_len: usize = 0,
     after_content_buf: [64]u8 = [0; 64],
     after_content_len: usize = 0,
     has_after_content: bool = false,
     after_visibility: Visibility? = null,
+    after_display: Display? = null,
     after_content_expr_buf: [128]u8 = [0; 128],
     after_content_expr_len: usize = 0,
     list_style_type: ListStyleType = ListStyleType.Decimal,
@@ -6443,6 +6445,11 @@ pub struct Cascade {
                                 if (matched_before_pseudo) style.before_visibility = v;
                                 if (matched_after_pseudo) style.after_visibility = v;
                             }
+                        } else if (std.ascii.eqlIgnoreCase(decl.name, "display")) {
+                            if (d := Display.parse(decl.value)) {
+                                if (matched_before_pseudo) style.before_display = d;
+                                if (matched_after_pseudo) style.after_display = d;
+                            }
                         }
                     }
                     let pi_i: usize = 0;
@@ -6485,6 +6492,11 @@ pub struct Cascade {
                             if (v := Visibility.parse(decl.value)) {
                                 if (matched_before_pseudo) style.before_visibility = v;
                                 if (matched_after_pseudo) style.after_visibility = v;
+                            }
+                        } else if (std.ascii.eqlIgnoreCase(decl.name, "display")) {
+                            if (d := Display.parse(decl.value)) {
+                                if (matched_before_pseudo) style.before_display = d;
+                                if (matched_after_pseudo) style.after_display = d;
                             }
                         }
                     }
