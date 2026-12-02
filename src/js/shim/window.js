@@ -87,8 +87,16 @@ function installWindow(global) {
       configurable: true,
     });
   } catch (e) {}
+  const _windowEventDesc = {
+    get: function () { return typeof _currentEvent !== "undefined" ? _currentEvent : undefined; },
+    set: function (v) { _currentEvent = v; },
+    configurable: true,
+    enumerable: false,
+  };
+  try { Object.defineProperty(ActiveWindow.prototype, "event", _windowEventDesc); } catch (e) {}
   for (const _wt of [global, typeof window !== "undefined" ? window : null, typeof globalThis !== "undefined" ? globalThis : null]) {
     if (!_wt || typeof _wt !== "object") continue;
+    try { Object.defineProperty(_wt, "event", _windowEventDesc); } catch (e) {}
     try {
       Object.setPrototypeOf(_wt, ActiveWindow.prototype);
       if (Object.prototype.hasOwnProperty.call(_wt, "constructor")) {

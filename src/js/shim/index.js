@@ -2783,31 +2783,7 @@ function installShim(global) {
     }
   }
 
-  // 14. Mount window EventTarget methods and window.event own property
-  if (!Object.prototype.hasOwnProperty.call(global, "event")) {
-    Object.defineProperty(global, "event", {
-      value: undefined,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
-  }
-  if (typeof window !== "undefined" && !Object.prototype.hasOwnProperty.call(window, "event")) {
-    Object.defineProperty(window, "event", {
-      value: undefined,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
-  }
-  if (typeof globalThis !== "undefined" && !Object.prototype.hasOwnProperty.call(globalThis, "event")) {
-    Object.defineProperty(globalThis, "event", {
-      value: undefined,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
-  }
+  // 14. Mount window EventTarget methods (window.event accessor is installed in window.js)
   global.addEventListener = EventTarget.prototype.addEventListener.bind(global);
   global.removeEventListener = EventTarget.prototype.removeEventListener.bind(global);
   global.dispatchEvent = EventTarget.prototype.dispatchEvent.bind(global);

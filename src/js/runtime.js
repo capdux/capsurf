@@ -2210,6 +2210,7 @@
   const nodeListenersMap = new WeakMap();
   const hydratedHandlersMap = new WeakMap();
   const eventHandlerSlotsMap = new WeakMap();
+  let _currentEvent = undefined;
 
   function _invokeEventHandlerFn(target, eventType, fn, event) {
     if (typeof fn !== "function") return;
@@ -2614,7 +2615,7 @@
       eventState.dispatched = true;
     }
 
-    const prevWindowEvent = typeof window !== "undefined" ? window.event : undefined;
+    const prevWindowEvent = _currentEvent;
     let _postDispatchPath = null;
     let _postDispatchOrigRelated = null;
     let _postDispatchComposed = false;
@@ -2652,9 +2653,7 @@
       _postDispatchOrigRelated = origRelated;
       void origRelated;
 
-      if (typeof window !== "undefined") {
-        try { window.event = event; } catch (e) {}
-      }
+      _currentEvent = event;
       const eventTarget = (event && event._overrideTarget) ? event._overrideTarget : target;
       _postDispatchTarget = eventTarget;
       if (eventState) {
@@ -2782,6 +2781,10 @@
       }
 
       function invoke(entry, phase) {
+        const _entryInShadow = !!(entry && entry.nodeType && isShadowRootNode(getNodeRoot(entry)));
+        const _savedCurrentEvent = _currentEvent;
+        _currentEvent = _entryInShadow ? undefined : event;
+        try {
         const retargeted = retargetEventTarget(eventTarget, entry);
         const retargetedRelated = origRelated ? retargetEventTarget(origRelated, entry) : null;
         if (eventState) {
@@ -2930,6 +2933,9 @@
             }
           }
         }
+        } finally {
+          _currentEvent = _savedCurrentEvent;
+        }
       }
 
       let activatedButton = null;
@@ -3018,9 +3024,7 @@
           try { event.target = null; } catch (e) {}
         }
       }
-      if (typeof window !== "undefined") {
-        try { window.event = prevWindowEvent; } catch (e) {}
-      }
+      _currentEvent = prevWindowEvent;
     }
 
     return eventState ? !eventState.canceled : !event._canceled;
@@ -14852,6 +14856,44 @@
     global.CSSFontFaceRule = CSSFontFaceRule;
 
     // 5.11 CSSKeyframesRule & CSSKeyframeRule
+    function normalizeKeyframeKeyText(raw) {
+      const s = String(raw == null ? "" : raw).trim();
+      if (!s) return null;
+      const parts = splitTopLevelComma(s);
+      if (!parts || parts.length === 0) return null;
+      const out = [];
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i].trim();
+        if (!p) return null;
+        const low = p.toLowerCase();
+        if (low === "from") {
+          out.push("0%");
+        } else if (low === "to") {
+          out.push("100%");
+        } else {
+          const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(p);
+          if (!m) return null;
+          const num = Number(m[1]);
+          if (!(num >= 0 && num <= 100)) return null;
+          out.push(String(num) + "%");
+        }
+      }
+      return out.join(", ");
+    }
+
+    function syncKeyframesIndexed(rule) {
+      if (!rule || !rule.cssRules) return;
+      const len = rule.cssRules.length;
+      for (let i = 0; i < len; i++) {
+        rule[i] = rule.cssRules[i];
+      }
+      let extra = len;
+      while (Object.prototype.hasOwnProperty.call(rule, extra)) {
+        delete rule[extra];
+        extra++;
+      }
+    }
+
     function CSSKeyframesRule() {
       CSSRule.call(this);
       this._type = 7;
@@ -14864,16 +14906,94 @@
       get: function () { return this.cssRules.length; },
       configurable: true,
     });
+    CSSKeyframesRule.prototype.appendRule = function (ruleText) {
+      if (arguments.length === 0) {
+        throw new TypeError("Failed to execute 'appendRule': 1 argument required, but only 0 present.");
+      }
+      const split = splitStylesheetRules(String(ruleText == null ? "" : ruleText));
+      if (split.unbalanced || split.length !== 1 || split.trailingGarbage) return;
+      const p = split[0];
+      if (!p || !p.selectorText) return;
+      const normKey = normalizeKeyframeKeyText(p.selectorText);
+      if (!normKey) return;
+      const kf = new CSSKeyframeRule();
+      kf.parentRule = this;
+      kf.parentStyleSheet = this.parentStyleSheet || null;
+      kf._keyText = normKey;
+      const onMutate = this._onMutate || null;
+      const style = makeRuleStyleDeclaration(p.declText || "", "keyframe", null, onMutate);
+      style._parentRule = kf;
+      kf._style = style;
+      kf._serialize = function () {
+        const d = style.cssText;
+        return kf.keyText + (d ? " { " + d + " }" : " { }");
+      };
+      this.cssRules.push(kf);
+      syncKeyframesIndexed(this);
+      if (onMutate) onMutate();
+    };
+    CSSKeyframesRule.prototype.findRule = function (select) {
+      if (arguments.length === 0) {
+        throw new TypeError("Failed to execute 'findRule': 1 argument required, but only 0 present.");
+      }
+      const norm = normalizeKeyframeKeyText(select);
+      if (!norm) return null;
+      for (let i = this.cssRules.length - 1; i >= 0; i--) {
+        if (this.cssRules[i] && this.cssRules[i].keyText === norm) {
+          return this.cssRules[i];
+        }
+      }
+      return null;
+    };
+    CSSKeyframesRule.prototype.deleteRule = function (select) {
+      if (arguments.length === 0) {
+        throw new TypeError("Failed to execute 'deleteRule': 1 argument required, but only 0 present.");
+      }
+      const norm = normalizeKeyframeKeyText(select);
+      if (!norm) return;
+      for (let i = this.cssRules.length - 1; i >= 0; i--) {
+        if (this.cssRules[i] && this.cssRules[i].keyText === norm) {
+          const removed = this.cssRules.splice(i, 1)[0];
+          if (removed) {
+            removed.parentRule = null;
+            removed.parentStyleSheet = null;
+          }
+          syncKeyframesIndexed(this);
+          if (this._onMutate) this._onMutate();
+          return;
+        }
+      }
+    };
     markNative(CSSKeyframesRule, "CSSKeyframesRule");
     global.CSSKeyframesRule = CSSKeyframesRule;
 
     function CSSKeyframeRule() {
       CSSRule.call(this);
       this._type = 8;
-      this.keyText = "";
+      this._keyText = "";
+      this._style = null;
     }
     CSSKeyframeRule.prototype = Object.create(CSSRule.prototype);
     CSSKeyframeRule.prototype.constructor = CSSKeyframeRule;
+    Object.defineProperty(CSSKeyframeRule.prototype, "keyText", {
+      get: function () { return this._keyText || ""; },
+      set: function (v) {
+        const norm = normalizeKeyframeKeyText(v);
+        if (!norm) {
+          throw new DOMException("Failed to set the 'keyText' property on 'CSSKeyframeRule': The keyText '" + v + "' is invalid.", "SyntaxError");
+        }
+        this._keyText = norm;
+        if (this.parentRule && this.parentRule._onMutate) this.parentRule._onMutate();
+      },
+      configurable: true,
+    });
+    Object.defineProperty(CSSKeyframeRule.prototype, "style", {
+      get: function () { return this._style; },
+      set: function (v) {
+        if (this._style) this._style.cssText = String(v == null ? "" : v);
+      },
+      configurable: true,
+    });
     markNative(CSSKeyframeRule, "CSSKeyframeRule");
     global.CSSKeyframeRule = CSSKeyframeRule;
 
@@ -15880,37 +16000,30 @@
         for (let i = 0; i < children.length; i++) {
           const p = children[i];
           if (!p.selectorText) continue;
-          const kfSel = p.selectorText.trim();
-          let validKf = true;
-          const kfParts = splitTopLevelComma(kfSel);
-          for (let ki = 0; ki < kfParts.length && validKf; ki++) {
-            const toks = splitCssTokens(kfParts[ki]);
-            if (toks.length === 0) { validKf = false; break; }
-            for (let ti = 0; ti < toks.length; ti++) {
-              const pm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(toks[ti]);
-              if (pm) {
-                const pct = Number(pm[1]);
-                if (!(pct >= 0 && pct <= 100)) { validKf = false; break; }
-              }
-            }
-          }
-          if (!validKf) continue;
+          const normKey = normalizeKeyframeKeyText(p.selectorText);
+          if (!normKey) continue;
           const kf = new CSSKeyframeRule();
           kf.parentRule = rule;
           kf.parentStyleSheet = parentSheet || null;
-          kf.keyText = kfSel;
+          kf._keyText = normKey;
           const style = makeRuleStyleDeclaration(p.declText || "", "keyframe", null, onMutate);
           style._parentRule = kf;
-          kf.style = style;
+          kf._style = style;
           kf._serialize = function () {
             const d = style.cssText;
             return kf.keyText + (d ? " { " + d + " }" : " { }");
           };
           rule.cssRules.push(kf);
         }
+        syncKeyframesIndexed(rule);
         rule._serialize = function () {
           const inner = rule.cssRules.map((r) => r.cssText).join("\n  ");
-          return "@keyframes " + rule.name + (inner ? " {\n  " + inner + "\n}" : " {\n}");
+          const rawName = String(rule.name || "");
+          const lowName = rawName.toLowerCase();
+          const serializedName = (lowName === "none" || lowName === "initial" || lowName === "inherit" || lowName === "unset" || lowName === "revert" || lowName === "revert-layer")
+            ? ('"' + rawName + '"')
+            : rawName;
+          return "@keyframes " + serializedName + (inner ? " {\n  " + inner + "\n}" : " {\n}");
         };
         return rule;
       }
@@ -16061,6 +16174,7 @@
     function CSSStyleSheet(ownerNode) {
       let actualOwner = ownerNode || null;
       let initDisabled = false;
+      const isConstructed = !ownerNode || (typeof ownerNode === "object" && !ownerNode.nodeType);
       if (ownerNode && typeof ownerNode === "object" && !ownerNode.nodeType) {
         initDisabled = Boolean(ownerNode.disabled);
         actualOwner = null;
@@ -16068,6 +16182,7 @@
       const rules = [];
       _sheetState.set(this, {
         ownerNode: actualOwner,
+        _constructed: isConstructed,
         ownerRule: null,
         parentStyleSheet: null,
         title: null,
@@ -16084,7 +16199,7 @@
     CSSStyleSheet.prototype = Object.create(StyleSheet.prototype);
     CSSStyleSheet.prototype.constructor = CSSStyleSheet;
 
-    ["ownerNode", "ownerRule", "parentStyleSheet", "media", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
+    ["ownerNode", "_constructed", "ownerRule", "parentStyleSheet", "media", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
       Object.defineProperty(CSSStyleSheet.prototype, prop, {
         get: function () { return getSheetSt(this)[prop]; },
         set: function (v) { getSheetSt(this)[prop] = v; },
@@ -16274,7 +16389,11 @@
         }
         this._rules.length = 0;
         const chunks = splitStylesheetRules(text);
+        const isConstructed = Boolean(getSheetSt(this)._constructed);
         for (let i = 0; i < chunks.length; i++) {
+          if (isConstructed && (classifyRuleKind(chunks[i]) === "import" || /^\s*@import(?:\s|["'(]|$)/i.test(chunks[i].selectorText || chunks[i].cssText || ""))) {
+            continue;
+          }
           const rule = constructRule(chunks[i], this, null, () => this._remirror());
           if (rule) this._rules.push(rule);
         }
@@ -16390,6 +16509,9 @@
         throw new DOMException("Index out of bounds", "IndexSizeError");
       }
       const parsed = parseSingleRuleOrThrow(ruleText);
+      if (this.ownerNode == null && this._constructed && (parsed.kind === "import" || /^\s*@import(?:\s|["'(]|$)/i.test(String(ruleText == null ? "" : ruleText)))) {
+        throw new DOMException("Failed to execute 'insertRule' on 'CSSStyleSheet': @import rules are not allowed in constructed stylesheets.", "SyntaxError");
+      }
       const rule = constructRule(parsed, this, null, () => this._remirror());
       if (!rule) throw new DOMException("Failed to parse CSS rule", "SyntaxError");
       this._rules.splice(idx, 0, rule);
@@ -50936,8 +51058,16 @@
         configurable: true,
       });
     } catch (e) {}
+    const _windowEventDesc = {
+      get: function () { return typeof _currentEvent !== "undefined" ? _currentEvent : undefined; },
+      set: function (v) { _currentEvent = v; },
+      configurable: true,
+      enumerable: false,
+    };
+    try { Object.defineProperty(ActiveWindow.prototype, "event", _windowEventDesc); } catch (e) {}
     for (const _wt of [global, typeof window !== "undefined" ? window : null, typeof globalThis !== "undefined" ? globalThis : null]) {
       if (!_wt || typeof _wt !== "object") continue;
+      try { Object.defineProperty(_wt, "event", _windowEventDesc); } catch (e) {}
       try {
         Object.setPrototypeOf(_wt, ActiveWindow.prototype);
         if (Object.prototype.hasOwnProperty.call(_wt, "constructor")) {
@@ -78652,31 +78782,7 @@
       }
     }
 
-    // 14. Mount window EventTarget methods and window.event own property
-    if (!Object.prototype.hasOwnProperty.call(global, "event")) {
-      Object.defineProperty(global, "event", {
-        value: undefined,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
-    }
-    if (typeof window !== "undefined" && !Object.prototype.hasOwnProperty.call(window, "event")) {
-      Object.defineProperty(window, "event", {
-        value: undefined,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
-    }
-    if (typeof globalThis !== "undefined" && !Object.prototype.hasOwnProperty.call(globalThis, "event")) {
-      Object.defineProperty(globalThis, "event", {
-        value: undefined,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
-    }
+    // 14. Mount window EventTarget methods (window.event accessor is installed in window.js)
     global.addEventListener = EventTarget.prototype.addEventListener.bind(global);
     global.removeEventListener = EventTarget.prototype.removeEventListener.bind(global);
     global.dispatchEvent = EventTarget.prototype.dispatchEvent.bind(global);

@@ -5082,3 +5082,7 @@
 - `src/cdp/session.cp`, `src/js/shim/canvas2d.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `evaluateWithOptions`/`callFunctionOn` 补齐 `drainJobs()` 微任务检查点，`canvas2d.js` 增加 `__capsurf_opaque_withheld` 污点校验（`e2e/cp/batch33` 恢复 **13/13 (100% PASS)**）。
 - `test/e2e/cp/batch50/test_e2e_navigator_user_agent_data.cp`: Case 1 对齐检查 `CapSurf/` 默认 UA 标识（`e2e/cp/batch50` 达成 **15/15 (100% PASS)**）。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `pw/batch29` (**62/62**)、`pw/batch24` (**35/36**)、`e2e/cp/batch33` (**13/13**)、`e2e/cp/batch50` (**15/15**) 实测基线。
+
+## Phase 1018 (2026-12-03)
+- `src/js/shim/events/dispatch.js`, `src/js/shim/window.js`, `src/js/shim/index.js`: 定义 `window.event` configurable/non-enumerable 访问器，支持 ShadowRoot 作用域屏蔽并在 `window.onerror` 期间保留当前事件（WPT `event-global.html` 转绿）。
+- `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `CSSKeyframesRule` (`appendRule`/`findRule`/`deleteRule`/索引) 与 `CSSKeyframeRule` (`keyText`/`style` `[PutForwards=cssText]`)，以及构造 `CSSStyleSheet` `insertRule` 禁止 `@import` 校验（WPT `CSSKeyframeRule.html` 与 `CSSKeyframesRule.html` 转绿，`/css/cssom/` 56 -> 58 PASS）。

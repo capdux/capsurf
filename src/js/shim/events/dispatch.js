@@ -4,6 +4,7 @@
 const nodeListenersMap = new WeakMap();
 const hydratedHandlersMap = new WeakMap();
 const eventHandlerSlotsMap = new WeakMap();
+let _currentEvent = undefined;
 
 function _invokeEventHandlerFn(target, eventType, fn, event) {
   if (typeof fn !== "function") return;
@@ -408,7 +409,7 @@ function internalDispatch(target, event, trusted) {
     eventState.dispatched = true;
   }
 
-  const prevWindowEvent = typeof window !== "undefined" ? window.event : undefined;
+  const prevWindowEvent = _currentEvent;
   let _postDispatchPath = null;
   let _postDispatchOrigRelated = null;
   let _postDispatchComposed = false;
@@ -446,9 +447,7 @@ function internalDispatch(target, event, trusted) {
     _postDispatchOrigRelated = origRelated;
     void origRelated;
 
-    if (typeof window !== "undefined") {
-      try { window.event = event; } catch (e) {}
-    }
+    _currentEvent = event;
     const eventTarget = (event && event._overrideTarget) ? event._overrideTarget : target;
     _postDispatchTarget = eventTarget;
     if (eventState) {
@@ -576,6 +575,10 @@ function internalDispatch(target, event, trusted) {
     }
 
     function invoke(entry, phase) {
+      const _entryInShadow = !!(entry && entry.nodeType && isShadowRootNode(getNodeRoot(entry)));
+      const _savedCurrentEvent = _currentEvent;
+      _currentEvent = _entryInShadow ? undefined : event;
+      try {
       const retargeted = retargetEventTarget(eventTarget, entry);
       const retargetedRelated = origRelated ? retargetEventTarget(origRelated, entry) : null;
       if (eventState) {
@@ -724,6 +727,9 @@ function internalDispatch(target, event, trusted) {
           }
         }
       }
+      } finally {
+        _currentEvent = _savedCurrentEvent;
+      }
     }
 
     let activatedButton = null;
@@ -812,9 +818,7 @@ function internalDispatch(target, event, trusted) {
         try { event.target = null; } catch (e) {}
       }
     }
-    if (typeof window !== "undefined") {
-      try { window.event = prevWindowEvent; } catch (e) {}
-    }
+    _currentEvent = prevWindowEvent;
   }
 
   return eventState ? !eventState.canceled : !event._canceled;

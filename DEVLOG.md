@@ -3976,3 +3976,8 @@
   1. `Target.setAutoAttach` 此前仅写入 `tab_sess.target_registry.auto_attach`，而 Worker 注册与检测均读取 `getBrowserTargetRegistry()`，同步设置并在 `pumpFetchVerdicts()` 后排空 `dedicated_workers.pollCdpEvents` 后，Worker 请求拦截 Case 8 & 9 一次通过（`pw/batch24` 仅余 ServiceWorker GAP）。
   2. `Page.close()` 发送 `handleJavaScriptDialog({accept:false})` + `Target.closeTarget` 彻底消除未处理 `alert` 引起的 `serverSyncDialogHook` 死锁，`pw/batch29` 全批 **62/62 (100% PASS)**。
   3. `evaluateWithOptions`/`callFunctionOn` 补齐微任务检查点及 `canvas2d.js` `__capsurf_opaque_withheld` 污点检查，使 `e2e/cp/batch33` 恢复 **13/13 (100% PASS)**。
+
+## Phase 1018: WPT `window.event` 访问器与 `CSSKeyframesRule`/`CSSKeyframeRule` 提分
+- **技术要点**：
+  1. `internalDispatch` 通过模块级 `_currentEvent` 维护 `window.event` accessor（替代普通属性赋值），并在 ShadowRoot 边界按规范屏蔽/恢复，且在 `reportListenerError` 期间保留当前事件供 `window.onerror` 读取。
+  2. `CSSKeyframesRule` 补齐 `appendRule`/`deleteRule`/`findRule` 与索引同步，`CSSKeyframeRule` 补齐 `keyText` 校验与 `style` setter，构造样式表 `insertRule` 对 `@import` 抛出 `SyntaxError` DOMException。
