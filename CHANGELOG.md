@@ -5041,3 +5041,8 @@
 - `src/js/dom_binding.cp`：`js_document_element_from_point` 改为从 `doc.root_element` 出发的前序 DFS 遍历，使 `pw/batch29` `page_click_react` 升至 **2/3**（批次 **61/62 98.4%**）。
 - 验收 `cp_agy` `task-capsurf-20261202-pw-has-text-chain` 与 `task-capsurf-20261202-pw-aria-yaml-escape` 并 `ack`：**`pw/batch15` 达成 73/73 (100% PASS)**，`pw/batch22` 保持 **42/42 (100% PASS)**。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+## Phase 1011 (2026-12-03)
+- `src/cdp/accessibility.cp`: 保留 `link`/`a`/`area` 原始 `href` 属性、`fetchLiveState` 完整 UTF-8 编码 `<input>` `&nbsp;`、`<textarea>` 跳过文本子节点、子树文本 `>900` 不作为节点 `name`、非块级 `::before` 伪元素与相邻 `Text` 合并并修复外链样式表接收缓冲偏移。
+- `test/pw/cp/batch29/test_page_click_react.cp`: Case 1 补充空 `page.onDialog(noopDialogCb, 0)` 监听以对齐 Playwright 上游语义。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `pw/batch21` **64/69 (92.8%)**（`page_aria_snapshot` **40/41**）与 `pw/batch22` **42/42 (100% PASS)** 实测基线。

@@ -1097,7 +1097,7 @@ pub struct AXTree {
         }
         session.ctx.freeValue(val);
 
-        const js_inp = "(() => { const list = document.querySelectorAll ? document.querySelectorAll('input, textarea') : []; const res = []; for (let i = 0; i < list.length && res.length < 64; i++) { const el = list[i]; const nid = (typeof el._nid === 'number') ? el._nid : 0; if (nid <= 0) continue; const chk = el.checked ? '1' : '0'; const v = (el.value !== undefined && el.value !== null) ? String(el.value) : ''; let hex = ''; for (let j = 0; j < v.length && j < 512; j++) { const c = v.charCodeAt(j) & 0xff; hex += (c < 16 ? '0' : '') + c.toString(16); } res.push(nid + ':' + chk + ':' + hex); } return res.join('|'); })()";
+        const js_inp = "(() => { const list = document.querySelectorAll ? document.querySelectorAll('input, textarea') : []; const res = []; for (let i = 0; i < list.length && res.length < 64; i++) { const el = list[i]; const nid = (typeof el._nid === 'number') ? el._nid : 0; if (nid <= 0) continue; const chk = el.checked ? '1' : '0'; const v = (el.value !== undefined && el.value !== null) ? String(el.value) : ''; let hex = ''; for (let j = 0; j < v.length && j < 512; j++) { const cp = v.charCodeAt(j); if (cp < 0x80) { hex += (cp < 16 ? '0' : '') + cp.toString(16); } else if (cp < 0x800) { const b0 = 0xc0 | (cp >> 6); const b1 = 0x80 | (cp & 0x3f); hex += b0.toString(16) + b1.toString(16); } else if (cp >= 0xd800 && cp <= 0xdbff && j + 1 < v.length) { const cp2 = v.charCodeAt(j + 1); if (cp2 >= 0xdc00 && cp2 <= 0xdfff) { j++; const full = 0x10000 + (((cp - 0xd800) << 10) | (cp2 - 0xdc00)); const b0 = 0xf0 | (full >> 18); const b1 = 0x80 | ((full >> 12) & 0x3f); const b2 = 0x80 | ((full >> 6) & 0x3f); const b3 = 0x80 | (full & 0x3f); hex += b0.toString(16) + b1.toString(16) + b2.toString(16) + b3.toString(16); continue; } const b0 = 0xe0 | (cp >> 12); const b1 = 0x80 | ((cp >> 6) & 0x3f); const b2 = 0x80 | (cp & 0x3f); hex += b0.toString(16) + b1.toString(16) + b2.toString(16); } else { const b0 = 0xe0 | (cp >> 12); const b1 = 0x80 | ((cp >> 6) & 0x3f); const b2 = 0x80 | (cp & 0x3f); hex += b0.toString(16) + b1.toString(16) + b2.toString(16); } } res.push(nid + ':' + chk + ':' + hex); } return res.join('|'); })()";
         const val_inp = session.ctx.eval(js_inp);
         const cstr_inp = session.ctx.toCString(val_inp);
         if (cstr_inp.len > 0) {
@@ -1310,7 +1310,7 @@ pub struct AXTree {
             std.mem.eql(u8, role, "tooltip") ||
             std.mem.eql(u8, role, "treeitem")) {
             const txt = _.collectSubtreeText(doc, node.id);
-            if (txt.len > 0) return txt;
+            if (txt.len > 0 && txt.len <= 900) return txt;
         }
 
         // 5. Title fallback
@@ -1344,7 +1344,7 @@ pub struct AXTree {
             !std.mem.eql(u8, role, "document") &&
             !std.mem.eql(u8, role, "RootWebArea")) {
             const fallback_txt = _.collectSubtreeText(doc, node.id);
-            if (fallback_txt.len > 0) return fallback_txt;
+            if (fallback_txt.len > 0 && fallback_txt.len <= 900) return fallback_txt;
         }
 
         return "";
@@ -1399,7 +1399,7 @@ pub struct AXTree {
             }
             if (v := node.getAttribute("value")) return v;
             const txt = _.collectSubtreeText(doc, node.id);
-            if (txt.len > 0) return txt;
+            if (txt.len > 0 && txt.len <= 900) return txt;
         }
         if (std.ascii.eqlIgnoreCase(node.tag_name, "select")) {
             return _.findSelectedOptionText(doc, node.id);
@@ -1446,19 +1446,7 @@ pub struct AXTree {
 
         if (std.mem.eql(u8, role, "link") || std.ascii.eqlIgnoreCase(node.tag_name, "a") || std.ascii.eqlIgnoreCase(node.tag_name, "area")) {
             if (href := node.getAttribute("href")) {
-                let resolved = href;
-                if (_.root_url.len > 0) {
-                    const remain = TEXT_POOL_SIZE - _.text_pool_len;
-                    if (remain >= 256) {
-                        const start = _.text_pool_len;
-                        const res = resolveUrl(href, _.root_url, _.text_pool[start..]);
-                        if (res.len > 0) {
-                            _.text_pool_len += res.len;
-                            resolved = _.text_pool[start .. start + res.len];
-                        }
-                    }
-                }
-                node_ref.addProperty(AXProperty.create("url", AxValue.fromString("string", resolved)));
+                node_ref.addProperty(AXProperty.create("url", AxValue.fromString("string", href)));
             }
         } else if (std.ascii.eqlIgnoreCase(node.tag_name, "img")) {
             if (src := node.getAttribute("src")) {
@@ -1836,19 +1824,29 @@ pub struct AXTree {
             }
 
             // ::before pseudo-element StaticText child
+            let before_tmp: [64]u8 = [0; 64];
+            let pending_inline_before_len: usize = 0;
             const node_style_opt = if (!node_hidden && !aria_hidden) _.getNodeStyle(dom_id) else null;
             if (st := node_style_opt) {
                 if (st.has_before_content && st.before_content_len > 0) {
                     const before_hidden = (st.before_visibility != null && st.before_visibility.? == Visibility.Hidden) ||
                         (st.before_display != null && st.before_display.?.is_keyword && st.before_display.?.keyword == DisplayKeyword.None);
                     if (!before_hidden) {
-                        _.addPseudoTextNode(ax_idx, dom_id, "before", st.before_content_buf[0..st.before_content_len], frame_id);
+                        const before_is_block = st.before_display != null && !st.before_display.?.is_keyword && st.before_display.?.pair.outside == DisplayOutside.Block;
+                        if (before_is_block) {
+                            _.addPseudoTextNode(ax_idx, dom_id, "before", st.before_content_buf[0..st.before_content_len], frame_id);
+                        } else {
+                            const blen = @min(st.before_content_len, before_tmp.len);
+                            @memcpy(before_tmp[0..blen], st.before_content_buf[0..blen]);
+                            pending_inline_before_len = blen;
+                        }
                     }
                 }
             }
 
             // Recurse children (closed <details> only exposes its first <summary> child; shadow hosts & <slot> expand effective children)
             const is_closed_details = std.ascii.eqlIgnoreCase(node.tag_name, "details") && node.getAttribute("open") == null;
+            const is_textarea = std.ascii.eqlIgnoreCase(node.tag_name, "textarea");
             let seen_summary = false;
             let eff_kids: std.ArrayListUnmanaged(NodeId) = .empty;
             defer eff_kids.deinit(std.heap.page_allocator);
@@ -1856,7 +1854,9 @@ pub struct AXTree {
             for (child_id of eff_kids.items) {
                 if (c_node := doc.getNode(child_id)) {
                     let skip_child = false;
-                    if (is_closed_details) {
+                    if (is_textarea && c_node.node_type == NodeType.Text) {
+                        skip_child = true;
+                    } else if (is_closed_details) {
                         if (!seen_summary && c_node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(c_node.tag_name, "summary")) {
                             seen_summary = true;
                         } else {
@@ -1868,10 +1868,55 @@ pub struct AXTree {
                             _.owned_by[@as(usize, child_id)] != NULL_NODE &&
                             _.owned_by[@as(usize, child_id)] != dom_id;
                         if (!is_reowned) {
+                            if (pending_inline_before_len > 0) {
+                                if (c_node.node_type == NodeType.Text) {
+                                    const trimmed_t = std.mem.trim(u8, c_node.text_content, " \t\r\n");
+                                    if (trimmed_t.len > 0) {
+                                        if (!isWhitespaceByte(c_node.text_content[0])) {
+                                            const total_len = pending_inline_before_len + trimmed_t.len;
+                                            const remain = TEXT_POOL_SIZE - _.text_pool_len;
+                                            if (total_len <= remain) {
+                                                const start = _.text_pool_len;
+                                                @memcpy(_.text_pool[start .. start + pending_inline_before_len], before_tmp[0..pending_inline_before_len]);
+                                                @memcpy(_.text_pool[start + pending_inline_before_len .. start + total_len], trimmed_t);
+                                                _.text_pool_len += total_len;
+                                                const combined_txt = _.text_pool[start .. start + total_len];
+                                                if (c_ax_idx := _.allocNode()) {
+                                                    const cid_str = std.fmt.bufPrint(_.getIdBuffer(c_ax_idx), "{d}", .{child_id}) catch "0";
+                                                    _.nodes[c_ax_idx].node_id = cid_str;
+                                                    _.nodes[c_ax_idx].backend_dom_node_id = child_id;
+                                                    _.nodes[c_ax_idx].frame_id = frame_id;
+                                                    _.nodes[c_ax_idx].parent_id = _.nodes[ax_idx].node_id;
+                                                    if (node_hidden || vis_hidden) {
+                                                        _.nodes[c_ax_idx].ignored = true;
+                                                        _.nodes[c_ax_idx].ignored_reason = if (aria_hidden) "ariaHiddenSubtree" else "notRendered";
+                                                        _.nodes[c_ax_idx].role = AxValue.fromRole("none", true);
+                                                    } else {
+                                                        _.nodes[c_ax_idx].ignored = false;
+                                                        _.nodes[c_ax_idx].role = AxValue.fromRole("StaticText", true);
+                                                        _.nodes[c_ax_idx].name = AxValue.fromComputedString(combined_txt);
+                                                    }
+                                                    _.nodes[ax_idx].addChildId(cid_str);
+                                                }
+                                                pending_inline_before_len = 0;
+                                                continue;
+                                            }
+                                        }
+                                        _.addPseudoTextNode(ax_idx, dom_id, "before", before_tmp[0..pending_inline_before_len], frame_id);
+                                        pending_inline_before_len = 0;
+                                    }
+                                } else {
+                                    _.addPseudoTextNode(ax_idx, dom_id, "before", before_tmp[0..pending_inline_before_len], frame_id);
+                                    pending_inline_before_len = 0;
+                                }
+                            }
                             * = _.buildNode(doc, child_id, ax_idx, frame_id, node_hidden, aria_hidden, vis_hidden, in_layout_table);
                         }
                     }
                 }
+            }
+            if (pending_inline_before_len > 0) {
+                _.addPseudoTextNode(ax_idx, dom_id, "before", before_tmp[0..pending_inline_before_len], frame_id);
             }
 
             // ::after pseudo-element StaticText child
@@ -1986,12 +2031,19 @@ pub struct AXTree {
                         const rel_a = sn.getAttribute("rel") ?? "";
                         const href_a = sn.getAttribute("href") ?? "";
                         if (std.ascii.eqlIgnoreCase(rel_a, "stylesheet") && href_a.len > 0 && css_len + 2 < cb.len) {
-                            const ext_text = fetchExternalStylesheet(session, href_a, cb[css_len..]);
-                            if (ext_text.len > 0) {
-                                css_len += ext_text.len;
-                                if (css_len < cb.len) {
-                                    cb[css_len] = '\n';
-                                    css_len += 1;
+                            if (ext_buf := (session.allocator.alloc(u8, 65536) catch null)) {
+                                defer session.allocator.free(ext_buf);
+                                const ext_text = fetchExternalStylesheet(session, href_a, ext_buf);
+                                if (ext_text.len > 0) {
+                                    const copy_len = @min(ext_text.len, cb.len - css_len);
+                                    if (copy_len > 0) {
+                                        @memcpy(cb[css_len .. css_len + copy_len], ext_text[0..copy_len]);
+                                        css_len += copy_len;
+                                    }
+                                    if (css_len < cb.len) {
+                                        cb[css_len] = '\n';
+                                        css_len += 1;
+                                    }
                                 }
                             }
                         }

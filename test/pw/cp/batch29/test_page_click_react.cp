@@ -1,4 +1,4 @@
-import { chromium, Browser, Page, LaunchOptions, GotoOptions, ClickOptions, PlaywrightError } from "playwright";
+import { chromium, Browser, Page, Dialog, LaunchOptions, GotoOptions, ClickOptions, PlaywrightError } from "playwright";
 import { MiniHttpServer } from "./mini_http";
 
 pub struct SuiteResult {
@@ -14,6 +14,11 @@ fn shouldRunCase(filter: []const u8, name: []const u8): bool {
 
 fn evalContains(res: []const u8, needle: []const u8): bool {
     return std.mem.indexOf(u8, res, "exceptionDetails") == null && std.mem.indexOf(u8, res, needle) != null;
+}
+
+fn noopDialogCb(ctx: usize, dialog: *Dialog) {
+    * = ctx;
+    * = dialog;
 }
 
 fn checkCase(passed: *u32, failed: *u32, name: []const u8, ok: bool) {
@@ -59,6 +64,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     if (shouldRunCase(case_filter, "should timeout when click opens alert")) {
         const page: *Page = browser.newPage() catch return SuiteResult{};
         defer page.close();
+        page.onDialog(noopDialogCb, 0);
         page.setContent("<div onclick='window.alert(123)'>Click me</div>") catch {};
         let timed_out = false;
         page.clickWithOptions("div", ClickOptions{ timeout_ms: 800 }) catch |e| {

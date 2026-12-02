@@ -3937,3 +3937,9 @@
 ### Phase 1010 (2026-12-02)
 - **`elementFromPoint` 前序 DFS 与 React 节点复用命中**：`js_document_element_from_point` 此前按 `nid` 分配顺序线性扫描，遇到 React 先建子节点再挂载父容器时返回最后一个子孙；改为 DOM 树前序 DFS 后，后序/深层子节点正确优先于父容器命中，`page_click_react` `recycled on hover` 转绿。
 - **`pw/batch15` 73/73 全绿收口**：配合 `cp_agy` 移除 `emitSegmentMatchesJs` `:has-text(...)` 抢先截断分支，`queryselector` (17/17)、`selectors_css` (27/27)、`selectors_text` (22/22)、`wheel` (7/7) 全批 **73/73 (100% PASS)**。
+
+## Phase 1011: `page_aria_snapshot` 40/41 与 `pw/batch21` 64/69 闭环
+- **技术要点**：
+  1. `accessibility.cp` 中 `<input>` 实时值通过 JS 十六进制传回时，`charCodeAt(j) & 0xff` 会把 `&nbsp;` (`U+00A0`) 截断为非法单字节 `0xA0`，改为完整 UTF-8 编码即可无损还原。
+  2. `buildFromDoc` 调用 `fetchExternalStylesheet` 时改用独立 `65536` 字节接收缓冲再 `@memcpy` 拼接，避免 `HttpLoader.fetchDocument` 返回切片偏移导致的外部 CSS 丢失（直接修复 `content: "\eab2"` 伪元素图标测试）。
+  3. 同步吸收 Auditor B 对 `pw/batch7`、`pw/batch13`、`pw/batch18`、`pw/batch20` 与 `pw/batch24` 的诊断结果，投递 `task-capsurf-20261202-pw-eh-tostring-waitforfn`，并将 `pw/batch24/test_interception.cp` 3 处 `src/` 缺陷转入 Phase 1012。
