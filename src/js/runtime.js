@@ -16222,8 +16222,10 @@
       }
     };
 
+    const _reparsingSheets = new WeakSet();
+
     CSSStyleSheet.prototype._reparseText = function (text) {
-      this._reparsing = true;
+      _reparsingSheets.add(this);
       try {
         for (let i = 0; i < this._rules.length; i++) {
           const r = this._rules[i];
@@ -16241,7 +16243,7 @@
         this._lastParsedText = text;
         this._cascadeCssText = text;
       } finally {
-        this._reparsing = false;
+        _reparsingSheets.delete(this);
       }
     };
 
@@ -16298,7 +16300,7 @@
     }
 
     CSSStyleSheet.prototype._remirror = function () {
-      if (this._reparsing) return;
+      if (_reparsingSheets.has(this)) return;
       const text = this._rules.map((r) => r.cssText).join("\n");
       this._cascadeCssText = text;
       if (!this.ownerNode) {

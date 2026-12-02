@@ -1483,10 +1483,13 @@ pub struct HttpLoader {
 
         // 9. Inspect headers for Set-Cookie & Location
         const header_end = std.mem.indexOf(u8, raw_resp, "\r\n\r\n");
-        const wire_hdrs_len: usize = if (header_end != null) header_end.? + 4 else raw_resp.len;
-        const wire_bdy_len: usize = if (header_end != null && total_read >= header_end.? + 4) total_read - (header_end.? + 4) else 0;
+        if (header_end == null) {
+            return error.TruncatedHttpResponse;
+        }
+        const wire_hdrs_len: usize = header_end.? + 4;
+        const wire_bdy_len: usize = if (total_read >= header_end.? + 4) total_read - (header_end.? + 4) else 0;
         const resp_headers_text = session.allocator.dupe(u8, raw_resp[0..wire_hdrs_len]) catch "";
-        const headers_part = if (header_end != null) raw_resp[0..header_end.?] else raw_resp;
+        const headers_part = raw_resp[0..header_end.?];
         const raw_headers_body = if (first_crlf != null && first_crlf.? + 2 <= headers_part.len) headers_part[first_crlf.? + 2 ..] else "";
         const duped_headers = if (raw_headers_body.len > 0) (session.allocator.dupe(u8, raw_headers_body) catch "") else "";
 

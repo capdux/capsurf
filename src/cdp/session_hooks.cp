@@ -400,6 +400,7 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
             const buf = std.heap.c_allocator.alloc(u8, 524288) catch return jsNull();
             defer std.heap.c_allocator.free(buf);
             const n = hook(sess_ptr, url, buf);
+            if (n == -2) return jsUndefined();
             if (n < 0) return jsNull();
             return JS_NewStringLen(ctx, buf.ptr, @as(usize, @intCast(n)));
         }
@@ -4388,7 +4389,8 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    if (typeof g.__capsurf_http_get === 'function') {\n" ++
     "      Promise.resolve().then(function() {\n" ++
     "        var code = g.__capsurf_http_get(absUrl);\n" ++
-    "        if (code === null || code === undefined) { fireScriptEvent(node, 'error'); return; }\n" ++
+    "        if (code === undefined) { return; }\n" ++
+    "        if (code === null) { fireScriptEvent(node, 'error'); return; }\n" ++
     "        evalClassicCode(node, String(code), false);\n" ++
     "        fireScriptEvent(node, 'load');\n" ++
     "      });\n" ++

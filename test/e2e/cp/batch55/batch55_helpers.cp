@@ -399,10 +399,22 @@ pub struct CdpClient {
     }
 
     fn setContent(*_, html: []const u8): bool {
+        let fid_buf: [128]u8 = undefined;
+        let frame_id: []const u8 = _.targetId();
+        const ft_res = _.send("Page.getFrameTree", "{}") catch "";
+        if (ft_res.len > 0) {
+            if (fid := extractJsonString(ft_res, "id")) {
+                const n = @min(fid.len, fid_buf.len);
+                @memcpy(fid_buf[0..n], fid[0..n]);
+                frame_id = fid_buf[0..n];
+            }
+            _.alloc.free(ft_res);
+        }
+
         let buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(_.alloc);
         buf.appendSlice(_.alloc, "{\"frameId\":\"") catch return false;
-        appendJsonEscaped(_.alloc, *buf, _.targetId()) catch return false;
+        appendJsonEscaped(_.alloc, *buf, frame_id) catch return false;
         buf.appendSlice(_.alloc, "\",\"html\":\"") catch return false;
         appendJsonEscaped(_.alloc, *buf, html) catch return false;
         buf.appendSlice(_.alloc, "\"}") catch return false;

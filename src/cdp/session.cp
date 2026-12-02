@@ -84,6 +84,7 @@ fn sessionHttpGetHook(session_ptr: *void, url: []const u8, out_buf: []u8): i64 {
     } else {
         fetch_res = HttpLoader.fetchDocumentWithReferrerType(sess, url, out_buf, 0, sess.url, "Other") catch |e| {
             recordPendingFetchFailedWithError(url, mapSubresourceErrorText(@errorName(e)));
+            if (e == error.TruncatedHttpResponse) return -2;
             return -1;
         };
     }

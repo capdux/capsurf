@@ -4868,3 +4868,10 @@
 - `src/js/shim/index.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：从 `SUPPORTED_EDITING_COMMANDS` 移除 `"copy"`（`exec_command` **1/1**，`batch32/` **8/8 100% PASS**）。
 - `test/e2e/cp/batch55/batch55_helpers.cp`、`test/e2e/cp/batch55/test_e2e_raf_overrun_frame_gap.cp`：对齐 `launchInitialTarget` + `setContent` + `params` 数字 `sessionId` 提取。
 - `GEMINI.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：固化第 11.25 节（3h 自检 #4）并同步更新基线与日志。
+
+### Phase 984 (2026-12-02)
+- `test/e2e/cp/batch55/batch55_helpers.cp`：`CdpClient.setContent` 先通过 `Page.getFrameTree` 提取 `frameTree.frame.id` 传入 `Page.setDocumentContent`，使 `e2e/batch55` `raf_overrun_frame_gap` **1/1**（`batch55/` **19/19 100% PASS**）。
+- `src/cdp/server.cp`：为 `pending_fetch_nav_active` 增加 5s 超时期限（`pending_fetch_nav_deadline_ms`），超时自动标记 `Continue` 并恢复 `dispatchCdpCommand`，使 `e2e/batch83` `interception_abandoned_park` **2/2 PASS**。
+- `src/js/shim/cssom.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：将 `CSSStyleSheet._reparsing` 迁入 `_reparsingSheets` `WeakSet`，消除平台对象自有属性泄漏，使 `e2e/batch83` `interface_own_properties` **1/1 PASS**（`batch83/` **4/5 PASS**）。
+- `src/net/http_loader.cp`、`src/cdp/session.cp`、`src/cdp/session_hooks.cp`：对无 `\r\n\r\n` 的半截响应返回 `error.TruncatedHttpResponse`（映射为 `undefined`），防止误触发 `load`。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线（含 `batch60/` **8/8 100% PASS**）与日志。

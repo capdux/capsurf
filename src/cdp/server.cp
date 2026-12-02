@@ -176,6 +176,7 @@ pub struct PendingNavState {
     pending_nav_tid_buf: [64]u8 = [0; 64],
     pending_nav_tid_len: usize = 0,
     pending_fetch_nav_active: bool = false,
+    pending_fetch_nav_deadline_ms: i64 = 0,
     pending_fetch_nav_payload_buf: [4096]u8 = [0; 4096],
     pending_fetch_nav_payload_len: usize = 0,
     pending_fetch_nav_req_id_buf: [64]u8 = [0; 64],
@@ -191,6 +192,7 @@ pub struct PendingNavState {
         _.pending_nav_sid_len = 0;
         _.pending_nav_tid_len = 0;
         _.pending_fetch_nav_active = false;
+        _.pending_fetch_nav_deadline_ms = 0;
         _.pending_fetch_nav_payload_len = 0;
         _.pending_fetch_nav_req_id_len = 0;
         _.pending_eval_count = 0;
@@ -2941,6 +2943,16 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 }
                 nav_state.pending_eval_count = 0;
             }
+            if (nav_state.pending_fetch_nav_active && loop_now_ms >= nav_state.pending_fetch_nav_deadline_ms) {
+                nav_state.pending_fetch_nav_active = false;
+                const fnav_req = CdpRequest.parse(nav_state.pending_fetch_nav_payload_buf[0..nav_state.pending_fetch_nav_payload_len]);
+                const fnav_sess = _.resolveSessionForRequest(fnav_req);
+                const req_id = nav_state.pending_fetch_nav_req_id_buf[0..nav_state.pending_fetch_nav_req_id_len];
+                if (p := fnav_sess.fetch_state.findParked(req_id)) {
+                    p.verdict = InterceptVerdict.Continue;
+                }
+                _.dispatchCdpCommand(cur_active_fd, fnav_req, pending_promises, nav_state) catch break;
+            }
 
             if (pending_initial_url.len > 0) {
                 const init_u = pending_initial_url;
@@ -3611,6 +3623,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                             const rlen = @min(req_id.len, nav_state.pending_fetch_nav_req_id_buf.len);
                             @memcpy(nav_state.pending_fetch_nav_req_id_buf[0..rlen], req_id[0..rlen]);
                             nav_state.pending_fetch_nav_req_id_len = rlen;
+                            nav_state.pending_fetch_nav_deadline_ms = serverNowMs() + 5000;
                             nav_state.pending_fetch_nav_active = true;
                             return true;
                         }

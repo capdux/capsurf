@@ -3822,3 +3822,8 @@
 - **CDP 鼠标拖拽合并与相对位移 (`movementX`/`movementY`)**：`Input.dispatchMouseEvent` 在 `type === "mouseMoved"` 且未显式传 `buttons`、当前已有按下键位时，先缓存最新 `pending_drag_move` 并在下一次非合并鼠标事件或其它 CDP 命令（`CdpDispatcher.dispatchInner`）前刷新；同时 `dispatchMouseDomEvent` 仅对 `mousemove` 计算相对上一已派发鼠标坐标的整数差值，对 `mousedown`/`mouseup` 保持 `[0,0]` 并更新锚点。
 - **`Runtime.removeBinding` 与异常堆栈对齐**：`removeBinding` 需保留 `typeof window[name] === "function"` 的 no-op 桩而非 `delete`，`formatCdpException` 需附带 `exc.stack` 以匹配 Chrome 异常描述格式。
 - **无剪贴板环境下 `execCommand("copy")` 语义**：从 `SUPPORTED_EDITING_COMMANDS` 移除 `"copy"` 后，`execCommand("copy")` 与 `queryCommandSupported("copy")` 均按无剪贴板权限期望返回 `false`。
+
+### Phase 984 (2026-12-02)
+- **`Page.setDocumentContent` 主帧 ID 对齐**：`CdpClient.launchInitialTarget` 连接初始目标时，`targetId`（`capsurf-target-001`）与 `frameId`（`capsurf-frame-001`）不同；`setContent` 需先查 `Page.getFrameTree` 的 `frameTree.frame.id`，否则会误入 `setChildFrameDocumentContent` 失败。
+- **被遗弃拦截请求的导航超时自动续行**：`Fetch.enable` 下未收到应答的 `Fetch.requestPaused` 在 `server.cp` 5s 超时后自动置 `Continue` 并继续派发挂起的 `Page.navigate`，避免页面永久卡死。
+- **`CSSStyleSheet` 自有属性洁净度**：将 `_reparsing` 内部状态由实例属性迁入 `_reparsingSheets` `WeakSet` 后，`Object.getOwnPropertyNames(sheet)` 保持为空，满足 WebIDL 平台对象无自有属性约束。
