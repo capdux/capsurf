@@ -15,7 +15,7 @@ import { getMilliTimestamp } from "../js/dom_binding.cp";
 import { Base64 } from "cap:encoding";
 import { ScreencastHandler, formatScreencastFrameParams } from "./screencast.cp";
 import { SceneStreamManager, MSG_SCENE, MSG_PARTIAL, SCENE_ENVELOPE_HEADER_BYTES, SCENE_PARTIAL_HEADER_BYTES } from "./scene_stream.cp";
-import { SceneHostManifest, formatManifestJson } from "./scene_host.cp";
+import { SceneHostManifest, formatManifestJson, SCENE_HOST_WASM_BYTES, getDeployedManifest } from "./scene_host.cp";
 import { encodeRgbaRectToPng } from "../render/painter.cp";
 import { registerDialogHook, registerWorkerContextHook } from "./session_hooks.cp";
 import { DedicatedWorkerPool } from "./workers.cp";
@@ -1575,9 +1575,10 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         if (n <= 0) return;
         const req_str = req_buf[0..@as(usize, @intCast(n))];
 
-        // Check if WebSocket Upgrade request
-        if (findHeaderCaseInsensitive(req_str, "upgrade: websocket") != null or
-            (findHeaderCaseInsensitive(req_str, "upgrade") != null and findHeaderCaseInsensitive(req_str, "websocket") != null))
+        // Check if WebSocket Upgrade request (only allow /devtools/* and / paths)
+        if ((findHeaderCaseInsensitive(req_str, "upgrade: websocket") != null or
+            (findHeaderCaseInsensitive(req_str, "upgrade") != null and findHeaderCaseInsensitive(req_str, "websocket") != null)) &&
+            isAllowedWsUpgradePath(req_str))
         {
             close_on_exit = false;
             _.handleWebSocketUpgrade(client_fd, req_str)? ;
@@ -1635,15 +1636,52 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
 
         // 1b. /rbi/scene_host.json
         if (std.mem.eql(u8, path, "/rbi/scene_host.json")) {
+            let sha_buf: [64]u8 = undefined;
+            const manifest = getDeployedManifest(&sha_buf);
             let m_buf: [512]u8 = [0; 512];
-            const manifest = SceneHostManifest{
-                sha256: "0000000000000000000000000000000000000000000000000000000000000000",
-                total_bytes: 1024,
-                retained_frames: true,
-            };
             const m_json = formatManifestJson(manifest, &m_buf);
             sendHttpResponse(client_fd, "200 OK", "application/json; charset=utf-8", m_json)?;
             return;
+        }
+
+        // 1c. /rbi/scene_host.wasm
+        if (std.mem.eql(u8, path, "/rbi/scene_host.wasm")) {
+            sendHttpResponse(client_fd, "200 OK", "application/wasm", &SCENE_HOST_WASM_BYTES)?;
+            return;
+        }
+
+        // 1d. /rbi/fonts/<name>
+        if (std.mem.startsWith(u8, path, "/rbi/fonts/") && path.len > "/rbi/fonts/".len) {
+            const fname = path["/rbi/fonts/".len..];
+            if (std.mem.indexOf(u8, fname, "..") == null && std.mem.indexOfScalar(u8, fname, '/') == null) {
+                let fpath_buf: [512]u8 = [0; 512];
+                const fpath = std.fmt.bufPrint(&fpath_buf, "vendor/kitesurf/packages/engine/public/fonts/{s}", .{fname}) catch "";
+                if (fpath.len > 0) {
+                    if (tmp_buf := std.heap.c_allocator.alloc(u8, 4 * 1024 * 1024) catch null) {
+                        defer std.heap.c_allocator.free(tmp_buf);
+                        if (f_bytes := MockFixtures.readFileContent(fpath, tmp_buf)) {
+                            let h: u64 = 14695981039346656037;
+                            let hi: usize = 0;
+                            const step = @max(@as(usize, 1), f_bytes.len / 256);
+                            while (hi < f_bytes.len) : (hi += step) {
+                                h ^= @as(u64, f_bytes[hi]);
+                                h *%= 1099511628211;
+                            }
+                            let etag_buf: [64]u8 = [0; 64];
+                            const etag = std.fmt.bufPrint(&etag_buf, "\"{d}-{x}\"", .{ f_bytes.len, h }) catch "\"v1\"";
+                            if (inm := CdpServer.extractHttpHeader(req, "If-None-Match")) {
+                                const trimmed = std.mem.trim(u8, inm, " \t\r\n");
+                                if (std.mem.eql(u8, trimmed, etag)) {
+                                    sendHttpResponseWithEtag(client_fd, "304 Not Modified", "font/ttf", etag, "")?;
+                                    return;
+                                }
+                            }
+                            sendHttpResponseWithEtag(client_fd, "200 OK", "font/ttf", etag, f_bytes)?;
+                            return;
+                        }
+                    }
+                }
+            }
         }
 
         // 2. /json/protocol (must be matched before /json)
@@ -1974,8 +2012,9 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             return;
         }
         const extra_req = extra_buf[0..@as(usize, @intCast(en))];
-        const is_ws = findHeaderCaseInsensitive(extra_req, "upgrade: websocket") != null ||
-            (findHeaderCaseInsensitive(extra_req, "upgrade") != null && findHeaderCaseInsensitive(extra_req, "websocket") != null);
+        const is_ws = (findHeaderCaseInsensitive(extra_req, "upgrade: websocket") != null ||
+            (findHeaderCaseInsensitive(extra_req, "upgrade") != null && findHeaderCaseInsensitive(extra_req, "websocket") != null)) &&
+            isAllowedWsUpgradePath(extra_req);
         if (is_ws) {
             if (!CdpServer.isAllowedWsOrigin(extra_req)) {
                 sendHttpResponse(extra_fd, "403 Forbidden", "text/plain", "Forbidden") catch {};
@@ -2596,10 +2635,10 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         }
     }
 
-    fn pumpScreencastFrame(*_, client_fd: i32, now_ms: i64): bool! {
-        if (!_.session.has_document) return false;
-        if (!_.session.screencast_handler.canSendFrame()) return false;
-        if (!_.session.screencast_handler.isIntervalElapsed(now_ms)) return false;
+    static fn pumpScreencastFrameForSession(client_fd: i32, sess: *CdpPageSession, now_ms: i64): bool! {
+        if (!sess.has_document) return false;
+        if (!sess.screencast_handler.canSendFrame()) return false;
+        if (!sess.screencast_handler.isIntervalElapsed(now_ms)) return false;
 
         let raf_buf: [128]u8 = [0; 128];
         const raf_js = std.fmt.bufPrint(
@@ -2608,36 +2647,36 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             .{now_ms},
         ) catch "";
         if (raf_js.len > 0) {
-            const rv = _.session.ctx.eval(raf_js);
-            _.session.ctx.freeValue(rv);
-            _.session.ctx.drainJobs();
+            const rv = sess.ctx.eval(raf_js);
+            sess.ctx.freeValue(rv);
+            sess.ctx.drainJobs();
         }
 
         let sx: f32 = 0.0;
         let sy: f32 = 0.0;
         let cw: f32 = 0.0;
         let ch: f32 = 0.0;
-        _.session.updateLayoutMetrics(&sx, &sy, &cw, &ch);
+        sess.updateLayoutMetrics(&sx, &sy, &cw, &ch);
 
-        const st = _.session.screencast_handler.getState();
-        const vw: u32 = if (_.session.viewport_width > 0.0) @as(u32, @intFromFloat(_.session.viewport_width)) else 1280;
-        const vh: u32 = if (_.session.viewport_height > 0.0) @as(u32, @intFromFloat(_.session.viewport_height)) else 720;
+        const st = sess.screencast_handler.getState();
+        const vw: u32 = if (sess.viewport_width > 0.0) @as(u32, @intFromFloat(sess.viewport_width)) else 1280;
+        const vh: u32 = if (sess.viewport_height > 0.0) @as(u32, @intFromFloat(sess.viewport_height)) else 720;
 
-        const png_bytes = _.session.captureScreencastFrame(st.max_width, st.max_height) catch return false;
-        defer _.session.allocator.free(png_bytes);
+        const png_bytes = sess.captureScreencastFrame(st.max_width, st.max_height) catch return false;
+        defer sess.allocator.free(png_bytes);
 
         const sx_i: i64 = @as(i64, @intFromFloat(sx));
         const sy_i: i64 = @as(i64, @intFromFloat(sy));
         const frame_hash = ScreencastHandler.computeFrameHash(png_bytes);
-        if (_.session.screencast_handler.shouldSkipIdleFrame(frame_hash, vw, vh, sx_i, sy_i)) {
-            if (_.session.frames_rendered > 0) _.session.frames_rendered -= 1;
+        if (sess.screencast_handler.shouldSkipIdleFrame(frame_hash, vw, vh, sx_i, sy_i)) {
+            if (sess.frames_rendered > 0) sess.frames_rendered -= 1;
             return false;
         }
 
-        const b64_str = Base64.encodeAlloc(_.session.allocator, png_bytes) catch return false;
-        defer _.session.allocator.free(b64_str);
+        const b64_str = Base64.encodeAlloc(sess.allocator, png_bytes) catch return false;
+        defer sess.allocator.free(b64_str);
 
-        const seq = _.session.screencast_handler.nextFrameSeq();
+        const seq = sess.screencast_handler.nextFrameSeq();
         const ts_sec = @as(f64, @floatFromInt(now_ms)) / 1000.0;
         const params_buf = std.heap.c_allocator.alloc(u8, b64_str.len + 512) catch return false;
         defer std.heap.c_allocator.free(params_buf);
@@ -2645,15 +2684,33 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         if (params_json := formatScreencastFrameParams(seq, b64_str, st.max_width, st.max_height, sx, sy, ts_sec, params_buf)) {
             let evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
             evts[0] = CdpEvent.create("Page.screencastFrame", params_json);
-            const owner = _.session.screencast_handler.getOwnerSession();
-            if (owner.len > 0 && !std.mem.eql(u8, owner, _.session.target_id)) {
+            const owner = sess.screencast_handler.getOwnerSession();
+            if (owner.len > 0 && !std.mem.eql(u8, owner, sess.target_id)) {
                 evts[0].session_id = owner;
             }
             emitCdpEventsToFd(client_fd, &evts, 1)?;
-            _.session.screencast_handler.recordSentFrame(frame_hash, vw, vh, sx_i, sy_i, now_ms);
+            sess.screencast_handler.recordSentFrame(frame_hash, vw, vh, sx_i, sy_i, now_ms);
             return true;
         }
         return false;
+    }
+
+    fn pumpScreencastFrame(*_, client_fd: i32, now_ms: i64): bool! {
+        let did_any = false;
+        if (CdpServer.pumpScreencastFrameForSession(client_fd, _.session, now_ms) catch false) {
+            did_any = true;
+        }
+        let ti: usize = 0;
+        while (ti < MAX_TAB_SESSIONS) : (ti += 1) {
+            if (_.tab_sessions[ti].active) {
+                if (tsess := _.tab_sessions[ti].page_session) {
+                    if (CdpServer.pumpScreencastFrameForSession(client_fd, tsess, now_ms) catch false) {
+                        did_any = true;
+                    }
+                }
+            }
+        }
+        return did_any;
     }
 
     static fn pumpSceneStreamFrameForSession(
@@ -3395,10 +3452,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                         }
                     }
                 }
-                let did_pump_main_sc = false;
-                if (_.session.has_document && _.session.screencast_handler.canSendFrame()) {
-                    did_pump_main_sc = _.pumpScreencastFrame(cur_active_fd, tick_now_ms) catch false;
-                }
+                const did_pump_main_sc = _.pumpScreencastFrame(cur_active_fd, tick_now_ms) catch false;
                 _.pumpAllSceneStreams(cur_active_fd, tick_now_ms, did_pump_main_sc) catch {};
                 if (pr == 0) continue;
             }
@@ -3710,14 +3764,23 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     return false;
                 }
                 const post_now_ms = serverNowMs();
-                let did_post_sc = false;
-                if (_.session.has_document && _.session.screencast_handler.canSendFrame()) {
-                    if (!std.mem.eql(u8, cdp_req.method, "Page.startScreencast")) {
+                if (!std.mem.eql(u8, cdp_req.method, "Page.startScreencast")) {
+                    if (_.session.has_document && _.session.screencast_handler.canSendFrame()) {
                         _.setActiveDialogSessionId("");
                         _.session.pumpTimers();
                     }
-                    did_post_sc = _.pumpScreencastFrame(client_fd, post_now_ms) catch false;
+                    let sti: usize = 0;
+                    while (sti < MAX_TAB_SESSIONS) : (sti += 1) {
+                        if (_.tab_sessions[sti].active) {
+                            if (tsess := _.tab_sessions[sti].page_session) {
+                                if (tsess.has_document && tsess.screencast_handler.canSendFrame()) {
+                                    tsess.pumpTimers();
+                                }
+                            }
+                        }
+                    }
                 }
+                const did_post_sc = _.pumpScreencastFrame(client_fd, post_now_ms) catch false;
                 _.pumpAllSceneStreams(client_fd, post_now_ms, did_post_sc)?;
                 return true;
     }
@@ -3750,7 +3813,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             params_raw: params_raw,
             session_id: sid,
         };
-        * = CdpDispatcher.dispatch(_.session, synth_req, res_buf, &events, &event_count);
+        * = CdpDispatcher.dispatch(_.resolveSessionForRequest(synth_req), synth_req, res_buf, &events, &event_count);
         let ei: usize = 0;
         while (ei < event_count) : (ei += 1) {
             if (events[ei].session_id.len == 0 && sid.len > 0 &&
@@ -4200,6 +4263,54 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                 _.deinitTabSessionByKey(req.session_id);
             }
         }
+    }
+}
+
+fn isAllowedWsUpgradePath(req: []const u8): bool {
+    let req_line = req;
+    if (crlf := std.mem.indexOf(u8, req, "\r\n")) {
+        req_line = req[0..crlf];
+    }
+    let target: []const u8 = "/";
+    if (sp1 := std.mem.indexOfScalar(u8, req_line, ' ')) {
+        const after_m = req_line[sp1 + 1..];
+        if (sp2 := std.mem.indexOfScalar(u8, after_m, ' ')) {
+            target = after_m[0..sp2];
+        } else {
+            target = after_m;
+        }
+    }
+    let path = target;
+    if (q_idx := std.mem.indexOfScalar(u8, target, '?')) {
+        path = target[0..q_idx];
+    }
+    return std.mem.startsWith(u8, path, "/devtools/") || std.mem.eql(u8, path, "/");
+}
+
+fn sendHttpResponseWithEtag(client_fd: i32, status: []const u8, content_type: []const u8, etag: []const u8, body: []const u8)! {
+    let hdr_buf: [1024]u8 = [0; 1024];
+    const hdr = if (body.len == 0 && std.mem.startsWith(u8, status, "304"))
+        (std.fmt.bufPrint(
+            &hdr_buf,
+            "HTTP/1.1 {s}\r\n" ++
+            "ETag: {s}\r\n" ++
+            "Connection: close\r\n\r\n",
+            .{ status, etag },
+        ) catch return error.BufPrintFailed)
+    else
+        (std.fmt.bufPrint(
+            &hdr_buf,
+            "HTTP/1.1 {s}\r\n" ++
+            "Content-Type: {s}\r\n" ++
+            "Content-Length: {d}\r\n" ++
+            "ETag: {s}\r\n" ++
+            "Connection: close\r\n\r\n",
+            .{ status, content_type, body.len, etag },
+        ) catch return error.BufPrintFailed);
+
+    socketWriteAll(client_fd, hdr)?;
+    if (body.len > 0) {
+        socketWriteAll(client_fd, body)?;
     }
 }
 

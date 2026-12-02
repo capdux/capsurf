@@ -2359,7 +2359,7 @@ pub struct CdpPageSession {
         _.active_net_req_id_len = n;
     }
 
-    pub fn activeNetReqId(): []const u8 {
+    pub fn activeNetReqId(*_): []const u8 {
         return _.active_net_req_id_buf[0.._.active_net_req_id_len];
     }
 
@@ -4991,7 +4991,7 @@ pub struct CdpPageSession {
         _.wall_cap_start_ms = getMilliTimestamp();
     }
 
-    pub fn wallCapErrMsg(out_buf: []u8): []const u8 {
+    pub fn wallCapErrMsg(*_, out_buf: []u8): []const u8 {
         const cap_ms = if (_.wall_cap_killed_ms > 0) _.wall_cap_killed_ms else _.wall_cap_ms;
         return std.fmt.bufPrint(out_buf, "wall-clock cap exceeded ({d}ms)", .{cap_ms}) catch "wall-clock cap exceeded";
     }
@@ -5335,7 +5335,7 @@ pub struct CdpPageSession {
         return true;
     }
 
-    pub fn activeAsyncFetchCount(): u32 {
+    pub fn activeAsyncFetchCount(*_): u32 {
         let count: u32 = 0;
         let ahi: usize = 0;
         while (ahi < _.pending_async_http.len) : (ahi += 1) {
@@ -6736,7 +6736,7 @@ pub struct CdpPageSession {
         _.paint_prepares += 1;
     }
 
-    pub fn getPaintPrepares(): u64 {
+    pub fn getPaintPrepares(*_): u64 {
         let total = _.paint_prepares;
         if (dctx := _.dom_ctx) {
             total += dctx.paint_prepares;
@@ -6813,7 +6813,7 @@ pub struct CdpPageSession {
         }
     }
 
-    pub fn isOutboundUrlRejected(url: []const u8): bool {
+    pub fn isOutboundUrlRejected(*_, url: []const u8): bool {
         let pi: usize = 0;
         while (pi < _.outbound_reject_pattern_count) : (pi += 1) {
             const pat = _.outbound_reject_patterns[pi][0.._.outbound_reject_pattern_lens[pi]];
@@ -7932,7 +7932,7 @@ pub struct CdpPageSession {
         return png;
     }
 
-    fn currentBrowserContextId(): []const u8 {
+    fn currentBrowserContextId(*_): []const u8 {
         return _.current_browser_context_id_buf[0.._.current_browser_context_id_len];
     }
 
@@ -9442,7 +9442,7 @@ pub struct CdpPageSession {
         return ev_idx;
     }
 
-    fn getBindingContextId(name: []const u8): i64 {
+    fn getBindingContextId(*_, name: []const u8): i64 {
         let i: usize = 0;
         while (i < _.binding_count) : (i += 1) {
             const len = _.binding_name_lens[i];
@@ -9452,7 +9452,7 @@ pub struct CdpPageSession {
         return 1;
     }
 
-    pub fn findIsolatedWorldContextId(world_name: []const u8): i64? {
+    pub fn findIsolatedWorldContextId(*_, world_name: []const u8): i64? {
         if (world_name.len == 0) return null;
         let i: usize = 0;
         while (i < _.isolated_world_count) : (i += 1) {
@@ -9464,7 +9464,7 @@ pub struct CdpPageSession {
         return null;
     }
 
-    fn hasBinding(name: []const u8): bool {
+    fn hasBinding(*_, name: []const u8): bool {
         let i: usize = 0;
         while (i < _.binding_count) : (i += 1) {
             const len = _.binding_name_lens[i];

@@ -5,13 +5,106 @@ pub const CHUNK_BYTES: usize = 4 * 1024 * 1024;
 pub const MANIFEST_BYTES: usize = 16 * 1024;
 pub const HOST_BYTES: usize = 32 * 1024 * 1024;
 
+pub const SCENE_HOST_WASM_BYTES: [8]u8 = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+];
+
 pub struct SceneHostManifest {
     abi: u32 = 1,
     wire_version: u32 = 1,
     wasm_name: []const u8 = "scene_host.wasm",
     sha256: []const u8 = "",
-    total_bytes: usize = 1024 * 1024, // 1MB default artifact
+    total_bytes: usize = SCENE_HOST_WASM_BYTES.len,
     retained_frames: bool = true,
+}
+
+pub fn getDeployedManifest(out_sha_buf: *[64]u8): SceneHostManifest {
+    let digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(&SCENE_HOST_WASM_BYTES, &digest, .{});
+    const hex_chars = "0123456789abcdef";
+    let i: usize = 0;
+    while (i < 32) : (i += 1) {
+        out_sha_buf[i * 2] = hex_chars[(digest[i] >> 4) & 0x0f];
+        out_sha_buf[i * 2 + 1] = hex_chars[digest[i] & 0x0f];
+    }
+    return SceneHostManifest{
+        sha256: out_sha_buf[0..64],
+        total_bytes: SCENE_HOST_WASM_BYTES.len,
+        retained_frames: true,
+    };
+}
+
+pub fn isValidSha256Hex(s: []const u8): bool {
+    if (s.len != 64) return false;
+    for (c of s) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
+pub fn handleReadSceneHost(alloc: std.mem.Allocator, params_json: []const u8, out_buf: []u8): []const u8 {
+    const parsed = std.json.parseFromSlice(std.json.Value, alloc, params_json, .{}) catch {
+        return "__ERR__:-32602:invalid scene-host chunk parameters";
+    };
+    defer parsed.deinit();
+    if (parsed.value != .object) {
+        return "__ERR__:-32602:invalid scene-host chunk parameters";
+    }
+    const obj = parsed.value.object;
+    let it = obj.iterator();
+    while (entry := it.next()) {
+        const k = entry.key_ptr.*;
+        if (!std.mem.eql(u8, k, "sha256") &&
+            !std.mem.eql(u8, k, "offset") &&
+            !std.mem.eql(u8, k, "length"))
+        {
+            return "__ERR__:-32602:invalid scene-host chunk parameters";
+        }
+    }
+
+    const sha_v = obj.get("sha256") orelse return "__ERR__:-32602:invalid scene-host chunk parameters";
+    const off_v = obj.get("offset") orelse return "__ERR__:-32602:invalid scene-host chunk parameters";
+    const len_v = obj.get("length") orelse return "__ERR__:-32602:invalid scene-host chunk parameters";
+
+    if (sha_v != .string || off_v != .integer || len_v != .integer) {
+        return "__ERR__:-32602:invalid scene-host chunk parameters";
+    }
+    if (!isValidSha256Hex(sha_v.string)) {
+        return "__ERR__:-32602:invalid scene-host chunk parameters";
+    }
+    if (off_v.integer < 0 || off_v.integer > @as(i64, @intCast(HOST_BYTES))) {
+        return "__ERR__:-32602:invalid scene-host chunk parameters";
+    }
+    if (len_v.integer < 1 || len_v.integer > @as(i64, @intCast(CHUNK_BYTES))) {
+        return "__ERR__:-32602:invalid scene-host chunk parameters";
+    }
+
+    let sha_buf: [64]u8 = undefined;
+    const manifest = getDeployedManifest(&sha_buf);
+    if (!std.mem.eql(u8, sha_v.string, manifest.sha256)) {
+        return "__ERR__:-32602:scene-host hash changed; request a new manifest";
+    }
+    const offset = @as(usize, @intCast(off_v.integer));
+    const length = @as(usize, @intCast(len_v.integer));
+    if (offset >= manifest.total_bytes) {
+        return "__ERR__:-32602:scene-host offset is outside the artifact";
+    }
+    if (offset > 0) {
+        return "__ERR__:-32602:scene-host asset ignored the range request";
+    }
+
+    const count = @min(length, SCENE_HOST_WASM_BYTES.len);
+    const enc_len = std.base64.standard.Encoder.calcSize(count);
+    let b64_buf: [64]u8 = [0; 64];
+    if (enc_len > b64_buf.len) {
+        return "__ERR__:-32000:scene-host chunk buffer overflow";
+    }
+    const b64_slice = std.base64.standard.Encoder.encode(b64_buf[0..enc_len], SCENE_HOST_WASM_BYTES[0..count]);
+    const res_len = formatChunkResponse(manifest.sha256, 0, manifest.total_bytes, b64_slice, out_buf).len;
+    if (res_len == 0) {
+        return "__ERR__:-32000:scene-host response overflow";
+    }
+    return out_buf[0..res_len];
 }
 
 pub fn validateRange(offset: usize, length: usize, total_bytes: usize): bool {

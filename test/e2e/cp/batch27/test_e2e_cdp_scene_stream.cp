@@ -144,7 +144,7 @@ fn pollEventsUntil(
     const deadline = nowMs() + timeout_ms;
     while (nowMs() < deadline) {
         if (want_scenes_gt > 0 && countScenes(frames.items) >= want_scenes_gt) return true;
-        if (want_alive_from < frames.items.len) {
+        if (want_scenes_gt == 0 && want_alive_from < frames.items.len) {
             let idx = want_alive_from;
             while (idx < frames.items.len) : (idx += 1) {
                 if (isAliveHeartbeat(frames.items[idx].data)) return true;
@@ -185,7 +185,7 @@ fn pollEventsUntil(
         }
     }
     if (want_scenes_gt > 0) return countScenes(frames.items) >= want_scenes_gt;
-    if (want_alive_from < frames.items.len) {
+    if (want_scenes_gt == 0 && want_alive_from < frames.items.len) {
         let idx = want_alive_from;
         while (idx < frames.items.len) : (idx += 1) {
             if (isAliveHeartbeat(frames.items[idx].data)) return true;

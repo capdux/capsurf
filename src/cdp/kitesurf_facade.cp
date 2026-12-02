@@ -6,6 +6,8 @@ import {
     formatManifestJson,
     formatChunkResponse,
     validateRange,
+    getDeployedManifest,
+    handleReadSceneHost,
 } from "./scene_host.cp";
 
 import {
@@ -87,48 +89,75 @@ pub struct KitesurfFacade {
         // 1. Check Scene Host commands
         if (std.mem.eql(u8, method, "Kitesurf.getSceneHostManifest") ||
             std.mem.eql(u8, method, "CapSurf.getSceneHostManifest")) {
-            let res = formatManifestJson(_.host_manifest, out_buf);
-            return if (res.len > 0) res else null;
+            let sha_buf: [64]u8 = undefined;
+            const manifest = getDeployedManifest(&sha_buf);
+            const res_len = formatManifestJson(manifest, out_buf).len;
+            return if (res_len > 0) out_buf[0..res_len] else null;
         }
 
         if (std.mem.eql(u8, method, "Kitesurf.readSceneHost") ||
             std.mem.eql(u8, method, "CapSurf.readSceneHost")) {
-            // Return dummy chunk response for test
-            let res = formatChunkResponse(
-                _.host_manifest.sha256,
-                0,
-                _.host_manifest.total_bytes,
-                "AAAA",
-                out_buf,
-            );
-            return if (res.len > 0) res else null;
+            return handleReadSceneHost(session.allocator, params_json, out_buf);
+        }
+
+        if (std.mem.eql(u8, method, "Kitesurf.getRbiStartUrl") ||
+            std.mem.eql(u8, method, "CapSurf.getRbiStartUrl")) {
+            return "__ERR__:-32601:Kitesurf.getRbiStartUrl is retired";
         }
 
         // 2. Check Scene Stream commands
         if (std.mem.eql(u8, method, "Kitesurf.startSceneStream") ||
             std.mem.eql(u8, method, "CapSurf.startSceneStream")) {
             let w: u32 = 800;
-            if (wi := extractJsonInt(params_json, "width")) {
-                if (wi > 0) w = @as(u32, @intCast(wi));
-            }
             let h: u32 = 600;
-            if (hi := extractJsonInt(params_json, "height")) {
-                if (hi > 0) h = @as(u32, @intCast(hi));
-            }
             let fps: u32 = 60;
-            if (fi := extractJsonInt(params_json, "fps")) {
-                if (fi > 0) fps = @as(u32, @intCast(fi));
-            }
-            const text_mode = extractJsonBool(params_json, "text") ?? false;
-            const term_mode = extractJsonBool(params_json, "terminal") ?? false;
-            const allow_partial = extractJsonBool(params_json, "allowPartial") ?? false;
+            let text_mode = false;
+            let term_mode = false;
+            let allow_partial = false;
             let cell_w: u32 = 8;
-            if (cw := extractJsonInt(params_json, "cellW")) {
-                if (cw > 0) cell_w = @as(u32, @intCast(cw));
-            }
             let cell_h: u32 = 17;
-            if (ch := extractJsonInt(params_json, "cellH")) {
-                if (ch > 0) cell_h = @as(u32, @intCast(ch));
+
+            if (params_json.len > 0) {
+                const parsed = std.json.parseFromSlice(std.json.Value, session.allocator, params_json, .{}) catch {
+                    return "__ERR__:-32602:Invalid startSceneStream parameters";
+                };
+                defer parsed.deinit();
+                if (parsed.value != .object) {
+                    return "__ERR__:-32602:Invalid startSceneStream parameters";
+                }
+                const obj = parsed.value.object;
+                if (v := obj.get("width")) {
+                    if (v != .integer || v.integer <= 0) return "__ERR__:-32602:Invalid width";
+                    w = @as(u32, @intCast(v.integer));
+                }
+                if (v := obj.get("height")) {
+                    if (v != .integer || v.integer <= 0) return "__ERR__:-32602:Invalid height";
+                    h = @as(u32, @intCast(v.integer));
+                }
+                if (v := obj.get("fps")) {
+                    if (v != .integer || v.integer <= 0) return "__ERR__:-32602:Invalid fps";
+                    fps = @as(u32, @intCast(v.integer));
+                }
+                if (v := obj.get("text")) {
+                    if (v != .bool) return "__ERR__:-32602:Invalid text";
+                    text_mode = v.bool;
+                }
+                if (v := obj.get("terminal")) {
+                    if (v != .bool) return "__ERR__:-32602:Invalid terminal";
+                    term_mode = v.bool;
+                }
+                if (v := obj.get("allowPartial")) {
+                    if (v != .bool) return "__ERR__:-32602:Invalid allowPartial";
+                    allow_partial = v.bool;
+                }
+                if (v := obj.get("cellW")) {
+                    if (v != .integer || v.integer <= 0) return "__ERR__:-32602:Invalid cellW";
+                    cell_w = @as(u32, @intCast(v.integer));
+                }
+                if (v := obj.get("cellH")) {
+                    if (v != .integer || v.integer <= 0) return "__ERR__:-32602:Invalid cellH";
+                    cell_h = @as(u32, @intCast(v.integer));
+                }
             }
 
             let cfg = SceneStreamConfig{
@@ -166,7 +195,7 @@ pub struct KitesurfFacade {
                     session.ctx.freeValue(dv);
                 }
             }
-            let ok_res = "{}";
+            let ok_res = "{\"heartbeatMs\":1000}";
             @memcpy(out_buf[0..ok_res.len], ok_res);
             return out_buf[0..ok_res.len];
         }
@@ -267,6 +296,19 @@ pub struct KitesurfFacade {
 
         if (std.mem.eql(u8, method, "Kitesurf.getSceneResources") ||
             std.mem.eql(u8, method, "CapSurf.getSceneResources")) {
+            if (params_json.len > 0) {
+                const parsed = std.json.parseFromSlice(std.json.Value, session.allocator, params_json, .{}) catch {
+                    return "__ERR__:-32602:Invalid getSceneResources parameters";
+                };
+                defer parsed.deinit();
+                if (parsed.value == .object) {
+                    if (v := parsed.value.object.get("missingB64")) {
+                        if (v != .string) {
+                            return "__ERR__:-32602:missingB64 must be a string";
+                        }
+                    }
+                }
+            }
             let ok_res = "{\"batchB64\":\"\"}";
             @memcpy(out_buf[0..ok_res.len], ok_res);
             return out_buf[0..ok_res.len];

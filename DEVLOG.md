@@ -3846,3 +3846,8 @@
 - **`data:` URL 空格编码差异**：`appendUrlEncoded` 将 `' '` 编为 `'+'` 仅适用于 `application/x-www-form-urlencoded`，`data:` URL 需保留 `%20`，否则子文档与模块脚本语法被破坏。
 - **同目标多 CDP Session 共享 `CdpPageSession`**：`Target.attachToTarget` 二次附加同一 `targetId` 时必须分配独立 `sessionId`（`extra_session_bufs`），同时 `CdpServer.getOrCreateTabSession` 按 `targetId` 共享底层 `CdpPageSession`，使跨会话隔离与状态同步同时成立。
 - **RFC 9421 + Ed25519 Web Bot Auth 闭环**：基于 `std.crypto.sign.Ed25519` 与 `Sha256` JWK thumbprint 实现真实签名生成与 `--wba-jwk`/`--wba-signature-agent` 透传，并在导航与 `echo-headers` 路径清理伪造头后注入真实签名。
+
+### Phase 989 (2026-12-02)
+- **`CdpPageSession` 只读方法补全 `*_` 消除隐式值拷贝 Segfault**：`CdpPageSession` 结构体较大，省略 `*_` 的只读方法在 Debug 模式下每次调用都会按值压栈导致栈溢出；集中为 `isOutboundUrlRejected` 等 9 个方法补全 `*_` 后彻底消除。
+- **Tab Session `mouseWheel` 合批路由与 `Page.screencastFrame` 泵送**：`flushPendingWheelBatch` 此前固定派发给 `_.session`、`pumpScreencastFrame` 仅泵送 `_.session`，导致 `Target.createTarget` 新建 tab 会话收不到滚轮事件与 screencast 帧；统一通过 `resolveSessionForRequest` 与遍历 `tab_sessions` 后 `batch58` 一次全绿。
+- **RBI Scene Host 资产校验与 WebSocket Upgrade 路径白名单**：`scene_host.cp` 基于 SHA-256 校验 `readSceneHost` 请求并支持 `/rbi/fonts/` `If-None-Match` 304，`server.cp` 仅对 `/devtools/*` 与 `/` 放行 WS 升级，使退役端点 `/tui`、`/rbi/ws` 正确返回 404。

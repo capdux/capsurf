@@ -4902,3 +4902,9 @@
 - `src/cdp/target.cp`、`src/cdp/server.cp`：`TargetItem` 支持 `extra_session_bufs` 为同一目标二次 `attachToTarget` 分配独立 `sessionId`，`getOrCreateTabSession` 按 `targetId` 复用同一 `CdpPageSession`，使 `e2e/batch67` `webmcp` **12/12 PASS**。
 - `src/eval/web_bot_auth.cp`、`src/cli/options.cp`、`src/main.cp`、`src/net/http_loader.cp`、`src/net/mock_fixtures.cp`、`src/cdp/session.cp`、`src/cdp/session_hooks.cp`、`src/js/shim/window.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`、`test/e2e/cp/batch67/batch67_helpers.cp`、`test/e2e/cp/batch67/test_e2e_web_bot_auth.cp`：完整实现 RFC 9421 + Ed25519 Web Bot Auth 签名、`--wba-jwk`/`--wba-signature-agent` CLI 参数、fixture/fetch 头注入及 `hasPendingNavigation(*_)` 栈溢出修复，使 `e2e/batch67` `web_bot_auth` **4/4**（`batch67/` **17/18 PASS**）。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 989 (2026-12-02)
+- `src/cdp/session.cp`：为 `isOutboundUrlRejected`、`activeNetReqId` 等 9 个 `CdpPageSession` 方法补充 `*_` 接收者消除大结构体按值拷贝栈溢出，使 `e2e/batch67` `webfont_link` **1/1**（`batch67/` **18/18 100% PASS**）。
+- `src/cdp/scene_host.cp`、`src/cdp/kitesurf_facade.cp`、`src/cdp/dispatch.cp`、`src/cdp/scene_stream.cp`、`src/cdp/browser.cp`、`test/e2e/cp/batch27/test_e2e_cdp_scene_stream.cp`：实现 `/rbi/scene_host.wasm`、`handleReadSceneHost`、`/rbi/fonts/` ETag/304、`isAllowedWsUpgradePath` 与 `Kitesurf.*` `"__ERR__:<code>:<msg>"` 错误返回约定，使 `e2e/batch27` 达成 **13/13 (100% PASS)**。
+- `src/cdp/server.cp`：`flushPendingWheelBatch` 改用 `_.resolveSessionForRequest(synth_req)`，且 `pumpScreencastFrame` 拆出 `pumpScreencastFrameForSession` 遍历 `_.session` 与 `_.tab_sessions`，使 `e2e/batch58` 达成 **10/10 (100% PASS)**。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线（含 `batch63/` **10/13**）与日志。

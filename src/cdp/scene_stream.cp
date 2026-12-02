@@ -309,7 +309,7 @@ pub struct SceneStreamManager {
         return null;
     }
 
-    fn isActive(): bool {
+    fn isActive(*_): bool {
         return _.active_count > 0;
     }
 

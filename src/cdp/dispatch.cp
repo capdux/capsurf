@@ -226,6 +226,15 @@ pub struct CdpDispatcher {
         if (std.mem.startsWith(u8, req.method, "Kitesurf.") ||
             std.mem.startsWith(u8, req.method, "CapSurf.")) {
             if (res := session.facade.dispatchCommand(req.method, req.params_raw, req.session_id, session, out_buf)) {
+                if (std.mem.startsWith(u8, res, "__ERR__:")) {
+                    const rest = res["__ERR__:".len..];
+                    if (colon := std.mem.indexOfScalar(u8, rest, ':')) {
+                        const code = std.fmt.parseInt(i32, rest[0..colon], 10) catch -32602;
+                        const msg = rest[colon + 1..];
+                        return CdpResponse.err(req.id, code, msg);
+                    }
+                    return CdpResponse.err(req.id, -32602, rest);
+                }
                 return CdpResponse.ok(req.id, res);
             }
             return CdpResponse.ok(req.id, "{}");
