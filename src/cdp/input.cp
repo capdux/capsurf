@@ -396,11 +396,22 @@ fn dispatchMouseDomEvent(session: *CdpPageSession, target_node: NodeId, ev_name:
     const is_leave = std.mem.eql(u8, ev_name, "mouseout") || std.mem.eql(u8, ev_name, "mouseleave") || std.mem.eql(u8, ev_name, "pointerout") || std.mem.eql(u8, ev_name, "pointerleave");
     const prefer_nid_i: i32 = if (is_leave && target_node > 0) 1 else 0;
     const bubbles_js: []const u8 = if (ev_bubbles) "true" else "false";
+    let move_dx: i32 = 0;
+    let move_dy: i32 = 0;
+    if (std.mem.eql(u8, ev_name, "mousemove") && session.has_last_mouse_pos) {
+        move_dx = @as(i32, @intFromFloat(@floor(x))) - @as(i32, @intFromFloat(@floor(session.last_mouse_x)));
+        move_dy = @as(i32, @intFromFloat(@floor(y))) - @as(i32, @intFromFloat(@floor(session.last_mouse_y)));
+    }
+    if (std.mem.eql(u8, ev_name, "mousedown") || std.mem.eql(u8, ev_name, "mouseup") || std.mem.eql(u8, ev_name, "mousemove")) {
+        session.has_last_mouse_pos = true;
+        session.last_mouse_x = x;
+        session.last_mouse_y = y;
+    }
     let js_buf: [8192]u8 = [0; 8192];
     const js_expr = std.fmt.bufPrint(
         &js_buf,
-        "(() => {{ function f(r, nid) {{ if (!r || nid <= 0) return null; if (r._nid === nid) return r; const all = r.querySelectorAll ? r.querySelectorAll('*') : []; for (let i = 0; i < all.length; i++) {{ if (all[i]._nid === nid) return all[i]; }} return null; }} const byNid = f(document, {d}); let el = null; if ({d} !== 0 && byNid) {{ el = byNid; }} else {{ const byPt = (typeof document.elementFromPoint === 'function') ? document.elementFromPoint({d:.2}, {d:.2}) : null; el = (byPt && byPt !== document.body && byPt !== document.documentElement) ? ((byNid && byNid !== byPt && typeof byPt.contains === 'function' && byPt.contains(byNid)) ? byNid : byPt) : (byNid || byPt || document.body || document.documentElement); while (el && el._shadowRoot && typeof el._shadowRoot.elementFromPoint === 'function') {{ const inner = el._shadowRoot.elementFromPoint({d:.2}, {d:.2}); if (!inner || inner === el) break; el = inner; }} }} let cx = {d:.2}; let cy = {d:.2}; let doc = document; let win = window; let depth = 0; while (el && el.nodeType === 1 && depth < 16) {{ const tag = String(el.localName || el.tagName || '').toLowerCase(); if (tag !== 'iframe' && tag !== 'frame') break; let cdoc = null; try {{ cdoc = el.contentDocument || (el.contentWindow && el.contentWindow.document) || null; }} catch (e) {{}} if (!cdoc || typeof el.getBoundingClientRect !== 'function') break; const r = el.getBoundingClientRect(); if (!r) break; let ox = r.left || 0; let oy = r.top || 0; if (typeof win.getComputedStyle === 'function') {{ try {{ const cs = win.getComputedStyle(el); if (cs) {{ ox += (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.paddingLeft) || 0); oy += (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.paddingTop) || 0); }} }} catch (e) {{}} }} cx -= ox; cy -= oy; doc = cdoc; win = cdoc.defaultView || el.contentWindow || win; let inner = (typeof cdoc.elementFromPoint === 'function') ? cdoc.elementFromPoint(cx, cy) : null; if (!inner) {{ const all = cdoc.querySelectorAll ? cdoc.querySelectorAll('*') : []; for (let i = all.length - 1; i >= 0; i--) {{ const it = all[i]; if (!it || typeof it.getBoundingClientRect !== 'function') continue; const ir = it.getBoundingClientRect(); if (ir && ir.width > 0 && ir.height > 0 && cx >= ir.left && cx <= ir.left + ir.width && cy >= ir.top && cy <= ir.top + ir.height) {{ inner = it; break; }} }} }} if (!inner) inner = cdoc.body || cdoc.documentElement; if (!inner) break; el = inner; while (el && el._shadowRoot && typeof el._shadowRoot.elementFromPoint === 'function') {{ const sh = el._shadowRoot.elementFromPoint(cx, cy); if (!sh || sh === el) break; el = sh; }} depth++; }} if (!el || typeof el.dispatchEvent !== 'function') return 1; const fx = Math.floor(cx); const fy = Math.floor(cy); const m = {d}; const altK = (m & 1) !== 0; const ctrlK = (m & 2) !== 0; const metaK = (m & 4) !== 0; const shiftK = (m & 8) !== 0; const disp = (e) => (typeof globalThis.__capsurf_dispatchTrustedEvent === 'function') ? globalThis.__capsurf_dispatchTrustedEvent(el, e) : el.dispatchEvent(e); const pName = '{s}'; let pok = true; if (pName) {{ const pPress = (pName === 'pointerup') ? 0 : ({d} !== 0 ? {d:.4} : (({d} !== 0 || pName === 'pointerdown') ? 0.5 : 0)); const pBubbles = (pName !== 'pointerenter' && pName !== 'pointerleave'); const PCtor = (win && typeof win.PointerEvent === 'function') ? win.PointerEvent : ((typeof PointerEvent === 'function') ? PointerEvent : ((typeof MouseEvent === 'function') ? MouseEvent : Event)); pok = disp(new PCtor(pName, {{ bubbles: pBubbles, cancelable: true, composed: true, clientX: fx, clientY: fy, button: {d}, buttons: {d}, pressure: pPress, altKey: altK, ctrlKey: ctrlK, metaKey: metaK, shiftKey: shiftK, pointerId: 1, pointerType: 'mouse', isPrimary: true }})); }} if ({d} !== 0) return pok ? 1 : 0; const Ctor = (win && typeof win.MouseEvent === 'function') ? win.MouseEvent : ((typeof MouseEvent === 'function') ? MouseEvent : Event); const ev = new Ctor('{s}', {{ bubbles: {s}, cancelable: true, composed: true, clientX: fx, clientY: fy, button: {d}, buttons: {d}, altKey: altK, ctrlKey: ctrlK, metaKey: metaK, shiftKey: shiftK, detail: {d} }}); const ok = disp(ev); if ('{s}' === 'mousedown' && ok && !ev.defaultPrevented) {{ let cur = el; while (cur && cur.nodeType === 1) {{ if (typeof cur.focus === 'function') {{ const prev = doc.activeElement; cur.focus({{ preventScroll: true }}); if (doc.activeElement !== prev || cur === prev) break; }} cur = cur.parentNode; }} }} if ('{s}' === 'click' && ok && !ev.defaultPrevented && typeof globalThis.__capsurf_activate_clicked_element === 'function') {{ globalThis.__capsurf_activate_clicked_element(el, true, fx, fy, {d}); }} return (ok && !ev.defaultPrevented) ? 1 : 0; }})()",
-        .{ target_node, prefer_nid_i, x, y, x, y, x, y, modifiers, p_name, use_force_i, force_val, buttons_mask, btn_num, buttons_mask, skip_mouse_i, ev_name, bubbles_js, btn_num, buttons_mask, eff_detail, ev_name, ev_name, eff_detail },
+        "(() => {{ function f(r, nid) {{ if (!r || nid <= 0) return null; if (r._nid === nid) return r; const all = r.querySelectorAll ? r.querySelectorAll('*') : []; for (let i = 0; i < all.length; i++) {{ if (all[i]._nid === nid) return all[i]; }} return null; }} const byNid = f(document, {d}); let el = null; if ({d} !== 0 && byNid) {{ el = byNid; }} else {{ const byPt = (typeof document.elementFromPoint === 'function') ? document.elementFromPoint({d:.2}, {d:.2}) : null; el = (byPt && byPt !== document.body && byPt !== document.documentElement) ? ((byNid && byNid !== byPt && typeof byPt.contains === 'function' && byPt.contains(byNid)) ? byNid : byPt) : (byNid || byPt || document.body || document.documentElement); while (el && el._shadowRoot && typeof el._shadowRoot.elementFromPoint === 'function') {{ const inner = el._shadowRoot.elementFromPoint({d:.2}, {d:.2}); if (!inner || inner === el) break; el = inner; }} }} let cx = {d:.2}; let cy = {d:.2}; let doc = document; let win = window; let depth = 0; while (el && el.nodeType === 1 && depth < 16) {{ const tag = String(el.localName || el.tagName || '').toLowerCase(); if (tag !== 'iframe' && tag !== 'frame') break; let cdoc = null; try {{ cdoc = el.contentDocument || (el.contentWindow && el.contentWindow.document) || null; }} catch (e) {{}} if (!cdoc || typeof el.getBoundingClientRect !== 'function') break; const r = el.getBoundingClientRect(); if (!r) break; let ox = r.left || 0; let oy = r.top || 0; if (typeof win.getComputedStyle === 'function') {{ try {{ const cs = win.getComputedStyle(el); if (cs) {{ ox += (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.paddingLeft) || 0); oy += (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.paddingTop) || 0); }} }} catch (e) {{}} }} cx -= ox; cy -= oy; doc = cdoc; win = cdoc.defaultView || el.contentWindow || win; let inner = (typeof cdoc.elementFromPoint === 'function') ? cdoc.elementFromPoint(cx, cy) : null; if (!inner) {{ const all = cdoc.querySelectorAll ? cdoc.querySelectorAll('*') : []; for (let i = all.length - 1; i >= 0; i--) {{ const it = all[i]; if (!it || typeof it.getBoundingClientRect !== 'function') continue; const ir = it.getBoundingClientRect(); if (ir && ir.width > 0 && ir.height > 0 && cx >= ir.left && cx <= ir.left + ir.width && cy >= ir.top && cy <= ir.top + ir.height) {{ inner = it; break; }} }} }} if (!inner) inner = cdoc.body || cdoc.documentElement; if (!inner) break; el = inner; while (el && el._shadowRoot && typeof el._shadowRoot.elementFromPoint === 'function') {{ const sh = el._shadowRoot.elementFromPoint(cx, cy); if (!sh || sh === el) break; el = sh; }} depth++; }} if (!el || typeof el.dispatchEvent !== 'function') return 1; const fx = Math.floor(cx); const fy = Math.floor(cy); const m = {d}; const altK = (m & 1) !== 0; const ctrlK = (m & 2) !== 0; const metaK = (m & 4) !== 0; const shiftK = (m & 8) !== 0; const disp = (e) => (typeof globalThis.__capsurf_dispatchTrustedEvent === 'function') ? globalThis.__capsurf_dispatchTrustedEvent(el, e) : el.dispatchEvent(e); const pName = '{s}'; let pok = true; if (pName) {{ const pPress = (pName === 'pointerup') ? 0 : ({d} !== 0 ? {d:.4} : (({d} !== 0 || pName === 'pointerdown') ? 0.5 : 0)); const pBubbles = (pName !== 'pointerenter' && pName !== 'pointerleave'); const PCtor = (win && typeof win.PointerEvent === 'function') ? win.PointerEvent : ((typeof PointerEvent === 'function') ? PointerEvent : ((typeof MouseEvent === 'function') ? MouseEvent : Event)); pok = disp(new PCtor(pName, {{ bubbles: pBubbles, cancelable: true, composed: true, clientX: fx, clientY: fy, button: {d}, buttons: {d}, pressure: pPress, altKey: altK, ctrlKey: ctrlK, metaKey: metaK, shiftKey: shiftK, pointerId: 1, pointerType: 'mouse', isPrimary: true, movementX: {d}, movementY: {d} }})); }} if ({d} !== 0) return pok ? 1 : 0; const Ctor = (win && typeof win.MouseEvent === 'function') ? win.MouseEvent : ((typeof MouseEvent === 'function') ? MouseEvent : Event); const ev = new Ctor('{s}', {{ bubbles: {s}, cancelable: true, composed: true, clientX: fx, clientY: fy, button: {d}, buttons: {d}, altKey: altK, ctrlKey: ctrlK, metaKey: metaK, shiftKey: shiftK, detail: {d}, movementX: {d}, movementY: {d} }}); const ok = disp(ev); if ('{s}' === 'mousedown' && ok && !ev.defaultPrevented) {{ let cur = el; while (cur && cur.nodeType === 1) {{ if (typeof cur.focus === 'function') {{ const prev = doc.activeElement; cur.focus({{ preventScroll: true }}); if (doc.activeElement !== prev || cur === prev) break; }} cur = cur.parentNode; }} }} if ('{s}' === 'click' && ok && !ev.defaultPrevented && typeof globalThis.__capsurf_activate_clicked_element === 'function') {{ globalThis.__capsurf_activate_clicked_element(el, true, fx, fy, {d}); }} return (ok && !ev.defaultPrevented) ? 1 : 0; }})()",
+        .{ target_node, prefer_nid_i, x, y, x, y, x, y, modifiers, p_name, use_force_i, force_val, buttons_mask, btn_num, buttons_mask, move_dx, move_dy, skip_mouse_i, ev_name, bubbles_js, btn_num, buttons_mask, eff_detail, move_dx, move_dy, ev_name, ev_name, eff_detail },
     ) catch return true;
     const val = session.ctx.eval(js_expr);
     let not_prevented = true;
@@ -529,7 +540,145 @@ fn getInputState(ctx_key: usize): *InputState {
     return &g_input_states[slot];
 }
 
+fn deliverMouseMove(session: *CdpPageSession, x: f32, y: f32, btn_num: i32, buttons: i64, modifiers: i64, has_force: bool, force_val: f32) {
+    if (session.layout.boxes.items.len == 0) {
+        session.ensureLayout();
+    } else if (dctx := session.dom_ctx) {
+        if (dctx.layout_dirty) {
+            session.ensureLayout();
+        }
+    }
+    const prev_hover = session.doc.hovered_node;
+    let mv_target = hitTest(session, x, y);
+    while (mv_target != NULL_NODE && @as(usize, mv_target) < session.doc.nodes.items.len &&
+           session.doc.nodes.items[@as(usize, mv_target)].node_type != NodeType.Element) {
+        mv_target = session.doc.nodes.items[@as(usize, mv_target)].parent;
+    }
+    if (session.has_document) {
+        let is_root_or_null = (mv_target == NULL_NODE);
+        if (!is_root_or_null && @as(usize, mv_target) < session.doc.nodes.items.len) {
+            const mn = &session.doc.nodes.items[@as(usize, mv_target)];
+            if (mn.hasTag("html") || mn.hasTag("body")) {
+                is_root_or_null = true;
+            }
+        }
+        let efp_buf: [512]u8 = [0; 512];
+        const efp_js = std.fmt.bufPrint(
+            &efp_buf,
+            "(() => {{ if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') return 0; let el = document.elementFromPoint({d:.2}, {d:.2}); while (el && el._shadowRoot && typeof el._shadowRoot.elementFromPoint === 'function') {{ const inner = el._shadowRoot.elementFromPoint({d:.2}, {d:.2}); if (!inner || inner === el) break; el = inner; }} return (el && typeof el._nid === 'number' && el._nid > 0) ? el._nid : 0; }})()",
+            .{ x, y, x, y },
+        ) catch "";
+        if (efp_js.len > 0) {
+            const eval_v = session.ctx.eval(efp_js);
+            if (eval_v.tag == 0 && eval_v.u.uint64 > 0) {
+                const efp_nid = @as(NodeId, @truncate(eval_v.u.uint64));
+                if (is_root_or_null) {
+                    mv_target = efp_nid;
+                } else if (efp_nid != mv_target && @as(usize, efp_nid) < session.doc.nodes.items.len) {
+                    const en = &session.doc.nodes.items[@as(usize, efp_nid)];
+                    if (!en.hasTag("html") && !en.hasTag("body")) {
+                        let is_ancestor = false;
+                        let anc = session.doc.nodes.items[@as(usize, mv_target)].parent;
+                        let depth: usize = 0;
+                        while (anc != NULL_NODE && @as(usize, anc) < session.doc.nodes.items.len && depth < 128) : (depth += 1) {
+                            if (anc == efp_nid) {
+                                is_ancestor = true;
+                                break;
+                            }
+                            anc = session.doc.nodes.items[@as(usize, anc)].parent;
+                        }
+                        if (!is_ancestor) {
+                            mv_target = efp_nid;
+                        }
+                    }
+                }
+            }
+            session.ctx.freeValue(eval_v);
+        }
+    }
+    session.doc.hovered_node = mv_target;
+    if (mv_target != prev_hover) {
+        if (session.has_document) {
+            let hov_buf: [64]u8 = [0; 64];
+            const hov_js = std.fmt.bufPrint(&hov_buf, "globalThis.__capsurf_hovered_nid = {d};", .{mv_target}) catch "";
+            if (hov_js.len > 0) {
+                const hv = session.ctx.eval(hov_js);
+                session.ctx.freeValue(hv);
+            }
+        }
+        if (dctx := session.dom_ctx) {
+            dctx.layout_dirty = true;
+        }
+        session.ensureLayout();
+        if (prev_hover != NULL_NODE) {
+            * = dispatchMouseDomEvent(session, prev_hover, "pointerout", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
+            * = dispatchMouseDomEvent(session, prev_hover, "pointerleave", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
+        }
+        if (mv_target != NULL_NODE) {
+            * = dispatchMouseDomEvent(session, mv_target, "pointerover", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
+            * = dispatchMouseDomEvent(session, mv_target, "pointerenter", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
+        }
+        if (prev_hover != NULL_NODE) {
+            * = dispatchMouseDomEvent(session, prev_hover, "mouseout", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
+            * = dispatchMouseDomEvent(session, prev_hover, "mouseleave", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
+        }
+        if (mv_target != NULL_NODE) {
+            * = dispatchMouseDomEvent(session, mv_target, "mouseover", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
+            * = dispatchMouseDomEvent(session, mv_target, "mouseenter", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
+        }
+        if (dctx := session.dom_ctx) {
+            dctx.layout_dirty = true;
+        }
+        session.ensureLayout();
+    }
+    * = dispatchMouseDomEvent(session, mv_target, "mousemove", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
+    if (session.has_document && (buttons & 1) != 0) {
+        let dmv_buf: [2048]u8 = [0; 2048];
+        const dmv_js = std.fmt.bufPrint(
+            &dmv_buf,
+            "(() => {{ const d = globalThis.__capsurf_mouse_drag; if (!d) return; const Ctor = (typeof DragEvent === 'function') ? DragEvent : ((typeof MouseEvent === 'function') ? MouseEvent : Event); const disp = (el, ev) => (typeof globalThis.__capsurf_dispatchTrustedEvent === 'function') ? globalThis.__capsurf_dispatchTrustedEvent(el, ev) : el.dispatchEvent(ev); if (!d.started) {{ d.started = true; d.dt = (typeof DataTransfer === 'function') ? new DataTransfer() : null; const dsEv = new Ctor('dragstart', {{ bubbles: true, cancelable: true, composed: true, clientX: {d:.2}, clientY: {d:.2}, dataTransfer: d.dt }}); if (d.dt && !dsEv.dataTransfer) dsEv.dataTransfer = d.dt; disp(d.src, dsEv); if (dsEv.defaultPrevented) {{ globalThis.__capsurf_mouse_drag = null; return; }} }} const t = (document.elementFromPoint ? document.elementFromPoint({d:.2}, {d:.2}) : null) || document.body || document.documentElement; if (!t) return; if (t !== d.over) {{ if (d.over) {{ const dlEv = new Ctor('dragleave', {{ bubbles: true, cancelable: false, composed: true, clientX: {d:.2}, clientY: {d:.2}, dataTransfer: d.dt }}); if (d.dt && !dlEv.dataTransfer) dlEv.dataTransfer = d.dt; disp(d.over, dlEv); }} d.over = t; d.overPrevented = false; const deEv = new Ctor('dragenter', {{ bubbles: true, cancelable: true, composed: true, clientX: {d:.2}, clientY: {d:.2}, dataTransfer: d.dt }}); if (d.dt && !deEv.dataTransfer) deEv.dataTransfer = d.dt; disp(t, deEv); if (deEv.defaultPrevented) d.overPrevented = true; }} const doEv = new Ctor('dragover', {{ bubbles: true, cancelable: true, composed: true, clientX: {d:.2}, clientY: {d:.2}, dataTransfer: d.dt }}); if (d.dt && !doEv.dataTransfer) doEv.dataTransfer = d.dt; disp(t, doEv); if (doEv.defaultPrevented) d.overPrevented = true; }})()",
+            .{ x, y, x, y, x, y, x, y, x, y },
+        ) catch null;
+        if (dmvjs := dmv_js) {
+            const dmvv = session.ctx.eval(dmvjs);
+            session.ctx.freeValue(dmvv);
+            session.ctx.drainJobs();
+        }
+    }
+    if (session.range_drag_node != NULL_NODE) {
+        if (updateRangeFromX(session, session.range_drag_node, x)) {
+            session.range_drag_changed = true;
+        }
+    } else if (session.has_document && (buttons & 1) != 0) {
+        let mv_buf: [1536]u8 = [0; 1536];
+        const mv_js = std.fmt.bufPrint(
+            &mv_buf,
+            "(() => {{ const ds = globalThis.__capsurf_drag_sel; if (!ds) return; if (ds.ctrl) {{ const len = String(ds.ctrl.value || '').length; const rawOff = ({d:.2} - ds.left) / ds.cw; let endOff = rawOff >= ds.startOff ? Math.max(0, Math.min(len, Math.ceil(rawOff))) : Math.max(0, Math.min(len, Math.floor(rawOff))); if (String(ds.ctrl.tagName || '').toUpperCase() === 'TEXTAREA' && {d:.2} > ds.top + 18) endOff = len; const s = Math.min(ds.startOff, endOff); const e = Math.max(ds.startOff, endOff); if (typeof ds.ctrl.setSelectionRange === 'function') ds.ctrl.setSelectionRange(s, e); return; }} if (!ds.tn || typeof getSelection !== 'function' || !document.createRange) return; const len = (ds.tn.nodeValue || ds.tn.textContent || '').length; const rawOff = ({d:.2} - ds.left) / ds.cw; const endOff = rawOff >= ds.startOff ? Math.max(0, Math.min(len, Math.ceil(rawOff))) : Math.max(0, Math.min(len, Math.floor(rawOff))); const s = Math.min(ds.startOff, endOff); const e = Math.max(ds.startOff, endOff); const range = document.createRange(); range.setStart(ds.tn, s); range.setEnd(ds.tn, e); const sel = getSelection(); if (sel) {{ sel.removeAllRanges(); sel.addRange(range); }} }})()",
+            .{ x, y, x },
+        ) catch null;
+        if (mjs := mv_js) {
+            const mval = session.ctx.eval(mjs);
+            session.ctx.freeValue(mval);
+        }
+    }
+}
+
 pub struct InputHandler {
+    pub static fn flushPendingDragMove(session: *CdpPageSession) {
+        if (!session.pending_drag_move_active) return;
+        session.pending_drag_move_active = false;
+        deliverMouseMove(
+            session,
+            session.pending_drag_move_x,
+            session.pending_drag_move_y,
+            session.pending_drag_move_btn_num,
+            session.pending_drag_move_buttons,
+            session.pending_drag_move_modifiers,
+            session.pending_drag_move_has_force,
+            session.pending_drag_move_force_val,
+        );
+    }
+
     pub static fn handle(
         session: *CdpPageSession,
         req: CdpRequest,
@@ -640,6 +789,21 @@ pub struct InputHandler {
             };
 
             // Hit test and dispatch mouse / range drag events
+            if (ev_type == .MouseMoved && buttons_opt == null && session.mouse_buttons != 0) {
+                session.pending_drag_move_active = true;
+                session.pending_drag_move_x = x;
+                session.pending_drag_move_y = y;
+                session.pending_drag_move_btn_num = btn_num;
+                session.pending_drag_move_buttons = buttons;
+                session.pending_drag_move_modifiers = modifiers;
+                session.pending_drag_move_has_force = has_force;
+                session.pending_drag_move_force_val = force_val;
+                const ok_res = "{}";
+                @memcpy(out_buf[0..ok_res.len], ok_res);
+                return CdpResponse.ok(req.id, out_buf[0..ok_res.len]);
+            }
+            InputHandler.flushPendingDragMove(session);
+
             if (ev_type == .MousePressed) {
                 if (session.layout.boxes.items.len == 0) {
                     session.ensureLayout();
@@ -689,126 +853,7 @@ pub struct InputHandler {
                     }
                 }
             } else if (ev_type == .MouseMoved) {
-                if (session.layout.boxes.items.len == 0) {
-                    session.ensureLayout();
-                } else if (dctx := session.dom_ctx) {
-                    if (dctx.layout_dirty) {
-                        session.ensureLayout();
-                    }
-                }
-                const prev_hover = session.doc.hovered_node;
-                let mv_target = hitTest(session, x, y);
-                while (mv_target != NULL_NODE && @as(usize, mv_target) < session.doc.nodes.items.len &&
-                       session.doc.nodes.items[@as(usize, mv_target)].node_type != NodeType.Element) {
-                    mv_target = session.doc.nodes.items[@as(usize, mv_target)].parent;
-                }
-                if (session.has_document) {
-                    let is_root_or_null = (mv_target == NULL_NODE);
-                    if (!is_root_or_null && @as(usize, mv_target) < session.doc.nodes.items.len) {
-                        const mn = &session.doc.nodes.items[@as(usize, mv_target)];
-                        if (mn.hasTag("html") || mn.hasTag("body")) {
-                            is_root_or_null = true;
-                        }
-                    }
-                    let efp_buf: [512]u8 = [0; 512];
-                    const efp_js = std.fmt.bufPrint(
-                        &efp_buf,
-                        "(() => {{ if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') return 0; let el = document.elementFromPoint({d:.2}, {d:.2}); while (el && el._shadowRoot && typeof el._shadowRoot.elementFromPoint === 'function') {{ const inner = el._shadowRoot.elementFromPoint({d:.2}, {d:.2}); if (!inner || inner === el) break; el = inner; }} return (el && typeof el._nid === 'number' && el._nid > 0) ? el._nid : 0; }})()",
-                        .{ x, y, x, y },
-                    ) catch "";
-                    if (efp_js.len > 0) {
-                        const eval_v = session.ctx.eval(efp_js);
-                        if (eval_v.tag == 0 && eval_v.u.uint64 > 0) {
-                            const efp_nid = @as(NodeId, @truncate(eval_v.u.uint64));
-                            if (is_root_or_null) {
-                                mv_target = efp_nid;
-                            } else if (efp_nid != mv_target && @as(usize, efp_nid) < session.doc.nodes.items.len) {
-                                const en = &session.doc.nodes.items[@as(usize, efp_nid)];
-                                if (!en.hasTag("html") && !en.hasTag("body")) {
-                                    let is_ancestor = false;
-                                    let anc = session.doc.nodes.items[@as(usize, mv_target)].parent;
-                                    let depth: usize = 0;
-                                    while (anc != NULL_NODE && @as(usize, anc) < session.doc.nodes.items.len && depth < 128) : (depth += 1) {
-                                        if (anc == efp_nid) {
-                                            is_ancestor = true;
-                                            break;
-                                        }
-                                        anc = session.doc.nodes.items[@as(usize, anc)].parent;
-                                    }
-                                    if (!is_ancestor) {
-                                        mv_target = efp_nid;
-                                    }
-                                }
-                            }
-                        }
-                        session.ctx.freeValue(eval_v);
-                    }
-                }
-                session.doc.hovered_node = mv_target;
-                if (mv_target != prev_hover) {
-                    if (session.has_document) {
-                        let hov_buf: [64]u8 = [0; 64];
-                        const hov_js = std.fmt.bufPrint(&hov_buf, "globalThis.__capsurf_hovered_nid = {d};", .{mv_target}) catch "";
-                        if (hov_js.len > 0) {
-                            const hv = session.ctx.eval(hov_js);
-                            session.ctx.freeValue(hv);
-                        }
-                    }
-                    if (dctx := session.dom_ctx) {
-                        dctx.layout_dirty = true;
-                    }
-                    session.ensureLayout();
-                    if (prev_hover != NULL_NODE) {
-                        * = dispatchMouseDomEvent(session, prev_hover, "pointerout", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
-                        * = dispatchMouseDomEvent(session, prev_hover, "pointerleave", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
-                    }
-                    if (mv_target != NULL_NODE) {
-                        * = dispatchMouseDomEvent(session, mv_target, "pointerover", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
-                        * = dispatchMouseDomEvent(session, mv_target, "pointerenter", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
-                    }
-                    if (prev_hover != NULL_NODE) {
-                        * = dispatchMouseDomEvent(session, prev_hover, "mouseout", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
-                        * = dispatchMouseDomEvent(session, prev_hover, "mouseleave", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
-                    }
-                    if (mv_target != NULL_NODE) {
-                        * = dispatchMouseDomEvent(session, mv_target, "mouseover", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
-                        * = dispatchMouseDomEvent(session, mv_target, "mouseenter", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
-                    }
-                    if (dctx := session.dom_ctx) {
-                        dctx.layout_dirty = true;
-                    }
-                    session.ensureLayout();
-                }
-                * = dispatchMouseDomEvent(session, mv_target, "mousemove", x, y, 0, btn_num, buttons, modifiers, has_force, force_val);
-                if (session.has_document && (buttons & 1) != 0) {
-                    let dmv_buf: [2048]u8 = [0; 2048];
-                    const dmv_js = std.fmt.bufPrint(
-                        &dmv_buf,
-                        "(() => {{ const d = globalThis.__capsurf_mouse_drag; if (!d) return; const Ctor = (typeof DragEvent === 'function') ? DragEvent : ((typeof MouseEvent === 'function') ? MouseEvent : Event); const disp = (el, ev) => (typeof globalThis.__capsurf_dispatchTrustedEvent === 'function') ? globalThis.__capsurf_dispatchTrustedEvent(el, ev) : el.dispatchEvent(ev); if (!d.started) {{ d.started = true; d.dt = (typeof DataTransfer === 'function') ? new DataTransfer() : null; const dsEv = new Ctor('dragstart', {{ bubbles: true, cancelable: true, composed: true, clientX: {d:.2}, clientY: {d:.2}, dataTransfer: d.dt }}); if (d.dt && !dsEv.dataTransfer) dsEv.dataTransfer = d.dt; disp(d.src, dsEv); if (dsEv.defaultPrevented) {{ globalThis.__capsurf_mouse_drag = null; return; }} }} const t = (document.elementFromPoint ? document.elementFromPoint({d:.2}, {d:.2}) : null) || document.body || document.documentElement; if (!t) return; if (t !== d.over) {{ if (d.over) {{ const dlEv = new Ctor('dragleave', {{ bubbles: true, cancelable: false, composed: true, clientX: {d:.2}, clientY: {d:.2}, dataTransfer: d.dt }}); if (d.dt && !dlEv.dataTransfer) dlEv.dataTransfer = d.dt; disp(d.over, dlEv); }} d.over = t; d.overPrevented = false; const deEv = new Ctor('dragenter', {{ bubbles: true, cancelable: true, composed: true, clientX: {d:.2}, clientY: {d:.2}, dataTransfer: d.dt }}); if (d.dt && !deEv.dataTransfer) deEv.dataTransfer = d.dt; disp(t, deEv); if (deEv.defaultPrevented) d.overPrevented = true; }} const doEv = new Ctor('dragover', {{ bubbles: true, cancelable: true, composed: true, clientX: {d:.2}, clientY: {d:.2}, dataTransfer: d.dt }}); if (d.dt && !doEv.dataTransfer) doEv.dataTransfer = d.dt; disp(t, doEv); if (doEv.defaultPrevented) d.overPrevented = true; }})()",
-                        .{ x, y, x, y, x, y, x, y, x, y },
-                    ) catch null;
-                    if (dmvjs := dmv_js) {
-                        const dmvv = session.ctx.eval(dmvjs);
-                        session.ctx.freeValue(dmvv);
-                        session.ctx.drainJobs();
-                    }
-                }
-                if (session.range_drag_node != NULL_NODE) {
-                    if (updateRangeFromX(session, session.range_drag_node, x)) {
-                        session.range_drag_changed = true;
-                    }
-                } else if (session.has_document && (buttons & 1) != 0) {
-                    let mv_buf: [1536]u8 = [0; 1536];
-                    const mv_js = std.fmt.bufPrint(
-                        &mv_buf,
-                        "(() => {{ const ds = globalThis.__capsurf_drag_sel; if (!ds) return; if (ds.ctrl) {{ const len = String(ds.ctrl.value || '').length; const rawOff = ({d:.2} - ds.left) / ds.cw; let endOff = rawOff >= ds.startOff ? Math.max(0, Math.min(len, Math.ceil(rawOff))) : Math.max(0, Math.min(len, Math.floor(rawOff))); if (String(ds.ctrl.tagName || '').toUpperCase() === 'TEXTAREA' && {d:.2} > ds.top + 18) endOff = len; const s = Math.min(ds.startOff, endOff); const e = Math.max(ds.startOff, endOff); if (typeof ds.ctrl.setSelectionRange === 'function') ds.ctrl.setSelectionRange(s, e); return; }} if (!ds.tn || typeof getSelection !== 'function' || !document.createRange) return; const len = (ds.tn.nodeValue || ds.tn.textContent || '').length; const rawOff = ({d:.2} - ds.left) / ds.cw; const endOff = rawOff >= ds.startOff ? Math.max(0, Math.min(len, Math.ceil(rawOff))) : Math.max(0, Math.min(len, Math.floor(rawOff))); const s = Math.min(ds.startOff, endOff); const e = Math.max(ds.startOff, endOff); const range = document.createRange(); range.setStart(ds.tn, s); range.setEnd(ds.tn, e); const sel = getSelection(); if (sel) {{ sel.removeAllRanges(); sel.addRange(range); }} }})()",
-                        .{ x, y, x },
-                    ) catch null;
-                    if (mjs := mv_js) {
-                        const mval = session.ctx.eval(mjs);
-                        session.ctx.freeValue(mval);
-                    }
-                }
+                deliverMouseMove(session, x, y, btn_num, buttons, modifiers, has_force, force_val);
             } else if (ev_type == .MouseReleased) {
                 if (session.has_document) {
                     const clr = session.ctx.eval("globalThis.__capsurf_drag_sel = null;");

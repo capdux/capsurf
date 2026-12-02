@@ -61,6 +61,10 @@ pub struct CdpDispatcher {
             return CdpResponse.err(req.id, -32600, "Invalid Request");
         }
 
+        if (session.pending_drag_move_active && !std.mem.eql(u8, req.method, "Input.dispatchMouseEvent")) {
+            InputHandler.flushPendingDragMove(session);
+        }
+
         // 1. Browser domain methods
         if (std.mem.startsWith(u8, req.method, "Browser.")) {
             return BrowserHandler.handle(session, req, out_buf);

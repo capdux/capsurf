@@ -3817,3 +3817,8 @@
 - **Post-load settle loop 微任务链式定时器排空**：`__capsurf_pump_timers()` 返回下一次定时器延迟（而非本次是否执行了定时器），当 `setTimeout` 回调内通过 `Promise.resolve().then(() => setTimeout(...))` 调度后续任务时返回 `-1`，旧逻辑在 `drainJobs()` 前 `break` 导致漏算 settle turn；移至 `drainJobs()` 后统一由 `cur_zt`/`mut_cnt` 判定即可完整排空。
 - **Tab Session `owner_target_registry` 与 OOPIF 帧元数据对齐**：`Target.createTarget` 创建的 tab 持有独立 `owner_target_registry`，需在 `syncIframeTargets`、`Page.getFrameTree` 与 `resolveSessionForRequest` 中穿透使用该注册表，并对跨站 OOPIF 清空 `owner_element_id` 回退的 `frame.name`。
 - **原生 `Document.firstChild` 与 `[LegacyOverrideBuiltIns]` 防遮蔽**：原生 `Document` 在首次访问 `firstChild` 时会返回 `doctype` 并惰性初始化 `_children`，`findInSubtree` 应直接遍历 `[node.documentElement]`；`findLightElementById` 应优先 `getAttribute("id")` 以免被表单同名控件遮蔽。
+
+### Phase 983 (2026-12-02)
+- **CDP 鼠标拖拽合并与相对位移 (`movementX`/`movementY`)**：`Input.dispatchMouseEvent` 在 `type === "mouseMoved"` 且未显式传 `buttons`、当前已有按下键位时，先缓存最新 `pending_drag_move` 并在下一次非合并鼠标事件或其它 CDP 命令（`CdpDispatcher.dispatchInner`）前刷新；同时 `dispatchMouseDomEvent` 仅对 `mousemove` 计算相对上一已派发鼠标坐标的整数差值，对 `mousedown`/`mouseup` 保持 `[0,0]` 并更新锚点。
+- **`Runtime.removeBinding` 与异常堆栈对齐**：`removeBinding` 需保留 `typeof window[name] === "function"` 的 no-op 桩而非 `delete`，`formatCdpException` 需附带 `exc.stack` 以匹配 Chrome 异常描述格式。
+- **无剪贴板环境下 `execCommand("copy")` 语义**：从 `SUPPORTED_EDITING_COMMANDS` 移除 `"copy"` 后，`execCommand("copy")` 与 `queryCommandSupported("copy")` 均按无剪贴板权限期望返回 `false`。

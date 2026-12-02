@@ -204,6 +204,59 @@ pub struct CdpClient {
         return client;
     }
 
+    static fn launchInitialTarget(alloc: std.mem.Allocator, port: u16, dir: []const u8): CdpClient! {
+        let tr = CdpNativeWsTransport.init(alloc);
+        errdefer tr.deinit();
+
+        const opts = CdpBrowserLaunchOptions{
+            headless: true,
+            executable_path: "/data/dev/capsurf/bin_dev/main",
+            remote_debugging_port: port,
+            user_data_dir: dir,
+            timeout_ms: 15000,
+        };
+        tr.launchAndConnect(opts)?;
+
+        let client = CdpClient{
+            alloc: alloc,
+            tr: tr,
+            next_id: 1,
+            target_id_len: 0,
+            session_id_len: 0,
+            events: .empty,
+            pending_frames: .empty,
+            lifecycle_enabled: false,
+        };
+
+        const targets_res = client.sendRoot("Target.getTargets", "{}")?;
+        defer alloc.free(targets_res);
+        if (tid := extractJsonString(targets_res, "targetId")) {
+            const n = @min(tid.len, client.target_id_buf.len);
+            @memcpy(client.target_id_buf[0..n], tid[0..n]);
+            client.target_id_len = n;
+        } else {
+            return error.NoTargetId;
+        }
+
+        let attach_buf: [256]u8 = undefined;
+        const attach_params = std.fmt.bufPrint(
+            &attach_buf,
+            "{{\"targetId\":\"{s}\",\"flatten\":true}}",
+            .{client.targetId()},
+        )?;
+        const attach_res = client.sendRoot("Target.attachToTarget", attach_params)?;
+        defer alloc.free(attach_res);
+        if (sid := extractJsonString(attach_res, "sessionId")) {
+            const n = @min(sid.len, client.session_id_buf.len);
+            @memcpy(client.session_id_buf[0..n], sid[0..n]);
+            client.session_id_len = n;
+        } else {
+            return error.NoSessionId;
+        }
+
+        return client;
+    }
+
     fn targetId(): []const u8 {
         return _.target_id_buf[0.._.target_id_len];
     }
@@ -445,7 +498,8 @@ pub struct CdpClient {
         let count: usize = 0;
         for (ev of _.events.items) {
             if (std.mem.indexOf(u8, ev, "\"Page.screencastFrame\"") != null) {
-                if (sid := extractJsonI64(ev, "sessionId")) {
+                const search_slice = if (p_idx := std.mem.indexOf(u8, ev, "\"params\"")) ev[p_idx..] else ev;
+                if (sid := extractJsonI64(search_slice, "sessionId")) {
                     if (count < sids.len) {
                         sids[count] = sid;
                         count += 1;

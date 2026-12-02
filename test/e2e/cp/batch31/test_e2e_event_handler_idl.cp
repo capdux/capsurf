@@ -3,7 +3,7 @@ import { CdpClient, checkCase, shouldRunCase } from "./batch31_helpers";
 const EVENT_HANDLER_IDL_HTML =
     "<div id=\"d\">x</div>" ++
     "<p id=\"status\">init</p>" ++
-    "<script>" ++
+    "<script>(function () {" ++
     "  var report = {};" ++
     "  var docFired = 0;" ++
     "  document.onclick = function () { docFired++; };" ++
@@ -67,7 +67,7 @@ const EVENT_HANDLER_IDL_HTML =
     "  report.windowPointerHandlerFired = ptrFired === 1;" ++
     "  globalThis.__ehReport = JSON.stringify(report);" ++
     "  document.getElementById(\"status\").textContent = \"done\";" ++
-    "</script>";
+    "})();</script>";
 
 pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
     let gpa: std.heap.DebugAllocator(.{}) = .init;

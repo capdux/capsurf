@@ -8530,3 +8530,5 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - [User] 测试成果如何? / 每大类测试, 总通过率是多少? 不要停, 继续你的工作
 - [Agent] 汇总 Unit (138/138 100%)、E2E TS (474/536 88.4%)、E2E CP (946/1,077 87.8%)、PPTR CP (219/255 85.9%)、PW CP (930/1,128 82.4%)、WPT (2,708/4,789 56.5%)、Panda (252/517 48.7%) 各大类总通过率，并立即启动 Phase 982 双路子智能体并行推进近绿 E2E-CP 批次转绿。
 - [Phase 982 收口] 完成 5 个近绿 E2E-CP 批次合批修复与并发复测：`batch9` **7/7 (100% PASS)**、`batch42` **13/13 (100% PASS)**、`batch52` **13/13 (100% PASS)**、`batch55` **18/19 (94.7% PASS，其中 `post_load_settle` 7/7、`post_message_origin` 2/2 转绿)**、`batch79` **12/12 (100% PASS)**；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 983。
+- [3h 自审计 #4] 触发定时自检 `task-4018`（iteration 2）：总结并固化 `GEMINI.md` 第 11.25 节（共享 `./bin_dev/main` 构建独占权隔离、跨模块 API 签名 `rg` 先查）。
+- [Phase 983 收口] 完成 3 个近绿 E2E-CP 批次合批修复与并发全绿验收：`batch2` **8/8 (100% PASS)**（`mouse_input` 4/4 + `attributes_namednodemap` 1/1）、`batch31` **9/9 (100% PASS)**、`batch32` **8/8 (100% PASS)**，更新 `GEMINI.md` 11.25 及四线文档并原子提交推送 `main`，随即自主推进 Phase 984。

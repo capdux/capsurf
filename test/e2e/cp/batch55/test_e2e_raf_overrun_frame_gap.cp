@@ -8,7 +8,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
     let passed: u32 = 0;
     let failed: u32 = 0;
 
-    let client = CdpClient.launch(alloc, port, dir) catch |e| {
+    let client = CdpClient.launchInitialTarget(alloc, port, dir) catch |e| {
         std.debug.print("[e2e_raf_overrun_frame_gap] launch error: {any}\n", .{e});
         return false;
     };
@@ -35,7 +35,9 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
             "</script>";
 
         let ok = false;
-        if (client.gotoDataHtml(html, 15000)) {
+        const en_res = client.send("Page.enable", "{}") catch "";
+        if (en_res.len > 0) alloc.free(en_res);
+        if (client.setContent(html)) {
             client.clearEvents();
             const start_res = client.send("Page.startScreencast", "{\"format\":\"jpeg\",\"everyNthFrame\":1}") catch "";
             if (start_res.len > 0) alloc.free(start_res);

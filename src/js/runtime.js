@@ -77670,7 +77670,7 @@
       "subscript", "superscript",
       "stylewithcss", "defaultparagraphseparator",
       "inserttext", "inserthtml", "delete", "forwarddelete",
-      "selectall", "removeformat", "copy",
+      "selectall", "removeformat",
     ]);
 
     function isNodeEditable(node) {

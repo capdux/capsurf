@@ -2212,6 +2212,17 @@ pub struct CdpPageSession {
     scroll_x: f32 = 0.0,
     scroll_y: f32 = 0.0,
     mouse_buttons: i32 = 0,
+    has_last_mouse_pos: bool = false,
+    last_mouse_x: f32 = 0.0,
+    last_mouse_y: f32 = 0.0,
+    pending_drag_move_active: bool = false,
+    pending_drag_move_x: f32 = 0.0,
+    pending_drag_move_y: f32 = 0.0,
+    pending_drag_move_btn_num: i32 = 0,
+    pending_drag_move_buttons: i64 = 0,
+    pending_drag_move_modifiers: i64 = 0,
+    pending_drag_move_has_force: bool = false,
+    pending_drag_move_force_val: f32 = 0.0,
     next_object_id: u32 = 1,
     outbound_reject_websocket: bool = false,
     outbound_reject_patterns: [8][256]u8 = [[0; 256]; 8],
@@ -4012,6 +4023,8 @@ pub struct CdpPageSession {
         registerShouldInterceptHook(unsafe { @ptrCast(_) }, &sessionShouldInterceptHook);
         registerFetchPauseHook(unsafe { @ptrCast(_) }, &sessionFetchPauseHook);
         registerCtxSession(_.ctx.raw_ctx, unsafe { @ptrCast(_) });
+        _.has_last_mouse_pos = false;
+        _.pending_drag_move_active = false;
         registerSessionHooksNative(_.ctx.raw_ctx);
         {
             const active_bctx = if (_.current_browser_context_id_len > 0)
@@ -5702,6 +5715,37 @@ pub struct CdpPageSession {
         return out_buf[0..oi];
     }
 
+    fn formatExceptionDescription(*_, exc: JSValue, norm_desc: []const u8, full_desc_buf: []u8): []const u8 {
+        let full_desc: []const u8 = norm_desc;
+        const stack_val = JS_GetPropertyStr(_.ctx.raw_ctx, exc, "stack");
+        defer JS_FreeValue(_.ctx.raw_ctx, stack_val);
+        if (stack_val.tag == -7) {
+            let slen: usize = 0;
+            const sptr = JS_ToCStringLen2(_.ctx.raw_ctx, &slen, stack_val, 0);
+            if (sptr != null) {
+                defer JS_FreeCString(_.ctx.raw_ctx, sptr);
+                let stack_str = sptr.?[0..slen];
+                while (stack_str.len > 0 && (stack_str[stack_str.len - 1] == '\n' || stack_str[stack_str.len - 1] == '\r')) {
+                    stack_str = stack_str[0 .. stack_str.len - 1];
+                }
+                let norm_stack_buf: [1400]u8 = [0; 1400];
+                const clean_stack_raw = normalizeStackEvalFrames(stack_str, &norm_stack_buf);
+                let adj_stack_buf: [1400]u8 = [0; 1400];
+                const clean_stack = adjustNewErrorColumns(clean_stack_raw, _.active_script_url, _.active_script_code, &adj_stack_buf);
+                if (clean_stack.len > 0) {
+                    if (std.mem.startsWith(u8, clean_stack, norm_desc)) {
+                        const copy_len = @min(clean_stack.len, full_desc_buf.len);
+                        @memcpy(full_desc_buf[0..copy_len], clean_stack[0..copy_len]);
+                        full_desc = full_desc_buf[0..copy_len];
+                    } else {
+                        full_desc = std.fmt.bufPrint(full_desc_buf, "{s}\n{s}", .{ norm_desc, clean_stack[0..@min(clean_stack.len, 500)] }) catch norm_desc;
+                    }
+                }
+            }
+        }
+        return full_desc;
+    }
+
     fn pushExceptionEvent(*_, exc: JSValue) {
         if (dom := _.dom_ctx) {
             const exc_str = _.ctx.toCString(exc);
@@ -5724,31 +5768,7 @@ pub struct CdpPageSession {
             const norm_desc = normalizeExceptionMessage(desc_slice, &norm_desc_buf);
 
             let full_desc_buf: [1400]u8 = [0; 1400];
-            let full_desc: []const u8 = norm_desc;
-            const stack_val = JS_GetPropertyStr(_.ctx.raw_ctx, exc, "stack");
-            defer JS_FreeValue(_.ctx.raw_ctx, stack_val);
-            if (stack_val.tag == -7) {
-                let slen: usize = 0;
-                const sptr = JS_ToCStringLen2(_.ctx.raw_ctx, &slen, stack_val, 0);
-                if (sptr != null) {
-                    defer JS_FreeCString(_.ctx.raw_ctx, sptr);
-                    let stack_str = sptr.?[0..slen];
-                    while (stack_str.len > 0 && (stack_str[stack_str.len - 1] == '\n' || stack_str[stack_str.len - 1] == '\r')) {
-                        stack_str = stack_str[0 .. stack_str.len - 1];
-                    }
-                    let norm_stack_buf: [1400]u8 = [0; 1400];
-                    const clean_stack_raw = normalizeStackEvalFrames(stack_str, &norm_stack_buf);
-                    let adj_stack_buf: [1400]u8 = [0; 1400];
-                    const clean_stack = adjustNewErrorColumns(clean_stack_raw, _.active_script_url, _.active_script_code, &adj_stack_buf);
-                    if (clean_stack.len > 0) {
-                        if (std.mem.startsWith(u8, clean_stack, norm_desc)) {
-                            full_desc = clean_stack[0..@min(clean_stack.len, full_desc_buf.len)];
-                        } else {
-                            full_desc = std.fmt.bufPrint(&full_desc_buf, "{s}\n{s}", .{ norm_desc, clean_stack[0..@min(clean_stack.len, 500)] }) catch norm_desc;
-                        }
-                    }
-                }
-            }
+            const full_desc = _.formatExceptionDescription(exc, norm_desc, &full_desc_buf);
 
             let esc_exc_buf: [1800]u8 = [0; 1800];
             const esc_exc = escapeJsonString(full_desc, &esc_exc_buf);
@@ -5809,8 +5829,11 @@ pub struct CdpPageSession {
         let norm_desc_buf: [2048]u8 = [0; 2048];
         const norm_desc = normalizeExceptionMessage(desc_slice, &norm_desc_buf);
 
+        let full_desc_buf: [2048]u8 = [0; 2048];
+        const full_desc = _.formatExceptionDescription(exc, norm_desc, &full_desc_buf);
+
         let esc_exc_buf: [2048]u8 = [0; 2048];
-        const esc_exc = escapeJsonString(norm_desc, &esc_exc_buf);
+        const esc_exc = escapeJsonString(full_desc, &esc_exc_buf);
 
         const err_json = std.fmt.bufPrint(
             out_buf,
@@ -9533,7 +9556,7 @@ pub struct CdpPageSession {
                 let esc_buf: [256]u8 = [0; 256];
                 const esc_name = escapeJsonString(name, &esc_buf);
                 let js_buf: [512]u8 = [0; 512];
-                if (js := std.fmt.bufPrint(&js_buf, "(function(){{try{{delete globalThis['{s}'];}}catch(e){{}}try{{if(typeof window!=='undefined')delete window['{s}'];}}catch(e){{}}}})()", .{ esc_name, esc_name }) catch null) {
+                if (js := std.fmt.bufPrint(&js_buf, "(function(){{const noop=function(){{}};try{{if(typeof globalThis['{s}']==='function')globalThis['{s}']=noop;}}catch(e){{}}try{{if(typeof window!=='undefined'&&typeof window['{s}']==='function')window['{s}']=noop;}}catch(e){{}}}})()", .{ esc_name, esc_name, esc_name, esc_name }) catch null) {
                     const dv = _.ctx.eval(js);
                     _.ctx.freeValue(dv);
                 }

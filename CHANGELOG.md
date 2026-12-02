@@ -4860,3 +4860,11 @@
 - `src/js/shim/selector.js`：`findInSubtree` 对原生 `Document`（`nodeType === 9 && !node._isJsDocument`）优先取 `[node.documentElement]` 避免 `firstChild` 返回 `doctype` 跳过子树，使 `e2e/batch9` `document_collections` **2/2**（`batch9/` **7/7 100% PASS**）。
 - `src/js/shim/index.js`：`findLightElementById` 优先读取 `k.getAttribute("id")`，避免 `[LegacyOverrideBuiltIns]` `<input name="id">` 遮蔽 `form.id`，使 `e2e/batch79` `form_named_properties` **6/6**（`batch79/` **12/12 100% PASS**）。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 983 (2026-12-02)
+- `src/cdp/input.cp`、`src/cdp/dispatch.cp`、`src/cdp/session.cp`：新增缺省 `buttons` 时的拖拽 `mouseMoved` 合并（`pending_drag_move_*` + `InputHandler.flushPendingDragMove`），并在 `dispatchMouseDomEvent` 中追踪 `has_last_mouse_pos`/`last_mouse_x`/`last_mouse_y` 注入 `movementX`/`movementY`；使 `e2e/batch2` `mouse_input` **4/4**（`batch2/` **8/8 100% PASS**）。
+- `src/cdp/session.cp`：`formatCdpException` 附带 `exc.stack`（`evaluate_native_throw` **1/1**），`removeBinding` 保留 no-op 函数（`expose_function` **4/4**）。
+- `test/e2e/cp/batch31/test_e2e_event_handler_idl.cp`：内联 `<script>` 改用 IIFE 包裹避免 `var onclick` 与 `window.onclick` 全局访问器冲突（`event_handler_idl` **3/3**，`batch31/` **9/9 100% PASS**）。
+- `src/js/shim/index.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：从 `SUPPORTED_EDITING_COMMANDS` 移除 `"copy"`（`exec_command` **1/1**，`batch32/` **8/8 100% PASS**）。
+- `test/e2e/cp/batch55/batch55_helpers.cp`、`test/e2e/cp/batch55/test_e2e_raf_overrun_frame_gap.cp`：对齐 `launchInitialTarget` + `setContent` + `params` 数字 `sessionId` 提取。
+- `GEMINI.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：固化第 11.25 节（3h 自检 #4）并同步更新基线与日志。
