@@ -5695,6 +5695,7 @@ pub struct CdpPageSession {
             }
         }
         _.resetDomTracking();
+        _.profiler_state.clearScripts();
         if (!_.css_enabled) return;
         let i: usize = 0;
         while (i < _.tracked_style_count) : (i += 1) {

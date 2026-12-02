@@ -712,77 +712,22 @@ function installShim(global) {
     
     // Add selector methods
     global.Element.prototype.querySelector = wrapQuerySelector(function(sel) {
-        const root = typeof this.getRootNode === "function" ? this.getRootNode() : null;
-        if (!this.isConnected || (root && root !== document)) {
-            if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
-                return findInScope(this, sel, function (el) {
-                    return matchesElementSelector(el, sel, this);
-                }.bind(this), true);
-            }
-            if (typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
-                return findInSubtree(this, function (el) {
-                    return matchesElementSelector(el, sel, root);
-                }, true);
-            }
-            return null;
+        if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
+            const self = this;
+            return findInScope(self, sel, function (el) {
+                return matchesElementSelector(el, sel, self, true);
+            }, true);
         }
-        try {
-            const all = document.querySelectorAll(sel);
-            for(let i = 0; i < all.length; i++) {
-                if (this !== all[i] && this.contains(all[i])) return all[i];
-            }
-            return null;
-        } catch (e) {
-            if (e && e.name === "SyntaxError") throw e;
-            if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
-                return findInScope(this, sel, function (el) {
-                    return matchesElementSelector(el, sel, this);
-                }.bind(this), true);
-            }
-            if (typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
-                return findInSubtree(this, function (el) {
-                    return matchesElementSelector(el, sel, root);
-                }, true);
-            }
-            return null;
-        }
+        return null;
     });
     global.Element.prototype.querySelectorAll = wrapQuerySelectorAll(function(sel) {
-        const root = typeof this.getRootNode === "function" ? this.getRootNode() : null;
-        if (!this.isConnected || (root && root !== document)) {
-            if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
-                return findInScope(this, sel, function (el) {
-                    return matchesElementSelector(el, sel, this);
-                }.bind(this), false) || [];
-            }
-            if (typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
-                return findInSubtree(this, function (el) {
-                    return matchesElementSelector(el, sel, root);
-                }, false) || [];
-            }
-            return [];
+        if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
+            const self = this;
+            return findInScope(self, sel, function (el) {
+                return matchesElementSelector(el, sel, self, true);
+            }, false) || [];
         }
-        try {
-            const all = document.querySelectorAll(sel);
-            const matches = [];
-            for(let i = 0; i < all.length; i++) {
-                if (this !== all[i] && this.contains(all[i])) matches.push(all[i]);
-            }
-            return matches;
-        } catch (e) {
-            if (e && e.name === "SyntaxError") throw e;
-            if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
-                return findInScope(this, sel, function (el) {
-                    return matchesElementSelector(el, sel, this);
-                }.bind(this), false) || [];
-            }
-            if (typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
-                return findInSubtree(this, function (el) {
-                    return matchesElementSelector(el, sel, root);
-                }, false) || [];
-            }
-            return [];
-        }
+        return [];
     });
 
     global.Element.prototype.getElementsByTagName = markNative(function(qualifiedName) {

@@ -3909,3 +3909,7 @@
 ### Phase 1003 (2026-12-02)
 - **`JSCoverage` 词法区间扫描与非侵入插桩**：`profiler.cp` 在求值前对原始脚本建立顶层/函数/条件分支字节区间表并注入 `__capsurf_cov_hit(sid, range_idx)`，同时 `debugger.cp` 保存未插桩原始源码及 `raw_source_len` 供 `Debugger.getScriptSource` 返回，确保 `convertToDisjointRanges` 偏移与 V8 精确一致。
 - **跨导航清理定位**：确认 `coverage` #12 唯一剩余失败是因为 `profiler_state.scripts` 在导航至 `empty_url` 时未随执行上下文重建而清空，将在 Phase 1004 中一并清理达成 `pptr/suite_i` **38/38 (100% PASS)**。
+
+### Phase 1004 (2026-12-02)
+- **PPTR-CP 255/255 (100.0%) 全绿达成**：`onBeforeNavigate` 同步清空 `profiler_state.scripts` 后，`JSCoverage resetOnNavigation=true` (#12) 通过，`suite_i` 实现 **38/38** 全绿，标志着 Puppeteer CP 8 大并发套件（`suite_c..j`）全部清零。
+- **`:nth-child(of S)` 与引号紧贴大小写标志**：在原生 `matcher.cp` 与 JS `selector.js` 同步拆解顶层 `of <selector-list>` 并按匹配兄弟过滤计数；`selector.js` 支持 `"..."i` 紧贴修饰符并修正 `getParentOrHost` 多层 ShadowRoot 穿透。

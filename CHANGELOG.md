@@ -5003,3 +5003,8 @@
   - 统一 `executeClassicScript`（透传 `<script src>` URL）、`executeModuleScript` 与 `globalThis.eval` 钩子的 `Debugger.scriptParsed` 注册与 `//# sourceURL=` 提取；
   - 配合 `cp_agy` `task-capsurf-20261202-pptr-jscov-filter`，使 `pptr/suite_i` `coverage` 达成 **23/24**（`suite_i/` **37/38 97.4% PASS**）。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 1004 (2026-12-02)
+- `src/cdp/session.cp`：`onBeforeNavigate` 在 `resetDomTracking()` 后调用 `_.profiler_state.clearScripts()`，使 **`pptr/suite_i` 达成 38/38 (100% PASS)**（PPTR-CP `suite_c..j` 全 8 套 **255/255 100% 全绿**）。
+- `src/css/matcher.cp`、`src/js/shim/selector.js`、`src/js/shim/index.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：实现 `:nth-child(an+b of <selector-list>)`、`[attr="llo WOR"i]` 无空格修饰符、`:has(:scope ...)` 兄弟/自身遍历与多层 ShadowRoot `getParentOrHost`，`pw/batch15` 升至 **54/73 (74.0%)**（`selectors_css` **19/27**）。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

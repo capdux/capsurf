@@ -157,6 +157,11 @@ pub enum ComponentKind {
     CombinatorComp,
 }
 
+struct NthOfParts {
+    formula: []const u8 = "";
+    of_sel: []const u8 = "";
+}
+
 pub struct Specificity {
     id_selectors: u32 = 0;
     class_like_selectors: u32 = 0;
@@ -295,6 +300,59 @@ pub struct SelectorParser {
             (c >= '0' && c <= '9') ||
             c == '-' ||
             c == '_';
+    }
+
+    static fn splitNthOf(expr_raw: []const u8): NthOfParts {
+        const s = std.mem.trim(u8, expr_raw, " \t\r\n");
+        let i: usize = 0;
+        let paren_depth: usize = 0;
+        let bracket_depth: usize = 0;
+        let quote: u8 = 0;
+        while (i < s.len) : (i += 1) {
+            const ch = s[i];
+            if (quote != 0) {
+                if (ch == '\\' && i + 1 < s.len) {
+                    i += 1;
+                    continue;
+                }
+                if (ch == quote) quote = 0;
+                continue;
+            }
+            if (ch == '"' || ch == '\'') {
+                quote = ch;
+                continue;
+            }
+            if (ch == '(') {
+                paren_depth += 1;
+                continue;
+            }
+            if (ch == ')' && paren_depth > 0) {
+                paren_depth -= 1;
+                continue;
+            }
+            if (ch == '[') {
+                bracket_depth += 1;
+                continue;
+            }
+            if (ch == ']' && bracket_depth > 0) {
+                bracket_depth -= 1;
+                continue;
+            }
+            if (paren_depth == 0 && bracket_depth == 0 && i > 0 && (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n')) {
+                let k = i;
+                while (k < s.len && (s[k] == ' ' || s[k] == '\t' || s[k] == '\r' || s[k] == '\n')) : (k += 1) {}
+                if (k + 2 < s.len &&
+                    (s[k] == 'o' || s[k] == 'O') &&
+                    (s[k + 1] == 'f' || s[k + 1] == 'F') &&
+                    (s[k + 2] == ' ' || s[k + 2] == '\t' || s[k + 2] == '\r' || s[k + 2] == '\n'))
+                {
+                    const formula = std.mem.trim(u8, s[0..i], " \t\r\n");
+                    const of_sel = std.mem.trim(u8, s[k + 2 .. s.len], " \t\r\n");
+                    return NthOfParts { formula: formula, of_sel: of_sel };
+                }
+            }
+        }
+        return NthOfParts { formula: s, of_sel: "" };
     }
 
     /// Parses `an+b`, `odd`, `even`, `2n+1`, `-n+3`, `5` into `NthFormula`.
@@ -641,16 +699,26 @@ pub struct SelectorParser {
                     spec.class_like_selectors += 1;
                 } else if (std.ascii.eqlIgnoreCase(p_name, "nth-child")) {
                     p_comp.pseudo_kind = PseudoKind.NthChild;
-                    const ab = SelectorParser.parseNthFormula(arg_raw);
+                    const parts = SelectorParser.splitNthOf(arg_raw);
+                    const ab = SelectorParser.parseNthFormula(parts.formula);
                     p_comp.nth_a = ab.a;
                     p_comp.nth_b = ab.b;
+                    p_comp.sub_selector_raw = parts.of_sel;
                     spec.class_like_selectors += 1;
+                    if (parts.of_sel.len > 0) {
+                        spec.add(SelectorParser.maxSpecificityOfList(parts.of_sel));
+                    }
                 } else if (std.ascii.eqlIgnoreCase(p_name, "nth-last-child")) {
                     p_comp.pseudo_kind = PseudoKind.NthLastChild;
-                    const ab = SelectorParser.parseNthFormula(arg_raw);
+                    const parts = SelectorParser.splitNthOf(arg_raw);
+                    const ab = SelectorParser.parseNthFormula(parts.formula);
                     p_comp.nth_a = ab.a;
                     p_comp.nth_b = ab.b;
+                    p_comp.sub_selector_raw = parts.of_sel;
                     spec.class_like_selectors += 1;
+                    if (parts.of_sel.len > 0) {
+                        spec.add(SelectorParser.maxSpecificityOfList(parts.of_sel));
+                    }
                 } else if (std.ascii.eqlIgnoreCase(p_name, "nth-of-type")) {
                     p_comp.pseudo_kind = PseudoKind.NthOfType;
                     const ab = SelectorParser.parseNthFormula(arg_raw);
@@ -1019,13 +1087,65 @@ pub struct Matcher {
                 return true;
             },
             .NthChild => {
-                if (node.element_index_in_parent == 0) return false;
-                return Matcher.matchesNthEquation(comp.nth_a, comp.nth_b, @intCast(node.element_index_in_parent));
+                if (parent_id == NULL_NODE || node.element_index_in_parent == 0) return false;
+                if (comp.sub_selector_raw.len == 0) {
+                    return Matcher.matchesNthEquation(comp.nth_a, comp.nth_b, @intCast(node.element_index_in_parent));
+                }
+                let fallback_list = SelectorList{};
+                const cached_idx = g_selector_cache.acquire(comp.sub_selector_raw);
+                defer {
+                    if (cidx := cached_idx) {
+                        g_selector_cache.releasePin(cidx);
+                    }
+                }
+                let list_ptr: *const SelectorList = undefined;
+                if (cidx := cached_idx) {
+                    list_ptr = &g_selector_cache.slots[cidx].list;
+                } else {
+                    fallback_list = SelectorList.parse(comp.sub_selector_raw);
+                    list_ptr = &fallback_list;
+                }
+                if (!Matcher.matchesSelectorListPtr(doc, node_id, list_ptr)) return false;
+                let count_before: i32 = 1;
+                let prev = doc.prevElementSibling(node_id);
+                while (prev != NULL_NODE) {
+                    if (Matcher.matchesSelectorListPtr(doc, prev, list_ptr)) {
+                        count_before += 1;
+                    }
+                    prev = doc.prevElementSibling(prev);
+                }
+                return Matcher.matchesNthEquation(comp.nth_a, comp.nth_b, count_before);
             },
             .NthLastChild => {
                 if (parent_id == NULL_NODE || node.element_index_in_parent == 0) return false;
-                const total = doc.nodes.items[@as(usize, parent_id)].child_element_count;
-                const from_end: i32 = @intCast(total - node.element_index_in_parent + 1);
+                if (comp.sub_selector_raw.len == 0) {
+                    const total = doc.nodes.items[@as(usize, parent_id)].child_element_count;
+                    const from_end: i32 = @intCast(total - node.element_index_in_parent + 1);
+                    return Matcher.matchesNthEquation(comp.nth_a, comp.nth_b, from_end);
+                }
+                let fallback_list = SelectorList{};
+                const cached_idx = g_selector_cache.acquire(comp.sub_selector_raw);
+                defer {
+                    if (cidx := cached_idx) {
+                        g_selector_cache.releasePin(cidx);
+                    }
+                }
+                let list_ptr: *const SelectorList = undefined;
+                if (cidx := cached_idx) {
+                    list_ptr = &g_selector_cache.slots[cidx].list;
+                } else {
+                    fallback_list = SelectorList.parse(comp.sub_selector_raw);
+                    list_ptr = &fallback_list;
+                }
+                if (!Matcher.matchesSelectorListPtr(doc, node_id, list_ptr)) return false;
+                let from_end: i32 = 1;
+                let next = doc.nextElementSibling(node_id);
+                while (next != NULL_NODE) {
+                    if (Matcher.matchesSelectorListPtr(doc, next, list_ptr)) {
+                        from_end += 1;
+                    }
+                    next = doc.nextElementSibling(next);
+                }
                 return Matcher.matchesNthEquation(comp.nth_a, comp.nth_b, from_end);
             },
             .NthOfType => {

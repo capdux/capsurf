@@ -21436,11 +21436,11 @@
           let rawAttrVal = am[3];
           let attrVal = rawAttrVal.trim();
           let mod = "";
-          const modMatch = /^("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[^\s"']+)\s+([iIsS])$/.exec(attrVal);
+          const modMatch = /^(?:("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')\s*([iIsS])|([^\s"']+)\s+([iIsS]))$/.exec(attrVal);
           if (modMatch) {
-            attrVal = modMatch[1].trim();
+            attrVal = (modMatch[1] || modMatch[3]).trim();
             rawAttrVal = attrVal;
-            mod = " " + modMatch[2].toLowerCase();
+            mod = " " + (modMatch[2] || modMatch[4]).toLowerCase();
           }
           if ((attrVal.startsWith('"') && attrVal.endsWith('"')) || (attrVal.startsWith("'") && attrVal.endsWith("'"))) {
             if (!validateQuotedCssString(attrVal)) return null;
@@ -21938,10 +21938,10 @@
           }
           let expectedVal = inside.slice(eqIdx + 1).trim();
           let caseInsensitive = false;
-          if (/\s+[iI]$/.test(expectedVal)) {
+          if (/(?:\s+|["'])[iI]$/.test(expectedVal)) {
             caseInsensitive = true;
             expectedVal = expectedVal.slice(0, -1).trim();
-          } else if (/\s+[sS]$/.test(expectedVal)) {
+          } else if (/(?:\s+|["'])[sS]$/.test(expectedVal)) {
             expectedVal = expectedVal.slice(0, -1).trim();
           }
           const isQuotedVal = (expectedVal.startsWith('"') && expectedVal.endsWith('"')) ||
@@ -22081,10 +22081,10 @@
           if (!el._customStates || !el._customStates.has(stName)) return false;
         }
         else if (pseudo.startsWith(":nth-child(") && pseudo.endsWith(")")) {
-          if (!matchesNthChild(el, pseudo.slice(11, -1), false, false)) return false;
+          if (!matchesNthChild(el, pseudo.slice(11, -1), false, false, scopeRoot)) return false;
         }
         else if (pseudo.startsWith(":nth-last-child(") && pseudo.endsWith(")")) {
-          if (!matchesNthChild(el, pseudo.slice(16, -1), true, false)) return false;
+          if (!matchesNthChild(el, pseudo.slice(16, -1), true, false, scopeRoot)) return false;
         }
         else if (pseudo.startsWith(":nth-of-type(") && pseudo.endsWith(")")) {
           if (!matchesNthChild(el, pseudo.slice(13, -1), false, true)) return false;
@@ -22119,12 +22119,28 @@
             }
             const subParts = splitComplexSelector(rest);
             if (subParts.length === 0) continue;
-            const relParts = ["__HAS_ANCHOR__", leadComb].concat(subParts);
+            const hasScopeHead = (leadComb === " " && subParts[0] === ":scope");
+            const relParts = hasScopeHead ? subParts : ["__HAS_ANCHOR__", leadComb].concat(subParts);
+            const matchScope = hasScopeHead ? scopeRoot : el;
+            const matchAnchor = hasScopeHead ? null : el;
             const hasDescendantComb = subParts.includes(" ") || subParts.includes(">");
-            if (leadComb === "+" || leadComb === "~") {
+            if (hasScopeHead) {
+              if (matchesComplexParts(el, relParts, matchScope, matchAnchor) ||
+                  findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true)) {
+                anyHas = true;
+              } else {
+                for (let ns = el.nextElementSibling; ns && !anyHas; ns = ns.nextElementSibling) {
+                  if (matchesComplexParts(ns, relParts, matchScope, matchAnchor) ||
+                      findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true)) {
+                    anyHas = true;
+                    break;
+                  }
+                }
+              }
+            } else if (leadComb === "+" || leadComb === "~") {
               for (let ns = el.nextElementSibling; ns && !anyHas; ns = ns.nextElementSibling) {
-                if (matchesComplexParts(ns, relParts, el, el)) { anyHas = true; break; }
-                if (hasDescendantComb && findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, el, el), true)) {
+                if (matchesComplexParts(ns, relParts, matchScope, matchAnchor)) { anyHas = true; break; }
+                if (hasDescendantComb && findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true)) {
                   anyHas = true;
                   break;
                 }
@@ -22133,10 +22149,10 @@
             } else {
               if (leadComb === ">" && !hasDescendantComb) {
                 for (let c = el.firstElementChild; c; c = c.nextElementSibling) {
-                  if (matchesComplexParts(c, relParts, el, el)) { anyHas = true; break; }
+                  if (matchesComplexParts(c, relParts, matchScope, matchAnchor)) { anyHas = true; break; }
                 }
               } else {
-                if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, el, el), true)) {
+                if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true)) {
                   anyHas = true;
                 }
               }
@@ -22260,7 +22276,12 @@
     if (parts.length === 1) return true;
 
     function getParentOrHost(n) {
-      return n.parentElement || (n.parentNode && n.parentNode.nodeType === 1 ? n.parentNode : (n.parentNode && n.parentNode === scopeRoot && scopeRoot.host ? scopeRoot.host : null));
+      if (n.parentElement) return n.parentElement;
+      const pn = n.parentNode;
+      if (!pn) return null;
+      if (pn.nodeType === 1) return pn;
+      if (pn.nodeType === 11 && pn.host) return pn.host;
+      return null;
     }
     function matchFrom(node, idx) {
       if (idx < 0) return true;
@@ -22306,7 +22327,17 @@
     return matchesComplexParts(el, splitComplexSelector(sel), scopeRoot, null);
   }
 
-  function matchesNthChild(el, exprRaw, fromLast, ofType) {
+  function matchesNthChild(el, exprRaw, fromLast, ofType, scopeRoot) {
+    let anbRaw = String(exprRaw || "").trim();
+    let ofSel = "";
+    if (!ofType) {
+      const ofM = /^([\s\S]*?)\s+of\s+([\s\S]+)$/i.exec(anbRaw);
+      if (ofM) {
+        anbRaw = ofM[1].trim();
+        ofSel = ofM[2].trim();
+      }
+    }
+    if (ofSel && !matchesElementSelector(el, ofSel, scopeRoot, true)) return false;
     const p = el.parentNode;
     let idx = 0;
     let total = 0;
@@ -22319,6 +22350,7 @@
         for (let ch = p.firstChild; ch; ch = ch.nextSibling) {
           if (ch.nodeType === 1) {
             if (ofType && String(ch.localName || ch.tagName || "").toLowerCase() !== elTag) continue;
+            if (ofSel && !matchesElementSelector(ch, ofSel, scopeRoot, true)) continue;
             total++;
             if (ch === el || (typeof el._nid === "number" && el._nid > 0 && ch._nid === el._nid)) {
               idx = total;
@@ -22331,6 +22363,7 @@
           const ch = kids[k];
           if (ch && ch.nodeType === 1) {
             if (ofType && String(ch.localName || ch.tagName || "").toLowerCase() !== elTag) continue;
+            if (ofSel && !matchesElementSelector(ch, ofSel, scopeRoot, true)) continue;
             total++;
             if (ch === el || (typeof el._nid === "number" && el._nid > 0 && ch._nid === el._nid)) {
               idx = total;
@@ -22341,7 +22374,7 @@
     }
     if (idx === 0) return false;
     const targetIdx = fromLast ? (total - idx + 1) : idx;
-    const expr = String(exprRaw || "").trim().toLowerCase().replace(/\s+/g, "");
+    const expr = anbRaw.toLowerCase().replace(/\s+/g, "");
     if (expr === "odd") return targetIdx % 2 === 1;
     if (expr === "even") return targetIdx % 2 === 0;
     if (/^[+-]?\d+$/.test(expr)) return targetIdx === parseInt(expr, 10);
@@ -76373,77 +76406,22 @@
 
       // Add selector methods
       global.Element.prototype.querySelector = wrapQuerySelector(function(sel) {
-          const root = typeof this.getRootNode === "function" ? this.getRootNode() : null;
-          if (!this.isConnected || (root && root !== document)) {
-              if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
-                  return findInScope(this, sel, function (el) {
-                      return matchesElementSelector(el, sel, this);
-                  }.bind(this), true);
-              }
-              if (typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
-                  return findInSubtree(this, function (el) {
-                      return matchesElementSelector(el, sel, root);
-                  }, true);
-              }
-              return null;
+          if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
+              const self = this;
+              return findInScope(self, sel, function (el) {
+                  return matchesElementSelector(el, sel, self, true);
+              }, true);
           }
-          try {
-              const all = document.querySelectorAll(sel);
-              for(let i = 0; i < all.length; i++) {
-                  if (this !== all[i] && this.contains(all[i])) return all[i];
-              }
-              return null;
-          } catch (e) {
-              if (e && e.name === "SyntaxError") throw e;
-              if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
-                  return findInScope(this, sel, function (el) {
-                      return matchesElementSelector(el, sel, this);
-                  }.bind(this), true);
-              }
-              if (typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
-                  return findInSubtree(this, function (el) {
-                      return matchesElementSelector(el, sel, root);
-                  }, true);
-              }
-              return null;
-          }
+          return null;
       });
       global.Element.prototype.querySelectorAll = wrapQuerySelectorAll(function(sel) {
-          const root = typeof this.getRootNode === "function" ? this.getRootNode() : null;
-          if (!this.isConnected || (root && root !== document)) {
-              if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
-                  return findInScope(this, sel, function (el) {
-                      return matchesElementSelector(el, sel, this);
-                  }.bind(this), false) || [];
-              }
-              if (typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
-                  return findInSubtree(this, function (el) {
-                      return matchesElementSelector(el, sel, root);
-                  }, false) || [];
-              }
-              return [];
+          if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
+              const self = this;
+              return findInScope(self, sel, function (el) {
+                  return matchesElementSelector(el, sel, self, true);
+              }, false) || [];
           }
-          try {
-              const all = document.querySelectorAll(sel);
-              const matches = [];
-              for(let i = 0; i < all.length; i++) {
-                  if (this !== all[i] && this.contains(all[i])) matches.push(all[i]);
-              }
-              return matches;
-          } catch (e) {
-              if (e && e.name === "SyntaxError") throw e;
-              if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
-                  return findInScope(this, sel, function (el) {
-                      return matchesElementSelector(el, sel, this);
-                  }.bind(this), false) || [];
-              }
-              if (typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
-                  return findInSubtree(this, function (el) {
-                      return matchesElementSelector(el, sel, root);
-                  }, false) || [];
-              }
-              return [];
-          }
+          return [];
       });
 
       global.Element.prototype.getElementsByTagName = markNative(function(qualifiedName) {
