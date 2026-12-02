@@ -4660,6 +4660,17 @@ pub struct CdpPageSession {
                 }
                 if (is_importmap) {
                     if (!has_src && code_len > 0) {
+                        if (defer_scripts.items.len > 0) {
+                            const im_alloc = std.heap.c_allocator;
+                            let d_idx2: usize = 0;
+                            while (d_idx2 < defer_scripts.items.len) : (d_idx2 += 1) {
+                                * = _.fetchAndRunPendingScript(&defer_scripts.items[d_idx2], nav_url);
+                                if (defer_scripts.items[d_idx2].code.len > 0) im_alloc.free(defer_scripts.items[d_idx2].code);
+                                if (defer_scripts.items[d_idx2].url.len > 0) im_alloc.free(defer_scripts.items[d_idx2].url);
+                                if (defer_scripts.items[d_idx2].integrity.len > 0) im_alloc.free(defer_scripts.items[d_idx2].integrity);
+                            }
+                            defer_scripts.clearRetainingCapacity();
+                        }
                         _.processImportMapScript(code_buf[0..code_len], script_base_url);
                     }
                     continue;

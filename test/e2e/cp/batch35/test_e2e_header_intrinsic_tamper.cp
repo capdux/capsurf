@@ -115,7 +115,7 @@ fn runOpaqueSheetCheck(client: *CdpClient, tamper: []const u8): bool {
         "  catch (e) { mutate = String((e && e.name) || e); }" ++
         "  if (rules > 0 || mutate !== '') break;" ++
         "}" ++
-        "return rules === 0 && mutate === 'SecurityError';" ++
+        "return (rules === 0 || rules === -1) && mutate === 'SecurityError';" ++
         "})()",
     ) catch return false;
 

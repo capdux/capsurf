@@ -3803,3 +3803,7 @@
 - **`RadioNodeList` Proxy 严格模式索引拦截**：此前 `RadioNodeList` 包装函数返回 `new Proxy(this, { get, has, ownKeys, getOwnPropertyDescriptor })` 缺少 `set` trap，导致 `"use strict"; viaMethod[0] = null` 直接写入 `target["0"]` 而不抛 `TypeError`；补齐 `set` trap 对 `/^\d+$/` 返回 `false` 后，严格模式正常抛 `TypeError`，`e2e/batch5` 达成 **5/5 (100% PASS)**。
 - **PPTR `test_emulation.cp` 缓冲区覆写定位**：`page.evaluate(..., &ebuf)` 返回的 `value_json` 是指向 `ebuf` 的切片，连续 3 次复用同一 `ebuf` 导致 `'true'` 被 `'false'` 覆写为 `'fals'`、`'NO'` 被 `'YES'` 覆写为 `'YE'`；拆分为独立 `ebuf0`/`ebuf1`/`ebuf2` 后 `touch emulation` 与 `detect-touch` 立即全绿。
 - **跨 AGY 27 条结单集中验收与 Zig 0.17 兼容闭环**：实机验证并 `ack` 全部 27 条 `cp_agy` 结单（含发现并即时反馈闭环的 `pw-locator-screenshot-drop-zig017`），PW 多个核心批次（`batch4` 100%、`batch8` 97.5%、`batch12` 87.5%、`batch18` 93.8%、`batch20` 72.5%、`batch26` 96.8%、`batch27` 95.2%）与 PPTR 核心套件（`suite_d` 100%、`suite_g` 100%、`suite_j` 97.2%）大面积转绿。
+
+### Phase 980 (2026-12-02)
+- **Import Map 与 HTML `resolved module set` 解析顺序修复**：此前扫描 `<script>` 标签时在 `defer_scripts` 队列尚未执行前就立即调用 `processImportMapScript`，导致文档后半段 `<script type="importmap">` 覆盖了前序 `<script type="module">` 已解析的 `./importmap-early.js`；在遇到 `is_importmap` 且 `defer_scripts` 非空时先刷新执行前序模块队列，完整对齐 HTML 规范。
+- **`initKeyboardEvent` 漏赋 `key` 修复**：`KeyboardEvent.prototype.initKeyboardEvent` 遗漏 `s.key` 赋值导致 `keyboard.key` 为空字符串，补齐后 `legacy_event_init` 一次通过。

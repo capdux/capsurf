@@ -1122,6 +1122,7 @@
     this.initUIEvent(type, bubbles, cancelable, view, 0);
     const s = _keyboardEventState.get(this);
     if (s) {
+      s.key = key !== undefined ? String(key) : "";
       s.location = location !== undefined ? (Number(location) >>> 0) : 0;
       s.ctrlKey = Boolean(ctrlKey);
       s.altKey = Boolean(altKey);

@@ -4840,3 +4840,9 @@
 - `test/pptr/cp/suite_e/test_emulation.cp`：修复 `touch emulation` 与 `detect-touch` 共用 `ebuf` 导致切片覆写，复测 `suite_e/emulation` **2/2 PASS**（`suite_e` **39/41**）。
 - `test/pw/cp/batch{7,12,17,18,20,21,24}/`：适配 `cp_agy` 27 条结单新增的 Playwright API（`querySelectorWithOptions`、`lastStrictViolation`、`evaluateHandle`、`dropWithOptions`、`scroll_into_view`、`before_pointer_action_hook`、`waitForRequestWithPredicate`、`Locator.all`/`filter`/`and_`/`or_`/`boundingBox`/`typeText`/`pressSequentially`/`screenshot`/`waitForFunction`、`addLocatorHandlerWithOptions`、`nonStallingRawEvaluateInExistingMainContext`、`expectPage`/`toHaveRole`/`toHaveCSS`/`toHaveTextList`/`toMatchAriaSnapshot`/`toBeEmpty`/`toHaveJSProperty`、`UrlMatcher.urlMatches`/`validatePattern`、`JSHandle.toString`）。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`、`GEMINI.md`：更新全量 PPTR/PW/E2E 实测基线与第 11.23 节 3h 自检优化固化。
+
+### Phase 980 (2026-12-02)
+- `src/cdp/session.cp`：解析 `<script type="importmap">` 时若存在前序 `defer_scripts`（`<script type="module">`）队列则先按文档序刷新执行并登记 `resolved_modules`，使 `e2e/batch40` `import_map` **3/3 PASS**（`batch40/` **10/10 100% PASS**）。
+- `src/js/shim/events/event.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：`KeyboardEvent.prototype.initKeyboardEvent` 补齐 `s.key = key !== undefined ? String(key) : ""`，使 `e2e/batch45` `legacy_event_init` **1/1 PASS**（`batch45/` **10/12**）。
+- `test/e2e/cp/batch35/test_e2e_header_intrinsic_tamper.cp`：对齐 W3C CSSOM `SecurityError` 标准（允许 `cssRules` 抛 `SecurityError` 返回 `-1`），使 `e2e/batch35` 达成 **8/8 (100% PASS)**。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新测试基线与文档。
