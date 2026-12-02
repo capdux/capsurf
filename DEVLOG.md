@@ -3836,3 +3836,8 @@
 - **OOPIF Worker `postMessage` 与 `global.document` 自递归**：`dispatchPostMessage` 将 `global` 压入 `activeWindowStack` 后，若 `global.document` getter 再访问 `aw.document` 会无限递归；增加 `aw !== global` 守卫后解决。
 - **`captureSceneInternal` 堆分配 `StyleSheet` 防栈溢出**：Debug 模式下按值构造 `StyleSheet` 易超默认 8MB 线程栈，统一改为 `c_allocator.create(StyleSheet)` + `StyleSheet.parseInto`。
 - **Pointer/Mouse 兼容抑制与 `font` 简写空格 `/`**：`pointerdown` 被 `preventDefault()` 时记录 `pointer_down_prevented` 并抑制同周期 `mousedown`/`mousemove`/`mouseup`（保留 `click`）；`cascade.cp` 补齐 `font: <size> / <line-height> <family>` 解析，避免 `/` 混入 `font_family_buf`。
+
+### Phase 987 (2026-12-02)
+- **CSS Color 5 `none` 与相对颜色语法求值**：`normalizeSingleColor` 保留 `rgb(none none none)` 指定值以便 `style.getPropertyValue` 序列化为 `"rgb(0, 0, 0)"`，同时 `resolveRelativeColor` 使用括号感知的 `/` 分割支持 `"rgb(from rgb(...) r g b)"`。
+- **`CdpPageSession` 值接收者栈溢出修复**：`computeEngineBytes()` 与 `computeRendererBytes()` 省略 `*_` 会导致 Zig 按值拷贝整个 `CdpPageSession` 到栈上触发 Segfault，统一补齐 `*_` 后 `Kitesurf.getMemoryStats` 零崩溃。
+- **V8+Boa 架构专属边界确认**：确认 `batch23/boa_bridged_intrinsic_proto`、`batch94/wasm_crash_surface` 与 `batch95/bridge_array_lazy` 余下 4 项均依赖 V8+Boa 双 Realm 隔离 / Wasm 沙箱 trap，不适用于单 QuickJS 引擎。

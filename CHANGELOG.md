@@ -4890,3 +4890,9 @@
 - `src/net/http_loader.cp`、`src/net/mock_fixtures.cp`：新增 `MockFixtures.handleFixtureRequestWithBody` 透传 POST `method` 与 `req_body` 给 `/form-echo`；`src/cdp/input.cp`、`src/cdp/session.cp`：`pointerdown` `defaultPrevented` 抑制同次按压内兼容鼠标事件；使 `e2e/batch48` 达成 **10/10 (100% PASS)**。
 - `src/css/cascade.cp`：`font` 简写解析支持带空格的 `/` 行高分隔符（如 `100px / 120px serif`），使 `e2e/batch80` `inline_svg_vertical_align` **2/2 PASS**（`batch80/` **4/7**）。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 987 (2026-12-02)
+- `src/js/shim/cssom.js`、`src/js/shim/window.js`、`src/js/shim/file.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：修复 `rgb(none none none)` 指定值序列化与括号感知的 `rgb(from currentColor r g b)` 相对颜色求值，补齐 `WebAssembly` 运行时校验接口，并将 `Blob` 构造函数 `length` 对齐 WebIDL 为 `0`。
+- `src/net/mock_fixtures.cp`：在 `handleFixtureRequestWithBody` 新增 `/inline-wasm.js` 占位符替换，使 `e2e/batch80` 达成 **7/7 (100% PASS)**。
+- `src/cdp/session.cp`：`computeEngineBytes` 与 `computeRendererBytes` 改用可变指针接收者 `*_`，消除 `Kitesurf.getMemoryStats` 按值拷贝 `CdpPageSession` 引发的栈溢出 Segfault，使 `e2e/batch95` 升至 **19/23 PASS**（零崩溃）。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

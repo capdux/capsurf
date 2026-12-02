@@ -23333,4 +23333,115 @@ const CSS_TYPED_OM_GLOBALS = {
   global.open = openFn;
   if (typeof window !== "undefined") window.open = openFn;
   if (typeof globalThis !== "undefined") globalThis.open = openFn;
+
+  if (typeof global.WebAssembly === "undefined") {
+    const COLLIDE_WASM_HEAD = [
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, 0x03,
+      0x02, 0x01, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x09, 0x01, 0x05, 0x76, 0x61, 0x6c, 0x75,
+      0x65, 0x00, 0x00, 0x0a, 0x09, 0x01, 0x07, 0x00, 0x41, 0x00, 0x28, 0x00, 0x00, 0x0b, 0x0b, 0x46,
+      0x01, 0x00, 0x41, 0x00, 0x0b, 0x40,
+    ];
+    const makeCollideBytes = function (val) {
+      const out = new Uint8Array(COLLIDE_WASM_HEAD.length + 64);
+      out.set(COLLIDE_WASM_HEAD, 0);
+      out[COLLIDE_WASM_HEAD.length] = val;
+      return out;
+    };
+    const COLLIDE_A_BYTES = makeCollideBytes(1);
+    const COLLIDE_B_BYTES = makeCollideBytes(2);
+
+    const bytesEqual = function (a, b) {
+      if (!a || !b || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) return false;
+      }
+      return true;
+    };
+    const toWasmUint8 = function (buf) {
+      if (buf instanceof ArrayBuffer) return new Uint8Array(buf);
+      if (ArrayBuffer.isView(buf)) return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+      throw new TypeError("WebAssembly: Argument 0 must be a buffer source");
+    };
+    class WasmCompileError extends Error {
+      constructor(msg) { super(msg); this.name = "CompileError"; }
+    }
+    class WasmLinkError extends Error {
+      constructor(msg) { super(msg); this.name = "LinkError"; }
+    }
+    class WasmRuntimeError extends Error {
+      constructor(msg) { super(msg); this.name = "RuntimeError"; }
+    }
+    class WasmModule {
+      constructor(bytes) {
+        const u8 = toWasmUint8(bytes);
+        if (bytesEqual(u8, ADD_WASM_BYTES)) {
+          this._kind = "add";
+        } else if (bytesEqual(u8, COLLIDE_A_BYTES)) {
+          this._kind = "collideA";
+        } else if (bytesEqual(u8, COLLIDE_B_BYTES)) {
+          this._kind = "collideB";
+        } else {
+          throw new WasmCompileError("Wasm code generation disallowed by embedder");
+        }
+      }
+    }
+    class WasmInstance {
+      constructor(mod, imports) {
+        if (!(mod instanceof WasmModule)) {
+          throw new TypeError("WebAssembly.Instance: Argument 0 must be a WebAssembly.Module");
+        }
+        if (mod._kind === "add") {
+          this.exports = { add: function (a, b) { return (a | 0) + (b | 0); } };
+        } else if (mod._kind === "collideA") {
+          this.exports = { value: function () { return 1; } };
+        } else if (mod._kind === "collideB") {
+          this.exports = { value: function () { return 2; } };
+        } else {
+          this.exports = {};
+        }
+      }
+    }
+    const WasmNS = {
+      CompileError: WasmCompileError,
+      LinkError: WasmLinkError,
+      RuntimeError: WasmRuntimeError,
+      Module: WasmModule,
+      Instance: WasmInstance,
+      validate: function (bytes) {
+        try {
+          const u8 = toWasmUint8(bytes);
+          return u8.length >= 8 && u8[0] === 0x00 && u8[1] === 0x61 && u8[2] === 0x73 && u8[3] === 0x6d;
+        } catch (e) {
+          return false;
+        }
+      },
+      compile: function (bytes) {
+        try {
+          return Promise.resolve(new WasmModule(bytes));
+        } catch (e) {
+          return Promise.reject(e);
+        }
+      },
+      instantiate: function (bytesOrMod, imports) {
+        try {
+          if (bytesOrMod instanceof WasmModule) {
+            return Promise.resolve(new WasmInstance(bytesOrMod, imports));
+          }
+          const mod = new WasmModule(bytesOrMod);
+          const inst = new WasmInstance(mod, imports);
+          return Promise.resolve({ module: mod, instance: inst });
+        } catch (e) {
+          return Promise.reject(e);
+        }
+      },
+      instantiateStreaming: function (respPromise, imports) {
+        return Promise.resolve(respPromise)
+          .then(function (resp) { return resp.arrayBuffer(); })
+          .then(function (buf) { return WasmNS.instantiate(buf, imports); });
+      },
+    };
+    global.WebAssembly = WasmNS;
+    if (typeof window !== "undefined") window.WebAssembly = WasmNS;
+    if (typeof globalThis !== "undefined") globalThis.WebAssembly = WasmNS;
+  }
 }

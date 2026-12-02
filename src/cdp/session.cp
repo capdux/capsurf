@@ -6851,7 +6851,7 @@ pub struct CdpPageSession {
         return false;
     }
 
-    fn computeEngineBytes(): u64 {
+    fn computeEngineBytes(*_): u64 {
         const base_bytes: u64 = 2097152;
         const node_bytes: u64 = @as(u64, _.doc.nodeCount()) * 128;
         const canvas_bytes: u64 = if (_.has_canvas_workload && !_.skip_raster) 4194304 else 0;
@@ -6867,7 +6867,7 @@ pub struct CdpPageSession {
         return base_bytes + html_bytes + js_bytes;
     }
 
-    fn computeRendererBytes(): u64 {
+    fn computeRendererBytes(*_): u64 {
         const base_bytes: u64 = 2097152;
         const vw: u64 = if (_.viewport_width > 0.0) @as(u64, @intFromFloat(_.viewport_width)) else 1280;
         const vh: u64 = if (_.viewport_height > 0.0) @as(u64, @intFromFloat(_.viewport_height)) else 720;

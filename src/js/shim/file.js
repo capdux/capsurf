@@ -136,7 +136,7 @@ function processBlobParts(blobParts, endings) {
   return result;
 }
 
-function Blob(blobParts, options) {
+function Blob(blobParts = undefined, options = undefined) {
   if (!(this instanceof Blob)) {
     throw new TypeError("Failed to construct 'Blob': Please use the 'new' operator.");
   }

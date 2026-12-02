@@ -11887,23 +11887,6 @@
     if (Object.prototype.hasOwnProperty.call(NAMED_COLORS_MAP, s)) {
       return NAMED_COLORS_MAP[s];
     }
-    if (/^rgba?\s*\(/i.test(s) && /\bnone\b/i.test(s)) {
-      const m = s.match(/^rgba?\(\s*([^\s,/]+)\s+([^\s,/]+)\s+([^\s,/]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i);
-      if (m) {
-        const fmtSrgb = function (c) {
-          if (c === "none") return "none";
-          if (c.endsWith("%")) return String(Number((parseFloat(c) / 100).toFixed(8)));
-          return String(Number((parseFloat(c) / 255).toFixed(8)));
-        };
-        const r = fmtSrgb(m[1]), g = fmtSrgb(m[2]), b = fmtSrgb(m[3]);
-        if (m[4] !== undefined) {
-          const al = m[4];
-          const a = al === "none" ? "none" : (al.endsWith("%") ? String(Number((parseFloat(al) / 100).toFixed(8))) : String(Number(parseFloat(al).toFixed(8))));
-          if (a !== "1") return "color(srgb " + r + " " + g + " " + b + " / " + a + ")";
-        }
-        return "color(srgb " + r + " " + g + " " + b + ")";
-      }
-    }
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_parse_color === "function" &&
         (((s.startsWith("#") && (s.length === 4 || s.length === 7))) ||
          (/^(?:rgb|hsl)\(/.test(s) && s.indexOf("/") === -1 && s.indexOf(",") === -1)) &&
@@ -12448,9 +12431,25 @@
   function resolveRelativeColor(val, currentColorStr) {
     if (!val || typeof val !== "string") return val;
     const trimmed = val.trim();
-    const relMatch = trimmed.match(/^rgba?\(\s*from\s+([^\s]+)\s+([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i);
-    if (!relMatch) return val;
-    let originStr = relMatch[1].trim();
+    const outerM = trimmed.match(/^rgba?\(\s*from\s+([\s\S]+)\s*\)$/i);
+    if (!outerM) return val;
+    const body = outerM[1];
+    let mainPart = body;
+    let alphaPart = undefined;
+    let depth = 0;
+    for (let i = 0; i < body.length; i++) {
+      const ch = body[i];
+      if (ch === "(") depth++;
+      else if (ch === ")" && depth > 0) depth--;
+      else if (ch === "/" && depth === 0) {
+        mainPart = body.slice(0, i).trim();
+        alphaPart = body.slice(i + 1).trim();
+        break;
+      }
+    }
+    const toks = splitCssTokens(mainPart);
+    if (toks.length !== 4) return val;
+    let originStr = toks[0].trim();
     if (originStr.toLowerCase() === "currentcolor") {
       originStr = currentColorStr || "rgb(0, 0, 0)";
     }
@@ -12485,11 +12484,11 @@
       if (!isNaN(n)) return String(Number((n / 255).toFixed(6)));
       return "0";
     };
-    const cr = fmtComp(relMatch[2]);
-    const cg = fmtComp(relMatch[3]);
-    const cb = fmtComp(relMatch[4]);
-    if (relMatch[5] !== undefined) {
-      const ca = fmtComp(relMatch[5]);
+    const cr = fmtComp(toks[1]);
+    const cg = fmtComp(toks[2]);
+    const cb = fmtComp(toks[3]);
+    if (alphaPart !== undefined) {
+      const ca = fmtComp(alphaPart);
       if (ca !== "1") return "color(srgb " + cr + " " + cg + " " + cb + " / " + ca + ")";
     }
     return "color(srgb " + cr + " " + cg + " " + cb + ")";

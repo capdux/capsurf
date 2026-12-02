@@ -1787,6 +1787,45 @@ pub struct MockFixtures {
             }
         }
 
+        // 2.18. /inline-wasm.js: replace __KS_*_B64__ placeholders with baked wasm modules
+        if (std.mem.indexOf(u8, url, "/inline-wasm.js") != null) {
+            let raw_buf: [8192]u8 = undefined;
+            if (tmpl := MockFixtures.readPageFile("inline-wasm.js", &raw_buf)) {
+                const ph_add = "__KS_ADD_WASM_B64__";
+                const ph_ca = "__KS_COLLIDE_A_B64__";
+                const ph_cb = "__KS_COLLIDE_B_B64__";
+                const add_b64 = "AGFzbQEAAAABBwFgAn9/AX8DAgEABwcBA2FkZAAACgkBBwAgACABags=";
+                const ca_b64 = "AGFzbQEAAAABBQFgAAF/AwIBAAUDAQABBwkBBXZhbHVlAAAKCQEHAEEAKAAACwtGAQBBAAtAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+                const cb_b64 = "AGFzbQEAAAABBQFgAAF/AwIBAAUDAQABBwkBBXZhbHVlAAAKCQEHAEEAKAAACwtGAQBBAAtAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+                let pos: usize = 0;
+                let out_len: usize = 0;
+                while (pos < tmpl.len) {
+                    if (std.mem.startsWith(u8, tmpl[pos..], ph_add)) {
+                        if (out_len + add_b64.len > out_buf.len) return null;
+                        @memcpy(out_buf[out_len .. out_len + add_b64.len], add_b64);
+                        out_len += add_b64.len;
+                        pos += ph_add.len;
+                    } else if (std.mem.startsWith(u8, tmpl[pos..], ph_ca)) {
+                        if (out_len + ca_b64.len > out_buf.len) return null;
+                        @memcpy(out_buf[out_len .. out_len + ca_b64.len], ca_b64);
+                        out_len += ca_b64.len;
+                        pos += ph_ca.len;
+                    } else if (std.mem.startsWith(u8, tmpl[pos..], ph_cb)) {
+                        if (out_len + cb_b64.len > out_buf.len) return null;
+                        @memcpy(out_buf[out_len .. out_len + cb_b64.len], cb_b64);
+                        out_len += cb_b64.len;
+                        pos += ph_cb.len;
+                    } else {
+                        if (out_len >= out_buf.len) return null;
+                        out_buf[out_len] = tmpl[pos];
+                        out_len += 1;
+                        pos += 1;
+                    }
+                }
+                return out_buf[0..out_len];
+            }
+        }
+
         // 3. Static fixture files from e2e/page/
         const filename = MockFixtures.extractFilename(url);
         if (filename.len > 0) {
