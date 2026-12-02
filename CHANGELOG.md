@@ -5197,3 +5197,8 @@
 - `src/js/shim/cssom.js`: `parseGridTemplateShorthand` 与三处 `grid-template` 序列化放宽为拦截所有 `repeat(...)`；新增 `flow-tolerance`、`grid-lanes-direction`、`grid-lanes-pack` 校验与规范化序列化。
 - `src/js/shim/window.js`: `DEFAULT_COMPUTED_STYLE_ENTRIES` 补充 `flow-tolerance`/`grid-lanes-direction`/`grid-lanes-pack` 默认值，并在 `applyUsedValuesToComputedMap` 中对 `flow-tolerance` 执行非负像素求值。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 292 chunks。
+
+## Phase 1041 (2026-12-03)
+- `src/js/shim/animations.js`: `parseTransitionSpecs` 解析 `transition-behavior`；`syncCssTransitionsAndAnimations` 对 `display` 校验 `allow-discrete` 与非 `none` 起点；`interpolateAnimValue` 实现 `display` 非 `none` 优先规则。
+- `src/js/shim/cssom.js`: `isValidCssValue("display", ...)` 接入 `canonicalizeDisplayValue` 兜底；`normalizeKeyframeKeyText` 支持 `calc(...)` 与 `<timeline-range-name>`；`keyframes` 校验 `<keyframes-name>` 合法性。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 292 chunks。

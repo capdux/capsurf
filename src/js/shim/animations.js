@@ -434,6 +434,12 @@ function interpolateAnimValue(prop, fromVal, toVal, p) {
     const formatted = Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : String(Number(v.toFixed(6)));
     return formatted + unit;
   }
+  if (prop === "display") {
+    const fLow = String(fromVal == null ? "" : fromVal).trim().toLowerCase();
+    const tLow = String(toVal == null ? "" : toVal).trim().toLowerCase();
+    if (fLow === "none" && tLow !== "none") return p > 0 ? String(toVal) : String(fromVal);
+    if (tLow === "none" && fLow !== "none") return p < 1 ? String(fromVal) : String(toVal);
+  }
   return String(p < 0.5 ? fromVal : toVal);
 }
 
@@ -1227,6 +1233,7 @@ if (typeof globalThis !== "undefined") {
         let durationMs = 0;
         let delayMs = 0;
         let easing = "ease";
+        let behavior = "normal";
         let timeIdx = 0;
         for (let j = 0; j < toks.length; j++) {
           const t = toks[j];
@@ -1237,12 +1244,14 @@ if (typeof globalThis !== "undefined") {
             timeIdx++;
           } else if (isTimingFunction(t)) {
             easing = t.toLowerCase();
+          } else if (t.toLowerCase() === "allow-discrete" || t.toLowerCase() === "normal") {
+            behavior = t.toLowerCase();
           } else {
             prop = t.toLowerCase();
           }
         }
         if (prop !== "none" && durationMs > 0) {
-          specs.push({ prop: prop, durationMs: durationMs, delayMs: delayMs, easing: easing });
+          specs.push({ prop: prop, durationMs: durationMs, delayMs: delayMs, easing: easing, behavior: behavior });
         }
       }
       return specs;
@@ -1255,13 +1264,15 @@ if (typeof globalThis !== "undefined") {
     const durs = splitTopLevelCommas(String(durStr));
     const delays = computedMap.get("transition-delay") ? splitTopLevelCommas(String(computedMap.get("transition-delay"))) : ["0s"];
     const easings = computedMap.get("transition-timing-function") ? splitTopLevelCommas(String(computedMap.get("transition-timing-function"))) : ["ease"];
+    const behaviors = computedMap.get("transition-behavior") ? splitTopLevelCommas(String(computedMap.get("transition-behavior"))) : ["normal"];
     for (let i = 0; i < props.length; i++) {
       const p = props[i].toLowerCase();
       const d = parseCssTimeMs(durs[i % durs.length]) || 0;
       const dl = parseCssTimeMs(delays[i % delays.length]) || 0;
       const ea = (easings[i % easings.length] || "ease").toLowerCase();
+      const bh = (behaviors[i % behaviors.length] || "normal").trim().toLowerCase();
       if (p !== "none" && d > 0) {
-        specs.push({ prop: p, durationMs: d, delayMs: dl, easing: ea });
+        specs.push({ prop: p, durationMs: d, delayMs: dl, easing: ea, behavior: bh });
       }
     }
     return specs;
@@ -1626,6 +1637,10 @@ if (typeof globalThis !== "undefined") {
         const prevVal = st.lastStyle.get(prop);
         const nextVal = staticSnapshot.get(prop);
         if (prevVal === undefined || nextVal === undefined || prevVal === nextVal) return;
+        if (prop === "display") {
+          if (spec.behavior !== "allow-discrete") return;
+          if (String(prevVal).trim().toLowerCase() === "none") return;
+        }
 
         let startFromVal = prevVal;
         const existing = st.transitions.get(prop);

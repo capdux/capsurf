@@ -4074,3 +4074,6 @@
 
 ### Phase 1040: CSS Grid `repeat(...)` 简写拦截与 `grid-lanes` 属性全绿
 - **`grid-shorthand-serialization` & `grid-lanes` 6/6 全绿**：将 `grid` 简写与 `grid-template-areas` 共存校验从仅拦截 `repeat(auto-fill/fit)` 收紧为拦截所有 `repeat(...)`，并补全 `flow-tolerance`、`grid-lanes-direction`、`grid-lanes-pack` 校验、排序序列化与计算期非负求值，6 项 WPT 用例一次全绿。
+
+### Phase 1041: `display` 离散过渡插值与 `@keyframes` 语法校验
+- **CSS Display 离散动画与 Keyframes 校验**：实现 `transition-behavior: allow-discrete` 解析与 `display` 非 `none` 优先插值，推动 `display-interpolation` 转绿，并同步补齐 `display` 校验兜底及 `@keyframes` 名称与 `<timeline-range-name>` 选择器解析。

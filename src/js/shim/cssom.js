@@ -1095,7 +1095,7 @@
 
     if (prop === "display") {
       if (vLower.indexOf("grid-lanes") === -1 && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_display === "function") {
-        return globalThis.__capsurf_is_valid_css_display(vLower);
+        if (globalThis.__capsurf_is_valid_css_display(vLower)) return true;
       }
       return !!canonicalizeDisplayValue(trimmed);
     }
@@ -10616,26 +10616,45 @@
   global.CSSFontFaceRule = CSSFontFaceRule;
 
   // 5.11 CSSKeyframesRule & CSSKeyframeRule
+  function normalizeKeyframeOffsetToken(tok) {
+    const low = tok.toLowerCase();
+    if (low === "from") return "0%";
+    if (low === "to") return "100%";
+    const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(tok);
+    if (m) {
+      const num = Number(m[1]);
+      if (!(num >= 0 && num <= 100)) return null;
+      return String(num) + "%";
+    }
+    if (/^calc\(/i.test(tok) && isValidCalcSyntax(tok)) {
+      return canonicalizeCalcToken(tok);
+    }
+    return null;
+  }
+
   function normalizeKeyframeKeyText(raw) {
     const s = String(raw == null ? "" : raw).trim();
     if (!s) return null;
     const parts = splitTopLevelComma(s);
     if (!parts || parts.length === 0) return null;
+    const TIMELINE_RANGES = new Set(["cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing"]);
     const out = [];
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i].trim();
       if (!p) return null;
-      const low = p.toLowerCase();
-      if (low === "from") {
-        out.push("0%");
-      } else if (low === "to") {
-        out.push("100%");
+      const toks = splitCssTokens(p);
+      if (toks.length === 1) {
+        const off = normalizeKeyframeOffsetToken(toks[0]);
+        if (!off) return null;
+        out.push(off);
+      } else if (toks.length === 2) {
+        const rangeName = toks[0].toLowerCase();
+        if (!TIMELINE_RANGES.has(rangeName)) return null;
+        const off = normalizeKeyframeOffsetToken(toks[1]);
+        if (!off || off === "0%" && toks[1].toLowerCase() === "from" || off === "100%" && toks[1].toLowerCase() === "to") return null;
+        out.push(rangeName + " " + off);
       } else {
-        const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(p);
-        if (!m) return null;
-        const num = Number(m[1]);
-        if (!(num >= 0 && num <= 100)) return null;
-        out.push(String(num) + "%");
+        return null;
       }
     }
     return out.join(", ");
@@ -11819,11 +11838,27 @@
     }
 
     if (kind === "keyframes") {
+      const rawName = sel.replace(/^@(?:-webkit-)?keyframes/i, "").trim();
+      if (!rawName) return null;
+      let kfName = "";
+      if ((rawName.startsWith('"') && rawName.endsWith('"') && rawName.length >= 2) ||
+          (rawName.startsWith("'") && rawName.endsWith("'") && rawName.length >= 2)) {
+        kfName = rawName.slice(1, -1).replace(/\\(.)/g, "$1");
+      } else {
+        if (/[\s,]/.test(rawName.replace(/\\./g, ""))) return null;
+        const lowName = rawName.toLowerCase();
+        if (lowName === "none" || lowName === "default" || lowName === "initial" ||
+            lowName === "inherit" || lowName === "unset" || lowName === "revert" || lowName === "revert-layer") {
+          return null;
+        }
+        if (/^(?:\d|-\d)/.test(rawName) || /\./.test(rawName.replace(/\\./g, ""))) return null;
+        kfName = rawName.replace(/\\(.)/g, "$1");
+      }
       const rule = new CSSKeyframesRule();
       rule._parentRule = parentRule || null;
       rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
-      rule.name = sel.replace(/^@(-webkit-)?keyframes/i, "").trim();
+      rule.name = kfName;
 
       const children = splitStylesheetRules(parsed.declText || "");
       for (let i = 0; i < children.length; i++) {
