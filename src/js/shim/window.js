@@ -9721,7 +9721,9 @@ function installWindow(global) {
       }
     }
     const ownerDoc = element.ownerDocument || (typeof document !== "undefined" ? document : null);
-    const adopted = ownerDoc && ownerDoc.adoptedStyleSheets;
+    const rootNodeForAdopted = (element && typeof element.getRootNode === "function") ? element.getRootNode() : null;
+    const isInShadowForAdopted = Boolean(rootNodeForAdopted && rootNodeForAdopted.nodeType === 11 && rootNodeForAdopted.host);
+    const adopted = isInShadowForAdopted ? rootNodeForAdopted.adoptedStyleSheets : (ownerDoc && ownerDoc.adoptedStyleSheets);
     if (adopted && adopted.length > 0) {
       const seenAdopted = new Set();
       const dedupAdopted = [];

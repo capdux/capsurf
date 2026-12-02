@@ -9175,14 +9175,16 @@
       const p = String(prop).trim();
       if (!p) return;
       if (priority !== undefined && priority !== null && priority !== "") {
-        if (priority !== "important" && priority !== "!important") {
+        const prioCheck = String(priority).trim().toLowerCase();
+        if (prioCheck !== "important" && prioCheck !== "!important") {
           return;
         }
       }
-      if (context === "keyframe" && (priority === "important" || priority === "!important")) {
+      const prioLower = String(priority == null ? "" : priority).trim().toLowerCase();
+      if (context === "keyframe" && (prioLower === "important" || prioLower === "!important")) {
         return;
       }
-      const pPriority = (priority === "important" || priority === "!important") ? "important" : "";
+      const pPriority = (prioLower === "important" || prioLower === "!important") ? "important" : "";
       let v = val == null ? "" : String(val).trim();
       if (v === "") {
         decl.removeProperty(p);
@@ -9552,7 +9554,9 @@
     if (idx > rulesLen) {
       throw new DOMException("Index out of bounds", "IndexSizeError");
     }
-    const parsed = parseSingleRuleOrThrow(ruleText);
+    const baseURL = getSheetSt(this)._baseURL;
+    const effectiveRuleText = baseURL ? resolveUrlsInCssText(String(ruleText == null ? "" : ruleText), baseURL) : ruleText;
+    const parsed = parseSingleRuleOrThrow(effectiveRuleText);
     if (parsed.kind === "import" || parsed.kind === "namespace" || !this.cssRules) {
       throw new DOMException("Rule not allowed inside a grouping rule", "HierarchyRequestError");
     }
@@ -11360,18 +11364,47 @@
     return st;
   }
 
+  function resolveUrlsInCssText(cssText, baseURL) {
+    if (!baseURL || !cssText || typeof cssText !== "string" || cssText.indexOf("url(") === -1) {
+      return cssText;
+    }
+    return cssText.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)/gi, function (m, d, s, u) {
+      const raw = (d !== undefined ? d : (s !== undefined ? s : (u !== undefined ? u : ""))).trim();
+      if (!raw || /^(?:#|data:|blob:|about:|javascript:)/i.test(raw)) return m;
+      try {
+        const resolved = new URL(raw, baseURL).href;
+        const q = d !== undefined ? '"' : (s !== undefined ? "'" : '"');
+        return "url(" + q + resolved + q + ")";
+      } catch (e) {
+        return m;
+      }
+    });
+  }
+
   function CSSStyleSheet(ownerNode) {
     let actualOwner = ownerNode || null;
     let initDisabled = false;
+    let initBaseURL = null;
     const isConstructed = !ownerNode || (typeof ownerNode === "object" && !ownerNode.nodeType);
     if (ownerNode && typeof ownerNode === "object" && !ownerNode.nodeType) {
       initDisabled = Boolean(ownerNode.disabled);
+      if (ownerNode.baseURL !== undefined && ownerNode.baseURL !== null) {
+        const docBase = (typeof document !== "undefined" && document && (document.baseURI || document.URL))
+          || (typeof location !== "undefined" && location && location.href)
+          || "about:blank";
+        try {
+          initBaseURL = new URL(String(ownerNode.baseURL), docBase).href;
+        } catch (e) {
+          throw new DOMException("Failed to construct 'CSSStyleSheet': Invalid base URL.", "NotAllowedError");
+        }
+      }
       actualOwner = null;
     }
     const rules = [];
     _sheetState.set(this, {
       ownerNode: actualOwner,
       _constructed: isConstructed,
+      _baseURL: initBaseURL,
       ownerRule: null,
       parentStyleSheet: null,
       title: null,
@@ -11388,7 +11421,7 @@
   CSSStyleSheet.prototype = Object.create(StyleSheet.prototype);
   CSSStyleSheet.prototype.constructor = CSSStyleSheet;
 
-  ["ownerNode", "_constructed", "ownerRule", "parentStyleSheet", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
+  ["ownerNode", "_constructed", "_baseURL", "ownerRule", "parentStyleSheet", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
     Object.defineProperty(CSSStyleSheet.prototype, prop, {
       get: function () { return getSheetSt(this)[prop]; },
       set: function (v) { getSheetSt(this)[prop] = v; },
@@ -11589,7 +11622,9 @@
         }
       }
       this._rules.length = 0;
-      const chunks = splitStylesheetRules(text);
+      const baseURL = getSheetSt(this)._baseURL;
+      const effectiveText = baseURL ? resolveUrlsInCssText(text, baseURL) : text;
+      const chunks = splitStylesheetRules(effectiveText);
       const isConstructed = Boolean(getSheetSt(this)._constructed);
       for (let i = 0; i < chunks.length; i++) {
         if (isConstructed && (classifyRuleKind(chunks[i]) === "import" || /^\s*@import(?:\s|["'(]|$)/i.test(chunks[i].selectorText || chunks[i].cssText || ""))) {
@@ -11599,7 +11634,7 @@
         if (rule) this._rules.push(rule);
       }
       this._lastParsedText = text;
-      this._cascadeCssText = text;
+      this._cascadeCssText = effectiveText;
     } finally {
       _reparsingSheets.delete(this);
     }
@@ -11709,7 +11744,9 @@
     if (idx > this._rules.length) {
       throw new DOMException("Index out of bounds", "IndexSizeError");
     }
-    const parsed = parseSingleRuleOrThrow(ruleText);
+    const baseURL = getSheetSt(this)._baseURL;
+    const effectiveRuleText = baseURL ? resolveUrlsInCssText(String(ruleText == null ? "" : ruleText), baseURL) : ruleText;
+    const parsed = parseSingleRuleOrThrow(effectiveRuleText);
     if (this.ownerNode == null && this._constructed && (parsed.kind === "import" || /^\s*@import(?:\s|["'(]|$)/i.test(String(ruleText == null ? "" : ruleText)))) {
       throw new DOMException("Failed to execute 'insertRule' on 'CSSStyleSheet': @import rules are not allowed in constructed stylesheets.", "SyntaxError");
     }
@@ -12013,6 +12050,10 @@
   const shadowRootProtoForStylesheets = (global.ShadowRoot && global.ShadowRoot.prototype) ? global.ShadowRoot.prototype : null;
   if (shadowRootProtoForStylesheets) {
     defineAdoptedStyleSheets(shadowRootProtoForStylesheets);
+  }
+  const parsedDocProtoForStylesheets = (global.ParsedDocument && global.ParsedDocument.prototype) ? global.ParsedDocument.prototype : null;
+  if (parsedDocProtoForStylesheets) {
+    defineAdoptedStyleSheets(parsedDocProtoForStylesheets);
   }
 
   // =========================================================================

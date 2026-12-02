@@ -733,6 +733,29 @@ Object.defineProperty(ParsedElement.prototype, "parentElement", {
   configurable: true,
 });
 
+function adoptParsedSubtree(node, oldDoc, newDoc) {
+  if (!node || typeof node !== "object") return;
+  try {
+    node.ownerDocument = newDoc;
+  } catch (e) {}
+  if (node.nodeType === 11 && node.host) {
+    const effOld = (oldDoc && oldDoc._hostDoc) ? oldDoc._hostDoc : oldDoc;
+    const effNew = (newDoc && newDoc._hostDoc) ? newDoc._hostDoc : newDoc;
+    if (effOld && effNew && effOld !== effNew && Array.isArray(node.adoptedStyleSheets)) {
+      node.adoptedStyleSheets.length = 0;
+    }
+  }
+  if (node._shadowRoot) {
+    adoptParsedSubtree(node._shadowRoot, oldDoc, newDoc);
+  }
+  const kids = node.childNodes || node._children;
+  if (kids && kids.length) {
+    for (let i = 0; i < kids.length; i++) {
+      adoptParsedSubtree(kids[i], oldDoc, newDoc);
+    }
+  }
+}
+
 ParsedElement.prototype.appendChild = function (child) {
   if (!child || typeof child !== "object") {
     throw new TypeError("Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.");
@@ -748,8 +771,14 @@ ParsedElement.prototype.appendChild = function (child) {
   if (child.parentNode && typeof child.parentNode.removeChild === "function") {
     try { child.parentNode.removeChild(child); } catch (e) {}
   }
+  const oldDoc = child.ownerDocument || null;
+  const newDoc = this.ownerDocument || this;
   child.parentNode = this;
-  child.ownerDocument = this.ownerDocument || this;
+  if (oldDoc !== newDoc) {
+    adoptParsedSubtree(child, oldDoc, newDoc);
+  } else {
+    child.ownerDocument = newDoc;
+  }
   this._children.push(child);
   return child;
 };
@@ -805,8 +834,14 @@ ParsedElement.prototype.insertBefore = function (newChild, refChild) {
   if (newChild.parentNode && typeof newChild.parentNode.removeChild === "function") {
     try { newChild.parentNode.removeChild(newChild); } catch (e) {}
   }
+  const oldDoc = newChild.ownerDocument || null;
+  const newDoc = this.ownerDocument || this;
   newChild.parentNode = this;
-  newChild.ownerDocument = this.ownerDocument || this;
+  if (oldDoc !== newDoc) {
+    adoptParsedSubtree(newChild, oldDoc, newDoc);
+  } else {
+    newChild.ownerDocument = newDoc;
+  }
   const curIdx = this._children.indexOf(refChild);
   this._children.splice(curIdx >= 0 ? curIdx : this._children.length, 0, newChild);
   return newChild;
@@ -1261,6 +1296,45 @@ ParsedElement.prototype.contains = function (other) {
   return false;
 };
 
+Object.defineProperty(ParsedElement.prototype, "sheet", {
+  get: function () {
+    const tag = String(this.localName || this.tagName || "").toLowerCase();
+    if (tag === "style") {
+      if (!this.isConnected) {
+        this._sheet = null;
+        return null;
+      }
+      const rawType = this.getAttribute ? this.getAttribute("type") : null;
+      if (rawType !== null && rawType !== undefined) {
+        const trimmedType = String(rawType).trim().toLowerCase();
+        if (trimmedType !== "" && trimmedType !== "text/css") {
+          this._sheet = null;
+          return null;
+        }
+      }
+      if (!this._sheet) {
+        const fn = global.getOrCreateStyleSheet || (typeof globalThis !== "undefined" && globalThis.getOrCreateStyleSheet);
+        if (typeof fn === "function") this._sheet = fn(this);
+      }
+      return this._sheet || null;
+    }
+    if (tag === "link") {
+      const rel = String((this.getAttribute && this.getAttribute("rel")) || "").trim().toLowerCase().split(/\s+/);
+      if (!this.isConnected || !rel.includes("stylesheet")) {
+        this._sheet = null;
+        return null;
+      }
+      if (!this._sheet) {
+        const fn = global.getOrCreateStyleSheet || (typeof globalThis !== "undefined" && globalThis.getOrCreateStyleSheet);
+        if (typeof fn === "function") this._sheet = fn(this);
+      }
+      return this._sheet || null;
+    }
+    return undefined;
+  },
+  configurable: true,
+});
+
 ParsedElement.prototype.scrollIntoView = function () {};
 ParsedElement.prototype.scrollIntoViewIfNeeded = function () {};
 
@@ -1332,6 +1406,11 @@ Object.defineProperty(ParsedDocument.prototype, "styleSheets", {
   },
   configurable: true,
 });
+
+if (typeof global.__capsurf_defineAdoptedStyleSheets === "function") {
+  global.__capsurf_defineAdoptedStyleSheets(ParsedDocument.prototype);
+}
+global.ParsedDocument = ParsedDocument;
 
 Object.defineProperty(ParsedDocument.prototype, "doctype", {
   get: function () {

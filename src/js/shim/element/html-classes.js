@@ -5881,12 +5881,38 @@ function installHtmlClasses(global) {
   });
 }
 
+function getInertTemplateDocument(doc) {
+  if (!doc) return null;
+  if (doc._isTemplateDoc) return doc;
+  if (doc._inertTemplateDoc) return doc._inertTemplateDoc;
+  const inert = Object.create(doc);
+  try {
+    Object.defineProperty(inert, "_isTemplateDoc", { value: true, configurable: true });
+    Object.defineProperty(inert, "_hostDoc", { value: doc, configurable: true });
+    Object.defineProperty(inert, "nodeType", { value: 9, configurable: true });
+  } catch (e) {
+    inert._isTemplateDoc = true;
+    inert._hostDoc = doc;
+    inert.nodeType = 9;
+  }
+  doc._inertTemplateDoc = inert;
+  return inert;
+}
+
 function initTemplateContent(template) {
   if (template._templateContent) return template._templateContent;
   const doc = template.ownerDocument || (typeof document !== "undefined" ? document : null);
+  const inertDoc = getInertTemplateDocument(doc) || doc;
   const frag = (doc && typeof doc.createDocumentFragment === "function")
     ? doc.createDocumentFragment()
     : new DocumentFragment();
+  if (inertDoc) {
+    try {
+      Object.defineProperty(frag, "ownerDocument", { value: inertDoc, writable: true, configurable: true });
+    } catch (e) {
+      try { frag.ownerDocument = inertDoc; } catch (e2) {}
+    }
+  }
   template._templateContent = frag;
 
   // Move existing JS _children if any

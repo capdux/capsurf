@@ -5115,3 +5115,6 @@
 - `src/js/shim/element/element.js`: `styleProxy` `get`/`set`/`has` 统一经 `propToKebab` 后校验 `__isCssPropertySupported`（修复 `style.COLOR`）。
 - `src/js/shim/selector.js`, `src/js/shim/window.js`: 支持 `[*|lang]`/`:lang(...)` 与按 sheet 隔离收集 `@namespace` 映射及命名空间匹配。
 - `src/js/shim/element/html-classes.js`, `src/js/shim/cssom.js`, `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 实现 `HTMLLinkElement.prototype.disabled`、移除 `<link>` `load` `__capsurf_http_get` 短路、为 `<style>` 异步派发 `load` 事件（WPT `/css/cssom/` **60/122 -> 65/122**，`e2e/cp/batch{10,11,46}` 零回归）。
+
+## Phase 1026 (2026-12-03)
+- `src/js/shim/cssom.js`, `src/js/shim/parser.js`, `src/js/shim/element/html-classes.js`, `src/js/shim/node-base.js`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 实现 `CSSStyleSheet({baseURL})`、`<template>` 惰性模板文档与跨文档收养、`ParsedElement.sheet`/`ParsedDocument.adoptedStyleSheets`、`ShadowRoot.adoptedStyleSheets` 级联与 `setProperty` `priority` 大小写不敏感；WPT `/css/cssom/` 升至 **70/122 (65 -> 70)**，`e2e/cp/batch35` 零回归。

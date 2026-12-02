@@ -4017,3 +4017,8 @@
   1. `element.js` 将 `propToKebab(prop)` 传入 `__isCssPropertySupported`，彻底拦截 `"COLOR"` -> `"c-o-l-o-r"` 绕过。
   2. `selector.js` + `window.js` 打通 `[*|lang]`、BCP47 `:lang(...)` 与 sheet 级 `@namespace` 匹配。
   3. `html-classes.js` + `node-base.js` + `cssom.js` 实现 `HTMLLinkElement.disabled` 状态同步与 `<link>`/`<style>` 异步 `load` 派发，单轮推动 WPT `/css/cssom/` 净增 **+5 PASS**。
+
+## Phase 1026: WPT `/css/cssom/` 65/122 → 70/122（构造表 `baseURL`、`<template>` 收养与 `ShadowRoot` 级联）
+- **技术要点**：
+  1. `CSSStyleSheet(options)` 支持 `baseURL` 解析与非法 URL 抛出 `NotAllowedError`，并在 `_reparseText`/`insertRule` 绑定相对 `url(...)`。
+  2. `initTemplateContent` 与 `adoptParsedSubtree` 区分 `<template>` 惰性文档与跨 `<iframe>` 文档收养，配合 `collectRawComputedMap` 读取 `ShadowRoot.adoptedStyleSheets`，一次性打通 7 个 WPT CSSOM 用例，使 `/css/cssom/` 突破 **70/122**。

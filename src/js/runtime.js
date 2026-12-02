@@ -14312,14 +14312,16 @@
         const p = String(prop).trim();
         if (!p) return;
         if (priority !== undefined && priority !== null && priority !== "") {
-          if (priority !== "important" && priority !== "!important") {
+          const prioCheck = String(priority).trim().toLowerCase();
+          if (prioCheck !== "important" && prioCheck !== "!important") {
             return;
           }
         }
-        if (context === "keyframe" && (priority === "important" || priority === "!important")) {
+        const prioLower = String(priority == null ? "" : priority).trim().toLowerCase();
+        if (context === "keyframe" && (prioLower === "important" || prioLower === "!important")) {
           return;
         }
-        const pPriority = (priority === "important" || priority === "!important") ? "important" : "";
+        const pPriority = (prioLower === "important" || prioLower === "!important") ? "important" : "";
         let v = val == null ? "" : String(val).trim();
         if (v === "") {
           decl.removeProperty(p);
@@ -14689,7 +14691,9 @@
       if (idx > rulesLen) {
         throw new DOMException("Index out of bounds", "IndexSizeError");
       }
-      const parsed = parseSingleRuleOrThrow(ruleText);
+      const baseURL = getSheetSt(this)._baseURL;
+      const effectiveRuleText = baseURL ? resolveUrlsInCssText(String(ruleText == null ? "" : ruleText), baseURL) : ruleText;
+      const parsed = parseSingleRuleOrThrow(effectiveRuleText);
       if (parsed.kind === "import" || parsed.kind === "namespace" || !this.cssRules) {
         throw new DOMException("Rule not allowed inside a grouping rule", "HierarchyRequestError");
       }
@@ -16497,18 +16501,47 @@
       return st;
     }
 
+    function resolveUrlsInCssText(cssText, baseURL) {
+      if (!baseURL || !cssText || typeof cssText !== "string" || cssText.indexOf("url(") === -1) {
+        return cssText;
+      }
+      return cssText.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)/gi, function (m, d, s, u) {
+        const raw = (d !== undefined ? d : (s !== undefined ? s : (u !== undefined ? u : ""))).trim();
+        if (!raw || /^(?:#|data:|blob:|about:|javascript:)/i.test(raw)) return m;
+        try {
+          const resolved = new URL(raw, baseURL).href;
+          const q = d !== undefined ? '"' : (s !== undefined ? "'" : '"');
+          return "url(" + q + resolved + q + ")";
+        } catch (e) {
+          return m;
+        }
+      });
+    }
+
     function CSSStyleSheet(ownerNode) {
       let actualOwner = ownerNode || null;
       let initDisabled = false;
+      let initBaseURL = null;
       const isConstructed = !ownerNode || (typeof ownerNode === "object" && !ownerNode.nodeType);
       if (ownerNode && typeof ownerNode === "object" && !ownerNode.nodeType) {
         initDisabled = Boolean(ownerNode.disabled);
+        if (ownerNode.baseURL !== undefined && ownerNode.baseURL !== null) {
+          const docBase = (typeof document !== "undefined" && document && (document.baseURI || document.URL))
+            || (typeof location !== "undefined" && location && location.href)
+            || "about:blank";
+          try {
+            initBaseURL = new URL(String(ownerNode.baseURL), docBase).href;
+          } catch (e) {
+            throw new DOMException("Failed to construct 'CSSStyleSheet': Invalid base URL.", "NotAllowedError");
+          }
+        }
         actualOwner = null;
       }
       const rules = [];
       _sheetState.set(this, {
         ownerNode: actualOwner,
         _constructed: isConstructed,
+        _baseURL: initBaseURL,
         ownerRule: null,
         parentStyleSheet: null,
         title: null,
@@ -16525,7 +16558,7 @@
     CSSStyleSheet.prototype = Object.create(StyleSheet.prototype);
     CSSStyleSheet.prototype.constructor = CSSStyleSheet;
 
-    ["ownerNode", "_constructed", "ownerRule", "parentStyleSheet", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
+    ["ownerNode", "_constructed", "_baseURL", "ownerRule", "parentStyleSheet", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
       Object.defineProperty(CSSStyleSheet.prototype, prop, {
         get: function () { return getSheetSt(this)[prop]; },
         set: function (v) { getSheetSt(this)[prop] = v; },
@@ -16726,7 +16759,9 @@
           }
         }
         this._rules.length = 0;
-        const chunks = splitStylesheetRules(text);
+        const baseURL = getSheetSt(this)._baseURL;
+        const effectiveText = baseURL ? resolveUrlsInCssText(text, baseURL) : text;
+        const chunks = splitStylesheetRules(effectiveText);
         const isConstructed = Boolean(getSheetSt(this)._constructed);
         for (let i = 0; i < chunks.length; i++) {
           if (isConstructed && (classifyRuleKind(chunks[i]) === "import" || /^\s*@import(?:\s|["'(]|$)/i.test(chunks[i].selectorText || chunks[i].cssText || ""))) {
@@ -16736,7 +16771,7 @@
           if (rule) this._rules.push(rule);
         }
         this._lastParsedText = text;
-        this._cascadeCssText = text;
+        this._cascadeCssText = effectiveText;
       } finally {
         _reparsingSheets.delete(this);
       }
@@ -16846,7 +16881,9 @@
       if (idx > this._rules.length) {
         throw new DOMException("Index out of bounds", "IndexSizeError");
       }
-      const parsed = parseSingleRuleOrThrow(ruleText);
+      const baseURL = getSheetSt(this)._baseURL;
+      const effectiveRuleText = baseURL ? resolveUrlsInCssText(String(ruleText == null ? "" : ruleText), baseURL) : ruleText;
+      const parsed = parseSingleRuleOrThrow(effectiveRuleText);
       if (this.ownerNode == null && this._constructed && (parsed.kind === "import" || /^\s*@import(?:\s|["'(]|$)/i.test(String(ruleText == null ? "" : ruleText)))) {
         throw new DOMException("Failed to execute 'insertRule' on 'CSSStyleSheet': @import rules are not allowed in constructed stylesheets.", "SyntaxError");
       }
@@ -17150,6 +17187,10 @@
     const shadowRootProtoForStylesheets = (global.ShadowRoot && global.ShadowRoot.prototype) ? global.ShadowRoot.prototype : null;
     if (shadowRootProtoForStylesheets) {
       defineAdoptedStyleSheets(shadowRootProtoForStylesheets);
+    }
+    const parsedDocProtoForStylesheets = (global.ParsedDocument && global.ParsedDocument.prototype) ? global.ParsedDocument.prototype : null;
+    if (parsedDocProtoForStylesheets) {
+      defineAdoptedStyleSheets(parsedDocProtoForStylesheets);
     }
 
     // =========================================================================
@@ -19399,6 +19440,13 @@
       Object.defineProperty(node, "ownerDocument", { value: newDoc, writable: true, configurable: true });
     } catch (e) {
       try { node.ownerDocument = newDoc; } catch (e2) {}
+    }
+    if (node.nodeType === DOCUMENT_FRAGMENT_NODE && node.host) {
+      const effOld = (oldDoc && oldDoc._hostDoc) ? oldDoc._hostDoc : oldDoc;
+      const effNew = (newDoc && newDoc._hostDoc) ? newDoc._hostDoc : newDoc;
+      if (effOld && effNew && effOld !== effNew && Array.isArray(node.adoptedStyleSheets)) {
+        node.adoptedStyleSheets.length = 0;
+      }
     }
     if (node.nodeType === ELEMENT_NODE && oldDoc && newDoc && oldDoc !== newDoc && typeof node.adoptedCallback === "function") {
       try { node.adoptedCallback(oldDoc, newDoc); } catch (e) {}
@@ -34385,12 +34433,38 @@
     });
   }
 
+  function getInertTemplateDocument(doc) {
+    if (!doc) return null;
+    if (doc._isTemplateDoc) return doc;
+    if (doc._inertTemplateDoc) return doc._inertTemplateDoc;
+    const inert = Object.create(doc);
+    try {
+      Object.defineProperty(inert, "_isTemplateDoc", { value: true, configurable: true });
+      Object.defineProperty(inert, "_hostDoc", { value: doc, configurable: true });
+      Object.defineProperty(inert, "nodeType", { value: 9, configurable: true });
+    } catch (e) {
+      inert._isTemplateDoc = true;
+      inert._hostDoc = doc;
+      inert.nodeType = 9;
+    }
+    doc._inertTemplateDoc = inert;
+    return inert;
+  }
+
   function initTemplateContent(template) {
     if (template._templateContent) return template._templateContent;
     const doc = template.ownerDocument || (typeof document !== "undefined" ? document : null);
+    const inertDoc = getInertTemplateDocument(doc) || doc;
     const frag = (doc && typeof doc.createDocumentFragment === "function")
       ? doc.createDocumentFragment()
       : new DocumentFragment();
+    if (inertDoc) {
+      try {
+        Object.defineProperty(frag, "ownerDocument", { value: inertDoc, writable: true, configurable: true });
+      } catch (e) {
+        try { frag.ownerDocument = inertDoc; } catch (e2) {}
+      }
+    }
     template._templateContent = frag;
 
     // Move existing JS _children if any
@@ -44527,6 +44601,29 @@
     configurable: true,
   });
 
+  function adoptParsedSubtree(node, oldDoc, newDoc) {
+    if (!node || typeof node !== "object") return;
+    try {
+      node.ownerDocument = newDoc;
+    } catch (e) {}
+    if (node.nodeType === 11 && node.host) {
+      const effOld = (oldDoc && oldDoc._hostDoc) ? oldDoc._hostDoc : oldDoc;
+      const effNew = (newDoc && newDoc._hostDoc) ? newDoc._hostDoc : newDoc;
+      if (effOld && effNew && effOld !== effNew && Array.isArray(node.adoptedStyleSheets)) {
+        node.adoptedStyleSheets.length = 0;
+      }
+    }
+    if (node._shadowRoot) {
+      adoptParsedSubtree(node._shadowRoot, oldDoc, newDoc);
+    }
+    const kids = node.childNodes || node._children;
+    if (kids && kids.length) {
+      for (let i = 0; i < kids.length; i++) {
+        adoptParsedSubtree(kids[i], oldDoc, newDoc);
+      }
+    }
+  }
+
   ParsedElement.prototype.appendChild = function (child) {
     if (!child || typeof child !== "object") {
       throw new TypeError("Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.");
@@ -44542,8 +44639,14 @@
     if (child.parentNode && typeof child.parentNode.removeChild === "function") {
       try { child.parentNode.removeChild(child); } catch (e) {}
     }
+    const oldDoc = child.ownerDocument || null;
+    const newDoc = this.ownerDocument || this;
     child.parentNode = this;
-    child.ownerDocument = this.ownerDocument || this;
+    if (oldDoc !== newDoc) {
+      adoptParsedSubtree(child, oldDoc, newDoc);
+    } else {
+      child.ownerDocument = newDoc;
+    }
     this._children.push(child);
     return child;
   };
@@ -44599,8 +44702,14 @@
     if (newChild.parentNode && typeof newChild.parentNode.removeChild === "function") {
       try { newChild.parentNode.removeChild(newChild); } catch (e) {}
     }
+    const oldDoc = newChild.ownerDocument || null;
+    const newDoc = this.ownerDocument || this;
     newChild.parentNode = this;
-    newChild.ownerDocument = this.ownerDocument || this;
+    if (oldDoc !== newDoc) {
+      adoptParsedSubtree(newChild, oldDoc, newDoc);
+    } else {
+      newChild.ownerDocument = newDoc;
+    }
     const curIdx = this._children.indexOf(refChild);
     this._children.splice(curIdx >= 0 ? curIdx : this._children.length, 0, newChild);
     return newChild;
@@ -45055,6 +45164,45 @@
     return false;
   };
 
+  Object.defineProperty(ParsedElement.prototype, "sheet", {
+    get: function () {
+      const tag = String(this.localName || this.tagName || "").toLowerCase();
+      if (tag === "style") {
+        if (!this.isConnected) {
+          this._sheet = null;
+          return null;
+        }
+        const rawType = this.getAttribute ? this.getAttribute("type") : null;
+        if (rawType !== null && rawType !== undefined) {
+          const trimmedType = String(rawType).trim().toLowerCase();
+          if (trimmedType !== "" && trimmedType !== "text/css") {
+            this._sheet = null;
+            return null;
+          }
+        }
+        if (!this._sheet) {
+          const fn = global.getOrCreateStyleSheet || (typeof globalThis !== "undefined" && globalThis.getOrCreateStyleSheet);
+          if (typeof fn === "function") this._sheet = fn(this);
+        }
+        return this._sheet || null;
+      }
+      if (tag === "link") {
+        const rel = String((this.getAttribute && this.getAttribute("rel")) || "").trim().toLowerCase().split(/\s+/);
+        if (!this.isConnected || !rel.includes("stylesheet")) {
+          this._sheet = null;
+          return null;
+        }
+        if (!this._sheet) {
+          const fn = global.getOrCreateStyleSheet || (typeof globalThis !== "undefined" && globalThis.getOrCreateStyleSheet);
+          if (typeof fn === "function") this._sheet = fn(this);
+        }
+        return this._sheet || null;
+      }
+      return undefined;
+    },
+    configurable: true,
+  });
+
   ParsedElement.prototype.scrollIntoView = function () {};
   ParsedElement.prototype.scrollIntoViewIfNeeded = function () {};
 
@@ -45126,6 +45274,11 @@
     },
     configurable: true,
   });
+
+  if (typeof global.__capsurf_defineAdoptedStyleSheets === "function") {
+    global.__capsurf_defineAdoptedStyleSheets(ParsedDocument.prototype);
+  }
+  global.ParsedDocument = ParsedDocument;
 
   Object.defineProperty(ParsedDocument.prototype, "doctype", {
     get: function () {
@@ -61229,7 +61382,9 @@
         }
       }
       const ownerDoc = element.ownerDocument || (typeof document !== "undefined" ? document : null);
-      const adopted = ownerDoc && ownerDoc.adoptedStyleSheets;
+      const rootNodeForAdopted = (element && typeof element.getRootNode === "function") ? element.getRootNode() : null;
+      const isInShadowForAdopted = Boolean(rootNodeForAdopted && rootNodeForAdopted.nodeType === 11 && rootNodeForAdopted.host);
+      const adopted = isInShadowForAdopted ? rootNodeForAdopted.adoptedStyleSheets : (ownerDoc && ownerDoc.adoptedStyleSheets);
       if (adopted && adopted.length > 0) {
         const seenAdopted = new Set();
         const dedupAdopted = [];

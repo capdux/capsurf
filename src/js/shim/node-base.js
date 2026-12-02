@@ -839,6 +839,13 @@ function adoptSubtreeOnInsert(node, oldDoc, newDoc) {
   } catch (e) {
     try { node.ownerDocument = newDoc; } catch (e2) {}
   }
+  if (node.nodeType === DOCUMENT_FRAGMENT_NODE && node.host) {
+    const effOld = (oldDoc && oldDoc._hostDoc) ? oldDoc._hostDoc : oldDoc;
+    const effNew = (newDoc && newDoc._hostDoc) ? newDoc._hostDoc : newDoc;
+    if (effOld && effNew && effOld !== effNew && Array.isArray(node.adoptedStyleSheets)) {
+      node.adoptedStyleSheets.length = 0;
+    }
+  }
   if (node.nodeType === ELEMENT_NODE && oldDoc && newDoc && oldDoc !== newDoc && typeof node.adoptedCallback === "function") {
     try { node.adoptedCallback(oldDoc, newDoc); } catch (e) {}
   }
