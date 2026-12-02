@@ -587,6 +587,7 @@ function wrapQuerySelector(origFn) {
     }
     const docForId = this.nodeType === 9 ? this : (this.ownerDocument || null);
     if ((eff.includes(":checked") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
+         /:(?:is|where)\(/i.test(eff) ||
          (docForId && docForId._capsurfIdDirty && eff.includes("#")) ||
          (eff.includes("[") && (eff.includes("\\") || eff.includes("\0"))) ||
          ((this === document || this.nodeType === 11) && /:(?:first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(eff))) &&
@@ -617,6 +618,7 @@ function wrapQuerySelectorAll(origFn) {
     }
     const docForId = this.nodeType === 9 ? this : (this.ownerDocument || null);
     if ((eff.includes(":checked") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
+         /:(?:is|where)\(/i.test(eff) ||
          (docForId && docForId._capsurfIdDirty && eff.includes("#")) ||
          (eff.includes("[") && (eff.includes("\\") || eff.includes("\0"))) ||
          ((this === document || this.nodeType === 11) && /:(?:first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(eff))) &&
@@ -917,12 +919,12 @@ function matchesCompoundSelector(el, compound, scopeRoot) {
             }
           }
           if (hasScopeHead) {
-            if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true)) {
+            if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true, true)) {
               anyHas = true;
             } else if (subParts.includes("+") || subParts.includes("~")) {
               for (let ns = el.nextElementSibling; ns && !anyHas; ns = ns.nextElementSibling) {
                 if (matchesComplexParts(ns, relParts, matchScope, matchAnchor) ||
-                    findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true)) {
+                    findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true, true)) {
                   anyHas = true;
                   break;
                 }
@@ -931,7 +933,7 @@ function matchesCompoundSelector(el, compound, scopeRoot) {
           } else if (leadComb === "+" || leadComb === "~") {
             for (let ns = el.nextElementSibling; ns && !anyHas; ns = ns.nextElementSibling) {
               if (matchesComplexParts(ns, relParts, matchScope, matchAnchor)) { anyHas = true; break; }
-              if (hasDescendantComb && findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true)) {
+              if (hasDescendantComb && findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true, true)) {
                 anyHas = true;
                 break;
               }
@@ -942,8 +944,13 @@ function matchesCompoundSelector(el, compound, scopeRoot) {
               for (let c = el.firstElementChild; c; c = c.nextElementSibling) {
                 if (matchesComplexParts(c, relParts, matchScope, matchAnchor)) { anyHas = true; break; }
               }
+              if (!anyHas && el.shadowRoot) {
+                for (let c = el.shadowRoot.firstElementChild; c; c = c.nextElementSibling) {
+                  if (matchesComplexParts(c, relParts, matchScope, matchAnchor)) { anyHas = true; break; }
+                }
+              }
             } else {
-              if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true)) {
+              if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true, true)) {
                 anyHas = true;
               }
             }
@@ -1235,7 +1242,7 @@ function matchesElementSelector(el, selector, scopeRoot, noNativeFallback) {
   return false;
 }
 
-function findInSubtree(root, predicate, single) {
+function findInSubtree(root, predicate, single, pierceShadow) {
   const result = single ? null : [];
   function walk(node) {
     if (!node) return false;
@@ -1250,18 +1257,23 @@ function findInSubtree(root, predicate, single) {
     } else if (node.childNodes && node.childNodes.length > 0) {
       kids = node.childNodes;
     }
-    if (!kids) return false;
-    for (let i = 0; i < kids.length; i++) {
-      const child = kids[i];
-      if (!child) continue;
-      if (child.nodeType === 1) { // ELEMENT_NODE
-        if (predicate(child)) {
-          if (single) return child;
-          result.push(child);
+    if (kids) {
+      for (let i = 0; i < kids.length; i++) {
+        const child = kids[i];
+        if (!child) continue;
+        if (child.nodeType === 1) { // ELEMENT_NODE
+          if (predicate(child)) {
+            if (single) return child;
+            result.push(child);
+          }
         }
+        const found = walk(child);
+        if (single && found) return found;
       }
-      const found = walk(child);
-      if (single && found) return found;
+    }
+    if (pierceShadow && node.shadowRoot) {
+      const srFound = walk(node.shadowRoot);
+      if (single && srFound) return srFound;
     }
     return false;
   }

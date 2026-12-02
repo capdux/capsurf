@@ -5030,3 +5030,8 @@
 - `src/js/shim/selector.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：修复 `:has(:is(:scope, ...))` 锚点匹配，配合 `cp_agy` `task-capsurf-20261202-pw-scope-waitfor-strict` 使 `pw/batch15` 升至 **70/73 PASS (95.9%)**（`selectors_css` **25/27**、`selectors_text` **21/22**）。
 - `src/cdp/accessibility.cp`：`<summary>` 映射 `"generic"`、无 name-from-contents 容器去除后代 `name` 回退，并接入 Shadow DOM `<slot>` 分发与闭合 `<details>` 过滤，配合 `cp_agy` `task-capsurf-20261202-pw-aria-generic-fold` 使 `pw/batch21` `page_aria_snapshot` 跃升至 **21/41**（批次 **45/69 65.2%**，`pw/batch22` **42/42 100% PASS**）。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 1009 (2026-12-02)
+- `src/cdp/accessibility.cp`：`computeName` 移除 `paragraph`/`listitem`/`blockquote`/`caption`/`definition`/`term` 后代文本回退，并支持 `getFullAXTree(frameId)` 与 `getPartialAXTree` 跨 `iframe`/`frame`/ShadowRoot 解析，配合 `cp_agy` `task-capsurf-20261202-pw-aria-snapshot-gaps` 使 `pw/batch21` `page_aria_snapshot` 升至 **30/41**（批次 **54/69 78.3%**）。
+- `src/js/shim/selector.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：`wrapQuerySelector`/`All` 路由 `:is/:where` 并为 `:has()` 启用 `pierceShadow`，使 `pw/batch15` `selectors_css` 达成 **27/27 (100% PASS)**（批次 **72/73 98.6%**）。
+- 验收 `cp_agy` `task-capsurf-20261202-pw-click-alert-timeout` 并 `ack`；`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md` 同步更新。

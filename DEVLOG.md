@@ -3929,3 +3929,7 @@
 ### Phase 1008 (2026-12-02)
 - **AXTree `<slot>` 槽位分发与无 name-from-contents 容器收敛**：`accessibility.cp` 复用 `LayoutTree` 槽位映射逻辑遍历 Shadow `<slot>` 分布节点，并将 `generic`/`group`/`list`/`summary` 排除出后代文本命名回退，使 `aria.cp` 透明折叠与伪元素/slot 用例大批量转绿（`page_aria_snapshot` 9 -> **21/41**）。
 - **`:has(:is(:scope, ...))` 复合伪类锚点匹配**：`selector.js` 在 `subParts` 仅含单个带 `:scope` 的复合伪类时对锚点元素自身求值，打通 `pw/batch15/selectors_css` `:is`（**25/27**）。
+
+### Phase 1009 (2026-12-02)
+- **`selectors_css` 27/27 全绿与 `:is`/跨 Shadow `:has`**：`selector.js` 将 `:(?:is|where)\(` 纳入 `findInScope` 路由并为 `:has(...)` 传入 `pierceShadow = true`，彻底打通 `deep-shadow.html` 下 `:has` 与 `:scope`。
+- **子帧 AXTree 与 `paragraph`/`listitem` 文本分离**：`accessibility.cp` 不再将 `paragraph`/`listitem` 子文本提权为 `name`（保留在 `StaticText` 子节点由 `aria.cp` 内联为 `- paragraph: ...` / `- listitem: ...`），同时 `getFullAXTree(frameId)` 与 `getPartialAXTree` 支持跨 `iframe`/`frameset` 提取子帧子树。

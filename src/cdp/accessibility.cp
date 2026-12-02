@@ -1285,12 +1285,8 @@ pub struct AXTree {
         // 4. Content naming tags / roles
         if (std.ascii.eqlIgnoreCase(tag, "button") ||
             std.ascii.eqlIgnoreCase(tag, "a") ||
-            std.ascii.eqlIgnoreCase(tag, "li") ||
-            std.ascii.eqlIgnoreCase(tag, "dt") ||
             std.ascii.eqlIgnoreCase(tag, "th") ||
             std.ascii.eqlIgnoreCase(tag, "td") ||
-            std.ascii.eqlIgnoreCase(tag, "caption") ||
-            std.ascii.eqlIgnoreCase(tag, "p") ||
             std.ascii.eqlIgnoreCase(tag, "option") ||
             std.ascii.eqlIgnoreCase(tag, "em") ||
             std.ascii.eqlIgnoreCase(tag, "strong") ||
@@ -1322,12 +1318,18 @@ pub struct AXTree {
             if (trimmed.len > 0) return trimmed;
         }
 
-        // 6. Subtree text fallback (skip container/generic roles without name-from-contents)
+        // 6. Subtree text fallback (skip container/generic/non-name-from-contents roles)
         if (!std.mem.eql(u8, role, "generic") &&
             !std.mem.eql(u8, role, "none") &&
             !std.mem.eql(u8, role, "presentation") &&
             !std.mem.eql(u8, role, "group") &&
             !std.mem.eql(u8, role, "list") &&
+            !std.mem.eql(u8, role, "paragraph") &&
+            !std.mem.eql(u8, role, "listitem") &&
+            !std.mem.eql(u8, role, "blockquote") &&
+            !std.mem.eql(u8, role, "caption") &&
+            !std.mem.eql(u8, role, "definition") &&
+            !std.mem.eql(u8, role, "term") &&
             !std.mem.eql(u8, role, "document") &&
             !std.mem.eql(u8, role, "RootWebArea")) {
             const fallback_txt = _.collectSubtreeText(doc, node.id);
@@ -2004,6 +2006,37 @@ pub fn buildAXTree(doc: *Document, out_buf: []u8): []const u8 {
     return w.getWritten();
 }
 
+fn resolvePartialHtmlIntoBuilder(builder: *AXTree, doc: *Document, html: []const u8, tag: []const u8): u32 {
+    doc.parseHtml(html) catch {};
+    builder.* = AXTree{};
+    builder.buildFromDoc(doc, "", "", "");
+    let body_nid: NodeId = NULL_NODE;
+    let idx: usize = 1;
+    while (idx < doc.nodes.items.len) : (idx += 1) {
+        const n = &doc.nodes.items[idx];
+        if (n.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(n.tag_name, "body")) {
+            body_nid = @as(NodeId, @intCast(idx));
+            break;
+        }
+    }
+    let want_nid: NodeId = NULL_NODE;
+    if (std.ascii.eqlIgnoreCase(tag, "html")) {
+        want_nid = doc.root_element;
+    } else if (std.ascii.eqlIgnoreCase(tag, "body")) {
+        want_nid = body_nid;
+    } else if (body_nid != NULL_NODE && @as(usize, body_nid) < doc.nodes.items.len) {
+        let ch = doc.nodes.items[@as(usize, body_nid)].first_child;
+        while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+            if (doc.nodes.items[@as(usize, ch)].node_type == NodeType.Element) {
+                want_nid = ch;
+                break;
+            }
+            ch = doc.nodes.items[@as(usize, ch)].next_sibling;
+        }
+    }
+    return @as(u32, want_nid);
+}
+
 pub struct AccessibilityHandler {
     static fn handle(
         session: *CdpPageSession,
@@ -2055,6 +2088,59 @@ pub struct AccessibilityHandler {
         }
 
         if (std.mem.eql(u8, req.method, "Accessibility.getFullAXTree")) {
+            let full_tmp_doc_ptr: (*Document)? = null;
+            defer {
+                if (td := full_tmp_doc_ptr) {
+                    td.deinit();
+                    std.heap.c_allocator.destroy(td);
+                }
+            }
+            if (req_fid := extractJsonString(req.params_raw, "frameId")) {
+                if (req_fid.len > 0 && !std.mem.eql(u8, req_fid, session.frame_id)) {
+                    const fid_val = session.ctx.newString(req_fid);
+                    defer session.ctx.freeValue(fid_val);
+                    session.ctx.setPropertyStr("__capsurf_ax_fid", fid_val);
+                    const fdoc_val = session.ctx.eval(
+                        "(() => {" ++
+                        " const fid = globalThis.__capsurf_ax_fid || '';" ++
+                        " function findFrameDoc(doc, depth) {" ++
+                        "   if (!doc || depth > 6) return null;" ++
+                        "   const dv = doc.defaultView;" ++
+                        "   if (dv && dv.__capsurf_frame_id === fid) return doc;" ++
+                        "   const frames = doc.querySelectorAll ? doc.querySelectorAll('iframe, frame') : [];" ++
+                        "   for (let i = 0; i < frames.length; i++) {" ++
+                        "     const f = frames[i];" ++
+                        "     const cw = f._contentWindow || f.contentWindow;" ++
+                        "     const cd = (cw && cw.document) || f.contentDocument;" ++
+                        "     if ((cw && cw.__capsurf_frame_id === fid) || f._capsurf_frame_id === fid) return cd;" ++
+                        "     if (cd) { const r = findFrameDoc(cd, depth + 1); if (r) return r; }" ++
+                        "   }" ++
+                        "   return null;" ++
+                        " }" ++
+                        " const td = findFrameDoc(document, 0);" ++
+                        " if (!td || !td.documentElement) return '';" ++
+                        " return td.documentElement.outerHTML || '';" ++
+                        "})()"
+                    );
+                    defer session.ctx.freeValue(fdoc_val);
+                    const fhtml = session.ctx.toCString(fdoc_val);
+                    if (fhtml.len > 0) {
+                        if (td_init := Document.init(std.heap.c_allocator) catch null) {
+                            if (td_alloc := std.heap.c_allocator.create(Document) catch null) {
+                                td_alloc.* = td_init;
+                                full_tmp_doc_ptr = td_alloc;
+                                td_alloc.parseHtml(fhtml) catch {};
+                                builder.* = AXTree{};
+                                const doc_title = findDocumentTitle(td_alloc);
+                                builder.buildFromDoc(td_alloc, doc_title, "", req_fid);
+                            } else {
+                                let td_tmp = td_init;
+                                td_tmp.deinit();
+                            }
+                        }
+                    }
+                }
+            }
             let w = JsonWriter.init(out_buf);
             w.writeRaw("{\"nodes\":[");
             let i: usize = 0;
@@ -2144,12 +2230,71 @@ pub struct AccessibilityHandler {
             std.mem.eql(u8, req.method, "Accessibility.getAXNodeAndAncestors")) {
             let target_idx: usize? = null;
             let target_dom_id: u32? = null;
+            let has_explicit_ref = false;
+            let tmp_doc_ptr: (*Document)? = null;
+            defer {
+                if (td := tmp_doc_ptr) {
+                    td.deinit();
+                    std.heap.c_allocator.destroy(td);
+                }
+            }
 
             if (b_id := extractJsonInt(req.params_raw, "backendNodeId")) {
-                if (b_id > 0) target_dom_id = @as(u32, @intCast(b_id));
+                has_explicit_ref = true;
+                if (b_id > 0 && b_id < 1000000) {
+                    target_dom_id = @as(u32, @intCast(b_id));
+                } else if (b_id >= 1000000) {
+                    let bid_sbuf: [32]u8 = [0; 32];
+                    const bid_str = std.fmt.bufPrint(&bid_sbuf, "{d}", .{b_id}) catch "";
+                    const bid_val = session.ctx.newString(bid_str);
+                    defer session.ctx.freeValue(bid_val);
+                    session.ctx.setPropertyStr("__capsurf_ax_bid", bid_val);
+                    const js_res = session.ctx.eval(
+                        "(() => {" ++
+                        " const b = Number(globalThis.__capsurf_ax_bid || 0);" ++
+                        " const oid = globalThis.__capsurf_sr_bmap ? globalThis.__capsurf_sr_bmap.get(b) : null;" ++
+                        " const o = (oid && globalThis.__capsurf_get_object) ? globalThis.__capsurf_get_object(oid) : null;" ++
+                        " if (!o || o.nodeType !== 1) return '';" ++
+                        " if (o.ownerDocument === document && typeof o._nid === 'number' && o._nid > 0) return 'NID:' + String(o._nid);" ++
+                        " const tag = String(o.localName || o.tagName || '').toLowerCase();" ++
+                        " return 'HTML:' + tag + ':' + String(o.outerHTML || '');" ++
+                        "})()"
+                    );
+                    defer session.ctx.freeValue(js_res);
+                    const res_str = session.ctx.toCString(js_res);
+                    if (std.mem.startsWith(u8, res_str, "NID:")) {
+                        const parsed = std.fmt.parseInt(u32, res_str[4..], 10) catch 0;
+                        if (parsed > 0) target_dom_id = parsed;
+                    } else if (std.mem.startsWith(u8, res_str, "HTML:")) {
+                        const after_prefix = res_str[5..];
+                        if (colon := std.mem.indexOfScalar(u8, after_prefix, ':')) {
+                            const tag = after_prefix[0..colon];
+                            const html = after_prefix[colon + 1 ..];
+                            if (html.len > 0) {
+                                if (td_init := Document.init(std.heap.c_allocator) catch null) {
+                                    if (td_alloc := std.heap.c_allocator.create(Document) catch null) {
+                                        td_alloc.* = td_init;
+                                        tmp_doc_ptr = td_alloc;
+                                        const want_nid = resolvePartialHtmlIntoBuilder(builder, td_alloc, html, tag);
+                                        if (want_nid != NULL_NODE) {
+                                            target_dom_id = want_nid;
+                                        } else if (builder.node_count > 0) {
+                                            target_idx = 0;
+                                        }
+                                    } else {
+                                        let td_tmp = td_init;
+                                        td_tmp.deinit();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             } else if (n_id := extractJsonInt(req.params_raw, "nodeId")) {
+                has_explicit_ref = true;
                 if (n_id > 0) target_dom_id = @as(u32, @intCast(n_id));
             } else if (obj_id := extractJsonString(req.params_raw, "objectId")) {
+                has_explicit_ref = true;
                 let num_str: []const u8 = "";
                 if (std.mem.startsWith(u8, obj_id, "node:")) {
                     num_str = obj_id[5..];
@@ -2161,34 +2306,78 @@ pub struct AccessibilityHandler {
                 if (num_str.len > 0) {
                     const parsed = std.fmt.parseInt(u32, num_str, 10) catch 0;
                     if (parsed > 0) target_dom_id = parsed;
+                } else {
+                    const oid_val = session.ctx.newString(obj_id);
+                    defer session.ctx.freeValue(oid_val);
+                    session.ctx.setPropertyStr("__capsurf_ax_oid", oid_val);
+                    const js_res = session.ctx.eval(
+                        "(() => {" ++
+                        " const o = globalThis.__capsurf_get_object ? globalThis.__capsurf_get_object(globalThis.__capsurf_ax_oid) : null;" ++
+                        " if (!o || o.nodeType !== 1) return '';" ++
+                        " if (o.ownerDocument === document && typeof o._nid === 'number' && o._nid > 0) return 'NID:' + String(o._nid);" ++
+                        " const tag = String(o.localName || o.tagName || '').toLowerCase();" ++
+                        " return 'HTML:' + tag + ':' + String(o.outerHTML || '');" ++
+                        "})()"
+                    );
+                    defer session.ctx.freeValue(js_res);
+                    const res_str = session.ctx.toCString(js_res);
+                    if (std.mem.startsWith(u8, res_str, "NID:")) {
+                        const parsed = std.fmt.parseInt(u32, res_str[4..], 10) catch 0;
+                        if (parsed > 0) target_dom_id = parsed;
+                    } else if (std.mem.startsWith(u8, res_str, "HTML:")) {
+                        const after_prefix = res_str[5..];
+                        if (colon := std.mem.indexOfScalar(u8, after_prefix, ':')) {
+                            const tag = after_prefix[0..colon];
+                            const html = after_prefix[colon + 1 ..];
+                            if (html.len > 0) {
+                                if (td_init := Document.init(std.heap.c_allocator) catch null) {
+                                    if (td_alloc := std.heap.c_allocator.create(Document) catch null) {
+                                        td_alloc.* = td_init;
+                                        tmp_doc_ptr = td_alloc;
+                                        const want_nid = resolvePartialHtmlIntoBuilder(builder, td_alloc, html, tag);
+                                        if (want_nid != NULL_NODE) {
+                                            target_dom_id = want_nid;
+                                        } else if (builder.node_count > 0) {
+                                            target_idx = 0;
+                                        }
+                                    } else {
+                                        let td_tmp = td_init;
+                                        td_tmp.deinit();
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            if (dom_id := target_dom_id) {
-                // Match by backend_dom_node_id. Prefer element nodes (index >= 1)
-                let i: usize = 1;
-                while (i < builder.node_count) : (i += 1) {
-                    if (builder.nodes[i].backend_dom_node_id == dom_id) {
-                        target_idx = i;
-                        break;
+            if (target_idx == null) {
+                if (dom_id := target_dom_id) {
+                    // Match by backend_dom_node_id. Prefer element nodes (index >= 1)
+                    let i: usize = 1;
+                    while (i < builder.node_count) : (i += 1) {
+                        if (builder.nodes[i].backend_dom_node_id == dom_id) {
+                            target_idx = i;
+                            break;
+                        }
                     }
-                }
-                if (target_idx == null && builder.node_count > 0) {
-                    if (builder.nodes[0].backend_dom_node_id == dom_id) {
+                    if (target_idx == null && builder.node_count > 0) {
+                        if (builder.nodes[0].backend_dom_node_id == dom_id) {
+                            target_idx = 0;
+                        }
+                    }
+                } else if (id_str := extractJsonString(req.params_raw, "id")) {
+                    let i: usize = 0;
+                    while (i < builder.node_count) : (i += 1) {
+                        if (std.mem.eql(u8, builder.nodes[i].node_id, id_str)) {
+                            target_idx = i;
+                            break;
+                        }
+                    }
+                } else if (!has_explicit_ref) {
+                    if (builder.node_count > 0) {
                         target_idx = 0;
                     }
-                }
-            } else if (id_str := extractJsonString(req.params_raw, "id")) {
-                let i: usize = 0;
-                while (i < builder.node_count) : (i += 1) {
-                    if (std.mem.eql(u8, builder.nodes[i].node_id, id_str)) {
-                        target_idx = i;
-                        break;
-                    }
-                }
-            } else {
-                if (builder.node_count > 0) {
-                    target_idx = 0;
                 }
             }
 

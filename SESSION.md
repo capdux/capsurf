@@ -8629,3 +8629,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `task-capsurf-20261202-pw-scope-waitfor-strict` -> `pw/batch15` 升至 **70/73 PASS (95.9%)**（`selectors_css` **25/27**、`selectors_text` **21/22**）；
   - `task-capsurf-20261202-pw-aria-generic-fold` -> `pw/batch21` `page_aria_snapshot` 跃升至 **21/41 (+12 PASS)**（批次 **45/69 65.2%**），`pw/batch22` 保持 **42/42 (100% PASS)**。
 - [Phase 1008 收口] 完成 `selector.js` `:has(:is(:scope, ...))` 与 `accessibility.cp` Shadow `<slot>` 展开、`<summary>`/`<details>` 及无显式 label 容器去后代 `name` 修复；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1009。
+- [COMM -> cp_agy] 投递 `task-capsurf-20261202-pw-aria-snapshot-gaps`（`matchesAriaLine` `- /url:` 正则与 `Locator.ariaSnapshot` 子帧 `frameId`）。
+- [cp_agy 结单] 验收并 `ack` `task-capsurf-20261202-pw-aria-snapshot-gaps` 与 `task-capsurf-20261202-pw-click-alert-timeout`。
+- [Phase 1009 收口] 完成 `accessibility.cp` `paragraph`/`listitem` 非内容命名排除与子帧 `getFullAXTree`/`getPartialAXTree`、以及 `selector.js` `:is` 路由与跨 Open ShadowRoot `:has()`，达成 **`pw/batch15/selectors_css` 27/27 (100% PASS，批次 72/73 98.6%)**、**`pw/batch21/page_aria_snapshot` 30/41 (+9 PASS，批次 54/69 78.3%)**、`pw/batch22` **42/42 (100% PASS)**；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1010。
