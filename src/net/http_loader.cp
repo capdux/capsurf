@@ -345,9 +345,15 @@ pub struct HttpLoader {
         while (received < buf.len) {
             let pfd = PollFd{ fd: fd, events: POLLIN, revents: 0 };
             const pr = poll(&pfd, 1, 5000);
-            if (pr <= 0) return error.ReadFailed;
+            if (pr <= 0) {
+                if (received > 0 && header_end_pos == null) break;
+                return error.ReadFailed;
+            }
             const n = recv(fd, buf.ptr + received, buf.len - received, 0);
-            if (n < 0) return error.ReadFailed;
+            if (n < 0) {
+                if (received > 0 && header_end_pos == null) break;
+                return error.ReadFailed;
+            }
             if (n == 0) break; // EOF (Server finished sending)
             received += @as(usize, @intCast(n));
             if (header_end_pos == null) {

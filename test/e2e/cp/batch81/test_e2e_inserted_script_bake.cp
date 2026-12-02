@@ -395,71 +395,100 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
 
     // Case 5
     if (shouldRunCase(case_filter, "script-learned-in-one-context-not-baked-in-another")) {
-        // Launch fresh browser context via Target.createBrowserContext
-        let ok = loadBake(*client, base_url);
-        if (ok) ok = client.evalTrue("JSON.parse(document.title.slice(5)).native === false");
-        let bc_id_buf: [128]u8 = undefined;
-        let bc_id: []const u8 = "";
+        // Use two fresh browser contexts so Case 1's bake in the default context does not leak here.
+        let ok = true;
+        let bc1_buf: [128]u8 = undefined;
+        let bc1_id: []const u8 = "";
+        let sid1_buf: [128]u8 = undefined;
+        let sid1: []const u8 = "";
+        let bc2_buf: [128]u8 = undefined;
+        let bc2_id: []const u8 = "";
+
+        if (bcr1 := client.sendRoot("Target.createBrowserContext", "{}") catch null) {
+            defer alloc.free(bcr1);
+            if (id := extractJsonString(bcr1, "browserContextId")) {
+                const n = @min(id.len, bc1_buf.len);
+                @memcpy(bc1_buf[0..n], id[0..n]);
+                bc1_id = bc1_buf[0..n];
+            } else ok = false;
+        } else ok = false;
+
         if (ok) {
-            const bcr = client.sendRoot("Target.createBrowserContext", "{}") catch null;
-            if (res := bcr) {
-                defer alloc.free(res);
-                if (id := extractJsonString(res, "browserContextId")) {
-                    const n = @min(id.len, bc_id_buf.len);
-                    @memcpy(bc_id_buf[0..n], id[0..n]);
-                    bc_id = bc_id_buf[0..n];
-                } else {
-                    ok = false;
-                }
-            } else {
-                ok = false;
+            let ct1_buf: [256]u8 = undefined;
+            const ct1_params = std.fmt.bufPrint(&ct1_buf, "{{\"url\":\"about:blank\",\"browserContextId\":\"{s}\"}}", .{bc1_id}) catch "";
+            if (ctr1 := client.sendRoot("Target.createTarget", ct1_params) catch null) {
+                defer alloc.free(ctr1);
+                if (tid1 := extractJsonString(ctr1, "targetId")) {
+                    let at1_buf: [256]u8 = undefined;
+                    const at1_params = std.fmt.bufPrint(&at1_buf, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{tid1}) catch "";
+                    if (atr1 := client.sendRoot("Target.attachToTarget", at1_params) catch null) {
+                        defer alloc.free(atr1);
+                        if (s1 := extractJsonString(atr1, "sessionId")) {
+                            const n = @min(s1.len, sid1_buf.len);
+                            @memcpy(sid1_buf[0..n], s1[0..n]);
+                            sid1 = sid1_buf[0..n];
+                        } else ok = false;
+                    } else ok = false;
+                } else ok = false;
+            } else ok = false;
+        }
+
+        if (ok) {
+            ok = loadBakeWithSid(*client, sid1, base_url);
+            if (ok) ok = evalTitleWithSid(*client, sid1, "\\\"native\\\":false");
+        }
+
+        if (ok) {
+            if (bcr2 := client.sendRoot("Target.createBrowserContext", "{}") catch null) {
+                defer alloc.free(bcr2);
+                if (id := extractJsonString(bcr2, "browserContextId")) {
+                    const n = @min(id.len, bc2_buf.len);
+                    @memcpy(bc2_buf[0..n], id[0..n]);
+                    bc2_id = bc2_buf[0..n];
+                } else ok = false;
+            } else ok = false;
+        }
+
+        if (ok) {
+            let ct2_buf: [256]u8 = undefined;
+            const ct2_params = std.fmt.bufPrint(&ct2_buf, "{{\"url\":\"about:blank\",\"browserContextId\":\"{s}\"}}", .{bc2_id}) catch "";
+            if (ctr2 := client.sendRoot("Target.createTarget", ct2_params) catch null) {
+                defer alloc.free(ctr2);
+                if (tid2 := extractJsonString(ctr2, "targetId")) {
+                    let at2_buf: [256]u8 = undefined;
+                    const at2_params = std.fmt.bufPrint(&at2_buf, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{tid2}) catch "";
+                    if (atr2 := client.sendRoot("Target.attachToTarget", at2_params) catch null) {
+                        defer alloc.free(atr2);
+                        if (sid2 := extractJsonString(atr2, "sessionId")) {
+                            ok = loadBakeWithSid(*client, sid2, base_url);
+                            if (ok) ok = evalTitleWithSid(*client, sid2, "\\\"native\\\":false");
+                        } else ok = false;
+                    } else ok = false;
+                } else ok = false;
+            } else ok = false;
+        }
+
+        if (bc2_id.len > 0) {
+            let disp2_buf: [256]u8 = undefined;
+            const disp2_params = std.fmt.bufPrint(&disp2_buf, "{{\"browserContextId\":\"{s}\"}}", .{bc2_id}) catch "";
+            if (dr2 := client.sendRoot("Target.disposeBrowserContext", disp2_params) catch null) {
+                alloc.free(dr2);
             }
         }
+
         if (ok) {
-            let ct_buf: [256]u8 = undefined;
-            const ct_params = std.fmt.bufPrint(
-                &ct_buf,
-                "{{\"url\":\"about:blank\",\"browserContextId\":\"{s}\"}}",
-                .{bc_id},
-            ) catch "";
-            const ctr = client.sendRoot("Target.createTarget", ct_params) catch null;
-            if (res := ctr) {
-                defer alloc.free(res);
-                if (tid := extractJsonString(res, "targetId")) {
-                    let at_buf: [256]u8 = undefined;
-                    const at_params = std.fmt.bufPrint(
-                        &at_buf,
-                        "{{\"targetId\":\"{s}\",\"flatten\":true}}",
-                        .{tid},
-                    ) catch "";
-                    const atr = client.sendRoot("Target.attachToTarget", at_params) catch null;
-                    if (ares := atr) {
-                        defer alloc.free(ares);
-                        if (sid := extractJsonString(ares, "sessionId")) {
-                            ok = loadBakeWithSid(*client, sid, base_url);
-                            if (ok) ok = evalTitleWithSid(*client, sid, "\\\"native\\\":false");
-                        } else {
-                            ok = false;
-                        }
-                    } else {
-                        ok = false;
-                    }
-                } else {
-                    ok = false;
-                }
-            } else {
-                ok = false;
-            }
-            let disp_buf: [256]u8 = undefined;
-            const disp_params = std.fmt.bufPrint(&disp_buf, "{{\"browserContextId\":\"{s}\"}}", .{bc_id}) catch "";
-            if (dr := client.sendRoot("Target.disposeBrowserContext", disp_params) catch null) {
-                alloc.free(dr);
+            ok = loadBakeWithSid(*client, sid1, base_url);
+            if (ok) ok = evalTitleWithSid(*client, sid1, "\\\"native\\\":true");
+        }
+
+        if (bc1_id.len > 0) {
+            let disp1_buf: [256]u8 = undefined;
+            const disp1_params = std.fmt.bufPrint(&disp1_buf, "{{\"browserContextId\":\"{s}\"}}", .{bc1_id}) catch "";
+            if (dr1 := client.sendRoot("Target.disposeBrowserContext", disp1_params) catch null) {
+                alloc.free(dr1);
             }
         }
-        if (ok) {
-            ok = loadBake(*client, base_url);
-            if (ok) ok = client.evalTrue("JSON.parse(document.title.slice(5)).native === true");
-        }
+
         checkCase("e2e_inserted_script_bake", *passed, *failed, "script-learned-in-one-context-not-baked-in-another", ok);
     }
 

@@ -24,7 +24,7 @@ pub struct TargetItem {
     type_len: usize = 0,
     title_buf: [128]u8 = [0; 128],
     title_len: usize = 0,
-    url_buf: [256]u8 = [0; 256],
+    url_buf: [2048]u8 = [0; 2048],
     url_len: usize = 0,
     browser_context_id_buf: [64]u8 = [0; 64],
     browser_context_id_len: usize = 0,

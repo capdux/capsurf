@@ -148,6 +148,9 @@ pub struct MockFixtures {
             }
             return "text/html";
         }
+        if (std.mem.indexOf(u8, clean, "/form-echo") != null) {
+            return "text/html; charset=utf-8";
+        }
         if (std.ascii.endsWithIgnoreCase(clean, ".html") || std.ascii.eqlIgnoreCase(clean, "html")) {
             return "text/html";
         } else if (std.ascii.endsWithIgnoreCase(clean, ".svg") || std.ascii.eqlIgnoreCase(clean, "svg")) {
@@ -1041,6 +1044,19 @@ pub struct MockFixtures {
             const len = @min(body.len, out_buf.len);
             @memcpy(out_buf[0..len], body[0..len]);
             return out_buf[0..len];
+        }
+
+        if (std.mem.indexOf(u8, url, "/form-echo") != null) {
+            let query_str: []const u8 = "";
+            if (q_idx := std.mem.indexOfScalar(u8, url, '?')) {
+                query_str = url[q_idx..];
+            }
+            const res = std.fmt.bufPrint(
+                out_buf,
+                "<!doctype html><html><head><meta charset=\"utf-8\"><title>form-echo</title></head><body><div id=\"method\">GET</div><div id=\"ctype\"></div><div id=\"body\"></div><div id=\"query\">{s}</div></body></html>",
+                .{query_str},
+            ) catch return null;
+            return res;
         }
 
         if (std.mem.indexOf(u8, url, "/attachment.html") != null) {

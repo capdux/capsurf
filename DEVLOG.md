@@ -3827,3 +3827,7 @@
 - **`Page.setDocumentContent` 主帧 ID 对齐**：`CdpClient.launchInitialTarget` 连接初始目标时，`targetId`（`capsurf-target-001`）与 `frameId`（`capsurf-frame-001`）不同；`setContent` 需先查 `Page.getFrameTree` 的 `frameTree.frame.id`，否则会误入 `setChildFrameDocumentContent` 失败。
 - **被遗弃拦截请求的导航超时自动续行**：`Fetch.enable` 下未收到应答的 `Fetch.requestPaused` 在 `server.cp` 5s 超时后自动置 `Continue` 并继续派发挂起的 `Page.navigate`，避免页面永久卡死。
 - **`CSSStyleSheet` 自有属性洁净度**：将 `_reparsing` 内部状态由实例属性迁入 `_reparsingSheets` `WeakSet` 后，`Object.getOwnPropertyNames(sheet)` 保持为空，满足 WebIDL 平台对象无自有属性约束。
+
+### Phase 985 (2026-12-02)
+- **`anyerror` 与具名错误常量相等性陷阱 (`cp_eq`)**：`if (e == error.TruncatedHttpResponse)` 在 `e` 为 `anyerror` 时被 `cpc` lower 为 `cp_eq` 并在编译期因 `Ta != Tb` 返回 `false`；统一改用 `std.mem.eql(u8, @errorName(e), "TruncatedHttpResponse")` 后准确区分传输截断与 HTTP 错误。
+- **跨导航 `loaderId` 预对齐与 `TargetItem.url_buf` 扩容**：`Page.frameStartedNavigating` 必须在点击派发阶段就使用即将分配的 `loader_seq + 1`，才能与随后 `Page.frameNavigated` 的 `loaderId` 一致；`TargetItem.url_buf` 扩至 2048 字节后完整保留长 `data:` URL。

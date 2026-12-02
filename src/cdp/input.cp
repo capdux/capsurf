@@ -501,10 +501,12 @@ pub fn emitPendingNavigationEvents(
     }
 
     if (event_count.* < out_events.len) {
+        let next_lid_buf: [64]u8 = [0; 64];
+        const next_lid = std.fmt.bufPrint(&next_lid_buf, "capsurf-loader-{d:0>3}", .{session.loader_seq + 1}) catch session.loader_id;
         const start_json = std.fmt.allocPrint(
             session.allocator,
             "{{\"frameId\":\"{s}\",\"url\":\"{s}\",\"loaderId\":\"{s}\",\"navigationType\":\"differentDocument\"}}",
-            .{ session.frame_id, esc_u, session.loader_id },
+            .{ session.frame_id, esc_u, next_lid },
         ) catch "{}";
         out_events[event_count.*] = CdpEvent.create("Page.frameStartedNavigating", start_json);
         event_count.* += 1;

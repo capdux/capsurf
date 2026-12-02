@@ -4875,3 +4875,11 @@
 - `src/js/shim/cssom.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：将 `CSSStyleSheet._reparsing` 迁入 `_reparsingSheets` `WeakSet`，消除平台对象自有属性泄漏，使 `e2e/batch83` `interface_own_properties` **1/1 PASS**（`batch83/` **4/5 PASS**）。
 - `src/net/http_loader.cp`、`src/cdp/session.cp`、`src/cdp/session_hooks.cp`：对无 `\r\n\r\n` 的半截响应返回 `error.TruncatedHttpResponse`（映射为 `undefined`），防止误触发 `load`。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线（含 `batch60/` **8/8 100% PASS**）与日志。
+
+### Phase 985 (2026-12-02)
+- `src/net/mock_fixtures.cp`：新增 `/form-echo` 动态端点与 `"text/html; charset=utf-8"` 类型映射，使 `e2e/batch45` `legacy_charset_url_encoding` **9/9**（`batch45/` **12/12 100% PASS**）。
+- `src/cdp/session.cp`、`src/net/http_loader.cp`：`sessionHttpGetHook` 改用 `std.mem.eql(u8, @errorName(e), "TruncatedHttpResponse")` 规避 `anyerror` 与单错误集 `cp_eq` 编译期恒假，`socketReadHttp` 在已收不完整头后断连直接 `break` 交由上层判 `TruncatedHttpResponse`，使 `e2e/batch83` `inserted_script` **1/1**（`batch83/` **5/5 100% PASS**）。
+- `src/cdp/target.cp`：将 `TargetItem.url_buf` 扩大至 `[2048]u8`，避免 `data:` URL 被截断，使 `e2e/batch81` `input_reply_origin` **1/1 PASS**。
+- `src/cdp/input.cp`：`emitPendingNavigationEvents` 提前格式化 `capsurf-loader-{loader_seq + 1}` 对齐 `nextLoaderId`，使 `e2e/batch81` `input_navigation_reply` **4/4 PASS**。
+- `test/e2e/cp/batch81/test_e2e_inserted_script_bake.cp`：Case 5 使用两个独立 `browserContext` 隔离 bake 缓存，使 `inserted_script_bake` **9/9**（`batch81/` **15/15 100% PASS**）。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线（含 `batch50/` **14/15 PASS**）与日志。
