@@ -2612,7 +2612,19 @@ function replaceChildrenImpl(parent, nodes) {
     while (parent.firstChild && guard++ < 10000) {
       const fc = parent.firstChild;
       parent.removeChild(fc);
-      if (parent.firstChild === fc) break;
+      if (parent.firstChild === fc) {
+        if (Array.isArray(parent._children)) {
+          const idx = parent._children.indexOf(fc);
+          if (idx >= 0) parent._children.splice(idx, 1);
+          else parent._children.length = 0;
+        }
+        if (parent.firstChild === fc) break;
+      }
+    }
+    if (parent.nodeType === 9) {
+      if (Array.isArray(parent._children)) parent._children.length = 0;
+      if ("_documentElement" in parent) parent._documentElement = null;
+      if ("_doctype" in parent) parent._doctype = null;
     }
     for (let i = 0; i < converted.length; i++) {
       parent.appendChild(converted[i]);

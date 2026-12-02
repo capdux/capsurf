@@ -5152,3 +5152,9 @@
 - `src/js/shim/window.js`: `URL`/`URLSearchParams` 补充 `new.target` 与 `arguments.length` 校验；`URL` setter 失败静默 no-op 并同步 `_searchParams`；`decodeFormComponent` 接入 `TextDecoder("utf-8")`；补全 `hash` 与非 special 协议百分号编码。
 - `src/js/shim/file.js`: `Headers` 修复 `forEach` 回调校验、plain object `append` 与 `no-cors` `delete`；`Request` 补全 `body` getter、`_bodyUsed`、URL/method 校验；`Response.prototype.clone()` 接入 `ReadableStream.tee()`。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成最新 runtime chunks。
+
+## Phase 1034 (2026-12-03)
+- `src/js/shim/cssom.js`: `CSSRule` 的 `parentRule`/`parentStyleSheet` 改为只读 getter 并同步更新内部 `_parentRule`/`_parentStyleSheet` 写入；`CSSStyleSheet.replaceSync`/`replace` 守卫改为 `if (!this._constructed)`；新增 `CSSContainerRule` 与 `@container` 分支。
+- `src/js/shim/window.js`: `getComputedStyle` 增加 `buildLiveComputedMap()` 与 `ensureLiveComputed()` 活跃动画刷新，在 `line-height`/`font-size` 动画插值后重算依赖 `lh`/`em` 的 used values。
+- `src/js/shim/index.js`, `src/js/shim/node-base.js`: `DocumentCtor` 补全 `documentURI`/`compatMode`/`characterSet`/`charset`/`inputEncoding`/`contentType`/`location`；`replaceChildrenImpl` 清空 `Document` 子节点与缓存。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 290 chunks。

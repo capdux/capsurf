@@ -4052,3 +4052,6 @@
 ### Phase 1033: `style-sheet-interfaces` 全绿与 `URL`/`Fetch` WebIDL & 流克隆规范化
 - **`style-sheet-interfaces-001.html` 全绿**：通过为 `StyleSheet.prototype` 补齐只读 `type`、剥离 `ownerNode`/`ownerRule`/`parentStyleSheet`/`href` 公开 setter（`@import` 子表改为直写 `childSt` 状态）并禁止 `<style disabled>` 初始化 `sheet.disabled`，使 `style-sheet-interfaces` 达到 2/2 PASS。
 - **`URL` & `Fetch` 流生命周期补齐**：打通 `TextDecoder` UTF-8 maximal subpart 容错解码、`URL` setter 静默失败与非 special 协议编码，以及 `Request.body` 懒流包装和 `Response.clone()` `tee()` 分叉。
+
+### Phase 1034: `CSSRule` 只读合规、`CSSContainerRule` 与 `@import` `replaceSync` 拦截
+- **`CSSRule` 与构造表接口合规**：将 `CSSRule` 的 `parentRule`/`parentStyleSheet` 从可写数据属性迁移为只读原型访问器，并以 `!this._constructed` 统一拦截 `@import` 子表调用 `replaceSync`/`replace`，同时新增 `CSSContainerRule` 支持 `@container` 查询，推动 `cssimportrule` (2/2)、`constructable-replace-on-regular-sheet` (1/1)、`CSSContainerRule.tentative` (1/1)、`CSS-namespace-object-class-string` (1/1) 全部转绿。

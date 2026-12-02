@@ -356,7 +356,14 @@ function installShim(global) {
         if (this.nodeType !== 9) Object.defineProperty(this, "nodeType", { value: 9, writable: true, configurable: true });
         if (this.nodeName !== "#document") Object.defineProperty(this, "nodeName", { value: "#document", writable: true, configurable: true });
         if (this.URL === undefined) Object.defineProperty(this, "URL", { value: "about:blank", writable: true, configurable: true });
+        if (this.documentURI === undefined) Object.defineProperty(this, "documentURI", { value: "about:blank", writable: true, configurable: true });
+        if (this.compatMode === undefined) Object.defineProperty(this, "compatMode", { value: "CSS1Compat", writable: true, configurable: true });
+        if (this.characterSet === undefined) Object.defineProperty(this, "characterSet", { value: "UTF-8", writable: true, configurable: true });
+        if (this.charset === undefined) Object.defineProperty(this, "charset", { value: "UTF-8", writable: true, configurable: true });
+        if (this.inputEncoding === undefined) Object.defineProperty(this, "inputEncoding", { value: "UTF-8", writable: true, configurable: true });
+        if (this.contentType === undefined) Object.defineProperty(this, "contentType", { value: "application/xml", writable: true, configurable: true });
         if (this.readyState === undefined) Object.defineProperty(this, "readyState", { value: "complete", writable: true, configurable: true });
+        if (this.location === undefined) Object.defineProperty(this, "location", { value: null, writable: true, configurable: true });
       } catch (e) {}
     };
     DocumentCtor.prototype = nativeDocProto;

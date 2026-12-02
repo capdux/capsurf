@@ -9952,9 +9952,17 @@
   };
 
   function CSSRule() {
-    this.parentRule = null;
-    this.parentStyleSheet = null;
+    this._parentRule = null;
+    this._parentStyleSheet = null;
   }
+  Object.defineProperty(CSSRule.prototype, "parentRule", {
+    get: function () { return this._parentRule || null; },
+    configurable: true,
+  });
+  Object.defineProperty(CSSRule.prototype, "parentStyleSheet", {
+    get: function () { return this._parentStyleSheet || null; },
+    configurable: true,
+  });
   for (const [k, v] of Object.entries(RULE_CONSTANTS)) {
     Object.defineProperty(CSSRule, k, { value: v, writable: false, enumerable: true, configurable: false });
     Object.defineProperty(CSSRule.prototype, k, { value: v, writable: false, enumerable: true, configurable: false });
@@ -10089,6 +10097,24 @@
   CSSSupportsRule.prototype.constructor = CSSSupportsRule;
   markNative(CSSSupportsRule, "CSSSupportsRule");
   global.CSSSupportsRule = CSSSupportsRule;
+
+  // 5.4b CSSContainerRule
+  function CSSContainerRule() {
+    CSSConditionRule.call(this);
+    this._type = 0;
+  }
+  CSSContainerRule.prototype = Object.create(CSSConditionRule.prototype);
+  CSSContainerRule.prototype.constructor = CSSContainerRule;
+  Object.defineProperty(CSSContainerRule.prototype, "containerName", {
+    get: function () { return this._containerName || ""; },
+    configurable: true,
+  });
+  Object.defineProperty(CSSContainerRule.prototype, "containerQuery", {
+    get: function () { return this._containerQuery !== undefined ? this._containerQuery : (this._conditionText || ""); },
+    configurable: true,
+  });
+  markNative(CSSContainerRule, "CSSContainerRule");
+  global.CSSContainerRule = CSSContainerRule;
 
   // 5.5 CSSStyleRule
   function CSSStyleRule() {
@@ -10523,8 +10549,8 @@
     const normKey = normalizeKeyframeKeyText(p.selectorText);
     if (!normKey) return;
     const kf = new CSSKeyframeRule();
-    kf.parentRule = this;
-    kf.parentStyleSheet = this.parentStyleSheet || null;
+    kf._parentRule = this;
+    kf._parentStyleSheet = this.parentStyleSheet || null;
     kf._keyText = normKey;
     const onMutate = this._onMutate || null;
     const style = makeRuleStyleDeclaration(p.declText || "", "keyframe", null, onMutate);
@@ -10561,8 +10587,8 @@
       if (this.cssRules[i] && this.cssRules[i].keyText === norm) {
         const removed = this.cssRules.splice(i, 1)[0];
         if (removed) {
-          removed.parentRule = null;
-          removed.parentStyleSheet = null;
+          removed._parentRule = null;
+          removed._parentStyleSheet = null;
         }
         syncKeyframesIndexed(this);
         if (this._onMutate) this._onMutate();
@@ -11073,6 +11099,7 @@
     switch (name) {
       case "media": return "media";
       case "supports": return "supports";
+      case "container": return "container";
       case "layer": return sel ? "layer-block" : "layer-statement";
       case "import": return "import";
       case "namespace": return "namespace";
@@ -11171,8 +11198,8 @@
     if (kind === "font-feature-values") {
       const fam = sel.replace(/^@font-feature-values/i, "").trim();
       const rule = new CSSFontFeatureValuesRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule.fontFamily = fam;
       const mapNames = ["annotation", "ornaments", "stylistic", "swash", "characterVariant", "styleset"];
       const byTag = {
@@ -11221,8 +11248,8 @@
 
     if (kind === "style") {
       const rule = new CSSStyleRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
       const canonSel = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeSelector === "function")
         ? (globalThis.__capsurf_canonicalizeSelector(sel, false) || sel)
@@ -11265,15 +11292,24 @@
       return rule;
     }
 
-    if (kind === "media" || kind === "supports") {
-      const rule = kind === "media" ? new CSSMediaRule() : new CSSSupportsRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+    if (kind === "media" || kind === "supports" || kind === "container") {
+      const rule = kind === "media" ? new CSSMediaRule() : (kind === "supports" ? new CSSSupportsRule() : new CSSContainerRule());
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
-      const cond = sel.replace(/^@(media|supports)/i, "").trim();
+      const cond = sel.replace(/^@(media|supports|container)/i, "").trim();
       rule._conditionText = cond;
       if (kind === "media") {
         rule.media = new MediaList(cond, onMutate);
+      } else if (kind === "container") {
+        const cm = cond.match(/^([a-zA-Z_-][a-zA-Z0-9_-]*)\s+([\s\S]+)$/);
+        if (cm && !/^(?:not|and|or)$/i.test(cm[1]) && !cm[1].startsWith("(")) {
+          rule._containerName = cm[1];
+          rule._containerQuery = cm[2].trim();
+        } else {
+          rule._containerName = "";
+          rule._containerQuery = cond;
+        }
       }
       const children = splitStylesheetRules(parsed.declText || "");
       for (let i = 0; i < children.length; i++) {
@@ -11290,8 +11326,8 @@
 
     if (kind === "namespace") {
       const rule = new CSSNamespaceRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
       const m = raw.match(/^@namespace\s+(?:([a-zA-Z_-][a-zA-Z0-9_-]*)\s+)?(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)|"([^"]*)"|'([^']*)')\s*;?\s*$/i);
       if (m) {
@@ -11307,8 +11343,8 @@
 
     if (kind === "import") {
       const rule = new CSSImportRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
       const m = raw.match(/^@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)|"([^"]*)"|'([^']*)')\s*(layer(?:\(([^)]*)\))?)?\s*([\s\S]*?);?\s*$/i);
       if (m) {
@@ -11423,8 +11459,8 @@
 
     if (kind === "font-face") {
       const rule = new CSSFontFaceRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
       const style = makeRuleStyleDeclaration(parsed.declText || "", "font-face", null, onMutate);
       style._parentRule = rule;
@@ -11442,8 +11478,8 @@
       const sp = parseScopePrelude(prelude);
       if (!sp.valid) return null;
       const rule = new CSSScopeRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
       rule.start = sp.start;
       rule.end = sp.end;
@@ -11484,8 +11520,8 @@
         return esc;
       });
       const rule = new CSSFontPaletteValuesRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
       rule.name = unescapedName;
 
@@ -11570,8 +11606,8 @@
       if (canonSel === null) return null;
 
       const rule = new CSSPageRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
       rule._selectorText = canonSel;
 
@@ -11617,8 +11653,8 @@
 
     if (kind === "margin") {
       const rule = new CSSMarginRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
       rule._name = parsed.marginName || atKeywordNameOf(sel) || "";
       const style = makeRuleStyleDeclaration(parsed.declText || "", "margin", null, onMutate);
@@ -11637,8 +11673,8 @@
       if (!csData) return null;
 
       const rule = new CSSCounterStyleRule(_cssCounterStyleInternal);
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
       rule._name = csData.name;
       for (const [k, v] of csData.descriptors) {
@@ -11656,8 +11692,8 @@
 
     if (kind === "keyframes") {
       const rule = new CSSKeyframesRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
       rule.name = sel.replace(/^@(-webkit-)?keyframes/i, "").trim();
 
@@ -11668,8 +11704,8 @@
         const normKey = normalizeKeyframeKeyText(p.selectorText);
         if (!normKey) continue;
         const kf = new CSSKeyframeRule();
-        kf.parentRule = rule;
-        kf.parentStyleSheet = parentSheet || null;
+        kf._parentRule = rule;
+        kf._parentStyleSheet = parentSheet || null;
         kf._keyText = normKey;
         const style = makeRuleStyleDeclaration(p.declText || "", "keyframe", null, onMutate);
         style._parentRule = kf;
@@ -11696,8 +11732,8 @@
     if (kind === "font-feature-values") {
       const fam = sel.replace(/^@font-feature-values/i, "").trim();
       const rule = new CSSFontFeatureValuesRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule.fontFamily = fam;
       const mapNames = ["annotation", "ornaments", "stylistic", "swash", "characterVariant", "styleset"];
       const byTag = {
@@ -11735,8 +11771,8 @@
       if (!lr) return null;
       if (kind === "layer-statement") {
         const rule = new CSSRule();
-        rule.parentRule = parentRule || null;
-        rule.parentStyleSheet = parentSheet || null;
+        rule._parentRule = parentRule || null;
+        rule._parentStyleSheet = parentSheet || null;
         rule._type = 0;
         rule.nameList = lr.nameList;
         rule._serialize = function () {
@@ -11745,8 +11781,8 @@
         return rule;
       }
       const rule = new CSSGroupingRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
       rule.name = lr.name;
       const children = splitStylesheetRules(parsed.declText || "");
@@ -11765,8 +11801,8 @@
       const prelude = sel.replace(/^@starting-style\b/i, "").trim();
       if (prelude !== "") return null;
       const rule = new CSSGroupingRule();
-      rule.parentRule = parentRule || null;
-      rule.parentStyleSheet = parentSheet || null;
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
       const children = splitStylesheetRules(parsed.declText || "");
       for (let i = 0; i < children.length; i++) {
@@ -11783,8 +11819,8 @@
 
     // Default CSSRule
     const rule = new CSSRule();
-    rule.parentRule = parentRule || null;
-    rule.parentStyleSheet = parentSheet || null;
+    rule._parentRule = parentRule || null;
+    rule._parentStyleSheet = parentSheet || null;
     rule._type = 0;
     rule._serialize = function () {
       if (sel) {
@@ -12127,8 +12163,8 @@
       for (let i = 0; i < this._rules.length; i++) {
         const r = this._rules[i];
         if (r) {
-          r.parentStyleSheet = null;
-          r.parentRule = null;
+          r._parentStyleSheet = null;
+          r._parentRule = null;
         }
       }
       this._rules.length = 0;
@@ -12283,14 +12319,14 @@
     }
     const removed = this._rules.splice(idx, 1)[0];
     if (removed) {
-      removed.parentStyleSheet = null;
-      removed.parentRule = null;
+      removed._parentStyleSheet = null;
+      removed._parentRule = null;
     }
     this._remirror();
   };
 
   CSSStyleSheet.prototype.replaceSync = function (text) {
-    if (this.ownerNode != null) {
+    if (!this._constructed) {
       throw new DOMException("Failed to execute 'replaceSync' on 'CSSStyleSheet': This operation is not allowed on non-constructed stylesheets.", "NotAllowedError");
     }
     this._reparseText(String(text == null ? "" : text));
@@ -12298,7 +12334,7 @@
   };
 
   CSSStyleSheet.prototype.replace = function (text) {
-    if (this.ownerNode != null) {
+    if (!this._constructed) {
       return Promise.reject(new DOMException("Failed to execute 'replace' on 'CSSStyleSheet': This operation is not allowed on non-constructed stylesheets.", "NotAllowedError"));
     }
     try {

@@ -15211,6 +15211,7 @@ function installWindow(global) {
     let lastDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
     let lastCssomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
     let lastHoveredNid = (typeof globalThis !== "undefined" ? Number(globalThis.__capsurf_hovered_nid) : 0) | 0;
+    let lastAnimTick = -1;
     function syncAnimStateAfterUsed(el, cmap, nPseudo) {
       if (nPseudo || typeof globalThis === "undefined" || typeof globalThis.__capsurf_syncCssTransitionsAndAnimations !== "function") return;
       const hasAnimOrTrans = cmap.has("transition-property") || cmap.has("transition-duration") ||
@@ -15221,9 +15222,37 @@ function installWindow(global) {
       }
     }
 
-    let computedMap = collectRawComputedMap(element, normalizedPseudo);
-    applyUsedValuesToComputedMap(element, computedMap, normalizedPseudo);
-    syncAnimStateAfterUsed(element, computedMap, normalizedPseudo);
+    function buildLiveComputedMap() {
+      const rawMap = collectRawComputedMap(element, normalizedPseudo);
+      const map = new Map(rawMap);
+      applyUsedValuesToComputedMap(element, map, normalizedPseudo);
+      const preSnapshot = new Map(map);
+      syncAnimStateAfterUsed(element, map, normalizedPseudo);
+      const postLh = map.get("line-height");
+      const postFs = map.get("font-size");
+      if (postLh !== preSnapshot.get("line-height") || postFs !== preSnapshot.get("font-size")) {
+        const reMap = new Map();
+        rawMap.forEach(function (v, k) {
+          if (k !== "line-height" && k !== "font-size" && typeof v === "string" &&
+              /\b(?:lh|rlh|em|rem|ex|rex|ch|rch|cap|rcap|ic|ric)\b/i.test(v)) {
+            reMap.set(k, v);
+          }
+        });
+        if (reMap.size > 0) {
+          if (postFs) reMap.set("font-size", postFs);
+          if (postLh) reMap.set("line-height", postLh);
+          applyUsedValuesToComputedMap(element, reMap, normalizedPseudo);
+          reMap.forEach(function (v, k) {
+            if (k !== "font-size" && k !== "line-height" && map.get(k) === preSnapshot.get(k)) {
+              map.set(k, v);
+            }
+          });
+        }
+      }
+      return map;
+    }
+
+    let computedMap = buildLiveComputedMap();
     let _cachedPropList = null;
     function ensureLiveComputed() {
       const curStyleAttr = (element && typeof element.getAttribute === "function") ? (element.getAttribute("style") || "") : "";
@@ -15231,16 +15260,19 @@ function installWindow(global) {
       const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
       const curCssomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
       const curHoveredNid = (typeof globalThis !== "undefined" ? Number(globalThis.__capsurf_hovered_nid) : 0) | 0;
-      if (curStyleAttr !== lastStyleAttr || curActiveEl !== lastActiveEl || curDomEpoch !== lastDomEpoch || curCssomEpoch !== lastCssomEpoch || curHoveredNid !== lastHoveredNid) {
+      const hasActiveAnim = !normalizedPseudo && typeof globalThis !== "undefined" &&
+        typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element);
+      const curAnimTick = hasActiveAnim ? (typeof performance !== "undefined" ? performance.now() : Date.now()) : -1;
+      if (curStyleAttr !== lastStyleAttr || curActiveEl !== lastActiveEl || curDomEpoch !== lastDomEpoch ||
+          curCssomEpoch !== lastCssomEpoch || curHoveredNid !== lastHoveredNid || curAnimTick !== lastAnimTick) {
         lastStyleAttr = curStyleAttr;
         lastActiveEl = curActiveEl;
         lastDomEpoch = curDomEpoch;
         lastCssomEpoch = curCssomEpoch;
         lastHoveredNid = curHoveredNid;
+        lastAnimTick = curAnimTick;
         _cachedPropList = null;
-        computedMap = collectRawComputedMap(element, normalizedPseudo);
-        applyUsedValuesToComputedMap(element, computedMap, normalizedPseudo);
-        syncAnimStateAfterUsed(element, computedMap, normalizedPseudo);
+        computedMap = buildLiveComputedMap();
       }
     }
 
