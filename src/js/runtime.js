@@ -16486,9 +16486,9 @@
         }
         const childSheet = new CSSStyleSheet(null);
         childSheet._constructed = false;
-        childSheet.ownerRule = rule;
-        childSheet.parentStyleSheet = parentSheet || null;
         const childSt = getSheetSt(childSheet);
+        childSt.ownerRule = rule;
+        childSt.parentStyleSheet = parentSheet || null;
         childSt.media = rule._media;
         let resolvedHref = rule._href || null;
         if (rule._href) {
@@ -16956,6 +16956,10 @@
     }
     StyleSheet.prototype = {};
     Object.defineProperty(StyleSheet.prototype, "constructor", { value: StyleSheet, configurable: true, writable: true });
+    Object.defineProperty(StyleSheet.prototype, "type", {
+      get: function () { return "text/css"; },
+      configurable: true,
+    });
     markNative(StyleSheet, "StyleSheet");
     global.StyleSheet = StyleSheet;
 
@@ -17018,7 +17022,8 @@
           initMedia = actualOwner.getAttribute("media") || "";
           initTitle = actualOwner.getAttribute("title") || null;
         }
-        if (typeof actualOwner.hasAttribute === "function" && actualOwner.hasAttribute("disabled")) {
+        const ownerTag = String(actualOwner.localName || actualOwner.tagName || "").toLowerCase();
+        if (ownerTag === "link" && typeof actualOwner.hasAttribute === "function" && actualOwner.hasAttribute("disabled")) {
           initDisabled = true;
         }
       }
@@ -17043,7 +17048,14 @@
     CSSStyleSheet.prototype = Object.create(StyleSheet.prototype);
     CSSStyleSheet.prototype.constructor = CSSStyleSheet;
 
-    ["ownerNode", "_constructed", "_baseURL", "ownerRule", "parentStyleSheet", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
+    ["ownerNode", "ownerRule", "parentStyleSheet"].forEach(function (prop) {
+      Object.defineProperty(CSSStyleSheet.prototype, prop, {
+        get: function () { return getSheetSt(this)[prop]; },
+        configurable: true,
+      });
+    });
+
+    ["_constructed", "_baseURL", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
       Object.defineProperty(CSSStyleSheet.prototype, prop, {
         get: function () { return getSheetSt(this)[prop]; },
         set: function (v) { getSheetSt(this)[prop] = v; },
@@ -17089,7 +17101,6 @@
         }
         return st._href || null;
       },
-      set: function (_v) {},
       configurable: true,
     });
 
@@ -41063,7 +41074,7 @@
     const keys = Object.keys(init);
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
-      this.set(k, init[k]);
+      this.append(k, init[k]);
     }
   }
 
@@ -41168,7 +41179,7 @@
       throw new TypeError("Failed to execute 'delete' on 'Headers': Headers are immutable");
     }
     const key = validateHeaderName(k);
-    if (this._guard === "request-no-cors" && !isNoCorsSafelistedHeader(key, "")) {
+    if (this._guard === "request-no-cors" && !isNoCorsSafelistedHeader(key, "") && key !== "content-type" && key !== "range") {
       return;
     }
     if (this._guard === "response" && (key === "set-cookie" || key === "set-cookie2")) {
@@ -41181,6 +41192,9 @@
   };
 
   Headers.prototype.forEach = function (cb, thisArg) {
+    if (typeof cb !== "function") {
+      throw new TypeError("Failed to execute 'forEach' on 'Headers': parameter 1 is not of type 'Function'.");
+    }
     const sorted = getSortedHeaderEntries(this);
     for (let i = 0; i < sorted.length; i++) {
       cb.call(thisArg, sorted[i][1], sorted[i][0], this);
@@ -41243,20 +41257,24 @@
   }
 
   function Request(input, init) {
+    if (arguments.length < 1) {
+      throw new TypeError("Failed to construct 'Request': 1 argument required, but only 0 present.");
+    }
     const isReq = input && typeof input === "object" && input instanceof Request;
     init = init || {};
     const rawUrl = isReq ? input.url : String(input);
-    let resolvedUrl = rawUrl;
-    try {
-      const loc = (typeof location !== "undefined" && location) || (typeof globalThis !== "undefined" && globalThis.location);
-      const base = (loc && loc.href && loc.href !== "about:blank") ? loc.href : "http://localhost/";
-      resolvedUrl = new URL(rawUrl, base).href;
-    } catch (e) {
-      resolvedUrl = rawUrl;
-    }
+    const loc = (typeof location !== "undefined" && location) || (typeof globalThis !== "undefined" && globalThis.location);
+    const base = (loc && loc.href && loc.href !== "about:blank") ? loc.href : "http://localhost/";
+    const resolvedUrl = new URL(rawUrl, base).href;
     this._url = resolvedUrl;
     const rawMethod = String(init.method !== undefined ? init.method : (isReq ? input.method : "GET"));
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(rawMethod)) {
+      throw new TypeError("Failed to construct 'Request': '" + rawMethod + "' is not a valid HTTP method.");
+    }
     const upperMethod = rawMethod.toUpperCase();
+    if (upperMethod === "CONNECT" || upperMethod === "TRACE" || upperMethod === "TRACK") {
+      throw new TypeError("Failed to construct 'Request': '" + rawMethod + "' HTTP method is unsupported.");
+    }
     this._method = (upperMethod === "DELETE" || upperMethod === "GET" || upperMethod === "HEAD" || upperMethod === "OPTIONS" || upperMethod === "POST" || upperMethod === "PUT") ? upperMethod : rawMethod;
     const modeVal = init.mode !== undefined ? String(init.mode) : (isReq ? input.mode : "cors");
     if (modeVal === "navigate") {
@@ -41267,7 +41285,29 @@
     if (this._mode === "no-cors") {
       this._headers._guard = "request-no-cors";
     }
-    this._body = init.body !== undefined ? init.body : (isReq ? input._body : null);
+    let initBody = null;
+    if (init.body !== undefined) {
+      initBody = init.body === null ? null : init.body;
+    } else if (isReq && input._body !== null && input._body !== undefined) {
+      if (input._bodyUsed) {
+        throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a Request object that has already been used.");
+      }
+      const reqStream = input._bodyStream || (typeof ReadableStream === "function" && input._body instanceof ReadableStream ? input._body : null);
+      if (reqStream) {
+        if (reqStream.locked) {
+          throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a locked ReadableStream body.");
+        }
+        const teed = reqStream.tee();
+        input._body = teed[0];
+        input._bodyStream = teed[0];
+        initBody = teed[1];
+      } else {
+        input._bodyUsed = true;
+        initBody = input._body;
+      }
+    }
+    this._body = initBody;
+    this._bodyStream = (typeof ReadableStream === "function" && initBody instanceof ReadableStream) ? initBody : null;
     if ((this._method === "GET" || this._method === "HEAD") && this._body !== null && this._body !== undefined) {
       throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
     }
@@ -41350,32 +41390,82 @@
     configurable: true,
     enumerable: true,
   });
+  Object.defineProperty(Request.prototype, "body", {
+    get: function () {
+      if (this._body === null || this._body === undefined) return null;
+      if (this._bodyStream) return this._bodyStream;
+      if (typeof ReadableStream !== "function") return null;
+      const rawBody = this._body;
+      this._bodyStream = new ReadableStream({
+        start: function (controller) {
+          readBodyAsUint8Array(rawBody).then(function (u8) {
+            if (u8.byteLength > 0) controller.enqueue(u8);
+            controller.close();
+          }, function (e) {
+            controller.error(e);
+          });
+        },
+      });
+      return this._bodyStream;
+    },
+    configurable: true,
+    enumerable: true,
+  });
   Object.defineProperty(Request.prototype, "bodyUsed", {
-    get: function () { return Boolean(this._bodyUsed); },
+    get: function () { return Boolean(this._bodyUsed || (this._bodyStream && this._bodyStream.locked)); },
     configurable: true,
     enumerable: true,
   });
 
+  Request.prototype._consumeBytes = function () {
+    if (this._bodyUsed || (this._bodyStream && this._bodyStream.locked)) {
+      return Promise.reject(new TypeError("Failed to execute on 'Request': body stream already read"));
+    }
+    if (this._body === null || this._body === undefined) {
+      return Promise.resolve(new Uint8Array(0));
+    }
+    this._bodyUsed = true;
+    return readBodyAsUint8Array(this._body);
+  };
+
   Request.prototype.clone = function () {
-    return new Request(this);
+    if (this._bodyUsed || (this._bodyStream && this._bodyStream.locked)) {
+      throw new TypeError("Failed to execute 'clone' on 'Request': Request body is already used");
+    }
+    let clonedBody = this._body;
+    const stream = this._bodyStream || (typeof ReadableStream === "function" && this._body instanceof ReadableStream ? this._body : null);
+    if (stream) {
+      const teed = stream.tee();
+      this._body = teed[0];
+      this._bodyStream = teed[0];
+      clonedBody = teed[1];
+    }
+    const cloned = new Request(this._url, {
+      method: this._method,
+      headers: new Headers(this._headers),
+      mode: this._mode,
+      credentials: this._credentials,
+      cache: this._cache,
+      redirect: this._redirect,
+      referrerPolicy: this._referrerPolicy,
+    });
+    cloned._body = clonedBody;
+    cloned._bodyStream = (typeof ReadableStream === "function" && clonedBody instanceof ReadableStream) ? clonedBody : null;
+    cloned._rawMimeType = this._rawMimeType;
+    cloned._referrer = this._referrer;
+    return cloned;
   };
 
   Request.prototype.blob = function () {
-    const mime = this._rawMimeType || "";
-    const parts = this._body != null ? [this._body] : [];
-    const blob = new Blob(parts, { _rawType: mime, type: mime });
-    const promise = Promise.resolve(blob);
-    promise._blob = blob;
-    Object.defineProperty(promise, "type", {
-      get: function () { return blob.type; },
-      configurable: true,
+    const self = this;
+    return this._consumeBytes().then(function (u8) {
+      const mime = self._rawMimeType || "";
+      return new Blob([u8], { _rawType: mime, type: mime });
     });
-    return promise;
   };
 
   Request.prototype.text = function () {
-    if (this._body === null || this._body === undefined) return Promise.resolve("");
-    return readBodyAsUint8Array(this._body).then(function (u8) {
+    return this._consumeBytes().then(function (u8) {
       return decodeUtf8Bytes(u8);
     });
   };
@@ -41385,8 +41475,7 @@
   };
 
   Request.prototype.arrayBuffer = function () {
-    if (this._body === null || this._body === undefined) return Promise.resolve(new ArrayBuffer(0));
-    return readBodyAsUint8Array(this._body).then(function (u8) {
+    return this._consumeBytes().then(function (u8) {
       return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
     });
   };
@@ -41396,10 +41485,7 @@
       return Promise.reject(new TypeError("FormData is not defined"));
     }
     const self = this;
-    const pBytes = (this._body === null || this._body === undefined)
-      ? Promise.resolve(new Uint8Array(0))
-      : readBodyAsUint8Array(this._body);
-    return pBytes.then(function (u8) {
+    return this._consumeBytes().then(function (u8) {
       const ct = (self._headers && typeof self._headers.get === "function") ? String(self._headers.get("content-type") || "") : "";
       return parseFormDataFromBytes(u8, ct);
     });
@@ -41704,11 +41790,19 @@
   };
 
   Response.prototype.clone = function () {
-    if (this._bodyUsed) {
+    if (this._bodyUsed || (this._bodyStream && this._bodyStream.locked)) {
       throw new TypeError("Failed to execute 'clone' on 'Response': Response body is already used");
     }
+    let clonedBody = this._body;
+    const stream = this._bodyStream || (typeof ReadableStream === "function" && this._body instanceof ReadableStream ? this._body : null);
+    if (stream) {
+      const teed = stream.tee();
+      this._body = teed[0];
+      this._bodyStream = teed[0];
+      clonedBody = teed[1];
+    }
     const clonedHeaders = new Headers(this._headers);
-    return new Response(this._body, {
+    return new Response(clonedBody, {
       status: this._status,
       statusText: this._statusText,
       type: this._type,
@@ -53609,11 +53703,23 @@
             return encodeURIComponent(ch);
           });
         }
-        if (hash) {
-          hash = "#" + String(hash.slice(1)).replace(/[\u0000-\u0020"<>`\u007F-\u{10FFFF}]/gu, function (ch) {
+      } else {
+        const pathRe = host
+          ? /[\u0000-\u0020"<>`?{}\u007F-\u{10FFFF}]/gu
+          : /[\u0000-\u001F\u007F-\u{10FFFF}]/gu;
+        pathname = String(pathname || "").replace(pathRe, function (ch) {
+          return encodeURIComponent(ch);
+        });
+        if (search) {
+          search = "?" + String(search.slice(1)).replace(/[\u0000-\u0020"<>#\u007F-\u{10FFFF}]/gu, function (ch) {
             return encodeURIComponent(ch);
           });
         }
+      }
+      if (hash) {
+        hash = "#" + String(hash.slice(1)).replace(/[\u0000-\u0020"<>`\u007F-\u{10FFFF}]/gu, function (ch) {
+          return encodeURIComponent(ch);
+        });
       }
 
       let origin = "null";
@@ -53663,7 +53769,14 @@
       return href;
     }
 
+    function syncUrlSearchParams(u) {
+      if (u._searchParams) {
+        u._searchParams._list = parseSearchParamsString(u._parsed.search);
+      }
+    }
+
     function URL(url, base) {
+      if (!new.target) throw new TypeError("Constructor URL requires 'new'");
       if (arguments.length === 0) throw new TypeError("Failed to construct 'URL': 1 argument required, but only 0 present.");
       this._parsed = parseUrlString(url, base);
       Object.defineProperty(this, "_searchParams", { value: null, writable: true, configurable: true, enumerable: false });
@@ -53688,9 +53801,14 @@
       protocol: {
         get: function () { return this._parsed.protocol; },
         set: function (val) {
-          let v = String(val);
-          if (!v.endsWith(":")) v += ":";
-          this._parsed = parseUrlString(v + this._parsed.href.slice(this._parsed.protocol.length));
+          try {
+            let v = String(val);
+            if (!v.endsWith(":")) v += ":";
+            const nextProto = v.toLowerCase();
+            if (isSpecialProtocol(this._parsed.protocol) !== isSpecialProtocol(nextProto)) return;
+            this._parsed = parseUrlString(v + this._parsed.href.slice(this._parsed.protocol.length));
+            syncUrlSearchParams(this);
+          } catch (e) {}
         },
         enumerable: true,
         configurable: true,
@@ -53710,6 +53828,7 @@
             const newHost = hp.port ? hp.host : (p.port ? `${hp.hostname}:${p.port}` : hp.hostname);
             const auth = p.username ? (p.password ? `${p.username}:${p.password}@` : `${p.username}@`) : (p.password ? `:${p.password}@` : "");
             this._parsed = parseUrlString(`${p.protocol}//${auth}${newHost}${p.pathname}${p.search}${p.hash}`);
+            syncUrlSearchParams(this);
           } catch (e) {}
         },
         enumerable: true,
@@ -53730,6 +53849,7 @@
             const newHost = p.port ? `${hp.hostname}:${p.port}` : hp.hostname;
             const auth = p.username ? (p.password ? `${p.username}:${p.password}@` : `${p.username}@`) : (p.password ? `:${p.password}@` : "");
             this._parsed = parseUrlString(`${p.protocol}//${auth}${newHost}${p.pathname}${p.search}${p.hash}`);
+            syncUrlSearchParams(this);
           } catch (e) {}
         },
         enumerable: true,
@@ -53753,6 +53873,7 @@
             const newHost = v === "" ? p.hostname : `${p.hostname}:${v}`;
             const auth = p.username ? (p.password ? `${p.username}:${p.password}@` : `${p.username}@`) : (p.password ? `:${p.password}@` : "");
             this._parsed = parseUrlString(`${p.protocol}//${auth}${newHost}${p.pathname}${p.search}${p.hash}`);
+            syncUrlSearchParams(this);
           } catch (e) {}
         },
         enumerable: true,
@@ -53761,13 +53882,16 @@
       username: {
         get: function () { return this._parsed.username; },
         set: function (val) {
-          const p = this._parsed;
-          if (!p.host || p.protocol === "file:") return;
-          const enc = String(val).replace(/[\u0000-\u0020"<>`?{}#/:;=@\[\\\]^\|\u007F-\u{10FFFF}]/gu, function (ch) {
-            return encodeURIComponent(ch);
-          });
-          const auth = enc ? (p.password ? `${enc}:${p.password}@` : `${enc}@`) : (p.password ? `:${p.password}@` : "");
-          this._parsed = parseUrlString(`${p.protocol}//${auth}${p.host}${p.pathname}${p.search}${p.hash}`);
+          try {
+            const p = this._parsed;
+            if (!p.host || p.protocol === "file:") return;
+            const enc = String(val).replace(/[\u0000-\u0020"<>`?{}#/:;=@\[\\\]^\|\u007F-\u{10FFFF}]/gu, function (ch) {
+              return encodeURIComponent(ch);
+            });
+            const auth = enc ? (p.password ? `${enc}:${p.password}@` : `${enc}@`) : (p.password ? `:${p.password}@` : "");
+            this._parsed = parseUrlString(`${p.protocol}//${auth}${p.host}${p.pathname}${p.search}${p.hash}`);
+            syncUrlSearchParams(this);
+          } catch (e) {}
         },
         enumerable: true,
         configurable: true,
@@ -53775,13 +53899,16 @@
       password: {
         get: function () { return this._parsed.password; },
         set: function (val) {
-          const p = this._parsed;
-          if (!p.host || p.protocol === "file:") return;
-          const enc = String(val).replace(/[\u0000-\u0020"<>`?{}#/:;=@\[\\\]^\|\u007F-\u{10FFFF}]/gu, function (ch) {
-            return encodeURIComponent(ch);
-          });
-          const auth = p.username ? (enc ? `${p.username}:${enc}@` : `${p.username}@`) : (enc ? `:${enc}@` : "");
-          this._parsed = parseUrlString(`${p.protocol}//${auth}${p.host}${p.pathname}${p.search}${p.hash}`);
+          try {
+            const p = this._parsed;
+            if (!p.host || p.protocol === "file:") return;
+            const enc = String(val).replace(/[\u0000-\u0020"<>`?{}#/:;=@\[\\\]^\|\u007F-\u{10FFFF}]/gu, function (ch) {
+              return encodeURIComponent(ch);
+            });
+            const auth = p.username ? (enc ? `${p.username}:${enc}@` : `${p.username}@`) : (enc ? `:${enc}@` : "");
+            this._parsed = parseUrlString(`${p.protocol}//${auth}${p.host}${p.pathname}${p.search}${p.hash}`);
+            syncUrlSearchParams(this);
+          } catch (e) {}
         },
         enumerable: true,
         configurable: true,
@@ -53791,6 +53918,7 @@
         set: function (val) {
           const p = this._parsed;
           const isSpecial = isSpecialProtocol(p.protocol);
+          if (!isSpecial && !p.host) return;
           let v = String(val);
           if (isSpecial) {
             v = v.replace(/\\/g, "/");
@@ -53838,10 +53966,15 @@
         get: function () { return this._parsed.hash; },
         set: function (val) {
           let v = String(val);
-          if (v === "#") v = "";
-          else if (v && !v.startsWith("#")) v = "#" + v;
-          this._parsed.hash = v;
-          this._parsed = parseUrlString(rebuildUrlHref(this._parsed));
+          if (v === "" || v === "#") {
+            this._parsed.hash = "";
+          } else {
+            const frag = v.startsWith("#") ? v.slice(1) : v;
+            this._parsed.hash = "#" + frag.replace(/[\u0000-\u0020"<>`\u007F-\u{10FFFF}]/gu, function (ch) {
+              return encodeURIComponent(ch);
+            });
+          }
+          this._parsed.href = rebuildUrlHref(this._parsed);
         },
         enumerable: true,
         configurable: true,
@@ -53873,11 +54006,19 @@
         return "%" + c.charCodeAt(0).toString(16).toUpperCase();
       });
     }
+    const _utf8Dec = typeof TextDecoder === "function" ? new TextDecoder("utf-8") : null;
     function decodeFormComponent(str) {
       return String(str).replace(/\+/g, " ").replace(/(?:%[0-9A-Fa-f]{2})+/g, function (seq) {
         try {
           return decodeURIComponent(seq);
         } catch (e) {
+          if (_utf8Dec) {
+            const bytes = new Uint8Array(seq.length / 3);
+            for (let i = 0, j = 0; i < seq.length; i += 3, j++) {
+              bytes[j] = parseInt(seq.slice(i + 1, i + 3), 16);
+            }
+            return _utf8Dec.decode(bytes);
+          }
           let out = "";
           for (let i = 0; i < seq.length; i += 3) {
             const part = seq.slice(i, i + 3);
@@ -53916,6 +54057,7 @@
     }
 
     function URLSearchParams(init) {
+      if (!new.target) throw new TypeError("Constructor URLSearchParams requires 'new'");
       Object.defineProperty(this, "_list", { value: [], writable: true, configurable: true, enumerable: false });
       Object.defineProperty(this, "_url", { value: null, writable: true, configurable: true, enumerable: false });
       if (init === undefined) return;
@@ -53964,10 +54106,12 @@
       }
     };
     URLSearchParams.prototype.append = function (name, value) {
+      if (arguments.length < 2) throw new TypeError("Failed to execute 'append' on 'URLSearchParams': 2 arguments required.");
       this._list.push([toUSVString(name), toUSVString(value)]);
       this._syncUrl();
     };
     URLSearchParams.prototype.delete = function (name, value) {
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'delete' on 'URLSearchParams': 1 argument required.");
       const k = toUSVString(name);
       const hasVal = arguments.length >= 2 && value !== undefined;
       const v = hasVal ? toUSVString(value) : "";
@@ -53975,6 +54119,7 @@
       this._syncUrl();
     };
     URLSearchParams.prototype.get = function (name) {
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'get' on 'URLSearchParams': 1 argument required.");
       const k = toUSVString(name);
       for (let i = 0; i < this._list.length; i++) {
         if (this._list[i][0] === k) return this._list[i][1];
@@ -53982,6 +54127,7 @@
       return null;
     };
     URLSearchParams.prototype.getAll = function (name) {
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'getAll' on 'URLSearchParams': 1 argument required.");
       const k = toUSVString(name);
       const out = [];
       for (let i = 0; i < this._list.length; i++) {
@@ -53990,6 +54136,7 @@
       return out;
     };
     URLSearchParams.prototype.has = function (name, value) {
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'has' on 'URLSearchParams': 1 argument required.");
       const k = toUSVString(name);
       const hasVal = arguments.length >= 2 && value !== undefined;
       const v = hasVal ? toUSVString(value) : "";
@@ -53999,6 +54146,7 @@
       return false;
     };
     URLSearchParams.prototype.set = function (name, value) {
+      if (arguments.length < 2) throw new TypeError("Failed to execute 'set' on 'URLSearchParams': 2 arguments required.");
       const k = toUSVString(name);
       const v = toUSVString(value);
       let found = false;

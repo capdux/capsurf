@@ -413,7 +413,7 @@ function Headers(init) {
   const keys = Object.keys(init);
   for (let i = 0; i < keys.length; i++) {
     const k = keys[i];
-    this.set(k, init[k]);
+    this.append(k, init[k]);
   }
 }
 
@@ -518,7 +518,7 @@ Headers.prototype.delete = function (k) {
     throw new TypeError("Failed to execute 'delete' on 'Headers': Headers are immutable");
   }
   const key = validateHeaderName(k);
-  if (this._guard === "request-no-cors" && !isNoCorsSafelistedHeader(key, "")) {
+  if (this._guard === "request-no-cors" && !isNoCorsSafelistedHeader(key, "") && key !== "content-type" && key !== "range") {
     return;
   }
   if (this._guard === "response" && (key === "set-cookie" || key === "set-cookie2")) {
@@ -531,6 +531,9 @@ Headers.prototype.delete = function (k) {
 };
 
 Headers.prototype.forEach = function (cb, thisArg) {
+  if (typeof cb !== "function") {
+    throw new TypeError("Failed to execute 'forEach' on 'Headers': parameter 1 is not of type 'Function'.");
+  }
   const sorted = getSortedHeaderEntries(this);
   for (let i = 0; i < sorted.length; i++) {
     cb.call(thisArg, sorted[i][1], sorted[i][0], this);
@@ -593,20 +596,24 @@ function resolveRequestReferrer(rawRef) {
 }
 
 function Request(input, init) {
+  if (arguments.length < 1) {
+    throw new TypeError("Failed to construct 'Request': 1 argument required, but only 0 present.");
+  }
   const isReq = input && typeof input === "object" && input instanceof Request;
   init = init || {};
   const rawUrl = isReq ? input.url : String(input);
-  let resolvedUrl = rawUrl;
-  try {
-    const loc = (typeof location !== "undefined" && location) || (typeof globalThis !== "undefined" && globalThis.location);
-    const base = (loc && loc.href && loc.href !== "about:blank") ? loc.href : "http://localhost/";
-    resolvedUrl = new URL(rawUrl, base).href;
-  } catch (e) {
-    resolvedUrl = rawUrl;
-  }
+  const loc = (typeof location !== "undefined" && location) || (typeof globalThis !== "undefined" && globalThis.location);
+  const base = (loc && loc.href && loc.href !== "about:blank") ? loc.href : "http://localhost/";
+  const resolvedUrl = new URL(rawUrl, base).href;
   this._url = resolvedUrl;
   const rawMethod = String(init.method !== undefined ? init.method : (isReq ? input.method : "GET"));
+  if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(rawMethod)) {
+    throw new TypeError("Failed to construct 'Request': '" + rawMethod + "' is not a valid HTTP method.");
+  }
   const upperMethod = rawMethod.toUpperCase();
+  if (upperMethod === "CONNECT" || upperMethod === "TRACE" || upperMethod === "TRACK") {
+    throw new TypeError("Failed to construct 'Request': '" + rawMethod + "' HTTP method is unsupported.");
+  }
   this._method = (upperMethod === "DELETE" || upperMethod === "GET" || upperMethod === "HEAD" || upperMethod === "OPTIONS" || upperMethod === "POST" || upperMethod === "PUT") ? upperMethod : rawMethod;
   const modeVal = init.mode !== undefined ? String(init.mode) : (isReq ? input.mode : "cors");
   if (modeVal === "navigate") {
@@ -617,7 +624,29 @@ function Request(input, init) {
   if (this._mode === "no-cors") {
     this._headers._guard = "request-no-cors";
   }
-  this._body = init.body !== undefined ? init.body : (isReq ? input._body : null);
+  let initBody = null;
+  if (init.body !== undefined) {
+    initBody = init.body === null ? null : init.body;
+  } else if (isReq && input._body !== null && input._body !== undefined) {
+    if (input._bodyUsed) {
+      throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a Request object that has already been used.");
+    }
+    const reqStream = input._bodyStream || (typeof ReadableStream === "function" && input._body instanceof ReadableStream ? input._body : null);
+    if (reqStream) {
+      if (reqStream.locked) {
+        throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a locked ReadableStream body.");
+      }
+      const teed = reqStream.tee();
+      input._body = teed[0];
+      input._bodyStream = teed[0];
+      initBody = teed[1];
+    } else {
+      input._bodyUsed = true;
+      initBody = input._body;
+    }
+  }
+  this._body = initBody;
+  this._bodyStream = (typeof ReadableStream === "function" && initBody instanceof ReadableStream) ? initBody : null;
   if ((this._method === "GET" || this._method === "HEAD") && this._body !== null && this._body !== undefined) {
     throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
   }
@@ -700,32 +729,82 @@ Object.defineProperty(Request.prototype, "referrer", {
   configurable: true,
   enumerable: true,
 });
+Object.defineProperty(Request.prototype, "body", {
+  get: function () {
+    if (this._body === null || this._body === undefined) return null;
+    if (this._bodyStream) return this._bodyStream;
+    if (typeof ReadableStream !== "function") return null;
+    const rawBody = this._body;
+    this._bodyStream = new ReadableStream({
+      start: function (controller) {
+        readBodyAsUint8Array(rawBody).then(function (u8) {
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+        }, function (e) {
+          controller.error(e);
+        });
+      },
+    });
+    return this._bodyStream;
+  },
+  configurable: true,
+  enumerable: true,
+});
 Object.defineProperty(Request.prototype, "bodyUsed", {
-  get: function () { return Boolean(this._bodyUsed); },
+  get: function () { return Boolean(this._bodyUsed || (this._bodyStream && this._bodyStream.locked)); },
   configurable: true,
   enumerable: true,
 });
 
+Request.prototype._consumeBytes = function () {
+  if (this._bodyUsed || (this._bodyStream && this._bodyStream.locked)) {
+    return Promise.reject(new TypeError("Failed to execute on 'Request': body stream already read"));
+  }
+  if (this._body === null || this._body === undefined) {
+    return Promise.resolve(new Uint8Array(0));
+  }
+  this._bodyUsed = true;
+  return readBodyAsUint8Array(this._body);
+};
+
 Request.prototype.clone = function () {
-  return new Request(this);
+  if (this._bodyUsed || (this._bodyStream && this._bodyStream.locked)) {
+    throw new TypeError("Failed to execute 'clone' on 'Request': Request body is already used");
+  }
+  let clonedBody = this._body;
+  const stream = this._bodyStream || (typeof ReadableStream === "function" && this._body instanceof ReadableStream ? this._body : null);
+  if (stream) {
+    const teed = stream.tee();
+    this._body = teed[0];
+    this._bodyStream = teed[0];
+    clonedBody = teed[1];
+  }
+  const cloned = new Request(this._url, {
+    method: this._method,
+    headers: new Headers(this._headers),
+    mode: this._mode,
+    credentials: this._credentials,
+    cache: this._cache,
+    redirect: this._redirect,
+    referrerPolicy: this._referrerPolicy,
+  });
+  cloned._body = clonedBody;
+  cloned._bodyStream = (typeof ReadableStream === "function" && clonedBody instanceof ReadableStream) ? clonedBody : null;
+  cloned._rawMimeType = this._rawMimeType;
+  cloned._referrer = this._referrer;
+  return cloned;
 };
 
 Request.prototype.blob = function () {
-  const mime = this._rawMimeType || "";
-  const parts = this._body != null ? [this._body] : [];
-  const blob = new Blob(parts, { _rawType: mime, type: mime });
-  const promise = Promise.resolve(blob);
-  promise._blob = blob;
-  Object.defineProperty(promise, "type", {
-    get: function () { return blob.type; },
-    configurable: true,
+  const self = this;
+  return this._consumeBytes().then(function (u8) {
+    const mime = self._rawMimeType || "";
+    return new Blob([u8], { _rawType: mime, type: mime });
   });
-  return promise;
 };
 
 Request.prototype.text = function () {
-  if (this._body === null || this._body === undefined) return Promise.resolve("");
-  return readBodyAsUint8Array(this._body).then(function (u8) {
+  return this._consumeBytes().then(function (u8) {
     return decodeUtf8Bytes(u8);
   });
 };
@@ -735,8 +814,7 @@ Request.prototype.json = function () {
 };
 
 Request.prototype.arrayBuffer = function () {
-  if (this._body === null || this._body === undefined) return Promise.resolve(new ArrayBuffer(0));
-  return readBodyAsUint8Array(this._body).then(function (u8) {
+  return this._consumeBytes().then(function (u8) {
     return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
   });
 };
@@ -746,10 +824,7 @@ Request.prototype.formData = function () {
     return Promise.reject(new TypeError("FormData is not defined"));
   }
   const self = this;
-  const pBytes = (this._body === null || this._body === undefined)
-    ? Promise.resolve(new Uint8Array(0))
-    : readBodyAsUint8Array(this._body);
-  return pBytes.then(function (u8) {
+  return this._consumeBytes().then(function (u8) {
     const ct = (self._headers && typeof self._headers.get === "function") ? String(self._headers.get("content-type") || "") : "";
     return parseFormDataFromBytes(u8, ct);
   });
@@ -1054,11 +1129,19 @@ Response.prototype._consumeBytes = function () {
 };
 
 Response.prototype.clone = function () {
-  if (this._bodyUsed) {
+  if (this._bodyUsed || (this._bodyStream && this._bodyStream.locked)) {
     throw new TypeError("Failed to execute 'clone' on 'Response': Response body is already used");
   }
+  let clonedBody = this._body;
+  const stream = this._bodyStream || (typeof ReadableStream === "function" && this._body instanceof ReadableStream ? this._body : null);
+  if (stream) {
+    const teed = stream.tee();
+    this._body = teed[0];
+    this._bodyStream = teed[0];
+    clonedBody = teed[1];
+  }
   const clonedHeaders = new Headers(this._headers);
-  return new Response(this._body, {
+  return new Response(clonedBody, {
     status: this._status,
     statusText: this._statusText,
     type: this._type,

@@ -5146,3 +5146,9 @@
 - `src/js/shim/cssom.js`: `canonicalizeCalcToken` 补全除零 `NaN`/`infinity` 与三角/幂指常量折叠；`normalizeCssSpecifiedValue` 与 `prop === "transform"` 补全 `canonicalizeCalcToken` 与 `checkMathExprDim` 维度校验；`VALID_CALC_UNITS` 与单位正则补全 `svi/svb/.../dvb/...`；`NUM_NORM_PROPS` 补全 `orphans` 等括号化简。
 - `src/js/shim/window.js`: `evaluateAttr` 支持单位小写化与关键字拼接；`evalCssLengthExpr`/`evalSignCalls` 扩展 `pow/sqrt/hypot/log/exp/sin/cos/tan/asin/acos/atan/atan2/round/mod/rem` 与 `sibling-index()`/`sibling-count()`。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成最新 runtime chunks。
+
+## Phase 1033 (2026-12-03)
+- `src/js/shim/cssom.js`: `StyleSheet.prototype` 新增只读 `type`；`ownerNode`/`ownerRule`/`parentStyleSheet`/`href` 设为只读并改为内部 `childSt` 写入；`<style>` 元素不再从 `disabled` 属性初始化 `sheet.disabled`。
+- `src/js/shim/window.js`: `URL`/`URLSearchParams` 补充 `new.target` 与 `arguments.length` 校验；`URL` setter 失败静默 no-op 并同步 `_searchParams`；`decodeFormComponent` 接入 `TextDecoder("utf-8")`；补全 `hash` 与非 special 协议百分号编码。
+- `src/js/shim/file.js`: `Headers` 修复 `forEach` 回调校验、plain object `append` 与 `no-cors` `delete`；`Request` 补全 `body` getter、`_bodyUsed`、URL/method 校验；`Response.prototype.clone()` 接入 `ReadableStream.tee()`。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成最新 runtime chunks。

@@ -4048,3 +4048,7 @@
 
 ### Phase 1032: CSS Values 除零 `NaN`/三角/幂指折叠与 `transform` 维度校验
 - **`canonicalizeCalcToken` 与计算期数学引擎对齐**：统一了指定值阶段与计算值阶段的三角/幂指/除零（`0/0 -> NaN * 1<unit>`、`x/0 -> infinity * 1<unit>`）求值序列化路径，并补齐 `transform` 参数 `checkMathExprDim` 维度拦截，使 `acos-asin-atan-atan2-{invalid,serialize}`、`calc-catch-divide-by-0`、`calc-complex-unresolved-serialize`、`attr-length-specified` 全部 100% 转绿（`/css/css-values/` 12 -> 17/50）。
+
+### Phase 1033: `style-sheet-interfaces` 全绿与 `URL`/`Fetch` WebIDL & 流克隆规范化
+- **`style-sheet-interfaces-001.html` 全绿**：通过为 `StyleSheet.prototype` 补齐只读 `type`、剥离 `ownerNode`/`ownerRule`/`parentStyleSheet`/`href` 公开 setter（`@import` 子表改为直写 `childSt` 状态）并禁止 `<style disabled>` 初始化 `sheet.disabled`，使 `style-sheet-interfaces` 达到 2/2 PASS。
+- **`URL` & `Fetch` 流生命周期补齐**：打通 `TextDecoder` UTF-8 maximal subpart 容错解码、`URL` setter 静默失败与非 special 协议编码，以及 `Request.body` 懒流包装和 `Response.clone()` `tee()` 分叉。

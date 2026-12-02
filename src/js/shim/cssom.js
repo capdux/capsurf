@@ -11349,9 +11349,9 @@
       }
       const childSheet = new CSSStyleSheet(null);
       childSheet._constructed = false;
-      childSheet.ownerRule = rule;
-      childSheet.parentStyleSheet = parentSheet || null;
       const childSt = getSheetSt(childSheet);
+      childSt.ownerRule = rule;
+      childSt.parentStyleSheet = parentSheet || null;
       childSt.media = rule._media;
       let resolvedHref = rule._href || null;
       if (rule._href) {
@@ -11819,6 +11819,10 @@
   }
   StyleSheet.prototype = {};
   Object.defineProperty(StyleSheet.prototype, "constructor", { value: StyleSheet, configurable: true, writable: true });
+  Object.defineProperty(StyleSheet.prototype, "type", {
+    get: function () { return "text/css"; },
+    configurable: true,
+  });
   markNative(StyleSheet, "StyleSheet");
   global.StyleSheet = StyleSheet;
 
@@ -11881,7 +11885,8 @@
         initMedia = actualOwner.getAttribute("media") || "";
         initTitle = actualOwner.getAttribute("title") || null;
       }
-      if (typeof actualOwner.hasAttribute === "function" && actualOwner.hasAttribute("disabled")) {
+      const ownerTag = String(actualOwner.localName || actualOwner.tagName || "").toLowerCase();
+      if (ownerTag === "link" && typeof actualOwner.hasAttribute === "function" && actualOwner.hasAttribute("disabled")) {
         initDisabled = true;
       }
     }
@@ -11906,7 +11911,14 @@
   CSSStyleSheet.prototype = Object.create(StyleSheet.prototype);
   CSSStyleSheet.prototype.constructor = CSSStyleSheet;
 
-  ["ownerNode", "_constructed", "_baseURL", "ownerRule", "parentStyleSheet", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
+  ["ownerNode", "ownerRule", "parentStyleSheet"].forEach(function (prop) {
+    Object.defineProperty(CSSStyleSheet.prototype, prop, {
+      get: function () { return getSheetSt(this)[prop]; },
+      configurable: true,
+    });
+  });
+
+  ["_constructed", "_baseURL", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
     Object.defineProperty(CSSStyleSheet.prototype, prop, {
       get: function () { return getSheetSt(this)[prop]; },
       set: function (v) { getSheetSt(this)[prop] = v; },
@@ -11952,7 +11964,6 @@
       }
       return st._href || null;
     },
-    set: function (_v) {},
     configurable: true,
   });
 

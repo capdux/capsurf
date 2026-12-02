@@ -703,11 +703,23 @@ function installWindow(global) {
           return encodeURIComponent(ch);
         });
       }
-      if (hash) {
-        hash = "#" + String(hash.slice(1)).replace(/[\u0000-\u0020"<>`\u007F-\u{10FFFF}]/gu, function (ch) {
+    } else {
+      const pathRe = host
+        ? /[\u0000-\u0020"<>`?{}\u007F-\u{10FFFF}]/gu
+        : /[\u0000-\u001F\u007F-\u{10FFFF}]/gu;
+      pathname = String(pathname || "").replace(pathRe, function (ch) {
+        return encodeURIComponent(ch);
+      });
+      if (search) {
+        search = "?" + String(search.slice(1)).replace(/[\u0000-\u0020"<>#\u007F-\u{10FFFF}]/gu, function (ch) {
           return encodeURIComponent(ch);
         });
       }
+    }
+    if (hash) {
+      hash = "#" + String(hash.slice(1)).replace(/[\u0000-\u0020"<>`\u007F-\u{10FFFF}]/gu, function (ch) {
+        return encodeURIComponent(ch);
+      });
     }
 
     let origin = "null";
@@ -757,7 +769,14 @@ function installWindow(global) {
     return href;
   }
 
+  function syncUrlSearchParams(u) {
+    if (u._searchParams) {
+      u._searchParams._list = parseSearchParamsString(u._parsed.search);
+    }
+  }
+
   function URL(url, base) {
+    if (!new.target) throw new TypeError("Constructor URL requires 'new'");
     if (arguments.length === 0) throw new TypeError("Failed to construct 'URL': 1 argument required, but only 0 present.");
     this._parsed = parseUrlString(url, base);
     Object.defineProperty(this, "_searchParams", { value: null, writable: true, configurable: true, enumerable: false });
@@ -782,9 +801,14 @@ function installWindow(global) {
     protocol: {
       get: function () { return this._parsed.protocol; },
       set: function (val) {
-        let v = String(val);
-        if (!v.endsWith(":")) v += ":";
-        this._parsed = parseUrlString(v + this._parsed.href.slice(this._parsed.protocol.length));
+        try {
+          let v = String(val);
+          if (!v.endsWith(":")) v += ":";
+          const nextProto = v.toLowerCase();
+          if (isSpecialProtocol(this._parsed.protocol) !== isSpecialProtocol(nextProto)) return;
+          this._parsed = parseUrlString(v + this._parsed.href.slice(this._parsed.protocol.length));
+          syncUrlSearchParams(this);
+        } catch (e) {}
       },
       enumerable: true,
       configurable: true,
@@ -804,6 +828,7 @@ function installWindow(global) {
           const newHost = hp.port ? hp.host : (p.port ? `${hp.hostname}:${p.port}` : hp.hostname);
           const auth = p.username ? (p.password ? `${p.username}:${p.password}@` : `${p.username}@`) : (p.password ? `:${p.password}@` : "");
           this._parsed = parseUrlString(`${p.protocol}//${auth}${newHost}${p.pathname}${p.search}${p.hash}`);
+          syncUrlSearchParams(this);
         } catch (e) {}
       },
       enumerable: true,
@@ -824,6 +849,7 @@ function installWindow(global) {
           const newHost = p.port ? `${hp.hostname}:${p.port}` : hp.hostname;
           const auth = p.username ? (p.password ? `${p.username}:${p.password}@` : `${p.username}@`) : (p.password ? `:${p.password}@` : "");
           this._parsed = parseUrlString(`${p.protocol}//${auth}${newHost}${p.pathname}${p.search}${p.hash}`);
+          syncUrlSearchParams(this);
         } catch (e) {}
       },
       enumerable: true,
@@ -847,6 +873,7 @@ function installWindow(global) {
           const newHost = v === "" ? p.hostname : `${p.hostname}:${v}`;
           const auth = p.username ? (p.password ? `${p.username}:${p.password}@` : `${p.username}@`) : (p.password ? `:${p.password}@` : "");
           this._parsed = parseUrlString(`${p.protocol}//${auth}${newHost}${p.pathname}${p.search}${p.hash}`);
+          syncUrlSearchParams(this);
         } catch (e) {}
       },
       enumerable: true,
@@ -855,13 +882,16 @@ function installWindow(global) {
     username: {
       get: function () { return this._parsed.username; },
       set: function (val) {
-        const p = this._parsed;
-        if (!p.host || p.protocol === "file:") return;
-        const enc = String(val).replace(/[\u0000-\u0020"<>`?{}#/:;=@\[\\\]^\|\u007F-\u{10FFFF}]/gu, function (ch) {
-          return encodeURIComponent(ch);
-        });
-        const auth = enc ? (p.password ? `${enc}:${p.password}@` : `${enc}@`) : (p.password ? `:${p.password}@` : "");
-        this._parsed = parseUrlString(`${p.protocol}//${auth}${p.host}${p.pathname}${p.search}${p.hash}`);
+        try {
+          const p = this._parsed;
+          if (!p.host || p.protocol === "file:") return;
+          const enc = String(val).replace(/[\u0000-\u0020"<>`?{}#/:;=@\[\\\]^\|\u007F-\u{10FFFF}]/gu, function (ch) {
+            return encodeURIComponent(ch);
+          });
+          const auth = enc ? (p.password ? `${enc}:${p.password}@` : `${enc}@`) : (p.password ? `:${p.password}@` : "");
+          this._parsed = parseUrlString(`${p.protocol}//${auth}${p.host}${p.pathname}${p.search}${p.hash}`);
+          syncUrlSearchParams(this);
+        } catch (e) {}
       },
       enumerable: true,
       configurable: true,
@@ -869,13 +899,16 @@ function installWindow(global) {
     password: {
       get: function () { return this._parsed.password; },
       set: function (val) {
-        const p = this._parsed;
-        if (!p.host || p.protocol === "file:") return;
-        const enc = String(val).replace(/[\u0000-\u0020"<>`?{}#/:;=@\[\\\]^\|\u007F-\u{10FFFF}]/gu, function (ch) {
-          return encodeURIComponent(ch);
-        });
-        const auth = p.username ? (enc ? `${p.username}:${enc}@` : `${p.username}@`) : (enc ? `:${enc}@` : "");
-        this._parsed = parseUrlString(`${p.protocol}//${auth}${p.host}${p.pathname}${p.search}${p.hash}`);
+        try {
+          const p = this._parsed;
+          if (!p.host || p.protocol === "file:") return;
+          const enc = String(val).replace(/[\u0000-\u0020"<>`?{}#/:;=@\[\\\]^\|\u007F-\u{10FFFF}]/gu, function (ch) {
+            return encodeURIComponent(ch);
+          });
+          const auth = p.username ? (enc ? `${p.username}:${enc}@` : `${p.username}@`) : (enc ? `:${enc}@` : "");
+          this._parsed = parseUrlString(`${p.protocol}//${auth}${p.host}${p.pathname}${p.search}${p.hash}`);
+          syncUrlSearchParams(this);
+        } catch (e) {}
       },
       enumerable: true,
       configurable: true,
@@ -885,6 +918,7 @@ function installWindow(global) {
       set: function (val) {
         const p = this._parsed;
         const isSpecial = isSpecialProtocol(p.protocol);
+        if (!isSpecial && !p.host) return;
         let v = String(val);
         if (isSpecial) {
           v = v.replace(/\\/g, "/");
@@ -932,10 +966,15 @@ function installWindow(global) {
       get: function () { return this._parsed.hash; },
       set: function (val) {
         let v = String(val);
-        if (v === "#") v = "";
-        else if (v && !v.startsWith("#")) v = "#" + v;
-        this._parsed.hash = v;
-        this._parsed = parseUrlString(rebuildUrlHref(this._parsed));
+        if (v === "" || v === "#") {
+          this._parsed.hash = "";
+        } else {
+          const frag = v.startsWith("#") ? v.slice(1) : v;
+          this._parsed.hash = "#" + frag.replace(/[\u0000-\u0020"<>`\u007F-\u{10FFFF}]/gu, function (ch) {
+            return encodeURIComponent(ch);
+          });
+        }
+        this._parsed.href = rebuildUrlHref(this._parsed);
       },
       enumerable: true,
       configurable: true,
@@ -967,11 +1006,19 @@ function installWindow(global) {
       return "%" + c.charCodeAt(0).toString(16).toUpperCase();
     });
   }
+  const _utf8Dec = typeof TextDecoder === "function" ? new TextDecoder("utf-8") : null;
   function decodeFormComponent(str) {
     return String(str).replace(/\+/g, " ").replace(/(?:%[0-9A-Fa-f]{2})+/g, function (seq) {
       try {
         return decodeURIComponent(seq);
       } catch (e) {
+        if (_utf8Dec) {
+          const bytes = new Uint8Array(seq.length / 3);
+          for (let i = 0, j = 0; i < seq.length; i += 3, j++) {
+            bytes[j] = parseInt(seq.slice(i + 1, i + 3), 16);
+          }
+          return _utf8Dec.decode(bytes);
+        }
         let out = "";
         for (let i = 0; i < seq.length; i += 3) {
           const part = seq.slice(i, i + 3);
@@ -1010,6 +1057,7 @@ function installWindow(global) {
   }
 
   function URLSearchParams(init) {
+    if (!new.target) throw new TypeError("Constructor URLSearchParams requires 'new'");
     Object.defineProperty(this, "_list", { value: [], writable: true, configurable: true, enumerable: false });
     Object.defineProperty(this, "_url", { value: null, writable: true, configurable: true, enumerable: false });
     if (init === undefined) return;
@@ -1058,10 +1106,12 @@ function installWindow(global) {
     }
   };
   URLSearchParams.prototype.append = function (name, value) {
+    if (arguments.length < 2) throw new TypeError("Failed to execute 'append' on 'URLSearchParams': 2 arguments required.");
     this._list.push([toUSVString(name), toUSVString(value)]);
     this._syncUrl();
   };
   URLSearchParams.prototype.delete = function (name, value) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'delete' on 'URLSearchParams': 1 argument required.");
     const k = toUSVString(name);
     const hasVal = arguments.length >= 2 && value !== undefined;
     const v = hasVal ? toUSVString(value) : "";
@@ -1069,6 +1119,7 @@ function installWindow(global) {
     this._syncUrl();
   };
   URLSearchParams.prototype.get = function (name) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'get' on 'URLSearchParams': 1 argument required.");
     const k = toUSVString(name);
     for (let i = 0; i < this._list.length; i++) {
       if (this._list[i][0] === k) return this._list[i][1];
@@ -1076,6 +1127,7 @@ function installWindow(global) {
     return null;
   };
   URLSearchParams.prototype.getAll = function (name) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'getAll' on 'URLSearchParams': 1 argument required.");
     const k = toUSVString(name);
     const out = [];
     for (let i = 0; i < this._list.length; i++) {
@@ -1084,6 +1136,7 @@ function installWindow(global) {
     return out;
   };
   URLSearchParams.prototype.has = function (name, value) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'has' on 'URLSearchParams': 1 argument required.");
     const k = toUSVString(name);
     const hasVal = arguments.length >= 2 && value !== undefined;
     const v = hasVal ? toUSVString(value) : "";
@@ -1093,6 +1146,7 @@ function installWindow(global) {
     return false;
   };
   URLSearchParams.prototype.set = function (name, value) {
+    if (arguments.length < 2) throw new TypeError("Failed to execute 'set' on 'URLSearchParams': 2 arguments required.");
     const k = toUSVString(name);
     const v = toUSVString(value);
     let found = false;
