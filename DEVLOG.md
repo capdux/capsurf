@@ -3986,3 +3986,8 @@
 - **技术要点**：
   1. `sessionHttpRequestHook` 此前将非 2xx 状态码截断为 `-1` 并仅回传 body 字符串，`fetchFn` 被迫硬编码 `200 OK` 与 6 头白名单。改用 `formatHttpHeadersJson` + `bodyBase64` 透传后，WPT `/fetch/` 前 40 项立即翻倍至 **8/40**，且保留 `no-cors` opaque 与 CORS 预检边界使 `e2e/cp/batch33,73,74` 100% 零回归。
   2. 验收 `cp_agy` 结单 `ActionabilityOptions.after_pointer_action_hook` 与 `Page.lastCallLog()`，`pw/batch7/page_autowaiting_basic` 达成 **12/12 (100% PASS)**。
+
+## Phase 1020: `pw/batch7` 37/37 全绿与 WPT `/url/` 0/20 → 13/37 突破
+- **技术要点**：
+  1. `URLSearchParams` 补齐 `toUSVString`、`null` 转 `"null"` 与函数对象构造，`URL.prototype.pathname`/`search` setter 改为就地 percent-encode 避免 `rebuildUrlHref` 整串重解析串位，`parseUrlString`/`parseHostPort` 补齐 `file:`、非特殊 `//authority`、空端口与去前导零，WPT `/url/` 一次性由 `0/20` 提至 **13/37**。
+  2. 验收 `cp_agy` `WaitForOptions.strict` (`bool? = null`) 双默认透传，`pw/batch7` 全批 **37/37 (100% PASS)**（Playwright 全绿批次升至 **28/31**）。

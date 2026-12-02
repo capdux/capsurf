@@ -5091,3 +5091,7 @@
 - `src/cdp/session.cp`, `src/cdp/session_hooks.cp`: `sessionHttpRequestHook` 移除非 2xx `-1` 截断并输出 `{status,statusText,url,redirected,headers,bodyBase64}`，`js_capsurf_http_request` 扩至 2MB 缓冲，Worker `fetch` 解包结构化响应。
 - `src/js/shim/window.js`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `fetchFn` 解析真实状态码/响应头与 `Uint8Array` body（`204`/`205`/`304` 传 `null`），`wrapFetchForHeaders` 移除 6 头硬编码白名单，`html-classes.js` 解包 `bodyBase64`；WPT `/fetch/` 前 40 项升至 **8/40 (4 -> 8)**，`e2e/cp/batch{33,73,74}` 零回归。
 - `test/pw/cp/batch7/test_page_autowaiting_basic.cp`: Case 10 接入 `page.lastCallLog()` 导航日志断言，`page_autowaiting_basic` 达成 **12/12 (100% PASS)**。
+
+## Phase 1020 (2026-12-03)
+- `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 实施 `URL` & `URLSearchParams` P0+P1 补丁（`toUSVString`、`null`/函数对象构造、`url.search = "?"`、`parseAuthority` 空端口/去前导零端口、`file:` 特殊协议、非特殊 `//authority`、C0 裁剪、`pathname`/`search` setter 增量编码），WPT `/url/` 升至 **13/37 (0/20 -> 13/37)**，`e2e/cp/batch45` & `batch62` 零回归。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `pw/batch7` **37/37 (100% PASS)** 基线。

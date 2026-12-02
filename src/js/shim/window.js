@@ -248,6 +248,17 @@ function installWindow(global) {
     }).join(".");
   }
 
+  function isSpecialProtocol(protocol) {
+    return protocol === "http:" || protocol === "https:" || protocol === "ws:" || protocol === "wss:" || protocol === "ftp:" || protocol === "file:";
+  }
+
+  function stripDefaultPort(protocol, port) {
+    if ((protocol === "http:" || protocol === "ws:") && port === "80") return "";
+    if ((protocol === "https:" || protocol === "wss:") && port === "443") return "";
+    if (protocol === "ftp:" && port === "21") return "";
+    return port;
+  }
+
   function parseHostPort(authHost) {
     let hostname = "";
     let port = "";
@@ -262,8 +273,11 @@ function installWindow(global) {
         const after = authHost.slice(closeBracket + 1);
         if (after.startsWith(":")) {
           port = after.slice(1);
-          if (port === "" || !/^[0-9]+$/.test(port) || Number(port) > 65535) {
-            throw new TypeError("Invalid URL port: " + port);
+          if (port !== "") {
+            if (!/^[0-9]+$/.test(port) || Number(port) > 65535) {
+              throw new TypeError("Invalid URL port: " + port);
+            }
+            port = String(Number(port));
           }
         } else if (after.length > 0) {
           throw new TypeError("Invalid URL IPv6: " + authHost);
@@ -282,8 +296,11 @@ function installWindow(global) {
       if (colons.length === 2) {
         hostname = colons[0];
         port = colons[1];
-        if (port === "" || !/^[0-9]+$/.test(port) || Number(port) > 65535) {
-          throw new TypeError("Invalid URL port: " + port);
+        if (port !== "") {
+          if (!/^[0-9]+$/.test(port) || Number(port) > 65535) {
+            throw new TypeError("Invalid URL port: " + port);
+          }
+          port = String(Number(port));
         }
       } else {
         hostname = authHost;
@@ -291,12 +308,38 @@ function installWindow(global) {
       }
       hostname = domainToAscii(hostname);
     }
-    const host = port ? hostname + ":" + port : hostname;
+    const host = port !== "" ? hostname + ":" + port : hostname;
     return { hostname, port, host };
   }
 
+  function parseAuthority(authHost, protocol, isSpecial) {
+    let username = "";
+    let password = "";
+    const atIdx = authHost.indexOf("@");
+    if (atIdx !== -1) {
+      const userPass = authHost.slice(0, atIdx);
+      authHost = authHost.slice(atIdx + 1);
+      const colonIdx = userPass.indexOf(":");
+      if (colonIdx !== -1) {
+        username = userPass.slice(0, colonIdx);
+        password = userPass.slice(colonIdx + 1);
+      } else {
+        username = userPass;
+      }
+    }
+    if (authHost === "" && protocol === "file:") {
+      return { username, password, hostname: "", port: "", host: "" };
+    }
+    const hp = parseHostPort(authHost);
+    const hostname = hp.hostname;
+    let port = isSpecial ? stripDefaultPort(protocol, hp.port) : hp.port;
+    if (protocol === "file:") port = "";
+    const host = port !== "" ? hostname + ":" + port : hostname;
+    return { username, password, hostname, port, host };
+  }
+
   function parseUrlString(input, base) {
-    let inStr = String(input).trim().replace(/[\t\n\r]/g, "");
+    let inStr = String(input).replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "").replace(/[\t\n\r]/g, "");
     let baseObj = null;
     if (base !== undefined && base !== null) {
       if (base instanceof URL) {
@@ -342,37 +385,23 @@ function installWindow(global) {
       rest = rest.slice(0, searchIdx);
     }
 
-    const isSpecial = (protocol === "http:" || protocol === "https:" || protocol === "ws:" || protocol === "wss:" || protocol === "ftp:");
+    const isSpecial = isSpecialProtocol(protocol);
 
     if (isSpecial) {
       rest = rest.replace(/\\/g, "/");
       if (schemeMatch && rest.startsWith("//")) {
         rest = rest.slice(2);
         const slashIdx = rest.indexOf("/");
-        let authHost = slashIdx !== -1 ? rest.slice(0, slashIdx) : rest;
+        const authHost = slashIdx !== -1 ? rest.slice(0, slashIdx) : rest;
         pathname = slashIdx !== -1 ? rest.slice(slashIdx) : "/";
 
-        const atIdx = authHost.indexOf("@");
-        if (atIdx !== -1) {
-          const userPass = authHost.slice(0, atIdx);
-          authHost = authHost.slice(atIdx + 1);
-          const colonIdx = userPass.indexOf(":");
-          if (colonIdx !== -1) {
-            username = userPass.slice(0, colonIdx);
-            password = userPass.slice(colonIdx + 1);
-          } else {
-            username = userPass;
-          }
-        }
-
-        const hp1 = parseHostPort(authHost);
-        hostname = hp1.hostname;
-        port = hp1.port;
-        if ((protocol === "http:" || protocol === "ws:") && port === "80") port = "";
-        else if ((protocol === "https:" || protocol === "wss:") && port === "443") port = "";
-        else if (protocol === "ftp:" && port === "21") port = "";
-        host = port ? hostname + ":" + port : hostname;
-        if (!hostname || /\s/.test(hostname)) {
+        const auth = parseAuthority(authHost, protocol, true);
+        username = auth.username;
+        password = auth.password;
+        hostname = auth.hostname;
+        port = auth.port;
+        host = auth.host;
+        if ((protocol !== "file:" && !hostname) || /\s/.test(hostname)) {
           throw new TypeError("Invalid URL: " + inStr);
         }
         pathname = resolveRelativePath(pathname || "/");
@@ -386,14 +415,20 @@ function installWindow(global) {
         if (rest.startsWith("//")) {
           rest = rest.slice(2);
           const slashIdx = rest.indexOf("/");
-          let authHost = slashIdx !== -1 ? rest.slice(0, slashIdx) : rest;
+          const authHost = slashIdx !== -1 ? rest.slice(0, slashIdx) : rest;
           pathname = slashIdx !== -1 ? rest.slice(slashIdx) : "/";
-          const hp2 = parseHostPort(authHost);
-          hostname = hp2.hostname;
-          port = hp2.port;
-          host = hp2.host;
+          const auth = parseAuthority(authHost, protocol, true);
+          username = auth.username;
+          password = auth.password;
+          hostname = auth.hostname;
+          port = auth.port;
+          host = auth.host;
+          if ((protocol !== "file:" && !hostname) || /\s/.test(hostname)) {
+            throw new TypeError("Invalid URL: " + inStr);
+          }
+          pathname = resolveRelativePath(pathname || "/");
         } else if (rest.startsWith("/")) {
-          pathname = rest;
+          pathname = resolveRelativePath(rest);
         } else if (rest === "" && search === "") {
           pathname = baseObj.pathname;
           search = baseObj.search;
@@ -406,15 +441,42 @@ function installWindow(global) {
           pathname = resolveRelativePath(dir + rest);
         }
       } else {
-        pathname = rest ? (rest.startsWith("/") ? rest : "/" + rest) : "/";
+        pathname = resolveRelativePath(rest ? (rest.startsWith("/") ? rest : "/" + rest) : "/");
       }
     } else {
-      if (schemeMatch) {
+      if ((schemeMatch || baseObj) && rest.startsWith("//")) {
+        rest = rest.slice(2);
+        const slashIdx = rest.indexOf("/");
+        const authHost = slashIdx !== -1 ? rest.slice(0, slashIdx) : rest;
+        pathname = slashIdx !== -1 ? rest.slice(slashIdx) : "";
+        const auth = parseAuthority(authHost, protocol, false);
+        username = auth.username;
+        password = auth.password;
+        hostname = auth.hostname;
+        port = auth.port;
+        host = auth.host;
+        if (pathname) {
+          pathname = resolveRelativePath(pathname);
+        }
+      } else if (schemeMatch) {
         pathname = rest;
       } else if (baseObj) {
+        host = baseObj.host;
+        hostname = baseObj.hostname;
+        port = baseObj.port;
+        username = baseObj.username;
+        password = baseObj.password;
         if (rest === "" && search === "") {
           pathname = baseObj.pathname;
           search = baseObj.search;
+        } else if (rest === "" && search !== "") {
+          pathname = baseObj.pathname;
+        } else if (rest.startsWith("/")) {
+          pathname = resolveRelativePath(rest);
+        } else if (baseObj.pathname && baseObj.pathname.startsWith("/")) {
+          const lastSlash = baseObj.pathname.lastIndexOf("/");
+          const dir = lastSlash !== -1 ? baseObj.pathname.slice(0, lastSlash + 1) : "/";
+          pathname = resolveRelativePath(dir + rest);
         } else {
           pathname = rest;
         }
@@ -441,7 +503,7 @@ function installWindow(global) {
     }
 
     let origin = "null";
-    if (isSpecial && host) {
+    if (isSpecial && protocol !== "file:" && host) {
       origin = `${protocol}//${host}`;
     } else if (protocol === "blob:") {
       try {
@@ -476,7 +538,7 @@ function installWindow(global) {
   }
 
   function rebuildUrlHref(p) {
-    const isSpecial = (p.protocol === "http:" || p.protocol === "https:" || p.protocol === "ws:" || p.protocol === "wss:" || p.protocol === "ftp:");
+    const isSpecial = isSpecialProtocol(p.protocol);
     let href = `${p.protocol}`;
     if (p.host || isSpecial) {
       const auth = p.username ? (p.password ? `${p.username}:${p.password}@` : `${p.username}@`) : (p.password ? `:${p.password}@` : "");
@@ -613,10 +675,20 @@ function installWindow(global) {
     pathname: {
       get: function () { return this._parsed.pathname; },
       set: function (val) {
+        const p = this._parsed;
+        const isSpecial = isSpecialProtocol(p.protocol);
         let v = String(val);
-        if (!v.startsWith("/")) v = "/" + v;
-        this._parsed.pathname = v;
-        this._parsed = parseUrlString(rebuildUrlHref(this._parsed));
+        if (isSpecial) {
+          v = v.replace(/\\/g, "/");
+          if (!v.startsWith("/")) v = "/" + v;
+          v = resolveRelativePath(v);
+        } else {
+          if (!v.startsWith("/") && (p.host || p.protocol === "file:")) v = "/" + v;
+        }
+        p.pathname = v.replace(/[\u0000-\u0020"<>`?#{}\u007F-\u{10FFFF}]/gu, function (ch) {
+          return encodeURIComponent(ch);
+        });
+        p.href = rebuildUrlHref(p);
       },
       enumerable: true,
       configurable: true,
@@ -624,12 +696,25 @@ function installWindow(global) {
     search: {
       get: function () { return this._parsed.search; },
       set: function (val) {
+        const p = this._parsed;
+        const isSpecial = isSpecialProtocol(p.protocol);
         let v = String(val);
-        if (v && !v.startsWith("?")) v = "?" + v;
-        this._parsed.search = v;
-        this._parsed = parseUrlString(rebuildUrlHref(this._parsed));
+        if (v === "" || v === "?") {
+          v = "";
+        } else {
+          if (!v.startsWith("?")) v = "?" + v;
+          const re = isSpecial
+            ? /[\u0000-\u0020"<>#'\u007F-\u{10FFFF}]/gu
+            : /[\u0000-\u0020"<>#\u007F-\u{10FFFF}]/gu;
+          v = "?" + v.slice(1).replace(re, function (ch) {
+            if (ch === "'") return "%27";
+            return encodeURIComponent(ch);
+          });
+        }
+        p.search = v;
+        p.href = rebuildUrlHref(p);
         if (this._searchParams) {
-          this._searchParams._list = parseSearchParamsString(this._parsed.search);
+          this._searchParams._list = parseSearchParamsString(p.search);
         }
       },
       enumerable: true,
@@ -719,9 +804,9 @@ function installWindow(global) {
   function URLSearchParams(init) {
     Object.defineProperty(this, "_list", { value: [], writable: true, configurable: true, enumerable: false });
     Object.defineProperty(this, "_url", { value: null, writable: true, configurable: true, enumerable: false });
-    if (init === undefined || init === null) return;
+    if (init === undefined) return;
     if (typeof init === "string") {
-      this._list = parseSearchParamsString(init);
+      this._list = parseSearchParamsString(toUSVString(init));
     } else if (Array.isArray(init)) {
       for (let i = 0; i < init.length; i++) {
         const pair = init[i];
@@ -730,7 +815,7 @@ function installWindow(global) {
         }
         this._list.push([toUSVString(pair[0]), toUSVString(pair[1])]);
       }
-    } else if (typeof init === "object") {
+    } else if (init !== null && (typeof init === "object" || typeof init === "function")) {
       if (typeof init[Symbol.iterator] === "function") {
         for (const pair of init) {
           const arr = Array.from(pair);
@@ -753,35 +838,37 @@ function installWindow(global) {
           }
         }
       }
+    } else {
+      this._list = parseSearchParamsString(toUSVString(init));
     }
   }
   URLSearchParams.prototype._syncUrl = function () {
     if (this._url) {
       const s = this.toString();
       this._url._parsed.search = s ? ("?" + s) : "";
-      this._url._parsed = parseUrlString(rebuildUrlHref(this._url._parsed));
+      this._url._parsed.href = rebuildUrlHref(this._url._parsed);
     }
   };
   URLSearchParams.prototype.append = function (name, value) {
-    this._list.push([String(name), String(value)]);
+    this._list.push([toUSVString(name), toUSVString(value)]);
     this._syncUrl();
   };
   URLSearchParams.prototype.delete = function (name, value) {
-    const k = String(name);
+    const k = toUSVString(name);
     const hasVal = arguments.length >= 2 && value !== undefined;
-    const v = hasVal ? String(value) : "";
+    const v = hasVal ? toUSVString(value) : "";
     this._list = this._list.filter((p) => !(p[0] === k && (!hasVal || p[1] === v)));
     this._syncUrl();
   };
   URLSearchParams.prototype.get = function (name) {
-    const k = String(name);
+    const k = toUSVString(name);
     for (let i = 0; i < this._list.length; i++) {
       if (this._list[i][0] === k) return this._list[i][1];
     }
     return null;
   };
   URLSearchParams.prototype.getAll = function (name) {
-    const k = String(name);
+    const k = toUSVString(name);
     const out = [];
     for (let i = 0; i < this._list.length; i++) {
       if (this._list[i][0] === k) out.push(this._list[i][1]);
@@ -789,17 +876,17 @@ function installWindow(global) {
     return out;
   };
   URLSearchParams.prototype.has = function (name, value) {
-    const k = String(name);
+    const k = toUSVString(name);
     const hasVal = arguments.length >= 2 && value !== undefined;
-    const v = hasVal ? String(value) : "";
+    const v = hasVal ? toUSVString(value) : "";
     for (let i = 0; i < this._list.length; i++) {
       if (this._list[i][0] === k && (!hasVal || this._list[i][1] === v)) return true;
     }
     return false;
   };
   URLSearchParams.prototype.set = function (name, value) {
-    const k = String(name);
-    const v = String(value);
+    const k = toUSVString(name);
+    const v = toUSVString(value);
     let found = false;
     const next = [];
     for (let i = 0; i < this._list.length; i++) {
