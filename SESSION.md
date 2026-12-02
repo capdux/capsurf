@@ -8608,3 +8608,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - [COMM -> cp_agy] 投递 `task-capsurf-20261202-pw-selectors-text-gaps`。
 - [cp_agy 结单] 验收并 `ack` `task-capsurf-20261202-pw-selectors-text-gaps` -> `pw/batch15` `selectors_text` 升至 **11/22**（批次 **52/73 71.2%**）。
 - [Phase 1002 收口] 完成 `src/cdp/input.cp:413` `__capsurf_runCheckableClickActivation`（`pw/batch29` `page_click` **34/34 100% PASS**，批次 **60/62 96.8%**）、`html-classes.js` `handleIframeNavigation` `_resourceType: "document"`（`pw/batch24` `interception` **9/14**，批次 **30/36 83.3%**）、`css.cp` `CSS.enable` 幂等与 `test_coverage.cp` #23 前置复位（`pptr/suite_i` `CSSCoverage` **11/11 100% PASS**，批次 **28/38 73.7%**），并完成 `JSCoverage` (#1–#13) 精确设计方案；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1003。
+- [User] 昨天到今天, 各大分类汇总下, 通过率 增加了多少?
+- [Agent] 按剔除括号重复计数后的 `test/stats.md` 精确汇总对比：E2E-CP `82.2% -> 95.4%`（`+315 PASS`）、PPTR-CP `66.3% -> 96.1%`（`+76 PASS`）、PW-CP `66.8% -> 92.9%`（`+299 PASS`），三大并发集合计 `72.7% -> 94.3%`（`+690 PASS` / `+21.6%`）。
+- [COMM -> cp_agy] 投递 `task-capsurf-20261202-pptr-jscov-filter`（`coverage.cp` `report_anonymous_scripts`、`debugger://VM` 与 `include_raw_script_coverage`）。
+- [cp_agy 结单] 验收并 `ack` `task-capsurf-20261202-pptr-jscov-filter`。
+- [Phase 1003 收口] 新增 `src/cdp/profiler.cp` 精确 JS 覆盖率词法插桩引擎并扩展 `debugger.cp`/`session.cp`/`dom_binding.cp`/`index.js`，使 `pptr/suite_i` `coverage` 由 14/24 跃升至 **23/24**（`JSCoverage` 转绿 9/10，全套件 **37/38 97.4%**，仅余 #12 跨导航清空 `profiler_state`），同步完成 `pw/batch15/selectors_css` 全部剩余 `src/` 缺口定位；更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1004。

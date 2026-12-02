@@ -3659,6 +3659,21 @@ function installShim(global) {
       configurable: true,
     });
   } catch (e) {}
+  try {
+    if (typeof global.eval === "function" && !global.eval.__capsurf_wrapped) {
+      const _origEval = global.eval;
+      const _wrappedEval = function _capsurfEval(code) {
+        if (typeof code === "string" && typeof globalThis.__capsurf_on_eval === "function") {
+          code = globalThis.__capsurf_on_eval(code);
+        }
+        return _origEval.call(this, code);
+      };
+      try {
+        Object.defineProperty(_wrappedEval, "__capsurf_wrapped", { value: true, enumerable: false, configurable: true });
+      } catch (e) {}
+      global.eval = _wrappedEval;
+    }
+  } catch (e) {}
 }
 
 // Auto-install on globalThis/window

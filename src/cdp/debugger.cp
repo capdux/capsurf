@@ -15,6 +15,9 @@ pub struct CompiledScriptMeta {
     executionContextId: u32 = 1,
     hash: []const u8 = "",
     isModule: bool = false,
+    is_eval: bool = false,
+    is_internal: bool = false,
+    raw_source_len: usize = 0,
     length: usize = 0,
     sourceMapURL: []const u8 = "",
     hasSourceURL: bool = false,
@@ -31,7 +34,7 @@ pub struct CompiledScriptMeta {
 
 pub struct DebuggerState {
     enabled: bool = false,
-    scripts: [32]CompiledScriptMeta = [CompiledScriptMeta{}; 32],
+    scripts: [128]CompiledScriptMeta = [CompiledScriptMeta{}; 128],
     script_count: usize = 0,
     next_script_id: u64 = 1,
     skip_all_pauses: bool = false,
@@ -148,6 +151,9 @@ pub fn makeCompiledScriptMeta(
         executionContextId: 1,
         hash: hash,
         isModule: isModule,
+        is_eval: false,
+        is_internal: false,
+        raw_source_len: expression.len,
         length: expression.len,
         sourceMapURL: "",
         hasSourceURL: sourceURL.len > 0,

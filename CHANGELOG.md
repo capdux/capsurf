@@ -4996,3 +4996,10 @@
 - `src/cdp/css.cp`、`test/pptr/cp/suite_i/test_coverage.cp`：`CSS.enable` 增加 `css_enabled` 幂等保护，#23 补齐前置页面复位，使 `pptr/suite_i` `CSSCoverage` 达成 **11/11 (100% PASS)**（`suite_i/` **28/38 73.7%**）。
 - 验收 `cp_agy` `task-capsurf-20261202-pw-selectors-text-gaps` 并 `ack`：`pw/batch15` **52/73 (71.2%)**；完成 `JSCoverage` (#1–#13) 设计方案。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 1003 (2026-12-02)
+- `src/cdp/profiler.cp`（新增）、`src/cdp/debugger.cp`、`src/cdp/dispatch.cp`、`src/cdp/session.cp`、`src/cdp/server.cp`、`src/js/dom_binding.cp`、`src/js/shim/index.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：
+  - 实现 `Profiler.enable`/`disable`/`startPreciseCoverage`/`takePreciseCoverage`/`stopPreciseCoverage` 与单遍 JS 词法区间扫描插桩（顶层、函数体、`if/else` 与 `? :` 分支）；
+  - 统一 `executeClassicScript`（透传 `<script src>` URL）、`executeModuleScript` 与 `globalThis.eval` 钩子的 `Debugger.scriptParsed` 注册与 `//# sourceURL=` 提取；
+  - 配合 `cp_agy` `task-capsurf-20261202-pptr-jscov-filter`，使 `pptr/suite_i` `coverage` 达成 **23/24**（`suite_i/` **37/38 97.4% PASS**）。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

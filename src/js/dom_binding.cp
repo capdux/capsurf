@@ -253,6 +253,8 @@ pub struct FetchRecord {
 }
 
 pub const MAX_POPUP_RECORDS: usize = 8;
+pub type CovHitHookFn = *const fn (opaque_ptr: *!?, sid: u32, range_idx: u32): bool;
+pub type OnEvalHookFn = *const fn (opaque_ptr: *!?, code: []const u8, did_alloc: *bool): ([]u8)?;
 
 pub struct JsDomContext {
     doc: *Document,
@@ -280,6 +282,15 @@ pub struct JsDomContext {
     adopted_css: ([]u8)? = null,
     raw_ctx: (*JSContext)? = null,
     scheduler: TaskScheduler = TaskScheduler{},
+    session_opaque: *!? = null,
+    cov_hit_hook: (CovHitHookFn)? = null,
+    on_eval_hook: (OnEvalHookFn)? = null,
+
+    pub fn setCovHooks(*_, opaq: *!?, cov_fn: CovHitHookFn, eval_fn: OnEvalHookFn) {
+        _.session_opaque = opaq;
+        _.cov_hit_hook = cov_fn;
+        _.on_eval_hook = eval_fn;
+    }
 
     fn recordDomMutation(*_, rec: DomMutationRecord) {
         if (!_.dom_events_enabled) return;
@@ -3586,6 +3597,48 @@ fn handleJsConsole(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, level: [
     return jsNull();
 }
 
+@c fn js_capsurf_cov_hit(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    const ptr = JS_GetContextOpaque(ctx);
+    if (ptr == null) return jsUndefined();
+    const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    if (dom_ctx.cov_hit_hook == null || dom_ctx.session_opaque == null) return jsUndefined();
+    let sid: i32 = 0;
+    let ridx: i32 = 0;
+    if ((JS_ToInt32(ctx, &sid, unsafe { argv[0] })) != 0) return jsUndefined();
+    if ((JS_ToInt32(ctx, &ridx, unsafe { argv[1] })) != 0) return jsUndefined();
+    if (sid >= 0 && ridx >= 0) {
+        * = dom_ctx.cov_hit_hook.?(dom_ctx.session_opaque.?, @as(u32, @intCast(sid)), @as(u32, @intCast(ridx)));
+    }
+    return jsUndefined();
+}
+
+@c fn js_capsurf_on_eval(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const ptr = JS_GetContextOpaque(ctx);
+    if (ptr == null) return JS_DupValue(ctx, unsafe { argv[0] });
+    const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    if (dom_ctx.on_eval_hook == null || dom_ctx.session_opaque == null) {
+        return JS_DupValue(ctx, unsafe { argv[0] });
+    }
+    let len: usize = 0;
+    const c_ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (c_ptr == null) return JS_DupValue(ctx, unsafe { argv[0] });
+    defer JS_FreeCString(ctx, c_ptr);
+    const code_slice: []const u8 = if (len > 0) unsafe { c_ptr.?[0..len] } else "";
+    let did_alloc = false;
+    if (out := dom_ctx.on_eval_hook.?(dom_ctx.session_opaque.?, code_slice, &did_alloc)) {
+        const js_s = jsNewString(ctx, out);
+        if (did_alloc) {
+            std.heap.c_allocator.free(out);
+        }
+        return js_s;
+    }
+    return JS_DupValue(ctx, unsafe { argv[0] });
+}
+
 @c fn js_capsurf_native_record_fetch(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 1) return jsNull();
@@ -3909,6 +3962,8 @@ pub fn mountDom(
     defineMethod(raw_ctx, global_obj, "__capsurf_set_cookie", js_capsurf_set_cookie, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_native_record_fetch", js_capsurf_native_record_fetch, 4);
     defineMethod(raw_ctx, global_obj, "__capsurf_open_popup", js_capsurf_open_popup, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_cov_hit", js_capsurf_cov_hit, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_on_eval", js_capsurf_on_eval, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_report_exception", js_report_exception, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_set_quirks_mode", js_capsurf_set_quirks_mode, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_eval_media_query", js_capsurf_eval_media_query, 4);

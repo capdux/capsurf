@@ -2633,6 +2633,19 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             }
             emitCdpEventsToFd(client_fd, &webmcp_events, webmcp_count)?;
         }
+        let script_events: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
+        const script_count = sess.pollScriptEvents(&script_events);
+        if (script_count > 0) {
+            if (sid.len > 0) {
+                let ei: usize = 0;
+                while (ei < script_count) : (ei += 1) {
+                    if (script_events[ei].session_id.len == 0) {
+                        script_events[ei].session_id = sid;
+                    }
+                }
+            }
+            emitCdpEventsToFd(client_fd, &script_events, script_count)?;
+        }
     }
 
     static fn pumpScreencastFrameForSession(client_fd: i32, sess: *CdpPageSession, now_ms: i64): bool! {
@@ -3891,6 +3904,15 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     if (c_evts[ci].session_id.len == 0 && sid.len > 0) c_evts[ci].session_id = sid;
                 }
                 emitCdpEventsToFd(client_fd, &c_evts, c_cnt)?;
+            }
+            let sc_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
+            const sc_cnt = sess.pollScriptEvents(&sc_evts);
+            if (sc_cnt > 0) {
+                let sci: usize = 0;
+                while (sci < sc_cnt) : (sci += 1) {
+                    if (sc_evts[sci].session_id.len == 0 && sid.len > 0) sc_evts[sci].session_id = sid;
+                }
+                emitCdpEventsToFd(client_fd, &sc_evts, sc_cnt)?;
             }
             let f_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
             while (true) {

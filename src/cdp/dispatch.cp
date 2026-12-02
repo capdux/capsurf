@@ -16,6 +16,7 @@ import { AccessibilityHandler } from "./accessibility.cp";
 import { WebMcpHandler } from "./webmcp.cp";
 import { LogHandler } from "./log.cp";
 import { DebuggerHandler } from "./debugger.cp";
+import { ProfilerHandler } from "./profiler.cp";
 import { CssHandler } from "./css.cp";
 import { BrowserHandler } from "./browser.cp";
 
@@ -33,6 +34,12 @@ pub struct CdpDispatcher {
             const avail = out_events.len - cur_cnt;
             const polled = session.dedicated_workers.pollCdpEvents(out_events[cur_cnt..out_events.len]);
             event_count.* = cur_cnt + @min(polled, avail);
+        }
+        const cur_cnt2 = event_count.*;
+        if (cur_cnt2 < out_events.len) {
+            const avail2 = out_events.len - cur_cnt2;
+            const polled2 = session.pollScriptEvents(out_events[cur_cnt2..out_events.len]);
+            event_count.* = cur_cnt2 + @min(polled2, avail2);
         }
         return resp;
     }
@@ -211,6 +218,18 @@ pub struct CdpDispatcher {
             return resp;
         }
 
+        if (std.mem.startsWith(u8, req.method, "Profiler.")) {
+            let prof_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
+            let prof_cnt: usize = 0;
+            const resp = ProfilerHandler.handle(session, &session.profiler_state, req, out_buf, &prof_evts, &prof_cnt);
+            let i: usize = 0;
+            while (i < prof_cnt && i < out_events.len) : (i += 1) {
+                out_events[i] = prof_evts[i];
+            }
+            event_count.* = @min(prof_cnt, out_events.len);
+            return resp;
+        }
+
         if (std.mem.startsWith(u8, req.method, "CSS.")) {
             let css_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
             let css_cnt: usize = 0;
@@ -286,7 +305,6 @@ pub struct CdpDispatcher {
             std.mem.startsWith(u8, req.method, "Overlay.") ||
             std.mem.startsWith(u8, req.method, "Page-CSP.") ||
             std.mem.startsWith(u8, req.method, "Preload.") ||
-            std.mem.startsWith(u8, req.method, "Profiler.") ||
             std.mem.startsWith(u8, req.method, "Schema.") ||
             std.mem.startsWith(u8, req.method, "ServiceWorker.") ||
             std.mem.startsWith(u8, req.method, "SystemInfo.") ||

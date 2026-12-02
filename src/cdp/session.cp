@@ -24,7 +24,8 @@ import { uncompress } from "cap:pack";
 import { recordResponseBody, recordPendingFetchBody, recordPendingFetchMeta, recordPendingFetchMetaWithRedirects, recordPendingFetchFailed, recordPendingFetchFailedWithError, consumePendingFetchBody, formatHttpHeadersJson, formatHttpHeadersExtraInfoJson } from "./network.cp";
 import { TargetRegistry } from "./target.cp";
 import { DedicatedWorkerPool } from "./workers.cp";
-import { DebuggerState } from "./debugger.cp";
+import { DebuggerState, makeCompiledScriptMeta, emitScriptParsedEvent } from "./debugger.cp";
+import { ProfilerState } from "./profiler.cp";
 import { ScreencastHandler } from "./screencast.cp";
 import { ResourceStore } from "./resource_store.cp";
 import { KitesurfFacade } from "./kitesurf_facade.cp";
@@ -2033,6 +2034,30 @@ fn extractSourceUrl(code: []const u8, out_buf: []u8): [*c]const u8 {
     return unsafe { @ptrCast(&out_buf[0]) };
 }
 
+fn sessionCovHitHook(opaque_ptr: *!?, sid: u32, range_idx: u32): bool {
+    const sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(opaque_ptr)) };
+    sess.profiler_state.recordHit(sid, range_idx);
+    return true;
+}
+
+fn sessionOnEvalHook(opaque_ptr: *!?, code: []const u8, did_alloc: *bool): ([]u8)? {
+    did_alloc.* = false;
+    const sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(opaque_ptr)) };
+    if (!sess.profiler_state.precise_active && !sess.debugger_state.enabled) {
+        return null;
+    }
+    let inst_buf: ([]u8)? = null;
+    const prepared = sess.prepareScriptForEval(code, "", false, true, false, &inst_buf);
+    if (ib := inst_buf) {
+        did_alloc.* = true;
+        return ib;
+    }
+    if (prepared.len == 0) return null;
+    const dup = std.heap.c_allocator.dupe(u8, prepared) catch return null;
+    did_alloc.* = true;
+    return dup;
+}
+
 pub struct OriginStorageEntry {
     origin_buf: [256]u8 = [0; 256],
     origin_len: usize = 0,
@@ -2191,6 +2216,11 @@ pub struct CdpPageSession {
     dedicated_workers: DedicatedWorkerPool = DedicatedWorkerPool.init(),
 
     debugger_state: DebuggerState = DebuggerState{},
+    profiler_state: ProfilerState = ProfilerState{},
+    pending_script_events: [64]CdpEvent = [CdpEvent{}; 64],
+    pending_script_event_count: usize = 0,
+    script_event_storage: [32768]u8 = [0; 32768],
+    script_event_storage_used: usize = 0,
     screencast_handler: ScreencastHandler = ScreencastHandler.init(),
     resource_store: ResourceStore = ResourceStore.init(),
     facade: KitesurfFacade = KitesurfFacade{},
@@ -2387,6 +2417,9 @@ pub struct CdpPageSession {
         ptr.log_enabled = false;
         ptr.dedicated_workers = DedicatedWorkerPool.init();
         ptr.debugger_state = DebuggerState{};
+        ptr.profiler_state = ProfilerState{};
+        ptr.pending_script_event_count = 0;
+        ptr.script_event_storage_used = 0;
         ptr.screencast_handler = ScreencastHandler.init();
         ptr.resource_store = ResourceStore.init();
         ptr.facade = KitesurfFacade{};
@@ -2893,23 +2926,118 @@ pub struct CdpPageSession {
         _.ctx.drainJobs();
     }
 
+    pub fn pollScriptEvents(*_, out_events: []CdpEvent): usize {
+        const count = @min(_.pending_script_event_count, out_events.len);
+        let i: usize = 0;
+        while (i < count) : (i += 1) {
+            out_events[i] = _.pending_script_events[i];
+        }
+        if (count < _.pending_script_event_count) {
+            const remaining = _.pending_script_event_count - count;
+            let r: usize = 0;
+            while (r < remaining) : (r += 1) {
+                _.pending_script_events[r] = _.pending_script_events[count + r];
+            }
+            _.pending_script_event_count = remaining;
+        } else {
+            _.pending_script_event_count = 0;
+            _.script_event_storage_used = 0;
+        }
+        return count;
+    }
+
+    pub fn registerAndEmitScript(
+        *_,
+        code: []const u8,
+        url: []const u8,
+        is_module: bool,
+        is_eval: bool,
+        is_internal: bool,
+        sid_out: []u8,
+        eff_url_out: []u8,
+    ): []const u8 {
+        let surl_buf: [512]u8 = [0; 512];
+        const parsed_cstr = extractSourceUrl(code, &surl_buf);
+        const parsed_slice = std.mem.span(parsed_cstr);
+        const has_parsed_surl = !std.mem.eql(u8, parsed_slice, "<eval>");
+        const raw_eff_url: []const u8 = if (has_parsed_surl) parsed_slice else url;
+        const u_len = @min(raw_eff_url.len, eff_url_out.len);
+        if (u_len > 0) @memcpy(eff_url_out[0..u_len], raw_eff_url[0..u_len]);
+        const eff_url = eff_url_out[0..u_len];
+
+        const sid_num = _.debugger_state.next_script_id;
+        _.debugger_state.next_script_id += 1;
+        const sid = std.fmt.bufPrint(sid_out, "cs:{d}", .{sid_num}) catch "cs:1";
+
+        let hash_buf: [8]u8 = [0; 8];
+        let meta = makeCompiledScriptMeta(sid, code, eff_url, is_module, &hash_buf);
+        meta.is_eval = is_eval;
+        meta.is_internal = is_internal;
+        meta.raw_source_len = code.len;
+        meta.hasSourceURL = has_parsed_surl || eff_url.len > 0;
+        * = _.debugger_state.addScript(meta);
+
+        if ((_.debugger_state.enabled || _.profiler_state.precise_active) &&
+            _.pending_script_event_count < _.pending_script_events.len)
+        {
+            const chunk_cap: usize = 512;
+            if (_.script_event_storage_used + chunk_cap <= _.script_event_storage.len) {
+                const dst_buf = _.script_event_storage[_.script_event_storage_used .. _.script_event_storage_used + chunk_cap];
+                _.script_event_storage_used += chunk_cap;
+                if (stored := _.debugger_state.getScript(sid)) {
+                    _.pending_script_events[_.pending_script_event_count] = emitScriptParsedEvent(dst_buf, stored, _.frame_id);
+                    _.pending_script_event_count += 1;
+                }
+            }
+        }
+        return sid;
+    }
+
+    pub fn prepareScriptForEval(
+        *_,
+        code: []const u8,
+        url: []const u8,
+        is_module: bool,
+        is_eval: bool,
+        is_internal: bool,
+        out_inst_buf: *([]u8)?,
+    ): []const u8 {
+        out_inst_buf.* = null;
+        if (!_.debugger_state.enabled && !_.profiler_state.precise_active) {
+            return code;
+        }
+        let sid_buf: [32]u8 = [0; 32];
+        let eff_url_buf: [512]u8 = [0; 512];
+        const sid = _.registerAndEmitScript(code, url, is_module, is_eval, is_internal, &sid_buf, &eff_url_buf);
+        let eff_url_len: usize = 0;
+        while (eff_url_len < eff_url_buf.len && eff_url_buf[eff_url_len] != 0) : (eff_url_len += 1) {}
+        if (_.profiler_state.precise_active && !is_internal) {
+            return _.profiler_state.instrumentScript(sid, eff_url_buf[0..eff_url_len], code, is_eval, is_internal, out_inst_buf);
+        }
+        return code;
+    }
+
     pub fn executeModuleScript(*_, code: []const u8, mod_url: []const u8, script_nid: usize, has_src: bool) {
         if (_.script_execution_disabled) return;
+        let inst_buf: ([]u8)? = null;
+        defer if (ib := inst_buf) std.heap.c_allocator.free(ib);
+        const exec_code = _.prepareScriptForEval(code, mod_url, true, false, false, &inst_buf);
+
         let url_buf: [1024]u8 = [0; 1024];
         const ulen = @min(mod_url.len, url_buf.len - 1);
         @memcpy(url_buf[0..ulen], mod_url[0..ulen]);
         url_buf[ulen] = 0;
 
-        let code_z = std.heap.c_allocator.alloc(u8, code.len + 1) catch return;
+        let code_z = std.heap.c_allocator.alloc(u8, exec_code.len + 1) catch return;
         defer std.heap.c_allocator.free(code_z);
-        @memcpy(code_z[0..code.len], code);
-        code_z[code.len] = 0;
+        @memcpy(code_z[0..exec_code.len], exec_code);
+        code_z[exec_code.len] = 0;
 
         const clr_mod = _.ctx.eval("(function(){if(typeof document!=='undefined')document._currentScript=null;})()");
         _.ctx.freeValue(clr_mod);
 
         _.rt.resetReductions();
-        const compiled = JS_Eval(_.ctx.raw_ctx, code_z.ptr, code.len, unsafe { @ptrCast(&url_buf) }, 33);
+        const compiled = JS_Eval(_.ctx.raw_ctx, code_z.ptr, exec_code.len, unsafe { @ptrCast(&url_buf) }, 33);
         if (jsIsException(compiled)) {
             const exc = _.ctx.getException();
             _.pushExceptionEvent(exc);
@@ -2952,7 +3080,7 @@ pub struct CdpPageSession {
             if (item.is_module) {
                 _.executeModuleScript(item.code, item.url, item.script_nid, item.has_src);
             } else {
-                _.executeClassicScript(item.code, item.script_nid, item.has_src);
+                _.executeClassicScript(item.code, item.url, item.script_nid, item.has_src);
             }
             return !_.checkWindowStopped();
         }
@@ -2983,7 +3111,7 @@ pub struct CdpPageSession {
                 _.markModuleResolved(item.url);
                 _.executeModuleScript(code_buf[0..code_len], item.url, item.script_nid, item.has_src);
             } else {
-                _.executeClassicScript(code_buf[0..code_len], item.script_nid, item.has_src);
+                _.executeClassicScript(code_buf[0..code_len], item.url, item.script_nid, item.has_src);
             }
         } else if (item.has_src) {
             _.dispatchScriptEventByNid(item.script_nid, "error");
@@ -2991,7 +3119,7 @@ pub struct CdpPageSession {
         return !_.checkWindowStopped();
     }
 
-    pub fn executeClassicScript(*_, code: []const u8, script_nid: usize, has_src: bool) {
+    pub fn executeClassicScript(*_, code: []const u8, script_url: []const u8, script_nid: usize, has_src: bool) {
         if (_.script_execution_disabled) return;
         let cs_buf: [280]u8 = undefined;
         const cs_js = std.fmt.bufPrint(
@@ -3008,21 +3136,26 @@ pub struct CdpPageSession {
         const parsed_slice = std.mem.span(parsed_fname);
         let url_z_buf: [512]u8 = [0; 512];
         let fname: [*c]const u8 = parsed_fname;
-        if (std.mem.eql(u8, parsed_slice, "<eval>") && _.url.len > 0 && _.url.len < url_z_buf.len) {
-            @memcpy(url_z_buf[0.._.url.len], _.url);
-            url_z_buf[_.url.len] = 0;
+        const fallback_url = if (script_url.len > 0) script_url else _.url;
+        if (std.mem.eql(u8, parsed_slice, "<eval>") && fallback_url.len > 0 && fallback_url.len < url_z_buf.len) {
+            @memcpy(url_z_buf[0..fallback_url.len], fallback_url);
+            url_z_buf[fallback_url.len] = 0;
             fname = unsafe { @ptrCast(&url_z_buf) };
         }
-        let eval_code: []const u8 = code;
+        let inst_buf: ([]u8)? = null;
+        defer if (ib := inst_buf) std.heap.c_allocator.free(ib);
+        const prepared_code = _.prepareScriptForEval(code, fallback_url, false, false, false, &inst_buf);
+
+        let eval_code: []const u8 = prepared_code;
         let padded_buf: ([]u8)? = null;
         defer if (pb := padded_buf) std.heap.page_allocator.free(pb);
         if (!has_src && script_nid > 0 && script_nid < _.doc.nodes.items.len) {
             const line_off = @as(usize, _.doc.nodes.items[script_nid].source_line);
             if (line_off > 0 && line_off <= 10000) {
-                if (buf := std.heap.page_allocator.alloc(u8, line_off + code.len) catch null) {
+                if (buf := std.heap.page_allocator.alloc(u8, line_off + prepared_code.len) catch null) {
                     @memset(buf[0..line_off], '\n');
-                    if (code.len > 0) {
-                        @memcpy(buf[line_off..line_off + code.len], code);
+                    if (prepared_code.len > 0) {
+                        @memcpy(buf[line_off..line_off + prepared_code.len], prepared_code);
                     }
                     padded_buf = buf;
                     eval_code = buf;
@@ -3616,6 +3749,7 @@ pub struct CdpPageSession {
         const m = mountDom(&_.ctx, &_.doc, &_.layout, active_jar, _.extra_headers) catch return error.MountDomFailed;
         m.cookie_jar = active_jar;
         m.extra_headers = _.extra_headers;
+        m.setCovHooks(unsafe { @ptrCast(_) }, &sessionCovHitHook, &sessionOnEvalHook);
         if (_.has_opener) {
             const op_v = _.ctx.eval("window.opener = window.opener || { closed: false };");
             _.ctx.freeValue(op_v);
@@ -4868,7 +5002,7 @@ pub struct CdpPageSession {
                     } else if (is_module) {
                         _.executeModuleScript(code_buf[0..code_len], script_url, nid, has_src);
                     } else {
-                        _.executeClassicScript(code_buf[0..code_len], nid, has_src);
+                        _.executeClassicScript(code_buf[0..code_len], script_url, nid, has_src);
                     }
                     if (_.checkWindowStopped()) break;
                 } else if (has_src) {

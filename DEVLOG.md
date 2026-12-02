@@ -3905,3 +3905,7 @@
 ### Phase 1002 (2026-12-02)
 - **CDP `click` 接通 checkable 预激活与 `iframe` 导航 `_resourceType`**：`input.cp` `dispatchMouseDomEvent` 统一走 `__capsurf_runCheckableClickActivation`，解决直接点击 `<input type="checkbox">` 不翻转状态的问题；`html-classes.js` `handleIframeNavigation` 传入 `_resourceType: "document"`，使 `Fetch.requestPaused` 正确携带 `resourceType: "Document"` 与 `isNavigationRequest: true`。
 - **`CSSCoverage` 11/11 全绿与 `JSCoverage` 方案就绪**：`test_coverage.cp` #23 补齐前置页复位后，`CSSCoverage` 全套 **11/11** 通过；已完成 `debugger.cp` + `profiler.cp` 精确 JS 覆盖率统计方案，供 Phase 1003 实施。
+
+### Phase 1003 (2026-12-02)
+- **`JSCoverage` 词法区间扫描与非侵入插桩**：`profiler.cp` 在求值前对原始脚本建立顶层/函数/条件分支字节区间表并注入 `__capsurf_cov_hit(sid, range_idx)`，同时 `debugger.cp` 保存未插桩原始源码及 `raw_source_len` 供 `Debugger.getScriptSource` 返回，确保 `convertToDisjointRanges` 偏移与 V8 精确一致。
+- **跨导航清理定位**：确认 `coverage` #12 唯一剩余失败是因为 `profiler_state.scripts` 在导航至 `empty_url` 时未随执行上下文重建而清空，将在 Phase 1004 中一并清理达成 `pptr/suite_i` **38/38 (100% PASS)**。
