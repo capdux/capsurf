@@ -4062,3 +4062,6 @@
 
 ### Phase 1036: HTML `translate`/`blocking`/`popoverTargetElement` 与 `CDATASection` 序列化全绿
 - **HTML 全局/反射属性与片段序列化补齐**：在单次合批迭代中落地 `HTMLElement.translate`（规避 U+017F 非 ASCII 小写误判）、`HTMLLinkElement`/`HTMLScriptElement` `blocking`、`popoverTargetElement` 双向反射清理及 `CDATASection` 转义序列化，推动 9 项 `/html/` WPT 测试一次全部转绿。
+
+### Phase 1037: `HTMLLinkElement-disabled-006`、`HTMLStyleElement-load-event` 与 `ARIA`/`dataset` 隔离
+- **`<link>` `alternate` 样式隔离与 `load` 派发**：在 `getDynamicLinkOverrides` 补充 `alternate && !link._explicitlyEnabled` 过滤，使 `HTMLLinkElement-disabled-006` 1/1 转绿，并验证 `HTMLStyleElement-load-event` 1/1 全绿；同步补全 `Element.prototype.aria*` 43 项属性反射（`aria-attribute-reflection` 2/3）与 `dataset` `null` 命名空间隔离。

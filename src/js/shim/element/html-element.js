@@ -60,6 +60,7 @@ function getDatasetKeys(element) {
   const attrs = element && element.attributes ? element.attributes : [];
   for (let i = 0; i < attrs.length; i++) {
     const a = attrs[i];
+    if (a && a.namespaceURI != null) continue;
     const p = attrNameToDatasetProp(a && a.name);
     if (p !== null) keys.push(p);
   }
@@ -68,35 +69,39 @@ function getDatasetKeys(element) {
 
 function createDatasetProxy(element) {
   const target = Object.create(DOMStringMap.prototype);
+  const getNS = (k) => (typeof element.getAttributeNS === "function" ? element.getAttributeNS(null, k) : element.getAttribute(k));
+  const setNS = (k, v) => (typeof element.setAttributeNS === "function" ? element.setAttributeNS(null, k, v) : element.setAttribute(k, v));
+  const remNS = (k) => (typeof element.removeAttributeNS === "function" ? element.removeAttributeNS(null, k) : element.removeAttribute(k));
+  const hasNS = (k) => (typeof element.hasAttributeNS === "function" ? element.hasAttributeNS(null, k) : element.hasAttribute(k));
   return new Proxy(target, {
     get: function (_t, prop, receiver) {
       if (typeof prop !== "string") return Reflect.get(_t, prop, receiver);
-      if (prop in DOMStringMap.prototype && !element.hasAttribute("data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); }))) {
+      if (prop in DOMStringMap.prototype && !hasNS("data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); }))) {
         return Reflect.get(_t, prop, receiver);
       }
       if (/-[a-z]/.test(prop)) return undefined;
       const kebab = "data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-      const v = element.getAttribute(kebab);
+      const v = getNS(kebab);
       return v === null ? undefined : v;
     },
     set: function (_t, prop, value) {
       if (typeof prop !== "string") return true;
       const kebab = toDatasetAttrName(prop);
-      element.setAttribute(kebab, String(value));
+      setNS(kebab, String(value));
       return true;
     },
     deleteProperty: function (_t, prop) {
       if (typeof prop !== "string") return true;
       if (/-[a-z]/.test(prop)) return true;
       const kebab = "data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-      element.removeAttribute(kebab);
+      remNS(kebab);
       return true;
     },
     has: function (_t, prop) {
       if (typeof prop !== "string") return false;
       if (/-[a-z]/.test(prop)) return false;
       const kebab = "data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-      return element.hasAttribute(kebab) || (prop in DOMStringMap.prototype);
+      return hasNS(kebab) || (prop in DOMStringMap.prototype);
     },
     ownKeys: function () {
       return getDatasetKeys(element);
@@ -104,9 +109,9 @@ function createDatasetProxy(element) {
     getOwnPropertyDescriptor: function (_t, prop) {
       if (typeof prop !== "string" || /-[a-z]/.test(prop)) return undefined;
       const kebab = "data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-      if (!element.hasAttribute(kebab)) return undefined;
+      if (!hasNS(kebab)) return undefined;
       return {
-        value: element.getAttribute(kebab),
+        value: getNS(kebab),
         writable: true,
         enumerable: true,
         configurable: true,

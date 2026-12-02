@@ -5172,3 +5172,10 @@
 - `src/js/shim/element/forms/button.js`, `src/js/shim/element/forms/input.js`, `src/js/shim/element/element.js`: 实现 `popoverTargetElement` 与 `popovertarget` 内容属性双向反射同步。
 - `src/js/shim/parser.js`, `src/js/shim/node-base.js`: `serializeHtmlNode` 与 `Element.prototype.innerHTML` 支持 HTML 文档下 `CDATASection (nodeType === 4)` 文本转义序列化。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 290 chunks。
+
+## Phase 1037 (2026-12-03)
+- `src/js/shim/cssom.js`: `getDynamicLinkOverrides` 跳过未显式启用的 `alternate` 样式表。
+- `src/js/shim/window.js`, `src/js/shim/node-base.js`: `dispatchLifecycleNow` 为初始 `<link rel="stylesheet">` 派发 `load`/`error` 并同步 `_linkLoadDispatched` 去重。
+- `src/js/shim/element/element.js`: 新增 43 个 `Element.prototype.aria*` 字符串反射属性及 `ariaActiveDescendantElement`/`aria*Elements` 元素引用反射。
+- `src/js/shim/element/html-element.js`: `getDatasetKeys`/`createDatasetProxy` 改用 `getAttributeNS`/`setAttributeNS`/`removeAttributeNS`/`hasAttributeNS(null, ...)` 隔离命名空间属性。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 291 chunks。

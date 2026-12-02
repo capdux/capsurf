@@ -19322,6 +19322,39 @@ const CSS_TYPED_OM_GLOBALS = {
             stEl.dispatchEvent(stEv);
           }
         }
+        const links = global.document.querySelectorAll("link");
+        for (let i = 0; i < links.length; i++) {
+          const lk = links[i];
+          if (!lk || lk._linkLoadDispatched) continue;
+          const relRaw = (lk.getAttribute && lk.getAttribute("rel")) || "";
+          const rels = String(relRaw).trim().toLowerCase().split(/\s+/);
+          const href = (lk.getAttribute && lk.getAttribute("href")) || "";
+          const isDis = lk.hasAttribute ? lk.hasAttribute("disabled") : Boolean(lk.disabled);
+          if (rels.indexOf("stylesheet") === -1 || !href || isDis) continue;
+          lk._linkLoadDispatched = true;
+          let isErr = false;
+          try {
+            const sh = lk.sheet;
+            if (sh && typeof sh._syncFromOwner === "function") {
+              sh._syncFromOwner();
+              if (lk.hasAttribute && lk.hasAttribute("crossorigin") && !sh._originClean) {
+                isErr = true;
+              }
+            }
+          } catch (e) {}
+          const evName = isErr ? "error" : "load";
+          const attrName = isErr ? "onerror" : "onload";
+          const fnAttr = lk.getAttribute ? lk.getAttribute(attrName) : null;
+          if (typeof fnAttr === "string" && fnAttr.length > 0 && typeof lk[attrName] !== "function") {
+            try { lk[attrName] = new Function("event", fnAttr); } catch (e) {}
+          }
+          const lkEv = new NativeEvent(evName, { bubbles: false, cancelable: false });
+          if (typeof global.__capsurf_dispatchTrustedEvent === "function") {
+            global.__capsurf_dispatchTrustedEvent(lk, lkEv);
+          } else if (typeof lk.dispatchEvent === "function") {
+            lk.dispatchEvent(lkEv);
+          }
+        }
       }
     } catch (e) {}
     try {

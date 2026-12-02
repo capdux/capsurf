@@ -19459,6 +19459,7 @@
         if (link.disabled || (link.hasAttribute && link.hasAttribute("disabled"))) continue;
         const rel = String(link.getAttribute("rel") || "").trim().toLowerCase().split(/\s+/);
         if (!rel.includes("stylesheet")) continue;
+        if (rel.includes("alternate") && !link._explicitlyEnabled) continue;
         const mediaAttr = link.getAttribute("media");
         if (!evalLinkMediaMatchesScreen(mediaAttr)) continue;
         const sheet = link.sheet;
@@ -20454,6 +20455,7 @@
       const href = (nativeGetAttr ? nativeGetAttr.call(node, "href") : node.href) || "";
       const isDisabled = nativeHasAttr ? nativeHasAttr.call(node, "disabled") : Boolean(node.disabled);
       if (rels.indexOf("stylesheet") !== -1 && href && !isDisabled) {
+        node._linkLoadDispatched = true;
         Promise.resolve().then(function () {
           if (!node.isConnected) return;
           const stillDisabled = nativeHasAttr ? nativeHasAttr.call(node, "disabled") : Boolean(node.disabled);
@@ -26238,6 +26240,9 @@
       if (key === "popovertarget" && !this._settingPopoverTarget) {
         this._popoverTargetExplicit = null;
       }
+      if (key.startsWith("aria-") && !this._settingAriaRef) {
+        if (this._ariaExplicitMap) this._ariaExplicitMap.delete(key);
+      }
       const val = String(value);
       if ((key === "class" || key === "style") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
         globalThis.__capsurf_ensureBeforeChangeSnapshot(this);
@@ -26361,6 +26366,9 @@
       const key = isHtml ? String(name).toLowerCase() : String(name);
       if (key === "popovertarget" && !this._settingPopoverTarget) {
         this._popoverTargetExplicit = null;
+      }
+      if (key.startsWith("aria-") && !this._settingAriaRef) {
+        if (this._ariaExplicitMap) this._ariaExplicitMap.delete(key);
       }
       if ((key === "class" || key === "style") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
         globalThis.__capsurf_ensureBeforeChangeSnapshot(this);
@@ -26499,6 +26507,9 @@
       if (key === "popovertarget" && !this._settingPopoverTarget) {
         this._popoverTargetExplicit = null;
       }
+      if (key.startsWith("aria-") && !this._settingAriaRef) {
+        if (this._ariaExplicitMap) this._ariaExplicitMap.delete(key);
+      }
       if (!this._attrs) this._syncAttrs();
       if (this._attrList) {
         for (let i = 0; i < this._attrList.length; i++) {
@@ -26541,6 +26552,9 @@
       const key = isHtml ? String(name).toLowerCase() : String(name);
       if (key === "popovertarget" && !this._settingPopoverTarget) {
         this._popoverTargetExplicit = null;
+      }
+      if (key.startsWith("aria-") && !this._settingAriaRef) {
+        if (this._ariaExplicitMap) this._ariaExplicitMap.delete(key);
       }
       if (!this._attrs) this._syncAttrs();
       if (this._attrList) {
@@ -27315,6 +27329,141 @@
             if (typeof this.removeAttribute === "function") this.removeAttribute("role");
           } else {
             if (typeof this.setAttribute === "function") this.setAttribute("role", String(v));
+          }
+        },
+        configurable: true,
+      });
+    }
+
+    const ARIA_STRING_PROPS = [
+      "ariaActiveDescendant", "ariaAtomic", "ariaAutoComplete", "ariaBrailleLabel",
+      "ariaBrailleRoleDescription", "ariaBusy", "ariaChecked", "ariaColCount",
+      "ariaColIndex", "ariaColIndexText", "ariaColSpan", "ariaCurrent",
+      "ariaDescription", "ariaDisabled", "ariaExpanded", "ariaHasPopup",
+      "ariaHidden", "ariaInvalid", "ariaKeyShortcuts", "ariaLabel",
+      "ariaLevel", "ariaLive", "ariaModal", "ariaMultiLine",
+      "ariaMultiSelectable", "ariaOrientation", "ariaPlaceholder", "ariaPosInSet",
+      "ariaPressed", "ariaReadOnly", "ariaRelevant", "ariaRequired",
+      "ariaRoleDescription", "ariaRowCount", "ariaRowIndex", "ariaRowIndexText",
+      "ariaRowSpan", "ariaSelected", "ariaSetSize", "ariaSort",
+      "ariaValueMax", "ariaValueMin", "ariaValueNow", "ariaValueText"
+    ];
+    for (let i = 0; i < ARIA_STRING_PROPS.length; i++) {
+      const prop = ARIA_STRING_PROPS[i];
+      if (prop in proto) continue;
+      const attr = "aria-" + prop.slice(4).toLowerCase();
+      Object.defineProperty(proto, prop, {
+        get: function () {
+          return typeof this.getAttribute === "function" ? this.getAttribute(attr) : null;
+        },
+        set: function (v) {
+          if (v === null || v === undefined) {
+            if (typeof this.removeAttribute === "function") this.removeAttribute(attr);
+          } else {
+            if (typeof this.setAttribute === "function") this.setAttribute(attr, String(v));
+          }
+        },
+        configurable: true,
+      });
+    }
+
+    if (!("ariaActiveDescendantElement" in proto)) {
+      Object.defineProperty(proto, "ariaActiveDescendantElement", {
+        get: function () {
+          const exp = this._ariaExplicitMap ? this._ariaExplicitMap.get("aria-activedescendant") : undefined;
+          if (exp !== undefined) {
+            if (exp === null) return null;
+            if (typeof this.getRootNode === "function" && typeof exp.getRootNode === "function" && this.getRootNode() === exp.getRootNode()) {
+              return exp;
+            }
+            return null;
+          }
+          const id = this.getAttribute ? this.getAttribute("aria-activedescendant") : null;
+          if (!id) return null;
+          const root = typeof this.getRootNode === "function" ? this.getRootNode() : this.ownerDocument;
+          return (root && typeof root.getElementById === "function") ? (root.getElementById(id.trim()) || null) : null;
+        },
+        set: function (v) {
+          if (v === null || v === undefined) {
+            if (this._ariaExplicitMap) this._ariaExplicitMap.delete("aria-activedescendant");
+            if (this.removeAttribute) {
+              this._settingAriaRef = true;
+              try { this.removeAttribute("aria-activedescendant"); } finally { this._settingAriaRef = false; }
+            }
+            return;
+          }
+          if (typeof Element === "function" && !(v instanceof Element)) {
+            throw new TypeError("Failed to set 'ariaActiveDescendantElement': value is not an Element.");
+          }
+          if (!this._ariaExplicitMap) this._ariaExplicitMap = new Map();
+          this._ariaExplicitMap.set("aria-activedescendant", v);
+          if (this.setAttribute) {
+            this._settingAriaRef = true;
+            try { this.setAttribute("aria-activedescendant", ""); } finally { this._settingAriaRef = false; }
+          }
+        },
+        configurable: true,
+      });
+    }
+
+    const ARIA_ELEMENTS_PROPS = [
+      ["ariaControlsElements", "aria-controls"],
+      ["ariaDescribedByElements", "aria-describedby"],
+      ["ariaDetailsElements", "aria-details"],
+      ["ariaErrorMessageElements", "aria-errormessage"],
+      ["ariaFlowToElements", "aria-flowto"],
+      ["ariaLabelledByElements", "aria-labelledby"],
+      ["ariaOwnsElements", "aria-owns"],
+    ];
+    for (let i = 0; i < ARIA_ELEMENTS_PROPS.length; i++) {
+      const [prop, attr] = ARIA_ELEMENTS_PROPS[i];
+      if (prop in proto) continue;
+      Object.defineProperty(proto, prop, {
+        get: function () {
+          const exp = this._ariaExplicitMap ? this._ariaExplicitMap.get(attr) : undefined;
+          if (exp !== undefined) {
+            if (exp === null) return null;
+            const selfRoot = typeof this.getRootNode === "function" ? this.getRootNode() : null;
+            const out = [];
+            for (let j = 0; j < exp.length; j++) {
+              const el = exp[j];
+              if (el && (!selfRoot || (typeof el.getRootNode === "function" && el.getRootNode() === selfRoot))) {
+                out.push(el);
+              }
+            }
+            return out;
+          }
+          const raw = this.getAttribute ? this.getAttribute(attr) : null;
+          if (raw === null) return null;
+          const ids = String(raw).trim().split(/\s+/).filter(Boolean);
+          const root = typeof this.getRootNode === "function" ? this.getRootNode() : this.ownerDocument;
+          const out = [];
+          for (let j = 0; j < ids.length; j++) {
+            const hit = (root && typeof root.getElementById === "function") ? root.getElementById(ids[j]) : null;
+            if (hit) out.push(hit);
+          }
+          return out;
+        },
+        set: function (v) {
+          if (v === null || v === undefined) {
+            if (this._ariaExplicitMap) this._ariaExplicitMap.delete(attr);
+            if (this.removeAttribute) {
+              this._settingAriaRef = true;
+              try { this.removeAttribute(attr); } finally { this._settingAriaRef = false; }
+            }
+            return;
+          }
+          const arr = Array.from(v);
+          for (let j = 0; j < arr.length; j++) {
+            if (typeof Element === "function" && !(arr[j] instanceof Element)) {
+              throw new TypeError("Failed to set '" + prop + "': item is not an Element.");
+            }
+          }
+          if (!this._ariaExplicitMap) this._ariaExplicitMap = new Map();
+          this._ariaExplicitMap.set(attr, arr);
+          if (this.setAttribute) {
+            this._settingAriaRef = true;
+            try { this.setAttribute(attr, ""); } finally { this._settingAriaRef = false; }
           }
         },
         configurable: true,
@@ -29348,6 +29497,7 @@
     const attrs = element && element.attributes ? element.attributes : [];
     for (let i = 0; i < attrs.length; i++) {
       const a = attrs[i];
+      if (a && a.namespaceURI != null) continue;
       const p = attrNameToDatasetProp(a && a.name);
       if (p !== null) keys.push(p);
     }
@@ -29356,35 +29506,39 @@
 
   function createDatasetProxy(element) {
     const target = Object.create(DOMStringMap.prototype);
+    const getNS = (k) => (typeof element.getAttributeNS === "function" ? element.getAttributeNS(null, k) : element.getAttribute(k));
+    const setNS = (k, v) => (typeof element.setAttributeNS === "function" ? element.setAttributeNS(null, k, v) : element.setAttribute(k, v));
+    const remNS = (k) => (typeof element.removeAttributeNS === "function" ? element.removeAttributeNS(null, k) : element.removeAttribute(k));
+    const hasNS = (k) => (typeof element.hasAttributeNS === "function" ? element.hasAttributeNS(null, k) : element.hasAttribute(k));
     return new Proxy(target, {
       get: function (_t, prop, receiver) {
         if (typeof prop !== "string") return Reflect.get(_t, prop, receiver);
-        if (prop in DOMStringMap.prototype && !element.hasAttribute("data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); }))) {
+        if (prop in DOMStringMap.prototype && !hasNS("data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); }))) {
           return Reflect.get(_t, prop, receiver);
         }
         if (/-[a-z]/.test(prop)) return undefined;
         const kebab = "data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-        const v = element.getAttribute(kebab);
+        const v = getNS(kebab);
         return v === null ? undefined : v;
       },
       set: function (_t, prop, value) {
         if (typeof prop !== "string") return true;
         const kebab = toDatasetAttrName(prop);
-        element.setAttribute(kebab, String(value));
+        setNS(kebab, String(value));
         return true;
       },
       deleteProperty: function (_t, prop) {
         if (typeof prop !== "string") return true;
         if (/-[a-z]/.test(prop)) return true;
         const kebab = "data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-        element.removeAttribute(kebab);
+        remNS(kebab);
         return true;
       },
       has: function (_t, prop) {
         if (typeof prop !== "string") return false;
         if (/-[a-z]/.test(prop)) return false;
         const kebab = "data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-        return element.hasAttribute(kebab) || (prop in DOMStringMap.prototype);
+        return hasNS(kebab) || (prop in DOMStringMap.prototype);
       },
       ownKeys: function () {
         return getDatasetKeys(element);
@@ -29392,9 +29546,9 @@
       getOwnPropertyDescriptor: function (_t, prop) {
         if (typeof prop !== "string" || /-[a-z]/.test(prop)) return undefined;
         const kebab = "data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-        if (!element.hasAttribute(kebab)) return undefined;
+        if (!hasNS(kebab)) return undefined;
         return {
-          value: element.getAttribute(kebab),
+          value: getNS(kebab),
           writable: true,
           enumerable: true,
           configurable: true,
@@ -72508,6 +72662,39 @@
               global.__capsurf_dispatchTrustedEvent(stEl, stEv);
             } else if (typeof stEl.dispatchEvent === "function") {
               stEl.dispatchEvent(stEv);
+            }
+          }
+          const links = global.document.querySelectorAll("link");
+          for (let i = 0; i < links.length; i++) {
+            const lk = links[i];
+            if (!lk || lk._linkLoadDispatched) continue;
+            const relRaw = (lk.getAttribute && lk.getAttribute("rel")) || "";
+            const rels = String(relRaw).trim().toLowerCase().split(/\s+/);
+            const href = (lk.getAttribute && lk.getAttribute("href")) || "";
+            const isDis = lk.hasAttribute ? lk.hasAttribute("disabled") : Boolean(lk.disabled);
+            if (rels.indexOf("stylesheet") === -1 || !href || isDis) continue;
+            lk._linkLoadDispatched = true;
+            let isErr = false;
+            try {
+              const sh = lk.sheet;
+              if (sh && typeof sh._syncFromOwner === "function") {
+                sh._syncFromOwner();
+                if (lk.hasAttribute && lk.hasAttribute("crossorigin") && !sh._originClean) {
+                  isErr = true;
+                }
+              }
+            } catch (e) {}
+            const evName = isErr ? "error" : "load";
+            const attrName = isErr ? "onerror" : "onload";
+            const fnAttr = lk.getAttribute ? lk.getAttribute(attrName) : null;
+            if (typeof fnAttr === "string" && fnAttr.length > 0 && typeof lk[attrName] !== "function") {
+              try { lk[attrName] = new Function("event", fnAttr); } catch (e) {}
+            }
+            const lkEv = new NativeEvent(evName, { bubbles: false, cancelable: false });
+            if (typeof global.__capsurf_dispatchTrustedEvent === "function") {
+              global.__capsurf_dispatchTrustedEvent(lk, lkEv);
+            } else if (typeof lk.dispatchEvent === "function") {
+              lk.dispatchEvent(lkEv);
             }
           }
         }

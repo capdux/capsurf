@@ -681,6 +681,7 @@ function executeConnectedScripts(node) {
     const href = (nativeGetAttr ? nativeGetAttr.call(node, "href") : node.href) || "";
     const isDisabled = nativeHasAttr ? nativeHasAttr.call(node, "disabled") : Boolean(node.disabled);
     if (rels.indexOf("stylesheet") !== -1 && href && !isDisabled) {
+      node._linkLoadDispatched = true;
       Promise.resolve().then(function () {
         if (!node.isConnected) return;
         const stillDisabled = nativeHasAttr ? nativeHasAttr.call(node, "disabled") : Boolean(node.disabled);

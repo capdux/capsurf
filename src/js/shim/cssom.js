@@ -14321,6 +14321,7 @@
       if (link.disabled || (link.hasAttribute && link.hasAttribute("disabled"))) continue;
       const rel = String(link.getAttribute("rel") || "").trim().toLowerCase().split(/\s+/);
       if (!rel.includes("stylesheet")) continue;
+      if (rel.includes("alternate") && !link._explicitlyEnabled) continue;
       const mediaAttr = link.getAttribute("media");
       if (!evalLinkMediaMatchesScreen(mediaAttr)) continue;
       const sheet = link.sheet;

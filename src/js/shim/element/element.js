@@ -1554,6 +1554,9 @@ function installElementExtensions(proto) {
     if (key === "popovertarget" && !this._settingPopoverTarget) {
       this._popoverTargetExplicit = null;
     }
+    if (key.startsWith("aria-") && !this._settingAriaRef) {
+      if (this._ariaExplicitMap) this._ariaExplicitMap.delete(key);
+    }
     const val = String(value);
     if ((key === "class" || key === "style") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
       globalThis.__capsurf_ensureBeforeChangeSnapshot(this);
@@ -1677,6 +1680,9 @@ function installElementExtensions(proto) {
     const key = isHtml ? String(name).toLowerCase() : String(name);
     if (key === "popovertarget" && !this._settingPopoverTarget) {
       this._popoverTargetExplicit = null;
+    }
+    if (key.startsWith("aria-") && !this._settingAriaRef) {
+      if (this._ariaExplicitMap) this._ariaExplicitMap.delete(key);
     }
     if ((key === "class" || key === "style") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
       globalThis.__capsurf_ensureBeforeChangeSnapshot(this);
@@ -1815,6 +1821,9 @@ function installElementExtensions(proto) {
     if (key === "popovertarget" && !this._settingPopoverTarget) {
       this._popoverTargetExplicit = null;
     }
+    if (key.startsWith("aria-") && !this._settingAriaRef) {
+      if (this._ariaExplicitMap) this._ariaExplicitMap.delete(key);
+    }
     if (!this._attrs) this._syncAttrs();
     if (this._attrList) {
       for (let i = 0; i < this._attrList.length; i++) {
@@ -1857,6 +1866,9 @@ function installElementExtensions(proto) {
     const key = isHtml ? String(name).toLowerCase() : String(name);
     if (key === "popovertarget" && !this._settingPopoverTarget) {
       this._popoverTargetExplicit = null;
+    }
+    if (key.startsWith("aria-") && !this._settingAriaRef) {
+      if (this._ariaExplicitMap) this._ariaExplicitMap.delete(key);
     }
     if (!this._attrs) this._syncAttrs();
     if (this._attrList) {
@@ -2631,6 +2643,141 @@ function installElementExtensions(proto) {
           if (typeof this.removeAttribute === "function") this.removeAttribute("role");
         } else {
           if (typeof this.setAttribute === "function") this.setAttribute("role", String(v));
+        }
+      },
+      configurable: true,
+    });
+  }
+
+  const ARIA_STRING_PROPS = [
+    "ariaActiveDescendant", "ariaAtomic", "ariaAutoComplete", "ariaBrailleLabel",
+    "ariaBrailleRoleDescription", "ariaBusy", "ariaChecked", "ariaColCount",
+    "ariaColIndex", "ariaColIndexText", "ariaColSpan", "ariaCurrent",
+    "ariaDescription", "ariaDisabled", "ariaExpanded", "ariaHasPopup",
+    "ariaHidden", "ariaInvalid", "ariaKeyShortcuts", "ariaLabel",
+    "ariaLevel", "ariaLive", "ariaModal", "ariaMultiLine",
+    "ariaMultiSelectable", "ariaOrientation", "ariaPlaceholder", "ariaPosInSet",
+    "ariaPressed", "ariaReadOnly", "ariaRelevant", "ariaRequired",
+    "ariaRoleDescription", "ariaRowCount", "ariaRowIndex", "ariaRowIndexText",
+    "ariaRowSpan", "ariaSelected", "ariaSetSize", "ariaSort",
+    "ariaValueMax", "ariaValueMin", "ariaValueNow", "ariaValueText"
+  ];
+  for (let i = 0; i < ARIA_STRING_PROPS.length; i++) {
+    const prop = ARIA_STRING_PROPS[i];
+    if (prop in proto) continue;
+    const attr = "aria-" + prop.slice(4).toLowerCase();
+    Object.defineProperty(proto, prop, {
+      get: function () {
+        return typeof this.getAttribute === "function" ? this.getAttribute(attr) : null;
+      },
+      set: function (v) {
+        if (v === null || v === undefined) {
+          if (typeof this.removeAttribute === "function") this.removeAttribute(attr);
+        } else {
+          if (typeof this.setAttribute === "function") this.setAttribute(attr, String(v));
+        }
+      },
+      configurable: true,
+    });
+  }
+
+  if (!("ariaActiveDescendantElement" in proto)) {
+    Object.defineProperty(proto, "ariaActiveDescendantElement", {
+      get: function () {
+        const exp = this._ariaExplicitMap ? this._ariaExplicitMap.get("aria-activedescendant") : undefined;
+        if (exp !== undefined) {
+          if (exp === null) return null;
+          if (typeof this.getRootNode === "function" && typeof exp.getRootNode === "function" && this.getRootNode() === exp.getRootNode()) {
+            return exp;
+          }
+          return null;
+        }
+        const id = this.getAttribute ? this.getAttribute("aria-activedescendant") : null;
+        if (!id) return null;
+        const root = typeof this.getRootNode === "function" ? this.getRootNode() : this.ownerDocument;
+        return (root && typeof root.getElementById === "function") ? (root.getElementById(id.trim()) || null) : null;
+      },
+      set: function (v) {
+        if (v === null || v === undefined) {
+          if (this._ariaExplicitMap) this._ariaExplicitMap.delete("aria-activedescendant");
+          if (this.removeAttribute) {
+            this._settingAriaRef = true;
+            try { this.removeAttribute("aria-activedescendant"); } finally { this._settingAriaRef = false; }
+          }
+          return;
+        }
+        if (typeof Element === "function" && !(v instanceof Element)) {
+          throw new TypeError("Failed to set 'ariaActiveDescendantElement': value is not an Element.");
+        }
+        if (!this._ariaExplicitMap) this._ariaExplicitMap = new Map();
+        this._ariaExplicitMap.set("aria-activedescendant", v);
+        if (this.setAttribute) {
+          this._settingAriaRef = true;
+          try { this.setAttribute("aria-activedescendant", ""); } finally { this._settingAriaRef = false; }
+        }
+      },
+      configurable: true,
+    });
+  }
+
+  const ARIA_ELEMENTS_PROPS = [
+    ["ariaControlsElements", "aria-controls"],
+    ["ariaDescribedByElements", "aria-describedby"],
+    ["ariaDetailsElements", "aria-details"],
+    ["ariaErrorMessageElements", "aria-errormessage"],
+    ["ariaFlowToElements", "aria-flowto"],
+    ["ariaLabelledByElements", "aria-labelledby"],
+    ["ariaOwnsElements", "aria-owns"],
+  ];
+  for (let i = 0; i < ARIA_ELEMENTS_PROPS.length; i++) {
+    const [prop, attr] = ARIA_ELEMENTS_PROPS[i];
+    if (prop in proto) continue;
+    Object.defineProperty(proto, prop, {
+      get: function () {
+        const exp = this._ariaExplicitMap ? this._ariaExplicitMap.get(attr) : undefined;
+        if (exp !== undefined) {
+          if (exp === null) return null;
+          const selfRoot = typeof this.getRootNode === "function" ? this.getRootNode() : null;
+          const out = [];
+          for (let j = 0; j < exp.length; j++) {
+            const el = exp[j];
+            if (el && (!selfRoot || (typeof el.getRootNode === "function" && el.getRootNode() === selfRoot))) {
+              out.push(el);
+            }
+          }
+          return out;
+        }
+        const raw = this.getAttribute ? this.getAttribute(attr) : null;
+        if (raw === null) return null;
+        const ids = String(raw).trim().split(/\s+/).filter(Boolean);
+        const root = typeof this.getRootNode === "function" ? this.getRootNode() : this.ownerDocument;
+        const out = [];
+        for (let j = 0; j < ids.length; j++) {
+          const hit = (root && typeof root.getElementById === "function") ? root.getElementById(ids[j]) : null;
+          if (hit) out.push(hit);
+        }
+        return out;
+      },
+      set: function (v) {
+        if (v === null || v === undefined) {
+          if (this._ariaExplicitMap) this._ariaExplicitMap.delete(attr);
+          if (this.removeAttribute) {
+            this._settingAriaRef = true;
+            try { this.removeAttribute(attr); } finally { this._settingAriaRef = false; }
+          }
+          return;
+        }
+        const arr = Array.from(v);
+        for (let j = 0; j < arr.length; j++) {
+          if (typeof Element === "function" && !(arr[j] instanceof Element)) {
+            throw new TypeError("Failed to set '" + prop + "': item is not an Element.");
+          }
+        }
+        if (!this._ariaExplicitMap) this._ariaExplicitMap = new Map();
+        this._ariaExplicitMap.set(attr, arr);
+        if (this.setAttribute) {
+          this._settingAriaRef = true;
+          try { this.setAttribute(attr, ""); } finally { this._settingAriaRef = false; }
         }
       },
       configurable: true,
