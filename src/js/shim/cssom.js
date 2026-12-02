@@ -242,17 +242,26 @@
       }
       if (fn === "color-mix") {
         const parts = splitTopLevelComma(inner);
-        if (parts.length !== 3 || !/^in\s+/i.test(parts[0].trim())) return false;
-        const spToks = splitCssTokens(parts[0].trim().slice(3).trim().toLowerCase());
-        if (spToks.length === 0) return false;
-        const sp = spToks[0];
-        const RECT_SP = new Set(["srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "lab", "oklab", "xyz", "xyz-d50", "xyz-d65"]);
-        const POLAR_SP = new Set(["hsl", "hwb", "lch", "oklch"]);
-        const HUE_METHODS = new Set(["shorter", "longer", "increasing", "decreasing"]);
-        if (RECT_SP.has(sp)) {
-          if (spToks.length !== 1) return false;
-        } else if (POLAR_SP.has(sp)) {
-          if (spToks.length !== 1 && !(spToks.length === 3 && HUE_METHODS.has(spToks[1]) && spToks[2] === "hue")) return false;
+        let c1Str = null, c2Str = null;
+        if (parts.length === 3 && /^in\s+/i.test(parts[0].trim())) {
+          const spToks = splitCssTokens(parts[0].trim().slice(3).trim().toLowerCase());
+          if (spToks.length === 0) return false;
+          const sp = spToks[0];
+          const RECT_SP = new Set(["srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "lab", "oklab", "xyz", "xyz-d50", "xyz-d65"]);
+          const POLAR_SP = new Set(["hsl", "hwb", "lch", "oklch"]);
+          const HUE_METHODS = new Set(["shorter", "longer", "increasing", "decreasing"]);
+          if (RECT_SP.has(sp)) {
+            if (spToks.length !== 1) return false;
+          } else if (POLAR_SP.has(sp)) {
+            if (spToks.length !== 1 && !(spToks.length === 3 && HUE_METHODS.has(spToks[1]) && spToks[2] === "hue")) return false;
+          } else {
+            return false;
+          }
+          c1Str = parts[1];
+          c2Str = parts[2];
+        } else if (parts.length === 2 && !/^in\s+/i.test(parts[0].trim())) {
+          c1Str = parts[0];
+          c2Str = parts[1];
         } else {
           return false;
         }
@@ -276,7 +285,7 @@
           }
           return { ok: false };
         };
-        const c1 = parseMixCheck(parts[1]), c2 = parseMixCheck(parts[2]);
+        const c1 = parseMixCheck(c1Str), c2 = parseMixCheck(c2Str);
         if (!c1.ok || !c2.ok) return false;
         if (c1.pct !== null && c2.pct !== null && c1.pct + c2.pct === 0) return false;
         return true;
@@ -8929,6 +8938,7 @@
     return m != null ? m : null;
   };
   MediaList.prototype.appendMedium = function (medium) {
+    if (arguments.length < 1) throw new TypeError("1 argument required");
     const st = _mediaListState.get(this);
     if (!st) return;
     const m = String(medium).trim();
@@ -8939,16 +8949,18 @@
     }
   };
   MediaList.prototype.deleteMedium = function (medium) {
+    if (arguments.length < 1) throw new TypeError("1 argument required");
     const st = _mediaListState.get(this);
     if (!st) return;
     const idx = st.media.indexOf(String(medium).trim());
-    if (idx >= 0) {
-      const old = st.media.length;
-      st.media.splice(idx, 1);
-      for (let i = st.media.length; i < old; i++) delete this[i];
-      for (let i = 0; i < st.media.length; i++) this[i] = st.media[i];
-      this._notify();
+    if (idx < 0) {
+      throw new DOMException("Failed to delete '" + medium + "'.", "NotFoundError");
     }
+    const old = st.media.length;
+    st.media.splice(idx, 1);
+    for (let i = st.media.length; i < old; i++) delete this[i];
+    for (let i = 0; i < st.media.length; i++) this[i] = st.media[i];
+    this._notify();
   };
   MediaList.prototype.toString = function () { return this.mediaText; };
   MediaList.prototype[Symbol.iterator] = Array.prototype[Symbol.iterator];
@@ -11589,6 +11601,17 @@
       }
       actualOwner = null;
     }
+    let initMedia = "";
+    let initTitle = null;
+    if (actualOwner && actualOwner.nodeType === 1) {
+      if (typeof actualOwner.getAttribute === "function") {
+        initMedia = actualOwner.getAttribute("media") || "";
+        initTitle = actualOwner.getAttribute("title") || null;
+      }
+      if (typeof actualOwner.hasAttribute === "function" && actualOwner.hasAttribute("disabled")) {
+        initDisabled = true;
+      }
+    }
     const rules = [];
     _sheetState.set(this, {
       ownerNode: actualOwner,
@@ -11596,8 +11619,8 @@
       _baseURL: initBaseURL,
       ownerRule: null,
       parentStyleSheet: null,
-      title: null,
-      media: new MediaList(""),
+      title: initTitle,
+      media: new MediaList(initMedia),
       disabled: initDisabled,
       _rules: rules,
       _lastParsedText: null,
@@ -12549,14 +12572,22 @@
       let t = tok.trim().toLowerCase();
       if (t === "none") return null;
       if (/^calc\((.+)\)$/i.test(t)) {
-        const inner = t.slice(5, -1).trim();
-        if (/^[0-9eE.+\-*/()\s]+$/.test(inner)) {
-          try {
-            const rv = Function('"use strict"; return (' + inner + ');')();
-            if (typeof rv === "number" && isFinite(rv)) return rv;
-          } catch (e) {}
+        if (typeof evalColorExpr === "function") {
+          const ev = evalColorExpr(t);
+          if (ev !== t && !/^(?:calc|min|max|clamp)\(/i.test(ev)) {
+            t = ev;
+          }
         }
-        return NaN;
+        if (/^calc\((.+)\)$/i.test(t)) {
+          const inner = t.slice(5, -1).trim();
+          if (/^[0-9eE.+\-*/()\s]+$/.test(inner)) {
+            try {
+              const rv = Function('"use strict"; return (' + inner + ');')();
+              if (typeof rv === "number" && isFinite(rv)) return rv;
+            } catch (e) {}
+          }
+          return NaN;
+        }
       }
       if (/^(?:var|env|min|max|clamp)\(/i.test(t)) return NaN;
       const v = parseFloat(t);
@@ -12572,6 +12603,12 @@
         const cc = evalContrastColor(raw);
         if (!cc) return null;
         return parseAnyColor(cc);
+      }
+      if (/\bfrom\s+/i.test(raw)) {
+        const resolved = resolveRelativeColor(raw, "rgb(0, 0, 0)");
+        if (resolved && resolved !== raw && !/\bfrom\s+/i.test(resolved)) {
+          return parseAnyColor(resolved);
+        }
       }
       if (/^rgba?\s*\(/i.test(raw) && /\bnone\b/i.test(raw)) {
         const m = raw.match(/^rgba?\(\s*([^\s,/]+)\s+([^\s,/]+)\s+([^\s,/]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i);
@@ -13252,10 +13289,20 @@
         else cur += ch;
       }
       if (cur.trim()) parts.push(cur.trim());
+      let space = null, hueMethod = "shorter hue", item1 = null, item2 = null;
       if (parts.length === 3 && /^in\s+/i.test(parts[0])) {
         const spTokens = parts[0].slice(3).trim().toLowerCase().split(/\s+/);
-        const space = spTokens[0];
-        const hueMethod = spTokens.slice(1).join(" ") || "shorter hue";
+        space = spTokens[0];
+        hueMethod = spTokens.slice(1).join(" ") || "shorter hue";
+        item1 = parts[1];
+        item2 = parts[2];
+      } else if (parts.length === 2 && !/^in\s+/i.test(parts[0])) {
+        space = "oklab";
+        hueMethod = "shorter hue";
+        item1 = parts[0];
+        item2 = parts[1];
+      }
+      if (space) {
         const parseMixItem = (item) => {
           const toks = [];
           let tc = "", td = 0;
@@ -13273,7 +13320,7 @@
           if (toks.length >= 2 && pctRe.test(toks[toks.length - 1])) return { col: toks.slice(0, -1).join(" "), pct: parseFloat(toks[toks.length - 1]) };
           return { col: item, pct: null };
         };
-        const m1 = parseMixItem(parts[1]), m2 = parseMixItem(parts[2]);
+        const m1 = parseMixItem(item1), m2 = parseMixItem(item2);
         let p1 = m1.pct, p2 = m2.pct;
         if (p1 === null && p2 === null) { p1 = 50; p2 = 50; }
         else if (p1 === null) p1 = 100 - p2;

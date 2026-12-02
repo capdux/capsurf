@@ -5137,3 +5137,7 @@
 - `src/js/shim/window.js`: 在 `evalCssLengthExpr` 新增 `getRootFontSize()`/`getRootLineHeightPx()`，补齐 `rlh`/`ic`/`ric`/`cap`/`rcap`/`rex`/`rch`/`vi`/`vb`/`sv*`/`lv*`/`dv*`/`cqmin`/`cqmax` 单位求值，修复 `norm` 正则 `%` 匹配及 `parsePrimary()` 一元 `+`/`-`。
 - `src/js/shim/cssom.js`: 增强 `canonicalizeCalcToken(t)` 与 `isValidLenPct`/`normalizeCssSpecifiedValue`，支持嵌套 `min()`/`max()`/`clamp()`/`abs()`/`sign()` 归一化序列化。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 287 chunks。
+
+## Phase 1031 (2026-12-03)
+- `src/js/shim/cssom.js`: `_c4.parseNumOrNone` 接入 `evalColorExpr` 解析无单位 `calc(...)`；`isValidColor`/`normalizeSingleColor` 支持 2 参数 `color-mix()` 默认 `in oklab`；`_c4.parseAnyColor` 递归调用 `resolveRelativeColor`；`MediaList.appendMedium`/`deleteMedium` 补全 `TypeError`/`NotFoundError`；`CSSStyleSheet` 构造器同步读取 `ownerNode` 的 `media`/`title`/`disabled`。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成最新 runtime chunks。

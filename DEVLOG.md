@@ -4041,3 +4041,7 @@
 ### Phase 1030: CSS Values 相对单位与 `min()`/`max()`/`clamp()` 规范化
 - **字体/容器相对单位与正则修复**：在 `evalCssLengthExpr` 加入带重入保护的根元素 `fontSize`/`lineHeight` 解析以支持 `rlh`/`cap`/`ic` 等单位，并修正 `norm` 正则中 `%\b` 无法匹配 `%` 导致 `hasUnresolvedUnit` 误判的问题。
 - **数学函数规范化序列化**：`canonicalizeCalcToken` 支持递归归约 `min()`/`max()`/`clamp()`/`abs()`/`sign()`，在同单位下直接求值为 `calc(<val><unit>)`，混合单位下按规范保留并化简各参数，提升 `/css/css-values/` 序列化与计算值一致性。
+
+### Phase 1031: `contrast-color` 内嵌表达式与 `MediaList`/`CSSStyleSheet` 接口合规
+- **`contrast-color()` 嵌套求值链补齐**：打通 `_c4.parseNumOrNone` 对 `calc(...)` 的无单位求值、`color-mix()` 缺省 `in oklab` 两参数形态及 `_c4.parseAnyColor` 对 `from` 相对色的前置展开，使 `/css/css-color/` 前 50 项通过数从 29 升至 31。
+- **CSSOM 接口规范异常与初始状态**：补齐 `MediaList.deleteMedium`/`appendMedium` 缺参 `TypeError` 与未命中 `NotFoundError`，并从 `<style>`/`<link>` 宿主属性初始化 `CSSStyleSheet` 的 `media`/`title`/`disabled`，使 `medialist` 3/3 与 `CSSGroupingRule-insertRule`/`CSSConditionRule-conditionText` 全绿。
