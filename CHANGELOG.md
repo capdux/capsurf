@@ -5076,3 +5076,9 @@
 - `src/cdp/fetch.cp`, `src/cdp/fetch_interception.cp`, `src/cdp/server.cp`, `src/cdp/session.cp`: 吸收 `vendor/kitesurf` `3d8462e`（`Fetch.enable`/`disable` 按 `sessionId` + `FRAME > TARGET > CONNECTION` 作用域隔离、移除 tab 创建 `fetch_state` 值拷贝、校验未知 `sessionId` 与 `Invalid InterceptionId.`、`Target.closeTarget` 释放被关闭 target 帧暂停请求）。
 - `test/pw/cp/pending/test_{screenshot,page_basic,click,extra_headers}_pending.cp`: 统一切换为 `/data/dev/capsurf/bin_dev/main`，`pw/pending` 达成 **19/19 (100% PASS)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `pw/pending` **19/19 (100% PASS)** 基线。
+
+## Phase 1017 (2026-12-03)
+- `src/cdp/target.cp`, `src/cdp/server.cp`: `Target.setAutoAttach` 同步设置 `session.getBrowserTargetRegistry().auto_attach` 与 `flatten`，`pumpFetchVerdicts()` 后排空 `dedicated_workers.pollCdpEvents`（`pw/batch24` `interception` 升至 **13/14**，批次 **35/36**）。
+- `src/cdp/session.cp`, `src/js/shim/canvas2d.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `evaluateWithOptions`/`callFunctionOn` 补齐 `drainJobs()` 微任务检查点，`canvas2d.js` 增加 `__capsurf_opaque_withheld` 污点校验（`e2e/cp/batch33` 恢复 **13/13 (100% PASS)**）。
+- `test/e2e/cp/batch50/test_e2e_navigator_user_agent_data.cp`: Case 1 对齐检查 `CapSurf/` 默认 UA 标识（`e2e/cp/batch50` 达成 **15/15 (100% PASS)**）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `pw/batch29` (**62/62**)、`pw/batch24` (**35/36**)、`e2e/cp/batch33` (**13/13**)、`e2e/cp/batch50` (**15/15**) 实测基线。

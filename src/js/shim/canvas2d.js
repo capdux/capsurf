@@ -761,6 +761,7 @@ function getDocumentOriginForCanvas() {
 
 function isCanvasSourceOriginClean(realSource) {
   if (!realSource || typeof realSource !== "object") return true;
+  if (realSource.__capsurf_opaque_withheld) return false;
   const tag = String(realSource.localName || realSource.tagName || "").toLowerCase();
   if (tag === "canvas" || (typeof OffscreenCanvas !== "undefined" && realSource instanceof OffscreenCanvas)) {
     const srcCtx = realSource._ctx2d;
@@ -1619,6 +1620,10 @@ CanvasRenderingContext2D.prototype.drawImage = function (image) {
   if (globalThis.__CAP_RENDER_CONFIG && globalThis.__CAP_RENDER_CONFIG.canvasRecording) {
     this._ops.push({ op: "drawImage", args: Array.prototype.slice.call(arguments, 1) });
   }
+  if (image && image.__capsurf_opaque_withheld) {
+    this._originClean = false;
+    return;
+  }
   const realSource = resolveCanonicalCanvasSource(image);
   if (!realSource) return;
   if (!isCanvasSourceOriginClean(realSource)) {
@@ -1735,6 +1740,10 @@ CanvasRenderingContext2D.prototype.createRadialGradient = function (x0, y0, r0, 
 
 CanvasRenderingContext2D.prototype.createPattern = function (image, repetition) {
   checkCtx(this);
+  if (image && image.__capsurf_opaque_withheld) {
+    this._originClean = false;
+    return;
+  }
   const realSource = resolveCanonicalCanvasSource(image);
   return new CanvasPattern(realSource || image, repetition);
 };

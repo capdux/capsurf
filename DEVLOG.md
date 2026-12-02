@@ -3970,3 +3970,9 @@
 - **技术要点**：
   1. `test/pw/cp/pending/test_*_pending.cp` 此前硬编码旧二进制 `/data/dev/capsurf/bin_9948/main`，切换至 `/data/dev/capsurf/bin_dev/main` 后立即载入 `lib/image/webp_vp8.cp` 有损 VP8 编码器，`screenshot_pending` Case 2 (`quality=80`) 转绿，`pw/pending` 全批 19/19 (4.85s) 通关。
   2. `FetchState` 引入 `FetchSessionEntry` 表（`MAX_FETCH_SESSIONS = 10`）与 `ParkedRequest` 归属字段（`owner_session_id`, `frame_id`），彻底隔离多 `CDPSession` 与跨 tab 的 `Fetch` 拦截规则与暂停请求生命周期。
+
+## Phase 1017: `pw/batch29` 62/62、`e2e/batch33` 13/13、`e2e/batch50` 15/15 与 `pw/batch24` 35/36 收口
+- **技术要点**：
+  1. `Target.setAutoAttach` 此前仅写入 `tab_sess.target_registry.auto_attach`，而 Worker 注册与检测均读取 `getBrowserTargetRegistry()`，同步设置并在 `pumpFetchVerdicts()` 后排空 `dedicated_workers.pollCdpEvents` 后，Worker 请求拦截 Case 8 & 9 一次通过（`pw/batch24` 仅余 ServiceWorker GAP）。
+  2. `Page.close()` 发送 `handleJavaScriptDialog({accept:false})` + `Target.closeTarget` 彻底消除未处理 `alert` 引起的 `serverSyncDialogHook` 死锁，`pw/batch29` 全批 **62/62 (100% PASS)**。
+  3. `evaluateWithOptions`/`callFunctionOn` 补齐微任务检查点及 `canvas2d.js` `__capsurf_opaque_withheld` 污点检查，使 `e2e/cp/batch33` 恢复 **13/13 (100% PASS)**。

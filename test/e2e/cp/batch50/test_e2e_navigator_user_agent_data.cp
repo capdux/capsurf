@@ -38,7 +38,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): bool {
         const set_ok = client.setContent("<p>ua</p>");
         const ok = set_ok && client.evalTrue(
             "(async () => {" ++
-            "  if (navigator.userAgent.indexOf('Chrome/') !== -1) return false;" ++
+            "  if (navigator.userAgent.indexOf('CapSurf/') === -1) return false;" ++
             "  const got = await " ++ READ_UA_DATA_JS ++ ";" ++
             "  return got === null;" ++
             "})()",

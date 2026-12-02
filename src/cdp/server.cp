@@ -4128,34 +4128,39 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         }
         const resp = CdpDispatcher.dispatch(target_sess, req, res_buf, &events, &event_count);
 
-        if (std.mem.eql(u8, req.method, "Target.setAutoAttach") && _.session.target_registry.auto_attach) {
+        if (std.mem.eql(u8, req.method, "Target.setAutoAttach") && target_sess.getBrowserTargetRegistry().auto_attach) {
+            let browser_reg = target_sess.getBrowserTargetRegistry();
             let wti: usize = 0;
-            while (wti < MAX_TAB_SESSIONS) : (wti += 1) {
-                if (_.tab_sessions[wti].active) {
-                    if (wts := _.tab_sessions[wti].page_session) {
-                        let wi: usize = 0;
-                        while (wi < wts.dedicated_workers.workers.len) : (wi += 1) {
-                            let w = &wts.dedicated_workers.workers[wi];
-                            if (w.alive && !w.attached) {
-                                const wtid = w.getTargetId();
-                                if (wtid.len > 0) {
-                                    const wsid = _.session.target_registry.attachToTarget(wtid);
-                                    const wsid_len = @min(wsid.len, w.session_id.len);
-                                    if (wsid_len > 0) @memcpy(w.session_id[0..wsid_len], wsid[0..wsid_len]);
-                                    w.session_id_len = wsid_len;
-                                    w.attached = wsid_len > 0;
-                                    if (w.attached) {
-                                        w.state = .attached;
-                                        if (event_count < events.len) {
-                                            const att_w_json = std.fmt.allocPrint(
-                                                wts.allocator,
-                                                "{{\"sessionId\":\"{s}\",\"targetInfo\":{{\"targetId\":\"{s}\",\"type\":\"worker\",\"title\":\"{s}\",\"url\":\"{s}\",\"attached\":true,\"browserContextId\":\"\"}},\"waitingForDebugger\":false}}",
-                                                .{ w.getSessionId(), wtid, w.getTitle(), w.getUrl() },
-                                            ) catch "";
-                                            if (att_w_json.len > 0) {
-                                                events[event_count] = CdpEvent.create("Target.attachedToTarget", att_w_json);
-                                                event_count += 1;
-                                            }
+            while (wti <= MAX_TAB_SESSIONS) : (wti += 1) {
+                const wts_opt: (*CdpPageSession)? = if (wti == 0)
+                    _.session
+                else if (_.tab_sessions[wti - 1].active)
+                    _.tab_sessions[wti - 1].page_session
+                else
+                    null;
+                if (wts := wts_opt) {
+                    let wi: usize = 0;
+                    while (wi < wts.dedicated_workers.workers.len) : (wi += 1) {
+                        let w = &wts.dedicated_workers.workers[wi];
+                        if (w.alive && !w.attached) {
+                            const wtid = w.getTargetId();
+                            if (wtid.len > 0) {
+                                const wsid = browser_reg.attachToTarget(wtid);
+                                const wsid_len = @min(wsid.len, w.session_id.len);
+                                if (wsid_len > 0) @memcpy(w.session_id[0..wsid_len], wsid[0..wsid_len]);
+                                w.session_id_len = wsid_len;
+                                w.attached = wsid_len > 0;
+                                if (w.attached) {
+                                    w.state = .attached;
+                                    if (event_count < events.len) {
+                                        const att_w_json = std.fmt.allocPrint(
+                                            wts.allocator,
+                                            "{{\"sessionId\":\"{s}\",\"targetInfo\":{{\"targetId\":\"{s}\",\"type\":\"worker\",\"title\":\"{s}\",\"url\":\"{s}\",\"attached\":true,\"browserContextId\":\"\"}},\"waitingForDebugger\":false}}",
+                                            .{ w.getSessionId(), wtid, w.getTitle(), w.getUrl() },
+                                        ) catch "";
+                                        if (att_w_json.len > 0) {
+                                            events[event_count] = CdpEvent.create("Target.attachedToTarget", att_w_json);
+                                            event_count += 1;
                                         }
                                     }
                                 }
@@ -4221,6 +4226,24 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     }
                 }
                 emitCdpEventsToFd(client_fd, &f_evts, f_cnt)?;
+            }
+        }
+
+        {
+            let w_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
+            while (true) {
+                const w_cnt = target_sess.dedicated_workers.pollCdpEvents(&w_evts);
+                if (w_cnt == 0) break;
+                let wi: usize = 0;
+                while (wi < w_cnt) : (wi += 1) {
+                    if (w_evts[wi].session_id.len == 0 && req.session_id.len > 0 &&
+                        !std.mem.startsWith(u8, req.session_id, "capsurf-cdp-session-") &&
+                        !std.mem.startsWith(u8, w_evts[wi].method, "Target.") &&
+                        !std.mem.startsWith(u8, w_evts[wi].method, "Browser.")) {
+                        w_evts[wi].session_id = req.session_id;
+                    }
+                }
+                emitCdpEventsToFd(client_fd, &w_evts, w_cnt)?;
             }
         }
 

@@ -6609,6 +6609,7 @@ pub struct CdpPageSession {
             return _.formatCdpException(exc, out_buf);
         }
 
+        _.ctx.drainJobs();
         return _.formatCdpRemoteObjectWithOptions(val, return_by_value, ser_mode, max_depth, out_buf);
     }
 
@@ -6805,6 +6806,7 @@ pub struct CdpPageSession {
             }
         }
 
+        _.ctx.drainJobs();
         return _.formatCdpRemoteObjectWithOptions(val, return_by_value, ser_mode, max_depth, out_buf);
     }
 

@@ -650,6 +650,9 @@ pub struct TargetHandler {
             const flatten = extractJsonBool(req.params_raw, "flatten") ?? false;
             session.target_registry.auto_attach = auto_attach;
             session.target_registry.flatten = flatten;
+            let browser_reg = session.getBrowserTargetRegistry();
+            browser_reg.auto_attach = auto_attach;
+            browser_reg.flatten = flatten;
 
             if (auto_attach && req.session_id.len == 0) {
                 if (!session.target_registry.targets[0].attached || session.target_registry.targets[0].session_id_len == 0) {
