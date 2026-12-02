@@ -395,7 +395,7 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
     if (shouldRunCase(case_filter, "should escape yaml text in text nodes")) {
         page.setContent(
             "<details><summary>one: <a href=\"#\">link1</a> \"two <a href=\"#\">link2</a> 'three <a href=\"#\">link3</a> `four</summary></details>" ++
-            "<ul><a href=\"#\">one</a>,<a href=\"#\">two</a>(<a href=\"#\">three</a>){<a href=\"#\">four</a>}[<a href=\"#\">five</a>]</ul>" ++
+            "<ul><a href=\"#\">one</a>,<a href=\"#\">two</a>(<a href=\"#\">three</a>) {<a href=\"#\">four</a>} [<a href=\"#\">five</a>]</ul>" ++
             "<div>[Select all]</div>",
         ) catch {};
         checkAriaYaml(

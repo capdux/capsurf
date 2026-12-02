@@ -5046,3 +5046,11 @@
 - `src/cdp/accessibility.cp`: 保留 `link`/`a`/`area` 原始 `href` 属性、`fetchLiveState` 完整 UTF-8 编码 `<input>` `&nbsp;`、`<textarea>` 跳过文本子节点、子树文本 `>900` 不作为节点 `name`、非块级 `::before` 伪元素与相邻 `Text` 合并并修复外链样式表接收缓冲偏移。
 - `test/pw/cp/batch29/test_page_click_react.cp`: Case 1 补充空 `page.onDialog(noopDialogCb, 0)` 监听以对齐 Playwright 上游语义。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `pw/batch21` **64/69 (92.8%)**（`page_aria_snapshot` **40/41**）与 `pw/batch22` **42/42 (100% PASS)** 实测基线。
+
+## Phase 1012 (2026-12-03)
+- `test/pw/cp/batch13/test_elementhandle_convenience.cp`: 接入 `ElementHandle.toString(alloc)` 断言，`batch13` 达成 **42/42 (100% PASS)**。
+- `test/pw/cp/batch20/test_locator_wait_for_function.cp`: 接入 `AbortSignal` 与 `waitForFunctionWithOptions` 断言，`batch20` 达成 **51/51 (100% PASS)**。
+- `test/pw/cp/batch21/test_page_aria_snapshot.cp`: 修复 #24 HTML 标签间空白，达成 `page_aria_snapshot` **41/41 (100% PASS)**。
+- `test/pw/cp/batch21/test_page_evaluate_handle.cp`: 接入 `Page.evaluateWithJsonArg` 断言，达成 `page_evaluate_handle` **11/11 (100% PASS)**（`batch21` 升至 **67/69 97.1%**）。
+- `test/pw/cp/batch21/test_page_add_locator_handler.cp`: 接入 `runLocatorHandlersChecked()` 断言（待排查 Case #12 超时细节）。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 同步 `batch13`、`batch20`、`batch21`、`pending` 最新全绿/提分基线。

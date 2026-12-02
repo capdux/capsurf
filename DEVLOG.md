@@ -3943,3 +3943,9 @@
   1. `accessibility.cp` 中 `<input>` 实时值通过 JS 十六进制传回时，`charCodeAt(j) & 0xff` 会把 `&nbsp;` (`U+00A0`) 截断为非法单字节 `0xA0`，改为完整 UTF-8 编码即可无损还原。
   2. `buildFromDoc` 调用 `fetchExternalStylesheet` 时改用独立 `65536` 字节接收缓冲再 `@memcpy` 拼接，避免 `HttpLoader.fetchDocument` 返回切片偏移导致的外部 CSS 丢失（直接修复 `content: "\eab2"` 伪元素图标测试）。
   3. 同步吸收 Auditor B 对 `pw/batch7`、`pw/batch13`、`pw/batch18`、`pw/batch20` 与 `pw/batch24` 的诊断结果，投递 `task-capsurf-20261202-pw-eh-tostring-waitforfn`，并将 `pw/batch24/test_interception.cp` 3 处 `src/` 缺陷转入 Phase 1012。
+
+## Phase 1012: `pw/batch13` 42/42 & `pw/batch20` 51/51 全绿，以及 `page_aria_snapshot` 41/41 & `page_evaluate_handle` 11/11 全绿
+- **技术要点**：
+  1. 验收 `cp_agy` 结单的 `ElementHandle.toString`、`Locator.waitForFunction` strict mode + `AbortSignal`、`Page.evaluateWithJsonArg` 与 `Locator.resolveActionPoint` 稳定性校验，一举将 `pw/batch13` (42/42) 与 `pw/batch20` (51/51) 推至 100% PASS，并将 `pw/pending` 推至 18/19 (`click_pending` 3/3)。
+  2. 修复 `test_page_aria_snapshot.cp:398` 的 HTML 标签间空白压缩问题，达成 `page_aria_snapshot` **41/41 (100% PASS)**。
+  3. 同步梳理了 `test/pw/cp/batch24` (`interception` 3 处 `src/` 缺陷)、`test/e2e/cp/batch50` (`navigator_user_agent_data`) 与 `vendor/kitesurf` `0051d13`/`889903f`/`f2623d8` 的精确补丁清单，转入 Phase 1013 实施。

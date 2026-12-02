@@ -61,9 +61,18 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 1. should have a nice preview
     if (shouldRunCase(case_filter, "should have a nice preview")) {
-        // GAP: JSHandle/ElementHandle has no toString()/preview string formatter in CP playwright package.
-        std.debug.print("[elementhandle_convenience] GAP: JSHandle/ElementHandle preview formatter not implemented\n", .{});
-        checkCase(*passed, *failed, "should have a nice preview", false);
+        let ok = false;
+        if (_ := (page.goto(dom_url, GotoOptions{}) catch null)) {
+            if (el_opt := (page.querySelector("#outer") catch null)) {
+                let el = el_opt;
+                defer el.dispose() catch {};
+                if (s := (el.toString(alloc) catch null)) {
+                    defer alloc.free(s);
+                    ok = std.mem.eql(u8, s, "JSHandle@<div id=\"outer\" name=\"value\">…</div>");
+                }
+            }
+        }
+        checkCase(&passed, &failed, "should have a nice preview", ok);
     }
 
     // 2. getAttribute should work

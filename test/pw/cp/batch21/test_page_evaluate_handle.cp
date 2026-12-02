@@ -163,16 +163,24 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
         checkCase(&passed, &failed, "should accept same handle multiple times", ok, "evaluateWithHandles same handle failed");
     }
 
-    // 8, 10: still require deep JS object-wrapping handle serialization
-    const eval_arg_gap = "GAP: Page.evaluate(fn, arg) with nested object wrapping JSHandle";
-    const arg_cases: [2][]const u8 = [
-        "should accept same nested object multiple times",
-        "should pass configurable args",
-    ];
-    for (name of arg_cases) {
-        if (shouldRunCase(case_filter, name)) {
-            checkCase(&passed, &failed, name, false, eval_arg_gap);
+    // 8. should accept same nested object multiple times
+    if (shouldRunCase(case_filter, "should accept same nested object multiple times")) {
+        let ok = false;
+        if (res := (page.evaluateWithJsonArg(alloc, "x => JSON.stringify(x)", "{\"foo\":{\"x\":1},\"bar\":[{\"x\":1}],\"baz\":{\"foo\":{\"x\":1}}}") catch null)) {
+            defer alloc.free(res);
+            ok = std.mem.eql(u8, res, "{\"foo\":{\"x\":1},\"bar\":[{\"x\":1}],\"baz\":{\"foo\":{\"x\":1}}}");
         }
+        checkCase(&passed, &failed, "should accept same nested object multiple times", ok, "evaluateWithJsonArg nested object failed");
+    }
+
+    // 10. should pass configurable args
+    if (shouldRunCase(case_filter, "should pass configurable args")) {
+        let ok = false;
+        if (res := (page.evaluateWithJsonArg(alloc, "arg => { if (arg.foo !== 42) throw new Error('Not a 42'); arg.foo = 17; if (arg.foo !== 17) throw new Error('Not 17'); delete arg.foo; if (arg.foo === 17) throw new Error('Still 17'); return JSON.stringify(arg); }", "{\"foo\":42}") catch null)) {
+            defer alloc.free(res);
+            ok = std.mem.eql(u8, res, "{}");
+        }
+        checkCase(&passed, &failed, "should pass configurable args", ok, "evaluateWithJsonArg configurable args failed");
     }
 
     // 9. should accept object handle to unserializable value

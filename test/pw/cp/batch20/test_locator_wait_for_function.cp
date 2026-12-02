@@ -1,4 +1,9 @@
-import { chromium, Browser, Page, LaunchOptions, Locator } from "playwright";
+import { chromium, Browser, Page, LaunchOptions, Locator, AbortSignal, WaitForFunctionOptions, PlaywrightError } from "playwright";
+
+@c {
+    "unistd.h",
+    fn usleep(usec: u32): i32;
+}
 
 pub struct SuiteResult {
     ok: bool = false,
@@ -19,6 +24,11 @@ fn checkCase(passed: *u32, failed: *u32, name: []const u8, ok: bool) {
         failed.* += 1;
         std.debug.print("[locator_wait_for_function] FAIL: {s}\n", .{name});
     }
+}
+
+fn abortThreadFn(s: *AbortSignal) {
+    * = usleep(150_000);
+    s.abort("cancelled");
 }
 
 pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResult {
@@ -114,14 +124,32 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 9. should abort via signal
     if (shouldRunCase(case_filter, "should abort via signal")) {
-        std.debug.print("[locator_wait_for_function] GAP: Locator.waitForFunction() & AbortSignal missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should abort via signal", false);
+        page.setContent("<div id=d>ok</div>") catch {};
+        let sig = AbortSignal.init();
+        const th = std.Thread.spawn(.{}, abortThreadFn, .{&sig}) catch null;
+        let aborted = false;
+        * = page.locator("#d").waitForFunctionWithOptions("el => false", WaitForFunctionOptions{
+            timeout_ms: 5000,
+            signal: &sig,
+        }) catch |e| {
+            aborted = (e == PlaywrightError.Aborted);
+        };
+        if (th != null) th.?.join();
+        checkCase(&passed, &failed, "should abort via signal", aborted);
     }
 
     // 10. should abort via already-aborted signal
     if (shouldRunCase(case_filter, "should abort via already-aborted signal")) {
-        std.debug.print("[locator_wait_for_function] GAP: Locator.waitForFunction() & AbortSignal missing in packages/playwright/src/locator.cp\n", .{});
-        checkCase(&passed, &failed, "should abort via already-aborted signal", false);
+        page.setContent("<div id=d>ok</div>") catch {};
+        let sig = AbortSignal.aborted("already");
+        let aborted = false;
+        * = page.locator("#d").waitForFunctionWithOptions("el => true", WaitForFunctionOptions{
+            timeout_ms: 5000,
+            signal: &sig,
+        }) catch |e| {
+            aborted = (e == PlaywrightError.Aborted);
+        };
+        checkCase(&passed, &failed, "should abort via already-aborted signal", aborted);
     }
 
     return SuiteResult{

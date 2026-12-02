@@ -1,5 +1,5 @@
 // Transpiled & adapted from Playwright test/pw/.playwright/tests/page/page-add-locator-handler.spec.ts
-import { chromium, Browser, Page, Locator, LaunchOptions, AddLocatorHandlerOptions } from "playwright";
+import { chromium, Browser, Page, Locator, LaunchOptions, AddLocatorHandlerOptions, PlaywrightError } from "playwright";
 
 pub struct SuiteResult {
     ok: bool = false,
@@ -285,7 +285,21 @@ pub fn runSuite(port: u16, dir: []const u8, case_filter: []const u8): SuiteResul
 
     // 12. should wait for hidden by default 2
     if (shouldRunCase(case_filter, "should wait for hidden by default 2")) {
-        checkCase(&passed, &failed, "should wait for hidden by default 2", false, "GAP: auto-wait hidden timeout error on locator handler missing in packages/playwright");
+        setupInterstitialHtml(page);
+        let st = HandlerState{ page: page };
+        const loc = page.locator("#interstitial.visible");
+        page.addLocatorHandlerWithOptions(loc, onSimpleCount, unsafe { @intFromPtr(&st) }, AddLocatorHandlerOptions{ timeout_ms: 300 }) catch {};
+        defer page.removeLocatorHandler(loc);
+
+        * = page.evaluate("window.clicked = 0; window.showInterstitial();") catch "";
+        let timed_out = false;
+        * = page.runLocatorHandlersChecked() catch |e| {
+            timed_out = (e == PlaywrightError.Timeout);
+        };
+        const clk = page.evaluate("window.clicked") catch "";
+        const inter_vis = page.locator("#interstitial.visible").isVisible() catch false;
+        const ok = timed_out && st.called == 1 && inter_vis && std.mem.indexOf(u8, clk, "0") != null;
+        checkCase(&passed, &failed, "should wait for hidden by default 2", ok, "wait for hidden timeout failed");
     }
 
     // 13. should work with noWaitAfter
