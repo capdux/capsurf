@@ -310,9 +310,22 @@ function removeKeyFromStyleMap(map, key) {
   return old ? old.value : "";
 }
 
+function getStyleBaseURL(el) {
+  try {
+    if (el && el.ownerDocument && el.ownerDocument.baseURI) return String(el.ownerDocument.baseURI);
+    if (typeof document !== "undefined" && document && document.baseURI) return String(document.baseURI);
+    if (typeof location !== "undefined" && location && location.href) return String(location.href);
+  } catch (e) {}
+  return "";
+}
+
 function createStyleProxy(element) {
+  if (element && !element._styleAttrBaseURL) {
+    element._styleAttrBaseURL = getStyleBaseURL(element);
+  }
   function parseStyleMap(rawOverride) {
     const raw = rawOverride !== undefined ? rawOverride : (element.getAttribute("style") || "");
+    const baseForParse = rawOverride !== undefined ? getStyleBaseURL(element) : (element._styleAttrBaseURL || getStyleBaseURL(element));
     const map = new Map();
     const parts = raw.split(";");
     for (let i = 0; i < parts.length; i++) {
@@ -335,7 +348,10 @@ function createStyleProxy(element) {
               !Object.prototype.hasOwnProperty.call(LEGACY_CSS_ALIASES, k)) {
             continue;
           }
-          if (k === "place-self" || k === "place-items" || k === "place-content") {
+          if (!k.startsWith("--") && v.indexOf("url(") !== -1 && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_resolveUrlsInCssText === "function" && baseForParse) {
+            v = globalThis.__capsurf_resolveUrlsInCssText(v, baseForParse);
+          }
+          if (k === "all" || k === "place-self" || k === "place-items" || k === "place-content") {
             if (isValidInlinePropValue(k, v)) setEntryWithShorthand(map, k, rawKey, v, pri);
           } else if (k === "border-radius" || k === "column-rule" || k === "columns" || k === "border-color" || k === "border-style" || k === "border-width" || k === "overscroll-behavior" || k === "overflow" ||
               (v.indexOf("var(") !== -1 && (k === "margin" || k === "padding" || (typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[k])))) {
@@ -372,7 +388,10 @@ function createStyleProxy(element) {
     }
     const brLhs = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"];
     const brEntries = brLhs.map((lh) => map.get(lh));
+    const brHasWide = brEntries.some((e) => e && CSS_WIDE_KEYWORDS.has(String(e.value || "").toLowerCase()));
+    const brAllSameWide = brHasWide && brEntries.every((e) => e && brEntries[0] && String(e.value || "").toLowerCase() === String(brEntries[0].value || "").toLowerCase());
     if (brEntries.every((e) => e && brEntries[0] && e.priority === brEntries[0].priority) &&
+        (!brHasWide || brAllSameWide) &&
         typeof globalThis !== "undefined" && typeof globalThis.__capsurf_serializeShorthand === "function") {
       const brVal = globalThis.__capsurf_serializeShorthand("border-radius", (lh) => map.get(lh).value);
       if (brVal) {
@@ -709,9 +728,13 @@ function createStyleProxy(element) {
         return;
       }
       if (!isValidInlinePropValue(key, vStr)) return;
-      const normV = (!key.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
+      let normV = (!key.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
         ? globalThis.__capsurf_normalizeCssValue(key, vStr)
         : vStr;
+      if (!key.startsWith("--") && normV.indexOf("url(") !== -1 && typeof globalThis.__capsurf_resolveUrlsInCssText === "function") {
+        const curBase = getStyleBaseURL(element);
+        if (curBase) normV = globalThis.__capsurf_resolveUrlsInCssText(normV, curBase);
+      }
       const existing = map.get(key);
       if (existing && existing.value === normV && existing.priority === pPriority && !existing.pendingVar) {
         return;
@@ -787,6 +810,7 @@ function createStyleProxy(element) {
       if (typeof prop !== "string") return true;
       if (prop === "cssText") {
         const valStr = String(value);
+        element._styleAttrBaseURL = getStyleBaseURL(element);
         serializeStyleMap(parseStyleMap(valStr));
         element._displayNone = /(?:^|;)\s*display\s*:\s*none\b/i.test(valStr);
         return true;
@@ -826,9 +850,13 @@ function createStyleProxy(element) {
         if (prev) serializeStyleMap(map);
       } else {
         if (!isValidInlinePropValue(normKey, vStr)) return true;
-        const normV = (!normKey.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
+        let normV = (!normKey.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
           ? globalThis.__capsurf_normalizeCssValue(normKey, vStr)
           : vStr;
+        if (!normKey.startsWith("--") && normV.indexOf("url(") !== -1 && typeof globalThis.__capsurf_resolveUrlsInCssText === "function") {
+          const curBase = getStyleBaseURL(element);
+          if (curBase) normV = globalThis.__capsurf_resolveUrlsInCssText(normV, curBase);
+        }
         const existing = map.get(normKey);
         if (existing && existing.value === normV && existing.priority === "" && !existing.pendingVar) {
           return true;
@@ -1578,6 +1606,7 @@ function installElementExtensions(proto) {
         globalThis.__capsurf_syncNamedGlobals();
       }
     } else if (key.toLowerCase() === "style") {
+      this._styleAttrBaseURL = getStyleBaseURL(this);
       this._displayNone = /(?:^|;)\s*display\s*:\s*none\b/i.test(val);
     } else if (key.toLowerCase() === "class" && typeof this.className === "string") {
       this.className = val;

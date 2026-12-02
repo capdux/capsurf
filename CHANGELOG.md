@@ -5123,3 +5123,7 @@
 - `src/cdp/session.cp`, `src/cdp/css.cp`: 新增 `css_enabled_nav_seq` 追踪，`CSS.enable` 在跨导航后重发 `CSS.styleSheetAdded`（`e2e/cp/batch51` 恢复 **9/9 (100% PASS)**，`batch35` **8/8**）。
 - `src/js/shim/cssom.js`: 补齐 `hwb`/`lab`/`oklab`/`lch`/`oklch`/`color(from ...)`、`contrast-color()` 与 19 个 System Colors 规范 `rgb(...)` 序列化（WPT `/css/css-color/` **28/50 PASS**）。
 - `src/js/shim/element/forms/{input,textarea,form}.js`, `src/js/shim/form-data.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 实现 `dirName` IDL 反射与 `FormData`/表单提交 `dirname` 方向性条目（WPT `attributes-common-to-form-controls` **5/8 PASS**）。
+
+## Phase 1028 (2026-12-03)
+- `src/css/matcher.cp`: 新增 `ComponentKind.PseudoElement`（防止 `::before`/`::after` 等纯伪元素误匹配元素自身）、`parseAttributeComponent` 剥离 `*|"`/`|"`、`parseSingleSelector` 支持 `|div`/`*|*`/`ns|ident`。
+- `src/js/shim/{cssom,window,element/element}.js`, `scripts/bundle_runtime.py`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `<link>` `PerformanceResourceTiming`、构造表 `_cascadeCssText` 剔除 `@import`、inline `style` `url()` 基准固化与 `all` 简写展开、`_rawBaseCache` 绑定 `__capsurf_cssom_epoch`；`CSSStyleRule-set-selectorText` (82/82)、`constructable-invalidation` (3/3)、`css-style-attr-decl-block` (7/7) 全绿，WPT `/css/cssom/` 升至 **71/122**，`e2e/cp/batch{10,11,35}` 零回归。

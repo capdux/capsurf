@@ -9492,6 +9492,7 @@ function installWindow(global) {
         const list = styleScope.querySelectorAll("style, link");
         for (let i = 0; i < list.length; i++) {
           const node = list[i];
+          if (!node || node.isConnected === false) continue;
           const tag = String(node.localName || node.tagName || "").toLowerCase();
           if (tag === "style") {
             styleNodes.push(node);
@@ -9506,11 +9507,13 @@ function installWindow(global) {
       function scanStyles(node) {
         if (!node) return;
         const tag = node.tagName ? String(node.tagName).toLowerCase() : "";
-        if (tag === "style") {
-          styleNodes.push(node);
-        } else if (tag === "link") {
-          const rel = String(node.getAttribute ? (node.getAttribute("rel") || "") : "").trim().toLowerCase().split(/\s+/);
-          if (rel.includes("stylesheet")) styleNodes.push(node);
+        if (node.isConnected !== false) {
+          if (tag === "style") {
+            styleNodes.push(node);
+          } else if (tag === "link") {
+            const rel = String(node.getAttribute ? (node.getAttribute("rel") || "") : "").trim().toLowerCase().split(/\s+/);
+            if (rel.includes("stylesheet")) styleNodes.push(node);
+          }
         }
         if (node._children && node._children.length) {
           for (let i = 0; i < node._children.length; i++) scanStyles(node._children[i]);
@@ -10081,7 +10084,7 @@ function installWindow(global) {
           }
         }
         if (!normalizedPseudo) {
-          const rawInline = element.getAttribute ? element.getAttribute("style") : "";
+          const rawInline = element.getAttribute ? resolveInlineStyleUrls(element, element.getAttribute("style")) : "";
           if (rawInline) {
             parseDeclarationsBlockInto(element, rawInline, targetMap, "normal");
           }
@@ -10107,7 +10110,7 @@ function installWindow(global) {
           }
         }
         if (!normalizedPseudo && !targetMap._skipInline) {
-          const rawInline = element.getAttribute ? element.getAttribute("style") : "";
+          const rawInline = element.getAttribute ? resolveInlineStyleUrls(element, element.getAttribute("style")) : "";
           if (rawInline && rawInline.toLowerCase().indexOf("!important") !== -1) {
             parseDeclarationsBlockInto(element, rawInline, targetMap, "important");
           }
@@ -10126,7 +10129,7 @@ function installWindow(global) {
       }
     }
     if (!normalizedPseudo && !targetMap._skipInline) {
-      const rawInline = element.getAttribute ? element.getAttribute("style") : "";
+      const rawInline = element.getAttribute ? resolveInlineStyleUrls(element, element.getAttribute("style")) : "";
       if (rawInline) {
         parseDeclarationsBlockInto(element, rawInline, targetMap);
       }
@@ -10150,14 +10153,27 @@ function installWindow(global) {
     }
   }
 
+  function resolveInlineStyleUrls(el, raw) {
+    if (!raw || raw.indexOf("url(") === -1 || typeof globalThis === "undefined" || typeof globalThis.__capsurf_resolveUrlsInCssText !== "function") {
+      return raw;
+    }
+    const base = (el && el._styleAttrBaseURL)
+      || (el && el.ownerDocument && el.ownerDocument.baseURI)
+      || (typeof document !== "undefined" && document && document.baseURI)
+      || (typeof location !== "undefined" && location && location.href)
+      || "";
+    return base ? globalThis.__capsurf_resolveUrlsInCssText(raw, base) : raw;
+  }
+
   function collectRawComputedMap(element, normalizedPseudo) {
     const styleNodes = getStyleNodesForElement(element);
     const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
+    const curCssomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
     const curActiveEl = (element && element.ownerDocument ? element.ownerDocument.activeElement : (typeof document !== "undefined" ? document.activeElement : null)) || null;
     const curHoveredNid = (typeof globalThis !== "undefined" ? Number(globalThis.__capsurf_hovered_nid) : 0) | 0;
     const isBeforeOrAfter = normalizedPseudo === "::before" || normalizedPseudo === "::after";
     const cacheProp = !normalizedPseudo ? "_rawBaseCache" : (normalizedPseudo === "::before" ? "_rawBeforeCache" : (normalizedPseudo === "::after" ? "_rawAfterCache" : ""));
-    const elInlineSelf = (element && element.getAttribute) ? (element.getAttribute("style") || "") : "";
+    const elInlineSelf = (element && element.getAttribute) ? resolveInlineStyleUrls(element, (element.getAttribute("style") || "")) : "";
     const rawInlineSelf = !normalizedPseudo ? elInlineSelf : "";
     const hasInlineImp = rawInlineSelf.toLowerCase().indexOf("!important") !== -1;
     const canUseRawCache = !!cacheProp && (!hasInlineImp || isBeforeOrAfter) && styleNodes.length <= 16;
@@ -10176,7 +10192,7 @@ function installWindow(global) {
         sheetKey += t.length + ":" + h.toString(36) + "|";
       }
       const bCache = element[cacheProp];
-      if (bCache && bCache.domEpoch === curDomEpoch && bCache.sheetKey === sheetKey && bCache.activeEl === curActiveEl && bCache.hoveredNid === curHoveredNid && bCache.styleCount === styleNodes.length && (!isBeforeOrAfter || bCache.elInline === elInlineSelf)) {
+      if (bCache && bCache.domEpoch === curDomEpoch && bCache.cssomEpoch === curCssomEpoch && bCache.sheetKey === sheetKey && bCache.activeEl === curActiveEl && bCache.hoveredNid === curHoveredNid && bCache.styleCount === styleNodes.length && (!isBeforeOrAfter || bCache.elInline === elInlineSelf)) {
         computedMap = new Map(bCache.baseMap);
         if (bCache.impKeys && bCache.impKeys.size > 0) computedMap._importantKeys = new Set(bCache.impKeys);
         if (rawInlineSelf) parseDeclarationsBlockInto(element, rawInlineSelf, computedMap);
@@ -10333,7 +10349,7 @@ function installWindow(global) {
       delete computedMap._skipInline;
       const baseSnap = new Map(computedMap);
       const impSnap = computedMap._importantKeys ? new Set(computedMap._importantKeys) : null;
-      element[cacheProp] = { domEpoch: curDomEpoch, sheetKey: sheetKey, activeEl: curActiveEl, hoveredNid: curHoveredNid, styleCount: styleNodes.length, elInline: elInlineSelf, baseMap: baseSnap, impKeys: impSnap, ancestors: ancestors };
+      element[cacheProp] = { domEpoch: curDomEpoch, cssomEpoch: curCssomEpoch, sheetKey: sheetKey, activeEl: curActiveEl, hoveredNid: curHoveredNid, styleCount: styleNodes.length, elInline: elInlineSelf, baseMap: baseSnap, impKeys: impSnap, ancestors: ancestors };
       if (rawInlineSelf) {
         parseDeclarationsBlockInto(element, rawInlineSelf, computedMap);
         for (let vi = 0; vi < valCheckProps.length; vi++) {
@@ -15050,6 +15066,7 @@ function installWindow(global) {
     let lastStyleAttr = (element && typeof element.getAttribute === "function") ? (element.getAttribute("style") || "") : "";
     let lastActiveEl = liveDoc ? liveDoc.activeElement : null;
     let lastDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
+    let lastCssomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
     let lastHoveredNid = (typeof globalThis !== "undefined" ? Number(globalThis.__capsurf_hovered_nid) : 0) | 0;
     function syncAnimStateAfterUsed(el, cmap, nPseudo) {
       if (nPseudo || typeof globalThis === "undefined" || typeof globalThis.__capsurf_syncCssTransitionsAndAnimations !== "function") return;
@@ -15069,11 +15086,13 @@ function installWindow(global) {
       const curStyleAttr = (element && typeof element.getAttribute === "function") ? (element.getAttribute("style") || "") : "";
       const curActiveEl = liveDoc ? liveDoc.activeElement : null;
       const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
+      const curCssomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
       const curHoveredNid = (typeof globalThis !== "undefined" ? Number(globalThis.__capsurf_hovered_nid) : 0) | 0;
-      if (curStyleAttr !== lastStyleAttr || curActiveEl !== lastActiveEl || curDomEpoch !== lastDomEpoch || curHoveredNid !== lastHoveredNid) {
+      if (curStyleAttr !== lastStyleAttr || curActiveEl !== lastActiveEl || curDomEpoch !== lastDomEpoch || curCssomEpoch !== lastCssomEpoch || curHoveredNid !== lastHoveredNid) {
         lastStyleAttr = curStyleAttr;
         lastActiveEl = curActiveEl;
         lastDomEpoch = curDomEpoch;
+        lastCssomEpoch = curCssomEpoch;
         lastHoveredNid = curHoveredNid;
         _cachedPropList = null;
         computedMap = collectRawComputedMap(element, normalizedPseudo);

@@ -4028,3 +4028,8 @@
   1. `CSS.enable` 此前仅检查 `session.css_enabled == true` 即跳过事件发送，引入 `css_enabled_nav_seq` 后保证同页幂等且跨导航后正常重发 `CSS.styleSheetAdded`，彻底修复 `opaque_sheet_text`。
   2. `cssom.js` 修复 `lab/oklab/lch/oklch(from ...)` 被 `isVal(mainToks[0])` 误拒的问题，补齐 `contrast-color()` 与全部 19 个 System Colors 序列化。
   3. 表单提交与 `FormData` 补齐无 `name` 控件的 `dirname` 方向性条目计算（`ltr`/`rtl`）。
+
+## Phase 1028: WPT `/css/cssom/` 71/122（`matcher.cp` 伪元素/`|div`、inline `all`/`url()` 固化与 `:host` 失效）
+- **技术要点**：
+  1. `matcher.cp` 引入 `ComponentKind.PseudoElement` 使伪元素选择器不匹配宿主元素自身，并完善 `parseAttributeComponent` 与 `parseSingleSelector` 命名空间前缀处理，一次性打通 `CSSStyleRule-set-selectorText.html` (82/82)。
+  2. `element.js` + `cssom.js` + `window.js` 固化 inline `style` 的 `baseURI`、补齐 `all` 简写展开与 `PerformanceResourceTiming`，打通 `css-style-attr-decl-block` (7/7) 与 `constructable-invalidation` (3/3)。

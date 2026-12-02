@@ -154,6 +154,7 @@ pub enum ComponentKind {
     Class,
     Attribute,
     Pseudo,
+    PseudoElement,
     CombinatorComp,
 }
 
@@ -458,6 +459,15 @@ pub struct SelectorParser {
         } else {
             comp.ident = s;
         }
+        if (pipe_idx := std.mem.indexOfScalar(u8, comp.ident, '|')) {
+            const ns_prefix = std.mem.trim(u8, comp.ident[0..pipe_idx], " \t");
+            const local_attr = std.mem.trim(u8, comp.ident[pipe_idx + 1 .. comp.ident.len], " \t");
+            if (ns_prefix.len == 0 || std.mem.eql(u8, ns_prefix, "*")) {
+                comp.ident = local_attr;
+            } else {
+                comp.kind = ComponentKind.PseudoElement;
+            }
+        }
         return comp;
     }
 
@@ -573,12 +583,31 @@ pub struct SelectorParser {
                 continue;
             }
 
-            // Universal selector '*'
+            // Universal selector '*' or universal namespace '*|...'
             if (c == '*') {
+                if (i + 1 < s.len && s[i + 1] == '|') {
+                    i += 2;
+                    continue;
+                }
                 left_to_right[ltr_count] = Component { kind: ComponentKind.Universal };
                 ltr_count += 1;
                 cur_compound_len += 1;
                 i += 1;
+                continue;
+            }
+
+            // Empty namespace '|ident' or '|*' (does not match HTML namespace elements)
+            if (c == '|' && (i + 1 >= s.len || s[i + 1] != '|')) {
+                i += 1;
+                if (i < s.len && s[i] == '*') {
+                    i += 1;
+                } else {
+                    * = scanCssIdent(s, &i);
+                }
+                left_to_right[ltr_count] = Component { kind: ComponentKind.PseudoElement };
+                ltr_count += 1;
+                cur_compound_len += 1;
+                spec.element_selectors += 1;
                 continue;
             }
 
@@ -651,9 +680,20 @@ pub struct SelectorParser {
             // Pseudo-class or Pseudo-element ':' / '::'
             if (c == ':') {
                 if (i + 1 < s.len && s[i + 1] == ':') {
-                    // Pseudo-element `::before` / `::after`
+                    // Pseudo-element `::before` / `::after` / `::first-letter` / `::first-line`
                     i += 2;
+                    const pe_start = i;
                     while (i < s.len && SelectorParser.isIdentChar(s[i])) : (i += 1) {}
+                    const pe_name = s[pe_start..i];
+                    if (i < s.len && s[i] == '(') {
+                        * = SelectorParser.extractPseudoArg(s, &i);
+                    }
+                    left_to_right[ltr_count] = Component {
+                        kind: ComponentKind.PseudoElement,
+                        ident: pe_name,
+                    };
+                    ltr_count += 1;
+                    cur_compound_len += 1;
                     spec.element_selectors += 1;
                     continue;
                 }
@@ -780,6 +820,9 @@ pub struct SelectorParser {
                 } else if (std.ascii.eqlIgnoreCase(p_name, "popover-open")) {
                     p_comp.pseudo_kind = PseudoKind.PopoverOpen;
                     spec.class_like_selectors += 1;
+                } else if (std.ascii.eqlIgnoreCase(p_name, "before") || std.ascii.eqlIgnoreCase(p_name, "after") || std.ascii.eqlIgnoreCase(p_name, "first-letter") || std.ascii.eqlIgnoreCase(p_name, "first-line")) {
+                    p_comp.kind = ComponentKind.PseudoElement;
+                    spec.element_selectors += 1;
                 } else {
                     spec.class_like_selectors += 1;
                 }
@@ -790,9 +833,22 @@ pub struct SelectorParser {
                 continue;
             }
 
-            // LocalName (type/tag selector)
+            // LocalName (type/tag selector) or named namespace 'ns|ident' / 'ns|*'
             if (SelectorParser.isIdentChar(c) || (c == '\\' && i + 1 < s.len)) {
                 const tag = scanCssIdent(s, &i);
+                if (i < s.len && s[i] == '|' && (i + 1 >= s.len || s[i + 1] != '|')) {
+                    i += 1;
+                    if (i < s.len && s[i] == '*') {
+                        i += 1;
+                    } else {
+                        * = scanCssIdent(s, &i);
+                    }
+                    left_to_right[ltr_count] = Component { kind: ComponentKind.PseudoElement };
+                    ltr_count += 1;
+                    cur_compound_len += 1;
+                    spec.element_selectors += 1;
+                    continue;
+                }
                 let u_buf: [128]u8 = [0; 128];
                 const u_tag = unescapeCssIdent(tag, &u_buf);
                 left_to_right[ltr_count] = Component {
@@ -1355,6 +1411,7 @@ pub struct Matcher {
             },
             .Attribute => Matcher.matchesAttribute(node, comp),
             .Pseudo => Matcher.matchesPseudo(doc, node_id, comp),
+            .PseudoElement => false,
             .CombinatorComp => false,
         };
     }

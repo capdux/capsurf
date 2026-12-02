@@ -7221,6 +7221,16 @@
   function expandCssShorthand(key, normV) {
     if (/\bvar\(/i.test(normV)) return null;
     if (/^(?:initial|inherit|unset|revert|revert-layer)$/i.test(normV)) {
+      if (key === "all") {
+        const kw = normV.toLowerCase();
+        const out = [];
+        for (const p of STANDARD_CSS_PROPERTIES) {
+          if (p === "all" || p === "direction" || p === "unicode-bidi" || p.startsWith("-")) continue;
+          if (Object.prototype.hasOwnProperty.call(SHORTHAND_EXPAND_LONGHANDS, p)) continue;
+          out.push([p, kw]);
+        }
+        return out;
+      }
       const lhs = SHORTHAND_EXPAND_LONGHANDS[key];
       if (lhs) {
         const kw = normV.toLowerCase();
@@ -9202,12 +9212,12 @@
       const p = String(prop).trim();
       if (!p) return;
       if (priority !== undefined && priority !== null && priority !== "") {
-        const prioCheck = String(priority).trim().toLowerCase();
+        const prioCheck = String(priority).toLowerCase();
         if (prioCheck !== "important" && prioCheck !== "!important") {
           return;
         }
       }
-      const prioLower = String(priority == null ? "" : priority).trim().toLowerCase();
+      const prioLower = String(priority == null ? "" : priority).toLowerCase();
       if (context === "keyframe" && (prioLower === "important" || prioLower === "!important")) {
         return;
       }
@@ -11407,6 +11417,8 @@
       }
     });
   }
+  global.__capsurf_resolveUrlsInCssText = resolveUrlsInCssText;
+  if (typeof globalThis !== "undefined") globalThis.__capsurf_resolveUrlsInCssText = resolveUrlsInCssText;
 
   function CSSStyleSheet(ownerNode) {
     let actualOwner = ownerNode || null;
@@ -11531,6 +11543,8 @@
     const cacheKey = resolvedHref + "|co=" + (hasCrossOriginAttr ? "1" : "0");
     if (this._loadedHref === cacheKey && this._cascadeCssText) return;
     this._loadedHref = cacheKey;
+    const perfObj = (typeof globalThis !== "undefined" && globalThis.performance) || (typeof performance !== "undefined" ? performance : null);
+    const loadStartTime = (perfObj && typeof perfObj.now === "function") ? perfObj.now() : 0;
 
     let docOrigin = "";
     try {
@@ -11621,6 +11635,18 @@
       this._rules.length = 0;
       this._lastParsedText = "";
     }
+    if (!this._perfRecorded && perfObj && Array.isArray(perfObj._entries)) {
+      const PRT = (typeof globalThis !== "undefined" && globalThis.PerformanceResourceTiming) || global.PerformanceResourceTiming;
+      if (typeof PRT === "function") {
+        const loadEndTime = (typeof perfObj.now === "function") ? perfObj.now() : loadStartTime;
+        perfObj._entries.push(new PRT(finalUrl, {
+          startTime: loadStartTime,
+          duration: Math.max(0, loadEndTime - loadStartTime),
+          initiatorType: "link"
+        }));
+        this._perfRecorded = true;
+      }
+    }
   };
 
   CSSStyleSheet.prototype._syncFromOwner = function () {
@@ -11661,7 +11687,9 @@
         if (rule) this._rules.push(rule);
       }
       this._lastParsedText = text;
-      this._cascadeCssText = effectiveText;
+      this._cascadeCssText = isConstructed
+        ? this._rules.map(function (r) { return r.cssText; }).join("\n")
+        : effectiveText;
     } finally {
       _reparsingSheets.delete(this);
     }

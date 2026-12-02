@@ -103,7 +103,7 @@ def main():
     ]
 
     for chunk in chunks:
-        esc = chunk.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "")
+        esc = chunk.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "").replace("\\\\u", "\\\\\\x75")
         cp_parts.append(f'    "{esc}",\n')
 
     cp_parts.append("];\n")

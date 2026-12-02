@@ -12358,6 +12358,16 @@
     function expandCssShorthand(key, normV) {
       if (/\bvar\(/i.test(normV)) return null;
       if (/^(?:initial|inherit|unset|revert|revert-layer)$/i.test(normV)) {
+        if (key === "all") {
+          const kw = normV.toLowerCase();
+          const out = [];
+          for (const p of STANDARD_CSS_PROPERTIES) {
+            if (p === "all" || p === "direction" || p === "unicode-bidi" || p.startsWith("-")) continue;
+            if (Object.prototype.hasOwnProperty.call(SHORTHAND_EXPAND_LONGHANDS, p)) continue;
+            out.push([p, kw]);
+          }
+          return out;
+        }
         const lhs = SHORTHAND_EXPAND_LONGHANDS[key];
         if (lhs) {
           const kw = normV.toLowerCase();
@@ -14339,12 +14349,12 @@
         const p = String(prop).trim();
         if (!p) return;
         if (priority !== undefined && priority !== null && priority !== "") {
-          const prioCheck = String(priority).trim().toLowerCase();
+          const prioCheck = String(priority).toLowerCase();
           if (prioCheck !== "important" && prioCheck !== "!important") {
             return;
           }
         }
-        const prioLower = String(priority == null ? "" : priority).trim().toLowerCase();
+        const prioLower = String(priority == null ? "" : priority).toLowerCase();
         if (context === "keyframe" && (prioLower === "important" || prioLower === "!important")) {
           return;
         }
@@ -16544,6 +16554,8 @@
         }
       });
     }
+    global.__capsurf_resolveUrlsInCssText = resolveUrlsInCssText;
+    if (typeof globalThis !== "undefined") globalThis.__capsurf_resolveUrlsInCssText = resolveUrlsInCssText;
 
     function CSSStyleSheet(ownerNode) {
       let actualOwner = ownerNode || null;
@@ -16668,6 +16680,8 @@
       const cacheKey = resolvedHref + "|co=" + (hasCrossOriginAttr ? "1" : "0");
       if (this._loadedHref === cacheKey && this._cascadeCssText) return;
       this._loadedHref = cacheKey;
+      const perfObj = (typeof globalThis !== "undefined" && globalThis.performance) || (typeof performance !== "undefined" ? performance : null);
+      const loadStartTime = (perfObj && typeof perfObj.now === "function") ? perfObj.now() : 0;
 
       let docOrigin = "";
       try {
@@ -16758,6 +16772,18 @@
         this._rules.length = 0;
         this._lastParsedText = "";
       }
+      if (!this._perfRecorded && perfObj && Array.isArray(perfObj._entries)) {
+        const PRT = (typeof globalThis !== "undefined" && globalThis.PerformanceResourceTiming) || global.PerformanceResourceTiming;
+        if (typeof PRT === "function") {
+          const loadEndTime = (typeof perfObj.now === "function") ? perfObj.now() : loadStartTime;
+          perfObj._entries.push(new PRT(finalUrl, {
+            startTime: loadStartTime,
+            duration: Math.max(0, loadEndTime - loadStartTime),
+            initiatorType: "link"
+          }));
+          this._perfRecorded = true;
+        }
+      }
     };
 
     CSSStyleSheet.prototype._syncFromOwner = function () {
@@ -16798,7 +16824,9 @@
           if (rule) this._rules.push(rule);
         }
         this._lastParsedText = text;
-        this._cascadeCssText = effectiveText;
+        this._cascadeCssText = isConstructed
+          ? this._rules.map(function (r) { return r.cssText; }).join("\n")
+          : effectiveText;
       } finally {
         _reparsingSheets.delete(this);
       }
@@ -24078,9 +24106,22 @@
     return old ? old.value : "";
   }
 
+  function getStyleBaseURL(el) {
+    try {
+      if (el && el.ownerDocument && el.ownerDocument.baseURI) return String(el.ownerDocument.baseURI);
+      if (typeof document !== "undefined" && document && document.baseURI) return String(document.baseURI);
+      if (typeof location !== "undefined" && location && location.href) return String(location.href);
+    } catch (e) {}
+    return "";
+  }
+
   function createStyleProxy(element) {
+    if (element && !element._styleAttrBaseURL) {
+      element._styleAttrBaseURL = getStyleBaseURL(element);
+    }
     function parseStyleMap(rawOverride) {
       const raw = rawOverride !== undefined ? rawOverride : (element.getAttribute("style") || "");
+      const baseForParse = rawOverride !== undefined ? getStyleBaseURL(element) : (element._styleAttrBaseURL || getStyleBaseURL(element));
       const map = new Map();
       const parts = raw.split(";");
       for (let i = 0; i < parts.length; i++) {
@@ -24103,7 +24144,10 @@
                 !Object.prototype.hasOwnProperty.call(LEGACY_CSS_ALIASES, k)) {
               continue;
             }
-            if (k === "place-self" || k === "place-items" || k === "place-content") {
+            if (!k.startsWith("--") && v.indexOf("url(") !== -1 && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_resolveUrlsInCssText === "function" && baseForParse) {
+              v = globalThis.__capsurf_resolveUrlsInCssText(v, baseForParse);
+            }
+            if (k === "all" || k === "place-self" || k === "place-items" || k === "place-content") {
               if (isValidInlinePropValue(k, v)) setEntryWithShorthand(map, k, rawKey, v, pri);
             } else if (k === "border-radius" || k === "column-rule" || k === "columns" || k === "border-color" || k === "border-style" || k === "border-width" || k === "overscroll-behavior" || k === "overflow" ||
                 (v.indexOf("var(") !== -1 && (k === "margin" || k === "padding" || (typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[k])))) {
@@ -24140,7 +24184,10 @@
       }
       const brLhs = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"];
       const brEntries = brLhs.map((lh) => map.get(lh));
+      const brHasWide = brEntries.some((e) => e && CSS_WIDE_KEYWORDS.has(String(e.value || "").toLowerCase()));
+      const brAllSameWide = brHasWide && brEntries.every((e) => e && brEntries[0] && String(e.value || "").toLowerCase() === String(brEntries[0].value || "").toLowerCase());
       if (brEntries.every((e) => e && brEntries[0] && e.priority === brEntries[0].priority) &&
+          (!brHasWide || brAllSameWide) &&
           typeof globalThis !== "undefined" && typeof globalThis.__capsurf_serializeShorthand === "function") {
         const brVal = globalThis.__capsurf_serializeShorthand("border-radius", (lh) => map.get(lh).value);
         if (brVal) {
@@ -24477,9 +24524,13 @@
           return;
         }
         if (!isValidInlinePropValue(key, vStr)) return;
-        const normV = (!key.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
+        let normV = (!key.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
           ? globalThis.__capsurf_normalizeCssValue(key, vStr)
           : vStr;
+        if (!key.startsWith("--") && normV.indexOf("url(") !== -1 && typeof globalThis.__capsurf_resolveUrlsInCssText === "function") {
+          const curBase = getStyleBaseURL(element);
+          if (curBase) normV = globalThis.__capsurf_resolveUrlsInCssText(normV, curBase);
+        }
         const existing = map.get(key);
         if (existing && existing.value === normV && existing.priority === pPriority && !existing.pendingVar) {
           return;
@@ -24555,6 +24606,7 @@
         if (typeof prop !== "string") return true;
         if (prop === "cssText") {
           const valStr = String(value);
+          element._styleAttrBaseURL = getStyleBaseURL(element);
           serializeStyleMap(parseStyleMap(valStr));
           element._displayNone = /(?:^|;)\s*display\s*:\s*none\b/i.test(valStr);
           return true;
@@ -24594,9 +24646,13 @@
           if (prev) serializeStyleMap(map);
         } else {
           if (!isValidInlinePropValue(normKey, vStr)) return true;
-          const normV = (!normKey.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
+          let normV = (!normKey.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
             ? globalThis.__capsurf_normalizeCssValue(normKey, vStr)
             : vStr;
+          if (!normKey.startsWith("--") && normV.indexOf("url(") !== -1 && typeof globalThis.__capsurf_resolveUrlsInCssText === "function") {
+            const curBase = getStyleBaseURL(element);
+            if (curBase) normV = globalThis.__capsurf_resolveUrlsInCssText(normV, curBase);
+          }
           const existing = map.get(normKey);
           if (existing && existing.value === normV && existing.priority === "" && !existing.pendingVar) {
             return true;
@@ -25346,6 +25402,7 @@
           globalThis.__capsurf_syncNamedGlobals();
         }
       } else if (key.toLowerCase() === "style") {
+        this._styleAttrBaseURL = getStyleBaseURL(this);
         this._displayNone = /(?:^|;)\s*display\s*:\s*none\b/i.test(val);
       } else if (key.toLowerCase() === "class" && typeof this.className === "string") {
         this.className = val;
@@ -61507,6 +61564,7 @@
           const list = styleScope.querySelectorAll("style, link");
           for (let i = 0; i < list.length; i++) {
             const node = list[i];
+            if (!node || node.isConnected === false) continue;
             const tag = String(node.localName || node.tagName || "").toLowerCase();
             if (tag === "style") {
               styleNodes.push(node);
@@ -61521,11 +61579,13 @@
         function scanStyles(node) {
           if (!node) return;
           const tag = node.tagName ? String(node.tagName).toLowerCase() : "";
-          if (tag === "style") {
-            styleNodes.push(node);
-          } else if (tag === "link") {
-            const rel = String(node.getAttribute ? (node.getAttribute("rel") || "") : "").trim().toLowerCase().split(/\s+/);
-            if (rel.includes("stylesheet")) styleNodes.push(node);
+          if (node.isConnected !== false) {
+            if (tag === "style") {
+              styleNodes.push(node);
+            } else if (tag === "link") {
+              const rel = String(node.getAttribute ? (node.getAttribute("rel") || "") : "").trim().toLowerCase().split(/\s+/);
+              if (rel.includes("stylesheet")) styleNodes.push(node);
+            }
           }
           if (node._children && node._children.length) {
             for (let i = 0; i < node._children.length; i++) scanStyles(node._children[i]);
@@ -62096,7 +62156,7 @@
             }
           }
           if (!normalizedPseudo) {
-            const rawInline = element.getAttribute ? element.getAttribute("style") : "";
+            const rawInline = element.getAttribute ? resolveInlineStyleUrls(element, element.getAttribute("style")) : "";
             if (rawInline) {
               parseDeclarationsBlockInto(element, rawInline, targetMap, "normal");
             }
@@ -62122,7 +62182,7 @@
             }
           }
           if (!normalizedPseudo && !targetMap._skipInline) {
-            const rawInline = element.getAttribute ? element.getAttribute("style") : "";
+            const rawInline = element.getAttribute ? resolveInlineStyleUrls(element, element.getAttribute("style")) : "";
             if (rawInline && rawInline.toLowerCase().indexOf("!important") !== -1) {
               parseDeclarationsBlockInto(element, rawInline, targetMap, "important");
             }
@@ -62141,7 +62201,7 @@
         }
       }
       if (!normalizedPseudo && !targetMap._skipInline) {
-        const rawInline = element.getAttribute ? element.getAttribute("style") : "";
+        const rawInline = element.getAttribute ? resolveInlineStyleUrls(element, element.getAttribute("style")) : "";
         if (rawInline) {
           parseDeclarationsBlockInto(element, rawInline, targetMap);
         }
@@ -62165,14 +62225,27 @@
       }
     }
 
+    function resolveInlineStyleUrls(el, raw) {
+      if (!raw || raw.indexOf("url(") === -1 || typeof globalThis === "undefined" || typeof globalThis.__capsurf_resolveUrlsInCssText !== "function") {
+        return raw;
+      }
+      const base = (el && el._styleAttrBaseURL)
+        || (el && el.ownerDocument && el.ownerDocument.baseURI)
+        || (typeof document !== "undefined" && document && document.baseURI)
+        || (typeof location !== "undefined" && location && location.href)
+        || "";
+      return base ? globalThis.__capsurf_resolveUrlsInCssText(raw, base) : raw;
+    }
+
     function collectRawComputedMap(element, normalizedPseudo) {
       const styleNodes = getStyleNodesForElement(element);
       const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
+      const curCssomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
       const curActiveEl = (element && element.ownerDocument ? element.ownerDocument.activeElement : (typeof document !== "undefined" ? document.activeElement : null)) || null;
       const curHoveredNid = (typeof globalThis !== "undefined" ? Number(globalThis.__capsurf_hovered_nid) : 0) | 0;
       const isBeforeOrAfter = normalizedPseudo === "::before" || normalizedPseudo === "::after";
       const cacheProp = !normalizedPseudo ? "_rawBaseCache" : (normalizedPseudo === "::before" ? "_rawBeforeCache" : (normalizedPseudo === "::after" ? "_rawAfterCache" : ""));
-      const elInlineSelf = (element && element.getAttribute) ? (element.getAttribute("style") || "") : "";
+      const elInlineSelf = (element && element.getAttribute) ? resolveInlineStyleUrls(element, (element.getAttribute("style") || "")) : "";
       const rawInlineSelf = !normalizedPseudo ? elInlineSelf : "";
       const hasInlineImp = rawInlineSelf.toLowerCase().indexOf("!important") !== -1;
       const canUseRawCache = !!cacheProp && (!hasInlineImp || isBeforeOrAfter) && styleNodes.length <= 16;
@@ -62191,7 +62264,7 @@
           sheetKey += t.length + ":" + h.toString(36) + "|";
         }
         const bCache = element[cacheProp];
-        if (bCache && bCache.domEpoch === curDomEpoch && bCache.sheetKey === sheetKey && bCache.activeEl === curActiveEl && bCache.hoveredNid === curHoveredNid && bCache.styleCount === styleNodes.length && (!isBeforeOrAfter || bCache.elInline === elInlineSelf)) {
+        if (bCache && bCache.domEpoch === curDomEpoch && bCache.cssomEpoch === curCssomEpoch && bCache.sheetKey === sheetKey && bCache.activeEl === curActiveEl && bCache.hoveredNid === curHoveredNid && bCache.styleCount === styleNodes.length && (!isBeforeOrAfter || bCache.elInline === elInlineSelf)) {
           computedMap = new Map(bCache.baseMap);
           if (bCache.impKeys && bCache.impKeys.size > 0) computedMap._importantKeys = new Set(bCache.impKeys);
           if (rawInlineSelf) parseDeclarationsBlockInto(element, rawInlineSelf, computedMap);
@@ -62348,7 +62421,7 @@
         delete computedMap._skipInline;
         const baseSnap = new Map(computedMap);
         const impSnap = computedMap._importantKeys ? new Set(computedMap._importantKeys) : null;
-        element[cacheProp] = { domEpoch: curDomEpoch, sheetKey: sheetKey, activeEl: curActiveEl, hoveredNid: curHoveredNid, styleCount: styleNodes.length, elInline: elInlineSelf, baseMap: baseSnap, impKeys: impSnap, ancestors: ancestors };
+        element[cacheProp] = { domEpoch: curDomEpoch, cssomEpoch: curCssomEpoch, sheetKey: sheetKey, activeEl: curActiveEl, hoveredNid: curHoveredNid, styleCount: styleNodes.length, elInline: elInlineSelf, baseMap: baseSnap, impKeys: impSnap, ancestors: ancestors };
         if (rawInlineSelf) {
           parseDeclarationsBlockInto(element, rawInlineSelf, computedMap);
           for (let vi = 0; vi < valCheckProps.length; vi++) {
@@ -67065,6 +67138,7 @@
       let lastStyleAttr = (element && typeof element.getAttribute === "function") ? (element.getAttribute("style") || "") : "";
       let lastActiveEl = liveDoc ? liveDoc.activeElement : null;
       let lastDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
+      let lastCssomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
       let lastHoveredNid = (typeof globalThis !== "undefined" ? Number(globalThis.__capsurf_hovered_nid) : 0) | 0;
       function syncAnimStateAfterUsed(el, cmap, nPseudo) {
         if (nPseudo || typeof globalThis === "undefined" || typeof globalThis.__capsurf_syncCssTransitionsAndAnimations !== "function") return;
@@ -67084,11 +67158,13 @@
         const curStyleAttr = (element && typeof element.getAttribute === "function") ? (element.getAttribute("style") || "") : "";
         const curActiveEl = liveDoc ? liveDoc.activeElement : null;
         const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
+        const curCssomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
         const curHoveredNid = (typeof globalThis !== "undefined" ? Number(globalThis.__capsurf_hovered_nid) : 0) | 0;
-        if (curStyleAttr !== lastStyleAttr || curActiveEl !== lastActiveEl || curDomEpoch !== lastDomEpoch || curHoveredNid !== lastHoveredNid) {
+        if (curStyleAttr !== lastStyleAttr || curActiveEl !== lastActiveEl || curDomEpoch !== lastDomEpoch || curCssomEpoch !== lastCssomEpoch || curHoveredNid !== lastHoveredNid) {
           lastStyleAttr = curStyleAttr;
           lastActiveEl = curActiveEl;
           lastDomEpoch = curDomEpoch;
+          lastCssomEpoch = curCssomEpoch;
           lastHoveredNid = curHoveredNid;
           _cachedPropList = null;
           computedMap = collectRawComputedMap(element, normalizedPseudo);
