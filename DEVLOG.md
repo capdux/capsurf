@@ -3965,3 +3965,8 @@
 - **技术要点**：
   1. `DetachedDocument.createDocument`/`createHTMLDocument` 与 `Node.prototype.cloneNode` 统一维护 `_isHtml`、`_createElementNs`、`_xmlOwned`、`_viaNS` 与 `_qname`，确保 XML `null` 命名空间冒号名与 XHTML 大小写经浅/深克隆后无损保留。
   2. `CdpPageSession` 独立追踪各 `sessionId` 的 `Network.enable` 状态，`StoredResponseBody` 记录请求发起时的 `reader_session_ids`，禁止未开启 `Network` 的其他会话通过 `Network.getResponseBody` 越权读取响应体。
+
+## Phase 1016: `pw/pending` 19/19 全绿与 Kitesurf `3d8462e` (`Fetch` 会话隔离) 吸收
+- **技术要点**：
+  1. `test/pw/cp/pending/test_*_pending.cp` 此前硬编码旧二进制 `/data/dev/capsurf/bin_9948/main`，切换至 `/data/dev/capsurf/bin_dev/main` 后立即载入 `lib/image/webp_vp8.cp` 有损 VP8 编码器，`screenshot_pending` Case 2 (`quality=80`) 转绿，`pw/pending` 全批 19/19 (4.85s) 通关。
+  2. `FetchState` 引入 `FetchSessionEntry` 表（`MAX_FETCH_SESSIONS = 10`）与 `ParkedRequest` 归属字段（`owner_session_id`, `frame_id`），彻底隔离多 `CDPSession` 与跨 tab 的 `Fetch` 拦截规则与暂停请求生命周期。

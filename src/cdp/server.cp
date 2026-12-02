@@ -715,7 +715,11 @@ pub fn serverSyncFetchHook(
     if (client_fd < 0) return false;
     if (srv.hasDeferredAbortForSession(sess)) return false;
     const is_redirect = redirect_response_json.len > 0;
-    const should_intercept = (sess.fetch_enabled || sess.fetch_state.enabled) && sess.fetch_state.shouldIntercept(url, rtype);
+    const matched_fetch_sid_opt = if (sess.fetch_enabled || sess.fetch_state.enabled)
+        sess.fetch_state.selectMatchingSession(url, rtype, "Request", sess.frame_id)
+    else
+        null;
+    const should_intercept = matched_fetch_sid_opt != null;
     if (!should_intercept && !(is_redirect && sess.network_enabled)) {
         return false;
     }
@@ -782,7 +786,8 @@ pub fn serverSyncFetchHook(
         (std.fmt.bufPrint(&req_id_buf, "fetch-sub-{d}", .{sess.fetch_state.next_id}) catch "fetch-sub-1");
     sess.fetch_state.next_id += 1;
 
-    const parked_opt = sess.fetch_state.parkRequest(req_id, url, method);
+    const owner_fetch_sid = matched_fetch_sid_opt orelse "";
+    const parked_opt = sess.fetch_state.parkRequestForSession(req_id, url, method, owner_fetch_sid, sess.frame_id);
     let parked = parked_opt orelse return false;
     const rt_n = @min(rtype.len, parked.resource_type_buf.len);
     if (rt_n > 0) @memcpy(parked.resource_type_buf[0..rt_n], rtype[0..rt_n]);
@@ -794,7 +799,7 @@ pub fn serverSyncFetchHook(
     let fev_buf: [8192]u8 = [0; 8192];
     if (fev := FetchHandler.buildRequestPausedEventWithHeaders(req_id, esc_url, method, rtype, sess.frame_id, net_id, hdr_obj, &fev_buf)) {
         evts[evt_count] = fev;
-        if (sid.len > 0) evts[evt_count].session_id = sid;
+        if (owner_fetch_sid.len > 0) evts[evt_count].session_id = owner_fetch_sid;
         evt_count += 1;
     }
     if (evt_count > 0) {
@@ -1315,10 +1320,6 @@ pub struct CdpServer {
                     new_sess.addBinding(_.session.binding_names[boff .. boff + blen]);
                 }
             }
-        }
-        if (_.session.fetch_enabled) {
-            new_sess.fetch_enabled = true;
-            new_sess.fetch_state = _.session.fetch_state;
         }
         if (bctx.len > 0) {
             new_sess.setContextId(bctx);
@@ -3623,16 +3624,17 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                             }
                         }
                     }
-                    if (has_nav_url && !nav_sess.fetch_state.auth_verdict_ready && (nav_sess.fetch_enabled || nav_sess.fetch_state.enabled) && nav_sess.fetch_state.shouldIntercept(nav_url, "Document")) {
-                        let already_decided = false;
-                        if (existing_p := nav_sess.fetch_state.findParkedByUrl(nav_url)) {
-                            if (existing_p.verdict != InterceptVerdict.None) already_decided = true;
-                        }
-                        if (!already_decided) {
-                            let req_id_buf: [64]u8 = [0; 64];
-                            const req_id = std.fmt.bufPrint(&req_id_buf, "fetch-nav-{d}", .{nav_sess.fetch_state.next_id}) catch "fetch-nav-1";
-                            nav_sess.fetch_state.next_id += 1;
-                            * = nav_sess.fetch_state.parkRequest(req_id, nav_url, "GET");
+                    if (has_nav_url && !nav_sess.fetch_state.auth_verdict_ready && (nav_sess.fetch_enabled || nav_sess.fetch_state.enabled)) {
+                        if (matched_nav_sid := nav_sess.fetch_state.selectMatchingSession(nav_url, "Document", "Request", nav_sess.frame_id)) {
+                            let already_decided = false;
+                            if (existing_p := nav_sess.fetch_state.findParkedByUrl(nav_url)) {
+                                if (existing_p.verdict != InterceptVerdict.None) already_decided = true;
+                            }
+                            if (!already_decided) {
+                                let req_id_buf: [64]u8 = [0; 64];
+                                const req_id = std.fmt.bufPrint(&req_id_buf, "fetch-nav-{d}", .{nav_sess.fetch_state.next_id}) catch "fetch-nav-1";
+                                nav_sess.fetch_state.next_id += 1;
+                                * = nav_sess.fetch_state.parkRequestForSession(req_id, nav_url, "GET", matched_nav_sid, nav_sess.frame_id);
                             let net_id_buf: [64]u8 = [0; 64];
                             const next_net_id = std.fmt.bufPrint(&net_id_buf, "capsurf-loader-{d:0>3}", .{nav_sess.loader_seq + 1}) catch req_id;
                             let fevts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
@@ -3716,8 +3718,8 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                     method: "Fetch.requestPaused",
                                     params_json: paused_json,
                                 };
-                                if (cdp_req.session_id.len > 0 && !std.mem.startsWith(u8, cdp_req.session_id, "capsurf-cdp-session-")) {
-                                    fevts[fevt_count].session_id = cdp_req.session_id;
+                                if (matched_nav_sid.len > 0) {
+                                    fevts[fevt_count].session_id = matched_nav_sid;
                                 }
                                 fevt_count += 1;
                             }
@@ -3732,6 +3734,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                             nav_state.pending_fetch_nav_deadline_ms = serverNowMs() + 5000;
                             nav_state.pending_fetch_nav_active = true;
                             return true;
+                            }
                         }
                     }
                 }
@@ -4052,6 +4055,10 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
             }
             if (t_idx := _.session.target_registry.findTargetIndex(ct_id)) {
                 const c_sid = _.session.target_registry.targets[t_idx].sessionId();
+                const c_fid = _.session.target_registry.targets[t_idx].frameId();
+                if (c_fid.len > 0) {
+                    _.session.fetch_state.releaseParkedForFrame(c_fid);
+                }
                 if (c_sid.len > 0) {
                     if (nav_state.pending_fetch_nav_active && nav_state.pending_fetch_nav_payload_len > 0) {
                         const fnav_req = CdpRequest.parse(nav_state.pending_fetch_nav_payload_buf[0..nav_state.pending_fetch_nav_payload_len]);

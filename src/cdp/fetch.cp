@@ -43,6 +43,12 @@ pub fn httpStatusText(code: u16): []const u8 {
     };
 }
 
+pub const INTERCEPT_SCOPE_NONE: u8 = 0;
+pub const INTERCEPT_SCOPE_CONNECTION: u8 = 1;
+pub const INTERCEPT_SCOPE_TARGET: u8 = 2;
+pub const INTERCEPT_SCOPE_FRAME: u8 = 3;
+pub const MAX_FETCH_SESSIONS: usize = 10;
+
 pub enum InterceptVerdict {
     None,
     Continue,
@@ -116,6 +122,10 @@ pub struct ParkedRequest {
     resource_type_len: usize = 0,
     network_id_buf: [64]u8 = [0; 64],
     network_id_len: usize = 0,
+    owner_session_id_buf: [64]u8 = [0; 64],
+    owner_session_id_len: usize = 0,
+    frame_id_buf: [64]u8 = [0; 64],
+    frame_id_len: usize = 0,
 
     fn requestId(): []const u8 {
         return _.request_id_buf[0.._.request_id_len];
@@ -157,6 +167,14 @@ pub struct ParkedRequest {
 
     fn networkId(): []const u8 {
         return _.network_id_buf[0.._.network_id_len];
+    }
+
+    fn ownerSessionId(): []const u8 {
+        return _.owner_session_id_buf[0.._.owner_session_id_len];
+    }
+
+    fn frameId(): []const u8 {
+        return _.frame_id_buf[0.._.frame_id_len];
     }
 
     fn mockStatusText(): []const u8 {
@@ -252,6 +270,18 @@ pub struct ParkedRequest {
         _.network_id_len = n;
     }
 
+    fn setOwnerSessionId(*_, s: []const u8) {
+        const n = @min(s.len, _.owner_session_id_buf.len);
+        if (n > 0) @memcpy(_.owner_session_id_buf[0..n], s[0..n]);
+        _.owner_session_id_len = n;
+    }
+
+    fn setFrameId(*_, s: []const u8) {
+        const n = @min(s.len, _.frame_id_buf.len);
+        if (n > 0) @memcpy(_.frame_id_buf[0..n], s[0..n]);
+        _.frame_id_len = n;
+    }
+
     fn reset(*_) {
         if (dyn_b := _.mock_body_dyn) {
             std.heap.c_allocator.free(dyn_b);
@@ -273,6 +303,84 @@ pub struct ParkedRequest {
         _.error_reason_len = 0;
         _.resource_type_len = 0;
         _.network_id_len = 0;
+        _.owner_session_id_len = 0;
+        _.frame_id_len = 0;
+    }
+}
+
+pub struct FetchSessionEntry {
+    active: bool = false,
+    enabled: bool = false,
+    handle_auth_requests: bool = false,
+    session_id_buf: [64]u8 = [0; 64],
+    session_id_len: usize = 0,
+    scope: u8 = INTERCEPT_SCOPE_NONE,
+    scope_frame_id_buf: [64]u8 = [0; 64],
+    scope_frame_id_len: usize = 0,
+    attach_order: i32 = -1,
+    patterns: [16]InterceptPattern = [InterceptPattern{}; 16],
+    pattern_count: usize = 0,
+
+    fn sessionId(): []const u8 {
+        return _.session_id_buf[0.._.session_id_len];
+    }
+
+    fn scopeFrameId(): []const u8 {
+        return _.scope_frame_id_buf[0.._.scope_frame_id_len];
+    }
+
+    fn setSessionId(*_, s: []const u8) {
+        const n = @min(s.len, _.session_id_buf.len);
+        if (n > 0) @memcpy(_.session_id_buf[0..n], s[0..n]);
+        _.session_id_len = n;
+    }
+
+    fn setScopeFrameId(*_, s: []const u8) {
+        const n = @min(s.len, _.scope_frame_id_buf.len);
+        if (n > 0) @memcpy(_.scope_frame_id_buf[0..n], s[0..n]);
+        _.scope_frame_id_len = n;
+    }
+
+    fn addPatternWithStage(*_, pat: []const u8, rtype: []const u8, stage: []const u8) {
+        if (_.pattern_count < _.patterns.len) {
+            _.patterns[_.pattern_count] = InterceptPattern{};
+            _.patterns[_.pattern_count].setWithStage(pat, rtype, stage);
+            _.pattern_count += 1;
+        }
+    }
+
+    fn matchesRequest(url: []const u8, rtype: []const u8, stage: []const u8): bool {
+        if (!_.active || !_.enabled || _.pattern_count == 0) return false;
+        let i: usize = 0;
+        while (i < _.pattern_count) : (i += 1) {
+            const p = _.patterns[i];
+            if (FetchState.patternMatches(p.urlPattern(), url)) {
+                if (p.resourceType().len == 0 || std.mem.eql(u8, p.resourceType(), rtype)) {
+                    if (stage.len == 0 || std.mem.eql(u8, p.requestStage(), stage)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    fn matchesScope(frame_id: []const u8): u8 {
+        if (!_.active || !_.enabled) return INTERCEPT_SCOPE_NONE;
+        if (_.scope == INTERCEPT_SCOPE_CONNECTION) return INTERCEPT_SCOPE_CONNECTION;
+        if (_.scope == INTERCEPT_SCOPE_FRAME) {
+            if (frame_id.len == 0 || _.scope_frame_id_len == 0 || std.mem.eql(u8, frame_id, _.scopeFrameId())) {
+                return INTERCEPT_SCOPE_FRAME;
+            }
+            return INTERCEPT_SCOPE_NONE;
+        }
+        if (_.scope == INTERCEPT_SCOPE_TARGET) {
+            if (frame_id.len == 0 || _.scope_frame_id_len == 0 || std.mem.eql(u8, frame_id, _.scopeFrameId())) {
+                return INTERCEPT_SCOPE_TARGET;
+            }
+            return INTERCEPT_SCOPE_NONE;
+        }
+        return INTERCEPT_SCOPE_NONE;
     }
 }
 
@@ -292,9 +400,113 @@ pub struct FetchState {
     auth_password_len: usize = 0;
     patterns: [32]InterceptPattern = [InterceptPattern{}; 32];
     pattern_count: usize = 0;
+    sessions: [MAX_FETCH_SESSIONS]FetchSessionEntry = [FetchSessionEntry{}; MAX_FETCH_SESSIONS];
     parked: [16]ParkedRequest = [ParkedRequest{}; 16];
     parked_count: usize = 0;
     next_id: u32 = 1;
+
+    pub static fn normalizeSessionKey(sid: []const u8): []const u8 {
+        if (sid.len == 0 || std.mem.startsWith(u8, sid, "capsurf-cdp-session-")) {
+            return "";
+        }
+        return sid;
+    }
+
+    fn findSessionEntry(*_, sid: []const u8): (*FetchSessionEntry)? {
+        const key = FetchState.normalizeSessionKey(sid);
+        let i: usize = 0;
+        while (i < MAX_FETCH_SESSIONS) : (i += 1) {
+            if (_.sessions[i].active && std.mem.eql(u8, _.sessions[i].sessionId(), key)) {
+                return &_.sessions[i];
+            }
+        }
+        return null;
+    }
+
+    fn ensureSessionEntry(*_, sid: []const u8): (*FetchSessionEntry)? {
+        if (existing := _.findSessionEntry(sid)) {
+            return existing;
+        }
+        const key = FetchState.normalizeSessionKey(sid);
+        let i: usize = 0;
+        while (i < MAX_FETCH_SESSIONS) : (i += 1) {
+            if (!_.sessions[i].active) {
+                _.sessions[i] = FetchSessionEntry{};
+                _.sessions[i].active = true;
+                _.sessions[i].setSessionId(key);
+                return &_.sessions[i];
+            }
+        }
+        return null;
+    }
+
+    fn syncAggregateFlags(*_) {
+        let any_enabled = false;
+        let any_auth = false;
+        let i: usize = 0;
+        while (i < MAX_FETCH_SESSIONS) : (i += 1) {
+            if (_.sessions[i].active && _.sessions[i].enabled) {
+                any_enabled = true;
+                if (_.sessions[i].handle_auth_requests) {
+                    any_auth = true;
+                }
+            }
+        }
+        if (_.pattern_count > 0 && _.enabled) {
+            any_enabled = true;
+        }
+        _.enabled = any_enabled;
+        if (any_auth) {
+            _.handle_auth_requests = true;
+        } else if (!any_enabled) {
+            _.handle_auth_requests = false;
+        }
+    }
+
+    pub fn selectMatchingSession(*_, url: []const u8, rtype: []const u8, stage: []const u8, frame_id: []const u8): ([]const u8)? {
+        if (std.ascii.startsWithIgnoreCase(url, "data:") ||
+            std.ascii.startsWithIgnoreCase(url, "about:") ||
+            std.ascii.startsWithIgnoreCase(url, "javascript:")) {
+            return null;
+        }
+        let best_idx: usize? = null;
+        let best_scope: u8 = INTERCEPT_SCOPE_NONE;
+        let best_order: i32 = -2;
+        let i: usize = 0;
+        while (i < MAX_FETCH_SESSIONS) : (i += 1) {
+            if (!_.sessions[i].active || !_.sessions[i].enabled) continue;
+            const sc = _.sessions[i].matchesScope(frame_id);
+            if (sc == INTERCEPT_SCOPE_NONE) continue;
+            if (!_.sessions[i].matchesRequest(url, rtype, stage)) continue;
+            const ord = _.sessions[i].attach_order;
+            if (best_idx == null || sc > best_scope || (sc == best_scope && ord >= best_order)) {
+                best_idx = i;
+                best_scope = sc;
+                best_order = ord;
+            }
+        }
+        if (idx := best_idx) {
+            return _.sessions[idx].sessionId();
+        }
+        if (_.enabled && _.pattern_count > 0) {
+            let pi: usize = 0;
+            while (pi < _.pattern_count) : (pi += 1) {
+                const p = _.patterns[pi];
+                if (FetchState.patternMatches(p.urlPattern(), url)) {
+                    if (p.resourceType().len == 0 || std.mem.eql(u8, p.resourceType(), rtype)) {
+                        if (stage.len == 0 || std.mem.eql(u8, p.requestStage(), stage)) {
+                            return "";
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    pub fn shouldInterceptStageForFrame(*_, url: []const u8, rtype: []const u8, stage: []const u8, frame_id: []const u8): bool {
+        return _.selectMatchingSession(url, rtype, stage, frame_id) != null;
+    }
 
     pub fn setAuthReqId(*_, id: []const u8) {
         const n = @min(id.len, _.auth_req_id_buf.len);
@@ -412,6 +624,12 @@ pub struct FetchState {
             std.ascii.startsWithIgnoreCase(url, "javascript:")) {
             return false;
         }
+        let si: usize = 0;
+        while (si < MAX_FETCH_SESSIONS) : (si += 1) {
+            if (_.sessions[si].active && _.sessions[si].enabled && _.sessions[si].matchesRequest(url, rtype, stage)) {
+                return true;
+            }
+        }
         if (!_.enabled || _.pattern_count == 0) return false;
         let i: usize = 0;
         while (i < _.pattern_count) : (i += 1) {
@@ -425,6 +643,50 @@ pub struct FetchState {
             }
         }
         return false;
+    }
+
+    pub fn parkRequestForSession(*_, req_id: []const u8, url: []const u8, method: []const u8, owner_sid: []const u8, frame_id: []const u8): (*ParkedRequest)? {
+        if (p := _.parkRequest(req_id, url, method)) {
+            p.setOwnerSessionId(FetchState.normalizeSessionKey(owner_sid));
+            p.setFrameId(frame_id);
+            return p;
+        }
+        return null;
+    }
+
+    pub fn findParkedForSession(*_, req_id: []const u8, sid: []const u8): (*ParkedRequest)? {
+        if (req_id.len == 0) return null;
+        const key = FetchState.normalizeSessionKey(sid);
+        let i: usize = 0;
+        while (i < _.parked_count) : (i += 1) {
+            if (std.mem.eql(u8, _.parked[i].requestId(), req_id)) {
+                if (std.mem.eql(u8, _.parked[i].ownerSessionId(), key)) {
+                    return &_.parked[i];
+                }
+            }
+        }
+        return null;
+    }
+
+    pub fn releaseParkedForSession(*_, sid: []const u8) {
+        const key = FetchState.normalizeSessionKey(sid);
+        let i: usize = 0;
+        while (i < _.parked_count) : (i += 1) {
+            if (_.parked[i].verdict == InterceptVerdict.None && std.mem.eql(u8, _.parked[i].ownerSessionId(), key)) {
+                _.parked[i].verdict = InterceptVerdict.Continue;
+            }
+        }
+    }
+
+    pub fn releaseParkedForFrame(*_, frame_id: []const u8) {
+        let i: usize = 0;
+        while (i < _.parked_count) : (i += 1) {
+            if (_.parked[i].verdict == InterceptVerdict.None) {
+                if (frame_id.len == 0 || _.parked[i].frame_id_len == 0 || std.mem.eql(u8, _.parked[i].frameId(), frame_id)) {
+                    _.parked[i].verdict = InterceptVerdict.Continue;
+                }
+            }
+        }
     }
 
     pub fn parkRequest(*_, req_id: []const u8, url: []const u8, method: []const u8): (*ParkedRequest)? {
@@ -534,13 +796,69 @@ pub struct FetchHandler {
         * = session;
         * = out_buf;
 
-        // 1. Fetch.enable: activate interception
+        // 1. Fetch.enable: activate interception per session
         if (std.mem.eql(u8, req.method, "Fetch.enable")) {
-            state.enabled = true;
-            session.fetch_enabled = true;
-            state.handle_auth_requests = extractJsonBool(req.params_raw, "handleAuthRequests") ?? false;
-            state.resetAuth();
-            state.pattern_count = 0;
+            let scope: u8 = INTERCEPT_SCOPE_CONNECTION;
+            let scope_frame_id: []const u8 = "";
+            let attach_order: i32 = -1;
+
+            if (req.session_id.len > 0 &&
+                !std.mem.startsWith(u8, req.session_id, "capsurf-cdp-session-") &&
+                !std.mem.eql(u8, req.session_id, "capsurf-session-renderer") &&
+                !std.mem.eql(u8, req.session_id, "capsurf-session-engine"))
+            {
+                const reg = if (session.owner_target_registry != null) session.owner_target_registry.? else &session.target_registry;
+                let found_target = false;
+                let ti: usize = 0;
+                while (ti < reg.targets.len) : (ti += 1) {
+                    if (reg.targets[ti].active && reg.targets[ti].attached && reg.targets[ti].hasSessionId(req.session_id)) {
+                        found_target = true;
+                        if (reg.targets[ti].session_id_len > 0 && std.mem.eql(u8, reg.targets[ti].sessionId(), req.session_id)) {
+                            attach_order = 0;
+                        } else {
+                            let ei: usize = 0;
+                            while (ei < reg.targets[ti].extra_session_lens.len) : (ei += 1) {
+                                const elen = reg.targets[ti].extra_session_lens[ei];
+                                if (elen > 0 && std.mem.eql(u8, reg.targets[ti].extra_session_bufs[ei][0..elen], req.session_id)) {
+                                    attach_order = @as(i32, @intCast(ei + 1));
+                                    break;
+                                }
+                            }
+                        }
+                        const ttype = reg.targets[ti].targetType();
+                        if (std.mem.eql(u8, ttype, "browser")) {
+                            scope = INTERCEPT_SCOPE_CONNECTION;
+                            scope_frame_id = "";
+                        } else if (std.mem.eql(u8, ttype, "iframe") && reg.targets[ti].frame_id_len > 0) {
+                            scope = INTERCEPT_SCOPE_FRAME;
+                            scope_frame_id = reg.targets[ti].frameId();
+                        } else {
+                            scope = INTERCEPT_SCOPE_TARGET;
+                            scope_frame_id = if (reg.targets[ti].frame_id_len > 0) reg.targets[ti].frameId() else session.frame_id;
+                        }
+                        break;
+                    }
+                }
+                if (!found_target && session.dedicated_workers.findWorkerBySessionId(req.session_id) != null) {
+                    found_target = true;
+                    scope = INTERCEPT_SCOPE_TARGET;
+                    scope_frame_id = session.frame_id;
+                    attach_order = 0;
+                }
+                if (!found_target) {
+                    return CdpResponse.err(req.id, -32000, "Session with given id not found.");
+                }
+            }
+
+            const entry = state.ensureSessionEntry(req.session_id) orelse {
+                return CdpResponse.err(req.id, -32000, "Too many Fetch sessions.");
+            };
+            entry.enabled = true;
+            entry.handle_auth_requests = extractJsonBool(req.params_raw, "handleAuthRequests") ?? false;
+            entry.scope = scope;
+            entry.setScopeFrameId(scope_frame_id);
+            entry.attach_order = attach_order;
+            entry.pattern_count = 0;
 
             if (pats_arr := extractJsonArray(req.params_raw, "patterns")) {
                 let idx: usize = 0;
@@ -575,7 +893,7 @@ pub struct FetchHandler {
                                 const rtype = extractJsonString(obj, "resourceType") ?? "";
                                 const stage_raw = extractJsonString(obj, "requestStage") ?? "";
                                 const stage = if (std.mem.eql(u8, stage_raw, "Response")) "Response" else "Request";
-                                state.addPatternWithStage(final_pat, rtype, stage);
+                                entry.addPatternWithStage(final_pat, rtype, stage);
                             }
                         }
                     }
@@ -587,56 +905,67 @@ pub struct FetchHandler {
                 const rtype = extractJsonString(req.params_raw, "resourceType") ?? "";
                 const stage_raw = extractJsonString(req.params_raw, "requestStage") ?? "";
                 const stage = if (std.mem.eql(u8, stage_raw, "Response")) "Response" else "Request";
-                state.addPatternWithStage(final_pat, rtype, stage);
+                entry.addPatternWithStage(final_pat, rtype, stage);
             }
 
+            state.resetAuth();
+            state.syncAggregateFlags();
+            session.fetch_enabled = state.enabled;
             return CdpResponse.ok(req.id, "{}");
         }
 
-        // 2. Fetch.disable: deactivate interception and release all parked requests
+        // 2. Fetch.disable: deactivate interception for caller session and release only its parked requests
         if (std.mem.eql(u8, req.method, "Fetch.disable")) {
-            state.enabled = false;
-            state.handle_auth_requests = false;
-            state.resetAuth();
-            state.pattern_count = 0;
-            state.clearParked();
-            session.fetch_enabled = false;
+            if (entry := state.findSessionEntry(req.session_id)) {
+                entry.enabled = false;
+                entry.handle_auth_requests = false;
+                entry.pattern_count = 0;
+                entry.active = false;
+            }
+            state.releaseParkedForSession(req.session_id);
+            state.syncAggregateFlags();
+            if (!state.enabled) {
+                state.resetAuth();
+                state.pattern_count = 0;
+            }
+            session.fetch_enabled = state.enabled;
             return CdpResponse.ok(req.id, "{}");
         }
 
         // 3. Fetch.continueRequest: resume request, optionally overriding url/method/headers/postData
         if (std.mem.eql(u8, req.method, "Fetch.continueRequest")) {
             const req_id = extractJsonString(req.params_raw, "requestId") ?? "";
-            if (p := state.findParked(req_id)) {
-                p.verdict = InterceptVerdict.Continue;
-                const new_url = extractJsonString(req.params_raw, "url") ?? "";
-                if (new_url.len > 0) p.setUrl(new_url);
-                const new_method = extractJsonString(req.params_raw, "method") ?? "";
-                if (new_method.len > 0) p.setMethod(new_method);
-                if (hdrs_arr := extractJsonArray(req.params_raw, "headers")) {
-                    if (hdrs_arr.len <= 2048) {
-                        let hdr_buf: [2048]u8 = undefined;
-                        const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
-                        p.setMockHeaders(hdr_buf[0..hdr_pos]);
-                    } else if (dyn_hdr := (std.heap.c_allocator.alloc(u8, hdrs_arr.len) catch null)) {
-                        defer std.heap.c_allocator.free(dyn_hdr);
-                        const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, dyn_hdr);
-                        p.setMockHeaders(dyn_hdr[0..hdr_pos]);
-                    } else {
-                        let hdr_buf: [2048]u8 = undefined;
-                        const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
-                        p.setMockHeaders(hdr_buf[0..hdr_pos]);
-                    }
+            const p = state.findParkedForSession(req_id, req.session_id) orelse {
+                return CdpResponse.err(req.id, -32000, "Invalid InterceptionId.");
+            };
+            p.verdict = InterceptVerdict.Continue;
+            const new_url = extractJsonString(req.params_raw, "url") ?? "";
+            if (new_url.len > 0) p.setUrl(new_url);
+            const new_method = extractJsonString(req.params_raw, "method") ?? "";
+            if (new_method.len > 0) p.setMethod(new_method);
+            if (hdrs_arr := extractJsonArray(req.params_raw, "headers")) {
+                if (hdrs_arr.len <= 2048) {
+                    let hdr_buf: [2048]u8 = undefined;
+                    const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
+                    p.setMockHeaders(hdr_buf[0..hdr_pos]);
+                } else if (dyn_hdr := (std.heap.c_allocator.alloc(u8, hdrs_arr.len) catch null)) {
+                    defer std.heap.c_allocator.free(dyn_hdr);
+                    const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, dyn_hdr);
+                    p.setMockHeaders(dyn_hdr[0..hdr_pos]);
                 } else {
-                    p.setMockHeaders("");
+                    let hdr_buf: [2048]u8 = undefined;
+                    const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
+                    p.setMockHeaders(hdr_buf[0..hdr_pos]);
                 }
-                if (pd := extractJsonString(req.params_raw, "postData")) {
-                    p.setMockBody(pd);
-                    p.has_mock_body = true;
-                } else {
-                    p.setMockBody("");
-                    p.has_mock_body = false;
-                }
+            } else {
+                p.setMockHeaders("");
+            }
+            if (pd := extractJsonString(req.params_raw, "postData")) {
+                p.setMockBody(pd);
+                p.has_mock_body = true;
+            } else {
+                p.setMockBody("");
+                p.has_mock_body = false;
             }
             return CdpResponse.ok(req.id, "{}");
         }
@@ -644,41 +973,42 @@ pub struct FetchHandler {
         // 4. Fetch.fulfillRequest: mock response with custom status code, headers and body
         if (std.mem.eql(u8, req.method, "Fetch.fulfillRequest")) {
             const req_id = extractJsonString(req.params_raw, "requestId") ?? "";
-            if (p := state.findParked(req_id)) {
-                p.verdict = InterceptVerdict.Fulfill;
-                const code = extractJsonInt(req.params_raw, "responseCode") ?? 200;
-                p.mock_status = if (code > 0) @intCast(code) else 200;
-                if (phrase := extractJsonString(req.params_raw, "responsePhrase")) {
-                    if (phrase.len > 0) {
-                        p.setMockStatusText(phrase);
-                    } else {
-                        p.setMockStatusText(httpStatusText(@as(u16, @intCast(@min(p.mock_status, 65535)))));
-                    }
+            const p = state.findParkedForSession(req_id, req.session_id) orelse {
+                return CdpResponse.err(req.id, -32000, "Invalid InterceptionId.");
+            };
+            p.verdict = InterceptVerdict.Fulfill;
+            const code = extractJsonInt(req.params_raw, "responseCode") ?? 200;
+            p.mock_status = if (code > 0) @intCast(code) else 200;
+            if (phrase := extractJsonString(req.params_raw, "responsePhrase")) {
+                if (phrase.len > 0) {
+                    p.setMockStatusText(phrase);
                 } else {
                     p.setMockStatusText(httpStatusText(@as(u16, @intCast(@min(p.mock_status, 65535)))));
                 }
-                if (hdrs_arr := extractJsonArray(req.params_raw, "responseHeaders")) {
-                    if (hdrs_arr.len <= 2048) {
-                        let hdr_buf: [2048]u8 = undefined;
-                        const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
-                        p.setMockHeaders(hdr_buf[0..hdr_pos]);
-                    } else if (dyn_hdr := (std.heap.c_allocator.alloc(u8, hdrs_arr.len) catch null)) {
-                        defer std.heap.c_allocator.free(dyn_hdr);
-                        const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, dyn_hdr);
-                        p.setMockHeaders(dyn_hdr[0..hdr_pos]);
-                    } else {
-                        let hdr_buf: [2048]u8 = undefined;
-                        const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
-                        p.setMockHeaders(hdr_buf[0..hdr_pos]);
-                    }
+            } else {
+                p.setMockStatusText(httpStatusText(@as(u16, @intCast(@min(p.mock_status, 65535)))));
+            }
+            if (hdrs_arr := extractJsonArray(req.params_raw, "responseHeaders")) {
+                if (hdrs_arr.len <= 2048) {
+                    let hdr_buf: [2048]u8 = undefined;
+                    const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
+                    p.setMockHeaders(hdr_buf[0..hdr_pos]);
+                } else if (dyn_hdr := (std.heap.c_allocator.alloc(u8, hdrs_arr.len) catch null)) {
+                    defer std.heap.c_allocator.free(dyn_hdr);
+                    const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, dyn_hdr);
+                    p.setMockHeaders(dyn_hdr[0..hdr_pos]);
                 } else {
-                    p.setMockHeaders("");
+                    let hdr_buf: [2048]u8 = undefined;
+                    const hdr_pos = FetchHandler.parseHeaderArray(hdrs_arr, hdr_buf[0..]);
+                    p.setMockHeaders(hdr_buf[0..hdr_pos]);
                 }
-                if (b := extractJsonString(req.params_raw, "body")) {
-                    p.setMockBody(b);
-                } else {
-                    p.setMockBody("");
-                }
+            } else {
+                p.setMockHeaders("");
+            }
+            if (b := extractJsonString(req.params_raw, "body")) {
+                p.setMockBody(b);
+            } else {
+                p.setMockBody("");
             }
             return CdpResponse.ok(req.id, "{}");
         }
@@ -686,11 +1016,12 @@ pub struct FetchHandler {
         // 5. Fetch.failRequest: abort the request with specified error reason
         if (std.mem.eql(u8, req.method, "Fetch.failRequest")) {
             const req_id = extractJsonString(req.params_raw, "requestId") ?? "";
-            if (p := state.findParked(req_id)) {
-                p.verdict = InterceptVerdict.Fail;
-                const reason = extractJsonString(req.params_raw, "errorReason") ?? "";
-                p.setErrorReason(if (reason.len > 0) reason else "Failed");
-            }
+            const p = state.findParkedForSession(req_id, req.session_id) orelse {
+                return CdpResponse.err(req.id, -32000, "Invalid InterceptionId.");
+            };
+            p.verdict = InterceptVerdict.Fail;
+            const reason = extractJsonString(req.params_raw, "errorReason") ?? "";
+            p.setErrorReason(if (reason.len > 0) reason else "Failed");
             return CdpResponse.ok(req.id, "{}");
         }
 

@@ -172,7 +172,7 @@
   - `suite_i/`（4 套件 4 线程并发）：`ariaqueryhandler` **11/11 (100%)**、`coverage` **24/24 (100%)**（`session.cp` `onBeforeNavigate` 清空 `profiler_state` 使 #12 转绿，PPTR 全 8 大套件达成 100% PASS）、`autofill` **2/2 (100%)**、`idle_override` **1/1 (100%)**，**38/38 (100% PASS)**（并发 **9.00s**，`VmHWM 49.0 MB`）。
   - `suite_j/`（`locator.test.ts` 4 套件 4 线程并发）：`locator_click` **10/10 (100%)**（`dom.cp` 虚拟子帧 `nodeId >= 1000000` + `queryJsObjectRect` + `cp_agy` `PuppeteerLocator.initInFrame` 转绿）、`locator_fill_hover` **15/15 (100%)**、`locator_filter_wait` **6/6 (100%)**、`locator_scroll_misc` **5/5 (100%)**，**36/36 (100% PASS)**（并发 **7.36s**，`VmHWM 34.31 MB`）。
 - **Stage 1（Playwright CP 并发测试，`test/pw/cp/`）**：
-  - `pending/`（4 套件并发）：`extra_headers` **4/4 (100%)**、`page_basic` **7/7 (100%)**、`screenshot` **4/5**、`click` **3/3 (100%)**（`cp_agy` `Locator.resolveActionPoint` 稳定性校验与 `resolveContextId` 报错转绿），**18/19 PASS (94.7%)**（并发 **5.64s**，`VmHWM 31.66 MB`）。
+  - `pending/`（4 套件并发）：`extra_headers` **4/4 (100%)**、`page_basic` **7/7 (100%)**、`screenshot` **5/5 (100%)**（切换 `bin_dev/main` 载入 `webp_vp8.cp` 有损编码转绿）、`click` **3/3 (100%)**，**19/19 (100% PASS)**（并发 **4.85s**，`VmHWM 31.50 MB`）。
   - `pending2/`（3 套件并发）：`aria_ai` **5/5**、`goto` **6/6**、`input_files` **4/4**，**15/15 全绿**（并发 **4.70s**，`VmHWM 13.8 MB`）。
   - `batch2/`（4 套件并发）：`keyboard` **7/7**、`fill` **9/9**、`wait_for_selector` **7/7**、`route` **5/5**，**28/28 全绿**（并发 **8.30s**，`VmHWM 13.0 MB`）。
   - `batch3/`（4 套件并发）：`evaluate` **13/13**、`history` **6/6**、`dialog` **6/6**、`selectors_misc` **10/10 (100%)**（复测转绿），**35/35 (100% PASS)**（并发 **4.36s**，`VmHWM 11.5 MB`）。

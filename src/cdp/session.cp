@@ -8559,7 +8559,8 @@ pub struct CdpPageSession {
         let net_id_buf: [64]u8 = [0; 64];
         const net_id = std.fmt.bufPrint(&net_id_buf, "req-{d}", .{_.net_req_seq}) catch req_id;
 
-        if (parked := _.fetch_state.parkRequest(req_id, url, method)) {
+        const owner_fetch_sid = _.fetch_state.selectMatchingSession(url, rtype, "Request", _.frame_id) orelse "";
+        if (parked := _.fetch_state.parkRequestForSession(req_id, url, method, owner_fetch_sid, _.frame_id)) {
             const rt_n = @min(rtype.len, parked.resource_type_buf.len);
             if (rt_n > 0) @memcpy(parked.resource_type_buf[0..rt_n], rtype[0..rt_n]);
             parked.resource_type_len = rt_n;

@@ -89,6 +89,11 @@ pub struct ParkedRequest {
     }
 }
 
+pub const INTERCEPT_SCOPE_NONE: u8 = 0;
+pub const INTERCEPT_SCOPE_CONNECTION: u8 = 1;
+pub const INTERCEPT_SCOPE_TARGET: u8 = 2;
+pub const INTERCEPT_SCOPE_FRAME: u8 = 3;
+
 pub const MAX_INTERCEPT_PATTERNS: usize = 64;
 pub const MAX_PARKED_REQUESTS: usize = 128;
 

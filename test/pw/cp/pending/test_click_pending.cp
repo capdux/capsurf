@@ -65,7 +65,7 @@ pub fn runSuite(port: u16, dir: []const u8): bool {
 
     let browser: Browser = chromium.launch(alloc, LaunchOptions{
         headless: true,
-        executable_path: "/data/dev/capsurf/bin_9948/main",
+        executable_path: "/data/dev/capsurf/bin_dev/main",
         remote_debugging_port: port,
         user_data_dir: dir,
         require_executable: true,

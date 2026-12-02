@@ -5071,3 +5071,8 @@
 - `src/js/shim/index.js`, `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 吸收 `vendor/kitesurf` `889903f` & `f2623d8` XML 补丁（`createHTMLDocument`/`createDocument` 状态与 `ownerDocument` 预置、XML `createElement` `isXmlName` 校验与冒号名/`null` NS 保留、Element & Document `cloneNode` 保留 `_isHtml`/`_createElementNs`/`_xmlOwned`/`_qname`）。
 - `src/cdp/session.cp`, `src/cdp/network.cp`, `src/cdp/page.cp`: 吸收 `vendor/kitesurf` `4b21461`，按 `sessionId` 记录 `Network.enable` 激活会话并在 `Network.getResponseBody` 校验 `reader_session_ids`。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `pw/batch24` (**33/36, 91.7%**) 基线，验证 `e2e/cp/batch87`、`pw/batch4`、`e2e/cp/batch21` 全绿零回归。
+
+## Phase 1016 (2026-12-03)
+- `src/cdp/fetch.cp`, `src/cdp/fetch_interception.cp`, `src/cdp/server.cp`, `src/cdp/session.cp`: 吸收 `vendor/kitesurf` `3d8462e`（`Fetch.enable`/`disable` 按 `sessionId` + `FRAME > TARGET > CONNECTION` 作用域隔离、移除 tab 创建 `fetch_state` 值拷贝、校验未知 `sessionId` 与 `Invalid InterceptionId.`、`Target.closeTarget` 释放被关闭 target 帧暂停请求）。
+- `test/pw/cp/pending/test_{screenshot,page_basic,click,extra_headers}_pending.cp`: 统一切换为 `/data/dev/capsurf/bin_dev/main`，`pw/pending` 达成 **19/19 (100% PASS)**。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `pw/pending` **19/19 (100% PASS)** 基线。
