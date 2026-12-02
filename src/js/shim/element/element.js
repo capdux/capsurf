@@ -164,6 +164,7 @@ function setEntryInStyleMap(map, key, rawName, val, pri) {
       map.delete(key);
       const names = [key + "-top", key + "-right", key + "-bottom", key + "-left"];
       for (let i = 0; i < 4; i++) {
+        map.delete(names[i]);
         map.set(names[i], { name: names[i], value: sides[i], priority: pri });
       }
       return;
@@ -174,18 +175,25 @@ function setEntryInStyleMap(map, key, rawName, val, pri) {
     if (parts.length === 1 || parts.length === 2) {
       map.delete("gap");
       map.delete("grid-gap");
+      map.delete("row-gap");
+      map.delete("column-gap");
       map.set("row-gap", { name: "row-gap", value: parts[0], priority: pri });
       map.set("column-gap", { name: "column-gap", value: parts.length === 2 ? parts[1] : parts[0], priority: pri });
       return;
     }
   }
-  if (key === "grid" || key === "grid-template" || key === "overscroll-behavior" || key === "overflow") {
-    const expFn = typeof globalThis !== "undefined" && typeof globalThis.__capsurf_expandShorthand === "function" ? globalThis.__capsurf_expandShorthand : null;
-    const expanded = expFn ? expFn(key, val) : null;
+  if (key !== "background" && !key.startsWith("--") && typeof globalThis !== "undefined" &&
+      typeof globalThis.__capsurf_shorthandLonghands === "object" &&
+      globalThis.__capsurf_shorthandLonghands[key] &&
+      typeof globalThis.__capsurf_expandShorthand === "function") {
+    const expanded = globalThis.__capsurf_expandShorthand(key, val);
     if (expanded) {
       map.delete(key);
       for (let i = 0; i < expanded.length; i++) {
         const [lh, lv] = expanded[i];
+        const cur = map.get(lh);
+        if (cur && cur.priority === "important" && pri !== "important") continue;
+        map.delete(lh);
         map.set(lh, { name: lh, value: lv, priority: pri });
       }
       return;
@@ -200,6 +208,7 @@ function setEntryInStyleMap(map, key, rawName, val, pri) {
       map.delete("background-position-y");
       for (let i = 0; i < expanded.length; i++) {
         const [lh, lv] = expanded[i];
+        map.delete(lh);
         map.set(lh, { name: lh, value: lv, priority: pri });
       }
       return;
@@ -227,6 +236,7 @@ function setEntryInStyleMap(map, key, rawName, val, pri) {
     }
     for (let i = 0; i < BG_LONGHANDS.length; i++) {
       const lh = BG_LONGHANDS[i];
+      map.delete(lh);
       map.set(lh, { name: lh, value: defaults[lh], priority: pri });
     }
     return;
@@ -234,6 +244,7 @@ function setEntryInStyleMap(map, key, rawName, val, pri) {
   if (!key.startsWith("--") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_normalizeCssValue === "function") {
     val = globalThis.__capsurf_normalizeCssValue(key, val);
   }
+  map.delete(key);
   map.set(key, { name: key.startsWith("--") ? rawName : key, value: val, priority: pri });
 }
 
@@ -370,16 +381,22 @@ function createStyleProxy(element) {
       }
     }
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_serializeShorthand === "function") {
-      const foldShorthand = (shName, lhs) => {
+      const foldShorthand = (shName, lhs, requireContiguous) => {
         const entries = lhs.map((lh) => map.get(lh));
-        if (!entries.every((e) => e && entries[0] && e.priority === entries[0].priority)) return false;
+        if (!entries.every((e) => e && !e.pendingVar && entries[0] && e.priority === entries[0].priority)) return false;
         const val = globalThis.__capsurf_serializeShorthand(shName, (lh) => map.get(lh).value);
         if (!val) return false;
         const lhSet = new Set(lhs);
         let firstKey = lhs[0];
+        let minIdx = -1, maxIdx = -1, idx = 0;
         for (const mk of map.keys()) {
-          if (lhSet.has(mk)) { firstKey = mk; break; }
+          if (lhSet.has(mk)) {
+            if (minIdx === -1) { minIdx = idx; firstKey = mk; }
+            maxIdx = idx;
+          }
+          idx++;
         }
+        if (requireContiguous && (minIdx === -1 || (maxIdx - minIdx + 1) !== lhs.length)) return false;
         lhs.forEach((lh) => skip.add(lh));
         folded.set(firstKey, { name: shName, value: val, priority: entries[0].priority });
         return true;
@@ -389,6 +406,12 @@ function createStyleProxy(element) {
       }
       foldShorthand("overscroll-behavior", ["overscroll-behavior-x", "overscroll-behavior-y"]);
       foldShorthand("overflow", ["overflow-x", "overflow-y"]);
+      foldShorthand("margin", ["margin-top", "margin-right", "margin-bottom", "margin-left"], true);
+      foldShorthand("padding", ["padding-top", "padding-right", "padding-bottom", "padding-left"], true);
+      foldShorthand("margin-inline", ["margin-inline-start", "margin-inline-end"], true);
+      foldShorthand("margin-block", ["margin-block-start", "margin-block-end"], true);
+      foldShorthand("padding-inline", ["padding-inline-start", "padding-inline-end"], true);
+      foldShorthand("padding-block", ["padding-block-start", "padding-block-end"], true);
     }
     for (const [k, entry] of map.entries()) {
       if (folded.has(k)) {
@@ -603,6 +626,7 @@ function createStyleProxy(element) {
           const cur = map.get(lh);
           if (cur && cur.priority === "important" && pri !== "important") continue;
           if (isPendingVar) {
+            map.delete(lh);
             map.set(lh, { name: lh, value: "", priority: pri, pendingVar: normV, pendingOwner: key });
           } else {
             setEntryInStyleMap(map, lh, lh, expanded[i][1], pri);
@@ -787,6 +811,13 @@ function createStyleProxy(element) {
       }
       const rawKey = propToKebab(prop);
       const normKey = normalizeStylePropKey(rawKey);
+      if (!prop.startsWith("--") &&
+          !Object.prototype.hasOwnProperty.call(STYLE_LEGACY_ALIASES, rawKey.toLowerCase()) &&
+          typeof globalThis !== "undefined" &&
+          typeof globalThis.__isCssPropertySupported === "function" &&
+          !globalThis.__isCssPropertySupported(prop)) {
+        return true;
+      }
       const map = parseStyleMap();
       const vStr = value === null ? "" : String(value).trim();
       if (vStr === "") {

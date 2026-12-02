@@ -15514,12 +15514,9 @@ function installWindow(global) {
 
     Object.defineProperty(declTarget, "cssText", {
       get: function () {
-        const parts = [];
-        for (const [k, v] of computedMap.entries()) {
-          parts.push(k + ": " + v);
-        }
-        return parts.join("; ");
+        return "";
       },
+      set: markNative(throwComputedReadOnly, "set cssText"),
       configurable: true,
     });
 

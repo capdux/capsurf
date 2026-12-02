@@ -5102,3 +5102,8 @@
 ## Phase 1022 (2026-12-03)
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `parseHostPort` 实现 WHATWG IPv4（1..4 段/十六进制/八进制/单尾点）与 RFC 5952 IPv6（组数校验/混合 IPv4/`::` 压缩）及禁用 host 字符校验。
 - `src/js/shim/cssom.js`: `CSSImportRule` 改为原型只读访问器 + `[PutForwards=mediaText]`（同步补齐 `CSSStyleSheet.prototype.media` setter）、`_serialize` 转义 `\`/`"` 并挂接子 `CSSStyleSheet`（WPT `/css/cssom/` **58/122 -> 59/122**，`e2e/cp/batch{76,80}` 零回归）。
+
+## Phase 1023 (2026-12-03)
+- `src/js/shim/element/element.js`: `styleProxy.set` 过滤不支持属性（保留 `--*` 与 `STYLE_LEGACY_ALIASES`），`setEntryInStyleMap` 展开 `SHORTHAND_EXPAND_LONGHANDS` 并移动重复声明至末尾，`formatStyleMap` 折叠连续同优先级简写组。
+- `src/js/shim/window.js`: `getComputedStyle(elm).cssText` getter 返回 `""`、setter 抛出 `NoModificationAllowedError`。
+- `src/js/shim/selector.js`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 新增 `consumeSelectorIdent` 与 `@namespace` 命名空间前缀序列化、省略无前缀 `*`、单冒号伪元素转双冒号；WPT `/css/cssom/` 升至 **60/122 (59 -> 60)**，`e2e/cp/batch{10,11,12}` 零回归。

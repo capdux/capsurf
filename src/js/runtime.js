@@ -14542,8 +14542,23 @@
       set: function (val) {
         const s = String(val || "");
         if (!s.trim()) return;
+        const nsOpts = { hasDefaultNs: false, declaredPrefixes: new Set() };
+        const sheet = this.parentStyleSheet;
+        const rules = sheet && sheet._rules;
+        if (rules) {
+          for (let ri = 0; ri < rules.length; ri++) {
+            const r = rules[ri];
+            if (r && (r._type === 10 || r.type === 10)) {
+              if (!r.prefix) {
+                nsOpts.hasDefaultNs = true;
+              } else {
+                nsOpts.declaredPrefixes.add(r.prefix);
+              }
+            }
+          }
+        }
         if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeSelector === "function") {
-          const canon = globalThis.__capsurf_canonicalizeSelector(s, false);
+          const canon = globalThis.__capsurf_canonicalizeSelector(s, false, false, nsOpts);
           if (canon === null) return;
           this._selectorText = canon;
         } else {
@@ -21665,7 +21680,51 @@
     return unescapeCssIdent(s);
   }
 
-  function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
+  function consumeSelectorIdent(s, pos) {
+    let k = pos;
+    if (k >= s.length) return -1;
+    if (s[k] === "-") {
+      k++;
+      if (k >= s.length) return -1;
+      if (s[k] >= "0" && s[k] <= "9") return -1;
+      if (s[k] === "\\") {
+        const nx = consumeCssEscape(s, k);
+        if (nx < 0) return -1;
+        k = nx;
+      } else if (/[a-zA-Z_-]|[^\x00-\x7f]/.test(s[k])) {
+        k++;
+      } else {
+        return -1;
+      }
+    } else if (s[k] === "\\") {
+      const nx = consumeCssEscape(s, k);
+      if (nx < 0) return -1;
+      k = nx;
+    } else if (/[a-zA-Z_]|[^\x00-\x7f]/.test(s[k])) {
+      k++;
+    } else {
+      return -1;
+    }
+    while (k < s.length) {
+      const ch = s[k];
+      if (ch === "\\") {
+        const nx = consumeCssEscape(s, k);
+        if (nx < 0) return -1;
+        k = nx;
+        continue;
+      }
+      if (/[a-zA-Z0-9_-]|[^\x00-\x7f]/.test(ch)) {
+        k++;
+        continue;
+      }
+      break;
+    }
+    return k;
+  }
+
+  function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
+    const hasDefaultNs = !!(nsOpts && nsOpts.hasDefaultNs);
+    const declaredPrefixes = (nsOpts && nsOpts.declaredPrefixes) ? nsOpts.declaredPrefixes : null;
     if (/[\x01-\x08\x0b\x0e-\x1f\x7f]/.test(raw)) return null;
     const s = raw.trim();
     if (!s) return null;
@@ -21730,7 +21789,7 @@
           }
           j++;
         }
-        if (j >= s.length && (inFunc || inHas || q)) return null;
+        if (j >= s.length) return null;
         const inner = s.slice(i + 1, j).trim();
         if (!inner) return null;
         const am = /^([a-zA-Z_*|-][a-zA-Z0-9_*|-]*)\s*(?:([~|^$*]?=)\s*([\s\S]*?))?$/.exec(inner);
@@ -21771,6 +21830,8 @@
         if (j >= s.length || !/[a-zA-Z_-]/.test(s[j])) return null;
         while (j < s.length && /[a-zA-Z0-9_-]/.test(s[j])) j++;
         const pName = s.slice(i, j).toLowerCase();
+        const outPName = (!isDouble && (pName === ":before" || pName === ":after" || pName === ":first-line" || pName === ":first-letter")) ? (":" + pName) : pName;
+        const isPseudoEl = isDouble || outPName !== pName;
         let chainedPseudoOk = false;
         if (seenTerminalPseudoEl) {
           const allowChain = (isDouble && (
@@ -21835,8 +21896,8 @@
             }
             k++;
           }
-          if (dp !== 0 && (inFunc || inHas || q || dp !== 1)) return null;
-          const rawInner = (dp === 0 ? s.slice(j + 1, k - 1) : s.slice(j + 1));
+          if (dp !== 0) return null;
+          const rawInner = s.slice(j + 1, k - 1);
           const inner = rawInner.trim();
           if (NON_EMPTY_FUNC_PSEUDOS.has(pName) && !inner) return null;
           if (pName === ":has" && inHas) return null;
@@ -21867,13 +21928,13 @@
             continue;
           }
           if (pName === "::slotted") {
-            const sub = canonicalizeComplexSelector(inner, false, true);
+            const sub = canonicalizeComplexSelector(inner, false, true, false, nsOpts);
             if (sub === null || /[\s>+~]/.test(sub.replace(/\[[^\]]*\]/g, "").replace(/\([^)]*\)/g, ""))) return null;
             out += "::slotted(" + sub + ")";
             seenTerminalPseudoEl = true;
             lastPseudoEl = "::slotted";
           } else if (pName === ":host" || pName === ":host-context") {
-            const sub = canonicalizeComplexSelector(inner, false, true);
+            const sub = canonicalizeComplexSelector(inner, false, true, false, nsOpts);
             if (sub === null || /[\s>+~]/.test(sub.replace(/\[[^\]]*\]/g, ""))) return null;
             out += pName + "(" + sub + ")";
           } else if (pName === ":is" || pName === ":where") {
@@ -21885,7 +21946,7 @@
               const kept = [];
               for (let ii = 0; ii < items.length; ii++) {
                 const allowPseudo = (lastPseudoEl === "::slotted" && pName === ":where" && /^::(?:before|after|marker|placeholder|file-selector-button|details-content|picker-icon|backdrop)$/i.test(items[ii].trim()));
-                const c = canonicalizeComplexSelector(items[ii], inHas, !allowPseudo, false);
+                const c = canonicalizeComplexSelector(items[ii], inHas, !allowPseudo, false, nsOpts);
                 if (c !== null) kept.push(c);
               }
               out += pName + "(" + kept.join(", ") + ")";
@@ -21896,7 +21957,7 @@
             if (!items) return null;
             const kept = [];
             for (let ii = 0; ii < items.length; ii++) {
-              const c = canonicalizeComplexSelector(items[ii], inHas, true, true);
+              const c = canonicalizeComplexSelector(items[ii], inHas, true, true, nsOpts);
               if (c === null) return null;
               kept.push(c);
             }
@@ -21905,7 +21966,7 @@
             if (!inner) {
               out += pName + "()";
             } else {
-              const sub = canonicalizeSelectorList(inner, pName === ":has", true);
+              const sub = canonicalizeSelectorList(inner, pName === ":has", true, nsOpts);
               if (sub === null) return null;
               out += pName + "(" + sub + ")";
             }
@@ -21934,7 +21995,7 @@
             if (!ok) return null;
             let anbStr = A === 0 ? String(B) : ((A === 1 ? "n" : (A === -1 ? "-n" : A + "n")) + (B === 0 ? "" : (B > 0 ? "+" + B : String(B))));
             if (ofPart !== null) {
-              const sub = canonicalizeSelectorList(ofPart, inHas, true);
+              const sub = canonicalizeSelectorList(ofPart, inHas, true, nsOpts);
               if (sub === null) return null;
               anbStr += " of " + sub;
             }
@@ -21976,30 +22037,93 @@
           continue;
         } else {
           if (REQUIRED_FUNC_PSEUDOS.has(pName)) return null;
-          out += pName;
-          if (isDouble && pName !== "::part") { seenTerminalPseudoEl = true; lastPseudoEl = pName; }
+          out += outPName;
+          if (isPseudoEl && outPName !== "::part") { seenTerminalPseudoEl = true; lastPseudoEl = outPName; }
           i = j;
           continue;
         }
       }
 
-      // Universal *|* or *
+      // Class (.ident) and ID (#ident)
+      if (s[i] === "." || s[i] === "#") {
+        const ch = s[i];
+        const nx = consumeSelectorIdent(s, i + 1);
+        if (nx < 0) return null;
+        out += ch + s.slice(i + 1, nx);
+        i = nx;
+        continue;
+      }
+
+      // Universal *|*, *|ident, *
       if (s.slice(i, i + 3) === "*|*") {
-        const nextCh = s[i + 3] || "";
-        if (nextCh === ":" || nextCh === "." || nextCh === "#" || nextCh === "[") {
-          // *|*:has(*) -> :has(*)
+        if (!atSimpleStart) return null;
+        if (hasDefaultNs) {
+          out += "*|*";
         } else {
-          out += "*";
+          const nextCh = s[i + 3] || "";
+          if (nextCh === ":" || nextCh === "." || nextCh === "#" || nextCh === "[") {
+            // *|*:has(*) -> :has(*) when no default namespace
+          } else {
+            out += "*";
+          }
         }
         i += 3;
         continue;
       }
+      if (s.slice(i, i + 2) === "*|") {
+        if (!atSimpleStart) return null;
+        const nx = consumeSelectorIdent(s, i + 2);
+        if (nx < 0) return null;
+        const ident = s.slice(i + 2, nx);
+        out += hasDefaultNs ? ("*|" + ident) : ident;
+        i = nx;
+        continue;
+      }
+      if (s[i] === "|") {
+        if (!atSimpleStart) return null;
+        if (s[i + 1] === "*") {
+          out += "|*";
+          i += 2;
+          continue;
+        }
+        const nx = consumeSelectorIdent(s, i + 1);
+        if (nx < 0) return null;
+        out += "|" + s.slice(i + 1, nx);
+        i = nx;
+        continue;
+      }
       if (s[i] === "*") {
-        if (s[i + 1] === ":" && s[i + 2] === ":") {
+        if (!atSimpleStart) return null;
+        const nextCh = s[i + 1] || "";
+        if (nextCh === "." || nextCh === "#" || nextCh === "[" || nextCh === ":") {
           i++;
           continue;
         }
         out += s[i++];
+        continue;
+      }
+
+      // Type selector / named namespace prefix (<ns>|ident or <ns>|* or ident)
+      if (s[i] === "-" || /[a-zA-Z_]|[^\x00-\x7f]/.test(s[i])) {
+        const nx = consumeSelectorIdent(s, i);
+        if (nx < 0) return null;
+        if (nx < s.length && s[nx] === "|") {
+          if (!atSimpleStart) return null;
+          const prefix = s.slice(i, nx);
+          if (!declaredPrefixes || !declaredPrefixes.has(prefix)) return null;
+          if (s[nx + 1] === "*") {
+            out += prefix + "|*";
+            i = nx + 2;
+            continue;
+          }
+          const nx2 = consumeSelectorIdent(s, nx + 1);
+          if (nx2 < 0) return null;
+          out += prefix + "|" + s.slice(nx + 1, nx2);
+          i = nx2;
+          continue;
+        }
+        out += s.slice(i, nx);
+        i = nx;
         continue;
       }
 
@@ -22034,7 +22158,7 @@
     return out;
   }
 
-  function canonicalizeSelectorList(selector, inHas, inFunc) {
+  function canonicalizeSelectorList(selector, inHas, inFunc, nsOpts) {
     if (typeof selector !== "string") selector = String(selector);
     if (/[\x01-\x08\x0b\x0e-\x1f\x7f]/.test(selector)) return null;
     const noComments = stripSelectorComments(selector);
@@ -22043,7 +22167,7 @@
     if (!parts || parts.length === 0) return null;
     const out = [];
     for (let i = 0; i < parts.length; i++) {
-      const c = canonicalizeComplexSelector(parts[i], !!inHas, !!inFunc);
+      const c = canonicalizeComplexSelector(parts[i], !!inHas, !!inFunc, false, nsOpts);
       if (c === null) return null;
       out.push(c);
     }
@@ -23124,6 +23248,7 @@
         map.delete(key);
         const names = [key + "-top", key + "-right", key + "-bottom", key + "-left"];
         for (let i = 0; i < 4; i++) {
+          map.delete(names[i]);
           map.set(names[i], { name: names[i], value: sides[i], priority: pri });
         }
         return;
@@ -23134,18 +23259,25 @@
       if (parts.length === 1 || parts.length === 2) {
         map.delete("gap");
         map.delete("grid-gap");
+        map.delete("row-gap");
+        map.delete("column-gap");
         map.set("row-gap", { name: "row-gap", value: parts[0], priority: pri });
         map.set("column-gap", { name: "column-gap", value: parts.length === 2 ? parts[1] : parts[0], priority: pri });
         return;
       }
     }
-    if (key === "grid" || key === "grid-template" || key === "overscroll-behavior" || key === "overflow") {
-      const expFn = typeof globalThis !== "undefined" && typeof globalThis.__capsurf_expandShorthand === "function" ? globalThis.__capsurf_expandShorthand : null;
-      const expanded = expFn ? expFn(key, val) : null;
+    if (key !== "background" && !key.startsWith("--") && typeof globalThis !== "undefined" &&
+        typeof globalThis.__capsurf_shorthandLonghands === "object" &&
+        globalThis.__capsurf_shorthandLonghands[key] &&
+        typeof globalThis.__capsurf_expandShorthand === "function") {
+      const expanded = globalThis.__capsurf_expandShorthand(key, val);
       if (expanded) {
         map.delete(key);
         for (let i = 0; i < expanded.length; i++) {
           const [lh, lv] = expanded[i];
+          const cur = map.get(lh);
+          if (cur && cur.priority === "important" && pri !== "important") continue;
+          map.delete(lh);
           map.set(lh, { name: lh, value: lv, priority: pri });
         }
         return;
@@ -23160,6 +23292,7 @@
         map.delete("background-position-y");
         for (let i = 0; i < expanded.length; i++) {
           const [lh, lv] = expanded[i];
+          map.delete(lh);
           map.set(lh, { name: lh, value: lv, priority: pri });
         }
         return;
@@ -23187,6 +23320,7 @@
       }
       for (let i = 0; i < BG_LONGHANDS.length; i++) {
         const lh = BG_LONGHANDS[i];
+        map.delete(lh);
         map.set(lh, { name: lh, value: defaults[lh], priority: pri });
       }
       return;
@@ -23194,6 +23328,7 @@
     if (!key.startsWith("--") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_normalizeCssValue === "function") {
       val = globalThis.__capsurf_normalizeCssValue(key, val);
     }
+    map.delete(key);
     map.set(key, { name: key.startsWith("--") ? rawName : key, value: val, priority: pri });
   }
 
@@ -23330,16 +23465,22 @@
         }
       }
       if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_serializeShorthand === "function") {
-        const foldShorthand = (shName, lhs) => {
+        const foldShorthand = (shName, lhs, requireContiguous) => {
           const entries = lhs.map((lh) => map.get(lh));
-          if (!entries.every((e) => e && entries[0] && e.priority === entries[0].priority)) return false;
+          if (!entries.every((e) => e && !e.pendingVar && entries[0] && e.priority === entries[0].priority)) return false;
           const val = globalThis.__capsurf_serializeShorthand(shName, (lh) => map.get(lh).value);
           if (!val) return false;
           const lhSet = new Set(lhs);
           let firstKey = lhs[0];
+          let minIdx = -1, maxIdx = -1, idx = 0;
           for (const mk of map.keys()) {
-            if (lhSet.has(mk)) { firstKey = mk; break; }
+            if (lhSet.has(mk)) {
+              if (minIdx === -1) { minIdx = idx; firstKey = mk; }
+              maxIdx = idx;
+            }
+            idx++;
           }
+          if (requireContiguous && (minIdx === -1 || (maxIdx - minIdx + 1) !== lhs.length)) return false;
           lhs.forEach((lh) => skip.add(lh));
           folded.set(firstKey, { name: shName, value: val, priority: entries[0].priority });
           return true;
@@ -23349,6 +23490,12 @@
         }
         foldShorthand("overscroll-behavior", ["overscroll-behavior-x", "overscroll-behavior-y"]);
         foldShorthand("overflow", ["overflow-x", "overflow-y"]);
+        foldShorthand("margin", ["margin-top", "margin-right", "margin-bottom", "margin-left"], true);
+        foldShorthand("padding", ["padding-top", "padding-right", "padding-bottom", "padding-left"], true);
+        foldShorthand("margin-inline", ["margin-inline-start", "margin-inline-end"], true);
+        foldShorthand("margin-block", ["margin-block-start", "margin-block-end"], true);
+        foldShorthand("padding-inline", ["padding-inline-start", "padding-inline-end"], true);
+        foldShorthand("padding-block", ["padding-block-start", "padding-block-end"], true);
       }
       for (const [k, entry] of map.entries()) {
         if (folded.has(k)) {
@@ -23563,6 +23710,7 @@
             const cur = map.get(lh);
             if (cur && cur.priority === "important" && pri !== "important") continue;
             if (isPendingVar) {
+              map.delete(lh);
               map.set(lh, { name: lh, value: "", priority: pri, pendingVar: normV, pendingOwner: key });
             } else {
               setEntryInStyleMap(map, lh, lh, expanded[i][1], pri);
@@ -23747,6 +23895,13 @@
         }
         const rawKey = propToKebab(prop);
         const normKey = normalizeStylePropKey(rawKey);
+        if (!prop.startsWith("--") &&
+            !Object.prototype.hasOwnProperty.call(STYLE_LEGACY_ALIASES, rawKey.toLowerCase()) &&
+            typeof globalThis !== "undefined" &&
+            typeof globalThis.__isCssPropertySupported === "function" &&
+            !globalThis.__isCssPropertySupported(prop)) {
+          return true;
+        }
         const map = parseStyleMap();
         const vStr = value === null ? "" : String(value).trim();
         if (vStr === "") {
@@ -66609,12 +66764,9 @@
 
       Object.defineProperty(declTarget, "cssText", {
         get: function () {
-          const parts = [];
-          for (const [k, v] of computedMap.entries()) {
-            parts.push(k + ": " + v);
-          }
-          return parts.join("; ");
+          return "";
         },
+        set: markNative(throwComputedReadOnly, "set cssText"),
         configurable: true,
       });
 

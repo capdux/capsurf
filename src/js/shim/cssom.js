@@ -9627,8 +9627,23 @@
     set: function (val) {
       const s = String(val || "");
       if (!s.trim()) return;
+      const nsOpts = { hasDefaultNs: false, declaredPrefixes: new Set() };
+      const sheet = this.parentStyleSheet;
+      const rules = sheet && sheet._rules;
+      if (rules) {
+        for (let ri = 0; ri < rules.length; ri++) {
+          const r = rules[ri];
+          if (r && (r._type === 10 || r.type === 10)) {
+            if (!r.prefix) {
+              nsOpts.hasDefaultNs = true;
+            } else {
+              nsOpts.declaredPrefixes.add(r.prefix);
+            }
+          }
+        }
+      }
       if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeSelector === "function") {
-        const canon = globalThis.__capsurf_canonicalizeSelector(s, false);
+        const canon = globalThis.__capsurf_canonicalizeSelector(s, false, false, nsOpts);
         if (canon === null) return;
         this._selectorText = canon;
       } else {

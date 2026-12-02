@@ -4001,3 +4001,8 @@
 - **技术要点**：
   1. `parseHostPort` 补齐 `endsInANumber`、`parseIPv4` 与 RFC 5952 IPv6 最左最长全 0 段压缩，统一拦截禁用 host code points。
   2. `CSSImportRule` 暴露规范原型访问器与 `[PutForwards=mediaText]`，构造 `@import` 规则时生成并挂接子 `CSSStyleSheet`（含同源防环子表加载），推动 WPT `/css/cssom/` 升至 **59/122**。
+
+## Phase 1023: CSSOM `cssText` 序列化与 `selectorText` 命名空间/伪元素规范化
+- **技术要点**：
+  1. `element.js` 补齐 `styleProxy.set` 的 `__isCssPropertySupported` 校验与逻辑简写（`margin-inline`/`margin-block`/`padding-inline`/`padding-block`）展开与连续组折叠，`window.js` 将 `getComputedStyle().cssText` 对齐规范返回 `""`。
+  2. `selector.js` + `cssom.js` 打通 `parentStyleSheet._rules` 中 `@namespace` 规则收集与 `<ns>|` 规范化序列化，拦截非法 `-`/`.`/`#` 及未闭合 `[`/`(`，将 WPT `/css/cssom/` 推至 **60/122**。

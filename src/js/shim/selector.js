@@ -145,7 +145,51 @@ function unescapeCssStringOrIdent(raw, isQuoted) {
   return unescapeCssIdent(s);
 }
 
-function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
+function consumeSelectorIdent(s, pos) {
+  let k = pos;
+  if (k >= s.length) return -1;
+  if (s[k] === "-") {
+    k++;
+    if (k >= s.length) return -1;
+    if (s[k] >= "0" && s[k] <= "9") return -1;
+    if (s[k] === "\\") {
+      const nx = consumeCssEscape(s, k);
+      if (nx < 0) return -1;
+      k = nx;
+    } else if (/[a-zA-Z_-]|[^\x00-\x7f]/.test(s[k])) {
+      k++;
+    } else {
+      return -1;
+    }
+  } else if (s[k] === "\\") {
+    const nx = consumeCssEscape(s, k);
+    if (nx < 0) return -1;
+    k = nx;
+  } else if (/[a-zA-Z_]|[^\x00-\x7f]/.test(s[k])) {
+    k++;
+  } else {
+    return -1;
+  }
+  while (k < s.length) {
+    const ch = s[k];
+    if (ch === "\\") {
+      const nx = consumeCssEscape(s, k);
+      if (nx < 0) return -1;
+      k = nx;
+      continue;
+    }
+    if (/[a-zA-Z0-9_-]|[^\x00-\x7f]/.test(ch)) {
+      k++;
+      continue;
+    }
+    break;
+  }
+  return k;
+}
+
+function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
+  const hasDefaultNs = !!(nsOpts && nsOpts.hasDefaultNs);
+  const declaredPrefixes = (nsOpts && nsOpts.declaredPrefixes) ? nsOpts.declaredPrefixes : null;
   if (/[\x01-\x08\x0b\x0e-\x1f\x7f]/.test(raw)) return null;
   const s = raw.trim();
   if (!s) return null;
@@ -210,7 +254,7 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
         }
         j++;
       }
-      if (j >= s.length && (inFunc || inHas || q)) return null;
+      if (j >= s.length) return null;
       const inner = s.slice(i + 1, j).trim();
       if (!inner) return null;
       const am = /^([a-zA-Z_*|-][a-zA-Z0-9_*|-]*)\s*(?:([~|^$*]?=)\s*([\s\S]*?))?$/.exec(inner);
@@ -251,6 +295,8 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
       if (j >= s.length || !/[a-zA-Z_-]/.test(s[j])) return null;
       while (j < s.length && /[a-zA-Z0-9_-]/.test(s[j])) j++;
       const pName = s.slice(i, j).toLowerCase();
+      const outPName = (!isDouble && (pName === ":before" || pName === ":after" || pName === ":first-line" || pName === ":first-letter")) ? (":" + pName) : pName;
+      const isPseudoEl = isDouble || outPName !== pName;
       let chainedPseudoOk = false;
       if (seenTerminalPseudoEl) {
         const allowChain = (isDouble && (
@@ -315,8 +361,8 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
           }
           k++;
         }
-        if (dp !== 0 && (inFunc || inHas || q || dp !== 1)) return null;
-        const rawInner = (dp === 0 ? s.slice(j + 1, k - 1) : s.slice(j + 1));
+        if (dp !== 0) return null;
+        const rawInner = s.slice(j + 1, k - 1);
         const inner = rawInner.trim();
         if (NON_EMPTY_FUNC_PSEUDOS.has(pName) && !inner) return null;
         if (pName === ":has" && inHas) return null;
@@ -347,13 +393,13 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
           continue;
         }
         if (pName === "::slotted") {
-          const sub = canonicalizeComplexSelector(inner, false, true);
+          const sub = canonicalizeComplexSelector(inner, false, true, false, nsOpts);
           if (sub === null || /[\s>+~]/.test(sub.replace(/\[[^\]]*\]/g, "").replace(/\([^)]*\)/g, ""))) return null;
           out += "::slotted(" + sub + ")";
           seenTerminalPseudoEl = true;
           lastPseudoEl = "::slotted";
         } else if (pName === ":host" || pName === ":host-context") {
-          const sub = canonicalizeComplexSelector(inner, false, true);
+          const sub = canonicalizeComplexSelector(inner, false, true, false, nsOpts);
           if (sub === null || /[\s>+~]/.test(sub.replace(/\[[^\]]*\]/g, ""))) return null;
           out += pName + "(" + sub + ")";
         } else if (pName === ":is" || pName === ":where") {
@@ -365,7 +411,7 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
             const kept = [];
             for (let ii = 0; ii < items.length; ii++) {
               const allowPseudo = (lastPseudoEl === "::slotted" && pName === ":where" && /^::(?:before|after|marker|placeholder|file-selector-button|details-content|picker-icon|backdrop)$/i.test(items[ii].trim()));
-              const c = canonicalizeComplexSelector(items[ii], inHas, !allowPseudo, false);
+              const c = canonicalizeComplexSelector(items[ii], inHas, !allowPseudo, false, nsOpts);
               if (c !== null) kept.push(c);
             }
             out += pName + "(" + kept.join(", ") + ")";
@@ -376,7 +422,7 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
           if (!items) return null;
           const kept = [];
           for (let ii = 0; ii < items.length; ii++) {
-            const c = canonicalizeComplexSelector(items[ii], inHas, true, true);
+            const c = canonicalizeComplexSelector(items[ii], inHas, true, true, nsOpts);
             if (c === null) return null;
             kept.push(c);
           }
@@ -385,7 +431,7 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
           if (!inner) {
             out += pName + "()";
           } else {
-            const sub = canonicalizeSelectorList(inner, pName === ":has", true);
+            const sub = canonicalizeSelectorList(inner, pName === ":has", true, nsOpts);
             if (sub === null) return null;
             out += pName + "(" + sub + ")";
           }
@@ -414,7 +460,7 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
           if (!ok) return null;
           let anbStr = A === 0 ? String(B) : ((A === 1 ? "n" : (A === -1 ? "-n" : A + "n")) + (B === 0 ? "" : (B > 0 ? "+" + B : String(B))));
           if (ofPart !== null) {
-            const sub = canonicalizeSelectorList(ofPart, inHas, true);
+            const sub = canonicalizeSelectorList(ofPart, inHas, true, nsOpts);
             if (sub === null) return null;
             anbStr += " of " + sub;
           }
@@ -456,30 +502,93 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart) {
         continue;
       } else {
         if (REQUIRED_FUNC_PSEUDOS.has(pName)) return null;
-        out += pName;
-        if (isDouble && pName !== "::part") { seenTerminalPseudoEl = true; lastPseudoEl = pName; }
+        out += outPName;
+        if (isPseudoEl && outPName !== "::part") { seenTerminalPseudoEl = true; lastPseudoEl = outPName; }
         i = j;
         continue;
       }
     }
 
-    // Universal *|* or *
+    // Class (.ident) and ID (#ident)
+    if (s[i] === "." || s[i] === "#") {
+      const ch = s[i];
+      const nx = consumeSelectorIdent(s, i + 1);
+      if (nx < 0) return null;
+      out += ch + s.slice(i + 1, nx);
+      i = nx;
+      continue;
+    }
+
+    // Universal *|*, *|ident, *
     if (s.slice(i, i + 3) === "*|*") {
-      const nextCh = s[i + 3] || "";
-      if (nextCh === ":" || nextCh === "." || nextCh === "#" || nextCh === "[") {
-        // *|*:has(*) -> :has(*)
+      if (!atSimpleStart) return null;
+      if (hasDefaultNs) {
+        out += "*|*";
       } else {
-        out += "*";
+        const nextCh = s[i + 3] || "";
+        if (nextCh === ":" || nextCh === "." || nextCh === "#" || nextCh === "[") {
+          // *|*:has(*) -> :has(*) when no default namespace
+        } else {
+          out += "*";
+        }
       }
       i += 3;
       continue;
     }
+    if (s.slice(i, i + 2) === "*|") {
+      if (!atSimpleStart) return null;
+      const nx = consumeSelectorIdent(s, i + 2);
+      if (nx < 0) return null;
+      const ident = s.slice(i + 2, nx);
+      out += hasDefaultNs ? ("*|" + ident) : ident;
+      i = nx;
+      continue;
+    }
+    if (s[i] === "|") {
+      if (!atSimpleStart) return null;
+      if (s[i + 1] === "*") {
+        out += "|*";
+        i += 2;
+        continue;
+      }
+      const nx = consumeSelectorIdent(s, i + 1);
+      if (nx < 0) return null;
+      out += "|" + s.slice(i + 1, nx);
+      i = nx;
+      continue;
+    }
     if (s[i] === "*") {
-      if (s[i + 1] === ":" && s[i + 2] === ":") {
+      if (!atSimpleStart) return null;
+      const nextCh = s[i + 1] || "";
+      if (nextCh === "." || nextCh === "#" || nextCh === "[" || nextCh === ":") {
         i++;
         continue;
       }
       out += s[i++];
+      continue;
+    }
+
+    // Type selector / named namespace prefix (<ns>|ident or <ns>|* or ident)
+    if (s[i] === "-" || /[a-zA-Z_]|[^\x00-\x7f]/.test(s[i])) {
+      const nx = consumeSelectorIdent(s, i);
+      if (nx < 0) return null;
+      if (nx < s.length && s[nx] === "|") {
+        if (!atSimpleStart) return null;
+        const prefix = s.slice(i, nx);
+        if (!declaredPrefixes || !declaredPrefixes.has(prefix)) return null;
+        if (s[nx + 1] === "*") {
+          out += prefix + "|*";
+          i = nx + 2;
+          continue;
+        }
+        const nx2 = consumeSelectorIdent(s, nx + 1);
+        if (nx2 < 0) return null;
+        out += prefix + "|" + s.slice(nx + 1, nx2);
+        i = nx2;
+        continue;
+      }
+      out += s.slice(i, nx);
+      i = nx;
       continue;
     }
 
@@ -514,7 +623,7 @@ function stripSelectorComments(str) {
   return out;
 }
 
-function canonicalizeSelectorList(selector, inHas, inFunc) {
+function canonicalizeSelectorList(selector, inHas, inFunc, nsOpts) {
   if (typeof selector !== "string") selector = String(selector);
   if (/[\x01-\x08\x0b\x0e-\x1f\x7f]/.test(selector)) return null;
   const noComments = stripSelectorComments(selector);
@@ -523,7 +632,7 @@ function canonicalizeSelectorList(selector, inHas, inFunc) {
   if (!parts || parts.length === 0) return null;
   const out = [];
   for (let i = 0; i < parts.length; i++) {
-    const c = canonicalizeComplexSelector(parts[i], !!inHas, !!inFunc);
+    const c = canonicalizeComplexSelector(parts[i], !!inHas, !!inFunc, false, nsOpts);
     if (c === null) return null;
     out.push(c);
   }
