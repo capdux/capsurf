@@ -5095,3 +5095,6 @@
 ## Phase 1020 (2026-12-03)
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 实施 `URL` & `URLSearchParams` P0+P1 补丁（`toUSVString`、`null`/函数对象构造、`url.search = "?"`、`parseAuthority` 空端口/去前导零端口、`file:` 特殊协议、非特殊 `//authority`、C0 裁剪、`pathname`/`search` setter 增量编码），WPT `/url/` 升至 **13/37 (0/20 -> 13/37)**，`e2e/cp/batch45` & `batch62` 零回归。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `pw/batch7` **37/37 (100% PASS)** 基线。
+
+## Phase 1021 (2026-12-03)
+- `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复条件 `Origin` 发送、请求体默认 `Content-Type` 与空体 `POST`/`PUT` `Content-Length: "0"`、`applyPageHeader` 同名头合并及 `x-http-method*` 禁用值拦截、`data:` `HEAD` 空体（WPT `/fetch/` 前 40 项 **8/40 -> 9/40**，`e2e/cp/batch{73,74,78}` 零回归）。

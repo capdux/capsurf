@@ -55775,42 +55775,62 @@
     const _origReflectApply = Reflect.apply;
     const _origHeadersCtor = typeof Headers === "function" ? Headers : null;
 
-    function isForbiddenRequestHeader(nameLower) {
+    function isForbiddenRequestHeader(nameLower, rawVal) {
       if (FORBIDDEN_REQUEST_HEADERS.has(nameLower)) return true;
       if (nameLower.startsWith("proxy-") || nameLower.startsWith("sec-")) return true;
       if (nameLower.startsWith("x-kitesurf-")) return true;
+      if (nameLower === "x-http-method" || nameLower === "x-http-method-override" || nameLower === "x-method-override") {
+        if (rawVal !== undefined && rawVal !== null) {
+          const parts = String(rawVal).split(",");
+          for (let i = 0; i < parts.length; i++) {
+            const m = parts[i].trim().toUpperCase();
+            if (m === "TRACE" || m === "TRACK" || m === "CONNECT") return true;
+          }
+        }
+      }
       return false;
     }
 
-    function applyPageHeader(reqHeaders, rawName, rawVal) {
+    function applyPageHeader(reqHeaders, rawName, rawVal, seenPageHeaders) {
       const lk = String(rawName).toLowerCase();
-      if (isForbiddenRequestHeader(lk)) return;
-      reqHeaders[lk] = String(rawVal);
+      const valStr = String(rawVal);
+      if (isForbiddenRequestHeader(lk, valStr)) return;
+      if (seenPageHeaders) {
+        if (seenPageHeaders.has(lk) && Object.prototype.hasOwnProperty.call(reqHeaders, lk)) {
+          reqHeaders[lk] = reqHeaders[lk] + ", " + valStr;
+        } else {
+          reqHeaders[lk] = valStr;
+          seenPageHeaders.add(lk);
+        }
+      } else {
+        reqHeaders[lk] = valStr;
+      }
     }
 
     function copyHeadersInto(reqHeaders, hdrs) {
       if (!hdrs) return;
+      const seen = new Set();
       if (_origHeadersCtor && hdrs instanceof _origHeadersCtor && hdrs._map instanceof Map) {
         _origReflectApply(_origMapForEach, hdrs._map, [function (v, k) {
-          applyPageHeader(reqHeaders, k, v);
+          applyPageHeader(reqHeaders, k, v, seen);
         }]);
       } else if (typeof Headers !== "undefined" && hdrs instanceof Headers) {
         try {
           hdrs.forEach(function (v, k) {
-            applyPageHeader(reqHeaders, k, v);
+            applyPageHeader(reqHeaders, k, v, seen);
           });
         } catch (e) {}
       } else if (Array.isArray(hdrs)) {
         for (let i = 0; i < hdrs.length; i++) {
           const pair = hdrs[i];
           if (pair && pair.length >= 2) {
-            applyPageHeader(reqHeaders, pair[0], pair[1]);
+            applyPageHeader(reqHeaders, pair[0], pair[1], seen);
           }
         }
       } else if (typeof hdrs === "object") {
         const ks = Object.keys(hdrs);
         for (let i = 0; i < ks.length; i++) {
-          applyPageHeader(reqHeaders, ks[i], hdrs[ks[i]]);
+          applyPageHeader(reqHeaders, ks[i], hdrs[ks[i]], seen);
         }
       }
     }
@@ -56012,17 +56032,20 @@
         const rawData = noFrag.slice(commaIdx + 1);
         const isBase64 = /;base64$/i.test(meta);
         const mime = (isBase64 ? meta.slice(0, -7) : meta) || "text/plain;charset=US-ASCII";
+        const dataMethod = String((init && init.method) || (typeof Request !== "undefined" && resource instanceof Request ? resource.method : "GET") || "GET").toUpperCase();
         let decoded = "";
-        try {
-          if (isBase64) {
-            decoded = (typeof atob === "function") ? atob(rawData.replace(/\s+/g, "")) : rawData;
-          } else {
-            decoded = decodeURIComponent(rawData);
+        if (dataMethod !== "HEAD") {
+          try {
+            if (isBase64) {
+              decoded = (typeof atob === "function") ? atob(rawData.replace(/\s+/g, "")) : rawData;
+            } else {
+              decoded = decodeURIComponent(rawData);
+            }
+          } catch (e) {
+            decoded = rawData;
           }
-        } catch (e) {
-          decoded = rawData;
         }
-        return Promise.resolve(makeFetchedResponse(decoded, {
+        return Promise.resolve(makeFetchedResponse(dataMethod === "HEAD" ? null : decoded, {
           status: 200,
           statusText: "OK",
           url: noFrag,
@@ -56042,7 +56065,6 @@
       const navUa = (global.navigator && global.navigator.userAgent) ? global.navigator.userAgent : "CapSurf/1.0.0";
       const reqHeaders = {
         "user-agent": navUa,
-        "origin": originVal,
         "accept": "*/*",
         "accept-encoding": "gzip, br",
       };
@@ -56077,28 +56099,28 @@
       }
 
       const pageHeaderNames = new Set();
-      function addPageHeaderName(k) {
+      function addPageHeaderName(k, v) {
         const lk = String(k).toLowerCase();
-        if (!isForbiddenRequestHeader(lk)) pageHeaderNames.add(lk);
+        if (!isForbiddenRequestHeader(lk, v)) pageHeaderNames.add(lk);
       }
       function recordPageHeaderNames(src) {
         if (!src) return;
         if (_origHeadersCtor && src instanceof _origHeadersCtor && src._map instanceof Map) {
-          _origReflectApply(_origMapForEach, src._map, [function (_v, k) {
-            addPageHeaderName(k);
+          _origReflectApply(_origMapForEach, src._map, [function (v, k) {
+            addPageHeaderName(k, v);
           }]);
         } else if (typeof src.forEach === "function") {
-          src.forEach(function (_v, k) { addPageHeaderName(k); });
+          src.forEach(function (v, k) { addPageHeaderName(k, v); });
         } else if (Array.isArray(src)) {
           for (let i = 0; i < src.length; i++) {
             if (Array.isArray(src[i]) && src[i].length >= 1) {
-              addPageHeaderName(src[i][0]);
+              addPageHeaderName(src[i][0], src[i][1]);
             }
           }
         } else if (typeof src === "object") {
           const ks = Object.keys(src);
           for (let i = 0; i < ks.length; i++) {
-            addPageHeaderName(ks[i]);
+            addPageHeaderName(ks[i], src[ks[i]]);
           }
         }
       }
@@ -56170,18 +56192,30 @@
         if (!reqHeaders["cache-control"]) reqHeaders["cache-control"] = "max-age=0";
       }
 
-      // Compute Content-Length for request bodies (e.g. POST)
+      // Compute Content-Length and default Content-Type for request bodies (e.g. POST)
       const reqBody = (init && init.body !== undefined)
         ? init.body
         : (typeof Request !== "undefined" && resource instanceof Request && resource._body ? resource._body : undefined);
-      if (typeof FormData === "function" && reqBody instanceof FormData && !reqHeaders["content-type"]) {
-        const fdBnd = (reqBody._boundary && String(reqBody._boundary)) || "----CapSurfFormBoundary7d9f";
-        reqHeaders["content-type"] = "multipart/form-data; boundary=" + fdBnd;
+      if (reqBody !== undefined && reqBody !== null && !reqHeaders["content-type"]) {
+        if (typeof FormData === "function" && reqBody instanceof FormData) {
+          const fdBnd = (reqBody._boundary && String(reqBody._boundary)) || "----CapSurfFormBoundary7d9f";
+          reqHeaders["content-type"] = "multipart/form-data; boundary=" + fdBnd;
+        } else if (typeof URLSearchParams === "function" && reqBody instanceof URLSearchParams) {
+          reqHeaders["content-type"] = "application/x-www-form-urlencoded;charset=UTF-8";
+        } else if (typeof Blob === "function" && reqBody instanceof Blob) {
+          if (reqBody.type && String(reqBody.type)) {
+            reqHeaders["content-type"] = String(reqBody.type);
+          }
+        } else if (typeof reqBody === "string") {
+          reqHeaders["content-type"] = "text/plain;charset=UTF-8";
+        }
       }
       const serializedBody = bodyToPostBytes(reqBody);
       const bodyLen = computeBodyByteLength(serializedBody);
       if (bodyLen !== null) {
         reqHeaders["content-length"] = String(bodyLen);
+      } else if ((reqMethodNorm === "POST" || reqMethodNorm === "PUT") && !reqHeaders["content-length"]) {
+        reqHeaders["content-length"] = "0";
       }
 
       const decodableCodings = new Set(["gzip", "br", "identity"]);
@@ -56370,8 +56404,8 @@
       const reqCredentials = (init && init.credentials) || (typeof Request !== "undefined" && resource instanceof Request ? resource.credentials : null) || "same-origin";
       const reqRedirect = (init && init.redirect) || (typeof Request !== "undefined" && resource instanceof Request ? resource.redirect : null) || "follow";
 
-      // Inject Origin header for cross-origin requests if not explicitly set
-      if (!isSameOrigin) {
+      // Inject Origin header conditionally: non-GET/HEAD, or cross-origin cors, or no-cors non-GET/HEAD
+      if ((reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD") || (!isSameOrigin && reqMode === "cors")) {
         let hasOriginHdr = false;
         const rHdrNames = Object.keys(reqHeaders);
         for (let oi = 0; oi < rHdrNames.length; oi++) {
@@ -56381,7 +56415,7 @@
           }
         }
         if (!hasOriginHdr) {
-          reqHeaders["origin"] = docOrigin || "null";
+          reqHeaders["origin"] = docOrigin || originVal || "null";
         }
       }
 

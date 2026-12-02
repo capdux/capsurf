@@ -3991,3 +3991,8 @@
 - **技术要点**：
   1. `URLSearchParams` 补齐 `toUSVString`、`null` 转 `"null"` 与函数对象构造，`URL.prototype.pathname`/`search` setter 改为就地 percent-encode 避免 `rebuildUrlHref` 整串重解析串位，`parseUrlString`/`parseHostPort` 补齐 `file:`、非特殊 `//authority`、空端口与去前导零，WPT `/url/` 一次性由 `0/20` 提至 **13/37**。
   2. 验收 `cp_agy` `WaitForOptions.strict` (`bool? = null`) 双默认透传，`pw/batch7` 全批 **37/37 (100% PASS)**（Playwright 全绿批次升至 **28/31**）。
+
+## Phase 1021: WPT `/fetch/` 请求头规范与 `data:` `HEAD` 空体
+- **技术要点**：
+  1. `fetchFn` 收窄 `Origin` 仅在非 `GET`/`HEAD` 或跨域 `cors` 时附带，并补齐 `string`/`URLSearchParams`/`Blob` 默认 `Content-Type` 与空体 `POST`/`PUT` `Content-Length: "0"`；`isForbiddenRequestHeader` 同步校验 `x-http-method(-override)` / `x-method-override` 的 `TRACE`/`TRACK`/`CONNECT` 值，保障 `batch78/forbidden_request_headers` 零回归。
+  2. `data:` URL 处理分支对 `HEAD` 方法返回 `null` 空体。
