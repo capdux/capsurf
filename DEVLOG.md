@@ -3917,3 +3917,7 @@
 ### Phase 1005 (2026-12-02)
 - **`:has(:scope ...)` 锚点归位与 `evalOneEq` 严格模式误用消除**：`selector.js` `:has()` 将 `matchScope` 设为当前锚点 `el` 并扫描 `nextElementSibling`；`test_selectors_{css,text}.cp` 将 `evalOneEq` 改回 `.first().evaluate(...)` 匹配上游 `page.$eval` 语义，一次性打通 `batch15` 11 项用例。
 - **`e2e/batch63` 内存基线归零根因定位**：确认 `session.cp:6765` `Runtime.evaluate` 返回前无条件 `drainJobs()` 提前派发了 `MutationObserver` 微任务并清空 `st.records`，导致 `observed_delta` 归零。
+
+### Phase 1006 (2026-12-02)
+- **CSS 过渡结束静态布局重算**：`ensureLayoutUpToDate` 在 `anim_slice.len > 0` 覆盖样式重算期间不再将 `layout_dirty` 清为 `false`，确保动画结束后的首次 `getBoundingClientRect()`/`ResizeObserver` 采样回落到最终静态 CSS 尺寸。
+- **Detached iframe `getFrameTree` 保活**：`Page.getFrameTree`/`getFrameResourceTree` 调用 `appendDetachedKnownFrames` 保留已分离 iframe 记录，满足 `e2e/batch37` **5/5** 全绿。

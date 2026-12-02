@@ -5014,3 +5014,9 @@
 - `test/pw/cp/batch15/{test_selectors_css,test_selectors_text}.cp`：修正 `evalOneEq` 使用 `.first().evaluate(...)` 非严格语义；配合 `cp_agy` `pw-selectors-css-shadow` 与 `pw-selectors-text-exact` 使 `pw/batch15` 跃升至 **65/73 PASS (89.0%)**（`selectors_css` **22/27**、`selectors_text` **19/22**）。
 - `test/e2e/idl-gaps.json`：刷新实测快照（消除 571 条旧 WebIDL 缺口），`e2e/batch37` `idl_conformance` **1/1 (100% PASS)**。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 1006 (2026-12-02)
+- `src/cdp/page.cp`：`Page.getFrameTree` 与 `Page.getFrameResourceTree` 补齐 `appendDetachedKnownFrames`，使 `e2e/batch37` 达成 **5/5 (100% PASS)**。
+- `src/js/dom_binding.cp`：`ensureLayoutUpToDate` 在 `anim_slice.len > 0` 期间保持 `layout_dirty = true`，使过渡结束后重算最终静态布局，`e2e/batch18` 恢复 **8/8 (100% PASS)**。
+- 验收 `cp_agy` `task-capsurf-20261202-pw-batch15-selector` 并 `ack`：`pw/batch15` 升至 **67/73 (91.8%)**（`selectors_css` **23/27**、`selectors_text` **20/22**）；完成 `pw/batch21/page_aria_snapshot` 系统性根因拆解。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

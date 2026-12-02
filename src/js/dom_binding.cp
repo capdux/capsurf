@@ -1667,7 +1667,7 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
     const anim_slice = anim_buf[0..anim_len];
 
     if (anim_slice.len == 0 && !dom_ctx.layout_dirty && (dom_ctx.paint_prepares > 0 || !docHasContainerQuery(dom_ctx.doc))) return;
-    dom_ctx.layout_dirty = false;
+    dom_ctx.layout_dirty = (anim_slice.len > 0);
     if (lt := dom_ctx.layout) {
         const doc = dom_ctx.doc;
         const count = @max(@as(usize, 1), doc.nodeCount());

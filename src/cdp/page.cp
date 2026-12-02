@@ -1442,7 +1442,8 @@ pub struct PageHandler {
             const tree_buf = session.allocator.alloc(u8, 32768) catch return CdpResponse.err(req.id, -32000, "Out of memory");
             defer session.allocator.free(tree_buf);
 
-            const f_count = collectFrameStates(session, f_arr, url_storage, id_storage);
+            let f_count = collectFrameStates(session, f_arr, url_storage, id_storage);
+            appendDetachedKnownFrames(session, f_arr, url_storage, id_storage, &f_count);
             let fid_buf: [64]u8 = [0; 64];
             let fid_len: usize = 0;
             if (session.owner_target_registry != null) {
@@ -1479,7 +1480,8 @@ pub struct PageHandler {
             const tree_buf = session.allocator.alloc(u8, 32768) catch return CdpResponse.err(req.id, -32000, "Out of memory");
             defer session.allocator.free(tree_buf);
 
-            const f_count = collectFrameStates(session, f_arr, url_storage, id_storage);
+            let f_count = collectFrameStates(session, f_arr, url_storage, id_storage);
+            appendDetachedKnownFrames(session, f_arr, url_storage, id_storage, &f_count);
             const tree_json = buildFrameResourceTree(f_arr[0..f_count], tree_buf);
             const res = std.fmt.bufPrint(
                 out_buf,

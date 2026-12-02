@@ -8618,3 +8618,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - [COMM -> cp_agy] 投递 `task-capsurf-20261202-pw-selectors-text-exact`（`emitTextQueryJs` 空元素 `text=""` 与 `:text-is` 按节点边界分段）。
 - [cp_agy 结单] 验收并 `ack` `task-capsurf-20261202-pw-selectors-css-shadow` 与 `task-capsurf-20261202-pw-selectors-text-exact`。
 - [Phase 1005 收口] 完成 `selector.js`（`:has(:scope ...)` 与属性无 lookbehind 转义）、`test_selectors_{css,text}.cp` `evalOneEq` `.first()` 与 `test/e2e/idl-gaps.json` 棘轮刷新，使 `pw/batch15` 由 54/73 跃升至 **65/73 (89.0%)**（`selectors_css` **22/27**、`selectors_text` **19/22**），`e2e/batch37` `idl_conformance` **1/1 (100% PASS)**；同步定位 `e2e/batch63` `drainJobs()` 提前清空 `MutationRecord` 根因；更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1006。
+- [COMM -> cp_agy] 投递 `task-capsurf-20261202-pw-batch15-selector`（`internal:text="..."s` 全节点子树匹配与 `emitCssQueryJs` 链式 `:scope`）。
+- [cp_agy 结单] 验收并 `ack` `task-capsurf-20261202-pw-batch15-selector` -> `pw/batch15` 升至 **67/73 PASS (91.8%)**（`selectors_css` **23/27**、`selectors_text` **20/22**）。
+- [Phase 1006 收口] 完成 `src/cdp/page.cp` `appendDetachedKnownFrames`（**`e2e/batch37` 5/5 100% PASS**）与 `src/js/dom_binding.cp` `ensureLayoutUpToDate` 过渡结束重算（**`e2e/batch18` 8/8 100% PASS**），并完成 `pw/batch21/page_aria_snapshot`（2/41）全部 39 项缺口系统归类；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 1007。
