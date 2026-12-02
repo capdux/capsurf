@@ -5202,3 +5202,9 @@
 - `src/js/shim/animations.js`: `parseTransitionSpecs` 解析 `transition-behavior`；`syncCssTransitionsAndAnimations` 对 `display` 校验 `allow-discrete` 与非 `none` 起点；`interpolateAnimValue` 实现 `display` 非 `none` 优先规则。
 - `src/js/shim/cssom.js`: `isValidCssValue("display", ...)` 接入 `canonicalizeDisplayValue` 兜底；`normalizeKeyframeKeyText` 支持 `calc(...)` 与 `<timeline-range-name>`；`keyframes` 校验 `<keyframes-name>` 合法性。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 292 chunks。
+
+## Phase 1042 (2026-12-03)
+- `src/js/shim/element/element.js`, `src/js/shim/selector.js`: 暴露 `__capsurf_getNodeDirectionality` 并在复合选择器匹配中支持 `:dir(ltr)`/`:dir(rtl)`。
+- `src/js/shim/cssom.js`, `src/js/shim/window.js`: `CSS_WIDE_KW` 新增 `"revert-rule"`，`parseDeclarationsBlockInto` 与级联循环维护 `prevRuleSnapshot` 支持 `revert-rule`（含 `all: revert-rule`）。
+- `src/js/shim/index.js`: `SUPPORTED_EDITING_COMMANDS` 补充 `usecss`/`copy`/`unlink` 并实现 `unlink` 链接剥离。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 293 chunks。

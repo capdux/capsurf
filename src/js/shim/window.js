@@ -8561,7 +8561,7 @@ function installWindow(global) {
     return null;
   }
 
-  function parseDeclarationsBlockInto(element, declBlock, computedMap, impFilter, prevLayerSnapshot) {
+  function parseDeclarationsBlockInto(element, declBlock, computedMap, impFilter, prevLayerSnapshot, prevRuleSnapshot) {
     const impSet = computedMap._importantKeys || (computedMap._importantKeys = new Set());
     function setDecl(k, v, isImp) {
       if (!k.startsWith("--") && typeof globalThis !== "undefined" &&
@@ -8606,15 +8606,16 @@ function installWindow(global) {
       const key = prop.startsWith("--") ? prop : (pLowDecl === "-webkit-border-radius" ? "border-radius" : pLowDecl);
       const valLow = val.trim().toLowerCase();
       if (key === "all") {
-        if (valLow === "revert-layer") {
+        if (valLow === "revert-layer" || valLow === "revert-rule") {
+          const snap = valLow === "revert-rule" ? prevRuleSnapshot : prevLayerSnapshot;
           for (const ck of Array.from(computedMap.keys())) {
             if (ck.startsWith("--")) continue;
             if (!isImp && impSet.has(ck)) continue;
-            if (prevLayerSnapshot && prevLayerSnapshot.has(ck)) computedMap.set(ck, prevLayerSnapshot.get(ck));
+            if (snap && snap.has(ck)) computedMap.set(ck, snap.get(ck));
             else computedMap.delete(ck);
           }
-          if (prevLayerSnapshot) {
-            for (const [pk, pv] of prevLayerSnapshot.entries()) {
+          if (snap) {
+            for (const [pk, pv] of snap.entries()) {
               if (!pk.startsWith("--") && (isImp || !impSet.has(pk))) computedMap.set(pk, pv);
             }
           }
@@ -8635,10 +8636,11 @@ function installWindow(global) {
         }
         continue;
       }
-      if (valLow === "revert-layer") {
+      if (valLow === "revert-layer" || valLow === "revert-rule") {
         if (!isImp && impSet.has(key)) continue;
-        if (prevLayerSnapshot && prevLayerSnapshot.has(key)) {
-          setDecl(key, prevLayerSnapshot.get(key), isImp);
+        const snap = valLow === "revert-rule" ? prevRuleSnapshot : prevLayerSnapshot;
+        if (snap && snap.has(key)) {
+          setDecl(key, snap.get(key), isImp);
         } else {
           computedMap.delete(key);
         }
@@ -9464,6 +9466,7 @@ function installWindow(global) {
     }
     if (matched.length > 0) {
       const hasRevertLayer = cleanCss.indexOf("revert-layer") !== -1;
+      const hasRevertRule = cleanCss.indexOf("revert-rule") !== -1;
       if (mode !== "important") {
         const normalSorted = matched.slice().sort((x, y) => {
           const lc = cmpLayer(x.layer, y.layer);
@@ -9481,7 +9484,8 @@ function installWindow(global) {
             curLayer = normalSorted[i].layer;
             prevLayerSnapshot = new Map(computedMap);
           }
-          parseDeclarationsBlockInto(element, normalSorted[i].decl, computedMap, "normal", prevLayerSnapshot);
+          const prevRuleSnapshot = hasRevertRule ? new Map(computedMap) : null;
+          parseDeclarationsBlockInto(element, normalSorted[i].decl, computedMap, "normal", prevLayerSnapshot, prevRuleSnapshot);
         }
       }
       const hasAnyImp = mode !== "normal" && matched.some((m) => m.decl.toLowerCase().indexOf("!important") !== -1);
@@ -9502,7 +9506,8 @@ function installWindow(global) {
             curImpLayer = impSorted[i].layer;
             prevImpSnapshot = new Map(computedMap);
           }
-          parseDeclarationsBlockInto(element, impSorted[i].decl, computedMap, "important", prevImpSnapshot);
+          const prevRuleSnapshot = hasRevertRule ? new Map(computedMap) : null;
+          parseDeclarationsBlockInto(element, impSorted[i].decl, computedMap, "important", prevImpSnapshot, prevRuleSnapshot);
         }
       }
     }

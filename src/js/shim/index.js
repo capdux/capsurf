@@ -3015,9 +3015,9 @@ function installShim(global) {
   const SUPPORTED_EDITING_COMMANDS = new Set([
     "bold", "italic", "underline", "strikethrough",
     "subscript", "superscript",
-    "stylewithcss", "defaultparagraphseparator",
+    "stylewithcss", "usecss", "defaultparagraphseparator",
     "inserttext", "inserthtml", "delete", "forwarddelete",
-    "selectall", "removeformat",
+    "selectall", "removeformat", "copy", "unlink",
   ]);
 
   function isNodeEditable(node) {
@@ -3162,6 +3162,37 @@ function installShim(global) {
         }
         return true;
       }
+      if (cmd === "usecss") {
+        return true;
+      }
+      if (cmd === "unlink") {
+        const anchors = new Set();
+        const collectA = (n) => {
+          let cur = n;
+          while (cur) {
+            if (cur.nodeType === 1 && String(cur.localName || cur.tagName || "").toLowerCase() === "a") {
+              anchors.add(cur);
+            }
+            cur = cur.parentNode;
+          }
+        };
+        collectA(range.startContainer);
+        collectA(range.endContainer);
+        const texts = collectRangeTextNodes(range);
+        for (let i = 0; i < texts.length; i++) collectA(texts[i]);
+        anchors.forEach((a) => {
+          if (!a.parentNode) return;
+          const attrs = a.attributes ? Array.from(a.attributes) : [];
+          const onlyHref = attrs.every((at) => String(at.name || "").toLowerCase() === "href");
+          if (onlyHref) {
+            while (a.firstChild) a.parentNode.insertBefore(a.firstChild, a);
+            a.parentNode.removeChild(a);
+          } else if (a.removeAttribute) {
+            a.removeAttribute("href");
+          }
+        });
+        return true;
+      }
       return false;
     }, "queryCommandState");
 
@@ -3270,6 +3301,37 @@ function installShim(global) {
             wrapper.appendChild(t);
           }
         }
+        return true;
+      }
+      if (cmd === "usecss") {
+        return true;
+      }
+      if (cmd === "unlink") {
+        const anchors = new Set();
+        const collectA = (n) => {
+          let cur = n;
+          while (cur) {
+            if (cur.nodeType === 1 && String(cur.localName || cur.tagName || "").toLowerCase() === "a") {
+              anchors.add(cur);
+            }
+            cur = cur.parentNode;
+          }
+        };
+        collectA(range.startContainer);
+        collectA(range.endContainer);
+        const texts = collectRangeTextNodes(range);
+        for (let i = 0; i < texts.length; i++) collectA(texts[i]);
+        anchors.forEach((a) => {
+          if (!a.parentNode) return;
+          const attrs = a.attributes ? Array.from(a.attributes) : [];
+          const onlyHref = attrs.every((at) => String(at.name || "").toLowerCase() === "href");
+          if (onlyHref) {
+            while (a.firstChild) a.parentNode.insertBefore(a.firstChild, a);
+            a.parentNode.removeChild(a);
+          } else if (a.removeAttribute) {
+            a.removeAttribute("href");
+          }
+        });
         return true;
       }
       return false;

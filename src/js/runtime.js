@@ -6278,7 +6278,7 @@
       if (prop.startsWith("--")) return prop.length > 2;
 
       const vLower = trimmed.toLowerCase();
-      if (vLower === "inherit" || vLower === "initial" || vLower === "unset" || vLower === "revert" || vLower === "revert-layer") {
+      if (vLower === "inherit" || vLower === "initial" || vLower === "unset" || vLower === "revert" || vLower === "revert-layer" || vLower === "revert-rule") {
         return true;
       }
       if (prop === "all") return false;
@@ -24276,6 +24276,15 @@
           }
           if (!matchedLang) return false;
         }
+        else if (pseudo.startsWith(":dir(") && pseudo.endsWith(")")) {
+          const dVal = pseudo.slice(5, -1).trim().toLowerCase();
+          if (dVal !== "ltr" && dVal !== "rtl") return false;
+          if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getNodeDirectionality === "function") {
+            if (globalThis.__capsurf_getNodeDirectionality(el) !== dVal) return false;
+          } else {
+            return false;
+          }
+        }
         else if (pseudo.startsWith(":state(") && pseudo.endsWith(")")) {
           const stName = pseudo.slice(7, -1).trim();
           if (!el._customStates || !el._customStates.has(stName)) return false;
@@ -27319,6 +27328,7 @@
       return null;
     }
 
+    if (typeof globalThis !== "undefined") globalThis.__capsurf_getNodeDirectionality = getNodeDirectionality;
     function getNodeDirectionality(el) {
       let cur = el;
       while (cur) {
@@ -27478,7 +27488,7 @@
           const rootNode = typeof this.getRootNode === "function" ? this.getRootNode() : null;
           if (!(rootNode && rootNode.host) &&
               !(s.includes("[") && (s.includes("\\") || s.includes("\0"))) &&
-              !/:(?:is|where|has|not|scope|defined|state|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(s)) {
+              !/:(?:is|where|has|not|scope|defined|state|dir|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(s)) {
             return false;
           }
         } catch (e) {
@@ -62190,7 +62200,7 @@
       return null;
     }
 
-    function parseDeclarationsBlockInto(element, declBlock, computedMap, impFilter, prevLayerSnapshot) {
+    function parseDeclarationsBlockInto(element, declBlock, computedMap, impFilter, prevLayerSnapshot, prevRuleSnapshot) {
       const impSet = computedMap._importantKeys || (computedMap._importantKeys = new Set());
       function setDecl(k, v, isImp) {
         if (!k.startsWith("--") && typeof globalThis !== "undefined" &&
@@ -62235,15 +62245,16 @@
         const key = prop.startsWith("--") ? prop : (pLowDecl === "-webkit-border-radius" ? "border-radius" : pLowDecl);
         const valLow = val.trim().toLowerCase();
         if (key === "all") {
-          if (valLow === "revert-layer") {
+          if (valLow === "revert-layer" || valLow === "revert-rule") {
+            const snap = valLow === "revert-rule" ? prevRuleSnapshot : prevLayerSnapshot;
             for (const ck of Array.from(computedMap.keys())) {
               if (ck.startsWith("--")) continue;
               if (!isImp && impSet.has(ck)) continue;
-              if (prevLayerSnapshot && prevLayerSnapshot.has(ck)) computedMap.set(ck, prevLayerSnapshot.get(ck));
+              if (snap && snap.has(ck)) computedMap.set(ck, snap.get(ck));
               else computedMap.delete(ck);
             }
-            if (prevLayerSnapshot) {
-              for (const [pk, pv] of prevLayerSnapshot.entries()) {
+            if (snap) {
+              for (const [pk, pv] of snap.entries()) {
                 if (!pk.startsWith("--") && (isImp || !impSet.has(pk))) computedMap.set(pk, pv);
               }
             }
@@ -62264,10 +62275,11 @@
           }
           continue;
         }
-        if (valLow === "revert-layer") {
+        if (valLow === "revert-layer" || valLow === "revert-rule") {
           if (!isImp && impSet.has(key)) continue;
-          if (prevLayerSnapshot && prevLayerSnapshot.has(key)) {
-            setDecl(key, prevLayerSnapshot.get(key), isImp);
+          const snap = valLow === "revert-rule" ? prevRuleSnapshot : prevLayerSnapshot;
+          if (snap && snap.has(key)) {
+            setDecl(key, snap.get(key), isImp);
           } else {
             computedMap.delete(key);
           }
@@ -63093,6 +63105,7 @@
       }
       if (matched.length > 0) {
         const hasRevertLayer = cleanCss.indexOf("revert-layer") !== -1;
+        const hasRevertRule = cleanCss.indexOf("revert-rule") !== -1;
         if (mode !== "important") {
           const normalSorted = matched.slice().sort((x, y) => {
             const lc = cmpLayer(x.layer, y.layer);
@@ -63110,7 +63123,8 @@
               curLayer = normalSorted[i].layer;
               prevLayerSnapshot = new Map(computedMap);
             }
-            parseDeclarationsBlockInto(element, normalSorted[i].decl, computedMap, "normal", prevLayerSnapshot);
+            const prevRuleSnapshot = hasRevertRule ? new Map(computedMap) : null;
+            parseDeclarationsBlockInto(element, normalSorted[i].decl, computedMap, "normal", prevLayerSnapshot, prevRuleSnapshot);
           }
         }
         const hasAnyImp = mode !== "normal" && matched.some((m) => m.decl.toLowerCase().indexOf("!important") !== -1);
@@ -63131,7 +63145,8 @@
               curImpLayer = impSorted[i].layer;
               prevImpSnapshot = new Map(computedMap);
             }
-            parseDeclarationsBlockInto(element, impSorted[i].decl, computedMap, "important", prevImpSnapshot);
+            const prevRuleSnapshot = hasRevertRule ? new Map(computedMap) : null;
+            parseDeclarationsBlockInto(element, impSorted[i].decl, computedMap, "important", prevImpSnapshot, prevRuleSnapshot);
           }
         }
       }
@@ -82369,9 +82384,9 @@
     const SUPPORTED_EDITING_COMMANDS = new Set([
       "bold", "italic", "underline", "strikethrough",
       "subscript", "superscript",
-      "stylewithcss", "defaultparagraphseparator",
+      "stylewithcss", "usecss", "defaultparagraphseparator",
       "inserttext", "inserthtml", "delete", "forwarddelete",
-      "selectall", "removeformat",
+      "selectall", "removeformat", "copy", "unlink",
     ]);
 
     function isNodeEditable(node) {
@@ -82516,6 +82531,37 @@
           }
           return true;
         }
+        if (cmd === "usecss") {
+          return true;
+        }
+        if (cmd === "unlink") {
+          const anchors = new Set();
+          const collectA = (n) => {
+            let cur = n;
+            while (cur) {
+              if (cur.nodeType === 1 && String(cur.localName || cur.tagName || "").toLowerCase() === "a") {
+                anchors.add(cur);
+              }
+              cur = cur.parentNode;
+            }
+          };
+          collectA(range.startContainer);
+          collectA(range.endContainer);
+          const texts = collectRangeTextNodes(range);
+          for (let i = 0; i < texts.length; i++) collectA(texts[i]);
+          anchors.forEach((a) => {
+            if (!a.parentNode) return;
+            const attrs = a.attributes ? Array.from(a.attributes) : [];
+            const onlyHref = attrs.every((at) => String(at.name || "").toLowerCase() === "href");
+            if (onlyHref) {
+              while (a.firstChild) a.parentNode.insertBefore(a.firstChild, a);
+              a.parentNode.removeChild(a);
+            } else if (a.removeAttribute) {
+              a.removeAttribute("href");
+            }
+          });
+          return true;
+        }
         return false;
       }, "queryCommandState");
 
@@ -82624,6 +82670,37 @@
               wrapper.appendChild(t);
             }
           }
+          return true;
+        }
+        if (cmd === "usecss") {
+          return true;
+        }
+        if (cmd === "unlink") {
+          const anchors = new Set();
+          const collectA = (n) => {
+            let cur = n;
+            while (cur) {
+              if (cur.nodeType === 1 && String(cur.localName || cur.tagName || "").toLowerCase() === "a") {
+                anchors.add(cur);
+              }
+              cur = cur.parentNode;
+            }
+          };
+          collectA(range.startContainer);
+          collectA(range.endContainer);
+          const texts = collectRangeTextNodes(range);
+          for (let i = 0; i < texts.length; i++) collectA(texts[i]);
+          anchors.forEach((a) => {
+            if (!a.parentNode) return;
+            const attrs = a.attributes ? Array.from(a.attributes) : [];
+            const onlyHref = attrs.every((at) => String(at.name || "").toLowerCase() === "href");
+            if (onlyHref) {
+              while (a.firstChild) a.parentNode.insertBefore(a.firstChild, a);
+              a.parentNode.removeChild(a);
+            } else if (a.removeAttribute) {
+              a.removeAttribute("href");
+            }
+          });
           return true;
         }
         return false;

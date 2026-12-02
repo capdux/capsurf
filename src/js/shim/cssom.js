@@ -1084,7 +1084,7 @@
     if (prop.startsWith("--")) return prop.length > 2;
 
     const vLower = trimmed.toLowerCase();
-    if (vLower === "inherit" || vLower === "initial" || vLower === "unset" || vLower === "revert" || vLower === "revert-layer") {
+    if (vLower === "inherit" || vLower === "initial" || vLower === "unset" || vLower === "revert" || vLower === "revert-layer" || vLower === "revert-rule") {
       return true;
     }
     if (prop === "all") return false;

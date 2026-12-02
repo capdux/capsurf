@@ -4077,3 +4077,6 @@
 
 ### Phase 1041: `display` 离散过渡插值与 `@keyframes` 语法校验
 - **CSS Display 离散动画与 Keyframes 校验**：实现 `transition-behavior: allow-discrete` 解析与 `display` 非 `none` 优先插值，推动 `display-interpolation` 转绿，并同步补齐 `display` 校验兜底及 `@keyframes` 名称与 `<timeline-range-name>` 选择器解析。
+
+### Phase 1042: `:dir()` 选择器、`revert-rule` 级联与 `unlink`/`usecss` 命令
+- **`part-dir` 与 `revert-rule` 批量转绿**：打通复合选择器 `:dir()` 方向匹配使 `part-dir.html` 从 `ERROR` 转为 `PASS`，并基于每条规则前快照 `prevRuleSnapshot` 实现 CSS Cascade 5 `revert-rule`（3/4 套件转绿）。

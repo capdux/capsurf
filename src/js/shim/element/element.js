@@ -2402,6 +2402,7 @@ function installElementExtensions(proto) {
     return null;
   }
 
+  if (typeof globalThis !== "undefined") globalThis.__capsurf_getNodeDirectionality = getNodeDirectionality;
   function getNodeDirectionality(el) {
     let cur = el;
     while (cur) {
@@ -2561,7 +2562,7 @@ function installElementExtensions(proto) {
         const rootNode = typeof this.getRootNode === "function" ? this.getRootNode() : null;
         if (!(rootNode && rootNode.host) &&
             !(s.includes("[") && (s.includes("\\") || s.includes("\0"))) &&
-            !/:(?:is|where|has|not|scope|defined|state|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(s)) {
+            !/:(?:is|where|has|not|scope|defined|state|dir|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(s)) {
           return false;
         }
       } catch (e) {

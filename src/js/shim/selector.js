@@ -1047,6 +1047,15 @@ function matchesCompoundSelector(el, compound, scopeRoot, nsMap) {
         }
         if (!matchedLang) return false;
       }
+      else if (pseudo.startsWith(":dir(") && pseudo.endsWith(")")) {
+        const dVal = pseudo.slice(5, -1).trim().toLowerCase();
+        if (dVal !== "ltr" && dVal !== "rtl") return false;
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getNodeDirectionality === "function") {
+          if (globalThis.__capsurf_getNodeDirectionality(el) !== dVal) return false;
+        } else {
+          return false;
+        }
+      }
       else if (pseudo.startsWith(":state(") && pseudo.endsWith(")")) {
         const stName = pseudo.slice(7, -1).trim();
         if (!el._customStates || !el._customStates.has(stName)) return false;
