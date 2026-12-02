@@ -5110,3 +5110,8 @@
 
 ## Phase 1024 (2026-12-03)
 - `src/js/shim/events/dispatch.js`, `src/js/shim/element/html-element.js`, `src/js/shim/element/element.js`, `src/js/shim/element/forms/form.js`, `src/js/shim/window.js`, `src/cdp/input.cp`: 统一 `internalDispatch` 单次 `activationTarget` 选择与回滚（移除重复祖先遍历）、`submitForm` 断连拦截、放开 disabled checkbox/radio `dispatchEvent` 激活及补充 `LEGACY_EVENT_MAP`；`e2e/cp/batch{48,71}` 与 `pw/batch29` 零回归。
+
+## Phase 1025 (2026-12-03)
+- `src/js/shim/element/element.js`: `styleProxy` `get`/`set`/`has` 统一经 `propToKebab` 后校验 `__isCssPropertySupported`（修复 `style.COLOR`）。
+- `src/js/shim/selector.js`, `src/js/shim/window.js`: 支持 `[*|lang]`/`:lang(...)` 与按 sheet 隔离收集 `@namespace` 映射及命名空间匹配。
+- `src/js/shim/element/html-classes.js`, `src/js/shim/cssom.js`, `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 实现 `HTMLLinkElement.prototype.disabled`、移除 `<link>` `load` `__capsurf_http_get` 短路、为 `<style>` 异步派发 `load` 事件（WPT `/css/cssom/` **60/122 -> 65/122**，`e2e/cp/batch{10,11,46}` 零回归）。

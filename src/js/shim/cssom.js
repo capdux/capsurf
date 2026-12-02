@@ -11847,7 +11847,7 @@
           if (s) sheets.push(s);
         } else if (tag === "link") {
           const rel = (el.getAttribute("rel") || "").trim().toLowerCase().split(/\s+/);
-          if (rel.includes("stylesheet")) {
+          if (rel.includes("stylesheet") && (!el.hasAttribute || !el.hasAttribute("disabled"))) {
             const s = el.sheet;
             if (s) sheets.push(s);
           }

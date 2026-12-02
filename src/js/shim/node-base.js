@@ -679,21 +679,23 @@ function executeConnectedScripts(node) {
     const nativeGetAttr = (typeof Element !== "undefined" && Element.prototype && Element.prototype.getAttribute)
       ? Element.prototype.getAttribute
       : (node.getAttribute ? node.getAttribute.bind(node) : null);
+    const nativeHasAttr = (typeof Element !== "undefined" && Element.prototype && Element.prototype.hasAttribute)
+      ? Element.prototype.hasAttribute
+      : (node.hasAttribute ? node.hasAttribute.bind(node) : null);
     const relRaw = (nativeGetAttr ? nativeGetAttr.call(node, "rel") : node.rel) || "";
     const rels = String(relRaw).trim().toLowerCase().split(/\s+/);
     const href = (nativeGetAttr ? nativeGetAttr.call(node, "href") : node.href) || "";
-    if (rels.indexOf("stylesheet") !== -1 && href && node._lastLinkLoadHref !== href && (typeof globalThis === "undefined" || typeof globalThis.__capsurf_http_get !== "function")) {
-      node._lastLinkLoadHref = href;
+    const isDisabled = nativeHasAttr ? nativeHasAttr.call(node, "disabled") : Boolean(node.disabled);
+    if (rels.indexOf("stylesheet") !== -1 && href && !isDisabled) {
       Promise.resolve().then(function () {
         if (!node.isConnected) return;
+        const stillDisabled = nativeHasAttr ? nativeHasAttr.call(node, "disabled") : Boolean(node.disabled);
+        if (stillDisabled) return;
         let isErr = false;
         try {
           const sh = node.sheet;
           if (sh && typeof sh._syncFromOwner === "function") {
             sh._syncFromOwner();
-            const nativeHasAttr = (typeof Element !== "undefined" && Element.prototype && Element.prototype.hasAttribute)
-              ? Element.prototype.hasAttribute
-              : (node.hasAttribute ? node.hasAttribute.bind(node) : null);
             const hasCo = nativeHasAttr ? nativeHasAttr.call(node, "crossorigin") : false;
             if (hasCo && !sh._originClean) {
               isErr = true;
@@ -702,12 +704,34 @@ function executeConnectedScripts(node) {
         } catch (e) {}
         const evName = isErr ? "error" : "load";
         const evt = new Event(evName, { bubbles: false, cancelable: false });
-        if (typeof node.dispatchEvent === "function") {
+        if (typeof global !== "undefined" && typeof global.__capsurf_dispatchTrustedEvent === "function") {
+          try { global.__capsurf_dispatchTrustedEvent(node, evt); } catch (e) {}
+        } else if (typeof node.dispatchEvent === "function") {
           try { node.dispatchEvent(evt); } catch (e) {}
         } else {
           const handlerProp = isErr ? "onerror" : "onload";
           if (typeof node[handlerProp] === "function") {
             try { node[handlerProp].call(node, evt); } catch (e) {}
+          }
+        }
+      });
+    }
+  } else if (tag === "style") {
+    const nativeGetAttr = (typeof Element !== "undefined" && Element.prototype && Element.prototype.getAttribute)
+      ? Element.prototype.getAttribute
+      : (node.getAttribute ? node.getAttribute.bind(node) : null);
+    const stType = String((nativeGetAttr ? nativeGetAttr.call(node, "type") : node.type) || "").trim().toLowerCase();
+    if (!stType || stType === "text/css") {
+      const stEl = node;
+      const sched = typeof queueMicrotask === "function" ? queueMicrotask : function (fn) { setTimeout(fn, 0); };
+      sched(function () {
+        if (stEl.isConnected) {
+          stEl._styleLoadDispatched = true;
+          const ev = new Event("load", { bubbles: false, cancelable: false, composed: false });
+          if (typeof global !== "undefined" && typeof global.__capsurf_dispatchTrustedEvent === "function") {
+            global.__capsurf_dispatchTrustedEvent(stEl, ev);
+          } else if (typeof stEl.dispatchEvent === "function") {
+            stEl.dispatchEvent(ev);
           }
         }
       });
@@ -719,6 +743,9 @@ function executeConnectedScripts(node) {
       executeConnectedScripts(kids[i]);
     }
   }
+}
+if (typeof globalThis !== "undefined") {
+  globalThis.__capsurf_triggerLinkLoad = executeConnectedScripts;
 }
 
 function notifyConnectedCustomElements(node) {
@@ -1009,20 +1036,6 @@ Node.prototype.appendChild = function (child) {
     if ((ctag === "iframe" || ctag === "frame") && typeof global !== "undefined" && typeof global.__capsurf_on_iframe_connected === "function") {
       global.__capsurf_on_iframe_connected(child);
     }
-    if (ctag === "style" && (!child.type || String(child.type).toLowerCase() === "text/css" || String(child.type).trim() === "")) {
-      const stEl = child;
-      const sched = typeof queueMicrotask === "function" ? queueMicrotask : function (fn) { setTimeout(fn, 0); };
-      sched(function () {
-        if (stEl.isConnected) {
-          const ev = new Event("load", { bubbles: false, cancelable: false, composed: false });
-          if (typeof global !== "undefined" && typeof global.__capsurf_dispatchTrustedEvent === "function") {
-            global.__capsurf_dispatchTrustedEvent(stEl, ev);
-          } else if (typeof stEl.dispatchEvent === "function") {
-            stEl.dispatchEvent(ev);
-          }
-        }
-      });
-    }
   }
   if (this.nodeType === 1 && String(this.localName || this.tagName || "").toLowerCase() === "style") {
     this._sheet = null;
@@ -1181,20 +1194,6 @@ Node.prototype.insertBefore = function (newChild, refChild) {
     const ctag = String(newChild.localName || newChild.tagName || "").toLowerCase();
     if ((ctag === "iframe" || ctag === "frame") && typeof global !== "undefined" && typeof global.__capsurf_on_iframe_connected === "function") {
       global.__capsurf_on_iframe_connected(newChild);
-    }
-    if (ctag === "style" && (!newChild.type || String(newChild.type).toLowerCase() === "text/css" || String(newChild.type).trim() === "")) {
-      const stEl = newChild;
-      const sched = typeof queueMicrotask === "function" ? queueMicrotask : function (fn) { setTimeout(fn, 0); };
-      sched(function () {
-        if (stEl.isConnected) {
-          const ev = new Event("load", { bubbles: false, cancelable: false, composed: false });
-          if (typeof global !== "undefined" && typeof global.__capsurf_dispatchTrustedEvent === "function") {
-            global.__capsurf_dispatchTrustedEvent(stEl, ev);
-          } else if (typeof stEl.dispatchEvent === "function") {
-            stEl.dispatchEvent(ev);
-          }
-        }
-      });
     }
   }
   if (this.nodeType === 1 && String(this.localName || this.tagName || "").toLowerCase() === "style") {

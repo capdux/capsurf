@@ -4011,3 +4011,9 @@
 - **技术要点**：
   1. 在 `dispatch.js` `internalDispatch` 实现符合 WHATWG DOM 的单次 `activationTarget` 选择与取消回滚，精简 `html-element.js` `proto.click()` 重复祖先遍历，并在 `window.js` / `input.cp` 补充 `_activationHandled` 守卫防止二次激活。
   2. `form.js` `submitForm` 拦截断连表单提交，`element.js` 放开 disabled checkbox/radio 的 `dispatchEvent` 激活，`dispatch.js` 补齐 `transitionend`/`animation*` 的 `webkit*` legacy 映射。
+
+## Phase 1025: WPT `/css/cssom/` 60/122 → 65/122（`COLOR` 过滤、`@namespace`、`<link disabled>` 与 `<style>` `load`）
+- **技术要点**：
+  1. `element.js` 将 `propToKebab(prop)` 传入 `__isCssPropertySupported`，彻底拦截 `"COLOR"` -> `"c-o-l-o-r"` 绕过。
+  2. `selector.js` + `window.js` 打通 `[*|lang]`、BCP47 `:lang(...)` 与 sheet 级 `@namespace` 匹配。
+  3. `html-classes.js` + `node-base.js` + `cssom.js` 实现 `HTMLLinkElement.disabled` 状态同步与 `<link>`/`<style>` 异步 `load` 派发，单轮推动 WPT `/css/cssom/` 净增 **+5 PASS**。

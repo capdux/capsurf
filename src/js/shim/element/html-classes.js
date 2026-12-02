@@ -1224,8 +1224,34 @@ function installHtmlClasses(global) {
     set: function (v) { this.setAttribute("media", String(v)); },
     configurable: true,
   });
+  Object.defineProperty(HTMLLinkElement.prototype, "disabled", {
+    get: function () {
+      return Boolean(this.hasAttribute && this.hasAttribute("disabled"));
+    },
+    set: function (v) {
+      const boolVal = Boolean(v);
+      if (boolVal) {
+        if (this.setAttribute) this.setAttribute("disabled", "");
+        this._explicitlyEnabled = false;
+        if (this._sheet) {
+          this._sheet.ownerNode = null;
+          this._sheet._ownerNode = null;
+          this._sheet = null;
+        }
+      } else {
+        if (!this.hasAttribute || !this.hasAttribute("disabled")) return;
+        this.removeAttribute("disabled");
+        this._explicitlyEnabled = true;
+        if (this.isConnected && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_triggerLinkLoad === "function") {
+          globalThis.__capsurf_triggerLinkLoad(this);
+        }
+      }
+    },
+    configurable: true,
+  });
   Object.defineProperty(HTMLLinkElement.prototype, "sheet", {
     get: function () {
+      if (this.hasAttribute && this.hasAttribute("disabled")) return null;
       const rel = (this.getAttribute("rel") || "").trim().toLowerCase().split(/\s+/);
       if (rel.includes("stylesheet")) {
         return getSheetForElement(this);
@@ -1258,6 +1284,7 @@ function installHtmlClasses(global) {
           return getSheetForElement(this);
         }
         if (tag === "link") {
+          if (this.hasAttribute && this.hasAttribute("disabled")) return null;
           const rel = (this.getAttribute("rel") || "").trim().toLowerCase().split(/\s+/);
           if (rel.includes("stylesheet")) {
             return getSheetForElement(this);

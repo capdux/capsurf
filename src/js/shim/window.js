@@ -8851,9 +8851,15 @@ function installWindow(global) {
     }
   }
 
-  function matchesSingleSelector(el, sel, scopeEl) {
+  function matchesSingleSelector(el, sel, scopeEl, nsMap) {
     if (!el || !sel) return false;
     const s = sel.trim();
+    const hasNsMap = Boolean(nsMap && (nsMap.defaultNs !== null || (nsMap.prefixes && nsMap.prefixes.size > 0)));
+    if ((hasNsMap || s.indexOf("|") !== -1) && typeof matchesElementSelector === "function") {
+      try {
+        return matchesElementSelector(el, s, scopeEl, true, nsMap);
+      } catch (e) { return false; }
+    }
     if (s === "*") return true;
     if (scopeEl && s.indexOf(":scope") !== -1 && typeof matchesElementSelector === "function") {
       try {
@@ -8946,7 +8952,7 @@ function installWindow(global) {
     return false;
   }
 
-  function matchesSelector(element, selectorStr, normalizedPseudo, scopeEl) {
+  function matchesSelector(element, selectorStr, normalizedPseudo, scopeEl, nsMap) {
     if (!element || !selectorStr) return false;
     const selectors = [];
     {
@@ -9014,7 +9020,7 @@ function installWindow(global) {
         if (selPseudo) return true;
         continue;
       }
-      if (matchesSingleSelector(element, baseSel, scopeEl)) return true;
+      if (matchesSingleSelector(element, baseSel, scopeEl, nsMap)) return true;
     }
     return false;
   }
@@ -9147,8 +9153,9 @@ function installWindow(global) {
   }
 
   const _parsedRulesCache = new Map();
-  function parseCssRulesInto(element, cssText, computedMap, normalizedPseudo, mode) {
-    const rawText = String(cssText || "");
+  function parseCssRulesInto(element, cssTextOrList, computedMap, normalizedPseudo, mode) {
+    const sheetList = Array.isArray(cssTextOrList) ? cssTextOrList : [String(cssTextOrList || "")];
+    const rawText = sheetList.join("\n");
     const parseFn = global.splitStylesheetRules || (typeof globalThis !== "undefined" && globalThis.splitStylesheetRules);
     const getParsedRules = (txt) => {
       if (_parsedRulesCache.has(txt)) return _parsedRulesCache.get(txt);
@@ -9191,7 +9198,7 @@ function installWindow(global) {
       }
       return sa.length > sb.length ? -1 : 1;
     };
-    const collectFromText = (text, layerPrefix, scopeRoot, scopeProx, depth) => {
+    const collectFromText = (text, layerPrefix, scopeRoot, scopeProx, depth, nsMap) => {
       const curDepth = depth || 0;
       if (curDepth >= 32) return;
       const curProx = scopeProx === undefined ? Infinity : scopeProx;
@@ -9202,6 +9209,19 @@ function installWindow(global) {
           if (!r) continue;
           const sel = String(r.selectorText || "").trim();
           const rawCss = String(r.cssText || "").trim();
+          if (!sel && /^@namespace\b/i.test(rawCss)) {
+            const nsm = /^@namespace\s+(?:([a-zA-Z_-][a-zA-Z0-9_-]*)\s+)?(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)|"([^"]*)"|'([^']*)')\s*;?$/i.exec(rawCss);
+            if (nsm && nsMap) {
+              const prefix = nsm[1] || "";
+              const uri = nsm[2] !== undefined ? nsm[2] : (nsm[3] !== undefined ? nsm[3] : (nsm[4] !== undefined ? nsm[4] : (nsm[5] !== undefined ? nsm[5] : (nsm[6] !== undefined ? nsm[6] : ""))));
+              if (prefix) {
+                nsMap.prefixes.set(prefix, uri);
+              } else {
+                nsMap.defaultNs = uri;
+              }
+            }
+            continue;
+          }
           if (!sel && rawCss && scopeRoot && rawCss.indexOf(":") !== -1 && rawCss.indexOf("{") === -1 && !/^@/.test(rawCss)) {
             if (element === scopeRoot && !normalizedPseudo) {
               matched.push({ decl: rawCss, layer: layerPrefix || "", spec: 0, prox: curProx, order: seq++ });
@@ -9224,11 +9244,11 @@ function installWindow(global) {
             const full = nm
               ? registerLayerPath(layerPrefix ? (layerPrefix + "." + nm) : nm)
               : registerLayerPath((layerPrefix ? (layerPrefix + ".") : "") + "__anon_" + (anonLayerSeq++));
-            collectFromText(r.declText || "", full, scopeRoot, curProx, curDepth + 1);
+            collectFromText(r.declText || "", full, scopeRoot, curProx, curDepth + 1, nsMap);
           } else if (/^@media\b/i.test(sel)) {
             const query = sel.replace(/^@media\s*/i, "");
             if (evaluateMediaQuery(query)) {
-              collectFromText(r.declText || "", layerPrefix, scopeRoot, curProx, curDepth + 1);
+              collectFromText(r.declText || "", layerPrefix, scopeRoot, curProx, curDepth + 1, nsMap);
             }
           } else if (/^@supports\b/i.test(sel)) {
             const cond = sel.replace(/^@supports\s*/i, "").trim();
@@ -9236,7 +9256,7 @@ function installWindow(global) {
               ? (global.__capsurf_evalSupportsCondition(cond) === true)
               : (typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports(cond));
             if (ok) {
-              collectFromText(r.declText || "", layerPrefix, scopeRoot, curProx, curDepth + 1);
+              collectFromText(r.declText || "", layerPrefix, scopeRoot, curProx, curDepth + 1, nsMap);
             }
           } else if (/^@scope\b/i.test(sel)) {
             const parseScopeFn = global.parseScopePrelude || (typeof globalThis !== "undefined" && globalThis.parseScopePrelude);
@@ -9286,7 +9306,7 @@ function installWindow(global) {
                 }
               }
               if (!excluded) {
-                collectFromText(r.declText || "", layerPrefix, cand.root, cand.prox);
+                collectFromText(r.declText || "", layerPrefix, cand.root, cand.prox, 0, nsMap);
               }
             }
           } else if (sel.startsWith("@")) {
@@ -9298,7 +9318,7 @@ function installWindow(global) {
               const curSel = implicitScope ? (":scope " + rawCurSel) : rawCurSel;
               const specSel = implicitScope ? rawCurSel : curSel;
               if (dText.indexOf("{") === -1) {
-                if (matchesSelector(element, curSel, normalizedPseudo, scopeRoot)) {
+                if (matchesSelector(element, curSel, normalizedPseudo, scopeRoot, nsMap)) {
                   matched.push({ decl: dText, layer: layerPrefix || "", spec: calcMatchedSelectorSpecificity(element, specSel, normalizedPseudo), prox: curProx, order: seq++ });
                 }
                 return;
@@ -9342,7 +9362,7 @@ function installWindow(global) {
                   ownDecls.push(sr.cssText);
                 }
               }
-              if (ownDecls.length > 0 && matchesSelector(element, curSel, normalizedPseudo, scopeRoot)) {
+              if (ownDecls.length > 0 && matchesSelector(element, curSel, normalizedPseudo, scopeRoot, nsMap)) {
                 matched.push({ decl: ownDecls.join(";"), layer: layerPrefix || "", spec: calcMatchedSelectorSpecificity(element, specSel, normalizedPseudo), prox: curProx, order: seq++ });
               }
             };
@@ -9356,12 +9376,17 @@ function installWindow(global) {
       while ((match = ruleRegex.exec(text)) !== null) {
         const selectorStr = match[1].trim();
         const declBlock = match[2];
-        if (matchesSelector(element, selectorStr, normalizedPseudo)) {
+        if (matchesSelector(element, selectorStr, normalizedPseudo, undefined, nsMap)) {
           matched.push({ decl: declBlock, layer: layerPrefix || "", spec: calcMatchedSelectorSpecificity(element, selectorStr, normalizedPseudo), order: seq++ });
         }
       }
     };
-    collectFromText(cleanCss, "");
+    for (let si = 0; si < sheetList.length; si++) {
+      const sheetText = String(sheetList[si] || "");
+      if (!sheetText) continue;
+      const sheetNsMap = { defaultNs: null, prefixes: new Map() };
+      collectFromText(sheetText, "", undefined, undefined, 0, sheetNsMap);
+    }
     if (matched.length > 0) {
       const hasRevertLayer = cleanCss.indexOf("revert-layer") !== -1;
       if (mode !== "important") {
@@ -9673,10 +9698,14 @@ function installWindow(global) {
       const snTag = String(sn.localName || sn.tagName || "").toLowerCase();
       let text = "";
       if (snTag === "link") {
-        const sheet = sn.sheet;
-        if (sheet && !sheet.disabled) {
-          if (typeof sheet._syncFromOwner === "function") sheet._syncFromOwner();
-          text = sheet._cascadeCssText || "";
+        const rels = String((sn.getAttribute && sn.getAttribute("rel")) || "").trim().toLowerCase().split(/\s+/);
+        const isAlternate = rels.includes("alternate") && rels.includes("stylesheet");
+        if ((!isAlternate || sn._explicitlyEnabled) && (!sn.hasAttribute || !sn.hasAttribute("disabled"))) {
+          const sheet = sn.sheet;
+          if (sheet && !sheet.disabled) {
+            if (typeof sheet._syncFromOwner === "function") sheet._syncFromOwner();
+            text = sheet._cascadeCssText || "";
+          }
         }
       } else {
         if (sn._sheet && sn._sheet.disabled) {
@@ -9932,9 +9961,9 @@ function installWindow(global) {
       }
     }
     if (collectRawComputedMap._sheetTexts && collectRawComputedMap._sheetTexts.length > 0) {
-      const combined = collectRawComputedMap._sheetTexts.join("\n");
+      const sheetList = collectRawComputedMap._sheetTexts;
       collectRawComputedMap._sheetTexts = null;
-      parseCssRulesInto(element, combined, targetMap, normalizedPseudo);
+      parseCssRulesInto(element, sheetList, targetMap, normalizedPseudo);
     }
     if (element && element.nodeType === 1 && typeof element.getAttribute === "function") {
       const rawPartAttr = (element.getAttribute("part") || "").trim();
@@ -19074,6 +19103,28 @@ const CSS_TYPED_OM_GLOBALS = {
           } catch (e) {}
         } else if (typeof bodyOnloadAttr === "string" && bodyOnloadAttr.length > 0 && typeof global.onload === "function") {
           global.__capsurf_bodyOnloadPending = true;
+        }
+      }
+    } catch (e) {}
+    try {
+      if (global.document && global.document.querySelectorAll) {
+        const styles = global.document.querySelectorAll("style");
+        for (let i = 0; i < styles.length; i++) {
+          const stEl = styles[i];
+          if (!stEl || stEl._styleLoadDispatched) continue;
+          const stType = String((stEl.getAttribute && stEl.getAttribute("type")) || "").trim().toLowerCase();
+          if (stType && stType !== "text/css") continue;
+          stEl._styleLoadDispatched = true;
+          const onloadAttr = stEl.getAttribute ? stEl.getAttribute("onload") : null;
+          if (typeof onloadAttr === "string" && onloadAttr.length > 0 && typeof stEl.onload !== "function") {
+            try { stEl.onload = new Function("event", onloadAttr); } catch (e) {}
+          }
+          const stEv = new NativeEvent("load", { bubbles: false, cancelable: false });
+          if (typeof global.__capsurf_dispatchTrustedEvent === "function") {
+            global.__capsurf_dispatchTrustedEvent(stEl, stEv);
+          } else if (typeof stEl.dispatchEvent === "function") {
+            stEl.dispatchEvent(stEv);
+          }
         }
       }
     } catch (e) {}

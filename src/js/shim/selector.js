@@ -758,15 +758,21 @@ function wrapQuerySelectorAll(origFn) {
   };
 }
 
-function matchesCompoundSelector(el, compound, scopeRoot) {
+function matchesCompoundSelector(el, compound, scopeRoot, nsMap) {
   if (!el || el.nodeType !== 1 || !compound) return false;
   const s = compound.trim();
   if (!s) return false;
-  if (s === "*") return true;
+  if (s === "*") {
+    if (nsMap && nsMap.defaultNs !== null) {
+      return (el.namespaceURI || "") === nsMap.defaultNs;
+    }
+    return true;
+  }
 
   // Tokenize compound selector into tag, #id, .class, [attr...], :pseudo
   let i = 0;
   const len = s.length;
+  let hasExplicitNsOrType = false;
   while (i < len) {
     const ch = s[i];
     if (ch === "&") {
@@ -824,7 +830,10 @@ function matchesCompoundSelector(el, compound, scopeRoot) {
       i = closeIdx + 1;
       const eqIdx = inside.indexOf("=");
       if (eqIdx === -1) {
-        if (!(typeof el.hasAttribute === "function" && el.hasAttribute(inside))) return false;
+        let attrName = inside;
+        if (attrName.startsWith("*|")) attrName = attrName.slice(2);
+        else if (attrName.startsWith("|")) attrName = attrName.slice(1);
+        if (!(typeof el.hasAttribute === "function" && el.hasAttribute(attrName))) return false;
       } else {
         let op = "=";
         let attrName = inside.slice(0, eqIdx).trim();
@@ -847,6 +856,8 @@ function matchesCompoundSelector(el, compound, scopeRoot) {
           expectedVal = expectedVal.slice(1, -1);
         }
         expectedVal = unescapeCssStringOrIdent(expectedVal, isQuotedVal);
+        if (attrName.startsWith("*|")) attrName = attrName.slice(2);
+        else if (attrName.startsWith("|")) attrName = attrName.slice(1);
         let actualVal = typeof el.getAttribute === "function" ? el.getAttribute(attrName) : null;
         if (actualVal === null) return false;
         if (caseInsensitive) {
@@ -933,7 +944,7 @@ function matchesCompoundSelector(el, compound, scopeRoot) {
         const same = el === h || (typeof el._nid === "number" && typeof h._nid === "number" && el._nid > 0 && el._nid === h._nid);
         if (!same) return false;
         const inner = pseudo.slice(6, -1).trim();
-        if (!inner || !matchesCompoundSelector(el, inner, scopeRoot)) return false;
+        if (!inner || !matchesCompoundSelector(el, inner, scopeRoot, nsMap)) return false;
       }
       else if (pseudo === ":scope") {
         const sr = scopeRoot || (typeof document !== "undefined" ? document.documentElement : null);
@@ -954,7 +965,7 @@ function matchesCompoundSelector(el, compound, scopeRoot) {
         let anyMatch = false;
         for (let ai = 0; ai < assigned.length; ai++) {
           const an = assigned[ai];
-          if (an && an.nodeType === 1 && matchesComplexSelector(an, inner, an.getRootNode ? an.getRootNode() : scopeRoot)) {
+          if (an && an.nodeType === 1 && matchesComplexSelector(an, inner, an.getRootNode ? an.getRootNode() : scopeRoot, nsMap)) {
             anyMatch = true;
             break;
           }
@@ -964,42 +975,105 @@ function matchesCompoundSelector(el, compound, scopeRoot) {
       else if (pseudo === ":first-child") { if (el.previousElementSibling) return false; }
       else if (pseudo === ":last-child") { if (el.nextElementSibling) return false; }
       else if (pseudo === ":only-child") { if (el.previousElementSibling || el.nextElementSibling) return false; }
-      else if (pseudo === ":first-of-type") { if (!matchesNthChild(el, "1", false, true)) return false; }
-      else if (pseudo === ":last-of-type") { if (!matchesNthChild(el, "1", true, true)) return false; }
-      else if (pseudo === ":only-of-type") { if (!matchesNthChild(el, "1", false, true) || !matchesNthChild(el, "1", true, true)) return false; }
+      else if (pseudo === ":first-of-type") { if (!matchesNthChild(el, "1", false, true, scopeRoot, nsMap)) return false; }
+      else if (pseudo === ":last-of-type") { if (!matchesNthChild(el, "1", true, true, scopeRoot, nsMap)) return false; }
+      else if (pseudo === ":only-of-type") { if (!matchesNthChild(el, "1", false, true, scopeRoot, nsMap) || !matchesNthChild(el, "1", true, true, scopeRoot, nsMap)) return false; }
       else if (pseudo === ":empty") { if (el.firstChild) return false; }
       else if (pseudo === ":defined") {
         if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isElementDefined === "function") {
           if (!globalThis.__capsurf_isElementDefined(el)) return false;
         }
       }
+      else if (pseudo.startsWith(":lang(") && pseudo.endsWith(")")) {
+        const langArg = s.slice(start + 6, i - 1).trim();
+        if (!langArg) return false;
+        let elLang = null;
+        let cur = el;
+        while (cur && cur.nodeType === 1) {
+          if (typeof cur.hasAttribute === "function") {
+            if (cur.hasAttribute("lang")) {
+              elLang = cur.getAttribute("lang");
+              break;
+            }
+            if (cur.hasAttribute("xml:lang")) {
+              elLang = cur.getAttribute("xml:lang");
+              break;
+            }
+          }
+          cur = cur.parentElement || (cur.parentNode && cur.parentNode.nodeType === 1 ? cur.parentNode : null);
+        }
+        if (elLang === null || elLang === undefined) return false;
+        const normElLang = String(elLang).trim().toLowerCase();
+        if (!normElLang) return false;
+        const eSubtags = normElLang.split("-");
+        const ranges = langArg.split(",");
+        let matchedLang = false;
+        for (let ri = 0; ri < ranges.length && !matchedLang; ri++) {
+          let r = ranges[ri].trim();
+          if ((r.startsWith('"') && r.endsWith('"')) || (r.startsWith("'") && r.endsWith("'"))) {
+            r = r.slice(1, -1).trim();
+          }
+          r = r.toLowerCase();
+          if (!r) continue;
+          if (r === "*") {
+            matchedLang = true;
+            break;
+          }
+          if (r.indexOf("*") === -1) {
+            if (normElLang === r || normElLang.startsWith(r + "-")) {
+              matchedLang = true;
+              break;
+            }
+          } else {
+            const rSubtags = r.split("-");
+            if (rSubtags[0] !== "*" && rSubtags[0] !== eSubtags[0]) continue;
+            let rIdx = 1;
+            let eIdx = 1;
+            let ok = true;
+            while (rIdx < rSubtags.length) {
+              const rs = rSubtags[rIdx];
+              if (rs === "*") { rIdx++; continue; }
+              let found = false;
+              while (eIdx < eSubtags.length) {
+                if (eSubtags[eIdx] === rs) { eIdx++; found = true; break; }
+                if (eSubtags[eIdx].length === 1) break;
+                eIdx++;
+              }
+              if (!found) { ok = false; break; }
+              rIdx++;
+            }
+            if (ok) { matchedLang = true; break; }
+          }
+        }
+        if (!matchedLang) return false;
+      }
       else if (pseudo.startsWith(":state(") && pseudo.endsWith(")")) {
         const stName = pseudo.slice(7, -1).trim();
         if (!el._customStates || !el._customStates.has(stName)) return false;
       }
       else if (pseudo.startsWith(":nth-child(") && pseudo.endsWith(")")) {
-        if (!matchesNthChild(el, pseudo.slice(11, -1), false, false, scopeRoot)) return false;
+        if (!matchesNthChild(el, pseudo.slice(11, -1), false, false, scopeRoot, nsMap)) return false;
       }
       else if (pseudo.startsWith(":nth-last-child(") && pseudo.endsWith(")")) {
-        if (!matchesNthChild(el, pseudo.slice(16, -1), true, false, scopeRoot)) return false;
+        if (!matchesNthChild(el, pseudo.slice(16, -1), true, false, scopeRoot, nsMap)) return false;
       }
       else if (pseudo.startsWith(":nth-of-type(") && pseudo.endsWith(")")) {
-        if (!matchesNthChild(el, pseudo.slice(13, -1), false, true)) return false;
+        if (!matchesNthChild(el, pseudo.slice(13, -1), false, true, scopeRoot, nsMap)) return false;
       }
       else if (pseudo.startsWith(":nth-last-of-type(") && pseudo.endsWith(")")) {
-        if (!matchesNthChild(el, pseudo.slice(18, -1), true, true)) return false;
+        if (!matchesNthChild(el, pseudo.slice(18, -1), true, true, scopeRoot, nsMap)) return false;
       }
       else if (pseudo.startsWith(":is(") && pseudo.endsWith(")")) {
-        if (!matchesElementSelector(el, s.slice(start + 4, i - 1), scopeRoot, true)) return false;
+        if (!matchesElementSelector(el, s.slice(start + 4, i - 1), scopeRoot, true, nsMap)) return false;
       }
       else if (pseudo.startsWith(":where(") && pseudo.endsWith(")")) {
-        if (!matchesElementSelector(el, s.slice(start + 7, i - 1), scopeRoot, true)) return false;
+        if (!matchesElementSelector(el, s.slice(start + 7, i - 1), scopeRoot, true, nsMap)) return false;
       }
       else if (pseudo.startsWith(":matches(") && pseudo.endsWith(")")) {
-        if (!matchesElementSelector(el, s.slice(start + 9, i - 1), scopeRoot, true)) return false;
+        if (!matchesElementSelector(el, s.slice(start + 9, i - 1), scopeRoot, true, nsMap)) return false;
       }
       else if (pseudo.startsWith(":not(") && pseudo.endsWith(")")) {
-        if (matchesElementSelector(el, s.slice(start + 5, i - 1), scopeRoot, true)) return false;
+        if (matchesElementSelector(el, s.slice(start + 5, i - 1), scopeRoot, true, nsMap)) return false;
       }
       else if (pseudo.startsWith(":has(") && pseudo.endsWith(")")) {
         const hasInner = s.slice(start + 5, i - 1);
@@ -1068,15 +1142,75 @@ function matchesCompoundSelector(el, compound, scopeRoot) {
         if (!anyHas) return false;
       }
       else return false;
-    } else if (ch === "*") {
+    } else if (ch === "|") {
+      hasExplicitNsOrType = true;
       i++;
+      if ((el.namespaceURI || "") !== "") return false;
+      if (i < len && s[i] === "*") {
+        i++;
+      } else if (i < len && !/[.#:\[\s|]/.test(s[i])) {
+        const start = i;
+        i = scanIdentWithEscapes(s, i);
+        const tag = unescapeCssIdent(s.slice(start, i)).toLowerCase();
+        const elTag = String(el.localName || el.tagName || "").toLowerCase();
+        if (elTag !== tag) return false;
+      } else {
+        return false;
+      }
+    } else if (ch === "*") {
+      hasExplicitNsOrType = true;
+      i++;
+      if (i < len && s[i] === "|") {
+        i++;
+        if (i < len && s[i] === "*") {
+          i++;
+        } else if (i < len && !/[.#:\[\s|]/.test(s[i])) {
+          const start = i;
+          i = scanIdentWithEscapes(s, i);
+          const tag = unescapeCssIdent(s.slice(start, i)).toLowerCase();
+          const elTag = String(el.localName || el.tagName || "").toLowerCase();
+          if (elTag !== tag) return false;
+        } else {
+          return false;
+        }
+      } else {
+        if (nsMap && nsMap.defaultNs !== null && (el.namespaceURI || "") !== nsMap.defaultNs) {
+          return false;
+        }
+      }
     } else {
+      hasExplicitNsOrType = true;
       const start = i;
       i = scanIdentWithEscapes(s, i);
-      const tag = unescapeCssIdent(s.slice(start, i)).toLowerCase();
-      const elTag = String(el.localName || el.tagName || "").toLowerCase();
-      if (elTag !== tag) return false;
+      if (i < len && s[i] === "|") {
+        const nsPrefix = unescapeCssIdent(s.slice(start, i));
+        i++;
+        if (!nsMap || !nsMap.prefixes || !nsMap.prefixes.has(nsPrefix)) return false;
+        const expectedNs = nsMap.prefixes.get(nsPrefix);
+        if ((el.namespaceURI || "") !== expectedNs) return false;
+        if (i < len && s[i] === "*") {
+          i++;
+        } else if (i < len && !/[.#:\[\s|]/.test(s[i])) {
+          const tStart = i;
+          i = scanIdentWithEscapes(s, i);
+          const tag = unescapeCssIdent(s.slice(tStart, i)).toLowerCase();
+          const elTag = String(el.localName || el.tagName || "").toLowerCase();
+          if (elTag !== tag) return false;
+        } else {
+          return false;
+        }
+      } else {
+        if (nsMap && nsMap.defaultNs !== null && (el.namespaceURI || "") !== nsMap.defaultNs) {
+          return false;
+        }
+        const tag = unescapeCssIdent(s.slice(start, i)).toLowerCase();
+        const elTag = String(el.localName || el.tagName || "").toLowerCase();
+        if (elTag !== tag) return false;
+      }
     }
+  }
+  if (!hasExplicitNsOrType && nsMap && nsMap.defaultNs !== null) {
+    if ((el.namespaceURI || "") !== nsMap.defaultNs) return false;
   }
   return true;
 }
@@ -1108,7 +1242,7 @@ function scanIdentWithEscapes(s, i) {
       const nx = consumeCssEscape(s, i);
       if (nx > i) { i = nx; continue; }
     }
-    if (/[.#:\[\s]/.test(s[i])) break;
+    if (/[.#:\[\s|]/.test(s[i])) break;
     i++;
   }
   return i;
@@ -1171,13 +1305,13 @@ function splitComplexSelector(sel) {
   return parts;
 }
 
-function matchesComplexParts(el, parts, scopeRoot, hasAnchorEl) {
+function matchesComplexParts(el, parts, scopeRoot, hasAnchorEl, nsMap) {
   if (!parts || parts.length === 0) return false;
   const matchComp = (node, comp) => {
     if (comp === "__HAS_ANCHOR__") {
       return Boolean(hasAnchorEl && (node === hasAnchorEl || (typeof node._nid === "number" && node._nid > 0 && node._nid === hasAnchorEl._nid)));
     }
-    return matchesCompoundSelector(node, comp, scopeRoot);
+    return matchesCompoundSelector(node, comp, scopeRoot, nsMap);
   };
   if (!matchComp(el, parts[parts.length - 1])) return false;
   if (parts.length === 1) return true;
@@ -1230,11 +1364,11 @@ function matchesComplexParts(el, parts, scopeRoot, hasAnchorEl) {
   return matchFrom(el, parts.length - 2);
 }
 
-function matchesComplexSelector(el, sel, scopeRoot) {
-  return matchesComplexParts(el, splitComplexSelector(sel), scopeRoot, null);
+function matchesComplexSelector(el, sel, scopeRoot, nsMap) {
+  return matchesComplexParts(el, splitComplexSelector(sel), scopeRoot, null, nsMap);
 }
 
-function matchesNthChild(el, exprRaw, fromLast, ofType, scopeRoot) {
+function matchesNthChild(el, exprRaw, fromLast, ofType, scopeRoot, nsMap) {
   let anbRaw = String(exprRaw || "").trim();
   let ofSel = "";
   if (!ofType) {
@@ -1244,7 +1378,7 @@ function matchesNthChild(el, exprRaw, fromLast, ofType, scopeRoot) {
       ofSel = ofM[2].trim();
     }
   }
-  if (ofSel && !matchesElementSelector(el, ofSel, scopeRoot, true)) return false;
+  if (ofSel && !matchesElementSelector(el, ofSel, scopeRoot, true, nsMap)) return false;
   const p = el.parentNode;
   let idx = 0;
   let total = 0;
@@ -1326,16 +1460,21 @@ function splitSelectorList(sel) {
   return list;
 }
 
-function matchesElementSelector(el, selector, scopeRoot, noNativeFallback) {
+function matchesElementSelector(el, selector, scopeRoot, noNativeFallback, nsMap) {
   if (!el || el.nodeType !== 1 || !selector) return false;
   const s = selector.trim();
-  if (s === "*") return true;
+  if (s === "*") {
+    if (nsMap && nsMap.defaultNs !== null) {
+      return (el.namespaceURI || "") === nsMap.defaultNs;
+    }
+    return true;
+  }
 
   // Handle comma-separated selector lists (respecting parens/brackets)
   const list = splitSelectorList(s);
   for (let i = 0; i < list.length; i++) {
     const item = list[i];
-    if (item && matchesComplexSelector(el, item, scopeRoot)) return true;
+    if (item && matchesComplexSelector(el, item, scopeRoot, nsMap)) return true;
   }
 
   if (noNativeFallback) return false;

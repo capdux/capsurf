@@ -771,7 +771,7 @@ function createStyleProxy(element) {
       // CamelCase or kebab-case lookup
       if (!prop.startsWith("--") && typeof globalThis !== "undefined" &&
           typeof globalThis.__isCssPropertySupported === "function" &&
-          !globalThis.__isCssPropertySupported(prop)) {
+          !globalThis.__isCssPropertySupported(propToKebab(prop))) {
         return undefined;
       }
       const map = parseStyleMap();
@@ -815,7 +815,7 @@ function createStyleProxy(element) {
           !Object.prototype.hasOwnProperty.call(STYLE_LEGACY_ALIASES, rawKey.toLowerCase()) &&
           typeof globalThis !== "undefined" &&
           typeof globalThis.__isCssPropertySupported === "function" &&
-          !globalThis.__isCssPropertySupported(prop)) {
+          !globalThis.__isCssPropertySupported(rawKey)) {
         return true;
       }
       const map = parseStyleMap();
@@ -850,11 +850,12 @@ function createStyleProxy(element) {
       if (pStr.startsWith("--")) return false;
       if (/^(?:webkit|moz|ms|o)-/.test(pStr)) return false;
       if (!pStr.includes("-") && /^(?:moz|ms|o)[A-Z]/.test(pStr)) return false;
+      const kebabKey = propToKebab(pStr);
       if (typeof global !== "undefined" && typeof global.__isCssPropertySupported === "function") {
-        return global.__isCssPropertySupported(pStr);
+        return global.__isCssPropertySupported(kebabKey);
       }
       if (typeof globalThis !== "undefined" && typeof globalThis.__isCssPropertySupported === "function") {
-        return globalThis.__isCssPropertySupported(pStr);
+        return globalThis.__isCssPropertySupported(kebabKey);
       }
       return false;
     },
