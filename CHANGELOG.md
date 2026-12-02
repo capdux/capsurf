@@ -5061,3 +5061,8 @@
 - `src/js/shim/window.js`, `src/js/shim/cssom.js`, `src/js/shim/element/element.js`: 接入 Worker `http:` 脚本 `__capsurf_should_intercept_fetch` 门控，并吸收 `vendor/kitesurf` `0051d13` & `f2623d8`（非构造 `CSSStyleSheet.replaceSync`/`replace` 抛 `NotAllowedError`、`adoptedStyleSheets` 末次生效去重、checkable `MouseEvent` 门控与异常回滚、`isValidCustomElementName`）。
 - `test/pw/cp/batch21/test_page_add_locator_handler.cp`: Case #12 改用只计数 `onNoopCount`，`batch21` 升至 **68/69 (98.6%)**。
 - `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `pw/batch21` (**68/69**) 与 `pw/batch24` (**32/36**) 实测基线。
+
+## Phase 1014 (2026-12-03)
+- `src/cdp/session.cp`: `computePageScriptBytes` 调用 `_.rt.runGC()` 前先执行 `_.sweepWrappersAndReclaimNodes()`；`evaluateInContext`/`evaluateInContextWithSerialization` 移除同步非 Promise 结果尾部无条件 `drainJobs()`。
+- `src/cdp/server.cp`: 空闲 tick 触发收窄为 `pr == 0`（防止同步 eval 与 `getHeapUsage` 之间抢先 `pumpTimers()`），并补齐 `main_sid` 赋值修复 `Fetch.requestPaused` `sessionId` 为空问题。
+- `test/stats.md`, `SESSION.md`, `CHANGELOG.md`, `DEVLOG.md`: 更新 `e2e/cp/batch63` **13/13 (100% PASS)** 基线。

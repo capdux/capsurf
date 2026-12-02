@@ -6564,8 +6564,6 @@ pub struct CdpPageSession {
             return _.formatCdpException(exc, out_buf);
         }
 
-        _.ctx.drainJobs();
-
         return _.formatCdpRemoteObjectWithOptions(val, return_by_value, ser_mode, max_depth, out_buf);
     }
 
@@ -6761,8 +6759,6 @@ pub struct CdpPageSession {
                 return _.formatCdpException(rej_val, out_buf);
             }
         }
-
-        _.ctx.drainJobs();
 
         return _.formatCdpRemoteObjectWithOptions(val, return_by_value, ser_mode, max_depth, out_buf);
     }
@@ -7185,6 +7181,7 @@ pub struct CdpPageSession {
         const base_bytes: u64 = 1572864;
         const html_bytes: u64 = @as(u64, _.raw_html.len);
         let mu: JSMemoryUsage = std.mem.zeroes(JSMemoryUsage);
+        * = _.sweepWrappersAndReclaimNodes();
         _.rt.runGC();
         JS_ComputeMemoryUsage(_.rt.raw_rt, &mu);
         const js_bytes: u64 = if (mu.malloc_size > 0) @as(u64, @intCast(mu.malloc_size)) else 0;

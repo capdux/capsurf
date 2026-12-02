@@ -3955,3 +3955,8 @@
   1. `server.cp` 在消费 `ParkedRequest` 完成导航放行后立即 `p.reset()`，避免历史回退 (`goBack()`) 误命中已决缓存而跳过 `Fetch.requestPaused`；`fetch_interception.cp` 移除 `blob:` 拦截排除，使 `blob:` URL 拦截用例一次通过。
   2. 吸收 `vendor/kitesurf` `0051d13` 与 `f2623d8` 的 `CSSStyleSheet.replaceSync`/`replace` `NotAllowedError`、`adoptedStyleSheets` last-occurrence wins 去重、checkable `MouseEvent` 激活门控与回滚及非 ASCII 自定义元素名校验。
   3. 修复 `test_page_add_locator_handler.cp` Case #12 误用点击关闭按钮的 `onSimpleCount`，改用 `onNoopCount` 后正确触发 300ms hidden 等待超时，`pw/batch21` 仅余 `toHaveScreenshot` 1 项 GAP（68/69）。
+
+## Phase 1014: `e2e/cp/batch63` 13/13 全绿（Wrapper 回收与 `MutationObserver` 微任务时序）
+- **技术要点**：
+  1. `Runtime.getHeapUsage` -> `computePageScriptBytes` 此前未调用 `sweepWrappersAndReclaimNodes()`，导致 churn 产生的 detached DOM wrapper 长期滞留 `__capsurf_wrappers` 强引用表无法被 `runGC()` 回收。
+  2. 同步 `Runtime.evaluate` 返回非 Promise 时，原先 `evaluateInContextWithSerialization` 尾部与 `server.cp` 10ms 周期 `pumpTimers()` 会提前执行 `drainJobs()`，导致 `MutationObserver` 的微任务在 `getHeapUsage` 之前即清空 `st.records`。收窄后 `style_churn_memory` 3/3、`text_content_memory` 4/4 全绿。

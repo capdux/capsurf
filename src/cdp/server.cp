@@ -3278,7 +3278,8 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     _.handleExtraConnection(extra_fd);
                 }
             }
-            const should_run_idle_tick = (pr == 0) || ((tick_now_ms - last_idle_tick_ms) >= @as(i64, base_poll_ms));
+            const should_run_idle_tick = (pr == 0);
+            * = tick_now_ms;
             if (should_run_idle_tick) {
                 last_idle_tick_ms = tick_now_ms;
                 if (pending_wheel.active) {
@@ -3316,9 +3317,19 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     }
                     {
                         let f_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
+                        const main_sid = if (_.session.target_registry.targets[0].session_id_len > 0)
+                            _.session.target_registry.targets[0].sessionId()
+                        else
+                            "";
                         while (true) {
                             const f_cnt = _.session.pollFetchEvents(&f_evts);
                             if (f_cnt == 0) break;
+                            if (main_sid.len > 0) {
+                                let fi: usize = 0;
+                                while (fi < f_cnt) : (fi += 1) {
+                                    if (f_evts[fi].session_id.len == 0) f_evts[fi].session_id = main_sid;
+                                }
+                            }
                             * = _.broadcastCdpEvents(&f_evts, f_cnt);
                         }
                     }
