@@ -3877,3 +3877,9 @@
 ### Phase 996 (2026-12-02)
 - **元素级 `:scope` 与 `:has(:scope ...)` 组合子贯通**：在 `selector.js`/`index.js` 区分顶层 `:scope` 与 `:has(...)` 内部 `:scope`，使 `Element.querySelectorAll` 遇到 `:scope ~ ...` / `:scope + ...` 时扫描自身与后续兄弟；`matcher.cp` 在 `.Has` 求值中设置并恢复 `g_scope_root_node = node_id`。
 - **`Runtime.getHeapUsage` 前置 `JS_RunGC`**：在 `computePageScriptBytes` 统计 `JS_ComputeMemoryUsage` 前主动触发 QuickJS GC，减少脱离节点的延迟回收干扰。
+
+### Phase 997 (2026-12-02)
+- **Kitesurf DOM/Event 规范吸收（`3db146d` / `9573945`）**：
+  - `AbortSignal` 在 `callback == null` 早退前先校验合法性，避免静默忽略非 `AbortSignal` 对象，并在摘除监听时解除 `abort` 回调防止闭包泄漏；
+  - 统一 `Element.dispatchEvent(MouseEvent("click"))` 与合成点击的 checkbox/radio 预激活及取消回滚状态机，避免 `html-element.js` 与 `window.js` 双重翻转；
+  - 为聚焦 `<select>` 补齐键盘方向键/`Home`/`End`/typeahead 选值并忽略禁用 `option`/`optgroup`。

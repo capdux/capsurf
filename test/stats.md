@@ -169,7 +169,7 @@
   - `suite_f/`（4 套件 4 线程并发）：`browsercontext` **7/7 (100%)**（`permission_store.cp` + `Browser.grantPermissions`/`resetPermissions` + `navigator.permissions.query` 转绿）、`browsercontext-cookies` **6/6 (100%)**、`console` **6/6 (100%)**、`connect` **3/3 (100%)**，**22/22 (100% PASS)**（并发 **2.75s**，`VmHWM 16.17 MB`）。
   - `suite_g/`（4 套件 4 线程并发）：`acceptInsecureCerts` **3/3**、`download` **2/2**、`defaultbrowsercontext` **3/3 (100%)**（含空格 Cookie 转绿 +2）、`drag-and-drop` **3/3 (100%)**（鼠标位置同步修复复测转绿 +2），**11/11 (100% PASS)**（并发 **1.79s**，`VmHWM 15.19 MB`）。
   - `suite_h/`（4 套件 4 线程并发）：`screenshot` **10/10 (100%)**、`requestinterception` **10/10 (100%)**（`Fetch.authRequired`/`continueWithAuth` 转绿）、`network` **10/10 (100%)**、`page` **14/14 (100%)**（`cp_agy` `removeExposedFunction` 删除 `globalThis[name]` 复测转绿），**44/44 (100% PASS)**（并发 **4.89s**，`VmHWM 37.1 MB`）。
-  - `suite_i/`（4 套件 4 线程并发）：`ariaqueryhandler` **5/11**（+3 复测转绿）、`coverage` **5/24**、`autofill` **0/2**、`idle_override` **0/1**，**10/38 PASS**（并发 **8.69s**，`VmHWM 24.79 MB`）。
+  - `suite_i/`（4 套件 4 线程并发）：`ariaqueryhandler` **11/11 (100%)**（+6 转绿）、`coverage` **4/24**、`autofill` **0/2**、`idle_override` **0/1**，**15/38 PASS (39.5%)**（并发 **9.92s**，`VmHWM 47.4 MB`）。
   - `suite_j/`（`locator.test.ts` 4 套件 4 线程并发）：`locator_click` **10/10 (100%)**（`dom.cp` 虚拟子帧 `nodeId >= 1000000` + `queryJsObjectRect` + `cp_agy` `PuppeteerLocator.initInFrame` 转绿）、`locator_fill_hover` **15/15 (100%)**、`locator_filter_wait` **6/6 (100%)**、`locator_scroll_misc` **5/5 (100%)**，**36/36 (100% PASS)**（并发 **7.36s**，`VmHWM 34.31 MB`）。
 - **Stage 1（Playwright CP 并发测试，`test/pw/cp/`）**：
   - `pending/`（4 套件并发）：`extra_headers` **4/4**、`page_basic` **6/7**、`screenshot` **4/5**、`click` **1/3**（并发 **2.45s**，`VmHWM 15.9 MB`）。

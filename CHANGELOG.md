@@ -4951,3 +4951,12 @@
 - 验收 `cp_agy` 工单 `task-capsurf-20261202-pw-aria-snapshot-attrs` 并 `ack`：`pw/batch22` `to_match_aria_snapshot` 由 7/15 跃升至 **14/15**（批次 **40/42 95.2% PASS**）。
 - 向 `cp_agy` 投递 `task-capsurf-20261202-pw-role-retarget` 与 `task-capsurf-20261202-pw-jshandle-route-req`，并完成 `vendor/kitesurf` `origin/main`（`3db146d`/`9573945`/`b6b4b2e`）吸收方案设计。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 997 (2026-12-02)
+- `src/js/shim/events/dispatch.js`：吸收 Kitesurf `3db146d`，在 `addEventListener` 校验 `options.signal` 为 `AbortSignal` 并在 `removeEventListener`/`once` 摘除时通过 `detachAbort` 解绑 `"abort"` 监听。
+- `src/js/shim/element/element.js`、`src/js/shim/element/html-element.js`、`src/js/shim/window.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：
+  - 新增 `runCheckableClickActivation` 支持 `dispatchEvent(new MouseEvent("click"))` 预激活、重入保护与 `defaultPrevented` 回滚；
+  - `attachShadow` 按 DOM §4.9 增加 `SHADOW_HOST_SAFELIST` 与自定义元素名校验；
+  - 新增 `handleSelectKeyDown`（吸收 Kitesurf `9573945`），支持聚焦 `<select>` 方向键/`Home`/`End`/首字母 typeahead 导航并派发 `input`/`change`。
+- 回归验证 `e2e/batch3` **9/9**、`e2e/batch5` **5/5**、`pw/batch6` **33/33** 全部 **100% PASS**；实测 `pptr/suite_i` `ariaqueryhandler` **11/11 (100%)**（批次 **15/38**）；向 `cp_agy` 投递 `task-capsurf-20261202-pw-isvisible-atomic` 与 `task-capsurf-20261202-cp-regexp-digits`。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

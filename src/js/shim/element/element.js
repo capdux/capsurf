@@ -3766,6 +3766,25 @@ function installElementExtensions(proto) {
 
   const elementShadowRootMap = new WeakMap();
 
+  const SHADOW_HOST_SAFELIST = new Set([
+    "article", "aside", "blockquote", "body", "div", "footer",
+    "h1", "h2", "h3", "h4", "h5", "h6",
+    "header", "main", "nav", "p", "section", "span"
+  ]);
+
+  const FORBIDDEN_CUSTOM_ELEMENT_NAMES = new Set([
+    "annotation-xml", "color-profile", "font-face", "font-face-src",
+    "font-face-uri", "font-face-format", "font-face-name", "missing-glyph"
+  ]);
+
+  function isValidShadowHostName(localName) {
+    if (SHADOW_HOST_SAFELIST.has(localName)) return true;
+    return (
+      /^[a-z][a-z0-9._-]*-[a-z0-9._-]*$/.test(localName) &&
+      !FORBIDDEN_CUSTOM_ELEMENT_NAMES.has(localName)
+    );
+  }
+
   proto.attachShadow = function (init) {
     if (!init || typeof init !== "object" || !init.mode) {
       throw new TypeError("Failed to execute 'attachShadow' on 'Element': 1 argument required, but only 0 present.");
@@ -3773,6 +3792,16 @@ function installElementExtensions(proto) {
     const mode = String(init.mode);
     if (mode !== "open" && mode !== "closed") {
       throw new TypeError("Failed to execute 'attachShadow' on 'Element': The provided value '" + mode + "' is not a valid enum value of type ShadowRootMode.");
+    }
+    const hostNs = this.namespaceURI;
+    const hostLocal = String(this.localName || this.tagName || "").toLowerCase();
+    if ((hostNs && hostNs !== "http://www.w3.org/1999/xhtml") || !isValidShadowHostName(hostLocal)) {
+      if (typeof DOMException !== "undefined") {
+        throw new DOMException("Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow", "NotSupportedError");
+      }
+      const err = new Error("Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow");
+      err.name = "NotSupportedError";
+      throw err;
     }
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasDisabledFeature === "function" && globalThis.__capsurf_hasDisabledFeature(this, "shadow")) {
       if (typeof DOMException !== "undefined") {
@@ -4264,4 +4293,113 @@ function installElementExtensions(proto) {
     }
   };
   markNative(proto.insertAdjacentHTML, "insertAdjacentHTML");
+
+  const activeCheckableClicks = new WeakSet();
+
+  function setCheckedRawOn(el, val) {
+    let cur = Object.getPrototypeOf(el);
+    while (cur) {
+      const desc = Object.getOwnPropertyDescriptor(cur, "checked");
+      if (desc && typeof desc.set === "function") {
+        desc.set.call(el, val);
+        return;
+      }
+      cur = Object.getPrototypeOf(cur);
+    }
+    el.checked = val;
+  }
+
+  function findCheckedRadioPeer(el) {
+    const name = el.getAttribute ? el.getAttribute("name") : el.name;
+    if (!name) return null;
+    const root = typeof el.getRootNode === "function"
+      ? el.getRootNode()
+      : (el.ownerDocument || (typeof document !== "undefined" ? document : null));
+    if (!root || typeof root.querySelectorAll !== "function") return null;
+    const ownerForm = el.form !== undefined ? el.form : null;
+    const candidates = root.querySelectorAll('input[type="radio"]');
+    for (let i = 0; i < candidates.length; i++) {
+      const node = candidates[i];
+      if (
+        node &&
+        node !== el &&
+        (node.getAttribute ? node.getAttribute("name") : node.name) === name &&
+        (node.form !== undefined ? node.form : null) === ownerForm &&
+        node.checked === true
+      ) {
+        return node;
+      }
+    }
+    return null;
+  }
+
+  function runCheckableClickActivation(el, ev, dispatch) {
+    if (!el || typeof el !== "object" || el.nodeType !== 1) return dispatch();
+    const tag = String(el.localName || el.tagName || el.nodeName || "").toUpperCase();
+    const type = tag === "INPUT"
+      ? String((el.getAttribute ? el.getAttribute("type") : "") || el.type || "text").toLowerCase()
+      : "";
+    const isDisabled = el.disabled === true || (el.hasAttribute && el.hasAttribute("disabled"));
+    const isCheckable =
+      tag === "INPUT" &&
+      (type === "checkbox" || type === "radio") &&
+      !isDisabled &&
+      !activeCheckableClicks.has(el);
+    if (!isCheckable) return dispatch();
+
+    const preChecked = Boolean(el.checked);
+    const preIndeterminate = Boolean(el.indeterminate);
+    const prevCheckedRadio = type === "radio" && !preChecked ? findCheckedRadioPeer(el) : null;
+    activeCheckableClicks.add(el);
+    setCheckedRawOn(el, type === "checkbox" ? !preChecked : true);
+    el.indeterminate = false;
+    let result;
+    try {
+      result = dispatch();
+    } finally {
+      activeCheckableClicks.delete(el);
+    }
+    if (ev && ev.defaultPrevented) {
+      setCheckedRawOn(el, preChecked);
+      el.indeterminate = preIndeterminate;
+      if (prevCheckedRadio) setCheckedRawOn(prevCheckedRadio, true);
+      return result;
+    }
+    if (el.isConnected) {
+      try {
+        const EventCtor = typeof Event === "function" ? Event : (global.Event || null);
+        const dispatchTrusted = typeof dispatchTrustedEvent === "function"
+          ? dispatchTrustedEvent
+          : (typeof global.__capsurf_dispatchTrustedEvent === "function"
+            ? global.__capsurf_dispatchTrustedEvent
+            : function (t, e) { return t.dispatchEvent(e); });
+        if (EventCtor && (type === "checkbox" || !preChecked)) {
+          dispatchTrusted(el, new EventCtor("input", { bubbles: true, cancelable: false, composed: true }));
+          dispatchTrusted(el, new EventCtor("change", { bubbles: true, cancelable: false }));
+        }
+      } catch (e) {}
+    }
+    return result;
+  }
+
+  global.__capsurf_runCheckableClickActivation = runCheckableClickActivation;
+  if (typeof globalThis !== "undefined") {
+    globalThis.__capsurf_runCheckableClickActivation = runCheckableClickActivation;
+  }
+
+  const baseDispatchEvent = typeof EventTarget !== "undefined" && EventTarget.prototype
+    ? EventTarget.prototype.dispatchEvent
+    : null;
+  if (baseDispatchEvent) {
+    proto.dispatchEvent = function (event) {
+      if (event && typeof event === "object" && event.type === "click") {
+        const self = this;
+        return runCheckableClickActivation(this, event, function () {
+          return baseDispatchEvent.call(self, event);
+        });
+      }
+      return baseDispatchEvent.call(this, event);
+    };
+    markNative(proto.dispatchEvent, "dispatchEvent");
+  }
 }

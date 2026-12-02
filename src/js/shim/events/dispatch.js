@@ -181,6 +181,31 @@ function _isValidEventTargetReceiver(t) {
   return false;
 }
 
+function isAbortSignal(value) {
+  if (!value || typeof value !== "object") return false;
+  if (typeof AbortSignal === "function" && value instanceof AbortSignal) return true;
+  return (
+    typeof value.aborted === "boolean" &&
+    typeof value.addEventListener === "function" &&
+    typeof value.removeEventListener === "function"
+  );
+}
+
+function extractListenerSignal(options) {
+  if (options === null || options === undefined || typeof options !== "object") {
+    return undefined;
+  }
+  if (!("signal" in options)) return undefined;
+  const raw = options.signal;
+  if (raw === undefined) return undefined;
+  if (!isAbortSignal(raw)) {
+    throw new TypeError(
+      "Failed to execute 'addEventListener' on 'EventTarget': member signal is not of type AbortSignal."
+    );
+  }
+  return raw;
+}
+
 EventTarget.prototype.addEventListener = function addEventListener(type, callback) {
   if (!_isValidEventTargetReceiver(this)) {
     throw new TypeError("Failed to execute 'addEventListener' on 'EventTarget': Illegal invocation");
@@ -190,7 +215,6 @@ EventTarget.prototype.addEventListener = function addEventListener(type, callbac
   let capture = false;
   let once = false;
   let passive = undefined;
-  let signal = undefined;
   if (typeof options === "boolean") {
     capture = options;
   } else if (options !== null && typeof options === "object") {
@@ -199,8 +223,8 @@ EventTarget.prototype.addEventListener = function addEventListener(type, callbac
     if (options.passive !== undefined) {
       passive = Boolean(options.passive);
     }
-    signal = options.signal;
   }
+  const signal = extractListenerSignal(options);
   if (arguments.length < 2 || type === undefined || type === null || callback === null || callback === undefined) return;
   if (typeof callback !== "function" && typeof callback !== "object") return;
   if (signal && signal.aborted) return;
@@ -226,13 +250,19 @@ EventTarget.prototype.addEventListener = function addEventListener(type, callbac
     }
   }
   const entry = { callback: callback, capture: capture, once: once, passive: passive };
-  list.push(entry);
   if (signal && typeof signal.addEventListener === "function") {
     const self = this;
-    signal.addEventListener("abort", function () {
+    const onAbort = function () {
       self.removeEventListener(type, callback, capture);
-    }, { once: true });
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    entry.detachAbort = function () {
+      if (typeof signal.removeEventListener === "function") {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
   }
+  list.push(entry);
 };
 
 EventTarget.prototype.removeEventListener = function removeEventListener(type, callback) {
@@ -252,6 +282,10 @@ EventTarget.prototype.removeEventListener = function removeEventListener(type, c
   if (!list) return;
   for (let i = 0; i < list.length; i++) {
     if (list[i].callback === callback && list[i].capture === capture) {
+      if (typeof list[i].detachAbort === "function") {
+        list[i].detachAbort();
+        list[i].detachAbort = undefined;
+      }
       list[i].removed = true;
       list.splice(i, 1);
       return;
@@ -588,6 +622,10 @@ function internalDispatch(target, event, trusted) {
               if (wantCapture !== null && Boolean(item.capture) !== wantCapture) continue;
 
               if (item.once) {
+                if (typeof item.detachAbort === "function") {
+                  item.detachAbort();
+                  item.detachAbort = undefined;
+                }
                 item.removed = true;
                 entry.removeEventListener(eventType, item.callback, item.capture);
               }

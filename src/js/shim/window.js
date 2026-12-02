@@ -20584,6 +20584,85 @@ const CSS_TYPED_OM_GLOBALS = {
     }
   }
 
+  function handleSelectKeyDown(selectEl, keyStr) {
+    if (!selectEl || selectEl.disabled === true || (selectEl.hasAttribute && selectEl.hasAttribute("disabled"))) return;
+    const options = selectEl.options;
+    if (!options || typeof options !== "object") return;
+    const length = typeof options.length === "number" ? options.length : 0;
+    if (length === 0) return;
+
+    const isEnabled = function (idx) {
+      const opt = options[idx];
+      if (!opt || typeof opt !== "object") return false;
+      if (opt.disabled === true || (opt.hasAttribute && opt.hasAttribute("disabled"))) return false;
+      const parent = opt.parentElement;
+      if (
+        parent &&
+        typeof parent === "object" &&
+        String(parent.tagName || parent.localName || "").toUpperCase() === "OPTGROUP" &&
+        (parent.disabled === true || (parent.hasAttribute && parent.hasAttribute("disabled")))
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    const current = typeof selectEl.selectedIndex === "number" ? selectEl.selectedIndex : -1;
+    let nextIndex = -1;
+
+    if (keyStr === "ArrowDown" || keyStr === "ArrowRight") {
+      for (let i = current + 1; i < length; i++) {
+        if (isEnabled(i)) {
+          nextIndex = i;
+          break;
+        }
+      }
+    } else if (keyStr === "ArrowUp" || keyStr === "ArrowLeft") {
+      for (let i = current - 1; i >= 0; i--) {
+        if (isEnabled(i)) {
+          nextIndex = i;
+          break;
+        }
+      }
+    } else if (keyStr === "Home") {
+      for (let i = 0; i < length; i++) {
+        if (isEnabled(i)) {
+          nextIndex = i;
+          break;
+        }
+      }
+    } else if (keyStr === "End") {
+      for (let i = length - 1; i >= 0; i--) {
+        if (isEnabled(i)) {
+          nextIndex = i;
+          break;
+        }
+      }
+    } else if (keyStr.length === 1) {
+      const code = keyStr.charCodeAt(0);
+      if (code > 0x20 && code !== 0x7f) {
+        const needle = keyStr.toLowerCase();
+        for (let offset = 1; offset <= length; offset++) {
+          const idx = (Math.max(current, -1) + offset) % length;
+          if (!isEnabled(idx)) continue;
+          const opt = options[idx];
+          const label = opt && typeof opt === "object" ? String(opt.textContent ?? "") : "";
+          if (label.trim().toLowerCase().startsWith(needle)) {
+            nextIndex = idx;
+            break;
+          }
+        }
+      }
+    }
+
+    if (nextIndex === -1 || nextIndex === current) return;
+    selectEl.selectedIndex = nextIndex;
+    try {
+      _dispatchTrusted(selectEl, new _NativeEventCtor("input", { bubbles: true, cancelable: false, composed: true }));
+      _dispatchTrusted(selectEl, new _NativeEventCtor("change", { bubbles: true, cancelable: false }));
+    } catch (e) {}
+  }
+
   function dispatchKeyEvent(type, key, code, modifiers, isRepeat) {
     const mods = Number(modifiers || 0);
     const isAlt = (mods & 1) !== 0;
@@ -20891,6 +20970,16 @@ const CSS_TYPED_OM_GLOBALS = {
               global.scrollBy(sdx, sdy);
             }
           }
+        }
+        if (
+          target &&
+          target.nodeType === 1 &&
+          String(target.tagName || target.localName || "").toUpperCase() === "SELECT" &&
+          !isCtrl &&
+          !isMeta &&
+          !isAlt
+        ) {
+          handleSelectKeyDown(target, keyStr);
         }
       }
 
@@ -21461,45 +21550,7 @@ const CSS_TYPED_OM_GLOBALS = {
       const ctrlTag = String(ctrl.localName || ctrl.tagName || "").toLowerCase();
       if (ctrlTag === "input") {
         const iType = String(ctrl.getAttribute ? (ctrl.getAttribute("type") || "text") : "text").toLowerCase();
-        if (iType === "checkbox") {
-          ctrl.indeterminate = false;
-          ctrl.checked = !ctrl.checked;
-          const inEv = new _NativeEventCtor("input", { bubbles: true, cancelable: false, composed: true });
-          const chEv = new _NativeEventCtor("change", { bubbles: true, cancelable: false });
-          if (trusted) {
-            _dispatchTrusted(ctrl, inEv);
-            _dispatchTrusted(ctrl, chEv);
-          } else if (typeof ctrl.dispatchEvent === "function") {
-            ctrl.dispatchEvent(inEv);
-            ctrl.dispatchEvent(chEv);
-          }
-        } else if (iType === "radio") {
-          const name = ctrl.getAttribute ? ctrl.getAttribute("name") : ctrl.name;
-          if (name && doc && typeof doc.querySelectorAll === "function") {
-            try {
-              const radios = doc.querySelectorAll('input[type="radio"]');
-              for (let ri = 0; ri < radios.length; ri++) {
-                const r = radios[ri];
-                if (r !== ctrl && r.getAttribute && r.getAttribute("name") === name && r.form === ctrl.form) {
-                  r.checked = false;
-                }
-              }
-            } catch (e) {}
-          }
-          const wasChecked = Boolean(ctrl.checked);
-          ctrl.checked = true;
-          if (!wasChecked) {
-            const inEv = new _NativeEventCtor("input", { bubbles: true, cancelable: false, composed: true });
-            const chEv = new _NativeEventCtor("change", { bubbles: true, cancelable: false });
-            if (trusted) {
-              _dispatchTrusted(ctrl, inEv);
-              _dispatchTrusted(ctrl, chEv);
-            } else if (typeof ctrl.dispatchEvent === "function") {
-              ctrl.dispatchEvent(inEv);
-              ctrl.dispatchEvent(chEv);
-            }
-          }
-        } else if (iType === "submit" || iType === "image") {
+        if (iType === "submit" || iType === "image") {
           const form = typeof findAssociatedForm === "function" ? findAssociatedForm(ctrl) : ctrl.form;
           if (form && typeof submitForm === "function") {
             submitForm(form, ctrl);
@@ -21574,10 +21625,19 @@ const CSS_TYPED_OM_GLOBALS = {
                 button: 0,
                 detail: detail || 1,
               });
-              if (isTrustedClick) {
-                _dispatchTrusted(control, fwdClickEv);
-              } else if (typeof control.dispatchEvent === "function") {
-                control.dispatchEvent(fwdClickEv);
+              const dispatchFwd = function () {
+                if (isTrustedClick) {
+                  return _dispatchTrusted(control, fwdClickEv);
+                } else if (typeof control.dispatchEvent === "function") {
+                  return control.dispatchEvent(fwdClickEv);
+                }
+                return true;
+              };
+              const runAct = global.__capsurf_runCheckableClickActivation;
+              if (typeof runAct === "function" && isTrustedClick) {
+                runAct(control, fwdClickEv, dispatchFwd);
+              } else {
+                dispatchFwd();
               }
               if (!fwdClickEv.defaultPrevented) {
                 activateControl(control, isTrustedClick);
@@ -21774,7 +21834,14 @@ const CSS_TYPED_OM_GLOBALS = {
           button: 0,
           detail: detail,
         });
-        _dispatchTrusted(target, clickEv);
+        const runAct = global.__capsurf_runCheckableClickActivation;
+        if (typeof runAct === "function") {
+          runAct(target, clickEv, function () {
+            return _dispatchTrusted(target, clickEv);
+          });
+        } else {
+          _dispatchTrusted(target, clickEv);
+        }
         if (!clickEv.defaultPrevented) {
           activateClickedElement(target, true, x, y, detail);
         }

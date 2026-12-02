@@ -318,29 +318,12 @@ function installHtmlElementExtensions(proto) {
         : function (t, e) { return t.dispatchEvent(e); };
       const selfType = selfTag === "input" ? String(this.getAttribute ? (this.getAttribute("type") || "text") : "text").toLowerCase() : "";
       const isMutableInput = selfTag === "input" && !this.disabled && !(this.hasAttribute && this.hasAttribute("disabled"));
-      let preSaved = null;
-      if (isMutableInput && selfType === "checkbox") {
-        preSaved = { type: "checkbox", checked: Boolean(this.checked), indeterminate: Boolean(this.indeterminate) };
-        this.indeterminate = false;
-        this.checked = !preSaved.checked;
-      } else if (isMutableInput && selfType === "radio") {
-        preSaved = { type: "radio", checked: Boolean(this.checked) };
-        this.checked = true;
-      }
       const evt = new MouseCtor("click", { bubbles: true, cancelable: true, composed: true });
       this.dispatchEvent(evt);
       if (evt.defaultPrevented) {
-        if (preSaved) {
-          this.checked = preSaved.checked;
-          if (preSaved.type === "checkbox") this.indeterminate = preSaved.indeterminate;
-        }
         return;
       }
-      if (preSaved) {
-        if (preSaved.type === "checkbox" || (preSaved.type === "radio" && !preSaved.checked)) {
-          dispatchTrusted(this, new Event("input", { bubbles: true, cancelable: false, composed: true }));
-          dispatchTrusted(this, new Event("change", { bubbles: true, cancelable: false }));
-        }
+      if (isMutableInput && (selfType === "checkbox" || selfType === "radio")) {
         return;
       }
       {
@@ -409,19 +392,7 @@ function installHtmlElementExtensions(proto) {
                 const ctrlTag = String(ctrl.localName || ctrl.tagName || "").toLowerCase();
                 if (ctrlTag === "input") {
                   const iType = String(ctrl.getAttribute ? (ctrl.getAttribute("type") || "text") : "text").toLowerCase();
-                  if (iType === "checkbox") {
-                    ctrl.indeterminate = false;
-                    ctrl.checked = !ctrl.checked;
-                    ctrl.dispatchEvent(new Event("input", { bubbles: true, cancelable: false, composed: true }));
-                    ctrl.dispatchEvent(new Event("change", { bubbles: true, cancelable: false }));
-                  } else if (iType === "radio") {
-                    const wasChecked = Boolean(ctrl.checked);
-                    ctrl.checked = true;
-                    if (!wasChecked) {
-                      ctrl.dispatchEvent(new Event("input", { bubbles: true, cancelable: false, composed: true }));
-                      ctrl.dispatchEvent(new Event("change", { bubbles: true, cancelable: false }));
-                    }
-                  } else if (iType === "file") {
+                  if (iType === "file") {
                     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_notifyFileChooser === "function") {
                       globalThis.__capsurf_notifyFileChooser(ctrl);
                     }
