@@ -373,6 +373,12 @@ function installInputElement(global) {
     configurable: true,
   });
 
+  Object.defineProperty(HTMLInputElement.prototype, "dirName", {
+    get: function () { const v = this.getAttribute("dirname"); return v !== null && v !== undefined ? String(v) : ""; },
+    set: function (v) { this.setAttribute("dirname", String(v)); },
+    configurable: true,
+  });
+
   Object.defineProperty(HTMLInputElement.prototype, "disabled", {
     get: function () { return this.hasAttribute("disabled"); },
     set: function (v) { if (v) this.setAttribute("disabled", ""); else this.removeAttribute("disabled"); },

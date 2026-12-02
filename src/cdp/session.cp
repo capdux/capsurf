@@ -2270,6 +2270,7 @@ pub struct CdpPageSession {
 
     // CSS domain state & Dynamic StyleSheet Tracking
     css_enabled: bool = false,
+    css_enabled_nav_seq: u64 = 0,
     css_rule_usage_tracking: bool = false,
     css_cov_sheets: [32]CssCoverageSheetMeta = [CssCoverageSheetMeta{}; 32],
     css_cov_sheet_count: usize = 0,
@@ -5196,6 +5197,7 @@ pub struct CdpPageSession {
 
     pub fn resetSession(*_) {
         _.css_enabled = false;
+        _.css_enabled_nav_seq = 0;
         _.css_rule_usage_tracking = false;
         _.css_cov_sheet_count = 0;
         _.initial_html_max_nid = 0;

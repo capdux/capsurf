@@ -155,6 +155,33 @@ function performFormSubmission(form, submitter) {
     }
   }
 
+  const resolveDirForControl = function (el) {
+    const detectAutoDir = function (txt) {
+      const s = String(txt || "");
+      for (let k = 0; k < s.length; k++) {
+        const cp = s.codePointAt(k);
+        if (cp > 0xFFFF) k++;
+        if ((cp >= 0x0590 && cp <= 0x08FF) || cp === 0x200F || (cp >= 0xFB1D && cp <= 0xFEFC)) return "rtl";
+        if ((cp >= 0x0041 && cp <= 0x005A) || (cp >= 0x0061 && cp <= 0x007A) || (cp >= 0x00C0 && cp <= 0x02B8) || (cp >= 0x0370 && cp <= 0x052F)) return "ltr";
+      }
+      return "ltr";
+    };
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      const d = (typeof cur.getAttribute === "function") ? cur.getAttribute("dir") : null;
+      if (d !== null && d !== undefined) {
+        const dl = String(d).trim().toLowerCase();
+        if (dl === "ltr") return "ltr";
+        if (dl === "rtl") return "rtl";
+        if (dl === "auto") {
+          return detectAutoDir(cur === el ? (el.value !== undefined ? el.value : "") : (cur.textContent || ""));
+        }
+      }
+      cur = cur.parentNode;
+    }
+    return "ltr";
+  };
+
   const controls = collectFormControls(form);
   const entries = [];
   for (let i = 0; i < controls.length; i++) {
@@ -163,10 +190,11 @@ function performFormSubmission(form, submitter) {
       continue;
     }
     const name = c.name || (typeof c.getAttribute === "function" ? c.getAttribute("name") : "");
-    if (!name) continue;
-
     const tag = (c.tagName || "").toLowerCase();
     const type = (c.type || (typeof c.getAttribute === "function" ? c.getAttribute("type") : "") || "").toLowerCase();
+    const dirnameAttr = (typeof c.getAttribute === "function") ? c.getAttribute("dirname") : null;
+    const hasDirname = (tag === "textarea" || (tag === "input" && (type === "text" || type === "search" || type === ""))) && dirnameAttr !== null && dirnameAttr !== undefined && String(dirnameAttr) !== "";
+    if (!name && !hasDirname) continue;
 
     // For buttons and submit inputs: only include if it is the submitter
     if (tag === "button" || type === "submit" || type === "image") {
@@ -203,7 +231,12 @@ function performFormSubmission(form, submitter) {
     if ((type === "checkbox" || type === "radio") && !val && (typeof c.hasAttribute === "function" && !c.hasAttribute("value"))) {
       val = "on";
     }
-    entries.push({ name: name, file: null, value: val });
+    if (name) {
+      entries.push({ name: name, file: null, value: val });
+    }
+    if (hasDirname) {
+      entries.push({ name: String(dirnameAttr), file: null, value: resolveDirForControl(c) });
+    }
   }
 
   function decodeFileBytesSync(fileObj) {

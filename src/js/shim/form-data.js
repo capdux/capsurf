@@ -54,6 +54,32 @@ function FormData(form) {
       }
     }
     let submitterAppended = false;
+    const resolveDirForControl = function (el) {
+      const detectAutoDir = function (txt) {
+        const s = String(txt || "");
+        for (let k = 0; k < s.length; k++) {
+          const cp = s.codePointAt(k);
+          if (cp > 0xFFFF) k++;
+          if ((cp >= 0x0590 && cp <= 0x08FF) || cp === 0x200F || (cp >= 0xFB1D && cp <= 0xFEFC)) return "rtl";
+          if ((cp >= 0x0041 && cp <= 0x005A) || (cp >= 0x0061 && cp <= 0x007A) || (cp >= 0x00C0 && cp <= 0x02B8) || (cp >= 0x0370 && cp <= 0x052F)) return "ltr";
+        }
+        return "ltr";
+      };
+      let cur = el;
+      while (cur && cur.nodeType === 1) {
+        const d = (typeof cur.getAttribute === "function") ? cur.getAttribute("dir") : null;
+        if (d !== null && d !== undefined) {
+          const dl = String(d).trim().toLowerCase();
+          if (dl === "ltr") return "ltr";
+          if (dl === "rtl") return "rtl";
+          if (dl === "auto") {
+            return detectAutoDir(cur === el ? (el.value !== undefined ? el.value : "") : (cur.textContent || ""));
+          }
+        }
+        cur = cur.parentNode;
+      }
+      return "ltr";
+    };
     const controls = (typeof collectFormControls === "function") ? collectFormControls(form) : (form.elements || []);
     for (let i = 0; i < controls.length; i++) {
       const c = controls[i];
@@ -61,7 +87,9 @@ function FormData(form) {
       if (tag === "fieldset") continue;
       const type = (c.type || "").toLowerCase();
       if (isFormControlActuallyDisabled(c)) continue;
-      if (!c.name && !(type === "image" && c === submitterEl)) continue;
+      const dirnameAttr = (typeof c.getAttribute === "function") ? c.getAttribute("dirname") : null;
+      const hasDirname = (tag === "textarea" || (tag === "input" && (type === "text" || type === "search" || type === ""))) && dirnameAttr !== null && dirnameAttr !== undefined && String(dirnameAttr) !== "";
+      if (!c.name && !(type === "image" && c === submitterEl) && !hasDirname) continue;
 
       if (tag === "button" || type === "submit" || type === "reset" || type === "button" || type === "image") {
         if (c === submitterEl) {
@@ -96,7 +124,12 @@ function FormData(form) {
           this.append(c.name, new File([], "", { type: "application/octet-stream" }));
         }
       } else {
-        this.append(c.name, c.value);
+        if (c.name) {
+          this.append(c.name, c.value);
+        }
+        if (hasDirname) {
+          this.append(String(dirnameAttr), resolveDirForControl(c));
+        }
       }
     }
     if (!submitterAppended && submitterEl) {

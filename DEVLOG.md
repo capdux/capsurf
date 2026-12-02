@@ -4022,3 +4022,9 @@
 - **技术要点**：
   1. `CSSStyleSheet(options)` 支持 `baseURL` 解析与非法 URL 抛出 `NotAllowedError`，并在 `_reparseText`/`insertRule` 绑定相对 `url(...)`。
   2. `initTemplateContent` 与 `adoptParsedSubtree` 区分 `<template>` 惰性文档与跨 `<iframe>` 文档收养，配合 `collectRawComputedMap` 读取 `ShadowRoot.adoptedStyleSheets`，一次性打通 7 个 WPT CSSOM 用例，使 `/css/cssom/` 突破 **70/122**。
+
+## Phase 1027: `e2e/batch51` 9/9 恢复、CSS 相对颜色/`contrast-color()` 与 `dirname` 表单提交
+- **技术要点**：
+  1. `CSS.enable` 此前仅检查 `session.css_enabled == true` 即跳过事件发送，引入 `css_enabled_nav_seq` 后保证同页幂等且跨导航后正常重发 `CSS.styleSheetAdded`，彻底修复 `opaque_sheet_text`。
+  2. `cssom.js` 修复 `lab/oklab/lch/oklch(from ...)` 被 `isVal(mainToks[0])` 误拒的问题，补齐 `contrast-color()` 与全部 19 个 System Colors 序列化。
+  3. 表单提交与 `FormData` 补齐无 `name` 控件的 `dirname` 方向性条目计算（`ltr`/`rtl`）。
