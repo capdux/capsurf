@@ -184,12 +184,6 @@ Node.prototype.normalize = function () {
         if (c.data !== merged) {
           c.data = merged;
         }
-        if (c.textContent !== merged) {
-          c.textContent = merged;
-        }
-        if (c._data !== undefined) {
-          c._data = merged;
-        }
         i = j - 1;
       } else if (t === ELEMENT_NODE || t === DOCUMENT_NODE || t === DOCUMENT_FRAGMENT_NODE) {
         visit(c);

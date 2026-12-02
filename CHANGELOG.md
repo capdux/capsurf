@@ -5158,3 +5158,10 @@
 - `src/js/shim/window.js`: `getComputedStyle` 增加 `buildLiveComputedMap()` 与 `ensureLiveComputed()` 活跃动画刷新，在 `line-height`/`font-size` 动画插值后重算依赖 `lh`/`em` 的 used values。
 - `src/js/shim/index.js`, `src/js/shim/node-base.js`: `DocumentCtor` 补全 `documentURI`/`compatMode`/`characterSet`/`charset`/`inputEncoding`/`contentType`/`location`；`replaceChildrenImpl` 清空 `Document` 子节点与缓存。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 290 chunks。
+
+## Phase 1035 (2026-12-03)
+- `src/js/shim/mutations/observer.js`, `src/js/shim/traversal.js`: 传递 `nextSibling` 并按 WHATWG NodeIterator pre-removing steps 实现 `inclusiveAncestor` 短路、`pointerBeforeReferenceNode` 后继查找及 `prevSibling` 最深后代回退。
+- `src/js/shim/parser.js`, `src/js/shim/node-base.js`: 新增 `ParsedDocument.prototype.createProcessingInstruction`，精简 `Node.prototype.normalize` 合并文本写入。
+- `src/js/shim/element/html-classes.js`: `ensureParsedElementLayoutProps` 将 `Element.prototype.style` 描述符挂载至 `ParsedElement.prototype`。
+- `test/pw/.playwright/tests/kitesurf/kitesurfTest.ts`: 在 `page` teardown 重置 `setDefaultTimeout(undefined)` 与 `setDefaultNavigationTimeout(undefined)`。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 290 chunks。

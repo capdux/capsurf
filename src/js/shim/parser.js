@@ -1566,6 +1566,30 @@ ParsedDocument.prototype.createCDATASection = function (data) {
   return node;
 };
 
+ParsedDocument.prototype.createProcessingInstruction = function (target, data) {
+  if (arguments.length < 2) throw new TypeError("Failed to execute 'createProcessingInstruction': 2 arguments required.");
+  const t = String(target);
+  const d = String(data);
+  if (!/^[A-Za-z_:\xC0-\uFFFF][A-Za-z0-9._:\-\xC0-\uFFFF]*$/.test(t)) {
+    throw new DOMException("The string contains invalid characters.", "InvalidCharacterError");
+  }
+  if (d.indexOf("?>") !== -1) {
+    throw new DOMException("String contains '?>'", "InvalidCharacterError");
+  }
+  if (typeof ProcessingInstruction === "function") {
+    const node = new ProcessingInstruction(t, d);
+    node.ownerDocument = this;
+    node.parentNode = null;
+    registerParsedNode(node);
+    return node;
+  }
+  const node = new ParsedText(d, this);
+  node.nodeType = 7;
+  node.nodeName = t;
+  node.target = t;
+  return node;
+};
+
 ParsedDocument.prototype.createDocumentFragment = function () {
   return new ParsedFragment(this);
 };

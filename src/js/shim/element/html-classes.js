@@ -2716,6 +2716,10 @@ function installHtmlClasses(global) {
       if (chDesc && chDesc.get && !Object.getOwnPropertyDescriptor(peProto, "clientHeight")) {
         Object.defineProperty(peProto, "clientHeight", { get: chDesc.get, configurable: true });
       }
+      const styleDesc = Object.getOwnPropertyDescriptor(Element.prototype, "style");
+      if (styleDesc && !Object.getOwnPropertyDescriptor(peProto, "style")) {
+        Object.defineProperty(peProto, "style", styleDesc);
+      }
     } catch (e) {}
   }
 

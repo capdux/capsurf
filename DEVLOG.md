@@ -4055,3 +4055,7 @@
 
 ### Phase 1034: `CSSRule` 只读合规、`CSSContainerRule` 与 `@import` `replaceSync` 拦截
 - **`CSSRule` 与构造表接口合规**：将 `CSSRule` 的 `parentRule`/`parentStyleSheet` 从可写数据属性迁移为只读原型访问器，并以 `!this._constructed` 统一拦截 `@import` 子表调用 `replaceSync`/`replace`，同时新增 `CSSContainerRule` 支持 `@container` 查询，推动 `cssimportrule` (2/2)、`constructable-replace-on-regular-sheet` (1/1)、`CSSContainerRule.tentative` (1/1)、`CSS-namespace-object-class-string` (1/1) 全部转绿。
+
+### Phase 1035: `NodeIterator` pre-removing 规范化与 `ParsedElement.style` 补齐
+- **`NodeIterator-removal` 全绿**：补齐 `nextSibling` 传递与 `isInclusiveAncestor` 边界，修复 `pointerBeforeReferenceNode === true` 时保持前向指针及 `prevSibling` 取最深最右后代逻辑。
+- **子帧与测试夹具收尾**：为 `DOMParser` 生成的 `ParsedElement.prototype` 补挂 `style` 访问器，为 `ParsedDocument` 补充 `createProcessingInstruction`，并在 `kitesurfTest.ts` 修复 `setDefaultTimeout(2)` 跨用例泄漏。

@@ -238,18 +238,54 @@ markNative(TreeWalker.prototype.previousNode, "previousNode");
 const _niState = new WeakMap();
 const _activeNodeIterators = [];
 
-global.__capsurf_onNodeRemovedForIterators = function (parent, removedNode, prevSibling) {
+function _niIsSameNode(a, b) {
+  if (a === b) return true;
+  return !!(a && b && a._nid !== undefined && b._nid !== undefined && a._nid === b._nid && a.ownerDocument === b.ownerDocument);
+}
+
+function _niIsInclusiveAncestor(ancestor, node) {
+  if (!ancestor || !node) return false;
+  if (_niIsSameNode(ancestor, node)) return true;
+  return typeof ancestor.contains === "function" && ancestor.contains(node);
+}
+
+global.__capsurf_onNodeRemovedForIterators = function (parent, removedNode, prevSibling, nextSibling) {
   for (let i = 0; i < _activeNodeIterators.length; i++) {
     const ni = _activeNodeIterators[i];
     const st = _niState.get(ni);
     if (!st) continue;
-    const sameRef = st.referenceNode === removedNode ||
-      (st.referenceNode && removedNode && st.referenceNode._nid !== undefined && st.referenceNode._nid === removedNode._nid);
-    if (sameRef || (removedNode && typeof removedNode.contains === "function" && removedNode.contains(st.referenceNode))) {
-      st.referenceNode = prevSibling || parent;
-      st.pointerBeforeReferenceNode = false;
-      st.walker.currentNode = st.referenceNode;
+    if (!_niIsInclusiveAncestor(removedNode, st.referenceNode) || _niIsInclusiveAncestor(removedNode, st.root)) {
+      continue;
     }
+    if (st.pointerBeforeReferenceNode) {
+      let next = nextSibling || null;
+      if (!next) {
+        let cur = parent;
+        while (cur && !_niIsSameNode(cur, st.root)) {
+          if (cur.nextSibling) {
+            next = cur.nextSibling;
+            break;
+          }
+          cur = cur.parentNode || cur.parentElement;
+        }
+      }
+      if (next) {
+        st.referenceNode = next;
+        st.walker.currentNode = next;
+        continue;
+      }
+    }
+    let prev = prevSibling || null;
+    if (prev) {
+      while (prev.lastChild) {
+        prev = prev.lastChild;
+      }
+    } else {
+      prev = parent;
+    }
+    st.referenceNode = prev;
+    st.pointerBeforeReferenceNode = false;
+    st.walker.currentNode = prev;
   }
 };
 

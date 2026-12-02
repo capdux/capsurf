@@ -3406,7 +3406,8 @@
     }
     if (record && record.type === "childList" && record.removedNodes && record.removedNodes.length > 0 && typeof global.__capsurf_onNodeRemovedForIterators === "function") {
       for (let ri = 0; ri < record.removedNodes.length; ri++) {
-        global.__capsurf_onNodeRemovedForIterators(record.target, record.removedNodes[ri], record.previousSibling);
+        const nextSib = (ri + 1 < record.removedNodes.length) ? record.removedNodes[ri + 1] : record.nextSibling;
+        global.__capsurf_onNodeRemovedForIterators(record.target, record.removedNodes[ri], record.previousSibling, nextSib);
       }
     }
     if (record && record.type === "childList" && record.target && _suppressedMutationTargets.has(record.target)) {
@@ -19956,12 +19957,6 @@
           if (c.data !== merged) {
             c.data = merged;
           }
-          if (c.textContent !== merged) {
-            c.textContent = merged;
-          }
-          if (c._data !== undefined) {
-            c._data = merged;
-          }
           i = j - 1;
         } else if (t === ELEMENT_NODE || t === DOCUMENT_NODE || t === DOCUMENT_FRAGMENT_NODE) {
           visit(c);
@@ -32494,6 +32489,10 @@
         if (chDesc && chDesc.get && !Object.getOwnPropertyDescriptor(peProto, "clientHeight")) {
           Object.defineProperty(peProto, "clientHeight", { get: chDesc.get, configurable: true });
         }
+        const styleDesc = Object.getOwnPropertyDescriptor(Element.prototype, "style");
+        if (styleDesc && !Object.getOwnPropertyDescriptor(peProto, "style")) {
+          Object.defineProperty(peProto, "style", styleDesc);
+        }
       } catch (e) {}
     }
 
@@ -43558,18 +43557,54 @@
   const _niState = new WeakMap();
   const _activeNodeIterators = [];
 
-  global.__capsurf_onNodeRemovedForIterators = function (parent, removedNode, prevSibling) {
+  function _niIsSameNode(a, b) {
+    if (a === b) return true;
+    return !!(a && b && a._nid !== undefined && b._nid !== undefined && a._nid === b._nid && a.ownerDocument === b.ownerDocument);
+  }
+
+  function _niIsInclusiveAncestor(ancestor, node) {
+    if (!ancestor || !node) return false;
+    if (_niIsSameNode(ancestor, node)) return true;
+    return typeof ancestor.contains === "function" && ancestor.contains(node);
+  }
+
+  global.__capsurf_onNodeRemovedForIterators = function (parent, removedNode, prevSibling, nextSibling) {
     for (let i = 0; i < _activeNodeIterators.length; i++) {
       const ni = _activeNodeIterators[i];
       const st = _niState.get(ni);
       if (!st) continue;
-      const sameRef = st.referenceNode === removedNode ||
-        (st.referenceNode && removedNode && st.referenceNode._nid !== undefined && st.referenceNode._nid === removedNode._nid);
-      if (sameRef || (removedNode && typeof removedNode.contains === "function" && removedNode.contains(st.referenceNode))) {
-        st.referenceNode = prevSibling || parent;
-        st.pointerBeforeReferenceNode = false;
-        st.walker.currentNode = st.referenceNode;
+      if (!_niIsInclusiveAncestor(removedNode, st.referenceNode) || _niIsInclusiveAncestor(removedNode, st.root)) {
+        continue;
       }
+      if (st.pointerBeforeReferenceNode) {
+        let next = nextSibling || null;
+        if (!next) {
+          let cur = parent;
+          while (cur && !_niIsSameNode(cur, st.root)) {
+            if (cur.nextSibling) {
+              next = cur.nextSibling;
+              break;
+            }
+            cur = cur.parentNode || cur.parentElement;
+          }
+        }
+        if (next) {
+          st.referenceNode = next;
+          st.walker.currentNode = next;
+          continue;
+        }
+      }
+      let prev = prevSibling || null;
+      if (prev) {
+        while (prev.lastChild) {
+          prev = prev.lastChild;
+        }
+      } else {
+        prev = parent;
+      }
+      st.referenceNode = prev;
+      st.pointerBeforeReferenceNode = false;
+      st.walker.currentNode = prev;
     }
   };
 
@@ -46818,6 +46853,30 @@
     const node = new ParsedText(s, this);
     node.nodeType = 4;
     node.nodeName = "#cdata-section";
+    return node;
+  };
+
+  ParsedDocument.prototype.createProcessingInstruction = function (target, data) {
+    if (arguments.length < 2) throw new TypeError("Failed to execute 'createProcessingInstruction': 2 arguments required.");
+    const t = String(target);
+    const d = String(data);
+    if (!/^[A-Za-z_:\xC0-\uFFFF][A-Za-z0-9._:\-\xC0-\uFFFF]*$/.test(t)) {
+      throw new DOMException("The string contains invalid characters.", "InvalidCharacterError");
+    }
+    if (d.indexOf("?>") !== -1) {
+      throw new DOMException("String contains '?>'", "InvalidCharacterError");
+    }
+    if (typeof ProcessingInstruction === "function") {
+      const node = new ProcessingInstruction(t, d);
+      node.ownerDocument = this;
+      node.parentNode = null;
+      registerParsedNode(node);
+      return node;
+    }
+    const node = new ParsedText(d, this);
+    node.nodeType = 7;
+    node.nodeName = t;
+    node.target = t;
     return node;
   };
 

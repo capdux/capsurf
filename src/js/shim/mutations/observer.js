@@ -118,7 +118,8 @@ function notifyMutation(record) {
   }
   if (record && record.type === "childList" && record.removedNodes && record.removedNodes.length > 0 && typeof global.__capsurf_onNodeRemovedForIterators === "function") {
     for (let ri = 0; ri < record.removedNodes.length; ri++) {
-      global.__capsurf_onNodeRemovedForIterators(record.target, record.removedNodes[ri], record.previousSibling);
+      const nextSib = (ri + 1 < record.removedNodes.length) ? record.removedNodes[ri + 1] : record.nextSibling;
+      global.__capsurf_onNodeRemovedForIterators(record.target, record.removedNodes[ri], record.previousSibling, nextSib);
     }
   }
   if (record && record.type === "childList" && record.target && _suppressedMutationTargets.has(record.target)) {
