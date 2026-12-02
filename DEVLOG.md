@@ -3996,3 +3996,8 @@
 - **技术要点**：
   1. `fetchFn` 收窄 `Origin` 仅在非 `GET`/`HEAD` 或跨域 `cors` 时附带，并补齐 `string`/`URLSearchParams`/`Blob` 默认 `Content-Type` 与空体 `POST`/`PUT` `Content-Length: "0"`；`isForbiddenRequestHeader` 同步校验 `x-http-method(-override)` / `x-method-override` 的 `TRACE`/`TRACK`/`CONNECT` 值，保障 `batch78/forbidden_request_headers` 零回归。
   2. `data:` URL 处理分支对 `HEAD` 方法返回 `null` 空体。
+
+## Phase 1022: WHATWG IPv4/IPv6 Host 规范化与 `CSSImportRule` 完整化
+- **技术要点**：
+  1. `parseHostPort` 补齐 `endsInANumber`、`parseIPv4` 与 RFC 5952 IPv6 最左最长全 0 段压缩，统一拦截禁用 host code points。
+  2. `CSSImportRule` 暴露规范原型访问器与 `[PutForwards=mediaText]`，构造 `@import` 规则时生成并挂接子 `CSSStyleSheet`（含同源防环子表加载），推动 WPT `/css/cssom/` 升至 **59/122**。

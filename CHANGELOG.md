@@ -5098,3 +5098,7 @@
 
 ## Phase 1021 (2026-12-03)
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复条件 `Origin` 发送、请求体默认 `Content-Type` 与空体 `POST`/`PUT` `Content-Length: "0"`、`applyPageHeader` 同名头合并及 `x-http-method*` 禁用值拦截、`data:` `HEAD` 空体（WPT `/fetch/` 前 40 项 **8/40 -> 9/40**，`e2e/cp/batch{73,74,78}` 零回归）。
+
+## Phase 1022 (2026-12-03)
+- `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `parseHostPort` 实现 WHATWG IPv4（1..4 段/十六进制/八进制/单尾点）与 RFC 5952 IPv6（组数校验/混合 IPv4/`::` 压缩）及禁用 host 字符校验。
+- `src/js/shim/cssom.js`: `CSSImportRule` 改为原型只读访问器 + `[PutForwards=mediaText]`（同步补齐 `CSSStyleSheet.prototype.media` setter）、`_serialize` 转义 `\`/`"` 并挂接子 `CSSStyleSheet`（WPT `/css/cssom/` **58/122 -> 59/122**，`e2e/cp/batch{76,80}` 零回归）。

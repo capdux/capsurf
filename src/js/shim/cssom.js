@@ -9652,14 +9652,44 @@
   function CSSImportRule() {
     CSSRule.call(this);
     this._type = 3;
-    this.href = "";
-    this.layerName = null;
-    this.supportsText = null;
-    this.media = new MediaList("");
-    this.styleSheet = null;
+    this._href = "";
+    this._layerName = null;
+    this._supportsText = null;
+    this._media = new MediaList("");
+    this._styleSheet = null;
   }
   CSSImportRule.prototype = Object.create(CSSRule.prototype);
   CSSImportRule.prototype.constructor = CSSImportRule;
+  Object.defineProperty(CSSImportRule.prototype, "href", {
+    get: function () { return this._href; },
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(CSSImportRule.prototype, "layerName", {
+    get: function () { return this._layerName; },
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(CSSImportRule.prototype, "supportsText", {
+    get: function () { return this._supportsText; },
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(CSSImportRule.prototype, "styleSheet", {
+    get: function () { return this._styleSheet; },
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(CSSImportRule.prototype, "media", {
+    get: function () { return this._media; },
+    set: function (v) {
+      if (this._media) {
+        this._media.mediaText = (v === null || v === undefined) ? "" : String(v);
+      }
+    },
+    enumerable: true,
+    configurable: true,
+  });
   markNative(CSSImportRule, "CSSImportRule");
   global.CSSImportRule = CSSImportRule;
 
@@ -10791,22 +10821,22 @@
       rule._onMutate = onMutate || null;
       const m = raw.match(/^@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)|"([^"]*)"|'([^']*)')\s*(layer(?:\(([^)]*)\))?)?\s*([\s\S]*?);?\s*$/i);
       if (m) {
-        rule.href = m[1] ?? m[2] ?? (m[3] !== undefined ? m[3].trim() : undefined) ?? m[4] ?? m[5] ?? "";
+        rule._href = m[1] ?? m[2] ?? (m[3] !== undefined ? m[3].trim() : undefined) ?? m[4] ?? m[5] ?? "";
         let rest = (m[8] || "").trim();
         if (m[6]) {
           if (m[7] !== undefined) {
             const ln = m[7].trim();
             if (isValidLayerName(ln)) {
-              rule.layerName = ln;
+              rule._layerName = ln;
             } else {
-              rule.layerName = null;
+              rule._layerName = null;
               rest = (m[6] + (rest ? " " + rest : "")).trim();
             }
           } else {
-            rule.layerName = "";
+            rule._layerName = "";
           }
         } else {
-          rule.layerName = null;
+          rule._layerName = null;
         }
         let supText = null;
         if (/^supports\(/i.test(rest)) {
@@ -10823,18 +10853,77 @@
             rest = rest.slice(i).trim();
           }
         }
-        rule.supportsText = supText;
-        rule.media = new MediaList(rest, onMutate);
+        rule._supportsText = supText;
+        rule._media = new MediaList(rest, onMutate);
       }
+      const childSheet = new CSSStyleSheet(null);
+      childSheet._constructed = false;
+      childSheet.ownerRule = rule;
+      childSheet.parentStyleSheet = parentSheet || null;
+      const childSt = getSheetSt(childSheet);
+      childSt.media = rule._media;
+      let resolvedHref = rule._href || null;
+      if (rule._href) {
+        try {
+          const baseHref = (parentSheet && parentSheet.href)
+            ? parentSheet.href
+            : ((typeof location !== "undefined" && location.href && location.href !== "about:blank") ? location.href : "");
+          if (baseHref) {
+            resolvedHref = new URL(rule._href, baseHref).href;
+          }
+        } catch (e) {}
+      }
+      childSt._href = resolvedHref;
+      rule._styleSheet = childSheet;
+
+      if (resolvedHref) {
+        let docOrigin = "";
+        try {
+          if (typeof location !== "undefined" && location.origin && location.origin !== "null" && location.origin !== "about:") {
+            docOrigin = String(location.origin);
+          } else if (typeof location !== "undefined" && location.href && location.href !== "about:blank") {
+            docOrigin = new URL(location.href).origin;
+          }
+        } catch (e) {}
+        let targetOrigin = "";
+        try {
+          targetOrigin = new URL(resolvedHref).origin;
+        } catch (e) {}
+        const isSameOrigin = Boolean(docOrigin && targetOrigin && docOrigin === targetOrigin);
+        if (isSameOrigin) {
+          const visited = (parentSheet && parentSheet._importVisited) ? parentSheet._importVisited : new Set();
+          if (!visited.has(resolvedHref)) {
+            visited.add(resolvedHref);
+            childSheet._importVisited = visited;
+            let cssText = null;
+            if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_native_load_fixture === "function") {
+              try { cssText = globalThis.__capsurf_native_load_fixture(resolvedHref); } catch (e) {}
+            }
+            if ((cssText === null || cssText === undefined) &&
+                (resolvedHref.startsWith("http://") || resolvedHref.startsWith("https://")) &&
+                typeof globalThis !== "undefined" && typeof globalThis.__capsurf_http_get === "function") {
+              try { cssText = globalThis.__capsurf_http_get(resolvedHref); } catch (e) {}
+            }
+            if (cssText !== null && cssText !== undefined) {
+              childSt._originClean = true;
+              childSt._cascadeCssText = String(cssText);
+              childSheet._reparseText(String(cssText));
+            }
+            visited.delete(resolvedHref);
+          }
+        }
+      }
+
       rule._serialize = function () {
-        let out = '@import url("' + rule.href + '")';
-        if (rule.layerName !== null) {
-          out += rule.layerName === "" ? " layer" : " layer(" + rule.layerName + ")";
+        const escHref = String(rule._href || "").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+        let out = '@import url("' + escHref + '")';
+        if (rule._layerName !== null) {
+          out += rule._layerName === "" ? " layer" : " layer(" + rule._layerName + ")";
         }
-        if (rule.supportsText !== null) {
-          out += " supports(" + rule.supportsText + ")";
+        if (rule._supportsText !== null) {
+          out += " supports(" + rule._supportsText + ")";
         }
-        const mt = rule.media.mediaText;
+        const mt = rule._media ? rule._media.mediaText : "";
         if (mt) out += " " + mt;
         return out + ";";
       };
@@ -11284,12 +11373,23 @@
   CSSStyleSheet.prototype = Object.create(StyleSheet.prototype);
   CSSStyleSheet.prototype.constructor = CSSStyleSheet;
 
-  ["ownerNode", "_constructed", "ownerRule", "parentStyleSheet", "media", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
+  ["ownerNode", "_constructed", "ownerRule", "parentStyleSheet", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
     Object.defineProperty(CSSStyleSheet.prototype, prop, {
       get: function () { return getSheetSt(this)[prop]; },
       set: function (v) { getSheetSt(this)[prop] = v; },
       configurable: true,
     });
+  });
+
+  Object.defineProperty(CSSStyleSheet.prototype, "media", {
+    get: function () { return getSheetSt(this).media; },
+    set: function (v) {
+      const m = getSheetSt(this).media;
+      if (m) {
+        m.mediaText = (v === null || v === undefined) ? "" : String(v);
+      }
+    },
+    configurable: true,
   });
 
   Object.defineProperty(CSSStyleSheet.prototype, "disabled", {
@@ -11309,14 +11409,15 @@
 
   Object.defineProperty(CSSStyleSheet.prototype, "href", {
     get: function () {
-      const ownerNode = getSheetSt(this).ownerNode;
+      const st = getSheetSt(this);
+      const ownerNode = st.ownerNode;
       if (ownerNode) {
         const tag = String(ownerNode.localName || ownerNode.tagName || "").toLowerCase();
         if (tag === "link") {
           return resolveLinkHref(ownerNode);
         }
       }
-      return null;
+      return st._href || null;
     },
     set: function (_v) {},
     configurable: true,

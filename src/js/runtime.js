@@ -14567,14 +14567,44 @@
     function CSSImportRule() {
       CSSRule.call(this);
       this._type = 3;
-      this.href = "";
-      this.layerName = null;
-      this.supportsText = null;
-      this.media = new MediaList("");
-      this.styleSheet = null;
+      this._href = "";
+      this._layerName = null;
+      this._supportsText = null;
+      this._media = new MediaList("");
+      this._styleSheet = null;
     }
     CSSImportRule.prototype = Object.create(CSSRule.prototype);
     CSSImportRule.prototype.constructor = CSSImportRule;
+    Object.defineProperty(CSSImportRule.prototype, "href", {
+      get: function () { return this._href; },
+      enumerable: true,
+      configurable: true,
+    });
+    Object.defineProperty(CSSImportRule.prototype, "layerName", {
+      get: function () { return this._layerName; },
+      enumerable: true,
+      configurable: true,
+    });
+    Object.defineProperty(CSSImportRule.prototype, "supportsText", {
+      get: function () { return this._supportsText; },
+      enumerable: true,
+      configurable: true,
+    });
+    Object.defineProperty(CSSImportRule.prototype, "styleSheet", {
+      get: function () { return this._styleSheet; },
+      enumerable: true,
+      configurable: true,
+    });
+    Object.defineProperty(CSSImportRule.prototype, "media", {
+      get: function () { return this._media; },
+      set: function (v) {
+        if (this._media) {
+          this._media.mediaText = (v === null || v === undefined) ? "" : String(v);
+        }
+      },
+      enumerable: true,
+      configurable: true,
+    });
     markNative(CSSImportRule, "CSSImportRule");
     global.CSSImportRule = CSSImportRule;
 
@@ -15706,22 +15736,22 @@
         rule._onMutate = onMutate || null;
         const m = raw.match(/^@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)|"([^"]*)"|'([^']*)')\s*(layer(?:\(([^)]*)\))?)?\s*([\s\S]*?);?\s*$/i);
         if (m) {
-          rule.href = m[1] ?? m[2] ?? (m[3] !== undefined ? m[3].trim() : undefined) ?? m[4] ?? m[5] ?? "";
+          rule._href = m[1] ?? m[2] ?? (m[3] !== undefined ? m[3].trim() : undefined) ?? m[4] ?? m[5] ?? "";
           let rest = (m[8] || "").trim();
           if (m[6]) {
             if (m[7] !== undefined) {
               const ln = m[7].trim();
               if (isValidLayerName(ln)) {
-                rule.layerName = ln;
+                rule._layerName = ln;
               } else {
-                rule.layerName = null;
+                rule._layerName = null;
                 rest = (m[6] + (rest ? " " + rest : "")).trim();
               }
             } else {
-              rule.layerName = "";
+              rule._layerName = "";
             }
           } else {
-            rule.layerName = null;
+            rule._layerName = null;
           }
           let supText = null;
           if (/^supports\(/i.test(rest)) {
@@ -15738,18 +15768,77 @@
               rest = rest.slice(i).trim();
             }
           }
-          rule.supportsText = supText;
-          rule.media = new MediaList(rest, onMutate);
+          rule._supportsText = supText;
+          rule._media = new MediaList(rest, onMutate);
         }
+        const childSheet = new CSSStyleSheet(null);
+        childSheet._constructed = false;
+        childSheet.ownerRule = rule;
+        childSheet.parentStyleSheet = parentSheet || null;
+        const childSt = getSheetSt(childSheet);
+        childSt.media = rule._media;
+        let resolvedHref = rule._href || null;
+        if (rule._href) {
+          try {
+            const baseHref = (parentSheet && parentSheet.href)
+              ? parentSheet.href
+              : ((typeof location !== "undefined" && location.href && location.href !== "about:blank") ? location.href : "");
+            if (baseHref) {
+              resolvedHref = new URL(rule._href, baseHref).href;
+            }
+          } catch (e) {}
+        }
+        childSt._href = resolvedHref;
+        rule._styleSheet = childSheet;
+
+        if (resolvedHref) {
+          let docOrigin = "";
+          try {
+            if (typeof location !== "undefined" && location.origin && location.origin !== "null" && location.origin !== "about:") {
+              docOrigin = String(location.origin);
+            } else if (typeof location !== "undefined" && location.href && location.href !== "about:blank") {
+              docOrigin = new URL(location.href).origin;
+            }
+          } catch (e) {}
+          let targetOrigin = "";
+          try {
+            targetOrigin = new URL(resolvedHref).origin;
+          } catch (e) {}
+          const isSameOrigin = Boolean(docOrigin && targetOrigin && docOrigin === targetOrigin);
+          if (isSameOrigin) {
+            const visited = (parentSheet && parentSheet._importVisited) ? parentSheet._importVisited : new Set();
+            if (!visited.has(resolvedHref)) {
+              visited.add(resolvedHref);
+              childSheet._importVisited = visited;
+              let cssText = null;
+              if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_native_load_fixture === "function") {
+                try { cssText = globalThis.__capsurf_native_load_fixture(resolvedHref); } catch (e) {}
+              }
+              if ((cssText === null || cssText === undefined) &&
+                  (resolvedHref.startsWith("http://") || resolvedHref.startsWith("https://")) &&
+                  typeof globalThis !== "undefined" && typeof globalThis.__capsurf_http_get === "function") {
+                try { cssText = globalThis.__capsurf_http_get(resolvedHref); } catch (e) {}
+              }
+              if (cssText !== null && cssText !== undefined) {
+                childSt._originClean = true;
+                childSt._cascadeCssText = String(cssText);
+                childSheet._reparseText(String(cssText));
+              }
+              visited.delete(resolvedHref);
+            }
+          }
+        }
+
         rule._serialize = function () {
-          let out = '@import url("' + rule.href + '")';
-          if (rule.layerName !== null) {
-            out += rule.layerName === "" ? " layer" : " layer(" + rule.layerName + ")";
+          const escHref = String(rule._href || "").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+          let out = '@import url("' + escHref + '")';
+          if (rule._layerName !== null) {
+            out += rule._layerName === "" ? " layer" : " layer(" + rule._layerName + ")";
           }
-          if (rule.supportsText !== null) {
-            out += " supports(" + rule.supportsText + ")";
+          if (rule._supportsText !== null) {
+            out += " supports(" + rule._supportsText + ")";
           }
-          const mt = rule.media.mediaText;
+          const mt = rule._media ? rule._media.mediaText : "";
           if (mt) out += " " + mt;
           return out + ";";
         };
@@ -16199,12 +16288,23 @@
     CSSStyleSheet.prototype = Object.create(StyleSheet.prototype);
     CSSStyleSheet.prototype.constructor = CSSStyleSheet;
 
-    ["ownerNode", "_constructed", "ownerRule", "parentStyleSheet", "media", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
+    ["ownerNode", "_constructed", "ownerRule", "parentStyleSheet", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
       Object.defineProperty(CSSStyleSheet.prototype, prop, {
         get: function () { return getSheetSt(this)[prop]; },
         set: function (v) { getSheetSt(this)[prop] = v; },
         configurable: true,
       });
+    });
+
+    Object.defineProperty(CSSStyleSheet.prototype, "media", {
+      get: function () { return getSheetSt(this).media; },
+      set: function (v) {
+        const m = getSheetSt(this).media;
+        if (m) {
+          m.mediaText = (v === null || v === undefined) ? "" : String(v);
+        }
+      },
+      configurable: true,
     });
 
     Object.defineProperty(CSSStyleSheet.prototype, "disabled", {
@@ -16224,14 +16324,15 @@
 
     Object.defineProperty(CSSStyleSheet.prototype, "href", {
       get: function () {
-        const ownerNode = getSheetSt(this).ownerNode;
+        const st = getSheetSt(this);
+        const ownerNode = st.ownerNode;
         if (ownerNode) {
           const tag = String(ownerNode.localName || ownerNode.tagName || "").toLowerCase();
           if (tag === "link") {
             return resolveLinkHref(ownerNode);
           }
         }
-        return null;
+        return st._href || null;
       },
       set: function (_v) {},
       configurable: true,
@@ -51253,17 +51354,217 @@
       return port;
     }
 
+    const FORBIDDEN_HOST_RE = /[\u0000\t\n\r #/:<>?@\[\\\]^|]/;
+
+    function parseIPv4Number(input) {
+      let R = 10;
+      let s = input;
+      if (s.length >= 2 && (s[0] === "0" && (s[1] === "x" || s[1] === "X"))) {
+        R = 16;
+        s = s.slice(2);
+      } else if (s.length >= 2 && s[0] === "0") {
+        R = 8;
+        s = s.slice(1);
+      }
+      if (s === "") return 0;
+      if (R === 10 && !/^[0-9]+$/.test(s)) return null;
+      if (R === 8 && !/^[0-7]+$/.test(s)) return null;
+      if (R === 16 && !/^[0-9a-fA-F]+$/.test(s)) return null;
+      const val = parseInt(s, R);
+      return Number.isFinite(val) ? val : null;
+    }
+
+    function endsInANumber(input) {
+      const parts = input.split(".");
+      if (parts[parts.length - 1] === "") {
+        if (parts.length === 1) return false;
+        parts.pop();
+      }
+      const last = parts[parts.length - 1];
+      if (last === "") return true;
+      if (/^[0-9]+$/.test(last)) return true;
+      if (/^0[xX][0-9a-fA-F]*$/.test(last)) return true;
+      return false;
+    }
+
+    function parseIPv4(input) {
+      const parts = input.split(".");
+      if (parts[parts.length - 1] === "") {
+        if (parts.length > 1) parts.pop();
+      }
+      if (parts.length > 4) {
+        throw new TypeError("Invalid IPv4 host: " + input);
+      }
+      const numbers = [];
+      for (let i = 0; i < parts.length; i++) {
+        if (parts[i] === "") {
+          throw new TypeError("Invalid IPv4 host: " + input);
+        }
+        const n = parseIPv4Number(parts[i]);
+        if (n === null) {
+          throw new TypeError("Invalid IPv4 host: " + input);
+        }
+        numbers.push(n);
+      }
+      const count = numbers.length;
+      for (let i = 0; i < count - 1; i++) {
+        if (numbers[i] > 255) {
+          throw new TypeError("Invalid IPv4 host: " + input);
+        }
+      }
+      if (numbers[count - 1] >= Math.pow(256, 5 - count)) {
+        throw new TypeError("Invalid IPv4 host: " + input);
+      }
+      let ipv4 = numbers.pop();
+      for (let i = 0; i < numbers.length; i++) {
+        ipv4 += numbers[i] * Math.pow(256, 3 - i);
+      }
+      return [
+        (ipv4 >>> 24) & 0xff,
+        (ipv4 >>> 16) & 0xff,
+        (ipv4 >>> 8) & 0xff,
+        ipv4 & 0xff,
+      ].join(".");
+    }
+
+    function parseAndNormalizeIPv6(ipv6Inner, authHost) {
+      if (!ipv6Inner || !ipv6Inner.includes(":") || !/^[0-9a-fA-F:.]+$/.test(ipv6Inner)) {
+        throw new TypeError("Invalid IPv6 host in URL: " + authHost);
+      }
+      if (ipv6Inner[0] === ":" && !ipv6Inner.startsWith("::")) {
+        throw new TypeError("Invalid IPv6 host in URL: " + authHost);
+      }
+      if (ipv6Inner[ipv6Inner.length - 1] === ":" && !ipv6Inner.endsWith("::")) {
+        throw new TypeError("Invalid IPv6 host in URL: " + authHost);
+      }
+      const dcParts = ipv6Inner.split("::");
+      if (dcParts.length > 2) {
+        throw new TypeError("Invalid IPv6 host in URL: " + authHost);
+      }
+      const hasCompress = dcParts.length === 2;
+      let leftStr = dcParts[0];
+      let rightStr = hasCompress ? dcParts[1] : "";
+      let ipv4Groups = null;
+
+      if (ipv6Inner.includes(".")) {
+        if (hasCompress) {
+          if (leftStr.includes(".") || !rightStr) {
+            throw new TypeError("Invalid IPv6 host in URL: " + authHost);
+          }
+          const lastColon = rightStr.lastIndexOf(":");
+          const v4Str = lastColon === -1 ? rightStr : rightStr.slice(lastColon + 1);
+          rightStr = lastColon === -1 ? "" : rightStr.slice(0, lastColon);
+          if (rightStr.includes(".")) {
+            throw new TypeError("Invalid IPv6 host in URL: " + authHost);
+          }
+          ipv4Groups = parseEmbeddedIPv4(v4Str, authHost);
+        } else {
+          const lastColon = leftStr.lastIndexOf(":");
+          if (lastColon === -1) {
+            throw new TypeError("Invalid IPv6 host in URL: " + authHost);
+          }
+          const v4Str = leftStr.slice(lastColon + 1);
+          leftStr = leftStr.slice(0, lastColon);
+          if (leftStr.includes(".")) {
+            throw new TypeError("Invalid IPv6 host in URL: " + authHost);
+          }
+          ipv4Groups = parseEmbeddedIPv4(v4Str, authHost);
+        }
+      }
+
+      function parseHexGroupList(str) {
+        if (str === "") return [];
+        const segs = str.split(":");
+        const out = [];
+        for (let i = 0; i < segs.length; i++) {
+          if (!/^[0-9a-fA-F]{1,4}$/.test(segs[i])) {
+            throw new TypeError("Invalid IPv6 host in URL: " + authHost);
+          }
+          out.push(parseInt(segs[i], 16));
+        }
+        return out;
+      }
+
+      const leftGroups = parseHexGroupList(leftStr);
+      const rightGroups = parseHexGroupList(rightStr);
+      const hexCount = leftGroups.length + rightGroups.length;
+      const totalCount = hexCount + (ipv4Groups ? 2 : 0);
+
+      if (hasCompress) {
+        if (totalCount > 7 || (ipv4Groups && hexCount > 5)) {
+          throw new TypeError("Invalid IPv6 host in URL: " + authHost);
+        }
+      } else {
+        if (totalCount !== 8) {
+          throw new TypeError("Invalid IPv6 host in URL: " + authHost);
+        }
+      }
+
+      const zerosNeeded = 8 - totalCount;
+      const address = leftGroups.slice();
+      for (let i = 0; i < zerosNeeded; i++) address.push(0);
+      for (let i = 0; i < rightGroups.length; i++) address.push(rightGroups[i]);
+      if (ipv4Groups) {
+        address.push(ipv4Groups[0], ipv4Groups[1]);
+      }
+
+      let bestStart = -1;
+      let bestLen = 0;
+      let curStart = -1;
+      let curLen = 0;
+      for (let i = 0; i < 8; i++) {
+        if (address[i] === 0) {
+          if (curStart === -1) {
+            curStart = i;
+            curLen = 1;
+          } else {
+            curLen++;
+          }
+          if (curLen > bestLen) {
+            bestStart = curStart;
+            bestLen = curLen;
+          }
+        } else {
+          curStart = -1;
+          curLen = 0;
+        }
+      }
+
+      if (bestLen > 1) {
+        const prefix = address.slice(0, bestStart).map(function (n) { return n.toString(16); }).join(":");
+        const suffix = address.slice(bestStart + bestLen).map(function (n) { return n.toString(16); }).join(":");
+        return "[" + prefix + "::" + suffix + "]";
+      }
+      return "[" + address.map(function (n) { return n.toString(16); }).join(":") + "]";
+    }
+
+    function parseEmbeddedIPv4(v4Str, authHost) {
+      const segs = v4Str.split(".");
+      if (segs.length !== 4) {
+        throw new TypeError("Invalid IPv6 embedded IPv4 in URL: " + authHost);
+      }
+      const bytes = [];
+      for (let i = 0; i < 4; i++) {
+        if (!/^(0|[1-9][0-9]*)$/.test(segs[i])) {
+          throw new TypeError("Invalid IPv6 embedded IPv4 in URL: " + authHost);
+        }
+        const n = Number(segs[i]);
+        if (n > 255) {
+          throw new TypeError("Invalid IPv6 embedded IPv4 in URL: " + authHost);
+        }
+        bytes.push(n);
+      }
+      return [(bytes[0] << 8) | bytes[1], (bytes[2] << 8) | bytes[3]];
+    }
+
     function parseHostPort(authHost) {
       let hostname = "";
       let port = "";
       if (authHost.startsWith("[")) {
         const closeBracket = authHost.indexOf("]");
         if (closeBracket !== -1) {
-          hostname = authHost.slice(0, closeBracket + 1);
-          const ipv6Inner = hostname.slice(1, -1);
-          if (!ipv6Inner || !ipv6Inner.includes(":") || !/^[0-9a-fA-F:.]+$/.test(ipv6Inner)) {
-            throw new TypeError("Invalid IPv6 host in URL: " + authHost);
-          }
+          const ipv6Inner = authHost.slice(1, closeBracket);
+          hostname = parseAndNormalizeIPv6(ipv6Inner, authHost);
           const after = authHost.slice(closeBracket + 1);
           if (after.startsWith(":")) {
             port = after.slice(1);
@@ -51281,7 +51582,6 @@
         } else {
           throw new TypeError("Unclosed IPv6 bracket in URL: " + authHost);
         }
-        hostname = hostname.toLowerCase();
       } else {
         const colons = authHost.split(":");
         if (colons.length > 2) {
@@ -51300,7 +51600,16 @@
           hostname = authHost;
           port = "";
         }
+        if (FORBIDDEN_HOST_RE.test(hostname)) {
+          throw new TypeError("Invalid URL host: " + authHost);
+        }
         hostname = domainToAscii(hostname);
+        if (FORBIDDEN_HOST_RE.test(hostname)) {
+          throw new TypeError("Invalid URL host: " + authHost);
+        }
+        if (hostname !== "" && endsInANumber(hostname)) {
+          hostname = parseIPv4(hostname);
+        }
       }
       const host = port !== "" ? hostname + ":" + port : hostname;
       return { hostname, port, host };
