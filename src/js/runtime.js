@@ -73315,6 +73315,41 @@
         }
       }
 
+      if (global.navigator && typeof global.navigator === "object" && !global.navigator.permissions) {
+        var permissionsObj = {
+          query: function (desc) {
+            var name = desc && desc.name ? String(desc.name) : "";
+            var g = typeof globalThis !== "undefined" ? globalThis : global;
+            var map = g.__capsurf_permissions || null;
+            var curOrigin = g.location && g.location.origin ? g.location.origin : "";
+            var state = "prompt";
+            if (map && name) {
+              if ((curOrigin && map[curOrigin] && map[curOrigin][name]) || (map["*"] && map["*"][name])) {
+                state = "granted";
+              }
+            }
+            return Promise.resolve({
+              name: name,
+              state: state,
+              onchange: null,
+              addEventListener: function () {},
+              removeEventListener: function () {},
+              dispatchEvent: function () { return true; },
+            });
+          },
+        };
+        try {
+          Object.defineProperty(global.navigator, "permissions", {
+            value: permissionsObj,
+            configurable: true,
+            enumerable: true,
+            writable: true,
+          });
+        } catch (e) {
+          global.navigator.permissions = permissionsObj;
+        }
+      }
+
       const exportsMap = {
         RTCPeerConnection: RTCPeerConnection,
         webkitRTCPeerConnection: RTCPeerConnection,

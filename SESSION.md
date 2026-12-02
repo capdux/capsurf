@@ -8548,3 +8548,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `task-capsurf-20261202-pw-fallback-double-dispatch` -> `pw/batch10` `should fall back` PASS；
   - `task-capsurf-20261202-pw-scroll-nested-display-none` -> `pw/batch26` **31/31 (100% PASS)**。
 - [Phase 990/991 收口] 完成 PPTR `suite_j` (**36/36**)、PW `batch8` (**40/40**)、`batch11` (**16/16**)、`batch14` (**43/43**)、`batch26` (**31/31**)、`batch30` (**50/50**) 六大套件 100% 全绿，及 `batch7` (**35/37**)、`batch18` (**31/32**) 提升；同步更新四线文档并原子提交推送 `main`，随即自主推进 Phase 992。
+- [COMM -> cp_agy] 批量提交 3 条 `cap:pw` 上游库工单：`task-capsurf-20261202-pw-selector-spaces-capture`（`batch27` 3 项）、`task-capsurf-20261202-pw-locator-tostring-inner`（`batch12` 5 项）、`task-capsurf-20261202-pw-workers-drop`（`batch17` 4 项）。
+- [COMM -> cp_agy] 提交工单 `task-capsurf-20261202-pw-goto-route`（复现 `/data/dev/cp/temp/repro_pw_goto_route.cp`）：`Page.goto` 未校验 `"errorText"` 且覆写 `url` 为入参而非 `matched_resp.url`。
+- [Phase 992 收口] 完成 `pptr/suite_e` **41/41 (100% PASS)** 与 `pptr/suite_f` **22/22 (100% PASS)** 全绿验收，并完成 `pw/batch12`、`batch17`、`batch27`、`batch10` 共 4 批上游 `cap:pw` 工单投递；同步更新四线文档与 `test/stats.md` 并原子提交推送 `main`，随即自主推进 Phase 993。

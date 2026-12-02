@@ -3856,3 +3856,7 @@
 - **子 iframe 虚拟 `nodeId` 与 `queryJsObjectRect` 贯通**：`DOM.requestNode` 对无 `_nid` 的子 iframe DOM 节点动态登记进 `__capsurf_child_dom_nodes`（`>= 1000000`），同时 `queryJsObjectRect` 在仅传 `nodeId` 时回退检索 `__capsurf_child_dom_nodes` 并向上累加 `frameElement` 偏移，打通 `child_frame.locator("button").click()` 全链路。
 - **HTML `localName` 与 `:` 命名空间**：HTML 文档中 `<q:template>` 的 `localName` 必须保留完整的 `"q:template"`（不能按 XML 前缀切分），否则 `upgradeElement` 会误将其原型设为 `HTMLTemplateElement` 并把子节点移入 `.content`。
 - **CDP `Runtime.getProperties` 原型链与循环引用异常**：`Runtime.getProperties` 解析 `ownProperties`（默认 `false`）遍历原型链并去重，`returnByValue` 遇循环引用直接抛 `Object reference chain is too long`。
+
+### Phase 992 (2026-12-02)
+- **进程级时区覆写与 `Browser.grantPermissions`**：`Emulation.setTimezoneOverride` 通过 `setenv("TZ", ...)` + `tzset()` 让 QuickJS `localtime_r` 实时生效；新增 `PermissionStore` 按 `browserContextId` + `origin` 管理权限并在导航与授权变更时注入 `__capsurf_permissions`，使 `navigator.permissions.query` 与 `grantPermissions`/`resetPermissions` 全链路打通。
+- **跨 AGY 集中诊断提单**：完成 `pw/batch10`、`batch12`、`batch17`、`batch27` 剩余 14 项失败根因定位，全部收敛为 4 条 `cap:pw` 上游工单并投递 `cp_agy`。

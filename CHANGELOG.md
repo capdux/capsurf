@@ -4917,3 +4917,9 @@
 - `test/pw/cp/batch26/test_elementhandle_scroll_into_view.cp`：对齐 detached / timeout 用例并配合 `cp_agy` `task-capsurf-20261202-pw-scroll-nested-display-none`，使 `pw/batch26` 达成 **31/31 (100% PASS)**。
 - 配合 `cp_agy` `task-capsurf-20261202-pw-nav-within-doc` 与 `task-capsurf-20261202-pw-force-click-hidden`，使 `pw/batch8` 达成 **40/40 (100% PASS)**、`pw/batch14` **43/43 (100% PASS)**、`pw/batch30` **50/50 (100% PASS)**、`pw/batch18` **31/32 PASS**。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 992 (2026-12-02)
+- `src/cdp/emulation.cp`：`Emulation.setTimezoneOverride` 接入 `@c` `setenv`/`unsetenv`/`tzset`，使 `pptr/suite_e` `emulation` **14/14**（`suite_e/` **41/41 100% PASS**）。
+- `src/cdp/permission_store.cp`（新增）、`src/cdp/browser.cp`、`src/cdp/session.cp`、`src/cdp/server.cp`、`src/js/shim/window.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：实现 `Browser.grantPermissions`/`resetPermissions` 与 `navigator.permissions.query`，使 `pptr/suite_f` `browsercontext` **7/7**（`suite_f/` **22/22 100% PASS**）。
+- `src/net/http_loader.cp`：`Fetch.continueRequest` 覆写 URL 时保留 `fetch_url` 至 `HttpLoaderResult.final_url`。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。

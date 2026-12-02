@@ -3759,6 +3759,18 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                     }
                 }
                 pumpPendingPromises(client_fd, pending_promises)?;
+                if (std.mem.eql(u8, cdp_req.method, "Browser.grantPermissions") ||
+                    std.mem.eql(u8, cdp_req.method, "Browser.resetPermissions")) {
+                    _.session.applyPermissionsToJs();
+                    let pti: usize = 0;
+                    while (pti < MAX_TAB_SESSIONS) : (pti += 1) {
+                        if (_.tab_sessions[pti].active) {
+                            if (tsess := _.tab_sessions[pti].page_session) {
+                                tsess.applyPermissionsToJs();
+                            }
+                        }
+                    }
+                }
                 if (is_browser_close) {
                     _.broadcastWsClose(1000, "Browser.close");
                     return false;

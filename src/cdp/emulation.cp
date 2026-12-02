@@ -5,6 +5,12 @@
 import { CdpRequest, CdpResponse, extractJsonString, extractJsonInt, extractJsonFloat, extractJsonBool, extractJsonArray } from "./types.cp";
 import { CdpPageSession } from "./session.cp";
 
+@c {
+    fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: i32): i32;
+    fn unsetenv(name: [*:0]const u8): i32;
+    fn tzset();
+}
+
 pub const DEFAULT_VIEWPORT_WIDTH: f32 = 1280.0;
 pub const DEFAULT_VIEWPORT_HEIGHT: f32 = 720.0;
 pub const MAX_SIDE: f32 = 2560.0;
@@ -201,9 +207,24 @@ pub struct EmulationHandler {
             return CdpResponse.ok(req.id, "{}");
         }
 
-        // 7. Timezone, Locale & Focus/VirtualTime stubs
-        if (std.mem.eql(u8, req.method, "Emulation.setTimezoneOverride") ||
-            std.mem.eql(u8, req.method, "Emulation.setLocaleOverride") ||
+        // 7. Timezone Override
+        if (std.mem.eql(u8, req.method, "Emulation.setTimezoneOverride")) {
+            const tz_id = extractJsonString(req.params_raw, "timezoneId") ?? "";
+            if (tz_id.len == 0) {
+                * = unsetenv("TZ");
+                tzset();
+            } else if (tz_id.len < 127) {
+                let tz_buf: [128]u8 = [0; 128];
+                @memcpy(tz_buf[0..tz_id.len], tz_id);
+                tz_buf[tz_id.len] = 0;
+                * = setenv("TZ", unsafe { @ptrCast(&tz_buf[0]) }, 1);
+                tzset();
+            }
+            return CdpResponse.ok(req.id, "{}");
+        }
+
+        // 8. Locale & Focus/VirtualTime stubs
+        if (std.mem.eql(u8, req.method, "Emulation.setLocaleOverride") ||
             std.mem.eql(u8, req.method, "Emulation.setFocusEmulationEnabled") ||
             std.mem.eql(u8, req.method, "Emulation.setVirtualTimePolicy")) {
             return CdpResponse.ok(req.id, "{}");

@@ -28,6 +28,7 @@ import { DebuggerState } from "./debugger.cp";
 import { ScreencastHandler } from "./screencast.cp";
 import { ResourceStore } from "./resource_store.cp";
 import { KitesurfFacade } from "./kitesurf_facade.cp";
+import { getPermissionStore } from "./permission_store.cp";
 import { MockFixtures } from "../net/mock_fixtures.cp";
 import { HttpLoader, HttpLoaderResult } from "../net/http_loader.cp";
 import { ReferrerPolicy, parseReferrerPolicy, determineReferrer } from "../net/referrer_policy.cp";
@@ -3169,6 +3170,15 @@ pub struct CdpPageSession {
         _.ctx.freeValue(v);
     }
 
+    pub fn applyPermissionsToJs(*_) {
+        let buf: [4096]u8 = undefined;
+        const js = getPermissionStore().buildJsSnippet(_.currentBrowserContextId(), &buf);
+        if (js.len > 0) {
+            const v = _.ctx.eval(js);
+            _.ctx.freeValue(v);
+        }
+    }
+
     fn saveCurrentOriginStorage(*_) {
         const orig = extractUrlOrigin(_.url);
         if (orig.len == 0 || orig.len > 256) return;
@@ -4017,6 +4027,7 @@ pub struct CdpPageSession {
         _.applyScriptExecutionDisabledToJs();
         _.applyGeolocationOverrideToJs();
         _.applyNetworkConditionsToJs(false);
+        _.applyPermissionsToJs();
         _.outbound_reject_websocket = false;
         _.nav_seq += 1;
         registerHttpGetHook(unsafe { @ptrCast(_) }, &sessionHttpGetHook);

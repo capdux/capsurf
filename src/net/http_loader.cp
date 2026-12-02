@@ -1075,6 +1075,8 @@ pub struct HttpLoader {
 
         // 3. Request Interception check (CDP Fetch domain)
         let fetch_url: []const u8 = url;
+        let fetch_url_buf: [2048]u8 = undefined;
+        let fetch_url_overridden: bool = false;
         let fetch_method: []const u8 = if (method.len > 0) method else "GET";
         let fetch_headers: []const u8 = inherited_headers;
         let has_intercepted_headers: bool = inherited_intercepted_headers || (redirect_depth == 0 && HttpLoader.containsIgnoreCase(session.extra_headers, "__capsurf_keep_auth"));
@@ -1244,7 +1246,11 @@ pub struct HttpLoader {
                 }
                 if (parked.verdict == InterceptVerdict.Continue) {
                     if (parked.url().len > 0) {
-                        fetch_url = parked.url();
+                        const pu = parked.url();
+                        const ulen = @min(pu.len, fetch_url_buf.len);
+                        @memcpy(fetch_url_buf[0..ulen], pu[0..ulen]);
+                        fetch_url = fetch_url_buf[0..ulen];
+                        fetch_url_overridden = true;
                     }
                     const pm = parked.method();
                     if (pm.len > 0) {
@@ -1625,10 +1631,12 @@ pub struct HttpLoader {
             }
         }
 
+        const out_final_url: []const u8 = if (fetch_url_overridden) (session.allocator.dupe(u8, fetch_url) catch url) else url;
+
         return HttpLoaderResult{
             status_code: status,
             status_text: status_text_val,
-            final_url: url,
+            final_url: out_final_url,
             html: body,
             content_type: resp_content_type,
             content_disposition: resp_content_disp,
