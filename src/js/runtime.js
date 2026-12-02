@@ -25952,6 +25952,9 @@
                       oy === "hidden" || oy === "clip" || oy === "scroll" || oy === "auto") {
                     clipped = true;
                   }
+                  if (isDocEl && tag === "body" && !elIsScrollContainer) {
+                    clipped = false;
+                  }
                 }
               } catch (e) {}
             }
@@ -26022,6 +26025,64 @@
         return { box: box, px: px };
       }
 
+      function parseCssTransform2D(raw) {
+        const s = String(raw || "").trim();
+        if (!s || s === "none") return null;
+        let a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
+        let hasNonTranslate = false;
+        const fnRe = /([a-zA-Z0-9_-]+)\s*\(([^)]*)\)/g;
+        let m;
+        let matched = false;
+        while ((m = fnRe.exec(s)) !== null) {
+          matched = true;
+          const name = m[1].toLowerCase();
+          const args = m[2].split(",").map((x) => parseFloat(x.trim()) || 0);
+          let na = 1, nb = 0, nc = 0, nd = 1, ne = 0, nf = 0;
+          if (name === "matrix" && args.length >= 6) {
+            hasNonTranslate = true;
+            na = args[0]; nb = args[1]; nc = args[2]; nd = args[3]; ne = args[4]; nf = args[5];
+          } else if (name === "translate" || name === "translate3d") {
+            ne = args[0] || 0; nf = args[1] || 0;
+          } else if (name === "translatex") {
+            ne = args[0] || 0;
+          } else if (name === "translatey") {
+            nf = args[0] || 0;
+          } else if (name === "scale") {
+            hasNonTranslate = true;
+            na = args[0] !== undefined ? args[0] : 1;
+            nd = args.length > 1 ? args[1] : na;
+          } else if (name === "scalex") {
+            hasNonTranslate = true;
+            na = args[0] !== undefined ? args[0] : 1;
+          } else if (name === "scaley") {
+            hasNonTranslate = true;
+            nd = args[0] !== undefined ? args[0] : 1;
+          } else if (name === "rotate") {
+            hasNonTranslate = true;
+            const argStr = m[2].trim().toLowerCase();
+            let rad = parseFloat(argStr) || 0;
+            if (!argStr.endsWith("rad")) {
+              if (argStr.endsWith("turn")) rad = rad * 2 * Math.PI;
+              else if (argStr.endsWith("grad")) rad = rad * Math.PI / 200;
+              else rad = rad * Math.PI / 180;
+            }
+            const cs = Math.cos(rad), sn = Math.sin(rad);
+            na = cs; nb = sn; nc = -sn; nd = cs;
+          } else {
+            continue;
+          }
+          const ra = a * na + c * nb;
+          const rb = b * na + d * nb;
+          const rc = a * nc + c * nd;
+          const rd = b * nc + d * nd;
+          const re = a * ne + c * nf + e;
+          const rf = b * ne + d * nf + f;
+          a = ra; b = rb; c = rc; d = rd; e = re; f = rf;
+        }
+        if (!matched) return null;
+        return { a: a, b: b, c: c, d: d, e: e, f: f, hasNonTranslate: hasNonTranslate };
+      }
+
       function walk(parent, limitRight, limitBottom, isRootLevel) {
         const shadow = parent._shadowRoot || parent.shadowRoot;
         const shadowKids = shadow ? (shadow.children || shadow._children || shadow.childNodes || []) : [];
@@ -26048,6 +26109,38 @@
           accumY += childH;
           let r = relX + childW;
           let b = relY + childH;
+          let childCs = null;
+          if (gcsFn) {
+            try {
+              childCs = gcsFn(child);
+              const tfRaw = childCs ? (childCs.transform || childCs.getPropertyValue("transform") || "") : "";
+              const mat = parseCssTransform2D(tfRaw);
+              if (mat && (mat.hasNonTranslate || !hasRect)) {
+                const ox = childW * 0.5;
+                const oy = childH * 0.5;
+                const txOff = hasRect ? 0 : mat.e;
+                const tyOff = hasRect ? 0 : mat.f;
+                const corners = [
+                  [0, 0],
+                  [childW, 0],
+                  [0, childH],
+                  [childW, childH]
+                ];
+                let maxCx = -Infinity;
+                let maxCy = -Infinity;
+                for (let ci = 0; ci < 4; ci++) {
+                  const lx = corners[ci][0] - ox;
+                  const ly = corners[ci][1] - oy;
+                  const px = relX + ox + (mat.a * lx + mat.c * ly + txOff);
+                  const py = relY + oy + (mat.b * lx + mat.d * ly + tyOff);
+                  if (px > maxCx) maxCx = px;
+                  if (py > maxCy) maxCy = py;
+                }
+                if (maxCx > -Infinity) r = maxCx;
+                if (maxCy > -Infinity) b = maxCy;
+              }
+            } catch (e) {}
+          }
           const outsideStart = elIsScrollContainer && (
             (startXIsRight ? (relX >= maxRight) : (r <= 0)) ||
             (startYIsBottom ? (relY >= maxBottom) : (b <= 0))
@@ -26062,9 +26155,9 @@
           let nextLimitRight = limitRight;
           let nextLimitBottom = limitBottom;
           let scrollClipsBoth = false;
-          if (gcsFn) {
+          if (childCs || gcsFn) {
             try {
-              const cs = gcsFn(child);
+              const cs = childCs || gcsFn(child);
               if (cs) {
                 const ox = String(cs.overflowX || cs.overflow || "visible").trim().toLowerCase();
                 const oy = String(cs.overflowY || cs.overflow || "visible").trim().toLowerCase();
@@ -61902,6 +61995,42 @@
               if (px !== null) computedMap.set(mk, formatCssPx(px));
             }
           }
+          if (typeof global.__capsurf_get_layout_box === "function" && typeof element._nid === "number" && element._nid > 0) {
+            let hasAutoMargin = false;
+            for (let i = 0; i < marProps.length; i++) {
+              const mv = (computedMap.get(marProps[i]) || "").trim().toLowerCase();
+              if (mv === "auto") {
+                hasAutoMargin = true;
+                break;
+              }
+            }
+            if (hasAutoMargin) {
+              const lbox = global.__capsurf_get_layout_box(element._nid);
+              if (lbox && lbox.visible !== false && typeof lbox.marginTop === "number") {
+                const wm = (computedMap.get("writing-mode") || "horizontal-tb").trim().toLowerCase();
+                const dir = (computedMap.get("direction") || "ltr").trim().toLowerCase();
+                const isVertRl = (wm === "vertical-rl" || wm === "sideways-rl");
+                const isVertLr = (wm === "vertical-lr" || wm === "sideways-lr");
+                const marUsed = {
+                  "margin-top": lbox.marginTop,
+                  "margin-right": lbox.marginRight,
+                  "margin-bottom": lbox.marginBottom,
+                  "margin-left": lbox.marginLeft,
+                  "margin-block-start": isVertRl ? lbox.marginRight : (isVertLr ? lbox.marginLeft : lbox.marginTop),
+                  "margin-block-end": isVertRl ? lbox.marginLeft : (isVertLr ? lbox.marginRight : lbox.marginBottom),
+                  "margin-inline-start": (isVertRl || isVertLr) ? (dir === "rtl" ? lbox.marginBottom : lbox.marginTop) : (dir === "rtl" ? lbox.marginRight : lbox.marginLeft),
+                  "margin-inline-end": (isVertRl || isVertLr) ? (dir === "rtl" ? lbox.marginTop : lbox.marginBottom) : (dir === "rtl" ? lbox.marginLeft : lbox.marginRight),
+                };
+                for (let i = 0; i < marProps.length; i++) {
+                  const mk = marProps[i];
+                  const mv = (computedMap.get(mk) || "").trim().toLowerCase();
+                  if (mv === "auto" && typeof marUsed[mk] === "number") {
+                    computedMap.set(mk, formatCssPx(marUsed[mk]));
+                  }
+                }
+              }
+            }
+          }
           if (pos === "absolute" || pos === "fixed") {
             const mTop = (computedMap.get("margin-top") || "0px").trim().toLowerCase();
             const mBot = (computedMap.get("margin-bottom") || "0px").trim().toLowerCase();
@@ -77556,6 +77685,10 @@
         if (typeof globalThis !== "undefined" && globalThis.__capsurf_throwOnDynamicMarkupInsertionDepth > 0) {
           throw new DOMException("Failed to execute 'open' on 'Document': Cannot call open() during custom element reactions.", "InvalidStateError");
         }
+        this._reopened = true;
+        if (this._writeAnchors && typeof this._writeAnchors.clear === "function") {
+          this._writeAnchors.clear();
+        }
         if (origDocOpenFn) return origDocOpenFn.apply(this, arguments);
         return this;
       }, "open");
@@ -77563,6 +77696,10 @@
       docProto.close = markNative(function () {
         if (typeof globalThis !== "undefined" && globalThis.__capsurf_throwOnDynamicMarkupInsertionDepth > 0) {
           throw new DOMException("Failed to execute 'close' on 'Document': Cannot call close() during custom element reactions.", "InvalidStateError");
+        }
+        this._reopened = false;
+        if (this._writeAnchors && typeof this._writeAnchors.clear === "function") {
+          this._writeAnchors.clear();
         }
         if (origDocCloseFn) return origDocCloseFn.apply(this, arguments);
       }, "close");
@@ -77688,6 +77825,31 @@
           return true;
         }
 
+        function _resolveWriteInsertionPoint(doc) {
+          if (!doc) return null;
+          const body = doc.body;
+          const script = doc._reopened ? null : (doc._currentScript || doc.currentScript || null);
+          const parent = script && script.parentNode ? script.parentNode : null;
+          if (
+            body &&
+            script &&
+            parent &&
+            (parent === body || (typeof body.contains === "function" && body.contains(parent)))
+          ) {
+            if (!doc._writeAnchors) doc._writeAnchors = new Map();
+            let anchor = doc._writeAnchors.has(script)
+              ? (doc._writeAnchors.get(script) || null)
+              : (script.nextSibling || null);
+            if (anchor && anchor.parentNode !== parent) {
+              anchor = script.nextSibling || null;
+            }
+            doc._writeAnchors.set(script, anchor);
+            return { host: parent, before: anchor };
+          }
+          const host = body || doc.documentElement;
+          return host ? { host: host, before: null } : null;
+        }
+
         docProto.write = markNative(function () {
           if (typeof globalThis !== "undefined" && globalThis.__capsurf_throwOnDynamicMarkupInsertionDepth > 0) {
             throw new DOMException("Failed to execute 'write' on 'Document': Cannot call write() during custom element reactions.", "InvalidStateError");
@@ -77707,14 +77869,18 @@
                 this.body.setAttribute(am[1], am[2] !== undefined ? am[2] : (am[3] !== undefined ? am[3] : (am[4] || "")));
               }
             }
-            const target = this.body || this.documentElement;
-            if (target && typeof this.createElement === "function") {
+            const target = _resolveWriteInsertionPoint(this);
+            if (target && target.host && typeof this.createElement === "function") {
               const temp = this.createElement("div");
               temp.innerHTML = nonScriptMarkup;
               while (temp.firstChild) {
                 const ch = temp.firstChild;
                 try { temp.removeChild(ch); } catch (e) {}
-                target.appendChild(ch);
+                if (typeof target.host.insertBefore === "function") {
+                  target.host.insertBefore(ch, target.before);
+                } else {
+                  target.host.appendChild(ch);
+                }
               }
             }
           }

@@ -3809,6 +3809,8 @@ pub struct LayoutTree {
                             const dx = target_x - (content_x + cbox.margin_left);
                             if (dx != 0.0) {
                                 _.shiftSubtree(doc, child, dx, 0.0);
+                                _.boxes.items[@as(usize, child)].margin_left += dx;
+                                _.boxes.items[@as(usize, child)].margin_right += dx;
                             }
                         }
                     }
@@ -4250,6 +4252,22 @@ pub struct LayoutTree {
                         _.shiftSubtree(doc, child, auto_dx, auto_dy);
                     }
                     const item_outer_h = _.boxes.items[@as(usize, child)].outerHeight();
+                    if (auto_dx != 0.0) {
+                        if (cstyle.margin_left.is_auto && cstyle.margin_right.is_auto) {
+                            _.boxes.items[@as(usize, child)].margin_left += auto_dx;
+                            _.boxes.items[@as(usize, child)].margin_right += auto_dx;
+                        } else if (cstyle.margin_left.is_auto) {
+                            _.boxes.items[@as(usize, child)].margin_left += auto_dx;
+                        }
+                    }
+                    if (auto_dy != 0.0) {
+                        if (cstyle.margin_top.is_auto && cstyle.margin_bottom.is_auto) {
+                            _.boxes.items[@as(usize, child)].margin_top += auto_dy;
+                            _.boxes.items[@as(usize, child)].margin_bottom += auto_dy;
+                        } else if (cstyle.margin_top.is_auto) {
+                            _.boxes.items[@as(usize, child)].margin_top += auto_dy;
+                        }
+                    }
                     if (item_outer_h > cur_row_max_h) {
                         cur_row_max_h = item_outer_h;
                     }

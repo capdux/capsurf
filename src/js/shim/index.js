@@ -2024,6 +2024,10 @@ function installShim(global) {
       if (typeof globalThis !== "undefined" && globalThis.__capsurf_throwOnDynamicMarkupInsertionDepth > 0) {
         throw new DOMException("Failed to execute 'open' on 'Document': Cannot call open() during custom element reactions.", "InvalidStateError");
       }
+      this._reopened = true;
+      if (this._writeAnchors && typeof this._writeAnchors.clear === "function") {
+        this._writeAnchors.clear();
+      }
       if (origDocOpenFn) return origDocOpenFn.apply(this, arguments);
       return this;
     }, "open");
@@ -2031,6 +2035,10 @@ function installShim(global) {
     docProto.close = markNative(function () {
       if (typeof globalThis !== "undefined" && globalThis.__capsurf_throwOnDynamicMarkupInsertionDepth > 0) {
         throw new DOMException("Failed to execute 'close' on 'Document': Cannot call close() during custom element reactions.", "InvalidStateError");
+      }
+      this._reopened = false;
+      if (this._writeAnchors && typeof this._writeAnchors.clear === "function") {
+        this._writeAnchors.clear();
       }
       if (origDocCloseFn) return origDocCloseFn.apply(this, arguments);
     }, "close");
@@ -2156,6 +2164,31 @@ function installShim(global) {
         return true;
       }
 
+      function _resolveWriteInsertionPoint(doc) {
+        if (!doc) return null;
+        const body = doc.body;
+        const script = doc._reopened ? null : (doc._currentScript || doc.currentScript || null);
+        const parent = script && script.parentNode ? script.parentNode : null;
+        if (
+          body &&
+          script &&
+          parent &&
+          (parent === body || (typeof body.contains === "function" && body.contains(parent)))
+        ) {
+          if (!doc._writeAnchors) doc._writeAnchors = new Map();
+          let anchor = doc._writeAnchors.has(script)
+            ? (doc._writeAnchors.get(script) || null)
+            : (script.nextSibling || null);
+          if (anchor && anchor.parentNode !== parent) {
+            anchor = script.nextSibling || null;
+          }
+          doc._writeAnchors.set(script, anchor);
+          return { host: parent, before: anchor };
+        }
+        const host = body || doc.documentElement;
+        return host ? { host: host, before: null } : null;
+      }
+
       docProto.write = markNative(function () {
         if (typeof globalThis !== "undefined" && globalThis.__capsurf_throwOnDynamicMarkupInsertionDepth > 0) {
           throw new DOMException("Failed to execute 'write' on 'Document': Cannot call write() during custom element reactions.", "InvalidStateError");
@@ -2175,14 +2208,18 @@ function installShim(global) {
               this.body.setAttribute(am[1], am[2] !== undefined ? am[2] : (am[3] !== undefined ? am[3] : (am[4] || "")));
             }
           }
-          const target = this.body || this.documentElement;
-          if (target && typeof this.createElement === "function") {
+          const target = _resolveWriteInsertionPoint(this);
+          if (target && target.host && typeof this.createElement === "function") {
             const temp = this.createElement("div");
             temp.innerHTML = nonScriptMarkup;
             while (temp.firstChild) {
               const ch = temp.firstChild;
               try { temp.removeChild(ch); } catch (e) {}
-              target.appendChild(ch);
+              if (typeof target.host.insertBefore === "function") {
+                target.host.insertBefore(ch, target.before);
+              } else {
+                target.host.appendChild(ch);
+              }
             }
           }
         }

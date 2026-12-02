@@ -4969,3 +4969,10 @@
   - 实现 `Emulation.setIdleOverride` / `clearIdleOverride` + `window.IdleDetector` 与 `Autofill.trigger` + `__capsurf_autofill_trigger`，使 `pptr/suite_i` `autofill` **2/2 (100%)**、`idle_override` **1/1 (100%)**（`suite_i/` **18/38**）。
 - 验收 `cp_agy` 5 条上游工单并 `ack`：`pw/batch22` **42/42 (100% PASS)**、`pw/batch16` **47/59**、`pw/batch24` **27/36**、`pw/pending/` **17/19**。
 - `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
+
+### Phase 999 (2026-12-02)
+- `src/layout/layout.cp`、`src/js/dom_binding.cp`、`src/js/shim/window.js`：吸收 Kitesurf `dc481cb`，将 block 居中与 grid `auto` margin 同步记录到 `LayoutBox.margin_*` 并通过 `__capsurf_get_layout_box` / `_wrappedGcs` / `getComputedStyle` 解析为像素值（含物理与逻辑 margin 属性）。
+- `src/js/dom_binding.cp`、`src/js/shim/element/element.js`：吸收 Kitesurf `bdb4c3f` + `ee2c604`，`<body>` overflow 传播至视口时跳过自身裁剪，并新增 `parseCssTransform2D` 支持未裁剪 2D transform 的 `scrollWidth`/`scrollHeight` 计算。
+- `src/js/shim/index.js`、`src/js/runtime.js`、`src/js/runtime_source.cp`：吸收 Kitesurf `c6ef3eb`，`docProto.write` 在 `!_reopened` 且存在 `_currentScript` 时通过 `_writeAnchors` 锚定 `nextSibling` 并用 `insertBefore` 插入标记。
+- 回归验证 `e2e/batch2` **8/8 (100%)**、`e2e/batch10` **13/13 (100%)**；向 `cp_agy` 投递 `task-capsurf-20261202-pw-retarget-disabled` 与 `task-capsurf-20261202-pw-role-filters`。
+- `SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新日志。

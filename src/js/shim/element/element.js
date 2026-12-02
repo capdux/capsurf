@@ -3348,6 +3348,9 @@ function installElementExtensions(proto) {
                     oy === "hidden" || oy === "clip" || oy === "scroll" || oy === "auto") {
                   clipped = true;
                 }
+                if (isDocEl && tag === "body" && !elIsScrollContainer) {
+                  clipped = false;
+                }
               }
             } catch (e) {}
           }
@@ -3418,6 +3421,64 @@ function installElementExtensions(proto) {
       return { box: box, px: px };
     }
 
+    function parseCssTransform2D(raw) {
+      const s = String(raw || "").trim();
+      if (!s || s === "none") return null;
+      let a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
+      let hasNonTranslate = false;
+      const fnRe = /([a-zA-Z0-9_-]+)\s*\(([^)]*)\)/g;
+      let m;
+      let matched = false;
+      while ((m = fnRe.exec(s)) !== null) {
+        matched = true;
+        const name = m[1].toLowerCase();
+        const args = m[2].split(",").map((x) => parseFloat(x.trim()) || 0);
+        let na = 1, nb = 0, nc = 0, nd = 1, ne = 0, nf = 0;
+        if (name === "matrix" && args.length >= 6) {
+          hasNonTranslate = true;
+          na = args[0]; nb = args[1]; nc = args[2]; nd = args[3]; ne = args[4]; nf = args[5];
+        } else if (name === "translate" || name === "translate3d") {
+          ne = args[0] || 0; nf = args[1] || 0;
+        } else if (name === "translatex") {
+          ne = args[0] || 0;
+        } else if (name === "translatey") {
+          nf = args[0] || 0;
+        } else if (name === "scale") {
+          hasNonTranslate = true;
+          na = args[0] !== undefined ? args[0] : 1;
+          nd = args.length > 1 ? args[1] : na;
+        } else if (name === "scalex") {
+          hasNonTranslate = true;
+          na = args[0] !== undefined ? args[0] : 1;
+        } else if (name === "scaley") {
+          hasNonTranslate = true;
+          nd = args[0] !== undefined ? args[0] : 1;
+        } else if (name === "rotate") {
+          hasNonTranslate = true;
+          const argStr = m[2].trim().toLowerCase();
+          let rad = parseFloat(argStr) || 0;
+          if (!argStr.endsWith("rad")) {
+            if (argStr.endsWith("turn")) rad = rad * 2 * Math.PI;
+            else if (argStr.endsWith("grad")) rad = rad * Math.PI / 200;
+            else rad = rad * Math.PI / 180;
+          }
+          const cs = Math.cos(rad), sn = Math.sin(rad);
+          na = cs; nb = sn; nc = -sn; nd = cs;
+        } else {
+          continue;
+        }
+        const ra = a * na + c * nb;
+        const rb = b * na + d * nb;
+        const rc = a * nc + c * nd;
+        const rd = b * nc + d * nd;
+        const re = a * ne + c * nf + e;
+        const rf = b * ne + d * nf + f;
+        a = ra; b = rb; c = rc; d = rd; e = re; f = rf;
+      }
+      if (!matched) return null;
+      return { a: a, b: b, c: c, d: d, e: e, f: f, hasNonTranslate: hasNonTranslate };
+    }
+
     function walk(parent, limitRight, limitBottom, isRootLevel) {
       const shadow = parent._shadowRoot || parent.shadowRoot;
       const shadowKids = shadow ? (shadow.children || shadow._children || shadow.childNodes || []) : [];
@@ -3444,6 +3505,38 @@ function installElementExtensions(proto) {
         accumY += childH;
         let r = relX + childW;
         let b = relY + childH;
+        let childCs = null;
+        if (gcsFn) {
+          try {
+            childCs = gcsFn(child);
+            const tfRaw = childCs ? (childCs.transform || childCs.getPropertyValue("transform") || "") : "";
+            const mat = parseCssTransform2D(tfRaw);
+            if (mat && (mat.hasNonTranslate || !hasRect)) {
+              const ox = childW * 0.5;
+              const oy = childH * 0.5;
+              const txOff = hasRect ? 0 : mat.e;
+              const tyOff = hasRect ? 0 : mat.f;
+              const corners = [
+                [0, 0],
+                [childW, 0],
+                [0, childH],
+                [childW, childH]
+              ];
+              let maxCx = -Infinity;
+              let maxCy = -Infinity;
+              for (let ci = 0; ci < 4; ci++) {
+                const lx = corners[ci][0] - ox;
+                const ly = corners[ci][1] - oy;
+                const px = relX + ox + (mat.a * lx + mat.c * ly + txOff);
+                const py = relY + oy + (mat.b * lx + mat.d * ly + tyOff);
+                if (px > maxCx) maxCx = px;
+                if (py > maxCy) maxCy = py;
+              }
+              if (maxCx > -Infinity) r = maxCx;
+              if (maxCy > -Infinity) b = maxCy;
+            }
+          } catch (e) {}
+        }
         const outsideStart = elIsScrollContainer && (
           (startXIsRight ? (relX >= maxRight) : (r <= 0)) ||
           (startYIsBottom ? (relY >= maxBottom) : (b <= 0))
@@ -3458,9 +3551,9 @@ function installElementExtensions(proto) {
         let nextLimitRight = limitRight;
         let nextLimitBottom = limitBottom;
         let scrollClipsBoth = false;
-        if (gcsFn) {
+        if (childCs || gcsFn) {
           try {
-            const cs = gcsFn(child);
+            const cs = childCs || gcsFn(child);
             if (cs) {
               const ox = String(cs.overflowX || cs.overflow || "visible").trim().toLowerCase();
               const oy = String(cs.overflowY || cs.overflow || "visible").trim().toLowerCase();

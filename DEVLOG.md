@@ -3887,3 +3887,9 @@
 ### Phase 998 (2026-12-02)
 - **Worker `fetch` 跨 `JSContext` 拦截与 `blob:` URL**：Worker 创建的 Promise `resolving_funcs` 隶属 `w_ctx`，在 `PendingJsFetchSlot` 中保存发起方 `js_ctx` 后，`pumpPendingFetchJs` 即可安全在对应 `JSContext` 上兑现 `Fetch.continueRequest`/`fulfillRequest`/`failRequest`。
 - **`Emulation.setIdleOverride` + `IdleDetector` 与 `Autofill.trigger`**：在 `emulation.cp`/`session.cp` 维护 idle override 状态并在文档加载与变更时通知 JS `IdleDetector` 实例；`Autofill.trigger` 通过 `fieldId` 定位目标元素所属 `<form>` 按 `autocomplete`/`name`/`id` 填充信用卡与地址字段并派发 `input`/`change`。
+
+### Phase 999 (2026-12-02)
+- **Kitesurf 排版/计算样式/文档写入吸收（`dc481cb` / `bdb4c3f` / `ee2c604` / `c6ef3eb`）**：
+  - `getComputedStyle` 在存在非空 `LayoutBox` 时将 `auto` margin（含 `margin-block-*`/`margin-inline-*`）映射为已求解像素值，同时保留 `position: absolute/fixed` 的既有分支；
+  - 区分无未裁剪 transform 的快速滚动尺寸路径与 `parseCssTransform2D` 仿射盒模型路径，修正 `<body>` 视口 overflow 传播导致的 `scrollHeight` 误裁剪；
+  - `document.write` 通过 `Map` 固定锚定活跃 `<script>` 的 `nextSibling`，避免内联脚本写入内容被追加到 `<body>` 末尾。

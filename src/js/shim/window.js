@@ -11316,6 +11316,42 @@ function installWindow(global) {
             if (px !== null) computedMap.set(mk, formatCssPx(px));
           }
         }
+        if (typeof global.__capsurf_get_layout_box === "function" && typeof element._nid === "number" && element._nid > 0) {
+          let hasAutoMargin = false;
+          for (let i = 0; i < marProps.length; i++) {
+            const mv = (computedMap.get(marProps[i]) || "").trim().toLowerCase();
+            if (mv === "auto") {
+              hasAutoMargin = true;
+              break;
+            }
+          }
+          if (hasAutoMargin) {
+            const lbox = global.__capsurf_get_layout_box(element._nid);
+            if (lbox && lbox.visible !== false && typeof lbox.marginTop === "number") {
+              const wm = (computedMap.get("writing-mode") || "horizontal-tb").trim().toLowerCase();
+              const dir = (computedMap.get("direction") || "ltr").trim().toLowerCase();
+              const isVertRl = (wm === "vertical-rl" || wm === "sideways-rl");
+              const isVertLr = (wm === "vertical-lr" || wm === "sideways-lr");
+              const marUsed = {
+                "margin-top": lbox.marginTop,
+                "margin-right": lbox.marginRight,
+                "margin-bottom": lbox.marginBottom,
+                "margin-left": lbox.marginLeft,
+                "margin-block-start": isVertRl ? lbox.marginRight : (isVertLr ? lbox.marginLeft : lbox.marginTop),
+                "margin-block-end": isVertRl ? lbox.marginLeft : (isVertLr ? lbox.marginRight : lbox.marginBottom),
+                "margin-inline-start": (isVertRl || isVertLr) ? (dir === "rtl" ? lbox.marginBottom : lbox.marginTop) : (dir === "rtl" ? lbox.marginRight : lbox.marginLeft),
+                "margin-inline-end": (isVertRl || isVertLr) ? (dir === "rtl" ? lbox.marginTop : lbox.marginBottom) : (dir === "rtl" ? lbox.marginLeft : lbox.marginRight),
+              };
+              for (let i = 0; i < marProps.length; i++) {
+                const mk = marProps[i];
+                const mv = (computedMap.get(mk) || "").trim().toLowerCase();
+                if (mv === "auto" && typeof marUsed[mk] === "number") {
+                  computedMap.set(mk, formatCssPx(marUsed[mk]));
+                }
+              }
+            }
+          }
+        }
         if (pos === "absolute" || pos === "fixed") {
           const mTop = (computedMap.get("margin-top") || "0px").trim().toLowerCase();
           const mBot = (computedMap.get("margin-bottom") || "0px").trim().toLowerCase();
