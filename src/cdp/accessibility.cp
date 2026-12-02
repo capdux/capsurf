@@ -1153,6 +1153,10 @@ pub struct AXTree {
 
         if (node.getAttribute("disabled") != null) {
             node_ref.addProperty(AXProperty.create("disabled", AxValue.fromBool("boolean", true)));
+        } else if (ad := node.getAttribute("aria-disabled")) {
+            if (std.ascii.eqlIgnoreCase(ad, "true")) {
+                node_ref.addProperty(AXProperty.create("disabled", AxValue.fromBool("boolean", true)));
+            }
         }
 
         if (std.ascii.eqlIgnoreCase(node.tag_name, "input")) {
@@ -1213,28 +1217,48 @@ pub struct AXTree {
 
         if (node.getAttribute("required") != null) {
             node_ref.addProperty(AXProperty.create("required", AxValue.fromBool("boolean", true)));
+        } else if (arq := node.getAttribute("aria-required")) {
+            if (std.ascii.eqlIgnoreCase(arq, "true")) {
+                node_ref.addProperty(AXProperty.create("required", AxValue.fromBool("boolean", true)));
+            }
         }
 
         if (node.getAttribute("readonly") != null) {
             node_ref.addProperty(AXProperty.create("readonly", AxValue.fromBool("boolean", true)));
+        } else if (aro := node.getAttribute("aria-readonly")) {
+            if (std.ascii.eqlIgnoreCase(aro, "true")) {
+                node_ref.addProperty(AXProperty.create("readonly", AxValue.fromBool("boolean", true)));
+            }
         }
 
         let is_selected = false;
-        if (_.has_live_state && std.ascii.eqlIgnoreCase(node.tag_name, "option")) {
-            let si: usize = 0;
-            while (si < _.live_selects_len) : (si += 1) {
-                const ls = &_.live_selects[si];
-                let oi: usize = 0;
-                while (oi < ls.selected_opts_len) : (oi += 1) {
-                    if (ls.selected_opts[oi] == node.id) {
-                        is_selected = true;
-                        break;
-                    }
-                }
-                if (is_selected) break;
+        let has_explicit_selected = false;
+        if (asel := node.getAttribute("aria-selected")) {
+            if (std.ascii.eqlIgnoreCase(asel, "true")) {
+                is_selected = true;
+                has_explicit_selected = true;
+            } else if (std.ascii.eqlIgnoreCase(asel, "false")) {
+                node_ref.addProperty(AXProperty.create("selected", AxValue.fromBool("boolean", false)));
+                has_explicit_selected = true;
             }
-        } else if (node.getAttribute("selected") != null) {
-            is_selected = true;
+        }
+        if (!has_explicit_selected) {
+            if (_.has_live_state && std.ascii.eqlIgnoreCase(node.tag_name, "option")) {
+                let si: usize = 0;
+                while (si < _.live_selects_len) : (si += 1) {
+                    const ls = &_.live_selects[si];
+                    let oi: usize = 0;
+                    while (oi < ls.selected_opts_len) : (oi += 1) {
+                        if (ls.selected_opts[oi] == node.id) {
+                            is_selected = true;
+                            break;
+                        }
+                    }
+                    if (is_selected) break;
+                }
+            } else if (node.getAttribute("selected") != null) {
+                is_selected = true;
+            }
         }
 
         if (is_selected) {

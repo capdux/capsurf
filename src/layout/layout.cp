@@ -1842,6 +1842,88 @@ pub struct LayoutTree {
         return parent_id;
     }
 
+    static fn findShadowHostForSlot(doc: *const Document, slot_id: NodeId): NodeId {
+        if (slot_id == NULL_NODE || @as(usize, slot_id) >= doc.nodes.items.len) return NULL_NODE;
+        let cur = doc.nodes.items[@as(usize, slot_id)].parent;
+        let guard: usize = 0;
+        while (cur != NULL_NODE && @as(usize, cur) < doc.nodes.items.len && guard < 128) : (guard += 1) {
+            const n = &doc.nodes.items[@as(usize, cur)];
+            if (n.node_type == NodeType.Document && std.mem.eql(u8, n.tag_name, "#shadow-root")) {
+                return n.parent;
+            }
+            cur = n.parent;
+        }
+        return NULL_NODE;
+    }
+
+    static fn appendSlottedOrFallback(
+        doc: *const Document,
+        alloc: std.mem.Allocator,
+        slot_id: NodeId,
+        out: *std.ArrayListUnmanaged(NodeId),
+        depth: usize,
+    ) {
+        if (depth > 8 || slot_id == NULL_NODE || @as(usize, slot_id) >= doc.nodes.items.len) return;
+        const slot_node = &doc.nodes.items[@as(usize, slot_id)];
+        const host_id = LayoutTree.findShadowHostForSlot(doc, slot_id);
+        let matched: usize = 0;
+        if (host_id != NULL_NODE && @as(usize, host_id) < doc.nodes.items.len) {
+            const slot_name = slot_node.getAttribute("name") orelse "";
+            let lc = doc.nodes.items[@as(usize, host_id)].first_child;
+            while (lc != NULL_NODE && @as(usize, lc) < doc.nodes.items.len) {
+                const lnode = &doc.nodes.items[@as(usize, lc)];
+                let matches = false;
+                if (lnode.node_type == NodeType.Element) {
+                    const target_slot = lnode.getAttribute("slot") orelse "";
+                    matches = std.mem.eql(u8, target_slot, slot_name);
+                } else if (lnode.node_type == NodeType.Text) {
+                    matches = (slot_name.len == 0);
+                }
+                if (matches) {
+                    if (lnode.node_type == NodeType.Element && lnode.hasTag("slot")) {
+                        LayoutTree.appendSlottedOrFallback(doc, alloc, lc, out, depth + 1);
+                    } else {
+                        out.append(alloc, lc) catch {};
+                    }
+                    matched += 1;
+                }
+                lc = lnode.next_sibling;
+            }
+        }
+        if (matched == 0) {
+            let fc = slot_node.first_child;
+            while (fc != NULL_NODE && @as(usize, fc) < doc.nodes.items.len) {
+                const fnode = &doc.nodes.items[@as(usize, fc)];
+                if (fnode.node_type == NodeType.Element && fnode.hasTag("slot")) {
+                    LayoutTree.appendSlottedOrFallback(doc, alloc, fc, out, depth + 1);
+                } else {
+                    out.append(alloc, fc) catch {};
+                }
+                fc = fnode.next_sibling;
+            }
+        }
+    }
+
+    static fn collectEffectiveChildren(
+        doc: *const Document,
+        alloc: std.mem.Allocator,
+        parent_id: NodeId,
+        out: *std.ArrayListUnmanaged(NodeId),
+    ) {
+        const eff = LayoutTree.effectiveContentParent(doc, parent_id);
+        if (eff == NULL_NODE || @as(usize, eff) >= doc.nodes.items.len) return;
+        let ch = doc.nodes.items[@as(usize, eff)].first_child;
+        while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+            const cnode = &doc.nodes.items[@as(usize, ch)];
+            if (cnode.node_type == NodeType.Element && cnode.hasTag("slot")) {
+                LayoutTree.appendSlottedOrFallback(doc, alloc, ch, out, 0);
+            } else {
+                out.append(alloc, ch) catch {};
+            }
+            ch = cnode.next_sibling;
+        }
+    }
+
     fn shiftSubtree(*_, doc: *const Document, node_id: NodeId, dx: f32, dy: f32) {
         if (node_id == NULL_NODE || @as(usize, node_id) >= _.boxes.items.len) return;
         if (dx == 0.0 && dy == 0.0) return;
@@ -3214,6 +3296,15 @@ pub struct LayoutTree {
             prev_ws.* = false;
             return;
         }
+        if (node.hasTag("slot")) {
+            let slot_kids: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
+            defer slot_kids.deinit(_.allocator);
+            LayoutTree.appendSlottedOrFallback(doc, _.allocator, node_id, &slot_kids, 0);
+            for (sk of slot_kids.items) {
+                _.collectInlineItems(doc, styles, sk, node_id, content_x, cursor_y, content_w, content_h, child_h_definite, items, wrappers, prev_ws);
+            }
+            return;
+        }
         // Non-replaced display: inline wrapper
         wrappers.append(_.allocator, node_id) catch {};
         if (cstyle.has_before_content && cstyle.before_content_len > 0) {
@@ -3628,30 +3719,34 @@ pub struct LayoutTree {
         let has_prev_block_mb: bool = false;
         let has_inflow_before_first_block: bool = false;
 
-        let child = doc.nodes.items[@as(usize, LayoutTree.effectiveContentParent(doc, parent_id))].first_child;
-        while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
+        let eff_children: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
+        defer eff_children.deinit(_.allocator);
+        LayoutTree.collectEffectiveChildren(doc, _.allocator, parent_id, &eff_children);
+
+        let ci: usize = 0;
+        while (ci < eff_children.items.len) {
+            const child = eff_children.items[ci];
             const cnode = &doc.nodes.items[@as(usize, child)];
             if (cnode.node_type == NodeType.Element) {
                 const cstyle = &styles[@as(usize, child)];
                 if (cstyle.display.isNone()) {
                     _.boxes.items[@as(usize, child)].rect = Rect.zero();
-                    child = cnode.next_sibling;
+                    ci += 1;
                     continue;
                 }
                 if (LayoutTree.isBlockLevelInFlow(cnode, cstyle)) {
                     if (cstyle.display.isTableInternal()) {
                         let run: [64]NodeId = [NULL_NODE; 64];
                         let run_count: usize = 0;
-                        let scan = child;
-                        let last_consumed = child;
-                        while (scan != NULL_NODE && @as(usize, scan) < doc.nodes.items.len) {
+                        let scan_i: usize = ci;
+                        while (scan_i < eff_children.items.len) {
+                            const scan = eff_children.items[scan_i];
                             const sn = &doc.nodes.items[@as(usize, scan)];
                             if (sn.node_type == NodeType.Element) {
                                 const sst = &styles[@as(usize, scan)];
                                 if (sst.display.isNone()) {
                                     _.boxes.items[@as(usize, scan)].rect = Rect.zero();
-                                    last_consumed = scan;
-                                    scan = sn.next_sibling;
+                                    scan_i += 1;
                                     continue;
                                 }
                                 if (!sst.display.isTableInternal()) break;
@@ -3659,19 +3754,18 @@ pub struct LayoutTree {
                                     run[run_count] = scan;
                                     run_count += 1;
                                 }
-                                last_consumed = scan;
                             } else if (sn.node_type == NodeType.Text) {
                                 const trimmed = std.mem.trim(u8, sn.text_content, " \t\r\n");
                                 if (trimmed.len > 0) break;
                             }
-                            scan = sn.next_sibling;
+                            scan_i += 1;
                         }
                         const dims = _.layoutTableCore(doc, styles, NULL_NODE, null, run[0..run_count], content_x, cursor_y, content_w);
                         cursor_y += dims[1];
                         if (content_x + dims[0] > max_child_right) {
                             max_child_right = content_x + dims[0];
                         }
-                        child = doc.nodes.items[@as(usize, last_consumed)].next_sibling;
+                        ci = scan_i;
                         continue;
                     }
 
@@ -3735,7 +3829,7 @@ pub struct LayoutTree {
                     if (cr > max_child_right) {
                         max_child_right = cr;
                     }
-                    child = cnode.next_sibling;
+                    ci += 1;
                     continue;
                 }
             }
@@ -3748,8 +3842,9 @@ pub struct LayoutTree {
 
             const run_start_y = cursor_y;
             let prev_ws = true;
-            let scan = child;
-            while (scan != NULL_NODE && @as(usize, scan) < doc.nodes.items.len) {
+            let scan_i: usize = ci;
+            while (scan_i < eff_children.items.len) {
+                const scan = eff_children.items[scan_i];
                 const sn = &doc.nodes.items[@as(usize, scan)];
                 if (sn.node_type == NodeType.Element) {
                     const sst = &styles[@as(usize, scan)];
@@ -3758,9 +3853,9 @@ pub struct LayoutTree {
                     }
                 }
                 _.collectInlineItems(doc, styles, scan, parent_id, content_x, cursor_y, content_w, content_h, child_h_definite, &items, &wrappers, &prev_ws);
-                scan = sn.next_sibling;
+                scan_i += 1;
             }
-            child = scan;
+            ci = scan_i;
 
             // Break items into lines and flush each line
             let line_start: usize = 0;
@@ -4055,8 +4150,11 @@ pub struct LayoutTree {
         let abs_children: [32]NodeId = [NULL_NODE; 32];
         let abs_count: usize = 0;
 
-        let child = doc.nodes.items[@as(usize, LayoutTree.effectiveContentParent(doc, parent_id))].first_child;
-        while (child != NULL_NODE) {
+        let eff_grid_children: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
+        defer eff_grid_children.deinit(_.allocator);
+        LayoutTree.collectEffectiveChildren(doc, _.allocator, parent_id, &eff_grid_children);
+
+        for (child of eff_grid_children.items) {
             const cnode = &doc.nodes.items[@as(usize, child)];
             if (cnode.node_type == NodeType.Element) {
                 const cstyle = &styles[@as(usize, child)];
@@ -4169,7 +4267,6 @@ pub struct LayoutTree {
                     }
                 }
             }
-            child = cnode.next_sibling;
         }
 
         // Calculate total grid height
@@ -4347,8 +4444,11 @@ pub struct LayoutTree {
         let abs_children: [16]NodeId = [NULL_NODE; 16];
         let abs_count: usize = 0;
 
-        let child = doc.nodes.items[@as(usize, LayoutTree.effectiveContentParent(doc, parent_id))].first_child;
-        while (child != NULL_NODE) {
+        let eff_grid_children: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
+        defer eff_grid_children.deinit(_.allocator);
+        LayoutTree.collectEffectiveChildren(doc, _.allocator, parent_id, &eff_grid_children);
+
+        for (child of eff_grid_children.items) {
             const cnode = &doc.nodes.items[@as(usize, child)];
             if (cnode.node_type == NodeType.Element) {
                 const cstyle = &styles[@as(usize, child)];
@@ -4434,7 +4534,6 @@ pub struct LayoutTree {
                     item_count += 1;
                 }
             }
-            child = cnode.next_sibling;
         }
 
         if (item_count == 0) {

@@ -3869,3 +3869,7 @@
 - **XHR/302 重定向链与 204 空响应体积对齐**：`sessionSyncXhrHook` 在 `network_enabled`（即使未开 `Fetch`）下发射 `Network.requestWillBeSent`/`responseReceived`/`loadingFinished`；`pumpAsyncHttpFetches` 追踪 `301/302/303/307/308` 并附带 `redirectResponse`；`wrappedFetch` 对 `204/205/304` 传入 `null` body 避免 QuickJS `TypeError`。
 - **Navigation API (`window.navigation`) 与同文档拦截**：在 `window.js` 实例化 `navigation` 与 `NavigateEvent`，在 `handleLocationNavigate` 触发 `navigate` 事件并支持 `e.intercept({ handler })`，阻止跨文档重加载。
 - **DedicatedWorker 初始化日志缓冲与多槽位自动附着**：Worker 创建与同步 `JS_Eval` 早于客户端 `Runtime.enable`，在 `DedicatedWorkerEntry` 中暂存初始 `Runtime.consoleAPICalled`/`exceptionThrown`，待 `Runtime.enable` 到达时刷出，并将 `serverWorkerContextHook` 对齐到 `getBrowserTargetRegistry()`。
+
+### Phase 995 (2026-12-02)
+- **Shadow DOM `<slot>` 分布布局**：`layout.cp` 此前直接遍历 `<slot>` 的默认子节点而忽略 ShadowHost 下带匹配 `slot="..."` 的 light DOM 节点；通过 `collectEffectiveChildren` 展开 `<slot>` 分布列表并接入 inline/block/flex/grid 四大布局路径，解决 slotted 元素 `0x0` 盒模型问题。
+- **AXTree 状态属性补全与 `aria.cp` 边界定位**：`accessibility.cp` 补齐 `selected`/`disabled`/`required`/`readonly` 后，`Accessibility.getFullAXTree` 已完整输出状态属性；剩余 `to_match_aria_snapshot` 格式化差异已通过 `task-capsurf-20261202-pw-aria-snapshot-attrs` 交由 `cp_agy` 修复。

@@ -4938,3 +4938,9 @@
 - `test/pw/cp/batch12/test_locator_convenience.cp`：修复 `free(text)` Use-After-Free，使 `pw/batch12` 达成 **40/40 (100% PASS)**。
 - 验收 `cp_agy` 5 条上游工单并 `ack`：`pw/batch20` **47/51**（`locator_misc_2` **16/16**、`locator_query` **23/24**）、`pw/batch27` **61/62**（`locator_frame` **22/22**）、`pw/batch16` **37/59**（`selectors_frame` **15/15**、`selectors_get_by` **18/18**）、`pw/batch13` **39/42**（`elementhandle_click` **9/9**、`elementhandle_misc` **10/10**）。
 - `GEMINI.md`、`test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：固化第 11.26 节自审计规则并同步更新实测基线与日志。
+
+### Phase 995 (2026-12-02)
+- `src/layout/layout.cp`：新增 `findShadowHostForSlot`、`appendSlottedOrFallback`、`collectEffectiveChildren`，支持 Shadow DOM `<slot>` 分布节点布局，使 `pw/batch29` `page_click` `should click into shadow root with slotted div` 转绿（`page_click` **30/34**，批次 **56/62**）。
+- `src/cdp/accessibility.cp`：`populateProperties` 补齐 `aria-selected`、`aria-disabled`、`aria-required`、`aria-readonly` 提取至 `Accessibility.getFullAXTree`。
+- 验收 `cp_agy` 3 条上游工单并 `ack`：`pw/batch27` **62/62 (100% PASS)**、`pw/batch20` **48/51**（`locator_query` **24/24**）、`pw/batch13` **41/42**、`pw/batch21` **26/69**（`page_evaluate_handle` **9/11**），并实测 `pw/batch24` **23/36**（`expect_with_snapshot` **14/14**）。
+- `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md`：同步更新实测基线与日志。
