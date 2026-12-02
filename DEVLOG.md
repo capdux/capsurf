@@ -4071,3 +4071,6 @@
 
 ### Phase 1039: Flexbox `::first-letter`/平衡换行校验与替换元素 `300x150` 兜底
 - **Flex/Sizing 与 Events 收尾**：通过禁用 Flex/Grid `::first-letter`、补全主文档替换元素 `300x150` 默认框与 `flex-wrap`/`flex-line-count` 校验，并连带验证 `AddEventListenerOptions-signal` 与 `Event-dispatch-detached-input-and-change`，单轮新增 6 项 100% PASS（+ `Event-dispatch-throwing` 1/2）。
+
+### Phase 1040: CSS Grid `repeat(...)` 简写拦截与 `grid-lanes` 属性全绿
+- **`grid-shorthand-serialization` & `grid-lanes` 6/6 全绿**：将 `grid` 简写与 `grid-template-areas` 共存校验从仅拦截 `repeat(auto-fill/fit)` 收紧为拦截所有 `repeat(...)`，并补全 `flow-tolerance`、`grid-lanes-direction`、`grid-lanes-pack` 校验、排序序列化与计算期非负求值，6 项 WPT 用例一次全绿。

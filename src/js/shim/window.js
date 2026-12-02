@@ -11029,6 +11029,16 @@ function installWindow(global) {
         }
       }
     }
+    if (computedMap.has("flow-tolerance")) {
+      const ft = String(computedMap.get("flow-tolerance") || "").trim();
+      const ftLow = ft.toLowerCase();
+      if (ftLow === "normal" || ftLow === "infinite") {
+        computedMap.set("flow-tolerance", ftLow);
+      } else if (!ft.includes("%")) {
+        const px = evalCssLengthExpr(ft, null, computedMap.get("font-size") ? (evalCssLengthExpr(computedMap.get("font-size"), 16, 16) || 16) : 16);
+        if (px !== null && isFinite(px)) computedMap.set("flow-tolerance", formatCssPx(Math.max(0, px)));
+      }
+    }
     if (normalizedPseudo) {
       const pFontSize = evalCssLengthExpr(computedMap.get("font-size") || "16px", 16, 16) || 16;
       for (const smProp of ["scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"]) {
@@ -13785,6 +13795,9 @@ function installWindow(global) {
       ["grid-auto-columns", "auto"],
       ["grid-auto-flow", "row"],
       ["grid-auto-rows", "auto"],
+      ["flow-tolerance", "normal"],
+      ["grid-lanes-direction", "normal"],
+      ["grid-lanes-pack", "normal"],
       ["grid-column-end", "auto"],
       ["grid-column-start", "auto"],
       ["grid-row-end", "auto"],

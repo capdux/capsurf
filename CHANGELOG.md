@@ -5192,3 +5192,8 @@
 - `src/js/shim/cssom.js`: 补齐 `flex-wrap`（含 `balance` 组合校验）与 `flex-line-count` CSSOM 校验。
 - `src/js/shim/node-base.js`: `hitWalk` 对 flex/grid 容器按 `order` 升序排列子节点。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 292 chunks。
+
+## Phase 1040 (2026-12-03)
+- `src/js/shim/cssom.js`: `parseGridTemplateShorthand` 与三处 `grid-template` 序列化放宽为拦截所有 `repeat(...)`；新增 `flow-tolerance`、`grid-lanes-direction`、`grid-lanes-pack` 校验与规范化序列化。
+- `src/js/shim/window.js`: `DEFAULT_COMPUTED_STYLE_ENTRIES` 补充 `flow-tolerance`/`grid-lanes-direction`/`grid-lanes-pack` 默认值，并在 `applyUsedValuesToComputedMap` 中对 `flow-tolerance` 执行非负像素求值。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 292 chunks。

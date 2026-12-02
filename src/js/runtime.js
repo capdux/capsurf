@@ -5239,7 +5239,7 @@
       "contain-intrinsic-width", "container", "container-name", "container-type", "content",
       "content-visibility", "continue", "counter-increment", "counter-reset", "counter-set", "cursor",
       "direction", "display", "dominant-baseline", "empty-cells", "field-sizing", "filter", "flex", "flex-basis", "flex-direction", "flood-color",
-      "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family",
+      "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "flow-tolerance", "font", "font-family",
       "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing", "font-palette",
       "font-size", "font-size-adjust", "font-stretch", "font-style", "font-synthesis",
       "font-synthesis-position", "font-synthesis-small-caps", "font-synthesis-style", "font-synthesis-weight",
@@ -5248,7 +5248,7 @@
       "font-variation-settings", "font-weight", "font-width", "font-display", "forced-color-adjust", "gap",
       "grid", "grid-area", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows",
       "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap",
-      "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template",
+      "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-lanes-direction", "grid-lanes-pack", "grid-template",
       "grid-template-areas", "grid-template-columns", "grid-template-rows", "hanging-punctuation", "height",
       "hyphenate-character", "hyphenate-limit-chars", "hyphens", "image-orientation", "image-rendering", "image-resolution",
       "initial-letter", "inline-size", "inset", "inset-block", "inset-block-end", "inset-block-start",
@@ -6095,7 +6095,7 @@
       let colsN = "none";
       if (slashParts.length === 2) {
         const colStr = slashParts[1];
-        if (!colStr || colStr.toLowerCase() === "none" || /repeat\(\s*auto-(?:fill|fit)\b/i.test(colStr)) return null;
+        if (!colStr || colStr.toLowerCase() === "none" || /repeat\(/i.test(colStr)) return null;
         if (!isValidCssValue("grid-template-columns", colStr)) return null;
         colsN = normalizeCssSpecifiedValue("grid-template-columns", colStr);
         if (colsN === "0" || colsN === "+0" || colsN === "-0") colsN = "0px";
@@ -6483,6 +6483,7 @@
         "text-decoration-skip-ink": ["auto", "none", "all"],
         "flex-direction": ["row", "row-reverse", "column", "column-reverse"],
         "flex-wrap": ["nowrap", "wrap", "wrap-reverse"],
+        "grid-lanes-pack": ["normal", "dense"],
         "column-fill": ["auto", "balance", "balance-all"],
         "column-span": ["none", "all"],
         "column-rule-style": ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"],
@@ -6546,6 +6547,27 @@
       }
       if (prop === "flex-line-count") {
         return vLower === "none" || /^[1-9][0-9]*$/.test(vLower);
+      }
+      if (prop === "grid-lanes-direction") {
+        const toks = vLower.split(/\s+/).filter(Boolean);
+        if (toks.length === 1 && toks[0] === "normal") return true;
+        let hasAxis = false, hasFill = false, hasTrack = false;
+        for (let i = 0; i < toks.length; i++) {
+          const tk = toks[i];
+          if (tk === "row" || tk === "column") {
+            if (hasAxis) return false;
+            hasAxis = true;
+          } else if (tk === "fill-reverse") {
+            if (hasFill) return false;
+            hasFill = true;
+          } else if (tk === "track-reverse") {
+            if (hasTrack) return false;
+            hasTrack = true;
+          } else {
+            return false;
+          }
+        }
+        return toks.length > 0;
       }
       if (prop === "pointer-events" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_pointer_events === "function") return globalThis.__capsurf_is_valid_css_pointer_events(vLower);
       if (prop === "user-select" && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_user_select === "function") return globalThis.__capsurf_is_valid_css_user_select(vLower);
@@ -6839,6 +6861,13 @@
         const t = toks[0];
         if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
         return /^\+?[1-9]\d*$/.test(t);
+      }
+      if (prop === "flow-tolerance") {
+        const toks = splitCssTokens(vLower);
+        if (toks.length !== 1) return false;
+        const t = toks[0];
+        if (t === "normal" || t === "infinite") return true;
+        return isValidLenPct(t, false);
       }
       if (prop === "grid-template-columns" || prop === "grid-template-rows") {
         const splitGridTokens = (str) => {
@@ -10879,6 +10908,23 @@
         }
         return out.join(", ");
       }
+      if (key === "flow-tolerance") {
+        const low = s.toLowerCase();
+        if (low === "normal" || low === "infinite") return low;
+        if (/^[+-]?(?:0(?:\.0+)?|\.0+)$/.test(low)) return "0px";
+        return canonicalizeCalcToken(s);
+      }
+      if (key === "grid-lanes-direction") {
+        const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
+        if (toks.length === 1 && toks[0] === "normal") return "normal";
+        let axis = "", fill = "", track = "";
+        for (let i = 0; i < toks.length; i++) {
+          if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
+          else if (toks[i] === "fill-reverse") fill = "fill-reverse";
+          else if (toks[i] === "track-reverse") track = "track-reverse";
+        }
+        return [axis, fill, track].filter(Boolean).join(" ");
+      }
       if (key === "font-variation-settings") {
         if (s.toLowerCase() === "normal") return "normal";
         const items = splitTopLevelComma(s);
@@ -10899,6 +10945,23 @@
           out.push(tag + " " + num);
         }
         return out.join(", ");
+      }
+      if (key === "flow-tolerance") {
+        const low = s.toLowerCase();
+        if (low === "normal" || low === "infinite") return low;
+        if (/^[+-]?(?:0(?:\.0+)?|\.0+)$/.test(low)) return "0px";
+        return canonicalizeCalcToken(s);
+      }
+      if (key === "grid-lanes-direction") {
+        const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
+        if (toks.length === 1 && toks[0] === "normal") return "normal";
+        let axis = "", fill = "", track = "";
+        for (let i = 0; i < toks.length; i++) {
+          if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
+          else if (toks[i] === "fill-reverse") fill = "fill-reverse";
+          else if (toks[i] === "track-reverse") track = "track-reverse";
+        }
+        return [axis, fill, track].filter(Boolean).join(" ");
       }
       if (key === "font-variant-alternates") {
         const FVA_ORDER = ["stylistic", "historical-forms", "styleset", "character-variant", "swash", "ornaments", "annotation"];
@@ -11141,7 +11204,7 @@
           if (r === "none" && c === "none") return "none";
           return r + " / " + c;
         }
-        if (r === "none" || /repeat\(/i.test(r) || /repeat\(\s*auto-(?:fill|fit)\b/i.test(c)) return "";
+        if (r === "none" || /repeat\(/i.test(r) || /repeat\(/i.test(c)) return "";
         const aToks = splitCssTokens(a);
         const rToks = [];
         let rc = "", rp = 0, rb = 0;
@@ -13041,7 +13104,7 @@
           if (r === "none" && c === "none") return "none";
           return r + " / " + c;
         }
-        if (r === "none" || /repeat\(/i.test(r) || /repeat\(\s*auto-(?:fill|fit)\b/i.test(c)) return "";
+        if (r === "none" || /repeat\(/i.test(r) || /repeat\(/i.test(c)) return "";
         const aToks = splitCssTokens(a);
         const rToks = [];
         let rc = "", rp = 0, rb = 0;
@@ -13741,7 +13804,7 @@
           if (r === "none" && c === "none") return "none";
           return r + " / " + c;
         }
-        if (r === "none" || /repeat\(/i.test(r) || /repeat\(\s*auto-(?:fill|fit)\b/i.test(c)) return "";
+        if (r === "none" || /repeat\(/i.test(r) || /repeat\(/i.test(c)) return "";
         const aToks = splitCssTokens(a);
         const rToks = [];
         let rc = "", rp = 0, rb = 0;
@@ -13867,6 +13930,23 @@
           out.push(parts.length > 0 ? parts.join(" ") : "none");
         }
         return out.join(", ");
+      }
+      if (key === "flow-tolerance") {
+        const low = s.toLowerCase();
+        if (low === "normal" || low === "infinite") return low;
+        if (/^[+-]?(?:0(?:\.0+)?|\.0+)$/.test(low)) return "0px";
+        return canonicalizeCalcToken(s);
+      }
+      if (key === "grid-lanes-direction") {
+        const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
+        if (toks.length === 1 && toks[0] === "normal") return "normal";
+        let axis = "", fill = "", track = "";
+        for (let i = 0; i < toks.length; i++) {
+          if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
+          else if (toks[i] === "fill-reverse") fill = "fill-reverse";
+          else if (toks[i] === "track-reverse") track = "track-reverse";
+        }
+        return [axis, fill, track].filter(Boolean).join(" ");
       }
       if (key === "container") {
         return vals[1] === "normal" ? vals[0] : (vals[0] + " / " + vals[1]);
@@ -14056,6 +14136,23 @@
         }
         return out.join(", ");
       }
+      if (key === "flow-tolerance") {
+        const low = s.toLowerCase();
+        if (low === "normal" || low === "infinite") return low;
+        if (/^[+-]?(?:0(?:\.0+)?|\.0+)$/.test(low)) return "0px";
+        return canonicalizeCalcToken(s);
+      }
+      if (key === "grid-lanes-direction") {
+        const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
+        if (toks.length === 1 && toks[0] === "normal") return "normal";
+        let axis = "", fill = "", track = "";
+        for (let i = 0; i < toks.length; i++) {
+          if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
+          else if (toks[i] === "fill-reverse") fill = "fill-reverse";
+          else if (toks[i] === "track-reverse") track = "track-reverse";
+        }
+        return [axis, fill, track].filter(Boolean).join(" ");
+      }
       if (key === "transition") {
         const pArr = splitTopLevelComma(vals[0]), dArr = splitTopLevelComma(vals[1]), tArr = splitTopLevelComma(vals[2]), dlArr = splitTopLevelComma(vals[3]), bArr = splitTopLevelComma(vals[4]);
         const n = pArr.length;
@@ -14072,6 +14169,23 @@
           out.push(parts.length > 0 ? parts.join(" ") : "all");
         }
         return out.join(", ");
+      }
+      if (key === "flow-tolerance") {
+        const low = s.toLowerCase();
+        if (low === "normal" || low === "infinite") return low;
+        if (/^[+-]?(?:0(?:\.0+)?|\.0+)$/.test(low)) return "0px";
+        return canonicalizeCalcToken(s);
+      }
+      if (key === "grid-lanes-direction") {
+        const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
+        if (toks.length === 1 && toks[0] === "normal") return "normal";
+        let axis = "", fill = "", track = "";
+        for (let i = 0; i < toks.length; i++) {
+          if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
+          else if (toks[i] === "fill-reverse") fill = "fill-reverse";
+          else if (toks[i] === "track-reverse") track = "track-reverse";
+        }
+        return [axis, fill, track].filter(Boolean).join(" ");
       }
       if (key === "white-space") {
         return normalizeCssSpecifiedValue("white-space", vals[0] + " " + vals[1]);
@@ -64494,6 +64608,16 @@
           }
         }
       }
+      if (computedMap.has("flow-tolerance")) {
+        const ft = String(computedMap.get("flow-tolerance") || "").trim();
+        const ftLow = ft.toLowerCase();
+        if (ftLow === "normal" || ftLow === "infinite") {
+          computedMap.set("flow-tolerance", ftLow);
+        } else if (!ft.includes("%")) {
+          const px = evalCssLengthExpr(ft, null, computedMap.get("font-size") ? (evalCssLengthExpr(computedMap.get("font-size"), 16, 16) || 16) : 16);
+          if (px !== null && isFinite(px)) computedMap.set("flow-tolerance", formatCssPx(Math.max(0, px)));
+        }
+      }
       if (normalizedPseudo) {
         const pFontSize = evalCssLengthExpr(computedMap.get("font-size") || "16px", 16, 16) || 16;
         for (const smProp of ["scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"]) {
@@ -67250,6 +67374,9 @@
         ["grid-auto-columns", "auto"],
         ["grid-auto-flow", "row"],
         ["grid-auto-rows", "auto"],
+        ["flow-tolerance", "normal"],
+        ["grid-lanes-direction", "normal"],
+        ["grid-lanes-pack", "normal"],
         ["grid-column-end", "auto"],
         ["grid-column-start", "auto"],
         ["grid-row-end", "auto"],
