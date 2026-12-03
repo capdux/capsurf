@@ -5284,3 +5284,7 @@
 
 ## Phase 1060 (2026-12-03)
 - `/data/dev/cp/packages/taffy/src/{style,flexbox,grid}.cp`: 1:1 补齐 Flexbox §9.9.1 固有主轴反推、`flex-wrap: balance` DP 均衡换行、交叉轴 auto margin、`position: relative` 偏移、RTL Grid 镜像、`DetailedGridInfo`、`AutoRepeatStrategy`、`ItemBatcher`、§11.6 `maximizeTracks` / §11.8 `stretchAutoTracks` 及 `Contain`/`Position.Static|Fixed|Sticky`；7 大核心迁移模块纯代码小计达 **9,940 / 9,902 = 100.4%**，全部外部 `cap run` 回归全绿。
+
+## Phase 1061 (2026-12-04)
+- `/data/dev/cp/packages/taffy/src/{traits,tree,index}.cp`: 1:1 补齐 `vendor/taffy/src/tree/traits.rs` 全部 10 项 CP 原生 `pub trait` 抽象（`TraversePartialTree`/`TraverseTree`/`LayoutPartialTree`/`LayoutContainingBlock`/`CacheTree`/`RoundTree`/`PrintTree`/`LayoutFlexboxContainer`/`LayoutGridContainer`/`LayoutBlockContainer`）+ `LayoutPartialTreeExt` 辅助函数 + `roundLayoutTree` 累计像素网格取整 + `formatLayoutTree`，并在 `TaffyTree` 完成全部方法实现。
+- `test/unit/layout/test_taffy_traits.cp`: 新增 CapSurf 外部运行期验证测试（`measureChildSize` / `measureChildSizeBoth` / `performChildLayout` / `roundLayoutTree` / `formatLayoutTree` 1/1 PASS, 836ms）。

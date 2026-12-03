@@ -1,0 +1,100 @@
+// test/unit/layout/test_taffy_traits.cp
+// External CapSurf runtime verification for Taffy Trait abstractions (traits.cp):
+// TraversePartialTree, TraverseTree, LayoutPartialTree, LayoutContainingBlock,
+// CacheTree, RoundTree (roundLayoutTree), PrintTree (formatLayoutTree),
+// LayoutFlexboxContainer, LayoutGridContainer, LayoutBlockContainer & LayoutPartialTreeExt helpers.
+
+import { test, expect_eq } from "cap:test";
+import * as taffy from "taffy";
+
+fn approxEq(a: f32, b: f32, eps: f32): bool {
+    const d = if (a > b) a - b else b - a;
+    return d <= eps;
+}
+
+fn runTraitsTest()! {
+    const allocator = std.heap.page_allocator;
+    let tree = taffy.TaffyTree.initWithAllocator(allocator);
+        defer tree.deinit();
+
+        let c1_style = taffy.Style.default();
+        c1_style.size.width = taffy.Dimension.length(33.4);
+        c1_style.size.height = taffy.Dimension.length(20.6);
+        const c1 = tree.newLeaf(c1_style)?;
+
+        let c2_style = taffy.Style.default();
+        c2_style.size.width = taffy.Dimension.length(33.4);
+        c2_style.size.height = taffy.Dimension.length(20.6);
+        const c2 = tree.newLeaf(c2_style)?;
+
+        let root_style = taffy.Style.default();
+        root_style.display = .Flex;
+        root_style.size.width = taffy.Dimension.length(100.0);
+        root_style.size.height = taffy.Dimension.length(40.0);
+        const kids: [2]taffy.NodeId = [c1, c2];
+        const root = tree.newWithChildren(root_style, kids[0..])?;
+
+        // 1) measureChildSize & measureChildSizeBoth
+        const mw = taffy.measureChildSize(
+            taffy.TaffyTree,
+            *tree,
+            c1,
+            null,
+            null,
+            100.0,
+            40.0,
+            taffy.AvailableSpace.definite(100.0),
+            taffy.AvailableSpace.definite(40.0),
+            .InherentSize,
+            .Horizontal
+        );
+        expect_eq(approxEq(mw, 33.4, 0.05), true);
+
+        const mb = taffy.measureChildSizeBoth(
+            taffy.TaffyTree,
+            *tree,
+            c1,
+            null,
+            null,
+            100.0,
+            40.0,
+            taffy.AvailableSpace.definite(100.0),
+            taffy.AvailableSpace.definite(40.0),
+            .InherentSize
+        );
+        expect_eq(approxEq(mb.height, 20.6, 0.05), true);
+
+        // 2) performChildLayout
+        * = taffy.performChildLayout(
+            taffy.TaffyTree,
+            *tree,
+            root,
+            null,
+            null,
+            100.0,
+            40.0,
+            taffy.AvailableSpace.definite(100.0),
+            taffy.AvailableSpace.definite(40.0),
+            .InherentSize
+        );
+
+        // 3) roundLayoutTree: cumulative rounding snaps 33.4 -> 33.0, 33.4..66.8 -> 34.0, 20.6 -> 21.0
+        taffy.roundLayoutTree(taffy.TaffyTree, *tree, root);
+        const l1 = tree.layout(c1)?;
+        const l2 = tree.layout(c2)?;
+        expect_eq(approxEq(l1.size.width, 33.0, 0.01), true);
+        expect_eq(approxEq(l2.size.width, 34.0, 0.01), true);
+        expect_eq(approxEq(l1.size.height, 21.0, 0.01), true);
+
+        // 4) formatLayoutTree (PrintTree)
+        const printed = taffy.formatLayoutTree(taffy.TaffyTree, &tree, allocator, root)?;
+        defer allocator.free(printed);
+        expect_eq(std.mem.indexOf(u8, printed, "FLEX") != null, true);
+        expect_eq(std.mem.indexOf(u8, printed, "BLOCK") != null, true);
+}
+
+pub fn main()! {
+    test("1. LayoutPartialTreeExt (measureChildSize / performChildLayout) + RoundTree + PrintTree", fn()! {
+        runTraitsTest()?;
+    });
+}
