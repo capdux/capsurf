@@ -4093,3 +4093,8 @@
 - **薄协议适配统一内核**：`webdriver_adapter.cp` 直接把 W3C WebDriver BiDi（`session.*`、`browsingContext.*`、`capsurf.dump`）与 Classic（`/status`、`/session`、`/title`、`/source`）映射到 `PageActor.handleCommand`，与 Beam Actor 邮箱、CDP、CLI 共享同一套 DOM/语义树/按需布局内核。
 - **百万 Agent 内存治理**：`parkable_image.cp` 采用纯 CP SIMD `Lz4Block`（规避 Debug 模式 `libz-ng` 初始化风险），在保持零 C-FFI 的同时对闲置图像实现 ~3.4x 压缩停放。
 - **CP 生态 6 包全绿验收接入**：`taffy`、`html2md`、`web-streams`、`indexeddb`、`urlpattern` 及增强后的 `cap:url`/`cap:gfx`/`cap:pdf` 已全部通过本地测试并接入 `cap.json`，为后续替换手写布局/渲染/WebAPI 垫片铺平道路。
+
+## Phase 1050 (2026-12-03): 语义树 1:1 深化、官方 `@cap/html2md` 替换、真实 `.wpt/` 同进程压测与 RFC 6265 Profile 存储
+- **WPT 同进程提速验证**：`wpt_native_runner.cp` 直读本地 `test/wpt/.wpt/` 并自动映射外部 `<script src>`，Debug 模式下 10 文件 163 subtests 仅耗时 2.9s（290ms/文件），验证了摆脱外部进程与 WebSocket 往返的 10×+ 提速路径。
+- **跨工程 modular 联调排障**：通过 CapSurf 外部 `cap run` 联调及时捕获 `@cap/html2md`（`pub class` -> `pub struct`，已修复验证）与 `@cap/taffy`（4 处 modular 降级，已提单 `pkg-taffy-ext-modular`）的外部引用边界问题。
+- **AI 语义树与官方 Markdown 贯通**：`bin_dev` 实测 `fetch --dump semantic_tree_text` 准确输出 `[level=1]`、`[required]`、`[description=...]`、`[disabled]` 并屏蔽 `inert` 子树；`fetch --dump markdown` 已由官方 4,639 行 `@cap/html2md` 驱动。

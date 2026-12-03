@@ -5232,3 +5232,11 @@
 - `src/render/parkable_image.cp`, `test/unit/render/test_parkable_image.cp`: 移植 Moli `moli-parkable-image`，使用纯 CP SIMD `cap:pack` (`Lz4Block`) 对未锁定 RGBA 图像按内存预算压缩停放与按需解包。
 - `cap.json`, `cap.lock`, `.gitignore`, `test/unit/integration/test_cp_ecosystem.cp`: 通过 `cap add` 引入 `cp_agy` 交付的 `taffy`、`html2md`、`web-streams`、`indexeddb`、`urlpattern` 5 个纯 CP 包，并验证 CapSurf 直调 `URLPattern` 与 `cap:url`（`parseDataUrl`/`isSameSite`/`registrableDomain`）。
 - `GEMINI.md`: 3h 定时自检固化第 11.33 节工程效率规范。
+
+## Phase 1050 (2026-12-03)
+- `src/ax/semantic_tree.cp`, `test/unit/ax/test_semantic_tree.cp`: 对照 Moli `moli-dom/src/accessibility/` 1:1 深化至 2,088 LOC（全量 WAI-ARIA 1.2 属性、`aria-owns` 重挂、`inert` 子树隐藏、地标上下文、表格/Grid 语义、多 ID `aria-labelledby`/`aria-describedby`，13/13 PASS）。
+- `src/actor/page_actor.cp`: `--dump markdown` 正式切换调用官方 `@cap/html2md`（`htmlToMarkdownDefault`）。
+- `src/layout/taffy_bridge.cp`, `test/unit/layout/test_taffy_bridge.cp`: 新增 `@cap/taffy` 布局桥接层（映射 Block/Flex/Grid/MeasureFn → `FrozenLayoutSnapshot`，通过 `cpc brief -n 8` 门禁）。
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_real_bench.cp`: 支持直读真实 `.wpt/` 文件与外部 `<script src>` 加载，补充 `assert_array_equals`/`async_test` 等断言，10 个真实 WPT 文件同进程实测 129/163 subtests PASS（2,909ms）。
+- `src/storage/profile_store.cp`, `test/unit/storage/test_profile_store.cp`: 深化 RFC 6265 Cookie 域名/路径/安全/过期/`SameSite`/`host_only` 匹配与 §5.4 排序、新增 `session_state` 元数据持久化及 Origin 字节配额统计。
+- `cap.json`, `cap.lock`: 通过 `cap add` 引入 `http-cache`、`webdriver-bidi`、`webdriver-classic`、`structured-clone`、`opfs`（合计 10 个官方纯 CP 包）。

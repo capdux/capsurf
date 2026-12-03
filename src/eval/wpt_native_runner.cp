@@ -62,6 +62,44 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      _fail((description ? description + ': ' : '') + 'assert_false: expected false got ' + _fmt(actual));\n" ++
     "    }\n" ++
     "  }\n" ++
+    "  function assert_array_equals(actual, expected, description) {\n" ++
+    "    if (!actual || !expected || actual.length !== expected.length) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_array_equals: length mismatch');\n" ++
+    "    }\n" ++
+    "    for (var i = 0; i < expected.length; i++) {\n" ++
+    "      assert_equals(actual[i], expected[i], (description ? description + ' ' : '') + 'index ' + i);\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function assert_in_array(actual, expected, description) {\n" ++
+    "    if (!expected || expected.indexOf(actual) === -1) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_in_array failed');\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function assert_regexp_match(actual, expected, description) {\n" ++
+    "    if (!expected || !expected.test(String(actual))) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_regexp_match failed');\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function assert_implements(condition, description) {\n" ++
+    "    if (!condition) _fail((description ? description + ': ' : '') + 'assert_implements failed');\n" ++
+    "  }\n" ++
+    "  function assert_implements_optional(condition, description) {\n" ++
+    "    if (!condition) _fail((description ? description + ': ' : '') + 'assert_implements_optional failed');\n" ++
+    "  }\n" ++
+    "  function async_test(func, name) {\n" ++
+    "    var tname = typeof func === 'string' ? func : (name || 'async_test');\n" ++
+    "    var t = {\n" ++
+    "      name: tname,\n" ++
+    "      _done: false,\n" ++
+    "      step: function(f) { try { f(); } catch (e) { report.tests.push({ name: tname, status: 'FAIL', message: String(e) }); this._done = true; } },\n" ++
+    "      step_func: function(f) { var s = this; return function() { var a = arguments; s.step(function() { f.apply(null, a); }); }; },\n" ++
+    "      step_func_done: function(f) { var s = this; return function() { var a = arguments; s.step(function() { if (f) f.apply(null, a); s.done(); }); }; },\n" ++
+    "      done: function() { if (!this._done) { this._done = true; report.tests.push({ name: tname, status: 'PASS', message: '' }); } },\n" ++
+    "      unreached_func: function(msg) { return function() { _fail(msg || 'unreached_func called'); }; }\n" ++
+    "    };\n" ++
+    "    if (typeof func === 'function') { try { func(t); } catch (e) { report.tests.push({ name: tname, status: 'FAIL', message: String(e) }); t._done = true; } }\n" ++
+    "    return t;\n" ++
+    "  }\n" ++
     "  function assert_throws_dom(type, func_or_ctor, fn_or_desc, maybe_desc) {\n" ++
     "    var fn = func_or_ctor;\n" ++
     "    var desc = fn_or_desc;\n" ++
@@ -147,6 +185,12 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.assert_not_equals = assert_not_equals;\n" ++
     "  root.assert_true = assert_true;\n" ++
     "  root.assert_false = assert_false;\n" ++
+    "  root.assert_array_equals = assert_array_equals;\n" ++
+    "  root.assert_in_array = assert_in_array;\n" ++
+    "  root.assert_regexp_match = assert_regexp_match;\n" ++
+    "  root.assert_implements = assert_implements;\n" ++
+    "  root.assert_implements_optional = assert_implements_optional;\n" ++
+    "  root.async_test = async_test;\n" ++
     "  root.assert_throws_dom = assert_throws_dom;\n" ++
     "  root.assert_throws_js = assert_throws_js;\n" ++
     "  root.done = done;\n" ++
@@ -257,6 +301,68 @@ fn wptCollectScriptCode(doc: *const Document, node_id: NodeId, allocator: std.me
     }
 }
 
+fn wptReadFileAlloc(allocator: std.mem.Allocator, full_path: []const u8): ([]u8)! {
+    if (full_path.len == 0 || full_path.len >= 4095) return error.PathTooLong;
+    let path_buf: [4096]u8 = [0; 4096];
+    std.mem.copyForwards(u8, path_buf[0..full_path.len], full_path);
+    path_buf[full_path.len] = 0;
+    const path_ptr = unsafe { @as([*:0]const u8, @ptrCast(&path_buf)) };
+    const fd = std.c.open(path_ptr, .{});
+    if (fd < 0) return error.FileOpenFailed;
+    defer * = std.c.close(fd);
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    errdefer out.deinit(allocator);
+    let chunk: [8192]u8 = [0; 8192];
+    while (true) {
+        const n = std.c.read(fd, &chunk, chunk.len);
+        if (n <= 0) break;
+        const un: usize = @intCast(n);
+        out.appendSlice(allocator, chunk[0..un])?;
+        if (out.items.len > 16 * 1024 * 1024) break;
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+fn wptJoinPath(allocator: std.mem.Allocator, base: []const u8, rel: []const u8): ([]u8)! {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    errdefer out.deinit(allocator);
+    out.appendSlice(allocator, base)?;
+    const base_slash = base.len > 0 && base[base.len - 1] == '/';
+    const rel_slash = rel.len > 0 && rel[0] == '/';
+    if (!base_slash && !rel_slash) {
+        out.append(allocator, '/')?;
+    } else if (base_slash && rel_slash) {
+        out.appendSlice(allocator, rel[1..])?;
+        return out.toOwnedSlice(allocator);
+    }
+    out.appendSlice(allocator, rel)?;
+    return out.toOwnedSlice(allocator);
+}
+
+fn wptDirname(path: []const u8): []const u8 {
+    if (idx := std.mem.lastIndexOfScalar(u8, path, '/')) {
+        return path[0..idx];
+    }
+    return "";
+}
+
+fn wptIsBuiltinHarnessSrc(src: []const u8): bool {
+    return std.mem.endsWith(u8, src, "/resources/testharness.js") ||
+        std.mem.endsWith(u8, src, "/resources/testharnessreport.js") ||
+        std.mem.eql(u8, src, "testharness.js") ||
+        std.mem.eql(u8, src, "testharnessreport.js");
+}
+
+fn wptResolveScriptPath(allocator: std.mem.Allocator, wpt_root: []const u8, rel_test: []const u8, src_attr: []const u8): ([]u8)! {
+    if (src_attr.len > 0 && src_attr[0] == '/') {
+        return wptJoinPath(allocator, wpt_root, src_attr);
+    }
+    const base_dir = wptJoinPath(allocator, wpt_root, wptDirname(rel_test))?;
+    defer allocator.free(base_dir);
+    return wptJoinPath(allocator, base_dir, src_attr);
+}
+
 fn wptDupeString(allocator: std.mem.Allocator, s: []const u8): ([]const u8)! {
     if (s.len == 0) return "";
     return allocator.dupe(u8, s);
@@ -282,6 +388,40 @@ pub struct WptNativeRunner {
     }
 
     fn runHtmlTest(allocator: std.mem.Allocator, name: []const u8, html: []const u8): WptFileReport! {
+        return _.runHtmlTestWithRoot(allocator, "", name, html);
+    }
+
+    fn runWptFile(allocator: std.mem.Allocator, wpt_root: []const u8, rel_path: []const u8): WptFileReport! {
+        const full_path = wptJoinPath(allocator, wpt_root, rel_path)?;
+        defer allocator.free(full_path);
+        const html = wptReadFileAlloc(allocator, full_path)?;
+        defer allocator.free(html);
+        return _.runHtmlTestWithRoot(allocator, wpt_root, rel_path, html);
+    }
+
+    fn runWptFileBatch(allocator: std.mem.Allocator, wpt_root: []const u8, rel_paths: []const []const u8): WptBatchSummary! {
+        const start_ms = getHostMilliTimestamp();
+        let summary = WptBatchSummary{};
+        let i: usize = 0;
+        while (i < rel_paths.len) : (i += 1) {
+            let rep = _.runWptFile(allocator, wpt_root, rel_paths[i]) catch {
+                summary.files_total += 1;
+                continue;
+            };
+            defer rep.deinit(allocator);
+            summary.files_total += 1;
+            if (rep.passed) summary.files_passed += 1;
+            summary.subtests_total += rep.subtests_passed + rep.subtests_failed;
+            summary.subtests_passed += rep.subtests_passed;
+        }
+        const end_ms = getHostMilliTimestamp();
+        if (end_ms > start_ms) {
+            summary.elapsed_ms = @as(u64, @intCast(end_ms - start_ms));
+        }
+        return summary;
+    }
+
+    fn runHtmlTestWithRoot(allocator: std.mem.Allocator, wpt_root: []const u8, name: []const u8, html: []const u8): WptFileReport! {
         const start_ms = getHostMilliTimestamp();
 
         let report = WptFileReport{
@@ -351,14 +491,31 @@ pub struct WptNativeRunner {
         let idx: usize = 0;
         while (idx < script_nodes.items.len) : (idx += 1) {
             const sid = script_nodes.items[idx];
-            if (src_attr := doc.getAttribute(sid, "src")) {
-                if (src_attr.len > 0) continue;
-            }
             if (type_attr := doc.getAttribute(sid, "type")) {
                 if (!wptIsExecutableScriptType(type_attr)) continue;
             }
-            wptCollectScriptCode(&doc, sid, allocator, &script_buf)?;
-            const trimmed = std.mem.trim(u8, script_buf.items, " \t\r\n");
+            let ext_code: ([]u8)? = null;
+            defer {
+                if (ec := ext_code) {
+                    allocator.free(ec);
+                }
+            }
+            let code_to_eval: []const u8 = "";
+            if (src_attr := doc.getAttribute(sid, "src")) {
+                if (src_attr.len > 0) {
+                    if (wptIsBuiltinHarnessSrc(src_attr) || wpt_root.len == 0) continue;
+                    const resolved = wptResolveScriptPath(allocator, wpt_root, name, src_attr)?;
+                    defer allocator.free(resolved);
+                    const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
+                    ext_code = loaded;
+                    code_to_eval = loaded;
+                }
+            }
+            if (code_to_eval.len == 0) {
+                wptCollectScriptCode(&doc, sid, allocator, &script_buf)?;
+                code_to_eval = script_buf.items;
+            }
+            const trimmed = std.mem.trim(u8, code_to_eval, " \t\r\n");
             if (trimmed.len == 0) continue;
 
             const eval_val = ctx.evalWithFilename(trimmed, "<wpt-script>");

@@ -12,11 +12,16 @@
     "start": "cap src/main.cp"
   },
   "dep": {
-    "html2md": "latest",
     "urlpattern": "latest",
+    "opfs": "latest",
+    "taffy": "latest",
+    "html2md": "latest",
+    "webdriver-classic": "latest",
     "indexeddb": "latest",
     "web-streams": "latest",
-    "taffy": "latest"
+    "http-cache": "latest",
+    "webdriver-bidi": "latest",
+    "structured-clone": "latest"
   },
   "bin": {
     "quickjs": "0.1.0",

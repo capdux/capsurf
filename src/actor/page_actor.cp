@@ -12,7 +12,7 @@ import { Document, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
 import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
 import { LayoutTree } from "../layout/layout.cp";
 import { SemanticTree } from "../ax/semantic_tree.cp";
-import { Html2MdOptions, documentToMarkdown } from "../extract/html2md.cp";
+import { htmlToMarkdownDefault } from "html2md";
 import {
     LayoutPolicy,
     DumpFormat,
@@ -126,7 +126,8 @@ pub struct PageActor {
             return tree.renderJson(out_alloc);
         }
         if (fmt == DumpFormat.markdown) {
-            return documentToMarkdown(out_alloc, &_.doc, Html2MdOptions{});
+            const raw = _.doc.getInnerHtml(1)?;
+            return htmlToMarkdownDefault(out_alloc, raw);
         }
         if (fmt == DumpFormat.html) {
             const raw = _.doc.getInnerHtml(1)?;
