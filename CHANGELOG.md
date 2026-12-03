@@ -5360,3 +5360,7 @@
 - `src/layout/layout_query.cp` (3,025 行 / 2,461 纯代码 / 27 派生宏 / 2 `pub trait`): 补齐 Group 2（`layout_tree/*`）全部 CSSOM-View 源查询（`offsetParent`、`clientBoxMetrics`、`scrollIntoView`、`elementsFromPoint`、`caretPositionFromPoint`、树不变式校验与转储），Group 2 纯代码吸收比 `37.0% -> 116.1%`。
 - `src/layout/box_retained.cp` (3,083 行 / 2,535 纯代码 / 29 派生宏 / 2 `pub trait`): 补齐 Group 3（`source.rs`/`normalize*.rs`/`builder*.rs`）`LayoutSource`/`LayoutNodeSource` Trait、CSS2.1 §9.2.1.1 IB-Split 匿名块切分与 `RetainedBoxBuilder` 增量保留式复用，Group 3 纯代码吸收比 `36.6% -> 117.3%`。
 - `test/unit/layout/test_moli_groups23.cp`: 2/2 PASS（1.18s，143 模块）。
+
+## [Phase 1078] Moli-Layout Group 4 深度补全 (inline_extras.cp + 6/6 PASS, 总吸收率 90.3%)
+- `src/layout/inline_extras.cp` (新增, 2,977L): 1:1 移植 `FontSource`/`FontSourceRegistry`（含 SFNT/TTC 校验与别名/字重匹配）、`NumericReuseCache` 快路径测量与 LRU、`LineClampPlan`、`ReplacedContentProvider` + `resolveObjectFitRect`/`SvgViewBox`/CSS2.1 §10.4 约束表、`FormInputKind`（26 种控件尺寸/基线）、`ListStyleTypeExt`（14 种 CSS Counter Styles 3 + LTR/RTL OutsideMarkerGeometry），含 33 个 `@[Copy, Clone, PartialEq, Eq, Debug, Hash]` 派生宏与 2 个 `pub trait`。
+- `test/unit/layout/test_moli_group4.cp` (新增): 6/6 单元测试通过（744ms）。
