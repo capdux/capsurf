@@ -145,6 +145,36 @@ fn runOpsAndCfgTest()! {
     expect_eq(oz1.value + oz2.value, 5);
 }
 
+fn runFloatIterChainTest()! {
+    const allocator = std.heap.page_allocator;
+    let fc = taffy.FloatContext.initWithAllocator(allocator);
+    defer fc.deinit();
+    fc.setWidth(200.0);
+
+    const Size = taffy.Size;
+    const zero_insets = taffy.FloatInsets.zero();
+    const b1 = Size<f32>{ width: 60.0, height: 40.0 };
+    const b2 = Size<f32>{ width: 50.0, height: 80.0 };
+    const p1 = fc.placeFloatedBox(1, b1, 0.0, zero_insets, .Left, .None);
+    const p2 = fc.placeFloatedBox(2, b2, 0.0, zero_insets, .Right, .None);
+    expect_eq(approxEq(p1.y, 0.0, 0.01), true);
+    expect_eq(approxEq(p2.y, 0.0, 0.01), true);
+
+    // Exercises .iter().position() & .iter().find() in findContentSlot / findBfcSlot
+    const slot = fc.findContentSlot(10.0, 20.0, zero_insets, .None, null);
+    expect_eq(approxEq(slot.x, 60.0, 0.01), true);
+    expect_eq(approxEq(slot.width, 90.0, 0.01), true);
+
+    const bfc = fc.findBfcSlot(10.0, 20.0, zero_insets, zero_insets, .Ltr, .None, null);
+    expect_eq(approxEq(bfc.x, 60.0, 0.01), true);
+    expect_eq(approxEq(bfc.border_width, 90.0, 0.01), true);
+
+    // Clear left -> y >= 40.0, only right float (50px) remains -> width = 150px
+    const slot_cleared = fc.findContentSlot(10.0, 20.0, zero_insets, .Left, null);
+    expect_eq(approxEq(slot_cleared.y, 40.0, 0.01), true);
+    expect_eq(approxEq(slot_cleared.width, 150.0, 0.01), true);
+}
+
 pub fn main()! {
     test("1. LayoutPartialTreeExt (measureChildSize / performChildLayout) + RoundTree + PrintTree", fn()! {
         runTraitsTest()?;
@@ -154,5 +184,8 @@ pub fn main()! {
     });
     test("3. taffy.ops generic traits & @cfg feature gates", fn()! {
         runOpsAndCfgTest()?;
+    });
+    test("4. FloatContext zero-cost .iter().position() / .iter().find() chains", fn()! {
+        runFloatIterChainTest()?;
     });
 }
