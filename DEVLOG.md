@@ -4098,3 +4098,6 @@
 - **WPT 同进程提速验证**：`wpt_native_runner.cp` 直读本地 `test/wpt/.wpt/` 并自动映射外部 `<script src>`，Debug 模式下 10 文件 163 subtests 仅耗时 2.9s（290ms/文件），验证了摆脱外部进程与 WebSocket 往返的 10×+ 提速路径。
 - **跨工程 modular 联调排障**：通过 CapSurf 外部 `cap run` 联调及时捕获 `@cap/html2md`（`pub class` -> `pub struct`，已修复验证）与 `@cap/taffy`（4 处 modular 降级，已提单 `pkg-taffy-ext-modular`）的外部引用边界问题。
 - **AI 语义树与官方 Markdown 贯通**：`bin_dev` 实测 `fetch --dump semantic_tree_text` 准确输出 `[level=1]`、`[required]`、`[description=...]`、`[disabled]` 并屏蔽 `inert` 子树；`fetch --dump markdown` 已由官方 4,639 行 `@cap/html2md` 驱动。
+
+## Phase 1051 (2026-12-03): PageActor 按需冻结布局正式切换至官方 `@cap/taffy`
+- 验收 `task-capsurf-20261203-pkg-taffy-ext-modular` 后，`TaffyLayoutBridge` 在 CapSurf 外部工程 modular 模式下首次实跑即全绿通过 Block/Flexbox/Grid/`display:none`/`hitTest` 验证，并正式成为 `PageActor` 的按需 `FrozenLayoutSnapshot` 布局引擎。

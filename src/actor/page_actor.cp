@@ -10,7 +10,7 @@
 
 import { Document, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
 import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
-import { LayoutTree } from "../layout/layout.cp";
+import { TaffyLayoutBridge } from "../layout/taffy_bridge.cp";
 import { SemanticTree } from "../ax/semantic_tree.cp";
 import { htmlToMarkdownDefault } from "html2md";
 import {
@@ -89,27 +89,9 @@ pub struct PageActor {
         }
         Cascade.computeStyles(&_.doc, &sheet, styles[0.._.doc.nodeCount()], 16.0);
 
-        let layout = LayoutTree.init(_.allocator, _.viewport_width, _.viewport_height)?;
-        defer layout.deinit();
-        layout.computeLayout(&_.doc, styles[0.._.doc.nodeCount()])?;
-
         _.fence.layout_gen += 1;
-        let snap = FrozenLayoutSnapshot.init(_.fence, _.viewport_width, _.viewport_height);
-        let nid: u32 = 1;
-        while (nid < @as(u32, @intCast(_.doc.nodeCount()))) : (nid += 1) {
-            const r = layout.getBoundingClientRect(nid);
-            if (r.visible || r.width > 0.0 || r.height > 0.0) {
-                snap.pushBox(_.allocator, FrozenBox{
-                    node_id: nid,
-                    x: r.x,
-                    y: r.y,
-                    width: r.width,
-                    height: r.height,
-                    visible: r.visible,
-                    z_index: 0,
-                })?;
-            }
-        }
+        const bridge = TaffyLayoutBridge.init(_.allocator);
+        const snap = bridge.computeSnapshot(&_.doc, styles[0.._.doc.nodeCount()], _.viewport_width, _.viewport_height, _.fence)?;
         _.frozen_layout = snap;
     }
 

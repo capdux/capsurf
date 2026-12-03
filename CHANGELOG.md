@@ -5240,3 +5240,6 @@
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_real_bench.cp`: 支持直读真实 `.wpt/` 文件与外部 `<script src>` 加载，补充 `assert_array_equals`/`async_test` 等断言，10 个真实 WPT 文件同进程实测 129/163 subtests PASS（2,909ms）。
 - `src/storage/profile_store.cp`, `test/unit/storage/test_profile_store.cp`: 深化 RFC 6265 Cookie 域名/路径/安全/过期/`SameSite`/`host_only` 匹配与 §5.4 排序、新增 `session_state` 元数据持久化及 Origin 字节配额统计。
 - `cap.json`, `cap.lock`: 通过 `cap add` 引入 `http-cache`、`webdriver-bidi`、`webdriver-classic`、`structured-clone`、`opfs`（合计 10 个官方纯 CP 包）。
+
+## Phase 1051 (2026-12-03)
+- `src/actor/page_actor.cp`: `ensureFrozenLayout()` 正式切换至官方 `@cap/taffy` 驱动的 `TaffyLayoutBridge.computeSnapshot()`；`test_taffy_bridge.cp`（3.34s）与 `test_page_actor.cp`（1.53s）全部 PASS。
