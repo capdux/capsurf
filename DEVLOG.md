@@ -4111,3 +4111,7 @@
 - **多核并发 WPT 实证**：借助 `dom_binding.cp` 已有的 `threadlocal` 隔离，`runWptFileBatchConcurrent` 以 8 线程同进程直跑 40 个真实 `.wpt/dom/nodes/` 文件（751 subtests）耗时从 ~290ms/文件降至 **64.7ms/文件**（总耗时 2.589s）。
 - **`cap:gfx` + `cap:image` 纯 CP 渲染管线**：实现抗锯齿圆角、线性渐变、高斯盒阴影、超采样 `GlyphRasterizer` 字形与零 C-FFI `cap:image` PNG 编码全链路验证。
 - **上游 Zig 0.17 外部 modular 联调**：在外部工程 `cap run` 实测中精准捕获 `structured-clone`/`opfs`/`indexeddb`/`web-streams`/`cap:gfx` 5 处上游兼容缺陷并第一时间提单 `cp_agy`。
+
+## Phase 1054 (2026-12-03): 全部 3 条长期优化线收官（QuickJS 原生下沉 4 大包全绿通过）
+- 继 `URLPattern` 与 `cap:url` 后，`structured-clone`、`opfs`、`indexeddb`、`web-streams` 均已通过 QuickJS 原生绑定接入 `dom_binding.cp`（`mountNativeWebApis`），7/7 单元测试 1.58s 全绿通过。
+- 至此，全部 3 条长期优化线（原生 WebAPI 绑定、`cap:gfx` 抗锯齿/真字体场景渲染、8 线程并发原生 WPT 跑批）均已落地并通过实测。

@@ -1,15 +1,36 @@
 // src/js/native_webapis.cp
 // CapSurf QuickJS Native WebAPI Bridge
-// Exposes pure-CP WHATWG URLPattern and cap:url (RFC 2397 Data URL, PSL site boundary)
-// directly onto QuickJS globalThis.
+// Exposes pure-CP WHATWG URLPattern, cap:url (RFC 2397 Data URL, PSL site boundary),
+// structured-clone, opfs, indexeddb, and web-streams directly onto QuickJS globalThis.
 
 import { URLPattern } from "urlpattern";
 import { parseDataUrl, isSameSite, registrableDomain } from "cap:url";
+import { CloneGraph, structuredClone } from "structured-clone";
+import {
+    OpfsStorage,
+    GetHandleOptions,
+    CreateWritableOptions,
+} from "opfs";
+import {
+    IDBKey,
+    IDBDatabase,
+    IDBTransactionMode,
+    ObjectStoreOptions,
+} from "indexeddb";
+import {
+    ReadableStream,
+    WritableStream,
+    TransformStream,
+    PipeOptions,
+    pipeTo,
+    pipeThrough,
+} from "web-streams";
 import {
     JSContext,
     JSValue,
     JsContext,
     jsNull,
+    jsTrue,
     jsFalse,
     jsBool,
     jsIsNull,
@@ -161,11 +182,327 @@ import {
     return jsNull();
 }
 
+const OPFS_NATIVE_BASE_DIR: []const u8 = "/tmp/capsurf_opfs_native";
+
+@c fn nwaStructuredCloneStr(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNull();
+
+    const s_val = unsafe { argv[0] };
+    let s_len: usize = 0;
+    const s_ptr = JS_ToCStringLen2(ctx, &s_len, s_val, 0);
+    if (s_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, s_ptr);
+
+    const s_slice: []const u8 = unsafe { s_ptr.?[0..s_len] };
+    const alloc = std.heap.page_allocator;
+
+    let g = CloneGraph.init(alloc);
+    defer g.deinit();
+
+    const root_id = g.addString(s_slice) catch return jsNull();
+    const empty_transfers: [0]u32 = [];
+    let decoded = structuredClone(alloc, *g, root_id, empty_transfers[0..]) catch return jsNull();
+    defer decoded.deinit();
+
+    const node = decoded.graph.getNode(decoded.root) catch return jsNull();
+    return jsNewString(ctx, node.bytes);
+}
+
+@c fn nwaOpfsWrite(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsFalse();
+
+    const origin_val = unsafe { argv[0] };
+    const path_val = unsafe { argv[1] };
+    const content_val = unsafe { argv[2] };
+
+    let origin_len: usize = 0;
+    const origin_ptr = JS_ToCStringLen2(ctx, &origin_len, origin_val, 0);
+    if (origin_ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, origin_ptr);
+
+    let path_len: usize = 0;
+    const path_ptr = JS_ToCStringLen2(ctx, &path_len, path_val, 0);
+    if (path_ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, path_ptr);
+
+    let content_len: usize = 0;
+    const content_ptr = JS_ToCStringLen2(ctx, &content_len, content_val, 0);
+    if (content_ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, content_ptr);
+
+    const origin_slice: []const u8 = unsafe { origin_ptr.?[0..origin_len] };
+    const path_slice: []const u8 = unsafe { path_ptr.?[0..path_len] };
+    const content_slice: []const u8 = unsafe { content_ptr.?[0..content_len] };
+
+    const alloc = std.heap.page_allocator;
+    let st = OpfsStorage.init(alloc, OPFS_NATIVE_BASE_DIR, origin_slice, 16 * 1024 * 1024) catch return jsFalse();
+    defer st.deinit();
+
+    let dir = st.getRoot();
+    defer dir.deinit();
+
+    let rest = path_slice;
+    while (true) {
+        if (slash := std.mem.indexOfScalar(u8, rest, '/')) {
+            const seg = rest[0..slash];
+            let next_dir = dir.getDirectoryHandle(seg, GetHandleOptions { create: true }) catch return jsFalse();
+            dir.deinit();
+            dir = next_dir;
+            rest = rest[slash + 1 ..];
+        } else {
+            break;
+        }
+    }
+
+    let fh = dir.getFileHandle(rest, GetHandleOptions { create: true }) catch return jsFalse();
+    defer fh.deinit();
+
+    let w = fh.createWritable(CreateWritableOptions {}) catch return jsFalse();
+    w.write(content_slice) catch {
+        w.abort() catch {};
+        return jsFalse();
+    };
+    w.close() catch return jsFalse();
+    return jsTrue();
+}
+
+@c fn nwaOpfsRead(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsNull();
+
+    const origin_val = unsafe { argv[0] };
+    const path_val = unsafe { argv[1] };
+
+    let origin_len: usize = 0;
+    const origin_ptr = JS_ToCStringLen2(ctx, &origin_len, origin_val, 0);
+    if (origin_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, origin_ptr);
+
+    let path_len: usize = 0;
+    const path_ptr = JS_ToCStringLen2(ctx, &path_len, path_val, 0);
+    if (path_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, path_ptr);
+
+    const origin_slice: []const u8 = unsafe { origin_ptr.?[0..origin_len] };
+    const path_slice: []const u8 = unsafe { path_ptr.?[0..path_len] };
+
+    const alloc = std.heap.page_allocator;
+    let st = OpfsStorage.init(alloc, OPFS_NATIVE_BASE_DIR, origin_slice, 16 * 1024 * 1024) catch return jsNull();
+    defer st.deinit();
+
+    let dir = st.getRoot();
+    defer dir.deinit();
+
+    let rest = path_slice;
+    while (true) {
+        if (slash := std.mem.indexOfScalar(u8, rest, '/')) {
+            const seg = rest[0..slash];
+            let next_dir = dir.getDirectoryHandle(seg, GetHandleOptions { create: false }) catch return jsNull();
+            dir.deinit();
+            dir = next_dir;
+            rest = rest[slash + 1 ..];
+        } else {
+            break;
+        }
+    }
+
+    let fh = dir.getFileHandle(rest, GetHandleOptions { create: false }) catch return jsNull();
+    defer fh.deinit();
+
+    let fd = fh.getFile(alloc) catch return jsNull();
+    defer fd.deinit(alloc);
+    return jsNewString(ctx, fd.bytes);
+}
+
+fn nwaIsSafeDbName(name: []const u8): bool {
+    if (name.len == 0 || name.len > 64) return false;
+    let i: usize = 0;
+    while (i < name.len) : (i += 1) {
+        const c = name[i];
+        const ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+@c fn nwaIdbEncodeKey(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNull();
+
+    const k_val = unsafe { argv[0] };
+    let k_len: usize = 0;
+    const k_ptr = JS_ToCStringLen2(ctx, &k_len, k_val, 0);
+    if (k_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, k_ptr);
+
+    const k_slice: []const u8 = unsafe { k_ptr.?[0..k_len] };
+    const alloc = std.heap.page_allocator;
+
+    const key = IDBKey.stringRef(k_slice);
+    const encoded = key.encodeOrdered(alloc) catch return jsNull();
+    defer alloc.free(encoded);
+
+    const hex_chars: []const u8 = "0123456789abcdef";
+    let hex_buf = alloc.alloc(u8, encoded.len * 2) catch return jsNull();
+    defer alloc.free(hex_buf);
+
+    let i: usize = 0;
+    while (i < encoded.len) : (i += 1) {
+        const b = encoded[i];
+        hex_buf[i * 2] = hex_chars[@as(usize, b >> 4)];
+        hex_buf[i * 2 + 1] = hex_chars[@as(usize, b & 0x0f)];
+    }
+    return jsNewString(ctx, hex_buf);
+}
+
+@c fn nwaIdbPut(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsFalse();
+
+    const db_val = unsafe { argv[0] };
+    const key_val = unsafe { argv[1] };
+    const val_val = unsafe { argv[2] };
+
+    let db_len: usize = 0;
+    const db_ptr = JS_ToCStringLen2(ctx, &db_len, db_val, 0);
+    if (db_ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, db_ptr);
+
+    let key_len: usize = 0;
+    const key_ptr = JS_ToCStringLen2(ctx, &key_len, key_val, 0);
+    if (key_ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, key_ptr);
+
+    let val_len: usize = 0;
+    const val_ptr = JS_ToCStringLen2(ctx, &val_len, val_val, 0);
+    if (val_ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, val_ptr);
+
+    const db_name: []const u8 = unsafe { db_ptr.?[0..db_len] };
+    const key_slice: []const u8 = unsafe { key_ptr.?[0..key_len] };
+    const val_slice: []const u8 = unsafe { val_ptr.?[0..val_len] };
+
+    if (!nwaIsSafeDbName(db_name)) return jsFalse();
+
+    const prefix: []const u8 = "/tmp/capsurf_idb_native_";
+    const suffix: []const u8 = ".sqlite";
+    let path_buf: [128]u8 = [0; 128];
+    const total_len = prefix.len + db_name.len + suffix.len;
+    if (total_len > path_buf.len) return jsFalse();
+    @memcpy(path_buf[0..prefix.len], prefix);
+    @memcpy(path_buf[prefix.len .. prefix.len + db_name.len], db_name);
+    @memcpy(path_buf[prefix.len + db_name.len .. total_len], suffix);
+    const db_path = path_buf[0..total_len];
+
+    const alloc = std.heap.page_allocator;
+    let db = IDBDatabase.open(alloc, db_path, db_name, 1) catch return jsFalse();
+    defer db.close();
+
+    const has_kv = db.hasObjectStore("kv") catch return jsFalse();
+    if (!has_kv) {
+        * = db.createObjectStore("kv", ObjectStoreOptions { key_path: null, auto_increment: false }) catch return jsFalse();
+    }
+
+    let tx = db.transaction(IDBTransactionMode.ReadWrite) catch return jsFalse();
+    let store = tx.objectStore("kv") catch {
+        tx.abort() catch {};
+        return jsFalse();
+    };
+    let out_k = store.put(alloc, IDBKey.stringRef(key_slice), val_slice) catch {
+        tx.abort() catch {};
+        return jsFalse();
+    };
+    out_k.deinit(alloc);
+    tx.commit() catch return jsFalse();
+    return jsTrue();
+}
+
+@c fn nwaIdbGet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsNull();
+
+    const db_val = unsafe { argv[0] };
+    const key_val = unsafe { argv[1] };
+
+    let db_len: usize = 0;
+    const db_ptr = JS_ToCStringLen2(ctx, &db_len, db_val, 0);
+    if (db_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, db_ptr);
+
+    let key_len: usize = 0;
+    const key_ptr = JS_ToCStringLen2(ctx, &key_len, key_val, 0);
+    if (key_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, key_ptr);
+
+    const db_name: []const u8 = unsafe { db_ptr.?[0..db_len] };
+    const key_slice: []const u8 = unsafe { key_ptr.?[0..key_len] };
+
+    if (!nwaIsSafeDbName(db_name)) return jsNull();
+
+    const prefix: []const u8 = "/tmp/capsurf_idb_native_";
+    const suffix: []const u8 = ".sqlite";
+    let path_buf: [128]u8 = [0; 128];
+    const total_len = prefix.len + db_name.len + suffix.len;
+    if (total_len > path_buf.len) return jsNull();
+    @memcpy(path_buf[0..prefix.len], prefix);
+    @memcpy(path_buf[prefix.len .. prefix.len + db_name.len], db_name);
+    @memcpy(path_buf[prefix.len + db_name.len .. total_len], suffix);
+    const db_path = path_buf[0..total_len];
+
+    const alloc = std.heap.page_allocator;
+    let db = IDBDatabase.open(alloc, db_path, db_name, 1) catch return jsNull();
+    defer db.close();
+
+    const has_kv = db.hasObjectStore("kv") catch return jsNull();
+    if (!has_kv) return jsNull();
+
+    let tx = db.transaction(IDBTransactionMode.ReadOnly) catch return jsNull();
+    let store = tx.objectStore("kv") catch return jsNull();
+    const opt_bytes = store.get(alloc, IDBKey.stringRef(key_slice)) catch return jsNull();
+    tx.commit() catch {};
+    if (bytes := opt_bytes) {
+        defer alloc.free(bytes);
+        return jsNewString(ctx, bytes);
+    }
+    return jsNull();
+}
+
+@c fn nwaStreamRoundtrip(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNull();
+
+    const s_val = unsafe { argv[0] };
+    let s_len: usize = 0;
+    const s_ptr = JS_ToCStringLen2(ctx, &s_len, s_val, 0);
+    if (s_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, s_ptr);
+
+    const s_slice: []const u8 = unsafe { s_ptr.?[0..s_len] };
+    const alloc = std.heap.page_allocator;
+
+    let rs = ReadableStream.initDefault(alloc);
+    defer rs.deinit();
+    rs.enqueue(s_slice) catch return jsNull();
+    rs.close() catch return jsNull();
+
+    let ts = TransformStream.initIdentity(alloc);
+    defer ts.deinit();
+    * = pipeThrough(*rs, *ts, PipeOptions.default()) catch return jsNull();
+
+    let ws = WritableStream.initDefault(alloc);
+    defer ws.deinit();
+    * = pipeTo(*ts.readable, *ws, PipeOptions.default()) catch return jsNull();
+
+    return jsNewString(ctx, ws.collected());
+}
+
 const URLPATTERN_WRAPPER_JS: []const u8 =
     "(function(){if(typeof globalThis.URLPattern==='undefined'){globalThis.URLPattern=class URLPattern{constructor(pattern,baseURL){this._pattern=typeof pattern==='string'?pattern:String(pattern);this._baseURL=baseURL;}test(input,baseURL){return __capsurf_urlpattern_test(this._pattern,String(input),this._baseURL,baseURL);}};}})();";
 
-/// Mount native WebAPI bridges (`URLPattern`, `parseDataUrl`, `isSameSite`, `registrableDomain`)
-/// onto the QuickJS global object.
+/// Mount native WebAPI bridges (`URLPattern`, `parseDataUrl`, `isSameSite`, `registrableDomain`,
+/// `structured-clone`, `opfs`, `indexeddb`, `web-streams`) onto the QuickJS global object.
 pub fn mountNativeWebApis(ctx: *JsContext)! {
     const raw = ctx.raw_ctx;
     const global = JS_GetGlobalObject(raw);
@@ -175,6 +512,13 @@ pub fn mountNativeWebApis(ctx: *JsContext)! {
     defineMethod(raw, global, "__capsurf_parse_data_url", nwaParseDataUrl, 1);
     defineMethod(raw, global, "__capsurf_is_same_site", nwaIsSameSite, 2);
     defineMethod(raw, global, "__capsurf_registrable_domain", nwaRegistrableDomain, 1);
+    defineMethod(raw, global, "__capsurf_structured_clone_str", nwaStructuredCloneStr, 1);
+    defineMethod(raw, global, "__capsurf_opfs_write", nwaOpfsWrite, 3);
+    defineMethod(raw, global, "__capsurf_opfs_read", nwaOpfsRead, 2);
+    defineMethod(raw, global, "__capsurf_idb_encode_key", nwaIdbEncodeKey, 1);
+    defineMethod(raw, global, "__capsurf_idb_put", nwaIdbPut, 3);
+    defineMethod(raw, global, "__capsurf_idb_get", nwaIdbGet, 2);
+    defineMethod(raw, global, "__capsurf_stream_roundtrip", nwaStreamRoundtrip, 1);
 
     const res = ctx.evalWithFilename(URLPATTERN_WRAPPER_JS, "<native_webapis>");
     defer ctx.freeValue(res);

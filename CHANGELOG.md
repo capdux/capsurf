@@ -5254,3 +5254,7 @@
 ## Phase 1053 (2026-12-03)
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_concurrent_bench.cp`: 新增 `std.Thread.spawn` 多核并发 WPT 批量运行器 `runWptFileBatchConcurrent`；8 线程实跑 40 个真实 `.wpt/dom/nodes/` 文件（751 subtests）仅耗时 2,589ms（64.7ms/文件，479/751 subtests PASS）。
 - `src/render/gfx_pdf_bridge.cp`, `test/unit/render/test_gfx_pdf_bridge.cp`: 新增 `StyledBox`、`renderStyledSceneToRgba` 与 `renderStyledSceneToPng`（接入 `cap:gfx` 抗锯齿圆角/渐变/阴影/Clip/`GlyphRasterizer` + `cap:image` 纯 CP PNG 编码，4/4 PASS）。
+
+## Phase 1054 (2026-12-03)
+- `src/js/native_webapis.cp`, `test/unit/js/test_native_webapis.cp`: 将官方纯 CP 包 `structured-clone`、`opfs`、`indexeddb`、`web-streams` 全部原生绑定至 QuickJS `globalThis`（含 UTF-8 克隆、OPFS Origin 隔离与路径穿越拦截、IDB 序保十六进制键与 SQLite 读写、Streams 管道往返），**7/7 PASS (1.58s)**。
+- `test/unit/integration/test_ext_5pkgs.cp`: 新增 CapSurf 外部工程 5 包/库（`structured-clone`/`opfs`/`indexeddb`/`web-streams`/`cap:gfx TextShaper`）联合回归验收测试（701ms PASS）。
