@@ -486,3 +486,9 @@
 - **新模块先走 `cap run` / `cap test -m` 秒级闭环，合批后再编 `bin_dev`**：独立纯 CP 单元测试仅需 `0.6s–1.2s`，而全量 `bin_dev` ReleaseFast 编译需 ~125s；开发新原生模块（`src/ax/`, `src/extract/`, `src/actor/`, `src/net/`, `src/render/`, `src/protocol/`, `src/storage/`）必须先用独立单测闭环验证全绿，多个模块合批后再执行唯一 1 次 `bin_dev` 构建与端到端实测。
 - **跨 AGY 生态沉淀直指本地 `_ref/` 零重拉**：向 `cp_agy` 提单沉淀通用纯 CP 包/标准库增强时，统一指明本地参考路径（如 `/data/dev/capsurf/_ref/moli`、`/data/dev/capsurf/vendor/taffy`）免去重复 clone，验收通过后用 `cap add <pkg>` 接入并在 `.gitignore` 保持 `_ref/` 与 `cap_modules/` 隔离。
 - **Zig 0.17 / CP 前置避雷**：`std.ArrayListUnmanaged(T)` 统一用 `.empty` 初始化（禁用 `.{}`）；本地文件读取优先用 POSIX `std.c.open`/`read`/`close` 规避 `std.fs` API 漂移；`@ptrCast` 必须包裹 `unsafe { ... }`。
+
+### 11.34 3小时自进化固化：新包外部 `cap run` 必验与 `.cap/run-mod` 缓存清理铁律 (2026-12-03 第13轮自进化)
+
+- **验收 `cp_agy` 新包必须从 CapSurf 外部工程 `cap run` 实测**：`/data/dev/cp` 内部 `cap test -m` 与外部工程 modular 依赖降级路径存在差异（已连续暴露 `pub class` 值返回、`ArrayListUnmanaged.empty`、Zig 0.17 `std.fs` 变更等 7 处缺陷）；今后 `ack` 前必须在 CapSurf 侧用 `cap run` 外部导入实跑通过。
+- **上游包/标准库更新后先清 `.cap/run-mod/<target>` 再验**：`cpc-modular` 缓存可能复用更新前生成的 `_ext/*.zig` 导致假失败，验收上游包修复前统一 `rm -rf .cap/run-mod/<test_path>` 避免无效排障。
+- **优先使用多线程原生同进程 WPT 运行器**：借助 `dom_binding.cp` `threadlocal` 隔离，批量回归优先采用 `wpt_native_runner.cp` 的 `runWptFileBatchConcurrent`（8 线程 ~65ms/文件），减少外部进程与 CDP 往返开销。
