@@ -5268,3 +5268,7 @@
 - `/data/dev/cp/packages/taffy/src/{style,table,flexbox,tree,index}.cp`: 经用户授权新增纯算法 `table.cp`（CSS Table `Auto`/`Fixed`、`colspan`/`rowspan`、`border-spacing`/`border-collapse`、`thead`/`caption`/匿名行/RTL）与 Flexbox `Direction.Rtl` 主轴翻转。
 - `src/layout/taffy_bridge.cp`, `test/unit/layout/test_taffy_bridge.cp`: 对接 `taffy` CSS Table、RTL 与 DOM `colspan`/`rowspan` 属性并新增表格与 RTL Flexbox 断言（PASS）。
 - `src/render/gfx_pdf_bridge.cp`, `src/render/painter.cp`, `test/unit/render/test_gfx_pdf_bridge.cp`: `StyledBox` 对接 `roundedRect4`/`parseSvgPath`/`blitScaledRgba`/`blitAlphaMaskWithBrush`（5/5 PASS）；`painter.cp` 删除 196 行手写 PNG 解码并切至内置 `cap:image`（`test_screenshot.cp` 3/3 PASS）。
+
+## Phase 1057 (2026-12-03)
+- `/data/dev/cp/lib/css/stylo/{element_view,rule_tree,computed_values,selector_matcher,style_resolver,index}.cp`: 落地纯 CP、DOM 无关 Servo Stylo 风格级联与计算样式引擎（4,110 LOC，`cap:css/stylo`），覆盖 `ElementView`、`AncestorBloomFilter`、Cascade Level 5 + `RuleTree`、5 Inherited + 5 Reset 分组 `ComputedValues`、`SelectorMatcher` 与 `@layer`/`!important`/`@media`/`var()` `StyleResolver`。
+- `src/css/stylo_adapter.cp`, `test/unit/css/test_cap_css_stylo.cp`: 新增 CapSurf Arena `Document` -> `cap:css/stylo` 薄适配层（209 LOC）及 7 项单元/HTML E2E 回归测试（7/7 PASS, 1.48s）。

@@ -4123,3 +4123,7 @@
 ## Phase 1056 (2026-12-03): CapSurf 百年提交成果反哺 CP 基建（`cap:gfx` + `taffy`）与 CapSurf 减重对接
 - 将 `painter.cp`（37 次提交）的 2D 贴图/四角圆角/SVG 路径/渐变遮罩与 `layout.cp`（66 次提交）的 CSS Table/RTL 核心算法以零 DOM 依赖方式合并入 `/data/dev/cp/lib/gfx` 与 `/data/dev/cp/packages/taffy`。
 - CapSurf `painter.cp` 顺势删减 196 行手写 PNG 解码代码并直接复用 `cap:image`；`taffy_bridge.cp` 与 `gfx_pdf_bridge.cp` 完整接入新基建，全量回归（`test_taffy_bridge`、`test_page_actor`、`test_gfx_pdf_bridge` 5/5、`test_screenshot` 3/3）100% 全绿。
+
+## Phase 1057 (2026-12-03): `cap:css/stylo` 纯 CP 级联/继承/`ComputedValues` 引擎落地与 CapSurf 薄适配闭环
+- 在 `/data/dev/cp/lib/css/stylo/` 完成 6 文件（4,110 LOC）纯 CP、零 `anyopaque`、DOM 无关的 Stylo 风格级联与计算值引擎，使 `cap:css` 首次具备 Parse → Selector Match（含 Bloom Filter 剪枝）→ Cascade Level 5（`@layer` / `!important` / `RuleTree` 共享）→ Inherit → `ComputedValues` 全链路能力。
+- CapSurf 仅用 209 行 [stylo_adapter.cp](file:///data/dev/capsurf/src/css/stylo_adapter.cp) 即可将 Arena `Document` 接入 `cap:css/stylo`，为后续结合 `taffy` + `parley` 全面移植 `moli-layout` 扫清样式层障碍。
