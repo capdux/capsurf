@@ -5341,3 +5341,8 @@
 - `src/layout/inline_ifc.cp` (4,018 行 / 3,314 纯代码): `moli-layout` 深度 1:1 补齐 Batch 1A，完整移植 `inline.rs` + `inline/numeric_reuse*` + `text.rs`（行盒、10 态 `vertical-align`、浮动避让、`<span>` 跨行切分、BiDi、`line-clamp`、双遍固有宽度与 LRU 缓存）。
 - `src/layout/projection.cp` (2,916 行 / 2,324 纯代码): `moli-layout` 深度 1:1 补齐 Batch 1B，完整移植 `projection*.rs` + `positioned.rs` + `overflow.rs` + `scrollbar.rs`（CSS2.1 绝对/相对定位求解、滚动条槽位、双溢出、`PaintSpace` 与全树视口投影）。
 - `test/unit/layout/test_moli_batch1.cp`: 2/2 PASS（959ms，132 模块）；同步完成 3h 自检 #18（`GEMINI.md` 11.39）。
+
+## Phase 1074 (2026-12-04)
+- `src/layout/taffy_pass.cp` (5,172 行 / 4,286 纯代码): `moli-layout` Batch 2A，1:1 深度移植 `taffy_tree*` + `pass.rs` + `intrinsic.rs` + `grid.rs`（百分比高度确定性、多遍固有尺寸、`grid-template-areas`、定位作用域与自动滚动条二次重排）。
+- `src/layout/table_deep.cp` (4,978 行 / 4,175 纯代码): `moli-layout` Batch 2B，1:1 深度移植 `table.rs` + `table/columns/*` + `table/block.rs` + `table/collapsed_borders.rs`（行组重排、4 级自动列宽、共享基线对齐与 6 层合并边框网格）。
+- `test/unit/layout/test_moli_batch2.cp`: 2/2 PASS（1.52s，144 模块），累计 11 模块纯代码吸收比达 **52.8%**。
