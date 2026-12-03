@@ -5299,3 +5299,7 @@
 ## Phase 1064 (2026-12-04)
 - `/data/dev/cp/packages/taffy/src/{style,compact_length}.cp`: 基于 `cp_agy` 结单修复的 `cpc` 派生宏（`task-capsurf-20261204-cpc-derive-macros-struct-enum`），为全部 34 个 `pub enum` / 值类型 `pub struct` 标注 `@[Copy, Clone, PartialEq, Eq, Debug, Hash]`，`cpc brief` 2/2 PASS。
 - `test/unit/layout/test_taffy_traits.cp`: 新增 `runDeriveMacrosTest`，实跑验证 `taffy.Display`/`Dimension`/`CompactLength`/`ContainingBlockClaims` 的 `.clone()`/`.eq()`/`.hash()`，外部 `cap run`（`test_taffy_traits` 2/2 PASS 1.70s + `test_taffy_bridge` PASS 3.87s）全绿；已提交同步验收单 `task-capsurf-20261204-cp-taffy-derive-macros-sync`。
+
+## Phase 1065 (2026-12-04)
+- `/data/dev/cp/packages/taffy/src/`（全部 18 个迁移文件）：2 路并行 1:1 回填 Rust 文档与核心算法注释 **+1,982 行**（总注释 `1,176 -> 3,158` 行，全包 19 文件达 **22,584 行**），并为全部剩余 **20 个**纯 `pub enum` 补齐 `@[Copy, Clone, PartialEq, Eq, Debug, Hash]`（全包派生宏 `35 -> 55` 处）；18/18 `cpc brief` PASS，外部 `cap run`（`test_taffy_traits` 2/2 PASS + `test_taffy_bridge` PASS）全绿。
+- 向 `cp_agy` 提交 3 份编译器工单（`task-capsurf-20261204-cpc-derive-clone-ptr-self`、`task-capsurf-20261204-cpc-generic-trait-and-cfg`、`task-capsurf-20261204-cpc-derive-eq-shadow-other`）与 1 份同步验收单（`task-capsurf-20261204-cp-taffy-docs-enums-sync`）。
