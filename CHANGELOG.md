@@ -5276,3 +5276,8 @@
 ## Phase 1058 (2026-12-03)
 - `cap.json`, `cap.lock`: 接入 `cp_agy` 新发布的纯 CP 富文本行排版包 `parley@0.1.0`（当前仅 3 个外部包：`taffy`、`parley`、`webdriver`）。
 - `test/unit/integration/test_parley_ifc.cp`: 新增 `parley@0.1.0` + `cap:css/stylo` + `taffy` 三件套联调测试（覆盖 `RangedBuilder`/`InlineBox`/`ContentWidths`/`alignLines`、变宽增量 `LineBreaker` 及 Stylo→Parley→Taffy RTL 端到端管道，**3/3 PASS, 1.68s**）。
+
+## Phase 1059 (2026-12-03)
+- `/data/dev/cp/packages/taffy/src/`: 经用户授权 1:1 吸收 `vendor/taffy/src/` 完整三大骨架，总规模从 6,787 行跃升至 **11,517 行（13 文件）**，新增 `float.cp`、`oof.cp`、`grid_named.cp`，1:1 深化 `block.cp`、`flexbox.cp`、`grid.cp`、`style.cp`。
+- `/data/dev/cp/packages/parley/src/`: 经用户授权 1:1 吸收 `vendor/parley/` 完整功能，总规模从 2,555 行跃升至 **10,024 行（12 文件）**，新增 `resolve.cp`、`cluster.cp`、`editing.cp`、`line_break.cp`、`shaper.cp`、`fontique_matching.cp`、`fontique_charmap.cp`。
+- 全量 25 文件通过 `cpc brief -n 8`，外部 `cap run`（`test_taffy_bridge`、`test_parley_ifc` 3/3、`test_page_actor`）全绿 PASS。

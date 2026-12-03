@@ -4130,3 +4130,7 @@
 
 ## Phase 1058 (2026-12-03): `parley@0.1.0` 外部实跑验收通过，Moli 对等底层三件套正式齐备
 - `cp_agy` 极速交付并发布 `parley@0.1.0`，CapSurf 外部 `cap install` + `cap run` 一次打通 `cap:css/stylo` + `parley` + `taffy` 三大底层引擎联调（[test_parley_ifc.cp](file:///data/dev/capsurf/test/unit/integration/test_parley_ifc.cp) 3/3 PASS, 1.68s），正式具备高保真移植 `moli-layout` 剩余 WPT 布局模块的全部前置基建。
+
+## Phase 1059 (2026-12-03): `taffy`（11,517 行）与 `parley`（10,024 行）1:1 完整算法吸收与行数完备性审计
+- 采用主智能体 + 2 路子智能体三路零冲突并发，两批次完成 `vendor/taffy/src/`（Block+Float+OOF+Flexbox+Grid+NamedLines）与 `vendor/parley/`（Resolve+Cluster+Editing+LineBreak+Shaper+Fontique Matching/Charmap/Fallback）1:1 纯 CP 移植。
+- 外部 `cap run` 实跑提前抓出并修清了 `block.cp`（`items_list` 可变切片借用）、`flexbox.cp`（`JustifyContent`/`AlignContent` `.Stretch` 穷尽与 `getNodeContext`）、`resolve.cp`/`cluster.cp`（值拷贝只读借用传递）及 `shaper.cp`（`dec` 保留字）共 6 处编译期细节，实现 3/3 外部回归一次全绿。
