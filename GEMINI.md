@@ -509,3 +509,8 @@
   4. 禁止对只读参数/接收者写 `let copy = param; copy.field = ...;`（触发 `E0201` 只读借用传播），须直接构造新结构体字面量；
   5. 为公共枚举新增变体后，须立刻全包 `rg` 检查 `switch` 穷尽性。
 - **多路并行写码 + 主智能体统一串行 `cpc brief` + 外部 `cap run` 闭环**：并行子智能体仅运行 `cpc fix`（零缓存竞争），全部回传后由主智能体串行跑 `cpc brief -n 8` + 清 `.cap/run-mod/` 后跑外部 `cap run` 回归，一次性抓清跨文件与运行时缺陷。
+
+### 11.37 3小时自进化固化：跨文件 `impl Trait` 边界与 `cap:test` 闭包 `allocator` 避坑 (2026-12-04 第16轮自进化)
+
+- **跨文件 `impl Trait for ExternalStruct` 规避与提单规范**：当前 `cpc` modular 编译下，在 B 文件中写 `impl Trait for A.Struct` 不会将方法注入 A 文件生成的结构体；外部被调用的 Trait 方法应直接定义在目标结构体所在文件（或同文件薄包装视图），若业务确需跨文件 `impl` 扩展能力，应提炼 `<= 10` 行最小复现提单 `cp_agy` 修复 `cpc`。
+- **`cap:test` 匿名回调避免直接声明 `allocator` 被捕获**：在 `test("...", fn()! { ... })` 内部直接写 `const allocator = std.heap.page_allocator;` 易触发闭包上下文 `*anyopaque` 类型不匹配；统一把测试主体抽为顶层 `fn runXxx()!` 并在 `test(...)` 回调内仅调用 `runXxx()?;`。

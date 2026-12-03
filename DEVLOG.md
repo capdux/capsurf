@@ -4134,3 +4134,7 @@
 ## Phase 1059 (2026-12-03): `taffy`（11,517 行）与 `parley`（10,024 行）1:1 完整算法吸收与行数完备性审计
 - 采用主智能体 + 2 路子智能体三路零冲突并发，两批次完成 `vendor/taffy/src/`（Block+Float+OOF+Flexbox+Grid+NamedLines）与 `vendor/parley/`（Resolve+Cluster+Editing+LineBreak+Shaper+Fontique Matching/Charmap/Fallback）1:1 纯 CP 移植。
 - 外部 `cap run` 实跑提前抓出并修清了 `block.cp`（`items_list` 可变切片借用）、`flexbox.cp`（`JustifyContent`/`AlignContent` `.Stretch` 穷尽与 `getNodeContext`）、`resolve.cp`/`cluster.cp`（值拷贝只读借用传递）及 `shaper.cp`（`dec` 保留字）共 6 处编译期细节，实现 3/3 外部回归一次全绿。
+
+## Phase 1062 (2026-12-04): `taffy` 基础支撑层 1:1 补齐突破 81.2% 门槛与 4 项 `cpc` Trait 编译器缺陷上报
+- 补齐 `geometry.cp`（84.6%）、`store.cp`+`tree.cp`+`traits.cp`+`sizing_keyword.cp`（81.3%）、`compact_length.cp`（64-bit NaN-boxing）、`style_traits.cp`（8 套样式 Trait）与 `style_helpers.cp`（639 行 DSL Trait + `impl`），推动 `taffy` 全量迁移模块纯代码占比跃升至 **81.2%**。
+- 实测捕获并向 `cp_agy` 精准上报 4 项 `cpc` Trait/Impl 编译器缺陷（`trait static fn`、`trait Self` VTable、跨文件 `impl` 静默丢弃、泛型自由函数 `<T>` 丢失 `comptime T: type`）。

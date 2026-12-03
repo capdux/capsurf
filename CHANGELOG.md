@@ -5288,3 +5288,7 @@
 ## Phase 1061 (2026-12-04)
 - `/data/dev/cp/packages/taffy/src/{traits,tree,index}.cp`: 1:1 补齐 `vendor/taffy/src/tree/traits.rs` 全部 10 项 CP 原生 `pub trait` 抽象（`TraversePartialTree`/`TraverseTree`/`LayoutPartialTree`/`LayoutContainingBlock`/`CacheTree`/`RoundTree`/`PrintTree`/`LayoutFlexboxContainer`/`LayoutGridContainer`/`LayoutBlockContainer`）+ `LayoutPartialTreeExt` 辅助函数 + `roundLayoutTree` 累计像素网格取整 + `formatLayoutTree`，并在 `TaffyTree` 完成全部方法实现。
 - `test/unit/layout/test_taffy_traits.cp`: 新增 CapSurf 外部运行期验证测试（`measureChildSize` / `measureChildSizeBoth` / `performChildLayout` / `roundLayoutTree` / `formatLayoutTree` 1/1 PASS, 836ms）。
+
+## Phase 1062 (2026-12-04)
+- `/data/dev/cp/packages/taffy/src/{geometry,sizing_keyword,store,tree,compact_length,style_traits,style_helpers,index}.cp`: 1:1 补齐 `geometry.rs`/`util/{math,resolve}.rs`、`sizing_keyword.rs`、`TaffyTree` 动态 CRUD + `enableRounding`/`unroundedLayout`/`hoistedChildren` + `computeRootLayout`/`computeCachedLayout`/`computeHiddenLayout`、`Layout` `contentBox*`/`scrollWidth`/`scrollHeight`、64-bit `CompactLength`、8 套样式访问 `pub trait` + `StyleView` 及 `style_helpers.cp`（10 Trait + 30 `impl`，待 `cpc` Trait 修复单解封）。
+- 全部 `vendor/taffy` 迁移模块纯代码合计正式达到 **14,543 / 17,912 = 81.2%**，4/4 外部 `cap run` 回归全绿；已提交 `cpc` 编译器 Trait/Impl 缺陷单 `task-capsurf-20261204-cpc-trait-self-static-cross-impl` 与同步验收单 `task-capsurf-20261204-cp-taffy-support-81pct-sync`。
