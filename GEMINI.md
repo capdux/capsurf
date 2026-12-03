@@ -492,3 +492,9 @@
 - **验收 `cp_agy` 新包必须从 CapSurf 外部工程 `cap run` 实测**：`/data/dev/cp` 内部 `cap test -m` 与外部工程 modular 依赖降级路径存在差异（已连续暴露 `pub class` 值返回、`ArrayListUnmanaged.empty`、Zig 0.17 `std.fs` 变更等 7 处缺陷）；今后 `ack` 前必须在 CapSurf 侧用 `cap run` 外部导入实跑通过。
 - **上游包/标准库更新后先清 `.cap/run-mod/<target>` 再验**：`cpc-modular` 缓存可能复用更新前生成的 `_ext/*.zig` 导致假失败，验收上游包修复前统一 `rm -rf .cap/run-mod/<test_path>` 避免无效排障。
 - **优先使用多线程原生同进程 WPT 运行器**：借助 `dom_binding.cp` `threadlocal` 隔离，批量回归优先采用 `wpt_native_runner.cp` 的 `runWptFileBatchConcurrent`（8 线程 ~65ms/文件），减少外部进程与 CDP 往返开销。
+
+### 11.35 3小时自进化固化：新测试先查 API 模板、`ns.Generic<T>` 避坑与批量聚合同步规范 (2026-12-03 第14轮自进化)
+
+- **编写 `cap:test` 单测统一采用标准模板并先查字段**：`cap:test` 统一使用 `import { test, expect_eq } from "cap:test";` + 匿名回调 `test("name", fn()! { ... });`（禁用未导出的 `describe`/`it`/`run` 或直接传入具名函数名）；调用新发布包/新标准库（如 `parley`、`cap:css/stylo`）前，先用单次 `rg -n` 确认真实结构体字段与枚举变体名，避免连续 3~4 轮字段拼写重编。
+- **规避限定泛型字面量 `ns.Type<T>{...}` 解析歧义**：CP 中 `taffy.Size<taffy.Dimension>{...}` 会被解析为 `<` 比较表达式；统一改用字段逐一赋值或模块顶层 `const Alias = ns.Type;` 再构造 `Alias<T>{...}`，一次过编译。
+- **跨库增强遵循「先盘点现有能力 -> 本地验绿 -> 聚合同步单」**：增强 CP 标准库/包前先用 `rg` 核查已有原语防重复实现；经授权落地并过 `cpc brief` + 外部 `cap run` 后，合并为单条聚合工单提交 `cp_agy` 验收（如 8 文件 `cp-gfx-taffy-sync`、6 文件 `cp-css-stylo-sync`），一次闭环显著节省往返 Token。
