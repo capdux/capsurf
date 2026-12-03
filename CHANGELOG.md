@@ -5355,3 +5355,8 @@
 ## Phase 1076 (2026-12-04)
 - `src/layout/layout_world.cp` (3,591 行 / 2,974 纯代码): `moli-layout` Batch 4，1:1 移植剩余全部 8 个文件（`world.rs`/`world/storage.rs`/`snapshot.rs`/`capture.rs`/`print.rs`/`error.rs`/`environment.rs`/`lib.rs`），实现 5 级增量布局世界 `LayoutWorld`、快照查询、A4 分页与 HiDPI 截图分片。
 - `test/unit/layout/test_moli_batch4.cp`: 3/3 PASS（1.25s，143 模块）；`moli-layout` 全量 14 模块 vs 82 个 RS 非测试文件（0 遗漏）正式达成 **40,576 / 46,102（88.0% 总行）** 与 **34,080 / 40,598（83.9% 纯代码）**，7 套端到端测试 **17/17 PASS**。
+
+## Phase 1077 (2026-12-04)
+- `src/layout/layout_query.cp` (3,025 行 / 2,461 纯代码 / 27 派生宏 / 2 `pub trait`): 补齐 Group 2（`layout_tree/*`）全部 CSSOM-View 源查询（`offsetParent`、`clientBoxMetrics`、`scrollIntoView`、`elementsFromPoint`、`caretPositionFromPoint`、树不变式校验与转储），Group 2 纯代码吸收比 `37.0% -> 116.1%`。
+- `src/layout/box_retained.cp` (3,083 行 / 2,535 纯代码 / 29 派生宏 / 2 `pub trait`): 补齐 Group 3（`source.rs`/`normalize*.rs`/`builder*.rs`）`LayoutSource`/`LayoutNodeSource` Trait、CSS2.1 §9.2.1.1 IB-Split 匿名块切分与 `RetainedBoxBuilder` 增量保留式复用，Group 3 纯代码吸收比 `36.6% -> 117.3%`。
+- `test/unit/layout/test_moli_groups23.cp`: 2/2 PASS（1.18s，143 模块）。
