@@ -5331,3 +5331,8 @@
 - `src/layout/inline_text.cp` (1,363 行): `moli-layout` Stage 2B，1:1 移植 CSS Text 3 空白折叠、`parley` 驱动的 `measureInlineText` / `line-clamp`、替换元素 `aspect-ratio` 尺寸求解、表单控件固有尺寸与 `formatAndMeasureListMarker`。
 - `src/layout/taffy_driver.cp` (949 行): `moli-layout` Stage 2C，贯通完整 `computeMoliLayout` 5 步管线（`BoxTree -> Taffy + Parley/Replaced/Form + Grid 轨道 -> MoliLayoutTree` 视口投影/定位/堆叠/滚动刷新）。
 - `test/unit/layout/test_moli_stage2.cp`: 4 套端到端布局/匿名盒/文本/替换元素/定位命中测试/滚动测试 **4/4 PASS（4.03s，139 模块）**；同步修复 `packages/taffy/src/style_parse.cp` 私有 `*_TAG` 访问并提交 `task-capsurf-20261204-cp-taffy-style-parse-tag-fix`。
+
+## Phase 1072 (2026-12-04)
+- `src/layout/table_layout.cp` (930 行): `moli-layout` Stage 3A，1:1 移植 CSS2.1 Table 自动/固定列宽、`colspan`/`rowspan` 占据矩阵、行高分配与 §17.6.2.1 `resolveCollapsedBorderConflict` 合并边框冲突裁决。
+- `src/layout/paint_list.cp` (1,595 行): `moli-layout` Stage 3B，1:1 移植 `computeStickyOffset`、视口剔除 `PaintCullRegion` 与 CSS2.1 附录 E 7 层堆叠上下文排序的 `buildPaintList` 绘制指令管线。
+- `test/unit/layout/test_moli_stage3.cp`: 一次通过 `cpc brief` 与外部 `cap run`（141 模块，**2/2 PASS，4.13s**）。
