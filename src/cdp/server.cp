@@ -21,6 +21,14 @@ import { registerDialogHook, registerWorkerContextHook } from "./session_hooks.c
 import { DedicatedWorkerPool } from "./workers.cp";
 import { TargetRegistry } from "./target.cp";
 import * as HttpScheduler from "../net/http_scheduler.cp";
+import { PageActor } from "../actor/page_actor.cp";
+import {
+    handleBidiMessage,
+    handleClassicRequest,
+    isWebDriverClassicPath,
+    isWebDriverBidiWsPath,
+    isBidiMethod,
+} from "../protocol/webdriver_adapter.cp";
 const NetScheduler = HttpScheduler.NetScheduler;
 const NetworkIdleTracker = HttpScheduler.NetworkIdleTracker;
 const NetPollFd = HttpScheduler.PollFd;
@@ -915,6 +923,8 @@ pub struct CdpServer {
     net_scheduler: NetScheduler = NetScheduler.init(),
     net_idle_tracker: NetworkIdleTracker = NetworkIdleTracker.init(),
     server_wall_cap_ms: i64 = 0,
+    wd_actor: (*PageActor)? = null,
+    wd_bidi_ws_mode: bool = false,
 
     fn setActiveDialogSessionId(*_, sid: []const u8) {
         const n = @min(sid.len, _.active_dialog_session_id_buf.len);
@@ -1039,10 +1049,28 @@ pub struct CdpServer {
         return ptr;
     }
 
+    fn ensureWdActor(*_): (*PageActor)! {
+        if (_.wd_actor == null) {
+            let actor_val = PageActor.init(_.allocator, 1280.0, 720.0)?;
+            let a = std.heap.c_allocator.create(PageActor) catch {
+                actor_val.deinit();
+                return error.AllocFailed;
+            };
+            a.* = actor_val;
+            _.wd_actor = a;
+        }
+        return _.wd_actor.?;
+    }
+
     pub fn deinit(*_) {
         _.stop();
         _.net_scheduler.abortAll();
         _.net_idle_tracker.resetForNavigation();
+        if (_.wd_actor != null) {
+            _.wd_actor.?.deinit();
+            std.heap.c_allocator.destroy(_.wd_actor.?);
+            _.wd_actor = null;
+        }
         _.deinitTabSessions();
         _.session.deinit();
         std.heap.c_allocator.destroy(_);
@@ -1596,14 +1624,20 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         if (crlf := std.mem.indexOf(u8, req, "\r\n")) {
             req_line = req[0..crlf];
         }
+        let http_method: []const u8 = "GET";
         let target: []const u8 = "/";
         if (sp1 := std.mem.indexOfScalar(u8, req_line, ' ')) {
+            http_method = req_line[0..sp1];
             const after_m = req_line[sp1 + 1..];
             if (sp2 := std.mem.indexOfScalar(u8, after_m, ' ')) {
                 target = after_m[0..sp2];
             } else {
                 target = after_m;
             }
+        }
+        let http_body: []const u8 = "";
+        if (hdr_end := std.mem.indexOf(u8, req, "\r\n\r\n")) {
+            http_body = req[hdr_end + 4 ..];
         }
         let path = target;
         let query: []const u8 = "";
@@ -1632,6 +1666,31 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         // 1. /health
         if (std.mem.eql(u8, path, "/health")) {
             sendHttpResponse(client_fd, "200 OK", "text/plain; charset=utf-8", "kitesurf: OK\n")?;
+            return;
+        }
+
+        // 1a. WebDriver Classic HTTP REST routes (/status, /session, /session/...)
+        if (isWebDriverClassicPath(path)) {
+            const actor = _.ensureWdActor() catch {
+                sendHttpResponse(
+                    client_fd,
+                    "500 Internal Server Error",
+                    "application/json; charset=utf-8",
+                    "{\"value\":{\"error\":\"unknown error\",\"message\":\"Failed to initialize PageActor\",\"stacktrace\":\"\"}}",
+                )?;
+                return;
+            };
+            const wd_json = handleClassicRequest(_.allocator, actor, http_method, path, http_body) catch {
+                sendHttpResponse(
+                    client_fd,
+                    "500 Internal Server Error",
+                    "application/json; charset=utf-8",
+                    "{\"value\":{\"error\":\"unknown error\",\"message\":\"WebDriver Classic dispatch failed\",\"stacktrace\":\"\"}}",
+                )?;
+                return;
+            };
+            defer _.allocator.free(wd_json);
+            sendHttpResponse(client_fd, "200 OK", "application/json; charset=utf-8", wd_json)?;
             return;
         }
 
@@ -1998,6 +2057,8 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
         }
         _.session.outbound_reject_pattern_count = 0;
         _.session.outbound_reject_websocket = false;
+        const ws_path = extractWsRequestPath(req);
+        _.wd_bidi_ws_mode = isWebDriverBidiWsPath(ws_path);
 
         // Enter WebSocket Frame Processing Loop (runWebSocketSession owns client_fd)
         close_on_err = false;
@@ -3534,6 +3595,20 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
     }
 
     fn handleWsClientPayload(*_, client_fd: i32, payload: []const u8, pending_promises: *[]PendingPromise, nav_state: *PendingNavState, pending_wheel: *PendingWheelBatch): bool! {
+                if (_.wd_bidi_ws_mode || isBidiMethod(payload)) {
+                    const actor = _.ensureWdActor() catch {
+                        writeWsTextFrame(client_fd, "{\"type\":\"error\",\"error\":\"unknown error\",\"message\":\"Failed to initialize PageActor\",\"stacktrace\":\"\"}") catch {};
+                        return true;
+                    };
+                    const bidi_resp = handleBidiMessage(_.allocator, actor, payload) catch {
+                        writeWsTextFrame(client_fd, "{\"type\":\"error\",\"error\":\"unknown error\",\"message\":\"BiDi dispatch failed\",\"stacktrace\":\"\"}") catch {};
+                        return true;
+                    };
+                    defer _.allocator.free(bidi_resp);
+                    writeWsTextFrame(client_fd, bidi_resp)?;
+                    return true;
+                }
+
                 const cdp_req = CdpRequest.parse(payload);
 
                 if (std.mem.eql(u8, cdp_req.method, "Input.dispatchMouseEvent")) {
@@ -4406,7 +4481,7 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
     }
 }
 
-fn isAllowedWsUpgradePath(req: []const u8): bool {
+fn extractWsRequestPath(req: []const u8): []const u8 {
     let req_line = req;
     if (crlf := std.mem.indexOf(u8, req, "\r\n")) {
         req_line = req[0..crlf];
@@ -4424,7 +4499,12 @@ fn isAllowedWsUpgradePath(req: []const u8): bool {
     if (q_idx := std.mem.indexOfScalar(u8, target, '?')) {
         path = target[0..q_idx];
     }
-    return std.mem.startsWith(u8, path, "/devtools/") || std.mem.eql(u8, path, "/");
+    return path;
+}
+
+fn isAllowedWsUpgradePath(req: []const u8): bool {
+    const path = extractWsRequestPath(req);
+    return std.mem.startsWith(u8, path, "/devtools/") || std.mem.eql(u8, path, "/") || isWebDriverBidiWsPath(path);
 }
 
 fn sendHttpResponseWithEtag(client_fd: i32, status: []const u8, content_type: []const u8, etag: []const u8, body: []const u8)! {

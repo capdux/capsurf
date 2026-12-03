@@ -4101,3 +4101,8 @@
 
 ## Phase 1051 (2026-12-03): PageActor 按需冻结布局正式切换至官方 `@cap/taffy`
 - 验收 `task-capsurf-20261203-pkg-taffy-ext-modular` 后，`TaffyLayoutBridge` 在 CapSurf 外部工程 modular 模式下首次实跑即全绿通过 Block/Flexbox/Grid/`display:none`/`hitTest` 验证，并正式成为 `PageActor` 的按需 `FrozenLayoutSnapshot` 布局引擎。
+
+## Phase 1052 (2026-12-03): Moli 全链路收口（单端口三协议 + QuickJS 原生 WebAPI + 运行时缓存/渲染桥接）
+- **单端口三协议贯通**：`CdpServer` 在同一端口复用原生 `PageActor` 同时分发 CDP、WebDriver Classic REST 与 WebDriver BiDi WS 帧，零额外驱动进程。
+- **原生 WebAPI 下沉验证**：`URLPattern`、`parseDataUrl`、`isSameSite`、`registrableDomain` 通过 `native_webapis.cp` 零拷贝直连 QuickJS `globalThis`，`fetch --eval` 实测返回 `true`。
+- **实机暴露上游 zlib-ng 缺陷**：`bin_dev` 实测 `fetch --dump screenshot` 命中 `libcap_stdlib_z.so` 运行期 `Zlib-ng functable failed initialization!`，已第一时间提单 `task-capsurf-20261203-cap-stdlib-z-functable-init` 给 `cp_agy`。

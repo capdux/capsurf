@@ -190,6 +190,52 @@ fn wdGetObjString(obj: std.json.ObjectMap, key: []const u8): ([]const u8)? {
     return null;
 }
 
+/// Classify whether an HTTP request path targets a W3C WebDriver Classic REST endpoint.
+/// Matches: `/status`, `/session`, and `/session/...`
+pub fn isWebDriverClassicPath(path: []const u8): bool {
+    if (std.mem.eql(u8, path, "/status")) return true;
+    if (std.mem.eql(u8, path, "/session")) return true;
+    if (std.mem.startsWith(u8, path, "/session/")) return true;
+    return false;
+}
+
+/// Classify whether a WebSocket upgrade path targets a W3C WebDriver BiDi endpoint.
+/// Matches: `/session` and `/session/...`
+pub fn isWebDriverBidiWsPath(path: []const u8): bool {
+    if (std.mem.eql(u8, path, "/session")) return true;
+    if (std.mem.startsWith(u8, path, "/session/")) return true;
+    return false;
+}
+
+/// Classify whether a raw JSON WebSocket frame targets a WebDriver BiDi command
+/// (`session.*`, `browsingContext.*`, or `capsurf.*`).
+pub fn isBidiMethod(raw_json: []const u8): bool {
+    const needle = "\"method\"";
+    let pos: usize = 0;
+    while (pos < raw_json.len) {
+        const found = std.mem.indexOfPos(u8, raw_json, pos, needle);
+        if (found == null) return false;
+        let i = found.? + needle.len;
+        while (i < raw_json.len && (raw_json[i] == ' ' || raw_json[i] == '\t' || raw_json[i] == '\r' || raw_json[i] == '\n')) : (i += 1) {}
+        if (i < raw_json.len && raw_json[i] == ':') {
+            i += 1;
+            while (i < raw_json.len && (raw_json[i] == ' ' || raw_json[i] == '\t' || raw_json[i] == '\r' || raw_json[i] == '\n')) : (i += 1) {}
+            if (i < raw_json.len && raw_json[i] == '"') {
+                const rest = raw_json[i + 1 ..];
+                if (std.mem.startsWith(u8, rest, "session.") ||
+                    std.mem.startsWith(u8, rest, "browsingContext.") ||
+                    std.mem.startsWith(u8, rest, "capsurf."))
+                {
+                    return true;
+                }
+                return false;
+            }
+        }
+        pos = found.? + needle.len;
+    }
+    return false;
+}
+
 /// Handle a W3C WebDriver BiDi JSON command against a PageActor.
 /// Always returns an owned JSON string allocated with `allocator`.
 pub fn handleBidiMessage(allocator: std.mem.Allocator, actor: *PageActor, raw_json: []const u8): ([]u8)! {

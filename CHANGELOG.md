@@ -5243,3 +5243,10 @@
 
 ## Phase 1051 (2026-12-03)
 - `src/actor/page_actor.cp`: `ensureFrozenLayout()` 正式切换至官方 `@cap/taffy` 驱动的 `TaffyLayoutBridge.computeSnapshot()`；`test_taffy_bridge.cp`（3.34s）与 `test_page_actor.cp`（1.53s）全部 PASS。
+
+## Phase 1052 (2026-12-03)
+- `src/js/native_webapis.cp`, `test/unit/js/test_native_webapis.cp`, `src/js/dom_binding.cp`: 将官方 `urlpattern` 与 `cap:url`（`parseDataUrl`/`isSameSite`/`registrableDomain`）原生绑定至 QuickJS `globalThis` 并自动在 `mountDom` 挂载（3/3 PASS）。
+- `src/cdp/server.cp`, `src/protocol/webdriver_adapter.cp`, `test/unit/protocol/test_webdriver_adapter.cp`: 实现单端口三协议统一服务（CDP + WebDriver Classic REST + WebDriver BiDi WS），实机探针同时通过 `/json/version` 与 `/status`。
+- `src/main.cp`: 补齐 `fetch` CLI 的 `--eval`、`--wait-selector`、`--dump screenshot/screenshot_full/pdf` 与 `-o/--output`。
+- `src/net/runtime_cache_profile.cp`, `test/unit/net/test_runtime_cache_profile.cp`: 整合 `HttpCache`、RFC 6265 `ProfileStore`（SQLite 持久化）与 `ParkableImageManager` 内存回收门面（PASS）。
+- `src/render/gfx_pdf_bridge.cp`, `test/unit/render/test_gfx_pdf_bridge.cp`: 接入增强版 `cap:gfx`（抗锯齿 2D 圆角光栅化）与 `cap:doc`/`cap:pdf`（`%PDF-1.4` + 可点击 `/Subtype /Link` 注记，3/3 PASS）。

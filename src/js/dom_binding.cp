@@ -2,6 +2,7 @@
 // CapSurf QuickJS DOM API Binding Layer
 // Mounts W3C DOM Living Standard APIs onto QuickJS-NG for native headless execution.
 
+import { mountNativeWebApis } from "./native_webapis.cp";
 import {
     JSRuntime,
     JSContext,
@@ -4850,6 +4851,8 @@ pub fn mountDom(
         "})();";
     const ua_widgets_val = ctx.eval(ua_widgets_script);
     ctx.freeValue(ua_widgets_val);
+
+    mountNativeWebApis(ctx) catch {};
 
     return dom_ctx;
 }

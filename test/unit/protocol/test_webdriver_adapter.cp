@@ -5,6 +5,9 @@ import { PageActor } from "../../../src/actor/page_actor.cp";
 import {
     handleBidiMessage,
     handleClassicRequest,
+    isWebDriverClassicPath,
+    isWebDriverBidiWsPath,
+    isBidiMethod,
 } from "../../../src/protocol/webdriver_adapter.cp";
 
 pub fn main()! {
@@ -141,5 +144,27 @@ pub fn main()! {
     if (std.mem.indexOf(u8, bidi_end, "\"type\":\"success\"") == null) return error.BidiEndNotSuccess;
     if (!actor2.closed) return error.BidiEndDidNotCloseActor;
 
-    std.debug.print("[PASS] test_webdriver_adapter: BiDi + Classic protocol adapter verified.\n", .{});
+    // 15. Route classification helpers (single-port 3-protocol routing)
+    if (!isWebDriverClassicPath("/status")) return error.ClassicPathStatusFalse;
+    if (!isWebDriverClassicPath("/session")) return error.ClassicPathSessionFalse;
+    if (!isWebDriverClassicPath("/session/capsurf-session-1")) return error.ClassicPathSessionIdFalse;
+    if (!isWebDriverClassicPath("/session/capsurf-session-1/title")) return error.ClassicPathSessionTitleFalse;
+    if (isWebDriverClassicPath("/json/version")) return error.ClassicPathJsonTrue;
+    if (isWebDriverClassicPath("/devtools/browser")) return error.ClassicPathDevtoolsTrue;
+    if (isWebDriverClassicPath("/health")) return error.ClassicPathHealthTrue;
+    if (isWebDriverClassicPath("/")) return error.ClassicPathRootTrue;
+
+    if (!isWebDriverBidiWsPath("/session")) return error.BidiWsPathSessionFalse;
+    if (!isWebDriverBidiWsPath("/session/capsurf-session-1")) return error.BidiWsPathSessionIdFalse;
+    if (isWebDriverBidiWsPath("/devtools/page/1")) return error.BidiWsPathDevtoolsTrue;
+    if (isWebDriverBidiWsPath("/")) return error.BidiWsPathRootTrue;
+
+    if (!isBidiMethod("{\"id\":1,\"method\":\"session.status\",\"params\":{}}")) return error.BidiMethodSessionFalse;
+    if (!isBidiMethod("{\"id\":2,\"method\" : \"browsingContext.navigate\",\"params\":{}}")) return error.BidiMethodBrowsingContextFalse;
+    if (!isBidiMethod("{\"id\":3,\"method\":\"capsurf.dump\",\"params\":{}}")) return error.BidiMethodCapsurfFalse;
+    if (isBidiMethod("{\"id\":4,\"method\":\"Page.navigate\",\"params\":{}}")) return error.BidiMethodCdpPageTrue;
+    if (isBidiMethod("{\"id\":5,\"method\":\"Runtime.evaluate\",\"params\":{}}")) return error.BidiMethodCdpRuntimeTrue;
+    if (isBidiMethod("not json")) return error.BidiMethodGarbageTrue;
+
+    std.debug.print("[PASS] test_webdriver_adapter: BiDi + Classic protocol adapter & routing verified.\n", .{});
 }

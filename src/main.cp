@@ -14,6 +14,8 @@ import { WebMcpHandler } from "./cdp/webmcp.cp";
 import { CliOptions, CliMode } from "./cli/options.cp";
 import { PageActor } from "./actor/page_actor.cp";
 import { DumpFormat, PageCommand, DumpPayload } from "./actor/protocol.cp";
+import { renderDocumentToPng, ScreenshotOptions } from "./render/painter.cp";
+import { renderPdfWithDocAlloc } from "./render/pdf.cp";
 import { setGlobalWbaConfig } from "./eval/web_bot_auth.cp";
 
 fn printUsage() {
@@ -68,6 +70,32 @@ fn writeStdoutAll(data: []const u8) {
         const n = std.c.write(1, data.ptr + off, data.len - off);
         if (n <= 0) break;
         off += @as(usize, @intCast(n));
+    }
+}
+
+fn writeOutputTarget(output_file: []const u8, data: []const u8, append_nl_for_stdout: bool) {
+    if (output_file.len > 0 && output_file.len < 4095) {
+        let path_buf: [4096]u8 = [0; 4096];
+        std.mem.copyForwards(u8, path_buf[0..output_file.len], output_file);
+        path_buf[output_file.len] = 0;
+        const path_ptr = unsafe { @as([*:0]const u8, @ptrCast(&path_buf)) };
+        const fd = std.c.open(path_ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(std.c.mode_t, 0o644));
+        if (fd < 0) {
+            std.debug.print("[CapSurf Output Error] Cannot open {s} for writing\n", .{output_file});
+            return;
+        }
+        defer * = std.c.close(fd);
+        let off: usize = 0;
+        while (off < data.len) {
+            const n = std.c.write(fd, data.ptr + off, data.len - off);
+            if (n <= 0) break;
+            off += @as(usize, @intCast(n));
+        }
+        return;
+    }
+    writeStdoutAll(data);
+    if (append_nl_for_stdout && (data.len == 0 || data[data.len - 1] != '\n')) {
+        writeStdoutAll("\n");
     }
 }
 
@@ -129,17 +157,94 @@ fn runFetch(opts: CliOptions)! {
         else => {},
     }
 
+    // Optional --eval execution before --dump (mutations persist on actor.doc)
+    if (opts.eval_expr.len > 0) {
+        let eval_layout = LayoutTree.init(
+            allocator,
+            @as(f32, @floatFromInt(opts.window_width)),
+            @as(f32, @floatFromInt(opts.window_height)),
+        )?;
+        defer eval_layout.deinit();
+
+        let rt = JsRuntime.init(32 * 1024 * 1024, 200000)?;
+        defer rt.deinit();
+        let ctx = rt.createContext()?;
+        defer ctx.deinit();
+        * = mountDom(&ctx, &actor.doc, &eval_layout)?;
+
+        const eval_val = ctx.eval(opts.eval_expr);
+        defer ctx.freeValue(eval_val);
+        ctx.drainJobs();
+
+        if (opts.dump_format == DumpFormat.none) {
+            const eval_str = ctx.toCString(eval_val);
+            defer std.heap.page_allocator.free(eval_str);
+            writeOutputTarget(opts.output_file, eval_str, true);
+            return;
+        }
+        actor.invalidateLayout();
+    }
+
+    // Optional --wait-selector check
+    if (opts.wait_selector.len > 0) {
+        if (Matcher.querySelector(&actor.doc, opts.wait_selector) == NULL_NODE) {
+            std.debug.print("[CapSurf Fetch Error] Selector not found: {s}\n", .{opts.wait_selector});
+            return;
+        }
+    }
+
     const fmt = if (opts.dump_format == DumpFormat.none) DumpFormat.markdown else opts.dump_format;
+    if (fmt == DumpFormat.screenshot || fmt == DumpFormat.screenshot_full || fmt == DumpFormat.pdf) {
+        let sheet = StyleSheet.parse("", @as(f32, @floatFromInt(opts.window_width)), false);
+        const node_count = @max(@as(usize, 1), actor.doc.nodeCount());
+        let styles = allocator.alloc(ComputedStyle, node_count)?;
+        defer allocator.free(styles);
+        let si: usize = 0;
+        while (si < styles.len) : (si += 1) {
+            styles[si] = ComputedStyle{};
+        }
+        Cascade.computeStyles(&actor.doc, &sheet, styles[0..actor.doc.nodeCount()], 16.0);
+
+        let layout = LayoutTree.init(
+            allocator,
+            @as(f32, @floatFromInt(opts.window_width)),
+            @as(f32, @floatFromInt(opts.window_height)),
+        )?;
+        defer layout.deinit();
+        layout.computeLayout(&actor.doc, styles[0..actor.doc.nodeCount()])?;
+
+        if (fmt == DumpFormat.pdf) {
+            const pdf_bytes = renderPdfWithDocAlloc(allocator, &actor.doc, styles[0..actor.doc.nodeCount()], &layout, 1, 612.0, 792.0)?;
+            defer allocator.free(pdf_bytes);
+            writeOutputTarget(opts.output_file, pdf_bytes, false);
+            return;
+        }
+
+        let rects = allocator.alloc(Rect, node_count)?;
+        defer allocator.free(rects);
+        let ri: usize = 0;
+        while (ri < rects.len) : (ri += 1) {
+            rects[ri] = layout.getBoundingClientRect(@as(u32, @intCast(ri)));
+        }
+        const png_bytes = renderDocumentToPng(
+            allocator,
+            &actor.doc,
+            styles[0..actor.doc.nodeCount()],
+            rects[0..actor.doc.nodeCount()],
+            ScreenshotOptions{ viewport_w: opts.window_width, viewport_h: opts.window_height },
+        )?;
+        defer allocator.free(png_bytes);
+        writeOutputTarget(opts.output_file, png_bytes, false);
+        return;
+    }
+
     const r_dump = actor.handleCommand(allocator, PageCommand{
         dump: DumpPayload{ format: fmt, with_frames: opts.with_frames },
     });
     switch (r_dump) {
         .text => |t| {
             defer allocator.free(t.content);
-            writeStdoutAll(t.content);
-            if (t.content.len == 0 || t.content[t.content.len - 1] != '\n') {
-                writeStdoutAll("\n");
-            }
+            writeOutputTarget(opts.output_file, t.content, true);
         },
         .failure => |err_info| {
             std.debug.print("[CapSurf Dump Error] {s}\n", .{err_info.message});
