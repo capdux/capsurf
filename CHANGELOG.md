@@ -5281,3 +5281,6 @@
 - `/data/dev/cp/packages/taffy/src/`: 经用户授权 1:1 吸收 `vendor/taffy/src/` 完整三大骨架，总规模从 6,787 行跃升至 **11,517 行（13 文件）**，新增 `float.cp`、`oof.cp`、`grid_named.cp`，1:1 深化 `block.cp`、`flexbox.cp`、`grid.cp`、`style.cp`。
 - `/data/dev/cp/packages/parley/src/`: 经用户授权 1:1 吸收 `vendor/parley/` 完整功能，总规模从 2,555 行跃升至 **10,024 行（12 文件）**，新增 `resolve.cp`、`cluster.cp`、`editing.cp`、`line_break.cp`、`shaper.cp`、`fontique_matching.cp`、`fontique_charmap.cp`。
 - 全量 25 文件通过 `cpc brief -n 8`，外部 `cap run`（`test_taffy_bridge`、`test_parley_ifc` 3/3、`test_page_actor`）全绿 PASS。
+
+## Phase 1060 (2026-12-03)
+- `/data/dev/cp/packages/taffy/src/{style,flexbox,grid}.cp`: 1:1 补齐 Flexbox §9.9.1 固有主轴反推、`flex-wrap: balance` DP 均衡换行、交叉轴 auto margin、`position: relative` 偏移、RTL Grid 镜像、`DetailedGridInfo`、`AutoRepeatStrategy`、`ItemBatcher`、§11.6 `maximizeTracks` / §11.8 `stretchAutoTracks` 及 `Contain`/`Position.Static|Fixed|Sticky`；7 大核心迁移模块纯代码小计达 **9,940 / 9,902 = 100.4%**，全部外部 `cap run` 回归全绿。
