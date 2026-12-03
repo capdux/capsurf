@@ -514,3 +514,8 @@
 
 - **跨文件 `impl Trait for ExternalStruct` 规避与提单规范**：当前 `cpc` modular 编译下，在 B 文件中写 `impl Trait for A.Struct` 不会将方法注入 A 文件生成的结构体；外部被调用的 Trait 方法应直接定义在目标结构体所在文件（或同文件薄包装视图），若业务确需跨文件 `impl` 扩展能力，应提炼 `<= 10` 行最小复现提单 `cp_agy` 修复 `cpc`。
 - **`cap:test` 匿名回调避免直接声明 `allocator` 被捕获**：在 `test("...", fn()! { ... })` 内部直接写 `const allocator = std.heap.page_allocator;` 易触发闭包上下文 `*anyopaque` 类型不匹配；统一把测试主体抽为顶层 `fn runXxx()!` 并在 `test(...)` 回调内仅调用 `runXxx()?;`。
+
+### 11.38 3小时自进化固化：批量 `cpc brief` 栈溢出前置防线与新特性 20 行探针前置铁律 (2026-12-04 第17轮自进化)
+
+- **批量 `cpc brief` 同样强制前置 `ulimit -s unlimited`**：凡批量校验超过 5 个文件或含 `>1,500` 行大文件（如 `style.cp`、`grid.cp`）的 `cpc brief -n 8` 命令，必须统一前置 `ulimit -s unlimited &&`，根除 `cpc` 深层递归触发 exit 134 栈溢出导致的整批重跑。
+- **跨语言元编程/新语法迁移前置 20 行探针铁律（Probe-Before-Fanout）**：在派发多路子智能体批量迁移涉及新语法或元编程特性（如 `@[Copy, Clone, PartialEq, Eq, Debug, Hash]` 派生宏、泛型 `pub trait From<T>`、`@cfg(...)` 声明级条件编译）前，主智能体必须先在 `/data/dev/cp/temp/` 用 `<= 20` 行最小探针完整走通 `cpc brief` + `cap run`（重点覆盖 `enum`、含切片/可空字段的大 `struct`、与容器方法同名的形参卫生检查）；一次性捕获全部编译器边界并合批提单 `cp_agy`，避免子智能体大规模返工。
