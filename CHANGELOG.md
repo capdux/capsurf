@@ -5316,3 +5316,7 @@
 ## Phase 1068 (2026-12-04)
 - `/data/dev/cp/packages/taffy/src/float.cp`: 使用 `cpc` 零开销 `.iter().position()` / `.iter().find()` 重构 `firstSegmentAfter` / `placeFloatedBoxInner` / `findContentSlot` / `findBfcSlot` 并精简 `clearedSegment`（纯代码 `852 -> 777` 行，净减 75 行）；移除重复 `FloatInsets` 统一复用 `geometry.cp::FloatInsets` 并修复 `cleared_hwm = cs` off-by-one 越界缺陷。
 - `test/unit/layout/test_taffy_traits.cp`: 新增第 4 项 `runFloatIterChainTest` 实跑验证左右浮动与 `clear: left` 槽位计算，外部 `cap run`（`test_taffy_traits` 4/4 PASS 1.81s + `test_taffy_bridge` PASS 3.85s）全绿；已提交同步单 `task-capsurf-20261204-cp-taffy-float-iter-chain-sync`。
+
+## Phase 1069 (2026-12-04)
+- `/data/dev/cp/lib/css/stylo/{element_view,selector_matcher,computed_values,style_resolver}.cp`: 零重复融合 `src/css/{matcher,cascade}.cp` 的 CSS4 选择器/WPT 边角能力并 100% 对齐 `_ref/moli/moli-layout/src/style.rs::ResolvedLayoutStyle`（总计 `4,110 -> 7,560` 行，+3,450 行）：新增 `SelectorClockCache`、`:is/:where/:not/:has`、`:nth-of-type`/`:nth-last-*`/`of S`、`:scope`/`:lang`/`:focus-visible`/`::marker`、属性 `i`/`s` 标志、`evalCssMathPx`（`calc`/`min`/`max`/`clamp`）、`parseCssColor`（`hsl`/`hwb`/`oklab`/`oklch`/`color-mix`）、`formatListMarker`、`evalSupportsCondition`、`evalContainerCondition`、`matchesScopeBounds` 以及 `TextExtra`/`VisualEffects`/`ContainmentStyle`/`GridExtra`/`GeneratedContentStyle`。
+- `test/unit/css/test_cap_css_stylo.cp`: 扩充套件 #8–#10，6/6 `cpc brief` PASS，外部 `cap run` **10 / 10 PASS**（1.73s）；已提交聚合同步验收单 `task-capsurf-20261204-cp-css-stylo-css4-wpt-moli-sync`。

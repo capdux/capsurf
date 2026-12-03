@@ -4,7 +4,7 @@
 import { test, expect_eq } from "cap:test";
 import * as stylo from "cap:css/stylo";
 import { Document, NodeId, NULL_NODE } from "../../../src/dom/dom.cp";
-import { resolveDocumentStyles } from "../../../src/css/stylo_adapter.cp";
+import { resolveDocumentStyles, makeDocumentElementView } from "../../../src/css/stylo_adapter.cp";
 
 struct MockNode {
     tag: []const u8 = "",
@@ -428,4 +428,128 @@ fn main() {
         expect_eq(approxEq(s3.mpb.padding_top_px, 20.0), true);
         expect_eq(approxEq(s3.effects.opacity, 0.5), true);
     });
+
+    test("8. CSS4 Selectors & SelectorClockCache (:has, :is, :where, :nth-of-type, :lang, ::marker)", () => {
+        runTest8Css4Selectors()?;
+    });
+
+    test("9. CSS Math (calc/min/max/clamp), Extended Colors (hsl/oklch/color-mix) & formatListMarker", () => {
+        runTest9MathColorsMarker()?;
+    });
+
+    test("10. @supports, @container & Moli ResolvedLayoutStyle ComputedValues fields", () => {
+        runTest10SupportsContainerMoli()?;
+    });
+}
+
+fn runTest8Css4Selectors()! {
+    const html =
+        "<html lang=\"en-US\"><body>" ++
+        "  <div id=\"box\" class=\"card\" data-role=\"Hero\">" ++
+        "    <span id=\"b1\" class=\"badge\">1</span>" ++
+        "    <p id=\"p1\">First P</p>" ++
+        "    <p id=\"p2\">Second P</p>" ++
+        "  </div>" ++
+        "</body></html>";
+
+    const alloc: std.mem.Allocator = std.heap.page_allocator;
+    let doc: Document = Document.init(alloc) catch unreachable;
+    defer doc.deinit();
+    doc.parseHtml(html) catch unreachable;
+
+    const view = makeDocumentElementView(&doc);
+    const box_id = doc.getElementById("box");
+    const p1_id = doc.getElementById("p1");
+    const p2_id = doc.getElementById("p2");
+
+    expect_eq(stylo.SelectorMatcher.matches(&view, box_id, "div:has(> .badge)", null), true);
+    expect_eq(stylo.SelectorMatcher.matches(&view, box_id, "div:has(> .missing)", null), false);
+    expect_eq(stylo.SelectorMatcher.matches(&view, box_id, "div[data-role='hero' i]", null), true);
+    expect_eq(stylo.SelectorMatcher.matches(&view, box_id, "div[data-role='hero' s]", null), false);
+    expect_eq(stylo.SelectorMatcher.matches(&view, p1_id, "p:first-of-type", null), true);
+    expect_eq(stylo.SelectorMatcher.matches(&view, p2_id, "p:nth-of-type(2)", null), true);
+    expect_eq(stylo.SelectorMatcher.matches(&view, p2_id, "p:nth-last-child(1)", null), true);
+    expect_eq(stylo.SelectorMatcher.matches(&view, p2_id, ":lang(en)", null), true);
+    expect_eq(stylo.SelectorMatcher.computeSpecificity(":where(#a, .b)"), @as(u32, 0));
+    expect_eq(stylo.SelectorMatcher.computeSpecificity(":is(#a, .b)") > stylo.SelectorMatcher.computeSpecificity(".b"), true);
+    expect_eq(stylo.SelectorMatcher.extractPseudoElement("li::marker") == .Marker, true);
+}
+
+fn runTest9MathColorsMarker()! {
+    const ctx = stylo.StyleContext{};
+    const c1 = stylo.evalCssMathPx("calc(100px + 2 * 10px)", &ctx, 16.0, 200.0);
+    expect_eq(c1 != null && approxEq(c1.?, 120.0), true);
+    const c2 = stylo.evalCssMathPx("min(80px, 50px + 20px)", &ctx, 16.0, 200.0);
+    expect_eq(c2 != null && approxEq(c2.?, 70.0), true);
+    const c3 = stylo.evalCssMathPx("max(10px, 2rem)", &ctx, 16.0, 200.0);
+    expect_eq(c3 != null && approxEq(c3.?, 32.0), true);
+    const c4 = stylo.evalCssMathPx("clamp(10px, 50px, 30px)", &ctx, 16.0, 200.0);
+    expect_eq(c4 != null && approxEq(c4.?, 30.0), true);
+
+    const cur = stylo.RgbaColor.rgba(10, 20, 30, 255);
+    const green = stylo.parseCssColor("hsl(120deg, 100%, 50%)", cur);
+    expect_eq(green != null && green.?.g >= 254 && green.?.r <= 1, true);
+    const mixed = stylo.parseCssColor("color-mix(in srgb, #ff0000 50%, #0000ff 50%)", cur);
+    expect_eq(mixed != null && mixed.?.r >= 126 && mixed.?.r <= 129 && mixed.?.b >= 126 && mixed.?.b <= 129, true);
+
+    let buf: [32]u8 = [0; 32];
+    const roman = stylo.formatListMarker(.LowerRoman, 14, buf[0..]);
+    expect_eq(std.mem.eql(u8, roman, "xiv."), true);
+}
+
+fn runTest10SupportsContainerMoli()! {
+    expect_eq(stylo.evalSupportsCondition("(display: grid) and (not (foo-bar: 1))"), true);
+    expect_eq(stylo.evalContainerCondition("(min-width: 400px) and (max-width: 900px)", 600.0, 400.0), true);
+    expect_eq(stylo.evalContainerCondition("(width > 800px)", 600.0, 400.0), false);
+
+    const html =
+        "<html><head><style>" ++
+        "@supports (display: flex) {" ++
+        "  #target {" ++
+        "    aspect-ratio: 16 / 9;" ++
+        "    transform: translate(10px, 20px) scale(2);" ++
+        "    mix-blend-mode: multiply;" ++
+        "    isolation: isolate;" ++
+        "    contain: layout paint;" ++
+        "    will-change: transform;" ++
+        "    pointer-events: none;" ++
+        "    text-transform: uppercase;" ++
+        "    vertical-align: middle;" ++
+        "    outline: 2px solid #ff0000;" ++
+        "    text-decoration: underline;" ++
+        "    grid-auto-flow: column dense;" ++
+        "    content: \"hi\";" ++
+        "    width: calc(50px + 25px);" ++
+        "  }" ++
+        "}" ++
+        "</style></head><body><div id=\"target\">T</div></body></html>";
+
+    const alloc: std.mem.Allocator = std.heap.page_allocator;
+    let doc: Document = Document.init(alloc) catch unreachable;
+    defer doc.deinit();
+    doc.parseHtml(html) catch unreachable;
+
+    const styles = resolveDocumentStyles(alloc, &doc, "", 1024.0, 768.0) catch unreachable;
+    defer alloc.free(styles);
+
+    const tid = doc.getElementById("target");
+    const st = styles[@as(usize, tid)];
+    expect_eq(approxEq(st.box.width.value, 75.0), true);
+    expect_eq(st.containment.aspect_ratio != null && approxEq(st.containment.aspect_ratio.?, 16.0 / 9.0), true);
+    expect_eq(st.visual.has_transform, true);
+    expect_eq(st.visual.establishes_transform_containing_block, true);
+    expect_eq(approxEq(st.visual.transform_matrix[0], 2.0), true);
+    expect_eq(approxEq(st.visual.transform_matrix[4], 10.0), true);
+    expect_eq(approxEq(st.visual.transform_matrix[5], 20.0), true);
+    expect_eq(st.visual.mix_blend_mode == .Multiply, true);
+    expect_eq(st.visual.isolation == .Isolate, true);
+    expect_eq(st.containment.contain_layout && st.containment.contain_paint, true);
+    expect_eq(st.containment.will_change_stacking_context, true);
+    expect_eq(st.visual.pointer_events_none, true);
+    expect_eq(st.text_extra.text_transform == .Uppercase, true);
+    expect_eq(st.text_extra.vertical_align == .Middle, true);
+    expect_eq(approxEq(st.visual.outline_width_px, 2.0), true);
+    expect_eq((st.text_extra.text_decoration_line & stylo.TEXT_DECORATION_UNDERLINE) != 0, true);
+    expect_eq(st.grid_extra.grid_auto_flow == .ColumnDense, true);
+    expect_eq(st.generated.content_kind == .String && std.mem.eql(u8, st.generated.contentStr(), "hi"), true);
 }
