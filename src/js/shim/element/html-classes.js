@@ -5619,7 +5619,10 @@ function installHtmlClasses(global) {
     get: function () {
       let cur = this.parentNode || this.parentElement;
       while (cur) {
-        if (String(cur.localName || cur.tagName || "").toLowerCase() === "svg") return cur;
+        if (cur.namespaceURI !== "http://www.w3.org/2000/svg") return null;
+        const t = String(cur.localName || cur.tagName || "").toLowerCase();
+        if (t === "foreignobject") return null;
+        if (t === "svg") return cur;
         cur = cur.parentNode || cur.parentElement;
       }
       return null;
@@ -5644,7 +5647,6 @@ function installHtmlClasses(global) {
 
   for (const animName of [
     "SVGNumber",
-    "SVGAnimatedEnumeration",
     "SVGAnimatedLength",
     "SVGAnimatedNumber",
     "SVGAnimatedBoolean",
@@ -5663,6 +5665,39 @@ function installHtmlClasses(global) {
       if (typeof globalThis !== "undefined") globalThis[animName] = Ctor;
     }
   }
+
+  function SVGAnimatedEnumeration() {
+    throw new TypeError("Illegal constructor");
+  }
+  Object.defineProperty(SVGAnimatedEnumeration.prototype, Symbol.toStringTag, { value: "SVGAnimatedEnumeration", configurable: true });
+  Object.defineProperty(SVGAnimatedEnumeration.prototype, "baseVal", {
+    get: function () {
+      if (!this._element || !this._enumMap) return 0;
+      const raw = String((this._element.getAttribute && this._element.getAttribute(this._attrName)) || "").trim().toLowerCase();
+      if (!raw) return this._defaultVal || 0;
+      return this._enumMap[raw] || this._defaultVal || 0;
+    },
+    set: function (v) {
+      if (!this._element || !this._revMap) return;
+      const num = Number(v);
+      if (!Number.isFinite(num) || Math.floor(num) !== num || num <= 0 || !this._revMap[num]) {
+        throw new TypeError("Failed to set the 'baseVal' property on 'SVGAnimatedEnumeration': Invalid enumeration value.");
+      }
+      if (this._element.setAttribute) {
+        this._element.setAttribute(this._attrName, this._revMap[num]);
+      }
+    },
+    configurable: true,
+    enumerable: true,
+  });
+  Object.defineProperty(SVGAnimatedEnumeration.prototype, "animVal", {
+    get: function () { return this.baseVal; },
+    configurable: true,
+    enumerable: true,
+  });
+  markNative(SVGAnimatedEnumeration, "SVGAnimatedEnumeration");
+  global.SVGAnimatedEnumeration = SVGAnimatedEnumeration;
+  if (typeof globalThis !== "undefined") globalThis.SVGAnimatedEnumeration = SVGAnimatedEnumeration;
 
   function defSvgSub(name, BaseCtor, constants) {
     const fn = function () { BaseCtor.call(this); };
@@ -5750,6 +5785,70 @@ function installHtmlClasses(global) {
   defSvgSub("SVGTitleElement", SVGElement);
   defSvgSub("SVGDescElement", SVGElement);
   defSvgSub("SVGMetadataElement", SVGElement);
+  const FEBLEND_MODES = {
+    SVG_FEBLEND_MODE_UNKNOWN: 0,
+    SVG_FEBLEND_MODE_NORMAL: 1,
+    SVG_FEBLEND_MODE_MULTIPLY: 2,
+    SVG_FEBLEND_MODE_SCREEN: 3,
+    SVG_FEBLEND_MODE_DARKEN: 4,
+    SVG_FEBLEND_MODE_LIGHTEN: 5,
+    SVG_FEBLEND_MODE_OVERLAY: 6,
+    SVG_FEBLEND_MODE_COLOR_DODGE: 7,
+    SVG_FEBLEND_MODE_COLOR_BURN: 8,
+    SVG_FEBLEND_MODE_HARD_LIGHT: 9,
+    SVG_FEBLEND_MODE_SOFT_LIGHT: 10,
+    SVG_FEBLEND_MODE_DIFFERENCE: 11,
+    SVG_FEBLEND_MODE_EXCLUSION: 12,
+    SVG_FEBLEND_MODE_HUE: 13,
+    SVG_FEBLEND_MODE_SATURATION: 14,
+    SVG_FEBLEND_MODE_COLOR: 15,
+    SVG_FEBLEND_MODE_LUMINOSITY: 16,
+  };
+  defSvgSub("SVGFEBlendElement", SVGElement, FEBLEND_MODES);
+  const FEBLEND_STR_TO_NUM = {
+    "normal": 1, "multiply": 2, "screen": 3, "darken": 4, "lighten": 5,
+    "overlay": 6, "color-dodge": 7, "color-burn": 8, "hard-light": 9,
+    "soft-light": 10, "difference": 11, "exclusion": 12, "hue": 13,
+    "saturation": 14, "color": 15, "luminosity": 16,
+  };
+  const FEBLEND_NUM_TO_STR = [
+    "", "normal", "multiply", "screen", "darken", "lighten",
+    "overlay", "color-dodge", "color-burn", "hard-light",
+    "soft-light", "difference", "exclusion", "hue",
+    "saturation", "color", "luminosity",
+  ];
+  Object.defineProperty(global.SVGFEBlendElement.prototype, "mode", {
+    get: function () {
+      if (!this._feBlendMode) {
+        const ae = Object.create(SVGAnimatedEnumeration.prototype);
+        ae._element = this;
+        ae._attrName = "mode";
+        ae._enumMap = FEBLEND_STR_TO_NUM;
+        ae._revMap = FEBLEND_NUM_TO_STR;
+        ae._defaultVal = 1;
+        this._feBlendMode = ae;
+      }
+      return this._feBlendMode;
+    },
+    configurable: true,
+    enumerable: true,
+  });
+
+  function MathMLElement() {
+    throw new TypeError("Illegal constructor");
+  }
+  MathMLElement.prototype = Object.create(ElementProto);
+  MathMLElement.prototype.constructor = MathMLElement;
+  Object.defineProperty(MathMLElement.prototype, Symbol.toStringTag, { value: "MathMLElement", configurable: true });
+  for (const mProp of ["style", "dataset", "tabIndex", "focus", "blur", "nonce", "autofocus"]) {
+    const desc = Object.getOwnPropertyDescriptor(HTMLElementProto, mProp) || Object.getOwnPropertyDescriptor(ElementProto, mProp);
+    if (desc && !Object.getOwnPropertyDescriptor(MathMLElement.prototype, mProp)) {
+      Object.defineProperty(MathMLElement.prototype, mProp, desc);
+    }
+  }
+  markNative(MathMLElement, "MathMLElement");
+  global.MathMLElement = MathMLElement;
+  if (typeof globalThis !== "undefined") globalThis.MathMLElement = MathMLElement;
 
   const _svgHrefDesc = {
     get: function () {

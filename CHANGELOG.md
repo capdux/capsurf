@@ -5208,3 +5208,9 @@
 - `src/js/shim/cssom.js`, `src/js/shim/window.js`: `CSS_WIDE_KW` 新增 `"revert-rule"`，`parseDeclarationsBlockInto` 与级联循环维护 `prevRuleSnapshot` 支持 `revert-rule`（含 `all: revert-rule`）。
 - `src/js/shim/index.js`: `SUPPORTED_EDITING_COMMANDS` 补充 `usecss`/`copy`/`unlink` 并实现 `unlink` 链接剥离。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 293 chunks。
+
+## Phase 1043 (2026-12-03)
+- `src/js/shim/element/html-classes.js`, `src/js/shim/index.js`: 实现 `SVGAnimatedEnumeration`、`SVGFEBlendElement`、`MathMLElement` 与 `ownerSVGElement` `<foreignObject>` 边界校验，并注册 `feBlend` 与 `MathML` 原型分派。
+- `src/js/shim/canvas2d.js`: `createPattern` 对未加载/损坏 `<img>`/`<image>` 抛出 `InvalidStateError`。
+- `GEMINI.md`: 固化第 11.32 节（`edit_file` 短目标 `git diff` 复核与批量 `cp_agy` 验收节奏）。
+- `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 293 chunks。

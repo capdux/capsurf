@@ -1745,7 +1745,17 @@ CanvasRenderingContext2D.prototype.createPattern = function (image, repetition) 
     return;
   }
   const realSource = resolveCanonicalCanvasSource(image);
-  return new CanvasPattern(realSource || image, repetition);
+  const src = realSource || image;
+  if (src && typeof src === "object" && src.nodeType === 1) {
+    const tag = String(src.localName || src.tagName || "").toLowerCase();
+    if (tag === "image" && !src._decodedBitmap) {
+      throw new DOMException("The source SVG image is not in a usable state.", "InvalidStateError");
+    }
+    if (tag === "img" && (src._imgFailed || (src.complete === false) || (src.naturalWidth === 0 && !src._decodedBitmap))) {
+      throw new DOMException("The source image is not in a usable state.", "InvalidStateError");
+    }
+  }
+  return new CanvasPattern(src, repetition);
 };
 
 // Pixel manipulation

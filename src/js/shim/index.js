@@ -920,6 +920,7 @@ function installShim(global) {
         mask: global.SVGMaskElement,
         marker: global.SVGMarkerElement,
         pattern: global.SVGPatternElement,
+        feBlend: global.SVGFEBlendElement,
       };
       const svgHtmlFallbackMap = {
         foreignobject: global.SVGForeignObjectElement,
@@ -927,10 +928,17 @@ function installShim(global) {
         lineargradient: global.SVGLinearGradientElement,
         radialgradient: global.SVGRadialGradientElement,
         clippath: global.SVGClipPathElement,
+        feblend: global.SVGFEBlendElement,
       };
       const SvgCtor = svgCtorMap[exactTag] || (el._localNameOverride === undefined ? (svgCtorMap[exactTag.toLowerCase()] || svgHtmlFallbackMap[exactTag.toLowerCase()]) : null) || global.SVGElement;
       if (SvgCtor && SvgCtor.prototype) {
         Object.setPrototypeOf(el, SvgCtor.prototype);
+      }
+      return el;
+    }
+    if (ns === "http://www.w3.org/1998/Math/MathML") {
+      if (global.MathMLElement && global.MathMLElement.prototype) {
+        Object.setPrototypeOf(el, global.MathMLElement.prototype);
       }
       return el;
     }

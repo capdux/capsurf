@@ -475,3 +475,8 @@
 
 - **ad-hoc `Bun.spawn`/WebSocket 探针双层硬超时**：任何临时 `bun -e` 或 Python CDP 探针启动 `./bin_dev/main` 时，**命令行外层必须加 `timeout <N>`** 且 **脚本内必须设硬超时定时器（如 `setTimeout(() => { try { p.kill(); } catch {}; process.exit(1); }, 8000)`）+ `ws.onerror` + 退出前 `p.kill()`**；严禁无超时裸等 `ws.onmessage` 导致子智能体永久卡死在 `waiting_for_dependents` 并空转 CPU。
 - **`cp_agy` 最小复现先验再投递**：每次提交 `task_queue.py submit` 前，先本地用 `cap from` / `cpc brief -n 8` 验证 `<= 10` 行最小复现确能触发目标报错，再提交工单并用位置参数 `ack`。
+
+### 11.32 3小时自进化固化：`edit_file` 短目标防误插校验与批量 `cp_agy` 验收节奏 (2026-12-03 第11轮自进化)
+
+- **`edit_file` 通用 `Target` 后立即 `git diff` 复核**：当 `Target` 为常见短行（如 `if (normalizedPseudo) {`）时，同一文件可能存在多处命中；编辑后**必须立即用 `git diff -- <file>` 核对命中 hunk 数量与作用域**，防止在非目标函数插入引用未定义局部变量的语句导致 `batch10` 退化。
+- **批量 `cp_agy` 结单统一委派只读子智能体串行验收**：当积压多条 `cp_agy` 结单时，由 `CapFrom` 专项子智能体统一按 `GEMINI.md` 11.30 串行批量跑完最小复现与全量 `cap from` 对比后再统一 `ack`，避免主智能体陷入长时间单条验证循环。

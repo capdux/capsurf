@@ -4080,3 +4080,6 @@
 
 ### Phase 1042: `:dir()` 选择器、`revert-rule` 级联与 `unlink`/`usecss` 命令
 - **`part-dir` 与 `revert-rule` 批量转绿**：打通复合选择器 `:dir()` 方向匹配使 `part-dir.html` 从 `ERROR` 转为 `PASS`，并基于每条规则前快照 `prevRuleSnapshot` 实现 CSS Cascade 5 `revert-rule`（3/4 套件转绿）。
+
+### Phase 1043: `SVGFEBlendElement`、`MathMLElement` 与 `createPattern` `InvalidStateError`
+- **SVG/MathML/Canvas2D 接口补全**：实现 `SVGAnimatedEnumeration` 属性反射与 `SVGFEBlendElement`（`svgfeblendelement-mode-001` 1/1 全绿）、补充 `MathMLElement` 原型分派与 `ownerSVGElement` `<foreignObject>` 隔离，并完善 `createPattern` 无效图像 `InvalidStateError`（`2d.pattern.svgimage.nonexistent` 1/1 全绿）。
