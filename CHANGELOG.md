@@ -5308,3 +5308,7 @@
 - `/data/dev/cp/packages/taffy/src/`（13 文件）：基于 `cp_agy` 结单修复的 `cpc`（`task-capsurf-20261204-cpc-derive-clone-ptr-self`、`task-capsurf-20261204-cpc-derive-eq-shadow-other`），恢复 `geometry.cp::AbstractAxis` 的 `PartialEq/Eq` 并为全部 **56 个**值类型 `pub struct` 补齐 `@[Copy, Clone, PartialEq, Eq, Debug, Hash]`，全包派生宏达 **111 处**（对齐 Rust 112 处）。
 - `/data/dev/cp/packages/taffy/src/ops.cp` & `index.cp`: 基于 `task-capsurf-20261204-cpc-generic-trait-and-cfg`，新增 1,228 行 1:1 复刻 10 个特性开关、10 个泛型/标准运算符与转换 `pub trait`（`From<T>`/`TryFrom<T>`/`Add<Rhs>`/`Sub<Rhs>`/`Mul<Rhs>`/`Div<Rhs>`/`AddAssign<Rhs>`/`Default`/`Display`/`Index<Idx>`）、**71 个** `impl` 块、**65 处** `@cfg(...)` 门控与 `debug.rs` 调试辅助函数并导出。
 - `test/unit/layout/test_taffy_traits.cp`: 扩展 `AbstractAxis.eq` / `Layout.clone` / `FloatInsets.clone` 与 `taffy.ops` `@cfg` 特性门控测试，15/15 `cpc brief` PASS，外部 `cap run`（`test_taffy_traits` 3/3 PASS 927ms + `test_taffy_bridge` PASS 3.95s）全绿；全包 20 文件达 **23,869 行**（纯代码 18,310 = **96.8%** vs Rust 18,906）。
+
+## Phase 1067 (2026-12-04)
+- `/data/dev/cp/packages/taffy/src/`（17 文件）：2 路并行 1:1 补齐函数体内部 W3C Flexbox/Grid/Block/Float 规范原文、编号步骤、`CompactLength` 位布局图与 ASCII 示意图注释 **+2,522 行**（0 行删除、0 行代码改动）；迁移 19 文件总行数达 **25,254 / 27,044（93.4%）**，注释达 **5,889 / 5,772（102.0%）**，全包 20 文件达 **26,391 行（97.6%）**；17/17 `cpc brief` PASS，外部 `cap run`（`test_taffy_traits` 3/3 PASS 1.77s + `test_taffy_bridge` PASS 4.07s）全绿。
+- 向 `cp_agy` 提交并验收 `task-capsurf-20261204-cpc-zero-cost-iter-chain`（零开销单循环融合 Rust 风格迭代器链式调用，616ms PASS 已 `ack`）及同步验收单 `task-capsurf-20261204-cp-taffy-full-comments-102pct-sync`。
