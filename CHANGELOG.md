@@ -5292,3 +5292,6 @@
 ## Phase 1062 (2026-12-04)
 - `/data/dev/cp/packages/taffy/src/{geometry,sizing_keyword,store,tree,compact_length,style_traits,style_helpers,index}.cp`: 1:1 补齐 `geometry.rs`/`util/{math,resolve}.rs`、`sizing_keyword.rs`、`TaffyTree` 动态 CRUD + `enableRounding`/`unroundedLayout`/`hoistedChildren` + `computeRootLayout`/`computeCachedLayout`/`computeHiddenLayout`、`Layout` `contentBox*`/`scrollWidth`/`scrollHeight`、64-bit `CompactLength`、8 套样式访问 `pub trait` + `StyleView` 及 `style_helpers.cp`（10 Trait + 30 `impl`，待 `cpc` Trait 修复单解封）。
 - 全部 `vendor/taffy` 迁移模块纯代码合计正式达到 **14,543 / 17,912 = 81.2%**，4/4 外部 `cap run` 回归全绿；已提交 `cpc` 编译器 Trait/Impl 缺陷单 `task-capsurf-20261204-cpc-trait-self-static-cross-impl` 与同步验收单 `task-capsurf-20261204-cp-taffy-support-81pct-sync`。
+
+## Phase 1063 (2026-12-04)
+- `/data/dev/cp/packages/taffy/src/style_parse.cp` & `index.cp`: 新增 2,298 行（1,751 纯代码 + 347 文档注释，68 个 `pub fn`）1:1 移植 `vendor/taffy/src/{util/parse.rs, style/*.rs}` 全部 `from_css()` 解析器并导出；统一规范全部 `taffy` 文件头精确 `// Source:` 来源路径，17 个迁移模块纯代码占比达 **91.0%**（16,294 / 17,912），外部 `cap run` 回归全绿。
