@@ -1,25 +1,42 @@
 // src/cli/options.cp
 // Command-line argument parsing and configuration for CapSurf
-// Emulates standard Chromium CLI flags for Playwright, Puppeteer, and AI Agent compatibility
+// Supports Chromium CDP flags plus Moli-style `fetch` / `serve` subcommands,
+// `--dump`, `--wait`, `--wait-selector`, `--eval`, `--layout`, and `--resource`.
 
 import { extractJsonInt } from "../cdp/types.cp";
 import { read } from "../cdp/server.cp";
+import { DumpFormat, WaitUntil, LayoutPolicy, ResourcePolicy, parseDumpFormat, parseWaitUntil } from "../actor/protocol.cp";
 
 let g_cmdline_buf: [4096]u8 = [0; 4096];
 
+pub enum CliMode {
+    serve,
+    fetch,
+    demo,
+}
+
 pub struct CliOptions {
-    port: u16 = 9222,
-    address: []const u8 = "127.0.0.1",
-    headless: bool = true,
-    window_width: u32 = 1280,
-    window_height: u32 = 720,
-    user_data_dir: []const u8 = "",
-    url: []const u8 = "about:blank",
-    show_help: bool = false,
-    show_version: bool = false,
-    is_demo: bool = false,
-    wba_jwk: []const u8 = "",
-    wba_signature_agent: []const u8 = "",
+    mode: CliMode = CliMode.serve;
+    port: u16 = 9222;
+    address: []const u8 = "127.0.0.1";
+    headless: bool = true;
+    window_width: u32 = 1280;
+    window_height: u32 = 720;
+    user_data_dir: []const u8 = "";
+    url: []const u8 = "about:blank";
+    show_help: bool = false;
+    show_version: bool = false;
+    is_demo: bool = false;
+    wba_jwk: []const u8 = "";
+    wba_signature_agent: []const u8 = "";
+    dump_format: DumpFormat = DumpFormat.none;
+    wait_until: WaitUntil = WaitUntil.done;
+    wait_selector: []const u8 = "";
+    eval_expr: []const u8 = "";
+    with_frames: bool = false;
+    output_file: []const u8 = "";
+    layout_policy: LayoutPolicy = LayoutPolicy.mock;
+    resource_policy: ResourcePolicy = ResourcePolicy{};
 
     static fn parseFromArgs(args: []const []const u8): CliOptions {
         let opts = CliOptions{};
@@ -28,8 +45,18 @@ pub struct CliOptions {
             const arg = args[i];
             if (arg.len == 0) continue;
 
+            if (i == 0 && std.mem.eql(u8, arg, "fetch")) {
+                opts.mode = CliMode.fetch;
+                continue;
+            }
+            if (i == 0 && std.mem.eql(u8, arg, "serve")) {
+                opts.mode = CliMode.serve;
+                continue;
+            }
+
             if (std.mem.eql(u8, arg, "--demo")) {
                 opts.is_demo = true;
+                opts.mode = CliMode.demo;
                 continue;
             }
 
@@ -39,6 +66,71 @@ pub struct CliOptions {
             }
             if (std.mem.eql(u8, arg, "--version") || std.mem.eql(u8, arg, "-v")) {
                 opts.show_version = true;
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--layout")) {
+                opts.layout_policy = LayoutPolicy.on_demand;
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--resource")) {
+                opts.resource_policy = ResourcePolicy.allResources();
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--image")) {
+                opts.resource_policy.fetch_images = true;
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--font")) {
+                opts.resource_policy.fetch_fonts = true;
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--with-frames")) {
+                opts.with_frames = true;
+                continue;
+            }
+            if (std.mem.startsWith(u8, arg, "--dump=")) {
+                opts.dump_format = parseDumpFormat(arg["--dump=".len..]);
+                opts.mode = CliMode.fetch;
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--dump") && i + 1 < args.len) {
+                i += 1;
+                opts.dump_format = parseDumpFormat(args[i]);
+                opts.mode = CliMode.fetch;
+                continue;
+            }
+            if (std.mem.startsWith(u8, arg, "--wait=")) {
+                opts.wait_until = parseWaitUntil(arg["--wait=".len..]);
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--wait") && i + 1 < args.len) {
+                i += 1;
+                opts.wait_until = parseWaitUntil(args[i]);
+                continue;
+            }
+            if (std.mem.startsWith(u8, arg, "--wait-selector=")) {
+                opts.wait_selector = arg["--wait-selector=".len..];
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--wait-selector") && i + 1 < args.len) {
+                i += 1;
+                opts.wait_selector = args[i];
+                continue;
+            }
+            if (std.mem.startsWith(u8, arg, "--eval=")) {
+                opts.eval_expr = arg["--eval=".len..];
+                opts.mode = CliMode.fetch;
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--eval") && i + 1 < args.len) {
+                i += 1;
+                opts.eval_expr = args[i];
+                opts.mode = CliMode.fetch;
+                continue;
+            }
+            if ((std.mem.eql(u8, arg, "-o") || std.mem.eql(u8, arg, "--output")) && i + 1 < args.len) {
+                i += 1;
+                opts.output_file = args[i];
                 continue;
             }
             if (std.mem.startsWith(u8, arg, "--remote-debugging-port=")) {
@@ -120,20 +212,17 @@ pub struct CliOptions {
 
         let start: usize = 0;
         let idx: usize = 0;
-        while (idx < u_bytes_read && arg_count < args_arr.len) : (idx += 1) {
+        let is_first = true;
+        while (idx < u_bytes_read) : (idx += 1) {
             if (g_cmdline_buf[idx] == 0) {
-                if (idx > start) {
+                if (!is_first && idx > start && arg_count < 64) {
                     args_arr[arg_count] = g_cmdline_buf[start..idx];
                     arg_count += 1;
                 }
+                is_first = false;
                 start = idx + 1;
             }
         }
-
-        // Skip argv[0] (program binary name) if more than 1 arg
-        if (arg_count > 1) {
-            return CliOptions.parseFromArgs(args_arr[1..arg_count]);
-        }
-        return CliOptions{};
+        return CliOptions.parseFromArgs(args_arr[0..arg_count]);
     }
 }

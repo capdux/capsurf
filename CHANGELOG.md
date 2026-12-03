@@ -5214,3 +5214,14 @@
 - `src/js/shim/canvas2d.js`: `createPattern` 对未加载/损坏 `<img>`/`<image>` 抛出 `InvalidStateError`。
 - `GEMINI.md`: 固化第 11.32 节（`edit_file` 短目标 `git diff` 复核与批量 `cp_agy` 验收节奏）。
 - `src/js/runtime.js`, `src/js/runtime_source.cp`: 重新打包并生成 293 chunks。
+
+## Phase 1044–1048 (2026-12-03)
+- `.gitignore`: 忽略 `_ref/` 外部参考仓库目录。
+- `src/ax/semantic_tree.cp`, `test/unit/ax/test_semantic_tree.cp`: 全盘吸收 Moli 原生 AI 语义树引擎（Role 推导、AccName 优先级、隐藏/冗余 `generic` 折叠、跨 `iframe` 拼接、2048 层深 DOM 非递归迭代栈 `renderText` 与 `renderJson`）。
+- `src/extract/html2md.cp`, `test/unit/extract/test_html2md.cp`: 移植 Moli `moli-html2md` 为纯 CP 原生 HTML→GFM Markdown 抽取器。
+- `src/actor/protocol.cp`, `src/actor/page_actor.cp`, `test/unit/actor/test_protocol.cp`, `test/unit/actor/test_page_actor.cp`: 实现面向 Beam 同进程 Actor 邮箱的强类型零拷贝 `PageCommand`/`PageReply`/`PageEvent` 协议与按需不可变 `FrozenLayoutSnapshot`。
+- `src/cli/options.cp`, `src/main.cp`: 新增 `fetch` / `serve` 子命令与 `--dump semantic_tree_text / semantic_tree / markdown / html`、`--layout`、`--resource`、`--wait`、`--eval` CLI 能力。
+- `src/render/image_codec.cp`, `test/unit/render/test_image_codec.cp`: 复用 CP 内置 `cap:image` 实现 PNG/JPEG/WebP/GIF/BMP/ICO 统一探测与 PNG 编解码。
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 实现同进程纯 CP WPT 运行器核心（内置轻量 `testharness.js` 垫片，支持文件级与 subtest 级统计）。
+- `src/net/http_cache.cp`, `test/unit/net/test_http_cache.cp`: 移植 Moli RFC 9111 HTTP Cache（`Cache-Control`、`ETag`/`Last-Modified`、304 刷新、字节预算 LRU 淘汰）。
+- `src/js/shim/{cssom.js,window.js,animations.js,canvas2d.js,element/forms/selection.js}`, `src/js/{runtime.js,runtime_source.cp}`: 补齐 `animation-range` 分层解析、`CSSAnimation.id`、`flood-opacity`/`filter`/`backdrop-filter`/`scroll-axis-lock`、`mask-mode`/`mask-clip`/`mask-origin`/`mask-image`/`mask-border-*` 校验与规范化、Canvas2D 非有限数守卫与 `getImageData`/`createImageData` 校验及 Selection `InvalidStateError` 名称修复。

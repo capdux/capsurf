@@ -44,7 +44,7 @@
     "contain-intrinsic-height", "contain-intrinsic-inline-size", "contain-intrinsic-size",
     "contain-intrinsic-width", "container", "container-name", "container-type", "content",
     "content-visibility", "continue", "counter-increment", "counter-reset", "counter-set", "cursor",
-    "direction", "display", "dominant-baseline", "empty-cells", "field-sizing", "filter", "flex", "flex-basis", "flex-direction", "flood-color",
+    "direction", "display", "dominant-baseline", "empty-cells", "field-sizing", "filter", "flex", "flex-basis", "flex-direction", "flood-color", "flood-opacity",
     "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "flow-tolerance", "font", "font-family",
     "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing", "font-palette",
     "font-size", "font-size-adjust", "font-stretch", "font-style", "font-synthesis",
@@ -2364,6 +2364,19 @@
       }
       return true;
     }
+    if (prop === "mask-mode" || prop === "mask-clip" || prop === "mask-origin") {
+      const allowed = prop === "mask-mode"
+        ? new Set(["alpha", "luminance", "match-source"])
+        : prop === "mask-clip"
+          ? new Set(["border-box", "padding-box", "content-box", "fill-box", "stroke-box", "view-box", "no-clip"])
+          : new Set(["border-box", "padding-box", "content-box", "fill-box", "stroke-box", "view-box"]);
+      const layers = splitTopLevelComma(vLower);
+      for (let i = 0; i < layers.length; i++) {
+        const toks = splitCssTokens(layers[i].trim());
+        if (toks.length !== 1 || !allowed.has(toks[0])) return false;
+      }
+      return true;
+    }
     if (prop === "background-attachment" || prop === "background-clip" || prop === "background-origin") {
       if (prop === "background-clip") {
         const BC_SINGLE = new Set(["border-box", "padding-box", "content-box", "border-area", "text"]);
@@ -4476,13 +4489,13 @@
       return isInitNum(t0, false) && isInitNum(t1, true);
     }
     const isValidImageSet = (raw) => parseNormalizeImageSet(raw) !== null;
-    if (prop === "border-image-source") {
+    if (prop === "border-image-source" || prop === "mask-border-source") {
       if (vLower === "none") return true;
       if (splitTopLevelComma(trimmed).length !== 1) return false;
       if (/^(?:-webkit-)?image-set\(/i.test(trimmed)) return isValidImageSet(trimmed);
       return /^(?:url|linear-gradient|radial-gradient|conic-gradient|repeating-linear-gradient|repeating-radial-gradient|repeating-conic-gradient|image|cross-fade|-webkit-linear-gradient|-webkit-radial-gradient)\(/i.test(trimmed);
     }
-    if (prop === "border-image-width") {
+    if (prop === "border-image-width" || prop === "mask-border-width") {
       const toks = splitCssTokens(vLower);
       if (toks.length < 1 || toks.length > 4) return false;
       for (let i = 0; i < toks.length; i++) {
@@ -4494,7 +4507,7 @@
       }
       return true;
     }
-    if (prop === "border-image-outset") {
+    if (prop === "border-image-outset" || prop === "mask-border-outset") {
       let boStr = vLower;
       let op = 0;
       for (let k = 0; k < boStr.length; k++) {
@@ -4512,7 +4525,7 @@
       }
       return true;
     }
-    if (prop === "border-image-repeat") {
+    if (prop === "border-image-repeat" || prop === "mask-border-repeat") {
       const toks = splitCssTokens(vLower);
       if (toks.length < 1 || toks.length > 2) return false;
       for (let i = 0; i < toks.length; i++) {
@@ -4521,7 +4534,7 @@
       }
       return true;
     }
-    if (prop === "border-image-slice") {
+    if (prop === "border-image-slice" || prop === "mask-border-slice") {
       const toks = splitCssTokens(vLower);
       let hasFill = false;
       const nums = [];
@@ -4681,7 +4694,7 @@
       }
       return false;
     }
-    if (prop === "background-image") {
+    if (prop === "background-image" || prop === "mask-image") {
       const bgLayers = splitTopLevelComma(trimmed);
       for (let bi = 0; bi < bgLayers.length; bi++) {
         const bl = bgLayers[bi].trim();
@@ -4737,7 +4750,7 @@
         return false;
       }
     }
-    if ((prop === "background-image" || prop === "list-style-image") && /(?:linear|radial|conic)-gradient\(/i.test(trimmed)) {
+    if ((prop === "background-image" || prop === "list-style-image" || prop === "mask-image") && /(?:linear|radial|conic)-gradient\(/i.test(trimmed)) {
       const gm = /^(?:repeating-)?(linear|radial|conic)-gradient\(\s*(.*)\s*\)$/i.exec(trimmed);
       if (gm) {
         const gKind = gm[1].toLowerCase();
@@ -5818,12 +5831,12 @@
       if (parts.length === 2 && parts[0] === parts[1]) parts.pop();
       return parts.join(" ");
     }
-    if (key === "border-image-repeat") {
+    if (key === "border-image-repeat" || key === "mask-border-repeat") {
       const p = splitCssTokens(s.toLowerCase());
       if (p.length === 2 && p[0] === p[1]) p.pop();
       return p.join(" ");
     }
-    if (key === "border-image-slice") {
+    if (key === "border-image-slice" || key === "mask-border-slice") {
       const p = splitCssTokens(s.toLowerCase());
       const hasFill = p.includes("fill");
       const nums = p.filter((t) => t !== "fill");
@@ -5833,7 +5846,7 @@
       if (hasFill) nums.push("fill");
       return nums.join(" ");
     }
-    if (key === "border-image-outset" || key === "border-image-width") {
+    if (key === "border-image-outset" || key === "border-image-width" || key === "mask-border-outset" || key === "mask-border-width") {
       const p = splitCssTokens(s.toLowerCase());
       for (let i = 0; i < p.length; i++) {
         if (/^calc\(/i.test(p[i])) p[i] = canonicalizeCalcToken(p[i]);
@@ -7183,14 +7196,14 @@
         return part;
       }).join(", ");
     }
-    if (key === "list-style-image" || key === "background-image" || key === "border-image-source") {
+    if (key === "list-style-image" || key === "background-image" || key === "border-image-source" || key === "mask-image" || key === "mask-border-source") {
       let open = 0, close = 0;
       for (let i = 0; i < s.length; i++) {
         if (s[i] === "(") open++;
         else if (s[i] === ")") close++;
       }
       let res = open > close ? s + ")".repeat(open - close) : s;
-      if (key === "background-image" || key === "list-style-image" || key === "border-image-source") {
+      if (key === "background-image" || key === "list-style-image" || key === "border-image-source" || key === "mask-image" || key === "mask-border-source") {
         res = splitTopLevelComma(res).map((layer) => {
           const lt = layer.trim();
           if (/^(?:-webkit-)?image-set\(/i.test(lt)) {
@@ -8362,23 +8375,31 @@
     }
     if (key === "animation-range") {
       const RANGE_NAMES = new Set(["cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing"]);
-      const toks = splitCssTokens(normV);
-      let idx = 0;
-      const takeOne = () => {
-        if (idx >= toks.length) return null;
-        const t = toks[idx++];
-        if (RANGE_NAMES.has(t.toLowerCase())) {
-          if (idx < toks.length && !RANGE_NAMES.has(toks[idx].toLowerCase()) && toks[idx].toLowerCase() !== "normal") {
-            return t + " " + toks[idx++];
+      const layers = splitTopLevelComma(normV);
+      if (!layers || layers.length === 0) return null;
+      const starts = [];
+      const ends = [];
+      for (let li = 0; li < layers.length; li++) {
+        const toks = splitCssTokens(layers[li].trim());
+        let idx = 0;
+        const takeOne = () => {
+          if (idx >= toks.length) return null;
+          const t = toks[idx++];
+          if (RANGE_NAMES.has(t.toLowerCase())) {
+            if (idx < toks.length && !RANGE_NAMES.has(toks[idx].toLowerCase()) && toks[idx].toLowerCase() !== "normal") {
+              return t + " " + toks[idx++];
+            }
+            return t;
           }
           return t;
-        }
-        return t;
-      };
-      const rs = takeOne();
-      if (!rs) return null;
-      const re = idx < toks.length ? takeOne() : (RANGE_NAMES.has(rs.split(/\s+/)[0].toLowerCase()) ? rs.split(/\s+/)[0] : "normal");
-      return [["animation-range-start", rs], ["animation-range-end", re || "normal"]];
+        };
+        const rs = takeOne();
+        if (!rs) return null;
+        const re = idx < toks.length ? takeOne() : (RANGE_NAMES.has(rs.split(/\s+/)[0].toLowerCase()) ? rs.split(/\s+/)[0] : "normal");
+        starts.push(rs);
+        ends.push(re || "normal");
+      }
+      return [["animation-range-start", starts.join(", ")], ["animation-range-end", ends.join(", ")]];
     }
     if (key === "scroll-margin-block" || key === "scroll-margin-inline" ||
         key === "scroll-padding-block" || key === "scroll-padding-inline" ||

@@ -8,16 +8,24 @@ import { LayoutTree, Rect } from "./layout/layout.cp";
 import { JsRuntime, JsContext } from "./js/qjs_engine.cp";
 import { mountDom } from "./js/dom_binding.cp";
 import { CdpServer } from "./cdp/server.cp";
+import { HttpLoader } from "./net/http_loader.cp";
 import { AccessibilityHandler } from "./cdp/accessibility.cp";
 import { WebMcpHandler } from "./cdp/webmcp.cp";
-import { CliOptions } from "./cli/options.cp";
+import { CliOptions, CliMode } from "./cli/options.cp";
+import { PageActor } from "./actor/page_actor.cp";
+import { DumpFormat, PageCommand, DumpPayload } from "./actor/protocol.cp";
 import { setGlobalWbaConfig } from "./eval/web_bot_auth.cp";
 
 fn printUsage() {
     std.debug.print(
         "CapSurf: Million-Agent Native Headless Browser in CP\n\n" ++
-        "Usage: capsurf [options] [url]\n\n" ++
+        "Usage:\n" ++
+        "  capsurf [serve] [options] [url]\n" ++
+        "  capsurf fetch [--dump <markdown|semantic_tree_text|semantic_tree|html>] [--layout] <url>\n\n" ++
         "Options:\n" ++
+        "  --dump=<fmt>                       Dump format: markdown, semantic_tree_text, semantic_tree, html\n" ++
+        "  --layout                           Enable on-demand FrozenLayoutSnapshot geometry\n" ++
+        "  --resource                         Fetch optional image/font/media resources\n" ++
         "  --remote-debugging-port=<port>     Set CDP remote debugging port (default: 9222)\n" ++
         "  --remote-debugging-address=<ip>    Set listen address (default: 127.0.0.1)\n" ++
         "  --window-size=<width>,<height>     Set viewport resolution (default: 1280,720)\n" ++
@@ -29,6 +37,115 @@ fn printUsage() {
         "  -h, --help                         Show this help message\n\n",
         .{},
     );
+}
+
+fn readLocalFileAlloc(allocator: std.mem.Allocator, path: []const u8): ([]u8)! {
+    if (path.len == 0 || path.len >= 4095) return error.PathTooLong;
+    let path_buf: [4096]u8 = [0; 4096];
+    std.mem.copyForwards(u8, path_buf[0..path.len], path);
+    path_buf[path.len] = 0;
+    const path_ptr = unsafe { @as([*:0]const u8, @ptrCast(&path_buf)) };
+    const fd = std.c.open(path_ptr, .{});
+    if (fd < 0) return error.FileOpenFailed;
+    defer * = std.c.close(fd);
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    errdefer out.deinit(allocator);
+    let chunk: [8192]u8 = [0; 8192];
+    while (true) {
+        const n = std.c.read(fd, &chunk, chunk.len);
+        if (n <= 0) break;
+        const un: usize = @intCast(n);
+        out.appendSlice(allocator, chunk[0..un])?;
+        if (out.items.len > 16 * 1024 * 1024) break;
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+fn writeStdoutAll(data: []const u8) {
+    let off: usize = 0;
+    while (off < data.len) {
+        const n = std.c.write(1, data.ptr + off, data.len - off);
+        if (n <= 0) break;
+        off += @as(usize, @intCast(n));
+    }
+}
+
+fn runFetch(opts: CliOptions)! {
+    const allocator = std.heap.page_allocator;
+    let actor = PageActor.init(
+        allocator,
+        @as(f32, @floatFromInt(opts.window_width)),
+        @as(f32, @floatFromInt(opts.window_height)),
+    )?;
+    defer actor.deinit();
+
+    const r_lp = actor.handleCommand(allocator, PageCommand{ set_layout_policy: opts.layout_policy });
+    * = r_lp;
+    const r_rp = actor.handleCommand(allocator, PageCommand{ set_resource_policy: opts.resource_policy });
+    * = r_rp;
+
+    let owned_html: ([]u8)? = null;
+    defer {
+        if (buf := owned_html) {
+            allocator.free(buf);
+        }
+    }
+
+    let html_slice: []const u8 = "";
+    if (std.mem.startsWith(u8, opts.url, "data:text/html,")) {
+        html_slice = opts.url["data:text/html,".len..];
+    } else if (std.mem.startsWith(u8, opts.url, "file://")) {
+        const path = opts.url["file://".len..];
+        const data = readLocalFileAlloc(allocator, path) catch |e| {
+            std.debug.print("[CapSurf Fetch Error] Cannot read file {s}: {any}\n", .{ path, e });
+            return;
+        };
+        owned_html = data;
+        html_slice = data;
+    } else {
+        let server = CdpServer.init(allocator, 0) catch |e| {
+            std.debug.print("[CapSurf Fetch Error] Failed initializing session: {any}\n", .{e});
+            return;
+        };
+        defer server.deinit();
+        server.session.viewport_width = @as(f32, @floatFromInt(opts.window_width));
+        server.session.viewport_height = @as(f32, @floatFromInt(opts.window_height));
+        const http_buf = allocator.alloc(u8, 4 * 1024 * 1024)?;
+        owned_html = http_buf;
+        const res = HttpLoader.fetchDocument(server.session, opts.url, http_buf, 0) catch |e| {
+            std.debug.print("[CapSurf Fetch Error] Failed to fetch URL {s}: {any}\n", .{ opts.url, e });
+            return;
+        };
+        html_slice = res.html;
+    }
+
+    const r_load = actor.handleCommand(allocator, PageCommand{ set_content: html_slice });
+    switch (r_load) {
+        .failure => |err_info| {
+            std.debug.print("[CapSurf Fetch Error] {s}\n", .{err_info.message});
+            return;
+        },
+        else => {},
+    }
+
+    const fmt = if (opts.dump_format == DumpFormat.none) DumpFormat.markdown else opts.dump_format;
+    const r_dump = actor.handleCommand(allocator, PageCommand{
+        dump: DumpPayload{ format: fmt, with_frames: opts.with_frames },
+    });
+    switch (r_dump) {
+        .text => |t| {
+            defer allocator.free(t.content);
+            writeStdoutAll(t.content);
+            if (t.content.len == 0 || t.content[t.content.len - 1] != '\n') {
+                writeStdoutAll("\n");
+            }
+        },
+        .failure => |err_info| {
+            std.debug.print("[CapSurf Dump Error] {s}\n", .{err_info.message});
+        },
+        else => {},
+    }
 }
 
 pub fn runDemo() {
@@ -126,8 +243,13 @@ pub fn main()! {
         return;
     }
 
-    if (opts.is_demo) {
+    if (opts.is_demo || opts.mode == CliMode.demo) {
         runDemo();
+        return;
+    }
+
+    if (opts.mode == CliMode.fetch) {
+        runFetch(opts)?;
         return;
     }
 

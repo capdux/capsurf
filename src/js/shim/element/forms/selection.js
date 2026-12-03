@@ -99,7 +99,7 @@ function installSelectionMixin(Cls) {
       return this._selectionStart || 0;
     },
     set: function (v) {
-      if (!supportsSelection(this)) throw new DOMException("InvalidStateError");
+      if (!supportsSelection(this)) throw new DOMException("The object is in an invalid state.", "InvalidStateError");
       const n = Number(v) >>> 0;
       this.setSelectionRange(n, Math.max(n, this._selectionEnd || 0), this._selectionDirection);
     },
@@ -112,7 +112,7 @@ function installSelectionMixin(Cls) {
       return this._selectionEnd || 0;
     },
     set: function (v) {
-      if (!supportsSelection(this)) throw new DOMException("InvalidStateError");
+      if (!supportsSelection(this)) throw new DOMException("The object is in an invalid state.", "InvalidStateError");
       const n = Number(v) >>> 0;
       this.setSelectionRange(this._selectionStart || 0, n, this._selectionDirection);
     },
@@ -125,14 +125,14 @@ function installSelectionMixin(Cls) {
       return this._selectionDirection || "none";
     },
     set: function (v) {
-      if (!supportsSelection(this)) throw new DOMException("InvalidStateError");
+      if (!supportsSelection(this)) throw new DOMException("The object is in an invalid state.", "InvalidStateError");
       this.setSelectionRange(this._selectionStart || 0, this._selectionEnd || 0, String(v));
     },
     configurable: true,
   });
 
   Cls.prototype.setSelectionRange = function (start, end, direction) {
-    if (!supportsSelection(this)) throw new DOMException("InvalidStateError");
+    if (!supportsSelection(this)) throw new DOMException("The object is in an invalid state.", "InvalidStateError");
     const len = String(getValueRaw(this) || "").length;
     const rawStart = start === null || start === undefined ? 0 : (Number(start) >>> 0);
     const rawEnd = end === null || end === undefined ? 0 : (Number(end) >>> 0);
@@ -163,7 +163,7 @@ function installSelectionMixin(Cls) {
   };
 
   Cls.prototype.setRangeText = function (replacement, start, end, selectionMode) {
-    if (!supportsSelection(this)) throw new DOMException("InvalidStateError");
+    if (!supportsSelection(this)) throw new DOMException("The object is in an invalid state.", "InvalidStateError");
     const repl = String(replacement);
     const val = this.value || "";
     const len = val.length;

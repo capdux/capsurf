@@ -926,7 +926,7 @@ function CSSAnimation(effect, timeline, animationName) {
   Animation.call(this, effect, timeline);
   this.animationName = String(animationName || "");
   this._animationName = this.animationName;
-  this.id = this.animationName;
+  this.id = "";
 }
 CSSAnimation.prototype = Object.create(Animation.prototype);
 CSSAnimation.prototype.constructor = CSSAnimation;
@@ -1359,7 +1359,16 @@ if (typeof globalThis !== "undefined") {
     const dirs = computedMap.get("animation-direction") ? splitTopLevelCommas(String(computedMap.get("animation-direction"))) : ["normal"];
     const fills = computedMap.get("animation-fill-mode") ? splitTopLevelCommas(String(computedMap.get("animation-fill-mode"))) : ["none"];
     for (let i = 0; i < names.length; i++) {
-      const nm = names[i];
+      let nm = String(names[i] || "").trim();
+      if (nm.length >= 2 && ((nm[0] === '"' && nm[nm.length - 1] === '"') || (nm[0] === "'" && nm[nm.length - 1] === "'"))) {
+        nm = nm.slice(1, -1).replace(/\\([0-9a-fA-F]{1,6})\s?|\\(.)/g, function (_, hex, ch) {
+          return hex ? String.fromCodePoint(parseInt(hex, 16)) : ch;
+        });
+      } else {
+        nm = nm.replace(/\\([0-9a-fA-F]{1,6})\s?|\\(.)/g, function (_, hex, ch) {
+          return hex ? String.fromCodePoint(parseInt(hex, 16)) : ch;
+        });
+      }
       const d = parseCssTimeMs(durs[i % durs.length]) || 0;
       const dl = parseCssTimeMs(delays[i % delays.length]) || 0;
       const ea = (easings[i % easings.length] || "ease").toLowerCase();

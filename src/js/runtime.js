@@ -5238,7 +5238,7 @@
       "contain-intrinsic-height", "contain-intrinsic-inline-size", "contain-intrinsic-size",
       "contain-intrinsic-width", "container", "container-name", "container-type", "content",
       "content-visibility", "continue", "counter-increment", "counter-reset", "counter-set", "cursor",
-      "direction", "display", "dominant-baseline", "empty-cells", "field-sizing", "filter", "flex", "flex-basis", "flex-direction", "flood-color",
+      "direction", "display", "dominant-baseline", "empty-cells", "field-sizing", "filter", "flex", "flex-basis", "flex-direction", "flood-color", "flood-opacity",
       "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "flow-tolerance", "font", "font-family",
       "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing", "font-palette",
       "font-size", "font-size-adjust", "font-stretch", "font-style", "font-synthesis",
@@ -7558,6 +7558,19 @@
         }
         return true;
       }
+      if (prop === "mask-mode" || prop === "mask-clip" || prop === "mask-origin") {
+        const allowed = prop === "mask-mode"
+          ? new Set(["alpha", "luminance", "match-source"])
+          : prop === "mask-clip"
+            ? new Set(["border-box", "padding-box", "content-box", "fill-box", "stroke-box", "view-box", "no-clip"])
+            : new Set(["border-box", "padding-box", "content-box", "fill-box", "stroke-box", "view-box"]);
+        const layers = splitTopLevelComma(vLower);
+        for (let i = 0; i < layers.length; i++) {
+          const toks = splitCssTokens(layers[i].trim());
+          if (toks.length !== 1 || !allowed.has(toks[0])) return false;
+        }
+        return true;
+      }
       if (prop === "background-attachment" || prop === "background-clip" || prop === "background-origin") {
         if (prop === "background-clip") {
           const BC_SINGLE = new Set(["border-box", "padding-box", "content-box", "border-area", "text"]);
@@ -9670,13 +9683,13 @@
         return isInitNum(t0, false) && isInitNum(t1, true);
       }
       const isValidImageSet = (raw) => parseNormalizeImageSet(raw) !== null;
-      if (prop === "border-image-source") {
+      if (prop === "border-image-source" || prop === "mask-border-source") {
         if (vLower === "none") return true;
         if (splitTopLevelComma(trimmed).length !== 1) return false;
         if (/^(?:-webkit-)?image-set\(/i.test(trimmed)) return isValidImageSet(trimmed);
         return /^(?:url|linear-gradient|radial-gradient|conic-gradient|repeating-linear-gradient|repeating-radial-gradient|repeating-conic-gradient|image|cross-fade|-webkit-linear-gradient|-webkit-radial-gradient)\(/i.test(trimmed);
       }
-      if (prop === "border-image-width") {
+      if (prop === "border-image-width" || prop === "mask-border-width") {
         const toks = splitCssTokens(vLower);
         if (toks.length < 1 || toks.length > 4) return false;
         for (let i = 0; i < toks.length; i++) {
@@ -9688,7 +9701,7 @@
         }
         return true;
       }
-      if (prop === "border-image-outset") {
+      if (prop === "border-image-outset" || prop === "mask-border-outset") {
         let boStr = vLower;
         let op = 0;
         for (let k = 0; k < boStr.length; k++) {
@@ -9706,7 +9719,7 @@
         }
         return true;
       }
-      if (prop === "border-image-repeat") {
+      if (prop === "border-image-repeat" || prop === "mask-border-repeat") {
         const toks = splitCssTokens(vLower);
         if (toks.length < 1 || toks.length > 2) return false;
         for (let i = 0; i < toks.length; i++) {
@@ -9715,7 +9728,7 @@
         }
         return true;
       }
-      if (prop === "border-image-slice") {
+      if (prop === "border-image-slice" || prop === "mask-border-slice") {
         const toks = splitCssTokens(vLower);
         let hasFill = false;
         const nums = [];
@@ -9875,7 +9888,7 @@
         }
         return false;
       }
-      if (prop === "background-image") {
+      if (prop === "background-image" || prop === "mask-image") {
         const bgLayers = splitTopLevelComma(trimmed);
         for (let bi = 0; bi < bgLayers.length; bi++) {
           const bl = bgLayers[bi].trim();
@@ -9931,7 +9944,7 @@
           return false;
         }
       }
-      if ((prop === "background-image" || prop === "list-style-image") && /(?:linear|radial|conic)-gradient\(/i.test(trimmed)) {
+      if ((prop === "background-image" || prop === "list-style-image" || prop === "mask-image") && /(?:linear|radial|conic)-gradient\(/i.test(trimmed)) {
         const gm = /^(?:repeating-)?(linear|radial|conic)-gradient\(\s*(.*)\s*\)$/i.exec(trimmed);
         if (gm) {
           const gKind = gm[1].toLowerCase();
@@ -11012,12 +11025,12 @@
         if (parts.length === 2 && parts[0] === parts[1]) parts.pop();
         return parts.join(" ");
       }
-      if (key === "border-image-repeat") {
+      if (key === "border-image-repeat" || key === "mask-border-repeat") {
         const p = splitCssTokens(s.toLowerCase());
         if (p.length === 2 && p[0] === p[1]) p.pop();
         return p.join(" ");
       }
-      if (key === "border-image-slice") {
+      if (key === "border-image-slice" || key === "mask-border-slice") {
         const p = splitCssTokens(s.toLowerCase());
         const hasFill = p.includes("fill");
         const nums = p.filter((t) => t !== "fill");
@@ -11027,7 +11040,7 @@
         if (hasFill) nums.push("fill");
         return nums.join(" ");
       }
-      if (key === "border-image-outset" || key === "border-image-width") {
+      if (key === "border-image-outset" || key === "border-image-width" || key === "mask-border-outset" || key === "mask-border-width") {
         const p = splitCssTokens(s.toLowerCase());
         for (let i = 0; i < p.length; i++) {
           if (/^calc\(/i.test(p[i])) p[i] = canonicalizeCalcToken(p[i]);
@@ -12377,14 +12390,14 @@
           return part;
         }).join(", ");
       }
-      if (key === "list-style-image" || key === "background-image" || key === "border-image-source") {
+      if (key === "list-style-image" || key === "background-image" || key === "border-image-source" || key === "mask-image" || key === "mask-border-source") {
         let open = 0, close = 0;
         for (let i = 0; i < s.length; i++) {
           if (s[i] === "(") open++;
           else if (s[i] === ")") close++;
         }
         let res = open > close ? s + ")".repeat(open - close) : s;
-        if (key === "background-image" || key === "list-style-image" || key === "border-image-source") {
+        if (key === "background-image" || key === "list-style-image" || key === "border-image-source" || key === "mask-image" || key === "mask-border-source") {
           res = splitTopLevelComma(res).map((layer) => {
             const lt = layer.trim();
             if (/^(?:-webkit-)?image-set\(/i.test(lt)) {
@@ -13556,23 +13569,31 @@
       }
       if (key === "animation-range") {
         const RANGE_NAMES = new Set(["cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing"]);
-        const toks = splitCssTokens(normV);
-        let idx = 0;
-        const takeOne = () => {
-          if (idx >= toks.length) return null;
-          const t = toks[idx++];
-          if (RANGE_NAMES.has(t.toLowerCase())) {
-            if (idx < toks.length && !RANGE_NAMES.has(toks[idx].toLowerCase()) && toks[idx].toLowerCase() !== "normal") {
-              return t + " " + toks[idx++];
+        const layers = splitTopLevelComma(normV);
+        if (!layers || layers.length === 0) return null;
+        const starts = [];
+        const ends = [];
+        for (let li = 0; li < layers.length; li++) {
+          const toks = splitCssTokens(layers[li].trim());
+          let idx = 0;
+          const takeOne = () => {
+            if (idx >= toks.length) return null;
+            const t = toks[idx++];
+            if (RANGE_NAMES.has(t.toLowerCase())) {
+              if (idx < toks.length && !RANGE_NAMES.has(toks[idx].toLowerCase()) && toks[idx].toLowerCase() !== "normal") {
+                return t + " " + toks[idx++];
+              }
+              return t;
             }
             return t;
-          }
-          return t;
-        };
-        const rs = takeOne();
-        if (!rs) return null;
-        const re = idx < toks.length ? takeOne() : (RANGE_NAMES.has(rs.split(/\s+/)[0].toLowerCase()) ? rs.split(/\s+/)[0] : "normal");
-        return [["animation-range-start", rs], ["animation-range-end", re || "normal"]];
+          };
+          const rs = takeOne();
+          if (!rs) return null;
+          const re = idx < toks.length ? takeOne() : (RANGE_NAMES.has(rs.split(/\s+/)[0].toLowerCase()) ? rs.split(/\s+/)[0] : "normal");
+          starts.push(rs);
+          ends.push(re || "normal");
+        }
+        return [["animation-range-start", starts.join(", ")], ["animation-range-end", ends.join(", ")]];
       }
       if (key === "scroll-margin-block" || key === "scroll-margin-inline" ||
           key === "scroll-padding-block" || key === "scroll-padding-inline" ||
@@ -37348,7 +37369,7 @@
         return this._selectionStart || 0;
       },
       set: function (v) {
-        if (!supportsSelection(this)) throw new DOMException("InvalidStateError");
+        if (!supportsSelection(this)) throw new DOMException("The object is in an invalid state.", "InvalidStateError");
         const n = Number(v) >>> 0;
         this.setSelectionRange(n, Math.max(n, this._selectionEnd || 0), this._selectionDirection);
       },
@@ -37361,7 +37382,7 @@
         return this._selectionEnd || 0;
       },
       set: function (v) {
-        if (!supportsSelection(this)) throw new DOMException("InvalidStateError");
+        if (!supportsSelection(this)) throw new DOMException("The object is in an invalid state.", "InvalidStateError");
         const n = Number(v) >>> 0;
         this.setSelectionRange(this._selectionStart || 0, n, this._selectionDirection);
       },
@@ -37374,14 +37395,14 @@
         return this._selectionDirection || "none";
       },
       set: function (v) {
-        if (!supportsSelection(this)) throw new DOMException("InvalidStateError");
+        if (!supportsSelection(this)) throw new DOMException("The object is in an invalid state.", "InvalidStateError");
         this.setSelectionRange(this._selectionStart || 0, this._selectionEnd || 0, String(v));
       },
       configurable: true,
     });
 
     Cls.prototype.setSelectionRange = function (start, end, direction) {
-      if (!supportsSelection(this)) throw new DOMException("InvalidStateError");
+      if (!supportsSelection(this)) throw new DOMException("The object is in an invalid state.", "InvalidStateError");
       const len = String(getValueRaw(this) || "").length;
       const rawStart = start === null || start === undefined ? 0 : (Number(start) >>> 0);
       const rawEnd = end === null || end === undefined ? 0 : (Number(end) >>> 0);
@@ -37412,7 +37433,7 @@
     };
 
     Cls.prototype.setRangeText = function (replacement, start, end, selectionMode) {
-      if (!supportsSelection(this)) throw new DOMException("InvalidStateError");
+      if (!supportsSelection(this)) throw new DOMException("The object is in an invalid state.", "InvalidStateError");
       const repl = String(replacement);
       const val = this.value || "";
       const len = val.length;
@@ -50650,7 +50671,10 @@
 
   CanvasRenderingContext2D.prototype.moveTo = function (x, y) {
     checkCtx(this);
-    const [tx, ty] = transformPoint(this._state.matrix, Number(x), Number(y));
+    const nx = Number(x);
+    const ny = Number(y);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
+    const [tx, ty] = transformPoint(this._state.matrix, nx, ny);
     this._currentPath.push({ op: "moveTo", x: tx, y: ty });
     if (globalThis.__CAP_RENDER_CONFIG && globalThis.__CAP_RENDER_CONFIG.canvasRecording) {
       this._ops.push({ op: "moveTo", x: x, y: y });
@@ -50659,7 +50683,10 @@
 
   CanvasRenderingContext2D.prototype.lineTo = function (x, y) {
     checkCtx(this);
-    const [tx, ty] = transformPoint(this._state.matrix, Number(x), Number(y));
+    const nx = Number(x);
+    const ny = Number(y);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
+    const [tx, ty] = transformPoint(this._state.matrix, nx, ny);
     this._currentPath.push({ op: "lineTo", x: tx, y: ty });
     if (globalThis.__CAP_RENDER_CONFIG && globalThis.__CAP_RENDER_CONFIG.canvasRecording) {
       this._ops.push({ op: "lineTo", x: x, y: y });
@@ -50689,9 +50716,15 @@
 
   CanvasRenderingContext2D.prototype.arc = function (x, y, radius, startAngle, endAngle, counterclockwise) {
     checkCtx(this);
-    const [tx, ty] = transformPoint(this._state.matrix, Number(x), Number(y));
-    const r = Number(radius) * Math.abs(this._state.matrix[0] || 1);
-    this._currentPath.push({ op: "arc", x: tx, y: ty, r: r, sa: Number(startAngle), ea: Number(endAngle), ccw: Boolean(counterclockwise) });
+    const nx = Number(x);
+    const ny = Number(y);
+    const nr = Number(radius);
+    const nsa = Number(startAngle);
+    const nea = Number(endAngle);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nr) || !Number.isFinite(nsa) || !Number.isFinite(nea)) return;
+    const [tx, ty] = transformPoint(this._state.matrix, nx, ny);
+    const r = nr * Math.abs(this._state.matrix[0] || 1);
+    this._currentPath.push({ op: "arc", x: tx, y: ty, r: r, sa: nsa, ea: nea, ccw: Boolean(counterclockwise) });
     if (globalThis.__CAP_RENDER_CONFIG && globalThis.__CAP_RENDER_CONFIG.canvasRecording) {
       this._ops.push({ op: "arc", args: [x, y, radius, startAngle, endAngle, Boolean(counterclockwise)] });
     }
@@ -50706,9 +50739,14 @@
 
   CanvasRenderingContext2D.prototype.rect = function (x, y, w, h) {
     checkCtx(this);
-    const [tx, ty] = transformPoint(this._state.matrix, Number(x), Number(y));
-    const tw = Number(w) * (this._state.matrix[0] || 1);
-    const th = Number(h) * (this._state.matrix[3] || 1);
+    const nx = Number(x);
+    const ny = Number(y);
+    const nw = Number(w);
+    const nh = Number(h);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nw) || !Number.isFinite(nh)) return;
+    const [tx, ty] = transformPoint(this._state.matrix, nx, ny);
+    const tw = nw * (this._state.matrix[0] || 1);
+    const th = nh * (this._state.matrix[3] || 1);
     this._currentPath.push({ op: "rect", x: tx, y: ty, w: tw, h: th });
     if (globalThis.__CAP_RENDER_CONFIG && globalThis.__CAP_RENDER_CONFIG.canvasRecording) {
       this._ops.push({ op: "rect", args: [x, y, w, h] });
@@ -51293,13 +51331,29 @@
   CanvasRenderingContext2D.prototype.createImageData = function (sw, sh) {
     checkCtx(this);
     if (typeof sw === "object" && sw !== null) {
-      const w = (sw.width | 0);
-      const h = (sw.height | 0);
-      return new ImageData(Math.abs(w) || 1, Math.abs(h) || 1);
+      const nw = Number(sw.width);
+      const nh = Number(sw.height);
+      if (!Number.isFinite(nw) || !Number.isFinite(nh)) {
+        throw new TypeError("Failed to execute 'createImageData' on 'CanvasRenderingContext2D': The provided double value is non-finite.");
+      }
+      const w = Math.trunc(nw);
+      const h = Math.trunc(nh);
+      if (w === 0 || h === 0) {
+        throw new DOMException("Failed to execute 'createImageData' on 'CanvasRenderingContext2D': The source width or height is zero.", "IndexSizeError");
+      }
+      return new ImageData(Math.abs(w), Math.abs(h));
     }
-    const w = (sw | 0);
-    const h = (sh | 0);
-    return new ImageData(Math.abs(w) || 1, Math.abs(h) || 1);
+    const nw = Number(sw);
+    const nh = Number(sh);
+    if (!Number.isFinite(nw) || !Number.isFinite(nh)) {
+      throw new TypeError("Failed to execute 'createImageData' on 'CanvasRenderingContext2D': The provided double value is non-finite.");
+    }
+    const w = Math.trunc(nw);
+    const h = Math.trunc(nh);
+    if (w === 0 || h === 0) {
+      throw new DOMException("Failed to execute 'createImageData' on 'CanvasRenderingContext2D': The source width or height is zero.", "IndexSizeError");
+    }
+    return new ImageData(Math.abs(w), Math.abs(h));
   };
 
   CanvasRenderingContext2D.prototype.getImageData = function (sx, sy, sw, sh) {
@@ -51307,13 +51361,20 @@
     if (this._originClean === false) {
       throw makeSecurityError("Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.");
     }
+    const nsx = Number(sx);
+    const nsy = Number(sy);
+    const nsw = Number(sw);
+    const nsh = Number(sh);
+    if (!Number.isFinite(nsx) || !Number.isFinite(nsy) || !Number.isFinite(nsw) || !Number.isFinite(nsh)) {
+      throw new TypeError("Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The provided double value is non-finite.");
+    }
     flushCanvasOnReadback(this);
-    let intSx = (sx | 0);
-    let intSy = (sy | 0);
-    let intSw = (sw | 0);
-    let intSh = (sh | 0);
+    let intSx = Math.trunc(nsx);
+    let intSy = Math.trunc(nsy);
+    let intSw = Math.trunc(nsw);
+    let intSh = Math.trunc(nsh);
 
-    if (intSw <= 0 || intSh <= 0) {
+    if (intSw === 0 || intSh === 0) {
       const err = typeof DOMException !== "undefined"
         ? new DOMException("Index or size is negative or greater than the allowed amount", "IndexSizeError")
         : new Error("Index or size is negative or greater than the allowed amount");
@@ -52593,7 +52654,7 @@
     Animation.call(this, effect, timeline);
     this.animationName = String(animationName || "");
     this._animationName = this.animationName;
-    this.id = this.animationName;
+    this.id = "";
   }
   CSSAnimation.prototype = Object.create(Animation.prototype);
   CSSAnimation.prototype.constructor = CSSAnimation;
@@ -53026,7 +53087,16 @@
       const dirs = computedMap.get("animation-direction") ? splitTopLevelCommas(String(computedMap.get("animation-direction"))) : ["normal"];
       const fills = computedMap.get("animation-fill-mode") ? splitTopLevelCommas(String(computedMap.get("animation-fill-mode"))) : ["none"];
       for (let i = 0; i < names.length; i++) {
-        const nm = names[i];
+        let nm = String(names[i] || "").trim();
+        if (nm.length >= 2 && ((nm[0] === '"' && nm[nm.length - 1] === '"') || (nm[0] === "'" && nm[nm.length - 1] === "'"))) {
+          nm = nm.slice(1, -1).replace(/\\([0-9a-fA-F]{1,6})\s?|\\(.)/g, function (_, hex, ch) {
+            return hex ? String.fromCodePoint(parseInt(hex, 16)) : ch;
+          });
+        } else {
+          nm = nm.replace(/\\([0-9a-fA-F]{1,6})\s?|\\(.)/g, function (_, hex, ch) {
+            return hex ? String.fromCodePoint(parseInt(hex, 16)) : ch;
+          });
+        }
         const d = parseCssTimeMs(durs[i % durs.length]) || 0;
         const dl = parseCssTimeMs(delays[i % delays.length]) || 0;
         const ea = (easings[i % easings.length] || "ease").toLowerCase();
@@ -68916,7 +68986,7 @@
       "border-top-style", "border-top-width", "bottom", "box-decoration-break", "box-shadow",
       "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape",
       "clear", "clip", "clip-path", "color", "color-interpolation-filters", "color-scheme", "column-count", "column-fill", "column-gap",
-      "flood-color", "lighting-color",
+      "flood-color", "flood-opacity", "lighting-color",
       "column-rule-color", "column-rule-style", "column-rule-width", "column-span", "column-width", "column-height", "column-wrap", "contain",
       "contain-intrinsic-block-size", "contain-intrinsic-height", "contain-intrinsic-inline-size", "contain-intrinsic-width",
       "content", "content-visibility", "continue", "container-name", "container-type", "counter-increment", "counter-reset", "counter-set", "cursor", "direction", "display", "initial-letter", "margin-trim",
@@ -68940,7 +69010,7 @@
       "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline-end", "padding-inline-start",
       "padding-left", "padding-right", "padding-top", "page", "perspective", "perspective-origin", "pointer-events",
       "position", "position-anchor", "position-try-fallbacks", "position-try-order", "position-visibility", "quotes", "reading-flow", "reading-order", "resize", "right", "rotate", "row-gap",
-      "ruby-align", "ruby-merge", "ruby-overhang", "ruby-position", "row-rule-color", "row-rule-style", "row-rule-width", "rule-color", "rule-style", "rule-width", "scale", "scroll-behavior", "scroll-marker-group", "scroll-target-group", "scrollbar-color", "scrollbar-gutter", "scrollbar-width",
+      "ruby-align", "ruby-merge", "ruby-overhang", "ruby-position", "row-rule-color", "row-rule-style", "row-rule-width", "rule-color", "rule-style", "rule-width", "scale", "scroll-axis-lock", "scroll-behavior", "scroll-marker-group", "scroll-target-group", "scrollbar-color", "scrollbar-gutter", "scrollbar-width",
       "-webkit-transform", "-moz-transform",
       "scroll-margin-block-end", "scroll-margin-block-start", "scroll-margin-bottom",
       "scroll-margin-inline-end", "scroll-margin-inline-start", "scroll-margin-left",
@@ -69329,9 +69399,29 @@
           return globalThis.__capsurf_serializeShorthand("font-variant", (lh) => computedMap.get(lh) || "normal");
         }
         if (name === "animation-range") {
-          const rs = computedMap.get("animation-range-start") || "normal";
-          const re = computedMap.get("animation-range-end") || "normal";
-          return rs === re ? rs : (rs + " " + re);
+          const rsArr = (computedMap.get("animation-range-start") || "normal").split(/\s*,\s*/);
+          const reArr = (computedMap.get("animation-range-end") || "normal").split(/\s*,\s*/);
+          const n = Math.max(rsArr.length, reArr.length);
+          const out = [];
+          for (let i = 0; i < n; i++) {
+            const rs = (rsArr[i % rsArr.length] || "normal").trim();
+            const re = (reArr[i % reArr.length] || "normal").trim();
+            const rsToks = rs.split(/\s+/);
+            const reToks = re.split(/\s+/);
+            const rsRange = rsToks.length >= 1 && /^(?:cover|contain|entry|exit|entry-crossing|exit-crossing)$/i.test(rsToks[0]) ? rsToks[0].toLowerCase() : "";
+            if (rs === re) {
+              out.push(rs);
+            } else if (re === "normal" && !rsRange) {
+              out.push(rs);
+            } else if (rsRange && reToks.length === 1 && reToks[0].toLowerCase() === rsRange) {
+              out.push(rs);
+            } else if (rsRange && reToks.length === 2 && reToks[0].toLowerCase() === rsRange && reToks[1] === "100%") {
+              out.push(rs);
+            } else {
+              out.push(rs + " " + re);
+            }
+          }
+          return out.join(", ");
         }
         if (name === "text-decoration") {
           const elColor = computedMap.get("color") || "rgb(0, 0, 0)";
@@ -69399,6 +69489,8 @@
       }
 
       function getComputedDefaultValue(lower) {
+        if (lower === "filter" || lower === "backdrop-filter") return "none";
+        if (lower === "flood-opacity") return "1";
         if (lower === "contain") return "none";
         if (lower === "content-visibility") return "visible";
         if (lower === "visibility") return "visible";
@@ -69423,7 +69515,7 @@
         if (lower === "color-interpolation-filters") return "linearrgb";
         if (lower === "flood-color") return "rgb(0, 0, 0)";
         if (lower === "lighting-color") return "rgb(255, 255, 255)";
-        if (lower === "overflow-anchor" || lower === "forced-color-adjust" || lower === "isolation") return "auto";
+        if (lower === "overflow-anchor" || lower === "forced-color-adjust" || lower === "isolation" || lower === "scroll-axis-lock") return "auto";
         if (lower === "background-blend-mode" || lower === "mix-blend-mode") return "normal";
         if (lower === "scroll-snap-stop") return "normal";
         if (lower === "scroll-snap-type") return "none";

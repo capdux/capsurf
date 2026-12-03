@@ -4083,3 +4083,8 @@
 
 ### Phase 1043: `SVGFEBlendElement`、`MathMLElement` 与 `createPattern` `InvalidStateError`
 - **SVG/MathML/Canvas2D 接口补全**：实现 `SVGAnimatedEnumeration` 属性反射与 `SVGFEBlendElement`（`svgfeblendelement-mode-001` 1/1 全绿）、补充 `MathMLElement` 原型分派与 `ownerSVGElement` `<foreignObject>` 隔离，并完善 `createPattern` 无效图像 `InvalidStateError`（`2d.pattern.svgimage.nonexistent` 1/1 全绿）。
+
+## Phase 1044–1048 (2026-12-03): Moli AI 语义树、HTML2MD、Beam Actor 协议与原生 WPT/Cache 落地
+- **Structure first, Pixels on demand**：在 `PageActor` 中实现 `OutputFence` 代际栅栏与 `LayoutPolicy.mock / on_demand` 分离；`semantic_tree_text` 与 `markdown` 直接读取活 Arena DOM，零布局/光栅化开销；几何查询按需触发一次 `Cascade + LayoutTree` 并冻结为不可变 `FrozenLayoutSnapshot` 复用。
+- **Beam 同进程 Actor 协议**：采用零拷贝 CP `union(enum) PageCommand / PageReply / PageEvent` 替代内部 JSON/CLI 通信，CDP、WebDriver BiDi/Classic 与 CLI 全部作为薄适配层复用同一内核。
+- **CP 生态复用**：图片探测与 PNG 编解码接入 CP 内置 `cap:image`；向 `cp_agy` 提单沉淀 `@cap/taffy`、`@cap/html2md`、`@cap/web-streams`、`@cap/indexeddb`、`@cap/urlpattern` 与 `cap:gfx`/`cap:pdf` 增强，直接复用本地 `/data/dev/capsurf/_ref/moli` 与 `vendor/taffy`。

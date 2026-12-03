@@ -15168,7 +15168,7 @@ function installWindow(global) {
     "border-top-style", "border-top-width", "bottom", "box-decoration-break", "box-shadow",
     "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape",
     "clear", "clip", "clip-path", "color", "color-interpolation-filters", "color-scheme", "column-count", "column-fill", "column-gap",
-    "flood-color", "lighting-color",
+    "flood-color", "flood-opacity", "lighting-color",
     "column-rule-color", "column-rule-style", "column-rule-width", "column-span", "column-width", "column-height", "column-wrap", "contain",
     "contain-intrinsic-block-size", "contain-intrinsic-height", "contain-intrinsic-inline-size", "contain-intrinsic-width",
     "content", "content-visibility", "continue", "container-name", "container-type", "counter-increment", "counter-reset", "counter-set", "cursor", "direction", "display", "initial-letter", "margin-trim",
@@ -15192,7 +15192,7 @@ function installWindow(global) {
     "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline-end", "padding-inline-start",
     "padding-left", "padding-right", "padding-top", "page", "perspective", "perspective-origin", "pointer-events",
     "position", "position-anchor", "position-try-fallbacks", "position-try-order", "position-visibility", "quotes", "reading-flow", "reading-order", "resize", "right", "rotate", "row-gap",
-    "ruby-align", "ruby-merge", "ruby-overhang", "ruby-position", "row-rule-color", "row-rule-style", "row-rule-width", "rule-color", "rule-style", "rule-width", "scale", "scroll-behavior", "scroll-marker-group", "scroll-target-group", "scrollbar-color", "scrollbar-gutter", "scrollbar-width",
+    "ruby-align", "ruby-merge", "ruby-overhang", "ruby-position", "row-rule-color", "row-rule-style", "row-rule-width", "rule-color", "rule-style", "rule-width", "scale", "scroll-axis-lock", "scroll-behavior", "scroll-marker-group", "scroll-target-group", "scrollbar-color", "scrollbar-gutter", "scrollbar-width",
     "-webkit-transform", "-moz-transform",
     "scroll-margin-block-end", "scroll-margin-block-start", "scroll-margin-bottom",
     "scroll-margin-inline-end", "scroll-margin-inline-start", "scroll-margin-left",
@@ -15581,9 +15581,29 @@ function installWindow(global) {
         return globalThis.__capsurf_serializeShorthand("font-variant", (lh) => computedMap.get(lh) || "normal");
       }
       if (name === "animation-range") {
-        const rs = computedMap.get("animation-range-start") || "normal";
-        const re = computedMap.get("animation-range-end") || "normal";
-        return rs === re ? rs : (rs + " " + re);
+        const rsArr = (computedMap.get("animation-range-start") || "normal").split(/\s*,\s*/);
+        const reArr = (computedMap.get("animation-range-end") || "normal").split(/\s*,\s*/);
+        const n = Math.max(rsArr.length, reArr.length);
+        const out = [];
+        for (let i = 0; i < n; i++) {
+          const rs = (rsArr[i % rsArr.length] || "normal").trim();
+          const re = (reArr[i % reArr.length] || "normal").trim();
+          const rsToks = rs.split(/\s+/);
+          const reToks = re.split(/\s+/);
+          const rsRange = rsToks.length >= 1 && /^(?:cover|contain|entry|exit|entry-crossing|exit-crossing)$/i.test(rsToks[0]) ? rsToks[0].toLowerCase() : "";
+          if (rs === re) {
+            out.push(rs);
+          } else if (re === "normal" && !rsRange) {
+            out.push(rs);
+          } else if (rsRange && reToks.length === 1 && reToks[0].toLowerCase() === rsRange) {
+            out.push(rs);
+          } else if (rsRange && reToks.length === 2 && reToks[0].toLowerCase() === rsRange && reToks[1] === "100%") {
+            out.push(rs);
+          } else {
+            out.push(rs + " " + re);
+          }
+        }
+        return out.join(", ");
       }
       if (name === "text-decoration") {
         const elColor = computedMap.get("color") || "rgb(0, 0, 0)";
@@ -15651,6 +15671,8 @@ function installWindow(global) {
     }
 
     function getComputedDefaultValue(lower) {
+      if (lower === "filter" || lower === "backdrop-filter") return "none";
+      if (lower === "flood-opacity") return "1";
       if (lower === "contain") return "none";
       if (lower === "content-visibility") return "visible";
       if (lower === "visibility") return "visible";
@@ -15675,7 +15697,7 @@ function installWindow(global) {
       if (lower === "color-interpolation-filters") return "linearrgb";
       if (lower === "flood-color") return "rgb(0, 0, 0)";
       if (lower === "lighting-color") return "rgb(255, 255, 255)";
-      if (lower === "overflow-anchor" || lower === "forced-color-adjust" || lower === "isolation") return "auto";
+      if (lower === "overflow-anchor" || lower === "forced-color-adjust" || lower === "isolation" || lower === "scroll-axis-lock") return "auto";
       if (lower === "background-blend-mode" || lower === "mix-blend-mode") return "normal";
       if (lower === "scroll-snap-stop") return "normal";
       if (lower === "scroll-snap-type") return "none";

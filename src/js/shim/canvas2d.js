@@ -1119,7 +1119,10 @@ CanvasRenderingContext2D.prototype.closePath = function () {
 
 CanvasRenderingContext2D.prototype.moveTo = function (x, y) {
   checkCtx(this);
-  const [tx, ty] = transformPoint(this._state.matrix, Number(x), Number(y));
+  const nx = Number(x);
+  const ny = Number(y);
+  if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
+  const [tx, ty] = transformPoint(this._state.matrix, nx, ny);
   this._currentPath.push({ op: "moveTo", x: tx, y: ty });
   if (globalThis.__CAP_RENDER_CONFIG && globalThis.__CAP_RENDER_CONFIG.canvasRecording) {
     this._ops.push({ op: "moveTo", x: x, y: y });
@@ -1128,7 +1131,10 @@ CanvasRenderingContext2D.prototype.moveTo = function (x, y) {
 
 CanvasRenderingContext2D.prototype.lineTo = function (x, y) {
   checkCtx(this);
-  const [tx, ty] = transformPoint(this._state.matrix, Number(x), Number(y));
+  const nx = Number(x);
+  const ny = Number(y);
+  if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
+  const [tx, ty] = transformPoint(this._state.matrix, nx, ny);
   this._currentPath.push({ op: "lineTo", x: tx, y: ty });
   if (globalThis.__CAP_RENDER_CONFIG && globalThis.__CAP_RENDER_CONFIG.canvasRecording) {
     this._ops.push({ op: "lineTo", x: x, y: y });
@@ -1158,9 +1164,15 @@ CanvasRenderingContext2D.prototype.arcTo = function (x1, y1, x2, y2, radius) {
 
 CanvasRenderingContext2D.prototype.arc = function (x, y, radius, startAngle, endAngle, counterclockwise) {
   checkCtx(this);
-  const [tx, ty] = transformPoint(this._state.matrix, Number(x), Number(y));
-  const r = Number(radius) * Math.abs(this._state.matrix[0] || 1);
-  this._currentPath.push({ op: "arc", x: tx, y: ty, r: r, sa: Number(startAngle), ea: Number(endAngle), ccw: Boolean(counterclockwise) });
+  const nx = Number(x);
+  const ny = Number(y);
+  const nr = Number(radius);
+  const nsa = Number(startAngle);
+  const nea = Number(endAngle);
+  if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nr) || !Number.isFinite(nsa) || !Number.isFinite(nea)) return;
+  const [tx, ty] = transformPoint(this._state.matrix, nx, ny);
+  const r = nr * Math.abs(this._state.matrix[0] || 1);
+  this._currentPath.push({ op: "arc", x: tx, y: ty, r: r, sa: nsa, ea: nea, ccw: Boolean(counterclockwise) });
   if (globalThis.__CAP_RENDER_CONFIG && globalThis.__CAP_RENDER_CONFIG.canvasRecording) {
     this._ops.push({ op: "arc", args: [x, y, radius, startAngle, endAngle, Boolean(counterclockwise)] });
   }
@@ -1175,9 +1187,14 @@ CanvasRenderingContext2D.prototype.ellipse = function (x, y, radiusX, radiusY, r
 
 CanvasRenderingContext2D.prototype.rect = function (x, y, w, h) {
   checkCtx(this);
-  const [tx, ty] = transformPoint(this._state.matrix, Number(x), Number(y));
-  const tw = Number(w) * (this._state.matrix[0] || 1);
-  const th = Number(h) * (this._state.matrix[3] || 1);
+  const nx = Number(x);
+  const ny = Number(y);
+  const nw = Number(w);
+  const nh = Number(h);
+  if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nw) || !Number.isFinite(nh)) return;
+  const [tx, ty] = transformPoint(this._state.matrix, nx, ny);
+  const tw = nw * (this._state.matrix[0] || 1);
+  const th = nh * (this._state.matrix[3] || 1);
   this._currentPath.push({ op: "rect", x: tx, y: ty, w: tw, h: th });
   if (globalThis.__CAP_RENDER_CONFIG && globalThis.__CAP_RENDER_CONFIG.canvasRecording) {
     this._ops.push({ op: "rect", args: [x, y, w, h] });
@@ -1762,13 +1779,29 @@ CanvasRenderingContext2D.prototype.createPattern = function (image, repetition) 
 CanvasRenderingContext2D.prototype.createImageData = function (sw, sh) {
   checkCtx(this);
   if (typeof sw === "object" && sw !== null) {
-    const w = (sw.width | 0);
-    const h = (sw.height | 0);
-    return new ImageData(Math.abs(w) || 1, Math.abs(h) || 1);
+    const nw = Number(sw.width);
+    const nh = Number(sw.height);
+    if (!Number.isFinite(nw) || !Number.isFinite(nh)) {
+      throw new TypeError("Failed to execute 'createImageData' on 'CanvasRenderingContext2D': The provided double value is non-finite.");
+    }
+    const w = Math.trunc(nw);
+    const h = Math.trunc(nh);
+    if (w === 0 || h === 0) {
+      throw new DOMException("Failed to execute 'createImageData' on 'CanvasRenderingContext2D': The source width or height is zero.", "IndexSizeError");
+    }
+    return new ImageData(Math.abs(w), Math.abs(h));
   }
-  const w = (sw | 0);
-  const h = (sh | 0);
-  return new ImageData(Math.abs(w) || 1, Math.abs(h) || 1);
+  const nw = Number(sw);
+  const nh = Number(sh);
+  if (!Number.isFinite(nw) || !Number.isFinite(nh)) {
+    throw new TypeError("Failed to execute 'createImageData' on 'CanvasRenderingContext2D': The provided double value is non-finite.");
+  }
+  const w = Math.trunc(nw);
+  const h = Math.trunc(nh);
+  if (w === 0 || h === 0) {
+    throw new DOMException("Failed to execute 'createImageData' on 'CanvasRenderingContext2D': The source width or height is zero.", "IndexSizeError");
+  }
+  return new ImageData(Math.abs(w), Math.abs(h));
 };
 
 CanvasRenderingContext2D.prototype.getImageData = function (sx, sy, sw, sh) {
@@ -1776,13 +1809,20 @@ CanvasRenderingContext2D.prototype.getImageData = function (sx, sy, sw, sh) {
   if (this._originClean === false) {
     throw makeSecurityError("Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.");
   }
+  const nsx = Number(sx);
+  const nsy = Number(sy);
+  const nsw = Number(sw);
+  const nsh = Number(sh);
+  if (!Number.isFinite(nsx) || !Number.isFinite(nsy) || !Number.isFinite(nsw) || !Number.isFinite(nsh)) {
+    throw new TypeError("Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The provided double value is non-finite.");
+  }
   flushCanvasOnReadback(this);
-  let intSx = (sx | 0);
-  let intSy = (sy | 0);
-  let intSw = (sw | 0);
-  let intSh = (sh | 0);
+  let intSx = Math.trunc(nsx);
+  let intSy = Math.trunc(nsy);
+  let intSw = Math.trunc(nsw);
+  let intSh = Math.trunc(nsh);
 
-  if (intSw <= 0 || intSh <= 0) {
+  if (intSw === 0 || intSh === 0) {
     const err = typeof DOMException !== "undefined"
       ? new DOMException("Index or size is negative or greater than the allowed amount", "IndexSizeError")
       : new Error("Index or size is negative or greater than the allowed amount");
