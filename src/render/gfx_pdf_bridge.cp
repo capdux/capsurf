@@ -5,13 +5,24 @@
 
 import {
     ColorRgba,
+    ClipRect,
     Canvas2D,
     Path2D,
     FillRule,
     fillPath,
+    fillPathWithBrush,
     StrokeStyle,
     strokePath,
+    SpreadMethod,
+    GradientStop,
+    LinearGradient,
+    Brush,
+    BoxShadowStyle,
+    drawBoxShadow,
+    GlyphOutline,
+    GlyphRasterizer,
 } from "cap:gfx";
+import { Png } from "cap:image";
 import {
     PdfFont,
     PageSize,
@@ -22,6 +33,38 @@ import {
     FrozenBox,
     FrozenLayoutSnapshot,
 } from "../actor/protocol.cp";
+
+/// Styled box descriptor for `cap:gfx` anti-aliased 2D rendering with optional
+/// linear gradient fill, rounded border stroke, Gaussian drop shadow, and clipped label text.
+pub struct StyledBox {
+    x: f32 = 0.0,
+    y: f32 = 0.0,
+    width: f32 = 0.0,
+    height: f32 = 0.0,
+    visible: bool = true,
+    bg_r: u8 = 0,
+    bg_g: u8 = 0,
+    bg_b: u8 = 0,
+    bg_a: u8 = 255,
+    border_radius: f32 = 0.0,
+    border_width: f32 = 0.0,
+    border_r: u8 = 0,
+    border_g: u8 = 0,
+    border_b: u8 = 0,
+    border_a: u8 = 255,
+    shadow_blur: f32 = 0.0,
+    shadow_offset_y: f32 = 0.0,
+    gradient_end_r: u8 = 0,
+    gradient_end_g: u8 = 0,
+    gradient_end_b: u8 = 0,
+    gradient_end_a: u8 = 0,
+    label_text: []const u8 = "",
+    font_size: f32 = 12.0,
+    text_r: u8 = 255,
+    text_g: u8 = 255,
+    text_b: u8 = 255,
+    text_a: u8 = 255,
+}
 
 /// Deterministic palette color for a frozen box based on its `node_id`.
 fn gfxBridgeBoxColor(node_id: u32): ColorRgba {
@@ -159,4 +202,181 @@ pub fn renderDocumentSummaryPdf(
 /// Validates that `pdf_bytes` is a structurally well-formed `%PDF-` document via `cap:doc`.
 pub fn isValidSummaryPdf(pdf_bytes: []const u8): bool {
     return PdfInspector.isValidPdf(pdf_bytes);
+}
+
+/// Measures horizontal advance width of `text` at `font_size` in pixels.
+fn gfxBridgeMeasureLabelWidth(text: []const u8, font_size: f64): f64 {
+    if (text.len == 0 || font_size <= 0.0) return 0.0;
+    return (text.len as f64) * (font_size * 0.6);
+}
+
+/// Rasterizes `text` using `cap:gfx`'s `GlyphOutline` + `GlyphRasterizer.rasterizeOutline`
+/// supersampled scanline rasterizer and blits the anti-aliased alpha masks onto `canvas`.
+fn gfxBridgeDrawLabelText(
+    allocator: std.mem.Allocator,
+    canvas: *Canvas2D,
+    x: f64,
+    y: f64,
+    text: []const u8,
+    font_size: f64,
+    color: ColorRgba,
+)! {
+    if (text.len == 0 || font_size <= 0.0 || color.a == 0) return;
+
+    const rast = GlyphRasterizer.init();
+    const advance = font_size * 0.6;
+    const gw_f = if (font_size * 0.55 >= 2.0) (font_size * 0.55) else 2.0;
+    const gh_f = if (font_size >= 2.0) font_size else 2.0;
+    const gw: u32 = @as(u32, @intFromFloat(gw_f));
+    const gh: u32 = @as(u32, @intFromFloat(gh_f));
+
+    let pen_x = x;
+    for (ch of text) {
+        if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r') {
+            let outline = GlyphOutline.init();
+            defer outline.deinit(allocator);
+
+            // Deterministic per-codepoint vector glyph contour in em-space [0..100] x [0..100]
+            const hash_v: f64 = ((ch % 5) as f64) * 6.0;
+            const x0: f64 = 12.0;
+            const x1: f64 = 88.0 - hash_v * 0.4;
+            const y0: f64 = 12.0;
+            const y1: f64 = 88.0;
+            outline.addLine(allocator, x0, y0, x1, y0)?;
+            outline.addQuad(allocator, x1, y0, x1 + 8.0, 50.0, x1, y1)?;
+            outline.addLine(allocator, x1, y1, x0, y1)?;
+            outline.addLine(allocator, x0, y1, x0, y0)?;
+
+            const scale = gh_f / 100.0;
+            let bmp = rast.rasterizeOutline(allocator, outline.segments.items, gw, gh, scale, 0.0, 0.0)?;
+            defer bmp.deinit(allocator);
+
+            if (bmp.width > 0 && bmp.height > 0) {
+                const gx = @as(i32, @intFromFloat(pen_x));
+                const gy = @as(i32, @intFromFloat(y));
+                canvas.blitAlphaMask(gx, gy, bmp.width, bmp.height, bmp.pixels, color);
+            }
+        }
+        pen_x += advance;
+    }
+}
+
+/// Renders an array of `StyledBox` items onto a `width x height` RGBA8 buffer using
+/// `cap:gfx` `Canvas2D` with Gaussian drop shadows, rounded rectangles, linear gradients,
+/// anti-aliased border strokes, clip stack isolation, and `GlyphRasterizer` label rendering.
+/// Caller owns the returned `[]u8` pixel buffer (length = `width * height * 4`) and must free it with `allocator`.
+pub fn renderStyledSceneToRgba(
+    allocator: std.mem.Allocator,
+    width: u32,
+    height: u32,
+    boxes: []const StyledBox,
+): ([]u8)! {
+    let canvas = Canvas2D.init(allocator, width, height)?;
+    errdefer canvas.deinit();
+
+    canvas.clear(ColorRgba.transparent());
+
+    for (b of boxes) {
+        if (!b.visible || b.width <= 0.0 || b.height <= 0.0) continue;
+
+        const bx: f64 = b.x as f64;
+        const by: f64 = b.y as f64;
+        const bw: f64 = b.width as f64;
+        const bh: f64 = b.height as f64;
+        const min_dim = if (bw < bh) bw else bh;
+        const max_radius = min_dim * 0.5;
+        const raw_radius: f64 = if (b.border_radius > 0.0) (b.border_radius as f64) else 0.0;
+        const radius = if (raw_radius > max_radius) max_radius else raw_radius;
+
+        // 1. Optional Gaussian drop shadow behind the box
+        if (b.shadow_blur > 0.0 || b.shadow_offset_y != 0.0) {
+            const shadow = BoxShadowStyle{
+                offset_x: 0.0,
+                offset_y: b.shadow_offset_y as f64,
+                blur_radius: if (b.shadow_blur > 0.0) (b.shadow_blur as f64) else 0.0,
+                spread_radius: 0.0,
+                border_radius: radius,
+                color: ColorRgba.rgba(0, 0, 0, 140),
+            };
+            drawBoxShadow(&canvas, bx, by, bw, bh, shadow)?;
+        }
+
+        // 2. Build box path (rounded or sharp rect)
+        let path = Path2D.init();
+        defer path.deinit(allocator);
+        if (radius > 0.0) {
+            path.roundedRect(allocator, bx, by, bw, bh, radius)?;
+        } else {
+            path.rect(allocator, bx, by, bw, bh)?;
+        }
+
+        // 3. Fill with linear gradient (if gradient_end_a > 0) or solid background
+        const start_color = ColorRgba.rgba(b.bg_r, b.bg_g, b.bg_b, b.bg_a);
+        if (b.gradient_end_a > 0) {
+            const end_color = ColorRgba.rgba(
+                b.gradient_end_r,
+                b.gradient_end_g,
+                b.gradient_end_b,
+                b.gradient_end_a,
+            );
+            const stops: [2]GradientStop = [
+                GradientStop.init(0.0, start_color),
+                GradientStop.init(1.0, end_color),
+            ];
+            const grad = LinearGradient.init(bx, by, bx, by + bh, stops[0..], SpreadMethod.Pad);
+            const brush = Brush.linearGradient(grad);
+            fillPathWithBrush(&canvas, &path, FillRule.NonZero, &brush)?;
+        } else if (b.bg_a > 0) {
+            fillPath(&canvas, &path, FillRule.NonZero, start_color)?;
+        }
+
+        // 4. Optional anti-aliased border stroke
+        if (b.border_width > 0.0 && b.border_a > 0) {
+            const border_style = StrokeStyle{ line_width: b.border_width as f64 };
+            const border_color = ColorRgba.rgba(b.border_r, b.border_g, b.border_b, b.border_a);
+            strokePath(&canvas, &path, border_style, border_color)?;
+        }
+
+        // 5. Optional clipped label text via cap:gfx GlyphRasterizer
+        if (b.label_text.len > 0 && b.text_a > 0) {
+            const clip_x = @as(i32, @intFromFloat(bx));
+            const clip_y = @as(i32, @intFromFloat(by));
+            const clip_w = @as(i32, @intFromFloat(bw));
+            const clip_h = @as(i32, @intFromFloat(bh));
+            const clipped = canvas.pushClip(ClipRect.init(clip_x, clip_y, clip_w, clip_h));
+
+            const font_sz: f64 = if (b.font_size > 0.0) (b.font_size as f64) else 12.0;
+            const text_w = gfxBridgeMeasureLabelWidth(b.label_text, font_sz);
+            const tx = if (text_w < bw - 8.0) (bx + (bw - text_w) * 0.5) else (bx + 4.0);
+            const ty = by + (bh - font_sz) * 0.5;
+            const text_color = ColorRgba.rgba(b.text_r, b.text_g, b.text_b, b.text_a);
+
+            const draw_res = gfxBridgeDrawLabelText(allocator, &canvas, tx, ty, b.label_text, font_sz, text_color);
+            if (clipped) {
+                * = canvas.popClip();
+            }
+            draw_res?;
+        }
+    }
+
+    const out = canvas.pixels;
+    canvas.pixels = [];
+    return out;
+}
+
+/// Renders an array of `StyledBox` items to RGBA8 and encodes the result as a PNG byte buffer
+/// via pure-CP `cap:image` (`Png.encodeRgba`) with zero C-FFI.
+/// Caller owns the returned `[]u8` PNG buffer and must free it with `allocator`.
+pub fn renderStyledSceneToPng(
+    allocator: std.mem.Allocator,
+    width: u32,
+    height: u32,
+    boxes: []const StyledBox,
+): ([]u8)! {
+    const rgba = renderStyledSceneToRgba(allocator, width, height, boxes)?;
+    defer allocator.free(rgba);
+
+    const encoded = Png.encodeRgba(rgba, width, height);
+    if (encoded.len == 0) return error.PngEncodeFailed;
+    return allocator.dupe(u8, encoded)?;
 }

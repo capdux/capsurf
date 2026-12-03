@@ -240,6 +240,33 @@ pub struct WptBatchSummary {
     elapsed_ms: u64 = 0;
 }
 
+struct WptWorkerArg {
+    wpt_root: []const u8 = "";
+    rel_paths: []const []const u8 = [];
+    start_idx: usize = 0;
+    step: usize = 1;
+    out: *WptBatchSummary;
+}
+
+fn wptWorkerMain(arg: WptWorkerArg) {
+    const allocator = std.heap.page_allocator;
+    const runner = WptNativeRunner{};
+    let local = WptBatchSummary{};
+    let i = arg.start_idx;
+    while (i < arg.rel_paths.len) : (i += arg.step) {
+        let rep = runner.runWptFile(allocator, arg.wpt_root, arg.rel_paths[i]) catch {
+            local.files_total += 1;
+            continue;
+        };
+        defer rep.deinit(allocator);
+        local.files_total += 1;
+        if (rep.passed) local.files_passed += 1;
+        local.subtests_total += rep.subtests_passed + rep.subtests_failed;
+        local.subtests_passed += rep.subtests_passed;
+    }
+    arg.out.* = local;
+}
+
 fn wptIsExecutableScriptType(script_type: []const u8): bool {
     if (script_type.len == 0) return true;
     const trimmed = std.mem.trim(u8, script_type, " \t\r\n");
@@ -413,6 +440,59 @@ pub struct WptNativeRunner {
             if (rep.passed) summary.files_passed += 1;
             summary.subtests_total += rep.subtests_passed + rep.subtests_failed;
             summary.subtests_passed += rep.subtests_passed;
+        }
+        const end_ms = getHostMilliTimestamp();
+        if (end_ms > start_ms) {
+            summary.elapsed_ms = @as(u64, @intCast(end_ms - start_ms));
+        }
+        return summary;
+    }
+
+    /// Multi-threaded in-process WPT batch runner (zero subprocess, zero WebSocket).
+    fn runWptFileBatchConcurrent(
+        allocator: std.mem.Allocator,
+        wpt_root: []const u8,
+        rel_paths: []const []const u8,
+        requested_workers: usize,
+    ): WptBatchSummary! {
+        if (rel_paths.len <= 1 || requested_workers <= 1) {
+            return _.runWptFileBatch(allocator, wpt_root, rel_paths);
+        }
+        const workers = @min(@min(requested_workers, rel_paths.len), @as(usize, 16));
+        const start_ms = getHostMilliTimestamp();
+
+        let partials: [16]WptBatchSummary = [WptBatchSummary{}; 16];
+        let handles: [16](std.Thread)? = [null; 16];
+
+        let wi: usize = 0;
+        while (wi < workers) : (wi += 1) {
+            const arg = WptWorkerArg{
+                wpt_root: wpt_root,
+                rel_paths: rel_paths,
+                start_idx: wi,
+                step: workers,
+                out: &partials[wi],
+            };
+            handles[wi] = std.Thread.spawn(.{}, wptWorkerMain, .{arg}) catch null;
+            if (handles[wi] == null) {
+                wptWorkerMain(arg);
+            }
+        }
+
+        let ji: usize = 0;
+        while (ji < workers) : (ji += 1) {
+            if (h := handles[ji]) {
+                h.join();
+            }
+        }
+
+        let summary = WptBatchSummary{};
+        let ai: usize = 0;
+        while (ai < workers) : (ai += 1) {
+            summary.files_total += partials[ai].files_total;
+            summary.files_passed += partials[ai].files_passed;
+            summary.subtests_total += partials[ai].subtests_total;
+            summary.subtests_passed += partials[ai].subtests_passed;
         }
         const end_ms = getHostMilliTimestamp();
         if (end_ms > start_ms) {

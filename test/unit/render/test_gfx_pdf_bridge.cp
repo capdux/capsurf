@@ -4,13 +4,22 @@
 
 import { test, expect_eq, expect_true } from "cap:test";
 import { PdfInspector } from "cap:doc";
+import { Png } from "cap:image";
 import { FrozenBox, FrozenLayoutSnapshot, OutputFence } from "../../../src/actor/protocol.cp";
 import {
+    StyledBox,
     renderBoxesToAntiAliasedRgba,
     renderSnapshotToAntiAliasedRgba,
+    renderStyledSceneToRgba,
+    renderStyledSceneToPng,
     renderDocumentSummaryPdf,
     isValidSummaryPdf,
 } from "../../../src/render/gfx_pdf_bridge.cp";
+
+fn pixelChannel(rgba: []const u8, width: u32, x: u32, y: u32, ch: usize): u8 {
+    const off: usize = ((@as(usize, y) * @as(usize, width)) + @as(usize, x)) * 4;
+    return rgba[off + ch];
+}
 
 fn pixelAlpha(rgba: []const u8, width: u32, x: u32, y: u32): u8 {
     const off: usize = ((@as(usize, y) * @as(usize, width)) + @as(usize, x)) * 4;
@@ -143,6 +152,123 @@ fn testRenderDocumentSummaryPdf()! {
     expect_true(containsBytes(pdf, "/URI (https://capsurf.dev/render-bridge)"));
 }
 
+fn testRenderStyledSceneRgbaAndPng()! {
+    const alloc = std.heap.page_allocator;
+    const width: u32 = 160;
+    const height: u32 = 120;
+
+    const styled_boxes: [2]StyledBox = [
+        // Card with vertical linear gradient (red -> blue), rounded border, Gaussian drop shadow, and label text
+        StyledBox{
+            x: 20.0,
+            y: 16.0,
+            width: 120.0,
+            height: 64.0,
+            visible: true,
+            bg_r: 230,
+            bg_g: 60,
+            bg_b: 50,
+            bg_a: 255,
+            border_radius: 10.0,
+            border_width: 2.0,
+            border_r: 20,
+            border_g: 24,
+            border_b: 32,
+            border_a: 255,
+            shadow_blur: 8.0,
+            shadow_offset_y: 6.0,
+            gradient_end_r: 40,
+            gradient_end_g: 100,
+            gradient_end_b: 240,
+            gradient_end_a: 255,
+            label_text: "CapSurf",
+            font_size: 14.0,
+            text_r: 255,
+            text_g: 255,
+            text_b: 255,
+            text_a: 255,
+        },
+        // Hidden styled box should be skipped
+        StyledBox{
+            x: 2.0,
+            y: 2.0,
+            width: 12.0,
+            height: 12.0,
+            visible: false,
+            bg_r: 255,
+            bg_g: 255,
+            bg_b: 0,
+            bg_a: 255,
+        },
+    ];
+
+    // 1. Verify anti-aliased RGBA output
+    const rgba = renderStyledSceneToRgba(alloc, width, height, styled_boxes[0..])?;
+    defer alloc.free(rgba);
+    expect_eq(rgba.len, (@as(usize, width) * @as(usize, height) * 4));
+
+    // Top-left background corner (2, 2) must remain blank
+    expect_eq(pixelAlpha(rgba, width, 2, 2), @as(u8, 0));
+
+    // Gradient transition: near top of card (32, 22) should be reddish, near bottom (32, 74) should be bluish
+    const top_r = pixelChannel(rgba, width, 32, 22, 0);
+    const top_b = pixelChannel(rgba, width, 32, 22, 2);
+    const bot_r = pixelChannel(rgba, width, 32, 74, 0);
+    const bot_b = pixelChannel(rgba, width, 32, 74, 2);
+    expect_true(top_r > top_b);
+    expect_true(bot_b > bot_r);
+    expect_eq(pixelAlpha(rgba, width, 32, 22), @as(u8, 255));
+    expect_eq(pixelAlpha(rgba, width, 32, 74), @as(u8, 255));
+
+    // Drop shadow feathering below the box (y = 84..90, x = 80) must have partial alpha
+    let shadow_aa_count: usize = 0;
+    let sy: u32 = 82;
+    while (sy < 94) : (sy += 1) {
+        const sa = pixelAlpha(rgba, width, 80, sy);
+        if (sa > 0 && sa < 255) {
+            shadow_aa_count += 1;
+        }
+    }
+    expect_true(shadow_aa_count > 0);
+
+    // Anti-aliased rounded corner fringe near top-left corner (19..30, 15..26)
+    let corner_aa_count: usize = 0;
+    let cy: u32 = 15;
+    while (cy < 26) : (cy += 1) {
+        let cx: u32 = 19;
+        while (cx < 30) : (cx += 1) {
+            const ca = pixelAlpha(rgba, width, cx, cy);
+            if (ca > 0 && ca < 255) {
+                corner_aa_count += 1;
+            }
+        }
+    }
+    expect_true(corner_aa_count > 0);
+
+    // 2. Verify pure-CP PNG encoding via cap:image (Png.encodeRgba)
+    const png_bytes = renderStyledSceneToPng(alloc, width, height, styled_boxes[0..])?;
+    defer alloc.free(png_bytes);
+
+    expect_true(png_bytes.len > 64);
+    // Exact 8-byte PNG magic signature: \x89PNG\r\n\x1a\n
+    expect_eq(png_bytes[0], @as(u8, 0x89));
+    expect_eq(png_bytes[1], @as(u8, 'P'));
+    expect_eq(png_bytes[2], @as(u8, 'N'));
+    expect_eq(png_bytes[3], @as(u8, 'G'));
+    expect_eq(png_bytes[4], @as(u8, 0x0D));
+    expect_eq(png_bytes[5], @as(u8, 0x0A));
+    expect_eq(png_bytes[6], @as(u8, 0x1A));
+    expect_eq(png_bytes[7], @as(u8, 0x0A));
+
+    // Confirm cap:image Png.probe recognizes the exact dimensions
+    if (hdr := Png.probe(png_bytes)) {
+        expect_eq(hdr.width, width);
+        expect_eq(hdr.height, height);
+    } else {
+        expect_true(false);
+    }
+}
+
 fn main() {
     test("gfx_pdf_bridge: anti-aliased RGBA box rendering via cap:gfx", () => {
         testRenderBoxesAntiAliasedRgba()?;
@@ -152,5 +278,8 @@ fn main() {
     });
     test("gfx_pdf_bridge: %PDF-1.4 summary generation with clickable link via cap:doc", () => {
         testRenderDocumentSummaryPdf()?;
+    });
+    test("gfx_pdf_bridge: styled scene gradient+shadow+border+text RGBA & PNG via cap:gfx + cap:image", () => {
+        testRenderStyledSceneRgbaAndPng()?;
     });
 }

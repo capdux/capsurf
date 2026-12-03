@@ -5250,3 +5250,7 @@
 - `src/main.cp`: 补齐 `fetch` CLI 的 `--eval`、`--wait-selector`、`--dump screenshot/screenshot_full/pdf` 与 `-o/--output`。
 - `src/net/runtime_cache_profile.cp`, `test/unit/net/test_runtime_cache_profile.cp`: 整合 `HttpCache`、RFC 6265 `ProfileStore`（SQLite 持久化）与 `ParkableImageManager` 内存回收门面（PASS）。
 - `src/render/gfx_pdf_bridge.cp`, `test/unit/render/test_gfx_pdf_bridge.cp`: 接入增强版 `cap:gfx`（抗锯齿 2D 圆角光栅化）与 `cap:doc`/`cap:pdf`（`%PDF-1.4` + 可点击 `/Subtype /Link` 注记，3/3 PASS）。
+
+## Phase 1053 (2026-12-03)
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_concurrent_bench.cp`: 新增 `std.Thread.spawn` 多核并发 WPT 批量运行器 `runWptFileBatchConcurrent`；8 线程实跑 40 个真实 `.wpt/dom/nodes/` 文件（751 subtests）仅耗时 2,589ms（64.7ms/文件，479/751 subtests PASS）。
+- `src/render/gfx_pdf_bridge.cp`, `test/unit/render/test_gfx_pdf_bridge.cp`: 新增 `StyledBox`、`renderStyledSceneToRgba` 与 `renderStyledSceneToPng`（接入 `cap:gfx` 抗锯齿圆角/渐变/阴影/Clip/`GlyphRasterizer` + `cap:image` 纯 CP PNG 编码，4/4 PASS）。

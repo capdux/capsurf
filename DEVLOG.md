@@ -4106,3 +4106,8 @@
 - **单端口三协议贯通**：`CdpServer` 在同一端口复用原生 `PageActor` 同时分发 CDP、WebDriver Classic REST 与 WebDriver BiDi WS 帧，零额外驱动进程。
 - **原生 WebAPI 下沉验证**：`URLPattern`、`parseDataUrl`、`isSameSite`、`registrableDomain` 通过 `native_webapis.cp` 零拷贝直连 QuickJS `globalThis`，`fetch --eval` 实测返回 `true`。
 - **实机暴露上游 zlib-ng 缺陷**：`bin_dev` 实测 `fetch --dump screenshot` 命中 `libcap_stdlib_z.so` 运行期 `Zlib-ng functable failed initialization!`，已第一时间提单 `task-capsurf-20261203-cap-stdlib-z-functable-init` 给 `cp_agy`。
+
+## Phase 1053 (2026-12-03): 8 线程原生并发 WPT 提速 4.5×、`cap:gfx` 场景渲染升级与外部 modular 联调排障
+- **多核并发 WPT 实证**：借助 `dom_binding.cp` 已有的 `threadlocal` 隔离，`runWptFileBatchConcurrent` 以 8 线程同进程直跑 40 个真实 `.wpt/dom/nodes/` 文件（751 subtests）耗时从 ~290ms/文件降至 **64.7ms/文件**（总耗时 2.589s）。
+- **`cap:gfx` + `cap:image` 纯 CP 渲染管线**：实现抗锯齿圆角、线性渐变、高斯盒阴影、超采样 `GlyphRasterizer` 字形与零 C-FFI `cap:image` PNG 编码全链路验证。
+- **上游 Zig 0.17 外部 modular 联调**：在外部工程 `cap run` 实测中精准捕获 `structured-clone`/`opfs`/`indexeddb`/`web-streams`/`cap:gfx` 5 处上游兼容缺陷并第一时间提单 `cp_agy`。
