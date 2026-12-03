@@ -1,11 +1,18 @@
 {
   "version": "2",
   "dependencies": {
+    "parley": "latest",
     "taffy": "latest",
     "webdriver": "latest"
   },
   "dev_dependencies": {},
   "packages": {
+    "parley": {
+      "version": "0.1.0",
+      "spec": "latest",
+      "resolved": "local-pkg:/data/dev/cp/packages/parley",
+      "integrity": "sha256-b93ec540e4a14b15cb7fe705285c1f6c446a424666386e36c08457234712aac0"
+    },
     "taffy": {
       "version": "0.1.0",
       "spec": "latest",

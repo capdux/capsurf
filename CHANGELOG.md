@@ -5272,3 +5272,7 @@
 ## Phase 1057 (2026-12-03)
 - `/data/dev/cp/lib/css/stylo/{element_view,rule_tree,computed_values,selector_matcher,style_resolver,index}.cp`: 落地纯 CP、DOM 无关 Servo Stylo 风格级联与计算样式引擎（4,110 LOC，`cap:css/stylo`），覆盖 `ElementView`、`AncestorBloomFilter`、Cascade Level 5 + `RuleTree`、5 Inherited + 5 Reset 分组 `ComputedValues`、`SelectorMatcher` 与 `@layer`/`!important`/`@media`/`var()` `StyleResolver`。
 - `src/css/stylo_adapter.cp`, `test/unit/css/test_cap_css_stylo.cp`: 新增 CapSurf Arena `Document` -> `cap:css/stylo` 薄适配层（209 LOC）及 7 项单元/HTML E2E 回归测试（7/7 PASS, 1.48s）。
+
+## Phase 1058 (2026-12-03)
+- `cap.json`, `cap.lock`: 接入 `cp_agy` 新发布的纯 CP 富文本行排版包 `parley@0.1.0`（当前仅 3 个外部包：`taffy`、`parley`、`webdriver`）。
+- `test/unit/integration/test_parley_ifc.cp`: 新增 `parley@0.1.0` + `cap:css/stylo` + `taffy` 三件套联调测试（覆盖 `RangedBuilder`/`InlineBox`/`ContentWidths`/`alignLines`、变宽增量 `LineBreaker` 及 Stylo→Parley→Taffy RTL 端到端管道，**3/3 PASS, 1.68s**）。

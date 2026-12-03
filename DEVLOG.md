@@ -4127,3 +4127,6 @@
 ## Phase 1057 (2026-12-03): `cap:css/stylo` 纯 CP 级联/继承/`ComputedValues` 引擎落地与 CapSurf 薄适配闭环
 - 在 `/data/dev/cp/lib/css/stylo/` 完成 6 文件（4,110 LOC）纯 CP、零 `anyopaque`、DOM 无关的 Stylo 风格级联与计算值引擎，使 `cap:css` 首次具备 Parse → Selector Match（含 Bloom Filter 剪枝）→ Cascade Level 5（`@layer` / `!important` / `RuleTree` 共享）→ Inherit → `ComputedValues` 全链路能力。
 - CapSurf 仅用 209 行 [stylo_adapter.cp](file:///data/dev/capsurf/src/css/stylo_adapter.cp) 即可将 Arena `Document` 接入 `cap:css/stylo`，为后续结合 `taffy` + `parley` 全面移植 `moli-layout` 扫清样式层障碍。
+
+## Phase 1058 (2026-12-03): `parley@0.1.0` 外部实跑验收通过，Moli 对等底层三件套正式齐备
+- `cp_agy` 极速交付并发布 `parley@0.1.0`，CapSurf 外部 `cap install` + `cap run` 一次打通 `cap:css/stylo` + `parley` + `taffy` 三大底层引擎联调（[test_parley_ifc.cp](file:///data/dev/capsurf/test/unit/integration/test_parley_ifc.cp) 3/3 PASS, 1.68s），正式具备高保真移植 `moli-layout` 剩余 WPT 布局模块的全部前置基建。
