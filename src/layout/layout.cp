@@ -5,6 +5,7 @@
 // powering element.getBoundingClientRect() and AI Agent vision/action automation.
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
+import { computeMoliProjectedBoxes } from "./moli_adapter.cp";
 import { decodeUtf8Next, isBidiFormatControl } from "../css/bidi.cp";
 import { sniffPng } from "../render/image_dims.cp";
 import {
@@ -233,6 +234,7 @@ pub struct LayoutTree {
     fixed_cb_h: f32 = 800.0;
     bfc_float_left_bottom: f32 = 0.0;
     bfc_float_right_bottom: f32 = 0.0;
+    use_moli_engine: bool = false;
 
     static fn parseSvgTranslate(attr: []const u8): [2]f32 {
         let tx: f32 = 0.0;
@@ -4973,12 +4975,78 @@ pub struct LayoutTree {
         }
     }
 
+    /// Computes layout via the Moli + Taffy layout engine and projects results into `_.boxes`.
+    fn computeMoliLayout(
+        *_,
+        doc: *const Document,
+        styles: []const ComputedStyle,
+    )! {
+        let projected = computeMoliProjectedBoxes(
+            _.allocator,
+            doc,
+            styles,
+            _.viewport_width,
+            _.viewport_height,
+        )?;
+        defer projected.deinit(_.allocator);
+
+        const total = doc.nodeCount();
+        _.boxes.clearRetainingCapacity();
+        _.boxes.ensureTotalCapacity(_.allocator, total)?;
+
+        let i: usize = 0;
+        while (i < total) : (i += 1) {
+            let lbox = LayoutBox {
+                node_id: @intCast(i),
+            };
+            if (i < projected.items.len) {
+                const p = projected.items[i];
+                lbox.rect = Rect {
+                    x: p.x,
+                    y: p.y,
+                    width: p.width,
+                    height: p.height,
+                    visible: p.visible,
+                };
+                lbox.margin_top = p.margin_top;
+                lbox.margin_right = p.margin_right;
+                lbox.margin_bottom = p.margin_bottom;
+                lbox.margin_left = p.margin_left;
+                lbox.padding_top = p.padding_top;
+                lbox.padding_right = p.padding_right;
+                lbox.padding_bottom = p.padding_bottom;
+                lbox.padding_left = p.padding_left;
+                lbox.border_top = p.border_top;
+                lbox.border_right = p.border_right;
+                lbox.border_bottom = p.border_bottom;
+                lbox.border_left = p.border_left;
+                lbox.content_width = p.content_width;
+                lbox.content_height = p.content_height;
+                lbox.z_index = p.z_index;
+                lbox.has_z_index = p.has_z_index;
+                lbox.creates_stacking_context = p.creates_stacking_context;
+                lbox.scroll_content_width = p.scroll_content_width;
+                lbox.scroll_content_height = p.scroll_content_height;
+            }
+            if (i < styles.len) {
+                const st = styles[i];
+                lbox.position = st.position;
+                lbox.overflow_visible = st.overflow_visible;
+                lbox.pointer_events_none = st.pointer_events_none;
+            }
+            _.boxes.append(_.allocator, lbox)?;
+        }
+    }
+
     /// Primary entry point: computes screen coordinates for all nodes in `doc` into `tree.boxes`.
     fn computeLayout(
         *_,
         doc: *const Document,
         styles: []const ComputedStyle,
     )! {
+        if (_.use_moli_engine) {
+            return _.computeMoliLayout(doc, styles);
+        }
         _.abs_cb_x = 0.0;
         _.abs_cb_y = 0.0;
         _.abs_cb_w = _.viewport_width;

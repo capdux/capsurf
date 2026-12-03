@@ -1,0 +1,626 @@
+// src/layout/moli_adapter.cp
+// Adapter bridging CapSurf ComputedStyle (cascade.cp) <-> Stylo ComputedValues (cap:css/stylo)
+// and projecting MoliLayoutTree (taffy_driver.cp / layout_model.cp) back into per-NodeId geometry boxes.
+
+import * as stylo from "cap:css/stylo";
+import { CssColor, CssUnit } from "cap:css";
+import { Document, NodeId, NULL_NODE } from "../dom/dom.cp";
+import { Direction, UnicodeBidi } from "../css/bidi.cp";
+import {
+    ComputedStyle,
+    Display,
+    DisplayKeyword,
+    DisplayOutside,
+    DisplayInside,
+    Visibility,
+    BoxSizing,
+    CssPosition,
+    FlexDirection,
+    FlexWrap,
+    JustifyContent,
+    AlignItems,
+    AlignSelf,
+    LengthPercentageOrAuto,
+    OverflowMode,
+    WritingMode,
+    WhiteSpace,
+    FloatMode,
+    ClearMode,
+    BorderCollapse,
+    CaptionSide,
+    TableLayout,
+    ListStyleType,
+    ListStylePosition,
+    VerticalAlignKind,
+} from "../css/cascade.cp";
+import {
+    MoliLayoutTree,
+    LayoutBoxNode,
+    LayoutRect,
+    NULL_DOM_NODE,
+} from "./layout_model.cp";
+import { computeMoliLayout } from "./taffy_driver.cp";
+
+// ============================================================================
+// Projected Box Model Output
+// ============================================================================
+
+pub struct MoliProjectedBox {
+    node_id: NodeId = NULL_NODE;
+    x: f32 = 0.0;
+    y: f32 = 0.0;
+    width: f32 = 0.0;
+    height: f32 = 0.0;
+    visible: bool = false;
+    margin_top: f32 = 0.0;
+    margin_right: f32 = 0.0;
+    margin_bottom: f32 = 0.0;
+    margin_left: f32 = 0.0;
+    padding_top: f32 = 0.0;
+    padding_right: f32 = 0.0;
+    padding_bottom: f32 = 0.0;
+    padding_left: f32 = 0.0;
+    border_top: f32 = 0.0;
+    border_right: f32 = 0.0;
+    border_bottom: f32 = 0.0;
+    border_left: f32 = 0.0;
+    content_width: f32 = 0.0;
+    content_height: f32 = 0.0;
+    z_index: i32 = 0;
+    has_z_index: bool = false;
+    creates_stacking_context: bool = false;
+    scroll_content_width: f32 = 0.0;
+    scroll_content_height: f32 = 0.0;
+}
+
+// ============================================================================
+// Enum & Primitive Conversion Helpers (`ma_` Prefix)
+// ============================================================================
+
+fn ma_mapColor(c: CssColor): stylo.RgbaColor {
+    return stylo.RgbaColor{
+        r: c.r,
+        g: c.g,
+        b: c.b,
+        a: c.a,
+    };
+}
+
+fn ma_mapDisplay(d: Display): stylo.DisplayKind {
+    if (d.is_keyword) {
+        switch (d.keyword) {
+            .None => return stylo.DisplayKind.None,
+            .Contents => return stylo.DisplayKind.Contents,
+        }
+    }
+    if (d.pair.is_list_item) {
+        return stylo.DisplayKind.ListItem;
+    }
+    switch (d.pair.inside) {
+        .Flow => {
+            if (d.pair.outside == DisplayOutside.Inline) {
+                return stylo.DisplayKind.Inline;
+            }
+            return stylo.DisplayKind.Block;
+        },
+        .FlowRoot => {
+            if (d.pair.outside == DisplayOutside.Inline) {
+                return stylo.DisplayKind.InlineBlock;
+            }
+            return stylo.DisplayKind.Block;
+        },
+        .Flex, .WebkitBox => {
+            if (d.pair.outside == DisplayOutside.Inline) {
+                return stylo.DisplayKind.InlineFlex;
+            }
+            return stylo.DisplayKind.Flex;
+        },
+        .Grid => {
+            if (d.pair.outside == DisplayOutside.Inline) {
+                return stylo.DisplayKind.InlineGrid;
+            }
+            return stylo.DisplayKind.Grid;
+        },
+        .Table => return stylo.DisplayKind.Table,
+        .TableRow => return stylo.DisplayKind.TableRow,
+        .TableCell => return stylo.DisplayKind.TableCell,
+        .TableRowGroup,
+        .TableHeaderGroup,
+        .TableFooterGroup,
+        .TableCaption,
+        .TableColumn,
+        .TableColumnGroup => return stylo.DisplayKind.Block,
+    }
+}
+
+fn ma_mapPosition(p: CssPosition): stylo.PositionKind {
+    switch (p) {
+        .Static => return stylo.PositionKind.Static,
+        .Relative => return stylo.PositionKind.Relative,
+        .Absolute => return stylo.PositionKind.Absolute,
+        .Fixed => return stylo.PositionKind.Fixed,
+        .Sticky => return stylo.PositionKind.Sticky,
+    }
+}
+
+fn ma_mapBoxSizing(bs: BoxSizing): stylo.BoxSizingKind {
+    switch (bs) {
+        .ContentBox => return stylo.BoxSizingKind.ContentBox,
+        .BorderBox => return stylo.BoxSizingKind.BorderBox,
+    }
+}
+
+fn ma_mapOverflow(o: OverflowMode): stylo.OverflowKind {
+    switch (o) {
+        .Visible => return stylo.OverflowKind.Visible,
+        .Hidden => return stylo.OverflowKind.Hidden,
+        .Scroll => return stylo.OverflowKind.Scroll,
+        .Auto => return stylo.OverflowKind.Auto,
+        .Clip => return stylo.OverflowKind.Clip,
+    }
+}
+
+fn ma_mapFloat(f: FloatMode): stylo.FloatKind {
+    switch (f) {
+        .None => return stylo.FloatKind.None,
+        .Left => return stylo.FloatKind.Left,
+        .Right => return stylo.FloatKind.Right,
+    }
+}
+
+fn ma_mapClear(c: ClearMode): stylo.ClearKind {
+    switch (c) {
+        .None => return stylo.ClearKind.None,
+        .Left => return stylo.ClearKind.Left,
+        .Right => return stylo.ClearKind.Right,
+        .Both => return stylo.ClearKind.Both,
+    }
+}
+
+fn ma_mapTableLayout(t: TableLayout): stylo.TableLayoutKind {
+    switch (t) {
+        .Auto => return stylo.TableLayoutKind.Auto,
+        .Fixed => return stylo.TableLayoutKind.Fixed,
+    }
+}
+
+fn ma_mapVisibility(v: Visibility): stylo.VisibilityKind {
+    switch (v) {
+        .Visible => return stylo.VisibilityKind.Visible,
+        .Hidden => return stylo.VisibilityKind.Hidden,
+        .Collapse => return stylo.VisibilityKind.Collapse,
+    }
+}
+
+fn ma_mapWritingMode(wm: WritingMode): stylo.WritingMode {
+    switch (wm) {
+        .HorizontalTb => return stylo.WritingMode.HorizontalTb,
+        .VerticalRl, .SidewaysRl => return stylo.WritingMode.VerticalRl,
+        .VerticalLr, .SidewaysLr => return stylo.WritingMode.VerticalLr,
+    }
+}
+
+fn ma_mapDirection(dir: Direction): stylo.Direction {
+    switch (dir) {
+        .Ltr => return stylo.Direction.Ltr,
+        .Rtl => return stylo.Direction.Rtl,
+    }
+}
+
+fn ma_mapUnicodeBidi(ub: UnicodeBidi): stylo.UnicodeBidiKind {
+    switch (ub) {
+        .Normal => return stylo.UnicodeBidiKind.Normal,
+        .Embed => return stylo.UnicodeBidiKind.Embed,
+        .Isolate => return stylo.UnicodeBidiKind.Isolate,
+        .BidiOverride => return stylo.UnicodeBidiKind.BidiOverride,
+        .IsolateOverride => return stylo.UnicodeBidiKind.IsolateOverride,
+        .Plaintext => return stylo.UnicodeBidiKind.Plaintext,
+    }
+}
+
+fn ma_mapWhiteSpace(ws: WhiteSpace): stylo.WhiteSpaceKind {
+    switch (ws) {
+        .Normal => return stylo.WhiteSpaceKind.Normal,
+        .NoWrap => return stylo.WhiteSpaceKind.NoWrap,
+        .Pre => return stylo.WhiteSpaceKind.Pre,
+        .PreWrap, .BreakSpaces => return stylo.WhiteSpaceKind.PreWrap,
+        .PreLine => return stylo.WhiteSpaceKind.PreLine,
+    }
+}
+
+fn ma_mapFlexDirection(fd: FlexDirection): stylo.FlexDirectionKind {
+    switch (fd) {
+        .Row => return stylo.FlexDirectionKind.Row,
+        .RowReverse => return stylo.FlexDirectionKind.RowReverse,
+        .Column => return stylo.FlexDirectionKind.Column,
+        .ColumnReverse => return stylo.FlexDirectionKind.ColumnReverse,
+    }
+}
+
+fn ma_mapFlexWrap(fw: FlexWrap): stylo.FlexWrapKind {
+    switch (fw) {
+        .NoWrap => return stylo.FlexWrapKind.NoWrap,
+        .Wrap => return stylo.FlexWrapKind.Wrap,
+        .WrapReverse => return stylo.FlexWrapKind.WrapReverse,
+    }
+}
+
+fn ma_mapJustifyContent(jc: JustifyContent): stylo.AlignKind {
+    switch (jc) {
+        .FlexStart, .Start, .Left => return stylo.AlignKind.FlexStart,
+        .FlexEnd, .End, .Right => return stylo.AlignKind.FlexEnd,
+        .Center => return stylo.AlignKind.Center,
+        .SpaceBetween => return stylo.AlignKind.SpaceBetween,
+        .SpaceAround => return stylo.AlignKind.SpaceAround,
+        .SpaceEvenly => return stylo.AlignKind.SpaceEvenly,
+    }
+}
+
+fn ma_mapAlignItems(ai: AlignItems): stylo.AlignKind {
+    switch (ai) {
+        .Stretch => return stylo.AlignKind.Stretch,
+        .FlexStart => return stylo.AlignKind.FlexStart,
+        .FlexEnd => return stylo.AlignKind.FlexEnd,
+        .Center => return stylo.AlignKind.Center,
+        .Baseline => return stylo.AlignKind.Baseline,
+    }
+}
+
+fn ma_mapAlignSelf(as_v: AlignSelf): stylo.AlignKind {
+    switch (as_v) {
+        .Auto => return stylo.AlignKind.Auto,
+        .Stretch => return stylo.AlignKind.Stretch,
+        .FlexStart, .Start, .SelfStart => return stylo.AlignKind.FlexStart,
+        .FlexEnd, .End, .SelfEnd => return stylo.AlignKind.FlexEnd,
+        .Center => return stylo.AlignKind.Center,
+    }
+}
+
+fn ma_mapBorderCollapse(bc: BorderCollapse): stylo.BorderCollapseKind {
+    switch (bc) {
+        .Separate => return stylo.BorderCollapseKind.Separate,
+        .Collapse => return stylo.BorderCollapseKind.Collapse,
+    }
+}
+
+fn ma_mapCaptionSide(cs_v: CaptionSide): stylo.CaptionSideKind {
+    switch (cs_v) {
+        .Top => return stylo.CaptionSideKind.Top,
+        .Bottom => return stylo.CaptionSideKind.Bottom,
+    }
+}
+
+fn ma_mapListStyleType(lt: ListStyleType): stylo.ListStyleTypeKind {
+    switch (lt) {
+        .Decimal => return stylo.ListStyleTypeKind.Decimal,
+        .DecimalLeadingZero => return stylo.ListStyleTypeKind.DecimalLeadingZero,
+        .UpperRoman => return stylo.ListStyleTypeKind.UpperRoman,
+        .LowerRoman => return stylo.ListStyleTypeKind.LowerRoman,
+        .LowerAlpha => return stylo.ListStyleTypeKind.LowerAlpha,
+        .UpperAlpha => return stylo.ListStyleTypeKind.UpperAlpha,
+        .None => return stylo.ListStyleTypeKind.None,
+    }
+}
+
+fn ma_mapListStylePosition(lp: ListStylePosition): stylo.ListStylePositionKind {
+    switch (lp) {
+        .Outside => return stylo.ListStylePositionKind.Outside,
+        .Inside => return stylo.ListStylePositionKind.Inside,
+    }
+}
+
+fn ma_mapVerticalAlign(va: VerticalAlignKind): stylo.VerticalAlignKind {
+    switch (va) {
+        .Baseline => return stylo.VerticalAlignKind.Baseline,
+        .Top => return stylo.VerticalAlignKind.Top,
+        .Bottom => return stylo.VerticalAlignKind.Bottom,
+        .Middle => return stylo.VerticalAlignKind.Middle,
+        .TextTop => return stylo.VerticalAlignKind.TextTop,
+        .TextBottom => return stylo.VerticalAlignKind.TextBottom,
+        .Super => return stylo.VerticalAlignKind.Super,
+        .Sub => return stylo.VerticalAlignKind.Sub,
+        .Length, .Percent => return stylo.VerticalAlignKind.Length,
+    }
+}
+
+fn ma_mapDimValue(
+    l: LengthPercentageOrAuto,
+    font_px: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+): stylo.DimValue {
+    if (l.is_auto || l.is_none || l.isIntrinsic()) {
+        return stylo.DimValue.autoVal();
+    }
+    if (!l.is_calc && l.length.unit == CssUnit.Percent) {
+        const pct: f32 = @floatCast(l.length.value);
+        if (std.math.isFinite(pct)) {
+            return stylo.DimValue.percent(pct);
+        }
+        return stylo.DimValue.autoVal();
+    }
+    const px = l.resolvePx(0.0, font_px, 16.0, viewport_w, viewport_h);
+    if (!std.math.isFinite(px)) {
+        return stylo.DimValue.autoVal();
+    }
+    return stylo.DimValue.px(px);
+}
+
+fn ma_mapNonNegPx(
+    l: LengthPercentageOrAuto,
+    font_px: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+): f32 {
+    if (l.is_auto || l.is_none || l.isIntrinsic()) {
+        return 0.0;
+    }
+    const px = l.resolvePx(0.0, font_px, 16.0, viewport_w, viewport_h);
+    if (!std.math.isFinite(px) || px < 0.0) {
+        return 0.0;
+    }
+    return px;
+}
+
+fn ma_clampFontWeight(w: f32): u16 {
+    if (!std.math.isFinite(w) || w <= 0.0) {
+        return 400;
+    }
+    if (w < 1.0) {
+        return 1;
+    }
+    if (w > 1000.0) {
+        return 1000;
+    }
+    return @as(u16, @intFromFloat(@round(w)));
+}
+
+fn ma_computedStyleToStyloValuesWithViewport(
+    cs: *const ComputedStyle,
+    viewport_w: f32,
+    viewport_h: f32,
+): stylo.ComputedValues {
+    let cv = stylo.ComputedValues.initial();
+    const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
+
+    // Inherited font
+    cv.inherited_font.font_size_px = font_px;
+    cv.inherited_font.font_weight = ma_clampFontWeight(cs.font_weight);
+    cv.inherited_font.line_height_is_normal = !cs.has_line_height;
+    cv.inherited_font.line_height_px = cs.resolvedLineHeight();
+
+    // Inherited text
+    cv.inherited_text.color = ma_mapColor(cs.color);
+    cv.inherited_text.white_space = ma_mapWhiteSpace(cs.white_space);
+
+    // Inherited box
+    cv.inherited_box.visibility = ma_mapVisibility(cs.visibility);
+    cv.inherited_box.direction = ma_mapDirection(cs.direction);
+    cv.inherited_box.writing_mode = ma_mapWritingMode(cs.writing_mode);
+
+    // Inherited table
+    cv.inherited_table.border_collapse = ma_mapBorderCollapse(cs.border_collapse);
+    cv.inherited_table.border_spacing_h_px = if (cs.border_spacing_h > 0.0) cs.border_spacing_h else 0.0;
+    cv.inherited_table.border_spacing_v_px = if (cs.border_spacing_v > 0.0) cs.border_spacing_v else 0.0;
+    cv.inherited_table.caption_side = ma_mapCaptionSide(cs.caption_side);
+
+    // Inherited list
+    cv.inherited_list.list_style_type = ma_mapListStyleType(cs.list_style_type);
+    cv.inherited_list.list_style_position = ma_mapListStylePosition(cs.list_style_position);
+
+    // Box style
+    cv.box.display = ma_mapDisplay(cs.display);
+    cv.box.box_sizing = ma_mapBoxSizing(cs.box_sizing);
+    cv.box.overflow_x = ma_mapOverflow(cs.overflow_x);
+    cv.box.overflow_y = ma_mapOverflow(cs.overflow_y);
+    cv.box.float_mode = ma_mapFloat(cs.float_mode);
+    cv.box.clear_mode = ma_mapClear(cs.clear_mode);
+    cv.box.table_layout = ma_mapTableLayout(cs.table_layout);
+    cv.box.width = ma_mapDimValue(cs.width, font_px, viewport_w, viewport_h);
+    cv.box.height = ma_mapDimValue(cs.height, font_px, viewport_w, viewport_h);
+    cv.box.min_width = ma_mapDimValue(cs.min_width, font_px, viewport_w, viewport_h);
+    cv.box.min_height = ma_mapDimValue(cs.min_height, font_px, viewport_w, viewport_h);
+    cv.box.max_width = ma_mapDimValue(cs.max_width, font_px, viewport_w, viewport_h);
+    cv.box.max_height = ma_mapDimValue(cs.max_height, font_px, viewport_w, viewport_h);
+
+    // Position style
+    cv.position.position = ma_mapPosition(cs.position);
+    cv.position.top = ma_mapDimValue(cs.top, font_px, viewport_w, viewport_h);
+    cv.position.right = ma_mapDimValue(cs.right, font_px, viewport_w, viewport_h);
+    cv.position.bottom = ma_mapDimValue(cs.bottom, font_px, viewport_w, viewport_h);
+    cv.position.left = ma_mapDimValue(cs.left, font_px, viewport_w, viewport_h);
+    cv.position.z_index = cs.z_index;
+    cv.position.z_index_auto = !cs.has_z_index;
+
+    // Flex / Grid style
+    cv.flex_grid.flex_direction = ma_mapFlexDirection(cs.flex_direction);
+    cv.flex_grid.flex_wrap = ma_mapFlexWrap(cs.flex_wrap);
+    cv.flex_grid.justify_content = ma_mapJustifyContent(cs.justify_content);
+    cv.flex_grid.align_items = ma_mapAlignItems(cs.align_items);
+    cv.flex_grid.align_self = ma_mapAlignSelf(cs.align_self);
+    cv.flex_grid.flex_grow = if (std.math.isFinite(cs.flex_grow) && cs.flex_grow > 0.0) cs.flex_grow else 0.0;
+    cv.flex_grid.flex_shrink = if (std.math.isFinite(cs.flex_shrink) && cs.flex_shrink >= 0.0) cs.flex_shrink else 1.0;
+    cv.flex_grid.flex_basis = ma_mapDimValue(cs.flex_basis, font_px, viewport_w, viewport_h);
+    cv.flex_grid.row_gap_px = if (std.math.isFinite(cs.row_gap) && cs.row_gap > 0.0) cs.row_gap else 0.0;
+    cv.flex_grid.column_gap_px = if (std.math.isFinite(cs.column_gap) && cs.column_gap > 0.0) cs.column_gap else 0.0;
+
+    // Margin / Padding / Border
+    cv.mpb.margin_top = ma_mapDimValue(cs.margin_top, font_px, viewport_w, viewport_h);
+    cv.mpb.margin_right = ma_mapDimValue(cs.margin_right, font_px, viewport_w, viewport_h);
+    cv.mpb.margin_bottom = ma_mapDimValue(cs.margin_bottom, font_px, viewport_w, viewport_h);
+    cv.mpb.margin_left = ma_mapDimValue(cs.margin_left, font_px, viewport_w, viewport_h);
+
+    cv.mpb.padding_top_px = ma_mapNonNegPx(cs.padding_top, font_px, viewport_w, viewport_h);
+    cv.mpb.padding_right_px = ma_mapNonNegPx(cs.padding_right, font_px, viewport_w, viewport_h);
+    cv.mpb.padding_bottom_px = ma_mapNonNegPx(cs.padding_bottom, font_px, viewport_w, viewport_h);
+    cv.mpb.padding_left_px = ma_mapNonNegPx(cs.padding_left, font_px, viewport_w, viewport_h);
+
+    const bt: f32 = if (std.math.isFinite(cs.border_top_width) && cs.border_top_width > 0.0) cs.border_top_width else 0.0;
+    const br: f32 = if (std.math.isFinite(cs.border_right_width) && cs.border_right_width > 0.0) cs.border_right_width else 0.0;
+    const bb: f32 = if (std.math.isFinite(cs.border_bottom_width) && cs.border_bottom_width > 0.0) cs.border_bottom_width else 0.0;
+    const bl: f32 = if (std.math.isFinite(cs.border_left_width) && cs.border_left_width > 0.0) cs.border_left_width else 0.0;
+
+    cv.mpb.border_top_width_px = bt;
+    cv.mpb.border_right_width_px = br;
+    cv.mpb.border_bottom_width_px = bb;
+    cv.mpb.border_left_width_px = bl;
+    cv.mpb.border_top_style = if (bt > 0.0) stylo.BorderStyleKind.Solid else stylo.BorderStyleKind.None;
+    cv.mpb.border_right_style = if (br > 0.0) stylo.BorderStyleKind.Solid else stylo.BorderStyleKind.None;
+    cv.mpb.border_bottom_style = if (bb > 0.0) stylo.BorderStyleKind.Solid else stylo.BorderStyleKind.None;
+    cv.mpb.border_left_style = if (bl > 0.0) stylo.BorderStyleKind.Solid else stylo.BorderStyleKind.None;
+
+    cv.mpb.border_top_color = ma_mapColor(if (cs.has_border_top_color) cs.border_top_color else cs.border_color);
+    cv.mpb.border_right_color = ma_mapColor(if (cs.has_border_right_color) cs.border_right_color else cs.border_color);
+    cv.mpb.border_bottom_color = ma_mapColor(if (cs.has_border_bottom_color) cs.border_bottom_color else cs.border_color);
+    cv.mpb.border_left_color = ma_mapColor(if (cs.has_border_left_color) cs.border_left_color else cs.border_color);
+    cv.mpb.border_radius_px = ma_mapNonNegPx(cs.border_radius, font_px, viewport_w, viewport_h);
+
+    // Background & opacity
+    cv.effects.background_color = ma_mapColor(cs.background_color);
+    cv.effects.opacity = if (std.math.isFinite(cs.opacity)) cs.opacity else 1.0;
+
+    // Text extra
+    cv.text_extra.unicode_bidi = ma_mapUnicodeBidi(cs.unicode_bidi);
+    cv.text_extra.vertical_align = ma_mapVerticalAlign(cs.vertical_align_kind);
+    cv.text_extra.vertical_align_px = cs.vertical_align_length.resolvePx(0.0, font_px, 16.0, viewport_w, viewport_h);
+    let deco_bits: u8 = stylo.TEXT_DECORATION_NONE;
+    if (cs.text_decoration_underline) {
+        deco_bits = deco_bits | stylo.TEXT_DECORATION_UNDERLINE;
+    }
+    if (cs.text_decoration_overline) {
+        deco_bits = deco_bits | stylo.TEXT_DECORATION_OVERLINE;
+    }
+    if (cs.text_decoration_line_through) {
+        deco_bits = deco_bits | stylo.TEXT_DECORATION_LINE_THROUGH;
+    }
+    cv.text_extra.text_decoration_line = deco_bits;
+    if (cs.has_text_decoration_color) {
+        cv.text_extra.text_decoration_color = ma_mapColor(cs.text_decoration_color);
+    }
+
+    // Visual effects
+    cv.visual.isolation = if (cs.isolation_isolate) stylo.IsolationKind.Isolate else stylo.IsolationKind.Auto;
+    cv.visual.has_clip_path = cs.clip_path_inset.has_clip;
+    cv.visual.pointer_events_none = cs.pointer_events_none;
+    if (!cs.outline_style_none && cs.outline_width > 0.0) {
+        cv.visual.outline_width_px = cs.outline_width;
+        cv.visual.outline_style = stylo.BorderStyleKind.Solid;
+        cv.visual.outline_color = ma_mapColor(cs.outline_color);
+        cv.visual.outline_offset_px = cs.outline_offset;
+    }
+    if (cs.box_shadow.has_shadow) {
+        cv.visual.box_shadow_count = 1;
+        cv.visual.box_shadow_blur = cs.box_shadow.blur;
+    }
+    const tx = cs.transform_tx.resolvePx(0.0, font_px, 16.0, viewport_w, viewport_h);
+    const ty = cs.transform_ty.resolvePx(0.0, font_px, 16.0, viewport_w, viewport_h);
+    if ((std.math.isFinite(tx) && tx != 0.0) || (std.math.isFinite(ty) && ty != 0.0)) {
+        const mat: [6]f32 = [1.0, 0.0, 0.0, 1.0, tx, ty];
+        cv.visual.transform_matrix = mat;
+        cv.visual.has_transform = true;
+        cv.visual.establishes_transform_containing_block = true;
+    }
+
+    // Containment & aspect-ratio
+    if (std.math.isFinite(cs.aspect_ratio) && cs.aspect_ratio > 0.0) {
+        cv.containment.aspect_ratio = cs.aspect_ratio;
+    } else {
+        cv.containment.aspect_ratio = null;
+    }
+    cv.containment.contain_layout = cs.contain_layout;
+    cv.containment.contain_paint = cs.contain_paint;
+    cv.containment.contain_size = cs.contain_size || cs.contain_inline_size;
+    cv.containment.contain_style = cs.contain_style;
+
+    return cv;
+}
+
+// ============================================================================
+// Public Adapter Entry Points
+// ============================================================================
+
+/// Converts a CapSurf cascade `ComputedStyle` into a Stylo `ComputedValues` struct
+/// consumable by the Moli box builder and Taffy layout driver.
+pub fn computedStyleToStyloValues(cs: *const ComputedStyle): stylo.ComputedValues {
+    return ma_computedStyleToStyloValuesWithViewport(cs, 1280.0, 800.0);
+}
+
+/// Executes the full Moli + Taffy layout pipeline for `doc` and `styles`, then projects
+/// every DOM-backed `LayoutBoxNode` back into a `NodeId`-indexed `MoliProjectedBox` array.
+pub fn computeMoliProjectedBoxes(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    viewport_w: f32,
+    viewport_h: f32,
+): std.ArrayList(MoliProjectedBox)! {
+    const eff_vw: f32 = if (std.math.isFinite(viewport_w) && viewport_w > 0.0) viewport_w else 1280.0;
+    const eff_vh: f32 = if (std.math.isFinite(viewport_h) && viewport_h > 0.0) viewport_h else 800.0;
+
+    let stylo_styles = allocator.alloc(stylo.ComputedValues, styles.len)?;
+    defer allocator.free(stylo_styles);
+
+    let si: usize = 0;
+    while (si < styles.len) : (si += 1) {
+        stylo_styles[si] = ma_computedStyleToStyloValuesWithViewport(&styles[si], eff_vw, eff_vh);
+    }
+
+    let moli_tree: MoliLayoutTree = computeMoliLayout(allocator, doc, stylo_styles, eff_vw, eff_vh)?;
+    defer moli_tree.deinit();
+
+    const node_count = doc.nodeCount();
+    let out = std.ArrayList(MoliProjectedBox).empty;
+    errdefer out.deinit(allocator);
+
+    out.ensureTotalCapacity(allocator, node_count)?;
+    let ni: usize = 0;
+    while (ni < node_count) : (ni += 1) {
+        out.append(allocator, MoliProjectedBox{
+            node_id: @intCast(ni),
+        })?;
+    }
+
+    let bi: usize = 0;
+    while (bi < moli_tree.boxes.items.len) : (bi += 1) {
+        const node: LayoutBoxNode = moli_tree.boxes.items[bi];
+        const nid: NodeId = node.dom_node;
+        if (nid == NULL_NODE || nid == NULL_DOM_NODE) {
+            continue;
+        }
+        const idx: usize = @as(usize, nid);
+        if (idx >= node_count) {
+            continue;
+        }
+        const rect: LayoutRect = node.border_box;
+        const has_zi: bool = if (idx < styles.len) styles[idx].has_z_index else (node.z_index != 0);
+        out.items[idx] = MoliProjectedBox{
+            node_id: nid,
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            visible: node.visible && rect.visible,
+            margin_top: node.margin.top,
+            margin_right: node.margin.right,
+            margin_bottom: node.margin.bottom,
+            margin_left: node.margin.left,
+            padding_top: node.padding.top,
+            padding_right: node.padding.right,
+            padding_bottom: node.padding.bottom,
+            padding_left: node.padding.left,
+            border_top: node.border.top,
+            border_right: node.border.right,
+            border_bottom: node.border.bottom,
+            border_left: node.border.left,
+            content_width: node.content_box.width,
+            content_height: node.content_box.height,
+            z_index: node.z_index,
+            has_z_index: has_zi,
+            creates_stacking_context: node.establishes_stacking_context,
+            scroll_content_width: node.scroll.scroll_width,
+            scroll_content_height: node.scroll.scroll_height,
+        };
+    }
+
+    return out;
+}

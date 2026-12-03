@@ -8881,3 +8881,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - 新增 `src/layout/inline_extras.cp`（2,977 行 / 2,479 纯码 / 260 注释 / 33 个 `@[Copy, Clone, PartialEq, Eq, Debug, Hash]` 派生宏 / 2 个 `pub trait`: `FontSource`, `ReplacedContentProvider`），1:1 补齐 `text/font_source.rs`、`inline/numeric_reuse.rs` + `measurement.rs`、`inline/line_clamp.rs`、`replaced.rs`、`form.rs`、`list.rs`。
   - 新增 `test/unit/layout/test_moli_group4.cp`：`cpc brief -n 8` 4 门禁全绿，`cap run` **6/6 PASS (744ms)**。
   - 全量吸收率提升：Group 2 `37.0% -> 99.4%`、Group 3 `36.6% -> 113.3%`、Group 4 `62.9% -> 81.4%`（含 89 个 `@[...]` 派生宏、6 个 `pub trait`、3,813 行注释）；总计 17 个 CP 文件 **49,661 行 / 41,557 纯码**，对 82 个非测试 RS 文件达到 **90.3% 纯码 / 95.6% 总行**。
+
+- **[2026-12-04 Phase 1079]** Moli 布局引擎主入口对接 `src/layout/layout.cp` 与端到端验证闭环：
+  - 新增 `src/layout/moli_adapter.cp`（626 行）：实现 `computedStyleToStyloValues(cs: *const ComputedStyle): stylo.ComputedValues` 与 `computeMoliProjectedBoxes(...)`，桥接 `CascadeEngine` -> `taffy_driver.computeMoliLayout`（Taffy + Parley + Table + Projection）-> 按 `NodeId` 索引的 `MoliProjectedBox[]`。
+  - 零破坏性更新 `src/layout/layout.cp`（5,079 行，+68/-0）：`LayoutTree` 新增 `use_moli_engine: bool = false` 与 `computeMoliLayout(*_, doc, styles)!`，并在 `computeLayout` 入口按 `use_moli_engine` 路由，6 个上游调用方 100% 兼容。
+  - 新增 `test/unit/layout/test_moli_layout_integration.cp`：**5/5 PASS**（Block、Flexbox、CSS Grid、`display: none`、`use_moli_engine` 路由切换）；既有回归 `test_layout.cp` **3/3 PASS**、`test_flex_and_table_layout.cp` **7/7 PASS**、`test_box_sizing_and_overflow.cp` **4/4 PASS**；`cap build -m -d -B -o bin_dev src/main.cp`（387 模块）28.55s 编译通过。

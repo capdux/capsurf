@@ -4138,3 +4138,8 @@
 ## Phase 1062 (2026-12-04): `taffy` 基础支撑层 1:1 补齐突破 81.2% 门槛与 4 项 `cpc` Trait 编译器缺陷上报
 - 补齐 `geometry.cp`（84.6%）、`store.cp`+`tree.cp`+`traits.cp`+`sizing_keyword.cp`（81.3%）、`compact_length.cp`（64-bit NaN-boxing）、`style_traits.cp`（8 套样式 Trait）与 `style_helpers.cp`（639 行 DSL Trait + `impl`），推动 `taffy` 全量迁移模块纯代码占比跃升至 **81.2%**。
 - 实测捕获并向 `cp_agy` 精准上报 4 项 `cpc` Trait/Impl 编译器缺陷（`trait static fn`、`trait Self` VTable、跨文件 `impl` 静默丢弃、泛型自由函数 `<T>` 丢失 `comptime T: type`）。
+
+## 2026-12-04 Phase 1077–1079: Moli-Layout 全量 8 组高吸收率补齐与主引擎对接
+- **Groups 2/3/4 深度补齐**：新增 `layout_query.cp`（3,025L）、`box_retained.cp`（3,083L）、`inline_extras.cp`（2,977L），1:1 补齐 89 个 `@[Copy, Clone, PartialEq, Eq, Debug, Hash]` 派生宏、6 个 `pub trait` 与 3,813 行文档注释；17 个 CP 文件共 49,661 行（41,557 纯码），对 82 个非测试 RS 文件达到 **90.3% 纯码 / 95.6% 总行**。
+- **CP `impl Trait` 可见性防坑**：若同一文件对已有同名 `pub` 方法的 `struct` 编写 `impl Trait for Struct`，`cpc` 会将同名方法降级为非 `pub` 且易形成自递归；采用轻量适配器 `FontSourceAdapter` / `ReplacedContentAdapter` 实现 `impl Trait` 可同时保持原结构体方法 `pub` 与 trait 契约完备。
+- **零破坏性主引擎接入**：通过 `src/layout/moli_adapter.cp` 桥接 `ComputedStyle -> stylo.ComputedValues -> computeMoliLayout -> LayoutBox[]`，在 `LayoutTree` 上挂载 `computeMoliLayout` 与 `use_moli_engine` 开关，不破坏 6 个上游调用方与所有既有单测，为下一步逐步默认切换 Moli 引擎并跑 WPT 布局全量回归奠定基础。
