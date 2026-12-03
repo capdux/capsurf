@@ -5320,3 +5320,8 @@
 ## Phase 1069 (2026-12-04)
 - `/data/dev/cp/lib/css/stylo/{element_view,selector_matcher,computed_values,style_resolver}.cp`: 零重复融合 `src/css/{matcher,cascade}.cp` 的 CSS4 选择器/WPT 边角能力并 100% 对齐 `_ref/moli/moli-layout/src/style.rs::ResolvedLayoutStyle`（总计 `4,110 -> 7,560` 行，+3,450 行）：新增 `SelectorClockCache`、`:is/:where/:not/:has`、`:nth-of-type`/`:nth-last-*`/`of S`、`:scope`/`:lang`/`:focus-visible`/`::marker`、属性 `i`/`s` 标志、`evalCssMathPx`（`calc`/`min`/`max`/`clamp`）、`parseCssColor`（`hsl`/`hwb`/`oklab`/`oklch`/`color-mix`）、`formatListMarker`、`evalSupportsCondition`、`evalContainerCondition`、`matchesScopeBounds` 以及 `TextExtra`/`VisualEffects`/`ContainmentStyle`/`GridExtra`/`GeneratedContentStyle`。
 - `test/unit/css/test_cap_css_stylo.cp`: 扩充套件 #8–#10，6/6 `cpc brief` PASS，外部 `cap run` **10 / 10 PASS**（1.73s）；已提交聚合同步验收单 `task-capsurf-20261204-cp-css-stylo-css4-wpt-moli-sync`。
+
+## Phase 1070 (2026-12-04)
+- `src/layout/style_bridge.cp` (1,178 行): `moli-layout` 1:1 移植 Stage 1A，完整实现 `LayoutDisplay`、`LayoutPosition`、`LayoutTransform2D`、`ContainmentFlags`、`ParleyTextStyle`、`ResolvedLayoutStyle`、`resolveLayoutStyle`、`toTaffyStyle`、`anonymousBlockStyle`。
+- `src/layout/layout_model.cp` (1,374 行): `moli-layout` 1:1 移植 Stage 1B，实现零循环引用 Arena `MoliLayoutTree`、`LayoutRect`/`LayoutQuad`/`ScrollMetrics`/`OffsetMetrics`、`getBoundingClientRect`/`getClientRects`/`computeScrollMetrics` 及 CSS2.1 堆叠上下文逆序 `hitTest`/`hitTestAll`。
+- `test/unit/layout/test_moli_stage1.cp`: 新增 Stage 1 端到端单元测试（HTML+CSS -> `cap:css/stylo` -> `style_bridge` -> `taffy`/`parley` + `MoliLayoutTree` 命中测试/滚动/裁剪），2/2 PASS（925ms）。
