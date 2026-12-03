@@ -5258,3 +5258,7 @@
 ## Phase 1054 (2026-12-03)
 - `src/js/native_webapis.cp`, `test/unit/js/test_native_webapis.cp`: 将官方纯 CP 包 `structured-clone`、`opfs`、`indexeddb`、`web-streams` 全部原生绑定至 QuickJS `globalThis`（含 UTF-8 克隆、OPFS Origin 隔离与路径穿越拦截、IDB 序保十六进制键与 SQLite 读写、Streams 管道往返），**7/7 PASS (1.58s)**。
 - `test/unit/integration/test_ext_5pkgs.cp`: 新增 CapSurf 外部工程 5 包/库（`structured-clone`/`opfs`/`indexeddb`/`web-streams`/`cap:gfx TextShaper`）联合回归验收测试（701ms PASS）。
+
+## Phase 1055 (2026-12-03)
+- `cap.json`, `cap.lock`: 响应 CP 生态大收敛（`task-cp-20261203-capsurf-import-consolidation`），精简外部依赖至仅保留 `taffy` 与统一后的 `webdriver`（移除 7 个已内置进 stdlib 的外部包）。
+- `src/actor/page_actor.cp`, `src/js/native_webapis.cp`, `test/unit/integration/test_cp_ecosystem.cp`, `test/unit/integration/test_ext_5pkgs.cp`: 将导入路径全部迁移至内置通道 `"cap:markdown/html2md"`、`"cap:url/pattern"` 与 `"cap:web/{clone,opfs,idb,streams}"`，5/5 核心单元测试全绿 PASS。

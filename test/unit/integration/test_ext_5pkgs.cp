@@ -2,10 +2,10 @@
 // External CapSurf cap run verification for all 5 newly fixed CP packages/libs:
 // structured-clone, opfs, indexeddb, web-streams, cap:gfx (TextShaper)
 
-import { CloneGraph, structuredClone } from "structured-clone";
-import { OpfsStorage } from "opfs";
-import { IDBKey } from "indexeddb";
-import { ReadableStream } from "web-streams";
+import { CloneGraph, structuredClone } from "cap:web/clone";
+import { OpfsStorage } from "cap:web/opfs";
+import { IDBKey } from "cap:web/idb";
+import { ReadableStream } from "cap:web/streams";
 import { TextShaper } from "cap:gfx";
 
 pub fn main()! {

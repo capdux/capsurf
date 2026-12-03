@@ -12,7 +12,7 @@ import { Document, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
 import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
 import { TaffyLayoutBridge } from "../layout/taffy_bridge.cp";
 import { SemanticTree } from "../ax/semantic_tree.cp";
-import { htmlToMarkdownDefault } from "html2md";
+import { htmlToMarkdownDefault } from "cap:markdown/html2md";
 import {
     LayoutPolicy,
     DumpFormat,

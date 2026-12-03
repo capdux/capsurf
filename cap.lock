@@ -1,78 +1,22 @@
 {
   "version": "2",
   "dependencies": {
-    "urlpattern": "latest",
-    "opfs": "latest",
     "taffy": "latest",
-    "html2md": "latest",
-    "webdriver-classic": "latest",
-    "indexeddb": "latest",
-    "web-streams": "latest",
-    "http-cache": "latest",
-    "webdriver-bidi": "latest",
-    "structured-clone": "latest"
+    "webdriver": "latest"
   },
   "dev_dependencies": {},
   "packages": {
-    "urlpattern": {
-      "version": "0.1.0",
-      "spec": "latest",
-      "resolved": "local-pkg:/data/dev/cp/packages/urlpattern",
-      "integrity": "sha256-352ac3ed84bb409674676f105430161f00c6c591b92042b3c4c079c2e2fd9ad8"
-    },
-    "opfs": {
-      "version": "0.1.0",
-      "spec": "latest",
-      "resolved": "local-pkg:/data/dev/cp/packages/opfs",
-      "integrity": "sha256-ac7d96885a4a1a72857bb025fccdbaaa9d4cc7c8e61e022e5b2daa10808f3b0e"
-    },
     "taffy": {
       "version": "0.1.0",
       "spec": "latest",
       "resolved": "local-pkg:/data/dev/cp/packages/taffy",
       "integrity": "sha256-b8a54d00411f005f18c9818eb83f11a26aa1baf224d5bc7e6d292bdda7f96766"
     },
-    "html2md": {
+    "webdriver": {
       "version": "0.1.0",
       "spec": "latest",
-      "resolved": "local-pkg:/data/dev/cp/packages/html2md",
-      "integrity": "sha256-ca3c26ff11c78296a32f57969bea6d452f9ae88b26372ee600c837dbc053ca42"
-    },
-    "webdriver-classic": {
-      "version": "0.1.0",
-      "spec": "latest",
-      "resolved": "local-pkg:/data/dev/cp/packages/webdriver-classic",
-      "integrity": "sha256-fbd603ce5a2b10cc0462f70f8de4256db309d2878d934c571c39c79515ed93dc"
-    },
-    "indexeddb": {
-      "version": "0.1.0",
-      "spec": "latest",
-      "resolved": "local-pkg:/data/dev/cp/packages/indexeddb",
-      "integrity": "sha256-31477f3370d6bcace902c1eb85b46aa271fd7922b140fa4ba0625fe48aee0832"
-    },
-    "web-streams": {
-      "version": "0.1.0",
-      "spec": "latest",
-      "resolved": "local-pkg:/data/dev/cp/packages/web-streams",
-      "integrity": "sha256-7f0a2f02c8da2e994df453638f697e9157ea7f3ac0b27954612b6993e7124bc5"
-    },
-    "http-cache": {
-      "version": "0.1.0",
-      "spec": "latest",
-      "resolved": "local-pkg:/data/dev/cp/packages/http-cache",
-      "integrity": "sha256-e754420c44b704cf2fc1eb38a8393dce92978e000620fff8d62ec63e2bd87b4c"
-    },
-    "webdriver-bidi": {
-      "version": "0.1.0",
-      "spec": "latest",
-      "resolved": "local-pkg:/data/dev/cp/packages/webdriver-bidi",
-      "integrity": "sha256-908230f942e8471ff48d8ef1130e05028ca8658caa4aa559b7d0801b5a2678cc"
-    },
-    "structured-clone": {
-      "version": "0.1.0",
-      "spec": "latest",
-      "resolved": "local-pkg:/data/dev/cp/packages/structured-clone",
-      "integrity": "sha256-0be6c4c9ed9f4a626538bfe3d5fdca5c3cb3b57d7a4e08e9d9a20022a4a6ff70"
+      "resolved": "local-pkg:/data/dev/cp/packages/webdriver",
+      "integrity": "sha256-1715a332d4cfd2ca03ef02bb3844014982bb6098559b5800d6d82ba1a55769c6"
     }
   }
 }

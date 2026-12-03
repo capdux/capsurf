@@ -3,20 +3,20 @@
 // Exposes pure-CP WHATWG URLPattern, cap:url (RFC 2397 Data URL, PSL site boundary),
 // structured-clone, opfs, indexeddb, and web-streams directly onto QuickJS globalThis.
 
-import { URLPattern } from "urlpattern";
+import { URLPattern } from "cap:url/pattern";
 import { parseDataUrl, isSameSite, registrableDomain } from "cap:url";
-import { CloneGraph, structuredClone } from "structured-clone";
+import { CloneGraph, structuredClone } from "cap:web/clone";
 import {
     OpfsStorage,
     GetHandleOptions,
     CreateWritableOptions,
-} from "opfs";
+} from "cap:web/opfs";
 import {
     IDBKey,
     IDBDatabase,
     IDBTransactionMode,
     ObjectStoreOptions,
-} from "indexeddb";
+} from "cap:web/idb";
 import {
     ReadableStream,
     WritableStream,
@@ -24,7 +24,7 @@ import {
     PipeOptions,
     pipeTo,
     pipeThrough,
-} from "web-streams";
+} from "cap:web/streams";
 import {
     JSContext,
     JSValue,

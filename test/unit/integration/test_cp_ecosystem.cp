@@ -2,7 +2,7 @@
 // Integration smoke test verifying CapSurf directly consumes newly delivered CP packages:
 // urlpattern, cap:url (DataUrl & PSL isSameSite)
 
-import { URLPattern } from "urlpattern";
+import { URLPattern } from "cap:url/pattern";
 import { parseDataUrl, isSameSite, registrableDomain } from "cap:url";
 
 pub fn main()! {
