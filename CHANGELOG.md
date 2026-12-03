@@ -5346,3 +5346,8 @@
 - `src/layout/taffy_pass.cp` (5,172 行 / 4,286 纯代码): `moli-layout` Batch 2A，1:1 深度移植 `taffy_tree*` + `pass.rs` + `intrinsic.rs` + `grid.rs`（百分比高度确定性、多遍固有尺寸、`grid-template-areas`、定位作用域与自动滚动条二次重排）。
 - `src/layout/table_deep.cp` (4,978 行 / 4,175 纯代码): `moli-layout` Batch 2B，1:1 深度移植 `table.rs` + `table/columns/*` + `table/block.rs` + `table/collapsed_borders.rs`（行组重排、4 级自动列宽、共享基线对齐与 6 层合并边框网格）。
 - `test/unit/layout/test_moli_batch2.cp`: 2/2 PASS（1.52s，144 模块），累计 11 模块纯代码吸收比达 **52.8%**。
+
+## Phase 1075 (2026-12-04)
+- `src/layout/style_gradient.cp` (6,506 行 / 5,667 纯代码): `moli-layout` Batch 3A，1:1 深度移植 `style/numeric*` + `gradient*`（完整 `NumericStyle`/`NumericGridStyle` 数值指纹与 CSS Images 3/4 线性/径向/锥形/重复渐变及 15 色彩空间插值）。
+- `src/layout/paint_extras.cp` (4,649 行 / 4,025 纯代码): `moli-layout` Batch 3B，1:1 深度移植剩余全部 11 个 `paint/*.rs` 子模块（圆角比例缩减、`clip-path`、`filter`、`object-fit`、文本装饰线、跨行 `<span>`、表格边框、表单控件、滚动条、遮罩与超链接区域）。
+- `test/unit/layout/test_moli_batch3.cp`: 2/2 PASS（901ms，134 模块），累计 13 模块纯代码吸收比达 **76.6%**。
