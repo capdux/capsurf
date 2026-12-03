@@ -5295,3 +5295,7 @@
 
 ## Phase 1063 (2026-12-04)
 - `/data/dev/cp/packages/taffy/src/style_parse.cp` & `index.cp`: 新增 2,298 行（1,751 纯代码 + 347 文档注释，68 个 `pub fn`）1:1 移植 `vendor/taffy/src/{util/parse.rs, style/*.rs}` 全部 `from_css()` 解析器并导出；统一规范全部 `taffy` 文件头精确 `// Source:` 来源路径，17 个迁移模块纯代码占比达 **91.0%**（16,294 / 17,912），外部 `cap run` 回归全绿。
+
+## Phase 1064 (2026-12-04)
+- `/data/dev/cp/packages/taffy/src/{style,compact_length}.cp`: 基于 `cp_agy` 结单修复的 `cpc` 派生宏（`task-capsurf-20261204-cpc-derive-macros-struct-enum`），为全部 34 个 `pub enum` / 值类型 `pub struct` 标注 `@[Copy, Clone, PartialEq, Eq, Debug, Hash]`，`cpc brief` 2/2 PASS。
+- `test/unit/layout/test_taffy_traits.cp`: 新增 `runDeriveMacrosTest`，实跑验证 `taffy.Display`/`Dimension`/`CompactLength`/`ContainingBlockClaims` 的 `.clone()`/`.eq()`/`.hash()`，外部 `cap run`（`test_taffy_traits` 2/2 PASS 1.70s + `test_taffy_bridge` PASS 3.87s）全绿；已提交同步验收单 `task-capsurf-20261204-cp-taffy-derive-macros-sync`。

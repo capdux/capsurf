@@ -93,8 +93,33 @@ fn runTraitsTest()! {
         expect_eq(std.mem.indexOf(u8, printed, "BLOCK") != null, true);
 }
 
+fn runDeriveMacrosTest()! {
+    const d1 = taffy.Display.Flex;
+    const d2 = d1.clone();
+    expect_eq(d1.eq(d2), true);
+    expect_eq(d1.hash() == d2.hash(), true);
+
+    const dim1 = taffy.Dimension.length(42.5);
+    const dim2 = dim1.clone();
+    expect_eq(dim1.eq(dim2), true);
+    expect_eq(dim1.hash() == dim2.hash(), true);
+
+    const cl1 = taffy.CompactLength.percent(0.5);
+    const cl2 = cl1.clone();
+    expect_eq(cl1.eq(cl2), true);
+    expect_eq(cl1.hash() == cl2.hash(), true);
+
+    const cb1 = taffy.ContainingBlockClaims.all();
+    const cb2 = cb1.clone();
+    expect_eq(cb1.eq(cb2), true);
+    expect_eq(cb1.hash() == cb2.hash(), true);
+}
+
 pub fn main()! {
     test("1. LayoutPartialTreeExt (measureChildSize / performChildLayout) + RoundTree + PrintTree", fn()! {
         runTraitsTest()?;
+    });
+    test("2. @[Copy, Clone, PartialEq, Eq, Debug, Hash] on taffy enums & value structs", fn()! {
+        runDeriveMacrosTest()?;
     });
 }
