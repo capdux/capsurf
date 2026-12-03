@@ -5351,3 +5351,7 @@
 - `src/layout/style_gradient.cp` (6,506 行 / 5,667 纯代码): `moli-layout` Batch 3A，1:1 深度移植 `style/numeric*` + `gradient*`（完整 `NumericStyle`/`NumericGridStyle` 数值指纹与 CSS Images 3/4 线性/径向/锥形/重复渐变及 15 色彩空间插值）。
 - `src/layout/paint_extras.cp` (4,649 行 / 4,025 纯代码): `moli-layout` Batch 3B，1:1 深度移植剩余全部 11 个 `paint/*.rs` 子模块（圆角比例缩减、`clip-path`、`filter`、`object-fit`、文本装饰线、跨行 `<span>`、表格边框、表单控件、滚动条、遮罩与超链接区域）。
 - `test/unit/layout/test_moli_batch3.cp`: 2/2 PASS（901ms，134 模块），累计 13 模块纯代码吸收比达 **76.6%**。
+
+## Phase 1076 (2026-12-04)
+- `src/layout/layout_world.cp` (3,591 行 / 2,974 纯代码): `moli-layout` Batch 4，1:1 移植剩余全部 8 个文件（`world.rs`/`world/storage.rs`/`snapshot.rs`/`capture.rs`/`print.rs`/`error.rs`/`environment.rs`/`lib.rs`），实现 5 级增量布局世界 `LayoutWorld`、快照查询、A4 分页与 HiDPI 截图分片。
+- `test/unit/layout/test_moli_batch4.cp`: 3/3 PASS（1.25s，143 模块）；`moli-layout` 全量 14 模块 vs 82 个 RS 非测试文件（0 遗漏）正式达成 **40,576 / 46,102（88.0% 总行）** 与 **34,080 / 40,598（83.9% 纯代码）**，7 套端到端测试 **17/17 PASS**。
