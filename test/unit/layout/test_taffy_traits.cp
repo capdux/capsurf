@@ -113,6 +113,36 @@ fn runDeriveMacrosTest()! {
     const cb2 = cb1.clone();
     expect_eq(cb1.eq(cb2), true);
     expect_eq(cb1.hash() == cb2.hash(), true);
+
+    // Verify AbstractAxis PartialEq hygiene (__cp_other) + large value struct @Clone (self.*)
+    const ax1 = taffy.AbstractAxis.Inline;
+    const ax2 = ax1.other();
+    expect_eq(ax1.eq(taffy.AbstractAxis.Inline), true);
+    expect_eq(ax1.eq(ax2), false);
+
+    const lay1 = taffy.Layout.zero();
+    const lay2 = lay1.clone();
+    expect_eq(lay1.eq(lay2), true);
+    expect_eq(lay1.hash() == lay2.hash(), true);
+
+    const fi1 = taffy.FloatInsets{ left: 4.0, right: 8.0 };
+    const fi2 = fi1.clone();
+    expect_eq(fi1.eq(fi2), true);
+}
+
+fn runOpsAndCfgTest()! {
+    // Verify @cfg feature flags & zero-cost debug no-op
+    expect_eq(taffy.ops.FEATURE_FLEXBOX, true);
+    expect_eq(taffy.ops.FEATURE_GRID, true);
+    expect_eq(taffy.ops.FEATURE_BLOCK_LAYOUT, true);
+    expect_eq(taffy.ops.FEATURE_FLOAT_LAYOUT, true);
+    expect_eq(taffy.ops.FEATURE_DEBUG, false);
+    taffy.ops.debugLog("smoke");
+
+    // Verify OriginZeroLine / GridLine structs from ops.cp
+    const oz1 = taffy.ops.OriginZeroLine{ value: 2 };
+    const oz2 = taffy.ops.OriginZeroLine{ value: 3 };
+    expect_eq(oz1.value + oz2.value, 5);
 }
 
 pub fn main()! {
@@ -121,5 +151,8 @@ pub fn main()! {
     });
     test("2. @[Copy, Clone, PartialEq, Eq, Debug, Hash] on taffy enums & value structs", fn()! {
         runDeriveMacrosTest()?;
+    });
+    test("3. taffy.ops generic traits & @cfg feature gates", fn()! {
+        runOpsAndCfgTest()?;
     });
 }
