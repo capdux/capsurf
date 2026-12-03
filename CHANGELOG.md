@@ -5325,3 +5325,9 @@
 - `src/layout/style_bridge.cp` (1,178 行): `moli-layout` 1:1 移植 Stage 1A，完整实现 `LayoutDisplay`、`LayoutPosition`、`LayoutTransform2D`、`ContainmentFlags`、`ParleyTextStyle`、`ResolvedLayoutStyle`、`resolveLayoutStyle`、`toTaffyStyle`、`anonymousBlockStyle`。
 - `src/layout/layout_model.cp` (1,374 行): `moli-layout` 1:1 移植 Stage 1B，实现零循环引用 Arena `MoliLayoutTree`、`LayoutRect`/`LayoutQuad`/`ScrollMetrics`/`OffsetMetrics`、`getBoundingClientRect`/`getClientRects`/`computeScrollMetrics` 及 CSS2.1 堆叠上下文逆序 `hitTest`/`hitTestAll`。
 - `test/unit/layout/test_moli_stage1.cp`: 新增 Stage 1 端到端单元测试（HTML+CSS -> `cap:css/stylo` -> `style_bridge` -> `taffy`/`parley` + `MoliLayoutTree` 命中测试/滚动/裁剪），2/2 PASS（925ms）。
+
+## Phase 1071 (2026-12-04)
+- `src/layout/box_builder.cp` (1,352 行): `moli-layout` Stage 2A，1:1 移植 DOM 归一化与 Arena `BoxTree` 构建器（`display:none`/`contents`、`AnonymousBlock`、匿名 `TableRow`/`TableCell`/`Table`、`ListMarker`、`GeneratedContent` 与替换元素识别）。
+- `src/layout/inline_text.cp` (1,363 行): `moli-layout` Stage 2B，1:1 移植 CSS Text 3 空白折叠、`parley` 驱动的 `measureInlineText` / `line-clamp`、替换元素 `aspect-ratio` 尺寸求解、表单控件固有尺寸与 `formatAndMeasureListMarker`。
+- `src/layout/taffy_driver.cp` (949 行): `moli-layout` Stage 2C，贯通完整 `computeMoliLayout` 5 步管线（`BoxTree -> Taffy + Parley/Replaced/Form + Grid 轨道 -> MoliLayoutTree` 视口投影/定位/堆叠/滚动刷新）。
+- `test/unit/layout/test_moli_stage2.cp`: 4 套端到端布局/匿名盒/文本/替换元素/定位命中测试/滚动测试 **4/4 PASS（4.03s，139 模块）**；同步修复 `packages/taffy/src/style_parse.cp` 私有 `*_TAG` 访问并提交 `task-capsurf-20261204-cp-taffy-style-parse-tag-fix`。

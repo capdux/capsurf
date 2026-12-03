@@ -1,0 +1,956 @@
+// Source: 1:1 port from _ref/moli/moli-layout/src/{taffy_tree,pass,positioned,projection,overflow,stacking}.rs | Synced: 2026-12-04
+// End-to-end Moli layout driver in pure CP:
+//   Step 1: Normalized BoxTree construction (box_builder.cp)
+//   Step 2: TaffyTree mirroring + intrinsic leaf measurement (inline_text.cp) + grid track injection
+//   Step 3: Full Taffy layout computation (Block / Flexbox / Grid / Table)
+//   Step 4: Viewport coordinate projection, positioning containing blocks, stacking contexts & transforms
+//   Step 5: Overflow / scroll metrics refresh & layout pass telemetry
+
+import * as stylo from "cap:css/stylo";
+import * as taffy from "taffy";
+import { Document, NodeId, NULL_NODE } from "../dom/dom.cp";
+import {
+    LayoutDisplay,
+    LayoutPosition,
+    ResolvedLayoutStyle,
+} from "./style_bridge.cp";
+import {
+    BoxTree,
+    BoxNode,
+    BoxKind,
+    NULL_BOX_ID,
+    buildBoxTree,
+} from "./box_builder.cp";
+import {
+    measureInlineText,
+    resolveReplacedIntrinsicSize,
+    computeReplacedConcreteSize,
+    measureFormControl,
+    formatAndMeasureListMarker,
+    normalizeWhitespace,
+    TextWhiteSpaceCollapse,
+    TextTransformMode,
+    TextMeasureResult,
+} from "./inline_text.cp";
+import {
+    MoliLayoutTree,
+    LayoutBoxNode,
+    LayoutRect,
+    EdgeSizes,
+    LayoutNodeKind,
+    NULL_BOX,
+    NULL_DOM_NODE,
+} from "./layout_model.cp";
+
+// ============================================================================
+// Constants & Module-Local Types
+// ============================================================================
+
+const NULL_TAFFY_NODE: u32 = 0xFFFF_FFFF;
+const MAX_DRIVER_DEPTH: u32 = 256;
+
+/// Tracks heap-owned slices created during a single layout pass for Taffy grid tracks
+/// and named grid lines so that `taffy.Style` slices remain valid until `computeLayout` finishes.
+struct OwnedGridSlices {
+    track_slices: std.ArrayListUnmanaged([]taffy.TrackSizingFunction) = std.ArrayListUnmanaged([]taffy.TrackSizingFunction).empty,
+    line_slices: std.ArrayListUnmanaged([]taffy.NamedGridLine) = std.ArrayListUnmanaged([]taffy.NamedGridLine).empty,
+
+    fn deinit(*_, allocator: std.mem.Allocator) {
+        let i: usize = 0;
+        while (i < _.track_slices.items.len) : (i += 1) {
+            allocator.free(_.track_slices.items[i]);
+        }
+        _.track_slices.deinit(allocator);
+
+        let j: usize = 0;
+        while (j < _.line_slices.items.len) : (j += 1) {
+            allocator.free(_.line_slices.items[j]);
+        }
+        _.line_slices.deinit(allocator);
+    }
+
+    fn dupeTracks(*_, allocator: std.mem.Allocator, src: []const taffy.TrackSizingFunction): ([]const taffy.TrackSizingFunction)! {
+        const dup = allocator.dupe(taffy.TrackSizingFunction, src)?;
+        errdefer allocator.free(dup);
+        _.track_slices.append(allocator, dup)?;
+        return dup;
+    }
+
+    fn dupeLineNames(*_, allocator: std.mem.Allocator, src: []const taffy.NamedGridLine): ([]const taffy.NamedGridLine)! {
+        const dup = allocator.dupe(taffy.NamedGridLine, src)?;
+        errdefer allocator.free(dup);
+        _.line_slices.append(allocator, dup)?;
+        return dup;
+    }
+}
+
+/// Containing-block geometry state threaded down during viewport coordinate projection
+/// (mirrors `positioned.rs` / `projection.rs`).
+struct ContainingBlockState {
+    fixed_origin_x: f32 = 0.0,
+    fixed_origin_y: f32 = 0.0,
+    fixed_width: f32 = 0.0,
+    fixed_height: f32 = 0.0,
+    abs_origin_x: f32 = 0.0,
+    abs_origin_y: f32 = 0.0,
+    abs_width: f32 = 0.0,
+    abs_height: f32 = 0.0,
+}
+
+/// Pass-local counters collected during Taffy tree mirroring and intrinsic measurement.
+struct TaffyBuildStats {
+    taffy_nodes: u32 = 0,
+    inline_runs: u32 = 0,
+}
+
+/// Driver context bridging `BoxTree`, `taffy.TaffyTree`, and `MoliLayoutTree`.
+struct TaffyDriverCtx {
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const stylo.ComputedValues,
+    box_tree: *const BoxTree,
+    taffy_tree: taffy.TaffyTree,
+    box_to_taffy: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty,
+    box_baseline: std.ArrayListUnmanaged(f32) = std.ArrayListUnmanaged(f32).empty,
+    owned_grid: OwnedGridSlices = OwnedGridSlices{},
+    viewport_w: f32 = 1280.0,
+    viewport_h: f32 = 800.0,
+    stats: TaffyBuildStats = TaffyBuildStats{},
+
+    fn deinit(*_) {
+        _.taffy_tree.deinit();
+        _.box_to_taffy.deinit(_.allocator);
+        _.box_baseline.deinit(_.allocator);
+        _.owned_grid.deinit(_.allocator);
+    }
+}
+
+// ============================================================================
+// ASCII / Attribute Parsing Helpers (`td_` Prefix)
+// ============================================================================
+
+fn td_asciiLower(b: u8): u8 {
+    if (b >= 'A' && b <= 'Z') {
+        return b + 32;
+    }
+    return b;
+}
+
+fn td_eqlIgnoreCaseAscii(a: []const u8, b: []const u8): bool {
+    if (a.len != b.len) {
+        return false;
+    }
+    let i: usize = 0;
+    while (i < a.len) : (i += 1) {
+        if (td_asciiLower(a[i]) != td_asciiLower(b[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn td_isAsciiSpace(b: u8): bool {
+    return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 0x0C;
+}
+
+fn td_trimAscii(s: []const u8): []const u8 {
+    let start: usize = 0;
+    while (start < s.len && td_isAsciiSpace(s[start])) : (start += 1) {}
+    let end: usize = s.len;
+    while (end > start && td_isAsciiSpace(s[end - 1])) : (end -= 1) {}
+    return s[start..end];
+}
+
+/// Parses a non-negative HTML dimension attribute such as `"300"`, `"300px"`, or `"120.5"`.
+/// Rejects percentages (`%`) because percentage attributes depend on the containing block.
+fn td_parseHtmlDimensionAttr(raw: []const u8): f32? {
+    const s = td_trimAscii(raw);
+    if (s.len == 0) {
+        return null;
+    }
+    let end: usize = 0;
+    let seen_dot: bool = false;
+    let seen_digit: bool = false;
+    while (end < s.len) : (end += 1) {
+        const ch = s[end];
+        if (ch >= '0' && ch <= '9') {
+            seen_digit = true;
+        } else if (ch == '.' && !seen_dot) {
+            seen_dot = true;
+        } else {
+            break;
+        }
+    }
+    if (!seen_digit) {
+        return null;
+    }
+    // Reject percentage values like "50%".
+    if (end < s.len && s[end] == '%') {
+        return null;
+    }
+    const parsed = std.fmt.parseFloat(f32, s[0..end]) catch return null;
+    if (!std.math.isFinite(parsed) || parsed < 0.0) {
+        return null;
+    }
+    return parsed;
+}
+
+/// Parses a positive unsigned integer HTML attribute (`cols`, `rows`, `size`).
+fn td_parseUintAttr(raw: []const u8): u32 {
+    const s = td_trimAscii(raw);
+    if (s.len == 0) {
+        return 0;
+    }
+    let val: u32 = 0;
+    let seen_digit: bool = false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (ch < '0' || ch > '9') {
+            break;
+        }
+        seen_digit = true;
+        const digit: u32 = @as(u32, ch - '0');
+        if (val > 100000) {
+            return 100000;
+        }
+        val = val * 10 + digit;
+    }
+    if (!seen_digit) {
+        return 0;
+    }
+    return val;
+}
+
+fn td_isFormControlTag(tag: []const u8): bool {
+    return td_eqlIgnoreCaseAscii(tag, "input")
+        || td_eqlIgnoreCaseAscii(tag, "button")
+        || td_eqlIgnoreCaseAscii(tag, "textarea")
+        || td_eqlIgnoreCaseAscii(tag, "select")
+        || td_eqlIgnoreCaseAscii(tag, "progress")
+        || td_eqlIgnoreCaseAscii(tag, "meter");
+}
+
+fn td_overflowClipsAxis(ov: stylo.OverflowKind): bool {
+    return ov != .Visible;
+}
+
+fn td_mapWhiteSpaceCollapse(cv: *const stylo.ComputedValues): TextWhiteSpaceCollapse {
+    return TextWhiteSpaceCollapse.fromStylo(cv.inherited_text.white_space);
+}
+
+fn td_mapTextTransform(cv: *const stylo.ComputedValues): TextTransformMode {
+    return TextTransformMode.fromStylo(cv.text_extra.text_transform);
+}
+
+fn td_getComputedValues(styles: []const stylo.ComputedValues, dom_node: u32): (*const stylo.ComputedValues)? {
+    if (dom_node == NULL_NODE) {
+        return null;
+    }
+    const idx: usize = @as(usize, dom_node);
+    if (idx >= styles.len) {
+        return null;
+    }
+    return &styles[idx];
+}
+
+// ============================================================================
+// Grid Template Track Parsing & Injection
+// ============================================================================
+
+/// Parses a single fallback grid track token (`auto`, `min-content`, `max-content`, `Nfr`, `Npx`, `N%`).
+fn td_parseSingleTrackToken(token: []const u8): taffy.TrackSizingFunction? {
+    const s = td_trimAscii(token);
+    if (s.len == 0) {
+        return null;
+    }
+    if (td_eqlIgnoreCaseAscii(s, "auto")) {
+        return taffy.TrackSizingFunction.auto();
+    }
+    if (td_eqlIgnoreCaseAscii(s, "min-content")) {
+        return taffy.TrackSizingFunction.minContent();
+    }
+    if (td_eqlIgnoreCaseAscii(s, "max-content")) {
+        return taffy.TrackSizingFunction.maxContent();
+    }
+    if (s.len > 2 && td_eqlIgnoreCaseAscii(s[s.len - 2 .. s.len], "fr")) {
+        const v = std.fmt.parseFloat(f32, s[0 .. s.len - 2]) catch return null;
+        if (std.math.isFinite(v) && v >= 0.0) {
+            return taffy.TrackSizingFunction.fr(v);
+        }
+        return null;
+    }
+    if (s.len > 2 && td_eqlIgnoreCaseAscii(s[s.len - 2 .. s.len], "px")) {
+        const v = std.fmt.parseFloat(f32, s[0 .. s.len - 2]) catch return null;
+        if (std.math.isFinite(v) && v >= 0.0) {
+            return taffy.TrackSizingFunction.length(v);
+        }
+        return null;
+    }
+    if (s.len > 1 && s[s.len - 1] == '%') {
+        const v = std.fmt.parseFloat(f32, s[0 .. s.len - 1]) catch return null;
+        if (std.math.isFinite(v) && v >= 0.0) {
+            return taffy.TrackSizingFunction.percent(v / 100.0);
+        }
+        return null;
+    }
+    const bare = std.fmt.parseFloat(f32, s) catch return null;
+    if (std.math.isFinite(bare) && bare == 0.0) {
+        return taffy.TrackSizingFunction.length(0.0);
+    }
+    return null;
+}
+
+/// Fallback space-separated track parser when `taffy.parseGridTemplateTracks` rejects
+/// non-standard or partially-supported syntax.
+fn td_parseFallbackGridTracks(
+    allocator: std.mem.Allocator,
+    raw: []const u8,
+    owned: *OwnedGridSlices,
+): ([]const taffy.TrackSizingFunction)? {
+    const trimmed = td_trimAscii(raw);
+    if (trimmed.len == 0 || td_eqlIgnoreCaseAscii(trimmed, "none")) {
+        return null;
+    }
+    let tmp = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
+    defer tmp.deinit(allocator);
+
+    let i: usize = 0;
+    while (i < trimmed.len) {
+        while (i < trimmed.len && td_isAsciiSpace(trimmed[i])) : (i += 1) {}
+        if (i >= trimmed.len) break;
+        const start = i;
+        while (i < trimmed.len && !td_isAsciiSpace(trimmed[i])) : (i += 1) {}
+        const tok = trimmed[start..i];
+        if (track := td_parseSingleTrackToken(tok)) {
+            tmp.append(allocator, track) catch return null;
+        }
+    }
+    if (tmp.items.len == 0) {
+        return null;
+    }
+    return owned.dupeTracks(allocator, tmp.items) catch return null;
+}
+
+/// Parses CSS `grid-template-columns` or `grid-template-rows` raw string via `taffy.parseGridTemplateTracks`
+/// (with space-delimited fallback) and attaches heap-owned track/line-name slices to `style`.
+fn td_injectGridTemplateTracks(
+    ctx: *TaffyDriverCtx,
+    style: *taffy.Style,
+    dom_node: u32,
+)! {
+    const cv_opt = td_getComputedValues(ctx.styles, dom_node);
+    if (cv := cv_opt) {
+        const cols_raw = td_trimAscii(cv.grid_extra.grid_template_columns_raw);
+        if (cols_raw.len > 0 && !td_eqlIgnoreCaseAscii(cols_raw, "none")) {
+            const parsed_cols = taffy.parseGridTemplateTracks(cols_raw) catch null;
+            if (pc := parsed_cols) {
+                if (pc.track_len > 0) {
+                    const col_tracks = ctx.owned_grid.dupeTracks(ctx.allocator, pc.tracks[0..pc.track_len])?;
+                    style.grid_template_columns = col_tracks;
+                }
+                if (pc.line_name_len > 0) {
+                    const col_names = ctx.owned_grid.dupeLineNames(ctx.allocator, pc.line_names[0..pc.line_name_len])?;
+                    style.grid_template_column_names = col_names;
+                }
+            } else if (fb_cols := td_parseFallbackGridTracks(ctx.allocator, cols_raw, &ctx.owned_grid)) {
+                style.grid_template_columns = fb_cols;
+            }
+        }
+
+        const rows_raw = td_trimAscii(cv.grid_extra.grid_template_rows_raw);
+        if (rows_raw.len > 0 && !td_eqlIgnoreCaseAscii(rows_raw, "none")) {
+            const parsed_rows = taffy.parseGridTemplateTracks(rows_raw) catch null;
+            if (pr := parsed_rows) {
+                if (pr.track_len > 0) {
+                    const row_tracks = ctx.owned_grid.dupeTracks(ctx.allocator, pr.tracks[0..pr.track_len])?;
+                    style.grid_template_rows = row_tracks;
+                }
+                if (pr.line_name_len > 0) {
+                    const row_names = ctx.owned_grid.dupeLineNames(ctx.allocator, pr.line_names[0..pr.line_name_len])?;
+                    style.grid_template_row_names = row_names;
+                }
+            } else if (fb_rows := td_parseFallbackGridTracks(ctx.allocator, rows_raw, &ctx.owned_grid)) {
+                style.grid_template_rows = fb_rows;
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Step 2: Leaf Intrinsic Measurement (Text / ListMarker / Replaced / Form)
+// ============================================================================
+
+/// Resolves an estimated available width for a child subtree from its style and parent's available width.
+fn td_resolveSubtreeAvailWidth(style: *const taffy.Style, parent_avail_w: f32): f32 {
+    if (w := style.size.width.resolve(parent_avail_w)) {
+        if (std.math.isFinite(w) && w >= 0.0) {
+            return w;
+        }
+    }
+    return parent_avail_w;
+}
+
+/// Measures a `BoxKind.Text` or `BoxKind.GeneratedContent` leaf box and writes its intrinsic
+/// width/height into `style.size` when `Auto` to prevent zero-height collapse.
+fn td_applyTextLeafMeasurement(
+    ctx: *TaffyDriverCtx,
+    box_id: u32,
+    node: *const BoxNode,
+    style: *taffy.Style,
+    avail_w: f32,
+)! {
+    const raw_text = node.text_slice;
+    if (raw_text.len == 0) {
+        return;
+    }
+
+    // Normalize whitespace/text-transform when computed style is available.
+    let owned_norm = std.ArrayListUnmanaged(u8).empty;
+    defer owned_norm.deinit(ctx.allocator);
+
+    let text_to_measure: []const u8 = raw_text;
+    const owner_dom = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
+    if (cv := td_getComputedValues(ctx.styles, owner_dom)) {
+        const norm_slice = normalizeWhitespace(ctx.allocator, raw_text, cv.inherited_text.white_space, cv.text_extra.text_transform)?;
+        if (norm_slice.len > 0) {
+            owned_norm.appendSlice(ctx.allocator, norm_slice)?;
+            ctx.allocator.free(norm_slice);
+            text_to_measure = owned_norm.items;
+        } else {
+            // Whitespace collapsed completely.
+            ctx.allocator.free(norm_slice);
+            text_to_measure = "";
+        }
+    }
+
+    if (text_to_measure.len == 0) {
+        return;
+    }
+
+    let max_w_opt: f32? = null;
+    if (std.math.isFinite(avail_w) && avail_w > 0.0) {
+        max_w_opt = avail_w;
+    }
+
+    const measured: TextMeasureResult = measureInlineText(
+        text_to_measure,
+        &node.style.parley_style,
+        max_w_opt,
+        0,
+    );
+
+    ctx.stats.inline_runs += 1;
+    if (measured.line_count > 0) {
+        ctx.box_baseline.items[@as(usize, box_id)] = measured.first_baseline;
+    }
+
+    if (style.size.width.isAuto()) {
+        const w = if (measured.width > 0.0) measured.width else 0.0;
+        style.size.width = taffy.Dimension.length(w);
+    }
+    if (style.size.height.isAuto()) {
+        const h = if (measured.height > 0.0) measured.height else 0.0;
+        style.size.height = taffy.Dimension.length(h);
+    }
+}
+
+/// Measures a `BoxKind.ListMarker` leaf box using `formatAndMeasureListMarker`.
+fn td_applyListMarkerMeasurement(
+    ctx: *TaffyDriverCtx,
+    box_id: u32,
+    node: *const BoxNode,
+    style: *taffy.Style,
+) {
+    let marker_buf: [64]u8 = [0; 64];
+    const measured: TextMeasureResult = formatAndMeasureListMarker(
+        node.style.list_marker_type,
+        node.list_index,
+        &node.style.parley_style,
+        marker_buf[0..64],
+    );
+    ctx.stats.inline_runs += 1;
+    if (measured.line_count > 0) {
+        ctx.box_baseline.items[@as(usize, box_id)] = measured.first_baseline;
+    }
+    if (style.size.width.isAuto()) {
+        style.size.width = taffy.Dimension.length(if (measured.width > 0.0) measured.width else 0.0);
+    }
+    if (style.size.height.isAuto()) {
+        style.size.height = taffy.Dimension.length(if (measured.height > 0.0) measured.height else 0.0);
+    }
+}
+
+/// Measures a `BoxKind.Replaced` element (HTML form controls vs media/img/canvas/svg/iframe/hr/br)
+/// and resolves concrete dimensions into `style.size`.
+fn td_applyReplacedMeasurement(
+    ctx: *TaffyDriverCtx,
+    node: *const BoxNode,
+    style: *taffy.Style,
+    parent_avail_w: f32,
+) {
+    const dom_id = node.dom_node;
+    const tag = node.tag_name;
+
+    const css_w: f32? = style.size.width.resolve(parent_avail_w);
+    const css_h: f32? = style.size.height.resolve(ctx.viewport_h);
+    const min_w: f32 = style.min_size.width.resolveOr(parent_avail_w, 0.0);
+    const max_w: f32 = style.max_size.width.resolveOr(parent_avail_w, std.math.inf(f32));
+    const min_h: f32 = style.min_size.height.resolveOr(ctx.viewport_h, 0.0);
+    const max_h: f32 = style.max_size.height.resolveOr(ctx.viewport_h, std.math.inf(f32));
+
+    if (td_isFormControlTag(tag)) {
+        let input_type: []const u8 = "text";
+        let value_text: []const u8 = "";
+        let placeholder: []const u8 = "";
+        let cols: u32 = 0;
+        let rows: u32 = 0;
+
+        if (dom_id != NULL_NODE) {
+            if (t := ctx.doc.getAttribute(dom_id, "type")) {
+                if (t.len > 0) {
+                    input_type = t;
+                }
+            }
+            if (v := ctx.doc.getAttribute(dom_id, "value")) {
+                value_text = v;
+            }
+            if (ph := ctx.doc.getAttribute(dom_id, "placeholder")) {
+                placeholder = ph;
+            }
+            if (c_attr := ctx.doc.getAttribute(dom_id, "cols")) {
+                cols = td_parseUintAttr(c_attr);
+            } else if (sz_attr := ctx.doc.getAttribute(dom_id, "size")) {
+                cols = td_parseUintAttr(sz_attr);
+            }
+            if (r_attr := ctx.doc.getAttribute(dom_id, "rows")) {
+                rows = td_parseUintAttr(r_attr);
+            }
+            // For `<button>` with no `value` attribute, fall back to its text content.
+            if (value_text.len == 0 && td_eqlIgnoreCaseAscii(tag, "button")) {
+                const text_c = ctx.doc.getTextContent(dom_id);
+                if (text_c.len > 0) {
+                    value_text = text_c;
+                }
+            }
+        }
+
+        const measured = measureFormControl(
+            tag,
+            input_type,
+            value_text,
+            placeholder,
+            node.style.font_size,
+            cols,
+            rows,
+        );
+
+        let final_w = measured[0];
+        let final_h = measured[1];
+        if (final_w < min_w) final_w = min_w;
+        if (final_w > max_w) final_w = max_w;
+        if (final_h < min_h) final_h = min_h;
+        if (final_h > max_h) final_h = max_h;
+
+        if (style.size.width.isAuto()) {
+            style.size.width = taffy.Dimension.length(if (final_w > 0.0) final_w else 0.0);
+        }
+        if (style.size.height.isAuto()) {
+            style.size.height = taffy.Dimension.length(if (final_h > 0.0) final_h else 0.0);
+        }
+        return;
+    }
+
+    // Media / img / svg / canvas / video / iframe / hr / br replaced elements.
+    let attr_w: f32? = null;
+    let attr_h: f32? = null;
+    if (dom_id != NULL_NODE) {
+        if (w_str := ctx.doc.getAttribute(dom_id, "width")) {
+            attr_w = td_parseHtmlDimensionAttr(w_str);
+        }
+        if (h_str := ctx.doc.getAttribute(dom_id, "height")) {
+            attr_h = td_parseHtmlDimensionAttr(h_str);
+        }
+    }
+
+    const intrinsic = resolveReplacedIntrinsicSize(tag, attr_w, attr_h, null, null);
+    const concrete = computeReplacedConcreteSize(
+        intrinsic,
+        css_w,
+        css_h,
+        node.style.preferred_aspect_ratio,
+        min_w,
+        max_w,
+        min_h,
+        max_h,
+    );
+
+    if (style.size.width.isAuto()) {
+        style.size.width = taffy.Dimension.length(concrete[0]);
+    }
+    if (style.size.height.isAuto()) {
+        style.size.height = taffy.Dimension.length(concrete[1]);
+    }
+}
+
+/// Recursively mirrors `BoxTree` into `ctx.taffy_tree` in post-order, applying leaf intrinsic
+/// measurements and grid template track injection.
+fn td_buildTaffySubtree(
+    ctx: *TaffyDriverCtx,
+    box_id: u32,
+    parent_avail_w: f32,
+    depth: u32,
+): taffy.NodeId! {
+    const node = &ctx.box_tree.nodes.items[@as(usize, box_id)];
+    let style: taffy.Style = node.style.taffy_style;
+
+    // Root block box defaults to viewport width when width is `auto` (initial containing block).
+    if (box_id == ctx.box_tree.root && style.size.width.isAuto()) {
+        style.size.width = taffy.Dimension.length(ctx.viewport_w);
+    }
+
+    // Inject grid template tracks when container is a CSS Grid.
+    if (node.style.display.isGridContainer() && node.dom_node != NULL_NODE) {
+        td_injectGridTemplateTracks(ctx, &style, node.dom_node)?;
+    }
+
+    const cur_avail_w = td_resolveSubtreeAvailWidth(&style, parent_avail_w);
+
+    let child_taffy_ids = std.ArrayListUnmanaged(taffy.NodeId).empty;
+    defer child_taffy_ids.deinit(ctx.allocator);
+
+    if (depth < MAX_DRIVER_DEPTH && node.kind != .Replaced) {
+        let child_id = node.first_child;
+        while (child_id != NULL_BOX_ID) {
+            const c_tid = td_buildTaffySubtree(ctx, child_id, cur_avail_w, depth + 1)?;
+            child_taffy_ids.append(ctx.allocator, c_tid)?;
+            child_id = ctx.box_tree.nodes.items[@as(usize, child_id)].next_sibling;
+        }
+    }
+
+    // Apply intrinsic leaf sizing for text, generated content, list markers, and replaced elements.
+    if (node.kind == .Text || node.kind == .GeneratedContent) {
+        td_applyTextLeafMeasurement(ctx, box_id, node, &style, cur_avail_w)?;
+    } else if (node.kind == .ListMarker) {
+        td_applyListMarkerMeasurement(ctx, box_id, node, &style);
+    } else if (node.kind == .Replaced) {
+        td_applyReplacedMeasurement(ctx, node, &style, parent_avail_w);
+    }
+
+    const tid = if (child_taffy_ids.items.len == 0)
+        ctx.taffy_tree.newLeaf(style)?
+    else
+        ctx.taffy_tree.newWithChildren(style, child_taffy_ids.items)?;
+
+    ctx.box_to_taffy.items[@as(usize, box_id)] = tid;
+    ctx.stats.taffy_nodes += 1;
+    return tid;
+}
+
+// ============================================================================
+// Step 4: Viewport Coordinate Projection, Positioning, Stacking & Transforms
+// ============================================================================
+
+fn td_mapBoxKindToLayoutKind(kind: BoxKind, display: LayoutDisplay): LayoutNodeKind {
+    if (display == .ListItem) {
+        return LayoutNodeKind.ListItem;
+    }
+    switch (kind) {
+        .Block => return LayoutNodeKind.Block,
+        .Inline, .AnonymousInline => return LayoutNodeKind.Inline,
+        .AnonymousBlock => return LayoutNodeKind.AnonymousBlock,
+        .Text, .GeneratedContent, .ListMarker => return LayoutNodeKind.TextRun,
+        .Replaced => return LayoutNodeKind.Replaced,
+        .Table, .TableRowGroup, .TableCaption => return LayoutNodeKind.Table,
+        .TableRow => return LayoutNodeKind.TableRow,
+        .TableCell => return LayoutNodeKind.TableCell,
+    }
+}
+
+/// Computes the CSS 2D transform matrix array `[a, b, c, d, e, f]` if present on `style`.
+fn td_extractTransformMatrix(style: *const ResolvedLayoutStyle): [6]f32 {
+    if (t := style.transform_2d) {
+        const m: [6]f32 = [t.a, t.b, t.c, t.d, t.e, t.f];
+        return m;
+    }
+    const id: [6]f32 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    return id;
+}
+
+/// Recursively projects Taffy local coordinates into viewport-space `MoliLayoutTree` boxes,
+/// applying `position: fixed` / `absolute` containing-block origins, stacking-context rules,
+/// overflow clipping flags, transforms, and non-anonymous DOM-to-box bindings.
+fn td_projectSubtree(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *MoliLayoutTree,
+    box_id: u32,
+    parent_lbox_id: u32,
+    parent_x: f32,
+    parent_y: f32,
+    cb: ContainingBlockState,
+    parent_display: LayoutDisplay,
+    is_root: bool,
+    depth: u32,
+)! {
+    const node = &ctx.box_tree.nodes.items[@as(usize, box_id)];
+    const tid = ctx.box_to_taffy.items[@as(usize, box_id)];
+    if (tid == NULL_TAFFY_NODE) {
+        return;
+    }
+
+    const t_layout = ctx.taffy_tree.layout(tid)?;
+
+    // Resolve viewport origin according to CSS positioning mode (`positioned.rs` / `projection.rs`).
+    let base_x: f32 = parent_x;
+    let base_y: f32 = parent_y;
+    if (node.style.position == .Fixed) {
+        base_x = cb.fixed_origin_x;
+        base_y = cb.fixed_origin_y;
+    }
+
+    const abs_x: f32 = base_x + t_layout.location.x;
+    const abs_y: f32 = base_y + t_layout.location.y;
+
+    const lkind = td_mapBoxKindToLayoutKind(node.kind, node.style.display);
+    const alloc_dom: u32 = if (!node.is_anonymous && node.dom_node != NULL_NODE)
+        node.dom_node
+    else
+        NULL_DOM_NODE;
+
+    const lbox_id = layout_tree.allocBox(alloc_dom, lkind)?;
+    if (parent_lbox_id != NULL_BOX) {
+        layout_tree.appendChild(parent_lbox_id, lbox_id);
+    }
+
+    // Non-anonymous element boxes take priority in `dom_to_box` lookup.
+    if (!node.is_anonymous && node.dom_node != NULL_NODE) {
+        layout_tree.bindDomNode(node.dom_node, lbox_id)?;
+    }
+
+    // Stacking context & containment classification (`stacking.rs`).
+    const is_flex_or_grid_item: bool = parent_display.isFlexContainer()
+        || parent_display.isGridContainer();
+    const containment_eligible: bool = node.style.isEligibleForPaintOrLayoutContainment();
+    const establishes_sc: bool = node.style.establishesStackingContext(
+        is_root,
+        is_flex_or_grid_item,
+        containment_eligible,
+    );
+
+    const has_xform: bool = node.style.transform_2d != null;
+    const xform_m: [6]f32 = td_extractTransformMatrix(&node.style);
+
+    let lbox = *layout_tree.boxes.items[@as(usize, lbox_id)];
+    lbox.border_box = LayoutRect{
+        x: abs_x,
+        y: abs_y,
+        width: t_layout.size.width,
+        height: t_layout.size.height,
+        visible: node.style.visible,
+    };
+    lbox.margin = EdgeSizes{
+        top: t_layout.margin.top,
+        right: t_layout.margin.right,
+        bottom: t_layout.margin.bottom,
+        left: t_layout.margin.left,
+    };
+    lbox.padding = EdgeSizes{
+        top: t_layout.padding.top,
+        right: t_layout.padding.right,
+        bottom: t_layout.padding.bottom,
+        left: t_layout.padding.left,
+    };
+    lbox.border = EdgeSizes{
+        top: t_layout.border.top,
+        right: t_layout.border.right,
+        bottom: t_layout.border.bottom,
+        left: t_layout.border.left,
+    };
+    lbox.syncBoxesFromBorderBox();
+
+    lbox.z_index = node.style.effectiveZIndex();
+    lbox.establishes_stacking_context = establishes_sc;
+    lbox.pointer_events = node.style.pointer_events;
+    lbox.visible = node.style.visible;
+    lbox.opacity = node.style.opacity;
+    lbox.has_transform = has_xform;
+    lbox.transform_matrix = xform_m;
+    lbox.is_out_of_flow = node.style.out_of_flow;
+    lbox.clips_overflow = node.style.clipsDescendantPaint(containment_eligible);
+    lbox.scroll.overflow_x_clips = td_overflowClipsAxis(node.style.overflow_x);
+    lbox.scroll.overflow_y_clips = td_overflowClipsAxis(node.style.overflow_y);
+    lbox.baseline_offset = ctx.box_baseline.items[@as(usize, box_id)];
+
+    // Update containing-block state for descendants.
+    let next_cb = ContainingBlockState{
+        fixed_origin_x: cb.fixed_origin_x,
+        fixed_origin_y: cb.fixed_origin_y,
+        fixed_width: cb.fixed_width,
+        fixed_height: cb.fixed_height,
+        abs_origin_x: cb.abs_origin_x,
+        abs_origin_y: cb.abs_origin_y,
+        abs_width: cb.abs_width,
+        abs_height: cb.abs_height,
+    };
+    const is_css_box = node.style.isCssBox();
+    const pad_x = lbox.padding_box.x;
+    const pad_y = lbox.padding_box.y;
+    const pad_w = lbox.padding_box.width;
+    const pad_h = lbox.padding_box.height;
+
+    if (node.style.establishesFixedContainingBlock(is_root, is_css_box, containment_eligible)) {
+        next_cb.fixed_origin_x = pad_x;
+        next_cb.fixed_origin_y = pad_y;
+        next_cb.fixed_width = pad_w;
+        next_cb.fixed_height = pad_h;
+    }
+    if (node.style.establishesAbsoluteContainingBlock(is_root, is_css_box, containment_eligible)) {
+        next_cb.abs_origin_x = pad_x;
+        next_cb.abs_origin_y = pad_y;
+        next_cb.abs_width = pad_w;
+        next_cb.abs_height = pad_h;
+    }
+
+    if (depth < MAX_DRIVER_DEPTH) {
+        let child_id = node.first_child;
+        while (child_id != NULL_BOX_ID) {
+            td_projectSubtree(
+                ctx,
+                layout_tree,
+                child_id,
+                lbox_id,
+                abs_x,
+                abs_y,
+                next_cb,
+                node.style.display,
+                false,
+                depth + 1,
+            )?;
+            child_id = ctx.box_tree.nodes.items[@as(usize, child_id)].next_sibling;
+        }
+    }
+}
+
+// ============================================================================
+// Step 5: Overflow & Scroll Metrics Refresh
+// ============================================================================
+
+/// Refreshes scrollable overflow metrics for all clipping / scrolling containers in
+/// bottom-up order (1:1 with `overflow.rs` post-projection pass).
+fn td_refreshAllScrollMetrics(layout_tree: *MoliLayoutTree) {
+    const total = layout_tree.boxes.items.len;
+    if (total <= 1) {
+        return;
+    }
+    let idx: usize = total;
+    while (idx > 1) {
+        idx -= 1;
+        const box_id: u32 = @intCast(idx);
+        if (layout_tree.boxes.items[idx].clipsAnyOverflow()) {
+            * = layout_tree.refreshScrollMetrics(box_id);
+        }
+    }
+}
+
+// ============================================================================
+// Public Entry Point (`pass.rs`)
+// ============================================================================
+
+/// Executes the full 5-stage Moli browser layout pipeline:
+/// 1. Builds the normalized Arena `BoxTree` from DOM + `stylo.ComputedValues`.
+/// 2. Mirrors `BoxTree` into `taffy.TaffyTree` with intrinsic leaf sizing and Grid track injection.
+/// 3. Computes full Block / Flexbox / Grid / Table layout via Taffy.
+/// 4. Projects local coordinates to viewport space with positioning, stacking contexts, and transforms.
+/// 5. Refreshes scroll/overflow metrics and populates `MoliLayoutTree.stats`.
+pub fn computeMoliLayout(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const stylo.ComputedValues,
+    viewport_w: f32,
+    viewport_h: f32,
+): MoliLayoutTree! {
+    const eff_vw: f32 = if (std.math.isFinite(viewport_w) && viewport_w > 0.0) viewport_w else 1280.0;
+    const eff_vh: f32 = if (std.math.isFinite(viewport_h) && viewport_h > 0.0) viewport_h else 800.0;
+
+    // Step 1: Build normalized BoxTree.
+    let box_tree = buildBoxTree(allocator, doc, styles)?;
+    defer box_tree.deinit();
+
+    let layout_tree = MoliLayoutTree.init(allocator, eff_vw, eff_vh)?;
+    errdefer layout_tree.deinit();
+
+    if (box_tree.root == NULL_BOX_ID || box_tree.nodes.items.len <= 1) {
+        layout_tree.stats.total_boxes = 0;
+        layout_tree.stats.taffy_nodes = 0;
+        layout_tree.stats.inline_runs = 0;
+        layout_tree.stats.viewport_width = eff_vw;
+        layout_tree.stats.viewport_height = eff_vh;
+        return layout_tree;
+    }
+
+    // Step 2: Mirror BoxTree into TaffyTree + intrinsic leaf measurement.
+    let ctx = TaffyDriverCtx{
+        allocator: allocator,
+        doc: doc,
+        styles: styles,
+        box_tree: &box_tree,
+        taffy_tree: taffy.TaffyTree.initWithAllocator(allocator),
+        viewport_w: eff_vw,
+        viewport_h: eff_vh,
+    };
+    defer ctx.deinit();
+
+    const box_count = box_tree.nodes.items.len;
+    ctx.box_to_taffy.resize(allocator, box_count)?;
+    ctx.box_baseline.resize(allocator, box_count)?;
+    let k: usize = 0;
+    while (k < box_count) : (k += 1) {
+        ctx.box_to_taffy.items[k] = NULL_TAFFY_NODE;
+        ctx.box_baseline.items[k] = -1.0;
+    }
+
+    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, 0)?;
+
+    // Step 3: Execute Taffy full layout algorithm.
+    const TSize = taffy.Size;
+    const TAvail = taffy.AvailableSpace;
+    const root_avail = TSize<TAvail>{
+        width: TAvail.definite(eff_vw),
+        height: TAvail.definite(eff_vh),
+    };
+    ctx.taffy_tree.computeLayout(root_taffy, root_avail)?;
+
+    // Step 4: Project Taffy results into MoliLayoutTree with positioning, stacking & transforms.
+    const initial_cb = ContainingBlockState{
+        fixed_origin_x: 0.0,
+        fixed_origin_y: 0.0,
+        fixed_width: eff_vw,
+        fixed_height: eff_vh,
+        abs_origin_x: 0.0,
+        abs_origin_y: 0.0,
+        abs_width: eff_vw,
+        abs_height: eff_vh,
+    };
+    td_projectSubtree(
+        &ctx,
+        &layout_tree,
+        box_tree.root,
+        NULL_BOX,
+        0.0,
+        0.0,
+        initial_cb,
+        .Block,
+        true,
+        0,
+    )?;
+
+    // Step 5: Refresh overflow/scroll metrics and populate telemetry stats.
+    td_refreshAllScrollMetrics(&layout_tree);
+    layout_tree.stats.total_boxes = layout_tree.boxCount();
+    layout_tree.stats.taffy_nodes = ctx.stats.taffy_nodes;
+    layout_tree.stats.inline_runs = ctx.stats.inline_runs;
+    layout_tree.stats.viewport_width = eff_vw;
+    layout_tree.stats.viewport_height = eff_vh;
+
+    return layout_tree;
+}
