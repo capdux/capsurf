@@ -5262,3 +5262,9 @@
 ## Phase 1055 (2026-12-03)
 - `cap.json`, `cap.lock`: 响应 CP 生态大收敛（`task-cp-20261203-capsurf-import-consolidation`），精简外部依赖至仅保留 `taffy` 与统一后的 `webdriver`（移除 7 个已内置进 stdlib 的外部包）。
 - `src/actor/page_actor.cp`, `src/js/native_webapis.cp`, `test/unit/integration/test_cp_ecosystem.cp`, `test/unit/integration/test_ext_5pkgs.cp`: 将导入路径全部迁移至内置通道 `"cap:markdown/html2md"`、`"cap:url/pattern"` 与 `"cap:web/{clone,opfs,idb,streams}"`，5/5 核心单元测试全绿 PASS。
+
+## Phase 1056 (2026-12-03)
+- `/data/dev/cp/lib/gfx/{raster2d,raster2d_adv,index}.cp`: 经用户授权合入 `painter.cp` 沉淀的 7 项通用 2D 光栅原语（`blitRgba`/`blitScaledRgba`/`blitSubScaledRgba`、`Path2D.roundedRect4`/`ellipse`/`parseSvgPath`、`blitAlphaMaskWithBrush`）。
+- `/data/dev/cp/packages/taffy/src/{style,table,flexbox,tree,index}.cp`: 经用户授权新增纯算法 `table.cp`（CSS Table `Auto`/`Fixed`、`colspan`/`rowspan`、`border-spacing`/`border-collapse`、`thead`/`caption`/匿名行/RTL）与 Flexbox `Direction.Rtl` 主轴翻转。
+- `src/layout/taffy_bridge.cp`, `test/unit/layout/test_taffy_bridge.cp`: 对接 `taffy` CSS Table、RTL 与 DOM `colspan`/`rowspan` 属性并新增表格与 RTL Flexbox 断言（PASS）。
+- `src/render/gfx_pdf_bridge.cp`, `src/render/painter.cp`, `test/unit/render/test_gfx_pdf_bridge.cp`: `StyledBox` 对接 `roundedRect4`/`parseSvgPath`/`blitScaledRgba`/`blitAlphaMaskWithBrush`（5/5 PASS）；`painter.cp` 删除 196 行手写 PNG 解码并切至内置 `cap:image`（`test_screenshot.cp` 3/3 PASS）。

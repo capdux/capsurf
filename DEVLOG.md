@@ -4119,3 +4119,7 @@
 ## Phase 1055 (2026-12-03): 响应 `cp_agy` 生态收敛，7 项外部包零依赖切换至内置 `cap:*` stdlib
 - 配合上游 `cp` 生态收敛（`commit 2c991cfa3` / 工单 `task-cp-20261203-capsurf-import-consolidation`），将 `html2md`、`urlpattern`、`structured-clone`、`opfs`、`indexeddb`、`web-streams`、`http-cache` 全部收敛为内置 `cap:*` 零外部依赖导入，`webdriver-bidi` + `webdriver-classic` 合并为单一外部包 `webdriver`，`cap.json` 仅保留 `taffy` 与 `webdriver` 2 项外部依赖。
 - 清理 `cap_modules/` 与 `.cap/run-mod/` 后重跑 `cap install` 与 5 组核心 `cap run` 单元测试（`test_page_actor`、`test_native_webapis` 7/7、`test_cp_ecosystem`、`test_ext_5pkgs`、`test_taffy_bridge`）100% 全绿通过并完成结单回执。
+
+## Phase 1056 (2026-12-03): CapSurf 百年提交成果反哺 CP 基建（`cap:gfx` + `taffy`）与 CapSurf 减重对接
+- 将 `painter.cp`（37 次提交）的 2D 贴图/四角圆角/SVG 路径/渐变遮罩与 `layout.cp`（66 次提交）的 CSS Table/RTL 核心算法以零 DOM 依赖方式合并入 `/data/dev/cp/lib/gfx` 与 `/data/dev/cp/packages/taffy`。
+- CapSurf `painter.cp` 顺势删减 196 行手写 PNG 解码代码并直接复用 `cap:image`；`taffy_bridge.cp` 与 `gfx_pdf_bridge.cp` 完整接入新基建，全量回归（`test_taffy_bridge`、`test_page_actor`、`test_gfx_pdf_bridge` 5/5、`test_screenshot` 3/3）100% 全绿。

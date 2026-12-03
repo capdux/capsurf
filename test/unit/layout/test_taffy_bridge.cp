@@ -12,7 +12,10 @@ import {
     BoxSizing,
     CssPosition,
     LengthPercentageOrAuto,
+    TableLayout,
+    BorderCollapse,
 } from "../../../src/css/cascade.cp";
+import { Direction } from "../../../src/css/bidi.cp";
 import { OutputFence } from "../../../src/actor/protocol.cp";
 import { TaffyLayoutBridge } from "../../../src/layout/taffy_bridge.cp";
 
@@ -400,11 +403,138 @@ fn testDisplayNoneAndHitTest(allocator: std.mem.Allocator)! {
     if (hit4 != 0) return error.BadHitTestMiss;
 }
 
+fn testCssTableLayout(allocator: std.mem.Allocator)! {
+    let doc = Document.init(allocator)?;
+    defer doc.deinit();
+
+    const table = doc.createElement("table")?;
+    doc.root_element = table;
+    const thead = doc.createElement("thead")?;
+    const tr_head = doc.createElement("tr")?;
+    const th_span = doc.createElement("th")?;
+    doc.nodes.items[th_span].setAttribute("colspan", "2");
+
+    const tbody = doc.createElement("tbody")?;
+    const tr_body = doc.createElement("tr")?;
+    const td1 = doc.createElement("td")?;
+    const td2 = doc.createElement("td")?;
+
+    doc.appendChild(table, thead);
+    doc.appendChild(thead, tr_head);
+    doc.appendChild(tr_head, th_span);
+
+    doc.appendChild(table, tbody);
+    doc.appendChild(tbody, tr_body);
+    doc.appendChild(tr_body, td1);
+    doc.appendChild(tr_body, td2);
+
+    let styles = allocator.alloc(ComputedStyle, doc.nodes.items.len)?;
+    defer allocator.free(styles);
+    let i: usize = 0;
+    while (i < styles.len) : (i += 1) {
+        styles[i] = ComputedStyle{};
+    }
+
+    styles[table].display = Display.table();
+    styles[table].table_layout = TableLayout.Fixed;
+    styles[table].border_collapse = BorderCollapse.Separate;
+    styles[table].border_spacing_h = 10.0;
+    styles[table].border_spacing_v = 10.0;
+    styles[table].width = LengthPercentageOrAuto.px(230.0);
+
+    styles[thead].display = Display.tableHeaderGroup();
+    styles[tr_head].display = Display.tableRow();
+    styles[th_span].display = Display.tableCell();
+    styles[th_span].height = LengthPercentageOrAuto.px(30.0);
+
+    styles[tbody].display = Display.tableRowGroup();
+    styles[tr_body].display = Display.tableRow();
+    styles[td1].display = Display.tableCell();
+    styles[td1].width = LengthPercentageOrAuto.px(100.0);
+    styles[td1].height = LengthPercentageOrAuto.px(40.0);
+    styles[td2].display = Display.tableCell();
+    styles[td2].width = LengthPercentageOrAuto.px(100.0);
+    styles[td2].height = LengthPercentageOrAuto.px(40.0);
+
+    const bridge = TaffyLayoutBridge.init(allocator);
+    let snap = bridge.computeSnapshot(&doc, styles, 800.0, 600.0, OutputFence{ document_gen: 3, style_gen: 3, layout_gen: 1 })?;
+    defer snap.deinit(allocator);
+
+    const b_th = snap.findBox(th_span) ?? return error.MissingTableHeaderCell;
+    const b_td1 = snap.findBox(td1) ?? return error.MissingTableCell1;
+    const b_td2 = snap.findBox(td2) ?? return error.MissingTableCell2;
+
+    // 2 cols of 100px + border-spacing 10px => table width 230px:
+    // th (colspan=2): x=10, y=10, width=210, height=30
+    if (!approxEq(b_th.x, 10.0, 0.5)) return error.BadTableThX;
+    if (!approxEq(b_th.y, 10.0, 0.5)) return error.BadTableThY;
+    if (!approxEq(b_th.width, 210.0, 0.5)) return error.BadTableThW;
+    if (!approxEq(b_th.height, 30.0, 0.5)) return error.BadTableThH;
+
+    // td1: x=10, y=50 (10 + 30 + 10), width=100, height=40
+    if (!approxEq(b_td1.x, 10.0, 0.5)) return error.BadTableTd1X;
+    if (!approxEq(b_td1.y, 50.0, 0.5)) return error.BadTableTd1Y;
+    if (!approxEq(b_td1.width, 100.0, 0.5)) return error.BadTableTd1W;
+    if (!approxEq(b_td1.height, 40.0, 0.5)) return error.BadTableTd1H;
+
+    // td2: x=120 (10 + 100 + 10), y=50, width=100, height=40
+    if (!approxEq(b_td2.x, 120.0, 0.5)) return error.BadTableTd2X;
+    if (!approxEq(b_td2.y, 50.0, 0.5)) return error.BadTableTd2Y;
+    if (!approxEq(b_td2.width, 100.0, 0.5)) return error.BadTableTd2W;
+    if (!approxEq(b_td2.height, 40.0, 0.5)) return error.BadTableTd2H;
+}
+
+fn testRtlFlexboxLayout(allocator: std.mem.Allocator)! {
+    let doc = Document.init(allocator)?;
+    defer doc.deinit();
+
+    const root = doc.createElement("div")?;
+    doc.root_element = root;
+    const first = doc.createElement("div")?;
+    const second = doc.createElement("div")?;
+    doc.appendChild(root, first);
+    doc.appendChild(root, second);
+
+    let styles = allocator.alloc(ComputedStyle, doc.nodes.items.len)?;
+    defer allocator.free(styles);
+    let i: usize = 0;
+    while (i < styles.len) : (i += 1) {
+        styles[i] = ComputedStyle{};
+    }
+
+    styles[root].display = Display.flex();
+    styles[root].direction = Direction.Rtl;
+    styles[root].flex_direction = FlexDirection.Row;
+    styles[root].width = LengthPercentageOrAuto.px(300.0);
+    styles[root].height = LengthPercentageOrAuto.px(60.0);
+    styles[root].column_gap = 20.0;
+
+    styles[first].width = LengthPercentageOrAuto.px(80.0);
+    styles[first].height = LengthPercentageOrAuto.px(40.0);
+    styles[second].width = LengthPercentageOrAuto.px(100.0);
+    styles[second].height = LengthPercentageOrAuto.px(40.0);
+
+    const bridge = TaffyLayoutBridge.init(allocator);
+    let snap = bridge.computeSnapshot(&doc, styles, 800.0, 600.0, OutputFence{ document_gen: 4, style_gen: 4, layout_gen: 1 })?;
+    defer snap.deinit(allocator);
+
+    const b1 = snap.findBox(first) ?? return error.MissingRtlFirst;
+    const b2 = snap.findBox(second) ?? return error.MissingRtlSecond;
+
+    // RTL row: first child is placed on the right (x = 300 - 80 = 220),
+    // second child is placed to its left (x = 220 - 20 - 100 = 100).
+    if (!(b1.x > b2.x)) return error.RtlFirstNotRightOfSecond;
+    if (!approxEq(b1.x, 220.0, 0.5)) return error.BadRtlFirstX;
+    if (!approxEq(b2.x, 100.0, 0.5)) return error.BadRtlSecondX;
+}
+
 pub fn main()! {
     const allocator = std.heap.page_allocator;
     testBlockStacking(allocator)?;
     testFlexboxLayouts(allocator)?;
     testCssGridMultiColumn(allocator)?;
     testDisplayNoneAndHitTest(allocator)?;
-    std.debug.print("[PASS] test_taffy_bridge: block stacking, flexbox (grow/gap/space-between/wrap/column), grid multi-column, display:none & hitTest all passed!\n", .{});
+    testCssTableLayout(allocator)?;
+    testRtlFlexboxLayout(allocator)?;
+    std.debug.print("[PASS] test_taffy_bridge: block stacking, flexbox (grow/gap/space-between/wrap/column), grid multi-column, display:none & hitTest, css table & rtl flexbox all passed!\n", .{});
 }

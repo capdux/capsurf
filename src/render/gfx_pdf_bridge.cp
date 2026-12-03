@@ -21,6 +21,7 @@ import {
     drawBoxShadow,
     GlyphOutline,
     GlyphRasterizer,
+    blitAlphaMaskWithBrush,
 } from "cap:gfx";
 import { Png } from "cap:image";
 import {
@@ -64,6 +65,15 @@ pub struct StyledBox {
     text_g: u8 = 255,
     text_b: u8 = 255,
     text_a: u8 = 255,
+    r_tl: f32 = 0.0,
+    r_tr: f32 = 0.0,
+    r_br: f32 = 0.0,
+    r_bl: f32 = 0.0,
+    svg_path_d: []const u8 = "",
+    image_rgba: []const u8 = "",
+    image_w: u32 = 0,
+    image_h: u32 = 0,
+    text_use_gradient: bool = false,
 }
 
 /// Deterministic palette color for a frozen box based on its `node_id`.
@@ -220,8 +230,9 @@ fn gfxBridgeDrawLabelText(
     text: []const u8,
     font_size: f64,
     color: ColorRgba,
+    brush_opt: (*const Brush)?,
 )! {
-    if (text.len == 0 || font_size <= 0.0 || color.a == 0) return;
+    if (text.len == 0 || font_size <= 0.0 || (color.a == 0 && brush_opt == null)) return;
 
     const rast = GlyphRasterizer.init();
     const advance = font_size * 0.6;
@@ -254,7 +265,11 @@ fn gfxBridgeDrawLabelText(
             if (bmp.width > 0 && bmp.height > 0) {
                 const gx = @as(i32, @intFromFloat(pen_x));
                 const gy = @as(i32, @intFromFloat(y));
-                canvas.blitAlphaMask(gx, gy, bmp.width, bmp.height, bmp.pixels, color);
+                if (brush := brush_opt) {
+                    blitAlphaMaskWithBrush(canvas, gx, gy, bmp.width, bmp.height, bmp.pixels, brush);
+                } else {
+                    canvas.blitAlphaMask(gx, gy, bmp.width, bmp.height, bmp.pixels, color);
+                }
             }
         }
         pen_x += advance;
@@ -288,6 +303,16 @@ pub fn renderStyledSceneToRgba(
         const raw_radius: f64 = if (b.border_radius > 0.0) (b.border_radius as f64) else 0.0;
         const radius = if (raw_radius > max_radius) max_radius else raw_radius;
 
+        const has_corner_radii = (b.r_tl > 0.0 || b.r_tr > 0.0 || b.r_br > 0.0 || b.r_bl > 0.0);
+        let shadow_radius = radius;
+        if (has_corner_radii) {
+            let max_c: f64 = b.r_tl as f64;
+            if ((b.r_tr as f64) > max_c) max_c = b.r_tr as f64;
+            if ((b.r_br as f64) > max_c) max_c = b.r_br as f64;
+            if ((b.r_bl as f64) > max_c) max_c = b.r_bl as f64;
+            shadow_radius = if (max_c > max_radius) max_radius else max_c;
+        }
+
         // 1. Optional Gaussian drop shadow behind the box
         if (b.shadow_blur > 0.0 || b.shadow_offset_y != 0.0) {
             const shadow = BoxShadowStyle{
@@ -295,16 +320,30 @@ pub fn renderStyledSceneToRgba(
                 offset_y: b.shadow_offset_y as f64,
                 blur_radius: if (b.shadow_blur > 0.0) (b.shadow_blur as f64) else 0.0,
                 spread_radius: 0.0,
-                border_radius: radius,
+                border_radius: shadow_radius,
                 color: ColorRgba.rgba(0, 0, 0, 140),
             };
             drawBoxShadow(&canvas, bx, by, bw, bh, shadow)?;
         }
 
-        // 2. Build box path (rounded or sharp rect)
+        // 2. Build box path (SVG path, 4-corner rounded rect, uniform rounded rect, or sharp rect)
         let path = Path2D.init();
         defer path.deinit(allocator);
-        if (radius > 0.0) {
+        if (b.svg_path_d.len > 0) {
+            path.parseSvgPath(allocator, b.svg_path_d, bx, by, 1.0, 1.0)?;
+        } else if (has_corner_radii) {
+            path.roundedRect4(
+                allocator,
+                bx,
+                by,
+                bw,
+                bh,
+                b.r_tl as f64,
+                b.r_tr as f64,
+                b.r_br as f64,
+                b.r_bl as f64,
+            )?;
+        } else if (radius > 0.0) {
             path.roundedRect(allocator, bx, by, bw, bh, radius)?;
         } else {
             path.rect(allocator, bx, by, bw, bh)?;
@@ -330,6 +369,18 @@ pub fn renderStyledSceneToRgba(
             fillPath(&canvas, &path, FillRule.NonZero, start_color)?;
         }
 
+        // 3.5. Optional scaled RGBA image texture blit
+        if (b.image_w > 0 && b.image_h > 0) {
+            const img_needed = (@as(usize, b.image_w)) * (@as(usize, b.image_h)) * 4;
+            if (b.image_rgba.len >= img_needed) {
+                const dst_x = @as(i32, @intFromFloat(bx));
+                const dst_y = @as(i32, @intFromFloat(by));
+                const dst_w = @as(u32, @intFromFloat(if (bw >= 1.0) bw else 1.0));
+                const dst_h = @as(u32, @intFromFloat(if (bh >= 1.0) bh else 1.0));
+                canvas.blitScaledRgba(dst_x, dst_y, dst_w, dst_h, b.image_rgba, b.image_w, b.image_h);
+            }
+        }
+
         // 4. Optional anti-aliased border stroke
         if (b.border_width > 0.0 && b.border_a > 0) {
             const border_style = StrokeStyle{ line_width: b.border_width as f64 };
@@ -337,13 +388,18 @@ pub fn renderStyledSceneToRgba(
             strokePath(&canvas, &path, border_style, border_color)?;
         }
 
-        // 5. Optional clipped label text via cap:gfx GlyphRasterizer
+        // 5. Optional clipped label text via cap:gfx GlyphRasterizer (solid or gradient brush)
         if (b.label_text.len > 0 && b.text_a > 0) {
             const clip_x = @as(i32, @intFromFloat(bx));
             const clip_y = @as(i32, @intFromFloat(by));
             const clip_w = @as(i32, @intFromFloat(bw));
             const clip_h = @as(i32, @intFromFloat(bh));
             const clipped = canvas.pushClip(ClipRect.init(clip_x, clip_y, clip_w, clip_h));
+            defer {
+                if (clipped) {
+                    * = canvas.popClip();
+                }
+            }
 
             const font_sz: f64 = if (b.font_size > 0.0) (b.font_size as f64) else 12.0;
             const text_w = gfxBridgeMeasureLabelWidth(b.label_text, font_sz);
@@ -351,11 +407,22 @@ pub fn renderStyledSceneToRgba(
             const ty = by + (bh - font_sz) * 0.5;
             const text_color = ColorRgba.rgba(b.text_r, b.text_g, b.text_b, b.text_a);
 
-            const draw_res = gfxBridgeDrawLabelText(allocator, &canvas, tx, ty, b.label_text, font_sz, text_color);
-            if (clipped) {
-                * = canvas.popClip();
+            if (b.text_use_gradient) {
+                const grad_end = if (b.gradient_end_a > 0)
+                    ColorRgba.rgba(b.gradient_end_r, b.gradient_end_g, b.gradient_end_b, b.gradient_end_a)
+                else
+                    ColorRgba.rgba(b.bg_r, b.bg_g, b.bg_b, b.text_a);
+                const t_stops: [2]GradientStop = [
+                    GradientStop.init(0.0, text_color),
+                    GradientStop.init(1.0, grad_end),
+                ];
+                const t_end_x = if (text_w > 1.0) (tx + text_w) else (tx + 1.0);
+                const t_grad = LinearGradient.init(tx, ty, t_end_x, ty, t_stops[0..], SpreadMethod.Pad);
+                const t_brush = Brush.linearGradient(t_grad);
+                gfxBridgeDrawLabelText(allocator, &canvas, tx, ty, b.label_text, font_sz, text_color, &t_brush)?;
+            } else {
+                gfxBridgeDrawLabelText(allocator, &canvas, tx, ty, b.label_text, font_sz, text_color, null)?;
             }
-            draw_res?;
         }
     }
 

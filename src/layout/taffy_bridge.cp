@@ -19,7 +19,10 @@ import {
     CssPosition,
     Visibility,
     LengthPercentageOrAuto,
+    TableLayout,
+    BorderCollapse,
 } from "../css/cascade.cp";
+import { Direction } from "../css/bidi.cp";
 import { CssUnit } from "cap:css";
 import { FrozenLayoutSnapshot, FrozenBox, OutputFence } from "../actor/protocol.cp";
 import * as taffy from "taffy";
@@ -107,7 +110,77 @@ fn mapDisplay(d: Display): taffy.Display {
     if (d.pair.inside == DisplayInside.Grid) {
         return taffy.Display.Grid;
     }
+    if (d.pair.inside == DisplayInside.Table) {
+        return taffy.Display.Table;
+    }
+    if (d.pair.inside == DisplayInside.TableRow) {
+        return taffy.Display.TableRow;
+    }
+    if (d.pair.inside == DisplayInside.TableCell) {
+        return taffy.Display.TableCell;
+    }
+    if (d.pair.inside == DisplayInside.TableRowGroup) {
+        return taffy.Display.TableRowGroup;
+    }
+    if (d.pair.inside == DisplayInside.TableHeaderGroup) {
+        return taffy.Display.TableHeaderGroup;
+    }
+    if (d.pair.inside == DisplayInside.TableFooterGroup) {
+        return taffy.Display.TableFooterGroup;
+    }
+    if (d.pair.inside == DisplayInside.TableCaption) {
+        return taffy.Display.TableCaption;
+    }
     return taffy.Display.Block;
+}
+
+fn mapDirection(dir: Direction): taffy.Direction {
+    if (dir == Direction.Rtl) {
+        return taffy.Direction.Rtl;
+    }
+    return taffy.Direction.Ltr;
+}
+
+fn mapTableLayout(tl: TableLayout): taffy.TableLayout {
+    if (tl == TableLayout.Fixed) {
+        return taffy.TableLayout.Fixed;
+    }
+    return taffy.TableLayout.Auto;
+}
+
+fn mapBorderCollapse(bc: BorderCollapse): taffy.BorderCollapse {
+    if (bc == BorderCollapse.Collapse) {
+        return taffy.BorderCollapse.Collapse;
+    }
+    return taffy.BorderCollapse.Separate;
+}
+
+fn parseSpanAttr(node: NodeData, attr_name: []const u8): u16 {
+    if (raw := node.getAttribute(attr_name)) {
+        const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+        if (trimmed.len == 0) {
+            return 1;
+        }
+        let acc: u32 = 0;
+        let has_digit: bool = false;
+        let i: usize = 0;
+        while (i < trimmed.len) : (i += 1) {
+            const ch = trimmed[i];
+            if (ch >= '0' && ch <= '9') {
+                has_digit = true;
+                acc = acc * 10 + @as(u32, ch - '0');
+                if (acc > 1000) {
+                    return 1000;
+                }
+            } else {
+                break;
+            }
+        }
+        if (has_digit && acc >= 1) {
+            return @intCast(acc);
+        }
+    }
+    return 1;
 }
 
 fn mapBoxSizing(bs: BoxSizing): taffy.BoxSizing {
@@ -433,6 +506,15 @@ pub struct TaffyLayoutBridge {
         }
         t_style.grid_row.start = row_start;
         t_style.grid_row.end = row_end;
+
+        // Direction & CSS Table properties
+        t_style.direction = mapDirection(cs.direction);
+        t_style.table_layout = mapTableLayout(cs.table_layout);
+        t_style.border_collapse = mapBorderCollapse(cs.border_collapse);
+        t_style.border_spacing_h = cs.border_spacing_h;
+        t_style.border_spacing_v = cs.border_spacing_v;
+        t_style.colspan = parseSpanAttr(node, "colspan");
+        t_style.rowspan = parseSpanAttr(node, "rowspan");
 
         const tid = tree.newLeaf(t_style)?;
         dom_to_taffy[dom_idx] = tid;

@@ -269,6 +269,146 @@ fn testRenderStyledSceneRgbaAndPng()! {
     }
 }
 
+fn testRenderAdvancedStyledFeatures()! {
+    const alloc = std.heap.page_allocator;
+    const width: u32 = 220;
+    const height: u32 = 160;
+
+    // 2x2 RGBA texture: TL=red, TR=green, BL=blue, BR=white
+    const tex_rgba: [16]u8 = [
+        255, 0, 0, 255,       0, 255, 0, 255,
+        0, 0, 255, 255,       255, 255, 255, 255,
+    ];
+
+    const boxes: [4]StyledBox = [
+        // 1. Asymmetric 4-corner rounded rect (r_tl=16, r_tr=0, r_br=16, r_bl=0)
+        StyledBox{
+            x: 10.0,
+            y: 10.0,
+            width: 60.0,
+            height: 44.0,
+            visible: true,
+            bg_r: 30,
+            bg_g: 160,
+            bg_b: 90,
+            bg_a: 255,
+            r_tl: 16.0,
+            r_tr: 0.0,
+            r_br: 16.0,
+            r_bl: 0.0,
+        },
+        // 2. SVG vector triangle path via Path2D.parseSvgPath
+        StyledBox{
+            x: 84.0,
+            y: 10.0,
+            width: 48.0,
+            height: 44.0,
+            visible: true,
+            bg_r: 220,
+            bg_g: 120,
+            bg_b: 20,
+            bg_a: 255,
+            svg_path_d: "M 0 40 L 24 0 L 48 40 Z",
+        },
+        // 3. Scaled RGBA image texture via Canvas2D.blitScaledRgba
+        StyledBox{
+            x: 148.0,
+            y: 10.0,
+            width: 40.0,
+            height: 40.0,
+            visible: true,
+            bg_a: 0,
+            image_rgba: tex_rgba[0..],
+            image_w: 2,
+            image_h: 2,
+        },
+        // 4. Gradient label text via blitAlphaMaskWithBrush (red -> blue horizontal gradient)
+        StyledBox{
+            x: 10.0,
+            y: 74.0,
+            width: 190.0,
+            height: 60.0,
+            visible: true,
+            bg_r: 12,
+            bg_g: 14,
+            bg_b: 18,
+            bg_a: 255,
+            gradient_end_r: 20,
+            gradient_end_g: 80,
+            gradient_end_b: 255,
+            gradient_end_a: 255,
+            label_text: "CAPSURF",
+            font_size: 28.0,
+            text_r: 255,
+            text_g: 40,
+            text_b: 40,
+            text_a: 255,
+            text_use_gradient: true,
+        },
+    ];
+
+    const rgba = renderStyledSceneToRgba(alloc, width, height, boxes[0..])?;
+    defer alloc.free(rgba);
+    expect_eq(rgba.len, (@as(usize, width) * @as(usize, height) * 4));
+
+    // Verify box 1 (roundedRect4): TL corner (11, 11) cut away (alpha == 0), TR sharp corner (68, 12) opaque
+    expect_eq(pixelAlpha(rgba, width, 11, 11), @as(u8, 0));
+    expect_eq(pixelAlpha(rgba, width, 68, 12), @as(u8, 255));
+    expect_eq(pixelAlpha(rgba, width, 40, 32), @as(u8, 255));
+
+    // Verify box 2 (SVG triangle): top-left outside triangle (86, 12) is blank, interior (108, 40) is opaque orange
+    expect_eq(pixelAlpha(rgba, width, 86, 12), @as(u8, 0));
+    expect_eq(pixelAlpha(rgba, width, 108, 40), @as(u8, 255));
+    expect_true(pixelChannel(rgba, width, 108, 40, 0) > 180);
+
+    // Verify box 3 (blitScaledRgba 2x2 texture scaled to 40x40 at 148,10)
+    // TL quadrant (152, 14) -> red; TR quadrant (182, 14) -> green; BL quadrant (152, 44) -> blue
+    expect_true(pixelChannel(rgba, width, 152, 14, 0) > 200);
+    expect_true(pixelChannel(rgba, width, 152, 14, 1) < 50);
+    expect_true(pixelChannel(rgba, width, 182, 14, 1) > 200);
+    expect_true(pixelChannel(rgba, width, 152, 44, 2) > 200);
+
+    // Verify box 4 (gradient text): scan left half vs right half of label area for reddish vs bluish glyph pixels
+    let left_red_hits: usize = 0;
+    let right_blue_hits: usize = 0;
+    let gy: u32 = 88;
+    while (gy < 120) : (gy += 1) {
+        let gx: u32 = 30;
+        while (gx < 85) : (gx += 1) {
+            const r = pixelChannel(rgba, width, gx, gy, 0);
+            const b = pixelChannel(rgba, width, gx, gy, 2);
+            if (r > 180 && r > b + 60) {
+                left_red_hits += 1;
+            }
+        }
+        let rx: u32 = 125;
+        while (rx < 185) : (rx += 1) {
+            const r = pixelChannel(rgba, width, rx, gy, 0);
+            const b = pixelChannel(rgba, width, rx, gy, 2);
+            if (b > 160 && b > r + 40) {
+                right_blue_hits += 1;
+            }
+        }
+    }
+    expect_true(left_red_hits > 0);
+    expect_true(right_blue_hits > 0);
+
+    // Verify end-to-end PNG output via cap:image
+    const png_bytes = renderStyledSceneToPng(alloc, width, height, boxes[0..])?;
+    defer alloc.free(png_bytes);
+    expect_true(png_bytes.len > 64);
+    expect_eq(png_bytes[0], @as(u8, 0x89));
+    expect_eq(png_bytes[1], @as(u8, 'P'));
+    expect_eq(png_bytes[2], @as(u8, 'N'));
+    expect_eq(png_bytes[3], @as(u8, 'G'));
+    if (hdr := Png.probe(png_bytes)) {
+        expect_eq(hdr.width, width);
+        expect_eq(hdr.height, height);
+    } else {
+        expect_true(false);
+    }
+}
+
 fn main() {
     test("gfx_pdf_bridge: anti-aliased RGBA box rendering via cap:gfx", () => {
         testRenderBoxesAntiAliasedRgba()?;
@@ -281,5 +421,8 @@ fn main() {
     });
     test("gfx_pdf_bridge: styled scene gradient+shadow+border+text RGBA & PNG via cap:gfx + cap:image", () => {
         testRenderStyledSceneRgbaAndPng()?;
+    });
+    test("gfx_pdf_bridge: roundedRect4 + SVG parseSvgPath + blitScaledRgba + gradient text PNG", () => {
+        testRenderAdvancedStyledFeatures()?;
     });
 }

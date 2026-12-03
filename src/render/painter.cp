@@ -24,7 +24,7 @@ import {
 import { Rect, LayoutTree } from "../layout/layout.cp";
 import { CssColor } from "cap:css";
 import { PngCodec } from "./png.cp";
-import { uncompress } from "cap:pack";
+import { Png } from "cap:image";
 import { getHostNowMs } from "../eval/host_clock.cp";
 
 @c {
@@ -2472,211 +2472,15 @@ fn loadBgPngBytesWithDoc(src: []const u8, doc_url: []const u8, out_buf: []u8): (
     return readWptAssetLocal(doc_url, t, out_buf);
 }
 
-fn readBeU32(b: []const u8, off: usize): u32 {
-    if (off + 4 > b.len) return 0;
-    return (@as(u32, b[off]) << 24) | (@as(u32, b[off + 1]) << 16) | (@as(u32, b[off + 2]) << 8) | @as(u32, b[off + 3]);
-}
-
-fn paethPredictor(a: i32, b: i32, c: i32): i32 {
-    const p = a + b - c;
-    const pa = if (p >= a) p - a else a - p;
-    const pb = if (p >= b) p - b else b - p;
-    const pc = if (p >= c) p - c else c - p;
-    if (pa <= pb && pa <= pc) return a;
-    if (pb <= pc) return b;
-    return c;
-}
-
 fn decodePngAnyToRgba(allocator: std.mem.Allocator, bytes: []const u8, out_w: *u32, out_h: *u32): ([]u8)? {
-    if (bytes.len < 33) return null;
-    if (bytes[0] != 0x89 || bytes[1] != 0x50 || bytes[2] != 0x4E || bytes[3] != 0x47 ||
-        bytes[4] != 0x0D || bytes[5] != 0x0A || bytes[6] != 0x1A || bytes[7] != 0x0A) {
-        return null;
+    if (img := Png.decode(bytes)) {
+        if (img.width == 0 || img.height == 0 || img.rgba.len == 0) return null;
+        const out_rgba = allocator.dupe(u8, img.rgba) catch return null;
+        out_w.* = img.width;
+        out_h.* = img.height;
+        return out_rgba;
     }
-    let width: u32 = 0;
-    let height: u32 = 0;
-    let bit_depth: u8 = 0;
-    let color_type: u8 = 0;
-    let total_idat: usize = 0;
-    let palette: [768]u8 = [0; 768];
-    let palette_entries: usize = 0;
-    let trns: [256]u8 = [255; 256];
-    let off: usize = 8;
-    while (off + 12 <= bytes.len) {
-        const clen = @as(usize, readBeU32(bytes, off));
-        const c0 = bytes[off + 4];
-        const c1 = bytes[off + 5];
-        const c2 = bytes[off + 6];
-        const c3 = bytes[off + 7];
-        if (c0 == 'I' && c1 == 'H' && c2 == 'D' && c3 == 'R' && clen >= 13 && off + 8 + 13 <= bytes.len) {
-            width = readBeU32(bytes, off + 8);
-            height = readBeU32(bytes, off + 12);
-            bit_depth = bytes[off + 16];
-            color_type = bytes[off + 17];
-        } else if (c0 == 'P' && c1 == 'L' && c2 == 'T' && c3 == 'E' && off + 8 + clen <= bytes.len) {
-            const copy_p = @min(clen, 768);
-            @memcpy(palette[0..copy_p], bytes[off + 8 .. off + 8 + copy_p]);
-            palette_entries = copy_p / 3;
-        } else if (c0 == 't' && c1 == 'R' && c2 == 'N' && c3 == 'S' && off + 8 + clen <= bytes.len) {
-            const copy_t = @min(clen, 256);
-            @memcpy(trns[0..copy_t], bytes[off + 8 .. off + 8 + copy_t]);
-        } else if (c0 == 'I' && c1 == 'D' && c2 == 'A' && c3 == 'T') {
-            total_idat += clen;
-        } else if (c0 == 'I' && c1 == 'E' && c2 == 'N' && c3 == 'D') {
-            break;
-        }
-        off += 12 + clen;
-    }
-    if (width == 0 || height == 0 || total_idat == 0) return null;
-    if (color_type == 3) {
-        if (bit_depth != 1 && bit_depth != 2 && bit_depth != 4 && bit_depth != 8) return null;
-        if (palette_entries == 0) return null;
-    } else if (bit_depth != 8) {
-        return null;
-    }
-    let bpp: usize = 0;
-    if (color_type == 6) {
-        bpp = 4;
-    } else if (color_type == 2) {
-        bpp = 3;
-    } else if (color_type == 0 || color_type == 3) {
-        bpp = 1;
-    } else if (color_type == 4) {
-        bpp = 2;
-    } else {
-        return null;
-    }
-
-    const idat_buf = allocator.alloc(u8, total_idat) catch return null;
-    defer allocator.free(idat_buf);
-    off = 8;
-    let idat_pos: usize = 0;
-    while (off + 12 <= bytes.len) {
-        const clen = @as(usize, readBeU32(bytes, off));
-        const c0 = bytes[off + 4];
-        const c1 = bytes[off + 5];
-        const c2 = bytes[off + 6];
-        const c3 = bytes[off + 7];
-        if (c0 == 'I' && c1 == 'D' && c2 == 'A' && c3 == 'T') {
-            const avail = if (off + 8 < bytes.len) @min(clen, bytes.len - (off + 8)) else 0;
-            const copy_n = @min(avail, total_idat - idat_pos);
-            if (copy_n > 0) {
-                @memcpy(idat_buf[idat_pos .. idat_pos + copy_n], bytes[off + 8 .. off + 8 + copy_n]);
-                idat_pos += copy_n;
-            }
-        } else if (c0 == 'I' && c1 == 'E' && c2 == 'N' && c3 == 'D') {
-            break;
-        }
-        off += 12 + clen;
-    }
-
-    const row_bytes = if (color_type == 3 && bit_depth < 8)
-        ((@as(usize, width) * @as(usize, bit_depth) + 7) / 8)
-    else
-        (@as(usize, width) * bpp);
-    const raw_len = @as(usize, height) * (row_bytes + 1);
-    const raw_buf = allocator.alloc(u8, raw_len) catch return null;
-    defer allocator.free(raw_buf);
-    let actual_len: usize = raw_len;
-    if (uncompress(raw_buf.ptr, &actual_len, idat_buf.ptr, idat_pos) != 0) return null;
-
-    let out_rgba = allocator.alloc(u8, @as(usize, width) * @as(usize, height) * 4) catch return null;
-    const prev_row_opt = allocator.alloc(u8, row_bytes) catch null;
-    if (prev_row_opt == null) {
-        allocator.free(out_rgba);
-        return null;
-    }
-    const prev_row = prev_row_opt.?;
-    defer allocator.free(prev_row);
-    @memset(prev_row, 0);
-    const curr_row_opt = allocator.alloc(u8, row_bytes) catch null;
-    if (curr_row_opt == null) {
-        allocator.free(out_rgba);
-        return null;
-    }
-    let curr_row = curr_row_opt.?;
-    defer allocator.free(curr_row);
-
-    let y: usize = 0;
-    let src_off: usize = 0;
-    while (y < @as(usize, height)) : (y += 1) {
-        if (src_off >= raw_buf.len) break;
-        const filt = raw_buf[src_off];
-        src_off += 1;
-        let x: usize = 0;
-        while (x < row_bytes) : (x += 1) {
-            const raw_v = @as(i32, raw_buf[src_off + x]);
-            const left = if (x >= bpp) @as(i32, curr_row[x - bpp]) else 0;
-            const up = @as(i32, prev_row[x]);
-            const up_left = if (x >= bpp) @as(i32, prev_row[x - bpp]) else 0;
-            const recon: i32 = if (filt == 0)
-                raw_v
-            else if (filt == 1)
-                raw_v + left
-            else if (filt == 2)
-                raw_v + up
-            else if (filt == 3)
-                raw_v + @divTrunc(left + up, 2)
-            else if (filt == 4)
-                raw_v + paethPredictor(left, up, up_left)
-            else
-                raw_v;
-            curr_row[x] = @as(u8, @intCast(recon & 0xFF));
-        }
-        src_off += row_bytes;
-        let px: usize = 0;
-        while (px < @as(usize, width)) : (px += 1) {
-            const d = (y * @as(usize, width) + px) * 4;
-            const s = px * bpp;
-            if (color_type == 6) {
-                out_rgba[d] = curr_row[s];
-                out_rgba[d + 1] = curr_row[s + 1];
-                out_rgba[d + 2] = curr_row[s + 2];
-                out_rgba[d + 3] = curr_row[s + 3];
-            } else if (color_type == 2) {
-                out_rgba[d] = curr_row[s];
-                out_rgba[d + 1] = curr_row[s + 1];
-                out_rgba[d + 2] = curr_row[s + 2];
-                out_rgba[d + 3] = 255;
-            } else if (color_type == 4) {
-                out_rgba[d] = curr_row[s];
-                out_rgba[d + 1] = curr_row[s];
-                out_rgba[d + 2] = curr_row[s];
-                out_rgba[d + 3] = curr_row[s + 1];
-            } else if (color_type == 3) {
-                let idx: usize = 0;
-                if (bit_depth == 8) {
-                    idx = @as(usize, curr_row[px]);
-                } else {
-                    const bd: usize = @as(usize, bit_depth);
-                    const per_byte = 8 / bd;
-                    const shift: u3 = @intCast((per_byte - 1 - (px % per_byte)) * bd);
-                    const mask: u8 = if (bit_depth == 1) 1 else if (bit_depth == 2) 3 else 15;
-                    idx = @as(usize, (curr_row[px / per_byte] >> shift) & mask);
-                }
-                if (idx < palette_entries) {
-                    out_rgba[d] = palette[idx * 3];
-                    out_rgba[d + 1] = palette[idx * 3 + 1];
-                    out_rgba[d + 2] = palette[idx * 3 + 2];
-                    out_rgba[d + 3] = trns[idx];
-                } else {
-                    out_rgba[d] = 0;
-                    out_rgba[d + 1] = 0;
-                    out_rgba[d + 2] = 0;
-                    out_rgba[d + 3] = 0;
-                }
-            } else {
-                out_rgba[d] = curr_row[s];
-                out_rgba[d + 1] = curr_row[s];
-                out_rgba[d + 2] = curr_row[s];
-                out_rgba[d + 3] = 255;
-            }
-        }
-        @memcpy(prev_row, curr_row);
-    }
-    out_w.* = width;
-    out_h.* = height;
-    return out_rgba;
+    return null;
 }
 
 fn computePlacedImageRect(
