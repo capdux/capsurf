@@ -519,3 +519,8 @@
 
 - **批量 `cpc brief` 同样强制前置 `ulimit -s unlimited`**：凡批量校验超过 5 个文件或含 `>1,500` 行大文件（如 `style.cp`、`grid.cp`）的 `cpc brief -n 8` 命令，必须统一前置 `ulimit -s unlimited &&`，根除 `cpc` 深层递归触发 exit 134 栈溢出导致的整批重跑。
 - **跨语言元编程/新语法迁移前置 20 行探针铁律（Probe-Before-Fanout）**：在派发多路子智能体批量迁移涉及新语法或元编程特性（如 `@[Copy, Clone, PartialEq, Eq, Debug, Hash]` 派生宏、泛型 `pub trait From<T>`、`@cfg(...)` 声明级条件编译）前，主智能体必须先在 `/data/dev/cp/temp/` 用 `<= 20` 行最小探针完整走通 `cpc brief` + `cap run`（重点覆盖 `enum`、含切片/可空字段的大 `struct`、与容器方法同名的形参卫生检查）；一次性捕获全部编译器边界并合批提单 `cp_agy`，避免子智能体大规模返工。
+
+### 11.39 3小时自进化固化：大文件并行移植 `let p = *arr[i]` 与显式 `@floatCast` 避雷 (2026-12-04 第18轮自进化)
+
+- **显式目标类型绑定 `@floatCast`**：在函数实参或数组字面量中直接写 `@floatCast(x)` 或 `@as(f32, @floatCast(x))` 易触发 Zig `ast-check` 报错 `@floatCast must have a known result type`；统一先绑定 `const v: f64 = @floatCast(x);` 或 `const v: f32 = @floatCast(x);` 再传参/入数组，一次过编。
+- **子智能体大模块交付前置 3 项借用检查**：向并行子智能体下发 `>1,500` 行新模块时，在 Prompt 明确要求：① 需就地修改的元素指针一律用 `let p = *arr.items[i];`（严禁 `const p = &arr.items[i];`）；② 需修改副本时构造新结构体字面量（严禁 `let out = _;` 后改字段）；③ 函数内会写入元素的切片形参统一声明为 `s: *[]T`（严禁 `s: []T`）。

@@ -5336,3 +5336,8 @@
 - `src/layout/table_layout.cp` (930 行): `moli-layout` Stage 3A，1:1 移植 CSS2.1 Table 自动/固定列宽、`colspan`/`rowspan` 占据矩阵、行高分配与 §17.6.2.1 `resolveCollapsedBorderConflict` 合并边框冲突裁决。
 - `src/layout/paint_list.cp` (1,595 行): `moli-layout` Stage 3B，1:1 移植 `computeStickyOffset`、视口剔除 `PaintCullRegion` 与 CSS2.1 附录 E 7 层堆叠上下文排序的 `buildPaintList` 绘制指令管线。
 - `test/unit/layout/test_moli_stage3.cp`: 一次通过 `cpc brief` 与外部 `cap run`（141 模块，**2/2 PASS，4.13s**）。
+
+## Phase 1073 (2026-12-04)
+- `src/layout/inline_ifc.cp` (4,018 行 / 3,314 纯代码): `moli-layout` 深度 1:1 补齐 Batch 1A，完整移植 `inline.rs` + `inline/numeric_reuse*` + `text.rs`（行盒、10 态 `vertical-align`、浮动避让、`<span>` 跨行切分、BiDi、`line-clamp`、双遍固有宽度与 LRU 缓存）。
+- `src/layout/projection.cp` (2,916 行 / 2,324 纯代码): `moli-layout` 深度 1:1 补齐 Batch 1B，完整移植 `projection*.rs` + `positioned.rs` + `overflow.rs` + `scrollbar.rs`（CSS2.1 绝对/相对定位求解、滚动条槽位、双溢出、`PaintSpace` 与全树视口投影）。
+- `test/unit/layout/test_moli_batch1.cp`: 2/2 PASS（959ms，132 模块）；同步完成 3h 自检 #18（`GEMINI.md` 11.39）。
