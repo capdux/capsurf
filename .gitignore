@@ -8,6 +8,7 @@ tmp/
 bin/
 bin_*/
 .cap/
+cap_modules/
 test/wpt/.wpt/
 test/pptr/.puppeteer/
 test/pw/.playwright/

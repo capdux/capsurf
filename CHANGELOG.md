@@ -5225,3 +5225,10 @@
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 实现同进程纯 CP WPT 运行器核心（内置轻量 `testharness.js` 垫片，支持文件级与 subtest 级统计）。
 - `src/net/http_cache.cp`, `test/unit/net/test_http_cache.cp`: 移植 Moli RFC 9111 HTTP Cache（`Cache-Control`、`ETag`/`Last-Modified`、304 刷新、字节预算 LRU 淘汰）。
 - `src/js/shim/{cssom.js,window.js,animations.js,canvas2d.js,element/forms/selection.js}`, `src/js/{runtime.js,runtime_source.cp}`: 补齐 `animation-range` 分层解析、`CSSAnimation.id`、`flood-opacity`/`filter`/`backdrop-filter`/`scroll-axis-lock`、`mask-mode`/`mask-clip`/`mask-origin`/`mask-image`/`mask-border-*` 校验与规范化、Canvas2D 非有限数守卫与 `getImageData`/`createImageData` 校验及 Selection `InvalidStateError` 名称修复。
+
+## Phase 1049 (2026-12-03)
+- `src/protocol/webdriver_adapter.cp`, `test/unit/protocol/test_webdriver_adapter.cp`: 新增挂载在原生 `PageActor` 之上的 WebDriver BiDi 与 WebDriver Classic 薄协议适配层（14 项端到端断言全绿）。
+- `src/storage/profile_store.cp`, `test/unit/storage/test_profile_store.cp`: 复用 CP 内置 `cap:sqlite`（WAL 模式 + LRU 语句缓存）实现按 Origin/Domain 隔离的持久化 `localStorage` 与 `cookies` 存储。
+- `src/render/parkable_image.cp`, `test/unit/render/test_parkable_image.cp`: 移植 Moli `moli-parkable-image`，使用纯 CP SIMD `cap:pack` (`Lz4Block`) 对未锁定 RGBA 图像按内存预算压缩停放与按需解包。
+- `cap.json`, `cap.lock`, `.gitignore`, `test/unit/integration/test_cp_ecosystem.cp`: 通过 `cap add` 引入 `cp_agy` 交付的 `taffy`、`html2md`、`web-streams`、`indexeddb`、`urlpattern` 5 个纯 CP 包，并验证 CapSurf 直调 `URLPattern` 与 `cap:url`（`parseDataUrl`/`isSameSite`/`registrableDomain`）。
+- `GEMINI.md`: 3h 定时自检固化第 11.33 节工程效率规范。

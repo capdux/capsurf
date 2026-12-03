@@ -480,3 +480,9 @@
 
 - **`edit_file` 通用 `Target` 后立即 `git diff` 复核**：当 `Target` 为常见短行（如 `if (normalizedPseudo) {`）时，同一文件可能存在多处命中；编辑后**必须立即用 `git diff -- <file>` 核对命中 hunk 数量与作用域**，防止在非目标函数插入引用未定义局部变量的语句导致 `batch10` 退化。
 - **批量 `cp_agy` 结单统一委派只读子智能体串行验收**：当积压多条 `cp_agy` 结单时，由 `CapFrom` 专项子智能体统一按 `GEMINI.md` 11.30 串行批量跑完最小复现与全量 `cap from` 对比后再统一 `ack`，避免主智能体陷入长时间单条验证循环。
+
+### 11.33 3小时自进化固化：纯 CP 独立单测秒级闭环与 `_ref/` 零重拉沉淀规范 (2026-12-03 第12轮自进化)
+
+- **新模块先走 `cap run` / `cap test -m` 秒级闭环，合批后再编 `bin_dev`**：独立纯 CP 单元测试仅需 `0.6s–1.2s`，而全量 `bin_dev` ReleaseFast 编译需 ~125s；开发新原生模块（`src/ax/`, `src/extract/`, `src/actor/`, `src/net/`, `src/render/`, `src/protocol/`, `src/storage/`）必须先用独立单测闭环验证全绿，多个模块合批后再执行唯一 1 次 `bin_dev` 构建与端到端实测。
+- **跨 AGY 生态沉淀直指本地 `_ref/` 零重拉**：向 `cp_agy` 提单沉淀通用纯 CP 包/标准库增强时，统一指明本地参考路径（如 `/data/dev/capsurf/_ref/moli`、`/data/dev/capsurf/vendor/taffy`）免去重复 clone，验收通过后用 `cap add <pkg>` 接入并在 `.gitignore` 保持 `_ref/` 与 `cap_modules/` 隔离。
+- **Zig 0.17 / CP 前置避雷**：`std.ArrayListUnmanaged(T)` 统一用 `.empty` 初始化（禁用 `.{}`）；本地文件读取优先用 POSIX `std.c.open`/`read`/`close` 规避 `std.fs` API 漂移；`@ptrCast` 必须包裹 `unsafe { ... }`。

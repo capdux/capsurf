@@ -1,5 +1,43 @@
 {
-  "version": "1",
-  "dependencies": {},
-  "dev_dependencies": {}
+  "version": "2",
+  "dependencies": {
+    "html2md": "latest",
+    "urlpattern": "latest",
+    "indexeddb": "latest",
+    "web-streams": "latest",
+    "taffy": "latest"
+  },
+  "dev_dependencies": {},
+  "packages": {
+    "html2md": {
+      "version": "0.1.0",
+      "spec": "latest",
+      "resolved": "local-pkg:/data/dev/cp/packages/html2md",
+      "integrity": "sha256-ca3c26ff11c78296a32f57969bea6d452f9ae88b26372ee600c837dbc053ca42"
+    },
+    "urlpattern": {
+      "version": "0.1.0",
+      "spec": "latest",
+      "resolved": "local-pkg:/data/dev/cp/packages/urlpattern",
+      "integrity": "sha256-352ac3ed84bb409674676f105430161f00c6c591b92042b3c4c079c2e2fd9ad8"
+    },
+    "indexeddb": {
+      "version": "0.1.0",
+      "spec": "latest",
+      "resolved": "local-pkg:/data/dev/cp/packages/indexeddb",
+      "integrity": "sha256-31477f3370d6bcace902c1eb85b46aa271fd7922b140fa4ba0625fe48aee0832"
+    },
+    "web-streams": {
+      "version": "0.1.0",
+      "spec": "latest",
+      "resolved": "local-pkg:/data/dev/cp/packages/web-streams",
+      "integrity": "sha256-7f0a2f02c8da2e994df453638f697e9157ea7f3ac0b27954612b6993e7124bc5"
+    },
+    "taffy": {
+      "version": "0.1.0",
+      "spec": "latest",
+      "resolved": "local-pkg:/data/dev/cp/packages/taffy",
+      "integrity": "sha256-b8a54d00411f005f18c9818eb83f11a26aa1baf224d5bc7e6d292bdda7f96766"
+    }
+  }
 }

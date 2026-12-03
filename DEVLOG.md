@@ -4088,3 +4088,8 @@
 - **Structure first, Pixels on demand**：在 `PageActor` 中实现 `OutputFence` 代际栅栏与 `LayoutPolicy.mock / on_demand` 分离；`semantic_tree_text` 与 `markdown` 直接读取活 Arena DOM，零布局/光栅化开销；几何查询按需触发一次 `Cascade + LayoutTree` 并冻结为不可变 `FrozenLayoutSnapshot` 复用。
 - **Beam 同进程 Actor 协议**：采用零拷贝 CP `union(enum) PageCommand / PageReply / PageEvent` 替代内部 JSON/CLI 通信，CDP、WebDriver BiDi/Classic 与 CLI 全部作为薄适配层复用同一内核。
 - **CP 生态复用**：图片探测与 PNG 编解码接入 CP 内置 `cap:image`；向 `cp_agy` 提单沉淀 `@cap/taffy`、`@cap/html2md`、`@cap/web-streams`、`@cap/indexeddb`、`@cap/urlpattern` 与 `cap:gfx`/`cap:pdf` 增强，直接复用本地 `/data/dev/capsurf/_ref/moli` 与 `vendor/taffy`。
+
+## Phase 1049 (2026-12-03): WebDriver BiDi/Classic 适配、SQLite Profile 存储、ParkableImage 与 CP Moli 生态接入
+- **薄协议适配统一内核**：`webdriver_adapter.cp` 直接把 W3C WebDriver BiDi（`session.*`、`browsingContext.*`、`capsurf.dump`）与 Classic（`/status`、`/session`、`/title`、`/source`）映射到 `PageActor.handleCommand`，与 Beam Actor 邮箱、CDP、CLI 共享同一套 DOM/语义树/按需布局内核。
+- **百万 Agent 内存治理**：`parkable_image.cp` 采用纯 CP SIMD `Lz4Block`（规避 Debug 模式 `libz-ng` 初始化风险），在保持零 C-FFI 的同时对闲置图像实现 ~3.4x 压缩停放。
+- **CP 生态 6 包全绿验收接入**：`taffy`、`html2md`、`web-streams`、`indexeddb`、`urlpattern` 及增强后的 `cap:url`/`cap:gfx`/`cap:pdf` 已全部通过本地测试并接入 `cap.json`，为后续替换手写布局/渲染/WebAPI 垫片铺平道路。
