@@ -16392,6 +16392,15 @@
     CSSStyleRule.prototype = Object.create(CSSGroupingRule.prototype);
     CSSStyleRule.prototype.constructor = CSSStyleRule;
     Object.setPrototypeOf(CSSStyleRule, CSSGroupingRule);
+    Object.defineProperty(CSSStyleRule.prototype, "styleMap", {
+      get: function () {
+        if (!this._styleMap && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_makeStylePropertyMap === "function") {
+          this._styleMap = globalThis.__capsurf_makeStylePropertyMap(this.style);
+        }
+        return this._styleMap;
+      },
+      configurable: true,
+    });
     Object.defineProperty(CSSStyleRule.prototype, "selectorText", {
       get: function () { return this._selectorText || ""; },
       set: function (val) {
@@ -75008,7 +75017,10 @@
           if (fastShape !== null) return fastShape;
         }
         const nativeVal = tryNativeComputedProp(p);
-        if (nativeVal !== null) return nativeVal;
+        if (nativeVal !== null) {
+          if (nativeVal === "first baseline" && (pLow === "align-content" || pLow === "align-items" || pLow === "align-self" || pLow === "justify-items" || pLow === "justify-self")) return "baseline";
+          return nativeVal;
+        }
         if (computedMap === null) {
           const fastAlign = tryFastAlignComputed(pLow);
           if (fastAlign !== null) return fastAlign;
@@ -75105,7 +75117,10 @@
               if (nf !== null) return nf;
             } else {
               const nv = tryNativeComputedProp(prop);
-              if (nv !== null) return nv;
+              if (nv !== null) {
+                if (nv === "first baseline" && (prop === "alignContent" || prop === "alignItems" || prop === "alignSelf" || prop === "justifyItems" || prop === "justifySelf" || prop === "align-content" || prop === "align-items" || prop === "align-self" || prop === "justify-items" || prop === "justify-self")) return "baseline";
+                return nv;
+              }
             }
             if (computedMap === null) {
               const kebab = prop.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase()).toLowerCase();
@@ -75247,9 +75262,19 @@
         const val = s.slice(idx + 1).trim();
         if (!prop || !val) return [];
         if (val.indexOf(";") >= 0 || /!important\s*$/i.test(val)) return [];
-        if (!prop.startsWith("--") && !/^[a-z][a-z0-9-]*$/.test(prop)) return [];
+        if (!prop.startsWith("--")) {
+          if (!/^[a-z-][a-z0-9-]*$/.test(prop)) return [];
+          const shMap = typeof globalThis !== "undefined" ? globalThis.__capsurf_shorthandLonghands : null;
+          const isKnownProp = STANDARD_COMPUTED_LONGHAND_SET.has(prop) ||
+            KNOWN_COMPUTED_SHORTHAND_SET.has(prop) ||
+            (shMap && Object.prototype.hasOwnProperty.call(shMap, prop));
+          if (!isKnownProp) return [];
+        }
         const low = val.toLowerCase();
-        if (CSS_WIDE_KW.has(low) || /^var\(/.test(low)) return [[prop, val]];
+        if (CSS_WIDE_KW.has(low) || /^var\(/i.test(low)) return [[prop, val]];
+        if (!prop.startsWith("--") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isValidCssValue === "function") {
+          if (!globalThis.__capsurf_isValidCssValue(prop, val)) return [];
+        }
         if (prop === "direction") {
           return (low === "ltr" || low === "rtl") ? [[prop, low]] : [];
         }
@@ -75651,7 +75676,10 @@
 
   class CSSNumericValue extends CSSStyleValue {
     static parse(cssText) {
-      const text = String(cssText);
+      const text = String(cssText).trim();
+      if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) {
+        return new CSSUnitValue(Number(text), "number");
+      }
       const parsed = typedValueFromDto(callTypedParser("parseTypedNumericValue", text));
       if (!(parsed instanceof CSSNumericValue)) {
         throw new DOMException("Invalid CSS numeric value", "SyntaxError");
@@ -77784,15 +77812,26 @@
   function assertSupportedProperty(property) {
     if (property.startsWith("--"))
       return;
+    if (!property || !/^[a-z-][a-z0-9-]*$/i.test(property)) {
+      throw new TypeError(`Unsupported property: ${property}`);
+    }
     let supported = supportedPropertyCache.get(property);
     if (supported === undefined) {
       const canon = opts && typeof opts.canonicalizeInlineStyle === "function" ? opts.canonicalizeInlineStyle : null;
-      if (!canon)
+      if (canon) {
+        try {
+          supported = canon(`${property}: initial`).length > 0;
+        } catch {
+          supported = false;
+        }
+      } else if (typeof CSS !== "undefined" && typeof CSS.supports === "function") {
+        try {
+          supported = CSS.supports(property, "initial");
+        } catch {
+          supported = false;
+        }
+      } else {
         return;
-      try {
-        supported = canon(`${property}: initial`).length > 0;
-      } catch {
-        supported = false;
       }
       supportedPropertyCache.set(property, supported);
     }
@@ -77925,6 +77964,10 @@
         const fallback = match[2] == null ? null : new CSSUnparsedValue([match[2]]);
         return new CSSUnparsedValue([new CSSVariableReferenceValue(match[1], fallback)]);
       }
+    }
+    const shMap = typeof globalThis !== "undefined" ? globalThis.__capsurf_shorthandLonghands : null;
+    if (shMap && Object.prototype.hasOwnProperty.call(shMap, property)) {
+      return new CSSStyleValue(text);
     }
     const typed = reifyTypedList(property, text);
     if (typed?.length === 1)
@@ -78291,6 +78334,9 @@
   }
   function makeStylePropertyMap(declaration) {
     return new StylePropertyMap(() => declaration);
+  }
+  if (typeof globalThis !== "undefined") {
+    globalThis.__capsurf_makeStylePropertyMap = makeStylePropertyMap;
   }
   function makeComputedStyleMap(element, getComputedStyle, specified) {
     const map = new StylePropertyMapReadOnly(() => (

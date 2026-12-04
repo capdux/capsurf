@@ -11032,6 +11032,15 @@
   CSSStyleRule.prototype = Object.create(CSSGroupingRule.prototype);
   CSSStyleRule.prototype.constructor = CSSStyleRule;
   Object.setPrototypeOf(CSSStyleRule, CSSGroupingRule);
+  Object.defineProperty(CSSStyleRule.prototype, "styleMap", {
+    get: function () {
+      if (!this._styleMap && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_makeStylePropertyMap === "function") {
+        this._styleMap = globalThis.__capsurf_makeStylePropertyMap(this.style);
+      }
+      return this._styleMap;
+    },
+    configurable: true,
+  });
   Object.defineProperty(CSSStyleRule.prototype, "selectorText", {
     get: function () { return this._selectorText || ""; },
     set: function (val) {

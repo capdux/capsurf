@@ -1,12 +1,12 @@
 # CapSurf 测试计划与测试结果统计总表 (`test/stats.md`)
 
-> 更新时间：2026-12-05 07:49（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
+> 更新时间：2026-12-05 08:50（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
 
 ---
 
-## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1152）
+## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1153）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（33 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（35 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -42,6 +42,8 @@
 | `/css/css-masking/parsing/` | **28/28 (474/474)** | Phase 1150 |
 | `/css/css-overscroll-behavior/` | **2/2 (23/23)** | Phase 1152 |
 | `/css/css-content/` | **9/9 (210/210)** | Phase 1152 |
+| `/css/css-view-transitions/` | **9/9 (753/753)** | Phase 1153 |
+| `/css/css-gaps/` | **32/32 (314/314)** | Phase 1153 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -67,6 +69,7 @@
 | `/css/css-grid/grid-model/` (55 全量) | **39/55 (101/162, 70.9%)** | 固有尺寸 / percentage gutter |
 | `/dom/nodes/` (247 非超时) | **172/247 (8,268/10,753, 69.6%)** | `DOMException` / `DocumentType` |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
+| `/css/css-typed-om/` (256 全量) | **195/256 (6,447/6,956, 76.2%)** | Phase 1153 补全 `CSSStyleRule.styleMap`、`canonicalizeInlineStyle` 校验、shorthand `CSSStyleValue` 与 `CSSNumericValue.parse`（+27 文件 / +160 子测） |
 | `/dom/ranges/` (32 非超时) | **21/32 (35,633/35,899, 99.3% 子测)** | `cloneContents`/`deleteContents` 边界 |
 | `/dom/abort/` (7 全量) | **5/7 (35/37, 71.4%)** | Phase 1149 修复 `AbortSignal.any()` 源信号扁平化与 `_abort` 先标后派发；余 `AbortSignal.any.html` (2s timeout) / `abort-signal-timeout` |
 | `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |

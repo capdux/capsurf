@@ -5675,3 +5675,7 @@
 - `src/js/shim/{window,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 祖先 `content` 替换宽高返回 `auto`、`gap` 简写折叠，`/css/css-content/` **9/9 (100%, 210/210)**。
 - `src/css/cascade.cp`, `src/layout/{moli_adapter,taffy_driver}.cp`, `taffy/src/{style,block,grid}.cp`: `justify-items: initial` 继承 `legacy`、Block `align-content` `baseline`/`safe`/`unsafe` 与 Grid 负空间 `unsafe` 对齐，`/css/css-align/` 升至 **114/119 (2,862/2,867)**。
 - `test/stats.md`: 登记第 32、33 个 100% 全绿目录 `/css/css-overscroll-behavior/` 与 `/css/css-content/`。
+
+## [Phase 1153] css-view-transitions 9/9 + css-gaps 32/32 (100%, 35 个全绿目录) + css-typed-om 195/256 (+27)
+- `src/js/shim/{window,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全 `CSSStyleRule.styleMap`、`canonicalizeInlineStyle` 校验、shorthand `CSSStyleValue` 与 `CSSNumericValue.parse`，`/css/css-typed-om/` 升至 **195/256 (+27 文件 / +160 子测, 6,447/6,956)**。
+- `test/stats.md`: 登记第 34、35 个 100% 全绿目录 `/css/css-view-transitions/` 与 `/css/css-gaps/`，同步 `/css/css-typed-om/` 最新实测。
