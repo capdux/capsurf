@@ -3825,13 +3825,15 @@ function installWindow(global) {
   if (typeof globalThis !== "undefined") globalThis.ScreenOrientation = ScreenOrientation;
 
   const _screenObj = Object.create(typeof EventTarget !== "undefined" ? EventTarget.prototype : Object.prototype);
-  _screenObj.width = 1920;
-  _screenObj.height = 1080;
-  _screenObj.availWidth = 1920;
-  _screenObj.availHeight = 1080;
-  _screenObj.colorDepth = 24;
-  _screenObj.pixelDepth = 24;
-  _screenObj.orientation = _screenOrientationInstance;
+  Object.defineProperties(_screenObj, {
+    width: { get: function () { return 1920; }, enumerable: true, configurable: true },
+    height: { get: function () { return 1080; }, enumerable: true, configurable: true },
+    availWidth: { get: function () { return 1920; }, enumerable: true, configurable: true },
+    availHeight: { get: function () { return 1080; }, enumerable: true, configurable: true },
+    colorDepth: { get: function () { return 24; }, enumerable: true, configurable: true },
+    pixelDepth: { get: function () { return 24; }, enumerable: true, configurable: true },
+    orientation: { get: function () { return _screenOrientationInstance; }, enumerable: true, configurable: true },
+  });
   global.screen = _screenObj;
 
   // 5. Performance & Timers

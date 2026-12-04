@@ -130,6 +130,32 @@ pub struct ResolvedClipShape {
         }
         return true;
     }
+
+    fn coverage(x: i32, y: i32): f32 {
+        const fx = @as(f32, @floatFromInt(x)) + 0.5;
+        const fy = @as(f32, @floatFromInt(y)) + 0.5;
+        if (_.kind == ClipPathKind.Circle) {
+            if (_.rx <= 0.0) return 0.0;
+            const dx = fx - _.cx;
+            const dy = fy - _.cy;
+            const out_dist = @sqrt(dx * dx + dy * dy) - _.rx;
+            return std.math.clamp(0.5 - out_dist, 0.0, 1.0);
+        }
+        if (_.kind == ClipPathKind.Ellipse) {
+            if (_.rx <= 0.0 || _.ry <= 0.0) return 0.0;
+            const nx = (fx - _.cx) / _.rx;
+            const ny = (fy - _.cy) / _.ry;
+            const len = @sqrt(nx * nx + ny * ny);
+            if (len <= 0.0) return 1.0;
+            const gx = nx / _.rx;
+            const gy = ny / _.ry;
+            const g = @sqrt(gx * gx + gy * gy);
+            if (g <= 0.0) return 1.0;
+            const out_dist = (len - 1.0) * len / g;
+            return std.math.clamp(0.5 - out_dist, 0.0, 1.0);
+        }
+        return if (_.contains(x, y)) 1.0 else 0.0;
+    }
 }
 
 fn resolveClipShape(cp: ClipPath, r: Rect, font_size_px: f32, vw: f32, vh: f32): ResolvedClipShape {
@@ -531,22 +557,39 @@ pub struct Canvas {
         return true;
     }
 
+    fn clipCoverage(x: i32, y: i32): f32 {
+        if (_.clip_shape_depth == 0) return 1.0;
+        let cov: f32 = 1.0;
+        let i: usize = 0;
+        while (i < _.clip_shape_depth) : (i += 1) {
+            cov *= _.clip_shapes[i].coverage(x, y);
+            if (cov <= 0.0) return 0.0;
+        }
+        return cov;
+    }
+
     fn blendPixel(*_, x: i32, y: i32, src: CssColor) {
         if (x < 0 || y < 0 || x >= @as(i32, _.width) || y >= @as(i32, _.height) || src.a == 0) {
             return;
         }
-        if (_.clip_shape_depth > 0 && !_.passesClipShapes(x, y)) {
-            return;
+        let eff_a: u8 = src.a;
+        if (_.clip_shape_depth > 0) {
+            const cov = _.clipCoverage(x, y);
+            if (cov <= 0.0) return;
+            if (cov < 1.0) {
+                eff_a = @as(u8, @intFromFloat(@as(f32, @floatFromInt(src.a)) * cov));
+                if (eff_a == 0) return;
+            }
         }
         const idx = (@as(usize, @intCast(y)) * @as(usize, _.width) + @as(usize, @intCast(x))) * 4;
-        if (src.a == 255) {
+        if (eff_a == 255) {
             _.pixels[idx] = src.r;
             _.pixels[idx + 1] = src.g;
             _.pixels[idx + 2] = src.b;
             _.pixels[idx + 3] = 255;
             return;
         }
-        const a = @as(u32, src.a);
+        const a = @as(u32, eff_a);
         const inv_a = 255 - a;
         const dst_a = @as(u32, _.pixels[idx + 3]);
         const out_a = a + (dst_a * inv_a) / 255;

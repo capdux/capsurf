@@ -23963,7 +23963,7 @@
           aPos = 1;
         } else {
           const nsEnd = consumeSelectorIdent(inner, 0);
-          if (nsEnd > 0 && nsEnd < inner.length && inner[nsEnd] === "|") {
+          if (nsEnd > 0 && nsEnd < inner.length && inner[nsEnd] === "|" && inner[nsEnd + 1] !== "=") {
             attrPrefix = inner.slice(0, nsEnd + 1);
             aPos = nsEnd + 1;
           }
@@ -24409,7 +24409,7 @@
         return null;
       }
       const docForId = this.nodeType === 9 ? this : (this.ownerDocument || null);
-      if ((eff.includes(":checked") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
+      if ((eff.includes(":checked") || eff.includes(":valid") || eff.includes(":invalid") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
            /:(?:is|where)\(/i.test(eff) ||
            (docForId && docForId._capsurfIdDirty && eff.includes("#")) ||
            (eff.includes("[") && (eff.includes("\\") || eff.includes("\0") || /[^\x00-\x7f]/.test(eff))) ||
@@ -24440,7 +24440,7 @@
         return new NodeList([]);
       }
       const docForId = this.nodeType === 9 ? this : (this.ownerDocument || null);
-      if ((eff.includes(":checked") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
+      if ((eff.includes(":checked") || eff.includes(":valid") || eff.includes(":invalid") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
            /:(?:is|where)\(/i.test(eff) ||
            (docForId && docForId._capsurfIdDirty && eff.includes("#")) ||
            (eff.includes("[") && (eff.includes("\\") || eff.includes("\0") || /[^\x00-\x7f]/.test(eff))) ||
@@ -24470,6 +24470,47 @@
       }
       return new NodeList(list);
     };
+  }
+
+  function getElementValidityState(el) {
+    if (!el || el.nodeType !== 1) return "none";
+    const tag = String(el.localName || el.tagName || "").toLowerCase();
+    if (tag === "fieldset" || tag === "form") {
+      const stack = [];
+      let c = el.firstElementChild;
+      while (c) {
+        stack.push(c);
+        c = c.nextElementSibling;
+      }
+      while (stack.length > 0) {
+        const cur = stack.pop();
+        const cTag = String(cur.localName || cur.tagName || "").toLowerCase();
+        if (cTag !== "fieldset" && cTag !== "form" && getElementValidityState(cur) === "invalid") {
+          return "invalid";
+        }
+        let ch = cur.firstElementChild;
+        while (ch) {
+          stack.push(ch);
+          ch = ch.nextElementSibling;
+        }
+      }
+      if (tag === "form" && el.elements) {
+        for (let k = 0; k < el.elements.length; k++) {
+          const ctrl = el.elements[k];
+          if (ctrl && getElementValidityState(ctrl) === "invalid") return "invalid";
+        }
+      }
+      return "valid";
+    }
+    if (tag === "input" || tag === "select" || tag === "textarea" || tag === "button" || tag === "output" ||
+        (typeof el.willValidate === "boolean" && el.validity && typeof el.validity.valid === "boolean")) {
+      if (el.willValidate === false) return "none";
+      if (el.validity && typeof el.validity.valid === "boolean") {
+        return el.validity.valid ? "valid" : "invalid";
+      }
+      return "valid";
+    }
+    return "none";
   }
 
   function matchesCompoundSelector(el, compound, scopeRoot, nsMap) {
@@ -24603,6 +24644,11 @@
         }
         const pseudo = s.slice(start, i).toLowerCase();
         if (pseudo === ":checked") { if (!el.checked && !(String(el.tagName || "").toUpperCase() === "OPTION" && el.selected)) return false; }
+        else if (pseudo === ":valid" || pseudo === ":invalid") {
+          const vState = getElementValidityState(el);
+          if (pseudo === ":valid" && vState !== "valid") return false;
+          if (pseudo === ":invalid" && vState !== "invalid") return false;
+        }
         else if (pseudo === ":popover-open") { if (!el._popoverOpen) return false; }
         else if (pseudo === ":disabled") {
           if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isElementDisabled === "function") {
@@ -28020,7 +28066,7 @@
           const rootNode = typeof this.getRootNode === "function" ? this.getRootNode() : null;
           if (!(rootNode && rootNode.host) &&
               !(s.includes("[") && (s.includes("\\") || s.includes("\0") || /[^\x00-\x7f]/.test(s))) &&
-              !/:(?:is|where|has|not|scope|defined|state|dir|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(s)) {
+              !/:(?:is|where|has|not|scope|defined|state|dir|valid|invalid|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(s)) {
             return false;
           }
         } catch (e) {
@@ -28324,12 +28370,16 @@
 
     Object.defineProperty(proto, "scrollTop", {
       get: function () {
+        const doc = this.ownerDocument;
+        if (!doc || !doc.defaultView) return 0;
         if (this === document.documentElement) {
           return (typeof window !== "undefined" && (window.scrollY || window.pageYOffset)) || this._scrollTop || 0;
         }
         return this._scrollTop || 0;
       },
       set: function (v) {
+        const doc = this.ownerDocument;
+        if (!doc || !doc.defaultView) return;
         const num = Number(v) || 0;
         let target = Math.max(0, num);
         const sh = this.scrollHeight;
@@ -28352,12 +28402,16 @@
 
     Object.defineProperty(proto, "scrollLeft", {
       get: function () {
+        const doc = this.ownerDocument;
+        if (!doc || !doc.defaultView) return 0;
         if (this === document.documentElement) {
           return (typeof window !== "undefined" && (window.scrollX || window.pageXOffset)) || this._scrollLeft || 0;
         }
         return this._scrollLeft || 0;
       },
       set: function (v) {
+        const doc = this.ownerDocument;
+        if (!doc || !doc.defaultView) return;
         const num = Number(v) || 0;
         let target = Math.max(0, num);
         const sw = this.scrollWidth;
@@ -58257,13 +58311,15 @@
     if (typeof globalThis !== "undefined") globalThis.ScreenOrientation = ScreenOrientation;
 
     const _screenObj = Object.create(typeof EventTarget !== "undefined" ? EventTarget.prototype : Object.prototype);
-    _screenObj.width = 1920;
-    _screenObj.height = 1080;
-    _screenObj.availWidth = 1920;
-    _screenObj.availHeight = 1080;
-    _screenObj.colorDepth = 24;
-    _screenObj.pixelDepth = 24;
-    _screenObj.orientation = _screenOrientationInstance;
+    Object.defineProperties(_screenObj, {
+      width: { get: function () { return 1920; }, enumerable: true, configurable: true },
+      height: { get: function () { return 1080; }, enumerable: true, configurable: true },
+      availWidth: { get: function () { return 1920; }, enumerable: true, configurable: true },
+      availHeight: { get: function () { return 1080; }, enumerable: true, configurable: true },
+      colorDepth: { get: function () { return 24; }, enumerable: true, configurable: true },
+      pixelDepth: { get: function () { return 24; }, enumerable: true, configurable: true },
+      orientation: { get: function () { return _screenOrientationInstance; }, enumerable: true, configurable: true },
+    });
     global.screen = _screenObj;
 
     // 5. Performance & Timers

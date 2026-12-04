@@ -2607,7 +2607,7 @@ function installElementExtensions(proto) {
         const rootNode = typeof this.getRootNode === "function" ? this.getRootNode() : null;
         if (!(rootNode && rootNode.host) &&
             !(s.includes("[") && (s.includes("\\") || s.includes("\0") || /[^\x00-\x7f]/.test(s))) &&
-            !/:(?:is|where|has|not|scope|defined|state|dir|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(s)) {
+            !/:(?:is|where|has|not|scope|defined|state|dir|valid|invalid|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(s)) {
           return false;
         }
       } catch (e) {
@@ -2911,12 +2911,16 @@ function installElementExtensions(proto) {
 
   Object.defineProperty(proto, "scrollTop", {
     get: function () {
+      const doc = this.ownerDocument;
+      if (!doc || !doc.defaultView) return 0;
       if (this === document.documentElement) {
         return (typeof window !== "undefined" && (window.scrollY || window.pageYOffset)) || this._scrollTop || 0;
       }
       return this._scrollTop || 0;
     },
     set: function (v) {
+      const doc = this.ownerDocument;
+      if (!doc || !doc.defaultView) return;
       const num = Number(v) || 0;
       let target = Math.max(0, num);
       const sh = this.scrollHeight;
@@ -2939,12 +2943,16 @@ function installElementExtensions(proto) {
 
   Object.defineProperty(proto, "scrollLeft", {
     get: function () {
+      const doc = this.ownerDocument;
+      if (!doc || !doc.defaultView) return 0;
       if (this === document.documentElement) {
         return (typeof window !== "undefined" && (window.scrollX || window.pageXOffset)) || this._scrollLeft || 0;
       }
       return this._scrollLeft || 0;
     },
     set: function (v) {
+      const doc = this.ownerDocument;
+      if (!doc || !doc.defaultView) return;
       const num = Number(v) || 0;
       let target = Math.max(0, num);
       const sw = this.scrollWidth;

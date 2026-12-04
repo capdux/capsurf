@@ -5464,3 +5464,7 @@
 ## [Phase 1100] clip-path 几何裁剪栈 (8/8 PASS) + CSSOM 77/117 PASS
 - `src/css/cascade.cp`, `src/render/painter.cp`, `test/unit/render/test_box_shadow_and_clip.cp`: 支持 `clip-path: circle()/ellipse()/polygon()` 解析与 8 层像素裁剪栈（**8/8 PASS**，`clip-path/` 18/58 耗时 0.99s）。
 - `src/js/shim/{window,cssom,element/*}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复非替换行内宽高、`removeProperty("all")` 与 `<link>` disabled/rel 同步，`/css/cssom/` **77/117 PASS**。
+
+## [Phase 1101] clip-path SDF 抗锯齿 & 命中裁剪 (clip-path 32/58, +14 PASS) + 选择器/screen 只读
+- `src/render/painter.cp`, `src/js/dom_binding.cp`: `circle/ellipse` SDF 抗锯齿覆盖率 + `elementFromPoint` `clip-path` 命中裁剪，`/css/css-masking/clip-path/` `18/58 -> 32/58`（0.96s）。
+- `src/js/shim/{selector,element/element,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `[att|=val]`、`:valid/:invalid` 与 `window.screen` 只读，`Element-closest` 等 5/6 PASS（76/77 子测）。

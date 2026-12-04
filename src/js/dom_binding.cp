@@ -87,6 +87,8 @@ import {
     BorderCollapse,
     LengthPercentageOrAuto,
     IntrinsicSizeKeyword,
+    ClipPathKind,
+    ClipRadiusKind,
     PROP_JUSTIFY_CONTENT,
     PROP_ALIGN_ITEMS,
 } from "../css/cascade.cp";
@@ -3266,6 +3268,117 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
     return obj;
 }
 
+fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32, vh: f32): bool {
+    if (st.clip_path_inset.has_clip) {
+        const cp = st.clip_path_inset;
+        const t_px = cp.top.resolvePx(r.height, st.font_size_px, 16.0, vw, vh);
+        const r_px = cp.right.resolvePx(r.width, st.font_size_px, 16.0, vw, vh);
+        const b_px = cp.bottom.resolvePx(r.height, st.font_size_px, 16.0, vw, vh);
+        const l_px = cp.left.resolvePx(r.width, st.font_size_px, 16.0, vw, vh);
+        if (px < r.x + l_px || px >= r.x + r.width - r_px || py < r.y + t_px || py >= r.y + r.height - b_px) {
+            return false;
+        }
+    }
+    if (st.clip_path.kind == ClipPathKind.Circle) {
+        const lcx = st.clip_path.cx.resolvePx(r.width, st.font_size_px, 16.0, vw, vh);
+        const lcy = st.clip_path.cy.resolvePx(r.height, st.font_size_px, 16.0, vw, vh);
+        const cx = r.x + lcx;
+        const cy = r.y + lcy;
+        const dx_l = @abs(lcx);
+        const dx_r = @abs(r.width - lcx);
+        const dy_t = @abs(lcy);
+        const dy_b = @abs(r.height - lcy);
+        let rad: f32 = 0.0;
+        if (st.clip_path.rx.kind == ClipRadiusKind.ClosestSide) {
+            rad = @min(@min(dx_l, dx_r), @min(dy_t, dy_b));
+        } else if (st.clip_path.rx.kind == ClipRadiusKind.FarthestSide) {
+            rad = @max(@max(dx_l, dx_r), @max(dy_t, dy_b));
+        } else {
+            const diag_ref = @sqrt(r.width * r.width + r.height * r.height) / @sqrt(@as(f32, 2.0));
+            rad = @max(0.0, st.clip_path.rx.value.resolvePx(diag_ref, st.font_size_px, 16.0, vw, vh));
+        }
+        if (rad <= 0.0) return false;
+        const dx = px - cx;
+        const dy = py - cy;
+        if (dx * dx + dy * dy > rad * rad) return false;
+    } else if (st.clip_path.kind == ClipPathKind.Ellipse) {
+        const lcx = st.clip_path.cx.resolvePx(r.width, st.font_size_px, 16.0, vw, vh);
+        const lcy = st.clip_path.cy.resolvePx(r.height, st.font_size_px, 16.0, vw, vh);
+        const cx = r.x + lcx;
+        const cy = r.y + lcy;
+        const dx_l = @abs(lcx);
+        const dx_r = @abs(r.width - lcx);
+        const dy_t = @abs(lcy);
+        const dy_b = @abs(r.height - lcy);
+        let rx: f32 = 0.0;
+        let ry: f32 = 0.0;
+        if (st.clip_path.rx.kind == ClipRadiusKind.ClosestSide) {
+            rx = @min(dx_l, dx_r);
+        } else if (st.clip_path.rx.kind == ClipRadiusKind.FarthestSide) {
+            rx = @max(dx_l, dx_r);
+        } else {
+            rx = @max(0.0, st.clip_path.rx.value.resolvePx(r.width, st.font_size_px, 16.0, vw, vh));
+        }
+        if (st.clip_path.ry.kind == ClipRadiusKind.ClosestSide) {
+            ry = @min(dy_t, dy_b);
+        } else if (st.clip_path.ry.kind == ClipRadiusKind.FarthestSide) {
+            ry = @max(dy_t, dy_b);
+        } else {
+            ry = @max(0.0, st.clip_path.ry.value.resolvePx(r.height, st.font_size_px, 16.0, vw, vh));
+        }
+        if (rx <= 0.0 || ry <= 0.0) return false;
+        const nx = (px - cx) / rx;
+        const ny = (py - cy) / ry;
+        if (nx * nx + ny * ny > 1.0) return false;
+    } else if (st.clip_path.kind == ClipPathKind.Polygon) {
+        const cnt = @min(@as(usize, st.clip_path.point_count), 32);
+        if (cnt < 3) return false;
+        if (st.clip_path.fill_rule_evenodd) {
+            let inside = false;
+            let i: usize = 0;
+            let j: usize = cnt - 1;
+            while (i < cnt) : (i += 1) {
+                const xi = r.x + st.clip_path.points[i].x.resolvePx(r.width, st.font_size_px, 16.0, vw, vh);
+                const yi = r.y + st.clip_path.points[i].y.resolvePx(r.height, st.font_size_px, 16.0, vw, vh);
+                const xj = r.x + st.clip_path.points[j].x.resolvePx(r.width, st.font_size_px, 16.0, vw, vh);
+                const yj = r.y + st.clip_path.points[j].y.resolvePx(r.height, st.font_size_px, 16.0, vw, vh);
+                if ((yi > py) != (yj > py)) {
+                    const intersect_x = xj + (py - yj) * (xi - xj) / (yi - yj);
+                    if (px < intersect_x) {
+                        inside = !inside;
+                    }
+                }
+                j = i;
+            }
+            if (!inside) return false;
+        } else {
+            let winding: i32 = 0;
+            let i: usize = 0;
+            let j: usize = cnt - 1;
+            while (i < cnt) : (i += 1) {
+                const xj = r.x + st.clip_path.points[j].x.resolvePx(r.width, st.font_size_px, 16.0, vw, vh);
+                const yj = r.y + st.clip_path.points[j].y.resolvePx(r.height, st.font_size_px, 16.0, vw, vh);
+                const xi = r.x + st.clip_path.points[i].x.resolvePx(r.width, st.font_size_px, 16.0, vw, vh);
+                const yi = r.y + st.clip_path.points[i].y.resolvePx(r.height, st.font_size_px, 16.0, vw, vh);
+                if (yj <= py) {
+                    if (yi > py) {
+                        const cross = (xi - xj) * (py - yj) - (px - xj) * (yi - yj);
+                        if (cross > 0.0) winding += 1;
+                    }
+                } else {
+                    if (yi <= py) {
+                        const cross = (xi - xj) * (py - yj) - (px - xj) * (yi - yj);
+                        if (cross < 0.0) winding -= 1;
+                    }
+                }
+                j = i;
+            }
+            if (winding == 0) return false;
+        }
+    }
+    return true;
+}
+
 @c fn js_document_element_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsNull();
@@ -3325,6 +3438,11 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
             const info = computeViewportRect(ctx, dom_ctx, lt, node_id, false);
             const r = info.rect;
             if (px < @floor(r.x) || px >= @ceil(r.x + r.width) || py < @floor(r.y) || py >= @ceil(r.y + r.height)) continue;
+            if (cs_slice := dom_ctx.cached_styles) {
+                if (nid < cs_slice.len) {
+                    if (!pointInsideNodeClipPath(cs_slice[nid], r, px, py, lt.viewport_width, lt.viewport_height)) continue;
+                }
+            }
 
             // Build ancestor chain (from root down to node_id) for overflow clipping & stacking context
             let chain: [64]NodeId = [NULL_NODE; 64];
@@ -3361,6 +3479,19 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                         if (px < ar.x || px >= ar.x + ar.width || py < ar.y || py >= ar.y + ar.height) {
                             clipped = true;
                             break;
+                        }
+                    }
+                    if (cs_slice := dom_ctx.cached_styles) {
+                        const anc_idx = @as(usize, anc);
+                        if (anc_idx < cs_slice.len) {
+                            const anc_st = cs_slice[anc_idx];
+                            if (anc_st.clip_path_inset.has_clip || anc_st.clip_path.kind != ClipPathKind.None) {
+                                const ar_cp = computeViewportRect(ctx, dom_ctx, lt, anc, false).rect;
+                                if (!pointInsideNodeClipPath(anc_st, ar_cp, px, py, lt.viewport_width, lt.viewport_height)) {
+                                    clipped = true;
+                                    break;
+                                }
+                            }
                         }
                     }
                 }
