@@ -5460,3 +5460,7 @@
 ## [Phase 1099] CSSRule 继承链 + external_css 无污染持久化 (cssom 75/117, 布局 78/78 100%)
 - `src/js/shim/{cssom,element/*,selector}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全 `CSSRule` 构造器继承链、同源/`data:` `cssRules` 放行与 `HTMLLinkElement.disabled` 同步。
 - `src/js/dom_binding.cp`, `src/eval/wpt_native_runner.cp`: 新增 `JsDomContext.external_css` 持久化外部 `<link>` CSS，`/css/cssom/` 75/117 PASS 且 `css-flexbox/abspos` 28/28 保持 100%。
+
+## [Phase 1100] clip-path 几何裁剪栈 (8/8 PASS) + CSSOM 77/117 PASS
+- `src/css/cascade.cp`, `src/render/painter.cp`, `test/unit/render/test_box_shadow_and_clip.cp`: 支持 `clip-path: circle()/ellipse()/polygon()` 解析与 8 层像素裁剪栈（**8/8 PASS**，`clip-path/` 18/58 耗时 0.99s）。
+- `src/js/shim/{window,cssom,element/*}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复非替换行内宽高、`removeProperty("all")` 与 `<link>` disabled/rel 同步，`/css/cssom/` **77/117 PASS**。

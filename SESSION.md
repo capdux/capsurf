@@ -9011,3 +9011,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/shim/{cssom,element/html-classes,element/element,selector}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补齐 16 个 `CSSRule` 子类构造器继承链、同源/`data:text/css` `cssRules` 放行、`HTMLLinkElement.disabled` 同步、移除 `sel` 未定义错误、非 ASCII 属性选择器回退。
   - `src/js/dom_binding.cp` + `src/eval/wpt_native_runner.cp`：新增 `JsDomContext.external_css` 供重排期间无 DOM 污染持久供稿，修复 `.css` 本地加载与 `alternate`/`disabled` 过滤（`test_wpt_native_runner.cp` **10/10 PASS**、`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 验收：`/css/cssom/` **72 -> 75/117 PASS**（12.50s），`css-sizing` (32/32) + `css-tables` (18/18) + `css-flexbox/abspos` (28/28) 合计 **78/78 (413/413) 100% PASS**。
+
+- **[2026-12-04 Phase 1100]** `clip-path` (`circle`/`ellipse`/`polygon`) 光栅化裁剪 + `cssom` 77/117 PASS：
+  - `src/css/cascade.cp` + `src/render/painter.cp` + `test/unit/render/test_box_shadow_and_clip.cp`：扩展 `ClipPath`（`Circle`/`Ellipse`/`Polygon`）与 `Canvas` 8 层几何裁剪栈（`nonzero`/`evenodd`、`closest-side`/`farthest-side`），`test_box_shadow_and_clip.cp` 升至 **8/8 PASS**；零 CDP 16 线程直跑 `/css/css-masking/clip-path/`（58 项）仅 **0.99s**，**18/58 PASS**。
+  - `src/js/shim/{window,cssom,element/html-classes,element/element}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复非替换行内 `width/height` 百分比保留、`removeProperty("all")`、`HTMLLinkElement.disabled` 断连持久化及 `<link>` 属性动态加载；`/css/cssom/` 升至 **77/117 PASS**（14.16s），78 项布局基准保持 **78/78 (413/413) 100% PASS**。

@@ -11946,6 +11946,19 @@ function installWindow(global) {
     }
 
     // Resolve width for elements with a box (except non-replaced inline)
+    if (isNonReplacedInline && !isInsideReplacedContent) {
+      const inlineBoxProps = ["width", "height", "block-size", "inline-size"];
+      for (let bi = 0; bi < inlineBoxProps.length; bi++) {
+        const bp = inlineBoxProps[bi];
+        const bv = computedMap.get(bp);
+        if (bv && bv !== "auto" && bv !== "none" && !bv.includes("%")) {
+          const px = evalCssLengthExpr(bv, null, fontSize);
+          if (px !== null && isFinite(px)) {
+            computedMap.set(bp, formatCssPx(Math.max(0, px)));
+          }
+        }
+      }
+    }
     if (!isNonReplacedInline && !isInsideReplacedContent) {
       const isReplacedImg = String(element.tagName || element.localName || "").toLowerCase() === "img";
       const wRaw = (computedMap.get("width") || "").trim().toLowerCase();
@@ -15497,6 +15510,16 @@ function installWindow(global) {
         const elDisp = globalThis.__capsurf_get_computed_prop(nid, "display");
         if (elDisp === "none" || (elDisp === "contents" && element !== (element.ownerDocument && element.ownerDocument.documentElement))) {
           return null;
+        }
+        if (elDisp === "inline" && /^(?:width|height|block-size|inline-size)$/.test(kebabProp)) {
+          const elTag = String(element.localName || element.tagName || "").toLowerCase();
+          if (!REPLACED_INLINE_TAGS.has(elTag)) {
+            const elFloat = (globalThis.__capsurf_get_computed_prop(nid, "float") || "none").trim().toLowerCase();
+            const elPos = (globalThis.__capsurf_get_computed_prop(nid, "position") || "static").trim().toLowerCase();
+            if (elFloat === "none" && elPos !== "absolute" && elPos !== "fixed") {
+              return null;
+            }
+          }
         }
       }
       if (kebabProp === "display") {

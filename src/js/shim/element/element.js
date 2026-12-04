@@ -1711,6 +1711,10 @@ function installElementExtensions(proto) {
     if (key === "slot" && this.parentNode && this.parentNode._shadowRoot && typeof global.__capsurf_scheduleSlotChange === "function") {
       global.__capsurf_scheduleSlotChange(this.parentNode);
     }
+    if ((key === "rel" || key === "href") && (this.tagName || "").toLowerCase() === "link" && this.isConnected &&
+        typeof globalThis !== "undefined" && typeof globalThis.__capsurf_triggerLinkLoad === "function") {
+      globalThis.__capsurf_triggerLinkLoad(this);
+    }
   };
   markNative(proto.setAttribute, "setAttribute");
 

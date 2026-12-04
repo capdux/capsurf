@@ -461,6 +461,40 @@ pub struct ClipPathInset {
     left: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
 }
 
+pub enum ClipPathKind {
+    None,
+    Circle,
+    Ellipse,
+    Polygon,
+}
+
+pub enum ClipRadiusKind {
+    ClosestSide,
+    FarthestSide,
+    Length,
+}
+
+pub struct ClipRadius {
+    kind: ClipRadiusKind = ClipRadiusKind.ClosestSide;
+    value: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
+}
+
+pub struct ClipPolygonPoint {
+    x: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
+    y: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
+}
+
+pub struct ClipPath {
+    kind: ClipPathKind = ClipPathKind.None;
+    cx: LengthPercentageOrAuto = LengthPercentageOrAuto { is_auto: false, length: CssLength { value: 50.0, unit: CssUnit.Percent } };
+    cy: LengthPercentageOrAuto = LengthPercentageOrAuto { is_auto: false, length: CssLength { value: 50.0, unit: CssUnit.Percent } };
+    rx: ClipRadius = ClipRadius{};
+    ry: ClipRadius = ClipRadius{};
+    fill_rule_evenodd: bool = false;
+    point_count: u8 = 0;
+    points: [32]ClipPolygonPoint = [ClipPolygonPoint{}; 32];
+}
+
 pub struct CssBoxShadow {
     has_shadow: bool = false;
     inset: bool = false;
@@ -2521,6 +2555,7 @@ pub struct ComputedStyle {
 
     legacy_clip: LegacyClipRect = LegacyClipRect{};
     clip_path_inset: ClipPathInset = ClipPathInset{};
+    clip_path: ClipPath = ClipPath{};
     box_shadow: CssBoxShadow = CssBoxShadow{};
 
     top: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
@@ -4363,18 +4398,20 @@ pub struct ComputedStyle {
         }
         if (std.ascii.eqlIgnoreCase(name, "clip-path")) {
             if (_.tryClaimSlot(PROP_CLIP_PATH, weight)) {
+                _.clip_path_inset = ClipPathInset{};
+                _.clip_path = ClipPath{};
                 const s = std.mem.trim(u8, val, " \t\r\n");
                 if (std.ascii.eqlIgnoreCase(s, "none")) {
-                    _.clip_path_inset = ClipPathInset{};
+                    // Already cleared above
                 } else if (std.ascii.startsWithIgnoreCase(s, "inset(")) {
-                    if (close_idx := std.mem.lastIndexOfScalar(u8, s, ')')) {
+                    if (close_idx := findClipClosingParen(s, 5)) {
                         if (close_idx > 6) {
                             const inner = s[6..close_idx];
                             let args: [4]LengthPercentageOrAuto = [LengthPercentageOrAuto.zeroPx(); 4];
                             let cnt: usize = 0;
-                            let it = std.mem.tokenizeAny(u8, inner, " \t\r\n");
+                            let pos: usize = 0;
                             while (cnt < 4) {
-                                const tok_opt = it.next();
+                                const tok_opt = nextCssValueToken(inner, &pos);
                                 if (tok_opt == null) break;
                                 if (std.ascii.eqlIgnoreCase(tok_opt.?, "round")) break;
                                 if (lpa := LengthPercentageOrAuto.parse(tok_opt.?)) {
@@ -4395,6 +4432,27 @@ pub struct ComputedStyle {
                                     left: l,
                                 };
                             }
+                        }
+                    }
+                } else if (std.ascii.startsWithIgnoreCase(s, "circle(")) {
+                    if (close_idx := findClipClosingParen(s, 6)) {
+                        const inner = s[7..close_idx];
+                        if (cp := parseClipCircle(inner)) {
+                            _.clip_path = cp;
+                        }
+                    }
+                } else if (std.ascii.startsWithIgnoreCase(s, "ellipse(")) {
+                    if (close_idx := findClipClosingParen(s, 7)) {
+                        const inner = s[8..close_idx];
+                        if (cp := parseClipEllipse(inner)) {
+                            _.clip_path = cp;
+                        }
+                    }
+                } else if (std.ascii.startsWithIgnoreCase(s, "polygon(")) {
+                    if (close_idx := findClipClosingParen(s, 7)) {
+                        const inner = s[8..close_idx];
+                        if (cp := parseClipPolygon(inner)) {
+                            _.clip_path = cp;
                         }
                     }
                 }
@@ -5928,6 +5986,233 @@ pub struct ComputedStyle {
             }
         }
     }
+}
+
+fn findClipClosingParen(s: []const u8, open_idx: usize): usize? {
+    if (open_idx >= s.len || s[open_idx] != '(') return null;
+    let depth: i32 = 1;
+    let i = open_idx + 1;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '(') {
+            depth += 1;
+        } else if (s[i] == ')') {
+            depth -= 1;
+            if (depth == 0) return i;
+        }
+    }
+    return null;
+}
+
+fn parseClipRadius(tok: []const u8): ClipRadius? {
+    if (std.ascii.eqlIgnoreCase(tok, "closest-side")) {
+        return ClipRadius { kind: ClipRadiusKind.ClosestSide };
+    }
+    if (std.ascii.eqlIgnoreCase(tok, "farthest-side")) {
+        return ClipRadius { kind: ClipRadiusKind.FarthestSide };
+    }
+    if (lpa := LengthPercentageOrAuto.parse(tok)) {
+        return ClipRadius { kind: ClipRadiusKind.Length, value: lpa };
+    }
+    return null;
+}
+
+fn parseClipPosToken(tok: []const u8): LengthPercentageOrAuto? {
+    if (std.ascii.eqlIgnoreCase(tok, "center")) {
+        return LengthPercentageOrAuto { is_auto: false, length: CssLength { value: 50.0, unit: CssUnit.Percent } };
+    }
+    if (std.ascii.eqlIgnoreCase(tok, "left") || std.ascii.eqlIgnoreCase(tok, "top")) {
+        return LengthPercentageOrAuto { is_auto: false, length: CssLength { value: 0.0, unit: CssUnit.Percent } };
+    }
+    if (std.ascii.eqlIgnoreCase(tok, "right") || std.ascii.eqlIgnoreCase(tok, "bottom")) {
+        return LengthPercentageOrAuto { is_auto: false, length: CssLength { value: 100.0, unit: CssUnit.Percent } };
+    }
+    return LengthPercentageOrAuto.parse(tok);
+}
+
+fn isVerticalPosKeyword(tok: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(tok, "top") || std.ascii.eqlIgnoreCase(tok, "bottom");
+}
+
+fn isHorizontalPosKeyword(tok: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(tok, "left") || std.ascii.eqlIgnoreCase(tok, "right");
+}
+
+fn parseClipPosition(tok0: []const u8, tok1: []const u8, count: usize, out_cx: *LengthPercentageOrAuto, out_cy: *LengthPercentageOrAuto): bool {
+    const fifty = LengthPercentageOrAuto { is_auto: false, length: CssLength { value: 50.0, unit: CssUnit.Percent } };
+    if (count == 0) {
+        out_cx.* = fifty;
+        out_cy.* = fifty;
+        return true;
+    }
+    if (count == 1) {
+        if (v := parseClipPosToken(tok0)) {
+            if (isVerticalPosKeyword(tok0)) {
+                out_cx.* = fifty;
+                out_cy.* = v;
+            } else {
+                out_cx.* = v;
+                out_cy.* = fifty;
+            }
+            return true;
+        }
+        return false;
+    }
+    const v0 = parseClipPosToken(tok0);
+    const v1 = parseClipPosToken(tok1);
+    if (v0 == null || v1 == null) return false;
+    if (isVerticalPosKeyword(tok0) || isHorizontalPosKeyword(tok1)) {
+        out_cx.* = v1.?;
+        out_cy.* = v0.?;
+    } else {
+        out_cx.* = v0.?;
+        out_cy.* = v1.?;
+    }
+    return true;
+}
+
+fn parseClipCircle(inner: []const u8): ClipPath? {
+    let rad_toks: [2][]const u8 = ["", ""];
+    let rad_cnt: usize = 0;
+    let pos_toks: [2][]const u8 = ["", ""];
+    let pos_cnt: usize = 0;
+    let seen_at = false;
+    let pos: usize = 0;
+    while (tok := nextCssValueToken(inner, &pos)) {
+        if (std.ascii.eqlIgnoreCase(tok, "at")) {
+            if (seen_at) return null;
+            seen_at = true;
+            continue;
+        }
+        if (!seen_at) {
+            if (rad_cnt >= 1) return null;
+            rad_toks[rad_cnt] = tok;
+            rad_cnt += 1;
+        } else {
+            if (pos_cnt >= 2) return null;
+            pos_toks[pos_cnt] = tok;
+            pos_cnt += 1;
+        }
+    }
+    if (seen_at && pos_cnt == 0) return null;
+    let rx = ClipRadius { kind: ClipRadiusKind.ClosestSide };
+    if (rad_cnt == 1) {
+        if (parsed_r := parseClipRadius(rad_toks[0])) {
+            rx = parsed_r;
+        } else {
+            return null;
+        }
+    }
+    let cx = LengthPercentageOrAuto.zeroPx();
+    let cy = LengthPercentageOrAuto.zeroPx();
+    if (!parseClipPosition(pos_toks[0], pos_toks[1], pos_cnt, &cx, &cy)) return null;
+    return ClipPath {
+        kind: ClipPathKind.Circle,
+        cx: cx,
+        cy: cy,
+        rx: rx,
+        ry: rx,
+    };
+}
+
+fn parseClipEllipse(inner: []const u8): ClipPath? {
+    let rad_toks: [2][]const u8 = ["", ""];
+    let rad_cnt: usize = 0;
+    let pos_toks: [2][]const u8 = ["", ""];
+    let pos_cnt: usize = 0;
+    let seen_at = false;
+    let pos: usize = 0;
+    while (tok := nextCssValueToken(inner, &pos)) {
+        if (std.ascii.eqlIgnoreCase(tok, "at")) {
+            if (seen_at) return null;
+            seen_at = true;
+            continue;
+        }
+        if (!seen_at) {
+            if (rad_cnt >= 2) return null;
+            rad_toks[rad_cnt] = tok;
+            rad_cnt += 1;
+        } else {
+            if (pos_cnt >= 2) return null;
+            pos_toks[pos_cnt] = tok;
+            pos_cnt += 1;
+        }
+    }
+    if (seen_at && pos_cnt == 0) return null;
+    if (rad_cnt == 1) return null;
+    let rx = ClipRadius { kind: ClipRadiusKind.ClosestSide };
+    let ry = ClipRadius { kind: ClipRadiusKind.ClosestSide };
+    if (rad_cnt == 2) {
+        const prx = parseClipRadius(rad_toks[0]);
+        const pry = parseClipRadius(rad_toks[1]);
+        if (prx == null || pry == null) return null;
+        rx = prx.?;
+        ry = pry.?;
+    }
+    let cx = LengthPercentageOrAuto.zeroPx();
+    let cy = LengthPercentageOrAuto.zeroPx();
+    if (!parseClipPosition(pos_toks[0], pos_toks[1], pos_cnt, &cx, &cy)) return null;
+    return ClipPath {
+        kind: ClipPathKind.Ellipse,
+        cx: cx,
+        cy: cy,
+        rx: rx,
+        ry: ry,
+    };
+}
+
+fn parseClipPolygon(inner: []const u8): ClipPath? {
+    let cp = ClipPath {
+        kind: ClipPathKind.Polygon,
+    };
+    let i: usize = 0;
+    let seg_start: usize = 0;
+    let depth: i32 = 0;
+    let seg_idx: usize = 0;
+    while (i <= inner.len) : (i += 1) {
+        const at_end = (i == inner.len);
+        let is_comma = false;
+        if (!at_end) {
+            const c = inner[i];
+            if (c == '(') { depth += 1; }
+            else if (c == ')' && depth > 0) { depth -= 1; }
+            else if (c == ',' && depth == 0) { is_comma = true; }
+        }
+        if (at_end || is_comma) {
+            const seg = std.mem.trim(u8, inner[seg_start..i], " \t\r\n");
+            seg_start = i + 1;
+            if (seg_idx == 0) {
+                if (std.ascii.eqlIgnoreCase(seg, "evenodd")) {
+                    cp.fill_rule_evenodd = true;
+                    seg_idx += 1;
+                    continue;
+                }
+                if (std.ascii.eqlIgnoreCase(seg, "nonzero")) {
+                    cp.fill_rule_evenodd = false;
+                    seg_idx += 1;
+                    continue;
+                }
+            }
+            seg_idx += 1;
+            if (seg.len == 0) return null;
+            let pos: usize = 0;
+            const tx = nextCssValueToken(seg, &pos);
+            const ty = nextCssValueToken(seg, &pos);
+            const extra = nextCssValueToken(seg, &pos);
+            if (tx == null || ty == null || extra != null) return null;
+            const px = LengthPercentageOrAuto.parse(tx.?);
+            const py = LengthPercentageOrAuto.parse(ty.?);
+            if (px == null || py == null) return null;
+            if (cp.point_count < 32) {
+                cp.points[@as(usize, cp.point_count)] = ClipPolygonPoint {
+                    x: px.?,
+                    y: py.?,
+                };
+                cp.point_count += 1;
+            }
+        }
+    }
+    if (cp.point_count == 0) return null;
+    return cp;
 }
 
 pub struct StyleRuleEntry {

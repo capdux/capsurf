@@ -10237,6 +10237,26 @@
       let key = p.startsWith("--") ? p : p.toLowerCase();
       if (Object.prototype.hasOwnProperty.call(LEGACY_NAME_ALIASES, key)) key = LEGACY_NAME_ALIASES[key];
       let prev = "";
+      if (key === "all") {
+        if (data.has("all")) {
+          prev = data.get("all").value;
+          data.delete("all");
+        }
+        const toDelete = [];
+        for (const k of data.keys()) {
+          if (!k.startsWith("--") && k !== "direction" && k !== "unicode-bidi") {
+            toDelete.push(k);
+          }
+        }
+        for (let i = 0; i < toDelete.length; i++) {
+          const dk = toDelete[i];
+          if (!prev) prev = data.get(dk).value;
+          data.delete(dk);
+        }
+        authoredOrder = authoredOrder.filter((k) => k.startsWith("--") || k === "direction" || k === "unicode-bidi");
+        notify();
+        return prev;
+      }
       if (data.has(key)) {
         prev = data.get(key).value;
         data.delete(key);
@@ -12529,6 +12549,13 @@
       configurable: true,
     });
   });
+  function detachStyleSheet(sheet) {
+    if (!sheet) return;
+    const st = getSheetSt(sheet);
+    st.ownerNode = null;
+  }
+  global.__capsurf_detachStyleSheet = detachStyleSheet;
+  if (typeof globalThis !== "undefined") globalThis.__capsurf_detachStyleSheet = detachStyleSheet;
 
   ["_constructed", "_baseURL", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
     Object.defineProperty(CSSStyleSheet.prototype, prop, {

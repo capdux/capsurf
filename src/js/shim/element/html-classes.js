@@ -1235,7 +1235,9 @@ function installHtmlClasses(global) {
         if (this.setAttribute) this.setAttribute("disabled", "");
         this._explicitlyEnabled = false;
         if (this._sheet) {
-          this._sheet.ownerNode = null;
+          if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_detachStyleSheet === "function") {
+            globalThis.__capsurf_detachStyleSheet(this._sheet);
+          }
           this._sheet._ownerNode = null;
           this._sheet = null;
         }
@@ -1243,9 +1245,9 @@ function installHtmlClasses(global) {
           globalThis.__capsurf_syncAdoptedAndInvalidate(this.ownerDocument || null);
         }
       } else {
+        this._explicitlyEnabled = true;
         if (!this.hasAttribute || !this.hasAttribute("disabled")) return;
         this.removeAttribute("disabled");
-        this._explicitlyEnabled = true;
         if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAdoptedAndInvalidate === "function") {
           globalThis.__capsurf_syncAdoptedAndInvalidate(this.ownerDocument || null);
         }

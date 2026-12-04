@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CornerShape, Visibility, BgGradientKind, BackgroundClip, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CornerShape, Visibility, BgGradientKind, BackgroundClip, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -60,6 +60,136 @@ pub struct ClipRect {
             y1: @min(_.y1, other.y1),
         };
     }
+}
+
+pub struct ResolvedClipShape {
+    kind: ClipPathKind = ClipPathKind.None;
+    cx: f32 = 0.0;
+    cy: f32 = 0.0;
+    rx: f32 = 0.0;
+    ry: f32 = 0.0;
+    fill_rule_evenodd: bool = false;
+    point_count: usize = 0;
+    px: [32]f32 = [0.0; 32];
+    py: [32]f32 = [0.0; 32];
+
+    fn contains(x: i32, y: i32): bool {
+        const fx = @as(f32, @floatFromInt(x)) + 0.5;
+        const fy = @as(f32, @floatFromInt(y)) + 0.5;
+        if (_.kind == ClipPathKind.Circle || _.kind == ClipPathKind.Ellipse) {
+            if (_.rx <= 0.0 || _.ry <= 0.0) return false;
+            const dx = (fx - _.cx) / _.rx;
+            const dy = (fy - _.cy) / _.ry;
+            return (dx * dx + dy * dy) <= 1.0;
+        }
+        if (_.kind == ClipPathKind.Polygon) {
+            const count = _.point_count;
+            if (count < 3) return false;
+            if (_.fill_rule_evenodd) {
+                let inside = false;
+                let i: usize = 0;
+                let j: usize = count - 1;
+                while (i < count) : (i += 1) {
+                    const xi = _.px[i];
+                    const yi = _.py[i];
+                    const xj = _.px[j];
+                    const yj = _.py[j];
+                    if ((yi > fy) != (yj > fy)) {
+                        const intersect_x = xj + (fy - yj) * (xi - xj) / (yi - yj);
+                        if (fx < intersect_x) {
+                            inside = !inside;
+                        }
+                    }
+                    j = i;
+                }
+                return inside;
+            } else {
+                let winding: i32 = 0;
+                let i: usize = 0;
+                let j: usize = count - 1;
+                while (i < count) : (i += 1) {
+                    const xj = _.px[j];
+                    const yj = _.py[j];
+                    const xi = _.px[i];
+                    const yi = _.py[i];
+                    if (yj <= fy) {
+                        if (yi > fy) {
+                            const cross = (xi - xj) * (fy - yj) - (fx - xj) * (yi - yj);
+                            if (cross > 0.0) winding += 1;
+                        }
+                    } else {
+                        if (yi <= fy) {
+                            const cross = (xi - xj) * (fy - yj) - (fx - xj) * (yi - yj);
+                            if (cross < 0.0) winding -= 1;
+                        }
+                    }
+                    j = i;
+                }
+                return winding != 0;
+            }
+        }
+        return true;
+    }
+}
+
+fn resolveClipShape(cp: ClipPath, r: Rect, font_size_px: f32, vw: f32, vh: f32): ResolvedClipShape {
+    let out = ResolvedClipShape {
+        kind: cp.kind,
+        fill_rule_evenodd: cp.fill_rule_evenodd,
+    };
+    if (cp.kind == ClipPathKind.Circle) {
+        const lcx = cp.cx.resolvePx(r.width, font_size_px, 16.0, vw, vh);
+        const lcy = cp.cy.resolvePx(r.height, font_size_px, 16.0, vw, vh);
+        out.cx = r.x + lcx;
+        out.cy = r.y + lcy;
+        const dx_l = @abs(lcx);
+        const dx_r = @abs(r.width - lcx);
+        const dy_t = @abs(lcy);
+        const dy_b = @abs(r.height - lcy);
+        let rad: f32 = 0.0;
+        if (cp.rx.kind == ClipRadiusKind.ClosestSide) {
+            rad = @min(@min(dx_l, dx_r), @min(dy_t, dy_b));
+        } else if (cp.rx.kind == ClipRadiusKind.FarthestSide) {
+            rad = @max(@max(dx_l, dx_r), @max(dy_t, dy_b));
+        } else {
+            const diag_ref = @sqrt(r.width * r.width + r.height * r.height) / @sqrt(@as(f32, 2.0));
+            rad = @max(0.0, cp.rx.value.resolvePx(diag_ref, font_size_px, 16.0, vw, vh));
+        }
+        out.rx = rad;
+        out.ry = rad;
+    } else if (cp.kind == ClipPathKind.Ellipse) {
+        const lcx = cp.cx.resolvePx(r.width, font_size_px, 16.0, vw, vh);
+        const lcy = cp.cy.resolvePx(r.height, font_size_px, 16.0, vw, vh);
+        out.cx = r.x + lcx;
+        out.cy = r.y + lcy;
+        const dx_l = @abs(lcx);
+        const dx_r = @abs(r.width - lcx);
+        const dy_t = @abs(lcy);
+        const dy_b = @abs(r.height - lcy);
+        if (cp.rx.kind == ClipRadiusKind.ClosestSide) {
+            out.rx = @min(dx_l, dx_r);
+        } else if (cp.rx.kind == ClipRadiusKind.FarthestSide) {
+            out.rx = @max(dx_l, dx_r);
+        } else {
+            out.rx = @max(0.0, cp.rx.value.resolvePx(r.width, font_size_px, 16.0, vw, vh));
+        }
+        if (cp.ry.kind == ClipRadiusKind.ClosestSide) {
+            out.ry = @min(dy_t, dy_b);
+        } else if (cp.ry.kind == ClipRadiusKind.FarthestSide) {
+            out.ry = @max(dy_t, dy_b);
+        } else {
+            out.ry = @max(0.0, cp.ry.value.resolvePx(r.height, font_size_px, 16.0, vw, vh));
+        }
+    } else if (cp.kind == ClipPathKind.Polygon) {
+        const cnt = @min(@as(usize, cp.point_count), 32);
+        out.point_count = cnt;
+        let i: usize = 0;
+        while (i < cnt) : (i += 1) {
+            out.px[i] = r.x + cp.points[i].x.resolvePx(r.width, font_size_px, 16.0, vw, vh);
+            out.py[i] = r.y + cp.points[i].y.resolvePx(r.height, font_size_px, 16.0, vw, vh);
+        }
+    }
+    return out;
 }
 
 pub struct CanvasBitmap {
@@ -346,6 +476,8 @@ pub struct Canvas {
     height: u32;
     pixels: []u8;
     allocator: std.mem.Allocator;
+    clip_shapes: [8]ResolvedClipShape = [ResolvedClipShape{}; 8];
+    clip_shape_depth: usize = 0;
 
     static fn init(allocator: std.mem.Allocator, width: u32, height: u32, bg: CssColor): Canvas! {
         const byte_len = @as(usize, width) * @as(usize, height) * 4;
@@ -377,8 +509,33 @@ pub struct Canvas {
         return CssColor.rgba(_.pixels[idx], _.pixels[idx + 1], _.pixels[idx + 2], _.pixels[idx + 3]);
     }
 
+    fn pushClipShape(*_, shape: ResolvedClipShape) {
+        if (_.clip_shape_depth < 8) {
+            _.clip_shapes[_.clip_shape_depth] = shape;
+            _.clip_shape_depth += 1;
+        }
+    }
+
+    fn popClipShape(*_) {
+        if (_.clip_shape_depth > 0) {
+            _.clip_shape_depth -= 1;
+        }
+    }
+
+    fn passesClipShapes(x: i32, y: i32): bool {
+        if (_.clip_shape_depth == 0) return true;
+        let i: usize = 0;
+        while (i < _.clip_shape_depth) : (i += 1) {
+            if (!_.clip_shapes[i].contains(x, y)) return false;
+        }
+        return true;
+    }
+
     fn blendPixel(*_, x: i32, y: i32, src: CssColor) {
         if (x < 0 || y < 0 || x >= @as(i32, _.width) || y >= @as(i32, _.height) || src.a == 0) {
+            return;
+        }
+        if (_.clip_shape_depth > 0 && !_.passesClipShapes(x, y)) {
             return;
         }
         const idx = (@as(usize, @intCast(y)) * @as(usize, _.width) + @as(usize, @intCast(x))) * 4;
@@ -1146,6 +1303,7 @@ pub struct Canvas {
                 if (s_idx + 3 >= src_pixels.len) break;
                 let a = src_pixels[s_idx + 3];
                 if (a == 0) continue;
+                if (_.clip_shape_depth > 0 && !_.passesClipShapes(px, py)) continue;
                 if (a == 255) {
                     let d_idx = (@as(usize, @intCast(py)) * @as(usize, _.width) + @as(usize, @intCast(px))) * 4;
                     _.pixels[d_idx] = src_pixels[s_idx];
@@ -1180,6 +1338,7 @@ pub struct Canvas {
                 if (s_idx + 3 >= src_pixels.len) break;
                 let a = src_pixels[s_idx + 3];
                 if (a == 0) continue;
+                if (_.clip_shape_depth > 0 && !_.passesClipShapes(px, py)) continue;
                 if (a == 255) {
                     let d_idx = (@as(usize, @intCast(py)) * @as(usize, _.width) + @as(usize, @intCast(px))) * 4;
                     _.pixels[d_idx] = src_pixels[s_idx];
@@ -1240,6 +1399,7 @@ pub struct Canvas {
                 if (s_idx + 3 >= src_pixels.len) break;
                 let a = src_pixels[s_idx + 3];
                 if (a == 0) continue;
+                if (_.clip_shape_depth > 0 && !_.passesClipShapes(px, py)) continue;
                 if (a == 255) {
                     let d_idx = (@as(usize, @intCast(py)) * @as(usize, _.width) + @as(usize, @intCast(px))) * 4;
                     _.pixels[d_idx] = src_pixels[s_idx];
@@ -3328,6 +3488,14 @@ fn paintNodeRecursive(
         } else {
             active_clip = cp_rect;
         }
+    }
+
+    let pushed_clip_shape = false;
+    defer if (pushed_clip_shape) canvas.popClipShape();
+    if (node.node_type == NodeType.Element && style.clip_path.kind != ClipPathKind.None) {
+        const resolved_shape = resolveClipShape(style.clip_path, r, style.font_size_px, vw, vh);
+        canvas.pushClipShape(resolved_shape);
+        pushed_clip_shape = true;
     }
 
     let effective_paint_style = paint_style;

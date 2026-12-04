@@ -244,4 +244,121 @@ fn main() {
     test("5. background-clip: content-box & padding-box", () => {
         testBackgroundClipContentAndPaddingBox() catch unreachable;
     });
+
+    test("6. clip-path: circle() & closest-side pixel + child clipping", () => {
+        testClipPathCircle() catch unreachable;
+    });
+
+    test("7. clip-path: ellipse() pixel clipping", () => {
+        testClipPathEllipse() catch unreachable;
+    });
+
+    test("8. clip-path: polygon() nonzero & evenodd pixel + child clipping", () => {
+        testClipPathPolygon() catch unreachable;
+    });
+}
+
+fn testClipPathCircle()! {
+    const html =
+        "<!DOCTYPE html><html><body style=\"margin: 0;\">" +
+        "<div style=\"width: 100px; height: 100px; background-color: #22c55e; clip-path: circle(40px at 50px 50px);\">" +
+        "  <div style=\"width: 100px; height: 100px; background-color: #ef4444;\"></div>" +
+        "</div>" +
+        "<div style=\"width: 100px; height: 100px; background-color: #2563eb; clip-path: circle(closest-side at 30px 50px);\"></div>" +
+        "</body></html>";
+    const png_data = renderHtmlToPng(html, 120, 220)?;
+    defer std.heap.page_allocator.free(png_data);
+
+    if (img := PngCodec.decode(png_data)) {
+        // Box 1: child red (#ef4444 -> 239, 68, 68) visible inside circle at (50, 50)
+        const c_in = img.getPixel(50, 50);
+        expect_eq(c_in.r, 239);
+        expect_eq(c_in.g, 68);
+        expect_eq(c_in.b, 68);
+
+        // Box 1: corner (10, 10) is distance sqrt(40^2+40^2)=56.5 > 40 -> clipped to white
+        const c_out = img.getPixel(10, 10);
+        expect_eq(c_out.r, 255);
+        expect_eq(c_out.g, 255);
+        expect_eq(c_out.b, 255);
+
+        // Box 2 (y=100..200): closest-side at (30, 50) -> r=30 -> (10, 150) inside (dist=20<=30)
+        const cs_in = img.getPixel(10, 150);
+        expect_eq(cs_in.r, 37);
+        expect_eq(cs_in.g, 99);
+        expect_eq(cs_in.b, 235);
+
+        // Box 2: (70, 150) outside (dist=40>30) -> white
+        const cs_out = img.getPixel(70, 150);
+        expect_eq(cs_out.r, 255);
+        expect_eq(cs_out.g, 255);
+        expect_eq(cs_out.b, 255);
+    } else {
+        expect_eq(false, true);
+    }
+}
+
+fn testClipPathEllipse()! {
+    const html =
+        "<!DOCTYPE html><html><body style=\"margin: 0;\">" +
+        "<div style=\"width: 100px; height: 100px; background-color: #22c55e; clip-path: ellipse(40px 20px at 50% 50%);\"></div>" +
+        "</body></html>";
+    const png_data = renderHtmlToPng(html, 120, 120)?;
+    defer std.heap.page_allocator.free(png_data);
+
+    if (img := PngCodec.decode(png_data)) {
+        // Inside horizontal wing (80, 50): dx=30/40=0.75, dy=0 -> 0.5625 <= 1 -> green
+        const h_in = img.getPixel(80, 50);
+        expect_eq(h_in.r, 34);
+        expect_eq(h_in.g, 197);
+        expect_eq(h_in.b, 94);
+
+        // Outside vertical (50, 20): dy=30/20=1.5 -> 2.25 > 1 -> white
+        const v_out = img.getPixel(50, 20);
+        expect_eq(v_out.r, 255);
+        expect_eq(v_out.g, 255);
+        expect_eq(v_out.b, 255);
+    } else {
+        expect_eq(false, true);
+    }
+}
+
+fn testClipPathPolygon()! {
+    const html =
+        "<!DOCTYPE html><html><body style=\"margin: 0;\">" +
+        "<div style=\"width: 100px; height: 100px; background-color: #22c55e; clip-path: polygon(50% 0%, 100% 100%, 0% 100%);\">" +
+        "  <div style=\"width: 100px; height: 100px; background-color: #2563eb;\"></div>" +
+        "</div>" +
+        "<div style=\"width: 100px; height: 100px; background-color: #ef4444; clip-path: polygon(evenodd, 0 0, 100px 0, 100px 100px, 0 100px, 0 0, 20px 20px, 80px 20px, 80px 80px, 20px 80px, 20px 20px);\"></div>" +
+        "</body></html>";
+    const png_data = renderHtmlToPng(html, 120, 220)?;
+    defer std.heap.page_allocator.free(png_data);
+
+    if (img := PngCodec.decode(png_data)) {
+        // Triangle center (50, 60): child blue (#2563eb -> 37, 99, 235)
+        const tri_in = img.getPixel(50, 60);
+        expect_eq(tri_in.r, 37);
+        expect_eq(tri_in.g, 99);
+        expect_eq(tri_in.b, 235);
+
+        // Triangle top-left outside (10, 10): white
+        const tri_out = img.getPixel(10, 10);
+        expect_eq(tri_out.r, 255);
+        expect_eq(tri_out.g, 255);
+        expect_eq(tri_out.b, 255);
+
+        // Even-odd ring (y=100..200): outer ring (10, 150) is red (#ef4444 -> 239, 68, 68)
+        const eo_ring = img.getPixel(10, 150);
+        expect_eq(eo_ring.r, 239);
+        expect_eq(eo_ring.g, 68);
+        expect_eq(eo_ring.b, 68);
+
+        // Even-odd inner hole (50, 150) is clipped -> white
+        const eo_hole = img.getPixel(50, 150);
+        expect_eq(eo_hole.r, 255);
+        expect_eq(eo_hole.g, 255);
+        expect_eq(eo_hole.b, 255);
+    } else {
+        expect_eq(false, true);
+    }
 }

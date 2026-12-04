@@ -15437,6 +15437,26 @@
         let key = p.startsWith("--") ? p : p.toLowerCase();
         if (Object.prototype.hasOwnProperty.call(LEGACY_NAME_ALIASES, key)) key = LEGACY_NAME_ALIASES[key];
         let prev = "";
+        if (key === "all") {
+          if (data.has("all")) {
+            prev = data.get("all").value;
+            data.delete("all");
+          }
+          const toDelete = [];
+          for (const k of data.keys()) {
+            if (!k.startsWith("--") && k !== "direction" && k !== "unicode-bidi") {
+              toDelete.push(k);
+            }
+          }
+          for (let i = 0; i < toDelete.length; i++) {
+            const dk = toDelete[i];
+            if (!prev) prev = data.get(dk).value;
+            data.delete(dk);
+          }
+          authoredOrder = authoredOrder.filter((k) => k.startsWith("--") || k === "direction" || k === "unicode-bidi");
+          notify();
+          return prev;
+        }
         if (data.has(key)) {
           prev = data.get(key).value;
           data.delete(key);
@@ -17729,6 +17749,13 @@
         configurable: true,
       });
     });
+    function detachStyleSheet(sheet) {
+      if (!sheet) return;
+      const st = getSheetSt(sheet);
+      st.ownerNode = null;
+    }
+    global.__capsurf_detachStyleSheet = detachStyleSheet;
+    if (typeof globalThis !== "undefined") globalThis.__capsurf_detachStyleSheet = detachStyleSheet;
 
     ["_constructed", "_baseURL", "_rules", "_lastParsedText", "_loadedHref", "_originClean", "_cascadeCssText"].forEach(function (prop) {
       Object.defineProperty(CSSStyleSheet.prototype, prop, {
@@ -27097,6 +27124,10 @@
       if (key === "slot" && this.parentNode && this.parentNode._shadowRoot && typeof global.__capsurf_scheduleSlotChange === "function") {
         global.__capsurf_scheduleSlotChange(this.parentNode);
       }
+      if ((key === "rel" || key === "href") && (this.tagName || "").toLowerCase() === "link" && this.isConnected &&
+          typeof globalThis !== "undefined" && typeof globalThis.__capsurf_triggerLinkLoad === "function") {
+        globalThis.__capsurf_triggerLinkLoad(this);
+      }
     };
     markNative(proto.setAttribute, "setAttribute");
 
@@ -31990,7 +32021,9 @@
           if (this.setAttribute) this.setAttribute("disabled", "");
           this._explicitlyEnabled = false;
           if (this._sheet) {
-            this._sheet.ownerNode = null;
+            if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_detachStyleSheet === "function") {
+              globalThis.__capsurf_detachStyleSheet(this._sheet);
+            }
             this._sheet._ownerNode = null;
             this._sheet = null;
           }
@@ -31998,9 +32031,9 @@
             globalThis.__capsurf_syncAdoptedAndInvalidate(this.ownerDocument || null);
           }
         } else {
+          this._explicitlyEnabled = true;
           if (!this.hasAttribute || !this.hasAttribute("disabled")) return;
           this.removeAttribute("disabled");
-          this._explicitlyEnabled = true;
           if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAdoptedAndInvalidate === "function") {
             globalThis.__capsurf_syncAdoptedAndInvalidate(this.ownerDocument || null);
           }
@@ -66345,6 +66378,19 @@
       }
 
       // Resolve width for elements with a box (except non-replaced inline)
+      if (isNonReplacedInline && !isInsideReplacedContent) {
+        const inlineBoxProps = ["width", "height", "block-size", "inline-size"];
+        for (let bi = 0; bi < inlineBoxProps.length; bi++) {
+          const bp = inlineBoxProps[bi];
+          const bv = computedMap.get(bp);
+          if (bv && bv !== "auto" && bv !== "none" && !bv.includes("%")) {
+            const px = evalCssLengthExpr(bv, null, fontSize);
+            if (px !== null && isFinite(px)) {
+              computedMap.set(bp, formatCssPx(Math.max(0, px)));
+            }
+          }
+        }
+      }
       if (!isNonReplacedInline && !isInsideReplacedContent) {
         const isReplacedImg = String(element.tagName || element.localName || "").toLowerCase() === "img";
         const wRaw = (computedMap.get("width") || "").trim().toLowerCase();
@@ -69896,6 +69942,16 @@
           const elDisp = globalThis.__capsurf_get_computed_prop(nid, "display");
           if (elDisp === "none" || (elDisp === "contents" && element !== (element.ownerDocument && element.ownerDocument.documentElement))) {
             return null;
+          }
+          if (elDisp === "inline" && /^(?:width|height|block-size|inline-size)$/.test(kebabProp)) {
+            const elTag = String(element.localName || element.tagName || "").toLowerCase();
+            if (!REPLACED_INLINE_TAGS.has(elTag)) {
+              const elFloat = (globalThis.__capsurf_get_computed_prop(nid, "float") || "none").trim().toLowerCase();
+              const elPos = (globalThis.__capsurf_get_computed_prop(nid, "position") || "static").trim().toLowerCase();
+              if (elFloat === "none" && elPos !== "absolute" && elPos !== "fixed") {
+                return null;
+              }
+            }
           }
         }
         if (kebabProp === "display") {
