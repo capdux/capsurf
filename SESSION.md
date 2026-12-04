@@ -9093,3 +9093,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/shim/{window,cssom}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：新增 `collectRawComputedMapReadonly` 与 `rawMap` 缓存、`_cachedStyleNodes`/`_parsedRulesIndexCache` O(1) 索引、`tryFastAlignComputed` 快速通道；`overflow-block`/`overflow-inline` 逻辑映射；数学函数常量序列化、`calc(50%)` 去包装、`url()`/`#fragment` 双引号化（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程验收：`parse-align-content-003.html` 从 `14.2s` 降至 **2.5s (18/18)**；`/css/css-overflow/` 3 个超时项全部跑完且全过（**3/3, 21/21**），总计 **31/33 PASS**；`exp-log-serialize.html` (19/19)、`hypot-pow-sqrt-serialize.html` (25/25)、`getComputedStyle-border-radius-002.html` (8/8) 全过。
   - 只读摸底：`/dom/lists/` **5/5 PASS (189/189, 100% 全绿)**、`/css/css-pseudo/` **8/10 PASS (279/331)**、`/css/css-variables/` **191/224 PASS (517/698)**。
+
+- **[2026-12-04 Phase 1116]** `css-pseudo` **9/10 (+1)** & `css-variables` **198/224 (+7, +51 子测)** + `selectors`/`css-text`/`css-writing-modes` 摸底：
+  - `src/js/shim/{selector,element/element,cssom}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：支持 `::part()::search-text:not(:current)`、自定义属性空白保留与 `var()` 空参拒收/shorthand `removeProperty` 清理、词法边界防跨 token 合并及 `revert-layer`/`revert-rule` 级联回退（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/css/css-pseudo/` 从 `8/10` 升至 **9/10 PASS（280/331）**；`/css/css-variables/` 从 `191/224` 升至 **198/224 PASS（544/698，+7/+51）**。
+  - 只读摸底：`/css/css-writing-modes/` **18/20 PASS (90.0%, 84/93)**、`/css/css-text/`（121 非超时）**88/121 PASS (72.7%, 810/1,093)**、`/css/selectors/`（57 非超时）**39/57 PASS (68.4%, 560/599, 93.5%)**。

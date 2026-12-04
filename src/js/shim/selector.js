@@ -356,7 +356,7 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
         if (!allowChain) return null;
         chainedPseudoOk = true;
       }
-      if (seenPart && PART_DISALLOWED_PSEUDOS.has(pName)) return null;
+      if (seenPart && !seenTerminalPseudoEl && PART_DISALLOWED_PSEUDOS.has(pName)) return null;
       if (isDouble) {
         if (inFunc || (!KNOWN_PSEUDO_ELEMENTS.has(pName) && !(pName.startsWith("::-webkit-") && pName !== "::-webkit-autofill"))) return null;
       } else {
@@ -434,7 +434,7 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
             }
             out += pName + "(" + kept.join(", ") + ")";
           }
-        } else if (pName === ":not" && seenPart) {
+        } else if (pName === ":not" && seenPart && !seenTerminalPseudoEl) {
           if (!inner) return null;
           const items = splitTopLevelSelectorList(inner);
           if (!items) return null;

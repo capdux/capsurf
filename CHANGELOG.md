@@ -5525,3 +5525,7 @@
 ## [Phase 1115] getComputedStyle 缓存加速 + css-overflow 31/33 + css-values 数学函数 + lists/pseudo/variables 摸底
 - `src/js/shim/{window,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `rawMap` 只读缓存与 `tryFastAlignComputed` 加速（`parse-align-content-003` 14.2s->2.5s），`/css/css-overflow/` **31/33 PASS**，`exp-log`/`hypot-pow-sqrt`/`border-radius-002` 全过。
 - 摸底统计：`/dom/lists/` **5/5 (189/189, 100%)**、`/css/css-pseudo/` **8/10 (279/331)**、`/css/css-variables/` **191/224 (517/698)**。
+
+## [Phase 1116] css-pseudo 9/10 & css-variables 198/224 (+7/+51) + selectors/text/writing-modes 摸底
+- `src/js/shim/{selector,element/element,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `::search-text` 解析、`var()` 空参/跨 token/shorthand `removeProperty`、`revert-layer`/`revert-rule` 级联（`/css/css-pseudo/` **9/10**，`/css/css-variables/` **198/224 (544/698)**）。
+- 摸底统计：`/css/css-writing-modes/` **18/20 (90.0%)**、`/css/css-text/` **88/121 (72.7%)**、`/css/selectors/` **39/57 (68.4%)**。

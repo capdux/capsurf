@@ -10008,10 +10008,11 @@
         }
         const key = rawName.startsWith("--") ? rawName : lowerName;
         if (key === "--") continue;
+        if (!key.startsWith("--") && /(?:^|[^a-z0-9_-])var\(\s*\)/i.test(val)) continue;
         if (!key.startsWith("--") && /(?:^|[^a-z0-9_-])env\(/i.test(val) && !isValidEnvCalls(val)) continue;
         if (!key.startsWith("--") && /[{}]/.test(val.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "")) && !/(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(val)) continue;
         if (context === "style" && !key.startsWith("--") &&
-            !/^(?:inherit|initial|unset|revert|revert-layer)$/i.test(val.trim()) &&
+            !/^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(val.trim()) &&
             !/(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(val) &&
             !isValidCssValue(key, val)) continue;
         if (((context === "page" || context === "margin") && (key === "margin" || key === "padding")) ||
@@ -11768,6 +11769,21 @@
       i++;
     }
 
+    if (depth > 0 && braceOpenAt >= 0) {
+      let selectorText = text.slice(chunkStart, braceOpenAt).trim();
+      while (/^(?:<!--|-->)/.test(selectorText)) {
+        selectorText = selectorText.replace(/^(?:<!--|-->)\s*/, "");
+      }
+      const declText = text.slice(braceOpenAt + 1).trim();
+      const cssText = selectorText
+        ? selectorText + " { " + declText + " }"
+        : text.slice(chunkStart).trim();
+      out.push({ cssText, selectorText, declText });
+      out.trailingGarbage = "";
+      out.unbalanced = true;
+      return out;
+    }
+
     const tail = text.slice(chunkStart).trim();
     out.trailingGarbage = tail.length > 0 ? tail : "";
     out.unbalanced = depth !== 0 || parenDepth !== 0 || inStr !== "";
@@ -13302,63 +13318,372 @@
   // 8. Global getComputedStyle wrapper for var() resolution & padding/margin expansion
   // =========================================================================
 
-  function resolveCssVars(el, val) {
+  const _WIDE_KW_SET = new Set(["initial", "inherit", "unset", "revert", "revert-layer", "revert-rule"]);
+  const _INHERITED_STD_PROPS = new Set([
+    "color", "direction", "font-family", "font-size", "font-style", "font-variant", "font-weight",
+    "letter-spacing", "line-height", "text-align", "text-indent", "text-transform", "visibility",
+    "white-space", "word-spacing", "border-spacing", "border-collapse", "caption-side", "cursor",
+    "empty-cells", "list-style", "list-style-image", "list-style-position", "list-style-type",
+    "orphans", "quotes", "widows"
+  ]);
+  const _STD_INITIAL_VALUES = {
+    "border-spacing": "0px",
+    "text-indent": "0px",
+    "margin": "0px",
+    "margin-top": "0px",
+    "margin-right": "0px",
+    "margin-bottom": "0px",
+    "margin-left": "0px",
+    "padding": "0px",
+    "padding-top": "0px",
+    "padding-right": "0px",
+    "padding-bottom": "0px",
+    "padding-left": "0px",
+    "background-color": "rgba(0, 0, 0, 0)"
+  };
+
+  function parseDeclsIntoMap(declText) {
+    const map = new Map();
+    if (!declText) return map;
+    const parts = splitCssDeclarations(declText);
+    for (let i = 0; i < parts.length; i++) {
+      const colon = parts[i].indexOf(":");
+      if (colon <= 0) continue;
+      const rawName = parts[i].slice(0, colon).trim();
+      const key = rawName.startsWith("--") ? rawName : rawName.toLowerCase();
+      if (key === "--") continue;
+      let val = parts[i].slice(colon + 1);
+      let pri = "";
+      if (/!\s*important\s*$/i.test(val.trim())) {
+        pri = "important";
+        val = val.replace(/!\s*important\s*$/i, "");
+      }
+      const trimmed = val.trim();
+      if (key.startsWith("--")) {
+        const stored = trimmed === "" ? " " : trimmed;
+        const cur = map.get(key);
+        if (!cur || cur.priority !== "important" || pri === "important") {
+          map.set(key, { value: stored, priority: pri });
+        }
+      } else if (trimmed !== "") {
+        const cur = map.get(key);
+        if (!cur || cur.priority !== "important" || pri === "important") {
+          map.set(key, { value: trimmed, priority: pri });
+        }
+      }
+    }
+    return map;
+  }
+
+  function collectDocCascadeData(el) {
+    const doc = el?.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
+    const rules = [];
+    const regProps = Object.create(null);
+    if (!doc || !doc.querySelectorAll) return { rules, regProps };
+    const styles = doc.querySelectorAll("style");
+    let layerSeq = 0;
+    let ruleSeq = 0;
+    function walkBlock(text, layerOrder, parentSel) {
+      const chunks = splitStylesheetRules(text);
+      for (let i = 0; i < chunks.length; i++) {
+        const c = chunks[i];
+        const rawSel = (c.selectorText || "").trim();
+        if (!rawSel) continue;
+        if (rawSel.startsWith("@property ")) {
+          const pname = rawSel.slice(10).trim();
+          if (pname.startsWith("--")) {
+            const pm = parseDeclsIntoMap(c.declText || "");
+            const initE = pm.get("initial-value");
+            const inhE = pm.get("inherits");
+            regProps[pname] = {
+              initialValue: initE ? initE.value : null,
+              inherits: inhE ? inhE.value.toLowerCase() === "true" : true
+            };
+          }
+          continue;
+        }
+        if (rawSel.startsWith("@layer")) {
+          const myLayer = ++layerSeq;
+          walkBlock(c.declText || "", myLayer, parentSel);
+          continue;
+        }
+        if (rawSel.startsWith("@")) {
+          walkBlock(c.declText || "", layerOrder, parentSel);
+          continue;
+        }
+        const effSel = parentSel ? (rawSel.includes("&") ? rawSel.replace(/&/g, parentSel) : (parentSel + " " + rawSel)) : rawSel;
+        const body = c.declText || "";
+        if (body.includes("{")) {
+          walkBlock(body, layerOrder, effSel);
+        } else {
+          const decls = parseDeclsIntoMap(body);
+          if (decls.size > 0) {
+            rules.push({
+              selectorText: effSel,
+              layerOrder: layerOrder,
+              ruleOrder: ++ruleSeq,
+              decls: decls
+            });
+          }
+        }
+      }
+    }
+    for (let i = 0; i < styles.length; i++) {
+      walkBlock(styles[i].textContent || "", 1e9, "");
+    }
+    return { rules, regProps };
+  }
+
+  function getElementInlineDecl(el, prop) {
+    if (!el || !el.style || typeof el.style.getPropertyValue !== "function") return null;
+    const v = el.style.getPropertyValue(prop);
+    if (v === "" || v === undefined || v === null) return null;
+    const pri = typeof el.style.getPropertyPriority === "function" ? (el.style.getPropertyPriority(prop) || "") : "";
+    return { value: v, priority: pri, layerOrder: 2e9, ruleOrder: 2e9 };
+  }
+
+  function findWinningDecl(el, prop, cascade, maxLayerOrder, maxRuleOrder) {
+    const candidates = [];
+    if (maxLayerOrder >= 2e9 && maxRuleOrder >= 2e9) {
+      const inl = getElementInlineDecl(el, prop);
+      if (inl) candidates.push(inl);
+      if (!inl && !prop.startsWith("--")) {
+        const sh = prop.startsWith("margin-") ? "margin" : (prop.startsWith("padding-") ? "padding" : (prop.startsWith("background-") ? "background" : ""));
+        if (sh) {
+          const shInl = getElementInlineDecl(el, sh);
+          if (shInl) candidates.push(shInl);
+        }
+      }
+    }
+    const rules = cascade.rules;
+    for (let i = 0; i < rules.length; i++) {
+      const r = rules[i];
+      if (r.layerOrder > maxLayerOrder) continue;
+      if (r.layerOrder === maxLayerOrder && r.ruleOrder > maxRuleOrder) continue;
+      let d = r.decls.get(prop);
+      if (!d && !prop.startsWith("--")) {
+        const sh = prop.startsWith("margin-") ? "margin" : (prop.startsWith("padding-") ? "padding" : (prop.startsWith("background-") ? "background" : ""));
+        if (sh) d = r.decls.get(sh);
+      }
+      if (!d) continue;
+      let matched = false;
+      try { matched = typeof el.matches === "function" && el.matches(r.selectorText); } catch (e) {}
+      if (matched) {
+        candidates.push({ value: d.value, priority: d.priority, layerOrder: r.layerOrder, ruleOrder: r.ruleOrder });
+      }
+    }
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => {
+      const ai = a.priority === "important" ? 1 : 0;
+      const bi = b.priority === "important" ? 1 : 0;
+      if (ai !== bi) return bi - ai;
+      if (a.layerOrder !== b.layerOrder) return b.layerOrder - a.layerOrder;
+      return b.ruleOrder - a.ruleOrder;
+    });
+    return candidates[0];
+  }
+
+  function findFirstVarCall(str) {
+    for (let i = 0; i < str.length - 3; i++) {
+      if ((str[i] === "v" || str[i] === "V") && /^var\(/i.test(str.slice(i, i + 4)) && (i === 0 || !/[a-zA-Z0-9_-]/.test(str[i - 1]))) {
+        let depth = 1, inSq = false, inDq = false, commaIdx = -1, j = i + 4;
+        for (; j < str.length && depth > 0; j++) {
+          const c = str[j];
+          if (inSq) { if (c === "\\" && j + 1 < str.length) { j++; continue; } if (c === "'") inSq = false; continue; }
+          if (inDq) { if (c === "\\" && j + 1 < str.length) { j++; continue; } if (c === '"') inDq = false; continue; }
+          if (c === "'") { inSq = true; continue; }
+          if (c === '"') { inDq = true; continue; }
+          if (c === "(") depth++;
+          else if (c === ")") { depth--; if (depth === 0) break; }
+          else if (c === "," && depth === 1 && commaIdx === -1) commaIdx = j;
+        }
+        if (depth === 0) {
+          const name = (commaIdx !== -1 ? str.slice(i + 4, commaIdx) : str.slice(i + 4, j)).trim();
+          const hasFb = commaIdx !== -1;
+          const fb = hasFb ? str.slice(commaIdx + 1, j) : "";
+          return { start: i, end: j + 1, name, hasFb, fb };
+        }
+      }
+    }
+    return null;
+  }
+
+  function resolvePropCascade(el, prop, cascade, maxLayerOrder, maxRuleOrder, visited) {
+    if (!el || el.nodeType !== 1) return null;
+    const isCustom = prop.startsWith("--");
+    const reg = isCustom ? cascade.regProps[prop] : null;
+    const d = findWinningDecl(el, prop, cascade, maxLayerOrder, maxRuleOrder);
+    if (!d) {
+      if (isCustom) {
+        if (reg && !reg.inherits) return reg.initialValue;
+        const parent = el.parentElement || el.parentNode;
+        return (parent && parent.nodeType === 1) ? resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited) : (reg ? reg.initialValue : null);
+      }
+      if (_INHERITED_STD_PROPS.has(prop)) {
+        const parent = el.parentElement || el.parentNode;
+        if (parent && parent.nodeType === 1) {
+          const pv = resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited);
+          if (pv !== null) return pv;
+        }
+      }
+      return Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop) ? _STD_INITIAL_VALUES[prop] : null;
+    }
+
+    let val = d.value;
+    if (val.includes("var(")) {
+      const substituted = substituteVarsWithCascade(el, val, cascade, visited);
+      if (substituted === null) {
+        // Invalid at computed-value time -> unset behavior
+        val = "unset";
+      } else {
+        val = substituted;
+      }
+    }
+
+    const low = val.trim().toLowerCase();
+    if (_WIDE_KW_SET.has(low)) {
+      if (low === "initial") {
+        if (isCustom) return reg ? reg.initialValue : null;
+        return Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop) ? _STD_INITIAL_VALUES[prop] : null;
+      }
+      if (low === "inherit") {
+        const parent = el.parentElement || el.parentNode;
+        if (parent && parent.nodeType === 1) {
+          return resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited);
+        }
+        return isCustom ? (reg ? reg.initialValue : null) : (Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop) ? _STD_INITIAL_VALUES[prop] : null);
+      }
+      if (low === "unset") {
+        if (isCustom) {
+          if (reg && !reg.inherits) return reg.initialValue;
+          const parent = el.parentElement || el.parentNode;
+          return (parent && parent.nodeType === 1) ? resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited) : (reg ? reg.initialValue : null);
+        }
+        if (_INHERITED_STD_PROPS.has(prop)) {
+          const parent = el.parentElement || el.parentNode;
+          if (parent && parent.nodeType === 1) return resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited);
+        }
+        return Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop) ? _STD_INITIAL_VALUES[prop] : null;
+      }
+      if (low === "revert" || low === "revert-layer") {
+        return resolvePropCascade(el, prop, cascade, d.layerOrder - 1, 2e9, visited);
+      }
+      if (low === "revert-rule") {
+        if (d.layerOrder >= 2e9) {
+          return resolvePropCascade(el, prop, cascade, 1e9, 2e9, visited);
+        }
+        return resolvePropCascade(el, prop, cascade, d.layerOrder, d.ruleOrder - 1, visited);
+      }
+    }
+    return val;
+  }
+
+  function substituteVarsWithCascade(el, val, cascade, visited) {
     if (!val || typeof val !== "string" || !val.includes("var(")) return val;
     let res = val;
-    let match;
-    const varRegex = /var\(\s*(--[a-zA-Z0-9_-]+)(?:\s*,\s*([^)]+))?\s*\)/g;
-    while ((match = varRegex.exec(val)) !== null) {
-      const varName = match[1];
-      const fallback = match[2] || "";
-      let found = "";
-
-      // Check element inline style
-      if (el && el.style && typeof el.style.getPropertyValue === "function") {
-        found = el.style.getPropertyValue(varName);
+    let guard = 0;
+    while (guard++ < 32) {
+      const call = findFirstVarCall(res);
+      if (!call) break;
+      if (!/^--[a-zA-Z0-9_-]+$/.test(call.name) && !call.name.startsWith("--")) {
+        return null;
       }
-
-      // Check ancestors up to documentElement
-      if (!found && el) {
-        let curr = el.parentElement || el.parentNode;
-        while (curr && curr.nodeType === 1) {
-          if (curr.style && typeof curr.style.getPropertyValue === "function") {
-            found = curr.style.getPropertyValue(varName);
-            if (found) break;
-          }
-          curr = curr.parentElement || curr.parentNode;
+      if (call.name === "--" || !call.name.startsWith("--")) {
+        if (!call.hasFb) return null;
+      }
+      let replacement = null;
+      if (call.name.startsWith("--") && call.name.length > 2 && !visited.has(call.name)) {
+        visited.add(call.name);
+        replacement = resolvePropCascade(el, call.name, cascade, 2e9, 2e9, visited);
+        visited.delete(call.name);
+      }
+      if (replacement === null || replacement === undefined) {
+        if (!call.hasFb) return null;
+        replacement = call.fb;
+      }
+      if (replacement.includes("var(")) {
+        replacement = substituteVarsWithCascade(el, replacement, cascade, visited);
+        if (replacement === null) return null;
+      }
+      const beforeChar = call.start > 0 ? res[call.start - 1] : "";
+      const afterChar = call.end < res.length ? res[call.end] : "";
+      let repStr = String(replacement);
+      if (repStr.length > 0) {
+        if (beforeChar && /[a-zA-Z0-9_-]/.test(beforeChar) && /^[a-zA-Z0-9_-]/.test(repStr)) {
+          repStr = " " + repStr;
+        }
+        if (afterChar && (afterChar === "%" || /[a-zA-Z0-9_-]/.test(afterChar)) && /[a-zA-Z0-9_.-]$/.test(repStr)) {
+          repStr = repStr + " ";
         }
       }
-
-      // Check document style elements for :root / html declarations
-      if (!found) {
-        const doc = el?.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
-        if (doc) {
-          const styles = doc.querySelectorAll ? doc.querySelectorAll("style") : [];
-          for (let i = 0; i < styles.length; i++) {
-            const txt = styles[i].textContent || "";
-            const rootMatch = txt.match(/(?::root|html)\s*\{([^}]+)\}/i);
-            if (rootMatch) {
-              const decls = rootMatch[1].split(";");
-              for (let j = 0; j < decls.length; j++) {
-                const colon = decls[j].indexOf(":");
-                if (colon > 0) {
-                  const k = decls[j].slice(0, colon).trim();
-                  if (k === varName) {
-                    found = decls[j].slice(colon + 1).trim();
-                    break;
-                  }
-                }
-              }
-            }
-            if (found) break;
-          }
-        }
-      }
-
-      const replacement = found || fallback;
-      res = res.replace(match[0], replacement);
+      res = res.slice(0, call.start) + repStr + res.slice(call.end);
     }
     return res;
+  }
+
+  function resolveCssVars(el, val) {
+    if (!val || typeof val !== "string" || !val.includes("var(")) return val;
+    const cascade = collectDocCascadeData(el);
+    const out = substituteVarsWithCascade(el, val, cascade, new Set());
+    return out === null ? "" : out;
+  }
+
+  function resolveWithCascadeIfNeeded(el, prop, val) {
+    if (!el || el.nodeType !== 1) return val;
+    const isCustom = prop.startsWith("--");
+    if (isCustom) {
+      const low = typeof val === "string" ? val.trim().toLowerCase() : "";
+      if (!val || _WIDE_KW_SET.has(low) || val.includes("var(")) {
+        const cascade = collectDocCascadeData(el);
+        const r = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set());
+        if (r !== null && r !== undefined) return r;
+        if (_WIDE_KW_SET.has(low)) return "";
+      }
+      return val;
+    }
+    const low = typeof val === "string" ? val.trim().toLowerCase() : "";
+    const hasSpecialVal = typeof val === "string" && (val.includes("var(") || low === "revert-layer" || low === "revert-rule");
+    let maybeAuthoredVar = hasSpecialVal;
+    if (!maybeAuthoredVar) {
+      const inlineAttr = el.getAttribute ? (el.getAttribute("style") || "") : "";
+      if (inlineAttr.includes("var(")) maybeAuthoredVar = true;
+      else {
+        const doc = el.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
+        if (doc && doc.querySelectorAll) {
+          const styles = doc.querySelectorAll("style");
+          for (let i = 0; i < styles.length; i++) {
+            const txt = styles[i].textContent || "";
+            if (txt.includes("var(") || txt.includes("@layer") || txt.includes("@property")) {
+              maybeAuthoredVar = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (!maybeAuthoredVar) return val;
+    const cascade = collectDocCascadeData(el);
+    const win = findWinningDecl(el, prop, cascade, 2e9, 2e9);
+    if (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase()))) {
+      const resolved = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set());
+      if (resolved !== null && resolved !== undefined) {
+        if (!isValidCssValue(prop, resolved) && Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop)) {
+          return _STD_INITIAL_VALUES[prop];
+        }
+        return resolved;
+      }
+      if (Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop)) {
+        return _STD_INITIAL_VALUES[prop];
+      }
+    }
+    if (typeof val === "string" && val.includes("var(")) {
+      const out = substituteVarsWithCascade(el, val, cascade, new Set());
+      if (out === null || (!isValidCssValue(prop, out) && Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop))) {
+        return _STD_INITIAL_VALUES[prop] || "";
+      }
+      return out;
+    }
+    return val;
   }
   global.__capsurf_normalizeSingleColor = normalizeSingleColor;
   if (typeof globalThis !== "undefined") globalThis.__capsurf_normalizeSingleColor = normalizeSingleColor;
@@ -15143,6 +15468,7 @@
                 val = receiver[unprefixed] || (target.getPropertyValue ? target.getPropertyValue(unprefixed) : "");
               }
               if (typeof val === "string") {
+                val = resolveWithCascadeIfNeeded(element, k, val);
                 if (!k.startsWith("--")) {
                   val = resolveCssVars(element, val);
                 }
@@ -15218,6 +15544,7 @@
               val = target.getPropertyValue("background");
             }
             if (!val && target.background) val = target.background;
+            val = resolveWithCascadeIfNeeded(element, "background-color", val || "");
             if (val) {
               val = resolveCssVars(element, val);
               if (/\bfrom\s+/i.test(val)) {

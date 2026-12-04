@@ -47,7 +47,7 @@ const BG_LONGHANDS = [
   "background-color",
 ];
 
-const CSS_WIDE_KEYWORDS = new Set(["initial", "inherit", "unset", "revert", "revert-layer"]);
+const CSS_WIDE_KEYWORDS = new Set(["initial", "inherit", "unset", "revert", "revert-layer", "revert-rule"]);
 
 function normalizeStylePropKey(p) {
   const str = String(p).trim();
@@ -125,6 +125,7 @@ function isValidInlinePropValue(key, val) {
 
 function serializeInlineSpecifiedValue(key, val) {
   if (!val || typeof val !== "string") return val || "";
+  if (key.startsWith("--")) return val;
   const v = val.trim();
   if (/^url\([^)]*$/i.test(v)) return v + ")";
   if (key === "border-shape") return v.replace(/\bat\s+center\s*\)$/i, "at center center)");
@@ -339,11 +340,22 @@ function createStyleProxy(element) {
       if (colon !== -1) {
         const rawKey = p.slice(0, colon).trim();
         const k = normalizeStylePropKey(rawKey);
-        let v = p.slice(colon + 1).trim();
+        if (k === "--") continue;
+        let rawV = p.slice(colon + 1);
+        let v = rawV.trim();
         let pri = "";
         if (/!\s*important\s*$/i.test(v)) {
           pri = "important";
           v = v.replace(/\s*!\s*important\s*$/i, "").trim();
+        }
+        v = v.replace(/^(?:\/\*[\s\S]*?\*\/\s*)+/, "").replace(/(?:\s*\/\*[\s\S]*?\*\/)+$/, "").trim();
+        if (k.startsWith("--")) {
+          if (v === "") v = " ";
+          const cur = map.get(k);
+          if (!cur || cur.priority !== "important" || pri === "important") {
+            setEntryInStyleMap(map, k, rawKey, v, pri);
+          }
+          continue;
         }
         if (v !== "") {
           if (!k.startsWith("--") && typeof globalThis !== "undefined" &&
@@ -352,6 +364,7 @@ function createStyleProxy(element) {
               !Object.prototype.hasOwnProperty.call(LEGACY_CSS_ALIASES, k)) {
             continue;
           }
+          if (!k.startsWith("--") && /(?:^|[^a-z0-9_-])var\(/i.test(v) && !isValidInlinePropValue(k, v)) continue;
           if (k === "all" || k === "place-self" || k === "place-items" || k === "place-content") {
             if (isValidInlinePropValue(k, v)) setEntryWithShorthand(map, k, rawKey, v, pri);
           } else if (k === "border-radius" || k === "column-rule" || k === "columns" || k === "border-color" || k === "border-style" || k === "border-width" || k === "overscroll-behavior" || k === "overflow" ||
@@ -433,6 +446,14 @@ function createStyleProxy(element) {
       foldShorthand("padding-inline", ["padding-inline-start", "padding-inline-end"], true);
       foldShorthand("padding-block", ["padding-block-start", "padding-block-end"], true);
     }
+    const bgEntries = BG_LONGHANDS.map((lh) => map.get(lh));
+    if (bgEntries.every((e) => e && !e.pendingVar && bgEntries[0] && e.priority === bgEntries[0].priority) &&
+        bgEntries[0].value === "none" && bgEntries[1].value === "0% 0%" && bgEntries[2].value === "auto" &&
+        bgEntries[3].value === "repeat" && bgEntries[4].value === "scroll" && bgEntries[5].value === "padding-box" &&
+        bgEntries[6].value === "border-box" && bgEntries[7].value) {
+      BG_LONGHANDS.forEach((lh) => skip.add(lh));
+      folded.set(BG_LONGHANDS[0], { name: "background", value: bgEntries[7].value, priority: bgEntries[0].priority });
+    }
     for (const [k, entry] of map.entries()) {
       if (folded.has(k)) {
         const fe = folded.get(k);
@@ -446,15 +467,25 @@ function createStyleProxy(element) {
         const owner = entry.pendingOwner;
         const pv = entry.pendingVar;
         const pPri = entry.priority;
-        for (const [ok, oe] of map.entries()) {
-          if (oe.pendingOwner === owner && oe.pendingVar === pv && oe.priority === pPri) {
-            skip.add(ok);
-          }
+        const ownerLhs = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[owner]) || null;
+        let canFoldPending = !ownerLhs;
+        if (ownerLhs) {
+          canFoldPending = ownerLhs.every((lh) => {
+            const le = map.get(lh);
+            return le && le.pendingOwner === owner && le.pendingVar === pv && le.priority === pPri;
+          });
         }
-        let s = owner + ": " + pv;
-        if (pPri) s += " !" + pPri;
-        arr.push(s + ";");
-        continue;
+        if (canFoldPending) {
+          for (const [ok, oe] of map.entries()) {
+            if (oe.pendingOwner === owner && oe.pendingVar === pv && oe.priority === pPri) {
+              skip.add(ok);
+            }
+          }
+          let s = owner + ": " + pv;
+          if (pPri) s += " !" + pPri;
+          arr.push(s + ";");
+          continue;
+        }
       }
       let s = entry.name + ": " + entry.value;
       if (entry.priority) s += " !" + entry.priority;
@@ -709,6 +740,8 @@ function createStyleProxy(element) {
       return "";
     },
     getPropertyValue: function (p) {
+      const pRaw = String(p);
+      if (pRaw.startsWith("--") && /\s/.test(pRaw)) return "";
       const map = parseStyleMap();
       const key = normalizeStylePropKey(p);
       return lookupPropertyValue(map, key);
@@ -736,14 +769,21 @@ function createStyleProxy(element) {
         if (priority !== "important" && priority !== "!important") return;
       }
       const pPriority = (priority === "important" || priority === "!important") ? "important" : "";
+      const pRaw = String(p);
+      if (pRaw.startsWith("--") && (/\s/.test(pRaw) || pRaw === "--")) return;
       const map = parseStyleMap();
-      const rawStr = String(p).trim();
+      const rawStr = pRaw.trim();
       const key = normalizeStylePropKey(rawStr);
-      const vStr = val === null || val === undefined ? "" : String(val).trim();
+      const rawValStr = val === null || val === undefined ? "" : String(val);
+      let vStr = rawValStr.trim();
+      if (key.startsWith("--") && rawValStr !== "" && vStr === "") {
+        vStr = " ";
+      }
       if (vStr === "") {
+        const sizeBefore = map.size;
         const prev = removeKeyWithShorthand(map, key);
         if (key === "display") element._displayNone = false;
-        if (prev) serializeStyleMap(map);
+        if (prev || map.size !== sizeBefore) serializeStyleMap(map);
         return;
       }
       if (!isValidInlinePropValue(key, vStr)) return;
@@ -763,12 +803,14 @@ function createStyleProxy(element) {
     removeProperty: function (p) {
       const map = parseStyleMap();
       const key = normalizeStylePropKey(p);
+      const sizeBefore = map.size;
+      const prevLookup = lookupPropertyValue(map, key);
       const prev = removeKeyWithShorthand(map, key);
       if (key === "display" || key === "all") {
         element._displayNone = false;
       }
-      if (prev) serializeStyleMap(map);
-      return prev;
+      if (prev || map.size !== sizeBefore) serializeStyleMap(map);
+      return prevLookup || prev;
     },
   };
 
@@ -860,9 +902,10 @@ function createStyleProxy(element) {
       const map = parseStyleMap();
       const vStr = value === null ? "" : String(value).trim();
       if (vStr === "") {
+        const sizeBefore = map.size;
         const prev = removeKeyWithShorthand(map, normKey);
         if (normKey === "display") element._displayNone = false;
-        if (prev) serializeStyleMap(map);
+        if (prev || map.size !== sizeBefore) serializeStyleMap(map);
       } else {
         if (!isValidInlinePropValue(normKey, vStr)) return true;
         let normV = (!normKey.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
