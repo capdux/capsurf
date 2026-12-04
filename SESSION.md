@@ -9088,3 +9088,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/layout/{taffy_driver,taffy_pass,paint_list,projection}.cp` + `src/js/dom_binding.cp`：修复 `abspos` 溢出边界计入 `scrollWidth`/`scrollHeight`、IFC 多子节点横向折行、sticky `top`/`left` 优先于 `bottom`/`right`、`computeStickyOffsetWithMargins` 包含块 margin 钳位与 `offsetTop`/`offsetLeft` 实时投影（`cpc brief` 全 0 违例，`test_moli_group4` **6/6 PASS**、`test_moli_batch4` **3/3 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-position/`（269 全量）从 `104/269` 升至 **120/269 PASS（343/504 子测，+16/+52）**，5 项目标用例 25/25 全过。
   - 只读摸底：`/css/css-overflow/`（30 非超时）**29/30 PASS（96.7%）**；`/css/css-values/` 分批 99 项 **31/99 PASS（599/1,256）**；精准定位 `getComputedStyle` 单次 225~885ms 性能瓶颈（`ensureLiveComputed` 全局 epoch 失效 + `_applyUsedValuesToComputedMapImpl` 递归重调 `collectRawComputedMap`）。
+
+- **[2026-12-04 Phase 1115]** `getComputedStyle` 缓存加速 + `css-overflow` **31/33** + `css-values` 数学函数/去包装 + 3 池摸底：
+  - `src/js/shim/{window,cssom}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：新增 `collectRawComputedMapReadonly` 与 `rawMap` 缓存、`_cachedStyleNodes`/`_parsedRulesIndexCache` O(1) 索引、`tryFastAlignComputed` 快速通道；`overflow-block`/`overflow-inline` 逻辑映射；数学函数常量序列化、`calc(50%)` 去包装、`url()`/`#fragment` 双引号化（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`parse-align-content-003.html` 从 `14.2s` 降至 **2.5s (18/18)**；`/css/css-overflow/` 3 个超时项全部跑完且全过（**3/3, 21/21**），总计 **31/33 PASS**；`exp-log-serialize.html` (19/19)、`hypot-pow-sqrt-serialize.html` (25/25)、`getComputedStyle-border-radius-002.html` (8/8) 全过。
+  - 只读摸底：`/dom/lists/` **5/5 PASS (189/189, 100% 全绿)**、`/css/css-pseudo/` **8/10 PASS (279/331)**、`/css/css-variables/` **191/224 PASS (517/698)**。

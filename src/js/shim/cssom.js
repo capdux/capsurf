@@ -5725,7 +5725,7 @@
     if (key === "grid-template") { const p = parseGridTemplateShorthand(s); return p ? p.canonical : s; }
     if (key === "grid") { const p = parseGridShorthand(s); return p ? p.canonical : s; }
     if (/\bvar\(/i.test(s)) return s;
-    if (NUM_NORM_PROPS.has(key) && /^(?:calc|min|max|clamp)\(/i.test(s)) {
+    if (NUM_NORM_PROPS.has(key) && /^(?:calc|min|max|clamp|abs|sign|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(s)) {
       return canonicalizeCalcToken(s);
     }
     if (NUM_NORM_PROPS.has(key) && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) {
@@ -5764,7 +5764,7 @@
         const n = Number(pctM[1]) / 100;
         if (Number.isFinite(n)) return String(n === 0 ? 0 : n);
       }
-      if (/^calc\(/i.test(s)) return canonicalizeCalcToken(s);
+      if (/^(?:calc|abs|sign|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(s)) return canonicalizeCalcToken(s);
       const fnM = /^(min|max|clamp)\(\s*(.+)\s*\)$/i.exec(s);
       if (fnM) {
         const fnName = fnM[1].toLowerCase();
@@ -5791,7 +5791,7 @@
     }
     if (ZERO_PX_PROPS.has(key)) {
       if (s === "0" || s === "+0" || s === "-0") return "0px";
-      if (/^(?:calc|min|max|clamp)\(/i.test(s)) return canonicalizeCalcToken(s);
+      if (/^(?:calc|min|max|clamp|abs|sign|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(s)) return canonicalizeCalcToken(s);
     }
     if (key === "background-position") {
       return splitTopLevelComma(s).map((layer) => normalizePositionLayer(layer.trim(), false)).join(", ");
@@ -10044,7 +10044,9 @@
 
     function notify() {
       if (typeof globalThis !== "undefined") {
-        globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+        if (!onMutate) {
+          globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+        }
         globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
       }
       if (onMutate) onMutate();
@@ -12578,9 +12580,11 @@
     if (!baseURL || !cssText || typeof cssText !== "string" || cssText.indexOf("url(") === -1) {
       return cssText;
     }
-    return cssText.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)/gi, function (m, d, s, u) {
+    return cssText.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']*))\s*\)/gi, function (m, d, s, u) {
       const raw = (d !== undefined ? d : (s !== undefined ? s : (u !== undefined ? u : ""))).trim();
-      if (!raw || /^(?:#|data:|blob:|about:|javascript:)/i.test(raw)) return m;
+      if (!raw) return 'url("")';
+      if (/^#/i.test(raw)) return 'url("' + raw + '")';
+      if (/^(?:data:|blob:|about:|javascript:)/i.test(raw)) return m;
       try {
         const resolved = new URL(raw, baseURL).href;
         const q = d !== undefined ? '"' : (s !== undefined ? "'" : '"');

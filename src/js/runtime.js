@@ -10939,7 +10939,7 @@
       if (key === "grid-template") { const p = parseGridTemplateShorthand(s); return p ? p.canonical : s; }
       if (key === "grid") { const p = parseGridShorthand(s); return p ? p.canonical : s; }
       if (/\bvar\(/i.test(s)) return s;
-      if (NUM_NORM_PROPS.has(key) && /^(?:calc|min|max|clamp)\(/i.test(s)) {
+      if (NUM_NORM_PROPS.has(key) && /^(?:calc|min|max|clamp|abs|sign|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(s)) {
         return canonicalizeCalcToken(s);
       }
       if (NUM_NORM_PROPS.has(key) && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) {
@@ -10978,7 +10978,7 @@
           const n = Number(pctM[1]) / 100;
           if (Number.isFinite(n)) return String(n === 0 ? 0 : n);
         }
-        if (/^calc\(/i.test(s)) return canonicalizeCalcToken(s);
+        if (/^(?:calc|abs|sign|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(s)) return canonicalizeCalcToken(s);
         const fnM = /^(min|max|clamp)\(\s*(.+)\s*\)$/i.exec(s);
         if (fnM) {
           const fnName = fnM[1].toLowerCase();
@@ -11005,7 +11005,7 @@
       }
       if (ZERO_PX_PROPS.has(key)) {
         if (s === "0" || s === "+0" || s === "-0") return "0px";
-        if (/^(?:calc|min|max|clamp)\(/i.test(s)) return canonicalizeCalcToken(s);
+        if (/^(?:calc|min|max|clamp|abs|sign|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(s)) return canonicalizeCalcToken(s);
       }
       if (key === "background-position") {
         return splitTopLevelComma(s).map((layer) => normalizePositionLayer(layer.trim(), false)).join(", ");
@@ -15258,7 +15258,9 @@
 
       function notify() {
         if (typeof globalThis !== "undefined") {
-          globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+          if (!onMutate) {
+            globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+          }
           globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
         }
         if (onMutate) onMutate();
@@ -17792,9 +17794,11 @@
       if (!baseURL || !cssText || typeof cssText !== "string" || cssText.indexOf("url(") === -1) {
         return cssText;
       }
-      return cssText.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)/gi, function (m, d, s, u) {
+      return cssText.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']*))\s*\)/gi, function (m, d, s, u) {
         const raw = (d !== undefined ? d : (s !== undefined ? s : (u !== undefined ? u : ""))).trim();
-        if (!raw || /^(?:#|data:|blob:|about:|javascript:)/i.test(raw)) return m;
+        if (!raw) return 'url("")';
+        if (/^#/i.test(raw)) return 'url("' + raw + '")';
+        if (/^(?:data:|blob:|about:|javascript:)/i.test(raw)) return m;
         try {
           const resolved = new URL(raw, baseURL).href;
           const q = d !== undefined ? '"' : (s !== undefined ? "'" : '"');
@@ -64017,6 +64021,7 @@
     }
 
     const _parsedRulesCache = new Map();
+    const _parsedRulesIndexCache = new Map();
     function parseCssRulesInto(element, cssTextOrList, computedMap, normalizedPseudo, mode) {
       const sheetList = Array.isArray(cssTextOrList) ? cssTextOrList : [String(cssTextOrList || "")];
       const rawText = sheetList.join("\n");
@@ -64025,9 +64030,44 @@
         if (_parsedRulesCache.has(txt)) return _parsedRulesCache.get(txt);
         const cleanTxt = txt.indexOf("/*") !== -1 ? txt.replace(/\/\*[\s\S]*?\*\//g, "") : txt;
         const parsed = parseFn(cleanTxt);
-        if (_parsedRulesCache.size >= 128) _parsedRulesCache.clear();
+        if (_parsedRulesCache.size >= 128) { _parsedRulesCache.clear(); _parsedRulesIndexCache.clear(); }
         _parsedRulesCache.set(txt, parsed);
         return parsed;
+      };
+      const getFlatIndex = (rules) => {
+        if (_parsedRulesIndexCache.has(rules)) return _parsedRulesIndexCache.get(rules);
+        let isFlat = true;
+        const classMap = new Map();
+        const idMap = new Map();
+        const otherRules = [];
+        for (let i = 0; i < rules.length; i++) {
+          const r = rules[i];
+          if (!r) continue;
+          const sel = String(r.selectorText || "").trim();
+          const rawCss = String(r.cssText || "").trim();
+          const dText = r.declText || "";
+          if (!sel || sel.charCodeAt(0) === 64 || dText.indexOf("{") !== -1 || (!sel && rawCss)) {
+            isFlat = false;
+            break;
+          }
+          const fc = sel.charCodeAt(0);
+          if (fc === 46 && /^[.][a-zA-Z_-][a-zA-Z0-9_-]*$/.test(sel)) {
+            const cls = sel.slice(1);
+            let arr = classMap.get(cls);
+            if (!arr) { arr = []; classMap.set(cls, arr); }
+            arr.push({ decl: dText, spec: calcSingleSelectorSpecificity(sel), order: i });
+          } else if (fc === 35 && /^#[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(sel)) {
+            const id = sel.slice(1);
+            let arr = idMap.get(id);
+            if (!arr) { arr = []; idMap.set(id, arr); }
+            arr.push({ decl: dText, spec: calcSingleSelectorSpecificity(sel), order: i });
+          } else {
+            otherRules.push({ sel: sel, decl: dText, order: i });
+          }
+        }
+        const idx = isFlat ? { classMap: classMap, idMap: idMap, otherRules: otherRules, count: rules.length } : null;
+        _parsedRulesIndexCache.set(rules, idx);
+        return idx;
       };
       const cleanCss = rawText;
       const matched = [];
@@ -64062,12 +64102,52 @@
         }
         return sa.length > sb.length ? -1 : 1;
       };
+      const fastEl = (!normalizedPseudo && element && element.nodeType === 1) ? element : null;
+      const fastClasses = (fastEl && typeof fastEl.className === "string" && fastEl.className)
+        ? new Set(fastEl.className.trim().split(/\s+/))
+        : null;
+      const fastId = (fastEl && fastEl.id) ? String(fastEl.id) : "";
       const collectFromText = (text, layerPrefix, scopeRoot, scopeProx, depth, nsMap) => {
         const curDepth = depth || 0;
         if (curDepth >= 32) return;
         const curProx = scopeProx === undefined ? Infinity : scopeProx;
         if (typeof parseFn === "function") {
           const rules = getParsedRules(text);
+          if (fastEl && !scopeRoot && curDepth === 0) {
+            const flatIdx = getFlatIndex(rules);
+            if (flatIdx) {
+              const baseSeq = seq;
+              seq += flatIdx.count;
+              if (fastClasses) {
+                for (const cls of fastClasses) {
+                  const hits = flatIdx.classMap.get(cls);
+                  if (hits) {
+                    for (let hi = 0; hi < hits.length; hi++) {
+                      const h = hits[hi];
+                      matched.push({ decl: h.decl, layer: layerPrefix || "", spec: h.spec, prox: curProx, order: baseSeq + h.order });
+                    }
+                  }
+                }
+              }
+              if (fastId) {
+                const hits = flatIdx.idMap.get(fastId);
+                if (hits) {
+                  for (let hi = 0; hi < hits.length; hi++) {
+                    const h = hits[hi];
+                    matched.push({ decl: h.decl, layer: layerPrefix || "", spec: h.spec, prox: curProx, order: baseSeq + h.order });
+                  }
+                }
+              }
+              const oth = flatIdx.otherRules;
+              for (let oi = 0; oi < oth.length; oi++) {
+                const o = oth[oi];
+                if (matchesSelector(element, o.sel, normalizedPseudo, scopeRoot, nsMap)) {
+                  matched.push({ decl: o.decl, layer: layerPrefix || "", spec: calcMatchedSelectorSpecificity(element, o.sel, normalizedPseudo), prox: curProx, order: baseSeq + o.order });
+                }
+              }
+              return;
+            }
+          }
           for (let i = 0; i < rules.length; i++) {
             const r = rules[i];
             if (!r) continue;
@@ -64182,6 +64262,21 @@
                 const curSel = implicitScope ? (":scope " + rawCurSel) : rawCurSel;
                 const specSel = implicitScope ? rawCurSel : curSel;
                 if (dText.indexOf("{") === -1) {
+                  if (fastEl && !scopeRoot) {
+                    const fc = curSel.charCodeAt(0);
+                    if (fc === 46 && /^[.][a-zA-Z_-][a-zA-Z0-9_-]*$/.test(curSel)) {
+                      if (fastClasses && fastClasses.has(curSel.slice(1))) {
+                        matched.push({ decl: dText, layer: layerPrefix || "", spec: calcSingleSelectorSpecificity(specSel), prox: curProx, order: seq++ });
+                      }
+                      return;
+                    }
+                    if (fc === 35 && /^#[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(curSel)) {
+                      if (fastId === curSel.slice(1)) {
+                        matched.push({ decl: dText, layer: layerPrefix || "", spec: calcSingleSelectorSpecificity(specSel), prox: curProx, order: seq++ });
+                      }
+                      return;
+                    }
+                  }
                   if (matchesSelector(element, curSel, normalizedPseudo, scopeRoot, nsMap)) {
                     matched.push({ decl: dText, layer: layerPrefix || "", spec: calcMatchedSelectorSpecificity(element, specSel, normalizedPseudo), prox: curProx, order: seq++ });
                   }
@@ -64352,8 +64447,14 @@
       const doc = element.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
       const rootNode = typeof element.getRootNode === "function" ? element.getRootNode() : null;
       const styleScope = (rootNode && rootNode.nodeType === 11 && rootNode.host) ? rootNode : doc;
+      if (!styleScope) return [];
+      const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
+      const curCssomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
+      const snCache = styleScope._cachedStyleNodes;
+      if (snCache && snCache.domEpoch === curDomEpoch && snCache.cssomEpoch === curCssomEpoch) {
+        return snCache.nodes;
+      }
       const styleNodes = [];
-      if (!styleScope) return styleNodes;
       try {
         if (typeof styleScope.querySelectorAll === "function") {
           const list = styleScope.querySelectorAll("style, link");
@@ -64396,6 +64497,7 @@
           if (styleScope.documentElement) scanStyles(styleScope.documentElement);
         }
       }
+      styleScope._cachedStyleNodes = { domEpoch: curDomEpoch, cssomEpoch: curCssomEpoch, nodes: styleNodes };
       return styleNodes;
     }
 
@@ -65032,9 +65134,18 @@
       return base ? globalThis.__capsurf_resolveUrlsInCssText(raw, base) : raw;
     }
 
+    function collectRawComputedMapReadonly(element, normalizedPseudo) {
+      if (!element || element.nodeType !== 1) return collectRawComputedMap(element, normalizedPseudo);
+      const fullCacheProp = !normalizedPseudo ? "_fullRawBaseCache" : (normalizedPseudo === "::before" ? "_fullRawBeforeCache" : (normalizedPseudo === "::after" ? "_fullRawAfterCache" : ""));
+      if (!fullCacheProp) return collectRawComputedMap(element, normalizedPseudo);
+      const map = collectRawComputedMap(element, normalizedPseudo);
+      const fCache = element[fullCacheProp];
+      return (fCache && fCache.map) ? fCache.map : map;
+    }
+
     function collectRawComputedMap(element, normalizedPseudo) {
       if (normalizedPseudo === "::first-letter" && element && element.nodeType === 1) {
-        const hostDisp = String(collectRawComputedMap(element, "").get("display") || "").trim().toLowerCase();
+        const hostDisp = String(collectRawComputedMapReadonly(element, "").get("display") || "").trim().toLowerCase();
         if (hostDisp === "flex" || hostDisp === "inline-flex" || hostDisp === "grid" || hostDisp === "inline-grid") {
           return new Map();
         }
@@ -65046,30 +65157,51 @@
       const curHoveredNid = (typeof globalThis !== "undefined" ? Number(globalThis.__capsurf_hovered_nid) : 0) | 0;
       const isBeforeOrAfter = normalizedPseudo === "::before" || normalizedPseudo === "::after";
       const cacheProp = !normalizedPseudo ? "_rawBaseCache" : (normalizedPseudo === "::before" ? "_rawBeforeCache" : (normalizedPseudo === "::after" ? "_rawAfterCache" : ""));
+      const fullCacheProp = !normalizedPseudo ? "_fullRawBaseCache" : (normalizedPseudo === "::before" ? "_fullRawBeforeCache" : (normalizedPseudo === "::after" ? "_fullRawAfterCache" : ""));
       const elInlineSelf = (element && element.getAttribute) ? resolveInlineStyleUrls(element, (element.getAttribute("style") || "")) : "";
       const rawInlineSelf = !normalizedPseudo ? elInlineSelf : "";
       const hasInlineImp = rawInlineSelf.toLowerCase().indexOf("!important") !== -1;
-      const canUseRawCache = !!cacheProp && (!hasInlineImp || isBeforeOrAfter) && styleNodes.length <= 16;
+      const canUseFullCache = !!fullCacheProp && styleNodes.length <= 64 &&
+        !(typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element));
+      const canUseRawCache = !!cacheProp && (!hasInlineImp || isBeforeOrAfter) && styleNodes.length <= 64;
       let sheetKey = "";
       let computedMap = null;
       let hitBaseCache = false;
-      if (canUseRawCache) {
+      if (canUseFullCache || canUseRawCache) {
         for (let si = 0; si < styleNodes.length; si++) {
           const sn = styleNodes[si];
           if (!sn) continue;
           const t = (sn._sheet && typeof sn._sheet._cascadeCssText === "string") ? sn._sheet._cascadeCssText : (sn.textContent || "");
           let h = 2166136261;
-          for (let hi = 0; hi < t.length; hi++) {
-            h = ((h ^ t.charCodeAt(hi)) * 16777619) >>> 0;
+          if (sn._cachedHashText === t) {
+            h = sn._cachedHashVal;
+          } else {
+            for (let hi = 0; hi < t.length; hi++) {
+              h = ((h ^ t.charCodeAt(hi)) * 16777619) >>> 0;
+            }
+            sn._cachedHashText = t;
+            sn._cachedHashVal = h;
           }
           sheetKey += t.length + ":" + h.toString(36) + "|";
         }
-        const bCache = element[cacheProp];
-        if (bCache && bCache.domEpoch === curDomEpoch && bCache.cssomEpoch === curCssomEpoch && bCache.sheetKey === sheetKey && bCache.activeEl === curActiveEl && bCache.hoveredNid === curHoveredNid && bCache.styleCount === styleNodes.length && (!isBeforeOrAfter || bCache.elInline === elInlineSelf)) {
-          computedMap = new Map(bCache.baseMap);
-          if (bCache.impKeys && bCache.impKeys.size > 0) computedMap._importantKeys = new Set(bCache.impKeys);
-          if (rawInlineSelf) parseDeclarationsBlockInto(element, rawInlineSelf, computedMap);
-          hitBaseCache = true;
+        if (canUseFullCache) {
+          const fCache = element[fullCacheProp];
+          if (fCache && fCache.domEpoch === curDomEpoch && fCache.cssomEpoch === curCssomEpoch && fCache.sheetKey === sheetKey &&
+              fCache.activeEl === curActiveEl && fCache.hoveredNid === curHoveredNid && fCache.styleCount === styleNodes.length &&
+              fCache.elInline === elInlineSelf) {
+            const cloned = new Map(fCache.map);
+            if (fCache.impKeys && fCache.impKeys.size > 0) cloned._importantKeys = new Set(fCache.impKeys);
+            return cloned;
+          }
+        }
+        if (canUseRawCache) {
+          const bCache = element[cacheProp];
+          if (bCache && bCache.domEpoch === curDomEpoch && bCache.cssomEpoch === curCssomEpoch && bCache.sheetKey === sheetKey && bCache.activeEl === curActiveEl && bCache.hoveredNid === curHoveredNid && bCache.styleCount === styleNodes.length && (!isBeforeOrAfter || bCache.elInline === elInlineSelf)) {
+            computedMap = new Map(bCache.baseMap);
+            if (bCache.impKeys && bCache.impKeys.size > 0) computedMap._importantKeys = new Set(bCache.impKeys);
+            if (rawInlineSelf) parseDeclarationsBlockInto(element, rawInlineSelf, computedMap);
+            hitBaseCache = true;
+          }
         }
       }
       if (!computedMap) {
@@ -65092,46 +65224,59 @@
       if (!hitBaseCache) {
         const p = getFlatParent(element);
         let ancCur = p;
+        let hasDetailsAnc = false;
         while (ancCur && ancCur.nodeType === 1) {
           ancestors.push(ancCur);
+          if (!hasDetailsAnc && String(ancCur.localName || ancCur.tagName || "").toLowerCase() === "details") {
+            hasDetailsAnc = true;
+          }
           ancCur = getFlatParent(ancCur);
         }
         const elRootForAnc = typeof element.getRootNode === "function" ? element.getRootNode() : null;
         const isHlPseudo = normalizedPseudo === "::selection" || normalizedPseudo === "::target-text" || normalizedPseudo === "::search-text" || normalizedPseudo === "::spelling-error" || normalizedPseudo === "::grammar-error" || (normalizedPseudo && normalizedPseudo.startsWith("::highlight("));
-        for (let i = ancestors.length - 1; i >= 0; i--) {
-          const anc = ancestors[i];
-          const ancRoot = typeof anc.getRootNode === "function" ? anc.getRootNode() : null;
-          const ancStyleNodes = (ancRoot === elRootForAnc) ? styleNodes : getStyleNodesForElement(anc);
-          const ancMap = new Map();
-          collectElementOwnDeclarations(anc, ancStyleNodes, "", ancMap);
-          for (const [k, v] of ancMap.entries()) {
+        if (!isHlPseudo && !hasDetailsAnc && p && p.nodeType === 1) {
+          const pRawMap = collectRawComputedMapReadonly(p, "");
+          for (const [k, v] of pRawMap.entries()) {
             if (k.startsWith("--") || INHERITED_CSS_PROPS.has(k)) {
               computedMap.set(k, v);
             }
           }
-          if (isHlPseudo) {
-            const hlAncMap = new Map();
-            collectElementOwnDeclarations(anc, ancStyleNodes, normalizedPseudo, hlAncMap);
-            for (const [hk, hv] of hlAncMap.entries()) {
-              if (!hk.startsWith("--")) computedMap.set(hk, hv);
+        } else {
+          for (let i = ancestors.length - 1; i >= 0; i--) {
+            const anc = ancestors[i];
+            const ancRoot = typeof anc.getRootNode === "function" ? anc.getRootNode() : null;
+            const ancStyleNodes = (ancRoot === elRootForAnc) ? styleNodes : getStyleNodesForElement(anc);
+            const ancMap = new Map();
+            collectElementOwnDeclarations(anc, ancStyleNodes, "", ancMap);
+            for (const [k, v] of ancMap.entries()) {
+              if (k.startsWith("--") || INHERITED_CSS_PROPS.has(k)) {
+                computedMap.set(k, v);
+              }
             }
-            if (hlAncMap.has("text-shadow")) {
-              const ancUsed = new Map();
-              collectElementOwnDeclarations(anc, ancStyleNodes, "", ancUsed);
-              const ancFs = evalCssLengthExpr(ancUsed.get("font-size") || computedMap.get("font-size") || "16px", 16, 16) || 16;
-              const ancCol = global.__capsurf_normalizeSingleColor(ancUsed.get("color") || "rgb(0, 0, 0)");
-              const tshV = resolveTextShadowValue(hlAncMap.get("text-shadow"), ancFs, ancCol);
-              if (tshV) computedMap.set("text-shadow", tshV);
+            if (isHlPseudo) {
+              const hlAncMap = new Map();
+              collectElementOwnDeclarations(anc, ancStyleNodes, normalizedPseudo, hlAncMap);
+              for (const [hk, hv] of hlAncMap.entries()) {
+                if (!hk.startsWith("--")) computedMap.set(hk, hv);
+              }
+              if (hlAncMap.has("text-shadow")) {
+                const ancUsed = new Map();
+                collectElementOwnDeclarations(anc, ancStyleNodes, "", ancUsed);
+                const ancFs = evalCssLengthExpr(ancUsed.get("font-size") || computedMap.get("font-size") || "16px", 16, 16) || 16;
+                const ancCol = global.__capsurf_normalizeSingleColor(ancUsed.get("color") || "rgb(0, 0, 0)");
+                const tshV = resolveTextShadowValue(hlAncMap.get("text-shadow"), ancFs, ancCol);
+                if (tshV) computedMap.set("text-shadow", tshV);
+              }
             }
-          }
-          if (String(anc.localName || anc.tagName || "").toLowerCase() === "details") {
-            const directChild = ancestors[i - 1] || element;
-            if (String(directChild.localName || directChild.tagName || "").toLowerCase() !== "summary") {
-              const dcMap = new Map();
-              collectElementOwnDeclarations(anc, ancStyleNodes, "::details-content", dcMap);
-              for (const [k, v] of dcMap.entries()) {
-                if (k.startsWith("--") || INHERITED_CSS_PROPS.has(k)) {
-                  computedMap.set(k, v);
+            if (String(anc.localName || anc.tagName || "").toLowerCase() === "details") {
+              const directChild = ancestors[i - 1] || element;
+              if (String(directChild.localName || directChild.tagName || "").toLowerCase() !== "summary") {
+                const dcMap = new Map();
+                collectElementOwnDeclarations(anc, ancStyleNodes, "::details-content", dcMap);
+                for (const [k, v] of dcMap.entries()) {
+                  if (k.startsWith("--") || INHERITED_CSS_PROPS.has(k)) {
+                    computedMap.set(k, v);
+                  }
                 }
               }
             }
@@ -65196,8 +65341,7 @@
             let resolved = null;
             const inheritChain = normalizedPseudo ? [element].concat(ancestors) : ancestors;
             for (let ai = 0; ai < inheritChain.length; ai++) {
-              const ancMap = new Map();
-              collectElementOwnDeclarations(inheritChain[ai], styleNodes, "", ancMap);
+              const ancMap = collectRawComputedMapReadonly(inheritChain[ai], "");
               if (ancMap.has(ck)) {
                 const av = String(ancMap.get(ck) || "").trim();
                 const alow = av.toLowerCase();
@@ -65291,6 +65435,12 @@
         if (!computedMap.has("display")) {
           computedMap.set("display", "inline");
         }
+      }
+
+      if (canUseFullCache && element && element.nodeType === 1) {
+        const fullSnap = new Map(computedMap);
+        const fullImp = computedMap._importantKeys ? new Set(computedMap._importantKeys) : null;
+        element[fullCacheProp] = { domEpoch: curDomEpoch, cssomEpoch: curCssomEpoch, sheetKey: sheetKey, activeEl: curActiveEl, hoveredNid: curHoveredNid, styleCount: styleNodes.length, elInline: elInlineSelf, map: fullSnap, impKeys: fullImp };
       }
 
       return computedMap;
@@ -65982,7 +66132,7 @@
           let pFs = 16;
           const pEl = element.parentElement || element.parentNode;
           if (pEl && pEl.nodeType === 1) {
-            const pMap = collectRawComputedMap(pEl, "");
+            const pMap = collectRawComputedMapReadonly(pEl, "");
             const pRaw = (pMap.get("font-size") || "16px").trim().toLowerCase();
             if (Object.prototype.hasOwnProperty.call(FONT_ABS_KW, pRaw)) return FONT_ABS_KW[pRaw];
             const pVal = evalCssLengthExpr(pRaw, 16, 16);
@@ -66108,7 +66258,7 @@
         if (disp !== "none" && disp !== "contents") {
           let lp = element.parentElement;
           while (lp && lp.nodeType === 1) {
-            const lpMap = collectRawComputedMap(lp, "");
+            const lpMap = collectRawComputedMapReadonly(lp, "");
             const lpDispRaw = (lpMap.get("display") || getDefaultDisplayForElement(lp)).trim().toLowerCase();
             const lpDisp = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeDisplay === "function")
               ? (globalThis.__capsurf_canonicalizeDisplay(lpDispRaw) || lpDispRaw)
@@ -66658,7 +66808,7 @@
       let parentDisp = "block";
       let curP = parentEl;
       while (curP && curP.nodeType === 1) {
-        const pMap = collectRawComputedMap(curP, "");
+        const pMap = collectRawComputedMapReadonly(curP, "");
         parentDisp = (pMap.get("display") || getDefaultDisplayForElement(curP)).trim().toLowerCase();
         if (parentDisp !== "contents") break;
         curP = curP.parentElement || curP.parentNode;
@@ -66666,7 +66816,7 @@
       let hasNoneAncestor = false;
       let ancDispEl = curP;
       while (ancDispEl && ancDispEl.nodeType === 1) {
-        const aMap = collectRawComputedMap(ancDispEl, "");
+        const aMap = collectRawComputedMapReadonly(ancDispEl, "");
         const aDisp = (aMap.get("display") || getDefaultDisplayForElement(ancDispEl)).trim().toLowerCase();
         if (aDisp === "none") { hasNoneAncestor = true; break; }
         ancDispEl = ancDispEl.parentElement || ancDispEl.parentNode;
@@ -66761,7 +66911,7 @@
         let anc = parentEl;
         cbEl = null;
         while (anc && anc.nodeType === 1) {
-          const aMap = collectRawComputedMap(anc, "");
+          const aMap = collectRawComputedMapReadonly(anc, "");
           const aPos = (aMap.get("position") || "static").trim().toLowerCase();
           const aTf = (aMap.get("transform") || "none").trim().toLowerCase();
           const aWc = (aMap.get("will-change") || "auto").trim().toLowerCase();
@@ -66790,7 +66940,7 @@
         while (anc && anc.nodeType === 1) {
           const ancSt = anc.getAttribute ? (anc.getAttribute("style") || "") : "";
           if (sheetHasContent || ancSt.indexOf("content") !== -1) {
-            const ancMap = collectRawComputedMap(anc, "");
+            const ancMap = collectRawComputedMapReadonly(anc, "");
             const ancContent = (ancMap.get("content") || "").trim().toLowerCase();
             if (ancContent && ancContent !== "normal" && ancContent !== "none" &&
                 /^(?:url|linear-gradient|radial-gradient|conic-gradient|repeating-linear-gradient|repeating-radial-gradient|repeating-conic-gradient|image-set|cross-fade)\(/i.test(ancContent)) {
@@ -67051,9 +67201,14 @@
         else {
           const opm = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(opRaw);
           if (opm) opNum = Number(opm[1]) / 100;
-          else if (/^(?:calc|min|max|clamp|sign|abs)\(/i.test(opRaw)) {
-            const norm = opRaw.replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))%/g, (_, n) => String(Number(n) / 100));
-            opNum = evalCssLengthExpr(norm, 0, fontSize);
+          else if (/^(?:calc|min|max|clamp|sign|abs|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(opRaw)) {
+            if (/^calc\(\s*-infinity\s*\)$/i.test(opRaw)) opNum = 0;
+            else if (/^calc\(\s*\+?infinity\s*\)$/i.test(opRaw)) opNum = 1;
+            else if (/^calc\(\s*nan\s*\)$/i.test(opRaw)) opNum = 0;
+            else {
+              const norm = opRaw.replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))%/g, (_, n) => String(Number(n) / 100));
+              opNum = evalCssLengthExpr(norm, 0, fontSize);
+            }
           }
         }
         if (opNum !== null && !isNaN(opNum)) {
@@ -67264,7 +67419,7 @@
       const resolveContainerW = (el) => {
         let cur = el && el.parentElement;
         while (cur) {
-          const pMap = collectRawComputedMap(cur, "");
+          const pMap = collectRawComputedMapReadonly(cur, "");
           const ct = (pMap.get("container-type") || (typeof globalThis.__capsurf_get_computed_prop === "function" && typeof cur._nid === "number" && cur._nid > 0 ? (globalThis.__capsurf_get_computed_prop(cur._nid, "container-type") || "") : "")).toLowerCase();
           if (ct.indexOf("inline-size") !== -1 || ct === "size") {
             const w = pMap.get("width");
@@ -67337,7 +67492,7 @@
           let inh = 400;
           const p = element && element.parentElement;
           if (p) {
-            const pcs = collectRawComputedMap(p, "");
+            const pcs = collectRawComputedMapReadonly(p, "");
             const pfw = (pcs.get("font-weight") || "400").trim().toLowerCase();
             if (pfw === "bold") inh = 700;
             else if (pfw !== "normal" && !isNaN(Number(pfw))) inh = Math.min(1000, Math.max(1, Number(pfw)));
@@ -67446,7 +67601,7 @@
               let cw = 800;
               let cur = element && element.parentElement;
               while (cur) {
-                const pMap = collectRawComputedMap(cur, "");
+                const pMap = collectRawComputedMapReadonly(cur, "");
                 const ct = (pMap.get("container-type") || "").toLowerCase();
                 if (ct.indexOf("inline-size") !== -1 || ct === "size") {
                   const wm = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec((pMap.get("width") || "").trim());
@@ -67659,7 +67814,7 @@
           let resolvedJi = "normal";
           let cur = element && element.parentElement;
           while (cur) {
-            const pMap = collectRawComputedMap(cur, "");
+            const pMap = collectRawComputedMapReadonly(cur, "");
             const pJi = (pMap.get("justify-items") || "").trim().toLowerCase();
             if (pJi === "legacy") {
               cur = cur.parentElement;
@@ -67680,7 +67835,7 @@
         if (nv && nv.indexOf("sign(") !== -1 && /^calc\(/i.test(nv)) {
           let cw = 800, cur = element && element.parentElement;
           while (cur) {
-            const pMap = collectRawComputedMap(cur, "");
+            const pMap = collectRawComputedMapReadonly(cur, "");
             const ct = (pMap.get("container-type") || "").toLowerCase();
             if (ct.indexOf("inline-size") !== -1 || ct === "size") {
               const wm = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec((pMap.get("width") || "").trim());
@@ -67735,7 +67890,7 @@
         if (fv && /^calc\(/i.test(fv)) {
           let cw = 800, cur = element && element.parentElement;
           while (cur) {
-            const pMap = collectRawComputedMap(cur, "");
+            const pMap = collectRawComputedMapReadonly(cur, "");
             const ct = (pMap.get("container-type") || "").toLowerCase();
             if (ct.indexOf("inline-size") !== -1 || ct === "size") {
               const wm = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec((pMap.get("width") || "").trim());
@@ -67782,7 +67937,10 @@
         const outParts = [];
         for (let j = 0; j < rParts.length; j++) {
           let p = rParts[j];
-          if (p.indexOf("%") === -1) {
+          const pctM = /^calc\(\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))%\s*\)$/i.exec(p);
+          if (pctM) {
+            p = String(Math.max(0, Number(pctM[1]))) + "%";
+          } else if (p.indexOf("%") === -1) {
             const px = evalCssLengthExpr(p, 0, fontSize);
             if (px !== null) p = formatCssPx(Math.max(0, px));
           }
@@ -68343,7 +68501,7 @@
         let resolvedAlign = "start";
         const pe = element && element.parentElement;
         if (pe) {
-          const pMap = collectRawComputedMap(pe, "");
+          const pMap = collectRawComputedMapReadonly(pe, "");
           const pAlign = (pMap.get("text-align") || "start").trim().toLowerCase();
           if (pAlign === "start" || pAlign === "match-parent") resolvedAlign = "left";
           else if (pAlign === "end") resolvedAlign = "right";
@@ -68356,7 +68514,7 @@
       if (rawCol.toLowerCase() === "currentcolor") {
         let curP = element && element.parentElement;
         while (curP) {
-          const pCol = (collectRawComputedMap(curP, "").get("color") || "").trim();
+          const pCol = (collectRawComputedMapReadonly(curP, "").get("color") || "").trim();
           if (pCol && pCol.toLowerCase() !== "currentcolor") { elColor = normCol(pCol); break; }
           curP = curP.parentElement;
         }
@@ -70624,11 +70782,16 @@
         if (kebabProp === "flex-grow" || kebabProp === "flex-shrink" || kebabProp === "align-self" ||
             kebabProp === "align-items" || kebabProp === "align-content" ||
             kebabProp === "justify-content" || kebabProp === "justify-items" || kebabProp === "justify-self" ||
-            kebabProp === "grid-template-columns" || kebabProp === "grid-template-rows") {
+            kebabProp === "grid-template-columns" || kebabProp === "grid-template-rows" ||
+            kebabProp === "overflow-block" || kebabProp === "overflow-inline" ||
+            kebabProp === "background-image" || kebabProp === "cursor") {
           return null;
         }
         const res = globalThis.__capsurf_get_computed_prop(nid, propName);
         if (typeof res !== "string") return null;
+        if (kebabProp.endsWith("-radius") && res.indexOf("calc(") !== -1) {
+          return null;
+        }
         if (kebabProp === "background-color" && res === "rgba(0, 0, 0, 0)") {
           const selfStyle = element.getAttribute ? (element.getAttribute("style") || "") : "";
           const pEl = element.parentElement;
@@ -71140,13 +71303,84 @@
         return "";
       }
 
+      const ALIGN_FAST_PROPS = new Set(["align-content", "align-items", "align-self", "justify-content", "justify-items", "justify-self"]);
+      function tryFastAlignComputed(pLow) {
+        if (!ALIGN_FAST_PROPS.has(pLow)) return null;
+        if (!element || element.nodeType !== 1) return null;
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element)) return null;
+        if (pLow !== "justify-items" && !normalizedPseudo) {
+          const styleNodes = getStyleNodesForElement(element);
+          const ownMap = new Map();
+          if (styleNodes.length > 0) {
+            collectElementOwnDeclarations(element, styleNodes, "", ownMap);
+          }
+          const elInlineSelf = (element.getAttribute) ? (element.getAttribute("style") || "") : "";
+          if (elInlineSelf) {
+            parseDeclarationsBlockInto(element, elInlineSelf, ownMap);
+          }
+          let av = ownMap.get(pLow);
+          if (av !== undefined && av !== "") {
+            const low = String(av).trim().toLowerCase();
+            if (low === "inherit" || low === "initial" || low === "unset" || low === "revert" || low === "revert-layer" || low.indexOf("var(") !== -1) {
+              const rMap = collectRawComputedMapReadonly(element, normalizedPseudo);
+              av = rMap.get(pLow);
+              if (av === undefined || av === "") return (pLow === "align-self" || pLow === "justify-self") ? "auto" : "normal";
+              const rLow = String(av).trim().toLowerCase();
+              return rLow === "first baseline" ? "baseline" : String(av);
+            }
+            if (typeof globalThis.__capsurf_isValidCssValue === "function" && !globalThis.__capsurf_isValidCssValue(pLow, String(av).trim())) {
+              return (pLow === "align-self" || pLow === "justify-self") ? "auto" : "normal";
+            }
+            return low === "first baseline" ? "baseline" : String(av);
+          }
+          return (pLow === "align-self" || pLow === "justify-self") ? "auto" : "normal";
+        }
+        const rMap = collectRawComputedMapReadonly(element, normalizedPseudo);
+        let av = rMap.get(pLow);
+        if (pLow === "justify-items") {
+          let low = (av || "").trim().toLowerCase();
+          if (/^(?:left|right|center)\s+legacy$/.test(low)) {
+            return "legacy " + low.split(/\s+/)[0];
+          }
+          if (low === "" || low === "legacy") {
+            let resolvedJi = "normal";
+            let cur = element.parentElement;
+            while (cur && cur.nodeType === 1) {
+              const pMap = collectRawComputedMapReadonly(cur, "");
+              const pJi = (pMap.get("justify-items") || "").trim().toLowerCase();
+              if (pJi === "legacy") {
+                cur = cur.parentElement;
+                continue;
+              }
+              if (pJi.startsWith("legacy ")) {
+                resolvedJi = pJi;
+              } else if (/^(?:left|right|center)\s+legacy$/.test(pJi)) {
+                resolvedJi = "legacy " + pJi.split(/\s+/)[0];
+              }
+              break;
+            }
+            return resolvedJi;
+          }
+          return low === "first baseline" ? "baseline" : String(av);
+        }
+        if (av !== undefined && av !== "") {
+          const low = String(av).trim().toLowerCase();
+          return low === "first baseline" ? "baseline" : String(av);
+        }
+        return (pLow === "align-self" || pLow === "justify-self") ? "auto" : "normal";
+      }
+
       declTarget.getPropertyValue = markNative(function (prop) {
         if (element && element.isConnected === false) return "";
         const p = String(prop).trim();
         const nativeVal = tryNativeComputedProp(p);
         if (nativeVal !== null) return nativeVal;
-        ensureLiveComputed();
         const pLow = p.toLowerCase();
+        if (computedMap === null) {
+          const fastAlign = tryFastAlignComputed(pLow);
+          if (fastAlign !== null) return fastAlign;
+        }
+        ensureLiveComputed();
         if (pLow === "width" && computedMap._lazyWidth) {
           computedMap._lazyWidth = false;
           computedMap.set("width", formatCssPx(computeElementUsedWidthPx(element, 0)));
@@ -71236,6 +71470,11 @@
             } else {
               const nv = tryNativeComputedProp(prop);
               if (nv !== null) return nv;
+            }
+            if (computedMap === null) {
+              const kebab = prop.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase()).toLowerCase();
+              const fastAlign = tryFastAlignComputed(kebab);
+              if (fastAlign !== null) return fastAlign;
             }
             ensureLiveComputed();
             if (prop === "size" || prop === "page-orientation" || prop === "pageOrientation") {

@@ -5521,3 +5521,7 @@
 ## [Phase 1114] 纯 CP 布局 css-position sticky/abspos 升级 (120/269, +16) + getComputedStyle 慢根因定位
 - `src/layout/{taffy_driver,taffy_pass,paint_list,projection}.cp`, `src/js/dom_binding.cp`: `abspos` `scrollWidth`/`scrollHeight`、IFC 多子节点横排、sticky margin 钳位与 `offsetTop` 投影（`/css/css-position/` **120/269, 343/504**）。
 - 摸底：`/css/css-overflow/`（30 非超时）**29/30 (96.7%)**；定位 `ensureLiveComputed` + `_applyUsedValuesToComputedMapImpl` 递归 `collectRawComputedMap` 导致 `getComputedStyle` 单次 225~885ms。
+
+## [Phase 1115] getComputedStyle 缓存加速 + css-overflow 31/33 + css-values 数学函数 + lists/pseudo/variables 摸底
+- `src/js/shim/{window,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `rawMap` 只读缓存与 `tryFastAlignComputed` 加速（`parse-align-content-003` 14.2s->2.5s），`/css/css-overflow/` **31/33 PASS**，`exp-log`/`hypot-pow-sqrt`/`border-radius-002` 全过。
+- 摸底统计：`/dom/lists/` **5/5 (189/189, 100%)**、`/css/css-pseudo/` **8/10 (279/331)**、`/css/css-variables/` **191/224 (517/698)**。
