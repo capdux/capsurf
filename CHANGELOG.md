@@ -5513,3 +5513,7 @@
 ## [Phase 1112] 纯 CP 布局 SVG 内禀尺寸 & relative 百分比 (css-flexbox 230/260) + align/events/position 摸底
 - `src/layout/{moli_adapter,taffy_driver}.cp`: 下沉 `data:image/svg+xml` `width`/`height`/`viewBox` 解析、`height: stretch`、`position: relative` 百分比投影与未定高 `min/max-height` 规则（`/css/css-flexbox/` **230/260, 539/654**）。
 - 摸底统计：`/css/css-align/` **83/91 (91.2%)**、`/dom/events/` **58/129 (45.0%)**、`/css/css-position/` **101/269 (37.6%)**。
+
+## [Phase 1113] test().step_func / promise_rejects_* + css-align 86/91 & dom/events 69/129
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 补全 `test().step_func`/`unreached_func` 与 `promise_rejects_*`（`12/12 PASS`）。
+- `src/js/shim/{cssom,window,index,node-base,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `gap` 简写序列化、`align-items`/`justify-content` 规范值与 `dispatchEvent` `InvalidStateError`/OOM 修复（`/dom/events/` **69/129 (610/871)**、`/css/css-align/` **86/91 (1,743/1,784)**）。

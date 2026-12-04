@@ -15959,6 +15959,8 @@ function installWindow(global) {
       if (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element)) return null;
       const kebabProp = propName.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
       if (kebabProp === "flex-grow" || kebabProp === "flex-shrink" || kebabProp === "align-self" ||
+          kebabProp === "align-items" || kebabProp === "align-content" ||
+          kebabProp === "justify-content" || kebabProp === "justify-items" || kebabProp === "justify-self" ||
           kebabProp === "grid-template-columns" || kebabProp === "grid-template-rows") {
         return null;
       }

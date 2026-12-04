@@ -10385,6 +10385,20 @@
         }
       }
       let overflowEmitted = false;
+      let collapseGap = false;
+      if (data.has("row-gap") && data.has("column-gap")) {
+        const rg = data.get("row-gap");
+        const cg = data.get("column-gap");
+        if ((rg.priority || "") === (cg.priority || "")) {
+          const rgv = serializeCssValue(rg.value);
+          const cgv = serializeCssValue(cg.value);
+          const isWide = (v) => /^(?:initial|inherit|unset|revert|revert-layer)$/i.test(v);
+          if ((!isWide(rgv) && !isWide(cgv)) || rgv.toLowerCase() === cgv.toLowerCase()) {
+            collapseGap = true;
+          }
+        }
+      }
+      let gapEmitted = false;
       for (let i = 0; i < keys.length; i++) {
         const k = keys[i];
         if (collapseMargin && (k === "margin-top" || k === "margin-right" || k === "margin-bottom" || k === "margin-left")) {
@@ -10402,6 +10416,15 @@
             const ov = serializeExpandedShorthand("overflow", (lh) => serializeCssValue(data.get(lh).value));
             const op = data.get("overflow-x").priority;
             parts.push("overflow: " + ov + (op ? " !" + op : ""));
+          }
+          continue;
+        }
+        if (collapseGap && (k === "row-gap" || k === "column-gap")) {
+          if (!gapEmitted) {
+            gapEmitted = true;
+            const gv = serializeExpandedShorthand("gap", (lh) => serializeCssValue(data.get(lh).value));
+            const gp = data.get("row-gap").priority;
+            parts.push("gap: " + gv + (gp ? " !" + gp : ""));
           }
           continue;
         }

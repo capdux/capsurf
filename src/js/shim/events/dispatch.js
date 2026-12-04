@@ -508,6 +508,9 @@ function internalDispatch(target, event, trusted) {
     throw new TypeError("Failed to execute 'dispatchEvent': parameter 1 is not of type 'Event'.");
   }
   const eventState = typeof _eventState !== "undefined" ? _eventState.get(event) : null;
+  if (eventState && eventState.initialized === false) {
+    throw new DOMException("The event provided is uninitialized.", "InvalidStateError");
+  }
   if (_eventsInFlight.has(event)) {
     throw new DOMException("The event is already being dispatched.", "InvalidStateError");
   }

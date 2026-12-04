@@ -2749,6 +2749,9 @@
       throw new TypeError("Failed to execute 'dispatchEvent': parameter 1 is not of type 'Event'.");
     }
     const eventState = typeof _eventState !== "undefined" ? _eventState.get(event) : null;
+    if (eventState && eventState.initialized === false) {
+      throw new DOMException("The event provided is uninitialized.", "InvalidStateError");
+    }
     if (_eventsInFlight.has(event)) {
       throw new DOMException("The event is already being dispatched.", "InvalidStateError");
     }
@@ -15596,6 +15599,20 @@
           }
         }
         let overflowEmitted = false;
+        let collapseGap = false;
+        if (data.has("row-gap") && data.has("column-gap")) {
+          const rg = data.get("row-gap");
+          const cg = data.get("column-gap");
+          if ((rg.priority || "") === (cg.priority || "")) {
+            const rgv = serializeCssValue(rg.value);
+            const cgv = serializeCssValue(cg.value);
+            const isWide = (v) => /^(?:initial|inherit|unset|revert|revert-layer)$/i.test(v);
+            if ((!isWide(rgv) && !isWide(cgv)) || rgv.toLowerCase() === cgv.toLowerCase()) {
+              collapseGap = true;
+            }
+          }
+        }
+        let gapEmitted = false;
         for (let i = 0; i < keys.length; i++) {
           const k = keys[i];
           if (collapseMargin && (k === "margin-top" || k === "margin-right" || k === "margin-bottom" || k === "margin-left")) {
@@ -15613,6 +15630,15 @@
               const ov = serializeExpandedShorthand("overflow", (lh) => serializeCssValue(data.get(lh).value));
               const op = data.get("overflow-x").priority;
               parts.push("overflow: " + ov + (op ? " !" + op : ""));
+            }
+            continue;
+          }
+          if (collapseGap && (k === "row-gap" || k === "column-gap")) {
+            if (!gapEmitted) {
+              gapEmitted = true;
+              const gv = serializeExpandedShorthand("gap", (lh) => serializeCssValue(data.get(lh).value));
+              const gp = data.get("row-gap").priority;
+              parts.push("gap: " + gv + (gp ? " !" + gp : ""));
             }
             continue;
           }
@@ -20951,8 +20977,14 @@
       let c = null;
       if (this._isHtml && impl && typeof impl.createHTMLDocument === "function") {
         c = impl.createHTMLDocument("");
-        while (c && c.firstChild && typeof c.removeChild === "function") {
-          try { c.removeChild(c.firstChild); } catch (_) { break; }
+        let rmGuard = 0;
+        while (c && c.firstChild && typeof c.removeChild === "function" && rmGuard++ < 64) {
+          const fc = c.firstChild;
+          if (typeof c._nid === "number" && c._nid > 0 && typeof global.__capsurf_node_remove_child === "function") {
+            try { global.__capsurf_node_remove_child(c._nid, fc); } catch (_) {}
+          }
+          try { c.removeChild(fc); } catch (_) { break; }
+          if (c.firstChild === fc) break;
         }
         if (c && Array.isArray(c._children)) c._children.length = 0;
         if (c) {
@@ -70590,6 +70622,8 @@
         if (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element)) return null;
         const kebabProp = propName.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
         if (kebabProp === "flex-grow" || kebabProp === "flex-shrink" || kebabProp === "align-self" ||
+            kebabProp === "align-items" || kebabProp === "align-content" ||
+            kebabProp === "justify-content" || kebabProp === "justify-items" || kebabProp === "justify-self" ||
             kebabProp === "grid-template-columns" || kebabProp === "grid-template-rows") {
           return null;
         }
@@ -82866,56 +82900,50 @@
             }
             const key = String(iface).toLowerCase();
             const EventCtor = global.Event;
+            let createdEv = null;
             if (key === "beforeunloadevent") {
               const C = global.BeforeUnloadEvent || EventCtor;
-              return new C("");
-            }
-            if (key === "compositionevent") {
+              createdEv = new C("");
+            } else if (key === "compositionevent") {
               const C = global.CompositionEvent || global.UIEvent || EventCtor;
-              return new C("");
-            }
-            if (key === "textevent") {
+              createdEv = new C("");
+            } else if (key === "textevent") {
               const C = global.TextEvent || global.UIEvent || EventCtor;
-              return new C("");
-            }
-            if (key === "customevent") {
+              createdEv = new C("");
+            } else if (key === "customevent") {
               const C = global.CustomEvent || EventCtor;
-              return new C("");
-            }
-            if (key === "devicemotionevent" || key === "deviceorientationevent" || key === "event" || key === "events" || key === "htmlevents" || key === "svgevents") {
-              return new EventCtor("");
-            }
-            if (key === "dragevent") {
+              createdEv = new C("");
+            } else if (key === "devicemotionevent" || key === "deviceorientationevent" || key === "event" || key === "events" || key === "htmlevents" || key === "svgevents") {
+              createdEv = new EventCtor("");
+            } else if (key === "dragevent") {
               const C = global.DragEvent || global.MouseEvent || EventCtor;
-              return new C("");
-            }
-            if (key === "focusevent") {
+              createdEv = new C("");
+            } else if (key === "focusevent") {
               const C = global.FocusEvent || global.UIEvent || EventCtor;
-              return new C("");
-            }
-            if (key === "hashchangeevent") {
+              createdEv = new C("");
+            } else if (key === "hashchangeevent") {
               const C = global.HashChangeEvent || EventCtor;
-              return new C("");
-            }
-            if (key === "keyboardevent" || key === "keyevents") {
+              createdEv = new C("");
+            } else if (key === "keyboardevent" || key === "keyevents") {
               const C = global.KeyboardEvent || global.UIEvent || EventCtor;
-              return new C("");
-            }
-            if (key === "messageevent") {
+              createdEv = new C("");
+            } else if (key === "messageevent") {
               const C = global.MessageEvent || EventCtor;
-              return new C("");
-            }
-            if (key === "mouseevent" || key === "mouseevents") {
+              createdEv = new C("");
+            } else if (key === "mouseevent" || key === "mouseevents") {
               const C = global.MouseEvent || global.UIEvent || EventCtor;
-              return new C("");
-            }
-            if (key === "storageevent") {
+              createdEv = new C("");
+            } else if (key === "storageevent") {
               const C = global.StorageEvent || EventCtor;
-              return new C("");
-            }
-            if (key === "touchevent" || key === "uievent" || key === "uievents") {
+              createdEv = new C("");
+            } else if (key === "touchevent" || key === "uievent" || key === "uievents") {
               const C = global.UIEvent || EventCtor;
-              return new C("");
+              createdEv = new C("");
+            }
+            if (createdEv) {
+              const evSt = typeof _eventState !== "undefined" ? _eventState.get(createdEv) : null;
+              if (evSt) evSt.initialized = false;
+              return createdEv;
             }
             throw new DOMException("The operation is not supported.", "NotSupportedError");
           }, "createEvent");

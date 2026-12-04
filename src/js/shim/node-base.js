@@ -425,8 +425,14 @@ Node.prototype.cloneNode = function (deep) {
     let c = null;
     if (this._isHtml && impl && typeof impl.createHTMLDocument === "function") {
       c = impl.createHTMLDocument("");
-      while (c && c.firstChild && typeof c.removeChild === "function") {
-        try { c.removeChild(c.firstChild); } catch (_) { break; }
+      let rmGuard = 0;
+      while (c && c.firstChild && typeof c.removeChild === "function" && rmGuard++ < 64) {
+        const fc = c.firstChild;
+        if (typeof c._nid === "number" && c._nid > 0 && typeof global.__capsurf_node_remove_child === "function") {
+          try { global.__capsurf_node_remove_child(c._nid, fc); } catch (_) {}
+        }
+        try { c.removeChild(fc); } catch (_) { break; }
+        if (c.firstChild === fc) break;
       }
       if (c && Array.isArray(c._children)) c._children.length = 0;
       if (c) {

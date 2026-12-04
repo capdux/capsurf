@@ -1614,56 +1614,50 @@ function installShim(global) {
           }
           const key = String(iface).toLowerCase();
           const EventCtor = global.Event;
+          let createdEv = null;
           if (key === "beforeunloadevent") {
             const C = global.BeforeUnloadEvent || EventCtor;
-            return new C("");
-          }
-          if (key === "compositionevent") {
+            createdEv = new C("");
+          } else if (key === "compositionevent") {
             const C = global.CompositionEvent || global.UIEvent || EventCtor;
-            return new C("");
-          }
-          if (key === "textevent") {
+            createdEv = new C("");
+          } else if (key === "textevent") {
             const C = global.TextEvent || global.UIEvent || EventCtor;
-            return new C("");
-          }
-          if (key === "customevent") {
+            createdEv = new C("");
+          } else if (key === "customevent") {
             const C = global.CustomEvent || EventCtor;
-            return new C("");
-          }
-          if (key === "devicemotionevent" || key === "deviceorientationevent" || key === "event" || key === "events" || key === "htmlevents" || key === "svgevents") {
-            return new EventCtor("");
-          }
-          if (key === "dragevent") {
+            createdEv = new C("");
+          } else if (key === "devicemotionevent" || key === "deviceorientationevent" || key === "event" || key === "events" || key === "htmlevents" || key === "svgevents") {
+            createdEv = new EventCtor("");
+          } else if (key === "dragevent") {
             const C = global.DragEvent || global.MouseEvent || EventCtor;
-            return new C("");
-          }
-          if (key === "focusevent") {
+            createdEv = new C("");
+          } else if (key === "focusevent") {
             const C = global.FocusEvent || global.UIEvent || EventCtor;
-            return new C("");
-          }
-          if (key === "hashchangeevent") {
+            createdEv = new C("");
+          } else if (key === "hashchangeevent") {
             const C = global.HashChangeEvent || EventCtor;
-            return new C("");
-          }
-          if (key === "keyboardevent" || key === "keyevents") {
+            createdEv = new C("");
+          } else if (key === "keyboardevent" || key === "keyevents") {
             const C = global.KeyboardEvent || global.UIEvent || EventCtor;
-            return new C("");
-          }
-          if (key === "messageevent") {
+            createdEv = new C("");
+          } else if (key === "messageevent") {
             const C = global.MessageEvent || EventCtor;
-            return new C("");
-          }
-          if (key === "mouseevent" || key === "mouseevents") {
+            createdEv = new C("");
+          } else if (key === "mouseevent" || key === "mouseevents") {
             const C = global.MouseEvent || global.UIEvent || EventCtor;
-            return new C("");
-          }
-          if (key === "storageevent") {
+            createdEv = new C("");
+          } else if (key === "storageevent") {
             const C = global.StorageEvent || EventCtor;
-            return new C("");
-          }
-          if (key === "touchevent" || key === "uievent" || key === "uievents") {
+            createdEv = new C("");
+          } else if (key === "touchevent" || key === "uievent" || key === "uievents") {
             const C = global.UIEvent || EventCtor;
-            return new C("");
+            createdEv = new C("");
+          }
+          if (createdEv) {
+            const evSt = typeof _eventState !== "undefined" ? _eventState.get(createdEv) : null;
+            if (evSt) evSt.initialized = false;
+            return createdEv;
           }
           throw new DOMException("The operation is not supported.", "NotSupportedError");
         }, "createEvent");

@@ -535,7 +535,31 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    var cleanups = [];\n" ++
     "    var t = {\n" ++
     "      name: name || '',\n" ++
-    "      step: function(f) { return f.call(t); },\n" ++
+    "      step: function(f, this_obj) {\n" ++
+    "        var args = [];\n" ++
+    "        for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);\n" ++
+    "        return f.apply(this_obj || t, args);\n" ++
+    "      },\n" ++
+    "      step_func: function(f, this_obj) {\n" ++
+    "        return function() {\n" ++
+    "          var a = arguments;\n" ++
+    "          var ctxObj = this_obj || this;\n" ++
+    "          return t.step(function() { return f.apply(ctxObj, a); });\n" ++
+    "        };\n" ++
+    "      },\n" ++
+    "      step_func_done: function(f, this_obj) {\n" ++
+    "        return function() {\n" ++
+    "          var a = arguments;\n" ++
+    "          var ctxObj = this_obj || this;\n" ++
+    "          return t.step(function() {\n" ++
+    "            if (f) f.apply(ctxObj, a);\n" ++
+    "            t.done();\n" ++
+    "          });\n" ++
+    "        };\n" ++
+    "      },\n" ++
+    "      unreached_func: function(msg) {\n" ++
+    "        return t.step_func(function() { assert_unreached(msg); });\n" ++
+    "      },\n" ++
     "      add_cleanup: function(f) { if (typeof f === 'function') cleanups.push(f); },\n" ++
     "      done: function() {}\n" ++
     "    };\n" ++
@@ -577,8 +601,28 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    }\n" ++
     "    var t = {\n" ++
     "      name: name || '',\n" ++
-    "      step: function(f) { return f.call(t); },\n" ++
-    "      step_func: function(f) { return function() { return f.apply(this, arguments); }; },\n" ++
+    "      step: function(f, this_obj) {\n" ++
+    "        var args = [];\n" ++
+    "        for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);\n" ++
+    "        return f.apply(this_obj || t, args);\n" ++
+    "      },\n" ++
+    "      step_func: function(f, this_obj) {\n" ++
+    "        return function() {\n" ++
+    "          var a = arguments;\n" ++
+    "          var ctxObj = this_obj || this;\n" ++
+    "          return f.apply(ctxObj, a);\n" ++
+    "        };\n" ++
+    "      },\n" ++
+    "      step_func_done: function(f, this_obj) {\n" ++
+    "        return function() {\n" ++
+    "          var a = arguments;\n" ++
+    "          var ctxObj = this_obj || this;\n" ++
+    "          if (f) return f.apply(ctxObj, a);\n" ++
+    "        };\n" ++
+    "      },\n" ++
+    "      unreached_func: function(msg) {\n" ++
+    "        return t.step_func(function() { assert_unreached(msg); });\n" ++
+    "      },\n" ++
     "      add_cleanup: function(f) { if (typeof f === 'function') cleanups.push(f); },\n" ++
     "      done: function() {}\n" ++
     "    };\n" ++
@@ -683,6 +727,39 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    Promise.resolve().then(cb);\n" ++
     "    return 0;\n" ++
     "  }\n" ++
+    "  function _wrapStep(testObj, fn) {\n" ++
+    "    return (testObj && typeof testObj.step_func === 'function') ? testObj.step_func(fn) : fn;\n" ++
+    "  }\n" ++
+    "  function promise_rejects_exactly(testObj, exception, promise, description) {\n" ++
+    "    return promise.then(\n" ++
+    "      _wrapStep(testObj, function() {\n" ++
+    "        _fail((description ? description + ': ' : '') + 'Should have rejected with ' + format_value(exception));\n" ++
+    "      }),\n" ++
+    "      _wrapStep(testObj, function(e) {\n" ++
+    "        assert_equals(e, exception, description);\n" ++
+    "      })\n" ++
+    "    );\n" ++
+    "  }\n" ++
+    "  function promise_rejects_js(testObj, constructor, promise, description) {\n" ++
+    "    return promise.then(\n" ++
+    "      _wrapStep(testObj, function() {\n" ++
+    "        _fail((description ? description + ': ' : '') + 'Should have rejected with ' + (constructor ? constructor.name : 'error'));\n" ++
+    "      }),\n" ++
+    "      _wrapStep(testObj, function(e) {\n" ++
+    "        assert_throws_js(constructor, function() { throw e; }, description);\n" ++
+    "      })\n" ++
+    "    );\n" ++
+    "  }\n" ++
+    "  function promise_rejects_dom(testObj, type, promise, description) {\n" ++
+    "    return promise.then(\n" ++
+    "      _wrapStep(testObj, function() {\n" ++
+    "        _fail((description ? description + ': ' : '') + 'Should have rejected with ' + type);\n" ++
+    "      }),\n" ++
+    "      _wrapStep(testObj, function(e) {\n" ++
+    "        assert_throws_dom(type, function() { throw e; }, description);\n" ++
+    "      })\n" ++
+    "    );\n" ++
+    "  }\n" ++
     "  root.format_value = format_value;\n" ++
     "  root.test = test;\n" ++
     "  root.generate_tests = generate_tests;\n" ++
@@ -715,6 +792,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.assert_any = assert_any;\n" ++
     "  root.assert_throws_dom = assert_throws_dom;\n" ++
     "  root.assert_throws_js = assert_throws_js;\n" ++
+    "  root.promise_rejects_exactly = promise_rejects_exactly;\n" ++
+    "  root.promise_rejects_js = promise_rejects_js;\n" ++
+    "  root.promise_rejects_dom = promise_rejects_dom;\n" ++
     "  root.on_event = on_event;\n" ++
     "  root.EventWatcher = EventWatcher;\n" ++
     "  root.done = done;\n" ++

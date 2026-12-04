@@ -516,4 +516,55 @@ fn main() {
         defer rep_err.deinit(std.heap.page_allocator);
         expect_eq(rep_err.passed, false);
     });
+
+    test("12. sync test() t.step_func/step_func_done/unreached_func and promise_rejects_exactly", () => {
+        const runner = WptNativeRunner.init();
+
+        const html =
+            "<!DOCTYPE html><html><body><script>\n" ++
+            "  test(function(t) {\n" ++
+            "    var calls = 0;\n" ++
+            "    var obj = { val: 7 };\n" ++
+            "    t.step(function(x) { calls += x + this.val; }, obj, 3);\n" ++
+            "    assert_equals(calls, 10);\n" ++
+            "    var fn1 = t.step_func(function(a, b) { calls += a * b; });\n" ++
+            "    fn1(2, 4);\n" ++
+            "    assert_equals(calls, 18);\n" ++
+            "    var fn2 = t.step_func_done(function(a) { calls += a; });\n" ++
+            "    fn2(5);\n" ++
+            "    assert_equals(calls, 23);\n" ++
+            "    var unreach = t.unreached_func('should not run');\n" ++
+            "    assert_equals(typeof unreach, 'function');\n" ++
+            "  }, 'sync test step helpers');\n" ++
+            "  test(function(t) {\n" ++
+            "    var unreach = t.unreached_func('boom');\n" ++
+            "    unreach();\n" ++
+            "  }, 'sync test unreached_func fails');\n" ++
+            "  promise_test(function(t) {\n" ++
+            "    var sentinel = { tag: 'exact' };\n" ++
+            "    return promise_rejects_exactly(t, sentinel, Promise.reject(sentinel), 'exact match');\n" ++
+            "  }, 'promise_rejects_exactly passes on exact match');\n" ++
+            "  promise_test(function(t) {\n" ++
+            "    var s1 = { tag: 'a' };\n" ++
+            "    var s2 = { tag: 'b' };\n" ++
+            "    return promise_rejects_exactly(t, s1, Promise.reject(s2), 'mismatch');\n" ++
+            "  }, 'promise_rejects_exactly fails on mismatch');\n" ++
+            "  promise_test(function(t) {\n" ++
+            "    return promise_rejects_exactly(t, 'err', Promise.resolve('ok'), 'resolved');\n" ++
+            "  }, 'promise_rejects_exactly fails on resolve');\n" ++
+            "  promise_test(function(t) {\n" ++
+            "    return promise_rejects_js(t, TypeError, Promise.reject(new TypeError('bad')), 'type error');\n" ++
+            "  }, 'promise_rejects_js passes');\n" ++
+            "  promise_test(function(t) {\n" ++
+            "    return promise_rejects_dom(t, 'NotFoundError', Promise.reject(new DOMException('missing', 'NotFoundError')), 'dom error');\n" ++
+            "  }, 'promise_rejects_dom passes');\n" ++
+            "</script></body></html>\n";
+
+        let report = runner.runHtmlTest(std.heap.page_allocator, "dom/sync_step_and_promise_rejects.html", html) catch unreachable;
+        defer report.deinit(std.heap.page_allocator);
+
+        expect_eq(report.passed, false);
+        expect_eq(report.subtests_passed, @as(u32, 4));
+        expect_eq(report.subtests_failed, @as(u32, 3));
+    });
 }

@@ -9076,3 +9076,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/layout/{moli_adapter,taffy_driver}.cp`：新增 `data:image/svg+xml` `width`/`height`/`viewBox` 解析与 Flexbox §4.5 自动最小尺寸、`height: stretch` 映射、`position: relative` 百分比 `top`/`bottom` 包含块投影与未定高容器百分比 `min/max-height` 修正（`cpc brief` 4 门禁 0 违例，`test_flex_and_table_layout` **7/7 PASS**、`test_moli_batch4` **3/3 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-flexbox/`（260 非超时）升至 **230/260 PASS（88.5%，539/654 子测）**，7 项布局目标用例全过。
   - 只读摸底：`/css/css-align/`（91 非超时）**83/91 PASS（91.2%，1,736/1,784）**、`/dom/events/`（129 全量）**58/129 PASS（45.0%，574/871，定位 `test().step_func` 阻塞 21 项）**、`/css/css-position/`（269 全量）**101/269 PASS（37.6%，285/504）**。
+
+- **[2026-12-04 21:00]** `[User]` 汇报表格, 每次跟前一次比较, 30分钟汇报一次
+
+- **[2026-12-04 Phase 1113]** `test().step_func`/`promise_rejects_*` + `css-align` **86/91 (+3)** & `dom/events` **69/129 (+11)**：
+  - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：为同步 `test()` 与 `promise_test()` 补全 `step`/`step_func`/`step_func_done`/`unreached_func`，并实现 `promise_rejects_exactly`/`promise_rejects_js`/`promise_rejects_dom`（`test_wpt_native_runner.cp` **12/12 PASS**）。
+  - `src/js/shim/{cssom,window,index,node-base,events/dispatch}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`gap` 简写合并序列化、`align-items`/`justify-content` `inherit`/`end`/`safe` 修正、未初始化 `dispatchEvent` `InvalidStateError` 与冒泡循环 OOM 修复（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/dom/events/`（129 全量）从 `58/129` 升至 **69/129 PASS（610/871 子测，12.5s）**；`/css/css-align/`（91 非超时）从 `83/91` 升至 **86/91 PASS（94.5%，1,743/1,784 子测，53.4s）**。
