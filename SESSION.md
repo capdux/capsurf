@@ -8886,3 +8886,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - 新增 `src/layout/moli_adapter.cp`（626 行）：实现 `computedStyleToStyloValues(cs: *const ComputedStyle): stylo.ComputedValues` 与 `computeMoliProjectedBoxes(...)`，桥接 `CascadeEngine` -> `taffy_driver.computeMoliLayout`（Taffy + Parley + Table + Projection）-> 按 `NodeId` 索引的 `MoliProjectedBox[]`。
   - 零破坏性更新 `src/layout/layout.cp`（5,079 行，+68/-0）：`LayoutTree` 新增 `use_moli_engine: bool = false` 与 `computeMoliLayout(*_, doc, styles)!`，并在 `computeLayout` 入口按 `use_moli_engine` 路由，6 个上游调用方 100% 兼容。
   - 新增 `test/unit/layout/test_moli_layout_integration.cp`：**5/5 PASS**（Block、Flexbox、CSS Grid、`display: none`、`use_moli_engine` 路由切换）；既有回归 `test_layout.cp` **3/3 PASS**、`test_flex_and_table_layout.cp` **7/7 PASS**、`test_box_sizing_and_overflow.cp` **4/4 PASS**；`cap build -m -d -B -o bin_dev src/main.cp`（387 模块）28.55s 编译通过。
+
+- **[2026-12-04 10:41]** `[User]` 开始（启动 Moli 布局引擎 `use_moli_engine = true` A/B 对比回归与差异对齐）。
+
+- **[2026-12-04 10:53]** `[User]` 上面你做了 AB, 什么结论呢?
+
+- **[2026-12-04 10:55]** `[User]` 哪个跟快?
+
+- **[2026-12-04 Phase 1080]** Moli 布局引擎 A/B 对比与 5 类差异批量修复：
+  - `src/layout/moli_adapter.cp` + `src/layout/taffy_driver.cp` + `src/layout/layout.cp`：补齐运行时 `CAPSURF_MOLI_LAYOUT=1` 开关、CSS Grid 轨道序列化与 span 钳制、`position: fixed` 流外视口投影、SVG `viewBox` 纵横比及 `sticky` 元数据回填。
+  - 原生单测 A/B：`CAPSURF_MOLI_LAYOUT=1` 下 **26/27 PASS**（唯一差异为旧引擎 `flex-shrink` 漏做冻结循环的历史 Bug，Moli 按 W3C Flexbox §9.7 算得 `120+80=200px`）；性能微基准 4 套件 ×20 次均值 `0.96×–1.04×` 与旧引擎持平。
+  - WPT 第一批 A/B：`/css/css-sizing/` Moli **31/32 PASS（21.33s，比 Legacy 22.37s 快 4.6%）**；`/css/css-tables/` **16/18 PASS**（与 Legacy 持平，峰值内存低 252KB）；`/css/css-grid/layout-algorithm/` 捕获 1 处 `grid-find-fr-size-gutters-001.html` 卡死，进入 Phase 1081 定点修复。

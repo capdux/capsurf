@@ -789,6 +789,13 @@ pub struct LayoutTree {
     }
 
     static fn init(allocator: std.mem.Allocator, vw: f32, vh: f32): LayoutTree! {
+        let enable_moli = false;
+        if (env_moli := std.c.getenv("CAPSURF_MOLI_LAYOUT")) {
+            const env_s = std.mem.span(env_moli);
+            if (env_s.len > 0 && env_s[0] != '0') {
+                enable_moli = true;
+            }
+        }
         let tree = LayoutTree {
             allocator: allocator,
             boxes: std.ArrayListUnmanaged(LayoutBox).empty,
@@ -799,6 +806,7 @@ pub struct LayoutTree {
             abs_cb_h: vh,
             fixed_cb_w: vw,
             fixed_cb_h: vh,
+            use_moli_engine: enable_moli,
         };
         return tree;
     }
@@ -5033,6 +5041,23 @@ pub struct LayoutTree {
                 lbox.position = st.position;
                 lbox.overflow_visible = st.overflow_visible;
                 lbox.pointer_events_none = st.pointer_events_none;
+                lbox.has_sticky_top = (st.position == CssPosition.Sticky) && !st.top.is_auto && !st.top.is_none;
+                lbox.has_sticky_bottom = (st.position == CssPosition.Sticky) && !st.bottom.is_auto && !st.bottom.is_none;
+                lbox.has_sticky_left = (st.position == CssPosition.Sticky) && !st.left.is_auto && !st.left.is_none;
+                lbox.has_sticky_right = (st.position == CssPosition.Sticky) && !st.right.is_auto && !st.right.is_none;
+                const font_px: f32 = if (std.math.isFinite(st.font_size_px) && st.font_size_px > 0.0) st.font_size_px else 16.0;
+                if (lbox.has_sticky_top) {
+                    lbox.sticky_top = st.top.resolvePx(_.viewport_height, font_px, _.root_font_px, _.viewport_width, _.viewport_height);
+                }
+                if (lbox.has_sticky_bottom) {
+                    lbox.sticky_bottom = st.bottom.resolvePx(_.viewport_height, font_px, _.root_font_px, _.viewport_width, _.viewport_height);
+                }
+                if (lbox.has_sticky_left) {
+                    lbox.sticky_left = st.left.resolvePx(_.viewport_width, font_px, _.root_font_px, _.viewport_width, _.viewport_height);
+                }
+                if (lbox.has_sticky_right) {
+                    lbox.sticky_right = st.right.resolvePx(_.viewport_width, font_px, _.root_font_px, _.viewport_width, _.viewport_height);
+                }
             }
             _.boxes.append(_.allocator, lbox)?;
         }

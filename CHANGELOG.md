@@ -5369,3 +5369,7 @@
 - `src/layout/moli_adapter.cp` (新增, 626L): 实现 `ComputedStyle -> stylo.ComputedValues` 全字段映射与 `computeMoliProjectedBoxes`（调用 `taffy_driver.computeMoliLayout` 并投影为 `NodeId` 索引盒模型）。
 - `src/layout/layout.cp` (修改, +68L): `LayoutTree` 新增 `use_moli_engine` 标志与 `computeMoliLayout(*_, doc, styles)!`，完整保留既有 API 与 6 个上游调用方兼容。
 - `test/unit/layout/test_moli_layout_integration.cp` (新增): 5/5 端到端测试通过；`bin_dev/main`（387 模块）全量构建通过。
+
+## [Phase 1080] Moli 引擎 A/B 对比与 5 类差异修复 (原生 26/27 PASS, WPT css-sizing 31/32 提速 4.6%)
+- `src/layout/layout.cp`: 新增 `CAPSURF_MOLI_LAYOUT=1` 环境变量开关及 `sticky` 元数据回填。
+- `src/layout/moli_adapter.cp` & `src/layout/taffy_driver.cp`: 补齐 CSS Grid 轨道/span、`position: fixed` 独立视口布局、SVG `viewBox` 纵横比。

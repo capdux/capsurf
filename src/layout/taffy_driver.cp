@@ -103,11 +103,22 @@ struct TaffyBuildStats {
     inline_runs: u32 = 0,
 }
 
+/// Optional per-DOM-node grid placement metadata passed from `moli_adapter.cp`
+/// (bridges CapSurf `ComputedStyle.grid_*` fields not present in `stylo.ComputedValues`).
+pub struct MoliGridItemPlacement {
+    col_start: i32 = 0,
+    col_end: i32 = 0,
+    col_span: u32 = 1,
+    row_start: i32 = 0,
+    row_end: i32 = 0,
+}
+
 /// Driver context bridging `BoxTree`, `taffy.TaffyTree`, and `MoliLayoutTree`.
 struct TaffyDriverCtx {
     allocator: std.mem.Allocator,
     doc: *const Document,
     styles: []const stylo.ComputedValues,
+    grid_placements: []const MoliGridItemPlacement = [],
     box_tree: *const BoxTree,
     taffy_tree: taffy.TaffyTree,
     box_to_taffy: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty,
@@ -481,6 +492,57 @@ fn td_applyListMarkerMeasurement(
     }
 }
 
+/// Parses an SVG `viewBox="minX minY width height"` attribute.
+/// Returns `width / height` aspect ratio only when all 4 numbers are valid finite floats and `width > 0 && height > 0`.
+fn td_parseSvgViewBox(raw: []const u8): f32? {
+    const s = td_trimAscii(raw);
+    if (s.len == 0) {
+        return null;
+    }
+    let vals: [4]f32 = [0.0; 4];
+    let count: usize = 0;
+    let i: usize = 0;
+    while (i < s.len && count < 4) {
+        while (i < s.len && (td_isAsciiSpace(s[i]) || s[i] == ',')) : (i += 1) {}
+        if (i >= s.len) break;
+        const start = i;
+        while (i < s.len && !td_isAsciiSpace(s[i]) && s[i] != ',') : (i += 1) {}
+        const tok = s[start..i];
+        const parsed = std.fmt.parseFloat(f32, tok) catch return null;
+        if (!std.math.isFinite(parsed)) {
+            return null;
+        }
+        vals[count] = parsed;
+        count += 1;
+    }
+    if (count < 4) {
+        return null;
+    }
+    if (vals[2] <= 0.0 || vals[3] <= 0.0) {
+        return null;
+    }
+    return vals[2] / vals[3];
+}
+
+/// Resolves a `stylo.DimValue` against a containing-block reference size (returns `null` for `Auto`).
+fn td_resolveDimValue(d: stylo.DimValue, ref_size: f32): f32? {
+    switch (d.kind) {
+        .Auto => return null,
+        .Px => {
+            if (std.math.isFinite(d.value)) {
+                return d.value;
+            }
+            return null;
+        },
+        .Percent => {
+            if (std.math.isFinite(d.value) && std.math.isFinite(ref_size)) {
+                return ref_size * (d.value / 100.0);
+            }
+            return null;
+        },
+    }
+}
+
 /// Measures a `BoxKind.Replaced` element (HTML form controls vs media/img/canvas/svg/iframe/hr/br)
 /// and resolves concrete dimensions into `style.size`.
 fn td_applyReplacedMeasurement(
@@ -573,6 +635,109 @@ fn td_applyReplacedMeasurement(
         }
     }
 
+    // SVG intrinsic sizing: parse `viewBox` and ignore non-positive HTML `width`/`height` attributes.
+    if (td_eqlIgnoreCaseAscii(tag, "svg")) {
+        let pos_attr_w: f32? = null;
+        if (aw := attr_w) {
+            if (aw > 0.0) pos_attr_w = aw;
+        }
+        let pos_attr_h: f32? = null;
+        if (ah := attr_h) {
+            if (ah > 0.0) pos_attr_h = ah;
+        }
+
+        let vb_ratio: f32? = null;
+        if (dom_id != NULL_NODE) {
+            if (vb_str := ctx.doc.getAttribute(dom_id, "viewBox")) {
+                vb_ratio = td_parseSvgViewBox(vb_str);
+            }
+        }
+
+        let svg_ratio: f32? = node.style.preferred_aspect_ratio;
+        if (svg_ratio == null) {
+            svg_ratio = vb_ratio;
+        }
+        if (svg_ratio == null) {
+            if (aw := pos_attr_w) {
+                if (ah := pos_attr_h) {
+                    svg_ratio = aw / ah;
+                }
+            }
+        }
+
+        let w: f32 = 300.0;
+        let h: f32 = 150.0;
+        if (dw := css_w) {
+            if (dh := css_h) {
+                w = dw;
+                h = dh;
+            } else {
+                w = dw;
+                if (r := svg_ratio) {
+                    h = dw / r;
+                } else if (ah := pos_attr_h) {
+                    h = ah;
+                } else {
+                    h = 150.0;
+                }
+            }
+        } else if (dh := css_h) {
+            h = dh;
+            if (r := svg_ratio) {
+                w = dh * r;
+            } else if (aw := pos_attr_w) {
+                w = aw;
+            } else {
+                w = 300.0;
+            }
+        } else if (aw := pos_attr_w) {
+            if (ah := pos_attr_h) {
+                w = aw;
+                h = ah;
+            } else {
+                w = aw;
+                if (r := svg_ratio) {
+                    h = aw / r;
+                } else {
+                    h = 150.0;
+                }
+            }
+        } else if (ah := pos_attr_h) {
+            h = ah;
+            if (r := svg_ratio) {
+                w = ah * r;
+            } else {
+                w = 300.0;
+            }
+        } else if (r := vb_ratio) {
+            if (std.math.isFinite(parent_avail_w) && parent_avail_w > 0.0) {
+                w = parent_avail_w;
+                h = parent_avail_w / r;
+            } else {
+                w = 300.0;
+                h = 300.0 / r;
+            }
+        } else {
+            w = 300.0;
+            h = 150.0;
+        }
+
+        if (w < min_w) w = min_w;
+        if (w > max_w) w = max_w;
+        if (h < min_h) h = min_h;
+        if (h > max_h) h = max_h;
+        if (w < 0.0) w = 0.0;
+        if (h < 0.0) h = 0.0;
+
+        if (style.size.width.isAuto()) {
+            style.size.width = taffy.Dimension.length(w);
+        }
+        if (style.size.height.isAuto()) {
+            style.size.height = taffy.Dimension.length(h);
+        }
+        return;
+    }
+
     const intrinsic = resolveReplacedIntrinsicSize(tag, attr_w, attr_h, null, null);
     const concrete = computeReplacedConcreteSize(
         intrinsic,
@@ -594,11 +759,12 @@ fn td_applyReplacedMeasurement(
 }
 
 /// Recursively mirrors `BoxTree` into `ctx.taffy_tree` in post-order, applying leaf intrinsic
-/// measurements and grid template track injection.
+/// measurements, grid template track injection, and grid item placement.
 fn td_buildTaffySubtree(
     ctx: *TaffyDriverCtx,
     box_id: u32,
     parent_avail_w: f32,
+    parent_grid_cols: u32,
     depth: u32,
 ): taffy.NodeId! {
     const node = &ctx.box_tree.nodes.items[@as(usize, box_id)];
@@ -610,8 +776,38 @@ fn td_buildTaffySubtree(
     }
 
     // Inject grid template tracks when container is a CSS Grid.
+    let child_grid_cols: u32 = 0;
     if (node.style.display.isGridContainer() && node.dom_node != NULL_NODE) {
         td_injectGridTemplateTracks(ctx, &style, node.dom_node)?;
+        child_grid_cols = @intCast(style.grid_template_columns.len);
+    }
+
+    // Inject per-item grid placement (`grid-column`, `grid-row`, `grid-column: span N`).
+    if (node.dom_node != NULL_NODE) {
+        const gp_idx: usize = @as(usize, node.dom_node);
+        if (gp_idx < ctx.grid_placements.len) {
+            const gp = ctx.grid_placements[gp_idx];
+            if (gp.col_start > 0) {
+                style.grid_column.start = taffy.GridPlacement.line(@intCast(gp.col_start));
+                if (gp.col_end > 0) {
+                    style.grid_column.end = taffy.GridPlacement.line(@intCast(gp.col_end));
+                }
+            } else if (gp.col_end > 0) {
+                style.grid_column.end = taffy.GridPlacement.line(@intCast(gp.col_end));
+            } else if (gp.col_span > 1) {
+                let eff_span: u32 = gp.col_span;
+                if (parent_grid_cols > 0 && eff_span > parent_grid_cols) {
+                    eff_span = parent_grid_cols;
+                }
+                style.grid_column.start = taffy.GridPlacement.span(@intCast(eff_span));
+            }
+            if (gp.row_start > 0) {
+                style.grid_row.start = taffy.GridPlacement.line(@intCast(gp.row_start));
+            }
+            if (gp.row_end > 0) {
+                style.grid_row.end = taffy.GridPlacement.line(@intCast(gp.row_end));
+            }
+        }
     }
 
     const cur_avail_w = td_resolveSubtreeAvailWidth(&style, parent_avail_w);
@@ -622,9 +818,14 @@ fn td_buildTaffySubtree(
     if (depth < MAX_DRIVER_DEPTH && node.kind != .Replaced) {
         let child_id = node.first_child;
         while (child_id != NULL_BOX_ID) {
-            const c_tid = td_buildTaffySubtree(ctx, child_id, cur_avail_w, depth + 1)?;
-            child_taffy_ids.append(ctx.allocator, c_tid)?;
-            child_id = ctx.box_tree.nodes.items[@as(usize, child_id)].next_sibling;
+            const c_node = &ctx.box_tree.nodes.items[@as(usize, child_id)];
+            const c_tid = td_buildTaffySubtree(ctx, child_id, cur_avail_w, child_grid_cols, depth + 1)?;
+            // `position: fixed` boxes are out-of-flow and laid out independently against their
+            // fixed containing block during projection, so exclude them from parent flow children.
+            if (c_node.style.position != .Fixed) {
+                child_taffy_ids.append(ctx.allocator, c_tid)?;
+            }
+            child_id = c_node.next_sibling;
         }
     }
 
@@ -681,7 +882,7 @@ fn td_extractTransformMatrix(style: *const ResolvedLayoutStyle): [6]f32 {
 /// applying `position: fixed` / `absolute` containing-block origins, stacking-context rules,
 /// overflow clipping flags, transforms, and non-anonymous DOM-to-box bindings.
 fn td_projectSubtree(
-    ctx: *const TaffyDriverCtx,
+    ctx: *TaffyDriverCtx,
     layout_tree: *MoliLayoutTree,
     box_id: u32,
     parent_lbox_id: u32,
@@ -698,18 +899,76 @@ fn td_projectSubtree(
         return;
     }
 
-    const t_layout = ctx.taffy_tree.layout(tid)?;
-
-    // Resolve viewport origin according to CSS positioning mode (`positioned.rs` / `projection.rs`).
-    let base_x: f32 = parent_x;
-    let base_y: f32 = parent_y;
+    // For `position: fixed`, Taffy defers layout until a fixed containing block claims it.
+    // Run Taffy directly on this fixed subtree against its fixed containing block (`cb.fixed_*`),
+    // then resolve viewport-relative insets (`top`/`right`/`bottom`/`left`) per CSS Position 3.
     if (node.style.position == .Fixed) {
-        base_x = cb.fixed_origin_x;
-        base_y = cb.fixed_origin_y;
+        const TSize = taffy.Size;
+        const TAvail = taffy.AvailableSpace;
+        const fixed_avail = TSize<TAvail>{
+            width: TAvail.definite(cb.fixed_width),
+            height: TAvail.definite(cb.fixed_height),
+        };
+        ctx.taffy_tree.computeLayout(tid, fixed_avail)?;
     }
 
-    const abs_x: f32 = base_x + t_layout.location.x;
-    const abs_y: f32 = base_y + t_layout.location.y;
+    const t_layout = ctx.taffy_tree.layout(tid)?;
+
+    let abs_x: f32 = parent_x + t_layout.location.x;
+    let abs_y: f32 = parent_y + t_layout.location.y;
+    let box_w: f32 = t_layout.size.width;
+    let box_h: f32 = t_layout.size.height;
+
+    if (node.style.position == .Fixed) {
+        let top_px: f32? = null;
+        let right_px: f32? = null;
+        let bottom_px: f32? = null;
+        let left_px: f32? = null;
+        let has_def_w: bool = false;
+        let has_def_h: bool = false;
+
+        if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+            top_px = td_resolveDimValue(cv.position.top, cb.fixed_height);
+            right_px = td_resolveDimValue(cv.position.right, cb.fixed_width);
+            bottom_px = td_resolveDimValue(cv.position.bottom, cb.fixed_height);
+            left_px = td_resolveDimValue(cv.position.left, cb.fixed_width);
+            has_def_w = cv.box.width.kind != .Auto;
+            has_def_h = cv.box.height.kind != .Auto;
+        }
+
+        if (!has_def_w) {
+            if (l := left_px) {
+                if (r := right_px) {
+                    const span_w = cb.fixed_width - l - r - t_layout.margin.left - t_layout.margin.right;
+                    box_w = if (span_w > 0.0) span_w else 0.0;
+                }
+            }
+        }
+        if (!has_def_h) {
+            if (t := top_px) {
+                if (b := bottom_px) {
+                    const span_h = cb.fixed_height - t - b - t_layout.margin.top - t_layout.margin.bottom;
+                    box_h = if (span_h > 0.0) span_h else 0.0;
+                }
+            }
+        }
+
+        if (l := left_px) {
+            abs_x = cb.fixed_origin_x + l + t_layout.margin.left;
+        } else if (r := right_px) {
+            abs_x = cb.fixed_origin_x + cb.fixed_width - r - box_w - t_layout.margin.right;
+        } else {
+            abs_x = cb.fixed_origin_x + t_layout.location.x;
+        }
+
+        if (t := top_px) {
+            abs_y = cb.fixed_origin_y + t + t_layout.margin.top;
+        } else if (b := bottom_px) {
+            abs_y = cb.fixed_origin_y + cb.fixed_height - b - box_h - t_layout.margin.bottom;
+        } else {
+            abs_y = cb.fixed_origin_y + t_layout.location.y;
+        }
+    }
 
     const lkind = td_mapBoxKindToLayoutKind(node.kind, node.style.display);
     const alloc_dom: u32 = if (!node.is_anonymous && node.dom_node != NULL_NODE)
@@ -744,8 +1003,8 @@ fn td_projectSubtree(
     lbox.border_box = LayoutRect{
         x: abs_x,
         y: abs_y,
-        width: t_layout.size.width,
-        height: t_layout.size.height,
+        width: box_w,
+        height: box_h,
         visible: node.style.visible,
     };
     lbox.margin = EdgeSizes{
@@ -869,6 +1128,18 @@ pub fn computeMoliLayout(
     viewport_w: f32,
     viewport_h: f32,
 ): MoliLayoutTree! {
+    return computeMoliLayoutWithExtras(allocator, doc, styles, [], viewport_w, viewport_h);
+}
+
+/// Extended Moli layout pipeline entry point accepting optional per-DOM-node grid placements.
+pub fn computeMoliLayoutWithExtras(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const stylo.ComputedValues,
+    grid_placements: []const MoliGridItemPlacement,
+    viewport_w: f32,
+    viewport_h: f32,
+): MoliLayoutTree! {
     const eff_vw: f32 = if (std.math.isFinite(viewport_w) && viewport_w > 0.0) viewport_w else 1280.0;
     const eff_vh: f32 = if (std.math.isFinite(viewport_h) && viewport_h > 0.0) viewport_h else 800.0;
 
@@ -893,6 +1164,7 @@ pub fn computeMoliLayout(
         allocator: allocator,
         doc: doc,
         styles: styles,
+        grid_placements: grid_placements,
         box_tree: &box_tree,
         taffy_tree: taffy.TaffyTree.initWithAllocator(allocator),
         viewport_w: eff_vw,
@@ -909,7 +1181,7 @@ pub fn computeMoliLayout(
         ctx.box_baseline.items[k] = -1.0;
     }
 
-    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, 0)?;
+    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, 0, 0)?;
 
     // Step 3: Execute Taffy full layout algorithm.
     const TSize = taffy.Size;

@@ -39,7 +39,7 @@ import {
     LayoutRect,
     NULL_DOM_NODE,
 } from "./layout_model.cp";
-import { computeMoliLayout } from "./taffy_driver.cp";
+import { computeMoliLayoutWithExtras, MoliGridItemPlacement } from "./taffy_driver.cp";
 
 // ============================================================================
 // Projected Box Model Output
@@ -545,6 +545,55 @@ pub fn computedStyleToStyloValues(cs: *const ComputedStyle): stylo.ComputedValue
     return ma_computedStyleToStyloValuesWithViewport(cs, 1280.0, 800.0);
 }
 
+/// Serializes CapSurf `ComputedStyle` grid track arrays into a space-delimited CSS track list
+/// consumable by `taffy.parseGridTemplateTracks` (e.g. `"100px 1fr 1fr"` or `"30px 50px 50px"`).
+fn ma_formatGridTracks(
+    allocator: std.mem.Allocator,
+    tracks: []const LengthPercentageOrAuto,
+    auto_as_fr: bool,
+    font_px: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+): ([]u8)! {
+    let buf = std.ArrayListUnmanaged(u8).empty;
+    errdefer buf.deinit(allocator);
+
+    let ti: usize = 0;
+    while (ti < tracks.len) : (ti += 1) {
+        if (ti > 0) {
+            buf.append(allocator, ' ')?;
+        }
+        const t = tracks[ti];
+        if (t.is_auto || t.is_none || t.isIntrinsic()) {
+            if (auto_as_fr) {
+                buf.appendSlice(allocator, "1fr")?;
+            } else {
+                buf.appendSlice(allocator, "auto")?;
+            }
+        } else if (!t.is_calc && t.length.unit == CssUnit.Percent) {
+            const pct: f32 = @floatCast(t.length.value);
+            if (std.math.isFinite(pct) && pct >= 0.0) {
+                let tmp: [48]u8 = [0; 48];
+                const s = std.fmt.bufPrint(&tmp, "{d}%", .{pct}) catch "auto";
+                buf.appendSlice(allocator, s)?;
+            } else {
+                buf.appendSlice(allocator, if (auto_as_fr) "1fr" else "auto")?;
+            }
+        } else {
+            const px = t.resolvePx(0.0, font_px, 16.0, viewport_w, viewport_h);
+            if (std.math.isFinite(px) && px >= 0.0) {
+                let tmp: [48]u8 = [0; 48];
+                const s = std.fmt.bufPrint(&tmp, "{d}px", .{px}) catch "auto";
+                buf.appendSlice(allocator, s)?;
+            } else {
+                buf.appendSlice(allocator, if (auto_as_fr) "1fr" else "auto")?;
+            }
+        }
+    }
+
+    return buf.toOwnedSlice(allocator);
+}
+
 /// Executes the full Moli + Taffy layout pipeline for `doc` and `styles`, then projects
 /// every DOM-backed `LayoutBoxNode` back into a `NodeId`-indexed `MoliProjectedBox` array.
 pub fn computeMoliProjectedBoxes(
@@ -560,12 +609,57 @@ pub fn computeMoliProjectedBoxes(
     let stylo_styles = allocator.alloc(stylo.ComputedValues, styles.len)?;
     defer allocator.free(stylo_styles);
 
-    let si: usize = 0;
-    while (si < styles.len) : (si += 1) {
-        stylo_styles[si] = ma_computedStyleToStyloValuesWithViewport(&styles[si], eff_vw, eff_vh);
+    let grid_placements = allocator.alloc(MoliGridItemPlacement, styles.len)?;
+    defer allocator.free(grid_placements);
+
+    let owned_grid_strs = std.ArrayListUnmanaged([]u8).empty;
+    defer {
+        let gi: usize = 0;
+        while (gi < owned_grid_strs.items.len) : (gi += 1) {
+            allocator.free(owned_grid_strs.items[gi]);
+        }
+        owned_grid_strs.deinit(allocator);
     }
 
-    let moli_tree: MoliLayoutTree = computeMoliLayout(allocator, doc, stylo_styles, eff_vw, eff_vh)?;
+    let si: usize = 0;
+    while (si < styles.len) : (si += 1) {
+        const cs = &styles[si];
+        let cv = ma_computedStyleToStyloValuesWithViewport(cs, eff_vw, eff_vh);
+        const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
+
+        if (cs.grid_col_track_count > 0) {
+            const cnt: usize = @min(@as(usize, cs.grid_col_track_count), 16);
+            const col_s = ma_formatGridTracks(allocator, cs.grid_col_tracks[0..cnt], true, font_px, eff_vw, eff_vh)?;
+            errdefer allocator.free(col_s);
+            owned_grid_strs.append(allocator, col_s)?;
+            cv.grid_extra.grid_template_columns_raw = col_s;
+        }
+        if (cs.grid_row_track_count > 0) {
+            const cnt: usize = @min(@as(usize, cs.grid_row_track_count), 16);
+            const row_s = ma_formatGridTracks(allocator, cs.grid_row_tracks[0..cnt], false, font_px, eff_vw, eff_vh)?;
+            errdefer allocator.free(row_s);
+            owned_grid_strs.append(allocator, row_s)?;
+            cv.grid_extra.grid_template_rows_raw = row_s;
+        }
+
+        stylo_styles[si] = cv;
+        grid_placements[si] = MoliGridItemPlacement{
+            col_start: cs.grid_col_start,
+            col_end: cs.grid_col_end,
+            col_span: cs.grid_col_span,
+            row_start: cs.grid_row_start,
+            row_end: cs.grid_row_end,
+        };
+    }
+
+    let moli_tree: MoliLayoutTree = computeMoliLayoutWithExtras(
+        allocator,
+        doc,
+        stylo_styles,
+        grid_placements,
+        eff_vw,
+        eff_vh,
+    )?;
     defer moli_tree.deinit();
 
     const node_count = doc.nodeCount();
