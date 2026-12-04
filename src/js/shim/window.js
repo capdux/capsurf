@@ -15484,7 +15484,15 @@ function installWindow(global) {
       if (globalThis.__capsurf_capturingBeforeChange) return null;
       if (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element)) return null;
       const res = globalThis.__capsurf_get_computed_prop(nid, propName);
-      return (typeof res === "string") ? res : null;
+      if (typeof res !== "string") return null;
+      if (propName === "display" && (!element.namespaceURI || element.namespaceURI.indexOf("MathML") === -1)) {
+        const inlineDisp = (element.style && element.style.display) ? String(element.style.display) : "";
+        const styleAttr = (!inlineDisp && element.getAttribute) ? String(element.getAttribute("style") || "") : "";
+        const rawDisp = inlineDisp || styleAttr;
+        const isBlockMath = /\b(?:block\s+math|math\s+block)\b/i.test(rawDisp);
+        if ((res === "block" && /\bmath\b/i.test(rawDisp) && !isBlockMath) || (res === "inline" && isBlockMath)) return null;
+      }
+      return res;
     }
     function ensureLiveComputed() {
       const curStyleAttr = (element && typeof element.getAttribute === "function") ? (element.getAttribute("style") || "") : "";

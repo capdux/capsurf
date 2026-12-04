@@ -224,7 +224,12 @@
     if (/(?:^|[^a-z0-9_-])env\(/i.test(rawTrimmed)) return isValidEnvCalls(rawTrimmed);
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_color === "function" &&
         !/\b(?:from|contrast-color|color-mix|device-cmyk|calc)\b/i.test(rawTrimmed)) {
-      return globalThis.__capsurf_is_valid_css_color(rawTrimmed);
+      if (globalThis.__capsurf_is_valid_css_color(rawTrimmed)) return true;
+      const lowRaw = rawTrimmed.toLowerCase();
+      if (!/^(?:activetext|buttonborder|buttonface|buttontext|canvas|canvastext|field|fieldtext|graytext|highlight|highlighttext|linktext|mark|marktext|selecteditem|selecteditemtext|visitedtext|accentcolor|accentcolortext)$/.test(lowRaw) &&
+          !/^color\(\s*display-p3-linear\b/i.test(lowRaw)) {
+        return false;
+      }
     }
     const v = rawTrimmed.toLowerCase();
     if (!v) return false;
@@ -325,7 +330,16 @@
         if (slashParts.length > 2) return false;
         const mainToks = splitCssTokens(slashParts[0]);
         if (mainToks[0] === "from") {
-          if (mainToks.length < 5 || !isValidColor(mainToks[1])) return false;
+          if (mainToks.length !== 5 || !isValidColor(mainToks[1])) return false;
+          const isRgbFn = fn === "rgb" || fn === "rgba";
+          const isRgbCh = (s) => s === "none" || s === "r" || s === "g" || s === "b" || /^(?:calc|min|max|clamp)\(/i.test(s) || /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i.test(s);
+          const isHslHue = (s) => s === "none" || s === "h" || s === "s" || s === "l" || /^(?:calc|min|max|clamp)\(/i.test(s) || /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|rad|grad|turn)?$/i.test(s);
+          const isHslSL = (s) => s === "none" || s === "h" || s === "s" || s === "l" || /^(?:calc|min|max|clamp)\(/i.test(s) || /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i.test(s);
+          if (isRgbFn) {
+            if (!isRgbCh(mainToks[2]) || !isRgbCh(mainToks[3]) || !isRgbCh(mainToks[4])) return false;
+          } else {
+            if (!isHslHue(mainToks[2]) || !isHslSL(mainToks[3]) || !isHslSL(mainToks[4])) return false;
+          }
         } else if (mainToks.length !== 3) {
           return false;
         }
@@ -333,7 +347,7 @@
           const aToks = splitCssTokens(slashParts[1]);
           if (aToks.length !== 1) return false;
           const at = aToks[0];
-          if (at !== "none" && !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i.test(at) && !isCalc(at)) return false;
+          if (at !== "none" && !(mainToks[0] === "from" && at === "alpha") && !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i.test(at) && !isCalc(at)) return false;
         }
         return true;
       }

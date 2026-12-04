@@ -11,15 +11,81 @@ import { ScreenshotOptions, renderDocumentToRgba } from "../render/painter.cp";
 import {
     JsRuntime,
     JsContext,
+    JSContext,
     JSValue,
     JS_GetPropertyStr,
+    JS_SetPropertyStr,
     JS_GetPropertyUint32,
     JS_ToInt32,
+    JS_NewCFunction2,
+    JS_CFUNC_generic,
+    JS_NewStringLen,
+    JS_ToCStringLen2,
+    JS_FreeCString,
     jsIsException,
     jsIsUndefined,
     jsToBool,
+    jsNull,
 } from "../js/qjs_engine.cp";
 import { JsDomContext, mountDom } from "../js/dom_binding.cp";
+
+@tls let g_wpt_fixture_root: []const u8 = "";
+@tls let g_wpt_fixture_rel: []const u8 = "";
+
+fn wptEndsWithIgnoreCase(s: []const u8, suffix: []const u8): bool {
+    if (s.len < suffix.len) return false;
+    return std.ascii.eqlIgnoreCase(s[s.len - suffix.len .. s.len], suffix);
+}
+
+fn wptIsBinaryOrCssResource(path: []const u8): bool {
+    return wptEndsWithIgnoreCase(path, ".bmp") ||
+        wptEndsWithIgnoreCase(path, ".css") ||
+        wptEndsWithIgnoreCase(path, ".gif") ||
+        wptEndsWithIgnoreCase(path, ".jpg") ||
+        wptEndsWithIgnoreCase(path, ".jpeg") ||
+        wptEndsWithIgnoreCase(path, ".png") ||
+        wptEndsWithIgnoreCase(path, ".ico") ||
+        wptEndsWithIgnoreCase(path, ".webp") ||
+        wptEndsWithIgnoreCase(path, ".woff") ||
+        wptEndsWithIgnoreCase(path, ".woff2") ||
+        wptEndsWithIgnoreCase(path, ".ttf");
+}
+
+@c fn wptNativeLoadFixture(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1 || g_wpt_fixture_root.len == 0) return jsNull();
+    let len: usize = 0;
+    const cptr = JS_ToCStringLen2(raw_ctx, &len, unsafe { argv[0] }, 0);
+    if (cptr == null) return jsNull();
+    defer JS_FreeCString(raw_ctx, cptr);
+    const raw_url = unsafe { cptr.?[0..len] };
+    let path_part = raw_url;
+    const wpt_prefix = "http://web-platform.test:8000";
+    const local_prefix = "http://localhost";
+    if (std.mem.startsWith(u8, raw_url, wpt_prefix)) {
+        path_part = raw_url[wpt_prefix.len..];
+    } else if (std.mem.startsWith(u8, raw_url, local_prefix)) {
+        path_part = raw_url[local_prefix.len..];
+        if (slash_i := std.mem.indexOfScalar(u8, path_part, '/')) {
+            if (path_part.len > 0 && path_part[0] == ':') {
+                path_part = path_part[slash_i..];
+            }
+        }
+    } else if (std.mem.indexOf(u8, raw_url, "://") != null) {
+        return jsNull();
+    }
+    const alloc = std.heap.c_allocator;
+    const rel_resolved = wptResolveRelPath(alloc, g_wpt_fixture_rel, path_part) catch return jsNull();
+    defer alloc.free(rel_resolved);
+    if (wptIsBinaryOrCssResource(rel_resolved)) {
+        return JS_NewStringLen(raw_ctx, "".ptr, 0);
+    }
+    const full_path = wptJoinPath(alloc, g_wpt_fixture_root, rel_resolved) catch return jsNull();
+    defer alloc.free(full_path);
+    const content = wptReadFileAlloc(alloc, full_path) catch return jsNull();
+    defer alloc.free(content);
+    return JS_NewStringLen(raw_ctx, content.ptr, content.len);
+}
 
 pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "(function(root) {\n" ++
@@ -566,19 +632,77 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        doc.createDocument = docCreateDoc;\n" ++
     "      }\n" ++
     "    }\n" ++
+    "    if (docProto) {\n" ++
+    "      var origBaseDesc = Object.getOwnPropertyDescriptor(docProto, 'baseURI');\n" ++
+    "      if (origBaseDesc && typeof origBaseDesc.get === 'function') {\n" ++
+    "        Object.defineProperty(docProto, 'baseURI', {\n" ++
+    "          configurable: true,\n" ++
+    "          get: function() {\n" ++
+    "            var v = origBaseDesc.get.call(this);\n" ++
+    "            if ((!v || v === 'about:blank') && this === root.document && root.__capsurfWptBaseUrl) {\n" ++
+    "              return root.__capsurfWptBaseUrl;\n" ++
+    "            }\n" ++
+    "            return v;\n" ++
+    "          }\n" ++
+    "        });\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    function wptMimeFromSrc(rawSrc) {\n" ++
+    "      if (!rawSrc || typeof rawSrc !== 'string') return '';\n" ++
+    "      var trimmed = rawSrc.trim();\n" ++
+    "      if (!trimmed) return '';\n" ++
+    "      var lower = trimmed.toLowerCase();\n" ++
+    "      if (lower.indexOf('about:') === 0 || lower.indexOf('data:') === 0 || lower.indexOf('javascript:') === 0 || lower.indexOf('blob:') === 0) return '';\n" ++
+    "      var hashIdx = lower.indexOf('#');\n" ++
+    "      if (hashIdx >= 0) lower = lower.slice(0, hashIdx);\n" ++
+    "      var qIdx = lower.indexOf('?');\n" ++
+    "      if (qIdx >= 0) lower = lower.slice(0, qIdx);\n" ++
+    "      var slashIdx = lower.lastIndexOf('/');\n" ++
+    "      var baseName = slashIdx >= 0 ? lower.slice(slashIdx + 1) : lower;\n" ++
+    "      var dotIdx = baseName.lastIndexOf('.');\n" ++
+    "      if (dotIdx < 0) return '';\n" ++
+    "      var ext = baseName.slice(dotIdx);\n" ++
+    "      if (ext === '.bmp') return 'image/bmp';\n" ++
+    "      if (ext === '.css') return 'text/css';\n" ++
+    "      if (ext === '.gif') return 'image/gif';\n" ++
+    "      if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';\n" ++
+    "      if (ext === '.png') return 'image/png';\n" ++
+    "      if (ext === '.svg') return 'image/svg+xml';\n" ++
+    "      if (ext === '.txt') return 'text/plain';\n" ++
+    "      if (ext === '.xml') return 'application/xml';\n" ++
+    "      if (ext === '.xhtml') return 'application/xhtml+xml';\n" ++
+    "      return '';\n" ++
+    "    }\n" ++
+    "    function applyWptFrameContentType(frameEl, fdoc) {\n" ++
+    "      if (!frameEl || !fdoc || typeof fdoc !== 'object') return;\n" ++
+    "      var rawSrc = '';\n" ++
+    "      try {\n" ++
+    "        rawSrc = (typeof frameEl.getAttribute === 'function' ? frameEl.getAttribute('src') : '') || frameEl.src || '';\n" ++
+    "      } catch (_e) {}\n" ++
+    "      var mime = wptMimeFromSrc(rawSrc);\n" ++
+    "      if (!mime) return;\n" ++
+    "      if (fdoc.contentType === mime) return;\n" ++
+    "      try { fdoc._contentType = mime; } catch (_e) {}\n" ++
+    "      try { Object.defineProperty(fdoc, 'contentType', { value: mime, writable: true, configurable: true }); } catch (_e) {}\n" ++
+    "    }\n" ++
     "    function ensureFrameDoc(frameEl) {\n" ++
-    "      if (frameEl._capsurfWptDoc) return frameEl._capsurfWptDoc;\n" ++
+    "      if (frameEl._capsurfWptDoc) {\n" ++
+    "        applyWptFrameContentType(frameEl, frameEl._capsurfWptDoc);\n" ++
+    "        return frameEl._capsurfWptDoc;\n" ++
+    "      }\n" ++
     "      var fdoc = null;\n" ++
     "      if (impl && typeof impl.createHTMLDocument === 'function') {\n" ++
     "        try { fdoc = impl.createHTMLDocument(''); } catch (_e) {}\n" ++
     "      }\n" ++
     "      if (!fdoc && doc) fdoc = doc;\n" ++
+    "      applyWptFrameContentType(frameEl, fdoc);\n" ++
     "      frameEl._capsurfWptDoc = fdoc;\n" ++
     "      return fdoc;\n" ++
     "    }\n" ++
     "    function augmentFrameWindow(win, frameEl, fallbackDoc) {\n" ++
     "      if (!win || typeof win !== 'object') return win;\n" ++
     "      var fdoc = win.document || fallbackDoc || ensureFrameDoc(frameEl);\n" ++
+    "      applyWptFrameContentType(frameEl, fdoc);\n" ++
     "      if (!win.document && fdoc) win.document = fdoc;\n" ++
     "      if (win.__capsurfWptWinAugmented) return win;\n" ++
     "      win.__capsurfWptWinAugmented = true;\n" ++
@@ -660,12 +784,15 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            try { fdoc = origCdGet.call(this); } catch (_e) {}\n" ++
     "          }\n" ++
     "          if (fdoc && typeof fdoc === 'object') {\n" ++
+    "            applyWptFrameContentType(this, fdoc);\n" ++
     "            var cw = this.contentWindow;\n" ++
     "            if (cw && !cw.document) cw.document = fdoc;\n" ++
     "            return fdoc;\n" ++
     "          }\n" ++
     "          var win = this.contentWindow;\n" ++
-    "          return (win && win.document) || ensureFrameDoc(this);\n" ++
+    "          var resDoc = (win && win.document) || ensureFrameDoc(this);\n" ++
+    "          applyWptFrameContentType(this, resDoc);\n" ++
+    "          return resDoc;\n" ++
     "        }\n" ++
     "      });\n" ++
     "    }\n" ++
@@ -1670,6 +1797,29 @@ pub struct WptNativeRunner {
         defer ctx.deinit();
 
         dom_ctx = mountDom(&ctx, &doc, &layout)?;
+
+        g_wpt_fixture_root = wpt_root;
+        g_wpt_fixture_rel = name;
+        defer {
+            g_wpt_fixture_root = "";
+            g_wpt_fixture_rel = "";
+        }
+        if (wpt_root.len > 0) {
+            const g_obj = ctx.getGlobal();
+            defer ctx.freeValue(g_obj);
+            const fix_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeLoadFixture, "__capsurf_native_load_fixture", 1, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_fixture", fix_fn);
+            let base_buf = std.ArrayListUnmanaged(u8).empty;
+            defer base_buf.deinit(allocator);
+            base_buf.appendSlice(allocator, "http://web-platform.test:8000/")?;
+            let trimmed_name = name;
+            while (trimmed_name.len > 0 && trimmed_name[0] == '/') {
+                trimmed_name = trimmed_name[1..];
+            }
+            base_buf.appendSlice(allocator, trimmed_name)?;
+            const base_js_val = JS_NewStringLen(ctx.raw_ctx, base_buf.items.ptr, base_buf.items.len);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurfWptBaseUrl", base_js_val);
+        }
 
         // 1. Inject built-in testharness.js shim
         const shim_val = ctx.evalWithFilename(WPT_TESTHARNESS_SHIM, "testharness.js");

@@ -5436,3 +5436,7 @@
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 初始化 `layout.computeLayout` 前执行 `<style>` Cascade 并补齐 `assert_approx_equals`（`10/10 PASS`）。
 - `src/js/shim/{window,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全 `sv*/lv*/dv*/vi/vb` 视口单位与 `url()` 修饰符/fragment 序列化。
 - 零 CDP 验收：78/78 文件、402/402 子测 **100% PASS**（14.39s）。
+
+## [Phase 1094] css-display(38/52) + css-color(32/56) + iframe fixture/contentType (dom/nodes 27/60, +294 子测)
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全系统颜色/相对颜色校验与 `display: math` 回退，`/css/css-color/` +94 子测。
+- `src/eval/wpt_native_runner.cp`: 补齐 `baseURI`、`__capsurf_native_load_fixture` 与 `contentType` 映射，`prev_fail_dom_nodes` 21 -> 27/60（541/2158 子测）。

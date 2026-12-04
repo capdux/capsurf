@@ -8981,3 +8981,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：`runHtmlTestWithRoot` 在 `layout.computeLayout` 前真实运行 `StyleSheet.parseInto` + `Cascade.computeStyles` 并补齐 `assert_approx_equals`（`test_wpt_native_runner.cp` **10/10 PASS**）。
   - `src/js/shim/window.js` + `src/js/shim/cssom.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补全 `sv*`/`lv*`/`dv*`/`vi`/`vb` 视口单位及 `writing-mode`/子帧视口映射，修复 `url()` 请求修饰符双引号嵌套与 `#fragment` 拼接（`test_js_dom.cp` **9/9 PASS**）。
   - **零 CDP 实测全绿里程碑**：`/css/css-sizing/` **32/32 (331/331, 7.75s)**、`/css/css-tables/` **18/18 (56/56, 4.90s)**、`/css/css-flexbox/abspos/` **28/28 (15/15, 1.75s)**，合计 **78/78 文件 / 402/402 子测 100% PASS**；`css-values` 非超时批 `9 -> 11/88 PASS`（250/987 子测）。
+
+- **[2026-12-04 Phase 1094]** `css-display`/`css-color` 提分 + `iframe` 本地 fixture & `contentType`（`dom/nodes` **27/60 PASS, 541/2158 子测**）：
+  - `src/js/shim/cssom.js` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补全 19 个 CSS Color 4 系统颜色、相对颜色语法通道校验与非 MathML 元素 `display: math` 回退；`/css/css-display/` **38/52 PASS**（`display-math-on-non-mathml-elements` 10/10）、`/css/css-color/` **32/56 PASS**（`2078/3821` 子测，+94）。
+  - `src/eval/wpt_native_runner.cp`：补齐 `baseURI`、`__capsurf_native_load_fixture` 本地 `iframe` HTML/XML fixture 加载与 `contentType` 扩展名映射（`test_wpt_native_runner.cp` **10/10 PASS**）；`prev_fail_dom_nodes` 从 **21/60 -> 27/60 PASS**（子测 `247/958 -> 541/2158`，6.82s）。
