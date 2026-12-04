@@ -5399,3 +5399,9 @@
 ## [Phase 1085] WPT Testharness 外部样式预加载 + OOF/空白折叠精修 (position-relative-002 PASS, css-grid 386/881)
 - `src/eval/wpt_native_runner.cp`: Testharness 路径预加载本地 `<link rel="stylesheet">`，4/4 + 4/4 PASS。
 - `src/layout/taffy_driver.cp`: 可折叠首尾空白文本节点跳过测量 + `td_resolveOutOfFlowBox` 3 处精度修复（`position-relative-002` PASS，`/css/css-grid/` 386/881）。
+
+## [Phase 1086] 修复 cached_css_buf 悬垂切片 + counter(name, style) + background-clip 绘制裁剪
+- `src/js/dom_binding.cp`: `JsDomContext` 持久绑定 `cached_css_buf` 与 `cached_styles`，消除 `Calc(expr)` Use-After-Free（`test_js_dom.cp` 9/9 PASS）。
+- `src/css/font_face.cp`: `counter(name, style)` / `counters(name, sep, style)` 支持样式参数拆分。
+- `src/css/cascade.cp`, `src/render/painter.cp`: 支持 `background-clip: content-box / padding-box` 裁剪绘制（`test_box_shadow_and_clip.cp` 5/5 PASS；`descendant-static-position-001.html` PASS）。
+- `test/unit/css/test_css_counters_and_list_style.cp`, `test/unit/render/test_box_shadow_and_clip.cp`: 新增对应单测验证。

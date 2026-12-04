@@ -446,6 +446,10 @@ pub struct CssCounterStack {
     }
 
     fn formatCounter(name: []const u8, out_buf: []u8): []const u8 {
+        return _.formatCounterWithStyle(name, "decimal", out_buf);
+    }
+
+    fn formatCounterWithStyle(name: []const u8, style_name: []const u8, out_buf: []u8): []const u8 {
         const trimmed = std.mem.trim(u8, name, " \t\r\n");
         let val: i32 = 0;
         let i = _.count;
@@ -457,10 +461,14 @@ pub struct CssCounterStack {
                 break;
             }
         }
-        return std.fmt.bufPrint(out_buf, "{d}", .{val}) catch "";
+        return formatCounterValue(val, style_name, out_buf);
     }
 
     fn formatCounters(name: []const u8, sep: []const u8, out_buf: []u8): usize {
+        return _.formatCountersWithStyle(name, sep, "decimal", out_buf);
+    }
+
+    fn formatCountersWithStyle(name: []const u8, sep: []const u8, style_name: []const u8, out_buf: []u8): usize {
         const trimmed = std.mem.trim(u8, name, " \t\r\n");
         let out_len: usize = 0;
         let first = true;
@@ -473,19 +481,123 @@ pub struct CssCounterStack {
                 std.mem.copyForwards(u8, out_buf[out_len .. out_len + take_s], sep[0..take_s]);
                 out_len += take_s;
             }
-            let num_buf: [16]u8 = undefined;
-            const num_str = std.fmt.bufPrint(&num_buf, "{d}", .{e.value}) catch "0";
+            let num_buf: [64]u8 = undefined;
+            const num_str = formatCounterValue(e.value, style_name, &num_buf);
             const take_n = @min(num_str.len, out_buf.len - out_len);
             std.mem.copyForwards(u8, out_buf[out_len .. out_len + take_n], num_str[0..take_n]);
             out_len += take_n;
             first = false;
         }
-        if (first && out_buf.len > 0) {
-            out_buf[0] = '0';
-            return 1;
+        if (first) {
+            let zero_buf: [64]u8 = undefined;
+            const zero_str = formatCounterValue(0, style_name, &zero_buf);
+            const take_z = @min(zero_str.len, out_buf.len);
+            if (take_z > 0) {
+                std.mem.copyForwards(u8, out_buf[0..take_z], zero_str[0..take_z]);
+            }
+            return take_z;
         }
         return out_len;
     }
+}
+
+fn appendCounterRoman(out_buf: []u8, pos_in: usize, n_in: i32, upper: bool): usize {
+    let pos = pos_in;
+    const vals: [13]i32 = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+    const upper_syms: [13][]const u8 = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"];
+    const lower_syms: [13][]const u8 = ["m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"];
+    let rem = n_in;
+    let ri: usize = 0;
+    while (ri < 13) : (ri += 1) {
+        while (rem >= vals[ri]) {
+            const sym = if (upper) upper_syms[ri] else lower_syms[ri];
+            if (pos + sym.len <= out_buf.len) {
+                std.mem.copyForwards(u8, out_buf[pos .. pos + sym.len], sym);
+                pos += sym.len;
+            }
+            rem -= vals[ri];
+        }
+    }
+    return pos;
+}
+
+fn appendCounterAlpha(out_buf: []u8, pos_in: usize, n_in: i32, upper: bool): usize {
+    let pos = pos_in;
+    let tmp: [16]u8 = undefined;
+    let tlen: usize = 0;
+    let n = n_in;
+    while (n > 0 && tlen < 16) {
+        n -= 1;
+        const rem: u8 = @intCast(@mod(n, 26));
+        const base_ch: u8 = if (upper) 'A' else 'a';
+        tmp[tlen] = base_ch + rem;
+        tlen += 1;
+        n = @divTrunc(n, 26);
+    }
+    let ti: usize = tlen;
+    while (ti > 0) {
+        ti -= 1;
+        if (pos < out_buf.len) {
+            out_buf[pos] = tmp[ti];
+            pos += 1;
+        }
+    }
+    return pos;
+}
+
+fn formatCounterValue(val: i32, raw_style: []const u8, out_buf: []u8): []const u8 {
+    const st = std.mem.trim(u8, raw_style, " \t\r\n");
+    if (st.len > 0) {
+        if (std.ascii.eqlIgnoreCase(st, "none")) {
+            return "";
+        }
+        if (std.ascii.eqlIgnoreCase(st, "disc")) {
+            return "\xE2\x80\xA2";
+        }
+        if (std.ascii.eqlIgnoreCase(st, "circle")) {
+            return "\xE2\x97\xA6";
+        }
+        if (std.ascii.eqlIgnoreCase(st, "square")) {
+            return "\xE2\x96\xAA";
+        }
+        if (std.ascii.eqlIgnoreCase(st, "decimal-leading-zero")) {
+            if (val > -10 && val < 10) {
+                if (val < 0) {
+                    return std.fmt.bufPrint(out_buf, "-0{d}", .{-val}) catch "-01";
+                }
+                return std.fmt.bufPrint(out_buf, "0{d}", .{val}) catch "00";
+            }
+            return std.fmt.bufPrint(out_buf, "{d}", .{val}) catch "";
+        }
+        const is_upper_roman = std.ascii.eqlIgnoreCase(st, "upper-roman");
+        const is_lower_roman = std.ascii.eqlIgnoreCase(st, "lower-roman");
+        if ((is_upper_roman || is_lower_roman) && val != 0 && val > -4000 && val < 4000) {
+            let rlen: usize = 0;
+            if (val < 0 && rlen < out_buf.len) {
+                out_buf[rlen] = '-';
+                rlen += 1;
+            }
+            const abs_n = if (val < 0) -val else val;
+            rlen = appendCounterRoman(out_buf, rlen, abs_n, is_upper_roman);
+            return out_buf[0..rlen];
+        }
+        const is_upper_alpha = std.ascii.eqlIgnoreCase(st, "upper-alpha") || std.ascii.eqlIgnoreCase(st, "upper-latin");
+        const is_lower_alpha = std.ascii.eqlIgnoreCase(st, "lower-alpha") || std.ascii.eqlIgnoreCase(st, "lower-latin");
+        if ((is_upper_alpha || is_lower_alpha) && val > 0) {
+            const alen = appendCounterAlpha(out_buf, 0, val, is_upper_alpha);
+            return out_buf[0..alen];
+        }
+        if (std.ascii.eqlIgnoreCase(st, "lower-greek") && val >= 1 && val <= 24) {
+            let cp: u32 = 0x03B1 + @as(u32, @intCast(val - 1));
+            if (val >= 18) cp += 1;
+            if (out_buf.len >= 2) {
+                out_buf[0] = @intCast(0xC0 | (cp >> 6));
+                out_buf[1] = @intCast(0x80 | (cp & 0x3F));
+                return out_buf[0..2];
+            }
+        }
+    }
+    return std.fmt.bufPrint(out_buf, "{d}", .{val}) catch "";
 }
 
 pub fn hasDynamicPseudoContent(raw: []const u8): bool {
@@ -532,11 +644,33 @@ pub fn resolvePseudoContentExpr(
             if (i < s.len && s[i] == ')') i += 1;
             if (comma := std.mem.indexOfScalar(u8, args, ',')) {
                 const cname = std.mem.trim(u8, args[0..comma], " \t\r\n");
-                let sep = std.mem.trim(u8, args[comma + 1 ..], " \t\r\n");
-                if (sep.len >= 2 && ((sep[0] == '"' && sep[sep.len - 1] == '"') || (sep[0] == '\'' && sep[sep.len - 1] == '\''))) {
-                    sep = sep[1 .. sep.len - 1];
+                const rest = std.mem.trim(u8, args[comma + 1 ..], " \t\r\n");
+                let sep: []const u8 = "";
+                let style_name: []const u8 = "decimal";
+                if (rest.len > 0 && (rest[0] == '"' || rest[0] == '\'')) {
+                    const qc = rest[0];
+                    let j: usize = 1;
+                    while (j < rest.len) : (j += 1) {
+                        if (rest[j] == '\\' && j + 1 < rest.len) {
+                            j += 1;
+                            continue;
+                        }
+                        if (rest[j] == qc) break;
+                    }
+                    sep = rest[1..j];
+                    if (j + 1 < rest.len) {
+                        const tail = std.mem.trim(u8, rest[j + 1 ..], " \t\r\n");
+                        if (tail.len > 0 && tail[0] == ',') {
+                            style_name = std.mem.trim(u8, tail[1..], " \t\r\n");
+                        }
+                    }
+                } else if (comma2 := std.mem.indexOfScalar(u8, rest, ',')) {
+                    sep = std.mem.trim(u8, rest[0..comma2], " \t\r\n");
+                    style_name = std.mem.trim(u8, rest[comma2 + 1 ..], " \t\r\n");
+                } else {
+                    sep = rest;
                 }
-                const wrote = stack.formatCounters(cname, sep, out_buf[out_len..]);
+                const wrote = stack.formatCountersWithStyle(cname, sep, style_name, out_buf[out_len..]);
                 out_len += wrote;
                 produced = true;
             }
@@ -546,8 +680,14 @@ pub fn resolvePseudoContentExpr(
             while (i < s.len && s[i] != ')') : (i += 1) {}
             const arg = std.mem.trim(u8, s[start..i], " \t\r\n");
             if (i < s.len && s[i] == ')') i += 1;
-            let num_buf: [16]u8 = undefined;
-            const txt = stack.formatCounter(arg, &num_buf);
+            let cname = arg;
+            let style_name: []const u8 = "decimal";
+            if (comma := std.mem.indexOfScalar(u8, arg, ',')) {
+                cname = std.mem.trim(u8, arg[0..comma], " \t\r\n");
+                style_name = std.mem.trim(u8, arg[comma + 1 ..], " \t\r\n");
+            }
+            let num_buf: [64]u8 = undefined;
+            const txt = stack.formatCounterWithStyle(cname, style_name, &num_buf);
             const take = @min(txt.len, out_buf.len - out_len);
             std.mem.copyForwards(u8, out_buf[out_len .. out_len + take], txt[0..take]);
             out_len += take;

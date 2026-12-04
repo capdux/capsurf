@@ -188,6 +188,42 @@ fn testOverflowClip()! {
     }
 }
 
+fn testBackgroundClipContentAndPaddingBox()! {
+    const html =
+        "<!DOCTYPE html><html><body style=\"margin: 0;\">" +
+        "<div id=\"cbox\" style=\"width: 40px; height: 40px; padding-left: 20px; background-color: #22c55e; background-clip: content-box;\"></div>" +
+        "<div id=\"pbox\" style=\"width: 40px; height: 40px; border: 10px solid transparent; padding: 10px; background-color: #ef4444; background-clip: padding-box;\"></div>" +
+        "</body></html>";
+    const png_data = renderHtmlToPng(html, 120, 140)?;
+    defer std.heap.page_allocator.free(png_data);
+
+    if (img := PngCodec.decode(png_data)) {
+        // cbox: padding-left 20px -> (10, 20) must remain white, (30, 20) must be green (#22c55e)
+        const c_pad = img.getPixel(10, 20);
+        expect_eq(c_pad.r, 255);
+        expect_eq(c_pad.g, 255);
+        expect_eq(c_pad.b, 255);
+
+        const c_in = img.getPixel(30, 20);
+        expect_eq(c_in.r, 34);
+        expect_eq(c_in.g, 197);
+        expect_eq(c_in.b, 94);
+
+        // pbox starts at y=40: border 10px -> (5, 60) must remain white, (15, 60) must be red (#ef4444)
+        const p_bdr = img.getPixel(5, 60);
+        expect_eq(p_bdr.r, 255);
+        expect_eq(p_bdr.g, 255);
+        expect_eq(p_bdr.b, 255);
+
+        const p_in = img.getPixel(15, 60);
+        expect_eq(p_in.r, 239);
+        expect_eq(p_in.g, 68);
+        expect_eq(p_in.b, 68);
+    } else {
+        expect_eq(false, true);
+    }
+}
+
 fn main() {
     test("1. box-shadow inset & outset cascade + pixel verification", () => {
         testBoxShadowInsetAndOutset() catch unreachable;
@@ -203,5 +239,9 @@ fn main() {
 
     test("4. overflow: clip child bounding-box clipping", () => {
         testOverflowClip() catch unreachable;
+    });
+
+    test("5. background-clip: content-box & padding-box", () => {
+        testBackgroundClipContentAndPaddingBox() catch unreachable;
     });
 }

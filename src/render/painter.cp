@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CornerShape, Visibility, BgGradientKind, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CornerShape, Visibility, BgGradientKind, BackgroundClip, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -491,6 +491,13 @@ pub struct Canvas {
 
         const has_conic = style.conic_gradient.has_gradient;
         const has_bg_grad = (style.bg_gradient.kind != BgGradientKind.None && style.bg_gradient.stop_count > 0 && !style.bg_gradient.clip_text);
+        const bg_clip_pad = (style.background_clip == BackgroundClip.PaddingBox || style.background_clip == BackgroundClip.ContentBox);
+        const bg_clip_content = (style.background_clip == BackgroundClip.ContentBox);
+        const bg_clip_text = (style.background_clip == BackgroundClip.Text);
+        const bg_x0 = rect.x + (if (bg_clip_pad) bl else 0.0) + (if (bg_clip_content) style.padding_left else 0.0);
+        const bg_y0 = rect.y + (if (bg_clip_pad) bt else 0.0) + (if (bg_clip_content) style.padding_top else 0.0);
+        const bg_x1 = rect.x + rect.width - (if (bg_clip_pad) br else 0.0) - (if (bg_clip_content) style.padding_right else 0.0);
+        const bg_y1 = rect.y + rect.height - (if (bg_clip_pad) bb else 0.0) - (if (bg_clip_content) style.padding_bottom else 0.0);
 
         if (has_custom_shape || non_uniform_r || non_uniform_b) {
             const pad_cx = rect.x + bl + @max(0.0, rect.width - bl - br) * 0.5;
@@ -537,7 +544,7 @@ pub struct Canvas {
                         if (final_color.a > 0) {
                             _.blendPixel(px, py, final_color);
                         }
-                    } else {
+                    } else if (!bg_clip_text && (!bg_clip_pad || (px_f >= bg_x0 && px_f < bg_x1 && py_f >= bg_y0 && py_f < bg_y1))) {
                         if (final_color.a > 0) {
                             _.blendPixel(px, py, final_color);
                         }
@@ -555,12 +562,22 @@ pub struct Canvas {
 
         // Fast path: axis-aligned rectangle with no border and no rounded corners
         if (r_tl <= 0.0 && style.border_width <= 0.0) {
+            if (bg_clip_text) return;
+            if (bg_clip_pad) {
+                x0 = @max(x0, @as(i32, @intFromFloat(@floor(bg_x0))));
+                y0 = @max(y0, @as(i32, @intFromFloat(@floor(bg_y0))));
+                x1 = @min(x1, @as(i32, @intFromFloat(@ceil(bg_x1 - 0.001))));
+                y1 = @min(y1, @as(i32, @intFromFloat(@ceil(bg_y1 - 0.001))));
+                if (x0 >= x1 || y0 >= y1) return;
+            }
             let py = y0;
             while (py < y1) : (py += 1) {
                 const py_f = @as(f32, @floatFromInt(py)) + 0.5;
+                if (bg_clip_pad && (py_f < bg_y0 || py_f >= bg_y1)) continue;
                 let px = x0;
                 while (px < x1) : (px += 1) {
                     const px_f = @as(f32, @floatFromInt(px)) + 0.5;
+                    if (bg_clip_pad && (px_f < bg_x0 || px_f >= bg_x1)) continue;
                     const base_c = if (has_conic)
                         style.conic_gradient.sampleAt(rect.x, rect.y, rect.width, rect.height, px_f, py_f)
                     else
@@ -604,7 +621,7 @@ pub struct Canvas {
                             const blended_a = @as(u8, @intFromFloat(@as(f32, @floatFromInt(bc.a)) * edge_cov));
                             _.blendPixel(px, py, CssColor.rgba(bc.r, bc.g, bc.b, blended_a));
                         }
-                    } else {
+                    } else if (!bg_clip_text && (!bg_clip_pad || (px_f >= bg_x0 && px_f < bg_x1 && py_f >= bg_y0 && py_f < bg_y1))) {
                         const base_c = if (has_conic)
                             style.conic_gradient.sampleAt(rect.x, rect.y, rect.width, rect.height, px_f, py_f)
                         else
@@ -3353,12 +3370,15 @@ fn paintNodeRecursive(
                     .Contain => ObjectFit.Contain,
                     .Cover => ObjectFit.Cover,
                 };
-                const pad_rect = computeNodePaddingRect(r, effective_paint_style);
+                const bg_rect = if (style.background_clip == BackgroundClip.ContentBox)
+                    computeNodeContentRect(r, style, effective_paint_style, vw, vh)
+                else
+                    computeNodePaddingRect(r, effective_paint_style);
                 const bg_src = style.bg_image_url_buf[0..style.bg_image_url_len];
                 if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
-                    paintImgSvgBg(canvas, canvas.allocator, bg_src, opts.doc_url, pad_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y, false);
+                    paintImgSvgBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y, false);
                 } else {
-                    paintPngBg(canvas, canvas.allocator, bg_src, opts.doc_url, pad_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y);
+                    paintPngBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y);
                 }
             }
         }

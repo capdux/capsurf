@@ -8941,3 +8941,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-04 Phase 1085]** WPT Testharness `<link rel="stylesheet">` 预加载 + 空白折叠 & OOF 精修（`position-relative-002` **PASS**，`/css/css-grid/` **386/881**）：
   - `src/eval/wpt_native_runner.cp`：Testharness 路径补齐本地 `<link rel="stylesheet">` 预加载（`test_wpt_native_runner.cp` 4/4 PASS、`test_wpt_native_reftest.cp` 4/4 PASS）；同时定位 `dom_binding.cp` `cached_styles` `Calc(expr)` 悬垂切片与 `font_face.cp` `counter(name, style)` 第二参数未拆分根因。
   - `src/layout/taffy_driver.cp`：`td_applyTextLeafMeasurement` 跳过首尾可折叠纯空白文本节点（`position-relative-002.html` `diff 4400 -> 0 PASS` 57ms），修复 `td_resolveOutOfFlowBox` 3 处边界（`/css/css-grid/` 全量 881 项从 `381 -> 386/881`、`1792/2766` 子测，`descendant-static-position-001` 几何 100% 对齐，余 280px 为绘制器 `background-clip: content-box`）。
+
+- **[2026-12-04 Phase 1086]** 修复 `dom_binding.cp` `cached_css_buf` 悬垂切片 + `font_face.cp` `counter(name, style)` + `painter.cp` `background-clip: content-box/padding-box`：
+  - `src/js/dom_binding.cp`：`JsDomContext` 新增 `cached_css_buf` 与 `invalidateCachedStyles(*_)`，绑定 `cached_styles` 与 `css_buf` 生命周期，彻底消除 `grid-columns-rows-get-set-multiple.html` 等 `Calc(expr)` 悬垂崩溃；`test_js_dom.cp` **9/9 PASS**。
+  - `src/css/font_face.cp`：实现 `formatCounterWithStyle` / `formatCountersWithStyle`（支持 `, style` 第二/三参数拆分与 12 种样式）。
+  - `src/css/cascade.cp` + `src/render/painter.cp`：补齐 `BackgroundClip`（`BorderBox`/`PaddingBox`/`ContentBox`/`Text`）解析与绘制裁剪；`test_box_shadow_and_clip.cp` **5/5 PASS**。
+  - 零 CDP 16 线程 WPT 复测：`descendant-static-position-001.html` **PASS**、`position-relative-002.html` **PASS**、`position-absolute-fit-content.html` **PASS**；`prev_fail_css_grid` `74 -> 76/185`，`prev_fail_css_position` `24 -> 25/102`（1.29s）。

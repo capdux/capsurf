@@ -46,6 +46,22 @@ pub enum ListStylePosition {
     }
 }
 
+pub enum BackgroundClip {
+    BorderBox,
+    PaddingBox,
+    ContentBox,
+    Text,
+
+    static fn parse(raw: []const u8): BackgroundClip? {
+        const s = std.mem.trim(u8, raw, " \t\r\n");
+        if (std.ascii.eqlIgnoreCase(s, "border-box")) return BackgroundClip.BorderBox;
+        if (std.ascii.eqlIgnoreCase(s, "padding-box")) return BackgroundClip.PaddingBox;
+        if (std.ascii.eqlIgnoreCase(s, "content-box")) return BackgroundClip.ContentBox;
+        if (std.ascii.eqlIgnoreCase(s, "text")) return BackgroundClip.Text;
+        return null;
+    }
+}
+
 pub enum ListStyleType {
     Decimal,
     DecimalLeadingZero,
@@ -2323,6 +2339,11 @@ pub struct ResolvedPaintStyle {
     font_size_px: f32 = 16.0;
     conic_gradient: ConicGradient = ConicGradient{};
     bg_gradient: BgGradient = BgGradient{};
+    background_clip: BackgroundClip = BackgroundClip.BorderBox;
+    padding_top: f32 = 0.0;
+    padding_right: f32 = 0.0;
+    padding_bottom: f32 = 0.0;
+    padding_left: f32 = 0.0;
 }
 
 /// Paren-aware CSS value tokenizer: splits on whitespace at parenthesis depth 0.
@@ -2527,6 +2548,7 @@ pub struct ComputedStyle {
     bg_gradient_layer_idx: usize = 0;
     bg_clip_is_text: [4]bool = [false; 4];
     bg_clip_count: usize = 0;
+    background_clip: BackgroundClip = BackgroundClip.BorderBox;
     bg_image_url_buf: [256]u8 = [0; 256];
     bg_image_url_len: usize = 0;
     bg_size_kw: BgSizeKeyword = BgSizeKeyword.Auto;
@@ -3014,6 +3036,10 @@ pub struct ComputedStyle {
         const br_r = _.border_br_radius.resolvePx(box_width, _.font_size_px, root_font_px, viewport_w, viewport_h);
         const bl_r = _.border_bl_radius.resolvePx(box_width, _.font_size_px, root_font_px, viewport_w, viewport_h);
         const bw_px = @max(@max(_.border_top_width, _.border_right_width), @max(_.border_bottom_width, _.border_left_width));
+        const pad_t = _.padding_top.resolvePx(box_width, _.font_size_px, root_font_px, viewport_w, viewport_h);
+        const pad_r = _.padding_right.resolvePx(box_width, _.font_size_px, root_font_px, viewport_w, viewport_h);
+        const pad_b = _.padding_bottom.resolvePx(box_width, _.font_size_px, root_font_px, viewport_w, viewport_h);
+        const pad_l = _.padding_left.resolvePx(box_width, _.font_size_px, root_font_px, viewport_w, viewport_h);
 
         return ResolvedPaintStyle {
             bg_color: bg,
@@ -3053,6 +3079,11 @@ pub struct ComputedStyle {
             font_size_px: _.font_size_px,
             conic_gradient: cg,
             bg_gradient: bg_grad,
+            background_clip: _.background_clip,
+            padding_top: pad_t,
+            padding_right: pad_r,
+            padding_bottom: pad_b,
+            padding_left: pad_l,
         };
     }
 
@@ -5221,12 +5252,22 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "background-clip") || std.ascii.eqlIgnoreCase(name, "-webkit-background-clip")) {
             if (_.tryClaimSlot(PROP_BG_CLIP, weight)) {
                 _.bg_clip_count = 0;
+                let last_clip = BackgroundClip.BorderBox;
+                let any_parsed = false;
                 let cit = std.mem.splitScalar(u8, val, ',');
                 while (seg := cit.next()) {
-                    if (_.bg_clip_count >= 4) break;
                     const t = std.mem.trim(u8, seg, " \t\r\n");
-                    _.bg_clip_is_text[_.bg_clip_count] = std.ascii.eqlIgnoreCase(t, "text");
-                    _.bg_clip_count += 1;
+                    if (bc := BackgroundClip.parse(t)) {
+                        last_clip = bc;
+                        any_parsed = true;
+                    }
+                    if (_.bg_clip_count < 4) {
+                        _.bg_clip_is_text[_.bg_clip_count] = std.ascii.eqlIgnoreCase(t, "text");
+                        _.bg_clip_count += 1;
+                    }
+                }
+                if (any_parsed) {
+                    _.background_clip = last_clip;
                 }
             }
             return;

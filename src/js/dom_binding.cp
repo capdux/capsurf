@@ -289,6 +289,7 @@ pub struct JsDomContext {
     doc: *Document,
     layout: (*LayoutTree)? = null,
     cached_styles: ([]ComputedStyle)? = null,
+    cached_css_buf: ([]u8)? = null,
     layout_dirty: bool = false,
     paint_prepares: u64 = 0,
     cookie_jar: (*CookieJar)? = null,
@@ -398,13 +399,21 @@ pub struct JsDomContext {
         _.dom_mutations.clearRetainingCapacity();
     }
 
-    fn deinitDomMutations(*_) {
-        _.dom_mutations.deinit(std.heap.c_allocator);
-        _.dom_mutations = std.ArrayListUnmanaged(DomMutationRecord).empty;
+    fn invalidateCachedStyles(*_) {
         if (cs := _.cached_styles) {
             std.heap.page_allocator.free(cs);
             _.cached_styles = null;
         }
+        if (cb := _.cached_css_buf) {
+            std.heap.page_allocator.free(cb);
+            _.cached_css_buf = null;
+        }
+    }
+
+    fn deinitDomMutations(*_) {
+        _.dom_mutations.deinit(std.heap.c_allocator);
+        _.dom_mutations = std.ArrayListUnmanaged(DomMutationRecord).empty;
+        _.invalidateCachedStyles();
         if (ac := _.adopted_css) {
             std.heap.c_allocator.free(ac);
             _.adopted_css = null;
@@ -1706,7 +1715,8 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
         const doc = dom_ctx.doc;
         const count = @max(@as(usize, 1), doc.nodeCount());
         let css_buf = std.heap.page_allocator.alloc(u8, 65536) catch null;
-        defer if (css_buf != null) std.heap.page_allocator.free(css_buf.?);
+        let css_buf_transferred = false;
+        defer if (!css_buf_transferred && css_buf != null) std.heap.page_allocator.free(css_buf.?);
         let css_len: usize = 0;
         if (css_buf != null) {
             css_len = collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf.?);
@@ -1787,10 +1797,10 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
                 }
             }
         }
-        if (old_styles := dom_ctx.cached_styles) {
-            std.heap.page_allocator.free(old_styles);
-        }
+        dom_ctx.invalidateCachedStyles();
         dom_ctx.cached_styles = styles;
+        dom_ctx.cached_css_buf = css_buf;
+        css_buf_transferred = true;
         dom_ctx.paint_prepares += 1;
     }
 }
@@ -1813,7 +1823,8 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
     const doc = dom_ctx.doc;
     const count = @max(@as(usize, 1), doc.nodeCount());
     const css_buf = std.heap.page_allocator.alloc(u8, 65536) catch return null;
-    defer std.heap.page_allocator.free(css_buf);
+    let css_buf_transferred = false;
+    defer if (!css_buf_transferred) std.heap.page_allocator.free(css_buf);
     let css_len = collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf);
     css_len = appendAdoptedCss(css_buf, css_len, dom_ctx.adopted_css);
     const full_css = css_buf[0..css_len];
@@ -1843,10 +1854,10 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
             }
         }
     }
-    if (old_styles := dom_ctx.cached_styles) {
-        std.heap.page_allocator.free(old_styles);
-    }
+    dom_ctx.invalidateCachedStyles();
     dom_ctx.cached_styles = styles;
+    dom_ctx.cached_css_buf = css_buf;
+    css_buf_transferred = true;
     return styles;
 }
 

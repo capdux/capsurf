@@ -4143,3 +4143,7 @@
 - **Groups 2/3/4 深度补齐**：新增 `layout_query.cp`（3,025L）、`box_retained.cp`（3,083L）、`inline_extras.cp`（2,977L），1:1 补齐 89 个 `@[Copy, Clone, PartialEq, Eq, Debug, Hash]` 派生宏、6 个 `pub trait` 与 3,813 行文档注释；17 个 CP 文件共 49,661 行（41,557 纯码），对 82 个非测试 RS 文件达到 **90.3% 纯码 / 95.6% 总行**。
 - **CP `impl Trait` 可见性防坑**：若同一文件对已有同名 `pub` 方法的 `struct` 编写 `impl Trait for Struct`，`cpc` 会将同名方法降级为非 `pub` 且易形成自递归；采用轻量适配器 `FontSourceAdapter` / `ReplacedContentAdapter` 实现 `impl Trait` 可同时保持原结构体方法 `pub` 与 trait 契约完备。
 - **零破坏性主引擎接入**：通过 `src/layout/moli_adapter.cp` 桥接 `ComputedStyle -> stylo.ComputedValues -> computeMoliLayout -> LayoutBox[]`，在 `LayoutTree` 上挂载 `computeMoliLayout` 与 `use_moli_engine` 开关，不破坏 6 个上游调用方与所有既有单测，为下一步逐步默认切换 Moli 引擎并跑 WPT 布局全量回归奠定基础。
+
+## 2026-12-04 Phase 1082–1086: Moli 默认切换、JS Shim 下沉原生 CP 与零 CDP 多线程 WPT 加速闭环
+- **全量提速体系**：通过将 `offset*`/`client*`/`scroll*`（10 个属性）与 `getComputedStyle`（45+ 个高频属性 + `grid-template-columns/rows`）下沉至原生 CP（`src/js/dom_binding.cp`）并结合文档级 `cached_styles` + `cached_css_buf` 生命周期绑定，配合纯 CP 16 线程零 CDP 运行器 `test/wpt/wpt_native_cli.cp`（含 `800×600` 原生 RGBA Reftest 像素比对与 `WPT_SHOW_FAILS` 诊断），WPT 布局测试速度较 Node+CDP 提升 **12×–32×**（78 项仅 14.4s，33 项 Grid Reftest 仅 3.13s）。
+- **布局与渲染精准对齐**：补齐 `fit-content`/`min-content`/`max-content` 固有尺寸透传、`Absolute`/`Fixed` 流外包含块投影、首尾可折叠空白跳过测量、`counter(name, style)` 参数拆分与 `background-clip: content-box/padding-box` 绘制裁剪，`descendant-static-position-001`、`position-relative-002`、`position-absolute-fit-content` 等历史 FAIL 均直接转绿 PASS。

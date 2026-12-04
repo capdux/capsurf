@@ -192,6 +192,55 @@ fn runListStyleType()! {
     expect_eq(r2.y > r1.y, true);
 }
 
+fn runCounterAndCountersStyles()! {
+    let doc = Document.init(std.heap.page_allocator) catch unreachable;
+    defer doc.deinit();
+
+    const html =
+        "<html><body>" +
+        "<div class=\"wrap\">" +
+        "  <span id=\"r1\"></span>" +
+        "  <span id=\"r2\"></span>" +
+        "  <span id=\"r3\"></span>" +
+        "  <span id=\"r4\"></span>" +
+        "</div>" +
+        "<div class=\"outer\">" +
+        "  <div class=\"sub\"><span id=\"n1\"></span><span id=\"n2\"></span></div>" +
+        "</div>" +
+        "</body></html>";
+    doc.parseHtml(html) catch unreachable;
+
+    const css =
+        ".wrap { counter-reset: c 0; }\n" +
+        ".outer { counter-reset: n 0; }\n" +
+        ".sub { counter-reset: n 0; }\n" +
+        "#r1, #r2, #r3, #r4 { counter-increment: c 1; }\n" +
+        "#r1::before { content: counter(c, upper-roman); }\n" +
+        "#r2::before { content: counter(c, lower-alpha); }\n" +
+        "#r3::before { content: counter(c, decimal-leading-zero); }\n" +
+        "#r4::before { content: counter(c, lower-greek); }\n" +
+        "#n1, #n2 { counter-increment: n 1; }\n" +
+        "#n2::before { content: counters(n, \".\", lower-roman); }\n";
+    const sheet = StyleSheet.parse(css, 800.0, false);
+
+    const count = doc.nodeCount();
+    let styles: []ComputedStyle = std.heap.page_allocator.alloc(ComputedStyle, count) catch unreachable;
+    defer std.heap.page_allocator.free(styles);
+    Cascade.computeStyles(&doc, &sheet, styles, 16.0);
+
+    const r1 = doc.getElementById("r1");
+    const r2 = doc.getElementById("r2");
+    const r3 = doc.getElementById("r3");
+    const r4 = doc.getElementById("r4");
+    const n2 = doc.getElementById("n2");
+
+    expect_eq(strEq(styles[r1].getBeforeContent(), "I"), true);
+    expect_eq(strEq(styles[r2].getBeforeContent(), "b"), true);
+    expect_eq(strEq(styles[r3].getBeforeContent(), "03"), true);
+    expect_eq(strEq(styles[r4].getBeforeContent(), "δ"), true);
+    expect_eq(strEq(styles[n2].getBeforeContent(), "0.ii"), true);
+}
+
 fn main() {
     test("1. counter-reset, counter-increment, counter() & LayoutTree", () => {
         runCounterResetAndIncrement()?;
@@ -207,5 +256,9 @@ fn main() {
 
     test("4. list-style-type: upper-roman | none inheritance & LayoutTree", () => {
         runListStyleType()?;
+    });
+
+    test("5. counter(name, style) & counters(name, sep, style)", () => {
+        runCounterAndCountersStyles()?;
     });
 }
