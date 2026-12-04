@@ -278,6 +278,10 @@ fn ma_mapCaptionSide(cs_v: CaptionSide): stylo.CaptionSideKind {
 }
 
 fn ma_mapListStyleType(lt: ListStyleType): stylo.ListStyleTypeKind {
+    if (lt == ListStyleType.Disc) return stylo.ListStyleTypeKind.Disc;
+    if (lt == ListStyleType.Circle) return stylo.ListStyleTypeKind.Circle;
+    if (lt == ListStyleType.Square) return stylo.ListStyleTypeKind.Square;
+    if (lt == ListStyleType.Decimal) return stylo.ListStyleTypeKind.Decimal;
     if (lt == ListStyleType.DecimalLeadingZero) return stylo.ListStyleTypeKind.DecimalLeadingZero;
     if (lt == ListStyleType.UpperRoman) return stylo.ListStyleTypeKind.UpperRoman;
     if (lt == ListStyleType.LowerRoman) return stylo.ListStyleTypeKind.LowerRoman;

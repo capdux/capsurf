@@ -401,6 +401,75 @@ fn appendGreekStr(out_buf: []u8, pos_in: usize, n_in: i32): usize {
     return pos;
 }
 
+fn appendGeorgianStr(out_buf: []u8, pos_in: usize, n_in: i32): usize {
+    if (n_in < 1 || n_in > 19999) {
+        const s = std.fmt.bufPrint(out_buf[pos_in..], "{d}", .{n_in}) catch return pos_in;
+        return pos_in + s.len;
+    }
+    const g_vals: [37]i32 = [
+        10000, 9000, 8000, 7000, 6000, 5000, 4000, 3000, 2000, 1000,
+        900, 800, 700, 600, 500, 400, 300, 200, 100,
+        90, 80, 70, 60, 50, 40, 30, 20, 10,
+        9, 8, 7, 6, 5, 4, 3, 2, 1,
+    ];
+    const g_cps: [37]u32 = [
+        0x10F5, 0x10F0, 0x10EF, 0x10F4, 0x10EE, 0x10ED, 0x10EC, 0x10EB, 0x10EA, 0x10E9,
+        0x10E8, 0x10E7, 0x10E6, 0x10E5, 0x10E4, 0x10F3, 0x10E2, 0x10E1, 0x10E0,
+        0x10DF, 0x10DE, 0x10DD, 0x10F2, 0x10DC, 0x10DB, 0x10DA, 0x10D9, 0x10D8,
+        0x10D7, 0x10F1, 0x10D6, 0x10D5, 0x10D4, 0x10D3, 0x10D2, 0x10D1, 0x10D0,
+    ];
+    let pos = pos_in;
+    let rem = n_in;
+    let gi: usize = 0;
+    while (gi < 37 && rem > 0) : (gi += 1) {
+        while (rem >= g_vals[gi]) {
+            const cp = g_cps[gi];
+            if (pos + 3 <= out_buf.len) {
+                out_buf[pos] = @intCast(0xE0 | (cp >> 12));
+                out_buf[pos + 1] = @intCast(0x80 | ((cp >> 6) & 0x3F));
+                out_buf[pos + 2] = @intCast(0x80 | (cp & 0x3F));
+                pos += 3;
+            }
+            rem -= g_vals[gi];
+        }
+    }
+    return pos;
+}
+
+fn appendArmenianStr(out_buf: []u8, pos_in: usize, n_in: i32): usize {
+    if (n_in < 1 || n_in > 9999) {
+        const s = std.fmt.bufPrint(out_buf[pos_in..], "{d}", .{n_in}) catch return pos_in;
+        return pos_in + s.len;
+    }
+    const a_vals: [36]i32 = [
+        9000, 8000, 7000, 6000, 5000, 4000, 3000, 2000, 1000,
+        900, 800, 700, 600, 500, 400, 300, 200, 100,
+        90, 80, 70, 60, 50, 40, 30, 20, 10,
+        9, 8, 7, 6, 5, 4, 3, 2, 1,
+    ];
+    const a_cps: [36]u32 = [
+        0x0554, 0x0553, 0x0552, 0x0551, 0x0550, 0x054F, 0x054E, 0x054D, 0x054C,
+        0x054B, 0x054A, 0x0549, 0x0548, 0x0547, 0x0546, 0x0545, 0x0544, 0x0543,
+        0x0542, 0x0541, 0x0540, 0x053F, 0x053E, 0x053D, 0x053C, 0x053B, 0x053A,
+        0x0539, 0x0538, 0x0537, 0x0536, 0x0535, 0x0534, 0x0533, 0x0532, 0x0531,
+    ];
+    let pos = pos_in;
+    let rem = n_in;
+    let ai: usize = 0;
+    while (ai < 36 && rem > 0) : (ai += 1) {
+        while (rem >= a_vals[ai]) {
+            const cp = a_cps[ai];
+            if (pos + 2 <= out_buf.len) {
+                out_buf[pos] = @intCast(0xC0 | (cp >> 6));
+                out_buf[pos + 1] = @intCast(0x80 | (cp & 0x3F));
+                pos += 2;
+            }
+            rem -= a_vals[ai];
+        }
+    }
+    return pos;
+}
+
 fn appendMarkerAffix(out_buf: []u8, pos_in: usize, affix: []const u8): usize {
     let pos = pos_in;
     const take = @min(affix.len, if (out_buf.len > pos) out_buf.len - pos else 0);
@@ -419,6 +488,10 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
     const pnode = &doc.nodes.items[@as(usize, node.parent)];
     const is_ol_ul = pnode.hasTag("ol") || pnode.hasTag("ul");
     if (!is_ol_ul && !style.display.isListItem()) return "";
+    if (style.has_marker_content_none) return "";
+    if (style.has_list_style_string) {
+        return style.list_style_string_buf[0..style.list_style_string_len];
+    }
     const p_lt = if (@as(usize, node.parent) < styles.len) styles[@as(usize, node.parent)].list_style_type else ListStyleType.Decimal;
     const eff_lt = if (style.list_style_type != ListStyleType.Decimal) style.list_style_type else p_lt;
     if (eff_lt == ListStyleType.None) return "";
@@ -486,6 +559,10 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
         rlen = appendAlphabeticStr(out_buf, rlen, cur_num, eff_lt == ListStyleType.UpperAlpha);
     } else if (eff_lt == ListStyleType.LowerGreek && cur_num > 0) {
         rlen = appendGreekStr(out_buf, rlen, cur_num);
+    } else if (eff_lt == ListStyleType.Georgian && cur_num >= 1 && cur_num <= 19999) {
+        rlen = appendGeorgianStr(out_buf, rlen, cur_num);
+    } else if (eff_lt == ListStyleType.Armenian && cur_num >= 1 && cur_num <= 9999) {
+        rlen = appendArmenianStr(out_buf, rlen, cur_num);
     } else if (eff_lt == ListStyleType.DecimalLeadingZero && cur_num > -10 && cur_num < 10) {
         if (cur_num < 0) {
             const s_dlz = std.fmt.bufPrint(out_buf[rlen..], "-0{d}", .{-cur_num}) catch "-01";
@@ -1727,7 +1804,9 @@ pub const PROP_GRID_AUTO_COLS: usize = 123;
 pub const PROP_GRID_AUTO_ROWS: usize = 124;
 pub const PROP_GRID_AREA: usize = 125;
 pub const PROP_GRID_AUTO_FLOW: usize = 126;
-pub const TOTAL_PROP_SLOTS: usize = 127;
+pub const PROP_LIST_STYLE_TYPE: usize = 127;
+pub const PROP_LIST_STYLE_POSITION: usize = 128;
+pub const TOTAL_PROP_SLOTS: usize = 129;
 
 pub enum ObjectViewBoxKind {
     None,
@@ -2983,8 +3062,16 @@ pub struct ComputedStyle {
     after_content_expr_len: usize = 0,
     list_style_type: ListStyleType = ListStyleType.Decimal,
     list_style_position: ListStylePosition = ListStylePosition.Outside,
+    has_list_style_string: bool = false,
+    list_style_string_buf: [128]u8 = [0; 128],
+    list_style_string_len: usize = 0,
+    has_marker_content_none: bool = false,
     custom_list_style_buf: [32]u8 = [0; 32],
     custom_list_style_len: usize = 0,
+    before_counter_incs: [2]CssCounterOp = [CssCounterOp{}; 2],
+    before_counter_inc_count: usize = 0,
+    after_counter_incs: [2]CssCounterOp = [CssCounterOp{}; 2],
+    after_counter_inc_count: usize = 0,
     counter_prefix_buf: [16]u8 = [0; 16],
     counter_prefix_len: usize = 0,
     has_custom_counter_prefix: bool = false,
@@ -3651,6 +3738,11 @@ pub struct ComputedStyle {
             _.writing_mode = p.writing_mode;
             _.list_style_type = p.list_style_type;
             _.list_style_position = p.list_style_position;
+            _.has_list_style_string = p.has_list_style_string;
+            _.list_style_string_len = p.list_style_string_len;
+            if (p.list_style_string_len > 0) {
+                std.mem.copyForwards(u8, _.list_style_string_buf[0..p.list_style_string_len], p.list_style_string_buf[0..p.list_style_string_len]);
+            }
             _.custom_list_style_len = p.custom_list_style_len;
             if (p.custom_list_style_len > 0) {
                 std.mem.copyForwards(u8, _.custom_list_style_buf[0..p.custom_list_style_len], p.custom_list_style_buf[0..p.custom_list_style_len]);
@@ -4462,32 +4554,87 @@ pub struct ComputedStyle {
         }
         if (std.ascii.eqlIgnoreCase(name, "list-style-type")) {
             const trimmed_lt = std.mem.trim(u8, val, " \t\r\n");
-            if (lt := ListStyleType.parse(trimmed_lt)) {
-                _.list_style_type = lt;
-                _.custom_list_style_len = 0;
+            if (trimmed_lt.len >= 2 && ((trimmed_lt[0] == '"' && trimmed_lt[trimmed_lt.len - 1] == '"') || (trimmed_lt[0] == '\'' && trimmed_lt[trimmed_lt.len - 1] == '\''))) {
+                if (_.tryClaimSlot(PROP_LIST_STYLE_TYPE, weight)) {
+                    const inner = trimmed_lt[1 .. trimmed_lt.len - 1];
+                    const take = @min(inner.len, 128);
+                    if (take > 0) {
+                        std.mem.copyForwards(u8, _.list_style_string_buf[0..take], inner[0..take]);
+                    }
+                    _.list_style_string_len = take;
+                    _.has_list_style_string = true;
+                    _.custom_list_style_len = 0;
+                    _.list_style_type = ListStyleType.Decimal;
+                }
+            } else if (lt := ListStyleType.parse(trimmed_lt)) {
+                if (_.tryClaimSlot(PROP_LIST_STYLE_TYPE, weight)) {
+                    _.list_style_type = lt;
+                    _.has_list_style_string = false;
+                    _.list_style_string_len = 0;
+                    _.custom_list_style_len = 0;
+                }
             } else if (trimmed_lt.len > 0 && trimmed_lt.len <= 32 && std.mem.indexOfAny(u8, trimmed_lt, " \t\r\n\"'") == null) {
-                std.mem.copyForwards(u8, _.custom_list_style_buf[0..trimmed_lt.len], trimmed_lt);
-                _.custom_list_style_len = trimmed_lt.len;
+                if (_.tryClaimSlot(PROP_LIST_STYLE_TYPE, weight)) {
+                    std.mem.copyForwards(u8, _.custom_list_style_buf[0..trimmed_lt.len], trimmed_lt);
+                    _.custom_list_style_len = trimmed_lt.len;
+                    _.has_list_style_string = false;
+                    _.list_style_string_len = 0;
+                }
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "list-style-position")) {
             if (lp := ListStylePosition.parse(val)) {
-                _.list_style_position = lp;
+                if (_.tryClaimSlot(PROP_LIST_STYLE_POSITION, weight)) {
+                    _.list_style_position = lp;
+                }
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "list-style")) {
-            let lit = std.mem.tokenizeAny(u8, val, " \t\r\n");
-            while (ltok := lit.next()) {
+            let li_pos: usize = 0;
+            while (li_pos < val.len) {
+                while (li_pos < val.len && (val[li_pos] == ' ' || val[li_pos] == '\t' || val[li_pos] == '\r' || val[li_pos] == '\n')) : (li_pos += 1) {}
+                if (li_pos >= val.len) break;
+                const qch = val[li_pos];
+                if (qch == '"' || qch == '\'') {
+                    let qend = li_pos + 1;
+                    while (qend < val.len && val[qend] != qch) : (qend += 1) {}
+                    const inner = val[li_pos + 1 .. qend];
+                    if (_.tryClaimSlot(PROP_LIST_STYLE_TYPE, weight)) {
+                        const take = @min(inner.len, 128);
+                        if (take > 0) {
+                            std.mem.copyForwards(u8, _.list_style_string_buf[0..take], inner[0..take]);
+                        }
+                        _.list_style_string_len = take;
+                        _.has_list_style_string = true;
+                        _.custom_list_style_len = 0;
+                        _.list_style_type = ListStyleType.Decimal;
+                    }
+                    li_pos = if (qend < val.len) qend + 1 else val.len;
+                    continue;
+                }
+                const tok_start = li_pos;
+                while (li_pos < val.len && val[li_pos] != ' ' && val[li_pos] != '\t' && val[li_pos] != '\r' && val[li_pos] != '\n') : (li_pos += 1) {}
+                const ltok = val[tok_start..li_pos];
                 if (lp := ListStylePosition.parse(ltok)) {
-                    _.list_style_position = lp;
+                    if (_.tryClaimSlot(PROP_LIST_STYLE_POSITION, weight)) {
+                        _.list_style_position = lp;
+                    }
                 } else if (lt := ListStyleType.parse(ltok)) {
-                    _.list_style_type = lt;
-                    _.custom_list_style_len = 0;
+                    if (_.tryClaimSlot(PROP_LIST_STYLE_TYPE, weight)) {
+                        _.list_style_type = lt;
+                        _.has_list_style_string = false;
+                        _.list_style_string_len = 0;
+                        _.custom_list_style_len = 0;
+                    }
                 } else if (ltok.len > 0 && ltok.len <= 32 && !std.ascii.startsWithIgnoreCase(ltok, "url(") && std.mem.indexOfAny(u8, ltok, "\"'") == null) {
-                    std.mem.copyForwards(u8, _.custom_list_style_buf[0..ltok.len], ltok);
-                    _.custom_list_style_len = ltok.len;
+                    if (_.tryClaimSlot(PROP_LIST_STYLE_TYPE, weight)) {
+                        std.mem.copyForwards(u8, _.custom_list_style_buf[0..ltok.len], ltok);
+                        _.custom_list_style_len = ltok.len;
+                        _.has_list_style_string = false;
+                        _.list_style_string_len = 0;
+                    }
                 }
             }
             return;
@@ -8518,6 +8665,17 @@ pub struct Cascade {
         return null;
     }
 
+    static fn findMarkerPseudo(raw_sel: []const u8): usize? {
+        if (p := std.mem.indexOf(u8, raw_sel, "::marker")) return p;
+        let i: usize = 0;
+        while (i < raw_sel.len) : (i += 1) {
+            if (raw_sel[i] == ':') {
+                if (i + 8 <= raw_sel.len && std.ascii.eqlIgnoreCase(raw_sel[i .. i + 8], "::marker")) return i;
+            }
+        }
+        return null;
+    }
+
     static fn findPlaceholderPseudo(raw_sel: []const u8): usize? {
         if (p := std.mem.indexOf(u8, raw_sel, "::placeholder")) return p;
         if (p := std.mem.indexOf(u8, raw_sel, "::-webkit-input-placeholder")) return p;
@@ -8708,6 +8866,7 @@ pub struct Cascade {
                 let matched_range_thumb = false;
                 let matched_before_pseudo = false;
                 let matched_after_pseudo = false;
+                let matched_marker_pseudo = false;
                 let matched_placeholder_pseudo = false;
                 let placeholder_spec: u32 = 0;
                 let si_p: usize = 0;
@@ -8755,7 +8914,16 @@ pub struct Cascade {
                                 matched_after_pseudo = true;
                             }
                         }
-                    } else if (std.mem.indexOf(u8, raw_sel, "::") == null && Cascade.findBeforePseudo(raw_sel) == null && Cascade.findAfterPseudo(raw_sel) == null) {
+                    } else if (mp := Cascade.findMarkerPseudo(raw_sel)) {
+                        if (!matched_marker_pseudo) {
+                            const base_raw = std.mem.trim(u8, raw_sel[0..mp], " \t\r\n");
+                            const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                            const base_list = SelectorList.parse(base_sel_str);
+                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                matched_marker_pseudo = true;
+                            }
+                        }
+                    } else if (std.mem.indexOf(u8, raw_sel, "::") == null && Cascade.findBeforePseudo(raw_sel) == null && Cascade.findAfterPseudo(raw_sel) == null && Cascade.findMarkerPseudo(raw_sel) == null) {
                         has_non_pseudo_sel = true;
                     }
                 }
@@ -8832,6 +9000,20 @@ pub struct Cascade {
                                 if (matched_before_pseudo) style.before_display = d;
                                 if (matched_after_pseudo) style.after_display = d;
                             }
+                        } else if (std.ascii.eqlIgnoreCase(decl.name, "counter-increment")) {
+                            let tmp_ops: [4]CssCounterOp = [CssCounterOp{}; 4];
+                            const cnt = parseCounterOps(decl.value, 1, false, &tmp_ops);
+                            const take = @min(cnt, 2);
+                            if (matched_before_pseudo) {
+                                let ci: usize = 0;
+                                while (ci < take) : (ci += 1) style.before_counter_incs[ci] = tmp_ops[ci];
+                                style.before_counter_inc_count = take;
+                            }
+                            if (matched_after_pseudo) {
+                                let ci: usize = 0;
+                                while (ci < take) : (ci += 1) style.after_counter_incs[ci] = tmp_ops[ci];
+                                style.after_counter_inc_count = take;
+                            }
                         }
                     }
                     let pi_i: usize = 0;
@@ -8880,6 +9062,30 @@ pub struct Cascade {
                                 if (matched_before_pseudo) style.before_display = d;
                                 if (matched_after_pseudo) style.after_display = d;
                             }
+                        } else if (std.ascii.eqlIgnoreCase(decl.name, "counter-increment")) {
+                            let tmp_ops: [4]CssCounterOp = [CssCounterOp{}; 4];
+                            const cnt = parseCounterOps(decl.value, 1, false, &tmp_ops);
+                            const take = @min(cnt, 2);
+                            if (matched_before_pseudo) {
+                                let ci: usize = 0;
+                                while (ci < take) : (ci += 1) style.before_counter_incs[ci] = tmp_ops[ci];
+                                style.before_counter_inc_count = take;
+                            }
+                            if (matched_after_pseudo) {
+                                let ci: usize = 0;
+                                while (ci < take) : (ci += 1) style.after_counter_incs[ci] = tmp_ops[ci];
+                                style.after_counter_inc_count = take;
+                            }
+                        }
+                    }
+                }
+                if (matched_marker_pseudo) {
+                    let md_i: usize = 0;
+                    while (md_i < rule.decl_count) : (md_i += 1) {
+                        const decl = &rule.declarations[md_i];
+                        if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
+                            const mv = std.mem.trim(u8, decl.value, " \t\r\n");
+                            style.has_marker_content_none = std.ascii.eqlIgnoreCase(mv, "none");
                         }
                     }
                 }
@@ -9090,7 +9296,7 @@ pub struct Cascade {
             const cst = &styles[@as(usize, node_id)];
             if (cst.display.isNone()) return;
             const is_list_item = cst.display.isListItem() || cnode.hasTag("li");
-            const is_list_container = cnode.hasTag("ol") || cnode.hasTag("ul") || cnode.hasTag("menu");
+            const is_list_container = (cnode.hasTag("ol") || cnode.hasTag("ul") || cnode.hasTag("menu")) && !cst.has_counter_reset;
             const resets_cname = !is_root_reset && (Cascade.styleHasCounterReset(cst, cname) || (std.mem.eql(u8, cname, "list-item") && is_list_container));
             if (resets_cname) return;
 
@@ -9099,6 +9305,20 @@ pub struct Cascade {
                 inc = explicit_inc;
             } else if (std.mem.eql(u8, cname, "list-item") && is_list_item && !cst.has_counter_inc) {
                 inc = -1;
+            }
+            let bci: usize = 0;
+            while (bci < cst.before_counter_inc_count) : (bci += 1) {
+                const bop = &cst.before_counter_incs[bci];
+                if (std.mem.eql(u8, bop.name[0..bop.name_len], cname)) {
+                    inc += bop.val;
+                }
+            }
+            let aci: usize = 0;
+            while (aci < cst.after_counter_inc_count) : (aci += 1) {
+                const aop = &cst.after_counter_incs[aci];
+                if (std.mem.eql(u8, aop.name[0..aop.name_len], cname)) {
+                    inc += aop.val;
+                }
             }
 
             let set_val_opt = Cascade.styleGetCounterSet(cst, cname);
@@ -9140,7 +9360,7 @@ pub struct Cascade {
                 if (snode.node_type == NodeType.Element && @as(usize, sib) < styles.len) {
                     const sst = &styles[@as(usize, sib)];
                     if (!sst.display.isNone()) {
-                        const is_list_container = snode.hasTag("ol") || snode.hasTag("ul") || snode.hasTag("menu");
+                        const is_list_container = (snode.hasTag("ol") || snode.hasTag("ul") || snode.hasTag("menu")) && !sst.has_counter_reset;
                         const resets_cname = Cascade.styleHasCounterReset(sst, cname) || (std.mem.eql(u8, cname, "list-item") && is_list_container);
                         if (resets_cname) break;
                     }
@@ -9186,7 +9406,7 @@ pub struct Cascade {
                     stack.pushResetScoped(cname, rval, op.reversed, scope_base);
                 }
             }
-            if (!reset_list_item) {
+            if (!reset_list_item && !st.has_counter_reset) {
                 if (node.hasTag("ol")) {
                     const is_rev = node.hasAttribute("reversed");
                     let init_val: i32 = 0;
@@ -9245,13 +9465,18 @@ pub struct Cascade {
                 }
             }
 
+            let bci: usize = 0;
+            while (bci < st.before_counter_inc_count) : (bci += 1) {
+                const bop = &st.before_counter_incs[bci];
+                stack.increment(bop.name[0..bop.name_len], bop.val);
+            }
             if (st.before_content_expr_len > 0) {
                 if (wlen := resolvePseudoContentExpr(st.before_content_expr_buf[0..st.before_content_expr_len], node, stack, st.before_content_buf[0..])) {
                     st.before_content_len = wlen;
                     st.has_before_content = true;
                 }
             }
-            if (st.after_content_expr_len > 0) {
+            if (st.after_counter_inc_count == 0 && st.after_content_expr_len > 0) {
                 if (wlen := resolvePseudoContentExpr(st.after_content_expr_buf[0..st.after_content_expr_len], node, stack, st.after_content_buf[0..])) {
                     st.after_content_len = wlen;
                     st.has_after_content = true;
@@ -9277,6 +9502,22 @@ pub struct Cascade {
             }
             if (node.shadow_root != NULL_NODE && @as(usize, node.shadow_root) < doc.nodes.items.len) {
                 Cascade.resolveCountersRecursive(doc, styles, node.shadow_root, stack, pass_scope);
+            }
+            if (node.node_type == NodeType.Element) {
+                let st_after = &styles[@as(usize, node_id)];
+                if (st_after.after_counter_inc_count > 0) {
+                    let aci: usize = 0;
+                    while (aci < st_after.after_counter_inc_count) : (aci += 1) {
+                        const aop = &st_after.after_counter_incs[aci];
+                        stack.increment(aop.name[0..aop.name_len], aop.val);
+                    }
+                    if (st_after.after_content_expr_len > 0) {
+                        if (wlen := resolvePseudoContentExpr(st_after.after_content_expr_buf[0..st_after.after_content_expr_len], node, stack, st_after.after_content_buf[0..])) {
+                            st_after.after_content_len = wlen;
+                            st_after.has_after_content = true;
+                        }
+                    }
+                }
             }
             if (!is_contents) {
                 stack.count = child_scope_base;

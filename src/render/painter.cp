@@ -3907,9 +3907,20 @@ fn paintNodeRecursive(
     const child_abs_scroll_dx = if (style.position != CssPosition.Static) child_scroll_dx else abs_scroll_dx;
     const child_abs_scroll_dy = if (style.position != CssPosition.Static) child_scroll_dy else abs_scroll_dy;
 
+fn countUtf8Cols(s: []const u8): usize {
+    let cols: usize = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if ((s[i] & 0xC0) != 0x80) {
+            cols += 1;
+        }
+    }
+    return cols;
+}
+
     if (node.node_type == NodeType.Element && is_self_visible) {
         if ((node.hasTag("li") || style.display.isListItem()) && node.parent != NULL_NODE && @as(usize, node.parent) < doc.nodes.items.len) {
-            let marker_buf: [32]u8 = undefined;
+            let marker_buf: [128]u8 = undefined;
             const marker_str = formatListMarker(doc, styles, node_id, &marker_buf);
             if (marker_str.len > 0) {
                 let marker_y = r.y;
@@ -3921,7 +3932,14 @@ fn paintNodeRecursive(
                 const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
                 const is_inside = (style.list_style_position == ListStylePosition.Inside);
                 const pad_l = style.padding_left.resolvePx(r.width, fsz, 16.0, vw, vh);
-                const marker_x = if (is_inside) (r.x + effective_paint_style.border_left_width + pad_l) else @max(2.0, r.x - 24.0);
+                const scaled_h_m = if (fsz >= 14.0) (fsz * 0.75) else 8.0;
+                const marker_cols = countUtf8Cols(marker_str);
+                const marker_x = if (is_inside)
+                    (r.x + effective_paint_style.border_left_width + pad_l)
+                else if (style.has_list_style_string)
+                    (r.x - @as(f32, @floatFromInt(marker_cols)) * scaled_h_m)
+                else
+                    @max(2.0, r.x - 24.0);
                 if (fsz >= 14.0) {
                     const scaled_h = fsz * 0.75;
                     const draw_y = marker_y + @max(0.0, (line_h - scaled_h) * 0.5);
@@ -4224,7 +4242,7 @@ fn paintNodeRecursive(
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
                 canvas.drawAhemTextClipped(r.x + pad_l, draw_y, before_pseudo_txt, fsz, paint_style.text_color, active_clip);
             } else if (fsz >= 14.0) {
-                const scaled_h = fsz * 0.65;
+                const scaled_h = fsz * 0.75;
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - scaled_h) * 0.5);
                 canvas.drawScaledTextClipped(r.x + pad_l, draw_y, before_pseudo_txt, scaled_h, paint_style.text_color, active_clip);
             } else {
@@ -4353,9 +4371,42 @@ fn paintNodeRecursive(
                             painted_grad_text = true;
                         }
                     }
+                    let text_x = r.x;
+                    if (fsz >= 14.0) {
+                        if (ps := p_style_opt) {
+                            const pnode_t = &doc.nodes.items[@as(usize, parent_id)];
+                            if (pnode_t.first_child == node_id && @as(usize, parent_id) < rects.len) {
+                                let p_rect_x = rects[@as(usize, parent_id)].x;
+                                const p_rect_w = rects[@as(usize, parent_id)].width;
+                                if (ps.position == CssPosition.Fixed) {
+                                    p_rect_x -= 0.0;
+                                } else if (ps.position == CssPosition.Absolute) {
+                                    p_rect_x -= abs_scroll_dx;
+                                } else {
+                                    p_rect_x -= eff_scroll_dx;
+                                }
+                                const p_pad_l = ps.padding_left.resolvePx(p_rect_w, fsz, 16.0, vw, vh);
+                                if ((pnode_t.hasTag("li") || ps.display.isListItem()) && ps.list_style_position == ListStylePosition.Inside && pnode_t.parent != NULL_NODE) {
+                                    let mbuf_t: [128]u8 = undefined;
+                                    const mstr_t = formatListMarker(doc, styles, parent_id, &mbuf_t);
+                                    if (mstr_t.len > 0) {
+                                        const has_sp = ps.has_list_style_string || mstr_t[mstr_t.len - 1] == ' ';
+                                        const cols = countUtf8Cols(mstr_t) + (if (has_sp) @as(usize, 0) else @as(usize, 1));
+                                        const p_ps = ps.extractPaintStyle(p_rect_w, 16.0, vw, vh);
+                                        text_x = p_rect_x + p_ps.border_left_width + p_pad_l + @as(f32, @floatFromInt(cols)) * scaled_h;
+                                    }
+                                } else if (ps.has_before_content && ps.before_content_len > 0) {
+                                    const btxt = ps.before_content_buf[0..ps.before_content_len];
+                                    const has_lead_sp = node.text_content.len > 0 && (node.text_content[0] == ' ' || node.text_content[0] == '\t' || node.text_content[0] == '\n') && btxt[btxt.len - 1] != ' ';
+                                    const cols = countUtf8Cols(btxt) + (if (has_lead_sp) @as(usize, 1) else @as(usize, 0));
+                                    text_x = p_rect_x + p_pad_l + @as(f32, @floatFromInt(cols)) * scaled_h;
+                                }
+                            }
+                        }
+                    }
                     if (!painted_grad_text && txt_color.a > 0) {
                         if (fsz >= 14.0) {
-                            canvas.drawScaledTextClipped(r.x, draw_y, trimmed, scaled_h, txt_color, active_clip);
+                            canvas.drawScaledTextClipped(text_x, draw_y, trimmed, scaled_h, txt_color, active_clip);
                         } else {
                             canvas.drawTextClipped(r.x + 1.0, r.y + 2.0, trimmed, txt_color, active_clip);
                         }

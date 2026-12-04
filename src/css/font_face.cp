@@ -498,7 +498,7 @@ pub struct CssCounterStack {
             i -= 1;
             let e = &_.entries[i];
             if (std.mem.eql(u8, e.name[0..e.name_len], trimmed)) {
-                e.value += delta;
+                e.value +|= delta;
                 return;
             }
         }
@@ -655,6 +655,66 @@ fn formatCounterValue(val: i32, raw_style: []const u8, out_buf: []u8): []const u
                 out_buf[1] = @intCast(0x80 | (cp & 0x3F));
                 return out_buf[0..2];
             }
+        }
+        if (std.ascii.eqlIgnoreCase(st, "georgian") && val >= 1 && val <= 19999) {
+            const g_vals: [37]i32 = [
+                10000, 9000, 8000, 7000, 6000, 5000, 4000, 3000, 2000, 1000,
+                900, 800, 700, 600, 500, 400, 300, 200, 100,
+                90, 80, 70, 60, 50, 40, 30, 20, 10,
+                9, 8, 7, 6, 5, 4, 3, 2, 1,
+            ];
+            const g_cps: [37]u32 = [
+                0x10F5, 0x10F0, 0x10EF, 0x10F4, 0x10EE, 0x10ED, 0x10EC, 0x10EB, 0x10EA, 0x10E9,
+                0x10E8, 0x10E7, 0x10E6, 0x10E5, 0x10E4, 0x10F3, 0x10E2, 0x10E1, 0x10E0,
+                0x10DF, 0x10DE, 0x10DD, 0x10F2, 0x10DC, 0x10DB, 0x10DA, 0x10D9, 0x10D8,
+                0x10D7, 0x10F1, 0x10D6, 0x10D5, 0x10D4, 0x10D3, 0x10D2, 0x10D1, 0x10D0,
+            ];
+            let rem = val;
+            let glen: usize = 0;
+            let gi: usize = 0;
+            while (gi < 37 && rem > 0) : (gi += 1) {
+                while (rem >= g_vals[gi]) {
+                    const cp = g_cps[gi];
+                    if (glen + 3 <= out_buf.len) {
+                        out_buf[glen] = @intCast(0xE0 | (cp >> 12));
+                        out_buf[glen + 1] = @intCast(0x80 | ((cp >> 6) & 0x3F));
+                        out_buf[glen + 2] = @intCast(0x80 | (cp & 0x3F));
+                        glen += 3;
+                    }
+                    rem -= g_vals[gi];
+                }
+            }
+            return out_buf[0..glen];
+        }
+        if ((std.ascii.eqlIgnoreCase(st, "armenian") || std.ascii.eqlIgnoreCase(st, "upper-armenian") || std.ascii.eqlIgnoreCase(st, "lower-armenian")) && val >= 1 && val <= 9999) {
+            const is_lower_arm = std.ascii.eqlIgnoreCase(st, "lower-armenian");
+            const a_vals: [36]i32 = [
+                9000, 8000, 7000, 6000, 5000, 4000, 3000, 2000, 1000,
+                900, 800, 700, 600, 500, 400, 300, 200, 100,
+                90, 80, 70, 60, 50, 40, 30, 20, 10,
+                9, 8, 7, 6, 5, 4, 3, 2, 1,
+            ];
+            const a_cps: [36]u32 = [
+                0x0554, 0x0553, 0x0552, 0x0551, 0x0550, 0x054F, 0x054E, 0x054D, 0x054C,
+                0x054B, 0x054A, 0x0549, 0x0548, 0x0547, 0x0546, 0x0545, 0x0544, 0x0543,
+                0x0542, 0x0541, 0x0540, 0x053F, 0x053E, 0x053D, 0x053C, 0x053B, 0x053A,
+                0x0539, 0x0538, 0x0537, 0x0536, 0x0535, 0x0534, 0x0533, 0x0532, 0x0531,
+            ];
+            let rem = val;
+            let alen: usize = 0;
+            let ai: usize = 0;
+            while (ai < 36 && rem > 0) : (ai += 1) {
+                while (rem >= a_vals[ai]) {
+                    const cp = a_cps[ai] + (if (is_lower_arm) @as(u32, 0x30) else @as(u32, 0));
+                    if (alen + 2 <= out_buf.len) {
+                        out_buf[alen] = @intCast(0xC0 | (cp >> 6));
+                        out_buf[alen + 1] = @intCast(0x80 | (cp & 0x3F));
+                        alen += 2;
+                    }
+                    rem -= a_vals[ai];
+                }
+            }
+            return out_buf[0..alen];
         }
     }
     return std.fmt.bufPrint(out_buf, "{d}", .{val}) catch "";

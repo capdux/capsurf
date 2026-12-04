@@ -5592,3 +5592,7 @@
 ## [Phase 1132] /css/css-logical/ 58/58 100% PASS (635/635) + css-variables 206/224 + cssom 110/121
 - `src/css/cascade.cp`: `background` `0 0` 渐变与 `CustomProp` CSS-wide fallback 修复（`vars-background-shorthand-001` & `wide-keyword-fallback-001/002` 全过，`/css/css-variables/` **206/224 (92.0%)**）。
 - `src/js/shim/{element/element,selector,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 保留含 `var()` 的 longhand 与 `@namespace` 级联（`/css/css-logical/` **58/58 (635/635, 100%)**、`variable-substitution-shorthands` **51/51**、`/css/cssom/` **110/121 (937/960)**）。
+
+## [Phase 1133] /css/css-lists/ 103/182 (+23) + /css/css-text-decor/ 41/41 100% PASS + grid-model/items 摸底
+- `src/css/{font_face,cascade}.cp`, `src/layout/moli_adapter.cp`, `src/render/painter.cp`: `georgian`/`armenian`、`list-style-type: <string>`、`::marker` 与 `inside` 排版对齐（`/css/css-lists/` **103/182 (343/422)**）。
+- ReleaseFast 摸底：`/css/css-text-decor/` **41/41 (427/427, 100%)**、`/css/css-grid/grid-model/` **36/55**、`/css/css-grid/grid-items/` **52/173**。
