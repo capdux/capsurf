@@ -532,6 +532,18 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      }\n" ++
     "    }\n" ++
     "  }\n" ++
+    "  function assert_throws_exactly(exception, func, description) {\n" ++
+    "    var threw = false;\n" ++
+    "    var caught = null;\n" ++
+    "    try { func.call(this); } catch (e) { threw = true; caught = e; }\n" ++
+    "    if (!threw) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_throws_exactly: function did not throw');\n" ++
+    "    }\n" ++
+    "    var eq = (caught === exception) ? (caught !== 0 || 1 / caught === 1 / exception) : (caught !== caught && exception !== exception);\n" ++
+    "    if (!eq) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_throws_exactly: expected ' + _fmt(exception) + ' but got ' + _fmt(caught));\n" ++
+    "    }\n" ++
+    "  }\n" ++
     "  function test(fn, name) {\n" ++
     "    var cleanups = [];\n" ++
     "    var t = {\n" ++
@@ -817,6 +829,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.assert_any = assert_any;\n" ++
     "  root.assert_throws_dom = assert_throws_dom;\n" ++
     "  root.assert_throws_js = assert_throws_js;\n" ++
+    "  root.assert_throws_exactly = assert_throws_exactly;\n" ++
     "  root.promise_rejects_exactly = promise_rejects_exactly;\n" ++
     "  root.promise_rejects_js = promise_rejects_js;\n" ++
     "  root.promise_rejects_dom = promise_rejects_dom;\n" ++

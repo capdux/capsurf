@@ -721,14 +721,19 @@ function createStyleProxy(element) {
             if (lh === "font-variant-caps") continue;
             const cur = map.get(lh);
             if (cur && cur.priority === "important" && pri !== "important") continue;
-            setEntryInStyleMap(map, lh, lh, "normal", pri);
+            if (isPendingVar) {
+              map.delete(lh);
+              map.set(lh, { name: lh, value: "", priority: pri, pendingVar: normV, pendingOwner: key });
+            } else {
+              setEntryInStyleMap(map, lh, lh, "normal", pri);
+            }
           }
         }
         return;
       }
     }
     setEntryInStyleMap(map, key, rawName, normV, pri);
-    if (key === "font" && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands["font-variant"]) {
+    if (key === "font" && !/\bvar\(/i.test(normV) && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands["font-variant"]) {
       const fvLhs = globalThis.__capsurf_shorthandLonghands["font-variant"];
       for (let i = 0; i < fvLhs.length; i++) {
         setEntryInStyleMap(map, fvLhs[i], fvLhs[i], "normal", pri);

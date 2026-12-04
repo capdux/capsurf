@@ -2457,14 +2457,14 @@
     let capture = false;
     let once = false;
     let passive = undefined;
-    if (typeof options === "boolean") {
-      capture = options;
-    } else if (options !== null && typeof options === "object") {
+    if (options !== null && options !== undefined && typeof options === "object") {
       capture = Boolean(options.capture);
       once = Boolean(options.once);
       if (options.passive !== undefined) {
         passive = Boolean(options.passive);
       }
+    } else {
+      capture = Boolean(options);
     }
     const signal = extractListenerSignal(options);
     if (arguments.length < 2 || type === undefined || type === null || callback === null || callback === undefined) return;
@@ -2513,7 +2513,9 @@
     }
     const options = arguments[2];
     // Per WHATWG DOM spec, flatten options BEFORE checking if callback is null
-    const capture = typeof options === "boolean" ? options : Boolean(options && options.capture);
+    const capture = (options !== null && options !== undefined && typeof options === "object")
+      ? Boolean(options.capture)
+      : Boolean(options);
     if (!type || callback === null || callback === undefined) return;
     if (typeof callback !== "function" && typeof callback !== "object") return;
     const map = getListeners(this);
@@ -3323,7 +3325,16 @@
     if (_eventsInFlight.has(event)) {
       throw new DOMException("The event is already being dispatched.", "InvalidStateError");
     }
-    return internalDispatch(this, event, false);
+    let trusted = false;
+    if (this && typeof document !== "undefined" && this === document && this._hostInteractivePendingDCL) {
+      const evState = typeof _eventState !== "undefined" ? _eventState.get(event) : null;
+      const evType = String((evState ? evState.type : (event._type !== undefined ? event._type : event.type)) || "").toLowerCase();
+      if (evType === "domcontentloaded") {
+        this._hostInteractivePendingDCL = false;
+        trusted = true;
+      }
+    }
+    return internalDispatch(this, event, trusted);
   };
 
   function dispatchTrustedEvent(target, event) {
@@ -15545,7 +15556,7 @@
           authoredOrder.push(key);
         }
         data.set(key, { name: p.startsWith("--") ? p : (isLegacyAlias ? key : p), value: v, priority: pPriority });
-        if (key === "font") {
+        if (key === "font" && !/\bvar\(/i.test(v)) {
           const fvLhs = SHORTHAND_EXPAND_LONGHANDS["font-variant"];
           for (let i = 0; i < fvLhs.length; i++) {
             const lhKey = fvLhs[i];
@@ -17242,64 +17253,10 @@
         validateSelectorOrThrow(parsed.selectorText);
       }
       if (kind === "font-feature-values") {
-        const fam = String(parsed.selectorText || "").replace(/^@font-feature-values/i, "").trim();
+        const fam = String(parsed.selectorText || "").trim().replace(/^@font-feature-values/i, "").trim();
         if (!fam) {
           throw new DOMException("Failed to parse CSS rule: invalid @font-feature-values rule", "SyntaxError");
         }
-        const rule = new CSSFontFeatureValuesRule();
-        rule._parentRule = parentRule || null;
-        rule._parentStyleSheet = parentSheet || null;
-        rule._onMutate = onMutate || null;
-        rule.fontFamily = fam;
-        const MAP_NAMES = {
-          "@annotation": "annotation",
-          "@ornaments": "ornaments",
-          "@stylistic": "stylistic",
-          "@swash": "swash",
-          "@character-variant": "characterVariant",
-          "@styleset": "styleset",
-        };
-        const blocks = splitStylesheetRules(parsed.declText || "");
-        for (let bi = 0; bi < blocks.length; bi++) {
-          const blk = blocks[bi];
-          const bSel = String(blk.selectorText || "").trim().toLowerCase();
-          const attr = MAP_NAMES[bSel];
-          if (!attr) continue;
-          const mapObj = rule[attr];
-          const decls = String(blk.declText || "").split(";");
-          for (let di = 0; di < decls.length; di++) {
-            const d = decls[di].trim();
-            if (!d) continue;
-            const col = d.indexOf(":");
-            if (col === -1) continue;
-            const fname = d.slice(0, col).trim();
-            const fvals = d.slice(col + 1).trim().split(/\s+/).map(Number).filter((n) => isFinite(n) && n >= 0);
-            if (fname && fvals.length > 0) {
-              mapObj._map.set(fname, fvals.map((n) => Math.floor(n)));
-            }
-          }
-        }
-        rule._serialize = function () {
-          const parts = [];
-          const ORDER = [
-            ["@annotation", rule.annotation],
-            ["@ornaments", rule.ornaments],
-            ["@stylistic", rule.stylistic],
-            ["@swash", rule.swash],
-            ["@character-variant", rule.characterVariant],
-            ["@styleset", rule.styleset],
-          ];
-          for (let oi = 0; oi < ORDER.length; oi++) {
-            const kw = ORDER[oi][0], mp = ORDER[oi][1];
-            if (mp.size > 0) {
-              const entries = [];
-              mp.forEach((vals, k) => entries.push(k + ": " + vals.join(" ") + ";"));
-              parts.push(kw + " { " + entries.join(" ") + " }");
-            }
-          }
-          return "@font-feature-values " + rule.fontFamily + (parts.length ? " {\n  " + parts.join("\n  ") + "\n}" : " { }");
-        };
-        return rule;
       }
 
       if (kind === "layer-block" || kind === "layer-statement") {
@@ -17816,7 +17773,7 @@
       }
 
       if (kind === "font-feature-values") {
-        const fam = String(parsed.selectorText || "").replace(/^@font-feature-values/i, "").trim();
+        const fam = String(parsed.selectorText || "").trim().replace(/^@font-feature-values/i, "").trim();
         if (!fam) {
           throw new DOMException("Failed to parse CSS rule: invalid @font-feature-values rule", "SyntaxError");
         }
@@ -18481,6 +18438,19 @@
         removed._parentRule = null;
       }
       this._remirror();
+    };
+
+    CSSStyleSheet.prototype.removeRule = function (index) {
+      return this.deleteRule(arguments.length === 0 ? 0 : index);
+    };
+
+    CSSStyleSheet.prototype.addRule = function (selector, style, index) {
+      this._syncFromOwner();
+      const sel = selector === undefined ? "undefined" : String(selector);
+      const stl = style === undefined ? "undefined" : String(style);
+      const idx = index === undefined ? this._rules.length : index;
+      this.insertRule(sel + " { " + stl + " }", idx);
+      return -1;
     };
 
     CSSStyleSheet.prototype.replaceSync = function (text) {
@@ -20145,6 +20115,29 @@
         graytext: "rgb(109, 109, 109)",
         accentcolor: "rgb(0, 120, 215)",
         accentcolortext: "rgb(255, 255, 255)",
+        activeborder: "rgb(180, 180, 180)",
+        activecaption: "rgb(153, 180, 209)",
+        appworkspace: "rgb(171, 171, 171)",
+        background: "rgb(0, 0, 0)",
+        buttonhighlight: "rgb(255, 255, 255)",
+        buttonshadow: "rgb(160, 160, 160)",
+        captiontext: "rgb(0, 0, 0)",
+        inactiveborder: "rgb(244, 247, 252)",
+        inactivecaption: "rgb(191, 205, 219)",
+        inactivecaptiontext: "rgb(0, 0, 0)",
+        infobackground: "rgb(255, 255, 225)",
+        infotext: "rgb(0, 0, 0)",
+        menu: "rgb(240, 240, 240)",
+        menutext: "rgb(0, 0, 0)",
+        scrollbar: "rgb(200, 200, 200)",
+        threeddarkshadow: "rgb(105, 105, 105)",
+        threedface: "rgb(240, 240, 240)",
+        threedhighlight: "rgb(255, 255, 255)",
+        threedlightshadow: "rgb(227, 227, 227)",
+        threedshadow: "rgb(160, 160, 160)",
+        window: "rgb(255, 255, 255)",
+        windowframe: "rgb(100, 100, 100)",
+        windowtext: "rgb(0, 0, 0)",
       };
       const sysVal = sysColorMap[s.toLowerCase()];
       if (sysVal) return sysVal;
@@ -21420,7 +21413,19 @@
     return DOCUMENT_POSITION_DISCONNECTED;
   };
 
+  let _cloneDepth = 0;
   Node.prototype.cloneNode = function (deep) {
+    if (_cloneDepth > 128) {
+      throw new Error("cloneNode depth exceeded: nodeType=" + this.nodeType + " tag=" + (this.tagName || this.nodeName));
+    }
+    _cloneDepth++;
+    try {
+      return _cloneNodeImpl.call(this, deep);
+    } finally {
+      _cloneDepth--;
+    }
+  };
+  function _cloneNodeImpl(deep) {
     if (this.nodeType === TEXT_NODE) {
       const t = new Text(this.textContent);
       t.ownerDocument = this.ownerDocument;
@@ -21542,8 +21547,14 @@
     }
     if (this.nodeType === DOCUMENT_NODE) {
       const impl = (typeof document !== "undefined" && document && document.implementation) || null;
+      const isHtmlDoc = this._isHtml !== undefined ? Boolean(this._isHtml) : (!this.contentType || this.contentType === "text/html");
       let c = null;
-      if (this._isHtml && impl && typeof impl.createHTMLDocument === "function") {
+      if (typeof Document === "function") {
+        try {
+          c = new Document();
+        } catch (_) { c = null; }
+      }
+      if (!c && isHtmlDoc && impl && typeof impl.createHTMLDocument === "function") {
         c = impl.createHTMLDocument("");
         let rmGuard = 0;
         while (c && c.firstChild && typeof c.removeChild === "function" && rmGuard++ < 64) {
@@ -21560,7 +21571,7 @@
           try { Object.defineProperty(c, "head", { value: null, writable: true, configurable: true }); } catch (_) {}
           try { Object.defineProperty(c, "body", { value: null, writable: true, configurable: true }); } catch (_) {}
         }
-      } else if (impl && typeof impl.createDocument === "function") {
+      } else if (!c && impl && typeof impl.createDocument === "function") {
         c = impl.createDocument(this._createElementNs !== undefined ? this._createElementNs : null, "", null);
       }
       if (!c) return this;
@@ -21571,21 +21582,20 @@
         try { Object.defineProperty(c, "contentType", { value: this._contentType, writable: true, configurable: true }); } catch (_) {}
       }
       if (deep) {
-        const kids = ensureChildren(this);
-        for (let i = 0; i < kids.length; i++) {
-          if (kids[i] && typeof kids[i].cloneNode === "function") {
-            const clonedChild = kids[i].cloneNode(true);
-            try { c.appendChild(clonedChild); } catch (_) {}
-            if (clonedChild && clonedChild.nodeType === ELEMENT_NODE && !c.documentElement) {
-              try { Object.defineProperty(c, "documentElement", { value: clonedChild, writable: true, configurable: true }); } catch (_) {}
+        if (this._children && this._children.length) {
+          for (let i = 0; i < this._children.length; i++) {
+            if (this._children[i] && typeof this._children[i].cloneNode === "function") {
+              try { c.appendChild(this._children[i].cloneNode(true)); } catch (_) {}
             }
           }
+        } else if (this.documentElement && typeof this.documentElement.cloneNode === "function") {
+          try { c.appendChild(this.documentElement.cloneNode(true)); } catch (_) {}
         }
       }
       return c;
     }
     return this;
-  };
+  }
 
   const _NodeCtor = (typeof Node !== "undefined") ? Node : null;
   function isGenuineNode(obj) {
@@ -21644,7 +21654,9 @@
         } else {
           child = nativeElementFirstChild ? nativeElementFirstChild.call(node) : node.firstChild;
         }
-        while (child) {
+        const seen = new Set();
+        while (child && !seen.has(child)) {
+          seen.add(child);
           const nextChild = nativeElementNextSibling ? nativeElementNextSibling.call(child) : child.nextSibling;
           if (child.nodeType === 1 && typeof upgradeElement === "function") {
             try { upgradeElement(child); } catch (e) {}
@@ -26901,14 +26913,19 @@
               if (lh === "font-variant-caps") continue;
               const cur = map.get(lh);
               if (cur && cur.priority === "important" && pri !== "important") continue;
-              setEntryInStyleMap(map, lh, lh, "normal", pri);
+              if (isPendingVar) {
+                map.delete(lh);
+                map.set(lh, { name: lh, value: "", priority: pri, pendingVar: normV, pendingOwner: key });
+              } else {
+                setEntryInStyleMap(map, lh, lh, "normal", pri);
+              }
             }
           }
           return;
         }
       }
       setEntryInStyleMap(map, key, rawName, normV, pri);
-      if (key === "font" && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands["font-variant"]) {
+      if (key === "font" && !/\bvar\(/i.test(normV) && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands["font-variant"]) {
         const fvLhs = globalThis.__capsurf_shorthandLonghands["font-variant"];
         for (let i = 0; i < fvLhs.length; i++) {
           setEntryInStyleMap(map, fvLhs[i], fvLhs[i], "normal", pri);
@@ -76538,14 +76555,22 @@
           global.document._readyState = "interactive";
           if (global.document.dispatchEvent) {
             const rs1 = new NativeEvent("readystatechange", { bubbles: false, cancelable: false });
-            global.document.dispatchEvent(rs1);
+            if (typeof global.__capsurf_dispatchTrustedEvent === "function") {
+              global.__capsurf_dispatchTrustedEvent(global.document, rs1);
+            } else {
+              global.document.dispatchEvent(rs1);
+            }
           }
         }
       } catch (e) {}
       try {
         if (global.document && global.document.dispatchEvent) {
           const dcl = new NativeEvent("DOMContentLoaded", { bubbles: true, cancelable: false });
-          global.document.dispatchEvent(dcl);
+          if (typeof global.__capsurf_dispatchTrustedEvent === "function") {
+            global.__capsurf_dispatchTrustedEvent(global.document, dcl);
+          } else {
+            global.document.dispatchEvent(dcl);
+          }
         }
       } catch (e) {}
       try {
@@ -76553,7 +76578,11 @@
           global.document._readyState = "complete";
           if (global.document.dispatchEvent) {
             const rs2 = new NativeEvent("readystatechange", { bubbles: false, cancelable: false });
-            global.document.dispatchEvent(rs2);
+            if (typeof global.__capsurf_dispatchTrustedEvent === "function") {
+              global.__capsurf_dispatchTrustedEvent(global.document, rs2);
+            } else {
+              global.document.dispatchEvent(rs2);
+            }
           }
         }
       } catch (e) {}
@@ -76974,6 +77003,26 @@
           }
         },
         configurable: true,
+      });
+    }
+
+    // _readyState (track host interactive transition for trusted DOMContentLoaded)
+    if (docProto && !Object.getOwnPropertyDescriptor(docProto, "_readyState")) {
+      if (global.document && Object.prototype.hasOwnProperty.call(global.document, "_readyState")) {
+        global.document.__capsurf_readyStateVal = global.document._readyState;
+        try { delete global.document._readyState; } catch (e) {}
+      }
+      Object.defineProperty(docProto, "_readyState", {
+        get: function () { return this.__capsurf_readyStateVal; },
+        set: function (val) {
+          const prev = this.__capsurf_readyStateVal;
+          this.__capsurf_readyStateVal = val;
+          if (val === "interactive" && prev !== "interactive" && typeof document !== "undefined" && this === document) {
+            this._hostInteractivePendingDCL = true;
+          }
+        },
+        configurable: true,
+        enumerable: false,
       });
     }
 
@@ -86680,8 +86729,11 @@
                   if (Array.isArray(doc._children)) {
                     doc._children.length = 0;
                   }
-                  while (doc.firstChild && typeof doc.removeChild === "function") {
-                    try { doc.removeChild(doc.firstChild); } catch (e) { break; }
+                  let rmGuard = 0;
+                  while (doc.firstChild && typeof doc.removeChild === "function" && rmGuard++ < 64) {
+                    const fc = doc.firstChild;
+                    try { doc.removeChild(fc); } catch (e) { break; }
+                    if (doc.firstChild === fc) break;
                   }
                   try {
                     Object.defineProperty(doc, "head", { value: null, writable: true, configurable: true });

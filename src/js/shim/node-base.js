@@ -300,7 +300,19 @@ Node.prototype.compareDocumentPosition = function (other) {
   return DOCUMENT_POSITION_DISCONNECTED;
 };
 
+let _cloneDepth = 0;
 Node.prototype.cloneNode = function (deep) {
+  if (_cloneDepth > 128) {
+    throw new Error("cloneNode depth exceeded: nodeType=" + this.nodeType + " tag=" + (this.tagName || this.nodeName));
+  }
+  _cloneDepth++;
+  try {
+    return _cloneNodeImpl.call(this, deep);
+  } finally {
+    _cloneDepth--;
+  }
+};
+function _cloneNodeImpl(deep) {
   if (this.nodeType === TEXT_NODE) {
     const t = new Text(this.textContent);
     t.ownerDocument = this.ownerDocument;
@@ -422,8 +434,14 @@ Node.prototype.cloneNode = function (deep) {
   }
   if (this.nodeType === DOCUMENT_NODE) {
     const impl = (typeof document !== "undefined" && document && document.implementation) || null;
+    const isHtmlDoc = this._isHtml !== undefined ? Boolean(this._isHtml) : (!this.contentType || this.contentType === "text/html");
     let c = null;
-    if (this._isHtml && impl && typeof impl.createHTMLDocument === "function") {
+    if (typeof Document === "function") {
+      try {
+        c = new Document();
+      } catch (_) { c = null; }
+    }
+    if (!c && isHtmlDoc && impl && typeof impl.createHTMLDocument === "function") {
       c = impl.createHTMLDocument("");
       let rmGuard = 0;
       while (c && c.firstChild && typeof c.removeChild === "function" && rmGuard++ < 64) {
@@ -440,7 +458,7 @@ Node.prototype.cloneNode = function (deep) {
         try { Object.defineProperty(c, "head", { value: null, writable: true, configurable: true }); } catch (_) {}
         try { Object.defineProperty(c, "body", { value: null, writable: true, configurable: true }); } catch (_) {}
       }
-    } else if (impl && typeof impl.createDocument === "function") {
+    } else if (!c && impl && typeof impl.createDocument === "function") {
       c = impl.createDocument(this._createElementNs !== undefined ? this._createElementNs : null, "", null);
     }
     if (!c) return this;
@@ -451,21 +469,20 @@ Node.prototype.cloneNode = function (deep) {
       try { Object.defineProperty(c, "contentType", { value: this._contentType, writable: true, configurable: true }); } catch (_) {}
     }
     if (deep) {
-      const kids = ensureChildren(this);
-      for (let i = 0; i < kids.length; i++) {
-        if (kids[i] && typeof kids[i].cloneNode === "function") {
-          const clonedChild = kids[i].cloneNode(true);
-          try { c.appendChild(clonedChild); } catch (_) {}
-          if (clonedChild && clonedChild.nodeType === ELEMENT_NODE && !c.documentElement) {
-            try { Object.defineProperty(c, "documentElement", { value: clonedChild, writable: true, configurable: true }); } catch (_) {}
+      if (this._children && this._children.length) {
+        for (let i = 0; i < this._children.length; i++) {
+          if (this._children[i] && typeof this._children[i].cloneNode === "function") {
+            try { c.appendChild(this._children[i].cloneNode(true)); } catch (_) {}
           }
         }
+      } else if (this.documentElement && typeof this.documentElement.cloneNode === "function") {
+        try { c.appendChild(this.documentElement.cloneNode(true)); } catch (_) {}
       }
     }
     return c;
   }
   return this;
-};
+}
 
 const _NodeCtor = (typeof Node !== "undefined") ? Node : null;
 function isGenuineNode(obj) {
@@ -524,7 +541,9 @@ function ensureChildren(node) {
       } else {
         child = nativeElementFirstChild ? nativeElementFirstChild.call(node) : node.firstChild;
       }
-      while (child) {
+      const seen = new Set();
+      while (child && !seen.has(child)) {
+        seen.add(child);
         const nextChild = nativeElementNextSibling ? nativeElementNextSibling.call(child) : child.nextSibling;
         if (child.nodeType === 1 && typeof upgradeElement === "function") {
           try { upgradeElement(child); } catch (e) {}

@@ -3607,8 +3607,11 @@ function installShim(global) {
                 if (Array.isArray(doc._children)) {
                   doc._children.length = 0;
                 }
-                while (doc.firstChild && typeof doc.removeChild === "function") {
-                  try { doc.removeChild(doc.firstChild); } catch (e) { break; }
+                let rmGuard = 0;
+                while (doc.firstChild && typeof doc.removeChild === "function" && rmGuard++ < 64) {
+                  const fc = doc.firstChild;
+                  try { doc.removeChild(fc); } catch (e) { break; }
+                  if (doc.firstChild === fc) break;
                 }
                 try {
                   Object.defineProperty(doc, "head", { value: null, writable: true, configurable: true });

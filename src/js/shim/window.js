@@ -20468,14 +20468,22 @@ const CSS_TYPED_OM_GLOBALS = {
         global.document._readyState = "interactive";
         if (global.document.dispatchEvent) {
           const rs1 = new NativeEvent("readystatechange", { bubbles: false, cancelable: false });
-          global.document.dispatchEvent(rs1);
+          if (typeof global.__capsurf_dispatchTrustedEvent === "function") {
+            global.__capsurf_dispatchTrustedEvent(global.document, rs1);
+          } else {
+            global.document.dispatchEvent(rs1);
+          }
         }
       }
     } catch (e) {}
     try {
       if (global.document && global.document.dispatchEvent) {
         const dcl = new NativeEvent("DOMContentLoaded", { bubbles: true, cancelable: false });
-        global.document.dispatchEvent(dcl);
+        if (typeof global.__capsurf_dispatchTrustedEvent === "function") {
+          global.__capsurf_dispatchTrustedEvent(global.document, dcl);
+        } else {
+          global.document.dispatchEvent(dcl);
+        }
       }
     } catch (e) {}
     try {
@@ -20483,7 +20491,11 @@ const CSS_TYPED_OM_GLOBALS = {
         global.document._readyState = "complete";
         if (global.document.dispatchEvent) {
           const rs2 = new NativeEvent("readystatechange", { bubbles: false, cancelable: false });
-          global.document.dispatchEvent(rs2);
+          if (typeof global.__capsurf_dispatchTrustedEvent === "function") {
+            global.__capsurf_dispatchTrustedEvent(global.document, rs2);
+          } else {
+            global.document.dispatchEvent(rs2);
+          }
         }
       }
     } catch (e) {}
@@ -20904,6 +20916,26 @@ const CSS_TYPED_OM_GLOBALS = {
         }
       },
       configurable: true,
+    });
+  }
+
+  // _readyState (track host interactive transition for trusted DOMContentLoaded)
+  if (docProto && !Object.getOwnPropertyDescriptor(docProto, "_readyState")) {
+    if (global.document && Object.prototype.hasOwnProperty.call(global.document, "_readyState")) {
+      global.document.__capsurf_readyStateVal = global.document._readyState;
+      try { delete global.document._readyState; } catch (e) {}
+    }
+    Object.defineProperty(docProto, "_readyState", {
+      get: function () { return this.__capsurf_readyStateVal; },
+      set: function (val) {
+        const prev = this.__capsurf_readyStateVal;
+        this.__capsurf_readyStateVal = val;
+        if (val === "interactive" && prev !== "interactive" && typeof document !== "undefined" && this === document) {
+          this._hostInteractivePendingDCL = true;
+        }
+      },
+      configurable: true,
+      enumerable: false,
     });
   }
 

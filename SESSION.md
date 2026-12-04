@@ -9145,3 +9145,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/shim/{animations,cssom,element/html-classes,node-base,parser,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`font-size` 动画重算 `em`/`ex`/`rem`、`@keyframes` 无关自定义属性隔离与 `appendChild`/`insertBefore`/`replaceChild` 节点更新（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-animations/` 达成 **58/58 PASS (435/435, 100%)**；`/dom/ranges/`（32 非超时）升至 **21/32 PASS（35,633/35,899 子测，99.3%，+292 子测）**；ReleaseFast `bin_rel/test/wpt/wpt_native_cli` 解锁全量 `/css/css-transforms/parsing/` **28/28 (392/392, 8.8s)** 与 `/css/css-shapes/` **69/70 (2,271/2,273, 37.3s)**。
   - 只读定位：`/css/css-overflow/` **32/33 PASS (371/374)**（仅差 `cascade.cp` `resolvedOverflowY()` 严格 `>`）；`/css/cssom/` 升至 **89/122 PASS**。
+
+- **[2026-12-05 Phase 1124]** `/css/cssom/` **93/121 (+4/+29)** + `assert_throws_exactly` (`Event-constructors` **14/14**) + `overflow-block` 权重与慢路径根因定位：
+  - `src/css/cascade.cp` + `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：`resolvedOverflowX/Y()` 改用 `>=` 同权重逻辑覆盖、实现 `assert_throws_exactly`（`cpc brief` 全 0 违例，`test_wpt_native_runner.cp` **14/14 PASS**，`Event-constructors.any.html` **14/14 PASS**）。
+  - `src/js/shim/{cssom,element/element,events/dispatch,window,node-base,index}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`CSSStyleSheet.removeRule/addRule`、`font: var(--a)` 不展开 `font-variant-*`、`Menu` 系统色、`CSSFontFeatureValuesRule`、`capture` truthy、`DOMContentLoaded.isTrusted`、`cloneNode` 防环（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/css/cssom/`（121 非超时）升至 **93/121 PASS（496/535 子测，+4/+29）**；`/css/css-overflow/` 保持 **32/33**，并精确定位 `__capsurf_hasCssAnimState(el)` 对无动画元素误返回 `true` 导致绕过原生 `cascade.cp`。

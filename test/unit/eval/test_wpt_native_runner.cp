@@ -620,4 +620,34 @@ fn main() {
         defer rep_err.deinit(std.heap.page_allocator);
         expect_eq(rep_err.passed, false);
     });
+
+    test("14. WPT assert_throws_exactly checks SameValue equality on thrown exception", () => {
+        const runner = WptNativeRunner.init();
+
+        const html =
+            "<!DOCTYPE html><html><body><script>\n" ++
+            "  test(function() {\n" ++
+            "    var sentinel = { tag: 'exact' };\n" ++
+            "    assert_throws_exactly(sentinel, function() { throw sentinel; }, 'exact object');\n" ++
+            "    assert_throws_exactly(NaN, function() { throw NaN; }, 'exact NaN');\n" ++
+            "    assert_throws_exactly(-0, function() { throw -0; }, 'exact -0');\n" ++
+            "  }, 'assert_throws_exactly passes on SameValue match');\n" ++
+            "  test(function() {\n" ++
+            "    assert_throws_exactly({ tag: 'a' }, function() { throw { tag: 'a' }; }, 'distinct object');\n" ++
+            "  }, 'assert_throws_exactly fails on distinct object');\n" ++
+            "  test(function() {\n" ++
+            "    assert_throws_exactly(+0, function() { throw -0; }, 'signed zero mismatch');\n" ++
+            "  }, 'assert_throws_exactly fails on +0 vs -0');\n" ++
+            "  test(function() {\n" ++
+            "    assert_throws_exactly('err', function() {}, 'no throw');\n" ++
+            "  }, 'assert_throws_exactly fails when function does not throw');\n" ++
+            "</script></body></html>\n";
+
+        let report = runner.runHtmlTest(std.heap.page_allocator, "dom/assert_throws_exactly.html", html) catch unreachable;
+        defer report.deinit(std.heap.page_allocator);
+
+        expect_eq(report.passed, false);
+        expect_eq(report.subtests_passed, @as(u32, 1));
+        expect_eq(report.subtests_failed, @as(u32, 3));
+    });
 }

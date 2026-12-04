@@ -3167,8 +3167,8 @@ pub struct ComputedStyle {
         const log_x_val = if (is_vert) _.overflow_block_val else _.overflow_inline_val;
         const log_y_slot = if (is_vert) PROP_OVERFLOW_INLINE else PROP_OVERFLOW_BLOCK;
         const log_y_val = if (is_vert) _.overflow_inline_val else _.overflow_block_val;
-        if (_.weights[log_x_slot] > _.weights[PROP_OVERFLOW_X]) ox = log_x_val;
-        if (_.weights[log_y_slot] > _.weights[PROP_OVERFLOW_Y]) oy = log_y_val;
+        if (_.weights[log_x_slot] > 0 && _.weights[log_x_slot] >= _.weights[PROP_OVERFLOW_X]) ox = log_x_val;
+        if (_.weights[log_y_slot] > 0 && _.weights[log_y_slot] >= _.weights[PROP_OVERFLOW_Y]) oy = log_y_val;
         if (ox == OverflowMode.Visible && oy != OverflowMode.Visible && oy != OverflowMode.Clip) return OverflowMode.Auto;
         return ox;
     }
@@ -3181,8 +3181,8 @@ pub struct ComputedStyle {
         const log_x_val = if (is_vert) _.overflow_block_val else _.overflow_inline_val;
         const log_y_slot = if (is_vert) PROP_OVERFLOW_INLINE else PROP_OVERFLOW_BLOCK;
         const log_y_val = if (is_vert) _.overflow_inline_val else _.overflow_block_val;
-        if (_.weights[log_x_slot] > _.weights[PROP_OVERFLOW_X]) ox = log_x_val;
-        if (_.weights[log_y_slot] > _.weights[PROP_OVERFLOW_Y]) oy = log_y_val;
+        if (_.weights[log_x_slot] > 0 && _.weights[log_x_slot] >= _.weights[PROP_OVERFLOW_X]) ox = log_x_val;
+        if (_.weights[log_y_slot] > 0 && _.weights[log_y_slot] >= _.weights[PROP_OVERFLOW_Y]) oy = log_y_val;
         if (oy == OverflowMode.Visible && ox != OverflowMode.Visible && ox != OverflowMode.Clip) return OverflowMode.Auto;
         return oy;
     }

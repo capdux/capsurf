@@ -10331,7 +10331,7 @@
         authoredOrder.push(key);
       }
       data.set(key, { name: p.startsWith("--") ? p : (isLegacyAlias ? key : p), value: v, priority: pPriority });
-      if (key === "font") {
+      if (key === "font" && !/\bvar\(/i.test(v)) {
         const fvLhs = SHORTHAND_EXPAND_LONGHANDS["font-variant"];
         for (let i = 0; i < fvLhs.length; i++) {
           const lhKey = fvLhs[i];
@@ -12028,64 +12028,10 @@
       validateSelectorOrThrow(parsed.selectorText);
     }
     if (kind === "font-feature-values") {
-      const fam = String(parsed.selectorText || "").replace(/^@font-feature-values/i, "").trim();
+      const fam = String(parsed.selectorText || "").trim().replace(/^@font-feature-values/i, "").trim();
       if (!fam) {
         throw new DOMException("Failed to parse CSS rule: invalid @font-feature-values rule", "SyntaxError");
       }
-      const rule = new CSSFontFeatureValuesRule();
-      rule._parentRule = parentRule || null;
-      rule._parentStyleSheet = parentSheet || null;
-      rule._onMutate = onMutate || null;
-      rule.fontFamily = fam;
-      const MAP_NAMES = {
-        "@annotation": "annotation",
-        "@ornaments": "ornaments",
-        "@stylistic": "stylistic",
-        "@swash": "swash",
-        "@character-variant": "characterVariant",
-        "@styleset": "styleset",
-      };
-      const blocks = splitStylesheetRules(parsed.declText || "");
-      for (let bi = 0; bi < blocks.length; bi++) {
-        const blk = blocks[bi];
-        const bSel = String(blk.selectorText || "").trim().toLowerCase();
-        const attr = MAP_NAMES[bSel];
-        if (!attr) continue;
-        const mapObj = rule[attr];
-        const decls = String(blk.declText || "").split(";");
-        for (let di = 0; di < decls.length; di++) {
-          const d = decls[di].trim();
-          if (!d) continue;
-          const col = d.indexOf(":");
-          if (col === -1) continue;
-          const fname = d.slice(0, col).trim();
-          const fvals = d.slice(col + 1).trim().split(/\s+/).map(Number).filter((n) => isFinite(n) && n >= 0);
-          if (fname && fvals.length > 0) {
-            mapObj._map.set(fname, fvals.map((n) => Math.floor(n)));
-          }
-        }
-      }
-      rule._serialize = function () {
-        const parts = [];
-        const ORDER = [
-          ["@annotation", rule.annotation],
-          ["@ornaments", rule.ornaments],
-          ["@stylistic", rule.stylistic],
-          ["@swash", rule.swash],
-          ["@character-variant", rule.characterVariant],
-          ["@styleset", rule.styleset],
-        ];
-        for (let oi = 0; oi < ORDER.length; oi++) {
-          const kw = ORDER[oi][0], mp = ORDER[oi][1];
-          if (mp.size > 0) {
-            const entries = [];
-            mp.forEach((vals, k) => entries.push(k + ": " + vals.join(" ") + ";"));
-            parts.push(kw + " { " + entries.join(" ") + " }");
-          }
-        }
-        return "@font-feature-values " + rule.fontFamily + (parts.length ? " {\n  " + parts.join("\n  ") + "\n}" : " { }");
-      };
-      return rule;
     }
 
     if (kind === "layer-block" || kind === "layer-statement") {
@@ -12602,7 +12548,7 @@
     }
 
     if (kind === "font-feature-values") {
-      const fam = String(parsed.selectorText || "").replace(/^@font-feature-values/i, "").trim();
+      const fam = String(parsed.selectorText || "").trim().replace(/^@font-feature-values/i, "").trim();
       if (!fam) {
         throw new DOMException("Failed to parse CSS rule: invalid @font-feature-values rule", "SyntaxError");
       }
@@ -13267,6 +13213,19 @@
       removed._parentRule = null;
     }
     this._remirror();
+  };
+
+  CSSStyleSheet.prototype.removeRule = function (index) {
+    return this.deleteRule(arguments.length === 0 ? 0 : index);
+  };
+
+  CSSStyleSheet.prototype.addRule = function (selector, style, index) {
+    this._syncFromOwner();
+    const sel = selector === undefined ? "undefined" : String(selector);
+    const stl = style === undefined ? "undefined" : String(style);
+    const idx = index === undefined ? this._rules.length : index;
+    this.insertRule(sel + " { " + stl + " }", idx);
+    return -1;
   };
 
   CSSStyleSheet.prototype.replaceSync = function (text) {
@@ -14931,6 +14890,29 @@
       graytext: "rgb(109, 109, 109)",
       accentcolor: "rgb(0, 120, 215)",
       accentcolortext: "rgb(255, 255, 255)",
+      activeborder: "rgb(180, 180, 180)",
+      activecaption: "rgb(153, 180, 209)",
+      appworkspace: "rgb(171, 171, 171)",
+      background: "rgb(0, 0, 0)",
+      buttonhighlight: "rgb(255, 255, 255)",
+      buttonshadow: "rgb(160, 160, 160)",
+      captiontext: "rgb(0, 0, 0)",
+      inactiveborder: "rgb(244, 247, 252)",
+      inactivecaption: "rgb(191, 205, 219)",
+      inactivecaptiontext: "rgb(0, 0, 0)",
+      infobackground: "rgb(255, 255, 225)",
+      infotext: "rgb(0, 0, 0)",
+      menu: "rgb(240, 240, 240)",
+      menutext: "rgb(0, 0, 0)",
+      scrollbar: "rgb(200, 200, 200)",
+      threeddarkshadow: "rgb(105, 105, 105)",
+      threedface: "rgb(240, 240, 240)",
+      threedhighlight: "rgb(255, 255, 255)",
+      threedlightshadow: "rgb(227, 227, 227)",
+      threedshadow: "rgb(160, 160, 160)",
+      window: "rgb(255, 255, 255)",
+      windowframe: "rgb(100, 100, 100)",
+      windowtext: "rgb(0, 0, 0)",
     };
     const sysVal = sysColorMap[s.toLowerCase()];
     if (sysVal) return sysVal;

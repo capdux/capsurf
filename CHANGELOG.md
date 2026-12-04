@@ -5556,3 +5556,7 @@
 ## [Phase 1123] /css/css-animations/ 58/58 100% PASS + Release WPT 验证 + dom/ranges 99.3%
 - `src/js/shim/{animations,cssom,element/html-classes,node-base,parser,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `font-size` 动画 `em`/`ex`/`rem` 重算与节点插入修复（`/css/css-animations/` **58/58 (435/435)**、`/dom/ranges/` **35,633/35,899**）。
 - ReleaseFast `bin_rel/test/wpt/wpt_native_cli` 验收：`/css/css-transforms/parsing/` **28/28 (392/392)**、`/css/css-shapes/` **69/70 (2,271/2,273)**。
+
+## [Phase 1124] cssom 93/121 (+4/+29) + assert_throws_exactly + overflow/slow-path 根因定位
+- `src/css/cascade.cp`, `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: `resolvedOverflowX/Y` 同权重覆盖与 `assert_throws_exactly`（`14/14 PASS`，`Event-constructors` **14/14 PASS**）。
+- `src/js/shim/{cssom,element/element,events/dispatch,window,node-base,index}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `removeRule`、`font: var(--a)`、`Menu` 系统色、`capture` truthy 等 7 项修复（`/css/cssom/` **93/121, 496/535**）。

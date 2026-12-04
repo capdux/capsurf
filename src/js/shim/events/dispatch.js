@@ -216,14 +216,14 @@ EventTarget.prototype.addEventListener = function addEventListener(type, callbac
   let capture = false;
   let once = false;
   let passive = undefined;
-  if (typeof options === "boolean") {
-    capture = options;
-  } else if (options !== null && typeof options === "object") {
+  if (options !== null && options !== undefined && typeof options === "object") {
     capture = Boolean(options.capture);
     once = Boolean(options.once);
     if (options.passive !== undefined) {
       passive = Boolean(options.passive);
     }
+  } else {
+    capture = Boolean(options);
   }
   const signal = extractListenerSignal(options);
   if (arguments.length < 2 || type === undefined || type === null || callback === null || callback === undefined) return;
@@ -272,7 +272,9 @@ EventTarget.prototype.removeEventListener = function removeEventListener(type, c
   }
   const options = arguments[2];
   // Per WHATWG DOM spec, flatten options BEFORE checking if callback is null
-  const capture = typeof options === "boolean" ? options : Boolean(options && options.capture);
+  const capture = (options !== null && options !== undefined && typeof options === "object")
+    ? Boolean(options.capture)
+    : Boolean(options);
   if (!type || callback === null || callback === undefined) return;
   if (typeof callback !== "function" && typeof callback !== "object") return;
   const map = getListeners(this);
@@ -1082,7 +1084,16 @@ EventTarget.prototype.dispatchEvent = function (event) {
   if (_eventsInFlight.has(event)) {
     throw new DOMException("The event is already being dispatched.", "InvalidStateError");
   }
-  return internalDispatch(this, event, false);
+  let trusted = false;
+  if (this && typeof document !== "undefined" && this === document && this._hostInteractivePendingDCL) {
+    const evState = typeof _eventState !== "undefined" ? _eventState.get(event) : null;
+    const evType = String((evState ? evState.type : (event._type !== undefined ? event._type : event.type)) || "").toLowerCase();
+    if (evType === "domcontentloaded") {
+      this._hostInteractivePendingDCL = false;
+      trusted = true;
+    }
+  }
+  return internalDispatch(this, event, trusted);
 };
 
 function dispatchTrustedEvent(target, event) {
