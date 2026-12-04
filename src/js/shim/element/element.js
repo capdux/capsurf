@@ -2673,7 +2673,7 @@ function installElementExtensions(proto) {
         if (!selector) return null;
       }
       const s = String(selector).trim();
-      const useScopeMatch = typeof matchesElementSelector === "function" && /:scope(?![a-zA-Z0-9_-])/i.test(s);
+      const useScopeMatch = typeof matchesElementSelector === "function" && /:scope(?![a-zA-Z0-9_-]|[^\x00-\x7f])/i.test(s);
       let curr = this;
       while (curr && curr.nodeType === ELEMENT_NODE) {
         if (useScopeMatch) {

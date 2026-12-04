@@ -23883,13 +23883,31 @@
         if (j >= s.length) return null;
         const inner = s.slice(i + 1, j).trim();
         if (!inner) return null;
-        const am = /^([a-zA-Z_*|-][a-zA-Z0-9_*|-]*)\s*(?:([~|^$*]?=)\s*([\s\S]*?))?$/.exec(inner);
-        if (!am) return null;
-        let attrName = am[1];
-        if (attrName.startsWith("|")) attrName = attrName.slice(1);
+        let aPos = 0;
+        let attrPrefix = "";
+        if (inner.startsWith("*|")) {
+          attrPrefix = "*|";
+          aPos = 2;
+        } else if (inner.startsWith("|")) {
+          attrPrefix = "|";
+          aPos = 1;
+        } else {
+          const nsEnd = consumeSelectorIdent(inner, 0);
+          if (nsEnd > 0 && nsEnd < inner.length && inner[nsEnd] === "|") {
+            attrPrefix = inner.slice(0, nsEnd + 1);
+            aPos = nsEnd + 1;
+          }
+        }
+        const attrEnd = consumeSelectorIdent(inner, aPos);
+        if (attrEnd < 0) return null;
+        const attrName = (attrPrefix === "|" ? "" : attrPrefix) + inner.slice(aPos, attrEnd);
         if (!attrName || attrName === "*" || attrName.endsWith("|*")) return null;
-        if (am[2]) {
-          let rawAttrVal = am[3];
+        const restAttr = inner.slice(attrEnd).trimStart();
+        if (restAttr.length > 0) {
+          const opm = /^([~|^$*]?=)\s*([\s\S]*)$/.exec(restAttr);
+          if (!opm) return null;
+          const op = opm[1];
+          let rawAttrVal = opm[2];
           let attrVal = rawAttrVal.trim();
           let mod = "";
           const modMatch = /^(?:("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')\s*([iIsS])|([^\s"']+)\s+([iIsS]))$/.exec(attrVal);
@@ -23906,7 +23924,7 @@
             if (!isValidUnquotedAttrIdent(rawAttrVal)) return null;
             attrVal = '"' + attrVal.replace(/"/g, '\\"') + '"';
           }
-          out += "[" + attrName + am[2] + attrVal + mod + "]";
+          out += "[" + attrName + op + attrVal + mod + "]";
         } else {
           out += "[" + attrName + "]";
         }
@@ -24062,7 +24080,7 @@
               out += pName + "(" + sub + ")";
             }
           } else if (pName === ":state") {
-            if (!/^--?[a-zA-Z0-9_-]+$|^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(inner)) return null;
+            if (!/^--?(?:[a-zA-Z0-9_-]|[^\x00-\x7f])+$|^(?:[a-zA-Z_-]|[^\x00-\x7f])(?:[a-zA-Z0-9_-]|[^\x00-\x7f])*$/.test(inner)) return null;
             out += ":state(" + inner + ")";
           } else if (pName === ":nth-child" || pName === ":nth-last-child" || pName === ":nth-of-type" || pName === ":nth-last-of-type") {
             let anbPart = inner, ofPart = null;
@@ -24459,6 +24477,7 @@
           let attrName = inside;
           if (attrName.startsWith("*|")) attrName = attrName.slice(2);
           else if (attrName.startsWith("|")) attrName = attrName.slice(1);
+          attrName = unescapeCssIdent(attrName);
           if (!(typeof el.hasAttribute === "function" && el.hasAttribute(attrName))) return false;
         } else {
           let op = "=";
@@ -24484,6 +24503,7 @@
           expectedVal = unescapeCssStringOrIdent(expectedVal, isQuotedVal);
           if (attrName.startsWith("*|")) attrName = attrName.slice(2);
           else if (attrName.startsWith("|")) attrName = attrName.slice(1);
+          attrName = unescapeCssIdent(attrName);
           let actualVal = typeof el.getAttribute === "function" ? el.getAttribute(attrName) : null;
           if (actualVal === null) return false;
           if (caseInsensitive) {
@@ -24727,22 +24747,22 @@
             if (subParts.length === 0) continue;
             const hasScopeHead = (leadComb === " " && subParts[0] === ":scope");
             const relParts = hasScopeHead ? subParts : ["__HAS_ANCHOR__", leadComb].concat(subParts);
-            const matchScope = el;
+            const matchScope = scopeRoot || el;
             const matchAnchor = hasScopeHead ? null : el;
             const hasDescendantComb = subParts.includes(" ") || subParts.includes(">");
             if (leadComb === " " && subParts.length === 1 && /:scope\b/i.test(subParts[0])) {
-              if (matchesComplexParts(el, subParts, matchScope, null)) {
+              if (matchesComplexParts(el, subParts, matchScope, null, nsMap)) {
                 anyHas = true;
                 continue;
               }
             }
             if (hasScopeHead) {
-              if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true, true)) {
+              if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor, nsMap), true, true)) {
                 anyHas = true;
               } else if (subParts.includes("+") || subParts.includes("~")) {
                 for (let ns = el.nextElementSibling; ns && !anyHas; ns = ns.nextElementSibling) {
-                  if (matchesComplexParts(ns, relParts, matchScope, matchAnchor) ||
-                      findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true, true)) {
+                  if (matchesComplexParts(ns, relParts, matchScope, matchAnchor, nsMap) ||
+                      findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor, nsMap), true, true)) {
                     anyHas = true;
                     break;
                   }
@@ -24750,8 +24770,8 @@
               }
             } else if (leadComb === "+" || leadComb === "~") {
               for (let ns = el.nextElementSibling; ns && !anyHas; ns = ns.nextElementSibling) {
-                if (matchesComplexParts(ns, relParts, matchScope, matchAnchor)) { anyHas = true; break; }
-                if (hasDescendantComb && findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true, true)) {
+                if (matchesComplexParts(ns, relParts, matchScope, matchAnchor, nsMap)) { anyHas = true; break; }
+                if (hasDescendantComb && findInSubtree(ns, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor, nsMap), true, true)) {
                   anyHas = true;
                   break;
                 }
@@ -24760,15 +24780,15 @@
             } else {
               if (leadComb === ">" && !hasDescendantComb) {
                 for (let c = el.firstElementChild; c; c = c.nextElementSibling) {
-                  if (matchesComplexParts(c, relParts, matchScope, matchAnchor)) { anyHas = true; break; }
+                  if (matchesComplexParts(c, relParts, matchScope, matchAnchor, nsMap)) { anyHas = true; break; }
                 }
                 if (!anyHas && el.shadowRoot) {
                   for (let c = el.shadowRoot.firstElementChild; c; c = c.nextElementSibling) {
-                    if (matchesComplexParts(c, relParts, matchScope, matchAnchor)) { anyHas = true; break; }
+                    if (matchesComplexParts(c, relParts, matchScope, matchAnchor, nsMap)) { anyHas = true; break; }
                   }
                 }
               } else {
-                if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor), true, true)) {
+                if (findInSubtree(el, (cand) => matchesComplexParts(cand, relParts, matchScope, matchAnchor, nsMap), true, true)) {
                   anyHas = true;
                 }
               }
@@ -25204,7 +25224,7 @@
         }
         if (sel.slice(i, i + 6).toLowerCase() === ":scope") {
           const nextCh = i + 6 < len ? sel[i + 6] : "";
-          if (!nextCh || !/[a-zA-Z0-9_-]/.test(nextCh)) return true;
+          if (!nextCh || !/[a-zA-Z0-9_-]|[^\x00-\x7f]/.test(nextCh)) return true;
         }
       }
       i++;
@@ -27996,7 +28016,7 @@
           if (!selector) return null;
         }
         const s = String(selector).trim();
-        const useScopeMatch = typeof matchesElementSelector === "function" && /:scope(?![a-zA-Z0-9_-])/i.test(s);
+        const useScopeMatch = typeof matchesElementSelector === "function" && /:scope(?![a-zA-Z0-9_-]|[^\x00-\x7f])/i.test(s);
         let curr = this;
         while (curr && curr.nodeType === ELEMENT_NODE) {
           if (useScopeMatch) {
@@ -47563,9 +47583,19 @@
     if (typeof validateSelector === "function") {
       sel = validateSelector(sel);
     }
+    if (typeof stripPseudoElementSelectors === "function") {
+      sel = stripPseudoElementSelectors(String(sel));
+      if (!sel) return null;
+    }
+    const s = String(sel).trim();
+    const useScopeMatch = typeof matchesElementSelector === "function" && /:scope(?![a-zA-Z0-9_-]|[^\x00-\x7f])/i.test(s);
     let curr = this;
     while (curr && curr.nodeType === ELEMENT_NODE) {
-      if (curr.matches(sel)) return curr;
+      if (useScopeMatch) {
+        if (matchesElementSelector(curr, s, this, true)) return curr;
+      } else if (curr.matches(s)) {
+        return curr;
+      }
       curr = curr.parentElement || curr.parentNode;
     }
     return null;

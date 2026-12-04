@@ -9002,3 +9002,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-04 Phase 1097]** `ParsedElement` 选择器校验 + `NodeList` 原型链化 + 表内 `position: relative` 投影（`dom/nodes` **34/60 (+1,019 子测)**，`css-position` **31/102 (+6 PASS)**）：
   - `src/js/shim/{parser,selector,collections}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`ParsedElement.prototype` 接入 `validateSelector` 与 `webkitMatchesSelector`，拦截 `[*=]`，`NodeList.prototype.length` 改为 `WeakMap` + 原型 getter（`test_js_dom.cp` **9/9 PASS**，`prev_fail_dom_nodes` 从 `30/60 (1,273)` 跃升至 **`34/60 PASS (2,292/4,268 子测)`**）。
   - `src/layout/taffy_driver.cp` + `src/layout/moli_adapter.cp`：补全表内元素（`tr`/`td`/`tbody`）`position: relative` 偏移投影与 `ma_sanitizeCoord` 坐标钳位防护（`test_moli_layout_integration.cp` **5/5 PASS**，`prev_fail_css_position` 从 `25/102` 跃升至 **`31/102 PASS`**, 1.53s）。
+
+- **[2026-12-04 Phase 1098]** 选择器非 ASCII 标识符/`has(:scope)` 修复 + `cssom`/`css-masking`/`css-multicol` 全量零 CDP 摸底：
+  - `src/js/shim/{selector,element/element,parser}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：放行非 ASCII UTF-8 CSS 标识符与转义，`Element.closest` 透传显式 `:scope` 至 `:has()`（`Element.closest(":has(> :scope)")` **PASS**，`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程全量摸底：`/css/css-multicol/` **32/32 (197/197) 100% PASS**（9.96s）、`/css/cssom/` **72/117 PASS**（291/410 子测，定位 `CSSRule` 常量/`disabled`/`cssRules`/超时的 15+ 个靶标）、`/css/css-masking/` **52/154 PASS**（421/525 子测）。

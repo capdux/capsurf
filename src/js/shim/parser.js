@@ -1190,9 +1190,19 @@ ParsedElement.prototype.closest = function (sel) {
   if (typeof validateSelector === "function") {
     sel = validateSelector(sel);
   }
+  if (typeof stripPseudoElementSelectors === "function") {
+    sel = stripPseudoElementSelectors(String(sel));
+    if (!sel) return null;
+  }
+  const s = String(sel).trim();
+  const useScopeMatch = typeof matchesElementSelector === "function" && /:scope(?![a-zA-Z0-9_-]|[^\x00-\x7f])/i.test(s);
   let curr = this;
   while (curr && curr.nodeType === ELEMENT_NODE) {
-    if (curr.matches(sel)) return curr;
+    if (useScopeMatch) {
+      if (matchesElementSelector(curr, s, this, true)) return curr;
+    } else if (curr.matches(s)) {
+      return curr;
+    }
     curr = curr.parentElement || curr.parentNode;
   }
   return null;

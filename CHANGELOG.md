@@ -5452,3 +5452,7 @@
 ## [Phase 1097] ParsedElement 选择器校验 + NodeList 原型链化 + 表内 relative 投影 (dom/nodes 34/60, css-position 31/102)
 - `src/js/shim/{parser,selector,collections}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ParsedElement` 校验 + `NodeList.prototype.length` 原型链化（`dom/nodes` **34/60, 2,292/4,268 子测**）。
 - `src/layout/{taffy_driver,moli_adapter}.cp`: 表内元素 `position: relative` 偏移投影与坐标防越界（`css-position` **31/102 PASS**, 1.53s）。
+
+## [Phase 1098] 选择器非 ASCII/:has(:scope) 修复 + css-multicol(32/32)/cssom(72/117) 摸底
+- `src/js/shim/{selector,element/element,parser}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 非 ASCII 标识符放行 + `:has(> :scope)` 透传。
+- 零 CDP 摸底：`/css/css-multicol/` **32/32 (100%)**、`/css/cssom/` **72/117**、`/css/css-masking/` **52/154**。
