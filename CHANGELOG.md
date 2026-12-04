@@ -5666,3 +5666,7 @@
 
 ## [Phase 1150] css-masking/parsing 28/28 (100%, 第 31 个全绿目录) + css-nesting 摸底
 - `test/stats.md`: 新增第 31 个 100% 全绿目录 `/css/css-masking/parsing/` (**28/28, 474/474**) 与 `/css/css-nesting/` (**10/45, 49/134**)。
+
+## [Phase 1151] css-ui 43/47 + css-display 44/52 (display-contents-details-001 & inheritance 100%)
+- `src/css/cascade.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `caret-color` 多值 `auto`、`cursor` 渐变、`display: initial -> inline`、`Display.inlineGrid()` 与闭合 `<details>` 后置隐藏（`/css/css-ui/` **43/47**, `/css/css-display/` **44/52**）。
+- `test/stats.md`: 同步更新 `/css/css-ui/` 与 `/css/css-display/` 最新实测。

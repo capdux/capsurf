@@ -19107,6 +19107,7 @@
       "orphans", "quotes", "widows"
     ]);
     const _STD_INITIAL_VALUES = {
+      "display": "inline",
       "border-spacing": "0px",
       "text-indent": "0px",
       "margin": "0px",
@@ -21957,6 +21958,15 @@
       if (/^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(val.trim())) {
         return serializeComputedGradient(val);
       }
+      if (k === "cursor" && /(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(val)) {
+        const parts = splitTopLevelComma(val);
+        if (parts && parts.length > 0) {
+          return parts.map((p) => {
+            const pt = p.trim();
+            return /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(pt) ? serializeComputedGradient(pt) : pt;
+          }).join(", ");
+        }
+      }
       if ((k === "box-shadow" || k === "text-shadow") && val.trim().toLowerCase() !== "none") {
         const layers = splitTopLevelComma(val);
         if (layers && layers.length > 0) {
@@ -21987,9 +21997,10 @@
           k === "grid-row-start" || k === "grid-row-end" || k === "grid-column-start" || k === "grid-column-end" ||
           k === "grid-row" || k === "grid-column" || k === "grid-area") return val;
       if (MULTI_COLOR_PROPS.has(k)) {
+        if (k === "caret-color" && val.trim().toLowerCase() === "auto") return "auto";
         return splitCssTokens(val).map((t) => {
           const tl = t.trim().toLowerCase();
-          if (tl === "currentcolor") return curColor || "rgb(0, 0, 0)";
+          if (tl === "currentcolor" || (k === "caret-color" && tl === "auto")) return curColor || "rgb(0, 0, 0)";
           if (/\bfrom\s+/i.test(t)) return resolveRelativeColor(t, curColor || "rgb(0, 0, 0)");
           return normalizeCssColor(t);
         }).join(" ");

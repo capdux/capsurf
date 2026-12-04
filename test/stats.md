@@ -1,10 +1,10 @@
 # CapSurf 测试计划与测试结果统计总表 (`test/stats.md`)
 
-> 更新时间：2026-12-05 07:28（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
+> 更新时间：2026-12-05 07:35（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
 
 ---
 
-## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1150）
+## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1151）
 
 ### 0.1 已达 100% 全绿 WPT 目录 / 专题（31 个，已通过目录不再重复测试）
 
@@ -55,9 +55,9 @@
 | `/css/css-counter-styles/` (11 全量) | **10/11 (117/118, 90.9%)** | 仅余 `idlharness.html` (`WebIDL2 is not defined`) |
 | `/css/css-flexbox/` (261 全量) | **233/261 (556/666, 89.3%)** | 浮点舍入 / 剩余布局项 |
 | `/css/filter-effects/` (164 全量) | **148/164 (502/518, 90.2%)** | Phase 1146 修复 `filter` `calc()`/`sign()`（`filter-sign-function` 3/3、`filter-computed` 83/83）；余 `backdrop-filter` 合成(9) / `filter` reftest(6) / `WebIDL2`(1) |
-| `/css/css-ui/` (45 非超时含 query) | **40/45 (535/725, 88.9%)** | `outline-color` / `cursor` 规范差异 |
+| `/css/css-ui/` (47 非超时含 query) | **43/47 (748/772, 91.5%)** | Phase 1151 修复 `caret-color` 多值 `auto`（+1/+1）；余 `outline: invert`/上游拼写等 4 项 |
 | `/css/css-masking/clip-path/` (61 全量) | **53/61 (143/159, 86.9%)** | `shape()` / SVG `backdrop-filter` / AA 容差 |
-| `/css/css-display/` (52 全量) | **42/52 (380/572, Debug)** / **43/52 (Release)** | `display: contents` 小像素 Reftest 差异 |
+| `/css/css-display/` (52 全量) | **44/52 (386/572, 84.6%)** | Phase 1151 修复 `<details>` 规则后置隐藏、`inlineGrid()` 与 `display: initial` -> `inline`（+2 文件） |
 | `/css/css-conditional/` (135 全量) | **104/135 (1,779/1,835, 77.0%)** | `@supports` / `@container` 求值 |
 | `/css/css-text/` (121 非超时) | **91/121 (827/1,093, 75.2%)** | `i18n` 日/中/德禁则换行 |
 | `/css/selectors/` (57 非超时) | **41/57 (562/599, 71.9%)** | `:dir()` 动态重排 / `invalidation/` |

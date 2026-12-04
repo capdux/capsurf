@@ -9270,3 +9270,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-05 Phase 1150]** `/css/css-masking/parsing/` **28/28 (100%, 第 31 个全绿目录)** + `/css/css-nesting/` **10/45** 摸底：
   - 零 CDP 实测：`/css/css-masking/parsing/` **28/28 PASS (100%, 474/474 子测, 13.9s)**，`/css/css-nesting/` **10/45 PASS (22.2%, 49/134 子测, 14.5s)**；同步定位 `dir-shadow-34`（`<span dir="auto"><slot></slot></span>`）与 `dir-shadow-01` 在 Moli 下的同源 `+5896px` 渲染差异；更新 `test/stats.md`。
+
+- **[2026-12-05 Phase 1151]** `/css/css-ui/` **43/47 (91.5%)** + `/css/css-display/` **44/52 (84.6%)**：
+  - `src/css/cascade.cp`、`src/js/shim/cssom.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `caret-color` 多值 `auto`、`cursor` 渐变序列化、`_STD_INITIAL_VALUES["display"]="inline"`、`cascade.cp` `display: initial/unset -> inline`、`Display.inlineGrid()` 与闭合 `<details>` 规则后置隐藏（`cpc brief` 0 违例，`test_js_dom` **9/9**、`test_moli_layout_integration` **7/7**）；`/css/css-ui/` 升至 **43/47 (748/772)**，`/css/css-display/` 升至 **44/52 (386/572)**（`display-contents-details-001` 与 `inheritance.html` 全绿）。
