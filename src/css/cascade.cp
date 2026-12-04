@@ -1710,8 +1710,24 @@ pub const PROP_OVERFLOW_WRAP: usize = 117;
 pub const PROP_TEXT_TRANSFORM: usize = 118;
 pub const PROP_OVERFLOW_BLOCK: usize = 119;
 pub const PROP_OVERFLOW_INLINE: usize = 120;
+fn isPureCustomIdent(s: []const u8): bool {
+    if (s.len == 0 || std.ascii.eqlIgnoreCase(s, "auto") || std.ascii.eqlIgnoreCase(s, "span")) return false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c == ' ' || c == '\t' || c == '/' || c == '(' || c == ')') return false;
+    }
+    if ((std.fmt.parseInt(i32, s, 10) catch null) != null) return false;
+    return true;
+}
+
 pub const PROP_GRID_ROW_SPAN: usize = 121;
-pub const TOTAL_PROP_SLOTS: usize = 122;
+pub const PROP_GRID_TEMPLATE_AREAS: usize = 122;
+pub const PROP_GRID_AUTO_COLS: usize = 123;
+pub const PROP_GRID_AUTO_ROWS: usize = 124;
+pub const PROP_GRID_AREA: usize = 125;
+pub const PROP_GRID_AUTO_FLOW: usize = 126;
+pub const TOTAL_PROP_SLOTS: usize = 127;
 
 pub enum ObjectViewBoxKind {
     None,
@@ -2906,14 +2922,31 @@ pub struct ComputedStyle {
     grid_col_track_count: u32 = 0;
     grid_row_tracks: [16]LengthPercentageOrAuto = [LengthPercentageOrAuto.autoVal(); 16];
     grid_row_track_count: u32 = 0;
-    grid_template_columns_buf: [192]u8 = [0; 192];
+    grid_template_columns_buf: [256]u8 = [0; 256];
     grid_template_columns_len: u16 = 0;
-    grid_template_rows_buf: [192]u8 = [0; 192];
+    grid_template_rows_buf: [256]u8 = [0; 256];
     grid_template_rows_len: u16 = 0;
+    grid_template_areas_buf: [256]u8 = [0; 256];
+    grid_template_areas_len: u16 = 0;
+    grid_auto_columns_buf: [64]u8 = [0; 64];
+    grid_auto_columns_len: u8 = 0;
+    grid_auto_rows_buf: [64]u8 = [0; 64];
+    grid_auto_rows_len: u8 = 0;
+    grid_auto_flow: u8 = 0;
     grid_col_start: i32 = 0;
     grid_col_end: i32 = 0;
     grid_row_start: i32 = 0;
     grid_row_end: i32 = 0;
+    grid_col_start_raw_buf: [48]u8 = [0; 48];
+    grid_col_start_raw_len: u8 = 0;
+    grid_col_end_raw_buf: [48]u8 = [0; 48];
+    grid_col_end_raw_len: u8 = 0;
+    grid_row_start_raw_buf: [48]u8 = [0; 48];
+    grid_row_start_raw_len: u8 = 0;
+    grid_row_end_raw_buf: [48]u8 = [0; 48];
+    grid_row_end_raw_len: u8 = 0;
+    grid_area_raw_buf: [64]u8 = [0; 64];
+    grid_area_raw_len: u8 = 0;
 
     font_size_px: f32 = 16.0;
     line_height_px: f32 = 0.0;
@@ -3197,6 +3230,101 @@ pub struct ComputedStyle {
         const n = @min(trimmed.len, _.grid_template_rows_buf.len);
         @memcpy(_.grid_template_rows_buf[0..n], trimmed[0..n]);
         _.grid_template_rows_len = @intCast(n);
+    }
+
+    fn gridTemplateAreasStr(): []const u8 {
+        if (_.grid_template_areas_len == 0) return "";
+        return _.grid_template_areas_buf[0.._.grid_template_areas_len];
+    }
+
+    fn setGridTemplateAreas(*_, raw: []const u8) {
+        const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+        if (trimmed.len == 0 || std.ascii.eqlIgnoreCase(trimmed, "none")) {
+            _.grid_template_areas_len = 0;
+            return;
+        }
+        const n = @min(trimmed.len, _.grid_template_areas_buf.len);
+        @memcpy(_.grid_template_areas_buf[0..n], trimmed[0..n]);
+        _.grid_template_areas_len = @intCast(n);
+    }
+
+    fn gridAutoColumnsStr(): []const u8 {
+        if (_.grid_auto_columns_len == 0) return "";
+        return _.grid_auto_columns_buf[0.._.grid_auto_columns_len];
+    }
+
+    fn setGridAutoColumns(*_, raw: []const u8) {
+        const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+        if (trimmed.len == 0 || std.ascii.eqlIgnoreCase(trimmed, "auto")) {
+            _.grid_auto_columns_len = 0;
+            return;
+        }
+        const n = @min(trimmed.len, _.grid_auto_columns_buf.len);
+        @memcpy(_.grid_auto_columns_buf[0..n], trimmed[0..n]);
+        _.grid_auto_columns_len = @intCast(n);
+    }
+
+    fn gridAutoRowsStr(): []const u8 {
+        if (_.grid_auto_rows_len == 0) return "";
+        return _.grid_auto_rows_buf[0.._.grid_auto_rows_len];
+    }
+
+    fn setGridAutoRows(*_, raw: []const u8) {
+        const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+        if (trimmed.len == 0 || std.ascii.eqlIgnoreCase(trimmed, "auto")) {
+            _.grid_auto_rows_len = 0;
+            return;
+        }
+        const n = @min(trimmed.len, _.grid_auto_rows_buf.len);
+        @memcpy(_.grid_auto_rows_buf[0..n], trimmed[0..n]);
+        _.grid_auto_rows_len = @intCast(n);
+    }
+
+    fn gridColStartRawStr(): []const u8 {
+        if (_.grid_col_start_raw_len == 0) return "";
+        return _.grid_col_start_raw_buf[0.._.grid_col_start_raw_len];
+    }
+
+    fn gridColEndRawStr(): []const u8 {
+        if (_.grid_col_end_raw_len == 0) return "";
+        return _.grid_col_end_raw_buf[0.._.grid_col_end_raw_len];
+    }
+
+    fn gridRowStartRawStr(): []const u8 {
+        if (_.grid_row_start_raw_len == 0) return "";
+        return _.grid_row_start_raw_buf[0.._.grid_row_start_raw_len];
+    }
+
+    fn gridRowEndRawStr(): []const u8 {
+        if (_.grid_row_end_raw_len == 0) return "";
+        return _.grid_row_end_raw_buf[0.._.grid_row_end_raw_len];
+    }
+
+    fn gridAreaRawStr(): []const u8 {
+        if (_.grid_area_raw_len == 0) return "";
+        return _.grid_area_raw_buf[0.._.grid_area_raw_len];
+    }
+
+    static fn setGridLineRaw(buf: *[48]u8, len_out: *u8, raw: []const u8) {
+        const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+        if (trimmed.len == 0 || std.ascii.eqlIgnoreCase(trimmed, "auto")) {
+            len_out.* = 0;
+            return;
+        }
+        const n = @min(trimmed.len, 48);
+        @memcpy(buf[0..n], trimmed[0..n]);
+        len_out.* = @intCast(n);
+    }
+
+    fn setGridAreaRaw(*_, raw: []const u8) {
+        const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+        if (trimmed.len == 0 || std.ascii.eqlIgnoreCase(trimmed, "auto")) {
+            _.grid_area_raw_len = 0;
+            return;
+        }
+        const n = @min(trimmed.len, _.grid_area_raw_buf.len);
+        @memcpy(_.grid_area_raw_buf[0..n], trimmed[0..n]);
+        _.grid_area_raw_len = @intCast(n);
     }
 
     fn resolvedOverflowX(): OverflowMode {
@@ -5762,11 +5890,58 @@ pub struct ComputedStyle {
             return;
         }
 
+        // Grid template areas (`grid-template-areas: "a b" "c d"`)
+        if (std.ascii.eqlIgnoreCase(name, "grid-template-areas")) {
+            if (_.tryClaimSlot(PROP_GRID_TEMPLATE_AREAS, weight)) {
+                _.setGridTemplateAreas(val);
+            }
+            return;
+        }
+
+        // Grid auto columns (`grid-auto-columns: 10px` / `minmax(...)`)
+        if (std.ascii.eqlIgnoreCase(name, "grid-auto-columns")) {
+            if (_.tryClaimSlot(PROP_GRID_AUTO_COLS, weight)) {
+                _.setGridAutoColumns(val);
+            }
+            return;
+        }
+
+        // Grid auto rows (`grid-auto-rows: 10px` / `minmax(...)`)
+        if (std.ascii.eqlIgnoreCase(name, "grid-auto-rows")) {
+            if (_.tryClaimSlot(PROP_GRID_AUTO_ROWS, weight)) {
+                _.setGridAutoRows(val);
+            }
+            return;
+        }
+
+        // Grid auto flow (`row`, `column`, `row dense`, `column dense`, `dense`)
+        if (std.ascii.eqlIgnoreCase(name, "grid-auto-flow")) {
+            if (_.tryClaimSlot(PROP_GRID_AUTO_FLOW, weight)) {
+                let has_col: bool = false;
+                let has_dense: bool = false;
+                let it = std.mem.tokenizeAny(u8, val, " \t\r\n");
+                while (tok := it.next()) {
+                    if (std.ascii.eqlIgnoreCase(tok, "column")) has_col = true;
+                    if (std.ascii.eqlIgnoreCase(tok, "dense")) has_dense = true;
+                }
+                if (has_col) {
+                    _.grid_auto_flow = if (has_dense) 3 else 1;
+                } else {
+                    _.grid_auto_flow = if (has_dense) 2 else 0;
+                }
+            }
+            return;
+        }
+
         // Grid template rows (e.g. `40px 40px` or `repeat(2, 40px)`)
         if (std.ascii.eqlIgnoreCase(name, "grid-template-rows")) {
             const trimmed = std.mem.trim(u8, val, " \t\r\n");
             if (_.tryClaimSlot(PROP_GRID_ROWS, weight)) {
                 _.setGridTemplateRows(trimmed);
+                if (std.ascii.eqlIgnoreCase(trimmed, "none") || trimmed.len == 0) {
+                    _.grid_row_track_count = 0;
+                    return;
+                }
                 if (std.ascii.startsWithIgnoreCase(trimmed, "repeat(")) {
                     if (comma_idx := std.mem.indexOfScalar(u8, trimmed, ',')) {
                         const cnt_str = std.mem.trim(u8, trimmed[7..comma_idx], " \t");
@@ -5811,6 +5986,14 @@ pub struct ComputedStyle {
         // Grid template columns (e.g. `repeat(3, 1fr)` or `100px 200px`)
         if (std.ascii.eqlIgnoreCase(name, "grid-template-columns")) {
             const trimmed = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(trimmed, "none") || trimmed.len == 0) {
+                if (_.tryClaimSlot(PROP_GRID_COLS, weight)) {
+                    _.setGridTemplateColumns("none");
+                    _.grid_cols = 1;
+                    _.grid_col_track_count = 0;
+                }
+                return;
+            }
             if (std.ascii.startsWithIgnoreCase(trimmed, "repeat(")) {
                 if (comma_idx := std.mem.indexOfScalar(u8, trimmed, ',')) {
                     const cnt_str = std.mem.trim(u8, trimmed[7..comma_idx], " \t");
@@ -5865,7 +6048,7 @@ pub struct ComputedStyle {
             return;
         }
 
-        // Grid area shorthand (`grid-area: row-start / col-start / row-end / col-end`)
+        // Grid area shorthand (`grid-area: <area-name>` or `row-start / col-start / row-end / col-end`)
         if (std.ascii.eqlIgnoreCase(name, "grid-area")) {
             let parts: [4][]const u8 = [""; 4];
             let pcount: usize = 0;
@@ -5876,28 +6059,37 @@ pub struct ComputedStyle {
                     pcount += 1;
                 }
             }
+            if (pcount == 1) {
+                if (_.tryClaimSlot(PROP_GRID_AREA, weight)) {
+                    _.setGridAreaRaw(parts[0]);
+                }
+            } else {
+                if (_.tryClaimSlot(PROP_GRID_AREA, weight)) {
+                    _.setGridAreaRaw("");
+                }
+            }
             if (pcount >= 1) {
-                const n = std.fmt.parseInt(i32, parts[0], 10) catch 0;
-                if (n > 0 && _.tryClaimSlot(PROP_GRID_ROW_START, weight)) {
-                    _.grid_row_start = n;
+                if (_.tryClaimSlot(PROP_GRID_ROW_START, weight)) {
+                    ComputedStyle.setGridLineRaw(&_.grid_row_start_raw_buf, &_.grid_row_start_raw_len, parts[0]);
+                    _.grid_row_start = std.fmt.parseInt(i32, parts[0], 10) catch 0;
                 }
             }
             if (pcount >= 2) {
-                const n = std.fmt.parseInt(i32, parts[1], 10) catch 0;
-                if (n > 0 && _.tryClaimSlot(PROP_GRID_COL_START, weight)) {
-                    _.grid_col_start = n;
+                if (_.tryClaimSlot(PROP_GRID_COL_START, weight)) {
+                    ComputedStyle.setGridLineRaw(&_.grid_col_start_raw_buf, &_.grid_col_start_raw_len, parts[1]);
+                    _.grid_col_start = std.fmt.parseInt(i32, parts[1], 10) catch 0;
                 }
             }
             if (pcount >= 3) {
-                const n = std.fmt.parseInt(i32, parts[2], 10) catch 0;
-                if (n > 0 && _.tryClaimSlot(PROP_GRID_ROW_END, weight)) {
-                    _.grid_row_end = n;
+                if (_.tryClaimSlot(PROP_GRID_ROW_END, weight)) {
+                    ComputedStyle.setGridLineRaw(&_.grid_row_end_raw_buf, &_.grid_row_end_raw_len, parts[2]);
+                    _.grid_row_end = std.fmt.parseInt(i32, parts[2], 10) catch 0;
                 }
             }
             if (pcount >= 4) {
-                const n = std.fmt.parseInt(i32, parts[3], 10) catch 0;
-                if (n > 0 && _.tryClaimSlot(PROP_GRID_COL_END, weight)) {
-                    _.grid_col_end = n;
+                if (_.tryClaimSlot(PROP_GRID_COL_END, weight)) {
+                    ComputedStyle.setGridLineRaw(&_.grid_col_end_raw_buf, &_.grid_col_end_raw_len, parts[3]);
+                    _.grid_col_end = std.fmt.parseInt(i32, parts[3], 10) catch 0;
                 }
             }
             return;
@@ -5906,74 +6098,132 @@ pub struct ComputedStyle {
         // Grid row placement (`grid-row`, `grid-row-start`, `grid-row-end`)
         if (std.ascii.eqlIgnoreCase(name, "grid-row") || std.ascii.eqlIgnoreCase(name, "grid-row-start") || std.ascii.eqlIgnoreCase(name, "grid-row-end")) {
             const trimmed = std.mem.trim(u8, val, " \t\r\n");
-            if (span_idx := std.mem.indexOf(u8, trimmed, "span")) {
-                let pos = span_idx + 4;
-                while (pos < trimmed.len && (trimmed[pos] == ' ' || trimmed[pos] == '\t')) : (pos += 1) {}
-                const num_start = pos;
-                while (pos < trimmed.len && std.ascii.isDigit(trimmed[pos])) : (pos += 1) {}
-                if (pos > num_start) {
-                    const span_cnt = std.fmt.parseInt(u32, trimmed[num_start..pos], 10) catch 1;
-                    if (_.tryClaimSlot(PROP_GRID_ROW_SPAN, weight)) {
-                        _.grid_row_span = if (span_cnt > 0) span_cnt else 1;
+            if (std.ascii.eqlIgnoreCase(name, "grid-row")) {
+                if (slash_idx := std.mem.indexOfScalar(u8, trimmed, '/')) {
+                    const s1 = std.mem.trim(u8, trimmed[0..slash_idx], " \t");
+                    const s2 = std.mem.trim(u8, trimmed[slash_idx + 1 ..], " \t");
+                    if (_.tryClaimSlot(PROP_GRID_ROW_START, weight)) {
+                        ComputedStyle.setGridLineRaw(&_.grid_row_start_raw_buf, &_.grid_row_start_raw_len, s1);
+                        _.grid_row_start = std.fmt.parseInt(i32, s1, 10) catch 0;
+                    }
+                    if (_.tryClaimSlot(PROP_GRID_ROW_END, weight)) {
+                        ComputedStyle.setGridLineRaw(&_.grid_row_end_raw_buf, &_.grid_row_end_raw_len, s2);
+                        _.grid_row_end = std.fmt.parseInt(i32, s2, 10) catch 0;
+                    }
+                } else {
+                    if (_.tryClaimSlot(PROP_GRID_ROW_START, weight)) {
+                        ComputedStyle.setGridLineRaw(&_.grid_row_start_raw_buf, &_.grid_row_start_raw_len, trimmed);
+                        _.grid_row_start = std.fmt.parseInt(i32, trimmed, 10) catch 0;
+                        if (span_idx := std.mem.indexOf(u8, trimmed, "span")) {
+                            let pos = span_idx + 4;
+                            while (pos < trimmed.len && (trimmed[pos] == ' ' || trimmed[pos] == '\t')) : (pos += 1) {}
+                            const num_start = pos;
+                            while (pos < trimmed.len && std.ascii.isDigit(trimmed[pos])) : (pos += 1) {}
+                            if (pos > num_start) {
+                                const span_cnt = std.fmt.parseInt(u32, trimmed[num_start..pos], 10) catch 1;
+                                if (_.tryClaimSlot(PROP_GRID_ROW_SPAN, weight)) {
+                                    _.grid_row_span = if (span_cnt > 0) span_cnt else 1;
+                                }
+                            }
+                        }
+                    }
+                    if (_.tryClaimSlot(PROP_GRID_ROW_END, weight)) {
+                        const is_ident = isPureCustomIdent(trimmed);
+                        ComputedStyle.setGridLineRaw(&_.grid_row_end_raw_buf, &_.grid_row_end_raw_len, if (is_ident) trimmed else "");
+                        _.grid_row_end = 0;
                     }
                 }
-            } else if (slash_idx := std.mem.indexOfScalar(u8, trimmed, '/')) {
-                const s1 = std.mem.trim(u8, trimmed[0..slash_idx], " \t");
-                const s2 = std.mem.trim(u8, trimmed[slash_idx + 1 ..], " \t");
-                const n1 = std.fmt.parseInt(i32, s1, 10) catch 0;
-                const n2 = std.fmt.parseInt(i32, s2, 10) catch 0;
-                if (n1 > 0 && _.tryClaimSlot(PROP_GRID_ROW_START, weight)) _.grid_row_start = n1;
-                if (n2 > 0 && _.tryClaimSlot(PROP_GRID_ROW_END, weight)) _.grid_row_end = n2;
+            } else if (std.ascii.eqlIgnoreCase(name, "grid-row-end")) {
+                if (_.tryClaimSlot(PROP_GRID_ROW_END, weight)) {
+                    ComputedStyle.setGridLineRaw(&_.grid_row_end_raw_buf, &_.grid_row_end_raw_len, trimmed);
+                    _.grid_row_end = std.fmt.parseInt(i32, trimmed, 10) catch 0;
+                }
             } else {
-                const n = std.fmt.parseInt(i32, trimmed, 10) catch 0;
-                if (n > 0) {
-                    if (std.ascii.eqlIgnoreCase(name, "grid-row-end")) {
-                        if (_.tryClaimSlot(PROP_GRID_ROW_END, weight)) _.grid_row_end = n;
-                    } else {
-                        if (_.tryClaimSlot(PROP_GRID_ROW_START, weight)) _.grid_row_start = n;
+                if (_.tryClaimSlot(PROP_GRID_ROW_START, weight)) {
+                    ComputedStyle.setGridLineRaw(&_.grid_row_start_raw_buf, &_.grid_row_start_raw_len, trimmed);
+                    _.grid_row_start = std.fmt.parseInt(i32, trimmed, 10) catch 0;
+                    if (span_idx := std.mem.indexOf(u8, trimmed, "span")) {
+                        let pos = span_idx + 4;
+                        while (pos < trimmed.len && (trimmed[pos] == ' ' || trimmed[pos] == '\t')) : (pos += 1) {}
+                        const num_start = pos;
+                        while (pos < trimmed.len && std.ascii.isDigit(trimmed[pos])) : (pos += 1) {}
+                        if (pos > num_start) {
+                            const span_cnt = std.fmt.parseInt(u32, trimmed[num_start..pos], 10) catch 1;
+                            if (_.tryClaimSlot(PROP_GRID_ROW_SPAN, weight)) {
+                                _.grid_row_span = if (span_cnt > 0) span_cnt else 1;
+                            }
+                        }
                     }
                 }
             }
             return;
         }
 
-        // Grid column placement (e.g. `grid-column: span 6` or `grid-column: 1 / 7`)
+        // Grid column placement (e.g. `grid-column: span 6` or `grid-column: 1 / -1` or `grid-column: C`)
         if (std.ascii.eqlIgnoreCase(name, "grid-column") || std.ascii.eqlIgnoreCase(name, "grid-column-start") || std.ascii.eqlIgnoreCase(name, "grid-column-end")) {
             const trimmed = std.mem.trim(u8, val, " \t\r\n");
-            if (span_idx := std.mem.indexOf(u8, trimmed, "span")) {
-                let pos = span_idx + 4;
-                while (pos < trimmed.len && (trimmed[pos] == ' ' || trimmed[pos] == '\t')) : (pos += 1) {}
-                const num_start = pos;
-                while (pos < trimmed.len && std.ascii.isDigit(trimmed[pos])) : (pos += 1) {}
-                if (pos > num_start) {
-                    const span_cnt = std.fmt.parseInt(u32, trimmed[num_start..pos], 10) catch 1;
-                    if (_.tryClaimSlot(PROP_GRID_COL_SPAN, weight)) {
-                        _.grid_col_span = if (span_cnt > 0) span_cnt else 1;
+            if (std.ascii.eqlIgnoreCase(name, "grid-column")) {
+                if (slash_idx := std.mem.indexOfScalar(u8, trimmed, '/')) {
+                    const s1 = std.mem.trim(u8, trimmed[0..slash_idx], " \t");
+                    const s2 = std.mem.trim(u8, trimmed[slash_idx + 1 ..], " \t");
+                    const n1 = std.fmt.parseInt(i32, s1, 10) catch 0;
+                    const n2 = std.fmt.parseInt(i32, s2, 10) catch 0;
+                    if (_.tryClaimSlot(PROP_GRID_COL_START, weight)) {
+                        ComputedStyle.setGridLineRaw(&_.grid_col_start_raw_buf, &_.grid_col_start_raw_len, s1);
+                        _.grid_col_start = n1;
+                    }
+                    if (_.tryClaimSlot(PROP_GRID_COL_END, weight)) {
+                        ComputedStyle.setGridLineRaw(&_.grid_col_end_raw_buf, &_.grid_col_end_raw_len, s2);
+                        _.grid_col_end = n2;
+                    }
+                    if (n2 > n1 && n1 > 0) {
+                        if (_.tryClaimSlot(PROP_GRID_COL_SPAN, weight)) {
+                            _.grid_col_span = @intCast(n2 - n1);
+                        }
+                    }
+                } else {
+                    if (_.tryClaimSlot(PROP_GRID_COL_START, weight)) {
+                        ComputedStyle.setGridLineRaw(&_.grid_col_start_raw_buf, &_.grid_col_start_raw_len, trimmed);
+                        _.grid_col_start = std.fmt.parseInt(i32, trimmed, 10) catch 0;
+                        if (span_idx := std.mem.indexOf(u8, trimmed, "span")) {
+                            let pos = span_idx + 4;
+                            while (pos < trimmed.len && (trimmed[pos] == ' ' || trimmed[pos] == '\t')) : (pos += 1) {}
+                            const num_start = pos;
+                            while (pos < trimmed.len && std.ascii.isDigit(trimmed[pos])) : (pos += 1) {}
+                            if (pos > num_start) {
+                                const span_cnt = std.fmt.parseInt(u32, trimmed[num_start..pos], 10) catch 1;
+                                if (_.tryClaimSlot(PROP_GRID_COL_SPAN, weight)) {
+                                    _.grid_col_span = if (span_cnt > 0) span_cnt else 1;
+                                }
+                            }
+                        }
+                    }
+                    if (_.tryClaimSlot(PROP_GRID_COL_END, weight)) {
+                        const is_ident = isPureCustomIdent(trimmed);
+                        ComputedStyle.setGridLineRaw(&_.grid_col_end_raw_buf, &_.grid_col_end_raw_len, if (is_ident) trimmed else "");
+                        _.grid_col_end = 0;
                     }
                 }
-            } else if (slash_idx := std.mem.indexOfScalar(u8, trimmed, '/')) {
-                const s1 = std.mem.trim(u8, trimmed[0..slash_idx], " \t");
-                const s2 = std.mem.trim(u8, trimmed[slash_idx + 1 ..], " \t");
-                const n1 = std.fmt.parseInt(u32, s1, 10) catch 0;
-                const n2 = std.fmt.parseInt(u32, s2, 10) catch 0;
-                if (n1 > 0 && _.tryClaimSlot(PROP_GRID_COL_START, weight)) {
-                    _.grid_col_start = @intCast(n1);
-                }
-                if (n2 > 0 && _.tryClaimSlot(PROP_GRID_COL_END, weight)) {
-                    _.grid_col_end = @intCast(n2);
-                }
-                if (n2 > n1 && n1 > 0) {
-                    if (_.tryClaimSlot(PROP_GRID_COL_SPAN, weight)) {
-                        _.grid_col_span = n2 - n1;
-                    }
+            } else if (std.ascii.eqlIgnoreCase(name, "grid-column-end")) {
+                if (_.tryClaimSlot(PROP_GRID_COL_END, weight)) {
+                    ComputedStyle.setGridLineRaw(&_.grid_col_end_raw_buf, &_.grid_col_end_raw_len, trimmed);
+                    _.grid_col_end = std.fmt.parseInt(i32, trimmed, 10) catch 0;
                 }
             } else {
-                const n = std.fmt.parseInt(i32, trimmed, 10) catch 0;
-                if (n > 0) {
-                    if (std.ascii.eqlIgnoreCase(name, "grid-column-end")) {
-                        if (_.tryClaimSlot(PROP_GRID_COL_END, weight)) _.grid_col_end = n;
-                    } else {
-                        if (_.tryClaimSlot(PROP_GRID_COL_START, weight)) _.grid_col_start = n;
+                if (_.tryClaimSlot(PROP_GRID_COL_START, weight)) {
+                    ComputedStyle.setGridLineRaw(&_.grid_col_start_raw_buf, &_.grid_col_start_raw_len, trimmed);
+                    _.grid_col_start = std.fmt.parseInt(i32, trimmed, 10) catch 0;
+                    if (span_idx := std.mem.indexOf(u8, trimmed, "span")) {
+                        let pos = span_idx + 4;
+                        while (pos < trimmed.len && (trimmed[pos] == ' ' || trimmed[pos] == '\t')) : (pos += 1) {}
+                        const num_start = pos;
+                        while (pos < trimmed.len && std.ascii.isDigit(trimmed[pos])) : (pos += 1) {}
+                        if (pos > num_start) {
+                            const span_cnt = std.fmt.parseInt(u32, trimmed[num_start..pos], 10) catch 1;
+                            if (_.tryClaimSlot(PROP_GRID_COL_SPAN, weight)) {
+                                _.grid_col_span = if (span_cnt > 0) span_cnt else 1;
+                            }
+                        }
                     }
                 }
             }

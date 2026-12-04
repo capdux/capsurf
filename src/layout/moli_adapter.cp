@@ -722,6 +722,12 @@ pub fn computeMoliProjectedBoxes(
             owned_grid_strs.append(allocator, row_s)?;
             cv.grid_extra.grid_template_rows_raw = row_s;
         }
+        cv.grid_extra.grid_auto_flow = switch (cs.grid_auto_flow) {
+            1 => .Column,
+            2 => .RowDense,
+            3 => .ColumnDense,
+            else => .Row,
+        };
 
         stylo_styles[si] = cv;
         grid_placements[si] = MoliGridItemPlacement{
@@ -731,6 +737,14 @@ pub fn computeMoliProjectedBoxes(
             row_start: cs.grid_row_start,
             row_end: cs.grid_row_end,
             row_span: cs.grid_row_span,
+            col_start_raw: cs.gridColStartRawStr(),
+            col_end_raw: cs.gridColEndRawStr(),
+            row_start_raw: cs.gridRowStartRawStr(),
+            row_end_raw: cs.gridRowEndRawStr(),
+            grid_area_raw: cs.gridAreaRawStr(),
+            grid_template_areas_raw: cs.gridTemplateAreasStr(),
+            grid_auto_columns_raw: cs.gridAutoColumnsStr(),
+            grid_auto_rows_raw: cs.gridAutoRowsStr(),
             is_rtl: cs.direction == Direction.Rtl,
             align_items_kind: ma_parseAlignKind(cs.alignItemsStr()),
             align_self_kind: ma_parseAlignKind(cs.alignSelfStr()),

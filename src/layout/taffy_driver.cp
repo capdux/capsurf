@@ -54,6 +54,8 @@ const MAX_DRIVER_DEPTH: u32 = 256;
 struct OwnedGridSlices {
     track_slices: std.ArrayListUnmanaged([]taffy.TrackSizingFunction) = std.ArrayListUnmanaged([]taffy.TrackSizingFunction).empty,
     line_slices: std.ArrayListUnmanaged([]taffy.NamedGridLine) = std.ArrayListUnmanaged([]taffy.NamedGridLine).empty,
+    str_slices: std.ArrayListUnmanaged([]u8) = std.ArrayListUnmanaged([]u8).empty,
+    area_row_slices: std.ArrayListUnmanaged([][]const u8) = std.ArrayListUnmanaged([][]const u8).empty,
 
     fn deinit(*_, allocator: std.mem.Allocator) {
         let i: usize = 0;
@@ -67,6 +69,18 @@ struct OwnedGridSlices {
             allocator.free(_.line_slices.items[j]);
         }
         _.line_slices.deinit(allocator);
+
+        let k: usize = 0;
+        while (k < _.str_slices.items.len) : (k += 1) {
+            allocator.free(_.str_slices.items[k]);
+        }
+        _.str_slices.deinit(allocator);
+
+        let m: usize = 0;
+        while (m < _.area_row_slices.items.len) : (m += 1) {
+            allocator.free(_.area_row_slices.items[m]);
+        }
+        _.area_row_slices.deinit(allocator);
     }
 
     fn dupeTracks(*_, allocator: std.mem.Allocator, src: []const taffy.TrackSizingFunction): ([]const taffy.TrackSizingFunction)! {
@@ -80,6 +94,26 @@ struct OwnedGridSlices {
         const dup = allocator.dupe(taffy.NamedGridLine, src)?;
         errdefer allocator.free(dup);
         _.line_slices.append(allocator, dup)?;
+        return dup;
+    }
+
+    fn dupeStr(*_, allocator: std.mem.Allocator, src: []const u8): ([]const u8)! {
+        const dup = allocator.dupe(u8, src)?;
+        errdefer allocator.free(dup);
+        _.str_slices.append(allocator, dup)?;
+        return dup;
+    }
+
+    fn takeStr(*_, allocator: std.mem.Allocator, owned_str: []u8): ([]const u8)! {
+        errdefer allocator.free(owned_str);
+        _.str_slices.append(allocator, owned_str)?;
+        return owned_str;
+    }
+
+    fn dupeAreaRows(*_, allocator: std.mem.Allocator, src: []const []const u8): ([]const []const u8)! {
+        const dup = allocator.dupe([]const u8, src)?;
+        errdefer allocator.free(dup);
+        _.area_row_slices.append(allocator, dup)?;
         return dup;
     }
 }
@@ -166,6 +200,14 @@ pub struct MoliGridItemPlacement {
     row_start: i32 = 0,
     row_end: i32 = 0,
     row_span: u32 = 1,
+    col_start_raw: []const u8 = "",
+    col_end_raw: []const u8 = "",
+    row_start_raw: []const u8 = "",
+    row_end_raw: []const u8 = "",
+    grid_area_raw: []const u8 = "",
+    grid_template_areas_raw: []const u8 = "",
+    grid_auto_columns_raw: []const u8 = "",
+    grid_auto_rows_raw: []const u8 = "",
     is_rtl: bool = false,
     align_items_kind: MoliAlignKind = .Normal,
     align_self_kind: MoliAlignKind = .Auto,
@@ -431,18 +473,305 @@ fn td_parseFallbackGridTracks(
     return owned.dupeTracks(allocator, tmp.items) catch return null;
 }
 
-/// Parses CSS `grid-template-columns` or `grid-template-rows` raw string via `taffy.parseGridTemplateTracks`
-/// (with space-delimited fallback) and attaches heap-owned track/line-name slices to `style`.
+fn td_resolveTrackBound(kind: taffy.TrackSizingKind, val: f32, avail_inner: f32): f32? {
+    switch (kind) {
+        .Length => return val,
+        .Percent => return val * avail_inner,
+        else => return null,
+    }
+}
+
+fn td_resolveDefiniteTrackSize(tf: taffy.TrackSizingFunction, avail_inner: f32): f32? {
+    if (tf.kind == .MinMax) {
+        const max_px = td_resolveTrackBound(tf.max_kind, tf.max_value, avail_inner);
+        const min_px = td_resolveTrackBound(tf.min_kind, tf.min_value, avail_inner);
+        if (mx := max_px) {
+            if (mn := min_px) {
+                return if (mn > mx) mn else mx;
+            }
+            return mx;
+        }
+        return min_px;
+    }
+    return td_resolveTrackBound(tf.kind, tf.value, avail_inner);
+}
+
+fn td_findRepeatCall(s: []const u8, start: usize): usize? {
+    if (s.len < start + 7) return null;
+    let i: usize = start;
+    while (i + 7 <= s.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(s[i .. i + 7], "repeat(")) {
+            if (i == 0 || td_isAsciiSpace(s[i - 1]) || s[i - 1] == ']') {
+                return i;
+            }
+        }
+    }
+    return null;
+}
+
+fn td_mergeAdjacentLineNameBlocks(allocator: std.mem.Allocator, raw: []const u8, owned: *OwnedGridSlices): ([]const u8)! {
+    if (std.mem.indexOfScalar(u8, raw, ']') == null) return raw;
+    let out = std.ArrayListUnmanaged(u8).empty;
+    errdefer out.deinit(allocator);
+    let i: usize = 0;
+    let changed: bool = false;
+    while (i < raw.len) {
+        if (raw[i] == ']') {
+            let j: usize = i + 1;
+            while (j < raw.len && td_isAsciiSpace(raw[j])) : (j += 1) {}
+            if (j < raw.len && raw[j] == '[') {
+                out.append(allocator, ' ')?;
+                i = j + 1;
+                changed = true;
+                continue;
+            }
+        }
+        out.append(allocator, raw[i])?;
+        i += 1;
+    }
+    if (!changed) {
+        out.deinit(allocator);
+        return raw;
+    }
+    const owned_slice = out.toOwnedSlice(allocator)?;
+    return owned.takeStr(allocator, owned_slice);
+}
+
+/// Expands `repeat(N, ...)` and `repeat(auto-fill, ...)` (and `repeat(auto-fit, ...)` when
+/// named lines `[...]` are present) into a flat track string so `taffy.parseGridTemplateTracks`
+/// preserves all `[line-name]` entries at their exact 1-based line indices.
+fn td_expandRepeatTracksStr(
+    allocator: std.mem.Allocator,
+    raw: []const u8,
+    avail_inner_opt: f32?,
+    gap_px: f32,
+    owned: *OwnedGridSlices,
+): ([]const u8)! {
+    const has_bracket = std.mem.indexOfScalar(u8, raw, '[') != null;
+    const first_rep = td_findRepeatCall(raw, 0);
+    if (first_rep == null) {
+        return td_mergeAdjacentLineNameBlocks(allocator, raw, owned);
+    }
+
+    // First pass: check if we even need expansion (only when `[` is present or repeat(N, ...) with `[`)
+    if (!has_bracket) {
+        return raw;
+    }
+
+    // Estimate non-repeat fixed track sizes if avail_inner_opt is known
+    let outside_size: f32 = 0.0;
+    let outside_tracks: usize = 0;
+    if (avail_inner := avail_inner_opt) {
+        let scan: usize = 0;
+        let non_rep = std.ArrayListUnmanaged(u8).empty;
+        defer non_rep.deinit(allocator);
+        while (scan < raw.len) {
+            if (rep_pos := td_findRepeatCall(raw, scan)) {
+                non_rep.appendSlice(allocator, raw[scan..rep_pos])?;
+                non_rep.append(allocator, ' ')?;
+                let depth: usize = 1;
+                let p: usize = rep_pos + 7;
+                while (p < raw.len && depth > 0) : (p += 1) {
+                    if (raw[p] == '(') depth += 1 else if (raw[p] == ')') depth -= 1;
+                }
+                scan = p;
+            } else {
+                non_rep.appendSlice(allocator, raw[scan..])?;
+                break;
+            }
+        }
+        const nr_trim = td_trimAscii(non_rep.items);
+        if (nr_trim.len > 0) {
+            if (parsed_nr := taffy.parseGridTemplateTracks(nr_trim) catch null) {
+                outside_tracks = parsed_nr.track_len;
+                let ti: usize = 0;
+                while (ti < parsed_nr.track_len) : (ti += 1) {
+                    if (sz := td_resolveDefiniteTrackSize(parsed_nr.tracks[ti], avail_inner)) {
+                        outside_size += sz;
+                    }
+                }
+            }
+        }
+    }
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    errdefer out.deinit(allocator);
+    let pos: usize = 0;
+    while (pos < raw.len) {
+        if (rep_pos := td_findRepeatCall(raw, pos)) {
+            out.appendSlice(allocator, raw[pos..rep_pos])?;
+            let depth: usize = 1;
+            let p: usize = rep_pos + 7;
+            let comma_opt: usize? = null;
+            while (p < raw.len && depth > 0) : (p += 1) {
+                if (raw[p] == '(') {
+                    depth += 1;
+                } else if (raw[p] == ')') {
+                    depth -= 1;
+                    if (depth == 0) break;
+                } else if (raw[p] == ',' && depth == 1 && comma_opt == null) {
+                    comma_opt = p;
+                }
+            }
+            if (comma_pos := comma_opt) {
+                const cnt_str = td_trimAscii(raw[rep_pos + 7 .. comma_pos]);
+                const body = td_trimAscii(raw[comma_pos + 1 .. p]);
+                let reps: usize = 0;
+                let do_expand: bool = false;
+                if (n := std.fmt.parseInt(usize, cnt_str, 10) catch null) {
+                    reps = @min(@max(n, 1), 64);
+                    do_expand = true;
+                } else if (std.ascii.eqlIgnoreCase(cnt_str, "auto-fill") || std.ascii.eqlIgnoreCase(cnt_str, "auto-fit")) {
+                    if (avail_inner := avail_inner_opt) {
+                        if (parsed_body := taffy.parseGridTemplateTracks(body) catch null) {
+                            if (parsed_body.track_len > 0) {
+                                let unit_sum: f32 = 0.0;
+                                let ti: usize = 0;
+                                while (ti < parsed_body.track_len) : (ti += 1) {
+                                    if (sz := td_resolveDefiniteTrackSize(parsed_body.tracks[ti], avail_inner)) {
+                                        unit_sum += sz;
+                                    }
+                                }
+                                const rem = avail_inner - outside_size - (@as(f32, @floatFromInt(outside_tracks)) * gap_px);
+                                const step = unit_sum + (@as(f32, @floatFromInt(parsed_body.track_len)) * gap_px);
+                                if (step > 0.0 && rem >= unit_sum) {
+                                    const raw_reps: usize = @intFromFloat(@floor((rem + gap_px) / step));
+                                    reps = @min(@max(raw_reps, 1), 64);
+                                } else {
+                                    reps = 1;
+                                }
+                                do_expand = true;
+                            }
+                        }
+                    }
+                }
+                if (do_expand && reps > 0) {
+                    let r: usize = 0;
+                    while (r < reps) : (r += 1) {
+                        if (r > 0) out.append(allocator, ' ')?;
+                        out.appendSlice(allocator, body)?;
+                    }
+                } else {
+                    out.appendSlice(allocator, raw[rep_pos .. p + 1])?;
+                }
+            } else {
+                out.appendSlice(allocator, raw[rep_pos .. p + 1])?;
+            }
+            pos = if (p < raw.len) p + 1 else p;
+        } else {
+            out.appendSlice(allocator, raw[pos..])?;
+            break;
+        }
+    }
+    const owned_slice = out.toOwnedSlice(allocator)?;
+    const expanded = owned.takeStr(allocator, owned_slice)?;
+    return td_mergeAdjacentLineNameBlocks(allocator, expanded, owned);
+}
+
+fn td_parseGridTemplateAreasRows(
+    allocator: std.mem.Allocator,
+    raw: []const u8,
+    owned: *OwnedGridSlices,
+): ([]const []const u8)! {
+    let rows = std.ArrayListUnmanaged([]const u8).empty;
+    defer rows.deinit(allocator);
+
+    let i: usize = 0;
+    while (i < raw.len) {
+        while (i < raw.len && raw[i] != '"' && raw[i] != '\'') : (i += 1) {}
+        if (i >= raw.len) break;
+        const quote = raw[i];
+        i += 1;
+        const start = i;
+        while (i < raw.len && raw[i] != quote) : (i += 1) {}
+        if (i > start) {
+            rows.append(allocator, raw[start..i])?;
+        }
+        if (i < raw.len) i += 1;
+    }
+    if (rows.items.len == 0) {
+        return [];
+    }
+    return owned.dupeAreaRows(allocator, rows.items);
+}
+
+fn td_hasNamedLine(names: []const taffy.NamedGridLine, target: []const u8): bool {
+    for (nl of names) {
+        if (std.mem.eql(u8, nl.name, target)) return true;
+    }
+    return false;
+}
+
+fn td_resolveNamedPlacementWithAreaLines(
+    allocator: std.mem.Allocator,
+    raw: []const u8,
+    is_end: bool,
+    named_lines: []const taffy.NamedGridLine,
+    owned: *OwnedGridSlices,
+): taffy.GridPlacement? {
+    const p = taffy.parseGridPlacement(raw) catch return null;
+    if (p.kind == .NamedLine) {
+        if (!td_hasNamedLine(named_lines, p.name)) {
+            const suffix: []const u8 = if (is_end) "-end" else "-start";
+            let buf = allocator.alloc(u8, p.name.len + suffix.len) catch return p;
+            @memcpy(buf[0..p.name.len], p.name);
+            @memcpy(buf[p.name.len..], suffix);
+            const full_name = owned.takeStr(allocator, buf) catch return p;
+            if (td_hasNamedLine(named_lines, full_name)) {
+                return taffy.GridPlacement.namedLine(full_name, p.value);
+            }
+        }
+    }
+    return p;
+}
+
+/// Parses CSS `grid-template-columns`, `grid-template-rows`, `grid-template-areas`,
+/// `grid-auto-columns`, and `grid-auto-rows` and attaches heap-owned slices to `style`.
 fn td_injectGridTemplateTracks(
     ctx: *TaffyDriverCtx,
     style: *taffy.Style,
     dom_node: u32,
-)! {
+    gp_opt: MoliGridItemPlacement?,
+    parent_avail_w: f32,
+    parent_avail_h: f32?,
+    is_inline_grid: bool,
+) ! {
+    let avail_inner_w: f32? = td_resolveSubtreeAvailWidth(style, parent_avail_w);
+    if (style.size.width.isAuto()) {
+        if (is_inline_grid) {
+            avail_inner_w = null;
+        } else if (std.math.isFinite(parent_avail_w)) {
+            const pad_l = style.padding.left.resolveOrZero(parent_avail_w);
+            const pad_r = style.padding.right.resolveOrZero(parent_avail_w);
+            const bdr_l = style.border.left.resolveOrZero(parent_avail_w);
+            const bdr_r = style.border.right.resolveOrZero(parent_avail_w);
+            const mar_l = style.margin.left.resolveOrZero(parent_avail_w);
+            const mar_r = style.margin.right.resolveOrZero(parent_avail_w);
+            const w = parent_avail_w - pad_l - pad_r - bdr_l - bdr_r - mar_l - mar_r;
+            avail_inner_w = if (w > 0.0) w else 0.0;
+        } else {
+            avail_inner_w = null;
+        }
+    } else if (w_val := avail_inner_w) {
+        if (style.box_sizing == .BorderBox) {
+            const pad_l = style.padding.left.resolveOrZero(parent_avail_w);
+            const pad_r = style.padding.right.resolveOrZero(parent_avail_w);
+            const bdr_l = style.border.left.resolveOrZero(parent_avail_w);
+            const bdr_r = style.border.right.resolveOrZero(parent_avail_w);
+            const inner = w_val - pad_l - pad_r - bdr_l - bdr_r;
+            avail_inner_w = if (inner > 0.0) inner else 0.0;
+        }
+    }
+    const avail_inner_h: f32? = td_resolveSubtreeAvailHeight(style, parent_avail_w, parent_avail_h);
+    const col_gap_px: f32 = if (aw := avail_inner_w) style.gap.width.resolveOrZero(aw) else 0.0;
+    const row_gap_px: f32 = if (ah := avail_inner_h) style.gap.height.resolveOrZero(ah) else 0.0;
+
     const cv_opt = td_getComputedValues(ctx.styles, dom_node);
     if (cv := cv_opt) {
         const cols_raw = td_trimAscii(cv.grid_extra.grid_template_columns_raw);
         if (cols_raw.len > 0 && !td_eqlIgnoreCaseAscii(cols_raw, "none")) {
-            const parsed_cols = taffy.parseGridTemplateTracks(cols_raw) catch null;
+            const eff_cols = td_expandRepeatTracksStr(ctx.allocator, cols_raw, avail_inner_w, col_gap_px, &ctx.owned_grid) catch cols_raw;
+            const parsed_cols = taffy.parseGridTemplateTracks(eff_cols) catch null;
             if (pc := parsed_cols) {
                 if (pc.track_len > 0) {
                     const col_tracks = ctx.owned_grid.dupeTracks(ctx.allocator, pc.tracks[0..pc.track_len])?;
@@ -452,14 +781,15 @@ fn td_injectGridTemplateTracks(
                     const col_names = ctx.owned_grid.dupeLineNames(ctx.allocator, pc.line_names[0..pc.line_name_len])?;
                     style.grid_template_column_names = col_names;
                 }
-            } else if (fb_cols := td_parseFallbackGridTracks(ctx.allocator, cols_raw, &ctx.owned_grid)) {
+            } else if (fb_cols := td_parseFallbackGridTracks(ctx.allocator, eff_cols, &ctx.owned_grid)) {
                 style.grid_template_columns = fb_cols;
             }
         }
 
         const rows_raw = td_trimAscii(cv.grid_extra.grid_template_rows_raw);
         if (rows_raw.len > 0 && !td_eqlIgnoreCaseAscii(rows_raw, "none")) {
-            const parsed_rows = taffy.parseGridTemplateTracks(rows_raw) catch null;
+            const eff_rows = td_expandRepeatTracksStr(ctx.allocator, rows_raw, avail_inner_h, row_gap_px, &ctx.owned_grid) catch rows_raw;
+            const parsed_rows = taffy.parseGridTemplateTracks(eff_rows) catch null;
             if (pr := parsed_rows) {
                 if (pr.track_len > 0) {
                     const row_tracks = ctx.owned_grid.dupeTracks(ctx.allocator, pr.tracks[0..pr.track_len])?;
@@ -469,8 +799,57 @@ fn td_injectGridTemplateTracks(
                     const row_names = ctx.owned_grid.dupeLineNames(ctx.allocator, pr.line_names[0..pr.line_name_len])?;
                     style.grid_template_row_names = row_names;
                 }
-            } else if (fb_rows := td_parseFallbackGridTracks(ctx.allocator, rows_raw, &ctx.owned_grid)) {
+            } else if (fb_rows := td_parseFallbackGridTracks(ctx.allocator, eff_rows, &ctx.owned_grid)) {
                 style.grid_template_rows = fb_rows;
+            }
+        }
+    }
+
+    if (gp := gp_opt) {
+        const ac_raw = td_trimAscii(gp.grid_auto_columns_raw);
+        if (ac_raw.len > 0) {
+            if (ac_t := taffy.parseTrackSizingFunction(ac_raw) catch null) {
+                style.grid_auto_columns = ac_t;
+            } else if (fb_ac := td_parseSingleTrackToken(ac_raw)) {
+                style.grid_auto_columns = fb_ac;
+            }
+        }
+        const ar_raw = td_trimAscii(gp.grid_auto_rows_raw);
+        if (ar_raw.len > 0) {
+            if (ar_t := taffy.parseTrackSizingFunction(ar_raw) catch null) {
+                style.grid_auto_rows = ar_t;
+            } else if (fb_ar := td_parseSingleTrackToken(ar_raw)) {
+                style.grid_auto_rows = fb_ar;
+            }
+        }
+        const areas_raw = td_trimAscii(gp.grid_template_areas_raw);
+        if (areas_raw.len > 0 && !td_eqlIgnoreCaseAscii(areas_raw, "none")) {
+            const area_rows = td_parseGridTemplateAreasRows(ctx.allocator, areas_raw, &ctx.owned_grid)?;
+            if (area_rows.len > 0) {
+                style.grid_template_areas = area_rows;
+                let area_cols_cnt: usize = 0;
+                let ait = std.mem.tokenizeAny(u8, area_rows[0], " \t\r\n");
+                while (ait.next() != null) {
+                    area_cols_cnt += 1;
+                }
+                if (area_cols_cnt > style.grid_template_columns.len) {
+                    let ext = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
+                    defer ext.deinit(ctx.allocator);
+                    ext.appendSlice(ctx.allocator, style.grid_template_columns)?;
+                    while (ext.items.len < area_cols_cnt) {
+                        ext.append(ctx.allocator, style.grid_auto_columns)?;
+                    }
+                    style.grid_template_columns = ctx.owned_grid.dupeTracks(ctx.allocator, ext.items)?;
+                }
+                if (area_rows.len > style.grid_template_rows.len) {
+                    let ext = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
+                    defer ext.deinit(ctx.allocator);
+                    ext.appendSlice(ctx.allocator, style.grid_template_rows)?;
+                    while (ext.items.len < area_rows.len) {
+                        ext.append(ctx.allocator, style.grid_auto_rows)?;
+                    }
+                    style.grid_template_rows = ctx.owned_grid.dupeTracks(ctx.allocator, ext.items)?;
+                }
             }
         }
     }
@@ -1456,6 +1835,8 @@ fn td_buildTaffySubtree(
     parent_avail_h: f32?,
     parent_grid_cols: u32,
     parent_grid_rows: u32,
+    parent_col_names: []const taffy.NamedGridLine,
+    parent_row_names: []const taffy.NamedGridLine,
     parent_is_flex: bool,
     parent_flex_is_row: bool,
     parent_is_rtl: bool,
@@ -1470,78 +1851,101 @@ fn td_buildTaffySubtree(
         style.size.width = taffy.Dimension.length(ctx.viewport_w);
     }
 
-    // Inject grid template tracks when container is a CSS Grid.
-    let child_grid_cols: u32 = 0;
-    let child_grid_rows: u32 = 0;
-    if (node.style.display.isGridContainer() && node.dom_node != NULL_NODE) {
-        td_injectGridTemplateTracks(ctx, &style, node.dom_node)?;
-        child_grid_cols = @intCast(style.grid_template_columns.len);
-        child_grid_rows = @intCast(style.grid_template_rows.len);
-    }
-
     let before_text: []const u8 = "";
     let after_text: []const u8 = "";
     let has_gp: bool = false;
     let gp_val: MoliGridItemPlacement = MoliGridItemPlacement{};
-
-    // Inject per-item grid placement (`grid-column`, `grid-row`, `grid-column: span N`) and alignment.
     if (node.dom_node != NULL_NODE) {
         const gp_idx: usize = @as(usize, node.dom_node);
         if (gp_idx < ctx.grid_placements.len) {
             has_gp = true;
             gp_val = ctx.grid_placements[gp_idx];
-            const gp = gp_val;
-            if (!node.is_anonymous && node.kind != .Replaced && node.kind != .Text && node.kind != .GeneratedContent && node.kind != .ListMarker) {
-                before_text = gp.before_content;
-                after_text = gp.after_content;
-            }
-            if (gp.col_start > 0) {
-                style.grid_column.start = taffy.GridPlacement.line(@intCast(gp.col_start));
-                if (gp.col_end > 0) {
-                    style.grid_column.end = taffy.GridPlacement.line(@intCast(gp.col_end));
-                }
-            } else if (gp.col_end > 0) {
-                style.grid_column.end = taffy.GridPlacement.line(@intCast(gp.col_end));
-            } else if (gp.col_span > 1) {
-                let eff_span: u32 = gp.col_span;
-                if (parent_grid_cols > 0 && eff_span > parent_grid_cols) {
-                    eff_span = parent_grid_cols;
-                }
-                style.grid_column.start = taffy.GridPlacement.span(@intCast(eff_span));
-            }
-            if (gp.row_start > 0) {
-                style.grid_row.start = taffy.GridPlacement.line(@intCast(gp.row_start));
-                if (gp.row_end > 0) {
-                    style.grid_row.end = taffy.GridPlacement.line(@intCast(gp.row_end));
-                }
-            } else if (gp.row_end > 0) {
-                style.grid_row.end = taffy.GridPlacement.line(@intCast(gp.row_end));
-            } else if (gp.row_span > 1) {
-                let eff_rspan: u32 = gp.row_span;
-                if (parent_grid_rows > 0 && eff_rspan > parent_grid_rows) {
-                    eff_rspan = parent_grid_rows;
-                }
-                style.grid_row.start = taffy.GridPlacement.span(@intCast(eff_rspan));
-            }
+        }
+    }
 
-            if (gp.align_items_kind != .Normal && gp.align_items_kind != .Auto) {
-                style.align_items = td_resolveAlignItems(gp.align_items_kind, gp.is_rtl);
+    // Inject grid template tracks when container is a CSS Grid.
+    let child_grid_cols: u32 = 0;
+    let child_grid_rows: u32 = 0;
+    let child_col_names: []const taffy.NamedGridLine = [];
+    let child_row_names: []const taffy.NamedGridLine = [];
+    if (node.style.display.isGridContainer() && node.dom_node != NULL_NODE) {
+        const is_inline_grid = node.style.display == .InlineGrid;
+        td_injectGridTemplateTracks(
+            ctx,
+            &style,
+            node.dom_node,
+            if (has_gp) gp_val else null,
+            parent_avail_w,
+            parent_avail_h,
+            is_inline_grid,
+        )?;
+        child_grid_cols = @intCast(style.grid_template_columns.len);
+        child_grid_rows = @intCast(style.grid_template_rows.len);
+        child_col_names = style.grid_template_column_names;
+        child_row_names = style.grid_template_row_names;
+    }
+
+    // Inject per-item grid placement (`grid-column`, `grid-row`, `grid-area`, named lines) and alignment.
+    if (has_gp) {
+        const gp = gp_val;
+        if (!node.is_anonymous && node.kind != .Replaced && node.kind != .Text && node.kind != .GeneratedContent && node.kind != .ListMarker) {
+            before_text = gp.before_content;
+            after_text = gp.after_content;
+        }
+        if (gp.grid_area_raw.len > 0) {
+            style.grid_area = gp.grid_area_raw;
+        }
+        if (gp.col_start_raw.len > 0) {
+            if (p := td_resolveNamedPlacementWithAreaLines(ctx.allocator, gp.col_start_raw, false, parent_col_names, &ctx.owned_grid)) {
+                style.grid_column.start = p;
             }
-            if (gp.justify_items_kind != .Normal && gp.justify_items_kind != .Auto) {
-                style.justify_items = td_resolveAlignItems(gp.justify_items_kind, gp.is_rtl);
+        } else if (gp.col_start != 0) {
+            style.grid_column.start = taffy.GridPlacement.line(@intCast(gp.col_start));
+        } else if (gp.col_end_raw.len == 0 && gp.col_end == 0 && gp.col_span > 1) {
+            style.grid_column.start = taffy.GridPlacement.span(@intCast(gp.col_span));
+        }
+        if (gp.col_end_raw.len > 0) {
+            if (p := td_resolveNamedPlacementWithAreaLines(ctx.allocator, gp.col_end_raw, true, parent_col_names, &ctx.owned_grid)) {
+                style.grid_column.end = p;
             }
-            if (gp.align_self_kind != .Auto) {
-                style.align_self = td_resolveAlignSelf(gp.align_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, false);
+        } else if (gp.col_end != 0) {
+            style.grid_column.end = taffy.GridPlacement.line(@intCast(gp.col_end));
+        }
+
+        if (gp.row_start_raw.len > 0) {
+            if (p := td_resolveNamedPlacementWithAreaLines(ctx.allocator, gp.row_start_raw, false, parent_row_names, &ctx.owned_grid)) {
+                style.grid_row.start = p;
             }
-            if (gp.justify_self_kind != .Auto || parent_justify_items == .SelfStart || parent_justify_items == .SelfEnd) {
-                style.justify_self = td_resolveAlignSelf(gp.justify_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, true);
+        } else if (gp.row_start != 0) {
+            style.grid_row.start = taffy.GridPlacement.line(@intCast(gp.row_start));
+        } else if (gp.row_end_raw.len == 0 && gp.row_end == 0 && gp.row_span > 1) {
+            style.grid_row.start = taffy.GridPlacement.span(@intCast(gp.row_span));
+        }
+        if (gp.row_end_raw.len > 0) {
+            if (p := td_resolveNamedPlacementWithAreaLines(ctx.allocator, gp.row_end_raw, true, parent_row_names, &ctx.owned_grid)) {
+                style.grid_row.end = p;
             }
-            if (gp.align_content_kind != .Normal) {
-                style.align_content = td_resolveContentAlign(gp.align_content_kind, false);
-            }
-            if (gp.justify_content_kind != .Normal) {
-                style.justify_content = td_resolveJustifyContent(gp.justify_content_kind, gp.is_rtl);
-            }
+        } else if (gp.row_end != 0) {
+            style.grid_row.end = taffy.GridPlacement.line(@intCast(gp.row_end));
+        }
+
+        if (gp.align_items_kind != .Normal && gp.align_items_kind != .Auto) {
+            style.align_items = td_resolveAlignItems(gp.align_items_kind, gp.is_rtl);
+        }
+        if (gp.justify_items_kind != .Normal && gp.justify_items_kind != .Auto) {
+            style.justify_items = td_resolveAlignItems(gp.justify_items_kind, gp.is_rtl);
+        }
+        if (gp.align_self_kind != .Auto) {
+            style.align_self = td_resolveAlignSelf(gp.align_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, false);
+        }
+        if (gp.justify_self_kind != .Auto || parent_justify_items == .SelfStart || parent_justify_items == .SelfEnd) {
+            style.justify_self = td_resolveAlignSelf(gp.justify_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, true);
+        }
+        if (gp.align_content_kind != .Normal) {
+            style.align_content = td_resolveContentAlign(gp.align_content_kind, false);
+        }
+        if (gp.justify_content_kind != .Normal) {
+            style.justify_content = td_resolveJustifyContent(gp.justify_content_kind, gp.is_rtl);
         }
     }
 
@@ -1627,6 +2031,8 @@ fn td_buildTaffySubtree(
                 cur_avail_h,
                 child_grid_cols,
                 child_grid_rows,
+                child_col_names,
+                child_row_names,
                 cur_is_flex,
                 cur_flex_is_row,
                 if (has_gp) gp_val.is_rtl else parent_is_rtl,
@@ -2553,7 +2959,7 @@ pub fn computeMoliLayoutWithGridTracks(
         ctx.box_baseline.items[k] = -1.0;
     }
 
-    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vh, 0, 0, false, true, false, .Normal, 0)?;
+    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vh, 0, 0, [], [], false, true, false, .Normal, 0)?;
 
     // Step 3: Execute Taffy full layout algorithm.
     const TSize = taffy.Size;

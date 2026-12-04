@@ -22226,6 +22226,31 @@
     }
   }
 
+  function markDetachedIframeContentWindow(node) {
+    if (!node || node.nodeType !== 1) return;
+    const t = String(node.tagName || "").toLowerCase();
+    if (t === "iframe" || t === "frame") {
+      try {
+        Object.defineProperty(node, "contentWindow", {
+          configurable: true,
+          get: function () {
+            if (!this.isConnected || this._capsurf_disconnected) return null;
+            try { delete this.contentWindow; } catch (e) {}
+            return this.contentWindow;
+          },
+        });
+      } catch (e) {}
+    }
+    if (node._children && node._children.length > 0 && typeof node.querySelectorAll === "function") {
+      try {
+        const frames = node.querySelectorAll("iframe, frame");
+        for (let i = 0; i < frames.length; i++) {
+          markDetachedIframeContentWindow(frames[i]);
+        }
+      } catch (e) {}
+    }
+  }
+
   function detachChildInternal(parent, child, suppressLifecycle) {
     if (!parent || !child) return;
     const children = ensureChildren(parent);
@@ -22245,6 +22270,7 @@
     }
     child.parentNode = null;
     child._capsurf_disconnected = true;
+    markDetachedIframeContentWindow(child);
     if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
       const m = child._capsurfLinkMirror;
       child._capsurfLinkMirror = null;
@@ -22664,6 +22690,7 @@
     }
     child.parentNode = null;
     child._capsurf_disconnected = true;
+    markDetachedIframeContentWindow(child);
     if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
       const m = child._capsurfLinkMirror;
       child._capsurfLinkMirror = null;
@@ -23873,6 +23900,7 @@
     if (child._ownerFragment === this) child._ownerFragment = null;
     child.parentNode = null;
     child._capsurf_disconnected = true;
+    markDetachedIframeContentWindow(child);
     if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
       const m = child._capsurfLinkMirror;
       child._capsurfLinkMirror = null;
@@ -27828,6 +27856,19 @@
 
     proto.remove = function () {
       this._capsurf_disconnected = true;
+      const t = String(this.tagName || "").toLowerCase();
+      if (t === "iframe" || t === "frame") {
+        try {
+          Object.defineProperty(this, "contentWindow", {
+            configurable: true,
+            get: function () {
+              if (!this.isConnected || this._capsurf_disconnected) return null;
+              try { delete this.contentWindow; } catch (e) {}
+              return this.contentWindow;
+            },
+          });
+        } catch (e) {}
+      }
       const parent = this.parentElement || this.parentNode;
       if (parent && parent.removeChild) {
         parent.removeChild(this);
@@ -35143,7 +35184,7 @@
                 }
               }
               const exportTail = fnNames.length > 0
-                ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function'){if(typeof globalThis.__capsurf_export_iframe_fn==='function'){globalThis.__capsurf_export_iframe_fn(window,'" + n + "'," + n + ");}else{window." + n + "=" + n + ";Object.defineProperty(" + n + ",'__capsurf_realm',{value:window,configurable:true,writable:true});}}}catch(_){}"; }).join("")
+                ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function'){if(typeof __capsurf_export_fn==='function'){__capsurf_export_fn(window,'" + n + "'," + n + ");}else{window." + n + "=" + n + ";Object.defineProperty(" + n + ",'__capsurf_realm',{value:window,configurable:true,writable:true});}}}catch(_){}"; }).join("")
                 : "";
               const wrappedCode = "with(window){\n" + rewritten.code + exportTail + "\n}";
               let fn;
@@ -35152,7 +35193,7 @@
                   "window", "document", "location", "fetch", "self", "globalThis",
                   "addEventListener", "removeEventListener", "postMessage",
                   "parent", "top", "frames", "frameElement",
-                  "origin", "localStorage", "sessionStorage",
+                  "origin", "localStorage", "sessionStorage", "__capsurf_export_fn",
                   wrappedCode
                 );
               } catch (_synErr) {
@@ -35161,7 +35202,7 @@
                   "window", "document", "location", "fetch", "self", "globalThis",
                   "addEventListener", "removeEventListener", "postMessage",
                   "parent", "top", "frames", "frameElement",
-                  "origin", "localStorage", "sessionStorage",
+                  "origin", "localStorage", "sessionStorage", "__capsurf_export_fn",
                   fallbackCode
                 );
               }
@@ -35182,7 +35223,8 @@
                 win.frameElement,
                 win.origin,
                 lsVal,
-                ssVal
+                ssVal,
+                typeof globalThis !== "undefined" ? globalThis.__capsurf_export_iframe_fn : undefined
               );
               for (let vi = 0; vi < allTopVars.length; vi++) {
                 const vVal = win[allTopVars[vi]];
@@ -73024,6 +73066,24 @@
         }
         return res;
       }
+      const KNOWN_COMPUTED_SHORTHAND_SET = new Set([
+        "margin", "padding", "border-width", "border-style", "border-color", "border-radius",
+        "border-top-radius", "border-bottom-radius", "border-left-radius", "border-right-radius",
+        "border-block-start-radius", "border-block-end-radius", "border-inline-start-radius", "border-inline-end-radius",
+        "gap", "grid-gap", "grid-row-gap", "grid-column-gap", "grid-row", "grid-column", "grid-area", "mask",
+        "outline", "contain-intrinsic-size", "scroll-margin", "scroll-padding",
+        "scroll-margin-block", "scroll-margin-inline", "scroll-padding-block", "scroll-padding-inline",
+        "inset", "inset-block", "inset-inline", "margin-block", "margin-inline", "padding-block", "padding-inline",
+        "border-block-width", "border-block-style", "border-block-color",
+        "border-inline-width", "border-inline-style", "border-inline-color",
+        "border-top", "border-right", "border-bottom", "border-left",
+        "border-block-start", "border-block-end", "border-inline-start", "border-inline-end",
+        "border-block", "border-inline",
+        "place-content", "place-items", "place-self", "flex-flow", "background-position", "flex",
+        "animation", "transition", "white-space", "text-spacing", "text-wrap", "overflow",
+        "font", "font-variant", "animation-range", "text-decoration", "text-emphasis", "list-style",
+        "column-rule", "row-rule", "rule", "columns", "container", "position-try"
+      ]);
       function ensureLiveComputed() {
         const curStyleAttr = (element && typeof element.getAttribute === "function") ? (element.getAttribute("style") || "") : "";
         const curActiveEl = liveDoc ? liveDoc.activeElement : null;
@@ -73042,7 +73102,27 @@
           lastHoveredNid = curHoveredNid;
           lastAnimTick = curAnimTick;
           _cachedPropList = null;
-          computedMap = buildLiveComputedMap();
+          const canShareCache = !hasActiveAnim && !(typeof globalThis !== "undefined" && globalThis.__capsurf_capturingBeforeChange) && element && element.nodeType === 1;
+          const cacheMap = canShareCache ? (element._liveComputedCache || (element._liveComputedCache = Object.create(null))) : null;
+          const cacheKey = normalizedPseudo || "";
+          const cachedEntry = cacheMap ? cacheMap[cacheKey] : null;
+          if (cachedEntry && cachedEntry.styleAttr === curStyleAttr && cachedEntry.activeEl === curActiveEl &&
+              cachedEntry.domEpoch === curDomEpoch && cachedEntry.cssomEpoch === curCssomEpoch &&
+              cachedEntry.hoveredNid === curHoveredNid) {
+            computedMap = cachedEntry.map;
+          } else {
+            computedMap = buildLiveComputedMap();
+            if (cacheMap) {
+              cacheMap[cacheKey] = {
+                styleAttr: curStyleAttr,
+                activeEl: curActiveEl,
+                domEpoch: curDomEpoch,
+                cssomEpoch: curCssomEpoch,
+                hoveredNid: curHoveredNid,
+                map: computedMap,
+              };
+            }
+          }
         }
       }
 
@@ -73711,10 +73791,10 @@
             if (prop === "size" || prop === "page-orientation" || prop === "pageOrientation") return false;
             if (prop === "cssFloat" || prop === "fontStretch" || prop === "font-stretch" ||
                 prop === "-webkit-appearance" || prop === "webkitAppearance" || prop === "WebkitAppearance" ||
-                getShorthandComputed(prop) !== null) return true;
+                KNOWN_COMPUTED_SHORTHAND_SET.has(prop)) return true;
             if (hasKnownComputedProp(prop)) return true;
             const kebab = prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-            if (getShorthandComputed(kebab) !== null) return true;
+            if (KNOWN_COMPUTED_SHORTHAND_SET.has(kebab)) return true;
             if (hasKnownComputedProp(kebab)) return true;
           }
           return false;

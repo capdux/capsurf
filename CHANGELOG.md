@@ -5580,3 +5580,7 @@
 ## [Phase 1129] cssom 110/121 (+6, 90.9%) + dom/events 76/129 (+3) + css-logical 56/56 摸底
 - `src/js/shim/{cssom,element/html-classes,element/element,node-base,parser,traversal}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `CSSStyleSheet` `media` / `ShadowRoot.adoptedStyleSheets` / `in` 简写属性 / `HTMLLinkElement.disabled`（`/css/cssom/` **110/121 (936/960)**、`/dom/events/` **76/129**）。
 - ReleaseFast 摸底：`/css/css-logical/`（56 非超时）**56/56 (555/555, 100%)**、`/css/css-grid/grid-definition/` **12/41**、`/css/css-grid/placement/` **2/18**。
+
+## [Phase 1130] /dom/traversal/ 17/17 100% PASS (1,603/1,603) + Grid 命名线 (placement 9/18) + logical/inheritance 68/68
+- `src/css/cascade.cp`, `src/layout/{moli_adapter,taffy_driver}.cp`: `grid-template-areas`、`grid-auto-columns/rows`、`[name]` 命名线与 `repeat(auto-fill/fit)` 展开（`placement` **9/18 (+7)**、`grid-definition` **15/41 (242/405)**）。
+- `src/js/shim/{node-base,element/element,element/html-classes,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 断连 `iframe` `contentWindow=null` 与 `_liveComputedCache` 缓存（`/dom/traversal/` **17/17 (1,603/1,603)**、`css-logical/inheritance` **68/68**）。

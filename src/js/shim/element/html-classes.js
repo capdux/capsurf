@@ -3161,7 +3161,7 @@ function installHtmlClasses(global) {
               }
             }
             const exportTail = fnNames.length > 0
-              ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function'){if(typeof globalThis.__capsurf_export_iframe_fn==='function'){globalThis.__capsurf_export_iframe_fn(window,'" + n + "'," + n + ");}else{window." + n + "=" + n + ";Object.defineProperty(" + n + ",'__capsurf_realm',{value:window,configurable:true,writable:true});}}}catch(_){}"; }).join("")
+              ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function'){if(typeof __capsurf_export_fn==='function'){__capsurf_export_fn(window,'" + n + "'," + n + ");}else{window." + n + "=" + n + ";Object.defineProperty(" + n + ",'__capsurf_realm',{value:window,configurable:true,writable:true});}}}catch(_){}"; }).join("")
               : "";
             const wrappedCode = "with(window){\n" + rewritten.code + exportTail + "\n}";
             let fn;
@@ -3170,7 +3170,7 @@ function installHtmlClasses(global) {
                 "window", "document", "location", "fetch", "self", "globalThis",
                 "addEventListener", "removeEventListener", "postMessage",
                 "parent", "top", "frames", "frameElement",
-                "origin", "localStorage", "sessionStorage",
+                "origin", "localStorage", "sessionStorage", "__capsurf_export_fn",
                 wrappedCode
               );
             } catch (_synErr) {
@@ -3179,7 +3179,7 @@ function installHtmlClasses(global) {
                 "window", "document", "location", "fetch", "self", "globalThis",
                 "addEventListener", "removeEventListener", "postMessage",
                 "parent", "top", "frames", "frameElement",
-                "origin", "localStorage", "sessionStorage",
+                "origin", "localStorage", "sessionStorage", "__capsurf_export_fn",
                 fallbackCode
               );
             }
@@ -3200,7 +3200,8 @@ function installHtmlClasses(global) {
               win.frameElement,
               win.origin,
               lsVal,
-              ssVal
+              ssVal,
+              typeof globalThis !== "undefined" ? globalThis.__capsurf_export_iframe_fn : undefined
             );
             for (let vi = 0; vi < allTopVars.length; vi++) {
               const vVal = win[allTopVars[vi]];

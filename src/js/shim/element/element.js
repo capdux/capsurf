@@ -1371,6 +1371,19 @@ function installElementExtensions(proto) {
 
   proto.remove = function () {
     this._capsurf_disconnected = true;
+    const t = String(this.tagName || "").toLowerCase();
+    if (t === "iframe" || t === "frame") {
+      try {
+        Object.defineProperty(this, "contentWindow", {
+          configurable: true,
+          get: function () {
+            if (!this.isConnected || this._capsurf_disconnected) return null;
+            try { delete this.contentWindow; } catch (e) {}
+            return this.contentWindow;
+          },
+        });
+      } catch (e) {}
+    }
     const parent = this.parentElement || this.parentNode;
     if (parent && parent.removeChild) {
       parent.removeChild(this);

@@ -879,6 +879,31 @@ function adoptSubtreeOnInsert(node, oldDoc, newDoc) {
   }
 }
 
+function markDetachedIframeContentWindow(node) {
+  if (!node || node.nodeType !== 1) return;
+  const t = String(node.tagName || "").toLowerCase();
+  if (t === "iframe" || t === "frame") {
+    try {
+      Object.defineProperty(node, "contentWindow", {
+        configurable: true,
+        get: function () {
+          if (!this.isConnected || this._capsurf_disconnected) return null;
+          try { delete this.contentWindow; } catch (e) {}
+          return this.contentWindow;
+        },
+      });
+    } catch (e) {}
+  }
+  if (node._children && node._children.length > 0 && typeof node.querySelectorAll === "function") {
+    try {
+      const frames = node.querySelectorAll("iframe, frame");
+      for (let i = 0; i < frames.length; i++) {
+        markDetachedIframeContentWindow(frames[i]);
+      }
+    } catch (e) {}
+  }
+}
+
 function detachChildInternal(parent, child, suppressLifecycle) {
   if (!parent || !child) return;
   const children = ensureChildren(parent);
@@ -898,6 +923,7 @@ function detachChildInternal(parent, child, suppressLifecycle) {
   }
   child.parentNode = null;
   child._capsurf_disconnected = true;
+  markDetachedIframeContentWindow(child);
   if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
     const m = child._capsurfLinkMirror;
     child._capsurfLinkMirror = null;
@@ -1317,6 +1343,7 @@ Node.prototype.removeChild = function (child) {
   }
   child.parentNode = null;
   child._capsurf_disconnected = true;
+  markDetachedIframeContentWindow(child);
   if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
     const m = child._capsurfLinkMirror;
     child._capsurfLinkMirror = null;
@@ -2526,6 +2553,7 @@ DocumentFragment.prototype.removeChild = function (child) {
   if (child._ownerFragment === this) child._ownerFragment = null;
   child.parentNode = null;
   child._capsurf_disconnected = true;
+  markDetachedIframeContentWindow(child);
   if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
     const m = child._capsurfLinkMirror;
     child._capsurfLinkMirror = null;
