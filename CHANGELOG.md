@@ -5529,3 +5529,7 @@
 ## [Phase 1116] css-pseudo 9/10 & css-variables 198/224 (+7/+51) + selectors/text/writing-modes 摸底
 - `src/js/shim/{selector,element/element,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `::search-text` 解析、`var()` 空参/跨 token/shorthand `removeProperty`、`revert-layer`/`revert-rule` 级联（`/css/css-pseudo/` **9/10**，`/css/css-variables/` **198/224 (544/698)**）。
 - 摸底统计：`/css/css-writing-modes/` **18/20 (90.0%)**、`/css/css-text/` **88/121 (72.7%)**、`/css/selectors/` **39/57 (68.4%)**。
+
+## [Phase 1117] /css/css-writing-modes/ 20/20 100% PASS + css-text 91/121 & selectors 41/57 + transforms/fonts/cascade 摸底
+- `src/js/shim/{cssom,window,selector}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `text-combine-upright`/`word-wrap`/`text-transform`/`:root`/`:has(:scope)` 修复（`/css/css-writing-modes/` **20/20 (93/93)**、`/css/css-text/` **91/121**、`/css/selectors/` **41/57**）。
+- 摸底统计：`/css/css-transforms/` **30/31 (96.8%)**、`/css/css-fonts/` **99/115 (86.1%)**、`/css/css-cascade/` **26/71 (36.6%)**。

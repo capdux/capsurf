@@ -8573,7 +8573,7 @@
         const cm = vLower.match(/^digits\s+calc\(([\s\S]+)\)$/);
         if (cm) {
           const expr = cm[1].trim();
-          if (/^[\d+\-*/().\s]+$/.test(expr)) {
+          if (/^[\d+\-*/()\s]+$/.test(expr)) {
             try {
               const val = Function("return (" + expr + ")")();
               if (typeof val === "number" && Number.isInteger(val) && val >= 2 && val <= 4) return true;
@@ -10924,7 +10924,7 @@
         const dm = tl.match(/^digits(?:\s+|\s*(?=\+))\+?([2-4])$/);
         if (dm) return "digits " + dm[1];
         const cm = tl.match(/^digits\s+calc\(([\s\S]+)\)$/);
-        if (cm && /^[\d+\-*/().\s]+$/.test(cm[1].trim())) {
+        if (cm && /^[\d+\-*/()\s]+$/.test(cm[1].trim())) {
           try {
             const val = Function("return (" + cm[1].trim() + ")")();
             if (typeof val === "number" && Number.isInteger(val) && val >= 2 && val <= 4) return "digits " + val;
@@ -12006,7 +12006,11 @@
           else if (p[i] === "full-width") fw = true;
           else if (p[i] === "full-size-kana") fsk = true;
         }
-        return c || (fw ? "full-width" : (fsk ? "full-size-kana" : ""));
+        const ttOut = [];
+        if (c) ttOut.push(c);
+        if (fw) ttOut.push("full-width");
+        if (fsk) ttOut.push("full-size-kana");
+        return ttOut.join(" ");
       }
       if (key === "white-space") {
         const p = splitCssTokens(s.toLowerCase());
@@ -24890,7 +24894,7 @@
         return null;
       }
       const docForId = this.nodeType === 9 ? this : (this.ownerDocument || null);
-      if ((eff.includes(":checked") || eff.includes(":valid") || eff.includes(":invalid") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
+      if ((eff.includes(":checked") || eff.includes(":valid") || eff.includes(":invalid") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") || eff.includes(":dir(") ||
            /:(?:is|where)\(/i.test(eff) ||
            (docForId && docForId._capsurfIdDirty && eff.includes("#")) ||
            (eff.includes("[") && (eff.includes("\\") || eff.includes("\0") || /[^\x00-\x7f]/.test(eff))) ||
@@ -24921,7 +24925,7 @@
         return new NodeList([]);
       }
       const docForId = this.nodeType === 9 ? this : (this.ownerDocument || null);
-      if ((eff.includes(":checked") || eff.includes(":valid") || eff.includes(":invalid") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
+      if ((eff.includes(":checked") || eff.includes(":valid") || eff.includes(":invalid") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") || eff.includes(":dir(") ||
            /:(?:is|where)\(/i.test(eff) ||
            (docForId && docForId._capsurfIdDirty && eff.includes("#")) ||
            (eff.includes("[") && (eff.includes("\\") || eff.includes("\0") || /[^\x00-\x7f]/.test(eff))) ||
@@ -25195,6 +25199,10 @@
           const same = el === sr || (typeof el._nid === "number" && typeof sr._nid === "number" && el._nid > 0 && el._nid === sr._nid);
           if (!same) return false;
         }
+        else if (pseudo === ":root") {
+          const pn = el.parentNode;
+          if (!pn || pn.nodeType !== 9) return false;
+        }
         else if (pseudo === ":has-slotted") {
           if (String(el.localName || el.tagName || "").toLowerCase() !== "slot") return false;
           if (typeof el.assignedNodes !== "function" || el.assignedNodes().length === 0) return false;
@@ -25343,9 +25351,9 @@
             const subParts = splitComplexSelector(rest);
             if (subParts.length === 0) continue;
             const hasScopeHead = (leadComb === " " && subParts[0] === ":scope");
-            const relParts = hasScopeHead ? subParts : ["__HAS_ANCHOR__", leadComb].concat(subParts);
+            const relParts = ["__HAS_ANCHOR__", leadComb].concat(subParts);
             const matchScope = scopeRoot || el;
-            const matchAnchor = hasScopeHead ? null : el;
+            const matchAnchor = el;
             const hasDescendantComb = subParts.includes(" ") || subParts.includes(">");
             if (leadComb === " " && subParts.length === 1 && /:scope\b/i.test(subParts[0])) {
               if (matchesComplexParts(el, subParts, matchScope, null, nsMap)) {
@@ -63764,7 +63772,7 @@
         if (impFilter === "important" && !isImp) continue;
         val = resolveAttrExpressions(element, val);
         const pLowDecl = prop.toLowerCase();
-        const key = prop.startsWith("--") ? prop : (pLowDecl === "-webkit-border-radius" ? "border-radius" : pLowDecl);
+        const key = prop.startsWith("--") ? prop : (pLowDecl === "-webkit-border-radius" ? "border-radius" : (pLowDecl === "word-wrap" ? "overflow-wrap" : pLowDecl));
         const valLow = val.trim().toLowerCase();
         if (key === "all") {
           if (valLow === "revert-layer" || valLow === "revert-rule") {
@@ -65811,6 +65819,8 @@
         const fullSnap = new Map(computedMap);
         const fullImp = computedMap._importantKeys ? new Set(computedMap._importantKeys) : null;
         element[fullCacheProp] = { domEpoch: curDomEpoch, cssomEpoch: curCssomEpoch, sheetKey: sheetKey, activeEl: curActiveEl, hoveredNid: curHoveredNid, styleCount: styleNodes.length, elInline: elInlineSelf, map: fullSnap, impKeys: fullImp };
+      } else if (fullCacheProp && element && element.nodeType === 1) {
+        delete element[fullCacheProp];
       }
 
       return computedMap;
@@ -68950,7 +68960,7 @@
           computedMap.set("text-combine-upright", "digits " + dm[1]);
         } else {
           const cm = tcuRaw.match(/^digits\s+calc\(([\s\S]+)\)$/);
-          if (cm && /^[\d+\-*/().\s]+$/.test(cm[1].trim())) {
+          if (cm && /^[\d+\-*/()\s]+$/.test(cm[1].trim())) {
             try {
               const val = Function("return (" + cm[1].trim() + ")")();
               if (typeof val === "number" && Number.isInteger(val) && val >= 2 && val <= 4) {
@@ -69349,7 +69359,6 @@
         ["white-space-collapse", "collapse"],
         ["word-break", "normal"],
         ["word-spacing", "0px"],
-        ["word-wrap", "normal"],
         ["direction", "ltr"],
         ["clip-rule", "nonzero"],
         ["mask-image", "none"],
@@ -71154,7 +71163,10 @@
             kebabProp === "justify-content" || kebabProp === "justify-items" || kebabProp === "justify-self" ||
             kebabProp === "grid-template-columns" || kebabProp === "grid-template-rows" ||
             kebabProp === "overflow-block" || kebabProp === "overflow-inline" ||
-            kebabProp === "background-image" || kebabProp === "cursor") {
+            kebabProp === "background-image" || kebabProp === "cursor" ||
+            kebabProp === "direction" || kebabProp === "text-combine-upright" ||
+            kebabProp === "word-wrap" || kebabProp === "overflow-wrap" ||
+            kebabProp === "text-transform") {
           return null;
         }
         const res = globalThis.__capsurf_get_computed_prop(nid, propName);
@@ -71777,6 +71789,9 @@
         if (pLow === "font-stretch") {
           return computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
         }
+        if (pLow === "word-wrap" || pLow === "overflow-wrap") {
+          return computedMap.get("overflow-wrap") || computedMap.get("word-wrap") || "normal";
+        }
         if (pLow === "-webkit-border-radius") {
           return getShorthandComputed("border-radius") || "0px";
         }
@@ -71858,6 +71873,9 @@
             }
             if (prop === "font-stretch" || prop === "fontStretch") {
               return computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
+            }
+            if (prop === "word-wrap" || prop === "wordWrap" || prop === "overflow-wrap" || prop === "overflowWrap") {
+              return computedMap.get("overflow-wrap") || computedMap.get("word-wrap") || "normal";
             }
             const shDirect = getShorthandComputed(prop);
             if (shDirect !== null) return shDirect;

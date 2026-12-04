@@ -3359,7 +3359,7 @@
       const cm = vLower.match(/^digits\s+calc\(([\s\S]+)\)$/);
       if (cm) {
         const expr = cm[1].trim();
-        if (/^[\d+\-*/().\s]+$/.test(expr)) {
+        if (/^[\d+\-*/()\s]+$/.test(expr)) {
           try {
             const val = Function("return (" + expr + ")")();
             if (typeof val === "number" && Number.isInteger(val) && val >= 2 && val <= 4) return true;
@@ -5710,7 +5710,7 @@
       const dm = tl.match(/^digits(?:\s+|\s*(?=\+))\+?([2-4])$/);
       if (dm) return "digits " + dm[1];
       const cm = tl.match(/^digits\s+calc\(([\s\S]+)\)$/);
-      if (cm && /^[\d+\-*/().\s]+$/.test(cm[1].trim())) {
+      if (cm && /^[\d+\-*/()\s]+$/.test(cm[1].trim())) {
         try {
           const val = Function("return (" + cm[1].trim() + ")")();
           if (typeof val === "number" && Number.isInteger(val) && val >= 2 && val <= 4) return "digits " + val;
@@ -6792,7 +6792,11 @@
         else if (p[i] === "full-width") fw = true;
         else if (p[i] === "full-size-kana") fsk = true;
       }
-      return c || (fw ? "full-width" : (fsk ? "full-size-kana" : ""));
+      const ttOut = [];
+      if (c) ttOut.push(c);
+      if (fw) ttOut.push("full-width");
+      if (fsk) ttOut.push("full-size-kana");
+      return ttOut.join(" ");
     }
     if (key === "white-space") {
       const p = splitCssTokens(s.toLowerCase());

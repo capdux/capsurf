@@ -713,7 +713,7 @@ function wrapQuerySelector(origFn) {
       return null;
     }
     const docForId = this.nodeType === 9 ? this : (this.ownerDocument || null);
-    if ((eff.includes(":checked") || eff.includes(":valid") || eff.includes(":invalid") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
+    if ((eff.includes(":checked") || eff.includes(":valid") || eff.includes(":invalid") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") || eff.includes(":dir(") ||
          /:(?:is|where)\(/i.test(eff) ||
          (docForId && docForId._capsurfIdDirty && eff.includes("#")) ||
          (eff.includes("[") && (eff.includes("\\") || eff.includes("\0") || /[^\x00-\x7f]/.test(eff))) ||
@@ -744,7 +744,7 @@ function wrapQuerySelectorAll(origFn) {
       return new NodeList([]);
     }
     const docForId = this.nodeType === 9 ? this : (this.ownerDocument || null);
-    if ((eff.includes(":checked") || eff.includes(":valid") || eff.includes(":invalid") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
+    if ((eff.includes(":checked") || eff.includes(":valid") || eff.includes(":invalid") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") || eff.includes(":dir(") ||
          /:(?:is|where)\(/i.test(eff) ||
          (docForId && docForId._capsurfIdDirty && eff.includes("#")) ||
          (eff.includes("[") && (eff.includes("\\") || eff.includes("\0") || /[^\x00-\x7f]/.test(eff))) ||
@@ -1018,6 +1018,10 @@ function matchesCompoundSelector(el, compound, scopeRoot, nsMap) {
         const same = el === sr || (typeof el._nid === "number" && typeof sr._nid === "number" && el._nid > 0 && el._nid === sr._nid);
         if (!same) return false;
       }
+      else if (pseudo === ":root") {
+        const pn = el.parentNode;
+        if (!pn || pn.nodeType !== 9) return false;
+      }
       else if (pseudo === ":has-slotted") {
         if (String(el.localName || el.tagName || "").toLowerCase() !== "slot") return false;
         if (typeof el.assignedNodes !== "function" || el.assignedNodes().length === 0) return false;
@@ -1166,9 +1170,9 @@ function matchesCompoundSelector(el, compound, scopeRoot, nsMap) {
           const subParts = splitComplexSelector(rest);
           if (subParts.length === 0) continue;
           const hasScopeHead = (leadComb === " " && subParts[0] === ":scope");
-          const relParts = hasScopeHead ? subParts : ["__HAS_ANCHOR__", leadComb].concat(subParts);
+          const relParts = ["__HAS_ANCHOR__", leadComb].concat(subParts);
           const matchScope = scopeRoot || el;
-          const matchAnchor = hasScopeHead ? null : el;
+          const matchAnchor = el;
           const hasDescendantComb = subParts.includes(" ") || subParts.includes(">");
           if (leadComb === " " && subParts.length === 1 && /:scope\b/i.test(subParts[0])) {
             if (matchesComplexParts(el, subParts, matchScope, null, nsMap)) {

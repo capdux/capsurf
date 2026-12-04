@@ -8727,7 +8727,7 @@ function installWindow(global) {
       if (impFilter === "important" && !isImp) continue;
       val = resolveAttrExpressions(element, val);
       const pLowDecl = prop.toLowerCase();
-      const key = prop.startsWith("--") ? prop : (pLowDecl === "-webkit-border-radius" ? "border-radius" : pLowDecl);
+      const key = prop.startsWith("--") ? prop : (pLowDecl === "-webkit-border-radius" ? "border-radius" : (pLowDecl === "word-wrap" ? "overflow-wrap" : pLowDecl));
       const valLow = val.trim().toLowerCase();
       if (key === "all") {
         if (valLow === "revert-layer" || valLow === "revert-rule") {
@@ -10774,6 +10774,8 @@ function installWindow(global) {
       const fullSnap = new Map(computedMap);
       const fullImp = computedMap._importantKeys ? new Set(computedMap._importantKeys) : null;
       element[fullCacheProp] = { domEpoch: curDomEpoch, cssomEpoch: curCssomEpoch, sheetKey: sheetKey, activeEl: curActiveEl, hoveredNid: curHoveredNid, styleCount: styleNodes.length, elInline: elInlineSelf, map: fullSnap, impKeys: fullImp };
+    } else if (fullCacheProp && element && element.nodeType === 1) {
+      delete element[fullCacheProp];
     }
 
     return computedMap;
@@ -13913,7 +13915,7 @@ function installWindow(global) {
         computedMap.set("text-combine-upright", "digits " + dm[1]);
       } else {
         const cm = tcuRaw.match(/^digits\s+calc\(([\s\S]+)\)$/);
-        if (cm && /^[\d+\-*/().\s]+$/.test(cm[1].trim())) {
+        if (cm && /^[\d+\-*/()\s]+$/.test(cm[1].trim())) {
           try {
             const val = Function("return (" + cm[1].trim() + ")")();
             if (typeof val === "number" && Number.isInteger(val) && val >= 2 && val <= 4) {
@@ -14312,7 +14314,6 @@ function installWindow(global) {
       ["white-space-collapse", "collapse"],
       ["word-break", "normal"],
       ["word-spacing", "0px"],
-      ["word-wrap", "normal"],
       ["direction", "ltr"],
       ["clip-rule", "nonzero"],
       ["mask-image", "none"],
@@ -16117,7 +16118,10 @@ function installWindow(global) {
           kebabProp === "justify-content" || kebabProp === "justify-items" || kebabProp === "justify-self" ||
           kebabProp === "grid-template-columns" || kebabProp === "grid-template-rows" ||
           kebabProp === "overflow-block" || kebabProp === "overflow-inline" ||
-          kebabProp === "background-image" || kebabProp === "cursor") {
+          kebabProp === "background-image" || kebabProp === "cursor" ||
+          kebabProp === "direction" || kebabProp === "text-combine-upright" ||
+          kebabProp === "word-wrap" || kebabProp === "overflow-wrap" ||
+          kebabProp === "text-transform") {
         return null;
       }
       const res = globalThis.__capsurf_get_computed_prop(nid, propName);
@@ -16740,6 +16744,9 @@ function installWindow(global) {
       if (pLow === "font-stretch") {
         return computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
       }
+      if (pLow === "word-wrap" || pLow === "overflow-wrap") {
+        return computedMap.get("overflow-wrap") || computedMap.get("word-wrap") || "normal";
+      }
       if (pLow === "-webkit-border-radius") {
         return getShorthandComputed("border-radius") || "0px";
       }
@@ -16821,6 +16828,9 @@ function installWindow(global) {
           }
           if (prop === "font-stretch" || prop === "fontStretch") {
             return computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
+          }
+          if (prop === "word-wrap" || prop === "wordWrap" || prop === "overflow-wrap" || prop === "overflowWrap") {
+            return computedMap.get("overflow-wrap") || computedMap.get("word-wrap") || "normal";
           }
           const shDirect = getShorthandComputed(prop);
           if (shDirect !== null) return shDirect;

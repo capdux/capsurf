@@ -9098,3 +9098,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/shim/{selector,element/element,cssom}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：支持 `::part()::search-text:not(:current)`、自定义属性空白保留与 `var()` 空参拒收/shorthand `removeProperty` 清理、词法边界防跨 token 合并及 `revert-layer`/`revert-rule` 级联回退（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-pseudo/` 从 `8/10` 升至 **9/10 PASS（280/331）**；`/css/css-variables/` 从 `191/224` 升至 **198/224 PASS（544/698，+7/+51）**。
   - 只读摸底：`/css/css-writing-modes/` **18/20 PASS (90.0%, 84/93)**、`/css/css-text/`（121 非超时）**88/121 PASS (72.7%, 810/1,093)**、`/css/selectors/`（57 非超时）**39/57 PASS (68.4%, 560/599, 93.5%)**。
+
+- **[2026-12-04 Phase 1117]** `/css/css-writing-modes/` **20/20 100% 全绿 (93/93)** + `css-text` **91/121 (+3)** & `selectors` **41/57 (+2)** + `cascade`/`fonts`/`transforms` 摸底：
+  - `src/js/shim/{cssom,window,selector}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：收紧 `text-combine-upright` 整数 `calc()` 校验、修复 `collectRawComputedMap` 动画态缓存残留、打通 `word-wrap`/`overflow-wrap` 别名与 `text-transform` 多关键字序列化、补全 `:root` 与 `:has(:scope)` 锚点隔离（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/css/css-writing-modes/` 达成 **20/20 PASS (93/93, 100%)**；`/css/css-text/`（121 非超时）升至 **91/121 PASS（827/1,093）**；`/css/selectors/`（57 非超时）升至 **41/57 PASS（562/599）**。
+  - 只读摸底：`/css/css-transforms/`（31 全量）**30/31 PASS（96.8%，426/436，仅差 `inheritance.html`）**、`/css/css-fonts/`（115 非超时）**99/115 PASS（86.1%，944/1,311）**、`/css/css-cascade/`（71 非超时）**26/71 PASS（36.6%，145/214）**。
