@@ -9263,3 +9263,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1148]** Reftest `<script>` 按需执行落地（`/shadow-dom/` 升至 **58/100**）+ `/css/css-env/`・`/dom/abort/`・`/css/css-ruby/` 摸底：
   - `src/eval/wpt_native_runner.cp`：新增 `wptExecuteReftestScripts`，在 `wptRenderHtmlToRgba` 检测到 `<script` 时按需执行内联/外链脚本并刷新 `StyleSheet` / `Cascade` / `LayoutTree`（纯静态 Reftest 零开销跳过；`cpc brief` 0 违例）；`/shadow-dom/` 升至 **58/100 PASS（635/775 子测, +2 文件）**，`directionality-002.tentative.html` 通过（`directionality-` **2/3**）；另确认 `MOLI=0` 下 `dir-shadow-` 已达 **12/42**。
   - 双路摸底新增：`/dom/abort/` **4/7 (57.1%, 32/37)**、`/css/css-ruby/` **11/20 (55.0%, 61/87)**、`/css/css-env/` **4/9 (44.4%, 15/34)**。
+
+- **[2026-12-05 Phase 1149]** `/css/css-env/` **9/9 (100%, 第 30 个全绿目录)** + `/dom/abort/` **5/7 (35/37)**：
+  - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：新增 `hasVarOrEnvCall` 与 `env()` 运行时展开、fallback 递归、`revert-rule` 级联穿透与 guaranteed-invalid，同时在 `tryNativeComputedProp` 放行 `env(`/`var(`/`revert-rule`（`test_js_dom.cp` **9/9 PASS**）；`/css/css-env/` 从 `4/9 (15/34)` 达成 **9/9 PASS (100%, 34/34 子测, 3.29s)**。
+  - `src/js/shim/{window,element/html-classes}.js`：修复 `AbortSignal.any()` 源信号扁平化、`_abort()` 全量标态后再派发事件与 `iframe` detach 超时保护；`/dom/abort/` 从 `4/7` 升至 **5/7 (35/37 子测)**，`abort-signal-any.any.html` 全绿。

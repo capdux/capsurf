@@ -5658,3 +5658,8 @@
 ## [Phase 1148] Reftest <script> 按需执行 (shadow-dom 58/100) + abort/ruby/env 摸底
 - `src/eval/wpt_native_runner.cp`: `wptRenderHtmlToRgba` 新增 `wptExecuteReftestScripts` 按需执行 JS 并重算样式与布局，`/shadow-dom/` 升至 **58/100 (635/775)**。
 - `test/stats.md`: 新增 `/dom/abort/` (**4/7**)、`/css/css-ruby/` (**11/20**)、`/css/css-env/` (**4/9**) 并更新 `/shadow-dom/` 进度。
+
+## [Phase 1149] css-env 9/9 (100%, 第 30 个全绿目录) + dom/abort 5/7
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `env()` 运行时展开、fallback、`revert-rule` 与 guaranteed-invalid 完整支持，`/css/css-env/` **9/9 (100%, 34/34)**。
+- `src/js/shim/{window,element/html-classes}.js`: `AbortSignal.any()` 源信号扁平化与 `_abort` 先标后派发，`/dom/abort/` 升至 **5/7 (35/37)**。
+- `test/stats.md`: 登记第 30 个 100% 全绿目录 `/css/css-env/` 并更新 `/dom/abort/`。

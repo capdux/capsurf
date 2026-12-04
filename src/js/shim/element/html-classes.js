@@ -2550,6 +2550,24 @@ function installHtmlClasses(global) {
         win[key] = pageGlobal[key];
       }
     }
+    if (typeof pageGlobal.AbortSignal === "function") {
+      const BaseAS = pageGlobal.AbortSignal;
+      const FrameAbortSignal = function AbortSignal() {
+        return Reflect.construct(BaseAS, arguments, FrameAbortSignal);
+      };
+      FrameAbortSignal.prototype = BaseAS.prototype;
+      Object.setPrototypeOf(FrameAbortSignal, BaseAS);
+      FrameAbortSignal.timeout = function (milliseconds) {
+        const sig = BaseAS.timeout.call(BaseAS, milliseconds);
+        const origAbort = sig._abort;
+        sig._abort = function (reason) {
+          if (win._frameElement && win._frameElement.isConnected === false) return;
+          return origAbort.call(this, reason);
+        };
+        return sig;
+      };
+      win.AbortSignal = FrameAbortSignal;
+    }
     if (typeof pageGlobal.Element === "function" && (!win.Element || win.Element === pageGlobal.Element)) {
       const FrameElement = function Element() {
         throw new TypeError("Illegal constructor");

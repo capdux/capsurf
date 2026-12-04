@@ -19404,9 +19404,20 @@
       return candidates[0];
     }
 
+    function hasVarOrEnvCall(str) {
+      return typeof str === "string" && /(?:^|[^a-zA-Z0-9_-])(?:var|env)\(/i.test(str);
+    }
+
     function findFirstVarCall(str) {
       for (let i = 0; i < str.length - 3; i++) {
-        if ((str[i] === "v" || str[i] === "V") && /^var\(/i.test(str.slice(i, i + 4)) && (i === 0 || !/[a-zA-Z0-9_-]/.test(str[i - 1]))) {
+        const ch = str[i];
+        let kind = "";
+        if ((ch === "v" || ch === "V") && /^var\(/i.test(str.slice(i, i + 4)) && (i === 0 || !/[a-zA-Z0-9_-]/.test(str[i - 1]))) {
+          kind = "var";
+        } else if ((ch === "e" || ch === "E") && /^env\(/i.test(str.slice(i, i + 4)) && (i === 0 || !/[a-zA-Z0-9_-]/.test(str[i - 1]))) {
+          kind = "env";
+        }
+        if (kind) {
           let depth = 1, inSq = false, inDq = false, commaIdx = -1, j = i + 4;
           for (; j < str.length && depth > 0; j++) {
             const c = str[j];
@@ -19419,10 +19430,11 @@
             else if (c === "," && depth === 1 && commaIdx === -1) commaIdx = j;
           }
           if (depth === 0) {
-            const name = (commaIdx !== -1 ? str.slice(i + 4, commaIdx) : str.slice(i + 4, j)).trim();
+            const rawName = (commaIdx !== -1 ? str.slice(i + 4, commaIdx) : str.slice(i + 4, j));
+            const name = rawName.replace(/\/\*[\s\S]*?\*\//g, "").trim();
             const hasFb = commaIdx !== -1;
             const fb = hasFb ? str.slice(commaIdx + 1, j) : "";
-            return { start: i, end: j + 1, name, hasFb, fb };
+            return { kind, start: i, end: j + 1, name, hasFb, fb };
           }
         }
       }
@@ -19504,7 +19516,7 @@
         }
 
         let val = d.value;
-        if (val.includes("var(")) {
+        if (hasVarOrEnvCall(val)) {
           const substituted = substituteVarsWithCascade(el, val, cascade, visited, cyclicSet, isCustom ? prop : null);
           if (substituted === null) {
             if (isCustom && !reg) return null;
@@ -19592,48 +19604,59 @@
     }
 
     function substituteVarsWithCascade(el, val, cascade, visited, cyclicSet, ownerProp) {
-      if (!val || typeof val !== "string" || !val.includes("var(")) return val;
+      if (!val || typeof val !== "string" || !hasVarOrEnvCall(val)) return val;
       let res = val;
       let guard = 0;
       while (guard++ < 32) {
         const call = findFirstVarCall(res);
         if (!call) break;
-        if (!/^--[a-zA-Z0-9_-]+$/.test(call.name) && !call.name.startsWith("--")) {
-          return null;
-        }
-        if (call.name === "--" || !call.name.startsWith("--")) {
-          if (!call.hasFb) return null;
-        }
-        if (visited.has(call.name)) {
-          if (cyclicSet) {
-            let inCycle = false;
-            for (const vp of visited) {
-              if (vp === call.name) inCycle = true;
-              if (inCycle) cyclicSet.add(vp);
-            }
-          }
-          return null;
-        }
         let replacement = null;
-        if (call.name.startsWith("--") && call.name.length > 2) {
-          replacement = resolvePropCascade(el, call.name, cascade, 2e9, 2e9, visited, false, cyclicSet);
-        }
-        if (replacement === null || replacement === undefined) {
-          if (cyclicSet && ownerProp && cyclicSet.has(ownerProp)) {
-            if (res.slice(call.end).includes("var(")) {
-              substituteVarsWithCascade(el, res.slice(call.end), cascade, visited, cyclicSet, ownerProp);
-            }
+        if (call.kind === "env") {
+          if (!/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(call.name)) {
             return null;
           }
+          // No built-in env variables resolve differently here; use fallback or guaranteed-invalid
           if (!call.hasFb) {
-            if (res.slice(call.end).includes("var(")) {
-              substituteVarsWithCascade(el, res.slice(call.end), cascade, visited, cyclicSet, ownerProp);
-            }
             return null;
           }
           replacement = (call.start === 0 && call.end === res.length && call.fb.trim() !== "") ? call.fb.trim() : call.fb;
+        } else {
+          if (!/^--[a-zA-Z0-9_-]+$/.test(call.name) && !call.name.startsWith("--")) {
+            return null;
+          }
+          if (call.name === "--" || !call.name.startsWith("--")) {
+            if (!call.hasFb) return null;
+          }
+          if (visited.has(call.name)) {
+            if (cyclicSet) {
+              let inCycle = false;
+              for (const vp of visited) {
+                if (vp === call.name) inCycle = true;
+                if (inCycle) cyclicSet.add(vp);
+              }
+            }
+            return null;
+          }
+          if (call.name.startsWith("--") && call.name.length > 2) {
+            replacement = resolvePropCascade(el, call.name, cascade, 2e9, 2e9, visited, false, cyclicSet);
+          }
+          if (replacement === null || replacement === undefined) {
+            if (cyclicSet && ownerProp && cyclicSet.has(ownerProp)) {
+              if (hasVarOrEnvCall(res.slice(call.end))) {
+                substituteVarsWithCascade(el, res.slice(call.end), cascade, visited, cyclicSet, ownerProp);
+              }
+              return null;
+            }
+            if (!call.hasFb) {
+              if (hasVarOrEnvCall(res.slice(call.end))) {
+                substituteVarsWithCascade(el, res.slice(call.end), cascade, visited, cyclicSet, ownerProp);
+              }
+              return null;
+            }
+            replacement = (call.start === 0 && call.end === res.length && call.fb.trim() !== "") ? call.fb.trim() : call.fb;
+          }
         }
-        if (replacement.includes("var(")) {
+        if (hasVarOrEnvCall(replacement)) {
           replacement = substituteVarsWithCascade(el, replacement, cascade, visited, cyclicSet, ownerProp);
           if (replacement === null) return null;
         }
@@ -19654,7 +19677,7 @@
     }
 
     function resolveCssVars(el, val) {
-      if (!val || typeof val !== "string" || !val.includes("var(")) return val;
+      if (!val || typeof val !== "string" || !hasVarOrEnvCall(val)) return val;
       const cascade = collectDocCascadeData(el);
       const out = substituteVarsWithCascade(el, val, cascade, new Set(), new Set(), null);
       return out === null ? "" : out;
@@ -19667,15 +19690,15 @@
         const low = typeof val === "string" ? val.trim().toLowerCase() : "";
         const cascade = collectDocCascadeData(el);
         const win = findWinningDecl(el, prop, cascade, 2e9, 2e9);
-        if (!val || _WIDE_KW_SET.has(low) || val.includes("var(") || (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase())))) {
+        if (!val || _WIDE_KW_SET.has(low) || hasVarOrEnvCall(val) || (win && (hasVarOrEnvCall(win.value) || _WIDE_KW_SET.has(win.value.trim().toLowerCase())))) {
           const r = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set(), false, new Set());
           if (r !== null && r !== undefined) return r;
-          if (_WIDE_KW_SET.has(low) || (win && win.value.includes("var("))) return "";
+          if (_WIDE_KW_SET.has(low) || (win && hasVarOrEnvCall(win.value))) return "";
         }
         return val;
       }
       const low = typeof val === "string" ? val.trim().toLowerCase() : "";
-      const hasSpecialVal = typeof val === "string" && (val.includes("var(") || low === "revert-layer" || low === "revert-rule");
+      const hasSpecialVal = typeof val === "string" && (hasVarOrEnvCall(val) || low === "revert-layer" || low === "revert-rule");
       if (!hasSpecialVal && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(el)) {
         return val;
       }
@@ -19685,7 +19708,7 @@
       const isColorOnlyProp = prop === "color" || prop.endsWith("-color");
       if (!maybeAuthoredVar) {
         const inlineAttr = el.getAttribute ? (el.getAttribute("style") || "") : "";
-        if (inlineAttr.includes("var(") || _ADV_COLOR_RE.test(inlineAttr) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(inlineAttr))) maybeAuthoredVar = true;
+        if (hasVarOrEnvCall(inlineAttr) || _ADV_COLOR_RE.test(inlineAttr) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(inlineAttr))) maybeAuthoredVar = true;
         else if (isColorOnlyProp && el.style && typeof el.style.getPropertyValue === "function" && /\bcurrentcolor\b/i.test(el.style.getPropertyValue(prop) || "")) {
           maybeAuthoredVar = true;
         } else {
@@ -19701,7 +19724,7 @@
               const styles = doc.querySelectorAll("style");
               for (let i = 0; i < styles.length; i++) {
                 const txt = styles[i].textContent || "";
-                if (txt.includes("var(") || _ADV_COLOR_RE.test(txt)) {
+                if (hasVarOrEnvCall(txt) || _ADV_COLOR_RE.test(txt)) {
                   hasAdv = true;
                   break;
                 }
@@ -19721,7 +19744,7 @@
       if (!maybeAuthoredVar) return val;
       const cascade = collectDocCascadeData(el);
       const win = findWinningDecl(el, prop, cascade, 2e9, 2e9);
-      if (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase()) || prop === "white-space" || cascade.hasNamespace || (isAdvColorProp && _ADV_COLOR_RE.test(win.value)) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(win.value)))) {
+      if (win && (hasVarOrEnvCall(win.value) || _WIDE_KW_SET.has(win.value.trim().toLowerCase()) || prop === "white-space" || cascade.hasNamespace || (isAdvColorProp && _ADV_COLOR_RE.test(win.value)) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(win.value)))) {
         const resolved = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set(), false, new Set());
         if (resolved !== null && resolved !== undefined) {
           if (!isValidCssValue(prop, resolved) && Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop)) {
@@ -35681,6 +35704,24 @@
         if (win[key] === undefined && pageGlobal[key] !== undefined) {
           win[key] = pageGlobal[key];
         }
+      }
+      if (typeof pageGlobal.AbortSignal === "function") {
+        const BaseAS = pageGlobal.AbortSignal;
+        const FrameAbortSignal = function AbortSignal() {
+          return Reflect.construct(BaseAS, arguments, FrameAbortSignal);
+        };
+        FrameAbortSignal.prototype = BaseAS.prototype;
+        Object.setPrototypeOf(FrameAbortSignal, BaseAS);
+        FrameAbortSignal.timeout = function (milliseconds) {
+          const sig = BaseAS.timeout.call(BaseAS, milliseconds);
+          const origAbort = sig._abort;
+          sig._abort = function (reason) {
+            if (win._frameElement && win._frameElement.isConnected === false) return;
+            return origAbort.call(this, reason);
+          };
+          return sig;
+        };
+        win.AbortSignal = FrameAbortSignal;
       }
       if (typeof pageGlobal.Element === "function" && (!win.Element || win.Element === pageGlobal.Element)) {
         const FrameElement = function Element() {
@@ -62222,6 +62263,7 @@
       this._reason = undefined;
       this._onabort = null;
       this._dependents = [];
+      this._sourceSignals = null;
     }
     AbortSignal.prototype = Object.create(EventTarget.prototype);
     AbortSignal.prototype.constructor = AbortSignal;
@@ -62265,18 +62307,34 @@
 
     AbortSignal.prototype._abort = function (reason) {
       if (this._aborted) return;
-      this._aborted = true;
-      this._reason = reason !== undefined
+      const resolvedReason = reason !== undefined
         ? reason
         : new DOMException("signal is aborted without reason", "AbortError");
-      const evt = new Event("abort");
-      evt.target = this;
-      evt.currentTarget = this;
-      this.dispatchEvent(evt);
-      const deps = this._dependents.slice();
-      this._dependents.length = 0;
-      for (let i = 0; i < deps.length; i++) {
-        deps[i]._abort(this._reason);
+      const toAbort = [];
+      const seen = new Set();
+      function collect(sig) {
+        if (!sig || sig._aborted || seen.has(sig)) return;
+        seen.add(sig);
+        toAbort.push(sig);
+        const deps = sig._dependents;
+        if (deps && deps.length) {
+          for (let i = 0; i < deps.length; i++) {
+            collect(deps[i]);
+          }
+        }
+      }
+      collect(this);
+      for (let i = 0; i < toAbort.length; i++) {
+        toAbort[i]._aborted = true;
+        toAbort[i]._reason = resolvedReason;
+        toAbort[i]._dependents.length = 0;
+      }
+      for (let i = 0; i < toAbort.length; i++) {
+        const sig = toAbort[i];
+        const evt = new Event("abort");
+        evt.target = sig;
+        evt.currentTarget = sig;
+        sig.dispatchEvent(evt);
       }
     };
 
@@ -62326,9 +62384,23 @@
           return composite;
         }
       }
+      const sources = new Set();
       for (let i = 0; i < list.length; i++) {
-        list[i]._dependents.push(composite);
+        const s = list[i];
+        if (s._sourceSignals && s._sourceSignals.size > 0) {
+          s._sourceSignals.forEach(function (src) {
+            if (!src._aborted) sources.add(src);
+          });
+        } else {
+          sources.add(s);
+        }
       }
+      composite._sourceSignals = sources;
+      sources.forEach(function (src) {
+        if (src._dependents.indexOf(composite) === -1) {
+          src._dependents.push(composite);
+        }
+      });
       return composite;
     };
 
@@ -74220,7 +74292,7 @@
           return null;
         }
         const animStyleAttr = element.getAttribute ? (element.getAttribute("style") || "") : "";
-        if (animStyleAttr && (/(?:animation|transition)/i.test(animStyleAttr) || /\b(?:inherit|unset|revert(?:-layer)?)\b/i.test(animStyleAttr))) return null;
+        if (animStyleAttr && (/(?:animation|transition|var\(|env\()/i.test(animStyleAttr) || /\b(?:inherit|unset|revert(?:-layer|-rule)?)\b/i.test(animStyleAttr))) return null;
         if (liveDoc) {
           if (liveDoc.adoptedStyleSheets && liveDoc.adoptedStyleSheets.length > 0) return null;
           if (liveDoc._hasDetachedStyleOrLink) return null;
@@ -74244,7 +74316,7 @@
               }
               const txt = (sn._sheet && typeof sn._sheet._cascadeCssText === "string") ? sn._sheet._cascadeCssText : (sn.textContent || "");
               if (!hasLayer && txt.indexOf("@layer") !== -1) hasLayer = true;
-              if (!hasAnimOrTransCss && (txt.indexOf("animation") !== -1 || txt.indexOf("transition") !== -1 || txt.indexOf("keyframes") !== -1)) {
+              if (!hasAnimOrTransCss && (txt.indexOf("animation") !== -1 || txt.indexOf("transition") !== -1 || txt.indexOf("keyframes") !== -1 || /env\(/i.test(txt))) {
                 hasAnimOrTransCss = true;
               }
               if (!hasImportantColor && txt.indexOf("!important") !== -1 && txt.indexOf("color") !== -1) {

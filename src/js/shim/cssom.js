@@ -14044,9 +14044,20 @@
     return candidates[0];
   }
 
+  function hasVarOrEnvCall(str) {
+    return typeof str === "string" && /(?:^|[^a-zA-Z0-9_-])(?:var|env)\(/i.test(str);
+  }
+
   function findFirstVarCall(str) {
     for (let i = 0; i < str.length - 3; i++) {
-      if ((str[i] === "v" || str[i] === "V") && /^var\(/i.test(str.slice(i, i + 4)) && (i === 0 || !/[a-zA-Z0-9_-]/.test(str[i - 1]))) {
+      const ch = str[i];
+      let kind = "";
+      if ((ch === "v" || ch === "V") && /^var\(/i.test(str.slice(i, i + 4)) && (i === 0 || !/[a-zA-Z0-9_-]/.test(str[i - 1]))) {
+        kind = "var";
+      } else if ((ch === "e" || ch === "E") && /^env\(/i.test(str.slice(i, i + 4)) && (i === 0 || !/[a-zA-Z0-9_-]/.test(str[i - 1]))) {
+        kind = "env";
+      }
+      if (kind) {
         let depth = 1, inSq = false, inDq = false, commaIdx = -1, j = i + 4;
         for (; j < str.length && depth > 0; j++) {
           const c = str[j];
@@ -14059,10 +14070,11 @@
           else if (c === "," && depth === 1 && commaIdx === -1) commaIdx = j;
         }
         if (depth === 0) {
-          const name = (commaIdx !== -1 ? str.slice(i + 4, commaIdx) : str.slice(i + 4, j)).trim();
+          const rawName = (commaIdx !== -1 ? str.slice(i + 4, commaIdx) : str.slice(i + 4, j));
+          const name = rawName.replace(/\/\*[\s\S]*?\*\//g, "").trim();
           const hasFb = commaIdx !== -1;
           const fb = hasFb ? str.slice(commaIdx + 1, j) : "";
-          return { start: i, end: j + 1, name, hasFb, fb };
+          return { kind, start: i, end: j + 1, name, hasFb, fb };
         }
       }
     }
@@ -14144,7 +14156,7 @@
       }
 
       let val = d.value;
-      if (val.includes("var(")) {
+      if (hasVarOrEnvCall(val)) {
         const substituted = substituteVarsWithCascade(el, val, cascade, visited, cyclicSet, isCustom ? prop : null);
         if (substituted === null) {
           if (isCustom && !reg) return null;
@@ -14232,48 +14244,59 @@
   }
 
   function substituteVarsWithCascade(el, val, cascade, visited, cyclicSet, ownerProp) {
-    if (!val || typeof val !== "string" || !val.includes("var(")) return val;
+    if (!val || typeof val !== "string" || !hasVarOrEnvCall(val)) return val;
     let res = val;
     let guard = 0;
     while (guard++ < 32) {
       const call = findFirstVarCall(res);
       if (!call) break;
-      if (!/^--[a-zA-Z0-9_-]+$/.test(call.name) && !call.name.startsWith("--")) {
-        return null;
-      }
-      if (call.name === "--" || !call.name.startsWith("--")) {
-        if (!call.hasFb) return null;
-      }
-      if (visited.has(call.name)) {
-        if (cyclicSet) {
-          let inCycle = false;
-          for (const vp of visited) {
-            if (vp === call.name) inCycle = true;
-            if (inCycle) cyclicSet.add(vp);
-          }
-        }
-        return null;
-      }
       let replacement = null;
-      if (call.name.startsWith("--") && call.name.length > 2) {
-        replacement = resolvePropCascade(el, call.name, cascade, 2e9, 2e9, visited, false, cyclicSet);
-      }
-      if (replacement === null || replacement === undefined) {
-        if (cyclicSet && ownerProp && cyclicSet.has(ownerProp)) {
-          if (res.slice(call.end).includes("var(")) {
-            substituteVarsWithCascade(el, res.slice(call.end), cascade, visited, cyclicSet, ownerProp);
-          }
+      if (call.kind === "env") {
+        if (!/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(call.name)) {
           return null;
         }
+        // No built-in env variables resolve differently here; use fallback or guaranteed-invalid
         if (!call.hasFb) {
-          if (res.slice(call.end).includes("var(")) {
-            substituteVarsWithCascade(el, res.slice(call.end), cascade, visited, cyclicSet, ownerProp);
-          }
           return null;
         }
         replacement = (call.start === 0 && call.end === res.length && call.fb.trim() !== "") ? call.fb.trim() : call.fb;
+      } else {
+        if (!/^--[a-zA-Z0-9_-]+$/.test(call.name) && !call.name.startsWith("--")) {
+          return null;
+        }
+        if (call.name === "--" || !call.name.startsWith("--")) {
+          if (!call.hasFb) return null;
+        }
+        if (visited.has(call.name)) {
+          if (cyclicSet) {
+            let inCycle = false;
+            for (const vp of visited) {
+              if (vp === call.name) inCycle = true;
+              if (inCycle) cyclicSet.add(vp);
+            }
+          }
+          return null;
+        }
+        if (call.name.startsWith("--") && call.name.length > 2) {
+          replacement = resolvePropCascade(el, call.name, cascade, 2e9, 2e9, visited, false, cyclicSet);
+        }
+        if (replacement === null || replacement === undefined) {
+          if (cyclicSet && ownerProp && cyclicSet.has(ownerProp)) {
+            if (hasVarOrEnvCall(res.slice(call.end))) {
+              substituteVarsWithCascade(el, res.slice(call.end), cascade, visited, cyclicSet, ownerProp);
+            }
+            return null;
+          }
+          if (!call.hasFb) {
+            if (hasVarOrEnvCall(res.slice(call.end))) {
+              substituteVarsWithCascade(el, res.slice(call.end), cascade, visited, cyclicSet, ownerProp);
+            }
+            return null;
+          }
+          replacement = (call.start === 0 && call.end === res.length && call.fb.trim() !== "") ? call.fb.trim() : call.fb;
+        }
       }
-      if (replacement.includes("var(")) {
+      if (hasVarOrEnvCall(replacement)) {
         replacement = substituteVarsWithCascade(el, replacement, cascade, visited, cyclicSet, ownerProp);
         if (replacement === null) return null;
       }
@@ -14294,7 +14317,7 @@
   }
 
   function resolveCssVars(el, val) {
-    if (!val || typeof val !== "string" || !val.includes("var(")) return val;
+    if (!val || typeof val !== "string" || !hasVarOrEnvCall(val)) return val;
     const cascade = collectDocCascadeData(el);
     const out = substituteVarsWithCascade(el, val, cascade, new Set(), new Set(), null);
     return out === null ? "" : out;
@@ -14307,15 +14330,15 @@
       const low = typeof val === "string" ? val.trim().toLowerCase() : "";
       const cascade = collectDocCascadeData(el);
       const win = findWinningDecl(el, prop, cascade, 2e9, 2e9);
-      if (!val || _WIDE_KW_SET.has(low) || val.includes("var(") || (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase())))) {
+      if (!val || _WIDE_KW_SET.has(low) || hasVarOrEnvCall(val) || (win && (hasVarOrEnvCall(win.value) || _WIDE_KW_SET.has(win.value.trim().toLowerCase())))) {
         const r = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set(), false, new Set());
         if (r !== null && r !== undefined) return r;
-        if (_WIDE_KW_SET.has(low) || (win && win.value.includes("var("))) return "";
+        if (_WIDE_KW_SET.has(low) || (win && hasVarOrEnvCall(win.value))) return "";
       }
       return val;
     }
     const low = typeof val === "string" ? val.trim().toLowerCase() : "";
-    const hasSpecialVal = typeof val === "string" && (val.includes("var(") || low === "revert-layer" || low === "revert-rule");
+    const hasSpecialVal = typeof val === "string" && (hasVarOrEnvCall(val) || low === "revert-layer" || low === "revert-rule");
     if (!hasSpecialVal && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(el)) {
       return val;
     }
@@ -14325,7 +14348,7 @@
     const isColorOnlyProp = prop === "color" || prop.endsWith("-color");
     if (!maybeAuthoredVar) {
       const inlineAttr = el.getAttribute ? (el.getAttribute("style") || "") : "";
-      if (inlineAttr.includes("var(") || _ADV_COLOR_RE.test(inlineAttr) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(inlineAttr))) maybeAuthoredVar = true;
+      if (hasVarOrEnvCall(inlineAttr) || _ADV_COLOR_RE.test(inlineAttr) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(inlineAttr))) maybeAuthoredVar = true;
       else if (isColorOnlyProp && el.style && typeof el.style.getPropertyValue === "function" && /\bcurrentcolor\b/i.test(el.style.getPropertyValue(prop) || "")) {
         maybeAuthoredVar = true;
       } else {
@@ -14341,7 +14364,7 @@
             const styles = doc.querySelectorAll("style");
             for (let i = 0; i < styles.length; i++) {
               const txt = styles[i].textContent || "";
-              if (txt.includes("var(") || _ADV_COLOR_RE.test(txt)) {
+              if (hasVarOrEnvCall(txt) || _ADV_COLOR_RE.test(txt)) {
                 hasAdv = true;
                 break;
               }
@@ -14361,7 +14384,7 @@
     if (!maybeAuthoredVar) return val;
     const cascade = collectDocCascadeData(el);
     const win = findWinningDecl(el, prop, cascade, 2e9, 2e9);
-    if (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase()) || prop === "white-space" || cascade.hasNamespace || (isAdvColorProp && _ADV_COLOR_RE.test(win.value)) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(win.value)))) {
+    if (win && (hasVarOrEnvCall(win.value) || _WIDE_KW_SET.has(win.value.trim().toLowerCase()) || prop === "white-space" || cascade.hasNamespace || (isAdvColorProp && _ADV_COLOR_RE.test(win.value)) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(win.value)))) {
       const resolved = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set(), false, new Set());
       if (resolved !== null && resolved !== undefined) {
         if (!isValidCssValue(prop, resolved) && Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop)) {

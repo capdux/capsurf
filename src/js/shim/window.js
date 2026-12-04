@@ -4350,6 +4350,7 @@ function installWindow(global) {
     this._reason = undefined;
     this._onabort = null;
     this._dependents = [];
+    this._sourceSignals = null;
   }
   AbortSignal.prototype = Object.create(EventTarget.prototype);
   AbortSignal.prototype.constructor = AbortSignal;
@@ -4393,18 +4394,34 @@ function installWindow(global) {
 
   AbortSignal.prototype._abort = function (reason) {
     if (this._aborted) return;
-    this._aborted = true;
-    this._reason = reason !== undefined
+    const resolvedReason = reason !== undefined
       ? reason
       : new DOMException("signal is aborted without reason", "AbortError");
-    const evt = new Event("abort");
-    evt.target = this;
-    evt.currentTarget = this;
-    this.dispatchEvent(evt);
-    const deps = this._dependents.slice();
-    this._dependents.length = 0;
-    for (let i = 0; i < deps.length; i++) {
-      deps[i]._abort(this._reason);
+    const toAbort = [];
+    const seen = new Set();
+    function collect(sig) {
+      if (!sig || sig._aborted || seen.has(sig)) return;
+      seen.add(sig);
+      toAbort.push(sig);
+      const deps = sig._dependents;
+      if (deps && deps.length) {
+        for (let i = 0; i < deps.length; i++) {
+          collect(deps[i]);
+        }
+      }
+    }
+    collect(this);
+    for (let i = 0; i < toAbort.length; i++) {
+      toAbort[i]._aborted = true;
+      toAbort[i]._reason = resolvedReason;
+      toAbort[i]._dependents.length = 0;
+    }
+    for (let i = 0; i < toAbort.length; i++) {
+      const sig = toAbort[i];
+      const evt = new Event("abort");
+      evt.target = sig;
+      evt.currentTarget = sig;
+      sig.dispatchEvent(evt);
     }
   };
 
@@ -4454,9 +4471,23 @@ function installWindow(global) {
         return composite;
       }
     }
+    const sources = new Set();
     for (let i = 0; i < list.length; i++) {
-      list[i]._dependents.push(composite);
+      const s = list[i];
+      if (s._sourceSignals && s._sourceSignals.size > 0) {
+        s._sourceSignals.forEach(function (src) {
+          if (!src._aborted) sources.add(src);
+        });
+      } else {
+        sources.add(s);
+      }
     }
+    composite._sourceSignals = sources;
+    sources.forEach(function (src) {
+      if (src._dependents.indexOf(composite) === -1) {
+        src._dependents.push(composite);
+      }
+    });
     return composite;
   };
 
@@ -16348,7 +16379,7 @@ function installWindow(global) {
         return null;
       }
       const animStyleAttr = element.getAttribute ? (element.getAttribute("style") || "") : "";
-      if (animStyleAttr && (/(?:animation|transition)/i.test(animStyleAttr) || /\b(?:inherit|unset|revert(?:-layer)?)\b/i.test(animStyleAttr))) return null;
+      if (animStyleAttr && (/(?:animation|transition|var\(|env\()/i.test(animStyleAttr) || /\b(?:inherit|unset|revert(?:-layer|-rule)?)\b/i.test(animStyleAttr))) return null;
       if (liveDoc) {
         if (liveDoc.adoptedStyleSheets && liveDoc.adoptedStyleSheets.length > 0) return null;
         if (liveDoc._hasDetachedStyleOrLink) return null;
@@ -16372,7 +16403,7 @@ function installWindow(global) {
             }
             const txt = (sn._sheet && typeof sn._sheet._cascadeCssText === "string") ? sn._sheet._cascadeCssText : (sn.textContent || "");
             if (!hasLayer && txt.indexOf("@layer") !== -1) hasLayer = true;
-            if (!hasAnimOrTransCss && (txt.indexOf("animation") !== -1 || txt.indexOf("transition") !== -1 || txt.indexOf("keyframes") !== -1)) {
+            if (!hasAnimOrTransCss && (txt.indexOf("animation") !== -1 || txt.indexOf("transition") !== -1 || txt.indexOf("keyframes") !== -1 || /env\(/i.test(txt))) {
               hasAnimOrTransCss = true;
             }
             if (!hasImportantColor && txt.indexOf("!important") !== -1 && txt.indexOf("color") !== -1) {

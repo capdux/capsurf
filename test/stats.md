@@ -1,12 +1,12 @@
 # CapSurf 测试计划与测试结果统计总表 (`test/stats.md`)
 
-> 更新时间：2026-12-05 07:17（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
+> 更新时间：2026-12-05 07:23（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
 
 ---
 
-## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1148）
+## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1149）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（29 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（30 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -38,6 +38,7 @@
 | `/css/css-scroll-snap/` | **8/8 (128/128)** | Phase 1145 |
 | `/css/css-will-change/` | **3/3 (170/170)** | Phase 1147 |
 | `/css/css-color-adjust/` | **7/7 (55/55)** | Phase 1147 |
+| `/css/css-env/` | **9/9 (34/34)** | Phase 1149 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -64,7 +65,7 @@
 | `/dom/nodes/` (247 非超时) | **172/247 (8,268/10,753, 69.6%)** | `DOMException` / `DocumentType` |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
 | `/dom/ranges/` (32 非超时) | **21/32 (35,633/35,899, 99.3% 子测)** | `cloneContents`/`deleteContents` 边界 |
-| `/dom/abort/` (7 全量) | **4/7 (32/37, 57.1%)** | `AbortSignal.any()` 事件顺序与 `timeout()` detach |
+| `/dom/abort/` (7 全量) | **5/7 (35/37, 71.4%)** | Phase 1149 修复 `AbortSignal.any()` 源信号扁平化与 `_abort` 先标后派发；余 `AbortSignal.any.html` (2s timeout) / `abort-signal-timeout` |
 | `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |
 | `/css/css-color/` (56 全量) | **36/56 (9,299/10,897, 85.3% 子测)** | `color-computed-*` 8 项提速中 |
 | `/dom/events/` (129 全量) | **76/129 (629/872, 58.9%)** | `scrollend` / `testdriver` 手势 |
@@ -79,7 +80,6 @@
 | `/html/dom/elements/` (195 全量) | **80/195 (1,006/1,735, 41.0%)** | Shadow DOM/`slot` 跨边界 `dir` 传播（`dir-shadow-01..22` 等）为主因 |
 | `/css/css-grid/subgrid/` (99 全量) | **45/99 (66/120, 45.5%)** | 单轴 `subgrid` / `gap` 继承 |
 | `/css/css-position/` (269 全量) | **120/269 (343/504, 44.6%)** | `sticky` / `abspos` 行内包含块 |
-| `/css/css-env/` (9 全量) | **4/9 (15/34, 44.4%)** | `env()` fallback / guaranteed-invalid 替换 |
 | `/css/css-values/` (224 非超时 + `vh-`) | **90/224 (40.2%) + `vh-` 12/12** | `calc-size` / `attr` / `minmax` |
 | `/css/css-grid/grid-definition/` (41 全量) | **15/41 (242/405, 36.6%)** | `repeat(auto-fill/fit)` |
 | `/webidl/ecmascript-binding/` | **15/41 (206/304, 36.6%)** | `document.all` `this` / `allow-resizable` |
