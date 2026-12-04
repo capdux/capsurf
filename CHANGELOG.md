@@ -5654,3 +5654,7 @@
 ## [Phase 1147] css-will-change 3/3 (100%) + css-color-adjust 7/7 (100%) + shadow-dom 56/100 (ShadowRoot-interface 12/12)
 - `src/js/shim/{node-base,events/event,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `ShadowRoot.activeElement`、`ShadowRoot.innerHTML` `Text` 原型、`composedPath` 闭树快照、`origRelated === eventTarget` 截断与 `<template>` 克隆（`ShadowRoot-interface` **12/12**, `/shadow-dom/` **56/100, 633/775**）。
 - `test/stats.md`: 新增 `/css/css-will-change/` **3/3 (100%)**、`/css/css-color-adjust/` **7/7 (100%)**、`/css/css-counter-styles/` **10/11**（总计 **29 个 100% 全绿目录**）。
+
+## [Phase 1148] Reftest <script> 按需执行 (shadow-dom 58/100) + abort/ruby/env 摸底
+- `src/eval/wpt_native_runner.cp`: `wptRenderHtmlToRgba` 新增 `wptExecuteReftestScripts` 按需执行 JS 并重算样式与布局，`/shadow-dom/` 升至 **58/100 (635/775)**。
+- `test/stats.md`: 新增 `/dom/abort/` (**4/7**)、`/css/css-ruby/` (**11/20**)、`/css/css-env/` (**4/9**) 并更新 `/shadow-dom/` 进度。

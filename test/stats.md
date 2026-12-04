@@ -1,10 +1,10 @@
 # CapSurf 测试计划与测试结果统计总表 (`test/stats.md`)
 
-> 更新时间：2026-12-05 07:06（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
+> 更新时间：2026-12-05 07:17（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
 
 ---
 
-## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1147）
+## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1148）
 
 ### 0.1 已达 100% 全绿 WPT 目录 / 专题（29 个，已通过目录不再重复测试）
 
@@ -64,19 +64,22 @@
 | `/dom/nodes/` (247 非超时) | **172/247 (8,268/10,753, 69.6%)** | `DOMException` / `DocumentType` |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
 | `/dom/ranges/` (32 非超时) | **21/32 (35,633/35,899, 99.3% 子测)** | `cloneContents`/`deleteContents` 边界 |
+| `/dom/abort/` (7 全量) | **4/7 (32/37, 57.1%)** | `AbortSignal.any()` 事件顺序与 `timeout()` detach |
 | `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |
 | `/css/css-color/` (56 全量) | **36/56 (9,299/10,897, 85.3% 子测)** | `color-computed-*` 8 项提速中 |
 | `/dom/events/` (129 全量) | **76/129 (629/872, 58.9%)** | `scrollend` / `testdriver` 手势 |
 | `/css/css-grid/grid-items/` (173 全量) | **101/173 (242/400, 58.4%)** | 百分比 margin/padding / `min-width: auto` |
 | `/css/css-lists/` (182 全量) | **103/182 (343/422, 56.6%)** | `reversed` / `display: contents` 计数器 |
+| `/css/css-ruby/` (20 全量) | **11/20 (61/87, 55.0%)** | `ruby-position` / overhang / `<br clear=all>` |
 | `/css/css-grid/placement/` (18 全量) | **9/18 (17/36, 50.0%)** | `grid-auto-flow` / 跨行定位 |
 | `/css/css-grid/abspos/` (149 全量) | **134/149 (253/268, 89.9%)** | Phase 1144 提上限 `MAX_SHEET_RULES=512` + 32MB 线程栈（+2 文件 / +72 子测），余非直接后代 CB 等 15 项 |
 | `/css/css-inline/` (16 全量) | **13/16 (135/138, 81.3%)** | 非 print 13/13 (100%)，仅余 3 项 print 用例 |
 | `/css/css-grid/alignment/` (180 全量) | **82/180 (188/437, 45.6%)** | 网格项对齐 |
-| `/shadow-dom/` (100 全量) | **56/100 (633/775, 56.0%)** | Phase 1147 修复 `ShadowRoot.activeElement` 断连校验、`ShadowRoot.innerHTML` 文本节点、`composedPath` 闭树快照与 `relatedTarget === target` 截断（`ShadowRoot-interface` 12/12） |
+| `/shadow-dom/` (100 全量) | **58/100 (635/775, 58.0%)** | Phase 1148 为 Reftest 接入 `<script>` 按需执行，`directionality-002` 等通过（+2 文件） |
 | `/html/dom/elements/` (195 全量) | **80/195 (1,006/1,735, 41.0%)** | Shadow DOM/`slot` 跨边界 `dir` 传播（`dir-shadow-01..22` 等）为主因 |
 | `/css/css-grid/subgrid/` (99 全量) | **45/99 (66/120, 45.5%)** | 单轴 `subgrid` / `gap` 继承 |
 | `/css/css-position/` (269 全量) | **120/269 (343/504, 44.6%)** | `sticky` / `abspos` 行内包含块 |
+| `/css/css-env/` (9 全量) | **4/9 (15/34, 44.4%)** | `env()` fallback / guaranteed-invalid 替换 |
 | `/css/css-values/` (224 非超时 + `vh-`) | **90/224 (40.2%) + `vh-` 12/12** | `calc-size` / `attr` / `minmax` |
 | `/css/css-grid/grid-definition/` (41 全量) | **15/41 (242/405, 36.6%)** | `repeat(auto-fill/fit)` |
 | `/webidl/ecmascript-binding/` | **15/41 (206/304, 36.6%)** | `document.all` `this` / `allow-resizable` |

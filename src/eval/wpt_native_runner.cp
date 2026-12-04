@@ -1771,6 +1771,154 @@ fn wptCollectCssFromDoc(
     wptCollectCssFromDocFiltered(doc, allocator, wpt_root, rel_path, out_css, true)?;
 }
 
+fn wptExecuteReftestScripts(
+    allocator: std.mem.Allocator,
+    doc: *Document,
+    layout: *LayoutTree,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+    link_css: []const u8,
+    script_nodes: []const NodeId,
+)! {
+    let dom_ctx: (*JsDomContext)? = null;
+    defer {
+        if (dc := dom_ctx) {
+            dc.deinitDomMutations();
+            std.heap.c_allocator.destroy(dc);
+        }
+    }
+
+    let rt = JsRuntime.init(64 * 1024 * 1024, 2_000_000)?;
+    defer rt.deinit();
+    rt.setModuleLoader(wptNativeModuleLoader, null);
+
+    let ctx = rt.createContext()?;
+    defer ctx.deinit();
+
+    dom_ctx = mountDom(&ctx, doc, layout)?;
+    if (dc := dom_ctx) {
+        dc.external_css = link_css;
+    }
+
+    g_wpt_fixture_root = wpt_root;
+    g_wpt_fixture_rel = rel_path;
+    defer {
+        g_wpt_fixture_root = "";
+        g_wpt_fixture_rel = "";
+    }
+    if (wpt_root.len > 0) {
+        const g_obj = ctx.getGlobal();
+        defer ctx.freeValue(g_obj);
+        const fix_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeLoadFixture, "__capsurf_native_load_fixture", 1, JS_CFUNC_generic, 0);
+        * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_fixture", fix_fn);
+        let base_buf = std.ArrayListUnmanaged(u8).empty;
+        defer base_buf.deinit(allocator);
+        base_buf.appendSlice(allocator, "http://web-platform.test:8000/")?;
+        let trimmed_name = rel_path;
+        while (trimmed_name.len > 0 && trimmed_name[0] == '/') {
+            trimmed_name = trimmed_name[1..];
+        }
+        base_buf.appendSlice(allocator, trimmed_name)?;
+        const base_js_val = JS_NewStringLen(ctx.raw_ctx, base_buf.items.ptr, base_buf.items.len);
+        * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurfWptBaseUrl", base_js_val);
+    }
+
+    let script_buf = std.ArrayListUnmanaged(u8).empty;
+    defer script_buf.deinit(allocator);
+
+    let idx: usize = 0;
+    while (idx < script_nodes.len) : (idx += 1) {
+        const sid = script_nodes[idx];
+        let is_module = false;
+        if (type_attr := doc.getAttribute(sid, "type")) {
+            if (!wptIsExecutableScriptType(type_attr)) continue;
+            is_module = wptIsModuleScriptType(type_attr);
+        }
+        let ext_code: ([]u8)? = null;
+        defer {
+            if (ec := ext_code) {
+                allocator.free(ec);
+            }
+        }
+        let rel_src_path: ([]u8)? = null;
+        defer {
+            if (rp := rel_src_path) {
+                allocator.free(rp);
+            }
+        }
+        let code_to_eval: []const u8 = "";
+        if (src_attr := doc.getAttribute(sid, "src")) {
+            const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
+            if (src_trimmed.len > 0) {
+                if (wptIsBuiltinHarnessSrc(src_trimmed) || wpt_root.len == 0) continue;
+                const resolved = wptResolveScriptPath(allocator, wpt_root, rel_path, src_trimmed)?;
+                defer allocator.free(resolved);
+                const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
+                ext_code = loaded;
+                code_to_eval = loaded;
+                rel_src_path = wptResolveRelPath(allocator, rel_path, src_trimmed) catch null;
+            }
+        }
+        if (code_to_eval.len == 0) {
+            wptCollectScriptCode(doc, sid, allocator, &script_buf)?;
+            code_to_eval = script_buf.items;
+        }
+        const trimmed = std.mem.trim(u8, code_to_eval, " \t\r\n");
+        if (trimmed.len == 0) continue;
+
+        let eval_val = jsNull();
+        if (is_module) {
+            let mod_fname = rel_path;
+            if (rp := rel_src_path) {
+                mod_fname = rp;
+            }
+            if (mod_fname.len == 0) mod_fname = "<wpt-module>";
+            let fname_z = allocator.alloc(u8, mod_fname.len + 1)?;
+            defer allocator.free(fname_z);
+            @memcpy(fname_z[0..mod_fname.len], mod_fname);
+            fname_z[mod_fname.len] = 0;
+
+            let code_z = allocator.alloc(u8, trimmed.len + 1)?;
+            defer allocator.free(code_z);
+            @memcpy(code_z[0..trimmed.len], trimmed);
+            code_z[trimmed.len] = 0;
+
+            eval_val = JS_Eval(ctx.raw_ctx, code_z[0..trimmed.len].ptr, trimmed.len, fname_z[0..mod_fname.len].ptr, 1);
+        } else {
+            eval_val = ctx.evalWithFilename(trimmed, "<wpt-script>");
+        }
+        if (jsIsException(eval_val)) {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
+        } else {
+            ctx.freeValue(eval_val);
+        }
+        ctx.drainJobs();
+    }
+
+    const dcl_val = ctx.eval(
+        "(function() {\n" ++
+        "  if (typeof document !== 'undefined') {\n" ++
+        "    document._readyState = 'interactive';\n" ++
+        "    if (typeof document.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
+        "      try { document.dispatchEvent(new Event('readystatechange', { bubbles: false, cancelable: false })); } catch (_e) {}\n" ++
+        "      try { document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true, cancelable: false })); } catch (_e) {}\n" ++
+        "    }\n" ++
+        "  }\n" ++
+        "  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
+        "    try { window.dispatchEvent(new Event('load', { bubbles: false, cancelable: false })); } catch (_e) {}\n" ++
+        "  }\n" ++
+        "})();"
+    );
+    if (jsIsException(dcl_val)) {
+        const exc = ctx.getException();
+        ctx.freeValue(exc);
+    } else {
+        ctx.freeValue(dcl_val);
+    }
+    ctx.drainJobs();
+}
+
 fn wptRenderHtmlToRgba(
     allocator: std.mem.Allocator,
     wpt_root: []const u8,
@@ -1791,18 +1939,44 @@ fn wptRenderHtmlToRgba(
     defer allocator.destroy(sheet_ptr);
     StyleSheet.parseInto(sheet_ptr, css_buf.items, vw, false);
 
-    const node_count = doc.nodeCount();
-    const alloc_count = @max(node_count, @as(usize, 1));
+    let layout = LayoutTree.init(allocator, vw, vh)?;
+    defer layout.deinit();
+
+    let node_count = doc.nodeCount();
+    let alloc_count = @max(node_count, @as(usize, 1));
     let styles = allocator.alloc(ComputedStyle, alloc_count)?;
     defer allocator.free(styles);
     if (node_count > 0) {
         Cascade.computeStyles(&doc, sheet_ptr, styles[0..node_count], 16.0);
+        layout.computeLayout(&doc, styles[0..node_count]) catch {};
     }
 
-    let layout = LayoutTree.init(allocator, vw, vh)?;
-    defer layout.deinit();
-    if (node_count > 0) {
-        layout.computeLayout(&doc, styles[0..node_count]) catch {};
+    if (std.mem.indexOf(u8, html, "<script") != null || std.mem.indexOf(u8, html, "<SCRIPT") != null) {
+        let script_nodes = std.ArrayListUnmanaged(NodeId).empty;
+        defer script_nodes.deinit(allocator);
+        wptCollectScriptNodes(&doc, allocator, &script_nodes)?;
+        if (script_nodes.items.len > 0) {
+            let link_css_buf = std.ArrayListUnmanaged(u8).empty;
+            defer link_css_buf.deinit(allocator);
+            wptCollectCssFromDocFiltered(&doc, allocator, wpt_root, rel_path, &link_css_buf, false) catch {};
+            wptExecuteReftestScripts(allocator, &doc, &layout, wpt_root, rel_path, link_css_buf.items, script_nodes.items) catch {};
+
+            css_buf.clearRetainingCapacity();
+            wptCollectCssFromDoc(&doc, allocator, wpt_root, rel_path, &css_buf)?;
+            StyleSheet.parseInto(sheet_ptr, css_buf.items, vw, false);
+
+            const new_node_count = doc.nodeCount();
+            if (new_node_count > alloc_count) {
+                allocator.free(styles);
+                alloc_count = new_node_count;
+                styles = allocator.alloc(ComputedStyle, alloc_count)?;
+            }
+            node_count = new_node_count;
+            if (node_count > 0) {
+                Cascade.computeStyles(&doc, sheet_ptr, styles[0..node_count], 16.0);
+                layout.computeLayout(&doc, styles[0..node_count]) catch {};
+            }
+        }
     }
 
     let rects = allocator.alloc(Rect, alloc_count)?;
