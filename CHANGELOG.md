@@ -5549,3 +5549,6 @@
 ## [Phase 1121] 15 项 getComputedStyle 高频属性下沉纯 CP + ranges/animations/html-selectors 摸底
 - `src/css/cascade.cp`, `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 下沉 `align-*`/`justify-*`/`direction`/`word-wrap`/`overflow-*`/`text-transform`/`z-index`/`font-size`/`font-weight` 至 `js_get_computed_prop`（`/css/css-flexbox/` **233/261**，`/css/css-writing-modes/` **20/20**）。
 - 摸底统计：`/html/semantics/selectors/` **4/4 (9/9, 100%)**、`/css/css-animations/` **52/58 (89.7%)**、`/dom/ranges/` **20/32 (19,837/35,900)**。
+
+## [Phase 1122] /dom/ranges/ +15,504 子测 (35,341/35,897) + css-animations 54/58 (+2)
+- `src/js/shim/{animations,range,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Range` WebIDL 转换/折叠/跨树校验与 `animation-iteration-count` 结束回退（`/dom/ranges/` **21/32, 35,341/35,897**、`/css/css-animations/` **54/58**）。

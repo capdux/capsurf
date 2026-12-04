@@ -46003,8 +46003,23 @@
   Range.END_TO_START = 3;
 
   Range.prototype.setStart = function (node, offset) {
+    if (arguments.length < 2 || !node || typeof node.nodeType !== "number") {
+      throw new TypeError("Failed to execute 'setStart' on 'Range': parameter 1 is not of type 'Node'.");
+    }
+    if (node.nodeType === 10) {
+      throw new DOMException("DocumentType node cannot be used.", "InvalidNodeTypeError");
+    }
+    const off = Number(offset) >>> 0;
+    if (off > getNodeLength(node)) {
+      throw new DOMException("The offset is larger than the node's length.", "IndexSizeError");
+    }
     this.startContainer = node;
-    this.startOffset = Number(offset || 0);
+    this.startOffset = off;
+    if (getRangeRoot(node) !== getRangeRoot(this.endContainer) ||
+        compareBoundaryPoints(node, off, this.endContainer, this.endOffset) > 0) {
+      this.endContainer = node;
+      this.endOffset = off;
+    }
     this._updateState();
     if (this._selection) {
       selOnRangeMutated(this._selection, this);
@@ -46012,8 +46027,23 @@
   };
 
   Range.prototype.setEnd = function (node, offset) {
+    if (arguments.length < 2 || !node || typeof node.nodeType !== "number") {
+      throw new TypeError("Failed to execute 'setEnd' on 'Range': parameter 1 is not of type 'Node'.");
+    }
+    if (node.nodeType === 10) {
+      throw new DOMException("DocumentType node cannot be used.", "InvalidNodeTypeError");
+    }
+    const off = Number(offset) >>> 0;
+    if (off > getNodeLength(node)) {
+      throw new DOMException("The offset is larger than the node's length.", "IndexSizeError");
+    }
     this.endContainer = node;
-    this.endOffset = Number(offset || 0);
+    this.endOffset = off;
+    if (getRangeRoot(node) !== getRangeRoot(this.startContainer) ||
+        compareBoundaryPoints(node, off, this.startContainer, this.startOffset) < 0) {
+      this.startContainer = node;
+      this.startOffset = off;
+    }
     this._updateState();
     if (this._selection) {
       selOnRangeMutated(this._selection, this);
@@ -46021,25 +46051,45 @@
   };
 
   Range.prototype.setStartBefore = function (node) {
-    if (!node || !node.parentNode) throw new Error("Parent node required");
+    if (!node || typeof node.nodeType !== "number") {
+      throw new TypeError("Failed to execute 'setStartBefore' on 'Range': parameter 1 is not of type 'Node'.");
+    }
+    if (!node.parentNode) {
+      throw new DOMException("The node provided has no parent.", "InvalidNodeTypeError");
+    }
     const idx = getChildIndexInParent(node);
     this.setStart(node.parentNode, idx >= 0 ? idx : 0);
   };
 
   Range.prototype.setStartAfter = function (node) {
-    if (!node || !node.parentNode) throw new Error("Parent node required");
+    if (!node || typeof node.nodeType !== "number") {
+      throw new TypeError("Failed to execute 'setStartAfter' on 'Range': parameter 1 is not of type 'Node'.");
+    }
+    if (!node.parentNode) {
+      throw new DOMException("The node provided has no parent.", "InvalidNodeTypeError");
+    }
     const idx = getChildIndexInParent(node);
     this.setStart(node.parentNode, idx >= 0 ? idx + 1 : 1);
   };
 
   Range.prototype.setEndBefore = function (node) {
-    if (!node || !node.parentNode) throw new Error("Parent node required");
+    if (!node || typeof node.nodeType !== "number") {
+      throw new TypeError("Failed to execute 'setEndBefore' on 'Range': parameter 1 is not of type 'Node'.");
+    }
+    if (!node.parentNode) {
+      throw new DOMException("The node provided has no parent.", "InvalidNodeTypeError");
+    }
     const idx = getChildIndexInParent(node);
     this.setEnd(node.parentNode, idx >= 0 ? idx : 0);
   };
 
   Range.prototype.setEndAfter = function (node) {
-    if (!node || !node.parentNode) throw new Error("Parent node required");
+    if (!node || typeof node.nodeType !== "number") {
+      throw new TypeError("Failed to execute 'setEndAfter' on 'Range': parameter 1 is not of type 'Node'.");
+    }
+    if (!node.parentNode) {
+      throw new DOMException("The node provided has no parent.", "InvalidNodeTypeError");
+    }
     const idx = getChildIndexInParent(node);
     this.setEnd(node.parentNode, idx >= 0 ? idx + 1 : 1);
   };
@@ -46056,13 +46106,23 @@
   };
 
   Range.prototype.selectNode = function (node) {
-    if (!node || !node.parentNode) throw new Error("Parent node required");
+    if (!node || typeof node.nodeType !== "number") {
+      throw new TypeError("Failed to execute 'selectNode' on 'Range': parameter 1 is not of type 'Node'.");
+    }
+    if (!node.parentNode) {
+      throw new DOMException("The node provided has no parent.", "InvalidNodeTypeError");
+    }
     this.setStartBefore(node);
     this.setEndAfter(node);
   };
 
   Range.prototype.selectNodeContents = function (node) {
-    if (!node) throw new TypeError("Node required");
+    if (!node || typeof node.nodeType !== "number") {
+      throw new TypeError("Failed to execute 'selectNodeContents' on 'Range': parameter 1 is not of type 'Node'.");
+    }
+    if (node.nodeType === 10) {
+      throw new DOMException("DocumentType node cannot be used.", "InvalidNodeTypeError");
+    }
     this.startContainer = node;
     this.startOffset = 0;
     this.endContainer = node;
@@ -46074,29 +46134,33 @@
   };
 
   Range.prototype.compareBoundaryPoints = function (how, sourceRange) {
-    if (how < 0 || how > 3) {
+    const h = Number(how) & 0xFFFF;
+    if (h > 3) {
       throw new DOMException("Invalid compare how type", "NotSupportedError");
     }
-    if (!sourceRange) {
-      throw new TypeError("sourceRange required");
+    if (!sourceRange || !_rangeState.get(sourceRange)) {
+      throw new TypeError("Failed to execute 'compareBoundaryPoints' on 'Range': parameter 2 is not of type 'Range'.");
+    }
+    if (getRangeRoot(this.startContainer) !== getRangeRoot(sourceRange.startContainer)) {
+      throw new DOMException("The two ranges are not in the same tree.", "WrongDocumentError");
     }
     let thisNode, thisOffset, sourceNode, sourceOffset;
-    if (how === Range.START_TO_START) {
+    if (h === Range.START_TO_START) {
       thisNode = this.startContainer;
       thisOffset = this.startOffset;
       sourceNode = sourceRange.startContainer;
       sourceOffset = sourceRange.startOffset;
-    } else if (how === Range.START_TO_END) {
+    } else if (h === Range.START_TO_END) {
       thisNode = this.endContainer;
       thisOffset = this.endOffset;
       sourceNode = sourceRange.startContainer;
       sourceOffset = sourceRange.startOffset;
-    } else if (how === Range.END_TO_END) {
+    } else if (h === Range.END_TO_END) {
       thisNode = this.endContainer;
       thisOffset = this.endOffset;
       sourceNode = sourceRange.endContainer;
       sourceOffset = sourceRange.endOffset;
-    } else if (how === Range.END_TO_START) {
+    } else if (h === Range.END_TO_START) {
       thisNode = this.startContainer;
       thisOffset = this.startOffset;
       sourceNode = sourceRange.endContainer;
@@ -46484,7 +46548,7 @@
       if (offsetA === offsetB) return 0;
       return offsetA < offsetB ? -1 : 1;
     }
-    if (nodeA.contains && nodeA.contains(nodeB)) {
+    if (isInclusiveAncestorNode(nodeA, nodeB)) {
       let child = nodeB;
       while (child && (child.parentNode || child.parentElement) !== nodeA) {
         child = child.parentNode || child.parentElement;
@@ -46500,7 +46564,7 @@
         return -1;
       }
     }
-    if (nodeB.contains && nodeB.contains(nodeA)) {
+    if (isInclusiveAncestorNode(nodeB, nodeA)) {
       let child = nodeA;
       while (child && (child.parentNode || child.parentElement) !== nodeB) {
         child = child.parentNode || child.parentElement;
@@ -46515,6 +46579,29 @@
         if (offsetB <= idx) return 1;
         return -1;
       }
+    }
+    // Find lowest common ancestor via parentNode chains
+    const ancestorsA = [];
+    let cur = nodeA;
+    while (cur) {
+      ancestorsA.push(cur);
+      cur = cur.parentNode || cur.parentElement;
+    }
+    let curB = nodeB;
+    let prevB = null;
+    while (curB) {
+      const idxA = ancestorsA.indexOf(curB);
+      if (idxA > 0 && prevB) {
+        const childA = ancestorsA[idxA - 1];
+        let s = childA.nextSibling;
+        while (s) {
+          if (s === prevB) return -1; // nodeA precedes nodeB
+          s = s.nextSibling;
+        }
+        return 1; // nodeB precedes nodeA
+      }
+      prevB = curB;
+      curB = curB.parentNode || curB.parentElement;
     }
     if (typeof nodeA.compareDocumentPosition === "function") {
       const pos = nodeA.compareDocumentPosition(nodeB);
@@ -54759,10 +54846,45 @@
               name = t;
             }
           }
+          if (computedMap.has("animation-name")) {
+            const nmOv = splitTopLevelCommas(String(computedMap.get("animation-name")));
+            const nmVal = String(nmOv[i % nmOv.length] || "").trim();
+            if (nmVal) name = nmVal;
+          }
+          if (computedMap.has("animation-duration")) {
+            const drOv = splitTopLevelCommas(String(computedMap.get("animation-duration")));
+            const drMs = parseCssTimeMs(drOv[i % drOv.length]);
+            if (drMs !== null) durationMs = drMs;
+          }
+          if (computedMap.has("animation-timing-function")) {
+            const tfOv = splitTopLevelCommas(String(computedMap.get("animation-timing-function")));
+            const tfVal = (tfOv[i % tfOv.length] || "").trim().toLowerCase();
+            if (tfVal) easing = tfVal;
+          }
           if (computedMap.has("animation-delay")) {
             const dlOv = splitTopLevelCommas(String(computedMap.get("animation-delay")));
             const dlMs = parseCssTimeMs(dlOv[i % dlOv.length]);
             if (dlMs !== null) delayMs = dlMs;
+          }
+          if (computedMap.has("animation-iteration-count")) {
+            const icOv = splitTopLevelCommas(String(computedMap.get("animation-iteration-count")));
+            const icRaw = (icOv[i % icOv.length] || "").trim().toLowerCase();
+            if (icRaw === "infinite") {
+              iterations = Infinity;
+            } else if (icRaw !== "") {
+              const icNum = parseFloat(icRaw);
+              if (!isNaN(icNum) && icNum >= 0) iterations = icNum;
+            }
+          }
+          if (computedMap.has("animation-direction")) {
+            const dirOv = splitTopLevelCommas(String(computedMap.get("animation-direction")));
+            const dirVal = (dirOv[i % dirOv.length] || "").trim().toLowerCase();
+            if (ANIM_DIRECTIONS.has(dirVal)) direction = dirVal;
+          }
+          if (computedMap.has("animation-fill-mode")) {
+            const flOv = splitTopLevelCommas(String(computedMap.get("animation-fill-mode")));
+            const flVal = (flOv[i % flOv.length] || "").trim().toLowerCase();
+            if (ANIM_FILLS.has(flVal)) fill = flVal;
           }
           if (computedMap.has("animation-play-state")) {
             const psOv = splitTopLevelCommas(String(computedMap.get("animation-play-state")));
@@ -55431,7 +55553,7 @@
         }
         try {
           if (typeof getComputedStyle === "function") {
-            getComputedStyle(el);
+            void getComputedStyle(el).length;
           }
         } catch (e) {}
       }
@@ -55445,7 +55567,7 @@
       globalThis.__capsurf_capturingBeforeChange = true;
       try {
         if (typeof getComputedStyle === "function") {
-          getComputedStyle(el);
+          void getComputedStyle(el).length;
         }
       } catch (e) {} finally {
         globalThis.__capsurf_capturingBeforeChange = prevFlag;
@@ -55491,7 +55613,7 @@
               const el = matched[i];
               if (!visited.has(el)) {
                 visited.add(el);
-                try { getComputedStyle(el); } catch (e) {}
+                try { void getComputedStyle(el).length; } catch (e) {}
               }
             }
           } catch (e) {
@@ -55500,7 +55622,7 @@
               const el = allEls[i];
               const tag = String(el.localName || el.tagName || "").toLowerCase();
               if (tag === "html" || tag === "head" || tag === "style" || tag === "script" || tag === "meta" || tag === "title" || tag === "link") continue;
-              try { getComputedStyle(el); } catch (e) {}
+              try { void getComputedStyle(el).length; } catch (e) {}
             }
           }
         }
@@ -55510,7 +55632,7 @@
           if (visited.has(el)) continue;
           const stStr = String((el.getAttribute && el.getAttribute("style")) || "").toLowerCase();
           if (stStr.indexOf("transition") !== -1 || stStr.indexOf("animation") !== -1) {
-            try { getComputedStyle(el); } catch (e) {}
+            try { void getComputedStyle(el).length; } catch (e) {}
           }
         }
       } catch (e) {}
@@ -66460,12 +66582,22 @@
       if (!s) return null;
       if (s === "0") return 0;
 
+      function syncRootAnimMap(rootEl, rMap) {
+        if (!rootEl || !rMap || typeof globalThis === "undefined" || typeof globalThis.__capsurf_syncCssTransitionsAndAnimations !== "function") return;
+        const hasAnim = rMap.has("animation") || rMap.has("animation-name") || rMap.has("transition") || rMap.has("transition-property") ||
+          (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(rootEl, ""));
+        if (hasAnim) {
+          globalThis.__capsurf_syncCssTransitionsAndAnimations(rootEl, rMap, getStyleNodesForElement(rootEl), "");
+        }
+      }
+
       function getRootFontSize() {
         let rFs = 16;
         if (!evalCssLengthExpr._inRootFs && typeof document !== "undefined" && document && document.documentElement && document.documentElement.nodeType === 1) {
           evalCssLengthExpr._inRootFs = true;
           try {
             const rMap = collectRawComputedMap(document.documentElement, "");
+            syncRootAnimMap(document.documentElement, rMap);
             const rRaw = (rMap.get("font-size") || "16px").trim();
             const rVal = evalCssLengthExpr(rRaw, 16, 16, 19.2);
             if (rVal !== null && rVal > 0) rFs = rVal;
@@ -66482,6 +66614,7 @@
           evalCssLengthExpr._inRootLh = true;
           try {
             const rMap = collectRawComputedMap(document.documentElement, "");
+            syncRootAnimMap(document.documentElement, rMap);
             const rLhRaw = (rMap.get("line-height") || "normal").trim().toLowerCase();
             if (rLhRaw && rLhRaw !== "normal") {
               if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(rLhRaw)) {
@@ -71728,20 +71861,33 @@
         }
         const postLh = map.get("line-height");
         const postFs = map.get("font-size");
-        if (postLh !== preSnapshot.get("line-height") || postFs !== preSnapshot.get("font-size")) {
+        let customPropChanged = false;
+        map.forEach(function (v, k) {
+          if (k.startsWith("--") && v !== preSnapshot.get(k)) {
+            customPropChanged = true;
+          }
+        });
+        if (postLh !== preSnapshot.get("line-height") || postFs !== preSnapshot.get("font-size") || customPropChanged) {
           const reMap = new Map();
+          const fontUnitRe = /(?:^|[^\w-])(?:[\d.]+)?(?:lh|rlh|em|rem|ex|rex|ch|rch|cap|rcap|ic|ric)\b/i;
           rawMap.forEach(function (v, k) {
-            if (k !== "line-height" && k !== "font-size" && typeof v === "string" &&
-                /\b(?:lh|rlh|em|rem|ex|rex|ch|rch|cap|rcap|ic|ric)\b/i.test(v)) {
-              reMap.set(k, v);
+            if (k !== "line-height" && k !== "font-size" && typeof v === "string") {
+              if (fontUnitRe.test(v) || (customPropChanged && v.indexOf("var(") !== -1)) {
+                reMap.set(k, v);
+              }
             }
           });
           if (reMap.size > 0) {
             if (postFs) reMap.set("font-size", postFs);
             if (postLh) reMap.set("line-height", postLh);
+            if (customPropChanged) {
+              map.forEach(function (v, k) {
+                if (k.startsWith("--")) reMap.set(k, v);
+              });
+            }
             applyUsedValuesToComputedMap(element, reMap, normalizedPseudo);
             reMap.forEach(function (v, k) {
-              if (k !== "font-size" && k !== "line-height" && map.get(k) === preSnapshot.get(k)) {
+              if (k !== "font-size" && k !== "line-height" && !k.startsWith("--") && map.get(k) === preSnapshot.get(k)) {
                 map.set(k, v);
               }
             });
@@ -71761,7 +71907,11 @@
         if (nid <= 0) return null;
         if (typeof globalThis === "undefined" || typeof globalThis.__capsurf_get_computed_prop !== "function") return null;
         if (globalThis.__capsurf_capturingBeforeChange) return null;
-        if (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element)) return null;
+        if (typeof globalThis.__capsurf_hasCssAnimState === "function" &&
+            (globalThis.__capsurf_hasCssAnimState(element) ||
+             (liveDoc && liveDoc.documentElement && globalThis.__capsurf_hasCssAnimState(liveDoc.documentElement)))) {
+          return null;
+        }
         const animStyleAttr = element.getAttribute ? (element.getAttribute("style") || "") : "";
         if (animStyleAttr && /(?:animation|transition)/i.test(animStyleAttr)) return null;
         if (liveDoc) {

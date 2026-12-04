@@ -10853,12 +10853,22 @@ function installWindow(global) {
     if (!s) return null;
     if (s === "0") return 0;
 
+    function syncRootAnimMap(rootEl, rMap) {
+      if (!rootEl || !rMap || typeof globalThis === "undefined" || typeof globalThis.__capsurf_syncCssTransitionsAndAnimations !== "function") return;
+      const hasAnim = rMap.has("animation") || rMap.has("animation-name") || rMap.has("transition") || rMap.has("transition-property") ||
+        (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(rootEl, ""));
+      if (hasAnim) {
+        globalThis.__capsurf_syncCssTransitionsAndAnimations(rootEl, rMap, getStyleNodesForElement(rootEl), "");
+      }
+    }
+
     function getRootFontSize() {
       let rFs = 16;
       if (!evalCssLengthExpr._inRootFs && typeof document !== "undefined" && document && document.documentElement && document.documentElement.nodeType === 1) {
         evalCssLengthExpr._inRootFs = true;
         try {
           const rMap = collectRawComputedMap(document.documentElement, "");
+          syncRootAnimMap(document.documentElement, rMap);
           const rRaw = (rMap.get("font-size") || "16px").trim();
           const rVal = evalCssLengthExpr(rRaw, 16, 16, 19.2);
           if (rVal !== null && rVal > 0) rFs = rVal;
@@ -10875,6 +10885,7 @@ function installWindow(global) {
         evalCssLengthExpr._inRootLh = true;
         try {
           const rMap = collectRawComputedMap(document.documentElement, "");
+          syncRootAnimMap(document.documentElement, rMap);
           const rLhRaw = (rMap.get("line-height") || "normal").trim().toLowerCase();
           if (rLhRaw && rLhRaw !== "normal") {
             if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(rLhRaw)) {
@@ -16121,20 +16132,33 @@ function installWindow(global) {
       }
       const postLh = map.get("line-height");
       const postFs = map.get("font-size");
-      if (postLh !== preSnapshot.get("line-height") || postFs !== preSnapshot.get("font-size")) {
+      let customPropChanged = false;
+      map.forEach(function (v, k) {
+        if (k.startsWith("--") && v !== preSnapshot.get(k)) {
+          customPropChanged = true;
+        }
+      });
+      if (postLh !== preSnapshot.get("line-height") || postFs !== preSnapshot.get("font-size") || customPropChanged) {
         const reMap = new Map();
+        const fontUnitRe = /(?:^|[^\w-])(?:[\d.]+)?(?:lh|rlh|em|rem|ex|rex|ch|rch|cap|rcap|ic|ric)\b/i;
         rawMap.forEach(function (v, k) {
-          if (k !== "line-height" && k !== "font-size" && typeof v === "string" &&
-              /\b(?:lh|rlh|em|rem|ex|rex|ch|rch|cap|rcap|ic|ric)\b/i.test(v)) {
-            reMap.set(k, v);
+          if (k !== "line-height" && k !== "font-size" && typeof v === "string") {
+            if (fontUnitRe.test(v) || (customPropChanged && v.indexOf("var(") !== -1)) {
+              reMap.set(k, v);
+            }
           }
         });
         if (reMap.size > 0) {
           if (postFs) reMap.set("font-size", postFs);
           if (postLh) reMap.set("line-height", postLh);
+          if (customPropChanged) {
+            map.forEach(function (v, k) {
+              if (k.startsWith("--")) reMap.set(k, v);
+            });
+          }
           applyUsedValuesToComputedMap(element, reMap, normalizedPseudo);
           reMap.forEach(function (v, k) {
-            if (k !== "font-size" && k !== "line-height" && map.get(k) === preSnapshot.get(k)) {
+            if (k !== "font-size" && k !== "line-height" && !k.startsWith("--") && map.get(k) === preSnapshot.get(k)) {
               map.set(k, v);
             }
           });
@@ -16154,7 +16178,11 @@ function installWindow(global) {
       if (nid <= 0) return null;
       if (typeof globalThis === "undefined" || typeof globalThis.__capsurf_get_computed_prop !== "function") return null;
       if (globalThis.__capsurf_capturingBeforeChange) return null;
-      if (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element)) return null;
+      if (typeof globalThis.__capsurf_hasCssAnimState === "function" &&
+          (globalThis.__capsurf_hasCssAnimState(element) ||
+           (liveDoc && liveDoc.documentElement && globalThis.__capsurf_hasCssAnimState(liveDoc.documentElement)))) {
+        return null;
+      }
       const animStyleAttr = element.getAttribute ? (element.getAttribute("style") || "") : "";
       if (animStyleAttr && /(?:animation|transition)/i.test(animStyleAttr)) return null;
       if (liveDoc) {

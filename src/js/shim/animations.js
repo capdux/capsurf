@@ -1521,10 +1521,45 @@ if (typeof globalThis !== "undefined") {
             name = t;
           }
         }
+        if (computedMap.has("animation-name")) {
+          const nmOv = splitTopLevelCommas(String(computedMap.get("animation-name")));
+          const nmVal = String(nmOv[i % nmOv.length] || "").trim();
+          if (nmVal) name = nmVal;
+        }
+        if (computedMap.has("animation-duration")) {
+          const drOv = splitTopLevelCommas(String(computedMap.get("animation-duration")));
+          const drMs = parseCssTimeMs(drOv[i % drOv.length]);
+          if (drMs !== null) durationMs = drMs;
+        }
+        if (computedMap.has("animation-timing-function")) {
+          const tfOv = splitTopLevelCommas(String(computedMap.get("animation-timing-function")));
+          const tfVal = (tfOv[i % tfOv.length] || "").trim().toLowerCase();
+          if (tfVal) easing = tfVal;
+        }
         if (computedMap.has("animation-delay")) {
           const dlOv = splitTopLevelCommas(String(computedMap.get("animation-delay")));
           const dlMs = parseCssTimeMs(dlOv[i % dlOv.length]);
           if (dlMs !== null) delayMs = dlMs;
+        }
+        if (computedMap.has("animation-iteration-count")) {
+          const icOv = splitTopLevelCommas(String(computedMap.get("animation-iteration-count")));
+          const icRaw = (icOv[i % icOv.length] || "").trim().toLowerCase();
+          if (icRaw === "infinite") {
+            iterations = Infinity;
+          } else if (icRaw !== "") {
+            const icNum = parseFloat(icRaw);
+            if (!isNaN(icNum) && icNum >= 0) iterations = icNum;
+          }
+        }
+        if (computedMap.has("animation-direction")) {
+          const dirOv = splitTopLevelCommas(String(computedMap.get("animation-direction")));
+          const dirVal = (dirOv[i % dirOv.length] || "").trim().toLowerCase();
+          if (ANIM_DIRECTIONS.has(dirVal)) direction = dirVal;
+        }
+        if (computedMap.has("animation-fill-mode")) {
+          const flOv = splitTopLevelCommas(String(computedMap.get("animation-fill-mode")));
+          const flVal = (flOv[i % flOv.length] || "").trim().toLowerCase();
+          if (ANIM_FILLS.has(flVal)) fill = flVal;
         }
         if (computedMap.has("animation-play-state")) {
           const psOv = splitTopLevelCommas(String(computedMap.get("animation-play-state")));
@@ -2193,7 +2228,7 @@ if (typeof globalThis !== "undefined") {
       }
       try {
         if (typeof getComputedStyle === "function") {
-          getComputedStyle(el);
+          void getComputedStyle(el).length;
         }
       } catch (e) {}
     }
@@ -2207,7 +2242,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.__capsurf_capturingBeforeChange = true;
     try {
       if (typeof getComputedStyle === "function") {
-        getComputedStyle(el);
+        void getComputedStyle(el).length;
       }
     } catch (e) {} finally {
       globalThis.__capsurf_capturingBeforeChange = prevFlag;
@@ -2253,7 +2288,7 @@ if (typeof globalThis !== "undefined") {
             const el = matched[i];
             if (!visited.has(el)) {
               visited.add(el);
-              try { getComputedStyle(el); } catch (e) {}
+              try { void getComputedStyle(el).length; } catch (e) {}
             }
           }
         } catch (e) {
@@ -2262,7 +2297,7 @@ if (typeof globalThis !== "undefined") {
             const el = allEls[i];
             const tag = String(el.localName || el.tagName || "").toLowerCase();
             if (tag === "html" || tag === "head" || tag === "style" || tag === "script" || tag === "meta" || tag === "title" || tag === "link") continue;
-            try { getComputedStyle(el); } catch (e) {}
+            try { void getComputedStyle(el).length; } catch (e) {}
           }
         }
       }
@@ -2272,7 +2307,7 @@ if (typeof globalThis !== "undefined") {
         if (visited.has(el)) continue;
         const stStr = String((el.getAttribute && el.getAttribute("style")) || "").toLowerCase();
         if (stStr.indexOf("transition") !== -1 || stStr.indexOf("animation") !== -1) {
-          try { getComputedStyle(el); } catch (e) {}
+          try { void getComputedStyle(el).length; } catch (e) {}
         }
       }
     } catch (e) {}

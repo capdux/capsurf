@@ -219,8 +219,23 @@ Range.END_TO_END = 2;
 Range.END_TO_START = 3;
 
 Range.prototype.setStart = function (node, offset) {
+  if (arguments.length < 2 || !node || typeof node.nodeType !== "number") {
+    throw new TypeError("Failed to execute 'setStart' on 'Range': parameter 1 is not of type 'Node'.");
+  }
+  if (node.nodeType === 10) {
+    throw new DOMException("DocumentType node cannot be used.", "InvalidNodeTypeError");
+  }
+  const off = Number(offset) >>> 0;
+  if (off > getNodeLength(node)) {
+    throw new DOMException("The offset is larger than the node's length.", "IndexSizeError");
+  }
   this.startContainer = node;
-  this.startOffset = Number(offset || 0);
+  this.startOffset = off;
+  if (getRangeRoot(node) !== getRangeRoot(this.endContainer) ||
+      compareBoundaryPoints(node, off, this.endContainer, this.endOffset) > 0) {
+    this.endContainer = node;
+    this.endOffset = off;
+  }
   this._updateState();
   if (this._selection) {
     selOnRangeMutated(this._selection, this);
@@ -228,8 +243,23 @@ Range.prototype.setStart = function (node, offset) {
 };
 
 Range.prototype.setEnd = function (node, offset) {
+  if (arguments.length < 2 || !node || typeof node.nodeType !== "number") {
+    throw new TypeError("Failed to execute 'setEnd' on 'Range': parameter 1 is not of type 'Node'.");
+  }
+  if (node.nodeType === 10) {
+    throw new DOMException("DocumentType node cannot be used.", "InvalidNodeTypeError");
+  }
+  const off = Number(offset) >>> 0;
+  if (off > getNodeLength(node)) {
+    throw new DOMException("The offset is larger than the node's length.", "IndexSizeError");
+  }
   this.endContainer = node;
-  this.endOffset = Number(offset || 0);
+  this.endOffset = off;
+  if (getRangeRoot(node) !== getRangeRoot(this.startContainer) ||
+      compareBoundaryPoints(node, off, this.startContainer, this.startOffset) < 0) {
+    this.startContainer = node;
+    this.startOffset = off;
+  }
   this._updateState();
   if (this._selection) {
     selOnRangeMutated(this._selection, this);
@@ -237,25 +267,45 @@ Range.prototype.setEnd = function (node, offset) {
 };
 
 Range.prototype.setStartBefore = function (node) {
-  if (!node || !node.parentNode) throw new Error("Parent node required");
+  if (!node || typeof node.nodeType !== "number") {
+    throw new TypeError("Failed to execute 'setStartBefore' on 'Range': parameter 1 is not of type 'Node'.");
+  }
+  if (!node.parentNode) {
+    throw new DOMException("The node provided has no parent.", "InvalidNodeTypeError");
+  }
   const idx = getChildIndexInParent(node);
   this.setStart(node.parentNode, idx >= 0 ? idx : 0);
 };
 
 Range.prototype.setStartAfter = function (node) {
-  if (!node || !node.parentNode) throw new Error("Parent node required");
+  if (!node || typeof node.nodeType !== "number") {
+    throw new TypeError("Failed to execute 'setStartAfter' on 'Range': parameter 1 is not of type 'Node'.");
+  }
+  if (!node.parentNode) {
+    throw new DOMException("The node provided has no parent.", "InvalidNodeTypeError");
+  }
   const idx = getChildIndexInParent(node);
   this.setStart(node.parentNode, idx >= 0 ? idx + 1 : 1);
 };
 
 Range.prototype.setEndBefore = function (node) {
-  if (!node || !node.parentNode) throw new Error("Parent node required");
+  if (!node || typeof node.nodeType !== "number") {
+    throw new TypeError("Failed to execute 'setEndBefore' on 'Range': parameter 1 is not of type 'Node'.");
+  }
+  if (!node.parentNode) {
+    throw new DOMException("The node provided has no parent.", "InvalidNodeTypeError");
+  }
   const idx = getChildIndexInParent(node);
   this.setEnd(node.parentNode, idx >= 0 ? idx : 0);
 };
 
 Range.prototype.setEndAfter = function (node) {
-  if (!node || !node.parentNode) throw new Error("Parent node required");
+  if (!node || typeof node.nodeType !== "number") {
+    throw new TypeError("Failed to execute 'setEndAfter' on 'Range': parameter 1 is not of type 'Node'.");
+  }
+  if (!node.parentNode) {
+    throw new DOMException("The node provided has no parent.", "InvalidNodeTypeError");
+  }
   const idx = getChildIndexInParent(node);
   this.setEnd(node.parentNode, idx >= 0 ? idx + 1 : 1);
 };
@@ -272,13 +322,23 @@ Range.prototype.collapse = function (toStart) {
 };
 
 Range.prototype.selectNode = function (node) {
-  if (!node || !node.parentNode) throw new Error("Parent node required");
+  if (!node || typeof node.nodeType !== "number") {
+    throw new TypeError("Failed to execute 'selectNode' on 'Range': parameter 1 is not of type 'Node'.");
+  }
+  if (!node.parentNode) {
+    throw new DOMException("The node provided has no parent.", "InvalidNodeTypeError");
+  }
   this.setStartBefore(node);
   this.setEndAfter(node);
 };
 
 Range.prototype.selectNodeContents = function (node) {
-  if (!node) throw new TypeError("Node required");
+  if (!node || typeof node.nodeType !== "number") {
+    throw new TypeError("Failed to execute 'selectNodeContents' on 'Range': parameter 1 is not of type 'Node'.");
+  }
+  if (node.nodeType === 10) {
+    throw new DOMException("DocumentType node cannot be used.", "InvalidNodeTypeError");
+  }
   this.startContainer = node;
   this.startOffset = 0;
   this.endContainer = node;
@@ -290,29 +350,33 @@ Range.prototype.selectNodeContents = function (node) {
 };
 
 Range.prototype.compareBoundaryPoints = function (how, sourceRange) {
-  if (how < 0 || how > 3) {
+  const h = Number(how) & 0xFFFF;
+  if (h > 3) {
     throw new DOMException("Invalid compare how type", "NotSupportedError");
   }
-  if (!sourceRange) {
-    throw new TypeError("sourceRange required");
+  if (!sourceRange || !_rangeState.get(sourceRange)) {
+    throw new TypeError("Failed to execute 'compareBoundaryPoints' on 'Range': parameter 2 is not of type 'Range'.");
+  }
+  if (getRangeRoot(this.startContainer) !== getRangeRoot(sourceRange.startContainer)) {
+    throw new DOMException("The two ranges are not in the same tree.", "WrongDocumentError");
   }
   let thisNode, thisOffset, sourceNode, sourceOffset;
-  if (how === Range.START_TO_START) {
+  if (h === Range.START_TO_START) {
     thisNode = this.startContainer;
     thisOffset = this.startOffset;
     sourceNode = sourceRange.startContainer;
     sourceOffset = sourceRange.startOffset;
-  } else if (how === Range.START_TO_END) {
+  } else if (h === Range.START_TO_END) {
     thisNode = this.endContainer;
     thisOffset = this.endOffset;
     sourceNode = sourceRange.startContainer;
     sourceOffset = sourceRange.startOffset;
-  } else if (how === Range.END_TO_END) {
+  } else if (h === Range.END_TO_END) {
     thisNode = this.endContainer;
     thisOffset = this.endOffset;
     sourceNode = sourceRange.endContainer;
     sourceOffset = sourceRange.endOffset;
-  } else if (how === Range.END_TO_START) {
+  } else if (h === Range.END_TO_START) {
     thisNode = this.startContainer;
     thisOffset = this.startOffset;
     sourceNode = sourceRange.endContainer;
@@ -700,7 +764,7 @@ function compareBoundaryPoints(nodeA, offsetA, nodeB, offsetB) {
     if (offsetA === offsetB) return 0;
     return offsetA < offsetB ? -1 : 1;
   }
-  if (nodeA.contains && nodeA.contains(nodeB)) {
+  if (isInclusiveAncestorNode(nodeA, nodeB)) {
     let child = nodeB;
     while (child && (child.parentNode || child.parentElement) !== nodeA) {
       child = child.parentNode || child.parentElement;
@@ -716,7 +780,7 @@ function compareBoundaryPoints(nodeA, offsetA, nodeB, offsetB) {
       return -1;
     }
   }
-  if (nodeB.contains && nodeB.contains(nodeA)) {
+  if (isInclusiveAncestorNode(nodeB, nodeA)) {
     let child = nodeA;
     while (child && (child.parentNode || child.parentElement) !== nodeB) {
       child = child.parentNode || child.parentElement;
@@ -731,6 +795,29 @@ function compareBoundaryPoints(nodeA, offsetA, nodeB, offsetB) {
       if (offsetB <= idx) return 1;
       return -1;
     }
+  }
+  // Find lowest common ancestor via parentNode chains
+  const ancestorsA = [];
+  let cur = nodeA;
+  while (cur) {
+    ancestorsA.push(cur);
+    cur = cur.parentNode || cur.parentElement;
+  }
+  let curB = nodeB;
+  let prevB = null;
+  while (curB) {
+    const idxA = ancestorsA.indexOf(curB);
+    if (idxA > 0 && prevB) {
+      const childA = ancestorsA[idxA - 1];
+      let s = childA.nextSibling;
+      while (s) {
+        if (s === prevB) return -1; // nodeA precedes nodeB
+        s = s.nextSibling;
+      }
+      return 1; // nodeB precedes nodeA
+    }
+    prevB = curB;
+    curB = curB.parentNode || curB.parentElement;
   }
   if (typeof nodeA.compareDocumentPosition === "function") {
     const pos = nodeA.compareDocumentPosition(nodeB);

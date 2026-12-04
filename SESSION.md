@@ -9131,3 +9131,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/css/cascade.cp` + `src/js/dom_binding.cp` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：新增 `PROP_ALIGN_CONTENT`..`PROP_OVERFLOW_INLINE` 槽位并将 `align-*`、`justify-*`、`direction`、`word-wrap`/`overflow-wrap`、`overflow-block/inline`、`text-transform`、`z-index`、`font-size`、`font-weight` 下沉到原生 `js_get_computed_prop`，从 `tryNativeComputedProp` 绕行列表移除（`cpc brief` 全 0 违例，`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程回归：`/css/css-writing-modes/` **20/20 PASS (93/93)**；`/css/css-flexbox/`（261 全量）**233/261 PASS (556/666)**；`parse-align-content-001.html` **7.06s (17/18)**。
   - 只读摸底：`/html/semantics/selectors/` **4/4 PASS (9/9, 100% 全绿)**、`/css/css-animations/` **52/58 PASS (89.7%, 427/436)**、`/dom/ranges/`（32 非超时）**20/32 PASS (62.5%, 19,837/35,900)**。
+
+- **[2026-12-04 Phase 1122]** `/dom/ranges/` **+15,504 子测 (35,341/35,897 = 98.5%)** + `css-animations` **54/58 (+2)** + Release 构建异常定位：
+  - `src/js/shim/{animations,range,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `Range.selectNode` (`InvalidNodeTypeError`)、`setStart`/`setEnd` WebIDL `unsigned long` 与跨树/反序折叠、`compareBoundaryPoints` `ToUint16`、`isPointInRange` 跨树判定，以及 `CSSAnimation-getKeyframes-crash` / `animation-iteration-count-010` 回退（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/dom/ranges/`（32 非超时）升至 **21/32 PASS（35,341/35,897 子测，98.5%，+15,504 子测）**；`/css/css-animations/` 从 `52/58` 升至 **54/58 PASS（93.1%，429/435 子测）**。
+  - 定位 `cap build -m -r -B -o bin_rel test/wpt/wpt_native_cli.cp` 仅在 273ms 内生成 9,568 字节异常 ELF（启动即 `SIGSEGV`），准备最小复现并上报 `cp_agy`。
