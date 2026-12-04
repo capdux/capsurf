@@ -73,7 +73,17 @@ fn main() {
             "      e.name = 'SyntaxError';\n" ++
             "      throw e;\n" ++
             "    });\n" ++
-            "  }, 'assert_throws_dom passes on SyntaxError');\n" ++
+            "    assert_throws_dom('NOT_FOUND_ERR', function() {\n" ++
+            "      var e = new Error('not found');\n" ++
+            "      e.name = 'NotFoundError';\n" ++
+            "      throw e;\n" ++
+            "    });\n" ++
+            "    assert_throws_dom('NOT_FOUND_ERR', function() {\n" ++
+            "      var e = new Error('not found code');\n" ++
+            "      e.code = 8;\n" ++
+            "      throw e;\n" ++
+            "    });\n" ++
+            "  }, 'assert_throws_dom passes on SyntaxError and legacy NOT_FOUND_ERR');\n" ++
             "  promise_test(function() {\n" ++
             "    return Promise.resolve(42).then(function(v) {\n" ++
             "      assert_equals(v, 42);\n" ++

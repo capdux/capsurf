@@ -6336,7 +6336,7 @@
         return isValidCustomDeclValue(trimmed, false);
       }
 
-      if (prop === "color" || prop === "background-color" || (prop.endsWith("-color") && prop !== "outline-color" && prop !== "caret-color" && prop !== "accent-color" && prop !== "scrollbar-color")) {
+      if (prop === "color" || prop === "background-color" || (prop.endsWith("-color") && prop !== "outline-color" && prop !== "caret-color" && prop !== "accent-color" && prop !== "scrollbar-color" && prop !== "box-shadow-color")) {
         return isValidColor(trimmed);
       }
       if (prop === "scrollbar-color") {
@@ -68370,7 +68370,8 @@
           }
           if (tc) toks.push(tc);
           const ev = toks.map((t) => evalLinLenPctTok(t));
-          return (ev.length === 2 && ev[0] === ev[1]) ? ev[0] : ev.join(" ");
+          if (ev.length === 2 && ev[0] === ev[1]) return ev[0];
+          return ev.map((v, idx) => toks[idx].trim() === "0" ? "0" : v).join(" ");
         }).join(", "));
       }
       const bspRaw = (computedMap.get("box-shadow-position") || "").trim();

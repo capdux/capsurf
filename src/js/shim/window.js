@@ -14326,7 +14326,8 @@ function installWindow(global) {
         }
         if (tc) toks.push(tc);
         const ev = toks.map((t) => evalLinLenPctTok(t));
-        return (ev.length === 2 && ev[0] === ev[1]) ? ev[0] : ev.join(" ");
+        if (ev.length === 2 && ev[0] === ev[1]) return ev[0];
+        return ev.map((v, idx) => toks[idx].trim() === "0" ? "0" : v).join(" ");
       }).join(", "));
     }
     const bspRaw = (computedMap.get("box-shadow-position") || "").trim();

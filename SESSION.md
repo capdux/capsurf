@@ -8959,3 +8959,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：补齐 `async_test` / `promise_test` / `assert_*` / `format_value` / `[id]` 全局命名引用，支持 `.window.html` / `.any.html` 虚拟文件自动映射加载 `.window.js` / `.any.js`（`test_wpt_native_runner.cp` **6/6 PASS**、`test_wpt_native_reftest.cp` **4/4 PASS**）。
   - `src/js/shim/cssom.js` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补齐 `border-shape`、`border-clip`、`box-shadow-{blur,color,offset,position,spread}` 7 个 CSS Borders 4 长属性校验与序列化（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程直跑验收：`prev_fail_css_borders` 从 `16/30 -> 27/30 PASS`（子测 `112/234 -> 230/234` 7.47s），`prev_fail_dom_events` 从 `20/43 -> 24/43 PASS`（5.58s），`prev_fail_dom_nodes` `18/60 PASS`（子测解锁至 `221/922` 5.90s）。
+
+- **[2026-12-04 Phase 1089]** `/css/css-borders/` **30/30 PASS (100%, 234/234 子测)** + `assert_throws_dom` 旧常量名映射：
+  - `src/js/shim/cssom.js` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：放行 `box-shadow-color` 多色校验与 `box-shadow-offset` `"0"` 序列化；16 线程零 CDP 直跑 `prev_fail_css_borders` 达到 **30/30 PASS（234/234 子测，7.72s）**！
+  - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：补齐 `assert_throws_dom` 旧式 `DOMException` 常量名映射（`test_wpt_native_runner.cp` **6/6 PASS**，`dom/nodes` 子测 `221 -> 237/922`），并定位 `Element.closest(:scope)` 根因。

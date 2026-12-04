@@ -1142,7 +1142,7 @@
       return isValidCustomDeclValue(trimmed, false);
     }
 
-    if (prop === "color" || prop === "background-color" || (prop.endsWith("-color") && prop !== "outline-color" && prop !== "caret-color" && prop !== "accent-color" && prop !== "scrollbar-color")) {
+    if (prop === "color" || prop === "background-color" || (prop.endsWith("-color") && prop !== "outline-color" && prop !== "caret-color" && prop !== "accent-color" && prop !== "scrollbar-color" && prop !== "box-shadow-color")) {
       return isValidColor(trimmed);
     }
     if (prop === "scrollbar-color") {

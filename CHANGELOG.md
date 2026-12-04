@@ -5414,3 +5414,7 @@
 ## [Phase 1088] WPT 零 CDP 补全 async_test/.window.js + CSS Borders 4 长属性 (css-borders 27/30, dom/events 24/43)
 - `src/eval/wpt_native_runner.cp`: 补齐 `async_test`、`assert_*`、`format_value`、`[id]` 全局引用及 `.window.js`/`.any.js` 虚拟 HTML 合成（`test_wpt_native_runner.cp` 6/6 PASS）。
 - `src/js/shim/cssom.js`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 支持 7 个 CSS Borders 4 长属性（`prev_fail_css_borders` 16/30 -> 27/30 PASS，子测 230/234）。
+
+## [Phase 1089] /css/css-borders/ 100% 全绿 (30/30, 234/234) + assert_throws_dom 常量映射
+- `src/js/shim/cssom.js`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `box-shadow-color` 多值与 `box-shadow-offset` 0 值序列化，`/css/css-borders/` **30/30 PASS (234/234)**。
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 补全 `assert_throws_dom` 旧版 `DOMException` 常量映射（`6/6 PASS`）。

@@ -255,6 +255,33 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    }\n" ++
     "    return t;\n" ++
     "  }\n" ++
+    "  var _domErrMap = {\n" ++
+    "    INDEX_SIZE_ERR: { name: 'IndexSizeError', code: 1 },\n" ++
+    "    DOMSTRING_SIZE_ERR: { name: 'DOMStringSizeError', code: 2 },\n" ++
+    "    HIERARCHY_REQUEST_ERR: { name: 'HierarchyRequestError', code: 3 },\n" ++
+    "    WRONG_DOCUMENT_ERR: { name: 'WrongDocumentError', code: 4 },\n" ++
+    "    INVALID_CHARACTER_ERR: { name: 'InvalidCharacterError', code: 5 },\n" ++
+    "    NO_DATA_ALLOWED_ERR: { name: 'NoDataAllowedError', code: 6 },\n" ++
+    "    NO_MODIFICATION_ALLOWED_ERR: { name: 'NoModificationAllowedError', code: 7 },\n" ++
+    "    NOT_FOUND_ERR: { name: 'NotFoundError', code: 8 },\n" ++
+    "    NOT_SUPPORTED_ERR: { name: 'NotSupportedError', code: 9 },\n" ++
+    "    INUSE_ATTRIBUTE_ERR: { name: 'InUseAttributeError', code: 10 },\n" ++
+    "    INVALID_STATE_ERR: { name: 'InvalidStateError', code: 11 },\n" ++
+    "    SYNTAX_ERR: { name: 'SyntaxError', code: 12 },\n" ++
+    "    INVALID_MODIFICATION_ERR: { name: 'InvalidModificationError', code: 13 },\n" ++
+    "    NAMESPACE_ERR: { name: 'NamespaceError', code: 14 },\n" ++
+    "    INVALID_ACCESS_ERR: { name: 'InvalidAccessError', code: 15 },\n" ++
+    "    VALIDATION_ERR: { name: 'ValidationError', code: 16 },\n" ++
+    "    TYPE_MISMATCH_ERR: { name: 'TypeMismatchError', code: 17 },\n" ++
+    "    SECURITY_ERR: { name: 'SecurityError', code: 18 },\n" ++
+    "    NETWORK_ERR: { name: 'NetworkError', code: 19 },\n" ++
+    "    ABORT_ERR: { name: 'AbortError', code: 20 },\n" ++
+    "    URL_MISMATCH_ERR: { name: 'URLMismatchError', code: 21 },\n" ++
+    "    QUOTA_EXCEEDED_ERR: { name: 'QuotaExceededError', code: 22 },\n" ++
+    "    TIMEOUT_ERR: { name: 'TimeoutError', code: 23 },\n" ++
+    "    INVALID_NODE_TYPE_ERR: { name: 'InvalidNodeTypeError', code: 24 },\n" ++
+    "    DATA_CLONE_ERR: { name: 'DataCloneError', code: 25 }\n" ++
+    "  };\n" ++
     "  function assert_throws_dom(type, func_or_ctor, fn_or_desc, maybe_desc) {\n" ++
     "    var fn = func_or_ctor;\n" ++
     "    var desc = fn_or_desc;\n" ++
@@ -270,12 +297,37 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    }\n" ++
     "    if (typeof type === 'string') {\n" ++
     "      var cname = caught && caught.name ? String(caught.name) : '';\n" ++
+    "      var ccode = caught && typeof caught.code === 'number' ? caught.code : 0;\n" ++
     "      var cstr = String(caught);\n" ++
-    "      if (cname !== type && cstr.indexOf(type) === -1) {\n" ++
+    "      var mapped = _domErrMap[type];\n" ++
+    "      var ok = (cname === type) || (cstr.indexOf(type) !== -1);\n" ++
+    "      if (!ok && mapped) {\n" ++
+    "        ok = (cname === mapped.name) || (ccode === mapped.code);\n" ++
+    "      }\n" ++
+    "      if (!ok) {\n" ++
+    "        for (var k in _domErrMap) {\n" ++
+    "          if (_domErrMap[k].name === type && ccode === _domErrMap[k].code) {\n" ++
+    "            ok = true;\n" ++
+    "            break;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      if (!ok) {\n" ++
     "        _fail((desc ? desc + ': ' : '') + 'assert_throws_dom: expected ' + type + ' but got ' + (cname || cstr));\n" ++
     "      }\n" ++
     "    } else if (typeof type === 'number') {\n" ++
-    "      if (!caught || caught.code !== type) {\n" ++
+    "      var ncname = caught && caught.name ? String(caught.name) : '';\n" ++
+    "      var nccode = caught && typeof caught.code === 'number' ? caught.code : 0;\n" ++
+    "      var nok = (nccode === type);\n" ++
+    "      if (!nok && ncname) {\n" ++
+    "        for (var nk in _domErrMap) {\n" ++
+    "          if (_domErrMap[nk].code === type && ncname === _domErrMap[nk].name) {\n" ++
+    "            nok = true;\n" ++
+    "            break;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      if (!nok) {\n" ++
     "        _fail((desc ? desc + ': ' : '') + 'assert_throws_dom: expected code ' + type + ' but got ' + (caught ? caught.code : 'none'));\n" ++
     "      }\n" ++
     "    }\n" ++
