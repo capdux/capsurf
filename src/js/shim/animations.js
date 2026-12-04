@@ -2096,7 +2096,8 @@ if (typeof globalThis !== "undefined") {
             const sels = String(kf.keyText || "").split(",").map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean);
             const props = {};
             for (let pi = 0; pi < kf.style.length; pi++) {
-              const prop = String((typeof kf.style.item === "function" ? kf.style.item(pi) : kf.style[pi]) || "").trim().toLowerCase();
+              const rawP = String((typeof kf.style.item === "function" ? kf.style.item(pi) : kf.style[pi]) || "").trim();
+              const prop = rawP.startsWith("--") ? rawP : rawP.toLowerCase();
               if (!prop) continue;
               const val = kf.style.getPropertyValue(prop);
               if (val) addDeclToProps(props, prop, val);
@@ -2152,7 +2153,8 @@ if (typeof globalThis !== "undefined") {
           for (let di = 0; di < declParts.length; di++) {
             const col = declParts[di].indexOf(":");
             if (col === -1) continue;
-            const k = declParts[di].slice(0, col).trim().toLowerCase();
+            const rawK = declParts[di].slice(0, col).trim();
+            const k = rawK.startsWith("--") ? rawK : rawK.toLowerCase();
             const v = declParts[di].slice(col + 1).replace(/!important/i, "").trim();
             if (k && v) {
               addDeclToProps(props, k, v);
@@ -2265,6 +2267,12 @@ if (typeof globalThis !== "undefined") {
       }
       if (propFrames.length === 0) return;
       let baseVal = baseStyles && typeof baseStyles.get === "function" ? baseStyles.get(prop) : undefined;
+      if (baseVal === undefined && prop.startsWith("--")) {
+        const reg = getRegisteredAnimProp(prop);
+        if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
+          baseVal = String(reg.initialValue);
+        }
+      }
       if (baseVal === undefined && prop === "background-color" && baseStyles && typeof baseStyles.get === "function") {
         const bg = baseStyles.get("background");
         if (bg !== undefined && parseAnimColor(bg)) {
@@ -2878,6 +2886,40 @@ if (typeof globalThis !== "undefined") {
         cur = cur.parentElement || cur.parentNode;
       }
       return false;
+    };
+    globalThis.__capsurf_hasWebAnimForEl = function (el) {
+      if (!el) return false;
+      for (const anim of registeredAnimations) {
+        if (anim && anim.effect && anim.effect.target === el && anim.playState !== "idle") return true;
+      }
+      return false;
+    };
+    globalThis.__capsurf_getCssAnimAndTransStyles = function (el) {
+      const out = Object.create(null);
+      if (!el) return out;
+      const st = _cssAnimStateMap.get(el);
+      if (!st) return out;
+      const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+      if (st.transitions) {
+        st.transitions.forEach(function (tr, prop) {
+          out[prop] = evalTransitionValue(tr, now);
+        });
+      }
+      if (st.animations && st.animations.size > 0) {
+        const styleNodes = (typeof document !== "undefined" && document && typeof document.querySelectorAll === "function")
+          ? document.querySelectorAll("style")
+          : [];
+        const kfMap = extractKeyframesMap(styleNodes);
+        st.animations.forEach(function (animRec, animName) {
+          const frames = kfMap.get(animName);
+          if (!frames) return;
+          const vals = evalCssAnimationStyles(animRec, frames, now, st.lastStyle);
+          for (const k in vals) {
+            if (Object.prototype.hasOwnProperty.call(vals, k)) out[k] = vals[k];
+          }
+        });
+      }
+      return out;
     };
     globalThis.__capsurf_initCssTransitionSnapshots = initCssTransitionSnapshots;
     globalThis.__capsurf_sample_active_animations = sampleActiveAnimations;

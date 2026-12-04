@@ -7772,6 +7772,10 @@
       }
       if (prop === "font-weight") {
         if (hasInvalidCalcUnitMix(vLower) || /\b(?:sign|abs)\([^)]*%/i.test(vLower)) return false;
+        if (/^(?:calc|min|max|clamp)\(/i.test(vLower)) {
+          const noSign = vLower.replace(/\bsign\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
+          if (/(?:\d|\.)(?:%|(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b)/i.test(noSign)) return false;
+        }
         if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_font_weight === "function") {
           return globalThis.__capsurf_is_valid_css_font_weight(vLower);
         }
@@ -7781,7 +7785,7 @@
         if (t === "normal" || t === "bold" || t === "bolder" || t === "lighter") return true;
         if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) {
           const noSign = t.replace(/\bsign\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
-          if (/^(?:calc|min|max|clamp)\(/i.test(noSign) && /(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\b/i.test(noSign)) return false;
+          if (/^(?:calc|min|max|clamp)\(/i.test(noSign) && /(?:\d|\.)(?:%|(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b)/i.test(noSign)) return false;
           return true;
         }
         if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t)) return false;
@@ -8832,7 +8836,12 @@
         if (toks.length === 1) return toks[0] === "normal" || toks[0] === "italic" || toks[0] === "oblique";
         if (toks.length === 2 && toks[0] === "oblique") {
           const t = toks[1];
-          if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
+          if (/^(?:var|env)\(/i.test(t)) return true;
+          if (/^(?:calc|min|max|clamp)\(/i.test(t)) {
+            if (!isValidCalcSyntax(t)) return false;
+            const noSign = t.replace(/\bsign\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
+            return /(?:deg|rad|grad|turn)\b/i.test(noSign) && !/(?:\d|\.)(?:%|(?:px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc|s|ms)\b)/i.test(noSign);
+          }
           const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(t);
           if (!m) return false;
           const val = Number(m[1]), u = m[2].toLowerCase();
@@ -8842,6 +8851,13 @@
         return false;
       }
       if (prop === "font-stretch" || prop === "font-width") {
+        if (/^(?:calc|min|max|clamp)\(/i.test(vLower)) {
+          if (!isValidCalcSyntax(vLower)) return false;
+          const noSign = vLower.replace(/\bsign\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
+          if (/(?:\d|\.)(?:px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b/i.test(noSign)) return false;
+          if (!/%/.test(noSign)) return false;
+          return !hasInvalidCalcUnitMix(vLower);
+        }
         if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_font_stretch === "function") {
           return globalThis.__capsurf_is_valid_css_font_stretch(vLower);
         }
@@ -8849,7 +8865,7 @@
         const toks = splitCssTokens(vLower);
         if (toks.length !== 1) return false;
         const t = toks[0];
-        if (KW.has(t) || /^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
+        if (KW.has(t) || /^(?:var|env)\(/i.test(t)) return true;
         const m = /^([+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(t);
         return !!m && Number(m[1]) >= 0;
       }
@@ -15265,7 +15281,7 @@
 
     function serializeCssValue(val) {
       const out = normalizeCssUrlCalls(String(val));
-      const nm = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))([a-z%]*)$/i.exec(out.trim());
+      const nm = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i.exec(out.trim());
       if (nm) {
         const n = Number(nm[1]);
         if (isFinite(n)) return (n === 0 ? (nm[1].startsWith("-") ? "-0" : "0") : String(n)) + nm[2].toLowerCase();
@@ -15767,25 +15783,9 @@
             }
             val = vt;
           }
-          if (context === "font-face" && lowerName === "font-stretch") {
-            const vt = val.trim().toLowerCase();
-            if (vt === "auto" || vt === "normal") {
-              val = vt;
-            } else {
-              if (vt.includes(",")) continue;
-              const toks = splitCssTokens(vt);
-              const KW = new Set(["ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "normal", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded"]);
-              if (toks.length === 1) {
-                if (!KW.has(toks[0]) && !/^[+]?(?:\d+(?:\.\d+)?|\.\d+)%$/.test(toks[0])) continue;
-              } else if (toks.length === 2) {
-                const ok0 = KW.has(toks[0]) || /^[+]?(?:\d+(?:\.\d+)?|\.\d+)%$/.test(toks[0]);
-                const ok1 = KW.has(toks[1]) || /^[+]?(?:\d+(?:\.\d+)?|\.\d+)%$/.test(toks[1]);
-                if (!ok0 || !ok1) continue;
-              } else {
-                continue;
-              }
-              val = toks.join(" ");
-            }
+          if (context === "font-face" && (lowerName === "font-stretch" || lowerName === "font-weight" || lowerName === "font-style")) {
+            if (!isValidFontFaceDescriptor(lowerName, val)) continue;
+            val = splitCssTokens(val.trim().toLowerCase()).join(" ");
           }
           if (context === "page" && rawName.toLowerCase() === "size") {
             val = canonicalizePageSize(val);
@@ -16113,8 +16113,13 @@
             if (po !== "upright" && po !== "rotate-left" && po !== "rotate-right") return;
             v = po;
           } else {
+            if (context === "font-face" && (key === "font-stretch" || key === "font-weight" || key === "font-style")) {
+            if (!isValidFontFaceDescriptor(key, v)) return;
+            v = v.trim().toLowerCase();
+          } else {
             if (!isValidCssValue(key, v)) return;
             v = normalizeCssSpecifiedValue(key, v);
+          }
           }
         }
         if (context === "margin" && key === "size") {
@@ -16507,6 +16512,45 @@
     CSSGroupingRule.prototype = Object.create(CSSRule.prototype);
     CSSGroupingRule.prototype.constructor = CSSGroupingRule;
     Object.setPrototypeOf(CSSGroupingRule, CSSRule);
+    function isValidFontFaceDescriptor(key, val) {
+      const k = String(key || "").toLowerCase();
+      const vt = String(val || "").trim().toLowerCase();
+      if (!vt) return false;
+      if (k === "font-stretch" || k === "font-width") {
+        if (vt === "auto" || vt === "normal") return true;
+        if (vt.includes(",")) return false;
+        const toks = splitCssTokens(vt);
+        const KW = new Set(["ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "normal", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded"]);
+        const okTok = (tk) => KW.has(tk) || (/^[+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%$/.test(tk) && Number(tk.slice(0, -1)) >= 0);
+        return (toks.length === 1 && okTok(toks[0])) || (toks.length === 2 && okTok(toks[0]) && okTok(toks[1]));
+      }
+      if (k === "font-weight") {
+        if (vt === "auto" || vt === "normal" || vt === "bold") return true;
+        if (vt === "lighter" || vt === "bolder" || vt.includes(",")) return false;
+        const toks = splitCssTokens(vt);
+        const okNum = (tk) => {
+          if (tk === "normal" || tk === "bold") return true;
+          if (!/^[+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/.test(tk)) return false;
+          const n = Number(tk);
+          return n >= 1 && n <= 1000;
+        };
+        return (toks.length === 1 && okNum(toks[0])) || (toks.length === 2 && okNum(toks[0]) && okNum(toks[1]));
+      }
+      if (k === "font-style") {
+        if (vt === "auto" || vt === "normal" || vt === "italic" || vt === "oblique") return true;
+        const toks = splitCssTokens(vt);
+        if (toks[0] !== "oblique") return false;
+        const okAng = (tk) => {
+          const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(tk);
+          if (!m) return false;
+          const n = Number(m[1]), u = m[2].toLowerCase();
+          const deg = u === "deg" ? n : (u === "turn" ? n * 360 : (u === "grad" ? n * 0.9 : n * 180 / Math.PI));
+          return deg >= -90 && deg <= 90;
+        };
+        return (toks.length === 2 && okAng(toks[1])) || (toks.length === 3 && okAng(toks[1]) && okAng(toks[2]));
+      }
+      return true;
+    }
     function canonicalizePageSize(raw) {
       const s = String(raw == null ? "" : raw).trim().toLowerCase();
       if (!s) return "";
@@ -20063,6 +20107,7 @@
       const hasSpecialVal = typeof val === "string" && (hasVarOrEnvCall(val) || low === "revert-layer" || low === "revert-rule");
       if (!hasSpecialVal && typeof globalThis !== "undefined" &&
           ((typeof globalThis.__capsurf_hasAnyCssAnimState === "function" && globalThis.__capsurf_hasAnyCssAnimState(el)) ||
+           (typeof globalThis.__capsurf_hasWebAnimForEl === "function" && globalThis.__capsurf_hasWebAnimForEl(el)) ||
            (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(el)))) {
         return val;
       }
@@ -57937,7 +57982,8 @@
               const sels = String(kf.keyText || "").split(",").map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean);
               const props = {};
               for (let pi = 0; pi < kf.style.length; pi++) {
-                const prop = String((typeof kf.style.item === "function" ? kf.style.item(pi) : kf.style[pi]) || "").trim().toLowerCase();
+                const rawP = String((typeof kf.style.item === "function" ? kf.style.item(pi) : kf.style[pi]) || "").trim();
+                const prop = rawP.startsWith("--") ? rawP : rawP.toLowerCase();
                 if (!prop) continue;
                 const val = kf.style.getPropertyValue(prop);
                 if (val) addDeclToProps(props, prop, val);
@@ -57993,7 +58039,8 @@
             for (let di = 0; di < declParts.length; di++) {
               const col = declParts[di].indexOf(":");
               if (col === -1) continue;
-              const k = declParts[di].slice(0, col).trim().toLowerCase();
+              const rawK = declParts[di].slice(0, col).trim();
+              const k = rawK.startsWith("--") ? rawK : rawK.toLowerCase();
               const v = declParts[di].slice(col + 1).replace(/!important/i, "").trim();
               if (k && v) {
                 addDeclToProps(props, k, v);
@@ -58106,6 +58153,12 @@
         }
         if (propFrames.length === 0) return;
         let baseVal = baseStyles && typeof baseStyles.get === "function" ? baseStyles.get(prop) : undefined;
+        if (baseVal === undefined && prop.startsWith("--")) {
+          const reg = getRegisteredAnimProp(prop);
+          if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
+            baseVal = String(reg.initialValue);
+          }
+        }
         if (baseVal === undefined && prop === "background-color" && baseStyles && typeof baseStyles.get === "function") {
           const bg = baseStyles.get("background");
           if (bg !== undefined && parseAnimColor(bg)) {
@@ -58719,6 +58772,40 @@
           cur = cur.parentElement || cur.parentNode;
         }
         return false;
+      };
+      globalThis.__capsurf_hasWebAnimForEl = function (el) {
+        if (!el) return false;
+        for (const anim of registeredAnimations) {
+          if (anim && anim.effect && anim.effect.target === el && anim.playState !== "idle") return true;
+        }
+        return false;
+      };
+      globalThis.__capsurf_getCssAnimAndTransStyles = function (el) {
+        const out = Object.create(null);
+        if (!el) return out;
+        const st = _cssAnimStateMap.get(el);
+        if (!st) return out;
+        const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+        if (st.transitions) {
+          st.transitions.forEach(function (tr, prop) {
+            out[prop] = evalTransitionValue(tr, now);
+          });
+        }
+        if (st.animations && st.animations.size > 0) {
+          const styleNodes = (typeof document !== "undefined" && document && typeof document.querySelectorAll === "function")
+            ? document.querySelectorAll("style")
+            : [];
+          const kfMap = extractKeyframesMap(styleNodes);
+          st.animations.forEach(function (animRec, animName) {
+            const frames = kfMap.get(animName);
+            if (!frames) return;
+            const vals = evalCssAnimationStyles(animRec, frames, now, st.lastStyle);
+            for (const k in vals) {
+              if (Object.prototype.hasOwnProperty.call(vals, k)) out[k] = vals[k];
+            }
+          });
+        }
+        return out;
       };
       globalThis.__capsurf_initCssTransitionSnapshots = initCssTransitionSnapshots;
       globalThis.__capsurf_sample_active_animations = sampleActiveAnimations;
@@ -69546,16 +69633,25 @@
       }
 
       // Overlay inheritable animated custom properties from ancestors before var() resolution
-      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getAnimatedStyles === "function") {
+      if (typeof globalThis !== "undefined") {
         for (let ai = ancestors.length - 1; ai >= 0; ai--) {
           const anc = ancestors[ai];
-          const ancAnim = globalThis.__capsurf_getAnimatedStyles(anc, "", null);
-          for (const k in ancAnim) {
-            if (k.startsWith("--") && Object.prototype.hasOwnProperty.call(ancAnim, k)) {
-              const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(k)) ||
-                (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(k));
-              if (reg && reg.inherits === false) continue;
-              if (!computedMap.has(k)) computedMap.set(k, ancAnim[k]);
+          const ancSources = [];
+          if (typeof globalThis.__capsurf_getAnimatedStyles === "function") {
+            ancSources.push(globalThis.__capsurf_getAnimatedStyles(anc, "", null));
+          }
+          if (typeof globalThis.__capsurf_getCssAnimAndTransStyles === "function") {
+            ancSources.push(globalThis.__capsurf_getCssAnimAndTransStyles(anc));
+          }
+          for (let si = 0; si < ancSources.length; si++) {
+            const ancAnim = ancSources[si];
+            for (const k in ancAnim) {
+              if (k.startsWith("--") && Object.prototype.hasOwnProperty.call(ancAnim, k)) {
+                const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(k)) ||
+                  (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(k));
+                if (reg && reg.inherits === false) continue;
+                computedMap.set(k, ancAnim[k]);
+              }
             }
           }
         }

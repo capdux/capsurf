@@ -9329,3 +9329,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1165]** `/css/css-properties-values-api/` 再暴涨 **+24 文件至 76/124 (694/928 子测, 74.8%)** + 3 个新池摸底：
   - `src/js/shim/{cssom,animations}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `transition` 简写校验放行 `--*`、补齐 `CSSTransition`/`CSSAnimation`/`Animation`/`KeyframeEffect` 的 `Symbol.toStringTag`、`parseTransitionSpecs` 保留 `--*` 大小写、以及 `<transform-list>` 单位矩阵前缀补全与 `iterationComposite = "accumulate"`（`test_js_dom.cp` **9/9 PASS**）；`/css/css-properties-values-api/` 由 `52/124 (642/928)` 跃升至 **76/124 (694/928, +24 文件 / +52 子测)**，`custom-property-transition-*` 族批量全绿。
   - 摸底新增：`/css/css-contain/content-visibility/`（前 150）**77/150 (51.3%)**、`/css/css-text/overflow-wrap/` **19/58 (32.8%)**、`/css/css-fonts/variations/` **22/34 (64.7%)**。
+
+- **[2026-12-05 Phase 1166]** `/css/css-fonts/variations/` **22/34 (278/486, +2 子测)** + `/css/css-properties-values-api/` **76/124 (694/928)** + 3 个 `css-text` 子目录摸底：
+  - `src/js/shim/{cssom,animations,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补齐 `font-weight`/`font-style`/`font-stretch` `calc` 维度校验、`serializeCssValue` 科学计数法、`isValidFontFaceDescriptor`（`@font-face` 描述符范围校验）、`extractKeyframesMap` `--*` 大小写保留、`evalCssAnimationStyles` `initialValue` 兜底及 `collectRawComputedMap` 祖先动画 `--*` 覆盖（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增：`/css/css-text/word-break/` **52/138 (19/105, 37.7%)**、`/css/css-text/line-break/` **5/85 (5/85, 5.9%)**、`/css/css-text/hyphens/` **10/62 (5/57, 16.1%)**。

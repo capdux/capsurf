@@ -5728,3 +5728,7 @@
 ## [Phase 1165] css-properties-values-api 76/124 (+24 文件, 694/928) + content-visibility/overflow-wrap/variations 摸底
 - `src/js/shim/{cssom,animations}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `transition` `--*` 校验、`Symbol.toStringTag`、`parseTransitionSpecs` 大小写及 `<transform-list>` 插值/累加，`/css/css-properties-values-api/` 升至 **76/124 (694/928)**。
 - `test/stats.md`: 同步 `/css/css-properties-values-api/` 最新实测，并登记 `/css/css-contain/content-visibility/`、`/css/css-text/overflow-wrap/`、`/css/css-fonts/variations/`。
+
+## [Phase 1166] css-fonts/variations (+2 子测) + css-properties-values-api 76/124 + css-text 子目录摸底
+- `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `font-*` `calc` 维度校验、`serializeCssValue` 科学计数法、`isValidFontFaceDescriptor`、`--*` 动画大小写/初始值/祖先覆盖。
+- `test/stats.md`: 更新 `/css/css-fonts/variations/` (**22/34, 278/486**)，登记 `/css/css-text/word-break/` (**52/138**)、`/css/css-text/line-break/` (**5/85**)、`/css/css-text/hyphens/` (**10/62**)。

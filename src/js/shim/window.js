@@ -10816,16 +10816,25 @@ function installWindow(global) {
     }
 
     // Overlay inheritable animated custom properties from ancestors before var() resolution
-    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getAnimatedStyles === "function") {
+    if (typeof globalThis !== "undefined") {
       for (let ai = ancestors.length - 1; ai >= 0; ai--) {
         const anc = ancestors[ai];
-        const ancAnim = globalThis.__capsurf_getAnimatedStyles(anc, "", null);
-        for (const k in ancAnim) {
-          if (k.startsWith("--") && Object.prototype.hasOwnProperty.call(ancAnim, k)) {
-            const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(k)) ||
-              (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(k));
-            if (reg && reg.inherits === false) continue;
-            if (!computedMap.has(k)) computedMap.set(k, ancAnim[k]);
+        const ancSources = [];
+        if (typeof globalThis.__capsurf_getAnimatedStyles === "function") {
+          ancSources.push(globalThis.__capsurf_getAnimatedStyles(anc, "", null));
+        }
+        if (typeof globalThis.__capsurf_getCssAnimAndTransStyles === "function") {
+          ancSources.push(globalThis.__capsurf_getCssAnimAndTransStyles(anc));
+        }
+        for (let si = 0; si < ancSources.length; si++) {
+          const ancAnim = ancSources[si];
+          for (const k in ancAnim) {
+            if (k.startsWith("--") && Object.prototype.hasOwnProperty.call(ancAnim, k)) {
+              const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(k)) ||
+                (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(k));
+              if (reg && reg.inherits === false) continue;
+              computedMap.set(k, ancAnim[k]);
+            }
           }
         }
       }

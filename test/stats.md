@@ -99,7 +99,10 @@
 | `/dom/events/scrolling/` (38 全量) | **4/38 (6/88, 10.5%)** | Phase 1164 摸底；`scrollend` 事件与 `testdriver action_sequence` |
 | `/css/css-contain/content-visibility/` (前 150 项) | **77/150 (133/246, 51.3%)** | Phase 1165 摸底（共 243 项）；reftest 与 hit-test 隐藏跳过 |
 | `/css/css-text/overflow-wrap/` (58 全量) | **19/58 (19/58, 32.8%)** | Phase 1165 摸底；`overflow-wrap` 断行 reftest |
-| `/css/css-fonts/variations/` (34 全量) | **22/34 (276/486, 64.7%)** | Phase 1165 摸底；`@font-face` 描述符与可变字重匹配 |
+| `/css/css-fonts/variations/` (34 全量) | **22/34 (278/486, 64.7%)** | Phase 1166 补齐 `font-weight`/`font-style`/`font-stretch` `calc` 维度校验、`serializeCssValue` 科学计数法与 `@font-face` 描述符（+2 子测）；余 `calc(100.5)`/`1e+009%`/字重匹配 |
+| `/css/css-text/word-break/` (138 全量) | **52/138 (19/105, 37.7%)** | Phase 1166 摸底；86 项 reftest 断词像素差异 |
+| `/css/css-text/line-break/` (85 全量) | **5/85 (5/85, 5.9%)** | Phase 1166 摸底；80 项 reftest 禁则换行像素差异 |
+| `/css/css-text/hyphens/` (62 全量) | **10/62 (5/57, 16.1%)** | Phase 1166 摸底；52 项 reftest 连字符像素差异 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
