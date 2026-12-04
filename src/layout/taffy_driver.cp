@@ -1491,6 +1491,48 @@ fn td_projectSubtree(
                 }
             }
         }
+    } else if (node.style.position == .Relative
+        && (node.style.display.isInternalTableContainmentIneligible() || node.style.display == .TableCell))
+    {
+        // Taffy's table layout ignores `inset` on table-internal boxes (`tr`, `td`, `th`, `tbody`, etc.),
+        // so apply CSS Position 3 relative offsets during projection.
+        if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+            const is_rtl = (cv.inherited_box.direction == .Rtl);
+            if (!is_rtl) {
+                if (cv.position.left.kind == .Px && std.math.isFinite(cv.position.left.value)) {
+                    abs_x += cv.position.left.value;
+                } else if (cv.position.left.kind == .Percent && std.math.isFinite(cv.position.left.value)) {
+                    abs_x += cb.abs_width * (cv.position.left.value / 100.0);
+                } else if (cv.position.right.kind == .Px && std.math.isFinite(cv.position.right.value)) {
+                    abs_x -= cv.position.right.value;
+                } else if (cv.position.right.kind == .Percent && std.math.isFinite(cv.position.right.value)) {
+                    abs_x -= cb.abs_width * (cv.position.right.value / 100.0);
+                }
+            } else {
+                if (cv.position.right.kind == .Px && std.math.isFinite(cv.position.right.value)) {
+                    abs_x -= cv.position.right.value;
+                } else if (cv.position.right.kind == .Percent && std.math.isFinite(cv.position.right.value)) {
+                    abs_x -= cb.abs_width * (cv.position.right.value / 100.0);
+                } else if (cv.position.left.kind == .Px && std.math.isFinite(cv.position.left.value)) {
+                    abs_x += cv.position.left.value;
+                } else if (cv.position.left.kind == .Percent && std.math.isFinite(cv.position.left.value)) {
+                    abs_x += cb.abs_width * (cv.position.left.value / 100.0);
+                }
+            }
+            if (cv.position.top.kind == .Px && std.math.isFinite(cv.position.top.value)) {
+                abs_y += cv.position.top.value;
+            } else if (cv.position.top.kind == .Percent && std.math.isFinite(cv.position.top.value)) {
+                if (bh := block_cb_h) {
+                    abs_y += bh * (cv.position.top.value / 100.0);
+                }
+            } else if (cv.position.bottom.kind == .Px && std.math.isFinite(cv.position.bottom.value)) {
+                abs_y -= cv.position.bottom.value;
+            } else if (cv.position.bottom.kind == .Percent && std.math.isFinite(cv.position.bottom.value)) {
+                if (bh := block_cb_h) {
+                    abs_y -= bh * (cv.position.bottom.value / 100.0);
+                }
+            }
+        }
     }
 
     const lkind = td_mapBoxKindToLayoutKind(node.kind, node.style.display);
@@ -1599,7 +1641,11 @@ fn td_projectSubtree(
         next_block_cb_h = null;
         if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
             if (cv.box.height.kind != .Auto) {
-                next_block_cb_h = lbox.content_box.height;
+                if (node.style.display.isInternalTableContainmentIneligible() && cv.box.height.kind == .Px && std.math.isFinite(cv.box.height.value)) {
+                    next_block_cb_h = cv.box.height.value;
+                } else {
+                    next_block_cb_h = lbox.content_box.height;
+                }
             }
         } else if (is_root) {
             next_block_cb_h = lbox.content_box.height;

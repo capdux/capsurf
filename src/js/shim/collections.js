@@ -1076,17 +1076,13 @@ function getElementChildrenCollection(element) {
   return coll;
 }
 
+const _nodeListLengths = new WeakMap();
 function NodeList(items) {
   const list = items || [];
   for (let i = 0; i < list.length; i++) {
     this[i] = list[i];
   }
-  Object.defineProperty(this, "length", {
-    value: list.length,
-    writable: false,
-    enumerable: false,
-    configurable: true,
-  });
+  _nodeListLengths.set(this, list.length);
 }
 function makeLiveNodeList(getter) {
   const base = Object.create(NodeList.prototype);
@@ -1164,6 +1160,16 @@ function makeLiveNodeList(getter) {
     },
   });
 }
+Object.defineProperty(NodeList.prototype, "length", {
+  get: function () {
+    if (_nodeListLengths.has(this)) {
+      return _nodeListLengths.get(this);
+    }
+    return 0;
+  },
+  enumerable: true,
+  configurable: true,
+});
 NodeList.prototype.item = function (index) {
   const i = Number(index);
   return (i >= 0 && i < this.length) ? this[i] : null;

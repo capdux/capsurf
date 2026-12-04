@@ -575,6 +575,13 @@ fn ma_formatGridTracks(
     return buf.toOwnedSlice(allocator);
 }
 
+fn ma_sanitizeCoord(v: f32): f32 {
+    if (!std.math.isFinite(v)) return 0.0;
+    if (v > 1.0e6) return 1.0e6;
+    if (v < -1.0e6) return -1.0e6;
+    return v;
+}
+
 /// Executes the full Moli + Taffy layout pipeline for `doc` and `styles`, then projects
 /// every DOM-backed `LayoutBoxNode` back into a `NodeId`-indexed `MoliProjectedBox` array.
 pub fn computeMoliProjectedBoxes(
@@ -688,10 +695,10 @@ pub fn computeMoliProjectedBoxes(
         const gt: MoliGridUsedTracks = if (idx < grid_tracks_out.len) grid_tracks_out[idx] else MoliGridUsedTracks{};
         out.items[idx] = MoliProjectedBox{
             node_id: nid,
-            x: rect.x,
-            y: rect.y,
-            width: rect.width,
-            height: rect.height,
+            x: ma_sanitizeCoord(rect.x),
+            y: ma_sanitizeCoord(rect.y),
+            width: ma_sanitizeCoord(if (rect.width > 0.0) rect.width else 0.0),
+            height: ma_sanitizeCoord(if (rect.height > 0.0) rect.height else 0.0),
             visible: node.visible && rect.visible,
             has_box: true,
             margin_top: node.margin.top,

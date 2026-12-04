@@ -867,12 +867,18 @@ ParsedElement.prototype.insertBefore = function (newChild, refChild) {
 
 ParsedElement.prototype.querySelector = function (sel) {
   if (arguments.length === 0) throw new TypeError("querySelector: 1 argument required");
+  if (typeof validateSelector === "function") sel = validateSelector(sel);
+  const eff = typeof stripPseudoElementSelectors === "function" ? stripPseudoElementSelectors(String(sel)) : String(sel);
+  if (!eff) return null;
+  const useMatcher = typeof matchesElementSelector === "function";
+  const root = useMatcher ? (typeof this.getRootNode === "function" ? this.getRootNode() : (this.ownerDocument || null)) : null;
+  const scopeEl = root ? (root.nodeType === 9 ? root.documentElement : root) : null;
   function walk(node) {
     const kids = node._children || [];
     for (let i = 0; i < kids.length; i++) {
       const k = kids[i];
       if (k.nodeType === ELEMENT_NODE) {
-        if (matchesSelector(k, sel)) return k;
+        if (useMatcher ? matchesElementSelector(k, eff, scopeEl, true) : matchesSelector(k, eff)) return k;
         const found = walk(k);
         if (found) return found;
       }
@@ -884,13 +890,19 @@ ParsedElement.prototype.querySelector = function (sel) {
 
 ParsedElement.prototype.querySelectorAll = function (sel) {
   if (arguments.length === 0) throw new TypeError("querySelectorAll: 1 argument required");
+  if (typeof validateSelector === "function") sel = validateSelector(sel);
+  const eff = typeof stripPseudoElementSelectors === "function" ? stripPseudoElementSelectors(String(sel)) : String(sel);
+  if (!eff) return new NodeList([]);
+  const useMatcher = typeof matchesElementSelector === "function";
+  const root = useMatcher ? (typeof this.getRootNode === "function" ? this.getRootNode() : (this.ownerDocument || null)) : null;
+  const scopeEl = root ? (root.nodeType === 9 ? root.documentElement : root) : null;
   const results = [];
   function walk(node) {
     const kids = node._children || [];
     for (let i = 0; i < kids.length; i++) {
       const k = kids[i];
       if (k.nodeType === ELEMENT_NODE) {
-        if (matchesSelector(k, sel)) results.push(k);
+        if (useMatcher ? matchesElementSelector(k, eff, scopeEl, true) : matchesSelector(k, eff)) results.push(k);
         walk(k);
       }
     }
@@ -1148,13 +1160,39 @@ ParsedElement.prototype.checkVisibility = function (options) {
 };
 
 ParsedElement.prototype.matches = function (sel) {
-  return matchesSelector(this, sel);
+  if (arguments.length === 0) {
+    throw new TypeError("Failed to execute 'matches' on 'Element': 1 argument required, but only 0 present.");
+  }
+  if (typeof validateSelector === "function") {
+    sel = validateSelector(sel);
+  }
+  const eff = typeof stripPseudoElementSelectors === "function" ? stripPseudoElementSelectors(String(sel)) : String(sel);
+  if (!eff) return false;
+  if (typeof matchesElementSelector === "function") {
+    const root = typeof this.getRootNode === "function" ? this.getRootNode() : (this.ownerDocument || null);
+    const scopeEl = (root && root.nodeType === 9) ? root.documentElement : root;
+    return matchesElementSelector(this, eff, scopeEl, true);
+  }
+  return matchesSelector(this, eff);
+};
+
+ParsedElement.prototype.webkitMatchesSelector = function (sel) {
+  if (arguments.length === 0) {
+    throw new TypeError("Failed to execute 'webkitMatchesSelector' on 'Element': 1 argument required, but only 0 present.");
+  }
+  return this.matches(String(sel));
 };
 
 ParsedElement.prototype.closest = function (sel) {
+  if (arguments.length === 0) {
+    throw new TypeError("Failed to execute 'closest' on 'Element': 1 argument required, but only 0 present.");
+  }
+  if (typeof validateSelector === "function") {
+    sel = validateSelector(sel);
+  }
   let curr = this;
   while (curr && curr.nodeType === ELEMENT_NODE) {
-    if (matchesSelector(curr, sel)) return curr;
+    if (curr.matches(sel)) return curr;
     curr = curr.parentElement || curr.parentNode;
   }
   return null;

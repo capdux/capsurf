@@ -261,7 +261,7 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
       if (!am) return null;
       let attrName = am[1];
       if (attrName.startsWith("|")) attrName = attrName.slice(1);
-      if (!attrName) return null;
+      if (!attrName || attrName === "*" || attrName.endsWith("|*")) return null;
       if (am[2]) {
         let rawAttrVal = am[3];
         let attrVal = rawAttrVal.trim();

@@ -5448,3 +5448,7 @@
 ## [Phase 1096] display-contents computed/blockify 全过 + iframe javascript:/MutationObserver (dom/nodes 30/60, +727 子测)
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `display: contents` 背景色继承、computed 百分比与穿透块化，2/2 (8/8) PASS。
 - `src/eval/wpt_native_runner.cp`: 支持 `javascript:` URI、`ParsedElement` 节点常量、`MutationObserver` 跨 realm `onerror` 与 `load`/定时器泵送，`prev_fail_dom_nodes` 30/60（1,273/4,268 子测）。
+
+## [Phase 1097] ParsedElement 选择器校验 + NodeList 原型链化 + 表内 relative 投影 (dom/nodes 34/60, css-position 31/102)
+- `src/js/shim/{parser,selector,collections}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ParsedElement` 校验 + `NodeList.prototype.length` 原型链化（`dom/nodes` **34/60, 2,292/4,268 子测**）。
+- `src/layout/{taffy_driver,moli_adapter}.cp`: 表内元素 `position: relative` 偏移投影与坐标防越界（`css-position` **31/102 PASS**, 1.53s）。
