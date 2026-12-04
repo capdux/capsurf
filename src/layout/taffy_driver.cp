@@ -232,6 +232,8 @@ pub struct MoliGridItemPlacement {
     max_width_calc: MoliCalcDim = MoliCalcDim{},
     min_height_calc: MoliCalcDim = MoliCalcDim{},
     max_height_calc: MoliCalcDim = MoliCalcDim{},
+    row_gap_pct: f32 = -1.0,
+    column_gap_pct: f32 = -1.0,
 }
 
 /// Resolved CSS Grid column and row track sizes (in px) for `getComputedStyle`.
@@ -1863,6 +1865,15 @@ fn td_buildTaffySubtree(
         }
     }
 
+    if (has_gp) {
+        if (gp_val.column_gap_pct >= 0.0) {
+            style.gap.width = taffy.LengthPercentage.percent(gp_val.column_gap_pct / 100.0);
+        }
+        if (gp_val.row_gap_pct >= 0.0) {
+            style.gap.height = taffy.LengthPercentage.percent(gp_val.row_gap_pct / 100.0);
+        }
+    }
+
     // Inject grid template tracks when container is a CSS Grid.
     let child_grid_cols: u32 = 0;
     let child_grid_rows: u32 = 0;
@@ -2011,14 +2022,18 @@ fn td_buildTaffySubtree(
 
     let child_taffy_ids = std.ArrayListUnmanaged(taffy.NodeId).empty;
     defer child_taffy_ids.deinit(ctx.allocator);
+    let child_orders = std.ArrayListUnmanaged(i32).empty;
+    defer child_orders.deinit(ctx.allocator);
     let child_is_br = std.ArrayListUnmanaged(bool).empty;
     defer child_is_br.deinit(ctx.allocator);
     let has_br_child: bool = false;
+    const is_flex_or_grid = node.style.display.isGridContainer() || node.style.display.isFlexContainer();
 
     if (depth < MAX_DRIVER_DEPTH && node.kind != .Replaced) {
         if (before_text.len > 0) {
             const b_tid = td_createPseudoTextLeaf(ctx, node, before_text, cur_avail_w)?;
             child_taffy_ids.append(ctx.allocator, b_tid)?;
+            child_orders.append(ctx.allocator, 0)?;
             child_is_br.append(ctx.allocator, false)?;
         }
         let child_id = node.first_child;
@@ -2046,7 +2061,9 @@ fn td_buildTaffySubtree(
                 if (is_br) {
                     has_br_child = true;
                 }
+                const c_ord: i32 = if (is_flex_or_grid && !c_node.style.position.isOutOfFlow()) c_node.style.order else 0;
                 child_taffy_ids.append(ctx.allocator, c_tid)?;
+                child_orders.append(ctx.allocator, c_ord)?;
                 child_is_br.append(ctx.allocator, is_br)?;
             }
             child_id = c_node.next_sibling;
@@ -2054,7 +2071,22 @@ fn td_buildTaffySubtree(
         if (after_text.len > 0) {
             const a_tid = td_createPseudoTextLeaf(ctx, node, after_text, cur_avail_w)?;
             child_taffy_ids.append(ctx.allocator, a_tid)?;
+            child_orders.append(ctx.allocator, 0)?;
             child_is_br.append(ctx.allocator, false)?;
+        }
+        if (is_flex_or_grid && child_taffy_ids.items.len > 1) {
+            let si: usize = 1;
+            while (si < child_taffy_ids.items.len) : (si += 1) {
+                const key_tid = child_taffy_ids.items[si];
+                const key_ord = child_orders.items[si];
+                let sj: usize = si;
+                while (sj > 0 && child_orders.items[sj - 1] > key_ord) : (sj -= 1) {
+                    child_taffy_ids.items[sj] = child_taffy_ids.items[sj - 1];
+                    child_orders.items[sj] = child_orders.items[sj - 1];
+                }
+                child_taffy_ids.items[sj] = key_tid;
+                child_orders.items[sj] = key_ord;
+            }
         }
     }
 
@@ -2128,6 +2160,15 @@ fn td_buildTaffySubtree(
             has_gp && gp_val.min_width_is_auto,
             has_gp && gp_val.min_height_is_auto,
         );
+    }
+
+    if (node.style.display.isGridContainer() && child_taffy_ids.items.len == 0 && (style.grid_template_columns.len > 0 || style.grid_template_rows.len > 0)) {
+        let dummy_s = taffy.Style{};
+        dummy_s.position = .Absolute;
+        dummy_s.size.width = taffy.Dimension.length(0.0);
+        dummy_s.size.height = taffy.Dimension.length(0.0);
+        const dummy_tid = ctx.taffy_tree.newLeaf(dummy_s)?;
+        child_taffy_ids.append(ctx.allocator, dummy_tid)?;
     }
 
     const tid = if (child_taffy_ids.items.len == 0)

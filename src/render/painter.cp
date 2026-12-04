@@ -4451,53 +4451,119 @@ fn countUtf8Cols(s: []const u8): usize {
         }
     }
 
-    let has_neg_z = false;
-    let has_pos_z = false;
+    const is_flex_or_grid_parent = node.node_type == NodeType.Element
+        && !style.display.is_keyword
+        && (style.display.pair.inside == .Flex || style.display.pair.inside == .Grid);
+
+    let ordered_children = std.ArrayListUnmanaged(NodeId).empty;
+    defer ordered_children.deinit(canvas.allocator);
     let scan = node.first_child;
     while (scan != NULL_NODE) {
-        if (@as(usize, scan) < styles.len) {
-            const cst = &styles[@as(usize, scan)];
-            if (cst.has_z_index && (cst.position != CssPosition.Static || cst.z_index != 0)) {
+        ordered_children.append(canvas.allocator, scan) catch break;
+        scan = doc.nodes.items[@as(usize, scan)].next_sibling;
+    }
+
+    if (is_flex_or_grid_parent && ordered_children.items.len > 1) {
+        let oi: usize = 1;
+        while (oi < ordered_children.items.len) : (oi += 1) {
+            const key_id = ordered_children.items[oi];
+            const key_ord: i32 = if (@as(usize, key_id) < styles.len && styles[@as(usize, key_id)].position != CssPosition.Absolute && styles[@as(usize, key_id)].position != CssPosition.Fixed)
+                styles[@as(usize, key_id)].order
+            else
+                0;
+            let oj: usize = oi;
+            while (oj > 0) : (oj -= 1) {
+                const prev_id = ordered_children.items[oj - 1];
+                const prev_ord: i32 = if (@as(usize, prev_id) < styles.len && styles[@as(usize, prev_id)].position != CssPosition.Absolute && styles[@as(usize, prev_id)].position != CssPosition.Fixed)
+                    styles[@as(usize, prev_id)].order
+                else
+                    0;
+                if (prev_ord <= key_ord) break;
+                ordered_children.items[oj] = prev_id;
+            }
+            ordered_children.items[oj] = key_id;
+        }
+    }
+
+    let has_neg_z = false;
+    let has_pos_z = false;
+    for (cid of ordered_children.items) {
+        if (@as(usize, cid) < styles.len) {
+            const cst = &styles[@as(usize, cid)];
+            const participates_z = cst.has_z_index && (cst.position != CssPosition.Static || is_flex_or_grid_parent);
+            if (participates_z) {
                 if (cst.z_index < 0) has_neg_z = true;
                 else if (cst.z_index > 0) has_pos_z = true;
             }
         }
-        scan = doc.nodes.items[@as(usize, scan)].next_sibling;
     }
 
     if (!has_neg_z && !has_pos_z) {
-        let child = node.first_child;
-        while (child != NULL_NODE) {
+        for (child of ordered_children.items) {
             paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline);
-            child = doc.nodes.items[@as(usize, child)].next_sibling;
         }
     } else {
         if (has_neg_z) {
-            let child = node.first_child;
-            while (child != NULL_NODE) {
-                if (@as(usize, child) < styles.len && styles[@as(usize, child)].has_z_index && styles[@as(usize, child)].z_index < 0) {
-                    paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline);
+            let neg_children = std.ArrayListUnmanaged(NodeId).empty;
+            defer neg_children.deinit(canvas.allocator);
+            for (child of ordered_children.items) {
+                if (@as(usize, child) < styles.len) {
+                    const cst = &styles[@as(usize, child)];
+                    if (cst.has_z_index && (cst.position != CssPosition.Static || is_flex_or_grid_parent) && cst.z_index < 0) {
+                        neg_children.append(canvas.allocator, child) catch {};
+                    }
                 }
-                child = doc.nodes.items[@as(usize, child)].next_sibling;
+            }
+            if (neg_children.items.len > 1) {
+                let zi: usize = 1;
+                while (zi < neg_children.items.len) : (zi += 1) {
+                    const key_id = neg_children.items[zi];
+                    const key_z = styles[@as(usize, key_id)].z_index;
+                    let zj: usize = zi;
+                    while (zj > 0 && styles[@as(usize, neg_children.items[zj - 1])].z_index > key_z) : (zj -= 1) {
+                        neg_children.items[zj] = neg_children.items[zj - 1];
+                    }
+                    neg_children.items[zj] = key_id;
+                }
+            }
+            for (child of neg_children.items) {
+                paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline);
             }
         }
-        {
-            let child = node.first_child;
-            while (child != NULL_NODE) {
-                const is_nz = (@as(usize, child) < styles.len && styles[@as(usize, child)].has_z_index && styles[@as(usize, child)].z_index != 0);
-                if (!is_nz) {
-                    paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline);
-                }
-                child = doc.nodes.items[@as(usize, child)].next_sibling;
+        for (child of ordered_children.items) {
+            const is_nz = if (@as(usize, child) < styles.len)
+                (styles[@as(usize, child)].has_z_index && (styles[@as(usize, child)].position != CssPosition.Static || is_flex_or_grid_parent) && styles[@as(usize, child)].z_index != 0)
+            else
+                false;
+            if (!is_nz) {
+                paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline);
             }
         }
         if (has_pos_z) {
-            let child = node.first_child;
-            while (child != NULL_NODE) {
-                if (@as(usize, child) < styles.len && styles[@as(usize, child)].has_z_index && styles[@as(usize, child)].z_index > 0) {
-                    paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline);
+            let pos_children = std.ArrayListUnmanaged(NodeId).empty;
+            defer pos_children.deinit(canvas.allocator);
+            for (child of ordered_children.items) {
+                if (@as(usize, child) < styles.len) {
+                    const cst = &styles[@as(usize, child)];
+                    if (cst.has_z_index && (cst.position != CssPosition.Static || is_flex_or_grid_parent) && cst.z_index > 0) {
+                        pos_children.append(canvas.allocator, child) catch {};
+                    }
                 }
-                child = doc.nodes.items[@as(usize, child)].next_sibling;
+            }
+            if (pos_children.items.len > 1) {
+                let zi: usize = 1;
+                while (zi < pos_children.items.len) : (zi += 1) {
+                    const key_id = pos_children.items[zi];
+                    const key_z = styles[@as(usize, key_id)].z_index;
+                    let zj: usize = zi;
+                    while (zj > 0 && styles[@as(usize, pos_children.items[zj - 1])].z_index > key_z) : (zj -= 1) {
+                        pos_children.items[zj] = pos_children.items[zj - 1];
+                    }
+                    pos_children.items[zj] = key_id;
+                }
+            }
+            for (child of pos_children.items) {
+                paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline);
             }
         }
     }

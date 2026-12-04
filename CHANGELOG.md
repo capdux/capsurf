@@ -5596,3 +5596,7 @@
 ## [Phase 1133] /css/css-lists/ 103/182 (+23) + /css/css-text-decor/ 41/41 100% PASS + grid-model/items 摸底
 - `src/css/{font_face,cascade}.cp`, `src/layout/moli_adapter.cp`, `src/render/painter.cp`: `georgian`/`armenian`、`list-style-type: <string>`、`::marker` 与 `inside` 排版对齐（`/css/css-lists/` **103/182 (343/422)**）。
 - ReleaseFast 摸底：`/css/css-text-decor/` **41/41 (427/427, 100%)**、`/css/css-grid/grid-model/` **36/55**、`/css/css-grid/grid-items/` **52/173**。
+
+## [Phase 1134] Grid order/z-index/固有尺寸纯 CP 下沉 (grid-items 101/173, grid-model 39/55) + contain/conditional/syntax 摸底
+- `src/css/cascade.cp`, `src/layout/{moli_adapter,taffy_driver}.cp`, `src/render/painter.cp`, `test/unit/layout/test_moli_layout_integration.cp`: `order` 排序、`z-index` 叠放、百分比 `gap` 与 `min-content`/`max-height`（`grid-items` **101/173 (+49)**、`grid-model` **39/55**）。
+- ReleaseFast 摸底：`/css/css-contain/` **66/69 (95.7%)**、`/css/css-conditional/` **80/135 (59.3%)**、`/css/css-syntax/` **11/24 (45.8%)**。

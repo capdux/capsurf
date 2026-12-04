@@ -262,4 +262,45 @@ fn main() {
         expect_eq(rb_routed.height, rb_direct.height);
         expect_eq(rb_routed.visible, rb_direct.visible);
     });
+
+    test("6. Moli E2E: Grid min-content, empty grid tracks, max-height", () => {
+        let doc = Document.init(std.heap.page_allocator) catch unreachable;
+        defer doc.deinit();
+
+        const html =
+            "<html><body>" ++
+            "<div id=\"g1\"><div id=\"item1\"></div></div>" ++
+            "<div id=\"g2\"></div>" ++
+            "<div id=\"g3\"></div>" ++
+            "</body></html>";
+        doc.parseHtml(html) catch unreachable;
+
+        const g1 = Matcher.querySelector(&doc, "#g1");
+        const g2 = Matcher.querySelector(&doc, "#g2");
+        const g3 = Matcher.querySelector(&doc, "#g3");
+
+        const css_text =
+            "body { margin: 0; padding: 0; }\n" ++
+            "#g1 { display: grid; width: min-content; }\n" ++
+            "#item1 { width: 100px; height: 100px; }\n" ++
+            "#g2 { display: grid; float: left; grid-template-columns: minmax(50px, 100px); grid-template-rows: minmax(50px, 100px); }\n" ++
+            "#g3 { display: grid; max-height: 100px; grid-template-columns: 40px; grid-template-rows: 150px 50px; }\n";
+
+        const sheet = StyleSheet.parse(css_text, 1280.0, false);
+        let styles: [64]ComputedStyle = [ComputedStyle{}; 64];
+        const n = doc.nodeCount();
+        Cascade.computeStyles(&doc, &sheet, styles[0..n], 16.0);
+
+        let layout = LayoutTree.init(std.heap.page_allocator, 1280.0, 800.0) catch unreachable;
+        defer layout.deinit();
+        layout.computeMoliLayout(&doc, styles[0..n]) catch unreachable;
+
+        const r1 = layout.getBoundingClientRect(g1);
+        const r2 = layout.getBoundingClientRect(g2);
+        const r3 = layout.getBoundingClientRect(g3);
+
+        expect_eq(r1.width, 100.0);
+        expect_eq(r2.width, 100.0);
+        expect_eq(r3.height, 100.0);
+    });
 }

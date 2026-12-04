@@ -1806,7 +1806,8 @@ pub const PROP_GRID_AREA: usize = 125;
 pub const PROP_GRID_AUTO_FLOW: usize = 126;
 pub const PROP_LIST_STYLE_TYPE: usize = 127;
 pub const PROP_LIST_STYLE_POSITION: usize = 128;
-pub const TOTAL_PROP_SLOTS: usize = 129;
+pub const PROP_ORDER: usize = 129;
+pub const TOTAL_PROP_SLOTS: usize = 130;
 
 pub enum ObjectViewBoxKind {
     None,
@@ -2996,6 +2997,10 @@ pub struct ComputedStyle {
 
     row_gap: f32 = 0.0;
     column_gap: f32 = 0.0;
+    row_gap_pct: f32 = -1.0;
+    column_gap_pct: f32 = -1.0;
+    order: i32 = 0;
+    parent_order: i32 = 0;
     grid_cols: u32 = 1;
     grid_col_span: u32 = 1;
     grid_row_span: u32 = 1;
@@ -3723,6 +3728,7 @@ pub struct ComputedStyle {
             _.parent_text_transform_full_size_kana = p.text_transform_full_size_kana;
             _.parent_z_index = p.z_index;
             _.parent_has_z_index = p.has_z_index;
+            _.parent_order = p.order;
             copyAlignBuf(&_.parent_align_content_buf, &_.parent_align_content_len, p.alignContentStr());
             copyAlignBuf(&_.parent_align_items_buf, &_.parent_align_items_len, p.alignItemsStr());
             copyAlignBuf(&_.parent_align_self_buf, &_.parent_align_self_len, p.alignSelfStr());
@@ -5964,6 +5970,21 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "order")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_ORDER, weight)) _.order = 0;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_ORDER, weight)) _.order = _.parent_order;
+                return;
+            }
+            if (ord := std.fmt.parseInt(i32, tv, 10) catch null) {
+                if (_.tryClaimSlot(PROP_ORDER, weight)) _.order = ord;
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "flex-grow")) {
             const fg = std.fmt.parseFloat(f32, std.mem.trim(u8, val, " \t")) catch 0.0;
             if (_.tryClaimSlot(PROP_FLEX_GROW, weight)) _.flex_grow = fg;
@@ -6039,23 +6060,68 @@ pub struct ComputedStyle {
                             g2 = g2_px;
                         }
                     }
-                    if (_.tryClaimSlot(PROP_ROW_GAP, weight)) _.row_gap = g1;
-                    if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) _.column_gap = g2;
+                    if (_.tryClaimSlot(PROP_ROW_GAP, weight)) {
+                        if (l1.unit == CssUnit.Percent) {
+                            _.row_gap_pct = @floatCast(l1.value);
+                            _.row_gap = 0.0;
+                        } else {
+                            _.row_gap_pct = -1.0;
+                            _.row_gap = g1;
+                        }
+                    }
+                    if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) {
+                        if (t2 := it.next()) {
+                            if (l2 := CssLength.parse(t2)) {
+                                if (l2.unit == CssUnit.Percent) {
+                                    _.column_gap_pct = @floatCast(l2.value);
+                                    _.column_gap = 0.0;
+                                } else {
+                                    _.column_gap_pct = -1.0;
+                                    _.column_gap = g2;
+                                }
+                            } else {
+                                _.column_gap_pct = -1.0;
+                                _.column_gap = g2;
+                            }
+                        } else if (l1.unit == CssUnit.Percent) {
+                            _.column_gap_pct = @floatCast(l1.value);
+                            _.column_gap = 0.0;
+                        } else {
+                            _.column_gap_pct = -1.0;
+                            _.column_gap = g2;
+                        }
+                    }
                 }
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "row-gap") || std.ascii.eqlIgnoreCase(name, "grid-row-gap")) {
             if (l := CssLength.parse(val)) {
-                const g: f32 = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
-                if (_.tryClaimSlot(PROP_ROW_GAP, weight)) _.row_gap = g;
+                if (_.tryClaimSlot(PROP_ROW_GAP, weight)) {
+                    if (l.unit == CssUnit.Percent) {
+                        _.row_gap_pct = @floatCast(l.value);
+                        _.row_gap = 0.0;
+                    } else {
+                        _.row_gap_pct = -1.0;
+                        const g: f32 = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                        _.row_gap = g;
+                    }
+                }
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "column-gap") || std.ascii.eqlIgnoreCase(name, "grid-column-gap")) {
             if (l := CssLength.parse(val)) {
-                const g: f32 = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
-                if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) _.column_gap = g;
+                if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) {
+                    if (l.unit == CssUnit.Percent) {
+                        _.column_gap_pct = @floatCast(l.value);
+                        _.column_gap = 0.0;
+                    } else {
+                        _.column_gap_pct = -1.0;
+                        const g: f32 = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                        _.column_gap = g;
+                    }
+                }
             }
             return;
         }

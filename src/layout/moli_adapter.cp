@@ -492,8 +492,8 @@ fn ma_computedStyleToStyloValuesWithViewport(
     cv.box.table_layout = ma_mapTableLayout(cs.table_layout);
     cv.box.width = ma_mapDimValue(cs.width, font_px, viewport_w, viewport_h);
     cv.box.height = ma_mapDimValue(cs.height, font_px, viewport_w, viewport_h);
-    cv.box.min_width = ma_mapDimValue(cs.min_width, font_px, viewport_w, viewport_h);
-    cv.box.min_height = ma_mapDimValue(cs.min_height, font_px, viewport_w, viewport_h);
+    cv.box.min_width = if (cs.weights[6] == 0 || cs.min_width.is_auto) stylo.DimValue.autoVal() else ma_mapDimValue(cs.min_width, font_px, viewport_w, viewport_h);
+    cv.box.min_height = if (cs.weights[7] == 0 || cs.min_height.is_auto) stylo.DimValue.autoVal() else ma_mapDimValue(cs.min_height, font_px, viewport_w, viewport_h);
     cv.box.max_width = ma_mapDimValue(cs.max_width, font_px, viewport_w, viewport_h);
     cv.box.max_height = ma_mapDimValue(cs.max_height, font_px, viewport_w, viewport_h);
 
@@ -517,6 +517,7 @@ fn ma_computedStyleToStyloValuesWithViewport(
     cv.flex_grid.flex_basis = ma_mapDimValue(cs.flex_basis, font_px, viewport_w, viewport_h);
     cv.flex_grid.row_gap_px = if (std.math.isFinite(cs.row_gap) && cs.row_gap > 0.0) cs.row_gap else 0.0;
     cv.flex_grid.column_gap_px = if (std.math.isFinite(cs.column_gap) && cs.column_gap > 0.0) cs.column_gap else 0.0;
+    cv.flex_grid.order = cs.order;
 
     // Margin / Padding / Border
     cv.mpb.margin_top = ma_mapDimValue(cs.margin_top, font_px, viewport_w, viewport_h);
@@ -773,6 +774,8 @@ pub fn computeMoliProjectedBoxes(
             max_width_calc: ma_extractCalcDim(cs.max_width, font_px, eff_vw, eff_vh),
             min_height_calc: ma_extractCalcDim(cs.min_height, font_px, eff_vw, eff_vh),
             max_height_calc: ma_extractCalcDim(cs.max_height, font_px, eff_vw, eff_vh),
+            row_gap_pct: cs.row_gap_pct,
+            column_gap_pct: cs.column_gap_pct,
         };
     }
 
