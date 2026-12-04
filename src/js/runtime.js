@@ -8291,7 +8291,8 @@
         const allowNeg = prop.endsWith("-delay");
         const allowAuto = prop === "animation-duration";
         if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_time_list === "function" &&
-            !/\b(?:sign|cqw|cqh|cqi|cqb|cqmin|cqmax)\b/i.test(vLower)) {
+            !/\b(?:sign|cqw|cqh|cqi|cqb|cqmin|cqmax)\b/i.test(vLower) &&
+            !(prop === "transition-duration" && /\b(?:calc|min|max|clamp)\s*\(/i.test(vLower))) {
           return globalThis.__capsurf_is_valid_css_time_list(vLower, allowNeg, allowAuto);
         }
         const layers = splitTopLevelComma(vLower);
@@ -8596,7 +8597,7 @@
           else if (t === "insert" || t === "replace") { if (seenAct) return false; seenAct = true; }
           else return false;
         }
-        return seenIA || seenIN || seenP;
+        return seenIA || seenIN || seenP || seenAct;
       }
       if (prop === "text-spacing") {
         const TRIM_KW = new Set(["space-all", "trim-both", "trim-all", "trim-start", "space-first"]);
@@ -10746,6 +10747,19 @@
           }
         }
         return true;
+      }
+
+      if (prop === "d") {
+        if (vLower === "none") return true;
+        return /^path\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)$/i.test(trimmed);
+      }
+      if (prop === "r" || prop === "rx" || prop === "ry") {
+        const toks = splitCssTokens(vLower);
+        if (toks.length !== 1) return false;
+        const t = toks[0];
+        if ((prop === "rx" || prop === "ry") && t === "auto") return true;
+        if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
+        return isValidLenOrPct(t, false);
       }
 
       return true;
@@ -27716,7 +27730,7 @@
     if (key === "z-index") {
       if (lower === "auto") return true;
       if (/^[+-]?\d+$/.test(v)) return true;
-      if (/^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\s*\(/i.test(v)) return true;
+      if (/^(?:calc|min|max|clamp|round|mod|rem|abs|sign|var|env)\s*\(/i.test(v)) return true;
       return false;
     }
     return true;
@@ -72737,6 +72751,11 @@
         const rv = evalCssLengthExpr(roRaw, 0, fontSize);
         if (rv !== null && isFinite(rv)) computedMap.set("reading-order", String(Math.round(rv)));
       }
+      const ordRaw = (computedMap.get("order") || "").trim();
+      if (ordRaw && /^(?:calc|min|max|clamp)\(/i.test(ordRaw)) {
+        const ov = evalCssLengthExpr(ordRaw, 0, fontSize);
+        if (ov !== null && isFinite(ov)) computedMap.set("order", String(Math.round(ov)));
+      }
       const acRaw = (computedMap.get("accent-color") || "").trim();
       if (acRaw) {
         const acl = acRaw.toLowerCase();
@@ -72759,7 +72778,18 @@
       const smRaw = (computedMap.get("shape-margin") || "").trim();
       if (smRaw) {
         const ev = evalLinLenPctTok(smRaw);
-        computedMap.set("shape-margin", /^-[\d.]+px$/.test(ev) ? "0px" : ev);
+        computedMap.set("shape-margin", /^-[\d.]+px$/.test(ev) ? "0px" : (/^-[\d.]+%$/.test(ev) ? "0%" : ev));
+      }
+      for (const svgCoordProp of ["cx", "cy", "x", "y", "r", "rx", "ry"]) {
+        const svRaw = (computedMap.get(svgCoordProp) || "").trim();
+        if (svRaw && svRaw.toLowerCase() !== "auto") {
+          const ev = evalLinLenPctTok(svRaw);
+          if ((svgCoordProp === "r" || svgCoordProp === "rx" || svgCoordProp === "ry") && (/^-[\d.]+px$/.test(ev) || /^-[\d.]+%$/.test(ev))) {
+            computedMap.set(svgCoordProp, ev.endsWith("%") ? "0%" : "0px");
+          } else {
+            computedMap.set(svgCoordProp, ev);
+          }
+        }
       }
       if (!computedMap.has("direction") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getComputedDirection === "function") {
         const cd = globalThis.__capsurf_getComputedDirection(element);
@@ -73532,7 +73562,7 @@
             return fn + "(" + args.map(evalTrackTok).join(", ") + ")";
           }
           const ev = evalLinLenPctTok(tok);
-          return /^-[\d.]+px$/.test(ev) ? "0px" : ev;
+          return /^-[\d.]+px$/.test(ev) ? "0px" : (/^-[\d.]+%$/.test(ev) ? "0%" : ev);
         };
         computedMap.set(gKey, splitCssTopLevelWhitespace(gRaw).map(evalTrackTok).join(" "));
       }
@@ -74155,7 +74185,7 @@
       "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule",
       "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width",
       "color-interpolation", "dominant-baseline", "marker-start", "marker-mid", "marker-end",
-      "paint-order", "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "text-rendering", "vector-effect"
+      "paint-order", "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "text-rendering", "vector-effect", "font-variant-alternates"
     ];
     const STANDARD_COMPUTED_LONGHAND_SET = new Set(STANDARD_COMPUTED_LONGHANDS);
 
@@ -74952,7 +74982,17 @@
         if (lower.startsWith("scroll-margin")) return "0px";
         if (lower.startsWith("scroll-padding")) return "auto";
         if (lower.startsWith("inset-")) return "auto";
-        if (lower.startsWith("margin-block-") || lower.startsWith("margin-inline-") ||
+        if (lower === "counter-set" || lower === "offset-path" || lower === "d") return "none";
+        if (lower === "fill-opacity" || lower === "stroke-opacity") return "1";
+        if (lower === "fill-rule") return "nonzero";
+        if (lower === "scroll-behavior" || lower === "text-rendering") return "auto";
+        if (lower === "stroke-linecap") return "butt";
+        if (lower === "stroke-miterlimit") return "4";
+        if (lower === "font-variant-alternates") return "normal";
+        if (lower === "cx" || lower === "cy" || lower === "x" || lower === "y" || lower === "r") return "0px";
+        if (lower === "rx" || lower === "ry") return "auto";
+        if (lower === "padding-top" || lower === "padding-right" || lower === "padding-bottom" || lower === "padding-left" ||
+            lower.startsWith("margin-block-") || lower.startsWith("margin-inline-") ||
             lower.startsWith("padding-block-") || lower.startsWith("padding-inline-")) return "0px";
         if (lower.startsWith("border-block-") || lower.startsWith("border-inline-")) {
           if (lower.endsWith("-style")) return "none";
@@ -75413,9 +75453,48 @@
         }
         return null;
       }
+      function simplifySumDto(dto) {
+        if (!dto || dto.type !== "sum" || !Array.isArray(dto.values)) return dto;
+        const CANON = {
+          px: ["px", 1], in: ["px", 96], cm: ["px", 96 / 2.54], mm: ["px", 96 / 25.4], q: ["px", 96 / 101.6], pt: ["px", 96 / 72], pc: ["px", 16],
+          deg: ["deg", 1], rad: ["deg", 180 / Math.PI], grad: ["deg", 0.9], turn: ["deg", 360],
+          s: ["s", 1], ms: ["s", 0.001],
+          hz: ["hz", 1], khz: ["hz", 1000],
+          dppx: ["dppx", 1], x: ["dppx", 1], dpi: ["dppx", 1 / 96], dpcm: ["dppx", 2.54 / 96],
+          "%": ["%", 1], number: ["number", 1]
+        };
+        const byCanon = new Map();
+        const others = [];
+        const order = [];
+        for (const item of dto.values) {
+          let sign = 1;
+          let u = item;
+          if (u && u.type === "negate" && u.value && u.value.type === "unit") {
+            sign = -1;
+            u = u.value;
+          }
+          const info = u && u.type === "unit" ? CANON[String(u.unit || "").toLowerCase()] : null;
+          if (info) {
+            const [cUnit, factor] = info;
+            if (!byCanon.has(cUnit)) {
+              byCanon.set(cUnit, { type: "unit", value: 0, unit: cUnit });
+              order.push(cUnit);
+            }
+            byCanon.get(cUnit).value += sign * u.value * factor;
+          } else {
+            others.push(item);
+          }
+        }
+        const merged = [];
+        for (const cUnit of order) merged.push(byCanon.get(cUnit));
+        for (const o of others) merged.push(o);
+        return { type: "sum", values: merged };
+      }
       function parseTypedNumericValue(cssText) {
-        const res = parseNumDto(cssText);
-        if (res && res.type === "unit" && /^calc\s*\(/i.test(String(cssText || "").trim())) {
+        let res = parseNumDto(cssText);
+        if (res && res.type === "sum") {
+          res = simplifySumDto(res);
+        } else if (res && res.type === "unit" && /^calc\s*\(/i.test(String(cssText || "").trim())) {
           return { type: "sum", values: [res] };
         }
         return res;
@@ -78140,7 +78219,7 @@
         const supported = keyword === "currentcolor" || keyword === "auto" && (property === "accent-color" || property === "caret-color");
         return supported ? new CSSKeywordValue(text) : new CSSStyleValue(text, property);
       }
-      if (property === "font-family")
+      if (property === "font-family" || property === "vertical-align")
         return new CSSStyleValue(text, property);
       if (property === "transition-property" && text.toLowerCase() !== "none") {
         return new CSSStyleValue(text, property);
@@ -78716,7 +78795,9 @@
         "padding-top", "padding-right", "padding-bottom", "padding-left",
         "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
         "flex-basis", "row-gap", "column-gap", "background-size", "text-indent",
-        "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"
+        "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
+        "cx", "cy", "x", "y", "r", "rx", "ry", "shape-margin",
+        "grid-auto-columns", "grid-auto-rows", "grid-template-columns", "grid-template-rows"
       ]);
       const _TYPED_NON_NEG_PROPS = new Set([
         "width", "height", "min-width", "min-height", "max-width", "max-height",
@@ -78724,7 +78805,9 @@
         "padding-top", "padding-right", "padding-bottom", "padding-left",
         "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
         "flex-basis", "row-gap", "column-gap", "background-size",
-        "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"
+        "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
+        "r", "rx", "ry", "shape-margin",
+        "grid-auto-columns", "grid-auto-rows", "grid-template-columns", "grid-template-rows"
       ]);
 
       // Wrap getComputedStyle for computedStyleMap so percentage/auto box properties preserve computed %/auto

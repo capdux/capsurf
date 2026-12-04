@@ -5687,3 +5687,7 @@
 ## [Phase 1155] css-scroll-anchoring 1/1 (100%, 第 37 个全绿目录) + css-typed-om 229/256 (+12)
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 SVG 属性白名单、`parseMathExprDto` / `parseTypedNumericValue`、`CSSMathValue` 维度探测、`SyntaxError` 转换与 SVG 初始计算值，`/css/css-typed-om/` 升至 **229/256 (89.5%)**。
 - `test/stats.md`: 登记第 37 个 100% 全绿目录 `/css/css-scroll-anchoring/`，并同步 `/css/css-typed-om/`、`/css/css-anchor-position/` 与 `/css/css-masking/` 最新实测。
+
+## [Phase 1156] css-forced-color-adjust 4/4 (100%, 第 38 个全绿目录) + css-typed-om 241/256 (+12)
+- `src/js/shim/{window,cssom,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全 10 项 CSS-wide 默认值、SVG 坐标/网格/形状百分比与负值处理、`order` 取整、`simplifySumDto`、`vertical-align` 与多属性语法校验，`/css/css-typed-om/` 升至 **241/256 (94.1%)**。
+- `test/stats.md`: 登记第 38 个 100% 全绿目录 `/css/css-forced-color-adjust/`，并同步 `/css/css-typed-om/`、`/css/css-scrollbars/`、`/css/css-shadow/`、`/css/css-namespaces/` 最新实测。

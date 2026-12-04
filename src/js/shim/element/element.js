@@ -117,7 +117,7 @@ function isValidInlinePropValue(key, val) {
   if (key === "z-index") {
     if (lower === "auto") return true;
     if (/^[+-]?\d+$/.test(v)) return true;
-    if (/^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\s*\(/i.test(v)) return true;
+    if (/^(?:calc|min|max|clamp|round|mod|rem|abs|sign|var|env)\s*\(/i.test(v)) return true;
     return false;
   }
   return true;

@@ -2931,7 +2931,8 @@
       const allowNeg = prop.endsWith("-delay");
       const allowAuto = prop === "animation-duration";
       if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_time_list === "function" &&
-          !/\b(?:sign|cqw|cqh|cqi|cqb|cqmin|cqmax)\b/i.test(vLower)) {
+          !/\b(?:sign|cqw|cqh|cqi|cqb|cqmin|cqmax)\b/i.test(vLower) &&
+          !(prop === "transition-duration" && /\b(?:calc|min|max|clamp)\s*\(/i.test(vLower))) {
         return globalThis.__capsurf_is_valid_css_time_list(vLower, allowNeg, allowAuto);
       }
       const layers = splitTopLevelComma(vLower);
@@ -3236,7 +3237,7 @@
         else if (t === "insert" || t === "replace") { if (seenAct) return false; seenAct = true; }
         else return false;
       }
-      return seenIA || seenIN || seenP;
+      return seenIA || seenIN || seenP || seenAct;
     }
     if (prop === "text-spacing") {
       const TRIM_KW = new Set(["space-all", "trim-both", "trim-all", "trim-start", "space-first"]);
@@ -5386,6 +5387,19 @@
         }
       }
       return true;
+    }
+
+    if (prop === "d") {
+      if (vLower === "none") return true;
+      return /^path\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)$/i.test(trimmed);
+    }
+    if (prop === "r" || prop === "rx" || prop === "ry") {
+      const toks = splitCssTokens(vLower);
+      if (toks.length !== 1) return false;
+      const t = toks[0];
+      if ((prop === "rx" || prop === "ry") && t === "auto") return true;
+      if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
+      return isValidLenOrPct(t, false);
     }
 
     return true;
