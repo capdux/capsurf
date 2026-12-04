@@ -82,6 +82,8 @@ pub struct MoliProjectedBox {
     creates_stacking_context: bool = false;
     scroll_content_width: f32 = 0.0;
     scroll_content_height: f32 = 0.0;
+    client_width: f32 = -1.0;
+    client_height: f32 = -1.0;
     grid_used_cols: [16]f32 = [0.0; 16];
     grid_used_col_count: u8 = 0;
     grid_used_rows: [16]f32 = [0.0; 16];
@@ -753,6 +755,9 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
     cv.containment.contain_paint = cs.contain_paint;
     cv.containment.contain_size = cs.contain_size || cs.contain_inline_size;
     cv.containment.contain_style = cs.contain_style;
+    const eff_sb_w: u8 = if (cs.scrollbar_width == 0 && cs.webkit_scrollbar_hidden && !cs.scrollbar_color_non_auto) 2 else cs.scrollbar_width;
+    cv.containment.scrollbar_width = if (eff_sb_w == 1) .Thin else if (eff_sb_w == 2) .None else .Auto;
+    cv.containment.scrollbar_gutter_stable = cs.scrollbar_gutter_stable;
 
     return cv;
 }
@@ -1057,6 +1062,8 @@ pub fn computeMoliProjectedBoxes(
             creates_stacking_context: node.establishes_stacking_context,
             scroll_content_width: node.scroll.scroll_width,
             scroll_content_height: node.scroll.scroll_height,
+            client_width: node.scroll.client_width,
+            client_height: node.scroll.client_height,
             grid_used_cols: gt.cols,
             grid_used_col_count: gt.col_count,
             grid_used_rows: gt.rows,

@@ -57154,6 +57154,7 @@
       const iters = computedMap.get("animation-iteration-count") ? splitTopLevelCommas(String(computedMap.get("animation-iteration-count"))) : ["1"];
       const dirs = computedMap.get("animation-direction") ? splitTopLevelCommas(String(computedMap.get("animation-direction"))) : ["normal"];
       const fills = computedMap.get("animation-fill-mode") ? splitTopLevelCommas(String(computedMap.get("animation-fill-mode"))) : ["none"];
+      const playStates = computedMap.get("animation-play-state") ? splitTopLevelCommas(String(computedMap.get("animation-play-state"))) : ["running"];
       for (let i = 0; i < names.length; i++) {
         let nm = String(names[i] || "").trim();
         if (nm.length >= 2 && ((nm[0] === '"' && nm[nm.length - 1] === '"') || (nm[0] === "'" && nm[nm.length - 1] === "'"))) {
@@ -57179,6 +57180,7 @@
             iterations: it,
             direction: (dirs[i % dirs.length] || "normal").toLowerCase(),
             fill: (fills[i % fills.length] || "none").toLowerCase(),
+            playState: (playStates[i % playStates.length] || "running").toLowerCase(),
           });
         }
       }

@@ -2807,7 +2807,7 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
         if (nid_u < lt.boxes.items.len) {
             const box = &lt.boxes.items[nid_u];
             if (box.no_box) return jsFloat(0.0);
-            const raw_w = box.rect.width - box.border_left - box.border_right;
+            const raw_w = if (box.client_width >= 0.0) box.client_width else (box.rect.width - box.border_left - box.border_right);
             const cw: f32 = if (raw_w > 0.0) raw_w else 0.0;
             return jsFloat(@floatCast(@round(cw)));
         }
@@ -2835,7 +2835,7 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
         if (nid_u < lt.boxes.items.len) {
             const box = &lt.boxes.items[nid_u];
             if (box.no_box) return jsFloat(0.0);
-            const raw_h = box.rect.height - box.border_top - box.border_bottom;
+            const raw_h = if (box.client_height >= 0.0) box.client_height else (box.rect.height - box.border_top - box.border_bottom);
             const ch: f32 = if (raw_h > 0.0) raw_h else 0.0;
             return jsFloat(@floatCast(@round(ch)));
         }
@@ -2863,7 +2863,7 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
         if (nid_u < lt.boxes.items.len) {
             const box = &lt.boxes.items[nid_u];
             if (box.no_box) return jsFloat(0.0);
-            const raw_w = box.rect.width - box.border_left - box.border_right;
+            const raw_w = if (box.client_width >= 0.0) box.client_width else (box.rect.width - box.border_left - box.border_right);
             const cw: f32 = if (raw_w > 0.0) raw_w else 0.0;
             const sw: f32 = if (box.scroll_content_width > cw) box.scroll_content_width else cw;
             return jsFloat(@floatCast(@round(sw)));
@@ -2892,7 +2892,7 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
         if (nid_u < lt.boxes.items.len) {
             const box = &lt.boxes.items[nid_u];
             if (box.no_box) return jsFloat(0.0);
-            const raw_h = box.rect.height - box.border_top - box.border_bottom;
+            const raw_h = if (box.client_height >= 0.0) box.client_height else (box.rect.height - box.border_top - box.border_bottom);
             const ch: f32 = if (raw_h > 0.0) raw_h else 0.0;
             const sh: f32 = if (box.scroll_content_height > ch) box.scroll_content_height else ch;
             return jsFloat(@floatCast(@round(sh)));

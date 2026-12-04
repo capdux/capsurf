@@ -109,6 +109,8 @@ pub struct LayoutBox {
     has_sticky_right: bool = false;
     scroll_content_width: f32 = 0.0;
     scroll_content_height: f32 = 0.0;
+    client_width: f32 = -1.0;
+    client_height: f32 = -1.0;
     forced_height: f32 = -1.0;
     ignore_height_for_flex_content: bool = false;
     baseline_offset: f32 = -1.0;
@@ -5045,6 +5047,8 @@ pub struct LayoutTree {
                 lbox.creates_stacking_context = p.creates_stacking_context;
                 lbox.scroll_content_width = p.scroll_content_width;
                 lbox.scroll_content_height = p.scroll_content_height;
+                lbox.client_width = p.client_width;
+                lbox.client_height = p.client_height;
                 lbox.grid_used_cols = p.grid_used_cols;
                 lbox.grid_used_col_count = p.grid_used_col_count;
                 lbox.grid_used_rows = p.grid_used_rows;

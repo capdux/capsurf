@@ -925,20 +925,27 @@ pub struct MoliLayoutTree {
     /// Computes exact `ScrollMetrics` (`scrollWidth`, `scrollHeight`, `clientWidth`, `clientHeight`)
     /// for `box_id` by combining its padding box with recursive subtree overflow.
     fn computeScrollMetrics(box_id: u32): ScrollMetrics {
+        return _.computeScrollMetricsWithScrollbars(box_id, 0.0, 0.0);
+    }
+
+    fn computeScrollMetricsWithScrollbars(box_id: u32, sb_w: f32, sb_h: f32, is_rtl: bool): ScrollMetrics {
         if (!_.isValidBox(box_id)) {
             return ScrollMetrics.zero();
         }
         const node = _.boxes.items[@as(usize, box_id)];
         const pb = node.padding_box;
-        const client_w = if (pb.width > 0.0) pb.width else 0.0;
-        const client_h = if (pb.height > 0.0) pb.height else 0.0;
+        const raw_cw = if (pb.width > 0.0) pb.width else 0.0;
+        const raw_ch = if (pb.height > 0.0) pb.height else 0.0;
+        const client_w = if (raw_cw > sb_w) (raw_cw - sb_w) else 0.0;
+        const client_h = if (raw_ch > sb_h) (raw_ch - sb_h) else 0.0;
 
-        let max_right = pb.right();
-        let max_bottom = pb.bottom();
+        const origin_x = if (is_rtl) (pb.x + sb_w) else pb.x;
+        let max_right = origin_x + client_w;
+        let max_bottom = pb.y + client_h;
         _.accumulateSubtreeOverflow(box_id, &max_right, &max_bottom, 0);
 
         // Add trailing padding when children extend past the content edge.
-        const raw_scroll_w = max_right - pb.x;
+        const raw_scroll_w = max_right - origin_x;
         const raw_scroll_h = max_bottom - pb.y;
         const scroll_w = if (raw_scroll_w > client_w) raw_scroll_w else client_w;
         const scroll_h = if (raw_scroll_h > client_h) raw_scroll_h else client_h;
@@ -957,7 +964,11 @@ pub struct MoliLayoutTree {
 
     /// Recomputes and stores `scroll` metrics on `box_id`.
     fn refreshScrollMetrics(*_, box_id: u32): ScrollMetrics {
-        const m = _.computeScrollMetrics(box_id);
+        return _.refreshScrollMetricsWithScrollbars(box_id, 0.0, 0.0, false);
+    }
+
+    fn refreshScrollMetricsWithScrollbars(*_, box_id: u32, sb_w: f32, sb_h: f32, is_rtl: bool): ScrollMetrics {
+        const m = _.computeScrollMetricsWithScrollbars(box_id, sb_w, sb_h, is_rtl);
         if (_.isValidBox(box_id)) {
             _.boxes.items[@as(usize, box_id)].scroll = m;
         }

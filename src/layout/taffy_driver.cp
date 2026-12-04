@@ -3061,7 +3061,7 @@ fn td_probeAllGridTracks(
 
 /// Refreshes scrollable overflow metrics for all clipping / scrolling containers in
 /// bottom-up order (1:1 with `overflow.rs` post-projection pass).
-fn td_refreshAllScrollMetrics(layout_tree: *MoliLayoutTree) {
+fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) {
     const total = layout_tree.boxes.items.len;
     if (total <= 1) {
         return;
@@ -3071,6 +3071,64 @@ fn td_refreshAllScrollMetrics(layout_tree: *MoliLayoutTree) {
         idx -= 1;
         const box_id: u32 = @intCast(idx);
         * = layout_tree.refreshScrollMetrics(box_id);
+    }
+    let si: usize = 1;
+    while (si < total) : (si += 1) {
+        const box_id: u32 = @intCast(si);
+        const lbox = &layout_tree.boxes.items[si];
+        if (cv := td_getComputedValues(ctx.styles, lbox.dom_node)) {
+            const ov_x = cv.box.overflow_x;
+            const ov_y = cv.box.overflow_y;
+            const thickness: f32 = if (cv.containment.scrollbar_width == .None) 0.0 else if (cv.containment.scrollbar_width == .Thin) 8.0 else 15.0;
+            if (thickness <= 0.0) continue;
+            const gutter_stable = cv.containment.scrollbar_gutter_stable;
+            const pb_w = lbox.padding_box.width;
+            const pb_h = lbox.padding_box.height;
+            const is_root_box = (lbox.parent == NULL_BOX);
+            let has_vbar: bool = false;
+            if (is_root_box) {
+                if (ov_y != .Hidden && ov_y != .Clip) {
+                    has_vbar = (ov_y == .Scroll) || gutter_stable || (lbox.scroll.scroll_height > ctx.viewport_h + 0.5);
+                }
+            } else {
+                has_vbar = (ov_y == .Scroll) || (ov_y == .Auto && (gutter_stable || lbox.scroll.scroll_height > pb_h + 0.5));
+            }
+            const sb_w: f32 = if (has_vbar) thickness else 0.0;
+            let has_hbar: bool = false;
+            if (!is_root_box) {
+                has_hbar = (ov_x == .Scroll) || (ov_x == .Auto && lbox.scroll.scroll_width > (pb_w - sb_w) + 0.5);
+            }
+            const sb_h: f32 = if (has_hbar) thickness else 0.0;
+            if (is_root_box && sb_w > 0.0 && lbox.border_box.width >= ctx.viewport_w - 0.5) {
+                lbox.border_box.width = @max(0.0, lbox.border_box.width - sb_w);
+                lbox.padding_box.width = @max(0.0, lbox.padding_box.width - sb_w);
+                lbox.content_box.width = @max(0.0, lbox.content_box.width - sb_w);
+                let bi: usize = si + 1;
+                while (bi < total) : (bi += 1) {
+                    const cbox = &layout_tree.boxes.items[bi];
+                    if (cbox.border_box.width >= ctx.viewport_w - 0.5) {
+                        cbox.border_box.width = @max(0.0, cbox.border_box.width - sb_w);
+                        cbox.padding_box.width = @max(0.0, cbox.padding_box.width - sb_w);
+                        cbox.content_box.width = @max(0.0, cbox.content_box.width - sb_w);
+                    }
+                }
+            } else if (!is_root_box && sb_w > 0.0 && pb_w > sb_w) {
+                let bi: usize = si + 1;
+                while (bi < total) : (bi += 1) {
+                    const cbox = &layout_tree.boxes.items[bi];
+                    if (cbox.parent == box_id && cbox.border_box.width >= pb_w - 0.5 && cbox.border_box.width <= pb_w + 0.5) {
+                        cbox.border_box.width = @max(0.0, cbox.border_box.width - sb_w);
+                        cbox.padding_box.width = @max(0.0, cbox.padding_box.width - sb_w);
+                        cbox.content_box.width = @max(0.0, cbox.content_box.width - sb_w);
+                        * = layout_tree.refreshScrollMetrics(@intCast(bi));
+                    }
+                }
+            }
+            if (sb_w > 0.0 || sb_h > 0.0) {
+                const is_rtl = cv.inherited_box.direction == .Rtl;
+                * = layout_tree.refreshScrollMetricsWithScrollbars(box_id, sb_w, sb_h, is_rtl);
+            }
+        }
     }
 }
 
@@ -3201,7 +3259,7 @@ pub fn computeMoliLayoutWithGridTracks(
     td_probeAllGridTracks(&ctx, &layout_tree)?;
 
     // Step 5: Refresh overflow/scroll metrics and populate telemetry stats.
-    td_refreshAllScrollMetrics(&layout_tree);
+    td_refreshAllScrollMetrics(&ctx, &layout_tree);
     layout_tree.stats.total_boxes = layout_tree.boxCount();
     layout_tree.stats.taffy_nodes = ctx.stats.taffy_nodes;
     layout_tree.stats.inline_runs = ctx.stats.inline_runs;

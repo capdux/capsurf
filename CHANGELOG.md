@@ -5695,3 +5695,8 @@
 ## [Phase 1157] css-typed-om 253/256 (98.8%, 6,953/6,956 子测 = 99.96%) + css-easing/compositing 摸底
 - `src/js/shim/{window,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `simplifySumDto`、`vertical-align`、`fill-opacity`/`stroke-opacity`/`stroke-miterlimit`、`isValidLenPct` 笔误及 `cx`/`cy`/`x`/`y`/`fill-rule`/`stroke-linecap`/`text-rendering`/`offset-path` 校验，`/css/css-typed-om/` 达 **253/256 (98.8%)**。
 - `test/stats.md`: 同步 `/css/css-typed-om/` 最新实测，并登记 `/css/css-easing/` (**10/14**) 与 `/css/compositing/` (**37/92**)。
+
+## [Phase 1158] css-scrollbars 52/57 (91.2%, +11) + highlight/properties-values/font-loading 摸底
+- `src/css/cascade.cp`, `src/layout/{moli_adapter,layout,layout_model,taffy_driver}.cp`, `src/js/dom_binding.cp`: 打通 `scrollbar-width` / `scrollbar-gutter` / `scrollbar-color` / `::-webkit-scrollbar` 级联与 `clientWidth`/`scrollWidth`/`offsetWidth` 扣减，`/css/css-scrollbars/` 升至 **52/57 (91.2%)**。
+- `src/js/shim/animations.js`, `src/js/runtime*.cp`: `parseAnimationSpecs` 补齐 `animation-play-state`。
+- `test/stats.md`: 同步 `/css/css-scrollbars/` 最新实测，并登记 `/css/css-highlight-api/`、`/css/css-properties-values-api/`、`/css/css-font-loading/`。

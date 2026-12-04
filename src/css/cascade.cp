@@ -1997,7 +1997,10 @@ pub const PROP_ORDER: usize = 129;
 pub const PROP_ANIMATION_NAME: usize = 130;
 pub const PROP_ANIMATION_DURATION: usize = 131;
 pub const PROP_ANIMATION_DELAY: usize = 132;
-pub const TOTAL_PROP_SLOTS: usize = 133;
+pub const PROP_SCROLLBAR_WIDTH: usize = 133;
+pub const PROP_SCROLLBAR_GUTTER: usize = 134;
+pub const PROP_SCROLLBAR_COLOR: usize = 135;
+pub const TOTAL_PROP_SLOTS: usize = 136;
 
 fn parseCssTimeSeconds(raw: []const u8): f32? {
     const s = std.mem.trim(u8, raw, " \t\r\n");
@@ -3464,6 +3467,11 @@ pub struct ComputedStyle {
     overflow_visible: bool = true;
     overflow_x: OverflowMode = OverflowMode.Visible;
     overflow_y: OverflowMode = OverflowMode.Visible;
+    scrollbar_width: u8 = 0; // 0 = auto, 1 = thin, 2 = none
+    scrollbar_gutter_stable: bool = false;
+    scrollbar_color_non_auto: bool = false;
+    parent_scrollbar_color_non_auto: bool = false;
+    webkit_scrollbar_hidden: bool = false;
     transform_tx: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     transform_ty: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     aspect_ratio: f32 = 0.0;
@@ -4049,6 +4057,8 @@ pub struct ComputedStyle {
             _.parent_z_index = p.z_index;
             _.parent_has_z_index = p.has_z_index;
             _.parent_order = p.order;
+            _.scrollbar_color_non_auto = p.scrollbar_color_non_auto;
+            _.parent_scrollbar_color_non_auto = p.scrollbar_color_non_auto;
             copyAlignBuf(&_.parent_align_content_buf, &_.parent_align_content_len, p.alignContentStr());
             copyAlignBuf(&_.parent_align_items_buf, &_.parent_align_items_len, p.alignItemsStr());
             copyAlignBuf(&_.parent_align_self_buf, &_.parent_align_self_len, p.alignSelfStr());
@@ -6407,6 +6417,37 @@ pub struct ComputedStyle {
             }
             if (ord := std.fmt.parseInt(i32, tv, 10) catch null) {
                 if (_.tryClaimSlot(PROP_ORDER, weight)) _.order = ord;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "scrollbar-width")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "auto") || std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_SCROLLBAR_WIDTH, weight)) _.scrollbar_width = 0;
+            } else if (std.ascii.eqlIgnoreCase(tv, "thin")) {
+                if (_.tryClaimSlot(PROP_SCROLLBAR_WIDTH, weight)) _.scrollbar_width = 1;
+            } else if (std.ascii.eqlIgnoreCase(tv, "none")) {
+                if (_.tryClaimSlot(PROP_SCROLLBAR_WIDTH, weight)) _.scrollbar_width = 2;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "scrollbar-gutter")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "auto") || std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_SCROLLBAR_GUTTER, weight)) _.scrollbar_gutter_stable = false;
+            } else if (std.ascii.eqlIgnoreCase(tv, "stable") || (tv.len >= 6 && (std.ascii.eqlIgnoreCase(tv[0..6], "stable") || std.ascii.eqlIgnoreCase(tv[tv.len - 6 .. tv.len], "stable")))) {
+                if (_.tryClaimSlot(PROP_SCROLLBAR_GUTTER, weight)) _.scrollbar_gutter_stable = true;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "scrollbar-color")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "auto") || std.ascii.eqlIgnoreCase(tv, "initial")) {
+                if (_.tryClaimSlot(PROP_SCROLLBAR_COLOR, weight)) _.scrollbar_color_non_auto = false;
+            } else if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_SCROLLBAR_COLOR, weight)) _.scrollbar_color_non_auto = _.parent_scrollbar_color_non_auto;
+            } else if (tv.len > 0) {
+                if (_.tryClaimSlot(PROP_SCROLLBAR_COLOR, weight)) _.scrollbar_color_non_auto = true;
             }
             return;
         }
@@ -9272,7 +9313,7 @@ fn cssIsKnownPseudoElement(name: []const u8): bool {
     const list: []const []const u8 = [
         "before", "after", "first-line", "first-letter", "marker",
         "selection", "placeholder", "backdrop", "file-selector-button",
-        "part", "slotted", "details-content",
+        "part", "slotted", "details-content", "-webkit-scrollbar",
     ];
     for (p of list) {
         if (std.ascii.eqlIgnoreCase(name, p)) return true;
@@ -10567,6 +10608,13 @@ pub struct Cascade {
         return null;
     }
 
+    static fn findWebkitScrollbarPseudo(raw_sel: []const u8): usize? {
+        if (p := std.mem.indexOf(u8, raw_sel, "::-webkit-scrollbar")) {
+            if (p + 19 == raw_sel.len) return p;
+        }
+        return null;
+    }
+
     static fn findMarkerPseudo(raw_sel: []const u8): usize? {
         if (p := std.mem.indexOf(u8, raw_sel, "::marker")) return p;
         let i: usize = 0;
@@ -10772,6 +10820,7 @@ pub struct Cascade {
                 let matched_before_pseudo = false;
                 let matched_after_pseudo = false;
                 let matched_marker_pseudo = false;
+                let matched_webkit_scrollbar_pseudo = false;
                 let matched_placeholder_pseudo = false;
                 let placeholder_spec: u32 = 0;
                 let si_p: usize = 0;
@@ -10819,6 +10868,15 @@ pub struct Cascade {
                                 matched_after_pseudo = true;
                             }
                         }
+                    } else if (wsp := Cascade.findWebkitScrollbarPseudo(raw_sel)) {
+                        if (!matched_webkit_scrollbar_pseudo) {
+                            const base_raw = std.mem.trim(u8, raw_sel[0..wsp], " \t\r\n");
+                            const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                            const base_list = SelectorList.parse(base_sel_str);
+                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                matched_webkit_scrollbar_pseudo = true;
+                            }
+                        }
                     } else if (mp := Cascade.findMarkerPseudo(raw_sel)) {
                         if (!matched_marker_pseudo) {
                             const base_raw = std.mem.trim(u8, raw_sel[0..mp], " \t\r\n");
@@ -10830,6 +10888,18 @@ pub struct Cascade {
                         }
                     } else if (std.mem.indexOf(u8, raw_sel, "::") == null && Cascade.findBeforePseudo(raw_sel) == null && Cascade.findAfterPseudo(raw_sel) == null && Cascade.findMarkerPseudo(raw_sel) == null) {
                         has_non_pseudo_sel = true;
+                    }
+                }
+                if (matched_webkit_scrollbar_pseudo) {
+                    let wd_i: usize = 0;
+                    while (wd_i < rule.decl_count) : (wd_i += 1) {
+                        const decl = &rule.declarations[wd_i];
+                        if (std.ascii.eqlIgnoreCase(decl.name, "display")) {
+                            const dv = std.mem.trim(u8, decl.value, " \t\r\n");
+                            if (std.ascii.eqlIgnoreCase(dv, "none")) {
+                                style.webkit_scrollbar_hidden = true;
+                            }
+                        }
                     }
                 }
                 if (matched_placeholder_pseudo) {
