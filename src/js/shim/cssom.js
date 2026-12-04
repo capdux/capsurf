@@ -4903,45 +4903,117 @@
       if (gm) {
         const gKind = gm[1].toLowerCase();
         const args = splitTopLevelComma(gm[2]);
-        if (args.length >= 2) {
-          const toks0 = splitCssTokens(args[0].toLowerCase());
-          if (gKind === "radial" || gKind === "conic") {
-            const atIdx = toks0.indexOf("at");
-            if (atIdx !== -1) {
-              const posToks = toks0.slice(atIdx + 1);
-              if (posToks.length === 0 || !isValidCssPositionTokens(posToks)) return false;
+        if (args.length < 2) return false;
+        for (let ai = 0; ai < args.length; ai++) {
+          if (!args[ai].trim()) return false;
+        }
+        const RECT_SP = new Set(["srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "lab", "oklab", "xyz", "xyz-d50", "xyz-d65"]);
+        const POLAR_SP = new Set(["hsl", "hwb", "lch", "oklch"]);
+        const HUE_METHODS = new Set(["shorter", "longer", "increasing", "decreasing"]);
+        const toks0 = splitCssTokens(args[0].toLowerCase());
+        let hasConfigArg0 = false;
+        const inIdx = toks0.indexOf("in");
+        let rest0 = toks0;
+        if (inIdx !== -1) {
+          if (toks0.indexOf("in", inIdx + 1) !== -1) return false;
+          if (inIdx + 1 >= toks0.length) return false;
+          const sp = toks0[inIdx + 1];
+          const isRect = RECT_SP.has(sp);
+          const isPolar = POLAR_SP.has(sp);
+          if (!isRect && !isPolar) return false;
+          let cimEnd = inIdx + 2;
+          if (isPolar && cimEnd < toks0.length) {
+            if (toks0[cimEnd] === "hue") return false;
+            if (HUE_METHODS.has(toks0[cimEnd])) {
+              if (cimEnd + 1 >= toks0.length || toks0[cimEnd + 1] !== "hue") return false;
+              cimEnd += 2;
+            } else if (toks0[cimEnd] === "specified" || (cimEnd + 1 < toks0.length && toks0[cimEnd + 1] === "hue")) {
+              return false;
+            } else if (RECT_SP.has(toks0[cimEnd]) || POLAR_SP.has(toks0[cimEnd])) {
+              return false;
             }
-            if (gKind === "radial") {
-              const preAt = atIdx === -1 ? toks0 : toks0.slice(0, atIdx);
-              if (atIdx !== -1 || (preAt.length > 0 && !isValidColor(preAt[0]))) {
-                const RADIAL_KW = new Set(["circle", "ellipse", "closest-side", "closest-corner", "farthest-side", "farthest-corner"]);
-                let lenCount = 0, shapeKw = "";
-                for (let ri = 0; ri < preAt.length; ri++) {
-                  const rt = preAt[ri];
-                  if (rt === "circle" || rt === "ellipse") shapeKw = rt;
-                  else if (!RADIAL_KW.has(rt)) {
-                    if (!isValidLenPct(rt, false)) return false;
-                    lenCount++;
-                  }
-                }
-                if ((shapeKw === "circle" && lenCount > 1) || (shapeKw === "ellipse" && lenCount === 1) || lenCount > 2) return false;
-              }
+          } else if (isRect && cimEnd < toks0.length) {
+            if (HUE_METHODS.has(toks0[cimEnd]) || toks0[cimEnd] === "hue" || toks0[cimEnd] === "specified" ||
+                RECT_SP.has(toks0[cimEnd]) || POLAR_SP.has(toks0[cimEnd])) {
+              return false;
             }
           }
-          if (gKind === "conic" && toks0[0] === "from" && toks0.length >= 2 && /^calc\(/i.test(toks0[1]) && toks0[1].includes("%")) {
+          if (inIdx > 0 && cimEnd < toks0.length) return false;
+          rest0 = toks0.slice(0, inIdx).concat(toks0.slice(cimEnd));
+          hasConfigArg0 = true;
+        }
+        if (hasConfigArg0 && rest0.length === 0 && args.length < 3) return false;
+        if (rest0.length > 0 && (gKind === "radial" || gKind === "conic")) {
+          const atIdx = rest0.indexOf("at");
+          if (atIdx !== -1) {
+            const posToks = rest0.slice(atIdx + 1);
+            if (posToks.length === 0 || !isValidCssPositionTokens(posToks)) return false;
+            hasConfigArg0 = true;
+          }
+          if (gKind === "radial") {
+            const preAt = atIdx === -1 ? rest0 : rest0.slice(0, atIdx);
+            if (atIdx !== -1 || hasConfigArg0 || (preAt.length > 0 && !isValidColor(preAt[0]))) {
+              const RADIAL_KW = new Set(["circle", "ellipse", "closest-side", "closest-corner", "farthest-side", "farthest-corner"]);
+              let lenCount = 0, shapeKw = "";
+              for (let ri = 0; ri < preAt.length; ri++) {
+                const rt = preAt[ri];
+                if (rt === "circle" || rt === "ellipse") shapeKw = rt;
+                else if (!RADIAL_KW.has(rt)) {
+                  if (!isValidLenPct(rt, false)) return false;
+                  lenCount++;
+                }
+              }
+              if ((shapeKw === "circle" && lenCount > 1) || (shapeKw === "ellipse" && lenCount === 1) || lenCount > 2) return false;
+              hasConfigArg0 = true;
+            }
+          }
+          if (gKind === "conic") {
+            const preAt = atIdx === -1 ? rest0 : rest0.slice(0, atIdx);
+            if (preAt.length > 0 && preAt[0] === "from") {
+              hasConfigArg0 = true;
+            }
+          }
+        } else if (rest0.length > 0 && gKind === "linear") {
+          if (rest0[0] === "to") {
+            const dirs = rest0.slice(1);
+            if (dirs.length === 0 || dirs.length > 2) return false;
+            const LIN_H = new Set(["left", "right"]);
+            const LIN_V = new Set(["top", "bottom"]);
+            for (let di = 0; di < dirs.length; di++) {
+              if (!LIN_H.has(dirs[di]) && !LIN_V.has(dirs[di])) return false;
+            }
+            if (dirs.length === 2 && ((LIN_H.has(dirs[0]) && LIN_H.has(dirs[1])) || (LIN_V.has(dirs[0]) && LIN_V.has(dirs[1])))) return false;
+            hasConfigArg0 = true;
+          } else if (rest0.length === 1 && (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|rad|grad|turn)$/i.test(rest0[0]) || rest0[0] === "0" || /^(?:calc|min|max|clamp)\(/i.test(rest0[0]))) {
+            hasConfigArg0 = true;
+          } else if (hasConfigArg0) {
             return false;
           }
-          for (let ai = 0; ai < args.length; ai++) {
-            const atoks = splitCssTokens(args[ai].toLowerCase());
-            for (let ti = 0; ti < atoks.length; ti++) {
-              const ct = atoks[ti];
-              if (!/^calc\(/i.test(ct)) continue;
-              if ((gKind === "linear" || gKind === "radial") && ct.includes("%") && /\d(?:deg|rad|grad|turn)\b/i.test(ct)) {
-                return false;
-              }
-              if (/(?:[+-]\s*(?:\d+(?:\.\d+)?|\.\d+)\s*(?:\)|[+-])|\(\s*(?:\d+(?:\.\d+)?|\.\d+)\s*[+-])/.test(ct)) {
-                return false;
-              }
+        }
+        if (gKind === "conic" && rest0[0] === "from" && rest0.length >= 2 && /^calc\(/i.test(rest0[1]) && rest0[1].includes("%")) {
+          return false;
+        }
+        const stopStart = hasConfigArg0 ? 1 : 0;
+        if (args.length - stopStart < 2) return false;
+        for (let ai = stopStart; ai < args.length; ai++) {
+          const atoks = splitCssTokens(args[ai].toLowerCase());
+          if (atoks.length === 0) return false;
+          if (!isValidColor(atoks[0])) {
+            const isHint = atoks.length === 1 && ai > stopStart && ai < args.length - 1 &&
+              (isValidLenPct(atoks[0], true) || (gKind === "conic" && (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|rad|grad|turn|%)$/i.test(atoks[0]) || /^(?:calc|min|max|clamp|var|env)\(/i.test(atoks[0]))));
+            if (!isHint) return false;
+          }
+        }
+        for (let ai = 0; ai < args.length; ai++) {
+          const atoks = splitCssTokens(args[ai].toLowerCase());
+          for (let ti = 0; ti < atoks.length; ti++) {
+            const ct = atoks[ti];
+            if (!/^calc\(/i.test(ct)) continue;
+            if ((gKind === "linear" || gKind === "radial") && ct.includes("%") && /\d(?:deg|rad|grad|turn)\b/i.test(ct)) {
+              return false;
+            }
+            if (/(?:[+-]\s*(?:\d+(?:\.\d+)?|\.\d+)\s*(?:\)|[+-])|\(\s*(?:\d+(?:\.\d+)?|\.\d+)\s*[+-])/.test(ct)) {
+              return false;
             }
           }
         }
@@ -10003,7 +10075,30 @@
         if (key === "--") continue;
         if (!key.startsWith("--") && /(?:^|[^a-z0-9_-])var\(\s*\)/i.test(val)) continue;
         if (!key.startsWith("--") && /(?:^|[^a-z0-9_-])env\(/i.test(val) && !isValidEnvCalls(val)) continue;
-        if (!key.startsWith("--") && /[{}]/.test(val.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "")) && !/(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(val)) continue;
+        if (!key.startsWith("--")) {
+          const unquotedBlock = val.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "");
+          if (/[{}]/.test(unquotedBlock)) {
+            if (!/(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(val)) continue;
+            const vt = val.trim();
+            if (!vt.startsWith("{") || !vt.endsWith("}")) continue;
+            let bd = 0, bq = "", wholeBlock = true;
+            for (let bi = 0; bi < vt.length; bi++) {
+              const bc = vt[bi];
+              if (bq) {
+                if (bc === "\\" && bi + 1 < vt.length) { bi++; continue; }
+                if (bc === bq) bq = "";
+              } else {
+                if (bc === '"' || bc === "'") bq = bc;
+                else if (bc === "{") bd++;
+                else if (bc === "}") {
+                  bd--;
+                  if ((bd === 0 && bi < vt.length - 1) || bd < 0) { wholeBlock = false; break; }
+                }
+              }
+            }
+            if (!wholeBlock || bd !== 0) continue;
+          }
+        }
         if (context === "style" && !key.startsWith("--") &&
             !/^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(val.trim()) &&
             !/(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(val) &&
@@ -12063,9 +12158,13 @@
       rule._parentRule = parentRule || null;
       rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
-      const canonSel = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeSelector === "function")
-        ? (globalThis.__capsurf_canonicalizeSelector(sel, false) || sel)
-        : sel;
+      const isNestedRule = !!(parentRule && parentRule.type === 1);
+      let canonSel = sel;
+      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeSelector === "function") {
+        const cRes = globalThis.__capsurf_canonicalizeSelector(sel, isNestedRule);
+        if (cRes === null) return null;
+        canonSel = cRes;
+      }
       rule.selectorText = canonSel;
       const style = makeRuleStyleDeclaration(parsed.declText || "", "style", null, onMutate);
       style._parentRule = rule;

@@ -10938,7 +10938,39 @@ function installWindow(global) {
       if (unit === "rcap") return num * getRootFontSize() * 0.7;
       if (unit === "ic") return num * (fontSizePx || 16);
       if (unit === "ric") return num * getRootFontSize();
-      if (unit === "cqw" || unit === "cqi" || unit === "cqh" || unit === "cqb" || unit === "cqmin" || unit === "cqmax") return num;
+      if (unit === "cqw" || unit === "cqi" || unit === "cqh" || unit === "cqb" || unit === "cqmin" || unit === "cqmax") {
+        const resolveCqAxis = (needBlock) => {
+          let cur = _activeComputedEl && _activeComputedEl.parentElement;
+          while (cur) {
+            const pMap = collectRawComputedMapReadonly(cur, "");
+            const ct = (pMap.get("container-type") || (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_get_computed_prop === "function" && typeof cur._nid === "number" && cur._nid > 0 ? (globalThis.__capsurf_get_computed_prop(cur._nid, "container-type") || "") : "")).toLowerCase();
+            const match = needBlock ? (ct === "size") : (ct.indexOf("inline-size") !== -1 || ct === "size");
+            if (match) {
+              const prop = needBlock ? "height" : "width";
+              let raw = (pMap.get(prop) || "").trim();
+              if (!raw && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_get_computed_prop === "function" && typeof cur._nid === "number" && cur._nid > 0) {
+                raw = (globalThis.__capsurf_get_computed_prop(cur._nid, prop) || "").trim();
+              }
+              const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(raw);
+              if (m) return Number(m[1]);
+              if (!needBlock) {
+                const uw = computeElementUsedWidthPx(cur, 0);
+                if (typeof uw === "number" && isFinite(uw) && uw >= 0) return uw;
+              } else {
+                const uh = computeElementUsedHeightPx(cur, 0);
+                if (typeof uh === "number" && isFinite(uh) && uh >= 0) return uh;
+              }
+            }
+            cur = cur.parentElement;
+          }
+          return needBlock ? _vh : _vw;
+        };
+        if (unit === "cqw" || unit === "cqi") return (num / 100) * resolveCqAxis(false);
+        if (unit === "cqh" || unit === "cqb") return (num / 100) * resolveCqAxis(true);
+        const cwAxis = resolveCqAxis(false);
+        const chAxis = resolveCqAxis(true);
+        return (num / 100) * (unit === "cqmin" ? Math.min(cwAxis, chAxis) : Math.max(cwAxis, chAxis));
+      }
       if (unit === "ch") {
         const cw = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_w === "number" && globalThis.__capsurf_tty_cell_w > 0) ? globalThis.__capsurf_tty_cell_w : 8;
         return num * cw;

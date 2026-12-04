@@ -5608,3 +5608,7 @@
 ## [Phase 1136] 纯 CP @layer / revert / 容器单位引擎 (css-cascade 50/71, conditional 104/135) + dom/collections 11/11
 - `src/css/cascade.cp`: `@layer` 层序/64位权重、`revert`/`revert-layer`/`revert-rule` 重放引擎与 `cqw`/`cqh`/`cqi`/`cqb` 单位（`/css/css-cascade/` **50/71 (+13)**、`/css/css-conditional/` **104/135**）。
 - ReleaseFast 摸底：`/dom/collections/` **11/11 (53/53, 100%)**、`/css/css-images/`（22 非超时）**21/22 (95.5%)**。
+
+## [Phase 1137] css-images 非超时 22/22 100% PASS + css-syntax 15/24 + css-display 43/52 & css-values 90/224 摸底
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 渐变插值语法校验、容器单位 `cq*` 求值与 `{}` 块校验（`/css/css-images/` **22/22 (458/458)**、`container-units-basic` **2/2**、`/css/css-syntax/` **15/24**）。
+- ReleaseFast 摸底：`/css/css-display/` **43/52 (82.7%)**、`/css/css-color/` **33/48 (68.8%)**、`/css/css-values/` **90/224 (40.2%)**。
