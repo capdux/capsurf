@@ -254,7 +254,7 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
         }
         j++;
       }
-      if (j >= s.length) return null;
+      // At EOF, unclosed '[' is auto-closed per CSS Syntax Level 3
       const inner = s.slice(i + 1, j).trim();
       if (!inner) return null;
       let aPos = 0;
@@ -302,7 +302,7 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
       } else {
         out += "[" + attrName + "]";
       }
-      i = j + 1;
+      i = j < s.length ? j + 1 : j;
       continue;
     }
 
@@ -379,8 +379,9 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
           }
           k++;
         }
-        if (dp !== 0) return null;
-        const rawInner = s.slice(j + 1, k - 1);
+        const closedAtEof = (dp > 0 && k === s.length);
+        if (dp !== 0 && !closedAtEof) return null;
+        const rawInner = s.slice(j + 1, closedAtEof ? k : k - 1);
         const inner = rawInner.trim();
         if (NON_EMPTY_FUNC_PSEUDOS.has(pName) && !inner) return null;
         if (pName === ":has" && inHas) return null;
@@ -641,8 +642,41 @@ function stripSelectorComments(str) {
   return out;
 }
 
+function preprocessCssInput(str) {
+  if (!str) return str;
+  if (!/[\0\r\f\uD800-\uDFFF]/.test(str)) return str;
+  let out = "";
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    if (c === 0) {
+      out += "\uFFFD";
+    } else if (c === 0x0D) {
+      if (i + 1 < str.length && str.charCodeAt(i + 1) === 0x0A) i++;
+      out += "\n";
+    } else if (c === 0x0C) {
+      out += "\n";
+    } else if (c >= 0xD800 && c <= 0xDBFF) {
+      if (i + 1 < str.length) {
+        const c2 = str.charCodeAt(i + 1);
+        if (c2 >= 0xDC00 && c2 <= 0xDFFF) {
+          out += str[i] + str[i + 1];
+          i++;
+          continue;
+        }
+      }
+      out += "\uFFFD";
+    } else if (c >= 0xDC00 && c <= 0xDFFF) {
+      out += "\uFFFD";
+    } else {
+      out += str[i];
+    }
+  }
+  return out;
+}
+
 function canonicalizeSelectorList(selector, inHas, inFunc, nsOpts) {
   if (typeof selector !== "string") selector = String(selector);
+  selector = preprocessCssInput(selector);
   if (/[\x01-\x08\x0b\x0e-\x1f\x7f]/.test(selector)) return null;
   const noComments = stripSelectorComments(selector);
   if (noComments === null) return null;
@@ -708,8 +742,8 @@ function wrapQuerySelector(origFn) {
   return function (sel) {
     if (arguments.length === 0) throw new TypeError("querySelector: 1 argument required");
     const s = String(sel).trim();
-    validateSelector(s);
-    const eff = stripPseudoElementSelectors(s);
+    const canon = validateSelector(s);
+    const eff = stripPseudoElementSelectors(canon);
     if (!eff) {
       return null;
     }
@@ -739,8 +773,8 @@ function wrapQuerySelectorAll(origFn) {
   return function (sel) {
     if (arguments.length === 0) throw new TypeError("querySelectorAll: 1 argument required");
     const s = String(sel).trim();
-    validateSelector(s);
-    const eff = stripPseudoElementSelectors(s);
+    const canon = validateSelector(s);
+    const eff = stripPseudoElementSelectors(canon);
     if (!eff) {
       return new NodeList([]);
     }

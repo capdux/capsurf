@@ -12551,7 +12551,7 @@
         const lowName = rawName.toLowerCase();
         const serializedName = (lowName === "none" || lowName === "initial" || lowName === "inherit" || lowName === "unset" || lowName === "revert" || lowName === "revert-layer")
           ? ('"' + rawName + '"')
-          : rawName;
+          : CSS.escape(rawName);
         return "@keyframes " + serializedName + (inner ? " {\n  " + inner + "\n}" : " {\n}");
       };
       return rule;

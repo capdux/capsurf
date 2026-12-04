@@ -9197,3 +9197,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/css/cascade.cp` + `src/layout/{moli_adapter,taffy_driver}.cp` + `src/render/painter.cp` + `test/unit/layout/test_moli_layout_integration.cp`：实现 CSS `order`（`PROP_ORDER=129`）Flex/Grid 放置与绘制稳定排序、Flex/Grid `position: static` + `z-index` 叠放上下文、百分比 `gap`、`min-width/height: auto` 透传与空轨道占位叶子（`cpc brief` 全 0 违例，`test_moli_layout_integration.cp` **6/6 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-grid/grid-items/` 从 `52/173` 暴涨至 **101/173 PASS（58.4%，242/400 子测，+49 文件）**；`/css/css-grid/grid-model/` 升至 **39/55 PASS（70.9%，101/162 子测）**。
   - ReleaseFast 摸底：`/css/css-contain/` **66/69 PASS (95.7%, 77/80)**、`/css/css-conditional/` **80/135 PASS (59.3%, 1,754/1,835 = 95.6%)**、`/css/css-syntax/` **11/24 PASS (45.8%, 206/233)**。
+
+- **[2026-12-05 Phase 1135]** `/css/css-conditional/` **102/135 (+22)** + `/css/css-contain/` **68/69 (98.6%)** + `/css/css-syntax/` **14/24 (+3)**：
+  - `src/css/cascade.cp`：重构 `@supports` 三态求值器（`True`/`False`/`Invalid`）、`selector()` 非宽容与命名空间前缀校验、`@media` 可选空白与嵌套规则递归展开、`container-type`/`name` 全局关键字重置（`cpc brief` 0 违例，`test_css_counters_and_list_style.cp` **6/6 PASS**）；`/css/css-conditional/` 从 `80/135` 跃升至 **102/135 PASS（75.6%，1,775/1,835 子测，+22/+24）**。
+  - `src/js/shim/{selector,cssom}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`preprocessCssInput`（`\u0000 -> \uFFFD`）、选择器 EOF 自动闭合与 `@keyframes` `CSS.escape` 序列化（`test_js_dom.cp` **9/9 PASS**）；`/css/css-syntax/` 升至 **14/24 PASS（219/233）**、`/css/css-contain/` 升至 **68/69 PASS（98.6%，77/78）**。

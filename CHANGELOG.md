@@ -5600,3 +5600,7 @@
 ## [Phase 1134] Grid order/z-index/固有尺寸纯 CP 下沉 (grid-items 101/173, grid-model 39/55) + contain/conditional/syntax 摸底
 - `src/css/cascade.cp`, `src/layout/{moli_adapter,taffy_driver}.cp`, `src/render/painter.cp`, `test/unit/layout/test_moli_layout_integration.cp`: `order` 排序、`z-index` 叠放、百分比 `gap` 与 `min-content`/`max-height`（`grid-items` **101/173 (+49)**、`grid-model` **39/55**）。
 - ReleaseFast 摸底：`/css/css-contain/` **66/69 (95.7%)**、`/css/css-conditional/` **80/135 (59.3%)**、`/css/css-syntax/` **11/24 (45.8%)**。
+
+## [Phase 1135] css-conditional 102/135 (+22) + css-contain 68/69 (98.6%) + css-syntax 14/24 (+3)
+- `src/css/cascade.cp`: `@supports` 三态求值/`selector()` 校验/`@media` 空白与嵌套规则展开（`/css/css-conditional/` **102/135 (1,775/1,835, +22)**）。
+- `src/js/shim/{selector,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `\u0000 -> \uFFFD`、EOF 自动闭合与 `@keyframes` 转义（`/css/css-syntax/` **14/24**、`/css/css-contain/` **68/69 (98.6%)**）。

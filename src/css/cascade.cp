@@ -7423,7 +7423,15 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "container-type")) {
-            if (ct := ContainerType.parse(val)) {
+            const cvt = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(cvt, "initial") ||
+                std.ascii.eqlIgnoreCase(cvt, "unset") ||
+                std.ascii.eqlIgnoreCase(cvt, "revert"))
+            {
+                if (_.tryClaimSlot(PROP_CONTAINER_TYPE, weight)) {
+                    _.container_type = ContainerType.Normal;
+                }
+            } else if (ct := ContainerType.parse(cvt)) {
                 if (_.tryClaimSlot(PROP_CONTAINER_TYPE, weight)) {
                     _.container_type = ct;
                 }
@@ -7432,10 +7440,17 @@ pub struct ComputedStyle {
         }
         if (std.ascii.eqlIgnoreCase(name, "container-name")) {
             const cn = std.mem.trim(u8, val, " \t\r\n");
-            if (_.tryClaimSlot(PROP_CONTAINER_NAME, weight)) {
-                if (cn.len == 0 || std.ascii.eqlIgnoreCase(cn, "none")) {
+            if (cn.len == 0 ||
+                std.ascii.eqlIgnoreCase(cn, "none") ||
+                std.ascii.eqlIgnoreCase(cn, "initial") ||
+                std.ascii.eqlIgnoreCase(cn, "unset") ||
+                std.ascii.eqlIgnoreCase(cn, "revert"))
+            {
+                if (_.tryClaimSlot(PROP_CONTAINER_NAME, weight)) {
                     _.container_name_len = 0;
-                } else {
+                }
+            } else if (!std.ascii.eqlIgnoreCase(cn, "inherit")) {
+                if (_.tryClaimSlot(PROP_CONTAINER_NAME, weight)) {
                     const clen = @min(cn.len, _.container_name_buf.len);
                     @memcpy(_.container_name_buf[0..clen], cn[0..clen]);
                     _.container_name_len = clen;
@@ -7449,7 +7464,12 @@ pub struct ComputedStyle {
                 const name_part = std.mem.trim(u8, cv[0..slash], " \t\r\n");
                 const type_part = std.mem.trim(u8, cv[slash + 1 ..], " \t\r\n");
                 if (_.tryClaimSlot(PROP_CONTAINER_NAME, weight)) {
-                    if (name_part.len == 0 || std.ascii.eqlIgnoreCase(name_part, "none")) {
+                    if (name_part.len == 0 ||
+                        std.ascii.eqlIgnoreCase(name_part, "none") ||
+                        std.ascii.eqlIgnoreCase(name_part, "initial") ||
+                        std.ascii.eqlIgnoreCase(name_part, "unset") ||
+                        std.ascii.eqlIgnoreCase(name_part, "revert"))
+                    {
                         _.container_name_len = 0;
                     } else {
                         const clen = @min(name_part.len, _.container_name_buf.len);
@@ -7457,14 +7477,26 @@ pub struct ComputedStyle {
                         _.container_name_len = clen;
                     }
                 }
-                if (ct := ContainerType.parse(type_part)) {
+                if (std.ascii.eqlIgnoreCase(type_part, "initial") ||
+                    std.ascii.eqlIgnoreCase(type_part, "unset") ||
+                    std.ascii.eqlIgnoreCase(type_part, "revert"))
+                {
+                    if (_.tryClaimSlot(PROP_CONTAINER_TYPE, weight)) {
+                        _.container_type = ContainerType.Normal;
+                    }
+                } else if (ct := ContainerType.parse(type_part)) {
                     if (_.tryClaimSlot(PROP_CONTAINER_TYPE, weight)) {
                         _.container_type = ct;
                     }
                 }
             } else {
                 if (_.tryClaimSlot(PROP_CONTAINER_NAME, weight)) {
-                    if (cv.len == 0 || std.ascii.eqlIgnoreCase(cv, "none")) {
+                    if (cv.len == 0 ||
+                        std.ascii.eqlIgnoreCase(cv, "none") ||
+                        std.ascii.eqlIgnoreCase(cv, "initial") ||
+                        std.ascii.eqlIgnoreCase(cv, "unset") ||
+                        std.ascii.eqlIgnoreCase(cv, "revert"))
+                    {
                         _.container_name_len = 0;
                     } else {
                         const clen = @min(cv.len, _.container_name_buf.len);
@@ -8350,6 +8382,566 @@ pub struct CssCounterStyleRule {
     }
 }
 
+pub enum SupportsEvalState: u8 {
+    True = 0,
+    False = 1,
+    Invalid = 2,
+}
+
+fn cssIsWs(c: u8): bool {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+fn cssSkipWs(s: []const u8, pos: *usize) {
+    while (pos.* < s.len && cssIsWs(s[pos.*])) : (pos.* += 1) {}
+}
+
+fn cssIsIdentChar(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_' || c >= 0x80;
+}
+
+fn cssIsValidPropIdent(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (!cssIsIdentChar(s[i])) return false;
+    }
+    return true;
+}
+
+fn cssFindMatchingParen(s: []const u8, open_idx: usize): usize? {
+    if (open_idx >= s.len || s[open_idx] != '(') return null;
+    let depth: usize = 0;
+    let in_quote: u8 = 0;
+    let i = open_idx;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (in_quote != 0) {
+            if (c == '\\' && i + 1 < s.len) {
+                i += 1;
+                continue;
+            }
+            if (c == in_quote) in_quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            in_quote = c;
+        } else if (c == '(') {
+            depth += 1;
+        } else if (c == ')') {
+            if (depth == 0) return null;
+            depth -= 1;
+            if (depth == 0) return i;
+        }
+    }
+    return null;
+}
+
+fn cssFindTopLevelColon(s: []const u8): usize? {
+    let p_depth: usize = 0;
+    let b_depth: usize = 0;
+    let in_quote: u8 = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (in_quote != 0) {
+            if (c == '\\' && i + 1 < s.len) {
+                i += 1;
+                continue;
+            }
+            if (c == in_quote) in_quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            in_quote = c;
+        } else if (c == '(') {
+            p_depth += 1;
+        } else if (c == ')' && p_depth > 0) {
+            p_depth -= 1;
+        } else if (c == '[') {
+            b_depth += 1;
+        } else if (c == ']' && b_depth > 0) {
+            b_depth -= 1;
+        } else if (c == ':' && p_depth == 0 && b_depth == 0) {
+            return i;
+        }
+    }
+    return null;
+}
+
+fn cssConsumeSupportsKw(s: []const u8, pos: *usize, kw: []const u8): bool {
+    const start = pos.*;
+    if (start + kw.len > s.len) return false;
+    if (!std.ascii.eqlIgnoreCase(s[start .. start + kw.len], kw)) return false;
+    if (start + kw.len >= s.len) return false;
+    // CSS Conditional Rules: `not`, `and`, `or` must be followed by whitespace (never `(` or ident chars).
+    if (!cssIsWs(s[start + kw.len])) return false;
+    pos.* = start + kw.len;
+    return true;
+}
+
+fn cssStartsWithSupportsKw(s: []const u8, kw: []const u8): bool {
+    if (s.len <= kw.len) return false;
+    if (!std.ascii.eqlIgnoreCase(s[0..kw.len], kw)) return false;
+    return cssIsWs(s[kw.len]);
+}
+
+fn cssIsKnownCssProperty(name: []const u8): bool {
+    const known: []const []const u8 = [
+        "accent-color", "align-content", "align-items", "align-self", "all",
+        "animation", "animation-delay", "animation-direction", "animation-duration",
+        "animation-fill-mode", "animation-iteration-count", "animation-name",
+        "animation-play-state", "animation-timing-function", "appearance",
+        "aspect-ratio", "backdrop-filter", "backface-visibility", "background",
+        "background-attachment", "background-blend-mode", "background-clip",
+        "background-color", "background-image", "background-origin",
+        "background-position", "background-repeat", "background-size",
+        "block-size", "border", "border-block", "border-block-color",
+        "border-block-end", "border-block-start", "border-block-style",
+        "border-block-width", "border-bottom", "border-bottom-color",
+        "border-bottom-left-radius", "border-bottom-right-radius",
+        "border-bottom-style", "border-bottom-width", "border-collapse",
+        "border-color", "border-image", "border-inline", "border-inline-color",
+        "border-inline-end", "border-inline-start", "border-inline-style",
+        "border-inline-width", "border-left", "border-left-color",
+        "border-left-style", "border-left-width", "border-radius",
+        "border-right", "border-right-color", "border-right-style",
+        "border-right-width", "border-spacing", "border-style", "border-top",
+        "border-top-color", "border-top-left-radius", "border-top-right-radius",
+        "border-top-style", "border-top-width", "border-width", "bottom",
+        "box-decoration-break", "box-orient", "box-shadow", "box-sizing",
+        "break-after", "break-before", "break-inside", "caption-side",
+        "caret-color", "clear", "clip", "clip-path", "color", "color-scheme",
+        "column-count", "column-gap", "column-rule", "column-width", "columns",
+        "contain", "container", "container-name", "container-type", "content",
+        "content-visibility", "corner-shape", "counter-increment",
+        "counter-reset", "counter-set", "css-float", "cssfloat", "cursor",
+        "direction", "display", "empty-cells", "fill", "filter", "flex",
+        "flex-basis", "flex-direction", "flex-flow", "flex-grow",
+        "flex-shrink", "flex-wrap", "float", "font", "font-family",
+        "font-feature-settings", "font-size", "font-stretch", "font-style",
+        "font-variant", "font-weight", "gap", "grid", "grid-area",
+        "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column",
+        "grid-column-end", "grid-column-gap", "grid-column-start", "grid-gap",
+        "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start",
+        "grid-template", "grid-template-areas", "grid-template-columns",
+        "grid-template-rows", "height", "hyphens", "image-rendering",
+        "inline-size", "inset", "inset-block", "inset-block-end",
+        "inset-block-start", "inset-inline", "inset-inline-end",
+        "inset-inline-start", "isolation", "justify-content", "justify-items",
+        "justify-self", "left", "letter-spacing", "line-clamp", "line-height",
+        "list-style", "list-style-image", "list-style-position",
+        "list-style-type", "margin", "margin-block", "margin-block-end",
+        "margin-block-start", "margin-bottom", "margin-inline",
+        "margin-inline-end", "margin-inline-start", "margin-left",
+        "margin-right", "margin-top", "mask", "max-block-size", "max-height",
+        "max-inline-size", "max-width", "min-block-size", "min-height",
+        "min-inline-size", "min-width", "mix-blend-mode", "object-fit",
+        "object-position", "object-view-box", "opacity", "order", "orphans",
+        "outline", "outline-color", "outline-offset", "outline-style",
+        "outline-width", "overflow", "overflow-block", "overflow-inline",
+        "overflow-wrap", "overflow-x", "overflow-y", "padding", "padding-block",
+        "padding-block-end", "padding-block-start", "padding-bottom",
+        "padding-inline", "padding-inline-end", "padding-inline-start",
+        "padding-left", "padding-right", "padding-top", "page-break-after",
+        "page-break-before", "page-break-inside", "perspective", "place-content",
+        "place-items", "place-self", "pointer-events", "position", "quotes",
+        "resize", "right", "rotate", "row-gap", "scale", "scroll-behavior",
+        "stroke", "stroke-width", "tab-size", "table-layout", "text-align",
+        "text-decoration", "text-decoration-color", "text-decoration-line",
+        "text-decoration-style", "text-decoration-thickness", "text-fill-color",
+        "text-indent", "text-overflow", "text-shadow", "text-transform",
+        "text-underline-offset", "top", "transform", "transform-origin",
+        "transform-style", "transition", "transition-delay",
+        "transition-duration", "transition-property",
+        "transition-timing-function", "translate", "unicode-bidi",
+        "user-select", "vertical-align", "visibility", "white-space", "widows",
+        "width", "will-change", "word-break", "word-spacing", "word-wrap",
+        "writing-mode", "z-index", "zoom",
+        "-webkit-align-items", "-webkit-appearance", "-webkit-background-clip",
+        "-webkit-border-radius", "-webkit-box-orient", "-webkit-box-sizing",
+        "-webkit-flex", "-webkit-flex-basis", "-webkit-flex-direction",
+        "-webkit-flex-grow", "-webkit-flex-shrink", "-webkit-flex-wrap",
+        "-webkit-justify-content", "-webkit-line-clamp", "-webkit-opacity",
+        "-webkit-text-fill-color", "-webkit-transform", "-webkit-user-select",
+    ];
+    for (p of known) {
+        if (std.ascii.eqlIgnoreCase(name, p)) return true;
+    }
+    return false;
+}
+
+fn cssIsKnownCssFunction(name: []const u8): bool {
+    const funcs: []const []const u8 = [
+        "abs", "acos", "anchor", "anchor-size", "asin", "atan", "atan2", "attr",
+        "blur", "brightness", "calc", "circle", "clamp", "color", "color-mix",
+        "conic-gradient", "contrast", "cos", "counter", "counters", "cross-fade",
+        "cubic-bezier", "drop-shadow", "ellipse", "env", "exp", "fit-content",
+        "format", "grayscale", "hsl", "hsla", "hue-rotate", "hwb", "hypot",
+        "image-set", "inset", "invert", "lab", "lch", "light-dark", "linear",
+        "linear-gradient", "local", "log", "matrix", "matrix3d", "max", "min",
+        "minmax", "mod", "oklab", "oklch", "opacity", "paint", "path",
+        "perspective", "polygon", "pow", "radial-gradient", "ray", "rect", "rem",
+        "repeat", "repeating-conic-gradient", "repeating-linear-gradient",
+        "repeating-radial-gradient", "rgb", "rgba", "rotate", "rotate3d",
+        "rotatex", "rotatey", "rotatez", "round", "saturate", "scale", "scale3d",
+        "scalex", "scaley", "scalez", "sepia", "shape", "sign", "sin", "skew",
+        "skewx", "skewy", "sqrt", "steps", "symbols", "tan", "translate",
+        "translate3d", "translatex", "translatey", "translatez", "url", "var",
+        "xywh",
+    ];
+    for (f of funcs) {
+        if (std.ascii.eqlIgnoreCase(name, f)) return true;
+    }
+    return false;
+}
+
+fn cssContainsNsPrefix(prefix: []const u8, ns_prefixes: []const []const u8): bool {
+    for (ns of ns_prefixes) {
+        if (std.mem.eql(u8, ns, prefix)) return true;
+    }
+    return false;
+}
+
+fn cssHasAttrWithUndeclaredNs(val: []const u8, ns_prefixes: []const []const u8): bool {
+    let i: usize = 0;
+    let in_quote: u8 = 0;
+    while (i < val.len) : (i += 1) {
+        const c = val[i];
+        if (in_quote != 0) {
+            if (c == '\\' && i + 1 < val.len) { i += 1; continue; }
+            if (c == in_quote) in_quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') { in_quote = c; continue; }
+        if (i + 5 <= val.len && std.ascii.startsWithIgnoreCase(val[i..], "attr(")) {
+            if (i == 0 || !cssIsIdentChar(val[i - 1])) {
+                if (close_p := cssFindMatchingParen(val, i + 4)) {
+                    const inner = std.mem.trim(u8, val[i + 5 .. close_p], " \t\r\n");
+                    if (bar := std.mem.indexOfScalar(u8, inner, '|')) {
+                        const pfx = std.mem.trim(u8, inner[0..bar], " \t\r\n");
+                        if (pfx.len > 0 && !std.mem.eql(u8, pfx, "*")) {
+                            if (!cssContainsNsPrefix(pfx, ns_prefixes)) return true;
+                        }
+                    }
+                    i = close_p;
+                    continue;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn cssHasInvalidValueTokens(val: []const u8): bool {
+    let p_depth: usize = 0;
+    let b_depth: usize = 0;
+    let in_quote: u8 = 0;
+    let i: usize = 0;
+    while (i < val.len) : (i += 1) {
+        const c = val[i];
+        if (in_quote != 0) {
+            if (c == '\\' && i + 1 < val.len) { i += 1; continue; }
+            if (c == in_quote) in_quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            in_quote = c;
+            continue;
+        }
+        if (c == '(') {
+            // Check function name immediately preceding `(`
+            if (i > 0 && cssIsIdentChar(val[i - 1])) {
+                let fn_start = i;
+                while (fn_start > 0 && cssIsIdentChar(val[fn_start - 1])) : (fn_start -= 1) {}
+                const fn_name = val[fn_start..i];
+                if (!cssIsKnownCssFunction(fn_name)) return true;
+            }
+            p_depth += 1;
+        } else if (c == ')') {
+            if (p_depth == 0) return true;
+            p_depth -= 1;
+        } else if (c == '[') {
+            b_depth += 1;
+        } else if (c == ']') {
+            if (b_depth == 0) return true;
+            b_depth -= 1;
+        } else if (p_depth == 0 && b_depth == 0) {
+            if (c == ':' || c == '!' || c == ';' || c == '{' || c == '}') return true;
+        }
+    }
+    return in_quote != 0 || p_depth != 0 || b_depth != 0;
+}
+
+fn cssEvalSupportsDecl(p_name: []const u8, p_val_raw: []const u8, ns_prefixes: []const []const u8): bool {
+    let p_val = std.mem.trim(u8, p_val_raw, " \t\r\n");
+    if (p_val.len >= 10 && std.ascii.endsWithIgnoreCase(p_val, "important")) {
+        if (bang := std.mem.lastIndexOfScalar(u8, p_val, '!')) {
+            const after_bang = std.mem.trim(u8, p_val[bang + 1 ..], " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(after_bang, "important")) {
+                p_val = std.mem.trim(u8, p_val[0..bang], " \t\r\n");
+            }
+        }
+    }
+    if (std.mem.eql(u8, p_name, "--")) return false;
+    if (std.mem.startsWith(u8, p_name, "--") && p_name.len > 2) {
+        return ComputedStyle.isValidDeclValueInner(p_val, true);
+    }
+    if (std.ascii.startsWithIgnoreCase(p_name, "var-") ||
+        std.ascii.eqlIgnoreCase(p_name, "user-modify") ||
+        std.ascii.eqlIgnoreCase(p_name, "-webkit-user-modify") ||
+        std.ascii.eqlIgnoreCase(p_name, "-moz-user-modify"))
+    {
+        return false;
+    }
+    if (p_val.len == 0) return false;
+    if (!cssIsKnownCssProperty(p_name)) return false;
+    if (cssHasInvalidValueTokens(p_val)) return false;
+    if (cssHasAttrWithUndeclaredNs(p_val, ns_prefixes)) return false;
+    return ComputedStyle.isValidCustomPropValue(p_val);
+}
+
+fn cssHasUndeclaredSelectorNs(sel: []const u8, ns_prefixes: []const []const u8): bool {
+    let in_quote: u8 = 0;
+    let b_depth: usize = 0;
+    let i: usize = 0;
+    while (i < sel.len) : (i += 1) {
+        const c = sel[i];
+        if (in_quote != 0) {
+            if (c == '\\' && i + 1 < sel.len) { i += 1; continue; }
+            if (c == in_quote) in_quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') { in_quote = c; continue; }
+        if (c == '[') { b_depth += 1; continue; }
+        if (c == ']' && b_depth > 0) { b_depth -= 1; continue; }
+        if (b_depth > 0) continue;
+        if (c == '|') {
+            if (i + 1 < sel.len && (sel[i + 1] == '=' || sel[i + 1] == '|')) {
+                i += 1;
+                continue;
+            }
+            if (i > 0 && cssIsIdentChar(sel[i - 1])) {
+                let p_start = i;
+                while (p_start > 0 && cssIsIdentChar(sel[p_start - 1])) : (p_start -= 1) {}
+                const pfx = sel[p_start..i];
+                if (!std.mem.eql(u8, pfx, "*")) {
+                    if (!cssContainsNsPrefix(pfx, ns_prefixes)) return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn cssIsKnownPseudoElement(name: []const u8): bool {
+    const list: []const []const u8 = [
+        "before", "after", "first-line", "first-letter", "marker",
+        "selection", "placeholder", "backdrop", "file-selector-button",
+        "part", "slotted", "details-content",
+    ];
+    for (p of list) {
+        if (std.ascii.eqlIgnoreCase(name, p)) return true;
+    }
+    return false;
+}
+
+fn cssIsKnownPseudoClass(name: []const u8): bool {
+    const list: []const []const u8 = [
+        "hover", "active", "focus", "focus-within", "focus-visible",
+        "visited", "link", "any-link", "target", "root", "empty",
+        "first-child", "last-child", "only-child", "first-of-type",
+        "last-of-type", "only-of-type", "nth-child", "nth-last-child",
+        "nth-of-type", "nth-last-of-type", "not", "is", "where", "has",
+        "lang", "dir", "enabled", "disabled", "checked", "indeterminate",
+        "default", "valid", "invalid", "in-range", "out-of-range",
+        "required", "optional", "read-only", "read-write",
+        "placeholder-shown", "autofill", "defined", "scope", "host",
+        "host-context", "fullscreen", "modal", "open", "popover-open",
+        "user-valid", "user-invalid", "before", "after", "first-line",
+        "first-letter",
+    ];
+    for (p of list) {
+        if (std.ascii.eqlIgnoreCase(name, p)) return true;
+    }
+    return false;
+}
+
+fn cssValidateSupportsSelector(sel_in: []const u8, ns_prefixes: []const []const u8): bool {
+    const sel = std.mem.trim(u8, sel_in, " \t\r\n");
+    if (sel.len == 0) return false;
+    if (cssHasUndeclaredSelectorNs(sel, ns_prefixes)) return false;
+
+    let p_depth: usize = 0;
+    let b_depth: usize = 0;
+    let in_quote: u8 = 0;
+    let i: usize = 0;
+    while (i < sel.len) : (i += 1) {
+        const c = sel[i];
+        if (in_quote != 0) {
+            if (c == '\\' && i + 1 < sel.len) { i += 1; continue; }
+            if (c == in_quote) in_quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') { in_quote = c; continue; }
+        if (c == '(') { p_depth += 1; continue; }
+        if (c == ')') {
+            if (p_depth == 0) return false;
+            p_depth -= 1;
+            continue;
+        }
+        if (c == '[') { b_depth += 1; continue; }
+        if (c == ']') {
+            if (b_depth == 0) return false;
+            b_depth -= 1;
+            continue;
+        }
+        if (c == ',' && p_depth == 0 && b_depth == 0) return false;
+        if (c == ':' && b_depth == 0) {
+            let is_elem = false;
+            let name_start = i + 1;
+            if (name_start < sel.len && sel[name_start] == ':') {
+                is_elem = true;
+                name_start += 1;
+            }
+            let name_end = name_start;
+            while (name_end < sel.len && cssIsIdentChar(sel[name_end])) : (name_end += 1) {}
+            if (name_end == name_start) return false;
+            const pname = sel[name_start..name_end];
+            if (is_elem) {
+                if (!cssIsKnownPseudoElement(pname)) return false;
+            } else {
+                if (!cssIsKnownPseudoClass(pname)) return false;
+            }
+            i = name_end - 1;
+        }
+    }
+    if (in_quote != 0 || p_depth != 0 || b_depth != 0) return false;
+    return SelectorList.parse(sel).count == 1;
+}
+
+fn cssEvalSupportsInParens(s: []const u8, pos: *usize, ns_prefixes: []const []const u8): SupportsEvalState {
+    cssSkipWs(s, pos);
+    if (pos.* >= s.len) return SupportsEvalState.Invalid;
+
+    // `selector(...)`
+    if (pos.* + 9 <= s.len && std.ascii.startsWithIgnoreCase(s[pos.*..], "selector(")) {
+        const open_p = pos.* + 8;
+        const close_p = cssFindMatchingParen(s, open_p) ?? return SupportsEvalState.Invalid;
+        const inner = std.mem.trim(u8, s[open_p + 1 .. close_p], " \t\r\n");
+        pos.* = close_p + 1;
+        if (inner.len == 0) return SupportsEvalState.Invalid;
+        return if (cssValidateSupportsSelector(inner, ns_prefixes)) SupportsEvalState.True else SupportsEvalState.False;
+    }
+
+    // `(` ... `)`
+    if (s[pos.*] == '(') {
+        const open_p = pos.*;
+        const close_p = cssFindMatchingParen(s, open_p) ?? return SupportsEvalState.Invalid;
+        const inner = std.mem.trim(u8, s[open_p + 1 .. close_p], " \t\r\n");
+        pos.* = close_p + 1;
+        if (inner.len == 0) return SupportsEvalState.Invalid;
+
+        // Nested supports-condition: `(not ...)`, `((...) ...)`, `(selector(...) ...)`
+        if (cssStartsWithSupportsKw(inner, "not") || inner[0] == '(' ||
+            (inner.len >= 9 && std.ascii.startsWithIgnoreCase(inner, "selector(")))
+        {
+            let sub_pos: usize = 0;
+            const sub_res = cssEvalSupportsCond(inner, &sub_pos, ns_prefixes);
+            cssSkipWs(inner, &sub_pos);
+            if (sub_res != SupportsEvalState.Invalid && sub_pos == inner.len) {
+                return sub_res;
+            }
+            return SupportsEvalState.Invalid;
+        }
+
+        // Declaration: `(prop: value)`
+        if (colon := cssFindTopLevelColon(inner)) {
+            const prop = std.mem.trim(u8, inner[0..colon], " \t\r\n");
+            const raw_val = inner[colon + 1 ..];
+            if (cssIsValidPropIdent(prop)) {
+                return if (cssEvalSupportsDecl(prop, raw_val, ns_prefixes)) SupportsEvalState.True else SupportsEvalState.False;
+            }
+        }
+
+        // General-enclosed `(...)`: valid syntax, evaluates to false unless it contains illegal top-level tokens
+        return SupportsEvalState.False;
+    }
+
+    // General-enclosed function `ident(...)` (including `not(...)` / `or(...)` / `and(...)`)
+    const ident_start = pos.*;
+    while (pos.* < s.len && cssIsIdentChar(s[pos.*])) : (pos.* += 1) {}
+    if (pos.* > ident_start && pos.* < s.len && s[pos.*] == '(') {
+        const close_p = cssFindMatchingParen(s, pos.*) ?? return SupportsEvalState.Invalid;
+        pos.* = close_p + 1;
+        return SupportsEvalState.False;
+    }
+
+    return SupportsEvalState.Invalid;
+}
+
+fn cssEvalSupportsCond(s: []const u8, pos: *usize, ns_prefixes: []const []const u8): SupportsEvalState {
+    cssSkipWs(s, pos);
+    if (cssConsumeSupportsKw(s, pos, "not")) {
+        cssSkipWs(s, pos);
+        const child = cssEvalSupportsInParens(s, pos, ns_prefixes);
+        return switch (child) {
+            .True => SupportsEvalState.False,
+            .False => SupportsEvalState.True,
+            .Invalid => SupportsEvalState.Invalid,
+        };
+    }
+
+    const first = cssEvalSupportsInParens(s, pos, ns_prefixes);
+    if (first == SupportsEvalState.Invalid) return SupportsEvalState.Invalid;
+
+    let op: u8 = 0; // 0=none, 1=and, 2=or
+    let acc: bool = (first == SupportsEvalState.True);
+
+    while (true) {
+        const saved = pos.*;
+        cssSkipWs(s, pos);
+        let cur_op: u8 = 0;
+        if (cssConsumeSupportsKw(s, pos, "and")) {
+            cur_op = 1;
+        } else if (cssConsumeSupportsKw(s, pos, "or")) {
+            cur_op = 2;
+        } else {
+            pos.* = saved;
+            break;
+        }
+        if (op != 0 && op != cur_op) return SupportsEvalState.Invalid;
+        op = cur_op;
+        cssSkipWs(s, pos);
+        const rhs = cssEvalSupportsInParens(s, pos, ns_prefixes);
+        if (rhs == SupportsEvalState.Invalid) return SupportsEvalState.Invalid;
+        const rhs_b = (rhs == SupportsEvalState.True);
+        if (op == 1) {
+            acc = acc && rhs_b;
+        } else {
+            acc = acc || rhs_b;
+        }
+    }
+
+    return if (acc) SupportsEvalState.True else SupportsEvalState.False;
+}
+
+fn cssEvalSupports(cond_raw: []const u8, ns_prefixes: []const []const u8): bool {
+    let s = std.mem.trim(u8, cond_raw, " \t\r\n");
+    if (s.len >= 9 && std.ascii.startsWithIgnoreCase(s, "@supports")) {
+        if (s.len == 9 || cssIsWs(s[9]) || s[9] == '(') {
+            s = std.mem.trim(u8, s[9..], " \t\r\n");
+        }
+    }
+    if (s.len == 0) return false;
+    let pos: usize = 0;
+    const res = cssEvalSupportsCond(s, &pos, ns_prefixes);
+    cssSkipWs(s, &pos);
+    if (res == SupportsEvalState.Invalid || pos != s.len) return false;
+    return res == SupportsEvalState.True;
+}
+
 pub const MAX_SHEET_RULES: usize = 256;
 
 pub struct StyleSheet {
@@ -8393,46 +8985,129 @@ pub struct StyleSheet {
     }
 
     static fn supportsDeclPredicate(p_name: []const u8, p_val_raw: []const u8): bool {
-        let p_val = std.mem.trim(u8, p_val_raw, " \t\r\n");
-        if (p_val.len >= 10 && std.ascii.endsWithIgnoreCase(p_val, "important")) {
-            if (bang := std.mem.lastIndexOfScalar(u8, p_val, '!')) {
-                const after_bang = std.mem.trim(u8, p_val[bang + 1 ..], " \t\r\n");
-                if (std.ascii.eqlIgnoreCase(after_bang, "important")) {
-                    p_val = std.mem.trim(u8, p_val[0..bang], " \t\r\n");
-                }
-            }
-        }
-        if (std.mem.eql(u8, p_name, "--")) return false;
-        if (std.mem.startsWith(u8, p_name, "--") && p_name.len > 2) {
-            return ComputedStyle.isValidDeclValueInner(p_val, true);
-        }
-        if (std.ascii.startsWithIgnoreCase(p_name, "var-") ||
-            std.ascii.eqlIgnoreCase(p_name, "user-modify") ||
-            std.ascii.eqlIgnoreCase(p_name, "-webkit-user-modify") ||
-            std.ascii.eqlIgnoreCase(p_name, "-moz-user-modify")) {
-            return false;
-        }
-        if (p_val.len == 0) return false;
-        return ComputedStyle.isValidCustomPropValue(p_val);
+        let empty_ns: [0][]const u8 = [];
+        return cssEvalSupportsDecl(p_name, p_val_raw, empty_ns[0..0]);
     }
 
     static fn supportsSelPredicate(sel_in: []const u8): bool {
-        return SelectorList.parse(sel_in).count > 0;
+        let empty_ns: [0][]const u8 = [];
+        return cssValidateSupportsSelector(sel_in, empty_ns[0..0]);
     }
 
     static fn evalSupportsCondition(cond_raw: []const u8): bool {
-        let s = std.mem.trim(u8, cond_raw, " \t\r\n");
-        if (s.len >= 9 && std.ascii.startsWithIgnoreCase(s, "@supports")) {
-            s = std.mem.trim(u8, s[9..], " \t\r\n");
+        let empty_ns: [0][]const u8 = [];
+        return cssEvalSupports(cond_raw, empty_ns[0..0]);
+    }
+
+    static fn evalSupportsConditionWithNs(cond_raw: []const u8, ns_prefixes: []const []const u8): bool {
+        return cssEvalSupports(cond_raw, ns_prefixes);
+    }
+
+    static fn evalMediaPrelude(r: *const CssRule, viewport_w: f32, is_dark: bool): bool {
+        let cond = std.mem.trim(u8, r.prelude, " \t\r\n");
+        if (cond.len >= 6 && std.ascii.startsWithIgnoreCase(cond, "@media")) {
+            if (cond.len == 6 || cssIsWs(cond[6]) || cond[6] == '(') {
+                cond = std.mem.trim(u8, cond[6..], " \t\r\n");
+            }
         }
-        if (s.len == 0) return false;
-        if (tree := SupportsTree.parse(s)) {
-            return tree.eval(StyleSheet.supportsDeclPredicate, StyleSheet.supportsSelPredicate);
+        if (cond.len == 0) return true;
+        if (mql := MediaQueryList.parse(cond) catch null) {
+            const env = MediaEnv {
+                media_type: MediaType.screen,
+                width: @as(f64, viewport_w),
+                height: 720.0,
+                color_scheme: if (is_dark) .dark else .light,
+            };
+            return mql.evaluate(env);
+        }
+        if (std.mem.indexOf(u8, cond, "aspect-ratio") != null ||
+            std.mem.indexOf(u8, cond, "device-pixel-ratio") != null ||
+            std.mem.indexOf(u8, cond, "resolution") != null)
+        {
+            return r.media.matches(@as(f64, viewport_w), is_dark);
         }
         return false;
     }
 
-    static fn appendNestedRules(sheet: *StyleSheet, nested_body: []const u8) {
+    static fn parseNamespacePrefix(prelude: []const u8): ([]const u8)? {
+        const s = std.mem.trim(u8, prelude, " \t\r\n");
+        if (s.len == 0) return null;
+        if (s[0] == '"' || s[0] == '\'') return null;
+        if (s.len >= 4 && std.ascii.startsWithIgnoreCase(s, "url(")) return null;
+        let i: usize = 0;
+        while (i < s.len && cssIsIdentChar(s[i])) : (i += 1) {}
+        if (i == 0 || i >= s.len || !cssIsWs(s[i])) return null;
+        return s[0..i];
+    }
+
+    static fn appendNestedStyleConditionals(
+        sheet: *StyleSheet,
+        parent_sel: []const u8,
+        nested_body: []const u8,
+        ns_prefixes: []const []const u8,
+        viewport_w: f32,
+        is_dark: bool,
+    ) {
+        if (std.mem.indexOfScalar(u8, nested_body, '@') == null) return;
+        const nested_opt = std.heap.page_allocator.alloc(CssRule, 32) catch null;
+        if (nested_opt == null) return;
+        let nested_rules = nested_opt.?;
+        defer std.heap.page_allocator.free(nested_rules);
+        let ni: usize = 0;
+        while (ni < 32) : (ni += 1) {
+            nested_rules[ni] = CssRule{};
+        }
+        const n_cnt = CssStylesheetParser.parseStylesheet(nested_body, nested_rules);
+        let j: usize = 0;
+        while (j < n_cnt) : (j += 1) {
+            const nr = &nested_rules[j];
+            let matched = false;
+            if (nr.kind == CssRuleKind.Supports) {
+                matched = StyleSheet.evalSupportsConditionWithNs(nr.prelude, ns_prefixes);
+            } else if (nr.kind == CssRuleKind.Media) {
+                matched = StyleSheet.evalMediaPrelude(nr, viewport_w, is_dark);
+            }
+            if (matched && sheet.rule_count < MAX_SHEET_RULES) {
+                let synth_buf: [2048]u8 = [0; 2048];
+                if (parent_sel.len + nr.nested_body.len + 4 <= synth_buf.len) {
+                    let pos: usize = 0;
+                    @memcpy(synth_buf[pos .. pos + parent_sel.len], parent_sel);
+                    pos += parent_sel.len;
+                    synth_buf[pos] = '{';
+                    pos += 1;
+                    @memcpy(synth_buf[pos .. pos + nr.nested_body.len], nr.nested_body);
+                    pos += nr.nested_body.len;
+                    synth_buf[pos] = '}';
+                    pos += 1;
+                    if (sr := CssStylesheetParser.parseRule(synth_buf[0..pos])) {
+                        StyleSheet.appendStyleRule(sheet, &sr);
+                    }
+                }
+            }
+        }
+    }
+
+    static fn appendStyleRuleWithNs(
+        sheet: *StyleSheet,
+        r: *const CssRule,
+        ns_prefixes: []const []const u8,
+        viewport_w: f32,
+        is_dark: bool,
+    ) {
+        if (cssHasUndeclaredSelectorNs(r.prelude, ns_prefixes)) return;
+        StyleSheet.appendStyleRule(sheet, r);
+        StyleSheet.appendNestedStyleConditionals(sheet, r.prelude, r.nested_body, ns_prefixes, viewport_w, is_dark);
+    }
+
+    static fn appendNestedRulesWithNs(
+        sheet: *StyleSheet,
+        nested_body: []const u8,
+        ns_prefixes: []const []const u8,
+        viewport_w: f32,
+        is_dark: bool,
+        depth: u8,
+    ) {
+        if (depth >= 16) return;
         const nested_opt = std.heap.page_allocator.alloc(CssRule, 32) catch null;
         if (nested_opt != null) {
             let nested_rules = nested_opt.?;
@@ -8444,21 +9119,42 @@ pub struct StyleSheet {
             const n_cnt = CssStylesheetParser.parseStylesheet(nested_body, nested_rules);
             let j: usize = 0;
             while (j < n_cnt) : (j += 1) {
-                if (nested_rules[j].kind == CssRuleKind.Style && sheet.rule_count < MAX_SHEET_RULES) {
-                    StyleSheet.appendStyleRule(sheet, &nested_rules[j]);
-                } else if (nested_rules[j].kind == CssRuleKind.FontFace && sheet.font_face_count < 16) {
-                    if (ff := CssFontFaceRule.parseBlock(nested_rules[j].nested_body)) {
+                const nr = &nested_rules[j];
+                if (nr.kind == CssRuleKind.Style && sheet.rule_count < MAX_SHEET_RULES) {
+                    StyleSheet.appendStyleRuleWithNs(sheet, nr, ns_prefixes, viewport_w, is_dark);
+                } else if (nr.kind == CssRuleKind.Media) {
+                    if (StyleSheet.evalMediaPrelude(nr, viewport_w, is_dark)) {
+                        StyleSheet.appendNestedRulesWithNs(sheet, nr.nested_body, ns_prefixes, viewport_w, is_dark, depth + 1);
+                    }
+                } else if (nr.kind == CssRuleKind.Supports) {
+                    if (StyleSheet.evalSupportsConditionWithNs(nr.prelude, ns_prefixes)) {
+                        StyleSheet.appendNestedRulesWithNs(sheet, nr.nested_body, ns_prefixes, viewport_w, is_dark, depth + 1);
+                    }
+                } else if (nr.kind == CssRuleKind.Container && sheet.container_rule_count < 8) {
+                    StyleSheet.appendContainerRule(sheet, nr);
+                } else if (nr.kind == CssRuleKind.Page) {
+                    let pi: usize = 0;
+                    while (pi < nr.prop_count) : (pi += 1) {
+                        sheet.page_margin.applyDecl(&nr.properties[pi]);
+                    }
+                } else if (nr.kind == CssRuleKind.FontFace && sheet.font_face_count < 16) {
+                    if (ff := CssFontFaceRule.parseBlock(nr.nested_body)) {
                         sheet.font_faces[sheet.font_face_count] = ff;
                         sheet.font_face_count += 1;
                     }
-                } else if (nested_rules[j].kind == CssRuleKind.Unknown && sheet.counter_style_count < 16) {
-                    if (cs_rule := CssCounterStyleRule.parse(nested_rules[j].prelude, nested_rules[j].nested_body)) {
+                } else if (nr.kind == CssRuleKind.Unknown && sheet.counter_style_count < 16) {
+                    if (cs_rule := CssCounterStyleRule.parse(nr.prelude, nr.nested_body)) {
                         sheet.counter_styles[sheet.counter_style_count] = cs_rule;
                         sheet.counter_style_count += 1;
                     }
                 }
             }
         }
+    }
+
+    static fn appendNestedRules(sheet: *StyleSheet, nested_body: []const u8) {
+        let empty_ns: [0][]const u8 = [];
+        StyleSheet.appendNestedRulesWithNs(sheet, nested_body, empty_ns[0..0], 1280.0, false, 0);
     }
 
     static fn parseInto(sheet: *StyleSheet, css_text: []const u8, viewport_w: f32, is_dark: bool) {
@@ -8477,12 +9173,31 @@ pub struct StyleSheet {
         }
         const parsed_count = CssStylesheetParser.parseStylesheet(css_text, raw_rules);
 
+        let ns_buf: [32][]const u8 = [""; 32];
+        let ns_count: usize = 0;
+        let seen_other_rule = false;
+
         let i: usize = 0;
         while (i < parsed_count) : (i += 1) {
             const r = &raw_rules[i];
+            if (r.kind == CssRuleKind.Import) {
+                continue;
+            }
+            if (r.kind == CssRuleKind.Namespace) {
+                if (!seen_other_rule && ns_count < 32) {
+                    if (pfx := StyleSheet.parseNamespacePrefix(r.prelude)) {
+                        ns_buf[ns_count] = pfx;
+                        ns_count += 1;
+                    }
+                }
+                continue;
+            }
+            seen_other_rule = true;
+            const ns_slice = ns_buf[0..ns_count];
+
             if (r.kind == CssRuleKind.Style) {
                 if (sheet.rule_count < MAX_SHEET_RULES) {
-                    StyleSheet.appendStyleRule(sheet, r);
+                    StyleSheet.appendStyleRuleWithNs(sheet, r, ns_slice, viewport_w, is_dark);
                 }
             } else if (r.kind == CssRuleKind.Page) {
                 let pi: usize = 0;
@@ -8497,28 +9212,12 @@ pub struct StyleSheet {
                     }
                 }
             } else if (r.kind == CssRuleKind.Media) {
-                let media_matched = false;
-                if (std.mem.trim(u8, r.prelude, " \t\r\n").len == 0) {
-                    media_matched = true;
-                } else if (mql := MediaQueryList.parse(r.prelude) catch null) {
-                    const env = MediaEnv {
-                        media_type: MediaType.screen,
-                        width: @as(f64, viewport_w),
-                        height: 720.0,
-                        color_scheme: if (is_dark) .dark else .light,
-                    };
-                    media_matched = mql.evaluate(env);
-                } else if (std.mem.indexOf(u8, r.prelude, "aspect-ratio") != null ||
-                    std.mem.indexOf(u8, r.prelude, "device-pixel-ratio") != null ||
-                    std.mem.indexOf(u8, r.prelude, "resolution") != null) {
-                    media_matched = r.media.matches(@as(f64, viewport_w), is_dark);
-                }
-                if (media_matched) {
-                    StyleSheet.appendNestedRules(sheet, r.nested_body);
+                if (StyleSheet.evalMediaPrelude(r, viewport_w, is_dark)) {
+                    StyleSheet.appendNestedRulesWithNs(sheet, r.nested_body, ns_slice, viewport_w, is_dark, 0);
                 }
             } else if (r.kind == CssRuleKind.Supports) {
-                if (StyleSheet.evalSupportsCondition(r.prelude)) {
-                    StyleSheet.appendNestedRules(sheet, r.nested_body);
+                if (StyleSheet.evalSupportsConditionWithNs(r.prelude, ns_slice)) {
+                    StyleSheet.appendNestedRulesWithNs(sheet, r.nested_body, ns_slice, viewport_w, is_dark, 0);
                 }
             } else if (r.kind == CssRuleKind.Container && sheet.container_rule_count < 8) {
                 StyleSheet.appendContainerRule(sheet, r);
