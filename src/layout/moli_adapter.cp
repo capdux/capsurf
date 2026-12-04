@@ -40,7 +40,14 @@ import {
     LayoutRect,
     NULL_DOM_NODE,
 } from "./layout_model.cp";
-import { computeMoliLayoutWithGridTracks, MoliGridItemPlacement, MoliGridUsedTracks, MoliIntrinsicKind } from "./taffy_driver.cp";
+import {
+    computeMoliLayoutWithGridTracks,
+    MoliGridItemPlacement,
+    MoliGridUsedTracks,
+    MoliIntrinsicKind,
+    MoliAlignKind,
+    MoliContentAlignKind,
+} from "./taffy_driver.cp";
 
 // ============================================================================
 // Projected Box Model Output
@@ -293,6 +300,51 @@ fn ma_mapVerticalAlign(va: VerticalAlignKind): stylo.VerticalAlignKind {
     if (va == VerticalAlignKind.Sub) return stylo.VerticalAlignKind.Sub;
     if (va == VerticalAlignKind.Length || va == VerticalAlignKind.Percent) return stylo.VerticalAlignKind.Length;
     return stylo.VerticalAlignKind.Baseline;
+}
+
+fn ma_stripSafePrefix(raw: []const u8): []const u8 {
+    let s = std.mem.trim(u8, raw, " \t\r\n");
+    if (std.ascii.startsWithIgnoreCase(s, "safe ")) {
+        s = std.mem.trim(u8, s[5..], " \t\r\n");
+    } else if (std.ascii.startsWithIgnoreCase(s, "unsafe ")) {
+        s = std.mem.trim(u8, s[7..], " \t\r\n");
+    }
+    return s;
+}
+
+fn ma_parseAlignKind(raw: []const u8): MoliAlignKind {
+    const s = ma_stripSafePrefix(raw);
+    if (s.len == 0 || std.ascii.eqlIgnoreCase(s, "auto")) return .Auto;
+    if (std.ascii.eqlIgnoreCase(s, "normal")) return .Normal;
+    if (std.ascii.eqlIgnoreCase(s, "stretch")) return .Stretch;
+    if (std.ascii.eqlIgnoreCase(s, "start")) return .Start;
+    if (std.ascii.eqlIgnoreCase(s, "end")) return .End;
+    if (std.ascii.eqlIgnoreCase(s, "flex-start")) return .FlexStart;
+    if (std.ascii.eqlIgnoreCase(s, "flex-end")) return .FlexEnd;
+    if (std.ascii.eqlIgnoreCase(s, "center")) return .Center;
+    if (std.ascii.eqlIgnoreCase(s, "baseline") || std.ascii.eqlIgnoreCase(s, "first baseline") || std.ascii.eqlIgnoreCase(s, "last baseline")) return .Baseline;
+    if (std.ascii.eqlIgnoreCase(s, "left")) return .Left;
+    if (std.ascii.eqlIgnoreCase(s, "right")) return .Right;
+    if (std.ascii.eqlIgnoreCase(s, "self-start")) return .SelfStart;
+    if (std.ascii.eqlIgnoreCase(s, "self-end")) return .SelfEnd;
+    return .Normal;
+}
+
+fn ma_parseContentAlignKind(raw: []const u8): MoliContentAlignKind {
+    const s = ma_stripSafePrefix(raw);
+    if (s.len == 0 || std.ascii.eqlIgnoreCase(s, "normal")) return .Normal;
+    if (std.ascii.eqlIgnoreCase(s, "stretch")) return .Stretch;
+    if (std.ascii.eqlIgnoreCase(s, "start")) return .Start;
+    if (std.ascii.eqlIgnoreCase(s, "end")) return .End;
+    if (std.ascii.eqlIgnoreCase(s, "flex-start")) return .FlexStart;
+    if (std.ascii.eqlIgnoreCase(s, "flex-end")) return .FlexEnd;
+    if (std.ascii.eqlIgnoreCase(s, "center")) return .Center;
+    if (std.ascii.eqlIgnoreCase(s, "space-between")) return .SpaceBetween;
+    if (std.ascii.eqlIgnoreCase(s, "space-around")) return .SpaceAround;
+    if (std.ascii.eqlIgnoreCase(s, "space-evenly")) return .SpaceEvenly;
+    if (std.ascii.eqlIgnoreCase(s, "left")) return .Left;
+    if (std.ascii.eqlIgnoreCase(s, "right")) return .Right;
+    return .Normal;
 }
 
 fn ma_mapIntrinsicKind(l: LengthPercentageOrAuto): MoliIntrinsicKind {
@@ -616,14 +668,18 @@ pub fn computeMoliProjectedBoxes(
         let cv = ma_computedStyleToStyloValuesWithViewport(cs, eff_vw, eff_vh);
         const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
 
-        if (cs.grid_col_track_count > 0) {
+        if (cs.grid_template_columns_len > 0) {
+            cv.grid_extra.grid_template_columns_raw = cs.gridTemplateColumnsStr();
+        } else if (cs.grid_col_track_count > 0) {
             const cnt: usize = @min(@as(usize, cs.grid_col_track_count), 16);
             const col_s = ma_formatGridTracks(allocator, cs.grid_col_tracks[0..cnt], true, font_px, eff_vw, eff_vh)?;
             errdefer allocator.free(col_s);
             owned_grid_strs.append(allocator, col_s)?;
             cv.grid_extra.grid_template_columns_raw = col_s;
         }
-        if (cs.grid_row_track_count > 0) {
+        if (cs.grid_template_rows_len > 0) {
+            cv.grid_extra.grid_template_rows_raw = cs.gridTemplateRowsStr();
+        } else if (cs.grid_row_track_count > 0) {
             const cnt: usize = @min(@as(usize, cs.grid_row_track_count), 16);
             const row_s = ma_formatGridTracks(allocator, cs.grid_row_tracks[0..cnt], false, font_px, eff_vw, eff_vh)?;
             errdefer allocator.free(row_s);
@@ -638,6 +694,14 @@ pub fn computeMoliProjectedBoxes(
             col_span: cs.grid_col_span,
             row_start: cs.grid_row_start,
             row_end: cs.grid_row_end,
+            row_span: cs.grid_row_span,
+            is_rtl: cs.direction == Direction.Rtl,
+            align_items_kind: ma_parseAlignKind(cs.alignItemsStr()),
+            align_self_kind: ma_parseAlignKind(cs.alignSelfStr()),
+            justify_items_kind: ma_parseAlignKind(cs.justifyItemsStr()),
+            justify_self_kind: ma_parseAlignKind(cs.justifySelfStr()),
+            align_content_kind: ma_parseContentAlignKind(cs.alignContentStr()),
+            justify_content_kind: ma_parseContentAlignKind(cs.justifyContentStr()),
             width_intrinsic: ma_mapIntrinsicKind(cs.width),
             height_intrinsic: ma_mapIntrinsicKind(cs.height),
             min_width_intrinsic: ma_mapIntrinsicKind(cs.min_width),

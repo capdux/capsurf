@@ -22447,10 +22447,10 @@
       }
     }
     globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
-    if (child && child.nodeType === 1) {
-      const ctag = String(child.localName || child.tagName || "").toLowerCase();
+    if (newChild && newChild.nodeType === 1) {
+      const ctag = String(newChild.localName || newChild.tagName || "").toLowerCase();
       if (ctag === "style" || ctag === "link") {
-        child._sheet = null;
+        newChild._sheet = null;
         globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
       }
     }
@@ -22540,9 +22540,21 @@
     globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
     if (child && child.nodeType === 1) {
       const ctag = String(child.localName || child.tagName || "").toLowerCase();
-      if (ctag === "style" || ctag === "link") {
-        child._sheet = null;
+      const hasSubStyle = (ctag === "style" || ctag === "link") ||
+        (typeof child.querySelector === "function" && !!child.querySelector("style, link"));
+      if (hasSubStyle) {
+        if (ctag === "style" || ctag === "link") {
+          if (child._sheet && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_detachStyleSheet === "function") {
+            globalThis.__capsurf_detachStyleSheet(child._sheet);
+          }
+          child._sheet = null;
+        }
         globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+        const _sDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || (typeof document !== "undefined" ? document : null));
+        if (_sDoc) { try { _sDoc._hasDetachedStyleOrLink = true; } catch (e) {} }
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAdoptedAndInvalidate === "function") {
+          globalThis.__capsurf_syncAdoptedAndInvalidate(_sDoc);
+        }
       }
     }
     { const _idDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || null); if (_idDoc) { try { _idDoc._capsurfIdDirty = true; } catch (e) {} } }
@@ -45803,7 +45815,11 @@
     FILTER_SKIP: FILTER_SKIP,
   };
 
-  function filterNode(node, whatToShow, filter) {
+  function filterNode(node, whatToShow, filter, state) {
+    if (state && state.active) {
+      const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+      throw new DOMEx("The object is in an invalid state.", "InvalidStateError");
+    }
     const type = node.nodeType;
     const bit = 1 << (type - 1);
     if (!(whatToShow & bit)) {
@@ -45811,14 +45827,19 @@
     }
     if (filter === null || filter === undefined) return FILTER_ACCEPT;
     let res;
-    if (typeof filter === "function") {
-      res = filter(node);
-    } else {
-      const acceptNode = filter.acceptNode;
-      if (typeof acceptNode !== "function") {
-        throw new TypeError("Failed to execute 'acceptNode' on 'NodeFilter': The provided value is not a function.");
+    if (state) state.active = true;
+    try {
+      if (typeof filter === "function") {
+        res = filter(node);
+      } else {
+        const acceptNode = filter.acceptNode;
+        if (typeof acceptNode !== "function") {
+          throw new TypeError("Failed to execute 'acceptNode' on 'NodeFilter': The provided value is not a function.");
+        }
+        res = acceptNode.call(filter, node);
       }
-      res = acceptNode.call(filter, node);
+    } finally {
+      if (state) state.active = false;
     }
     return (Number(res) >>> 0) & 0xFFFF;
   }
@@ -45832,6 +45853,7 @@
       whatToShow: whatToShow !== undefined ? (Number(whatToShow) >>> 0) : SHOW_ALL,
       filter: filter || null,
       currentNode: root,
+      active: false,
     });
   }
 
@@ -45863,13 +45885,15 @@
   });
 
   TreeWalker.prototype.parentNode = function () {
-    let node = this.currentNode;
-    while (node && node !== this.root) {
+    const st = _twState.get(this);
+    if (!st) throw new TypeError("Illegal invocation");
+    let node = st.currentNode;
+    while (node && node !== st.root) {
       node = node.parentNode || node.parentElement;
       if (node) {
-        const res = filterNode(node, this.whatToShow, this.filter);
+        const res = filterNode(node, st.whatToShow, st.filter, st);
         if (res === FILTER_ACCEPT) {
-          this.currentNode = node;
+          st.currentNode = node;
           return node;
         }
       }
@@ -45878,11 +45902,13 @@
   };
 
   function traverseChildren(walker, isFirst) {
-    let node = isFirst ? walker.currentNode.firstChild : walker.currentNode.lastChild;
+    const st = _twState.get(walker);
+    if (!st) throw new TypeError("Illegal invocation");
+    let node = isFirst ? st.currentNode.firstChild : st.currentNode.lastChild;
     while (node) {
-      const result = filterNode(node, walker.whatToShow, walker.filter);
+      const result = filterNode(node, st.whatToShow, st.filter, st);
       if (result === FILTER_ACCEPT) {
-        walker.currentNode = node;
+        st.currentNode = node;
         return node;
       }
       if (result === FILTER_SKIP) {
@@ -45899,7 +45925,7 @@
           break;
         }
         const parent = node.parentNode || node.parentElement;
-        if (!parent || parent === walker.root || parent === walker.currentNode) return null;
+        if (!parent || parent === st.root || parent === st.currentNode) return null;
         node = parent;
       }
     }
@@ -45907,15 +45933,17 @@
   }
 
   function traverseSiblings(walker, isNext) {
-    let node = walker.currentNode;
-    if (node === walker.root) return null;
+    const st = _twState.get(walker);
+    if (!st) throw new TypeError("Illegal invocation");
+    let node = st.currentNode;
+    if (node === st.root) return null;
     while (true) {
       let sibling = isNext ? node.nextSibling : node.previousSibling;
       while (sibling) {
         node = sibling;
-        const result = filterNode(node, walker.whatToShow, walker.filter);
+        const result = filterNode(node, st.whatToShow, st.filter, st);
         if (result === FILTER_ACCEPT) {
-          walker.currentNode = node;
+          st.currentNode = node;
           return node;
         }
         sibling = isNext ? node.firstChild : node.lastChild;
@@ -45924,8 +45952,8 @@
         }
       }
       node = node.parentNode || node.parentElement;
-      if (!node || node === walker.root) return null;
-      if (filterNode(node, walker.whatToShow, walker.filter) === FILTER_ACCEPT) return null;
+      if (!node || node === st.root) return null;
+      if (filterNode(node, st.whatToShow, st.filter, st) === FILTER_ACCEPT) return null;
     }
   }
 
@@ -45946,20 +45974,22 @@
   };
 
   TreeWalker.prototype.nextNode = function () {
-    let node = this.currentNode;
+    const st = _twState.get(this);
+    if (!st) throw new TypeError("Illegal invocation");
+    let node = st.currentNode;
     let result = FILTER_ACCEPT;
     while (true) {
       while (result !== FILTER_REJECT && node.firstChild) {
         node = node.firstChild;
-        result = filterNode(node, this.whatToShow, this.filter);
+        result = filterNode(node, st.whatToShow, st.filter, st);
         if (result === FILTER_ACCEPT) {
-          this.currentNode = node;
+          st.currentNode = node;
           return node;
         }
       }
       let following = null;
       while (node) {
-        if (node === this.root) return null;
+        if (node === st.root) return null;
         if (node.nextSibling) {
           following = node.nextSibling;
           break;
@@ -45968,37 +45998,39 @@
       }
       if (!following) return null;
       node = following;
-      result = filterNode(node, this.whatToShow, this.filter);
+      result = filterNode(node, st.whatToShow, st.filter, st);
       if (result === FILTER_ACCEPT) {
-        this.currentNode = node;
+        st.currentNode = node;
         return node;
       }
     }
   };
 
   TreeWalker.prototype.previousNode = function () {
-    let node = this.currentNode;
-    while (node !== this.root) {
+    const st = _twState.get(this);
+    if (!st) throw new TypeError("Illegal invocation");
+    let node = st.currentNode;
+    while (node !== st.root) {
       let sibling = node.previousSibling;
       while (sibling) {
         node = sibling;
-        let result = filterNode(node, this.whatToShow, this.filter);
+        let result = filterNode(node, st.whatToShow, st.filter, st);
         while (result !== FILTER_REJECT && node.lastChild) {
           node = node.lastChild;
-          result = filterNode(node, this.whatToShow, this.filter);
+          result = filterNode(node, st.whatToShow, st.filter, st);
         }
         if (result === FILTER_ACCEPT) {
-          this.currentNode = node;
+          st.currentNode = node;
           return node;
         }
         sibling = node.previousSibling;
       }
-      if (node === this.root) return null;
+      if (node === st.root) return null;
       const parent = node.parentNode || node.parentElement;
       if (!parent) return null;
       node = parent;
-      if (filterNode(node, this.whatToShow, this.filter) === FILTER_ACCEPT) {
-        this.currentNode = node;
+      if (filterNode(node, st.whatToShow, st.filter, st) === FILTER_ACCEPT) {
+        st.currentNode = node;
         return node;
       }
     }
@@ -46084,6 +46116,7 @@
       pointerBeforeReferenceNode: true,
       firstCall: true,
       walker: new TreeWalker(root, wts, flt),
+      active: false,
     });
     _activeNodeIterators.push(this);
   }
@@ -46132,7 +46165,7 @@
       } else {
         beforeNode = false;
       }
-      if (filterNode(node, st.whatToShow, st.filter) === FILTER_ACCEPT) {
+      if (filterNode(node, st.whatToShow, st.filter, st) === FILTER_ACCEPT) {
         st.referenceNode = node;
         st.pointerBeforeReferenceNode = false;
         return node;
@@ -46152,7 +46185,7 @@
       } else {
         beforeNode = true;
       }
-      if (filterNode(node, st.whatToShow, st.filter) === FILTER_ACCEPT) {
+      if (filterNode(node, st.whatToShow, st.filter, st) === FILTER_ACCEPT) {
         st.referenceNode = node;
         st.pointerBeforeReferenceNode = true;
         return node;
@@ -72519,24 +72552,33 @@
         if (animStyleAttr && /(?:animation|transition)/i.test(animStyleAttr)) return null;
         if (liveDoc) {
           if (liveDoc.adoptedStyleSheets && liveDoc.adoptedStyleSheets.length > 0) return null;
+          if (liveDoc._hasDetachedStyleOrLink) return null;
           const ce = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
           const de = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
           if (!liveDoc._layerCheckCache || liveDoc._layerCheckCache.ce !== ce || liveDoc._layerCheckCache.de !== de) {
             let hasLayer = false;
             let hasAnimOrTransCss = false;
+            let hasDataLink = false;
             const sns = getStyleNodesForElement(element);
             for (let si = 0; si < sns.length; si++) {
               const sn = sns[si];
+              const sTag = String(sn.localName || sn.tagName || "").toLowerCase();
+              if (sTag === "link") {
+                const hrefVal = String((sn.getAttribute && sn.getAttribute("href")) || "").trim().toLowerCase();
+                if (hrefVal.startsWith("data:") || hrefVal.startsWith("blob:")) {
+                  hasDataLink = true;
+                }
+              }
               const txt = (sn._sheet && typeof sn._sheet._cascadeCssText === "string") ? sn._sheet._cascadeCssText : (sn.textContent || "");
               if (!hasLayer && txt.indexOf("@layer") !== -1) hasLayer = true;
               if (!hasAnimOrTransCss && (txt.indexOf("animation") !== -1 || txt.indexOf("transition") !== -1 || txt.indexOf("keyframes") !== -1)) {
                 hasAnimOrTransCss = true;
               }
-              if (hasLayer && hasAnimOrTransCss) break;
+              if (hasLayer && hasAnimOrTransCss && hasDataLink) break;
             }
-            liveDoc._layerCheckCache = { ce, de, hasLayer, hasAnimOrTransCss };
+            liveDoc._layerCheckCache = { ce, de, hasLayer, hasAnimOrTransCss, hasDataLink };
           }
-          if (liveDoc._layerCheckCache.hasLayer || liveDoc._layerCheckCache.hasAnimOrTransCss) return null;
+          if (liveDoc._layerCheckCache.hasLayer || liveDoc._layerCheckCache.hasAnimOrTransCss || liveDoc._layerCheckCache.hasDataLink) return null;
         }
         const kebabProp = propName.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
         if (kebabProp === "flex-grow" || kebabProp === "flex-shrink" ||
@@ -83681,7 +83723,8 @@
           if (this.characterSet === undefined) Object.defineProperty(this, "characterSet", { value: "UTF-8", writable: true, configurable: true });
           if (this.charset === undefined) Object.defineProperty(this, "charset", { value: "UTF-8", writable: true, configurable: true });
           if (this.inputEncoding === undefined) Object.defineProperty(this, "inputEncoding", { value: "UTF-8", writable: true, configurable: true });
-          if (this.contentType === undefined) Object.defineProperty(this, "contentType", { value: "application/xml", writable: true, configurable: true });
+          this._contentType = "application/xml";
+          Object.defineProperty(this, "contentType", { value: "application/xml", writable: true, configurable: true });
           if (this.readyState === undefined) Object.defineProperty(this, "readyState", { value: "complete", writable: true, configurable: true });
           if (this.location === undefined) Object.defineProperty(this, "location", { value: null, writable: true, configurable: true });
         } catch (e) {}
@@ -84536,6 +84579,23 @@
           get: function () {
             const dt = origDoctypeGet.call(this);
             if (!dt || !dt.name) return null;
+            if (!dt._capsurfDtNormalized) {
+              try { dt._capsurfDtNormalized = true; } catch (e) {}
+              try { if (typeof dt.nodeType !== "number") Object.defineProperty(dt, "nodeType", { value: 10, writable: true, configurable: true }); } catch (e) {}
+              try { if (!dt.nodeName) Object.defineProperty(dt, "nodeName", { value: dt.name, writable: true, configurable: true }); } catch (e) {}
+              const docRef = this;
+              try { Object.defineProperty(dt, "parentNode", { value: docRef, writable: true, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(dt, "ownerDocument", { value: docRef, writable: true, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(dt, "previousSibling", { value: null, writable: true, configurable: true }); } catch (e) {}
+              try {
+                let _dtNextSib = docRef.documentElement || null;
+                Object.defineProperty(dt, "nextSibling", {
+                  get: function () { return _dtNextSib !== undefined ? _dtNextSib : (docRef.documentElement || null); },
+                  set: function (v) { _dtNextSib = v; },
+                  configurable: true,
+                });
+              } catch (e) {}
+            }
             return dt;
           },
           configurable: true,
@@ -84571,7 +84631,8 @@
             const kids = this._children || [];
             return kids.length > 0 ? kids[kids.length - 1] : (this.doctype || null);
           }
-          return origDocLastChildGet ? origDocLastChildGet.call(this) : null;
+          const orig = origDocLastChildGet ? origDocLastChildGet.call(this) : null;
+          return orig || this.documentElement || this.doctype || null;
         },
         configurable: true,
         enumerable: true,

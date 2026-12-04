@@ -112,6 +112,39 @@ pub enum MoliIntrinsicKind: u8 {
     Stretch,
 }
 
+/// Alignment keyword bridge for CSS Grid/Flexbox (`align-items`, `justify-items`, `align-self`, `justify-self`).
+pub enum MoliAlignKind {
+    Auto,
+    Normal,
+    Stretch,
+    Start,
+    End,
+    FlexStart,
+    FlexEnd,
+    Center,
+    Baseline,
+    Left,
+    Right,
+    SelfStart,
+    SelfEnd,
+}
+
+/// Content distribution alignment keyword bridge (`align-content`, `justify-content`).
+pub enum MoliContentAlignKind {
+    Normal,
+    Stretch,
+    Start,
+    End,
+    FlexStart,
+    FlexEnd,
+    Center,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
+    Left,
+    Right,
+}
+
 /// Optional per-DOM-node grid placement and intrinsic sizing metadata passed from `moli_adapter.cp`
 /// (bridges CapSurf `ComputedStyle` fields not present in `stylo.ComputedValues`).
 pub struct MoliGridItemPlacement {
@@ -120,6 +153,14 @@ pub struct MoliGridItemPlacement {
     col_span: u32 = 1,
     row_start: i32 = 0,
     row_end: i32 = 0,
+    row_span: u32 = 1,
+    is_rtl: bool = false,
+    align_items_kind: MoliAlignKind = .Normal,
+    align_self_kind: MoliAlignKind = .Auto,
+    justify_items_kind: MoliAlignKind = .Normal,
+    justify_self_kind: MoliAlignKind = .Auto,
+    align_content_kind: MoliContentAlignKind = .Normal,
+    justify_content_kind: MoliContentAlignKind = .Normal,
     width_intrinsic: MoliIntrinsicKind = .None,
     height_intrinsic: MoliIntrinsicKind = .None,
     min_width_intrinsic: MoliIntrinsicKind = .None,
@@ -469,7 +510,11 @@ fn td_isCollapsibleWhiteSpace(ws: stylo.WhiteSpaceKind): bool {
 
 fn td_isAhemForDom(ctx: *const TaffyDriverCtx, dom_id: NodeId): bool {
     if (dom_id != NULL_NODE && @as(usize, dom_id) < ctx.grid_placements.len) {
-        return ctx.grid_placements[@as(usize, dom_id)].is_ahem;
+        if (ctx.grid_placements[@as(usize, dom_id)].is_ahem) return true;
+        const p = ctx.doc.nodes.items[@as(usize, dom_id)].parent;
+        if (p != NULL_NODE && @as(usize, p) < ctx.grid_placements.len) {
+            return ctx.grid_placements[@as(usize, p)].is_ahem;
+        }
     }
     return false;
 }
@@ -1216,8 +1261,13 @@ fn td_applyIntrinsicSizing(
     if (has_w_intr) {
         const min_sz = td_measureContentSize(ctx, tid, style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
         const max_sz = td_measureContentSize(ctx, tid, style, TAvail.maxContent(), TAvail.maxContent(), true, false)?;
-        const min_w = min_sz[0];
-        const max_w = max_sz[0];
+        const inset_w: f32 = if (style.box_sizing == .ContentBox)
+            (style.padding.left.resolveOrZero(avail_w) + style.padding.right.resolveOrZero(avail_w)
+                + style.border.left.resolveOrZero(avail_w) + style.border.right.resolveOrZero(avail_w))
+        else
+            0.0;
+        const min_w = @max(0.0, min_sz[0] - inset_w);
+        const max_w = @max(0.0, max_sz[0] - inset_w);
         const eff_avail = if (std.math.isFinite(avail_w) && avail_w > 0.0) avail_w else max_w;
         const fit_w = @min(max_w, @max(min_w, eff_avail));
 
@@ -1243,7 +1293,12 @@ fn td_applyIntrinsicSizing(
         else
             TAvail.maxContent();
         const h_sz = td_measureContentSize(ctx, tid, style, w_avail, TAvail.maxContent(), false, true)?;
-        const content_h = h_sz[1];
+        const inset_h: f32 = if (style.box_sizing == .ContentBox)
+            (style.padding.top.resolveOrZero(avail_w) + style.padding.bottom.resolveOrZero(avail_w)
+                + style.border.top.resolveOrZero(avail_w) + style.border.bottom.resolveOrZero(avail_w))
+        else
+            0.0;
+        const content_h = @max(0.0, h_sz[1] - inset_h);
 
         if (td_isContentIntrinsic(gp.height_intrinsic)) { style.size.height = taffy.Dimension.length(content_h); changed = true; }
         if (td_isContentIntrinsic(gp.min_height_intrinsic)) { style.min_size.height = taffy.Dimension.length(content_h); changed = true; }
@@ -1279,6 +1334,88 @@ fn td_createPseudoTextLeaf(
     return tid;
 }
 
+fn td_resolveAlignItems(k: MoliAlignKind, container_is_rtl: bool): taffy.AlignItems? {
+    switch (k) {
+        .Auto, .Normal => return null,
+        .Stretch => return .Stretch,
+        .Start, .SelfStart => return .Start,
+        .End, .SelfEnd => return .End,
+        .FlexStart => return .FlexStart,
+        .FlexEnd => return .FlexEnd,
+        .Center => return .Center,
+        .Baseline => return .Baseline,
+        .Left => return if (container_is_rtl) .End else .Start,
+        .Right => return if (container_is_rtl) .Start else .End,
+    }
+}
+
+fn td_resolveAlignSelf(
+    k: MoliAlignKind,
+    container_justify_items: MoliAlignKind,
+    container_is_rtl: bool,
+    item_is_rtl: bool,
+    is_justify: bool,
+): taffy.AlignSelf {
+    switch (k) {
+        .Auto => {
+            if (is_justify && (container_justify_items == .SelfStart || container_justify_items == .SelfEnd)) {
+                const same_dir = (item_is_rtl == container_is_rtl);
+                if (container_justify_items == .SelfStart) {
+                    return if (same_dir) .Start else .End;
+                }
+                return if (same_dir) .End else .Start;
+            }
+            return .Auto;
+        },
+        .Normal => return .Auto,
+        .Stretch => return .Stretch,
+        .Start => return .Start,
+        .End => return .End,
+        .FlexStart => return .FlexStart,
+        .FlexEnd => return .FlexEnd,
+        .Center => return .Center,
+        .Baseline => return .Baseline,
+        .Left => return if (container_is_rtl) .End else .Start,
+        .Right => return if (container_is_rtl) .Start else .End,
+        .SelfStart => return if (item_is_rtl == container_is_rtl) .Start else .End,
+        .SelfEnd => return if (item_is_rtl == container_is_rtl) .End else .Start,
+    }
+}
+
+fn td_resolveContentAlign(k: MoliContentAlignKind, container_is_rtl: bool): taffy.AlignContent? {
+    switch (k) {
+        .Normal => return null,
+        .Stretch => return .Stretch,
+        .Start => return .Start,
+        .End => return .End,
+        .FlexStart => return .FlexStart,
+        .FlexEnd => return .FlexEnd,
+        .Center => return .Center,
+        .SpaceBetween => return .SpaceBetween,
+        .SpaceAround => return .SpaceAround,
+        .SpaceEvenly => return .SpaceEvenly,
+        .Left => return if (container_is_rtl) .End else .Start,
+        .Right => return if (container_is_rtl) .Start else .End,
+    }
+}
+
+fn td_resolveJustifyContent(k: MoliContentAlignKind, container_is_rtl: bool): taffy.JustifyContent? {
+    switch (k) {
+        .Normal => return null,
+        .Stretch => return .Stretch,
+        .Start => return .Start,
+        .End => return .End,
+        .FlexStart => return .FlexStart,
+        .FlexEnd => return .FlexEnd,
+        .Center => return .Center,
+        .SpaceBetween => return .SpaceBetween,
+        .SpaceAround => return .SpaceAround,
+        .SpaceEvenly => return .SpaceEvenly,
+        .Left => return if (container_is_rtl) .End else .Start,
+        .Right => return if (container_is_rtl) .Start else .End,
+    }
+}
+
 /// Recursively mirrors `BoxTree` into `ctx.taffy_tree` in post-order, applying leaf intrinsic
 /// measurements, grid template track injection, and grid item placement.
 fn td_buildTaffySubtree(
@@ -1287,8 +1424,11 @@ fn td_buildTaffySubtree(
     parent_avail_w: f32,
     parent_avail_h: f32?,
     parent_grid_cols: u32,
+    parent_grid_rows: u32,
     parent_is_flex: bool,
     parent_flex_is_row: bool,
+    parent_is_rtl: bool,
+    parent_justify_items: MoliAlignKind,
     depth: u32,
 ): taffy.NodeId! {
     const node = &ctx.box_tree.nodes.items[@as(usize, box_id)];
@@ -1301,9 +1441,11 @@ fn td_buildTaffySubtree(
 
     // Inject grid template tracks when container is a CSS Grid.
     let child_grid_cols: u32 = 0;
+    let child_grid_rows: u32 = 0;
     if (node.style.display.isGridContainer() && node.dom_node != NULL_NODE) {
         td_injectGridTemplateTracks(ctx, &style, node.dom_node)?;
         child_grid_cols = @intCast(style.grid_template_columns.len);
+        child_grid_rows = @intCast(style.grid_template_rows.len);
     }
 
     let before_text: []const u8 = "";
@@ -1311,7 +1453,7 @@ fn td_buildTaffySubtree(
     let has_gp: bool = false;
     let gp_val: MoliGridItemPlacement = MoliGridItemPlacement{};
 
-    // Inject per-item grid placement (`grid-column`, `grid-row`, `grid-column: span N`).
+    // Inject per-item grid placement (`grid-column`, `grid-row`, `grid-column: span N`) and alignment.
     if (node.dom_node != NULL_NODE) {
         const gp_idx: usize = @as(usize, node.dom_node);
         if (gp_idx < ctx.grid_placements.len) {
@@ -1338,9 +1480,36 @@ fn td_buildTaffySubtree(
             }
             if (gp.row_start > 0) {
                 style.grid_row.start = taffy.GridPlacement.line(@intCast(gp.row_start));
-            }
-            if (gp.row_end > 0) {
+                if (gp.row_end > 0) {
+                    style.grid_row.end = taffy.GridPlacement.line(@intCast(gp.row_end));
+                }
+            } else if (gp.row_end > 0) {
                 style.grid_row.end = taffy.GridPlacement.line(@intCast(gp.row_end));
+            } else if (gp.row_span > 1) {
+                let eff_rspan: u32 = gp.row_span;
+                if (parent_grid_rows > 0 && eff_rspan > parent_grid_rows) {
+                    eff_rspan = parent_grid_rows;
+                }
+                style.grid_row.start = taffy.GridPlacement.span(@intCast(eff_rspan));
+            }
+
+            if (gp.align_items_kind != .Normal && gp.align_items_kind != .Auto) {
+                style.align_items = td_resolveAlignItems(gp.align_items_kind, gp.is_rtl);
+            }
+            if (gp.justify_items_kind != .Normal && gp.justify_items_kind != .Auto) {
+                style.justify_items = td_resolveAlignItems(gp.justify_items_kind, gp.is_rtl);
+            }
+            if (gp.align_self_kind != .Auto) {
+                style.align_self = td_resolveAlignSelf(gp.align_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, false);
+            }
+            if (gp.justify_self_kind != .Auto || parent_justify_items == .SelfStart || parent_justify_items == .SelfEnd) {
+                style.justify_self = td_resolveAlignSelf(gp.justify_self_kind, parent_justify_items, parent_is_rtl, gp.is_rtl, true);
+            }
+            if (gp.align_content_kind != .Normal) {
+                style.align_content = td_resolveContentAlign(gp.align_content_kind, false);
+            }
+            if (gp.justify_content_kind != .Normal) {
+                style.justify_content = td_resolveJustifyContent(gp.justify_content_kind, gp.is_rtl);
             }
         }
     }
@@ -1395,7 +1564,19 @@ fn td_buildTaffySubtree(
         let child_id = node.first_child;
         while (child_id != NULL_BOX_ID) {
             const c_node = &ctx.box_tree.nodes.items[@as(usize, child_id)];
-            const c_tid = td_buildTaffySubtree(ctx, child_id, cur_avail_w, cur_avail_h, child_grid_cols, cur_is_flex, cur_flex_is_row, depth + 1)?;
+            const c_tid = td_buildTaffySubtree(
+                ctx,
+                child_id,
+                cur_avail_w,
+                cur_avail_h,
+                child_grid_cols,
+                child_grid_rows,
+                cur_is_flex,
+                cur_flex_is_row,
+                if (has_gp) gp_val.is_rtl else parent_is_rtl,
+                if (has_gp) gp_val.justify_items_kind else .Normal,
+                depth + 1,
+            )?;
             // `position: fixed` boxes are out-of-flow and laid out independently against their
             // fixed containing block during projection, so exclude them from parent flow children.
             if (c_node.style.position != .Fixed) {
@@ -2238,7 +2419,7 @@ pub fn computeMoliLayoutWithGridTracks(
         ctx.box_baseline.items[k] = -1.0;
     }
 
-    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vh, 0, false, true, 0)?;
+    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vh, 0, 0, false, true, false, .Normal, 0)?;
 
     // Step 3: Execute Taffy full layout algorithm.
     const TSize = taffy.Size;

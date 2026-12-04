@@ -20,7 +20,11 @@ const NodeFilter = {
   FILTER_SKIP: FILTER_SKIP,
 };
 
-function filterNode(node, whatToShow, filter) {
+function filterNode(node, whatToShow, filter, state) {
+  if (state && state.active) {
+    const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+    throw new DOMEx("The object is in an invalid state.", "InvalidStateError");
+  }
   const type = node.nodeType;
   const bit = 1 << (type - 1);
   if (!(whatToShow & bit)) {
@@ -28,14 +32,19 @@ function filterNode(node, whatToShow, filter) {
   }
   if (filter === null || filter === undefined) return FILTER_ACCEPT;
   let res;
-  if (typeof filter === "function") {
-    res = filter(node);
-  } else {
-    const acceptNode = filter.acceptNode;
-    if (typeof acceptNode !== "function") {
-      throw new TypeError("Failed to execute 'acceptNode' on 'NodeFilter': The provided value is not a function.");
+  if (state) state.active = true;
+  try {
+    if (typeof filter === "function") {
+      res = filter(node);
+    } else {
+      const acceptNode = filter.acceptNode;
+      if (typeof acceptNode !== "function") {
+        throw new TypeError("Failed to execute 'acceptNode' on 'NodeFilter': The provided value is not a function.");
+      }
+      res = acceptNode.call(filter, node);
     }
-    res = acceptNode.call(filter, node);
+  } finally {
+    if (state) state.active = false;
   }
   return (Number(res) >>> 0) & 0xFFFF;
 }
@@ -49,6 +58,7 @@ function TreeWalker(root, whatToShow, filter) {
     whatToShow: whatToShow !== undefined ? (Number(whatToShow) >>> 0) : SHOW_ALL,
     filter: filter || null,
     currentNode: root,
+    active: false,
   });
 }
 
@@ -80,13 +90,15 @@ Object.defineProperty(TreeWalker.prototype, "currentNode", {
 });
 
 TreeWalker.prototype.parentNode = function () {
-  let node = this.currentNode;
-  while (node && node !== this.root) {
+  const st = _twState.get(this);
+  if (!st) throw new TypeError("Illegal invocation");
+  let node = st.currentNode;
+  while (node && node !== st.root) {
     node = node.parentNode || node.parentElement;
     if (node) {
-      const res = filterNode(node, this.whatToShow, this.filter);
+      const res = filterNode(node, st.whatToShow, st.filter, st);
       if (res === FILTER_ACCEPT) {
-        this.currentNode = node;
+        st.currentNode = node;
         return node;
       }
     }
@@ -95,11 +107,13 @@ TreeWalker.prototype.parentNode = function () {
 };
 
 function traverseChildren(walker, isFirst) {
-  let node = isFirst ? walker.currentNode.firstChild : walker.currentNode.lastChild;
+  const st = _twState.get(walker);
+  if (!st) throw new TypeError("Illegal invocation");
+  let node = isFirst ? st.currentNode.firstChild : st.currentNode.lastChild;
   while (node) {
-    const result = filterNode(node, walker.whatToShow, walker.filter);
+    const result = filterNode(node, st.whatToShow, st.filter, st);
     if (result === FILTER_ACCEPT) {
-      walker.currentNode = node;
+      st.currentNode = node;
       return node;
     }
     if (result === FILTER_SKIP) {
@@ -116,7 +130,7 @@ function traverseChildren(walker, isFirst) {
         break;
       }
       const parent = node.parentNode || node.parentElement;
-      if (!parent || parent === walker.root || parent === walker.currentNode) return null;
+      if (!parent || parent === st.root || parent === st.currentNode) return null;
       node = parent;
     }
   }
@@ -124,15 +138,17 @@ function traverseChildren(walker, isFirst) {
 }
 
 function traverseSiblings(walker, isNext) {
-  let node = walker.currentNode;
-  if (node === walker.root) return null;
+  const st = _twState.get(walker);
+  if (!st) throw new TypeError("Illegal invocation");
+  let node = st.currentNode;
+  if (node === st.root) return null;
   while (true) {
     let sibling = isNext ? node.nextSibling : node.previousSibling;
     while (sibling) {
       node = sibling;
-      const result = filterNode(node, walker.whatToShow, walker.filter);
+      const result = filterNode(node, st.whatToShow, st.filter, st);
       if (result === FILTER_ACCEPT) {
-        walker.currentNode = node;
+        st.currentNode = node;
         return node;
       }
       sibling = isNext ? node.firstChild : node.lastChild;
@@ -141,8 +157,8 @@ function traverseSiblings(walker, isNext) {
       }
     }
     node = node.parentNode || node.parentElement;
-    if (!node || node === walker.root) return null;
-    if (filterNode(node, walker.whatToShow, walker.filter) === FILTER_ACCEPT) return null;
+    if (!node || node === st.root) return null;
+    if (filterNode(node, st.whatToShow, st.filter, st) === FILTER_ACCEPT) return null;
   }
 }
 
@@ -163,20 +179,22 @@ TreeWalker.prototype.nextSibling = function () {
 };
 
 TreeWalker.prototype.nextNode = function () {
-  let node = this.currentNode;
+  const st = _twState.get(this);
+  if (!st) throw new TypeError("Illegal invocation");
+  let node = st.currentNode;
   let result = FILTER_ACCEPT;
   while (true) {
     while (result !== FILTER_REJECT && node.firstChild) {
       node = node.firstChild;
-      result = filterNode(node, this.whatToShow, this.filter);
+      result = filterNode(node, st.whatToShow, st.filter, st);
       if (result === FILTER_ACCEPT) {
-        this.currentNode = node;
+        st.currentNode = node;
         return node;
       }
     }
     let following = null;
     while (node) {
-      if (node === this.root) return null;
+      if (node === st.root) return null;
       if (node.nextSibling) {
         following = node.nextSibling;
         break;
@@ -185,37 +203,39 @@ TreeWalker.prototype.nextNode = function () {
     }
     if (!following) return null;
     node = following;
-    result = filterNode(node, this.whatToShow, this.filter);
+    result = filterNode(node, st.whatToShow, st.filter, st);
     if (result === FILTER_ACCEPT) {
-      this.currentNode = node;
+      st.currentNode = node;
       return node;
     }
   }
 };
 
 TreeWalker.prototype.previousNode = function () {
-  let node = this.currentNode;
-  while (node !== this.root) {
+  const st = _twState.get(this);
+  if (!st) throw new TypeError("Illegal invocation");
+  let node = st.currentNode;
+  while (node !== st.root) {
     let sibling = node.previousSibling;
     while (sibling) {
       node = sibling;
-      let result = filterNode(node, this.whatToShow, this.filter);
+      let result = filterNode(node, st.whatToShow, st.filter, st);
       while (result !== FILTER_REJECT && node.lastChild) {
         node = node.lastChild;
-        result = filterNode(node, this.whatToShow, this.filter);
+        result = filterNode(node, st.whatToShow, st.filter, st);
       }
       if (result === FILTER_ACCEPT) {
-        this.currentNode = node;
+        st.currentNode = node;
         return node;
       }
       sibling = node.previousSibling;
     }
-    if (node === this.root) return null;
+    if (node === st.root) return null;
     const parent = node.parentNode || node.parentElement;
     if (!parent) return null;
     node = parent;
-    if (filterNode(node, this.whatToShow, this.filter) === FILTER_ACCEPT) {
-      this.currentNode = node;
+    if (filterNode(node, st.whatToShow, st.filter, st) === FILTER_ACCEPT) {
+      st.currentNode = node;
       return node;
     }
   }
@@ -301,6 +321,7 @@ function NodeIterator(root, whatToShow, filter) {
     pointerBeforeReferenceNode: true,
     firstCall: true,
     walker: new TreeWalker(root, wts, flt),
+    active: false,
   });
   _activeNodeIterators.push(this);
 }
@@ -349,7 +370,7 @@ NodeIterator.prototype.nextNode = function () {
     } else {
       beforeNode = false;
     }
-    if (filterNode(node, st.whatToShow, st.filter) === FILTER_ACCEPT) {
+    if (filterNode(node, st.whatToShow, st.filter, st) === FILTER_ACCEPT) {
       st.referenceNode = node;
       st.pointerBeforeReferenceNode = false;
       return node;
@@ -369,7 +390,7 @@ NodeIterator.prototype.previousNode = function () {
     } else {
       beforeNode = true;
     }
-    if (filterNode(node, st.whatToShow, st.filter) === FILTER_ACCEPT) {
+    if (filterNode(node, st.whatToShow, st.filter, st) === FILTER_ACCEPT) {
       st.referenceNode = node;
       st.pointerBeforeReferenceNode = true;
       return node;

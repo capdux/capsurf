@@ -1708,7 +1708,8 @@ pub const PROP_OVERFLOW_WRAP: usize = 117;
 pub const PROP_TEXT_TRANSFORM: usize = 118;
 pub const PROP_OVERFLOW_BLOCK: usize = 119;
 pub const PROP_OVERFLOW_INLINE: usize = 120;
-pub const TOTAL_PROP_SLOTS: usize = 121;
+pub const PROP_GRID_ROW_SPAN: usize = 121;
+pub const TOTAL_PROP_SLOTS: usize = 122;
 
 pub enum ObjectViewBoxKind {
     None,
@@ -2898,10 +2899,15 @@ pub struct ComputedStyle {
     column_gap: f32 = 0.0;
     grid_cols: u32 = 1;
     grid_col_span: u32 = 1;
+    grid_row_span: u32 = 1;
     grid_col_tracks: [16]LengthPercentageOrAuto = [LengthPercentageOrAuto.autoVal(); 16];
     grid_col_track_count: u32 = 0;
     grid_row_tracks: [16]LengthPercentageOrAuto = [LengthPercentageOrAuto.autoVal(); 16];
     grid_row_track_count: u32 = 0;
+    grid_template_columns_buf: [192]u8 = [0; 192];
+    grid_template_columns_len: u16 = 0;
+    grid_template_rows_buf: [192]u8 = [0; 192];
+    grid_template_rows_len: u16 = 0;
     grid_col_start: i32 = 0;
     grid_col_end: i32 = 0;
     grid_row_start: i32 = 0;
@@ -3157,6 +3163,38 @@ pub struct ComputedStyle {
     fn justifySelfStr(): []const u8 {
         if (_.justify_self_len == 0) return "auto";
         return _.justify_self_buf[0.._.justify_self_len];
+    }
+
+    fn gridTemplateColumnsStr(): []const u8 {
+        if (_.grid_template_columns_len == 0) return "";
+        return _.grid_template_columns_buf[0.._.grid_template_columns_len];
+    }
+
+    fn gridTemplateRowsStr(): []const u8 {
+        if (_.grid_template_rows_len == 0) return "";
+        return _.grid_template_rows_buf[0.._.grid_template_rows_len];
+    }
+
+    fn setGridTemplateColumns(*_, raw: []const u8) {
+        const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+        if (trimmed.len == 0 || std.ascii.eqlIgnoreCase(trimmed, "none")) {
+            _.grid_template_columns_len = 0;
+            return;
+        }
+        const n = @min(trimmed.len, _.grid_template_columns_buf.len);
+        @memcpy(_.grid_template_columns_buf[0..n], trimmed[0..n]);
+        _.grid_template_columns_len = @intCast(n);
+    }
+
+    fn setGridTemplateRows(*_, raw: []const u8) {
+        const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+        if (trimmed.len == 0 || std.ascii.eqlIgnoreCase(trimmed, "none")) {
+            _.grid_template_rows_len = 0;
+            return;
+        }
+        const n = @min(trimmed.len, _.grid_template_rows_buf.len);
+        @memcpy(_.grid_template_rows_buf[0..n], trimmed[0..n]);
+        _.grid_template_rows_len = @intCast(n);
     }
 
     fn resolvedOverflowX(): OverflowMode {
@@ -5595,8 +5633,8 @@ pub struct ComputedStyle {
             return;
         }
 
-        // Gap / Row-Gap / Column-Gap
-        if (std.ascii.eqlIgnoreCase(name, "gap")) {
+        // Gap / Row-Gap / Column-Gap (including legacy grid-gap / grid-row-gap / grid-column-gap)
+        if (std.ascii.eqlIgnoreCase(name, "gap") || std.ascii.eqlIgnoreCase(name, "grid-gap")) {
             let it = std.mem.tokenizeAny(u8, val, " \t\r\n");
             if (t1 := it.next()) {
                 if (l1 := CssLength.parse(t1)) {
@@ -5614,14 +5652,14 @@ pub struct ComputedStyle {
             }
             return;
         }
-        if (std.ascii.eqlIgnoreCase(name, "row-gap")) {
+        if (std.ascii.eqlIgnoreCase(name, "row-gap") || std.ascii.eqlIgnoreCase(name, "grid-row-gap")) {
             if (l := CssLength.parse(val)) {
                 const g: f32 = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
                 if (_.tryClaimSlot(PROP_ROW_GAP, weight)) _.row_gap = g;
             }
             return;
         }
-        if (std.ascii.eqlIgnoreCase(name, "column-gap")) {
+        if (std.ascii.eqlIgnoreCase(name, "column-gap") || std.ascii.eqlIgnoreCase(name, "grid-column-gap")) {
             if (l := CssLength.parse(val)) {
                 const g: f32 = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
                 if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) _.column_gap = g;
@@ -5636,6 +5674,7 @@ pub struct ComputedStyle {
                 const rows_part = std.mem.trim(u8, trimmed[0..slash_idx], " \t\r\n");
                 const cols_part = std.mem.trim(u8, trimmed[slash_idx + 1 ..], " \t\r\n");
                 if (rows_part.len > 0 && _.tryClaimSlot(PROP_GRID_ROWS, weight)) {
+                    _.setGridTemplateRows(rows_part);
                     let r_cnt: u32 = 0;
                     let rit = std.mem.tokenizeAny(u8, rows_part, " \t\r\n");
                     while (rtok := rit.next()) {
@@ -5653,6 +5692,7 @@ pub struct ComputedStyle {
                     _.grid_row_track_count = @min(r_cnt, 16);
                 }
                 if (cols_part.len > 0 && _.tryClaimSlot(PROP_GRID_COLS, weight)) {
+                    _.setGridTemplateColumns(cols_part);
                     let c_cnt: u32 = 0;
                     let cit = std.mem.tokenizeAny(u8, cols_part, " \t\r\n");
                     while (ctok := cit.next()) {
@@ -5680,6 +5720,7 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "grid-template-rows")) {
             const trimmed = std.mem.trim(u8, val, " \t\r\n");
             if (_.tryClaimSlot(PROP_GRID_ROWS, weight)) {
+                _.setGridTemplateRows(trimmed);
                 if (std.ascii.startsWithIgnoreCase(trimmed, "repeat(")) {
                     if (comma_idx := std.mem.indexOfScalar(u8, trimmed, ',')) {
                         const cnt_str = std.mem.trim(u8, trimmed[7..comma_idx], " \t");
@@ -5729,6 +5770,7 @@ pub struct ComputedStyle {
                     const cnt_str = std.mem.trim(u8, trimmed[7..comma_idx], " \t");
                     const cols = std.fmt.parseInt(u32, cnt_str, 10) catch 1;
                     if (_.tryClaimSlot(PROP_GRID_COLS, weight)) {
+                        _.setGridTemplateColumns(trimmed);
                         _.grid_cols = if (cols > 0) cols else 1;
                         let track_val = LengthPercentageOrAuto.autoVal();
                         if (trimmed.len > comma_idx + 1 && trimmed[trimmed.len - 1] == ')') {
@@ -5764,6 +5806,7 @@ pub struct ComputedStyle {
                     cols += 1;
                 }
                 if (cols > 0 && _.tryClaimSlot(PROP_GRID_COLS, weight)) {
+                    _.setGridTemplateColumns(trimmed);
                     _.grid_cols = cols;
                     const clamped = @min(cols, 16);
                     let ci: u32 = 0;
@@ -5815,9 +5858,20 @@ pub struct ComputedStyle {
         }
 
         // Grid row placement (`grid-row`, `grid-row-start`, `grid-row-end`)
-        if (std.ascii.eqlIgnoreCase(name, "grid-row")) {
+        if (std.ascii.eqlIgnoreCase(name, "grid-row") || std.ascii.eqlIgnoreCase(name, "grid-row-start") || std.ascii.eqlIgnoreCase(name, "grid-row-end")) {
             const trimmed = std.mem.trim(u8, val, " \t\r\n");
-            if (slash_idx := std.mem.indexOfScalar(u8, trimmed, '/')) {
+            if (span_idx := std.mem.indexOf(u8, trimmed, "span")) {
+                let pos = span_idx + 4;
+                while (pos < trimmed.len && (trimmed[pos] == ' ' || trimmed[pos] == '\t')) : (pos += 1) {}
+                const num_start = pos;
+                while (pos < trimmed.len && std.ascii.isDigit(trimmed[pos])) : (pos += 1) {}
+                if (pos > num_start) {
+                    const span_cnt = std.fmt.parseInt(u32, trimmed[num_start..pos], 10) catch 1;
+                    if (_.tryClaimSlot(PROP_GRID_ROW_SPAN, weight)) {
+                        _.grid_row_span = if (span_cnt > 0) span_cnt else 1;
+                    }
+                }
+            } else if (slash_idx := std.mem.indexOfScalar(u8, trimmed, '/')) {
                 const s1 = std.mem.trim(u8, trimmed[0..slash_idx], " \t");
                 const s2 = std.mem.trim(u8, trimmed[slash_idx + 1 ..], " \t");
                 const n1 = std.fmt.parseInt(i32, s1, 10) catch 0;
@@ -5825,19 +5879,15 @@ pub struct ComputedStyle {
                 if (n1 > 0 && _.tryClaimSlot(PROP_GRID_ROW_START, weight)) _.grid_row_start = n1;
                 if (n2 > 0 && _.tryClaimSlot(PROP_GRID_ROW_END, weight)) _.grid_row_end = n2;
             } else {
-                const n1 = std.fmt.parseInt(i32, trimmed, 10) catch 0;
-                if (n1 > 0 && _.tryClaimSlot(PROP_GRID_ROW_START, weight)) _.grid_row_start = n1;
+                const n = std.fmt.parseInt(i32, trimmed, 10) catch 0;
+                if (n > 0) {
+                    if (std.ascii.eqlIgnoreCase(name, "grid-row-end")) {
+                        if (_.tryClaimSlot(PROP_GRID_ROW_END, weight)) _.grid_row_end = n;
+                    } else {
+                        if (_.tryClaimSlot(PROP_GRID_ROW_START, weight)) _.grid_row_start = n;
+                    }
+                }
             }
-            return;
-        }
-        if (std.ascii.eqlIgnoreCase(name, "grid-row-start")) {
-            const n = std.fmt.parseInt(i32, std.mem.trim(u8, val, " \t\r\n"), 10) catch 0;
-            if (n > 0 && _.tryClaimSlot(PROP_GRID_ROW_START, weight)) _.grid_row_start = n;
-            return;
-        }
-        if (std.ascii.eqlIgnoreCase(name, "grid-row-end")) {
-            const n = std.fmt.parseInt(i32, std.mem.trim(u8, val, " \t\r\n"), 10) catch 0;
-            if (n > 0 && _.tryClaimSlot(PROP_GRID_ROW_END, weight)) _.grid_row_end = n;
             return;
         }
 
@@ -7482,8 +7532,10 @@ pub struct CssCounterStyleRule {
     }
 }
 
+pub const MAX_SHEET_RULES: usize = 256;
+
 pub struct StyleSheet {
-    rules: [64]StyleRuleEntry = [StyleRuleEntry{}; 64];
+    rules: [256]StyleRuleEntry = [StyleRuleEntry{}; 256];
     rule_count: usize = 0;
     container_rules: [8]ContainerRuleEntry = [ContainerRuleEntry{}; 8];
     container_rule_count: usize = 0;
@@ -7574,7 +7626,7 @@ pub struct StyleSheet {
             const n_cnt = CssStylesheetParser.parseStylesheet(nested_body, nested_rules);
             let j: usize = 0;
             while (j < n_cnt) : (j += 1) {
-                if (nested_rules[j].kind == CssRuleKind.Style && sheet.rule_count < 64) {
+                if (nested_rules[j].kind == CssRuleKind.Style && sheet.rule_count < MAX_SHEET_RULES) {
                     StyleSheet.appendStyleRule(sheet, &nested_rules[j]);
                 } else if (nested_rules[j].kind == CssRuleKind.FontFace && sheet.font_face_count < 16) {
                     if (ff := CssFontFaceRule.parseBlock(nested_rules[j].nested_body)) {
@@ -7597,12 +7649,12 @@ pub struct StyleSheet {
         sheet.font_face_count = 0;
         sheet.counter_style_count = 0;
         sheet.page_margin = PageMarginRule{};
-        let raw_rules_opt = std.heap.page_allocator.alloc(CssRule, 64) catch null;
+        let raw_rules_opt = std.heap.page_allocator.alloc(CssRule, MAX_SHEET_RULES) catch null;
         if (raw_rules_opt == null) return;
         let raw_rules = raw_rules_opt.?;
         defer std.heap.page_allocator.free(raw_rules);
         let ri_init: usize = 0;
-        while (ri_init < 64) : (ri_init += 1) {
+        while (ri_init < MAX_SHEET_RULES) : (ri_init += 1) {
             raw_rules[ri_init] = CssRule{};
         }
         const parsed_count = CssStylesheetParser.parseStylesheet(css_text, raw_rules);
@@ -7611,7 +7663,7 @@ pub struct StyleSheet {
         while (i < parsed_count) : (i += 1) {
             const r = &raw_rules[i];
             if (r.kind == CssRuleKind.Style) {
-                if (sheet.rule_count < 64) {
+                if (sheet.rule_count < MAX_SHEET_RULES) {
                     StyleSheet.appendStyleRule(sheet, r);
                 }
             } else if (r.kind == CssRuleKind.Page) {
@@ -7689,7 +7741,7 @@ pub struct StyleSheet {
     }
 
     static fn appendStyleRule(sheet: *StyleSheet, r: *const CssRule) {
-        if (sheet.rule_count >= 64) return;
+        if (sheet.rule_count >= MAX_SHEET_RULES) return;
         StyleSheet.fillStyleRuleEntry(&sheet.rules[sheet.rule_count], r);
         sheet.rule_count += 1;
     }

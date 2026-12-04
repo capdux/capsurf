@@ -16229,24 +16229,33 @@ function installWindow(global) {
       if (animStyleAttr && /(?:animation|transition)/i.test(animStyleAttr)) return null;
       if (liveDoc) {
         if (liveDoc.adoptedStyleSheets && liveDoc.adoptedStyleSheets.length > 0) return null;
+        if (liveDoc._hasDetachedStyleOrLink) return null;
         const ce = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
         const de = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
         if (!liveDoc._layerCheckCache || liveDoc._layerCheckCache.ce !== ce || liveDoc._layerCheckCache.de !== de) {
           let hasLayer = false;
           let hasAnimOrTransCss = false;
+          let hasDataLink = false;
           const sns = getStyleNodesForElement(element);
           for (let si = 0; si < sns.length; si++) {
             const sn = sns[si];
+            const sTag = String(sn.localName || sn.tagName || "").toLowerCase();
+            if (sTag === "link") {
+              const hrefVal = String((sn.getAttribute && sn.getAttribute("href")) || "").trim().toLowerCase();
+              if (hrefVal.startsWith("data:") || hrefVal.startsWith("blob:")) {
+                hasDataLink = true;
+              }
+            }
             const txt = (sn._sheet && typeof sn._sheet._cascadeCssText === "string") ? sn._sheet._cascadeCssText : (sn.textContent || "");
             if (!hasLayer && txt.indexOf("@layer") !== -1) hasLayer = true;
             if (!hasAnimOrTransCss && (txt.indexOf("animation") !== -1 || txt.indexOf("transition") !== -1 || txt.indexOf("keyframes") !== -1)) {
               hasAnimOrTransCss = true;
             }
-            if (hasLayer && hasAnimOrTransCss) break;
+            if (hasLayer && hasAnimOrTransCss && hasDataLink) break;
           }
-          liveDoc._layerCheckCache = { ce, de, hasLayer, hasAnimOrTransCss };
+          liveDoc._layerCheckCache = { ce, de, hasLayer, hasAnimOrTransCss, hasDataLink };
         }
-        if (liveDoc._layerCheckCache.hasLayer || liveDoc._layerCheckCache.hasAnimOrTransCss) return null;
+        if (liveDoc._layerCheckCache.hasLayer || liveDoc._layerCheckCache.hasAnimOrTransCss || liveDoc._layerCheckCache.hasDataLink) return null;
       }
       const kebabProp = propName.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
       if (kebabProp === "flex-grow" || kebabProp === "flex-shrink" ||

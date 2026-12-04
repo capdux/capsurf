@@ -5564,3 +5564,7 @@
 ## [Phase 1125] /css/css-overflow/ 33/33 100% PASS + dom/events 73/129 (+4) + hasCssAnimState 2.2× 提速
 - `src/js/shim/{animations,window,node-base,events/dispatch,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `__capsurf_hasCssAnimState` 精准判定、`window.event` per-realm 作用域与 `<style>` `load` 事件（`/css/css-overflow/` **33/33 (374/374)**、`/css/css-animations/` **58/58 (6.79s)**、`/dom/events/` **73/129**）。
 - ReleaseFast 摸底：`/dom/traversal/` **12/17 (856ms)**、`/css/css-grid/alignment/` **50/180**、`/css/css-grid/layout-algorithm/` **2/33**。
+
+## [Phase 1126] Grid alignment 82/180 (+32) + dom/traversal 15/17 (+3) + cssom 97/121 (+8)
+- `src/css/cascade.cp`, `src/layout/{moli_adapter,taffy_driver}.cp`: Grid 轨道原串、`MAX_SHEET_RULES=256`、对齐枚举与 `fit-content` 内边距修复（`alignment` **82/180 (+32)**、`layout-algorithm` **5/33 (+3)**）。
+- `src/js/shim/{traversal,index,node-base,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `TreeWalker`/`NodeIterator` `active` 守卫、`Document()` `contentType` 与 `removeChild` `<style>` 失效（`/dom/traversal/` **15/17 (99.6%)**、`/css/cssom/` **97/121 (+8)**）。

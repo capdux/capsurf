@@ -1262,10 +1262,10 @@ Node.prototype.insertBefore = function (newChild, refChild) {
     }
   }
   globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
-  if (child && child.nodeType === 1) {
-    const ctag = String(child.localName || child.tagName || "").toLowerCase();
+  if (newChild && newChild.nodeType === 1) {
+    const ctag = String(newChild.localName || newChild.tagName || "").toLowerCase();
     if (ctag === "style" || ctag === "link") {
-      child._sheet = null;
+      newChild._sheet = null;
       globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
     }
   }
@@ -1355,9 +1355,21 @@ Node.prototype.removeChild = function (child) {
   globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
   if (child && child.nodeType === 1) {
     const ctag = String(child.localName || child.tagName || "").toLowerCase();
-    if (ctag === "style" || ctag === "link") {
-      child._sheet = null;
+    const hasSubStyle = (ctag === "style" || ctag === "link") ||
+      (typeof child.querySelector === "function" && !!child.querySelector("style, link"));
+    if (hasSubStyle) {
+      if (ctag === "style" || ctag === "link") {
+        if (child._sheet && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_detachStyleSheet === "function") {
+          globalThis.__capsurf_detachStyleSheet(child._sheet);
+        }
+        child._sheet = null;
+      }
       globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+      const _sDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || (typeof document !== "undefined" ? document : null));
+      if (_sDoc) { try { _sDoc._hasDetachedStyleOrLink = true; } catch (e) {} }
+      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAdoptedAndInvalidate === "function") {
+        globalThis.__capsurf_syncAdoptedAndInvalidate(_sDoc);
+      }
     }
   }
   { const _idDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || null); if (_idDoc) { try { _idDoc._capsurfIdDirty = true; } catch (e) {} } }

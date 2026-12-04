@@ -363,7 +363,8 @@ function installShim(global) {
         if (this.characterSet === undefined) Object.defineProperty(this, "characterSet", { value: "UTF-8", writable: true, configurable: true });
         if (this.charset === undefined) Object.defineProperty(this, "charset", { value: "UTF-8", writable: true, configurable: true });
         if (this.inputEncoding === undefined) Object.defineProperty(this, "inputEncoding", { value: "UTF-8", writable: true, configurable: true });
-        if (this.contentType === undefined) Object.defineProperty(this, "contentType", { value: "application/xml", writable: true, configurable: true });
+        this._contentType = "application/xml";
+        Object.defineProperty(this, "contentType", { value: "application/xml", writable: true, configurable: true });
         if (this.readyState === undefined) Object.defineProperty(this, "readyState", { value: "complete", writable: true, configurable: true });
         if (this.location === undefined) Object.defineProperty(this, "location", { value: null, writable: true, configurable: true });
       } catch (e) {}
@@ -1218,6 +1219,23 @@ function installShim(global) {
         get: function () {
           const dt = origDoctypeGet.call(this);
           if (!dt || !dt.name) return null;
+          if (!dt._capsurfDtNormalized) {
+            try { dt._capsurfDtNormalized = true; } catch (e) {}
+            try { if (typeof dt.nodeType !== "number") Object.defineProperty(dt, "nodeType", { value: 10, writable: true, configurable: true }); } catch (e) {}
+            try { if (!dt.nodeName) Object.defineProperty(dt, "nodeName", { value: dt.name, writable: true, configurable: true }); } catch (e) {}
+            const docRef = this;
+            try { Object.defineProperty(dt, "parentNode", { value: docRef, writable: true, configurable: true }); } catch (e) {}
+            try { Object.defineProperty(dt, "ownerDocument", { value: docRef, writable: true, configurable: true }); } catch (e) {}
+            try { Object.defineProperty(dt, "previousSibling", { value: null, writable: true, configurable: true }); } catch (e) {}
+            try {
+              let _dtNextSib = docRef.documentElement || null;
+              Object.defineProperty(dt, "nextSibling", {
+                get: function () { return _dtNextSib !== undefined ? _dtNextSib : (docRef.documentElement || null); },
+                set: function (v) { _dtNextSib = v; },
+                configurable: true,
+              });
+            } catch (e) {}
+          }
           return dt;
         },
         configurable: true,
@@ -1253,7 +1271,8 @@ function installShim(global) {
           const kids = this._children || [];
           return kids.length > 0 ? kids[kids.length - 1] : (this.doctype || null);
         }
-        return origDocLastChildGet ? origDocLastChildGet.call(this) : null;
+        const orig = origDocLastChildGet ? origDocLastChildGet.call(this) : null;
+        return orig || this.documentElement || this.doctype || null;
       },
       configurable: true,
       enumerable: true,
