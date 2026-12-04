@@ -2480,6 +2480,50 @@ function installShim(global) {
       configurable: true,
     });
 
+    const origUrlDesc = Object.getOwnPropertyDescriptor(docProto, "URL");
+    if (!origUrlDesc || origUrlDesc.configurable) {
+      Object.defineProperty(docProto, "URL", {
+        get: function () {
+          if (this._url !== undefined) return this._url;
+          const orig = origUrlDesc && origUrlDesc.get
+            ? origUrlDesc.get.call(this)
+            : (origUrlDesc && "value" in origUrlDesc ? origUrlDesc.value : undefined);
+          if (orig && orig !== "about:blank") return orig;
+          if (this === global.document && global.__capsurfWptBaseUrl) return global.__capsurfWptBaseUrl;
+          if (this.location && this.location.href && this.location.href !== "about:blank") return this.location.href;
+          if (this === global.document && typeof location !== "undefined" && location && location.href && location.href !== "about:blank") return location.href;
+          return orig || "about:blank";
+        },
+        set: function (v) {
+          this._url = v === undefined || v === null ? "about:blank" : String(v);
+        },
+        configurable: true,
+        enumerable: true,
+      });
+    }
+
+    const origDocUriDesc = Object.getOwnPropertyDescriptor(docProto, "documentURI");
+    if (!origDocUriDesc || origDocUriDesc.configurable) {
+      Object.defineProperty(docProto, "documentURI", {
+        get: function () {
+          if (this._documentURI !== undefined) return this._documentURI;
+          const orig = origDocUriDesc && origDocUriDesc.get
+            ? origDocUriDesc.get.call(this)
+            : (origDocUriDesc && "value" in origDocUriDesc ? origDocUriDesc.value : undefined);
+          if (orig && orig !== "about:blank") return orig;
+          if (this === global.document && global.__capsurfWptBaseUrl) return global.__capsurfWptBaseUrl;
+          if (this.location && this.location.href && this.location.href !== "about:blank") return this.location.href;
+          if (this === global.document && typeof location !== "undefined" && location && location.href && location.href !== "about:blank") return location.href;
+          return orig || "about:blank";
+        },
+        set: function (v) {
+          this._documentURI = v === undefined || v === null ? "about:blank" : String(v);
+        },
+        configurable: true,
+        enumerable: true,
+      });
+    }
+
     Object.defineProperty(docProto, "activeElement", {
       get: function () {
         const ae = this._activeElement;

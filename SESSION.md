@@ -9041,3 +9041,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-04 Phase 1105]** `generate_tests` + XHTML `compatMode` + `-webkit-border-*radius`/specified `url(...)`（`html/dom/documents/` **32/32 100% PASS**, `css-backgrounds/parsing/` **73/74 (915/916, 99.9%)**）：
   - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：新增 `generate_tests(func, tests, properties)` 与 `.xhtml`/`.xht`/`.xml`/`.svg` `compatMode === "CSS1Compat"` 识别；`/html/dom/documents/` 从 `31/32` 升至 **32/32 PASS（104/104 子测，2.56s）**。
   - `src/js/shim/{cssom,element/element}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：支持 `-webkit-border-*-radius` 别名与简写展开、specified value 保留相对 `url(...)`（`test_js_dom.cp` **9/9 PASS**）；`/css/css-backgrounds/parsing/` 从 `70/74` 升至 **73/74 PASS（915/916 子测，99.9%）**。
+
+- **[2026-12-04 Phase 1106]** `/css/css-backgrounds/parsing/` **74/74 100% 全绿 (916/916 子测)** + `ParsedElement` 修复（`10/10 PASS`）：
+  - `src/js/shim/{index,window,parser}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：为 `docProto` 补全 `document.URL`/`documentURI`，为 `ParsedElement` 构造函数改用 `Object.defineProperty` 定义只读同名属性（`test_js_dom.cp` **9/9 PASS**、`test_wpt_native_runner.cp` 恢复 **10/10 PASS**）。
+  - 零 CDP 16 线程验收：`/css/css-backgrounds/parsing/` 从 `73/74` 达成 **74/74 PASS（916/916 子测，100%）**；`css-break` 摸底 **140/146 (95.9%)**、`css-transforms/parsing/` 非超时 **22/23 (95.7%, 266/268)**、`/html/semantics/document-metadata/` **18/28 (64.3%)**。

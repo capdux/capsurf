@@ -46861,28 +46861,37 @@
   });
 
   function ParsedElement(tagName, ownerDoc, namespaceURI) {
-    this.nodeType = ELEMENT_NODE;
+    const defineOwn = function (obj, key, val) {
+      Object.defineProperty(obj, key, {
+        value: val,
+        writable: true,
+        configurable: true,
+        enumerable: true,
+      });
+    };
+    defineOwn(this, "nodeType", ELEMENT_NODE);
     const isHtml = !ownerDoc || ownerDoc.contentType === "text/html";
     const rawName = String(tagName);
     const colonIdx = rawName.indexOf(":");
     if (isHtml) {
-      this.localName = rawName.toLowerCase();
-      this.prefix = null;
-      this._qname = this.localName;
-      this.namespaceURI = namespaceURI !== undefined ? namespaceURI : "http://www.w3.org/1999/xhtml";
+      const loc = rawName.toLowerCase();
+      defineOwn(this, "localName", loc);
+      defineOwn(this, "prefix", null);
+      this._qname = loc;
+      defineOwn(this, "namespaceURI", namespaceURI !== undefined ? namespaceURI : "http://www.w3.org/1999/xhtml");
     } else {
       if (colonIdx !== -1) {
-        this.prefix = rawName.slice(0, colonIdx);
-        this.localName = rawName.slice(colonIdx + 1);
+        defineOwn(this, "prefix", rawName.slice(0, colonIdx));
+        defineOwn(this, "localName", rawName.slice(colonIdx + 1));
       } else {
-        this.prefix = null;
-        this.localName = rawName;
+        defineOwn(this, "prefix", null);
+        defineOwn(this, "localName", rawName);
       }
       this._qname = rawName;
-      this.namespaceURI = namespaceURI !== undefined ? (namespaceURI || null) : null;
+      defineOwn(this, "namespaceURI", namespaceURI !== undefined ? (namespaceURI || null) : null);
     }
-    this.ownerDocument = ownerDoc || null;
-    this.parentNode = null;
+    defineOwn(this, "ownerDocument", ownerDoc || null);
+    defineOwn(this, "parentNode", null);
     this._attrs = new Map();
     this._attrCases = new Map();
     this._nsAttrs = new Map();
@@ -65129,8 +65138,10 @@
 
     function resolveComputedUrlString(rawStr, element) {
       if (!rawStr || rawStr.indexOf("url(") === -1 && rawStr.indexOf("URL(") === -1) return rawStr;
-      const base = (element && element.ownerDocument && element.ownerDocument.baseURI) ||
-        (typeof location !== "undefined" && location.href) || "";
+      const base = (element && element.ownerDocument && (element.ownerDocument.baseURI || element.ownerDocument.URL)) ||
+        (typeof document !== "undefined" && document && (document.baseURI || document.URL)) ||
+        (typeof location !== "undefined" && location.href) ||
+        (typeof global !== "undefined" && global.__capsurfWptBaseUrl) || "";
       const normFn = (typeof globalThis !== "undefined" && globalThis.__capsurf_normalizeCssUrlCalls) ||
         global.__capsurf_normalizeCssUrlCalls;
       if (typeof normFn === "function") {
@@ -83199,6 +83210,50 @@
         get: function () { return global; },
         configurable: true,
       });
+
+      const origUrlDesc = Object.getOwnPropertyDescriptor(docProto, "URL");
+      if (!origUrlDesc || origUrlDesc.configurable) {
+        Object.defineProperty(docProto, "URL", {
+          get: function () {
+            if (this._url !== undefined) return this._url;
+            const orig = origUrlDesc && origUrlDesc.get
+              ? origUrlDesc.get.call(this)
+              : (origUrlDesc && "value" in origUrlDesc ? origUrlDesc.value : undefined);
+            if (orig && orig !== "about:blank") return orig;
+            if (this === global.document && global.__capsurfWptBaseUrl) return global.__capsurfWptBaseUrl;
+            if (this.location && this.location.href && this.location.href !== "about:blank") return this.location.href;
+            if (this === global.document && typeof location !== "undefined" && location && location.href && location.href !== "about:blank") return location.href;
+            return orig || "about:blank";
+          },
+          set: function (v) {
+            this._url = v === undefined || v === null ? "about:blank" : String(v);
+          },
+          configurable: true,
+          enumerable: true,
+        });
+      }
+
+      const origDocUriDesc = Object.getOwnPropertyDescriptor(docProto, "documentURI");
+      if (!origDocUriDesc || origDocUriDesc.configurable) {
+        Object.defineProperty(docProto, "documentURI", {
+          get: function () {
+            if (this._documentURI !== undefined) return this._documentURI;
+            const orig = origDocUriDesc && origDocUriDesc.get
+              ? origDocUriDesc.get.call(this)
+              : (origDocUriDesc && "value" in origDocUriDesc ? origDocUriDesc.value : undefined);
+            if (orig && orig !== "about:blank") return orig;
+            if (this === global.document && global.__capsurfWptBaseUrl) return global.__capsurfWptBaseUrl;
+            if (this.location && this.location.href && this.location.href !== "about:blank") return this.location.href;
+            if (this === global.document && typeof location !== "undefined" && location && location.href && location.href !== "about:blank") return location.href;
+            return orig || "about:blank";
+          },
+          set: function (v) {
+            this._documentURI = v === undefined || v === null ? "about:blank" : String(v);
+          },
+          configurable: true,
+          enumerable: true,
+        });
+      }
 
       Object.defineProperty(docProto, "activeElement", {
         get: function () {

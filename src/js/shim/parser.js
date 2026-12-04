@@ -329,28 +329,37 @@ Object.defineProperty(ParsedFragment.prototype, "lastChild", {
 });
 
 function ParsedElement(tagName, ownerDoc, namespaceURI) {
-  this.nodeType = ELEMENT_NODE;
+  const defineOwn = function (obj, key, val) {
+    Object.defineProperty(obj, key, {
+      value: val,
+      writable: true,
+      configurable: true,
+      enumerable: true,
+    });
+  };
+  defineOwn(this, "nodeType", ELEMENT_NODE);
   const isHtml = !ownerDoc || ownerDoc.contentType === "text/html";
   const rawName = String(tagName);
   const colonIdx = rawName.indexOf(":");
   if (isHtml) {
-    this.localName = rawName.toLowerCase();
-    this.prefix = null;
-    this._qname = this.localName;
-    this.namespaceURI = namespaceURI !== undefined ? namespaceURI : "http://www.w3.org/1999/xhtml";
+    const loc = rawName.toLowerCase();
+    defineOwn(this, "localName", loc);
+    defineOwn(this, "prefix", null);
+    this._qname = loc;
+    defineOwn(this, "namespaceURI", namespaceURI !== undefined ? namespaceURI : "http://www.w3.org/1999/xhtml");
   } else {
     if (colonIdx !== -1) {
-      this.prefix = rawName.slice(0, colonIdx);
-      this.localName = rawName.slice(colonIdx + 1);
+      defineOwn(this, "prefix", rawName.slice(0, colonIdx));
+      defineOwn(this, "localName", rawName.slice(colonIdx + 1));
     } else {
-      this.prefix = null;
-      this.localName = rawName;
+      defineOwn(this, "prefix", null);
+      defineOwn(this, "localName", rawName);
     }
     this._qname = rawName;
-    this.namespaceURI = namespaceURI !== undefined ? (namespaceURI || null) : null;
+    defineOwn(this, "namespaceURI", namespaceURI !== undefined ? (namespaceURI || null) : null);
   }
-  this.ownerDocument = ownerDoc || null;
-  this.parentNode = null;
+  defineOwn(this, "ownerDocument", ownerDoc || null);
+  defineOwn(this, "parentNode", null);
   this._attrs = new Map();
   this._attrCases = new Map();
   this._nsAttrs = new Map();

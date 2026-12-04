@@ -10640,8 +10640,10 @@ function installWindow(global) {
 
   function resolveComputedUrlString(rawStr, element) {
     if (!rawStr || rawStr.indexOf("url(") === -1 && rawStr.indexOf("URL(") === -1) return rawStr;
-    const base = (element && element.ownerDocument && element.ownerDocument.baseURI) ||
-      (typeof location !== "undefined" && location.href) || "";
+    const base = (element && element.ownerDocument && (element.ownerDocument.baseURI || element.ownerDocument.URL)) ||
+      (typeof document !== "undefined" && document && (document.baseURI || document.URL)) ||
+      (typeof location !== "undefined" && location.href) ||
+      (typeof global !== "undefined" && global.__capsurfWptBaseUrl) || "";
     const normFn = (typeof globalThis !== "undefined" && globalThis.__capsurf_normalizeCssUrlCalls) ||
       global.__capsurf_normalizeCssUrlCalls;
     if (typeof normFn === "function") {

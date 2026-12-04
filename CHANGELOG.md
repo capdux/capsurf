@@ -5484,3 +5484,7 @@
 ## [Phase 1105] html/dom/documents 32/32 100% 全绿 + css-backgrounds/parsing 73/74 (99.9%)
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 补齐 `generate_tests` 与 `.xhtml`/`.xht` `compatMode`，`/html/dom/documents/` **32/32 (104/104) 100% PASS**。
 - `src/js/shim/{cssom,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `-webkit-border-*radius` 别名与 specified `url(...)` 保留，`/css/css-backgrounds/parsing/` **73/74 (915/916)**。
+
+## [Phase 1106] /css/css-backgrounds/parsing/ 74/74 100% 全绿 (916/916) + ParsedElement 修复
+- `src/js/shim/{index,window,parser}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全 `document.URL`/`documentURI` 并修复 `ParsedElement` 只读属性赋值（`test_wpt_native_runner.cp` **10/10 PASS**，`/css/css-backgrounds/parsing/` **74/74 (916/916) 100% PASS**）。
+- 零 CDP 摸底：`/css/css-break/` **140/146 (95.9%)**、`/css/css-transforms/parsing/` **22/23 (266/268)**、`/html/semantics/document-metadata/` **18/28**。
