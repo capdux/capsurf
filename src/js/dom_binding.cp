@@ -2140,6 +2140,7 @@ fn normalizePropToKebab(raw: []const u8, out_buf: []u8): []const u8 {
     if (nid_u >= styles.len) return jsNull();
 
     const st = &styles[nid_u];
+    if (st.has_all_shorthand) return jsNull();
     let vw: f32 = 1280.0;
     let vh: f32 = 720.0;
     let has_box: bool = false;
@@ -2176,12 +2177,25 @@ fn normalizePropToKebab(raw: []const u8, out_buf: []u8): []const u8 {
         return jsNewString(ctx, "visible");
     }
     if (std.mem.eql(u8, prop, "overflow-x")) {
-        return jsNewString(ctx, formatOverflowVal(st.overflow_x));
+        if (st.overflow_logical_needs_js) return jsNull();
+        return jsNewString(ctx, formatOverflowVal(st.resolvedOverflowX()));
     }
     if (std.mem.eql(u8, prop, "overflow-y")) {
-        return jsNewString(ctx, formatOverflowVal(st.overflow_y));
+        if (st.overflow_logical_needs_js) return jsNull();
+        return jsNewString(ctx, formatOverflowVal(st.resolvedOverflowY()));
+    }
+    if (std.mem.eql(u8, prop, "overflow-inline")) {
+        if (st.overflow_logical_needs_js) return jsNull();
+        const m = if (st.writing_mode.isVertical()) st.resolvedOverflowY() else st.resolvedOverflowX();
+        return jsNewString(ctx, formatOverflowVal(m));
+    }
+    if (std.mem.eql(u8, prop, "overflow-block")) {
+        if (st.overflow_logical_needs_js) return jsNull();
+        const m = if (st.writing_mode.isVertical()) st.resolvedOverflowX() else st.resolvedOverflowY();
+        return jsNewString(ctx, formatOverflowVal(m));
     }
     if (std.mem.eql(u8, prop, "z-index")) {
+        if (st.z_index_needs_js) return jsNull();
         if (!st.has_z_index) return jsNewString(ctx, "auto");
         const s = std.fmt.bufPrint(&out_buf, "{d}", .{st.z_index}) catch return jsNull();
         return jsNewString(ctx, s);
@@ -2296,37 +2310,29 @@ fn normalizePropToKebab(raw: []const u8, out_buf: []u8): []const u8 {
         if (st.flex_wrap == FlexWrap.WrapReverse) return jsNewString(ctx, "wrap-reverse");
         return jsNewString(ctx, "nowrap");
     }
-    if (std.mem.eql(u8, prop, "justify-content")) {
-        if (st.weights[PROP_JUSTIFY_CONTENT] == 0) return jsNewString(ctx, "normal");
-        if (st.justify_content == JustifyContent.FlexEnd) return jsNewString(ctx, "flex-end");
-        if (st.justify_content == JustifyContent.Start) return jsNewString(ctx, "start");
-        if (st.justify_content == JustifyContent.End) return jsNewString(ctx, "end");
-        if (st.justify_content == JustifyContent.Left) return jsNewString(ctx, "left");
-        if (st.justify_content == JustifyContent.Right) return jsNewString(ctx, "right");
-        if (st.justify_content == JustifyContent.Center) return jsNewString(ctx, "center");
-        if (st.justify_content == JustifyContent.SpaceBetween) return jsNewString(ctx, "space-between");
-        if (st.justify_content == JustifyContent.SpaceAround) return jsNewString(ctx, "space-around");
-        if (st.justify_content == JustifyContent.SpaceEvenly) return jsNewString(ctx, "space-evenly");
-        return jsNewString(ctx, "flex-start");
+    if (std.mem.eql(u8, prop, "align-content")) {
+        if ((st.align_needs_js_mask & (1 << 0)) != 0) return jsNull();
+        return jsNewString(ctx, st.alignContentStr());
     }
     if (std.mem.eql(u8, prop, "align-items")) {
-        if (st.weights[PROP_ALIGN_ITEMS] == 0) return jsNewString(ctx, "normal");
-        if (st.align_items == AlignItems.FlexStart) return jsNewString(ctx, "flex-start");
-        if (st.align_items == AlignItems.FlexEnd) return jsNewString(ctx, "flex-end");
-        if (st.align_items == AlignItems.Center) return jsNewString(ctx, "center");
-        if (st.align_items == AlignItems.Baseline) return jsNewString(ctx, "baseline");
-        return jsNewString(ctx, "stretch");
+        if ((st.align_needs_js_mask & (1 << 1)) != 0) return jsNull();
+        return jsNewString(ctx, st.alignItemsStr());
     }
     if (std.mem.eql(u8, prop, "align-self")) {
-        if (st.align_self == AlignSelf.Stretch) return jsNewString(ctx, "stretch");
-        if (st.align_self == AlignSelf.FlexStart) return jsNewString(ctx, "flex-start");
-        if (st.align_self == AlignSelf.FlexEnd) return jsNewString(ctx, "flex-end");
-        if (st.align_self == AlignSelf.Start) return jsNewString(ctx, "start");
-        if (st.align_self == AlignSelf.End) return jsNewString(ctx, "end");
-        if (st.align_self == AlignSelf.SelfStart) return jsNewString(ctx, "self-start");
-        if (st.align_self == AlignSelf.SelfEnd) return jsNewString(ctx, "self-end");
-        if (st.align_self == AlignSelf.Center) return jsNewString(ctx, "center");
-        return jsNewString(ctx, "auto");
+        if ((st.align_needs_js_mask & (1 << 2)) != 0) return jsNull();
+        return jsNewString(ctx, st.alignSelfStr());
+    }
+    if (std.mem.eql(u8, prop, "justify-content")) {
+        if ((st.align_needs_js_mask & (1 << 3)) != 0) return jsNull();
+        return jsNewString(ctx, st.justifyContentStr());
+    }
+    if (std.mem.eql(u8, prop, "justify-items")) {
+        if ((st.align_needs_js_mask & (1 << 4)) != 0) return jsNull();
+        return jsNewString(ctx, st.justifyItemsStr());
+    }
+    if (std.mem.eql(u8, prop, "justify-self")) {
+        if ((st.align_needs_js_mask & (1 << 5)) != 0) return jsNull();
+        return jsNewString(ctx, st.justifySelfStr());
     }
     if (std.mem.eql(u8, prop, "flex-grow")) {
         return jsNewString(ctx, formatCssNumVal(&out_buf, st.flex_grow));
@@ -2337,9 +2343,11 @@ fn normalizePropToKebab(raw: []const u8, out_buf: []u8): []const u8 {
 
     // Typography, writing mode, visual & table
     if (std.mem.eql(u8, prop, "font-size")) {
+        if (st.font_size_needs_js) return jsNull();
         return jsNewString(ctx, formatCssPxVal(&out_buf, st.font_size_px));
     }
     if (std.mem.eql(u8, prop, "font-weight")) {
+        if (st.font_weight_needs_js) return jsNull();
         return jsNewString(ctx, formatCssNumVal(&out_buf, st.font_weight));
     }
     if (std.mem.eql(u8, prop, "line-height")) {
@@ -2355,8 +2363,17 @@ fn normalizePropToKebab(raw: []const u8, out_buf: []u8): []const u8 {
         return jsNewString(ctx, "normal");
     }
     if (std.mem.eql(u8, prop, "direction")) {
+        if (st.direction_needs_js) return jsNull();
         if (st.direction == Direction.Rtl) return jsNewString(ctx, "rtl");
         return jsNewString(ctx, "ltr");
+    }
+    if (std.mem.eql(u8, prop, "overflow-wrap") || std.mem.eql(u8, prop, "word-wrap")) {
+        if (st.overflow_wrap_needs_js) return jsNull();
+        return jsNewString(ctx, st.overflow_wrap.asStr());
+    }
+    if (std.mem.eql(u8, prop, "text-transform")) {
+        if (st.text_transform_needs_js) return jsNull();
+        return jsNewString(ctx, st.formatTextTransform(&out_buf));
     }
     if (std.mem.eql(u8, prop, "writing-mode")) {
         if (st.writing_mode == WritingMode.VerticalRl) return jsNewString(ctx, "vertical-rl");

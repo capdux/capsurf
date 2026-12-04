@@ -26,8 +26,240 @@ import {
     SupportsTree,
     MediaQueryList,
     MediaEnv,
-    MediaType
+    MediaType,
+    isValidCssAlignSelfOrItemsValue,
+    isValidCssContentDistributionValue,
+    isValidCssOverflowWrapValue
 } from "cap:css";
+
+pub enum OverflowWrapMode {
+    Normal,
+    BreakWord,
+    Anywhere;
+
+    static fn parse(raw: []const u8): OverflowWrapMode? {
+        const s = std.mem.trim(u8, raw, " \t\r\n");
+        if (std.ascii.eqlIgnoreCase(s, "normal")) return OverflowWrapMode.Normal;
+        if (std.ascii.eqlIgnoreCase(s, "break-word")) return OverflowWrapMode.BreakWord;
+        if (std.ascii.eqlIgnoreCase(s, "anywhere")) return OverflowWrapMode.Anywhere;
+        return null;
+    }
+
+    fn asStr(): []const u8 {
+        if (_ == OverflowWrapMode.BreakWord) return "break-word";
+        if (_ == OverflowWrapMode.Anywhere) return "anywhere";
+        return "normal";
+    }
+}
+
+fn isCssWideKeyword(s: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(s, "inherit") ||
+        std.ascii.eqlIgnoreCase(s, "initial") ||
+        std.ascii.eqlIgnoreCase(s, "unset") ||
+        std.ascii.eqlIgnoreCase(s, "revert") ||
+        std.ascii.eqlIgnoreCase(s, "revert-layer");
+}
+
+fn isCssRevertKeyword(s: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(s, "revert") || std.ascii.eqlIgnoreCase(s, "revert-layer");
+}
+
+fn hasCssMathOrEnvFunc(s: []const u8): bool {
+    if (s.len < 4) return false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '(') {
+            let start = i;
+            while (start > 0 && (std.ascii.isAlphanumeric(s[start - 1]) || s[start - 1] == '-')) : (start -= 1) {}
+            const fn_name = s[start..i];
+            if (std.ascii.eqlIgnoreCase(fn_name, "calc") ||
+                std.ascii.eqlIgnoreCase(fn_name, "min") ||
+                std.ascii.eqlIgnoreCase(fn_name, "max") ||
+                std.ascii.eqlIgnoreCase(fn_name, "clamp") ||
+                std.ascii.eqlIgnoreCase(fn_name, "sign") ||
+                std.ascii.eqlIgnoreCase(fn_name, "round") ||
+                std.ascii.eqlIgnoreCase(fn_name, "mod") ||
+                std.ascii.eqlIgnoreCase(fn_name, "rem") ||
+                std.ascii.eqlIgnoreCase(fn_name, "abs") ||
+                std.ascii.eqlIgnoreCase(fn_name, "env") ||
+                std.ascii.eqlIgnoreCase(fn_name, "attr") ||
+                std.ascii.eqlIgnoreCase(fn_name, "var"))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn normalizeSpaceLower(raw: []const u8, out_buf: []u8): []const u8 {
+    let out_len: usize = 0;
+    let it = std.mem.tokenizeAny(u8, raw, " \t\r\n");
+    while (tok := it.next()) {
+        if (out_len > 0) {
+            if (out_len >= out_buf.len) return "";
+            out_buf[out_len] = ' ';
+            out_len += 1;
+        }
+        for (ch of tok) {
+            if (out_len >= out_buf.len) return "";
+            out_buf[out_len] = std.ascii.toLower(ch);
+            out_len += 1;
+        }
+    }
+    return out_buf[0..out_len];
+}
+
+fn isValidJustifyItemsOrSelfTokenSet(norm: []const u8, is_self: bool): bool {
+    let toks: [4][]const u8 = ["", "", "", ""];
+    let n: usize = 0;
+    let it = std.mem.tokenizeScalar(u8, norm, ' ');
+    while (tok := it.next()) {
+        if (n >= 4) return false;
+        toks[n] = tok;
+        n += 1;
+    }
+    if (n == 0) return false;
+    const t0 = toks[0];
+    if (n == 1) {
+        if (std.mem.eql(u8, t0, "normal") || std.mem.eql(u8, t0, "stretch") || std.mem.eql(u8, t0, "baseline")) return true;
+        if (is_self && std.mem.eql(u8, t0, "auto")) return true;
+        if (!is_self && std.mem.eql(u8, t0, "legacy")) return true;
+        return std.mem.eql(u8, t0, "center") || std.mem.eql(u8, t0, "start") || std.mem.eql(u8, t0, "end") ||
+            std.mem.eql(u8, t0, "flex-start") || std.mem.eql(u8, t0, "flex-end") ||
+            std.mem.eql(u8, t0, "self-start") || std.mem.eql(u8, t0, "self-end") ||
+            std.mem.eql(u8, t0, "left") || std.mem.eql(u8, t0, "right");
+    }
+    if (n == 2) {
+        const t1 = toks[1];
+        if ((std.mem.eql(u8, t0, "first") || std.mem.eql(u8, t0, "last")) && std.mem.eql(u8, t1, "baseline")) return true;
+        if (!is_self) {
+            const t0_lrc = std.mem.eql(u8, t0, "left") || std.mem.eql(u8, t0, "right") || std.mem.eql(u8, t0, "center");
+            const t1_lrc = std.mem.eql(u8, t1, "left") || std.mem.eql(u8, t1, "right") || std.mem.eql(u8, t1, "center");
+            if ((std.mem.eql(u8, t0, "legacy") && t1_lrc) || (t0_lrc && std.mem.eql(u8, t1, "legacy"))) return true;
+        }
+        if (std.mem.eql(u8, t0, "safe") || std.mem.eql(u8, t0, "unsafe")) {
+            return std.mem.eql(u8, t1, "center") || std.mem.eql(u8, t1, "start") || std.mem.eql(u8, t1, "end") ||
+                std.mem.eql(u8, t1, "flex-start") || std.mem.eql(u8, t1, "flex-end") ||
+                std.mem.eql(u8, t1, "self-start") || std.mem.eql(u8, t1, "self-end") ||
+                std.mem.eql(u8, t1, "left") || std.mem.eql(u8, t1, "right");
+        }
+    }
+    return false;
+}
+
+fn canonicalizeAlignValue(raw: []const u8, is_justify_items: bool, out_buf: []u8): []const u8 {
+    let tmp: [48]u8 = undefined;
+    const norm = normalizeSpaceLower(raw, &tmp);
+    if (norm.len == 0) return "";
+    if (std.mem.eql(u8, norm, "first baseline")) {
+        const b = "baseline";
+        @memcpy(out_buf[0..b.len], b);
+        return out_buf[0..b.len];
+    }
+    if (is_justify_items) {
+        if (std.mem.eql(u8, norm, "left legacy")) {
+            const s = "legacy left";
+            @memcpy(out_buf[0..s.len], s);
+            return out_buf[0..s.len];
+        }
+        if (std.mem.eql(u8, norm, "right legacy")) {
+            const s = "legacy right";
+            @memcpy(out_buf[0..s.len], s);
+            return out_buf[0..s.len];
+        }
+        if (std.mem.eql(u8, norm, "center legacy")) {
+            const s = "legacy center";
+            @memcpy(out_buf[0..s.len], s);
+            return out_buf[0..s.len];
+        }
+    }
+    @memcpy(out_buf[0..norm.len], norm);
+    return out_buf[0..norm.len];
+}
+
+fn copyAlignBuf(dst: []u8, dst_len: *u8, src: []const u8) {
+    const n = @min(src.len, dst.len);
+    if (n > 0) @memcpy(dst[0..n], src[0..n]);
+    dst_len.* = @as(u8, @intCast(n));
+}
+
+fn cssFonts4Weight(inh: f32, is_bolder: bool): f32 {
+    if (is_bolder) {
+        if (inh < 350.0) return 400.0;
+        if (inh < 550.0) return 700.0;
+        if (inh < 900.0) return 900.0;
+        return inh;
+    } else {
+        if (inh >= 750.0) return 700.0;
+        if (inh >= 550.0) return 400.0;
+        if (inh >= 100.0) return 100.0;
+        return inh;
+    }
+}
+
+fn parseFontSizeKeywordPx(s: []const u8, parent_fs: f32): f32? {
+    if (std.ascii.eqlIgnoreCase(s, "0")) return 0.0;
+    if (std.ascii.eqlIgnoreCase(s, "xx-small")) return 9.0;
+    if (std.ascii.eqlIgnoreCase(s, "x-small")) return 10.0;
+    if (std.ascii.eqlIgnoreCase(s, "small")) return 13.0;
+    if (std.ascii.eqlIgnoreCase(s, "medium")) return 16.0;
+    if (std.ascii.eqlIgnoreCase(s, "large")) return 18.0;
+    if (std.ascii.eqlIgnoreCase(s, "x-large")) return 24.0;
+    if (std.ascii.eqlIgnoreCase(s, "xx-large")) return 32.0;
+    if (std.ascii.eqlIgnoreCase(s, "xxx-large")) return 48.0;
+    if (std.ascii.eqlIgnoreCase(s, "larger")) {
+        const r = @round(@as(f64, parent_fs) * 1.2 * 100.0) / 100.0;
+        return @floatCast(r);
+    }
+    if (std.ascii.eqlIgnoreCase(s, "smaller")) {
+        const r = @round((@as(f64, parent_fs) / 1.2) * 100.0) / 100.0;
+        return @floatCast(r);
+    }
+    return null;
+}
+
+fn parseTextTransform(raw: []const u8, out_case: *u8, out_fw: *bool, out_fsk: *bool): bool {
+    let it = std.mem.tokenizeAny(u8, raw, " \t\r\n");
+    let count: usize = 0;
+    let c: u8 = 0;
+    let fw = false;
+    let fsk = false;
+    while (tok := it.next()) {
+        count += 1;
+        if (count == 1 && (std.ascii.eqlIgnoreCase(tok, "none") || std.ascii.eqlIgnoreCase(tok, "math-auto"))) {
+            if (it.next() != null) return false;
+            out_case.* = if (std.ascii.eqlIgnoreCase(tok, "math-auto")) 4 else 0;
+            out_fw.* = false;
+            out_fsk.* = false;
+            return true;
+        }
+        if (count > 3) return false;
+        if (std.ascii.eqlIgnoreCase(tok, "capitalize")) {
+            if (c != 0) return false;
+            c = 1;
+        } else if (std.ascii.eqlIgnoreCase(tok, "uppercase")) {
+            if (c != 0) return false;
+            c = 2;
+        } else if (std.ascii.eqlIgnoreCase(tok, "lowercase")) {
+            if (c != 0) return false;
+            c = 3;
+        } else if (std.ascii.eqlIgnoreCase(tok, "full-width")) {
+            if (fw) return false;
+            fw = true;
+        } else if (std.ascii.eqlIgnoreCase(tok, "full-size-kana")) {
+            if (fsk) return false;
+            fsk = true;
+        } else {
+            return false;
+        }
+    }
+    if (count == 0) return false;
+    out_case.* = c;
+    out_fw.* = fw;
+    out_fsk.* = fsk;
+    return true;
+}
 
 pub enum DisplayKeyword {
     None,
@@ -1469,7 +1701,14 @@ pub const PROP_COLUMN_COUNT: usize = 110;
 pub const PROP_COUNTER_RESET: usize = 111;
 pub const PROP_COUNTER_INCREMENT: usize = 112;
 pub const PROP_COUNTER_SET: usize = 113;
-pub const TOTAL_PROP_SLOTS: usize = 114;
+pub const PROP_ALIGN_CONTENT: usize = 114;
+pub const PROP_JUSTIFY_ITEMS: usize = 115;
+pub const PROP_JUSTIFY_SELF: usize = 116;
+pub const PROP_OVERFLOW_WRAP: usize = 117;
+pub const PROP_TEXT_TRANSFORM: usize = 118;
+pub const PROP_OVERFLOW_BLOCK: usize = 119;
+pub const PROP_OVERFLOW_INLINE: usize = 120;
+pub const TOTAL_PROP_SLOTS: usize = 121;
 
 pub enum ObjectViewBoxKind {
     None,
@@ -2802,6 +3041,59 @@ pub struct ComputedStyle {
     break_after: BreakValue = BreakValue.Auto;
     break_inside: BreakInsideValue = BreakInsideValue.Auto;
 
+    // Parent values & native computed property serialization fields
+    parent_font_size_px: f32 = 16.0;
+    parent_font_weight: f32 = 400.0;
+    parent_direction: Direction = Direction.Ltr;
+    parent_overflow_wrap: OverflowWrapMode = OverflowWrapMode.Normal;
+    parent_text_transform_case: u8 = 0;
+    parent_text_transform_full_width: bool = false;
+    parent_text_transform_full_size_kana: bool = false;
+    parent_z_index: i32 = 0;
+    parent_has_z_index: bool = false;
+    parent_align_content_buf: [48]u8 = [0; 48];
+    parent_align_content_len: u8 = 0;
+    parent_align_items_buf: [48]u8 = [0; 48];
+    parent_align_items_len: u8 = 0;
+    parent_align_self_buf: [48]u8 = [0; 48];
+    parent_align_self_len: u8 = 0;
+    parent_justify_content_buf: [48]u8 = [0; 48];
+    parent_justify_content_len: u8 = 0;
+    parent_justify_items_buf: [48]u8 = [0; 48];
+    parent_justify_items_len: u8 = 0;
+    parent_justify_self_buf: [48]u8 = [0; 48];
+    parent_justify_self_len: u8 = 0;
+
+    align_content_buf: [48]u8 = [0; 48];
+    align_content_len: u8 = 0;
+    align_items_buf: [48]u8 = [0; 48];
+    align_items_len: u8 = 0;
+    align_self_buf: [48]u8 = [0; 48];
+    align_self_len: u8 = 0;
+    justify_content_buf: [48]u8 = [0; 48];
+    justify_content_len: u8 = 0;
+    justify_items_buf: [48]u8 = [0; 48];
+    justify_items_len: u8 = 0;
+    justify_self_buf: [48]u8 = [0; 48];
+    justify_self_len: u8 = 0;
+
+    overflow_wrap: OverflowWrapMode = OverflowWrapMode.Normal;
+    text_transform_case: u8 = 0;
+    text_transform_full_width: bool = false;
+    text_transform_full_size_kana: bool = false;
+    overflow_inline_val: OverflowMode = OverflowMode.Visible;
+    overflow_block_val: OverflowMode = OverflowMode.Visible;
+
+    has_all_shorthand: bool = false;
+    align_needs_js_mask: u8 = 0;
+    font_size_needs_js: bool = false;
+    font_weight_needs_js: bool = false;
+    z_index_needs_js: bool = false;
+    direction_needs_js: bool = false;
+    overflow_wrap_needs_js: bool = false;
+    text_transform_needs_js: bool = false;
+    overflow_logical_needs_js: bool = false;
+
     // 64-bit packed cascade weight per property slot
     weights: [TOTAL_PROP_SLOTS]u64 = [0; TOTAL_PROP_SLOTS];
 
@@ -2835,6 +3127,89 @@ pub struct ComputedStyle {
 
     fn syncOverflowVisible(*_) {
         _.overflow_visible = (_.overflow_x == OverflowMode.Visible && _.overflow_y == OverflowMode.Visible);
+    }
+
+    fn alignContentStr(): []const u8 {
+        if (_.align_content_len == 0) return "normal";
+        return _.align_content_buf[0.._.align_content_len];
+    }
+
+    fn alignItemsStr(): []const u8 {
+        if (_.align_items_len == 0) return "normal";
+        return _.align_items_buf[0.._.align_items_len];
+    }
+
+    fn alignSelfStr(): []const u8 {
+        if (_.align_self_len == 0) return "auto";
+        return _.align_self_buf[0.._.align_self_len];
+    }
+
+    fn justifyContentStr(): []const u8 {
+        if (_.justify_content_len == 0) return "normal";
+        return _.justify_content_buf[0.._.justify_content_len];
+    }
+
+    fn justifyItemsStr(): []const u8 {
+        if (_.justify_items_len == 0) return "normal";
+        return _.justify_items_buf[0.._.justify_items_len];
+    }
+
+    fn justifySelfStr(): []const u8 {
+        if (_.justify_self_len == 0) return "auto";
+        return _.justify_self_buf[0.._.justify_self_len];
+    }
+
+    fn resolvedOverflowX(): OverflowMode {
+        const is_vert = _.writing_mode.isVertical();
+        let ox = _.overflow_x;
+        let oy = _.overflow_y;
+        const log_x_slot = if (is_vert) PROP_OVERFLOW_BLOCK else PROP_OVERFLOW_INLINE;
+        const log_x_val = if (is_vert) _.overflow_block_val else _.overflow_inline_val;
+        const log_y_slot = if (is_vert) PROP_OVERFLOW_INLINE else PROP_OVERFLOW_BLOCK;
+        const log_y_val = if (is_vert) _.overflow_inline_val else _.overflow_block_val;
+        if (_.weights[log_x_slot] > _.weights[PROP_OVERFLOW_X]) ox = log_x_val;
+        if (_.weights[log_y_slot] > _.weights[PROP_OVERFLOW_Y]) oy = log_y_val;
+        if (ox == OverflowMode.Visible && oy != OverflowMode.Visible && oy != OverflowMode.Clip) return OverflowMode.Auto;
+        return ox;
+    }
+
+    fn resolvedOverflowY(): OverflowMode {
+        const is_vert = _.writing_mode.isVertical();
+        let ox = _.overflow_x;
+        let oy = _.overflow_y;
+        const log_x_slot = if (is_vert) PROP_OVERFLOW_BLOCK else PROP_OVERFLOW_INLINE;
+        const log_x_val = if (is_vert) _.overflow_block_val else _.overflow_inline_val;
+        const log_y_slot = if (is_vert) PROP_OVERFLOW_INLINE else PROP_OVERFLOW_BLOCK;
+        const log_y_val = if (is_vert) _.overflow_inline_val else _.overflow_block_val;
+        if (_.weights[log_x_slot] > _.weights[PROP_OVERFLOW_X]) ox = log_x_val;
+        if (_.weights[log_y_slot] > _.weights[PROP_OVERFLOW_Y]) oy = log_y_val;
+        if (oy == OverflowMode.Visible && ox != OverflowMode.Visible && ox != OverflowMode.Clip) return OverflowMode.Auto;
+        return oy;
+    }
+
+    fn formatTextTransform(out_buf: []u8): []const u8 {
+        if (_.text_transform_case == 4) return "math-auto";
+        if (_.text_transform_case == 0 && !_.text_transform_full_width && !_.text_transform_full_size_kana) return "none";
+        let pos: usize = 0;
+        const case_str: []const u8 = if (_.text_transform_case == 1) "capitalize"
+            else if (_.text_transform_case == 2) "uppercase"
+            else if (_.text_transform_case == 3) "lowercase"
+            else "";
+        if (case_str.len > 0 && pos + case_str.len <= out_buf.len) {
+            @memcpy(out_buf[pos .. pos + case_str.len], case_str);
+            pos += case_str.len;
+        }
+        if (_.text_transform_full_width) {
+            if (pos > 0 && pos < out_buf.len) { out_buf[pos] = ' '; pos += 1; }
+            const s = "full-width";
+            if (pos + s.len <= out_buf.len) { @memcpy(out_buf[pos .. pos + s.len], s); pos += s.len; }
+        }
+        if (_.text_transform_full_size_kana) {
+            if (pos > 0 && pos < out_buf.len) { out_buf[pos] = ' '; pos += 1; }
+            const s = "full-size-kana";
+            if (pos + s.len <= out_buf.len) { @memcpy(out_buf[pos .. pos + s.len], s); pos += s.len; }
+        }
+        return out_buf[0..pos];
     }
 
     fn naturalAscent(): f32 {
@@ -3080,6 +3455,29 @@ pub struct ComputedStyle {
         if (p := parent_style) {
             _.visibility = p.visibility;
             _.direction = p.direction;
+            _.parent_direction = p.direction;
+            _.overflow_wrap = p.overflow_wrap;
+            _.parent_overflow_wrap = p.overflow_wrap;
+            _.text_transform_case = p.text_transform_case;
+            _.text_transform_full_width = p.text_transform_full_width;
+            _.text_transform_full_size_kana = p.text_transform_full_size_kana;
+            _.parent_text_transform_case = p.text_transform_case;
+            _.parent_text_transform_full_width = p.text_transform_full_width;
+            _.parent_text_transform_full_size_kana = p.text_transform_full_size_kana;
+            _.parent_z_index = p.z_index;
+            _.parent_has_z_index = p.has_z_index;
+            copyAlignBuf(&_.parent_align_content_buf, &_.parent_align_content_len, p.alignContentStr());
+            copyAlignBuf(&_.parent_align_items_buf, &_.parent_align_items_len, p.alignItemsStr());
+            copyAlignBuf(&_.parent_align_self_buf, &_.parent_align_self_len, p.alignSelfStr());
+            copyAlignBuf(&_.parent_justify_content_buf, &_.parent_justify_content_len, p.justifyContentStr());
+            copyAlignBuf(&_.parent_justify_items_buf, &_.parent_justify_items_len, p.justifyItemsStr());
+            copyAlignBuf(&_.parent_justify_self_buf, &_.parent_justify_self_len, p.justifySelfStr());
+            const p_ji = p.justifyItemsStr();
+            if (std.mem.startsWith(u8, p_ji, "legacy ")) {
+                copyAlignBuf(&_.justify_items_buf, &_.justify_items_len, p_ji);
+            }
+            _.parent_font_size_px = p.font_size_px;
+            _.parent_font_weight = p.font_weight;
             _.writing_mode = p.writing_mode;
             _.list_style_type = p.list_style_type;
             _.list_style_position = p.list_style_position;
@@ -3812,6 +4210,11 @@ pub struct ComputedStyle {
         let var_computed_invalid = false;
         const val = _.resolveVarExprBuf(prop.value, &var_buf, &var_syntax_invalid, &var_computed_invalid);
         if (var_syntax_invalid || var_computed_invalid) return;
+
+        if (std.ascii.eqlIgnoreCase(name, "all")) {
+            _.has_all_shorthand = true;
+            return;
+        }
 
         if (std.ascii.eqlIgnoreCase(name, "display")) {
             if (d := Display.parse(val)) {
@@ -4742,20 +5145,330 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "justify-content")) {
-            if (jc := JustifyContent.parse(val)) {
-                if (_.tryClaimSlot(PROP_JUSTIFY_CONTENT, weight)) _.justify_content = jc;
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssRevertKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (_.tryClaimSlot(PROP_JUSTIFY_CONTENT, weight)) _.align_needs_js_mask |= (1 << 3);
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_JUSTIFY_CONTENT, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 3);
+                    _.justify_content = JustifyContent.FlexStart;
+                    _.justify_content_len = 0;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_JUSTIFY_CONTENT, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 3);
+                    const p_str = _.parent_justify_content_buf[0.._.parent_justify_content_len];
+                    copyAlignBuf(&_.justify_content_buf, &_.justify_content_len, p_str);
+                    if (jc := JustifyContent.parse(if (p_str.len > 0) p_str else "normal")) _.justify_content = jc;
+                }
+                return;
+            }
+            let norm_buf: [48]u8 = undefined;
+            const norm = normalizeSpaceLower(tv, &norm_buf);
+            if (norm.len > 0 && isValidCssContentDistributionValue(norm, true)) {
+                if (_.tryClaimSlot(PROP_JUSTIFY_CONTENT, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 3);
+                    let c_buf: [48]u8 = undefined;
+                    const c_str = canonicalizeAlignValue(norm, false, &c_buf);
+                    copyAlignBuf(&_.justify_content_buf, &_.justify_content_len, c_str);
+                    if (jc := JustifyContent.parse(norm)) _.justify_content = jc;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "align-content")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssRevertKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (_.tryClaimSlot(PROP_ALIGN_CONTENT, weight)) _.align_needs_js_mask |= (1 << 0);
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_ALIGN_CONTENT, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 0);
+                    _.align_content_len = 0;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_ALIGN_CONTENT, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 0);
+                    const p_str = _.parent_align_content_buf[0.._.parent_align_content_len];
+                    copyAlignBuf(&_.align_content_buf, &_.align_content_len, p_str);
+                }
+                return;
+            }
+            let norm_buf: [48]u8 = undefined;
+            const norm = normalizeSpaceLower(tv, &norm_buf);
+            if (norm.len > 0 && isValidCssContentDistributionValue(norm, false)) {
+                if (_.tryClaimSlot(PROP_ALIGN_CONTENT, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 0);
+                    let c_buf: [48]u8 = undefined;
+                    const c_str = canonicalizeAlignValue(norm, false, &c_buf);
+                    copyAlignBuf(&_.align_content_buf, &_.align_content_len, c_str);
+                }
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "align-items")) {
-            if (ai := AlignItems.parse(val)) {
-                if (_.tryClaimSlot(PROP_ALIGN_ITEMS, weight)) _.align_items = ai;
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssRevertKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (_.tryClaimSlot(PROP_ALIGN_ITEMS, weight)) _.align_needs_js_mask |= (1 << 1);
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_ALIGN_ITEMS, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 1);
+                    _.align_items = AlignItems.Stretch;
+                    _.align_items_len = 0;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_ALIGN_ITEMS, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 1);
+                    const p_str = _.parent_align_items_buf[0.._.parent_align_items_len];
+                    copyAlignBuf(&_.align_items_buf, &_.align_items_len, p_str);
+                    if (ai := AlignItems.parse(if (p_str.len > 0) p_str else "normal")) _.align_items = ai;
+                }
+                return;
+            }
+            let norm_buf: [48]u8 = undefined;
+            const norm = normalizeSpaceLower(tv, &norm_buf);
+            if (norm.len > 0 && isValidCssAlignSelfOrItemsValue(norm, false)) {
+                if (_.tryClaimSlot(PROP_ALIGN_ITEMS, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 1);
+                    let c_buf: [48]u8 = undefined;
+                    const c_str = canonicalizeAlignValue(norm, false, &c_buf);
+                    copyAlignBuf(&_.align_items_buf, &_.align_items_len, c_str);
+                    if (ai := AlignItems.parse(norm)) _.align_items = ai;
+                }
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "align-self")) {
-            if (aself := AlignSelf.parse(val)) {
-                if (_.tryClaimSlot(PROP_ALIGN_SELF, weight)) _.align_self = aself;
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssRevertKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (_.tryClaimSlot(PROP_ALIGN_SELF, weight)) _.align_needs_js_mask |= (1 << 2);
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_ALIGN_SELF, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 2);
+                    _.align_self = AlignSelf.Auto;
+                    _.align_self_len = 0;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_ALIGN_SELF, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 2);
+                    const p_str = _.parent_align_self_buf[0.._.parent_align_self_len];
+                    copyAlignBuf(&_.align_self_buf, &_.align_self_len, p_str);
+                    if (aself := AlignSelf.parse(if (p_str.len > 0) p_str else "auto")) _.align_self = aself;
+                }
+                return;
+            }
+            let norm_buf: [48]u8 = undefined;
+            const norm = normalizeSpaceLower(tv, &norm_buf);
+            if (norm.len > 0 && isValidCssAlignSelfOrItemsValue(norm, true)) {
+                if (_.tryClaimSlot(PROP_ALIGN_SELF, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 2);
+                    let c_buf: [48]u8 = undefined;
+                    const c_str = canonicalizeAlignValue(norm, false, &c_buf);
+                    copyAlignBuf(&_.align_self_buf, &_.align_self_len, c_str);
+                    if (aself := AlignSelf.parse(norm)) _.align_self = aself;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "justify-items")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssRevertKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (_.tryClaimSlot(PROP_JUSTIFY_ITEMS, weight)) _.align_needs_js_mask |= (1 << 4);
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_JUSTIFY_ITEMS, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 4);
+                    _.justify_items_len = 0;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_JUSTIFY_ITEMS, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 4);
+                    const p_str = _.parent_justify_items_buf[0.._.parent_justify_items_len];
+                    copyAlignBuf(&_.justify_items_buf, &_.justify_items_len, p_str);
+                }
+                return;
+            }
+            let norm_buf: [48]u8 = undefined;
+            const norm = normalizeSpaceLower(tv, &norm_buf);
+            if (norm.len > 0 && isValidJustifyItemsOrSelfTokenSet(norm, false)) {
+                if (_.tryClaimSlot(PROP_JUSTIFY_ITEMS, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 4);
+                    if (std.mem.eql(u8, norm, "legacy")) {
+                        const p_str = _.parent_justify_items_buf[0.._.parent_justify_items_len];
+                        if (std.mem.startsWith(u8, p_str, "legacy ")) {
+                            copyAlignBuf(&_.justify_items_buf, &_.justify_items_len, p_str);
+                        } else {
+                            _.justify_items_len = 0;
+                        }
+                    } else {
+                        let c_buf: [48]u8 = undefined;
+                        const c_str = canonicalizeAlignValue(norm, true, &c_buf);
+                        copyAlignBuf(&_.justify_items_buf, &_.justify_items_len, c_str);
+                    }
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "justify-self")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssRevertKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (_.tryClaimSlot(PROP_JUSTIFY_SELF, weight)) _.align_needs_js_mask |= (1 << 5);
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_JUSTIFY_SELF, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 5);
+                    _.justify_self_len = 0;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_JUSTIFY_SELF, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 5);
+                    const p_str = _.parent_justify_self_buf[0.._.parent_justify_self_len];
+                    copyAlignBuf(&_.justify_self_buf, &_.justify_self_len, p_str);
+                }
+                return;
+            }
+            let norm_buf: [48]u8 = undefined;
+            const norm = normalizeSpaceLower(tv, &norm_buf);
+            if (norm.len > 0 && isValidJustifyItemsOrSelfTokenSet(norm, true)) {
+                if (_.tryClaimSlot(PROP_JUSTIFY_SELF, weight)) {
+                    _.align_needs_js_mask &= ~@as(u8, 1 << 5);
+                    let c_buf: [48]u8 = undefined;
+                    const c_str = canonicalizeAlignValue(norm, false, &c_buf);
+                    copyAlignBuf(&_.justify_self_buf, &_.justify_self_len, c_str);
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "place-content") || std.ascii.eqlIgnoreCase(name, "place-items") || std.ascii.eqlIgnoreCase(name, "place-self")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssRevertKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (std.ascii.eqlIgnoreCase(name, "place-content")) _.align_needs_js_mask |= (1 << 0) | (1 << 3);
+                else if (std.ascii.eqlIgnoreCase(name, "place-items")) _.align_needs_js_mask |= (1 << 1) | (1 << 4);
+                else _.align_needs_js_mask |= (1 << 2) | (1 << 5);
+                return;
+            }
+            if (isCssWideKeyword(tv)) {
+                if (std.ascii.eqlIgnoreCase(name, "place-content")) _.align_needs_js_mask |= (1 << 0) | (1 << 3);
+                else if (std.ascii.eqlIgnoreCase(name, "place-items")) _.align_needs_js_mask |= (1 << 1) | (1 << 4);
+                else _.align_needs_js_mask |= (1 << 2) | (1 << 5);
+                return;
+            }
+            let norm_buf: [64]u8 = undefined;
+            const norm = normalizeSpaceLower(tv, &norm_buf);
+            if (norm.len == 0) return;
+            let toks: [4][]const u8 = ["", "", "", ""];
+            let n: usize = 0;
+            let it = std.mem.tokenizeScalar(u8, norm, ' ');
+            while (tok := it.next()) {
+                if (n >= 4) return;
+                toks[n] = tok;
+                n += 1;
+            }
+            if (n == 0) return;
+            // Split into 1 or 2 alignment values using CSS Box Alignment rules
+            let split_idx: usize = 1;
+            if (n >= 2 && (std.mem.eql(u8, toks[0], "first") || std.mem.eql(u8, toks[0], "last") ||
+                std.mem.eql(u8, toks[0], "safe") || std.mem.eql(u8, toks[0], "unsafe")))
+            {
+                split_idx = 2;
+            }
+            if (split_idx > n) return;
+            let a_buf: [48]u8 = undefined;
+            let a_len: usize = 0;
+            let i: usize = 0;
+            while (i < split_idx) : (i += 1) {
+                if (i > 0) { a_buf[a_len] = ' '; a_len += 1; }
+                @memcpy(a_buf[a_len .. a_len + toks[i].len], toks[i]);
+                a_len += toks[i].len;
+            }
+            const a_str = a_buf[0..a_len];
+            let j_buf: [48]u8 = undefined;
+            let j_len: usize = 0;
+            if (split_idx < n) {
+                i = split_idx;
+                while (i < n) : (i += 1) {
+                    if (j_len > 0) { j_buf[j_len] = ' '; j_len += 1; }
+                    @memcpy(j_buf[j_len .. j_len + toks[i].len], toks[i]);
+                    j_len += toks[i].len;
+                }
+            } else {
+                @memcpy(j_buf[0..a_len], a_str);
+                j_len = a_len;
+            }
+            const j_str: []const u8 = j_buf[0..j_len];
+            if (std.ascii.eqlIgnoreCase(name, "place-content")) {
+                let jc_str: []const u8 = j_str;
+                if (split_idx == n && (std.mem.eql(u8, j_str, "baseline") || std.mem.eql(u8, j_str, "first baseline") || std.mem.eql(u8, j_str, "last baseline"))) {
+                    jc_str = "start";
+                }
+                if (isValidCssContentDistributionValue(a_str, false) && isValidCssContentDistributionValue(jc_str, true)) {
+                    if (_.tryClaimSlot(PROP_ALIGN_CONTENT, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 0);
+                        let cb: [48]u8 = undefined;
+                        copyAlignBuf(&_.align_content_buf, &_.align_content_len, canonicalizeAlignValue(a_str, false, &cb));
+                    }
+                    if (_.tryClaimSlot(PROP_JUSTIFY_CONTENT, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 3);
+                        let cb: [48]u8 = undefined;
+                        copyAlignBuf(&_.justify_content_buf, &_.justify_content_len, canonicalizeAlignValue(jc_str, false, &cb));
+                        if (jc := JustifyContent.parse(jc_str)) _.justify_content = jc;
+                    }
+                }
+            } else if (std.ascii.eqlIgnoreCase(name, "place-items")) {
+                if (isValidCssAlignSelfOrItemsValue(a_str, false) && isValidJustifyItemsOrSelfTokenSet(j_str, false)) {
+                    if (_.tryClaimSlot(PROP_ALIGN_ITEMS, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 1);
+                        let cb: [48]u8 = undefined;
+                        copyAlignBuf(&_.align_items_buf, &_.align_items_len, canonicalizeAlignValue(a_str, false, &cb));
+                        if (ai := AlignItems.parse(a_str)) _.align_items = ai;
+                    }
+                    if (_.tryClaimSlot(PROP_JUSTIFY_ITEMS, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 4);
+                        if (std.mem.eql(u8, j_str, "legacy")) {
+                            const p_str = _.parent_justify_items_buf[0.._.parent_justify_items_len];
+                            if (std.mem.startsWith(u8, p_str, "legacy ")) copyAlignBuf(&_.justify_items_buf, &_.justify_items_len, p_str)
+                            else _.justify_items_len = 0;
+                        } else {
+                            let cb: [48]u8 = undefined;
+                            copyAlignBuf(&_.justify_items_buf, &_.justify_items_len, canonicalizeAlignValue(j_str, true, &cb));
+                        }
+                    }
+                }
+            } else {
+                if (isValidCssAlignSelfOrItemsValue(a_str, true) && isValidJustifyItemsOrSelfTokenSet(j_str, true)) {
+                    if (_.tryClaimSlot(PROP_ALIGN_SELF, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 2);
+                        let cb: [48]u8 = undefined;
+                        copyAlignBuf(&_.align_self_buf, &_.align_self_len, canonicalizeAlignValue(a_str, false, &cb));
+                        if (aself := AlignSelf.parse(a_str)) _.align_self = aself;
+                    }
+                    if (_.tryClaimSlot(PROP_JUSTIFY_SELF, weight)) {
+                        _.align_needs_js_mask &= ~@as(u8, 1 << 5);
+                        let cb: [48]u8 = undefined;
+                        copyAlignBuf(&_.justify_self_buf, &_.justify_self_len, canonicalizeAlignValue(j_str, false, &cb));
+                    }
+                }
             }
             return;
         }
@@ -5181,22 +5894,48 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "font-weight")) {
+            const trimmed = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssRevertKeyword(trimmed) || hasCssMathOrEnvFunc(trimmed)) {
+                if (_.tryClaimSlot(PROP_FONT_WEIGHT, weight)) _.font_weight_needs_js = true;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(trimmed, "initial")) {
+                if (_.tryClaimSlot(PROP_FONT_WEIGHT, weight)) {
+                    _.font_weight_needs_js = false;
+                    _.font_weight = 400.0;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(trimmed, "inherit") || std.ascii.eqlIgnoreCase(trimmed, "unset")) {
+                if (_.tryClaimSlot(PROP_FONT_WEIGHT, weight)) {
+                    _.font_weight_needs_js = false;
+                    _.font_weight = _.parent_font_weight;
+                }
+                return;
+            }
             let fw: f32 = 400.0;
-            if (std.ascii.eqlIgnoreCase(val, "bold")) {
+            let valid_fw = true;
+            if (std.ascii.eqlIgnoreCase(trimmed, "bold")) {
                 fw = 700.0;
-            } else if (std.ascii.eqlIgnoreCase(val, "normal")) {
+            } else if (std.ascii.eqlIgnoreCase(trimmed, "normal")) {
                 fw = 400.0;
-            } else if (std.ascii.eqlIgnoreCase(val, "lighter")) {
-                fw = 300.0;
-            } else if (std.ascii.eqlIgnoreCase(val, "bolder")) {
-                fw = 700.0;
+            } else if (std.ascii.eqlIgnoreCase(trimmed, "lighter")) {
+                fw = cssFonts4Weight(_.parent_font_weight, false);
+            } else if (std.ascii.eqlIgnoreCase(trimmed, "bolder")) {
+                fw = cssFonts4Weight(_.parent_font_weight, true);
             } else {
-                const trimmed = std.mem.trim(u8, val, " \t\r\n");
                 if (p_val := std.fmt.parseFloat(f32, trimmed) catch null) {
-                    fw = p_val;
+                    if (p_val >= 1.0 && p_val <= 1000.0) {
+                        fw = p_val;
+                    } else {
+                        valid_fw = false;
+                    }
+                } else {
+                    valid_fw = false;
                 }
             }
-            if (_.tryClaimSlot(PROP_FONT_WEIGHT, weight)) {
+            if (valid_fw && _.tryClaimSlot(PROP_FONT_WEIGHT, weight)) {
+                _.font_weight_needs_js = false;
                 _.font_weight = fw;
             }
             return;
@@ -5335,18 +6074,51 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "font-size")) {
-            if (l := CssLength.parse(val)) {
+            const trimmed_fs = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssRevertKeyword(trimmed_fs) || hasCssMathOrEnvFunc(trimmed_fs)) {
+                if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) _.font_size_needs_js = true;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(trimmed_fs, "initial")) {
+                if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) {
+                    _.font_size_needs_js = false;
+                    _.font_size_px = 16.0;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(trimmed_fs, "inherit") || std.ascii.eqlIgnoreCase(trimmed_fs, "unset")) {
+                if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) {
+                    _.font_size_needs_js = false;
+                    _.font_size_px = _.parent_font_size_px;
+                }
+                return;
+            }
+            if (kw_px := parseFontSizeKeywordPx(trimmed_fs, _.parent_font_size_px)) {
+                if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) {
+                    _.font_size_needs_js = false;
+                    _.font_size_px = kw_px;
+                }
+                return;
+            }
+            if (l := CssLength.parse(trimmed_fs)) {
+                if (l.value < 0.0) return;
+                if (l.unit == CssUnit.Unitless && l.value != 0.0) return;
                 let fs: f32 = 16.0;
                 if (l.unit == CssUnit.Percent) {
                     const ratio: f32 = @floatCast(l.value / 100.0);
-                    fs = _.font_size_px * ratio;
+                    fs = _.parent_font_size_px * ratio;
                 } else if (l.unit == CssUnit.Em) {
                     const mult: f32 = @floatCast(l.value);
-                    fs = _.font_size_px * mult;
+                    fs = _.parent_font_size_px * mult;
                 } else {
                     fs = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
                 }
-                if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) _.font_size_px = fs;
+                if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) {
+                    _.font_size_needs_js = false;
+                    _.font_size_px = @max(@as(f32, 0.0), fs);
+                }
+            } else if (std.ascii.endsWithIgnoreCase(trimmed_fs, "lh")) {
+                if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) _.font_size_needs_js = true;
             }
             return;
         }
@@ -5448,10 +6220,97 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "direction")) {
-            if (dir_v := Direction.parse(val)) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssRevertKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (_.tryClaimSlot(PROP_DIRECTION, weight)) _.direction_needs_js = true;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial")) {
                 if (_.tryClaimSlot(PROP_DIRECTION, weight)) {
+                    _.direction_needs_js = false;
+                    _.direction = Direction.Ltr;
+                    _.is_dir_auto = false;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_DIRECTION, weight)) {
+                    _.direction_needs_js = false;
+                    _.direction = _.parent_direction;
+                    _.is_dir_auto = false;
+                }
+                return;
+            }
+            if (dir_v := Direction.parse(tv)) {
+                if (_.tryClaimSlot(PROP_DIRECTION, weight)) {
+                    _.direction_needs_js = false;
                     _.direction = dir_v;
                     _.is_dir_auto = false;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "overflow-wrap") || std.ascii.eqlIgnoreCase(name, "word-wrap")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssRevertKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (_.tryClaimSlot(PROP_OVERFLOW_WRAP, weight)) _.overflow_wrap_needs_js = true;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial")) {
+                if (_.tryClaimSlot(PROP_OVERFLOW_WRAP, weight)) {
+                    _.overflow_wrap_needs_js = false;
+                    _.overflow_wrap = OverflowWrapMode.Normal;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_OVERFLOW_WRAP, weight)) {
+                    _.overflow_wrap_needs_js = false;
+                    _.overflow_wrap = _.parent_overflow_wrap;
+                }
+                return;
+            }
+            if (ow := OverflowWrapMode.parse(tv)) {
+                if (_.tryClaimSlot(PROP_OVERFLOW_WRAP, weight)) {
+                    _.overflow_wrap_needs_js = false;
+                    _.overflow_wrap = ow;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "text-transform")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssRevertKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (_.tryClaimSlot(PROP_TEXT_TRANSFORM, weight)) _.text_transform_needs_js = true;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial")) {
+                if (_.tryClaimSlot(PROP_TEXT_TRANSFORM, weight)) {
+                    _.text_transform_needs_js = false;
+                    _.text_transform_case = 0;
+                    _.text_transform_full_width = false;
+                    _.text_transform_full_size_kana = false;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_TEXT_TRANSFORM, weight)) {
+                    _.text_transform_needs_js = false;
+                    _.text_transform_case = _.parent_text_transform_case;
+                    _.text_transform_full_width = _.parent_text_transform_full_width;
+                    _.text_transform_full_size_kana = _.parent_text_transform_full_size_kana;
+                }
+                return;
+            }
+            let tt_c: u8 = 0;
+            let tt_fw = false;
+            let tt_fsk = false;
+            if (parseTextTransform(tv, &tt_c, &tt_fw, &tt_fsk)) {
+                if (_.tryClaimSlot(PROP_TEXT_TRANSFORM, weight)) {
+                    _.text_transform_needs_js = false;
+                    _.text_transform_case = tt_c;
+                    _.text_transform_full_width = tt_fw;
+                    _.text_transform_full_size_kana = tt_fsk;
                 }
             }
             return;
@@ -6069,16 +6928,59 @@ pub struct ComputedStyle {
         }
         if (std.ascii.eqlIgnoreCase(name, "z-index")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
-            if (std.ascii.eqlIgnoreCase(tv, "auto")) {
+            if (isCssRevertKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (_.tryClaimSlot(PROP_Z_INDEX, weight)) _.z_index_needs_js = true;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "auto") || std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
                 if (_.tryClaimSlot(PROP_Z_INDEX, weight)) {
+                    _.z_index_needs_js = false;
                     _.z_index = 0;
                     _.has_z_index = false;
                 }
-            } else {
-                const z = std.fmt.parseInt(i32, tv, 10) catch 0;
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
                 if (_.tryClaimSlot(PROP_Z_INDEX, weight)) {
+                    _.z_index_needs_js = false;
+                    _.z_index = _.parent_z_index;
+                    _.has_z_index = _.parent_has_z_index;
+                }
+                return;
+            }
+            if (z := std.fmt.parseInt(i32, tv, 10) catch null) {
+                if (_.tryClaimSlot(PROP_Z_INDEX, weight)) {
+                    _.z_index_needs_js = false;
                     _.z_index = z;
                     _.has_z_index = true;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "overflow-block")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssWideKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (_.tryClaimSlot(PROP_OVERFLOW_BLOCK, weight)) _.overflow_logical_needs_js = true;
+                return;
+            }
+            if (m := OverflowMode.parse(tv)) {
+                if (_.tryClaimSlot(PROP_OVERFLOW_BLOCK, weight)) {
+                    _.overflow_logical_needs_js = false;
+                    _.overflow_block_val = m;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "overflow-inline")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (isCssWideKeyword(tv) || hasCssMathOrEnvFunc(tv)) {
+                if (_.tryClaimSlot(PROP_OVERFLOW_INLINE, weight)) _.overflow_logical_needs_js = true;
+                return;
+            }
+            if (m := OverflowMode.parse(tv)) {
+                if (_.tryClaimSlot(PROP_OVERFLOW_INLINE, weight)) {
+                    _.overflow_logical_needs_js = false;
+                    _.overflow_inline_val = m;
                 }
             }
             return;

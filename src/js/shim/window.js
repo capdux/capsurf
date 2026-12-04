@@ -16174,17 +16174,11 @@ function installWindow(global) {
         if (liveDoc._layerCheckCache.hasLayer) return null;
       }
       const kebabProp = propName.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
-      if (kebabProp === "flex-grow" || kebabProp === "flex-shrink" || kebabProp === "align-self" ||
-          kebabProp === "align-items" || kebabProp === "align-content" ||
-          kebabProp === "justify-content" || kebabProp === "justify-items" || kebabProp === "justify-self" ||
+      if (kebabProp === "flex-grow" || kebabProp === "flex-shrink" ||
           kebabProp === "grid-template-columns" || kebabProp === "grid-template-rows" ||
-          kebabProp === "overflow-block" || kebabProp === "overflow-inline" ||
           kebabProp === "background-image" || kebabProp === "cursor" ||
-          kebabProp === "direction" || kebabProp === "text-combine-upright" ||
-          kebabProp === "word-wrap" || kebabProp === "overflow-wrap" ||
-          kebabProp === "text-transform" ||
-          kebabProp === "font-size" || kebabProp === "line-height" || kebabProp === "visibility" ||
-          kebabProp === "font-weight" || kebabProp === "z-index") {
+          kebabProp === "text-combine-upright" ||
+          kebabProp === "line-height" || kebabProp === "visibility") {
         return null;
       }
       const res = globalThis.__capsurf_get_computed_prop(nid, propName);

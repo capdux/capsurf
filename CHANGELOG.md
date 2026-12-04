@@ -5545,3 +5545,7 @@
 ## [Phase 1120] 非动画 css-backgrounds 111/111 100% + css-lists 80/182 (+38) + animations/font-feature-values/css-values
 - `src/render/painter.cp`, `src/css/{font_face,cascade}.cp`: `box-shadow` 圆角插值/`currentColor`、`<ol reversed>` 与 `list-item` 作用域（非动画 `/css/css-backgrounds/` **111/111 (100%)**、`/css/css-lists/` **80/182 (+38)**）。
 - `src/js/shim/{animations,cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `composite: add`、`CSSFontFeatureValuesRule`、`calc` 量纲抵消与 `url()` 引号化（`font-feature-values` 2/2、`calc-mixed-units` 2/2、`animations/` 124/160）。
+
+## [Phase 1121] 15 项 getComputedStyle 高频属性下沉纯 CP + ranges/animations/html-selectors 摸底
+- `src/css/cascade.cp`, `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 下沉 `align-*`/`justify-*`/`direction`/`word-wrap`/`overflow-*`/`text-transform`/`z-index`/`font-size`/`font-weight` 至 `js_get_computed_prop`（`/css/css-flexbox/` **233/261**，`/css/css-writing-modes/` **20/20**）。
+- 摸底统计：`/html/semantics/selectors/` **4/4 (9/9, 100%)**、`/css/css-animations/` **52/58 (89.7%)**、`/dom/ranges/` **20/32 (19,837/35,900)**。
