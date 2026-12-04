@@ -786,7 +786,7 @@
     const s = _eventState.get(this);
     if (!s || !s.path || s.path.length === 0) return [];
     if (typeof global.__capsurf_filterComposedPath === "function") {
-      return global.__capsurf_filterComposedPath(s.path, s.currentTarget);
+      return global.__capsurf_filterComposedPath(s.path, s.currentTarget, s.closedRootsSnapshot);
     }
     return s.path.slice();
   };
@@ -2660,28 +2660,56 @@
     return a;
   }
 
-  function filterComposedPath(fullPath, currentTarget) {
+  function getClosedShadowRootsForNode(node) {
+    const closedSet = new Set();
+    let cur = node;
+    const seen = new Set();
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const r = getNodeRoot(cur);
+      if (isShadowRootNode(r)) {
+        if (r.mode === "closed") closedSet.add(r);
+        cur = r.host;
+      } else {
+        break;
+      }
+    }
+    return closedSet;
+  }
+
+  function filterComposedPath(fullPath, currentTarget, closedRootsSnapshot) {
     if (!fullPath || fullPath.length === 0) return [];
     if (!currentTarget) return [];
+    const ctIdx = fullPath.indexOf(currentTarget);
+    const ctClosedSet = (closedRootsSnapshot && ctIdx !== -1 && closedRootsSnapshot[ctIdx])
+      ? closedRootsSnapshot[ctIdx]
+      : null;
     const result = [];
     for (let i = 0; i < fullPath.length; i++) {
       const node = fullPath[i];
-      // Hide node if any closed shadow root that is a shadow-including inclusive ancestor of node
-      // is NOT a shadow-including inclusive ancestor of currentTarget.
       let hidden = false;
-      let cur = node;
-      const seen = new Set();
-      while (cur && !seen.has(cur)) {
-        seen.add(cur);
-        const r = getNodeRoot(cur);
-        if (isShadowRootNode(r)) {
-          if (r.mode === "closed" && !isShadowIncludingInclusiveAncestor(r, currentTarget)) {
-            hidden = true;
+      const nodeClosedSet = (closedRootsSnapshot && closedRootsSnapshot[i]) ? closedRootsSnapshot[i] : null;
+      if (nodeClosedSet) {
+        nodeClosedSet.forEach(function (r) {
+          if (hidden) return;
+          const allowed = ctClosedSet ? ctClosedSet.has(r) : isShadowIncludingInclusiveAncestor(r, currentTarget);
+          if (!allowed) hidden = true;
+        });
+      } else {
+        let cur = node;
+        const seen = new Set();
+        while (cur && !seen.has(cur)) {
+          seen.add(cur);
+          const r = getNodeRoot(cur);
+          if (isShadowRootNode(r)) {
+            if (r.mode === "closed" && !isShadowIncludingInclusiveAncestor(r, currentTarget)) {
+              hidden = true;
+              break;
+            }
+            cur = r.host;
+          } else {
             break;
           }
-          cur = r.host;
-        } else {
-          break;
         }
       }
       if (!hidden) {
@@ -2903,6 +2931,7 @@
       // 1. Build propagation path from target up to window (supporting ShadowRoot & <slot>)
       const path = [];
       const pathInShadow = [];
+      const closedRootsSnapshot = [];
       let curr = target;
       const visited = new Set();
       while (curr) {
@@ -2910,6 +2939,7 @@
         visited.add(curr);
         path.push(curr);
         pathInShadow.push(Boolean(curr && curr.nodeType && isShadowRootNode(getNodeRoot(curr))));
+        closedRootsSnapshot.push(getClosedShadowRootsForNode(curr));
 
         if (curr === (typeof window !== "undefined" ? window : globalThis)) {
           break;
@@ -2919,6 +2949,7 @@
           if (typeof window !== "undefined" && !visited.has(window) && eventType !== "load") {
             path.push(window);
             pathInShadow.push(false);
+            closedRootsSnapshot.push(new Set());
           }
           break;
         }
@@ -2957,16 +2988,19 @@
         curr = parent;
       }
 
-      if (origRelated && origRelated !== eventTarget) {
+      if (origRelated) {
         let skipAll = false;
         for (let i = 0; i < path.length; i++) {
           if (retargetEventTarget(origRelated, path[i]) === retargetEventTarget(eventTarget, path[i])) {
             if (i === 0) {
-              skipAll = true;
-            } else {
+              if (origRelated !== eventTarget) {
+                skipAll = true;
+                break;
+              }
+            } else if (origRelated !== eventTarget || retargetEventTarget(eventTarget, path[i]) !== eventTarget) {
               path.length = i;
+              break;
             }
-            break;
           }
         }
         if (skipAll) {
@@ -2982,6 +3016,7 @@
       _postDispatchPath = path;
       if (eventState) {
         eventState.path = path;
+        eventState.closedRootsSnapshot = closedRootsSnapshot;
       }
 
       let lookupEventType = eventType;
@@ -22629,7 +22664,8 @@
       return pi;
     }
     if (this.nodeType === DOCUMENT_FRAGMENT_NODE) {
-      const doc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
+      const rawDoc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
+      const doc = (rawDoc && rawDoc._isTemplateDoc && rawDoc._hostDoc) ? rawDoc._hostDoc : rawDoc;
       const nativeFrag = typeof globalThis !== "undefined" ? globalThis.__capsurf_native_createDocumentFragment : null;
       const frag = (doc && typeof nativeFrag === "function")
         ? nativeFrag.call(doc)
@@ -22644,7 +22680,8 @@
     }
     if (this.nodeType === ELEMENT_NODE) {
       const HTML_NS = "http://www.w3.org/1999/xhtml";
-      const doc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
+      const rawDoc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
+      const doc = (rawDoc && rawDoc._isTemplateDoc && rawDoc._hostDoc) ? rawDoc._hostDoc : rawDoc;
       const nativeCreate = typeof globalThis !== "undefined" ? globalThis.__capsurf_native_createElement : null;
       const nativeCreateNS = typeof globalThis !== "undefined" ? globalThis.__capsurf_native_createElementNS : null;
       const ns = this._namespaceURI !== undefined ? this._namespaceURI : this.namespaceURI;
@@ -22698,9 +22735,22 @@
         }
       }
       if (deep) {
+        let tc = null;
+        if (tag === "template") {
+          try { tc = this._templateContent || this.content; } catch (_) { tc = this._templateContent || null; }
+        }
         const kids = ensureChildren(this);
         for (let i = 0; i < kids.length; i++) {
           clone.appendChild(kids[i].cloneNode(true));
+        }
+        if (tag === "template" && tc) {
+          const tKids = ensureChildren(tc);
+          const cloneContent = clone.content;
+          if (cloneContent) {
+            for (let ti = 0; ti < tKids.length; ti++) {
+              cloneContent.appendChild(tKids[ti].cloneNode(true));
+            }
+          }
         }
       }
       const upgraded = typeof upgradeElement === "function" ? upgradeElement(clone) : clone;
@@ -25205,8 +25255,15 @@
       if (temp) {
         temp.innerHTML = val;
         while (temp.firstChild) {
-          const ch = temp.firstChild;
+          let ch = temp.firstChild;
           try { temp.removeChild(ch); } catch (e) {}
+          if (ch && ch.nodeType === 3 && typeof Text === "function" && !(ch instanceof Text)) {
+            try {
+              Object.setPrototypeOf(ch, Text.prototype);
+            } catch (_) {
+              ch = doc && typeof doc.createTextNode === "function" ? doc.createTextNode(ch.textContent || "") : new Text(ch.textContent || "");
+            }
+          }
           this.appendChild(ch);
         }
       }
@@ -25335,7 +25392,7 @@
     get: function () {
       const doc = (typeof document !== "undefined" ? document : null) || global.document;
       const ae = doc ? (doc._activeElement || doc.activeElement) : null;
-      if (!ae) return null;
+      if (!ae || ae.isConnected === false) return null;
       let cur = ae;
       while (cur && typeof cur.getRootNode === "function") {
         const rn = cur.getRootNode();

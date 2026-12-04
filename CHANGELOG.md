@@ -5650,3 +5650,7 @@
 ## [Phase 1146] filter-effects 148/164 (calc/sign 100%) + shadow-dom 55/100 (627/775) + 扁平树 dir/Moli slot 基建
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `filter` 函数参数接入 `evalSignCalls` 与 `evalCssAngleDeg`，`filter-sign-function` **3/3**、`parsing/filter-computed` **83/83** 全过（`/css/filter-effects/` **148/164, 90.2%**）。
 - `src/dom/dom.cp`, `src/css/{bidi,cascade}.cp`, `src/layout/box_builder.cp`, `src/js/shim/element/element.js`: 补全扁平树 `dir`/`direction` 继承、`<slot>` `dir="auto"` 与 Moli `BoxBuilder` `#shadow-root`/`<slot>` 子节点收集（`/shadow-dom/` **55/100, 627/775**）。
+
+## [Phase 1147] css-will-change 3/3 (100%) + css-color-adjust 7/7 (100%) + shadow-dom 56/100 (ShadowRoot-interface 12/12)
+- `src/js/shim/{node-base,events/event,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `ShadowRoot.activeElement`、`ShadowRoot.innerHTML` `Text` 原型、`composedPath` 闭树快照、`origRelated === eventTarget` 截断与 `<template>` 克隆（`ShadowRoot-interface` **12/12**, `/shadow-dom/` **56/100, 633/775**）。
+- `test/stats.md`: 新增 `/css/css-will-change/` **3/3 (100%)**、`/css/css-color-adjust/` **7/7 (100%)**、`/css/css-counter-styles/` **10/11**（总计 **29 个 100% 全绿目录**）。

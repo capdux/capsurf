@@ -419,28 +419,56 @@ function retargetEventTarget(target, currentTarget) {
   return a;
 }
 
-function filterComposedPath(fullPath, currentTarget) {
+function getClosedShadowRootsForNode(node) {
+  const closedSet = new Set();
+  let cur = node;
+  const seen = new Set();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const r = getNodeRoot(cur);
+    if (isShadowRootNode(r)) {
+      if (r.mode === "closed") closedSet.add(r);
+      cur = r.host;
+    } else {
+      break;
+    }
+  }
+  return closedSet;
+}
+
+function filterComposedPath(fullPath, currentTarget, closedRootsSnapshot) {
   if (!fullPath || fullPath.length === 0) return [];
   if (!currentTarget) return [];
+  const ctIdx = fullPath.indexOf(currentTarget);
+  const ctClosedSet = (closedRootsSnapshot && ctIdx !== -1 && closedRootsSnapshot[ctIdx])
+    ? closedRootsSnapshot[ctIdx]
+    : null;
   const result = [];
   for (let i = 0; i < fullPath.length; i++) {
     const node = fullPath[i];
-    // Hide node if any closed shadow root that is a shadow-including inclusive ancestor of node
-    // is NOT a shadow-including inclusive ancestor of currentTarget.
     let hidden = false;
-    let cur = node;
-    const seen = new Set();
-    while (cur && !seen.has(cur)) {
-      seen.add(cur);
-      const r = getNodeRoot(cur);
-      if (isShadowRootNode(r)) {
-        if (r.mode === "closed" && !isShadowIncludingInclusiveAncestor(r, currentTarget)) {
-          hidden = true;
+    const nodeClosedSet = (closedRootsSnapshot && closedRootsSnapshot[i]) ? closedRootsSnapshot[i] : null;
+    if (nodeClosedSet) {
+      nodeClosedSet.forEach(function (r) {
+        if (hidden) return;
+        const allowed = ctClosedSet ? ctClosedSet.has(r) : isShadowIncludingInclusiveAncestor(r, currentTarget);
+        if (!allowed) hidden = true;
+      });
+    } else {
+      let cur = node;
+      const seen = new Set();
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        const r = getNodeRoot(cur);
+        if (isShadowRootNode(r)) {
+          if (r.mode === "closed" && !isShadowIncludingInclusiveAncestor(r, currentTarget)) {
+            hidden = true;
+            break;
+          }
+          cur = r.host;
+        } else {
           break;
         }
-        cur = r.host;
-      } else {
-        break;
       }
     }
     if (!hidden) {
@@ -662,6 +690,7 @@ function internalDispatch(target, event, trusted) {
     // 1. Build propagation path from target up to window (supporting ShadowRoot & <slot>)
     const path = [];
     const pathInShadow = [];
+    const closedRootsSnapshot = [];
     let curr = target;
     const visited = new Set();
     while (curr) {
@@ -669,6 +698,7 @@ function internalDispatch(target, event, trusted) {
       visited.add(curr);
       path.push(curr);
       pathInShadow.push(Boolean(curr && curr.nodeType && isShadowRootNode(getNodeRoot(curr))));
+      closedRootsSnapshot.push(getClosedShadowRootsForNode(curr));
 
       if (curr === (typeof window !== "undefined" ? window : globalThis)) {
         break;
@@ -678,6 +708,7 @@ function internalDispatch(target, event, trusted) {
         if (typeof window !== "undefined" && !visited.has(window) && eventType !== "load") {
           path.push(window);
           pathInShadow.push(false);
+          closedRootsSnapshot.push(new Set());
         }
         break;
       }
@@ -716,16 +747,19 @@ function internalDispatch(target, event, trusted) {
       curr = parent;
     }
 
-    if (origRelated && origRelated !== eventTarget) {
+    if (origRelated) {
       let skipAll = false;
       for (let i = 0; i < path.length; i++) {
         if (retargetEventTarget(origRelated, path[i]) === retargetEventTarget(eventTarget, path[i])) {
           if (i === 0) {
-            skipAll = true;
-          } else {
+            if (origRelated !== eventTarget) {
+              skipAll = true;
+              break;
+            }
+          } else if (origRelated !== eventTarget || retargetEventTarget(eventTarget, path[i]) !== eventTarget) {
             path.length = i;
+            break;
           }
-          break;
         }
       }
       if (skipAll) {
@@ -741,6 +775,7 @@ function internalDispatch(target, event, trusted) {
     _postDispatchPath = path;
     if (eventState) {
       eventState.path = path;
+      eventState.closedRootsSnapshot = closedRootsSnapshot;
     }
 
     let lookupEventType = eventType;

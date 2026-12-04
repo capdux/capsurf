@@ -342,7 +342,8 @@ function _cloneNodeImpl(deep) {
     return pi;
   }
   if (this.nodeType === DOCUMENT_FRAGMENT_NODE) {
-    const doc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
+    const rawDoc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
+    const doc = (rawDoc && rawDoc._isTemplateDoc && rawDoc._hostDoc) ? rawDoc._hostDoc : rawDoc;
     const nativeFrag = typeof globalThis !== "undefined" ? globalThis.__capsurf_native_createDocumentFragment : null;
     const frag = (doc && typeof nativeFrag === "function")
       ? nativeFrag.call(doc)
@@ -357,7 +358,8 @@ function _cloneNodeImpl(deep) {
   }
   if (this.nodeType === ELEMENT_NODE) {
     const HTML_NS = "http://www.w3.org/1999/xhtml";
-    const doc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
+    const rawDoc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
+    const doc = (rawDoc && rawDoc._isTemplateDoc && rawDoc._hostDoc) ? rawDoc._hostDoc : rawDoc;
     const nativeCreate = typeof globalThis !== "undefined" ? globalThis.__capsurf_native_createElement : null;
     const nativeCreateNS = typeof globalThis !== "undefined" ? globalThis.__capsurf_native_createElementNS : null;
     const ns = this._namespaceURI !== undefined ? this._namespaceURI : this.namespaceURI;
@@ -411,9 +413,22 @@ function _cloneNodeImpl(deep) {
       }
     }
     if (deep) {
+      let tc = null;
+      if (tag === "template") {
+        try { tc = this._templateContent || this.content; } catch (_) { tc = this._templateContent || null; }
+      }
       const kids = ensureChildren(this);
       for (let i = 0; i < kids.length; i++) {
         clone.appendChild(kids[i].cloneNode(true));
+      }
+      if (tag === "template" && tc) {
+        const tKids = ensureChildren(tc);
+        const cloneContent = clone.content;
+        if (cloneContent) {
+          for (let ti = 0; ti < tKids.length; ti++) {
+            cloneContent.appendChild(tKids[ti].cloneNode(true));
+          }
+        }
       }
     }
     const upgraded = typeof upgradeElement === "function" ? upgradeElement(clone) : clone;
@@ -2918,8 +2933,15 @@ Object.defineProperty(ShadowRoot.prototype, "innerHTML", {
     if (temp) {
       temp.innerHTML = val;
       while (temp.firstChild) {
-        const ch = temp.firstChild;
+        let ch = temp.firstChild;
         try { temp.removeChild(ch); } catch (e) {}
+        if (ch && ch.nodeType === 3 && typeof Text === "function" && !(ch instanceof Text)) {
+          try {
+            Object.setPrototypeOf(ch, Text.prototype);
+          } catch (_) {
+            ch = doc && typeof doc.createTextNode === "function" ? doc.createTextNode(ch.textContent || "") : new Text(ch.textContent || "");
+          }
+        }
         this.appendChild(ch);
       }
     }
@@ -3048,7 +3070,7 @@ Object.defineProperty(ShadowRoot.prototype, "activeElement", {
   get: function () {
     const doc = (typeof document !== "undefined" ? document : null) || global.document;
     const ae = doc ? (doc._activeElement || doc.activeElement) : null;
-    if (!ae) return null;
+    if (!ae || ae.isConnected === false) return null;
     let cur = ae;
     while (cur && typeof cur.getRootNode === "function") {
       const rn = cur.getRootNode();

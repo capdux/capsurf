@@ -356,7 +356,7 @@ Event.prototype.composedPath = function () {
   const s = _eventState.get(this);
   if (!s || !s.path || s.path.length === 0) return [];
   if (typeof global.__capsurf_filterComposedPath === "function") {
-    return global.__capsurf_filterComposedPath(s.path, s.currentTarget);
+    return global.__capsurf_filterComposedPath(s.path, s.currentTarget, s.closedRootsSnapshot);
   }
   return s.path.slice();
 };
