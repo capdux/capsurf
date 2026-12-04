@@ -9108,3 +9108,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：实现 `promise_setup(func, properties)` 串行链与错误处理（`test_wpt_native_runner.cp` **13/13 PASS**，`font-unicode-PUA.html` **3/3 PASS**）。
   - `src/js/shim/{window,cssom,element/element}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`font-weight`/`z-index` 绕过原生走 CSS Fonts 4 / `auto` 初始值、`font` 简写序列化与 `oblique <angle>` 单位收紧、`all` 简写读写与优先级查询（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-transforms/`（31 全量无排除）达成 **31/31 PASS (436/436, 100%)**；`/css/css-fonts/`（115 非超时）升至 **102/115 PASS（88.7%，1,278/1,313 子测，+334 子测）**；`/css/css-cascade/`（71 非超时）升至 **29/71 PASS（152/214）**。
+
+- **[2026-12-04 Phase 1119]** `/css/css-pseudo/` **10/10 100% 全绿 (331/331)** + `css-fonts` **106/115 (+4)** & `css-cascade` **37/71 (+8)** + `css-box` **33/33** & `css-backgrounds` **110/115**：
+  - `src/js/shim/{animations,cssom,element/element,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：支持 `::marker` 动画支持属性过滤与关键帧 CSSOM 读取、`font` 简写重置/校验 `font-variant-*`、`calc(sign())` 顺序规范化、`@layer` 与 `!important` 级联缓存失效（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/css/css-pseudo/` 达成 **10/10 PASS (331/331, 100%)**；`/css/css-fonts/`（115 非超时）升至 **106/115 PASS (92.2%, 1,285/1,313)**；`/css/css-cascade/`（71 非超时）升至 **37/71 PASS (52.1%, 165/214, +8)**。
+  - 只读摸底：`/css/css-box/`（33 全量）**33/33 PASS (284/284, 100% 全绿)**、`/css/css-backgrounds/`（115 全量分片）**110/115 PASS (95.7%, 1,065/1,226，非动画 110/111)**、`/css/css-lists/`（182 全量）**42/182 PASS (23.1%, 282/422)**。

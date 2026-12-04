@@ -8770,6 +8770,11 @@ function installWindow(global) {
         }
         continue;
       }
+      if (key === "font" && !/(?:var|env)\(/i.test(valLow) &&
+          typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isValidCssValue === "function" &&
+          !globalThis.__capsurf_isValidCssValue("font", val)) {
+        continue;
+      }
       setDecl(key, val, isImp);
 
       if (typeof globalThis.__capsurf_expandShorthand === "function") {
@@ -11461,7 +11466,9 @@ function installWindow(global) {
       "large": 18, "x-large": 24, "xx-large": 32, "xxx-large": 48
     };
     const fsRaw = computedMap.get("font-size");
-    if (fsRaw !== undefined) {
+    if (fsRaw === undefined) {
+      computedMap.set("font-size", "16px");
+    } else if (fsRaw !== undefined) {
       const fst = fsRaw.trim().toLowerCase();
       const getParentFs = () => {
         let pFs = 16;
@@ -16061,12 +16068,12 @@ function installWindow(global) {
     let lastHoveredNid = (typeof globalThis !== "undefined" ? Number(globalThis.__capsurf_hovered_nid) : 0) | 0;
     let lastAnimTick = -1;
     function syncAnimStateAfterUsed(el, cmap, nPseudo) {
-      if (nPseudo || typeof globalThis === "undefined" || typeof globalThis.__capsurf_syncCssTransitionsAndAnimations !== "function") return;
+      if (typeof globalThis === "undefined" || typeof globalThis.__capsurf_syncCssTransitionsAndAnimations !== "function") return;
       const hasAnimOrTrans = cmap.has("transition-property") || cmap.has("transition-duration") ||
         cmap.has("transition") || cmap.has("animation-name") || cmap.has("animation");
-      const hasState = typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(el);
+      const hasState = typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(el, nPseudo);
       if (hasAnimOrTrans || hasState || globalThis.__capsurf_capturingBeforeChange) {
-        globalThis.__capsurf_syncCssTransitionsAndAnimations(el, cmap, getStyleNodesForElement(el));
+        globalThis.__capsurf_syncCssTransitionsAndAnimations(el, cmap, getStyleNodesForElement(el), nPseudo);
       }
     }
 
@@ -16112,6 +16119,22 @@ function installWindow(global) {
       if (typeof globalThis === "undefined" || typeof globalThis.__capsurf_get_computed_prop !== "function") return null;
       if (globalThis.__capsurf_capturingBeforeChange) return null;
       if (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element)) return null;
+      if (liveDoc) {
+        if (liveDoc.adoptedStyleSheets && liveDoc.adoptedStyleSheets.length > 0) return null;
+        const ce = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
+        const de = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
+        if (!liveDoc._layerCheckCache || liveDoc._layerCheckCache.ce !== ce || liveDoc._layerCheckCache.de !== de) {
+          let hasLayer = false;
+          const sns = getStyleNodesForElement(element);
+          for (let si = 0; si < sns.length; si++) {
+            const sn = sns[si];
+            const txt = (sn._sheet && typeof sn._sheet._cascadeCssText === "string") ? sn._sheet._cascadeCssText : (sn.textContent || "");
+            if (txt.indexOf("@layer") !== -1) { hasLayer = true; break; }
+          }
+          liveDoc._layerCheckCache = { ce, de, hasLayer };
+        }
+        if (liveDoc._layerCheckCache.hasLayer) return null;
+      }
       const kebabProp = propName.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
       if (kebabProp === "flex-grow" || kebabProp === "flex-shrink" || kebabProp === "align-self" ||
           kebabProp === "align-items" || kebabProp === "align-content" ||
@@ -16122,6 +16145,7 @@ function installWindow(global) {
           kebabProp === "direction" || kebabProp === "text-combine-upright" ||
           kebabProp === "word-wrap" || kebabProp === "overflow-wrap" ||
           kebabProp === "text-transform" ||
+          kebabProp === "font-size" || kebabProp === "line-height" || kebabProp === "visibility" ||
           kebabProp === "font-weight" || kebabProp === "z-index") {
         return null;
       }
@@ -16204,8 +16228,8 @@ function installWindow(global) {
       const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
       const curCssomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
       const curHoveredNid = (typeof globalThis !== "undefined" ? Number(globalThis.__capsurf_hovered_nid) : 0) | 0;
-      const hasActiveAnim = !normalizedPseudo && typeof globalThis !== "undefined" &&
-        typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element);
+      const hasActiveAnim = typeof globalThis !== "undefined" &&
+        typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element, normalizedPseudo);
       const curAnimTick = hasActiveAnim ? (typeof performance !== "undefined" ? performance.now() : Date.now()) : -1;
       if (computedMap === null || curStyleAttr !== lastStyleAttr || curActiveEl !== lastActiveEl || curDomEpoch !== lastDomEpoch ||
           curCssomEpoch !== lastCssomEpoch || curHoveredNid !== lastHoveredNid || curAnimTick !== lastAnimTick) {

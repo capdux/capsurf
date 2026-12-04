@@ -5725,18 +5725,18 @@
     if (key === "grid-template") { const p = parseGridTemplateShorthand(s); return p ? p.canonical : s; }
     if (key === "grid") { const p = parseGridShorthand(s); return p ? p.canonical : s; }
     if (/\bvar\(/i.test(s)) return s;
+    if (key === "font-weight" || key === "font-width" || key === "font-stretch") {
+      if (/^calc\(/i.test(s)) {
+        const folded = canonicalizeCalcToken(s);
+        return folded.replace(/\(\s*(sign\([^()]+\))\s*\*\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)%?)\s*\)/gi, "($2 * $1)");
+      }
+    }
     if (NUM_NORM_PROPS.has(key) && /^(?:calc|min|max|clamp|abs|sign|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(s)) {
       return canonicalizeCalcToken(s);
     }
     if (NUM_NORM_PROPS.has(key) && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) {
       const n = Number(s);
       if (Number.isFinite(n)) return String(n === 0 ? 0 : n);
-    }
-    if (key === "font-weight" || key === "font-width" || key === "font-stretch") {
-      if (/^calc\(/i.test(s)) {
-        const folded = canonicalizeCalcToken(s);
-        return folded.replace(/\(\s*(sign\([^()]+\))\s*\*\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)%?)\s*\)/gi, "($2 * $1)");
-      }
     }
     if (key === "font-style") {
       if (/^oblique\s+0(?:deg|rad|grad|turn)?$/i.test(s)) return "normal";
@@ -10195,6 +10195,14 @@
         for (let i = 1; i < lhs.length; i++) {
           if (decl.getPropertyPriority(lhs[i]) !== pri0) return "";
         }
+        if (key === "font") {
+          const fvLhs = SHORTHAND_EXPAND_LONGHANDS["font-variant"];
+          for (let i = 0; i < fvLhs.length; i++) {
+            const lh = fvLhs[i];
+            if (lh === "font-variant-caps") continue;
+            if (data.has(lh) && (data.get(lh).value !== "normal" || data.get(lh).priority !== pri0)) return "";
+          }
+        }
         return serializeExpandedShorthand(key, (lh) => (data.has(lh) ? serializeCssValue(data.get(lh).value) : ""));
       }
       return "";
@@ -10302,6 +10310,15 @@
             const lhKey = expanded[i][0];
             data.set(lhKey, { name: lhKey, value: expanded[i][1], priority: pPriority });
             if (!authoredOrder.includes(lhKey)) authoredOrder.push(lhKey);
+          }
+          if (key === "font") {
+            const fvLhs = SHORTHAND_EXPAND_LONGHANDS["font-variant"];
+            for (let i = 0; i < fvLhs.length; i++) {
+              const lhKey = fvLhs[i];
+              if (lhKey === "font-variant-caps") continue;
+              data.set(lhKey, { name: lhKey, value: "normal", priority: pPriority });
+              if (!authoredOrder.includes(lhKey)) authoredOrder.push(lhKey);
+            }
           }
           notify();
           return;
@@ -12989,6 +13006,7 @@
 
   CSSStyleSheet.prototype._remirror = function () {
     if (_reparsingSheets.has(this)) return;
+    globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
     const text = this._rules.map((r) => r.cssText).join("\n");
     this._cascadeCssText = text;
     if (!this.ownerNode) {

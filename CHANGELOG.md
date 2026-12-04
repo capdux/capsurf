@@ -5537,3 +5537,7 @@
 ## [Phase 1118] /css/css-transforms/ 31/31 100% PASS + promise_setup + css-fonts 102/115 & cascade 29/71
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 实现 `promise_setup`（`13/13 PASS`，`font-unicode-PUA` **3/3 PASS**）。
 - `src/js/shim/{window,cssom,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `font-weight`/`z-index`/`font` 简写/`all` 简写修复（`/css/css-transforms/` **31/31 (436/436)**、`/css/css-fonts/` **102/115 (1,278/1,313)**、`/css/css-cascade/` **29/71 (152/214)**）。
+
+## [Phase 1119] /css/css-pseudo/ 10/10 100% PASS + css-fonts 106/115 & cascade 37/71 (+8) + css-box 33/33
+- `src/js/shim/{animations,cssom,element/element,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `::marker` 动画属性过滤、`font` 简写 `font-variant-*` 重置、`@layer`/`!important` 级联修正（`/css/css-pseudo/` **10/10 (331/331)**、`/css/css-fonts/` **106/115**、`/css/css-cascade/` **37/71**）。
+- 摸底确认：`/css/css-box/` **33/33 (284/284, 100%)**、`/css/css-backgrounds/` **110/115 (95.7%)**、`/css/css-lists/` **42/182 (23.1%)**。

@@ -364,6 +364,83 @@ function interpolateAnimValue(prop, fromVal, toVal, p) {
       return "rgba(" + r + ", " + g + ", " + b + ", " + Number(a.toFixed(3)) + ")";
     }
   }
+  if (k === "font-stretch" || k === "font-width") {
+    const STRETCH_PCT = {
+      "ultra-condensed": 50, "extra-condensed": 62.5, "condensed": 75, "semi-condensed": 87.5,
+      "normal": 100, "semi-expanded": 112.5, "expanded": 125, "extra-expanded": 150, "ultra-expanded": 200
+    };
+    const PCT_STRETCH = {
+      50: "ultra-condensed", 62.5: "extra-condensed", 75: "condensed", 87.5: "semi-condensed",
+      100: "normal", 112.5: "semi-expanded", 125: "expanded", 150: "extra-expanded", 200: "ultra-expanded"
+    };
+    const toPct = (val) => {
+      const s = String(val == null ? "" : val).trim().toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(STRETCH_PCT, s)) return STRETCH_PCT[s];
+      const m = /^([+-]?(?:\d+\.?\d*|\.\d+))%$/.exec(s);
+      return m ? parseFloat(m[1]) : null;
+    };
+    const p1 = toPct(fromVal), p2 = toPct(toVal);
+    if (p1 !== null && p2 !== null) {
+      const v = p1 + (p2 - p1) * p;
+      const rounded = Math.round(v * 1000) / 1000;
+      if (Object.prototype.hasOwnProperty.call(PCT_STRETCH, rounded)) return PCT_STRETCH[rounded];
+      return String(rounded) + "%";
+    }
+  }
+  if (k === "text-emphasis") {
+    const splitEmphasis = (val) => {
+      const s = String(val == null ? "" : val).trim();
+      const colorM = /(rgba?\([^)]+\)|#[0-9a-f]{3,8}|[a-z]+(?:\s|$))/gi;
+      let col = null;
+      const styleToks = [];
+      const toks = s.match(/(?:rgba?\([^)]+\)|[^\s]+)/gi) || [];
+      for (let i = 0; i < toks.length; i++) {
+        if (!col && parseAnimColor(toks[i])) col = toks[i];
+        else styleToks.push(toks[i].toLowerCase());
+      }
+      const normStyle = styleToks.filter((t) => !(t === "filled" && styleToks.some((x) => x !== "filled" && x !== "open"))).join(" ") || "none";
+      return { col, style: normStyle };
+    };
+    const e1 = splitEmphasis(fromVal), e2 = splitEmphasis(toVal);
+    const st = p < 0.5 ? e1.style : e2.style;
+    const col = (e1.col && e2.col) ? interpolateAnimValue("color", e1.col, e2.col, p) : (p < 0.5 ? e1.col : e2.col);
+    return col ? (st + " " + col) : st;
+  }
+  if (k === "text-emphasis-style") {
+    const picked = String(p < 0.5 ? fromVal : toVal).trim().toLowerCase();
+    const toks = picked.split(/\s+/).filter(Boolean);
+    if (toks.length === 2 && toks[0] === "filled") return toks[1];
+    if (toks.length === 2 && toks[1] === "filled") return toks[0];
+    return picked;
+  }
+  if (k === "text-shadow") {
+    const parseShadow = (val) => {
+      const s = String(val == null ? "" : val).trim();
+      if (!s || s.toLowerCase() === "none") return null;
+      const toks = s.match(/(?:rgba?\([^)]+\)|[^\s]+)/gi) || [];
+      let col = "rgb(0, 0, 0)";
+      const lens = [];
+      for (let i = 0; i < toks.length; i++) {
+        if (parseAnimColor(toks[i])) col = toks[i];
+        else lens.push(toks[i]);
+      }
+      while (lens.length < 3) lens.push("0px");
+      return { col, lens };
+    };
+    const s1 = parseShadow(fromVal), s2 = parseShadow(toVal);
+    if (s1 && s2 && s1.lens.length === s2.lens.length) {
+      const cOut = interpolateAnimValue("color", s1.col, s2.col, p);
+      const lOut = s1.lens.map((l, idx) => interpolateAnimValue("width", l, s2.lens[idx], p));
+      return cOut + " " + lOut.join(" ");
+    }
+  }
+  if (k === "content") {
+    const picked = String(p < 0.5 ? fromVal : toVal).trim();
+    if (picked.startsWith("'") && picked.endsWith("'") && picked.length >= 2) {
+      return '"' + picked.slice(1, -1).replace(/"/g, '\\"') + '"';
+    }
+    return picked;
+  }
   if (k === "transform") {
     const f1 = String(fromVal || "").trim();
     const f2 = String(toVal || "").trim();
@@ -1392,9 +1469,61 @@ if (typeof globalThis !== "undefined") {
   function extractKeyframesMap(styleNodes) {
     const map = new Map();
     if (!styleNodes || !styleNodes.length) return map;
-    const kfRe = /@(?:-(?:webkit|moz)-)?keyframes\s+([^\s{]+)\s*\{([\s\S]*?)\}\s*(?=\}|@|[a-zA-Z0-9_.#*:\[\s]|$)/gi;
+    const addDeclToProps = (props, k, v) => {
+      if (!k || !v) return;
+      const exp = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_expandShorthand === "function") ? globalThis.__capsurf_expandShorthand(k, v) : null;
+      if (Array.isArray(exp) && exp.length > 0) {
+        for (let ei = 0; ei < exp.length; ei++) {
+          const pair = exp[ei];
+          if (pair && pair[0] && pair[1] !== undefined) props[pair[0]] = String(pair[1]);
+        }
+      } else {
+        props[k] = v;
+      }
+    };
+    const collectCssomKeyframes = (rules) => {
+      if (!rules) return;
+      for (let ri = 0; ri < rules.length; ri++) {
+        const r = rules[ri];
+        if (!r) continue;
+        if (r.type === 7 && typeof r.name === "string" && r.cssRules) {
+          const frames = [];
+          for (let fi = 0; fi < r.cssRules.length; fi++) {
+            const kf = r.cssRules[fi];
+            if (!kf || !kf.style) continue;
+            const sels = String(kf.keyText || "").split(",").map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean);
+            const props = {};
+            for (let pi = 0; pi < kf.style.length; pi++) {
+              const prop = String((typeof kf.style.item === "function" ? kf.style.item(pi) : kf.style[pi]) || "").trim().toLowerCase();
+              if (!prop) continue;
+              const val = kf.style.getPropertyValue(prop);
+              if (val) addDeclToProps(props, prop, val);
+            }
+            for (let si = 0; si < sels.length; si++) {
+              let offset = null;
+              if (sels[si] === "from") offset = 0;
+              else if (sels[si] === "to") offset = 1;
+              else if (sels[si].endsWith("%")) offset = parseFloat(sels[si]) / 100;
+              if (offset !== null && !isNaN(offset)) {
+                frames.push({ offset: offset, props: props });
+              }
+            }
+          }
+          frames.sort(function (a, b) { return a.offset - b.offset; });
+          if (frames.length > 0) map.set(r.name.trim(), frames);
+        } else if (r.cssRules) {
+          collectCssomKeyframes(r.cssRules);
+        }
+      }
+    };
     for (let s = 0; s < styleNodes.length; s++) {
-      const css = String(styleNodes[s] && styleNodes[s].textContent ? styleNodes[s].textContent : "");
+      const sn = styleNodes[s];
+      const sheet = sn && (sn.sheet || sn._sheet);
+      if (sheet && sheet.cssRules && sheet.cssRules.length > 0) {
+        collectCssomKeyframes(sheet.cssRules);
+        continue;
+      }
+      const css = String(sn && sn.textContent ? sn.textContent : "");
       if (css.indexOf("keyframes") === -1) continue;
       // Balanced brace extraction for @keyframes blocks
       const headerRe = /@(?:-(?:webkit|moz)-)?keyframes\s+([^\s{]+)\s*\{/gi;
@@ -1424,15 +1553,7 @@ if (typeof globalThis !== "undefined") {
             const k = declParts[di].slice(0, col).trim().toLowerCase();
             const v = declParts[di].slice(col + 1).replace(/!important/i, "").trim();
             if (k && v) {
-              const exp = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_expandShorthand === "function") ? globalThis.__capsurf_expandShorthand(k, v) : null;
-              if (Array.isArray(exp) && exp.length > 0) {
-                for (let ei = 0; ei < exp.length; ei++) {
-                  const pair = exp[ei];
-                  if (pair && pair[0] && pair[1] !== undefined) props[pair[0]] = String(pair[1]);
-                }
-              } else {
-                props[k] = v;
-              }
+              addDeclToProps(props, k, v);
             }
           }
           for (let si = 0; si < sels.length; si++) {
@@ -1530,6 +1651,7 @@ if (typeof globalThis !== "undefined") {
     }
 
     allProps.forEach(function (prop) {
+      if (prop === "text-combine-upright" || prop === "unicode-bidi" || prop === "direction") return;
       // Collect keyframes that define this property
       const propFrames = [];
       for (let i = 0; i < frames.length; i++) {
@@ -1576,22 +1698,37 @@ if (typeof globalThis !== "undefined") {
     return prop.startsWith("transition") || prop.startsWith("animation");
   }
 
-  function getOrCreateState(el) {
-    let st = _cssAnimStateMap.get(el);
-    if (!st) {
-      st = {
+  const MARKER_UNSUPPORTED_PROPS = new Set(["display", "position", "float", "list-style", "list-style-image", "list-style-position", "list-style-type"]);
+
+  function getOrCreateState(el, pseudoElt) {
+    let base = _cssAnimStateMap.get(el);
+    if (!base) {
+      base = {
+        lastStyle: null,
+        transitions: new Map(),
+        animations: new Map(),
+        _pseudos: null,
+      };
+      _cssAnimStateMap.set(el, base);
+    }
+    if (!pseudoElt) return base;
+    if (!base._pseudos) base._pseudos = new Map();
+    let pst = base._pseudos.get(pseudoElt);
+    if (!pst) {
+      pst = {
         lastStyle: null,
         transitions: new Map(),
         animations: new Map(),
       };
-      _cssAnimStateMap.set(el, st);
+      base._pseudos.set(pseudoElt, pst);
     }
-    return st;
+    return pst;
   }
 
-  function syncCssTransitionsAndAnimations(element, computedMap, styleNodes) {
+  function syncCssTransitionsAndAnimations(element, computedMap, styleNodes, pseudoElt) {
     if (!element || !computedMap) return;
-    const st = getOrCreateState(element);
+    const isMarker = pseudoElt === "::marker";
+    const st = getOrCreateState(element, pseudoElt);
     const now = getCssAnimNow();
 
     // Snapshot of current static (non-animated) styles before overlaying transitions/animations
@@ -1641,6 +1778,7 @@ if (typeof globalThis !== "undefined") {
       }
 
       candidateProps.forEach(function (prop) {
+        if (isMarker && MARKER_UNSUPPORTED_PROPS.has(prop)) return;
         const spec = specByProp.get(prop) || allSpec;
         if (!spec || spec.durationMs <= 0) return;
         const prevVal = st.lastStyle.get(prop);
@@ -1861,6 +1999,7 @@ if (typeof globalThis !== "undefined") {
       } else {
         computedMap.set(prop, evalTransitionValue(tr, now));
       }
+      if (prop.startsWith("font-") || prop === "line-height") computedMap.delete("font");
       clearLazyFlagForProp(computedMap, prop);
     });
 
@@ -1872,7 +2011,9 @@ if (typeof globalThis !== "undefined") {
         const vals = evalCssAnimationStyles(animRec, frames, now, st.lastStyle);
         for (const k in vals) {
           if (Object.prototype.hasOwnProperty.call(vals, k)) {
+            if (isMarker && MARKER_UNSUPPORTED_PROPS.has(k)) continue;
             computedMap.set(k, vals[k]);
+            if (k.startsWith("font-") || k === "line-height") computedMap.delete("font");
             clearLazyFlagForProp(computedMap, k);
           }
         }
@@ -2079,7 +2220,12 @@ if (typeof globalThis !== "undefined") {
     globalThis.__capsurf_syncCssTransitionsAndAnimations = syncCssTransitionsAndAnimations;
     globalThis.__capsurf_notifyCssStyleChange = notifyCssStyleChange;
     globalThis.__capsurf_ensureBeforeChangeSnapshot = ensureBeforeChangeSnapshot;
-    globalThis.__capsurf_hasCssAnimState = function (el) { return _cssAnimStateMap.has(el); };
+    globalThis.__capsurf_hasCssAnimState = function (el, pseudoElt) {
+      const base = _cssAnimStateMap.get(el);
+      if (!base) return false;
+      if (!pseudoElt) return true;
+      return !!(base._pseudos && base._pseudos.has(pseudoElt));
+    };
     globalThis.__capsurf_initCssTransitionSnapshots = initCssTransitionSnapshots;
     globalThis.__capsurf_sample_active_animations = sampleActiveAnimations;
   }

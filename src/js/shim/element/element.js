@@ -606,6 +606,15 @@ function createStyleProxy(element) {
         }
       }
       if (hasPVar) return allPVar ? pVar : "";
+      if (key === "font" && globalThis.__capsurf_shorthandLonghands["font-variant"]) {
+        const fvLhs = globalThis.__capsurf_shorthandLonghands["font-variant"];
+        for (let i = 0; i < fvLhs.length; i++) {
+          const lh = fvLhs[i];
+          if (lh === "font-variant-caps") continue;
+          const fe = map.get(lh);
+          if (fe && (fe.value !== "normal" || fe.priority !== pri)) return "";
+        }
+      }
       return globalThis.__capsurf_serializeShorthand(key, (lh) => map.get(lh).value);
     }
     if (Object.prototype.hasOwnProperty.call(LEGACY_CSS_ALIASES, key)) {
@@ -703,6 +712,16 @@ function createStyleProxy(element) {
             map.set(lh, { name: lh, value: "", priority: pri, pendingVar: normV, pendingOwner: key });
           } else {
             setEntryInStyleMap(map, lh, lh, expanded[i][1], pri);
+          }
+        }
+        if (key === "font" && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands["font-variant"]) {
+          const fvLhs = globalThis.__capsurf_shorthandLonghands["font-variant"];
+          for (let i = 0; i < fvLhs.length; i++) {
+            const lh = fvLhs[i];
+            if (lh === "font-variant-caps") continue;
+            const cur = map.get(lh);
+            if (cur && cur.priority === "important" && pri !== "important") continue;
+            setEntryInStyleMap(map, lh, lh, "normal", pri);
           }
         }
         return;
