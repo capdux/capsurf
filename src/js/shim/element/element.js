@@ -3632,6 +3632,10 @@ function installElementExtensions(proto) {
       get: function () {
         if (isElementInlineOrJsDisplayNone(this)) return 0;
         let r = (typeof this._nid === "number" && this._nid > 0 && origGetBoundingClientRect) ? origGetBoundingClientRect.call(this) : null;
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(this) && typeof getComputedStyle === "function") {
+          const cw = parseFloat(getComputedStyle(this).width);
+          if (!isNaN(cw)) return Math.round(cw);
+        }
         if (!r || (r.width === 0 && r.height === 0)) r = this.getBoundingClientRect();
         return Math.round((r && r.width) || 0);
       },
@@ -3644,6 +3648,10 @@ function installElementExtensions(proto) {
       get: function () {
         if (isElementInlineOrJsDisplayNone(this)) return 0;
         let r = (typeof this._nid === "number" && this._nid > 0 && origGetBoundingClientRect) ? origGetBoundingClientRect.call(this) : null;
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(this) && typeof getComputedStyle === "function") {
+          const ch = parseFloat(getComputedStyle(this).height);
+          if (!isNaN(ch)) return Math.round(ch);
+        }
         if (!r || (r.width === 0 && r.height === 0)) r = this.getBoundingClientRect();
         return Math.round((r && r.height) || 0);
       },

@@ -350,6 +350,49 @@ function parseAnimColor(str) {
   return null;
 }
 
+function splitTopLevelCommas(str) {
+  const out = [];
+  let cur = "";
+  let depth = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === "(") depth++;
+    else if (ch === ")" && depth > 0) depth--;
+    if (ch === "," && depth === 0) {
+      out.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+function splitTopLevelSpaces(str) {
+  const out = [];
+  let cur = "";
+  let depth = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === "(") depth++;
+    else if (ch === ")" && depth > 0) depth--;
+    if (/\s/.test(ch) && depth === 0) {
+      if (cur) { out.push(cur); cur = ""; }
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function getRegisteredAnimProp(propStr) {
+  if (typeof globalThis === "undefined") return null;
+  return (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(propStr)) ||
+    (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(propStr)) || null;
+}
+
 function interpolateCustomPropToken(ty, fromVal, toVal, p) {
   const a = String(fromVal == null ? "" : fromVal).trim();
   const b = String(toVal == null ? "" : toVal).trim();
@@ -438,6 +481,18 @@ function interpolateCustomPropToken(ty, fromVal, toVal, p) {
     if (l1 !== null && l2 !== null) {
       return String(Number((l1 + (l2 - l1) * p).toFixed(6))) + "px";
     }
+    const tA = parseLinearLengthTerms(a, "--x");
+    const tB = parseLinearLengthTerms(b, "--x");
+    if (tA && tB) {
+      const mixed = Object.create(null);
+      const units = new Set(Object.keys(tA).concat(Object.keys(tB)));
+      for (const u of units) {
+        const v = (tA[u] || 0) * (1 - p) + (tB[u] || 0) * p;
+        if (Math.abs(v) > 1e-9 || units.size === 1) mixed[u] = v;
+      }
+      if (Object.keys(mixed).length === 0) mixed.px = 0;
+      return formatLinearLengthTerms(mixed, false, true);
+    }
   }
   return p < 0.5 ? a : b;
 }
@@ -446,22 +501,20 @@ function interpolateAnimValue(prop, fromVal, toVal, p) {
   const propStr = String(prop);
   const k = propStr.toLowerCase();
   if (propStr.startsWith("--")) {
-    const reg = (typeof globalThis !== "undefined" &&
-      ((globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(propStr)) ||
-       (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(propStr)))) || null;
+    const reg = getRegisteredAnimProp(propStr);
     if (reg && reg.syntax && reg.syntax.trim() !== "*") {
       const syn = reg.syntax.trim();
       if (syn.endsWith("#")) {
         const baseTy = syn.slice(0, -1).trim();
-        const aList = String(fromVal).split(",").map((x) => x.trim());
-        const bList = String(toVal).split(",").map((x) => x.trim());
+        const aList = splitTopLevelCommas(String(fromVal));
+        const bList = splitTopLevelCommas(String(toVal));
         if (aList.length === bList.length && aList.length > 0) {
           return aList.map((av, idx) => interpolateCustomPropToken(baseTy, av, bList[idx], p)).join(", ");
         }
       } else if (syn.endsWith("+")) {
         const baseTy = syn.slice(0, -1).trim();
-        const aList = String(fromVal).trim().split(/\s+/);
-        const bList = String(toVal).trim().split(/\s+/);
+        const aList = splitTopLevelSpaces(String(fromVal).trim());
+        const bList = splitTopLevelSpaces(String(toVal).trim());
         if (aList.length === bList.length && aList.length > 0) {
           return aList.map((av, idx) => interpolateCustomPropToken(baseTy, av, bList[idx], p)).join(" ");
         }
@@ -721,7 +774,7 @@ function formatAnimNum(v) {
   return Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : String(Number(v.toFixed(6)));
 }
 
-function formatLinearLengthTerms(terms, nonNeg) {
+function formatLinearLengthTerms(terms, nonNeg, pctFirst) {
   const keys = Object.keys(terms).filter((u) => Math.abs(terms[u]) >= 1e-7);
   if (keys.length === 0) return "0px";
   if (keys.length === 1) {
@@ -730,7 +783,13 @@ function formatLinearLengthTerms(terms, nonNeg) {
     if (nonNeg && v < 0) v = 0;
     return formatAnimNum(v) + u;
   }
-  keys.sort((a, b) => (a === "px" ? -1 : (b === "px" ? 1 : (a < b ? -1 : 1))));
+  keys.sort((a, b) => {
+    if (pctFirst) {
+      if (a === "%") return -1;
+      if (b === "%") return 1;
+    }
+    return a === "px" ? -1 : (b === "px" ? 1 : (a < b ? -1 : 1));
+  });
   let out = formatAnimNum(terms[keys[0]]) + keys[0];
   for (let i = 1; i < keys.length; i++) {
     const v = terms[keys[i]];
@@ -754,11 +813,85 @@ function clampAnimPropValue(prop, val) {
   return val;
 }
 
+function composeCustomPropToken(ty, uVal, kVal) {
+  const a = String(uVal).trim(), b = String(kVal).trim();
+  if (ty === "<color>") {
+    const c1 = parseAnimColor(a), c2 = parseAnimColor(b);
+    if (c1 && c2) {
+      const r = Math.min(255, Math.max(0, Math.round(c1[0] + c2[0])));
+      const g = Math.min(255, Math.max(0, Math.round(c1[1] + c2[1])));
+      const bl = Math.min(255, Math.max(0, Math.round(c1[2] + c2[2])));
+      const al = Math.min(1, Math.max(0, c1[3] + c2[3]));
+      return al >= 1 - 1e-6 ? ("rgb(" + r + ", " + g + ", " + bl + ")") : ("rgba(" + r + ", " + g + ", " + bl + ", " + Number(al.toFixed(3)) + ")");
+    }
+  }
+  if (ty === "<angle>") {
+    const toDeg = (s) => {
+      const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(s);
+      if (!m) return null;
+      const n = parseFloat(m[1]), u = m[2].toLowerCase();
+      return u === "deg" ? n : (u === "rad" ? (n * 180) / Math.PI : (u === "grad" ? n * 0.9 : n * 360));
+    };
+    const d1 = toDeg(a), d2 = toDeg(b);
+    if (d1 !== null && d2 !== null) return formatAnimNum(d1 + d2) + "deg";
+  }
+  if (ty === "<time>") {
+    const toSec = (s) => {
+      const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(s|ms)$/i.exec(s);
+      return m ? (m[2].toLowerCase() === "ms" ? parseFloat(m[1]) / 1000 : parseFloat(m[1])) : null;
+    };
+    const t1 = toSec(a), t2 = toSec(b);
+    if (t1 !== null && t2 !== null) return formatAnimNum(t1 + t2) + "s";
+  }
+  if (ty === "<resolution>") {
+    const toDppx = (s) => {
+      const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(dppx|x|dpi|dpcm)$/i.exec(s);
+      if (!m) return null;
+      const n = parseFloat(m[1]), u = m[2].toLowerCase();
+      return (u === "dppx" || u === "x") ? n : (u === "dpi" ? n / 96 : (n * 2.54) / 96);
+    };
+    const r1 = toDppx(a), r2 = toDppx(b);
+    if (r1 !== null && r2 !== null) return formatAnimNum(r1 + r2) + "dppx";
+  }
+  if (ty === "<integer>" || ty === "<number>") {
+    const n1 = Number(a), n2 = Number(b);
+    if (isFinite(n1) && isFinite(n2) && a !== "" && b !== "") {
+      return ty === "<integer>" ? String(Math.round(n1 + n2)) : formatAnimNum(n1 + n2);
+    }
+  }
+  if (ty === "<length>" || ty === "<length-percentage>" || ty === "<percentage>") {
+    const tU = parseLinearLengthTerms(a, "--x"), tK = parseLinearLengthTerms(b, "--x");
+    if (tU && tK) {
+      const sum = Object.create(null);
+      for (const u of new Set(Object.keys(tU).concat(Object.keys(tK)))) sum[u] = (tU[u] || 0) + (tK[u] || 0);
+      return formatLinearLengthTerms(sum, false, true);
+    }
+  }
+  return kVal;
+}
+
 function composeAnimValue(prop, underlyingVal, keyframeVal, composite) {
   if (keyframeVal === undefined) return underlyingVal;
   if (!composite || composite === "replace") return keyframeVal;
   if (composite === "add" || composite === "accumulate") {
     if (underlyingVal === undefined) return keyframeVal;
+    if (String(prop).startsWith("--")) {
+      const reg = getRegisteredAnimProp(String(prop));
+      if (reg && reg.syntax && reg.syntax.trim() !== "*") {
+        const syn = reg.syntax.trim();
+        if (syn.endsWith("#")) {
+          const baseTy = syn.slice(0, -1).trim();
+          const uL = splitTopLevelCommas(String(underlyingVal)), kL = splitTopLevelCommas(String(keyframeVal));
+          if (uL.length === kL.length && uL.length > 0) return uL.map((uv, i) => composeCustomPropToken(baseTy, uv, kL[i])).join(", ");
+        } else if (syn.endsWith("+")) {
+          const baseTy = syn.slice(0, -1).trim();
+          const uL = splitTopLevelSpaces(String(underlyingVal).trim()), kL = splitTopLevelSpaces(String(keyframeVal).trim());
+          if (uL.length === kL.length && uL.length > 0) return uL.map((uv, i) => composeCustomPropToken(baseTy, uv, kL[i])).join(" ");
+        } else {
+          return composeCustomPropToken(syn, underlyingVal, keyframeVal);
+        }
+      }
+    }
     const tU = parseLinearLengthTerms(underlyingVal, prop);
     const tK = parseLinearLengthTerms(keyframeVal, prop);
     if (tU && tK) {
@@ -833,6 +966,8 @@ function KeyframeEffect(target, keyframes, options) {
   this.duration = duration;
   this.direction = direction;
   this.easing = easing;
+  this.composite = opts.composite || "replace";
+  this.iterationComposite = opts.iterationComposite || "replace";
   this.pseudoElement = opts.pseudoElement != null ? String(opts.pseudoElement) : null;
 }
 KeyframeEffect.prototype = Object.create(AnimationEffect.prototype);
@@ -1333,6 +1468,7 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
     const timing = effect.getComputedTiming();
     const effectProgress = timing.progress;
     if (effectProgress === null || effectProgress === undefined) continue;
+    const iterAccumCount = (effect.iterationComposite === "accumulate" && timing.currentIteration > 0) ? Math.floor(timing.currentIteration) : 0;
 
     if (frames.length === 1) {
       const f = frames[0];
@@ -1346,12 +1482,17 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
               (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(kebab));
             if (reg && reg.initialValue !== null && reg.initialValue !== undefined) u = reg.initialValue;
           }
-          const targetVal = composeAnimValue(kebab, u, f[k], f.composite);
+          const targetVal = composeAnimValue(kebab, u, f[k], f.composite || effect.composite);
+          let outVal;
           if (u !== undefined && (f.offset == null || Number(f.offset) === 1)) {
-            result[kebab] = clampAnimPropValue(kebab, String(interpolateAnimValue(kebab, u, targetVal, easedSingle)));
+            outVal = String(interpolateAnimValue(kebab, u, targetVal, easedSingle));
           } else {
-            result[kebab] = clampAnimPropValue(kebab, String(targetVal));
+            outVal = String(targetVal);
           }
+          for (let ai = 0; ai < iterAccumCount; ai++) {
+            outVal = String(composeAnimValue(kebab, outVal, targetVal, "accumulate"));
+          }
+          result[kebab] = clampAnimPropValue(kebab, outVal);
         }
       }
       continue;
@@ -1404,14 +1545,27 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
           (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(kebab));
         if (reg && reg.initialValue !== null && reg.initialValue !== undefined) u = reg.initialValue;
       }
-      const v0 = composeAnimValue(kebab, u, f0[prop], f0.composite);
-      const v1 = composeAnimValue(kebab, u, f1[prop], f1.composite);
+      const v0 = composeAnimValue(kebab, u, f0[prop], f0.composite || effect.composite);
+      const v1 = composeAnimValue(kebab, u, f1[prop], f1.composite || effect.composite);
+      let outVal;
       if (v0 !== undefined && v1 !== undefined) {
-        result[kebab] = clampAnimPropValue(kebab, String(interpolateAnimValue(kebab, v0, v1, easedP)));
+        outVal = String(interpolateAnimValue(kebab, v0, v1, easedP));
       } else if (v1 !== undefined) {
-        result[kebab] = clampAnimPropValue(kebab, String(v1));
+        outVal = String(v1);
       } else if (v0 !== undefined) {
-        result[kebab] = clampAnimPropValue(kebab, String(v0));
+        outVal = String(v0);
+      }
+      if (outVal !== undefined) {
+        if (iterAccumCount > 0) {
+          const lastF = frames[frames.length - 1];
+          const endRaw = lastF && lastF[prop] !== undefined ? composeAnimValue(kebab, u, lastF[prop], lastF.composite || effect.composite) : v1;
+          if (endRaw !== undefined) {
+            for (let ai = 0; ai < iterAccumCount; ai++) {
+              outVal = String(composeAnimValue(kebab, outVal, endRaw, "accumulate"));
+            }
+          }
+        }
+        result[kebab] = clampAnimPropValue(kebab, outVal);
       }
     }
   }
@@ -2576,6 +2730,14 @@ if (typeof globalThis !== "undefined") {
           const ap = String(anim.effect.pseudoElement || "").toLowerCase();
           if (ap === wantPseudo) return true;
         }
+      }
+      return false;
+    };
+    globalThis.__capsurf_hasAnyCssAnimState = function (el) {
+      let cur = el;
+      while (cur) {
+        if (globalThis.__capsurf_hasCssAnimState(cur, "")) return true;
+        cur = cur.parentElement || cur.parentNode;
       }
       return false;
     };

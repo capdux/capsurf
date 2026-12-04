@@ -9309,3 +9309,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1160]** `/css/css-round-display/` **15/15 (100%, 第 40 个全绿目录)** + `/css/css-properties-values-api/` **506/928 子测 (+74 子测)** + 新池摸底：
   - `src/js/shim/{cssom,animations,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `_isValidCalcSyntax`、`--ident` 语法、`@property` 同步注册、动画 `--*` 按注册类型连续插值与单关键帧/祖先继承、以及计算期类型校验与 `<length>` `px` 绝对化（`test_js_dom.cp` **9/9 PASS**）；`/css/css-properties-values-api/` 子测由 `432/928` 升至 **506/928 (54.5%)**。
   - 摸底新增：`/css/css-round-display/` **15/15 (100%, 5.15s)**、`/css/css-mixins/` **1/55 (117/588)**、`/css/css-exclusions/` **0/12 (11/54)**。
+
+- **[2026-12-05 Phase 1161]** `/css/css-zoom/` **1/1 (100%, 第 41 个全绿目录)** + `/css/css-properties-values-api/` 暴涨 **+24 文件至 45/124 (581/928 子测)** + 新池摸底：
+  - `src/js/shim/{animations,cssom,window,element/element}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补齐 `KeyframeEffect.composite`/`iterationComposite`、`splitTopLevelCommas/Spaces`、`__capsurf_hasAnyCssAnimState` 祖先动画拦截与 `var()` 前置求值（`test_js_dom.cp` **9/9 PASS**）；`/css/css-properties-values-api/` 由 `21/124 (506/928)` 跃升至 **45/124 (581/928, +24 文件 / +75 子测)**，`angle`/`color`/`integer`/`length` 动画族批量转绿。
+  - 摸底新增：`/css/css-zoom/` **1/1 (100%, 392ms)**、`/css/css-size-adjust/` **0/5 (39/48 子测)**、`/css/css-style-attr/` **10/20 (50.0%)**。

@@ -5708,3 +5708,7 @@
 ## [Phase 1160] css-round-display 15/15 (100%, 第 40 个全绿目录) + css-properties-values-api 506/928 (+74 子测)
 - `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `_isValidCalcSyntax`、`--ident`、`@property` 同步、动画 `--*` 连续插值与计算期 `<length>` 绝对化，`/css/css-properties-values-api/` 子测升至 **506/928**。
 - `test/stats.md`: 登记第 40 个全绿目录 `/css/css-round-display/`，同步 `/css/css-properties-values-api/`、`/css/css-mixins/`、`/css/css-exclusions/` 最新实测。
+
+## [Phase 1161] css-zoom 1/1 (100%, 第 41 个全绿目录) + css-properties-values-api 45/124 (+24 文件)
+- `src/js/shim/{animations,cssom,window,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `KeyframeEffect.composite`/`iterationComposite`、`splitTopLevelCommas/Spaces` 与祖先动画拦截，`/css/css-properties-values-api/` 跃升至 **45/124 (581/928)**。
+- `test/stats.md`: 登记第 41 个全绿目录 `/css/css-zoom/`，同步 `/css/css-properties-values-api/`、`/css/css-size-adjust/`、`/css/css-style-attr/` 最新实测。

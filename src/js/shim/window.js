@@ -10785,6 +10785,14 @@ function installWindow(global) {
       }
     }
 
+    // Resolve var() references in timing/animation properties before sampling CSS animations
+    for (const animK of ["animation-delay", "animation-duration", "animation-timing-function", "animation-play-state", "transition-delay", "transition-duration"]) {
+      const av = computedMap.get(animK);
+      if (typeof av === "string" && av.indexOf("var(") !== -1) {
+        computedMap.set(animK, resolveVarString(av, computedMap, new Set([animK])));
+      }
+    }
+
     // Overlay active/paused Web Animations values after static base caching
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getAnimatedStyles === "function") {
       const animStyles = globalThis.__capsurf_getAnimatedStyles(element, normalizedPseudo, computedMap);
@@ -16467,9 +16475,10 @@ function installWindow(global) {
         }
       }
       if (globalThis.__capsurf_capturingBeforeChange) return null;
-      if (typeof globalThis.__capsurf_hasCssAnimState === "function" &&
-          (globalThis.__capsurf_hasCssAnimState(element) ||
-           (liveDoc && liveDoc.documentElement && globalThis.__capsurf_hasCssAnimState(liveDoc.documentElement)))) {
+      if ((typeof globalThis.__capsurf_hasAnyCssAnimState === "function" && globalThis.__capsurf_hasAnyCssAnimState(element)) ||
+          (typeof globalThis.__capsurf_hasCssAnimState === "function" &&
+           (globalThis.__capsurf_hasCssAnimState(element) ||
+            (liveDoc && liveDoc.documentElement && globalThis.__capsurf_hasCssAnimState(liveDoc.documentElement))))) {
         return null;
       }
       const animStyleAttr = element.getAttribute ? (element.getAttribute("style") || "") : "";

@@ -14651,7 +14651,9 @@
     }
     const low = typeof val === "string" ? val.trim().toLowerCase() : "";
     const hasSpecialVal = typeof val === "string" && (hasVarOrEnvCall(val) || low === "revert-layer" || low === "revert-rule");
-    if (!hasSpecialVal && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(el)) {
+    if (!hasSpecialVal && typeof globalThis !== "undefined" &&
+        ((typeof globalThis.__capsurf_hasAnyCssAnimState === "function" && globalThis.__capsurf_hasAnyCssAnimState(el)) ||
+         (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(el)))) {
       return val;
     }
     let maybeAuthoredVar = hasSpecialVal;
