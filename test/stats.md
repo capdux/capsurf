@@ -1,6 +1,77 @@
 # CapSurf 测试计划与测试结果统计总表 (`test/stats.md`)
 
-> 更新时间：2026-11-26 14:01（基于 `bin_dev/main` 实测、Puppeteer 全量审计及 WPT `task-38759` 第 60/133 批实时日志）
+> 更新时间：2026-12-05 06:06（零 CDP 16 线程 Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
+
+---
+
+## 零、Moli 直连零 CDP 16 线程 WPT 实测汇总（Phase 1077–1143）
+
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（25 个，已通过目录不再重复测试）
+
+| WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
+| :--- | :--- | :--- |
+| `/css/css-borders/` | **30/30 (234/234)** | Phase 1077–1106 |
+| `/css/css-sizing/` | **32/32 (331/331)** | Phase 1077–1106 |
+| `/css/css-tables/` | **18/18 (56/56)** | Phase 1077–1106 |
+| `/css/css-flexbox/abspos/` | **28/28 (22/22)** | Phase 1077–1106 |
+| `/css/css-multicol/` | **32/32 (197/197)** | Phase 1077–1106 |
+| `/html/dom/documents/` | **32/32 (104/104)** | Phase 1105 |
+| `/css/css-backgrounds/parsing/` | **74/74 (916/916)** | Phase 1106 / 1140 |
+| `/css/css-transforms/parsing/` | **28/28 (392/392)** | Phase 1123 (Release) |
+| `/css/css-transforms/` | **31/31 (436/436)** | Phase 1118 |
+| `/css/css-shapes/` | **70/70 (2,408/2,408)** | Phase 1128 |
+| `/dom/lists/` | **5/5 (189/189)** | Phase 1115 |
+| `/css/css-writing-modes/` | **20/20 (93/93)** | Phase 1117 |
+| `/css/css-box/` | **33/33 (284/284)** | Phase 1119 |
+| `/css/css-pseudo/` | **10/10 (331/331)** | Phase 1119 |
+| `/html/semantics/selectors/` | **4/4 (9/9)** | Phase 1121 |
+| `/css/css-animations/` | **58/58 (435/435)** | Phase 1123 |
+| `/css/css-overflow/` | **33/33 (374/374)** | Phase 1125 |
+| `/dom/traversal/` | **17/17 (1,603/1,603)** | Phase 1130 |
+| `/css/css-logical/` | **58/58 (635/635)** | Phase 1132 |
+| `/css/css-text-decor/` | **41/41 (427/427)** | Phase 1133 (Release) |
+| `/dom/collections/` | **11/11 (53/53)** | Phase 1136 (Release) |
+| `/css/css-images/` (22 非超时) | **22/22 (458/458)** | Phase 1137 |
+| `/css/css-text/white-space/` | **3/3 (50/50)** | Phase 1142 (Release) |
+| `/css/css-values/vh-` | **12/12 (12/12)** | Phase 1143B |
+
+### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
+
+| WPT 目录 | 最新实测 PASS（文件 / 子测） | 备注 / 主要未通过原因 |
+| :--- | :--- | :--- |
+| `/css/css-contain/` (69 全量) | **68/69 (77/78, 98.6%)** | 仅剩 `content-visibility-img.html` 异步加载 |
+| `/css/css-backgrounds/` (115 全量) | **111/115 (1,066/1,226)** | 非动画 **111/111 (100%)**；`animations/` 124/160 |
+| `/css/css-break/` (非 print) | **140/146 (109/115, 95.9%)** | 仅剩 6 项 Multi-column 分片 |
+| `/css/css-align/` (91 非超时) | **86/91 (1,743/1,784, 94.5%)** | `blocks/align-content-*` 等 5 项 |
+| `/css/css-fonts/` (115 非超时) | **106/115 (1,285/1,313, 92.2%)** | `math-*`、`font-variant-caps` 等 |
+| `/css/css-variables/` (224 全量) | **206/224 (588/698+, 92.0%)** | `var()` fallback / shorthand 剩余 18 项 |
+| `/css/cssom/` (121 非超时) | **110/121 (937/960, 90.9%)** | IB-split / `same-origin` / `replaceData` 等 11 项 |
+| `/css/css-flexbox/` (261 全量) | **233/261 (556/666, 89.3%)** | 浮点舍入 / 剩余布局项 |
+| `/css/css-ui/` (45 非超时含 query) | **40/45 (535/725, 88.9%)** | `outline-color` / `cursor` 规范差异 |
+| `/css/css-masking/clip-path/` (61 全量) | **53/61 (143/159, 86.9%)** | `shape()` / SVG `backdrop-filter` / AA 容差 |
+| `/css/css-display/` (52 全量) | **42/52 (380/572, Debug)** / **43/52 (Release)** | `display: contents` 小像素 Reftest 差异 |
+| `/css/css-conditional/` (135 全量) | **104/135 (1,779/1,835, 77.0%)** | `@supports` / `@container` 求值 |
+| `/css/css-text/` (121 非超时) | **91/121 (827/1,093, 75.2%)** | `i18n` 日/中/德禁则换行 |
+| `/css/selectors/` (57 非超时) | **41/57 (562/599, 71.9%)** | `:dir()` 动态重排 / `invalidation/` |
+| `/css/css-cascade/` (71 非超时) | **50/71 (181/214, 70.4%)** | `@layer` 动态增删 / `revert` 剩余项 |
+| `/css/css-grid/grid-model/` (55 全量) | **39/55 (101/162, 70.9%)** | 固有尺寸 / percentage gutter |
+| `/dom/nodes/` (247 非超时) | **172/247 (8,268/10,753, 69.6%)** | `DOMException` / `DocumentType` |
+| `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
+| `/dom/ranges/` (32 非超时) | **21/32 (35,633/35,899, 99.3% 子测)** | `cloneContents`/`deleteContents` 边界 |
+| `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |
+| `/css/css-color/` (56 全量) | **36/56 (9,299/10,897, 85.3% 子测)** | `color-computed-*` 8 项提速中 |
+| `/dom/events/` (129 全量) | **76/129 (629/872, 58.9%)** | `scrollend` / `testdriver` 手势 |
+| `/css/css-grid/grid-items/` (173 全量) | **101/173 (242/400, 58.4%)** | 百分比 margin/padding / `min-width: auto` |
+| `/css/css-lists/` (182 全量) | **103/182 (343/422, 56.6%)** | `reversed` / `display: contents` 计数器 |
+| `/css/css-grid/placement/` (18 全量) | **9/18 (17/36, 50.0%)** | `grid-auto-flow` / 跨行定位 |
+| `/css/css-grid/abspos/` (149 全量) | **132/149 (181/268, 88.6%)** | +59 文件（`auto-fit` 折叠/`gap`/`staticpos` 41/41），仅余 `../../support/alignment.css` 相对路径加载等 17 项 |
+| `/css/css-grid/alignment/` (180 全量) | **82/180 (188/437, 45.6%)** | 网格项对齐 |
+| `/css/css-grid/subgrid/` (99 全量) | **45/99 (66/120, 45.5%)** | 单轴 `subgrid` / `gap` 继承 |
+| `/css/css-position/` (269 全量) | **120/269 (343/504, 44.6%)** | `sticky` / `abspos` 行内包含块 |
+| `/css/css-values/` (224 非超时 + `vh-`) | **90/224 (40.2%) + `vh-` 12/12** | `calc-size` / `attr` / `minmax` |
+| `/css/css-grid/grid-definition/` (41 全量) | **15/41 (242/405, 36.6%)** | `repeat(auto-fill/fit)` |
+| `/webidl/ecmascript-binding/` | **15/41 (206/304, 36.6%)** | `document.all` `this` / `allow-resizable` |
+| `/css/css-grid/layout-algorithm/` (33 全量) | **5/33 (47/108, 15.2%)** | `0fr` / `fr` 轨道算法 |
 
 ---
 

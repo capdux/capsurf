@@ -530,3 +530,20 @@
 - **WPT 布局/DOM A/B 回归强制优先使用零 CDP 纯 CP 直跑器 (`test/wpt/wpt_native_cli.cp`)**：严禁先用 CDP WebSocket (`wpt_runner`) 或 Node + `wpt serve` (`wpt-batched.mjs`) 跑常规布局/DOM/Reftest 回归（耗时长、受 `/health` 与进程拉起拖累）；统一优先使用 `WPT_FILTER=... WPT_THREADS=16 cap run test/wpt/wpt_native_cli.cp`（进程内多线程直连 `WptNativeRunner`，已支持 Testharness + `800×600` 原生 RGBA Reftest 像素比对，78 文件仅需 16.8s），仅当测 HTTP 响应头或 CDP 协议本身时才使用 `wpt-batched.mjs`。
 - **跨模块同名枚举禁止裸 `switch`**：`cpc` 按非限定枚举名检查 `switch` 穷尽性，当 `cascade.cp` 与 `cap:css`/`taffy` 存在同名枚举（如 `BoxSizing`, `DisplayKeyword`, `DisplayInside`, `Visibility`, `WhiteSpace`, `FlexDirection`, `FlexWrap`, `JustifyContent`, `AlignItems`, `AlignSelf`, `ListStylePosition`）时，在桥接文件内改用显式 `if (v == EnumType.Variant)` 链，彻底避免多轮全量重编失败。
 - **同文件 `impl Trait` 挂载到轻量适配器结构体**：若 `pub struct Foo` 已有同名 `pub` 方法，同文件再写 `impl Trait for Foo` 会导致生成 Zig 方法失去 `pub` 可见性或自递归；统一新增 `pub struct FooAdapter { inner: *const Foo }` 并 `impl Trait for FooAdapter`，保证原结构体公开 API 与 Trait 契约双完备。
+
+### 11.41 零 CDP 多线程直连测试、双扫描集中修复与增量汇报铁律 (2026-12-05 用户固化规则)
+
+- **测试执行与去重铁律**：
+  - 全量使用 **CP 直连 CapSurf 核心 + 多线程并发测试**（`wpt_native_cli` `WPT_THREADS=16`，零 Bun / 零 CDP）提升执行速度；
+  - 每次测试结果**及时写入 `test/stats.md`** 便于汇总统计；
+  - **已测试通过的目录/用例不要重复测试**，聚焦未通过或新修改波次。
+- **双扫描子智能体收集 + 主智能体集中批量修复（禁止一错一修一编）**：
+  - 开启**两路并行扫描子智能体**与主智能体协同测试：子智能体专注扫描测试、收集未通过问题及根因并汇报给主智能体；
+  - 主智能体集中汇总后**批量合批修复**，**严禁一错一修改一编译**。
+- **编译策略（`-m -d -o` 优先，按需 Release）**：
+  - 默认统一使用 **`-m -d -o`**（模块化增量 Debug 并行编译，速度最快）；仅在遇到必须 Release 才能跑通/定速的场景（如大批量计算密集测试）时使用 Release（`-m -r -B -o`）编译。
+- **对比汇报表格铁律（仅放变化）**：
+  - 定期对比汇报表格中**持平项不要放入对比表**，**表内只保留相对上次发生变化的样本集**与变化原因。
+- **3 小时自进化与不间断推进闭环**：
+  - 每 **3 个小时**自动总结提速规则、优化流程、提高效率、降低 Token 消耗；
+  - 每完成一波修复与验收，立即更新文档、**`git commit` 并 `git push`**，**自动进入下一波，不要停**。

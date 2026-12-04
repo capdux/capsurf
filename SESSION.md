@@ -9234,3 +9234,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/shim/{window,cssom,element/element}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：新增 `tryNativeComputedProp("color")` 纯色快路径、`normalizeCssColor` 零解析快路径、扣除 `__capsurf_inlineStyleEpoch` 避免内联样式失效 `<style>`/`<link>` 缓存、提升 `KNOWN_COMPUTED_SHORTHAND_SET`/`ALIGN_FAST_PROPS` 到模块级（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 验收：`color-computed-named-color.html` 从 >30s 超时降至 Debug **27.6s (455/455, 100%)**、`color-computed-hwb.html` 提速 40% (`5.67s -> 3.39s`, `43/56`)、定位 `vh-interpolate-*.html` 系纯 CSS `@keyframes` + 负 `animation-delay` 无脚本 Reftest 需原生采样。
   - ReleaseFast 摸底：`/css/css-text/white-space/` **3/3 (50/50, 100%, 496ms)**、`/css/css-grid/abspos/` **73/149 (49.0%, 2.75s)**、`/css/css-grid/subgrid/` **45/99 (45.5%, 1.09s)**。
+
+- **[2026-12-05 06:05]** `[User]` 持平就不要放在对比表里, 表里只放变化, 测试结果及时放入 test/stats.md, 方便汇总统计, 测试通过的, 不要重复测试；两路子智能体扫描收集未通过问题汇报主智能体批量修复；默认 `-m -d -o` 必要时 release；每3小时总结提速与降token规则；完成一波 git 提交并 push 自动进入下一波；写入 GEMINI.md 固化。
+
+- **[2026-12-05 Phase 1143]** Grid `abspos` 暴涨 **+59 文件至 132/149 (88.6%)** + `/css/css-values/vh-` **12/12 100% 全绿** + 规则固化 `GEMINI.md` / `test/stats.md`：
+  - `src/layout/{taffy_driver,moli_adapter}.cp` + `test/unit/layout/test_moli_layout_integration.cp`：Grid `abspos` 包含块直接使用 Taffy `layoutGridAbsoluteChildren` 网格区域坐标、`td_alignGridStaticPos` 静态对齐、`normal` 映射 `.Stretch` 与线性 `calc()` `gap`（`cpc brief` 全 0 违例，`test_moli_layout_integration` **7/7 PASS**）；`/css/css-grid/abspos/` 从 `73/149` 跃升至 **132/149 PASS（88.6%，181/268 子测，+59/+85）**，`grid-abspos-staticpos-align-*` **41/41**。
+  - `src/css/cascade.cp`：新增 `@keyframes` 解析与负 `animation-delay` 静态时间点插值采样（`cpc brief` 0 违例，`test_css_counters_and_list_style` **6/6 PASS**）；`/css/css-values/vh-` 从 `9/12` 达成 **12/12 PASS (100%)**。
+  - 更新 `GEMINI.md`（§11.41 固化零 CDP 多线程直连、双扫描+主智能体批量修复、仅放变化对比表、3 小时提速总结）及 `test/stats.md`（§零 实测总表）。

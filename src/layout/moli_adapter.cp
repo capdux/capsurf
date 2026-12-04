@@ -390,6 +390,132 @@ fn ma_extractCalcDim(
     };
 }
 
+fn ma_trimAscii(s: []const u8): []const u8 {
+    return std.mem.trim(u8, s, " \t\r\n");
+}
+
+fn ma_parseCalcLinearDim(
+    raw_val: []const u8,
+    font_px: f32,
+    root_font_px: f32,
+): MoliCalcDim {
+    const s = ma_trimAscii(raw_val);
+    if (s.len < 6) return MoliCalcDim{};
+    if (!std.ascii.eqlIgnoreCase(s[0..5], "calc(")) return MoliCalcDim{};
+    let end_idx = s.len;
+    if (s[s.len - 1] == ')') {
+        end_idx = s.len - 1;
+    }
+    const inner = ma_trimAscii(s[5..end_idx]);
+    if (inner.len == 0) return MoliCalcDim{};
+
+    let px_sum: f32 = 0.0;
+    let pct_sum: f32 = 0.0;
+    let sign: f32 = 1.0;
+    let i: usize = 0;
+    let has_term: bool = false;
+    while (i < inner.len) {
+        while (i < inner.len && (inner[i] == ' ' || inner[i] == '\t' || inner[i] == '\r' || inner[i] == '\n')) : (i += 1) {}
+        if (i >= inner.len) break;
+        if (inner[i] == '+') {
+            sign = 1.0;
+            i += 1;
+            continue;
+        }
+        if (inner[i] == '-' && (i + 1 >= inner.len || inner[i + 1] == ' ' || inner[i + 1] == '\t')) {
+            sign = -1.0;
+            i += 1;
+            continue;
+        }
+        const tok_start = i;
+        while (i < inner.len && inner[i] != ' ' && inner[i] != '\t' && inner[i] != '\r' && inner[i] != '\n' && inner[i] != '+') : (i += 1) {}
+        const tok = inner[tok_start..i];
+        if (tok.len == 0) continue;
+        if (tok[tok.len - 1] == '%') {
+            if (num := std.fmt.parseFloat(f32, tok[0 .. tok.len - 1]) catch null) {
+                pct_sum += sign * (num / 100.0);
+                has_term = true;
+                sign = 1.0;
+            } else {
+                return MoliCalcDim{};
+            }
+        } else if (tok.len >= 2 && std.ascii.eqlIgnoreCase(tok[tok.len - 2 .. tok.len], "px")) {
+            if (num := std.fmt.parseFloat(f32, tok[0 .. tok.len - 2]) catch null) {
+                px_sum += sign * num;
+                has_term = true;
+                sign = 1.0;
+            } else {
+                return MoliCalcDim{};
+            }
+        } else if (tok.len >= 3 && std.ascii.eqlIgnoreCase(tok[tok.len - 3 .. tok.len], "rem")) {
+            if (num := std.fmt.parseFloat(f32, tok[0 .. tok.len - 3]) catch null) {
+                px_sum += sign * num * root_font_px;
+                has_term = true;
+                sign = 1.0;
+            } else {
+                return MoliCalcDim{};
+            }
+        } else if (tok.len >= 2 && std.ascii.eqlIgnoreCase(tok[tok.len - 2 .. tok.len], "em")) {
+            if (num := std.fmt.parseFloat(f32, tok[0 .. tok.len - 2]) catch null) {
+                px_sum += sign * num * font_px;
+                has_term = true;
+                sign = 1.0;
+            } else {
+                return MoliCalcDim{};
+            }
+        } else {
+            return MoliCalcDim{};
+        }
+    }
+    if (!has_term) return MoliCalcDim{};
+    return MoliCalcDim{
+        has_calc: true,
+        px: px_sum,
+        pct_ratio: pct_sum,
+    };
+}
+
+struct GapCalcPair {
+    row_calc: MoliCalcDim = MoliCalcDim{},
+    col_calc: MoliCalcDim = MoliCalcDim{},
+}
+
+fn ma_extractGapCalcsFromStyleAttr(
+    style_attr: []const u8,
+    font_px: f32,
+    root_font_px: f32,
+): GapCalcPair {
+    let out = GapCalcPair{};
+    if (style_attr.len == 0) return out;
+    let decl_it = std.mem.splitScalar(u8, style_attr, ';');
+    while (decl := decl_it.next()) {
+        const d = ma_trimAscii(decl);
+        if (d.len == 0) continue;
+        if (colon := std.mem.indexOfScalar(u8, d, ':')) {
+            const prop = ma_trimAscii(d[0..colon]);
+            const val = ma_trimAscii(d[colon + 1 .. d.len]);
+            if (std.ascii.eqlIgnoreCase(prop, "gap") || std.ascii.eqlIgnoreCase(prop, "grid-gap")) {
+                const c = ma_parseCalcLinearDim(val, font_px, root_font_px);
+                if (c.has_calc) {
+                    out.row_calc = c;
+                    out.col_calc = c;
+                }
+            } else if (std.ascii.eqlIgnoreCase(prop, "row-gap") || std.ascii.eqlIgnoreCase(prop, "grid-row-gap")) {
+                const c = ma_parseCalcLinearDim(val, font_px, root_font_px);
+                if (c.has_calc) {
+                    out.row_calc = c;
+                }
+            } else if (std.ascii.eqlIgnoreCase(prop, "column-gap") || std.ascii.eqlIgnoreCase(prop, "grid-column-gap")) {
+                const c = ma_parseCalcLinearDim(val, font_px, root_font_px);
+                if (c.has_calc) {
+                    out.col_calc = c;
+                }
+            }
+        }
+    }
+    return out;
+}
+
 fn ma_mapDimValue(
     l: LengthPercentageOrAuto,
     font_px: f32,
@@ -760,6 +886,12 @@ pub fn computeMoliProjectedBoxes(
         };
 
         stylo_styles[si] = cv;
+        let gap_calcs = GapCalcPair{};
+        if ((cs.row_gap == 0.0 && cs.row_gap_pct < 0.0) || (cs.column_gap == 0.0 && cs.column_gap_pct < 0.0)) {
+            if (style_attr := doc.getAttribute(@intCast(si), "style")) {
+                gap_calcs = ma_extractGapCalcsFromStyleAttr(style_attr, font_px, root_font_px);
+            }
+        }
         grid_placements[si] = MoliGridItemPlacement{
             col_start: cs.grid_col_start,
             col_end: cs.grid_col_end,
@@ -801,6 +933,8 @@ pub fn computeMoliProjectedBoxes(
             max_height_calc: ma_extractCalcDim(cs.max_height, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
             row_gap_pct: cs.row_gap_pct,
             column_gap_pct: cs.column_gap_pct,
+            row_gap_calc: gap_calcs.row_calc,
+            column_gap_calc: gap_calcs.col_calc,
         };
     }
 

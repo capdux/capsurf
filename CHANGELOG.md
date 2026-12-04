@@ -5632,3 +5632,8 @@
 ## [Phase 1142] color-computed 快路径 (named-color 455/455) + grid-abspos/subgrid/white-space 摸底
 - `src/js/shim/{window,cssom,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `color` 纯色快路径与 `__capsurf_inlineStyleEpoch` 缓存隔离（`color-computed-named-color` **455/455**, `hwb` 提速 **40%**）。
 - ReleaseFast 摸底：`/css/css-text/white-space/` **3/3 (50/50, 100%)**、`/css/css-grid/abspos/` **73/149**、`/css/css-grid/subgrid/` **45/99**。
+
+## [Phase 1143] Grid abspos 132/149 (+59) + vh- 12/12 100% + GEMINI.md/stats.md 规则固化
+- `src/layout/{taffy_driver,moli_adapter}.cp`, `test/unit/layout/test_moli_layout_integration.cp`: Grid `abspos` 区域包含块、`td_alignGridStaticPos` 与 `calc()` `gap`（`7/7 PASS`，`/css/css-grid/abspos/` **132/149 (+59, 88.6%)**）。
+- `src/css/cascade.cp`: `@keyframes` + 负 `animation-delay` 静态采样（`/css/css-values/vh-` **12/12 (100%)**）。
+- `GEMINI.md`, `test/stats.md`: 固化测试与提速流程规则并同步全量 WPT 实测汇总表。

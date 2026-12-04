@@ -1396,6 +1396,9 @@ pub struct LengthPercentageOrAuto {
     calc_expr: []const u8 = "";
     length: CssLength = CssLength { value: 0.0, unit: CssUnit.Px };
     vp_unit: ViewportUnitKind = ViewportUnitKind.None;
+    has_anim_mix: bool = false;
+    anim_px: f32 = 0.0;
+    anim_pct: f32 = 0.0;
 
     fn isIntrinsic(): bool {
         return _.intrinsic != IntrinsicSizeKeyword.None;
@@ -1773,6 +1776,9 @@ pub struct LengthPercentageOrAuto {
         if (_.is_auto || _.is_none || _.isIntrinsic()) {
             return 0.0;
         }
+        if (_.has_anim_mix) {
+            return _.anim_px + (_.anim_pct / 100.0) * parent_px;
+        }
         if (_.is_calc) {
             let expr = _.calc_expr;
             let buf: [512]u8 = std.mem.zeroes([512]u8);
@@ -1980,7 +1986,129 @@ pub const PROP_GRID_AUTO_FLOW: usize = 126;
 pub const PROP_LIST_STYLE_TYPE: usize = 127;
 pub const PROP_LIST_STYLE_POSITION: usize = 128;
 pub const PROP_ORDER: usize = 129;
-pub const TOTAL_PROP_SLOTS: usize = 130;
+pub const PROP_ANIMATION_NAME: usize = 130;
+pub const PROP_ANIMATION_DURATION: usize = 131;
+pub const PROP_ANIMATION_DELAY: usize = 132;
+pub const TOTAL_PROP_SLOTS: usize = 133;
+
+fn parseCssTimeSeconds(raw: []const u8): f32? {
+    const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (s.len == 0) return null;
+    if (std.mem.eql(u8, s, "0")) return 0.0;
+    if (s.len >= 2 && std.ascii.endsWithIgnoreCase(s, "ms")) {
+        const num_str = std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n");
+        if (v := std.fmt.parseFloat(f32, num_str) catch null) {
+            return v / 1000.0;
+        }
+        return null;
+    }
+    if (s.len >= 1 && (s[s.len - 1] == 's' || s[s.len - 1] == 'S')) {
+        const num_str = std.mem.trim(u8, s[0 .. s.len - 1], " \t\r\n");
+        if (v := std.fmt.parseFloat(f32, num_str) catch null) {
+            return v;
+        }
+        return null;
+    }
+    return null;
+}
+
+fn isAnimationKeywordOrNumber(tok: []const u8): bool {
+    if (tok.len == 0) return true;
+    if (std.ascii.eqlIgnoreCase(tok, "ease") ||
+        std.ascii.eqlIgnoreCase(tok, "linear") ||
+        std.ascii.eqlIgnoreCase(tok, "ease-in") ||
+        std.ascii.eqlIgnoreCase(tok, "ease-out") ||
+        std.ascii.eqlIgnoreCase(tok, "ease-in-out") ||
+        std.ascii.eqlIgnoreCase(tok, "step-start") ||
+        std.ascii.eqlIgnoreCase(tok, "step-end") ||
+        std.ascii.eqlIgnoreCase(tok, "normal") ||
+        std.ascii.eqlIgnoreCase(tok, "reverse") ||
+        std.ascii.eqlIgnoreCase(tok, "alternate") ||
+        std.ascii.eqlIgnoreCase(tok, "alternate-reverse") ||
+        std.ascii.eqlIgnoreCase(tok, "forwards") ||
+        std.ascii.eqlIgnoreCase(tok, "backwards") ||
+        std.ascii.eqlIgnoreCase(tok, "both") ||
+        std.ascii.eqlIgnoreCase(tok, "running") ||
+        std.ascii.eqlIgnoreCase(tok, "paused") ||
+        std.ascii.eqlIgnoreCase(tok, "infinite") ||
+        std.ascii.eqlIgnoreCase(tok, "none") ||
+        std.ascii.startsWithIgnoreCase(tok, "cubic-bezier(") ||
+        std.ascii.startsWithIgnoreCase(tok, "steps("))
+    {
+        return true;
+    }
+    if ((std.fmt.parseFloat(f32, tok) catch null) != null) return true;
+    return false;
+}
+
+fn decomposeLpaPxAndPct(
+    lpa: LengthPercentageOrAuto,
+    elem_font_px: f32,
+    root_font_px: f32,
+    vw: f32,
+    vh: f32,
+    is_vertical: bool,
+    out_px: *f32,
+    out_pct: *f32,
+) {
+    if (lpa.has_anim_mix) {
+        out_px.* = lpa.anim_px;
+        out_pct.* = lpa.anim_pct;
+        return;
+    }
+    if (!lpa.is_calc && lpa.vp_unit == ViewportUnitKind.None && lpa.length.unit == CssUnit.Percent) {
+        out_px.* = 0.0;
+        out_pct.* = @floatCast(lpa.length.value);
+        return;
+    }
+    if (lpa.is_calc) {
+        const p0 = lpa.resolvePxWithWritingMode(0.0, elem_font_px, root_font_px, vw, vh, is_vertical);
+        const p100 = lpa.resolvePxWithWritingMode(100.0, elem_font_px, root_font_px, vw, vh, is_vertical);
+        out_px.* = p0;
+        out_pct.* = p100 - p0;
+        return;
+    }
+    out_px.* = lpa.resolvePxWithWritingMode(0.0, elem_font_px, root_font_px, vw, vh, is_vertical);
+    out_pct.* = 0.0;
+}
+
+fn interpolateLpa(
+    a: LengthPercentageOrAuto,
+    b: LengthPercentageOrAuto,
+    t: f32,
+    elem_font_px: f32,
+    root_font_px: f32,
+    vw: f32,
+    vh: f32,
+    is_vertical: bool,
+): LengthPercentageOrAuto {
+    if (a.is_auto || a.is_none || a.isIntrinsic() || b.is_auto || b.is_none || b.isIntrinsic()) {
+        return if (t < 0.5) a else b;
+    }
+    let a_px: f32 = 0.0;
+    let a_pct: f32 = 0.0;
+    let b_px: f32 = 0.0;
+    let b_pct: f32 = 0.0;
+    decomposeLpaPxAndPct(a, elem_font_px, root_font_px, vw, vh, is_vertical, &a_px, &a_pct);
+    decomposeLpaPxAndPct(b, elem_font_px, root_font_px, vw, vh, is_vertical, &b_px, &b_pct);
+    const out_px = a_px * (1.0 - t) + b_px * t;
+    const out_pct = a_pct * (1.0 - t) + b_pct * t;
+    if (out_pct == 0.0) {
+        return LengthPercentageOrAuto.px(out_px);
+    }
+    if (out_px == 0.0) {
+        return LengthPercentageOrAuto {
+            is_auto: false,
+            length: CssLength { value: @as(f64, out_pct), unit: CssUnit.Percent },
+        };
+    }
+    return LengthPercentageOrAuto {
+        is_auto: false,
+        has_anim_mix: true,
+        anim_px: out_px,
+        anim_pct: out_pct,
+    };
+}
 
 pub enum ObjectViewBoxKind {
     None,
@@ -3318,6 +3446,10 @@ pub struct ComputedStyle {
     contain_style: bool = false;
     contain_layout: bool = false;
     contain_paint: bool = false;
+    animation_name_buf: [64]u8 = [0; 64];
+    animation_name_len: usize = 0;
+    animation_duration_s: f32 = 0.0;
+    animation_delay_s: f32 = 0.0;
     contain_size: bool = false;
     contain_inline_size: bool = false;
     overflow_visible: bool = true;
@@ -8185,6 +8317,72 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "animation-name")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (_.tryClaimSlot(PROP_ANIMATION_NAME, weight)) {
+                if (std.ascii.eqlIgnoreCase(tv, "none") || std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                    _.animation_name_len = 0;
+                } else {
+                    const unq = std.mem.trim(u8, tv, "\"'");
+                    const take = @min(unq.len, 64);
+                    if (take > 0) std.mem.copyForwards(u8, _.animation_name_buf[0..take], unq[0..take]);
+                    _.animation_name_len = take;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "animation-duration")) {
+            if (dur := parseCssTimeSeconds(val)) {
+                if (dur >= 0.0 && _.tryClaimSlot(PROP_ANIMATION_DURATION, weight)) {
+                    _.animation_duration_s = dur;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "animation-delay")) {
+            if (del := parseCssTimeSeconds(val)) {
+                if (_.tryClaimSlot(PROP_ANIMATION_DELAY, weight)) {
+                    _.animation_delay_s = del;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "animation")) {
+            let first_anim = std.mem.trim(u8, val, " \t\r\n");
+            if (comma := std.mem.indexOfScalar(u8, first_anim, ',')) {
+                first_anim = std.mem.trim(u8, first_anim[0..comma], " \t\r\n");
+            }
+            let parsed_name: []const u8 = "";
+            let parsed_dur: f32 = 0.0;
+            let parsed_delay: f32 = 0.0;
+            let time_cnt: usize = 0;
+            let pos: usize = 0;
+            while (tok := nextCssValueToken(first_anim, &pos)) {
+                if (t_s := parseCssTimeSeconds(tok)) {
+                    if (time_cnt == 0) {
+                        parsed_dur = if (t_s >= 0.0) t_s else 0.0;
+                        time_cnt += 1;
+                    } else if (time_cnt == 1) {
+                        parsed_delay = t_s;
+                        time_cnt += 1;
+                    }
+                } else if (!isAnimationKeywordOrNumber(tok)) {
+                    parsed_name = std.mem.trim(u8, tok, "\"'");
+                }
+            }
+            if (_.tryClaimSlot(PROP_ANIMATION_NAME, weight)) {
+                const take = @min(parsed_name.len, 64);
+                if (take > 0) std.mem.copyForwards(u8, _.animation_name_buf[0..take], parsed_name[0..take]);
+                _.animation_name_len = take;
+            }
+            if (_.tryClaimSlot(PROP_ANIMATION_DURATION, weight)) {
+                _.animation_duration_s = parsed_dur;
+            }
+            if (_.tryClaimSlot(PROP_ANIMATION_DELAY, weight)) {
+                _.animation_delay_s = parsed_delay;
+            }
+            return;
+        }
     }
 
     fn parseTransform(*_, val: []const u8) {
@@ -9256,6 +9454,18 @@ fn cssEvalSupports(cond_raw: []const u8, ns_prefixes: []const []const u8): bool 
 
 pub const MAX_SHEET_RULES: usize = 256;
 
+pub struct KeyframeStop {
+    offset: f32 = 0.0;
+    properties: [16]CssProperty = [CssProperty{}; 16];
+    prop_count: usize = 0;
+}
+
+pub struct KeyframesRuleEntry {
+    name: []const u8 = "";
+    stops: [12]KeyframeStop = [KeyframeStop{}; 12];
+    stop_count: usize = 0;
+}
+
 pub struct StyleSheet {
     rules: [256]StyleRuleEntry = [StyleRuleEntry{}; 256];
     rule_count: usize = 0;
@@ -9265,6 +9475,8 @@ pub struct StyleSheet {
     font_face_count: usize = 0;
     counter_styles: [16]CssCounterStyleRule = [CssCounterStyleRule{}; 16];
     counter_style_count: usize = 0;
+    keyframes: [16]KeyframesRuleEntry = [KeyframesRuleEntry{}; 16];
+    keyframe_count: usize = 0;
     layers: [64]CascadeLayerEntry = [CascadeLayerEntry{}; 64];
     layer_count: usize = 0;
     page_margin: PageMarginRule = PageMarginRule{};
@@ -9564,6 +9776,8 @@ pub struct StyleSheet {
                     }
                 } else if (nr.kind == CssRuleKind.Container && sheet.container_rule_count < 8) {
                     StyleSheet.appendContainerRule(sheet, nr);
+                } else if (nr.kind == CssRuleKind.Keyframes) {
+                    StyleSheet.appendKeyframesRule(sheet, nr);
                 } else if (nr.kind == CssRuleKind.Page) {
                     let pi: usize = 0;
                     while (pi < nr.prop_count) : (pi += 1) {
@@ -9594,6 +9808,7 @@ pub struct StyleSheet {
         sheet.container_rule_count = 0;
         sheet.font_face_count = 0;
         sheet.counter_style_count = 0;
+        sheet.keyframe_count = 0;
         sheet.layer_count = 0;
         sheet.page_margin = PageMarginRule{};
         const eff_vw: f32 = if (std.math.isFinite(viewport_w) && viewport_w > 0.0) viewport_w else 800.0;
@@ -9666,6 +9881,8 @@ pub struct StyleSheet {
                 }
             } else if (r.kind == CssRuleKind.Container && sheet.container_rule_count < 8) {
                 StyleSheet.appendContainerRule(sheet, r);
+            } else if (r.kind == CssRuleKind.Keyframes) {
+                StyleSheet.appendKeyframesRule(sheet, r);
             } else if (r.kind == CssRuleKind.Unknown && sheet.counter_style_count < 16) {
                 if (cs_rule := CssCounterStyleRule.parse(r.prelude, r.nested_body)) {
                     sheet.counter_styles[sheet.counter_style_count] = cs_rule;
@@ -9741,6 +9958,101 @@ pub struct StyleSheet {
             nested_body: r.nested_body,
         };
         sheet.container_rule_count += 1;
+    }
+
+    static fn parseKeyframeOffset(tok_raw: []const u8): f32? {
+        const tok = std.mem.trim(u8, tok_raw, " \t\r\n");
+        if (tok.len == 0) return null;
+        if (std.ascii.eqlIgnoreCase(tok, "from")) return 0.0;
+        if (std.ascii.eqlIgnoreCase(tok, "to")) return 1.0;
+        if (tok[tok.len - 1] == '%') {
+            const num_s = std.mem.trim(u8, tok[0 .. tok.len - 1], " \t\r\n");
+            if (pct := std.fmt.parseFloat(f32, num_s) catch null) {
+                const off = pct / 100.0;
+                if (off >= 0.0 && off <= 1.0) return off;
+            }
+        }
+        return null;
+    }
+
+    static fn appendKeyframesRule(sheet: *StyleSheet, r: *const CssRule) {
+        let kname = std.mem.trim(u8, r.prelude, " \t\r\n");
+        if (kname.len >= 18 && std.ascii.startsWithIgnoreCase(kname, "@-webkit-keyframes")) {
+            kname = std.mem.trim(u8, kname[18..], " \t\r\n");
+        } else if (kname.len >= 10 && std.ascii.startsWithIgnoreCase(kname, "@keyframes")) {
+            kname = std.mem.trim(u8, kname[10..], " \t\r\n");
+        }
+        kname = std.mem.trim(u8, kname, "\"'");
+        if (kname.len == 0 || std.ascii.eqlIgnoreCase(kname, "none")) return;
+
+        const kf_opt = std.heap.page_allocator.alloc(CssRule, 16) catch null;
+        if (kf_opt == null) return;
+        let kf_rules = kf_opt.?;
+        defer std.heap.page_allocator.free(kf_rules);
+        let ki: usize = 0;
+        while (ki < 16) : (ki += 1) {
+            kf_rules[ki] = CssRule{};
+        }
+        const k_cnt = CssStylesheetParser.parseStylesheet(r.nested_body, kf_rules);
+        if (k_cnt == 0) return;
+
+        let entry = KeyframesRuleEntry { name: kname };
+        let ri: usize = 0;
+        while (ri < k_cnt) : (ri += 1) {
+            const kr = &kf_rules[ri];
+            if (kr.prop_count == 0) continue;
+            let sel_it = std.mem.splitScalar(u8, kr.prelude, ',');
+            while (sel_tok := sel_it.next()) {
+                if (off := StyleSheet.parseKeyframeOffset(sel_tok)) {
+                    if (entry.stop_count < 12) {
+                        let stop = KeyframeStop { offset: off };
+                        const p_take = @min(kr.prop_count, 16);
+                        let pi: usize = 0;
+                        while (pi < p_take) : (pi += 1) {
+                            stop.properties[pi] = kr.properties[pi];
+                        }
+                        stop.prop_count = p_take;
+                        entry.stops[entry.stop_count] = stop;
+                        entry.stop_count += 1;
+                    }
+                }
+            }
+        }
+        if (entry.stop_count == 0) return;
+
+        // Sort stops by offset ascending
+        let i: usize = 1;
+        while (i < entry.stop_count) : (i += 1) {
+            const key = entry.stops[i];
+            let j: usize = i;
+            while (j > 0 && entry.stops[j - 1].offset > key.offset) : (j -= 1) {
+                entry.stops[j] = entry.stops[j - 1];
+            }
+            entry.stops[j] = key;
+        }
+
+        // Overwrite existing @keyframes with the same name, or append
+        let ei: usize = 0;
+        while (ei < sheet.keyframe_count && ei < 16) : (ei += 1) {
+            if (std.mem.eql(u8, sheet.keyframes[ei].name, kname)) {
+                sheet.keyframes[ei] = entry;
+                return;
+            }
+        }
+        if (sheet.keyframe_count < 16) {
+            sheet.keyframes[sheet.keyframe_count] = entry;
+            sheet.keyframe_count += 1;
+        }
+    }
+
+    static fn findKeyframes(sheet: *const StyleSheet, name: []const u8): (*const KeyframesRuleEntry)? {
+        let i: usize = 0;
+        while (i < sheet.keyframe_count && i < 16) : (i += 1) {
+            if (std.mem.eql(u8, sheet.keyframes[i].name, name)) {
+                return &sheet.keyframes[i];
+            }
+        }
+        return null;
     }
 }
 
@@ -10972,12 +11284,128 @@ pub struct Cascade {
                 style.color = if (style.color_scheme.isDarkUsed()) style.color_dark else style.color_light;
             }
 
+            Cascade.applyAnimationKeyframes(&style, sheet, effective_root_font_px);
+
             out_styles[nid] = style;
             if (node_id_u32 == doc.root_element && std.math.isFinite(style.font_size_px) && style.font_size_px > 0.0) {
                 effective_root_font_px = style.font_size_px;
             }
         }
         Cascade.resolveCountersAndPseudo(doc, out_styles);
+    }
+
+    static fn getKeyframeLpaProp(stop: *const KeyframeStop, canon_name: []const u8): LengthPercentageOrAuto? {
+        let i: usize = 0;
+        let found: LengthPercentageOrAuto? = null;
+        while (i < stop.prop_count) : (i += 1) {
+            const p = &stop.properties[i];
+            const pn = canonicalizeCssPropertyName(std.mem.trim(u8, p.name, " \t\r\n"));
+            if (std.ascii.eqlIgnoreCase(pn, canon_name)) {
+                if (lpa := LengthPercentageOrAuto.parse(p.value)) {
+                    found = lpa;
+                }
+            }
+        }
+        return found;
+    }
+
+    static fn applyAnimationKeyframes(style: *ComputedStyle, sheet: *const StyleSheet, root_font_px: f32) {
+        if (style.animation_name_len == 0 || style.animation_duration_s <= 0.0 || sheet.keyframe_count == 0) return;
+        if (style.animation_delay_s > 0.0) return;
+        const anim_name = style.animation_name_buf[0..style.animation_name_len];
+        const kf = StyleSheet.findKeyframes(sheet, anim_name) ?? return;
+        if (kf.stop_count == 0) return;
+
+        let t: f32 = (0.0 - style.animation_delay_s) / style.animation_duration_s;
+        if (t < 0.0) t = 0.0;
+        if (t > 1.0) t = 1.0;
+
+        let stop_a: *const KeyframeStop = &kf.stops[0];
+        let stop_b: *const KeyframeStop = &kf.stops[0];
+        let local_t: f32 = 0.0;
+        if (t <= kf.stops[0].offset) {
+            stop_a = &kf.stops[0];
+            stop_b = &kf.stops[0];
+            local_t = 0.0;
+        } else if (t >= kf.stops[kf.stop_count - 1].offset) {
+            const last = kf.stop_count - 1;
+            stop_a = &kf.stops[last];
+            stop_b = &kf.stops[last];
+            local_t = 0.0;
+        } else {
+            let si: usize = 0;
+            while (si + 1 < kf.stop_count) : (si += 1) {
+                if (kf.stops[si].offset <= t && t <= kf.stops[si + 1].offset) {
+                    stop_a = &kf.stops[si];
+                    stop_b = &kf.stops[si + 1];
+                    const span = stop_b.offset - stop_a.offset;
+                    local_t = if (span > 0.000001) (t - stop_a.offset) / span else 0.0;
+                    break;
+                }
+            }
+        }
+
+        const vw = g_cascade_viewport_w;
+        const vh = g_cascade_viewport_h;
+        const is_vert = style.writing_mode.isVertical();
+        const fs = style.font_size_px;
+
+        const lpa_names: [18][]const u8 = [
+            "width", "height", "min-width", "min-height", "max-width", "max-height",
+            "margin-top", "margin-right", "margin-bottom", "margin-left",
+            "padding-top", "padding-right", "padding-bottom", "padding-left",
+            "top", "right", "bottom", "left",
+        ];
+        let pi: usize = 0;
+        while (pi < lpa_names.len) : (pi += 1) {
+            const pname = lpa_names[pi];
+            const opt_a = Cascade.getKeyframeLpaProp(stop_a, pname);
+            const opt_b = Cascade.getKeyframeLpaProp(stop_b, pname);
+            if (opt_a == null && opt_b == null) continue;
+
+            let base_val = LengthPercentageOrAuto.autoVal();
+            if (pi == 0) base_val = style.width
+            else if (pi == 1) base_val = style.height
+            else if (pi == 2) base_val = style.min_width
+            else if (pi == 3) base_val = style.min_height
+            else if (pi == 4) base_val = style.max_width
+            else if (pi == 5) base_val = style.max_height
+            else if (pi == 6) base_val = style.margin_top
+            else if (pi == 7) base_val = style.margin_right
+            else if (pi == 8) base_val = style.margin_bottom
+            else if (pi == 9) base_val = style.margin_left
+            else if (pi == 10) base_val = style.padding_top
+            else if (pi == 11) base_val = style.padding_right
+            else if (pi == 12) base_val = style.padding_bottom
+            else if (pi == 13) base_val = style.padding_left
+            else if (pi == 14) base_val = style.top
+            else if (pi == 15) base_val = style.right
+            else if (pi == 16) base_val = style.bottom
+            else if (pi == 17) base_val = style.left;
+
+            const va = opt_a ?? base_val;
+            const vb = opt_b ?? base_val;
+            const interp = interpolateLpa(va, vb, local_t, fs, root_font_px, vw, vh, is_vert);
+
+            if (pi == 0) style.width = interp
+            else if (pi == 1) style.height = interp
+            else if (pi == 2) style.min_width = interp
+            else if (pi == 3) style.min_height = interp
+            else if (pi == 4) style.max_width = interp
+            else if (pi == 5) style.max_height = interp
+            else if (pi == 6) style.margin_top = interp
+            else if (pi == 7) style.margin_right = interp
+            else if (pi == 8) style.margin_bottom = interp
+            else if (pi == 9) style.margin_left = interp
+            else if (pi == 10) style.padding_top = interp
+            else if (pi == 11) style.padding_right = interp
+            else if (pi == 12) style.padding_bottom = interp
+            else if (pi == 13) style.padding_left = interp
+            else if (pi == 14) style.top = interp
+            else if (pi == 15) style.right = interp
+            else if (pi == 16) style.bottom = interp
+            else if (pi == 17) style.left = interp;
+        }
     }
 
     static fn styleHasCounterReset(st: *const ComputedStyle, cname: []const u8): bool {

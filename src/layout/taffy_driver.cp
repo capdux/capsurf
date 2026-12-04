@@ -234,6 +234,8 @@ pub struct MoliGridItemPlacement {
     max_height_calc: MoliCalcDim = MoliCalcDim{},
     row_gap_pct: f32 = -1.0,
     column_gap_pct: f32 = -1.0,
+    row_gap_calc: MoliCalcDim = MoliCalcDim{},
+    column_gap_calc: MoliCalcDim = MoliCalcDim{},
 }
 
 /// Resolved CSS Grid column and row track sizes (in px) for `getComputedStyle`.
@@ -1895,9 +1897,25 @@ fn td_buildTaffySubtree(
     if (has_gp) {
         if (gp_val.column_gap_pct >= 0.0) {
             style.gap.width = taffy.LengthPercentage.percent(gp_val.column_gap_pct / 100.0);
+        } else if (gp_val.column_gap_calc.has_calc) {
+            let inner_w = td_resolveSubtreeAvailWidth(&style, parent_avail_w);
+            if (style.box_sizing == .BorderBox) {
+                const pad_l = style.padding.left.resolveOrZero(parent_avail_w);
+                const pad_r = style.padding.right.resolveOrZero(parent_avail_w);
+                const bdr_l = style.border.left.resolveOrZero(parent_avail_w);
+                const bdr_r = style.border.right.resolveOrZero(parent_avail_w);
+                inner_w = @max(0.0, inner_w - pad_l - pad_r - bdr_l - bdr_r);
+            }
+            const resolved_cg = gp_val.column_gap_calc.resolve(inner_w);
+            style.gap.width = taffy.LengthPercentage.length(if (resolved_cg > 0.0) resolved_cg else 0.0);
         }
         if (gp_val.row_gap_pct >= 0.0) {
             style.gap.height = taffy.LengthPercentage.percent(gp_val.row_gap_pct / 100.0);
+        } else if (gp_val.row_gap_calc.has_calc) {
+            if (ah := td_resolveSubtreeAvailHeight(&style, parent_avail_w, parent_avail_h)) {
+                const resolved_rg = gp_val.row_gap_calc.resolve(ah);
+                style.gap.height = taffy.LengthPercentage.length(if (resolved_rg > 0.0) resolved_rg else 0.0);
+            }
         }
     }
 
@@ -1981,9 +1999,20 @@ fn td_buildTaffySubtree(
         }
         if (gp.align_content_kind != .Normal) {
             style.align_content = td_resolveContentAlign(gp.align_content_kind, false);
+        } else if (node.style.display.isGridContainer()) {
+            style.align_content = .Stretch;
         }
         if (gp.justify_content_kind != .Normal) {
             style.justify_content = td_resolveJustifyContent(gp.justify_content_kind, gp.is_rtl);
+        } else if (node.style.display.isGridContainer()) {
+            style.justify_content = .Stretch;
+        }
+    } else if (node.style.display.isGridContainer()) {
+        if (style.align_content == null) {
+            style.align_content = .Stretch;
+        }
+        if (style.justify_content == null) {
+            style.justify_content = .Stretch;
         }
     }
 
@@ -2258,6 +2287,50 @@ struct OofProjectionResult {
     box_h: f32,
 }
 
+fn td_alignGridStaticPos(
+    cb_start: f32,
+    cb_size: f32,
+    box_size: f32,
+    margin_start: f32,
+    margin_end: f32,
+    self_align: taffy.AlignSelf,
+    items_align: taffy.AlignItems?,
+    is_rtl: bool,
+): f32 {
+    let eff: taffy.AlignItems = .Start;
+    switch (self_align) {
+        .Auto => {
+            if (ia := items_align) {
+                eff = ia;
+            }
+        }
+        .Start => eff = .Start,
+        .End => eff = .End,
+        .FlexStart => eff = .FlexStart,
+        .FlexEnd => eff = .FlexEnd,
+        .Center => eff = .Center,
+        .Baseline => eff = .Baseline,
+        .Stretch => eff = .Stretch,
+    }
+    const margin_box = box_size + margin_start + margin_end;
+    const free = cb_size - margin_box;
+    switch (eff) {
+        .Center => return cb_start + free * 0.5 + margin_start,
+        .End, .FlexEnd => {
+            if (is_rtl && eff == .End) {
+                return cb_start + margin_start;
+            }
+            return cb_start + free + margin_start;
+        }
+        .Start, .FlexStart, .Baseline, .Stretch => {
+            if (is_rtl && eff == .Start) {
+                return cb_start + free + margin_start;
+            }
+            return cb_start + margin_start;
+        }
+    }
+}
+
 fn td_resolveOofAxisPos(
     cb_origin: f32,
     cb_size: f32,
@@ -2489,6 +2562,7 @@ fn td_projectSubtree(
     layout_tree: *MoliLayoutTree,
     box_id: u32,
     parent_lbox_id: u32,
+    parent_tid: taffy.NodeId,
     parent_x: f32,
     parent_y: f32,
     cb: ContainingBlockState,
@@ -2546,24 +2620,78 @@ fn td_projectSubtree(
         box_w = res.box_w;
         box_h = res.box_h;
     } else if (node.style.position == .Absolute) {
-        * = parent_is_abs_cb;
-        const res = td_resolveOutOfFlowBox(
-            ctx,
-            tid,
-            node,
-            parent_x,
-            parent_y,
-            cb.abs_origin_x,
-            cb.abs_origin_y,
-            cb.abs_width,
-            cb.abs_height,
-            false,
-            &t_layout,
-        )?;
-        abs_x = res.abs_x;
-        abs_y = res.abs_y;
-        box_w = res.box_w;
-        box_h = res.box_h;
+        if (parent_display.isGridContainer() && parent_is_abs_cb) {
+            // Taffy's `layoutGridAbsoluteChildren` already resolved this abspos item against
+            // its grid area (including auto-fit collapsing, content alignment, and gaps).
+            abs_x = parent_x + t_layout.location.x;
+            abs_y = parent_y + t_layout.location.y;
+            box_w = t_layout.size.width;
+            box_h = t_layout.size.height;
+        } else {
+            const res = td_resolveOutOfFlowBox(
+                ctx,
+                tid,
+                node,
+                parent_x,
+                parent_y,
+                cb.abs_origin_x,
+                cb.abs_origin_y,
+                cb.abs_width,
+                cb.abs_height,
+                false,
+                &t_layout,
+            )?;
+            abs_x = res.abs_x;
+            abs_y = res.abs_y;
+            box_w = res.box_w;
+            box_h = res.box_h;
+            if (parent_display.isGridContainer() && parent_lbox_id != NULL_BOX && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len) {
+                const p_lbox = &layout_tree.boxes.items[@as(usize, parent_lbox_id)];
+                const p_cb = p_lbox.content_box;
+                if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                    const t_style = ctx.taffy_tree.style(tid) catch node.style.taffy_style;
+                    const p_style_opt: taffy.Style? = if (parent_tid != NULL_TAFFY_NODE)
+                        (ctx.taffy_tree.style(parent_tid) catch null)
+                    else if (pnode := parent_node_opt)
+                        pnode.style.taffy_style
+                    else
+                        null;
+                    if (t_style.grid_column.start.kind == .Auto && t_style.grid_column.end.kind == .Auto
+                        && t_style.grid_area.len == 0
+                        && cv.position.left.kind == .Auto && cv.position.right.kind == .Auto)
+                    {
+                        const p_ji = if (ps := p_style_opt) ps.justify_items else null;
+                        const is_rtl = if (ps := p_style_opt) (ps.direction == .Rtl) else false;
+                        abs_x = td_alignGridStaticPos(
+                            p_cb.x,
+                            p_cb.width,
+                            box_w,
+                            t_layout.margin.left,
+                            t_layout.margin.right,
+                            t_style.justify_self,
+                            p_ji,
+                            is_rtl,
+                        );
+                    }
+                    if (t_style.grid_row.start.kind == .Auto && t_style.grid_row.end.kind == .Auto
+                        && t_style.grid_area.len == 0
+                        && cv.position.top.kind == .Auto && cv.position.bottom.kind == .Auto)
+                    {
+                        const p_ai = if (ps := p_style_opt) ps.align_items else null;
+                        abs_y = td_alignGridStaticPos(
+                            p_cb.y,
+                            p_cb.height,
+                            box_h,
+                            t_layout.margin.top,
+                            t_layout.margin.bottom,
+                            t_style.align_self,
+                            p_ai,
+                            false,
+                        );
+                    }
+                }
+            }
+        }
     } else if (node.style.position == .Relative && parent_display == .Inline) {
         // Block-level `position: relative` inside `display: inline` resolves percentage `top`/`bottom`
         // against the nearest block container ancestor's definite height rather than the inline box.
@@ -2791,6 +2919,7 @@ fn td_projectSubtree(
                 layout_tree,
                 child_id,
                 lbox_id,
+                tid,
                 abs_x,
                 abs_y,
                 next_cb,
@@ -3054,6 +3183,7 @@ pub fn computeMoliLayoutWithGridTracks(
         &layout_tree,
         box_tree.root,
         NULL_BOX,
+        NULL_TAFFY_NODE,
         0.0,
         0.0,
         initial_cb,

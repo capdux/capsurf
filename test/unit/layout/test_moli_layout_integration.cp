@@ -303,4 +303,38 @@ fn main() {
         expect_eq(r2.width, 100.0);
         expect_eq(r3.height, 100.0);
     });
+
+    test("7. Moli E2E: Grid abspos staticpos align-self center", () => {
+        let doc = Document.init(std.heap.page_allocator) catch unreachable;
+        defer doc.deinit();
+
+        const html =
+            "<html><body>" ++
+            "<div id=\"g\"><div id=\"a\"></div></div>" ++
+            "<div id=\"g2\"><div id=\"r\"></div></div>" ++
+            "</body></html>";
+        doc.parseHtml(html) catch unreachable;
+
+        const a = Matcher.querySelector(&doc, "#a");
+        const r = Matcher.querySelector(&doc, "#r");
+        const css_text =
+            "body { margin: 0; padding: 0; }\n" ++
+            "#g, #g2 { display: grid; border: 1px solid black; width: 100px; height: 100px; }\n" ++
+            "#a { position: absolute; width: 50px; height: 50px; align-self: center; }\n" ++
+            "#r { width: 50px; height: 50px; align-self: center; }\n";
+
+        const sheet = StyleSheet.parse(css_text, 1280.0, false);
+        let styles: [64]ComputedStyle = [ComputedStyle{}; 64];
+        const n = doc.nodeCount();
+        Cascade.computeStyles(&doc, &sheet, styles[0..n], 16.0);
+
+        let layout = LayoutTree.init(std.heap.page_allocator, 1280.0, 800.0) catch unreachable;
+        defer layout.deinit();
+        layout.computeMoliLayout(&doc, styles[0..n]) catch unreachable;
+
+        const ra = layout.getBoundingClientRect(a);
+        const rr = layout.getBoundingClientRect(r);
+        expect_eq(ra.y, 26.0);
+        expect_eq(rr.y, 128.0);
+    });
 }
