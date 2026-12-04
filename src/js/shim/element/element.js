@@ -674,6 +674,19 @@ function createStyleProxy(element) {
       return removeKeyWithShorthand(map, LEGACY_CSS_ALIASES[key]);
     }
     let prev = removeKeyFromStyleMap(map, key);
+    if (key === "all") {
+      const toDelete = [];
+      for (const k of map.keys()) {
+        if (!k.startsWith("--") && k !== "direction" && k !== "unicode-bidi") {
+          toDelete.push(k);
+        }
+      }
+      for (let i = 0; i < toDelete.length; i++) {
+        const p = removeKeyFromStyleMap(map, toDelete[i]);
+        if (!prev && p) prev = p;
+      }
+      return prev;
+    }
     if (!key.startsWith("--") && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[key]) {
       const lhs = globalThis.__capsurf_shorthandLonghands[key];
       for (let i = 0; i < lhs.length; i++) {
@@ -751,7 +764,7 @@ function createStyleProxy(element) {
       const map = parseStyleMap();
       const key = normalizeStylePropKey(p);
       const prev = removeKeyWithShorthand(map, key);
-      if (key === "display") {
+      if (key === "display" || key === "all") {
         element._displayNone = false;
       }
       if (prev) serializeStyleMap(map);

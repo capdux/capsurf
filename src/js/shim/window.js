@@ -15169,31 +15169,64 @@ function installWindow(global) {
         const rawD = strTok.replace(/^['"]|['"]$/g, "").trim();
         const toks = rawD.match(/[MmLlHhVvCcSsQqTtAaZz]|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/g) || [];
         let ti = 0, cmd = "";
+        let cx = 0, cy = 0, sx = 0, sy = 0;
         const out = [], fmtN = (n) => String(Number(n.toFixed(6)));
         const nextN = () => Number(toks[ti++]);
         const isNum = () => ti < toks.length && !/^[A-Za-z]$/.test(toks[ti]);
         while (ti < toks.length) {
           if (/^[A-Za-z]$/.test(toks[ti])) cmd = toks[ti++];
           const up = cmd.toUpperCase(), rel = cmd !== up;
-          if (up === "Z") { out.push("Z"); cmd = ""; continue; }
+          if (up === "Z") { cx = sx; cy = sy; out.push("Z"); cmd = ""; continue; }
           if (!isNum()) break;
           if (up === "M") {
             let first = true;
             while (isNum()) {
               const x = nextN(), y = nextN();
-              if (first) { out.push(cmd, fmtN(x), fmtN(y)); first = false; cmd = rel ? "l" : "L"; }
-              else out.push(cmd, fmtN(x), fmtN(y));
+              cx = rel ? cx + x : x;
+              cy = rel ? cy + y : y;
+              if (first) { sx = cx; sy = cy; out.push("M", fmtN(cx), fmtN(cy)); first = false; cmd = rel ? "l" : "L"; }
+              else out.push("L", fmtN(cx), fmtN(cy));
             }
           } else if (up === "L" || up === "T") {
-            while (isNum()) { out.push(cmd, fmtN(nextN()), fmtN(nextN())); }
-          } else if (up === "H" || up === "V") {
-            while (isNum()) { out.push(cmd, fmtN(nextN())); }
+            while (isNum()) {
+              const x = nextN(), y = nextN();
+              cx = rel ? cx + x : x;
+              cy = rel ? cy + y : y;
+              out.push(up, fmtN(cx), fmtN(cy));
+            }
+          } else if (up === "H") {
+            while (isNum()) {
+              const x = nextN();
+              cx = rel ? cx + x : x;
+              out.push("H", fmtN(cx));
+            }
+          } else if (up === "V") {
+            while (isNum()) {
+              const y = nextN();
+              cy = rel ? cy + y : y;
+              out.push("V", fmtN(cy));
+            }
           } else if (up === "C") {
-            while (isNum()) { out.push(cmd, fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN())); }
+            while (isNum()) {
+              const x1 = nextN(), y1 = nextN(), x2 = nextN(), y2 = nextN(), x = nextN(), y = nextN();
+              const ax1 = rel ? cx + x1 : x1, ay1 = rel ? cy + y1 : y1;
+              const ax2 = rel ? cx + x2 : x2, ay2 = rel ? cy + y2 : y2;
+              cx = rel ? cx + x : x; cy = rel ? cy + y : y;
+              out.push("C", fmtN(ax1), fmtN(ay1), fmtN(ax2), fmtN(ay2), fmtN(cx), fmtN(cy));
+            }
           } else if (up === "S" || up === "Q") {
-            while (isNum()) { out.push(cmd, fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN())); }
+            while (isNum()) {
+              const x1 = nextN(), y1 = nextN(), x = nextN(), y = nextN();
+              const ax1 = rel ? cx + x1 : x1, ay1 = rel ? cy + y1 : y1;
+              cx = rel ? cx + x : x; cy = rel ? cy + y : y;
+              out.push(up, fmtN(ax1), fmtN(ay1), fmtN(cx), fmtN(cy));
+            }
           } else if (up === "A") {
-            while (isNum()) { out.push(cmd, fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN())); }
+            while (isNum()) {
+              const rx = nextN(), ry = nextN(), rot = nextN(), large = nextN(), sweep = nextN(), x = nextN(), y = nextN();
+              cx = rel ? cx + x : x; cy = rel ? cy + y : y;
+              out.push("A", fmtN(rx), fmtN(ry), fmtN(rot), fmtN(large), fmtN(sweep), fmtN(cx), fmtN(cy));
+            }
           } else break;
         }
         res = "path(" + (fr === "evenodd" ? "evenodd, " : "") + '"' + out.join(" ") + '")';
@@ -15224,6 +15257,11 @@ function installWindow(global) {
       }
       return { res, tail };
     };
+    const appRaw = (computedMap.get("appearance") || "").trim().toLowerCase();
+    if (appRaw === "button" || appRaw === "checkbox" || appRaw === "listbox" || appRaw === "menulist" ||
+        appRaw === "meter" || appRaw === "progress-bar" || appRaw === "radio" || appRaw === "searchfield" || appRaw === "textarea") {
+      computedMap.set("appearance", "auto");
+    }
     for (const sk of ["shape-outside", "clip-path"]) {
       const sv = (computedMap.get(sk) || "").trim();
       if (!sv || sv === "initial" || sv === "unset" || sv === "revert" || sv === "revert-layer") {
@@ -16202,6 +16240,9 @@ function installWindow(global) {
       if (pLow === "-webkit-transform" || pLow === "-moz-transform") {
         return computedMap.get("transform") || "none";
       }
+      if (pLow === "-webkit-appearance") {
+        return computedMap.get("appearance") || "none";
+      }
       if (pLow === "font-stretch") {
         return computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
       }
@@ -16276,6 +16317,9 @@ function installWindow(global) {
           if (prop === "-webkit-transform" || prop === "-moz-transform" || prop === "webkitTransform" || prop === "MozTransform") {
             return computedMap.get("transform") || "none";
           }
+          if (prop === "-webkit-appearance" || prop === "webkitAppearance" || prop === "WebkitAppearance") {
+            return computedMap.get("appearance") || "none";
+          }
           if (prop === "font-stretch" || prop === "fontStretch") {
             return computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
           }
@@ -16325,7 +16369,9 @@ function installWindow(global) {
         if (typeof prop === "string") {
           if (/^(?:0|[1-9]\d*)$/.test(prop)) return Number(prop) < getPropList().length;
           if (prop === "size" || prop === "page-orientation" || prop === "pageOrientation") return false;
-          if (prop === "cssFloat" || prop === "fontStretch" || prop === "font-stretch" || getShorthandComputed(prop) !== null) return true;
+          if (prop === "cssFloat" || prop === "fontStretch" || prop === "font-stretch" ||
+              prop === "-webkit-appearance" || prop === "webkitAppearance" || prop === "WebkitAppearance" ||
+              getShorthandComputed(prop) !== null) return true;
           if (hasKnownComputedProp(prop)) return true;
           const kebab = prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
           if (getShorthandComputed(kebab) !== null) return true;
@@ -16347,6 +16393,9 @@ function installWindow(global) {
           }
           if (prop === "size" || prop === "page-orientation" || prop === "pageOrientation") return undefined;
           const kebab = prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
+          if (prop === "-webkit-appearance" || prop === "webkitAppearance" || prop === "WebkitAppearance") {
+            return { value: target.getPropertyValue("appearance"), writable: false, enumerable: false, configurable: true };
+          }
           if (prop === "cssFloat" || prop === "fontStretch" || prop === "font-stretch" || getShorthandComputed(prop) !== null || hasKnownComputedProp(prop) ||
               getShorthandComputed(kebab) !== null || hasKnownComputedProp(kebab)) {
             return { value: target.getPropertyValue(kebab), writable: false, enumerable: false, configurable: true };

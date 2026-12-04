@@ -1324,7 +1324,7 @@
       "list-style-position": ["inside", "outside"],
       "scroll-behavior": ["auto", "smooth"],
       "image-rendering": ["auto", "smooth", "high-quality", "crisp-edges", "pixelated"],
-      "appearance": ["none", "auto", "textfield", "menulist-button"],
+      "appearance": ["none", "auto", "textfield", "menulist-button", "button", "checkbox", "listbox", "menulist", "meter", "progress-bar", "radio", "searchfield", "textarea"],
       "continue": ["normal", "discard", "collapse", "-webkit-legacy"],
       "scrollbar-width": ["auto", "thin", "none"],
       "field-sizing": ["fixed", "content"],
@@ -10317,6 +10317,13 @@
         }
       }
       let marginEmitted = false;
+      let collapseOverflow = false;
+      if (data.has("overflow-x") && data.has("overflow-y")) {
+        if ((data.get("overflow-x").priority || "") === (data.get("overflow-y").priority || "")) {
+          collapseOverflow = true;
+        }
+      }
+      let overflowEmitted = false;
       for (let i = 0; i < keys.length; i++) {
         const k = keys[i];
         if (collapseMargin && (k === "margin-top" || k === "margin-right" || k === "margin-bottom" || k === "margin-left")) {
@@ -10325,6 +10332,15 @@
             const mv = serializeExpandedShorthand("margin", (lh) => serializeCssValue(data.get(lh).value));
             const mp = data.get("margin-top").priority;
             parts.push("margin: " + mv + (mp ? " !" + mp : ""));
+          }
+          continue;
+        }
+        if (collapseOverflow && (k === "overflow-x" || k === "overflow-y")) {
+          if (!overflowEmitted) {
+            overflowEmitted = true;
+            const ov = serializeExpandedShorthand("overflow", (lh) => serializeCssValue(data.get(lh).value));
+            const op = data.get("overflow-x").priority;
+            parts.push("overflow: " + ov + (op ? " !" + op : ""));
           }
           continue;
         }
@@ -12835,26 +12851,6 @@
           const s = sheets[i];
           if (s && !s.disabled && s._cascadeCssText) {
             parts.push(s._cascadeCssText);
-          }
-        }
-        const srSet = targetDoc ? _docShadowRootsMap.get(targetDoc) : null;
-        if (srSet) {
-          for (const sr of srSet) {
-            const srSheets = dedupLastOccurrence(getAdoptedStyleSheets(sr));
-            for (let i = 0; i < srSheets.length; i++) {
-              const s = srSheets[i];
-              if (s && !s.disabled && s._cascadeCssText) {
-                parts.push(s._cascadeCssText);
-              }
-            }
-          }
-        } else if (isShadow) {
-          const srSheets = dedupLastOccurrence(getAdoptedStyleSheets(doc));
-          for (let i = 0; i < srSheets.length; i++) {
-            const s = srSheets[i];
-            if (s && !s.disabled && s._cascadeCssText) {
-              parts.push(s._cascadeCssText);
-            }
           }
         }
         globalThis.__capsurf_set_adopted_css(parts.join("\n"));

@@ -5497,3 +5497,7 @@
 - `src/eval/wpt_native_runner.cp`: 新增 `wptStripQueryAndHash` 剥离 `?query`/`#hash` 并注入 `location`（`10/10 PASS`）。
 - `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 拒绝 `invert` 关键字并支持 `outline-color: auto` 计算值，`/css/css-ui/` 升至 **40/45 PASS (535/725)**。
 - 摸底确认 `/css/css-shapes/`（59 非超时）已达 **58/59 (1,079/1,083)**。
+
+## [Phase 1109] /css/css-shapes/ 59/59 100% PASS (1,083/1,083) + CSSOM 6 项修复 + 三大池摸底
+- `src/js/shim/{window,cssom,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `path(...)` 相对命令规范化、`WebkitAppearance` 映射、`overflow` 简写序列化、`removeProperty("all")` 与 ShadowRoot `adoptedStyleSheets` 隔离（`/css/css-shapes/` **59/59 (1,083/1,083)**、`/css/cssom/` **79/117 (302/410)**）。
+- 摸底统计：`/css/css-flexbox/` **220/260 (84.6%)**、`/css/css-grid/` **339/877 (38.7%)**、`/dom/nodes/` **153/247 (61.9%)**。

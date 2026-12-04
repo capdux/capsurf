@@ -6524,7 +6524,7 @@
         "list-style-position": ["inside", "outside"],
         "scroll-behavior": ["auto", "smooth"],
         "image-rendering": ["auto", "smooth", "high-quality", "crisp-edges", "pixelated"],
-        "appearance": ["none", "auto", "textfield", "menulist-button"],
+        "appearance": ["none", "auto", "textfield", "menulist-button", "button", "checkbox", "listbox", "menulist", "meter", "progress-bar", "radio", "searchfield", "textarea"],
         "continue": ["normal", "discard", "collapse", "-webkit-legacy"],
         "scrollbar-width": ["auto", "thin", "none"],
         "field-sizing": ["fixed", "content"],
@@ -15517,6 +15517,13 @@
           }
         }
         let marginEmitted = false;
+        let collapseOverflow = false;
+        if (data.has("overflow-x") && data.has("overflow-y")) {
+          if ((data.get("overflow-x").priority || "") === (data.get("overflow-y").priority || "")) {
+            collapseOverflow = true;
+          }
+        }
+        let overflowEmitted = false;
         for (let i = 0; i < keys.length; i++) {
           const k = keys[i];
           if (collapseMargin && (k === "margin-top" || k === "margin-right" || k === "margin-bottom" || k === "margin-left")) {
@@ -15525,6 +15532,15 @@
               const mv = serializeExpandedShorthand("margin", (lh) => serializeCssValue(data.get(lh).value));
               const mp = data.get("margin-top").priority;
               parts.push("margin: " + mv + (mp ? " !" + mp : ""));
+            }
+            continue;
+          }
+          if (collapseOverflow && (k === "overflow-x" || k === "overflow-y")) {
+            if (!overflowEmitted) {
+              overflowEmitted = true;
+              const ov = serializeExpandedShorthand("overflow", (lh) => serializeCssValue(data.get(lh).value));
+              const op = data.get("overflow-x").priority;
+              parts.push("overflow: " + ov + (op ? " !" + op : ""));
             }
             continue;
           }
@@ -18035,26 +18051,6 @@
             const s = sheets[i];
             if (s && !s.disabled && s._cascadeCssText) {
               parts.push(s._cascadeCssText);
-            }
-          }
-          const srSet = targetDoc ? _docShadowRootsMap.get(targetDoc) : null;
-          if (srSet) {
-            for (const sr of srSet) {
-              const srSheets = dedupLastOccurrence(getAdoptedStyleSheets(sr));
-              for (let i = 0; i < srSheets.length; i++) {
-                const s = srSheets[i];
-                if (s && !s.disabled && s._cascadeCssText) {
-                  parts.push(s._cascadeCssText);
-                }
-              }
-            }
-          } else if (isShadow) {
-            const srSheets = dedupLastOccurrence(getAdoptedStyleSheets(doc));
-            for (let i = 0; i < srSheets.length; i++) {
-              const s = srSheets[i];
-              if (s && !s.disabled && s._cascadeCssText) {
-                parts.push(s._cascadeCssText);
-              }
             }
           }
           globalThis.__capsurf_set_adopted_css(parts.join("\n"));
@@ -26149,6 +26145,19 @@
         return removeKeyWithShorthand(map, LEGACY_CSS_ALIASES[key]);
       }
       let prev = removeKeyFromStyleMap(map, key);
+      if (key === "all") {
+        const toDelete = [];
+        for (const k of map.keys()) {
+          if (!k.startsWith("--") && k !== "direction" && k !== "unicode-bidi") {
+            toDelete.push(k);
+          }
+        }
+        for (let i = 0; i < toDelete.length; i++) {
+          const p = removeKeyFromStyleMap(map, toDelete[i]);
+          if (!prev && p) prev = p;
+        }
+        return prev;
+      }
       if (!key.startsWith("--") && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[key]) {
         const lhs = globalThis.__capsurf_shorthandLonghands[key];
         for (let i = 0; i < lhs.length; i++) {
@@ -26226,7 +26235,7 @@
         const map = parseStyleMap();
         const key = normalizeStylePropKey(p);
         const prev = removeKeyWithShorthand(map, key);
-        if (key === "display") {
+        if (key === "display" || key === "all") {
           element._displayNone = false;
         }
         if (prev) serializeStyleMap(map);
@@ -69685,31 +69694,64 @@
           const rawD = strTok.replace(/^['"]|['"]$/g, "").trim();
           const toks = rawD.match(/[MmLlHhVvCcSsQqTtAaZz]|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/g) || [];
           let ti = 0, cmd = "";
+          let cx = 0, cy = 0, sx = 0, sy = 0;
           const out = [], fmtN = (n) => String(Number(n.toFixed(6)));
           const nextN = () => Number(toks[ti++]);
           const isNum = () => ti < toks.length && !/^[A-Za-z]$/.test(toks[ti]);
           while (ti < toks.length) {
             if (/^[A-Za-z]$/.test(toks[ti])) cmd = toks[ti++];
             const up = cmd.toUpperCase(), rel = cmd !== up;
-            if (up === "Z") { out.push("Z"); cmd = ""; continue; }
+            if (up === "Z") { cx = sx; cy = sy; out.push("Z"); cmd = ""; continue; }
             if (!isNum()) break;
             if (up === "M") {
               let first = true;
               while (isNum()) {
                 const x = nextN(), y = nextN();
-                if (first) { out.push(cmd, fmtN(x), fmtN(y)); first = false; cmd = rel ? "l" : "L"; }
-                else out.push(cmd, fmtN(x), fmtN(y));
+                cx = rel ? cx + x : x;
+                cy = rel ? cy + y : y;
+                if (first) { sx = cx; sy = cy; out.push("M", fmtN(cx), fmtN(cy)); first = false; cmd = rel ? "l" : "L"; }
+                else out.push("L", fmtN(cx), fmtN(cy));
               }
             } else if (up === "L" || up === "T") {
-              while (isNum()) { out.push(cmd, fmtN(nextN()), fmtN(nextN())); }
-            } else if (up === "H" || up === "V") {
-              while (isNum()) { out.push(cmd, fmtN(nextN())); }
+              while (isNum()) {
+                const x = nextN(), y = nextN();
+                cx = rel ? cx + x : x;
+                cy = rel ? cy + y : y;
+                out.push(up, fmtN(cx), fmtN(cy));
+              }
+            } else if (up === "H") {
+              while (isNum()) {
+                const x = nextN();
+                cx = rel ? cx + x : x;
+                out.push("H", fmtN(cx));
+              }
+            } else if (up === "V") {
+              while (isNum()) {
+                const y = nextN();
+                cy = rel ? cy + y : y;
+                out.push("V", fmtN(cy));
+              }
             } else if (up === "C") {
-              while (isNum()) { out.push(cmd, fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN())); }
+              while (isNum()) {
+                const x1 = nextN(), y1 = nextN(), x2 = nextN(), y2 = nextN(), x = nextN(), y = nextN();
+                const ax1 = rel ? cx + x1 : x1, ay1 = rel ? cy + y1 : y1;
+                const ax2 = rel ? cx + x2 : x2, ay2 = rel ? cy + y2 : y2;
+                cx = rel ? cx + x : x; cy = rel ? cy + y : y;
+                out.push("C", fmtN(ax1), fmtN(ay1), fmtN(ax2), fmtN(ay2), fmtN(cx), fmtN(cy));
+              }
             } else if (up === "S" || up === "Q") {
-              while (isNum()) { out.push(cmd, fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN())); }
+              while (isNum()) {
+                const x1 = nextN(), y1 = nextN(), x = nextN(), y = nextN();
+                const ax1 = rel ? cx + x1 : x1, ay1 = rel ? cy + y1 : y1;
+                cx = rel ? cx + x : x; cy = rel ? cy + y : y;
+                out.push(up, fmtN(ax1), fmtN(ay1), fmtN(cx), fmtN(cy));
+              }
             } else if (up === "A") {
-              while (isNum()) { out.push(cmd, fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN()), fmtN(nextN())); }
+              while (isNum()) {
+                const rx = nextN(), ry = nextN(), rot = nextN(), large = nextN(), sweep = nextN(), x = nextN(), y = nextN();
+                cx = rel ? cx + x : x; cy = rel ? cy + y : y;
+                out.push("A", fmtN(rx), fmtN(ry), fmtN(rot), fmtN(large), fmtN(sweep), fmtN(cx), fmtN(cy));
+              }
             } else break;
           }
           res = "path(" + (fr === "evenodd" ? "evenodd, " : "") + '"' + out.join(" ") + '")';
@@ -69740,6 +69782,11 @@
         }
         return { res, tail };
       };
+      const appRaw = (computedMap.get("appearance") || "").trim().toLowerCase();
+      if (appRaw === "button" || appRaw === "checkbox" || appRaw === "listbox" || appRaw === "menulist" ||
+          appRaw === "meter" || appRaw === "progress-bar" || appRaw === "radio" || appRaw === "searchfield" || appRaw === "textarea") {
+        computedMap.set("appearance", "auto");
+      }
       for (const sk of ["shape-outside", "clip-path"]) {
         const sv = (computedMap.get(sk) || "").trim();
         if (!sv || sv === "initial" || sv === "unset" || sv === "revert" || sv === "revert-layer") {
@@ -70718,6 +70765,9 @@
         if (pLow === "-webkit-transform" || pLow === "-moz-transform") {
           return computedMap.get("transform") || "none";
         }
+        if (pLow === "-webkit-appearance") {
+          return computedMap.get("appearance") || "none";
+        }
         if (pLow === "font-stretch") {
           return computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
         }
@@ -70792,6 +70842,9 @@
             if (prop === "-webkit-transform" || prop === "-moz-transform" || prop === "webkitTransform" || prop === "MozTransform") {
               return computedMap.get("transform") || "none";
             }
+            if (prop === "-webkit-appearance" || prop === "webkitAppearance" || prop === "WebkitAppearance") {
+              return computedMap.get("appearance") || "none";
+            }
             if (prop === "font-stretch" || prop === "fontStretch") {
               return computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
             }
@@ -70841,7 +70894,9 @@
           if (typeof prop === "string") {
             if (/^(?:0|[1-9]\d*)$/.test(prop)) return Number(prop) < getPropList().length;
             if (prop === "size" || prop === "page-orientation" || prop === "pageOrientation") return false;
-            if (prop === "cssFloat" || prop === "fontStretch" || prop === "font-stretch" || getShorthandComputed(prop) !== null) return true;
+            if (prop === "cssFloat" || prop === "fontStretch" || prop === "font-stretch" ||
+                prop === "-webkit-appearance" || prop === "webkitAppearance" || prop === "WebkitAppearance" ||
+                getShorthandComputed(prop) !== null) return true;
             if (hasKnownComputedProp(prop)) return true;
             const kebab = prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
             if (getShorthandComputed(kebab) !== null) return true;
@@ -70863,6 +70918,9 @@
             }
             if (prop === "size" || prop === "page-orientation" || prop === "pageOrientation") return undefined;
             const kebab = prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
+            if (prop === "-webkit-appearance" || prop === "webkitAppearance" || prop === "WebkitAppearance") {
+              return { value: target.getPropertyValue("appearance"), writable: false, enumerable: false, configurable: true };
+            }
             if (prop === "cssFloat" || prop === "fontStretch" || prop === "font-stretch" || getShorthandComputed(prop) !== null || hasKnownComputedProp(prop) ||
                 getShorthandComputed(kebab) !== null || hasKnownComputedProp(kebab)) {
               return { value: target.getPropertyValue(kebab), writable: false, enumerable: false, configurable: true };

@@ -9056,3 +9056,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/shim/cssom.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：拒绝废弃 `invert` 并实现 `outline-color: auto` 计算逻辑（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-ui/`（排除 2 超时）升至 **40/45 PASS（535/725 子测）**，`appearance-cssom-001.html?exclude/include=Invalid` 恢复执行，`outline-color-invalid.html` / `outline-invalid.html` 全过。
   - 只读摸底：`/css/css-shapes/`（59 非超时）已达 **58/59 PASS（98.3%，1,079/1,083）**；`/css/cssom/`（117 非超时）**78/117 PASS（300/410）**；`/webidl/ecmascript-binding/` **12/41 PASS（198/304）**。
+
+- **[2026-12-04 Phase 1109]** `/css/css-shapes/` **59/59 100% 全绿 (1,083/1,083 子测)** + CSSOM 简写/`all` 清空/ShadowRoot 隔离 + 三大池摸底：
+  - `src/js/shim/{window,cssom,element/element}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：新增 `path(...)` 相对命令大写绝对化、`WebkitAppearance` 与 `<compat-auto>` 映射、`overflow-x/y` 合并序列化、`removeProperty("all")`、移除跨 ShadowRoot `adoptedStyleSheets` 泄漏（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/css/css-shapes/`（59 非超时）达成 **59/59 PASS（1,083/1,083 子测，100%）**；`/css/cssom/`（117 非超时）升至 **79/117 PASS（302/410）**，`overflow-serialization`/`removeProperty-all`/`disallow-import` 全部全过。
+  - 三大池摸底：`/css/css-flexbox/`（260 非超时）**220/260 PASS（84.6%，520/654）**、`/css/css-grid/`（877 非超时）**339/877 PASS（38.7%，1,939/3,666）**、`/dom/nodes/`（247 非超时）**153/247 PASS（61.9%，4,233/6,745）**；定位 `WPT_TESTHARNESS_SHIM` 中 `setup()` 空实现阻塞多个 CSSOM/DOM 用例。
