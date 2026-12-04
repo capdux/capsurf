@@ -9224,3 +9224,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/eval/wpt_native_runner.cp`：为 `wptRenderHtmlToRgba` 的 `ScreenshotOptions` 透传 `doc_url`（`cpc brief` 0 违例，`test_wpt_native_runner` **17/17 PASS**）。
   - `src/js/shim/{cssom,node-base,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`light-dark()` 渐变单色停靠、`currentcolor` 颜色属性级联、`border-*-width` `calc()` 求值、`__capsurf_getPseudoHitRect` + `elementFromPoint` 伪元素命中与无头 `test_driver_internal.click` 支持（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-backgrounds/parsing/` **74/74 PASS (916/916, 100%)**；`/css/css-images/`（22 非超时）**22/22 PASS (458/458)**；`display-contents-pseudo-click-target.html` **1/1 PASS**；`/css/css-color/`（56 全量无排除）**36/56 PASS (9,299/10,897 = 85.3%)**。
+
+- **[2026-12-05 Phase 1141]** 纯 CP 继承字号/宽高与 IFC 起始空白（`vh-` **9/12 (+2)**, `css-display` **42/52**）+ ReleaseFast 五大池基准：
+  - `src/css/cascade.cp` + `src/layout/{layout,moli_adapter,taffy_driver}.cp`：继承 `width`/`height`/`min-*`/`max-*` 与动态 `effective_root_font_px`（`html { font-size: 100vw }` 正确传播给 `rem`）、`td_isAtIfcStart` 剥离 IFC 起始可折叠空白与兄弟间独立空格 `.Pre` 测量（`cpc brief` 全 0 违例，`test_css_counters_and_list_style.cp` **6/6 PASS**）。
+  - 零 CDP 16 线程验收：`/css/css-values/vh-` 从 `7/12` 升至 **9/12 PASS（+2）**；`/css/css-display/` 升至 **42/52 PASS（380/572）**，`display-contents-inline-001.html` **1/1 PASS**。
+  - ReleaseFast 基准（95.2s 编译）：`grid-items` 173 项 **3.90s (101/173)**、`dom/events` 129 项 **9.39s (76/129)**、`css-color` 48 项 **17.4s (35/48, 3,221/3,821)**、`cssom` 121 项 **36.8s (108/121)**。

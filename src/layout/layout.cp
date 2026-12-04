@@ -5087,6 +5087,12 @@ pub struct LayoutTree {
         doc: *const Document,
         styles: []const ComputedStyle,
     )! {
+        if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < styles.len) {
+            const rfs = styles[@as(usize, doc.root_element)].font_size_px;
+            if (std.math.isFinite(rfs) && rfs > 0.0) {
+                _.root_font_px = rfs;
+            }
+        }
         if (_.use_moli_engine) {
             return _.computeMoliLayout(doc, styles);
         }

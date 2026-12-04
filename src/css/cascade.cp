@@ -3352,6 +3352,12 @@ pub struct ComputedStyle {
     // Parent values & native computed property serialization fields
     parent_font_size_px: f32 = 16.0;
     parent_font_weight: f32 = 400.0;
+    parent_width: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
+    parent_height: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
+    parent_min_width: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
+    parent_min_height: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
+    parent_max_width: LengthPercentageOrAuto = LengthPercentageOrAuto.noneVal();
+    parent_max_height: LengthPercentageOrAuto = LengthPercentageOrAuto.noneVal();
     parent_direction: Direction = Direction.Ltr;
     parent_overflow_wrap: OverflowWrapMode = OverflowWrapMode.Normal;
     parent_text_transform_case: u8 = 0;
@@ -3914,6 +3920,12 @@ pub struct ComputedStyle {
             }
             _.parent_font_size_px = p.font_size_px;
             _.parent_font_weight = p.font_weight;
+            _.parent_width = p.width;
+            _.parent_height = p.height;
+            _.parent_min_width = p.min_width;
+            _.parent_min_height = p.min_height;
+            _.parent_max_width = p.max_width;
+            _.parent_max_height = p.max_height;
             _.writing_mode = p.writing_mode;
             _.list_style_type = p.list_style_type;
             _.list_style_position = p.list_style_position;
@@ -4856,6 +4868,19 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "width") || std.ascii.eqlIgnoreCase(name, "inline-size")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_WIDTH, weight)) {
+                    _.width = _.parent_width;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_WIDTH, weight)) {
+                    _.width = LengthPercentageOrAuto.autoVal();
+                }
+                return;
+            }
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_WIDTH, weight)) {
                     _.width = lpa;
@@ -4864,6 +4889,19 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "height") || std.ascii.eqlIgnoreCase(name, "block-size")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_HEIGHT, weight)) {
+                    _.height = _.parent_height;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_HEIGHT, weight)) {
+                    _.height = LengthPercentageOrAuto.autoVal();
+                }
+                return;
+            }
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_HEIGHT, weight)) {
                     _.height = lpa;
@@ -4872,6 +4910,19 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "min-width") || std.ascii.eqlIgnoreCase(name, "min-inline-size")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_MIN_WIDTH, weight)) {
+                    _.min_width = _.parent_min_width;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_MIN_WIDTH, weight)) {
+                    _.min_width = LengthPercentageOrAuto.autoVal();
+                }
+                return;
+            }
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_MIN_WIDTH, weight)) {
                     _.min_width = lpa;
@@ -4880,6 +4931,19 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "min-height") || std.ascii.eqlIgnoreCase(name, "min-block-size")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_MIN_HEIGHT, weight)) {
+                    _.min_height = _.parent_min_height;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_MIN_HEIGHT, weight)) {
+                    _.min_height = LengthPercentageOrAuto.autoVal();
+                }
+                return;
+            }
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_MIN_HEIGHT, weight)) {
                     _.min_height = lpa;
@@ -4888,6 +4952,19 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "max-width") || std.ascii.eqlIgnoreCase(name, "max-inline-size")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_MAX_WIDTH, weight)) {
+                    _.max_width = _.parent_max_width;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_MAX_WIDTH, weight)) {
+                    _.max_width = LengthPercentageOrAuto.noneVal();
+                }
+                return;
+            }
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_MAX_WIDTH, weight)) {
                     _.max_width = lpa;
@@ -4896,6 +4973,19 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "max-height") || std.ascii.eqlIgnoreCase(name, "max-block-size")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                if (_.tryClaimSlot(PROP_MAX_HEIGHT, weight)) {
+                    _.max_height = _.parent_max_height;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_MAX_HEIGHT, weight)) {
+                    _.max_height = LengthPercentageOrAuto.noneVal();
+                }
+                return;
+            }
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_MAX_HEIGHT, weight)) {
                     _.max_height = lpa;
@@ -10254,6 +10344,7 @@ pub struct Cascade {
         if (out_styles.len == 0) return;
         out_styles[0] = ComputedStyle{};
 
+        let effective_root_font_px: f32 = root_font_px;
         let nid: usize = 1;
         while (nid < total && nid < out_styles.len) : (nid += 1) {
             const node = &doc.nodes.items[nid];
@@ -10336,7 +10427,7 @@ pub struct Cascade {
                     important: false,
                 };
                 const w = Cascade.packWeight(false, false, 0, 0);
-                style.applyProperty(&prop, w, root_font_px);
+                style.applyProperty(&prop, w, effective_root_font_px);
             }
 
             // 1. Match stylesheet rules in source order
@@ -10667,7 +10758,7 @@ pub struct Cascade {
                         const dname = std.mem.trim(u8, rule.declarations[cd_i].name, " \t\r\n");
                         if (std.mem.startsWith(u8, dname, "--")) {
                             const w = Cascade.packWeightLayered(false, false, rule.layer_order, best_spec, source_order + @as(u32, @intCast(cd_i)));
-                            style.applyProperty(&rule.declarations[cd_i], w, root_font_px);
+                            style.applyProperty(&rule.declarations[cd_i], w, effective_root_font_px);
                         }
                     }
                     let cimp_i: usize = 0;
@@ -10675,7 +10766,7 @@ pub struct Cascade {
                         const iname = std.mem.trim(u8, rule.important_declarations[cimp_i].name, " \t\r\n");
                         if (std.mem.startsWith(u8, iname, "--")) {
                             const w = Cascade.packWeightLayered(true, false, rule.layer_order, best_spec, source_order + @as(u32, @intCast(rule.decl_count + cimp_i)));
-                            style.applyProperty(&rule.important_declarations[cimp_i], w, root_font_px);
+                            style.applyProperty(&rule.important_declarations[cimp_i], w, effective_root_font_px);
                         }
                     }
                     // Normal declarations
@@ -10685,7 +10776,7 @@ pub struct Cascade {
                         source_order += 1;
                         const dname = std.mem.trim(u8, rule.declarations[d_i].name, " \t\r\n");
                         if (!std.mem.startsWith(u8, dname, "--")) {
-                            Cascade.applyPropertyWithCq(&style, &rule.declarations[d_i], w, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], root_font_px);
+                            Cascade.applyPropertyWithCq(&style, &rule.declarations[d_i], w, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
                         }
                     }
                     // !important declarations
@@ -10695,7 +10786,7 @@ pub struct Cascade {
                         source_order += 1;
                         const iname = std.mem.trim(u8, rule.important_declarations[imp_i].name, " \t\r\n");
                         if (!std.mem.startsWith(u8, iname, "--")) {
-                            Cascade.applyPropertyWithCq(&style, &rule.important_declarations[imp_i], w, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], root_font_px);
+                            Cascade.applyPropertyWithCq(&style, &rule.important_declarations[imp_i], w, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
                         }
                     }
                 }
@@ -10707,7 +10798,7 @@ pub struct Cascade {
                         if (prop := CssProperty.parse(raw_decl)) {
                             const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, source_order);
                             source_order += 1;
-                            Cascade.applyPropertyWithCq(&style, &prop, w, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], root_font_px);
+                            Cascade.applyPropertyWithCq(&style, &prop, w, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
                         }
                     }
                 }
@@ -10802,7 +10893,7 @@ pub struct Cascade {
                     if (decls[r_c].cancelled) continue;
                     const dname = std.mem.trim(u8, decls[r_c].prop.name, " \t\r\n");
                     if (std.mem.startsWith(u8, dname, "--")) {
-                        style.applyProperty(&decls[r_c].prop, decls[r_c].weight, root_font_px);
+                        style.applyProperty(&decls[r_c].prop, decls[r_c].weight, effective_root_font_px);
                     }
                 }
                 let r_p: usize = 0;
@@ -10810,7 +10901,7 @@ pub struct Cascade {
                     if (decls[r_p].cancelled) continue;
                     const dname = std.mem.trim(u8, decls[r_p].prop.name, " \t\r\n");
                     if (!std.mem.startsWith(u8, dname, "--")) {
-                        Cascade.applyPropertyWithCq(&style, &decls[r_p].prop, decls[r_p].weight, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], root_font_px);
+                        Cascade.applyPropertyWithCq(&style, &decls[r_p].prop, decls[r_p].weight, doc, node_id_u32, out_styles, empty_bw[0..0], empty_bh[0..0], effective_root_font_px);
                     }
                 }
             }
@@ -10882,6 +10973,9 @@ pub struct Cascade {
             }
 
             out_styles[nid] = style;
+            if (node_id_u32 == doc.root_element && std.math.isFinite(style.font_size_px) && style.font_size_px > 0.0) {
+                effective_root_font_px = style.font_size_px;
+            }
         }
         Cascade.resolveCountersAndPseudo(doc, out_styles);
     }
@@ -11334,6 +11428,7 @@ pub struct Cascade {
         if (sheet.container_rule_count == 0) return;
 
         const total = doc.nodes.items.len;
+        let effective_root_font_px: f32 = root_font_px;
         let nid: usize = 1;
         while (nid < total && nid < out_styles.len) : (nid += 1) {
             const node = &doc.nodes.items[nid];

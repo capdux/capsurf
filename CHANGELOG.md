@@ -5624,3 +5624,7 @@
 ## [Phase 1140] css-backgrounds/parsing 74/74 + css-color 全量 36/56 (9,299/10,897) + test_driver.click
 - `src/eval/wpt_native_runner.cp`: `wptRenderHtmlToRgba` 透传 `doc_url`（`17/17 PASS`）。
 - `src/js/shim/{cssom,node-base,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `light-dark`/`currentcolor`/`border-width calc`、伪元素 `elementFromPoint` 与 `test_driver_internal.click`（`backgrounds/parsing` **74/74**、`css-color` 全量 **36/56 (9,299/10,897)**、`display-contents-pseudo-click-target` **1/1**）。
+
+## [Phase 1141] 纯 CP 继承宽高/root_font_px 与 IFC 空白 (vh- 9/12, display 42/52) + Release 五大池基准
+- `src/css/cascade.cp`, `src/layout/{layout,moli_adapter,taffy_driver}.cp`: 继承宽高/`effective_root_font_px` 与 `td_isAtIfcStart` 起始空白剥离（`vh-` **9/12 (+2)**、`css-display` **42/52**）。
+- ReleaseFast 五大池基准：`grid-items` 3.90s、`dom/events` 9.39s、`css-color` 17.4s、`cssom` 36.8s。

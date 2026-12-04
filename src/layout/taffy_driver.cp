@@ -995,6 +995,23 @@ fn td_measureLeafText(
     return measureInlineText(text, &node.style.parley_style, max_w_opt, 0);
 }
 
+fn td_isAtIfcStart(ctx: *const TaffyDriverCtx, box_id: u32): bool {
+    let cur: u32 = box_id;
+    let steps: u32 = 0;
+    while (cur != NULL_BOX_ID && steps < 64) : (steps += 1) {
+        const idx: usize = @as(usize, cur);
+        if (idx >= ctx.box_tree.nodes.items.len) return false;
+        const b = &ctx.box_tree.nodes.items[idx];
+        if (b.prev_sibling != NULL_BOX_ID) return false;
+        if (b.parent == NULL_BOX_ID) return true;
+        const p_idx: usize = @as(usize, b.parent);
+        if (p_idx >= ctx.box_tree.nodes.items.len) return false;
+        if (ctx.box_tree.nodes.items[p_idx].establishes_ifc) return true;
+        cur = b.parent;
+    }
+    return false;
+}
+
 /// Measures a `BoxKind.Text` or `BoxKind.GeneratedContent` leaf box and writes its intrinsic
 /// width/height into `style.size` when `Auto` to prevent zero-height collapse.
 fn td_applyTextLeafMeasurement(
@@ -1014,10 +1031,12 @@ fn td_applyTextLeafMeasurement(
     defer owned_norm.deinit(ctx.allocator);
 
     let text_to_measure: []const u8 = raw_text;
+    let is_collapsible_ws = false;
     const owner_dom = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
     if (cv := td_getComputedValues(ctx.styles, owner_dom)) {
+        is_collapsible_ws = td_isCollapsibleWhiteSpace(cv.inherited_text.white_space);
         if (node.kind == .Text
-            && td_isCollapsibleWhiteSpace(cv.inherited_text.white_space)
+            && is_collapsible_ws
             && td_isWhitespaceOnly(raw_text)
             && (node.prev_sibling == NULL_BOX_ID || node.next_sibling == NULL_BOX_ID))
         {
@@ -1028,6 +1047,9 @@ fn td_applyTextLeafMeasurement(
             owned_norm.appendSlice(ctx.allocator, norm_slice)?;
             ctx.allocator.free(norm_slice);
             text_to_measure = owned_norm.items;
+            if (node.kind == .Text && is_collapsible_ws && text_to_measure.len > 0 && text_to_measure[0] == ' ' && td_isAtIfcStart(ctx, box_id)) {
+                text_to_measure = text_to_measure[1..];
+            }
         } else {
             // Whitespace collapsed completely.
             ctx.allocator.free(norm_slice);
@@ -1044,7 +1066,12 @@ fn td_applyTextLeafMeasurement(
         max_w_opt = avail_w;
     }
 
-    const measured: TextMeasureResult = td_measureLeafText(ctx, owner_dom, node, text_to_measure, max_w_opt);
+    let measured: TextMeasureResult = td_measureLeafText(ctx, owner_dom, node, text_to_measure, max_w_opt);
+    if (measured.width == 0.0 && node.kind == .Text && text_to_measure.len == 1 && text_to_measure[0] == ' ' && node.prev_sibling != NULL_BOX_ID && node.next_sibling != NULL_BOX_ID) {
+        let pre_node = node.*;
+        pre_node.style.parley_style.white_space = .Pre;
+        measured = td_measureLeafText(ctx, owner_dom, &pre_node, text_to_measure, max_w_opt);
+    }
 
     ctx.stats.inline_runs += 1;
     if (measured.line_count > 0) {

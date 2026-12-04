@@ -366,6 +366,7 @@ fn ma_mapIntrinsicKind(l: LengthPercentageOrAuto): MoliIntrinsicKind {
 fn ma_extractCalcDim(
     l: LengthPercentageOrAuto,
     font_px: f32,
+    root_font_px: f32,
     viewport_w: f32,
     viewport_h: f32,
     is_vertical: bool,
@@ -373,8 +374,8 @@ fn ma_extractCalcDim(
     if (l.is_auto || l.is_none || l.isIntrinsic() || !l.is_calc) {
         return MoliCalcDim{};
     }
-    const px0 = l.resolvePxWithWritingMode(0.0, font_px, 16.0, viewport_w, viewport_h, is_vertical);
-    const px100 = l.resolvePxWithWritingMode(100.0, font_px, 16.0, viewport_w, viewport_h, is_vertical);
+    const px0 = l.resolvePxWithWritingMode(0.0, font_px, root_font_px, viewport_w, viewport_h, is_vertical);
+    const px100 = l.resolvePxWithWritingMode(100.0, font_px, root_font_px, viewport_w, viewport_h, is_vertical);
     if (!std.math.isFinite(px0) || !std.math.isFinite(px100)) {
         return MoliCalcDim{};
     }
@@ -392,6 +393,7 @@ fn ma_extractCalcDim(
 fn ma_mapDimValue(
     l: LengthPercentageOrAuto,
     font_px: f32,
+    root_font_px: f32,
     viewport_w: f32,
     viewport_h: f32,
     is_vertical: bool,
@@ -406,12 +408,12 @@ fn ma_mapDimValue(
         }
         return stylo.DimValue.autoVal();
     }
-    const px = l.resolvePxWithWritingMode(0.0, font_px, 16.0, viewport_w, viewport_h, is_vertical);
+    const px = l.resolvePxWithWritingMode(0.0, font_px, root_font_px, viewport_w, viewport_h, is_vertical);
     if (!std.math.isFinite(px)) {
         return stylo.DimValue.autoVal();
     }
     if (l.is_calc) {
-        const px100 = l.resolvePxWithWritingMode(100.0, font_px, 16.0, viewport_w, viewport_h, is_vertical);
+        const px100 = l.resolvePxWithWritingMode(100.0, font_px, root_font_px, viewport_w, viewport_h, is_vertical);
         if (std.math.isFinite(px100)) {
             const pct_ratio = (px100 - px) / 100.0;
             if (px == 0.0 && pct_ratio != 0.0) {
@@ -425,6 +427,7 @@ fn ma_mapDimValue(
 fn ma_mapNonNegPx(
     l: LengthPercentageOrAuto,
     font_px: f32,
+    root_font_px: f32,
     viewport_w: f32,
     viewport_h: f32,
     is_vertical: bool,
@@ -432,7 +435,7 @@ fn ma_mapNonNegPx(
     if (l.is_auto || l.is_none || l.isIntrinsic()) {
         return 0.0;
     }
-    const px = l.resolvePxWithWritingMode(0.0, font_px, 16.0, viewport_w, viewport_h, is_vertical);
+    const px = l.resolvePxWithWritingMode(0.0, font_px, root_font_px, viewport_w, viewport_h, is_vertical);
     if (!std.math.isFinite(px) || px < 0.0) {
         return 0.0;
     }
@@ -456,6 +459,15 @@ fn ma_computedStyleToStyloValuesWithViewport(
     cs: *const ComputedStyle,
     viewport_w: f32,
     viewport_h: f32,
+): stylo.ComputedValues {
+    return ma_computedStyleToStyloValuesWithViewportAndRoot(cs, viewport_w, viewport_h, 16.0);
+}
+
+fn ma_computedStyleToStyloValuesWithViewportAndRoot(
+    cs: *const ComputedStyle,
+    viewport_w: f32,
+    viewport_h: f32,
+    root_font_px: f32,
 ): stylo.ComputedValues {
     let cv = stylo.ComputedValues.initial();
     const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
@@ -494,19 +506,19 @@ fn ma_computedStyleToStyloValuesWithViewport(
     cv.box.float_mode = ma_mapFloat(cs.float_mode);
     cv.box.clear_mode = ma_mapClear(cs.clear_mode);
     cv.box.table_layout = ma_mapTableLayout(cs.table_layout);
-    cv.box.width = ma_mapDimValue(cs.width, font_px, viewport_w, viewport_h, is_vert);
-    cv.box.height = ma_mapDimValue(cs.height, font_px, viewport_w, viewport_h, is_vert);
-    cv.box.min_width = if (cs.weights[6] == 0 || cs.min_width.is_auto) stylo.DimValue.autoVal() else ma_mapDimValue(cs.min_width, font_px, viewport_w, viewport_h, is_vert);
-    cv.box.min_height = if (cs.weights[7] == 0 || cs.min_height.is_auto) stylo.DimValue.autoVal() else ma_mapDimValue(cs.min_height, font_px, viewport_w, viewport_h, is_vert);
-    cv.box.max_width = ma_mapDimValue(cs.max_width, font_px, viewport_w, viewport_h, is_vert);
-    cv.box.max_height = ma_mapDimValue(cs.max_height, font_px, viewport_w, viewport_h, is_vert);
+    cv.box.width = ma_mapDimValue(cs.width, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.box.height = ma_mapDimValue(cs.height, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.box.min_width = if (cs.weights[6] == 0 || cs.min_width.is_auto) stylo.DimValue.autoVal() else ma_mapDimValue(cs.min_width, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.box.min_height = if (cs.weights[7] == 0 || cs.min_height.is_auto) stylo.DimValue.autoVal() else ma_mapDimValue(cs.min_height, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.box.max_width = ma_mapDimValue(cs.max_width, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.box.max_height = ma_mapDimValue(cs.max_height, font_px, root_font_px, viewport_w, viewport_h, is_vert);
 
     // Position style
     cv.position.position = ma_mapPosition(cs.position);
-    cv.position.top = ma_mapDimValue(cs.top, font_px, viewport_w, viewport_h, is_vert);
-    cv.position.right = ma_mapDimValue(cs.right, font_px, viewport_w, viewport_h, is_vert);
-    cv.position.bottom = ma_mapDimValue(cs.bottom, font_px, viewport_w, viewport_h, is_vert);
-    cv.position.left = ma_mapDimValue(cs.left, font_px, viewport_w, viewport_h, is_vert);
+    cv.position.top = ma_mapDimValue(cs.top, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.position.right = ma_mapDimValue(cs.right, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.position.bottom = ma_mapDimValue(cs.bottom, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.position.left = ma_mapDimValue(cs.left, font_px, root_font_px, viewport_w, viewport_h, is_vert);
     cv.position.z_index = cs.z_index;
     cv.position.z_index_auto = !cs.has_z_index;
 
@@ -518,21 +530,21 @@ fn ma_computedStyleToStyloValuesWithViewport(
     cv.flex_grid.align_self = ma_mapAlignSelf(cs.align_self);
     cv.flex_grid.flex_grow = if (std.math.isFinite(cs.flex_grow) && cs.flex_grow > 0.0) cs.flex_grow else 0.0;
     cv.flex_grid.flex_shrink = if (std.math.isFinite(cs.flex_shrink) && cs.flex_shrink >= 0.0) cs.flex_shrink else 1.0;
-    cv.flex_grid.flex_basis = ma_mapDimValue(cs.flex_basis, font_px, viewport_w, viewport_h, is_vert);
+    cv.flex_grid.flex_basis = ma_mapDimValue(cs.flex_basis, font_px, root_font_px, viewport_w, viewport_h, is_vert);
     cv.flex_grid.row_gap_px = if (std.math.isFinite(cs.row_gap) && cs.row_gap > 0.0) cs.row_gap else 0.0;
     cv.flex_grid.column_gap_px = if (std.math.isFinite(cs.column_gap) && cs.column_gap > 0.0) cs.column_gap else 0.0;
     cv.flex_grid.order = cs.order;
 
     // Margin / Padding / Border
-    cv.mpb.margin_top = ma_mapDimValue(cs.margin_top, font_px, viewport_w, viewport_h, is_vert);
-    cv.mpb.margin_right = ma_mapDimValue(cs.margin_right, font_px, viewport_w, viewport_h, is_vert);
-    cv.mpb.margin_bottom = ma_mapDimValue(cs.margin_bottom, font_px, viewport_w, viewport_h, is_vert);
-    cv.mpb.margin_left = ma_mapDimValue(cs.margin_left, font_px, viewport_w, viewport_h, is_vert);
+    cv.mpb.margin_top = ma_mapDimValue(cs.margin_top, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.mpb.margin_right = ma_mapDimValue(cs.margin_right, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.mpb.margin_bottom = ma_mapDimValue(cs.margin_bottom, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.mpb.margin_left = ma_mapDimValue(cs.margin_left, font_px, root_font_px, viewport_w, viewport_h, is_vert);
 
-    cv.mpb.padding_top_px = ma_mapNonNegPx(cs.padding_top, font_px, viewport_w, viewport_h, is_vert);
-    cv.mpb.padding_right_px = ma_mapNonNegPx(cs.padding_right, font_px, viewport_w, viewport_h, is_vert);
-    cv.mpb.padding_bottom_px = ma_mapNonNegPx(cs.padding_bottom, font_px, viewport_w, viewport_h, is_vert);
-    cv.mpb.padding_left_px = ma_mapNonNegPx(cs.padding_left, font_px, viewport_w, viewport_h, is_vert);
+    cv.mpb.padding_top_px = ma_mapNonNegPx(cs.padding_top, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.mpb.padding_right_px = ma_mapNonNegPx(cs.padding_right, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.mpb.padding_bottom_px = ma_mapNonNegPx(cs.padding_bottom, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.mpb.padding_left_px = ma_mapNonNegPx(cs.padding_left, font_px, root_font_px, viewport_w, viewport_h, is_vert);
 
     const bt: f32 = if (std.math.isFinite(cs.border_top_width) && cs.border_top_width > 0.0) cs.border_top_width else 0.0;
     const br: f32 = if (std.math.isFinite(cs.border_right_width) && cs.border_right_width > 0.0) cs.border_right_width else 0.0;
@@ -552,7 +564,7 @@ fn ma_computedStyleToStyloValuesWithViewport(
     cv.mpb.border_right_color = ma_mapColor(if (cs.has_border_right_color) cs.border_right_color else cs.border_color);
     cv.mpb.border_bottom_color = ma_mapColor(if (cs.has_border_bottom_color) cs.border_bottom_color else cs.border_color);
     cv.mpb.border_left_color = ma_mapColor(if (cs.has_border_left_color) cs.border_left_color else cs.border_color);
-    cv.mpb.border_radius_px = ma_mapNonNegPx(cs.border_radius, font_px, viewport_w, viewport_h, is_vert);
+    cv.mpb.border_radius_px = ma_mapNonNegPx(cs.border_radius, font_px, root_font_px, viewport_w, viewport_h, is_vert);
 
     // Background & opacity
     cv.effects.background_color = ma_mapColor(cs.background_color);
@@ -561,7 +573,7 @@ fn ma_computedStyleToStyloValuesWithViewport(
     // Text extra
     cv.text_extra.unicode_bidi = ma_mapUnicodeBidi(cs.unicode_bidi);
     cv.text_extra.vertical_align = ma_mapVerticalAlign(cs.vertical_align_kind);
-    cv.text_extra.vertical_align_px = cs.vertical_align_length.resolvePx(0.0, font_px, 16.0, viewport_w, viewport_h);
+    cv.text_extra.vertical_align_px = cs.vertical_align_length.resolvePx(0.0, font_px, root_font_px, viewport_w, viewport_h);
     let deco_bits: u8 = stylo.TEXT_DECORATION_NONE;
     if (cs.text_decoration_underline) {
         deco_bits = deco_bits | stylo.TEXT_DECORATION_UNDERLINE;
@@ -591,8 +603,8 @@ fn ma_computedStyleToStyloValuesWithViewport(
         cv.visual.box_shadow_count = 1;
         cv.visual.box_shadow_blur = cs.box_shadow.blur;
     }
-    const tx = cs.transform_tx.resolvePx(0.0, font_px, 16.0, viewport_w, viewport_h);
-    const ty = cs.transform_ty.resolvePx(0.0, font_px, 16.0, viewport_w, viewport_h);
+    const tx = cs.transform_tx.resolvePx(0.0, font_px, root_font_px, viewport_w, viewport_h);
+    const ty = cs.transform_ty.resolvePx(0.0, font_px, root_font_px, viewport_w, viewport_h);
     if ((std.math.isFinite(tx) && tx != 0.0) || (std.math.isFinite(ty) && ty != 0.0)) {
         const mat: [6]f32 = [1.0, 0.0, 0.0, 1.0, tx, ty];
         cv.visual.transform_matrix = mat;
@@ -631,6 +643,7 @@ fn ma_formatGridTracks(
     tracks: []const LengthPercentageOrAuto,
     auto_as_fr: bool,
     font_px: f32,
+    root_font_px: f32,
     viewport_w: f32,
     viewport_h: f32,
 ): ([]u8)! {
@@ -659,7 +672,7 @@ fn ma_formatGridTracks(
                 buf.appendSlice(allocator, if (auto_as_fr) "1fr" else "auto")?;
             }
         } else {
-            const px = t.resolvePx(0.0, font_px, 16.0, viewport_w, viewport_h);
+            const px = t.resolvePx(0.0, font_px, root_font_px, viewport_w, viewport_h);
             if (std.math.isFinite(px) && px >= 0.0) {
                 let tmp: [48]u8 = [0; 48];
                 const s = std.fmt.bufPrint(&tmp, "{d}px", .{px}) catch "auto";
@@ -707,17 +720,25 @@ pub fn computeMoliProjectedBoxes(
         owned_grid_strs.deinit(allocator);
     }
 
+    let root_font_px: f32 = 16.0;
+    if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < styles.len) {
+        const rfs = styles[@as(usize, doc.root_element)].font_size_px;
+        if (std.math.isFinite(rfs) && rfs > 0.0) {
+            root_font_px = rfs;
+        }
+    }
+
     let si: usize = 0;
     while (si < styles.len) : (si += 1) {
         const cs = &styles[si];
-        let cv = ma_computedStyleToStyloValuesWithViewport(cs, eff_vw, eff_vh);
+        let cv = ma_computedStyleToStyloValuesWithViewportAndRoot(cs, eff_vw, eff_vh, root_font_px);
         const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
 
         if (cs.grid_template_columns_len > 0) {
             cv.grid_extra.grid_template_columns_raw = cs.gridTemplateColumnsStr();
         } else if (cs.grid_col_track_count > 0) {
             const cnt: usize = @min(@as(usize, cs.grid_col_track_count), 16);
-            const col_s = ma_formatGridTracks(allocator, cs.grid_col_tracks[0..cnt], true, font_px, eff_vw, eff_vh)?;
+            const col_s = ma_formatGridTracks(allocator, cs.grid_col_tracks[0..cnt], true, font_px, root_font_px, eff_vw, eff_vh)?;
             errdefer allocator.free(col_s);
             owned_grid_strs.append(allocator, col_s)?;
             cv.grid_extra.grid_template_columns_raw = col_s;
@@ -726,7 +747,7 @@ pub fn computeMoliProjectedBoxes(
             cv.grid_extra.grid_template_rows_raw = cs.gridTemplateRowsStr();
         } else if (cs.grid_row_track_count > 0) {
             const cnt: usize = @min(@as(usize, cs.grid_row_track_count), 16);
-            const row_s = ma_formatGridTracks(allocator, cs.grid_row_tracks[0..cnt], false, font_px, eff_vw, eff_vh)?;
+            const row_s = ma_formatGridTracks(allocator, cs.grid_row_tracks[0..cnt], false, font_px, root_font_px, eff_vw, eff_vh)?;
             errdefer allocator.free(row_s);
             owned_grid_strs.append(allocator, row_s)?;
             cv.grid_extra.grid_template_rows_raw = row_s;
@@ -772,12 +793,12 @@ pub fn computeMoliProjectedBoxes(
             before_content: if (styles[si].has_before_content && styles[si].before_content_len > 0) styles[si].getBeforeContent() else "",
             after_content: if (styles[si].has_after_content && styles[si].after_content_len > 0) styles[si].getAfterContent() else "",
             is_ahem: cs.hasFontFamily("ahem"),
-            width_calc: ma_extractCalcDim(cs.width, font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            height_calc: ma_extractCalcDim(cs.height, font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            min_width_calc: ma_extractCalcDim(cs.min_width, font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            max_width_calc: ma_extractCalcDim(cs.max_width, font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            min_height_calc: ma_extractCalcDim(cs.min_height, font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
-            max_height_calc: ma_extractCalcDim(cs.max_height, font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            width_calc: ma_extractCalcDim(cs.width, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            height_calc: ma_extractCalcDim(cs.height, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            min_width_calc: ma_extractCalcDim(cs.min_width, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            max_width_calc: ma_extractCalcDim(cs.max_width, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            min_height_calc: ma_extractCalcDim(cs.min_height, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
+            max_height_calc: ma_extractCalcDim(cs.max_height, font_px, root_font_px, eff_vw, eff_vh, cs.writing_mode.isVertical()),
             row_gap_pct: cs.row_gap_pct,
             column_gap_pct: cs.column_gap_pct,
         };
@@ -838,13 +859,13 @@ pub fn computeMoliProjectedBoxes(
             const cs = &styles[@as(usize, nid)];
             const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
             if (!cs.transform_tx.is_auto && !cs.transform_tx.is_none) {
-                const ltx = cs.transform_tx.resolvePx(rect.width, font_px, 16.0, eff_vw, eff_vh);
+                const ltx = cs.transform_tx.resolvePx(rect.width, font_px, root_font_px, eff_vw, eff_vh);
                 if (std.math.isFinite(ltx)) {
                     total_tx += ltx;
                 }
             }
             if (!cs.transform_ty.is_auto && !cs.transform_ty.is_none) {
-                const lty = cs.transform_ty.resolvePx(rect.height, font_px, 16.0, eff_vw, eff_vh);
+                const lty = cs.transform_ty.resolvePx(rect.height, font_px, root_font_px, eff_vw, eff_vh);
                 if (std.math.isFinite(lty)) {
                     total_ty += lty;
                 }
