@@ -21539,15 +21539,32 @@
       throw new TypeError("Failed to execute 'replaceChild' on 'Node': parameter 2 is not of type 'Node'.");
     }
 
+    const throwDomErr = (msg, name) => {
+      if (typeof DOMException !== "undefined") {
+        throw new DOMException(msg, name);
+      }
+      const err = new Error(msg);
+      err.name = name;
+      throw err;
+    };
+
+    // WHATWG DOM §4.2.3 step 1: parent must be Document, DocumentFragment, or Element
+    if (this.nodeType !== DOCUMENT_NODE && this.nodeType !== DOCUMENT_FRAGMENT_NODE && this.nodeType !== ELEMENT_NODE) {
+      throwDomErr("Failed to execute 'replaceChild' on 'Node': This node type does not support this method.", "HierarchyRequestError");
+    }
+    // WHATWG DOM §4.2.3 step 2: node must not be a host-including inclusive ancestor of parent
+    let anc = this;
+    while (anc) {
+      if (anc === newChild) {
+        throwDomErr("Failed to execute 'replaceChild' on 'Node': The new child element contains the parent.", "HierarchyRequestError");
+      }
+      anc = anc.parentNode || (anc.nodeType === DOCUMENT_FRAGMENT_NODE ? anc.host : null);
+    }
+
     const children = ensureChildren(this);
     const idx = children.indexOf(oldChild);
     if (idx === -1 && oldChild.parentNode !== this) {
-      if (typeof DOMException !== "undefined") {
-        throw new DOMException("NotFoundError: Node was not found", "NotFoundError");
-      }
-      const err = new Error("NotFoundError: Node was not found");
-      err.name = "NotFoundError";
-      throw err;
+      throwDomErr("NotFoundError: Node was not found", "NotFoundError");
     }
 
     if (newChild === oldChild) {
@@ -27779,11 +27796,21 @@
           throw new TypeError("Failed to execute 'closest' on 'Element': 1 argument required, but only 0 present.");
         }
         if (typeof validateSelector === "function") {
-          validateSelector(selector);
+          selector = validateSelector(selector);
         }
+        if (typeof stripPseudoElementSelectors === "function") {
+          selector = stripPseudoElementSelectors(String(selector));
+          if (!selector) return null;
+        }
+        const s = String(selector).trim();
+        const useScopeMatch = typeof matchesElementSelector === "function" && /:scope(?![a-zA-Z0-9_-])/i.test(s);
         let curr = this;
         while (curr && curr.nodeType === ELEMENT_NODE) {
-          if (curr.matches && curr.matches(selector)) return curr;
+          if (useScopeMatch) {
+            if (matchesElementSelector(curr, s, this, true)) return curr;
+          } else if (curr.matches && curr.matches(s)) {
+            return curr;
+          }
           curr = curr.parentElement;
         }
         return null;

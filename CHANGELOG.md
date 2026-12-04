@@ -5418,3 +5418,8 @@
 ## [Phase 1089] /css/css-borders/ 100% 全绿 (30/30, 234/234) + assert_throws_dom 常量映射
 - `src/js/shim/cssom.js`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `box-shadow-color` 多值与 `box-shadow-offset` 0 值序列化，`/css/css-borders/` **30/30 PASS (234/234)**。
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 补全 `assert_throws_dom` 旧版 `DOMException` 常量映射（`6/6 PASS`）。
+
+## [Phase 1090] closest(:scope) + replaceChild + 视口同步 & Replaced/Absolute 修复
+- `src/js/shim/element/element.js`, `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `Element.closest(:scope)` 锚定与 `Node.replaceChild` 校验顺序。
+- `src/js/dom_binding.cp`: `mountDom` 同步视口宽高到 `innerWidth/innerHeight`。
+- `src/layout/taffy_driver.cp`: 修复 `0px` 父宽 `inline-block`、Replaced 固有尺寸保护及 `position: relative` 父级下 `Absolute` 定位（`css-sizing` **30/32 (314/331)**）。

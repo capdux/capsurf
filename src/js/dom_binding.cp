@@ -5803,5 +5803,14 @@ pub fn mountDom(
 
     mountNativeWebApis(ctx) catch {};
 
+    if (lt := layout) {
+        if (lt.viewport_width > 0.0 && lt.viewport_height > 0.0) {
+            const global_sync = ctx.getGlobal();
+            defer ctx.freeValue(global_sync);
+            * = JS_SetPropertyStr(raw_ctx, global_sync, "innerWidth", jsFloat(@floatCast(lt.viewport_width)));
+            * = JS_SetPropertyStr(raw_ctx, global_sync, "innerHeight", jsFloat(@floatCast(lt.viewport_height)));
+        }
+    }
+
     return dom_ctx;
 }

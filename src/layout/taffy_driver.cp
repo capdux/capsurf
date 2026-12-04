@@ -1070,14 +1070,14 @@ fn td_buildTaffySubtree(
     else
         ctx.taffy_tree.newWithChildren(style, child_taffy_ids.items)?;
 
-    if (has_gp) {
+    if (has_gp && node.kind != .Replaced) {
         td_applyIntrinsicSizing(ctx, tid, &style, gp_val, cur_avail_w)?;
     }
     if (node.style.display == .InlineBlock && style.size.width.isAuto() && (!has_gp || !td_hasIntrinsicSizing(gp_val))) {
         const TAvail = taffy.AvailableSpace;
         const min_sz = td_measureContentSize(ctx, tid, &style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
         const max_sz = td_measureContentSize(ctx, tid, &style, TAvail.maxContent(), TAvail.maxContent(), true, false)?;
-        const eff_avail = if (std.math.isFinite(parent_avail_w) && parent_avail_w > 0.0) parent_avail_w else max_sz[0];
+        const eff_avail = if (std.math.isFinite(parent_avail_w) && parent_avail_w >= 0.0) parent_avail_w else max_sz[0];
         const fit_w = @min(max_sz[0], @max(min_sz[0], eff_avail));
         style.size.width = taffy.Dimension.length(fit_w);
         ctx.taffy_tree.setStyle(tid, style)?;
@@ -1381,7 +1381,8 @@ fn td_projectSubtree(
         abs_y = res.abs_y;
         box_w = res.box_w;
         box_h = res.box_h;
-    } else if (node.style.position == .Absolute && !parent_is_abs_cb) {
+    } else if (node.style.position == .Absolute) {
+        * = parent_is_abs_cb;
         const res = td_resolveOutOfFlowBox(
             ctx,
             tid,

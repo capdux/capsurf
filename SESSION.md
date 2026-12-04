@@ -8963,3 +8963,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-04 Phase 1089]** `/css/css-borders/` **30/30 PASS (100%, 234/234 子测)** + `assert_throws_dom` 旧常量名映射：
   - `src/js/shim/cssom.js` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：放行 `box-shadow-color` 多色校验与 `box-shadow-offset` `"0"` 序列化；16 线程零 CDP 直跑 `prev_fail_css_borders` 达到 **30/30 PASS（234/234 子测，7.72s）**！
   - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：补齐 `assert_throws_dom` 旧式 `DOMException` 常量名映射（`test_wpt_native_runner.cp` **6/6 PASS**，`dom/nodes` 子测 `221 -> 237/922`），并定位 `Element.closest(:scope)` 根因。
+
+- **[2026-12-04 Phase 1090]** `Element.closest(:scope)` + `Node.replaceChild` + 视口同步 & `inline-block`/Replaced 修复（`css-sizing` **30/32 (314/331)**、`dom/nodes` **243/922**）：
+  - `src/js/shim/element/element.js` + `src/js/shim/node-base.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`Element.closest` 传递显式 `:scope` 根，`Node.replaceChild` 对齐 WHATWG DOM §4.2.3 校验顺序。
+  - `src/js/dom_binding.cp`：`mountDom` 同步 `lt.viewport_width/height` 至 `globalThis.innerWidth/innerHeight`（修复 `contain-intrinsic-size-computed.html`）。
+  - `src/layout/taffy_driver.cp`：修复 `0px` 宽父容器下 `inline-block` 回退、禁止 Replaced 元素被空叶子探针覆盖，并统一 `Absolute` 盒走 `td_resolveOutOfFlowBox`（`test_moli_layout_integration.cp` **5/5 PASS**）。
