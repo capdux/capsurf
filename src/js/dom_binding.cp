@@ -1919,6 +1919,67 @@ fn formatCssLengthOrAuto(out_buf: []u8, len: *const LengthPercentageOrAuto, pare
     return formatCssPxVal(out_buf, px);
 }
 
+fn formatGridTemplateTracks(
+    out_buf: []u8,
+    tracks: []const LengthPercentageOrAuto,
+    track_count: u32,
+    container_sz: f32,
+    gap: f32,
+    font_px: f32,
+    root_font_px: f32,
+    vw: f32,
+    vh: f32,
+): ([]const u8)? {
+    if (track_count == 0) return null;
+    const eff_cnt: usize = @min(@as(usize, track_count), 16);
+    if (eff_cnt == 0) return null;
+
+    let sizes: [16]f32 = [0.0; 16];
+    let fixed_sum: f32 = 0.0;
+    let flex_count: u32 = 0;
+    let i: usize = 0;
+    while (i < eff_cnt) : (i += 1) {
+        const tr = tracks[i];
+        if (tr.is_none) return null;
+        if (!tr.is_auto && !tr.isIntrinsic()) {
+            const px = tr.resolvePx(container_sz, font_px, root_font_px, vw, vh);
+            sizes[i] = if (px >= 0.0) px else 0.0;
+            fixed_sum += sizes[i];
+        } else {
+            flex_count += 1;
+        }
+    }
+
+    if (flex_count > 0) {
+        const total_gaps = if (eff_cnt > 1) @as(f32, @floatFromInt(eff_cnt - 1)) * gap else 0.0;
+        const rem = if (container_sz > fixed_sum + total_gaps) (container_sz - fixed_sum - total_gaps) else 0.0;
+        const flex_sz = rem / @as(f32, @floatFromInt(flex_count));
+        i = 0;
+        while (i < eff_cnt) : (i += 1) {
+            const tr = tracks[i];
+            if (tr.is_auto || tr.isIntrinsic()) {
+                sizes[i] = flex_sz;
+            }
+        }
+    }
+
+    let pos: usize = 0;
+    let tmp_buf: [64]u8 = undefined;
+    i = 0;
+    while (i < eff_cnt) : (i += 1) {
+        if (i > 0) {
+            if (pos + 1 >= out_buf.len) return null;
+            out_buf[pos] = ' ';
+            pos += 1;
+        }
+        const s = formatCssPxVal(&tmp_buf, sizes[i]);
+        if (pos + s.len > out_buf.len) return null;
+        @memcpy(out_buf[pos .. pos + s.len], s);
+        pos += s.len;
+    }
+    return out_buf[0..pos];
+}
+
 fn formatCssColorVal(out_buf: []u8, c: CssColor): []const u8 {
     if (c.a == 255) {
         return std.fmt.bufPrint(out_buf, "rgb({d}, {d}, {d})", .{ c.r, c.g, c.b }) catch "rgb(0, 0, 0)";
@@ -2279,6 +2340,54 @@ fn normalizePropToKebab(raw: []const u8, out_buf: []u8): []const u8 {
     }
     if (std.mem.eql(u8, prop, "background-color")) {
         return jsNewString(ctx, formatCssColorVal(&out_buf, st.background_color));
+    }
+
+    // CSS Grid resolved track sizes
+    if (std.mem.eql(u8, prop, "grid-template-columns")) {
+        const is_grid = !st.display.is_keyword && st.display.pair.inside == DisplayInside.Grid;
+        if (!is_grid || !has_box || st.grid_col_track_count == 0) return jsNull();
+        let root_font_px: f32 = 16.0;
+        if (lt := dom_ctx.layout) {
+            root_font_px = lt.root_font_px;
+        }
+        let grid_buf: [512]u8 = undefined;
+        if (s := formatGridTemplateTracks(
+            &grid_buf,
+            st.grid_col_tracks[0..],
+            st.grid_col_track_count,
+            box_val.content_width,
+            st.column_gap,
+            st.font_size_px,
+            root_font_px,
+            vw,
+            vh,
+        )) {
+            return jsNewString(ctx, s);
+        }
+        return jsNull();
+    }
+    if (std.mem.eql(u8, prop, "grid-template-rows")) {
+        const is_grid = !st.display.is_keyword && st.display.pair.inside == DisplayInside.Grid;
+        if (!is_grid || !has_box || st.grid_row_track_count == 0) return jsNull();
+        let root_font_px: f32 = 16.0;
+        if (lt := dom_ctx.layout) {
+            root_font_px = lt.root_font_px;
+        }
+        let grid_buf: [512]u8 = undefined;
+        if (s := formatGridTemplateTracks(
+            &grid_buf,
+            st.grid_row_tracks[0..],
+            st.grid_row_track_count,
+            box_val.content_height,
+            st.row_gap,
+            st.font_size_px,
+            root_font_px,
+            vw,
+            vh,
+        )) {
+            return jsNewString(ctx, s);
+        }
+        return jsNull();
     }
 
     return jsNull();

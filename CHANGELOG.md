@@ -5390,3 +5390,8 @@
 - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 45 个高频 `getComputedStyle` 属性下沉原生 CP + 文档级 `cached_styles` + JS 侧惰性 `computedMap`。
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_reftest.cp` (新增): 进程内零 CDP `800×600` RGBA Reftest 像素比对引擎（4/4 PASS）。
 - `GEMINI.md`: 第 19 轮 3 小时自进化审计固化（第 11.40 节）。
+
+## [Phase 1084] 零 CDP 历史失败直扫 (+170 PASS) + OOF/fit-content 对齐 + Grid 轨道原生序列化
+- `test/wpt/wpt_native_cli.cp`: 新增 `WPT_SHOW_FAILS` 失败详情输出。
+- `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`: 支持 `fit-content`/`min-content`/`max-content` 固有尺寸与 `Absolute`/`Fixed` 流外包含块投影（`position-absolute-fit-content` PASS）。
+- `src/js/dom_binding.cp`: `js_get_computed_prop` 新增 `grid-template-columns`/`grid-template-rows` 原生轨道像素序列化（`test_js_dom.cp` 9/9 PASS）。

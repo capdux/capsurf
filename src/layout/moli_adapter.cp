@@ -21,6 +21,7 @@ import {
     AlignItems,
     AlignSelf,
     LengthPercentageOrAuto,
+    IntrinsicSizeKeyword,
     OverflowMode,
     WritingMode,
     WhiteSpace,
@@ -39,7 +40,7 @@ import {
     LayoutRect,
     NULL_DOM_NODE,
 } from "./layout_model.cp";
-import { computeMoliLayoutWithExtras, MoliGridItemPlacement } from "./taffy_driver.cp";
+import { computeMoliLayoutWithExtras, MoliGridItemPlacement, MoliIntrinsicKind } from "./taffy_driver.cp";
 
 // ============================================================================
 // Projected Box Model Output
@@ -288,6 +289,15 @@ fn ma_mapVerticalAlign(va: VerticalAlignKind): stylo.VerticalAlignKind {
     if (va == VerticalAlignKind.Sub) return stylo.VerticalAlignKind.Sub;
     if (va == VerticalAlignKind.Length || va == VerticalAlignKind.Percent) return stylo.VerticalAlignKind.Length;
     return stylo.VerticalAlignKind.Baseline;
+}
+
+fn ma_mapIntrinsicKind(l: LengthPercentageOrAuto): MoliIntrinsicKind {
+    switch (l.intrinsic) {
+        .MinContent => return MoliIntrinsicKind.MinContent,
+        .MaxContent => return MoliIntrinsicKind.MaxContent,
+        .FitContent => return MoliIntrinsicKind.FitContent,
+        .None, .Stretch, .Content => return MoliIntrinsicKind.None,
+    }
 }
 
 fn ma_mapDimValue(
@@ -616,6 +626,12 @@ pub fn computeMoliProjectedBoxes(
             col_span: cs.grid_col_span,
             row_start: cs.grid_row_start,
             row_end: cs.grid_row_end,
+            width_intrinsic: ma_mapIntrinsicKind(cs.width),
+            height_intrinsic: ma_mapIntrinsicKind(cs.height),
+            min_width_intrinsic: ma_mapIntrinsicKind(cs.min_width),
+            min_height_intrinsic: ma_mapIntrinsicKind(cs.min_height),
+            max_width_intrinsic: ma_mapIntrinsicKind(cs.max_width),
+            max_height_intrinsic: ma_mapIntrinsicKind(cs.max_height),
         };
     }
 

@@ -8927,3 +8927,13 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/dom_binding.cp` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：新增文档级 `cached_styles` 与 `__capsurf_get_computed_prop`（45 个高频标准布局/盒模型/Flex/字体/颜色属性），`window.js` `computedMap` 改为惰性求值，彻底绕开 `cssom.js` 重复级联；`test_js_dom.cp` 9/9 PASS、`test_moli_layout_integration.cp` 5/5 PASS。
   - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_reftest.cp`：补齐进程内 `800×600` RGBA Reftest 像素比对引擎（解析 `<link rel="match|mismatch">` 与 `<meta name="fuzzy">`），`test_wpt_native_reftest.cp` 4/4 PASS、`test_wpt_native_runner.cp` 4/4 PASS。
   - `bin_dev/main`（387 模块）全量重编通过（29.79s）；16 线程零 CDP 直跑 111 个 WPT 文件（含 33 个 Grid Reftest）仅耗时 **15.24s**（提速 >12×，其中 `/css/css-grid/layout-algorithm/` 从 **100.97s -> 3.13s 提速 32.3×**、`/css/css-flexbox/abspos/` 仅 **1.08s**、`/css/css-sizing/` **6.31s**、`/css/css-tables/` **4.73s**）。
+
+- **[2026-12-04 12:20]** `[User]` /css/css-grid/layout-algorithm/ (33 项含 | 100.97s | 不支持 Reftest | 3.13s...) 为何不支持?
+
+- **[2026-12-04 14:31]** `[User]` 启动 参照 test/stats.md, 将过去测试没有通过的, 使用新的直连模式,加速继续测试
+
+- **[2026-12-04 Phase 1084]** 零 CDP 历史失败专项扫描（`779` 项历史 Non-PASS 直接翻绿 **`170` 项**）+ `abspos`/`fit-content`/Grid 轨道序列化推进：
+  - `test/wpt/wpt_native_cli.cp`：新增 `WPT_SHOW_FAILS=N` 多线程失败详情打印（使用 `getHostMilliTimestamp()`）。
+  - 零 CDP 16 线程直跑历史 Non-PASS 基线：`prev_fail_css_grid` **78/185** (23.66s)、`prev_fail_css_position` **23->24/102** (1.39s)、`prev_fail_css_borders` **16/30** (3.99s)、`prev_fail_CSS2` **14/291** (2.98s)、`prev_fail_dom_nodes` **17/60** (5.58s)、`prev_fail_dom_events` **20/43** (3.93s)。
+  - `src/layout/moli_adapter.cp` + `src/layout/taffy_driver.cp`：透传 `fit-content`/`min-content`/`max-content` 固有尺寸，统一 `Fixed`/`Absolute` 流外包含块重定位（`td_resolveOutOfFlowBox`）及行内父级 `position: relative` 百分比偏移；`position-absolute-fit-content.html` **PASS**，`descendant-static-position-001` diff 从 `1880px -> 280px`，`position-absolute-center-002` diff 从 `2630px -> 1300px`；`test_moli_layout_integration.cp` 5/5 PASS、`test_flex_grid_sticky.cp` 4/4 PASS。
+  - `src/js/dom_binding.cp`：新增 `formatGridTemplateTracks`，下沉 `grid-template-columns` / `grid-template-rows` 原生轨道像素序列化；`test_js_dom.cp` 9/9 PASS。
