@@ -17509,9 +17509,8 @@ function installWindow(global) {
         dppx: ["dppx", 1], x: ["dppx", 1], dpi: ["dppx", 1 / 96], dpcm: ["dppx", 2.54 / 96],
         "%": ["%", 1], number: ["number", 1]
       };
-      const byCanon = new Map();
-      const others = [];
-      const order = [];
+      const counts = new Map();
+      const sums = new Map();
       for (const item of dto.values) {
         let sign = 1;
         let u = item;
@@ -17522,18 +17521,28 @@ function installWindow(global) {
         const info = u && u.type === "unit" ? CANON[String(u.unit || "").toLowerCase()] : null;
         if (info) {
           const [cUnit, factor] = info;
-          if (!byCanon.has(cUnit)) {
-            byCanon.set(cUnit, { type: "unit", value: 0, unit: cUnit });
-            order.push(cUnit);
-          }
-          byCanon.get(cUnit).value += sign * u.value * factor;
-        } else {
-          others.push(item);
+          counts.set(cUnit, (counts.get(cUnit) || 0) + 1);
+          sums.set(cUnit, (sums.get(cUnit) || 0) + sign * u.value * factor);
         }
       }
+      const emitted = new Set();
       const merged = [];
-      for (const cUnit of order) merged.push(byCanon.get(cUnit));
-      for (const o of others) merged.push(o);
+      for (const item of dto.values) {
+        let u = item;
+        if (u && u.type === "negate" && u.value && u.value.type === "unit") {
+          u = u.value;
+        }
+        const info = u && u.type === "unit" ? CANON[String(u.unit || "").toLowerCase()] : null;
+        if (info && (counts.get(info[0]) || 0) >= 2) {
+          const cUnit = info[0];
+          if (!emitted.has(cUnit)) {
+            emitted.add(cUnit);
+            merged.push({ type: "unit", value: sums.get(cUnit), unit: cUnit });
+          }
+        } else {
+          merged.push(item);
+        }
+      }
       return { type: "sum", values: merged };
     }
     function parseTypedNumericValue(cssText) {
@@ -20228,7 +20237,7 @@ function reify(property, cssText) {
     }
   }
   const shMap = typeof globalThis !== "undefined" ? globalThis.__capsurf_shorthandLonghands : null;
-  if (shMap && Object.prototype.hasOwnProperty.call(shMap, property)) {
+  if ((shMap && Object.prototype.hasOwnProperty.call(shMap, property)) || property === "vertical-align") {
     return new CSSStyleValue(text);
   }
   const typed = reifyTypedList(property, text);
@@ -20893,7 +20902,7 @@ const CSS_TYPED_OM_GLOBALS = {
             return "auto";
           }
           let raw = cs.getPropertyValue(p);
-          if (p === "opacity" && raw) {
+          if ((p === "opacity" || p === "fill-opacity" || p === "stroke-opacity") && raw) {
             const trimmed = String(raw).trim();
             if (trimmed.endsWith("%")) {
               const n = parseFloat(trimmed);
@@ -20901,15 +20910,33 @@ const CSS_TYPED_OM_GLOBALS = {
             }
             if (/^calc\(/i.test(trimmed)) {
               try {
-                const parsed = CSSStyleValue.parse("opacity", trimmed);
+                const parsed = CSSStyleValue.parse(p, trimmed);
                 if (parsed && typeof parsed.to === "function") {
-                  const num = parsed.to("number").value;
+                  let num = NaN;
+                  try { num = parsed.to("number").value; } catch (_) {}
+                  if (!Number.isFinite(num)) {
+                    try { num = parsed.to("percent").value / 100; } catch (_) {}
+                  }
                   if (Number.isFinite(num)) return String(Math.max(0, Math.min(1, num)));
                 }
               } catch (e) {}
             }
             const n = parseFloat(trimmed);
             if (!isNaN(n)) return String(Math.max(0, Math.min(1, n)));
+          }
+          if (p === "stroke-miterlimit" && raw) {
+            const trimmed = String(raw).trim();
+            if (/^calc\(/i.test(trimmed)) {
+              try {
+                const parsed = CSSStyleValue.parse(p, trimmed);
+                if (parsed && typeof parsed.to === "function") {
+                  const num = parsed.to("number").value;
+                  if (Number.isFinite(num)) return String(Math.max(0, num));
+                }
+              } catch (e) {}
+            }
+            const n = parseFloat(trimmed);
+            if (!isNaN(n)) return String(Math.max(0, n));
           }
           return raw;
         },

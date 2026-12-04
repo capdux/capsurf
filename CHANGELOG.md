@@ -5691,3 +5691,7 @@
 ## [Phase 1156] css-forced-color-adjust 4/4 (100%, 第 38 个全绿目录) + css-typed-om 241/256 (+12)
 - `src/js/shim/{window,cssom,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全 10 项 CSS-wide 默认值、SVG 坐标/网格/形状百分比与负值处理、`order` 取整、`simplifySumDto`、`vertical-align` 与多属性语法校验，`/css/css-typed-om/` 升至 **241/256 (94.1%)**。
 - `test/stats.md`: 登记第 38 个 100% 全绿目录 `/css/css-forced-color-adjust/`，并同步 `/css/css-typed-om/`、`/css/css-scrollbars/`、`/css/css-shadow/`、`/css/css-namespaces/` 最新实测。
+
+## [Phase 1157] css-typed-om 253/256 (98.8%, 6,953/6,956 子测 = 99.96%) + css-easing/compositing 摸底
+- `src/js/shim/{window,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `simplifySumDto`、`vertical-align`、`fill-opacity`/`stroke-opacity`/`stroke-miterlimit`、`isValidLenPct` 笔误及 `cx`/`cy`/`x`/`y`/`fill-rule`/`stroke-linecap`/`text-rendering`/`offset-path` 校验，`/css/css-typed-om/` 达 **253/256 (98.8%)**。
+- `test/stats.md`: 同步 `/css/css-typed-om/` 最新实测，并登记 `/css/css-easing/` (**10/14**) 与 `/css/compositing/` (**37/92**)。

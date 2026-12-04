@@ -1,10 +1,10 @@
 # CapSurf 测试计划与测试结果统计总表 (`test/stats.md`)
 
-> 更新时间：2026-12-05 09:20（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
+> 更新时间：2026-12-05 09:31（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
 
 ---
 
-## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1156）
+## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1157）
 
 ### 0.1 已达 100% 全绿 WPT 目录 / 专题（38 个，已通过目录不再重复测试）
 
@@ -72,8 +72,10 @@
 | `/css/css-grid/grid-model/` (55 全量) | **39/55 (101/162, 70.9%)** | 固有尺寸 / percentage gutter |
 | `/dom/nodes/` (247 非超时) | **172/247 (8,268/10,753, 69.6%)** | `DOMException` / `DocumentType` |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
-| `/css/css-typed-om/` (256 全量) | **241/256 (6,639/6,956, 94.1%)** | Phase 1156 补齐 10 项 CSS-wide 默认值、`order` 取整、`cx`/`cy`/`x`/`y`/`r`/`rx`/`ry` 单位转换、`shape-margin`/`grid-*` 负 `%` 钳制、`d`/`r`/`rx`/`ry`/`text-autospace`/`transition-duration`/`z-index` 校验与 `vertical-align` `CSSStyleValue`（+12 文件） |
+| `/css/css-typed-om/` (256 全量) | **253/256 (6,953/6,956, 98.8%)** | Phase 1157 修复 `simplifySumDto`、`vertical-align`、`fill-opacity`/`stroke-opacity`/`stroke-miterlimit`、`cx`/`cy`/`x`/`y`/`r`/`fill-rule`/`stroke-linecap`/`text-rendering`/`offset-path`（+12 文件，99.96% 子测全绿）；仅余 2 项 WPT 上游 `<position>` 缺失与 1 项渐变 reftest |
 | `/css/css-scrollbars/` (57 全量) | **41/57 (84/114, 71.9%)** | Phase 1156 摸底；余 16 项均因滚动条占位宽度未从布局尺寸扣减 |
+| `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157 摸底；仅余 4 项 `step-jump-*.html`（负 `calc(var(--at) * -1s)` 动画采样） |
+| `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

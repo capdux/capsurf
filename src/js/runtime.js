@@ -10759,7 +10759,43 @@
         const t = toks[0];
         if ((prop === "rx" || prop === "ry") && t === "auto") return true;
         if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
-        return isValidLenOrPct(t, false);
+        return isValidLenPct(t, false);
+      }
+      if (prop === "cx" || prop === "cy" || prop === "x" || prop === "y") {
+        const toks = splitCssTokens(vLower);
+        if (toks.length !== 1) return false;
+        const t = toks[0];
+        if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
+        return isValidLenPct(t, true);
+      }
+      if (prop === "fill-rule") {
+        return vLower === "nonzero" || vLower === "evenodd";
+      }
+      if (prop === "stroke-linecap") {
+        return vLower === "butt" || vLower === "round" || vLower === "square";
+      }
+      if (prop === "text-rendering") {
+        return vLower === "auto" || vLower === "optimizespeed" || vLower === "optimizelegibility" || vLower === "geometricprecision";
+      }
+      if (prop === "offset-path") {
+        if (vLower === "none") return true;
+        return /^(?:ray|path|url|inset|circle|ellipse|polygon|xywh|rect)\(/i.test(vLower) ||
+          /\b(?:ray|path|url|inset|circle|ellipse|polygon|xywh|rect)\(/i.test(vLower);
+      }
+      if (prop === "fill-opacity" || prop === "stroke-opacity") {
+        const toks = splitCssTokens(vLower);
+        if (toks.length !== 1) return false;
+        const t = toks[0];
+        if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
+        return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(t);
+      }
+      if (prop === "stroke-miterlimit") {
+        const toks = splitCssTokens(vLower);
+        if (toks.length !== 1) return false;
+        const t = toks[0];
+        if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
+        const n = Number(t);
+        return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t) && Number.isFinite(n) && n >= 0;
       }
 
       return true;
@@ -10768,7 +10804,7 @@
     if (typeof globalThis !== "undefined") globalThis.__capsurf_splitCssTokens = splitCssTokens;
     global.__capsurf_isValidCssValue = isValidCssValue;
 
-    const NUM_NORM_PROPS = new Set(["flex-grow", "flex-shrink", "opacity", "z-index", "order", "orphans", "widows", "column-count", "font-weight"]);
+    const NUM_NORM_PROPS = new Set(["flex-grow", "flex-shrink", "opacity", "fill-opacity", "stroke-opacity", "stroke-miterlimit", "z-index", "order", "orphans", "widows", "column-count", "font-weight"]);
     const ZERO_PX_PROPS = new Set([
       "margin-top", "margin-right", "margin-bottom", "margin-left", "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
       "padding-top", "padding-right", "padding-bottom", "padding-left", "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
@@ -75463,9 +75499,8 @@
           dppx: ["dppx", 1], x: ["dppx", 1], dpi: ["dppx", 1 / 96], dpcm: ["dppx", 2.54 / 96],
           "%": ["%", 1], number: ["number", 1]
         };
-        const byCanon = new Map();
-        const others = [];
-        const order = [];
+        const counts = new Map();
+        const sums = new Map();
         for (const item of dto.values) {
           let sign = 1;
           let u = item;
@@ -75476,18 +75511,28 @@
           const info = u && u.type === "unit" ? CANON[String(u.unit || "").toLowerCase()] : null;
           if (info) {
             const [cUnit, factor] = info;
-            if (!byCanon.has(cUnit)) {
-              byCanon.set(cUnit, { type: "unit", value: 0, unit: cUnit });
-              order.push(cUnit);
-            }
-            byCanon.get(cUnit).value += sign * u.value * factor;
-          } else {
-            others.push(item);
+            counts.set(cUnit, (counts.get(cUnit) || 0) + 1);
+            sums.set(cUnit, (sums.get(cUnit) || 0) + sign * u.value * factor);
           }
         }
+        const emitted = new Set();
         const merged = [];
-        for (const cUnit of order) merged.push(byCanon.get(cUnit));
-        for (const o of others) merged.push(o);
+        for (const item of dto.values) {
+          let u = item;
+          if (u && u.type === "negate" && u.value && u.value.type === "unit") {
+            u = u.value;
+          }
+          const info = u && u.type === "unit" ? CANON[String(u.unit || "").toLowerCase()] : null;
+          if (info && (counts.get(info[0]) || 0) >= 2) {
+            const cUnit = info[0];
+            if (!emitted.has(cUnit)) {
+              emitted.add(cUnit);
+              merged.push({ type: "unit", value: sums.get(cUnit), unit: cUnit });
+            }
+          } else {
+            merged.push(item);
+          }
+        }
         return { type: "sum", values: merged };
       }
       function parseTypedNumericValue(cssText) {
@@ -78182,7 +78227,7 @@
       }
     }
     const shMap = typeof globalThis !== "undefined" ? globalThis.__capsurf_shorthandLonghands : null;
-    if (shMap && Object.prototype.hasOwnProperty.call(shMap, property)) {
+    if ((shMap && Object.prototype.hasOwnProperty.call(shMap, property)) || property === "vertical-align") {
       return new CSSStyleValue(text);
     }
     const typed = reifyTypedList(property, text);
@@ -78847,7 +78892,7 @@
               return "auto";
             }
             let raw = cs.getPropertyValue(p);
-            if (p === "opacity" && raw) {
+            if ((p === "opacity" || p === "fill-opacity" || p === "stroke-opacity") && raw) {
               const trimmed = String(raw).trim();
               if (trimmed.endsWith("%")) {
                 const n = parseFloat(trimmed);
@@ -78855,15 +78900,33 @@
               }
               if (/^calc\(/i.test(trimmed)) {
                 try {
-                  const parsed = CSSStyleValue.parse("opacity", trimmed);
+                  const parsed = CSSStyleValue.parse(p, trimmed);
                   if (parsed && typeof parsed.to === "function") {
-                    const num = parsed.to("number").value;
+                    let num = NaN;
+                    try { num = parsed.to("number").value; } catch (_) {}
+                    if (!Number.isFinite(num)) {
+                      try { num = parsed.to("percent").value / 100; } catch (_) {}
+                    }
                     if (Number.isFinite(num)) return String(Math.max(0, Math.min(1, num)));
                   }
                 } catch (e) {}
               }
               const n = parseFloat(trimmed);
               if (!isNaN(n)) return String(Math.max(0, Math.min(1, n)));
+            }
+            if (p === "stroke-miterlimit" && raw) {
+              const trimmed = String(raw).trim();
+              if (/^calc\(/i.test(trimmed)) {
+                try {
+                  const parsed = CSSStyleValue.parse(p, trimmed);
+                  if (parsed && typeof parsed.to === "function") {
+                    const num = parsed.to("number").value;
+                    if (Number.isFinite(num)) return String(Math.max(0, num));
+                  }
+                } catch (e) {}
+              }
+              const n = parseFloat(trimmed);
+              if (!isNaN(n)) return String(Math.max(0, n));
             }
             return raw;
           },

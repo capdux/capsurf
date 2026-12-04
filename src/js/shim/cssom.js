@@ -5399,7 +5399,43 @@
       const t = toks[0];
       if ((prop === "rx" || prop === "ry") && t === "auto") return true;
       if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
-      return isValidLenOrPct(t, false);
+      return isValidLenPct(t, false);
+    }
+    if (prop === "cx" || prop === "cy" || prop === "x" || prop === "y") {
+      const toks = splitCssTokens(vLower);
+      if (toks.length !== 1) return false;
+      const t = toks[0];
+      if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
+      return isValidLenPct(t, true);
+    }
+    if (prop === "fill-rule") {
+      return vLower === "nonzero" || vLower === "evenodd";
+    }
+    if (prop === "stroke-linecap") {
+      return vLower === "butt" || vLower === "round" || vLower === "square";
+    }
+    if (prop === "text-rendering") {
+      return vLower === "auto" || vLower === "optimizespeed" || vLower === "optimizelegibility" || vLower === "geometricprecision";
+    }
+    if (prop === "offset-path") {
+      if (vLower === "none") return true;
+      return /^(?:ray|path|url|inset|circle|ellipse|polygon|xywh|rect)\(/i.test(vLower) ||
+        /\b(?:ray|path|url|inset|circle|ellipse|polygon|xywh|rect)\(/i.test(vLower);
+    }
+    if (prop === "fill-opacity" || prop === "stroke-opacity") {
+      const toks = splitCssTokens(vLower);
+      if (toks.length !== 1) return false;
+      const t = toks[0];
+      if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
+      return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(t);
+    }
+    if (prop === "stroke-miterlimit") {
+      const toks = splitCssTokens(vLower);
+      if (toks.length !== 1) return false;
+      const t = toks[0];
+      if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
+      const n = Number(t);
+      return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t) && Number.isFinite(n) && n >= 0;
     }
 
     return true;
@@ -5408,7 +5444,7 @@
   if (typeof globalThis !== "undefined") globalThis.__capsurf_splitCssTokens = splitCssTokens;
   global.__capsurf_isValidCssValue = isValidCssValue;
 
-  const NUM_NORM_PROPS = new Set(["flex-grow", "flex-shrink", "opacity", "z-index", "order", "orphans", "widows", "column-count", "font-weight"]);
+  const NUM_NORM_PROPS = new Set(["flex-grow", "flex-shrink", "opacity", "fill-opacity", "stroke-opacity", "stroke-miterlimit", "z-index", "order", "orphans", "widows", "column-count", "font-weight"]);
   const ZERO_PX_PROPS = new Set([
     "margin-top", "margin-right", "margin-bottom", "margin-left", "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
     "padding-top", "padding-right", "padding-bottom", "padding-left", "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
