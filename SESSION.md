@@ -9229,3 +9229,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/css/cascade.cp` + `src/layout/{layout,moli_adapter,taffy_driver}.cp`：继承 `width`/`height`/`min-*`/`max-*` 与动态 `effective_root_font_px`（`html { font-size: 100vw }` 正确传播给 `rem`）、`td_isAtIfcStart` 剥离 IFC 起始可折叠空白与兄弟间独立空格 `.Pre` 测量（`cpc brief` 全 0 违例，`test_css_counters_and_list_style.cp` **6/6 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-values/vh-` 从 `7/12` 升至 **9/12 PASS（+2）**；`/css/css-display/` 升至 **42/52 PASS（380/572）**，`display-contents-inline-001.html` **1/1 PASS**。
   - ReleaseFast 基准（95.2s 编译）：`grid-items` 173 项 **3.90s (101/173)**、`dom/events` 129 项 **9.39s (76/129)**、`css-color` 48 项 **17.4s (35/48, 3,221/3,821)**、`cssom` 121 项 **36.8s (108/121)**。
+
+- **[2026-12-05 Phase 1142]** `color-computed` 快路径加速（`named-color` **455/455 全过**, `hwb` 提速 **40%**）+ `vh-interpolate` 根因定位 + `grid-abspos`/`subgrid`/`white-space` 摸底：
+  - `src/js/shim/{window,cssom,element/element}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：新增 `tryNativeComputedProp("color")` 纯色快路径、`normalizeCssColor` 零解析快路径、扣除 `__capsurf_inlineStyleEpoch` 避免内联样式失效 `<style>`/`<link>` 缓存、提升 `KNOWN_COMPUTED_SHORTHAND_SET`/`ALIGN_FAST_PROPS` 到模块级（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 验收：`color-computed-named-color.html` 从 >30s 超时降至 Debug **27.6s (455/455, 100%)**、`color-computed-hwb.html` 提速 40% (`5.67s -> 3.39s`, `43/56`)、定位 `vh-interpolate-*.html` 系纯 CSS `@keyframes` + 负 `animation-delay` 无脚本 Reftest 需原生采样。
+  - ReleaseFast 摸底：`/css/css-text/white-space/` **3/3 (50/50, 100%, 496ms)**、`/css/css-grid/abspos/` **73/149 (49.0%, 2.75s)**、`/css/css-grid/subgrid/` **45/99 (45.5%, 1.09s)**。

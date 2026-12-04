@@ -14331,13 +14331,29 @@
       } else {
         const doc = el.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
         if (doc && doc.querySelectorAll) {
-          const styles = doc.querySelectorAll("style");
-          for (let i = 0; i < styles.length; i++) {
-            const txt = styles[i].textContent || "";
-            if (txt.includes("var(") || _ADV_COLOR_RE.test(txt) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(txt))) {
-              maybeAuthoredVar = true;
-              break;
+          const inlineOnly = (typeof globalThis !== "undefined" && globalThis.__capsurf_inlineStyleEpoch) || 0;
+          const treeDe = ((typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0) - inlineOnly;
+          const sheetCe = ((typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0) - inlineOnly;
+          let cache = doc._advColorStyleCache;
+          if (!cache || cache.treeDe !== treeDe || cache.sheetCe !== sheetCe) {
+            let hasAdv = false;
+            let hasCurrentColor = false;
+            const styles = doc.querySelectorAll("style");
+            for (let i = 0; i < styles.length; i++) {
+              const txt = styles[i].textContent || "";
+              if (txt.includes("var(") || _ADV_COLOR_RE.test(txt)) {
+                hasAdv = true;
+                break;
+              }
+              if (!hasCurrentColor && /\bcurrentcolor\b/i.test(txt)) {
+                hasCurrentColor = true;
+              }
             }
+            cache = { treeDe, sheetCe, hasAdv, hasCurrentColor };
+            doc._advColorStyleCache = cache;
+          }
+          if (cache.hasAdv || (isColorOnlyProp && cache.hasCurrentColor)) {
+            maybeAuthoredVar = true;
           }
         }
       }
@@ -14370,7 +14386,11 @@
     return val;
   }
   global.__capsurf_normalizeSingleColor = normalizeSingleColor;
-  if (typeof globalThis !== "undefined") globalThis.__capsurf_normalizeSingleColor = normalizeSingleColor;
+  global.__capsurf_normalizeCssColor = normalizeCssColor;
+  if (typeof globalThis !== "undefined") {
+    globalThis.__capsurf_normalizeSingleColor = normalizeSingleColor;
+    globalThis.__capsurf_normalizeCssColor = normalizeCssColor;
+  }
 
   function evalComputedLengthExprPx(expr, fontPx, rootPx) {
     let s = String(expr || "").trim().toLowerCase();
@@ -15810,6 +15830,7 @@
 
   function normalizeCssColor(val) {
     if (!val || typeof val !== "string") return val;
+    if (/^rgb\(\d+, \d+, \d+\)$/.test(val) || /^rgba\(\d+, \d+, \d+, (?:0(?:\.\d+)?|1)\)$/.test(val)) return val;
     let trimmed = val.trim();
     if (trimmed.indexOf("/*") !== -1) trimmed = trimmed.replace(/\/\*[\s\S]*?\*\//g, " ").trim();
     if (trimmed.indexOf("\\") !== -1) {
@@ -15872,7 +15893,11 @@
     return res;
   }
   global.__capsurf_normalizeSingleColor = normalizeSingleColor;
-  if (typeof globalThis !== "undefined") globalThis.__capsurf_normalizeSingleColor = normalizeSingleColor;
+  global.__capsurf_normalizeCssColor = normalizeCssColor;
+  if (typeof globalThis !== "undefined") {
+    globalThis.__capsurf_normalizeSingleColor = normalizeSingleColor;
+    globalThis.__capsurf_normalizeCssColor = normalizeCssColor;
+  }
 
   function evalComputedLengthExprPx(expr, fontPx, rootPx) {
     let s = String(expr || "").trim().toLowerCase();
@@ -16427,7 +16452,8 @@
     }
     const doc = element.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
     if (!doc || typeof doc.querySelectorAll !== "function") return overrides;
-    const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
+    const inlineOnly = (typeof globalThis !== "undefined" && globalThis.__capsurf_inlineStyleEpoch) || 0;
+    const curDomEpoch = ((typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0) - inlineOnly;
     if (doc._noLinkCacheEpoch === curDomEpoch) return overrides;
     const links = doc.querySelectorAll("link");
     if (!links || links.length === 0) {
@@ -16711,7 +16737,11 @@
             let val = target.getPropertyValue ? target.getPropertyValue("color") : target[prop];
             val = resolveWithCascadeIfNeeded(element, "color", val || "");
             if (val) {
-              const parentEl = element && element.parentElement;
+              if (/^rgb\(\d+, \d+, \d+\)$/.test(val) || /^rgba\(\d+, \d+, \d+, (?:0(?:\.\d+)?|1)\)$/.test(val)) {
+                return val;
+              }
+              const needsParentCol = /\bcurrentcolor\b|\bfrom\s+|contrast-color\(/i.test(val);
+              const parentEl = needsParentCol && element && element.parentElement;
               const parentCol = (parentEl && typeof getComputedStyle === "function") ? getComputedStyle(parentEl).color : "rgb(0, 0, 0)";
               val = normalizePropColors("color", val, parentCol);
             }

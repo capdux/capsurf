@@ -1779,6 +1779,9 @@ function installElementExtensions(proto) {
     if (typeof globalThis !== "undefined") {
       globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
       globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+      if (key.toLowerCase() === "style") {
+        globalThis.__capsurf_inlineStyleEpoch = (globalThis.__capsurf_inlineStyleEpoch || 0) + 1;
+      }
     }
     if (key.toLowerCase() === "async") {
       if (typeof globalThis !== "undefined" && globalThis.__capsurf_clearScriptForceAsync) {
@@ -1939,6 +1942,9 @@ function installElementExtensions(proto) {
     if (typeof globalThis !== "undefined") {
       globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
       globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+      if (remKey === "style") {
+        globalThis.__capsurf_inlineStyleEpoch = (globalThis.__capsurf_inlineStyleEpoch || 0) + 1;
+      }
     }
     if (this._attributesMap) {
       this._attributesMap._sync();

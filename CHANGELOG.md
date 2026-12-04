@@ -5628,3 +5628,7 @@
 ## [Phase 1141] 纯 CP 继承宽高/root_font_px 与 IFC 空白 (vh- 9/12, display 42/52) + Release 五大池基准
 - `src/css/cascade.cp`, `src/layout/{layout,moli_adapter,taffy_driver}.cp`: 继承宽高/`effective_root_font_px` 与 `td_isAtIfcStart` 起始空白剥离（`vh-` **9/12 (+2)**、`css-display` **42/52**）。
 - ReleaseFast 五大池基准：`grid-items` 3.90s、`dom/events` 9.39s、`css-color` 17.4s、`cssom` 36.8s。
+
+## [Phase 1142] color-computed 快路径 (named-color 455/455) + grid-abspos/subgrid/white-space 摸底
+- `src/js/shim/{window,cssom,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `color` 纯色快路径与 `__capsurf_inlineStyleEpoch` 缓存隔离（`color-computed-named-color` **455/455**, `hwb` 提速 **40%**）。
+- ReleaseFast 摸底：`/css/css-text/white-space/` **3/3 (50/50, 100%)**、`/css/css-grid/abspos/` **73/149**、`/css/css-grid/subgrid/` **45/99**。

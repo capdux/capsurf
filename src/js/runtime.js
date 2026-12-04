@@ -19649,13 +19649,29 @@
         } else {
           const doc = el.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
           if (doc && doc.querySelectorAll) {
-            const styles = doc.querySelectorAll("style");
-            for (let i = 0; i < styles.length; i++) {
-              const txt = styles[i].textContent || "";
-              if (txt.includes("var(") || _ADV_COLOR_RE.test(txt) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(txt))) {
-                maybeAuthoredVar = true;
-                break;
+            const inlineOnly = (typeof globalThis !== "undefined" && globalThis.__capsurf_inlineStyleEpoch) || 0;
+            const treeDe = ((typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0) - inlineOnly;
+            const sheetCe = ((typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0) - inlineOnly;
+            let cache = doc._advColorStyleCache;
+            if (!cache || cache.treeDe !== treeDe || cache.sheetCe !== sheetCe) {
+              let hasAdv = false;
+              let hasCurrentColor = false;
+              const styles = doc.querySelectorAll("style");
+              for (let i = 0; i < styles.length; i++) {
+                const txt = styles[i].textContent || "";
+                if (txt.includes("var(") || _ADV_COLOR_RE.test(txt)) {
+                  hasAdv = true;
+                  break;
+                }
+                if (!hasCurrentColor && /\bcurrentcolor\b/i.test(txt)) {
+                  hasCurrentColor = true;
+                }
               }
+              cache = { treeDe, sheetCe, hasAdv, hasCurrentColor };
+              doc._advColorStyleCache = cache;
+            }
+            if (cache.hasAdv || (isColorOnlyProp && cache.hasCurrentColor)) {
+              maybeAuthoredVar = true;
             }
           }
         }
@@ -19688,7 +19704,11 @@
       return val;
     }
     global.__capsurf_normalizeSingleColor = normalizeSingleColor;
-    if (typeof globalThis !== "undefined") globalThis.__capsurf_normalizeSingleColor = normalizeSingleColor;
+    global.__capsurf_normalizeCssColor = normalizeCssColor;
+    if (typeof globalThis !== "undefined") {
+      globalThis.__capsurf_normalizeSingleColor = normalizeSingleColor;
+      globalThis.__capsurf_normalizeCssColor = normalizeCssColor;
+    }
 
     function evalComputedLengthExprPx(expr, fontPx, rootPx) {
       let s = String(expr || "").trim().toLowerCase();
@@ -21128,6 +21148,7 @@
 
     function normalizeCssColor(val) {
       if (!val || typeof val !== "string") return val;
+      if (/^rgb\(\d+, \d+, \d+\)$/.test(val) || /^rgba\(\d+, \d+, \d+, (?:0(?:\.\d+)?|1)\)$/.test(val)) return val;
       let trimmed = val.trim();
       if (trimmed.indexOf("/*") !== -1) trimmed = trimmed.replace(/\/\*[\s\S]*?\*\//g, " ").trim();
       if (trimmed.indexOf("\\") !== -1) {
@@ -21190,7 +21211,11 @@
       return res;
     }
     global.__capsurf_normalizeSingleColor = normalizeSingleColor;
-    if (typeof globalThis !== "undefined") globalThis.__capsurf_normalizeSingleColor = normalizeSingleColor;
+    global.__capsurf_normalizeCssColor = normalizeCssColor;
+    if (typeof globalThis !== "undefined") {
+      globalThis.__capsurf_normalizeSingleColor = normalizeSingleColor;
+      globalThis.__capsurf_normalizeCssColor = normalizeCssColor;
+    }
 
     function evalComputedLengthExprPx(expr, fontPx, rootPx) {
       let s = String(expr || "").trim().toLowerCase();
@@ -21745,7 +21770,8 @@
       }
       const doc = element.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
       if (!doc || typeof doc.querySelectorAll !== "function") return overrides;
-      const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
+      const inlineOnly = (typeof globalThis !== "undefined" && globalThis.__capsurf_inlineStyleEpoch) || 0;
+      const curDomEpoch = ((typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0) - inlineOnly;
       if (doc._noLinkCacheEpoch === curDomEpoch) return overrides;
       const links = doc.querySelectorAll("link");
       if (!links || links.length === 0) {
@@ -22029,7 +22055,11 @@
               let val = target.getPropertyValue ? target.getPropertyValue("color") : target[prop];
               val = resolveWithCascadeIfNeeded(element, "color", val || "");
               if (val) {
-                const parentEl = element && element.parentElement;
+                if (/^rgb\(\d+, \d+, \d+\)$/.test(val) || /^rgba\(\d+, \d+, \d+, (?:0(?:\.\d+)?|1)\)$/.test(val)) {
+                  return val;
+                }
+                const needsParentCol = /\bcurrentcolor\b|\bfrom\s+|contrast-color\(/i.test(val);
+                const parentEl = needsParentCol && element && element.parentElement;
                 const parentCol = (parentEl && typeof getComputedStyle === "function") ? getComputedStyle(parentEl).color : "rgb(0, 0, 0)";
                 val = normalizePropColors("color", val, parentCol);
               }
@@ -29212,6 +29242,9 @@
       if (typeof globalThis !== "undefined") {
         globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
         globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+        if (key.toLowerCase() === "style") {
+          globalThis.__capsurf_inlineStyleEpoch = (globalThis.__capsurf_inlineStyleEpoch || 0) + 1;
+        }
       }
       if (key.toLowerCase() === "async") {
         if (typeof globalThis !== "undefined" && globalThis.__capsurf_clearScriptForceAsync) {
@@ -29372,6 +29405,9 @@
       if (typeof globalThis !== "undefined") {
         globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
         globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+        if (remKey === "style") {
+          globalThis.__capsurf_inlineStyleEpoch = (globalThis.__capsurf_inlineStyleEpoch || 0) + 1;
+        }
       }
       if (this._attributesMap) {
         this._attributesMap._sync();
@@ -73812,6 +73848,26 @@
       }
     }
 
+    const KNOWN_COMPUTED_SHORTHAND_SET = new Set([
+      "margin", "padding", "border-width", "border-style", "border-color", "border-radius",
+      "border-top-radius", "border-bottom-radius", "border-left-radius", "border-right-radius",
+      "border-block-start-radius", "border-block-end-radius", "border-inline-start-radius", "border-inline-end-radius",
+      "gap", "grid-gap", "grid-row-gap", "grid-column-gap", "grid-row", "grid-column", "grid-area", "mask",
+      "outline", "contain-intrinsic-size", "scroll-margin", "scroll-padding",
+      "scroll-margin-block", "scroll-margin-inline", "scroll-padding-block", "scroll-padding-inline",
+      "inset", "inset-block", "inset-inline", "margin-block", "margin-inline", "padding-block", "padding-inline",
+      "border-block-width", "border-block-style", "border-block-color",
+      "border-inline-width", "border-inline-style", "border-inline-color",
+      "border-top", "border-right", "border-bottom", "border-left",
+      "border-block-start", "border-block-end", "border-inline-start", "border-inline-end",
+      "border-block", "border-inline",
+      "place-content", "place-items", "place-self", "flex-flow", "background-position", "flex",
+      "animation", "transition", "white-space", "text-spacing", "text-wrap", "overflow",
+      "font", "font-variant", "animation-range", "text-decoration", "text-emphasis", "list-style",
+      "column-rule", "row-rule", "rule", "columns", "container", "position-try"
+    ]);
+    const ALIGN_FAST_PROPS = new Set(["align-content", "align-items", "align-self", "justify-content", "justify-items", "justify-self"]);
+
     function getComputedStyle(element, pseudoElt) {
       if (!element || typeof element !== "object") {
         throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
@@ -73939,12 +73995,14 @@
         if (liveDoc) {
           if (liveDoc.adoptedStyleSheets && liveDoc.adoptedStyleSheets.length > 0) return null;
           if (liveDoc._hasDetachedStyleOrLink) return null;
-          const ce = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
-          const de = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
+          const inlineOnly = (typeof globalThis !== "undefined" && globalThis.__capsurf_inlineStyleEpoch) || 0;
+          const ce = ((typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0) - inlineOnly;
+          const de = ((typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0) - inlineOnly;
           if (!liveDoc._layerCheckCache || liveDoc._layerCheckCache.ce !== ce || liveDoc._layerCheckCache.de !== de) {
             let hasLayer = false;
             let hasAnimOrTransCss = false;
             let hasDataLink = false;
+            let hasImportantColor = false;
             const sns = getStyleNodesForElement(element);
             for (let si = 0; si < sns.length; si++) {
               const sn = sns[si];
@@ -73960,13 +74018,41 @@
               if (!hasAnimOrTransCss && (txt.indexOf("animation") !== -1 || txt.indexOf("transition") !== -1 || txt.indexOf("keyframes") !== -1)) {
                 hasAnimOrTransCss = true;
               }
-              if (hasLayer && hasAnimOrTransCss && hasDataLink) break;
+              if (!hasImportantColor && txt.indexOf("!important") !== -1 && txt.indexOf("color") !== -1) {
+                hasImportantColor = true;
+              }
+              if (hasLayer && hasAnimOrTransCss && hasDataLink && hasImportantColor) break;
             }
-            liveDoc._layerCheckCache = { ce, de, hasLayer, hasAnimOrTransCss, hasDataLink };
+            liveDoc._layerCheckCache = { ce, de, hasLayer, hasAnimOrTransCss, hasDataLink, hasImportantColor };
           }
           if (liveDoc._layerCheckCache.hasLayer || liveDoc._layerCheckCache.hasAnimOrTransCss || liveDoc._layerCheckCache.hasDataLink) return null;
         }
         const kebabProp = propName.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+        if (kebabProp === "color" && animStyleAttr && (!liveDoc || !liveDoc._layerCheckCache || !liveDoc._layerCheckCache.hasImportantColor) &&
+            typeof globalThis.__capsurf_normalizeCssColor === "function") {
+          let lastInlineColor = null;
+          const inlineColorRe = /(?:^|;)\s*color\s*:\s*([^;]+)/gi;
+          let icm;
+          while ((icm = inlineColorRe.exec(animStyleAttr)) !== null) {
+            lastInlineColor = icm[1].trim();
+          }
+          if (lastInlineColor) {
+            const cleanCol = lastInlineColor.replace(/\s*!\s*important\s*$/i, "").trim();
+            const lowCol = cleanCol.toLowerCase();
+            if (cleanCol &&
+                lowCol !== "inherit" && lowCol !== "initial" && lowCol !== "unset" &&
+                lowCol !== "revert" && lowCol !== "revert-layer" && lowCol !== "currentcolor" &&
+                lowCol.indexOf("var(") === -1 && lowCol.indexOf("env(") === -1 &&
+                lowCol.indexOf("currentcolor") === -1 && lowCol.indexOf("from ") === -1 &&
+                lowCol.indexOf("color-mix(") === -1 && lowCol.indexOf("contrast-color(") === -1 &&
+                lowCol.indexOf("light-dark(") === -1 && lowCol.indexOf("none") === -1) {
+              const normCol = globalThis.__capsurf_normalizeCssColor(cleanCol);
+              if (typeof normCol === "string" && (/^(?:rgba?|color|lab|lch|oklab|oklch)\(/i.test(normCol))) {
+                return normCol;
+              }
+            }
+          }
+        }
         if (kebabProp === "flex-grow" || kebabProp === "flex-shrink" ||
             kebabProp === "grid-template-columns" || kebabProp === "grid-template-rows" ||
             kebabProp === "background-image" || kebabProp === "cursor" ||
@@ -74059,24 +74145,6 @@
         }
         return res;
       }
-      const KNOWN_COMPUTED_SHORTHAND_SET = new Set([
-        "margin", "padding", "border-width", "border-style", "border-color", "border-radius",
-        "border-top-radius", "border-bottom-radius", "border-left-radius", "border-right-radius",
-        "border-block-start-radius", "border-block-end-radius", "border-inline-start-radius", "border-inline-end-radius",
-        "gap", "grid-gap", "grid-row-gap", "grid-column-gap", "grid-row", "grid-column", "grid-area", "mask",
-        "outline", "contain-intrinsic-size", "scroll-margin", "scroll-padding",
-        "scroll-margin-block", "scroll-margin-inline", "scroll-padding-block", "scroll-padding-inline",
-        "inset", "inset-block", "inset-inline", "margin-block", "margin-inline", "padding-block", "padding-inline",
-        "border-block-width", "border-block-style", "border-block-color",
-        "border-inline-width", "border-inline-style", "border-inline-color",
-        "border-top", "border-right", "border-bottom", "border-left",
-        "border-block-start", "border-block-end", "border-inline-start", "border-inline-end",
-        "border-block", "border-inline",
-        "place-content", "place-items", "place-self", "flex-flow", "background-position", "flex",
-        "animation", "transition", "white-space", "text-spacing", "text-wrap", "overflow",
-        "font", "font-variant", "animation-range", "text-decoration", "text-emphasis", "list-style",
-        "column-rule", "row-rule", "rule", "columns", "container", "position-try"
-      ]);
       function ensureLiveComputed() {
         const curStyleAttr = (element && typeof element.getAttribute === "function") ? (element.getAttribute("style") || "") : "";
         const curActiveEl = liveDoc ? liveDoc.activeElement : null;
@@ -74540,7 +74608,6 @@
         return "";
       }
 
-      const ALIGN_FAST_PROPS = new Set(["align-content", "align-items", "align-self", "justify-content", "justify-items", "justify-self"]);
       function tryFastAlignComputed(pLow) {
         if (!ALIGN_FAST_PROPS.has(pLow)) return null;
         if (!element || element.nodeType !== 1) return null;
