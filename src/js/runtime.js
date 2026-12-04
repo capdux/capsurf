@@ -20728,18 +20728,17 @@
           clone._qname = qname;
           clone._viaNS = viaNS;
           clone._localNameOverride = this._localNameOverride !== undefined ? this._localNameOverride : (viaNS ? clone._localNameOverride : qname);
-          clone._tagNameOverride = qname;
           try {
             Object.defineProperty(clone, "namespaceURI", { value: ns, writable: true, configurable: true, enumerable: true });
-          } catch (_) {}
-          try {
-            Object.defineProperty(clone, "tagName", { value: qname, writable: false, configurable: true, enumerable: true });
           } catch (_) {}
         }
       } else {
         clone = (doc && typeof nativeCreate === "function")
           ? nativeCreate.call(doc, tag)
           : ((typeof document !== "undefined" && document.createElement) ? document.createElement(tag) : null);
+        if (clone) {
+          clone._qname = this._qname || tag;
+        }
       }
       if (!clone) return this;
       if (isXmlOwned) clone._xmlOwned = true;
@@ -26362,15 +26361,47 @@
 
     const origTagNameDesc = Object.getOwnPropertyDescriptor(proto, "tagName");
     const origTagNameGet = origTagNameDesc && origTagNameDesc.get;
-    if (origTagNameGet) {
-      Object.defineProperty(proto, "tagName", {
-        get: function () {
-          if (this._tagNameOverride !== undefined) return this._tagNameOverride;
-          return origTagNameGet.call(this);
-        },
-        configurable: true,
+    function asciiUpperTag(str) {
+      return String(str).replace(/[a-z]/g, function (c) {
+        return String.fromCharCode(c.charCodeAt(0) - 32);
       });
     }
+    function isHtmlDocNode(doc) {
+      if (!doc) return true;
+      if (doc._isHtml !== undefined) return Boolean(doc._isHtml);
+      if (doc.contentType !== undefined) return doc.contentType === "text/html";
+      if (doc._contentType !== undefined) return doc._contentType === "text/html";
+      return true;
+    }
+    Object.defineProperty(proto, "tagName", {
+      get: function () {
+        let qname;
+        if (this._qname !== undefined) {
+          qname = String(this._qname);
+        } else if (this._localNameOverride !== undefined) {
+          qname = this._prefix ? (String(this._prefix) + ":" + String(this._localNameOverride)) : String(this._localNameOverride);
+        } else if (this._tagNameOverride !== undefined) {
+          qname = String(this._tagNameOverride);
+        } else if (origTagNameGet) {
+          qname = origTagNameGet.call(this);
+        } else {
+          qname = "";
+        }
+        if (!qname) return qname || "";
+        const ns = this._namespaceURI !== undefined ? this._namespaceURI : this.namespaceURI;
+        const htmlDoc = isHtmlDocNode(this.ownerDocument);
+        if (htmlDoc && ns === "http://www.w3.org/1999/xhtml") {
+          return asciiUpperTag(qname);
+        }
+        if (!htmlDoc && ns === "http://www.w3.org/1999/xhtml" && this._qname === undefined && this._localNameOverride === undefined && this._tagNameOverride === undefined) {
+          return qname.replace(/[A-Z]/g, function (c) {
+            return String.fromCharCode(c.charCodeAt(0) + 32);
+          });
+        }
+        return qname;
+      },
+      configurable: true,
+    });
 
     Object.defineProperty(proto, "nodeName", {
       get: function () {
@@ -26414,7 +26445,16 @@
         }
         let curr = this;
         while (curr) {
-          const tag = String(curr.tagName || "").toLowerCase();
+          const rawCurrTag = curr._qname !== undefined
+            ? curr._qname
+            : (curr._localNameOverride !== undefined
+              ? curr._localNameOverride
+              : (curr._tagNameOverride !== undefined
+                ? curr._tagNameOverride
+                : (Object.prototype.hasOwnProperty.call(curr, "tagName")
+                  ? curr.tagName
+                  : (origTagNameGet ? origTagNameGet.call(curr) : ""))));
+          const tag = String(rawCurrTag || "").toLowerCase();
           if (curr !== this && tag === "foreignobject") break;
           if (tag === "svg") return "http://www.w3.org/2000/svg";
           if (tag === "math") return "http://www.w3.org/1998/Math/MathML";
@@ -27930,7 +27970,10 @@
     };
     markNative(proto.matches, "matches");
     proto.webkitMatchesSelector = function (selector) {
-      return this.matches(selector);
+      if (arguments.length === 0) {
+        throw new TypeError("Failed to execute 'webkitMatchesSelector' on 'Element': 1 argument required, but only 0 present.");
+      }
+      return this.matches(String(selector));
     };
     markNative(proto.webkitMatchesSelector, "webkitMatchesSelector");
 
@@ -46660,7 +46703,7 @@
     if (isHtml) {
       this.localName = rawName.toLowerCase();
       this.prefix = null;
-      this.tagName = rawName.toUpperCase();
+      this._qname = this.localName;
       this.namespaceURI = namespaceURI !== undefined ? namespaceURI : "http://www.w3.org/1999/xhtml";
     } else {
       if (colonIdx !== -1) {
@@ -46670,10 +46713,9 @@
         this.prefix = null;
         this.localName = rawName;
       }
-      this.tagName = rawName;
+      this._qname = rawName;
       this.namespaceURI = namespaceURI !== undefined ? (namespaceURI || null) : null;
     }
-    this.nodeName = this.tagName;
     this.ownerDocument = ownerDoc || null;
     this.parentNode = null;
     this._attrs = new Map();
@@ -46682,6 +46724,25 @@
     this._children = [];
     registerParsedNode(this);
   }
+
+  Object.defineProperty(ParsedElement.prototype, "tagName", {
+    get: function () {
+      const qname = this._qname !== undefined ? String(this._qname) : (this.prefix ? (this.prefix + ":" + this.localName) : (this.localName || ""));
+      const isHtml = !this.ownerDocument || (this.ownerDocument._isHtml !== undefined ? Boolean(this.ownerDocument._isHtml) : (!this.ownerDocument.contentType || this.ownerDocument.contentType === "text/html"));
+      if (isHtml && this.namespaceURI === "http://www.w3.org/1999/xhtml") {
+        return qname.replace(/[a-z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 32); });
+      }
+      return qname;
+    },
+    configurable: true,
+  });
+
+  Object.defineProperty(ParsedElement.prototype, "nodeName", {
+    get: function () {
+      return this.tagName;
+    },
+    configurable: true,
+  });
 
   ParsedElement.prototype.getAttribute = function (name) {
     const isHtml = !this.ownerDocument || this.ownerDocument.contentType === "text/html";
@@ -47468,8 +47529,8 @@
 
   ParsedElement.prototype.cloneNode = function (deep) {
     const doc = this.ownerDocument || null;
-    const clone = new ParsedElement(this.localName || this.tagName, doc);
-    clone.namespaceURI = this.namespaceURI;
+    const qname = this._qname !== undefined ? this._qname : (this.prefix ? (this.prefix + ":" + this.localName) : (this.localName || this.tagName));
+    const clone = new ParsedElement(qname, doc, this.namespaceURI);
     const attrNames = this.getAttributeNames ? this.getAttributeNames() : [];
     for (let i = 0; i < attrNames.length; i++) {
       clone.setAttribute(attrNames[i], this.getAttribute(attrNames[i]));
@@ -81494,18 +81555,10 @@
                   enumerable: true,
                 });
               } catch (_) {}
-              const upperTag = String(tagName).replace(/[a-z]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 32));
-              if (el.tagName !== upperTag) {
-                el._tagNameOverride = upperTag;
-                try {
-                  Object.defineProperty(el, "tagName", {
-                    value: upperTag,
-                    writable: false,
-                    configurable: true,
-                    enumerable: true,
-                  });
-                } catch (_) {}
-              }
+              const lowerTag = String(tagName).replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+              el._qname = lowerTag;
+              el._localNameOverride = lowerTag;
+              el._prefix = null;
             } else {
               el._namespaceURI = null;
               try {
@@ -81517,20 +81570,9 @@
                 });
               } catch (_) {}
               const rawTag = String(tagName);
-              if (el.tagName !== rawTag) {
-                el._tagNameOverride = rawTag;
-                try {
-                  Object.defineProperty(el, "tagName", {
-                    value: rawTag,
-                    writable: false,
-                    configurable: true,
-                    enumerable: true,
-                  });
-                } catch (_) {}
-              }
-              if (el.localName !== rawTag) {
-                el._localNameOverride = rawTag;
-              }
+              el._qname = rawTag;
+              el._localNameOverride = rawTag;
+              el._prefix = null;
             }
             el = upgradeElement(el);
           }
@@ -81567,18 +81609,10 @@
                   enumerable: true,
                 });
               } catch (_) {}
-              const upperTag = rawTag.replace(/[a-z]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 32));
-              if (el.tagName !== upperTag) {
-                el._tagNameOverride = upperTag;
-                try {
-                  Object.defineProperty(el, "tagName", {
-                    value: upperTag,
-                    writable: false,
-                    configurable: true,
-                    enumerable: true,
-                  });
-                } catch (_) {}
-              }
+              const lowerTag = rawTag.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+              el._qname = lowerTag;
+              el._localNameOverride = lowerTag;
+              el._prefix = null;
             } else {
               const HTML_NS = "http://www.w3.org/1999/xhtml";
               const xmlNs = (this && this._createElementNs === HTML_NS) ? HTML_NS : null;
@@ -81588,19 +81622,10 @@
               el._viaNS = false;
               el._xmlOwned = true;
               el._localNameOverride = rawTag;
-              el._tagNameOverride = rawTag;
               try {
                 Object.defineProperty(el, "namespaceURI", {
                   value: xmlNs,
                   writable: true,
-                  configurable: true,
-                  enumerable: true,
-                });
-              } catch (_) {}
-              try {
-                Object.defineProperty(el, "tagName", {
-                  value: rawTag,
-                  writable: false,
                   configurable: true,
                   enumerable: true,
                 });
@@ -81953,17 +81978,6 @@
             });
           } catch (e) {
             try { el.namespaceURI = nsVal; } catch (e2) {}
-          }
-          if (el.tagName !== desiredTagName) {
-            el._tagNameOverride = desiredTagName;
-            try {
-              Object.defineProperty(el, "tagName", {
-                value: desiredTagName,
-                writable: false,
-                configurable: true,
-                enumerable: true,
-              });
-            } catch (_) {}
           }
           if (!isHtmlNs || localVal !== localVal.toLowerCase()) {
             upgradedElementsSet.delete(el);
@@ -83766,15 +83780,6 @@
                         rootEl._viaNS = true;
                         rootEl._namespaceURI = HTML_NS;
                         rootEl._qname = qn;
-                        rootEl._tagNameOverride = qn;
-                        try {
-                          Object.defineProperty(rootEl, "tagName", {
-                            value: qn,
-                            writable: false,
-                            configurable: true,
-                            enumerable: true,
-                          });
-                        } catch (e) {}
                       }
                       if (typeof doc.appendChild === "function") {
                         try { doc.appendChild(rootEl); } catch (e) {}

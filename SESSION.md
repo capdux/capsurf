@@ -8985,3 +8985,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-04 Phase 1094]** `css-display`/`css-color` 提分 + `iframe` 本地 fixture & `contentType`（`dom/nodes` **27/60 PASS, 541/2158 子测**）：
   - `src/js/shim/cssom.js` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补全 19 个 CSS Color 4 系统颜色、相对颜色语法通道校验与非 MathML 元素 `display: math` 回退；`/css/css-display/` **38/52 PASS**（`display-math-on-non-mathml-elements` 10/10）、`/css/css-color/` **32/56 PASS**（`2078/3821` 子测，+94）。
   - `src/eval/wpt_native_runner.cp`：补齐 `baseURI`、`__capsurf_native_load_fixture` 本地 `iframe` HTML/XML fixture 加载与 `contentType` 扩展名映射（`test_wpt_native_runner.cp` **10/10 PASS**）；`prev_fail_dom_nodes` 从 **21/60 -> 27/60 PASS**（子测 `247/958 -> 541/2158`，6.82s）。
+
+- **[2026-12-04 Phase 1095]** `assert_array_approx_equals` + `Element.tagName` 跨文档大小写同步（`Element-tagName.html` **PASS**, `dom/nodes` **28/60 PASS**）：
+  - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：补齐 `assert_array_approx_equals` 与 `javascript:` URI `contentType` 识别（`test_wpt_native_runner.cp` **10/10 PASS**）。
+  - `src/js/shim/{element/element,index,node-base,parser}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`Element.tagName` / `nodeName` 依据 `ownerDocument` 动态决定大小写，补全 `webkitMatchesSelector` 零参/WebIDL 字符串转换（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`Element-tagName.html` **PASS**，`prev_fail_dom_nodes` 从 `27/60 -> 28/60 PASS`（`546/2158` 子测，9.43s）。

@@ -1298,18 +1298,10 @@ function installShim(global) {
                 enumerable: true,
               });
             } catch (_) {}
-            const upperTag = String(tagName).replace(/[a-z]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 32));
-            if (el.tagName !== upperTag) {
-              el._tagNameOverride = upperTag;
-              try {
-                Object.defineProperty(el, "tagName", {
-                  value: upperTag,
-                  writable: false,
-                  configurable: true,
-                  enumerable: true,
-                });
-              } catch (_) {}
-            }
+            const lowerTag = String(tagName).replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+            el._qname = lowerTag;
+            el._localNameOverride = lowerTag;
+            el._prefix = null;
           } else {
             el._namespaceURI = null;
             try {
@@ -1321,20 +1313,9 @@ function installShim(global) {
               });
             } catch (_) {}
             const rawTag = String(tagName);
-            if (el.tagName !== rawTag) {
-              el._tagNameOverride = rawTag;
-              try {
-                Object.defineProperty(el, "tagName", {
-                  value: rawTag,
-                  writable: false,
-                  configurable: true,
-                  enumerable: true,
-                });
-              } catch (_) {}
-            }
-            if (el.localName !== rawTag) {
-              el._localNameOverride = rawTag;
-            }
+            el._qname = rawTag;
+            el._localNameOverride = rawTag;
+            el._prefix = null;
           }
           el = upgradeElement(el);
         }
@@ -1371,18 +1352,10 @@ function installShim(global) {
                 enumerable: true,
               });
             } catch (_) {}
-            const upperTag = rawTag.replace(/[a-z]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 32));
-            if (el.tagName !== upperTag) {
-              el._tagNameOverride = upperTag;
-              try {
-                Object.defineProperty(el, "tagName", {
-                  value: upperTag,
-                  writable: false,
-                  configurable: true,
-                  enumerable: true,
-                });
-              } catch (_) {}
-            }
+            const lowerTag = rawTag.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+            el._qname = lowerTag;
+            el._localNameOverride = lowerTag;
+            el._prefix = null;
           } else {
             const HTML_NS = "http://www.w3.org/1999/xhtml";
             const xmlNs = (this && this._createElementNs === HTML_NS) ? HTML_NS : null;
@@ -1392,19 +1365,10 @@ function installShim(global) {
             el._viaNS = false;
             el._xmlOwned = true;
             el._localNameOverride = rawTag;
-            el._tagNameOverride = rawTag;
             try {
               Object.defineProperty(el, "namespaceURI", {
                 value: xmlNs,
                 writable: true,
-                configurable: true,
-                enumerable: true,
-              });
-            } catch (_) {}
-            try {
-              Object.defineProperty(el, "tagName", {
-                value: rawTag,
-                writable: false,
                 configurable: true,
                 enumerable: true,
               });
@@ -1757,17 +1721,6 @@ function installShim(global) {
           });
         } catch (e) {
           try { el.namespaceURI = nsVal; } catch (e2) {}
-        }
-        if (el.tagName !== desiredTagName) {
-          el._tagNameOverride = desiredTagName;
-          try {
-            Object.defineProperty(el, "tagName", {
-              value: desiredTagName,
-              writable: false,
-              configurable: true,
-              enumerable: true,
-            });
-          } catch (_) {}
         }
         if (!isHtmlNs || localVal !== localVal.toLowerCase()) {
           upgradedElementsSet.delete(el);
@@ -3570,15 +3523,6 @@ function installShim(global) {
                       rootEl._viaNS = true;
                       rootEl._namespaceURI = HTML_NS;
                       rootEl._qname = qn;
-                      rootEl._tagNameOverride = qn;
-                      try {
-                        Object.defineProperty(rootEl, "tagName", {
-                          value: qn,
-                          writable: false,
-                          configurable: true,
-                          enumerable: true,
-                        });
-                      } catch (e) {}
                     }
                     if (typeof doc.appendChild === "function") {
                       try { doc.appendChild(rootEl); } catch (e) {}

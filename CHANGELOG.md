@@ -5440,3 +5440,7 @@
 ## [Phase 1094] css-display(38/52) + css-color(32/56) + iframe fixture/contentType (dom/nodes 27/60, +294 子测)
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全系统颜色/相对颜色校验与 `display: math` 回退，`/css/css-color/` +94 子测。
 - `src/eval/wpt_native_runner.cp`: 补齐 `baseURI`、`__capsurf_native_load_fixture` 与 `contentType` 映射，`prev_fail_dom_nodes` 21 -> 27/60（541/2158 子测）。
+
+## [Phase 1095] assert_array_approx_equals + Element.tagName 跨文档大小写同步 (dom/nodes 28/60 PASS)
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 补齐 `assert_array_approx_equals`（`10/10 PASS`）。
+- `src/js/shim/{element/element,index,node-base,parser}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 动态 `tagName` 大小写与 `webkitMatchesSelector`，`Element-tagName.html` **PASS**。

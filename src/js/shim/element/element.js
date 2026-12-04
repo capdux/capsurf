@@ -1044,15 +1044,47 @@ function installElementExtensions(proto) {
 
   const origTagNameDesc = Object.getOwnPropertyDescriptor(proto, "tagName");
   const origTagNameGet = origTagNameDesc && origTagNameDesc.get;
-  if (origTagNameGet) {
-    Object.defineProperty(proto, "tagName", {
-      get: function () {
-        if (this._tagNameOverride !== undefined) return this._tagNameOverride;
-        return origTagNameGet.call(this);
-      },
-      configurable: true,
+  function asciiUpperTag(str) {
+    return String(str).replace(/[a-z]/g, function (c) {
+      return String.fromCharCode(c.charCodeAt(0) - 32);
     });
   }
+  function isHtmlDocNode(doc) {
+    if (!doc) return true;
+    if (doc._isHtml !== undefined) return Boolean(doc._isHtml);
+    if (doc.contentType !== undefined) return doc.contentType === "text/html";
+    if (doc._contentType !== undefined) return doc._contentType === "text/html";
+    return true;
+  }
+  Object.defineProperty(proto, "tagName", {
+    get: function () {
+      let qname;
+      if (this._qname !== undefined) {
+        qname = String(this._qname);
+      } else if (this._localNameOverride !== undefined) {
+        qname = this._prefix ? (String(this._prefix) + ":" + String(this._localNameOverride)) : String(this._localNameOverride);
+      } else if (this._tagNameOverride !== undefined) {
+        qname = String(this._tagNameOverride);
+      } else if (origTagNameGet) {
+        qname = origTagNameGet.call(this);
+      } else {
+        qname = "";
+      }
+      if (!qname) return qname || "";
+      const ns = this._namespaceURI !== undefined ? this._namespaceURI : this.namespaceURI;
+      const htmlDoc = isHtmlDocNode(this.ownerDocument);
+      if (htmlDoc && ns === "http://www.w3.org/1999/xhtml") {
+        return asciiUpperTag(qname);
+      }
+      if (!htmlDoc && ns === "http://www.w3.org/1999/xhtml" && this._qname === undefined && this._localNameOverride === undefined && this._tagNameOverride === undefined) {
+        return qname.replace(/[A-Z]/g, function (c) {
+          return String.fromCharCode(c.charCodeAt(0) + 32);
+        });
+      }
+      return qname;
+    },
+    configurable: true,
+  });
 
   Object.defineProperty(proto, "nodeName", {
     get: function () {
@@ -1096,7 +1128,16 @@ function installElementExtensions(proto) {
       }
       let curr = this;
       while (curr) {
-        const tag = String(curr.tagName || "").toLowerCase();
+        const rawCurrTag = curr._qname !== undefined
+          ? curr._qname
+          : (curr._localNameOverride !== undefined
+            ? curr._localNameOverride
+            : (curr._tagNameOverride !== undefined
+              ? curr._tagNameOverride
+              : (Object.prototype.hasOwnProperty.call(curr, "tagName")
+                ? curr.tagName
+                : (origTagNameGet ? origTagNameGet.call(curr) : ""))));
+        const tag = String(rawCurrTag || "").toLowerCase();
         if (curr !== this && tag === "foreignobject") break;
         if (tag === "svg") return "http://www.w3.org/2000/svg";
         if (tag === "math") return "http://www.w3.org/1998/Math/MathML";
@@ -2612,7 +2653,10 @@ function installElementExtensions(proto) {
   };
   markNative(proto.matches, "matches");
   proto.webkitMatchesSelector = function (selector) {
-    return this.matches(selector);
+    if (arguments.length === 0) {
+      throw new TypeError("Failed to execute 'webkitMatchesSelector' on 'Element': 1 argument required, but only 0 present.");
+    }
+    return this.matches(String(selector));
   };
   markNative(proto.webkitMatchesSelector, "webkitMatchesSelector");
 

@@ -405,6 +405,13 @@ fn main() {
             "      assert_approx_equals(box.offsetTop, 20, 0.5, 'offsetTop');\n" ++
             "      assert_throws_js(Error, function() { assert_approx_equals(10, 12, 1, 'too far'); });\n" ++
             "      assert_throws_js(Error, function() { assert_approx_equals('10', 10, 1, 'non-number'); });\n" ++
+            "      assert_array_approx_equals([1.0, 2.01], [1.02, 2.0], 0.05, 'array approx');\n" ++
+            "      assert_throws_js(Error, function() { assert_array_approx_equals([1.0], [1.0, 2.0], 0.1, 'len mismatch'); });\n" ++
+            "      assert_throws_js(Error, function() { assert_array_approx_equals([1.0, 2.5], [1.0, 2.0], 0.1, 'elem diff'); });\n" ++
+            "      var ifr = document.createElement('iframe');\n" ++
+            "      ifr.setAttribute('src', 'javascript:\"hi\"');\n" ++
+            "      document.body.appendChild(ifr);\n" ++
+            "      assert_equals(ifr.contentDocument.contentType, 'text/html', 'javascript uri contentType');\n" ++
             "    }, 'initial style cascade layout and assert_approx_equals');\n" ++
             "  </script>\n" ++
             "</body></html>\n";

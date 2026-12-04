@@ -360,18 +360,17 @@ Node.prototype.cloneNode = function (deep) {
         clone._qname = qname;
         clone._viaNS = viaNS;
         clone._localNameOverride = this._localNameOverride !== undefined ? this._localNameOverride : (viaNS ? clone._localNameOverride : qname);
-        clone._tagNameOverride = qname;
         try {
           Object.defineProperty(clone, "namespaceURI", { value: ns, writable: true, configurable: true, enumerable: true });
-        } catch (_) {}
-        try {
-          Object.defineProperty(clone, "tagName", { value: qname, writable: false, configurable: true, enumerable: true });
         } catch (_) {}
       }
     } else {
       clone = (doc && typeof nativeCreate === "function")
         ? nativeCreate.call(doc, tag)
         : ((typeof document !== "undefined" && document.createElement) ? document.createElement(tag) : null);
+      if (clone) {
+        clone._qname = this._qname || tag;
+      }
     }
     if (!clone) return this;
     if (isXmlOwned) clone._xmlOwned = true;

@@ -193,6 +193,16 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      _fail((description ? description + ': ' : '') + 'assert_approx_equals: expected ' + _fmt(expected) + ' +/- ' + _fmt(epsilon) + ' but got ' + _fmt(actual));\n" ++
     "    }\n" ++
     "  }\n" ++
+    "  function assert_array_approx_equals(actual, expected, epsilon, description) {\n" ++
+    "    if (!actual || !expected || typeof actual.length !== 'number' || typeof expected.length !== 'number' || actual.length !== expected.length) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_array_approx_equals: expected array of length ' + _fmt(expected && expected.length) + ' but got ' + _fmt(actual && actual.length));\n" ++
+    "    }\n" ++
+    "    for (var i = 0; i < expected.length; i++) {\n" ++
+    "      if (typeof actual[i] !== 'number' || typeof expected[i] !== 'number' || !(Math.abs(actual[i] - expected[i]) <= epsilon)) {\n" ++
+    "        _fail((description ? description + ': ' : '') + 'assert_array_approx_equals: property ' + i + ', expected ' + _fmt(expected[i]) + ' +/- ' + _fmt(epsilon) + ' but got ' + _fmt(actual[i]));\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "  }\n" ++
     "  function assert_array_equals(actual, expected, description) {\n" ++
     "    if (!actual || !expected || typeof actual.length !== 'number' || typeof expected.length !== 'number' || actual.length !== expected.length) {\n" ++
     "      _fail((description ? description + ': ' : '') + 'assert_array_equals: expected ' + _fmt(expected) + ' but got ' + _fmt(actual));\n" ++
@@ -541,6 +551,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.assert_less_than = assert_less_than;\n" ++
     "  root.assert_less_than_equal = assert_less_than_equal;\n" ++
     "  root.assert_approx_equals = assert_approx_equals;\n" ++
+    "  root.assert_array_approx_equals = assert_array_approx_equals;\n" ++
     "  root.assert_array_equals = assert_array_equals;\n" ++
     "  root.assert_object_equals = assert_object_equals;\n" ++
     "  root.assert_in_array = assert_in_array;\n" ++
@@ -652,7 +663,8 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      var trimmed = rawSrc.trim();\n" ++
     "      if (!trimmed) return '';\n" ++
     "      var lower = trimmed.toLowerCase();\n" ++
-    "      if (lower.indexOf('about:') === 0 || lower.indexOf('data:') === 0 || lower.indexOf('javascript:') === 0 || lower.indexOf('blob:') === 0) return '';\n" ++
+    "      if (lower.indexOf('javascript:') === 0) return 'text/html';\n" ++
+    "      if (lower.indexOf('about:') === 0 || lower.indexOf('data:') === 0 || lower.indexOf('blob:') === 0) return '';\n" ++
     "      var hashIdx = lower.indexOf('#');\n" ++
     "      if (hashIdx >= 0) lower = lower.slice(0, hashIdx);\n" ++
     "      var qIdx = lower.indexOf('?');\n" ++

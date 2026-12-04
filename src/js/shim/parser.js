@@ -336,7 +336,7 @@ function ParsedElement(tagName, ownerDoc, namespaceURI) {
   if (isHtml) {
     this.localName = rawName.toLowerCase();
     this.prefix = null;
-    this.tagName = rawName.toUpperCase();
+    this._qname = this.localName;
     this.namespaceURI = namespaceURI !== undefined ? namespaceURI : "http://www.w3.org/1999/xhtml";
   } else {
     if (colonIdx !== -1) {
@@ -346,10 +346,9 @@ function ParsedElement(tagName, ownerDoc, namespaceURI) {
       this.prefix = null;
       this.localName = rawName;
     }
-    this.tagName = rawName;
+    this._qname = rawName;
     this.namespaceURI = namespaceURI !== undefined ? (namespaceURI || null) : null;
   }
-  this.nodeName = this.tagName;
   this.ownerDocument = ownerDoc || null;
   this.parentNode = null;
   this._attrs = new Map();
@@ -358,6 +357,25 @@ function ParsedElement(tagName, ownerDoc, namespaceURI) {
   this._children = [];
   registerParsedNode(this);
 }
+
+Object.defineProperty(ParsedElement.prototype, "tagName", {
+  get: function () {
+    const qname = this._qname !== undefined ? String(this._qname) : (this.prefix ? (this.prefix + ":" + this.localName) : (this.localName || ""));
+    const isHtml = !this.ownerDocument || (this.ownerDocument._isHtml !== undefined ? Boolean(this.ownerDocument._isHtml) : (!this.ownerDocument.contentType || this.ownerDocument.contentType === "text/html"));
+    if (isHtml && this.namespaceURI === "http://www.w3.org/1999/xhtml") {
+      return qname.replace(/[a-z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 32); });
+    }
+    return qname;
+  },
+  configurable: true,
+});
+
+Object.defineProperty(ParsedElement.prototype, "nodeName", {
+  get: function () {
+    return this.tagName;
+  },
+  configurable: true,
+});
 
 ParsedElement.prototype.getAttribute = function (name) {
   const isHtml = !this.ownerDocument || this.ownerDocument.contentType === "text/html";
@@ -1144,8 +1162,8 @@ ParsedElement.prototype.closest = function (sel) {
 
 ParsedElement.prototype.cloneNode = function (deep) {
   const doc = this.ownerDocument || null;
-  const clone = new ParsedElement(this.localName || this.tagName, doc);
-  clone.namespaceURI = this.namespaceURI;
+  const qname = this._qname !== undefined ? this._qname : (this.prefix ? (this.prefix + ":" + this.localName) : (this.localName || this.tagName));
+  const clone = new ParsedElement(qname, doc, this.namespaceURI);
   const attrNames = this.getAttributeNames ? this.getAttributeNames() : [];
   for (let i = 0; i < attrNames.length; i++) {
     clone.setAttribute(attrNames[i], this.getAttribute(attrNames[i]));
