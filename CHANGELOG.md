@@ -5480,3 +5480,7 @@
 ## [Phase 1104] html/dom/documents 31/32 + WebIDL receiver 校验 + css-backgrounds/shapes 摸底
 - `src/js/shim/{index,node-base,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `document.cookie` 合规校验与 WebIDL 全局 `this` 校验，`/html/dom/documents/` **31/32 (103/104)**，`/webidl/` 193/304。
 - 零 CDP 摸底：`/css/css-backgrounds/parsing/` 70/74、`/css/css-shapes/` 30/70。
+
+## [Phase 1105] html/dom/documents 32/32 100% 全绿 + css-backgrounds/parsing 73/74 (99.9%)
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 补齐 `generate_tests` 与 `.xhtml`/`.xht` `compatMode`，`/html/dom/documents/` **32/32 (104/104) 100% PASS**。
+- `src/js/shim/{cssom,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `-webkit-border-*radius` 别名与 specified `url(...)` 保留，`/css/css-backgrounds/parsing/` **73/74 (915/916)**。

@@ -9035,3 +9035,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-04 Phase 1104]** `document-cookie` 全过（`html/dom/documents` **31/32, 103/104 子测**）+ `css-backgrounds/parsing` (70/74) & `css-shapes` (30/70) 摸底：
   - `src/js/shim/{index,node-base,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补全 `cookie-averse` 与控制字符过滤、`compatMode`、WebIDL 全局 receiver 校验与 `Node.prototype` 访问器保护（`test_js_dom.cp` **9/9 PASS**）；`/html/dom/documents/` 升至 **31/32 PASS（103/104, 2.47s）**，`/webidl/` 升至 **193/304 子测（1.31s）**。
   - 零 CDP 摸底：`/css/css-backgrounds/parsing/` **70/74 (903/916, 98.6%)**、`/css/css-shapes/` **30/70 (417/460, 90.7%)**，精准定位 `generate_tests` 与 `-webkit-border-*-radius` / `light-dark()` `url()`。
+
+- **[2026-12-04 19:23]** `[User]` 你把测试情况, 每隔一段时间, 借鉴上面这个表格, 分类汇报给我, 让我知道你测试的进度与成果
+
+- **[2026-12-04 Phase 1105]** `generate_tests` + XHTML `compatMode` + `-webkit-border-*radius`/specified `url(...)`（`html/dom/documents/` **32/32 100% PASS**, `css-backgrounds/parsing/` **73/74 (915/916, 99.9%)**）：
+  - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：新增 `generate_tests(func, tests, properties)` 与 `.xhtml`/`.xht`/`.xml`/`.svg` `compatMode === "CSS1Compat"` 识别；`/html/dom/documents/` 从 `31/32` 升至 **32/32 PASS（104/104 子测，2.56s）**。
+  - `src/js/shim/{cssom,element/element}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：支持 `-webkit-border-*-radius` 别名与简写展开、specified value 保留相对 `url(...)`（`test_js_dom.cp` **9/9 PASS**）；`/css/css-backgrounds/parsing/` 从 `70/74` 升至 **73/74 PASS（915/916 子测，99.9%）**。

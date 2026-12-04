@@ -107,7 +107,7 @@
     "will-change", "word-break", "word-space-transform", "word-spacing", "word-wrap", "writing-mode", "z-index",
     // Vendor prefixed & anchor positioning
     "position-area",
-    "-webkit-border-radius", "-webkit-transform", "-webkit-transform-origin", "-webkit-perspective", "-webkit-transition", "-webkit-animation",
+    "-webkit-border-radius", "-webkit-border-top-left-radius", "-webkit-border-top-right-radius", "-webkit-border-bottom-right-radius", "-webkit-border-bottom-left-radius", "-webkit-transform", "-webkit-transform-origin", "-webkit-perspective", "-webkit-transition", "-webkit-animation",
     "-webkit-user-select", "-webkit-box-sizing", "-webkit-appearance", "-webkit-line-clamp",
     "-webkit-align-content", "-webkit-align-items", "-webkit-align-self", "-webkit-flex",
     "-webkit-flex-basis", "-webkit-flex-direction", "-webkit-flex-flow", "-webkit-flex-grow",
@@ -120,15 +120,6 @@
     "border-width": ["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"],
     "border-style": ["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"],
     "border-color": ["border-top-color", "border-right-color", "border-bottom-color", "border-left-color"],
-    "border-radius": ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"],
-    "border-top-radius": ["border-top-left-radius", "border-top-right-radius"],
-    "border-bottom-radius": ["border-bottom-left-radius", "border-bottom-right-radius"],
-    "border-left-radius": ["border-top-left-radius", "border-bottom-left-radius"],
-    "border-right-radius": ["border-top-right-radius", "border-bottom-right-radius"],
-    "border-block-start-radius": ["border-top-left-radius", "border-top-right-radius"],
-    "border-block-end-radius": ["border-bottom-left-radius", "border-bottom-right-radius"],
-    "border-inline-start-radius": ["border-top-left-radius", "border-bottom-left-radius"],
-    "border-inline-end-radius": ["border-top-right-radius", "border-bottom-right-radius"],
     overflow: ["overflow-x", "overflow-y"]
   };
 
@@ -10026,6 +10017,11 @@
     });
 
     const LEGACY_NAME_ALIASES = {
+      "-webkit-border-radius": "border-radius",
+      "-webkit-border-top-left-radius": "border-top-left-radius",
+      "-webkit-border-top-right-radius": "border-top-right-radius",
+      "-webkit-border-bottom-right-radius": "border-bottom-right-radius",
+      "-webkit-border-bottom-left-radius": "border-bottom-left-radius",
       "-webkit-appearance": "appearance",
       "-webkit-align-content": "align-content",
       "-webkit-align-items": "align-items",

@@ -42,6 +42,26 @@ fn wptEndsWithIgnoreCase(s: []const u8, suffix: []const u8): bool {
     return std.ascii.eqlIgnoreCase(s[s.len - suffix.len .. s.len], suffix);
 }
 
+fn wptXmlMimeFromPath(path: []const u8): []const u8 {
+    let clean = path;
+    if (q := std.mem.indexOfScalar(u8, clean, '?')) {
+        clean = clean[0..q];
+    }
+    if (h := std.mem.indexOfScalar(u8, clean, '#')) {
+        clean = clean[0..h];
+    }
+    if (wptEndsWithIgnoreCase(clean, ".xhtml") || wptEndsWithIgnoreCase(clean, ".xht")) {
+        return "application/xhtml+xml";
+    }
+    if (wptEndsWithIgnoreCase(clean, ".xml")) {
+        return "application/xml";
+    }
+    if (wptEndsWithIgnoreCase(clean, ".svg")) {
+        return "image/svg+xml";
+    }
+    return "";
+}
+
 fn wptIsBinaryResource(path: []const u8): bool {
     return wptEndsWithIgnoreCase(path, ".bmp") ||
         wptEndsWithIgnoreCase(path, ".gif") ||
@@ -471,6 +491,18 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    }\n" ++
     "    report.tests.push({ name: String(name || ''), status: status, message: message });\n" ++
     "  }\n" ++
+    "  function generate_tests(func, tests, properties) {\n" ++
+    "    if (!tests || typeof tests.length !== 'number') return;\n" ++
+    "    for (var i = 0; i < tests.length; i++) {\n" ++
+    "      (function(x) {\n" ++
+    "        var name = x[0];\n" ++
+    "        var args = Array.prototype.slice.call(x, 1);\n" ++
+    "        test(function() {\n" ++
+    "          func.apply(this, args);\n" ++
+    "        }, name, properties);\n" ++
+    "      })(tests[i]);\n" ++
+    "    }\n" ++
+    "  }\n" ++
     "  function promise_test(fn, name) {\n" ++
     "    var entry = { name: String(name || ''), status: 'FAIL', message: 'promise did not settle' };\n" ++
     "    report.tests.push(entry);\n" ++
@@ -572,6 +604,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  }\n" ++
     "  root.format_value = format_value;\n" ++
     "  root.test = test;\n" ++
+    "  root.generate_tests = generate_tests;\n" ++
     "  root.promise_test = promise_test;\n" ++
     "  root.async_test = async_test;\n" ++
     "  root.step_timeout = step_timeout;\n" ++
@@ -709,6 +742,21 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          }\n" ++
     "        });\n" ++
     "      }\n" ++
+    "      var origCompatDesc = Object.getOwnPropertyDescriptor(docProto, 'compatMode');\n" ++
+    "      if (!origCompatDesc || origCompatDesc.configurable) {\n" ++
+    "        try {\n" ++
+    "          Object.defineProperty(docProto, 'compatMode', {\n" ++
+    "            configurable: true,\n" ++
+    "            get: function() {\n" ++
+    "              var ct = this && (this._contentType || this.contentType);\n" ++
+    "              if (ct && String(ct).toLowerCase() !== 'text/html') return 'CSS1Compat';\n" ++
+    "              if (this === root.document && root.__capsurfIsXmlDoc) return 'CSS1Compat';\n" ++
+    "              if (origCompatDesc && typeof origCompatDesc.get === 'function') return origCompatDesc.get.call(this);\n" ++
+    "              return 'CSS1Compat';\n" ++
+    "            }\n" ++
+    "          });\n" ++
+    "        } catch (_e) {}\n" ++
+    "      }\n" ++
     "    }\n" ++
     "    function wptMimeFromSrc(rawSrc) {\n" ++
     "      if (!rawSrc || typeof rawSrc !== 'string') return '';\n" ++
@@ -767,16 +815,20 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      if (!win || typeof win !== 'object') return win;\n" ++
     "      var fdoc = win.document || fallbackDoc || ensureFrameDoc(frameEl);\n" ++
     "      applyWptFrameContentType(frameEl, fdoc);\n" ++
-    "      if (!win.document && fdoc) win.document = fdoc;\n" ++
+    "      if (!win.document && fdoc) {\n" ++
+    "        try { win.document = fdoc; } catch (_e) {\n" ++
+    "          try { Object.defineProperty(win, 'document', { value: fdoc, writable: true, configurable: true }); } catch (_e2) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
     "      if (win.__capsurfWptWinAugmented) return win;\n" ++
     "      win.__capsurfWptWinAugmented = true;\n" ++
-    "      win.window = win;\n" ++
-    "      win.self = win;\n" ++
-    "      win.globalThis = win;\n" ++
-    "      if (!win.parent) win.parent = root.window || root;\n" ++
-    "      if (!win.top) win.top = (win.parent && win.parent.top) || win.parent || win;\n" ++
-    "      if (!win.frameElement) win.frameElement = frameEl;\n" ++
-    "      if (!win.frames) win.frames = [];\n" ++
+    "      try { if (win.window !== win) win.window = win; } catch (_e) {}\n" ++
+    "      try { if (win.self !== win) win.self = win; } catch (_e) {}\n" ++
+    "      try { if (win.globalThis !== win) win.globalThis = win; } catch (_e) {}\n" ++
+    "      try { if (!win.parent) win.parent = root.window || root; } catch (_e) {}\n" ++
+    "      try { if (!win.top) win.top = (win.parent && win.parent.top) || win.parent || win; } catch (_e) {}\n" ++
+    "      try { if (!win.frameElement) win.frameElement = frameEl; } catch (_e) {}\n" ++
+    "      try { if (!win.frames) win.frames = []; } catch (_e) {}\n" ++
     "      if (fdoc && fdoc.defaultView !== win) {\n" ++
     "        try { Object.defineProperty(fdoc, 'defaultView', { value: win, writable: true, configurable: true }); } catch (_e) {}\n" ++
     "      }\n" ++
@@ -2024,6 +2076,10 @@ pub struct WptNativeRunner {
         defer doc.deinit();
 
         doc.parseHtml(html)?;
+        const xml_mime = wptXmlMimeFromPath(name);
+        if (xml_mime.len > 0) {
+            doc.in_quirks_mode = false;
+        }
 
         let layout = LayoutTree.init(allocator, _.viewport_width, _.viewport_height)?;
         defer layout.deinit();
@@ -2094,6 +2150,20 @@ pub struct WptNativeRunner {
         }
 
         // 1. Inject built-in testharness.js shim
+        if (xml_mime.len > 0) {
+            const g_obj = ctx.getGlobal();
+            defer ctx.freeValue(g_obj);
+            const mime_flag = JS_NewStringLen(ctx.raw_ctx, xml_mime.ptr, xml_mime.len);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurfIsXmlDoc", mime_flag);
+            const doc_val = JS_GetPropertyStr(ctx.raw_ctx, g_obj, "document");
+            defer ctx.freeValue(doc_val);
+            if (!jsIsUndefined(doc_val)) {
+                const ct_val1 = JS_NewStringLen(ctx.raw_ctx, xml_mime.ptr, xml_mime.len);
+                * = JS_SetPropertyStr(ctx.raw_ctx, doc_val, "_contentType", ct_val1);
+                const ct_val2 = JS_NewStringLen(ctx.raw_ctx, xml_mime.ptr, xml_mime.len);
+                * = JS_SetPropertyStr(ctx.raw_ctx, doc_val, "contentType", ct_val2);
+            }
+        }
         const shim_val = ctx.evalWithFilename(WPT_TESTHARNESS_SHIM, "testharness.js");
         let harness_ok = true;
         if (jsIsException(shim_val)) {

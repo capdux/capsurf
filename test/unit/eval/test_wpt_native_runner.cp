@@ -442,5 +442,23 @@ fn main() {
         expect_eq(report.passed, true);
         expect_eq(report.subtests_passed, @as(u32, 1));
         expect_eq(report.subtests_failed, @as(u32, 0));
+
+        const xhtml =
+            "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>compat</title></head><body><script>\n" ++
+            "  test(function() {\n" ++
+            "    assert_equals(document.compatMode, 'CSS1Compat');\n" ++
+            "    assert_equals(document.contentType, 'application/xhtml+xml');\n" ++
+            "    assert_equals(document._contentType, 'application/xhtml+xml');\n" ++
+            "  }, 'xhtml compatMode');\n" ++
+            "  generate_tests(function(a, b) {\n" ++
+            "    assert_equals(a + 1, b);\n" ++
+            "  }, [['gen1', 1, 2], ['gen2', 10, 11]]);\n" ++
+            "</script></body></html>\n";
+        let xhtml_report = runner.runHtmlTest(std.heap.page_allocator, "dom/document-compatmode-06.xhtml", xhtml) catch unreachable;
+        defer xhtml_report.deinit(std.heap.page_allocator);
+
+        expect_eq(xhtml_report.passed, true);
+        expect_eq(xhtml_report.subtests_passed, @as(u32, 3));
+        expect_eq(xhtml_report.subtests_failed, @as(u32, 0));
     });
 }
