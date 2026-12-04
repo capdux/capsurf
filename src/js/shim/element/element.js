@@ -1251,13 +1251,33 @@ function installElementExtensions(proto) {
   Object.defineProperty(proto, "namespaceURI", {
     get: function () {
       if (this._namespaceURI !== undefined) return this._namespaceURI;
-      const ga = _internalGetAttribute || proto.getAttribute || this.getAttribute;
-      if (ga) {
-        const xmlns = ga.call(this, "xmlns");
-        if (xmlns !== null && xmlns !== undefined && xmlns !== "") return xmlns;
-      }
+      const doc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
+      const isHtmlDoc = !doc || !doc.contentType || doc.contentType === "text/html";
+      const ga = !isHtmlDoc ? (_internalGetAttribute || proto.getAttribute || this.getAttribute) : null;
+      const selfQn = String(
+        this._qname !== undefined
+          ? this._qname
+          : (this._localNameOverride !== undefined
+            ? this._localNameOverride
+            : (this._tagNameOverride !== undefined
+              ? this._tagNameOverride
+              : (Object.prototype.hasOwnProperty.call(this, "tagName")
+                ? this.tagName
+                : (origTagNameGet ? origTagNameGet.call(this) : ""))))
+      );
+      const selfColon = selfQn.indexOf(":");
+      const selfPfx = selfColon > 0 ? selfQn.slice(0, selfColon) : "";
       let curr = this;
       while (curr) {
+        if (ga && typeof curr.getAttribute === "function") {
+          if (selfPfx) {
+            const pfxNs = ga.call(curr, "xmlns:" + selfPfx);
+            if (pfxNs !== null && pfxNs !== undefined && pfxNs !== "") return pfxNs;
+          } else {
+            const ancXmlns = ga.call(curr, "xmlns");
+            if (ancXmlns !== null && ancXmlns !== undefined && ancXmlns !== "") return ancXmlns;
+          }
+        }
         const rawCurrTag = curr._qname !== undefined
           ? curr._qname
           : (curr._localNameOverride !== undefined
@@ -1273,8 +1293,7 @@ function installElementExtensions(proto) {
         if (tag === "math") return "http://www.w3.org/1998/Math/MathML";
         curr = curr.parentElement || curr.parentNode;
       }
-      const doc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
-      if (!doc || !doc.contentType || doc.contentType === "text/html") {
+      if (isHtmlDoc) {
         return "http://www.w3.org/1999/xhtml";
       }
       return null;
@@ -4387,7 +4406,9 @@ function installElementExtensions(proto) {
       }
     }
     const hostNs = this.namespaceURI;
-    const hostLocal = String(this.localName || this.tagName || "").toLowerCase();
+    const rawHostLocal = String(this.localName || this.tagName || "").toLowerCase();
+    const hostColon = rawHostLocal.indexOf(":");
+    const hostLocal = hostColon !== -1 ? rawHostLocal.slice(hostColon + 1) : rawHostLocal;
     if (!hostNs || hostNs !== "http://www.w3.org/1999/xhtml" || !isValidShadowHostName(hostLocal)) {
       if (typeof DOMException !== "undefined") {
         throw new DOMException("Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow", "NotSupportedError");

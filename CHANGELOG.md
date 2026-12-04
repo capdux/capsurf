@@ -5642,3 +5642,7 @@
 - `src/css/cascade.cp`, `src/eval/wpt_native_runner.cp`: `MAX_SHEET_RULES` 增至 `512` 并为 WPT 工作线程设置 `32MB` 栈，`/css/css-grid/abspos/` 升至 **134/149 (253/268 subtests)**。
 - `src/js/shim/{animations,window}.js`: 修复 `font-stretch`/`font-width` 过渡同步与 `font-style` 角度插值，`/css/css-transitions/` **20/20 (100%, 215/215 subtests)**。
 - `src/js/shim/{node-base,index,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ShadowRoot` / `attachShadow` / `adoptNode` / `importNode` / `cloneNode` 异常与命名空间守卫，`/shadow-dom/` 升至 **597/775 subtests (+43)**；更新 `test/stats.md` 新增 `css-transitions`、`css-inline`（13/16）与 `shadow-dom`。
+
+## [Phase 1145] Shadow DOM 54/100 (+6) + css-scroll-snap 8/8 (100%) + filter-effects/elements 摸底
+- `src/js/shim/{element/forms/input,element/html-classes,events/dispatch,element/element,node-base}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复表单 `form`/`list` 隔离、跨树 `slotchange`/`assign()`、事件 `PHASE_AT_TARGET`/post-dispatch 与 `xmlns:<prefix>` 继承（`/shadow-dom/` **54/100, 611/775**）。
+- `test/stats.md`: 新增 `/css/css-scroll-snap/` **8/8 (100%)**、`/css/filter-effects/` **146/164**、`/html/dom/elements/` **80/195** 并同步 `/shadow-dom/` 最新进度。

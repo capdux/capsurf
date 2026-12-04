@@ -62,15 +62,16 @@ function findAssociatedForm(element) {
   const hasFormAttr = typeof element.hasAttribute === "function" && element.hasAttribute("form");
   const formAttr = (typeof element.getAttribute === "function") ? element.getAttribute("form") : null;
   if (hasFormAttr) {
-    if (!formAttr) return null;
-    const doc = element.ownerDocument || (typeof document !== "undefined" ? document : null);
-    if (doc && typeof doc.getElementById === "function") {
-      const f = doc.getElementById(formAttr);
+    if (!formAttr || !element.isConnected) return null;
+    const root = typeof element.getRootNode === "function" ? element.getRootNode() : null;
+    if (root && typeof root.getElementById === "function") {
+      const f = root.getElementById(formAttr);
       if (f && (f.tagName || "").toLowerCase() === "form") return f;
+      return null;
     }
     // Walk root tree for detached documents/subtrees
-    let root = element;
-    while (root.parentNode) root = root.parentNode;
+    let walkRoot = root || element;
+    while (!root && walkRoot.parentNode) walkRoot = walkRoot.parentNode;
     let found = null;
     function walkFind(n) {
       if (!n || found) return;
@@ -87,7 +88,7 @@ function findAssociatedForm(element) {
         c = c.nextSibling;
       }
     }
-    walkFind(root);
+    walkFind(walkRoot);
     return found || null;
   }
   let curr = element.parentElement || element.parentNode;
@@ -547,9 +548,24 @@ function installInputElement(global) {
       }
       const listId = this.getAttribute ? this.getAttribute("list") : null;
       if (!listId) return null;
-      const doc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
-      if (!doc || typeof doc.getElementById !== "function") return null;
-      const el = doc.getElementById(listId);
+      const root = typeof this.getRootNode === "function" ? this.getRootNode() : null;
+      let el = null;
+      if (root && typeof root.getElementById === "function") {
+        el = root.getElementById(listId);
+      } else if (root) {
+        function walkList(n) {
+          if (!n || el) return;
+          if (n.nodeType === 1 && typeof n.getAttribute === "function" && n.getAttribute("id") === listId) {
+            el = n;
+            return;
+          }
+          const kids = n._children || n.childNodes;
+          if (kids && kids.length) {
+            for (let i = 0; i < kids.length && !el; i++) walkList(kids[i]);
+          }
+        }
+        walkList(root);
+      }
       if (!el) return null;
       const tag = String(el.localName || el.tagName || "").toLowerCase();
       if (tag !== "datalist") return null;

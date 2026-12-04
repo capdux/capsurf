@@ -753,8 +753,10 @@ function installHtmlClasses(global) {
     }
     const root = host._shadowRoot;
     const slots = collectSlotsInShadowRoot(root);
+    if (!host._pendingSlotSet) host._pendingSlotSet = new Set();
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
+      host._pendingSlotSet.add(s);
       if (!s._lastAssignedNodes) {
         s._lastAssignedNodes = [];
       }
@@ -772,10 +774,28 @@ function installHtmlClasses(global) {
     _pendingSlotChangeHosts.add(host);
     Promise.resolve().then(function () {
       _pendingSlotChangeHosts.delete(host);
-      if (!host._shadowRoot) return;
-      const currentSlots = collectSlotsInShadowRoot(host._shadowRoot);
-      for (let i = 0; i < currentSlots.length; i++) {
-        const s = currentSlots[i];
+      const seenSlots = new Set();
+      const allSlots = [];
+      if (host._shadowRoot) {
+        const currentSlots = collectSlotsInShadowRoot(host._shadowRoot);
+        for (let i = 0; i < currentSlots.length; i++) {
+          if (!seenSlots.has(currentSlots[i])) {
+            seenSlots.add(currentSlots[i]);
+            allSlots.push(currentSlots[i]);
+          }
+        }
+      }
+      if (host._pendingSlotSet) {
+        host._pendingSlotSet.forEach(function (s) {
+          if (!seenSlots.has(s)) {
+            seenSlots.add(s);
+            allSlots.push(s);
+          }
+        });
+        host._pendingSlotSet.clear();
+      }
+      for (let i = 0; i < allSlots.length; i++) {
+        const s = allSlots[i];
         const prev = s._lastAssignedNodes || [];
         const next = computeAssignedNodesForSlot(s);
         let changed = Boolean(s._slotchangeDirty) || prev.length !== next.length;
@@ -823,28 +843,53 @@ function installHtmlClasses(global) {
       }
     }
     const root = typeof this.getRootNode === "function" ? this.getRootNode() : null;
-    if (!root || root.slotAssignment !== "manual") return;
     const prev = this._manualAssignedNodes || [];
+    const oldNodesSet = new Set(prev);
     for (let i = 0; i < prev.length; i++) {
       if (prev[i] && prev[i]._manualSlot === this) prev[i]._manualSlot = null;
     }
     const next = [];
     const seen = new Set();
+    const stolenHosts = new Set();
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];
       if (!n || (n.nodeType !== 1 && n.nodeType !== 3) || seen.has(n)) continue;
       seen.add(n);
-      if (n._manualSlot && n._manualSlot !== this && Array.isArray(n._manualSlot._manualAssignedNodes)) {
-        n._manualSlot._manualAssignedNodes = n._manualSlot._manualAssignedNodes.filter((x) => x !== n);
+      if (n._manualSlot && n._manualSlot !== this) {
+        const oldSlot = n._manualSlot;
+        oldSlot._slotchangeDirty = true;
+        if (Array.isArray(oldSlot._manualAssignedNodes)) {
+          oldSlot._manualAssignedNodes = oldSlot._manualAssignedNodes.filter((x) => x !== n);
+        }
+        const oldRoot = typeof oldSlot.getRootNode === "function" ? oldSlot.getRootNode() : null;
+        if (oldRoot && oldRoot.host && oldRoot.slotAssignment === "manual") {
+          if (!oldRoot.host._pendingSlotSet) oldRoot.host._pendingSlotSet = new Set();
+          oldRoot.host._pendingSlotSet.add(oldSlot);
+          stolenHosts.add(oldRoot.host);
+        }
       }
       n._manualSlot = this;
       next.push(n);
     }
+    let selfChanged = prev.length !== next.length;
+    if (!selfChanged) {
+      for (let i = 0; i < next.length; i++) {
+        if (prev[i] !== next[i]) { selfChanged = true; break; }
+      }
+    }
+    if (selfChanged) this._slotchangeDirty = true;
     this._manualAssignedNodes = next;
     if (typeof globalThis !== "undefined") {
       globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
     }
-    if (root.host) scheduleSlotChange(root.host);
+    stolenHosts.forEach(function (sh) {
+      if (!root || sh !== root.host) scheduleSlotChange(sh);
+    });
+    if (root && root.host && root.slotAssignment === "manual") {
+      if (!root.host._pendingSlotSet) root.host._pendingSlotSet = new Set();
+      root.host._pendingSlotSet.add(this);
+      scheduleSlotChange(root.host);
+    }
   };
   HTMLSlotElement.prototype.assignedNodes = function (options) {
     const assigned = computeAssignedNodesForSlot(this);

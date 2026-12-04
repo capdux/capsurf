@@ -3374,7 +3374,7 @@ if (typeof Document !== "undefined" && Document.prototype) {
         for (let i = 0; i < kids.length; i++) setOwnerDocRec(kids[i]);
       }
     }
-    if (!isParsedNode(node) && typeof origImportNode === "function") {
+    if (!isParsedNode(node) && !(node.ownerDocument && node.ownerDocument._isTemplateDoc) && typeof origImportNode === "function") {
       try {
         const nativeCloned = origImportNode.call(this, node, Boolean(deep));
         if (nativeCloned) {

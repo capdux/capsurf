@@ -9247,3 +9247,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/shim/{animations,window}.js`：修复 `font-stretch`/`font-width` 百分比插值与双向同步、新增 `font-style` 角度插值；`/css/css-transitions/` 从 `19/20 (213/215)` 达成 **20/20 PASS（100%, 215/215 子测, 6.06s）**。
   - `src/js/shim/{node-base,index,element/element}.js`：补全 `new ShadowRoot()` `TypeError`、`attachShadow` 非 HTML/空命名空间与 `slotAssignment` 枚举校验、`adoptNode` `HierarchyRequestError` 及 `importNode`/`cloneNode` `NotSupportedError`；`/shadow-dom/` 推进至 **48/100（597/775 子测, +43, 15.5s）**，另摸底 `/css/css-inline/` **13/16（非 print 13/13 100%, 135/138 子测）**。
   - 单元测试：`test_js_dom.cp` **9/9 PASS**、`test_moli_layout_integration.cp` **7/7 PASS**。
+
+- **[2026-12-05 Phase 1145]** `/shadow-dom/` 推进至 **54/100 (+6, 611/775)** + `/css/css-scroll-snap/` **8/8 (100%)** + `/css/filter-effects/` **146/164** + `/html/dom/elements/` **80/195**：
+  - `src/js/shim/{element/forms/input,element/html-classes,events/dispatch,element/element,node-base}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `input.form` / `input.list` ShadowRoot 隔离与断连守卫、`HTMLSlotElement.assign()` 跨 ShadowRoot `slotchange` 通知、`invoke()` 宿主 `PHASE_AT_TARGET` 与 post-dispatch `target` 清理、以及 XML/XHTML `xmlns`/`xmlns:<prefix>` 继承（`test_js_dom.cp` **9/9 PASS**）；`/shadow-dom/` 由 `48/100 (597/775)` 升至 **54/100 PASS（611/775 子测, +6/+14）**。
+  - 双路摸底新增：`/css/css-scroll-snap/` **8/8 (100%, 128/128, 第 27 个全绿目录)**、`/css/filter-effects/` **146/164 (89.0%, 499/518)**、`/html/dom/elements/` **80/195 (41.0%, 1,006/1,735)**。

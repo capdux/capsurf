@@ -583,6 +583,10 @@ function internalDispatch(target, event, trusted) {
   let _postDispatchOrigRelated = null;
   let _postDispatchComposed = false;
   let _postDispatchTarget = target;
+  let _postDispatchTargetRoot = null;
+  let _postDispatchTargetInShadow = false;
+  let _postDispatchRelatedRoot = null;
+  let _postDispatchRelatedInShadow = false;
   try {
     if (target && typeof target === "object") {
       const targetId = target._id;
@@ -640,6 +644,10 @@ function internalDispatch(target, event, trusted) {
 
     const eventTarget = (event && event._overrideTarget) ? event._overrideTarget : target;
     _postDispatchTarget = eventTarget;
+    _postDispatchTargetRoot = getNodeRoot(_postDispatchTarget);
+    _postDispatchTargetInShadow = isShadowRootNode(_postDispatchTargetRoot);
+    _postDispatchRelatedRoot = origRelated ? getNodeRoot(origRelated) : null;
+    _postDispatchRelatedInShadow = origRelated ? isShadowRootNode(_postDispatchRelatedRoot) : false;
     if (eventState) {
       eventState.target = eventTarget;
     } else {
@@ -804,10 +812,11 @@ function internalDispatch(target, event, trusted) {
       try {
       const retargeted = retargetEventTarget(eventTarget, entry);
       const retargetedRelated = origRelated ? retargetEventTarget(origRelated, entry) : null;
+      const effectivePhase = (entry === retargeted) ? PHASE_AT_TARGET : phase;
       if (eventState) {
         eventState.target = retargeted;
         eventState.currentTarget = entry;
-        eventState.eventPhase = phase;
+        eventState.eventPhase = effectivePhase;
         if (origRelated) {
           eventState.relatedTarget = retargetedRelated;
           eventState._hasRetargetedRelated = true;
@@ -815,7 +824,7 @@ function internalDispatch(target, event, trusted) {
       } else {
         event.target = retargeted;
         event.currentTarget = entry;
-        event.eventPhase = phase;
+        event.eventPhase = effectivePhase;
       }
 
       if (phase === PHASE_AT_TARGET && (entry === global || (typeof window !== "undefined" && entry === window)) && eventType === "load" && global.__capsurf_bodyOnloadPending) {
@@ -1130,8 +1139,7 @@ function internalDispatch(target, event, trusted) {
     _eventsInFlight.delete(event);
     const outermost = (_postDispatchPath && _postDispatchPath.length > 0) ? _postDispatchPath[_postDispatchPath.length - 1] : _postDispatchTarget;
     const outRoot = getNodeRoot(outermost);
-    const tRoot = getNodeRoot(_postDispatchTarget);
-    const clearTarget = isShadowRootNode(tRoot) && (outRoot === tRoot || !_postDispatchComposed);
+    const clearTarget = _postDispatchTargetInShadow && (outRoot === _postDispatchTargetRoot || !_postDispatchComposed);
     if (eventState) {
       eventState.isDispatching = false;
       eventState.eventPhase = PHASE_NONE;
@@ -1145,9 +1153,8 @@ function internalDispatch(target, event, trusted) {
         eventState.target = retargetEventTarget(_postDispatchTarget, outermost);
       }
       if (_postDispatchOrigRelated) {
-        const rRoot = getNodeRoot(_postDispatchOrigRelated);
         eventState._hasRetargetedRelated = true;
-        if (clearTarget || (isShadowRootNode(rRoot) && outRoot === rRoot)) {
+        if (clearTarget || (_postDispatchRelatedInShadow && outRoot === _postDispatchRelatedRoot)) {
           eventState.relatedTarget = null;
         } else {
           eventState.relatedTarget = retargetEventTarget(_postDispatchOrigRelated, outermost);

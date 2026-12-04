@@ -2824,6 +2824,10 @@
     let _postDispatchOrigRelated = null;
     let _postDispatchComposed = false;
     let _postDispatchTarget = target;
+    let _postDispatchTargetRoot = null;
+    let _postDispatchTargetInShadow = false;
+    let _postDispatchRelatedRoot = null;
+    let _postDispatchRelatedInShadow = false;
     try {
       if (target && typeof target === "object") {
         const targetId = target._id;
@@ -2881,6 +2885,10 @@
 
       const eventTarget = (event && event._overrideTarget) ? event._overrideTarget : target;
       _postDispatchTarget = eventTarget;
+      _postDispatchTargetRoot = getNodeRoot(_postDispatchTarget);
+      _postDispatchTargetInShadow = isShadowRootNode(_postDispatchTargetRoot);
+      _postDispatchRelatedRoot = origRelated ? getNodeRoot(origRelated) : null;
+      _postDispatchRelatedInShadow = origRelated ? isShadowRootNode(_postDispatchRelatedRoot) : false;
       if (eventState) {
         eventState.target = eventTarget;
       } else {
@@ -3045,10 +3053,11 @@
         try {
         const retargeted = retargetEventTarget(eventTarget, entry);
         const retargetedRelated = origRelated ? retargetEventTarget(origRelated, entry) : null;
+        const effectivePhase = (entry === retargeted) ? PHASE_AT_TARGET : phase;
         if (eventState) {
           eventState.target = retargeted;
           eventState.currentTarget = entry;
-          eventState.eventPhase = phase;
+          eventState.eventPhase = effectivePhase;
           if (origRelated) {
             eventState.relatedTarget = retargetedRelated;
             eventState._hasRetargetedRelated = true;
@@ -3056,7 +3065,7 @@
         } else {
           event.target = retargeted;
           event.currentTarget = entry;
-          event.eventPhase = phase;
+          event.eventPhase = effectivePhase;
         }
 
         if (phase === PHASE_AT_TARGET && (entry === global || (typeof window !== "undefined" && entry === window)) && eventType === "load" && global.__capsurf_bodyOnloadPending) {
@@ -3371,8 +3380,7 @@
       _eventsInFlight.delete(event);
       const outermost = (_postDispatchPath && _postDispatchPath.length > 0) ? _postDispatchPath[_postDispatchPath.length - 1] : _postDispatchTarget;
       const outRoot = getNodeRoot(outermost);
-      const tRoot = getNodeRoot(_postDispatchTarget);
-      const clearTarget = isShadowRootNode(tRoot) && (outRoot === tRoot || !_postDispatchComposed);
+      const clearTarget = _postDispatchTargetInShadow && (outRoot === _postDispatchTargetRoot || !_postDispatchComposed);
       if (eventState) {
         eventState.isDispatching = false;
         eventState.eventPhase = PHASE_NONE;
@@ -3386,9 +3394,8 @@
           eventState.target = retargetEventTarget(_postDispatchTarget, outermost);
         }
         if (_postDispatchOrigRelated) {
-          const rRoot = getNodeRoot(_postDispatchOrigRelated);
           eventState._hasRetargetedRelated = true;
-          if (clearTarget || (isShadowRootNode(rRoot) && outRoot === rRoot)) {
+          if (clearTarget || (_postDispatchRelatedInShadow && outRoot === _postDispatchRelatedRoot)) {
             eventState.relatedTarget = null;
           } else {
             eventState.relatedTarget = retargetEventTarget(_postDispatchOrigRelated, outermost);
@@ -25654,7 +25661,7 @@
           for (let i = 0; i < kids.length; i++) setOwnerDocRec(kids[i]);
         }
       }
-      if (!isParsedNode(node) && typeof origImportNode === "function") {
+      if (!isParsedNode(node) && !(node.ownerDocument && node.ownerDocument._isTemplateDoc) && typeof origImportNode === "function") {
         try {
           const nativeCloned = origImportNode.call(this, node, Boolean(deep));
           if (nativeCloned) {
@@ -28737,13 +28744,33 @@
     Object.defineProperty(proto, "namespaceURI", {
       get: function () {
         if (this._namespaceURI !== undefined) return this._namespaceURI;
-        const ga = _internalGetAttribute || proto.getAttribute || this.getAttribute;
-        if (ga) {
-          const xmlns = ga.call(this, "xmlns");
-          if (xmlns !== null && xmlns !== undefined && xmlns !== "") return xmlns;
-        }
+        const doc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
+        const isHtmlDoc = !doc || !doc.contentType || doc.contentType === "text/html";
+        const ga = !isHtmlDoc ? (_internalGetAttribute || proto.getAttribute || this.getAttribute) : null;
+        const selfQn = String(
+          this._qname !== undefined
+            ? this._qname
+            : (this._localNameOverride !== undefined
+              ? this._localNameOverride
+              : (this._tagNameOverride !== undefined
+                ? this._tagNameOverride
+                : (Object.prototype.hasOwnProperty.call(this, "tagName")
+                  ? this.tagName
+                  : (origTagNameGet ? origTagNameGet.call(this) : ""))))
+        );
+        const selfColon = selfQn.indexOf(":");
+        const selfPfx = selfColon > 0 ? selfQn.slice(0, selfColon) : "";
         let curr = this;
         while (curr) {
+          if (ga && typeof curr.getAttribute === "function") {
+            if (selfPfx) {
+              const pfxNs = ga.call(curr, "xmlns:" + selfPfx);
+              if (pfxNs !== null && pfxNs !== undefined && pfxNs !== "") return pfxNs;
+            } else {
+              const ancXmlns = ga.call(curr, "xmlns");
+              if (ancXmlns !== null && ancXmlns !== undefined && ancXmlns !== "") return ancXmlns;
+            }
+          }
           const rawCurrTag = curr._qname !== undefined
             ? curr._qname
             : (curr._localNameOverride !== undefined
@@ -28759,8 +28786,7 @@
           if (tag === "math") return "http://www.w3.org/1998/Math/MathML";
           curr = curr.parentElement || curr.parentNode;
         }
-        const doc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
-        if (!doc || !doc.contentType || doc.contentType === "text/html") {
+        if (isHtmlDoc) {
           return "http://www.w3.org/1999/xhtml";
         }
         return null;
@@ -31873,7 +31899,9 @@
         }
       }
       const hostNs = this.namespaceURI;
-      const hostLocal = String(this.localName || this.tagName || "").toLowerCase();
+      const rawHostLocal = String(this.localName || this.tagName || "").toLowerCase();
+      const hostColon = rawHostLocal.indexOf(":");
+      const hostLocal = hostColon !== -1 ? rawHostLocal.slice(hostColon + 1) : rawHostLocal;
       if (!hostNs || hostNs !== "http://www.w3.org/1999/xhtml" || !isValidShadowHostName(hostLocal)) {
         if (typeof DOMException !== "undefined") {
           throw new DOMException("Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow", "NotSupportedError");
@@ -33782,8 +33810,10 @@
       }
       const root = host._shadowRoot;
       const slots = collectSlotsInShadowRoot(root);
+      if (!host._pendingSlotSet) host._pendingSlotSet = new Set();
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i];
+        host._pendingSlotSet.add(s);
         if (!s._lastAssignedNodes) {
           s._lastAssignedNodes = [];
         }
@@ -33801,10 +33831,28 @@
       _pendingSlotChangeHosts.add(host);
       Promise.resolve().then(function () {
         _pendingSlotChangeHosts.delete(host);
-        if (!host._shadowRoot) return;
-        const currentSlots = collectSlotsInShadowRoot(host._shadowRoot);
-        for (let i = 0; i < currentSlots.length; i++) {
-          const s = currentSlots[i];
+        const seenSlots = new Set();
+        const allSlots = [];
+        if (host._shadowRoot) {
+          const currentSlots = collectSlotsInShadowRoot(host._shadowRoot);
+          for (let i = 0; i < currentSlots.length; i++) {
+            if (!seenSlots.has(currentSlots[i])) {
+              seenSlots.add(currentSlots[i]);
+              allSlots.push(currentSlots[i]);
+            }
+          }
+        }
+        if (host._pendingSlotSet) {
+          host._pendingSlotSet.forEach(function (s) {
+            if (!seenSlots.has(s)) {
+              seenSlots.add(s);
+              allSlots.push(s);
+            }
+          });
+          host._pendingSlotSet.clear();
+        }
+        for (let i = 0; i < allSlots.length; i++) {
+          const s = allSlots[i];
           const prev = s._lastAssignedNodes || [];
           const next = computeAssignedNodesForSlot(s);
           let changed = Boolean(s._slotchangeDirty) || prev.length !== next.length;
@@ -33852,28 +33900,53 @@
         }
       }
       const root = typeof this.getRootNode === "function" ? this.getRootNode() : null;
-      if (!root || root.slotAssignment !== "manual") return;
       const prev = this._manualAssignedNodes || [];
+      const oldNodesSet = new Set(prev);
       for (let i = 0; i < prev.length; i++) {
         if (prev[i] && prev[i]._manualSlot === this) prev[i]._manualSlot = null;
       }
       const next = [];
       const seen = new Set();
+      const stolenHosts = new Set();
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
         if (!n || (n.nodeType !== 1 && n.nodeType !== 3) || seen.has(n)) continue;
         seen.add(n);
-        if (n._manualSlot && n._manualSlot !== this && Array.isArray(n._manualSlot._manualAssignedNodes)) {
-          n._manualSlot._manualAssignedNodes = n._manualSlot._manualAssignedNodes.filter((x) => x !== n);
+        if (n._manualSlot && n._manualSlot !== this) {
+          const oldSlot = n._manualSlot;
+          oldSlot._slotchangeDirty = true;
+          if (Array.isArray(oldSlot._manualAssignedNodes)) {
+            oldSlot._manualAssignedNodes = oldSlot._manualAssignedNodes.filter((x) => x !== n);
+          }
+          const oldRoot = typeof oldSlot.getRootNode === "function" ? oldSlot.getRootNode() : null;
+          if (oldRoot && oldRoot.host && oldRoot.slotAssignment === "manual") {
+            if (!oldRoot.host._pendingSlotSet) oldRoot.host._pendingSlotSet = new Set();
+            oldRoot.host._pendingSlotSet.add(oldSlot);
+            stolenHosts.add(oldRoot.host);
+          }
         }
         n._manualSlot = this;
         next.push(n);
       }
+      let selfChanged = prev.length !== next.length;
+      if (!selfChanged) {
+        for (let i = 0; i < next.length; i++) {
+          if (prev[i] !== next[i]) { selfChanged = true; break; }
+        }
+      }
+      if (selfChanged) this._slotchangeDirty = true;
       this._manualAssignedNodes = next;
       if (typeof globalThis !== "undefined") {
         globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
       }
-      if (root.host) scheduleSlotChange(root.host);
+      stolenHosts.forEach(function (sh) {
+        if (!root || sh !== root.host) scheduleSlotChange(sh);
+      });
+      if (root && root.host && root.slotAssignment === "manual") {
+        if (!root.host._pendingSlotSet) root.host._pendingSlotSet = new Set();
+        root.host._pendingSlotSet.add(this);
+        scheduleSlotChange(root.host);
+      }
     };
     HTMLSlotElement.prototype.assignedNodes = function (options) {
       const assigned = computeAssignedNodesForSlot(this);
@@ -40729,15 +40802,16 @@
     const hasFormAttr = typeof element.hasAttribute === "function" && element.hasAttribute("form");
     const formAttr = (typeof element.getAttribute === "function") ? element.getAttribute("form") : null;
     if (hasFormAttr) {
-      if (!formAttr) return null;
-      const doc = element.ownerDocument || (typeof document !== "undefined" ? document : null);
-      if (doc && typeof doc.getElementById === "function") {
-        const f = doc.getElementById(formAttr);
+      if (!formAttr || !element.isConnected) return null;
+      const root = typeof element.getRootNode === "function" ? element.getRootNode() : null;
+      if (root && typeof root.getElementById === "function") {
+        const f = root.getElementById(formAttr);
         if (f && (f.tagName || "").toLowerCase() === "form") return f;
+        return null;
       }
       // Walk root tree for detached documents/subtrees
-      let root = element;
-      while (root.parentNode) root = root.parentNode;
+      let walkRoot = root || element;
+      while (!root && walkRoot.parentNode) walkRoot = walkRoot.parentNode;
       let found = null;
       function walkFind(n) {
         if (!n || found) return;
@@ -40754,7 +40828,7 @@
           c = c.nextSibling;
         }
       }
-      walkFind(root);
+      walkFind(walkRoot);
       return found || null;
     }
     let curr = element.parentElement || element.parentNode;
@@ -41214,9 +41288,24 @@
         }
         const listId = this.getAttribute ? this.getAttribute("list") : null;
         if (!listId) return null;
-        const doc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
-        if (!doc || typeof doc.getElementById !== "function") return null;
-        const el = doc.getElementById(listId);
+        const root = typeof this.getRootNode === "function" ? this.getRootNode() : null;
+        let el = null;
+        if (root && typeof root.getElementById === "function") {
+          el = root.getElementById(listId);
+        } else if (root) {
+          function walkList(n) {
+            if (!n || el) return;
+            if (n.nodeType === 1 && typeof n.getAttribute === "function" && n.getAttribute("id") === listId) {
+              el = n;
+              return;
+            }
+            const kids = n._children || n.childNodes;
+            if (kids && kids.length) {
+              for (let i = 0; i < kids.length && !el; i++) walkList(kids[i]);
+            }
+          }
+          walkList(root);
+        }
         if (!el) return null;
         const tag = String(el.localName || el.tagName || "").toLowerCase();
         if (tag !== "datalist") return null;
