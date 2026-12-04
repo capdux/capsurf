@@ -9313,3 +9313,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1161]** `/css/css-zoom/` **1/1 (100%, 第 41 个全绿目录)** + `/css/css-properties-values-api/` 暴涨 **+24 文件至 45/124 (581/928 子测)** + 新池摸底：
   - `src/js/shim/{animations,cssom,window,element/element}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补齐 `KeyframeEffect.composite`/`iterationComposite`、`splitTopLevelCommas/Spaces`、`__capsurf_hasAnyCssAnimState` 祖先动画拦截与 `var()` 前置求值（`test_js_dom.cp` **9/9 PASS**）；`/css/css-properties-values-api/` 由 `21/124 (506/928)` 跃升至 **45/124 (581/928, +24 文件 / +75 子测)**，`angle`/`color`/`integer`/`length` 动画族批量转绿。
   - 摸底新增：`/css/css-zoom/` **1/1 (100%, 392ms)**、`/css/css-size-adjust/` **0/5 (39/48 子测)**、`/css/css-style-attr/` **10/20 (50.0%)**。
+
+- **[2026-12-05 Phase 1162]** `/css/css-speech/` **11/11 (100%, 第 42 个全绿目录)** + `/css/css-size-adjust/` **4/5 (47/48 子测, +4 文件)** + `/css/css-properties-values-api/` **47/124 (613/928 子测)** + 新池摸底：
+  - `src/js/shim/{cssom,animations,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：预热 `_isValidCalcSyntax`、`transform` 驼峰函数名修正、`resolveVarsInMap` 兜底 `initialValue`、以及 `text-size-adjust` 与 `dynamic-range-limit` 接入（`test_js_dom.cp` **9/9 PASS**）；`/css/css-size-adjust/` 达 **4/5 (47/48)**，`/css/css-properties-values-api/` 升至 **47/124 (613/928, +2/+32)**。
+  - 摸底新增：`/css/css-speech/` **11/11 (100%, 3.57s)**、`/css/css-viewport/` **48/143 (509/700)**、`/css/css-color-hdr/` **0/4 (32/116)**。

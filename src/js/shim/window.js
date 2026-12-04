@@ -9791,7 +9791,7 @@ function installWindow(global) {
     "font-language-override", "font-optical-sizing", "font-palette", "font-variant-emoji", "font-variant-position", "font-variation-settings",
     "hanging-punctuation", "hyphens", "line-break", "overflow-wrap", "tab-size",
     "text-align-all", "text-align-last", "text-fit", "text-indent", "text-justify",
-    "text-transform", "word-break", "word-wrap", "clip-rule", "orphans", "widows", "quotes", "block-ellipsis", "pointer-events",
+    "text-transform", "word-break", "word-wrap", "clip-rule", "orphans", "widows", "quotes", "block-ellipsis", "pointer-events", "text-size-adjust", "dynamic-range-limit",
   ]);
 
   function getDefaultDisplayForElement(element) {
@@ -9923,8 +9923,16 @@ function installWindow(global) {
         if (d > 1 && fallback) fallback += ")".repeat(d - 1);
 
         let rep = INVALID;
-        if (!isEnv && varName.startsWith("--") && computedMap.has(varName)) {
-          rep = resolveCustomProp(varName, depth + 1);
+        if (!isEnv && varName.startsWith("--")) {
+          if (computedMap.has(varName)) {
+            rep = resolveCustomProp(varName, depth + 1);
+          } else if (typeof globalThis !== "undefined") {
+            const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(varName)) ||
+              (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(varName));
+            if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
+              rep = String(reg.initialValue);
+            }
+          }
         }
         if (rep === INVALID || (!isEnv && rep === "")) {
           if (hasFallback) {
@@ -11882,6 +11890,21 @@ function installWindow(global) {
             nv = simplifySibCalc(nv);
             computedMap.set(k, nv);
           }
+        }
+      }
+    }
+    if (computedMap.has("text-size-adjust")) {
+      const tsa = String(computedMap.get("text-size-adjust") || "").trim();
+      const tsaLow = tsa.toLowerCase();
+      if (tsaLow === "none") {
+        computedMap.set("text-size-adjust", "100%");
+      } else if (/^(?:calc|min|max|clamp)\(/i.test(tsa) && tsa.includes("%")) {
+        const inner = evalSignCalls(tsa.slice(tsa.indexOf("(") + 1, -1), element).replace(/%/g, "");
+        if (/^[\d+\-*/().\s]+$/.test(inner)) {
+          try {
+            const nv = Function("return (" + inner + ")")();
+            if (typeof nv === "number" && isFinite(nv)) computedMap.set("text-size-adjust", String(Math.max(0, Number(nv.toFixed(6)))) + "%");
+          } catch (_) {}
         }
       }
     }
@@ -17092,7 +17115,8 @@ function installWindow(global) {
       if (lower === "counter-set" || lower === "offset-path" || lower === "d") return "none";
       if (lower === "fill-opacity" || lower === "stroke-opacity") return "1";
       if (lower === "fill-rule") return "nonzero";
-      if (lower === "scroll-behavior" || lower === "text-rendering") return "auto";
+      if (lower === "scroll-behavior" || lower === "text-rendering" || lower === "text-size-adjust") return "auto";
+      if (lower === "dynamic-range-limit") return "high";
       if (lower === "stroke-linecap") return "butt";
       if (lower === "stroke-miterlimit") return "4";
       if (lower === "font-variant-alternates") return "normal";

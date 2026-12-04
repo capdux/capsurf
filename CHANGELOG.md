@@ -5712,3 +5712,7 @@
 ## [Phase 1161] css-zoom 1/1 (100%, 第 41 个全绿目录) + css-properties-values-api 45/124 (+24 文件)
 - `src/js/shim/{animations,cssom,window,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `KeyframeEffect.composite`/`iterationComposite`、`splitTopLevelCommas/Spaces` 与祖先动画拦截，`/css/css-properties-values-api/` 跃升至 **45/124 (581/928)**。
 - `test/stats.md`: 登记第 41 个全绿目录 `/css/css-zoom/`，同步 `/css/css-properties-values-api/`、`/css/css-size-adjust/`、`/css/css-style-attr/` 最新实测。
+
+## [Phase 1162] css-speech 11/11 (100%, 第 42 个全绿目录) + css-size-adjust 4/5 + css-properties-values-api 47/124 (613/928)
+- `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 预热 `_isValidCalcSyntax`、`transform` 驼峰修正、`text-size-adjust` 全链路与 `dynamic-range-limit` 接入，`/css/css-size-adjust/` **4/5 (47/48)**，`/css/css-properties-values-api/` **47/124 (613/928)**。
+- `test/stats.md`: 登记第 42 个全绿目录 `/css/css-speech/`，同步 `/css/css-size-adjust/`、`/css/css-properties-values-api/`、`/css/css-viewport/`、`/css/css-color-hdr/` 最新实测。

@@ -641,9 +641,19 @@ function interpolateAnimValue(prop, fromVal, toVal, p) {
     const list1 = [];
     const list2 = [];
     let m;
-    while ((m = re.exec(f1)) !== null) list1.push({ fn: m[1].toLowerCase(), args: m[2].split(",").map((x) => x.trim()) });
+    const TF_CASE = {
+      translatex: "translateX", translatey: "translateY", translatez: "translateZ",
+      scalex: "scaleX", scaley: "scaleY", scalez: "scaleZ",
+      rotatex: "rotateX", rotatey: "rotateY", rotatez: "rotateZ",
+      skewx: "skewX", skewy: "skewY"
+    };
+    const normTfName = (n) => {
+      const low = n.toLowerCase();
+      return TF_CASE[low] || low;
+    };
+    while ((m = re.exec(f1)) !== null) list1.push({ fn: normTfName(m[1]), args: m[2].split(",").map((x) => x.trim()) });
     re.lastIndex = 0;
-    while ((m = re.exec(f2)) !== null) list2.push({ fn: m[1].toLowerCase(), args: m[2].split(",").map((x) => x.trim()) });
+    while ((m = re.exec(f2)) !== null) list2.push({ fn: normTfName(m[1]), args: m[2].split(",").map((x) => x.trim()) });
     if (list1.length > 0 && list1.length === list2.length) {
       const out = [];
       let ok = true;

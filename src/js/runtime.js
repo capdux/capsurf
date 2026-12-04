@@ -5397,7 +5397,7 @@
       "border-top-color", "border-top-left-radius", "border-top-radius", "border-top-right-radius", "border-top-style",
       "border-top-width", "border-bottom-radius", "border-left-radius", "border-right-radius",
       "border-block-start-radius", "border-block-end-radius", "border-inline-start-radius", "border-inline-end-radius", "border-width", "bottom", "box-decoration-break", "box-shadow", "box-shadow-blur", "box-shadow-color", "box-shadow-offset", "box-shadow-position", "box-shadow-spread",
-      "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape",
+      "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape", "dynamic-range-limit",
       "clear", "clip", "clip-path", "clip-rule", "color", "color-interpolation-filters", "color-scheme", "column-count", "column-fill",
       "column-gap", "column-height", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width",
       "column-span", "column-width", "column-wrap", "columns", "contain", "contain-intrinsic-block-size",
@@ -8859,6 +8859,17 @@
         const t = toks[0];
         return t === "normal" || t === "light" || t === "dark" || /^--[a-z0-9_-]*$/i.test(t);
       }
+      if (prop === "text-size-adjust") {
+        const toks = splitCssTokens(vLower);
+        if (toks.length !== 1) return false;
+        const t = toks[0];
+        if (t === "auto" || t === "none") return true;
+        if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
+        return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(t) && Number.isFinite(parseFloat(t));
+      }
+      if (prop === "dynamic-range-limit") {
+        return vLower === "standard" || vLower === "high" || vLower === "constrained-high" || /^(?:dynamic-range-limit-mix)\(/i.test(vLower);
+      }
       if (prop === "font-size-adjust") {
         const METRICS = new Set(["ex-height", "cap-height", "ch-width", "ic-height", "ic-width"]);
         const isAdjVal = (t) => t === "from-font" || (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) ||
@@ -10803,6 +10814,7 @@
     global.__capsurf_splitCssTokens = splitCssTokens;
     if (typeof globalThis !== "undefined") globalThis.__capsurf_splitCssTokens = splitCssTokens;
     global.__capsurf_isValidCssValue = isValidCssValue;
+    isValidCssValue("width", "1px");
 
     const NUM_NORM_PROPS = new Set(["flex-grow", "flex-shrink", "opacity", "fill-opacity", "stroke-opacity", "stroke-miterlimit", "z-index", "order", "orphans", "widows", "column-count", "font-weight"]);
     const ZERO_PX_PROPS = new Set([
@@ -11270,6 +11282,9 @@
           const folded = canonicalizeCalcToken(tok).replace(/\(\s*(sign\([^()]+\))\s*\*\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|rad|grad|turn))\s*\)/gi, "($2 * $1)");
           return "oblique " + folded;
         }
+      }
+      if (key === "text-size-adjust" && /^(?:calc|min|max|clamp)\(/i.test(s)) {
+        return canonicalizeCalcToken(s);
       }
       if (key === "font-size-adjust") {
         const toks = splitCssTokens(s);
@@ -19397,10 +19412,12 @@
       "letter-spacing", "line-height", "text-align", "text-indent", "text-transform", "visibility",
       "white-space", "word-spacing", "border-spacing", "border-collapse", "caption-side", "cursor",
       "empty-cells", "list-style", "list-style-image", "list-style-position", "list-style-type",
-      "orphans", "quotes", "widows"
+      "orphans", "quotes", "widows", "text-size-adjust", "dynamic-range-limit"
     ]);
     const _STD_INITIAL_VALUES = {
       "display": "inline",
+      "text-size-adjust": "auto",
+      "dynamic-range-limit": "high",
       "border-spacing": "0px",
       "text-indent": "0px",
       "margin": "0px",
@@ -56432,9 +56449,19 @@
       const list1 = [];
       const list2 = [];
       let m;
-      while ((m = re.exec(f1)) !== null) list1.push({ fn: m[1].toLowerCase(), args: m[2].split(",").map((x) => x.trim()) });
+      const TF_CASE = {
+        translatex: "translateX", translatey: "translateY", translatez: "translateZ",
+        scalex: "scaleX", scaley: "scaleY", scalez: "scaleZ",
+        rotatex: "rotateX", rotatey: "rotateY", rotatez: "rotateZ",
+        skewx: "skewX", skewy: "skewY"
+      };
+      const normTfName = (n) => {
+        const low = n.toLowerCase();
+        return TF_CASE[low] || low;
+      };
+      while ((m = re.exec(f1)) !== null) list1.push({ fn: normTfName(m[1]), args: m[2].split(",").map((x) => x.trim()) });
       re.lastIndex = 0;
-      while ((m = re.exec(f2)) !== null) list2.push({ fn: m[1].toLowerCase(), args: m[2].split(",").map((x) => x.trim()) });
+      while ((m = re.exec(f2)) !== null) list2.push({ fn: normTfName(m[1]), args: m[2].split(",").map((x) => x.trim()) });
       if (list1.length > 0 && list1.length === list2.length) {
         const out = [];
         let ok = true;
@@ -68333,7 +68360,7 @@
       "font-language-override", "font-optical-sizing", "font-palette", "font-variant-emoji", "font-variant-position", "font-variation-settings",
       "hanging-punctuation", "hyphens", "line-break", "overflow-wrap", "tab-size",
       "text-align-all", "text-align-last", "text-fit", "text-indent", "text-justify",
-      "text-transform", "word-break", "word-wrap", "clip-rule", "orphans", "widows", "quotes", "block-ellipsis", "pointer-events",
+      "text-transform", "word-break", "word-wrap", "clip-rule", "orphans", "widows", "quotes", "block-ellipsis", "pointer-events", "text-size-adjust", "dynamic-range-limit",
     ]);
 
     function getDefaultDisplayForElement(element) {
@@ -68465,8 +68492,16 @@
           if (d > 1 && fallback) fallback += ")".repeat(d - 1);
 
           let rep = INVALID;
-          if (!isEnv && varName.startsWith("--") && computedMap.has(varName)) {
-            rep = resolveCustomProp(varName, depth + 1);
+          if (!isEnv && varName.startsWith("--")) {
+            if (computedMap.has(varName)) {
+              rep = resolveCustomProp(varName, depth + 1);
+            } else if (typeof globalThis !== "undefined") {
+              const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(varName)) ||
+                (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(varName));
+              if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
+                rep = String(reg.initialValue);
+              }
+            }
           }
           if (rep === INVALID || (!isEnv && rep === "")) {
             if (hasFallback) {
@@ -70424,6 +70459,21 @@
               nv = simplifySibCalc(nv);
               computedMap.set(k, nv);
             }
+          }
+        }
+      }
+      if (computedMap.has("text-size-adjust")) {
+        const tsa = String(computedMap.get("text-size-adjust") || "").trim();
+        const tsaLow = tsa.toLowerCase();
+        if (tsaLow === "none") {
+          computedMap.set("text-size-adjust", "100%");
+        } else if (/^(?:calc|min|max|clamp)\(/i.test(tsa) && tsa.includes("%")) {
+          const inner = evalSignCalls(tsa.slice(tsa.indexOf("(") + 1, -1), element).replace(/%/g, "");
+          if (/^[\d+\-*/().\s]+$/.test(inner)) {
+            try {
+              const nv = Function("return (" + inner + ")")();
+              if (typeof nv === "number" && isFinite(nv)) computedMap.set("text-size-adjust", String(Math.max(0, Number(nv.toFixed(6)))) + "%");
+            } catch (_) {}
           }
         }
       }
@@ -75634,7 +75684,8 @@
         if (lower === "counter-set" || lower === "offset-path" || lower === "d") return "none";
         if (lower === "fill-opacity" || lower === "stroke-opacity") return "1";
         if (lower === "fill-rule") return "nonzero";
-        if (lower === "scroll-behavior" || lower === "text-rendering") return "auto";
+        if (lower === "scroll-behavior" || lower === "text-rendering" || lower === "text-size-adjust") return "auto";
+        if (lower === "dynamic-range-limit") return "high";
         if (lower === "stroke-linecap") return "butt";
         if (lower === "stroke-miterlimit") return "4";
         if (lower === "font-variant-alternates") return "normal";
