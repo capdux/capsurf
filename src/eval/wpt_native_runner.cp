@@ -510,12 +510,13 @@ pub fn compareRgbaBuffers(a: []const u8, b: []const u8): WptPixelDiff {
     return res;
 }
 
-fn wptCollectCssFromDoc(
+fn wptCollectCssFromDocFiltered(
     doc: *const Document,
     allocator: std.mem.Allocator,
     wpt_root: []const u8,
     rel_path: []const u8,
     out_css: *std.ArrayListUnmanaged(u8),
+    include_style_tags: bool,
 )! {
     const total = doc.nodeCount();
     if (total <= 1) return;
@@ -533,23 +534,33 @@ fn wptCollectCssFromDoc(
 
         if (node.node_type == NodeType.Element) {
             if (std.ascii.eqlIgnoreCase(node.tag_name, "style")) {
-                if (node.text_content.len > 0) {
-                    out_css.appendSlice(allocator, node.text_content)?;
+                if (include_style_tags) {
+                    if (node.text_content.len > 0) {
+                        out_css.appendSlice(allocator, node.text_content)?;
+                        out_css.append(allocator, '\n')?;
+                    }
+                    let child = node.first_child;
+                    while (child != NULL_NODE && @as(usize, child) < total) {
+                        const cn = &doc.nodes.items[@as(usize, child)];
+                        if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
+                            out_css.appendSlice(allocator, cn.text_content)?;
+                        }
+                        child = cn.next_sibling;
+                    }
                     out_css.append(allocator, '\n')?;
                 }
-                let child = node.first_child;
-                while (child != NULL_NODE && @as(usize, child) < total) {
-                    const cn = &doc.nodes.items[@as(usize, child)];
-                    if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
-                        out_css.appendSlice(allocator, cn.text_content)?;
-                    }
-                    child = cn.next_sibling;
-                }
-                out_css.append(allocator, '\n')?;
                 continue;
             } else if (std.ascii.eqlIgnoreCase(node.tag_name, "link") && wpt_root.len > 0) {
                 if (rel_attr := doc.getAttribute(nid, "rel")) {
-                    if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, rel_attr, " \t\r\n"), "stylesheet")) {
+                    let is_sheet = false;
+                    let rit = std.mem.tokenizeAny(u8, rel_attr, " \t\r\n");
+                    while (rtok := rit.next()) {
+                        if (std.ascii.eqlIgnoreCase(rtok, "stylesheet")) {
+                            is_sheet = true;
+                            break;
+                        }
+                    }
+                    if (is_sheet) {
                         if (href_attr := doc.getAttribute(nid, "href")) {
                             const href_trimmed = std.mem.trim(u8, href_attr, " \t\r\n");
                             if (href_trimmed.len > 0) {
@@ -580,6 +591,16 @@ fn wptCollectCssFromDoc(
             child = doc.nodes.items[@as(usize, child)].prev_sibling;
         }
     }
+}
+
+fn wptCollectCssFromDoc(
+    doc: *const Document,
+    allocator: std.mem.Allocator,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+    out_css: *std.ArrayListUnmanaged(u8),
+)! {
+    wptCollectCssFromDocFiltered(doc, allocator, wpt_root, rel_path, out_css, true)?;
 }
 
 fn wptRenderHtmlToRgba(
@@ -1038,10 +1059,42 @@ pub struct WptNativeRunner {
         };
         errdefer report.deinit(allocator);
 
+        let preloaded_link_css: ([]u8)? = null;
+        defer {
+            if (plc := preloaded_link_css) {
+                allocator.free(plc);
+            }
+        }
+
         let doc = Document.init(allocator)?;
         defer doc.deinit();
 
         doc.parseHtml(html)?;
+
+        if (wpt_root.len > 0) {
+            let link_css_buf = std.ArrayListUnmanaged(u8).empty;
+            defer link_css_buf.deinit(allocator);
+            wptCollectCssFromDocFiltered(&doc, allocator, wpt_root, name, &link_css_buf, false) catch {};
+            if (link_css_buf.items.len > 0) {
+                const owned_css = link_css_buf.toOwnedSlice(allocator)?;
+                preloaded_link_css = owned_css;
+                const style_nid = doc.createElement("style")?;
+                const text_nid = doc.createTextNode(owned_css)?;
+                doc.appendChild(style_nid, text_nid);
+                let target_parent = doc.root_element;
+                if (target_parent != NULL_NODE && @as(usize, target_parent) < doc.nodeCount()) {
+                    let ch = doc.nodes.items[@as(usize, target_parent)].first_child;
+                    while (ch != NULL_NODE && @as(usize, ch) < doc.nodeCount()) {
+                        if (doc.nodes.items[@as(usize, ch)].hasTag("head")) {
+                            target_parent = ch;
+                            break;
+                        }
+                        ch = doc.nodes.items[@as(usize, ch)].next_sibling;
+                    }
+                    doc.appendChild(target_parent, style_nid);
+                }
+            }
+        }
 
         let layout = LayoutTree.init(allocator, _.viewport_width, _.viewport_height)?;
         defer layout.deinit();

@@ -5395,3 +5395,7 @@
 - `test/wpt/wpt_native_cli.cp`: 新增 `WPT_SHOW_FAILS` 失败详情输出。
 - `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`: 支持 `fit-content`/`min-content`/`max-content` 固有尺寸与 `Absolute`/`Fixed` 流外包含块投影（`position-absolute-fit-content` PASS）。
 - `src/js/dom_binding.cp`: `js_get_computed_prop` 新增 `grid-template-columns`/`grid-template-rows` 原生轨道像素序列化（`test_js_dom.cp` 9/9 PASS）。
+
+## [Phase 1085] WPT Testharness 外部样式预加载 + OOF/空白折叠精修 (position-relative-002 PASS, css-grid 386/881)
+- `src/eval/wpt_native_runner.cp`: Testharness 路径预加载本地 `<link rel="stylesheet">`，4/4 + 4/4 PASS。
+- `src/layout/taffy_driver.cp`: 可折叠首尾空白文本节点跳过测量 + `td_resolveOutOfFlowBox` 3 处精度修复（`position-relative-002` PASS，`/css/css-grid/` 386/881）。

@@ -439,6 +439,19 @@ fn td_resolveSubtreeAvailHeight(
     return null;
 }
 
+fn td_isWhitespaceOnly(s: []const u8): bool {
+    for (c of s) {
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != 0x0C) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn td_isCollapsibleWhiteSpace(ws: stylo.WhiteSpaceKind): bool {
+    return ws == .Normal || ws == .NoWrap || ws == .PreLine;
+}
+
 /// Measures a `BoxKind.Text` or `BoxKind.GeneratedContent` leaf box and writes its intrinsic
 /// width/height into `style.size` when `Auto` to prevent zero-height collapse.
 fn td_applyTextLeafMeasurement(
@@ -460,6 +473,13 @@ fn td_applyTextLeafMeasurement(
     let text_to_measure: []const u8 = raw_text;
     const owner_dom = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
     if (cv := td_getComputedValues(ctx.styles, owner_dom)) {
+        if (node.kind == .Text
+            && td_isCollapsibleWhiteSpace(cv.inherited_text.white_space)
+            && td_isWhitespaceOnly(raw_text)
+            && (node.prev_sibling == NULL_BOX_ID || node.next_sibling == NULL_BOX_ID))
+        {
+            return;
+        }
         const norm_slice = normalizeWhitespace(ctx.allocator, raw_text, cv.inherited_text.white_space, cv.text_extra.text_transform)?;
         if (norm_slice.len > 0) {
             owned_norm.appendSlice(ctx.allocator, norm_slice)?;
@@ -1109,12 +1129,20 @@ fn td_resolveOutOfFlowBox(
 
         if (cv.box.width.kind == .Percent) {
             if (pw := td_resolveDimValue(cv.box.width, cb_w)) {
-                box_w = pw;
+                const pad_bdr_w = if (node.style.taffy_style.box_sizing == .ContentBox)
+                    t_layout.padding.left + t_layout.padding.right + t_layout.border.left + t_layout.border.right
+                else
+                    0.0;
+                box_w = pw + pad_bdr_w;
             }
         }
         if (cv.box.height.kind == .Percent) {
             if (ph := td_resolveDimValue(cv.box.height, cb_h)) {
-                box_h = ph;
+                const pad_bdr_h = if (node.style.taffy_style.box_sizing == .ContentBox)
+                    t_layout.padding.top + t_layout.padding.bottom + t_layout.border.top + t_layout.border.bottom
+                else
+                    0.0;
+                box_h = ph + pad_bdr_h;
             }
         }
 
@@ -1124,7 +1152,7 @@ fn td_resolveOutOfFlowBox(
                     const span_w = cb_w - l - r - t_layout.margin.left - t_layout.margin.right;
                     box_w = if (span_w > 0.0) span_w else 0.0;
                 }
-            } else if (!is_fixed && right_px == null) {
+            } else if (!is_fixed && right_px == null && !node.style.display.isGridContainer() && !node.style.display.isFlexContainer()) {
                 // Static-position abspos without horizontal insets: avoid wrapping inside a narrower static parent.
                 const max_avail = TSize<TAvail>{ width: TAvail.maxContent(), height: TAvail.maxContent() };
                 ctx.taffy_tree.computeLayout(tid, max_avail)?;
@@ -1179,8 +1207,6 @@ fn td_resolveOutOfFlowBox(
         };
         ctx.taffy_tree.computeLayout(tid, exact_avail)?;
         t_layout.* = ctx.taffy_tree.layout(tid)?;
-        box_w = t_layout.size.width;
-        box_h = t_layout.size.height;
     }
 
     const fallback_x = if (is_fixed) cb_x + t_layout.location.x else static_x;
