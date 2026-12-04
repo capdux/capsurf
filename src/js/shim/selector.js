@@ -716,7 +716,7 @@ function wrapQuerySelector(origFn) {
     if ((eff.includes(":checked") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
          /:(?:is|where)\(/i.test(eff) ||
          (docForId && docForId._capsurfIdDirty && eff.includes("#")) ||
-         (eff.includes("[") && (eff.includes("\\") || eff.includes("\0"))) ||
+         (eff.includes("[") && (eff.includes("\\") || eff.includes("\0") || /[^\x00-\x7f]/.test(eff))) ||
          ((this === document || this.nodeType === 11) && /:(?:first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(eff))) &&
         typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
       const scopeEl = this === document ? (document.documentElement || document) : this;
@@ -747,7 +747,7 @@ function wrapQuerySelectorAll(origFn) {
     if ((eff.includes(":checked") || eff.includes(":scope") || eff.includes("&") || eff.includes(":has(") ||
          /:(?:is|where)\(/i.test(eff) ||
          (docForId && docForId._capsurfIdDirty && eff.includes("#")) ||
-         (eff.includes("[") && (eff.includes("\\") || eff.includes("\0"))) ||
+         (eff.includes("[") && (eff.includes("\\") || eff.includes("\0") || /[^\x00-\x7f]/.test(eff))) ||
          ((this === document || this.nodeType === 11) && /:(?:first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(eff))) &&
         typeof findInSubtree === "function" && typeof matchesElementSelector === "function") {
       const scopeEl = this === document ? (document.documentElement || document) : this;

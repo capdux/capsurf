@@ -2602,7 +2602,7 @@ function installElementExtensions(proto) {
         if (origProtoMatches.call(this, selector)) return true;
         const rootNode = typeof this.getRootNode === "function" ? this.getRootNode() : null;
         if (!(rootNode && rootNode.host) &&
-            !(s.includes("[") && (s.includes("\\") || s.includes("\0"))) &&
+            !(s.includes("[") && (s.includes("\\") || s.includes("\0") || /[^\x00-\x7f]/.test(s))) &&
             !/:(?:is|where|has|not|scope|defined|state|dir|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-)/i.test(s)) {
           return false;
         }

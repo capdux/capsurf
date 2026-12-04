@@ -10481,6 +10481,8 @@
   });
   markNative(CSSRule, "CSSRule");
   global.CSSRule = CSSRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSRule = CSSRule;
+  if (typeof window !== "undefined") window.CSSRule = CSSRule;
 
   function makeRuleList(arr) {
     Object.defineProperty(arr, "item", {
@@ -10502,6 +10504,7 @@
   }
   CSSGroupingRule.prototype = Object.create(CSSRule.prototype);
   CSSGroupingRule.prototype.constructor = CSSGroupingRule;
+  Object.setPrototypeOf(CSSGroupingRule, CSSRule);
   function canonicalizePageSize(raw) {
     const s = String(raw == null ? "" : raw).trim().toLowerCase();
     if (!s) return "";
@@ -10563,6 +10566,8 @@
   };
   markNative(CSSGroupingRule, "CSSGroupingRule");
   global.CSSGroupingRule = CSSGroupingRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSGroupingRule = CSSGroupingRule;
+  if (typeof window !== "undefined") window.CSSGroupingRule = CSSGroupingRule;
 
   // 5.2 CSSConditionRule
   function CSSConditionRule() {
@@ -10570,12 +10575,15 @@
   }
   CSSConditionRule.prototype = Object.create(CSSGroupingRule.prototype);
   CSSConditionRule.prototype.constructor = CSSConditionRule;
+  Object.setPrototypeOf(CSSConditionRule, CSSGroupingRule);
   Object.defineProperty(CSSConditionRule.prototype, "conditionText", {
     get: function () { return this._conditionText || ""; },
     configurable: true,
   });
   markNative(CSSConditionRule, "CSSConditionRule");
   global.CSSConditionRule = CSSConditionRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSConditionRule = CSSConditionRule;
+  if (typeof window !== "undefined") window.CSSConditionRule = CSSConditionRule;
 
   // 5.3 CSSMediaRule
   function CSSMediaRule() {
@@ -10584,12 +10592,15 @@
   }
   CSSMediaRule.prototype = Object.create(CSSConditionRule.prototype);
   CSSMediaRule.prototype.constructor = CSSMediaRule;
+  Object.setPrototypeOf(CSSMediaRule, CSSConditionRule);
   Object.defineProperty(CSSMediaRule.prototype, "conditionText", {
     get: function () { return this.media ? this.media.mediaText : (this._conditionText || ""); },
     configurable: true,
   });
   markNative(CSSMediaRule, "CSSMediaRule");
   global.CSSMediaRule = CSSMediaRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSMediaRule = CSSMediaRule;
+  if (typeof window !== "undefined") window.CSSMediaRule = CSSMediaRule;
 
   // 5.4 CSSSupportsRule
   function CSSSupportsRule() {
@@ -10598,8 +10609,11 @@
   }
   CSSSupportsRule.prototype = Object.create(CSSConditionRule.prototype);
   CSSSupportsRule.prototype.constructor = CSSSupportsRule;
+  Object.setPrototypeOf(CSSSupportsRule, CSSConditionRule);
   markNative(CSSSupportsRule, "CSSSupportsRule");
   global.CSSSupportsRule = CSSSupportsRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSSupportsRule = CSSSupportsRule;
+  if (typeof window !== "undefined") window.CSSSupportsRule = CSSSupportsRule;
 
   // 5.4b CSSContainerRule
   function CSSContainerRule() {
@@ -10608,6 +10622,7 @@
   }
   CSSContainerRule.prototype = Object.create(CSSConditionRule.prototype);
   CSSContainerRule.prototype.constructor = CSSContainerRule;
+  Object.setPrototypeOf(CSSContainerRule, CSSConditionRule);
   Object.defineProperty(CSSContainerRule.prototype, "containerName", {
     get: function () { return this._containerName || ""; },
     configurable: true,
@@ -10618,6 +10633,8 @@
   });
   markNative(CSSContainerRule, "CSSContainerRule");
   global.CSSContainerRule = CSSContainerRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSContainerRule = CSSContainerRule;
+  if (typeof window !== "undefined") window.CSSContainerRule = CSSContainerRule;
 
   // 5.5 CSSStyleRule
   function CSSStyleRule() {
@@ -10627,6 +10644,7 @@
   }
   CSSStyleRule.prototype = Object.create(CSSGroupingRule.prototype);
   CSSStyleRule.prototype.constructor = CSSStyleRule;
+  Object.setPrototypeOf(CSSStyleRule, CSSGroupingRule);
   Object.defineProperty(CSSStyleRule.prototype, "selectorText", {
     get: function () { return this._selectorText || ""; },
     set: function (val) {
@@ -10667,6 +10685,8 @@
   });
   markNative(CSSStyleRule, "CSSStyleRule");
   global.CSSStyleRule = CSSStyleRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSStyleRule = CSSStyleRule;
+  if (typeof window !== "undefined") window.CSSStyleRule = CSSStyleRule;
 
   // 5.6 CSSImportRule
   function CSSImportRule() {
@@ -10680,6 +10700,7 @@
   }
   CSSImportRule.prototype = Object.create(CSSRule.prototype);
   CSSImportRule.prototype.constructor = CSSImportRule;
+  Object.setPrototypeOf(CSSImportRule, CSSRule);
   Object.defineProperty(CSSImportRule.prototype, "href", {
     get: function () { return this._href; },
     enumerable: true,
@@ -10712,6 +10733,8 @@
   });
   markNative(CSSImportRule, "CSSImportRule");
   global.CSSImportRule = CSSImportRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSImportRule = CSSImportRule;
+  if (typeof window !== "undefined") window.CSSImportRule = CSSImportRule;
 
   // 5.7 CSSFontPaletteValuesRule
   function CSSFontPaletteValuesRule() {
@@ -10724,8 +10747,11 @@
   }
   CSSFontPaletteValuesRule.prototype = Object.create(CSSRule.prototype);
   CSSFontPaletteValuesRule.prototype.constructor = CSSFontPaletteValuesRule;
+  Object.setPrototypeOf(CSSFontPaletteValuesRule, CSSRule);
   markNative(CSSFontPaletteValuesRule, "CSSFontPaletteValuesRule");
   global.CSSFontPaletteValuesRule = CSSFontPaletteValuesRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSFontPaletteValuesRule = CSSFontPaletteValuesRule;
+  if (typeof window !== "undefined") window.CSSFontPaletteValuesRule = CSSFontPaletteValuesRule;
 
   // 5.8 CSSScopeRule
   function CSSScopeRule() {
@@ -10736,8 +10762,11 @@
   }
   CSSScopeRule.prototype = Object.create(CSSGroupingRule.prototype);
   CSSScopeRule.prototype.constructor = CSSScopeRule;
+  Object.setPrototypeOf(CSSScopeRule, CSSGroupingRule);
   markNative(CSSScopeRule, "CSSScopeRule");
   global.CSSScopeRule = CSSScopeRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSScopeRule = CSSScopeRule;
+  if (typeof window !== "undefined") window.CSSScopeRule = CSSScopeRule;
 
   function parseScopePrelude(preludeRaw) {
     const s = String(preludeRaw || "").trim();
@@ -10896,6 +10925,7 @@
   }
   CSSPageRule.prototype = Object.create(CSSGroupingRule.prototype);
   CSSPageRule.prototype.constructor = CSSPageRule;
+  Object.setPrototypeOf(CSSPageRule, CSSGroupingRule);
   Object.defineProperty(CSSPageRule.prototype, "selectorText", {
     get: function () { return this._selectorText || ""; },
     set: function (v) {
@@ -10964,6 +10994,7 @@
   }
   CSSMarginRule.prototype = Object.create(CSSRule.prototype);
   CSSMarginRule.prototype.constructor = CSSMarginRule;
+  Object.setPrototypeOf(CSSMarginRule, CSSRule);
   Object.defineProperty(CSSMarginRule.prototype, "name", {
     get: function () { return this._name || ""; },
     configurable: true,
@@ -10987,8 +11018,11 @@
   }
   CSSFontFaceRule.prototype = Object.create(CSSRule.prototype);
   CSSFontFaceRule.prototype.constructor = CSSFontFaceRule;
+  Object.setPrototypeOf(CSSFontFaceRule, CSSRule);
   markNative(CSSFontFaceRule, "CSSFontFaceRule");
   global.CSSFontFaceRule = CSSFontFaceRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSFontFaceRule = CSSFontFaceRule;
+  if (typeof window !== "undefined") window.CSSFontFaceRule = CSSFontFaceRule;
 
   // 5.11 CSSKeyframesRule & CSSKeyframeRule
   function normalizeKeyframeOffsetToken(tok) {
@@ -11056,6 +11090,7 @@
   }
   CSSKeyframesRule.prototype = Object.create(CSSRule.prototype);
   CSSKeyframesRule.prototype.constructor = CSSKeyframesRule;
+  Object.setPrototypeOf(CSSKeyframesRule, CSSRule);
   Object.defineProperty(CSSKeyframesRule.prototype, "length", {
     get: function () { return this.cssRules.length; },
     configurable: true,
@@ -11120,6 +11155,8 @@
   };
   markNative(CSSKeyframesRule, "CSSKeyframesRule");
   global.CSSKeyframesRule = CSSKeyframesRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSKeyframesRule = CSSKeyframesRule;
+  if (typeof window !== "undefined") window.CSSKeyframesRule = CSSKeyframesRule;
 
   function CSSKeyframeRule() {
     CSSRule.call(this);
@@ -11129,6 +11166,7 @@
   }
   CSSKeyframeRule.prototype = Object.create(CSSRule.prototype);
   CSSKeyframeRule.prototype.constructor = CSSKeyframeRule;
+  Object.setPrototypeOf(CSSKeyframeRule, CSSRule);
   Object.defineProperty(CSSKeyframeRule.prototype, "keyText", {
     get: function () { return this._keyText || ""; },
     set: function (v) {
@@ -11150,6 +11188,8 @@
   });
   markNative(CSSKeyframeRule, "CSSKeyframeRule");
   global.CSSKeyframeRule = CSSKeyframeRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSKeyframeRule = CSSKeyframeRule;
+  if (typeof window !== "undefined") window.CSSKeyframeRule = CSSKeyframeRule;
 
   // 5.12 CSSNamespaceRule
   function CSSNamespaceRule() {
@@ -11160,8 +11200,11 @@
   }
   CSSNamespaceRule.prototype = Object.create(CSSRule.prototype);
   CSSNamespaceRule.prototype.constructor = CSSNamespaceRule;
+  Object.setPrototypeOf(CSSNamespaceRule, CSSRule);
   markNative(CSSNamespaceRule, "CSSNamespaceRule");
   global.CSSNamespaceRule = CSSNamespaceRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSNamespaceRule = CSSNamespaceRule;
+  if (typeof window !== "undefined") window.CSSNamespaceRule = CSSNamespaceRule;
 
   // 5.13 CSSCounterStyleRule
   const COUNTER_STYLE_IDL_TO_DESC = {
@@ -11534,8 +11577,11 @@
   }
   CSSFontFeatureValuesRule.prototype = Object.create(CSSRule.prototype);
   CSSFontFeatureValuesRule.prototype.constructor = CSSFontFeatureValuesRule;
+  Object.setPrototypeOf(CSSFontFeatureValuesRule, CSSRule);
   markNative(CSSFontFeatureValuesRule, "CSSFontFeatureValuesRule");
   global.CSSFontFeatureValuesRule = CSSFontFeatureValuesRule;
+  if (typeof globalThis !== "undefined") globalThis.CSSFontFeatureValuesRule = CSSFontFeatureValuesRule;
+  if (typeof window !== "undefined") window.CSSFontFeatureValuesRule = CSSFontFeatureValuesRule;
 
   // =========================================================================
   // 6. Stylesheet Rule Parsing & Splitting
@@ -11718,40 +11764,10 @@
       validateSelectorOrThrow(parsed.selectorText);
     }
     if (kind === "font-feature-values") {
-      const fam = sel.replace(/^@font-feature-values/i, "").trim();
-      const rule = new CSSFontFeatureValuesRule();
-      rule._parentRule = parentRule || null;
-      rule._parentStyleSheet = parentSheet || null;
-      rule.fontFamily = fam;
-      const mapNames = ["annotation", "ornaments", "stylistic", "swash", "characterVariant", "styleset"];
-      const byTag = {
-        annotation: "annotation", ornaments: "ornaments", stylistic: "stylistic",
-        swash: "swash", "character-variant": "characterVariant", styleset: "styleset"
-      };
-      for (let mi = 0; mi < mapNames.length; mi++) {
-        rule[mapNames[mi]] = new Map();
+      const fam = String(parsed.selectorText || "").replace(/^@font-feature-values/i, "").trim();
+      if (!fam) {
+        throw new DOMException("Failed to parse CSS rule: invalid @font-feature-values rule", "SyntaxError");
       }
-      const subBlocks = splitStylesheetRules(parsed.declText || "");
-      for (let si = 0; si < subBlocks.length; si++) {
-        const sb = subBlocks[si];
-        const tag = String(sb.selectorText || "").trim().replace(/^@/, "").toLowerCase();
-        const propName = byTag[tag];
-        if (!propName) continue;
-        const targetMap = rule[propName];
-        const decls = splitCssDeclarations(sb.declText || "");
-        for (let di = 0; di < decls.length; di++) {
-          const d = decls[di].trim();
-          const col = d.indexOf(":");
-          if (col <= 0) continue;
-          const k = d.slice(0, col).trim();
-          const vals = d.slice(col + 1).trim().split(/\s+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0);
-          if (k && vals.length > 0) targetMap.set(k, vals);
-        }
-      }
-      rule._serialize = function () {
-        return "@font-feature-values " + rule.fontFamily + " {\n}";
-      };
-      return rule;
     }
 
     if (kind === "layer-block" || kind === "layer-statement") {
@@ -11934,18 +11950,18 @@
             docOrigin = new URL(location.href).origin;
           }
         } catch (e) {}
-        let targetOrigin = "";
-        try {
-          targetOrigin = new URL(resolvedHref).origin;
-        } catch (e) {}
-        const isSameOrigin = Boolean(docOrigin && targetOrigin && docOrigin === targetOrigin);
+        const isSameOrigin = isOriginCleanUrl(resolvedHref, docOrigin);
+        childSt._originClean = isSameOrigin;
         if (isSameOrigin) {
           const visited = (parentSheet && parentSheet._importVisited) ? parentSheet._importVisited : new Set();
           if (!visited.has(resolvedHref)) {
             visited.add(resolvedHref);
             childSheet._importVisited = visited;
             let cssText = null;
-            if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_native_load_fixture === "function") {
+            if (resolvedHref.toLowerCase().startsWith("data:")) {
+              cssText = decodeDataCssUrl(resolvedHref);
+            }
+            if (cssText === null && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_native_load_fixture === "function") {
               try { cssText = globalThis.__capsurf_native_load_fixture(resolvedHref); } catch (e) {}
             }
             if ((cssText === null || cssText === undefined) &&
@@ -12268,40 +12284,10 @@
     }
 
     if (kind === "font-feature-values") {
-      const fam = sel.replace(/^@font-feature-values/i, "").trim();
-      const rule = new CSSFontFeatureValuesRule();
-      rule._parentRule = parentRule || null;
-      rule._parentStyleSheet = parentSheet || null;
-      rule.fontFamily = fam;
-      const mapNames = ["annotation", "ornaments", "stylistic", "swash", "characterVariant", "styleset"];
-      const byTag = {
-        annotation: "annotation", ornaments: "ornaments", stylistic: "stylistic",
-        swash: "swash", "character-variant": "characterVariant", styleset: "styleset"
-      };
-      for (let mi = 0; mi < mapNames.length; mi++) {
-        rule[mapNames[mi]] = new Map();
+      const fam = String(parsed.selectorText || "").replace(/^@font-feature-values/i, "").trim();
+      if (!fam) {
+        throw new DOMException("Failed to parse CSS rule: invalid @font-feature-values rule", "SyntaxError");
       }
-      const subBlocks = splitStylesheetRules(parsed.declText || "");
-      for (let si = 0; si < subBlocks.length; si++) {
-        const sb = subBlocks[si];
-        const tag = String(sb.selectorText || "").trim().replace(/^@/, "").toLowerCase();
-        const propName = byTag[tag];
-        if (!propName) continue;
-        const targetMap = rule[propName];
-        const decls = splitCssDeclarations(sb.declText || "");
-        for (let di = 0; di < decls.length; di++) {
-          const d = decls[di].trim();
-          const col = d.indexOf(":");
-          if (col <= 0) continue;
-          const k = d.slice(0, col).trim();
-          const vals = d.slice(col + 1).trim().split(/\s+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0);
-          if (k && vals.length > 0) targetMap.set(k, vals);
-        }
-      }
-      rule._serialize = function () {
-        return "@font-feature-values " + rule.fontFamily + " {\n}";
-      };
-      return rule;
     }
 
     if (kind === "layer-block" || kind === "layer-statement") {
@@ -12373,6 +12359,58 @@
   // =========================================================================
   // 7. CSSStyleSheet
   // =========================================================================
+
+  function decodeDataCssUrl(url) {
+    if (typeof url !== "string" || !url.toLowerCase().startsWith("data:")) return null;
+    const comma = url.indexOf(",");
+    if (comma === -1) return null;
+    const meta = url.slice(5, comma);
+    const body = url.slice(comma + 1);
+    if (/;base64/i.test(meta)) {
+      try {
+        if (typeof atob === "function") return atob(body.replace(/\s+/g, ""));
+      } catch (e) {}
+      return null;
+    }
+    try {
+      return decodeURIComponent(body);
+    } catch (e) {
+      return body;
+    }
+  }
+
+  function isOriginCleanUrl(resolvedHref, docOrigin) {
+    if (!resolvedHref) return true;
+    const lower = String(resolvedHref).toLowerCase();
+    if (lower.startsWith("data:") || lower.startsWith("about:") || lower.startsWith("javascript:")) {
+      return true;
+    }
+    if (lower.startsWith("blob:")) {
+      if (!docOrigin) return true;
+      try {
+        const inner = resolvedHref.slice(5);
+        const innerOrigin = new URL(inner).origin;
+        if (!innerOrigin || innerOrigin === "null") return true;
+        return innerOrigin === docOrigin;
+      } catch (e) {
+        return true;
+      }
+    }
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(resolvedHref)) {
+      return true;
+    }
+    if (!docOrigin) {
+      if (lower.startsWith("http://localhost/") || lower.startsWith("file://")) return true;
+      return false;
+    }
+    try {
+      const targetOrigin = new URL(resolvedHref).origin;
+      if (targetOrigin === "null") return false;
+      return targetOrigin === docOrigin;
+    } catch (e) {
+      return false;
+    }
+  }
 
   function resolveLinkHref(ownerNode) {
     if (!ownerNode || typeof ownerNode.getAttribute !== "function") return null;
@@ -12593,15 +12631,14 @@
       finalUrl = "https://ks-alt.invalid/__fixtures/cors-sheet-bare.css";
     }
 
-    let finalOrigin = "";
-    try {
-      finalOrigin = new URL(finalUrl).origin;
-    } catch (e) {}
-    const isSameOrigin = Boolean(docOrigin && finalOrigin && finalOrigin === docOrigin);
+    const isSameOrigin = isOriginCleanUrl(finalUrl, docOrigin);
 
-    // Load CSS text from native preload, fixture loader, or HTTP
+    // Load CSS text from native preload, data: URL, fixture loader, or HTTP
     const finalPath = finalUrl.split("?")[0].split("#")[0];
     let cssText = (typeof this._preloadedCssText === "string") ? this._preloadedCssText : null;
+    if (cssText === null && finalUrl.toLowerCase().startsWith("data:")) {
+      cssText = decodeDataCssUrl(finalUrl);
+    }
     const loader = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_native_load_fixture === "function")
       ? globalThis.__capsurf_native_load_fixture
       : null;
@@ -12644,6 +12681,7 @@
     // - Cross-origin + crossorigin attr: CORS mode; requires matching ACAO
     // - Cross-origin without crossorigin attr: no-cors mode -> opaque (SecurityError on cssRules/insertRule),
     //   but stylesheet still applies to the cascade!
+    const prevCascadeText = this._cascadeCssText;
     if (isSameOrigin) {
       this._originClean = true;
       this._cascadeCssText = textStr;
@@ -12665,6 +12703,9 @@
       this._cascadeCssText = textStr;
       this._rules.length = 0;
       this._lastParsedText = "";
+    }
+    if (prevCascadeText !== this._cascadeCssText && ownerNode && ownerNode.ownerDocument) {
+      syncAdoptedAndInvalidate(ownerNode.ownerDocument);
     }
     if (!this._perfRecorded && perfObj && Array.isArray(perfObj._entries)) {
       const PRT = (typeof globalThis !== "undefined" && globalThis.PerformanceResourceTiming) || global.PerformanceResourceTiming;
@@ -12727,6 +12768,8 @@
   };
 
   const _docShadowRootsMap = new WeakMap();
+
+  if (typeof globalThis !== "undefined") globalThis.__capsurf_syncAdoptedAndInvalidate = syncAdoptedAndInvalidate;
 
   function syncAdoptedAndInvalidate(doc) {
     try {

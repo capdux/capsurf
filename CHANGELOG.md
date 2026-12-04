@@ -5456,3 +5456,7 @@
 ## [Phase 1098] 选择器非 ASCII/:has(:scope) 修复 + css-multicol(32/32)/cssom(72/117) 摸底
 - `src/js/shim/{selector,element/element,parser}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 非 ASCII 标识符放行 + `:has(> :scope)` 透传。
 - 零 CDP 摸底：`/css/css-multicol/` **32/32 (100%)**、`/css/cssom/` **72/117**、`/css/css-masking/` **52/154**。
+
+## [Phase 1099] CSSRule 继承链 + external_css 无污染持久化 (cssom 75/117, 布局 78/78 100%)
+- `src/js/shim/{cssom,element/*,selector}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全 `CSSRule` 构造器继承链、同源/`data:` `cssRules` 放行与 `HTMLLinkElement.disabled` 同步。
+- `src/js/dom_binding.cp`, `src/eval/wpt_native_runner.cp`: 新增 `JsDomContext.external_css` 持久化外部 `<link>` CSS，`/css/cssom/` 75/117 PASS 且 `css-flexbox/abspos` 28/28 保持 100%。

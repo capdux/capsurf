@@ -9006,3 +9006,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-04 Phase 1098]** 选择器非 ASCII 标识符/`has(:scope)` 修复 + `cssom`/`css-masking`/`css-multicol` 全量零 CDP 摸底：
   - `src/js/shim/{selector,element/element,parser}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：放行非 ASCII UTF-8 CSS 标识符与转义，`Element.closest` 透传显式 `:scope` 至 `:has()`（`Element.closest(":has(> :scope)")` **PASS**，`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程全量摸底：`/css/css-multicol/` **32/32 (197/197) 100% PASS**（9.96s）、`/css/cssom/` **72/117 PASS**（291/410 子测，定位 `CSSRule` 常量/`disabled`/`cssRules`/超时的 15+ 个靶标）、`/css/css-masking/` **52/154 PASS**（421/525 子测）。
+
+- **[2026-12-04 Phase 1099]** `CSSRule` 继承链 + 同源/`data:` `cssRules` + `JsDomContext.external_css`（`cssom` **75/117 PASS**, 布局四套 **78/78 (413/413) 100% PASS**）：
+  - `src/js/shim/{cssom,element/html-classes,element/element,selector}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补齐 16 个 `CSSRule` 子类构造器继承链、同源/`data:text/css` `cssRules` 放行、`HTMLLinkElement.disabled` 同步、移除 `sel` 未定义错误、非 ASCII 属性选择器回退。
+  - `src/js/dom_binding.cp` + `src/eval/wpt_native_runner.cp`：新增 `JsDomContext.external_css` 供重排期间无 DOM 污染持久供稿，修复 `.css` 本地加载与 `alternate`/`disabled` 过滤（`test_wpt_native_runner.cp` **10/10 PASS**、`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 验收：`/css/cssom/` **72 -> 75/117 PASS**（12.50s），`css-sizing` (32/32) + `css-tables` (18/18) + `css-flexbox/abspos` (28/28) 合计 **78/78 (413/413) 100% PASS**。

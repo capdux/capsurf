@@ -1239,10 +1239,16 @@ function installHtmlClasses(global) {
           this._sheet._ownerNode = null;
           this._sheet = null;
         }
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAdoptedAndInvalidate === "function") {
+          globalThis.__capsurf_syncAdoptedAndInvalidate(this.ownerDocument || null);
+        }
       } else {
         if (!this.hasAttribute || !this.hasAttribute("disabled")) return;
         this.removeAttribute("disabled");
         this._explicitlyEnabled = true;
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAdoptedAndInvalidate === "function") {
+          globalThis.__capsurf_syncAdoptedAndInvalidate(this.ownerDocument || null);
+        }
         if (this.isConnected && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_triggerLinkLoad === "function") {
           globalThis.__capsurf_triggerLinkLoad(this);
         }

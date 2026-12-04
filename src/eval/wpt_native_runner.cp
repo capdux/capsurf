@@ -42,9 +42,8 @@ fn wptEndsWithIgnoreCase(s: []const u8, suffix: []const u8): bool {
     return std.ascii.eqlIgnoreCase(s[s.len - suffix.len .. s.len], suffix);
 }
 
-fn wptIsBinaryOrCssResource(path: []const u8): bool {
+fn wptIsBinaryResource(path: []const u8): bool {
     return wptEndsWithIgnoreCase(path, ".bmp") ||
-        wptEndsWithIgnoreCase(path, ".css") ||
         wptEndsWithIgnoreCase(path, ".gif") ||
         wptEndsWithIgnoreCase(path, ".jpg") ||
         wptEndsWithIgnoreCase(path, ".jpeg") ||
@@ -76,13 +75,13 @@ fn wptIsBinaryOrCssResource(path: []const u8): bool {
                 path_part = path_part[slash_i..];
             }
         }
-    } else if (std.mem.indexOf(u8, raw_url, "://") != null) {
+    } else if (std.mem.startsWith(u8, raw_url, "data:") || std.mem.indexOf(u8, raw_url, "://") != null) {
         return jsNull();
     }
     const alloc = std.heap.c_allocator;
     const rel_resolved = wptResolveRelPath(alloc, g_wpt_fixture_rel, path_part) catch return jsNull();
     defer alloc.free(rel_resolved);
-    if (wptIsBinaryOrCssResource(rel_resolved)) {
+    if (wptIsBinaryResource(rel_resolved)) {
         return JS_NewStringLen(raw_ctx, "".ptr, 0);
     }
     const full_path = wptJoinPath(alloc, g_wpt_fixture_root, rel_resolved) catch return jsNull();
@@ -1008,6 +1007,37 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    if (root.__capsurfWptWindowLoaded) return;\n" ++
     "    root.__capsurfWptWindowLoaded = true;\n" ++
     "    try {\n" ++
+    "      if (root.document && typeof root.document.querySelectorAll === 'function' && typeof root.Event === 'function') {\n" ++
+    "        var links = root.document.querySelectorAll('link');\n" ++
+    "        for (var li = 0; li < links.length; li++) {\n" ++
+    "          var lk = links[li];\n" ++
+    "          if (!lk || lk._linkLoadDispatched) continue;\n" ++
+    "          if (lk.hasAttribute && lk.hasAttribute('disabled')) continue;\n" ++
+    "          var relStr = String((lk.getAttribute && lk.getAttribute('rel')) || '').trim().toLowerCase();\n" ++
+    "          if (!relStr) continue;\n" ++
+    "          var relToks = relStr.split(/\\s+/);\n" ++
+    "          if (relToks.indexOf('stylesheet') === -1 || relToks.indexOf('alternate') !== -1) continue;\n" ++
+    "          var hrefStr = String((lk.getAttribute && lk.getAttribute('href')) || '').trim();\n" ++
+    "          if (!hrefStr) continue;\n" ++
+    "          lk._linkLoadDispatched = true;\n" ++
+    "          var isErr = false;\n" ++
+    "          try {\n" ++
+    "            var sh = lk.sheet;\n" ++
+    "            if (sh && typeof sh._syncFromOwner === 'function') {\n" ++
+    "              sh._syncFromOwner();\n" ++
+    "              if (lk.hasAttribute && lk.hasAttribute('crossorigin') && !sh._originClean) isErr = true;\n" ++
+    "            }\n" ++
+    "          } catch (_le) {}\n" ++
+    "          var lev = new root.Event(isErr ? 'error' : 'load', { bubbles: false, cancelable: false });\n" ++
+    "          if (typeof root.__capsurf_dispatchTrustedEvent === 'function') {\n" ++
+    "            try { root.__capsurf_dispatchTrustedEvent(lk, lev); } catch (_le2) {}\n" ++
+    "          } else if (typeof lk.dispatchEvent === 'function') {\n" ++
+    "            try { lk.dispatchEvent(lev); } catch (_le3) {}\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    } catch (_e0) {}\n" ++
+    "    try {\n" ++
     "      if (typeof root.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
     "        root.dispatchEvent(new root.Event('load', { bubbles: false, cancelable: false }));\n" ++
     "        return;\n" ++
@@ -1373,15 +1403,18 @@ fn wptCollectCssFromDocFiltered(
                 continue;
             } else if (std.ascii.eqlIgnoreCase(node.tag_name, "link") && wpt_root.len > 0) {
                 if (rel_attr := doc.getAttribute(nid, "rel")) {
-                    let is_sheet = false;
+                    let has_stylesheet = false;
+                    let has_alternate = false;
                     let rit = std.mem.tokenizeAny(u8, rel_attr, " \t\r\n");
                     while (rtok := rit.next()) {
                         if (std.ascii.eqlIgnoreCase(rtok, "stylesheet")) {
-                            is_sheet = true;
-                            break;
+                            has_stylesheet = true;
+                        } else if (std.ascii.eqlIgnoreCase(rtok, "alternate")) {
+                            has_alternate = true;
                         }
                     }
-                    if (is_sheet) {
+                    const is_disabled = doc.getAttribute(nid, "disabled") != null;
+                    if (has_stylesheet && !has_alternate && !is_disabled) {
                         if (href_attr := doc.getAttribute(nid, "href")) {
                             const href_trimmed = std.mem.trim(u8, href_attr, " \t\r\n");
                             if (href_trimmed.len > 0) {
@@ -1945,42 +1978,10 @@ pub struct WptNativeRunner {
         };
         errdefer report.deinit(allocator);
 
-        let preloaded_link_css: ([]u8)? = null;
-        defer {
-            if (plc := preloaded_link_css) {
-                allocator.free(plc);
-            }
-        }
-
         let doc = Document.init(allocator)?;
         defer doc.deinit();
 
         doc.parseHtml(html)?;
-
-        if (wpt_root.len > 0) {
-            let link_css_buf = std.ArrayListUnmanaged(u8).empty;
-            defer link_css_buf.deinit(allocator);
-            wptCollectCssFromDocFiltered(&doc, allocator, wpt_root, name, &link_css_buf, false) catch {};
-            if (link_css_buf.items.len > 0) {
-                const owned_css = link_css_buf.toOwnedSlice(allocator)?;
-                preloaded_link_css = owned_css;
-                const style_nid = doc.createElement("style")?;
-                const text_nid = doc.createTextNode(owned_css)?;
-                doc.appendChild(style_nid, text_nid);
-                let target_parent = doc.root_element;
-                if (target_parent != NULL_NODE && @as(usize, target_parent) < doc.nodeCount()) {
-                    let ch = doc.nodes.items[@as(usize, target_parent)].first_child;
-                    while (ch != NULL_NODE && @as(usize, ch) < doc.nodeCount()) {
-                        if (doc.nodes.items[@as(usize, ch)].hasTag("head")) {
-                            target_parent = ch;
-                            break;
-                        }
-                        ch = doc.nodes.items[@as(usize, ch)].next_sibling;
-                    }
-                    doc.appendChild(target_parent, style_nid);
-                }
-            }
-        }
 
         let layout = LayoutTree.init(allocator, _.viewport_width, _.viewport_height)?;
         defer layout.deinit();
@@ -1989,7 +1990,7 @@ pub struct WptNativeRunner {
         if (node_count > 0) {
             let css_buf = std.ArrayListUnmanaged(u8).empty;
             defer css_buf.deinit(allocator);
-            wptCollectCssFromDocFiltered(&doc, allocator, "", name, &css_buf, true) catch {};
+            wptCollectCssFromDocFiltered(&doc, allocator, wpt_root, name, &css_buf, true) catch {};
 
             let sheet_ptr = allocator.create(StyleSheet)?;
             defer allocator.destroy(sheet_ptr);
@@ -1999,6 +2000,12 @@ pub struct WptNativeRunner {
             defer allocator.free(styles);
             Cascade.computeStyles(&doc, sheet_ptr, styles[0..node_count], 16.0);
             layout.computeLayout(&doc, styles) catch {};
+        }
+
+        let link_css_buf = std.ArrayListUnmanaged(u8).empty;
+        defer link_css_buf.deinit(allocator);
+        if (wpt_root.len > 0) {
+            wptCollectCssFromDocFiltered(&doc, allocator, wpt_root, name, &link_css_buf, false) catch {};
         }
 
         // Destroy dom_ctx after ctx & rt teardown (LIFO defer order)
@@ -2017,6 +2024,9 @@ pub struct WptNativeRunner {
         defer ctx.deinit();
 
         dom_ctx = mountDom(&ctx, &doc, &layout)?;
+        if (dc := dom_ctx) {
+            dc.external_css = link_css_buf.items;
+        }
 
         g_wpt_fixture_root = wpt_root;
         g_wpt_fixture_rel = name;

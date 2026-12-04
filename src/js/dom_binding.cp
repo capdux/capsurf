@@ -311,6 +311,7 @@ pub struct JsDomContext {
     dom_events_enabled: bool = false,
     dom_mutations: std.ArrayListUnmanaged(DomMutationRecord) = std.ArrayListUnmanaged(DomMutationRecord).empty,
     adopted_css: ([]u8)? = null,
+    external_css: []const u8 = "",
     raw_ctx: (*JSContext)? = null,
     scheduler: TaskScheduler = TaskScheduler{},
     session_opaque: *!? = null,
@@ -1624,6 +1625,21 @@ fn collectDocCssInto(doc: *const Document, cookie_jar: (*CookieJar)?, css_buf: [
     return css_len;
 }
 
+fn appendExternalCss(buf: []u8, cur_len: usize, ext: []const u8): usize {
+    if (ext.len == 0) return cur_len;
+    let len = cur_len;
+    if (len < buf.len) {
+        buf[len] = '\n';
+        len += 1;
+    }
+    const copy_len = @min(ext.len, buf.len - len);
+    if (copy_len > 0) {
+        @memcpy(buf[len .. len + copy_len], ext[0..copy_len]);
+        len += copy_len;
+    }
+    return len;
+}
+
 fn appendAdoptedCss(buf: []u8, cur_len: usize, adopted: ([]u8)?): usize {
     if (adopted == null) return cur_len;
     const ac = adopted.?;
@@ -1720,6 +1736,7 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
         let css_len: usize = 0;
         if (css_buf != null) {
             css_len = collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf.?);
+            css_len = appendExternalCss(css_buf.?, css_len, dom_ctx.external_css);
             css_len = appendAdoptedCss(css_buf.?, css_len, dom_ctx.adopted_css);
         }
         const full_css = if (css_buf != null) css_buf.?[0..css_len] else "";
@@ -1826,6 +1843,7 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
     let css_buf_transferred = false;
     defer if (!css_buf_transferred) std.heap.page_allocator.free(css_buf);
     let css_len = collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf);
+    css_len = appendExternalCss(css_buf, css_len, dom_ctx.external_css);
     css_len = appendAdoptedCss(css_buf, css_len, dom_ctx.adopted_css);
     const full_css = css_buf[0..css_len];
     let vw: f32 = 1280.0;
