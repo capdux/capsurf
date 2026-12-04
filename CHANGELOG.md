@@ -5724,3 +5724,7 @@
 ## [Phase 1164] css-device-adapt 7/7 (100%, 第 44 个全绿目录) + css-properties-values-api 52/124 (642/928)
 - `src/js/shim/{window,animations}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 初始化 `devicePixelRatio`、`VisualViewport.scale` `<meta name="viewport">` 钳位与 `canonicalizeRegisteredPropVal`，`/css/css-device-adapt/` **7/7 (100%)**，`/css/css-properties-values-api/` **52/124 (642/928)**。
 - `test/stats.md`: 登记第 44 个全绿目录 `/css/css-device-adapt/`，同步 `/css/css-properties-values-api/`、`/css/css-images/gradient/`、`/css/css-text/text-transform/`、`/dom/events/scrolling/` 最新实测。
+
+## [Phase 1165] css-properties-values-api 76/124 (+24 文件, 694/928) + content-visibility/overflow-wrap/variations 摸底
+- `src/js/shim/{cssom,animations}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `transition` `--*` 校验、`Symbol.toStringTag`、`parseTransitionSpecs` 大小写及 `<transform-list>` 插值/累加，`/css/css-properties-values-api/` 升至 **76/124 (694/928)**。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` 最新实测，并登记 `/css/css-contain/content-visibility/`、`/css/css-text/overflow-wrap/`、`/css/css-fonts/variations/`。

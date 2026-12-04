@@ -9460,7 +9460,7 @@
               if (seenTime >= 2) return false;
               if (seenTime === 0 && parseFloat(tl) < 0) return false;
               seenTime++;
-            } else if (!BAD_PROP.has(tl) && /^(?:-?(?:[a-z_]|\\.)(?:[a-z0-9_-]|\\.)*)$/i.test(t)) {
+            } else if (!BAD_PROP.has(tl) && (/^--(?:[a-zA-Z0-9_-]|\\.)+$/.test(t) || /^(?:-?(?:[a-z_]|\\.)(?:[a-z0-9_-]|\\.)*)$/i.test(t))) {
               if (seenProp) return false; seenProp = true;
             } else {
               return false;
@@ -56495,6 +56495,25 @@
       while ((m = re.exec(f1)) !== null) list1.push({ fn: normTfName(m[1]), args: m[2].split(",").map((x) => x.trim()) });
       re.lastIndex = 0;
       while ((m = re.exec(f2)) !== null) list2.push({ fn: normTfName(m[1]), args: m[2].split(",").map((x) => x.trim()) });
+      if (list1.length > 0 && list2.length > 0 && list1.length !== list2.length) {
+        const makeIdentityArgs = (fnName, sampleArgs) => {
+          if (fnName === "scale" || fnName === "scaleX" || fnName === "scaleY" || fnName === "scaleZ") return sampleArgs.map(() => "1");
+          if (fnName === "scale3d") return ["1", "1", "1"];
+          return sampleArgs.map((a) => {
+            const um = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?([a-z%]*)$/i.exec(a);
+            return "0" + (um && um[1] ? um[1] : "");
+          });
+        };
+        if (list1.length < list2.length && list1.every((it, idx) => it.fn === list2[idx].fn && it.args.length === list2[idx].args.length)) {
+          for (let idx = list1.length; idx < list2.length; idx++) {
+            list1.push({ fn: list2[idx].fn, args: makeIdentityArgs(list2[idx].fn, list2[idx].args) });
+          }
+        } else if (list2.length < list1.length && list2.every((it, idx) => it.fn === list1[idx].fn && it.args.length === list1[idx].args.length)) {
+          for (let idx = list2.length; idx < list1.length; idx++) {
+            list2.push({ fn: list1[idx].fn, args: makeIdentityArgs(list1[idx].fn, list1[idx].args) });
+          }
+        }
+      }
       if (list1.length > 0 && list1.length === list2.length) {
         const out = [];
         let ok = true;
@@ -56710,7 +56729,7 @@
     return val;
   }
 
-  function composeCustomPropToken(ty, uVal, kVal) {
+  function composeCustomPropToken(ty, uVal, kVal, composite) {
     const a = String(uVal).trim(), b = String(kVal).trim();
     if (ty === "<color>") {
       const c1 = parseAnimColor(a), c2 = parseAnimColor(b);
@@ -56765,6 +56784,32 @@
       }
     }
     if (ty === "<transform-list>") {
+      if (composite === "accumulate" && a !== "none" && b !== "none") {
+        const reT = /([a-zA-Z0-9_-]+)\s*\(([^)]*)\)/g;
+        const l1 = [], l2 = [];
+        let m;
+        while ((m = reT.exec(a)) !== null) l1.push({ fn: m[1], args: m[2].split(",").map((x) => x.trim()) });
+        reT.lastIndex = 0;
+        while ((m = reT.exec(b)) !== null) l2.push({ fn: m[1], args: m[2].split(",").map((x) => x.trim()) });
+        if (l1.length > 0 && l1.length === l2.length && l1.every((it, idx) => it.fn.toLowerCase() === l2[idx].fn.toLowerCase() && it.args.length === l2[idx].args.length)) {
+          const out = [];
+          let ok = true;
+          for (let i = 0; i < l1.length; i++) {
+            const isScale = /^scale/i.test(l1[i].fn);
+            const args = [];
+            for (let j = 0; j < l1[i].args.length; j++) {
+              const pA = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i.exec(l1[i].args[j]);
+              const pB = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i.exec(l2[i].args[j]);
+              if (!pA || !pB || pA[2].toLowerCase() !== pB[2].toLowerCase()) { ok = false; break; }
+              const sum = parseFloat(pA[1]) + parseFloat(pB[1]) - (isScale ? 1 : 0);
+              args.push(formatAnimNum(sum) + pA[2].toLowerCase());
+            }
+            if (!ok) break;
+            out.push(l1[i].fn + "(" + args.join(", ") + ")");
+          }
+          if (ok) return out.join(" ");
+        }
+      }
       if (a !== "none" && b !== "none") return a + " " + b;
       return a !== "none" ? a : b;
     }
@@ -56803,13 +56848,13 @@
           if (syn.endsWith("#")) {
             const baseTy = syn.slice(0, -1).trim();
             const uL = splitTopLevelCommas(String(underlyingVal)), kL = splitTopLevelCommas(String(keyframeVal));
-            if (uL.length === kL.length && uL.length > 0) return uL.map((uv, i) => composeCustomPropToken(baseTy, uv, kL[i])).join(", ");
+            if (uL.length === kL.length && uL.length > 0) return uL.map((uv, i) => composeCustomPropToken(baseTy, uv, kL[i], composite)).join(", ");
           } else if (syn.endsWith("+")) {
             const baseTy = syn.slice(0, -1).trim();
             const uL = splitTopLevelSpaces(String(underlyingVal).trim()), kL = splitTopLevelSpaces(String(keyframeVal).trim());
-            if (uL.length === kL.length && uL.length > 0) return uL.map((uv, i) => composeCustomPropToken(baseTy, uv, kL[i])).join(" ");
+            if (uL.length === kL.length && uL.length > 0) return uL.map((uv, i) => composeCustomPropToken(baseTy, uv, kL[i], composite)).join(" ");
           } else {
-            return composeCustomPropToken(syn, underlyingVal, keyframeVal);
+            return composeCustomPropToken(syn, underlyingVal, keyframeVal, composite);
           }
         }
       }
@@ -57311,6 +57356,7 @@
   }
   CSSTransition.prototype = Object.create(Animation.prototype);
   CSSTransition.prototype.constructor = CSSTransition;
+  Object.defineProperty(CSSTransition.prototype, Symbol.toStringTag, { value: "CSSTransition", configurable: true });
   markNative(CSSTransition, "CSSTransition");
 
   function CSSAnimation(effect, timeline, animationName) {
@@ -57321,7 +57367,11 @@
   }
   CSSAnimation.prototype = Object.create(Animation.prototype);
   CSSAnimation.prototype.constructor = CSSAnimation;
+  Object.defineProperty(CSSAnimation.prototype, Symbol.toStringTag, { value: "CSSAnimation", configurable: true });
   markNative(CSSAnimation, "CSSAnimation");
+
+  Object.defineProperty(Animation.prototype, Symbol.toStringTag, { value: "Animation", configurable: true });
+  Object.defineProperty(KeyframeEffect.prototype, Symbol.toStringTag, { value: "KeyframeEffect", configurable: true });
 
   if (typeof globalThis !== "undefined") {
     globalThis.CSSTransition = CSSTransition;
@@ -57680,7 +57730,7 @@
             } else if (t.toLowerCase() === "allow-discrete" || t.toLowerCase() === "normal") {
               behavior = t.toLowerCase();
             } else {
-              prop = t.toLowerCase();
+              prop = t.startsWith("--") ? t : t.toLowerCase();
             }
           }
           if (prop !== "none" && durationMs > 0) {
@@ -57699,7 +57749,7 @@
       const easings = computedMap.get("transition-timing-function") ? splitTopLevelCommas(String(computedMap.get("transition-timing-function"))) : ["ease"];
       const behaviors = computedMap.get("transition-behavior") ? splitTopLevelCommas(String(computedMap.get("transition-behavior"))) : ["normal"];
       for (let i = 0; i < props.length; i++) {
-        const p = props[i].toLowerCase();
+        const p = props[i].startsWith("--") ? props[i] : props[i].toLowerCase();
         const d = parseCssTimeMs(durs[i % durs.length]) || 0;
         const dl = parseCssTimeMs(delays[i % delays.length]) || 0;
         const ea = (easings[i % easings.length] || "ease").toLowerCase();

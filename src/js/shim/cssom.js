@@ -4100,7 +4100,7 @@
             if (seenTime >= 2) return false;
             if (seenTime === 0 && parseFloat(tl) < 0) return false;
             seenTime++;
-          } else if (!BAD_PROP.has(tl) && /^(?:-?(?:[a-z_]|\\.)(?:[a-z0-9_-]|\\.)*)$/i.test(t)) {
+          } else if (!BAD_PROP.has(tl) && (/^--(?:[a-zA-Z0-9_-]|\\.)+$/.test(t) || /^(?:-?(?:[a-z_]|\\.)(?:[a-z0-9_-]|\\.)*)$/i.test(t))) {
             if (seenProp) return false; seenProp = true;
           } else {
             return false;
