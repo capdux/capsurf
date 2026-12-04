@@ -1,12 +1,12 @@
 # CapSurf 测试计划与测试结果统计总表 (`test/stats.md`)
 
-> 更新时间：2026-12-05 07:23（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
+> 更新时间：2026-12-05 07:28（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
 
 ---
 
-## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1149）
+## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1150）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（30 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（31 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -39,6 +39,7 @@
 | `/css/css-will-change/` | **3/3 (170/170)** | Phase 1147 |
 | `/css/css-color-adjust/` | **7/7 (55/55)** | Phase 1147 |
 | `/css/css-env/` | **9/9 (34/34)** | Phase 1149 |
+| `/css/css-masking/parsing/` | **28/28 (474/474)** | Phase 1150 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -84,6 +85,7 @@
 | `/css/css-grid/grid-definition/` (41 全量) | **15/41 (242/405, 36.6%)** | `repeat(auto-fill/fit)` |
 | `/webidl/ecmascript-binding/` | **15/41 (206/304, 36.6%)** | `document.all` `this` / `allow-resizable` |
 | `/css/css-grid/layout-algorithm/` (33 全量) | **5/33 (47/108, 15.2%)** | `0fr` / `fr` 轨道算法 |
+| `/css/css-nesting/` (45 全量) | **10/45 (49/134, 22.2%)** | `@scope`/`@supports` 嵌套条件、`implicit-nesting` 与 `CSSOM` 嵌套序列化 |
 
 ---
 

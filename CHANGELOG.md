@@ -5663,3 +5663,6 @@
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `env()` 运行时展开、fallback、`revert-rule` 与 guaranteed-invalid 完整支持，`/css/css-env/` **9/9 (100%, 34/34)**。
 - `src/js/shim/{window,element/html-classes}.js`: `AbortSignal.any()` 源信号扁平化与 `_abort` 先标后派发，`/dom/abort/` 升至 **5/7 (35/37)**。
 - `test/stats.md`: 登记第 30 个 100% 全绿目录 `/css/css-env/` 并更新 `/dom/abort/`。
+
+## [Phase 1150] css-masking/parsing 28/28 (100%, 第 31 个全绿目录) + css-nesting 摸底
+- `test/stats.md`: 新增第 31 个 100% 全绿目录 `/css/css-masking/parsing/` (**28/28, 474/474**) 与 `/css/css-nesting/` (**10/45, 49/134**)。
