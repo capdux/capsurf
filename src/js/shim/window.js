@@ -14799,10 +14799,14 @@ function installWindow(global) {
     const evalFilterArgNum = (rawArg, isPctClamped01, isNonNeg) => {
       let s = String(rawArg || "").trim();
       if (!s) return 1;
-      s = s.replace(/\bsign\(([^()]+)\)/gi, (m, inn) => {
-        const sv = evalCssLengthExpr(inn, 0, fontSize);
-        return sv !== null ? String(Math.sign(sv)) : m;
-      });
+      if (/\bsign\(/i.test(s) && typeof evalSignCalls === "function") {
+        s = evalSignCalls(s, element);
+      } else {
+        s = s.replace(/\bsign\(([^()]+)\)/gi, (m, inn) => {
+          const sv = evalCssLengthExpr(inn, 0, fontSize);
+          return sv !== null ? String(Math.sign(sv)) : m;
+        });
+      }
       let isPct = false;
       if (/^(?:calc|min|max|clamp)\(/i.test(s)) {
         const inner = s.slice(s.indexOf("(") + 1, -1).trim();
@@ -14848,13 +14852,22 @@ function installWindow(global) {
       const s = String(rawArg || "").trim().toLowerCase();
       if (!s || s === "0") return "0deg";
       const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/.exec(s);
-      if (!m) return rawArg;
-      const v = parseFloat(m[1]), u = m[2];
-      let deg = v;
-      if (u === "rad") deg = v * 180 / Math.PI;
-      else if (u === "grad") deg = v * 0.9;
-      else if (u === "turn") deg = v * 360;
-      return Number(deg.toFixed(6)) + "deg";
+      if (m) {
+        const v = parseFloat(m[1]), u = m[2];
+        let deg = v;
+        if (u === "rad") deg = v * 180 / Math.PI;
+        else if (u === "grad") deg = v * 0.9;
+        else if (u === "turn") deg = v * 360;
+        return Number(deg.toFixed(6)) + "deg";
+      }
+      if (typeof evalCssAngleDeg === "function") {
+        const expr = (/\bsign\(/i.test(s) && typeof evalSignCalls === "function") ? evalSignCalls(rawArg, element) : rawArg;
+        const deg = evalCssAngleDeg(expr);
+        if (deg !== null && isFinite(deg)) {
+          return Number(deg.toFixed(6)) + "deg";
+        }
+      }
+      return rawArg;
     };
     for (const fltProp of ["filter", "backdrop-filter"]) {
       const fltRaw = (computedMap.get(fltProp) || "").trim();
@@ -14878,10 +14891,8 @@ function installWindow(global) {
         const body = tok.slice(lp + 1, -1).trim();
         if (fn === "blur") {
           if (!body) return "blur(0px)";
-          const ev = evalLinLenPctTok(body.replace(/\bsign\(([^()]+)\)/gi, (m, inn) => {
-            const sv = evalCssLengthExpr(inn, 0, fontSize);
-            return sv !== null ? String(Math.sign(sv)) : m;
-          }));
+          const bExpr = (/\bsign\(/i.test(body) && typeof evalSignCalls === "function") ? evalSignCalls(body, element) : body;
+          const ev = evalLinLenPctTok(bExpr);
           return "blur(" + (/^-[\d.]+px$/.test(ev) ? "0px" : ev) + ")";
         }
         if (fn === "brightness" || fn === "contrast" || fn === "saturate") {
@@ -14911,10 +14922,8 @@ function installWindow(global) {
           for (let j = 0; j < dsToks.length; j++) {
             const dt = dsToks[j], dtl = dt.toLowerCase();
             if (/^(?:0|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|pt|pc|in|cm|mm|q|vw|vh|ch|lh)|(?:calc|min|max|clamp)\()/i.test(dtl)) {
-              lens.push(evalLinLenPctTok(dt.replace(/\bsign\(([^()]+)\)/gi, (m, inn) => {
-                const sv = evalCssLengthExpr(inn, 0, fontSize);
-                return sv !== null ? String(Math.sign(sv)) : m;
-              })));
+              const dExpr = (/\bsign\(/i.test(dt) && typeof evalSignCalls === "function") ? evalSignCalls(dt, element) : dt;
+              lens.push(evalLinLenPctTok(dExpr));
             } else {
               col = dtl === "currentcolor" ? elColor : normCol(dt);
             }

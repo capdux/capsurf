@@ -3346,6 +3346,7 @@ pub struct ComputedStyle {
     direction: Direction = Direction.Ltr;
     unicode_bidi: UnicodeBidi = UnicodeBidi.Normal;
     is_dir_auto: bool = false;
+    has_explicit_direction: bool = false;
     box_orient: BoxOrient = BoxOrient.Horizontal;
     webkit_line_clamp: u32 = 0;
     is_line_clamped: bool = false;
@@ -7283,6 +7284,7 @@ pub struct ComputedStyle {
                     _.direction_needs_js = false;
                     _.direction = Direction.Ltr;
                     _.is_dir_auto = false;
+                    _.has_explicit_direction = true;
                 }
                 return;
             }
@@ -7299,6 +7301,7 @@ pub struct ComputedStyle {
                     _.direction_needs_js = false;
                     _.direction = dir_v;
                     _.is_dir_auto = false;
+                    _.has_explicit_direction = true;
                 }
             }
             return;
@@ -10706,13 +10709,16 @@ pub struct Cascade {
                     if (std.ascii.eqlIgnoreCase(ds, "ltr")) {
                         style.direction = Direction.Ltr;
                         style.is_dir_auto = false;
+                        style.has_explicit_direction = true;
                         style.unicode_bidi = if (is_bdo) UnicodeBidi.IsolateOverride else UnicodeBidi.Isolate;
                     } else if (std.ascii.eqlIgnoreCase(ds, "rtl")) {
                         style.direction = Direction.Rtl;
                         style.is_dir_auto = false;
+                        style.has_explicit_direction = true;
                         style.unicode_bidi = if (is_bdo) UnicodeBidi.IsolateOverride else UnicodeBidi.Isolate;
                     } else if (std.ascii.eqlIgnoreCase(ds, "auto")) {
                         style.is_dir_auto = true;
+                        style.has_explicit_direction = true;
                         style.direction = resolveFirstStrongDirection(doc, node_id_u32);
                         if (node.hasTag("pre") || node.hasTag("textarea")) {
                             style.unicode_bidi = UnicodeBidi.Plaintext;
@@ -10721,11 +10727,13 @@ pub struct Cascade {
                         }
                     } else if (is_bdi) {
                         style.is_dir_auto = true;
+                        style.has_explicit_direction = true;
                         style.direction = resolveFirstStrongDirection(doc, node_id_u32);
                         style.unicode_bidi = UnicodeBidi.Isolate;
                     }
                 } else if (is_bdi) {
                     style.is_dir_auto = true;
+                    style.has_explicit_direction = true;
                     style.direction = resolveFirstStrongDirection(doc, node_id_u32);
                     style.unicode_bidi = UnicodeBidi.Isolate;
                 }
@@ -11289,6 +11297,22 @@ pub struct Cascade {
             out_styles[nid] = style;
             if (node_id_u32 == doc.root_element && std.math.isFinite(style.font_size_px) && style.font_size_px > 0.0) {
                 effective_root_font_px = style.font_size_px;
+            }
+        }
+        let dir_nid: usize = 1;
+        while (dir_nid < total && dir_nid < out_styles.len) : (dir_nid += 1) {
+            if (!out_styles[dir_nid].has_explicit_direction) {
+                let cur = doc.resolveFlatTreeParent(@intCast(dir_nid));
+                let hops: usize = 0;
+                while (cur != NULL_NODE && @as(usize, cur) < out_styles.len && hops < 64) : (hops += 1) {
+                    if (out_styles[@as(usize, cur)].has_explicit_direction) {
+                        let dir_st = out_styles[dir_nid];
+                        dir_st.direction = out_styles[@as(usize, cur)].direction;
+                        out_styles[dir_nid] = dir_st;
+                        break;
+                    }
+                    cur = doc.resolveFlatTreeParent(cur);
+                }
             }
         }
         Cascade.resolveCountersAndPseudo(doc, out_styles);

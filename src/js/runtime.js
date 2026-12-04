@@ -30023,6 +30023,13 @@
 
     function findSlotForLightChild(host, child) {
       if (!host || !host._shadowRoot) return null;
+      if (host._shadowRoot.slotAssignment === "manual") {
+        const mSlot = child && child._manualSlot;
+        if (mSlot && typeof mSlot.getRootNode === "function" && mSlot.getRootNode() === host._shadowRoot) {
+          return mSlot;
+        }
+        return null;
+      }
       const slotName = (child && child.nodeType === 1 && typeof child.getAttribute === "function")
         ? (child.getAttribute("slot") || "")
         : "";
@@ -30045,6 +30052,12 @@
     }
 
     function getSlotAssignedNodes(slotEl) {
+      if (slotEl && typeof slotEl.assignedNodes === "function") {
+        try {
+          const an = slotEl.assignedNodes();
+          if (Array.isArray(an)) return an;
+        } catch (_) {}
+      }
       let cur = slotEl;
       let shadowRoot = null;
       while (cur) {
@@ -30056,6 +30069,15 @@
       }
       if (!shadowRoot || !shadowRoot.host) return [];
       const host = shadowRoot.host;
+      if (shadowRoot.slotAssignment === "manual") {
+        const manual = slotEl._manualAssignedNodes || [];
+        const out = [];
+        for (let i = 0; i < manual.length; i++) {
+          const n = manual[i];
+          if (n && n.parentNode === host && n._manualSlot === slotEl) out.push(n);
+        }
+        return out;
+      }
       const targetName = (typeof slotEl.getAttribute === "function" ? slotEl.getAttribute("name") : "") || "";
       const hostKids = getLightChildren(host);
       const assigned = [];
@@ -30090,11 +30112,11 @@
       }
       if (node.nodeType === 1) {
         const tag = String(node.localName || node.tagName || "").toLowerCase();
-        if (tag === "slot" && followSlotAssigned) {
+        if (tag === "slot") {
           const assigned = getSlotAssignedNodes(node);
           if (assigned.length > 0) {
             for (let i = 0; i < assigned.length; i++) {
-              const d = scanSubtreeForFirstStrong(assigned[i], false, followSlotAssigned);
+              const d = scanSubtreeForFirstStrong(assigned[i], false, true);
               if (d) return d;
             }
             return null;
@@ -30104,7 +30126,7 @@
       // IMPORTANT: Never descend into node._shadowRoot (light tree only for dir=auto)
       const kids = getLightChildren(node);
       for (let i = 0; i < kids.length; i++) {
-        const d = scanSubtreeForFirstStrong(kids[i], false, followSlotAssigned);
+        const d = scanSubtreeForFirstStrong(kids[i], false, true);
         if (d) return d;
       }
       return null;
@@ -30133,15 +30155,11 @@
             return firstStrongDirectionInText(tv) || "ltr";
           }
           if (dirAttr === "auto" || (tag === "bdi" && dirAttr === "")) {
-            const found = scanSubtreeForFirstStrong(cur, true, tag === "slot");
+            const found = scanSubtreeForFirstStrong(cur, true, true);
             return found || "ltr";
           }
         }
-        if (cur.parentNode && cur.parentNode.nodeType === 11 && cur.parentNode.host) {
-          cur = cur.parentNode.host;
-          continue;
-        }
-        cur = cur.parentElement || cur.parentNode;
+        cur = getFlatTreeParent(cur);
       }
       return "ltr";
     }
@@ -72596,10 +72614,14 @@
       const evalFilterArgNum = (rawArg, isPctClamped01, isNonNeg) => {
         let s = String(rawArg || "").trim();
         if (!s) return 1;
-        s = s.replace(/\bsign\(([^()]+)\)/gi, (m, inn) => {
-          const sv = evalCssLengthExpr(inn, 0, fontSize);
-          return sv !== null ? String(Math.sign(sv)) : m;
-        });
+        if (/\bsign\(/i.test(s) && typeof evalSignCalls === "function") {
+          s = evalSignCalls(s, element);
+        } else {
+          s = s.replace(/\bsign\(([^()]+)\)/gi, (m, inn) => {
+            const sv = evalCssLengthExpr(inn, 0, fontSize);
+            return sv !== null ? String(Math.sign(sv)) : m;
+          });
+        }
         let isPct = false;
         if (/^(?:calc|min|max|clamp)\(/i.test(s)) {
           const inner = s.slice(s.indexOf("(") + 1, -1).trim();
@@ -72645,13 +72667,22 @@
         const s = String(rawArg || "").trim().toLowerCase();
         if (!s || s === "0") return "0deg";
         const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/.exec(s);
-        if (!m) return rawArg;
-        const v = parseFloat(m[1]), u = m[2];
-        let deg = v;
-        if (u === "rad") deg = v * 180 / Math.PI;
-        else if (u === "grad") deg = v * 0.9;
-        else if (u === "turn") deg = v * 360;
-        return Number(deg.toFixed(6)) + "deg";
+        if (m) {
+          const v = parseFloat(m[1]), u = m[2];
+          let deg = v;
+          if (u === "rad") deg = v * 180 / Math.PI;
+          else if (u === "grad") deg = v * 0.9;
+          else if (u === "turn") deg = v * 360;
+          return Number(deg.toFixed(6)) + "deg";
+        }
+        if (typeof evalCssAngleDeg === "function") {
+          const expr = (/\bsign\(/i.test(s) && typeof evalSignCalls === "function") ? evalSignCalls(rawArg, element) : rawArg;
+          const deg = evalCssAngleDeg(expr);
+          if (deg !== null && isFinite(deg)) {
+            return Number(deg.toFixed(6)) + "deg";
+          }
+        }
+        return rawArg;
       };
       for (const fltProp of ["filter", "backdrop-filter"]) {
         const fltRaw = (computedMap.get(fltProp) || "").trim();
@@ -72675,10 +72706,8 @@
           const body = tok.slice(lp + 1, -1).trim();
           if (fn === "blur") {
             if (!body) return "blur(0px)";
-            const ev = evalLinLenPctTok(body.replace(/\bsign\(([^()]+)\)/gi, (m, inn) => {
-              const sv = evalCssLengthExpr(inn, 0, fontSize);
-              return sv !== null ? String(Math.sign(sv)) : m;
-            }));
+            const bExpr = (/\bsign\(/i.test(body) && typeof evalSignCalls === "function") ? evalSignCalls(body, element) : body;
+            const ev = evalLinLenPctTok(bExpr);
             return "blur(" + (/^-[\d.]+px$/.test(ev) ? "0px" : ev) + ")";
           }
           if (fn === "brightness" || fn === "contrast" || fn === "saturate") {
@@ -72708,10 +72737,8 @@
             for (let j = 0; j < dsToks.length; j++) {
               const dt = dsToks[j], dtl = dt.toLowerCase();
               if (/^(?:0|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|pt|pc|in|cm|mm|q|vw|vh|ch|lh)|(?:calc|min|max|clamp)\()/i.test(dtl)) {
-                lens.push(evalLinLenPctTok(dt.replace(/\bsign\(([^()]+)\)/gi, (m, inn) => {
-                  const sv = evalCssLengthExpr(inn, 0, fontSize);
-                  return sv !== null ? String(Math.sign(sv)) : m;
-                })));
+                const dExpr = (/\bsign\(/i.test(dt) && typeof evalSignCalls === "function") ? evalSignCalls(dt, element) : dt;
+                lens.push(evalLinLenPctTok(dExpr));
               } else {
                 col = dtl === "currentcolor" ? elColor : normCol(dt);
               }

@@ -1147,6 +1147,41 @@ pub struct Document {
         }
     }
 
+    fn findSlotInSubtree(root_id: NodeId, slot_name: []const u8): NodeId {
+        if (root_id == NULL_NODE || @as(usize, root_id) >= _.nodes.items.len) return NULL_NODE;
+        let ch = _.nodes.items[@as(usize, root_id)].first_child;
+        while (ch != NULL_NODE && @as(usize, ch) < _.nodes.items.len) {
+            const cn = &_.nodes.items[@as(usize, ch)];
+            if (cn.isElement()) {
+                if (cn.hasTag("slot")) {
+                    const sname = cn.getAttribute("name") ?? "";
+                    if (std.mem.eql(u8, sname, slot_name)) return ch;
+                }
+                const found = _.findSlotInSubtree(ch, slot_name);
+                if (found != NULL_NODE) return found;
+            }
+            ch = cn.next_sibling;
+        }
+        return NULL_NODE;
+    }
+
+    pub fn resolveFlatTreeParent(node_id: NodeId): NodeId {
+        if (node_id == NULL_NODE || @as(usize, node_id) >= _.nodes.items.len) return NULL_NODE;
+        const node = &_.nodes.items[@as(usize, node_id)];
+        const p = node.parent;
+        if (p == NULL_NODE || @as(usize, p) >= _.nodes.items.len) return NULL_NODE;
+        const p_node = &_.nodes.items[@as(usize, p)];
+        if (p_node.shadow_root != NULL_NODE && @as(usize, p_node.shadow_root) < _.nodes.items.len) {
+            const want_slot = if (node.isElement()) (node.getAttribute("slot") ?? "") else "";
+            const slot_id = _.findSlotInSubtree(p_node.shadow_root, want_slot);
+            if (slot_id != NULL_NODE) return slot_id;
+        }
+        if (p_node.node_type == NodeType.Document && std.mem.eql(u8, p_node.tag_name, "#shadow-root")) {
+            return p_node.parent;
+        }
+        return p;
+    }
+
     pub fn matchesDir(node_id: NodeId, raw_want: []const u8): bool {
         const want = std.mem.trim(u8, raw_want, " \t\r\n'\"");
         if (want.len == 0) return false;
@@ -1155,7 +1190,8 @@ pub struct Document {
         if (!want_rtl && !want_ltr) return false;
 
         let cur = node_id;
-        while (cur != NULL_NODE && @as(usize, cur) < _.nodes.items.len) {
+        let hops: usize = 0;
+        while (cur != NULL_NODE && @as(usize, cur) < _.nodes.items.len && hops < 128) : (hops += 1) {
             const node = &_.nodes.items[@as(usize, cur)];
             if (node.isElement()) {
                 if (dir_attr := node.getAttribute("dir")) {
@@ -1174,7 +1210,7 @@ pub struct Document {
                     }
                 }
             }
-            cur = node.parent;
+            cur = _.resolveFlatTreeParent(cur);
         }
 
         // HTML default directionality is LTR

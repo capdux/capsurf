@@ -2530,6 +2530,13 @@ function installElementExtensions(proto) {
 
   function findSlotForLightChild(host, child) {
     if (!host || !host._shadowRoot) return null;
+    if (host._shadowRoot.slotAssignment === "manual") {
+      const mSlot = child && child._manualSlot;
+      if (mSlot && typeof mSlot.getRootNode === "function" && mSlot.getRootNode() === host._shadowRoot) {
+        return mSlot;
+      }
+      return null;
+    }
     const slotName = (child && child.nodeType === 1 && typeof child.getAttribute === "function")
       ? (child.getAttribute("slot") || "")
       : "";
@@ -2552,6 +2559,12 @@ function installElementExtensions(proto) {
   }
 
   function getSlotAssignedNodes(slotEl) {
+    if (slotEl && typeof slotEl.assignedNodes === "function") {
+      try {
+        const an = slotEl.assignedNodes();
+        if (Array.isArray(an)) return an;
+      } catch (_) {}
+    }
     let cur = slotEl;
     let shadowRoot = null;
     while (cur) {
@@ -2563,6 +2576,15 @@ function installElementExtensions(proto) {
     }
     if (!shadowRoot || !shadowRoot.host) return [];
     const host = shadowRoot.host;
+    if (shadowRoot.slotAssignment === "manual") {
+      const manual = slotEl._manualAssignedNodes || [];
+      const out = [];
+      for (let i = 0; i < manual.length; i++) {
+        const n = manual[i];
+        if (n && n.parentNode === host && n._manualSlot === slotEl) out.push(n);
+      }
+      return out;
+    }
     const targetName = (typeof slotEl.getAttribute === "function" ? slotEl.getAttribute("name") : "") || "";
     const hostKids = getLightChildren(host);
     const assigned = [];
@@ -2597,11 +2619,11 @@ function installElementExtensions(proto) {
     }
     if (node.nodeType === 1) {
       const tag = String(node.localName || node.tagName || "").toLowerCase();
-      if (tag === "slot" && followSlotAssigned) {
+      if (tag === "slot") {
         const assigned = getSlotAssignedNodes(node);
         if (assigned.length > 0) {
           for (let i = 0; i < assigned.length; i++) {
-            const d = scanSubtreeForFirstStrong(assigned[i], false, followSlotAssigned);
+            const d = scanSubtreeForFirstStrong(assigned[i], false, true);
             if (d) return d;
           }
           return null;
@@ -2611,7 +2633,7 @@ function installElementExtensions(proto) {
     // IMPORTANT: Never descend into node._shadowRoot (light tree only for dir=auto)
     const kids = getLightChildren(node);
     for (let i = 0; i < kids.length; i++) {
-      const d = scanSubtreeForFirstStrong(kids[i], false, followSlotAssigned);
+      const d = scanSubtreeForFirstStrong(kids[i], false, true);
       if (d) return d;
     }
     return null;
@@ -2640,15 +2662,11 @@ function installElementExtensions(proto) {
           return firstStrongDirectionInText(tv) || "ltr";
         }
         if (dirAttr === "auto" || (tag === "bdi" && dirAttr === "")) {
-          const found = scanSubtreeForFirstStrong(cur, true, tag === "slot");
+          const found = scanSubtreeForFirstStrong(cur, true, true);
           return found || "ltr";
         }
       }
-      if (cur.parentNode && cur.parentNode.nodeType === 11 && cur.parentNode.host) {
-        cur = cur.parentNode.host;
-        continue;
-      }
-      cur = cur.parentElement || cur.parentNode;
+      cur = getFlatTreeParent(cur);
     }
     return "ltr";
   }

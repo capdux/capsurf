@@ -1086,6 +1086,72 @@ struct BoxBuilderCtx {
 
     /// Recursively collects normalized child box IDs for `dom_node`, flattening `display: contents`
     /// and maintaining ordered list item indices.
+    fn findEnclosingShadowHost(node_id: u32): u32 {
+        let cur = _.doc.nodes.items[@as(usize, node_id)].parent;
+        let guard: usize = 0;
+        while (cur != NULL_NODE && @as(usize, cur) < _.doc.nodes.items.len && guard < 128) : (guard += 1) {
+            const n = &_.doc.nodes.items[@as(usize, cur)];
+            if (n.node_type == .Document && std.mem.eql(u8, n.tag_name, "#shadow-root")) {
+                return n.parent;
+            }
+            cur = n.parent;
+        }
+        return NULL_NODE;
+    }
+
+    fn buildSlotNodes(
+        *_,
+        slot_dom: u32,
+        parent_cv: *const stylo.ComputedValues,
+        list_counter: *ListCounter,
+        depth: u32,
+        out: *std.ArrayListUnmanaged(u32),
+    )! {
+        if (depth >= MAX_BOX_TREE_DEPTH || slot_dom == NULL_NODE || @as(usize, slot_dom) >= _.doc.nodes.items.len) {
+            return;
+        }
+        const slot_node = &_.doc.nodes.items[@as(usize, slot_dom)];
+        const host_id = _.findEnclosingShadowHost(slot_dom);
+        let matched: usize = 0;
+        if (host_id != NULL_NODE && @as(usize, host_id) < _.doc.nodes.items.len) {
+            const slot_name = slot_node.getAttribute("name") ?? "";
+            let lc = _.doc.nodes.items[@as(usize, host_id)].first_child;
+            while (lc != NULL_NODE && @as(usize, lc) < _.doc.nodes.items.len) {
+                const lnode = &_.doc.nodes.items[@as(usize, lc)];
+                const next_lc = lnode.next_sibling;
+                let matches = false;
+                if (lnode.node_type == .Element) {
+                    const target_slot = lnode.getAttribute("slot") ?? "";
+                    matches = std.mem.eql(u8, target_slot, slot_name);
+                } else if (lnode.node_type == .Text) {
+                    matches = (slot_name.len == 0);
+                }
+                if (matches) {
+                    if (lnode.node_type == .Element && lnode.hasTag("slot")) {
+                        _.buildSlotNodes(lc, parent_cv, list_counter, depth + 1, out)?;
+                    } else {
+                        _.buildDomNode(lc, parent_cv, list_counter, depth + 1, out)?;
+                    }
+                    matched += 1;
+                }
+                lc = next_lc;
+            }
+        }
+        if (matched == 0) {
+            let fc = slot_node.first_child;
+            while (fc != NULL_NODE && @as(usize, fc) < _.doc.nodes.items.len) {
+                const fnode = &_.doc.nodes.items[@as(usize, fc)];
+                const next_fc = fnode.next_sibling;
+                if (fnode.node_type == .Element && fnode.hasTag("slot")) {
+                    _.buildSlotNodes(fc, parent_cv, list_counter, depth + 1, out)?;
+                } else {
+                    _.buildDomNode(fc, parent_cv, list_counter, depth + 1, out)?;
+                }
+                fc = next_fc;
+            }
+        }
+    }
+
     fn collectChildBoxes(
         *_,
         parent_dom: u32,
@@ -1101,14 +1167,24 @@ struct BoxBuilderCtx {
         if (parent_dom == NULL_NODE || p_idx >= _.doc.nodes.items.len) {
             return;
         }
-        let child_dom: u32 = _.doc.nodes.items[p_idx].first_child;
+        let eff_parent = parent_dom;
+        const sr = _.doc.nodes.items[p_idx].shadow_root;
+        if (sr != NULL_NODE && @as(usize, sr) < _.doc.nodes.items.len) {
+            eff_parent = sr;
+        }
+        let child_dom: u32 = _.doc.nodes.items[@as(usize, eff_parent)].first_child;
         while (child_dom != NULL_NODE) {
             const c_idx: usize = @as(usize, child_dom);
             if (c_idx >= _.doc.nodes.items.len) {
                 break;
             }
-            const next_dom: u32 = _.doc.nodes.items[c_idx].next_sibling;
-            _.buildDomNode(child_dom, parent_cv, list_counter, depth + 1, out)?;
+            const c_node = &_.doc.nodes.items[c_idx];
+            const next_dom: u32 = c_node.next_sibling;
+            if (c_node.node_type == .Element && c_node.hasTag("slot")) {
+                _.buildSlotNodes(child_dom, parent_cv, list_counter, depth + 1, out)?;
+            } else {
+                _.buildDomNode(child_dom, parent_cv, list_counter, depth + 1, out)?;
+            }
             child_dom = next_dom;
         }
     }

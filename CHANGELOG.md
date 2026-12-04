@@ -5646,3 +5646,7 @@
 ## [Phase 1145] Shadow DOM 54/100 (+6) + css-scroll-snap 8/8 (100%) + filter-effects/elements 摸底
 - `src/js/shim/{element/forms/input,element/html-classes,events/dispatch,element/element,node-base}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复表单 `form`/`list` 隔离、跨树 `slotchange`/`assign()`、事件 `PHASE_AT_TARGET`/post-dispatch 与 `xmlns:<prefix>` 继承（`/shadow-dom/` **54/100, 611/775**）。
 - `test/stats.md`: 新增 `/css/css-scroll-snap/` **8/8 (100%)**、`/css/filter-effects/` **146/164**、`/html/dom/elements/` **80/195** 并同步 `/shadow-dom/` 最新进度。
+
+## [Phase 1146] filter-effects 148/164 (calc/sign 100%) + shadow-dom 55/100 (627/775) + 扁平树 dir/Moli slot 基建
+- `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `filter` 函数参数接入 `evalSignCalls` 与 `evalCssAngleDeg`，`filter-sign-function` **3/3**、`parsing/filter-computed` **83/83** 全过（`/css/filter-effects/` **148/164, 90.2%**）。
+- `src/dom/dom.cp`, `src/css/{bidi,cascade}.cp`, `src/layout/box_builder.cp`, `src/js/shim/element/element.js`: 补全扁平树 `dir`/`direction` 继承、`<slot>` `dir="auto"` 与 Moli `BoxBuilder` `#shadow-root`/`<slot>` 子节点收集（`/shadow-dom/` **55/100, 627/775**）。

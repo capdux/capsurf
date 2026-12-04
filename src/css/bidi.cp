@@ -206,9 +206,66 @@ fn hasValidDirAttribute(doc: *const Document, node_id: NodeId): bool {
     return false;
 }
 
+fn findEnclosingShadowHost(doc: *const Document, node_id: NodeId): NodeId {
+    let cur = doc.nodes.items[@as(usize, node_id)].parent;
+    let hops: usize = 0;
+    while (cur != NULL_NODE && @as(usize, cur) < doc.nodes.items.len && hops < 64) : (hops += 1) {
+        const cn = &doc.nodes.items[@as(usize, cur)];
+        if (cn.node_type == NodeType.Document && std.mem.eql(u8, cn.tag_name, "#shadow-root")) {
+            return cn.parent;
+        }
+        cur = cn.parent;
+    }
+    return NULL_NODE;
+}
+
+fn scanSlotAssignedForFirstStrong(doc: *const Document, slot_id: NodeId, depth: usize, any_assigned_out: *bool): Direction? {
+    any_assigned_out.* = false;
+    const host_id = findEnclosingShadowHost(doc, slot_id);
+    if (host_id == NULL_NODE || @as(usize, host_id) >= doc.nodes.items.len) return null;
+    const slot_name = doc.nodes.items[@as(usize, slot_id)].getAttribute("name") ?? "";
+    let ch = doc.nodes.items[@as(usize, host_id)].first_child;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, ch)];
+        let matches = false;
+        if (cn.node_type == NodeType.Element) {
+            const cslot = cn.getAttribute("slot") ?? "";
+            matches = std.mem.eql(u8, cslot, slot_name);
+        } else if (cn.node_type == NodeType.Text) {
+            matches = (slot_name.len == 0);
+        }
+        if (matches) {
+            any_assigned_out.* = true;
+            if (cn.node_type == NodeType.Text) {
+                let i: usize = 0;
+                while (i < cn.text_content.len) {
+                    const cp = decodeUtf8Next(cn.text_content, &i);
+                    const cls = bidiClassOf(cp);
+                    if (cls == BidiClass.L) return Direction.Ltr;
+                    if (cls == BidiClass.R || cls == BidiClass.AL) return Direction.Rtl;
+                }
+            } else if (cn.node_type == NodeType.Element) {
+                const skip = cn.hasTag("bdi") || cn.hasTag("script") || cn.hasTag("style") || cn.hasTag("textarea") || hasValidDirAttribute(doc, ch);
+                if (!skip) {
+                    if (found := scanFirstStrongDescendant(doc, ch, depth + 1)) {
+                        return found;
+                    }
+                }
+            }
+        }
+        ch = cn.next_sibling;
+    }
+    return null;
+}
+
 fn scanFirstStrongDescendant(doc: *const Document, node_id: NodeId, depth: usize): Direction? {
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || depth > 64) {
         return null;
+    }
+    if (doc.nodes.items[@as(usize, node_id)].node_type == NodeType.Element && doc.nodes.items[@as(usize, node_id)].hasTag("slot")) {
+        let any_assigned = false;
+        const found_slot = scanSlotAssignedForFirstStrong(doc, node_id, depth, &any_assigned);
+        if (any_assigned) return found_slot;
     }
     let ch = doc.nodes.items[@as(usize, node_id)].first_child;
     while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
