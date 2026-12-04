@@ -15485,12 +15485,62 @@ function installWindow(global) {
       if (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element)) return null;
       const res = globalThis.__capsurf_get_computed_prop(nid, propName);
       if (typeof res !== "string") return null;
-      if (propName === "display" && (!element.namespaceURI || element.namespaceURI.indexOf("MathML") === -1)) {
-        const inlineDisp = (element.style && element.style.display) ? String(element.style.display) : "";
-        const styleAttr = (!inlineDisp && element.getAttribute) ? String(element.getAttribute("style") || "") : "";
-        const rawDisp = inlineDisp || styleAttr;
-        const isBlockMath = /\b(?:block\s+math|math\s+block)\b/i.test(rawDisp);
-        if ((res === "block" && /\bmath\b/i.test(rawDisp) && !isBlockMath) || (res === "inline" && isBlockMath)) return null;
+      const kebabProp = propName.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+      if (kebabProp === "background-color" && res === "rgba(0, 0, 0, 0)") {
+        const selfStyle = element.getAttribute ? (element.getAttribute("style") || "") : "";
+        const pEl = element.parentElement;
+        const pNid = pEl ? ((typeof pEl._nid === "number" && pEl._nid > 0) ? pEl._nid : ((typeof pEl.__nid === "number" && pEl.__nid > 0) ? pEl.__nid : 0)) : 0;
+        const pIsContents = pNid > 0 && globalThis.__capsurf_get_computed_prop(pNid, "display") === "contents";
+        if (pIsContents || selfStyle.indexOf("inherit") !== -1) return null;
+      }
+      if (/^(?:width|height|min-width|max-width|min-height|max-height|block-size|inline-size|min-block-size|max-block-size|min-inline-size|max-inline-size|top|right|bottom|left|(?:padding|margin)-(?:top|right|bottom|left)|(?:padding|margin|inset)-(?:block|inline)-(?:start|end))$/.test(kebabProp)) {
+        const elDisp = globalThis.__capsurf_get_computed_prop(nid, "display");
+        if (elDisp === "none" || (elDisp === "contents" && element !== (element.ownerDocument && element.ownerDocument.documentElement))) {
+          return null;
+        }
+      }
+      if (kebabProp === "display") {
+        const selfInlineDisp = (element.style && element.style.display) ? String(element.style.display).trim().toLowerCase() : "";
+        if (selfInlineDisp && res !== selfInlineDisp && (selfInlineDisp === "contents" || selfInlineDisp === "none" || selfInlineDisp === "grid" || selfInlineDisp === "flex" || selfInlineDisp === "block" || selfInlineDisp === "inline" || selfInlineDisp === "inline-block")) {
+          return null;
+        }
+        if (!element.namespaceURI || element.namespaceURI.indexOf("MathML") === -1) {
+          const inlineDisp = (element.style && element.style.display) ? String(element.style.display) : "";
+          const styleAttr = (!inlineDisp && element.getAttribute) ? String(element.getAttribute("style") || "") : "";
+          const rawDisp = inlineDisp || styleAttr;
+          const isBlockMath = /\b(?:block\s+math|math\s+block)\b/i.test(rawDisp);
+          if ((res === "block" && /\bmath\b/i.test(rawDisp) && !isBlockMath) || (res === "inline" && isBlockMath)) return null;
+        }
+        if (res !== "none" && res !== "contents") {
+          let lp = element.parentElement;
+          while (lp && lp.nodeType === 1) {
+            const lpInline = (lp.style && lp.style.display) ? String(lp.style.display).trim().toLowerCase() : "";
+            const lpNid = (typeof lp._nid === "number" && lp._nid > 0) ? lp._nid : ((typeof lp.__nid === "number" && lp.__nid > 0) ? lp.__nid : 0);
+            let lpDisp = lpInline || (lpNid > 0 ? String(globalThis.__capsurf_get_computed_prop(lpNid, "display") || "").trim().toLowerCase() : "");
+            if (typeof globalThis.__capsurf_canonicalizeDisplay === "function" && lpDisp) {
+              lpDisp = globalThis.__capsurf_canonicalizeDisplay(lpDisp) || lpDisp;
+            }
+            if (lpDisp === "contents") {
+              lp = lp.parentElement;
+              continue;
+            }
+            if (lpDisp === "flex" || lpDisp === "inline-flex" || lpDisp === "grid" || lpDisp === "inline-grid" || lpDisp === "grid-lanes" || lpDisp === "inline-grid-lanes" || lpDisp === "inline grid-lanes") {
+              const BLOCKIFY_NATIVE = {
+                "inline": "block", "inline-block": "block", "run-in": "block",
+                "inline-flex": "flex", "inline-grid": "grid", "inline-grid-lanes": "grid-lanes", "inline grid-lanes": "grid-lanes", "inline-table": "table",
+                "inline list-item": "list-item", "inline flow-root list-item": "flow-root list-item",
+                "table-row-group": "block", "table-header-group": "block", "table-footer-group": "block",
+                "table-row": "block", "table-column-group": "block", "table-column": "block",
+                "table-cell": "block", "table-caption": "block",
+                "ruby": "block", "ruby-base": "block", "ruby-text": "block", "ruby-base-container": "block", "ruby-text-container": "block"
+              };
+              if (Object.prototype.hasOwnProperty.call(BLOCKIFY_NATIVE, res)) {
+                return BLOCKIFY_NATIVE[res];
+              }
+            }
+            break;
+          }
+        }
       }
       return res;
     }

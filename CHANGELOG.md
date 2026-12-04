@@ -5444,3 +5444,7 @@
 ## [Phase 1095] assert_array_approx_equals + Element.tagName 跨文档大小写同步 (dom/nodes 28/60 PASS)
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 补齐 `assert_array_approx_equals`（`10/10 PASS`）。
 - `src/js/shim/{element/element,index,node-base,parser}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 动态 `tagName` 大小写与 `webkitMatchesSelector`，`Element-tagName.html` **PASS**。
+
+## [Phase 1096] display-contents computed/blockify 全过 + iframe javascript:/MutationObserver (dom/nodes 30/60, +727 子测)
+- `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `display: contents` 背景色继承、computed 百分比与穿透块化，2/2 (8/8) PASS。
+- `src/eval/wpt_native_runner.cp`: 支持 `javascript:` URI、`ParsedElement` 节点常量、`MutationObserver` 跨 realm `onerror` 与 `load`/定时器泵送，`prev_fail_dom_nodes` 30/60（1,273/4,268 子测）。

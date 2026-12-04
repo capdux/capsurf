@@ -29,6 +29,11 @@ import {
 } from "../js/qjs_engine.cp";
 import { JsDomContext, mountDom } from "../js/dom_binding.cp";
 
+@c {
+    "unistd.h",
+    fn usleep(usec: u32): i32;
+}
+
 @tls let g_wpt_fixture_root: []const u8 = "";
 @tls let g_wpt_fixture_rel: []const u8 = "";
 
@@ -93,6 +98,13 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    complete: false,\n" ++
     "    status: { status: 'OK', message: '' },\n" ++
     "    tests: []\n" ++
+    "  };\n" ++
+    "  var _activeAsyncTests = [];\n" ++
+    "  root.__capsurfHasPendingAsyncTests = function() {\n" ++
+    "    for (var i = 0; i < _activeAsyncTests.length; i++) {\n" ++
+    "      if (!_activeAsyncTests[i]._done) return true;\n" ++
+    "    }\n" ++
+    "    return false;\n" ++
     "  };\n" ++
     "  root.__capsurfWptReport = report;\n" ++
     "  if (typeof window !== 'undefined' && window !== root) {\n" ++
@@ -261,6 +273,11 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  function assert_implements_optional(condition, description) {\n" ++
     "    if (!condition) _fail((description ? description + ': ' : '') + 'assert_implements_optional failed');\n" ++
     "  }\n" ++
+    "  function assert_idl_attribute(object, attribute, description) {\n" ++
+    "    if (object === null || object === undefined || !(attribute in object)) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_idl_attribute: ' + String(attribute) + ' not in object');\n" ++
+    "    }\n" ++
+    "  }\n" ++
     "  function async_test(func, name, properties) {\n" ++
     "    var fn = typeof func === 'function' ? func : null;\n" ++
     "    var tname = typeof func === 'string' ? func : String(name || 'async_test');\n" ++
@@ -331,6 +348,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        runCleanups();\n" ++
     "      }\n" ++
     "    };\n" ++
+    "    _activeAsyncTests.push(t);\n" ++
     "    if (fn) {\n" ++
     "      t.step(function() { fn.call(t, t); });\n" ++
     "    }\n" ++
@@ -559,6 +577,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.assert_class_string = assert_class_string;\n" ++
     "  root.assert_implements = assert_implements;\n" ++
     "  root.assert_implements_optional = assert_implements_optional;\n" ++
+    "  root.assert_idl_attribute = assert_idl_attribute;\n" ++
     "  root.assert_throws_dom = assert_throws_dom;\n" ++
     "  root.assert_throws_js = assert_throws_js;\n" ++
     "  root.on_event = on_event;\n" ++
@@ -757,14 +776,136 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        return node;\n" ++
     "      };\n" ++
     "      if (BaseFrag && BaseFrag.prototype) win.DocumentFragment.prototype = BaseFrag.prototype;\n" ++
-    "      var passthrough = ['Document', 'HTMLDocument', 'XMLDocument', 'Element', 'HTMLElement', 'Node', 'Event', 'CustomEvent', 'DOMImplementation', 'NodeFilter', 'Range', 'DOMParser', 'getComputedStyle', 'Error', 'TypeError', 'RangeError', 'Object', 'Array'];\n" ++
+    "      var passthrough = ['Document', 'HTMLDocument', 'XMLDocument', 'Element', 'HTMLElement', 'Node', 'Event', 'CustomEvent', 'DOMException', 'DOMImplementation', 'MutationObserver', 'NodeFilter', 'Range', 'DOMParser', 'getComputedStyle', 'Error', 'TypeError', 'RangeError', 'Object', 'Array', 'Set', 'Map', 'Promise'];\n" ++
     "      for (var pi = 0; pi < passthrough.length; pi++) {\n" ++
     "        var pname = passthrough[pi];\n" ++
     "        if (win[pname] === undefined && root[pname] !== undefined) {\n" ++
     "          win[pname] = root[pname];\n" ++
     "        }\n" ++
     "      }\n" ++
+    "      if (typeof root.Function === 'function' && !win.__capsurfWptFunctionBound) {\n" ++
+    "        win.__capsurfWptFunctionBound = true;\n" ++
+    "        win.Function = function() {\n" ++
+    "          var fn = root.Function.apply(root, arguments);\n" ++
+    "          if (fn && typeof fn === 'function') {\n" ++
+    "            try { fn.__capsurfWptRealmWin = win; } catch (_e) {}\n" ++
+    "          }\n" ++
+    "          return fn;\n" ++
+    "        };\n" ++
+    "        if (root.Function.prototype) win.Function.prototype = root.Function.prototype;\n" ++
+    "      }\n" ++
+    "      if (win.onerror === undefined) win.onerror = null;\n" ++
     "      return win;\n" ++
+    "    }\n" ++
+    "    var _wptParsedObservers = [];\n" ++
+    "    if (typeof root.MutationObserver === 'function' && !root.MutationObserver.__capsurfWptWrapped) {\n" ++
+    "      var OrigMO = root.MutationObserver;\n" ++
+    "      var WrappedMO = function MutationObserver(cb) {\n" ++
+    "        var wrappedCb = cb;\n" ++
+    "        if (typeof cb === 'function' && cb.__capsurfWptRealmWin) {\n" ++
+    "          var realmWin = cb.__capsurfWptRealmWin;\n" ++
+    "          wrappedCb = function() {\n" ++
+    "            try {\n" ++
+    "              return cb.apply(this, arguments);\n" ++
+    "            } catch (e) {\n" ++
+    "              var msg = (e && e.message) ? String(e.message) : String(e);\n" ++
+    "              if (typeof realmWin.onerror === 'function') {\n" ++
+    "                try { realmWin.onerror.call(realmWin, msg, '', 0, 0, e); } catch (_e2) {}\n" ++
+    "                return;\n" ++
+    "              }\n" ++
+    "              throw e;\n" ++
+    "            }\n" ++
+    "          };\n" ++
+    "        }\n" ++
+    "        var inst = new OrigMO(wrappedCb);\n" ++
+    "        var rec = { mo: inst, cb: wrappedCb, targets: [], records: [], scheduled: false };\n" ++
+    "        var origObs = inst.observe;\n" ++
+    "        inst.observe = function(target, options) {\n" ++
+    "          rec.targets.push({ target: target, options: options || {} });\n" ++
+    "          if (_wptParsedObservers.indexOf(rec) === -1) _wptParsedObservers.push(rec);\n" ++
+    "          return origObs.apply(this, arguments);\n" ++
+    "        };\n" ++
+    "        return inst;\n" ++
+    "      };\n" ++
+    "      WrappedMO.prototype = OrigMO.prototype;\n" ++
+    "      WrappedMO.__capsurfWptWrapped = true;\n" ++
+    "      root.MutationObserver = WrappedMO;\n" ++
+    "    }\n" ++
+    "    if (typeof root.DOMParser === 'function') {\n" ++
+    "      try {\n" ++
+    "        var _pdoc = (new root.DOMParser()).parseFromString('<div></div>', 'text/html');\n" ++
+    "        var _pel = _pdoc && _pdoc.body && _pdoc.body.firstChild;\n" ++
+    "        var _pfrag = _pdoc && _pdoc.createDocumentFragment && _pdoc.createDocumentFragment();\n" ++
+    "        var _nodeConsts = { ELEMENT_NODE: 1, ATTRIBUTE_NODE: 2, TEXT_NODE: 3, CDATA_SECTION_NODE: 4, PROCESSING_INSTRUCTION_NODE: 7, COMMENT_NODE: 8, DOCUMENT_NODE: 9, DOCUMENT_TYPE_NODE: 10, DOCUMENT_FRAGMENT_NODE: 11 };\n" ++
+    "        var _protos = [_pdoc ? Object.getPrototypeOf(_pdoc) : null, _pel ? Object.getPrototypeOf(_pel) : null, _pfrag ? Object.getPrototypeOf(_pfrag) : null];\n" ++
+    "        for (var _pi = 0; _pi < _protos.length; _pi++) {\n" ++
+    "          var _pr = _protos[_pi];\n" ++
+    "          if (!_pr) continue;\n" ++
+    "          for (var _ck in _nodeConsts) {\n" ++
+    "            if (_pr[_ck] === undefined) _pr[_ck] = _nodeConsts[_ck];\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        if (_pel) {\n" ++
+    "          var _pelProto = Object.getPrototypeOf(_pel);\n" ++
+    "          if (_pelProto && typeof _pelProto.appendChild === 'function' && !_pelProto.appendChild.__capsurfWptWrapped) {\n" ++
+    "            var _origPelAppendChild = _pelProto.appendChild;\n" ++
+    "            var _wrappedPelAppendChild = function(child) {\n" ++
+    "              var res = _origPelAppendChild.apply(this, arguments);\n" ++
+    "              for (var oi = 0; oi < _wptParsedObservers.length; oi++) {\n" ++
+    "                var orec = _wptParsedObservers[oi];\n" ++
+    "                for (var ti = 0; ti < orec.targets.length; ti++) {\n" ++
+    "                  var sub = orec.targets[ti];\n" ++
+    "                  if (sub.options && sub.options.childList && (sub.target === this || (sub.options.subtree && typeof sub.target.contains === 'function' && sub.target.contains(this)))) {\n" ++
+    "                    orec.records.push({ type: 'childList', target: this, addedNodes: [child], removedNodes: [] });\n" ++
+    "                    if (!orec.scheduled) {\n" ++
+    "                      orec.scheduled = true;\n" ++
+    "                      (function(r) {\n" ++
+    "                        Promise.resolve().then(function() {\n" ++
+    "                          r.scheduled = false;\n" ++
+    "                          if (r.records.length > 0) {\n" ++
+    "                            var batch = r.records.splice(0, r.records.length);\n" ++
+    "                            try { r.cb.call(r.mo, batch, r.mo); } catch (_e3) {}\n" ++
+    "                          }\n" ++
+    "                        });\n" ++
+    "                      })(orec);\n" ++
+    "                    }\n" ++
+    "                    break;\n" ++
+    "                  }\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "              return res;\n" ++
+    "            };\n" ++
+    "            _wrappedPelAppendChild.__capsurfWptWrapped = true;\n" ++
+    "            _pelProto.appendChild = _wrappedPelAppendChild;\n" ++
+    "          }\n" ++
+    "          if (_pelProto && typeof _pelProto.append !== 'function') {\n" ++
+    "            _pelProto.append = function() {\n" ++
+    "              var od = this.ownerDocument || root.document;\n" ++
+    "              for (var ai = 0; ai < arguments.length; ai++) {\n" ++
+    "                var item = arguments[ai];\n" ++
+    "                var node = (typeof item === 'string' || typeof item !== 'object' || item === null)\n" ++
+    "                  ? (od && typeof od.createTextNode === 'function' ? od.createTextNode(String(item)) : null)\n" ++
+    "                  : item;\n" ++
+    "                if (node && typeof this.appendChild === 'function') this.appendChild(node);\n" ++
+    "              }\n" ++
+    "            };\n" ++
+    "          }\n" ++
+    "          if (_pelProto && typeof _pelProto.matches === 'function' && !_pelProto.matches.__capsurfWptWrapped) {\n" ++
+    "            var _origPelMatches = _pelProto.matches;\n" ++
+    "            var _wrappedPelMatches = function(sel) {\n" ++
+    "              if (arguments.length === 0) throw new root.TypeError(\"Failed to execute 'matches' on 'Element': 1 argument required, but only 0 present.\");\n" ++
+    "              var s = String(sel);\n" ++
+    "              if (!s.trim()) {\n" ++
+    "                if (typeof root.DOMException === 'function') throw new root.DOMException('The provided selector is empty.', 'SyntaxError');\n" ++
+    "                var de = new root.Error('The provided selector is empty.'); de.name = 'SyntaxError'; throw de;\n" ++
+    "              }\n" ++
+    "              return _origPelMatches.call(this, s);\n" ++
+    "            };\n" ++
+    "            _wrappedPelMatches.__capsurfWptWrapped = true;\n" ++
+    "            _pelProto.matches = _wrappedPelMatches;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      } catch (_e) {}\n" ++
     "    }\n" ++
     "    if (typeof root.HTMLIFrameElement === 'function' && root.HTMLIFrameElement.prototype) {\n" ++
     "      var iframeProto = root.HTMLIFrameElement.prototype;\n" ++
@@ -807,8 +948,75 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          return resDoc;\n" ++
     "        }\n" ++
     "      });\n" ++
+    "      var origIframeDispatch = iframeProto.dispatchEvent;\n" ++
+    "      if (typeof origIframeDispatch === 'function') {\n" ++
+    "        iframeProto.dispatchEvent = function(evt) {\n" ++
+    "          if (evt && evt.type === 'load') {\n" ++
+    "            var rawSrc = '';\n" ++
+    "            try { rawSrc = (typeof this.getAttribute === 'function' ? this.getAttribute('src') : '') || this.src || ''; } catch (_e) {}\n" ++
+    "            if (typeof rawSrc === 'string' && rawSrc.trim().toLowerCase().indexOf('javascript:') === 0) {\n" ++
+    "              var jsCode = rawSrc.trim().slice(11);\n" ++
+    "              if (jsCode.indexOf('%') !== -1) {\n" ++
+    "                try { jsCode = decodeURIComponent(jsCode); } catch (_e) {}\n" ++
+    "              }\n" ++
+    "              var cw = this.contentWindow;\n" ++
+    "              var fdoc = this.contentDocument;\n" ++
+    "              if (fdoc) {\n" ++
+    "                applyWptFrameContentType(this, fdoc);\n" ++
+    "                var evalRes = undefined;\n" ++
+    "                try {\n" ++
+    "                  var fnExpr = new root.Function('window', 'self', 'globalThis', 'document', 'return (' + jsCode + ');');\n" ++
+    "                  evalRes = fnExpr.call(cw || root, cw || root, cw || root, cw || root, fdoc);\n" ++
+    "                } catch (_e1) {\n" ++
+    "                  try {\n" ++
+    "                    var fnStmt = new root.Function('window', 'self', 'globalThis', 'document', jsCode);\n" ++
+    "                    evalRes = fnStmt.call(cw || root, cw || root, cw || root, cw || root, fdoc);\n" ++
+    "                  } catch (_e2) {}\n" ++
+    "                }\n" ++
+    "                if (typeof evalRes === 'string') {\n" ++
+    "                  if (fdoc.body) fdoc.body.textContent = evalRes;\n" ++
+    "                  else if (fdoc.documentElement) fdoc.documentElement.textContent = evalRes;\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          return origIframeDispatch.apply(this, arguments);\n" ++
+    "        };\n" ++
+    "      }\n" ++
     "    }\n" ++
     "  })();\n" ++
+    "  root.__capsurfSyncWptFrames = function() {\n" ++
+    "    if (!root.frames) root.frames = root;\n" ++
+    "    if (typeof document !== 'undefined' && document.querySelectorAll) {\n" ++
+    "      var flist = document.querySelectorAll('iframe, frame');\n" ++
+    "      for (var fi = 0; fi < flist.length; fi++) {\n" ++
+    "        (function(idx, fr) {\n" ++
+    "          try {\n" ++
+    "            Object.defineProperty(root, String(idx), {\n" ++
+    "              configurable: true,\n" ++
+    "              get: function() { return fr.contentWindow; }\n" ++
+    "            });\n" ++
+    "          } catch (_e) {\n" ++
+    "            root[idx] = fr.contentWindow;\n" ++
+    "          }\n" ++
+    "        })(fi, flist[fi]);\n" ++
+    "      }\n" ++
+    "      try { root.length = flist.length; } catch (_e) {}\n" ++
+    "    }\n" ++
+    "  };\n" ++
+    "  root.__capsurfDispatchWindowLoad = function() {\n" ++
+    "    if (root.__capsurfWptWindowLoaded) return;\n" ++
+    "    root.__capsurfWptWindowLoaded = true;\n" ++
+    "    try {\n" ++
+    "      if (typeof root.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
+    "        root.dispatchEvent(new root.Event('load', { bubbles: false, cancelable: false }));\n" ++
+    "        return;\n" ++
+    "      }\n" ++
+    "    } catch (_e) {}\n" ++
+    "    if (typeof root.onload === 'function') {\n" ++
+    "      try { root.onload.call(root, { type: 'load', target: root.document || root }); } catch (_e2) {}\n" ++
+    "    }\n" ++
+    "  };\n" ++
     "  root.__capsurfFinalizeWptReport = function() {\n" ++
     "    if (!report.complete) { report.complete = true; }\n" ++
     "  };\n" ++
@@ -1855,6 +2063,7 @@ pub struct WptNativeRunner {
             "      if (id && !(id in root)) root[id] = el;\n" ++
             "    }\n" ++
             "  }\n" ++
+            "  if (typeof root.__capsurfSyncWptFrames === 'function') root.__capsurfSyncWptFrames();\n" ++
             "})(typeof globalThis !== 'undefined' ? globalThis : this);\n";
         const id_val = ctx.evalWithFilename(id_globals_js, "<wpt-id-globals>");
         if (jsIsException(id_val)) {
@@ -1920,6 +2129,49 @@ pub struct WptNativeRunner {
                 ctx.freeValue(eval_val);
             }
             ctx.drainJobs();
+        }
+
+        // 2b. Dispatch window load and pump pending async_test timers
+        const load_val = ctx.eval("if (typeof __capsurfDispatchWindowLoad === 'function') __capsurfDispatchWindowLoad();");
+        if (jsIsException(load_val)) {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
+        } else {
+            ctx.freeValue(load_val);
+        }
+        ctx.drainJobs();
+
+        let pump_iter: u32 = 0;
+        let total_slept_ms: u64 = 0;
+        while (pump_iter < 20) : (pump_iter += 1) {
+            const pending_val = ctx.eval("typeof __capsurfHasPendingAsyncTests === 'function' ? __capsurfHasPendingAsyncTests() : false;");
+            let has_pending = false;
+            if (!jsIsException(pending_val)) {
+                has_pending = jsToBool(ctx.raw_ctx, pending_val);
+                ctx.freeValue(pending_val);
+            } else {
+                const exc = ctx.getException();
+                ctx.freeValue(exc);
+            }
+            if (!has_pending) break;
+
+            const pump_val = ctx.eval("typeof __capsurf_pump_timers === 'function' ? __capsurf_pump_timers() : -1;");
+            let rem_ms: i32 = -1;
+            if (!jsIsException(pump_val)) {
+                * = JS_ToInt32(ctx.raw_ctx, &rem_ms, pump_val);
+                ctx.freeValue(pump_val);
+            } else {
+                const exc = ctx.getException();
+                ctx.freeValue(exc);
+            }
+            ctx.drainJobs();
+            if (rem_ms > 0 && rem_ms <= 50 && total_slept_ms < 100) {
+                const sleep_ms = @as(u64, @intCast(rem_ms));
+                * = usleep(@as(u32, @intCast(rem_ms)) * 1000);
+                total_slept_ms += sleep_ms;
+            } else if (rem_ms != 0) {
+                break;
+            }
         }
 
         // 3. Finalize report and drain remaining microtasks

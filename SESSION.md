@@ -8990,3 +8990,11 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：补齐 `assert_array_approx_equals` 与 `javascript:` URI `contentType` 识别（`test_wpt_native_runner.cp` **10/10 PASS**）。
   - `src/js/shim/{element/element,index,node-base,parser}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`Element.tagName` / `nodeName` 依据 `ownerDocument` 动态决定大小写，补全 `webkitMatchesSelector` 零参/WebIDL 字符串转换（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程验收：`Element-tagName.html` **PASS**，`prev_fail_dom_nodes` 从 `27/60 -> 28/60 PASS`（`546/2158` 子测，9.43s）。
+
+- **[2026-12-04 17:38]** `[User]` 不要停, 测完了一波, 自主继续下一波（启动 Phase 1096：`/css/css-display/` 冲刺 + `dom/nodes` 剩余收割）。
+
+- **[2026-12-04 17:43]** `[User]` 还剩下多少测试文件没有通过
+
+- **[2026-12-04 Phase 1096]** `display-contents` computed/blockify 全过 + `iframe javascript:` URI & `MutationObserver` 跨 realm（`dom/nodes` **30/60 PASS, 1,273/4,268 子测**, `display-contents-{computed-style,blockify-dynamic}` **2/2 PASS**）：
+  - `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `display: contents` `inherit` 背景色、computed 百分比保留与 `Flex`/`Grid` 子项穿透块化；`display-contents-computed-style.html` & `display-contents-blockify-dynamic.html` **2/2 (8/8) PASS**，`test_js_dom.cp` **9/9 PASS**。
+  - `src/eval/wpt_native_runner.cp`：实现 `javascript:` URI 评估、`ParsedElement` `ELEMENT_NODE` 常量与 `MutationObserver` 跨 realm `onerror` 路由、派发 `load` 与 `step_timeout` 泵送；`contenttype_javascripturi.html` **PASS**、`MutationObserver-cross-realm-callback-report-exception.html` **PASS**、`prev_fail_dom_nodes` 升至 **30/60 PASS（1,273/4,268 子测，+727 子测，7.78s）**，`css-flexbox/abspos` 子测 **26/26 PASS**。
