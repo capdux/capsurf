@@ -933,6 +933,57 @@ pub struct Canvas {
         _.drawTextClipped(x, y, text, color, null);
     }
 
+    fn drawAhemTextClipped(*_, x: f32, y: f32, text: []const u8, font_size_px: f32, color: CssColor, clip: ClipRect?) {
+        if (color.a == 0 || text.len == 0 || font_size_px <= 0.0) {
+            return;
+        }
+        const step_x = font_size_px;
+        const ry = @round(y);
+        const rh = @round(y + font_size_px) - ry;
+        let cursor_x = x;
+
+        let ti: usize = 0;
+        while (ti < text.len) {
+            const b0 = text[ti];
+            let codepoint: u32 = @as(u32, b0);
+            let step: usize = 1;
+            if (b0 >= 0x80) {
+                if ((b0 & 0xE0) == 0xC0 && ti + 1 < text.len) {
+                    const b1 = text[ti + 1];
+                    if ((b1 & 0xC0) == 0x80) {
+                        codepoint = (@as(u32, b0 & 0x1F) << 6) | @as(u32, b1 & 0x3F);
+                        step = 2;
+                    }
+                } else if ((b0 & 0xF0) == 0xE0 && ti + 2 < text.len) {
+                    const b1 = text[ti + 1];
+                    const b2 = text[ti + 2];
+                    if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+                        codepoint = (@as(u32, b0 & 0x0F) << 12) | (@as(u32, b1 & 0x3F) << 6) | @as(u32, b2 & 0x3F);
+                        step = 3;
+                    }
+                } else if ((b0 & 0xF8) == 0xF0 && ti + 3 < text.len) {
+                    const b1 = text[ti + 1];
+                    const b2 = text[ti + 2];
+                    const b3 = text[ti + 3];
+                    if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+                        codepoint = (@as(u32, b0 & 0x07) << 18) | (@as(u32, b1 & 0x3F) << 12) | (@as(u32, b2 & 0x3F) << 6) | @as(u32, b3 & 0x3F);
+                        step = 4;
+                    }
+                }
+            }
+            ti += step;
+            if (codepoint == '\r' || codepoint == 0xFE0F || codepoint == 0xFE0E || isBidiFormatControl(codepoint)) continue;
+            if (codepoint == ' ' || codepoint == '\t' || codepoint == '\n') {
+                cursor_x += step_x;
+                continue;
+            }
+            const rx = @round(cursor_x);
+            const rw = @round(cursor_x + step_x) - rx;
+            _.fillRectClipped(rx, ry, rw, rh, color, clip);
+            cursor_x += step_x;
+        }
+    }
+
     fn drawScaledTextClipped(*_, x: f32, y: f32, text: []const u8, pixel_size: f32, color: CssColor, clip: ClipRect?) {
         if (color.a == 0 || text.len == 0 || pixel_size <= 0.0) {
             return;
@@ -3625,7 +3676,13 @@ fn paintNodeRecursive(
             const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
             const draw_color = if (is_placeholder) (if (style.has_placeholder_color) style.placeholder_color else CssColor.rgb(117, 117, 117)) else paint_style.text_color;
-            canvas.drawTextClipped(r.x + pad_l + 2.0, r.y + pad_t + 2.0, display_text, draw_color, active_clip);
+            if (style.hasFontFamily("ahem")) {
+                const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
+                const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
+                canvas.drawAhemTextClipped(r.x + pad_l, draw_y, display_text, fsz, draw_color, active_clip);
+            } else {
+                canvas.drawTextClipped(r.x + pad_l + 2.0, r.y + pad_t + 2.0, display_text, draw_color, active_clip);
+            }
         }
 
         let before_vis = is_self_visible;
@@ -3637,7 +3694,10 @@ fn paintNodeRecursive(
             const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
             const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
-            if (fsz >= 14.0) {
+            if (style.hasFontFamily("ahem")) {
+                const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
+                canvas.drawAhemTextClipped(r.x + pad_l, draw_y, before_pseudo_txt, fsz, paint_style.text_color, active_clip);
+            } else if (fsz >= 14.0) {
                 const scaled_h = fsz * 0.65;
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - scaled_h) * 0.5);
                 canvas.drawScaledTextClipped(r.x + pad_l, draw_y, before_pseudo_txt, scaled_h, paint_style.text_color, active_clip);
@@ -3657,7 +3717,10 @@ fn paintNodeRecursive(
             const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
             const after_w = LayoutTree.measureTextSegmentWithTabs(after_pseudo_txt, style, 0.0);
             const draw_x = @max(r.x + pad_l, r.x + r.width - pad_r - after_w);
-            if (fsz >= 14.0) {
+            if (style.hasFontFamily("ahem")) {
+                const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
+                canvas.drawAhemTextClipped(draw_x, draw_y, after_pseudo_txt, fsz, paint_style.text_color, active_clip);
+            } else if (fsz >= 14.0) {
                 const scaled_h = fsz * 0.65;
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - scaled_h) * 0.5);
                 canvas.drawScaledTextClipped(draw_x, draw_y, after_pseudo_txt, scaled_h, paint_style.text_color, active_clip);
@@ -3725,43 +3788,51 @@ fn paintNodeRecursive(
             let raw_color = CssColor.rgb(0, 0, 0);
             let raw_fill = CssColor.rgb(0, 0, 0);
             let fsz: f32 = 16.0;
+            let is_ahem = false;
             if (ps := p_style_opt) {
                 raw_color = ps.color;
                 raw_fill = if (ps.has_text_fill_color) ps.text_fill_color else ps.color;
-                fsz = ps.font_size_px;
+                fsz = if (ps.font_size_px > 0.0) ps.font_size_px else 16.0;
+                is_ahem = ps.hasFontFamily("ahem");
             }
             const txt_color = if (group_opacity < 1.0) scaleColorAlpha(raw_fill, group_opacity) else raw_fill;
             const trimmed = std.mem.trim(u8, node.text_content, " \t\r\n");
             if (trimmed.len > 0) {
-                const scaled_h = if (fsz >= 14.0) (fsz * 0.75) else 8.0;
-                const draw_y = if (fsz >= 14.0) (r.y + @max(0.0, (r.height - scaled_h) * 0.5)) else (r.y + 2.0);
-                let painted_grad_text = false;
-                if (ps := p_style_opt) {
-                    let p_rect = r;
-                    if (@as(usize, parent_id) < rects.len) {
-                        p_rect = rects[@as(usize, parent_id)];
-                        if (ps.position != CssPosition.Fixed) {
-                            p_rect.x -= eff_scroll_dx;
-                            p_rect.y -= eff_scroll_dy;
-                        }
+                const scaled_h = if (is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
+                const draw_y = if (is_ahem || fsz >= 14.0) (r.y + @max(0.0, (r.height - scaled_h) * 0.5)) else (r.y + 2.0);
+                if (is_ahem) {
+                    if (txt_color.a > 0) {
+                        canvas.drawAhemTextClipped(r.x, draw_y, trimmed, fsz, txt_color, active_clip);
                     }
-                    let p_paint = ps.extractPaintStyle(p_rect.width, 16.0, vw, vh);
-                    if (p_paint.bg_gradient.kind != BgGradientKind.None && p_paint.bg_gradient.stop_count > 0 && p_paint.bg_gradient.clip_text) {
-                        if (group_opacity < 1.0) {
-                            let gi: usize = 0;
-                            while (gi < p_paint.bg_gradient.stop_count) : (gi += 1) {
-                                p_paint.bg_gradient.stops[gi].color = scaleColorAlpha(p_paint.bg_gradient.stops[gi].color, group_opacity);
+                } else {
+                    let painted_grad_text = false;
+                    if (ps := p_style_opt) {
+                        let p_rect = r;
+                        if (@as(usize, parent_id) < rects.len) {
+                            p_rect = rects[@as(usize, parent_id)];
+                            if (ps.position != CssPosition.Fixed) {
+                                p_rect.x -= eff_scroll_dx;
+                                p_rect.y -= eff_scroll_dy;
                             }
                         }
-                        canvas.drawScaledTextWithGradientClipped(r.x, draw_y, trimmed, scaled_h, p_rect, &p_paint, active_clip);
-                        painted_grad_text = true;
+                        let p_paint = ps.extractPaintStyle(p_rect.width, 16.0, vw, vh);
+                        if (p_paint.bg_gradient.kind != BgGradientKind.None && p_paint.bg_gradient.stop_count > 0 && p_paint.bg_gradient.clip_text) {
+                            if (group_opacity < 1.0) {
+                                let gi: usize = 0;
+                                while (gi < p_paint.bg_gradient.stop_count) : (gi += 1) {
+                                    p_paint.bg_gradient.stops[gi].color = scaleColorAlpha(p_paint.bg_gradient.stops[gi].color, group_opacity);
+                                }
+                            }
+                            canvas.drawScaledTextWithGradientClipped(r.x, draw_y, trimmed, scaled_h, p_rect, &p_paint, active_clip);
+                            painted_grad_text = true;
+                        }
                     }
-                }
-                if (!painted_grad_text && txt_color.a > 0) {
-                    if (fsz >= 14.0) {
-                        canvas.drawScaledTextClipped(r.x, draw_y, trimmed, scaled_h, txt_color, active_clip);
-                    } else {
-                        canvas.drawTextClipped(r.x + 1.0, r.y + 2.0, trimmed, txt_color, active_clip);
+                    if (!painted_grad_text && txt_color.a > 0) {
+                        if (fsz >= 14.0) {
+                            canvas.drawScaledTextClipped(r.x, draw_y, trimmed, scaled_h, txt_color, active_clip);
+                        } else {
+                            canvas.drawTextClipped(r.x + 1.0, r.y + 2.0, trimmed, txt_color, active_clip);
+                        }
                     }
                 }
                 // Propagate text-decoration underline from parent and in-flow ancestors

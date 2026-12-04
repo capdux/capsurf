@@ -5423,3 +5423,7 @@
 - `src/js/shim/element/element.js`, `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `Element.closest(:scope)` 锚定与 `Node.replaceChild` 校验顺序。
 - `src/js/dom_binding.cp`: `mountDom` 同步视口宽高到 `innerWidth/innerHeight`。
 - `src/layout/taffy_driver.cp`: 修复 `0px` 父宽 `inline-block`、Replaced 固有尺寸保护及 `position: relative` 父级下 `Absolute` 定位（`css-sizing` **30/32 (314/331)**）。
+
+## [Phase 1091] WPT Ahem 测试字体全链路 + 轻量 iframe/XMLDocument (css-tables 17/18, dom/nodes 21/60)
+- `src/render/painter.cp`, `src/layout/{taffy_driver,moli_adapter,layout}.cp`: 实现 `Ahem` 等宽方块字体测量与实心方块绘制，`/css/css-tables/` 17/18 PASS。
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 支持 `XMLDocument`、`<iframe>` `contentDocument`/`contentWindow` 及 `<script src>` 相对路径（`9/9 PASS`，`dom/nodes` 21/60 PASS）。

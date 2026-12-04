@@ -127,6 +127,7 @@ pub struct MoliGridItemPlacement {
     max_height_intrinsic: MoliIntrinsicKind = .None,
     before_content: []const u8 = "",
     after_content: []const u8 = "",
+    is_ahem: bool = false,
 }
 
 /// Resolved CSS Grid column and row track sizes (in px) for `getComputedStyle`.
@@ -463,6 +464,90 @@ fn td_isCollapsibleWhiteSpace(ws: stylo.WhiteSpaceKind): bool {
     return ws == .Normal || ws == .NoWrap || ws == .PreLine;
 }
 
+fn td_isAhemForDom(ctx: *const TaffyDriverCtx, dom_id: NodeId): bool {
+    if (dom_id != NULL_NODE && @as(usize, dom_id) < ctx.grid_placements.len) {
+        return ctx.grid_placements[@as(usize, dom_id)].is_ahem;
+    }
+    return false;
+}
+
+fn td_measureAhemText(text: []const u8, font_size_px: f32, line_h: f32, max_w_opt: f32?): TextMeasureResult {
+    const fsz = if (font_size_px > 0.0) font_size_px else 16.0;
+    const eff_lh = if (line_h > 0.0) line_h else fsz;
+    let has_max_w = false;
+    let max_w: f32 = 0.0;
+    if (mw := max_w_opt) {
+        if (std.math.isFinite(mw) && mw > 0.0) {
+            has_max_w = true;
+            max_w = mw;
+        }
+    }
+
+    let line_count: u32 = 1;
+    let cur_w: f32 = 0.0;
+    let max_line_w: f32 = 0.0;
+    let ti: usize = 0;
+    while (ti < text.len) {
+        const b0 = text[ti];
+        let step: usize = 1;
+        if (b0 >= 0x80) {
+            if ((b0 & 0xE0) == 0xC0 && ti + 1 < text.len && (text[ti + 1] & 0xC0) == 0x80) {
+                step = 2;
+            } else if ((b0 & 0xF0) == 0xE0 && ti + 2 < text.len && (text[ti + 1] & 0xC0) == 0x80 && (text[ti + 2] & 0xC0) == 0x80) {
+                step = 3;
+            } else if ((b0 & 0xF8) == 0xF0 && ti + 3 < text.len && (text[ti + 1] & 0xC0) == 0x80 && (text[ti + 2] & 0xC0) == 0x80 && (text[ti + 3] & 0xC0) == 0x80) {
+                step = 4;
+            }
+        }
+        ti += step;
+        if (b0 == '\r') continue;
+        if (b0 == '\n') {
+            if (cur_w > max_line_w) max_line_w = cur_w;
+            line_count += 1;
+            cur_w = 0.0;
+            continue;
+        }
+        if (has_max_w && cur_w > 0.0 && cur_w + fsz > max_w) {
+            if (cur_w > max_line_w) max_line_w = cur_w;
+            line_count += 1;
+            cur_w = fsz;
+        } else {
+            cur_w += fsz;
+        }
+    }
+    if (cur_w > max_line_w) max_line_w = cur_w;
+
+    const total_h = @as(f32, @floatFromInt(line_count)) * eff_lh;
+    const half_leading = (eff_lh - fsz) * 0.5;
+    const first_bl = half_leading + fsz * 0.8;
+    const last_bl = @as(f32, @floatFromInt(line_count - 1)) * eff_lh + first_bl;
+    return TextMeasureResult{
+        width: max_line_w,
+        height: total_h,
+        min_content_width: if (max_line_w > 0.0) fsz else 0.0,
+        max_content_width: max_line_w,
+        line_count: line_count,
+        first_baseline: first_bl,
+        last_baseline: last_bl,
+        clamped: false,
+    };
+}
+
+fn td_measureLeafText(
+    ctx: *const TaffyDriverCtx,
+    owner_dom: NodeId,
+    node: *const BoxNode,
+    text: []const u8,
+    max_w_opt: f32?,
+): TextMeasureResult {
+    if (td_isAhemForDom(ctx, owner_dom)) {
+        const fsz = if (node.style.parley_style.font_size > 0.0) node.style.parley_style.font_size else 16.0;
+        const lh = if (node.style.parley_style.line_height_is_normal) fsz else node.style.parley_style.line_height_px;
+        return td_measureAhemText(text, fsz, lh, max_w_opt);
+    }
+    return measureInlineText(text, &node.style.parley_style, max_w_opt, 0);
+}
+
 /// Measures a `BoxKind.Text` or `BoxKind.GeneratedContent` leaf box and writes its intrinsic
 /// width/height into `style.size` when `Auto` to prevent zero-height collapse.
 fn td_applyTextLeafMeasurement(
@@ -512,12 +597,7 @@ fn td_applyTextLeafMeasurement(
         max_w_opt = avail_w;
     }
 
-    const measured: TextMeasureResult = measureInlineText(
-        text_to_measure,
-        &node.style.parley_style,
-        max_w_opt,
-        0,
-    );
+    const measured: TextMeasureResult = td_measureLeafText(ctx, owner_dom, node, text_to_measure, max_w_opt);
 
     ctx.stats.inline_runs += 1;
     if (measured.line_count > 0) {
@@ -938,12 +1018,8 @@ fn td_createPseudoTextLeaf(
     if (std.math.isFinite(avail_w) && avail_w > 0.0) {
         max_w_opt = avail_w;
     }
-    const measured: TextMeasureResult = measureInlineText(
-        text,
-        &node.style.parley_style,
-        max_w_opt,
-        0,
-    );
+    const owner_dom = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
+    const measured: TextMeasureResult = td_measureLeafText(ctx, owner_dom, node, text, max_w_opt);
     ctx.stats.inline_runs += 1;
     const w = if (measured.width > 0.0) measured.width else 0.0;
     const h = if (measured.height > 0.0) measured.height else 0.0;

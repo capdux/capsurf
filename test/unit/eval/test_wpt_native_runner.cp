@@ -263,4 +263,126 @@ fn main() {
         expect_eq(report.subtests_passed, @as(u32, 1));
         expect_eq(report.subtests_failed, @as(u32, 0));
     });
+
+    test("7. WPT XMLDocument, DOMImplementation, and document.createDocument", () => {
+        const runner = WptNativeRunner.init();
+        const html =
+            "<!DOCTYPE html><html><body><script>\n" ++
+            "  test(function() {\n" ++
+            "    assert_equals(typeof XMLDocument, 'function');\n" ++
+            "    assert_equals(typeof DOMImplementation, 'function');\n" ++
+            "    assert_true(document.implementation.hasFeature());\n" ++
+            "    var x1 = new XMLDocument();\n" ++
+            "    assert_true(x1 instanceof XMLDocument, 'new XMLDocument instanceof XMLDocument');\n" ++
+            "    assert_true(x1 instanceof Document, 'new XMLDocument instanceof Document');\n" ++
+            "    assert_equals(x1.nodeType, 9);\n" ++
+            "    var x2 = document.implementation.createDocument(null, 'root', null);\n" ++
+            "    assert_true(x2 instanceof XMLDocument, 'createDocument instanceof XMLDocument');\n" ++
+            "    assert_equals(x2.documentElement.tagName, 'root');\n" ++
+            "    var x3 = document.createDocument('http://www.w3.org/1999/xhtml', 'html', null);\n" ++
+            "    assert_true(x3 instanceof XMLDocument, 'document.createDocument instanceof XMLDocument');\n" ++
+            "  }, 'XMLDocument and DOMImplementation compat');\n" ++
+            "</script></body></html>";
+
+        let report = runner.runHtmlTest(std.heap.page_allocator, "dom/xml_doc.html", html) catch unreachable;
+        defer report.deinit(std.heap.page_allocator);
+
+        expect_eq(report.passed, true);
+        expect_eq(report.subtests_passed, @as(u32, 1));
+        expect_eq(report.subtests_failed, @as(u32, 0));
+    });
+
+    test("8. WPT iframe same-origin contentWindow, contentDocument, and constructors", () => {
+        const runner = WptNativeRunner.init();
+        const html =
+            "<!DOCTYPE html><html><body><script>\n" ++
+            "  test(function() {\n" ++
+            "    var frame = document.createElement('iframe');\n" ++
+            "    document.body.appendChild(frame);\n" ++
+            "    assert_true(frame.contentWindow !== undefined && frame.contentWindow !== null, 'contentWindow exists');\n" ++
+            "    assert_true(frame.contentDocument !== undefined && frame.contentDocument !== null, 'contentDocument exists');\n" ++
+            "    assert_equals(frame.contentWindow.document, frame.contentDocument);\n" ++
+            "    assert_equals(frame.contentDocument.defaultView, frame.contentWindow);\n" ++
+            "    var c = new frame.contentWindow.Comment('hello');\n" ++
+            "    assert_equals(c.nodeType, 8);\n" ++
+            "    assert_equals(c.data, 'hello');\n" ++
+            "    assert_equals(c.ownerDocument, frame.contentDocument);\n" ++
+            "    var t = new frame.contentWindow.Text('world');\n" ++
+            "    assert_equals(t.nodeType, 3);\n" ++
+            "    assert_equals(t.data, 'world');\n" ++
+            "    assert_equals(t.ownerDocument, frame.contentDocument);\n" ++
+            "    var df = new frame.contentWindow.DocumentFragment();\n" ++
+            "    assert_equals(df.nodeType, 11);\n" ++
+            "    assert_equals(df.ownerDocument, frame.contentDocument);\n" ++
+            "    assert_equals(typeof frame.contentWindow.Document, 'function');\n" ++
+            "    assert_equals(typeof frame.contentWindow.Element, 'function');\n" ++
+            "    var el = frame.contentDocument.createElement('div');\n" ++
+            "    assert_equals(el.ownerDocument, frame.contentDocument);\n" ++
+            "    frame.contentDocument.body.appendChild(el);\n" ++
+            "    frame.contentDocument.body.removeChild(el);\n" ++
+            "  }, 'iframe contentWindow and contentDocument constructors');\n" ++
+            "</script></body></html>";
+
+        let report = runner.runHtmlTest(std.heap.page_allocator, "dom/iframe_compat.html", html) catch unreachable;
+        defer report.deinit(std.heap.page_allocator);
+
+        expect_eq(report.passed, true);
+        expect_eq(report.subtests_passed, @as(u32, 1));
+        expect_eq(report.subtests_failed, @as(u32, 0));
+    });
+
+    test("9. WPT HTML loads /common/ and relative support/ script tags in head and body", () => {
+        const runner = WptNativeRunner.init();
+        * = std.c.mkdir("temp", 0o755);
+        * = std.c.mkdir("temp/wpt_scripts", 0o755);
+        * = std.c.mkdir("temp/wpt_scripts/common", 0o755);
+        * = std.c.mkdir("temp/wpt_scripts/dom", 0o755);
+        * = std.c.mkdir("temp/wpt_scripts/dom/support", 0o755);
+        defer {
+            * = std.c.unlink("temp/wpt_scripts/common/utils.js");
+            * = std.c.unlink("temp/wpt_scripts/dom/support/helper.js");
+            * = std.c.unlink("temp/wpt_scripts/dom/test_scripts.html");
+            * = std.c.rmdir("temp/wpt_scripts/dom/support");
+            * = std.c.rmdir("temp/wpt_scripts/dom");
+            * = std.c.rmdir("temp/wpt_scripts/common");
+            * = std.c.rmdir("temp/wpt_scripts");
+        }
+
+        const utils_js = "globalThis.__commonLoaded = 'yes';\n";
+        const fd1: c_int = std.c.open("temp/wpt_scripts/common/utils.js", .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(c_uint, 0o644));
+        expect_eq(fd1 >= 0, true);
+        * = std.c.write(fd1, utils_js.ptr, utils_js.len);
+        * = std.c.close(fd1);
+
+        const helper_js = "globalThis.__supportLoaded = 42;\n";
+        const fd2: c_int = std.c.open("temp/wpt_scripts/dom/support/helper.js", .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(c_uint, 0o644));
+        expect_eq(fd2 >= 0, true);
+        * = std.c.write(fd2, helper_js.ptr, helper_js.len);
+        * = std.c.close(fd2);
+
+        const html =
+            "<!DOCTYPE html><html><head>\n" ++
+            "  <script src=\"/resources/testharness.js\"></script>\n" ++
+            "  <script src=\"/common/utils.js?v=1\"></script>\n" ++
+            "</head><body>\n" ++
+            "  <script src=\"support/helper.js\"></script>\n" ++
+            "  <script>\n" ++
+            "    test(function() {\n" ++
+            "      assert_equals(globalThis.__commonLoaded, 'yes');\n" ++
+            "      assert_equals(globalThis.__supportLoaded, 42);\n" ++
+            "    }, 'loaded common and support scripts');\n" ++
+            "  </script>\n" ++
+            "</body></html>\n";
+        const fd3: c_int = std.c.open("temp/wpt_scripts/dom/test_scripts.html", .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(c_uint, 0o644));
+        expect_eq(fd3 >= 0, true);
+        * = std.c.write(fd3, html.ptr, html.len);
+        * = std.c.close(fd3);
+
+        let report = runner.runWptFile(std.heap.page_allocator, "temp/wpt_scripts", "dom/test_scripts.html") catch unreachable;
+        defer report.deinit(std.heap.page_allocator);
+
+        expect_eq(report.passed, true);
+        expect_eq(report.subtests_passed, @as(u32, 1));
+        expect_eq(report.subtests_failed, @as(u32, 0));
+    });
 }

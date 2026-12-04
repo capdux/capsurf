@@ -482,6 +482,188 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.EventWatcher = EventWatcher;\n" ++
     "  root.done = done;\n" ++
     "  root.setup = setup;\n" ++
+    "  (function ensureDomCompat() {\n" ++
+    "    var doc = typeof document !== 'undefined' ? document : null;\n" ++
+    "    var docProto = (typeof Document !== 'undefined' && Document.prototype) ? Document.prototype : (doc ? Object.getPrototypeOf(doc) : null);\n" ++
+    "    var impl = doc && doc.implementation ? doc.implementation : null;\n" ++
+    "    if (impl) {\n" ++
+    "      if (typeof impl.hasFeature !== 'function') {\n" ++
+    "        impl.hasFeature = function() { return true; };\n" ++
+    "      }\n" ++
+    "      if (typeof root.DOMImplementation === 'undefined') {\n" ++
+    "        var implProto = Object.getPrototypeOf(impl);\n" ++
+    "        function DOMImplementation() {\n" ++
+    "          throw new TypeError('Illegal constructor');\n" ++
+    "        }\n" ++
+    "        if (implProto && implProto !== Object.prototype) {\n" ++
+    "          DOMImplementation.prototype = implProto;\n" ++
+    "          try { implProto.constructor = DOMImplementation; } catch (_e) {}\n" ++
+    "        }\n" ++
+    "        root.DOMImplementation = DOMImplementation;\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    if (typeof root.XMLDocument === 'undefined') {\n" ++
+    "      function XMLDocument() {\n" ++
+    "        if (!(this instanceof XMLDocument)) {\n" ++
+    "          throw new TypeError(\"Failed to construct 'XMLDocument': Please use the 'new' operator\");\n" ++
+    "        }\n" ++
+    "        if (impl && typeof impl.createDocument === 'function') {\n" ++
+    "          var xd = impl.createDocument(null, '', null);\n" ++
+    "          if (xd && typeof xd === 'object') {\n" ++
+    "            try { Object.setPrototypeOf(xd, XMLDocument.prototype); } catch (_e) {}\n" ++
+    "            return xd;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        var fallback = Object.create(XMLDocument.prototype);\n" ++
+    "        fallback.nodeType = 9;\n" ++
+    "        fallback.nodeName = '#document';\n" ++
+    "        fallback.contentType = 'application/xml';\n" ++
+    "        fallback.documentElement = null;\n" ++
+    "        return fallback;\n" ++
+    "      }\n" ++
+    "      XMLDocument.prototype = Object.create(docProto || Object.prototype);\n" ++
+    "      XMLDocument.prototype.constructor = XMLDocument;\n" ++
+    "      try {\n" ++
+    "        Object.defineProperty(XMLDocument.prototype, Symbol.toStringTag, { value: 'XMLDocument', configurable: true });\n" ++
+    "      } catch (_e) {}\n" ++
+    "      root.XMLDocument = XMLDocument;\n" ++
+    "    }\n" ++
+    "    if (impl && typeof impl.createDocument === 'function' && !impl.__capsurfXmlPatched) {\n" ++
+    "      var origCreateDoc = impl.createDocument;\n" ++
+    "      var implTarget = Object.getPrototypeOf(impl);\n" ++
+    "      var wrappedCreateDoc = function(ns, qname, doctype) {\n" ++
+    "        var res = origCreateDoc.call(this, ns, qname, doctype);\n" ++
+    "        if (res && typeof res === 'object' && typeof root.XMLDocument === 'function') {\n" ++
+    "          try { Object.setPrototypeOf(res, root.XMLDocument.prototype); } catch (_e) {}\n" ++
+    "        }\n" ++
+    "        return res;\n" ++
+    "      };\n" ++
+    "      if (implTarget && implTarget !== Object.prototype && Object.prototype.hasOwnProperty.call(implTarget, 'createDocument')) {\n" ++
+    "        implTarget.createDocument = wrappedCreateDoc;\n" ++
+    "      } else {\n" ++
+    "        impl.createDocument = wrappedCreateDoc;\n" ++
+    "      }\n" ++
+    "      impl.__capsurfXmlPatched = true;\n" ++
+    "    }\n" ++
+    "    if (doc && impl && typeof impl.createDocument === 'function') {\n" ++
+    "      var origDocCreateDoc = typeof doc.createDocument === 'function' ? doc.createDocument : null;\n" ++
+    "      var docCreateDoc = function(ns, qname, doctype) {\n" ++
+    "        var res = origDocCreateDoc ? origDocCreateDoc.call(this, ns, qname, doctype) : (this.implementation || impl).createDocument(ns, qname, doctype);\n" ++
+    "        if (res && typeof res === 'object' && typeof root.XMLDocument === 'function' && !(res instanceof root.XMLDocument)) {\n" ++
+    "          try { Object.setPrototypeOf(res, root.XMLDocument.prototype); } catch (_e) {}\n" ++
+    "        }\n" ++
+    "        return res;\n" ++
+    "      };\n" ++
+    "      if (docProto) {\n" ++
+    "        try { docProto.createDocument = docCreateDoc; } catch (_e) { doc.createDocument = docCreateDoc; }\n" ++
+    "      } else {\n" ++
+    "        doc.createDocument = docCreateDoc;\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    function ensureFrameDoc(frameEl) {\n" ++
+    "      if (frameEl._capsurfWptDoc) return frameEl._capsurfWptDoc;\n" ++
+    "      var fdoc = null;\n" ++
+    "      if (impl && typeof impl.createHTMLDocument === 'function') {\n" ++
+    "        try { fdoc = impl.createHTMLDocument(''); } catch (_e) {}\n" ++
+    "      }\n" ++
+    "      if (!fdoc && doc) fdoc = doc;\n" ++
+    "      frameEl._capsurfWptDoc = fdoc;\n" ++
+    "      return fdoc;\n" ++
+    "    }\n" ++
+    "    function augmentFrameWindow(win, frameEl, fallbackDoc) {\n" ++
+    "      if (!win || typeof win !== 'object') return win;\n" ++
+    "      var fdoc = win.document || fallbackDoc || ensureFrameDoc(frameEl);\n" ++
+    "      if (!win.document && fdoc) win.document = fdoc;\n" ++
+    "      if (win.__capsurfWptWinAugmented) return win;\n" ++
+    "      win.__capsurfWptWinAugmented = true;\n" ++
+    "      win.window = win;\n" ++
+    "      win.self = win;\n" ++
+    "      win.globalThis = win;\n" ++
+    "      if (!win.parent) win.parent = root.window || root;\n" ++
+    "      if (!win.top) win.top = (win.parent && win.parent.top) || win.parent || win;\n" ++
+    "      if (!win.frameElement) win.frameElement = frameEl;\n" ++
+    "      if (!win.frames) win.frames = [];\n" ++
+    "      if (fdoc && fdoc.defaultView !== win) {\n" ++
+    "        try { Object.defineProperty(fdoc, 'defaultView', { value: win, writable: true, configurable: true }); } catch (_e) {}\n" ++
+    "      }\n" ++
+    "      var BaseComment = root.Comment;\n" ++
+    "      win.Comment = function Comment(data) {\n" ++
+    "        var s = data === undefined ? '' : String(data);\n" ++
+    "        var node = fdoc && typeof fdoc.createComment === 'function' ? fdoc.createComment(s) : (BaseComment ? new BaseComment(s) : null);\n" ++
+    "        if (node && fdoc && node.ownerDocument !== fdoc) {\n" ++
+    "          try { Object.defineProperty(node, 'ownerDocument', { value: fdoc, writable: true, configurable: true }); } catch (_e) {}\n" ++
+    "        }\n" ++
+    "        return node;\n" ++
+    "      };\n" ++
+    "      if (BaseComment && BaseComment.prototype) win.Comment.prototype = BaseComment.prototype;\n" ++
+    "      var BaseText = root.Text;\n" ++
+    "      win.Text = function Text(data) {\n" ++
+    "        var s = data === undefined ? '' : String(data);\n" ++
+    "        var node = fdoc && typeof fdoc.createTextNode === 'function' ? fdoc.createTextNode(s) : (BaseText ? new BaseText(s) : null);\n" ++
+    "        if (node && fdoc && node.ownerDocument !== fdoc) {\n" ++
+    "          try { Object.defineProperty(node, 'ownerDocument', { value: fdoc, writable: true, configurable: true }); } catch (_e) {}\n" ++
+    "        }\n" ++
+    "        return node;\n" ++
+    "      };\n" ++
+    "      if (BaseText && BaseText.prototype) win.Text.prototype = BaseText.prototype;\n" ++
+    "      var BaseFrag = root.DocumentFragment;\n" ++
+    "      win.DocumentFragment = function DocumentFragment() {\n" ++
+    "        var node = fdoc && typeof fdoc.createDocumentFragment === 'function' ? fdoc.createDocumentFragment() : (BaseFrag ? new BaseFrag() : null);\n" ++
+    "        if (node && fdoc && node.ownerDocument !== fdoc) {\n" ++
+    "          try { Object.defineProperty(node, 'ownerDocument', { value: fdoc, writable: true, configurable: true }); } catch (_e) {}\n" ++
+    "        }\n" ++
+    "        return node;\n" ++
+    "      };\n" ++
+    "      if (BaseFrag && BaseFrag.prototype) win.DocumentFragment.prototype = BaseFrag.prototype;\n" ++
+    "      var passthrough = ['Document', 'HTMLDocument', 'XMLDocument', 'Element', 'HTMLElement', 'Node', 'Event', 'CustomEvent', 'DOMImplementation', 'NodeFilter', 'Range', 'DOMParser', 'getComputedStyle', 'Error', 'TypeError', 'RangeError', 'Object', 'Array'];\n" ++
+    "      for (var pi = 0; pi < passthrough.length; pi++) {\n" ++
+    "        var pname = passthrough[pi];\n" ++
+    "        if (win[pname] === undefined && root[pname] !== undefined) {\n" ++
+    "          win[pname] = root[pname];\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      return win;\n" ++
+    "    }\n" ++
+    "    if (typeof root.HTMLIFrameElement === 'function' && root.HTMLIFrameElement.prototype) {\n" ++
+    "      var iframeProto = root.HTMLIFrameElement.prototype;\n" ++
+    "      var cwDesc = Object.getOwnPropertyDescriptor(iframeProto, 'contentWindow');\n" ++
+    "      var cdDesc = Object.getOwnPropertyDescriptor(iframeProto, 'contentDocument');\n" ++
+    "      var origCwGet = cwDesc && cwDesc.get;\n" ++
+    "      var origCdGet = cdDesc && cdDesc.get;\n" ++
+    "      Object.defineProperty(iframeProto, 'contentWindow', {\n" ++
+    "        configurable: true,\n" ++
+    "        get: function() {\n" ++
+    "          var win = null;\n" ++
+    "          if (origCwGet) {\n" ++
+    "            try { win = origCwGet.call(this); } catch (_e) {}\n" ++
+    "          }\n" ++
+    "          if (!win || typeof win !== 'object') {\n" ++
+    "            if (this._capsurfWptWin) return this._capsurfWptWin;\n" ++
+    "            var fdoc = ensureFrameDoc(this);\n" ++
+    "            win = { document: fdoc, addEventListener: function(){}, removeEventListener: function(){}, dispatchEvent: function(){ return true; } };\n" ++
+    "            this._capsurfWptWin = win;\n" ++
+    "          }\n" ++
+    "          return augmentFrameWindow(win, this, null);\n" ++
+    "        }\n" ++
+    "      });\n" ++
+    "      Object.defineProperty(iframeProto, 'contentDocument', {\n" ++
+    "        configurable: true,\n" ++
+    "        get: function() {\n" ++
+    "          var fdoc = null;\n" ++
+    "          if (origCdGet) {\n" ++
+    "            try { fdoc = origCdGet.call(this); } catch (_e) {}\n" ++
+    "          }\n" ++
+    "          if (fdoc && typeof fdoc === 'object') {\n" ++
+    "            var cw = this.contentWindow;\n" ++
+    "            if (cw && !cw.document) cw.document = fdoc;\n" ++
+    "            return fdoc;\n" ++
+    "          }\n" ++
+    "          var win = this.contentWindow;\n" ++
+    "          return (win && win.document) || ensureFrameDoc(this);\n" ++
+    "        }\n" ++
+    "      });\n" ++
+    "    }\n" ++
+    "  })();\n" ++
     "  root.__capsurfFinalizeWptReport = function() {\n" ++
     "    if (!report.complete) { report.complete = true; }\n" ++
     "  };\n" ++
@@ -1074,20 +1256,27 @@ fn wptDirname(path: []const u8): []const u8 {
     return "";
 }
 
-fn wptIsBuiltinHarnessSrc(src: []const u8): bool {
+fn wptIsBuiltinHarnessSrc(src_raw: []const u8): bool {
+    let src = std.mem.trim(u8, src_raw, " \t\r\n");
+    if (q := std.mem.indexOfScalar(u8, src, '?')) {
+        src = src[0..q];
+    }
+    if (h := std.mem.indexOfScalar(u8, src, '#')) {
+        src = src[0..h];
+    }
     return std.mem.endsWith(u8, src, "/resources/testharness.js") ||
         std.mem.endsWith(u8, src, "/resources/testharnessreport.js") ||
+        std.mem.eql(u8, src, "resources/testharness.js") ||
+        std.mem.eql(u8, src, "resources/testharnessreport.js") ||
         std.mem.eql(u8, src, "testharness.js") ||
         std.mem.eql(u8, src, "testharnessreport.js");
 }
 
 fn wptResolveScriptPath(allocator: std.mem.Allocator, wpt_root: []const u8, rel_test: []const u8, src_attr: []const u8): ([]u8)! {
-    if (src_attr.len > 0 && src_attr[0] == '/') {
-        return wptJoinPath(allocator, wpt_root, src_attr);
-    }
-    const base_dir = wptJoinPath(allocator, wpt_root, wptDirname(rel_test))?;
-    defer allocator.free(base_dir);
-    return wptJoinPath(allocator, base_dir, src_attr);
+    const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
+    const rel_resolved = wptResolveRelPath(allocator, rel_test, src_trimmed)?;
+    defer allocator.free(rel_resolved);
+    return wptJoinPath(allocator, wpt_root, rel_resolved);
 }
 
 fn wptDupeString(allocator: std.mem.Allocator, s: []const u8): ([]const u8)! {
@@ -1524,9 +1713,10 @@ pub struct WptNativeRunner {
             }
             let code_to_eval: []const u8 = "";
             if (src_attr := doc.getAttribute(sid, "src")) {
-                if (src_attr.len > 0) {
-                    if (wptIsBuiltinHarnessSrc(src_attr) || wpt_root.len == 0) continue;
-                    const resolved = wptResolveScriptPath(allocator, wpt_root, name, src_attr)?;
+                const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
+                if (src_trimmed.len > 0) {
+                    if (wptIsBuiltinHarnessSrc(src_trimmed) || wpt_root.len == 0) continue;
+                    const resolved = wptResolveScriptPath(allocator, wpt_root, name, src_trimmed)?;
                     defer allocator.free(resolved);
                     const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
                     ext_code = loaded;
