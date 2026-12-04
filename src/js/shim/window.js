@@ -16121,7 +16121,8 @@ function installWindow(global) {
           kebabProp === "background-image" || kebabProp === "cursor" ||
           kebabProp === "direction" || kebabProp === "text-combine-upright" ||
           kebabProp === "word-wrap" || kebabProp === "overflow-wrap" ||
-          kebabProp === "text-transform") {
+          kebabProp === "text-transform" ||
+          kebabProp === "font-weight" || kebabProp === "z-index") {
         return null;
       }
       const res = globalThis.__capsurf_get_computed_prop(nid, propName);

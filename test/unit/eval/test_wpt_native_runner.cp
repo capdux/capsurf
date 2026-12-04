@@ -567,4 +567,57 @@ fn main() {
         expect_eq(report.subtests_passed, @as(u32, 4));
         expect_eq(report.subtests_failed, @as(u32, 3));
     });
+
+    test("13. WPT promise_setup(func, properties) serializes before promise_test and handles errors", () => {
+        const runner = WptNativeRunner.init();
+
+        const html_ok =
+            "<!DOCTYPE html><html><body><script>\n" ++
+            "  var order = [];\n" ++
+            "  var ready = false;\n" ++
+            "  promise_setup(function() {\n" ++
+            "    order.push('setup_start');\n" ++
+            "    return Promise.resolve().then(function() {\n" ++
+            "      ready = true;\n" ++
+            "      order.push('setup_done');\n" ++
+            "    });\n" ++
+            "  }, { explicit_done: true });\n" ++
+            "  promise_test(function() {\n" ++
+            "    assert_true(ready, 'setup should finish before promise_test');\n" ++
+            "    order.push('test1');\n" ++
+            "    return Promise.resolve().then(function() {\n" ++
+            "      order.push('test1_done');\n" ++
+            "    });\n" ++
+            "  }, 'first promise_test sees setup state');\n" ++
+            "  promise_test(function() {\n" ++
+            "    order.push('test2');\n" ++
+            "    assert_array_equals(order, ['setup_start', 'setup_done', 'test1', 'test1_done', 'test2']);\n" ++
+            "    done();\n" ++
+            "    return Promise.resolve();\n" ++
+            "  }, 'second promise_test runs serially after first');\n" ++
+            "</script></body></html>\n";
+        let rep_ok = runner.runHtmlTest(std.heap.page_allocator, "dom/promise_setup_ok.html", html_ok) catch unreachable;
+        defer rep_ok.deinit(std.heap.page_allocator);
+        expect_eq(rep_ok.passed, true);
+        expect_eq(rep_ok.subtests_passed, @as(u32, 2));
+        expect_eq(rep_ok.subtests_failed, @as(u32, 0));
+
+        const html_explicit_missing =
+            "<!DOCTYPE html><html><body><script>\n" ++
+            "  promise_setup(function() { return Promise.resolve(); }, { explicit_done: true });\n" ++
+            "  promise_test(function() { return Promise.resolve(); }, 'missing done');\n" ++
+            "</script></body></html>\n";
+        let rep_missing = runner.runHtmlTest(std.heap.page_allocator, "dom/promise_setup_missing_done.html", html_explicit_missing) catch unreachable;
+        defer rep_missing.deinit(std.heap.page_allocator);
+        expect_eq(rep_missing.passed, false);
+
+        const html_err =
+            "<!DOCTYPE html><html><body><script>\n" ++
+            "  promise_setup(function() { return Promise.reject(new Error('promise_setup boom')); });\n" ++
+            "  promise_test(function() { assert_true(true); return Promise.resolve(); }, 'after error');\n" ++
+            "</script></body></html>\n";
+        let rep_err = runner.runHtmlTest(std.heap.page_allocator, "dom/promise_setup_err.html", html_err) catch unreachable;
+        defer rep_err.deinit(std.heap.page_allocator);
+        expect_eq(rep_err.passed, false);
+    });
 }

@@ -13245,13 +13245,7 @@
       if (/^(?:initial|inherit|unset|revert|revert-layer)$/i.test(normV)) {
         if (key === "all") {
           const kw = normV.toLowerCase();
-          const out = [];
-          for (const p of STANDARD_CSS_PROPERTIES) {
-            if (p === "all" || p === "direction" || p === "unicode-bidi" || p.startsWith("-")) continue;
-            if (Object.prototype.hasOwnProperty.call(SHORTHAND_EXPAND_LONGHANDS, p)) continue;
-            out.push([p, kw]);
-          }
-          return out;
+          return ALL_EXPAND_LONGHANDS.map((p) => [p, kw]);
         }
         const lhs = SHORTHAND_EXPAND_LONGHANDS[key];
         if (lhs) {
@@ -13717,7 +13711,7 @@
           const fl = ft[fi].toLowerCase();
           if (fl === "italic" || fl === "oblique") {
             fSt = fl; fi++;
-            if (fl === "oblique" && fi < ft.length && /^-?(?:\d|\.)/.test(ft[fi])) { fSt += " " + ft[fi]; fi++; }
+            if (fl === "oblique" && fi < ft.length && /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|rad|grad|turn)$/i.test(ft[fi])) { fSt += " " + ft[fi]; fi++; }
             continue;
           }
           if (fl === "small-caps") { fVar = "small-caps"; fi++; continue; }
@@ -14104,11 +14098,21 @@
       "grid": ["grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns"],
       "overscroll-behavior": ["overscroll-behavior-x", "overscroll-behavior-y"],
       "font-variant": ["font-variant-ligatures", "font-variant-caps", "font-variant-alternates", "font-variant-numeric", "font-variant-east-asian", "font-variant-position", "font-variant-emoji"],
+      "font": ["font-style", "font-variant-caps", "font-weight", "font-stretch", "font-size", "line-height", "font-family"],
       background: ["background-image", "background-position", "background-size", "background-repeat", "background-attachment", "background-origin", "background-clip", "background-color"],
       mask: ["mask-image", "mask-position", "mask-size", "mask-repeat", "mask-origin", "mask-clip", "mask-composite", "mask-mode", "mask-border-source", "mask-border-slice", "mask-border-width", "mask-border-outset", "mask-border-repeat"]
     };
     global.__capsurf_shorthandLonghands = SHORTHAND_EXPAND_LONGHANDS;
     if (typeof globalThis !== "undefined") globalThis.__capsurf_shorthandLonghands = SHORTHAND_EXPAND_LONGHANDS;
+    const ALL_SKIP_PROPS = new Set(["all", "direction", "unicode-bidi", "word-wrap", "grid-row-gap", "grid-column-gap", "grid-gap", "css-float", "cssfloat"]);
+    const ALL_EXPAND_LONGHANDS = [];
+    for (const _p of STANDARD_CSS_PROPERTIES) {
+      if (ALL_SKIP_PROPS.has(_p) || _p.startsWith("-")) continue;
+      if (Object.prototype.hasOwnProperty.call(SHORTHAND_EXPAND_LONGHANDS, _p)) continue;
+      ALL_EXPAND_LONGHANDS.push(_p);
+    }
+    global.__capsurf_allExpandLonghands = ALL_EXPAND_LONGHANDS;
+    if (typeof globalThis !== "undefined") globalThis.__capsurf_allExpandLonghands = ALL_EXPAND_LONGHANDS;
 
     function serializeExpandedShorthand(key, getVal) {
       const lhs = SHORTHAND_EXPAND_LONGHANDS[key];
@@ -14540,37 +14544,18 @@
         return [cw, cst, cc].filter(Boolean).join(" ") || "medium";
       }
       if (key === "font") {
-        const normF = parseAndNormalizeFontShorthand(normV);
-        if (!normF) return null;
-        const ft = splitCssTokens(normF);
-        let fi = 0, fSt = "normal", fVar = "normal", fWt = "normal", fStr = "normal";
-        const F_STRETCH = new Set(["ultra-condensed","extra-condensed","condensed","semi-condensed","semi-expanded","expanded","extra-expanded","ultra-expanded"]);
-        while (fi < ft.length) {
-          const fl = ft[fi].toLowerCase();
-          if (fl === "italic" || fl === "oblique") {
-            fSt = fl; fi++;
-            if (fl === "oblique" && fi < ft.length && /^-?(?:\d|\.)/.test(ft[fi])) { fSt += " " + ft[fi]; fi++; }
-            continue;
-          }
-          if (fl === "small-caps") { fVar = "small-caps"; fi++; continue; }
-          if (fl === "bold" || fl === "bolder" || fl === "lighter" || /^\d+(?:\.\d+)?$/.test(fl)) { fWt = fl; fi++; continue; }
-          if (F_STRETCH.has(fl)) { fStr = fl; fi++; continue; }
-          break;
-        }
-        if (fi >= ft.length) return null;
-        let fSz = ft[fi++], fLh = "normal";
-        if (fSz.includes("/") && !fSz.startsWith("calc(")) {
-          const sp = fSz.split("/"); fSz = sp[0]; fLh = sp[1] || "normal";
-        } else if (fi < ft.length && ft[fi] === "/") {
-          fi++;
-          if (fi < ft.length) fLh = ft[fi++];
-        }
-        if (fi >= ft.length) return null;
-        const fFam = ft.slice(fi).join(" ");
-        return [
-          ["font-style", fSt], ["font-variant-caps", fVar], ["font-weight", fWt],
-          ["font-stretch", fStr], ["font-size", fSz], ["line-height", fLh], ["font-family", fFam]
-        ];
+        const fSt = vals[0], fVar = vals[1], fWt = vals[2], fStr = vals[3], fSz = vals[4], fLh = vals[5], fFam = vals[6];
+        const isWide = (v) => /^(?:initial|inherit|unset|revert|revert-layer|revert-rule)$/i.test(v);
+        if (isWide(fSt) || isWide(fVar) || isWide(fWt) || isWide(fStr) || isWide(fSz) || isWide(fLh) || isWide(fFam)) return "";
+        if (fVar !== "normal" && fVar !== "small-caps") return "";
+        const parts = [];
+        if (fSt !== "normal") parts.push(fSt);
+        if (fVar !== "normal") parts.push(fVar);
+        if (fWt !== "normal") parts.push(fWt);
+        if (fStr !== "normal") parts.push(fStr);
+        parts.push(fLh !== "normal" ? (fSz + " / " + fLh) : fSz);
+        parts.push(fFam);
+        return parts.join(" ");
       }
       if (key === "columns") {
         const cw = vals[0] || "auto";
@@ -15400,6 +15385,24 @@
             return vals.join(" ");
           }
         }
+        if (key === "all") {
+          let kw = null, pri = null;
+          for (const p of STANDARD_CSS_PROPERTIES) {
+            if (p === "all" || p === "direction" || p === "unicode-bidi" || p.startsWith("-")) continue;
+            if (Object.prototype.hasOwnProperty.call(SHORTHAND_EXPAND_LONGHANDS, p)) continue;
+            const entry = data.get(p);
+            if (!entry) return "";
+            const v = entry.value.trim().toLowerCase();
+            if (kw === null) {
+              if (!/^(?:initial|inherit|unset|revert|revert-layer|revert-rule)$/.test(v)) return "";
+              kw = v;
+              pri = entry.priority;
+            } else if (v !== kw || entry.priority !== pri) {
+              return "";
+            }
+          }
+          return kw || "";
+        }
         if (typeof serializeExpandedShorthand === "function" && SHORTHAND_EXPAND_LONGHANDS[key]) {
           const lhs = SHORTHAND_EXPAND_LONGHANDS[key];
           const pri0 = decl.getPropertyPriority(lhs[0]);
@@ -15417,6 +15420,24 @@
         if (Object.prototype.hasOwnProperty.call(LEGACY_NAME_ALIASES, key)) key = LEGACY_NAME_ALIASES[key];
         const entry = data.get(key);
         if (entry) return entry.priority;
+        if (key === "all") {
+          let kw = null, pri = null;
+          for (const p of STANDARD_CSS_PROPERTIES) {
+            if (p === "all" || p === "direction" || p === "unicode-bidi" || p.startsWith("-")) continue;
+            if (Object.prototype.hasOwnProperty.call(SHORTHAND_EXPAND_LONGHANDS, p)) continue;
+            const e2 = data.get(p);
+            if (!e2) return "";
+            const v = e2.value.trim().toLowerCase();
+            if (kw === null) {
+              if (!/^(?:initial|inherit|unset|revert|revert-layer|revert-rule)$/.test(v)) return "";
+              kw = v;
+              pri = e2.priority;
+            } else if (v !== kw || e2.priority !== pri) {
+              return "";
+            }
+          }
+          return pri || "";
+        }
         if (SHORTHAND_EXPAND_LONGHANDS[key]) {
           const lhs = SHORTHAND_EXPAND_LONGHANDS[key];
           let pri = null;
@@ -26515,6 +26536,23 @@
         }
         return "";
       }
+      if (key === "all" && typeof globalThis !== "undefined" && Array.isArray(globalThis.__capsurf_allExpandLonghands)) {
+        const allLhs = globalThis.__capsurf_allExpandLonghands;
+        let kw = null, pri = null;
+        for (let i = 0; i < allLhs.length; i++) {
+          const le = map.get(allLhs[i]);
+          if (!le) return "";
+          const v = String(le.value || "").trim().toLowerCase();
+          if (kw === null) {
+            if (!CSS_WIDE_KEYWORDS.has(v)) return "";
+            kw = v;
+            pri = le.priority;
+          } else if (v !== kw || le.priority !== pri) {
+            return "";
+          }
+        }
+        return kw || "";
+      }
       if (typeof globalThis.__capsurf_shorthandLonghands === "object" &&
           globalThis.__capsurf_shorthandLonghands[key] &&
           typeof globalThis.__capsurf_serializeShorthand === "function") {
@@ -26699,6 +26737,23 @@
         const key = normalizeStylePropKey(p);
         const entry = map.get(key);
         if (entry) return entry.priority;
+        if (key === "all" && typeof globalThis !== "undefined" && Array.isArray(globalThis.__capsurf_allExpandLonghands)) {
+          const allLhs = globalThis.__capsurf_allExpandLonghands;
+          let kw = null, pri = null;
+          for (let i = 0; i < allLhs.length; i++) {
+            const le = map.get(allLhs[i]);
+            if (!le) return "";
+            const v = String(le.value || "").trim().toLowerCase();
+            if (kw === null) {
+              if (!CSS_WIDE_KEYWORDS.has(v)) return "";
+              kw = v;
+              pri = le.priority;
+            } else if (v !== kw || le.priority !== pri) {
+              return "";
+            }
+          }
+          return pri || "";
+        }
         if (typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[key]) {
           const lhs = globalThis.__capsurf_shorthandLonghands[key];
           let pri = null;
@@ -71166,7 +71221,8 @@
             kebabProp === "background-image" || kebabProp === "cursor" ||
             kebabProp === "direction" || kebabProp === "text-combine-upright" ||
             kebabProp === "word-wrap" || kebabProp === "overflow-wrap" ||
-            kebabProp === "text-transform") {
+            kebabProp === "text-transform" ||
+            kebabProp === "font-weight" || kebabProp === "z-index") {
           return null;
         }
         const res = globalThis.__capsurf_get_computed_prop(nid, propName);

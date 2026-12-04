@@ -9103,3 +9103,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/shim/{cssom,window,selector}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：收紧 `text-combine-upright` 整数 `calc()` 校验、修复 `collectRawComputedMap` 动画态缓存残留、打通 `word-wrap`/`overflow-wrap` 别名与 `text-transform` 多关键字序列化、补全 `:root` 与 `:has(:scope)` 锚点隔离（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-writing-modes/` 达成 **20/20 PASS (93/93, 100%)**；`/css/css-text/`（121 非超时）升至 **91/121 PASS（827/1,093）**；`/css/selectors/`（57 非超时）升至 **41/57 PASS（562/599）**。
   - 只读摸底：`/css/css-transforms/`（31 全量）**30/31 PASS（96.8%，426/436，仅差 `inheritance.html`）**、`/css/css-fonts/`（115 非超时）**99/115 PASS（86.1%，944/1,311）**、`/css/css-cascade/`（71 非超时）**26/71 PASS（36.6%，145/214）**。
+
+- **[2026-12-04 Phase 1118]** `/css/css-transforms/` **31/31 全目录 100% 全绿 (436/436)** + `promise_setup` + `css-fonts` **102/115 (+3, +334 子测)** & `css-cascade` **29/71 (+3)**：
+  - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：实现 `promise_setup(func, properties)` 串行链与错误处理（`test_wpt_native_runner.cp` **13/13 PASS**，`font-unicode-PUA.html` **3/3 PASS**）。
+  - `src/js/shim/{window,cssom,element/element}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`font-weight`/`z-index` 绕过原生走 CSS Fonts 4 / `auto` 初始值、`font` 简写序列化与 `oblique <angle>` 单位收紧、`all` 简写读写与优先级查询（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/css/css-transforms/`（31 全量无排除）达成 **31/31 PASS (436/436, 100%)**；`/css/css-fonts/`（115 非超时）升至 **102/115 PASS（88.7%，1,278/1,313 子测，+334 子测）**；`/css/css-cascade/`（71 非超时）升至 **29/71 PASS（152/214）**。

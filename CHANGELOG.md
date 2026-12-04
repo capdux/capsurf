@@ -5533,3 +5533,7 @@
 ## [Phase 1117] /css/css-writing-modes/ 20/20 100% PASS + css-text 91/121 & selectors 41/57 + transforms/fonts/cascade 摸底
 - `src/js/shim/{cssom,window,selector}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `text-combine-upright`/`word-wrap`/`text-transform`/`:root`/`:has(:scope)` 修复（`/css/css-writing-modes/` **20/20 (93/93)**、`/css/css-text/` **91/121**、`/css/selectors/` **41/57**）。
 - 摸底统计：`/css/css-transforms/` **30/31 (96.8%)**、`/css/css-fonts/` **99/115 (86.1%)**、`/css/css-cascade/` **26/71 (36.6%)**。
+
+## [Phase 1118] /css/css-transforms/ 31/31 100% PASS + promise_setup + css-fonts 102/115 & cascade 29/71
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 实现 `promise_setup`（`13/13 PASS`，`font-unicode-PUA` **3/3 PASS**）。
+- `src/js/shim/{window,cssom,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `font-weight`/`z-index`/`font` 简写/`all` 简写修复（`/css/css-transforms/` **31/31 (436/436)**、`/css/css-fonts/` **102/115 (1,278/1,313)**、`/css/css-cascade/` **29/71 (152/214)**）。

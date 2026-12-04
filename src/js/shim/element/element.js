@@ -567,6 +567,23 @@ function createStyleProxy(element) {
       }
       return "";
     }
+    if (key === "all" && typeof globalThis !== "undefined" && Array.isArray(globalThis.__capsurf_allExpandLonghands)) {
+      const allLhs = globalThis.__capsurf_allExpandLonghands;
+      let kw = null, pri = null;
+      for (let i = 0; i < allLhs.length; i++) {
+        const le = map.get(allLhs[i]);
+        if (!le) return "";
+        const v = String(le.value || "").trim().toLowerCase();
+        if (kw === null) {
+          if (!CSS_WIDE_KEYWORDS.has(v)) return "";
+          kw = v;
+          pri = le.priority;
+        } else if (v !== kw || le.priority !== pri) {
+          return "";
+        }
+      }
+      return kw || "";
+    }
     if (typeof globalThis.__capsurf_shorthandLonghands === "object" &&
         globalThis.__capsurf_shorthandLonghands[key] &&
         typeof globalThis.__capsurf_serializeShorthand === "function") {
@@ -751,6 +768,23 @@ function createStyleProxy(element) {
       const key = normalizeStylePropKey(p);
       const entry = map.get(key);
       if (entry) return entry.priority;
+      if (key === "all" && typeof globalThis !== "undefined" && Array.isArray(globalThis.__capsurf_allExpandLonghands)) {
+        const allLhs = globalThis.__capsurf_allExpandLonghands;
+        let kw = null, pri = null;
+        for (let i = 0; i < allLhs.length; i++) {
+          const le = map.get(allLhs[i]);
+          if (!le) return "";
+          const v = String(le.value || "").trim().toLowerCase();
+          if (kw === null) {
+            if (!CSS_WIDE_KEYWORDS.has(v)) return "";
+            kw = v;
+            pri = le.priority;
+          } else if (v !== kw || le.priority !== pri) {
+            return "";
+          }
+        }
+        return pri || "";
+      }
       if (typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[key]) {
         const lhs = globalThis.__capsurf_shorthandLonghands[key];
         let pri = null;

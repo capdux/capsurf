@@ -124,6 +124,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    tests: []\n" ++
     "  };\n" ++
     "  var _setupProps = {};\n" ++
+    "  var _setupPromise = Promise.resolve();\n" ++
     "  var _activeAsyncTests = [];\n" ++
     "  root.__capsurfHasPendingAsyncTests = function() {\n" ++
     "    for (var i = 0; i < _activeAsyncTests.length; i++) {\n" ++
@@ -626,16 +627,14 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      add_cleanup: function(f) { if (typeof f === 'function') cleanups.push(f); },\n" ++
     "      done: function() {}\n" ++
     "    };\n" ++
-    "    try {\n" ++
-    "      Promise.resolve(fn.call(t, t)).then(\n" ++
-    "        function() { entry.status = 'PASS'; entry.message = ''; runCleanups(); },\n" ++
-    "        function(e) { entry.status = 'FAIL'; entry.message = (e && e.message) ? String(e.message) : String(e); runCleanups(); }\n" ++
-    "      );\n" ++
-    "    } catch (e) {\n" ++
-    "      entry.status = 'FAIL';\n" ++
-    "      entry.message = (e && e.message) ? String(e.message) : String(e);\n" ++
-    "      runCleanups();\n" ++
-    "    }\n" ++
+    "    var pToken = { _done: false };\n" ++
+    "    _activeAsyncTests.push(pToken);\n" ++
+    "    _setupPromise = _setupPromise.then(function() {\n" ++
+    "      return fn.call(t, t);\n" ++
+    "    }).then(\n" ++
+    "      function() { pToken._done = true; entry.status = 'PASS'; entry.message = ''; runCleanups(); },\n" ++
+    "      function(e) { pToken._done = true; entry.status = 'FAIL'; entry.message = (e && e.message) ? String(e.message) : String(e); runCleanups(); }\n" ++
+    "    );\n" ++
     "  }\n" ++
     "  function on_event(object, event, callback) {\n" ++
     "    if (object && typeof object.addEventListener === 'function') {\n" ++
@@ -704,6 +703,32 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        report.status.status = 'ERROR';\n" ++
     "        report.status.message = (e && e.message) ? String(e.message) : String(e);\n" ++
     "      }\n" ++
+    "    } else if (func && typeof func === 'object') {\n" ++
+    "      props = func;\n" ++
+    "    }\n" ++
+    "    if (props && typeof props === 'object') {\n" ++
+    "      for (var k in props) {\n" ++
+    "        if (Object.prototype.hasOwnProperty.call(props, k)) {\n" ++
+    "          _setupProps[k] = props[k];\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function promise_setup(func, properties) {\n" ++
+    "    var props = properties;\n" ++
+    "    if (typeof func === 'function') {\n" ++
+    "      var token = { _done: false };\n" ++
+    "      _activeAsyncTests.push(token);\n" ++
+    "      _setupPromise = _setupPromise.then(function() {\n" ++
+    "        return func();\n" ++
+    "      }).then(\n" ++
+    "        function() { token._done = true; },\n" ++
+    "        function(e) {\n" ++
+    "          token._done = true;\n" ++
+    "          report.status.status = 'ERROR';\n" ++
+    "          report.status.message = (e && e.message) ? String(e.message) : String(e);\n" ++
+    "        }\n" ++
+    "      );\n" ++
     "    } else if (func && typeof func === 'object') {\n" ++
     "      props = func;\n" ++
     "    }\n" ++
@@ -799,6 +824,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.EventWatcher = EventWatcher;\n" ++
     "  root.done = done;\n" ++
     "  root.setup = setup;\n" ++
+    "  root.promise_setup = promise_setup;\n" ++
     "  (function ensureDomCompat() {\n" ++
     "    var doc = typeof document !== 'undefined' ? document : null;\n" ++
     "    var docProto = (typeof Document !== 'undefined' && Document.prototype) ? Document.prototype : (doc ? Object.getPrototypeOf(doc) : null);\n" ++
