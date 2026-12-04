@@ -214,6 +214,7 @@ pub struct MoliGridItemPlacement {
     justify_items_kind: MoliAlignKind = .Normal,
     justify_self_kind: MoliAlignKind = .Auto,
     align_content_kind: MoliContentAlignKind = .Normal,
+    align_content_unsafe: bool = false,
     justify_content_kind: MoliContentAlignKind = .Normal,
     width_intrinsic: MoliIntrinsicKind = .None,
     height_intrinsic: MoliIntrinsicKind = .None,
@@ -1999,6 +2000,7 @@ fn td_buildTaffySubtree(
         }
         if (gp.align_content_kind != .Normal) {
             style.align_content = td_resolveContentAlign(gp.align_content_kind, false);
+            style.align_content_unsafe = gp.align_content_unsafe;
         } else if (node.style.display.isGridContainer()) {
             style.align_content = .Stretch;
         }

@@ -28027,6 +28027,7 @@
         }
         foldShorthand("overscroll-behavior", ["overscroll-behavior-x", "overscroll-behavior-y"]);
         foldShorthand("overflow", ["overflow-x", "overflow-y"]);
+        foldShorthand("gap", ["row-gap", "column-gap"]);
         foldShorthand("margin", ["margin-top", "margin-right", "margin-bottom", "margin-left"], true);
         foldShorthand("padding", ["padding-top", "padding-right", "padding-bottom", "padding-left"], true);
         foldShorthand("margin-inline", ["margin-inline-start", "margin-inline-end"], true);
@@ -74296,6 +74297,18 @@
                     ((typeof element.__nid === "number" && element.__nid > 0) ? element.__nid : 0);
         if (nid <= 0) return null;
         if (typeof globalThis === "undefined" || typeof globalThis.__capsurf_get_computed_prop !== "function") return null;
+        if (propName === "width" || propName === "height") {
+          let anc = element.parentElement || element.parentNode;
+          while (anc && anc.nodeType === 1) {
+            const ancCont = (anc.style && typeof anc.style.getPropertyValue === "function")
+              ? String(anc.style.getPropertyValue("content") || "").trim().toLowerCase()
+              : "";
+            if (/^(?:url|linear-gradient|radial-gradient|conic-gradient|repeating-(?:linear|radial|conic)-gradient|image-set)\(/i.test(ancCont)) {
+              return "auto";
+            }
+            anc = anc.parentElement || anc.parentNode;
+          }
+        }
         if (globalThis.__capsurf_capturingBeforeChange) return null;
         if (typeof globalThis.__capsurf_hasCssAnimState === "function" &&
             (globalThis.__capsurf_hasCssAnimState(element) ||
@@ -74958,7 +74971,7 @@
           if (/^(?:left|right|center)\s+legacy$/.test(low)) {
             return "legacy " + low.split(/\s+/)[0];
           }
-          if (low === "" || low === "legacy") {
+          if (low === "" || low === "legacy" || low === "initial" || low === "unset") {
             let resolvedJi = "normal";
             let cur = element.parentElement;
             while (cur && cur.nodeType === 1) {
@@ -75137,7 +75150,11 @@
             const kebab = prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
             const shKebab = getShorthandComputed(kebab);
             if (shKebab !== null) return shKebab;
-            if (computedMap.has(kebab)) return computedMap.get(kebab);
+            if (computedMap.has(kebab)) {
+              const cv = computedMap.get(kebab);
+              if (cv === "first baseline" && (kebab === "align-content" || kebab === "align-items" || kebab === "align-self" || kebab === "justify-items" || kebab === "justify-self")) return "baseline";
+              return cv;
+            }
             if (kebab.startsWith("scroll-snap-margin")) {
               const smK = kebab.replace("scroll-snap-margin", "scroll-margin");
               return computedMap.get(smK) || "0px";

@@ -1,12 +1,12 @@
 # CapSurf 测试计划与测试结果统计总表 (`test/stats.md`)
 
-> 更新时间：2026-12-05 07:35（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
+> 更新时间：2026-12-05 07:49（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
 
 ---
 
-## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1151）
+## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1152）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（31 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（33 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -40,6 +40,8 @@
 | `/css/css-color-adjust/` | **7/7 (55/55)** | Phase 1147 |
 | `/css/css-env/` | **9/9 (34/34)** | Phase 1149 |
 | `/css/css-masking/parsing/` | **28/28 (474/474)** | Phase 1150 |
+| `/css/css-overscroll-behavior/` | **2/2 (23/23)** | Phase 1152 |
+| `/css/css-content/` | **9/9 (210/210)** | Phase 1152 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -48,7 +50,7 @@
 | `/css/css-contain/` (69 全量) | **68/69 (77/78, 98.6%)** | 仅剩 `content-visibility-img.html` 异步加载 |
 | `/css/css-backgrounds/` (115 全量) | **111/115 (1,066/1,226)** | 非动画 **111/111 (100%)**；`animations/` 124/160 |
 | `/css/css-break/` (非 print) | **140/146 (109/115, 95.9%)** | 仅剩 6 项 Multi-column 分片 |
-| `/css/css-align/` (91 非超时) | **86/91 (1,743/1,784, 94.5%)** | `blocks/align-content-*` 等 5 项 |
+| `/css/css-align/` (119 全量) | **114/119 (2,862/2,867, 95.8%)** | Phase 1152 修复 `justify-items: initial` 继承、`gap` 折叠、`align-content` `baseline`/`safe`/`unsafe` 及 Grid 负空间 `unsafe`（+5 文件）；仅余 5 项 `parse-*-001` `"first baseline"` |
 | `/css/css-fonts/` (115 非超时) | **106/115 (1,285/1,313, 92.2%)** | `math-*`、`font-variant-caps` 等 |
 | `/css/css-variables/` (224 全量) | **206/224 (588/698+, 92.0%)** | `var()` fallback / shorthand 剩余 18 项 |
 | `/css/cssom/` (121 非超时) | **110/121 (937/960, 90.9%)** | IB-split / `same-origin` / `replaceData` 等 11 项 |

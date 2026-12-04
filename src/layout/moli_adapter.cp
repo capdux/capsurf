@@ -308,6 +308,11 @@ fn ma_mapVerticalAlign(va: VerticalAlignKind): stylo.VerticalAlignKind {
     return stylo.VerticalAlignKind.Baseline;
 }
 
+fn ma_hasUnsafePrefix(raw: []const u8): bool {
+    const t = std.mem.trim(u8, raw, " \t\r\n");
+    return t.len >= 7 && std.ascii.startsWithIgnoreCase(t, "unsafe") && (t[6] == ' ' || t[6] == '\t');
+}
+
 fn ma_stripSafePrefix(raw: []const u8): []const u8 {
     let s = std.mem.trim(u8, raw, " \t\r\n");
     if (std.ascii.startsWithIgnoreCase(s, "safe ")) {
@@ -340,8 +345,8 @@ fn ma_parseContentAlignKind(raw: []const u8): MoliContentAlignKind {
     const s = ma_stripSafePrefix(raw);
     if (s.len == 0 || std.ascii.eqlIgnoreCase(s, "normal")) return .Normal;
     if (std.ascii.eqlIgnoreCase(s, "stretch")) return .Stretch;
-    if (std.ascii.eqlIgnoreCase(s, "start")) return .Start;
-    if (std.ascii.eqlIgnoreCase(s, "end")) return .End;
+    if (std.ascii.eqlIgnoreCase(s, "start") || std.ascii.eqlIgnoreCase(s, "baseline") || std.ascii.eqlIgnoreCase(s, "first baseline")) return .Start;
+    if (std.ascii.eqlIgnoreCase(s, "end") || std.ascii.eqlIgnoreCase(s, "last baseline")) return .End;
     if (std.ascii.eqlIgnoreCase(s, "flex-start")) return .FlexStart;
     if (std.ascii.eqlIgnoreCase(s, "flex-end")) return .FlexEnd;
     if (std.ascii.eqlIgnoreCase(s, "center")) return .Center;
@@ -913,6 +918,7 @@ pub fn computeMoliProjectedBoxes(
             justify_items_kind: ma_parseAlignKind(cs.justifyItemsStr()),
             justify_self_kind: ma_parseAlignKind(cs.justifySelfStr()),
             align_content_kind: ma_parseContentAlignKind(cs.alignContentStr()),
+            align_content_unsafe: ma_hasUnsafePrefix(cs.alignContentStr()),
             justify_content_kind: ma_parseContentAlignKind(cs.justifyContentStr()),
             width_intrinsic: ma_mapIntrinsicKind(cs.width),
             height_intrinsic: ma_mapIntrinsicKind(cs.height),

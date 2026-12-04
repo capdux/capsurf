@@ -443,6 +443,7 @@ function formatStyleMap(map) {
       }
       foldShorthand("overscroll-behavior", ["overscroll-behavior-x", "overscroll-behavior-y"]);
       foldShorthand("overflow", ["overflow-x", "overflow-y"]);
+      foldShorthand("gap", ["row-gap", "column-gap"]);
       foldShorthand("margin", ["margin-top", "margin-right", "margin-bottom", "margin-left"], true);
       foldShorthand("padding", ["padding-top", "padding-right", "padding-bottom", "padding-left"], true);
       foldShorthand("margin-inline", ["margin-inline-start", "margin-inline-end"], true);

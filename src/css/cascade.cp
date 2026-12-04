@@ -6151,7 +6151,12 @@ pub struct ComputedStyle {
             if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
                 if (_.tryClaimSlot(PROP_JUSTIFY_ITEMS, weight)) {
                     _.align_needs_js_mask &= ~@as(u8, 1 << 4);
-                    _.justify_items_len = 0;
+                    const p_str = _.parent_justify_items_buf[0.._.parent_justify_items_len];
+                    if (std.mem.startsWith(u8, p_str, "legacy ")) {
+                        copyAlignBuf(&_.justify_items_buf, &_.justify_items_len, p_str);
+                    } else {
+                        _.justify_items_len = 0;
+                    }
                 }
                 return;
             }

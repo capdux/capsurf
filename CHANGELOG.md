@@ -5670,3 +5670,8 @@
 ## [Phase 1151] css-ui 43/47 + css-display 44/52 (display-contents-details-001 & inheritance 100%)
 - `src/css/cascade.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `caret-color` 多值 `auto`、`cursor` 渐变、`display: initial -> inline`、`Display.inlineGrid()` 与闭合 `<details>` 后置隐藏（`/css/css-ui/` **43/47**, `/css/css-display/` **44/52**）。
 - `test/stats.md`: 同步更新 `/css/css-ui/` 与 `/css/css-display/` 最新实测。
+
+## [Phase 1152] css-overscroll-behavior 2/2 + css-content 9/9 (100%, 第 33 个全绿目录) + css-align 114/119
+- `src/js/shim/{window,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 祖先 `content` 替换宽高返回 `auto`、`gap` 简写折叠，`/css/css-content/` **9/9 (100%, 210/210)**。
+- `src/css/cascade.cp`, `src/layout/{moli_adapter,taffy_driver}.cp`, `taffy/src/{style,block,grid}.cp`: `justify-items: initial` 继承 `legacy`、Block `align-content` `baseline`/`safe`/`unsafe` 与 Grid 负空间 `unsafe` 对齐，`/css/css-align/` 升至 **114/119 (2,862/2,867)**。
+- `test/stats.md`: 登记第 32、33 个 100% 全绿目录 `/css/css-overscroll-behavior/` 与 `/css/css-content/`。
