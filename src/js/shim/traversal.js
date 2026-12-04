@@ -31,6 +31,14 @@ function filterNode(node, whatToShow, filter, state) {
     return FILTER_SKIP;
   }
   if (filter === null || filter === undefined) return FILTER_ACCEPT;
+  let filterOwnRealm = null;
+  try {
+    filterOwnRealm = filter && filter.__capsurf_realm;
+  } catch (e) {}
+  const realm = filterOwnRealm || (state && state.filterRealm) || null;
+  if (realm && realm.frameElement && (!realm.frameElement.isConnected || realm.frameElement._capsurf_disconnected)) {
+    throw new TypeError("Cannot execute NodeFilter callback from a detached browsing context.");
+  }
   let res;
   if (state) state.active = true;
   try {
@@ -51,12 +59,25 @@ function filterNode(node, whatToShow, filter, state) {
 
 const _twState = new WeakMap();
 
+function _getFilterRealm(filter) {
+  if (!filter) return null;
+  try {
+    if (filter.__capsurf_realm) return filter.__capsurf_realm;
+  } catch (e) {}
+  const stack = typeof global !== "undefined" ? global.__capsurf_active_window_stack : null;
+  if (Array.isArray(stack) && stack.length > 0) {
+    return stack[stack.length - 1];
+  }
+  return null;
+}
+
 function TreeWalker(root, whatToShow, filter) {
   if (!root || typeof root.nodeType !== "number") throw new TypeError("Root node required");
   _twState.set(this, {
     root: root,
     whatToShow: whatToShow !== undefined ? (Number(whatToShow) >>> 0) : SHOW_ALL,
     filter: filter || null,
+    filterRealm: _getFilterRealm(filter),
     currentNode: root,
     active: false,
   });
@@ -317,6 +338,7 @@ function NodeIterator(root, whatToShow, filter) {
     root: root,
     whatToShow: wts,
     filter: flt,
+    filterRealm: _getFilterRealm(flt),
     referenceNode: root,
     pointerBeforeReferenceNode: true,
     firstCall: true,

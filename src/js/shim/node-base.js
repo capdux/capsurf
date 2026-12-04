@@ -897,6 +897,7 @@ function detachChildInternal(parent, child, suppressLifecycle) {
     children.splice(idx, 1);
   }
   child.parentNode = null;
+  child._capsurf_disconnected = true;
   if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
     const m = child._capsurfLinkMirror;
     child._capsurfLinkMirror = null;
@@ -991,6 +992,7 @@ Node.prototype.appendChild = function (child) {
     return child;
   }
 
+  child._capsurf_disconnected = false;
   const oldDoc = child.ownerDocument || null;
   const newDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || null);
   const wasConnected = Boolean(child.isConnected);
@@ -1314,6 +1316,7 @@ Node.prototype.removeChild = function (child) {
     children.splice(idx, 1);
   }
   child.parentNode = null;
+  child._capsurf_disconnected = true;
   if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
     const m = child._capsurfLinkMirror;
     child._capsurfLinkMirror = null;
@@ -2522,6 +2525,7 @@ DocumentFragment.prototype.removeChild = function (child) {
   if (idx >= 0) kids.splice(idx, 1);
   if (child._ownerFragment === this) child._ownerFragment = null;
   child.parentNode = null;
+  child._capsurf_disconnected = true;
   if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
     const m = child._capsurfLinkMirror;
     child._capsurfLinkMirror = null;

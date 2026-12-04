@@ -1557,6 +1557,7 @@ ParsedDocument.prototype.createElement = function (tagName) {
   if (lowerTag === "iframe" || lowerTag === "frame") {
     Object.defineProperty(el, "contentWindow", {
       get: function () {
+        if (!this.isConnected) return null;
         if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getOrCreateIframeWindow === "function") {
           return globalThis.__capsurf_getOrCreateIframeWindow(this);
         }

@@ -18114,9 +18114,16 @@
       let actualOwner = ownerNode || null;
       let initDisabled = false;
       let initBaseURL = null;
+      let initMedia = "";
+      let initTitle = null;
       const isConstructed = !ownerNode || (typeof ownerNode === "object" && !ownerNode.nodeType);
       if (ownerNode && typeof ownerNode === "object" && !ownerNode.nodeType) {
         initDisabled = Boolean(ownerNode.disabled);
+        if (ownerNode.media !== undefined && ownerNode.media !== null) {
+          initMedia = typeof ownerNode.media === "string"
+            ? ownerNode.media
+            : (ownerNode.media.mediaText !== undefined ? String(ownerNode.media.mediaText) : String(ownerNode.media));
+        }
         if (ownerNode.baseURL !== undefined && ownerNode.baseURL !== null) {
           const docBase = (typeof document !== "undefined" && document && (document.baseURI || document.URL))
             || (typeof location !== "undefined" && location && location.href)
@@ -18129,8 +18136,6 @@
         }
         actualOwner = null;
       }
-      let initMedia = "";
-      let initTitle = null;
       if (actualOwner && actualOwner.nodeType === 1) {
         if (typeof actualOwner.getAttribute === "function") {
           initMedia = actualOwner.getAttribute("media") || "";
@@ -20863,20 +20868,120 @@
       return false;
     }
 
+    function dedupAdoptedSheetsLast(arr) {
+      if (!Array.isArray(arr) || arr.length === 0) return [];
+      const seen = new Set();
+      const out = [];
+      for (let i = arr.length - 1; i >= 0; i--) {
+        const s = arr[i];
+        if (!s || seen.has(s)) continue;
+        seen.add(s);
+        out.push(s);
+      }
+      out.reverse();
+      return out;
+    }
+
+    function applySheetCssTextOverrides(cssText, element, matchFn, overrides) {
+      if (!cssText) return overrides;
+      const clean = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+      const chunks = splitStylesheetRules(clean);
+      for (let j = 0; j < chunks.length; j++) {
+        const item = chunks[j];
+        if (!item) continue;
+        let selText = "";
+        let bodyText = "";
+        if (typeof item === "string") {
+          const chunk = item.trim();
+          if (!chunk || chunk.startsWith("@")) continue;
+          const brace = chunk.indexOf("{");
+          const close = chunk.lastIndexOf("}");
+          if (brace <= 0 || close <= brace) continue;
+          selText = chunk.slice(0, brace).trim();
+          bodyText = chunk.slice(brace + 1, close).trim();
+        } else if ((item.selectorText || item.selector) && item.declText) {
+          selText = String(item.selectorText || item.selector).trim();
+          bodyText = String(item.declText).trim();
+        } else {
+          continue;
+        }
+        let matched = false;
+        try {
+          matched = matchFn(element, selText);
+        } catch (e) {}
+        if (!matched) continue;
+        if (!overrides) overrides = Object.create(null);
+        const decls = bodyText.split(";");
+        for (let k = 0; k < decls.length; k++) {
+          const colon = decls[k].indexOf(":");
+          if (colon <= 0) continue;
+          const propName = decls[k].slice(0, colon).trim();
+          const normName = propName.startsWith("--") ? propName : propName.toLowerCase();
+          let propVal = decls[k].slice(colon + 1).trim();
+          propVal = propVal.replace(/\s*!important\s*$/i, "").trim();
+          if (normName && propVal) {
+            overrides[normName] = propVal;
+          }
+        }
+      }
+      return overrides;
+    }
+
+    function matchShadowRule(element, selText) {
+      const parts = splitSelectorList(selText);
+      for (let i = 0; i < parts.length; i++) {
+        const s = parts[i].trim();
+        if (!s || s === ":host" || s.startsWith(":host(")) continue;
+        if (typeof element.matches === "function" && element.matches(s)) return true;
+      }
+      return false;
+    }
+
+    function matchHostRule(element, selText) {
+      const parts = splitSelectorList(selText);
+      for (let i = 0; i < parts.length; i++) {
+        const s = parts[i].trim();
+        if (s === ":host") return true;
+        if (s.startsWith(":host(") && s.endsWith(")")) {
+          const inner = s.slice(6, -1).trim();
+          if (inner && typeof element.matches === "function" && element.matches(inner)) return true;
+        }
+      }
+      return false;
+    }
+
     function getDynamicLinkOverrides(element) {
-      if (!element || element.nodeType !== 1) return null;
+      if (!element || element.nodeType !== 1 || element.isConnected === false) return null;
+      let overrides = null;
+      if (element._shadowRoot && Array.isArray(element._shadowRoot.adoptedStyleSheets) && element._shadowRoot.adoptedStyleSheets.length > 0) {
+        const hostSheets = dedupAdoptedSheetsLast(element._shadowRoot.adoptedStyleSheets);
+        for (let i = 0; i < hostSheets.length; i++) {
+          const s = hostSheets[i];
+          if (!s || s.disabled) continue;
+          overrides = applySheetCssTextOverrides(s._cascadeCssText || "", element, matchHostRule, overrides);
+        }
+      }
       const rn = typeof element.getRootNode === "function" ? element.getRootNode() : null;
-      if (rn && rn.nodeType === 11 && rn.host) return null;
+      if (rn && rn.nodeType === 11 && rn.host) {
+        if (Array.isArray(rn.adoptedStyleSheets) && rn.adoptedStyleSheets.length > 0) {
+          const srSheets = dedupAdoptedSheetsLast(rn.adoptedStyleSheets);
+          for (let i = 0; i < srSheets.length; i++) {
+            const s = srSheets[i];
+            if (!s || s.disabled) continue;
+            overrides = applySheetCssTextOverrides(s._cascadeCssText || "", element, matchShadowRule, overrides);
+          }
+        }
+        return overrides;
+      }
       const doc = element.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
-      if (!doc || typeof doc.querySelectorAll !== "function") return null;
+      if (!doc || typeof doc.querySelectorAll !== "function") return overrides;
       const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
-      if (doc._noLinkCacheEpoch === curDomEpoch) return null;
+      if (doc._noLinkCacheEpoch === curDomEpoch) return overrides;
       const links = doc.querySelectorAll("link");
       if (!links || links.length === 0) {
         doc._noLinkCacheEpoch = curDomEpoch;
-        return null;
+        return overrides;
       }
-      let overrides = null;
       for (let i = 0; i < links.length; i++) {
         const link = links[i];
         if (!link || link.isConnected === false || typeof link.getAttribute !== "function") continue;
@@ -20978,6 +21083,25 @@
       return out;
     }
 
+    function resolveVarsWithOverrides(element, val, overrides) {
+      if (!val || typeof val !== "string" || !val.includes("var(")) return val;
+      let cur = val;
+      if (overrides) {
+        for (let pass = 0; pass < 8 && cur.includes("var("); pass++) {
+          let changed = false;
+          cur = cur.replace(/var\(\s*(--[A-Za-z0-9_-]+)\s*(?:,\s*([^)]*))?\)/g, function (full, name) {
+            if (Object.prototype.hasOwnProperty.call(overrides, name) && overrides[name] !== "") {
+              changed = true;
+              return overrides[name];
+            }
+            return full;
+          });
+          if (!changed) break;
+        }
+      }
+      return resolveCssVars(element, cur);
+    }
+
     function wrapComputedStyleDecl(decl, element, pseudoElt) {
       if (!decl || typeof decl !== "object") return decl;
       const hasPseudo = String(pseudoElt || "").trim().length > 0;
@@ -20992,7 +21116,7 @@
                 if (!rawName) return "";
                 const k = rawName.startsWith("--") ? rawName : rawName.toLowerCase();
                 if (linkOverrides && Object.prototype.hasOwnProperty.call(linkOverrides, k)) {
-                  let ov = resolveCssVars(element, linkOverrides[k]);
+                  let ov = resolveVarsWithOverrides(element, linkOverrides[k], linkOverrides);
                   const curCol = (k === "color") ? ((target.getPropertyValue ? target.getPropertyValue("color") : target.color) || "rgb(0, 0, 0)") : receiver.color;
                   if (k === "color" || k.endsWith("-color")) ov = normalizePropColors(k, ov, curCol);
                   return ov;
@@ -21052,7 +21176,7 @@
             const kebab = cssPropCamelToKebab(prop);
 
             if (linkOverrides && Object.prototype.hasOwnProperty.call(linkOverrides, kebab)) {
-              let ov = resolveCssVars(element, linkOverrides[kebab]);
+              let ov = resolveVarsWithOverrides(element, linkOverrides[kebab], linkOverrides);
               const curCol = (kebab === "color") ? ((target.getPropertyValue ? target.getPropertyValue("color") : target.color) || "rgb(0, 0, 0)") : receiver.color;
               if (kebab === "color" || kebab.endsWith("-color")) ov = normalizePropColors(kebab, ov, curCol);
               return ov;
@@ -21167,6 +21291,16 @@
             return val;
           }
           return target[prop];
+        },
+        has: function (target, prop) {
+          if (prop in target) return true;
+          if (typeof prop === "string") {
+            const k = cssPropCamelToKebab(prop);
+            if (Object.prototype.hasOwnProperty.call(SHORTHAND_EXPAND_LONGHANDS, k)) return true;
+            if (k === "border" || k === "border-top" || k === "border-right" || k === "border-bottom" || k === "border-left" ||
+                k === "font" || k === "margin" || k === "padding" || k === "background" || k === "outline") return true;
+          }
+          return false;
         }
       });
     }
@@ -22110,6 +22244,7 @@
       children.splice(idx, 1);
     }
     child.parentNode = null;
+    child._capsurf_disconnected = true;
     if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
       const m = child._capsurfLinkMirror;
       child._capsurfLinkMirror = null;
@@ -22204,6 +22339,7 @@
       return child;
     }
 
+    child._capsurf_disconnected = false;
     const oldDoc = child.ownerDocument || null;
     const newDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || null);
     const wasConnected = Boolean(child.isConnected);
@@ -22527,6 +22663,7 @@
       children.splice(idx, 1);
     }
     child.parentNode = null;
+    child._capsurf_disconnected = true;
     if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
       const m = child._capsurfLinkMirror;
       child._capsurfLinkMirror = null;
@@ -23735,6 +23872,7 @@
     if (idx >= 0) kids.splice(idx, 1);
     if (child._ownerFragment === this) child._ownerFragment = null;
     child.parentNode = null;
+    child._capsurf_disconnected = true;
     if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
       const m = child._capsurfLinkMirror;
       child._capsurfLinkMirror = null;
@@ -27688,15 +27826,14 @@
       markNative(proto.replaceChildren, "replaceChildren");
     }
 
-    if (!proto.remove) {
-      proto.remove = function () {
-        const parent = this.parentElement || this.parentNode;
-        if (parent && parent.removeChild) {
-          parent.removeChild(this);
-        }
-      };
-      markNative(proto.remove, "remove");
-    }
+    proto.remove = function () {
+      this._capsurf_disconnected = true;
+      const parent = this.parentElement || this.parentNode;
+      if (parent && parent.removeChild) {
+        parent.removeChild(this);
+      }
+    };
+    markNative(proto.remove, "remove");
 
     // Children and Element Traversal ([SameObject] semantics)
     Object.defineProperty(proto, "children", {
@@ -33090,8 +33227,8 @@
             globalThis.__capsurf_syncAdoptedAndInvalidate(this.ownerDocument || null);
           }
         } else {
-          this._explicitlyEnabled = true;
           if (!this.hasAttribute || !this.hasAttribute("disabled")) return;
+          this._explicitlyEnabled = true;
           this.removeAttribute("disabled");
           if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAdoptedAndInvalidate === "function") {
             globalThis.__capsurf_syncAdoptedAndInvalidate(this.ownerDocument || null);
@@ -34700,6 +34837,24 @@
       }
     }
 
+    if (typeof globalThis !== "undefined") {
+      globalThis.__capsurf_export_iframe_fn = function (win, name, fn) {
+        if (!win || typeof fn !== "function") return;
+        try { Object.defineProperty(fn, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (e) {}
+        const wrapped = function () {
+          const stack = global.__capsurf_active_window_stack;
+          if (Array.isArray(stack)) stack.push(win);
+          try {
+            return fn.apply(this, arguments);
+          } finally {
+            if (Array.isArray(stack)) stack.pop();
+          }
+        };
+        try { Object.defineProperty(wrapped, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (e) {}
+        win[name] = wrapped;
+      };
+    }
+
     function executeIframeInlineScripts(win, doc, opts) {
       if (!win || !doc) return Promise.resolve();
       if (!win.__capsurf_init_scripts_ran && typeof globalThis !== "undefined" && Array.isArray(globalThis.__capsurf_new_doc_scripts)) {
@@ -34988,7 +35143,7 @@
                 }
               }
               const exportTail = fnNames.length > 0
-                ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function'){window." + n + "=" + n + ";Object.defineProperty(" + n + ",'__capsurf_realm',{value:window,configurable:true,writable:true});}}catch(_){}"; }).join("")
+                ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function'){if(typeof globalThis.__capsurf_export_iframe_fn==='function'){globalThis.__capsurf_export_iframe_fn(window,'" + n + "'," + n + ");}else{window." + n + "=" + n + ";Object.defineProperty(" + n + ",'__capsurf_realm',{value:window,configurable:true,writable:true});}}}catch(_){}"; }).join("")
                 : "";
               const wrappedCode = "with(window){\n" + rewritten.code + exportTail + "\n}";
               let fn;
@@ -35966,6 +36121,7 @@
 
     Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
       get: function () {
+        if (!this.isConnected || this._capsurf_disconnected) return null;
         return getOrCreateIframeWindow(this);
       },
       configurable: true,
@@ -35992,6 +36148,7 @@
 
     Object.defineProperty(HTMLIFrameElement.prototype, "contentDocument", {
       get: function () {
+        if (!this.isConnected || this._capsurf_disconnected) return null;
         if (this._opaqueSandbox) return null;
         if (isCrossOriginIframe(this)) return null;
         const win = getOrCreateIframeWindow(this);
@@ -36084,6 +36241,7 @@
 
     Object.defineProperty(HTMLFrameElement.prototype, "contentWindow", {
       get: function () {
+        if (!this.isConnected) return null;
         return getOrCreateIframeWindow(this);
       },
       configurable: true,
@@ -36091,6 +36249,7 @@
 
     Object.defineProperty(HTMLFrameElement.prototype, "contentDocument", {
       get: function () {
+        if (!this.isConnected) return null;
         if (this._opaqueSandbox) return null;
         if (isCrossOriginIframe(this)) return null;
         const win = getOrCreateIframeWindow(this);
@@ -45926,6 +46085,14 @@
       return FILTER_SKIP;
     }
     if (filter === null || filter === undefined) return FILTER_ACCEPT;
+    let filterOwnRealm = null;
+    try {
+      filterOwnRealm = filter && filter.__capsurf_realm;
+    } catch (e) {}
+    const realm = filterOwnRealm || (state && state.filterRealm) || null;
+    if (realm && realm.frameElement && (!realm.frameElement.isConnected || realm.frameElement._capsurf_disconnected)) {
+      throw new TypeError("Cannot execute NodeFilter callback from a detached browsing context.");
+    }
     let res;
     if (state) state.active = true;
     try {
@@ -45946,12 +46113,25 @@
 
   const _twState = new WeakMap();
 
+  function _getFilterRealm(filter) {
+    if (!filter) return null;
+    try {
+      if (filter.__capsurf_realm) return filter.__capsurf_realm;
+    } catch (e) {}
+    const stack = typeof global !== "undefined" ? global.__capsurf_active_window_stack : null;
+    if (Array.isArray(stack) && stack.length > 0) {
+      return stack[stack.length - 1];
+    }
+    return null;
+  }
+
   function TreeWalker(root, whatToShow, filter) {
     if (!root || typeof root.nodeType !== "number") throw new TypeError("Root node required");
     _twState.set(this, {
       root: root,
       whatToShow: whatToShow !== undefined ? (Number(whatToShow) >>> 0) : SHOW_ALL,
       filter: filter || null,
+      filterRealm: _getFilterRealm(filter),
       currentNode: root,
       active: false,
     });
@@ -46212,6 +46392,7 @@
       root: root,
       whatToShow: wts,
       filter: flt,
+      filterRealm: _getFilterRealm(flt),
       referenceNode: root,
       pointerBeforeReferenceNode: true,
       firstCall: true,
@@ -49531,6 +49712,7 @@
     if (lowerTag === "iframe" || lowerTag === "frame") {
       Object.defineProperty(el, "contentWindow", {
         get: function () {
+          if (!this.isConnected) return null;
           if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getOrCreateIframeWindow === "function") {
             return globalThis.__capsurf_getOrCreateIframeWindow(this);
           }

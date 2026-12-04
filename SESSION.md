@@ -9169,3 +9169,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/shim/{window,animations,element/element,cssom,events/dispatch,element/html-classes}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`tryFastShapeOutsideComputed` 与模块级 `Proxy` handler 防堆 OOM、无盒 inset `em` 绝对化、对象型 `EventListener` cross-realm `error` 派发（`test_js_dom.cp` **9/9 PASS**）。
   - `src/layout/{moli_adapter,taffy_driver}.cp`：混合 `calc(%+px)` `MoliCalcDim` 线性传递、`transform: translate` 投影累加与 `<br>` IFC 强制换行（`cpc brief` 全 0 违例，`test_moli_layout_integration.cp` **5/5 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-shapes/`（70 全量无排除）达成 **70/70 PASS (2,408/2,408, 100%)**；`/css/cssom/`（121 非超时）升至 **104/121 PASS (86.0%, 925/960)**；`/dom/traversal/` **16/17 PASS (1,602/1,603 = 99.9%)**；`EventListener-handleEvent-cross-realm` **5/5 PASS**；`/css/css-masking/clip-path/` 升至 **53/61 PASS (143/159)**；`grid-find-fr-size-gutters-001` **16/17**。
+
+- **[2026-12-05 Phase 1129]** `/css/cssom/` **110/121 (+6, 90.9%)** + `/dom/events/` **76/129 (+3)** + `/css/css-logical/` **56/56** 摸底：
+  - `src/js/shim/{cssom,element/html-classes,element/element,node-base,parser,traversal}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`CSSStyleSheet` `options.media` 与 `ShadowRoot.adoptedStyleSheets` 末次去重级联、`in` 运算符识别简写属性、`HTMLLinkElement.disabled` 优化及断连 iframe realm 守卫（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/css/cssom/`（121 非超时）升至 **110/121 PASS（90.9%，936/960 子测，+6/+11）**；`/dom/events/` 升至 **76/129 PASS（629/872，+3）**；`/dom/traversal/` **16/17 PASS（1,602/1,603 = 99.9%）**。
+  - ReleaseFast 摸底：`/css/css-logical/`（56 非超时）**56/56 PASS (555/555, 100%, 9.86s)**、`/css/css-grid/grid-definition/` **12/41 (129/405)**、`/css/css-grid/placement/` **2/18 (2/36)**。

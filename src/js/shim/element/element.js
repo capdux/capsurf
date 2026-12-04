@@ -1369,15 +1369,14 @@ function installElementExtensions(proto) {
     markNative(proto.replaceChildren, "replaceChildren");
   }
 
-  if (!proto.remove) {
-    proto.remove = function () {
-      const parent = this.parentElement || this.parentNode;
-      if (parent && parent.removeChild) {
-        parent.removeChild(this);
-      }
-    };
-    markNative(proto.remove, "remove");
-  }
+  proto.remove = function () {
+    this._capsurf_disconnected = true;
+    const parent = this.parentElement || this.parentNode;
+    if (parent && parent.removeChild) {
+      parent.removeChild(this);
+    }
+  };
+  markNative(proto.remove, "remove");
 
   // Children and Element Traversal ([SameObject] semantics)
   Object.defineProperty(proto, "children", {

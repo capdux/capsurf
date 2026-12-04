@@ -5576,3 +5576,7 @@
 ## [Phase 1128] /css/css-shapes/ 70/70 100% PASS (2,408/2,408) + cssom 104/121 + traversal 16/17 + clip-path 53/61
 - `src/js/shim/{window,animations,element/element,cssom,events/dispatch,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `shape-outside` 快路径、nobox inset 绝对化与 cross-realm `EventListener`（`/css/css-shapes/` **70/70 (2,408/2,408)**、`/css/cssom/` **104/121**、`/dom/traversal/` **16/17 (1,602/1,603)**）。
 - `src/layout/{moli_adapter,taffy_driver}.cp`: `MoliCalcDim`、`transform` 投影与 `<br>` 换行（`5/5 PASS`，`/css/css-masking/clip-path/` **53/61**）。
+
+## [Phase 1129] cssom 110/121 (+6, 90.9%) + dom/events 76/129 (+3) + css-logical 56/56 摸底
+- `src/js/shim/{cssom,element/html-classes,element/element,node-base,parser,traversal}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `CSSStyleSheet` `media` / `ShadowRoot.adoptedStyleSheets` / `in` 简写属性 / `HTMLLinkElement.disabled`（`/css/cssom/` **110/121 (936/960)**、`/dom/events/` **76/129**）。
+- ReleaseFast 摸底：`/css/css-logical/`（56 非超时）**56/56 (555/555, 100%)**、`/css/css-grid/grid-definition/` **12/41**、`/css/css-grid/placement/` **2/18**。

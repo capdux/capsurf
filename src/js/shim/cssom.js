@@ -12796,9 +12796,16 @@
     let actualOwner = ownerNode || null;
     let initDisabled = false;
     let initBaseURL = null;
+    let initMedia = "";
+    let initTitle = null;
     const isConstructed = !ownerNode || (typeof ownerNode === "object" && !ownerNode.nodeType);
     if (ownerNode && typeof ownerNode === "object" && !ownerNode.nodeType) {
       initDisabled = Boolean(ownerNode.disabled);
+      if (ownerNode.media !== undefined && ownerNode.media !== null) {
+        initMedia = typeof ownerNode.media === "string"
+          ? ownerNode.media
+          : (ownerNode.media.mediaText !== undefined ? String(ownerNode.media.mediaText) : String(ownerNode.media));
+      }
       if (ownerNode.baseURL !== undefined && ownerNode.baseURL !== null) {
         const docBase = (typeof document !== "undefined" && document && (document.baseURI || document.URL))
           || (typeof location !== "undefined" && location && location.href)
@@ -12811,8 +12818,6 @@
       }
       actualOwner = null;
     }
-    let initMedia = "";
-    let initTitle = null;
     if (actualOwner && actualOwner.nodeType === 1) {
       if (typeof actualOwner.getAttribute === "function") {
         initMedia = actualOwner.getAttribute("media") || "";
@@ -15545,20 +15550,120 @@
     return false;
   }
 
+  function dedupAdoptedSheetsLast(arr) {
+    if (!Array.isArray(arr) || arr.length === 0) return [];
+    const seen = new Set();
+    const out = [];
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const s = arr[i];
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      out.push(s);
+    }
+    out.reverse();
+    return out;
+  }
+
+  function applySheetCssTextOverrides(cssText, element, matchFn, overrides) {
+    if (!cssText) return overrides;
+    const clean = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+    const chunks = splitStylesheetRules(clean);
+    for (let j = 0; j < chunks.length; j++) {
+      const item = chunks[j];
+      if (!item) continue;
+      let selText = "";
+      let bodyText = "";
+      if (typeof item === "string") {
+        const chunk = item.trim();
+        if (!chunk || chunk.startsWith("@")) continue;
+        const brace = chunk.indexOf("{");
+        const close = chunk.lastIndexOf("}");
+        if (brace <= 0 || close <= brace) continue;
+        selText = chunk.slice(0, brace).trim();
+        bodyText = chunk.slice(brace + 1, close).trim();
+      } else if ((item.selectorText || item.selector) && item.declText) {
+        selText = String(item.selectorText || item.selector).trim();
+        bodyText = String(item.declText).trim();
+      } else {
+        continue;
+      }
+      let matched = false;
+      try {
+        matched = matchFn(element, selText);
+      } catch (e) {}
+      if (!matched) continue;
+      if (!overrides) overrides = Object.create(null);
+      const decls = bodyText.split(";");
+      for (let k = 0; k < decls.length; k++) {
+        const colon = decls[k].indexOf(":");
+        if (colon <= 0) continue;
+        const propName = decls[k].slice(0, colon).trim();
+        const normName = propName.startsWith("--") ? propName : propName.toLowerCase();
+        let propVal = decls[k].slice(colon + 1).trim();
+        propVal = propVal.replace(/\s*!important\s*$/i, "").trim();
+        if (normName && propVal) {
+          overrides[normName] = propVal;
+        }
+      }
+    }
+    return overrides;
+  }
+
+  function matchShadowRule(element, selText) {
+    const parts = splitSelectorList(selText);
+    for (let i = 0; i < parts.length; i++) {
+      const s = parts[i].trim();
+      if (!s || s === ":host" || s.startsWith(":host(")) continue;
+      if (typeof element.matches === "function" && element.matches(s)) return true;
+    }
+    return false;
+  }
+
+  function matchHostRule(element, selText) {
+    const parts = splitSelectorList(selText);
+    for (let i = 0; i < parts.length; i++) {
+      const s = parts[i].trim();
+      if (s === ":host") return true;
+      if (s.startsWith(":host(") && s.endsWith(")")) {
+        const inner = s.slice(6, -1).trim();
+        if (inner && typeof element.matches === "function" && element.matches(inner)) return true;
+      }
+    }
+    return false;
+  }
+
   function getDynamicLinkOverrides(element) {
-    if (!element || element.nodeType !== 1) return null;
+    if (!element || element.nodeType !== 1 || element.isConnected === false) return null;
+    let overrides = null;
+    if (element._shadowRoot && Array.isArray(element._shadowRoot.adoptedStyleSheets) && element._shadowRoot.adoptedStyleSheets.length > 0) {
+      const hostSheets = dedupAdoptedSheetsLast(element._shadowRoot.adoptedStyleSheets);
+      for (let i = 0; i < hostSheets.length; i++) {
+        const s = hostSheets[i];
+        if (!s || s.disabled) continue;
+        overrides = applySheetCssTextOverrides(s._cascadeCssText || "", element, matchHostRule, overrides);
+      }
+    }
     const rn = typeof element.getRootNode === "function" ? element.getRootNode() : null;
-    if (rn && rn.nodeType === 11 && rn.host) return null;
+    if (rn && rn.nodeType === 11 && rn.host) {
+      if (Array.isArray(rn.adoptedStyleSheets) && rn.adoptedStyleSheets.length > 0) {
+        const srSheets = dedupAdoptedSheetsLast(rn.adoptedStyleSheets);
+        for (let i = 0; i < srSheets.length; i++) {
+          const s = srSheets[i];
+          if (!s || s.disabled) continue;
+          overrides = applySheetCssTextOverrides(s._cascadeCssText || "", element, matchShadowRule, overrides);
+        }
+      }
+      return overrides;
+    }
     const doc = element.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
-    if (!doc || typeof doc.querySelectorAll !== "function") return null;
+    if (!doc || typeof doc.querySelectorAll !== "function") return overrides;
     const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
-    if (doc._noLinkCacheEpoch === curDomEpoch) return null;
+    if (doc._noLinkCacheEpoch === curDomEpoch) return overrides;
     const links = doc.querySelectorAll("link");
     if (!links || links.length === 0) {
       doc._noLinkCacheEpoch = curDomEpoch;
-      return null;
+      return overrides;
     }
-    let overrides = null;
     for (let i = 0; i < links.length; i++) {
       const link = links[i];
       if (!link || link.isConnected === false || typeof link.getAttribute !== "function") continue;
@@ -15660,6 +15765,25 @@
     return out;
   }
 
+  function resolveVarsWithOverrides(element, val, overrides) {
+    if (!val || typeof val !== "string" || !val.includes("var(")) return val;
+    let cur = val;
+    if (overrides) {
+      for (let pass = 0; pass < 8 && cur.includes("var("); pass++) {
+        let changed = false;
+        cur = cur.replace(/var\(\s*(--[A-Za-z0-9_-]+)\s*(?:,\s*([^)]*))?\)/g, function (full, name) {
+          if (Object.prototype.hasOwnProperty.call(overrides, name) && overrides[name] !== "") {
+            changed = true;
+            return overrides[name];
+          }
+          return full;
+        });
+        if (!changed) break;
+      }
+    }
+    return resolveCssVars(element, cur);
+  }
+
   function wrapComputedStyleDecl(decl, element, pseudoElt) {
     if (!decl || typeof decl !== "object") return decl;
     const hasPseudo = String(pseudoElt || "").trim().length > 0;
@@ -15674,7 +15798,7 @@
               if (!rawName) return "";
               const k = rawName.startsWith("--") ? rawName : rawName.toLowerCase();
               if (linkOverrides && Object.prototype.hasOwnProperty.call(linkOverrides, k)) {
-                let ov = resolveCssVars(element, linkOverrides[k]);
+                let ov = resolveVarsWithOverrides(element, linkOverrides[k], linkOverrides);
                 const curCol = (k === "color") ? ((target.getPropertyValue ? target.getPropertyValue("color") : target.color) || "rgb(0, 0, 0)") : receiver.color;
                 if (k === "color" || k.endsWith("-color")) ov = normalizePropColors(k, ov, curCol);
                 return ov;
@@ -15734,7 +15858,7 @@
           const kebab = cssPropCamelToKebab(prop);
 
           if (linkOverrides && Object.prototype.hasOwnProperty.call(linkOverrides, kebab)) {
-            let ov = resolveCssVars(element, linkOverrides[kebab]);
+            let ov = resolveVarsWithOverrides(element, linkOverrides[kebab], linkOverrides);
             const curCol = (kebab === "color") ? ((target.getPropertyValue ? target.getPropertyValue("color") : target.color) || "rgb(0, 0, 0)") : receiver.color;
             if (kebab === "color" || kebab.endsWith("-color")) ov = normalizePropColors(kebab, ov, curCol);
             return ov;
@@ -15849,6 +15973,16 @@
           return val;
         }
         return target[prop];
+      },
+      has: function (target, prop) {
+        if (prop in target) return true;
+        if (typeof prop === "string") {
+          const k = cssPropCamelToKebab(prop);
+          if (Object.prototype.hasOwnProperty.call(SHORTHAND_EXPAND_LONGHANDS, k)) return true;
+          if (k === "border" || k === "border-top" || k === "border-right" || k === "border-bottom" || k === "border-left" ||
+              k === "font" || k === "margin" || k === "padding" || k === "background" || k === "outline") return true;
+        }
+        return false;
       }
     });
   }

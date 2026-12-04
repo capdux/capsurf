@@ -1245,8 +1245,8 @@ function installHtmlClasses(global) {
           globalThis.__capsurf_syncAdoptedAndInvalidate(this.ownerDocument || null);
         }
       } else {
-        this._explicitlyEnabled = true;
         if (!this.hasAttribute || !this.hasAttribute("disabled")) return;
+        this._explicitlyEnabled = true;
         this.removeAttribute("disabled");
         if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAdoptedAndInvalidate === "function") {
           globalThis.__capsurf_syncAdoptedAndInvalidate(this.ownerDocument || null);
@@ -2855,6 +2855,24 @@ function installHtmlClasses(global) {
     }
   }
 
+  if (typeof globalThis !== "undefined") {
+    globalThis.__capsurf_export_iframe_fn = function (win, name, fn) {
+      if (!win || typeof fn !== "function") return;
+      try { Object.defineProperty(fn, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (e) {}
+      const wrapped = function () {
+        const stack = global.__capsurf_active_window_stack;
+        if (Array.isArray(stack)) stack.push(win);
+        try {
+          return fn.apply(this, arguments);
+        } finally {
+          if (Array.isArray(stack)) stack.pop();
+        }
+      };
+      try { Object.defineProperty(wrapped, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (e) {}
+      win[name] = wrapped;
+    };
+  }
+
   function executeIframeInlineScripts(win, doc, opts) {
     if (!win || !doc) return Promise.resolve();
     if (!win.__capsurf_init_scripts_ran && typeof globalThis !== "undefined" && Array.isArray(globalThis.__capsurf_new_doc_scripts)) {
@@ -3143,7 +3161,7 @@ function installHtmlClasses(global) {
               }
             }
             const exportTail = fnNames.length > 0
-              ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function'){window." + n + "=" + n + ";Object.defineProperty(" + n + ",'__capsurf_realm',{value:window,configurable:true,writable:true});}}catch(_){}"; }).join("")
+              ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function'){if(typeof globalThis.__capsurf_export_iframe_fn==='function'){globalThis.__capsurf_export_iframe_fn(window,'" + n + "'," + n + ");}else{window." + n + "=" + n + ";Object.defineProperty(" + n + ",'__capsurf_realm',{value:window,configurable:true,writable:true});}}}catch(_){}"; }).join("")
               : "";
             const wrappedCode = "with(window){\n" + rewritten.code + exportTail + "\n}";
             let fn;
@@ -4121,6 +4139,7 @@ function installHtmlClasses(global) {
 
   Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
     get: function () {
+      if (!this.isConnected || this._capsurf_disconnected) return null;
       return getOrCreateIframeWindow(this);
     },
     configurable: true,
@@ -4147,6 +4166,7 @@ function installHtmlClasses(global) {
 
   Object.defineProperty(HTMLIFrameElement.prototype, "contentDocument", {
     get: function () {
+      if (!this.isConnected || this._capsurf_disconnected) return null;
       if (this._opaqueSandbox) return null;
       if (isCrossOriginIframe(this)) return null;
       const win = getOrCreateIframeWindow(this);
@@ -4239,6 +4259,7 @@ function installHtmlClasses(global) {
 
   Object.defineProperty(HTMLFrameElement.prototype, "contentWindow", {
     get: function () {
+      if (!this.isConnected) return null;
       return getOrCreateIframeWindow(this);
     },
     configurable: true,
@@ -4246,6 +4267,7 @@ function installHtmlClasses(global) {
 
   Object.defineProperty(HTMLFrameElement.prototype, "contentDocument", {
     get: function () {
+      if (!this.isConnected) return null;
       if (this._opaqueSandbox) return null;
       if (isCrossOriginIframe(this)) return null;
       const win = getOrCreateIframeWindow(this);
