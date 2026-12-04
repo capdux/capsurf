@@ -5501,3 +5501,7 @@
 ## [Phase 1109] /css/css-shapes/ 59/59 100% PASS (1,083/1,083) + CSSOM 6 项修复 + 三大池摸底
 - `src/js/shim/{window,cssom,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `path(...)` 相对命令规范化、`WebkitAppearance` 映射、`overflow` 简写序列化、`removeProperty("all")` 与 ShadowRoot `adoptedStyleSheets` 隔离（`/css/css-shapes/` **59/59 (1,083/1,083)**、`/css/cssom/` **79/117 (302/410)**）。
 - 摸底统计：`/css/css-flexbox/` **220/260 (84.6%)**、`/css/css-grid/` **339/877 (38.7%)**、`/dom/nodes/` **153/247 (61.9%)**。
+
+## [Phase 1110] setup(fn, props) + DOM/WebIDL 7 项合批修复 (dom/nodes 172/247, webidl 15/41)
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 实现 `setup(func, properties)` 与 `explicit_done`（`11/11 PASS`）。
+- `src/js/shim/{constants,selector,collections,parser,node-base,index,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `DOMException` 只读与 `.code=0`、`querySelector` 返回 `null`、`NodeList` 严格索引赋值、`createTextNode/Comment` 字符串化、`HierarchyRequestError` 校验与 `nodeName` 补全（`/dom/nodes/` **172/247**，`/webidl/` **15/41**）。

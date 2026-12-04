@@ -1158,6 +1158,12 @@ function makeLiveNodeList(getter) {
       }
       return Reflect.getOwnPropertyDescriptor(target, prop);
     },
+    set: function (target, prop, value, receiver) {
+      if (typeof prop === "string" && /^\d+$/.test(prop) && Number(prop) < 4294967295) {
+        return false;
+      }
+      return Reflect.set(target, prop, value, receiver);
+    },
   });
 }
 Object.defineProperty(NodeList.prototype, "length", {

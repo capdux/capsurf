@@ -1457,14 +1457,18 @@ function installShim(global) {
       if (typeof docProto.createTextNode === "function") {
         const origCreateTextNode = docProto.createTextNode;
         docProto.createTextNode = markNative(function (data) {
+          if (arguments.length < 1) {
+            throw new TypeError("Failed to execute 'createTextNode' on 'Document': 1 argument required, but only 0 present.");
+          }
+          const str = String(data);
           if (this && this._isJsDocument && typeof Text === "function") {
-            const tn = new Text(data);
+            const tn = new Text(str);
             tn.ownerDocument = this;
             return tn;
           }
-          const tn = origCreateTextNode.call(this, data);
+          const tn = origCreateTextNode.call(this, str);
           if (!tn && this && this !== global.document && global.document) {
-            const t2 = origCreateTextNode.call(global.document, data);
+            const t2 = origCreateTextNode.call(global.document, str);
             if (t2) { try { t2.ownerDocument = this; } catch (_) {} }
             return t2;
           }
@@ -1584,14 +1588,18 @@ function installShim(global) {
       if (typeof docProto.createComment === "function") {
         const origCreateComment = docProto.createComment;
         docProto.createComment = markNative(function (data) {
+          if (arguments.length < 1) {
+            throw new TypeError("Failed to execute 'createComment' on 'Document': 1 argument required, but only 0 present.");
+          }
+          const str = String(data);
           if (this && this._isJsDocument && typeof Comment === "function") {
-            const cm = new Comment(data);
+            const cm = new Comment(str);
             cm.ownerDocument = this;
             return cm;
           }
-          const cm = origCreateComment.call(this, data);
+          const cm = origCreateComment.call(this, str);
           if (!cm && this && this !== global.document && global.document) {
-            const c2 = origCreateComment.call(global.document, data);
+            const c2 = origCreateComment.call(global.document, str);
             if (c2) { try { c2.ownerDocument = this; } catch (_) {} }
             return c2;
           }

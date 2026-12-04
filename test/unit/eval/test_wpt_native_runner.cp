@@ -461,4 +461,49 @@ fn main() {
         expect_eq(xhtml_report.subtests_passed, @as(u32, 3));
         expect_eq(xhtml_report.subtests_failed, @as(u32, 0));
     });
+
+    test("11. WPT setup(func, properties) executes callback and handles explicit_done and errors", () => {
+        const runner = WptNativeRunner.init();
+
+        const html_fn =
+            "<!DOCTYPE html><html><body><script>\n" ++
+            "  var val = 0;\n" ++
+            "  setup(function() { val = 42; });\n" ++
+            "  test(function() { assert_equals(val, 42); }, 'setup callback ran');\n" ++
+            "</script></body></html>\n";
+        let rep_fn = runner.runHtmlTest(std.heap.page_allocator, "dom/setup_fn.html", html_fn) catch unreachable;
+        defer rep_fn.deinit(std.heap.page_allocator);
+        expect_eq(rep_fn.passed, true);
+        expect_eq(rep_fn.subtests_passed, @as(u32, 1));
+
+        const html_explicit_missing =
+            "<!DOCTYPE html><html><body><script>\n" ++
+            "  setup({ explicit_done: true });\n" ++
+            "  test(function() { assert_true(true); }, 'missing done');\n" ++
+            "</script></body></html>\n";
+        let rep_missing = runner.runHtmlTest(std.heap.page_allocator, "dom/setup_explicit_missing.html", html_explicit_missing) catch unreachable;
+        defer rep_missing.deinit(std.heap.page_allocator);
+        expect_eq(rep_missing.passed, false);
+
+        const html_explicit_done =
+            "<!DOCTYPE html><html><body><script>\n" ++
+            "  var ready = false;\n" ++
+            "  setup(function() { ready = true; }, { explicit_done: true });\n" ++
+            "  test(function() { assert_true(ready); }, 'with done');\n" ++
+            "  done();\n" ++
+            "</script></body></html>\n";
+        let rep_done = runner.runHtmlTest(std.heap.page_allocator, "dom/setup_explicit_done.html", html_explicit_done) catch unreachable;
+        defer rep_done.deinit(std.heap.page_allocator);
+        expect_eq(rep_done.passed, true);
+        expect_eq(rep_done.subtests_passed, @as(u32, 1));
+
+        const html_err =
+            "<!DOCTYPE html><html><body><script>\n" ++
+            "  setup(function() { throw new Error('setup boom'); });\n" ++
+            "  test(function() { assert_true(true); }, 'after error');\n" ++
+            "</script></body></html>\n";
+        let rep_err = runner.runHtmlTest(std.heap.page_allocator, "dom/setup_err.html", html_err) catch unreachable;
+        defer rep_err.deinit(std.heap.page_allocator);
+        expect_eq(rep_err.passed, false);
+    });
 }

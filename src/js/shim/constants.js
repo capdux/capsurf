@@ -100,11 +100,9 @@ if (typeof globalThis.__CAP_RENDER_CONFIG === "undefined") {
 
 const DOM_EXCEPTION_CODES = {
   IndexSizeError: 1,
-  DOMStringSizeError: 2,
   HierarchyRequestError: 3,
   WrongDocumentError: 4,
   InvalidCharacterError: 5,
-  NoDataAllowedError: 6,
   NoModificationAllowedError: 7,
   NotFoundError: 8,
   NotSupportedError: 9,
@@ -216,6 +214,13 @@ for (let i = 0; i < DOM_EXCEPTION_CONSTANTS.length; i++) {
   Object.defineProperty(DOMException, item[0], { value: item[1], enumerable: true, configurable: false, writable: false });
   Object.defineProperty(DOMException.prototype, item[0], { value: item[1], enumerable: true, configurable: false, writable: false });
 }
+
+Object.defineProperty(DOMException, "prototype", {
+  value: DOMException.prototype,
+  writable: false,
+  enumerable: false,
+  configurable: false,
+});
 
 markNative(DOMException, "DOMException");
 if (typeof globalThis !== "undefined") {

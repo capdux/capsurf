@@ -728,7 +728,7 @@ function wrapQuerySelector(origFn) {
     }
     if (origFn) {
       const res = origFn.call(this, eff);
-      return typeof upgradeElement === "function" ? upgradeElement(res) : res;
+      return res ? (typeof upgradeElement === "function" ? upgradeElement(res) : res) : null;
     }
     return null;
   };
@@ -1601,7 +1601,7 @@ function findInSubtree(root, predicate, single, pierceShadow) {
     return false;
   }
   const r = walk(root);
-  return single ? r : result;
+  return single ? (r || null) : result;
 }
 
 function hasTopLevelScope(sel) {

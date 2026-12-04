@@ -123,6 +123,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    status: { status: 'OK', message: '' },\n" ++
     "    tests: []\n" ++
     "  };\n" ++
+    "  var _setupProps = {};\n" ++
     "  var _activeAsyncTests = [];\n" ++
     "  root.__capsurfHasPendingAsyncTests = function() {\n" ++
     "    for (var i = 0; i < _activeAsyncTests.length; i++) {\n" ++
@@ -597,7 +598,26 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  function done() {\n" ++
     "    report.complete = true;\n" ++
     "  }\n" ++
-    "  function setup() {}\n" ++
+    "  function setup(func, properties) {\n" ++
+    "    var props = properties;\n" ++
+    "    if (typeof func === 'function') {\n" ++
+    "      try {\n" ++
+    "        func();\n" ++
+    "      } catch (e) {\n" ++
+    "        report.status.status = 'ERROR';\n" ++
+    "        report.status.message = (e && e.message) ? String(e.message) : String(e);\n" ++
+    "      }\n" ++
+    "    } else if (func && typeof func === 'object') {\n" ++
+    "      props = func;\n" ++
+    "    }\n" ++
+    "    if (props && typeof props === 'object') {\n" ++
+    "      for (var k in props) {\n" ++
+    "        if (Object.prototype.hasOwnProperty.call(props, k)) {\n" ++
+    "          _setupProps[k] = props[k];\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "  }\n" ++
     "  function step_timeout(func, timeout) {\n" ++
     "    var args = [];\n" ++
     "    for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);\n" ++
@@ -1150,7 +1170,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    }\n" ++
     "  };\n" ++
     "  root.__capsurfFinalizeWptReport = function() {\n" ++
-    "    if (!report.complete) { report.complete = true; }\n" ++
+    "    if (!report.complete && !_setupProps.explicit_done) { report.complete = true; }\n" ++
     "  };\n" ++
     "})(typeof globalThis !== 'undefined' ? globalThis : this);\n";
 

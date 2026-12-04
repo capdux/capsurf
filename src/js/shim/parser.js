@@ -1612,11 +1612,11 @@ ParsedDocument.prototype.normalize = function () {
 };
 
 ParsedDocument.prototype.createTextNode = function (text) {
-  return new ParsedText(text, this);
+  return new ParsedText(String(text), this);
 };
 
 ParsedDocument.prototype.createComment = function (data) {
-  return new ParsedComment(data, this);
+  return new ParsedComment(String(data), this);
 };
 
 ParsedDocument.prototype.createCDATASection = function (data) {

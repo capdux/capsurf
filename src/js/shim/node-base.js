@@ -930,12 +930,27 @@ Node.prototype.appendChild = function (child) {
   if (!child || typeof child !== "object" || !isGenuineNode(child)) {
     throw new TypeError("Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.");
   }
+  const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+  if (this.nodeType !== ELEMENT_NODE && this.nodeType !== DOCUMENT_NODE && this.nodeType !== DOCUMENT_FRAGMENT_NODE) {
+    throw new DOMEx("Failed to execute 'appendChild' on 'Node': This node type does not support this method.", "HierarchyRequestError");
+  }
+  if (child.nodeType !== DOCUMENT_FRAGMENT_NODE && child.nodeType !== DOCUMENT_TYPE_NODE &&
+      child.nodeType !== ELEMENT_NODE && child.nodeType !== TEXT_NODE &&
+      child.nodeType !== PROCESSING_INSTRUCTION_NODE && child.nodeType !== COMMENT_NODE &&
+      child.nodeType !== CDATA_SECTION_NODE) {
+    throw new DOMEx("Failed to execute 'appendChild' on 'Node': Nodes of this type cannot be inserted.", "HierarchyRequestError");
+  }
+  if (child.nodeType === DOCUMENT_TYPE_NODE && this.nodeType !== DOCUMENT_NODE) {
+    throw new DOMEx("Failed to execute 'appendChild' on 'Node': Nodes of type '#documentType' may not be inserted inside non-document nodes.", "HierarchyRequestError");
+  }
+  if (child.nodeType === TEXT_NODE && this.nodeType === DOCUMENT_NODE) {
+    throw new DOMEx("Failed to execute 'appendChild' on 'Node': Nodes of type '#text' may not be inserted inside nodes of type '#document'.", "HierarchyRequestError");
+  }
 
   // Prevent cycles: child must not be an inclusive ancestor of this
   let anc = this;
   while (anc) {
     if (anc === child) {
-      const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
       throw new DOMEx("Failed to execute 'appendChild' on 'Node': The new child element contains the parent.", "HierarchyRequestError");
     }
     anc = anc.parentNode;
@@ -1069,11 +1084,26 @@ Node.prototype.insertBefore = function (newChild, refChild) {
   if (!newChild || typeof newChild !== "object" || !isGenuineNode(newChild)) {
     throw new TypeError("Failed to execute 'insertBefore' on 'Node': parameter 1 is not of type 'Node'.");
   }
+  const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+  if (this.nodeType !== ELEMENT_NODE && this.nodeType !== DOCUMENT_NODE && this.nodeType !== DOCUMENT_FRAGMENT_NODE) {
+    throw new DOMEx("Failed to execute 'insertBefore' on 'Node': This node type does not support this method.", "HierarchyRequestError");
+  }
+  if (newChild.nodeType !== DOCUMENT_FRAGMENT_NODE && newChild.nodeType !== DOCUMENT_TYPE_NODE &&
+      newChild.nodeType !== ELEMENT_NODE && newChild.nodeType !== TEXT_NODE &&
+      newChild.nodeType !== PROCESSING_INSTRUCTION_NODE && newChild.nodeType !== COMMENT_NODE &&
+      newChild.nodeType !== CDATA_SECTION_NODE) {
+    throw new DOMEx("Failed to execute 'insertBefore' on 'Node': Nodes of this type cannot be inserted.", "HierarchyRequestError");
+  }
+  if (newChild.nodeType === DOCUMENT_TYPE_NODE && this.nodeType !== DOCUMENT_NODE) {
+    throw new DOMEx("Failed to execute 'insertBefore' on 'Node': Nodes of type '#documentType' may not be inserted inside non-document nodes.", "HierarchyRequestError");
+  }
+  if (newChild.nodeType === TEXT_NODE && this.nodeType === DOCUMENT_NODE) {
+    throw new DOMEx("Failed to execute 'insertBefore' on 'Node': Nodes of type '#text' may not be inserted inside nodes of type '#document'.", "HierarchyRequestError");
+  }
   // Prevent cycles: newChild must not be an inclusive ancestor of this
   let anc = this;
   while (anc) {
     if (anc === newChild) {
-      const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
       throw new DOMEx("Failed to execute 'insertBefore' on 'Node': The new child element contains the parent.", "HierarchyRequestError");
     }
     anc = anc.parentNode;
@@ -2577,6 +2607,8 @@ function _validateDocumentChildren(nodes) {
     } else if (c.nodeType === 10) {
       doctypeCount++;
       if (doctypeCount > 1 || elemCount > 0) throw new DOMException("Invalid doctype position.", "HierarchyRequestError");
+    } else if (c.nodeType !== 7 && c.nodeType !== 8) {
+      throw new DOMException("Nodes of this type may not be inserted inside nodes of type '#document'.", "HierarchyRequestError");
     }
   }
 }
@@ -3193,13 +3225,15 @@ if (typeof Document !== "undefined" && Document.prototype) {
   }
   if (!Document.prototype.createTextNode) {
     Document.prototype.createTextNode = function (text) {
-      return new Text(text);
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'createTextNode' on 'Document': 1 argument required, but only 0 present.");
+      return new Text(String(text));
     };
     markNative(Document.prototype.createTextNode, "createTextNode");
   }
   if (!Document.prototype.createComment) {
     Document.prototype.createComment = function (data) {
-      return new Comment(data);
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'createComment' on 'Document': 1 argument required, but only 0 present.");
+      return new Comment(String(data));
     };
     markNative(Document.prototype.createComment, "createComment");
   }

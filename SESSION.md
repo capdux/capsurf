@@ -9061,3 +9061,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/shim/{window,cssom,element/element}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：新增 `path(...)` 相对命令大写绝对化、`WebkitAppearance` 与 `<compat-auto>` 映射、`overflow-x/y` 合并序列化、`removeProperty("all")`、移除跨 ShadowRoot `adoptedStyleSheets` 泄漏（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-shapes/`（59 非超时）达成 **59/59 PASS（1,083/1,083 子测，100%）**；`/css/cssom/`（117 非超时）升至 **79/117 PASS（302/410）**，`overflow-serialization`/`removeProperty-all`/`disallow-import` 全部全过。
   - 三大池摸底：`/css/css-flexbox/`（260 非超时）**220/260 PASS（84.6%，520/654）**、`/css/css-grid/`（877 非超时）**339/877 PASS（38.7%，1,939/3,666）**、`/dom/nodes/`（247 非超时）**153/247 PASS（61.9%，4,233/6,745）**；定位 `WPT_TESTHARNESS_SHIM` 中 `setup()` 空实现阻塞多个 CSSOM/DOM 用例。
+
+- **[2026-12-04 Phase 1110]** `setup(fn, props)` + DOM/WebIDL 7 项合批修复（`dom/nodes` **172/247 (+19)**, `webidl` **15/41 (+3)**）：
+  - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：实现 `WPT_TESTHARNESS_SHIM` 中 `setup(func, properties)` 与 `explicit_done`（`test_wpt_native_runner.cp` **11/11 PASS**，`Node-constants.html` 全过）。
+  - `src/js/shim/{constants,selector,collections,parser,node-base,index,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`DOMException.prototype` 只读与遗留 `.code=0`、`querySelector` 返回 `null`、`makeLiveNodeList` 严格索引赋值返回 `false`、`createTextNode/Comment(undefined)` 字符串化、DOM pre-insertion `HierarchyRequestError` 校验、`Node.nodeName`（`DocumentType`/`ProcessingInstruction`/`Attr`）（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/dom/nodes/`（247 非超时）升至 **172/247 PASS（8,268/10,753 子测）**；`/webidl/ecmascript-binding/` 升至 **15/41 PASS（206/304 子测）**。

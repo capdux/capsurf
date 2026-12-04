@@ -66,9 +66,13 @@ function installWindow(global) {
     throw new TypeError("Illegal constructor");
   }
   markNative(Window, "Window");
-  if (typeof global.Window !== "function") {
-    Object.defineProperty(global, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
-  }
+  const _activeWinCtor = typeof global.Window === "function" ? global.Window : Window;
+  try {
+    const _wDesc = Object.getOwnPropertyDescriptor(global, "Window");
+    if (!_wDesc || (_wDesc.enumerable && _wDesc.configurable)) {
+      Object.defineProperty(global, "Window", { value: _activeWinCtor, writable: true, enumerable: false, configurable: true });
+    }
+  } catch (e) {}
   const ActiveWindow = global.Window;
   if (!ActiveWindow.prototype || ActiveWindow.prototype === Object.prototype) {
     ActiveWindow.prototype = Object.create(EventTarget.prototype);
@@ -107,11 +111,21 @@ function installWindow(global) {
       }
     } catch (e) {}
   }
-  if (typeof window !== "undefined" && !window.Window) {
-    Object.defineProperty(window, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
+  if (typeof window !== "undefined") {
+    try {
+      const _wd = Object.getOwnPropertyDescriptor(window, "Window");
+      if (!_wd || (_wd.enumerable && _wd.configurable)) {
+        Object.defineProperty(window, "Window", { value: ActiveWindow || Window, writable: true, enumerable: false, configurable: true });
+      }
+    } catch (e) {}
   }
-  if (typeof globalThis !== "undefined" && !globalThis.Window) {
-    Object.defineProperty(globalThis, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
+  if (typeof globalThis !== "undefined") {
+    try {
+      const _gd = Object.getOwnPropertyDescriptor(globalThis, "Window");
+      if (!_gd || (_gd.enumerable && _gd.configurable)) {
+        Object.defineProperty(globalThis, "Window", { value: ActiveWindow || Window, writable: true, enumerable: false, configurable: true });
+      }
+    } catch (e) {}
   }
   function checkGlobalThis(thisVal) {
     if (thisVal === undefined || thisVal === null) return global;
@@ -3807,6 +3821,26 @@ function installWindow(global) {
       }
     }, "go"),
   };
+  function History() {
+    throw new TypeError("Illegal constructor");
+  }
+  markNative(History, "History");
+  Object.defineProperty(History, "prototype", {
+    value: History.prototype,
+    writable: false,
+    enumerable: false,
+    configurable: false,
+  });
+  Object.defineProperty(History.prototype, Symbol.toStringTag, {
+    value: "History",
+    writable: false,
+    enumerable: false,
+    configurable: true,
+  });
+  Object.defineProperty(global, "History", { value: History, writable: true, enumerable: false, configurable: true });
+  if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "History", { value: History, writable: true, enumerable: false, configurable: true });
+  if (typeof window !== "undefined") Object.defineProperty(window, "History", { value: History, writable: true, enumerable: false, configurable: true });
+  Object.setPrototypeOf(historyObj, History.prototype);
   global.history = historyObj;
 
   if (global.onhashchange === undefined) global.onhashchange = null;
@@ -21194,6 +21228,10 @@ const CSS_TYPED_OM_GLOBALS = {
         if (this.nodeType === 8) return "#comment";
         if (this.nodeType === 11) return "#document-fragment";
         if (this.nodeType === 9) return "#document";
+        if (this.nodeType === 4) return "#cdata-section";
+        if (this.nodeType === 7) return this.target || "";
+        if (this.nodeType === 10) return this.name || "";
+        if (this.nodeType === 2) return this.name || "";
         return this.tagName || "";
       },
       set: function (v) {},

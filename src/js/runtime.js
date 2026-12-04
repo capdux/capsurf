@@ -110,11 +110,9 @@
 
   const DOM_EXCEPTION_CODES = {
     IndexSizeError: 1,
-    DOMStringSizeError: 2,
     HierarchyRequestError: 3,
     WrongDocumentError: 4,
     InvalidCharacterError: 5,
-    NoDataAllowedError: 6,
     NoModificationAllowedError: 7,
     NotFoundError: 8,
     NotSupportedError: 9,
@@ -226,6 +224,13 @@
     Object.defineProperty(DOMException, item[0], { value: item[1], enumerable: true, configurable: false, writable: false });
     Object.defineProperty(DOMException.prototype, item[0], { value: item[1], enumerable: true, configurable: false, writable: false });
   }
+
+  Object.defineProperty(DOMException, "prototype", {
+    value: DOMException.prototype,
+    writable: false,
+    enumerable: false,
+    configurable: false,
+  });
 
   markNative(DOMException, "DOMException");
   if (typeof globalThis !== "undefined") {
@@ -4715,6 +4720,12 @@
           }
         }
         return Reflect.getOwnPropertyDescriptor(target, prop);
+      },
+      set: function (target, prop, value, receiver) {
+        if (typeof prop === "string" && /^\d+$/.test(prop) && Number(prop) < 4294967295) {
+          return false;
+        }
+        return Reflect.set(target, prop, value, receiver);
       },
     });
   }
@@ -21384,12 +21395,27 @@
     if (!child || typeof child !== "object" || !isGenuineNode(child)) {
       throw new TypeError("Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.");
     }
+    const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+    if (this.nodeType !== ELEMENT_NODE && this.nodeType !== DOCUMENT_NODE && this.nodeType !== DOCUMENT_FRAGMENT_NODE) {
+      throw new DOMEx("Failed to execute 'appendChild' on 'Node': This node type does not support this method.", "HierarchyRequestError");
+    }
+    if (child.nodeType !== DOCUMENT_FRAGMENT_NODE && child.nodeType !== DOCUMENT_TYPE_NODE &&
+        child.nodeType !== ELEMENT_NODE && child.nodeType !== TEXT_NODE &&
+        child.nodeType !== PROCESSING_INSTRUCTION_NODE && child.nodeType !== COMMENT_NODE &&
+        child.nodeType !== CDATA_SECTION_NODE) {
+      throw new DOMEx("Failed to execute 'appendChild' on 'Node': Nodes of this type cannot be inserted.", "HierarchyRequestError");
+    }
+    if (child.nodeType === DOCUMENT_TYPE_NODE && this.nodeType !== DOCUMENT_NODE) {
+      throw new DOMEx("Failed to execute 'appendChild' on 'Node': Nodes of type '#documentType' may not be inserted inside non-document nodes.", "HierarchyRequestError");
+    }
+    if (child.nodeType === TEXT_NODE && this.nodeType === DOCUMENT_NODE) {
+      throw new DOMEx("Failed to execute 'appendChild' on 'Node': Nodes of type '#text' may not be inserted inside nodes of type '#document'.", "HierarchyRequestError");
+    }
 
     // Prevent cycles: child must not be an inclusive ancestor of this
     let anc = this;
     while (anc) {
       if (anc === child) {
-        const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
         throw new DOMEx("Failed to execute 'appendChild' on 'Node': The new child element contains the parent.", "HierarchyRequestError");
       }
       anc = anc.parentNode;
@@ -21523,11 +21549,26 @@
     if (!newChild || typeof newChild !== "object" || !isGenuineNode(newChild)) {
       throw new TypeError("Failed to execute 'insertBefore' on 'Node': parameter 1 is not of type 'Node'.");
     }
+    const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
+    if (this.nodeType !== ELEMENT_NODE && this.nodeType !== DOCUMENT_NODE && this.nodeType !== DOCUMENT_FRAGMENT_NODE) {
+      throw new DOMEx("Failed to execute 'insertBefore' on 'Node': This node type does not support this method.", "HierarchyRequestError");
+    }
+    if (newChild.nodeType !== DOCUMENT_FRAGMENT_NODE && newChild.nodeType !== DOCUMENT_TYPE_NODE &&
+        newChild.nodeType !== ELEMENT_NODE && newChild.nodeType !== TEXT_NODE &&
+        newChild.nodeType !== PROCESSING_INSTRUCTION_NODE && newChild.nodeType !== COMMENT_NODE &&
+        newChild.nodeType !== CDATA_SECTION_NODE) {
+      throw new DOMEx("Failed to execute 'insertBefore' on 'Node': Nodes of this type cannot be inserted.", "HierarchyRequestError");
+    }
+    if (newChild.nodeType === DOCUMENT_TYPE_NODE && this.nodeType !== DOCUMENT_NODE) {
+      throw new DOMEx("Failed to execute 'insertBefore' on 'Node': Nodes of type '#documentType' may not be inserted inside non-document nodes.", "HierarchyRequestError");
+    }
+    if (newChild.nodeType === TEXT_NODE && this.nodeType === DOCUMENT_NODE) {
+      throw new DOMEx("Failed to execute 'insertBefore' on 'Node': Nodes of type '#text' may not be inserted inside nodes of type '#document'.", "HierarchyRequestError");
+    }
     // Prevent cycles: newChild must not be an inclusive ancestor of this
     let anc = this;
     while (anc) {
       if (anc === newChild) {
-        const DOMEx = typeof DOMException !== "undefined" ? DOMException : Error;
         throw new DOMEx("Failed to execute 'insertBefore' on 'Node': The new child element contains the parent.", "HierarchyRequestError");
       }
       anc = anc.parentNode;
@@ -23031,6 +23072,8 @@
       } else if (c.nodeType === 10) {
         doctypeCount++;
         if (doctypeCount > 1 || elemCount > 0) throw new DOMException("Invalid doctype position.", "HierarchyRequestError");
+      } else if (c.nodeType !== 7 && c.nodeType !== 8) {
+        throw new DOMException("Nodes of this type may not be inserted inside nodes of type '#document'.", "HierarchyRequestError");
       }
     }
   }
@@ -23647,13 +23690,15 @@
     }
     if (!Document.prototype.createTextNode) {
       Document.prototype.createTextNode = function (text) {
-        return new Text(text);
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'createTextNode' on 'Document': 1 argument required, but only 0 present.");
+        return new Text(String(text));
       };
       markNative(Document.prototype.createTextNode, "createTextNode");
     }
     if (!Document.prototype.createComment) {
       Document.prototype.createComment = function (data) {
-        return new Comment(data);
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'createComment' on 'Document': 1 argument required, but only 0 present.");
+        return new Comment(String(data));
       };
       markNative(Document.prototype.createComment, "createComment");
     }
@@ -24436,7 +24481,7 @@
       }
       if (origFn) {
         const res = origFn.call(this, eff);
-        return typeof upgradeElement === "function" ? upgradeElement(res) : res;
+        return res ? (typeof upgradeElement === "function" ? upgradeElement(res) : res) : null;
       }
       return null;
     };
@@ -25309,7 +25354,7 @@
       return false;
     }
     const r = walk(root);
-    return single ? r : result;
+    return single ? (r || null) : result;
   }
 
   function hasTopLevelScope(sel) {
@@ -48171,11 +48216,11 @@
   };
 
   ParsedDocument.prototype.createTextNode = function (text) {
-    return new ParsedText(text, this);
+    return new ParsedText(String(text), this);
   };
 
   ParsedDocument.prototype.createComment = function (data) {
-    return new ParsedComment(data, this);
+    return new ParsedComment(String(data), this);
   };
 
   ParsedDocument.prototype.createCDATASection = function (data) {
@@ -54591,9 +54636,13 @@
       throw new TypeError("Illegal constructor");
     }
     markNative(Window, "Window");
-    if (typeof global.Window !== "function") {
-      Object.defineProperty(global, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
-    }
+    const _activeWinCtor = typeof global.Window === "function" ? global.Window : Window;
+    try {
+      const _wDesc = Object.getOwnPropertyDescriptor(global, "Window");
+      if (!_wDesc || (_wDesc.enumerable && _wDesc.configurable)) {
+        Object.defineProperty(global, "Window", { value: _activeWinCtor, writable: true, enumerable: false, configurable: true });
+      }
+    } catch (e) {}
     const ActiveWindow = global.Window;
     if (!ActiveWindow.prototype || ActiveWindow.prototype === Object.prototype) {
       ActiveWindow.prototype = Object.create(EventTarget.prototype);
@@ -54632,11 +54681,21 @@
         }
       } catch (e) {}
     }
-    if (typeof window !== "undefined" && !window.Window) {
-      Object.defineProperty(window, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
+    if (typeof window !== "undefined") {
+      try {
+        const _wd = Object.getOwnPropertyDescriptor(window, "Window");
+        if (!_wd || (_wd.enumerable && _wd.configurable)) {
+          Object.defineProperty(window, "Window", { value: ActiveWindow || Window, writable: true, enumerable: false, configurable: true });
+        }
+      } catch (e) {}
     }
-    if (typeof globalThis !== "undefined" && !globalThis.Window) {
-      Object.defineProperty(globalThis, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
+    if (typeof globalThis !== "undefined") {
+      try {
+        const _gd = Object.getOwnPropertyDescriptor(globalThis, "Window");
+        if (!_gd || (_gd.enumerable && _gd.configurable)) {
+          Object.defineProperty(globalThis, "Window", { value: ActiveWindow || Window, writable: true, enumerable: false, configurable: true });
+        }
+      } catch (e) {}
     }
     function checkGlobalThis(thisVal) {
       if (thisVal === undefined || thisVal === null) return global;
@@ -58332,6 +58391,26 @@
         }
       }, "go"),
     };
+    function History() {
+      throw new TypeError("Illegal constructor");
+    }
+    markNative(History, "History");
+    Object.defineProperty(History, "prototype", {
+      value: History.prototype,
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    });
+    Object.defineProperty(History.prototype, Symbol.toStringTag, {
+      value: "History",
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
+    Object.defineProperty(global, "History", { value: History, writable: true, enumerable: false, configurable: true });
+    if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "History", { value: History, writable: true, enumerable: false, configurable: true });
+    if (typeof window !== "undefined") Object.defineProperty(window, "History", { value: History, writable: true, enumerable: false, configurable: true });
+    Object.setPrototypeOf(historyObj, History.prototype);
     global.history = historyObj;
 
     if (global.onhashchange === undefined) global.onhashchange = null;
@@ -75719,6 +75798,10 @@
           if (this.nodeType === 8) return "#comment";
           if (this.nodeType === 11) return "#document-fragment";
           if (this.nodeType === 9) return "#document";
+          if (this.nodeType === 4) return "#cdata-section";
+          if (this.nodeType === 7) return this.target || "";
+          if (this.nodeType === 10) return this.name || "";
+          if (this.nodeType === 2) return this.name || "";
           return this.tagName || "";
         },
         set: function (v) {},
@@ -82337,14 +82420,18 @@
         if (typeof docProto.createTextNode === "function") {
           const origCreateTextNode = docProto.createTextNode;
           docProto.createTextNode = markNative(function (data) {
+            if (arguments.length < 1) {
+              throw new TypeError("Failed to execute 'createTextNode' on 'Document': 1 argument required, but only 0 present.");
+            }
+            const str = String(data);
             if (this && this._isJsDocument && typeof Text === "function") {
-              const tn = new Text(data);
+              const tn = new Text(str);
               tn.ownerDocument = this;
               return tn;
             }
-            const tn = origCreateTextNode.call(this, data);
+            const tn = origCreateTextNode.call(this, str);
             if (!tn && this && this !== global.document && global.document) {
-              const t2 = origCreateTextNode.call(global.document, data);
+              const t2 = origCreateTextNode.call(global.document, str);
               if (t2) { try { t2.ownerDocument = this; } catch (_) {} }
               return t2;
             }
@@ -82464,14 +82551,18 @@
         if (typeof docProto.createComment === "function") {
           const origCreateComment = docProto.createComment;
           docProto.createComment = markNative(function (data) {
+            if (arguments.length < 1) {
+              throw new TypeError("Failed to execute 'createComment' on 'Document': 1 argument required, but only 0 present.");
+            }
+            const str = String(data);
             if (this && this._isJsDocument && typeof Comment === "function") {
-              const cm = new Comment(data);
+              const cm = new Comment(str);
               cm.ownerDocument = this;
               return cm;
             }
-            const cm = origCreateComment.call(this, data);
+            const cm = origCreateComment.call(this, str);
             if (!cm && this && this !== global.document && global.document) {
-              const c2 = origCreateComment.call(global.document, data);
+              const c2 = origCreateComment.call(global.document, str);
               if (c2) { try { c2.ownerDocument = this; } catch (_) {} }
               return c2;
             }
