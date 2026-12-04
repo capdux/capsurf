@@ -324,67 +324,71 @@ function getStyleBaseURL(el) {
   return "";
 }
 
-function createStyleProxy(element) {
-  if (element && !element._styleAttrBaseURL) {
-    element._styleAttrBaseURL = getStyleBaseURL(element);
-  }
-  function parseStyleMap(rawOverride) {
-    const raw = rawOverride !== undefined ? rawOverride : (element.getAttribute("style") || "");
-    const baseForParse = rawOverride !== undefined ? getStyleBaseURL(element) : (element._styleAttrBaseURL || getStyleBaseURL(element));
-    const map = new Map();
-    const parts = raw.split(";");
-    for (let i = 0; i < parts.length; i++) {
-      const p = parts[i].trim();
-      if (!p) continue;
-      const colon = p.indexOf(":");
-      if (colon !== -1) {
-        const rawKey = p.slice(0, colon).trim();
-        const k = normalizeStylePropKey(rawKey);
-        if (k === "--") continue;
-        let rawV = p.slice(colon + 1);
-        let v = rawV.trim();
-        let pri = "";
-        if (/!\s*important\s*$/i.test(v)) {
-          pri = "important";
-          v = v.replace(/\s*!\s*important\s*$/i, "").trim();
+function parseStyleMapForEl(element, rawOverride) {
+  const raw = rawOverride !== undefined ? rawOverride : (element.getAttribute("style") || "");
+  if (!raw) return new Map();
+  const baseForParse = rawOverride !== undefined ? getStyleBaseURL(element) : (element._styleAttrBaseURL || getStyleBaseURL(element));
+  const map = new Map();
+  const parts = raw.split(";");
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i].trim();
+    if (!p) continue;
+    const colon = p.indexOf(":");
+    if (colon !== -1) {
+      const rawKey = p.slice(0, colon).trim();
+      const k = normalizeStylePropKey(rawKey);
+      if (k === "--") continue;
+      let rawV = p.slice(colon + 1);
+      let v = rawV.trim();
+      let pri = "";
+      if (/!\s*important\s*$/i.test(v)) {
+        pri = "important";
+        v = v.replace(/\s*!\s*important\s*$/i, "").trim();
+      }
+      v = v.replace(/^(?:\/\*[\s\S]*?\*\/\s*)+/, "").replace(/(?:\s*\/\*[\s\S]*?\*\/)+$/, "").trim();
+      if (k.startsWith("--")) {
+        if (v === "") v = " ";
+        const cur = map.get(k);
+        if (!cur || cur.priority !== "important" || pri === "important") {
+          setEntryInStyleMap(map, k, rawKey, v, pri);
         }
-        v = v.replace(/^(?:\/\*[\s\S]*?\*\/\s*)+/, "").replace(/(?:\s*\/\*[\s\S]*?\*\/)+$/, "").trim();
-        if (k.startsWith("--")) {
-          if (v === "") v = " ";
-          const cur = map.get(k);
-          if (!cur || cur.priority !== "important" || pri === "important") {
-            setEntryInStyleMap(map, k, rawKey, v, pri);
-          }
+        continue;
+      }
+      if (v !== "") {
+        if (!k.startsWith("--") && typeof globalThis !== "undefined" &&
+            typeof globalThis.__isCssPropertySupported === "function" &&
+            !globalThis.__isCssPropertySupported(k) &&
+            !Object.prototype.hasOwnProperty.call(LEGACY_CSS_ALIASES, k)) {
           continue;
         }
-        if (v !== "") {
-          if (!k.startsWith("--") && typeof globalThis !== "undefined" &&
-              typeof globalThis.__isCssPropertySupported === "function" &&
-              !globalThis.__isCssPropertySupported(k) &&
-              !Object.prototype.hasOwnProperty.call(LEGACY_CSS_ALIASES, k)) {
-            continue;
-          }
-          if (!k.startsWith("--") && /(?:^|[^a-z0-9_-])var\(/i.test(v) && !isValidInlinePropValue(k, v)) continue;
-          if (k === "all" || k === "place-self" || k === "place-items" || k === "place-content") {
-            if (isValidInlinePropValue(k, v)) setEntryWithShorthand(map, k, rawKey, v, pri);
-          } else if (k === "border-radius" || k === "column-rule" || k === "columns" || k === "border-color" || k === "border-style" || k === "border-width" || k === "overscroll-behavior" || k === "overflow" ||
-              (v.indexOf("var(") !== -1 && (k === "margin" || k === "padding" || (typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[k])))) {
-            setEntryWithShorthand(map, k, rawKey, v, pri);
-          } else {
-            if (!k.startsWith("--") && /(?:^|[^a-z0-9_-])env\(/i.test(v) && !isValidInlinePropValue(k, v)) continue;
-            const cur = map.get(k);
-            if (!cur || cur.priority !== "important" || pri === "important") {
-              setEntryInStyleMap(map, k, k === "appearance" ? "appearance" : rawKey, v, pri);
-            }
+        if (!k.startsWith("--") && /(?:^|[^a-z0-9_-])var\(/i.test(v) && !isValidInlinePropValue(k, v)) continue;
+        if (k === "all" || k === "place-self" || k === "place-items" || k === "place-content") {
+          if (isValidInlinePropValue(k, v)) setEntryWithShorthand(map, k, rawKey, v, pri);
+        } else if (k === "border-radius" || k === "column-rule" || k === "columns" || k === "border-color" || k === "border-style" || k === "border-width" || k === "overscroll-behavior" || k === "overflow" ||
+            (v.indexOf("var(") !== -1 && (k === "margin" || k === "padding" || (typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[k])))) {
+          setEntryWithShorthand(map, k, rawKey, v, pri);
+        } else {
+          if (!k.startsWith("--") && /(?:^|[^a-z0-9_-])env\(/i.test(v) && !isValidInlinePropValue(k, v)) continue;
+          const cur = map.get(k);
+          if (!cur || cur.priority !== "important" || pri === "important") {
+            setEntryInStyleMap(map, k, k === "appearance" ? "appearance" : rawKey, v, pri);
           }
         }
       }
     }
-    return map;
   }
+  return map;
+}
 
-  function formatStyleMap(map) {
-    const arr = [];
+function formatStyleMap(map) {
+  if (map.size === 0) return "";
+  if (map.size === 1) {
+    const entry = map.values().next().value;
+    if (!entry.pendingVar) {
+      return entry.name + ": " + entry.value + (entry.priority ? " !" + entry.priority : "") + ";";
+    }
+  }
+  const arr = [];
     const skip = new Set();
     const foldPairs = [
       ["flex", ["flex-grow", "flex-shrink", "flex-basis"]],
@@ -494,25 +498,19 @@ function createStyleProxy(element) {
     return arr.join(" ");
   }
 
-  function serializeStyleMap(map) {
-    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
-      globalThis.__capsurf_ensureBeforeChangeSnapshot(element);
-    }
-    const res = formatStyleMap(map);
-    if (res.length > 0) {
-      element.setAttribute("style", res);
-    } else {
-      element.setAttribute("style", "");
-    }
+function serializeStyleMapForEl(element, map) {
+  if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
+    globalThis.__capsurf_ensureBeforeChangeSnapshot(element);
   }
+  const res = formatStyleMap(map);
+  if (res.length > 0) {
+    element.setAttribute("style", res);
+  } else {
+    element.setAttribute("style", "");
+  }
+}
 
-  const declTarget = Object.create(
-    (typeof global !== "undefined" && global.CSSStyleDeclaration && global.CSSStyleDeclaration.prototype) ||
-    (typeof globalThis !== "undefined" && globalThis.CSSStyleDeclaration && globalThis.CSSStyleDeclaration.prototype) ||
-    Object.prototype
-  );
-
-  function propToKebab(p) {
+function propToKebab(p) {
     if (typeof p !== "string") return "";
     if (p.startsWith("--")) return p;
     if (p === "cssFloat") return "float";
@@ -769,10 +767,14 @@ function createStyleProxy(element) {
     return prev;
   }
 
-  const cachedMethods = {
+  const styleTargetInfoMap = new WeakMap();
+
+  const INLINE_STYLE_METHODS = {
     item: function (idx) {
+      const element = styleTargetInfoMap.get(this);
+      if (!element) return "";
       const i = Number(idx) >>> 0;
-      const map = parseStyleMap();
+      const map = parseStyleMapForEl(element);
       let count = 0;
       for (const entry of map.values()) {
         if (count === i) return entry.name;
@@ -781,14 +783,18 @@ function createStyleProxy(element) {
       return "";
     },
     getPropertyValue: function (p) {
+      const element = styleTargetInfoMap.get(this);
+      if (!element) return "";
       const pRaw = String(p);
       if (pRaw.startsWith("--") && /\s/.test(pRaw)) return "";
-      const map = parseStyleMap();
+      const map = parseStyleMapForEl(element);
       const key = normalizeStylePropKey(p);
       return lookupPropertyValue(map, key);
     },
     getPropertyPriority: function (p) {
-      const map = parseStyleMap();
+      const element = styleTargetInfoMap.get(this);
+      if (!element) return "";
+      const map = parseStyleMapForEl(element);
       const key = normalizeStylePropKey(p);
       const entry = map.get(key);
       if (entry) return entry.priority;
@@ -823,13 +829,15 @@ function createStyleProxy(element) {
       return "";
     },
     setProperty: function (p, val, priority) {
+      const element = styleTargetInfoMap.get(this);
+      if (!element) return;
       if (priority !== undefined && priority !== null && priority !== "") {
         if (priority !== "important" && priority !== "!important") return;
       }
       const pPriority = (priority === "important" || priority === "!important") ? "important" : "";
       const pRaw = String(p);
       if (pRaw.startsWith("--") && (/\s/.test(pRaw) || pRaw === "--")) return;
-      const map = parseStyleMap();
+      const map = parseStyleMapForEl(element);
       const rawStr = pRaw.trim();
       const key = normalizeStylePropKey(rawStr);
       const rawValStr = val === null || val === undefined ? "" : String(val);
@@ -841,7 +849,7 @@ function createStyleProxy(element) {
         const sizeBefore = map.size;
         const prev = removeKeyWithShorthand(map, key);
         if (key === "display") element._displayNone = false;
-        if (prev || map.size !== sizeBefore) serializeStyleMap(map);
+        if (prev || map.size !== sizeBefore) serializeStyleMapForEl(element, map);
         return;
       }
       if (!isValidInlinePropValue(key, vStr)) return;
@@ -856,10 +864,12 @@ function createStyleProxy(element) {
       if (key === "display") {
         element._displayNone = (vStr.toLowerCase() === "none");
       }
-      serializeStyleMap(map);
+      serializeStyleMapForEl(element, map);
     },
     removeProperty: function (p) {
-      const map = parseStyleMap();
+      const element = styleTargetInfoMap.get(this);
+      if (!element) return "";
+      const map = parseStyleMapForEl(element);
       const key = normalizeStylePropKey(p);
       const sizeBefore = map.size;
       const prevLookup = lookupPropertyValue(map, key);
@@ -867,57 +877,58 @@ function createStyleProxy(element) {
       if (key === "display" || key === "all") {
         element._displayNone = false;
       }
-      if (prev || map.size !== sizeBefore) serializeStyleMap(map);
+      if (prev || map.size !== sizeBefore) serializeStyleMapForEl(element, map);
       return prevLookup || prev;
     },
   };
 
-  const styleProxy = new Proxy(declTarget, {
+  const INLINE_STYLE_PROXY_HANDLER = {
     get: function (target, prop, receiver) {
+      const element = styleTargetInfoMap.get(target);
       if (typeof prop === "symbol") {
         if (prop === Symbol.iterator) {
           return function* () {
-            const map = parseStyleMap();
+            const map = parseStyleMapForEl(element);
             for (const entry of map.values()) yield entry.name;
           };
         }
         return target[prop];
       }
       if (typeof prop !== "string") return undefined;
-      if (prop === "cssText") return formatStyleMap(parseStyleMap());
-      if (prop === "length") return parseStyleMap().size;
+      if (prop === "cssText") return formatStyleMap(parseStyleMapForEl(element));
+      if (prop === "length") return parseStyleMapForEl(element).size;
       if (prop === "parentRule") return null;
-      if (Object.prototype.hasOwnProperty.call(cachedMethods, prop)) return cachedMethods[prop];
+      if (Object.prototype.hasOwnProperty.call(INLINE_STYLE_METHODS, prop)) return INLINE_STYLE_METHODS[prop];
       if (prop in target) return target[prop];
 
       if (prop === "cssFloat" || prop === "float") {
-        const map = parseStyleMap();
+        const map = parseStyleMapForEl(element);
         const e = map.get("float") || map.get("css-float");
         return e ? e.value : "";
       }
       if (prop === "webkitTransform") {
-        const map = parseStyleMap();
+        const map = parseStyleMapForEl(element);
         const e = map.get("-webkit-transform") || map.get("transform");
         return e ? e.value : "";
       }
       if (prop === "transform") {
-        const map = parseStyleMap();
+        const map = parseStyleMapForEl(element);
         const e = map.get("transform") || map.get("-webkit-transform");
         return e ? e.value : "";
       }
 
-      // CamelCase or kebab-case lookup
       if (!prop.startsWith("--") && typeof globalThis !== "undefined" &&
           typeof globalThis.__isCssPropertySupported === "function" &&
           !globalThis.__isCssPropertySupported(propToKebab(prop))) {
         return undefined;
       }
-      const map = parseStyleMap();
+      const map = parseStyleMapForEl(element);
       if (prop !== "font" && map.has(prop)) return serializeInlineSpecifiedValue(prop, map.get(prop).value);
       const kebab = normalizeStylePropKey(propToKebab(prop));
       return lookupPropertyValue(map, kebab);
     },
     set: function (target, prop, value) {
+      const element = styleTargetInfoMap.get(target);
       if (typeof prop === "symbol") {
         target[prop] = value;
         return true;
@@ -926,17 +937,17 @@ function createStyleProxy(element) {
       if (prop === "cssText") {
         const valStr = String(value);
         element._styleAttrBaseURL = getStyleBaseURL(element);
-        serializeStyleMap(parseStyleMap(valStr));
+        serializeStyleMapForEl(element, parseStyleMapForEl(element, valStr));
         element._displayNone = /(?:^|;)\s*display\s*:\s*none\b/i.test(valStr);
         return true;
       }
       if (prop === "cssFloat" || prop === "float") {
-        const map = parseStyleMap();
+        const map = parseStyleMapForEl(element);
         const hadCssFloat = map.delete("css-float");
         const vStr = value === null ? "" : String(value).trim();
         if (vStr === "") {
           const hadFloat = map.delete("float");
-          if (hadFloat || hadCssFloat) serializeStyleMap(map);
+          if (hadFloat || hadCssFloat) serializeStyleMapForEl(element, map);
         } else {
           if (!isValidInlinePropValue("float", vStr)) return true;
           const existingFloat = map.get("float");
@@ -944,7 +955,7 @@ function createStyleProxy(element) {
             return true;
           }
           map.set("float", { name: "float", value: vStr, priority: "" });
-          serializeStyleMap(map);
+          serializeStyleMapForEl(element, map);
         }
         return true;
       }
@@ -957,13 +968,13 @@ function createStyleProxy(element) {
           !globalThis.__isCssPropertySupported(rawKey)) {
         return true;
       }
-      const map = parseStyleMap();
+      const map = parseStyleMapForEl(element);
       const vStr = value === null ? "" : String(value).trim();
       if (vStr === "") {
         const sizeBefore = map.size;
         const prev = removeKeyWithShorthand(map, normKey);
         if (normKey === "display") element._displayNone = false;
-        if (prev || map.size !== sizeBefore) serializeStyleMap(map);
+        if (prev || map.size !== sizeBefore) serializeStyleMapForEl(element, map);
       } else {
         if (!isValidInlinePropValue(normKey, vStr)) return true;
         let normV = (!normKey.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
@@ -977,7 +988,7 @@ function createStyleProxy(element) {
         if (normKey === "display") {
           element._displayNone = (vStr.toLowerCase() === "none");
         }
-        serializeStyleMap(map);
+        serializeStyleMapForEl(element, map);
       }
       return true;
     },
@@ -1000,7 +1011,8 @@ function createStyleProxy(element) {
       return false;
     },
     ownKeys: function (target) {
-      const map = parseStyleMap();
+      const element = styleTargetInfoMap.get(target);
+      const map = parseStyleMapForEl(element);
       const keys = [];
       const seen = new Set();
       for (const [k, entry] of map.entries()) {
@@ -1025,7 +1037,8 @@ function createStyleProxy(element) {
       const own = Reflect.getOwnPropertyDescriptor(target, prop);
       if (own) return own;
       if (typeof prop === "string") {
-        const map = parseStyleMap();
+        const element = styleTargetInfoMap.get(target);
+        const map = parseStyleMapForEl(element);
         if (map.has(prop)) {
           return { value: map.get(prop).value, writable: true, enumerable: true, configurable: true };
         }
@@ -1043,9 +1056,22 @@ function createStyleProxy(element) {
     preventExtensions: function () {
       return false;
     }
-  });
+  };
+
+function createStyleProxy(element) {
+  if (element && !element._styleAttrBaseURL) {
+    element._styleAttrBaseURL = getStyleBaseURL(element);
+  }
+  const declTarget = Object.create(
+    (typeof global !== "undefined" && global.CSSStyleDeclaration && global.CSSStyleDeclaration.prototype) ||
+    (typeof globalThis !== "undefined" && globalThis.CSSStyleDeclaration && globalThis.CSSStyleDeclaration.prototype) ||
+    Object.prototype
+  );
+  styleTargetInfoMap.set(declTarget, element);
+  const styleProxy = new Proxy(declTarget, INLINE_STYLE_PROXY_HANDLER);
+  styleTargetInfoMap.set(styleProxy, element);
   if (typeof global !== "undefined" && global.__capsurf_inlineStyleLookup) {
-    global.__capsurf_inlineStyleLookup.set(styleProxy, cachedMethods.getPropertyValue);
+    global.__capsurf_inlineStyleLookup.set(styleProxy, INLINE_STYLE_METHODS.getPropertyValue);
   }
   return styleProxy;
 }
@@ -1560,10 +1586,10 @@ function installElementExtensions(proto) {
   // style getter/setter
   Object.defineProperty(proto, "style", {
     get: function () {
-      let sp = elementStyleProxyMap.get(this);
+      let sp = this._styleProxy;
       if (!sp) {
         sp = createStyleProxy(this);
-        elementStyleProxyMap.set(this, sp);
+        this._styleProxy = sp;
       }
       return sp;
     },
@@ -1809,10 +1835,13 @@ function installElementExtensions(proto) {
       this._attributesMap._sync();
     }
     if (typeof notifyMutation === "function") {
-      const rec = new MutationRecord("attributes", this);
-      rec.attributeName = key;
-      rec.oldValue = oldVal;
-      notifyMutation(rec);
+      if (typeof globalThis !== "undefined") globalThis.__treeSeq = (globalThis.__treeSeq || 0) + 1;
+      if (typeof activeObservers === "undefined" || activeObservers.size > 0) {
+        const rec = new MutationRecord("attributes", this);
+        rec.attributeName = key;
+        rec.oldValue = oldVal;
+        notifyMutation(rec);
+      }
     }
     if (typeof notifyCustomElementAttributeChanged === "function") {
       notifyCustomElementAttributeChanged(this, key, oldVal, val, null);

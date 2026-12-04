@@ -2192,12 +2192,9 @@ if (typeof globalThis !== "undefined") {
   let _pageHasAnimOrTrans = false;
   let _checkedStyleCount = -1;
 
-  function flushPendingStyleChecks() {
-    _pendingStyleCheckScheduled = false;
-    if (_pendingStyleCheckElements.size === 0) return;
-    const list = Array.from(_pendingStyleCheckElements);
-    _pendingStyleCheckElements.clear();
-    if (!_pageHasAnimOrTrans && typeof document !== "undefined" && document && typeof document.querySelectorAll === "function") {
+  function _refreshPageHasAnimOrTrans() {
+    if (_pageHasAnimOrTrans) return true;
+    if (typeof document !== "undefined" && document && typeof document.querySelectorAll === "function") {
       try {
         const styles = document.querySelectorAll("style");
         if (styles.length !== _checkedStyleCount) {
@@ -2212,6 +2209,24 @@ if (typeof globalThis !== "undefined") {
         }
       } catch (e) {}
     }
+    return _pageHasAnimOrTrans;
+  }
+
+  function _elMayHaveAnimOrTrans(el) {
+    if (_refreshPageHasAnimOrTrans() || _activeCssAnimElements.size > 0 || _cssAnimStateMap.has(el)) {
+      return true;
+    }
+    const stAttr = (el.getAttribute && el.getAttribute("style")) || "";
+    const low = typeof stAttr === "string" ? stAttr.toLowerCase() : "";
+    return low.indexOf("transition") !== -1 || low.indexOf("animation") !== -1;
+  }
+
+  function flushPendingStyleChecks() {
+    _pendingStyleCheckScheduled = false;
+    if (_pendingStyleCheckElements.size === 0) return;
+    const list = Array.from(_pendingStyleCheckElements);
+    _pendingStyleCheckElements.clear();
+    _refreshPageHasAnimOrTrans();
     for (let i = 0; i < list.length; i++) {
       const el = list[i];
       if (!el || el.nodeType !== 1) continue;
@@ -2238,7 +2253,8 @@ if (typeof globalThis !== "undefined") {
   }
 
   function ensureBeforeChangeSnapshot(el) {
-    if (!_snapshotsInitialized || !el || el.nodeType !== 1) return;
+    if (!_snapshotsInitialized || !el || el.nodeType !== 1 || el.isConnected === false) return;
+    if (!_elMayHaveAnimOrTrans(el)) return;
     const st = _cssAnimStateMap.get(el);
     if (st && st.lastStyle !== null) return;
     const prevFlag = globalThis.__capsurf_capturingBeforeChange;
@@ -2253,7 +2269,8 @@ if (typeof globalThis !== "undefined") {
   }
 
   function notifyCssStyleChange(el) {
-    if (!el || el.nodeType !== 1) return;
+    if (!el || el.nodeType !== 1 || el.isConnected === false) return;
+    if (!_elMayHaveAnimOrTrans(el)) return;
     _pendingStyleCheckElements.add(el);
     if (!_pendingStyleCheckScheduled) {
       _pendingStyleCheckScheduled = true;

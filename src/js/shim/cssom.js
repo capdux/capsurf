@@ -1160,6 +1160,9 @@
     return true;
   }
 
+  const CLIP_PATH_GBOX = new Set(["content-box", "padding-box", "border-box", "margin-box", "fill-box", "stroke-box", "view-box"]);
+  const SHAPE_OUTSIDE_GBOX = new Set(["content-box", "padding-box", "border-box", "margin-box"]);
+
   function isValidCssValue(prop, value) {
     if (typeof value !== "string") value = String(value);
     const trimmed = value.trim();
@@ -2374,9 +2377,7 @@
       const toks = splitCssTokens(trimmed);
       if (toks.length === 0 || toks.length > 2) return false;
       if (prop === "shape-outside" && toks.length === 1 && /^(?:linear-gradient|radial-gradient|conic-gradient|repeating-linear-gradient|repeating-radial-gradient|repeating-conic-gradient|image|image-set|-webkit-image-set|cross-fade)\(/i.test(toks[0])) return true;
-      const GBOX = prop === "clip-path"
-        ? new Set(["content-box", "padding-box", "border-box", "margin-box", "fill-box", "stroke-box", "view-box"])
-        : new Set(["content-box", "padding-box", "border-box", "margin-box"]);
+      const GBOX = prop === "clip-path" ? CLIP_PATH_GBOX : SHAPE_OUTSIDE_GBOX;
       let hasShape = false, hasBox = false;
       for (let i = 0; i < toks.length; i++) {
         const tl = toks[i].toLowerCase();
@@ -9803,7 +9804,7 @@
   CSSStyleDeclaration.prototype.item = function (index) { return ""; };
   CSSStyleDeclaration.prototype.getPropertyValue = function (property) {
     const fn = _inlineStyleLookup.get(this);
-    return typeof fn === "function" ? fn(property) : "";
+    return typeof fn === "function" ? fn.call(this, property) : "";
   };
   CSSStyleDeclaration.prototype.getPropertyPriority = function (property) { return ""; };
   CSSStyleDeclaration.prototype.setProperty = function (property, value, priority) {};
@@ -15550,8 +15551,13 @@
     if (rn && rn.nodeType === 11 && rn.host) return null;
     const doc = element.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
     if (!doc || typeof doc.querySelectorAll !== "function") return null;
+    const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
+    if (doc._noLinkCacheEpoch === curDomEpoch) return null;
     const links = doc.querySelectorAll("link");
-    if (!links || links.length === 0) return null;
+    if (!links || links.length === 0) {
+      doc._noLinkCacheEpoch = curDomEpoch;
+      return null;
+    }
     let overrides = null;
     for (let i = 0; i < links.length; i++) {
       const link = links[i];
@@ -15706,8 +15712,9 @@
                 if (k === "shape-outside" || k === "clip-path" || k === "offset-path") {
                   val = val.replace(/\bpath\(\s*'([^']*)'\s*\)/gi, 'path("$1")');
                 }
-                if (!k.startsWith("--")) {
-                  val = normalizePropColors(k, val, receiver.color);
+                if (!k.startsWith("--") && k !== "shape-outside" && k !== "clip-path" && k !== "offset-path") {
+                  const needsCurCol = k === "color" || k.endsWith("-color") || /\bcurrentcolor\b|\bfrom\s+|contrast-color\(/i.test(val);
+                  val = normalizePropColors(k, val, needsCurCol ? receiver.color : undefined);
                 }
               }
               return val || "";

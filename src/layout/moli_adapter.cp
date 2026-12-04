@@ -39,10 +39,12 @@ import {
     LayoutBoxNode,
     LayoutRect,
     NULL_DOM_NODE,
+    NULL_BOX,
 } from "./layout_model.cp";
 import {
     computeMoliLayoutWithGridTracks,
     MoliGridItemPlacement,
+    MoliCalcDim,
     MoliGridUsedTracks,
     MoliIntrinsicKind,
     MoliAlignKind,
@@ -357,6 +359,31 @@ fn ma_mapIntrinsicKind(l: LengthPercentageOrAuto): MoliIntrinsicKind {
     }
 }
 
+fn ma_extractCalcDim(
+    l: LengthPercentageOrAuto,
+    font_px: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+): MoliCalcDim {
+    if (l.is_auto || l.is_none || l.isIntrinsic() || !l.is_calc) {
+        return MoliCalcDim{};
+    }
+    const px0 = l.resolvePx(0.0, font_px, 16.0, viewport_w, viewport_h);
+    const px100 = l.resolvePx(100.0, font_px, 16.0, viewport_w, viewport_h);
+    if (!std.math.isFinite(px0) || !std.math.isFinite(px100)) {
+        return MoliCalcDim{};
+    }
+    const pct_ratio = (px100 - px0) / 100.0;
+    if (pct_ratio == 0.0) {
+        return MoliCalcDim{};
+    }
+    return MoliCalcDim{
+        has_calc: true,
+        px: px0,
+        pct_ratio: pct_ratio,
+    };
+}
+
 fn ma_mapDimValue(
     l: LengthPercentageOrAuto,
     font_px: f32,
@@ -376,6 +403,15 @@ fn ma_mapDimValue(
     const px = l.resolvePx(0.0, font_px, 16.0, viewport_w, viewport_h);
     if (!std.math.isFinite(px)) {
         return stylo.DimValue.autoVal();
+    }
+    if (l.is_calc) {
+        const px100 = l.resolvePx(100.0, font_px, 16.0, viewport_w, viewport_h);
+        if (std.math.isFinite(px100)) {
+            const pct_ratio = (px100 - px) / 100.0;
+            if (px == 0.0 && pct_ratio != 0.0) {
+                return stylo.DimValue.percent(pct_ratio * 100.0);
+            }
+        }
     }
     return stylo.DimValue.px(px);
 }
@@ -713,6 +749,12 @@ pub fn computeMoliProjectedBoxes(
             before_content: if (styles[si].has_before_content && styles[si].before_content_len > 0) styles[si].getBeforeContent() else "",
             after_content: if (styles[si].has_after_content && styles[si].after_content_len > 0) styles[si].getAfterContent() else "",
             is_ahem: cs.hasFontFamily("ahem"),
+            width_calc: ma_extractCalcDim(cs.width, font_px, eff_vw, eff_vh),
+            height_calc: ma_extractCalcDim(cs.height, font_px, eff_vw, eff_vh),
+            min_width_calc: ma_extractCalcDim(cs.min_width, font_px, eff_vw, eff_vh),
+            max_width_calc: ma_extractCalcDim(cs.max_width, font_px, eff_vw, eff_vh),
+            min_height_calc: ma_extractCalcDim(cs.min_height, font_px, eff_vw, eff_vh),
+            max_height_calc: ma_extractCalcDim(cs.max_height, font_px, eff_vw, eff_vh),
         };
     }
 
@@ -746,10 +788,53 @@ pub fn computeMoliProjectedBoxes(
         })?;
     }
 
+    const box_count = moli_tree.boxes.items.len;
+    let acc_tx = allocator.alloc(f32, box_count)?;
+    defer allocator.free(acc_tx);
+    let acc_ty = allocator.alloc(f32, box_count)?;
+    defer allocator.free(acc_ty);
+
     let bi: usize = 0;
-    while (bi < moli_tree.boxes.items.len) : (bi += 1) {
+    while (bi < box_count) : (bi += 1) {
         const node: LayoutBoxNode = moli_tree.boxes.items[bi];
+        let total_tx: f32 = 0.0;
+        let total_ty: f32 = 0.0;
+        if (node.parent != NULL_BOX) {
+            const p_idx: usize = @as(usize, node.parent);
+            if (p_idx < bi) {
+                total_tx = acc_tx[p_idx];
+                total_ty = acc_ty[p_idx];
+            }
+        }
+
         const nid: NodeId = node.dom_node;
+        const rect: LayoutRect = node.border_box;
+        if (nid != NULL_NODE && nid != NULL_DOM_NODE && @as(usize, nid) < styles.len) {
+            const cs = &styles[@as(usize, nid)];
+            const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
+            if (!cs.transform_tx.is_auto && !cs.transform_tx.is_none) {
+                const ltx = cs.transform_tx.resolvePx(rect.width, font_px, 16.0, eff_vw, eff_vh);
+                if (std.math.isFinite(ltx)) {
+                    total_tx += ltx;
+                }
+            }
+            if (!cs.transform_ty.is_auto && !cs.transform_ty.is_none) {
+                const lty = cs.transform_ty.resolvePx(rect.height, font_px, 16.0, eff_vw, eff_vh);
+                if (std.math.isFinite(lty)) {
+                    total_ty += lty;
+                }
+            }
+        } else if (node.has_transform) {
+            if (std.math.isFinite(node.transform_matrix[4])) {
+                total_tx += node.transform_matrix[4];
+            }
+            if (std.math.isFinite(node.transform_matrix[5])) {
+                total_ty += node.transform_matrix[5];
+            }
+        }
+        acc_tx[bi] = total_tx;
+        acc_ty[bi] = total_ty;
+
         if (nid == NULL_NODE || nid == NULL_DOM_NODE) {
             continue;
         }
@@ -757,13 +842,12 @@ pub fn computeMoliProjectedBoxes(
         if (idx >= node_count) {
             continue;
         }
-        const rect: LayoutRect = node.border_box;
         const has_zi: bool = if (idx < styles.len) styles[idx].has_z_index else (node.z_index != 0);
         const gt: MoliGridUsedTracks = if (idx < grid_tracks_out.len) grid_tracks_out[idx] else MoliGridUsedTracks{};
         out.items[idx] = MoliProjectedBox{
             node_id: nid,
-            x: ma_sanitizeCoord(rect.x),
-            y: ma_sanitizeCoord(rect.y),
+            x: ma_sanitizeCoord(rect.x + total_tx),
+            y: ma_sanitizeCoord(rect.y + total_ty),
             width: ma_sanitizeCoord(if (rect.width > 0.0) rect.width else 0.0),
             height: ma_sanitizeCoord(if (rect.height > 0.0) rect.height else 0.0),
             visible: node.visible && rect.visible,

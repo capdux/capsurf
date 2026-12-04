@@ -11360,6 +11360,329 @@ function installWindow(global) {
     }).join(", ");
   }
 
+  function makeEvalLinLenPctTok(fontSize, chUnitText, exUnitText) {
+    return function (tok) {
+      const tl = tok.toLowerCase();
+      if (/^[+-]?0(?:\.0+)?$/.test(tl)) return "0px";
+      if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)%$/.test(tl)) return tl;
+      if (tl.indexOf("%") === -1) {
+        const rep = tl
+          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ch\b/gi, (_, n) => String(Number(n) * chUnitText) + "px")
+          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ex\b/gi, (_, n) => String(Number(n) * exUnitText) + "px");
+        const px = evalCssLengthExpr(rep, 0, fontSize);
+        if (px !== null) return formatCssPx(px);
+      } else if (/^calc\(/i.test(tl)) {
+        const inner = tl.slice(5, -1).trim();
+        const evalLin = (pctV, pxV) => {
+          const e = inner
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))%/g, (_, n) => String(Number(n) * pctV))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))em\b/gi, (_, n) => String(Number(n) * fontSize * pxV))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ch\b/gi, (_, n) => String(Number(n) * chUnitText * pxV))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ex\b/gi, (_, n) => String(Number(n) * exUnitText * pxV))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))px\b/gi, (_, n) => String(Number(n) * pxV));
+          if (/^[\d+\-*/().\s]+$/.test(e)) {
+            try {
+              const v = Function("return (" + e + ")")();
+              if (typeof v === "number" && isFinite(v)) return v;
+            } catch (_) {}
+          }
+          return null;
+        };
+        const pxC = evalLin(0, 1);
+        const pctC = evalLin(1, 0);
+        if (pxC !== null && pctC !== null) {
+          const pR = Number(pctC.toFixed(6));
+          const xR = Number(pxC.toFixed(6));
+          if (xR === 0) return String(pR) + "%";
+          if (pR === 0) return tl.indexOf("%") !== -1 ? ("calc(0%" + (xR < 0 ? " - " + formatCssPx(-xR) : " + " + formatCssPx(xR)) + ")") : formatCssPx(xR);
+          return "calc(" + String(pR) + "%" + (xR < 0 ? " - " + formatCssPx(-xR) : " + " + formatCssPx(xR)) + ")";
+        }
+      }
+      return tl;
+    };
+  }
+
+  function evalBasicShapeComputedWithCtx(shapeInput, element, fontSize, chUnitText, exUnitText, evalLinLenPctTok, evalSignFn) {
+    const fm = /^(inset|circle|ellipse|polygon|shape|rect|xywh|path)\(/i.exec(shapeInput);
+    if (!fm) return { res: shapeInput, tail: "" };
+    const fn = fm[1].toLowerCase();
+    let d = 1, i = fm[0].length, q = "";
+    for (; i < shapeInput.length && d > 0; i++) {
+      const ch = shapeInput[i];
+      if (q) { if (ch === "\\" && i + 1 < shapeInput.length) i++; else if (ch === q) q = ""; continue; }
+      if (ch === '"' || ch === "'") { q = ch; continue; }
+      if (ch === "(") d++; else if (ch === ")") d--;
+    }
+    if (d !== 0) return { res: shapeInput, tail: "" };
+    const inner = shapeInput.slice(fm[0].length, i - 1).trim();
+    const tail = shapeInput.slice(i).trim();
+    const splitWs = (s) => {
+      const out = []; let cur = "", pd = 0;
+      for (let k = 0; k < s.length; k++) {
+        const c = s[k];
+        if (c === "(") pd++; else if (c === ")" && pd > 0) pd--;
+        if (pd === 0 && /\s/.test(c)) { if (cur) { out.push(cur); cur = ""; } }
+        else cur += c;
+      }
+      if (cur) out.push(cur);
+      return out;
+    };
+    const evalTok = (t) => {
+      if (/^[+-]?(?:\d|\.)/.test(t) || /^(?:calc|min|max|clamp)\(/i.test(t)) {
+        let expr = t;
+        if (/sibling-index\(\)/i.test(expr)) {
+          let si = 1;
+          const pe = element && element.parentElement;
+          if (pe && pe.children) {
+            for (let k = 0; k < pe.children.length; k++) {
+              if (pe.children[k] === element) { si = k + 1; break; }
+            }
+          }
+          expr = expr.replace(/sibling-index\(\)/gi, String(si));
+        }
+        if (/sign\(/i.test(expr) && evalSignFn) expr = evalSignFn(expr, element);
+        if (expr.indexOf("%") === -1) {
+          const rep = expr.toLowerCase()
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ch\b/gi, (_, n) => String(Number(n) * chUnitText) + "px")
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ex\b/gi, (_, n) => String(Number(n) * exUnitText) + "px");
+          const px = evalCssLengthExpr(rep, 0, fontSize);
+          if (px !== null && isFinite(px)) {
+            return (Math.abs(px) < 1e-9 ? "0" : String(Number(px.toPrecision(6)))) + "px";
+          }
+        }
+        return evalLinLenPctTok(expr);
+      }
+      return t;
+    };
+    const clamp0 = (t) => (/^-\d/.test(t)) ? "0px" : t;
+    const collapse4 = (arr) => {
+      let p = arr.slice();
+      if (p.length === 4 && p[1] === p[3]) p = p.slice(0, 3);
+      if (p.length === 3 && p[0] === p[2]) p = p.slice(0, 2);
+      if (p.length === 2 && p[0] === p[1]) p = p.slice(0, 1);
+      return p;
+    };
+    const parsePctPx = (evStr) => {
+      const ev = String(evStr || "").trim();
+      const mP = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))%$/.exec(ev);
+      if (mP) return { pct: Number(mP[1]), px: 0 };
+      const mX = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(ev);
+      if (mX) return { pct: 0, px: Number(mX[1]) };
+      const mC = /^calc\(\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))%\s*([+-])\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))px\s*\)$/i.exec(ev);
+      if (mC) return { pct: Number(mC[1]), px: (mC[2] === "-" ? -1 : 1) * Number(mC[3]) };
+      return null;
+    };
+    const sub100Sum = (ev1, ev2) => {
+      const a = parsePctPx(ev1), b = ev2 ? parsePctPx(ev2) : { pct: 0, px: 0 };
+      if (a && b) {
+        const pRem = Math.round((100 - a.pct - b.pct) * 1e6) / 1e6;
+        const xRem = Math.round((-a.px - b.px) * 1e6) / 1e6;
+        if (xRem === 0) return pRem + "%";
+        return "calc(" + pRem + "% " + (xRem < 0 ? "- " + (-xRem) : "+ " + xRem) + "px)";
+      }
+      return ev2 ? ("calc(100% - (" + ev1 + " + " + ev2 + "))") : ("calc(100% - (" + ev1 + "))");
+    };
+    const resolvePos = (pt) => {
+      const isX = (w) => w === "left" || w === "right";
+      const isY = (w) => w === "top" || w === "bottom";
+      const isKw = (w) => isX(w) || isY(w) || w === "center";
+      const axisVal = (kw, off) => {
+        if (!off) {
+          if (kw === "left" || kw === "top") return "0%";
+          if (kw === "center") return "50%";
+          if (kw === "right" || kw === "bottom") return "100%";
+          return evalTok(kw);
+        }
+        const ev = evalTok(off);
+        if (kw === "right" || kw === "bottom") return sub100Sum(ev, null);
+        return ev;
+      };
+      if (pt.length === 1) {
+        const t0 = pt[0].toLowerCase();
+        return isY(t0) ? ("50% " + axisVal(t0, null)) : (axisVal(t0, null) + " 50%");
+      }
+      if (pt.length === 2) {
+        const a = pt[0].toLowerCase(), b = pt[1].toLowerCase();
+        if (isY(a) && (isX(b) || b === "center")) return axisVal(b, null) + " " + axisVal(a, null);
+        return axisVal(a, null) + " " + axisVal(b, null);
+      }
+      let xKw = "center", xOff = null, yKw = "center", yOff = null;
+      for (let idx = 0; idx < pt.length; idx++) {
+        const w = pt[idx].toLowerCase();
+        const nxt = idx + 1 < pt.length ? pt[idx + 1] : null;
+        const nxtIsOff = nxt !== null && !isKw(nxt.toLowerCase());
+        if (isX(w)) {
+          xKw = w;
+          if (nxtIsOff) { xOff = nxt; idx++; }
+        } else if (isY(w)) {
+          yKw = w;
+          if (nxtIsOff) { yOff = nxt; idx++; }
+        } else if (w === "center") {
+          if (idx === 0) xKw = "center";
+          else yKw = "center";
+        }
+      }
+      return axisVal(xKw, xOff) + " " + axisVal(yKw, yOff);
+    };
+    let res = shapeInput;
+    if (fn === "circle" || fn === "ellipse") {
+      const toks = splitWs(inner);
+      const atI = toks.findIndex((t) => t.toLowerCase() === "at");
+      const pre = (atI === -1 ? toks : toks.slice(0, atI)).map((t) => clamp0(evalTok(t)));
+      let posStr = "";
+      if (atI !== -1 && atI + 1 < toks.length) {
+        posStr = resolvePos(toks.slice(atI + 1));
+      }
+      const preStr = pre.join(" ");
+      res = fn + "(" + (posStr ? (preStr ? preStr + " at " + posStr : "at " + posStr) : preStr) + ")";
+    } else if (fn === "inset") {
+      const toks = splitWs(inner);
+      const rI = toks.findIndex((t) => t.toLowerCase() === "round");
+      const preRaw = (rI === -1 ? toks : toks.slice(0, rI)).map((t) => /^calc\(\s*0%\s*[+-]\s*[\d.]+px\s*\)$/i.test(t) ? t : evalTok(t));
+      const pre = collapse4(preRaw);
+      let postStr = "";
+      if (rI !== -1) {
+        const rToks = toks.slice(rI + 1).map((t) => t === "/" ? "/" : clamp0(evalTok(t)));
+        if (!rToks.every((t) => t === "0px" || t === "0%" || t === "/")) {
+          const sl = rToks.indexOf("/");
+          if (sl === -1) {
+            postStr = " round " + collapse4(rToks).join(" ");
+          } else {
+            const rx = collapse4(rToks.slice(0, sl)).join(" ");
+            const ry = collapse4(rToks.slice(sl + 1)).join(" ");
+            postStr = " round " + (rx === ry ? rx : (rx + " / " + ry));
+          }
+        }
+      }
+      res = "inset(" + pre.join(" ") + postStr + ")";
+    } else if (fn === "rect" || fn === "xywh") {
+      const toks = splitWs(inner);
+      const rI = toks.findIndex((t) => t.toLowerCase() === "round");
+      const raw4 = rI === -1 ? toks : toks.slice(0, rI);
+      let tVal, rVal, bVal, lVal;
+      if (fn === "rect" && raw4.length >= 4) {
+        tVal = raw4[0].toLowerCase() === "auto" ? "0%" : evalTok(raw4[0]);
+        rVal = raw4[1].toLowerCase() === "auto" ? "0%" : sub100Sum(evalTok(raw4[1]), null);
+        bVal = raw4[2].toLowerCase() === "auto" ? "0%" : sub100Sum(evalTok(raw4[2]), null);
+        lVal = raw4[3].toLowerCase() === "auto" ? "0%" : evalTok(raw4[3]);
+      } else if (fn === "xywh" && raw4.length >= 4) {
+        const xEv = evalTok(raw4[0]), yEv = evalTok(raw4[1]);
+        const wEv = evalTok(raw4[2]), hEv = evalTok(raw4[3]);
+        lVal = xEv;
+        tVal = yEv;
+        rVal = sub100Sum(xEv, wEv);
+        bVal = sub100Sum(yEv, hEv);
+      } else {
+        tVal = "0%"; rVal = "0%"; bVal = "0%"; lVal = "0%";
+      }
+      const sides = collapse4([tVal, rVal, bVal, lVal]);
+      let postStr = "";
+      if (rI !== -1) {
+        const rToks = toks.slice(rI + 1).map((t) => t === "/" ? "/" : clamp0(evalTok(t)));
+        if (!rToks.every((t) => t === "0px" || t === "0%" || t === "/")) {
+          postStr = " round " + rToks.join(" ");
+        }
+      }
+      res = "inset(" + sides.join(" ") + postStr + ")";
+    } else if (fn === "path") {
+      const commaI = inner.indexOf(",");
+      let fr = "", strTok = inner;
+      if (commaI !== -1 && /^(?:nonzero|evenodd)$/i.test(inner.slice(0, commaI).trim())) {
+        fr = inner.slice(0, commaI).trim().toLowerCase();
+        strTok = inner.slice(commaI + 1).trim();
+      }
+      const rawD = strTok.replace(/^['"]|['"]$/g, "").trim();
+      const toks = rawD.match(/[MmLlHhVvCcSsQqTtAaZz]|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/g) || [];
+      let ti = 0, cmd = "";
+      let cx = 0, cy = 0, sx = 0, sy = 0;
+      const out = [], fmtN = (n) => String(Number(n.toFixed(6)));
+      const nextN = () => Number(toks[ti++]);
+      const isNum = () => ti < toks.length && !/^[A-Za-z]$/.test(toks[ti]);
+      while (ti < toks.length) {
+        if (/^[A-Za-z]$/.test(toks[ti])) cmd = toks[ti++];
+        const up = cmd.toUpperCase(), rel = cmd !== up;
+        if (up === "Z") { cx = sx; cy = sy; out.push("Z"); cmd = ""; continue; }
+        if (!isNum()) break;
+        if (up === "M") {
+          let first = true;
+          while (isNum()) {
+            const x = nextN(), y = nextN();
+            cx = rel ? cx + x : x;
+            cy = rel ? cy + y : y;
+            if (first) { sx = cx; sy = cy; out.push("M", fmtN(cx), fmtN(cy)); first = false; cmd = rel ? "l" : "L"; }
+            else out.push("L", fmtN(cx), fmtN(cy));
+          }
+        } else if (up === "L" || up === "T") {
+          while (isNum()) {
+            const x = nextN(), y = nextN();
+            cx = rel ? cx + x : x;
+            cy = rel ? cy + y : y;
+            out.push(up, fmtN(cx), fmtN(cy));
+          }
+        } else if (up === "H") {
+          while (isNum()) {
+            const x = nextN();
+            cx = rel ? cx + x : x;
+            out.push("H", fmtN(cx));
+          }
+        } else if (up === "V") {
+          while (isNum()) {
+            const y = nextN();
+            cy = rel ? cy + y : y;
+            out.push("V", fmtN(cy));
+          }
+        } else if (up === "C") {
+          while (isNum()) {
+            const x1 = nextN(), y1 = nextN(), x2 = nextN(), y2 = nextN(), x = nextN(), y = nextN();
+            const ax1 = rel ? cx + x1 : x1, ay1 = rel ? cy + y1 : y1;
+            const ax2 = rel ? cx + x2 : x2, ay2 = rel ? cy + y2 : y2;
+            cx = rel ? cx + x : x; cy = rel ? cy + y : y;
+            out.push("C", fmtN(ax1), fmtN(ay1), fmtN(ax2), fmtN(ay2), fmtN(cx), fmtN(cy));
+          }
+        } else if (up === "S" || up === "Q") {
+          while (isNum()) {
+            const x1 = nextN(), y1 = nextN(), x = nextN(), y = nextN();
+            const ax1 = rel ? cx + x1 : x1, ay1 = rel ? cy + y1 : y1;
+            cx = rel ? cx + x : x; cy = rel ? cy + y : y;
+            out.push(up, fmtN(ax1), fmtN(ay1), fmtN(cx), fmtN(cy));
+          }
+        } else if (up === "A") {
+          while (isNum()) {
+            const rx = nextN(), ry = nextN(), rot = nextN(), large = nextN(), sweep = nextN(), x = nextN(), y = nextN();
+            cx = rel ? cx + x : x; cy = rel ? cy + y : y;
+            out.push("A", fmtN(rx), fmtN(ry), fmtN(rot), fmtN(large), fmtN(sweep), fmtN(cx), fmtN(cy));
+          }
+        } else break;
+      }
+      res = "path(" + (fr === "evenodd" ? "evenodd, " : "") + '"' + out.join(" ") + '")';
+    } else {
+      const segs = []; let cur = "", pd = 0;
+      for (let k = 0; k < inner.length; k++) {
+        const c = inner[k];
+        if (c === "(") pd++; else if (c === ")" && pd > 0) pd--;
+        if (pd === 0 && c === ",") { segs.push(cur.trim()); cur = ""; }
+        else cur += c;
+      }
+      if (cur.trim()) segs.push(cur.trim());
+      const outSegs = segs.map((seg) => splitWs(seg).map((tk) => {
+        if (fn === "shape") {
+          const tl = tk.toLowerCase();
+          if (tl === "left" || tl === "top" || tl === "x-start" || tl === "y-start") return "0%";
+          if (tl === "center") return "50%";
+          if (tl === "right" || tl === "bottom" || tl === "x-end" || tl === "y-end") return "100%";
+          if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|rad|grad|turn)$/i.test(tl)) {
+            const deg = evalCssAngleDeg(tl);
+            if (deg !== null && isFinite(deg)) return String(Number(deg.toFixed(6))) + "deg";
+          }
+        }
+        return evalTok(tk);
+      }).join(" "));
+      if (fn === "polygon" && outSegs.length > 1 && outSegs[0] === "round 0px") outSegs.shift();
+      res = fn + "(" + outSegs.join(", ") + ")";
+    }
+    return { res, tail };
+  }
+
   function applyUsedValuesToComputedMap(element, computedMap, normalizedPseudo) {
     const prevActiveEl = _activeComputedEl;
     _activeComputedEl = element;
@@ -12280,6 +12603,18 @@ function installWindow(global) {
           }
         }
       }
+      const noboxInsetProps = [
+        "top", "right", "bottom", "left",
+        "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end"
+      ];
+      for (let ii = 0; ii < noboxInsetProps.length; ii++) {
+        const ik = noboxInsetProps[ii];
+        const iv = computedMap.get(ik);
+        if (iv && iv !== "auto" && iv.indexOf("%") === -1) {
+          const px = evalCssLengthExpr(iv, 0, fontSize);
+          if (px !== null && isFinite(px)) computedMap.set(ik, formatCssPx(px));
+        }
+      }
       resolveContentGradients();
       return;
     }
@@ -13054,7 +13389,7 @@ function installWindow(global) {
         const evalInitTok = (tk, isInt) => {
           if (/^(?:calc|min|max|clamp|sign)\(/i.test(tk)) {
             let expr = tk;
-            if (/sign\(/i.test(expr)) expr = evalSignCalls(expr, element);
+            if (/sign\(/i.test(expr) && evalSignFn) expr = evalSignFn(expr, element);
             const inner = expr.slice(expr.indexOf("(") + 1, -1).trim();
             if (/^[+\-*/().\s\d]+$/.test(inner)) {
               try {
@@ -14007,45 +14342,7 @@ function installWindow(global) {
     const isAhemText = /ahem/i.test(computedMap.get("font-family") || computedMap.get("font") || "");
     const chUnitText = isAhemText ? fontSize : ((typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_w === "number" && globalThis.__capsurf_tty_cell_w > 0) ? globalThis.__capsurf_tty_cell_w : 8);
     const exUnitText = isAhemText ? (fontSize * 0.8) : (fontSize * 0.5);
-    const evalLinLenPctTok = (tok) => {
-      const tl = tok.toLowerCase();
-      if (/^[+-]?0(?:\.0+)?$/.test(tl)) return "0px";
-      if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)%$/.test(tl)) return tl;
-      if (tl.indexOf("%") === -1) {
-        const rep = tl
-          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ch\b/gi, (_, n) => String(Number(n) * chUnitText) + "px")
-          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ex\b/gi, (_, n) => String(Number(n) * exUnitText) + "px");
-        const px = evalCssLengthExpr(rep, 0, fontSize);
-        if (px !== null) return formatCssPx(px);
-      } else if (/^calc\(/i.test(tl)) {
-        const inner = tl.slice(5, -1).trim();
-        const evalLin = (pctV, pxV) => {
-          const e = inner
-            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))%/g, (_, n) => String(Number(n) * pctV))
-            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))em\b/gi, (_, n) => String(Number(n) * fontSize * pxV))
-            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ch\b/gi, (_, n) => String(Number(n) * chUnitText * pxV))
-            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ex\b/gi, (_, n) => String(Number(n) * exUnitText * pxV))
-            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))px\b/gi, (_, n) => String(Number(n) * pxV));
-          if (/^[\d+\-*/().\s]+$/.test(e)) {
-            try {
-              const v = Function("return (" + e + ")")();
-              if (typeof v === "number" && isFinite(v)) return v;
-            } catch (_) {}
-          }
-          return null;
-        };
-        const pxC = evalLin(0, 1);
-        const pctC = evalLin(1, 0);
-        if (pxC !== null && pctC !== null) {
-          const pR = Number(pctC.toFixed(6));
-          const xR = Number(pxC.toFixed(6));
-          if (xR === 0) return String(pR) + "%";
-          if (pR === 0) return tl.indexOf("%") !== -1 ? ("calc(0%" + (xR < 0 ? " - " + formatCssPx(-xR) : " + " + formatCssPx(xR)) + ")") : formatCssPx(xR);
-          return "calc(" + String(pR) + "%" + (xR < 0 ? " - " + formatCssPx(-xR) : " + " + formatCssPx(xR)) + ")";
-        }
-      }
-      return tl;
-    };
+    const evalLinLenPctTok = makeEvalLinLenPctTok(fontSize, chUnitText, exUnitText);
     const tdiRaw = (computedMap.get("text-decoration-inset") || "").trim();
     if (tdiRaw && tdiRaw.toLowerCase() !== "auto") {
       const tdiParts = [];
@@ -15239,278 +15536,7 @@ function installWindow(global) {
       computedMap.set("cursor", cParts.map((p) => /^(?:linear-gradient|radial-gradient|conic-gradient)\(/i.test(p) ? evalGradientComputed(p) : p).join(", "));
     }
     resolveContentGradients();
-    const evalBasicShapeComputed = (shapeInput) => {
-      const fm = /^(inset|circle|ellipse|polygon|shape|rect|xywh|path)\(/i.exec(shapeInput);
-      if (!fm) return { res: shapeInput, tail: "" };
-      const fn = fm[1].toLowerCase();
-      let d = 1, i = fm[0].length, q = "";
-      for (; i < shapeInput.length && d > 0; i++) {
-        const ch = shapeInput[i];
-        if (q) { if (ch === "\\" && i + 1 < shapeInput.length) i++; else if (ch === q) q = ""; continue; }
-        if (ch === '"' || ch === "'") { q = ch; continue; }
-        if (ch === "(") d++; else if (ch === ")") d--;
-      }
-      if (d !== 0) return { res: shapeInput, tail: "" };
-      const inner = shapeInput.slice(fm[0].length, i - 1).trim();
-      const tail = shapeInput.slice(i).trim();
-      const splitWs = (s) => {
-        const out = []; let cur = "", pd = 0;
-        for (let k = 0; k < s.length; k++) {
-          const c = s[k];
-          if (c === "(") pd++; else if (c === ")" && pd > 0) pd--;
-          if (pd === 0 && /\s/.test(c)) { if (cur) { out.push(cur); cur = ""; } }
-          else cur += c;
-        }
-        if (cur) out.push(cur);
-        return out;
-      };
-      const evalTok = (t) => {
-        if (/^[+-]?(?:\d|\.)/.test(t) || /^(?:calc|min|max|clamp)\(/i.test(t)) {
-          let expr = t;
-          if (/sibling-index\(\)/i.test(expr)) {
-            let si = 1;
-            const pe = element && element.parentElement;
-            if (pe && pe.children) {
-              for (let k = 0; k < pe.children.length; k++) {
-                if (pe.children[k] === element) { si = k + 1; break; }
-              }
-            }
-            expr = expr.replace(/sibling-index\(\)/gi, String(si));
-          }
-          if (/sign\(/i.test(expr)) expr = evalSignCalls(expr, element);
-          if (expr.indexOf("%") === -1) {
-            const rep = expr.toLowerCase()
-              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ch\b/gi, (_, n) => String(Number(n) * chUnitText) + "px")
-              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ex\b/gi, (_, n) => String(Number(n) * exUnitText) + "px");
-            const px = evalCssLengthExpr(rep, 0, fontSize);
-            if (px !== null && isFinite(px)) {
-              return (Math.abs(px) < 1e-9 ? "0" : String(Number(px.toPrecision(6)))) + "px";
-            }
-          }
-          return evalLinLenPctTok(expr);
-        }
-        return t;
-      };
-      const clamp0 = (t) => (/^-\d/.test(t)) ? "0px" : t;
-      const parsePctPx = (evStr) => {
-        const ev = String(evStr || "").trim();
-        const mP = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))%$/.exec(ev);
-        if (mP) return { pct: Number(mP[1]), px: 0 };
-        const mX = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(ev);
-        if (mX) return { pct: 0, px: Number(mX[1]) };
-        const mC = /^calc\(\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))%\s*([+-])\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))px\s*\)$/i.exec(ev);
-        if (mC) return { pct: Number(mC[1]), px: (mC[2] === "-" ? -1 : 1) * Number(mC[3]) };
-        return null;
-      };
-      const sub100Sum = (ev1, ev2) => {
-        const a = parsePctPx(ev1), b = ev2 ? parsePctPx(ev2) : { pct: 0, px: 0 };
-        if (a && b) {
-          const pRem = Math.round((100 - a.pct - b.pct) * 1e6) / 1e6;
-          const xRem = Math.round((-a.px - b.px) * 1e6) / 1e6;
-          if (xRem === 0) return pRem + "%";
-          return "calc(" + pRem + "% " + (xRem < 0 ? "- " + (-xRem) : "+ " + xRem) + "px)";
-        }
-        return ev2 ? ("calc(100% - (" + ev1 + " + " + ev2 + "))") : ("calc(100% - (" + ev1 + "))");
-      };
-      const resolvePos = (pt) => {
-        const isX = (w) => w === "left" || w === "right";
-        const isY = (w) => w === "top" || w === "bottom";
-        const isKw = (w) => isX(w) || isY(w) || w === "center";
-        const axisVal = (kw, off) => {
-          if (!off) {
-            if (kw === "left" || kw === "top") return "0%";
-            if (kw === "center") return "50%";
-            if (kw === "right" || kw === "bottom") return "100%";
-            return evalTok(kw);
-          }
-          const ev = evalTok(off);
-          if (kw === "right" || kw === "bottom") return sub100Sum(ev, null);
-          return ev;
-        };
-        if (pt.length === 1) {
-          const t0 = pt[0].toLowerCase();
-          return isY(t0) ? ("50% " + axisVal(t0, null)) : (axisVal(t0, null) + " 50%");
-        }
-        if (pt.length === 2) {
-          const a = pt[0].toLowerCase(), b = pt[1].toLowerCase();
-          if (isY(a) && (isX(b) || b === "center")) return axisVal(b, null) + " " + axisVal(a, null);
-          return axisVal(a, null) + " " + axisVal(b, null);
-        }
-        let xKw = "center", xOff = null, yKw = "center", yOff = null;
-        for (let idx = 0; idx < pt.length; idx++) {
-          const w = pt[idx].toLowerCase();
-          const nxt = idx + 1 < pt.length ? pt[idx + 1] : null;
-          const nxtIsOff = nxt !== null && !isKw(nxt.toLowerCase());
-          if (isX(w)) {
-            xKw = w;
-            if (nxtIsOff) { xOff = nxt; idx++; }
-          } else if (isY(w)) {
-            yKw = w;
-            if (nxtIsOff) { yOff = nxt; idx++; }
-          } else if (w === "center") {
-            if (idx === 0) xKw = "center";
-            else yKw = "center";
-          }
-        }
-        return axisVal(xKw, xOff) + " " + axisVal(yKw, yOff);
-      };
-      let res = shapeInput;
-      if (fn === "circle" || fn === "ellipse") {
-        const toks = splitWs(inner);
-        const atI = toks.findIndex((t) => t.toLowerCase() === "at");
-        const pre = (atI === -1 ? toks : toks.slice(0, atI)).map((t) => clamp0(evalTok(t)));
-        let posStr = "";
-        if (atI !== -1 && atI + 1 < toks.length) {
-          posStr = resolvePos(toks.slice(atI + 1));
-        }
-        const preStr = pre.join(" ");
-        res = fn + "(" + (posStr ? (preStr ? preStr + " at " + posStr : "at " + posStr) : preStr) + ")";
-      } else if (fn === "inset") {
-        const toks = splitWs(inner);
-        const rI = toks.findIndex((t) => t.toLowerCase() === "round");
-        const pre = (rI === -1 ? toks : toks.slice(0, rI)).map((t) => /^calc\(\s*0%\s*[+-]\s*[\d.]+px\s*\)$/i.test(t) ? t : evalTok(t));
-        let postStr = "";
-        if (rI !== -1) {
-          const rToks = toks.slice(rI + 1).map((t) => t === "/" ? "/" : clamp0(evalTok(t)));
-          if (!rToks.every((t) => t === "0px" || t === "0%" || t === "/")) {
-            postStr = " round " + rToks.join(" ");
-          }
-        }
-        res = "inset(" + pre.join(" ") + postStr + ")";
-      } else if (fn === "rect" || fn === "xywh") {
-        const toks = splitWs(inner);
-        const rI = toks.findIndex((t) => t.toLowerCase() === "round");
-        const raw4 = rI === -1 ? toks : toks.slice(0, rI);
-        let tVal, rVal, bVal, lVal;
-        if (fn === "rect" && raw4.length >= 4) {
-          tVal = raw4[0].toLowerCase() === "auto" ? "0%" : evalTok(raw4[0]);
-          rVal = raw4[1].toLowerCase() === "auto" ? "0%" : sub100Sum(evalTok(raw4[1]), null);
-          bVal = raw4[2].toLowerCase() === "auto" ? "0%" : sub100Sum(evalTok(raw4[2]), null);
-          lVal = raw4[3].toLowerCase() === "auto" ? "0%" : evalTok(raw4[3]);
-        } else if (fn === "xywh" && raw4.length >= 4) {
-          const xEv = evalTok(raw4[0]), yEv = evalTok(raw4[1]);
-          const wEv = evalTok(raw4[2]), hEv = evalTok(raw4[3]);
-          lVal = xEv;
-          tVal = yEv;
-          rVal = sub100Sum(xEv, wEv);
-          bVal = sub100Sum(yEv, hEv);
-        } else {
-          tVal = "0%"; rVal = "0%"; bVal = "0%"; lVal = "0%";
-        }
-        let sides = [tVal, rVal, bVal, lVal];
-        if (rVal === lVal && tVal === bVal && tVal === rVal) {
-          sides = [tVal];
-        } else if (rVal === lVal && tVal === bVal) {
-          sides = [tVal, rVal];
-        } else if (rVal === lVal) {
-          sides = [tVal, rVal, bVal];
-        }
-        let postStr = "";
-        if (rI !== -1) {
-          const rToks = toks.slice(rI + 1).map((t) => t === "/" ? "/" : clamp0(evalTok(t)));
-          if (!rToks.every((t) => t === "0px" || t === "0%" || t === "/")) {
-            postStr = " round " + rToks.join(" ");
-          }
-        }
-        res = "inset(" + sides.join(" ") + postStr + ")";
-      } else if (fn === "path") {
-        const commaI = inner.indexOf(",");
-        let fr = "", strTok = inner;
-        if (commaI !== -1 && /^(?:nonzero|evenodd)$/i.test(inner.slice(0, commaI).trim())) {
-          fr = inner.slice(0, commaI).trim().toLowerCase();
-          strTok = inner.slice(commaI + 1).trim();
-        }
-        const rawD = strTok.replace(/^['"]|['"]$/g, "").trim();
-        const toks = rawD.match(/[MmLlHhVvCcSsQqTtAaZz]|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/g) || [];
-        let ti = 0, cmd = "";
-        let cx = 0, cy = 0, sx = 0, sy = 0;
-        const out = [], fmtN = (n) => String(Number(n.toFixed(6)));
-        const nextN = () => Number(toks[ti++]);
-        const isNum = () => ti < toks.length && !/^[A-Za-z]$/.test(toks[ti]);
-        while (ti < toks.length) {
-          if (/^[A-Za-z]$/.test(toks[ti])) cmd = toks[ti++];
-          const up = cmd.toUpperCase(), rel = cmd !== up;
-          if (up === "Z") { cx = sx; cy = sy; out.push("Z"); cmd = ""; continue; }
-          if (!isNum()) break;
-          if (up === "M") {
-            let first = true;
-            while (isNum()) {
-              const x = nextN(), y = nextN();
-              cx = rel ? cx + x : x;
-              cy = rel ? cy + y : y;
-              if (first) { sx = cx; sy = cy; out.push("M", fmtN(cx), fmtN(cy)); first = false; cmd = rel ? "l" : "L"; }
-              else out.push("L", fmtN(cx), fmtN(cy));
-            }
-          } else if (up === "L" || up === "T") {
-            while (isNum()) {
-              const x = nextN(), y = nextN();
-              cx = rel ? cx + x : x;
-              cy = rel ? cy + y : y;
-              out.push(up, fmtN(cx), fmtN(cy));
-            }
-          } else if (up === "H") {
-            while (isNum()) {
-              const x = nextN();
-              cx = rel ? cx + x : x;
-              out.push("H", fmtN(cx));
-            }
-          } else if (up === "V") {
-            while (isNum()) {
-              const y = nextN();
-              cy = rel ? cy + y : y;
-              out.push("V", fmtN(cy));
-            }
-          } else if (up === "C") {
-            while (isNum()) {
-              const x1 = nextN(), y1 = nextN(), x2 = nextN(), y2 = nextN(), x = nextN(), y = nextN();
-              const ax1 = rel ? cx + x1 : x1, ay1 = rel ? cy + y1 : y1;
-              const ax2 = rel ? cx + x2 : x2, ay2 = rel ? cy + y2 : y2;
-              cx = rel ? cx + x : x; cy = rel ? cy + y : y;
-              out.push("C", fmtN(ax1), fmtN(ay1), fmtN(ax2), fmtN(ay2), fmtN(cx), fmtN(cy));
-            }
-          } else if (up === "S" || up === "Q") {
-            while (isNum()) {
-              const x1 = nextN(), y1 = nextN(), x = nextN(), y = nextN();
-              const ax1 = rel ? cx + x1 : x1, ay1 = rel ? cy + y1 : y1;
-              cx = rel ? cx + x : x; cy = rel ? cy + y : y;
-              out.push(up, fmtN(ax1), fmtN(ay1), fmtN(cx), fmtN(cy));
-            }
-          } else if (up === "A") {
-            while (isNum()) {
-              const rx = nextN(), ry = nextN(), rot = nextN(), large = nextN(), sweep = nextN(), x = nextN(), y = nextN();
-              cx = rel ? cx + x : x; cy = rel ? cy + y : y;
-              out.push("A", fmtN(rx), fmtN(ry), fmtN(rot), fmtN(large), fmtN(sweep), fmtN(cx), fmtN(cy));
-            }
-          } else break;
-        }
-        res = "path(" + (fr === "evenodd" ? "evenodd, " : "") + '"' + out.join(" ") + '")';
-      } else {
-        const segs = []; let cur = "", pd = 0;
-        for (let k = 0; k < inner.length; k++) {
-          const c = inner[k];
-          if (c === "(") pd++; else if (c === ")" && pd > 0) pd--;
-          if (pd === 0 && c === ",") { segs.push(cur.trim()); cur = ""; }
-          else cur += c;
-        }
-        if (cur.trim()) segs.push(cur.trim());
-        const outSegs = segs.map((seg) => splitWs(seg).map((tk) => {
-          if (fn === "shape") {
-            const tl = tk.toLowerCase();
-            if (tl === "left" || tl === "top" || tl === "x-start" || tl === "y-start") return "0%";
-            if (tl === "center") return "50%";
-            if (tl === "right" || tl === "bottom" || tl === "x-end" || tl === "y-end") return "100%";
-            if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|rad|grad|turn)$/i.test(tl)) {
-              const deg = evalCssAngleDeg(tl);
-              if (deg !== null && isFinite(deg)) return String(Number(deg.toFixed(6))) + "deg";
-            }
-          }
-          return evalTok(tk);
-        }).join(" "));
-        if (fn === "polygon" && outSegs.length > 1 && outSegs[0] === "round 0px") outSegs.shift();
-        res = fn + "(" + outSegs.join(", ") + ")";
-      }
-      return { res, tail };
-    };
+    const evalBasicShapeComputed = (shapeInput) => evalBasicShapeComputedWithCtx(shapeInput, element, fontSize, chUnitText, exUnitText, evalLinLenPctTok, evalSignCalls);
     const appRaw = (computedMap.get("appearance") || "").trim().toLowerCase();
     if (appRaw === "button" || appRaw === "checkbox" || appRaw === "listbox" || appRaw === "menulist" ||
         appRaw === "meter" || appRaw === "progress-bar" || appRaw === "radio" || appRaw === "searchfield" || appRaw === "textarea") {
@@ -16103,6 +16129,37 @@ function installWindow(global) {
     "writing-mode", "z-index"
   ];
   const STANDARD_COMPUTED_LONGHAND_SET = new Set(STANDARD_COMPUTED_LONGHANDS);
+
+  function tryFastShapeOutsideComputed(element, normalizedPseudo, liveDoc, pLow) {
+    if (pLow !== "shape-outside" || normalizedPseudo || !element || element.nodeType !== 1) return null;
+    const styleNodes = getStyleNodesForElement(element);
+    if (styleNodes.length > 0) return null;
+    if (liveDoc && liveDoc.adoptedStyleSheets && liveDoc.adoptedStyleSheets.length > 0) return null;
+    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element)) return null;
+    const elInline = (element.getAttribute) ? (element.getAttribute("style") || "") : "";
+    if (/var\(|font|line-height|--/i.test(elInline)) return null;
+    let anc = element.parentElement;
+    while (anc && anc.nodeType === 1) {
+      const aStyle = anc.getAttribute ? (anc.getAttribute("style") || "") : "";
+      if (/font|line-height|--/i.test(aStyle)) return null;
+      anc = anc.parentElement;
+    }
+    const sv = (element.style && element.style.getPropertyValue) ? String(element.style.getPropertyValue("shape-outside") || "").trim() : "";
+    if (!sv || sv === "none" || sv === "initial" || sv === "unset" || sv === "revert" || sv === "revert-layer") {
+      return sv === "inherit" ? null : "none";
+    }
+    if (!/^(?:inset|circle|ellipse|polygon|shape|rect|xywh|path)\(/i.test(sv) || /sign\(|sibling-(?:index|count)\(/i.test(sv)) return null;
+    const chUnitFast = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_w === "number" && globalThis.__capsurf_tty_cell_w > 0) ? globalThis.__capsurf_tty_cell_w : 8;
+    const evalLinFast = makeEvalLinLenPctTok(16, chUnitFast, 8);
+    const prevActiveEl = _activeComputedEl;
+    _activeComputedEl = element;
+    try {
+      const ev = evalBasicShapeComputedWithCtx(sv, element, 16, chUnitFast, 8, evalLinFast);
+      return ev.res + (ev.tail ? " " + ev.tail : "");
+    } finally {
+      _activeComputedEl = prevActiveEl;
+    }
+  }
 
   function getComputedStyle(element, pseudoElt) {
     if (!element || typeof element !== "object") {
@@ -16858,9 +16915,13 @@ function installWindow(global) {
     declTarget.getPropertyValue = markNative(function (prop) {
       if (element && element.isConnected === false) return "";
       const p = String(prop).trim();
+      const pLow = p.toLowerCase();
+      if (computedMap === null) {
+        const fastShape = tryFastShapeOutsideComputed(element, normalizedPseudo, liveDoc, pLow);
+        if (fastShape !== null) return fastShape;
+      }
       const nativeVal = tryNativeComputedProp(p);
       if (nativeVal !== null) return nativeVal;
-      const pLow = p.toLowerCase();
       if (computedMap === null) {
         const fastAlign = tryFastAlignComputed(pLow);
         if (fastAlign !== null) return fastAlign;

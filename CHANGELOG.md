@@ -5572,3 +5572,7 @@
 ## [Phase 1127] clip-path 51/61 (+5) + WPT ES Module / -crash / Cross-Realm Iframe 升级 (17/17 PASS)
 - `src/css/cascade.cp`, `src/render/painter.cp`: `xywh()`/`rect()` 与 `border-box` 圆角/outline 裁剪（`/css/css-masking/clip-path/` **51/61 (141/159)**）。
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: `-crash.html` 判定、`<script type="module">` 加载器与 `<iframe name>` 全局挂载（`17/17 PASS`，`TreeWalker-cross-realm` / `insets-static` / `adoptedstylesheets-crash` 全过）。
+
+## [Phase 1128] /css/css-shapes/ 70/70 100% PASS (2,408/2,408) + cssom 104/121 + traversal 16/17 + clip-path 53/61
+- `src/js/shim/{window,animations,element/element,cssom,events/dispatch,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `shape-outside` 快路径、nobox inset 绝对化与 cross-realm `EventListener`（`/css/css-shapes/` **70/70 (2,408/2,408)**、`/css/cssom/` **104/121**、`/dom/traversal/` **16/17 (1,602/1,603)**）。
+- `src/layout/{moli_adapter,taffy_driver}.cp`: `MoliCalcDim`、`transform` 投影与 `<br>` 换行（`5/5 PASS`，`/css/css-masking/clip-path/` **53/61**）。

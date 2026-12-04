@@ -2531,6 +2531,49 @@ function installHtmlClasses(global) {
       FrameDOMParser.prototype = pageGlobal.DOMParser.prototype;
       win.DOMParser = FrameDOMParser;
     }
+    if (typeof pageGlobal.Object === "function" && (!win.Object || win.Object === pageGlobal.Object)) {
+      const FrameObject = function Object(value) {
+        const obj = (arguments.length === 0 || value === undefined || value === null)
+          ? {}
+          : pageGlobal.Object.apply(null, arguments);
+        if (obj && (typeof obj === "object" || typeof obj === "function")) {
+          if (typeof global.__capsurf_setCallbackRealm === "function" && (arguments.length === 0 || value === undefined || value === null || typeof value !== "object")) {
+            global.__capsurf_setCallbackRealm(obj, win);
+          }
+        }
+        return obj;
+      };
+      FrameObject.prototype = pageGlobal.Object.prototype;
+      const objProps = pageGlobal.Object.getOwnPropertyNames(pageGlobal.Object);
+      for (let oi = 0; oi < objProps.length; oi++) {
+        const ok = objProps[oi];
+        if (ok === "length" || ok === "name" || ok === "prototype") continue;
+        try {
+          const oDesc = pageGlobal.Object.getOwnPropertyDescriptor(pageGlobal.Object, ok);
+          if (oDesc) pageGlobal.Object.defineProperty(FrameObject, ok, oDesc);
+        } catch (_) {}
+      }
+      markNative(FrameObject, "Object");
+      win.Object = FrameObject;
+    }
+    if (typeof pageGlobal.Proxy === "function" && (!win.Proxy || win.Proxy === pageGlobal.Proxy)) {
+      const FrameProxy = function Proxy(target, handler) {
+        const p = new pageGlobal.Proxy(target, handler);
+        if (typeof global.__capsurf_setCallbackRealm === "function") {
+          global.__capsurf_setCallbackRealm(p, win);
+        }
+        return p;
+      };
+      FrameProxy.revocable = function revocable(target, handler) {
+        const res = pageGlobal.Proxy.revocable(target, handler);
+        if (res && res.proxy && typeof global.__capsurf_setCallbackRealm === "function") {
+          global.__capsurf_setCallbackRealm(res.proxy, win);
+        }
+        return res;
+      };
+      markNative(FrameProxy, "Proxy");
+      win.Proxy = FrameProxy;
+    }
     if (!Object.getOwnPropertyDescriptor(win, "isSecureContext")) {
       try {
         Object.defineProperty(win, "isSecureContext", {

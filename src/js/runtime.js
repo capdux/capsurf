@@ -2269,9 +2269,23 @@
     } catch (e) {}
   }
 
+  const callbackRealmMap = new WeakMap();
+
+  function setCallbackRealm(obj, realm) {
+    if (obj && (typeof obj === "function" || typeof obj === "object") && realm) {
+      try {
+        callbackRealmMap.set(obj, realm);
+      } catch (_) {}
+    }
+  }
+
   function getCallbackRealm(cb) {
-    if (cb && (typeof cb === "function" || typeof cb === "object") && cb.__capsurf_realm) {
-      return cb.__capsurf_realm;
+    if (cb && (typeof cb === "function" || typeof cb === "object")) {
+      const mapped = callbackRealmMap.get(cb);
+      if (mapped) return mapped;
+      try {
+        if (cb.__capsurf_realm) return cb.__capsurf_realm;
+      } catch (_) {}
     }
     return typeof window !== "undefined" ? window : global;
   }
@@ -2280,11 +2294,13 @@
     global.__capsurf_getWindowEvent = getWindowEvent;
     global.__capsurf_setWindowEvent = setWindowEvent;
     global.__capsurf_getCallbackRealm = getCallbackRealm;
+    global.__capsurf_setCallbackRealm = setCallbackRealm;
   }
   if (typeof globalThis !== "undefined") {
     globalThis.__capsurf_getWindowEvent = getWindowEvent;
     globalThis.__capsurf_setWindowEvent = setWindowEvent;
     globalThis.__capsurf_getCallbackRealm = getCallbackRealm;
+    globalThis.__capsurf_setCallbackRealm = setCallbackRealm;
   }
 
   function _invokeEventHandlerFn(target, eventType, fn, event) {
@@ -3090,9 +3106,11 @@
                     item.callback.call(entry, event);
                   } else if (item.callback && typeof item.callback === "object") {
                     const handleFn = item.callback.handleEvent;
-                    if (typeof handleFn === "function") {
-                      handleFn.call(item.callback, event);
+                    if (typeof handleFn !== "function") {
+                      const RealmTypeError = (cbRealm && typeof cbRealm.TypeError === "function") ? cbRealm.TypeError : TypeError;
+                      throw new RealmTypeError("Failed to execute 'handleEvent' on 'EventListener': The callback provided as parameter 2 is not a function.");
                     }
+                    handleFn.call(item.callback, event);
                   }
                 } catch (e) {
                   reportListenerError(e, item.callback);
@@ -3550,6 +3568,9 @@
   function notifyMutation(record) {
     if (typeof globalThis !== "undefined") {
       globalThis.__treeSeq = (globalThis.__treeSeq || 0) + 1;
+    }
+    if (activeObservers.size === 0 && !(record && record.type === "childList" && record.removedNodes && record.removedNodes.length > 0 && typeof global.__capsurf_onNodeRemovedForIterators === "function")) {
+      return;
     }
     if (record && record.type === "childList" && record.removedNodes && record.removedNodes.length > 0 && typeof global.__capsurf_onNodeRemovedForIterators === "function") {
       for (let ri = 0; ri < record.removedNodes.length; ri++) {
@@ -6457,6 +6478,9 @@
       return true;
     }
 
+    const CLIP_PATH_GBOX = new Set(["content-box", "padding-box", "border-box", "margin-box", "fill-box", "stroke-box", "view-box"]);
+    const SHAPE_OUTSIDE_GBOX = new Set(["content-box", "padding-box", "border-box", "margin-box"]);
+
     function isValidCssValue(prop, value) {
       if (typeof value !== "string") value = String(value);
       const trimmed = value.trim();
@@ -7671,9 +7695,7 @@
         const toks = splitCssTokens(trimmed);
         if (toks.length === 0 || toks.length > 2) return false;
         if (prop === "shape-outside" && toks.length === 1 && /^(?:linear-gradient|radial-gradient|conic-gradient|repeating-linear-gradient|repeating-radial-gradient|repeating-conic-gradient|image|image-set|-webkit-image-set|cross-fade)\(/i.test(toks[0])) return true;
-        const GBOX = prop === "clip-path"
-          ? new Set(["content-box", "padding-box", "border-box", "margin-box", "fill-box", "stroke-box", "view-box"])
-          : new Set(["content-box", "padding-box", "border-box", "margin-box"]);
+        const GBOX = prop === "clip-path" ? CLIP_PATH_GBOX : SHAPE_OUTSIDE_GBOX;
         let hasShape = false, hasBox = false;
         for (let i = 0; i < toks.length; i++) {
           const tl = toks[i].toLowerCase();
@@ -15100,7 +15122,7 @@
     CSSStyleDeclaration.prototype.item = function (index) { return ""; };
     CSSStyleDeclaration.prototype.getPropertyValue = function (property) {
       const fn = _inlineStyleLookup.get(this);
-      return typeof fn === "function" ? fn(property) : "";
+      return typeof fn === "function" ? fn.call(this, property) : "";
     };
     CSSStyleDeclaration.prototype.getPropertyPriority = function (property) { return ""; };
     CSSStyleDeclaration.prototype.setProperty = function (property, value, priority) {};
@@ -20847,8 +20869,13 @@
       if (rn && rn.nodeType === 11 && rn.host) return null;
       const doc = element.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
       if (!doc || typeof doc.querySelectorAll !== "function") return null;
+      const curDomEpoch = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
+      if (doc._noLinkCacheEpoch === curDomEpoch) return null;
       const links = doc.querySelectorAll("link");
-      if (!links || links.length === 0) return null;
+      if (!links || links.length === 0) {
+        doc._noLinkCacheEpoch = curDomEpoch;
+        return null;
+      }
       let overrides = null;
       for (let i = 0; i < links.length; i++) {
         const link = links[i];
@@ -21003,8 +21030,9 @@
                   if (k === "shape-outside" || k === "clip-path" || k === "offset-path") {
                     val = val.replace(/\bpath\(\s*'([^']*)'\s*\)/gi, 'path("$1")');
                   }
-                  if (!k.startsWith("--")) {
-                    val = normalizePropColors(k, val, receiver.color);
+                  if (!k.startsWith("--") && k !== "shape-outside" && k !== "clip-path" && k !== "offset-path") {
+                    const needsCurCol = k === "color" || k.endsWith("-color") || /\bcurrentcolor\b|\bfrom\s+|contrast-color\(/i.test(val);
+                    val = normalizePropColors(k, val, needsCurCol ? receiver.color : undefined);
                   }
                 }
                 return val || "";
@@ -26615,67 +26643,71 @@
     return "";
   }
 
-  function createStyleProxy(element) {
-    if (element && !element._styleAttrBaseURL) {
-      element._styleAttrBaseURL = getStyleBaseURL(element);
-    }
-    function parseStyleMap(rawOverride) {
-      const raw = rawOverride !== undefined ? rawOverride : (element.getAttribute("style") || "");
-      const baseForParse = rawOverride !== undefined ? getStyleBaseURL(element) : (element._styleAttrBaseURL || getStyleBaseURL(element));
-      const map = new Map();
-      const parts = raw.split(";");
-      for (let i = 0; i < parts.length; i++) {
-        const p = parts[i].trim();
-        if (!p) continue;
-        const colon = p.indexOf(":");
-        if (colon !== -1) {
-          const rawKey = p.slice(0, colon).trim();
-          const k = normalizeStylePropKey(rawKey);
-          if (k === "--") continue;
-          let rawV = p.slice(colon + 1);
-          let v = rawV.trim();
-          let pri = "";
-          if (/!\s*important\s*$/i.test(v)) {
-            pri = "important";
-            v = v.replace(/\s*!\s*important\s*$/i, "").trim();
+  function parseStyleMapForEl(element, rawOverride) {
+    const raw = rawOverride !== undefined ? rawOverride : (element.getAttribute("style") || "");
+    if (!raw) return new Map();
+    const baseForParse = rawOverride !== undefined ? getStyleBaseURL(element) : (element._styleAttrBaseURL || getStyleBaseURL(element));
+    const map = new Map();
+    const parts = raw.split(";");
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i].trim();
+      if (!p) continue;
+      const colon = p.indexOf(":");
+      if (colon !== -1) {
+        const rawKey = p.slice(0, colon).trim();
+        const k = normalizeStylePropKey(rawKey);
+        if (k === "--") continue;
+        let rawV = p.slice(colon + 1);
+        let v = rawV.trim();
+        let pri = "";
+        if (/!\s*important\s*$/i.test(v)) {
+          pri = "important";
+          v = v.replace(/\s*!\s*important\s*$/i, "").trim();
+        }
+        v = v.replace(/^(?:\/\*[\s\S]*?\*\/\s*)+/, "").replace(/(?:\s*\/\*[\s\S]*?\*\/)+$/, "").trim();
+        if (k.startsWith("--")) {
+          if (v === "") v = " ";
+          const cur = map.get(k);
+          if (!cur || cur.priority !== "important" || pri === "important") {
+            setEntryInStyleMap(map, k, rawKey, v, pri);
           }
-          v = v.replace(/^(?:\/\*[\s\S]*?\*\/\s*)+/, "").replace(/(?:\s*\/\*[\s\S]*?\*\/)+$/, "").trim();
-          if (k.startsWith("--")) {
-            if (v === "") v = " ";
-            const cur = map.get(k);
-            if (!cur || cur.priority !== "important" || pri === "important") {
-              setEntryInStyleMap(map, k, rawKey, v, pri);
-            }
+          continue;
+        }
+        if (v !== "") {
+          if (!k.startsWith("--") && typeof globalThis !== "undefined" &&
+              typeof globalThis.__isCssPropertySupported === "function" &&
+              !globalThis.__isCssPropertySupported(k) &&
+              !Object.prototype.hasOwnProperty.call(LEGACY_CSS_ALIASES, k)) {
             continue;
           }
-          if (v !== "") {
-            if (!k.startsWith("--") && typeof globalThis !== "undefined" &&
-                typeof globalThis.__isCssPropertySupported === "function" &&
-                !globalThis.__isCssPropertySupported(k) &&
-                !Object.prototype.hasOwnProperty.call(LEGACY_CSS_ALIASES, k)) {
-              continue;
-            }
-            if (!k.startsWith("--") && /(?:^|[^a-z0-9_-])var\(/i.test(v) && !isValidInlinePropValue(k, v)) continue;
-            if (k === "all" || k === "place-self" || k === "place-items" || k === "place-content") {
-              if (isValidInlinePropValue(k, v)) setEntryWithShorthand(map, k, rawKey, v, pri);
-            } else if (k === "border-radius" || k === "column-rule" || k === "columns" || k === "border-color" || k === "border-style" || k === "border-width" || k === "overscroll-behavior" || k === "overflow" ||
-                (v.indexOf("var(") !== -1 && (k === "margin" || k === "padding" || (typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[k])))) {
-              setEntryWithShorthand(map, k, rawKey, v, pri);
-            } else {
-              if (!k.startsWith("--") && /(?:^|[^a-z0-9_-])env\(/i.test(v) && !isValidInlinePropValue(k, v)) continue;
-              const cur = map.get(k);
-              if (!cur || cur.priority !== "important" || pri === "important") {
-                setEntryInStyleMap(map, k, k === "appearance" ? "appearance" : rawKey, v, pri);
-              }
+          if (!k.startsWith("--") && /(?:^|[^a-z0-9_-])var\(/i.test(v) && !isValidInlinePropValue(k, v)) continue;
+          if (k === "all" || k === "place-self" || k === "place-items" || k === "place-content") {
+            if (isValidInlinePropValue(k, v)) setEntryWithShorthand(map, k, rawKey, v, pri);
+          } else if (k === "border-radius" || k === "column-rule" || k === "columns" || k === "border-color" || k === "border-style" || k === "border-width" || k === "overscroll-behavior" || k === "overflow" ||
+              (v.indexOf("var(") !== -1 && (k === "margin" || k === "padding" || (typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[k])))) {
+            setEntryWithShorthand(map, k, rawKey, v, pri);
+          } else {
+            if (!k.startsWith("--") && /(?:^|[^a-z0-9_-])env\(/i.test(v) && !isValidInlinePropValue(k, v)) continue;
+            const cur = map.get(k);
+            if (!cur || cur.priority !== "important" || pri === "important") {
+              setEntryInStyleMap(map, k, k === "appearance" ? "appearance" : rawKey, v, pri);
             }
           }
         }
       }
-      return map;
     }
+    return map;
+  }
 
-    function formatStyleMap(map) {
-      const arr = [];
+  function formatStyleMap(map) {
+    if (map.size === 0) return "";
+    if (map.size === 1) {
+      const entry = map.values().next().value;
+      if (!entry.pendingVar) {
+        return entry.name + ": " + entry.value + (entry.priority ? " !" + entry.priority : "") + ";";
+      }
+    }
+    const arr = [];
       const skip = new Set();
       const foldPairs = [
         ["flex", ["flex-grow", "flex-shrink", "flex-basis"]],
@@ -26785,25 +26817,19 @@
       return arr.join(" ");
     }
 
-    function serializeStyleMap(map) {
-      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
-        globalThis.__capsurf_ensureBeforeChangeSnapshot(element);
-      }
-      const res = formatStyleMap(map);
-      if (res.length > 0) {
-        element.setAttribute("style", res);
-      } else {
-        element.setAttribute("style", "");
-      }
+  function serializeStyleMapForEl(element, map) {
+    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
+      globalThis.__capsurf_ensureBeforeChangeSnapshot(element);
     }
+    const res = formatStyleMap(map);
+    if (res.length > 0) {
+      element.setAttribute("style", res);
+    } else {
+      element.setAttribute("style", "");
+    }
+  }
 
-    const declTarget = Object.create(
-      (typeof global !== "undefined" && global.CSSStyleDeclaration && global.CSSStyleDeclaration.prototype) ||
-      (typeof globalThis !== "undefined" && globalThis.CSSStyleDeclaration && globalThis.CSSStyleDeclaration.prototype) ||
-      Object.prototype
-    );
-
-    function propToKebab(p) {
+  function propToKebab(p) {
       if (typeof p !== "string") return "";
       if (p.startsWith("--")) return p;
       if (p === "cssFloat") return "float";
@@ -27060,10 +27086,14 @@
       return prev;
     }
 
-    const cachedMethods = {
+    const styleTargetInfoMap = new WeakMap();
+
+    const INLINE_STYLE_METHODS = {
       item: function (idx) {
+        const element = styleTargetInfoMap.get(this);
+        if (!element) return "";
         const i = Number(idx) >>> 0;
-        const map = parseStyleMap();
+        const map = parseStyleMapForEl(element);
         let count = 0;
         for (const entry of map.values()) {
           if (count === i) return entry.name;
@@ -27072,14 +27102,18 @@
         return "";
       },
       getPropertyValue: function (p) {
+        const element = styleTargetInfoMap.get(this);
+        if (!element) return "";
         const pRaw = String(p);
         if (pRaw.startsWith("--") && /\s/.test(pRaw)) return "";
-        const map = parseStyleMap();
+        const map = parseStyleMapForEl(element);
         const key = normalizeStylePropKey(p);
         return lookupPropertyValue(map, key);
       },
       getPropertyPriority: function (p) {
-        const map = parseStyleMap();
+        const element = styleTargetInfoMap.get(this);
+        if (!element) return "";
+        const map = parseStyleMapForEl(element);
         const key = normalizeStylePropKey(p);
         const entry = map.get(key);
         if (entry) return entry.priority;
@@ -27114,13 +27148,15 @@
         return "";
       },
       setProperty: function (p, val, priority) {
+        const element = styleTargetInfoMap.get(this);
+        if (!element) return;
         if (priority !== undefined && priority !== null && priority !== "") {
           if (priority !== "important" && priority !== "!important") return;
         }
         const pPriority = (priority === "important" || priority === "!important") ? "important" : "";
         const pRaw = String(p);
         if (pRaw.startsWith("--") && (/\s/.test(pRaw) || pRaw === "--")) return;
-        const map = parseStyleMap();
+        const map = parseStyleMapForEl(element);
         const rawStr = pRaw.trim();
         const key = normalizeStylePropKey(rawStr);
         const rawValStr = val === null || val === undefined ? "" : String(val);
@@ -27132,7 +27168,7 @@
           const sizeBefore = map.size;
           const prev = removeKeyWithShorthand(map, key);
           if (key === "display") element._displayNone = false;
-          if (prev || map.size !== sizeBefore) serializeStyleMap(map);
+          if (prev || map.size !== sizeBefore) serializeStyleMapForEl(element, map);
           return;
         }
         if (!isValidInlinePropValue(key, vStr)) return;
@@ -27147,10 +27183,12 @@
         if (key === "display") {
           element._displayNone = (vStr.toLowerCase() === "none");
         }
-        serializeStyleMap(map);
+        serializeStyleMapForEl(element, map);
       },
       removeProperty: function (p) {
-        const map = parseStyleMap();
+        const element = styleTargetInfoMap.get(this);
+        if (!element) return "";
+        const map = parseStyleMapForEl(element);
         const key = normalizeStylePropKey(p);
         const sizeBefore = map.size;
         const prevLookup = lookupPropertyValue(map, key);
@@ -27158,57 +27196,58 @@
         if (key === "display" || key === "all") {
           element._displayNone = false;
         }
-        if (prev || map.size !== sizeBefore) serializeStyleMap(map);
+        if (prev || map.size !== sizeBefore) serializeStyleMapForEl(element, map);
         return prevLookup || prev;
       },
     };
 
-    const styleProxy = new Proxy(declTarget, {
+    const INLINE_STYLE_PROXY_HANDLER = {
       get: function (target, prop, receiver) {
+        const element = styleTargetInfoMap.get(target);
         if (typeof prop === "symbol") {
           if (prop === Symbol.iterator) {
             return function* () {
-              const map = parseStyleMap();
+              const map = parseStyleMapForEl(element);
               for (const entry of map.values()) yield entry.name;
             };
           }
           return target[prop];
         }
         if (typeof prop !== "string") return undefined;
-        if (prop === "cssText") return formatStyleMap(parseStyleMap());
-        if (prop === "length") return parseStyleMap().size;
+        if (prop === "cssText") return formatStyleMap(parseStyleMapForEl(element));
+        if (prop === "length") return parseStyleMapForEl(element).size;
         if (prop === "parentRule") return null;
-        if (Object.prototype.hasOwnProperty.call(cachedMethods, prop)) return cachedMethods[prop];
+        if (Object.prototype.hasOwnProperty.call(INLINE_STYLE_METHODS, prop)) return INLINE_STYLE_METHODS[prop];
         if (prop in target) return target[prop];
 
         if (prop === "cssFloat" || prop === "float") {
-          const map = parseStyleMap();
+          const map = parseStyleMapForEl(element);
           const e = map.get("float") || map.get("css-float");
           return e ? e.value : "";
         }
         if (prop === "webkitTransform") {
-          const map = parseStyleMap();
+          const map = parseStyleMapForEl(element);
           const e = map.get("-webkit-transform") || map.get("transform");
           return e ? e.value : "";
         }
         if (prop === "transform") {
-          const map = parseStyleMap();
+          const map = parseStyleMapForEl(element);
           const e = map.get("transform") || map.get("-webkit-transform");
           return e ? e.value : "";
         }
 
-        // CamelCase or kebab-case lookup
         if (!prop.startsWith("--") && typeof globalThis !== "undefined" &&
             typeof globalThis.__isCssPropertySupported === "function" &&
             !globalThis.__isCssPropertySupported(propToKebab(prop))) {
           return undefined;
         }
-        const map = parseStyleMap();
+        const map = parseStyleMapForEl(element);
         if (prop !== "font" && map.has(prop)) return serializeInlineSpecifiedValue(prop, map.get(prop).value);
         const kebab = normalizeStylePropKey(propToKebab(prop));
         return lookupPropertyValue(map, kebab);
       },
       set: function (target, prop, value) {
+        const element = styleTargetInfoMap.get(target);
         if (typeof prop === "symbol") {
           target[prop] = value;
           return true;
@@ -27217,17 +27256,17 @@
         if (prop === "cssText") {
           const valStr = String(value);
           element._styleAttrBaseURL = getStyleBaseURL(element);
-          serializeStyleMap(parseStyleMap(valStr));
+          serializeStyleMapForEl(element, parseStyleMapForEl(element, valStr));
           element._displayNone = /(?:^|;)\s*display\s*:\s*none\b/i.test(valStr);
           return true;
         }
         if (prop === "cssFloat" || prop === "float") {
-          const map = parseStyleMap();
+          const map = parseStyleMapForEl(element);
           const hadCssFloat = map.delete("css-float");
           const vStr = value === null ? "" : String(value).trim();
           if (vStr === "") {
             const hadFloat = map.delete("float");
-            if (hadFloat || hadCssFloat) serializeStyleMap(map);
+            if (hadFloat || hadCssFloat) serializeStyleMapForEl(element, map);
           } else {
             if (!isValidInlinePropValue("float", vStr)) return true;
             const existingFloat = map.get("float");
@@ -27235,7 +27274,7 @@
               return true;
             }
             map.set("float", { name: "float", value: vStr, priority: "" });
-            serializeStyleMap(map);
+            serializeStyleMapForEl(element, map);
           }
           return true;
         }
@@ -27248,13 +27287,13 @@
             !globalThis.__isCssPropertySupported(rawKey)) {
           return true;
         }
-        const map = parseStyleMap();
+        const map = parseStyleMapForEl(element);
         const vStr = value === null ? "" : String(value).trim();
         if (vStr === "") {
           const sizeBefore = map.size;
           const prev = removeKeyWithShorthand(map, normKey);
           if (normKey === "display") element._displayNone = false;
-          if (prev || map.size !== sizeBefore) serializeStyleMap(map);
+          if (prev || map.size !== sizeBefore) serializeStyleMapForEl(element, map);
         } else {
           if (!isValidInlinePropValue(normKey, vStr)) return true;
           let normV = (!normKey.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
@@ -27268,7 +27307,7 @@
           if (normKey === "display") {
             element._displayNone = (vStr.toLowerCase() === "none");
           }
-          serializeStyleMap(map);
+          serializeStyleMapForEl(element, map);
         }
         return true;
       },
@@ -27291,7 +27330,8 @@
         return false;
       },
       ownKeys: function (target) {
-        const map = parseStyleMap();
+        const element = styleTargetInfoMap.get(target);
+        const map = parseStyleMapForEl(element);
         const keys = [];
         const seen = new Set();
         for (const [k, entry] of map.entries()) {
@@ -27316,7 +27356,8 @@
         const own = Reflect.getOwnPropertyDescriptor(target, prop);
         if (own) return own;
         if (typeof prop === "string") {
-          const map = parseStyleMap();
+          const element = styleTargetInfoMap.get(target);
+          const map = parseStyleMapForEl(element);
           if (map.has(prop)) {
             return { value: map.get(prop).value, writable: true, enumerable: true, configurable: true };
           }
@@ -27334,9 +27375,22 @@
       preventExtensions: function () {
         return false;
       }
-    });
+    };
+
+  function createStyleProxy(element) {
+    if (element && !element._styleAttrBaseURL) {
+      element._styleAttrBaseURL = getStyleBaseURL(element);
+    }
+    const declTarget = Object.create(
+      (typeof global !== "undefined" && global.CSSStyleDeclaration && global.CSSStyleDeclaration.prototype) ||
+      (typeof globalThis !== "undefined" && globalThis.CSSStyleDeclaration && globalThis.CSSStyleDeclaration.prototype) ||
+      Object.prototype
+    );
+    styleTargetInfoMap.set(declTarget, element);
+    const styleProxy = new Proxy(declTarget, INLINE_STYLE_PROXY_HANDLER);
+    styleTargetInfoMap.set(styleProxy, element);
     if (typeof global !== "undefined" && global.__capsurf_inlineStyleLookup) {
-      global.__capsurf_inlineStyleLookup.set(styleProxy, cachedMethods.getPropertyValue);
+      global.__capsurf_inlineStyleLookup.set(styleProxy, INLINE_STYLE_METHODS.getPropertyValue);
     }
     return styleProxy;
   }
@@ -27851,10 +27905,10 @@
     // style getter/setter
     Object.defineProperty(proto, "style", {
       get: function () {
-        let sp = elementStyleProxyMap.get(this);
+        let sp = this._styleProxy;
         if (!sp) {
           sp = createStyleProxy(this);
-          elementStyleProxyMap.set(this, sp);
+          this._styleProxy = sp;
         }
         return sp;
       },
@@ -28100,10 +28154,13 @@
         this._attributesMap._sync();
       }
       if (typeof notifyMutation === "function") {
-        const rec = new MutationRecord("attributes", this);
-        rec.attributeName = key;
-        rec.oldValue = oldVal;
-        notifyMutation(rec);
+        if (typeof globalThis !== "undefined") globalThis.__treeSeq = (globalThis.__treeSeq || 0) + 1;
+        if (typeof activeObservers === "undefined" || activeObservers.size > 0) {
+          const rec = new MutationRecord("attributes", this);
+          rec.attributeName = key;
+          rec.oldValue = oldVal;
+          notifyMutation(rec);
+        }
       }
       if (typeof notifyCustomElementAttributeChanged === "function") {
         notifyCustomElementAttributeChanged(this, key, oldVal, val, null);
@@ -34318,6 +34375,49 @@
         }
         FrameDOMParser.prototype = pageGlobal.DOMParser.prototype;
         win.DOMParser = FrameDOMParser;
+      }
+      if (typeof pageGlobal.Object === "function" && (!win.Object || win.Object === pageGlobal.Object)) {
+        const FrameObject = function Object(value) {
+          const obj = (arguments.length === 0 || value === undefined || value === null)
+            ? {}
+            : pageGlobal.Object.apply(null, arguments);
+          if (obj && (typeof obj === "object" || typeof obj === "function")) {
+            if (typeof global.__capsurf_setCallbackRealm === "function" && (arguments.length === 0 || value === undefined || value === null || typeof value !== "object")) {
+              global.__capsurf_setCallbackRealm(obj, win);
+            }
+          }
+          return obj;
+        };
+        FrameObject.prototype = pageGlobal.Object.prototype;
+        const objProps = pageGlobal.Object.getOwnPropertyNames(pageGlobal.Object);
+        for (let oi = 0; oi < objProps.length; oi++) {
+          const ok = objProps[oi];
+          if (ok === "length" || ok === "name" || ok === "prototype") continue;
+          try {
+            const oDesc = pageGlobal.Object.getOwnPropertyDescriptor(pageGlobal.Object, ok);
+            if (oDesc) pageGlobal.Object.defineProperty(FrameObject, ok, oDesc);
+          } catch (_) {}
+        }
+        markNative(FrameObject, "Object");
+        win.Object = FrameObject;
+      }
+      if (typeof pageGlobal.Proxy === "function" && (!win.Proxy || win.Proxy === pageGlobal.Proxy)) {
+        const FrameProxy = function Proxy(target, handler) {
+          const p = new pageGlobal.Proxy(target, handler);
+          if (typeof global.__capsurf_setCallbackRealm === "function") {
+            global.__capsurf_setCallbackRealm(p, win);
+          }
+          return p;
+        };
+        FrameProxy.revocable = function revocable(target, handler) {
+          const res = pageGlobal.Proxy.revocable(target, handler);
+          if (res && res.proxy && typeof global.__capsurf_setCallbackRealm === "function") {
+            global.__capsurf_setCallbackRealm(res.proxy, win);
+          }
+          return res;
+        };
+        markNative(FrameProxy, "Proxy");
+        win.Proxy = FrameProxy;
       }
       if (!Object.getOwnPropertyDescriptor(win, "isSecureContext")) {
         try {
@@ -56100,12 +56200,9 @@
     let _pageHasAnimOrTrans = false;
     let _checkedStyleCount = -1;
 
-    function flushPendingStyleChecks() {
-      _pendingStyleCheckScheduled = false;
-      if (_pendingStyleCheckElements.size === 0) return;
-      const list = Array.from(_pendingStyleCheckElements);
-      _pendingStyleCheckElements.clear();
-      if (!_pageHasAnimOrTrans && typeof document !== "undefined" && document && typeof document.querySelectorAll === "function") {
+    function _refreshPageHasAnimOrTrans() {
+      if (_pageHasAnimOrTrans) return true;
+      if (typeof document !== "undefined" && document && typeof document.querySelectorAll === "function") {
         try {
           const styles = document.querySelectorAll("style");
           if (styles.length !== _checkedStyleCount) {
@@ -56120,6 +56217,24 @@
           }
         } catch (e) {}
       }
+      return _pageHasAnimOrTrans;
+    }
+
+    function _elMayHaveAnimOrTrans(el) {
+      if (_refreshPageHasAnimOrTrans() || _activeCssAnimElements.size > 0 || _cssAnimStateMap.has(el)) {
+        return true;
+      }
+      const stAttr = (el.getAttribute && el.getAttribute("style")) || "";
+      const low = typeof stAttr === "string" ? stAttr.toLowerCase() : "";
+      return low.indexOf("transition") !== -1 || low.indexOf("animation") !== -1;
+    }
+
+    function flushPendingStyleChecks() {
+      _pendingStyleCheckScheduled = false;
+      if (_pendingStyleCheckElements.size === 0) return;
+      const list = Array.from(_pendingStyleCheckElements);
+      _pendingStyleCheckElements.clear();
+      _refreshPageHasAnimOrTrans();
       for (let i = 0; i < list.length; i++) {
         const el = list[i];
         if (!el || el.nodeType !== 1) continue;
@@ -56146,7 +56261,8 @@
     }
 
     function ensureBeforeChangeSnapshot(el) {
-      if (!_snapshotsInitialized || !el || el.nodeType !== 1) return;
+      if (!_snapshotsInitialized || !el || el.nodeType !== 1 || el.isConnected === false) return;
+      if (!_elMayHaveAnimOrTrans(el)) return;
       const st = _cssAnimStateMap.get(el);
       if (st && st.lastStyle !== null) return;
       const prevFlag = globalThis.__capsurf_capturingBeforeChange;
@@ -56161,7 +56277,8 @@
     }
 
     function notifyCssStyleChange(el) {
-      if (!el || el.nodeType !== 1) return;
+      if (!el || el.nodeType !== 1 || el.isConnected === false) return;
+      if (!_elMayHaveAnimOrTrans(el)) return;
       _pendingStyleCheckElements.add(el);
       if (!_pendingStyleCheckScheduled) {
         _pendingStyleCheckScheduled = true;
@@ -67683,6 +67800,329 @@
       }).join(", ");
     }
 
+    function makeEvalLinLenPctTok(fontSize, chUnitText, exUnitText) {
+      return function (tok) {
+        const tl = tok.toLowerCase();
+        if (/^[+-]?0(?:\.0+)?$/.test(tl)) return "0px";
+        if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)%$/.test(tl)) return tl;
+        if (tl.indexOf("%") === -1) {
+          const rep = tl
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ch\b/gi, (_, n) => String(Number(n) * chUnitText) + "px")
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ex\b/gi, (_, n) => String(Number(n) * exUnitText) + "px");
+          const px = evalCssLengthExpr(rep, 0, fontSize);
+          if (px !== null) return formatCssPx(px);
+        } else if (/^calc\(/i.test(tl)) {
+          const inner = tl.slice(5, -1).trim();
+          const evalLin = (pctV, pxV) => {
+            const e = inner
+              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))%/g, (_, n) => String(Number(n) * pctV))
+              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))em\b/gi, (_, n) => String(Number(n) * fontSize * pxV))
+              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ch\b/gi, (_, n) => String(Number(n) * chUnitText * pxV))
+              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ex\b/gi, (_, n) => String(Number(n) * exUnitText * pxV))
+              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))px\b/gi, (_, n) => String(Number(n) * pxV));
+            if (/^[\d+\-*/().\s]+$/.test(e)) {
+              try {
+                const v = Function("return (" + e + ")")();
+                if (typeof v === "number" && isFinite(v)) return v;
+              } catch (_) {}
+            }
+            return null;
+          };
+          const pxC = evalLin(0, 1);
+          const pctC = evalLin(1, 0);
+          if (pxC !== null && pctC !== null) {
+            const pR = Number(pctC.toFixed(6));
+            const xR = Number(pxC.toFixed(6));
+            if (xR === 0) return String(pR) + "%";
+            if (pR === 0) return tl.indexOf("%") !== -1 ? ("calc(0%" + (xR < 0 ? " - " + formatCssPx(-xR) : " + " + formatCssPx(xR)) + ")") : formatCssPx(xR);
+            return "calc(" + String(pR) + "%" + (xR < 0 ? " - " + formatCssPx(-xR) : " + " + formatCssPx(xR)) + ")";
+          }
+        }
+        return tl;
+      };
+    }
+
+    function evalBasicShapeComputedWithCtx(shapeInput, element, fontSize, chUnitText, exUnitText, evalLinLenPctTok, evalSignFn) {
+      const fm = /^(inset|circle|ellipse|polygon|shape|rect|xywh|path)\(/i.exec(shapeInput);
+      if (!fm) return { res: shapeInput, tail: "" };
+      const fn = fm[1].toLowerCase();
+      let d = 1, i = fm[0].length, q = "";
+      for (; i < shapeInput.length && d > 0; i++) {
+        const ch = shapeInput[i];
+        if (q) { if (ch === "\\" && i + 1 < shapeInput.length) i++; else if (ch === q) q = ""; continue; }
+        if (ch === '"' || ch === "'") { q = ch; continue; }
+        if (ch === "(") d++; else if (ch === ")") d--;
+      }
+      if (d !== 0) return { res: shapeInput, tail: "" };
+      const inner = shapeInput.slice(fm[0].length, i - 1).trim();
+      const tail = shapeInput.slice(i).trim();
+      const splitWs = (s) => {
+        const out = []; let cur = "", pd = 0;
+        for (let k = 0; k < s.length; k++) {
+          const c = s[k];
+          if (c === "(") pd++; else if (c === ")" && pd > 0) pd--;
+          if (pd === 0 && /\s/.test(c)) { if (cur) { out.push(cur); cur = ""; } }
+          else cur += c;
+        }
+        if (cur) out.push(cur);
+        return out;
+      };
+      const evalTok = (t) => {
+        if (/^[+-]?(?:\d|\.)/.test(t) || /^(?:calc|min|max|clamp)\(/i.test(t)) {
+          let expr = t;
+          if (/sibling-index\(\)/i.test(expr)) {
+            let si = 1;
+            const pe = element && element.parentElement;
+            if (pe && pe.children) {
+              for (let k = 0; k < pe.children.length; k++) {
+                if (pe.children[k] === element) { si = k + 1; break; }
+              }
+            }
+            expr = expr.replace(/sibling-index\(\)/gi, String(si));
+          }
+          if (/sign\(/i.test(expr) && evalSignFn) expr = evalSignFn(expr, element);
+          if (expr.indexOf("%") === -1) {
+            const rep = expr.toLowerCase()
+              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ch\b/gi, (_, n) => String(Number(n) * chUnitText) + "px")
+              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ex\b/gi, (_, n) => String(Number(n) * exUnitText) + "px");
+            const px = evalCssLengthExpr(rep, 0, fontSize);
+            if (px !== null && isFinite(px)) {
+              return (Math.abs(px) < 1e-9 ? "0" : String(Number(px.toPrecision(6)))) + "px";
+            }
+          }
+          return evalLinLenPctTok(expr);
+        }
+        return t;
+      };
+      const clamp0 = (t) => (/^-\d/.test(t)) ? "0px" : t;
+      const collapse4 = (arr) => {
+        let p = arr.slice();
+        if (p.length === 4 && p[1] === p[3]) p = p.slice(0, 3);
+        if (p.length === 3 && p[0] === p[2]) p = p.slice(0, 2);
+        if (p.length === 2 && p[0] === p[1]) p = p.slice(0, 1);
+        return p;
+      };
+      const parsePctPx = (evStr) => {
+        const ev = String(evStr || "").trim();
+        const mP = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))%$/.exec(ev);
+        if (mP) return { pct: Number(mP[1]), px: 0 };
+        const mX = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(ev);
+        if (mX) return { pct: 0, px: Number(mX[1]) };
+        const mC = /^calc\(\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))%\s*([+-])\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))px\s*\)$/i.exec(ev);
+        if (mC) return { pct: Number(mC[1]), px: (mC[2] === "-" ? -1 : 1) * Number(mC[3]) };
+        return null;
+      };
+      const sub100Sum = (ev1, ev2) => {
+        const a = parsePctPx(ev1), b = ev2 ? parsePctPx(ev2) : { pct: 0, px: 0 };
+        if (a && b) {
+          const pRem = Math.round((100 - a.pct - b.pct) * 1e6) / 1e6;
+          const xRem = Math.round((-a.px - b.px) * 1e6) / 1e6;
+          if (xRem === 0) return pRem + "%";
+          return "calc(" + pRem + "% " + (xRem < 0 ? "- " + (-xRem) : "+ " + xRem) + "px)";
+        }
+        return ev2 ? ("calc(100% - (" + ev1 + " + " + ev2 + "))") : ("calc(100% - (" + ev1 + "))");
+      };
+      const resolvePos = (pt) => {
+        const isX = (w) => w === "left" || w === "right";
+        const isY = (w) => w === "top" || w === "bottom";
+        const isKw = (w) => isX(w) || isY(w) || w === "center";
+        const axisVal = (kw, off) => {
+          if (!off) {
+            if (kw === "left" || kw === "top") return "0%";
+            if (kw === "center") return "50%";
+            if (kw === "right" || kw === "bottom") return "100%";
+            return evalTok(kw);
+          }
+          const ev = evalTok(off);
+          if (kw === "right" || kw === "bottom") return sub100Sum(ev, null);
+          return ev;
+        };
+        if (pt.length === 1) {
+          const t0 = pt[0].toLowerCase();
+          return isY(t0) ? ("50% " + axisVal(t0, null)) : (axisVal(t0, null) + " 50%");
+        }
+        if (pt.length === 2) {
+          const a = pt[0].toLowerCase(), b = pt[1].toLowerCase();
+          if (isY(a) && (isX(b) || b === "center")) return axisVal(b, null) + " " + axisVal(a, null);
+          return axisVal(a, null) + " " + axisVal(b, null);
+        }
+        let xKw = "center", xOff = null, yKw = "center", yOff = null;
+        for (let idx = 0; idx < pt.length; idx++) {
+          const w = pt[idx].toLowerCase();
+          const nxt = idx + 1 < pt.length ? pt[idx + 1] : null;
+          const nxtIsOff = nxt !== null && !isKw(nxt.toLowerCase());
+          if (isX(w)) {
+            xKw = w;
+            if (nxtIsOff) { xOff = nxt; idx++; }
+          } else if (isY(w)) {
+            yKw = w;
+            if (nxtIsOff) { yOff = nxt; idx++; }
+          } else if (w === "center") {
+            if (idx === 0) xKw = "center";
+            else yKw = "center";
+          }
+        }
+        return axisVal(xKw, xOff) + " " + axisVal(yKw, yOff);
+      };
+      let res = shapeInput;
+      if (fn === "circle" || fn === "ellipse") {
+        const toks = splitWs(inner);
+        const atI = toks.findIndex((t) => t.toLowerCase() === "at");
+        const pre = (atI === -1 ? toks : toks.slice(0, atI)).map((t) => clamp0(evalTok(t)));
+        let posStr = "";
+        if (atI !== -1 && atI + 1 < toks.length) {
+          posStr = resolvePos(toks.slice(atI + 1));
+        }
+        const preStr = pre.join(" ");
+        res = fn + "(" + (posStr ? (preStr ? preStr + " at " + posStr : "at " + posStr) : preStr) + ")";
+      } else if (fn === "inset") {
+        const toks = splitWs(inner);
+        const rI = toks.findIndex((t) => t.toLowerCase() === "round");
+        const preRaw = (rI === -1 ? toks : toks.slice(0, rI)).map((t) => /^calc\(\s*0%\s*[+-]\s*[\d.]+px\s*\)$/i.test(t) ? t : evalTok(t));
+        const pre = collapse4(preRaw);
+        let postStr = "";
+        if (rI !== -1) {
+          const rToks = toks.slice(rI + 1).map((t) => t === "/" ? "/" : clamp0(evalTok(t)));
+          if (!rToks.every((t) => t === "0px" || t === "0%" || t === "/")) {
+            const sl = rToks.indexOf("/");
+            if (sl === -1) {
+              postStr = " round " + collapse4(rToks).join(" ");
+            } else {
+              const rx = collapse4(rToks.slice(0, sl)).join(" ");
+              const ry = collapse4(rToks.slice(sl + 1)).join(" ");
+              postStr = " round " + (rx === ry ? rx : (rx + " / " + ry));
+            }
+          }
+        }
+        res = "inset(" + pre.join(" ") + postStr + ")";
+      } else if (fn === "rect" || fn === "xywh") {
+        const toks = splitWs(inner);
+        const rI = toks.findIndex((t) => t.toLowerCase() === "round");
+        const raw4 = rI === -1 ? toks : toks.slice(0, rI);
+        let tVal, rVal, bVal, lVal;
+        if (fn === "rect" && raw4.length >= 4) {
+          tVal = raw4[0].toLowerCase() === "auto" ? "0%" : evalTok(raw4[0]);
+          rVal = raw4[1].toLowerCase() === "auto" ? "0%" : sub100Sum(evalTok(raw4[1]), null);
+          bVal = raw4[2].toLowerCase() === "auto" ? "0%" : sub100Sum(evalTok(raw4[2]), null);
+          lVal = raw4[3].toLowerCase() === "auto" ? "0%" : evalTok(raw4[3]);
+        } else if (fn === "xywh" && raw4.length >= 4) {
+          const xEv = evalTok(raw4[0]), yEv = evalTok(raw4[1]);
+          const wEv = evalTok(raw4[2]), hEv = evalTok(raw4[3]);
+          lVal = xEv;
+          tVal = yEv;
+          rVal = sub100Sum(xEv, wEv);
+          bVal = sub100Sum(yEv, hEv);
+        } else {
+          tVal = "0%"; rVal = "0%"; bVal = "0%"; lVal = "0%";
+        }
+        const sides = collapse4([tVal, rVal, bVal, lVal]);
+        let postStr = "";
+        if (rI !== -1) {
+          const rToks = toks.slice(rI + 1).map((t) => t === "/" ? "/" : clamp0(evalTok(t)));
+          if (!rToks.every((t) => t === "0px" || t === "0%" || t === "/")) {
+            postStr = " round " + rToks.join(" ");
+          }
+        }
+        res = "inset(" + sides.join(" ") + postStr + ")";
+      } else if (fn === "path") {
+        const commaI = inner.indexOf(",");
+        let fr = "", strTok = inner;
+        if (commaI !== -1 && /^(?:nonzero|evenodd)$/i.test(inner.slice(0, commaI).trim())) {
+          fr = inner.slice(0, commaI).trim().toLowerCase();
+          strTok = inner.slice(commaI + 1).trim();
+        }
+        const rawD = strTok.replace(/^['"]|['"]$/g, "").trim();
+        const toks = rawD.match(/[MmLlHhVvCcSsQqTtAaZz]|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/g) || [];
+        let ti = 0, cmd = "";
+        let cx = 0, cy = 0, sx = 0, sy = 0;
+        const out = [], fmtN = (n) => String(Number(n.toFixed(6)));
+        const nextN = () => Number(toks[ti++]);
+        const isNum = () => ti < toks.length && !/^[A-Za-z]$/.test(toks[ti]);
+        while (ti < toks.length) {
+          if (/^[A-Za-z]$/.test(toks[ti])) cmd = toks[ti++];
+          const up = cmd.toUpperCase(), rel = cmd !== up;
+          if (up === "Z") { cx = sx; cy = sy; out.push("Z"); cmd = ""; continue; }
+          if (!isNum()) break;
+          if (up === "M") {
+            let first = true;
+            while (isNum()) {
+              const x = nextN(), y = nextN();
+              cx = rel ? cx + x : x;
+              cy = rel ? cy + y : y;
+              if (first) { sx = cx; sy = cy; out.push("M", fmtN(cx), fmtN(cy)); first = false; cmd = rel ? "l" : "L"; }
+              else out.push("L", fmtN(cx), fmtN(cy));
+            }
+          } else if (up === "L" || up === "T") {
+            while (isNum()) {
+              const x = nextN(), y = nextN();
+              cx = rel ? cx + x : x;
+              cy = rel ? cy + y : y;
+              out.push(up, fmtN(cx), fmtN(cy));
+            }
+          } else if (up === "H") {
+            while (isNum()) {
+              const x = nextN();
+              cx = rel ? cx + x : x;
+              out.push("H", fmtN(cx));
+            }
+          } else if (up === "V") {
+            while (isNum()) {
+              const y = nextN();
+              cy = rel ? cy + y : y;
+              out.push("V", fmtN(cy));
+            }
+          } else if (up === "C") {
+            while (isNum()) {
+              const x1 = nextN(), y1 = nextN(), x2 = nextN(), y2 = nextN(), x = nextN(), y = nextN();
+              const ax1 = rel ? cx + x1 : x1, ay1 = rel ? cy + y1 : y1;
+              const ax2 = rel ? cx + x2 : x2, ay2 = rel ? cy + y2 : y2;
+              cx = rel ? cx + x : x; cy = rel ? cy + y : y;
+              out.push("C", fmtN(ax1), fmtN(ay1), fmtN(ax2), fmtN(ay2), fmtN(cx), fmtN(cy));
+            }
+          } else if (up === "S" || up === "Q") {
+            while (isNum()) {
+              const x1 = nextN(), y1 = nextN(), x = nextN(), y = nextN();
+              const ax1 = rel ? cx + x1 : x1, ay1 = rel ? cy + y1 : y1;
+              cx = rel ? cx + x : x; cy = rel ? cy + y : y;
+              out.push(up, fmtN(ax1), fmtN(ay1), fmtN(cx), fmtN(cy));
+            }
+          } else if (up === "A") {
+            while (isNum()) {
+              const rx = nextN(), ry = nextN(), rot = nextN(), large = nextN(), sweep = nextN(), x = nextN(), y = nextN();
+              cx = rel ? cx + x : x; cy = rel ? cy + y : y;
+              out.push("A", fmtN(rx), fmtN(ry), fmtN(rot), fmtN(large), fmtN(sweep), fmtN(cx), fmtN(cy));
+            }
+          } else break;
+        }
+        res = "path(" + (fr === "evenodd" ? "evenodd, " : "") + '"' + out.join(" ") + '")';
+      } else {
+        const segs = []; let cur = "", pd = 0;
+        for (let k = 0; k < inner.length; k++) {
+          const c = inner[k];
+          if (c === "(") pd++; else if (c === ")" && pd > 0) pd--;
+          if (pd === 0 && c === ",") { segs.push(cur.trim()); cur = ""; }
+          else cur += c;
+        }
+        if (cur.trim()) segs.push(cur.trim());
+        const outSegs = segs.map((seg) => splitWs(seg).map((tk) => {
+          if (fn === "shape") {
+            const tl = tk.toLowerCase();
+            if (tl === "left" || tl === "top" || tl === "x-start" || tl === "y-start") return "0%";
+            if (tl === "center") return "50%";
+            if (tl === "right" || tl === "bottom" || tl === "x-end" || tl === "y-end") return "100%";
+            if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|rad|grad|turn)$/i.test(tl)) {
+              const deg = evalCssAngleDeg(tl);
+              if (deg !== null && isFinite(deg)) return String(Number(deg.toFixed(6))) + "deg";
+            }
+          }
+          return evalTok(tk);
+        }).join(" "));
+        if (fn === "polygon" && outSegs.length > 1 && outSegs[0] === "round 0px") outSegs.shift();
+        res = fn + "(" + outSegs.join(", ") + ")";
+      }
+      return { res, tail };
+    }
+
     function applyUsedValuesToComputedMap(element, computedMap, normalizedPseudo) {
       const prevActiveEl = _activeComputedEl;
       _activeComputedEl = element;
@@ -68603,6 +69043,18 @@
             }
           }
         }
+        const noboxInsetProps = [
+          "top", "right", "bottom", "left",
+          "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end"
+        ];
+        for (let ii = 0; ii < noboxInsetProps.length; ii++) {
+          const ik = noboxInsetProps[ii];
+          const iv = computedMap.get(ik);
+          if (iv && iv !== "auto" && iv.indexOf("%") === -1) {
+            const px = evalCssLengthExpr(iv, 0, fontSize);
+            if (px !== null && isFinite(px)) computedMap.set(ik, formatCssPx(px));
+          }
+        }
         resolveContentGradients();
         return;
       }
@@ -69377,7 +69829,7 @@
           const evalInitTok = (tk, isInt) => {
             if (/^(?:calc|min|max|clamp|sign)\(/i.test(tk)) {
               let expr = tk;
-              if (/sign\(/i.test(expr)) expr = evalSignCalls(expr, element);
+              if (/sign\(/i.test(expr) && evalSignFn) expr = evalSignFn(expr, element);
               const inner = expr.slice(expr.indexOf("(") + 1, -1).trim();
               if (/^[+\-*/().\s\d]+$/.test(inner)) {
                 try {
@@ -70330,45 +70782,7 @@
       const isAhemText = /ahem/i.test(computedMap.get("font-family") || computedMap.get("font") || "");
       const chUnitText = isAhemText ? fontSize : ((typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_w === "number" && globalThis.__capsurf_tty_cell_w > 0) ? globalThis.__capsurf_tty_cell_w : 8);
       const exUnitText = isAhemText ? (fontSize * 0.8) : (fontSize * 0.5);
-      const evalLinLenPctTok = (tok) => {
-        const tl = tok.toLowerCase();
-        if (/^[+-]?0(?:\.0+)?$/.test(tl)) return "0px";
-        if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)%$/.test(tl)) return tl;
-        if (tl.indexOf("%") === -1) {
-          const rep = tl
-            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ch\b/gi, (_, n) => String(Number(n) * chUnitText) + "px")
-            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ex\b/gi, (_, n) => String(Number(n) * exUnitText) + "px");
-          const px = evalCssLengthExpr(rep, 0, fontSize);
-          if (px !== null) return formatCssPx(px);
-        } else if (/^calc\(/i.test(tl)) {
-          const inner = tl.slice(5, -1).trim();
-          const evalLin = (pctV, pxV) => {
-            const e = inner
-              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))%/g, (_, n) => String(Number(n) * pctV))
-              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))em\b/gi, (_, n) => String(Number(n) * fontSize * pxV))
-              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ch\b/gi, (_, n) => String(Number(n) * chUnitText * pxV))
-              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ex\b/gi, (_, n) => String(Number(n) * exUnitText * pxV))
-              .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))px\b/gi, (_, n) => String(Number(n) * pxV));
-            if (/^[\d+\-*/().\s]+$/.test(e)) {
-              try {
-                const v = Function("return (" + e + ")")();
-                if (typeof v === "number" && isFinite(v)) return v;
-              } catch (_) {}
-            }
-            return null;
-          };
-          const pxC = evalLin(0, 1);
-          const pctC = evalLin(1, 0);
-          if (pxC !== null && pctC !== null) {
-            const pR = Number(pctC.toFixed(6));
-            const xR = Number(pxC.toFixed(6));
-            if (xR === 0) return String(pR) + "%";
-            if (pR === 0) return tl.indexOf("%") !== -1 ? ("calc(0%" + (xR < 0 ? " - " + formatCssPx(-xR) : " + " + formatCssPx(xR)) + ")") : formatCssPx(xR);
-            return "calc(" + String(pR) + "%" + (xR < 0 ? " - " + formatCssPx(-xR) : " + " + formatCssPx(xR)) + ")";
-          }
-        }
-        return tl;
-      };
+      const evalLinLenPctTok = makeEvalLinLenPctTok(fontSize, chUnitText, exUnitText);
       const tdiRaw = (computedMap.get("text-decoration-inset") || "").trim();
       if (tdiRaw && tdiRaw.toLowerCase() !== "auto") {
         const tdiParts = [];
@@ -71562,278 +71976,7 @@
         computedMap.set("cursor", cParts.map((p) => /^(?:linear-gradient|radial-gradient|conic-gradient)\(/i.test(p) ? evalGradientComputed(p) : p).join(", "));
       }
       resolveContentGradients();
-      const evalBasicShapeComputed = (shapeInput) => {
-        const fm = /^(inset|circle|ellipse|polygon|shape|rect|xywh|path)\(/i.exec(shapeInput);
-        if (!fm) return { res: shapeInput, tail: "" };
-        const fn = fm[1].toLowerCase();
-        let d = 1, i = fm[0].length, q = "";
-        for (; i < shapeInput.length && d > 0; i++) {
-          const ch = shapeInput[i];
-          if (q) { if (ch === "\\" && i + 1 < shapeInput.length) i++; else if (ch === q) q = ""; continue; }
-          if (ch === '"' || ch === "'") { q = ch; continue; }
-          if (ch === "(") d++; else if (ch === ")") d--;
-        }
-        if (d !== 0) return { res: shapeInput, tail: "" };
-        const inner = shapeInput.slice(fm[0].length, i - 1).trim();
-        const tail = shapeInput.slice(i).trim();
-        const splitWs = (s) => {
-          const out = []; let cur = "", pd = 0;
-          for (let k = 0; k < s.length; k++) {
-            const c = s[k];
-            if (c === "(") pd++; else if (c === ")" && pd > 0) pd--;
-            if (pd === 0 && /\s/.test(c)) { if (cur) { out.push(cur); cur = ""; } }
-            else cur += c;
-          }
-          if (cur) out.push(cur);
-          return out;
-        };
-        const evalTok = (t) => {
-          if (/^[+-]?(?:\d|\.)/.test(t) || /^(?:calc|min|max|clamp)\(/i.test(t)) {
-            let expr = t;
-            if (/sibling-index\(\)/i.test(expr)) {
-              let si = 1;
-              const pe = element && element.parentElement;
-              if (pe && pe.children) {
-                for (let k = 0; k < pe.children.length; k++) {
-                  if (pe.children[k] === element) { si = k + 1; break; }
-                }
-              }
-              expr = expr.replace(/sibling-index\(\)/gi, String(si));
-            }
-            if (/sign\(/i.test(expr)) expr = evalSignCalls(expr, element);
-            if (expr.indexOf("%") === -1) {
-              const rep = expr.toLowerCase()
-                .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ch\b/gi, (_, n) => String(Number(n) * chUnitText) + "px")
-                .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ex\b/gi, (_, n) => String(Number(n) * exUnitText) + "px");
-              const px = evalCssLengthExpr(rep, 0, fontSize);
-              if (px !== null && isFinite(px)) {
-                return (Math.abs(px) < 1e-9 ? "0" : String(Number(px.toPrecision(6)))) + "px";
-              }
-            }
-            return evalLinLenPctTok(expr);
-          }
-          return t;
-        };
-        const clamp0 = (t) => (/^-\d/.test(t)) ? "0px" : t;
-        const parsePctPx = (evStr) => {
-          const ev = String(evStr || "").trim();
-          const mP = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))%$/.exec(ev);
-          if (mP) return { pct: Number(mP[1]), px: 0 };
-          const mX = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(ev);
-          if (mX) return { pct: 0, px: Number(mX[1]) };
-          const mC = /^calc\(\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))%\s*([+-])\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))px\s*\)$/i.exec(ev);
-          if (mC) return { pct: Number(mC[1]), px: (mC[2] === "-" ? -1 : 1) * Number(mC[3]) };
-          return null;
-        };
-        const sub100Sum = (ev1, ev2) => {
-          const a = parsePctPx(ev1), b = ev2 ? parsePctPx(ev2) : { pct: 0, px: 0 };
-          if (a && b) {
-            const pRem = Math.round((100 - a.pct - b.pct) * 1e6) / 1e6;
-            const xRem = Math.round((-a.px - b.px) * 1e6) / 1e6;
-            if (xRem === 0) return pRem + "%";
-            return "calc(" + pRem + "% " + (xRem < 0 ? "- " + (-xRem) : "+ " + xRem) + "px)";
-          }
-          return ev2 ? ("calc(100% - (" + ev1 + " + " + ev2 + "))") : ("calc(100% - (" + ev1 + "))");
-        };
-        const resolvePos = (pt) => {
-          const isX = (w) => w === "left" || w === "right";
-          const isY = (w) => w === "top" || w === "bottom";
-          const isKw = (w) => isX(w) || isY(w) || w === "center";
-          const axisVal = (kw, off) => {
-            if (!off) {
-              if (kw === "left" || kw === "top") return "0%";
-              if (kw === "center") return "50%";
-              if (kw === "right" || kw === "bottom") return "100%";
-              return evalTok(kw);
-            }
-            const ev = evalTok(off);
-            if (kw === "right" || kw === "bottom") return sub100Sum(ev, null);
-            return ev;
-          };
-          if (pt.length === 1) {
-            const t0 = pt[0].toLowerCase();
-            return isY(t0) ? ("50% " + axisVal(t0, null)) : (axisVal(t0, null) + " 50%");
-          }
-          if (pt.length === 2) {
-            const a = pt[0].toLowerCase(), b = pt[1].toLowerCase();
-            if (isY(a) && (isX(b) || b === "center")) return axisVal(b, null) + " " + axisVal(a, null);
-            return axisVal(a, null) + " " + axisVal(b, null);
-          }
-          let xKw = "center", xOff = null, yKw = "center", yOff = null;
-          for (let idx = 0; idx < pt.length; idx++) {
-            const w = pt[idx].toLowerCase();
-            const nxt = idx + 1 < pt.length ? pt[idx + 1] : null;
-            const nxtIsOff = nxt !== null && !isKw(nxt.toLowerCase());
-            if (isX(w)) {
-              xKw = w;
-              if (nxtIsOff) { xOff = nxt; idx++; }
-            } else if (isY(w)) {
-              yKw = w;
-              if (nxtIsOff) { yOff = nxt; idx++; }
-            } else if (w === "center") {
-              if (idx === 0) xKw = "center";
-              else yKw = "center";
-            }
-          }
-          return axisVal(xKw, xOff) + " " + axisVal(yKw, yOff);
-        };
-        let res = shapeInput;
-        if (fn === "circle" || fn === "ellipse") {
-          const toks = splitWs(inner);
-          const atI = toks.findIndex((t) => t.toLowerCase() === "at");
-          const pre = (atI === -1 ? toks : toks.slice(0, atI)).map((t) => clamp0(evalTok(t)));
-          let posStr = "";
-          if (atI !== -1 && atI + 1 < toks.length) {
-            posStr = resolvePos(toks.slice(atI + 1));
-          }
-          const preStr = pre.join(" ");
-          res = fn + "(" + (posStr ? (preStr ? preStr + " at " + posStr : "at " + posStr) : preStr) + ")";
-        } else if (fn === "inset") {
-          const toks = splitWs(inner);
-          const rI = toks.findIndex((t) => t.toLowerCase() === "round");
-          const pre = (rI === -1 ? toks : toks.slice(0, rI)).map((t) => /^calc\(\s*0%\s*[+-]\s*[\d.]+px\s*\)$/i.test(t) ? t : evalTok(t));
-          let postStr = "";
-          if (rI !== -1) {
-            const rToks = toks.slice(rI + 1).map((t) => t === "/" ? "/" : clamp0(evalTok(t)));
-            if (!rToks.every((t) => t === "0px" || t === "0%" || t === "/")) {
-              postStr = " round " + rToks.join(" ");
-            }
-          }
-          res = "inset(" + pre.join(" ") + postStr + ")";
-        } else if (fn === "rect" || fn === "xywh") {
-          const toks = splitWs(inner);
-          const rI = toks.findIndex((t) => t.toLowerCase() === "round");
-          const raw4 = rI === -1 ? toks : toks.slice(0, rI);
-          let tVal, rVal, bVal, lVal;
-          if (fn === "rect" && raw4.length >= 4) {
-            tVal = raw4[0].toLowerCase() === "auto" ? "0%" : evalTok(raw4[0]);
-            rVal = raw4[1].toLowerCase() === "auto" ? "0%" : sub100Sum(evalTok(raw4[1]), null);
-            bVal = raw4[2].toLowerCase() === "auto" ? "0%" : sub100Sum(evalTok(raw4[2]), null);
-            lVal = raw4[3].toLowerCase() === "auto" ? "0%" : evalTok(raw4[3]);
-          } else if (fn === "xywh" && raw4.length >= 4) {
-            const xEv = evalTok(raw4[0]), yEv = evalTok(raw4[1]);
-            const wEv = evalTok(raw4[2]), hEv = evalTok(raw4[3]);
-            lVal = xEv;
-            tVal = yEv;
-            rVal = sub100Sum(xEv, wEv);
-            bVal = sub100Sum(yEv, hEv);
-          } else {
-            tVal = "0%"; rVal = "0%"; bVal = "0%"; lVal = "0%";
-          }
-          let sides = [tVal, rVal, bVal, lVal];
-          if (rVal === lVal && tVal === bVal && tVal === rVal) {
-            sides = [tVal];
-          } else if (rVal === lVal && tVal === bVal) {
-            sides = [tVal, rVal];
-          } else if (rVal === lVal) {
-            sides = [tVal, rVal, bVal];
-          }
-          let postStr = "";
-          if (rI !== -1) {
-            const rToks = toks.slice(rI + 1).map((t) => t === "/" ? "/" : clamp0(evalTok(t)));
-            if (!rToks.every((t) => t === "0px" || t === "0%" || t === "/")) {
-              postStr = " round " + rToks.join(" ");
-            }
-          }
-          res = "inset(" + sides.join(" ") + postStr + ")";
-        } else if (fn === "path") {
-          const commaI = inner.indexOf(",");
-          let fr = "", strTok = inner;
-          if (commaI !== -1 && /^(?:nonzero|evenodd)$/i.test(inner.slice(0, commaI).trim())) {
-            fr = inner.slice(0, commaI).trim().toLowerCase();
-            strTok = inner.slice(commaI + 1).trim();
-          }
-          const rawD = strTok.replace(/^['"]|['"]$/g, "").trim();
-          const toks = rawD.match(/[MmLlHhVvCcSsQqTtAaZz]|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/g) || [];
-          let ti = 0, cmd = "";
-          let cx = 0, cy = 0, sx = 0, sy = 0;
-          const out = [], fmtN = (n) => String(Number(n.toFixed(6)));
-          const nextN = () => Number(toks[ti++]);
-          const isNum = () => ti < toks.length && !/^[A-Za-z]$/.test(toks[ti]);
-          while (ti < toks.length) {
-            if (/^[A-Za-z]$/.test(toks[ti])) cmd = toks[ti++];
-            const up = cmd.toUpperCase(), rel = cmd !== up;
-            if (up === "Z") { cx = sx; cy = sy; out.push("Z"); cmd = ""; continue; }
-            if (!isNum()) break;
-            if (up === "M") {
-              let first = true;
-              while (isNum()) {
-                const x = nextN(), y = nextN();
-                cx = rel ? cx + x : x;
-                cy = rel ? cy + y : y;
-                if (first) { sx = cx; sy = cy; out.push("M", fmtN(cx), fmtN(cy)); first = false; cmd = rel ? "l" : "L"; }
-                else out.push("L", fmtN(cx), fmtN(cy));
-              }
-            } else if (up === "L" || up === "T") {
-              while (isNum()) {
-                const x = nextN(), y = nextN();
-                cx = rel ? cx + x : x;
-                cy = rel ? cy + y : y;
-                out.push(up, fmtN(cx), fmtN(cy));
-              }
-            } else if (up === "H") {
-              while (isNum()) {
-                const x = nextN();
-                cx = rel ? cx + x : x;
-                out.push("H", fmtN(cx));
-              }
-            } else if (up === "V") {
-              while (isNum()) {
-                const y = nextN();
-                cy = rel ? cy + y : y;
-                out.push("V", fmtN(cy));
-              }
-            } else if (up === "C") {
-              while (isNum()) {
-                const x1 = nextN(), y1 = nextN(), x2 = nextN(), y2 = nextN(), x = nextN(), y = nextN();
-                const ax1 = rel ? cx + x1 : x1, ay1 = rel ? cy + y1 : y1;
-                const ax2 = rel ? cx + x2 : x2, ay2 = rel ? cy + y2 : y2;
-                cx = rel ? cx + x : x; cy = rel ? cy + y : y;
-                out.push("C", fmtN(ax1), fmtN(ay1), fmtN(ax2), fmtN(ay2), fmtN(cx), fmtN(cy));
-              }
-            } else if (up === "S" || up === "Q") {
-              while (isNum()) {
-                const x1 = nextN(), y1 = nextN(), x = nextN(), y = nextN();
-                const ax1 = rel ? cx + x1 : x1, ay1 = rel ? cy + y1 : y1;
-                cx = rel ? cx + x : x; cy = rel ? cy + y : y;
-                out.push(up, fmtN(ax1), fmtN(ay1), fmtN(cx), fmtN(cy));
-              }
-            } else if (up === "A") {
-              while (isNum()) {
-                const rx = nextN(), ry = nextN(), rot = nextN(), large = nextN(), sweep = nextN(), x = nextN(), y = nextN();
-                cx = rel ? cx + x : x; cy = rel ? cy + y : y;
-                out.push("A", fmtN(rx), fmtN(ry), fmtN(rot), fmtN(large), fmtN(sweep), fmtN(cx), fmtN(cy));
-              }
-            } else break;
-          }
-          res = "path(" + (fr === "evenodd" ? "evenodd, " : "") + '"' + out.join(" ") + '")';
-        } else {
-          const segs = []; let cur = "", pd = 0;
-          for (let k = 0; k < inner.length; k++) {
-            const c = inner[k];
-            if (c === "(") pd++; else if (c === ")" && pd > 0) pd--;
-            if (pd === 0 && c === ",") { segs.push(cur.trim()); cur = ""; }
-            else cur += c;
-          }
-          if (cur.trim()) segs.push(cur.trim());
-          const outSegs = segs.map((seg) => splitWs(seg).map((tk) => {
-            if (fn === "shape") {
-              const tl = tk.toLowerCase();
-              if (tl === "left" || tl === "top" || tl === "x-start" || tl === "y-start") return "0%";
-              if (tl === "center") return "50%";
-              if (tl === "right" || tl === "bottom" || tl === "x-end" || tl === "y-end") return "100%";
-              if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|rad|grad|turn)$/i.test(tl)) {
-                const deg = evalCssAngleDeg(tl);
-                if (deg !== null && isFinite(deg)) return String(Number(deg.toFixed(6))) + "deg";
-              }
-            }
-            return evalTok(tk);
-          }).join(" "));
-          if (fn === "polygon" && outSegs.length > 1 && outSegs[0] === "round 0px") outSegs.shift();
-          res = fn + "(" + outSegs.join(", ") + ")";
-        }
-        return { res, tail };
-      };
+      const evalBasicShapeComputed = (shapeInput) => evalBasicShapeComputedWithCtx(shapeInput, element, fontSize, chUnitText, exUnitText, evalLinLenPctTok, evalSignCalls);
       const appRaw = (computedMap.get("appearance") || "").trim().toLowerCase();
       if (appRaw === "button" || appRaw === "checkbox" || appRaw === "listbox" || appRaw === "menulist" ||
           appRaw === "meter" || appRaw === "progress-bar" || appRaw === "radio" || appRaw === "searchfield" || appRaw === "textarea") {
@@ -72426,6 +72569,37 @@
       "writing-mode", "z-index"
     ];
     const STANDARD_COMPUTED_LONGHAND_SET = new Set(STANDARD_COMPUTED_LONGHANDS);
+
+    function tryFastShapeOutsideComputed(element, normalizedPseudo, liveDoc, pLow) {
+      if (pLow !== "shape-outside" || normalizedPseudo || !element || element.nodeType !== 1) return null;
+      const styleNodes = getStyleNodesForElement(element);
+      if (styleNodes.length > 0) return null;
+      if (liveDoc && liveDoc.adoptedStyleSheets && liveDoc.adoptedStyleSheets.length > 0) return null;
+      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element)) return null;
+      const elInline = (element.getAttribute) ? (element.getAttribute("style") || "") : "";
+      if (/var\(|font|line-height|--/i.test(elInline)) return null;
+      let anc = element.parentElement;
+      while (anc && anc.nodeType === 1) {
+        const aStyle = anc.getAttribute ? (anc.getAttribute("style") || "") : "";
+        if (/font|line-height|--/i.test(aStyle)) return null;
+        anc = anc.parentElement;
+      }
+      const sv = (element.style && element.style.getPropertyValue) ? String(element.style.getPropertyValue("shape-outside") || "").trim() : "";
+      if (!sv || sv === "none" || sv === "initial" || sv === "unset" || sv === "revert" || sv === "revert-layer") {
+        return sv === "inherit" ? null : "none";
+      }
+      if (!/^(?:inset|circle|ellipse|polygon|shape|rect|xywh|path)\(/i.test(sv) || /sign\(|sibling-(?:index|count)\(/i.test(sv)) return null;
+      const chUnitFast = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_w === "number" && globalThis.__capsurf_tty_cell_w > 0) ? globalThis.__capsurf_tty_cell_w : 8;
+      const evalLinFast = makeEvalLinLenPctTok(16, chUnitFast, 8);
+      const prevActiveEl = _activeComputedEl;
+      _activeComputedEl = element;
+      try {
+        const ev = evalBasicShapeComputedWithCtx(sv, element, 16, chUnitFast, 8, evalLinFast);
+        return ev.res + (ev.tail ? " " + ev.tail : "");
+      } finally {
+        _activeComputedEl = prevActiveEl;
+      }
+    }
 
     function getComputedStyle(element, pseudoElt) {
       if (!element || typeof element !== "object") {
@@ -73181,9 +73355,13 @@
       declTarget.getPropertyValue = markNative(function (prop) {
         if (element && element.isConnected === false) return "";
         const p = String(prop).trim();
+        const pLow = p.toLowerCase();
+        if (computedMap === null) {
+          const fastShape = tryFastShapeOutsideComputed(element, normalizedPseudo, liveDoc, pLow);
+          if (fastShape !== null) return fastShape;
+        }
         const nativeVal = tryNativeComputedProp(p);
         if (nativeVal !== null) return nativeVal;
-        const pLow = p.toLowerCase();
         if (computedMap === null) {
           const fastAlign = tryFastAlignComputed(pLow);
           if (fastAlign !== null) return fastAlign;

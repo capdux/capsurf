@@ -28,9 +28,23 @@ function setWindowEvent(win, ev) {
   } catch (e) {}
 }
 
+const callbackRealmMap = new WeakMap();
+
+function setCallbackRealm(obj, realm) {
+  if (obj && (typeof obj === "function" || typeof obj === "object") && realm) {
+    try {
+      callbackRealmMap.set(obj, realm);
+    } catch (_) {}
+  }
+}
+
 function getCallbackRealm(cb) {
-  if (cb && (typeof cb === "function" || typeof cb === "object") && cb.__capsurf_realm) {
-    return cb.__capsurf_realm;
+  if (cb && (typeof cb === "function" || typeof cb === "object")) {
+    const mapped = callbackRealmMap.get(cb);
+    if (mapped) return mapped;
+    try {
+      if (cb.__capsurf_realm) return cb.__capsurf_realm;
+    } catch (_) {}
   }
   return typeof window !== "undefined" ? window : global;
 }
@@ -39,11 +53,13 @@ if (typeof global !== "undefined") {
   global.__capsurf_getWindowEvent = getWindowEvent;
   global.__capsurf_setWindowEvent = setWindowEvent;
   global.__capsurf_getCallbackRealm = getCallbackRealm;
+  global.__capsurf_setCallbackRealm = setCallbackRealm;
 }
 if (typeof globalThis !== "undefined") {
   globalThis.__capsurf_getWindowEvent = getWindowEvent;
   globalThis.__capsurf_setWindowEvent = setWindowEvent;
   globalThis.__capsurf_getCallbackRealm = getCallbackRealm;
+  globalThis.__capsurf_setCallbackRealm = setCallbackRealm;
 }
 
 function _invokeEventHandlerFn(target, eventType, fn, event) {
@@ -849,9 +865,11 @@ function internalDispatch(target, event, trusted) {
                   item.callback.call(entry, event);
                 } else if (item.callback && typeof item.callback === "object") {
                   const handleFn = item.callback.handleEvent;
-                  if (typeof handleFn === "function") {
-                    handleFn.call(item.callback, event);
+                  if (typeof handleFn !== "function") {
+                    const RealmTypeError = (cbRealm && typeof cbRealm.TypeError === "function") ? cbRealm.TypeError : TypeError;
+                    throw new RealmTypeError("Failed to execute 'handleEvent' on 'EventListener': The callback provided as parameter 2 is not a function.");
                   }
+                  handleFn.call(item.callback, event);
                 }
               } catch (e) {
                 reportListenerError(e, item.callback);
