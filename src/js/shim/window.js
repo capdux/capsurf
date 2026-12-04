@@ -16091,6 +16091,9 @@ function installWindow(global) {
         } catch (_) {}
       }
     }
+    const syncedFontWidth = computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
+    computedMap.set("font-width", syncedFontWidth);
+    computedMap.set("font-stretch", syncedFontWidth);
   }
 
   const STANDARD_COMPUTED_LONGHANDS = [

@@ -9452,7 +9452,7 @@ fn cssEvalSupports(cond_raw: []const u8, ns_prefixes: []const []const u8): bool 
     return res == SupportsEvalState.True;
 }
 
-pub const MAX_SHEET_RULES: usize = 256;
+pub const MAX_SHEET_RULES: usize = 512;
 
 pub struct KeyframeStop {
     offset: f32 = 0.0;
@@ -9467,7 +9467,7 @@ pub struct KeyframesRuleEntry {
 }
 
 pub struct StyleSheet {
-    rules: [256]StyleRuleEntry = [StyleRuleEntry{}; 256];
+    rules: [512]StyleRuleEntry = [StyleRuleEntry{}; 512];
     rule_count: usize = 0;
     container_rules: [8]ContainerRuleEntry = [ContainerRuleEntry{}; 8];
     container_rule_count: usize = 0;

@@ -1,12 +1,12 @@
 # CapSurf 测试计划与测试结果统计总表 (`test/stats.md`)
 
-> 更新时间：2026-12-05 06:06（零 CDP 16 线程 Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
+> 更新时间：2026-12-05 06:26（零 CDP 16 线程 Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
 
 ---
 
-## 零、Moli 直连零 CDP 16 线程 WPT 实测汇总（Phase 1077–1143）
+## 零、Moli 直连零 CDP 16 线程 WPT 实测汇总（Phase 1077–1144）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（25 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（26 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -34,6 +34,7 @@
 | `/css/css-images/` (22 非超时) | **22/22 (458/458)** | Phase 1137 |
 | `/css/css-text/white-space/` | **3/3 (50/50)** | Phase 1142 (Release) |
 | `/css/css-values/vh-` | **12/12 (12/12)** | Phase 1143B |
+| `/css/css-transitions/` | **20/20 (215/215)** | Phase 1144 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -64,8 +65,10 @@
 | `/css/css-grid/grid-items/` (173 全量) | **101/173 (242/400, 58.4%)** | 百分比 margin/padding / `min-width: auto` |
 | `/css/css-lists/` (182 全量) | **103/182 (343/422, 56.6%)** | `reversed` / `display: contents` 计数器 |
 | `/css/css-grid/placement/` (18 全量) | **9/18 (17/36, 50.0%)** | `grid-auto-flow` / 跨行定位 |
-| `/css/css-grid/abspos/` (149 全量) | **132/149 (181/268, 88.6%)** | +59 文件（`auto-fit` 折叠/`gap`/`staticpos` 41/41），仅余 `../../support/alignment.css` 相对路径加载等 17 项 |
+| `/css/css-grid/abspos/` (149 全量) | **134/149 (253/268, 89.9%)** | Phase 1144 提上限 `MAX_SHEET_RULES=512` + 32MB 线程栈（+2 文件 / +72 子测），余非直接后代 CB 等 15 项 |
+| `/css/css-inline/` (16 全量) | **13/16 (135/138, 81.3%)** | 非 print 13/13 (100%)，仅余 3 项 print 用例 |
 | `/css/css-grid/alignment/` (180 全量) | **82/180 (188/437, 45.6%)** | 网格项对齐 |
+| `/shadow-dom/` (100 全量) | **48/100 (597/775, 48.0%)** | Phase 1144 修复 `ShadowRoot`/`attachShadow`/`adoptNode`/`importNode`/`cloneNode` 守卫（+43 子测） |
 | `/css/css-grid/subgrid/` (99 全量) | **45/99 (66/120, 45.5%)** | 单轴 `subgrid` / `gap` 继承 |
 | `/css/css-position/` (269 全量) | **120/269 (343/504, 44.6%)** | `sticky` / `abspos` 行内包含块 |
 | `/css/css-values/` (224 非超时 + `vh-`) | **90/224 (40.2%) + `vh-` 12/12** | `calc-size` / `attr` / `minmax` |

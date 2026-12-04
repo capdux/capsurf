@@ -9241,3 +9241,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/layout/{taffy_driver,moli_adapter}.cp` + `test/unit/layout/test_moli_layout_integration.cp`：Grid `abspos` 包含块直接使用 Taffy `layoutGridAbsoluteChildren` 网格区域坐标、`td_alignGridStaticPos` 静态对齐、`normal` 映射 `.Stretch` 与线性 `calc()` `gap`（`cpc brief` 全 0 违例，`test_moli_layout_integration` **7/7 PASS**）；`/css/css-grid/abspos/` 从 `73/149` 跃升至 **132/149 PASS（88.6%，181/268 子测，+59/+85）**，`grid-abspos-staticpos-align-*` **41/41**。
   - `src/css/cascade.cp`：新增 `@keyframes` 解析与负 `animation-delay` 静态时间点插值采样（`cpc brief` 0 违例，`test_css_counters_and_list_style` **6/6 PASS**）；`/css/css-values/vh-` 从 `9/12` 达成 **12/12 PASS (100%)**。
   - 更新 `GEMINI.md`（§11.41 固化零 CDP 多线程直连、双扫描+主智能体批量修复、仅放变化对比表、3 小时提速总结）及 `test/stats.md`（§零 实测总表）。
+
+- **[2026-12-05 Phase 1144]** `/css/css-transitions/` **20/20 (100%, 215/215)** + Grid `abspos` **134/149 (89.9%, +72 子测)** + `/shadow-dom/` **+43 子测 (597/775)**：
+  - `src/css/cascade.cp` & `src/eval/wpt_native_runner.cp`：提升 `MAX_SHEET_RULES` 至 `512`（完整容纳 `alignment.css` + `grid.css` 共 274 条规则），同时将 `wptWorkerMain` 线程栈扩大至 `32MB` 消除大结构体并发栈溢出（`cpc brief` 0 违例）；`/css/css-grid/abspos/` 由 `132/149 (181/268)` 升至 **134/149 PASS（253/268 子测，5.41s）**。
+  - `src/js/shim/{animations,window}.js`：修复 `font-stretch`/`font-width` 百分比插值与双向同步、新增 `font-style` 角度插值；`/css/css-transitions/` 从 `19/20 (213/215)` 达成 **20/20 PASS（100%, 215/215 子测, 6.06s）**。
+  - `src/js/shim/{node-base,index,element/element}.js`：补全 `new ShadowRoot()` `TypeError`、`attachShadow` 非 HTML/空命名空间与 `slotAssignment` 枚举校验、`adoptNode` `HierarchyRequestError` 及 `importNode`/`cloneNode` `NotSupportedError`；`/shadow-dom/` 推进至 **48/100（597/775 子测, +43, 15.5s）**，另摸底 `/css/css-inline/` **13/16（非 print 13/13 100%, 135/138 子测）**。
+  - 单元测试：`test_js_dom.cp` **9/9 PASS**、`test_moli_layout_integration.cp` **7/7 PASS**。

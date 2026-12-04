@@ -22593,6 +22593,14 @@
     }
   };
   function _cloneNodeImpl(deep) {
+    if (shadowRootState.has(this)) {
+      if (typeof DOMException !== "undefined") {
+        throw new DOMException("Failed to execute 'cloneNode' on 'Node': ShadowRoot nodes are not clonable.", "NotSupportedError");
+      }
+      const err = new Error("Failed to execute 'cloneNode' on 'Node': ShadowRoot nodes are not clonable.");
+      err.name = "NotSupportedError";
+      throw err;
+    }
     if (this.nodeType === TEXT_NODE) {
       const t = new Text(this.textContent);
       t.ownerDocument = this.ownerDocument;
@@ -25135,7 +25143,14 @@
   markNative(DocumentFragment, "DocumentFragment");
 
   const shadowRootState = new WeakMap();
-  function ShadowRoot(host, mode) {
+  const _shadowRootToken = {};
+  if (typeof globalThis !== "undefined") {
+    globalThis.__capsurf_shadowRootToken = _shadowRootToken;
+  }
+  function ShadowRoot(host, mode, token) {
+    if (token !== _shadowRootToken) {
+      throw new TypeError("Illegal constructor");
+    }
     shadowRootState.set(this, {
       host: host || null,
       mode: mode || "open",
@@ -25620,6 +25635,14 @@
     Document.prototype.importNode = function (node, deep) {
       if (!node || typeof node !== "object") {
         throw new TypeError("Failed to execute 'importNode' on 'Document': parameter 1 is not of type 'Node'.");
+      }
+      if (shadowRootState.has(node) || (typeof ShadowRoot === "function" && node instanceof ShadowRoot)) {
+        if (typeof DOMException !== "undefined") {
+          throw new DOMException("Failed to execute 'importNode' on 'Document': ShadowRoot nodes are not importable.", "NotSupportedError");
+        }
+        const err = new Error("Failed to execute 'importNode' on 'Document': ShadowRoot nodes are not importable.");
+        err.name = "NotSupportedError";
+        throw err;
       }
       const targetDoc = this;
       function setOwnerDocRec(n) {
@@ -31843,9 +31866,15 @@
       if (mode !== "open" && mode !== "closed") {
         throw new TypeError("Failed to execute 'attachShadow' on 'Element': The provided value '" + mode + "' is not a valid enum value of type ShadowRootMode.");
       }
+      if (init.slotAssignment !== undefined) {
+        const sa = String(init.slotAssignment);
+        if (sa !== "named" && sa !== "manual") {
+          throw new TypeError("Failed to execute 'attachShadow' on 'Element': The provided value '" + sa + "' is not a valid enum value of type SlotAssignmentMode.");
+        }
+      }
       const hostNs = this.namespaceURI;
       const hostLocal = String(this.localName || this.tagName || "").toLowerCase();
-      if ((hostNs && hostNs !== "http://www.w3.org/1999/xhtml") || !isValidShadowHostName(hostLocal)) {
+      if (!hostNs || hostNs !== "http://www.w3.org/1999/xhtml" || !isValidShadowHostName(hostLocal)) {
         if (typeof DOMException !== "undefined") {
           throw new DOMException("Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow", "NotSupportedError");
         }
@@ -31878,7 +31907,8 @@
         throw err;
       }
       const ShadowRootCtor = typeof ShadowRoot !== "undefined" ? ShadowRoot : (global.ShadowRoot || null);
-      const shadow = ShadowRootCtor ? new ShadowRootCtor(this, mode) : new DocumentFragment();
+      const srToken = typeof globalThis !== "undefined" ? globalThis.__capsurf_shadowRootToken : undefined;
+      const shadow = ShadowRootCtor ? new ShadowRootCtor(this, mode, srToken) : new DocumentFragment();
       shadow.slotAssignment = init.slotAssignment === "manual" ? "manual" : "named";
       shadow.delegatesFocus = Boolean(init.delegatesFocus);
       shadow.serializable = Boolean(init.serializable);
@@ -55609,8 +55639,29 @@
       if (p1 !== null && p2 !== null) {
         const v = p1 + (p2 - p1) * p;
         const rounded = Math.round(v * 1000) / 1000;
-        if (Object.prototype.hasOwnProperty.call(PCT_STRETCH, rounded)) return PCT_STRETCH[rounded];
         return String(rounded) + "%";
+      }
+    }
+    if (k === "font-style") {
+      const toObliqueDeg = (val) => {
+        const s = String(val == null ? "" : val).trim().toLowerCase();
+        if (s === "normal") return 0;
+        if (s === "oblique") return 14;
+        const m = /^oblique\s+([+-]?(?:\d+\.?\d*|\.\d+))(deg|rad|grad|turn)?$/.exec(s);
+        if (!m) return null;
+        const num = parseFloat(m[1]);
+        const unit = m[2] || "deg";
+        if (unit === "deg") return num;
+        if (unit === "rad") return (num * 180) / Math.PI;
+        if (unit === "grad") return num * 0.9;
+        if (unit === "turn") return num * 360;
+        return null;
+      };
+      const a1 = toObliqueDeg(fromVal), a2 = toObliqueDeg(toVal);
+      if (a1 !== null && a2 !== null) {
+        const a = Math.round((a1 + (a2 - a1) * p) * 1000) / 1000;
+        if (Math.abs(a) < 1e-6) return "normal";
+        return "oblique " + String(a) + "deg";
       }
     }
     if (k === "text-emphasis") {
@@ -56636,6 +56687,9 @@
     };
 
     function expandTransitionProp(prop) {
+      if (prop === "font-stretch" || prop === "font-width") {
+        return ["font-stretch", "font-width"];
+      }
       const shMap = (typeof globalThis !== "undefined" && globalThis.__capsurf_shorthandLonghands) || null;
       if (shMap && Object.prototype.hasOwnProperty.call(shMap, prop)) {
         const lhs = shMap[prop];
@@ -57379,11 +57433,10 @@
       st.transitions.forEach(function (tr, prop) {
         const curTime = tr.anim ? tr.anim.currentTime : (now - tr.startTime);
         const activeMs = (curTime !== null ? curTime : tr.durationMs + tr.delayMs) - tr.delayMs;
-        if (activeMs >= tr.durationMs) {
-          computedMap.set(prop, tr.toVal);
-        } else {
-          computedMap.set(prop, evalTransitionValue(tr, now));
-        }
+        const tVal = activeMs >= tr.durationMs ? tr.toVal : evalTransitionValue(tr, now);
+        computedMap.set(prop, tVal);
+        if (prop === "font-stretch") computedMap.set("font-width", tVal);
+        else if (prop === "font-width") computedMap.set("font-stretch", tVal);
         if (prop.startsWith("font-") || prop === "line-height") computedMap.delete("font");
         clearLazyFlagForProp(computedMap, prop);
       });
@@ -73746,6 +73799,9 @@
           } catch (_) {}
         }
       }
+      const syncedFontWidth = computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
+      computedMap.set("font-width", syncedFontWidth);
+      computedMap.set("font-stretch", syncedFontWidth);
     }
 
     const STANDARD_COMPUTED_LONGHANDS = [
@@ -86710,6 +86766,14 @@
       if (typeof docProto.adoptNode !== "function") {
         docProto.adoptNode = markNative(function (node) {
           if (!node || typeof node !== "object") return node;
+          if ((typeof ShadowRoot === "function" && node instanceof ShadowRoot) || (node.nodeType === 11 && node.host !== undefined && node.mode !== undefined)) {
+            if (typeof DOMException !== "undefined") {
+              throw new DOMException("Failed to execute 'adoptNode' on 'Document': The node provided is a shadow root, which may not be adopted.", "HierarchyRequestError");
+            }
+            const err = new Error("Failed to execute 'adoptNode' on 'Document': The node provided is a shadow root, which may not be adopted.");
+            err.name = "HierarchyRequestError";
+            throw err;
+          }
           const oldDoc = node.ownerDocument || null;
           const newDoc = this;
           if (node.parentNode && typeof node.parentNode.removeChild === "function") {

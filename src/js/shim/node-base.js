@@ -313,6 +313,14 @@ Node.prototype.cloneNode = function (deep) {
   }
 };
 function _cloneNodeImpl(deep) {
+  if (shadowRootState.has(this)) {
+    if (typeof DOMException !== "undefined") {
+      throw new DOMException("Failed to execute 'cloneNode' on 'Node': ShadowRoot nodes are not clonable.", "NotSupportedError");
+    }
+    const err = new Error("Failed to execute 'cloneNode' on 'Node': ShadowRoot nodes are not clonable.");
+    err.name = "NotSupportedError";
+    throw err;
+  }
   if (this.nodeType === TEXT_NODE) {
     const t = new Text(this.textContent);
     t.ownerDocument = this.ownerDocument;
@@ -2855,7 +2863,14 @@ if (typeof globalThis !== "undefined") globalThis.__capsurf_installChildNodeMeth
 markNative(DocumentFragment, "DocumentFragment");
 
 const shadowRootState = new WeakMap();
-function ShadowRoot(host, mode) {
+const _shadowRootToken = {};
+if (typeof globalThis !== "undefined") {
+  globalThis.__capsurf_shadowRootToken = _shadowRootToken;
+}
+function ShadowRoot(host, mode, token) {
+  if (token !== _shadowRootToken) {
+    throw new TypeError("Illegal constructor");
+  }
   shadowRootState.set(this, {
     host: host || null,
     mode: mode || "open",
@@ -3340,6 +3355,14 @@ if (typeof Document !== "undefined" && Document.prototype) {
   Document.prototype.importNode = function (node, deep) {
     if (!node || typeof node !== "object") {
       throw new TypeError("Failed to execute 'importNode' on 'Document': parameter 1 is not of type 'Node'.");
+    }
+    if (shadowRootState.has(node) || (typeof ShadowRoot === "function" && node instanceof ShadowRoot)) {
+      if (typeof DOMException !== "undefined") {
+        throw new DOMException("Failed to execute 'importNode' on 'Document': ShadowRoot nodes are not importable.", "NotSupportedError");
+      }
+      const err = new Error("Failed to execute 'importNode' on 'Document': ShadowRoot nodes are not importable.");
+      err.name = "NotSupportedError";
+      throw err;
     }
     const targetDoc = this;
     function setOwnerDocRec(n) {

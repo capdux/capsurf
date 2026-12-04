@@ -5637,3 +5637,8 @@
 - `src/layout/{taffy_driver,moli_adapter}.cp`, `test/unit/layout/test_moli_layout_integration.cp`: Grid `abspos` 区域包含块、`td_alignGridStaticPos` 与 `calc()` `gap`（`7/7 PASS`，`/css/css-grid/abspos/` **132/149 (+59, 88.6%)**）。
 - `src/css/cascade.cp`: `@keyframes` + 负 `animation-delay` 静态采样（`/css/css-values/vh-` **12/12 (100%)**）。
 - `GEMINI.md`, `test/stats.md`: 固化测试与提速流程规则并同步全量 WPT 实测汇总表。
+
+## [Phase 1144] css-transitions 20/20 (100%) + Grid abspos 134/149 + Shadow DOM +43 subtests
+- `src/css/cascade.cp`, `src/eval/wpt_native_runner.cp`: `MAX_SHEET_RULES` 增至 `512` 并为 WPT 工作线程设置 `32MB` 栈，`/css/css-grid/abspos/` 升至 **134/149 (253/268 subtests)**。
+- `src/js/shim/{animations,window}.js`: 修复 `font-stretch`/`font-width` 过渡同步与 `font-style` 角度插值，`/css/css-transitions/` **20/20 (100%, 215/215 subtests)**。
+- `src/js/shim/{node-base,index,element/element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ShadowRoot` / `attachShadow` / `adoptNode` / `importNode` / `cloneNode` 异常与命名空间守卫，`/shadow-dom/` 升至 **597/775 subtests (+43)**；更新 `test/stats.md` 新增 `css-transitions`、`css-inline`（13/16）与 `shadow-dom`。

@@ -386,8 +386,29 @@ function interpolateAnimValue(prop, fromVal, toVal, p) {
     if (p1 !== null && p2 !== null) {
       const v = p1 + (p2 - p1) * p;
       const rounded = Math.round(v * 1000) / 1000;
-      if (Object.prototype.hasOwnProperty.call(PCT_STRETCH, rounded)) return PCT_STRETCH[rounded];
       return String(rounded) + "%";
+    }
+  }
+  if (k === "font-style") {
+    const toObliqueDeg = (val) => {
+      const s = String(val == null ? "" : val).trim().toLowerCase();
+      if (s === "normal") return 0;
+      if (s === "oblique") return 14;
+      const m = /^oblique\s+([+-]?(?:\d+\.?\d*|\.\d+))(deg|rad|grad|turn)?$/.exec(s);
+      if (!m) return null;
+      const num = parseFloat(m[1]);
+      const unit = m[2] || "deg";
+      if (unit === "deg") return num;
+      if (unit === "rad") return (num * 180) / Math.PI;
+      if (unit === "grad") return num * 0.9;
+      if (unit === "turn") return num * 360;
+      return null;
+    };
+    const a1 = toObliqueDeg(fromVal), a2 = toObliqueDeg(toVal);
+    if (a1 !== null && a2 !== null) {
+      const a = Math.round((a1 + (a2 - a1) * p) * 1000) / 1000;
+      if (Math.abs(a) < 1e-6) return "normal";
+      return "oblique " + String(a) + "deg";
     }
   }
   if (k === "text-emphasis") {
@@ -1413,6 +1434,9 @@ if (typeof globalThis !== "undefined") {
   };
 
   function expandTransitionProp(prop) {
+    if (prop === "font-stretch" || prop === "font-width") {
+      return ["font-stretch", "font-width"];
+    }
     const shMap = (typeof globalThis !== "undefined" && globalThis.__capsurf_shorthandLonghands) || null;
     if (shMap && Object.prototype.hasOwnProperty.call(shMap, prop)) {
       const lhs = shMap[prop];
@@ -2156,11 +2180,10 @@ if (typeof globalThis !== "undefined") {
     st.transitions.forEach(function (tr, prop) {
       const curTime = tr.anim ? tr.anim.currentTime : (now - tr.startTime);
       const activeMs = (curTime !== null ? curTime : tr.durationMs + tr.delayMs) - tr.delayMs;
-      if (activeMs >= tr.durationMs) {
-        computedMap.set(prop, tr.toVal);
-      } else {
-        computedMap.set(prop, evalTransitionValue(tr, now));
-      }
+      const tVal = activeMs >= tr.durationMs ? tr.toVal : evalTransitionValue(tr, now);
+      computedMap.set(prop, tVal);
+      if (prop === "font-stretch") computedMap.set("font-width", tVal);
+      else if (prop === "font-width") computedMap.set("font-stretch", tVal);
       if (prop.startsWith("font-") || prop === "line-height") computedMap.delete("font");
       clearLazyFlagForProp(computedMap, prop);
     });

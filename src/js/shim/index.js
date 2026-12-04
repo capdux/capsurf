@@ -1814,6 +1814,14 @@ function installShim(global) {
     if (typeof docProto.adoptNode !== "function") {
       docProto.adoptNode = markNative(function (node) {
         if (!node || typeof node !== "object") return node;
+        if ((typeof ShadowRoot === "function" && node instanceof ShadowRoot) || (node.nodeType === 11 && node.host !== undefined && node.mode !== undefined)) {
+          if (typeof DOMException !== "undefined") {
+            throw new DOMException("Failed to execute 'adoptNode' on 'Document': The node provided is a shadow root, which may not be adopted.", "HierarchyRequestError");
+          }
+          const err = new Error("Failed to execute 'adoptNode' on 'Document': The node provided is a shadow root, which may not be adopted.");
+          err.name = "HierarchyRequestError";
+          throw err;
+        }
         const oldDoc = node.ownerDocument || null;
         const newDoc = this;
         if (node.parentNode && typeof node.parentNode.removeChild === "function") {

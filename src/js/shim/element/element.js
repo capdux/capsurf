@@ -4380,9 +4380,15 @@ function installElementExtensions(proto) {
     if (mode !== "open" && mode !== "closed") {
       throw new TypeError("Failed to execute 'attachShadow' on 'Element': The provided value '" + mode + "' is not a valid enum value of type ShadowRootMode.");
     }
+    if (init.slotAssignment !== undefined) {
+      const sa = String(init.slotAssignment);
+      if (sa !== "named" && sa !== "manual") {
+        throw new TypeError("Failed to execute 'attachShadow' on 'Element': The provided value '" + sa + "' is not a valid enum value of type SlotAssignmentMode.");
+      }
+    }
     const hostNs = this.namespaceURI;
     const hostLocal = String(this.localName || this.tagName || "").toLowerCase();
-    if ((hostNs && hostNs !== "http://www.w3.org/1999/xhtml") || !isValidShadowHostName(hostLocal)) {
+    if (!hostNs || hostNs !== "http://www.w3.org/1999/xhtml" || !isValidShadowHostName(hostLocal)) {
       if (typeof DOMException !== "undefined") {
         throw new DOMException("Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow", "NotSupportedError");
       }
@@ -4415,7 +4421,8 @@ function installElementExtensions(proto) {
       throw err;
     }
     const ShadowRootCtor = typeof ShadowRoot !== "undefined" ? ShadowRoot : (global.ShadowRoot || null);
-    const shadow = ShadowRootCtor ? new ShadowRootCtor(this, mode) : new DocumentFragment();
+    const srToken = typeof globalThis !== "undefined" ? globalThis.__capsurf_shadowRootToken : undefined;
+    const shadow = ShadowRootCtor ? new ShadowRootCtor(this, mode, srToken) : new DocumentFragment();
     shadow.slotAssignment = init.slotAssignment === "manual" ? "manual" : "named";
     shadow.delegatesFocus = Boolean(init.delegatesFocus);
     shadow.serializable = Boolean(init.serializable);
