@@ -42,7 +42,7 @@ fn wptEndsWithIgnoreCase(s: []const u8, suffix: []const u8): bool {
     return std.ascii.eqlIgnoreCase(s[s.len - suffix.len .. s.len], suffix);
 }
 
-fn wptXmlMimeFromPath(path: []const u8): []const u8 {
+fn wptStripQueryAndHash(path: []const u8): []const u8 {
     let clean = path;
     if (q := std.mem.indexOfScalar(u8, clean, '?')) {
         clean = clean[0..q];
@@ -50,6 +50,11 @@ fn wptXmlMimeFromPath(path: []const u8): []const u8 {
     if (h := std.mem.indexOfScalar(u8, clean, '#')) {
         clean = clean[0..h];
     }
+    return clean;
+}
+
+fn wptXmlMimeFromPath(path: []const u8): []const u8 {
+    const clean = wptStripQueryAndHash(path);
     if (wptEndsWithIgnoreCase(clean, ".xhtml") || wptEndsWithIgnoreCase(clean, ".xht")) {
         return "application/xhtml+xml";
     }
@@ -128,6 +133,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.__capsurfWptReport = report;\n" ++
     "  if (typeof window !== 'undefined' && window !== root) {\n" ++
     "    window.__capsurfWptReport = report;\n" ++
+    "  }\n" ++
+    "  if (root.__capsurfWptBaseUrl && typeof root.__capsurf_set_document_url === 'function') {\n" ++
+    "    try { root.__capsurf_set_document_url(root.__capsurfWptBaseUrl); } catch (_e) {}\n" ++
     "  }\n" ++
     "  function format_value(val, seen) {\n" ++
     "    if (val === null) return 'null';\n" ++
@@ -1394,7 +1402,7 @@ pub fn wptResolveRelPath(allocator: std.mem.Allocator, rel_test: []const u8, hre
     defer segs.deinit(allocator);
 
     if (!(href.len > 0 && href[0] == '/')) {
-        const base_dir = wptDirname(rel_test);
+        const base_dir = wptDirname(wptStripQueryAndHash(rel_test));
         let base_it = std.mem.splitScalar(u8, base_dir, '/');
         while (seg := base_it.next()) {
             if (seg.len == 0 || std.mem.eql(u8, seg, ".")) continue;
@@ -1737,13 +1745,7 @@ fn wptDirname(path: []const u8): []const u8 {
 }
 
 fn wptIsBuiltinHarnessSrc(src_raw: []const u8): bool {
-    let src = std.mem.trim(u8, src_raw, " \t\r\n");
-    if (q := std.mem.indexOfScalar(u8, src, '?')) {
-        src = src[0..q];
-    }
-    if (h := std.mem.indexOfScalar(u8, src, '#')) {
-        src = src[0..h];
-    }
+    const src = wptStripQueryAndHash(std.mem.trim(u8, src_raw, " \t\r\n"));
     return std.mem.endsWith(u8, src, "/resources/testharness.js") ||
         std.mem.endsWith(u8, src, "/resources/testharnessreport.js") ||
         std.mem.eql(u8, src, "resources/testharness.js") ||
@@ -1826,7 +1828,8 @@ pub struct WptNativeRunner {
     }
 
     fn runWptFile(allocator: std.mem.Allocator, wpt_root: []const u8, rel_path: []const u8): WptFileReport! {
-        const full_path = wptJoinPath(allocator, wpt_root, rel_path)?;
+        const clean_rel_path = wptStripQueryAndHash(rel_path);
+        const full_path = wptJoinPath(allocator, wpt_root, clean_rel_path)?;
         defer allocator.free(full_path);
         const html_opt = wptReadFileAlloc(allocator, full_path) catch null;
         if (html := html_opt) {
@@ -1838,13 +1841,13 @@ pub struct WptNativeRunner {
             return _.runHtmlTestWithRoot(allocator, wpt_root, rel_path, html);
         }
 
-        const is_window_html = std.mem.endsWith(u8, rel_path, ".window.html");
-        const is_any_html = std.mem.endsWith(u8, rel_path, ".any.html");
+        const is_window_html = std.mem.endsWith(u8, clean_rel_path, ".window.html");
+        const is_any_html = std.mem.endsWith(u8, clean_rel_path, ".any.html");
         if (!is_window_html && !is_any_html) {
             return error.FileOpenFailed;
         }
 
-        const stem = rel_path[0 .. rel_path.len - 5];
+        const stem = clean_rel_path[0 .. clean_rel_path.len - 5];
         const js_rel = std.fmt.allocPrint(allocator, "{s}.js", .{stem})?;
         defer allocator.free(js_rel);
         const js_full = wptJoinPath(allocator, wpt_root, js_rel)?;

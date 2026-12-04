@@ -8262,7 +8262,7 @@
         const toks = splitCssTokens(trimmed);
         if (toks.length !== 1) return false;
         const tl = toks[0].toLowerCase();
-        if (tl === "auto" || tl === "invert") return true;
+        if (tl === "auto") return true;
         return isValidColor(toks[0]);
       }
       if (prop === "caret-color") {
@@ -9490,7 +9490,7 @@
           } else if (tl === "thin" || tl === "medium" || tl === "thick" || tl === "hairline" ||
                      (!tl.endsWith("%") && !(/^(?:calc|min|max|clamp)\(/i.test(tl) && tl.includes("%")) && isValidLenPct(tl, false))) {
             if (seenW) return false; seenW = true;
-          } else if (isValidColor(t) || (prop === "outline" && tl === "invert")) {
+          } else if (isValidColor(t)) {
             if (seenC) return false; seenC = true;
           } else {
             return false;
@@ -12931,7 +12931,7 @@
               }
               if (!isValidCssValue("background-position", pToks.join(" "))) return false;
               pos = normalizeCssSpecifiedValue("background-position", pToks.join(" "));
-            } else if (isValidColor(t) || (prop === "outline" && tl === "invert")) {
+            } else if (isValidColor(t)) {
               if (li < layers.length - 1 || seenCol) return false;
               seenCol = true;
               color = t;
@@ -20191,7 +20191,7 @@
       if (!val || typeof val !== "string") return val;
       if (k === "outline-color") {
         const vl = val.trim().toLowerCase();
-        if (vl === "auto" || vl === "invert") return vl;
+        if (vl === "auto") return vl;
       }
       if (k === "animation-name" || k === "font-family" || k === "content" || k === "quotes" ||
           k === "grid-row-start" || k === "grid-row-end" || k === "grid-column-start" || k === "grid-column-end" ||
@@ -20261,6 +20261,12 @@
                 if (typeof val === "string") {
                   if (!k.startsWith("--")) {
                     val = resolveCssVars(element, val);
+                  }
+                  if (k === "outline-color" && val.trim().toLowerCase() === "auto") {
+                    const os = (target.getPropertyValue ? target.getPropertyValue("outline-style") : target.outlineStyle) || "";
+                    if (String(os).trim().toLowerCase() !== "auto") {
+                      val = receiver.color || "rgb(0, 0, 0)";
+                    }
                   }
                   if ((k === "color" || k.endsWith("-color")) && val.trim().toLowerCase() === "currentcolor") {
                     val = receiver.color || "rgb(0, 0, 0)";
@@ -20342,6 +20348,12 @@
               let val = target.getPropertyValue ? target.getPropertyValue(kebab) : target[prop];
               if (val) {
                 val = resolveCssVars(element, val);
+                if (kebab === "outline-color" && val.trim().toLowerCase() === "auto") {
+                  const os = (target.getPropertyValue ? target.getPropertyValue("outline-style") : target.outlineStyle) || "";
+                  if (String(os).trim().toLowerCase() !== "auto") {
+                    val = receiver.color || "rgb(0, 0, 0)";
+                  }
+                }
                 if (val.trim().toLowerCase() === "currentcolor") {
                   val = receiver.color || "rgb(0, 0, 0)";
                 }

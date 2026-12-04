@@ -5492,3 +5492,8 @@
 ## [Phase 1107] css-transforms/parsing 非计算项 20/20 100% PASS + css-break/css-ui 摸底
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `translatex/y/z -> translateX/Y/Z` 规范序列化与 `<meta name="color-scheme">` + `DARK_SYS_COLORS` 系统色支持（`/css/css-transforms/parsing/` 非计算项 **20/20 (252/252) 100% PASS**）。
 - 摸底定位：`/css/css-break/` 剩余 6 个 FAIL 均为 CSS Multi-column 分片缺失；`/css/css-ui/`（43 项）**38/43 PASS (375/384, 88.4%)**，仅剩 5 个 `outline`/`cursor` 序列化差异。
+
+## [Phase 1108] WPT ?query 路径解析 + css-ui 40/45 (535/725) + css-shapes/cssom/webidl 摸底
+- `src/eval/wpt_native_runner.cp`: 新增 `wptStripQueryAndHash` 剥离 `?query`/`#hash` 并注入 `location`（`10/10 PASS`）。
+- `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 拒绝 `invert` 关键字并支持 `outline-color: auto` 计算值，`/css/css-ui/` 升至 **40/45 PASS (535/725)**。
+- 摸底确认 `/css/css-shapes/`（59 非超时）已达 **58/59 (1,079/1,083)**。
