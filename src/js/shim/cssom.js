@@ -9423,8 +9423,138 @@
     return result;
   }
 
+  function normalizeUrlModifiersStr(restRaw) {
+    if (!restRaw) return "";
+    const mods = [];
+    let i = 0;
+    const n = restRaw.length;
+    while (i < n) {
+      while (i < n && /\s/.test(restRaw[i])) i++;
+      if (i >= n) break;
+      const start = i;
+      let depth = 0;
+      let q = "";
+      while (i < n) {
+        const ch = restRaw[i];
+        if (q) {
+          if (ch === "\\" && i + 1 < n) { i += 2; continue; }
+          if (ch === q) q = "";
+          i++;
+          continue;
+        }
+        if (ch === '"' || ch === "'") { q = ch; i++; continue; }
+        if (ch === "(") { depth++; i++; continue; }
+        if (ch === ")") {
+          if (depth > 0) depth--;
+          i++;
+          if (depth === 0) break;
+          continue;
+        }
+        if (depth === 0 && /\s/.test(ch)) break;
+        i++;
+      }
+      let tok = restRaw.slice(start, i).trim();
+      if (!tok) continue;
+      // Normalize single-quoted string inside integrity('...') to double quotes
+      tok = tok.replace(/^(integrity\(\s*)'([^']*)'(\s*\))$/i, function (_, a, s, b) {
+        return a.toLowerCase() + '"' + s + '"' + b;
+      });
+      const low = tok.toLowerCase();
+      let order = 3;
+      if (low.startsWith("cross-origin(")) { order = 0; tok = low; }
+      else if (low.startsWith("integrity(")) { order = 1; }
+      else if (low.startsWith("referrer-policy(")) { order = 2; tok = low; }
+      mods.push({ order: order, idx: mods.length, tok: tok });
+    }
+    mods.sort(function (a, b) { return a.order !== b.order ? a.order - b.order : a.idx - b.idx; });
+    return mods.map(function (m) { return m.tok; }).join(" ");
+  }
+
+  function normalizeCssUrlCalls(input, urlTransform) {
+    const str = String(input);
+    if (!/url\(/i.test(str)) return str;
+    let out = "";
+    let i = 0;
+    const n = str.length;
+    let outerQ = "";
+    while (i < n) {
+      const ch = str[i];
+      if (outerQ) {
+        out += ch;
+        if (ch === "\\" && i + 1 < n) {
+          out += str[i + 1];
+          i += 2;
+          continue;
+        }
+        if (ch === outerQ) outerQ = "";
+        i++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        outerQ = ch;
+        out += ch;
+        i++;
+        continue;
+      }
+      if ((ch === "u" || ch === "U") && str.slice(i, i + 4).toLowerCase() === "url(") {
+        const prev = i > 0 ? str[i - 1] : "";
+        if (!prev || !/[a-zA-Z0-9_-]/.test(prev)) {
+          let j = i + 4;
+          while (j < n && /\s/.test(str[j])) j++;
+          let rawUrl = "";
+          if (j < n && (str[j] === '"' || str[j] === "'")) {
+            const uq = str[j++];
+            const uStart = j;
+            while (j < n) {
+              if (str[j] === "\\" && j + 1 < n) { j += 2; continue; }
+              if (str[j] === uq) break;
+              j++;
+            }
+            rawUrl = str.slice(uStart, j);
+            if (j < n && str[j] === uq) j++;
+          } else {
+            const uStart = j;
+            while (j < n && !/[\s)]/.test(str[j])) j++;
+            rawUrl = str.slice(uStart, j);
+          }
+          const restStart = j;
+          let depth = 1;
+          let rq = "";
+          while (j < n && depth > 0) {
+            const rc = str[j];
+            if (rq) {
+              if (rc === "\\" && j + 1 < n) { j += 2; continue; }
+              if (rc === rq) rq = "";
+              j++;
+              continue;
+            }
+            if (rc === '"' || rc === "'") { rq = rc; j++; continue; }
+            if (rc === "(") depth++;
+            else if (rc === ")") {
+              depth--;
+              if (depth === 0) break;
+            }
+            j++;
+          }
+          const restRaw = str.slice(restStart, j).trim();
+          if (j < n && str[j] === ")") j++;
+          const finalUrl = typeof urlTransform === "function" ? urlTransform(rawUrl) : rawUrl;
+          const normRest = restRaw ? normalizeUrlModifiersStr(restRaw) : "";
+          out += 'url("' + finalUrl + '"' + (normRest ? " " + normRest : "") + ")";
+          i = j;
+          continue;
+        }
+      }
+      out += ch;
+      i++;
+    }
+    return out;
+  }
+  global.__capsurf_normalizeCssUrlCalls = normalizeCssUrlCalls;
+  if (typeof globalThis !== "undefined") globalThis.__capsurf_normalizeCssUrlCalls = normalizeCssUrlCalls;
+
   function serializeCssValue(val) {
-    const out = String(val).replace(/url\(\s*(?:(['"])(.*?)(?:\1|$)|([^)]*?))(?:\)|$)/gi, (_, q, qs, uq) => 'url("' + (q ? qs : (uq || "").trim()) + '")');
+    const out = normalizeCssUrlCalls(String(val));
     const nm = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))([a-z%]*)$/i.exec(out.trim());
     if (nm) {
       const n = Number(nm[1]);

@@ -385,4 +385,35 @@ fn main() {
         expect_eq(report.subtests_passed, @as(u32, 1));
         expect_eq(report.subtests_failed, @as(u32, 0));
     });
+
+    test("10. WPT initial <style> cascade layout and assert_approx_equals", () => {
+        const runner = WptNativeRunner.init();
+        const html =
+            "<!DOCTYPE html><html><head>\n" ++
+            "  <style>\n" ++
+            "    body { margin: 0; }\n" ++
+            "    #box { width: 120px; height: 45px; margin-left: 10px; margin-top: 20px; }\n" ++
+            "  </style>\n" ++
+            "</head><body>\n" ++
+            "  <div id=\"box\"></div>\n" ++
+            "  <script>\n" ++
+            "    test(function() {\n" ++
+            "      var box = document.getElementById('box');\n" ++
+            "      assert_approx_equals(box.offsetWidth, 120, 0.5, 'offsetWidth');\n" ++
+            "      assert_approx_equals(box.offsetHeight, 45, 0.5, 'offsetHeight');\n" ++
+            "      assert_approx_equals(box.offsetLeft, 10, 0.5, 'offsetLeft');\n" ++
+            "      assert_approx_equals(box.offsetTop, 20, 0.5, 'offsetTop');\n" ++
+            "      assert_throws_js(Error, function() { assert_approx_equals(10, 12, 1, 'too far'); });\n" ++
+            "      assert_throws_js(Error, function() { assert_approx_equals('10', 10, 1, 'non-number'); });\n" ++
+            "    }, 'initial style cascade layout and assert_approx_equals');\n" ++
+            "  </script>\n" ++
+            "</body></html>\n";
+
+        let report = runner.runHtmlTest(std.heap.page_allocator, "css/initial_style_layout.html", html) catch unreachable;
+        defer report.deinit(std.heap.page_allocator);
+
+        expect_eq(report.passed, true);
+        expect_eq(report.subtests_passed, @as(u32, 1));
+        expect_eq(report.subtests_failed, @as(u32, 0));
+    });
 }

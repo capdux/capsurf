@@ -122,6 +122,11 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      _fail((description ? description + ': ' : '') + 'assert_less_than_equal: expected a number less than or equal to ' + _fmt(expected) + ' but got ' + _fmt(actual));\n" ++
     "    }\n" ++
     "  }\n" ++
+    "  function assert_approx_equals(actual, expected, epsilon, description) {\n" ++
+    "    if (typeof actual !== 'number' || typeof expected !== 'number' || !(Math.abs(actual - expected) <= epsilon)) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_approx_equals: expected ' + _fmt(expected) + ' +/- ' + _fmt(epsilon) + ' but got ' + _fmt(actual));\n" ++
+    "    }\n" ++
+    "  }\n" ++
     "  function assert_array_equals(actual, expected, description) {\n" ++
     "    if (!actual || !expected || typeof actual.length !== 'number' || typeof expected.length !== 'number' || actual.length !== expected.length) {\n" ++
     "      _fail((description ? description + ': ' : '') + 'assert_array_equals: expected ' + _fmt(expected) + ' but got ' + _fmt(actual));\n" ++
@@ -469,6 +474,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.assert_greater_than_equal = assert_greater_than_equal;\n" ++
     "  root.assert_less_than = assert_less_than;\n" ++
     "  root.assert_less_than_equal = assert_less_than_equal;\n" ++
+    "  root.assert_approx_equals = assert_approx_equals;\n" ++
     "  root.assert_array_equals = assert_array_equals;\n" ++
     "  root.assert_object_equals = assert_object_equals;\n" ++
     "  root.assert_in_array = assert_in_array;\n" ++
@@ -1634,12 +1640,17 @@ pub struct WptNativeRunner {
 
         const node_count = doc.nodeCount();
         if (node_count > 0) {
+            let css_buf = std.ArrayListUnmanaged(u8).empty;
+            defer css_buf.deinit(allocator);
+            wptCollectCssFromDocFiltered(&doc, allocator, "", name, &css_buf, true) catch {};
+
+            let sheet_ptr = allocator.create(StyleSheet)?;
+            defer allocator.destroy(sheet_ptr);
+            StyleSheet.parseInto(sheet_ptr, css_buf.items, _.viewport_width, false);
+
             let styles = allocator.alloc(ComputedStyle, node_count)?;
             defer allocator.free(styles);
-            let si: usize = 0;
-            while (si < node_count) : (si += 1) {
-                styles[si] = ComputedStyle{};
-            }
+            Cascade.computeStyles(&doc, sheet_ptr, styles[0..node_count], 16.0);
             layout.computeLayout(&doc, styles) catch {};
         }
 

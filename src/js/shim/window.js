@@ -8828,7 +8828,7 @@ function installWindow(global) {
         } else {
         const parts = splitCssTopLevelWhitespace(val);
         const isNum = (s) => /^[+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s) ||
-          (/^(?:calc|min|max|clamp)\(/i.test(s) && !/(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|vmin|vmax|cm|mm|q|in|pt|pc|%)/i.test(s.replace(/sign\([^()]+\)/gi, "")));
+          (/^(?:calc|min|max|clamp)\(/i.test(s) && !/(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|vmin|vmax|cm|mm|q|in|pt|pc|%)/i.test(s.replace(/sign\([^()]+\)/gi, "")));
         if (parts.length === 1 && parts[0].toLowerCase() === "none") {
           setDecl("flex-grow", "0", isImp);
           setDecl("flex-shrink", "0", isImp);
@@ -10514,6 +10514,58 @@ function installWindow(global) {
     return String(Number(n.toFixed(4))) + "px";
   }
 
+  let _activeComputedEl = null;
+  let _inRootWm = false;
+  function getViewportMetricsForElement(el) {
+    const targetWin = (el && el.ownerDocument && el.ownerDocument.defaultView) ? el.ownerDocument.defaultView : global;
+    const _vw = (targetWin && typeof targetWin.innerWidth === "number" && targetWin.innerWidth > 0)
+      ? targetWin.innerWidth
+      : ((typeof global.innerWidth === "number" && global.innerWidth > 0) ? global.innerWidth : 800);
+    const _vh = (targetWin && typeof targetWin.innerHeight === "number" && targetWin.innerHeight > 0)
+      ? targetWin.innerHeight
+      : ((typeof global.innerHeight === "number" && global.innerHeight > 0) ? global.innerHeight : 600);
+    let isVerticalRoot = false;
+    if (!_inRootWm) {
+      const docEl = (el && el.ownerDocument && el.ownerDocument.documentElement) ||
+        (typeof document !== "undefined" && document ? document.documentElement : null);
+      if (docEl && docEl.nodeType === 1) {
+        _inRootWm = true;
+        try {
+          const rMap = collectRawComputedMap(docEl, "");
+          const rWm = (rMap.get("writing-mode") || "horizontal-tb").trim().toLowerCase();
+          if (rWm === "vertical-rl" || rWm === "vertical-lr" || rWm === "sideways-rl" || rWm === "sideways-lr") {
+            isVerticalRoot = true;
+          }
+        } catch (e) {}
+        _inRootWm = false;
+      }
+    }
+    return {
+      vw: _vw,
+      vh: _vh,
+      vi: isVerticalRoot ? _vh : _vw,
+      vb: isVerticalRoot ? _vw : _vh,
+    };
+  }
+
+  function resolveComputedUrlString(rawStr, element) {
+    if (!rawStr || rawStr.indexOf("url(") === -1 && rawStr.indexOf("URL(") === -1) return rawStr;
+    const base = (element && element.ownerDocument && element.ownerDocument.baseURI) ||
+      (typeof location !== "undefined" && location.href) || "";
+    const normFn = (typeof globalThis !== "undefined" && globalThis.__capsurf_normalizeCssUrlCalls) ||
+      global.__capsurf_normalizeCssUrlCalls;
+    if (typeof normFn === "function") {
+      return normFn(rawStr, function (u) {
+        if (!u || /^(?:#|data:|blob:|about:|javascript:)/i.test(u) || u.includes("{{")) return u;
+        if (base) {
+          try { return new URL(u, base).href; } catch (_) {}
+        }
+        return u;
+      });
+    }
+    return rawStr;
+  }
+
   function evalCssLengthExpr(expr, refPx, fontSizePx, lhPx) {
     if (typeof expr !== "string") return null;
     const s = expr.trim();
@@ -10569,12 +10621,15 @@ function installWindow(global) {
       if (unit === "cm") return num * (96 / 2.54);
       if (unit === "mm") return num * (96 / 25.4);
       if (unit === "q") return num * (96 / 101.6);
-      const _vw = (typeof global.innerWidth === "number" && global.innerWidth > 0) ? global.innerWidth : 800;
-      const _vh = (typeof global.innerHeight === "number" && global.innerHeight > 0) ? global.innerHeight : 600;
-      if (unit === "vw" || unit === "vi" || unit === "svw" || unit === "lvw" || unit === "dvw") return (num / 100) * _vw;
-      if (unit === "vh" || unit === "vb" || unit === "svh" || unit === "lvh" || unit === "dvh") return (num / 100) * _vh;
-      if (unit === "vmin") return (num / 100) * Math.min(_vw, _vh);
-      if (unit === "vmax") return (num / 100) * Math.max(_vw, _vh);
+      const vp = getViewportMetricsForElement(_activeComputedEl);
+      const _vw = vp.vw;
+      const _vh = vp.vh;
+      if (unit === "vw" || unit === "svw" || unit === "lvw" || unit === "dvw") return (num / 100) * _vw;
+      if (unit === "vh" || unit === "svh" || unit === "lvh" || unit === "dvh") return (num / 100) * _vh;
+      if (unit === "vi" || unit === "svi" || unit === "lvi" || unit === "dvi") return (num / 100) * vp.vi;
+      if (unit === "vb" || unit === "svb" || unit === "lvb" || unit === "dvb") return (num / 100) * vp.vb;
+      if (unit === "vmin" || unit === "svmin" || unit === "lvmin" || unit === "dvmin") return (num / 100) * Math.min(_vw, _vh);
+      if (unit === "vmax" || unit === "svmax" || unit === "lvmax" || unit === "dvmax") return (num / 100) * Math.max(_vw, _vh);
       if (unit === "ex") return num * (fontSizePx || 16) * 0.8;
       if (unit === "rex") return num * getRootFontSize() * 0.8;
       if (unit === "cap") return num * (fontSizePx || 16) * 0.7;
@@ -10760,9 +10815,12 @@ function installWindow(global) {
   }
 
   function computeElementUsedWidthPx(element, depth, visited) {
-    if (!element || element.nodeType !== 1 || depth > 24) return 800;
+    const _vpW = getViewportMetricsForElement(element).vw;
+    if (!element || element.nodeType !== 1 || depth > 24) return _vpW;
+    const prevActiveEl = _activeComputedEl;
+    _activeComputedEl = element;
     if (!visited) visited = new Set();
-    if (visited.has(element)) return 0;
+    if (visited.has(element)) { _activeComputedEl = prevActiveEl; return 0; }
     visited.add(element);
     try {
       const rawMap = collectRawComputedMap(element, "");
@@ -10781,7 +10839,7 @@ function installWindow(global) {
         }
       }
       const parentEl = element.parentElement || element.parentNode;
-      const cbW = (parentEl && parentEl.nodeType === 1) ? computeElementUsedWidthPx(parentEl, depth + 1, visited) : 800;
+      const cbW = (parentEl && parentEl.nodeType === 1) ? computeElementUsedWidthPx(parentEl, depth + 1, visited) : _vpW;
       let wRaw = (rawMap.get("width") || "auto").trim().toLowerCase();
       if (wRaw === "initial" || wRaw === "unset" || wRaw === "revert" || wRaw === "revert-layer") wRaw = "auto";
       let w = null;
@@ -10824,12 +10882,16 @@ function installWindow(global) {
       return w;
     } finally {
       visited.delete(element);
+      _activeComputedEl = prevActiveEl;
     }
   }
 
   function computeElementUsedHeightPx(element, depth, fromParentWalk) {
-    const _vh = (typeof global.innerHeight === "number" && global.innerHeight > 0) ? global.innerHeight : 600;
+    const _vh = getViewportMetricsForElement(element).vh;
     if (!element || element.nodeType !== 1 || depth > 24) return _vh;
+    const prevActiveEl = _activeComputedEl;
+    _activeComputedEl = element;
+    try {
     const rawMap = collectRawComputedMap(element, "");
     const fontSize = evalCssLengthExpr(rawMap.get("font-size") || "16px", 16, 16) || 16;
     const bs = (rawMap.get("block-size") || "").trim().toLowerCase();
@@ -10857,6 +10919,9 @@ function installWindow(global) {
       sum += computeElementUsedHeightPx(ch[i], depth + 1, false);
     }
     return sum;
+    } finally {
+      _activeComputedEl = prevActiveEl;
+    }
   }
 
   function findStickyScrollportSize(element, axis) {
@@ -10888,7 +10953,7 @@ function installWindow(global) {
       if (u === "turn") return n * 360;
     }
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_eval_css_math === "function") {
-      let normAng = s.replace(/;+$/, "").replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|ex|ch|pt|pc|in|cm|mm|q|vw|vh|vmin|vmax|ms|s)\b/gi, (_, n, u) => {
+      let normAng = s.replace(/;+$/, "").replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|ex|ch|pt|pc|in|cm|mm|q|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|ms|s)\b/gi, (_, n, u) => {
         const v = parseFloat(n);
         const ul = u.toLowerCase();
         if (ul === "px" || ul === "s") return String(v);
@@ -10900,8 +10965,13 @@ function installWindow(global) {
         if (ul === "cm") return String(v * (96 / 2.54));
         if (ul === "mm") return String(v * (96 / 25.4));
         if (ul === "q") return String(v * (96 / 101.6));
-        if (ul === "vw" || ul === "vmax") return String((v / 100) * 800);
-        if (ul === "vh" || ul === "vmin") return String((v / 100) * 600);
+        const vp = getViewportMetricsForElement(_activeComputedEl);
+        if (ul === "vw" || ul === "svw" || ul === "lvw" || ul === "dvw") return String((v / 100) * vp.vw);
+        if (ul === "vh" || ul === "svh" || ul === "lvh" || ul === "dvh") return String((v / 100) * vp.vh);
+        if (ul === "vi" || ul === "svi" || ul === "lvi" || ul === "dvi") return String((v / 100) * vp.vi);
+        if (ul === "vb" || ul === "svb" || ul === "lvb" || ul === "dvb") return String((v / 100) * vp.vb);
+        if (ul === "vmax" || ul === "svmax" || ul === "lvmax" || ul === "dvmax") return String((v / 100) * Math.max(vp.vw, vp.vh));
+        if (ul === "vmin" || ul === "svmin" || ul === "lvmin" || ul === "dvmin") return String((v / 100) * Math.min(vp.vw, vp.vh));
         return _;
       });
       let open = 0;
@@ -10966,6 +11036,16 @@ function installWindow(global) {
   }
 
   function applyUsedValuesToComputedMap(element, computedMap, normalizedPseudo) {
+    const prevActiveEl = _activeComputedEl;
+    _activeComputedEl = element;
+    try {
+      return _applyUsedValuesToComputedMapImpl(element, computedMap, normalizedPseudo);
+    } finally {
+      _activeComputedEl = prevActiveEl;
+    }
+  }
+
+  function _applyUsedValuesToComputedMapImpl(element, computedMap, normalizedPseudo) {
     if (!element || element.nodeType !== 1) return;
     {
       let hasSibFn = false;
@@ -11431,7 +11511,7 @@ function installWindow(global) {
             if (px !== null) return formatCssPx(nonNeg ? Math.max(0, px) : px);
           }
         }
-        if (/(?:em|px|rem|lh|rlh|ex|rex|ch|rch|ic|ric|cap|rcap|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|pt|pc|in|cm|mm|q)$/i.test(tl)) {
+        if (/(?:em|px|rem|lh|rlh|ex|rex|ch|rch|ic|ric|cap|rcap|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|pt|pc|in|cm|mm|q)$/i.test(tl)) {
           const lhRawV = (computedMap.get("line-height") || "").trim().toLowerCase();
           let elLh = fontSize * 1.2;
           if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(lhRawV)) elLh = Number(lhRawV) * fontSize;
@@ -11840,7 +11920,7 @@ function installWindow(global) {
     }
     let _cbW = null;
     const getCbW = () => {
-      if (_cbW === null) _cbW = (cbEl && cbEl.nodeType === 1) ? computeElementUsedWidthPx(cbEl, 0) : 800;
+      if (_cbW === null) _cbW = (cbEl && cbEl.nodeType === 1) ? computeElementUsedWidthPx(cbEl, 0) : getViewportMetricsForElement(element).vw;
       return _cbW;
     };
 
@@ -11894,7 +11974,7 @@ function installWindow(global) {
       // Resolve block-size, inline-size, min/max logical sizes
       let _cbH = null;
       const getCbH = () => {
-        const _vh = (typeof global.innerHeight === "number" && global.innerHeight > 0) ? global.innerHeight : 600;
+        const _vh = getViewportMetricsForElement(element).vh;
         if (_cbH === null) _cbH = (parentEl && parentEl.nodeType === 1) ? computeElementUsedHeightPx(parentEl, 0) : _vh;
         return _cbH;
       };
@@ -11996,7 +12076,7 @@ function installWindow(global) {
           const hRawA = (computedMap.get("height") || "auto").trim().toLowerCase();
           const wRawA = (computedMap.get("width") || "auto").trim().toLowerCase();
           if ((mTop === "auto" || mBot === "auto") && topRaw !== "auto" && botRaw !== "auto" && hRawA !== "auto") {
-            const _vh = (typeof global.innerHeight === "number" && global.innerHeight > 0) ? global.innerHeight : 600;
+            const _vh = getViewportMetricsForElement(element).vh;
             const cbH = (cbEl && cbEl.nodeType === 1) ? computeElementUsedHeightPx(cbEl, 0) : _vh;
             const topPx = evalCssLengthExpr(topRaw, cbH, fontSize);
             const botPx = evalCssLengthExpr(botRaw, cbH, fontSize);
@@ -12362,7 +12442,7 @@ function installWindow(global) {
       if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(lhExpr)) {
         const lhNum = Number(lhExpr);
         if (isFinite(lhNum)) computedMap.set("line-height", formatCssPx(Math.max(0, lhNum * fontSize)));
-      } else if (/^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i.test(lhExpr) && !/(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)/i.test(lhExpr)) {
+      } else if (/^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i.test(lhExpr) && !/(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)/i.test(lhExpr)) {
         const lhNum = evalCssLengthExpr(lhExpr, fontSize, fontSize);
         if (lhNum !== null && isFinite(lhNum)) {
           computedMap.set("line-height", formatCssPx(Math.max(0, lhNum * fontSize)));
@@ -13565,14 +13645,8 @@ function installWindow(global) {
       const bisRaw = (computedMap.get(bisKey) || "").trim();
       if (bisRaw && /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(bisRaw)) {
         computedMap.set(bisKey, evalGradientComputed(bisRaw).replace(/\bcurrentcolor\b/gi, elColor));
-      } else if (/^url\(\s*(['"]?)(.*?)\1\s*\)$/i.test(bisRaw)) {
-        const um = /^url\(\s*(['"]?)(.*?)\1\s*\)$/i.exec(bisRaw);
-        if (um && um[2]) {
-          try {
-            const base = (element && element.ownerDocument && element.ownerDocument.baseURI) || (typeof location !== "undefined" && location.href) || "";
-            if (base) computedMap.set(bisKey, 'url("' + new URL(um[2], base).href + '")');
-          } catch (_) {}
-        }
+      } else if (bisRaw && /^url\(/i.test(bisRaw)) {
+        computedMap.set(bisKey, resolveComputedUrlString(bisRaw, element));
       }
     }
     for (const biwKey of ["border-image-width", "mask-border-width"]) {
@@ -14565,15 +14639,8 @@ function installWindow(global) {
           }
         }
         if (/^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(layer)) return evalGradientComputed(layer);
-        if (/^url\(\s*(['"]?)(.*?)\1\s*\)$/i.test(layer)) {
-          const um = /^url\(\s*(['"]?)(.*?)\1\s*\)$/i.exec(layer);
-          if (um && um[2]) {
-            try {
-              const base = (element && element.ownerDocument && element.ownerDocument.baseURI) || (typeof location !== "undefined" && location.href) || "";
-              if (base && !um[2].includes("{{")) return 'url("' + new URL(um[2], base).href + '")';
-            } catch (_) {}
-            return 'url("' + um[2] + '")';
-          }
+        if (/^url\(/i.test(layer)) {
+          return resolveComputedUrlString(layer, element);
         }
         return layer;
       });
@@ -14720,9 +14787,11 @@ function installWindow(global) {
       };
       computedMap.set(gKey, splitCssTopLevelWhitespace(gRaw).map(evalTrackTok).join(" "));
     }
-    const curRaw = (computedMap.get("cursor") || "").trim();
-    if (curRaw && /url\(\s*\)/i.test(curRaw)) {
-      computedMap.set("cursor", curRaw.replace(/url\(\s*\)/gi, 'url("")'));
+    let curRaw = (computedMap.get("cursor") || "").trim();
+    if (curRaw && /url\(/i.test(curRaw)) {
+      curRaw = curRaw.replace(/url\(\s*\)/gi, 'url("")');
+      curRaw = resolveComputedUrlString(curRaw, element);
+      computedMap.set("cursor", curRaw);
     }
     const curAfterUrl = (computedMap.get("cursor") || "").trim();
     if (curAfterUrl && /(?:linear-gradient|radial-gradient|conic-gradient)\(/i.test(curAfterUrl)) {
@@ -15092,7 +15161,7 @@ function installWindow(global) {
         const rawOut = [];
         const resolveGridTrack = (t) => {
           if (t === "0" || t === "+0" || t === "-0") return "0px";
-          if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cm|mm|in|pt|pc|q|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|%)$/i.test(t) || /^(?:calc|min|max|clamp)\(/i.test(t)) {
+          if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cm|mm|in|pt|pc|q|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|%)$/i.test(t) || /^(?:calc|min|max|clamp)\(/i.test(t)) {
             if (!isGrid && t.endsWith("%")) return t;
             const px = evalCssLengthExpr(t, pctBase, fsG);
             if (px !== null && isFinite(px)) return formatCssPx(px);
@@ -15879,7 +15948,7 @@ function installWindow(global) {
       } else if (pLow === "inline-size" && computedMap._lazyInlineSize) {
         computedMap._lazyInlineSize = false;
         const pEl = element.parentElement || element.parentNode;
-        computedMap.set("inline-size", formatCssPx((pEl && pEl.nodeType === 1) ? computeElementUsedWidthPx(pEl, 0) : 800));
+        computedMap.set("inline-size", formatCssPx((pEl && pEl.nodeType === 1) ? computeElementUsedWidthPx(pEl, 0) : getViewportMetricsForElement(element).vw));
       }
       if (pLow === "size" || pLow === "page-orientation") {
         return "";
@@ -15978,7 +16047,7 @@ function installWindow(global) {
           } else if ((prop === "inline-size" || prop === "inlineSize") && computedMap._lazyInlineSize) {
             computedMap._lazyInlineSize = false;
             const pEl = element.parentElement || element.parentNode;
-            computedMap.set("inline-size", formatCssPx((pEl && pEl.nodeType === 1) ? computeElementUsedWidthPx(pEl, 0) : 800));
+            computedMap.set("inline-size", formatCssPx((pEl && pEl.nodeType === 1) ? computeElementUsedWidthPx(pEl, 0) : getViewportMetricsForElement(element).vw));
           }
           if (prop === "cssFloat") return computedMap.get("float") || "";
           if (computedMap.has(prop)) return computedMap.get(prop);

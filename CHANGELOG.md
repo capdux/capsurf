@@ -5431,3 +5431,8 @@
 ## [Phase 1092] 替换元素百分比 max-width 修复 + WptNativeRunner 未 Cascade 根因定位
 - `src/layout/taffy_driver.cp`: 修复 `0px` 容器下替换元素 `max-width: %` 测量覆盖，5/5 + 4/4 PASS。
 - 诊断定位：`WptNativeRunner.runHtmlTestWithRoot` 初始化未跑 `<style>` Cascade，及 `css-values` 3 类共性根因。
+
+## [Phase 1093] css-sizing(32/32) + css-tables(18/18) + css-flexbox/abspos(28/28) 三套 100% 全绿 (402/402 子测)
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 初始化 `layout.computeLayout` 前执行 `<style>` Cascade 并补齐 `assert_approx_equals`（`10/10 PASS`）。
+- `src/js/shim/{window,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全 `sv*/lv*/dv*/vi/vb` 视口单位与 `url()` 修饰符/fragment 序列化。
+- 零 CDP 验收：78/78 文件、402/402 子测 **100% PASS**（14.39s）。

@@ -8976,3 +8976,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-04 Phase 1092]** 修复 `intrinsic-percent-replaced-028` 百分比 `max-width` 约束 + 定位 `WptNativeRunner` 未对 `<style>` Cascade 的共性根因 + `CSS2`/`flexbox`/`css-values` 诊断扫雷：
   - `src/layout/taffy_driver.cp`：`td_applyReplacedMeasurement` 写回有限 `Percent` `max-width` 像素值（修复 `0px` 父宽下 `inline-block` `intrinsic-percent-replaced-028.html`；`test_moli_layout_integration.cp` 5/5、`test_flex_grid_sticky.cp` 4/4 PASS）。
   - 根因突破：定位 `WptNativeRunner.runHtmlTestWithRoot` 初始化 `layout.computeLayout` 时传入了全默认 `ComputedStyle{}` 未做 `<style>` Cascade，导致 `absolute-tables-001` / `intrinsic-percent-replaced-033` 等 `check-layout-th.js` 测试读到未样式化布局；同时完成 `CSS2`（14/291）与 `css-values`（9/88）诊断，定位 `assert_approx_equals`、`vw/vh/vi` 与 `url()` 双引号转义 3 类共性根因。
+
+- **[2026-12-04 Phase 1093]** `WptNativeRunner` 初始 `<style>` Cascade 修复 + 视口单位/`url()` 序列化（**三大 WPT 目录全部达成 100% 全绿：78/78 文件，402/402 子测，14.39s**）：
+  - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：`runHtmlTestWithRoot` 在 `layout.computeLayout` 前真实运行 `StyleSheet.parseInto` + `Cascade.computeStyles` 并补齐 `assert_approx_equals`（`test_wpt_native_runner.cp` **10/10 PASS**）。
+  - `src/js/shim/window.js` + `src/js/shim/cssom.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补全 `sv*`/`lv*`/`dv*`/`vi`/`vb` 视口单位及 `writing-mode`/子帧视口映射，修复 `url()` 请求修饰符双引号嵌套与 `#fragment` 拼接（`test_js_dom.cp` **9/9 PASS**）。
+  - **零 CDP 实测全绿里程碑**：`/css/css-sizing/` **32/32 (331/331, 7.75s)**、`/css/css-tables/` **18/18 (56/56, 4.90s)**、`/css/css-flexbox/abspos/` **28/28 (15/15, 1.75s)**，合计 **78/78 文件 / 402/402 子测 100% PASS**；`css-values` 非超时批 `9 -> 11/88 PASS`（250/987 子测）。
