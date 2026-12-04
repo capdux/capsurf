@@ -511,6 +511,16 @@ function interpolateAnimValue(prop, fromVal, toVal, p) {
     const formatted = Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : String(Number(v.toFixed(6)));
     return formatted + unit;
   }
+  const t1 = parseLinearLengthTerms(fromVal, k);
+  const t2 = parseLinearLengthTerms(toVal, k);
+  if (t1 && t2) {
+    const outTerms = Object.create(null);
+    const units = new Set(Object.keys(t1).concat(Object.keys(t2)));
+    for (const u of units) {
+      outTerms[u] = (t1[u] || 0) + ((t2[u] || 0) - (t1[u] || 0)) * p;
+    }
+    return formatLinearLengthTerms(outTerms, false);
+  }
   if (prop === "display") {
     const fLow = String(fromVal == null ? "" : fromVal).trim().toLowerCase();
     const tLow = String(toVal == null ? "" : toVal).trim().toLowerCase();
@@ -518,6 +528,114 @@ function interpolateAnimValue(prop, fromVal, toVal, p) {
     if (tLow === "none" && fLow !== "none") return p < 1 ? String(fromVal) : String(toVal);
   }
   return String(p < 0.5 ? fromVal : toVal);
+}
+
+function parseLinearLengthTerms(val, prop) {
+  let s = String(val == null ? "" : val).trim();
+  if (!s) return null;
+  const low = s.toLowerCase();
+  if (prop && prop.endsWith("width")) {
+    if (low === "thin") return { px: 1 };
+    if (low === "medium") return { px: 3 };
+    if (low === "thick") return { px: 5 };
+  }
+  if (/^calc\(/i.test(s) && s.endsWith(")")) {
+    s = s.slice(5, -1).trim();
+  }
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(s) && parseFloat(s) === 0) {
+    return { px: 0 };
+  }
+  const terms = Object.create(null);
+  let i = 0;
+  const n = s.length;
+  let nextSign = 1;
+  let expectTerm = true;
+  while (i < n) {
+    while (i < n && /\s/.test(s[i])) i++;
+    if (i >= n) break;
+    if (!expectTerm) {
+      if (s[i] === "+") { nextSign = 1; i++; expectTerm = true; continue; }
+      if (s[i] === "-") { nextSign = -1; i++; expectTerm = true; continue; }
+      return null;
+    }
+    const m = s.slice(i).match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|lh|rlh|ex|ch|vw|vh|vmin|vmax|pt|pc|in|cm|mm|q|%)/i);
+    if (!m) {
+      const m0 = s.slice(i).match(/^([+-]?0(?:\.0+)?)(?![a-z0-9_.%])/i);
+      if (!m0) return null;
+      i += m0[0].length;
+      expectTerm = false;
+      continue;
+    }
+    const num = nextSign * parseFloat(m[1]);
+    const unit = m[2].toLowerCase();
+    terms[unit] = (terms[unit] || 0) + num;
+    i += m[0].length;
+    expectTerm = false;
+  }
+  if (expectTerm) return null;
+  return terms;
+}
+
+function formatAnimNum(v) {
+  if (Math.abs(v) < 1e-7) return "0";
+  return Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : String(Number(v.toFixed(6)));
+}
+
+function formatLinearLengthTerms(terms, nonNeg) {
+  const keys = Object.keys(terms).filter((u) => Math.abs(terms[u]) >= 1e-7);
+  if (keys.length === 0) return "0px";
+  if (keys.length === 1) {
+    const u = keys[0];
+    let v = terms[u];
+    if (nonNeg && v < 0) v = 0;
+    return formatAnimNum(v) + u;
+  }
+  keys.sort((a, b) => (a === "px" ? -1 : (b === "px" ? 1 : (a < b ? -1 : 1))));
+  let out = formatAnimNum(terms[keys[0]]) + keys[0];
+  for (let i = 1; i < keys.length; i++) {
+    const v = terms[keys[i]];
+    out += (v < 0 ? " - " + formatAnimNum(-v) : " + " + formatAnimNum(v)) + keys[i];
+  }
+  return "calc(" + out + ")";
+}
+
+function isNonNegativeAnimProp(prop) {
+  return prop === "border-top-width" || prop === "border-right-width" ||
+    prop === "border-bottom-width" || prop === "border-left-width" ||
+    prop === "border-width" || prop === "width" || prop === "height" ||
+    prop.startsWith("padding-");
+}
+
+function clampAnimPropValue(prop, val) {
+  if (!isNonNegativeAnimProp(prop)) return val;
+  const s = String(val == null ? "" : val).trim();
+  const m = s.match(/^(-(?:\d+\.?\d*|\.\d+))([a-z%]+)$/i);
+  if (m) return "0" + m[2].toLowerCase();
+  return val;
+}
+
+function composeAnimValue(prop, underlyingVal, keyframeVal, composite) {
+  if (keyframeVal === undefined) return underlyingVal;
+  if (!composite || composite === "replace") return keyframeVal;
+  if (composite === "add" || composite === "accumulate") {
+    if (underlyingVal === undefined) return keyframeVal;
+    const tU = parseLinearLengthTerms(underlyingVal, prop);
+    const tK = parseLinearLengthTerms(keyframeVal, prop);
+    if (tU && tK) {
+      const sum = Object.create(null);
+      const units = new Set(Object.keys(tU).concat(Object.keys(tK)));
+      for (const u of units) {
+        sum[u] = (tU[u] || 0) + (tK[u] || 0);
+      }
+      return formatLinearLengthTerms(sum, false);
+    }
+    const nU = Number(underlyingVal);
+    const nK = Number(keyframeVal);
+    if (isFinite(nU) && isFinite(nK) && String(underlyingVal).trim() !== "" && String(keyframeVal).trim() !== "") {
+      return formatAnimNum(nU + nK);
+    }
+  }
+  return keyframeVal;
 }
 
 const VALID_FILL_MODES = new Set(["none", "forwards", "backwards", "both", "auto"]);
@@ -1059,7 +1177,7 @@ function animationsFor(root) {
   return res;
 }
 
-function computeAnimatedStylesForElement(element, pseudoElt) {
+function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
   const result = {};
   if (!element) return result;
   const wantPseudo = String(pseudoElt || "").toLowerCase();
@@ -1081,7 +1199,8 @@ function computeAnimatedStylesForElement(element, pseudoElt) {
       for (const k in f) {
         if (k !== "offset" && k !== "easing" && k !== "composite") {
           const kebab = k.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-          result[kebab] = String(f[k]);
+          const u = underlyingMap ? underlyingMap.get(kebab) : undefined;
+          result[kebab] = clampAnimPropValue(kebab, String(composeAnimValue(kebab, u, f[k], f.composite)));
         }
       }
       continue;
@@ -1128,12 +1247,15 @@ function computeAnimatedStylesForElement(element, pseudoElt) {
 
     for (const prop of props) {
       const kebab = prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-      if (f0[prop] !== undefined && f1[prop] !== undefined) {
-        result[kebab] = String(interpolateAnimValue(kebab, f0[prop], f1[prop], easedP));
-      } else if (f1[prop] !== undefined) {
-        result[kebab] = String(f1[prop]);
-      } else if (f0[prop] !== undefined) {
-        result[kebab] = String(f0[prop]);
+      const u = underlyingMap ? underlyingMap.get(kebab) : undefined;
+      const v0 = composeAnimValue(kebab, u, f0[prop], f0.composite);
+      const v1 = composeAnimValue(kebab, u, f1[prop], f1.composite);
+      if (v0 !== undefined && v1 !== undefined) {
+        result[kebab] = clampAnimPropValue(kebab, String(interpolateAnimValue(kebab, v0, v1, easedP)));
+      } else if (v1 !== undefined) {
+        result[kebab] = clampAnimPropValue(kebab, String(v1));
+      } else if (v0 !== undefined) {
+        result[kebab] = clampAnimPropValue(kebab, String(v0));
       }
     }
   }
@@ -1651,12 +1773,12 @@ if (typeof globalThis !== "undefined") {
     }
 
     allProps.forEach(function (prop) {
-      if (prop === "text-combine-upright" || prop === "unicode-bidi" || prop === "direction") return;
+      if (prop === "text-combine-upright" || prop === "unicode-bidi" || prop === "direction" || prop === "animation-composition") return;
       // Collect keyframes that define this property
       const propFrames = [];
       for (let i = 0; i < frames.length; i++) {
         if (frames[i].props[prop] !== undefined) {
-          propFrames.push({ offset: frames[i].offset, val: frames[i].props[prop] });
+          propFrames.push({ offset: frames[i].offset, val: frames[i].props[prop], composite: frames[i].props["animation-composition"] || "replace" });
         }
       }
       if (propFrames.length === 0) return;
@@ -1668,13 +1790,13 @@ if (typeof globalThis !== "undefined") {
         }
       }
       if (propFrames[0].offset > 0 && baseVal !== undefined) {
-        propFrames.unshift({ offset: 0, val: baseVal });
+        propFrames.unshift({ offset: 0, val: baseVal, composite: "replace" });
       }
       if (propFrames[propFrames.length - 1].offset < 1 && baseVal !== undefined) {
-        propFrames.push({ offset: 1, val: baseVal });
+        propFrames.push({ offset: 1, val: baseVal, composite: "replace" });
       }
       if (propFrames.length === 1) {
-        out[prop] = propFrames[0].val;
+        out[prop] = clampAnimPropValue(prop, composeAnimValue(prop, baseVal, propFrames[0].val, propFrames[0].composite));
         return;
       }
       let idx = 0;
@@ -1688,8 +1810,10 @@ if (typeof globalThis !== "undefined") {
       const f0 = propFrames[idx];
       const f1 = propFrames[idx + 1] || f0;
       const span = f1.offset - f0.offset;
-      const segT = span > 0 ? Math.max(0, Math.min(1, (easedP - f0.offset) / span)) : (easedP >= f1.offset ? 1 : 0);
-      out[prop] = interpolateAnimValue(prop, f0.val, f1.val, segT);
+      const segT = span > 0 ? (easedP - f0.offset) / span : (easedP >= f1.offset ? 1 : 0);
+      const v0 = composeAnimValue(prop, baseVal, f0.val, f0.composite);
+      const v1 = composeAnimValue(prop, baseVal, f1.val, f1.composite);
+      out[prop] = clampAnimPropValue(prop, interpolateAnimValue(prop, v0, v1, segT));
     });
     return out;
   }
@@ -2222,9 +2346,18 @@ if (typeof globalThis !== "undefined") {
     globalThis.__capsurf_ensureBeforeChangeSnapshot = ensureBeforeChangeSnapshot;
     globalThis.__capsurf_hasCssAnimState = function (el, pseudoElt) {
       const base = _cssAnimStateMap.get(el);
-      if (!base) return false;
-      if (!pseudoElt) return true;
-      return !!(base._pseudos && base._pseudos.has(pseudoElt));
+      if (base) {
+        if (!pseudoElt) return true;
+        if (base._pseudos && base._pseudos.has(pseudoElt)) return true;
+      }
+      const wantPseudo = String(pseudoElt || "").toLowerCase();
+      for (const anim of registeredAnimations) {
+        if (anim && anim.effect && anim.effect.target === el && anim.playState !== "idle") {
+          const ap = String(anim.effect.pseudoElement || "").toLowerCase();
+          if (ap === wantPseudo) return true;
+        }
+      }
+      return false;
     };
     globalThis.__capsurf_initCssTransitionSnapshots = initCssTransitionSnapshots;
     globalThis.__capsurf_sample_active_animations = sampleActiveAnimations;

@@ -208,31 +208,35 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
     if (eff_lt == ListStyleType.Circle) return "\xE2\x97\xA6";
     if (eff_lt == ListStyleType.Square) return "\xE2\x96\xAA";
 
-    const is_rev = pnode.hasAttribute("reversed");
     let cur_num: i32 = 1;
-    if (s_attr := pnode.getAttribute("start")) {
-        cur_num = std.fmt.parseInt(i32, std.mem.trim(u8, s_attr, " \t\r\n"), 10) catch 1;
-    } else if (is_rev) {
-        let total_li: i32 = 0;
-        let s0 = pnode.first_child;
-        while (s0 != NULL_NODE && @as(usize, s0) < doc.nodes.items.len) {
-            const sn0 = &doc.nodes.items[@as(usize, s0)];
-            if (sn0.hasTag("li")) total_li += 1;
-            s0 = sn0.next_sibling;
-        }
-        cur_num = total_li;
-    }
-    let sib = pnode.first_child;
-    while (sib != NULL_NODE && @as(usize, sib) < doc.nodes.items.len) {
-        const sn = &doc.nodes.items[@as(usize, sib)];
-        if (sn.hasTag("li")) {
-            if (v_attr := sn.getAttribute("value")) {
-                cur_num = std.fmt.parseInt(i32, std.mem.trim(u8, v_attr, " \t\r\n"), 10) catch cur_num;
+    if (style.has_resolved_list_item_val) {
+        cur_num = style.resolved_list_item_val;
+    } else {
+        const is_rev = pnode.hasAttribute("reversed");
+        if (s_attr := pnode.getAttribute("start")) {
+            cur_num = std.fmt.parseInt(i32, std.mem.trim(u8, s_attr, " \t\r\n"), 10) catch 1;
+        } else if (is_rev) {
+            let total_li: i32 = 0;
+            let s0 = pnode.first_child;
+            while (s0 != NULL_NODE && @as(usize, s0) < doc.nodes.items.len) {
+                const sn0 = &doc.nodes.items[@as(usize, s0)];
+                if (sn0.hasTag("li")) total_li += 1;
+                s0 = sn0.next_sibling;
             }
-            if (sib == node_id) break;
-            cur_num += if (is_rev) @as(i32, -1) else @as(i32, 1);
+            cur_num = total_li;
         }
-        sib = sn.next_sibling;
+        let sib = pnode.first_child;
+        while (sib != NULL_NODE && @as(usize, sib) < doc.nodes.items.len) {
+            const sn = &doc.nodes.items[@as(usize, sib)];
+            if (sn.hasTag("li")) {
+                if (v_attr := sn.getAttribute("value")) {
+                    cur_num = std.fmt.parseInt(i32, std.mem.trim(u8, v_attr, " \t\r\n"), 10) catch cur_num;
+                }
+                if (sib == node_id) break;
+                cur_num += if (is_rev) @as(i32, -1) else @as(i32, 1);
+            }
+            sib = sn.next_sibling;
+        }
     }
 
     let rlen: usize = 0;
@@ -516,6 +520,56 @@ pub struct CssBoxShadow {
     blur: f32 = 0.0;
     spread: f32 = 0.0;
     color: CssColor = CssColor.rgba(0, 0, 0, 255);
+    has_color: bool = false;
+}
+
+pub struct CssCounterOp {
+    name: [32]u8 = [0; 32];
+    name_len: usize = 0;
+    val: i32 = 0;
+    reversed: bool = false;
+    has_val: bool = false;
+}
+
+fn parseCounterOps(raw: []const u8, default_val: i32, allow_reversed: bool, out: *[4]CssCounterOp): usize {
+    const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+    if (trimmed.len == 0 || std.ascii.eqlIgnoreCase(trimmed, "none")) return 0;
+    let count: usize = 0;
+    let it = std.mem.tokenizeAny(u8, trimmed, " \t\r\n");
+    let pending_tok: ([]const u8)? = null;
+    while (count < 4) {
+        let tok: []const u8 = "";
+        if (pt := pending_tok) {
+            tok = pt;
+            pending_tok = null;
+        } else if (nt := it.next()) {
+            tok = nt;
+        } else {
+            break;
+        }
+        if (std.ascii.eqlIgnoreCase(tok, "none")) return 0;
+        let op = CssCounterOp{ val: default_val };
+        let cname = tok;
+        if (allow_reversed && tok.len > 10 && std.ascii.eqlIgnoreCase(tok[0..9], "reversed(") && tok[tok.len - 1] == ')') {
+            op.reversed = true;
+            cname = std.mem.trim(u8, tok[9 .. tok.len - 1], " \t\r\n");
+        }
+        if (cname.len == 0) continue;
+        const take = @min(cname.len, 32);
+        std.mem.copyForwards(u8, op.name[0..take], cname[0..take]);
+        op.name_len = take;
+        if (next_tok := it.next()) {
+            if (parsed_i := std.fmt.parseInt(i32, next_tok, 10) catch null) {
+                op.val = parsed_i;
+                op.has_val = true;
+            } else {
+                pending_tok = next_tok;
+            }
+        }
+        out.*[count] = op;
+        count += 1;
+    }
+    return count;
 }
 
 pub struct DisplayPair {
@@ -1412,7 +1466,10 @@ pub enum WritingMode {
 pub const PROP_ASPECT_RATIO: usize = 108;
 pub const PROP_WRITING_MODE: usize = 109;
 pub const PROP_COLUMN_COUNT: usize = 110;
-pub const TOTAL_PROP_SLOTS: usize = 111;
+pub const PROP_COUNTER_RESET: usize = 111;
+pub const PROP_COUNTER_INCREMENT: usize = 112;
+pub const PROP_COUNTER_SET: usize = 113;
+pub const TOTAL_PROP_SLOTS: usize = 114;
 
 pub enum ObjectViewBoxKind {
     None,
@@ -2653,13 +2710,16 @@ pub struct ComputedStyle {
     counter_suffix_len: usize = 0,
     has_custom_counter_suffix: bool = false,
     has_counter_reset: bool = false,
-    counter_reset_name: [32]u8 = [0; 32],
-    counter_reset_len: usize = 0,
-    counter_reset_val: i32 = 0,
+    counter_resets: [4]CssCounterOp = [CssCounterOp{}; 4],
+    counter_reset_count: usize = 0,
     has_counter_inc: bool = false,
-    counter_inc_name: [32]u8 = [0; 32],
-    counter_inc_len: usize = 0,
-    counter_inc_val: i32 = 1,
+    counter_incs: [4]CssCounterOp = [CssCounterOp{}; 4],
+    counter_inc_count: usize = 0,
+    has_counter_set: bool = false,
+    counter_sets: [4]CssCounterOp = [CssCounterOp{}; 4],
+    counter_set_count: usize = 0,
+    resolved_list_item_val: i32 = 0,
+    has_resolved_list_item_val: bool = false,
     font_weight: f32 = 400.0,
     color: CssColor = CssColor.rgb(0, 0, 0);
     inherited_color: CssColor = CssColor.rgb(0, 0, 0);
@@ -3151,6 +3211,9 @@ pub struct ComputedStyle {
         else
             _.color;
         let shadow = _.box_shadow;
+        if (shadow.has_shadow && !shadow.has_color) {
+            shadow.color = _.color;
+        }
 
         const op = std.math.clamp(_.opacity, 0.0, 1.0);
         let cg = _.conic_gradient;
@@ -3799,34 +3862,23 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "counter-reset")) {
-            let it = std.mem.tokenizeAny(u8, val, " \t\r\n");
-            if (cname := it.next()) {
-                if (!std.ascii.eqlIgnoreCase(cname, "none")) {
-                    const take = @min(cname.len, 32);
-                    std.mem.copyForwards(u8, _.counter_reset_name[0..take], cname[0..take]);
-                    _.counter_reset_len = take;
-                    _.counter_reset_val = 0;
-                    if (num_s := it.next()) {
-                        _.counter_reset_val = std.fmt.parseInt(i32, num_s, 10) catch 0;
-                    }
-                    _.has_counter_reset = true;
-                }
+            if (_.tryClaimSlot(PROP_COUNTER_RESET, weight)) {
+                _.counter_reset_count = parseCounterOps(val, 0, true, &_.counter_resets);
+                _.has_counter_reset = true;
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "counter-increment")) {
-            let it = std.mem.tokenizeAny(u8, val, " \t\r\n");
-            if (cname := it.next()) {
-                if (!std.ascii.eqlIgnoreCase(cname, "none")) {
-                    const take = @min(cname.len, 32);
-                    std.mem.copyForwards(u8, _.counter_inc_name[0..take], cname[0..take]);
-                    _.counter_inc_len = take;
-                    _.counter_inc_val = 1;
-                    if (num_s := it.next()) {
-                        _.counter_inc_val = std.fmt.parseInt(i32, num_s, 10) catch 1;
-                    }
-                    _.has_counter_inc = true;
-                }
+            if (_.tryClaimSlot(PROP_COUNTER_INCREMENT, weight)) {
+                _.counter_inc_count = parseCounterOps(val, 1, false, &_.counter_incs);
+                _.has_counter_inc = true;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "counter-set")) {
+            if (_.tryClaimSlot(PROP_COUNTER_SET, weight)) {
+                _.counter_set_count = parseCounterOps(val, 0, false, &_.counter_sets);
+                _.has_counter_set = true;
             }
             return;
         }
@@ -4342,8 +4394,11 @@ pub struct ComputedStyle {
                         const tok = tok_opt.?;
                         if (std.ascii.eqlIgnoreCase(tok, "inset")) {
                             sh.inset = true;
+                        } else if (std.ascii.eqlIgnoreCase(tok, "currentcolor")) {
+                            sh.has_color = false;
                         } else if (c := CssColor.parse(tok)) {
                             sh.color = c;
+                            sh.has_color = true;
                         } else if (l := CssLength.parse(tok)) {
                             if (n_cnt < 4) {
                                 nums[n_cnt] = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
@@ -7429,25 +7484,208 @@ pub struct Cascade {
         Cascade.resolveCountersAndPseudo(doc, out_styles);
     }
 
+    static fn styleHasCounterReset(st: *const ComputedStyle, cname: []const u8): bool {
+        if (!st.has_counter_reset) return false;
+        let i: usize = 0;
+        while (i < st.counter_reset_count) : (i += 1) {
+            const op = &st.counter_resets[i];
+            if (std.mem.eql(u8, op.name[0..op.name_len], cname)) return true;
+        }
+        return false;
+    }
+
+    static fn styleGetCounterInc(st: *const ComputedStyle, cname: []const u8): i32? {
+        if (!st.has_counter_inc) return null;
+        let i: usize = 0;
+        while (i < st.counter_inc_count) : (i += 1) {
+            const op = &st.counter_incs[i];
+            if (std.mem.eql(u8, op.name[0..op.name_len], cname)) return op.val;
+        }
+        return if (st.counter_inc_count == 0) @as(i32, 0) else null;
+    }
+
+    static fn styleGetCounterSet(st: *const ComputedStyle, cname: []const u8): i32? {
+        if (!st.has_counter_set) return null;
+        let i: usize = 0;
+        while (i < st.counter_set_count) : (i += 1) {
+            const op = &st.counter_sets[i];
+            if (std.mem.eql(u8, op.name[0..op.name_len], cname)) return op.val;
+        }
+        return null;
+    }
+
+    static fn collectReversedElementAndChildren(
+        doc: *const Document,
+        styles: []const ComputedStyle,
+        node_id: NodeId,
+        cname: []const u8,
+        sum_inc: *i32,
+        last_inc: *i32,
+        found_set: *bool,
+        resolved_start: *i32,
+        is_root_reset: bool,
+    ) {
+        if (found_set.* || node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return;
+        const cnode = &doc.nodes.items[@as(usize, node_id)];
+        if (cnode.node_type == NodeType.Element && @as(usize, node_id) < styles.len) {
+            const cst = &styles[@as(usize, node_id)];
+            if (cst.display.isNone()) return;
+            const is_list_item = cst.display.isListItem() || cnode.hasTag("li");
+            const is_list_container = cnode.hasTag("ol") || cnode.hasTag("ul") || cnode.hasTag("menu");
+            const resets_cname = !is_root_reset && (Cascade.styleHasCounterReset(cst, cname) || (std.mem.eql(u8, cname, "list-item") && is_list_container));
+            if (resets_cname) return;
+
+            let inc: i32 = 0;
+            if (explicit_inc := Cascade.styleGetCounterInc(cst, cname)) {
+                inc = explicit_inc;
+            } else if (std.mem.eql(u8, cname, "list-item") && is_list_item && !cst.has_counter_inc) {
+                inc = -1;
+            }
+
+            let set_val_opt = Cascade.styleGetCounterSet(cst, cname);
+            if (set_val_opt == null && std.mem.eql(u8, cname, "list-item") && cnode.hasTag("li")) {
+                if (v_attr := cnode.getAttribute("value")) {
+                    set_val_opt = std.fmt.parseInt(i32, std.mem.trim(u8, v_attr, " \t\r\n"), 10) catch null;
+                }
+            }
+            if (sv := set_val_opt) {
+                const eff_inc = if (inc != 0) inc else @as(i32, -1);
+                resolved_start.* = sv - eff_inc - sum_inc.*;
+                found_set.* = true;
+                return;
+            }
+            if (inc != 0) {
+                last_inc.* = inc;
+                sum_inc.* += inc;
+            }
+        }
+        let ch = cnode.first_child;
+        while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+            if (found_set.*) return;
+            Cascade.collectReversedElementAndChildren(doc, styles, ch, cname, sum_inc, last_inc, found_set, resolved_start, false);
+            ch = doc.nodes.items[@as(usize, ch)].next_sibling;
+        }
+    }
+
+    static fn computeReversedStart(doc: *const Document, styles: []const ComputedStyle, container_id: NodeId, cname: []const u8, include_following_siblings: bool): i32 {
+        let sum_inc: i32 = 0;
+        let last_inc: i32 = -1;
+        let found_set = false;
+        let resolved_start: i32 = 0;
+        Cascade.collectReversedElementAndChildren(doc, styles, container_id, cname, &sum_inc, &last_inc, &found_set, &resolved_start, true);
+        if (include_following_siblings && !found_set) {
+            let sib = doc.nodes.items[@as(usize, container_id)].next_sibling;
+            while (sib != NULL_NODE && @as(usize, sib) < doc.nodes.items.len) {
+                if (found_set) break;
+                const snode = &doc.nodes.items[@as(usize, sib)];
+                if (snode.node_type == NodeType.Element && @as(usize, sib) < styles.len) {
+                    const sst = &styles[@as(usize, sib)];
+                    if (!sst.display.isNone()) {
+                        const is_list_container = snode.hasTag("ol") || snode.hasTag("ul") || snode.hasTag("menu");
+                        const resets_cname = Cascade.styleHasCounterReset(sst, cname) || (std.mem.eql(u8, cname, "list-item") && is_list_container);
+                        if (resets_cname) break;
+                    }
+                }
+                Cascade.collectReversedElementAndChildren(doc, styles, sib, cname, &sum_inc, &last_inc, &found_set, &resolved_start, false);
+                sib = snode.next_sibling;
+            }
+        }
+        if (found_set) return resolved_start;
+        return -sum_inc - last_inc;
+    }
+
     static fn resolveCountersRecursive(
         doc: *const Document,
         styles: []ComputedStyle,
         node_id: NodeId,
         stack: *CssCounterStack,
+        scope_base: usize,
     ) {
         if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || @as(usize, node_id) >= styles.len) return;
         const node = &doc.nodes.items[@as(usize, node_id)];
-        const saved_count = stack.count;
         let is_contain_style = false;
+        let is_contents = false;
         if (node.node_type == NodeType.Element) {
             let st = &styles[@as(usize, node_id)];
+            if (st.display.isNone()) return;
             is_contain_style = st.contain_style;
-            if (st.has_counter_reset && st.counter_reset_len > 0) {
-                stack.pushReset(st.counter_reset_name[0..st.counter_reset_len], st.counter_reset_val);
+            is_contents = st.display.isContents();
+
+            // 1. counter-reset (explicit or implicit <ol>/<ul>/<menu>)
+            let reset_list_item = false;
+            if (st.has_counter_reset) {
+                let ri: usize = 0;
+                while (ri < st.counter_reset_count) : (ri += 1) {
+                    const op = &st.counter_resets[ri];
+                    const cname = op.name[0..op.name_len];
+                    if (std.mem.eql(u8, cname, "list-item")) reset_list_item = true;
+                    let rval = op.val;
+                    if (op.reversed && !op.has_val) {
+                        const is_lc = node.hasTag("ol") || node.hasTag("ul") || node.hasTag("menu");
+                        rval = Cascade.computeReversedStart(doc, styles, node_id, cname, !is_lc);
+                    }
+                    stack.pushResetScoped(cname, rval, op.reversed, scope_base);
+                }
             }
-            if (st.has_counter_inc && st.counter_inc_len > 0) {
-                stack.increment(st.counter_inc_name[0..st.counter_inc_len], st.counter_inc_val);
+            if (!reset_list_item) {
+                if (node.hasTag("ol")) {
+                    const is_rev = node.hasAttribute("reversed");
+                    let init_val: i32 = 0;
+                    if (s_attr := node.getAttribute("start")) {
+                        const s_parsed = std.fmt.parseInt(i32, std.mem.trim(u8, s_attr, " \t\r\n"), 10) catch 1;
+                        init_val = if (is_rev) s_parsed + 1 else s_parsed - 1;
+                    } else if (is_rev) {
+                        init_val = Cascade.computeReversedStart(doc, styles, node_id, "list-item", false);
+                    }
+                    stack.pushResetScoped("list-item", init_val, is_rev, scope_base);
+                } else if (node.hasTag("ul") || node.hasTag("menu")) {
+                    stack.pushResetScoped("list-item", 0, false, scope_base);
+                }
             }
+
+            // 2. counter-increment (explicit or implicit display: list-item)
+            let inc_list_item = false;
+            if (st.has_counter_inc) {
+                let ii: usize = 0;
+                while (ii < st.counter_inc_count) : (ii += 1) {
+                    const op = &st.counter_incs[ii];
+                    const cname = op.name[0..op.name_len];
+                    if (std.mem.eql(u8, cname, "list-item")) inc_list_item = true;
+                    stack.increment(cname, op.val);
+                }
+                if (st.counter_inc_count == 0) inc_list_item = true; // counter-increment: none
+            }
+            if (!inc_list_item && (st.display.isListItem() || node.hasTag("li"))) {
+                const delta: i32 = if (stack.isCounterReversed("list-item")) -1 else 1;
+                stack.increment("list-item", delta);
+            }
+
+            // 3. counter-set (explicit or <li value="N">)
+            let set_list_item = false;
+            if (st.has_counter_set) {
+                let si: usize = 0;
+                while (si < st.counter_set_count) : (si += 1) {
+                    const op = &st.counter_sets[si];
+                    const cname = op.name[0..op.name_len];
+                    if (std.mem.eql(u8, cname, "list-item")) set_list_item = true;
+                    stack.setCounter(cname, op.val);
+                }
+            }
+            if (!set_list_item && node.hasTag("li")) {
+                if (v_attr := node.getAttribute("value")) {
+                    if (v_parsed := std.fmt.parseInt(i32, std.mem.trim(u8, v_attr, " \t\r\n"), 10) catch null) {
+                        stack.setCounter("list-item", v_parsed);
+                    }
+                }
+            }
+
+            if (st.display.isListItem() || node.hasTag("li")) {
+                if (li_val := stack.getCounterValue("list-item")) {
+                    st.resolved_list_item_val = li_val;
+                    st.has_resolved_list_item_val = true;
+                }
+            }
+
             if (st.before_content_expr_len > 0) {
                 if (wlen := resolvePseudoContentExpr(st.before_content_expr_buf[0..st.before_content_expr_len], node, stack, st.before_content_buf[0..])) {
                     st.before_content_len = wlen;
@@ -7461,32 +7699,36 @@ pub struct Cascade {
                 }
             }
         }
+        const child_scope_base = stack.count;
         let ch = node.first_child;
         if (is_contain_style) {
             let sub_stack = CssCounterStack{};
             while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
-                Cascade.resolveCountersRecursive(doc, styles, ch, &sub_stack);
+                Cascade.resolveCountersRecursive(doc, styles, ch, &sub_stack, 0);
                 ch = doc.nodes.items[@as(usize, ch)].next_sibling;
             }
             if (node.shadow_root != NULL_NODE && @as(usize, node.shadow_root) < doc.nodes.items.len) {
-                Cascade.resolveCountersRecursive(doc, styles, node.shadow_root, &sub_stack);
+                Cascade.resolveCountersRecursive(doc, styles, node.shadow_root, &sub_stack, 0);
             }
         } else {
+            const pass_scope = if (is_contents) scope_base else child_scope_base;
             while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
-                Cascade.resolveCountersRecursive(doc, styles, ch, stack);
+                Cascade.resolveCountersRecursive(doc, styles, ch, stack, pass_scope);
                 ch = doc.nodes.items[@as(usize, ch)].next_sibling;
             }
             if (node.shadow_root != NULL_NODE && @as(usize, node.shadow_root) < doc.nodes.items.len) {
-                Cascade.resolveCountersRecursive(doc, styles, node.shadow_root, stack);
+                Cascade.resolveCountersRecursive(doc, styles, node.shadow_root, stack, pass_scope);
+            }
+            if (!is_contents) {
+                stack.count = child_scope_base;
             }
         }
-        stack.count = saved_count;
     }
 
     static fn resolveCountersAndPseudo(doc: *const Document, styles: []ComputedStyle) {
         let stack = CssCounterStack{};
         const root_id = if (doc.root_element != NULL_NODE) doc.root_element else 1;
-        Cascade.resolveCountersRecursive(doc, styles, root_id, &stack);
+        Cascade.resolveCountersRecursive(doc, styles, root_id, &stack, 0);
     }
 
     static fn parseContainerLengthPx(raw: []const u8, root_font_px: f32): f32? {

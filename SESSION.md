@@ -9113,3 +9113,16 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/shim/{animations,cssom,element/element,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：支持 `::marker` 动画支持属性过滤与关键帧 CSSOM 读取、`font` 简写重置/校验 `font-variant-*`、`calc(sign())` 顺序规范化、`@layer` 与 `!important` 级联缓存失效（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-pseudo/` 达成 **10/10 PASS (331/331, 100%)**；`/css/css-fonts/`（115 非超时）升至 **106/115 PASS (92.2%, 1,285/1,313)**；`/css/css-cascade/`（71 非超时）升至 **37/71 PASS (52.1%, 165/214, +8)**。
   - 只读摸底：`/css/css-box/`（33 全量）**33/33 PASS (284/284, 100% 全绿)**、`/css/css-backgrounds/`（115 全量分片）**110/115 PASS (95.7%, 1,065/1,226，非动画 110/111)**、`/css/css-lists/`（182 全量）**42/182 PASS (23.1%, 282/422)**。
+
+- **[2026-12-04 23:11]** `[User]` 你是使用 cp 直连内核测试, 没有使用 bun 和 cdp 对吧
+- **[2026-12-04 23:11]** `[Agent]` 确认：全部 WPT 与单元测试均通过纯 CP 直连内核运行器（`test/wpt/wpt_native_cli.cp` / `src/eval/wpt_native_runner.cp`，`MOLI(DEFAULT=1)` 多线程直连 `Document` / `LayoutTree` / `painter` / QuickJS），零 Bun、零 CDP（无 WebSocket/HTTP 协议栈开销）。
+
+- **[2026-12-04 23:11]** `[User]` 为何还这么慢?
+- **[2026-12-04 23:11]** `[Agent]` 说明 3 个实测根因：(1) 当前 `wpt_native_cli` 与 `bin_dev/main` 均运行在 `-d`（Debug, `-fno-llvm`）无优化模式；(2) JS shim 层 `getComputedStyle` 在 `element.style` 变更后触发 `ensureLiveComputed()` 全量重算 + 3 层 Proxy，单次仍需百毫秒级（纯 DOM/解析用例仅 ~470ms）；(3) 每轮还包含子智能体读盘定位、3.6MB `runtime.js` 分块打包与 31s 全量重编 `bin_dev/main`。
+
+- **[2026-12-04 23:15]** `[User]` 批准并下令执行两项提速方案：(1) 将 `font-*`、`align-*`、`justify-*`、`border-*-radius`、CSS-wide 关键字等下沉到 CP 原生 `js_get_computed_prop`，跳过 JS `buildLiveComputedMap()`；(2) 大批量 WPT 使用 Release 模式编译 `wpt_native_cli`。
+
+- **[2026-12-04 Phase 1120]** 非动画 `css-backgrounds` **111/111 100% 全绿** + `css-lists` **80/182 (+38)** + `font-feature-values`/`css-values`/`animations` 突破：
+  - `src/render/painter.cp` + `src/css/{font_face,cascade}.cp`：实现 CSS Backgrounds 3 §7.1 outset `box-shadow` 圆角三次插值与 `currentColor` 回退、`<ol reversed>` / `counter-reset: reversed()` / `counter-set` 与 `display: none/contents` 列表作用域（`cpc brief` 全 0 违例，`test_box_shadow_and_clip` **8/8 PASS**、`test_css_counters_and_list_style` **6/6 PASS**）。
+  - `src/js/shim/{animations,cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：实现 Web Animations `composite: add/accumulate`、`CSSFontFeatureValuesRule`/`CSSFontFeatureValuesMap`、`<link>` 外部样式表 `url()` 规范化与 `calc(unit * unit / unit)` 量纲抵消（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：非动画 `/css/css-backgrounds/` **111/111 (100%)**（全目录 **111/115**，`animations/` 子测 `20/160 -> 124/160`）；`/css/css-lists/` 从 `42/182` 跃升至 **80/182 PASS（+38，320/422 子测）**；`font-feature-values` **2/2**、`urls/empty` **4/4**、`border-radius-001` **5/5**、`calc-mixed-units-002/003` **8/8 & 7/7** 全过。

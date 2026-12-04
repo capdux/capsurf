@@ -610,6 +610,24 @@ fn scaleCornerRadii(rw: f32, rh: f32, r_tl: *f32, r_tr: *f32, r_br: *f32, r_bl: 
     }
 }
 
+/// CSS Backgrounds 3 §7.1 outset box-shadow border-radius spread interpolation.
+fn computeOutsetShadowRadius(br: f32, spread: f32, shape: CornerShape, bevel_factor: f32): f32 {
+    if (br <= 0.0) return 0.0;
+    if (shape == CornerShape.Bevel && spread > 0.0) {
+        return br + spread * bevel_factor;
+    }
+    if (spread > 0.0 && br < spread) {
+        const ratio = br / spread - 1.0;
+        return br + spread * (1.0 + ratio * ratio * ratio);
+    }
+    if (spread < 0.0 && br < -spread) {
+        const abs_s = -spread;
+        const ratio = br / abs_s - 1.0;
+        return @max(0.0, br + spread * (1.0 + ratio * ratio * ratio));
+    }
+    return @max(0.0, br + spread);
+}
+
 fn scaleCornerRadiiElliptical(
     rw: f32,
     rh: f32,
@@ -821,10 +839,10 @@ pub struct Canvas {
         scaleCornerRadii(rect.width, rect.height, &br_tl, &br_tr, &br_br, &br_bl);
 
         const bevel_factor: f32 = 0.5857864;
-        let sr_tl: f32 = if (br_tl <= 0.0) 0.0 else if (style.corner_shape_tl == CornerShape.Bevel && sh.spread > 0.0) (br_tl + sh.spread * bevel_factor) else @max(0.0, br_tl + sh.spread);
-        let sr_tr: f32 = if (br_tr <= 0.0) 0.0 else if (style.corner_shape_tr == CornerShape.Bevel && sh.spread > 0.0) (br_tr + sh.spread * bevel_factor) else @max(0.0, br_tr + sh.spread);
-        let sr_br: f32 = if (br_br <= 0.0) 0.0 else if (style.corner_shape_br == CornerShape.Bevel && sh.spread > 0.0) (br_br + sh.spread * bevel_factor) else @max(0.0, br_br + sh.spread);
-        let sr_bl: f32 = if (br_bl <= 0.0) 0.0 else if (style.corner_shape_bl == CornerShape.Bevel && sh.spread > 0.0) (br_bl + sh.spread * bevel_factor) else @max(0.0, br_bl + sh.spread);
+        let sr_tl: f32 = computeOutsetShadowRadius(br_tl, sh.spread, style.corner_shape_tl, bevel_factor);
+        let sr_tr: f32 = computeOutsetShadowRadius(br_tr, sh.spread, style.corner_shape_tr, bevel_factor);
+        let sr_br: f32 = computeOutsetShadowRadius(br_br, sh.spread, style.corner_shape_br, bevel_factor);
+        let sr_bl: f32 = computeOutsetShadowRadius(br_bl, sh.spread, style.corner_shape_bl, bevel_factor);
         scaleCornerRadii(sw, sh_h, &sr_tl, &sr_tr, &sr_br, &sr_bl);
 
         let py = y0;
@@ -833,7 +851,9 @@ pub struct Canvas {
             let px = x0;
             while (px < x1) : (px += 1) {
                 const px_f = @as(f32, @floatFromInt(px)) + 0.5;
-                if (isInsideOuterShape(px_f, py_f, sx, sy, sw, sh_h, sr_tl, sr_tr, sr_br, sr_bl, style.corner_shape_tl, style.corner_shape_tr, style.corner_shape_br, style.corner_shape_bl)) {
+                if (isInsideOuterShape(px_f, py_f, sx, sy, sw, sh_h, sr_tl, sr_tr, sr_br, sr_bl, style.corner_shape_tl, style.corner_shape_tr, style.corner_shape_br, style.corner_shape_bl) &&
+                    !isInsideOuterShape(px_f, py_f, rect.x, rect.y, rect.width, rect.height, br_tl, br_tr, br_br, br_bl, style.corner_shape_tl, style.corner_shape_tr, style.corner_shape_br, style.corner_shape_bl))
+                {
                     _.blendPixel(px, py, sh.color);
                 }
             }

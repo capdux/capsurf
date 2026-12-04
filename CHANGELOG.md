@@ -5541,3 +5541,7 @@
 ## [Phase 1119] /css/css-pseudo/ 10/10 100% PASS + css-fonts 106/115 & cascade 37/71 (+8) + css-box 33/33
 - `src/js/shim/{animations,cssom,element/element,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `::marker` 动画属性过滤、`font` 简写 `font-variant-*` 重置、`@layer`/`!important` 级联修正（`/css/css-pseudo/` **10/10 (331/331)**、`/css/css-fonts/` **106/115**、`/css/css-cascade/` **37/71**）。
 - 摸底确认：`/css/css-box/` **33/33 (284/284, 100%)**、`/css/css-backgrounds/` **110/115 (95.7%)**、`/css/css-lists/` **42/182 (23.1%)**。
+
+## [Phase 1120] 非动画 css-backgrounds 111/111 100% + css-lists 80/182 (+38) + animations/font-feature-values/css-values
+- `src/render/painter.cp`, `src/css/{font_face,cascade}.cp`: `box-shadow` 圆角插值/`currentColor`、`<ol reversed>` 与 `list-item` 作用域（非动画 `/css/css-backgrounds/` **111/111 (100%)**、`/css/css-lists/` **80/182 (+38)**）。
+- `src/js/shim/{animations,cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `composite: add`、`CSSFontFeatureValuesRule`、`calc` 量纲抵消与 `url()` 引号化（`font-feature-values` 2/2、`calc-mixed-units` 2/2、`animations/` 124/160）。

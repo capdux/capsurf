@@ -10729,10 +10729,12 @@ function installWindow(global) {
 
     // Overlay active/paused Web Animations values after static base caching
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getAnimatedStyles === "function") {
-      const animStyles = globalThis.__capsurf_getAnimatedStyles(element, normalizedPseudo);
+      const animStyles = globalThis.__capsurf_getAnimatedStyles(element, normalizedPseudo, computedMap);
+      const animKeys = computedMap._animatedKeys || (computedMap._animatedKeys = new Set());
       for (const k in animStyles) {
         if (Object.prototype.hasOwnProperty.call(animStyles, k)) {
           computedMap.set(k, animStyles[k]);
+          animKeys.add(k);
         }
       }
     }
@@ -12705,7 +12707,7 @@ function installWindow(global) {
     for (let i = 0; i < lwProps.length; i++) {
       const lk = lwProps[i];
       const bsProp = borderSideMap[lk];
-      if (bsProp) {
+      if (bsProp && !(computedMap._animatedKeys && computedMap._animatedKeys.has(lk))) {
         const bsVal = (computedMap.get(bsProp) || "none").trim().toLowerCase();
         if (bsVal === "none" || bsVal === "hidden") {
           computedMap.set(lk, "0px");
@@ -12722,7 +12724,8 @@ function installWindow(global) {
       } else {
         const px = evalCssLengthExpr(lv, 0, fontSize);
         if (px !== null) {
-          const snapped = (px > 0 && px < 1) ? 1 : Math.floor(Math.max(0, px));
+          const isAnim = Boolean(computedMap._animatedKeys && computedMap._animatedKeys.has(lk));
+          const snapped = (px > 0 && px < 1) ? 1 : Math.floor(Math.max(0, px) + (isAnim ? 1e-3 : 0));
           computedMap.set(lk, formatCssPx(snapped));
         }
       }
@@ -13285,6 +13288,17 @@ function installWindow(global) {
         } else if (p.indexOf("%") === -1) {
           const px = evalCssLengthExpr(p, 0, fontSize);
           if (px !== null) p = formatCssPx(Math.max(0, px));
+        } else if (/^calc\(/i.test(p)) {
+          const pxPart = evalCssLengthExpr(p, 0, fontSize);
+          const total100 = evalCssLengthExpr(p, 100, fontSize);
+          if (pxPart !== null && total100 !== null) {
+            const pctPart = total100 - pxPart;
+            const pR = Number(pctPart.toFixed(6));
+            const xR = Number(pxPart.toFixed(6));
+            if (xR === 0) p = String(Math.max(0, pR)) + "%";
+            else if (pR === 0) p = formatCssPx(Math.max(0, xR));
+            else p = "calc(" + String(pR) + "%" + (xR < 0 ? " - " + formatCssPx(-xR) : " + " + formatCssPx(xR)) + ")";
+          }
         }
         outParts.push(p);
       }
@@ -16081,8 +16095,30 @@ function installWindow(global) {
       const rawMap = collectRawComputedMap(element, normalizedPseudo);
       const map = new Map(rawMap);
       applyUsedValuesToComputedMap(element, map, normalizedPseudo);
+      const bWidthKeys = ["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"];
+      for (let bi = 0; bi < bWidthKeys.length; bi++) {
+        const bk = bWidthKeys[bi];
+        if (rawMap.has(bk) && map.get(bk) === "0px" && rawMap.get(bk) !== "0px" && rawMap.get(bk) !== "0") {
+          map.set(bk, rawMap.get(bk));
+        }
+      }
       const preSnapshot = new Map(map);
       syncAnimStateAfterUsed(element, map, normalizedPseudo);
+      for (let bi = 0; bi < bWidthKeys.length; bi++) {
+        const bk = bWidthKeys[bi];
+        const bv = map.get(bk);
+        if (bv && bv !== preSnapshot.get(bk)) {
+          const fsPx = evalCssLengthExpr(map.get("font-size") || "16px", 16, 16) || 16;
+          const px = evalCssLengthExpr(bv, 0, fsPx);
+          if (px !== null && isFinite(px)) {
+            const snapped = (px > 0 && px < 1) ? 1 : Math.floor(Math.max(0, px) + 1e-3);
+            map.set(bk, formatCssPx(snapped));
+          }
+        } else if (bv && bv === rawMap.get(bk) && !(rawMap._animatedKeys && rawMap._animatedKeys.has(bk))) {
+          const bs = (map.get(bk.replace("-width", "-style")) || "none").trim().toLowerCase();
+          if (bs === "none" || bs === "hidden") map.set(bk, "0px");
+        }
+      }
       const postLh = map.get("line-height");
       const postFs = map.get("font-size");
       if (postLh !== preSnapshot.get("line-height") || postFs !== preSnapshot.get("font-size")) {
@@ -16119,6 +16155,8 @@ function installWindow(global) {
       if (typeof globalThis === "undefined" || typeof globalThis.__capsurf_get_computed_prop !== "function") return null;
       if (globalThis.__capsurf_capturingBeforeChange) return null;
       if (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element)) return null;
+      const animStyleAttr = element.getAttribute ? (element.getAttribute("style") || "") : "";
+      if (animStyleAttr && /(?:animation|transition)/i.test(animStyleAttr)) return null;
       if (liveDoc) {
         if (liveDoc.adoptedStyleSheets && liveDoc.adoptedStyleSheets.length > 0) return null;
         const ce = (typeof globalThis !== "undefined" && globalThis.__capsurf_cssom_epoch) || 0;
@@ -16162,6 +16200,9 @@ function installWindow(global) {
         if (pIsContents || selfStyle.indexOf("inherit") !== -1) return null;
       }
       if (/^(?:width|height|min-width|max-width|min-height|max-height|block-size|inline-size|min-block-size|max-block-size|min-inline-size|max-inline-size|top|right|bottom|left|(?:padding|margin)-(?:top|right|bottom|left)|(?:padding|margin|inset)-(?:block|inline)-(?:start|end))$/.test(kebabProp)) {
+        if (animStyleAttr && /(?:calc|min|max|clamp)\s*\(|(?:^|[\d.])(?:lh|rlh)\b/i.test(animStyleAttr)) {
+          return null;
+        }
         const elDisp = globalThis.__capsurf_get_computed_prop(nid, "display");
         if (elDisp === "none" || (elDisp === "contents" && element !== (element.ownerDocument && element.ownerDocument.documentElement))) {
           return null;
@@ -16296,7 +16337,7 @@ function installWindow(global) {
       const hx = [], hy = [];
       let diff = false;
       for (let i = 0; i < 4; i++) {
-        const v = (computedMap.get(corners[i]) || "0px").trim().split(/\s+/);
+        const v = splitCssTopLevelWhitespace((computedMap.get(corners[i]) || "0px").trim());
         hx.push(v[0] || "0px");
         const y = v[1] || v[0] || "0px";
         hy.push(y);

@@ -1489,7 +1489,7 @@
     }
 
     function hasInvalidCalcUnitMix(tok) {
-      if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\s*\*\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\b/i.test(tok)) return true;
+      if (tok.indexOf("/") === -1 && /(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\s*\*\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\b/i.test(tok)) return true;
       const mm = /^(?:min|max|clamp)\((.*)\)$/i.exec(tok);
       if (mm) {
         const args = splitTopLevelComma(mm[1]);
@@ -1524,7 +1524,8 @@
 
     function isValidCalcSyntax(tok) {
       if (hasInvalidCalcUnitMix(tok)) return false;
-      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_math === "function" &&
+      const hasUnitMulDiv = /(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)\s*[*/]\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)/i.test(tok) && tok.indexOf("/") !== -1;
+      if (!hasUnitMulDiv && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_math === "function" &&
           !/\b(?:progress|media-progress|container-progress|calc-mix|calc-size|svi|svb|svmin|svmax|lvi|lvb|lvmin|lvmax|dvi|dvb|dvmin|dvmax|sibling-index|sibling-count)\b/i.test(tok)) {
         return globalThis.__capsurf_is_valid_css_math(tok);
       }
@@ -1537,7 +1538,7 @@
       if (!body) return false;
       if (/\/\*|\*\//.test(body)) return false;
       if (/\b(?:var|env|attr)\(/i.test(body)) return true;
-      if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\s*\*\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\b/i.test(body)) return false;
+      if (!hasUnitMulDiv && /(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\s*\*\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%|deg|rad|grad|turn|s|ms)\b/i.test(body)) return false;
       // Reject unknown bare identifiers (e.g., calc(7px * up), calc((0.25turn error)))
       const VALID_CALC_UNITS = new Set(["px","em","rem","ex","rex","cap","rcap","ch","rch","ic","ric","lh","rlh","vw","vh","vi","vb","vmin","vmax","svw","svh","svi","svb","svmin","svmax","lvw","lvh","lvi","lvb","lvmin","lvmax","dvw","dvh","dvi","dvb","dvmin","dvmax","cqw","cqh","cqi","cqb","cqmin","cqmax","cm","mm","q","in","pt","pc","%","deg","rad","grad","turn","s","ms","hz","khz","dpi","dpcm","dppx"]);
       let i = 0, expectVal = true;
@@ -1677,7 +1678,8 @@
       if (/^(?:calc|min|max|clamp)\(/i.test(tok) && hasInvalidCalcUnitMix(tok)) {
         return false;
       }
-      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_len_pct === "function" &&
+      const hasUnitMulDiv = /(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)\s*[*/]\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|%)/i.test(tok) && tok.indexOf("/") !== -1;
+      if (!hasUnitMulDiv && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_len_pct === "function" &&
           !/\b(?:progress|media-progress|container-progress|calc-mix|calc-size)\(/i.test(tok)) {
         return globalThis.__capsurf_is_valid_css_len_pct(tok, !!allowNegative);
       }
@@ -9880,7 +9882,7 @@
         let lowerName = rawName.toLowerCase();
         if (lowerName === "-webkit-appearance") lowerName = "appearance";
         if (context === "font-face" && lowerName === "font-width") lowerName = "font-stretch";
-        if (context === "keyframe" && (priority === "important" || lowerName === "animation" || (lowerName.startsWith("animation-") && lowerName !== "animation-timing-function"))) continue;
+        if (context === "keyframe" && (priority === "important" || lowerName === "animation" || (lowerName.startsWith("animation-") && lowerName !== "animation-timing-function" && lowerName !== "animation-composition"))) continue;
         if (context === "page" && lowerName === "transform") continue;
         if (context === "font-face" && lowerName === "src") {
           const VALID_FONT_FORMATS = new Set([
@@ -10288,7 +10290,7 @@
       if (context === "page" && key === "transform") {
         return;
       }
-      if (context === "keyframe" && (key === "animation" || (key.startsWith("animation-") && key !== "animation-timing-function"))) {
+      if (context === "keyframe" && (key === "animation" || (key.startsWith("animation-") && key !== "animation-timing-function" && key !== "animation-composition"))) {
         return;
       }
 
@@ -11736,15 +11738,95 @@
   if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "CSSCounterStyleRule", { value: CSSCounterStyleRule, writable: true, enumerable: false, configurable: true });
   if (typeof window !== "undefined") Object.defineProperty(window, "CSSCounterStyleRule", { value: CSSCounterStyleRule, writable: true, enumerable: false, configurable: true });
 
-  // 5.14 CSSFontFeatureValuesRule
+  // 5.14 CSSFontFeatureValuesMap & CSSFontFeatureValuesRule
+  function CSSFontFeatureValuesMap(onMutate) {
+    this._map = new Map();
+    this._onMutate = typeof onMutate === "function" ? onMutate : null;
+  }
+  CSSFontFeatureValuesMap.prototype._normalizeValues = function (values) {
+    const out = [];
+    if (typeof values === "number") {
+      if (isFinite(values) && values >= 0) out.push(Math.floor(values));
+      return out;
+    }
+    if (values && typeof values[Symbol.iterator] === "function" && typeof values !== "string") {
+      for (const v of values) {
+        const n = Number(v);
+        if (isFinite(n) && n >= 0) out.push(Math.floor(n));
+      }
+      return out;
+    }
+    const n = Number(values);
+    if (isFinite(n) && n >= 0) out.push(Math.floor(n));
+    return out;
+  };
+  CSSFontFeatureValuesMap.prototype.set = function (featureValueName, values) {
+    const k = String(featureValueName);
+    const arr = this._normalizeValues(values);
+    if (arr.length === 0) {
+      throw new DOMException("Failed to execute 'set' on 'CSSFontFeatureValuesMap': invalid feature values.", "SyntaxError");
+    }
+    this._map.set(k, arr);
+    if (this._onMutate) this._onMutate();
+    return this;
+  };
+  CSSFontFeatureValuesMap.prototype.get = function (featureValueName) {
+    return this._map.get(String(featureValueName));
+  };
+  CSSFontFeatureValuesMap.prototype.has = function (featureValueName) {
+    return this._map.has(String(featureValueName));
+  };
+  CSSFontFeatureValuesMap.prototype.delete = function (featureValueName) {
+    const ok = this._map.delete(String(featureValueName));
+    if (ok && this._onMutate) this._onMutate();
+    return ok;
+  };
+  CSSFontFeatureValuesMap.prototype.clear = function () {
+    if (this._map.size > 0) {
+      this._map.clear();
+      if (this._onMutate) this._onMutate();
+    }
+  };
+  Object.defineProperty(CSSFontFeatureValuesMap.prototype, "size", {
+    get: function () { return this._map.size; },
+    configurable: true,
+  });
+  CSSFontFeatureValuesMap.prototype.keys = function () { return this._map.keys(); };
+  CSSFontFeatureValuesMap.prototype.values = function () { return this._map.values(); };
+  CSSFontFeatureValuesMap.prototype.entries = function () { return this._map.entries(); };
+  CSSFontFeatureValuesMap.prototype.forEach = function (cb, thisArg) {
+    this._map.forEach((v, k) => cb.call(thisArg, v, k, this));
+  };
+  CSSFontFeatureValuesMap.prototype[Symbol.iterator] = function () { return this._map.entries(); };
+  markNative(CSSFontFeatureValuesMap, "CSSFontFeatureValuesMap");
+  global.CSSFontFeatureValuesMap = CSSFontFeatureValuesMap;
+  if (typeof globalThis !== "undefined") globalThis.CSSFontFeatureValuesMap = CSSFontFeatureValuesMap;
+  if (typeof window !== "undefined") window.CSSFontFeatureValuesMap = CSSFontFeatureValuesMap;
+
   function CSSFontFeatureValuesRule() {
     CSSRule.call(this);
     this._type = 14;
     this.fontFamily = "";
+    const triggerMutate = () => {
+      if (typeof this._onMutate === "function") this._onMutate();
+    };
+    this._annotation = new CSSFontFeatureValuesMap(triggerMutate);
+    this._ornaments = new CSSFontFeatureValuesMap(triggerMutate);
+    this._stylistic = new CSSFontFeatureValuesMap(triggerMutate);
+    this._swash = new CSSFontFeatureValuesMap(triggerMutate);
+    this._characterVariant = new CSSFontFeatureValuesMap(triggerMutate);
+    this._styleset = new CSSFontFeatureValuesMap(triggerMutate);
   }
   CSSFontFeatureValuesRule.prototype = Object.create(CSSRule.prototype);
   CSSFontFeatureValuesRule.prototype.constructor = CSSFontFeatureValuesRule;
   Object.setPrototypeOf(CSSFontFeatureValuesRule, CSSRule);
+  ["annotation", "ornaments", "stylistic", "swash", "characterVariant", "styleset"].forEach(function (attr) {
+    const privKey = "_" + attr;
+    Object.defineProperty(CSSFontFeatureValuesRule.prototype, attr, {
+      get: function () { return this[privKey]; },
+      configurable: true,
+    });
+  });
   markNative(CSSFontFeatureValuesRule, "CSSFontFeatureValuesRule");
   global.CSSFontFeatureValuesRule = CSSFontFeatureValuesRule;
   if (typeof globalThis !== "undefined") globalThis.CSSFontFeatureValuesRule = CSSFontFeatureValuesRule;
@@ -11950,6 +12032,60 @@
       if (!fam) {
         throw new DOMException("Failed to parse CSS rule: invalid @font-feature-values rule", "SyntaxError");
       }
+      const rule = new CSSFontFeatureValuesRule();
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
+      rule._onMutate = onMutate || null;
+      rule.fontFamily = fam;
+      const MAP_NAMES = {
+        "@annotation": "annotation",
+        "@ornaments": "ornaments",
+        "@stylistic": "stylistic",
+        "@swash": "swash",
+        "@character-variant": "characterVariant",
+        "@styleset": "styleset",
+      };
+      const blocks = splitStylesheetRules(parsed.declText || "");
+      for (let bi = 0; bi < blocks.length; bi++) {
+        const blk = blocks[bi];
+        const bSel = String(blk.selectorText || "").trim().toLowerCase();
+        const attr = MAP_NAMES[bSel];
+        if (!attr) continue;
+        const mapObj = rule[attr];
+        const decls = String(blk.declText || "").split(";");
+        for (let di = 0; di < decls.length; di++) {
+          const d = decls[di].trim();
+          if (!d) continue;
+          const col = d.indexOf(":");
+          if (col === -1) continue;
+          const fname = d.slice(0, col).trim();
+          const fvals = d.slice(col + 1).trim().split(/\s+/).map(Number).filter((n) => isFinite(n) && n >= 0);
+          if (fname && fvals.length > 0) {
+            mapObj._map.set(fname, fvals.map((n) => Math.floor(n)));
+          }
+        }
+      }
+      rule._serialize = function () {
+        const parts = [];
+        const ORDER = [
+          ["@annotation", rule.annotation],
+          ["@ornaments", rule.ornaments],
+          ["@stylistic", rule.stylistic],
+          ["@swash", rule.swash],
+          ["@character-variant", rule.characterVariant],
+          ["@styleset", rule.styleset],
+        ];
+        for (let oi = 0; oi < ORDER.length; oi++) {
+          const kw = ORDER[oi][0], mp = ORDER[oi][1];
+          if (mp.size > 0) {
+            const entries = [];
+            mp.forEach((vals, k) => entries.push(k + ": " + vals.join(" ") + ";"));
+            parts.push(kw + " { " + entries.join(" ") + " }");
+          }
+        }
+        return "@font-feature-values " + rule.fontFamily + (parts.length ? " {\n  " + parts.join("\n  ") + "\n}" : " { }");
+      };
+      return rule;
     }
 
     if (kind === "layer-block" || kind === "layer-statement") {
@@ -12470,6 +12606,60 @@
       if (!fam) {
         throw new DOMException("Failed to parse CSS rule: invalid @font-feature-values rule", "SyntaxError");
       }
+      const rule = new CSSFontFeatureValuesRule();
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
+      rule._onMutate = onMutate || null;
+      rule.fontFamily = fam;
+      const MAP_NAMES = {
+        "@annotation": "annotation",
+        "@ornaments": "ornaments",
+        "@stylistic": "stylistic",
+        "@swash": "swash",
+        "@character-variant": "characterVariant",
+        "@styleset": "styleset",
+      };
+      const blocks = splitStylesheetRules(parsed.declText || "");
+      for (let bi = 0; bi < blocks.length; bi++) {
+        const blk = blocks[bi];
+        const bSel = String(blk.selectorText || "").trim().toLowerCase();
+        const attr = MAP_NAMES[bSel];
+        if (!attr) continue;
+        const mapObj = rule[attr];
+        const decls = String(blk.declText || "").split(";");
+        for (let di = 0; di < decls.length; di++) {
+          const d = decls[di].trim();
+          if (!d) continue;
+          const col = d.indexOf(":");
+          if (col === -1) continue;
+          const fname = d.slice(0, col).trim();
+          const fvals = d.slice(col + 1).trim().split(/\s+/).map(Number).filter((n) => isFinite(n) && n >= 0);
+          if (fname && fvals.length > 0) {
+            mapObj._map.set(fname, fvals.map((n) => Math.floor(n)));
+          }
+        }
+      }
+      rule._serialize = function () {
+        const parts = [];
+        const ORDER = [
+          ["@annotation", rule.annotation],
+          ["@ornaments", rule.ornaments],
+          ["@stylistic", rule.stylistic],
+          ["@swash", rule.swash],
+          ["@character-variant", rule.characterVariant],
+          ["@styleset", rule.styleset],
+        ];
+        for (let oi = 0; oi < ORDER.length; oi++) {
+          const kw = ORDER[oi][0], mp = ORDER[oi][1];
+          if (mp.size > 0) {
+            const entries = [];
+            mp.forEach((vals, k) => entries.push(k + ": " + vals.join(" ") + ";"));
+            parts.push(kw + " { " + entries.join(" ") + " }");
+          }
+        }
+        return "@font-feature-values " + rule.fontFamily + (parts.length ? " {\n  " + parts.join("\n  ") + "\n}" : " { }");
+      };
+      return rule;
     }
 
     if (kind === "layer-block" || kind === "layer-statement") {
@@ -12872,17 +13062,18 @@
     // - Cross-origin + crossorigin attr: CORS mode; requires matching ACAO
     // - Cross-origin without crossorigin attr: no-cors mode -> opaque (SecurityError on cssRules/insertRule),
     //   but stylesheet still applies to the cascade!
+    const effectiveTextStr = resolveUrlsInCssText(textStr, finalUrl || this._baseURL || docOrigin || "about:blank");
     const prevCascadeText = this._cascadeCssText;
     if (isSameOrigin) {
       this._originClean = true;
-      this._cascadeCssText = textStr;
-      this._reparseText(textStr);
+      this._cascadeCssText = effectiveTextStr;
+      this._reparseText(effectiveTextStr);
     } else if (hasCrossOriginAttr) {
       const corsAllowed = (acao === "*") || (Boolean(docOrigin) && acao === docOrigin);
       if (corsAllowed) {
         this._originClean = true;
-        this._cascadeCssText = textStr;
-        this._reparseText(textStr);
+        this._cascadeCssText = effectiveTextStr;
+        this._reparseText(effectiveTextStr);
       } else {
         this._originClean = false;
         this._cascadeCssText = "";
@@ -12891,7 +13082,7 @@
       }
     } else {
       this._originClean = false;
-      this._cascadeCssText = textStr;
+      this._cascadeCssText = effectiveTextStr;
       this._rules.length = 0;
       this._lastParsedText = "";
     }

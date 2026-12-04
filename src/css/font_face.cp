@@ -411,6 +411,7 @@ pub struct CssCounterEntry {
     name: [32]u8 = [0; 32];
     name_len: usize = 0;
     value: i32 = 0;
+    reversed: bool = false;
 }
 
 pub struct CssCounterStack {
@@ -419,15 +420,74 @@ pub struct CssCounterStack {
     quote_depth: i32 = 0;
 
     fn pushReset(*_, name: []const u8, val: i32) {
+        _.pushResetScoped(name, val, false, _.count);
+    }
+
+    fn pushResetScoped(*_, name: []const u8, val: i32, reversed: bool, scope_base: usize) {
         const trimmed = std.mem.trim(u8, name, " \t\r\n");
-        if (trimmed.len == 0 || _.count >= 64) return;
+        if (trimmed.len == 0) return;
+        let i = _.count;
+        while (i > scope_base) {
+            i -= 1;
+            let e = &_.entries[i];
+            if (std.mem.eql(u8, e.name[0..e.name_len], trimmed)) {
+                e.value = val;
+                e.reversed = reversed;
+                return;
+            }
+        }
+        if (_.count >= 64) return;
         let entry = CssCounterEntry{};
         const copy_len = @min(trimmed.len, 32);
         std.mem.copyForwards(u8, entry.name[0..copy_len], trimmed[0..copy_len]);
         entry.name_len = copy_len;
         entry.value = val;
+        entry.reversed = reversed;
         _.entries[_.count] = entry;
         _.count += 1;
+    }
+
+    fn setCounter(*_, name: []const u8, val: i32) {
+        const trimmed = std.mem.trim(u8, name, " \t\r\n");
+        if (trimmed.len == 0) return;
+        let i = _.count;
+        while (i > 0) {
+            i -= 1;
+            let e = &_.entries[i];
+            if (std.mem.eql(u8, e.name[0..e.name_len], trimmed)) {
+                e.value = val;
+                return;
+            }
+        }
+        _.pushReset(trimmed, val);
+    }
+
+    fn getCounterValue(name: []const u8): i32? {
+        const trimmed = std.mem.trim(u8, name, " \t\r\n");
+        if (trimmed.len == 0) return null;
+        let i = _.count;
+        while (i > 0) {
+            i -= 1;
+            const e = &_.entries[i];
+            if (std.mem.eql(u8, e.name[0..e.name_len], trimmed)) {
+                return e.value;
+            }
+        }
+        return null;
+    }
+
+    fn isCounterReversed(name: []const u8): bool {
+        const trimmed = std.mem.trim(u8, name, " \t\r\n");
+        if (trimmed.len == 0) return false;
+        let i = _.count;
+        while (i > 0) {
+            i -= 1;
+            const e = &_.entries[i];
+            if (std.mem.eql(u8, e.name[0..e.name_len], trimmed)) {
+                return e.reversed;
+            }
+        }
+        return false;
     }
 
     fn increment(*_, name: []const u8, delta: i32) {
