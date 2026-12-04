@@ -5612,3 +5612,7 @@
 ## [Phase 1137] css-images 非超时 22/22 100% PASS + css-syntax 15/24 + css-display 43/52 & css-values 90/224 摸底
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 渐变插值语法校验、容器单位 `cq*` 求值与 `{}` 块校验（`/css/css-images/` **22/22 (458/458)**、`container-units-basic` **2/2**、`/css/css-syntax/` **15/24**）。
 - ReleaseFast 摸底：`/css/css-display/` **43/52 (82.7%)**、`/css/css-color/` **33/48 (68.8%)**、`/css/css-values/` **90/224 (40.2%)**。
+
+## [Phase 1138] 视口单位 800x600 与标识符校验 (css-syntax 16/24) + css-color +613 子测 (3,060/3,821)
+- `src/css/{cascade,matcher}.cp`, `src/layout/moli_adapter.cp`: `vi/vb/sv*/lv*/dv*` 800x600 视口对齐与 CSS3 `#id`/`.class` 首字符校验（`ident-three-code-points` **8/8**，`/css/css-syntax/` **16/24**）。
+- `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `color-mix()` / `from ...` 相对颜色 / `calc(NaN)` / 系统色（`/css/css-color/` 子测 **2,447 -> 3,060/3,821, +613**）。

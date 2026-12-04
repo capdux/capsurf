@@ -214,11 +214,12 @@
     }
     if (/(?:^|[^a-z0-9_-])env\(/i.test(rawTrimmed)) return isValidEnvCalls(rawTrimmed);
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_color === "function" &&
-        !/\b(?:from|contrast-color|color-mix|device-cmyk|calc)\b/i.test(rawTrimmed)) {
+        !/\b(?:from|contrast-color|color-mix|device-cmyk|calc|none)\b/i.test(rawTrimmed)) {
       if (globalThis.__capsurf_is_valid_css_color(rawTrimmed)) return true;
       const lowRaw = rawTrimmed.toLowerCase();
-      if (!/^(?:activetext|buttonborder|buttonface|buttontext|canvas|canvastext|field|fieldtext|graytext|highlight|highlighttext|linktext|mark|marktext|selecteditem|selecteditemtext|visitedtext|accentcolor|accentcolortext)$/.test(lowRaw) &&
-          !/^color\(\s*display-p3-linear\b/i.test(lowRaw)) {
+      if (!/^(?:activetext|buttonborder|buttonface|buttontext|canvas|canvastext|field|fieldtext|graytext|highlight|highlighttext|linktext|mark|marktext|selecteditem|selecteditemtext|visitedtext|accentcolor|accentcolortext|activeborder|activecaption|appworkspace|background|buttonhighlight|buttonshadow|captiontext|inactiveborder|inactivecaption|inactivecaptiontext|infobackground|infotext|menu|menutext|scrollbar|threeddarkshadow|threedface|threedhighlight|threedlightshadow|threedshadow|window|windowframe|windowtext)$/.test(lowRaw) &&
+          !/^color\(\s*display-p3-linear\b/i.test(lowRaw) &&
+          !/^rgba?\(\s*[^,)]*%[^)]*,/i.test(lowRaw)) {
         return false;
       }
     }
@@ -322,10 +323,15 @@
         const mainToks = splitCssTokens(slashParts[0]);
         if (mainToks[0] === "from") {
           if (mainToks.length !== 5 || !isValidColor(mainToks[1])) return false;
+          const isValidRelCalc = (s, chRe) => {
+            if (!/^(?:calc|min|max|clamp)\(/i.test(s)) return false;
+            const sub = s.replace(chRe, "1");
+            return !_isValidCalcSyntax || _isValidCalcSyntax(sub);
+          };
           const isRgbFn = fn === "rgb" || fn === "rgba";
-          const isRgbCh = (s) => s === "none" || s === "r" || s === "g" || s === "b" || /^(?:calc|min|max|clamp)\(/i.test(s) || /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i.test(s);
-          const isHslHue = (s) => s === "none" || s === "h" || s === "s" || s === "l" || /^(?:calc|min|max|clamp)\(/i.test(s) || /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|rad|grad|turn)?$/i.test(s);
-          const isHslSL = (s) => s === "none" || s === "h" || s === "s" || s === "l" || /^(?:calc|min|max|clamp)\(/i.test(s) || /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i.test(s);
+          const isRgbCh = (s) => s === "none" || s === "r" || s === "g" || s === "b" || isValidRelCalc(s, /\b(?:r|g|b|alpha)\b/gi) || /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i.test(s);
+          const isHslHue = (s) => s === "none" || s === "h" || s === "s" || s === "l" || isValidRelCalc(s, /\b(?:h|s|l|alpha)\b/gi) || /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|rad|grad|turn)?$/i.test(s);
+          const isHslSL = (s) => s === "none" || s === "h" || s === "s" || s === "l" || isValidRelCalc(s, /\b(?:h|s|l|alpha)\b/gi) || /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i.test(s);
           if (isRgbFn) {
             if (!isRgbCh(mainToks[2]) || !isRgbCh(mainToks[3]) || !isRgbCh(mainToks[4])) return false;
           } else {
@@ -338,7 +344,8 @@
           const aToks = splitCssTokens(slashParts[1]);
           if (aToks.length !== 1) return false;
           const at = aToks[0];
-          if (at !== "none" && !(mainToks[0] === "from" && at === "alpha") && !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i.test(at) && !isCalc(at)) return false;
+          const okAlphaCalc = mainToks[0] === "from" ? (!_isValidCalcSyntax || _isValidCalcSyntax(at.replace(/\b(?:r|g|b|h|s|l|alpha)\b/gi, "1"))) : isCalc(at);
+          if (at !== "none" && !(mainToks[0] === "from" && at === "alpha") && !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i.test(at) && !okAlphaCalc) return false;
         }
         return true;
       }
@@ -398,7 +405,13 @@
             if (allowAlpha && s === "alpha") return true;
             if (!allowAlpha && (s === "l" || s === "a" || s === "b" || s === "c" || s === "h")) return true;
           }
-          if (/^(?:calc|min|max|clamp)\(/i.test(s)) return true;
+          if (/^(?:calc|min|max|clamp)\(/i.test(s)) {
+            if (isFrom) {
+              const sub = s.replace(/\b(?:l|a|b|c|h|alpha)\b/gi, "1");
+              return !_isValidCalcSyntax || _isValidCalcSyntax(sub);
+            }
+            return true;
+          }
           if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) return true;
           if (allowPct && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%$/i.test(s)) return true;
           if (allowAng && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|rad|grad|turn)$/i.test(s)) return true;
@@ -472,7 +485,11 @@
       "activetext", "buttonborder", "buttonface", "buttontext", "canvas", "canvastext",
       "field", "fieldtext", "graytext", "highlight", "highlighttext", "linktext",
       "mark", "marktext", "selecteditem", "selecteditemtext", "visitedtext",
-      "accentcolor", "accentcolortext",
+      "accentcolor", "accentcolortext", "activeborder", "activecaption", "appworkspace",
+      "background", "buttonhighlight", "buttonshadow", "captiontext", "inactiveborder",
+      "inactivecaption", "inactivecaptiontext", "infobackground", "infotext", "menu",
+      "menutext", "scrollbar", "threeddarkshadow", "threedface", "threedhighlight",
+      "threedlightshadow", "threedshadow", "window", "windowframe", "windowtext",
       "saddlebrown", "salmon", "sandybrown", "seagreen", "seashell", "sienna",
       "skyblue", "slateblue", "slategray", "slategrey", "snow", "springgreen",
       "steelblue", "tan", "thistle", "tomato", "turquoise", "violet", "wheat",
@@ -5796,6 +5813,15 @@
       const t = splitCssTokens(s.toLowerCase());
       return (t.length === 2 && t[0] === t[1]) ? t[0] : t.join(" ");
     }
+    if (key === "animation-duration" || key === "transition-duration" || key === "animation-delay" || key === "transition-delay") {
+      return splitTopLevelComma(s).map((layer) => {
+        const t = layer.trim();
+        if (/^(?:calc|min|max|clamp|abs|sign|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(t)) {
+          return canonicalizeCalcToken(t);
+        }
+        return t;
+      }).join(", ");
+    }
     if (key === "font") return parseAndNormalizeFontShorthand(s) || s;
     if (key === "grid-template") { const p = parseGridTemplateShorthand(s); return p ? p.canonical : s; }
     if (key === "grid") { const p = parseGridShorthand(s); return p ? p.canonical : s; }
@@ -6809,12 +6835,91 @@
         });
       }
       if (/\blight-dark\(/i.test(cs)) return cs.toLowerCase();
+      const normalizeSpecifiedColor = (rawCol) => {
+        const c = String(rawCol || "").trim();
+        if (!c) return c;
+        const cl = c.toLowerCase();
+        if (/^[a-z-]+$/.test(cl)) return cl;
+        const ccM = /^contrast-color\(\s*([\s\S]+)\s*\)$/i.exec(c);
+        if (ccM) {
+          return "contrast-color(" + normalizeSpecifiedColor(ccM[1]) + ")";
+        }
+        const cmM = /^color-mix\(\s*([\s\S]+)\s*\)$/i.exec(c);
+        if (cmM) {
+          const parts = splitTopLevelComma(cmM[1]);
+          let methodStr = "in oklab", item1 = null, item2 = null;
+          if (parts.length === 3 && /^in\s+/i.test(parts[0].trim())) {
+            const spToks = splitCssTokens(parts[0].trim().slice(3).trim().toLowerCase());
+            methodStr = (spToks.length === 3 && spToks[1] === "shorter" && spToks[2] === "hue") ? ("in " + spToks[0]) : ("in " + spToks.join(" "));
+            item1 = parts[1]; item2 = parts[2];
+          } else if (parts.length === 2 && !/^in\s+/i.test(parts[0].trim())) {
+            item1 = parts[0]; item2 = parts[1];
+          }
+          if (item1 !== null && item2 !== null) {
+            const parseSpecMixItem = (it) => {
+              const tks = splitCssTokens(it.trim());
+              const isPct = (x) => /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%$/i.test(x) || /^(?:calc|min|max|clamp)\(/i.test(x);
+              const pctLit = (x) => (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%$/i.test(x) ? Number(parseFloat(x).toFixed(6)) : null);
+              if (tks.length === 1) return { col: tks[0], pct: null, pctNum: null };
+              if (tks.length === 2) {
+                if (isPct(tks[0])) return { col: tks[1], pct: tks[0], pctNum: pctLit(tks[0]) };
+                if (isPct(tks[1])) return { col: tks[0], pct: tks[1], pctNum: pctLit(tks[1]) };
+              }
+              return { col: it.trim(), pct: null, pctNum: null };
+            };
+            const m1 = parseSpecMixItem(item1), m2 = parseSpecMixItem(item2);
+            let p1Out = "", p2Out = "";
+            if (m1.pct === null && m2.pct === null) {
+              p1Out = ""; p2Out = "";
+            } else if (m1.pctNum !== null && m2.pct === null) {
+              if (m1.pctNum !== 50) {
+                p1Out = " " + m1.pctNum + "%";
+                p2Out = " " + Number((100 - m1.pctNum).toFixed(6)) + "%";
+              }
+            } else if (m1.pct === null && m2.pctNum !== null) {
+              if (m2.pctNum !== 50) {
+                p1Out = " " + Number((100 - m2.pctNum).toFixed(6)) + "%";
+                p2Out = " " + m2.pctNum + "%";
+              }
+            } else {
+              p1Out = m1.pct ? (" " + (m1.pctNum !== null ? (m1.pctNum + "%") : m1.pct)) : "";
+              p2Out = m2.pct ? (" " + (m2.pctNum !== null ? (m2.pctNum + "%") : m2.pct)) : "";
+            }
+            return "color-mix(" + methodStr + ", " + normalizeSpecifiedColor(m1.col) + p1Out + ", " + normalizeSpecifiedColor(m2.col) + p2Out + ")";
+          }
+        }
+        const relM = /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*from\s+([\s\S]+)\s*\)$/i.exec(c);
+        if (relM) {
+          let fnOut = relM[1].toLowerCase();
+          if (fnOut === "rgba") fnOut = "rgb";
+          else if (fnOut === "hsla") fnOut = "hsl";
+          const body = relM[2];
+          let mainPart = body, alphaPart = null, dp = 0;
+          for (let i = 0; i < body.length; i++) {
+            const ch = body[i];
+            if (ch === "(") dp++;
+            else if (ch === ")" && dp > 0) dp--;
+            else if (ch === "/" && dp === 0) { mainPart = body.slice(0, i).trim(); alphaPart = body.slice(i + 1).trim(); break; }
+          }
+          const rToks = splitCssTokens(mainPart);
+          if (rToks.length >= 4) {
+            const normOrig = normalizeSpecifiedColor(rToks[0]);
+            const restStr = rToks.slice(1).join(" ");
+            const aStr = alphaPart !== null ? (" / " + alphaPart.replace(/^\.(\d+)/, "0.$1")) : "";
+            return fnOut + "(from " + normOrig + " " + restStr + aStr + ")";
+          }
+        }
+        if (cl.startsWith("#") || /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i.test(cl)) {
+          return normalizeSingleColor(c);
+        }
+        return cl;
+      };
       const toks = splitCssTokens(cs);
-      if (toks.length === 1 && /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i.test(cs)) return normalizeSingleColor(cs);
+      if (toks.length === 1 && /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|contrast-color)\(/i.test(cs)) return normalizeSpecifiedColor(cs);
       return toks.map((t) => {
         const tl = t.toLowerCase();
         if (tl === "auto" || tl === "currentcolor" || tl === "transparent") return tl;
-        if (tl.startsWith("#") || /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i.test(tl)) return normalizeSingleColor(t);
+        if (tl.startsWith("#") || /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|contrast-color)\(/i.test(tl)) return normalizeSpecifiedColor(t);
         return tl;
       }).join(" ");
     }
@@ -13956,6 +14061,54 @@
     return null;
   }
 
+  const _SYS_COLOR_LIGHT = {
+    canvas: "rgb(255, 255, 255)", canvastext: "rgb(0, 0, 0)", linktext: "rgb(0, 0, 238)",
+    visitedtext: "rgb(85, 26, 139)", activetext: "rgb(255, 0, 0)", buttonface: "rgb(240, 240, 240)",
+    buttontext: "rgb(0, 0, 0)", buttonborder: "rgb(118, 118, 118)", field: "rgb(255, 255, 255)",
+    fieldtext: "rgb(0, 0, 0)", highlight: "rgb(0, 120, 215)", highlighttext: "rgb(255, 255, 255)",
+    selecteditem: "rgb(0, 120, 215)", selecteditemtext: "rgb(255, 255, 255)", mark: "rgb(255, 255, 0)",
+    marktext: "rgb(0, 0, 0)", graytext: "rgb(109, 109, 109)", accentcolor: "rgb(0, 120, 215)",
+    accentcolortext: "rgb(255, 255, 255)", activeborder: "rgb(180, 180, 180)", activecaption: "rgb(153, 180, 209)",
+    appworkspace: "rgb(171, 171, 171)", background: "rgb(0, 0, 0)", buttonhighlight: "rgb(255, 255, 255)",
+    buttonshadow: "rgb(160, 160, 160)", captiontext: "rgb(0, 0, 0)", inactiveborder: "rgb(244, 247, 252)",
+    inactivecaption: "rgb(191, 205, 219)", inactivecaptiontext: "rgb(0, 0, 0)", infobackground: "rgb(255, 255, 225)",
+    infotext: "rgb(0, 0, 0)", menu: "rgb(240, 240, 240)", menutext: "rgb(0, 0, 0)",
+    scrollbar: "rgb(200, 200, 200)", threeddarkshadow: "rgb(105, 105, 105)", threedface: "rgb(240, 240, 240)",
+    threedhighlight: "rgb(255, 255, 255)", threedlightshadow: "rgb(227, 227, 227)", threedshadow: "rgb(160, 160, 160)",
+    window: "rgb(255, 255, 255)", windowframe: "rgb(100, 100, 100)", windowtext: "rgb(0, 0, 0)",
+  };
+  const _SYS_COLOR_DARK = {
+    canvas: "rgb(18, 18, 18)", canvastext: "rgb(255, 255, 255)", linktext: "rgb(158, 158, 255)",
+    visitedtext: "rgb(208, 173, 240)", activetext: "rgb(255, 158, 158)", buttonface: "rgb(59, 59, 59)",
+    buttontext: "rgb(255, 255, 255)", buttonborder: "rgb(133, 133, 133)", field: "rgb(59, 59, 59)",
+    fieldtext: "rgb(255, 255, 255)", highlight: "rgb(26, 115, 232)", highlighttext: "rgb(255, 255, 255)",
+    selecteditem: "rgb(26, 115, 232)", selecteditemtext: "rgb(255, 255, 255)", mark: "rgb(255, 255, 0)",
+    marktext: "rgb(0, 0, 0)", graytext: "rgb(166, 166, 166)", accentcolor: "rgb(26, 115, 232)",
+    accentcolortext: "rgb(255, 255, 255)", activeborder: "rgb(80, 80, 80)", activecaption: "rgb(40, 50, 60)",
+    appworkspace: "rgb(40, 40, 40)", background: "rgb(0, 0, 0)", buttonhighlight: "rgb(100, 100, 100)",
+    buttonshadow: "rgb(30, 30, 30)", captiontext: "rgb(255, 255, 255)", inactiveborder: "rgb(50, 50, 50)",
+    inactivecaption: "rgb(60, 60, 60)", inactivecaptiontext: "rgb(200, 200, 200)", infobackground: "rgb(50, 50, 40)",
+    infotext: "rgb(255, 255, 255)", menu: "rgb(30, 30, 30)", menutext: "rgb(255, 255, 255)",
+    scrollbar: "rgb(60, 60, 60)", threeddarkshadow: "rgb(20, 20, 20)", threedface: "rgb(59, 59, 59)",
+    threedhighlight: "rgb(100, 100, 100)", threedlightshadow: "rgb(80, 80, 80)", threedshadow: "rgb(30, 30, 30)",
+    window: "rgb(18, 18, 18)", windowframe: "rgb(80, 80, 80)", windowtext: "rgb(255, 255, 255)",
+  };
+  const _SYS_COLOR_RE = /\b(activetext|buttonborder|buttonface|buttontext|canvas|canvastext|field|fieldtext|graytext|highlight|highlighttext|linktext|mark|marktext|selecteditem|selecteditemtext|visitedtext|accentcolor|accentcolortext|activeborder|activecaption|appworkspace|background|buttonhighlight|buttonshadow|captiontext|inactiveborder|inactivecaption|inactivecaptiontext|infobackground|infotext|menu|menutext|scrollbar|threeddarkshadow|threedface|threedhighlight|threedlightshadow|threedshadow|window|windowframe|windowtext)\b/gi;
+  function resolveSystemColorForEl(el, val, cascade) {
+    if (!val || typeof val !== "string" || !_SYS_COLOR_RE.test(val)) return val;
+    _SYS_COLOR_RE.lastIndex = 0;
+    let isDark = false;
+    if (el && el.nodeType === 1 && cascade) {
+      const cs = resolvePropCascade(el, "color-scheme", cascade, 2e9, 2e9, new Set(), false, new Set());
+      if (cs && /\bdark\b/i.test(cs)) {
+        const toks = cs.trim().toLowerCase().split(/\s+/);
+        if (toks[0] === "dark") isDark = true;
+      }
+    }
+    const map = isDark ? _SYS_COLOR_DARK : _SYS_COLOR_LIGHT;
+    return val.replace(_SYS_COLOR_RE, (m) => map[m.toLowerCase()] || m);
+  }
+
   function resolvePropCascade(el, prop, cascade, maxLayerOrder, maxRuleOrder, visited, isInheritedWalk, cyclicSet) {
     if (!el || el.nodeType !== 1) return null;
     const isCustom = prop.startsWith("--");
@@ -14061,6 +14214,9 @@
         }
         val = lhVal;
       }
+      if (!isCustom && (prop === "color" || prop.endsWith("-color") || prop === "box-shadow" || prop === "text-shadow" || prop === "fill" || prop === "stroke" || MULTI_COLOR_PROPS.has(prop))) {
+        val = resolveSystemColorForEl(el, val, cascade);
+      }
       return val;
     } finally {
       if (isCustom && !isInheritedWalk) visited.delete(prop);
@@ -14156,16 +14312,17 @@
       return val;
     }
     let maybeAuthoredVar = hasSpecialVal;
+    const _ADV_COLOR_RE = /\b(?:color-mix|contrast-color|light-dark)\(|\bfrom\s+|@layer|@property|@namespace|\b(?:activetext|buttonborder|buttonface|buttontext|canvas|canvastext|field|fieldtext|graytext|highlight|highlighttext|linktext|visitedtext|mark|marktext|selecteditem|selecteditemtext|accentcolor|accentcolortext|menu|menutext|window|windowtext)\b/i;
     if (!maybeAuthoredVar) {
       const inlineAttr = el.getAttribute ? (el.getAttribute("style") || "") : "";
-      if (inlineAttr.includes("var(")) maybeAuthoredVar = true;
+      if (inlineAttr.includes("var(") || _ADV_COLOR_RE.test(inlineAttr)) maybeAuthoredVar = true;
       else {
         const doc = el.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
         if (doc && doc.querySelectorAll) {
           const styles = doc.querySelectorAll("style");
           for (let i = 0; i < styles.length; i++) {
             const txt = styles[i].textContent || "";
-            if (txt.includes("var(") || txt.includes("@layer") || txt.includes("@property") || txt.includes("@namespace")) {
+            if (txt.includes("var(") || _ADV_COLOR_RE.test(txt)) {
               maybeAuthoredVar = true;
               break;
             }
@@ -14176,7 +14333,8 @@
     if (!maybeAuthoredVar) return val;
     const cascade = collectDocCascadeData(el);
     const win = findWinningDecl(el, prop, cascade, 2e9, 2e9);
-    if (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase()) || prop === "white-space" || cascade.hasNamespace)) {
+    const isAdvColorProp = prop === "color" || prop.endsWith("-color") || prop === "box-shadow" || prop === "text-shadow" || prop === "fill" || prop === "stroke" || MULTI_COLOR_PROPS.has(prop);
+    if (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase()) || prop === "white-space" || cascade.hasNamespace || (isAdvColorProp && _ADV_COLOR_RE.test(win.value)))) {
       const resolved = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set(), false, new Set());
       if (resolved !== null && resolved !== undefined) {
         if (!isValidCssValue(prop, resolved) && Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop)) {
@@ -14657,7 +14815,7 @@
       else if (a1 === null) a = a2;
       else if (a2 === null) a = a1;
       else a = a1 * t1 + a2 * t2;
-      const pa1 = a1 === null ? 1 : a1, pa2 = a2 === null ? 1 : a2, pa = a === null ? 1 : a;
+      const pa1 = a1 === null ? (a === null ? 1 : a) : a1, pa2 = a2 === null ? (a === null ? 1 : a) : a2, pa = a === null ? 1 : a;
 
       const cats = CAT_MAP[space];
       const res = [0, 0, 0];
@@ -16411,5 +16569,21 @@
   installGetComputedStyle(global);
   if (typeof globalThis !== "undefined") installGetComputedStyle(globalThis);
   if (typeof window !== "undefined") installGetComputedStyle(window);
+  if (typeof Element !== "undefined" && Element.prototype && !Element.prototype.computedStyleMap) {
+    Element.prototype.computedStyleMap = function () {
+      const el = this;
+      return {
+        get: function (prop) {
+          const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+          const v = cs ? cs.getPropertyValue(prop) : "";
+          return { toString: function () { return String(v || ""); } };
+        },
+        has: function (prop) {
+          const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+          return !!(cs && cs.getPropertyValue(prop));
+        },
+      };
+    };
+  }
 
 })(typeof window !== "undefined" ? window : globalThis);

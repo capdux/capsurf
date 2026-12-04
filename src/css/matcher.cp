@@ -13,6 +13,25 @@ import { CssSpecificity } from "cap:css";
 pub const MAX_COMPONENTS_PER_SELECTOR: usize = 24;
 pub const MAX_SELECTORS_PER_LIST: usize = 8;
 
+fn isCssIdentStart(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 0x80;
+}
+
+fn wouldStartCssIdent(s: []const u8, pos: usize): bool {
+    if (pos >= s.len) return false;
+    const c = s[pos];
+    if (c == '-') {
+        if (pos + 1 >= s.len) return false;
+        const c2 = s[pos + 1];
+        if (isCssIdentStart(c2) || c2 == '-') return true;
+        if (c2 == '\\' && pos + 2 < s.len && s[pos + 2] != '\n') return true;
+        return false;
+    }
+    if (isCssIdentStart(c)) return true;
+    if (c == '\\' && pos + 1 < s.len && s[pos + 1] != '\n') return true;
+    return false;
+}
+
 fn scanCssIdent(s: []const u8, idx: *usize): []const u8 {
     const start = idx.*;
     while (idx.* < s.len) {
@@ -614,6 +633,9 @@ pub struct SelectorParser {
             // ID selector '#id'
             if (c == '#') {
                 i += 1;
+                if (!wouldStartCssIdent(s, i)) {
+                    return Selector { raw: s };
+                }
                 const id_name = scanCssIdent(s, &i);
                 if (id_name.len > 0) {
                     left_to_right[ltr_count] = Component {
@@ -630,6 +652,9 @@ pub struct SelectorParser {
             // Class selector '.class'
             if (c == '.') {
                 i += 1;
+                if (!wouldStartCssIdent(s, i)) {
+                    return Selector { raw: s };
+                }
                 const cls_name = scanCssIdent(s, &i);
                 if (cls_name.len > 0) {
                     left_to_right[ltr_count] = Component {

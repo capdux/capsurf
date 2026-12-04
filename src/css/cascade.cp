@@ -1314,6 +1314,80 @@ pub enum AlignSelf {
     }
 }
 
+@tls let g_cascade_viewport_w: f32 = 800.0;
+@tls let g_cascade_viewport_h: f32 = 600.0;
+
+pub enum ViewportUnitKind {
+    None,
+    Vw,
+    Vh,
+    Vi,
+    Vb,
+    Vmin,
+    Vmax,
+}
+
+pub struct ViewportLengthResult {
+    value: f64 = 0.0;
+    kind: ViewportUnitKind = ViewportUnitKind.None;
+}
+
+fn parseViewportLength(raw: []const u8): ViewportLengthResult? {
+    const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (s.len < 3) return null;
+    let num_end: usize = 0;
+    if (s[0] == '-' || s[0] == '+') {
+        num_end = 1;
+    }
+    let saw_digit = false;
+    while (num_end < s.len) {
+        const c = s[num_end];
+        if (c >= '0' && c <= '9') {
+            saw_digit = true;
+            num_end += 1;
+        } else if (c == '.') {
+            num_end += 1;
+        } else {
+            break;
+        }
+    }
+    if (!saw_digit || num_end >= s.len) return null;
+    const val = std.fmt.parseFloat(f64, s[0..num_end]) catch return null;
+    const u = std.mem.trim(u8, s[num_end..], " \t\r\n");
+    if (u.len < 2 || u.len > 5) return null;
+    let kind = ViewportUnitKind.None;
+    if (std.ascii.eqlIgnoreCase(u, "vw") || std.ascii.eqlIgnoreCase(u, "svw") || std.ascii.eqlIgnoreCase(u, "lvw") || std.ascii.eqlIgnoreCase(u, "dvw")) {
+        kind = ViewportUnitKind.Vw;
+    } else if (std.ascii.eqlIgnoreCase(u, "vh") || std.ascii.eqlIgnoreCase(u, "svh") || std.ascii.eqlIgnoreCase(u, "lvh") || std.ascii.eqlIgnoreCase(u, "dvh")) {
+        kind = ViewportUnitKind.Vh;
+    } else if (std.ascii.eqlIgnoreCase(u, "vi") || std.ascii.eqlIgnoreCase(u, "svi") || std.ascii.eqlIgnoreCase(u, "lvi") || std.ascii.eqlIgnoreCase(u, "dvi")) {
+        kind = ViewportUnitKind.Vi;
+    } else if (std.ascii.eqlIgnoreCase(u, "vb") || std.ascii.eqlIgnoreCase(u, "svb") || std.ascii.eqlIgnoreCase(u, "lvb") || std.ascii.eqlIgnoreCase(u, "dvb")) {
+        kind = ViewportUnitKind.Vb;
+    } else if (std.ascii.eqlIgnoreCase(u, "vmin") || std.ascii.eqlIgnoreCase(u, "svmin") || std.ascii.eqlIgnoreCase(u, "lvmin") || std.ascii.eqlIgnoreCase(u, "dvmin")) {
+        kind = ViewportUnitKind.Vmin;
+    } else if (std.ascii.eqlIgnoreCase(u, "vmax") || std.ascii.eqlIgnoreCase(u, "svmax") || std.ascii.eqlIgnoreCase(u, "lvmax") || std.ascii.eqlIgnoreCase(u, "dvmax")) {
+        kind = ViewportUnitKind.Vmax;
+    } else {
+        return null;
+    }
+    return ViewportLengthResult { value: val, kind: kind };
+}
+
+fn resolveViewportUnitPx(val: f64, kind: ViewportUnitKind, viewport_w: f32, viewport_h: f32, is_vertical: bool): f64 {
+    const vw: f64 = @as(f64, if (std.math.isFinite(viewport_w) && viewport_w > 0.0) viewport_w else 800.0);
+    const vh: f64 = @as(f64, if (std.math.isFinite(viewport_h) && viewport_h > 0.0) viewport_h else 600.0);
+    return switch (kind) {
+        .Vw => (val / 100.0) * vw,
+        .Vh => (val / 100.0) * vh,
+        .Vi => (val / 100.0) * (if (is_vertical) vh else vw),
+        .Vb => (val / 100.0) * (if (is_vertical) vw else vh),
+        .Vmin => (val / 100.0) * (if (vw < vh) vw else vh),
+        .Vmax => (val / 100.0) * (if (vw > vh) vw else vh),
+        .None => val,
+    };
+}
+
 pub struct LengthPercentageOrAuto {
     is_auto: bool = false;
     is_none: bool = false;
@@ -1321,6 +1395,7 @@ pub struct LengthPercentageOrAuto {
     intrinsic: IntrinsicSizeKeyword = IntrinsicSizeKeyword.None;
     calc_expr: []const u8 = "";
     length: CssLength = CssLength { value: 0.0, unit: CssUnit.Px };
+    vp_unit: ViewportUnitKind = ViewportUnitKind.None;
 
     fn isIntrinsic(): bool {
         return _.intrinsic != IntrinsicSizeKeyword.None;
@@ -1513,6 +1588,13 @@ pub struct LengthPercentageOrAuto {
                 length: len_v,
             };
         }
+        if (vp := parseViewportLength(s)) {
+            return LengthPercentageOrAuto {
+                is_auto: false,
+                length: CssLength.px(vp.value),
+                vp_unit: vp.kind,
+            };
+        }
         return null;
     }
 
@@ -1524,11 +1606,79 @@ pub struct LengthPercentageOrAuto {
         viewport_w: f32,
         viewport_h: f32,
     ): f64? {
+        return LengthPercentageOrAuto.evalCalcPxWithWritingMode(expr, parent_px, element_font_px, root_font_px, viewport_w, viewport_h, false);
+    }
+
+    static fn evalCalcPxWithWritingMode(
+        expr: []const u8,
+        parent_px: f32,
+        element_font_px: f32,
+        root_font_px: f32,
+        viewport_w: f32,
+        viewport_h: f32,
+        is_vertical: bool,
+    ): f64? {
         let s = std.mem.trim(u8, expr, " \t\r\n");
+        let math_kind: u8 = 0; // 0 = calc/plain, 1 = min, 2 = max, 3 = clamp
         if (std.ascii.startsWithIgnoreCase(s, "calc(") && s.len >= 6 && s[s.len - 1] == ')') {
             s = std.mem.trim(u8, s[5 .. s.len - 1], " \t\r\n");
+        } else if (std.ascii.startsWithIgnoreCase(s, "min(") && s.len >= 5 && s[s.len - 1] == ')') {
+            math_kind = 1;
+            s = std.mem.trim(u8, s[4 .. s.len - 1], " \t\r\n");
+        } else if (std.ascii.startsWithIgnoreCase(s, "max(") && s.len >= 5 && s[s.len - 1] == ')') {
+            math_kind = 2;
+            s = std.mem.trim(u8, s[4 .. s.len - 1], " \t\r\n");
+        } else if (std.ascii.startsWithIgnoreCase(s, "clamp(") && s.len >= 7 && s[s.len - 1] == ')') {
+            math_kind = 3;
+            s = std.mem.trim(u8, s[6 .. s.len - 1], " \t\r\n");
         }
         if (s.len == 0) return null;
+
+        if (math_kind != 0) {
+            let args: [8]f64 = std.mem.zeroes([8]f64);
+            let argc: usize = 0;
+            let start: usize = 0;
+            let depth: usize = 0;
+            let k: usize = 0;
+            while (k <= s.len) : (k += 1) {
+                const at_end = (k == s.len);
+                const is_comma = !at_end && s[k] == ',' && depth == 0;
+                if (!at_end) {
+                    if (s[k] == '(') depth += 1;
+                    if (s[k] == ')' && depth > 0) depth -= 1;
+                }
+                if (at_end || is_comma) {
+                    if (argc >= 8) return null;
+                    const part = std.mem.trim(u8, s[start..k], " \t\r\n");
+                    const v = LengthPercentageOrAuto.evalCalcPxWithWritingMode(part, parent_px, element_font_px, root_font_px, viewport_w, viewport_h, is_vertical) ?? return null;
+                    args[argc] = v;
+                    argc += 1;
+                    start = k + 1;
+                }
+            }
+            if (argc == 0) return null;
+            if (math_kind == 1) {
+                let best = args[0];
+                let idx: usize = 1;
+                while (idx < argc) : (idx += 1) {
+                    if (args[idx] < best) best = args[idx];
+                }
+                return best;
+            }
+            if (math_kind == 2) {
+                let best = args[0];
+                let idx: usize = 1;
+                while (idx < argc) : (idx += 1) {
+                    if (args[idx] > best) best = args[idx];
+                }
+                return best;
+            }
+            if (argc != 3) return null;
+            let cv = args[1];
+            if (cv > args[2]) cv = args[2];
+            if (cv < args[0]) cv = args[0];
+            return cv;
+        }
 
         let values: [16]f64 = std.mem.zeroes([16]f64);
         let ops: [16]u8 = std.mem.zeroes([16]u8);
@@ -1554,6 +1704,8 @@ pub struct LengthPercentageOrAuto {
                     } else {
                         term_v = len_val.toPx(@as(f64, root_font_px), @as(f64, viewport_w), @as(f64, viewport_h));
                     }
+                } else if (vp_val := parseViewportLength(tok)) {
+                    term_v = resolveViewportUnitPx(vp_val.value, vp_val.kind, viewport_w, viewport_h, is_vertical);
                 } else {
                     const num = std.fmt.parseFloat(f64, tok) catch return null;
                     term_v = num;
@@ -1607,6 +1759,17 @@ pub struct LengthPercentageOrAuto {
         viewport_w: f32,
         viewport_h: f32,
     ): f32 {
+        return _.resolvePxWithWritingMode(parent_px, element_font_px, root_font_px, viewport_w, viewport_h, false);
+    }
+
+    fn resolvePxWithWritingMode(
+        parent_px: f32,
+        element_font_px: f32,
+        root_font_px: f32,
+        viewport_w: f32,
+        viewport_h: f32,
+        is_vertical: bool,
+    ): f32 {
         if (_.is_auto || _.is_none || _.isIntrinsic()) {
             return 0.0;
         }
@@ -1616,13 +1779,16 @@ pub struct LengthPercentageOrAuto {
             if (std.mem.indexOf(u8, expr, "anchor") != null) {
                 expr = LengthPercentageOrAuto.substituteAnchorFallbacks(expr, &buf);
             }
-            if (v := LengthPercentageOrAuto.evalCalcPx(expr, parent_px, element_font_px, root_font_px, viewport_w, viewport_h)) {
+            if (v := LengthPercentageOrAuto.evalCalcPxWithWritingMode(expr, parent_px, element_font_px, root_font_px, viewport_w, viewport_h, is_vertical)) {
                 return @floatCast(v);
             }
             if (v2 := CssCalc.evalPx(expr, @as(f64, root_font_px), @as(f64, viewport_w), @as(f64, viewport_h))) {
                 return @floatCast(v2);
             }
             return 0.0;
+        }
+        if (_.vp_unit != ViewportUnitKind.None) {
+            return @floatCast(resolveViewportUnitPx(_.length.value, _.vp_unit, viewport_w, viewport_h, is_vertical));
         }
         if (_.length.unit == CssUnit.Percent) {
             const ratio: f32 = @floatCast(_.length.value / 100.0);
@@ -5204,7 +5370,12 @@ pub struct ComputedStyle {
                             sh.has_color = true;
                         } else if (l := CssLength.parse(tok)) {
                             if (n_cnt < 4) {
-                                nums[n_cnt] = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                                nums[n_cnt] = @floatCast(l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
+                                n_cnt += 1;
+                            }
+                        } else if (vp := parseViewportLength(tok)) {
+                            if (n_cnt < 4) {
+                                nums[n_cnt] = @floatCast(resolveViewportUnitPx(vp.value, vp.kind, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical()));
                                 n_cnt += 1;
                             }
                         }
@@ -5282,7 +5453,11 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "outline-offset")) {
             if (l := CssLength.parse(val)) {
                 if (_.tryClaimSlot(PROP_OUTLINE_OFFSET, weight)) {
-                    _.outline_offset = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                    _.outline_offset = @floatCast(l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
+                }
+            } else if (vp := parseViewportLength(val)) {
+                if (_.tryClaimSlot(PROP_OUTLINE_OFFSET, weight)) {
+                    _.outline_offset = @floatCast(resolveViewportUnitPx(vp.value, vp.kind, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical()));
                 }
             }
             return;
@@ -6059,12 +6234,14 @@ pub struct ComputedStyle {
             let it = std.mem.tokenizeAny(u8, val, " \t\r\n");
             if (t1 := it.next()) {
                 if (l1 := CssLength.parse(t1)) {
-                    const g1: f32 = @floatCast(l1.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                    const g1: f32 = @floatCast(l1.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
                     let g2: f32 = g1;
                     if (t2 := it.next()) {
                         if (l2 := CssLength.parse(t2)) {
-                            const g2_px: f32 = @floatCast(l2.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                            const g2_px: f32 = @floatCast(l2.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
                             g2 = g2_px;
+                        } else if (vp2 := parseViewportLength(t2)) {
+                            g2 = @floatCast(resolveViewportUnitPx(vp2.value, vp2.kind, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical()));
                         }
                     }
                     if (_.tryClaimSlot(PROP_ROW_GAP, weight)) {
@@ -6110,9 +6287,14 @@ pub struct ComputedStyle {
                         _.row_gap = 0.0;
                     } else {
                         _.row_gap_pct = -1.0;
-                        const g: f32 = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                        const g: f32 = @floatCast(l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
                         _.row_gap = g;
                     }
+                }
+            } else if (vp := parseViewportLength(val)) {
+                if (_.tryClaimSlot(PROP_ROW_GAP, weight)) {
+                    _.row_gap_pct = -1.0;
+                    _.row_gap = @floatCast(resolveViewportUnitPx(vp.value, vp.kind, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical()));
                 }
             }
             return;
@@ -6125,9 +6307,14 @@ pub struct ComputedStyle {
                         _.column_gap = 0.0;
                     } else {
                         _.column_gap_pct = -1.0;
-                        const g: f32 = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                        const g: f32 = @floatCast(l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
                         _.column_gap = g;
                     }
+                }
+            } else if (vp := parseViewportLength(val)) {
+                if (_.tryClaimSlot(PROP_COLUMN_GAP, weight)) {
+                    _.column_gap_pct = -1.0;
+                    _.column_gap = @floatCast(resolveViewportUnitPx(vp.value, vp.kind, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical()));
                 }
             }
             return;
@@ -6597,7 +6784,7 @@ pub struct ComputedStyle {
                                 const mult: f32 = @floatCast(l.value);
                                 fs = _.font_size_px * mult;
                             } else {
-                                fs = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                                fs = @floatCast(l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
                             }
                             if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) _.font_size_px = fs;
                             found_size = true;
@@ -6626,7 +6813,7 @@ pub struct ComputedStyle {
                                 const ratio: f32 = @floatCast(lh_l.value / 100.0);
                                 lh_px = _.font_size_px * ratio;
                             } else {
-                                lh_px = @floatCast(lh_l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                                lh_px = @floatCast(lh_l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
                             }
                             if (_.tryClaimSlot(PROP_LINE_HEIGHT, weight)) {
                                 _.has_line_height = true;
@@ -6645,7 +6832,7 @@ pub struct ComputedStyle {
                                 const mult: f32 = @floatCast(l.value);
                                 fs = _.font_size_px * mult;
                             } else {
-                                fs = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                                fs = @floatCast(l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
                             }
                             if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) _.font_size_px = fs;
                             if (_.tryClaimSlot(PROP_LINE_HEIGHT, weight)) {
@@ -6749,8 +6936,14 @@ pub struct ComputedStyle {
                     const mult: f32 = @floatCast(l.value);
                     fs = _.parent_font_size_px * mult;
                 } else {
-                    fs = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                    fs = @floatCast(l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
                 }
+                if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) {
+                    _.font_size_needs_js = false;
+                    _.font_size_px = @max(@as(f32, 0.0), fs);
+                }
+            } else if (vp_fs := parseViewportLength(trimmed_fs)) {
+                const fs: f32 = @floatCast(resolveViewportUnitPx(vp_fs.value, vp_fs.kind, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical()));
                 if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) {
                     _.font_size_needs_js = false;
                     _.font_size_px = @max(@as(f32, 0.0), fs);
@@ -6784,7 +6977,7 @@ pub struct ComputedStyle {
                     const ratio: f32 = @floatCast(l.value / 100.0);
                     lh_px = _.font_size_px * ratio;
                 } else {
-                    lh_px = @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                    lh_px = @floatCast(l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
                 }
                 if (_.tryClaimSlot(PROP_LINE_HEIGHT, weight)) {
                     _.has_line_height = true;
@@ -6797,7 +6990,7 @@ pub struct ComputedStyle {
                     _.has_line_height = true;
                     _.line_height_is_number = false;
                     _.line_height_number = 0.0;
-                    _.line_height_px = lpa.resolvePx(_.font_size_px, _.font_size_px, root_font_px, 1280.0, 800.0);
+                    _.line_height_px = lpa.resolvePxWithWritingMode(_.font_size_px, _.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical());
                 }
             }
             return;
@@ -7863,11 +8056,11 @@ pub struct ComputedStyle {
             let it = std.mem.tokenizeAny(u8, val, " \t\r\n");
             if (t1 := it.next()) {
                 if (l1 := CssLength.parse(t1)) {
-                    const h_px: f32 = @floatCast(l1.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                    const h_px: f32 = @floatCast(l1.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
                     let v_px: f32 = h_px;
                     if (t2 := it.next()) {
                         if (l2 := CssLength.parse(t2)) {
-                            v_px = @floatCast(l2.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                            v_px = @floatCast(l2.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
                         }
                     }
                     if (_.tryClaimSlot(PROP_BORDER_SPACING, weight)) {
@@ -8985,6 +9178,8 @@ pub struct StyleSheet {
     layers: [64]CascadeLayerEntry = [CascadeLayerEntry{}; 64];
     layer_count: usize = 0;
     page_margin: PageMarginRule = PageMarginRule{};
+    viewport_w: f32 = 800.0;
+    viewport_h: f32 = 600.0;
 
     fn findCounterStyle(name: []const u8): CssCounterStyleRule? {
         let i: usize = 0;
@@ -9046,7 +9241,7 @@ pub struct StyleSheet {
             const env = MediaEnv {
                 media_type: MediaType.screen,
                 width: @as(f64, viewport_w),
-                height: 720.0,
+                height: if (viewport_w == 800.0) @as(f64, 600.0) else @as(f64, 720.0),
                 color_scheme: if (is_dark) .dark else .light,
             };
             return mql.evaluate(env);
@@ -9311,6 +9506,10 @@ pub struct StyleSheet {
         sheet.counter_style_count = 0;
         sheet.layer_count = 0;
         sheet.page_margin = PageMarginRule{};
+        const eff_vw: f32 = if (std.math.isFinite(viewport_w) && viewport_w > 0.0) viewport_w else 800.0;
+        const eff_vh: f32 = if (eff_vw == 800.0) 600.0 else if (eff_vw == 1280.0) 720.0 else 600.0;
+        sheet.viewport_w = eff_vw;
+        sheet.viewport_h = eff_vh;
         StyleSheet.preScanLayerStatements(sheet, css_text);
         let raw_rules_opt = std.heap.page_allocator.alloc(CssRule, MAX_SHEET_RULES) catch null;
         if (raw_rules_opt == null) return;
@@ -9520,15 +9719,15 @@ pub struct Cascade {
                 if (!found_inline && (ast.container_type == ContainerType.InlineSize || ast.container_type == ContainerType.Size)) {
                     let w_px: f32 = 0.0;
                     if (aidx < box_widths.len && box_widths[aidx] > 0.0) {
-                        const pl = ast.padding_left.resolvePx(0.0, ast.font_size_px, root_font_px, 1280.0, 720.0);
-                        const pr = ast.padding_right.resolvePx(0.0, ast.font_size_px, root_font_px, 1280.0, 720.0);
+                        const pl = ast.padding_left.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
+                        const pr = ast.padding_right.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
                         w_px = @max(0.0, box_widths[aidx] - pl - pr - ast.border_left_width - ast.border_right_width);
                     } else if (!ast.width.is_auto && !ast.width.is_none && !ast.width.isIntrinsic()) {
                         if (ast.width.is_calc || ast.width.length.unit != CssUnit.Percent) {
-                            w_px = ast.width.resolvePx(0.0, ast.font_size_px, root_font_px, 1280.0, 720.0);
+                            w_px = ast.width.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
                             if (ast.box_sizing == BoxSizing.BorderBox) {
-                                const pl = ast.padding_left.resolvePx(0.0, ast.font_size_px, root_font_px, 1280.0, 720.0);
-                                const pr = ast.padding_right.resolvePx(0.0, ast.font_size_px, root_font_px, 1280.0, 720.0);
+                                const pl = ast.padding_left.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
+                                const pr = ast.padding_right.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
                                 w_px = @max(0.0, w_px - pl - pr - ast.border_left_width - ast.border_right_width);
                             }
                         }
@@ -9545,15 +9744,15 @@ pub struct Cascade {
                 if (!found_block && ast.container_type == ContainerType.Size) {
                     let h_px: f32 = 0.0;
                     if (aidx < box_heights.len && box_heights[aidx] > 0.0) {
-                        const pt = ast.padding_top.resolvePx(0.0, ast.font_size_px, root_font_px, 1280.0, 720.0);
-                        const pb = ast.padding_bottom.resolvePx(0.0, ast.font_size_px, root_font_px, 1280.0, 720.0);
+                        const pt = ast.padding_top.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
+                        const pb = ast.padding_bottom.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
                         h_px = @max(0.0, box_heights[aidx] - pt - pb - ast.border_top_width - ast.border_bottom_width);
                     } else if (!ast.height.is_auto && !ast.height.is_none && !ast.height.isIntrinsic()) {
                         if (ast.height.is_calc || ast.height.length.unit != CssUnit.Percent) {
-                            h_px = ast.height.resolvePx(0.0, ast.font_size_px, root_font_px, 1280.0, 720.0);
+                            h_px = ast.height.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
                             if (ast.box_sizing == BoxSizing.BorderBox) {
-                                const pt = ast.padding_top.resolvePx(0.0, ast.font_size_px, root_font_px, 1280.0, 720.0);
-                                const pb = ast.padding_bottom.resolvePx(0.0, ast.font_size_px, root_font_px, 1280.0, 720.0);
+                                const pt = ast.padding_top.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
+                                const pb = ast.padding_bottom.resolvePx(0.0, ast.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h);
                                 h_px = @max(0.0, h_px - pt - pb - ast.border_top_width - ast.border_bottom_width);
                             }
                         }
@@ -9663,7 +9862,7 @@ pub struct Cascade {
             std.ascii.startsWithIgnoreCase(res, "max(") ||
             std.ascii.startsWithIgnoreCase(res, "clamp("))
         {
-            if (ev := CssCalc.evalPx(res, @as(f64, root_font_px), 1280.0, 720.0)) {
+            if (ev := LengthPercentageOrAuto.evalCalcPx(res, 0.0, root_font_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h) ?? CssCalc.evalPx(res, @as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h))) {
                 let eval_tmp: [48]u8 = [0; 48];
                 const rounded_ev = @round(ev);
                 let ev_s: []const u8 = "";
@@ -9864,7 +10063,10 @@ pub struct Cascade {
             if (std.ascii.eqlIgnoreCase(tok, "medium")) return 3.0;
             if (std.ascii.eqlIgnoreCase(tok, "thick")) return 5.0;
             if (len_v := CssLength.parse(tok)) {
-                return @floatCast(len_v.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+                return @floatCast(len_v.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
+            }
+            if (vp := parseViewportLength(tok)) {
+                return @floatCast(resolveViewportUnitPx(vp.value, vp.kind, g_cascade_viewport_w, g_cascade_viewport_h, false));
             }
         }
         return 0.0;
@@ -10040,6 +10242,14 @@ pub struct Cascade {
         out_styles: []ComputedStyle,
         root_font_px: f32,
     ) {
+        const prev_vw = g_cascade_viewport_w;
+        const prev_vh = g_cascade_viewport_h;
+        g_cascade_viewport_w = if (std.math.isFinite(sheet.viewport_w) && sheet.viewport_w > 0.0) sheet.viewport_w else 800.0;
+        g_cascade_viewport_h = if (std.math.isFinite(sheet.viewport_h) && sheet.viewport_h > 0.0) sheet.viewport_h else 600.0;
+        defer {
+            g_cascade_viewport_w = prev_vw;
+            g_cascade_viewport_h = prev_vh;
+        }
         const total = doc.nodes.items.len;
         if (out_styles.len == 0) return;
         out_styles[0] = ComputedStyle{};
@@ -10962,7 +11172,10 @@ pub struct Cascade {
         const s = std.mem.trim(u8, raw, " \t\r\n");
         if (s.len == 0) return null;
         if (l := CssLength.parse(s)) {
-            return @floatCast(l.toPx(@as(f64, root_font_px), 1280.0, 800.0));
+            return @floatCast(l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
+        }
+        if (vp := parseViewportLength(s)) {
+            return @floatCast(resolveViewportUnitPx(vp.value, vp.kind, g_cascade_viewport_w, g_cascade_viewport_h, false));
         }
         return std.fmt.parseFloat(f32, s) catch null;
     }
