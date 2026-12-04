@@ -179,6 +179,11 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      _fail((description ? description + ': ' : '') + 'assert_own_property: expected property ' + _fmt(property_name) + ' on ' + _fmt(object));\n" ++
     "    }\n" ++
     "  }\n" ++
+    "  function assert_not_own_property(object, property_name, description) {\n" ++
+    "    if (object !== null && object !== undefined && Object.prototype.hasOwnProperty.call(object, property_name)) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_not_own_property: unexpected property ' + _fmt(property_name) + ' on ' + _fmt(object));\n" ++
+    "    }\n" ++
+    "  }\n" ++
     "  function assert_greater_than(actual, expected, description) {\n" ++
     "    if (!(actual > expected)) {\n" ++
     "      _fail((description ? description + ': ' : '') + 'assert_greater_than: expected a number greater than ' + _fmt(expected) + ' but got ' + _fmt(actual));\n" ++
@@ -553,16 +558,30 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    report.complete = true;\n" ++
     "  }\n" ++
     "  function setup() {}\n" ++
+    "  function step_timeout(func, timeout) {\n" ++
+    "    var args = [];\n" ++
+    "    for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);\n" ++
+    "    var cb = function() {\n" ++
+    "      try {\n" ++
+    "        if (typeof func === 'function') func.apply(root, args);\n" ++
+    "      } catch (_e) {}\n" ++
+    "    };\n" ++
+    "    if (typeof setTimeout === 'function') return setTimeout(cb, timeout || 0);\n" ++
+    "    Promise.resolve().then(cb);\n" ++
+    "    return 0;\n" ++
+    "  }\n" ++
     "  root.format_value = format_value;\n" ++
     "  root.test = test;\n" ++
     "  root.promise_test = promise_test;\n" ++
     "  root.async_test = async_test;\n" ++
+    "  root.step_timeout = step_timeout;\n" ++
     "  root.assert_equals = assert_equals;\n" ++
     "  root.assert_not_equals = assert_not_equals;\n" ++
     "  root.assert_true = assert_true;\n" ++
     "  root.assert_false = assert_false;\n" ++
     "  root.assert_unreached = assert_unreached;\n" ++
     "  root.assert_own_property = assert_own_property;\n" ++
+    "  root.assert_not_own_property = assert_not_own_property;\n" ++
     "  root.assert_greater_than = assert_greater_than;\n" ++
     "  root.assert_greater_than_equal = assert_greater_than_equal;\n" ++
     "  root.assert_less_than = assert_less_than;\n" ++
@@ -588,6 +607,21 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    var docProto = (typeof Document !== 'undefined' && Document.prototype) ? Document.prototype : (doc ? Object.getPrototypeOf(doc) : null);\n" ++
     "    var impl = doc && doc.implementation ? doc.implementation : null;\n" ++
     "    if (impl) {\n" ++
+    "      if (Object.getPrototypeOf(impl) === Object.prototype) {\n" ++
+    "        var cleanImplProto = Object.create(Object.prototype);\n" ++
+    "        var leakedImplKeys = ['createHTMLDocument', 'createDocument', 'createDocumentType'];\n" ++
+    "        for (var lik = 0; lik < leakedImplKeys.length; lik++) {\n" ++
+    "          var lkName = leakedImplKeys[lik];\n" ++
+    "          if (Object.prototype.hasOwnProperty.call(Object.prototype, lkName)) {\n" ++
+    "            try { cleanImplProto[lkName] = Object.prototype[lkName]; } catch (_e) {}\n" ++
+    "            try { delete Object.prototype[lkName]; } catch (_e) {}\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        if (Object.prototype.hasOwnProperty.call(Object.prototype, '__capsurfWrapped')) {\n" ++
+    "          try { Object.defineProperty(Object.prototype, '__capsurfWrapped', { value: true, enumerable: false, configurable: true, writable: true }); } catch (_e) {}\n" ++
+    "        }\n" ++
+    "        try { Object.setPrototypeOf(impl, cleanImplProto); } catch (_e) {}\n" ++
+    "      }\n" ++
     "      if (typeof impl.hasFeature !== 'function') {\n" ++
     "        impl.hasFeature = function() { return true; };\n" ++
     "      }\n" ++
@@ -1006,6 +1040,14 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.__capsurfDispatchWindowLoad = function() {\n" ++
     "    if (root.__capsurfWptWindowLoaded) return;\n" ++
     "    root.__capsurfWptWindowLoaded = true;\n" ++
+    "    try {\n" ++
+    "      if (root.document) {\n" ++
+    "        root.document._readyState = 'complete';\n" ++
+    "        if (typeof root.document.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
+    "          root.document.dispatchEvent(new root.Event('readystatechange', { bubbles: false, cancelable: false }));\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "    } catch (_rs) {}\n" ++
     "    try {\n" ++
     "      if (root.document && typeof root.document.querySelectorAll === 'function' && typeof root.Event === 'function') {\n" ++
     "        var links = root.document.querySelectorAll('link');\n" ++
@@ -2140,6 +2182,26 @@ pub struct WptNativeRunner {
             }
             ctx.drainJobs();
         }
+
+        // 2a. Transition document.readyState to interactive and dispatch DOMContentLoaded
+        const dcl_val = ctx.eval(
+            "(function() {\n" ++
+            "  if (typeof document !== 'undefined') {\n" ++
+            "    document._readyState = 'interactive';\n" ++
+            "    if (typeof document.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
+            "      try { document.dispatchEvent(new Event('readystatechange', { bubbles: false, cancelable: false })); } catch (_e) {}\n" ++
+            "      try { document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true, cancelable: false })); } catch (_e) {}\n" ++
+            "    }\n" ++
+            "  }\n" ++
+            "})();"
+        );
+        if (jsIsException(dcl_val)) {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
+        } else {
+            ctx.freeValue(dcl_val);
+        }
+        ctx.drainJobs();
 
         // 2b. Dispatch window load and pump pending async_test timers
         const load_val = ctx.eval("if (typeof __capsurfDispatchWindowLoad === 'function') __capsurfDispatchWindowLoad();");

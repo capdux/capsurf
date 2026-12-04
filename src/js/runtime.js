@@ -33344,9 +33344,29 @@
       const pageGlobal = typeof window !== "undefined" ? window : globalThis;
       for (let i = 0; i < FRAME_WINDOW_GLOBALS.length; i++) {
         const key = FRAME_WINDOW_GLOBALS[i];
+        if (key === "Element") continue;
         if (win[key] === undefined && pageGlobal[key] !== undefined) {
           win[key] = pageGlobal[key];
         }
+      }
+      if (typeof pageGlobal.Element === "function" && (!win.Element || win.Element === pageGlobal.Element)) {
+        const FrameElement = function Element() {
+          throw new TypeError("Illegal constructor");
+        };
+        FrameElement.prototype = Object.create(pageGlobal.Element.prototype);
+        Object.defineProperty(FrameElement.prototype, "constructor", {
+          value: FrameElement,
+          writable: true,
+          enumerable: false,
+          configurable: true,
+        });
+        markNative(FrameElement, "Element");
+        Object.defineProperty(win, "Element", {
+          value: FrameElement,
+          writable: true,
+          enumerable: false,
+          configurable: true,
+        });
       }
       if (typeof pageGlobal.DOMParser === "function" && (!win.DOMParser || win.DOMParser === pageGlobal.DOMParser)) {
         function FrameDOMParser() {
@@ -33540,28 +33560,11 @@
         const rootEl = doc && (doc.documentElement || doc.body);
         const peProto = rootEl ? Object.getPrototypeOf(rootEl) : null;
         if (!peProto || typeof Element === "undefined" || !Element.prototype || peProto === Element.prototype) return;
-        if (typeof Symbol !== "undefined" && Symbol.hasInstance && !Element._capsurfParsedHasInstance) {
-          Element._capsurfParsedHasInstance = true;
-          const origHasInst = Element[Symbol.hasInstance];
-          Object.defineProperty(Element, Symbol.hasInstance, {
-            value: function (inst) {
-              if (origHasInst && origHasInst.call(this, inst)) return true;
-              return Boolean(inst && typeof inst === "object" && inst.nodeType === 1 && inst.constructor && inst.constructor.name === "ParsedElement");
-            },
-            configurable: true,
-          });
-          if (typeof EventTarget === "function" && !EventTarget._capsurfParsedHasInstance) {
-            EventTarget._capsurfParsedHasInstance = true;
-            const origEtHasInst = EventTarget[Symbol.hasInstance];
-            Object.defineProperty(EventTarget, Symbol.hasInstance, {
-              value: function (inst) {
-                if (origEtHasInst && origEtHasInst.call(this, inst)) return true;
-                return Boolean(inst && typeof inst === "object" && inst.nodeType === 1 && inst.constructor && inst.constructor.name === "ParsedElement");
-              },
-              configurable: true,
-            });
+        try {
+          if (Object.getPrototypeOf(peProto) === Object.prototype) {
+            Object.setPrototypeOf(peProto, Element.prototype);
           }
-        }
+        } catch (e) {}
         const cwDesc = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth");
         const chDesc = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
         if (cwDesc && cwDesc.get && !Object.getOwnPropertyDescriptor(peProto, "clientWidth")) {
@@ -35539,9 +35542,9 @@
         configurable: true,
       });
       markNative(Ctor, clsName);
-      global[clsName] = Ctor;
-      if (typeof globalThis !== "undefined") globalThis[clsName] = Ctor;
-      if (typeof window !== "undefined") window[clsName] = Ctor;
+      Object.defineProperty(global, clsName, { value: Ctor, writable: true, enumerable: false, configurable: true });
+      if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, clsName, { value: Ctor, writable: true, enumerable: false, configurable: true });
+      if (typeof window !== "undefined") Object.defineProperty(window, clsName, { value: Ctor, writable: true, enumerable: false, configurable: true });
     }
 
     // HTMLTitleElement.prototype.text
@@ -54557,7 +54560,7 @@
     }
     markNative(Window, "Window");
     if (typeof global.Window !== "function") {
-      global.Window = Window;
+      Object.defineProperty(global, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
     }
     const ActiveWindow = global.Window;
     if (!ActiveWindow.prototype || ActiveWindow.prototype === Object.prototype) {
@@ -54598,10 +54601,10 @@
       } catch (e) {}
     }
     if (typeof window !== "undefined" && !window.Window) {
-      window.Window = Window;
+      Object.defineProperty(window, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
     }
     if (typeof globalThis !== "undefined" && !globalThis.Window) {
-      globalThis.Window = Window;
+      Object.defineProperty(globalThis, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
     }
     if (!global.self) global.self = global;
     if (typeof window !== "undefined" && !window.self) window.self = window;
@@ -57999,6 +58002,82 @@
       });
     } catch (e) {
       global.location = locationObj;
+    }
+
+    function Location() {
+      throw new TypeError("Illegal constructor");
+    }
+    Location.prototype = Object.create(Object.prototype);
+    Object.defineProperty(Location.prototype, "constructor", {
+      value: Location,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+    Object.defineProperty(Location.prototype, Symbol.toStringTag, {
+      value: "Location",
+      configurable: true,
+    });
+    markNative(Location, "Location");
+    try { Object.setPrototypeOf(locationObj, Location.prototype); } catch (e) {}
+    for (const _lt of [global, typeof window !== "undefined" ? window : null, typeof globalThis !== "undefined" ? globalThis : null]) {
+      if (!_lt || typeof _lt !== "object") continue;
+      try {
+        Object.defineProperty(_lt, "Location", {
+          value: Location,
+          writable: true,
+          enumerable: false,
+          configurable: true,
+        });
+      } catch (e) {}
+      if (!Object.getOwnPropertyDescriptor(_lt, "origin")) {
+        try {
+          Object.defineProperty(_lt, "origin", {
+            get: function () {
+              if (this !== null && this !== undefined && this !== global &&
+                  (typeof window === "undefined" || this !== window) &&
+                  (typeof globalThis === "undefined" || this !== globalThis)) {
+                throw new TypeError("Illegal invocation");
+              }
+              return (locationObj && locationObj.origin) || "null";
+            },
+            set: function (v) {
+              if (this !== null && this !== undefined && this !== global &&
+                  (typeof window === "undefined" || this !== window) &&
+                  (typeof globalThis === "undefined" || this !== globalThis)) {
+                throw new TypeError("Illegal invocation");
+              }
+              const target = (this === null || this === undefined) ? (typeof globalThis !== "undefined" ? globalThis : global) : this;
+              Object.defineProperty(target, "origin", {
+                value: v,
+                writable: true,
+                enumerable: true,
+                configurable: true,
+              });
+            },
+            enumerable: true,
+            configurable: true,
+          });
+        } catch (e) {}
+      }
+      if (!Object.getOwnPropertyDescriptor(_lt, "focus")) {
+        try {
+          const focusFn = function focus() {
+            if (this !== null && this !== undefined && this !== global &&
+                (typeof window === "undefined" || this !== window) &&
+                (typeof globalThis === "undefined" || this !== globalThis)) {
+              throw new TypeError("Illegal invocation");
+            }
+          };
+          markNative(focusFn, "focus");
+          Object.defineProperty(_lt, "focus", {
+            value: focusFn,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+        } catch (e) {}
+      }
     }
 
     const historyStack = [{ state: null, url: currentHref }];
@@ -80806,9 +80885,9 @@
     if (typeof Request !== "undefined") global.Request = Request;
     if (typeof Response !== "undefined") global.Response = Response;
     if (typeof History !== "undefined") {
-      global.History = History;
-      if (typeof globalThis !== "undefined") globalThis.History = History;
-      if (typeof window !== "undefined") window.History = History;
+      Object.defineProperty(global, "History", { value: History, writable: true, enumerable: false, configurable: true });
+      if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "History", { value: History, writable: true, enumerable: false, configurable: true });
+      if (typeof window !== "undefined") Object.defineProperty(window, "History", { value: History, writable: true, enumerable: false, configurable: true });
     }
     if (typeof WebSocket !== "undefined") {
       global.WebSocket = WebSocket;
@@ -80937,9 +81016,9 @@
         configurable: true,
       });
       markNative(WindowCtor, "Window");
-      global.Window = WindowCtor;
-      if (typeof globalThis !== "undefined") globalThis.Window = WindowCtor;
-      if (typeof window !== "undefined") window.Window = WindowCtor;
+      Object.defineProperty(global, "Window", { value: WindowCtor, writable: true, enumerable: false, configurable: true });
+      if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "Window", { value: WindowCtor, writable: true, enumerable: false, configurable: true });
+      if (typeof window !== "undefined") Object.defineProperty(window, "Window", { value: WindowCtor, writable: true, enumerable: false, configurable: true });
     }
     if (global.Element) {
       installElementExtensions(global.Element.prototype);
@@ -84234,6 +84313,27 @@
           Object.defineProperty(_wrappedEval, "__capsurf_wrapped", { value: true, enumerable: false, configurable: true });
         } catch (e) {}
         global.eval = _wrappedEval;
+      }
+    } catch (e) {}
+    try {
+      const _seenTargets = new Set();
+      for (const _tgt of [global, typeof globalThis !== "undefined" ? globalThis : null, typeof window !== "undefined" ? window : null]) {
+        if (!_tgt || typeof _tgt !== "object" || _seenTargets.has(_tgt)) continue;
+        _seenTargets.add(_tgt);
+        const _keys = Object.getOwnPropertyNames(_tgt);
+        for (let _i = 0; _i < _keys.length; _i++) {
+          const _k = _keys[_i];
+          if (!/^[A-Z]/.test(_k)) continue;
+          const _d = Object.getOwnPropertyDescriptor(_tgt, _k);
+          if (_d && "value" in _d && typeof _d.value === "function" && _d.enumerable && _d.configurable) {
+            Object.defineProperty(_tgt, _k, {
+              value: _d.value,
+              writable: _d.writable,
+              enumerable: false,
+              configurable: true,
+            });
+          }
+        }
       }
     } catch (e) {}
   }

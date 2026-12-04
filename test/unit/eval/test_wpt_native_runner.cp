@@ -183,6 +183,14 @@ fn main() {
             "    test(function() {\n" ++
             "      assert_equals(targetDiv.textContent, 'ok');\n" ++
             "      assert_own_property({ a: 1 }, 'a');\n" ++
+            "      assert_not_own_property({ a: 1 }, 'toString');\n" ++
+            "      assert_throws_js(Error, function() { assert_not_own_property({ a: 1 }, 'a'); });\n" ++
+            "      assert_equals(document.readyState, 'loading', 'initial readyState');\n" ++
+            "      var dclState = null;\n" ++
+            "      var loadState = null;\n" ++
+            "      document.addEventListener('DOMContentLoaded', function() { dclState = document.readyState; });\n" ++
+            "      window.addEventListener('load', function() { loadState = document.readyState; });\n" ++
+            "      globalThis.__getReadyStates = function() { return [dclState, loadState]; };\n" ++
             "      assert_greater_than(5, 3);\n" ++
             "      assert_greater_than_equal(5, 5);\n" ++
             "      assert_less_than(2, 3);\n" ++
@@ -216,6 +224,18 @@ fn main() {
             "        assert_equals(evt.type, 'ping');\n" ++
             "      });\n" ++
             "    }, 'EventWatcher wait_for');\n" ++
+            "    async_test(function(t) {\n" ++
+            "      step_timeout(function() { throw new Error('ignored'); }, 0);\n" ++
+            "      step_timeout(function(a, b) {\n" ++
+            "        t.step(function() {\n" ++
+            "          assert_equals(a + b, 7);\n" ++
+            "          var rs = globalThis.__getReadyStates();\n" ++
+            "          assert_equals(rs[0], 'interactive');\n" ++
+            "          assert_equals(rs[1], 'complete');\n" ++
+            "          t.done();\n" ++
+            "        });\n" ++
+            "      }, 0, 3, 4);\n" ++
+            "    }, 'step_timeout args, exception guard, and readyState lifecycle');\n" ++
             "  </script>\n" ++
             "</body></html>\n";
 
@@ -223,7 +243,7 @@ fn main() {
         defer report.deinit(std.heap.page_allocator);
 
         expect_eq(report.passed, true);
-        expect_eq(report.subtests_passed, @as(u32, 4));
+        expect_eq(report.subtests_passed, @as(u32, 5));
         expect_eq(report.subtests_failed, @as(u32, 0));
     });
 

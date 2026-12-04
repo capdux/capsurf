@@ -67,7 +67,7 @@ function installWindow(global) {
   }
   markNative(Window, "Window");
   if (typeof global.Window !== "function") {
-    global.Window = Window;
+    Object.defineProperty(global, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
   }
   const ActiveWindow = global.Window;
   if (!ActiveWindow.prototype || ActiveWindow.prototype === Object.prototype) {
@@ -108,10 +108,10 @@ function installWindow(global) {
     } catch (e) {}
   }
   if (typeof window !== "undefined" && !window.Window) {
-    window.Window = Window;
+    Object.defineProperty(window, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
   }
   if (typeof globalThis !== "undefined" && !globalThis.Window) {
-    globalThis.Window = Window;
+    Object.defineProperty(globalThis, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
   }
   if (!global.self) global.self = global;
   if (typeof window !== "undefined" && !window.self) window.self = window;
@@ -3509,6 +3509,82 @@ function installWindow(global) {
     });
   } catch (e) {
     global.location = locationObj;
+  }
+
+  function Location() {
+    throw new TypeError("Illegal constructor");
+  }
+  Location.prototype = Object.create(Object.prototype);
+  Object.defineProperty(Location.prototype, "constructor", {
+    value: Location,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+  Object.defineProperty(Location.prototype, Symbol.toStringTag, {
+    value: "Location",
+    configurable: true,
+  });
+  markNative(Location, "Location");
+  try { Object.setPrototypeOf(locationObj, Location.prototype); } catch (e) {}
+  for (const _lt of [global, typeof window !== "undefined" ? window : null, typeof globalThis !== "undefined" ? globalThis : null]) {
+    if (!_lt || typeof _lt !== "object") continue;
+    try {
+      Object.defineProperty(_lt, "Location", {
+        value: Location,
+        writable: true,
+        enumerable: false,
+        configurable: true,
+      });
+    } catch (e) {}
+    if (!Object.getOwnPropertyDescriptor(_lt, "origin")) {
+      try {
+        Object.defineProperty(_lt, "origin", {
+          get: function () {
+            if (this !== null && this !== undefined && this !== global &&
+                (typeof window === "undefined" || this !== window) &&
+                (typeof globalThis === "undefined" || this !== globalThis)) {
+              throw new TypeError("Illegal invocation");
+            }
+            return (locationObj && locationObj.origin) || "null";
+          },
+          set: function (v) {
+            if (this !== null && this !== undefined && this !== global &&
+                (typeof window === "undefined" || this !== window) &&
+                (typeof globalThis === "undefined" || this !== globalThis)) {
+              throw new TypeError("Illegal invocation");
+            }
+            const target = (this === null || this === undefined) ? (typeof globalThis !== "undefined" ? globalThis : global) : this;
+            Object.defineProperty(target, "origin", {
+              value: v,
+              writable: true,
+              enumerable: true,
+              configurable: true,
+            });
+          },
+          enumerable: true,
+          configurable: true,
+        });
+      } catch (e) {}
+    }
+    if (!Object.getOwnPropertyDescriptor(_lt, "focus")) {
+      try {
+        const focusFn = function focus() {
+          if (this !== null && this !== undefined && this !== global &&
+              (typeof window === "undefined" || this !== window) &&
+              (typeof globalThis === "undefined" || this !== globalThis)) {
+            throw new TypeError("Illegal invocation");
+          }
+        };
+        markNative(focusFn, "focus");
+        Object.defineProperty(_lt, "focus", {
+          value: focusFn,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      } catch (e) {}
+    }
   }
 
   const historyStack = [{ state: null, url: currentHref }];

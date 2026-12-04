@@ -5472,3 +5472,7 @@
 ## [Phase 1102] border-radius 椭圆双半径 + clip-path 参考框 (clip-path 45/58 PASS) + html/dom 摸底
 - `src/css/cascade.cp`, `src/render/painter.cp`: 支持 `border-radius` 椭圆双半径、`<geometry-box>`、`closest/farthest-corner` 与 `polygon(round ...)`，`/css/css-masking/clip-path/` `32/58 -> 45/58 PASS`（1.25s）。
 - `src/js/shim/element/element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 无 browsing context `scroll/scrollTo/scrollBy` 隔离。
+
+## [Phase 1103] step_timeout/readyState + Object.prototype 清理 + WebIDL 契约 (webidl 12/41, html/dom/documents 30/32)
+- `src/eval/wpt_native_runner.cp`: 补齐 `step_timeout`、`assert_not_own_property`、`document.readyState` 状态机与 `Object.prototype` 清理（`10/10 PASS`，`reflection-text` 5,832 子测 PASS）。
+- `src/js/shim/{index,window,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: WebIDL 构造器 `enumerable: false`、`Location`/`origin`/`focus()` 与跨 realm `Symbol.hasInstance`（`/webidl/` 12/41，`/html/dom/documents/` 30/32）。

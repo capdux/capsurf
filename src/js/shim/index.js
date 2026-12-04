@@ -260,9 +260,9 @@ function installShim(global) {
   if (typeof Request !== "undefined") global.Request = Request;
   if (typeof Response !== "undefined") global.Response = Response;
   if (typeof History !== "undefined") {
-    global.History = History;
-    if (typeof globalThis !== "undefined") globalThis.History = History;
-    if (typeof window !== "undefined") window.History = History;
+    Object.defineProperty(global, "History", { value: History, writable: true, enumerable: false, configurable: true });
+    if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "History", { value: History, writable: true, enumerable: false, configurable: true });
+    if (typeof window !== "undefined") Object.defineProperty(window, "History", { value: History, writable: true, enumerable: false, configurable: true });
   }
   if (typeof WebSocket !== "undefined") {
     global.WebSocket = WebSocket;
@@ -391,9 +391,9 @@ function installShim(global) {
       configurable: true,
     });
     markNative(WindowCtor, "Window");
-    global.Window = WindowCtor;
-    if (typeof globalThis !== "undefined") globalThis.Window = WindowCtor;
-    if (typeof window !== "undefined") window.Window = WindowCtor;
+    Object.defineProperty(global, "Window", { value: WindowCtor, writable: true, enumerable: false, configurable: true });
+    if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "Window", { value: WindowCtor, writable: true, enumerable: false, configurable: true });
+    if (typeof window !== "undefined") Object.defineProperty(window, "Window", { value: WindowCtor, writable: true, enumerable: false, configurable: true });
   }
   if (global.Element) {
     installElementExtensions(global.Element.prototype);
@@ -3688,6 +3688,27 @@ function installShim(global) {
         Object.defineProperty(_wrappedEval, "__capsurf_wrapped", { value: true, enumerable: false, configurable: true });
       } catch (e) {}
       global.eval = _wrappedEval;
+    }
+  } catch (e) {}
+  try {
+    const _seenTargets = new Set();
+    for (const _tgt of [global, typeof globalThis !== "undefined" ? globalThis : null, typeof window !== "undefined" ? window : null]) {
+      if (!_tgt || typeof _tgt !== "object" || _seenTargets.has(_tgt)) continue;
+      _seenTargets.add(_tgt);
+      const _keys = Object.getOwnPropertyNames(_tgt);
+      for (let _i = 0; _i < _keys.length; _i++) {
+        const _k = _keys[_i];
+        if (!/^[A-Z]/.test(_k)) continue;
+        const _d = Object.getOwnPropertyDescriptor(_tgt, _k);
+        if (_d && "value" in _d && typeof _d.value === "function" && _d.enumerable && _d.configurable) {
+          Object.defineProperty(_tgt, _k, {
+            value: _d.value,
+            writable: _d.writable,
+            enumerable: false,
+            configurable: true,
+          });
+        }
+      }
     }
   } catch (e) {}
 }

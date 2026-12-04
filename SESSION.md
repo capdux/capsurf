@@ -9024,3 +9024,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/css/cascade.cp` + `src/render/painter.cp`：实现 `border-radius` 椭圆双半径解析与梯度抗锯齿、`clip-path` `<geometry-box>` 参考框、`closest-corner`/`farthest-corner` 与 `polygon(round ...)`（`test_box_shadow_and_clip.cp` **8/8 PASS**）；`/css/css-masking/clip-path/` 从 `32/58` 跃升至 **`45/58 PASS`**（1.25s）。
   - `src/js/shim/element/element.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`scroll`/`scrollTo`/`scrollBy` 无 browsing context 保护（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 摸底：`/webidl/ecmascript-binding/` **10/41**（1.51s）、`/html/dom/documents/` **29/32**、`/html/dom/render-blocking/` **11/13**，精准定位 `/html/dom/reflection*.html`（11 项）及 `step_timeout`/`assert_not_own_property`/`readyState` 缺口。
+
+- **[2026-12-04 19:01]** `[User]` 还剩多少个测试文件
+
+- **[2026-12-04 Phase 1103]** `step_timeout`/`readyState` 状态机 + `Object.prototype` 污染清理 + WebIDL 描述符/`Symbol.hasInstance`（`webidl` **12/41**, `html/dom/documents` **30/32**, `reflection-text` **5,832 PASS 子测**）：
+  - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：补齐 `step_timeout`、`assert_not_own_property`、`document.readyState`（`loading -> interactive -> complete`）及 `Object.prototype` 污染清理（`test_wpt_native_runner.cp` **10/10 PASS**，`reflection-text.html` 解封跑出 5,832 PASS 子测）。
+  - `src/js/shim/{index,window,element/html-classes}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：WebIDL 接口构造器收敛为 `enumerable: false`、补全 `Location`/`origin`/`focus()`、移除 `Symbol.hasInstance` 跨 realm 冲突（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/webidl/ecmascript-binding/` `10 -> 12/41 PASS`（1.35s）、`/html/dom/documents/` `29 -> 30/32 PASS`（100/104, 2.47s）、78 项布局基准 **78/78 (409/409) 100% PASS**。

@@ -2500,9 +2500,29 @@ function installHtmlClasses(global) {
     const pageGlobal = typeof window !== "undefined" ? window : globalThis;
     for (let i = 0; i < FRAME_WINDOW_GLOBALS.length; i++) {
       const key = FRAME_WINDOW_GLOBALS[i];
+      if (key === "Element") continue;
       if (win[key] === undefined && pageGlobal[key] !== undefined) {
         win[key] = pageGlobal[key];
       }
+    }
+    if (typeof pageGlobal.Element === "function" && (!win.Element || win.Element === pageGlobal.Element)) {
+      const FrameElement = function Element() {
+        throw new TypeError("Illegal constructor");
+      };
+      FrameElement.prototype = Object.create(pageGlobal.Element.prototype);
+      Object.defineProperty(FrameElement.prototype, "constructor", {
+        value: FrameElement,
+        writable: true,
+        enumerable: false,
+        configurable: true,
+      });
+      markNative(FrameElement, "Element");
+      Object.defineProperty(win, "Element", {
+        value: FrameElement,
+        writable: true,
+        enumerable: false,
+        configurable: true,
+      });
     }
     if (typeof pageGlobal.DOMParser === "function" && (!win.DOMParser || win.DOMParser === pageGlobal.DOMParser)) {
       function FrameDOMParser() {
@@ -2696,28 +2716,11 @@ function installHtmlClasses(global) {
       const rootEl = doc && (doc.documentElement || doc.body);
       const peProto = rootEl ? Object.getPrototypeOf(rootEl) : null;
       if (!peProto || typeof Element === "undefined" || !Element.prototype || peProto === Element.prototype) return;
-      if (typeof Symbol !== "undefined" && Symbol.hasInstance && !Element._capsurfParsedHasInstance) {
-        Element._capsurfParsedHasInstance = true;
-        const origHasInst = Element[Symbol.hasInstance];
-        Object.defineProperty(Element, Symbol.hasInstance, {
-          value: function (inst) {
-            if (origHasInst && origHasInst.call(this, inst)) return true;
-            return Boolean(inst && typeof inst === "object" && inst.nodeType === 1 && inst.constructor && inst.constructor.name === "ParsedElement");
-          },
-          configurable: true,
-        });
-        if (typeof EventTarget === "function" && !EventTarget._capsurfParsedHasInstance) {
-          EventTarget._capsurfParsedHasInstance = true;
-          const origEtHasInst = EventTarget[Symbol.hasInstance];
-          Object.defineProperty(EventTarget, Symbol.hasInstance, {
-            value: function (inst) {
-              if (origEtHasInst && origEtHasInst.call(this, inst)) return true;
-              return Boolean(inst && typeof inst === "object" && inst.nodeType === 1 && inst.constructor && inst.constructor.name === "ParsedElement");
-            },
-            configurable: true,
-          });
+      try {
+        if (Object.getPrototypeOf(peProto) === Object.prototype) {
+          Object.setPrototypeOf(peProto, Element.prototype);
         }
-      }
+      } catch (e) {}
       const cwDesc = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth");
       const chDesc = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
       if (cwDesc && cwDesc.get && !Object.getOwnPropertyDescriptor(peProto, "clientWidth")) {
@@ -4695,9 +4698,9 @@ function installHtmlClasses(global) {
       configurable: true,
     });
     markNative(Ctor, clsName);
-    global[clsName] = Ctor;
-    if (typeof globalThis !== "undefined") globalThis[clsName] = Ctor;
-    if (typeof window !== "undefined") window[clsName] = Ctor;
+    Object.defineProperty(global, clsName, { value: Ctor, writable: true, enumerable: false, configurable: true });
+    if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, clsName, { value: Ctor, writable: true, enumerable: false, configurable: true });
+    if (typeof window !== "undefined") Object.defineProperty(window, clsName, { value: Ctor, writable: true, enumerable: false, configurable: true });
   }
 
   // HTMLTitleElement.prototype.text
