@@ -301,11 +301,11 @@ fn main() {
         expect_eq(rg2.width, 250.0);
         expect_eq(rg2.x, 150.0);
 
-        // shrink-box: free = 200 - 300 = -100; equal shrink -> 100 each, but k1 clamped to min-width 120
+        // shrink-box: free = 200 - 300 = -100; k1 clamped to min-width 120 and frozen, k2 takes remaining 80 (120 + 80 = 200px, W3C CSS Flexbox §9.7)
         const rk1 = layout.getBoundingClientRect(k1);
         const rk2 = layout.getBoundingClientRect(k2);
         expect_eq(rk1.width, 120.0);
-        expect_eq(rk2.width, 100.0);
+        expect_eq(rk2.width, 80.0);
         expect_eq(rk2.x, 120.0);
     });
 

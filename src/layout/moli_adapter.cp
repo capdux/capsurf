@@ -89,49 +89,41 @@ fn ma_mapColor(c: CssColor): stylo.RgbaColor {
 
 fn ma_mapDisplay(d: Display): stylo.DisplayKind {
     if (d.is_keyword) {
-        switch (d.keyword) {
-            .None => return stylo.DisplayKind.None,
-            .Contents => return stylo.DisplayKind.Contents,
-        }
+        if (d.keyword == DisplayKeyword.None) return stylo.DisplayKind.None;
+        if (d.keyword == DisplayKeyword.Contents) return stylo.DisplayKind.Contents;
+        return stylo.DisplayKind.Block;
     }
     if (d.pair.is_list_item) {
         return stylo.DisplayKind.ListItem;
     }
-    switch (d.pair.inside) {
-        .Flow => {
-            if (d.pair.outside == DisplayOutside.Inline) {
-                return stylo.DisplayKind.Inline;
-            }
-            return stylo.DisplayKind.Block;
-        },
-        .FlowRoot => {
-            if (d.pair.outside == DisplayOutside.Inline) {
-                return stylo.DisplayKind.InlineBlock;
-            }
-            return stylo.DisplayKind.Block;
-        },
-        .Flex, .WebkitBox => {
-            if (d.pair.outside == DisplayOutside.Inline) {
-                return stylo.DisplayKind.InlineFlex;
-            }
-            return stylo.DisplayKind.Flex;
-        },
-        .Grid => {
-            if (d.pair.outside == DisplayOutside.Inline) {
-                return stylo.DisplayKind.InlineGrid;
-            }
-            return stylo.DisplayKind.Grid;
-        },
-        .Table => return stylo.DisplayKind.Table,
-        .TableRow => return stylo.DisplayKind.TableRow,
-        .TableCell => return stylo.DisplayKind.TableCell,
-        .TableRowGroup,
-        .TableHeaderGroup,
-        .TableFooterGroup,
-        .TableCaption,
-        .TableColumn,
-        .TableColumnGroup => return stylo.DisplayKind.Block,
+    if (d.pair.inside == DisplayInside.Flow) {
+        if (d.pair.outside == DisplayOutside.Inline) {
+            return stylo.DisplayKind.Inline;
+        }
+        return stylo.DisplayKind.Block;
     }
+    if (d.pair.inside == DisplayInside.FlowRoot) {
+        if (d.pair.outside == DisplayOutside.Inline) {
+            return stylo.DisplayKind.InlineBlock;
+        }
+        return stylo.DisplayKind.Block;
+    }
+    if (d.pair.inside == DisplayInside.Flex || d.pair.inside == DisplayInside.WebkitBox) {
+        if (d.pair.outside == DisplayOutside.Inline) {
+            return stylo.DisplayKind.InlineFlex;
+        }
+        return stylo.DisplayKind.Flex;
+    }
+    if (d.pair.inside == DisplayInside.Grid) {
+        if (d.pair.outside == DisplayOutside.Inline) {
+            return stylo.DisplayKind.InlineGrid;
+        }
+        return stylo.DisplayKind.Grid;
+    }
+    if (d.pair.inside == DisplayInside.Table) return stylo.DisplayKind.Table;
+    if (d.pair.inside == DisplayInside.TableRow) return stylo.DisplayKind.TableRow;
+    if (d.pair.inside == DisplayInside.TableCell) return stylo.DisplayKind.TableCell;
+    return stylo.DisplayKind.Block;
 }
 
 fn ma_mapPosition(p: CssPosition): stylo.PositionKind {
@@ -145,10 +137,8 @@ fn ma_mapPosition(p: CssPosition): stylo.PositionKind {
 }
 
 fn ma_mapBoxSizing(bs: BoxSizing): stylo.BoxSizingKind {
-    switch (bs) {
-        .ContentBox => return stylo.BoxSizingKind.ContentBox,
-        .BorderBox => return stylo.BoxSizingKind.BorderBox,
-    }
+    if (bs == BoxSizing.BorderBox) return stylo.BoxSizingKind.BorderBox;
+    return stylo.BoxSizingKind.ContentBox;
 }
 
 fn ma_mapOverflow(o: OverflowMode): stylo.OverflowKind {
@@ -186,11 +176,9 @@ fn ma_mapTableLayout(t: TableLayout): stylo.TableLayoutKind {
 }
 
 fn ma_mapVisibility(v: Visibility): stylo.VisibilityKind {
-    switch (v) {
-        .Visible => return stylo.VisibilityKind.Visible,
-        .Hidden => return stylo.VisibilityKind.Hidden,
-        .Collapse => return stylo.VisibilityKind.Collapse,
-    }
+    if (v == Visibility.Hidden) return stylo.VisibilityKind.Hidden;
+    if (v == Visibility.Collapse) return stylo.VisibilityKind.Collapse;
+    return stylo.VisibilityKind.Visible;
 }
 
 fn ma_mapWritingMode(wm: WritingMode): stylo.WritingMode {
@@ -220,108 +208,86 @@ fn ma_mapUnicodeBidi(ub: UnicodeBidi): stylo.UnicodeBidiKind {
 }
 
 fn ma_mapWhiteSpace(ws: WhiteSpace): stylo.WhiteSpaceKind {
-    switch (ws) {
-        .Normal => return stylo.WhiteSpaceKind.Normal,
-        .NoWrap => return stylo.WhiteSpaceKind.NoWrap,
-        .Pre => return stylo.WhiteSpaceKind.Pre,
-        .PreWrap, .BreakSpaces => return stylo.WhiteSpaceKind.PreWrap,
-        .PreLine => return stylo.WhiteSpaceKind.PreLine,
-    }
+    if (ws == WhiteSpace.NoWrap) return stylo.WhiteSpaceKind.NoWrap;
+    if (ws == WhiteSpace.Pre) return stylo.WhiteSpaceKind.Pre;
+    if (ws == WhiteSpace.PreWrap || ws == WhiteSpace.BreakSpaces) return stylo.WhiteSpaceKind.PreWrap;
+    if (ws == WhiteSpace.PreLine) return stylo.WhiteSpaceKind.PreLine;
+    return stylo.WhiteSpaceKind.Normal;
 }
 
 fn ma_mapFlexDirection(fd: FlexDirection): stylo.FlexDirectionKind {
-    switch (fd) {
-        .Row => return stylo.FlexDirectionKind.Row,
-        .RowReverse => return stylo.FlexDirectionKind.RowReverse,
-        .Column => return stylo.FlexDirectionKind.Column,
-        .ColumnReverse => return stylo.FlexDirectionKind.ColumnReverse,
-    }
+    if (fd == FlexDirection.RowReverse) return stylo.FlexDirectionKind.RowReverse;
+    if (fd == FlexDirection.Column) return stylo.FlexDirectionKind.Column;
+    if (fd == FlexDirection.ColumnReverse) return stylo.FlexDirectionKind.ColumnReverse;
+    return stylo.FlexDirectionKind.Row;
 }
 
 fn ma_mapFlexWrap(fw: FlexWrap): stylo.FlexWrapKind {
-    switch (fw) {
-        .NoWrap => return stylo.FlexWrapKind.NoWrap,
-        .Wrap => return stylo.FlexWrapKind.Wrap,
-        .WrapReverse => return stylo.FlexWrapKind.WrapReverse,
-    }
+    if (fw == FlexWrap.Wrap) return stylo.FlexWrapKind.Wrap;
+    if (fw == FlexWrap.WrapReverse) return stylo.FlexWrapKind.WrapReverse;
+    return stylo.FlexWrapKind.NoWrap;
 }
 
 fn ma_mapJustifyContent(jc: JustifyContent): stylo.AlignKind {
-    switch (jc) {
-        .FlexStart, .Start, .Left => return stylo.AlignKind.FlexStart,
-        .FlexEnd, .End, .Right => return stylo.AlignKind.FlexEnd,
-        .Center => return stylo.AlignKind.Center,
-        .SpaceBetween => return stylo.AlignKind.SpaceBetween,
-        .SpaceAround => return stylo.AlignKind.SpaceAround,
-        .SpaceEvenly => return stylo.AlignKind.SpaceEvenly,
-    }
+    if (jc == JustifyContent.FlexEnd || jc == JustifyContent.End || jc == JustifyContent.Right) return stylo.AlignKind.FlexEnd;
+    if (jc == JustifyContent.Center) return stylo.AlignKind.Center;
+    if (jc == JustifyContent.SpaceBetween) return stylo.AlignKind.SpaceBetween;
+    if (jc == JustifyContent.SpaceAround) return stylo.AlignKind.SpaceAround;
+    if (jc == JustifyContent.SpaceEvenly) return stylo.AlignKind.SpaceEvenly;
+    return stylo.AlignKind.FlexStart;
 }
 
 fn ma_mapAlignItems(ai: AlignItems): stylo.AlignKind {
-    switch (ai) {
-        .Stretch => return stylo.AlignKind.Stretch,
-        .FlexStart => return stylo.AlignKind.FlexStart,
-        .FlexEnd => return stylo.AlignKind.FlexEnd,
-        .Center => return stylo.AlignKind.Center,
-        .Baseline => return stylo.AlignKind.Baseline,
-    }
+    if (ai == AlignItems.FlexStart) return stylo.AlignKind.FlexStart;
+    if (ai == AlignItems.FlexEnd) return stylo.AlignKind.FlexEnd;
+    if (ai == AlignItems.Center) return stylo.AlignKind.Center;
+    if (ai == AlignItems.Baseline) return stylo.AlignKind.Baseline;
+    return stylo.AlignKind.Stretch;
 }
 
 fn ma_mapAlignSelf(as_v: AlignSelf): stylo.AlignKind {
-    switch (as_v) {
-        .Auto => return stylo.AlignKind.Auto,
-        .Stretch => return stylo.AlignKind.Stretch,
-        .FlexStart, .Start, .SelfStart => return stylo.AlignKind.FlexStart,
-        .FlexEnd, .End, .SelfEnd => return stylo.AlignKind.FlexEnd,
-        .Center => return stylo.AlignKind.Center,
-    }
+    if (as_v == AlignSelf.Stretch) return stylo.AlignKind.Stretch;
+    if (as_v == AlignSelf.FlexStart || as_v == AlignSelf.Start || as_v == AlignSelf.SelfStart) return stylo.AlignKind.FlexStart;
+    if (as_v == AlignSelf.FlexEnd || as_v == AlignSelf.End || as_v == AlignSelf.SelfEnd) return stylo.AlignKind.FlexEnd;
+    if (as_v == AlignSelf.Center) return stylo.AlignKind.Center;
+    return stylo.AlignKind.Auto;
 }
 
 fn ma_mapBorderCollapse(bc: BorderCollapse): stylo.BorderCollapseKind {
-    switch (bc) {
-        .Separate => return stylo.BorderCollapseKind.Separate,
-        .Collapse => return stylo.BorderCollapseKind.Collapse,
-    }
+    if (bc == BorderCollapse.Collapse) return stylo.BorderCollapseKind.Collapse;
+    return stylo.BorderCollapseKind.Separate;
 }
 
 fn ma_mapCaptionSide(cs_v: CaptionSide): stylo.CaptionSideKind {
-    switch (cs_v) {
-        .Top => return stylo.CaptionSideKind.Top,
-        .Bottom => return stylo.CaptionSideKind.Bottom,
-    }
+    if (cs_v == CaptionSide.Bottom) return stylo.CaptionSideKind.Bottom;
+    return stylo.CaptionSideKind.Top;
 }
 
 fn ma_mapListStyleType(lt: ListStyleType): stylo.ListStyleTypeKind {
-    switch (lt) {
-        .Decimal => return stylo.ListStyleTypeKind.Decimal,
-        .DecimalLeadingZero => return stylo.ListStyleTypeKind.DecimalLeadingZero,
-        .UpperRoman => return stylo.ListStyleTypeKind.UpperRoman,
-        .LowerRoman => return stylo.ListStyleTypeKind.LowerRoman,
-        .LowerAlpha => return stylo.ListStyleTypeKind.LowerAlpha,
-        .UpperAlpha => return stylo.ListStyleTypeKind.UpperAlpha,
-        .None => return stylo.ListStyleTypeKind.None,
-    }
+    if (lt == ListStyleType.DecimalLeadingZero) return stylo.ListStyleTypeKind.DecimalLeadingZero;
+    if (lt == ListStyleType.UpperRoman) return stylo.ListStyleTypeKind.UpperRoman;
+    if (lt == ListStyleType.LowerRoman) return stylo.ListStyleTypeKind.LowerRoman;
+    if (lt == ListStyleType.LowerAlpha) return stylo.ListStyleTypeKind.LowerAlpha;
+    if (lt == ListStyleType.UpperAlpha) return stylo.ListStyleTypeKind.UpperAlpha;
+    if (lt == ListStyleType.None) return stylo.ListStyleTypeKind.None;
+    return stylo.ListStyleTypeKind.Decimal;
 }
 
 fn ma_mapListStylePosition(lp: ListStylePosition): stylo.ListStylePositionKind {
-    switch (lp) {
-        .Outside => return stylo.ListStylePositionKind.Outside,
-        .Inside => return stylo.ListStylePositionKind.Inside,
-    }
+    if (lp == ListStylePosition.Inside) return stylo.ListStylePositionKind.Inside;
+    return stylo.ListStylePositionKind.Outside;
 }
 
 fn ma_mapVerticalAlign(va: VerticalAlignKind): stylo.VerticalAlignKind {
-    switch (va) {
-        .Baseline => return stylo.VerticalAlignKind.Baseline,
-        .Top => return stylo.VerticalAlignKind.Top,
-        .Bottom => return stylo.VerticalAlignKind.Bottom,
-        .Middle => return stylo.VerticalAlignKind.Middle,
-        .TextTop => return stylo.VerticalAlignKind.TextTop,
-        .TextBottom => return stylo.VerticalAlignKind.TextBottom,
-        .Super => return stylo.VerticalAlignKind.Super,
-        .Sub => return stylo.VerticalAlignKind.Sub,
-        .Length, .Percent => return stylo.VerticalAlignKind.Length,
-    }
+    if (va == VerticalAlignKind.Top) return stylo.VerticalAlignKind.Top;
+    if (va == VerticalAlignKind.Bottom) return stylo.VerticalAlignKind.Bottom;
+    if (va == VerticalAlignKind.Middle) return stylo.VerticalAlignKind.Middle;
+    if (va == VerticalAlignKind.TextTop) return stylo.VerticalAlignKind.TextTop;
+    if (va == VerticalAlignKind.TextBottom) return stylo.VerticalAlignKind.TextBottom;
+    if (va == VerticalAlignKind.Super) return stylo.VerticalAlignKind.Super;
+    if (va == VerticalAlignKind.Sub) return stylo.VerticalAlignKind.Sub;
+    if (va == VerticalAlignKind.Length || va == VerticalAlignKind.Percent) return stylo.VerticalAlignKind.Length;
+    return stylo.VerticalAlignKind.Baseline;
 }
 
 fn ma_mapDimValue(

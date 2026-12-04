@@ -5378,3 +5378,10 @@
 - `src/js/dom_binding.cp`, `src/layout/layout.cp`, `src/layout/moli_adapter.cp`: `js_get_layout_box` 直接暴露 `position`/`noBox`，消除 `_calcOffsetParent`/`_calcOffsetCoord` 重复触发 `getComputedStyle`（`3304ms -> <0.1ms`）。
 - `src/layout/taffy_driver.cp`: 新增 `td_resolveSubtreeAvailHeight` 沿树传递包含块定高，修复 `intrinsic-percent-replaced-033.html`（9/9 PASS）。
 - `test/wpt/wpt_native_cli.cp` (新增): 零 CDP、零 WebSocket、多线程进程内 WPT CLI，支持 `CAPSURF_MOLI_LAYOUT=0|1` 秒级 A/B 对比。
+
+## [Phase 1082] 默认切换 Moli 引擎 + 10 个 CSSOM 几何 Getter 下沉原生 CP + 纯 CP 16 线程零 CDP 回归
+- `src/layout/layout.cp`: `use_moli_engine` 默认值切换为 `true`（`CAPSURF_MOLI_LAYOUT=0` 回退）。
+- `src/js/dom_binding.cp`, `src/js/shim/element/element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 10 个高频 CSSOM View 几何 getter 全部下沉原生 CP。
+- `src/cdp/css.cp`, `src/layout/moli_adapter.cp`: 消除跨模块同名枚举 `switch` 碰撞。
+- `test/wpt/wpt_native_cli.cp`: 自包含纯 CP 多线程零 CDP WPT CLI（直读 `wpt-tests.json`，16 线程 16.8s 跑完 78 文件 / 397 子测）。
+- `test/unit/layout/test_flex_and_table_layout.cp`: Test #5 对齐 W3C Flexbox §9.7 标准值 `80.0`，原生布局单测 27/27 PASS。

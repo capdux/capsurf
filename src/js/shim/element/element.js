@@ -3368,71 +3368,83 @@ function installElementExtensions(proto) {
     return false;
   }
 
-  Object.defineProperty(proto, "offsetWidth", {
-    get: function () {
-      if (isElementInlineOrJsDisplayNone(this)) return 0;
-      let r = (typeof this._nid === "number" && this._nid > 0 && origGetBoundingClientRect) ? origGetBoundingClientRect.call(this) : null;
-      if (!r || (r.width === 0 && r.height === 0)) r = this.getBoundingClientRect();
-      return Math.round((r && r.width) || 0);
-    },
-    configurable: true,
-  });
+  if (!Object.getOwnPropertyDescriptor(proto, "offsetWidth")) {
+    Object.defineProperty(proto, "offsetWidth", {
+      get: function () {
+        if (isElementInlineOrJsDisplayNone(this)) return 0;
+        let r = (typeof this._nid === "number" && this._nid > 0 && origGetBoundingClientRect) ? origGetBoundingClientRect.call(this) : null;
+        if (!r || (r.width === 0 && r.height === 0)) r = this.getBoundingClientRect();
+        return Math.round((r && r.width) || 0);
+      },
+      configurable: true,
+    });
+  }
 
-  Object.defineProperty(proto, "offsetHeight", {
-    get: function () {
-      if (isElementInlineOrJsDisplayNone(this)) return 0;
-      let r = (typeof this._nid === "number" && this._nid > 0 && origGetBoundingClientRect) ? origGetBoundingClientRect.call(this) : null;
-      if (!r || (r.width === 0 && r.height === 0)) r = this.getBoundingClientRect();
-      return Math.round((r && r.height) || 0);
-    },
-    configurable: true,
-  });
+  if (!Object.getOwnPropertyDescriptor(proto, "offsetHeight")) {
+    Object.defineProperty(proto, "offsetHeight", {
+      get: function () {
+        if (isElementInlineOrJsDisplayNone(this)) return 0;
+        let r = (typeof this._nid === "number" && this._nid > 0 && origGetBoundingClientRect) ? origGetBoundingClientRect.call(this) : null;
+        if (!r || (r.width === 0 && r.height === 0)) r = this.getBoundingClientRect();
+        return Math.round((r && r.height) || 0);
+      },
+      configurable: true,
+    });
+  }
 
-  Object.defineProperty(proto, "clientTop", {
-    get: function () {
-      return Math.round(getBorderWidthPx(this, "top"));
-    },
-    configurable: true,
-  });
+  if (!Object.getOwnPropertyDescriptor(proto, "clientTop")) {
+    Object.defineProperty(proto, "clientTop", {
+      get: function () {
+        return Math.round(getBorderWidthPx(this, "top"));
+      },
+      configurable: true,
+    });
+  }
 
-  Object.defineProperty(proto, "clientLeft", {
-    get: function () {
-      return Math.round(getBorderWidthPx(this, "left"));
-    },
-    configurable: true,
-  });
+  if (!Object.getOwnPropertyDescriptor(proto, "clientLeft")) {
+    Object.defineProperty(proto, "clientLeft", {
+      get: function () {
+        return Math.round(getBorderWidthPx(this, "left"));
+      },
+      configurable: true,
+    });
+  }
 
-  Object.defineProperty(proto, "clientHeight", {
-    get: function () {
-      const ownerDoc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
-      if (ownerDoc && (this === ownerDoc.documentElement || this === ownerDoc.body)) {
-        const win = ownerDoc.defaultView || (typeof window !== "undefined" ? window : null);
-        return (win && win.innerHeight) || 720;
-      }
-      if (isElementDisplayNone(this)) return 0;
-      const r = origGetBoundingClientRect ? origGetBoundingClientRect.call(this) : this.getBoundingClientRect();
-      const bt = getBorderWidthPx(this, "top");
-      const bb = getBorderWidthPx(this, "bottom");
-      return Math.max(0, Math.round((r.height || 0) - bt - bb));
-    },
-    configurable: true,
-  });
+  if (!Object.getOwnPropertyDescriptor(proto, "clientHeight")) {
+    Object.defineProperty(proto, "clientHeight", {
+      get: function () {
+        const ownerDoc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
+        if (ownerDoc && (this === ownerDoc.documentElement || this === ownerDoc.body)) {
+          const win = ownerDoc.defaultView || (typeof window !== "undefined" ? window : null);
+          return (win && win.innerHeight) || 720;
+        }
+        if (isElementDisplayNone(this)) return 0;
+        const r = origGetBoundingClientRect ? origGetBoundingClientRect.call(this) : this.getBoundingClientRect();
+        const bt = getBorderWidthPx(this, "top");
+        const bb = getBorderWidthPx(this, "bottom");
+        return Math.max(0, Math.round((r.height || 0) - bt - bb));
+      },
+      configurable: true,
+    });
+  }
 
-  Object.defineProperty(proto, "clientWidth", {
-    get: function () {
-      const ownerDoc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
-      if (ownerDoc && (this === ownerDoc.documentElement || this === ownerDoc.body)) {
-        const win = ownerDoc.defaultView || (typeof window !== "undefined" ? window : null);
-        return (win && win.innerWidth) || 1280;
-      }
-      if (isElementDisplayNone(this)) return 0;
-      const r = origGetBoundingClientRect ? origGetBoundingClientRect.call(this) : this.getBoundingClientRect();
-      const bl = getBorderWidthPx(this, "left");
-      const br = getBorderWidthPx(this, "right");
-      return Math.max(0, Math.round((r.width || 0) - bl - br));
-    },
-    configurable: true,
-  });
+  if (!Object.getOwnPropertyDescriptor(proto, "clientWidth")) {
+    Object.defineProperty(proto, "clientWidth", {
+      get: function () {
+        const ownerDoc = this.ownerDocument || (typeof document !== "undefined" ? document : null);
+        if (ownerDoc && (this === ownerDoc.documentElement || this === ownerDoc.body)) {
+          const win = ownerDoc.defaultView || (typeof window !== "undefined" ? window : null);
+          return (win && win.innerWidth) || 1280;
+        }
+        if (isElementDisplayNone(this)) return 0;
+        const r = origGetBoundingClientRect ? origGetBoundingClientRect.call(this) : this.getBoundingClientRect();
+        const bl = getBorderWidthPx(this, "left");
+        const br = getBorderWidthPx(this, "right");
+        return Math.max(0, Math.round((r.width || 0) - bl - br));
+      },
+      configurable: true,
+    });
+  }
 
   function getDocRectForScroll(el, checkCss) {
     if (!el || el.nodeType !== 1) return null;
@@ -3829,25 +3841,29 @@ function installElementExtensions(proto) {
     return { width: Math.round(maxRight), height: Math.round(maxBottom) };
   }
 
-  Object.defineProperty(proto, "scrollHeight", {
-    get: function () {
-      if (this === document.documentElement || this === document.body) {
-        return collectRootScrollExtents(this, this === document.documentElement).height;
-      }
-      return computeElementScrollExtents(this).height;
-    },
-    configurable: true,
-  });
+  if (!Object.getOwnPropertyDescriptor(proto, "scrollHeight")) {
+    Object.defineProperty(proto, "scrollHeight", {
+      get: function () {
+        if (this === document.documentElement || this === document.body) {
+          return collectRootScrollExtents(this, this === document.documentElement).height;
+        }
+        return computeElementScrollExtents(this).height;
+      },
+      configurable: true,
+    });
+  }
 
-  Object.defineProperty(proto, "scrollWidth", {
-    get: function () {
-      if (this === document.documentElement || this === document.body) {
-        return collectRootScrollExtents(this, this === document.documentElement).width;
-      }
-      return computeElementScrollExtents(this).width;
-    },
-    configurable: true,
-  });
+  if (!Object.getOwnPropertyDescriptor(proto, "scrollWidth")) {
+    Object.defineProperty(proto, "scrollWidth", {
+      get: function () {
+        if (this === document.documentElement || this === document.body) {
+          return collectRootScrollExtents(this, this === document.documentElement).width;
+        }
+        return computeElementScrollExtents(this).width;
+      },
+      configurable: true,
+    });
+  }
 
   function computeAxis(elPos, elSize, viewSize, curScroll, mode) {
     switch (mode) {

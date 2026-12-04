@@ -235,7 +235,7 @@ pub struct LayoutTree {
     fixed_cb_h: f32 = 800.0;
     bfc_float_left_bottom: f32 = 0.0;
     bfc_float_right_bottom: f32 = 0.0;
-    use_moli_engine: bool = false;
+    use_moli_engine: bool = true;
 
     static fn parseSvgTranslate(attr: []const u8): [2]f32 {
         let tx: f32 = 0.0;
@@ -790,11 +790,11 @@ pub struct LayoutTree {
     }
 
     static fn init(allocator: std.mem.Allocator, vw: f32, vh: f32): LayoutTree! {
-        let enable_moli = false;
+        let enable_moli = true;
         if (env_moli := std.c.getenv("CAPSURF_MOLI_LAYOUT")) {
             const env_s = std.mem.span(env_moli);
-            if (env_s.len > 0 && env_s[0] != '0') {
-                enable_moli = true;
+            if (env_s.len > 0 && env_s[0] == '0') {
+                enable_moli = false;
             }
         }
         let tree = LayoutTree {

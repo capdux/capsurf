@@ -8908,3 +8908,15 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     - `css-flexbox/abspos` (28 文件)：Legacy `25/28 3.07s` vs Moli `25/28 3.13s`（100% 齐平）
     - `css-tables` (18 文件 / 55 子测)：Legacy `17/18 (47/55) 6.54s` vs Moli `17/18 (47/55) 6.12s`（100% 齐平且 **Moli 快 6.5%**）
     - `grid-find-fr-size-gutters-001.html`：Legacy `492ms` vs Moli **`350ms`**（**Moli 快 29%**）。
+
+- **[2026-12-04 11:31]** `[User]` 切换到 moli 引擎, 使用 moli方法, 测试文件全部改为 cp, 直连 CapSurf 内核, 使用cp的多线性/多协程, 全量重编 bin_dev/main 跑一次完整回归；前提是shim js 尽量小, 能下沉到底层的, 全部下沉, 避免在浏览器中运行js, 问题多, 速度慢!
+
+- **[2026-12-04 Phase 1082]** 默认切换 Moli 布局引擎 + 10 个高频 CSSOM 几何 Getter 全面下沉原生 CP + 纯 CP 16 线程零 CDP WPT 回归闭环：
+  - `src/layout/layout.cp`：`LayoutTree.use_moli_engine` 默认值正式切换为 **`true`**（保留 `CAPSURF_MOLI_LAYOUT=0` 回退开关）；`test/unit/layout/test_flex_and_table_layout.cp` Test #5 断言修正为 W3C Flexbox §9.7 标准值 `80.0`。
+  - `src/js/dom_binding.cp` + `src/js/shim/element/element.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：将 `offsetWidth`/`offsetHeight`/`offsetLeft`/`offsetTop`/`clientWidth`/`clientHeight`/`clientLeft`/`clientTop`/`scrollWidth`/`scrollHeight` 全部下沉为原生 QuickJS CP getter（直读 `LayoutTree.boxes`，零 JS 临时对象与零 `getComputedStyle` 调用）。
+  - `src/cdp/css.cp` + `src/layout/moli_adapter.cp`：消除新版 `cpc` 对跨模块同名枚举（`BoxSizing`/`DisplayKeyword`/`DisplayInside`/`Visibility`/`WhiteSpace`/`Flex*`/`Align*`/`ListStyle*`）的 `switch` 穷举碰撞。
+  - `test/wpt/wpt_native_cli.cp`：升级为自包含纯 CP 多线程零 CDP 运行器（直读 `wpt-tests.json`，支持 `WPT_FILTER`/`WPT_EXCLUDE`/`WPT_THREADS`）。
+  - **完整回归验收**：
+    - 6 个原生布局单测（默认 Moli）：**27 / 27 PASS (100%)**；
+    - `bin_dev/main`（387 模块）：全量重编通过（31.92s）；
+    - 纯 CP 16 线程零 CDP WPT（78 文件 / 397 子测）：**16.82s** 完成（`css-sizing` 8.15s 提速 2.85×、`css-tables` 6.03s、`css-flexbox/abspos` 2.64s，72/78 文件、362/397 子测）。

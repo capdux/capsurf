@@ -263,18 +263,14 @@ fn formatDisplay(d: Display): []const u8 {
 }
 
 fn formatBoxSizing(bs: BoxSizing): []const u8 {
-    return switch (bs) {
-        .BorderBox => "border-box",
-        .ContentBox => "content-box",
-    };
+    if (bs == BoxSizing.BorderBox) return "border-box";
+    return "content-box";
 }
 
 fn formatVisibility(vis: Visibility): []const u8 {
-    return switch (vis) {
-        .Visible => "visible",
-        .Hidden => "hidden",
-        .Collapse => "collapse",
-    };
+    if (vis == Visibility.Hidden) return "hidden";
+    if (vis == Visibility.Collapse) return "collapse";
+    return "visible";
 }
 
 fn getStyleNodeText(doc: *const Document, sn: *const NodeData, out_buf: []u8): []const u8 {

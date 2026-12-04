@@ -2011,6 +2011,364 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
     return obj;
 }
 
+fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_nid: NodeId, is_doc_el: bool): [2]f32 {
+    const doc = dom_ctx.doc;
+    const vw: f32 = if (lt.viewport_width > 0.0) lt.viewport_width else 1280.0;
+    const vh: f32 = if (lt.viewport_height > 0.0) lt.viewport_height else 720.0;
+    let max_w: f32 = vw;
+    let max_h: f32 = vh;
+
+    const root_u = @as(usize, root_nid);
+    if (root_nid != NULL_NODE && root_u < doc.nodes.items.len && root_u < lt.boxes.items.len) {
+        const root_box = &lt.boxes.items[root_u];
+        const origin_x: f32 = root_box.rect.x;
+        const origin_y: f32 = root_box.rect.y;
+
+        if (!is_doc_el) {
+            if (root_box.rect.width > max_w) max_w = @round(root_box.rect.width);
+            if (root_box.rect.height > max_h) max_h = @round(root_box.rect.height);
+        }
+
+        let cur: NodeId = doc.nodes.items[root_u].first_child;
+        while (cur != NULL_NODE) {
+            const cur_u = @as(usize, cur);
+            if (cur_u >= doc.nodes.items.len || cur_u >= lt.boxes.items.len) break;
+            const node = &doc.nodes.items[cur_u];
+            const box = &lt.boxes.items[cur_u];
+
+            let skip_node = false;
+            let skip_children = false;
+
+            if (node.node_type != NodeType.Element) {
+                skip_node = true;
+                skip_children = true;
+            } else if (node.hasTag("head") || node.hasTag("style") || node.hasTag("script") ||
+                node.hasTag("meta") || node.hasTag("link") || node.hasTag("title") || node.hasTag("template")) {
+                skip_node = true;
+                skip_children = true;
+            } else if (node.is_display_none || (node.inline_style.len > 0 && containsDisplayNone(node.inline_style))) {
+                skip_node = true;
+                skip_children = true;
+            } else if (box.position == CssPosition.Fixed) {
+                skip_node = true;
+                skip_children = true;
+            }
+
+            if (!skip_node) {
+                if (!node.hasTag("br") && !node.hasTag("wbr")) {
+                    if (box.rect.width > 0.0 || box.rect.height > 0.0) {
+                        const rel_right = (box.rect.x + box.rect.width) - origin_x;
+                        const rel_bottom = (box.rect.y + box.rect.height) - origin_y;
+                        if (rel_right > max_w) max_w = rel_right;
+                        if (rel_bottom > max_h) max_h = rel_bottom;
+                    }
+                }
+                const propagates_to_viewport = is_doc_el && node.hasTag("body") && root_box.overflow_visible;
+                if (!box.overflow_visible && !propagates_to_viewport) {
+                    skip_children = true;
+                }
+            }
+
+            if (!skip_children && node.first_child != NULL_NODE) {
+                cur = node.first_child;
+            } else {
+                while (cur != NULL_NODE) {
+                    const n_cur = &doc.nodes.items[@as(usize, cur)];
+                    if (n_cur.next_sibling != NULL_NODE) {
+                        cur = n_cur.next_sibling;
+                        break;
+                    }
+                    const p = n_cur.parent;
+                    if (p == NULL_NODE || p == root_nid) {
+                        cur = NULL_NODE;
+                        break;
+                    }
+                    cur = p;
+                }
+            }
+        }
+    }
+    let res: [2]f32 = [ @round(max_w), @round(max_h) ];
+    return res;
+}
+
+@c fn js_element_get_offset_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsFloat(0.0);
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const nid_u = @as(usize, el.node_id);
+    if (el.node_id == NULL_NODE || nid_u >= el.dom_ctx.doc.nodes.items.len) return jsFloat(0.0);
+    if (!el.dom_ctx.doc.isConnectedNode(el.node_id) || el.dom_ctx.doc.isNodeDisplayNone(el.node_id)) return jsFloat(0.0);
+    ensureLayoutUpToDate(el.dom_ctx);
+    if (lt := el.dom_ctx.layout) {
+        if (nid_u < lt.boxes.items.len) {
+            const box = &lt.boxes.items[nid_u];
+            if (box.no_box) return jsFloat(0.0);
+            return jsFloat(@floatCast(@round(box.rect.width)));
+        }
+    }
+    return jsFloat(0.0);
+}
+
+@c fn js_element_get_offset_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsFloat(0.0);
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const nid_u = @as(usize, el.node_id);
+    if (el.node_id == NULL_NODE || nid_u >= el.dom_ctx.doc.nodes.items.len) return jsFloat(0.0);
+    if (!el.dom_ctx.doc.isConnectedNode(el.node_id) || el.dom_ctx.doc.isNodeDisplayNone(el.node_id)) return jsFloat(0.0);
+    ensureLayoutUpToDate(el.dom_ctx);
+    if (lt := el.dom_ctx.layout) {
+        if (nid_u < lt.boxes.items.len) {
+            const box = &lt.boxes.items[nid_u];
+            if (box.no_box) return jsFloat(0.0);
+            return jsFloat(@floatCast(@round(box.rect.height)));
+        }
+    }
+    return jsFloat(0.0);
+}
+
+@c fn js_element_get_client_left(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsFloat(0.0);
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const nid_u = @as(usize, el.node_id);
+    if (el.node_id == NULL_NODE || nid_u >= el.dom_ctx.doc.nodes.items.len) return jsFloat(0.0);
+    if (el.dom_ctx.doc.isNodeDisplayNone(el.node_id)) return jsFloat(0.0);
+    ensureLayoutUpToDate(el.dom_ctx);
+    if (lt := el.dom_ctx.layout) {
+        if (nid_u < lt.boxes.items.len) {
+            const box = &lt.boxes.items[nid_u];
+            if (box.no_box) return jsFloat(0.0);
+            return jsFloat(@floatCast(@round(box.border_left)));
+        }
+    }
+    return jsFloat(0.0);
+}
+
+@c fn js_element_get_client_top(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsFloat(0.0);
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const nid_u = @as(usize, el.node_id);
+    if (el.node_id == NULL_NODE || nid_u >= el.dom_ctx.doc.nodes.items.len) return jsFloat(0.0);
+    if (el.dom_ctx.doc.isNodeDisplayNone(el.node_id)) return jsFloat(0.0);
+    ensureLayoutUpToDate(el.dom_ctx);
+    if (lt := el.dom_ctx.layout) {
+        if (nid_u < lt.boxes.items.len) {
+            const box = &lt.boxes.items[nid_u];
+            if (box.no_box) return jsFloat(0.0);
+            return jsFloat(@floatCast(@round(box.border_top)));
+        }
+    }
+    return jsFloat(0.0);
+}
+
+@c fn js_element_get_client_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsFloat(0.0);
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const nid_u = @as(usize, el.node_id);
+    if (el.node_id == NULL_NODE || nid_u >= el.dom_ctx.doc.nodes.items.len) return jsFloat(0.0);
+    const node = &el.dom_ctx.doc.nodes.items[nid_u];
+    ensureLayoutUpToDate(el.dom_ctx);
+    if (lt := el.dom_ctx.layout) {
+        if (node.hasTag("html") || node.hasTag("body")) {
+            const vw: f32 = if (lt.viewport_width > 0.0) lt.viewport_width else 1280.0;
+            return jsFloat(@floatCast(@round(vw)));
+        }
+        if (!el.dom_ctx.doc.isConnectedNode(el.node_id) || el.dom_ctx.doc.isNodeDisplayNone(el.node_id)) return jsFloat(0.0);
+        if (nid_u < lt.boxes.items.len) {
+            const box = &lt.boxes.items[nid_u];
+            if (box.no_box) return jsFloat(0.0);
+            const raw_w = box.rect.width - box.border_left - box.border_right;
+            const cw: f32 = if (raw_w > 0.0) raw_w else 0.0;
+            return jsFloat(@floatCast(@round(cw)));
+        }
+    }
+    return jsFloat(0.0);
+}
+
+@c fn js_element_get_client_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsFloat(0.0);
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const nid_u = @as(usize, el.node_id);
+    if (el.node_id == NULL_NODE || nid_u >= el.dom_ctx.doc.nodes.items.len) return jsFloat(0.0);
+    const node = &el.dom_ctx.doc.nodes.items[nid_u];
+    ensureLayoutUpToDate(el.dom_ctx);
+    if (lt := el.dom_ctx.layout) {
+        if (node.hasTag("html") || node.hasTag("body")) {
+            const vh: f32 = if (lt.viewport_height > 0.0) lt.viewport_height else 720.0;
+            return jsFloat(@floatCast(@round(vh)));
+        }
+        if (!el.dom_ctx.doc.isConnectedNode(el.node_id) || el.dom_ctx.doc.isNodeDisplayNone(el.node_id)) return jsFloat(0.0);
+        if (nid_u < lt.boxes.items.len) {
+            const box = &lt.boxes.items[nid_u];
+            if (box.no_box) return jsFloat(0.0);
+            const raw_h = box.rect.height - box.border_top - box.border_bottom;
+            const ch: f32 = if (raw_h > 0.0) raw_h else 0.0;
+            return jsFloat(@floatCast(@round(ch)));
+        }
+    }
+    return jsFloat(0.0);
+}
+
+@c fn js_element_get_scroll_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsFloat(0.0);
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const nid_u = @as(usize, el.node_id);
+    if (el.node_id == NULL_NODE || nid_u >= el.dom_ctx.doc.nodes.items.len) return jsFloat(0.0);
+    const node = &el.dom_ctx.doc.nodes.items[nid_u];
+    ensureLayoutUpToDate(el.dom_ctx);
+    if (lt := el.dom_ctx.layout) {
+        if (node.hasTag("html") || node.hasTag("body")) {
+            const ext = computeRootScrollExtentsNative(el.dom_ctx, lt, el.node_id, node.hasTag("html"));
+            return jsFloat(@floatCast(ext[0]));
+        }
+        if (!el.dom_ctx.doc.isConnectedNode(el.node_id) || el.dom_ctx.doc.isNodeDisplayNone(el.node_id)) return jsFloat(0.0);
+        if (nid_u < lt.boxes.items.len) {
+            const box = &lt.boxes.items[nid_u];
+            if (box.no_box) return jsFloat(0.0);
+            const raw_w = box.rect.width - box.border_left - box.border_right;
+            const cw: f32 = if (raw_w > 0.0) raw_w else 0.0;
+            const sw: f32 = if (box.scroll_content_width > cw) box.scroll_content_width else cw;
+            return jsFloat(@floatCast(@round(sw)));
+        }
+    }
+    return jsFloat(0.0);
+}
+
+@c fn js_element_get_scroll_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsFloat(0.0);
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const nid_u = @as(usize, el.node_id);
+    if (el.node_id == NULL_NODE || nid_u >= el.dom_ctx.doc.nodes.items.len) return jsFloat(0.0);
+    const node = &el.dom_ctx.doc.nodes.items[nid_u];
+    ensureLayoutUpToDate(el.dom_ctx);
+    if (lt := el.dom_ctx.layout) {
+        if (node.hasTag("html") || node.hasTag("body")) {
+            const ext = computeRootScrollExtentsNative(el.dom_ctx, lt, el.node_id, node.hasTag("html"));
+            return jsFloat(@floatCast(ext[1]));
+        }
+        if (!el.dom_ctx.doc.isConnectedNode(el.node_id) || el.dom_ctx.doc.isNodeDisplayNone(el.node_id)) return jsFloat(0.0);
+        if (nid_u < lt.boxes.items.len) {
+            const box = &lt.boxes.items[nid_u];
+            if (box.no_box) return jsFloat(0.0);
+            const raw_h = box.rect.height - box.border_top - box.border_bottom;
+            const ch: f32 = if (raw_h > 0.0) raw_h else 0.0;
+            const sh: f32 = if (box.scroll_content_height > ch) box.scroll_content_height else ch;
+            return jsFloat(@floatCast(@round(sh)));
+        }
+    }
+    return jsFloat(0.0);
+}
+
+fn computeOffsetCoordNative(dom_ctx: *JsDomContext, nid: NodeId, is_y: bool): f32 {
+    const doc = dom_ctx.doc;
+    const nid_u = @as(usize, nid);
+    if (nid == NULL_NODE || nid_u >= doc.nodes.items.len) return 0.0;
+    if (!doc.isConnectedNode(nid) || doc.isNodeDisplayNone(nid)) return 0.0;
+    const node = &doc.nodes.items[nid_u];
+    if (node.node_type != NodeType.Element) return 0.0;
+    if (node.hasTag("html") || node.hasTag("body")) return 0.0;
+
+    ensureLayoutUpToDate(dom_ctx);
+    const lt = dom_ctx.layout ?? return 0.0;
+    if (nid_u >= lt.boxes.items.len) return 0.0;
+    const box = &lt.boxes.items[nid_u];
+    if (box.no_box) return 0.0;
+
+    const el_coord: f32 = if (is_y) box.rect.y else box.rect.x;
+    if (box.position == CssPosition.Fixed) {
+        return @round(el_coord);
+    }
+
+    let op_nid: NodeId = NULL_NODE;
+    let anc: NodeId = node.parent;
+    while (anc != NULL_NODE && @as(usize, anc) < doc.nodes.items.len) {
+        const anc_u = @as(usize, anc);
+        const anc_node = &doc.nodes.items[anc_u];
+        if (anc_node.node_type == NodeType.Element) {
+            if (anc_node.hasTag("body")) {
+                op_nid = anc;
+                break;
+            }
+            if (anc_node.hasTag("html")) {
+                op_nid = NULL_NODE;
+                break;
+            }
+            if (anc_u < lt.boxes.items.len && lt.boxes.items[anc_u].position != CssPosition.Static) {
+                op_nid = anc;
+                break;
+            }
+            if (box.position == CssPosition.Static && (anc_node.hasTag("td") || anc_node.hasTag("th") || anc_node.hasTag("table"))) {
+                op_nid = anc;
+                break;
+            }
+        }
+        anc = anc_node.parent;
+    }
+
+    if (op_nid == NULL_NODE || @as(usize, op_nid) >= lt.boxes.items.len) {
+        return @round(el_coord);
+    }
+    const op_u = @as(usize, op_nid);
+    const op_node = &doc.nodes.items[op_u];
+    const op_box = &lt.boxes.items[op_u];
+    if (op_node.hasTag("body") && op_box.position == CssPosition.Static) {
+        return @round(el_coord);
+    }
+    const op_origin: f32 = if (is_y) (op_box.rect.y + op_box.border_top) else (op_box.rect.x + op_box.border_left);
+    return @round(el_coord - op_origin);
+}
+
+@c fn js_element_get_offset_left(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsFloat(0.0);
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    return jsFloat(@floatCast(computeOffsetCoordNative(el.dom_ctx, el.node_id, false)));
+}
+
+@c fn js_element_get_offset_top(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsFloat(0.0);
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    return jsFloat(@floatCast(computeOffsetCoordNative(el.dom_ctx, el.node_id, true)));
+}
+
 fn getJsNumberProp(ctx: *JSContext, obj: JSValue, prop: [*c]const u8): f32 {
     const val = JS_GetPropertyStr(ctx, obj, prop);
     defer JS_FreeValue(ctx, val);
@@ -3889,6 +4247,16 @@ pub fn mountDom(
     defineGetterSetter(raw_ctx, el_proto, "lastChild", js_element_get_last_child, null);
     defineGetterSetter(raw_ctx, el_proto, "previousSibling", js_element_get_previous_sibling, null);
     defineGetterSetter(raw_ctx, el_proto, "nextSibling", js_element_get_next_sibling, null);
+    defineGetterSetter(raw_ctx, el_proto, "offsetWidth", js_element_get_offset_width, null);
+    defineGetterSetter(raw_ctx, el_proto, "offsetHeight", js_element_get_offset_height, null);
+    defineGetterSetter(raw_ctx, el_proto, "offsetLeft", js_element_get_offset_left, null);
+    defineGetterSetter(raw_ctx, el_proto, "offsetTop", js_element_get_offset_top, null);
+    defineGetterSetter(raw_ctx, el_proto, "clientWidth", js_element_get_client_width, null);
+    defineGetterSetter(raw_ctx, el_proto, "clientHeight", js_element_get_client_height, null);
+    defineGetterSetter(raw_ctx, el_proto, "clientLeft", js_element_get_client_left, null);
+    defineGetterSetter(raw_ctx, el_proto, "clientTop", js_element_get_client_top, null);
+    defineGetterSetter(raw_ctx, el_proto, "scrollWidth", js_element_get_scroll_width, null);
+    defineGetterSetter(raw_ctx, el_proto, "scrollHeight", js_element_get_scroll_height, null);
 
     JS_SetClassProto(raw_ctx, g_element_class_id, el_proto);
 
@@ -4562,7 +4930,7 @@ pub fn mountDom(
         " const _wrappedGcs = function (el, pseudo) { const cs = _origGcs(el, pseudo); return new Proxy(cs, { get: function (target, prop) { if (prop === 'getPropertyValue') { return function (name) { const ln = String(name).trim().toLowerCase(); if (ln === 'accent-color') return _resolveAccent(el, target); if (ln === 'direction') { const idir = (el && el.style && typeof el.style.getPropertyValue === 'function') ? String(el.style.getPropertyValue('direction') || '').trim().toLowerCase() : ''; if (idir !== 'ltr' && idir !== 'rtl') { const fd = _formDirAuto(el); if (fd) return fd; } } if (ln === 'container-type' || ln === 'container-name') { const cv = _cpProp(el, ln); const cl = cv ? cv.trim().toLowerCase() : ''; if (cv && cl !== 'initial' && cl !== 'unset' && cl !== 'inherit' && cl !== 'revert' && cl !== 'revert-layer') return cv; } if (_hasContainerRules() && (ln === 'padding-left' || ln === 'padding-right' || ln === 'padding-top' || ln === 'padding-bottom' || ln === 'color' || ln === 'background-color')) { const cv = _cpProp(el, ln); if (cv) return cv; } let res = target.getPropertyValue(name); if (res === 'auto') { const am = _resolveAutoMargin(el, target, ln); if (am !== null) return am; } if (typeof res === 'string' && res.toLowerCase().indexOf('light-dark(') !== -1) res = _resolveLightDark(res, el, ln); if (!res && ln === 'visibility') return 'visible'; if (!res && ln === 'background-color' && _hasLinkSheets()) { const cv = _cpProp(el, 'background-color'); if (cv && cv !== 'rgba(0, 0, 0, 0)') return cv; } return res; }; } if (prop === 'accentColor' || prop === 'accent-color') return _resolveAccent(el, target); if (prop === 'direction') { const idir = (el && el.style && typeof el.style.getPropertyValue === 'function') ? String(el.style.getPropertyValue('direction') || '').trim().toLowerCase() : ''; if (idir !== 'ltr' && idir !== 'rtl') { const fd = _formDirAuto(el); if (fd) return fd; } } if (prop === 'containerType' || prop === 'container-type') { const cv = _cpProp(el, 'container-type'); const cl = cv ? cv.trim().toLowerCase() : ''; if (cv && cl !== 'initial' && cl !== 'unset' && cl !== 'inherit' && cl !== 'revert' && cl !== 'revert-layer') return cv; } if (prop === 'containerName' || prop === 'container-name') { const cv = _cpProp(el, 'container-name'); const cl = cv ? cv.trim().toLowerCase() : ''; if (cv && cl !== 'initial' && cl !== 'unset' && cl !== 'inherit' && cl !== 'revert' && cl !== 'revert-layer') return cv; } if (_hasContainerRules() && (prop === 'paddingLeft' || prop === 'paddingRight' || prop === 'paddingTop' || prop === 'paddingBottom' || prop === 'color' || prop === 'backgroundColor')) { const cv = _cpProp(el, String(prop)); if (cv) return cv; } let v = target[prop]; if (v === 'auto') { const am = _resolveAutoMargin(el, target, String(prop)); if (am !== null) return am; } if (typeof v === 'string' && v.toLowerCase().indexOf('light-dark(') !== -1) v = _resolveLightDark(v, el, String(prop)); if (!v && prop === 'visibility') return 'visible'; if (!v && (prop === 'backgroundColor' || prop === 'background-color') && _hasLinkSheets()) { const cv = _cpProp(el, 'background-color'); if (cv && cv !== 'rgba(0, 0, 0, 0)') return cv; } return typeof v === 'function' ? v.bind(target) : v; } }); };" +
         " globalThis.getComputedStyle = _wrappedGcs; if (typeof window !== 'undefined') window.getComputedStyle = _wrappedGcs;" +
         " (function () { if (typeof globalThis.fetch === 'function') { const _origFetch = globalThis.fetch; const _wrappedFetch = function (input, init) { try { const raw = typeof input === 'string' ? input : (input && input.url ? String(input.url) : String(input || '')); const pth = raw.replace(/^https?:\\/\\/[^\\/]+/i, '').split('?')[0].split('#')[0]; if (pth.startsWith('/__ks_resource/')) { return Promise.resolve({ ok: false, status: 404, statusText: 'Not Found', url: raw, headers: { get: function () { return null; } }, text: function () { return Promise.resolve(''); }, arrayBuffer: function () { return Promise.resolve(new ArrayBuffer(0)); } }); } } catch (e) {} return _origFetch.apply(this, arguments); }; globalThis.fetch = _wrappedFetch; if (typeof window !== 'undefined') window.fetch = _wrappedFetch; } })();" +
-        " (function () { const proto = (typeof HTMLElement !== 'undefined' && HTMLElement.prototype) ? HTMLElement.prototype : (typeof Element !== 'undefined' ? Element.prototype : null); if (!proto) return; function _getBox(el) { return (el && typeof el._nid === 'number' && el._nid > 0 && typeof globalThis.__capsurf_get_layout_box === 'function') ? globalThis.__capsurf_get_layout_box(el._nid) : null; } function _isNoBox(el, box) { if (!el || el.nodeType !== 1 || !el.isConnected) return true; const b = box !== undefined ? box : _getBox(el); if (b && typeof b.noBox === 'boolean') return b.noBox; const cs = _wrappedGcs(el); const d = String((cs && cs.display) || '').trim().toLowerCase(); return d === 'none' || d === 'contents'; } function _getPos(el, box) { const b = box !== undefined ? box : _getBox(el); if (b && typeof b.position === 'string') return b.position; const cs = _wrappedGcs(el); return String((cs && cs.position) || 'static').trim().toLowerCase(); } function _calcOffsetParent(el, elBox) { if (!el || el.nodeType !== 1 || !el.isConnected) return null; const tag = String(el.localName || el.tagName || '').toLowerCase(); if (tag === 'html' || tag === 'body') return null; const box = elBox !== undefined ? elBox : _getBox(el); if (_isNoBox(el, box)) return null; const pos = _getPos(el, box); if (pos === 'fixed') return null; let anc = el.parentElement; while (anc) { const atag = String(anc.localName || anc.tagName || '').toLowerCase(); if (atag === 'body') return anc; if (atag === 'html') return null; const apos = _getPos(anc); if (apos && apos !== 'static') return anc; if (pos === 'static' && (atag === 'td' || atag === 'th' || atag === 'table')) return anc; anc = anc.parentElement; } return null; } function _calcOffsetCoord(el, axis) { if (!el || el.nodeType !== 1 || !el.isConnected) return 0; const tag = String(el.localName || el.tagName || '').toLowerCase(); if (tag === 'html' || tag === 'body') return 0; const box = _getBox(el); if (_isNoBox(el, box)) return 0; if (!box) return 0; const op = _calcOffsetParent(el, box); const elCoord = axis === 'y' ? box.y : box.x; if (!op) return Math.round(elCoord); const opBox = _getBox(op); const optag = String(op.localName || op.tagName || '').toLowerCase(); if (optag === 'body') { const bpos = _getPos(op, opBox); if (bpos === 'static') return Math.round(elCoord); } if (!opBox) return Math.round(elCoord); const opOrigin = axis === 'y' ? (opBox.y + opBox.borderTop) : (opBox.x + opBox.borderLeft); return Math.round(elCoord - opOrigin); } Object.defineProperty(proto, 'offsetParent', { get: function () { return _calcOffsetParent(this); }, configurable: true }); Object.defineProperty(proto, 'offsetTop', { get: function () { return _calcOffsetCoord(this, 'y'); }, configurable: true }); Object.defineProperty(proto, 'offsetLeft', { get: function () { return _calcOffsetCoord(this, 'x'); }, configurable: true }); })();" +
+        " (function () { const proto = (typeof HTMLElement !== 'undefined' && HTMLElement.prototype) ? HTMLElement.prototype : (typeof Element !== 'undefined' ? Element.prototype : null); if (!proto) return; function _getBox(el) { return (el && typeof el._nid === 'number' && el._nid > 0 && typeof globalThis.__capsurf_get_layout_box === 'function') ? globalThis.__capsurf_get_layout_box(el._nid) : null; } function _isNoBox(el, box) { if (!el || el.nodeType !== 1 || !el.isConnected) return true; const b = box !== undefined ? box : _getBox(el); if (b && typeof b.noBox === 'boolean') return b.noBox; const cs = _wrappedGcs(el); const d = String((cs && cs.display) || '').trim().toLowerCase(); return d === 'none' || d === 'contents'; } function _getPos(el, box) { const b = box !== undefined ? box : _getBox(el); if (b && typeof b.position === 'string') return b.position; const cs = _wrappedGcs(el); return String((cs && cs.position) || 'static').trim().toLowerCase(); } function _calcOffsetParent(el, elBox) { if (!el || el.nodeType !== 1 || !el.isConnected) return null; const tag = String(el.localName || el.tagName || '').toLowerCase(); if (tag === 'html' || tag === 'body') return null; const box = elBox !== undefined ? elBox : _getBox(el); if (_isNoBox(el, box)) return null; const pos = _getPos(el, box); if (pos === 'fixed') return null; let anc = el.parentElement; while (anc) { const atag = String(anc.localName || anc.tagName || '').toLowerCase(); if (atag === 'body') return anc; if (atag === 'html') return null; const apos = _getPos(anc); if (apos && apos !== 'static') return anc; if (pos === 'static' && (atag === 'td' || atag === 'th' || atag === 'table')) return anc; anc = anc.parentElement; } return null; } Object.defineProperty(proto, 'offsetParent', { get: function () { return _calcOffsetParent(this); }, configurable: true }); })();" +
         " (function () { if (typeof Range === 'undefined' || !Range.prototype || typeof Range.prototype.getClientRects !== 'function') return; const _origGcr = Range.prototype.getClientRects; function _isWideCp(cp) { return (cp >= 0x2E80 && cp <= 0x9FFF) || (cp >= 0xAC00 && cp <= 0xD7AF) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE30 && cp <= 0xFE6F) || (cp >= 0xFF00 && cp <= 0xFF60) || (cp >= 0xFFE0 && cp <= 0xFFE6) || (cp >= 0x20000 && cp <= 0x2FA1F); } function _measureRangeStr(str, fsz) { let w = 0; for (let i = 0; i < str.length; i++) { const cp = str.codePointAt(i); if (cp > 0xFFFF) i++; w += _isWideCp(cp) ? fsz : (fsz * 0.5); } return w; } Range.prototype.getClientRects = function () { const list = _origGcr.call(this); try { if (!this.collapsed && list && list.length > 0 && this.startContainer) { const sc = this.startContainer; const ec = this.endContainer; let txt = ''; let hostEl = null; if (sc === ec && sc.nodeType === 3) { txt = String(sc.data || sc.textContent || '').slice(this.startOffset, this.endOffset); hostEl = sc.parentElement || sc.parentNode; } else if (sc === ec && sc.nodeType === 1 && this.startOffset === 0 && this.endOffset === (sc.childNodes ? sc.childNodes.length : 0)) { txt = String(sc.textContent || ''); hostEl = sc; } if (txt) { let hasWide = false; for (let i = 0; i < txt.length; i++) { const cp = txt.codePointAt(i); if (cp > 0xFFFF) i++; if (_isWideCp(cp)) { hasWide = true; break; } } if (hasWide) { let fsz = 16; if (hostEl && hostEl.nodeType === 1) { try { const cs = _origGcs(hostEl); const fs = parseFloat(String((cs && cs.fontSize) || '')); if (Number.isFinite(fs) && fs > 0) fsz = fs; } catch (e) {} } const mw = _measureRangeStr(txt, fsz); const r0 = list[0]; const nr = typeof DOMRect === 'function' ? new DOMRect(r0.x, r0.y, mw, Math.max(r0.height || 0, fsz)) : { x: r0.x, y: r0.y, left: r0.left, top: r0.top, width: mw, height: Math.max(r0.height || 0, fsz), right: r0.left + mw, bottom: r0.top + Math.max(r0.height || 0, fsz) }; const out = [nr]; out.item = function (idx) { return out[idx] || null; }; return out; } } } } catch (e) {} return list; }; })();" +
         " })();";
     const accent_val = ctx.eval(accent_script);
