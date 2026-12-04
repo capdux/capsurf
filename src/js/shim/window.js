@@ -10603,10 +10603,17 @@ function installWindow(global) {
       }
       const elRootForAnc = typeof element.getRootNode === "function" ? element.getRootNode() : null;
       const isHlPseudo = normalizedPseudo === "::selection" || normalizedPseudo === "::target-text" || normalizedPseudo === "::search-text" || normalizedPseudo === "::spelling-error" || normalizedPseudo === "::grammar-error" || (normalizedPseudo && normalizedPseudo.startsWith("::highlight("));
+      const regPropsMap = (typeof globalThis !== "undefined" && globalThis.__capsurf_registeredProperties instanceof Map)
+        ? globalThis.__capsurf_registeredProperties
+        : null;
       if (!isHlPseudo && !hasDetailsAnc && p && p.nodeType === 1) {
         const pRawMap = collectRawComputedMapReadonly(p, "");
         for (const [k, v] of pRawMap.entries()) {
-          if (k.startsWith("--") || INHERITED_CSS_PROPS.has(k)) {
+          if (k.startsWith("--")) {
+            const reg = regPropsMap ? regPropsMap.get(k) : null;
+            if (reg && reg.inherits === false) continue;
+            computedMap.set(k, v);
+          } else if (INHERITED_CSS_PROPS.has(k)) {
             computedMap.set(k, v);
           }
         }
@@ -10618,7 +10625,11 @@ function installWindow(global) {
           const ancMap = new Map();
           collectElementOwnDeclarations(anc, ancStyleNodes, "", ancMap);
           for (const [k, v] of ancMap.entries()) {
-            if (k.startsWith("--") || INHERITED_CSS_PROPS.has(k)) {
+            if (k.startsWith("--")) {
+              const reg = regPropsMap ? regPropsMap.get(k) : null;
+              if (reg && reg.inherits === false) continue;
+              computedMap.set(k, v);
+            } else if (INHERITED_CSS_PROPS.has(k)) {
               computedMap.set(k, v);
             }
           }
@@ -17171,7 +17182,13 @@ function installWindow(global) {
         if (cv === "first baseline" && (pLow === "align-content" || pLow === "align-items" || pLow === "align-self" || pLow === "justify-items" || pLow === "justify-self")) return "baseline";
         return cv;
       }
-      if (p.startsWith("--")) return "";
+      if (p.startsWith("--")) {
+        const regMap = (typeof globalThis !== "undefined" && globalThis.__capsurf_registeredProperties instanceof Map)
+          ? globalThis.__capsurf_registeredProperties
+          : null;
+        const reg = regMap ? regMap.get(p) : null;
+        return (reg && reg.initialValue !== null && reg.initialValue !== undefined) ? String(reg.initialValue) : "";
+      }
       const lower = pLow.startsWith("scroll-snap-margin") ? pLow.replace("scroll-snap-margin", "scroll-margin") : pLow;
       const shL = getShorthandComputed(lower);
       if (shL !== null) return shL;

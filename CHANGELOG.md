@@ -5700,3 +5700,7 @@
 - `src/css/cascade.cp`, `src/layout/{moli_adapter,layout,layout_model,taffy_driver}.cp`, `src/js/dom_binding.cp`: 打通 `scrollbar-width` / `scrollbar-gutter` / `scrollbar-color` / `::-webkit-scrollbar` 级联与 `clientWidth`/`scrollWidth`/`offsetWidth` 扣减，`/css/css-scrollbars/` 升至 **52/57 (91.2%)**。
 - `src/js/shim/animations.js`, `src/js/runtime*.cp`: `parseAnimationSpecs` 补齐 `animation-play-state`。
 - `test/stats.md`: 同步 `/css/css-scrollbars/` 最新实测，并登记 `/css/css-highlight-api/`、`/css/css-properties-values-api/`、`/css/css-font-loading/`。
+
+## [Phase 1159] css-motion-path 1/1 (100%, 第 39 个全绿目录) + css-properties-values-api 432/928 (+366 子测)
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 实现 `CSS.registerProperty`、`CSSPropertyRule`、`@property` 规则校验及已注册 `--*` 继承/初始值对接，`/css/css-properties-values-api/` 子测升至 **432/928 (21/124)**。
+- `test/stats.md`: 登记第 39 个全绿目录 `/css/css-motion-path/`，同步 `/css/css-properties-values-api/`、`/css/cssom-view/`、`/css/css-rhythm/` 最新实测。

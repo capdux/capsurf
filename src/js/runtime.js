@@ -15298,6 +15298,153 @@
       }
     };
 
+    const _registeredProperties = (typeof globalThis !== "undefined" && globalThis.__capsurf_registeredProperties instanceof Map)
+      ? globalThis.__capsurf_registeredProperties
+      : new Map();
+    if (typeof globalThis !== "undefined") {
+      globalThis.__capsurf_registeredProperties = _registeredProperties;
+    }
+
+    const _PROP_DATA_TYPES = new Set([
+      "<length>", "<number>", "<percentage>", "<length-percentage>", "<color>",
+      "<image>", "<url>", "<integer>", "<angle>", "<time>", "<resolution>",
+      "<transform-function>", "<transform-list>", "<custom-ident>", "<string>"
+    ]);
+    const _CSS_WIDE_KW_SET = new Set(["initial", "inherit", "unset", "revert", "revert-layer", "default"]);
+
+    function parsePropertySyntax(syntaxStr) {
+      if (typeof syntaxStr !== "string") return null;
+      const s = syntaxStr.trim();
+      if (!s) return null;
+      if (s === "*") return { universal: true, components: [] };
+      const parts = s.split("|");
+      const components = [];
+      for (let i = 0; i < parts.length; i++) {
+        let comp = parts[i].trim();
+        if (!comp) return null;
+        let mult = "";
+        if (comp.endsWith("+") || comp.endsWith("#")) {
+          mult = comp[comp.length - 1];
+          comp = comp.slice(0, -1).trim();
+        }
+        if (!comp || comp === "*") return null;
+        if (comp.startsWith("<") && comp.endsWith(">")) {
+          if (!_PROP_DATA_TYPES.has(comp)) return null;
+          if (comp === "<transform-list>" && mult) return null;
+          components.push({ kind: "type", name: comp, mult: mult });
+        } else if (/^-?[a-zA-Z_][a-zA-Z0-9_-]*$/.test(comp) && !_CSS_WIDE_KW_SET.has(comp.toLowerCase())) {
+          components.push({ kind: "ident", name: comp, mult: mult });
+        } else {
+          return null;
+        }
+      }
+      return { universal: false, components: components };
+    }
+
+    function isComputationallyIndependentValue(valStr) {
+      const s = String(valStr || "");
+      if (/(?:^|[^a-zA-Z0-9_-])(?:var|env)\s*\(/i.test(s)) return false;
+      if (/\bcurrentcolor\b/i.test(s)) return false;
+      if (/\d(?:\.\d+)?(?:e[+-]?\d+)?(?:em|ex|cap|ch|ic|rem|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax)\b/i.test(s)) return false;
+      return true;
+    }
+
+    function matchSingleSyntaxComponent(comp, tok) {
+      const t = String(tok || "").trim();
+      if (!t) return false;
+      if (comp.kind === "ident") return t === comp.name;
+      const ty = comp.name;
+      if (ty === "<length>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
+      if (ty === "<percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
+      if (ty === "<length-percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
+      if (ty === "<number>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
+      if (ty === "<integer>") return /^[+-]?\d+$/.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
+      if (ty === "<color>") return isValidCssValue("color", t);
+      if (ty === "<angle>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
+      if (ty === "<time>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:s|ms)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
+      if (ty === "<resolution>") return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:dpi|dpcm|dppx|x)$/i.test(t);
+      if (ty === "<custom-ident>") return /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(t) && !_CSS_WIDE_KW_SET.has(t.toLowerCase());
+      if (ty === "<url>") return /^url\(/i.test(t);
+      if (ty === "<image>") return /^url\(/i.test(t) || /^(?:linear|radial|conic)-gradient\(/i.test(t);
+      if (ty === "<string>") return /^"(?:[^"\\]|\\.)*"$|^'(?:[^'\\]|\\.)*'$/.test(t);
+      if (ty === "<transform-function>" || ty === "<transform-list>") return isValidCssValue("transform", t);
+      return false;
+    }
+
+    function isValidRegisteredPropertyValue(syntaxStr, valStr, requireIndependent) {
+      const parsed = parsePropertySyntax(syntaxStr);
+      if (!parsed) return false;
+      const raw = String(valStr == null ? "" : valStr).trim();
+      if (!raw) return false;
+      if (_CSS_WIDE_KW_SET.has(raw.toLowerCase())) return false;
+      if (requireIndependent && !isComputationallyIndependentValue(raw)) return false;
+      if (parsed.universal) return true;
+      for (let i = 0; i < parsed.components.length; i++) {
+        const comp = parsed.components[i];
+        if (!comp.mult) {
+          if (comp.name === "<transform-list>") {
+            if (matchSingleSyntaxComponent(comp, raw)) return true;
+          } else {
+            const toks = splitCssTokens(raw);
+            if (toks.length === 1 && matchSingleSyntaxComponent(comp, toks[0])) return true;
+          }
+        } else if (comp.mult === "+") {
+          const toks = splitCssTokens(raw);
+          if (toks.length >= 1 && toks.every((tk) => matchSingleSyntaxComponent(comp, tk))) return true;
+        } else if (comp.mult === "#") {
+          const items = splitTopLevelComma(raw);
+          if (items.length >= 1 && items.every((it) => {
+            const toks = splitCssTokens(it.trim());
+            return toks.length === 1 && matchSingleSyntaxComponent(comp, toks[0]);
+          })) return true;
+        }
+      }
+      return false;
+    }
+
+    CSS.registerProperty = markNative(function registerProperty(definition) {
+      if (!definition || typeof definition !== "object") {
+        throw new TypeError("Failed to execute 'registerProperty' on 'CSS': parameter 1 is not of type 'PropertyDefinition'.");
+      }
+      const name = String(definition.name == null ? "" : definition.name);
+      if (!name.startsWith("--") || name.length <= 2 || /\s/.test(name)) {
+        throw new DOMException("Failed to execute 'registerProperty' on 'CSS': The name provided ('" + name + "') is not a valid custom property name.", "SyntaxError");
+      }
+      if (typeof definition.inherits !== "boolean") {
+        throw new TypeError("Failed to execute 'registerProperty' on 'CSS': Failed to read the 'inherits' property from 'PropertyDefinition': The provided value is not of type 'boolean'.");
+      }
+      const syntax = definition.syntax !== undefined ? String(definition.syntax) : "*";
+      const parsedSyntax = parsePropertySyntax(syntax);
+      if (!parsedSyntax) {
+        throw new DOMException("Failed to execute 'registerProperty' on 'CSS': The syntax provided ('" + syntax + "') is not a valid syntax string.", "SyntaxError");
+      }
+      let initialValue = null;
+      if (definition.initialValue !== undefined) {
+        initialValue = String(definition.initialValue);
+        if (!isValidRegisteredPropertyValue(syntax, initialValue, true)) {
+          throw new DOMException("Failed to execute 'registerProperty' on 'CSS': The initial value provided ('" + initialValue + "') is not valid for the given syntax.", "SyntaxError");
+        }
+      } else if (!parsedSyntax.universal) {
+        throw new DOMException("Failed to execute 'registerProperty' on 'CSS': An initialValue must be provided for non-universal syntax.", "SyntaxError");
+      }
+      if (_registeredProperties.has(name)) {
+        throw new DOMException("Failed to execute 'registerProperty' on 'CSS': The name provided ('" + name + "') has already been registered.", "InvalidModificationError");
+      }
+      _registeredProperties.set(name, {
+        name: name,
+        syntax: parsedSyntax.universal ? "*" : syntax.trim(),
+        inherits: definition.inherits,
+        initialValue: initialValue
+      });
+      if (typeof globalThis !== "undefined") {
+        globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+      }
+    }, "registerProperty");
+    if (typeof globalThis !== "undefined") {
+      globalThis.__capsurf_isValidRegisteredPropertyValue = isValidRegisteredPropertyValue;
+      globalThis.__capsurf_parsePropertySyntax = parsePropertySyntax;
+    }
+
     const CSS_UNITS = [
       "number", "percent", "px", "cm", "mm", "Q", "in", "pt", "pc",
       "em", "ex", "ch", "cap", "ic", "rem", "lh", "rlh", "rcap", "rch",
@@ -17381,6 +17528,38 @@
     if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "CSSCounterStyleRule", { value: CSSCounterStyleRule, writable: true, enumerable: false, configurable: true });
     if (typeof window !== "undefined") Object.defineProperty(window, "CSSCounterStyleRule", { value: CSSCounterStyleRule, writable: true, enumerable: false, configurable: true });
 
+    function CSSPropertyRule() {
+      CSSRule.call(this);
+      this._type = 0;
+      this._name = "";
+      this._syntax = "*";
+      this._inherits = false;
+      this._initialValue = null;
+    }
+    CSSPropertyRule.prototype = Object.create(CSSRule.prototype);
+    CSSPropertyRule.prototype.constructor = CSSPropertyRule;
+    Object.setPrototypeOf(CSSPropertyRule, CSSRule);
+    Object.defineProperty(CSSPropertyRule.prototype, "name", {
+      get: function () { return this._name; },
+      enumerable: true, configurable: true
+    });
+    Object.defineProperty(CSSPropertyRule.prototype, "syntax", {
+      get: function () { return this._syntax; },
+      enumerable: true, configurable: true
+    });
+    Object.defineProperty(CSSPropertyRule.prototype, "inherits", {
+      get: function () { return this._inherits; },
+      enumerable: true, configurable: true
+    });
+    Object.defineProperty(CSSPropertyRule.prototype, "initialValue", {
+      get: function () { return this._initialValue; },
+      enumerable: true, configurable: true
+    });
+    markNative(CSSPropertyRule, "CSSPropertyRule");
+    Object.defineProperty(global, "CSSPropertyRule", { value: CSSPropertyRule, writable: true, enumerable: false, configurable: true });
+    if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "CSSPropertyRule", { value: CSSPropertyRule, writable: true, enumerable: false, configurable: true });
+    if (typeof window !== "undefined") Object.defineProperty(window, "CSSPropertyRule", { value: CSSPropertyRule, writable: true, enumerable: false, configurable: true });
+
     // 5.14 CSSFontFeatureValuesMap & CSSFontFeatureValuesRule
     function CSSFontFeatureValuesMap(onMutate) {
       this._map = new Map();
@@ -17588,6 +17767,7 @@
         case "starting-style": return "starting-style";
         case "charset": return "charset";
         case "counter-style": return "counter-style";
+        case "property": return "property";
         default: return "unknown";
       }
     }
@@ -18113,6 +18293,47 @@
           let d = style.cssText;
           if (d && !d.endsWith(";")) d += ";";
           return "@" + rule.name + (d ? " { " + d + " }" : " { }");
+        };
+        return rule;
+      }
+
+      if (kind === "property") {
+        const pname = sel.replace(/^@property\b/i, "").trim();
+        if (!pname.startsWith("--") || pname.length <= 2) return null;
+        const pm = parseDeclsIntoMap(parsed.declText || "");
+        const synE = pm.get("syntax");
+        const inhE = pm.get("inherits");
+        const initE = pm.get("initial-value");
+        if (!synE || !inhE) return null;
+        let synStr = synE.value.trim();
+        if ((synStr.startsWith('"') && synStr.endsWith('"')) || (synStr.startsWith("'") && synStr.endsWith("'"))) {
+          synStr = synStr.slice(1, -1);
+        } else {
+          return null;
+        }
+        const parsedSyn = parsePropertySyntax(synStr);
+        if (!parsedSyn) return null;
+        const inhLow = inhE.value.trim().toLowerCase();
+        if (inhLow !== "true" && inhLow !== "false") return null;
+        const inhVal = inhLow === "true";
+        let initVal = initE ? initE.value.trim() : null;
+        if (initVal !== null) {
+          if (!isValidRegisteredPropertyValue(synStr, initVal, true)) return null;
+        } else if (!parsedSyn.universal) {
+          return null;
+        }
+        const rule = new CSSPropertyRule();
+        rule._parentRule = parentRule || null;
+        rule._parentStyleSheet = parentSheet || null;
+        rule._onMutate = onMutate || null;
+        rule._name = pname;
+        rule._syntax = parsedSyn.universal ? "*" : synStr.trim();
+        rule._inherits = inhVal;
+        rule._initialValue = initVal;
+        rule._serialize = function () {
+          let body = "syntax: \"" + rule._syntax + "\"; inherits: " + String(rule._inherits) + ";";
+          if (rule._initialValue !== null) body += " initial-value: " + rule._initialValue + ";";
+          return "@property " + rule._name + " { " + body + " }";
         };
         return rule;
       }
@@ -19339,14 +19560,30 @@
           if (!rawSel) continue;
           if (rawSel.startsWith("@property ")) {
             const pname = rawSel.slice(10).trim();
-            if (pname.startsWith("--")) {
+            if (pname.startsWith("--") && pname.length > 2) {
               const pm = parseDeclsIntoMap(c.declText || "");
-              const initE = pm.get("initial-value");
+              const synE = pm.get("syntax");
               const inhE = pm.get("inherits");
-              regProps[pname] = {
-                initialValue: initE ? initE.value : null,
-                inherits: inhE ? inhE.value.toLowerCase() === "true" : true
-              };
+              const initE = pm.get("initial-value");
+              if (synE && inhE) {
+                let synStr = synE.value.trim();
+                if ((synStr.startsWith('"') && synStr.endsWith('"')) || (synStr.startsWith("'") && synStr.endsWith("'"))) {
+                  synStr = synStr.slice(1, -1);
+                  const ps = parsePropertySyntax(synStr);
+                  const inhLow = inhE.value.trim().toLowerCase();
+                  if (ps && (inhLow === "true" || inhLow === "false")) {
+                    const initVal = initE ? initE.value.trim() : null;
+                    if ((initVal !== null && isValidRegisteredPropertyValue(synStr, initVal, true)) || (initVal === null && ps.universal)) {
+                      regProps[pname] = {
+                        name: pname,
+                        syntax: ps.universal ? "*" : synStr.trim(),
+                        initialValue: initVal,
+                        inherits: inhLow === "true"
+                      };
+                    }
+                  }
+                }
+              }
             }
             continue;
           }
@@ -68595,10 +68832,17 @@
         }
         const elRootForAnc = typeof element.getRootNode === "function" ? element.getRootNode() : null;
         const isHlPseudo = normalizedPseudo === "::selection" || normalizedPseudo === "::target-text" || normalizedPseudo === "::search-text" || normalizedPseudo === "::spelling-error" || normalizedPseudo === "::grammar-error" || (normalizedPseudo && normalizedPseudo.startsWith("::highlight("));
+        const regPropsMap = (typeof globalThis !== "undefined" && globalThis.__capsurf_registeredProperties instanceof Map)
+          ? globalThis.__capsurf_registeredProperties
+          : null;
         if (!isHlPseudo && !hasDetailsAnc && p && p.nodeType === 1) {
           const pRawMap = collectRawComputedMapReadonly(p, "");
           for (const [k, v] of pRawMap.entries()) {
-            if (k.startsWith("--") || INHERITED_CSS_PROPS.has(k)) {
+            if (k.startsWith("--")) {
+              const reg = regPropsMap ? regPropsMap.get(k) : null;
+              if (reg && reg.inherits === false) continue;
+              computedMap.set(k, v);
+            } else if (INHERITED_CSS_PROPS.has(k)) {
               computedMap.set(k, v);
             }
           }
@@ -68610,7 +68854,11 @@
             const ancMap = new Map();
             collectElementOwnDeclarations(anc, ancStyleNodes, "", ancMap);
             for (const [k, v] of ancMap.entries()) {
-              if (k.startsWith("--") || INHERITED_CSS_PROPS.has(k)) {
+              if (k.startsWith("--")) {
+                const reg = regPropsMap ? regPropsMap.get(k) : null;
+                if (reg && reg.inherits === false) continue;
+                computedMap.set(k, v);
+              } else if (INHERITED_CSS_PROPS.has(k)) {
                 computedMap.set(k, v);
               }
             }
@@ -75163,7 +75411,13 @@
           if (cv === "first baseline" && (pLow === "align-content" || pLow === "align-items" || pLow === "align-self" || pLow === "justify-items" || pLow === "justify-self")) return "baseline";
           return cv;
         }
-        if (p.startsWith("--")) return "";
+        if (p.startsWith("--")) {
+          const regMap = (typeof globalThis !== "undefined" && globalThis.__capsurf_registeredProperties instanceof Map)
+            ? globalThis.__capsurf_registeredProperties
+            : null;
+          const reg = regMap ? regMap.get(p) : null;
+          return (reg && reg.initialValue !== null && reg.initialValue !== undefined) ? String(reg.initialValue) : "";
+        }
         const lower = pLow.startsWith("scroll-snap-margin") ? pLow.replace("scroll-snap-margin", "scroll-margin") : pLow;
         const shL = getShorthandComputed(lower);
         if (shL !== null) return shL;
