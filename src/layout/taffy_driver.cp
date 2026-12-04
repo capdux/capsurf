@@ -402,6 +402,29 @@ fn td_resolveSubtreeAvailWidth(style: *const taffy.Style, parent_avail_w: f32): 
     return parent_avail_w;
 }
 
+/// Resolves a definite available content height for a child subtree from its style and parent's
+/// definite available height (returns `null` when height is `auto` or percentage against an indefinite parent).
+fn td_resolveSubtreeAvailHeight(
+    style: *const taffy.Style,
+    parent_avail_w: f32,
+    parent_avail_h: f32?,
+): f32? {
+    if (h := style.size.height.resolve(parent_avail_h)) {
+        if (std.math.isFinite(h) && h >= 0.0) {
+            if (style.box_sizing == .BorderBox) {
+                const pad_t = style.padding.top.resolveOrZero(parent_avail_w);
+                const pad_b = style.padding.bottom.resolveOrZero(parent_avail_w);
+                const bdr_t = style.border.top.resolveOrZero(parent_avail_w);
+                const bdr_b = style.border.bottom.resolveOrZero(parent_avail_w);
+                const inner = h - pad_t - pad_b - bdr_t - bdr_b;
+                return if (inner > 0.0) inner else 0.0;
+            }
+            return h;
+        }
+    }
+    return null;
+}
+
 /// Measures a `BoxKind.Text` or `BoxKind.GeneratedContent` leaf box and writes its intrinsic
 /// width/height into `style.size` when `Auto` to prevent zero-height collapse.
 fn td_applyTextLeafMeasurement(
@@ -550,16 +573,17 @@ fn td_applyReplacedMeasurement(
     node: *const BoxNode,
     style: *taffy.Style,
     parent_avail_w: f32,
+    parent_avail_h: f32?,
 ) {
     const dom_id = node.dom_node;
     const tag = node.tag_name;
 
     const css_w: f32? = style.size.width.resolve(parent_avail_w);
-    const css_h: f32? = style.size.height.resolve(ctx.viewport_h);
+    const css_h: f32? = style.size.height.resolve(parent_avail_h);
     const min_w: f32 = style.min_size.width.resolveOr(parent_avail_w, 0.0);
     const max_w: f32 = style.max_size.width.resolveOr(parent_avail_w, std.math.inf(f32));
-    const min_h: f32 = style.min_size.height.resolveOr(ctx.viewport_h, 0.0);
-    const max_h: f32 = style.max_size.height.resolveOr(ctx.viewport_h, std.math.inf(f32));
+    const min_h: f32 = style.min_size.height.resolveOr(parent_avail_h, 0.0);
+    const max_h: f32 = style.max_size.height.resolveOr(parent_avail_h, std.math.inf(f32));
 
     if (td_isFormControlTag(tag)) {
         let input_type: []const u8 = "text";
@@ -764,6 +788,7 @@ fn td_buildTaffySubtree(
     ctx: *TaffyDriverCtx,
     box_id: u32,
     parent_avail_w: f32,
+    parent_avail_h: f32?,
     parent_grid_cols: u32,
     depth: u32,
 ): taffy.NodeId! {
@@ -811,6 +836,7 @@ fn td_buildTaffySubtree(
     }
 
     const cur_avail_w = td_resolveSubtreeAvailWidth(&style, parent_avail_w);
+    const cur_avail_h = td_resolveSubtreeAvailHeight(&style, parent_avail_w, parent_avail_h);
 
     let child_taffy_ids = std.ArrayListUnmanaged(taffy.NodeId).empty;
     defer child_taffy_ids.deinit(ctx.allocator);
@@ -819,7 +845,7 @@ fn td_buildTaffySubtree(
         let child_id = node.first_child;
         while (child_id != NULL_BOX_ID) {
             const c_node = &ctx.box_tree.nodes.items[@as(usize, child_id)];
-            const c_tid = td_buildTaffySubtree(ctx, child_id, cur_avail_w, child_grid_cols, depth + 1)?;
+            const c_tid = td_buildTaffySubtree(ctx, child_id, cur_avail_w, cur_avail_h, child_grid_cols, depth + 1)?;
             // `position: fixed` boxes are out-of-flow and laid out independently against their
             // fixed containing block during projection, so exclude them from parent flow children.
             if (c_node.style.position != .Fixed) {
@@ -835,7 +861,7 @@ fn td_buildTaffySubtree(
     } else if (node.kind == .ListMarker) {
         td_applyListMarkerMeasurement(ctx, box_id, node, &style);
     } else if (node.kind == .Replaced) {
-        td_applyReplacedMeasurement(ctx, node, &style, parent_avail_w);
+        td_applyReplacedMeasurement(ctx, node, &style, parent_avail_w, parent_avail_h);
     }
 
     const tid = if (child_taffy_ids.items.len == 0)
@@ -1181,7 +1207,7 @@ pub fn computeMoliLayoutWithExtras(
         ctx.box_baseline.items[k] = -1.0;
     }
 
-    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, 0, 0)?;
+    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vh, 0, 0)?;
 
     // Step 3: Execute Taffy full layout algorithm.
     const TSize = taffy.Size;

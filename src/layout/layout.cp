@@ -92,6 +92,7 @@ pub struct LayoutBox {
 
     // Scroll & positioning metadata for sticky/fixed viewport resolution and hit testing
     position: CssPosition = CssPosition.Static;
+    no_box: bool = true;
     overflow_visible: bool = true;
     height_is_auto: bool = true;
     z_index: i32 = 0;
@@ -845,6 +846,7 @@ pub struct LayoutTree {
         const vh = _.viewport_height;
 
         box.position = style.position;
+        box.no_box = style.display.is_keyword;
         box.overflow_visible = style.overflow_visible;
         box.z_index = style.z_index;
         box.has_z_index = style.has_z_index;
@@ -5035,10 +5037,14 @@ pub struct LayoutTree {
                 lbox.creates_stacking_context = p.creates_stacking_context;
                 lbox.scroll_content_width = p.scroll_content_width;
                 lbox.scroll_content_height = p.scroll_content_height;
+                lbox.no_box = !p.has_box;
             }
             if (i < styles.len) {
                 const st = styles[i];
                 lbox.position = st.position;
+                if (st.display.is_keyword) {
+                    lbox.no_box = true;
+                }
                 lbox.overflow_visible = st.overflow_visible;
                 lbox.pointer_events_none = st.pointer_events_none;
                 lbox.has_sticky_top = (st.position == CssPosition.Sticky) && !st.top.is_auto && !st.top.is_none;

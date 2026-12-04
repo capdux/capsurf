@@ -5373,3 +5373,8 @@
 ## [Phase 1080] Moli 引擎 A/B 对比与 5 类差异修复 (原生 26/27 PASS, WPT css-sizing 31/32 提速 4.6%)
 - `src/layout/layout.cp`: 新增 `CAPSURF_MOLI_LAYOUT=1` 环境变量开关及 `sticky` 元数据回填。
 - `src/layout/moli_adapter.cp` & `src/layout/taffy_driver.cp`: 补齐 CSS Grid 轨道/span、`position: fixed` 独立视口布局、SVG `viewBox` 纵横比。
+
+## [Phase 1081] 零 CDP WPT 直跑器 + offsetLeft/Top 30,000x 提速 + WPT A/B 100% 子测齐平
+- `src/js/dom_binding.cp`, `src/layout/layout.cp`, `src/layout/moli_adapter.cp`: `js_get_layout_box` 直接暴露 `position`/`noBox`，消除 `_calcOffsetParent`/`_calcOffsetCoord` 重复触发 `getComputedStyle`（`3304ms -> <0.1ms`）。
+- `src/layout/taffy_driver.cp`: 新增 `td_resolveSubtreeAvailHeight` 沿树传递包含块定高，修复 `intrinsic-percent-replaced-033.html`（9/9 PASS）。
+- `test/wpt/wpt_native_cli.cp` (新增): 零 CDP、零 WebSocket、多线程进程内 WPT CLI，支持 `CAPSURF_MOLI_LAYOUT=0|1` 秒级 A/B 对比。

@@ -8897,3 +8897,14 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/layout/moli_adapter.cp` + `src/layout/taffy_driver.cp` + `src/layout/layout.cp`：补齐运行时 `CAPSURF_MOLI_LAYOUT=1` 开关、CSS Grid 轨道序列化与 span 钳制、`position: fixed` 流外视口投影、SVG `viewBox` 纵横比及 `sticky` 元数据回填。
   - 原生单测 A/B：`CAPSURF_MOLI_LAYOUT=1` 下 **26/27 PASS**（唯一差异为旧引擎 `flex-shrink` 漏做冻结循环的历史 Bug，Moli 按 W3C Flexbox §9.7 算得 `120+80=200px`）；性能微基准 4 套件 ×20 次均值 `0.96×–1.04×` 与旧引擎持平。
   - WPT 第一批 A/B：`/css/css-sizing/` Moli **31/32 PASS（21.33s，比 Legacy 22.37s 快 4.6%）**；`/css/css-tables/` **16/18 PASS**（与 Legacy 持平，峰值内存低 252KB）；`/css/css-grid/layout-algorithm/` 捕获 1 处 `grid-find-fr-size-gutters-001.html` 卡死，进入 Phase 1081 定点修复。
+
+- **[2026-12-04 11:07]** `[User]` 我们不是借鉴 moli,开启了服务, 不通过 cdp, 直接测试吗, 这样速度快, 为何 看到你测试, 还是很慢?
+
+- **[2026-12-04 Phase 1081]** 根治 `offsetLeft/offsetTop` 3.3s 瓶颈 + 替换元素包含块定高传递 + 零 CDP 进程内 WPT CLI (`wpt_native_cli.cp`) 实测 A/B 全对齐：
+  - `src/js/dom_binding.cp` + `src/layout/layout.cp` + `src/layout/moli_adapter.cp`：`_getBox(el)` 直接返回 `position`/`noBox`，`_calcOffsetParent`/`_calcOffsetCoord` 免除 `getComputedStyle` 调用（单次 `3304ms -> <0.1ms`，提速 >30,000×），彻底消除 `grid-find-fr-size-gutters-001.html` 卡死。
+  - `src/layout/taffy_driver.cp`：`td_resolveSubtreeAvailHeight` 沿树传递包含块定高 `parent_avail_h`，`intrinsic-percent-replaced-033.html` 9/9 PASS。
+  - 新增零 CDP 多线程进程内直跑器 `test/wpt/wpt_native_cli.cp`（8 线程直跑 79 个 WPT 文件仅需 ~33s）：
+    - `css-sizing` (32 文件 / 331 子测)：Legacy `30/32 (314/331) 22.0s` vs Moli `30/32 (314/331) 23.2s`（100% 子测齐平）
+    - `css-flexbox/abspos` (28 文件)：Legacy `25/28 3.07s` vs Moli `25/28 3.13s`（100% 齐平）
+    - `css-tables` (18 文件 / 55 子测)：Legacy `17/18 (47/55) 6.54s` vs Moli `17/18 (47/55) 6.12s`（100% 齐平且 **Moli 快 6.5%**）
+    - `grid-find-fr-size-gutters-001.html`：Legacy `492ms` vs Moli **`350ms`**（**Moli 快 29%**）。

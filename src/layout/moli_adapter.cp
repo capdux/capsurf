@@ -52,6 +52,7 @@ pub struct MoliProjectedBox {
     width: f32 = 0.0;
     height: f32 = 0.0;
     visible: bool = false;
+    has_box: bool = false;
     margin_top: f32 = 0.0;
     margin_right: f32 = 0.0;
     margin_bottom: f32 = 0.0;
@@ -694,6 +695,7 @@ pub fn computeMoliProjectedBoxes(
             width: rect.width,
             height: rect.height,
             visible: node.visible && rect.visible,
+            has_box: true,
             margin_top: node.margin.top,
             margin_right: node.margin.right,
             margin_bottom: node.margin.bottom,
