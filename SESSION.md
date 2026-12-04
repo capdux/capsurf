@@ -9201,3 +9201,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1135]** `/css/css-conditional/` **102/135 (+22)** + `/css/css-contain/` **68/69 (98.6%)** + `/css/css-syntax/` **14/24 (+3)**：
   - `src/css/cascade.cp`：重构 `@supports` 三态求值器（`True`/`False`/`Invalid`）、`selector()` 非宽容与命名空间前缀校验、`@media` 可选空白与嵌套规则递归展开、`container-type`/`name` 全局关键字重置（`cpc brief` 0 违例，`test_css_counters_and_list_style.cp` **6/6 PASS**）；`/css/css-conditional/` 从 `80/135` 跃升至 **102/135 PASS（75.6%，1,775/1,835 子测，+22/+24）**。
   - `src/js/shim/{selector,cssom}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`preprocessCssInput`（`\u0000 -> \uFFFD`）、选择器 EOF 自动闭合与 `@keyframes` `CSS.escape` 序列化（`test_js_dom.cp` **9/9 PASS**）；`/css/css-syntax/` 升至 **14/24 PASS（219/233）**、`/css/css-contain/` 升至 **68/69 PASS（98.6%，77/78）**。
+
+- **[2026-12-05 Phase 1136]** 纯 CP `@layer` + `revert`/`revert-layer` 级联引擎与容器单位（`css-cascade` **50/71 (+13)**, `css-conditional` **104/135 (+2)**）+ `/dom/collections/` **11/11 100% 全绿**：
+  - `src/css/cascade.cp`：实现完整 `@layer` 声明预扫描/DFS 层序/64 位权重打包（`packWeightLayered`）、`revert`/`revert-layer`/`revert-rule`/`all` 声明重放引擎与 `cqw`/`cqh`/`cqi`/`cqb`/`cqmin`/`cqmax` 容器查询单位（`cpc brief` 0 违例，`test_css_counters_and_list_style` **6/6 PASS**）。
+  - 零 CDP 16 线程验收：`/css/css-cascade/`（71 非超时）从 `37/71` 跃升至 **50/71 PASS（70.4%，181/214 子测，+13 文件）**；`/css/css-conditional/`（135 全量）升至 **104/135 PASS（77.0%，1,779/1,835 子测）**，`container-units-content-box.html` 全过。
+  - ReleaseFast 摸底：`/dom/collections/`（11 全量）**11/11 PASS (53/53, 100%, 804ms)**；`/css/css-images/`（22 非超时）**21/22 PASS (95.5%, 5.3s)**。

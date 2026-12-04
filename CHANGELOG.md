@@ -5604,3 +5604,7 @@
 ## [Phase 1135] css-conditional 102/135 (+22) + css-contain 68/69 (98.6%) + css-syntax 14/24 (+3)
 - `src/css/cascade.cp`: `@supports` 三态求值/`selector()` 校验/`@media` 空白与嵌套规则展开（`/css/css-conditional/` **102/135 (1,775/1,835, +22)**）。
 - `src/js/shim/{selector,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `\u0000 -> \uFFFD`、EOF 自动闭合与 `@keyframes` 转义（`/css/css-syntax/` **14/24**、`/css/css-contain/` **68/69 (98.6%)**）。
+
+## [Phase 1136] 纯 CP @layer / revert / 容器单位引擎 (css-cascade 50/71, conditional 104/135) + dom/collections 11/11
+- `src/css/cascade.cp`: `@layer` 层序/64位权重、`revert`/`revert-layer`/`revert-rule` 重放引擎与 `cqw`/`cqh`/`cqi`/`cqb` 单位（`/css/css-cascade/` **50/71 (+13)**、`/css/css-conditional/` **104/135**）。
+- ReleaseFast 摸底：`/dom/collections/` **11/11 (53/53, 100%)**、`/css/css-images/`（22 非超时）**21/22 (95.5%)**。
