@@ -2974,6 +2974,8 @@ function installElementExtensions(proto) {
   });
 
   proto.scrollTo = function (xOrOptions, y) {
+    const doc = this.ownerDocument;
+    if (!doc || !doc.defaultView) return;
     let targetX = this.scrollLeft;
     let targetY = this.scrollTop;
     if (typeof xOrOptions === "object" && xOrOptions !== null) {
@@ -2988,6 +2990,8 @@ function installElementExtensions(proto) {
   };
   proto.scroll = proto.scrollTo;
   proto.scrollBy = function (xOrOptions, y) {
+    const doc = this.ownerDocument;
+    if (!doc || !doc.defaultView) return;
     let dx = 0;
     let dy = 0;
     if (typeof xOrOptions === "object" && xOrOptions !== null) {

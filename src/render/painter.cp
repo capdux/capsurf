@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CornerShape, Visibility, BgGradientKind, BackgroundClip, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CornerShape, Visibility, BgGradientKind, BackgroundClip, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -69,6 +69,7 @@ pub struct ResolvedClipShape {
     rx: f32 = 0.0;
     ry: f32 = 0.0;
     fill_rule_evenodd: bool = false;
+    round_radius: f32 = 0.0;
     point_count: usize = 0;
     px: [32]f32 = [0.0; 32];
     py: [32]f32 = [0.0; 32];
@@ -76,6 +77,9 @@ pub struct ResolvedClipShape {
     fn contains(x: i32, y: i32): bool {
         const fx = @as(f32, @floatFromInt(x)) + 0.5;
         const fy = @as(f32, @floatFromInt(y)) + 0.5;
+        if (_.kind == ClipPathKind.Box) {
+            return fx >= _.cx && fx <= _.cx + _.rx && fy >= _.cy && fy <= _.cy + _.ry;
+        }
         if (_.kind == ClipPathKind.Circle || _.kind == ClipPathKind.Ellipse) {
             if (_.rx <= 0.0 || _.ry <= 0.0) return false;
             const dx = (fx - _.cx) / _.rx;
@@ -85,6 +89,28 @@ pub struct ResolvedClipShape {
         if (_.kind == ClipPathKind.Polygon) {
             const count = _.point_count;
             if (count < 3) return false;
+            if (_.round_radius > 0.0 && count == 4) {
+                const min_x = @min(@min(_.px[0], _.px[1]), @min(_.px[2], _.px[3]));
+                const max_x = @max(@max(_.px[0], _.px[1]), @max(_.px[2], _.px[3]));
+                const min_y = @min(@min(_.py[0], _.py[1]), @min(_.py[2], _.py[3]));
+                const max_y = @max(@max(_.py[0], _.py[1]), @max(_.py[2], _.py[3]));
+                const is_rect = ((_.px[0] == min_x || _.px[0] == max_x) && (_.py[0] == min_y || _.py[0] == max_y)) &&
+                    ((_.px[1] == min_x || _.px[1] == max_x) && (_.py[1] == min_y || _.py[1] == max_y)) &&
+                    ((_.px[2] == min_x || _.px[2] == max_x) && (_.py[2] == min_y || _.py[2] == max_y)) &&
+                    ((_.px[3] == min_x || _.px[3] == max_x) && (_.py[3] == min_y || _.py[3] == max_y));
+                if (is_rect) {
+                    const rw = max_x - min_x;
+                    const rh = max_y - min_y;
+                    if (rw <= 0.0 || rh <= 0.0) return false;
+                    const rr = @min(_.round_radius, @min(rw * 0.5, rh * 0.5));
+                    const rcx = min_x + rw * 0.5;
+                    const rcy = min_y + rh * 0.5;
+                    const dx = @abs(fx - rcx) - (rw * 0.5 - rr);
+                    const dy = @abs(fy - rcy) - (rh * 0.5 - rr);
+                    const out_dist = @sqrt(@max(dx, 0.0) * @max(dx, 0.0) + @max(dy, 0.0) * @max(dy, 0.0)) + @min(@max(dx, dy), 0.0) - rr;
+                    return out_dist <= 0.0;
+                }
+            }
             if (_.fill_rule_evenodd) {
                 let inside = false;
                 let i: usize = 0;
@@ -154,8 +180,63 @@ pub struct ResolvedClipShape {
             const out_dist = (len - 1.0) * len / g;
             return std.math.clamp(0.5 - out_dist, 0.0, 1.0);
         }
+        if (_.kind == ClipPathKind.Box) {
+            return if (fx >= _.cx && fx <= _.cx + _.rx && fy >= _.cy && fy <= _.cy + _.ry) 1.0 else 0.0;
+        }
+        if (_.kind == ClipPathKind.Polygon && _.round_radius > 0.0 && _.point_count == 4) {
+            const min_x = @min(@min(_.px[0], _.px[1]), @min(_.px[2], _.px[3]));
+            const max_x = @max(@max(_.px[0], _.px[1]), @max(_.px[2], _.px[3]));
+            const min_y = @min(@min(_.py[0], _.py[1]), @min(_.py[2], _.py[3]));
+            const max_y = @max(@max(_.py[0], _.py[1]), @max(_.py[2], _.py[3]));
+            const is_rect = ((_.px[0] == min_x || _.px[0] == max_x) && (_.py[0] == min_y || _.py[0] == max_y)) &&
+                ((_.px[1] == min_x || _.px[1] == max_x) && (_.py[1] == min_y || _.py[1] == max_y)) &&
+                ((_.px[2] == min_x || _.px[2] == max_x) && (_.py[2] == min_y || _.py[2] == max_y)) &&
+                ((_.px[3] == min_x || _.px[3] == max_x) && (_.py[3] == min_y || _.py[3] == max_y));
+            if (is_rect) {
+                const rw = max_x - min_x;
+                const rh = max_y - min_y;
+                if (rw <= 0.0 || rh <= 0.0) return 0.0;
+                const rr = @min(_.round_radius, @min(rw * 0.5, rh * 0.5));
+                const rcx = min_x + rw * 0.5;
+                const rcy = min_y + rh * 0.5;
+                const dx = @abs(fx - rcx) - (rw * 0.5 - rr);
+                const dy = @abs(fy - rcy) - (rh * 0.5 - rr);
+                const out_dist = @sqrt(@max(dx, 0.0) * @max(dx, 0.0) + @max(dy, 0.0) * @max(dy, 0.0)) + @min(@max(dx, dy), 0.0) - rr;
+                return std.math.clamp(0.5 - out_dist, 0.0, 1.0);
+            }
+        }
         return if (_.contains(x, y)) 1.0 else 0.0;
     }
+}
+
+fn resolveClipRefBoxRect(
+    ref_box: ClipRefBox,
+    r: Rect,
+    style: *const ComputedStyle,
+    paint_style: ResolvedPaintStyle,
+    vw: f32,
+    vh: f32,
+): Rect {
+    if (ref_box == ClipRefBox.PaddingBox) {
+        return computeNodePaddingRect(r, paint_style);
+    }
+    if (ref_box == ClipRefBox.ContentBox) {
+        return computeNodeContentRect(r, style, paint_style, vw, vh);
+    }
+    if (ref_box == ClipRefBox.MarginBox) {
+        const ml = style.margin_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
+        const mr = style.margin_right.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
+        const mt = style.margin_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
+        const mb = style.margin_bottom.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
+        return Rect {
+            x: r.x - ml,
+            y: r.y - mt,
+            width: @max(0.0, r.width + ml + mr),
+            height: @max(0.0, r.height + mt + mb),
+            visible: r.visible,
+        };
+    }
+    return r;
 }
 
 fn resolveClipShape(cp: ClipPath, r: Rect, font_size_px: f32, vw: f32, vh: f32): ResolvedClipShape {
@@ -163,7 +244,12 @@ fn resolveClipShape(cp: ClipPath, r: Rect, font_size_px: f32, vw: f32, vh: f32):
         kind: cp.kind,
         fill_rule_evenodd: cp.fill_rule_evenodd,
     };
-    if (cp.kind == ClipPathKind.Circle) {
+    if (cp.kind == ClipPathKind.Box) {
+        out.cx = r.x;
+        out.cy = r.y;
+        out.rx = r.width;
+        out.ry = r.height;
+    } else if (cp.kind == ClipPathKind.Circle) {
         const lcx = cp.cx.resolvePx(r.width, font_size_px, 16.0, vw, vh);
         const lcy = cp.cy.resolvePx(r.height, font_size_px, 16.0, vw, vh);
         out.cx = r.x + lcx;
@@ -177,6 +263,18 @@ fn resolveClipShape(cp: ClipPath, r: Rect, font_size_px: f32, vw: f32, vh: f32):
             rad = @min(@min(dx_l, dx_r), @min(dy_t, dy_b));
         } else if (cp.rx.kind == ClipRadiusKind.FarthestSide) {
             rad = @max(@max(dx_l, dx_r), @max(dy_t, dy_b));
+        } else if (cp.rx.kind == ClipRadiusKind.ClosestCorner) {
+            const d_tl = @sqrt(dx_l * dx_l + dy_t * dy_t);
+            const d_tr = @sqrt(dx_r * dx_r + dy_t * dy_t);
+            const d_bl = @sqrt(dx_l * dx_l + dy_b * dy_b);
+            const d_br = @sqrt(dx_r * dx_r + dy_b * dy_b);
+            rad = @min(@min(d_tl, d_tr), @min(d_bl, d_br));
+        } else if (cp.rx.kind == ClipRadiusKind.FarthestCorner) {
+            const d_tl = @sqrt(dx_l * dx_l + dy_t * dy_t);
+            const d_tr = @sqrt(dx_r * dx_r + dy_t * dy_t);
+            const d_bl = @sqrt(dx_l * dx_l + dy_b * dy_b);
+            const d_br = @sqrt(dx_r * dx_r + dy_b * dy_b);
+            rad = @max(@max(d_tl, d_tr), @max(d_bl, d_br));
         } else {
             const diag_ref = @sqrt(r.width * r.width + r.height * r.height) / @sqrt(@as(f32, 2.0));
             rad = @max(0.0, cp.rx.value.resolvePx(diag_ref, font_size_px, 16.0, vw, vh));
@@ -192,10 +290,20 @@ fn resolveClipShape(cp: ClipPath, r: Rect, font_size_px: f32, vw: f32, vh: f32):
         const dx_r = @abs(r.width - lcx);
         const dy_t = @abs(lcy);
         const dy_b = @abs(r.height - lcy);
+        const d_tl = @sqrt(dx_l * dx_l + dy_t * dy_t);
+        const d_tr = @sqrt(dx_r * dx_r + dy_t * dy_t);
+        const d_bl = @sqrt(dx_l * dx_l + dy_b * dy_b);
+        const d_br = @sqrt(dx_r * dx_r + dy_b * dy_b);
+        const min_corner = @min(@min(d_tl, d_tr), @min(d_bl, d_br));
+        const max_corner = @max(@max(d_tl, d_tr), @max(d_bl, d_br));
         if (cp.rx.kind == ClipRadiusKind.ClosestSide) {
             out.rx = @min(dx_l, dx_r);
         } else if (cp.rx.kind == ClipRadiusKind.FarthestSide) {
             out.rx = @max(dx_l, dx_r);
+        } else if (cp.rx.kind == ClipRadiusKind.ClosestCorner) {
+            out.rx = min_corner;
+        } else if (cp.rx.kind == ClipRadiusKind.FarthestCorner) {
+            out.rx = max_corner;
         } else {
             out.rx = @max(0.0, cp.rx.value.resolvePx(r.width, font_size_px, 16.0, vw, vh));
         }
@@ -203,12 +311,17 @@ fn resolveClipShape(cp: ClipPath, r: Rect, font_size_px: f32, vw: f32, vh: f32):
             out.ry = @min(dy_t, dy_b);
         } else if (cp.ry.kind == ClipRadiusKind.FarthestSide) {
             out.ry = @max(dy_t, dy_b);
+        } else if (cp.ry.kind == ClipRadiusKind.ClosestCorner) {
+            out.ry = min_corner;
+        } else if (cp.ry.kind == ClipRadiusKind.FarthestCorner) {
+            out.ry = max_corner;
         } else {
             out.ry = @max(0.0, cp.ry.value.resolvePx(r.height, font_size_px, 16.0, vw, vh));
         }
     } else if (cp.kind == ClipPathKind.Polygon) {
         const cnt = @min(@as(usize, cp.point_count), 32);
         out.point_count = cnt;
+        out.round_radius = @max(0.0, cp.round_radius.resolvePx(@min(r.width, r.height), font_size_px, 16.0, vw, vh));
         let i: usize = 0;
         while (i < cnt) : (i += 1) {
             out.px[i] = r.x + cp.points[i].x.resolvePx(r.width, font_size_px, 16.0, vw, vh);
@@ -497,6 +610,79 @@ fn scaleCornerRadii(rw: f32, rh: f32, r_tl: *f32, r_tr: *f32, r_br: *f32, r_bl: 
     }
 }
 
+fn scaleCornerRadiiElliptical(
+    rw: f32,
+    rh: f32,
+    rx_tl: *f32,
+    rx_tr: *f32,
+    rx_br: *f32,
+    rx_bl: *f32,
+    ry_tl: *f32,
+    ry_tr: *f32,
+    ry_br: *f32,
+    ry_bl: *f32,
+) {
+    let f: f32 = 1.0;
+    const sum_t = rx_tl.* + rx_tr.*;
+    if (sum_t > rw && sum_t > 0.0) f = @min(f, rw / sum_t);
+    const sum_b = rx_bl.* + rx_br.*;
+    if (sum_b > rw && sum_b > 0.0) f = @min(f, rw / sum_b);
+    const sum_l = ry_tl.* + ry_bl.*;
+    if (sum_l > rh && sum_l > 0.0) f = @min(f, rh / sum_l);
+    const sum_r = ry_tr.* + ry_br.*;
+    if (sum_r > rh && sum_r > 0.0) f = @min(f, rh / sum_r);
+    if (f < 1.0) {
+        rx_tl.* *= f;
+        rx_tr.* *= f;
+        rx_br.* *= f;
+        rx_bl.* *= f;
+        ry_tl.* *= f;
+        ry_tr.* *= f;
+        ry_br.* *= f;
+        ry_bl.* *= f;
+    }
+}
+
+fn ellipticalCornerCoverage(cx: f32, cy: f32, rx_c: f32, ry_c: f32): f32 {
+    if (rx_c <= 0.0 || ry_c <= 0.0 || cx >= rx_c || cy >= ry_c) return 1.0;
+    const ux = rx_c - cx;
+    const uy = ry_c - cy;
+    const nx = ux / rx_c;
+    const ny = uy / ry_c;
+    const len = @sqrt(nx * nx + ny * ny);
+    if (len <= 0.0) return 1.0;
+    const gx = nx / rx_c;
+    const gy = ny / ry_c;
+    const g = @sqrt(gx * gx + gy * gy);
+    if (g <= 0.0) return 1.0;
+    const out_dist = (len - 1.0) * len / g;
+    return std.math.clamp(0.5 - out_dist, 0.0, 1.0);
+}
+
+fn ellipticalOuterCoverage(
+    px: f32,
+    py: f32,
+    rx: f32,
+    ry: f32,
+    rw: f32,
+    rh: f32,
+    rx_tl: f32,
+    rx_tr: f32,
+    rx_br: f32,
+    rx_bl: f32,
+    ry_tl: f32,
+    ry_tr: f32,
+    ry_br: f32,
+    ry_bl: f32,
+): f32 {
+    if (px < rx || px > rx + rw || py < ry || py > ry + rh) return 0.0;
+    let cov = ellipticalCornerCoverage(px - rx, py - ry, rx_tl, ry_tl);
+    cov = @min(cov, ellipticalCornerCoverage((rx + rw) - px, py - ry, rx_tr, ry_tr));
+    cov = @min(cov, ellipticalCornerCoverage((rx + rw) - px, (ry + rh) - py, rx_br, ry_br));
+    cov = @min(cov, ellipticalCornerCoverage(px - rx, (ry + rh) - py, rx_bl, ry_bl));
+    return cov;
+}
+
 pub struct Canvas {
     width: u32;
     height: u32;
@@ -704,7 +890,20 @@ pub struct Canvas {
         let r_tr = if (has_per_corner_r) style.border_tr_radius else style.border_radius;
         let r_br = if (has_per_corner_r) style.border_br_radius else style.border_radius;
         let r_bl = if (has_per_corner_r) style.border_bl_radius else style.border_radius;
-        scaleCornerRadii(rect.width, rect.height, &r_tl, &r_tr, &r_br, &r_bl);
+        let ry_tl = if (style.has_elliptical_border_radius) style.border_tl_radius_y else r_tl;
+        let ry_tr = if (style.has_elliptical_border_radius) style.border_tr_radius_y else r_tr;
+        let ry_br = if (style.has_elliptical_border_radius) style.border_br_radius_y else r_br;
+        let ry_bl = if (style.has_elliptical_border_radius) style.border_bl_radius_y else r_bl;
+        const has_elliptical_r = (ry_tl != r_tl || ry_tr != r_tr || ry_br != r_br || ry_bl != r_bl);
+        if (has_elliptical_r) {
+            scaleCornerRadiiElliptical(rect.width, rect.height, &r_tl, &r_tr, &r_br, &r_bl, &ry_tl, &ry_tr, &ry_br, &ry_bl);
+        } else {
+            scaleCornerRadii(rect.width, rect.height, &r_tl, &r_tr, &r_br, &r_bl);
+            ry_tl = r_tl;
+            ry_tr = r_tr;
+            ry_br = r_br;
+            ry_bl = r_bl;
+        }
 
         const has_custom_shape = (style.corner_shape_tl != CornerShape.Round ||
             style.corner_shape_tr != CornerShape.Round ||
@@ -731,6 +930,37 @@ pub struct Canvas {
         const bg_y0 = rect.y + (if (bg_clip_pad) bt else 0.0) + (if (bg_clip_content) style.padding_top else 0.0);
         const bg_x1 = rect.x + rect.width - (if (bg_clip_pad) br else 0.0) - (if (bg_clip_content) style.padding_right else 0.0);
         const bg_y1 = rect.y + rect.height - (if (bg_clip_pad) bb else 0.0) - (if (bg_clip_content) style.padding_bottom else 0.0);
+
+        if (has_elliptical_r && !has_custom_shape && !has_any_border) {
+            let py = y0;
+            while (py < y1) : (py += 1) {
+                const py_f = @as(f32, @floatFromInt(py)) + 0.5;
+                let px = x0;
+                while (px < x1) : (px += 1) {
+                    const px_f = @as(f32, @floatFromInt(px)) + 0.5;
+                    const edge_cov = ellipticalOuterCoverage(px_f, py_f, rect.x, rect.y, rect.width, rect.height, r_tl, r_tr, r_br, r_bl, ry_tl, ry_tr, ry_br, ry_bl);
+                    if (edge_cov <= 0.0) continue;
+                    if (!bg_clip_text && (!bg_clip_pad || (px_f >= bg_x0 && px_f < bg_x1 && py_f >= bg_y0 && py_f < bg_y1))) {
+                        const base_c = if (has_conic)
+                            style.conic_gradient.sampleAt(rect.x, rect.y, rect.width, rect.height, px_f, py_f)
+                        else
+                            style.bg_color;
+                        if (base_c.a > 0) {
+                            const blended_a = @as(u8, @intFromFloat(@as(f32, @floatFromInt(base_c.a)) * edge_cov));
+                            if (blended_a > 0) _.blendPixel(px, py, CssColor.rgba(base_c.r, base_c.g, base_c.b, blended_a));
+                        }
+                        if (has_bg_grad) {
+                            const gc = style.bg_gradient.sampleAt(rect.x, rect.y, rect.width, rect.height, px_f, py_f);
+                            if (gc.a > 0) {
+                                const blended_a = @as(u8, @intFromFloat(@as(f32, @floatFromInt(gc.a)) * edge_cov));
+                                if (blended_a > 0) _.blendPixel(px, py, CssColor.rgba(gc.r, gc.g, gc.b, blended_a));
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
 
         if (has_custom_shape || non_uniform_r || non_uniform_b) {
             const pad_cx = rect.x + bl + @max(0.0, rect.width - bl - br) * 0.5;
@@ -3517,14 +3747,15 @@ fn paintNodeRecursive(
     let active_clip = box_outer_clip;
     if (node.node_type == NodeType.Element && style.clip_path_inset.has_clip) {
         const cp = style.clip_path_inset;
-        const t_px = cp.top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
-        const r_px = cp.right.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
-        const b_px = cp.bottom.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
-        const l_px = cp.left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
-        const cx0 = @as(i32, @intFromFloat(@round(r.x + l_px)));
-        const cy0 = @as(i32, @intFromFloat(@round(r.y + t_px)));
-        const cx1 = @as(i32, @intFromFloat(@round(r.x + r.width - r_px)));
-        const cy1 = @as(i32, @intFromFloat(@round(r.y + r.height - b_px)));
+        const ref_r = resolveClipRefBoxRect(cp.ref_box, r, style, paint_style, vw, vh);
+        const t_px = cp.top.resolvePx(ref_r.height, style.font_size_px, 16.0, vw, vh);
+        const r_px = cp.right.resolvePx(ref_r.width, style.font_size_px, 16.0, vw, vh);
+        const b_px = cp.bottom.resolvePx(ref_r.height, style.font_size_px, 16.0, vw, vh);
+        const l_px = cp.left.resolvePx(ref_r.width, style.font_size_px, 16.0, vw, vh);
+        const cx0 = @as(i32, @intFromFloat(@round(ref_r.x + l_px)));
+        const cy0 = @as(i32, @intFromFloat(@round(ref_r.y + t_px)));
+        const cx1 = @as(i32, @intFromFloat(@round(ref_r.x + ref_r.width - r_px)));
+        const cy1 = @as(i32, @intFromFloat(@round(ref_r.y + ref_r.height - b_px)));
         const cp_rect = ClipRect{ x0: cx0, y0: cy0, x1: cx1, y1: cy1 };
         if (cc := active_clip) {
             active_clip = cc.intersect(cp_rect);
@@ -3536,7 +3767,8 @@ fn paintNodeRecursive(
     let pushed_clip_shape = false;
     defer if (pushed_clip_shape) canvas.popClipShape();
     if (node.node_type == NodeType.Element && style.clip_path.kind != ClipPathKind.None) {
-        const resolved_shape = resolveClipShape(style.clip_path, r, style.font_size_px, vw, vh);
+        const ref_r = resolveClipRefBoxRect(style.clip_path.ref_box, r, style, paint_style, vw, vh);
+        const resolved_shape = resolveClipShape(style.clip_path, ref_r, style.font_size_px, vw, vh);
         canvas.pushClipShape(resolved_shape);
         pushed_clip_shape = true;
     }

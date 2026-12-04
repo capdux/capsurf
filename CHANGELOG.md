@@ -5468,3 +5468,7 @@
 ## [Phase 1101] clip-path SDF 抗锯齿 & 命中裁剪 (clip-path 32/58, +14 PASS) + 选择器/screen 只读
 - `src/render/painter.cp`, `src/js/dom_binding.cp`: `circle/ellipse` SDF 抗锯齿覆盖率 + `elementFromPoint` `clip-path` 命中裁剪，`/css/css-masking/clip-path/` `18/58 -> 32/58`（0.96s）。
 - `src/js/shim/{selector,element/element,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `[att|=val]`、`:valid/:invalid` 与 `window.screen` 只读，`Element-closest` 等 5/6 PASS（76/77 子测）。
+
+## [Phase 1102] border-radius 椭圆双半径 + clip-path 参考框 (clip-path 45/58 PASS) + html/dom 摸底
+- `src/css/cascade.cp`, `src/render/painter.cp`: 支持 `border-radius` 椭圆双半径、`<geometry-box>`、`closest/farthest-corner` 与 `polygon(round ...)`，`/css/css-masking/clip-path/` `32/58 -> 45/58 PASS`（1.25s）。
+- `src/js/shim/element/element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 无 browsing context `scroll/scrollTo/scrollBy` 隔离。
