@@ -507,6 +507,84 @@
     return out;
   }
 
+  function parseGridTemplateAreasRows(str) {
+    const s = String(str || "").trim();
+    if (!s) return null;
+    if (s.toLowerCase() === "none") return [];
+    const strToks = [];
+    let idx = 0;
+    while (idx < s.length) {
+      while (idx < s.length && /\s/.test(s[idx])) idx++;
+      if (idx >= s.length) break;
+      const q = s[idx];
+      if (q !== '"' && q !== "'") return null;
+      idx++;
+      let inner = "";
+      let closed = false;
+      while (idx < s.length) {
+        const ch = s[idx++];
+        if (ch === "\\" && idx < s.length) { inner += s[idx++]; continue; }
+        if (ch === q) { closed = true; break; }
+        inner += ch;
+      }
+      if (!closed) return null;
+      strToks.push(inner);
+    }
+    if (strToks.length === 0) return null;
+    const rows = [];
+    let cols = -1;
+    const areas = new Map();
+    for (let r = 0; r < strToks.length; r++) {
+      const inner = strToks[r];
+      const cells = [];
+      let ci = 0;
+      while (ci < inner.length) {
+        while (ci < inner.length && /\s/.test(inner[ci])) ci++;
+        if (ci >= inner.length) break;
+        if (inner[ci] === ".") {
+          while (ci < inner.length && inner[ci] === ".") ci++;
+          cells.push(".");
+        } else if (/[0-9a-zA-Z_\-\u0080-\uffff]/.test(inner[ci])) {
+          let name = "";
+          while (ci < inner.length && /[0-9a-zA-Z_\-\u0080-\uffff]/.test(inner[ci])) {
+            name += inner[ci++];
+          }
+          cells.push(name);
+        } else {
+          return null;
+        }
+      }
+      if (cells.length === 0) return null;
+      if (cols === -1) cols = cells.length;
+      else if (cells.length !== cols) return null;
+      for (let c = 0; c < cells.length; c++) {
+        const cell = cells[c];
+        if (cell === ".") continue;
+        let info = areas.get(cell);
+        if (!info) {
+          info = { minR: r, maxR: r, minC: c, maxC: c, count: 1 };
+          areas.set(cell, info);
+        } else {
+          if (r < info.minR) info.minR = r;
+          if (r > info.maxR) info.maxR = r;
+          if (c < info.minC) info.minC = c;
+          if (c > info.maxC) info.maxC = c;
+          info.count++;
+        }
+      }
+      rows.push(cells);
+    }
+    for (const [name, info] of areas.entries()) {
+      if ((info.maxR - info.minR + 1) * (info.maxC - info.minC + 1) !== info.count) return null;
+      for (let rr = info.minR; rr <= info.maxR; rr++) {
+        for (let cc = info.minC; cc <= info.maxC; cc++) {
+          if (rows[rr][cc] !== name) return null;
+        }
+      }
+    }
+    return rows;
+  }
+
   function splitCssTokens(s) {
     const out = [];
     let cur = "";
@@ -1779,8 +1857,8 @@
             const rt = repBody[j];
             if (isLineNames(rt)) { if (repPrevLine) return false; repPrevLine = true; continue; }
             repPrevLine = false;
-            if (isAuto ? (!isTrackSize(rt) || /^-?(?:\d+\.?\d*|\.\d+)fr$/i.test(rt)) : !isTrackSize(rt)) return false;
-            if (/^-?(?:\d+\.?\d*|\.\d+)fr$/i.test(rt)) hasNonFixed = true;
+          if (isAuto ? !isFixedSize(rt) : !isTrackSize(rt)) return false;
+          if (!isFixedSize(rt)) hasNonFixed = true;
             repTracks++;
           }
           if (repTracks === 0) return false;
@@ -1789,7 +1867,7 @@
         }
         if (/^(?:var|env)\(/i.test(t)) { trackCount++; continue; }
         if (!isTrackSize(t)) return false;
-        if (/^-?(?:\d+\.?\d*|\.\d+)fr$/i.test(t)) hasNonFixed = true;
+        if (!isFixedSize(t)) hasNonFixed = true;
         trackCount++;
       }
       if (trackCount === 0) return false;
@@ -2424,16 +2502,18 @@
       return true;
     }
     if (prop === "flex-grow" || prop === "flex-shrink") {
+      const toks = splitCssTokens(vLower);
+      if (toks.length !== 1) return false;
+      const t = toks[0];
+      if (!/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) {
+        if (!/^[+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(t)) return false;
+        if (Number(t) < 0) return false;
+      }
       if (vLower.indexOf("sign(") === -1 && vLower.indexOf("sibling-") === -1 &&
           typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_flex_number === "function") {
         return globalThis.__capsurf_is_valid_css_flex_number(vLower);
       }
-      const toks = splitCssTokens(vLower);
-      if (toks.length !== 1) return false;
-      const t = toks[0];
-      if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
-      if (!/^[+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(t)) return false;
-      return Number(t) >= 0;
+      return true;
     }
     if (prop === "order") {
       if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_order === "function") {
@@ -4326,23 +4406,7 @@
       return true;
     }
     if (prop === "grid-template-areas") {
-      const toks = splitCssTokens(trimmed);
-      if (toks.length === 1 && toks[0].toLowerCase() === "none") return true;
-      if (toks.length < 1) return false;
-      let cols = -1;
-      for (let i = 0; i < toks.length; i++) {
-        const t = toks[i];
-        if (!(/^"[^"]*"$/.test(t) || /^'[^']*'$/.test(t))) return false;
-        const inner = t.slice(1, -1).trim();
-        if (!inner) return false;
-        const cells = inner.split(/\s+/);
-        for (let c = 0; c < cells.length; c++) {
-          if (!/^(?:\.+|[0-9a-zA-Z_\-\u0080-\uffff]+)$/.test(cells[c])) return false;
-        }
-        if (cols === -1) cols = cells.length;
-        else if (cells.length !== cols) return false;
-      }
-      return true;
+      return parseGridTemplateAreasRows(trimmed) !== null;
     }
     function isValidSymbolsFn(tok) {
       const m = /^symbols\((.*)\)$/i.exec(tok);
@@ -6811,12 +6875,9 @@
     }
     if (key === "grid-template-areas") {
       if (s.toLowerCase() === "none") return "none";
-      const toks = splitCssTokens(s);
-      return toks.map((t) => {
-        const inner = t.slice(1, -1).trim();
-        const cells = inner.split(/\s+/).map((c) => (/^\.+$/.test(c) ? "." : c));
-        return '"' + cells.join(" ") + '"';
-      }).join(" ");
+      const rows = parseGridTemplateAreasRows(s);
+      if (!rows || rows.length === 0) return "none";
+      return rows.map((cells) => '"' + cells.join(" ") + '"').join(" ");
     }
     if (key === "grid-template-columns" || key === "grid-template-rows") {
       if (s.includes("[]") || /\[\s+\]/.test(s)) {

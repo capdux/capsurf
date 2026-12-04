@@ -197,6 +197,16 @@ fn main() {
             "      assert_less_than_equal(3, 3);\n" ++
             "      assert_object_equals({ x: 1, y: { z: 2 } }, { x: 1, y: { z: 2 } });\n" ++
             "      assert_class_string([], 'Array');\n" ++
+            "      var roObj = {};\n" ++
+            "      Object.defineProperty(roObj, 'x', { value: 123, writable: false });\n" ++
+            "      Object.defineProperty(roObj, 'g', { get: function() { return 456; } });\n" ++
+            "      var rwObj = { y: 789 };\n" ++
+            "      assert_readonly(roObj, 'x', 'non-writable data property');\n" ++
+            "      assert_readonly(roObj, 'g', 'getter-only accessor property');\n" ++
+            "      assert_throws_js(Error, function() { assert_readonly(rwObj, 'y', 'writable property'); });\n" ++
+            "      assert_equals(rwObj.y, 789, 'writable property restored after assert_readonly failure');\n" ++
+            "      assert_inherits(roObj, 'toString', 'inherited property');\n" ++
+            "      assert_any(assert_equals, 'a', ['b', 'a'], 'assert_any matches second');\n" ++
             "      assert_equals(format_value(-0), '-0');\n" ++
             "      assert_equals(format_value([1, 'a']), '[1, \"a\"]');\n" ++
             "      assert_throws_js(Error, function() { assert_unreached('boom'); });\n" ++

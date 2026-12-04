@@ -5718,6 +5718,84 @@
       return out;
     }
 
+    function parseGridTemplateAreasRows(str) {
+      const s = String(str || "").trim();
+      if (!s) return null;
+      if (s.toLowerCase() === "none") return [];
+      const strToks = [];
+      let idx = 0;
+      while (idx < s.length) {
+        while (idx < s.length && /\s/.test(s[idx])) idx++;
+        if (idx >= s.length) break;
+        const q = s[idx];
+        if (q !== '"' && q !== "'") return null;
+        idx++;
+        let inner = "";
+        let closed = false;
+        while (idx < s.length) {
+          const ch = s[idx++];
+          if (ch === "\\" && idx < s.length) { inner += s[idx++]; continue; }
+          if (ch === q) { closed = true; break; }
+          inner += ch;
+        }
+        if (!closed) return null;
+        strToks.push(inner);
+      }
+      if (strToks.length === 0) return null;
+      const rows = [];
+      let cols = -1;
+      const areas = new Map();
+      for (let r = 0; r < strToks.length; r++) {
+        const inner = strToks[r];
+        const cells = [];
+        let ci = 0;
+        while (ci < inner.length) {
+          while (ci < inner.length && /\s/.test(inner[ci])) ci++;
+          if (ci >= inner.length) break;
+          if (inner[ci] === ".") {
+            while (ci < inner.length && inner[ci] === ".") ci++;
+            cells.push(".");
+          } else if (/[0-9a-zA-Z_\-\u0080-\uffff]/.test(inner[ci])) {
+            let name = "";
+            while (ci < inner.length && /[0-9a-zA-Z_\-\u0080-\uffff]/.test(inner[ci])) {
+              name += inner[ci++];
+            }
+            cells.push(name);
+          } else {
+            return null;
+          }
+        }
+        if (cells.length === 0) return null;
+        if (cols === -1) cols = cells.length;
+        else if (cells.length !== cols) return null;
+        for (let c = 0; c < cells.length; c++) {
+          const cell = cells[c];
+          if (cell === ".") continue;
+          let info = areas.get(cell);
+          if (!info) {
+            info = { minR: r, maxR: r, minC: c, maxC: c, count: 1 };
+            areas.set(cell, info);
+          } else {
+            if (r < info.minR) info.minR = r;
+            if (r > info.maxR) info.maxR = r;
+            if (c < info.minC) info.minC = c;
+            if (c > info.maxC) info.maxC = c;
+            info.count++;
+          }
+        }
+        rows.push(cells);
+      }
+      for (const [name, info] of areas.entries()) {
+        if ((info.maxR - info.minR + 1) * (info.maxC - info.minC + 1) !== info.count) return null;
+        for (let rr = info.minR; rr <= info.maxR; rr++) {
+          for (let cc = info.minC; cc <= info.maxC; cc++) {
+            if (rows[rr][cc] !== name) return null;
+          }
+        }
+      }
+      return rows;
+    }
+
     function splitCssTokens(s) {
       const out = [];
       let cur = "";
@@ -6990,8 +7068,8 @@
               const rt = repBody[j];
               if (isLineNames(rt)) { if (repPrevLine) return false; repPrevLine = true; continue; }
               repPrevLine = false;
-              if (isAuto ? (!isTrackSize(rt) || /^-?(?:\d+\.?\d*|\.\d+)fr$/i.test(rt)) : !isTrackSize(rt)) return false;
-              if (/^-?(?:\d+\.?\d*|\.\d+)fr$/i.test(rt)) hasNonFixed = true;
+            if (isAuto ? !isFixedSize(rt) : !isTrackSize(rt)) return false;
+            if (!isFixedSize(rt)) hasNonFixed = true;
               repTracks++;
             }
             if (repTracks === 0) return false;
@@ -7000,7 +7078,7 @@
           }
           if (/^(?:var|env)\(/i.test(t)) { trackCount++; continue; }
           if (!isTrackSize(t)) return false;
-          if (/^-?(?:\d+\.?\d*|\.\d+)fr$/i.test(t)) hasNonFixed = true;
+          if (!isFixedSize(t)) hasNonFixed = true;
           trackCount++;
         }
         if (trackCount === 0) return false;
@@ -7635,16 +7713,18 @@
         return true;
       }
       if (prop === "flex-grow" || prop === "flex-shrink") {
+        const toks = splitCssTokens(vLower);
+        if (toks.length !== 1) return false;
+        const t = toks[0];
+        if (!/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) {
+          if (!/^[+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(t)) return false;
+          if (Number(t) < 0) return false;
+        }
         if (vLower.indexOf("sign(") === -1 && vLower.indexOf("sibling-") === -1 &&
             typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_flex_number === "function") {
           return globalThis.__capsurf_is_valid_css_flex_number(vLower);
         }
-        const toks = splitCssTokens(vLower);
-        if (toks.length !== 1) return false;
-        const t = toks[0];
-        if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
-        if (!/^[+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(t)) return false;
-        return Number(t) >= 0;
+        return true;
       }
       if (prop === "order") {
         if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_order === "function") {
@@ -9537,23 +9617,7 @@
         return true;
       }
       if (prop === "grid-template-areas") {
-        const toks = splitCssTokens(trimmed);
-        if (toks.length === 1 && toks[0].toLowerCase() === "none") return true;
-        if (toks.length < 1) return false;
-        let cols = -1;
-        for (let i = 0; i < toks.length; i++) {
-          const t = toks[i];
-          if (!(/^"[^"]*"$/.test(t) || /^'[^']*'$/.test(t))) return false;
-          const inner = t.slice(1, -1).trim();
-          if (!inner) return false;
-          const cells = inner.split(/\s+/);
-          for (let c = 0; c < cells.length; c++) {
-            if (!/^(?:\.+|[0-9a-zA-Z_\-\u0080-\uffff]+)$/.test(cells[c])) return false;
-          }
-          if (cols === -1) cols = cells.length;
-          else if (cells.length !== cols) return false;
-        }
-        return true;
+        return parseGridTemplateAreasRows(trimmed) !== null;
       }
       function isValidSymbolsFn(tok) {
         const m = /^symbols\((.*)\)$/i.exec(tok);
@@ -12022,12 +12086,9 @@
       }
       if (key === "grid-template-areas") {
         if (s.toLowerCase() === "none") return "none";
-        const toks = splitCssTokens(s);
-        return toks.map((t) => {
-          const inner = t.slice(1, -1).trim();
-          const cells = inner.split(/\s+/).map((c) => (/^\.+$/.test(c) ? "." : c));
-          return '"' + cells.join(" ") + '"';
-        }).join(" ");
+        const rows = parseGridTemplateAreasRows(s);
+        if (!rows || rows.length === 0) return "none";
+        return rows.map((cells) => '"' + cells.join(" ") + '"').join(" ");
       }
       if (key === "grid-template-columns" || key === "grid-template-rows") {
         if (s.includes("[]") || /\[\s+\]/.test(s)) {
@@ -65056,7 +65117,7 @@
           }
         }
       }
-      const valCheckProps = ["text-transform", "text-combine-upright", "text-orientation", "writing-mode", "align-items", "align-self", "flex-direction", "flex-grow", "flex-shrink", "flex-basis", "flex-wrap", "order", "column-gap", "row-gap", "gap", "grid-column-gap", "grid-row-gap", "grid-gap", "shape-outside", "clip-path"];
+      const valCheckProps = ["text-transform", "text-combine-upright", "text-orientation", "writing-mode", "align-items", "align-self", "flex-direction", "flex-grow", "flex-shrink", "flex-basis", "flex-wrap", "order", "column-gap", "row-gap", "gap", "grid-column-gap", "grid-row-gap", "grid-gap", "grid-template-areas", "grid-template-columns", "grid-template-rows", "shape-outside", "clip-path"];
       const preOwn = new Map();
       for (let vi = 0; vi < valCheckProps.length; vi++) {
         const vp = valCheckProps[vi];
@@ -65167,7 +65228,7 @@
 
       if (computedMap.has("grid-template-areas") && typeof globalThis.__capsurf_normalizeCssValue === "function") {
         const gta = computedMap.get("grid-template-areas");
-        if (gta && gta.indexOf("'") !== -1) {
+        if (gta) {
           computedMap.set("grid-template-areas", globalThis.__capsurf_normalizeCssValue("grid-template-areas", gta));
         }
       }
@@ -69958,6 +70019,14 @@
         const dispG = (computedMap.get("display") || "block").toLowerCase();
         const isGrid = dispG === "grid" || dispG === "inline-grid";
         const fsG = evalCssLengthExpr(computedMap.get("font-size") || "16px", 16, 16) || 16;
+        const firstChild = (element && element.children && element.children.length > 0) ? element.children[0] : null;
+        const hasChild = Boolean(firstChild);
+        let childMap = null;
+        let childFs = fsG;
+        if (isGrid && firstChild) {
+          childMap = collectRawComputedMap(firstChild, "");
+          childFs = evalCssLengthExpr(childMap.get("font-size") || "16px", fsG, fsG) || fsG;
+        }
         const tokGridComp = (str) => {
           const out = [];
           let c = "", p = 0, b = 0;
@@ -69971,50 +70040,149 @@
           if (c) out.push(c);
           return out;
         };
+        const splitGridComma = (str) => {
+          const out = [];
+          let cur = "", pd = 0, bd = 0;
+          for (let i = 0; i < str.length; i++) {
+            const ch = str[i];
+            if (ch === "(") pd++; else if (ch === ")" && pd > 0) pd--;
+            else if (ch === "[" && pd === 0) bd++; else if (ch === "]" && pd === 0 && bd > 0) bd--;
+            if (pd === 0 && bd === 0 && ch === ",") { out.push(cur.trim()); cur = ""; }
+            else cur += ch;
+          }
+          if (cur.trim() || out.length > 0) out.push(cur.trim());
+          return out;
+        };
+        const isLenOrCalc = (t) => {
+          if (t === "0" || t === "+0" || t === "-0") return true;
+          return /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cm|mm|in|pt|pc|q|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|%)$/i.test(t) || /^(?:calc|min|max|clamp)\(/i.test(t);
+        };
         for (let gi = 0; gi < 2; gi++) {
           const gProp = gi === 0 ? "grid-template-columns" : "grid-template-rows";
           const gRaw = computedMap.get(gProp);
-          if (!gRaw || gRaw === "none") continue;
           const pctBaseRaw = gi === 0 ? computedMap.get("width") : computedMap.get("height");
-          const pctBase = (pctBaseRaw && pctBaseRaw !== "auto") ? (evalCssLengthExpr(pctBaseRaw, 0, fsG) || 0) : 0;
+          const pctBase = (pctBaseRaw && pctBaseRaw !== "auto") ? Math.max(0, evalCssLengthExpr(pctBaseRaw, 0, fsG) || 0) : 0;
+          let childSize = 0;
+          if (isGrid && childMap) {
+            const szProp = gi === 0 ? "width" : "height";
+            const minProp = gi === 0 ? "min-width" : "min-height";
+            const maxProp = gi === 0 ? "max-width" : "max-height";
+            const cSzRaw = childMap.get(szProp);
+            if (cSzRaw && cSzRaw !== "auto") {
+              childSize = Math.max(0, evalCssLengthExpr(cSzRaw, pctBase, childFs) || 0);
+            }
+            const cMinRaw = childMap.get(minProp);
+            if (cMinRaw && cMinRaw !== "auto") {
+              const cMin = Math.max(0, evalCssLengthExpr(cMinRaw, pctBase, childFs) || 0);
+              if (cMin > childSize) childSize = cMin;
+            }
+            const cMaxRaw = childMap.get(maxProp);
+            if (cMaxRaw && cMaxRaw !== "none") {
+              const cMax = Math.max(0, evalCssLengthExpr(cMaxRaw, pctBase, childFs) || 0);
+              if (cMax < childSize) childSize = cMax;
+            }
+          }
+          if (!gRaw || gRaw === "none") {
+            if (isGrid && hasChild) {
+              computedMap.set(gProp, formatCssPx(pctBase > 0 ? pctBase : childSize));
+            }
+            continue;
+          }
           const toks = tokGridComp(gRaw);
-          const rawOut = [];
-          const resolveGridTrack = (t) => {
+          const resolveNoGridTrack = (t) => {
             if (t === "0" || t === "+0" || t === "-0") return "0px";
-            if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cm|mm|in|pt|pc|q|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|%)$/i.test(t) || /^(?:calc|min|max|clamp)\(/i.test(t)) {
-              if (!isGrid && t.endsWith("%")) return t;
+            if (isLenOrCalc(t)) {
+              if (t.endsWith("%")) return t;
               const px = evalCssLengthExpr(t, pctBase, fsG);
-              if (px !== null && isFinite(px)) return formatCssPx(px);
+              if (px !== null && isFinite(px)) return formatCssPx(Math.max(0, px));
             }
             return t;
           };
+          if (!isGrid) {
+            const rawOut = [];
+            for (let ti = 0; ti < toks.length; ti++) {
+              const tk = toks[ti];
+              if (/^repeat\(/i.test(tk)) {
+                const rm = /^repeat\(\s*([^,]+)\s*,\s*(.+)\s*\)$/i.exec(tk);
+                if (!rm) { rawOut.push(tk); continue; }
+                const cntRaw = rm[1].trim().toLowerCase();
+                const bodyToks = tokGridComp(rm[2].trim());
+                const resBody = bodyToks.map((bt) => bt.startsWith("[") ? bt : resolveNoGridTrack(bt)).join(" ");
+                rawOut.push("repeat(" + cntRaw + ", " + resBody + ")");
+              } else if (tk.startsWith("[")) {
+                rawOut.push(tk);
+              } else {
+                rawOut.push(resolveNoGridTrack(tk));
+              }
+            }
+            computedMap.set(gProp, rawOut.join(" "));
+            continue;
+          }
+          // Compute fixed track px sum outside auto-repeat for accurate auto-fill/fit repetition count
+          const fixedTrackContribution = (bt) => {
+            if (bt === "0" || bt === "+0" || bt === "-0") return 0;
+            if (isLenOrCalc(bt)) return Math.max(0, evalCssLengthExpr(bt, pctBase, fsG) || 0);
+            if (/^minmax\((.+)\)$/i.test(bt)) {
+              const inner = /^minmax\((.+)\)$/i.exec(bt)[1];
+              const parts = splitGridComma(inner);
+              if (parts.length === 2) {
+                const p0 = parts[0].trim(), p1 = parts[1].trim();
+                if (isLenOrCalc(p0)) return Math.max(0, evalCssLengthExpr(p0, pctBase, fsG) || 0);
+                if (isLenOrCalc(p1)) return Math.max(0, evalCssLengthExpr(p1, pctBase, fsG) || 0);
+              }
+            }
+            return 0;
+          };
+          let otherFixedPx = 0;
+          for (let ti = 0; ti < toks.length; ti++) {
+            const tk = toks[ti];
+            if (tk.startsWith("[")) continue;
+            if (/^repeat\(/i.test(tk)) {
+              const rm = /^repeat\(\s*([^,]+)\s*,\s*(.+)\s*\)$/i.exec(tk);
+              if (!rm) continue;
+              const cntRaw = rm[1].trim().toLowerCase();
+              if (cntRaw === "auto-fill" || cntRaw === "auto-fit") continue;
+              let n = 0;
+              if (/^\d+$/.test(cntRaw)) n = parseInt(cntRaw, 10);
+              else if (/^(?:calc|min|max|clamp)\(/i.test(cntRaw)) {
+                const expr = evalSignCalls(cntRaw.slice(cntRaw.indexOf("(") + 1, -1), element).trim();
+                if (/^[\d+\-*/().\s]+$/.test(expr)) {
+                  try { n = Math.max(1, Math.round(Function("return (" + expr + ")")())); } catch (_) {}
+                }
+              }
+              if (n > 0) {
+                const bodyToks = tokGridComp(rm[2].trim());
+                let bSum = 0;
+                for (let bi = 0; bi < bodyToks.length; bi++) {
+                  if (!bodyToks[bi].startsWith("[")) bSum += fixedTrackContribution(bodyToks[bi]);
+                }
+                otherFixedPx += n * bSum;
+              }
+            } else {
+              otherFixedPx += fixedTrackContribution(tk);
+            }
+          }
+          // Expand all repeats into flat items
+          const items = [];
           for (let ti = 0; ti < toks.length; ti++) {
             const tk = toks[ti];
             if (/^repeat\(/i.test(tk)) {
               const rm = /^repeat\(\s*([^,]+)\s*,\s*(.+)\s*\)$/i.exec(tk);
-              if (!rm) { rawOut.push(tk); continue; }
+              if (!rm) { items.push({ kind: "raw", val: tk }); continue; }
               const cntRaw = rm[1].trim().toLowerCase();
               const bodyToks = tokGridComp(rm[2].trim());
-              if (!isGrid) {
-                const resBody = bodyToks.map((bt) => bt.startsWith("[") ? bt : resolveGridTrack(bt)).join(" ");
-                rawOut.push("repeat(" + cntRaw + ", " + resBody + ")");
-                continue;
-              }
               if (cntRaw === "auto-fill" || cntRaw === "auto-fit") {
-                if (!isGrid) { rawOut.push(tk); continue; }
                 let sumTrackPx = 0;
                 for (let bi = 0; bi < bodyToks.length; bi++) {
-                  if (!bodyToks[bi].startsWith("[")) {
-                    const px = evalCssLengthExpr(bodyToks[bi], pctBase, fsG);
-                    if (px !== null && isFinite(px)) sumTrackPx += px;
-                  }
+                  if (!bodyToks[bi].startsWith("[")) sumTrackPx += fixedTrackContribution(bodyToks[bi]);
                 }
-                const reps = (pctBase > 0 && sumTrackPx > 0) ? Math.max(1, Math.floor(pctBase / sumTrackPx)) : 1;
-                const collapseFit = cntRaw === "auto-fit" && (!element || !element.children || element.children.length === 0);
+                const availPx = Math.max(0, pctBase - otherFixedPx);
+                const reps = (availPx > 0 && sumTrackPx > 0) ? Math.max(1, Math.floor(availPx / sumTrackPx)) : 1;
                 for (let r = 0; r < reps; r++) {
                   for (let bi = 0; bi < bodyToks.length; bi++) {
                     const bt = bodyToks[bi];
-                    rawOut.push(bt.startsWith("[") ? bt : (collapseFit ? "0px" : resolveGridTrack(bt)));
+                    if (bt.startsWith("[")) items.push({ kind: "line", val: bt });
+                    else items.push({ kind: "track", val: bt, isAutoFit: cntRaw === "auto-fit" });
                   }
                 }
               } else {
@@ -70030,18 +70198,135 @@
                   for (let r = 0; r < n; r++) {
                     for (let bi = 0; bi < bodyToks.length; bi++) {
                       const bt = bodyToks[bi];
-                      rawOut.push(bt.startsWith("[") ? bt : resolveGridTrack(bt));
+                      if (bt.startsWith("[")) items.push({ kind: "line", val: bt });
+                      else items.push({ kind: "track", val: bt, isAutoFit: false });
                     }
                   }
                 } else {
-                  rawOut.push(tk);
+                  items.push({ kind: "raw", val: tk });
                 }
               }
             } else if (tk.startsWith("[")) {
-              rawOut.push(tk);
+              items.push({ kind: "line", val: tk });
             } else {
-              rawOut.push(resolveGridTrack(tk));
+              items.push({ kind: "track", val: tk, isAutoFit: false });
             }
+          }
+          // Compute base, limit, flex for each track
+          const tracks = [];
+          for (let ii = 0; ii < items.length; ii++) {
+            if (items[ii].kind === "track") {
+              items[ii].trackIdx = tracks.length;
+              tracks.push(items[ii]);
+            }
+          }
+          for (let trIdx = 0; trIdx < tracks.length; trIdx++) {
+            const tr = tracks[trIdx];
+            const t = tr.val.trim();
+            const tLow = t.toLowerCase();
+            const trackHasChild = hasChild && trIdx === 0;
+            const cSz = trackHasChild ? childSize : 0;
+            tr.trackHasChild = trackHasChild;
+            tr.base = 0;
+            tr.limit = 0;
+            tr.flex = 0;
+            tr.isAutoMax = false;
+            if (tLow === "0" || tLow === "+0" || tLow === "-0") {
+              tr.base = 0; tr.limit = 0;
+            } else if (isLenOrCalc(t)) {
+              const px = Math.max(0, evalCssLengthExpr(t, pctBase, fsG) || 0);
+              tr.base = px; tr.limit = px;
+            } else if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?fr$/i.test(tLow)) {
+              tr.flex = parseFloat(tLow);
+              tr.base = cSz;
+              tr.limit = Infinity;
+            } else if (tLow === "min-content" || tLow === "max-content") {
+              tr.base = cSz; tr.limit = cSz;
+            } else if (tLow === "auto") {
+              tr.base = cSz; tr.limit = Infinity; tr.isAutoMax = true;
+            } else if (/^fit-content\((.+)\)$/i.test(t)) {
+              const arg = /^fit-content\((.+)\)$/i.exec(t)[1].trim();
+              const argPx = Math.max(0, evalCssLengthExpr(arg, pctBase, fsG) || 0);
+              const sz = trackHasChild ? Math.min(cSz, Math.max(cSz, argPx)) : 0;
+              tr.base = sz; tr.limit = sz;
+            } else if (/^minmax\((.+)\)$/i.test(t)) {
+              const inner = /^minmax\((.+)\)$/i.exec(t)[1];
+              const parts = splitGridComma(inner);
+              if (parts.length === 2) {
+                const p0 = parts[0].trim(), p0L = p0.toLowerCase();
+                const p1 = parts[1].trim(), p1L = p1.toLowerCase();
+                let minV = 0;
+                if (p0L === "auto" || p0L === "min-content" || p0L === "max-content") minV = cSz;
+                else minV = Math.max(0, evalCssLengthExpr(p0, pctBase, fsG) || 0);
+                let maxV = 0;
+                if (p1L === "auto") { maxV = Infinity; tr.isAutoMax = true; }
+                else if (p1L === "min-content" || p1L === "max-content") maxV = cSz;
+                else if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?fr$/i.test(p1L)) {
+                  tr.flex = parseFloat(p1L);
+                  maxV = Infinity;
+                } else {
+                  maxV = Math.max(0, evalCssLengthExpr(p1, pctBase, fsG) || 0);
+                }
+                tr.base = minV;
+                tr.limit = Math.max(minV, maxV);
+                tr.intrinsicLimit = tr.limit;
+                if (trackHasChild && (p0L === "auto" || p0L === "min-content" || p0L === "max-content")) {
+                  tr.base = Math.min(tr.limit, Math.max(tr.base, cSz));
+                }
+                if (trackHasChild && (p1L === "auto" || p1L === "min-content" || p1L === "max-content")) {
+                  tr.intrinsicLimit = Math.min(tr.limit, Math.max(tr.base, cSz));
+                }
+              }
+            }
+            tr.used = tr.base;
+          }
+          // Maximize tracks up to their growth limit, then distribute free space to flex or auto tracks
+          let totalBase = 0;
+          let totalFlex = 0;
+          let nonFlexBase = 0;
+          const growableTracks = [];
+          const autoTracks = [];
+          for (let trIdx = 0; trIdx < tracks.length; trIdx++) {
+            const tr = tracks[trIdx];
+            totalBase += tr.base;
+            if (tr.flex > 0) totalFlex += tr.flex;
+            else nonFlexBase += tr.base;
+            const capLim = (tr.intrinsicLimit !== undefined) ? tr.intrinsicLimit : tr.limit;
+            if (tr.flex === 0 && isFinite(capLim) && capLim > tr.base) growableTracks.push({ tr: tr, cap: capLim });
+            if (tr.isAutoMax && tr.flex === 0) autoTracks.push(tr);
+          }
+          if (growableTracks.length > 0 && pctBase > totalBase) {
+            let rem = pctBase - totalBase;
+            const share = rem / growableTracks.length;
+            for (let gi2 = 0; gi2 < growableTracks.length; gi2++) {
+              const g = growableTracks[gi2];
+              const add = Math.min(g.cap - g.tr.base, share);
+              g.tr.used += add;
+              totalBase += add;
+            }
+          }
+          if (totalFlex > 0 && pctBase > nonFlexBase) {
+            const frPx = (pctBase - nonFlexBase) / Math.max(1, totalFlex);
+            for (let trIdx = 0; trIdx < tracks.length; trIdx++) {
+              const tr = tracks[trIdx];
+              if (tr.flex > 0) tr.used = Math.max(tr.base, tr.flex * frPx);
+            }
+          } else if (autoTracks.length > 0 && pctBase > totalBase) {
+            const extra = (pctBase - totalBase) / autoTracks.length;
+            for (let ai = 0; ai < autoTracks.length; ai++) {
+              autoTracks[ai].used += extra;
+            }
+          }
+          for (let trIdx = 0; trIdx < tracks.length; trIdx++) {
+            const tr = tracks[trIdx];
+            if (tr.isAutoFit && !tr.trackHasChild) tr.used = 0;
+          }
+          const rawOut = [];
+          for (let ii = 0; ii < items.length; ii++) {
+            const it = items[ii];
+            if (it.kind === "line") rawOut.push(it.val);
+            else if (it.kind === "track") rawOut.push(formatCssPx(it.used));
+            else rawOut.push(it.val);
           }
           // Merge adjacent [a] [b] -> [a b]
           const merged = [];
@@ -70303,9 +70588,13 @@
         if (typeof globalThis === "undefined" || typeof globalThis.__capsurf_get_computed_prop !== "function") return null;
         if (globalThis.__capsurf_capturingBeforeChange) return null;
         if (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element)) return null;
+        const kebabProp = propName.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+        if (kebabProp === "flex-grow" || kebabProp === "flex-shrink" || kebabProp === "align-self" ||
+            kebabProp === "grid-template-columns" || kebabProp === "grid-template-rows") {
+          return null;
+        }
         const res = globalThis.__capsurf_get_computed_prop(nid, propName);
         if (typeof res !== "string") return null;
-        const kebabProp = propName.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
         if (kebabProp === "background-color" && res === "rgba(0, 0, 0, 0)") {
           const selfStyle = element.getAttribute ? (element.getAttribute("style") || "") : "";
           const pEl = element.parentElement;

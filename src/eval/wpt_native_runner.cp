@@ -311,6 +311,59 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      _fail((description ? description + ': ' : '') + 'assert_idl_attribute: ' + String(attribute) + ' not in object');\n" ++
     "    }\n" ++
     "  }\n" ++
+    "  function assert_inherits(object, property_name, description) {\n" ++
+    "    if ((typeof object !== 'object' && typeof object !== 'function') || object === null || !(property_name in object)) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_inherits: ' + String(property_name) + ' not in object');\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function assert_readonly(object, property_name, description) {\n" ++
+    "    if (object === null || object === undefined || !(property_name in object)) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_readonly: property ' + _fmt(property_name) + ' not found on ' + _fmt(object));\n" ++
+    "    }\n" ++
+    "    var proto = object;\n" ++
+    "    var desc;\n" ++
+    "    while (proto && (desc = Object.getOwnPropertyDescriptor(proto, property_name)) === undefined) {\n" ++
+    "      proto = Object.getPrototypeOf(proto);\n" ++
+    "    }\n" ++
+    "    if (desc) {\n" ++
+    "      if (Object.prototype.hasOwnProperty.call(desc, 'value')) {\n" ++
+    "        if (desc.writable === false) return;\n" ++
+    "      } else if (Object.prototype.hasOwnProperty.call(desc, 'get') || Object.prototype.hasOwnProperty.call(desc, 'set')) {\n" ++
+    "        if (desc.set === undefined) return;\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    var initial_value = object[property_name];\n" ++
+    "    var sentinel = initial_value === '__wpt_readonly_probe__' ? '__wpt_readonly_probe_2__' : '__wpt_readonly_probe__';\n" ++
+    "    try {\n" ++
+    "      object[property_name] = sentinel;\n" ++
+    "    } catch (e) {\n" ++
+    "      if (e && e.name === 'TypeError') return;\n" ++
+    "      throw e;\n" ++
+    "    }\n" ++
+    "    var after_value = object[property_name];\n" ++
+    "    var unchanged = (after_value === initial_value) ? (after_value !== 0 || 1 / after_value === 1 / initial_value) : (after_value !== after_value && initial_value !== initial_value);\n" ++
+    "    if (!unchanged) {\n" ++
+    "      try { object[property_name] = initial_value; } catch (e2) {}\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_readonly: property ' + _fmt(property_name) + ' is writable');\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function assert_any(assert_func, actual, expected_array) {\n" ++
+    "    var extra = Array.prototype.slice.call(arguments, 3);\n" ++
+    "    var errors = [];\n" ++
+    "    var passed = false;\n" ++
+    "    for (var i = 0; i < expected_array.length; i++) {\n" ++
+    "      try {\n" ++
+    "        assert_func.apply(this, [actual, expected_array[i]].concat(extra));\n" ++
+    "        passed = true;\n" ++
+    "        break;\n" ++
+    "      } catch (e) {\n" ++
+    "        errors.push(e && e.message ? e.message : String(e));\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    if (!passed) {\n" ++
+    "      _fail(errors.join('\\n\\n'));\n" ++
+    "    }\n" ++
+    "  }\n" ++
     "  function async_test(func, name, properties) {\n" ++
     "    var fn = typeof func === 'function' ? func : null;\n" ++
     "    var tname = typeof func === 'string' ? func : String(name || 'async_test');\n" ++
@@ -657,6 +710,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.assert_implements = assert_implements;\n" ++
     "  root.assert_implements_optional = assert_implements_optional;\n" ++
     "  root.assert_idl_attribute = assert_idl_attribute;\n" ++
+    "  root.assert_inherits = assert_inherits;\n" ++
+    "  root.assert_readonly = assert_readonly;\n" ++
+    "  root.assert_any = assert_any;\n" ++
     "  root.assert_throws_dom = assert_throws_dom;\n" ++
     "  root.assert_throws_js = assert_throws_js;\n" ++
     "  root.on_event = on_event;\n" ++

@@ -5505,3 +5505,7 @@
 ## [Phase 1110] setup(fn, props) + DOM/WebIDL 7 项合批修复 (dom/nodes 172/247, webidl 15/41)
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 实现 `setup(func, properties)` 与 `explicit_done`（`11/11 PASS`）。
 - `src/js/shim/{constants,selector,collections,parser,node-base,index,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `DOMException` 只读与 `.code=0`、`querySelector` 返回 `null`、`NodeList` 严格索引赋值、`createTextNode/Comment` 字符串化、`HierarchyRequestError` 校验与 `nodeName` 补全（`/dom/nodes/` **172/247**，`/webidl/` **15/41**）。
+
+## [Phase 1111] assert_readonly + Flexbox/Grid 计算样式合批修复 (cssom 84/117, flexbox 223/260, Grid 8 组全绿)
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 补齐 `assert_readonly`/`assert_inherits`/`assert_any`（`/css/cssom/` **84/117, 341/410**）。
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `flex-grow/shrink` 负值拒绝、`align-self: baseline`、`grid-template-areas` 矩形校验序列化与 `grid-template-columns/rows` 轨道计算（`/css/css-flexbox/` **223/260**，Grid 8 组全绿）。
