@@ -113,6 +113,14 @@ function installWindow(global) {
   if (typeof globalThis !== "undefined" && !globalThis.Window) {
     Object.defineProperty(globalThis, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
   }
+  function checkGlobalThis(thisVal) {
+    if (thisVal === undefined || thisVal === null) return global;
+    if (thisVal !== global && (typeof globalThis === "undefined" || thisVal !== globalThis) && (typeof window === "undefined" || thisVal !== window)) {
+      throw new TypeError("Illegal invocation");
+    }
+    return thisVal;
+  }
+
   if (!global.self) global.self = global;
   if (typeof window !== "undefined" && !window.self) window.self = window;
   if (typeof globalThis !== "undefined" && !globalThis.self) globalThis.self = globalThis;
@@ -3193,7 +3201,7 @@ function installWindow(global) {
   }
   try {
     Object.defineProperty(global, "navigator", {
-      get: function () { return navigatorObj; },
+      get: function () { checkGlobalThis(this); return navigatorObj; },
       configurable: false,
       enumerable: true,
     });
@@ -3502,8 +3510,8 @@ function installWindow(global) {
   });
   try {
     Object.defineProperty(global, "location", {
-      get: function () { return locationObj; },
-      set: function (val) { handleLocationNavigate(val, false); },
+      get: function () { checkGlobalThis(this); return locationObj; },
+      set: function (val) { checkGlobalThis(this); handleLocationNavigate(val, false); },
       enumerable: true,
       configurable: false,
     });
@@ -3808,8 +3816,8 @@ function installWindow(global) {
     if (window !== global) {
       try {
         Object.defineProperty(window, "location", {
-          get: function () { return locationObj; },
-          set: function (val) { handleLocationNavigate(val, false); },
+          get: function () { checkGlobalThis(this); return locationObj; },
+          set: function (val) { checkGlobalThis(this); handleLocationNavigate(val, false); },
           enumerable: true,
           configurable: false,
         });
@@ -3823,8 +3831,8 @@ function installWindow(global) {
     if (globalThis !== global) {
       try {
         Object.defineProperty(globalThis, "location", {
-          get: function () { return locationObj; },
-          set: function (val) { handleLocationNavigate(val, false); },
+          get: function () { checkGlobalThis(this); return locationObj; },
+          set: function (val) { checkGlobalThis(this); handleLocationNavigate(val, false); },
           enumerable: true,
           configurable: false,
         });
@@ -4152,6 +4160,7 @@ function installWindow(global) {
   }
 
   global.setTimeout = markNative(function (cb, ms) {
+    checkGlobalThis(this);
     const handler = typeof cb === "function" ? cb : ("" + cb);
     const id = nextTimerId();
     const curNesting = global.__capsurf_timer_nesting || 0;
@@ -4183,6 +4192,7 @@ function installWindow(global) {
   }
 
   global.clearTimeout = markNative(function (id) {
+    checkGlobalThis(this);
     const numId = Number(id);
     activeTimers.delete(numId);
     const deferred = global.__capsurf_deferred_timers ||
@@ -4197,6 +4207,7 @@ function installWindow(global) {
 
   const activeIntervals = new Set();
   global.setInterval = markNative(function (cb, ms) {
+    checkGlobalThis(this);
     const handler = typeof cb === "function" ? cb : ("" + cb);
     const id = nextTimerId();
     const curNesting = global.__capsurf_timer_nesting || 0;
@@ -4224,6 +4235,7 @@ function installWindow(global) {
   }, "setInterval");
 
   global.clearInterval = markNative(function (id) {
+    checkGlobalThis(this);
     const numId = Number(id);
     activeTimers.delete(numId);
     activeIntervals.delete(numId);
@@ -20977,6 +20989,7 @@ const CSS_TYPED_OM_GLOBALS = {
       if (!dDesc || dDesc.configurable) {
         Object.defineProperty(global, "document", {
           get: function () {
+            checkGlobalThis(this);
             if (typeof activeWindowStack !== "undefined" && activeWindowStack.length > 0) {
               const aw = activeWindowStack[activeWindowStack.length - 1];
               if (aw && aw !== global && aw.document) return aw.document;
@@ -20993,7 +21006,7 @@ const CSS_TYPED_OM_GLOBALS = {
     const wDesc = Object.getOwnPropertyDescriptor(global, "window");
     if (!wDesc || wDesc.configurable) {
       Object.defineProperty(global, "window", {
-        get: function () { return global; },
+        get: function () { checkGlobalThis(this); return global; },
         configurable: false,
         enumerable: true,
       });
@@ -21003,7 +21016,7 @@ const CSS_TYPED_OM_GLOBALS = {
     const tDesc = Object.getOwnPropertyDescriptor(global, "top");
     if (!tDesc || tDesc.configurable) {
       Object.defineProperty(global, "top", {
-        get: function () { return global; },
+        get: function () { checkGlobalThis(this); return global; },
         configurable: false,
         enumerable: true,
       });
@@ -23639,6 +23652,7 @@ const CSS_TYPED_OM_GLOBALS = {
         if (existingVal !== null && existingVal !== undefined) continue;
       }
       const getter = function () {
+        checkGlobalThis(this);
         if (Object.prototype.hasOwnProperty.call(_windowEventHandlers, prop)) {
           return _windowEventHandlers[prop];
         }
@@ -23661,6 +23675,7 @@ const CSS_TYPED_OM_GLOBALS = {
         return null;
       };
       const setter = function (v) {
+        checkGlobalThis(this);
         const val = typeof v === "function" ? v : null;
         _windowEventHandlers[prop] = val;
         if (prop !== "onerror" && typeof global.__capsurf_setEventHandlerSlot === "function") {
@@ -25123,5 +25138,89 @@ const CSS_TYPED_OM_GLOBALS = {
     global.WebAssembly = WasmNS;
     if (typeof window !== "undefined") window.WebAssembly = WasmNS;
     if (typeof globalThis !== "undefined") globalThis.WebAssembly = WasmNS;
+  }
+
+  // WebIDL Global object implicit this value receiver checks (self, origin, name, btoa, atob, focus)
+  try {
+    const selfDesc = Object.getOwnPropertyDescriptor(global, "self");
+    if (!selfDesc || selfDesc.configurable) {
+      Object.defineProperty(global, "self", {
+        get: function () { checkGlobalThis(this); return global; },
+        set: function (v) {
+          checkGlobalThis(this);
+          Object.defineProperty(global, "self", { value: v, writable: true, enumerable: true, configurable: true });
+        },
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  } catch (e) {}
+
+  try {
+    const originDesc = Object.getOwnPropertyDescriptor(global, "origin");
+    if (!originDesc || originDesc.configurable) {
+      Object.defineProperty(global, "origin", {
+        get: function () {
+          checkGlobalThis(this);
+          try {
+            if (global.location && global.location.origin !== undefined) return String(global.location.origin);
+          } catch (e) {}
+          return "null";
+        },
+        set: function (v) {
+          checkGlobalThis(this);
+          Object.defineProperty(global, "origin", { value: v, writable: true, enumerable: true, configurable: true });
+        },
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  } catch (e) {}
+
+  try {
+    let _windowName = typeof global.name === "string" ? global.name : "";
+    const nameDesc = Object.getOwnPropertyDescriptor(global, "name");
+    if (!nameDesc || nameDesc.configurable) {
+      Object.defineProperty(global, "name", {
+        get: function () {
+          checkGlobalThis(this);
+          return _windowName;
+        },
+        set: function (v) {
+          checkGlobalThis(this);
+          _windowName = v === undefined ? "undefined" : String(v);
+        },
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  } catch (e) {}
+
+  if (typeof global.btoa === "function") {
+    const origBtoa = global.btoa;
+    global.btoa = markNative(function btoa(data) {
+      checkGlobalThis(this);
+      return origBtoa.apply(global, arguments);
+    }, "btoa");
+    if (typeof window !== "undefined" && window !== global) window.btoa = global.btoa;
+    if (typeof globalThis !== "undefined" && globalThis !== global) globalThis.btoa = global.btoa;
+  }
+  if (typeof global.atob === "function") {
+    const origAtob = global.atob;
+    global.atob = markNative(function atob(data) {
+      checkGlobalThis(this);
+      return origAtob.apply(global, arguments);
+    }, "atob");
+    if (typeof window !== "undefined" && window !== global) window.atob = global.atob;
+    if (typeof globalThis !== "undefined" && globalThis !== global) globalThis.atob = global.atob;
+  }
+  {
+    const origFocus = typeof global.focus === "function" ? global.focus : null;
+    global.focus = markNative(function focus() {
+      checkGlobalThis(this);
+      if (origFocus) return origFocus.apply(global, arguments);
+    }, "focus");
+    if (typeof window !== "undefined" && window !== global) window.focus = global.focus;
+    if (typeof globalThis !== "undefined" && globalThis !== global) globalThis.focus = global.focus;
   }
 }

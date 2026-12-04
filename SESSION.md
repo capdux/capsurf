@@ -9031,3 +9031,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：补齐 `step_timeout`、`assert_not_own_property`、`document.readyState`（`loading -> interactive -> complete`）及 `Object.prototype` 污染清理（`test_wpt_native_runner.cp` **10/10 PASS**，`reflection-text.html` 解封跑出 5,832 PASS 子测）。
   - `src/js/shim/{index,window,element/html-classes}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：WebIDL 接口构造器收敛为 `enumerable: false`、补全 `Location`/`origin`/`focus()`、移除 `Symbol.hasInstance` 跨 realm 冲突（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程验收：`/webidl/ecmascript-binding/` `10 -> 12/41 PASS`（1.35s）、`/html/dom/documents/` `29 -> 30/32 PASS`（100/104, 2.47s）、78 项布局基准 **78/78 (409/409) 100% PASS**。
+
+- **[2026-12-04 Phase 1104]** `document-cookie` 全过（`html/dom/documents` **31/32, 103/104 子测**）+ `css-backgrounds/parsing` (70/74) & `css-shapes` (30/70) 摸底：
+  - `src/js/shim/{index,node-base,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补全 `cookie-averse` 与控制字符过滤、`compatMode`、WebIDL 全局 receiver 校验与 `Node.prototype` 访问器保护（`test_js_dom.cp` **9/9 PASS**）；`/html/dom/documents/` 升至 **31/32 PASS（103/104, 2.47s）**，`/webidl/` 升至 **193/304 子测（1.31s）**。
+  - 零 CDP 摸底：`/css/css-backgrounds/parsing/` **70/74 (903/916, 98.6%)**、`/css/css-shapes/` **30/70 (417/460, 90.7%)**，精准定位 `generate_tests` 与 `-webkit-border-*-radius` / `light-dark()` `url()`。

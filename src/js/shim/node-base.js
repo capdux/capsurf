@@ -1675,9 +1675,11 @@ if (typeof Element !== "undefined" && Element.prototype) {
   if (typeof DocumentFragment !== "undefined" && DocumentFragment.prototype) {
     DocumentFragment.prototype.moveBefore = moveBeforeFn;
   }
-  for (const _ep of ["childNodes", "firstChild", "lastChild", "nextSibling", "previousSibling"]) {
-    const _desc = Object.getOwnPropertyDescriptor(Node.prototype, _ep);
-    if (_desc) Object.defineProperty(Element.prototype, _ep, _desc);
+  if (!Node.prototype.isPrototypeOf(Element.prototype)) {
+    for (const _ep of ["childNodes", "firstChild", "lastChild", "nextSibling", "previousSibling"]) {
+      const _desc = Object.getOwnPropertyDescriptor(Node.prototype, _ep);
+      if (_desc) Object.defineProperty(Element.prototype, _ep, _desc);
+    }
   }
 
   const RAW_TEXT_TAGS = {

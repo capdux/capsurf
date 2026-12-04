@@ -5476,3 +5476,7 @@
 ## [Phase 1103] step_timeout/readyState + Object.prototype 清理 + WebIDL 契约 (webidl 12/41, html/dom/documents 30/32)
 - `src/eval/wpt_native_runner.cp`: 补齐 `step_timeout`、`assert_not_own_property`、`document.readyState` 状态机与 `Object.prototype` 清理（`10/10 PASS`，`reflection-text` 5,832 子测 PASS）。
 - `src/js/shim/{index,window,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: WebIDL 构造器 `enumerable: false`、`Location`/`origin`/`focus()` 与跨 realm `Symbol.hasInstance`（`/webidl/` 12/41，`/html/dom/documents/` 30/32）。
+
+## [Phase 1104] html/dom/documents 31/32 + WebIDL receiver 校验 + css-backgrounds/shapes 摸底
+- `src/js/shim/{index,node-base,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `document.cookie` 合规校验与 WebIDL 全局 `this` 校验，`/html/dom/documents/` **31/32 (103/104)**，`/webidl/` 193/304。
+- 零 CDP 摸底：`/css/css-backgrounds/parsing/` 70/74、`/css/css-shapes/` 30/70。

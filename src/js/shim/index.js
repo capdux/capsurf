@@ -1279,6 +1279,28 @@ function installShim(global) {
       enumerable: true,
     });
 
+    const origDocCompatModeDesc = Object.getOwnPropertyDescriptor(docProto, "compatMode");
+    const origDocCompatModeGet = origDocCompatModeDesc && origDocCompatModeDesc.get;
+    Object.defineProperty(docProto, "compatMode", {
+      get: markNative(function compatMode() {
+        const ct = this && (this._contentType || this.contentType);
+        if (ct && String(ct).toLowerCase() !== "text/html") {
+          return "CSS1Compat";
+        }
+        const url = this && (this.URL || this.documentURI || (this === global.document && global.location ? global.location.href : ""));
+        if (url) {
+          const path = String(url).split("?")[0].split("#")[0].toLowerCase();
+          if (path.endsWith(".xhtml") || path.endsWith(".xht") || path.endsWith(".xml") || path.endsWith(".svg")) {
+            return "CSS1Compat";
+          }
+        }
+        if (origDocCompatModeGet) return origDocCompatModeGet.call(this);
+        return "CSS1Compat";
+      }, "get compatMode"),
+      configurable: true,
+      enumerable: true,
+    });
+
     if (docProto.createElement) {
       const origCreateElement = docProto.createElement;
       global.__capsurf_createRawElement = function (doc, tagName) {
@@ -2490,6 +2512,14 @@ function installShim(global) {
       globalThis.__capsurf_clear_doc_cookie = clearDocCookie;
     }
 
+    function isCookieAverseDoc(doc) {
+      if (!doc || typeof doc !== "object") return true;
+      if (doc._cookieAverse) return true;
+      if (doc._isJsDocument && doc !== global.document) return true;
+      if (global.document && doc !== global.document && !doc._hasBrowsingContext) return true;
+      return false;
+    }
+
     function getDocUrl(doc) {
       if (doc && doc.URL) return String(doc.URL);
       if (global && global.document && global.document.URL) return String(global.document.URL);
@@ -2501,6 +2531,7 @@ function installShim(global) {
 
     Object.defineProperty(docProto, "cookie", {
       get: function () {
+        if (isCookieAverseDoc(this)) return "";
         const docUrl = getDocUrl(this);
         const getFn = (typeof __capsurf_get_cookie_header === "function") ? __capsurf_get_cookie_header : ((typeof globalThis !== "undefined" && typeof globalThis.__capsurf_get_cookie_header === "function") ? globalThis.__capsurf_get_cookie_header : null);
         if (getFn) {
@@ -2515,20 +2546,40 @@ function installShim(global) {
         return docCookie;
       },
       set: function (v) {
-        const str = String(v || "").trim();
+        if (isCookieAverseDoc(this)) return;
+        const raw = v === undefined ? "undefined" : String(v);
+        if (/[\x00-\x08\x0A-\x1F\x7F]/.test(raw)) return;
+        const str = raw.trim();
         if (!str) return;
         const docUrl = getDocUrl(this);
         const setFn = (typeof __capsurf_set_cookie === "function") ? __capsurf_set_cookie : ((typeof globalThis !== "undefined" && typeof globalThis.__capsurf_set_cookie === "function") ? globalThis.__capsurf_set_cookie : null);
         if (setFn) {
           setFn(docUrl, str);
         }
-        const pair = str.split(";")[0].trim();
+        const parts = str.split(";");
+        const pair = parts[0].trim();
         const eq = pair.indexOf("=");
         if (eq !== -1) {
           const k = pair.slice(0, eq).trim();
           const val = pair.slice(eq + 1).trim();
+          let expired = false;
+          for (let i = 1; i < parts.length; i++) {
+            const attr = parts[i].trim();
+            const aEq = attr.indexOf("=");
+            const aName = (aEq !== -1 ? attr.slice(0, aEq) : attr).trim().toLowerCase();
+            const aVal = aEq !== -1 ? attr.slice(aEq + 1).trim() : "";
+            if (aName === "max-age") {
+              const secs = Number(aVal);
+              if (!Number.isNaN(secs) && secs <= 0) expired = true;
+            } else if (aName === "expires") {
+              const ts = Date.parse(aVal);
+              if (!Number.isNaN(ts) && ts <= Date.now()) expired = true;
+            }
+          }
           const cookies = docCookie ? docCookie.split("; ").filter(function (c) { return !c.startsWith(k + "="); }) : [];
-          cookies.push(k + "=" + val);
+          if (!expired) {
+            cookies.push(k + "=" + val);
+          }
           docCookie = cookies.join("; ");
         }
       },
@@ -2754,9 +2805,25 @@ function installShim(global) {
   }
 
   // 14. Mount window EventTarget methods (window.event accessor is installed in window.js)
-  global.addEventListener = EventTarget.prototype.addEventListener.bind(global);
-  global.removeEventListener = EventTarget.prototype.removeEventListener.bind(global);
-  global.dispatchEvent = EventTarget.prototype.dispatchEvent.bind(global);
+  function checkWindowReceiver(thisVal) {
+    if (thisVal === undefined || thisVal === null) return global;
+    if (thisVal !== global && (typeof globalThis === "undefined" || thisVal !== globalThis)) {
+      throw new TypeError("Illegal invocation");
+    }
+    return thisVal;
+  }
+  global.addEventListener = markNative(function addEventListener(type, callback, options) {
+    const target = checkWindowReceiver(this);
+    return EventTarget.prototype.addEventListener.call(target, type, callback, options);
+  }, "addEventListener");
+  global.removeEventListener = markNative(function removeEventListener(type, callback, options) {
+    const target = checkWindowReceiver(this);
+    return EventTarget.prototype.removeEventListener.call(target, type, callback, options);
+  }, "removeEventListener");
+  global.dispatchEvent = markNative(function dispatchEvent(event) {
+    const target = checkWindowReceiver(this);
+    return EventTarget.prototype.dispatchEvent.call(target, event);
+  }, "dispatchEvent");
   if (typeof window !== "undefined" && window !== global) {
     window.addEventListener = global.addEventListener;
     window.removeEventListener = global.removeEventListener;
@@ -3327,6 +3394,7 @@ function installShim(global) {
               const doc = origCreateHTMLDoc.apply(this, arguments);
               if (doc && typeof doc === "object") {
                 doc._isHtml = true;
+                doc._cookieAverse = true;
                 doc._createElementNs = "http://www.w3.org/1999/xhtml";
                 doc._contentType = "text/html";
                 try {
@@ -3501,6 +3569,7 @@ function installShim(global) {
                   Object.defineProperty(doc, "body", { value: null, writable: true, configurable: true });
                 } catch (e) {}
                 doc._isHtml = false;
+                doc._cookieAverse = true;
                 doc._createElementNs = (ns === HTML_NS) ? HTML_NS : null;
                 const ct = ns === HTML_NS ? "application/xhtml+xml" : (ns === SVG_NS ? "image/svg+xml" : "application/xml");
                 doc._contentType = ct;

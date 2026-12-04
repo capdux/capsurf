@@ -22119,9 +22119,11 @@
     if (typeof DocumentFragment !== "undefined" && DocumentFragment.prototype) {
       DocumentFragment.prototype.moveBefore = moveBeforeFn;
     }
-    for (const _ep of ["childNodes", "firstChild", "lastChild", "nextSibling", "previousSibling"]) {
-      const _desc = Object.getOwnPropertyDescriptor(Node.prototype, _ep);
-      if (_desc) Object.defineProperty(Element.prototype, _ep, _desc);
+    if (!Node.prototype.isPrototypeOf(Element.prototype)) {
+      for (const _ep of ["childNodes", "firstChild", "lastChild", "nextSibling", "previousSibling"]) {
+        const _desc = Object.getOwnPropertyDescriptor(Node.prototype, _ep);
+        if (_desc) Object.defineProperty(Element.prototype, _ep, _desc);
+      }
     }
 
     const RAW_TEXT_TAGS = {
@@ -54606,6 +54608,14 @@
     if (typeof globalThis !== "undefined" && !globalThis.Window) {
       Object.defineProperty(globalThis, "Window", { value: Window, writable: true, enumerable: false, configurable: true });
     }
+    function checkGlobalThis(thisVal) {
+      if (thisVal === undefined || thisVal === null) return global;
+      if (thisVal !== global && (typeof globalThis === "undefined" || thisVal !== globalThis) && (typeof window === "undefined" || thisVal !== window)) {
+        throw new TypeError("Illegal invocation");
+      }
+      return thisVal;
+    }
+
     if (!global.self) global.self = global;
     if (typeof window !== "undefined" && !window.self) window.self = window;
     if (typeof globalThis !== "undefined" && !globalThis.self) globalThis.self = globalThis;
@@ -57686,7 +57696,7 @@
     }
     try {
       Object.defineProperty(global, "navigator", {
-        get: function () { return navigatorObj; },
+        get: function () { checkGlobalThis(this); return navigatorObj; },
         configurable: false,
         enumerable: true,
       });
@@ -57995,8 +58005,8 @@
     });
     try {
       Object.defineProperty(global, "location", {
-        get: function () { return locationObj; },
-        set: function (val) { handleLocationNavigate(val, false); },
+        get: function () { checkGlobalThis(this); return locationObj; },
+        set: function (val) { checkGlobalThis(this); handleLocationNavigate(val, false); },
         enumerable: true,
         configurable: false,
       });
@@ -58301,8 +58311,8 @@
       if (window !== global) {
         try {
           Object.defineProperty(window, "location", {
-            get: function () { return locationObj; },
-            set: function (val) { handleLocationNavigate(val, false); },
+            get: function () { checkGlobalThis(this); return locationObj; },
+            set: function (val) { checkGlobalThis(this); handleLocationNavigate(val, false); },
             enumerable: true,
             configurable: false,
           });
@@ -58316,8 +58326,8 @@
       if (globalThis !== global) {
         try {
           Object.defineProperty(globalThis, "location", {
-            get: function () { return locationObj; },
-            set: function (val) { handleLocationNavigate(val, false); },
+            get: function () { checkGlobalThis(this); return locationObj; },
+            set: function (val) { checkGlobalThis(this); handleLocationNavigate(val, false); },
             enumerable: true,
             configurable: false,
           });
@@ -58645,6 +58655,7 @@
     }
 
     global.setTimeout = markNative(function (cb, ms) {
+      checkGlobalThis(this);
       const handler = typeof cb === "function" ? cb : ("" + cb);
       const id = nextTimerId();
       const curNesting = global.__capsurf_timer_nesting || 0;
@@ -58676,6 +58687,7 @@
     }
 
     global.clearTimeout = markNative(function (id) {
+      checkGlobalThis(this);
       const numId = Number(id);
       activeTimers.delete(numId);
       const deferred = global.__capsurf_deferred_timers ||
@@ -58690,6 +58702,7 @@
 
     const activeIntervals = new Set();
     global.setInterval = markNative(function (cb, ms) {
+      checkGlobalThis(this);
       const handler = typeof cb === "function" ? cb : ("" + cb);
       const id = nextTimerId();
       const curNesting = global.__capsurf_timer_nesting || 0;
@@ -58717,6 +58730,7 @@
     }, "setInterval");
 
     global.clearInterval = markNative(function (id) {
+      checkGlobalThis(this);
       const numId = Number(id);
       activeTimers.delete(numId);
       activeIntervals.delete(numId);
@@ -75470,6 +75484,7 @@
         if (!dDesc || dDesc.configurable) {
           Object.defineProperty(global, "document", {
             get: function () {
+              checkGlobalThis(this);
               if (typeof activeWindowStack !== "undefined" && activeWindowStack.length > 0) {
                 const aw = activeWindowStack[activeWindowStack.length - 1];
                 if (aw && aw !== global && aw.document) return aw.document;
@@ -75486,7 +75501,7 @@
       const wDesc = Object.getOwnPropertyDescriptor(global, "window");
       if (!wDesc || wDesc.configurable) {
         Object.defineProperty(global, "window", {
-          get: function () { return global; },
+          get: function () { checkGlobalThis(this); return global; },
           configurable: false,
           enumerable: true,
         });
@@ -75496,7 +75511,7 @@
       const tDesc = Object.getOwnPropertyDescriptor(global, "top");
       if (!tDesc || tDesc.configurable) {
         Object.defineProperty(global, "top", {
-          get: function () { return global; },
+          get: function () { checkGlobalThis(this); return global; },
           configurable: false,
           enumerable: true,
         });
@@ -78132,6 +78147,7 @@
           if (existingVal !== null && existingVal !== undefined) continue;
         }
         const getter = function () {
+          checkGlobalThis(this);
           if (Object.prototype.hasOwnProperty.call(_windowEventHandlers, prop)) {
             return _windowEventHandlers[prop];
           }
@@ -78154,6 +78170,7 @@
           return null;
         };
         const setter = function (v) {
+          checkGlobalThis(this);
           const val = typeof v === "function" ? v : null;
           _windowEventHandlers[prop] = val;
           if (prop !== "onerror" && typeof global.__capsurf_setEventHandlerSlot === "function") {
@@ -79616,6 +79633,90 @@
       global.WebAssembly = WasmNS;
       if (typeof window !== "undefined") window.WebAssembly = WasmNS;
       if (typeof globalThis !== "undefined") globalThis.WebAssembly = WasmNS;
+    }
+
+    // WebIDL Global object implicit this value receiver checks (self, origin, name, btoa, atob, focus)
+    try {
+      const selfDesc = Object.getOwnPropertyDescriptor(global, "self");
+      if (!selfDesc || selfDesc.configurable) {
+        Object.defineProperty(global, "self", {
+          get: function () { checkGlobalThis(this); return global; },
+          set: function (v) {
+            checkGlobalThis(this);
+            Object.defineProperty(global, "self", { value: v, writable: true, enumerable: true, configurable: true });
+          },
+          enumerable: true,
+          configurable: true,
+        });
+      }
+    } catch (e) {}
+
+    try {
+      const originDesc = Object.getOwnPropertyDescriptor(global, "origin");
+      if (!originDesc || originDesc.configurable) {
+        Object.defineProperty(global, "origin", {
+          get: function () {
+            checkGlobalThis(this);
+            try {
+              if (global.location && global.location.origin !== undefined) return String(global.location.origin);
+            } catch (e) {}
+            return "null";
+          },
+          set: function (v) {
+            checkGlobalThis(this);
+            Object.defineProperty(global, "origin", { value: v, writable: true, enumerable: true, configurable: true });
+          },
+          enumerable: true,
+          configurable: true,
+        });
+      }
+    } catch (e) {}
+
+    try {
+      let _windowName = typeof global.name === "string" ? global.name : "";
+      const nameDesc = Object.getOwnPropertyDescriptor(global, "name");
+      if (!nameDesc || nameDesc.configurable) {
+        Object.defineProperty(global, "name", {
+          get: function () {
+            checkGlobalThis(this);
+            return _windowName;
+          },
+          set: function (v) {
+            checkGlobalThis(this);
+            _windowName = v === undefined ? "undefined" : String(v);
+          },
+          enumerable: true,
+          configurable: true,
+        });
+      }
+    } catch (e) {}
+
+    if (typeof global.btoa === "function") {
+      const origBtoa = global.btoa;
+      global.btoa = markNative(function btoa(data) {
+        checkGlobalThis(this);
+        return origBtoa.apply(global, arguments);
+      }, "btoa");
+      if (typeof window !== "undefined" && window !== global) window.btoa = global.btoa;
+      if (typeof globalThis !== "undefined" && globalThis !== global) globalThis.btoa = global.btoa;
+    }
+    if (typeof global.atob === "function") {
+      const origAtob = global.atob;
+      global.atob = markNative(function atob(data) {
+        checkGlobalThis(this);
+        return origAtob.apply(global, arguments);
+      }, "atob");
+      if (typeof window !== "undefined" && window !== global) window.atob = global.atob;
+      if (typeof globalThis !== "undefined" && globalThis !== global) globalThis.atob = global.atob;
+    }
+    {
+      const origFocus = typeof global.focus === "function" ? global.focus : null;
+      global.focus = markNative(function focus() {
+        checkGlobalThis(this);
+        if (origFocus) return origFocus.apply(global, arguments);
+      }, "focus");
+      if (typeof window !== "undefined" && window !== global) window.focus = global.focus;
+      if (typeof globalThis !== "undefined" && globalThis !== global) globalThis.focus = global.focus;
     }
   }
 
@@ -81904,6 +82005,28 @@
         enumerable: true,
       });
 
+      const origDocCompatModeDesc = Object.getOwnPropertyDescriptor(docProto, "compatMode");
+      const origDocCompatModeGet = origDocCompatModeDesc && origDocCompatModeDesc.get;
+      Object.defineProperty(docProto, "compatMode", {
+        get: markNative(function compatMode() {
+          const ct = this && (this._contentType || this.contentType);
+          if (ct && String(ct).toLowerCase() !== "text/html") {
+            return "CSS1Compat";
+          }
+          const url = this && (this.URL || this.documentURI || (this === global.document && global.location ? global.location.href : ""));
+          if (url) {
+            const path = String(url).split("?")[0].split("#")[0].toLowerCase();
+            if (path.endsWith(".xhtml") || path.endsWith(".xht") || path.endsWith(".xml") || path.endsWith(".svg")) {
+              return "CSS1Compat";
+            }
+          }
+          if (origDocCompatModeGet) return origDocCompatModeGet.call(this);
+          return "CSS1Compat";
+        }, "get compatMode"),
+        configurable: true,
+        enumerable: true,
+      });
+
       if (docProto.createElement) {
         const origCreateElement = docProto.createElement;
         global.__capsurf_createRawElement = function (doc, tagName) {
@@ -83115,6 +83238,14 @@
         globalThis.__capsurf_clear_doc_cookie = clearDocCookie;
       }
 
+      function isCookieAverseDoc(doc) {
+        if (!doc || typeof doc !== "object") return true;
+        if (doc._cookieAverse) return true;
+        if (doc._isJsDocument && doc !== global.document) return true;
+        if (global.document && doc !== global.document && !doc._hasBrowsingContext) return true;
+        return false;
+      }
+
       function getDocUrl(doc) {
         if (doc && doc.URL) return String(doc.URL);
         if (global && global.document && global.document.URL) return String(global.document.URL);
@@ -83126,6 +83257,7 @@
 
       Object.defineProperty(docProto, "cookie", {
         get: function () {
+          if (isCookieAverseDoc(this)) return "";
           const docUrl = getDocUrl(this);
           const getFn = (typeof __capsurf_get_cookie_header === "function") ? __capsurf_get_cookie_header : ((typeof globalThis !== "undefined" && typeof globalThis.__capsurf_get_cookie_header === "function") ? globalThis.__capsurf_get_cookie_header : null);
           if (getFn) {
@@ -83140,20 +83272,40 @@
           return docCookie;
         },
         set: function (v) {
-          const str = String(v || "").trim();
+          if (isCookieAverseDoc(this)) return;
+          const raw = v === undefined ? "undefined" : String(v);
+          if (/[\x00-\x08\x0A-\x1F\x7F]/.test(raw)) return;
+          const str = raw.trim();
           if (!str) return;
           const docUrl = getDocUrl(this);
           const setFn = (typeof __capsurf_set_cookie === "function") ? __capsurf_set_cookie : ((typeof globalThis !== "undefined" && typeof globalThis.__capsurf_set_cookie === "function") ? globalThis.__capsurf_set_cookie : null);
           if (setFn) {
             setFn(docUrl, str);
           }
-          const pair = str.split(";")[0].trim();
+          const parts = str.split(";");
+          const pair = parts[0].trim();
           const eq = pair.indexOf("=");
           if (eq !== -1) {
             const k = pair.slice(0, eq).trim();
             const val = pair.slice(eq + 1).trim();
+            let expired = false;
+            for (let i = 1; i < parts.length; i++) {
+              const attr = parts[i].trim();
+              const aEq = attr.indexOf("=");
+              const aName = (aEq !== -1 ? attr.slice(0, aEq) : attr).trim().toLowerCase();
+              const aVal = aEq !== -1 ? attr.slice(aEq + 1).trim() : "";
+              if (aName === "max-age") {
+                const secs = Number(aVal);
+                if (!Number.isNaN(secs) && secs <= 0) expired = true;
+              } else if (aName === "expires") {
+                const ts = Date.parse(aVal);
+                if (!Number.isNaN(ts) && ts <= Date.now()) expired = true;
+              }
+            }
             const cookies = docCookie ? docCookie.split("; ").filter(function (c) { return !c.startsWith(k + "="); }) : [];
-            cookies.push(k + "=" + val);
+            if (!expired) {
+              cookies.push(k + "=" + val);
+            }
             docCookie = cookies.join("; ");
           }
         },
@@ -83379,9 +83531,25 @@
     }
 
     // 14. Mount window EventTarget methods (window.event accessor is installed in window.js)
-    global.addEventListener = EventTarget.prototype.addEventListener.bind(global);
-    global.removeEventListener = EventTarget.prototype.removeEventListener.bind(global);
-    global.dispatchEvent = EventTarget.prototype.dispatchEvent.bind(global);
+    function checkWindowReceiver(thisVal) {
+      if (thisVal === undefined || thisVal === null) return global;
+      if (thisVal !== global && (typeof globalThis === "undefined" || thisVal !== globalThis)) {
+        throw new TypeError("Illegal invocation");
+      }
+      return thisVal;
+    }
+    global.addEventListener = markNative(function addEventListener(type, callback, options) {
+      const target = checkWindowReceiver(this);
+      return EventTarget.prototype.addEventListener.call(target, type, callback, options);
+    }, "addEventListener");
+    global.removeEventListener = markNative(function removeEventListener(type, callback, options) {
+      const target = checkWindowReceiver(this);
+      return EventTarget.prototype.removeEventListener.call(target, type, callback, options);
+    }, "removeEventListener");
+    global.dispatchEvent = markNative(function dispatchEvent(event) {
+      const target = checkWindowReceiver(this);
+      return EventTarget.prototype.dispatchEvent.call(target, event);
+    }, "dispatchEvent");
     if (typeof window !== "undefined" && window !== global) {
       window.addEventListener = global.addEventListener;
       window.removeEventListener = global.removeEventListener;
@@ -83952,6 +84120,7 @@
                 const doc = origCreateHTMLDoc.apply(this, arguments);
                 if (doc && typeof doc === "object") {
                   doc._isHtml = true;
+                  doc._cookieAverse = true;
                   doc._createElementNs = "http://www.w3.org/1999/xhtml";
                   doc._contentType = "text/html";
                   try {
@@ -84126,6 +84295,7 @@
                     Object.defineProperty(doc, "body", { value: null, writable: true, configurable: true });
                   } catch (e) {}
                   doc._isHtml = false;
+                  doc._cookieAverse = true;
                   doc._createElementNs = (ns === HTML_NS) ? HTML_NS : null;
                   const ct = ns === HTML_NS ? "application/xhtml+xml" : (ns === SVG_NS ? "image/svg+xml" : "application/xml");
                   doc._contentType = ct;
