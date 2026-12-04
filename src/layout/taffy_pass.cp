@@ -4866,8 +4866,8 @@ fn tp_refreshScrollMetricsBottomUp(layout_tree: *MoliLayoutTree, diag: *PassDiag
     while (idx > 1) {
         idx -= 1;
         const lbox_id: u32 = @as(u32, @intCast(idx));
+        * = layout_tree.refreshScrollMetrics(lbox_id);
         if (layout_tree.boxes.items[idx].clipsAnyOverflow()) {
-            * = layout_tree.refreshScrollMetrics(lbox_id);
             diag.overflow_containers_refreshed += 1;
         }
     }

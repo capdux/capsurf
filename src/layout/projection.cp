@@ -29,6 +29,7 @@ import {
 import {
     StickyConstraints,
     computeStickyOffset,
+    computeStickyOffsetWithMargins,
     applyStickyOffset,
 } from "./paint_list.cp";
 
@@ -2594,11 +2595,15 @@ fn pj_walkProjectBox(
             const constraints = StickyConstraints.fromComputedValues(&styles[sidx], scrollport);
             if (constraints.hasAny()) {
                 const base_vp_rect = pj_mapRectByTransform(cur_transform, node.border_box);
-                const sticky_delta = computeStickyOffset(
+                const sticky_delta = computeStickyOffsetWithMargins(
                     base_vp_rect,
                     parent_state.containing_block_rect,
                     scrollport,
                     constraints,
+                    node.margin.top,
+                    node.margin.right,
+                    node.margin.bottom,
+                    node.margin.left,
                 );
                 sticky_dx = sticky_delta[0];
                 sticky_dy = sticky_delta[1];

@@ -9083,3 +9083,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_runner.cp`：为同步 `test()` 与 `promise_test()` 补全 `step`/`step_func`/`step_func_done`/`unreached_func`，并实现 `promise_rejects_exactly`/`promise_rejects_js`/`promise_rejects_dom`（`test_wpt_native_runner.cp` **12/12 PASS**）。
   - `src/js/shim/{cssom,window,index,node-base,events/dispatch}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`gap` 简写合并序列化、`align-items`/`justify-content` `inherit`/`end`/`safe` 修正、未初始化 `dispatchEvent` `InvalidStateError` 与冒泡循环 OOM 修复（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程验收：`/dom/events/`（129 全量）从 `58/129` 升至 **69/129 PASS（610/871 子测，12.5s）**；`/css/css-align/`（91 非超时）从 `83/91` 升至 **86/91 PASS（94.5%，1,743/1,784 子测，53.4s）**。
+
+- **[2026-12-04 Phase 1114]** 纯 CP 布局引擎下沉修复 `css-position` sticky/abspos（**120/269, +16 文件 / +52 子测**）+ `getComputedStyle` 慢根因与 `css-overflow`/`css-values` 摸底：
+  - `src/layout/{taffy_driver,taffy_pass,paint_list,projection}.cp` + `src/js/dom_binding.cp`：修复 `abspos` 溢出边界计入 `scrollWidth`/`scrollHeight`、IFC 多子节点横向折行、sticky `top`/`left` 优先于 `bottom`/`right`、`computeStickyOffsetWithMargins` 包含块 margin 钳位与 `offsetTop`/`offsetLeft` 实时投影（`cpc brief` 全 0 违例，`test_moli_group4` **6/6 PASS**、`test_moli_batch4` **3/3 PASS**）。
+  - 零 CDP 16 线程验收：`/css/css-position/`（269 全量）从 `104/269` 升至 **120/269 PASS（343/504 子测，+16/+52）**，5 项目标用例 25/25 全过。
+  - 只读摸底：`/css/css-overflow/`（30 非超时）**29/30 PASS（96.7%）**；`/css/css-values/` 分批 99 项 **31/99 PASS（599/1,256）**；精准定位 `getComputedStyle` 单次 225~885ms 性能瓶颈（`ensureLiveComputed` 全局 epoch 失效 + `_applyUsedValuesToComputedMapImpl` 递归重调 `collectRawComputedMap`）。

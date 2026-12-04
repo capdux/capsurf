@@ -1409,9 +1409,10 @@ fn td_buildTaffySubtree(
         }
     }
 
-    if ((before_text.len > 0 || after_text.len > 0)
-        && style.display == .Block
-        && (node.establishes_ifc || node.style.display == .InlineBlock || child_taffy_ids.items.len > 1))
+    if (style.display == .Block
+        && ((node.establishes_ifc && child_taffy_ids.items.len > 1)
+            || ((before_text.len > 0 || after_text.len > 0)
+                && (node.establishes_ifc || node.style.display == .InlineBlock || child_taffy_ids.items.len > 1))))
     {
         style.display = .Flex;
         style.flex_direction = .Row;
@@ -2149,9 +2150,7 @@ fn td_refreshAllScrollMetrics(layout_tree: *MoliLayoutTree) {
     while (idx > 1) {
         idx -= 1;
         const box_id: u32 = @intCast(idx);
-        if (layout_tree.boxes.items[idx].clipsAnyOverflow()) {
-            * = layout_tree.refreshScrollMetrics(box_id);
-        }
+        * = layout_tree.refreshScrollMetrics(box_id);
     }
 }
 

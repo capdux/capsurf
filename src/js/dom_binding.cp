@@ -162,6 +162,8 @@ import {
     isValidCssMixBlendModeValue,
 } from "cap:css";
 import { LayoutTree, LayoutBox, Rect } from "../layout/layout.cp";
+import { LayoutRect } from "../layout/layout_model.cp";
+import { StickyConstraints, computeStickyOffsetWithMargins } from "../layout/paint_list.cp";
 import { RUNTIME_CHUNKS } from "./runtime_source.cp";
 import { MockFixtures } from "../net/mock_fixtures.cp";
 import { CookieJar } from "../net/cookies.cp";
@@ -2882,7 +2884,7 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
     return jsFloat(0.0);
 }
 
-fn computeOffsetCoordNative(dom_ctx: *JsDomContext, nid: NodeId, is_y: bool): f32 {
+fn computeOffsetCoordNative(ctx: *JSContext, dom_ctx: *JsDomContext, nid: NodeId, is_y: bool): f32 {
     const doc = dom_ctx.doc;
     const nid_u = @as(usize, nid);
     if (nid == NULL_NODE || nid_u >= doc.nodes.items.len) return 0.0;
@@ -2901,6 +2903,9 @@ fn computeOffsetCoordNative(dom_ctx: *JsDomContext, nid: NodeId, is_y: bool): f3
     if (box.position == CssPosition.Fixed) {
         return @round(el_coord);
     }
+
+    const el_info = computeViewportRect(ctx, dom_ctx, lt, nid, false);
+    const el_doc_coord: f32 = if (is_y) (el_info.rect.y + el_info.anc_scroll_y) else (el_info.rect.x + el_info.anc_scroll_x);
 
     let op_nid: NodeId = NULL_NODE;
     let anc: NodeId = node.parent;
@@ -2929,36 +2934,35 @@ fn computeOffsetCoordNative(dom_ctx: *JsDomContext, nid: NodeId, is_y: bool): f3
     }
 
     if (op_nid == NULL_NODE || @as(usize, op_nid) >= lt.boxes.items.len) {
-        return @round(el_coord);
+        return @round(el_doc_coord);
     }
     const op_u = @as(usize, op_nid);
     const op_node = &doc.nodes.items[op_u];
     const op_box = &lt.boxes.items[op_u];
     if (op_node.hasTag("body") && op_box.position == CssPosition.Static) {
-        return @round(el_coord);
+        return @round(el_doc_coord);
     }
-    const op_origin: f32 = if (is_y) (op_box.rect.y + op_box.border_top) else (op_box.rect.x + op_box.border_left);
-    return @round(el_coord - op_origin);
+    const op_info = computeViewportRect(ctx, dom_ctx, lt, op_nid, false);
+    const op_origin: f32 = if (is_y) (op_info.rect.y + op_box.border_top + op_info.anc_scroll_y) else (op_info.rect.x + op_box.border_left + op_info.anc_scroll_x);
+    return @round(el_doc_coord - op_origin);
 }
 
 @c fn js_element_get_offset_left(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
     * = argc;
     * = argv;
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
     if (ptr == null) return jsFloat(0.0);
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
-    return jsFloat(@floatCast(computeOffsetCoordNative(el.dom_ctx, el.node_id, false)));
+    return jsFloat(@floatCast(computeOffsetCoordNative(ctx, el.dom_ctx, el.node_id, false)));
 }
 
 @c fn js_element_get_offset_top(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = ctx;
     * = argc;
     * = argv;
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
     if (ptr == null) return jsFloat(0.0);
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
-    return jsFloat(@floatCast(computeOffsetCoordNative(el.dom_ctx, el.node_id, true)));
+    return jsFloat(@floatCast(computeOffsetCoordNative(ctx, el.dom_ctx, el.node_id, true)));
 }
 
 fn getJsNumberProp(ctx: *JSContext, obj: JSValue, prop: [*c]const u8): f32 {
@@ -3144,45 +3148,28 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
                     }
                 }
 
-                if (box.has_sticky_top) {
-                    const min_y = sp_top + box.sticky_top;
-                    const max_y = cb_bottom - box.rect.height;
-                    if (base_y < min_y) {
-                        const target_y = @min(min_y, max_y);
-                        if (target_y > base_y) {
-                            sticky_dy = target_y - base_y;
-                        }
-                    }
-                }
-                if (box.has_sticky_bottom) {
-                    const max_y = sp_bottom - box.sticky_bottom - box.rect.height;
-                    const min_y = cb_top;
-                    if (base_y > max_y) {
-                        const target_y = @max(max_y, min_y);
-                        if (target_y < base_y) {
-                            sticky_dy = target_y - base_y;
-                        }
-                    }
-                }
-                if (box.has_sticky_left) {
-                    const min_x = sp_left + box.sticky_left;
-                    const max_x = cb_right - box.rect.width;
-                    if (base_x < min_x) {
-                        const target_x = @min(min_x, max_x);
-                        if (target_x > base_x) {
-                            sticky_dx = target_x - base_x;
-                        }
-                    }
-                }
-                if (box.has_sticky_right) {
-                    const max_x = sp_right - box.sticky_right - box.rect.width;
-                    const min_x = cb_left;
-                    if (base_x > max_x) {
-                        const target_x = @max(max_x, min_x);
-                        if (target_x < base_x) {
-                            sticky_dx = target_x - base_x;
-                        }
-                    }
+                const constraints = StickyConstraints{
+                    top: if (box.has_sticky_top) box.sticky_top else null,
+                    right: if (box.has_sticky_right) box.sticky_right else null,
+                    bottom: if (box.has_sticky_bottom) box.sticky_bottom else null,
+                    left: if (box.has_sticky_left) box.sticky_left else null,
+                };
+                if (constraints.hasAny()) {
+                    const sticky_box_rect = LayoutRect.new(base_x, base_y, box.rect.width, box.rect.height);
+                    const sticky_cb_rect = LayoutRect.new(cb_left, cb_top, cb_right - cb_left, cb_bottom - cb_top);
+                    const sticky_sp_rect = LayoutRect.new(sp_left, sp_top, sp_right - sp_left, sp_bottom - sp_top);
+                    const sticky_delta = computeStickyOffsetWithMargins(
+                        sticky_box_rect,
+                        sticky_cb_rect,
+                        sticky_sp_rect,
+                        constraints,
+                        box.margin_top,
+                        box.margin_right,
+                        box.margin_bottom,
+                        box.margin_left,
+                    );
+                    sticky_dx = sticky_delta[0];
+                    sticky_dy = sticky_delta[1];
                 }
             }
 

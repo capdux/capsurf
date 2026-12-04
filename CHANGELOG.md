@@ -5517,3 +5517,7 @@
 ## [Phase 1113] test().step_func / promise_rejects_* + css-align 86/91 & dom/events 69/129
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 补全 `test().step_func`/`unreached_func` 与 `promise_rejects_*`（`12/12 PASS`）。
 - `src/js/shim/{cssom,window,index,node-base,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `gap` 简写序列化、`align-items`/`justify-content` 规范值与 `dispatchEvent` `InvalidStateError`/OOM 修复（`/dom/events/` **69/129 (610/871)**、`/css/css-align/` **86/91 (1,743/1,784)**）。
+
+## [Phase 1114] 纯 CP 布局 css-position sticky/abspos 升级 (120/269, +16) + getComputedStyle 慢根因定位
+- `src/layout/{taffy_driver,taffy_pass,paint_list,projection}.cp`, `src/js/dom_binding.cp`: `abspos` `scrollWidth`/`scrollHeight`、IFC 多子节点横排、sticky margin 钳位与 `offsetTop` 投影（`/css/css-position/` **120/269, 343/504**）。
+- 摸底：`/css/css-overflow/`（30 非超时）**29/30 (96.7%)**；定位 `ensureLiveComputed` + `_applyUsedValuesToComputedMapImpl` 递归 `collectRawComputedMap` 导致 `getComputedStyle` 单次 225~885ms。
