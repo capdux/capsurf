@@ -905,6 +905,9 @@ fn td_applyReplacedMeasurement(
     if (style.size.height.isAuto()) {
         style.size.height = taffy.Dimension.length(concrete[1]);
     }
+    if (style.max_size.width.kind == .Percent && std.math.isFinite(parent_avail_w) && std.math.isFinite(max_w)) {
+        style.max_size.width = taffy.Dimension.length(max_w);
+    }
 }
 
 fn td_hasIntrinsicSizing(gp: MoliGridItemPlacement): bool {

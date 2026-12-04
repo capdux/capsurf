@@ -5427,3 +5427,7 @@
 ## [Phase 1091] WPT Ahem 测试字体全链路 + 轻量 iframe/XMLDocument (css-tables 17/18, dom/nodes 21/60)
 - `src/render/painter.cp`, `src/layout/{taffy_driver,moli_adapter,layout}.cp`: 实现 `Ahem` 等宽方块字体测量与实心方块绘制，`/css/css-tables/` 17/18 PASS。
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 支持 `XMLDocument`、`<iframe>` `contentDocument`/`contentWindow` 及 `<script src>` 相对路径（`9/9 PASS`，`dom/nodes` 21/60 PASS）。
+
+## [Phase 1092] 替换元素百分比 max-width 修复 + WptNativeRunner 未 Cascade 根因定位
+- `src/layout/taffy_driver.cp`: 修复 `0px` 容器下替换元素 `max-width: %` 测量覆盖，5/5 + 4/4 PASS。
+- 诊断定位：`WptNativeRunner.runHtmlTestWithRoot` 初始化未跑 `<style>` Cascade，及 `css-values` 3 类共性根因。
