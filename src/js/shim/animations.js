@@ -352,6 +352,9 @@ function parseAnimColor(str) {
 
 function interpolateAnimValue(prop, fromVal, toVal, p) {
   const k = String(prop).toLowerCase();
+  if (k.startsWith("--")) {
+    return p < 0.5 ? String(fromVal) : String(toVal);
+  }
   if (k === "color" || k.endsWith("color")) {
     const c1 = parseAnimColor(fromVal);
     const c2 = parseAnimColor(toVal);

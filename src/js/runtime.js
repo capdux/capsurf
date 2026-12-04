@@ -19091,6 +19091,9 @@
       }
       const low = typeof val === "string" ? val.trim().toLowerCase() : "";
       const hasSpecialVal = typeof val === "string" && (val.includes("var(") || low === "revert-layer" || low === "revert-rule");
+      if (!hasSpecialVal && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(el)) {
+        return val;
+      }
       let maybeAuthoredVar = hasSpecialVal;
       if (!maybeAuthoredVar) {
         const inlineAttr = el.getAttribute ? (el.getAttribute("style") || "") : "";
@@ -22116,8 +22119,7 @@
     if (isParsedNode(child)) {
       child.parentNode = this;
       child.ownerDocument = newDoc || this;
-      if (child.nodeType === 1) { // ELEMENT_NODE
-        // When adopted, child's subtree in parsed document is not adopted into live tree
+      if (child.nodeType === 1 && !Array.isArray(child._children)) { // ELEMENT_NODE
         child._children = [];
       }
       ensureChildren(this).push(child);
@@ -22300,7 +22302,7 @@
 
     newChild.parentNode = this;
     newChild.ownerDocument = newDoc || this;
-    if (isParsedNode(newChild) && newChild.nodeType === 1) {
+    if (isParsedNode(newChild) && newChild.nodeType === 1 && !Array.isArray(newChild._children)) {
       newChild._children = [];
     }
 
@@ -22563,7 +22565,7 @@
 
     newChild.parentNode = this;
     newChild.ownerDocument = newDoc || this;
-    if (isParsedNode(newChild) && newChild.nodeType === 1) {
+    if (isParsedNode(newChild) && newChild.nodeType === 1 && !Array.isArray(newChild._children)) {
       newChild._children = [];
     }
 
@@ -34580,6 +34582,152 @@
         }
       }
 
+      function rewriteIframeTopLevelVars(src) {
+        if (!src || src.indexOf("var") === -1) return { code: src, vars: [] };
+        const vars = [];
+        const seenVars = new Set();
+        const removals = [];
+        let brace = 0, paren = 0, bracket = 0;
+        let i = 0;
+        const n = src.length;
+        let lastTok = "";
+        function isIdStart(c) { return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_" || c === "$"; }
+        function isIdPart(c) { return isIdStart(c) || (c >= "0" && c <= "9"); }
+        function canPrecedeRegex(tok) {
+          if (!tok) return true;
+          return tok === "(" || tok === "[" || tok === "{" || tok === "," || tok === ";" || tok === ":" ||
+            tok === "=" || tok === "!" || tok === "?" || tok === "&" || tok === "|" || tok === "^" ||
+            tok === "~" || tok === "+" || tok === "-" || tok === "*" || tok === "/" || tok === "%" ||
+            tok === "<" || tok === ">" || tok === "return" || tok === "typeof" || tok === "void" ||
+            tok === "delete" || tok === "throw" || tok === "case" || tok === "in" || tok === "of" || tok === "else";
+        }
+        while (i < n) {
+          const ch = src[i];
+          if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") { i++; continue; }
+          if (ch === "/" && src[i + 1] === "/") {
+            i += 2;
+            while (i < n && src[i] !== "\n") i++;
+            continue;
+          }
+          if (ch === "/" && src[i + 1] === "*") {
+            i += 2;
+            while (i < n && !(src[i] === "*" && src[i + 1] === "/")) i++;
+            i += 2;
+            continue;
+          }
+          if (ch === '"' || ch === "'" || ch === "`") {
+            const q = ch;
+            i++;
+            while (i < n) {
+              if (src[i] === "\\") { i += 2; continue; }
+              if (q === "`" && src[i] === "$" && src[i + 1] === "{") {
+                i += 2;
+                let td = 1;
+                while (i < n && td > 0) {
+                  if (src[i] === "\\") { i += 2; continue; }
+                  if (src[i] === "{") td++;
+                  else if (src[i] === "}") td--;
+                  i++;
+                }
+                continue;
+              }
+              if (src[i] === q) { i++; break; }
+              i++;
+            }
+            lastTok = q;
+            continue;
+          }
+          if (ch === "/" && canPrecedeRegex(lastTok)) {
+            i++;
+            let inClass = false;
+            while (i < n) {
+              if (src[i] === "\\") { i += 2; continue; }
+              if (src[i] === "[") inClass = true;
+              else if (src[i] === "]" && inClass) inClass = false;
+              else if (src[i] === "/" && !inClass) { i++; break; }
+              else if (src[i] === "\n") break;
+              i++;
+            }
+            while (i < n && isIdPart(src[i])) i++;
+            lastTok = "/";
+            continue;
+          }
+          if (ch === "{") { brace++; i++; lastTok = "{"; continue; }
+          if (ch === "}") { if (brace > 0) brace--; i++; lastTok = "}"; continue; }
+          if (ch === "(") { paren++; i++; lastTok = "("; continue; }
+          if (ch === ")") { if (paren > 0) paren--; i++; lastTok = ")"; continue; }
+          if (ch === "[") { bracket++; i++; lastTok = "["; continue; }
+          if (ch === "]") { if (bracket > 0) bracket--; i++; lastTok = "]"; continue; }
+          if (isIdStart(ch)) {
+            const start = i;
+            i++;
+            while (i < n && isIdPart(src[i])) i++;
+            const word = src.slice(start, i);
+            if (word === "var" && brace === 0 && paren === 0 && bracket === 0 && lastTok !== ".") {
+              let j = i;
+              while (j < n && (src[j] === " " || src[j] === "\t")) j++;
+              if (j < n && isIdStart(src[j])) {
+                removals.push([start, j]);
+                let sb = 0, sp = 0, sk = 0;
+                let expectName = true;
+                let k = j;
+                while (k < n) {
+                  const c = src[k];
+                  if (c === "/" && src[k + 1] === "/") { k += 2; while (k < n && src[k] !== "\n") k++; continue; }
+                  if (c === "/" && src[k + 1] === "*") { k += 2; while (k < n && !(src[k] === "*" && src[k + 1] === "/")) k++; k += 2; continue; }
+                  if (c === '"' || c === "'" || c === "`") {
+                    const q = c; k++;
+                    while (k < n) { if (src[k] === "\\") { k += 2; continue; } if (src[k] === q) { k++; break; } k++; }
+                    continue;
+                  }
+                  if (c === "{") sb++;
+                  else if (c === "}") { if (sb > 0) sb--; else break; }
+                  else if (c === "(") sp++;
+                  else if (c === ")") { if (sp > 0) sp--; else break; }
+                  else if (c === "[") sk++;
+                  else if (c === "]") { if (sk > 0) sk--; else break; }
+                  else if (sb === 0 && sp === 0 && sk === 0) {
+                    if (c === ";") break;
+                    if (c === "\n" && !expectName) {
+                      let la = k + 1;
+                      while (la < n && (src[la] === " " || src[la] === "\t")) la++;
+                      if (src[la] !== "," && src[la] !== "=") break;
+                    }
+                    if (expectName && isIdStart(c)) {
+                      const ns = k;
+                      k++;
+                      while (k < n && isIdPart(src[k])) k++;
+                      const vname = src.slice(ns, k);
+                      if (!seenVars.has(vname)) {
+                        seenVars.add(vname);
+                        vars.push(vname);
+                      }
+                      expectName = false;
+                      continue;
+                    }
+                    if (c === ",") { expectName = true; }
+                  }
+                  k++;
+                }
+              }
+            }
+            lastTok = word;
+            continue;
+          }
+          lastTok = ch;
+          i++;
+        }
+        if (removals.length === 0) return { code: src, vars: vars };
+        let out = "";
+        let prev = 0;
+        for (let ri = 0; ri < removals.length; ri++) {
+          out += src.slice(prev, removals[ri][0]);
+          prev = removals[ri][1];
+        }
+        out += src.slice(prev);
+        return { code: out, vars: vars };
+      }
+
       function runCode(code, isModule, scriptUrl) {
         if (!code || !code.trim()) return;
         const stack = global.__capsurf_active_window_stack;
@@ -34604,17 +34752,36 @@
                   return _;
                 });
               } catch (e) {}
+              const rewritten = rewriteIframeTopLevelVars(code);
+              for (let vi = 0; vi < rewritten.vars.length; vi++) {
+                const vn = rewritten.vars[vi];
+                if (!Object.prototype.hasOwnProperty.call(win, vn)) {
+                  win[vn] = undefined;
+                }
+              }
               const exportTail = fnNames.length > 0
                 ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function')window." + n + "=" + n + ";}catch(_){}"; }).join("")
                 : "";
-              const wrappedCode = "with(window){\n" + code + exportTail + "\n}";
-              const fn = new Function(
-                "window", "document", "location", "fetch", "self", "globalThis",
-                "addEventListener", "removeEventListener", "postMessage",
-                "parent", "top", "frames", "frameElement",
-                "origin", "localStorage", "sessionStorage",
-                wrappedCode
-              );
+              const wrappedCode = "with(window){\n" + rewritten.code + exportTail + "\n}";
+              let fn;
+              try {
+                fn = new Function(
+                  "window", "document", "location", "fetch", "self", "globalThis",
+                  "addEventListener", "removeEventListener", "postMessage",
+                  "parent", "top", "frames", "frameElement",
+                  "origin", "localStorage", "sessionStorage",
+                  wrappedCode
+                );
+              } catch (_synErr) {
+                const fallbackCode = "with(window){\n" + code + exportTail + "\n}";
+                fn = new Function(
+                  "window", "document", "location", "fetch", "self", "globalThis",
+                  "addEventListener", "removeEventListener", "postMessage",
+                  "parent", "top", "frames", "frameElement",
+                  "origin", "localStorage", "sessionStorage",
+                  fallbackCode
+                );
+              }
               fn.call(
                 win,
                 win,
@@ -34854,6 +35021,8 @@
             for (let ei = 0; ei < allEls.length; ei++) {
               const el = allEls[ei];
               if (!el || typeof el.getAttributeNames !== "function") continue;
+              const tagLower = String(el.localName || el.tagName || "").toLowerCase();
+              const isBodyOrFrameset = tagLower === "body" || tagLower === "frameset";
               const attrs = el.getAttributeNames();
               for (let ai = 0; ai < attrs.length; ai++) {
                 const an = String(attrs[ai] || "").toLowerCase();
@@ -34862,7 +35031,11 @@
                   if (typeof av === "string" && av) {
                     try {
                       const hFn = new Function("window", "document", "event", "with(window){\n" + av + "\n}");
-                      el[an] = function (ev) { return hFn.call(this, iWin, newDoc, ev); };
+                      const handler = function (ev) { return hFn.call(this, iWin, newDoc, ev); };
+                      el[an] = handler;
+                      if (isBodyOrFrameset && (an === "onload" || an === "onunload" || an === "onpageshow" || an === "onpagehide" || an === "onresize" || an === "onerror" || an === "onhashchange" || an === "onmessage")) {
+                        iWin[an] = handler;
+                      }
                     } catch (e) {}
                   }
                 }
@@ -35065,13 +35238,20 @@
           try {
             const winEvt = new Event("load", { bubbles: false, cancelable: false });
             win.dispatchEvent(winEvt);
+            if (typeof win.onload === "function") {
+              win.onload.call(win, winEvt);
+            } else if (win.document && win.document.body && typeof win.document.body.onload === "function") {
+              win.document.body.onload.call(win, winEvt);
+            }
           } catch (e) {}
         }
         const evt = new Event("load", { bubbles: false, cancelable: false });
         if (typeof iframeEl.dispatchEvent === "function") {
           try {
             iframeEl.dispatchEvent(evt);
-          } catch (e) {}
+          } catch (e) {
+            if (typeof console !== "undefined" && console.error) console.error(e);
+          }
         } else if (typeof iframeEl.onload === "function") {
           try {
             iframeEl.onload.call(iframeEl, evt);
@@ -49235,6 +49415,164 @@
     return true;
   };
 
+  Object.defineProperty(ParsedDocument.prototype, "implementation", {
+    get: function () {
+      if (!this._implementation) {
+        const dp = global.Document && global.Document.prototype;
+        const desc = dp && Object.getOwnPropertyDescriptor(dp, "implementation");
+        if (desc && typeof desc.get === "function") {
+          this._implementation = desc.get.call(this);
+        } else {
+          const refDoc = global.document || (typeof document !== "undefined" ? document : null);
+          if (refDoc && refDoc !== this && refDoc.implementation) {
+            this._implementation = refDoc.implementation;
+          }
+        }
+      }
+      return this._implementation || null;
+    },
+    configurable: true,
+  });
+
+  function _syncParsedDocSpecialRefs(doc) {
+    let docEl = null;
+    let dtNode = null;
+    for (let i = 0; i < doc._children.length; i++) {
+      const ch = doc._children[i];
+      if (!ch) continue;
+      if (!docEl && ch.nodeType === ELEMENT_NODE) docEl = ch;
+      if (!dtNode && ch.nodeType === DOCUMENT_TYPE_NODE) dtNode = ch;
+    }
+    doc.documentElement = docEl;
+    doc._doctypeNode = dtNode;
+    if (!dtNode) doc._doctypeInfo = null;
+    if (docEl) {
+      let h = null, b = null;
+      const kids = docEl._children || docEl.childNodes || [];
+      for (let i = 0; i < kids.length; i++) {
+        const k = kids[i];
+        if (!k || k.nodeType !== ELEMENT_NODE) continue;
+        const t = String(k.localName || k.tagName || "").toLowerCase();
+        if (!h && t === "head") h = k;
+        if (!b && (t === "body" || t === "frameset")) b = k;
+      }
+      doc.head = h;
+      doc.body = b;
+    } else {
+      doc.head = null;
+      doc.body = null;
+    }
+  }
+
+  ParsedDocument.prototype.hasChildNodes = function () {
+    return this._children.length > 0;
+  };
+
+  ParsedDocument.prototype.contains = function (other) {
+    if (!other || typeof other !== "object") return false;
+    let cur = other;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode || null;
+    }
+    return false;
+  };
+
+  ParsedDocument.prototype.appendChild = function (child) {
+    return this.insertBefore(child, null);
+  };
+
+  ParsedDocument.prototype.insertBefore = function (newChild, refChild) {
+    if (!newChild || typeof newChild !== "object" || typeof newChild.nodeType !== "number") {
+      throw new TypeError("Failed to execute 'insertBefore' on 'Node': parameter 1 is not of type 'Node'.");
+    }
+    if (refChild != null && refChild.parentNode !== this) {
+      throw new DOMException("The node before which the new node is to be inserted is not a child of this node.", "NotFoundError");
+    }
+    if (newChild.nodeType === 11) { // DOCUMENT_FRAGMENT_NODE
+      const fragKids = (newChild._children || []).slice();
+      for (let i = 0; i < fragKids.length; i++) {
+        this.insertBefore(fragKids[i], refChild);
+      }
+      return newChild;
+    }
+    if (newChild.parentNode && typeof newChild.parentNode.removeChild === "function") {
+      newChild.parentNode.removeChild(newChild);
+    }
+    const setOwner = (n, doc) => {
+      try { n.ownerDocument = doc; } catch (e) {}
+      const ch = n._children || n.childNodes || [];
+      for (let i = 0; i < ch.length; i++) setOwner(ch[i], doc);
+    };
+    setOwner(newChild, this);
+    newChild.parentNode = this;
+    if (refChild == null) {
+      this._children.push(newChild);
+    } else {
+      const idx = this._children.indexOf(refChild);
+      if (idx === -1) this._children.push(newChild);
+      else this._children.splice(idx, 0, newChild);
+    }
+    _syncParsedDocSpecialRefs(this);
+    return newChild;
+  };
+
+  ParsedDocument.prototype.removeChild = function (child) {
+    if (!child || typeof child !== "object" || typeof child.nodeType !== "number") {
+      throw new TypeError("Failed to execute 'removeChild' on 'Node': parameter 1 is not of type 'Node'.");
+    }
+    const idx = this._children.indexOf(child);
+    if (idx === -1) {
+      throw new DOMException("The node to be removed is not a child of this node.", "NotFoundError");
+    }
+    this._children.splice(idx, 1);
+    child.parentNode = null;
+    _syncParsedDocSpecialRefs(this);
+    return child;
+  };
+
+  ParsedDocument.prototype.replaceChild = function (newChild, oldChild) {
+    if (!oldChild || this._children.indexOf(oldChild) === -1) {
+      throw new DOMException("The node to be replaced is not a child of this node.", "NotFoundError");
+    }
+    this.insertBefore(newChild, oldChild);
+    return this.removeChild(oldChild);
+  };
+
+  ParsedDocument.prototype.createRange = function () {
+    const dp = global.Document && global.Document.prototype;
+    if (dp && typeof dp.createRange === "function") return dp.createRange.call(this);
+    if (typeof Range === "function") return new Range();
+    return null;
+  };
+
+  ParsedDocument.prototype.importNode = function (node, deep) {
+    const dp = global.Document && global.Document.prototype;
+    if (dp && typeof dp.importNode === "function") return dp.importNode.call(this, node, deep);
+    return node && typeof node.cloneNode === "function" ? node.cloneNode(Boolean(deep)) : node;
+  };
+
+  ParsedDocument.prototype.adoptNode = function (node) {
+    const dp = global.Document && global.Document.prototype;
+    if (dp && typeof dp.adoptNode === "function") return dp.adoptNode.call(this, node);
+    if (node && node.parentNode && typeof node.parentNode.removeChild === "function") {
+      node.parentNode.removeChild(node);
+    }
+    return node;
+  };
+
+  ParsedDocument.prototype.createNodeIterator = function (root, whatToShow, filter) {
+    const dp = global.Document && global.Document.prototype;
+    if (dp && typeof dp.createNodeIterator === "function") return dp.createNodeIterator.call(this, root, whatToShow, filter);
+    return null;
+  };
+
+  ParsedDocument.prototype.createTreeWalker = function (root, whatToShow, filter) {
+    const dp = global.Document && global.Document.prototype;
+    if (dp && typeof dp.createTreeWalker === "function") return dp.createTreeWalker.call(this, root, whatToShow, filter);
+    return null;
+  };
+
   function parseDocument(str, mime) {
     const type = String(mime || "").toLowerCase();
     if (!SUPPORTED_MIME_TYPES.has(type)) {
@@ -53677,6 +54015,9 @@
 
   function interpolateAnimValue(prop, fromVal, toVal, p) {
     const k = String(prop).toLowerCase();
+    if (k.startsWith("--")) {
+      return p < 0.5 ? String(fromVal) : String(toVal);
+    }
     if (k === "color" || k.endsWith("color")) {
       const c1 = parseAnimColor(fromVal);
       const c2 = parseAnimColor(toVal);
@@ -66468,6 +66809,16 @@
         }
       }
 
+      // Save unexpanded var() templates before resolution so animated custom properties can re-resolve them
+      let _varTemplates = null;
+      computedMap.forEach(function (v, k) {
+        if (typeof v === "string" && v.indexOf("var(") !== -1) {
+          if (!_varTemplates) _varTemplates = new Map();
+          _varTemplates.set(k, v);
+        }
+      });
+      if (_varTemplates) computedMap._varTemplates = _varTemplates;
+
       // Resolve var() references using the complete (inherited + own) map
       resolveVarsInMap(computedMap);
 
@@ -66835,6 +67186,27 @@
       return true;
     }
 
+    function syncAnimMapForUsedSize(el, rMap) {
+      if (!el || !rMap || typeof globalThis === "undefined" || typeof globalThis.__capsurf_syncCssTransitionsAndAnimations !== "function") return;
+      const hasAnim = rMap.has("transition-property") || rMap.has("transition-duration") ||
+        rMap.has("transition") || rMap.has("animation-name") || rMap.has("animation") ||
+        (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(el, ""));
+      if (!hasAnim) return;
+      const preCustom = new Map();
+      rMap.forEach(function (v, k) { if (k.startsWith("--")) preCustom.set(k, v); });
+      globalThis.__capsurf_syncCssTransitionsAndAnimations(el, rMap, getStyleNodesForElement(el), "");
+      if (rMap._varTemplates) {
+        let changed = false;
+        rMap.forEach(function (v, k) {
+          if (k.startsWith("--") && v !== preCustom.get(k)) changed = true;
+        });
+        if (changed) {
+          rMap._varTemplates.forEach(function (tpl, k) { rMap.set(k, tpl); });
+          resolveVarsInMap(rMap);
+        }
+      }
+    }
+
     function computeElementUsedWidthPx(element, depth, visited) {
       const _vpW = getViewportMetricsForElement(element).vw;
       if (!element || element.nodeType !== 1 || depth > 24) return _vpW;
@@ -66845,6 +67217,7 @@
       visited.add(element);
       try {
         const rawMap = collectRawComputedMap(element, "");
+        syncAnimMapForUsedSize(element, rawMap);
         const disp = (rawMap.get("display") || getDefaultDisplayForElement(element)).trim().toLowerCase();
         if (disp === "contents") {
           return computeElementUsedWidthPx(element.parentElement || element.parentNode, depth + 1, visited);
@@ -66914,6 +67287,7 @@
       _activeComputedEl = element;
       try {
       const rawMap = collectRawComputedMap(element, "");
+      syncAnimMapForUsedSize(element, rawMap);
       const fontSize = evalCssLengthExpr(rawMap.get("font-size") || "16px", 16, 16) || 16;
       const bs = (rawMap.get("block-size") || "").trim().toLowerCase();
       let hRaw = (bs || rawMap.get("height") || "auto").trim().toLowerCase();
@@ -71877,17 +72251,26 @@
               }
             }
           });
+          if (customPropChanged && rawMap._varTemplates) {
+            rawMap._varTemplates.forEach(function (tpl, k) {
+              if (k !== "line-height" && k !== "font-size") {
+                reMap.set(k, tpl);
+              }
+            });
+          }
           if (reMap.size > 0) {
             if (postFs) reMap.set("font-size", postFs);
             if (postLh) reMap.set("line-height", postLh);
+            if (map.has("display")) reMap.set("display", map.get("display"));
             if (customPropChanged) {
               map.forEach(function (v, k) {
                 if (k.startsWith("--")) reMap.set(k, v);
               });
+              resolveVarsInMap(reMap);
             }
             applyUsedValuesToComputedMap(element, reMap, normalizedPseudo);
             reMap.forEach(function (v, k) {
-              if (k !== "font-size" && k !== "line-height" && !k.startsWith("--") && map.get(k) === preSnapshot.get(k)) {
+              if (k !== "font-size" && k !== "line-height" && k !== "display" && !k.startsWith("--") && map.get(k) === preSnapshot.get(k)) {
                 map.set(k, v);
               }
             });
@@ -71920,15 +72303,20 @@
           const de = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
           if (!liveDoc._layerCheckCache || liveDoc._layerCheckCache.ce !== ce || liveDoc._layerCheckCache.de !== de) {
             let hasLayer = false;
+            let hasAnimOrTransCss = false;
             const sns = getStyleNodesForElement(element);
             for (let si = 0; si < sns.length; si++) {
               const sn = sns[si];
               const txt = (sn._sheet && typeof sn._sheet._cascadeCssText === "string") ? sn._sheet._cascadeCssText : (sn.textContent || "");
-              if (txt.indexOf("@layer") !== -1) { hasLayer = true; break; }
+              if (!hasLayer && txt.indexOf("@layer") !== -1) hasLayer = true;
+              if (!hasAnimOrTransCss && (txt.indexOf("animation") !== -1 || txt.indexOf("transition") !== -1 || txt.indexOf("keyframes") !== -1)) {
+                hasAnimOrTransCss = true;
+              }
+              if (hasLayer && hasAnimOrTransCss) break;
             }
-            liveDoc._layerCheckCache = { ce, de, hasLayer };
+            liveDoc._layerCheckCache = { ce, de, hasLayer, hasAnimOrTransCss };
           }
-          if (liveDoc._layerCheckCache.hasLayer) return null;
+          if (liveDoc._layerCheckCache.hasLayer || liveDoc._layerCheckCache.hasAnimOrTransCss) return null;
         }
         const kebabProp = propName.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
         if (kebabProp === "flex-grow" || kebabProp === "flex-shrink" ||

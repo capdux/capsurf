@@ -2910,6 +2910,152 @@ function installHtmlClasses(global) {
       }
     }
 
+    function rewriteIframeTopLevelVars(src) {
+      if (!src || src.indexOf("var") === -1) return { code: src, vars: [] };
+      const vars = [];
+      const seenVars = new Set();
+      const removals = [];
+      let brace = 0, paren = 0, bracket = 0;
+      let i = 0;
+      const n = src.length;
+      let lastTok = "";
+      function isIdStart(c) { return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_" || c === "$"; }
+      function isIdPart(c) { return isIdStart(c) || (c >= "0" && c <= "9"); }
+      function canPrecedeRegex(tok) {
+        if (!tok) return true;
+        return tok === "(" || tok === "[" || tok === "{" || tok === "," || tok === ";" || tok === ":" ||
+          tok === "=" || tok === "!" || tok === "?" || tok === "&" || tok === "|" || tok === "^" ||
+          tok === "~" || tok === "+" || tok === "-" || tok === "*" || tok === "/" || tok === "%" ||
+          tok === "<" || tok === ">" || tok === "return" || tok === "typeof" || tok === "void" ||
+          tok === "delete" || tok === "throw" || tok === "case" || tok === "in" || tok === "of" || tok === "else";
+      }
+      while (i < n) {
+        const ch = src[i];
+        if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") { i++; continue; }
+        if (ch === "/" && src[i + 1] === "/") {
+          i += 2;
+          while (i < n && src[i] !== "\n") i++;
+          continue;
+        }
+        if (ch === "/" && src[i + 1] === "*") {
+          i += 2;
+          while (i < n && !(src[i] === "*" && src[i + 1] === "/")) i++;
+          i += 2;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === "`") {
+          const q = ch;
+          i++;
+          while (i < n) {
+            if (src[i] === "\\") { i += 2; continue; }
+            if (q === "`" && src[i] === "$" && src[i + 1] === "{") {
+              i += 2;
+              let td = 1;
+              while (i < n && td > 0) {
+                if (src[i] === "\\") { i += 2; continue; }
+                if (src[i] === "{") td++;
+                else if (src[i] === "}") td--;
+                i++;
+              }
+              continue;
+            }
+            if (src[i] === q) { i++; break; }
+            i++;
+          }
+          lastTok = q;
+          continue;
+        }
+        if (ch === "/" && canPrecedeRegex(lastTok)) {
+          i++;
+          let inClass = false;
+          while (i < n) {
+            if (src[i] === "\\") { i += 2; continue; }
+            if (src[i] === "[") inClass = true;
+            else if (src[i] === "]" && inClass) inClass = false;
+            else if (src[i] === "/" && !inClass) { i++; break; }
+            else if (src[i] === "\n") break;
+            i++;
+          }
+          while (i < n && isIdPart(src[i])) i++;
+          lastTok = "/";
+          continue;
+        }
+        if (ch === "{") { brace++; i++; lastTok = "{"; continue; }
+        if (ch === "}") { if (brace > 0) brace--; i++; lastTok = "}"; continue; }
+        if (ch === "(") { paren++; i++; lastTok = "("; continue; }
+        if (ch === ")") { if (paren > 0) paren--; i++; lastTok = ")"; continue; }
+        if (ch === "[") { bracket++; i++; lastTok = "["; continue; }
+        if (ch === "]") { if (bracket > 0) bracket--; i++; lastTok = "]"; continue; }
+        if (isIdStart(ch)) {
+          const start = i;
+          i++;
+          while (i < n && isIdPart(src[i])) i++;
+          const word = src.slice(start, i);
+          if (word === "var" && brace === 0 && paren === 0 && bracket === 0 && lastTok !== ".") {
+            let j = i;
+            while (j < n && (src[j] === " " || src[j] === "\t")) j++;
+            if (j < n && isIdStart(src[j])) {
+              removals.push([start, j]);
+              let sb = 0, sp = 0, sk = 0;
+              let expectName = true;
+              let k = j;
+              while (k < n) {
+                const c = src[k];
+                if (c === "/" && src[k + 1] === "/") { k += 2; while (k < n && src[k] !== "\n") k++; continue; }
+                if (c === "/" && src[k + 1] === "*") { k += 2; while (k < n && !(src[k] === "*" && src[k + 1] === "/")) k++; k += 2; continue; }
+                if (c === '"' || c === "'" || c === "`") {
+                  const q = c; k++;
+                  while (k < n) { if (src[k] === "\\") { k += 2; continue; } if (src[k] === q) { k++; break; } k++; }
+                  continue;
+                }
+                if (c === "{") sb++;
+                else if (c === "}") { if (sb > 0) sb--; else break; }
+                else if (c === "(") sp++;
+                else if (c === ")") { if (sp > 0) sp--; else break; }
+                else if (c === "[") sk++;
+                else if (c === "]") { if (sk > 0) sk--; else break; }
+                else if (sb === 0 && sp === 0 && sk === 0) {
+                  if (c === ";") break;
+                  if (c === "\n" && !expectName) {
+                    let la = k + 1;
+                    while (la < n && (src[la] === " " || src[la] === "\t")) la++;
+                    if (src[la] !== "," && src[la] !== "=") break;
+                  }
+                  if (expectName && isIdStart(c)) {
+                    const ns = k;
+                    k++;
+                    while (k < n && isIdPart(src[k])) k++;
+                    const vname = src.slice(ns, k);
+                    if (!seenVars.has(vname)) {
+                      seenVars.add(vname);
+                      vars.push(vname);
+                    }
+                    expectName = false;
+                    continue;
+                  }
+                  if (c === ",") { expectName = true; }
+                }
+                k++;
+              }
+            }
+          }
+          lastTok = word;
+          continue;
+        }
+        lastTok = ch;
+        i++;
+      }
+      if (removals.length === 0) return { code: src, vars: vars };
+      let out = "";
+      let prev = 0;
+      for (let ri = 0; ri < removals.length; ri++) {
+        out += src.slice(prev, removals[ri][0]);
+        prev = removals[ri][1];
+      }
+      out += src.slice(prev);
+      return { code: out, vars: vars };
+    }
+
     function runCode(code, isModule, scriptUrl) {
       if (!code || !code.trim()) return;
       const stack = global.__capsurf_active_window_stack;
@@ -2934,17 +3080,36 @@ function installHtmlClasses(global) {
                 return _;
               });
             } catch (e) {}
+            const rewritten = rewriteIframeTopLevelVars(code);
+            for (let vi = 0; vi < rewritten.vars.length; vi++) {
+              const vn = rewritten.vars[vi];
+              if (!Object.prototype.hasOwnProperty.call(win, vn)) {
+                win[vn] = undefined;
+              }
+            }
             const exportTail = fnNames.length > 0
               ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function')window." + n + "=" + n + ";}catch(_){}"; }).join("")
               : "";
-            const wrappedCode = "with(window){\n" + code + exportTail + "\n}";
-            const fn = new Function(
-              "window", "document", "location", "fetch", "self", "globalThis",
-              "addEventListener", "removeEventListener", "postMessage",
-              "parent", "top", "frames", "frameElement",
-              "origin", "localStorage", "sessionStorage",
-              wrappedCode
-            );
+            const wrappedCode = "with(window){\n" + rewritten.code + exportTail + "\n}";
+            let fn;
+            try {
+              fn = new Function(
+                "window", "document", "location", "fetch", "self", "globalThis",
+                "addEventListener", "removeEventListener", "postMessage",
+                "parent", "top", "frames", "frameElement",
+                "origin", "localStorage", "sessionStorage",
+                wrappedCode
+              );
+            } catch (_synErr) {
+              const fallbackCode = "with(window){\n" + code + exportTail + "\n}";
+              fn = new Function(
+                "window", "document", "location", "fetch", "self", "globalThis",
+                "addEventListener", "removeEventListener", "postMessage",
+                "parent", "top", "frames", "frameElement",
+                "origin", "localStorage", "sessionStorage",
+                fallbackCode
+              );
+            }
             fn.call(
               win,
               win,
@@ -3184,6 +3349,8 @@ function installHtmlClasses(global) {
           for (let ei = 0; ei < allEls.length; ei++) {
             const el = allEls[ei];
             if (!el || typeof el.getAttributeNames !== "function") continue;
+            const tagLower = String(el.localName || el.tagName || "").toLowerCase();
+            const isBodyOrFrameset = tagLower === "body" || tagLower === "frameset";
             const attrs = el.getAttributeNames();
             for (let ai = 0; ai < attrs.length; ai++) {
               const an = String(attrs[ai] || "").toLowerCase();
@@ -3192,7 +3359,11 @@ function installHtmlClasses(global) {
                 if (typeof av === "string" && av) {
                   try {
                     const hFn = new Function("window", "document", "event", "with(window){\n" + av + "\n}");
-                    el[an] = function (ev) { return hFn.call(this, iWin, newDoc, ev); };
+                    const handler = function (ev) { return hFn.call(this, iWin, newDoc, ev); };
+                    el[an] = handler;
+                    if (isBodyOrFrameset && (an === "onload" || an === "onunload" || an === "onpageshow" || an === "onpagehide" || an === "onresize" || an === "onerror" || an === "onhashchange" || an === "onmessage")) {
+                      iWin[an] = handler;
+                    }
                   } catch (e) {}
                 }
               }
@@ -3395,13 +3566,20 @@ function installHtmlClasses(global) {
         try {
           const winEvt = new Event("load", { bubbles: false, cancelable: false });
           win.dispatchEvent(winEvt);
+          if (typeof win.onload === "function") {
+            win.onload.call(win, winEvt);
+          } else if (win.document && win.document.body && typeof win.document.body.onload === "function") {
+            win.document.body.onload.call(win, winEvt);
+          }
         } catch (e) {}
       }
       const evt = new Event("load", { bubbles: false, cancelable: false });
       if (typeof iframeEl.dispatchEvent === "function") {
         try {
           iframeEl.dispatchEvent(evt);
-        } catch (e) {}
+        } catch (e) {
+          if (typeof console !== "undefined" && console.error) console.error(e);
+        }
       } else if (typeof iframeEl.onload === "function") {
         try {
           iframeEl.onload.call(iframeEl, evt);

@@ -10739,6 +10739,16 @@ function installWindow(global) {
       }
     }
 
+    // Save unexpanded var() templates before resolution so animated custom properties can re-resolve them
+    let _varTemplates = null;
+    computedMap.forEach(function (v, k) {
+      if (typeof v === "string" && v.indexOf("var(") !== -1) {
+        if (!_varTemplates) _varTemplates = new Map();
+        _varTemplates.set(k, v);
+      }
+    });
+    if (_varTemplates) computedMap._varTemplates = _varTemplates;
+
     // Resolve var() references using the complete (inherited + own) map
     resolveVarsInMap(computedMap);
 
@@ -11106,6 +11116,27 @@ function installWindow(global) {
     return true;
   }
 
+  function syncAnimMapForUsedSize(el, rMap) {
+    if (!el || !rMap || typeof globalThis === "undefined" || typeof globalThis.__capsurf_syncCssTransitionsAndAnimations !== "function") return;
+    const hasAnim = rMap.has("transition-property") || rMap.has("transition-duration") ||
+      rMap.has("transition") || rMap.has("animation-name") || rMap.has("animation") ||
+      (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(el, ""));
+    if (!hasAnim) return;
+    const preCustom = new Map();
+    rMap.forEach(function (v, k) { if (k.startsWith("--")) preCustom.set(k, v); });
+    globalThis.__capsurf_syncCssTransitionsAndAnimations(el, rMap, getStyleNodesForElement(el), "");
+    if (rMap._varTemplates) {
+      let changed = false;
+      rMap.forEach(function (v, k) {
+        if (k.startsWith("--") && v !== preCustom.get(k)) changed = true;
+      });
+      if (changed) {
+        rMap._varTemplates.forEach(function (tpl, k) { rMap.set(k, tpl); });
+        resolveVarsInMap(rMap);
+      }
+    }
+  }
+
   function computeElementUsedWidthPx(element, depth, visited) {
     const _vpW = getViewportMetricsForElement(element).vw;
     if (!element || element.nodeType !== 1 || depth > 24) return _vpW;
@@ -11116,6 +11147,7 @@ function installWindow(global) {
     visited.add(element);
     try {
       const rawMap = collectRawComputedMap(element, "");
+      syncAnimMapForUsedSize(element, rawMap);
       const disp = (rawMap.get("display") || getDefaultDisplayForElement(element)).trim().toLowerCase();
       if (disp === "contents") {
         return computeElementUsedWidthPx(element.parentElement || element.parentNode, depth + 1, visited);
@@ -11185,6 +11217,7 @@ function installWindow(global) {
     _activeComputedEl = element;
     try {
     const rawMap = collectRawComputedMap(element, "");
+    syncAnimMapForUsedSize(element, rawMap);
     const fontSize = evalCssLengthExpr(rawMap.get("font-size") || "16px", 16, 16) || 16;
     const bs = (rawMap.get("block-size") || "").trim().toLowerCase();
     let hRaw = (bs || rawMap.get("height") || "auto").trim().toLowerCase();
@@ -16148,17 +16181,26 @@ function installWindow(global) {
             }
           }
         });
+        if (customPropChanged && rawMap._varTemplates) {
+          rawMap._varTemplates.forEach(function (tpl, k) {
+            if (k !== "line-height" && k !== "font-size") {
+              reMap.set(k, tpl);
+            }
+          });
+        }
         if (reMap.size > 0) {
           if (postFs) reMap.set("font-size", postFs);
           if (postLh) reMap.set("line-height", postLh);
+          if (map.has("display")) reMap.set("display", map.get("display"));
           if (customPropChanged) {
             map.forEach(function (v, k) {
               if (k.startsWith("--")) reMap.set(k, v);
             });
+            resolveVarsInMap(reMap);
           }
           applyUsedValuesToComputedMap(element, reMap, normalizedPseudo);
           reMap.forEach(function (v, k) {
-            if (k !== "font-size" && k !== "line-height" && !k.startsWith("--") && map.get(k) === preSnapshot.get(k)) {
+            if (k !== "font-size" && k !== "line-height" && k !== "display" && !k.startsWith("--") && map.get(k) === preSnapshot.get(k)) {
               map.set(k, v);
             }
           });
@@ -16191,15 +16233,20 @@ function installWindow(global) {
         const de = (typeof globalThis !== "undefined" && globalThis.__capsurf_domMutationEpoch) || 0;
         if (!liveDoc._layerCheckCache || liveDoc._layerCheckCache.ce !== ce || liveDoc._layerCheckCache.de !== de) {
           let hasLayer = false;
+          let hasAnimOrTransCss = false;
           const sns = getStyleNodesForElement(element);
           for (let si = 0; si < sns.length; si++) {
             const sn = sns[si];
             const txt = (sn._sheet && typeof sn._sheet._cascadeCssText === "string") ? sn._sheet._cascadeCssText : (sn.textContent || "");
-            if (txt.indexOf("@layer") !== -1) { hasLayer = true; break; }
+            if (!hasLayer && txt.indexOf("@layer") !== -1) hasLayer = true;
+            if (!hasAnimOrTransCss && (txt.indexOf("animation") !== -1 || txt.indexOf("transition") !== -1 || txt.indexOf("keyframes") !== -1)) {
+              hasAnimOrTransCss = true;
+            }
+            if (hasLayer && hasAnimOrTransCss) break;
           }
-          liveDoc._layerCheckCache = { ce, de, hasLayer };
+          liveDoc._layerCheckCache = { ce, de, hasLayer, hasAnimOrTransCss };
         }
-        if (liveDoc._layerCheckCache.hasLayer) return null;
+        if (liveDoc._layerCheckCache.hasLayer || liveDoc._layerCheckCache.hasAnimOrTransCss) return null;
       }
       const kebabProp = propName.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
       if (kebabProp === "flex-grow" || kebabProp === "flex-shrink" ||

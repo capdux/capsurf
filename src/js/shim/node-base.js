@@ -999,8 +999,7 @@ Node.prototype.appendChild = function (child) {
   if (isParsedNode(child)) {
     child.parentNode = this;
     child.ownerDocument = newDoc || this;
-    if (child.nodeType === 1) { // ELEMENT_NODE
-      // When adopted, child's subtree in parsed document is not adopted into live tree
+    if (child.nodeType === 1 && !Array.isArray(child._children)) { // ELEMENT_NODE
       child._children = [];
     }
     ensureChildren(this).push(child);
@@ -1183,7 +1182,7 @@ Node.prototype.insertBefore = function (newChild, refChild) {
 
   newChild.parentNode = this;
   newChild.ownerDocument = newDoc || this;
-  if (isParsedNode(newChild) && newChild.nodeType === 1) {
+  if (isParsedNode(newChild) && newChild.nodeType === 1 && !Array.isArray(newChild._children)) {
     newChild._children = [];
   }
 
@@ -1446,7 +1445,7 @@ Node.prototype.replaceChild = function (newChild, oldChild) {
 
   newChild.parentNode = this;
   newChild.ownerDocument = newDoc || this;
-  if (isParsedNode(newChild) && newChild.nodeType === 1) {
+  if (isParsedNode(newChild) && newChild.nodeType === 1 && !Array.isArray(newChild._children)) {
     newChild._children = [];
   }
 

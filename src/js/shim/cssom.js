@@ -13877,6 +13877,9 @@
     }
     const low = typeof val === "string" ? val.trim().toLowerCase() : "";
     const hasSpecialVal = typeof val === "string" && (val.includes("var(") || low === "revert-layer" || low === "revert-rule");
+    if (!hasSpecialVal && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(el)) {
+      return val;
+    }
     let maybeAuthoredVar = hasSpecialVal;
     if (!maybeAuthoredVar) {
       const inlineAttr = el.getAttribute ? (el.getAttribute("style") || "") : "";

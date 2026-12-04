@@ -5552,3 +5552,7 @@
 
 ## [Phase 1122] /dom/ranges/ +15,504 子测 (35,341/35,897) + css-animations 54/58 (+2)
 - `src/js/shim/{animations,range,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Range` WebIDL 转换/折叠/跨树校验与 `animation-iteration-count` 结束回退（`/dom/ranges/` **21/32, 35,341/35,897**、`/css/css-animations/` **54/58**）。
+
+## [Phase 1123] /css/css-animations/ 58/58 100% PASS + Release WPT 验证 + dom/ranges 99.3%
+- `src/js/shim/{animations,cssom,element/html-classes,node-base,parser,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `font-size` 动画 `em`/`ex`/`rem` 重算与节点插入修复（`/css/css-animations/` **58/58 (435/435)**、`/dom/ranges/` **35,633/35,899**）。
+- ReleaseFast `bin_rel/test/wpt/wpt_native_cli` 验收：`/css/css-transforms/parsing/` **28/28 (392/392)**、`/css/css-shapes/` **69/70 (2,271/2,273)**。

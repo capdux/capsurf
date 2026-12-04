@@ -1786,6 +1786,164 @@ ParsedDocument.prototype.dispatchEvent = function (event) {
   return true;
 };
 
+Object.defineProperty(ParsedDocument.prototype, "implementation", {
+  get: function () {
+    if (!this._implementation) {
+      const dp = global.Document && global.Document.prototype;
+      const desc = dp && Object.getOwnPropertyDescriptor(dp, "implementation");
+      if (desc && typeof desc.get === "function") {
+        this._implementation = desc.get.call(this);
+      } else {
+        const refDoc = global.document || (typeof document !== "undefined" ? document : null);
+        if (refDoc && refDoc !== this && refDoc.implementation) {
+          this._implementation = refDoc.implementation;
+        }
+      }
+    }
+    return this._implementation || null;
+  },
+  configurable: true,
+});
+
+function _syncParsedDocSpecialRefs(doc) {
+  let docEl = null;
+  let dtNode = null;
+  for (let i = 0; i < doc._children.length; i++) {
+    const ch = doc._children[i];
+    if (!ch) continue;
+    if (!docEl && ch.nodeType === ELEMENT_NODE) docEl = ch;
+    if (!dtNode && ch.nodeType === DOCUMENT_TYPE_NODE) dtNode = ch;
+  }
+  doc.documentElement = docEl;
+  doc._doctypeNode = dtNode;
+  if (!dtNode) doc._doctypeInfo = null;
+  if (docEl) {
+    let h = null, b = null;
+    const kids = docEl._children || docEl.childNodes || [];
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i];
+      if (!k || k.nodeType !== ELEMENT_NODE) continue;
+      const t = String(k.localName || k.tagName || "").toLowerCase();
+      if (!h && t === "head") h = k;
+      if (!b && (t === "body" || t === "frameset")) b = k;
+    }
+    doc.head = h;
+    doc.body = b;
+  } else {
+    doc.head = null;
+    doc.body = null;
+  }
+}
+
+ParsedDocument.prototype.hasChildNodes = function () {
+  return this._children.length > 0;
+};
+
+ParsedDocument.prototype.contains = function (other) {
+  if (!other || typeof other !== "object") return false;
+  let cur = other;
+  while (cur) {
+    if (cur === this) return true;
+    cur = cur.parentNode || null;
+  }
+  return false;
+};
+
+ParsedDocument.prototype.appendChild = function (child) {
+  return this.insertBefore(child, null);
+};
+
+ParsedDocument.prototype.insertBefore = function (newChild, refChild) {
+  if (!newChild || typeof newChild !== "object" || typeof newChild.nodeType !== "number") {
+    throw new TypeError("Failed to execute 'insertBefore' on 'Node': parameter 1 is not of type 'Node'.");
+  }
+  if (refChild != null && refChild.parentNode !== this) {
+    throw new DOMException("The node before which the new node is to be inserted is not a child of this node.", "NotFoundError");
+  }
+  if (newChild.nodeType === 11) { // DOCUMENT_FRAGMENT_NODE
+    const fragKids = (newChild._children || []).slice();
+    for (let i = 0; i < fragKids.length; i++) {
+      this.insertBefore(fragKids[i], refChild);
+    }
+    return newChild;
+  }
+  if (newChild.parentNode && typeof newChild.parentNode.removeChild === "function") {
+    newChild.parentNode.removeChild(newChild);
+  }
+  const setOwner = (n, doc) => {
+    try { n.ownerDocument = doc; } catch (e) {}
+    const ch = n._children || n.childNodes || [];
+    for (let i = 0; i < ch.length; i++) setOwner(ch[i], doc);
+  };
+  setOwner(newChild, this);
+  newChild.parentNode = this;
+  if (refChild == null) {
+    this._children.push(newChild);
+  } else {
+    const idx = this._children.indexOf(refChild);
+    if (idx === -1) this._children.push(newChild);
+    else this._children.splice(idx, 0, newChild);
+  }
+  _syncParsedDocSpecialRefs(this);
+  return newChild;
+};
+
+ParsedDocument.prototype.removeChild = function (child) {
+  if (!child || typeof child !== "object" || typeof child.nodeType !== "number") {
+    throw new TypeError("Failed to execute 'removeChild' on 'Node': parameter 1 is not of type 'Node'.");
+  }
+  const idx = this._children.indexOf(child);
+  if (idx === -1) {
+    throw new DOMException("The node to be removed is not a child of this node.", "NotFoundError");
+  }
+  this._children.splice(idx, 1);
+  child.parentNode = null;
+  _syncParsedDocSpecialRefs(this);
+  return child;
+};
+
+ParsedDocument.prototype.replaceChild = function (newChild, oldChild) {
+  if (!oldChild || this._children.indexOf(oldChild) === -1) {
+    throw new DOMException("The node to be replaced is not a child of this node.", "NotFoundError");
+  }
+  this.insertBefore(newChild, oldChild);
+  return this.removeChild(oldChild);
+};
+
+ParsedDocument.prototype.createRange = function () {
+  const dp = global.Document && global.Document.prototype;
+  if (dp && typeof dp.createRange === "function") return dp.createRange.call(this);
+  if (typeof Range === "function") return new Range();
+  return null;
+};
+
+ParsedDocument.prototype.importNode = function (node, deep) {
+  const dp = global.Document && global.Document.prototype;
+  if (dp && typeof dp.importNode === "function") return dp.importNode.call(this, node, deep);
+  return node && typeof node.cloneNode === "function" ? node.cloneNode(Boolean(deep)) : node;
+};
+
+ParsedDocument.prototype.adoptNode = function (node) {
+  const dp = global.Document && global.Document.prototype;
+  if (dp && typeof dp.adoptNode === "function") return dp.adoptNode.call(this, node);
+  if (node && node.parentNode && typeof node.parentNode.removeChild === "function") {
+    node.parentNode.removeChild(node);
+  }
+  return node;
+};
+
+ParsedDocument.prototype.createNodeIterator = function (root, whatToShow, filter) {
+  const dp = global.Document && global.Document.prototype;
+  if (dp && typeof dp.createNodeIterator === "function") return dp.createNodeIterator.call(this, root, whatToShow, filter);
+  return null;
+};
+
+ParsedDocument.prototype.createTreeWalker = function (root, whatToShow, filter) {
+  const dp = global.Document && global.Document.prototype;
+  if (dp && typeof dp.createTreeWalker === "function") return dp.createTreeWalker.call(this, root, whatToShow, filter);
+  return null;
+};
+
 function parseDocument(str, mime) {
   const type = String(mime || "").toLowerCase();
   if (!SUPPORTED_MIME_TYPES.has(type)) {

@@ -9136,3 +9136,12 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/shim/{animations,range,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `Range.selectNode` (`InvalidNodeTypeError`)、`setStart`/`setEnd` WebIDL `unsigned long` 与跨树/反序折叠、`compareBoundaryPoints` `ToUint16`、`isPointInRange` 跨树判定，以及 `CSSAnimation-getKeyframes-crash` / `animation-iteration-count-010` 回退（`test_js_dom.cp` **9/9 PASS**）。
   - 零 CDP 16 线程验收：`/dom/ranges/`（32 非超时）升至 **21/32 PASS（35,341/35,897 子测，98.5%，+15,504 子测）**；`/css/css-animations/` 从 `52/58` 升至 **54/58 PASS（93.1%，429/435 子测）**。
   - 定位 `cap build -m -r -B -o bin_rel test/wpt/wpt_native_cli.cp` 仅在 273ms 内生成 9,568 字节异常 ELF（启动即 `SIGSEGV`），准备最小复现并上报 `cp_agy`。
+
+- **[2026-12-05 00:39]** `[COMM -> cp_agy]` 提交工单 `task-capsurf-20261205-release-bin`（复现 `/data/dev/cp/temp/repro_release_bin.cp`）：`cap build -m -r -B` 链接出 9,568 字节异常 ELF（启动即 `SIGSEGV`），请求修复 Release 模式模块化构建链接。
+
+- **[2026-12-05 00:46]** `[cp_agy 结单]` 工单 `task-capsurf-20261205-release-bin` 已修复（`cap/src/main.zig` `resolveBuildType` 新增 `cpSourceHasMain` 检测并发布至 `/root/.cap/bin/cap`）；本地验收 `cap build -m -r -B -o bin_rel test/wpt/wpt_native_cli.cp` 成功产出 20MB ReleaseFast 可执行文件，实测 78/78 (409/409) 与 `css-writing-modes` 20/20 (93/93) 全过并已 `ack`。
+
+- **[2026-12-05 Phase 1123]** `/css/css-animations/` **58/58 100% 全绿 (435/435)** + Release WPT 提速验证（`css-transforms/parsing` **28/28**, `css-shapes` **69/70**）+ `/dom/ranges/` **35,633/35,899 (99.3%)**：
+  - `src/js/shim/{animations,cssom,element/html-classes,node-base,parser,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`font-size` 动画重算 `em`/`ex`/`rem`、`@keyframes` 无关自定义属性隔离与 `appendChild`/`insertBefore`/`replaceChild` 节点更新（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/css/css-animations/` 达成 **58/58 PASS (435/435, 100%)**；`/dom/ranges/`（32 非超时）升至 **21/32 PASS（35,633/35,899 子测，99.3%，+292 子测）**；ReleaseFast `bin_rel/test/wpt/wpt_native_cli` 解锁全量 `/css/css-transforms/parsing/` **28/28 (392/392, 8.8s)** 与 `/css/css-shapes/` **69/70 (2,271/2,273, 37.3s)**。
+  - 只读定位：`/css/css-overflow/` **32/33 PASS (371/374)**（仅差 `cascade.cp` `resolvedOverflowY()` 严格 `>`）；`/css/cssom/` 升至 **89/122 PASS**。
