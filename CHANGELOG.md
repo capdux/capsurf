@@ -5509,3 +5509,7 @@
 ## [Phase 1111] assert_readonly + Flexbox/Grid 计算样式合批修复 (cssom 84/117, flexbox 223/260, Grid 8 组全绿)
 - `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: 补齐 `assert_readonly`/`assert_inherits`/`assert_any`（`/css/cssom/` **84/117, 341/410**）。
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `flex-grow/shrink` 负值拒绝、`align-self: baseline`、`grid-template-areas` 矩形校验序列化与 `grid-template-columns/rows` 轨道计算（`/css/css-flexbox/` **223/260**，Grid 8 组全绿）。
+
+## [Phase 1112] 纯 CP 布局 SVG 内禀尺寸 & relative 百分比 (css-flexbox 230/260) + align/events/position 摸底
+- `src/layout/{moli_adapter,taffy_driver}.cp`: 下沉 `data:image/svg+xml` `width`/`height`/`viewBox` 解析、`height: stretch`、`position: relative` 百分比投影与未定高 `min/max-height` 规则（`/css/css-flexbox/` **230/260, 539/654**）。
+- 摸底统计：`/css/css-align/` **83/91 (91.2%)**、`/dom/events/` **58/129 (45.0%)**、`/css/css-position/` **101/269 (37.6%)**。

@@ -300,7 +300,8 @@ fn ma_mapIntrinsicKind(l: LengthPercentageOrAuto): MoliIntrinsicKind {
         .MinContent => return MoliIntrinsicKind.MinContent,
         .MaxContent => return MoliIntrinsicKind.MaxContent,
         .FitContent => return MoliIntrinsicKind.FitContent,
-        .None, .Stretch, .Content => return MoliIntrinsicKind.None,
+        .Stretch => return MoliIntrinsicKind.Stretch,
+        .None, .Content => return MoliIntrinsicKind.None,
     }
 }
 
@@ -643,6 +644,8 @@ pub fn computeMoliProjectedBoxes(
             min_height_intrinsic: ma_mapIntrinsicKind(cs.min_height),
             max_width_intrinsic: ma_mapIntrinsicKind(cs.max_width),
             max_height_intrinsic: ma_mapIntrinsicKind(cs.max_height),
+            min_width_is_auto: cs.min_width.is_auto || cs.weights[6] == 0,
+            min_height_is_auto: cs.min_height.is_auto || cs.weights[7] == 0,
             before_content: if (styles[si].has_before_content && styles[si].before_content_len > 0) styles[si].getBeforeContent() else "",
             after_content: if (styles[si].has_after_content && styles[si].after_content_len > 0) styles[si].getAfterContent() else "",
             is_ahem: cs.hasFontFamily("ahem"),

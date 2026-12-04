@@ -109,6 +109,7 @@ pub enum MoliIntrinsicKind: u8 {
     MinContent,
     MaxContent,
     FitContent,
+    Stretch,
 }
 
 /// Optional per-DOM-node grid placement and intrinsic sizing metadata passed from `moli_adapter.cp`
@@ -125,6 +126,8 @@ pub struct MoliGridItemPlacement {
     min_height_intrinsic: MoliIntrinsicKind = .None,
     max_width_intrinsic: MoliIntrinsicKind = .None,
     max_height_intrinsic: MoliIntrinsicKind = .None,
+    min_width_is_auto: bool = false,
+    min_height_is_auto: bool = false,
     before_content: []const u8 = "",
     after_content: []const u8 = "",
     is_ahem: bool = false,
@@ -691,6 +694,144 @@ fn td_resolveDimValue(d: stylo.DimValue, ref_size: f32): f32? {
     }
 }
 
+/// Extracts the opening `<svg ...>` (or `%3Csvg ... %3E`) tag slice from a `data:image/svg+xml` URI.
+fn td_extractSvgRootTag(src: []const u8): ([]const u8)? {
+    let i: usize = 0;
+    let start: usize = 0;
+    let found_start = false;
+    while (i < src.len) : (i += 1) {
+        if (i + 4 <= src.len && std.ascii.eqlIgnoreCase(src[i .. i + 4], "<svg")) {
+            start = i;
+            found_start = true;
+            break;
+        }
+        if (i + 6 <= src.len && std.ascii.eqlIgnoreCase(src[i .. i + 6], "%3Csvg")) {
+            start = i;
+            found_start = true;
+            break;
+        }
+    }
+    if (!found_start) {
+        return null;
+    }
+    let j = start + 4;
+    while (j < src.len) : (j += 1) {
+        if (src[j] == '>') {
+            return src[start .. j + 1];
+        }
+        if (j + 3 <= src.len && std.ascii.eqlIgnoreCase(src[j .. j + 3], "%3E")) {
+            return src[start .. j + 3];
+        }
+    }
+    return src[start..];
+}
+
+/// Extracts a positive pixel/unitless numeric attribute (`width` or `height`) from an SVG root tag.
+/// Percentage values (e.g. `width="100%"`) are ignored because they do not define intrinsic pixels.
+fn td_extractSvgAttrDim(tag_slice: []const u8, name: []const u8): f32? {
+    let cur: usize = 0;
+    while (cur + name.len <= tag_slice.len) : (cur += 1) {
+        if (!std.ascii.eqlIgnoreCase(tag_slice[cur .. cur + name.len], name)) {
+            continue;
+        }
+        // Require attribute boundary before `name` (whitespace or `%20`/`%0A`/`%09`).
+        if (cur > 0) {
+            const prev = tag_slice[cur - 1];
+            const is_sep = td_isAsciiSpace(prev)
+                || (cur >= 3 && tag_slice[cur - 3] == '%' && (tag_slice[cur - 2] == '2' || tag_slice[cur - 2] == '0'));
+            if (!is_sep) {
+                continue;
+            }
+        }
+        let pos = cur + name.len;
+        while (pos < tag_slice.len && td_isAsciiSpace(tag_slice[pos])) : (pos += 1) {}
+        if (pos < tag_slice.len && tag_slice[pos] == '=') {
+            pos += 1;
+        } else if (pos + 3 <= tag_slice.len && std.ascii.eqlIgnoreCase(tag_slice[pos .. pos + 3], "%3D")) {
+            pos += 3;
+        } else {
+            continue;
+        }
+        while (pos < tag_slice.len && td_isAsciiSpace(tag_slice[pos])) : (pos += 1) {}
+        if (pos < tag_slice.len && (tag_slice[pos] == '"' || tag_slice[pos] == '\'')) {
+            pos += 1;
+        } else if (pos + 3 <= tag_slice.len && (std.ascii.eqlIgnoreCase(tag_slice[pos .. pos + 3], "%22") || std.ascii.eqlIgnoreCase(tag_slice[pos .. pos + 3], "%27"))) {
+            pos += 3;
+        }
+        const num_start = pos;
+        while (pos < tag_slice.len && (std.ascii.isDigit(tag_slice[pos]) || tag_slice[pos] == '.')) : (pos += 1) {}
+        if (pos > num_start) {
+            // Skip percentage attributes (e.g. `100%` or `100%25`).
+            if (pos < tag_slice.len && tag_slice[pos] == '%') {
+                if (!(pos + 3 <= tag_slice.len && (std.ascii.eqlIgnoreCase(tag_slice[pos .. pos + 3], "%22") || std.ascii.eqlIgnoreCase(tag_slice[pos .. pos + 3], "%27")))) {
+                    continue;
+                }
+            }
+            const parsed = std.fmt.parseFloat(f32, tag_slice[num_start..pos]) catch continue;
+            if (std.math.isFinite(parsed) && parsed > 0.0) {
+                return parsed;
+            }
+        }
+    }
+    return null;
+}
+
+/// Extracts `width / height` ratio from `viewBox` inside a URL-encoded or plain `<svg ...>` tag.
+fn td_extractSvgViewBoxRatio(tag_slice: []const u8): f32? {
+    let cur: usize = 0;
+    while (cur + 7 <= tag_slice.len) : (cur += 1) {
+        if (!std.ascii.eqlIgnoreCase(tag_slice[cur .. cur + 7], "viewbox")) {
+            continue;
+        }
+        let pos = cur + 7;
+        while (pos < tag_slice.len && td_isAsciiSpace(tag_slice[pos])) : (pos += 1) {}
+        if (pos < tag_slice.len && tag_slice[pos] == '=') {
+            pos += 1;
+        } else if (pos + 3 <= tag_slice.len && std.ascii.eqlIgnoreCase(tag_slice[pos .. pos + 3], "%3D")) {
+            pos += 3;
+        } else {
+            continue;
+        }
+        if (pos < tag_slice.len && (tag_slice[pos] == '"' || tag_slice[pos] == '\'')) {
+            pos += 1;
+        } else if (pos + 3 <= tag_slice.len && (std.ascii.eqlIgnoreCase(tag_slice[pos .. pos + 3], "%22") || std.ascii.eqlIgnoreCase(tag_slice[pos .. pos + 3], "%27"))) {
+            pos += 3;
+        }
+        let nums: [4]f32 = [0.0; 4];
+        let count: usize = 0;
+        while (pos < tag_slice.len && count < 4) {
+            while (pos < tag_slice.len) {
+                const ch = tag_slice[pos];
+                if (td_isAsciiSpace(ch) || ch == ',' || ch == '+') {
+                    pos += 1;
+                } else if (pos + 3 <= tag_slice.len && (std.ascii.eqlIgnoreCase(tag_slice[pos .. pos + 3], "%20") || std.ascii.eqlIgnoreCase(tag_slice[pos .. pos + 3], "%2C"))) {
+                    pos += 3;
+                } else {
+                    break;
+                }
+            }
+            const nstart = pos;
+            if (pos < tag_slice.len && (tag_slice[pos] == '-' || tag_slice[pos] == '+')) {
+                pos += 1;
+            }
+            while (pos < tag_slice.len && (std.ascii.isDigit(tag_slice[pos]) || tag_slice[pos] == '.')) : (pos += 1) {}
+            if (pos == nstart) {
+                break;
+            }
+            const v = std.fmt.parseFloat(f32, tag_slice[nstart..pos]) catch break;
+            if (!std.math.isFinite(v)) {
+                break;
+            }
+            nums[count] = v;
+            count += 1;
+        }
+        if (count == 4 && nums[2] > 0.0 && nums[3] > 0.0) {
+            return nums[2] / nums[3];
+        }
+    }
+    return null;
+}
+
 /// Measures a `BoxKind.Replaced` element (HTML form controls vs media/img/canvas/svg/iframe/hr/br)
 /// and resolves concrete dimensions into `style.size`.
 fn td_applyReplacedMeasurement(
@@ -699,6 +840,10 @@ fn td_applyReplacedMeasurement(
     style: *taffy.Style,
     parent_avail_w: f32,
     parent_avail_h: f32?,
+    parent_is_flex: bool,
+    parent_flex_is_row: bool,
+    min_w_is_auto: bool,
+    min_h_is_auto: bool,
 ) {
     const dom_id = node.dom_node;
     const tag = node.tag_name;
@@ -887,7 +1032,61 @@ fn td_applyReplacedMeasurement(
         return;
     }
 
-    const intrinsic = resolveReplacedIntrinsicSize(tag, attr_w, attr_h, null, null);
+    let is_svg_data_img = false;
+    let svg_data_w: f32? = null;
+    let svg_data_h: f32? = null;
+    let svg_data_ratio: f32? = null;
+    if (td_eqlIgnoreCaseAscii(tag, "img") && dom_id != NULL_NODE) {
+        if (src_attr := ctx.doc.getAttribute(dom_id, "src")) {
+            if (std.mem.indexOf(u8, src_attr, "image/svg+xml") != null) {
+                is_svg_data_img = true;
+                if (root_tag := td_extractSvgRootTag(src_attr)) {
+                    svg_data_w = td_extractSvgAttrDim(root_tag, "width");
+                    svg_data_h = td_extractSvgAttrDim(root_tag, "height");
+                    svg_data_ratio = td_extractSvgViewBoxRatio(root_tag);
+                }
+            }
+        }
+    }
+
+    let intrinsic = resolveReplacedIntrinsicSize(tag, attr_w, attr_h, svg_data_w, svg_data_h);
+    if (is_svg_data_img) {
+        if (svg_data_w == null && svg_data_h == null && attr_w == null && attr_h == null) {
+            if (sr := svg_data_ratio) {
+                // SVG with viewBox only: no fixed intrinsic pixel size, only aspect ratio.
+                intrinsic.width = null;
+                intrinsic.height = null;
+                intrinsic.aspect_ratio = sr;
+            } else {
+                // Loaded SVG without intrinsic width, height, or aspect ratio:
+                // no intrinsic dimensions and no preferred aspect ratio (falls back to 300x150).
+                intrinsic.width = null;
+                intrinsic.height = null;
+                intrinsic.aspect_ratio = null;
+            }
+        } else {
+            if (intrinsic.aspect_ratio == null) {
+                if (sr := svg_data_ratio) {
+                    intrinsic.aspect_ratio = sr;
+                }
+            }
+            if (sr := intrinsic.aspect_ratio) {
+                if (iw := intrinsic.width) {
+                    if (intrinsic.height == null) {
+                        intrinsic.height = iw / sr;
+                    }
+                } else if (ih := intrinsic.height) {
+                    intrinsic.width = ih * sr;
+                }
+            }
+        }
+    }
+
+    const eff_pref_ratio = node.style.preferred_aspect_ratio ?? intrinsic.aspect_ratio;
+    if (eff_pref_ratio != null && style.aspect_ratio == null) {
+        style.aspect_ratio = eff_pref_ratio;
+    }
+
     const concrete = computeReplacedConcreteSize(
         intrinsic,
         css_w,
@@ -908,15 +1107,62 @@ fn td_applyReplacedMeasurement(
     if (style.max_size.width.kind == .Percent && std.math.isFinite(parent_avail_w) && std.math.isFinite(max_w)) {
         style.max_size.width = taffy.Dimension.length(max_w);
     }
+
+    // CSS Flexbox §4.5: Automatic minimum size for replaced flex items (`min-size: auto`, `overflow: visible`).
+    if (parent_is_flex && is_svg_data_img) {
+        if (parent_flex_is_row && (style.min_size.width.isAuto() || min_w_is_auto) && style.overflow.x == .Visible) {
+            let content_w: f32 = 300.0;
+            if (nw := intrinsic.width) {
+                content_w = nw;
+            } else if (r := eff_pref_ratio) {
+                if (dh := css_h) {
+                    content_w = dh * r;
+                }
+            }
+            let auto_min_w = content_w;
+            if (dw := css_w) {
+                auto_min_w = @min(auto_min_w, dw);
+            } else if (r := eff_pref_ratio) {
+                if (dh := css_h) {
+                    auto_min_w = @min(auto_min_w, dh * r);
+                }
+            }
+            if (auto_min_w < 0.0) auto_min_w = 0.0;
+            style.min_size.width = taffy.Dimension.length(auto_min_w);
+        } else if (!parent_flex_is_row && (style.min_size.height.isAuto() || min_h_is_auto) && style.overflow.y == .Visible) {
+            let content_h: f32 = 150.0;
+            if (nh := intrinsic.height) {
+                content_h = nh;
+            } else if (r := eff_pref_ratio) {
+                if (dw := css_w) {
+                    content_h = dw / r;
+                }
+            }
+            let auto_min_h = content_h;
+            if (dh := css_h) {
+                auto_min_h = @min(auto_min_h, dh);
+            } else if (r := eff_pref_ratio) {
+                if (dw := css_w) {
+                    auto_min_h = @min(auto_min_h, dw / r);
+                }
+            }
+            if (auto_min_h < 0.0) auto_min_h = 0.0;
+            style.min_size.height = taffy.Dimension.length(auto_min_h);
+        }
+    }
+}
+
+fn td_isContentIntrinsic(k: MoliIntrinsicKind): bool {
+    return k == .MinContent || k == .MaxContent || k == .FitContent;
 }
 
 fn td_hasIntrinsicSizing(gp: MoliGridItemPlacement): bool {
-    return gp.width_intrinsic != .None
-        || gp.height_intrinsic != .None
-        || gp.min_width_intrinsic != .None
-        || gp.min_height_intrinsic != .None
-        || gp.max_width_intrinsic != .None
-        || gp.max_height_intrinsic != .None;
+    return td_isContentIntrinsic(gp.width_intrinsic)
+        || td_isContentIntrinsic(gp.height_intrinsic)
+        || td_isContentIntrinsic(gp.min_width_intrinsic)
+        || td_isContentIntrinsic(gp.min_height_intrinsic)
+        || td_isContentIntrinsic(gp.max_width_intrinsic)
+        || td_isContentIntrinsic(gp.max_height_intrinsic);
 }
 
 fn td_measureContentSize(
@@ -966,7 +1212,7 @@ fn td_applyIntrinsicSizing(
     const TAvail = taffy.AvailableSpace;
     let changed = false;
 
-    const has_w_intr = gp.width_intrinsic != .None || gp.min_width_intrinsic != .None || gp.max_width_intrinsic != .None;
+    const has_w_intr = td_isContentIntrinsic(gp.width_intrinsic) || td_isContentIntrinsic(gp.min_width_intrinsic) || td_isContentIntrinsic(gp.max_width_intrinsic);
     if (has_w_intr) {
         const min_sz = td_measureContentSize(ctx, tid, style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
         const max_sz = td_measureContentSize(ctx, tid, style, TAvail.maxContent(), TAvail.maxContent(), true, false)?;
@@ -988,7 +1234,7 @@ fn td_applyIntrinsicSizing(
         else if (gp.max_width_intrinsic == .FitContent) { style.max_size.width = taffy.Dimension.length(fit_w); changed = true; }
     }
 
-    const has_h_intr = gp.height_intrinsic != .None || gp.min_height_intrinsic != .None || gp.max_height_intrinsic != .None;
+    const has_h_intr = td_isContentIntrinsic(gp.height_intrinsic) || td_isContentIntrinsic(gp.min_height_intrinsic) || td_isContentIntrinsic(gp.max_height_intrinsic);
     if (has_h_intr) {
         const w_avail = if (style.size.width.kind == .Length)
             TAvail.definite(style.size.width.value)
@@ -999,9 +1245,9 @@ fn td_applyIntrinsicSizing(
         const h_sz = td_measureContentSize(ctx, tid, style, w_avail, TAvail.maxContent(), false, true)?;
         const content_h = h_sz[1];
 
-        if (gp.height_intrinsic != .None) { style.size.height = taffy.Dimension.length(content_h); changed = true; }
-        if (gp.min_height_intrinsic != .None) { style.min_size.height = taffy.Dimension.length(content_h); changed = true; }
-        if (gp.max_height_intrinsic != .None) { style.max_size.height = taffy.Dimension.length(content_h); changed = true; }
+        if (td_isContentIntrinsic(gp.height_intrinsic)) { style.size.height = taffy.Dimension.length(content_h); changed = true; }
+        if (td_isContentIntrinsic(gp.min_height_intrinsic)) { style.min_size.height = taffy.Dimension.length(content_h); changed = true; }
+        if (td_isContentIntrinsic(gp.max_height_intrinsic)) { style.max_size.height = taffy.Dimension.length(content_h); changed = true; }
     }
 
     if (changed) {
@@ -1041,6 +1287,8 @@ fn td_buildTaffySubtree(
     parent_avail_w: f32,
     parent_avail_h: f32?,
     parent_grid_cols: u32,
+    parent_is_flex: bool,
+    parent_flex_is_row: bool,
     depth: u32,
 ): taffy.NodeId! {
     const node = &ctx.box_tree.nodes.items[@as(usize, box_id)];
@@ -1097,8 +1345,44 @@ fn td_buildTaffySubtree(
         }
     }
 
+    // Map `height: stretch` / `width: stretch` (CSS Sizing 4) to 100% of containing block.
+    if (has_gp) {
+        if (gp_val.height_intrinsic == .Stretch && style.size.height.isAuto()) {
+            style.size.height = taffy.Dimension.percent(1.0);
+        }
+        if (gp_val.width_intrinsic == .Stretch && style.size.width.isAuto()) {
+            style.size.width = taffy.Dimension.percent(1.0);
+        }
+    }
+
+    // CSS Sizing 3: percentage `min-height` and `max-height` on a flex item in an indefinite-height
+    // flex container behave as `0` and `none` (`auto`) respectively.
+    if (parent_is_flex && parent_avail_h == null) {
+        if (style.min_size.height.kind == .Percent) {
+            style.min_size.height = taffy.Dimension.length(0.0);
+        }
+        if (style.max_size.height.kind == .Percent) {
+            style.max_size.height = taffy.Dimension.auto();
+        }
+    }
+
+    // Clear percentage `top`/`bottom` on `position: relative` so Taffy does not resolve them
+    // against an indefinite flex item's layout height; `td_projectSubtree` resolves them via `block_cb_h`.
+    if (node.style.position == .Relative) {
+        if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+            if (cv.position.top.kind == .Percent) {
+                style.inset.top = taffy.LengthPercentageAuto.auto();
+            }
+            if (cv.position.bottom.kind == .Percent) {
+                style.inset.bottom = taffy.LengthPercentageAuto.auto();
+            }
+        }
+    }
+
     const cur_avail_w = td_resolveSubtreeAvailWidth(&style, parent_avail_w);
     const cur_avail_h = td_resolveSubtreeAvailHeight(&style, parent_avail_w, parent_avail_h);
+    const cur_is_flex = node.style.display.isFlexContainer();
+    const cur_flex_is_row = style.flex_direction == .Row || style.flex_direction == .RowReverse;
 
     let child_taffy_ids = std.ArrayListUnmanaged(taffy.NodeId).empty;
     defer child_taffy_ids.deinit(ctx.allocator);
@@ -1111,7 +1395,7 @@ fn td_buildTaffySubtree(
         let child_id = node.first_child;
         while (child_id != NULL_BOX_ID) {
             const c_node = &ctx.box_tree.nodes.items[@as(usize, child_id)];
-            const c_tid = td_buildTaffySubtree(ctx, child_id, cur_avail_w, cur_avail_h, child_grid_cols, depth + 1)?;
+            const c_tid = td_buildTaffySubtree(ctx, child_id, cur_avail_w, cur_avail_h, child_grid_cols, cur_is_flex, cur_flex_is_row, depth + 1)?;
             // `position: fixed` boxes are out-of-flow and laid out independently against their
             // fixed containing block during projection, so exclude them from parent flow children.
             if (c_node.style.position != .Fixed) {
@@ -1141,7 +1425,17 @@ fn td_buildTaffySubtree(
     } else if (node.kind == .ListMarker) {
         td_applyListMarkerMeasurement(ctx, box_id, node, &style);
     } else if (node.kind == .Replaced) {
-        td_applyReplacedMeasurement(ctx, node, &style, parent_avail_w, parent_avail_h);
+        td_applyReplacedMeasurement(
+            ctx,
+            node,
+            &style,
+            parent_avail_w,
+            parent_avail_h,
+            parent_is_flex,
+            parent_flex_is_row,
+            has_gp && gp_val.min_width_is_auto,
+            has_gp && gp_val.min_height_is_auto,
+        );
     }
 
     const tid = if (child_taffy_ids.items.len == 0)
@@ -1340,12 +1634,12 @@ fn td_resolveOutOfFlowBox(
         const gp_idx: usize = @as(usize, node.dom_node);
         if (gp_idx < ctx.grid_placements.len) {
             const gp = ctx.grid_placements[gp_idx];
-            if (gp.max_height_intrinsic != .None || gp.height_intrinsic != .None) {
+            if (td_isContentIntrinsic(gp.max_height_intrinsic) || td_isContentIntrinsic(gp.height_intrinsic)) {
                 const cur_style = node.style.taffy_style;
                 const h_sz = td_measureContentSize(ctx, tid, &cur_style, TAvail.definite(box_w), TAvail.maxContent(), false, true)?;
-                if (gp.height_intrinsic != .None) {
+                if (td_isContentIntrinsic(gp.height_intrinsic)) {
                     box_h = h_sz[1];
-                } else if (gp.max_height_intrinsic != .None && box_h > h_sz[1]) {
+                } else if (td_isContentIntrinsic(gp.max_height_intrinsic) && box_h > h_sz[1]) {
                     box_h = h_sz[1];
                 }
             }
@@ -1409,6 +1703,7 @@ fn td_projectSubtree(
     parent_y: f32,
     cb: ContainingBlockState,
     parent_display: LayoutDisplay,
+    parent_node_opt: (*const BoxNode)?,
     parent_is_abs_cb: bool,
     block_cb_h: f32?,
     is_root: bool,
@@ -1533,6 +1828,16 @@ fn td_projectSubtree(
                 }
             }
         }
+    } else if (node.style.position == .Relative) {
+        if (bh := block_cb_h) {
+            if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                if (cv.position.top.kind == .Percent && std.math.isFinite(cv.position.top.value)) {
+                    abs_y += bh * (cv.position.top.value / 100.0);
+                } else if (cv.position.top.kind == .Auto && cv.position.bottom.kind == .Percent && std.math.isFinite(cv.position.bottom.value)) {
+                    abs_y -= bh * (cv.position.bottom.value / 100.0);
+                }
+            }
+        }
     }
 
     const lkind = td_mapBoxKindToLayoutKind(node.kind, node.style.display);
@@ -1639,12 +1944,48 @@ fn td_projectSubtree(
     let next_block_cb_h: f32? = block_cb_h;
     if (node.style.display != .Inline) {
         next_block_cb_h = null;
-        if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
-            if (cv.box.height.kind != .Auto) {
-                if (node.style.display.isInternalTableContainmentIneligible() && cv.box.height.kind == .Px && std.math.isFinite(cv.box.height.value)) {
+        let is_stretch_h = false;
+        if (node.dom_node != NULL_NODE) {
+            const gp_idx: usize = @as(usize, node.dom_node);
+            if (gp_idx < ctx.grid_placements.len) {
+                is_stretch_h = (ctx.grid_placements[gp_idx].height_intrinsic == .Stretch);
+            }
+        }
+        if (is_stretch_h) {
+            if (block_cb_h != null) {
+                next_block_cb_h = lbox.content_box.height;
+            }
+        } else if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+            if (cv.box.height.kind == .Px) {
+                if (node.style.display.isInternalTableContainmentIneligible() && std.math.isFinite(cv.box.height.value)) {
                     next_block_cb_h = cv.box.height.value;
                 } else {
                     next_block_cb_h = lbox.content_box.height;
+                }
+            } else if (cv.box.height.kind == .Percent) {
+                if (block_cb_h != null || parent_display.isFlexContainer()) {
+                    next_block_cb_h = lbox.content_box.height;
+                }
+            } else if (parent_display.isFlexContainer() && block_cb_h != null) {
+                // CSS Flexbox §9.8: stretched flex items in a definite-height row flex container
+                // and flexed/definite-basis items in a definite-height column flex container have definite heights.
+                if (pnode := parent_node_opt) {
+                    const p_style = pnode.style.taffy_style;
+                    const p_is_row = p_style.flex_direction == .Row || p_style.flex_direction == .RowReverse;
+                    if (p_is_row) {
+                        const eff_align_stretch = (node.style.taffy_style.align_self == .Stretch)
+                            || (node.style.taffy_style.align_self == .Auto && (p_style.align_items == null || p_style.align_items == .Stretch));
+                        if (eff_align_stretch && p_style.flex_wrap == .NoWrap) {
+                            next_block_cb_h = lbox.content_box.height;
+                        }
+                    } else {
+                        const has_flex = node.style.taffy_style.flex_grow > 0.0
+                            || node.style.taffy_style.flex_shrink > 0.0
+                            || !node.style.taffy_style.flex_basis.isAuto();
+                        if (has_flex) {
+                            next_block_cb_h = lbox.content_box.height;
+                        }
+                    }
                 }
             }
         } else if (is_root) {
@@ -1664,6 +2005,7 @@ fn td_projectSubtree(
                 abs_y,
                 next_cb,
                 node.style.display,
+                node,
                 establishes_abs_cb,
                 next_block_cb_h,
                 false,
@@ -1897,7 +2239,7 @@ pub fn computeMoliLayoutWithGridTracks(
         ctx.box_baseline.items[k] = -1.0;
     }
 
-    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vh, 0, 0)?;
+    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vh, 0, false, true, 0)?;
 
     // Step 3: Execute Taffy full layout algorithm.
     const TSize = taffy.Size;
@@ -1928,6 +2270,7 @@ pub fn computeMoliLayoutWithGridTracks(
         0.0,
         initial_cb,
         .Block,
+        null,
         true,
         eff_vh,
         true,
