@@ -74135,7 +74135,13 @@
       "transition-timing-function", "translate", "unicode-bidi", "user-select", "vertical-align",
       "view-transition-class", "view-transition-group", "view-transition-name",
       "visibility", "white-space", "white-space-collapse", "widows", "width", "will-change", "word-break", "word-space-transform", "word-spacing", "word-wrap",
-      "writing-mode", "z-index"
+      "writing-mode", "z-index",
+      "accent-color", "font-stretch", "offset-anchor", "offset-distance", "offset-path", "offset-position", "offset-rotate",
+      "text-size-adjust", "text-box-trim",
+      "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule",
+      "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width",
+      "color-interpolation", "dominant-baseline", "marker-start", "marker-mid", "marker-end",
+      "paint-order", "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "text-rendering", "vector-effect"
     ];
     const STANDARD_COMPUTED_LONGHAND_SET = new Set(STANDARD_COMPUTED_LONGHANDS);
 
@@ -74186,7 +74192,7 @@
       "place-content", "place-items", "place-self", "flex-flow", "background-position", "flex",
       "animation", "transition", "white-space", "text-spacing", "text-wrap", "overflow",
       "font", "font-variant", "animation-range", "text-decoration", "text-emphasis", "list-style",
-      "column-rule", "row-rule", "rule", "columns", "container", "position-try"
+      "column-rule", "row-rule", "rule", "columns", "container", "position-try", "marker", "offset"
     ]);
     const ALIGN_FAST_PROPS = new Set(["align-content", "align-items", "align-self", "justify-content", "justify-items", "justify-self"]);
 
@@ -77951,9 +77957,15 @@
     return bang >= 0 && /^!\s*important\s*$/i.test(text.slice(bang));
   }
   function reify(property, cssText) {
-    const text = String(cssText).trim();
+    let text = String(cssText).trim();
     if (!text)
       return;
+    if ((property === "background-size" || property === "mask-size") && /\s+auto$/i.test(text)) {
+      const first = text.slice(0, -5).trim();
+      if (first && !/^(?:auto|cover|contain)$/i.test(first) && !/\s/.test(first)) {
+        text = first;
+      }
+    }
     if (property.startsWith("--"))
       return new CSSUnparsedValue([text]);
     if (IMAGE_PROPERTIES.has(property) && /^url\(/i.test(text))
@@ -78549,25 +78561,68 @@
         for (let i = 0; i < factoryUnits.length; i++) {
           const fnName = factoryUnits[i];
           const unitName = fnName.toLowerCase();
-          cssObj[fnName] = function (value) {
-            return new CSSUnitValue(value, unitName);
-          };
+          cssObj[fnName] = (value) => new CSSUnitValue(value, unitName);
         }
       }
 
-      // Wrap getComputedStyle for computedStyleMap so opacity percent/calc resolves to clamped [0,1] number
-      // and CSS Typed OM preserves computed values (e.g. percentages / auto) rather than layout-resolved used px values.
+      const _TYPED_PCT_AUTO_PROPS = new Set([
+        "width", "height", "min-width", "min-height", "max-width", "max-height",
+        "block-size", "inline-size", "min-block-size", "min-inline-size", "max-block-size", "max-inline-size",
+        "top", "right", "bottom", "left",
+        "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end",
+        "margin-top", "margin-right", "margin-bottom", "margin-left",
+        "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
+        "padding-top", "padding-right", "padding-bottom", "padding-left",
+        "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
+        "flex-basis", "row-gap", "column-gap", "background-size", "text-indent",
+        "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"
+      ]);
+      const _TYPED_NON_NEG_PROPS = new Set([
+        "width", "height", "min-width", "min-height", "max-width", "max-height",
+        "block-size", "inline-size", "min-block-size", "min-inline-size", "max-block-size", "max-inline-size",
+        "padding-top", "padding-right", "padding-bottom", "padding-left",
+        "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
+        "flex-basis", "row-gap", "column-gap", "background-size",
+        "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"
+      ]);
+
+      // Wrap getComputedStyle for computedStyleMap so percentage/auto box properties preserve computed %/auto
+      // while calc/units/clamping (e.g. animation-delay, animation-iteration-count, column-count, baseline-shift)
+      // use getComputedStyle's canonicalized & unit-converted values.
       function getTypedComputedStyle(el) {
         const rawMap = collectRawComputedMap(el, "");
         const cs = getComputedStyle(el);
         return {
           getPropertyValue(prop) {
             const p = String(prop || "").toLowerCase();
-            let raw = rawMap.has(p)
-              ? rawMap.get(p)
-              : ((p === "width" || p === "height" || p === "min-width" || p === "min-height")
-                ? "auto"
-                : cs.getPropertyValue(p));
+            if (_TYPED_PCT_AUTO_PROPS.has(p) && rawMap.has(p)) {
+              const rawVal = String(rawMap.get(p) || "").trim();
+              const rawLow = rawVal.toLowerCase();
+              if (rawLow === "auto" || rawLow === "none" || rawLow === "normal" || rawLow === "min-content" || rawLow === "max-content" || rawLow === "fit-content") {
+                return rawLow;
+              }
+              if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(rawVal)) {
+                let num = parseFloat(rawVal);
+                if (_TYPED_NON_NEG_PROPS.has(p) && num < 0) num = 0;
+                return String(num) + "%";
+              }
+              if (/^calc\(/i.test(rawVal) && rawVal.indexOf("%") !== -1 && !/\d(?:px|em|rem|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|q)\b/i.test(rawVal)) {
+                try {
+                  const parsed = CSSStyleValue.parse(p, rawVal);
+                  if (parsed && typeof parsed.to === "function") {
+                    let num = parsed.to("percent").value;
+                    if (Number.isFinite(num)) {
+                      if (_TYPED_NON_NEG_PROPS.has(p) && num < 0) num = 0;
+                      return String(num) + "%";
+                    }
+                  }
+                } catch (e) {}
+              }
+            }
+            if (!rawMap.has(p) && (p === "width" || p === "height" || p === "min-width" || p === "min-height" || p === "block-size" || p === "inline-size" || p === "min-block-size" || p === "min-inline-size")) {
+              return "auto";
+            }
+            let raw = cs.getPropertyValue(p);
             if (p === "opacity" && raw) {
               const trimmed = String(raw).trim();
               if (trimmed.endsWith("%")) {

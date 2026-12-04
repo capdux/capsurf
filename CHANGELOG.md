@@ -5679,3 +5679,7 @@
 ## [Phase 1153] css-view-transitions 9/9 + css-gaps 32/32 (100%, 35 个全绿目录) + css-typed-om 195/256 (+27)
 - `src/js/shim/{window,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全 `CSSStyleRule.styleMap`、`canonicalizeInlineStyle` 校验、shorthand `CSSStyleValue` 与 `CSSNumericValue.parse`，`/css/css-typed-om/` 升至 **195/256 (+27 文件 / +160 子测, 6,447/6,956)**。
 - `test/stats.md`: 登记第 34、35 个 100% 全绿目录 `/css/css-view-transitions/` 与 `/css/css-gaps/`，同步 `/css/css-typed-om/` 最新实测。
+
+## [Phase 1154] css-page 23/23 (100%, 第 36 个全绿目录) + css-typed-om 217/256 (+22/+189)
+- `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全 `accent-color`/SVG 白名单、`background-size` `auto` 剥离、不可构造 `CSS.*` 工厂与 `getTypedComputedStyle` 计算值换算/钳位，`/css/css-typed-om/` 升至 **217/256 (84.8%, 6,636/6,956)**。
+- `test/stats.md`: 登记第 36 个 100% 全绿目录 `/css/css-page/` 并更新 `/css/css-typed-om/` 最新实测。
