@@ -2128,7 +2128,9 @@ if (typeof globalThis !== "undefined") {
   }
 
   function kebabToCamelCase(prop) {
-    return String(prop).replace(/-([a-z])/g, function (_, c) { return c.toUpperCase(); });
+    const s = String(prop);
+    if (s.startsWith("--")) return s;
+    return s.replace(/-([a-z])/g, function (_, c) { return c.toUpperCase(); });
   }
 
   function safeEasingForEffect(easing) {
@@ -2335,7 +2337,13 @@ if (typeof globalThis !== "undefined") {
         if (isMarker && MARKER_UNSUPPORTED_PROPS.has(prop)) return;
         const spec = specByProp.get(prop) || allSpec;
         if (!spec || spec.durationMs <= 0) return;
-        const prevVal = st.lastStyle.get(prop);
+        let prevVal = st.lastStyle.get(prop);
+        if (prevVal === undefined && prop.startsWith("--")) {
+          const reg = getRegisteredAnimProp(prop);
+          if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
+            prevVal = String(reg.initialValue);
+          }
+        }
         const nextVal = staticSnapshot.get(prop);
         if (prevVal === undefined || nextVal === undefined || prevVal === nextVal) return;
         if (prop === "display") {
@@ -2644,7 +2652,7 @@ if (typeof globalThis !== "undefined") {
   }
 
   function ensureBeforeChangeSnapshot(el) {
-    if (!_snapshotsInitialized || !el || el.nodeType !== 1 || el.isConnected === false) return;
+    if (!el || el.nodeType !== 1 || el.isConnected === false) return;
     if (!_elMayHaveAnimOrTrans(el)) return;
     const st = _cssAnimStateMap.get(el);
     if (st && st.lastStyle !== null) return;

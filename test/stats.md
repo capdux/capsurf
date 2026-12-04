@@ -1,12 +1,12 @@
 # CapSurf 测试计划与测试结果统计总表 (`test/stats.md`)
 
-> 更新时间：2026-12-05 10:32（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
+> 更新时间：2026-12-05 10:42（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
 
 ---
 
-## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1163）
+## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1164）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（43 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（44 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -52,6 +52,7 @@
 | `/css/css-zoom/` | **1/1 (reftest)** | Phase 1161 |
 | `/css/css-speech/` | **11/11 (reftest)** | Phase 1162 |
 | `/css/css-color-hdr/` | **4/4 (116/116)** | Phase 1163 |
+| `/css/css-device-adapt/` | **7/7 (7/7)** | Phase 1164 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -82,7 +83,7 @@
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
 | `/css/css-highlight-api/` (124 全量) | **28/124 (115/228, 22.6%)** | Phase 1158 摸底；主要为 `::highlight()` 绘制 reftest (87) 及 `highlightsFromPoint` 等 JS API |
-| `/css/css-properties-values-api/` (124 全量) | **51/124 (623/928, 67.1% 子测)** | Phase 1163 补齐 `<length-percentage>` 绝对单位折算、`resolvePropCascade` 注册表与无效值回退、`<transform-function>`/`<transform-list>` `additivity`（+4 文件 / +10 子测） |
+| `/css/css-properties-values-api/` (124 全量) | **52/124 (642/928, 69.2% 子测)** | Phase 1164 补齐 `canonicalizeRegisteredPropVal`（`%`+`px` 混排与 `initialValue` 规范化，+1 文件 / +19 子测） |
 | `/css/css-font-loading/` (33 全量) | **10/33 (24/106, 30.3%)** | Phase 1158 摸底；`FontFaceSet` CSS-connected 与描述符校验 |
 | `/css/cssom-view/` (前 150 项) | **54/150 (212/598, 36.0%)** | Phase 1159 摸底（共 247 项）；`getBoundingClientRect`/命中测试/`GeometryUtils`/`MediaQueryList` |
 | `/css/css-rhythm/` (35 全量) | **8/35 (70/201, 22.9%)** | Phase 1159 摸底；`block-step-*` 属性解析与块级步进布局 |
@@ -91,9 +92,11 @@
 | `/css/css-size-adjust/` (5 全量) | **4/5 (47/48, 97.9% 子测)** | Phase 1162 补齐 `text-size-adjust` 继承/初始值/`none->100%`/语法校验与 `calc` 化简（+4 文件）；仅余 `animations/` QuickJS OOM |
 | `/css/css-style-attr/` (20 全量) | **10/20 (6/16, 50.0%)** | Phase 1161 摸底；内联 `style` 级联/花括号容错 reftest |
 | `/css/css-viewport/` (143 全量) | **48/143 (509/700, 72.7% 子测)** | Phase 1162 摸底；`zoom` 缩放渲染与 `computedStyle.zoom` |
-| `/css/css-device-adapt/` (7 全量) | **4/7 (4/7, 57.1%)** | Phase 1163 摸底；`visualViewport.scale` 与 `devicePixelRatio` |
 | `/css/css-layout-api/` (前 150 项) | **20/150 (12/144, 13.3%)** | Phase 1163 摸底；`CSS.layoutWorklet` 与 `display: layout(...)` |
 | `/css/css-paint-api/` (118 全量) | **77/118 (77/118, 65.3%)** | Phase 1163 摸底；`CSS.paintWorklet` 与 `paint()` 绘制 |
+| `/css/css-images/gradient/` (78 全量) | **42/78 (143/238, 53.8%)** | Phase 1164 摸底；`conic-gradient` 与 Color 4 色域渐变 reftest |
+| `/css/css-text/text-transform/` (114 全量) | **16/114 (15/117, 14.0%)** | Phase 1164 摸底；`text-transform` 渲染与 `innerText` |
+| `/dom/events/scrolling/` (38 全量) | **4/38 (6/88, 10.5%)** | Phase 1164 摸底；`scrollend` 事件与 `testdriver action_sequence` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

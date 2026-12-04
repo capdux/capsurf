@@ -5720,3 +5720,7 @@
 ## [Phase 1163] css-color-hdr 4/4 (100%, 第 43 个全绿目录) + css-properties-values-api 51/124 (623/928)
 - `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 实现 `dynamic-range-limit` 与 `dynamic-range-limit-mix(...)` 全链路支持、`resolvePropCascade` 注册表与无效值回退、以及 `<transform-*>` `additivity`，`/css/css-color-hdr/` **4/4 (116/116)**，`/css/css-properties-values-api/` **51/124 (623/928)**。
 - `test/stats.md`: 登记第 43 个全绿目录 `/css/css-color-hdr/`，同步 `/css/css-properties-values-api/`、`/css/css-device-adapt/`、`/css/css-layout-api/`、`/css/css-paint-api/` 最新实测。
+
+## [Phase 1164] css-device-adapt 7/7 (100%, 第 44 个全绿目录) + css-properties-values-api 52/124 (642/928)
+- `src/js/shim/{window,animations}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 初始化 `devicePixelRatio`、`VisualViewport.scale` `<meta name="viewport">` 钳位与 `canonicalizeRegisteredPropVal`，`/css/css-device-adapt/` **7/7 (100%)**，`/css/css-properties-values-api/` **52/124 (642/928)**。
+- `test/stats.md`: 登记第 44 个全绿目录 `/css/css-device-adapt/`，同步 `/css/css-properties-values-api/`、`/css/css-images/gradient/`、`/css/css-text/text-transform/`、`/dom/events/scrolling/` 最新实测。
