@@ -12,7 +12,10 @@ import {
     JsRuntime,
     JsContext,
     JSContext,
+    JSModuleDef,
     JSValue,
+    JS_Eval,
+    JS_FreeValue,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
     JS_GetPropertyUint32,
@@ -1064,7 +1067,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        return node;\n" ++
     "      };\n" ++
     "      if (BaseFrag && BaseFrag.prototype) win.DocumentFragment.prototype = BaseFrag.prototype;\n" ++
-    "      var passthrough = ['Document', 'HTMLDocument', 'XMLDocument', 'Element', 'HTMLElement', 'Node', 'Event', 'CustomEvent', 'DOMException', 'DOMImplementation', 'MutationObserver', 'NodeFilter', 'Range', 'DOMParser', 'getComputedStyle', 'Error', 'TypeError', 'RangeError', 'Object', 'Array', 'Set', 'Map', 'Promise'];\n" ++
+    "      var passthrough = ['Document', 'HTMLDocument', 'XMLDocument', 'Element', 'HTMLElement', 'Node', 'Event', 'CustomEvent', 'DOMException', 'DOMImplementation', 'MutationObserver', 'NodeFilter', 'Range', 'DOMParser', 'getComputedStyle', 'Error', 'TypeError', 'RangeError', 'Object', 'Array', 'Set', 'Map', 'Promise', 'Proxy'];\n" ++
     "      for (var pi = 0; pi < passthrough.length; pi++) {\n" ++
     "        var pname = passthrough[pi];\n" ++
     "        if (win[pname] === undefined && root[pname] !== undefined) {\n" ++
@@ -1286,6 +1289,20 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            });\n" ++
     "          } catch (_e) {\n" ++
     "            root[idx] = fr.contentWindow;\n" ++
+    "          }\n" ++
+    "          var fname = '';\n" ++
+    "          try {\n" ++
+    "            fname = (typeof fr.getAttribute === 'function' ? fr.getAttribute('name') : '') || fr.name || '';\n" ++
+    "          } catch (_e2) {}\n" ++
+    "          if (fname && !(fname in root)) {\n" ++
+    "            try {\n" ++
+    "              Object.defineProperty(root, fname, {\n" ++
+    "                configurable: true,\n" ++
+    "                get: function() { return fr.contentWindow; }\n" ++
+    "              });\n" ++
+    "            } catch (_e3) {\n" ++
+    "              root[fname] = fr.contentWindow;\n" ++
+    "            }\n" ++
     "          }\n" ++
     "        })(fi, flist[fi]);\n" ++
     "      }\n" ++
@@ -1832,6 +1849,57 @@ fn wptWorkerMain(arg: WptWorkerArg) {
     arg.out.* = local;
 }
 
+fn wptIsCrashTestPath(path: []const u8): bool {
+    const clean = wptStripQueryAndHash(path);
+    return wptEndsWithIgnoreCase(clean, "-crash.html") ||
+        wptEndsWithIgnoreCase(clean, "-crash.htm") ||
+        wptEndsWithIgnoreCase(clean, "-crash.xhtml") ||
+        wptEndsWithIgnoreCase(clean, "-crash.svg") ||
+        wptEndsWithIgnoreCase(clean, "-crash.xml");
+}
+
+fn wptHasTestharnessScript(doc: *const Document, script_nodes: []const NodeId): bool {
+    for (sid of script_nodes) {
+        if (src_attr := doc.getAttribute(sid, "src")) {
+            if (wptIsBuiltinHarnessSrc(src_attr)) return true;
+        }
+    }
+    return false;
+}
+
+fn wptIsModuleScriptType(script_type: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(std.mem.trim(u8, script_type, " \t\r\n"), "module");
+}
+
+@c fn wptNativeModuleLoader(raw_ctx: *JSContext, module_name: [*c]const u8, opaque_ptr: *!?): (*JSModuleDef)? {
+    * = opaque_ptr;
+    if (g_wpt_fixture_root.len == 0) return null;
+    const raw_name = std.mem.span(module_name);
+    if (raw_name.len == 0) return null;
+    let rel = wptStripQueryAndHash(raw_name);
+    while (rel.len > 0 && rel[0] == '/') {
+        rel = rel[1..];
+    }
+    if (rel.len == 0) return null;
+    const allocator = std.heap.page_allocator;
+    const full_path = wptJoinPath(allocator, g_wpt_fixture_root, rel) catch return null;
+    defer allocator.free(full_path);
+    const code = wptReadFileAlloc(allocator, full_path) catch return null;
+    defer allocator.free(code);
+    let zbuf = allocator.alloc(u8, code.len + 1) catch return null;
+    defer allocator.free(zbuf);
+    @memcpy(zbuf[0..code.len], code);
+    zbuf[code.len] = 0;
+    const val = JS_Eval(raw_ctx, zbuf[0..code.len].ptr, code.len, module_name, 33);
+    if (jsIsException(val)) {
+        return null;
+    }
+    const ptr_val = @as(usize, @intCast(val.u.uint64));
+    const m: *JSModuleDef = unsafe { @ptrFromInt(ptr_val) };
+    JS_FreeValue(raw_ctx, val);
+    return m;
+}
+
 fn wptIsExecutableScriptType(script_type: []const u8): bool {
     if (script_type.len == 0) return true;
     const trimmed = std.mem.trim(u8, script_type, " \t\r\n");
@@ -2315,6 +2383,7 @@ pub struct WptNativeRunner {
 
         let rt = JsRuntime.init(_.mem_limit_bytes, _.reduction_limit)?;
         defer rt.deinit();
+        rt.setModuleLoader(wptNativeModuleLoader, null);
 
         let ctx = rt.createContext()?;
         defer ctx.deinit();
@@ -2397,6 +2466,7 @@ pub struct WptNativeRunner {
         let script_nodes = std.ArrayListUnmanaged(NodeId).empty;
         defer script_nodes.deinit(allocator);
         wptCollectScriptNodes(&doc, allocator, &script_nodes)?;
+        const is_crash_without_harness = wptIsCrashTestPath(name) && !wptHasTestharnessScript(&doc, script_nodes.items);
 
         let script_buf = std.ArrayListUnmanaged(u8).empty;
         defer script_buf.deinit(allocator);
@@ -2404,13 +2474,21 @@ pub struct WptNativeRunner {
         let idx: usize = 0;
         while (idx < script_nodes.items.len) : (idx += 1) {
             const sid = script_nodes.items[idx];
+            let is_module = false;
             if (type_attr := doc.getAttribute(sid, "type")) {
                 if (!wptIsExecutableScriptType(type_attr)) continue;
+                is_module = wptIsModuleScriptType(type_attr);
             }
             let ext_code: ([]u8)? = null;
             defer {
                 if (ec := ext_code) {
                     allocator.free(ec);
+                }
+            }
+            let rel_src_path: ([]u8)? = null;
+            defer {
+                if (rp := rel_src_path) {
+                    allocator.free(rp);
                 }
             }
             let code_to_eval: []const u8 = "";
@@ -2423,6 +2501,7 @@ pub struct WptNativeRunner {
                     const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
                     ext_code = loaded;
                     code_to_eval = loaded;
+                    rel_src_path = wptResolveRelPath(allocator, name, src_trimmed) catch null;
                 }
             }
             if (code_to_eval.len == 0) {
@@ -2432,19 +2511,41 @@ pub struct WptNativeRunner {
             const trimmed = std.mem.trim(u8, code_to_eval, " \t\r\n");
             if (trimmed.len == 0) continue;
 
-            const eval_val = ctx.evalWithFilename(trimmed, "<wpt-script>");
+            let eval_val = jsNull();
+            if (is_module) {
+                let mod_fname = name;
+                if (rp := rel_src_path) {
+                    mod_fname = rp;
+                }
+                if (mod_fname.len == 0) mod_fname = "<wpt-module>";
+                let fname_z = allocator.alloc(u8, mod_fname.len + 1)?;
+                defer allocator.free(fname_z);
+                @memcpy(fname_z[0..mod_fname.len], mod_fname);
+                fname_z[mod_fname.len] = 0;
+
+                let code_z = allocator.alloc(u8, trimmed.len + 1)?;
+                defer allocator.free(code_z);
+                @memcpy(code_z[0..trimmed.len], trimmed);
+                code_z[trimmed.len] = 0;
+
+                eval_val = JS_Eval(ctx.raw_ctx, code_z[0..trimmed.len].ptr, trimmed.len, fname_z[0..mod_fname.len].ptr, 1);
+            } else {
+                eval_val = ctx.evalWithFilename(trimmed, "<wpt-script>");
+            }
             if (jsIsException(eval_val)) {
                 const exc = ctx.getException();
                 defer ctx.freeValue(exc);
-                const exc_str = ctx.toCString(exc);
-                defer std.heap.page_allocator.free(exc_str);
-                harness_ok = false;
-                report.subtests_failed += 1;
-                report.subtests.append(allocator, WptSubtestResult{
-                    name: wptDupeString(allocator, "<harness>")?,
-                    passed: false,
-                    message: wptDupeString(allocator, exc_str)?,
-                })?;
+                if (!is_crash_without_harness) {
+                    const exc_str = ctx.toCString(exc);
+                    defer std.heap.page_allocator.free(exc_str);
+                    harness_ok = false;
+                    report.subtests_failed += 1;
+                    report.subtests.append(allocator, WptSubtestResult{
+                        name: wptDupeString(allocator, "<harness>")?,
+                        passed: false,
+                        message: wptDupeString(allocator, exc_str)?,
+                    })?;
+                }
             } else {
                 ctx.freeValue(eval_val);
             }

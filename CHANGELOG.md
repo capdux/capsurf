@@ -5568,3 +5568,7 @@
 ## [Phase 1126] Grid alignment 82/180 (+32) + dom/traversal 15/17 (+3) + cssom 97/121 (+8)
 - `src/css/cascade.cp`, `src/layout/{moli_adapter,taffy_driver}.cp`: Grid 轨道原串、`MAX_SHEET_RULES=256`、对齐枚举与 `fit-content` 内边距修复（`alignment` **82/180 (+32)**、`layout-algorithm` **5/33 (+3)**）。
 - `src/js/shim/{traversal,index,node-base,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `TreeWalker`/`NodeIterator` `active` 守卫、`Document()` `contentType` 与 `removeChild` `<style>` 失效（`/dom/traversal/` **15/17 (99.6%)**、`/css/cssom/` **97/121 (+8)**）。
+
+## [Phase 1127] clip-path 51/61 (+5) + WPT ES Module / -crash / Cross-Realm Iframe 升级 (17/17 PASS)
+- `src/css/cascade.cp`, `src/render/painter.cp`: `xywh()`/`rect()` 与 `border-box` 圆角/outline 裁剪（`/css/css-masking/clip-path/` **51/61 (141/159)**）。
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: `-crash.html` 判定、`<script type="module">` 加载器与 `<iframe name>` 全局挂载（`17/17 PASS`，`TreeWalker-cross-realm` / `insets-static` / `adoptedstylesheets-crash` 全过）。

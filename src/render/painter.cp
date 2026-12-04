@@ -78,6 +78,15 @@ pub struct ResolvedClipShape {
         const fx = @as(f32, @floatFromInt(x)) + 0.5;
         const fy = @as(f32, @floatFromInt(y)) + 0.5;
         if (_.kind == ClipPathKind.Box) {
+            if (_.round_radius > 0.0 && _.rx > 0.0 && _.ry > 0.0) {
+                const rr = @min(_.round_radius, @min(_.rx * 0.5, _.ry * 0.5));
+                const rcx = _.cx + _.rx * 0.5;
+                const rcy = _.cy + _.ry * 0.5;
+                const dx = @abs(fx - rcx) - (_.rx * 0.5 - rr);
+                const dy = @abs(fy - rcy) - (_.ry * 0.5 - rr);
+                const out_dist = @sqrt(@max(dx, 0.0) * @max(dx, 0.0) + @max(dy, 0.0) * @max(dy, 0.0)) + @min(@max(dx, dy), 0.0) - rr;
+                return out_dist <= 0.0;
+            }
             return fx >= _.cx && fx <= _.cx + _.rx && fy >= _.cy && fy <= _.cy + _.ry;
         }
         if (_.kind == ClipPathKind.Circle || _.kind == ClipPathKind.Ellipse) {
@@ -181,6 +190,15 @@ pub struct ResolvedClipShape {
             return std.math.clamp(0.5 - out_dist, 0.0, 1.0);
         }
         if (_.kind == ClipPathKind.Box) {
+            if (_.round_radius > 0.0 && _.rx > 0.0 && _.ry > 0.0) {
+                const rr = @min(_.round_radius, @min(_.rx * 0.5, _.ry * 0.5));
+                const rcx = _.cx + _.rx * 0.5;
+                const rcy = _.cy + _.ry * 0.5;
+                const dx = @abs(fx - rcx) - (_.rx * 0.5 - rr);
+                const dy = @abs(fy - rcy) - (_.ry * 0.5 - rr);
+                const out_dist = @sqrt(@max(dx, 0.0) * @max(dx, 0.0) + @max(dy, 0.0) * @max(dy, 0.0)) + @min(@max(dx, dy), 0.0) - rr;
+                return std.math.clamp(0.5 - out_dist, 0.0, 1.0);
+            }
             return if (fx >= _.cx && fx <= _.cx + _.rx && fy >= _.cy && fy <= _.cy + _.ry) 1.0 else 0.0;
         }
         if (_.kind == ClipPathKind.Polygon && _.round_radius > 0.0 && _.point_count == 4) {
@@ -327,6 +345,48 @@ fn resolveClipShape(cp: ClipPath, r: Rect, font_size_px: f32, vw: f32, vh: f32):
             out.px[i] = r.x + cp.points[i].x.resolvePx(r.width, font_size_px, 16.0, vw, vh);
             out.py[i] = r.y + cp.points[i].y.resolvePx(r.height, font_size_px, 16.0, vw, vh);
         }
+    } else if (cp.kind == ClipPathKind.Xywh) {
+        const x_px = cp.points[0].x.resolvePx(r.width, font_size_px, 16.0, vw, vh);
+        const y_px = cp.points[0].y.resolvePx(r.height, font_size_px, 16.0, vw, vh);
+        const w_px = @max(0.0, cp.points[1].x.resolvePx(r.width, font_size_px, 16.0, vw, vh));
+        const h_px = @max(0.0, cp.points[1].y.resolvePx(r.height, font_size_px, 16.0, vw, vh));
+        const x0 = r.x + x_px;
+        const y0 = r.y + y_px;
+        const x1 = x0 + w_px;
+        const y1 = y0 + h_px;
+        out.kind = ClipPathKind.Polygon;
+        out.point_count = 4;
+        out.round_radius = @max(0.0, cp.round_radius.resolvePx(@min(r.width, r.height), font_size_px, 16.0, vw, vh));
+        out.px[0] = x0;
+        out.py[0] = y0;
+        out.px[1] = x1;
+        out.py[1] = y0;
+        out.px[2] = x1;
+        out.py[2] = y1;
+        out.px[3] = x0;
+        out.py[3] = y1;
+    } else if (cp.kind == ClipPathKind.Rect) {
+        const t_px = if (cp.points[0].x.is_auto) 0.0 else cp.points[0].x.resolvePx(r.height, font_size_px, 16.0, vw, vh);
+        const r_px_raw = if (cp.points[0].y.is_auto) r.width else cp.points[0].y.resolvePx(r.width, font_size_px, 16.0, vw, vh);
+        const b_px_raw = if (cp.points[1].x.is_auto) r.height else cp.points[1].x.resolvePx(r.height, font_size_px, 16.0, vw, vh);
+        const l_px = if (cp.points[1].y.is_auto) 0.0 else cp.points[1].y.resolvePx(r.width, font_size_px, 16.0, vw, vh);
+        const r_px = @max(r_px_raw, l_px);
+        const b_px = @max(b_px_raw, t_px);
+        const x0 = r.x + l_px;
+        const y0 = r.y + t_px;
+        const x1 = r.x + r_px;
+        const y1 = r.y + b_px;
+        out.kind = ClipPathKind.Polygon;
+        out.point_count = 4;
+        out.round_radius = @max(0.0, cp.round_radius.resolvePx(@min(r.width, r.height), font_size_px, 16.0, vw, vh));
+        out.px[0] = x0;
+        out.py[0] = y0;
+        out.px[1] = x1;
+        out.py[1] = y0;
+        out.px[2] = x1;
+        out.py[2] = y1;
+        out.px[3] = x0;
+        out.py[3] = y1;
     }
     return out;
 }
@@ -3758,11 +3818,6 @@ fn paintNodeRecursive(
         }
     }
 
-    // Paint outline BEFORE clip-path layer is pushed (so outline survives empty clip-path, while legacy clip wraps it)
-    if (is_self_visible && node.node_type == NodeType.Element && paint_style.outline_width > 0.0 && paint_style.outline_color.a > 0) {
-        canvas.paintOutlineClipped(r, paint_style, box_outer_clip);
-    }
-
     // Modern `clip-path: inset(t, r, b, l)` clips the box and its children
     let active_clip = box_outer_clip;
     if (node.node_type == NodeType.Element && style.clip_path_inset.has_clip) {
@@ -3788,9 +3843,17 @@ fn paintNodeRecursive(
     defer if (pushed_clip_shape) canvas.popClipShape();
     if (node.node_type == NodeType.Element && style.clip_path.kind != ClipPathKind.None) {
         const ref_r = resolveClipRefBoxRect(style.clip_path.ref_box, r, style, paint_style, vw, vh);
-        const resolved_shape = resolveClipShape(style.clip_path, ref_r, style.font_size_px, vw, vh);
+        let resolved_shape = resolveClipShape(style.clip_path, ref_r, style.font_size_px, vw, vh);
+        if (style.clip_path.kind == ClipPathKind.Box && style.clip_path.ref_box == ClipRefBox.BorderBox) {
+            resolved_shape.round_radius = paint_style.border_radius;
+        }
         canvas.pushClipShape(resolved_shape);
         pushed_clip_shape = true;
+    }
+
+    // Paint outline AFTER clip-path layer is pushed so clip-path clips outline as required by CSS Masking
+    if (is_self_visible && node.node_type == NodeType.Element && paint_style.outline_width > 0.0 && paint_style.outline_color.a > 0) {
+        canvas.paintOutlineClipped(r, paint_style, active_clip);
     }
 
     let effective_paint_style = paint_style;

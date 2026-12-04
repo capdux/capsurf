@@ -711,6 +711,8 @@ pub enum ClipPathKind {
     Circle,
     Ellipse,
     Polygon,
+    Xywh,
+    Rect,
 }
 
 pub enum ClipRadiusKind {
@@ -5117,6 +5119,50 @@ pub struct ComputedStyle {
                                 }
                             }
                         }
+                    } else if (std.ascii.startsWithIgnoreCase(s, "xywh(")) {
+                        if (close_idx := findClipClosingParen(s, 4)) {
+                            const tail = std.mem.trim(u8, s[close_idx + 1 ..], " \t\r\n");
+                            let valid_tail = true;
+                            if (tail.len > 0) {
+                                if (has_ref_box) {
+                                    valid_tail = false;
+                                } else if (rb := parseClipRefBox(tail)) {
+                                    ref_box = rb;
+                                } else {
+                                    valid_tail = false;
+                                }
+                            }
+                            if (valid_tail) {
+                                const inner = s[5..close_idx];
+                                if (cp := parseClipXywh(inner)) {
+                                    let cp_mut = cp;
+                                    cp_mut.ref_box = ref_box;
+                                    _.clip_path = cp_mut;
+                                }
+                            }
+                        }
+                    } else if (std.ascii.startsWithIgnoreCase(s, "rect(")) {
+                        if (close_idx := findClipClosingParen(s, 4)) {
+                            const tail = std.mem.trim(u8, s[close_idx + 1 ..], " \t\r\n");
+                            let valid_tail = true;
+                            if (tail.len > 0) {
+                                if (has_ref_box) {
+                                    valid_tail = false;
+                                } else if (rb := parseClipRefBox(tail)) {
+                                    ref_box = rb;
+                                } else {
+                                    valid_tail = false;
+                                }
+                            }
+                            if (valid_tail) {
+                                const inner = s[5..close_idx];
+                                if (cp := parseClipRect(inner)) {
+                                    let cp_mut = cp;
+                                    cp_mut.ref_box = ref_box;
+                                    _.clip_path = cp_mut;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -7440,6 +7486,86 @@ fn parseClipPolygon(inner: []const u8): ClipPath? {
         }
     }
     if (cp.point_count == 0) return null;
+    return cp;
+}
+
+fn parseClipXywh(inner: []const u8): ClipPath? {
+    let args: [4]LengthPercentageOrAuto = [LengthPercentageOrAuto.zeroPx(); 4];
+    let cnt: usize = 0;
+    let pos: usize = 0;
+    let round_rad = LengthPercentageOrAuto.zeroPx();
+    while (tok := nextCssValueToken(inner, &pos)) {
+        if (cnt < 4) {
+            if (lpa := LengthPercentageOrAuto.parse(tok)) {
+                if (lpa.is_auto || lpa.is_none) return null;
+                args[cnt] = lpa;
+                cnt += 1;
+            } else {
+                return null;
+            }
+        } else if (std.ascii.eqlIgnoreCase(tok, "round")) {
+            if (rt := nextCssValueToken(inner, &pos)) {
+                if (rlpa := LengthPercentageOrAuto.parse(rt)) {
+                    if (rlpa.is_auto || rlpa.is_none) return null;
+                    round_rad = rlpa;
+                } else {
+                    return null;
+                }
+            } else {
+                return null;
+            }
+            break;
+        } else {
+            return null;
+        }
+    }
+    if (cnt != 4) return null;
+    let cp = ClipPath {
+        kind: ClipPathKind.Xywh,
+        round_radius: round_rad,
+    };
+    cp.points[0] = ClipPolygonPoint { x: args[0], y: args[1] };
+    cp.points[1] = ClipPolygonPoint { x: args[2], y: args[3] };
+    return cp;
+}
+
+fn parseClipRect(inner: []const u8): ClipPath? {
+    let args: [4]LengthPercentageOrAuto = [LengthPercentageOrAuto.zeroPx(); 4];
+    let cnt: usize = 0;
+    let pos: usize = 0;
+    let round_rad = LengthPercentageOrAuto.zeroPx();
+    while (tok := nextCssValueToken(inner, &pos)) {
+        if (cnt < 4) {
+            if (lpa := LengthPercentageOrAuto.parse(tok)) {
+                if (lpa.is_none) return null;
+                args[cnt] = lpa;
+                cnt += 1;
+            } else {
+                return null;
+            }
+        } else if (std.ascii.eqlIgnoreCase(tok, "round")) {
+            if (rt := nextCssValueToken(inner, &pos)) {
+                if (rlpa := LengthPercentageOrAuto.parse(rt)) {
+                    if (rlpa.is_auto || rlpa.is_none) return null;
+                    round_rad = rlpa;
+                } else {
+                    return null;
+                }
+            } else {
+                return null;
+            }
+            break;
+        } else {
+            return null;
+        }
+    }
+    if (cnt != 4) return null;
+    let cp = ClipPath {
+        kind: ClipPathKind.Rect,
+        round_radius: round_rad,
+    };
+    cp.points[0] = ClipPolygonPoint { x: args[0], y: args[1] };
+    cp.points[1] = ClipPolygonPoint { x: args[2], y: args[3] };
     return cp;
 }
 

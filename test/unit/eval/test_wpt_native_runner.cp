@@ -650,4 +650,85 @@ fn main() {
         expect_eq(report.subtests_passed, @as(u32, 1));
         expect_eq(report.subtests_failed, @as(u32, 3));
     });
+
+    test("15. WPT -crash.html without testharness.js allows top-level JS exceptions", () => {
+        const runner = WptNativeRunner.init();
+        const crash_html =
+            "<!DOCTYPE html>\n" ++
+            "<meta charset=\"utf-8\">\n" ++
+            "<script>throw new TypeError('expected WebIDL rejection');</script>\n";
+
+        let report = runner.runHtmlTest(std.heap.page_allocator, "css/cssom/invalid-assignment-crash.html", crash_html) catch unreachable;
+        defer report.deinit(std.heap.page_allocator);
+
+        expect_eq(report.passed, true);
+        expect_eq(report.subtests_failed, @as(u32, 0));
+    });
+
+    test("16. WPT script type=module resolves relative ES module imports", () => {
+        const runner = WptNativeRunner.init();
+        * = std.c.mkdir("temp", 0o755);
+        * = std.c.mkdir("temp/wpt_mod", 0o755);
+        * = std.c.mkdir("temp/wpt_mod/css", 0o755);
+        * = std.c.mkdir("temp/wpt_mod/css/support", 0o755);
+        defer {
+            * = std.c.unlink("temp/wpt_mod/css/support/mod_helper.js");
+            * = std.c.unlink("temp/wpt_mod/css/test_mod.html");
+            * = std.c.rmdir("temp/wpt_mod/css/support");
+            * = std.c.rmdir("temp/wpt_mod/css");
+            * = std.c.rmdir("temp/wpt_mod");
+        }
+
+        const mod_js = "export function addTen(x) { return x + 10; }\n";
+        const fd1: c_int = std.c.open("temp/wpt_mod/css/support/mod_helper.js", .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(c_uint, 0o644));
+        expect_eq(fd1 >= 0, true);
+        * = std.c.write(fd1, mod_js.ptr, mod_js.len);
+        * = std.c.close(fd1);
+
+        const html =
+            "<!DOCTYPE html><html><head>\n" ++
+            "  <script src=\"/resources/testharness.js\"></script>\n" ++
+            "</head><body>\n" ++
+            "  <script type=\"module\">\n" ++
+            "    import { addTen } from \"./support/mod_helper.js\";\n" ++
+            "    test(function() {\n" ++
+            "      assert_equals(addTen(32), 42);\n" ++
+            "    }, 'es module import works');\n" ++
+            "  </script>\n" ++
+            "</body></html>\n";
+        const fd2: c_int = std.c.open("temp/wpt_mod/css/test_mod.html", .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(c_uint, 0o644));
+        expect_eq(fd2 >= 0, true);
+        * = std.c.write(fd2, html.ptr, html.len);
+        * = std.c.close(fd2);
+
+        let report = runner.runWptFile(std.heap.page_allocator, "temp/wpt_mod", "css/test_mod.html") catch unreachable;
+        defer report.deinit(std.heap.page_allocator);
+
+        expect_eq(report.passed, true);
+        expect_eq(report.subtests_passed, @as(u32, 1));
+        expect_eq(report.subtests_failed, @as(u32, 0));
+    });
+
+    test("17. WPT named iframe exposes global window property and Proxy", () => {
+        const runner = WptNativeRunner.init();
+        const html =
+            "<!DOCTYPE html><html><body>\n" ++
+            "  <iframe name=\"namedFrameGlobal\"></iframe>\n" ++
+            "  <script>\n" ++
+            "    test(function() {\n" ++
+            "      assert_equals(typeof namedFrameGlobal, 'object');\n" ++
+            "      assert_equals(typeof namedFrameGlobal.Object, 'function');\n" ++
+            "      assert_equals(typeof namedFrameGlobal.TypeError, 'function');\n" ++
+            "      assert_equals(typeof namedFrameGlobal.Proxy, 'function');\n" ++
+            "    }, 'named iframe mounted on globalThis');\n" ++
+            "  </script>\n" ++
+            "</body></html>\n";
+
+        let report = runner.runHtmlTest(std.heap.page_allocator, "dom/named_iframe_global.html", html) catch unreachable;
+        defer report.deinit(std.heap.page_allocator);
+
+        expect_eq(report.passed, true);
+        expect_eq(report.subtests_passed, @as(u32, 1));
+        expect_eq(report.subtests_failed, @as(u32, 0));
+    });
 }
