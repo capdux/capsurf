@@ -293,7 +293,7 @@
       }
       if (fn === "rgb" || fn === "rgba" || fn === "hsl" || fn === "hsla") {
         const isCalc = (s) => /^(?:calc|min|max|clamp)\(/i.test(s) && (!_isValidCalcSyntax || _isValidCalcSyntax(s));
-        if (inner.includes(",")) {
+        if (!/^from\s+/i.test(inner) && inner.includes(",")) {
           const parts = splitTopLevelComma(inner);
           if (parts.length !== 3 && parts.length !== 4) return false;
           const isNum = (s) => /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(s) || (isCalc(s) && !s.includes("%"));
@@ -6847,7 +6847,7 @@
         const cmM = /^color-mix\(\s*([\s\S]+)\s*\)$/i.exec(c);
         if (cmM) {
           const parts = splitTopLevelComma(cmM[1]);
-          let methodStr = "in oklab", item1 = null, item2 = null;
+          let methodStr = null, item1 = null, item2 = null;
           if (parts.length === 3 && /^in\s+/i.test(parts[0].trim())) {
             const spToks = splitCssTokens(parts[0].trim().slice(3).trim().toLowerCase());
             methodStr = (spToks.length === 3 && spToks[1] === "shorter" && spToks[2] === "hue") ? ("in " + spToks[0]) : ("in " + spToks.join(" "));
@@ -6885,7 +6885,7 @@
               p1Out = m1.pct ? (" " + (m1.pctNum !== null ? (m1.pctNum + "%") : m1.pct)) : "";
               p2Out = m2.pct ? (" " + (m2.pctNum !== null ? (m2.pctNum + "%") : m2.pct)) : "";
             }
-            return "color-mix(" + methodStr + ", " + normalizeSpecifiedColor(m1.col) + p1Out + ", " + normalizeSpecifiedColor(m2.col) + p2Out + ")";
+            return "color-mix(" + (methodStr ? (methodStr + ", ") : "") + normalizeSpecifiedColor(m1.col) + p1Out + ", " + normalizeSpecifiedColor(m2.col) + p2Out + ")";
           }
         }
         const relM = /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*from\s+([\s\S]+)\s*\)$/i.exec(c);

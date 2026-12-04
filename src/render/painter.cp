@@ -2702,9 +2702,24 @@ fn readWptAssetLocal(doc_url: []const u8, src: []const u8, out_buf: []u8): ([]co
             if (ls := std.mem.lastIndexOfScalar(u8, base_path, '/')) {
                 dir_end = ls + 1;
             }
-            const dir = base_path[0..dir_end];
+            let dir = base_path[0..dir_end];
             let clean_src = raw_src;
-            if (std.mem.startsWith(u8, clean_src, "./")) clean_src = clean_src[2..];
+            while (true) {
+                if (std.mem.startsWith(u8, clean_src, "./")) {
+                    clean_src = clean_src[2..];
+                } else if (std.mem.startsWith(u8, clean_src, "../")) {
+                    clean_src = clean_src[3..];
+                    if (dir.len == 0) return null;
+                    const trimmed = dir[0 .. dir.len - 1];
+                    if (prev_slash := std.mem.lastIndexOfScalar(u8, trimmed, '/')) {
+                        dir = trimmed[0 .. prev_slash + 1];
+                    } else {
+                        dir = "";
+                    }
+                } else {
+                    break;
+                }
+            }
             rel_path = std.fmt.bufPrint(&joined_buf, "{s}{s}", .{ dir, clean_src }) catch return null;
         }
     } else {
@@ -3658,6 +3673,14 @@ fn paintBlockBidiParagraphs(
     drawBidiParagraphLine(canvas, seg, base_rtl, draw_x, draw_y, fsz, clip);
 }
 
+fn hasElementCanvasBackground(style: *const ComputedStyle): bool {
+    if (style.background_color.a > 0) return true;
+    if (style.bg_image_url_len > 0) return true;
+    if (style.bg_gradient.kind != BgGradientKind.None && style.bg_gradient.stop_count > 0) return true;
+    if (style.conic_gradient.has_gradient) return true;
+    return false;
+}
+
 fn paintNodeRecursive(
     canvas: *Canvas,
     doc: *const Document,
@@ -3675,6 +3698,7 @@ fn paintNodeRecursive(
     abs_scroll_dy: f32,
     group_opacity: f32,
     skip_inline_text: bool,
+    skip_bg_node_id: NodeId,
 ) {
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) {
         return;
@@ -3857,6 +3881,12 @@ fn paintNodeRecursive(
     }
 
     let effective_paint_style = paint_style;
+    if (node_id == skip_bg_node_id) {
+        effective_paint_style.bg_color = CssColor.rgba(0, 0, 0, 0);
+        effective_paint_style.bg_gradient.kind = BgGradientKind.None;
+        effective_paint_style.bg_gradient.stop_count = 0;
+        effective_paint_style.conic_gradient.has_gradient = false;
+    }
     if (node.hasTag("svg") && style.has_fill_current_color) {
         // `fill: currentColor` on <svg> applies to child shapes/<use>, not the <svg> box background itself
         effective_paint_style.bg_color = CssColor.rgba(0, 0, 0, 0);
@@ -3992,7 +4022,7 @@ fn countUtf8Cols(s: []const u8): usize {
             }
         } else {
             canvas.paintBoxClipped(r, effective_paint_style, active_clip);
-            if (style.bg_image_url_len > 0) {
+            if (node_id != skip_bg_node_id && style.bg_image_url_len > 0) {
                 const bg_fit = switch (style.bg_size_kw) {
                     .Auto => ObjectFit.Fill,
                     .Contain => ObjectFit.Contain,
@@ -4500,7 +4530,7 @@ fn countUtf8Cols(s: []const u8): usize {
 
     if (!has_neg_z && !has_pos_z) {
         for (child of ordered_children.items) {
-            paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline);
+            paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id);
         }
     } else {
         if (has_neg_z) {
@@ -4527,7 +4557,7 @@ fn countUtf8Cols(s: []const u8): usize {
                 }
             }
             for (child of neg_children.items) {
-                paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline);
+                paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id);
             }
         }
         for (child of ordered_children.items) {
@@ -4536,7 +4566,7 @@ fn countUtf8Cols(s: []const u8): usize {
             else
                 false;
             if (!is_nz) {
-                paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline);
+                paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id);
             }
         }
         if (has_pos_z) {
@@ -4563,12 +4593,12 @@ fn countUtf8Cols(s: []const u8): usize {
                 }
             }
             for (child of pos_children.items) {
-                paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline);
+                paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id);
             }
         }
     }
     if (node.shadow_root != NULL_NODE && @as(usize, node.shadow_root) < doc.nodes.items.len) {
-        paintNodeRecursive(canvas, doc, styles, rects, node.shadow_root, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline);
+        paintNodeRecursive(canvas, doc, styles, rects, node.shadow_root, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id);
     }
 }
 
@@ -4617,8 +4647,66 @@ fn renderDocumentToCanvas(
     const vw: f32 = @floatFromInt(opts.viewport_w);
     const vh: f32 = @floatFromInt(opts.viewport_h);
 
-    // 从文档根元素开始前序遍历绘制整棵 DOM 树
+    // CSS Backgrounds 3 §2.11.2: 根元素（<html> 或透明 <html> 时的首个 <body>）背景向整张视口画布传播
     const root_id = if (doc.root_element != NULL_NODE) doc.root_element else 1;
+    let skip_bg_node_id: NodeId = NULL_NODE;
+    if (root_id < doc.nodes.items.len && @as(usize, root_id) < styles.len) {
+        const root_node = &doc.nodes.items[@as(usize, root_id)];
+        const root_style = &styles[@as(usize, root_id)];
+        if (root_node.node_type == NodeType.Element && root_node.hasTag("html") && !root_style.display.isNone()) {
+            let bg_source_id: NodeId = NULL_NODE;
+            if (hasElementCanvasBackground(root_style)) {
+                bg_source_id = root_id;
+            } else {
+                let c = root_node.first_child;
+                while (c != NULL_NODE && @as(usize, c) < doc.nodes.items.len) {
+                    const cn = &doc.nodes.items[@as(usize, c)];
+                    if (cn.node_type == NodeType.Element && cn.hasTag("body")) {
+                        if (@as(usize, c) < styles.len && hasElementCanvasBackground(&styles[@as(usize, c)])) {
+                            bg_source_id = c;
+                        }
+                        break;
+                    }
+                    c = cn.next_sibling;
+                }
+            }
+            if (bg_source_id != NULL_NODE) {
+                skip_bg_node_id = bg_source_id;
+                const src_style = &styles[@as(usize, bg_source_id)];
+                const canvas_w_f = @as(f32, @floatFromInt(canvas_w));
+                const canvas_h_f = @as(f32, @floatFromInt(canvas_h));
+                const canvas_rect = Rect{
+                    x: 0.0,
+                    y: 0.0,
+                    width: canvas_w_f,
+                    height: canvas_h_f,
+                    visible: true,
+                };
+                const extracted = src_style.extractPaintStyle(canvas_w_f, 16.0, vw, vh);
+                const bg_paint = ResolvedPaintStyle{
+                    bg_color: extracted.bg_color,
+                    conic_gradient: extracted.conic_gradient,
+                    bg_gradient: extracted.bg_gradient,
+                };
+                canvas.paintBoxClipped(canvas_rect, bg_paint, null);
+                if (src_style.bg_image_url_len > 0) {
+                    const bg_fit = switch (src_style.bg_size_kw) {
+                        .Auto => ObjectFit.Fill,
+                        .Contain => ObjectFit.Contain,
+                        .Cover => ObjectFit.Cover,
+                    };
+                    const bg_src = src_style.bg_image_url_buf[0..src_style.bg_image_url_len];
+                    if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
+                        paintImgSvgBg(&canvas, allocator, bg_src, opts.doc_url, canvas_rect, null, bg_fit, src_style.bg_pos, src_style.bg_size_w_kind, src_style.bg_size_w_val, src_style.bg_size_h_kind, src_style.bg_size_h_val, src_style.bg_repeat_x, src_style.bg_repeat_y, false);
+                    } else {
+                        paintPngBg(&canvas, allocator, bg_src, opts.doc_url, canvas_rect, null, bg_fit, src_style.bg_pos, src_style.bg_size_w_kind, src_style.bg_size_w_val, src_style.bg_size_h_kind, src_style.bg_size_h_val, src_style.bg_repeat_x, src_style.bg_repeat_y);
+                    }
+                }
+            }
+        }
+    }
+
+    // 从文档根元素开始前序遍历绘制整棵 DOM 树
     if (root_id < doc.nodes.items.len) {
         const vsx: f32 = if (direct_clip)
             (if (beyond_viewport) @as(f32, @floatFromInt(opts.clip_x)) else opts.viewport_scroll_x + @as(f32, @floatFromInt(opts.clip_x)))
@@ -4628,7 +4716,7 @@ fn renderDocumentToCanvas(
             (if (beyond_viewport) @as(f32, @floatFromInt(opts.clip_y)) else opts.viewport_scroll_y + @as(f32, @floatFromInt(opts.clip_y)))
         else
             opts.viewport_scroll_y;
-        paintNodeRecursive(&canvas, doc, styles, rects, root_id, vw, vh, &opts, null, null, vsx, vsy, vsx, vsy, 1.0, false);
+        paintNodeRecursive(&canvas, doc, styles, rects, root_id, vw, vh, &opts, null, null, vsx, vsy, vsx, vsy, 1.0, false, skip_bg_node_id);
     }
 
     if (has_clip && !direct_clip) {

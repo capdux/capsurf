@@ -1052,14 +1052,17 @@ Object.defineProperty(ParsedElement.prototype, "innerHTML", {
   },
   set: function (val) {
     this._children = [];
+    if (typeof globalThis !== "undefined") {
+      globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+    }
     const str = String(val);
     if (!str) return;
     const parsed = parseDocument(str, "text/html");
-    const rawNodes = (parsed.body && parsed.body._children && parsed.body._children.length > 0)
-      ? parsed.body._children
-      : ((parsed.head && parsed.head._children && parsed.head._children.length > 0)
-          ? parsed.head._children
-          : (parsed._children || []));
+    const headNodes = (parsed.head && parsed.head._children) ? parsed.head._children : [];
+    const bodyNodes = (parsed.body && parsed.body._children) ? parsed.body._children : [];
+    const rawNodes = (headNodes.length > 0 || bodyNodes.length > 0)
+      ? headNodes.concat(bodyNodes)
+      : (parsed._children || []);
     const nodes = rawNodes.slice();
     const targetDoc = this.ownerDocument || null;
     function setOwnerDoc(node, doc) {

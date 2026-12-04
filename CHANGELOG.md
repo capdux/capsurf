@@ -5616,3 +5616,7 @@
 ## [Phase 1138] 视口单位 800x600 与标识符校验 (css-syntax 16/24) + css-color +613 子测 (3,060/3,821)
 - `src/css/{cascade,matcher}.cp`, `src/layout/moli_adapter.cp`: `vi/vb/sv*/lv*/dv*` 800x600 视口对齐与 CSS3 `#id`/`.class` 首字符校验（`ident-three-code-points` **8/8**，`/css/css-syntax/` **16/24**）。
 - `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `color-mix()` / `from ...` 相对颜色 / `calc(NaN)` / 系统色（`/css/css-color/` 子测 **2,447 -> 3,060/3,821, +613**）。
+
+## [Phase 1139] 根元素画布背景传播 (vh- 7/12) + iframe 视口 (16/29) + css-color 35/48 (3,221/3,821)
+- `src/render/painter.cp`: 根元素 `<html>`/`<body>` 画布背景传播（`8/8 PASS`，`/css/css-values/vh-` **7/12 (+7)**）。
+- `src/js/shim/{window,parser,element/html-classes,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `iframe` 视口尺寸/`innerHTML` `<style>` 与 `color-mix`/`contrast-color`/`opacity` 修复（`viewport-units` **16/29 (256/358)**、`/css/css-color/` **35/48 (3,221/3,821)**）。

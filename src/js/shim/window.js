@@ -10815,12 +10815,12 @@ function installWindow(global) {
       : ((typeof global.innerHeight === "number" && global.innerHeight > 0) ? global.innerHeight : 600);
     let isVerticalRoot = false;
     if (!_inRootWm) {
-      const docEl = (el && el.ownerDocument && el.ownerDocument.documentElement) ||
-        (typeof document !== "undefined" && document ? document.documentElement : null);
-      if (docEl && docEl.nodeType === 1) {
+      const targetEl = (el && el.nodeType === 1) ? el : ((el && el.ownerDocument && el.ownerDocument.documentElement) ||
+        (typeof document !== "undefined" && document ? document.documentElement : null));
+      if (targetEl && targetEl.nodeType === 1) {
         _inRootWm = true;
         try {
-          const rMap = collectRawComputedMap(docEl, "");
+          const rMap = collectRawComputedMap(targetEl, "");
           const rWm = (rMap.get("writing-mode") || "horizontal-tb").trim().toLowerCase();
           if (rWm === "vertical-rl" || rWm === "vertical-lr" || rWm === "sideways-rl" || rWm === "sideways-lr") {
             isVerticalRoot = true;
@@ -16303,6 +16303,7 @@ function installWindow(global) {
     function tryNativeComputedProp(propName) {
       if (normalizedPseudo) return null;
       if (!element || element.isConnected === false) return null;
+      if (liveDoc && global.document && liveDoc !== global.document) return null;
       if (typeof propName !== "string" || propName.length === 0 || propName.startsWith("--")) return null;
       const nid = (typeof element._nid === "number" && element._nid > 0) ? element._nid :
                   ((typeof element.__nid === "number" && element.__nid > 0) ? element.__nid : 0);
@@ -16315,7 +16316,7 @@ function installWindow(global) {
         return null;
       }
       const animStyleAttr = element.getAttribute ? (element.getAttribute("style") || "") : "";
-      if (animStyleAttr && /(?:animation|transition)/i.test(animStyleAttr)) return null;
+      if (animStyleAttr && (/(?:animation|transition)/i.test(animStyleAttr) || /\b(?:inherit|unset|revert(?:-layer)?)\b/i.test(animStyleAttr))) return null;
       if (liveDoc) {
         if (liveDoc.adoptedStyleSheets && liveDoc.adoptedStyleSheets.length > 0) return null;
         if (liveDoc._hasDetachedStyleOrLink) return null;
@@ -16352,7 +16353,12 @@ function installWindow(global) {
           kebabProp === "background-image" || kebabProp === "cursor" ||
           kebabProp === "text-combine-upright" ||
           kebabProp === "overflow-x" || kebabProp === "overflow-y" ||
-          kebabProp === "line-height" || kebabProp === "visibility") {
+          kebabProp === "line-height" || kebabProp === "visibility" ||
+          kebabProp === "opacity") {
+        return null;
+      }
+      if ((kebabProp === "color" || kebabProp.endsWith("-color") || kebabProp === "fill" || kebabProp === "stroke") &&
+          animStyleAttr && (/\b(?:color-mix|contrast-color|color)\s*\(/i.test(animStyleAttr) || /\bfrom\s+/i.test(animStyleAttr))) {
         return null;
       }
       const res = globalThis.__capsurf_get_computed_prop(nid, propName);

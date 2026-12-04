@@ -5611,7 +5611,7 @@
         }
         if (fn === "rgb" || fn === "rgba" || fn === "hsl" || fn === "hsla") {
           const isCalc = (s) => /^(?:calc|min|max|clamp)\(/i.test(s) && (!_isValidCalcSyntax || _isValidCalcSyntax(s));
-          if (inner.includes(",")) {
+          if (!/^from\s+/i.test(inner) && inner.includes(",")) {
             const parts = splitTopLevelComma(inner);
             if (parts.length !== 3 && parts.length !== 4) return false;
             const isNum = (s) => /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(s) || (isCalc(s) && !s.includes("%"));
@@ -12165,7 +12165,7 @@
           const cmM = /^color-mix\(\s*([\s\S]+)\s*\)$/i.exec(c);
           if (cmM) {
             const parts = splitTopLevelComma(cmM[1]);
-            let methodStr = "in oklab", item1 = null, item2 = null;
+            let methodStr = null, item1 = null, item2 = null;
             if (parts.length === 3 && /^in\s+/i.test(parts[0].trim())) {
               const spToks = splitCssTokens(parts[0].trim().slice(3).trim().toLowerCase());
               methodStr = (spToks.length === 3 && spToks[1] === "shorter" && spToks[2] === "hue") ? ("in " + spToks[0]) : ("in " + spToks.join(" "));
@@ -12203,7 +12203,7 @@
                 p1Out = m1.pct ? (" " + (m1.pctNum !== null ? (m1.pctNum + "%") : m1.pct)) : "";
                 p2Out = m2.pct ? (" " + (m2.pctNum !== null ? (m2.pctNum + "%") : m2.pct)) : "";
               }
-              return "color-mix(" + methodStr + ", " + normalizeSpecifiedColor(m1.col) + p1Out + ", " + normalizeSpecifiedColor(m2.col) + p2Out + ")";
+              return "color-mix(" + (methodStr ? (methodStr + ", ") : "") + normalizeSpecifiedColor(m1.col) + p1Out + ", " + normalizeSpecifiedColor(m2.col) + p2Out + ")";
             }
           }
           const relM = /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*from\s+([\s\S]+)\s*\)$/i.exec(c);
@@ -36544,6 +36544,18 @@
           }
         } catch (e) {}
         try {
+          const gcs = global.getComputedStyle || (typeof getComputedStyle === "function" ? getComputedStyle : null);
+          if (typeof gcs === "function") {
+            const cs = gcs(el);
+            const raw = cs ? cs[axis] : "";
+            const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(String(raw || "").trim());
+            if (m) {
+              const n = parseFloat(m[1]);
+              if (Number.isFinite(n) && n > 0) return Math.round(n);
+            }
+          }
+        } catch (e) {}
+        try {
           const attr = el.getAttribute ? el.getAttribute(axis) : null;
           if (attr !== null && attr !== "") {
             const n = parseFloat(attr);
@@ -49840,14 +49852,17 @@
     },
     set: function (val) {
       this._children = [];
+      if (typeof globalThis !== "undefined") {
+        globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+      }
       const str = String(val);
       if (!str) return;
       const parsed = parseDocument(str, "text/html");
-      const rawNodes = (parsed.body && parsed.body._children && parsed.body._children.length > 0)
-        ? parsed.body._children
-        : ((parsed.head && parsed.head._children && parsed.head._children.length > 0)
-            ? parsed.head._children
-            : (parsed._children || []));
+      const headNodes = (parsed.head && parsed.head._children) ? parsed.head._children : [];
+      const bodyNodes = (parsed.body && parsed.body._children) ? parsed.body._children : [];
+      const rawNodes = (headNodes.length > 0 || bodyNodes.length > 0)
+        ? headNodes.concat(bodyNodes)
+        : (parsed._children || []);
       const nodes = rawNodes.slice();
       const targetDoc = this.ownerDocument || null;
       function setOwnerDoc(node, doc) {
@@ -68070,12 +68085,12 @@
         : ((typeof global.innerHeight === "number" && global.innerHeight > 0) ? global.innerHeight : 600);
       let isVerticalRoot = false;
       if (!_inRootWm) {
-        const docEl = (el && el.ownerDocument && el.ownerDocument.documentElement) ||
-          (typeof document !== "undefined" && document ? document.documentElement : null);
-        if (docEl && docEl.nodeType === 1) {
+        const targetEl = (el && el.nodeType === 1) ? el : ((el && el.ownerDocument && el.ownerDocument.documentElement) ||
+          (typeof document !== "undefined" && document ? document.documentElement : null));
+        if (targetEl && targetEl.nodeType === 1) {
           _inRootWm = true;
           try {
-            const rMap = collectRawComputedMap(docEl, "");
+            const rMap = collectRawComputedMap(targetEl, "");
             const rWm = (rMap.get("writing-mode") || "horizontal-tb").trim().toLowerCase();
             if (rWm === "vertical-rl" || rWm === "vertical-lr" || rWm === "sideways-rl" || rWm === "sideways-lr") {
               isVerticalRoot = true;
@@ -73558,6 +73573,7 @@
       function tryNativeComputedProp(propName) {
         if (normalizedPseudo) return null;
         if (!element || element.isConnected === false) return null;
+        if (liveDoc && global.document && liveDoc !== global.document) return null;
         if (typeof propName !== "string" || propName.length === 0 || propName.startsWith("--")) return null;
         const nid = (typeof element._nid === "number" && element._nid > 0) ? element._nid :
                     ((typeof element.__nid === "number" && element.__nid > 0) ? element.__nid : 0);
@@ -73570,7 +73586,7 @@
           return null;
         }
         const animStyleAttr = element.getAttribute ? (element.getAttribute("style") || "") : "";
-        if (animStyleAttr && /(?:animation|transition)/i.test(animStyleAttr)) return null;
+        if (animStyleAttr && (/(?:animation|transition)/i.test(animStyleAttr) || /\b(?:inherit|unset|revert(?:-layer)?)\b/i.test(animStyleAttr))) return null;
         if (liveDoc) {
           if (liveDoc.adoptedStyleSheets && liveDoc.adoptedStyleSheets.length > 0) return null;
           if (liveDoc._hasDetachedStyleOrLink) return null;
@@ -73607,7 +73623,12 @@
             kebabProp === "background-image" || kebabProp === "cursor" ||
             kebabProp === "text-combine-upright" ||
             kebabProp === "overflow-x" || kebabProp === "overflow-y" ||
-            kebabProp === "line-height" || kebabProp === "visibility") {
+            kebabProp === "line-height" || kebabProp === "visibility" ||
+            kebabProp === "opacity") {
+          return null;
+        }
+        if ((kebabProp === "color" || kebabProp.endsWith("-color") || kebabProp === "fill" || kebabProp === "stroke") &&
+            animStyleAttr && (/\b(?:color-mix|contrast-color|color)\s*\(/i.test(animStyleAttr) || /\bfrom\s+/i.test(animStyleAttr))) {
           return null;
         }
         const res = globalThis.__capsurf_get_computed_prop(nid, propName);

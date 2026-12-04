@@ -3930,6 +3930,18 @@ function installHtmlClasses(global) {
         }
       } catch (e) {}
       try {
+        const gcs = global.getComputedStyle || (typeof getComputedStyle === "function" ? getComputedStyle : null);
+        if (typeof gcs === "function") {
+          const cs = gcs(el);
+          const raw = cs ? cs[axis] : "";
+          const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(String(raw || "").trim());
+          if (m) {
+            const n = parseFloat(m[1]);
+            if (Number.isFinite(n) && n > 0) return Math.round(n);
+          }
+        }
+      } catch (e) {}
+      try {
         const attr = el.getAttribute ? el.getAttribute(axis) : null;
         if (attr !== null && attr !== "") {
           const n = parseFloat(attr);
