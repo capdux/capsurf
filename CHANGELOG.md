@@ -5683,3 +5683,7 @@
 ## [Phase 1154] css-page 23/23 (100%, 第 36 个全绿目录) + css-typed-om 217/256 (+22/+189)
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全 `accent-color`/SVG 白名单、`background-size` `auto` 剥离、不可构造 `CSS.*` 工厂与 `getTypedComputedStyle` 计算值换算/钳位，`/css/css-typed-om/` 升至 **217/256 (84.8%, 6,636/6,956)**。
 - `test/stats.md`: 登记第 36 个 100% 全绿目录 `/css/css-page/` 并更新 `/css/css-typed-om/` 最新实测。
+
+## [Phase 1155] css-scroll-anchoring 1/1 (100%, 第 37 个全绿目录) + css-typed-om 229/256 (+12)
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 SVG 属性白名单、`parseMathExprDto` / `parseTypedNumericValue`、`CSSMathValue` 维度探测、`SyntaxError` 转换与 SVG 初始计算值，`/css/css-typed-om/` 升至 **229/256 (89.5%)**。
+- `test/stats.md`: 登记第 37 个 100% 全绿目录 `/css/css-scroll-anchoring/`，并同步 `/css/css-typed-om/`、`/css/css-anchor-position/` 与 `/css/css-masking/` 最新实测。

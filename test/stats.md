@@ -1,12 +1,12 @@
 # CapSurf 测试计划与测试结果统计总表 (`test/stats.md`)
 
-> 更新时间：2026-12-05 08:59（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
+> 更新时间：2026-12-05 09:10（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
 
 ---
 
-## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1154）
+## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1155）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（36 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（37 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -45,6 +45,7 @@
 | `/css/css-view-transitions/` | **9/9 (753/753)** | Phase 1153 |
 | `/css/css-gaps/` | **32/32 (314/314)** | Phase 1153 |
 | `/css/css-page/` | **23/23 (173/173)** | Phase 1154 |
+| `/css/css-scroll-anchoring/` | **1/1 (2/2)** | Phase 1155 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -70,7 +71,9 @@
 | `/css/css-grid/grid-model/` (55 全量) | **39/55 (101/162, 70.9%)** | 固有尺寸 / percentage gutter |
 | `/dom/nodes/` (247 非超时) | **172/247 (8,268/10,753, 69.6%)** | `DOMException` / `DocumentType` |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
-| `/css/css-typed-om/` (256 全量) | **217/256 (6,636/6,956, 84.8%)** | Phase 1154 补全 `accent-color`/SVG 白名单、`background-size` 单值 `auto` 剥离、不可构造 `CSS.*` 工厂与 `getTypedComputedStyle` 计算值换算/钳位（+22 文件 / +189 子测） |
+| `/css/css-typed-om/` (256 全量) | **229/256 (6,487/6,956, 89.5%)** | Phase 1155 补齐 `parseMathExprDto` / `parseTypedNumericValue`、`CSSMathValue` 类型探测、`SyntaxError` 转换及 SVG 初始值（+12 文件：`transformvalue-normalization`、`background-size`、`bottom`、`column-count` 等全绿） |
+| `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
+| `/css/css-masking/` (179 全量) | **98/179 (1,275/2,003, 54.7%)** | Phase 1155 全量摸底（`parsing/` **28/28**, `clip/` **9/9**, `clip-path/` **53/61**） |
 | `/dom/ranges/` (32 非超时) | **21/32 (35,633/35,899, 99.3% 子测)** | `cloneContents`/`deleteContents` 边界 |
 | `/dom/abort/` (7 全量) | **5/7 (35/37, 71.4%)** | Phase 1149 修复 `AbortSignal.any()` 源信号扁平化与 `_abort` 先标后派发；余 `AbortSignal.any.html` (2s timeout) / `abort-signal-timeout` |
 | `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |

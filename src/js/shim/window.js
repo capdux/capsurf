@@ -14626,6 +14626,14 @@ function installWindow(global) {
       ["shape-margin", "0px"],
       ["shape-image-threshold", "0"],
       ["accent-color", "auto"],
+      ["cx", "0px"],
+      ["cy", "0px"],
+      ["x", "0px"],
+      ["y", "0px"],
+      ["r", "0px"],
+      ["rx", "auto"],
+      ["ry", "auto"],
+      ["d", "none"],
       ["alignment-baseline", "baseline"],
       ["baseline-shift", "0px"],
       ["clear", "none"],
@@ -17357,7 +17365,7 @@ function installWindow(global) {
       }
       return [[prop, val]];
     }
-    function parseNumDto(str) {
+    function parseSimpleNumDto(str) {
       const t = String(str || "").trim();
       const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|px|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|cm|mm|q|in|pt|pc|deg|grad|rad|turn|s|ms|hz|khz|dpi|dpcm|dppx|fr)?$/i.exec(t);
       if (!m) return null;
@@ -17365,6 +17373,112 @@ function installWindow(global) {
       if (!Number.isFinite(val)) return null;
       const unit = m[2] ? (m[2] === "%" ? "%" : m[2].toLowerCase()) : "number";
       return { type: "unit", value: val, unit: unit };
+    }
+    function parseMathExprDto(str) {
+      const s = String(str || "").trim();
+      let pos = 0;
+      const len = s.length;
+      function skipWs() {
+        while (pos < len && /\s/.test(s[pos])) pos++;
+      }
+      function parseExpr() {
+        let left = parseTerm();
+        if (!left) return null;
+        const items = [left];
+        while (true) {
+          skipWs();
+          if (pos >= len) break;
+          const ch = s[pos];
+          if (ch !== "+" && ch !== "-") break;
+          pos++;
+          const right = parseTerm();
+          if (!right) return null;
+          if (ch === "+") items.push(right);
+          else items.push({ type: "negate", value: right });
+        }
+        return items.length === 1 ? items[0] : { type: "sum", values: items };
+      }
+      function parseTerm() {
+        let left = parseFactor();
+        if (!left) return null;
+        const items = [left];
+        while (true) {
+          skipWs();
+          if (pos >= len) break;
+          const ch = s[pos];
+          if (ch !== "*" && ch !== "/") break;
+          pos++;
+          const right = parseFactor();
+          if (!right) return null;
+          if (ch === "*") items.push(right);
+          else items.push({ type: "invert", value: right });
+        }
+        return items.length === 1 ? items[0] : { type: "product", values: items };
+      }
+      function parseFactor() {
+        skipWs();
+        if (pos >= len) return null;
+        if (s[pos] === "(") {
+          pos++;
+          const inner = parseExpr();
+          skipWs();
+          if (!inner || s[pos] !== ")") return null;
+          pos++;
+          return inner;
+        }
+        const fnMatch = /^(calc|min|max|clamp)\s*\(/i.exec(s.slice(pos));
+        if (fnMatch) {
+          const fn = fnMatch[1].toLowerCase();
+          pos += fnMatch[0].length;
+          const args = [];
+          while (true) {
+            const arg = parseExpr();
+            if (!arg) return null;
+            args.push(arg);
+            skipWs();
+            if (s[pos] === ",") { pos++; continue; }
+            if (s[pos] === ")") { pos++; break; }
+            return null;
+          }
+          if (fn === "calc") return args.length === 1 ? args[0] : null;
+          if (fn === "clamp") {
+            return args.length === 3 ? { type: "clamp", lower: args[0], value: args[1], upper: args[2] } : null;
+          }
+          return args.length >= 1 ? { type: fn, values: args } : null;
+        }
+        if ((s[pos] === "+" || s[pos] === "-") && !/[\d.]/.test(s[pos + 1] || "")) {
+          const op = s[pos++];
+          const inner = parseFactor();
+          if (!inner) return null;
+          return op === "-" ? { type: "negate", value: inner } : inner;
+        }
+        const numMatch = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|px|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|cm|mm|q|in|pt|pc|deg|grad|rad|turn|s|ms|hz|khz|dpi|dpcm|dppx|fr)?(?=$|[\s+\-*/(),])/i.exec(s.slice(pos));
+        if (!numMatch) return null;
+        pos += numMatch[0].length;
+        const val = Number(numMatch[1]);
+        if (!Number.isFinite(val)) return null;
+        const unit = numMatch[2] ? (numMatch[2] === "%" ? "%" : numMatch[2].toLowerCase()) : "number";
+        return { type: "unit", value: val, unit: unit };
+      }
+      const res = parseExpr();
+      skipWs();
+      return (res && pos === len) ? res : null;
+    }
+    function parseNumDto(str) {
+      const simple = parseSimpleNumDto(str);
+      if (simple) return simple;
+      const t = String(str || "").trim();
+      if (/^(?:calc|min|max|clamp)\s*\(/i.test(t)) {
+        return parseMathExprDto(t);
+      }
+      return null;
+    }
+    function parseTypedNumericValue(cssText) {
+      const res = parseNumDto(cssText);
+      if (res && res.type === "unit" && /^calc\s*\(/i.test(String(cssText || "").trim())) {
+        return { type: "sum", values: [res] };
+      }
+      return res;
     }
     function splitTopArgs(str) {
       const out = [];
@@ -17509,7 +17623,7 @@ function installWindow(global) {
       }
       return null;
     }
-    const opts = { canonicalizeInlineStyle, parseTypedStyleValue };
+    const opts = { canonicalizeInlineStyle, parseTypedStyleValue, parseTypedNumericValue };
 
 const NUMERIC_TYPES = [
   "length",
@@ -17752,7 +17866,12 @@ class CSSNumericValue extends CSSStyleValue {
     if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) {
       return new CSSUnitValue(Number(text), "number");
     }
-    const parsed = typedValueFromDto(callTypedParser("parseTypedNumericValue", text));
+    let parsed = null;
+    try {
+      parsed = typedValueFromDto(callTypedParser("parseTypedNumericValue", text));
+    } catch (e) {
+      throw new DOMException("Invalid CSS numeric value", "SyntaxError");
+    }
     if (!(parsed instanceof CSSNumericValue)) {
       throw new DOMException("Invalid CSS numeric value", "SyntaxError");
     }
@@ -20217,6 +20336,22 @@ class StylePropertyMap extends StylePropertyMapReadOnly {
           typeAccepted = canon(`${property}: ${probe}`).length > 0;
           if (valid && !typeAccepted)
             valid = false;
+        } else if (value instanceof CSSMathValue) {
+          const t = typeof value.type === "function" ? value.type() : null;
+          let probeStr = null;
+          const unitMap = { length: "1px", angle: "1deg", time: "1s", frequency: "1hz", resolution: "1dpi", flex: "1fr", percent: "1%" };
+          if (t && !t.percentHint) {
+            const keys = Object.keys(t);
+            if (keys.length === 0) probeStr = "2";
+            else if (keys.length === 1 && t[keys[0]] === 1 && unitMap[keys[0]]) probeStr = unitMap[keys[0]];
+          } else if (t && t.percentHint && unitMap[t.percentHint]) {
+            probeStr = unitMap[t.percentHint];
+          }
+          if (probeStr !== null) {
+            typeAccepted = canon(`${property}: ${probeStr}`).length > 0;
+            if (valid && !typeAccepted)
+              valid = false;
+          }
         }
       } catch {
         valid = false;
