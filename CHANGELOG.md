@@ -5704,3 +5704,7 @@
 ## [Phase 1159] css-motion-path 1/1 (100%, 第 39 个全绿目录) + css-properties-values-api 432/928 (+366 子测)
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 实现 `CSS.registerProperty`、`CSSPropertyRule`、`@property` 规则校验及已注册 `--*` 继承/初始值对接，`/css/css-properties-values-api/` 子测升至 **432/928 (21/124)**。
 - `test/stats.md`: 登记第 39 个全绿目录 `/css/css-motion-path/`，同步 `/css/css-properties-values-api/`、`/css/cssom-view/`、`/css/css-rhythm/` 最新实测。
+
+## [Phase 1160] css-round-display 15/15 (100%, 第 40 个全绿目录) + css-properties-values-api 506/928 (+74 子测)
+- `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `_isValidCalcSyntax`、`--ident`、`@property` 同步、动画 `--*` 连续插值与计算期 `<length>` 绝对化，`/css/css-properties-values-api/` 子测升至 **506/928**。
+- `test/stats.md`: 登记第 40 个全绿目录 `/css/css-round-display/`，同步 `/css/css-properties-values-api/`、`/css/css-mixins/`、`/css/css-exclusions/` 最新实测。

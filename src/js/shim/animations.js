@@ -350,9 +350,125 @@ function parseAnimColor(str) {
   return null;
 }
 
+function interpolateCustomPropToken(ty, fromVal, toVal, p) {
+  const a = String(fromVal == null ? "" : fromVal).trim();
+  const b = String(toVal == null ? "" : toVal).trim();
+  if (ty === "<color>") return interpolateAnimValue("color", a, b, p);
+  if (ty === "<transform-function>" || ty === "<transform-list>") return interpolateAnimValue("transform", a, b, p);
+  if (ty === "<number>" || ty === "<integer>") {
+    const n1 = parseFloat(a), n2 = parseFloat(b);
+    if (!isNaN(n1) && !isNaN(n2)) {
+      const v = n1 + (n2 - n1) * p;
+      return ty === "<integer>" ? String(Math.round(v)) : String(Number(v.toFixed(6)));
+    }
+  }
+  if (ty === "<percentage>") {
+    const m1 = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(a);
+    const m2 = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(b);
+    if (m1 && m2) {
+      const v = parseFloat(m1[1]) + (parseFloat(m2[1]) - parseFloat(m1[1])) * p;
+      return String(Number(v.toFixed(6))) + "%";
+    }
+  }
+  if (ty === "<angle>") {
+    const toDeg = (s) => {
+      const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(s);
+      if (!m) return null;
+      const n = parseFloat(m[1]), u = m[2].toLowerCase();
+      if (u === "deg") return n;
+      if (u === "rad") return (n * 180) / Math.PI;
+      if (u === "grad") return n * 0.9;
+      if (u === "turn") return n * 360;
+      return null;
+    };
+    const d1 = toDeg(a), d2 = toDeg(b);
+    if (d1 !== null && d2 !== null) {
+      return String(Number((d1 + (d2 - d1) * p).toFixed(6))) + "deg";
+    }
+  }
+  if (ty === "<time>") {
+    const toSec = (s) => {
+      const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(s|ms)$/i.exec(s);
+      if (!m) return null;
+      return m[2].toLowerCase() === "ms" ? parseFloat(m[1]) / 1000 : parseFloat(m[1]);
+    };
+    const t1 = toSec(a), t2 = toSec(b);
+    if (t1 !== null && t2 !== null) {
+      return String(Number((t1 + (t2 - t1) * p).toFixed(6))) + "s";
+    }
+  }
+  if (ty === "<resolution>") {
+    const toDppx = (s) => {
+      const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(dppx|x|dpi|dpcm)$/i.exec(s);
+      if (!m) return null;
+      const n = parseFloat(m[1]), u = m[2].toLowerCase();
+      if (u === "dppx" || u === "x") return n;
+      if (u === "dpi") return n / 96;
+      if (u === "dpcm") return (n * 2.54) / 96;
+      return null;
+    };
+    const r1 = toDppx(a), r2 = toDppx(b);
+    if (r1 !== null && r2 !== null) {
+      return String(Number((r1 + (r2 - r1) * p).toFixed(6))) + "dppx";
+    }
+  }
+  if (ty === "<length>" || ty === "<length-percentage>") {
+    const m1p = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(a);
+    const m2p = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(b);
+    if (m1p && m2p) {
+      const v = parseFloat(m1p[1]) + (parseFloat(m2p[1]) - parseFloat(m1p[1])) * p;
+      return String(Number(v.toFixed(6))) + "%";
+    }
+    const toPx = (s) => {
+      if (s === "0") return 0;
+      const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|in|cm|mm|q|pt|pc|em|rem)$/i.exec(s);
+      if (!m) return null;
+      const n = parseFloat(m[1]), u = m[2].toLowerCase();
+      if (u === "px") return n;
+      if (u === "in") return n * 96;
+      if (u === "cm") return (n * 96) / 2.54;
+      if (u === "mm") return (n * 96) / 25.4;
+      if (u === "q") return (n * 96) / 101.6;
+      if (u === "pt") return (n * 96) / 72;
+      if (u === "pc") return n * 16;
+      if (u === "em" || u === "rem") return n * 16;
+      return null;
+    };
+    const l1 = toPx(a), l2 = toPx(b);
+    if (l1 !== null && l2 !== null) {
+      return String(Number((l1 + (l2 - l1) * p).toFixed(6))) + "px";
+    }
+  }
+  return p < 0.5 ? a : b;
+}
+
 function interpolateAnimValue(prop, fromVal, toVal, p) {
-  const k = String(prop).toLowerCase();
-  if (k.startsWith("--")) {
+  const propStr = String(prop);
+  const k = propStr.toLowerCase();
+  if (propStr.startsWith("--")) {
+    const reg = (typeof globalThis !== "undefined" &&
+      ((globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(propStr)) ||
+       (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(propStr)))) || null;
+    if (reg && reg.syntax && reg.syntax.trim() !== "*") {
+      const syn = reg.syntax.trim();
+      if (syn.endsWith("#")) {
+        const baseTy = syn.slice(0, -1).trim();
+        const aList = String(fromVal).split(",").map((x) => x.trim());
+        const bList = String(toVal).split(",").map((x) => x.trim());
+        if (aList.length === bList.length && aList.length > 0) {
+          return aList.map((av, idx) => interpolateCustomPropToken(baseTy, av, bList[idx], p)).join(", ");
+        }
+      } else if (syn.endsWith("+")) {
+        const baseTy = syn.slice(0, -1).trim();
+        const aList = String(fromVal).trim().split(/\s+/);
+        const bList = String(toVal).trim().split(/\s+/);
+        if (aList.length === bList.length && aList.length > 0) {
+          return aList.map((av, idx) => interpolateCustomPropToken(baseTy, av, bList[idx], p)).join(" ");
+        }
+      } else {
+        return interpolateCustomPropToken(syn, fromVal, toVal, p);
+      }
+    }
     return p < 0.5 ? String(fromVal) : String(toVal);
   }
   if (k === "color" || k.endsWith("color")) {
@@ -1220,11 +1336,22 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
 
     if (frames.length === 1) {
       const f = frames[0];
+      const easedSingle = evaluateAnimationEasing(f.easing || "linear", effectProgress);
       for (const k in f) {
         if (k !== "offset" && k !== "easing" && k !== "composite") {
-          const kebab = k.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-          const u = underlyingMap ? underlyingMap.get(kebab) : undefined;
-          result[kebab] = clampAnimPropValue(kebab, String(composeAnimValue(kebab, u, f[k], f.composite)));
+          const kebab = k.startsWith("--") ? k : k.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
+          let u = underlyingMap ? underlyingMap.get(kebab) : undefined;
+          if (u === undefined && kebab.startsWith("--") && typeof globalThis !== "undefined") {
+            const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(kebab)) ||
+              (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(kebab));
+            if (reg && reg.initialValue !== null && reg.initialValue !== undefined) u = reg.initialValue;
+          }
+          const targetVal = composeAnimValue(kebab, u, f[k], f.composite);
+          if (u !== undefined && (f.offset == null || Number(f.offset) === 1)) {
+            result[kebab] = clampAnimPropValue(kebab, String(interpolateAnimValue(kebab, u, targetVal, easedSingle)));
+          } else {
+            result[kebab] = clampAnimPropValue(kebab, String(targetVal));
+          }
         }
       }
       continue;
@@ -1270,8 +1397,13 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
     for (const k in f1) if (k !== "offset" && k !== "easing" && k !== "composite") props.add(k);
 
     for (const prop of props) {
-      const kebab = prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-      const u = underlyingMap ? underlyingMap.get(kebab) : undefined;
+      const kebab = prop.startsWith("--") ? prop : prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
+      let u = underlyingMap ? underlyingMap.get(kebab) : undefined;
+      if (u === undefined && kebab.startsWith("--") && typeof globalThis !== "undefined") {
+        const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(kebab)) ||
+          (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(kebab));
+        if (reg && reg.initialValue !== null && reg.initialValue !== undefined) u = reg.initialValue;
+      }
       const v0 = composeAnimValue(kebab, u, f0[prop], f0.composite);
       const v1 = composeAnimValue(kebab, u, f1[prop], f1.composite);
       if (v0 !== undefined && v1 !== undefined) {

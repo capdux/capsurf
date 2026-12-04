@@ -1,12 +1,12 @@
 # CapSurf 测试计划与测试结果统计总表 (`test/stats.md`)
 
-> 更新时间：2026-12-05 10:00（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
+> 更新时间：2026-12-05 10:07（零 CDP Moli 直连 `wpt_native_cli` 实时总表，持续按波次更新）
 
 ---
 
-## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1159）
+## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1160）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（39 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（40 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -48,6 +48,7 @@
 | `/css/css-scroll-anchoring/` | **1/1 (2/2)** | Phase 1155 |
 | `/css/css-forced-color-adjust/` | **4/4 (14/14)** | Phase 1156 |
 | `/css/css-motion-path/` | **1/1 (crashtest)** | Phase 1159 |
+| `/css/css-round-display/` | **15/15 (reftest)** | Phase 1160 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -78,10 +79,12 @@
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
 | `/css/css-highlight-api/` (124 全量) | **28/124 (115/228, 22.6%)** | Phase 1158 摸底；主要为 `::highlight()` 绘制 reftest (87) 及 `highlightsFromPoint` 等 JS API |
-| `/css/css-properties-values-api/` (124 全量) | **21/124 (432/928, 46.6% 子测)** | Phase 1159 实现 `CSS.registerProperty`、`CSSPropertyRule`、`@property` 规则解析及 `--*` 继承/初始值对接（+7 文件 / +366 子测） |
+| `/css/css-properties-values-api/` (124 全量) | **21/124 (506/928, 54.5% 子测)** | Phase 1160 修复 `_isValidCalcSyntax`、`--ident`、`@property` 同步、动画 `--*` 按类型插值与单关键帧/祖先继承（+74 子测） |
 | `/css/css-font-loading/` (33 全量) | **10/33 (24/106, 30.3%)** | Phase 1158 摸底；`FontFaceSet` CSS-connected 与描述符校验 |
 | `/css/cssom-view/` (前 150 项) | **54/150 (212/598, 36.0%)** | Phase 1159 摸底（共 247 项）；`getBoundingClientRect`/命中测试/`GeometryUtils`/`MediaQueryList` |
 | `/css/css-rhythm/` (35 全量) | **8/35 (70/201, 22.9%)** | Phase 1159 摸底；`block-step-*` 属性解析与块级步进布局 |
+| `/css/css-mixins/` (55 全量) | **1/55 (117/588, 19.9%)** | Phase 1160 摸底；`@function`/`@mixin` 求值与 `CSSFunctionRule` |
+| `/css/css-exclusions/` (12 全量) | **0/12 (11/54, 20.4%)** | Phase 1160 摸底；`wrap-flow`/`wrap-through` 排斥区布局 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

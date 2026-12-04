@@ -9305,3 +9305,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1159]** `/css/css-motion-path/` **1/1 (100%, 第 39 个全绿目录)** + `/css/css-properties-values-api/` **432/928 子测 (+366 子测, 21/124 文件)** + 新池摸底：
   - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：实现 `CSS.registerProperty`、`CSSPropertyRule`（含 `name`/`syntax`/`inherits`/`initialValue`）、`@property` 规则解析与语法/计算独立性校验器，并在 `window.js` `collectRawComputedMap` / `getPropertyValue` 中接入已注册 `--*` 非继承开关与 `initialValue` 兜底（`test_js_dom.cp` **9/9 PASS**）；`/css/css-properties-values-api/` 子测通过数由 `66/787` 暴涨至 **432/928 (+366)**，文件由 `14/124` 升至 **21/124**。
   - 摸底新增：`/css/css-motion-path/` **1/1 (100%, crashtest)**、`/css/cssom-view/`（前 150 项）**54/150 (36.0%, 212/598)**、`/css/css-rhythm/` **8/35 (22.9%, 70/201)**。
+
+- **[2026-12-05 Phase 1160]** `/css/css-round-display/` **15/15 (100%, 第 40 个全绿目录)** + `/css/css-properties-values-api/` **506/928 子测 (+74 子测)** + 新池摸底：
+  - `src/js/shim/{cssom,animations,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `_isValidCalcSyntax`、`--ident` 语法、`@property` 同步注册、动画 `--*` 按注册类型连续插值与单关键帧/祖先继承、以及计算期类型校验与 `<length>` `px` 绝对化（`test_js_dom.cp` **9/9 PASS**）；`/css/css-properties-values-api/` 子测由 `432/928` 升至 **506/928 (54.5%)**。
+  - 摸底新增：`/css/css-round-display/` **15/15 (100%, 5.15s)**、`/css/css-mixins/` **1/55 (117/588)**、`/css/css-exclusions/` **0/12 (11/54)**。

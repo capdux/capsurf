@@ -10603,14 +10603,14 @@ function installWindow(global) {
       }
       const elRootForAnc = typeof element.getRootNode === "function" ? element.getRootNode() : null;
       const isHlPseudo = normalizedPseudo === "::selection" || normalizedPseudo === "::target-text" || normalizedPseudo === "::search-text" || normalizedPseudo === "::spelling-error" || normalizedPseudo === "::grammar-error" || (normalizedPseudo && normalizedPseudo.startsWith("::highlight("));
-      const regPropsMap = (typeof globalThis !== "undefined" && globalThis.__capsurf_registeredProperties instanceof Map)
-        ? globalThis.__capsurf_registeredProperties
-        : null;
+      const getRegProp = (k) => (typeof globalThis !== "undefined" &&
+        ((globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(k)) ||
+         (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(k)))) || null;
       if (!isHlPseudo && !hasDetailsAnc && p && p.nodeType === 1) {
         const pRawMap = collectRawComputedMapReadonly(p, "");
         for (const [k, v] of pRawMap.entries()) {
           if (k.startsWith("--")) {
-            const reg = regPropsMap ? regPropsMap.get(k) : null;
+            const reg = getRegProp(k);
             if (reg && reg.inherits === false) continue;
             computedMap.set(k, v);
           } else if (INHERITED_CSS_PROPS.has(k)) {
@@ -10626,7 +10626,7 @@ function installWindow(global) {
           collectElementOwnDeclarations(anc, ancStyleNodes, "", ancMap);
           for (const [k, v] of ancMap.entries()) {
             if (k.startsWith("--")) {
-              const reg = regPropsMap ? regPropsMap.get(k) : null;
+              const reg = getRegProp(k);
               if (reg && reg.inherits === false) continue;
               computedMap.set(k, v);
             } else if (INHERITED_CSS_PROPS.has(k)) {
@@ -10769,6 +10769,22 @@ function installWindow(global) {
       resolveCssWideKeywordsInMap(computedMap);
     }
 
+    // Overlay inheritable animated custom properties from ancestors before var() resolution
+    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getAnimatedStyles === "function") {
+      for (let ai = ancestors.length - 1; ai >= 0; ai--) {
+        const anc = ancestors[ai];
+        const ancAnim = globalThis.__capsurf_getAnimatedStyles(anc, "", null);
+        for (const k in ancAnim) {
+          if (k.startsWith("--") && Object.prototype.hasOwnProperty.call(ancAnim, k)) {
+            const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(k)) ||
+              (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(k));
+            if (reg && reg.inherits === false) continue;
+            if (!computedMap.has(k)) computedMap.set(k, ancAnim[k]);
+          }
+        }
+      }
+    }
+
     // Overlay active/paused Web Animations values after static base caching
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getAnimatedStyles === "function") {
       const animStyles = globalThis.__capsurf_getAnimatedStyles(element, normalizedPseudo, computedMap);
@@ -10793,6 +10809,31 @@ function installWindow(global) {
 
     // Resolve var() references using the complete (inherited + own) map
     resolveVarsInMap(computedMap);
+
+    // Canonicalize & validate registered custom properties at computed-value time
+    if (typeof globalThis !== "undefined") {
+      const fsPx = evalCssLengthExpr(computedMap.get("font-size") || "16px", 16, 16) || 16;
+      for (const [k, rawV] of Array.from(computedMap.entries())) {
+        if (!k.startsWith("--")) continue;
+        const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(k)) ||
+          (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(k));
+        if (!reg) continue;
+        const val = String(rawV == null ? "" : rawV).trim();
+        const syn = String(reg.syntax || "*").trim();
+        if (syn !== "*" && typeof globalThis.__capsurf_isValidRegisteredPropertyValue === "function" &&
+            !globalThis.__capsurf_isValidRegisteredPropertyValue(syn, val, false)) {
+          computedMap.delete(k);
+          if (reg.initialValue !== null && reg.initialValue !== undefined) {
+            computedMap.set(k, String(reg.initialValue));
+          }
+          continue;
+        }
+        if ((syn === "<length>" || syn === "<length-percentage>") && val && !val.endsWith("%")) {
+          const px = evalCssLengthExpr(val, 0, fsPx);
+          if (px !== null && isFinite(px)) computedMap.set(k, String(Number(px.toFixed(6))) + "px");
+        }
+      }
+    }
 
     if (computedMap.has("grid-template-areas") && typeof globalThis.__capsurf_normalizeCssValue === "function") {
       const gta = computedMap.get("grid-template-areas");
@@ -17183,11 +17224,17 @@ function installWindow(global) {
         return cv;
       }
       if (p.startsWith("--")) {
-        const regMap = (typeof globalThis !== "undefined" && globalThis.__capsurf_registeredProperties instanceof Map)
-          ? globalThis.__capsurf_registeredProperties
-          : null;
-        const reg = regMap ? regMap.get(p) : null;
-        return (reg && reg.initialValue !== null && reg.initialValue !== undefined) ? String(reg.initialValue) : "";
+        const reg = (typeof globalThis !== "undefined" &&
+          ((globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(p)) ||
+           (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(p)))) || null;
+        if (!reg || reg.initialValue === null || reg.initialValue === undefined) return "";
+        const iv = String(reg.initialValue).trim();
+        const syn = String(reg.syntax || "*").trim();
+        if ((syn === "<length>" || syn === "<length-percentage>") && iv && !iv.endsWith("%")) {
+          const px = evalCssLengthExpr(iv, 0, 16);
+          if (px !== null && isFinite(px)) return String(Number(px.toFixed(6))) + "px";
+        }
+        return iv;
       }
       const lower = pLow.startsWith("scroll-snap-margin") ? pLow.replace("scroll-snap-margin", "scroll-margin") : pLow;
       const shL = getShorthandComputed(lower);

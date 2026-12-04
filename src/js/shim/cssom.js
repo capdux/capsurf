@@ -9945,6 +9945,13 @@
     globalThis.__capsurf_registeredProperties = _registeredProperties;
   }
 
+  const _atProperties = (typeof globalThis !== "undefined" && globalThis.__capsurf_atProperties instanceof Map)
+    ? globalThis.__capsurf_atProperties
+    : new Map();
+  if (typeof globalThis !== "undefined") {
+    globalThis.__capsurf_atProperties = _atProperties;
+  }
+
   const _PROP_DATA_TYPES = new Set([
     "<length>", "<number>", "<percentage>", "<length-percentage>", "<color>",
     "<image>", "<url>", "<integer>", "<angle>", "<time>", "<resolution>",
@@ -9972,7 +9979,7 @@
         if (!_PROP_DATA_TYPES.has(comp)) return null;
         if (comp === "<transform-list>" && mult) return null;
         components.push({ kind: "type", name: comp, mult: mult });
-      } else if (/^-?[a-zA-Z_][a-zA-Z0-9_-]*$/.test(comp) && !_CSS_WIDE_KW_SET.has(comp.toLowerCase())) {
+      } else if (/^(?:--|-?[a-zA-Z_])[a-zA-Z0-9_-]*$/.test(comp) && !_CSS_WIDE_KW_SET.has(comp.toLowerCase())) {
         components.push({ kind: "ident", name: comp, mult: mult });
       } else {
         return null;
@@ -9994,14 +10001,14 @@
     if (!t) return false;
     if (comp.kind === "ident") return t === comp.name;
     const ty = comp.name;
-    if (ty === "<length>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
-    if (ty === "<percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
-    if (ty === "<length-percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
-    if (ty === "<number>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
-    if (ty === "<integer>") return /^[+-]?\d+$/.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
+    if (ty === "<length>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
+    if (ty === "<percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
+    if (ty === "<length-percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
+    if (ty === "<number>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
+    if (ty === "<integer>") return /^[+-]?\d+$/.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<color>") return isValidCssValue("color", t);
-    if (ty === "<angle>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
-    if (ty === "<time>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:s|ms)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && isValidCalcSyntax(t));
+    if (ty === "<angle>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
+    if (ty === "<time>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:s|ms)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<resolution>") return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:dpi|dpcm|dppx|x)$/i.test(t);
     if (ty === "<custom-ident>") return /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(t) && !_CSS_WIDE_KW_SET.has(t.toLowerCase());
     if (ty === "<url>") return /^url\(/i.test(t);
@@ -10072,7 +10079,7 @@
     }
     _registeredProperties.set(name, {
       name: name,
-      syntax: parsedSyntax.universal ? "*" : syntax.trim(),
+      syntax: syntax,
       inherits: definition.inherits,
       initialValue: initialValue
     });
@@ -12967,7 +12974,7 @@
       rule._parentStyleSheet = parentSheet || null;
       rule._onMutate = onMutate || null;
       rule._name = pname;
-      rule._syntax = parsedSyn.universal ? "*" : synStr.trim();
+      rule._syntax = synStr;
       rule._inherits = inhVal;
       rule._initialValue = initVal;
       rule._serialize = function () {
@@ -14214,12 +14221,14 @@
                 if (ps && (inhLow === "true" || inhLow === "false")) {
                   const initVal = initE ? initE.value.trim() : null;
                   if ((initVal !== null && isValidRegisteredPropertyValue(synStr, initVal, true)) || (initVal === null && ps.universal)) {
-                    regProps[pname] = {
+                    const atObj = {
                       name: pname,
-                      syntax: ps.universal ? "*" : synStr.trim(),
+                      syntax: synStr,
                       initialValue: initVal,
                       inherits: inhLow === "true"
                     };
+                    regProps[pname] = atObj;
+                    _atProperties.set(pname, atObj);
                   }
                 }
               }
