@@ -5584,3 +5584,7 @@
 ## [Phase 1130] /dom/traversal/ 17/17 100% PASS (1,603/1,603) + Grid 命名线 (placement 9/18) + logical/inheritance 68/68
 - `src/css/cascade.cp`, `src/layout/{moli_adapter,taffy_driver}.cp`: `grid-template-areas`、`grid-auto-columns/rows`、`[name]` 命名线与 `repeat(auto-fill/fit)` 展开（`placement` **9/18 (+7)**、`grid-definition` **15/41 (242/405)**）。
 - `src/js/shim/{node-base,element/element,element/html-classes,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 断连 `iframe` `contentWindow=null` 与 `_liveComputedCache` 缓存（`/dom/traversal/` **17/17 (1,603/1,603)**、`css-logical/inheritance` **68/68**）。
+
+## [Phase 1131] HTML5 RcData 死循环根治 (css-logical 57/58) + css-variables 突破 90% (202/224)
+- `src/html/tokenizer.cp`, `test/unit/html/{test_tokenizer,test_parser_and_tree_builder}.cp`: 修复 `.RcData` 遇 `<` 死循环（`4/4` & `7/7 PASS`，`/css/css-logical/` **57/58 (632/635)**）。
+- `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `var()` 简写级联、`serializeComputedGradient` 与 `revert`/`revert-layer` 区分（`/css/css-variables/` **202/224 (90.18%, 585/698)**）。

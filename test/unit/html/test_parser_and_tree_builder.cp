@@ -295,4 +295,22 @@ fn main() {
         expect_eq(unit_p != NULL_NODE, true);
         expect_eq(std.mem.eql(u8, doc2.getTextContent(doc2.getFirstChild(unit_p)), "hi"), true);
     });
+
+    test("7. RcData (<title>) with inner literal '<' and non-matching '</tag>'", () => {
+        let doc = Document.init(std.heap.page_allocator) catch unreachable;
+        defer doc.deinit();
+
+        const html = "<title>A <code>B</code> C</title><p id=\"after\">ok</p>";
+        HtmlParser.parse(&doc, html) catch unreachable;
+
+        const title_el = Matcher.querySelector(&doc, "head > title");
+        expect_eq(title_el != NULL_NODE, true);
+        const title_txt = doc.getFirstChild(title_el);
+        expect_eq(title_txt != NULL_NODE, true);
+        expect_eq(std.mem.eql(u8, doc.getTextContent(title_txt), "A <code>B</code> C"), true);
+
+        const after_el = doc.getElementById("after");
+        expect_eq(after_el != NULL_NODE, true);
+        expect_eq(std.mem.eql(u8, doc.getTextContent(doc.getFirstChild(after_el)), "ok"), true);
+    });
 }

@@ -587,7 +587,11 @@ pub struct Tokenizer {
                         let tag_end = tag_start;
                         while (tag_end < _.input.len && std.ascii.isAlphabetic(_.input[tag_end])) : (tag_end += 1) {}
                         const closing_name = _.input[tag_start..tag_end];
-                        if (std.ascii.eqlIgnoreCase(closing_name, _.last_start_name)) {
+                        const boundary_ok = tag_end >= _.input.len ||
+                            Tokenizer.isAsciiSpace(_.input[tag_end]) ||
+                            _.input[tag_end] == '/' ||
+                            _.input[tag_end] == '>';
+                        if (boundary_ok && std.ascii.eqlIgnoreCase(closing_name, _.last_start_name)) {
                             _.pos += 2;
                             _.current_tag = TagToken {
                                 kind: TagKind.End,
@@ -616,6 +620,9 @@ pub struct Tokenizer {
                     }
 
                     const start = _.pos;
+                    if (_.input[_.pos] == '<') {
+                        _.pos += 1;
+                    }
                     while (_.pos < _.input.len) : (_.pos += 1) {
                         const c = _.input[_.pos];
                         if (c == '<' || c == '&') break;

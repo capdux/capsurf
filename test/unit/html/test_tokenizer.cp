@@ -166,4 +166,38 @@ fn main() {
             }
         }
     });
+
+    test("4. HTML5 Tokenizer: RcData (<title>) with non-matching tags", () => {
+        const html = "<title>A <code>B</code> C</title>";
+        let tok = Tokenizer.init(html);
+
+        if (t1 := tok.next()) {
+            switch (t1) {
+                .Tag => {
+                    expect_eq(t1.Tag.tag == HtmlTag.Title, true);
+                    tok.setState(.RcData);
+                },
+                * => unreachable,
+            }
+        } else {
+            unreachable;
+        }
+
+        let acc_buf: [64]u8 = [0; 64];
+        let acc_len: usize = 0;
+        while (t := tok.next()) {
+            switch (t) {
+                .Characters => {
+                    @memcpy(acc_buf[acc_len..acc_len + t.Characters.len], t.Characters);
+                    acc_len += t.Characters.len;
+                },
+                .Tag => {
+                    if (t.Tag.kind == TagKind.End && t.Tag.tag == HtmlTag.Title) break;
+                    unreachable;
+                },
+                * => unreachable,
+            }
+        }
+        expect_eq(std.mem.eql(u8, acc_buf[0..acc_len], "A <code>B</code> C"), true);
+    });
 }

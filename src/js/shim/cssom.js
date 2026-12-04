@@ -9864,6 +9864,7 @@
     if (!context) context = "style";
     const data = new Map(); // key -> { name, value, priority }
     let authoredOrder = []; // array of keys
+    let declSeq = 0;
 
     function parseInitial(text) {
       if (!text) return;
@@ -10018,7 +10019,7 @@
             for (let ei = 0; ei < expanded.length; ei++) {
               const lhKey = expanded[ei][0];
               if (!data.has(lhKey)) authoredOrder.push(lhKey);
-              data.set(lhKey, { name: lhKey, value: expanded[ei][1], priority: priority });
+              data.set(lhKey, { name: lhKey, value: expanded[ei][1], priority: priority, seq: ++declSeq });
             }
             continue;
           }
@@ -10029,7 +10030,7 @@
         if (!data.has(key)) {
           authoredOrder.push(key);
         }
-        data.set(key, { name: key === "appearance" ? "appearance" : rawName, value: val, priority: priority });
+        data.set(key, { name: key === "appearance" ? "appearance" : rawName, value: val, priority: priority, seq: ++declSeq });
       }
     }
 
@@ -10211,6 +10212,14 @@
       return "";
     };
 
+    decl.__capsurf_getSeq = function (prop) {
+      const p = String(prop).trim();
+      let key = p.startsWith("--") ? p : p.toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(LEGACY_NAME_ALIASES, key)) key = LEGACY_NAME_ALIASES[key];
+      const entry = data.get(key);
+      return entry ? (entry.seq || 0) : 0;
+    };
+
     decl.getPropertyPriority = function (prop) {
       const p = String(prop).trim();
       let key = p.startsWith("--") ? p : p.toLowerCase();
@@ -10299,7 +10308,7 @@
         const longhands = SHORTHAND_LONGHANDS[key];
         for (let i = 0; i < longhands.length; i++) {
           const lhKey = longhands[i];
-          data.set(lhKey, { name: lhKey, value: v, priority: pPriority });
+          data.set(lhKey, { name: lhKey, value: v, priority: pPriority, seq: ++declSeq });
           if (!authoredOrder.includes(lhKey)) authoredOrder.push(lhKey);
         }
       } else {
@@ -10311,7 +10320,7 @@
           }
           for (let i = 0; i < expanded.length; i++) {
             const lhKey = expanded[i][0];
-            data.set(lhKey, { name: lhKey, value: expanded[i][1], priority: pPriority });
+            data.set(lhKey, { name: lhKey, value: expanded[i][1], priority: pPriority, seq: ++declSeq });
             if (!authoredOrder.includes(lhKey)) authoredOrder.push(lhKey);
           }
           if (key === "font") {
@@ -10319,7 +10328,7 @@
             for (let i = 0; i < fvLhs.length; i++) {
               const lhKey = fvLhs[i];
               if (lhKey === "font-variant-caps") continue;
-              data.set(lhKey, { name: lhKey, value: "normal", priority: pPriority });
+              data.set(lhKey, { name: lhKey, value: "normal", priority: pPriority, seq: ++declSeq });
               if (!authoredOrder.includes(lhKey)) authoredOrder.push(lhKey);
             }
           }
@@ -10331,12 +10340,12 @@
       if (!data.has(key)) {
         authoredOrder.push(key);
       }
-      data.set(key, { name: p.startsWith("--") ? p : (isLegacyAlias ? key : p), value: v, priority: pPriority });
+      data.set(key, { name: p.startsWith("--") ? p : (isLegacyAlias ? key : p), value: v, priority: pPriority, seq: ++declSeq });
       if (key === "font" && !/\bvar\(/i.test(v)) {
         const fvLhs = SHORTHAND_EXPAND_LONGHANDS["font-variant"];
         for (let i = 0; i < fvLhs.length; i++) {
           const lhKey = fvLhs[i];
-          data.set(lhKey, { name: lhKey, value: "normal", priority: pPriority });
+          data.set(lhKey, { name: lhKey, value: "normal", priority: pPriority, seq: ++declSeq });
           if (!authoredOrder.includes(lhKey)) authoredOrder.push(lhKey);
         }
       }
@@ -13538,8 +13547,94 @@
     "padding-right": "0px",
     "padding-bottom": "0px",
     "padding-left": "0px",
-    "background-color": "rgba(0, 0, 0, 0)"
+    "background-color": "rgba(0, 0, 0, 0)",
+    "background-image": "none",
+    "background-position": "0% 0%",
+    "background-size": "auto",
+    "background-repeat": "repeat",
+    "background-attachment": "scroll",
+    "background-origin": "padding-box",
+    "background-clip": "border-box",
+    "color": "rgb(0, 0, 0)",
+    "white-space": "normal",
+    "transition-duration": "0s",
+    "transition-delay": "0s",
+    "transition-property": "all",
+    "transition-timing-function": "ease",
+    "border-top-width": "0px",
+    "border-right-width": "0px",
+    "border-bottom-width": "0px",
+    "border-left-width": "0px",
+    "border-top-style": "none",
+    "border-right-style": "none",
+    "border-bottom-style": "none",
+    "border-left-style": "none",
+    "border-top-color": "rgb(0, 0, 0)",
+    "border-right-color": "rgb(0, 0, 0)",
+    "border-bottom-color": "rgb(0, 0, 0)",
+    "border-left-color": "rgb(0, 0, 0)"
   };
+
+  const _LONGHAND_TO_SHORTHANDS = Object.create(null);
+  for (const _sh in SHORTHAND_EXPAND_LONGHANDS) {
+    if (!Object.prototype.hasOwnProperty.call(SHORTHAND_EXPAND_LONGHANDS, _sh)) continue;
+    const _lhs = SHORTHAND_EXPAND_LONGHANDS[_sh];
+    for (let _i = 0; _i < _lhs.length; _i++) {
+      const _lh = _lhs[_i];
+      if (!_LONGHAND_TO_SHORTHANDS[_lh]) _LONGHAND_TO_SHORTHANDS[_lh] = [];
+      _LONGHAND_TO_SHORTHANDS[_lh].push(_sh);
+    }
+  }
+
+  const _UA_BLOCK_TAGS = new Set([
+    "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "BODY", "DD", "DETAILS", "DIALOG",
+    "DIV", "DL", "DT", "FIELDSET", "FIGCAPTION", "FIGURE", "FOOTER", "FORM",
+    "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HGROUP", "HR", "HTML",
+    "LI", "MAIN", "NAV", "OL", "P", "PRE", "SEARCH", "SECTION", "UL"
+  ]);
+  function getUaDefaultValue(el, prop) {
+    if (prop === "display") {
+      const tag = el && el.tagName ? String(el.tagName).toUpperCase() : "";
+      if (_UA_BLOCK_TAGS.has(tag)) return "block";
+      return "inline";
+    }
+    return Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop) ? _STD_INITIAL_VALUES[prop] : null;
+  }
+
+  function calcSingleSelectorSpecificity(sel) {
+    let ids = 0, cls = 0, typ = 0;
+    const cleaned = sel.replace(/:where\([^()]*\)/gi, "").replace(/::[a-zA-Z0-9_-]+/g, () => { typ++; return ""; });
+    for (let i = 0; i < cleaned.length; i++) {
+      const c = cleaned[i];
+      if (c === "#") { ids++; }
+      else if (c === "." || c === "[") { cls++; if (c === "[") { const end = cleaned.indexOf("]", i); if (end !== -1) i = end; } }
+      else if (c === ":" && cleaned[i + 1] !== ":") { cls++; }
+      else if (/[a-zA-Z]/.test(c) && (i === 0 || /[\s>+~,(]/.test(cleaned[i - 1]))) {
+        let j = i;
+        while (j < cleaned.length && /[a-zA-Z0-9_-]/.test(cleaned[j])) j++;
+        typ++;
+        i = j - 1;
+      }
+    }
+    return [ids, cls, typ];
+  }
+
+  function calcMatchingSpecificity(el, selectorText) {
+    const parts = splitTopLevelComma(selectorText);
+    let best = null;
+    for (let i = 0; i < parts.length; i++) {
+      const s = parts[i].trim();
+      if (!s) continue;
+      let ok = false;
+      try { ok = typeof el.matches === "function" && el.matches(s); } catch (e) {}
+      if (!ok) continue;
+      const sp = calcSingleSelectorSpecificity(s);
+      if (!best || sp[0] > best[0] || (sp[0] === best[0] && (sp[1] > best[1] || (sp[1] === best[1] && sp[2] > best[2])))) {
+        best = sp;
+      }
+    }
+    return best;
+  }
 
   function parseDeclsIntoMap(declText) {
     const map = new Map();
@@ -13562,12 +13657,12 @@
         const stored = trimmed === "" ? " " : trimmed;
         const cur = map.get(key);
         if (!cur || cur.priority !== "important" || pri === "important") {
-          map.set(key, { value: stored, priority: pri });
+          map.set(key, { value: stored, priority: pri, seq: i });
         }
       } else if (trimmed !== "") {
         const cur = map.get(key);
         if (!cur || cur.priority !== "important" || pri === "important") {
-          map.set(key, { value: trimmed, priority: pri });
+          map.set(key, { value: trimmed, priority: pri, seq: i });
         }
       }
     }
@@ -13633,24 +13728,37 @@
     return { rules, regProps };
   }
 
-  function getElementInlineDecl(el, prop) {
+  function getElementInlineDecl(el, prop, fromShorthand) {
     if (!el || !el.style || typeof el.style.getPropertyValue !== "function") return null;
     const v = el.style.getPropertyValue(prop);
     if (v === "" || v === undefined || v === null) return null;
     const pri = typeof el.style.getPropertyPriority === "function" ? (el.style.getPropertyPriority(prop) || "") : "";
-    return { value: v, priority: pri, layerOrder: 2e9, ruleOrder: 2e9 };
+    const seq = typeof el.style.__capsurf_getSeq === "function" ? el.style.__capsurf_getSeq(prop) : 0;
+    return { value: v, priority: pri, layerOrder: 2e9, ruleOrder: 2e9, seq: seq, spec: [1e9, 0, 0], fromShorthand: fromShorthand || null };
   }
 
   function findWinningDecl(el, prop, cascade, maxLayerOrder, maxRuleOrder) {
     const candidates = [];
+    const shList = !prop.startsWith("--") ? _LONGHAND_TO_SHORTHANDS[prop] : null;
     if (maxLayerOrder >= 2e9 && maxRuleOrder >= 2e9) {
-      const inl = getElementInlineDecl(el, prop);
-      if (inl) candidates.push(inl);
-      if (!inl && !prop.startsWith("--")) {
-        const sh = prop.startsWith("margin-") ? "margin" : (prop.startsWith("padding-") ? "padding" : (prop.startsWith("background-") ? "background" : ""));
-        if (sh) {
-          const shInl = getElementInlineDecl(el, sh);
-          if (shInl) candidates.push(shInl);
+      const inlineAttr = el.getAttribute ? (el.getAttribute("style") || "") : "";
+      const inlineMap = inlineAttr ? parseDeclsIntoMap(inlineAttr) : null;
+      const pushInline = (pName, fromSh, idxBias) => {
+        const mapEntry = inlineMap ? inlineMap.get(pName) : null;
+        const domVal = (el.style && typeof el.style.getPropertyValue === "function") ? el.style.getPropertyValue(pName) : "";
+        const domPri = (el.style && typeof el.style.getPropertyPriority === "function") ? (el.style.getPropertyPriority(pName) || "") : "";
+        const domSeq = (el.style && typeof el.style.__capsurf_getSeq === "function") ? el.style.__capsurf_getSeq(pName) : 0;
+        if (domVal !== "" && domVal !== undefined && domVal !== null) {
+          const seq = domSeq > 0 ? domSeq : (mapEntry && mapEntry.value === domVal ? mapEntry.seq : (1e6 + idxBias));
+          candidates.push({ value: domVal, priority: domPri, layerOrder: 2e9, ruleOrder: 2e9, seq: seq, spec: [1e9, 0, 0], fromShorthand: fromSh });
+        } else if (mapEntry) {
+          candidates.push({ value: mapEntry.value, priority: mapEntry.priority, layerOrder: 2e9, ruleOrder: 2e9, seq: mapEntry.seq || 0, spec: [1e9, 0, 0], fromShorthand: fromSh });
+        }
+      };
+      pushInline(prop, null, 0);
+      if (shList) {
+        for (let si = 0; si < shList.length; si++) {
+          pushInline(shList[si], shList[si], si + 1);
         }
       }
     }
@@ -13659,16 +13767,32 @@
       const r = rules[i];
       if (r.layerOrder > maxLayerOrder) continue;
       if (r.layerOrder === maxLayerOrder && r.ruleOrder > maxRuleOrder) continue;
-      let d = r.decls.get(prop);
-      if (!d && !prop.startsWith("--")) {
-        const sh = prop.startsWith("margin-") ? "margin" : (prop.startsWith("padding-") ? "padding" : (prop.startsWith("background-") ? "background" : ""));
-        if (sh) d = r.decls.get(sh);
+      const directD = r.decls.get(prop);
+      let matchedSpec = null;
+      let checkedMatch = false;
+      const ensureMatch = () => {
+        if (!checkedMatch) {
+          checkedMatch = true;
+          matchedSpec = calcMatchingSpecificity(el, r.selectorText);
+        }
+        return matchedSpec;
+      };
+      if (directD) {
+        const sp = ensureMatch();
+        if (sp) {
+          candidates.push({ value: directD.value, priority: directD.priority, layerOrder: r.layerOrder, ruleOrder: r.ruleOrder, seq: directD.seq || 0, spec: sp, fromShorthand: null });
+        }
       }
-      if (!d) continue;
-      let matched = false;
-      try { matched = typeof el.matches === "function" && el.matches(r.selectorText); } catch (e) {}
-      if (matched) {
-        candidates.push({ value: d.value, priority: d.priority, layerOrder: r.layerOrder, ruleOrder: r.ruleOrder });
+      if (shList) {
+        for (let si = 0; si < shList.length; si++) {
+          const shName = shList[si];
+          const shD = r.decls.get(shName);
+          if (!shD) continue;
+          const sp = ensureMatch();
+          if (sp) {
+            candidates.push({ value: shD.value, priority: shD.priority, layerOrder: r.layerOrder, ruleOrder: r.ruleOrder, seq: shD.seq || 0, spec: sp, fromShorthand: shName });
+          }
+        }
       }
     }
     if (candidates.length === 0) return null;
@@ -13677,7 +13801,15 @@
       const bi = b.priority === "important" ? 1 : 0;
       if (ai !== bi) return bi - ai;
       if (a.layerOrder !== b.layerOrder) return b.layerOrder - a.layerOrder;
-      return b.ruleOrder - a.ruleOrder;
+      const sa = a.spec || [0, 0, 0], sb = b.spec || [0, 0, 0];
+      if (sa[0] !== sb[0]) return sb[0] - sa[0];
+      if (sa[1] !== sb[1]) return sb[1] - sa[1];
+      if (sa[2] !== sb[2]) return sb[2] - sa[2];
+      if (a.ruleOrder !== b.ruleOrder) return b.ruleOrder - a.ruleOrder;
+      if ((a.seq || 0) !== (b.seq || 0)) return (b.seq || 0) - (a.seq || 0);
+      if (a.fromShorthand && !b.fromShorthand) return 1;
+      if (!a.fromShorthand && b.fromShorthand) return -1;
+      return 0;
     });
     return candidates[0];
   }
@@ -13707,77 +13839,118 @@
     return null;
   }
 
-  function resolvePropCascade(el, prop, cascade, maxLayerOrder, maxRuleOrder, visited) {
+  function resolvePropCascade(el, prop, cascade, maxLayerOrder, maxRuleOrder, visited, isInheritedWalk, cyclicSet) {
     if (!el || el.nodeType !== 1) return null;
     const isCustom = prop.startsWith("--");
-    const reg = isCustom ? cascade.regProps[prop] : null;
-    const d = findWinningDecl(el, prop, cascade, maxLayerOrder, maxRuleOrder);
-    if (!d) {
-      if (isCustom) {
-        if (reg && !reg.inherits) return reg.initialValue;
-        const parent = el.parentElement || el.parentNode;
-        return (parent && parent.nodeType === 1) ? resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited) : (reg ? reg.initialValue : null);
-      }
-      if (_INHERITED_STD_PROPS.has(prop)) {
-        const parent = el.parentElement || el.parentNode;
-        if (parent && parent.nodeType === 1) {
-          const pv = resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited);
-          if (pv !== null) return pv;
-        }
-      }
-      return Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop) ? _STD_INITIAL_VALUES[prop] : null;
+    if (isCustom && !isInheritedWalk) {
+      if (visited.has(prop)) return null;
+      visited.add(prop);
     }
-
-    let val = d.value;
-    if (val.includes("var(")) {
-      const substituted = substituteVarsWithCascade(el, val, cascade, visited);
-      if (substituted === null) {
-        // Invalid at computed-value time -> unset behavior
-        val = "unset";
-      } else {
-        val = substituted;
-      }
-    }
-
-    const low = val.trim().toLowerCase();
-    if (_WIDE_KW_SET.has(low)) {
-      if (low === "initial") {
-        if (isCustom) return reg ? reg.initialValue : null;
-        return Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop) ? _STD_INITIAL_VALUES[prop] : null;
-      }
-      if (low === "inherit") {
-        const parent = el.parentElement || el.parentNode;
-        if (parent && parent.nodeType === 1) {
-          return resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited);
-        }
-        return isCustom ? (reg ? reg.initialValue : null) : (Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop) ? _STD_INITIAL_VALUES[prop] : null);
-      }
-      if (low === "unset") {
+    try {
+      const reg = isCustom ? cascade.regProps[prop] : null;
+      const d = findWinningDecl(el, prop, cascade, maxLayerOrder, maxRuleOrder);
+      if (!d) {
         if (isCustom) {
           if (reg && !reg.inherits) return reg.initialValue;
           const parent = el.parentElement || el.parentNode;
-          return (parent && parent.nodeType === 1) ? resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited) : (reg ? reg.initialValue : null);
+          return (parent && parent.nodeType === 1) ? resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited, true, cyclicSet) : (reg ? reg.initialValue : null);
         }
         if (_INHERITED_STD_PROPS.has(prop)) {
           const parent = el.parentElement || el.parentNode;
-          if (parent && parent.nodeType === 1) return resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited);
+          if (parent && parent.nodeType === 1) {
+            const pv = resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited, true, cyclicSet);
+            if (pv !== null) return pv;
+          }
         }
         return Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop) ? _STD_INITIAL_VALUES[prop] : null;
       }
-      if (low === "revert" || low === "revert-layer") {
-        return resolvePropCascade(el, prop, cascade, d.layerOrder - 1, 2e9, visited);
-      }
-      if (low === "revert-rule") {
-        if (d.layerOrder >= 2e9) {
-          return resolvePropCascade(el, prop, cascade, 1e9, 2e9, visited);
+
+      let val = d.value;
+      if (val.includes("var(")) {
+        const substituted = substituteVarsWithCascade(el, val, cascade, visited, cyclicSet, isCustom ? prop : null);
+        if (substituted === null) {
+          if (isCustom && !reg) return null;
+          val = "unset";
+        } else {
+          val = substituted;
         }
-        return resolvePropCascade(el, prop, cascade, d.layerOrder, d.ruleOrder - 1, visited);
       }
+
+      const low = val.trim().toLowerCase();
+      if (_WIDE_KW_SET.has(low)) {
+        if (low === "initial") {
+          if (isCustom) return reg ? reg.initialValue : null;
+          return Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop) ? _STD_INITIAL_VALUES[prop] : null;
+        }
+        if (low === "inherit") {
+          const parent = el.parentElement || el.parentNode;
+          if (parent && parent.nodeType === 1) {
+            return resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited, true, cyclicSet);
+          }
+          return isCustom ? (reg ? reg.initialValue : null) : (Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop) ? _STD_INITIAL_VALUES[prop] : null);
+        }
+        if (low === "unset") {
+          if (isCustom) {
+            if (reg && !reg.inherits) return reg.initialValue;
+            const parent = el.parentElement || el.parentNode;
+            return (parent && parent.nodeType === 1) ? resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited, true, cyclicSet) : (reg ? reg.initialValue : null);
+          }
+          if (_INHERITED_STD_PROPS.has(prop)) {
+            const parent = el.parentElement || el.parentNode;
+            if (parent && parent.nodeType === 1) return resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited, true, cyclicSet);
+          }
+          return Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop) ? _STD_INITIAL_VALUES[prop] : null;
+        }
+        if (low === "revert") {
+          if (isCustom) {
+            if (reg && !reg.inherits) return reg.initialValue;
+            const parent = el.parentElement || el.parentNode;
+            return (parent && parent.nodeType === 1) ? resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited, true, cyclicSet) : (reg ? reg.initialValue : null);
+          }
+          return getUaDefaultValue(el, prop);
+        }
+        if (low === "revert-layer") {
+          return resolvePropCascade(el, prop, cascade, d.layerOrder - 1, 2e9, visited, true, cyclicSet);
+        }
+        if (low === "revert-rule") {
+          if (d.layerOrder >= 2e9) {
+            return resolvePropCascade(el, prop, cascade, 1e9, 2e9, visited, true, cyclicSet);
+          }
+          return resolvePropCascade(el, prop, cascade, d.layerOrder, d.ruleOrder - 1, visited, true, cyclicSet);
+        }
+      }
+
+      if (d.fromShorthand) {
+        const shVal = val.trim();
+        let lhVal = null;
+        if (shVal && isValidCssValue(d.fromShorthand, shVal)) {
+          const normSh = normalizeCssSpecifiedValue(d.fromShorthand, shVal);
+          const expanded = expandCssShorthand(d.fromShorthand, normSh);
+          if (expanded) {
+            for (let ei = 0; ei < expanded.length; ei++) {
+              if (expanded[ei][0] === prop) {
+                lhVal = expanded[ei][1];
+                break;
+              }
+            }
+          }
+        }
+        if (lhVal === null) {
+          if (_INHERITED_STD_PROPS.has(prop)) {
+            const parent = el.parentElement || el.parentNode;
+            if (parent && parent.nodeType === 1) return resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited, true, cyclicSet);
+          }
+          return Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop) ? _STD_INITIAL_VALUES[prop] : null;
+        }
+        val = lhVal;
+      }
+      return val;
+    } finally {
+      if (isCustom && !isInheritedWalk) visited.delete(prop);
     }
-    return val;
   }
 
-  function substituteVarsWithCascade(el, val, cascade, visited) {
+  function substituteVarsWithCascade(el, val, cascade, visited, cyclicSet, ownerProp) {
     if (!val || typeof val !== "string" || !val.includes("var(")) return val;
     let res = val;
     let guard = 0;
@@ -13790,18 +13963,37 @@
       if (call.name === "--" || !call.name.startsWith("--")) {
         if (!call.hasFb) return null;
       }
+      if (visited.has(call.name)) {
+        if (cyclicSet) {
+          let inCycle = false;
+          for (const vp of visited) {
+            if (vp === call.name) inCycle = true;
+            if (inCycle) cyclicSet.add(vp);
+          }
+        }
+        return null;
+      }
       let replacement = null;
-      if (call.name.startsWith("--") && call.name.length > 2 && !visited.has(call.name)) {
-        visited.add(call.name);
-        replacement = resolvePropCascade(el, call.name, cascade, 2e9, 2e9, visited);
-        visited.delete(call.name);
+      if (call.name.startsWith("--") && call.name.length > 2) {
+        replacement = resolvePropCascade(el, call.name, cascade, 2e9, 2e9, visited, false, cyclicSet);
       }
       if (replacement === null || replacement === undefined) {
-        if (!call.hasFb) return null;
-        replacement = call.fb;
+        if (cyclicSet && ownerProp && cyclicSet.has(ownerProp)) {
+          if (res.slice(call.end).includes("var(")) {
+            substituteVarsWithCascade(el, res.slice(call.end), cascade, visited, cyclicSet, ownerProp);
+          }
+          return null;
+        }
+        if (!call.hasFb) {
+          if (res.slice(call.end).includes("var(")) {
+            substituteVarsWithCascade(el, res.slice(call.end), cascade, visited, cyclicSet, ownerProp);
+          }
+          return null;
+        }
+        replacement = (call.start === 0 && call.end === res.length && call.fb.trim() !== "") ? call.fb.trim() : call.fb;
       }
       if (replacement.includes("var(")) {
-        replacement = substituteVarsWithCascade(el, replacement, cascade, visited);
+        replacement = substituteVarsWithCascade(el, replacement, cascade, visited, cyclicSet, ownerProp);
         if (replacement === null) return null;
       }
       const beforeChar = call.start > 0 ? res[call.start - 1] : "";
@@ -13823,7 +14015,7 @@
   function resolveCssVars(el, val) {
     if (!val || typeof val !== "string" || !val.includes("var(")) return val;
     const cascade = collectDocCascadeData(el);
-    const out = substituteVarsWithCascade(el, val, cascade, new Set());
+    const out = substituteVarsWithCascade(el, val, cascade, new Set(), new Set(), null);
     return out === null ? "" : out;
   }
 
@@ -13832,11 +14024,12 @@
     const isCustom = prop.startsWith("--");
     if (isCustom) {
       const low = typeof val === "string" ? val.trim().toLowerCase() : "";
-      if (!val || _WIDE_KW_SET.has(low) || val.includes("var(")) {
-        const cascade = collectDocCascadeData(el);
-        const r = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set());
+      const cascade = collectDocCascadeData(el);
+      const win = findWinningDecl(el, prop, cascade, 2e9, 2e9);
+      if (!val || _WIDE_KW_SET.has(low) || val.includes("var(") || (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase())))) {
+        const r = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set(), false, new Set());
         if (r !== null && r !== undefined) return r;
-        if (_WIDE_KW_SET.has(low)) return "";
+        if (_WIDE_KW_SET.has(low) || (win && win.value.includes("var("))) return "";
       }
       return val;
     }
@@ -13866,8 +14059,8 @@
     if (!maybeAuthoredVar) return val;
     const cascade = collectDocCascadeData(el);
     const win = findWinningDecl(el, prop, cascade, 2e9, 2e9);
-    if (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase()))) {
-      const resolved = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set());
+    if (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase()) || prop === "white-space")) {
+      const resolved = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set(), false, new Set());
       if (resolved !== null && resolved !== undefined) {
         if (!isValidCssValue(prop, resolved) && Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop)) {
           return _STD_INITIAL_VALUES[prop];
@@ -13879,7 +14072,7 @@
       }
     }
     if (typeof val === "string" && val.includes("var(")) {
-      const out = substituteVarsWithCascade(el, val, cascade, new Set());
+      const out = substituteVarsWithCascade(el, val, cascade, new Set(), new Set(), null);
       if (out === null || (!isValidCssValue(prop, out) && Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop))) {
         return _STD_INITIAL_VALUES[prop] || "";
       }
@@ -15725,9 +15918,81 @@
     return overrides;
   }
 
+  function serializeComputedGradient(val) {
+    const m = val.trim().match(/^((?:repeating-)?(?:linear|radial|conic)-gradient)\(([\s\S]*)\)$/i);
+    if (!m) return val;
+    const fn = m[1].toLowerCase();
+    const inner = m[2];
+    const args = splitTopLevelComma(inner);
+    if (!args || args.length === 0) return val;
+    const normStop = (s) => {
+      const toks = splitCssTokens(s.trim());
+      return toks.map((t) => {
+        const tl = t.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(NAMED_COLORS_MAP, tl)) return NAMED_COLORS_MAP[tl];
+        if (tl === "transparent") return "rgba(0, 0, 0, 0)";
+        if (/^(?:#|rgba?\(|hsla?\(|hwb\(|lab\(|lch\(|oklab\(|oklch\(|color\()/i.test(t)) return normalizeCssColor(t);
+        return t;
+      }).join(" ");
+    };
+    if (fn === "linear-gradient" || fn === "repeating-linear-gradient") {
+      const firstLow = args[0].trim().toLowerCase().replace(/\s+/g, " ");
+      if (firstLow === "to bottom" || firstLow === "180deg") {
+        args.shift();
+      }
+      return fn + "(" + args.map(normStop).join(", ") + ")";
+    }
+    if (fn === "radial-gradient" || fn === "repeating-radial-gradient") {
+      const first = args[0].trim();
+      const firstLow = first.toLowerCase();
+      if (/\b(?:ellipse|circle|closest-side|closest-corner|farthest-side|farthest-corner|at)\b/i.test(firstLow)) {
+        const atIdx = firstLow.indexOf(" at ");
+        let shapePart = atIdx !== -1 ? first.slice(0, atIdx) : (firstLow.startsWith("at ") ? "" : first);
+        let posPart = atIdx !== -1 ? first.slice(atIdx + 1) : (firstLow.startsWith("at ") ? first : "");
+        if (shapePart) {
+          const stoks = splitCssTokens(shapePart).filter((t) => {
+            const tl = t.toLowerCase();
+            return tl !== "ellipse" && tl !== "farthest-corner";
+          });
+          shapePart = stoks.join(" ");
+        }
+        const combined = [shapePart, posPart].filter(Boolean).join(" ").trim();
+        if (combined) args[0] = combined;
+        else args.shift();
+      }
+      return fn + "(" + args.map(normStop).join(", ") + ")";
+    }
+    return fn + "(" + args.map(normStop).join(", ") + ")";
+  }
+
   const MULTI_COLOR_PROPS = new Set(["border-color", "border-block-color", "border-inline-color", "caret-color", "scrollbar-color"]);
   function normalizePropColors(k, val, curColor) {
     if (!val || typeof val !== "string") return val;
+    if (/^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(val.trim())) {
+      return serializeComputedGradient(val);
+    }
+    if ((k === "box-shadow" || k === "text-shadow") && val.trim().toLowerCase() !== "none") {
+      const layers = splitTopLevelComma(val);
+      if (layers && layers.length > 0) {
+        return layers.map((layer) => {
+          const toks = splitCssTokens(layer.trim());
+          let col = "", hasInset = false;
+          const lens = [];
+          for (let i = 0; i < toks.length; i++) {
+            const t = toks[i], tl = t.toLowerCase();
+            if (tl === "inset") hasInset = true;
+            else if (/^[+-]?(?:\d|\.)/.test(tl) || /^(?:calc|min|max|clamp)\(/i.test(tl)) lens.push(tl === "0" ? "0px" : t);
+            else if (tl === "currentcolor") col = curColor || "rgb(0, 0, 0)";
+            else col = normalizeCssColor(t);
+          }
+          const parts = [];
+          if (col) parts.push(col);
+          for (let i = 0; i < lens.length; i++) parts.push(lens[i]);
+          if (hasInset) parts.push("inset");
+          return parts.join(" ");
+        }).join(", ");
+      }
+    }
     if (k === "outline-color") {
       const vl = val.trim().toLowerCase();
       if (vl === "auto") return vl;
@@ -15867,6 +16132,7 @@
           // If color is unstyled, default to rgb(0, 0, 0)
           if (kebab === "color") {
             let val = target.getPropertyValue ? target.getPropertyValue("color") : target[prop];
+            val = resolveWithCascadeIfNeeded(element, "color", val || "");
             if (val) {
               const parentEl = element && element.parentElement;
               const parentCol = (parentEl && typeof getComputedStyle === "function") ? getComputedStyle(parentEl).color : "rgb(0, 0, 0)";
@@ -15907,6 +16173,7 @@
 
           if (kebab.endsWith("-color")) {
             let val = target.getPropertyValue ? target.getPropertyValue(kebab) : target[prop];
+            val = resolveWithCascadeIfNeeded(element, kebab, val || "");
             if (val) {
               val = resolveCssVars(element, val);
               if (kebab === "outline-color" && val.trim().toLowerCase() === "auto") {
@@ -15938,6 +16205,7 @@
           // Shorthand padding -> paddingTop / paddingBottom / etc.
           if (kebab.startsWith("padding-")) {
             let val = target.getPropertyValue ? target.getPropertyValue(kebab) : target[prop];
+            val = resolveWithCascadeIfNeeded(element, kebab, val || "");
             if (!val) {
               const shorthand = target.getPropertyValue ? target.getPropertyValue("padding") : target.padding;
               if (shorthand) val = resolveCssVars(element, shorthand);
@@ -15950,6 +16218,7 @@
           // Shorthand margin -> marginTop / marginBottom / etc.
           if (kebab.startsWith("margin-")) {
             let val = target.getPropertyValue ? target.getPropertyValue(kebab) : target[prop];
+            val = resolveWithCascadeIfNeeded(element, kebab, val || "");
             if (!val) {
               const shorthand = target.getPropertyValue ? target.getPropertyValue("margin") : target.margin;
               if (shorthand) val = resolveCssVars(element, shorthand);
@@ -15961,6 +16230,7 @@
 
           let val = target[prop];
           if (typeof val === "string") {
+            val = resolveWithCascadeIfNeeded(element, kebab, val);
             if (!prop.startsWith("--")) {
               val = resolveCssVars(element, val);
             }
