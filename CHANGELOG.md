@@ -5488,3 +5488,7 @@
 ## [Phase 1106] /css/css-backgrounds/parsing/ 74/74 100% 全绿 (916/916) + ParsedElement 修复
 - `src/js/shim/{index,window,parser}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补全 `document.URL`/`documentURI` 并修复 `ParsedElement` 只读属性赋值（`test_wpt_native_runner.cp` **10/10 PASS**，`/css/css-backgrounds/parsing/` **74/74 (916/916) 100% PASS**）。
 - 零 CDP 摸底：`/css/css-break/` **140/146 (95.9%)**、`/css/css-transforms/parsing/` **22/23 (266/268)**、`/html/semantics/document-metadata/` **18/28**。
+
+## [Phase 1107] css-transforms/parsing 非计算项 20/20 100% PASS + css-break/css-ui 摸底
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `translatex/y/z -> translateX/Y/Z` 规范序列化与 `<meta name="color-scheme">` + `DARK_SYS_COLORS` 系统色支持（`/css/css-transforms/parsing/` 非计算项 **20/20 (252/252) 100% PASS**）。
+- 摸底定位：`/css/css-break/` 剩余 6 个 FAIL 均为 CSS Multi-column 分片缺失；`/css/css-ui/`（43 项）**38/43 PASS (375/384, 88.4%)**，仅剩 5 个 `outline`/`cursor` 序列化差异。

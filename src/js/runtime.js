@@ -10953,27 +10953,33 @@
         }).join(", ");
       }
       if (key === "transform") {
+        const CANON_TRANSFORM_FN = {
+          translatex: "translateX",
+          translatey: "translateY",
+          translatez: "translateZ",
+        };
         return splitCssTokens(s).map((tok) => {
           const m = /^([a-zA-Z0-9-]+)\(([\s\S]*)\)$/.exec(tok);
           if (!m) return tok;
           const fnLow = m[1].toLowerCase();
+          const fnOut = CANON_TRANSFORM_FN[fnLow] || fnLow;
           const args = m[2];
           if (fnLow.startsWith("scale")) {
             const normArgs = splitTopLevelComma(args).map((a) => {
               const pm = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(a.trim());
               return pm ? String(Number(pm[1]) / 100) : canonicalizeCalcToken(a.trim());
             });
-            return fnLow + "(" + normArgs.join(", ") + ")";
+            return fnOut + "(" + normArgs.join(", ") + ")";
           }
           if (fnLow === "rotate" || fnLow === "rotatez" || fnLow === "rotatex" || fnLow === "rotatey" || fnLow === "skew" || fnLow === "skewx" || fnLow === "skewy") {
             const normArgs = splitTopLevelComma(args).map((a) => {
               const tr = canonicalizeCalcToken(a.trim());
               return (tr === "0" || tr === "+0" || tr === "-0") ? "0deg" : tr;
             });
-            return fnLow + "(" + normArgs.join(", ") + ")";
+            return fnOut + "(" + normArgs.join(", ") + ")";
           }
           const normArgs = splitTopLevelComma(args).map((a) => canonicalizeCalcToken(a.trim()));
-          return fnLow + "(" + normArgs.join(", ") + ")";
+          return fnOut + "(" + normArgs.join(", ") + ")";
         }).join(" ");
       }
       if (key === "clip-path" || key === "shape-outside") {
@@ -66020,9 +66026,77 @@
         if (fm) computedMap.set("font-size", fm[1]);
       }
       const fontSize = evalCssLengthExpr(computedMap.get("font-size") || "16px", 16, 16) || 16;
+      const getDocumentMetaColorScheme = () => {
+        const doc = (element && element.ownerDocument) || (typeof document !== "undefined" ? document : null);
+        if (!doc || typeof doc.querySelectorAll !== "function") return "light";
+        const metas = doc.querySelectorAll("meta[name]");
+        for (let i = 0; i < metas.length; i++) {
+          const m = metas[i];
+          if (!m || typeof m.getAttribute !== "function") continue;
+          if (typeof m.getRootNode === "function" && m.getRootNode() !== doc) continue;
+          const nameAttr = (m.getAttribute("name") || "").trim().toLowerCase();
+          if (nameAttr !== "color-scheme") continue;
+          if (typeof m.hasAttribute === "function" && !m.hasAttribute("content")) continue;
+          const rawContent = m.getAttribute("content");
+          if (rawContent === null || rawContent === undefined) continue;
+          const content = String(rawContent).trim().toLowerCase();
+          if (!content) continue;
+          const toks = content.split(/\s+/).filter(Boolean);
+          if (toks.length === 0) continue;
+          let valid = true, hasOnly = false, hasNormal = false;
+          const schemes = [];
+          for (let j = 0; j < toks.length; j++) {
+            const t = toks[j];
+            if (!/^[a-z_-][a-z0-9_-]*$/i.test(t)) { valid = false; break; }
+            if (t === "normal") { hasNormal = true; }
+            else if (t === "only") { hasOnly = true; }
+            else { schemes.push(t); }
+          }
+          if (!valid) continue;
+          if (hasNormal && toks.length > 1) continue;
+          if (hasOnly && schemes.length === 0) continue;
+          if (hasNormal) return "light";
+          if (schemes.includes("light")) return "light";
+          if (schemes.includes("dark")) return "dark";
+          return "light";
+        }
+        return "light";
+      };
+      const resolveElementUsedColorScheme = () => {
+        const csRaw = (computedMap.get("color-scheme") || "normal").trim().toLowerCase();
+        if (!csRaw || csRaw === "normal" || csRaw === "initial" || csRaw === "unset" || csRaw === "revert" || csRaw === "revert-layer") {
+          return getDocumentMetaColorScheme();
+        }
+        const toks = csRaw.split(/\s+/).filter(Boolean);
+        const hasLight = toks.includes("light");
+        const hasDark = toks.includes("dark");
+        if (hasDark && !hasLight) return "dark";
+        if (hasLight) return "light";
+        return getDocumentMetaColorScheme();
+      };
+      const isDarkColorScheme = resolveElementUsedColorScheme() === "dark";
+      const DARK_SYS_COLORS = {
+        canvas: "rgb(18, 18, 18)",
+        canvastext: "rgb(255, 255, 255)",
+        buttontext: "rgb(255, 255, 255)",
+        buttonface: "rgb(59, 59, 59)",
+        field: "rgb(59, 59, 59)",
+        fieldtext: "rgb(255, 255, 255)",
+        marktext: "rgb(0, 0, 0)",
+      };
+      const resolveSysColorForScheme = (val) => {
+        const low = String(val || "").trim().toLowerCase();
+        if (isDarkColorScheme && Object.prototype.hasOwnProperty.call(DARK_SYS_COLORS, low)) {
+          return DARK_SYS_COLORS[low];
+        }
+        return val;
+      };
       const normCol = typeof global.__capsurf_normalizeSingleColor === "function"
-        ? (v) => global.__capsurf_normalizeSingleColor(/sign\(/i.test(String(v || "")) ? evalSignCalls(String(v), element) : v)
-        : (v) => v;
+        ? (v) => {
+            const sv = resolveSysColorForScheme(v);
+            return global.__capsurf_normalizeSingleColor(/sign\(/i.test(String(sv || "")) ? evalSignCalls(String(sv), element) : sv);
+          }
+        : (v) => resolveSysColorForScheme(v);
       const evalGradientComputed = (gradRaw) => {
         const gm = /^((?:repeating-)?(?:linear|radial|conic)-gradient)\((.*)\)$/i.exec(gradRaw);
         if (!gm) return gradRaw;
@@ -66796,9 +66870,14 @@
         }
       }
       if (!computedMap.has("color") || computedMap.get("color") === "") {
-        computedMap.set("color", "rgb(0, 0, 0)");
-      } else if (typeof globalThis.__capsurf_normalizeSingleColor === "function") {
-        computedMap.set("color", globalThis.__capsurf_normalizeSingleColor(computedMap.get("color")));
+        computedMap.set("color", isDarkColorScheme ? "rgb(255, 255, 255)" : "rgb(0, 0, 0)");
+      } else {
+        const cResolved = resolveSysColorForScheme(computedMap.get("color"));
+        if (typeof globalThis.__capsurf_normalizeSingleColor === "function") {
+          computedMap.set("color", globalThis.__capsurf_normalizeSingleColor(cResolved));
+        } else {
+          computedMap.set("color", cResolved);
+        }
       }
       const mozTf = (computedMap.get("-moz-transform") || "").trim();
       const wkTf = (computedMap.get("-webkit-transform") || "").trim();

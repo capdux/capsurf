@@ -9045,3 +9045,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-04 Phase 1106]** `/css/css-backgrounds/parsing/` **74/74 100% 全绿 (916/916 子测)** + `ParsedElement` 修复（`10/10 PASS`）：
   - `src/js/shim/{index,window,parser}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：为 `docProto` 补全 `document.URL`/`documentURI`，为 `ParsedElement` 构造函数改用 `Object.defineProperty` 定义只读同名属性（`test_js_dom.cp` **9/9 PASS**、`test_wpt_native_runner.cp` 恢复 **10/10 PASS**）。
   - 零 CDP 16 线程验收：`/css/css-backgrounds/parsing/` 从 `73/74` 达成 **74/74 PASS（916/916 子测，100%）**；`css-break` 摸底 **140/146 (95.9%)**、`css-transforms/parsing/` 非超时 **22/23 (95.7%, 266/268)**、`/html/semantics/document-metadata/` **18/28 (64.3%)**。
+
+- **[2026-12-04 Phase 1107]** `css-transforms/parsing` 非计算项 **20/20 100% PASS (252/252)** + `css-break`/`css-ui` 摸底：
+  - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：新增 `CANON_TRANSFORM_FN`（`translatex/y/z -> translateX/Y/Z` 并保持 `scale*/skew*` 小写）及 `<meta name="color-scheme">` / `DARK_SYS_COLORS` 支持（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/css/css-transforms/parsing/`（排除 `*-computed.html`）**20/20 PASS（252/252 子测，1.14s）**；`/html/semantics/document-metadata/` **18/28（37/48，1.05s）**。
+  - 摸底定位：`/css/css-break/` 剩余 6 个 FAIL 均依赖 CSS Multi-column 分片/列平衡；`/css/css-ui/`（43 项非超时/无 query 串）**38/43 PASS（88.4%，375/384 子测，22.9s）**，5 个 FAIL 集中在 `outline-color: auto`/`invert` 与 `cursor` 渐变序列化。

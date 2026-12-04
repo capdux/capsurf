@@ -5753,27 +5753,33 @@
       }).join(", ");
     }
     if (key === "transform") {
+      const CANON_TRANSFORM_FN = {
+        translatex: "translateX",
+        translatey: "translateY",
+        translatez: "translateZ",
+      };
       return splitCssTokens(s).map((tok) => {
         const m = /^([a-zA-Z0-9-]+)\(([\s\S]*)\)$/.exec(tok);
         if (!m) return tok;
         const fnLow = m[1].toLowerCase();
+        const fnOut = CANON_TRANSFORM_FN[fnLow] || fnLow;
         const args = m[2];
         if (fnLow.startsWith("scale")) {
           const normArgs = splitTopLevelComma(args).map((a) => {
             const pm = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(a.trim());
             return pm ? String(Number(pm[1]) / 100) : canonicalizeCalcToken(a.trim());
           });
-          return fnLow + "(" + normArgs.join(", ") + ")";
+          return fnOut + "(" + normArgs.join(", ") + ")";
         }
         if (fnLow === "rotate" || fnLow === "rotatez" || fnLow === "rotatex" || fnLow === "rotatey" || fnLow === "skew" || fnLow === "skewx" || fnLow === "skewy") {
           const normArgs = splitTopLevelComma(args).map((a) => {
             const tr = canonicalizeCalcToken(a.trim());
             return (tr === "0" || tr === "+0" || tr === "-0") ? "0deg" : tr;
           });
-          return fnLow + "(" + normArgs.join(", ") + ")";
+          return fnOut + "(" + normArgs.join(", ") + ")";
         }
         const normArgs = splitTopLevelComma(args).map((a) => canonicalizeCalcToken(a.trim()));
-        return fnLow + "(" + normArgs.join(", ") + ")";
+        return fnOut + "(" + normArgs.join(", ") + ")";
       }).join(" ");
     }
     if (key === "clip-path" || key === "shape-outside") {
