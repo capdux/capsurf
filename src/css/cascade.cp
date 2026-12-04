@@ -2830,6 +2830,8 @@ fn canonicalizeCssPropertyName(name: []const u8): []const u8 {
 pub struct CustomProp {
     name: []const u8 = "",
     value: []const u8 = "",
+    inherited_value: []const u8 = "",
+    is_unset: bool = false,
     weight: u64 = 0,
 }
 
@@ -3706,15 +3708,22 @@ pub struct ComputedStyle {
             _.border_spacing_h = p.border_spacing_h;
             _.border_spacing_v = p.border_spacing_v;
             _.caption_side = p.caption_side;
+            let dst_cpi: usize = 0;
             let cpi: usize = 0;
             while (cpi < p.custom_prop_count && cpi < 16) : (cpi += 1) {
-                _.custom_props[cpi] = CustomProp{
-                    name: p.custom_props[cpi].name,
-                    value: p.custom_props[cpi].value,
-                    weight: 0,
-                };
+                const p_cp = p.custom_props[cpi];
+                if (!p_cp.is_unset && p_cp.value.len > 0) {
+                    _.custom_props[dst_cpi] = CustomProp{
+                        name: p_cp.name,
+                        value: p_cp.value,
+                        inherited_value: p_cp.value,
+                        is_unset: false,
+                        weight: 0,
+                    };
+                    dst_cpi += 1;
+                }
             }
-            _.custom_prop_count = @min(p.custom_prop_count, @as(usize, 16));
+            _.custom_prop_count = dst_cpi;
         }
         if (tag == .B || tag == .Strong) {
             _.font_weight = 700.0;
@@ -3956,6 +3965,7 @@ pub struct ComputedStyle {
             if (ComputedStyle.eqlCssCustomPropName(_.custom_props[i].name, name)) {
                 if (weight >= _.custom_props[i].weight) {
                     _.custom_props[i].value = value;
+                    _.custom_props[i].is_unset = false;
                     _.custom_props[i].weight = weight;
                 }
                 return;
@@ -3965,6 +3975,37 @@ pub struct ComputedStyle {
             _.custom_props[_.custom_prop_count] = CustomProp{
                 name: name,
                 value: value,
+                inherited_value: "",
+                is_unset: false,
+                weight: weight,
+            };
+            _.custom_prop_count += 1;
+        }
+    }
+
+    fn setCustomPropWide(*_, name: []const u8, use_inherit: bool, weight: u64) {
+        let i: usize = 0;
+        while (i < _.custom_prop_count) : (i += 1) {
+            if (ComputedStyle.eqlCssCustomPropName(_.custom_props[i].name, name)) {
+                if (weight >= _.custom_props[i].weight) {
+                    if (use_inherit && _.custom_props[i].inherited_value.len > 0) {
+                        _.custom_props[i].value = _.custom_props[i].inherited_value;
+                        _.custom_props[i].is_unset = false;
+                    } else {
+                        _.custom_props[i].value = "";
+                        _.custom_props[i].is_unset = true;
+                    }
+                    _.custom_props[i].weight = weight;
+                }
+                return;
+            }
+        }
+        if (!use_inherit && _.custom_prop_count < 16) {
+            _.custom_props[_.custom_prop_count] = CustomProp{
+                name: name,
+                value: "",
+                inherited_value: "",
+                is_unset: true,
                 weight: weight,
             };
             _.custom_prop_count += 1;
@@ -3975,6 +4016,7 @@ pub struct ComputedStyle {
         let i: usize = 0;
         while (i < _.custom_prop_count) : (i += 1) {
             if (ComputedStyle.eqlCssCustomPropName(_.custom_props[i].name, name)) {
+                if (_.custom_props[i].is_unset) return null;
                 return _.custom_props[i].value;
             }
         }
@@ -4369,7 +4411,25 @@ pub struct ComputedStyle {
         const raw_name = std.mem.trim(u8, prop.name, " \t\r\n");
         if (std.mem.startsWith(u8, raw_name, "--")) {
             if (!ComputedStyle.isValidCustomPropValue(prop.value)) return;
-            _.setCustomProp(raw_name, std.mem.trim(u8, prop.value, " \t\r\n"), weight);
+            const trimmed_cp = std.mem.trim(u8, prop.value, " \t\r\n");
+            if (isCssWideKeyword(trimmed_cp)) {
+                const use_inherit = !std.ascii.eqlIgnoreCase(trimmed_cp, "initial");
+                _.setCustomPropWide(raw_name, use_inherit, weight);
+                return;
+            }
+            if (ComputedStyle.hasVarCallIgnoreCase(trimmed_cp)) {
+                let cp_buf: [1024]u8 = undefined;
+                let cp_syn_inv = false;
+                let cp_cmp_inv = false;
+                const resolved_cp = _.resolveVarExprBuf(trimmed_cp, &cp_buf, &cp_syn_inv, &cp_cmp_inv);
+                if (cp_syn_inv) return;
+                if (!cp_cmp_inv && isCssWideKeyword(resolved_cp)) {
+                    const use_inherit = !std.ascii.eqlIgnoreCase(resolved_cp, "initial");
+                    _.setCustomPropWide(raw_name, use_inherit, weight);
+                    return;
+                }
+            }
+            _.setCustomProp(raw_name, trimmed_cp, weight);
             return;
         }
         const name = canonicalizeCssPropertyName(raw_name);
@@ -4759,6 +4819,18 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "border-style")) {
+            const trimmed_bs = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(trimmed_bs, "initial") ||
+                std.ascii.eqlIgnoreCase(trimmed_bs, "unset") ||
+                std.ascii.eqlIgnoreCase(trimmed_bs, "revert") ||
+                std.ascii.eqlIgnoreCase(trimmed_bs, "revert-layer"))
+            {
+                if (_.tryClaimSlot(PROP_BORDER_TOP, weight)) _.border_top_width = 0.0;
+                if (_.tryClaimSlot(PROP_BORDER_RIGHT, weight)) _.border_right_width = 0.0;
+                if (_.tryClaimSlot(PROP_BORDER_BOTTOM, weight)) _.border_bottom_width = 0.0;
+                if (_.tryClaimSlot(PROP_BORDER_LEFT, weight)) _.border_left_width = 0.0;
+                return;
+            }
             let is_none: [4]bool = [false; 4];
             let cnt: usize = 0;
             let pos: usize = 0;
@@ -6715,6 +6787,25 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "color")) {
+            const trimmed_cv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(trimmed_cv, "initial")) {
+                if (_.tryClaimSlot(PROP_COLOR, weight)) {
+                    _.has_color_light_dark = false;
+                    _.color = CssColor.rgb(0, 0, 0);
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(trimmed_cv, "inherit") ||
+                std.ascii.eqlIgnoreCase(trimmed_cv, "unset") ||
+                std.ascii.eqlIgnoreCase(trimmed_cv, "revert") ||
+                std.ascii.eqlIgnoreCase(trimmed_cv, "revert-layer"))
+            {
+                if (_.tryClaimSlot(PROP_COLOR, weight)) {
+                    _.has_color_light_dark = false;
+                    _.color = _.inherited_color;
+                }
+                return;
+            }
             if (ld := parseLightDarkPair(val)) {
                 if (_.tryClaimSlot(PROP_COLOR, weight)) {
                     _.has_color_light_dark = true;
@@ -7198,19 +7289,157 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "background-color") || std.ascii.eqlIgnoreCase(name, "background")) {
+            const trimmed_bg = std.mem.trim(u8, val, " \t\r\n");
             if (std.ascii.eqlIgnoreCase(name, "background")) {
-                if (cg := ConicGradient.parse(val)) {
+                if (isCssWideKeyword(trimmed_bg)) {
+                    if (!std.ascii.eqlIgnoreCase(trimmed_bg, "inherit")) {
+                        if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
+                            _.has_bg_light_dark = false;
+                            _.background_color = CssColor.rgba(0, 0, 0, 0);
+                        }
+                        if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
+                            _.bg_image_url_len = 0;
+                            _.conic_gradient = ConicGradient{};
+                            _.bg_gradient = BgGradient{};
+                            _.bg_gradient_layer_idx = 0;
+                        }
+                        if (_.tryClaimSlot(PROP_BG_SIZE, weight)) {
+                            _.bg_size_kw = BgSizeKeyword.Auto;
+                            _.bg_size_w_kind = 0;
+                            _.bg_size_w_val = 0.0;
+                            _.bg_size_h_kind = 0;
+                            _.bg_size_h_val = 0.0;
+                        }
+                    }
+                    return;
+                }
+                // Detect top-level `/ <bg-size>` in `background` shorthand (e.g. `center / 0 0`)
+                let has_zero_bg_size = false;
+                let slash_pos: usize? = null;
+                let p_depth: usize = 0;
+                let in_sq = false;
+                let in_dq = false;
+                let si: usize = 0;
+                while (si < trimmed_bg.len) : (si += 1) {
+                    const ch = trimmed_bg[si];
+                    if (in_sq) {
+                        if (ch == '\\' && si + 1 < trimmed_bg.len) { si += 1; continue; }
+                        if (ch == '\'') in_sq = false;
+                        continue;
+                    }
+                    if (in_dq) {
+                        if (ch == '\\' && si + 1 < trimmed_bg.len) { si += 1; continue; }
+                        if (ch == '"') in_dq = false;
+                        continue;
+                    }
+                    if (ch == '\'') { in_sq = true; continue; }
+                    if (ch == '"') { in_dq = true; continue; }
+                    if (ch == '(') { p_depth += 1; continue; }
+                    if (ch == ')') { if (p_depth > 0) p_depth -= 1; continue; }
+                    if (ch == '/' && p_depth == 0) {
+                        slash_pos = si;
+                        break;
+                    }
+                }
+                if (sp := slash_pos) {
+                    const after_slash = std.mem.trim(u8, trimmed_bg[sp + 1 ..], " \t\r\n");
+                    let sit = std.mem.tokenizeAny(u8, after_slash, " \t\r\n,");
+                    if (s0 := sit.next()) {
+                        if (s0.len > 0 && s0[s0.len - 1] == '%') {
+                            if (p0 := std.fmt.parseFloat(f32, s0[0 .. s0.len - 1]) catch null) {
+                                if (p0 == 0.0) has_zero_bg_size = true;
+                            }
+                        } else if (v0 := parseGradPxToken(s0)) {
+                            if (v0 == 0.0) has_zero_bg_size = true;
+                        }
+                    }
+                    if (s1 := sit.next()) {
+                        if (s1.len > 0 && s1[s1.len - 1] == '%') {
+                            if (p1 := std.fmt.parseFloat(f32, s1[0 .. s1.len - 1]) catch null) {
+                                if (p1 == 0.0) has_zero_bg_size = true;
+                            }
+                        } else if (v1 := parseGradPxToken(s1)) {
+                            if (v1 == 0.0) has_zero_bg_size = true;
+                        }
+                    }
+                }
+
+                let has_img = false;
+                if (has_zero_bg_size) {
+                    if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
+                        _.bg_image_url_len = 0;
+                        _.conic_gradient = ConicGradient{};
+                        _.bg_gradient = BgGradient{};
+                        _.bg_gradient_layer_idx = 0;
+                    }
+                    has_img = true;
+                } else if (cg := ConicGradient.parse(trimmed_bg)) {
                     if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
                         _.conic_gradient = cg;
                         _.bg_gradient = BgGradient{};
+                        _.bg_image_url_len = 0;
                     }
-                } else if (bg := BgGradient.parse(val)) {
+                    has_img = true;
+                } else if (bg := BgGradient.parse(trimmed_bg)) {
                     if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
                         _.bg_gradient = bg;
                         _.bg_gradient_layer_idx = 0;
                         _.conic_gradient = ConicGradient{};
+                        _.bg_image_url_len = 0;
+                    }
+                    has_img = true;
+                }
+
+                let has_color = false;
+                if (ld := parseLightDarkPair(trimmed_bg)) {
+                    if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
+                        _.has_bg_light_dark = true;
+                        _.bg_light_color = ld.light;
+                        _.bg_dark_color = ld.dark;
+                        _.background_color = if (_.color_scheme.isDarkUsed()) ld.dark else ld.light;
+                    }
+                    has_color = true;
+                } else if (c := Cascade.parseColorTokenFromShorthand(trimmed_bg)) {
+                    if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
+                        _.has_bg_light_dark = false;
+                        _.background_color = c;
+                    }
+                    has_color = true;
+                }
+
+                if (has_color && !has_img) {
+                    if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
+                        _.bg_image_url_len = 0;
+                        _.conic_gradient = ConicGradient{};
+                        _.bg_gradient = BgGradient{};
+                        _.bg_gradient_layer_idx = 0;
+                    }
+                } else if (!has_color && (has_img || std.ascii.eqlIgnoreCase(trimmed_bg, "none"))) {
+                    if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
+                        _.has_bg_light_dark = false;
+                        _.background_color = CssColor.rgba(0, 0, 0, 0);
+                    }
+                    if (!has_img && std.ascii.eqlIgnoreCase(trimmed_bg, "none")) {
+                        if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
+                            _.bg_image_url_len = 0;
+                            _.conic_gradient = ConicGradient{};
+                            _.bg_gradient = BgGradient{};
+                            _.bg_gradient_layer_idx = 0;
+                        }
                     }
                 }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(trimmed_bg, "initial") ||
+                std.ascii.eqlIgnoreCase(trimmed_bg, "unset") ||
+                std.ascii.eqlIgnoreCase(trimmed_bg, "revert") ||
+                std.ascii.eqlIgnoreCase(trimmed_bg, "revert-layer"))
+            {
+                if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {
+                    _.has_bg_light_dark = false;
+                    _.background_color = CssColor.rgba(0, 0, 0, 0);
+                }
+                return;
             }
             if (ld := parseLightDarkPair(val)) {
                 if (_.tryClaimSlot(PROP_BG_COLOR, weight)) {

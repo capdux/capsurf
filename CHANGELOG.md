@@ -5588,3 +5588,7 @@
 ## [Phase 1131] HTML5 RcData 死循环根治 (css-logical 57/58) + css-variables 突破 90% (202/224)
 - `src/html/tokenizer.cp`, `test/unit/html/{test_tokenizer,test_parser_and_tree_builder}.cp`: 修复 `.RcData` 遇 `<` 死循环（`4/4` & `7/7 PASS`，`/css/css-logical/` **57/58 (632/635)**）。
 - `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `var()` 简写级联、`serializeComputedGradient` 与 `revert`/`revert-layer` 区分（`/css/css-variables/` **202/224 (90.18%, 585/698)**）。
+
+## [Phase 1132] /css/css-logical/ 58/58 100% PASS (635/635) + css-variables 206/224 + cssom 110/121
+- `src/css/cascade.cp`: `background` `0 0` 渐变与 `CustomProp` CSS-wide fallback 修复（`vars-background-shorthand-001` & `wide-keyword-fallback-001/002` 全过，`/css/css-variables/` **206/224 (92.0%)**）。
+- `src/js/shim/{element/element,selector,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 保留含 `var()` 的 longhand 与 `@namespace` 级联（`/css/css-logical/` **58/58 (635/635, 100%)**、`variable-substitution-shorthands` **51/51**、`/css/cssom/` **110/121 (937/960)**）。

@@ -659,6 +659,7 @@ function canonicalizeSelectorList(selector, inHas, inFunc, nsOpts) {
 
 if (typeof globalThis !== "undefined") {
   globalThis.__capsurf_canonicalizeSelector = canonicalizeSelectorList;
+  globalThis.__capsurf_matchesElementSelector = matchesElementSelector;
 }
 
 function validateSelector(selector) {

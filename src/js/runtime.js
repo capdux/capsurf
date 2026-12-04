@@ -18927,24 +18927,27 @@
         if (c === "#") { ids++; }
         else if (c === "." || c === "[") { cls++; if (c === "[") { const end = cleaned.indexOf("]", i); if (end !== -1) i = end; } }
         else if (c === ":" && cleaned[i + 1] !== ":") { cls++; }
-        else if (/[a-zA-Z]/.test(c) && (i === 0 || /[\s>+~,(]/.test(cleaned[i - 1]))) {
+        else if (/[a-zA-Z]/.test(c) && (i === 0 || /[\s>+~,(|]/.test(cleaned[i - 1]))) {
           let j = i;
           while (j < cleaned.length && /[a-zA-Z0-9_-]/.test(cleaned[j])) j++;
-          typ++;
+          if (cleaned[j] !== "|") typ++;
           i = j - 1;
         }
       }
       return [ids, cls, typ];
     }
 
-    function calcMatchingSpecificity(el, selectorText) {
+    function calcMatchingSpecificity(el, selectorText, nsMap) {
       const parts = splitTopLevelComma(selectorText);
       let best = null;
+      const useNs = nsMap && (nsMap.defaultNs !== null || (nsMap.prefixes && nsMap.prefixes.size > 0)) && typeof globalThis.__capsurf_matchesElementSelector === "function";
       for (let i = 0; i < parts.length; i++) {
         const s = parts[i].trim();
         if (!s) continue;
         let ok = false;
-        try { ok = typeof el.matches === "function" && el.matches(s); } catch (e) {}
+        try {
+          ok = useNs ? globalThis.__capsurf_matchesElementSelector(el, s, null, true, nsMap) : (typeof el.matches === "function" && el.matches(s));
+        } catch (e) {}
         if (!ok) continue;
         const sp = calcSingleSelectorSpecificity(s);
         if (!best || sp[0] > best[0] || (sp[0] === best[0] && (sp[1] > best[1] || (sp[1] === best[1] && sp[2] > best[2])))) {
@@ -18991,14 +18994,27 @@
       const doc = el?.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
       const rules = [];
       const regProps = Object.create(null);
-      if (!doc || !doc.querySelectorAll) return { rules, regProps };
+      let hasNamespace = false;
+      if (!doc || !doc.querySelectorAll) return { rules, regProps, hasNamespace };
       const styles = doc.querySelectorAll("style");
       let layerSeq = 0;
       let ruleSeq = 0;
-      function walkBlock(text, layerOrder, parentSel) {
+      function walkBlock(text, layerOrder, parentSel, nsMap) {
         const chunks = splitStylesheetRules(text);
         for (let i = 0; i < chunks.length; i++) {
           const c = chunks[i];
+          const rawCss = (c.cssText || "").trim();
+          const nsM = rawCss.match(/^@namespace\s+(?:([a-zA-Z_-][a-zA-Z0-9_-]*)\s+)?(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)|"([^"]*)"|'([^']*)')\s*;?\s*$/i);
+          if (nsM) {
+            hasNamespace = true;
+            const prefix = nsM[1] || "";
+            const uri = nsM[2] ?? nsM[3] ?? (nsM[4] !== undefined ? nsM[4].trim() : undefined) ?? nsM[5] ?? nsM[6] ?? "";
+            if (nsMap) {
+              if (!prefix) nsMap.defaultNs = uri;
+              else nsMap.prefixes.set(prefix, uri);
+            }
+            continue;
+          }
           const rawSel = (c.selectorText || "").trim();
           if (!rawSel) continue;
           if (rawSel.startsWith("@property ")) {
@@ -19016,17 +19032,17 @@
           }
           if (rawSel.startsWith("@layer")) {
             const myLayer = ++layerSeq;
-            walkBlock(c.declText || "", myLayer, parentSel);
+            walkBlock(c.declText || "", myLayer, parentSel, nsMap);
             continue;
           }
           if (rawSel.startsWith("@")) {
-            walkBlock(c.declText || "", layerOrder, parentSel);
+            walkBlock(c.declText || "", layerOrder, parentSel, nsMap);
             continue;
           }
           const effSel = parentSel ? (rawSel.includes("&") ? rawSel.replace(/&/g, parentSel) : (parentSel + " " + rawSel)) : rawSel;
           const body = c.declText || "";
           if (body.includes("{")) {
-            walkBlock(body, layerOrder, effSel);
+            walkBlock(body, layerOrder, effSel, nsMap);
           } else {
             const decls = parseDeclsIntoMap(body);
             if (decls.size > 0) {
@@ -19034,16 +19050,18 @@
                 selectorText: effSel,
                 layerOrder: layerOrder,
                 ruleOrder: ++ruleSeq,
-                decls: decls
+                decls: decls,
+                nsMap: nsMap
               });
             }
           }
         }
       }
       for (let i = 0; i < styles.length; i++) {
-        walkBlock(styles[i].textContent || "", 1e9, "");
+        const nsMap = { defaultNs: null, prefixes: new Map() };
+        walkBlock(styles[i].textContent || "", 1e9, "", nsMap);
       }
-      return { rules, regProps };
+      return { rules, regProps, hasNamespace };
     }
 
     function getElementInlineDecl(el, prop, fromShorthand) {
@@ -19091,7 +19109,7 @@
         const ensureMatch = () => {
           if (!checkedMatch) {
             checkedMatch = true;
-            matchedSpec = calcMatchingSpecificity(el, r.selectorText);
+            matchedSpec = calcMatchingSpecificity(el, r.selectorText, r.nsMap);
           }
           return matchedSpec;
         };
@@ -19366,7 +19384,7 @@
             const styles = doc.querySelectorAll("style");
             for (let i = 0; i < styles.length; i++) {
               const txt = styles[i].textContent || "";
-              if (txt.includes("var(") || txt.includes("@layer") || txt.includes("@property")) {
+              if (txt.includes("var(") || txt.includes("@layer") || txt.includes("@property") || txt.includes("@namespace")) {
                 maybeAuthoredVar = true;
                 break;
               }
@@ -19377,7 +19395,7 @@
       if (!maybeAuthoredVar) return val;
       const cascade = collectDocCascadeData(el);
       const win = findWinningDecl(el, prop, cascade, 2e9, 2e9);
-      if (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase()) || prop === "white-space")) {
+      if (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase()) || prop === "white-space" || cascade.hasNamespace)) {
         const resolved = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set(), false, new Set());
         if (resolved !== null && resolved !== undefined) {
           if (!isValidCssValue(prop, resolved) && Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop)) {
@@ -19388,6 +19406,9 @@
         if (Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop)) {
           return _STD_INITIAL_VALUES[prop];
         }
+      }
+      if (!win && cascade.hasNamespace && Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop)) {
+        return _STD_INITIAL_VALUES[prop];
       }
       if (typeof val === "string" && val.includes("var(")) {
         const out = substituteVarsWithCascade(el, val, cascade, new Set(), new Set(), null);
@@ -25647,6 +25668,7 @@
 
   if (typeof globalThis !== "undefined") {
     globalThis.__capsurf_canonicalizeSelector = canonicalizeSelectorList;
+    globalThis.__capsurf_matchesElementSelector = matchesElementSelector;
   }
 
   function validateSelector(selector) {
@@ -27175,7 +27197,7 @@
       if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_serializeShorthand === "function") {
         const foldShorthand = (shName, lhs, requireContiguous) => {
           const entries = lhs.map((lh) => map.get(lh));
-          if (!entries.every((e) => e && !e.pendingVar && entries[0] && e.priority === entries[0].priority)) return false;
+          if (!entries.every((e) => e && !e.pendingVar && !/\bvar\(/i.test(e.value) && entries[0] && e.priority === entries[0].priority)) return false;
           const val = globalThis.__capsurf_serializeShorthand(shName, (lh) => map.get(lh).value);
           if (!val) return false;
           const lhSet = new Set(lhs);
@@ -27226,25 +27248,15 @@
           const owner = entry.pendingOwner;
           const pv = entry.pendingVar;
           const pPri = entry.priority;
-          const ownerLhs = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[owner]) || null;
-          let canFoldPending = !ownerLhs;
-          if (ownerLhs) {
-            canFoldPending = ownerLhs.every((lh) => {
-              const le = map.get(lh);
-              return le && le.pendingOwner === owner && le.pendingVar === pv && le.priority === pPri;
-            });
-          }
-          if (canFoldPending) {
-            for (const [ok, oe] of map.entries()) {
-              if (oe.pendingOwner === owner && oe.pendingVar === pv && oe.priority === pPri) {
-                skip.add(ok);
-              }
+          for (const [ok, oe] of map.entries()) {
+            if (oe.pendingOwner === owner && oe.pendingVar === pv && oe.priority === pPri) {
+              skip.add(ok);
             }
-            let s = owner + ": " + pv;
-            if (pPri) s += " !" + pPri;
-            arr.push(s + ";");
-            continue;
           }
+          let s = owner + ": " + pv;
+          if (pPri) s += " !" + pPri;
+          arr.push(s + ";");
+          continue;
         }
         let s = entry.name + ": " + entry.value;
         if (entry.priority) s += " !" + entry.priority;
@@ -27305,6 +27317,7 @@
             else if (pVar !== e.pendingVar || e.pendingOwner !== key) return "";
           } else {
             allPVar = false;
+            if (/\bvar\(/i.test(e.value)) return "";
           }
           vals.push(e.value);
         }
@@ -27316,6 +27329,7 @@
         const cg = map.get("column-gap");
         if (rg && cg && rg.priority === cg.priority) {
           if (rg.pendingVar && cg.pendingVar && rg.pendingVar === cg.pendingVar) return rg.pendingVar;
+          if ((!rg.pendingVar && /\bvar\(/i.test(rg.value)) || (!cg.pendingVar && /\bvar\(/i.test(cg.value))) return "";
           return rg.value === cg.value ? rg.value : (rg.value + " " + cg.value);
         }
         return "";
@@ -27356,11 +27370,11 @@
             else if (pVar !== e.pendingVar || e.pendingOwner !== key) return "";
           } else {
             allPVar = false;
+            if (/\bvar\(/i.test(e.value)) return "";
           }
         }
         if (hasPVar) return allPVar ? pVar : "";
         if (key === "font" && globalThis.__capsurf_shorthandLonghands["font-variant"]) {
-          const fvLhs = globalThis.__capsurf_shorthandLonghands["font-variant"];
           for (let i = 0; i < fvLhs.length; i++) {
             const lh = fvLhs[i];
             if (lh === "font-variant-caps") continue;

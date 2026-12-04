@@ -420,7 +420,7 @@ function formatStyleMap(map) {
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_serializeShorthand === "function") {
       const foldShorthand = (shName, lhs, requireContiguous) => {
         const entries = lhs.map((lh) => map.get(lh));
-        if (!entries.every((e) => e && !e.pendingVar && entries[0] && e.priority === entries[0].priority)) return false;
+        if (!entries.every((e) => e && !e.pendingVar && !/\bvar\(/i.test(e.value) && entries[0] && e.priority === entries[0].priority)) return false;
         const val = globalThis.__capsurf_serializeShorthand(shName, (lh) => map.get(lh).value);
         if (!val) return false;
         const lhSet = new Set(lhs);
@@ -471,25 +471,15 @@ function formatStyleMap(map) {
         const owner = entry.pendingOwner;
         const pv = entry.pendingVar;
         const pPri = entry.priority;
-        const ownerLhs = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[owner]) || null;
-        let canFoldPending = !ownerLhs;
-        if (ownerLhs) {
-          canFoldPending = ownerLhs.every((lh) => {
-            const le = map.get(lh);
-            return le && le.pendingOwner === owner && le.pendingVar === pv && le.priority === pPri;
-          });
-        }
-        if (canFoldPending) {
-          for (const [ok, oe] of map.entries()) {
-            if (oe.pendingOwner === owner && oe.pendingVar === pv && oe.priority === pPri) {
-              skip.add(ok);
-            }
+        for (const [ok, oe] of map.entries()) {
+          if (oe.pendingOwner === owner && oe.pendingVar === pv && oe.priority === pPri) {
+            skip.add(ok);
           }
-          let s = owner + ": " + pv;
-          if (pPri) s += " !" + pPri;
-          arr.push(s + ";");
-          continue;
         }
+        let s = owner + ": " + pv;
+        if (pPri) s += " !" + pPri;
+        arr.push(s + ";");
+        continue;
       }
       let s = entry.name + ": " + entry.value;
       if (entry.priority) s += " !" + entry.priority;
@@ -550,6 +540,7 @@ function propToKebab(p) {
           else if (pVar !== e.pendingVar || e.pendingOwner !== key) return "";
         } else {
           allPVar = false;
+          if (/\bvar\(/i.test(e.value)) return "";
         }
         vals.push(e.value);
       }
@@ -561,6 +552,7 @@ function propToKebab(p) {
       const cg = map.get("column-gap");
       if (rg && cg && rg.priority === cg.priority) {
         if (rg.pendingVar && cg.pendingVar && rg.pendingVar === cg.pendingVar) return rg.pendingVar;
+        if ((!rg.pendingVar && /\bvar\(/i.test(rg.value)) || (!cg.pendingVar && /\bvar\(/i.test(cg.value))) return "";
         return rg.value === cg.value ? rg.value : (rg.value + " " + cg.value);
       }
       return "";
@@ -601,11 +593,11 @@ function propToKebab(p) {
           else if (pVar !== e.pendingVar || e.pendingOwner !== key) return "";
         } else {
           allPVar = false;
+          if (/\bvar\(/i.test(e.value)) return "";
         }
       }
       if (hasPVar) return allPVar ? pVar : "";
       if (key === "font" && globalThis.__capsurf_shorthandLonghands["font-variant"]) {
-        const fvLhs = globalThis.__capsurf_shorthandLonghands["font-variant"];
         for (let i = 0; i < fvLhs.length; i++) {
           const lh = fvLhs[i];
           if (lh === "font-variant-caps") continue;
