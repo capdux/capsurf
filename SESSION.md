@@ -9219,3 +9219,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1139]** 根元素画布背景传播（`vh-` **7/12, +7**）+ `iframe` 视口单位（`viewport-units` **16/29, +40 子测**）+ `/css/css-color/` **35/48 (+7, 3,221/3,821 = 84.3%)**：
   - `src/render/painter.cp`：实现 CSS Backgrounds 3 §2.11.2 `<html>`/`<body>` 画布背景传播至整张视口画布与 `skip_bg_node_id` 防重复混合，及 `readWptAssetLocal` 相对路径规范化（`cpc brief` 0 违例，`test_box_shadow_and_clip` **8/8 PASS**）；`/css/css-values/vh-` 从 `0/12` 升至 **7/12 PASS（+7）**。
   - `src/js/shim/{window,parser,element/html-classes,cssom}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`iframe` `contentWindow` 尺寸与 `innerHTML` `<style>` 保留、`opacity`/`color-mix`/`contrast-color`/`from` 回退修正（`test_js_dom.cp` **9/9 PASS**）；`viewport-units` 升至 **16/29 (256/358, +40)**，`/css/css-color/`（48 非超时）升至 **35/48 PASS（3,221/3,821 子测，+7/+161）**。
+
+- **[2026-12-05 Phase 1140]** `css-backgrounds/parsing` 恢复 **74/74 (916/916)** + `/css/css-color/` 全量 **36/56 (9,299/10,897)** + `test_driver.click` / `display-contents-pseudo-click-target`：
+  - `src/eval/wpt_native_runner.cp`：为 `wptRenderHtmlToRgba` 的 `ScreenshotOptions` 透传 `doc_url`（`cpc brief` 0 违例，`test_wpt_native_runner` **17/17 PASS**）。
+  - `src/js/shim/{cssom,node-base,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`light-dark()` 渐变单色停靠、`currentcolor` 颜色属性级联、`border-*-width` `calc()` 求值、`__capsurf_getPseudoHitRect` + `elementFromPoint` 伪元素命中与无头 `test_driver_internal.click` 支持（`test_js_dom.cp` **9/9 PASS**）。
+  - 零 CDP 16 线程验收：`/css/css-backgrounds/parsing/` **74/74 PASS (916/916, 100%)**；`/css/css-images/`（22 非超时）**22/22 PASS (458/458)**；`display-contents-pseudo-click-target.html` **1/1 PASS**；`/css/css-color/`（56 全量无排除）**36/56 PASS (9,299/10,897 = 85.3%)**。

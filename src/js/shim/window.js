@@ -26166,4 +26166,40 @@ const CSS_TYPED_OM_GLOBALS = {
     if (typeof window !== "undefined" && window !== global) window.focus = global.focus;
     if (typeof globalThis !== "undefined" && globalThis !== global) globalThis.focus = global.focus;
   }
+  if (typeof globalThis !== "undefined" && !Object.getOwnPropertyDescriptor(globalThis, "test_driver_internal")) {
+    try {
+      let _tdInternal;
+      Object.defineProperty(globalThis, "test_driver_internal", {
+        configurable: true,
+        get: function () { return _tdInternal; },
+        set: function (v) {
+          _tdInternal = v;
+          if (v && typeof v === "object" && typeof v.click === "function" && !v.__capsurf_wrapped) {
+            v.__capsurf_wrapped = true;
+            const origClick = v.click;
+            v.click = function (element, coords) {
+              if (v.in_automation) return origClick.call(this, element, coords);
+              const x = coords && typeof coords.x === "number" ? coords.x : 0;
+              const y = coords && typeof coords.y === "number" ? coords.y : 0;
+              const doc = (element && element.ownerDocument) || (typeof document !== "undefined" ? document : null);
+              let hit = (doc && typeof doc.elementFromPoint === "function") ? doc.elementFromPoint(x, y) : null;
+              if (!hit) hit = element;
+              if (hit && typeof hit.dispatchEvent === "function") {
+                const EvCtor = typeof MouseEvent === "function" ? MouseEvent : Event;
+                const ev = new EvCtor("click", {
+                  bubbles: true,
+                  cancelable: true,
+                  view: typeof window !== "undefined" ? window : undefined,
+                  clientX: x,
+                  clientY: y,
+                });
+                hit.dispatchEvent(ev);
+              }
+              return Promise.resolve();
+            };
+          }
+        },
+      });
+    } catch (e) {}
+  }
 }

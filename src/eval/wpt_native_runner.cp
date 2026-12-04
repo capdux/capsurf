@@ -1812,12 +1812,28 @@ fn wptRenderHtmlToRgba(
         rects[nid] = layout.getBoundingClientRect(@as(u32, @intCast(nid)));
     }
 
+    let doc_url_buf = std.ArrayListUnmanaged(u8).empty;
+    defer doc_url_buf.deinit(allocator);
+    let doc_url: []const u8 = "";
+    if (wpt_root.len > 0 && rel_path.len > 0) {
+        let trimmed_rel = rel_path;
+        while (trimmed_rel.len > 0 && trimmed_rel[0] == '/') {
+            trimmed_rel = trimmed_rel[1..];
+        }
+        if (trimmed_rel.len > 0) {
+            doc_url_buf.appendSlice(allocator, "http://web-platform.test:8000/")?;
+            doc_url_buf.appendSlice(allocator, trimmed_rel)?;
+            doc_url = doc_url_buf.items;
+        }
+    }
+
     const vw_u32 = @as(u32, @intFromFloat(vw));
     const vh_u32 = @as(u32, @intFromFloat(vh));
     const opts = ScreenshotOptions{
         viewport_w: vw_u32,
         viewport_h: vh_u32,
         compress_level: 1,
+        doc_url: doc_url,
     };
     return renderDocumentToRgba(allocator, &doc, styles[0..node_count], rects[0..node_count], opts);
 }

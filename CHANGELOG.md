@@ -5620,3 +5620,7 @@
 ## [Phase 1139] 根元素画布背景传播 (vh- 7/12) + iframe 视口 (16/29) + css-color 35/48 (3,221/3,821)
 - `src/render/painter.cp`: 根元素 `<html>`/`<body>` 画布背景传播（`8/8 PASS`，`/css/css-values/vh-` **7/12 (+7)**）。
 - `src/js/shim/{window,parser,element/html-classes,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `iframe` 视口尺寸/`innerHTML` `<style>` 与 `color-mix`/`contrast-color`/`opacity` 修复（`viewport-units` **16/29 (256/358)**、`/css/css-color/` **35/48 (3,221/3,821)**）。
+
+## [Phase 1140] css-backgrounds/parsing 74/74 + css-color 全量 36/56 (9,299/10,897) + test_driver.click
+- `src/eval/wpt_native_runner.cp`: `wptRenderHtmlToRgba` 透传 `doc_url`（`17/17 PASS`）。
+- `src/js/shim/{cssom,node-base,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `light-dark`/`currentcolor`/`border-width calc`、伪元素 `elementFromPoint` 与 `test_driver_internal.click`（`backgrounds/parsing` **74/74**、`css-color` 全量 **36/56 (9,299/10,897)**、`display-contents-pseudo-click-target` **1/1**）。

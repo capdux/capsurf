@@ -3131,6 +3131,16 @@ ShadowRoot.prototype.elementFromPoint = markNative(function (x, y) {
           if (pe !== "none" && vis !== "hidden") best = k;
         }
       }
+      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getPseudoHitRect === "function") {
+        const pb = globalThis.__capsurf_getPseudoHitRect(k, "::before");
+        if (pb && pb.width > 0 && pb.height > 0 && vx >= pb.left && vx <= pb.right && vy >= pb.top && vy <= pb.bottom) {
+          best = k;
+        }
+        const pa = globalThis.__capsurf_getPseudoHitRect(k, "::after");
+        if (pa && pa.width > 0 && pa.height > 0 && vx >= pa.left && vx <= pa.right && vy >= pa.top && vy <= pa.bottom) {
+          best = k;
+        }
+      }
       hitWalk(k);
     }
   }

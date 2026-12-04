@@ -10217,7 +10217,15 @@
             if (!ldm) return false;
             const ldArgs = splitTopLevelComma(ldm[1]);
             if (ldArgs.length !== 2) return false;
-            if (!isValidCssValue("background-image", ldArgs[0].trim()) || !isValidCssValue("background-image", ldArgs[1].trim())) return false;
+            const isSingleStopGrad = (g) => {
+              const gm = /^(?:repeating-)?(?:linear|radial|conic)-gradient\(\s*([^,]+)\s*\)$/i.exec(g);
+              return !!(gm && isValidColor(gm[1].trim()));
+            };
+            const ldArg0 = ldArgs[0].trim();
+            const ldArg1 = ldArgs[1].trim();
+            const ok0 = isSingleStopGrad(ldArg0) || isValidCssValue("background-image", ldArg0);
+            const ok1 = isSingleStopGrad(ldArg1) || isValidCssValue("background-image", ldArg1);
+            if (!ok0 || !ok1) return false;
             continue;
           }
           if (/^image\(/i.test(bl)) {
@@ -19631,16 +19639,20 @@
       }
       let maybeAuthoredVar = hasSpecialVal;
       const _ADV_COLOR_RE = /\b(?:color-mix|contrast-color|light-dark)\(|\bfrom\s+|@layer|@property|@namespace|\b(?:activetext|buttonborder|buttonface|buttontext|canvas|canvastext|field|fieldtext|graytext|highlight|highlighttext|linktext|visitedtext|mark|marktext|selecteditem|selecteditemtext|accentcolor|accentcolortext|menu|menutext|window|windowtext)\b/i;
+      const isAdvColorProp = prop === "color" || prop.endsWith("-color") || prop === "box-shadow" || prop === "text-shadow" || prop === "fill" || prop === "stroke" || MULTI_COLOR_PROPS.has(prop);
+      const isColorOnlyProp = prop === "color" || prop.endsWith("-color");
       if (!maybeAuthoredVar) {
         const inlineAttr = el.getAttribute ? (el.getAttribute("style") || "") : "";
-        if (inlineAttr.includes("var(") || _ADV_COLOR_RE.test(inlineAttr)) maybeAuthoredVar = true;
-        else {
+        if (inlineAttr.includes("var(") || _ADV_COLOR_RE.test(inlineAttr) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(inlineAttr))) maybeAuthoredVar = true;
+        else if (isColorOnlyProp && el.style && typeof el.style.getPropertyValue === "function" && /\bcurrentcolor\b/i.test(el.style.getPropertyValue(prop) || "")) {
+          maybeAuthoredVar = true;
+        } else {
           const doc = el.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
           if (doc && doc.querySelectorAll) {
             const styles = doc.querySelectorAll("style");
             for (let i = 0; i < styles.length; i++) {
               const txt = styles[i].textContent || "";
-              if (txt.includes("var(") || _ADV_COLOR_RE.test(txt)) {
+              if (txt.includes("var(") || _ADV_COLOR_RE.test(txt) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(txt))) {
                 maybeAuthoredVar = true;
                 break;
               }
@@ -19651,8 +19663,7 @@
       if (!maybeAuthoredVar) return val;
       const cascade = collectDocCascadeData(el);
       const win = findWinningDecl(el, prop, cascade, 2e9, 2e9);
-      const isAdvColorProp = prop === "color" || prop.endsWith("-color") || prop === "box-shadow" || prop === "text-shadow" || prop === "fill" || prop === "stroke" || MULTI_COLOR_PROPS.has(prop);
-      if (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase()) || prop === "white-space" || cascade.hasNamespace || (isAdvColorProp && _ADV_COLOR_RE.test(win.value)))) {
+      if (win && (win.value.includes("var(") || _WIDE_KW_SET.has(win.value.trim().toLowerCase()) || prop === "white-space" || cascade.hasNamespace || (isAdvColorProp && _ADV_COLOR_RE.test(win.value)) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(win.value)))) {
         const resolved = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set(), false, new Set());
         if (resolved !== null && resolved !== undefined) {
           if (!isValidCssValue(prop, resolved) && Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop)) {
@@ -19678,6 +19689,150 @@
     }
     global.__capsurf_normalizeSingleColor = normalizeSingleColor;
     if (typeof globalThis !== "undefined") globalThis.__capsurf_normalizeSingleColor = normalizeSingleColor;
+
+    function evalComputedLengthExprPx(expr, fontPx, rootPx) {
+      let s = String(expr || "").trim().toLowerCase();
+      if (!s) return null;
+      if (/^(?:calc|min|max|clamp)\(/.test(s)) {
+        const m = /^(calc|min|max|clamp)\((.*)\)$/.exec(s);
+        if (m) {
+          const fn = m[1], inner = m[2];
+          if (fn === "calc") return evalComputedLengthExprPx(inner, fontPx, rootPx);
+          const parts = [];
+          let cur = "", pd = 0;
+          for (let i = 0; i < inner.length; i++) {
+            const c = inner[i];
+            if (c === "(") pd++;
+            else if (c === ")") pd--;
+            if (pd === 0 && c === ",") { parts.push(cur.trim()); cur = ""; }
+            else cur += c;
+          }
+          parts.push(cur.trim());
+          const vals = parts.map((p) => evalComputedLengthExprPx(p, fontPx, rootPx));
+          if (vals.some((v) => v === null)) return null;
+          if (fn === "min") return Math.min(...vals);
+          if (fn === "max") return Math.max(...vals);
+          if (fn === "clamp" && vals.length === 3) return Math.max(vals[0], Math.min(vals[1], vals[2]));
+        }
+      }
+      const vw = (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth : 800;
+      const vh = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight : 600;
+      const replaced = s.replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(px|em|rem|pt|pc|in|cm|mm|q|vw|vh|vmin|vmax)\b/gi, function (_, n, u) {
+        const v = parseFloat(n);
+        if (u === "px") return String(v);
+        if (u === "em") return String(v * fontPx);
+        if (u === "rem") return String(v * rootPx);
+        if (u === "pt") return String(v * 96 / 72);
+        if (u === "pc") return String(v * 16);
+        if (u === "in") return String(v * 96);
+        if (u === "cm") return String(v * 96 / 2.54);
+        if (u === "mm") return String(v * 96 / 25.4);
+        if (u === "q") return String(v * 96 / 101.6);
+        if (u === "vw") return String(v * vw / 100);
+        if (u === "vh") return String(v * vh / 100);
+        if (u === "vmin") return String(v * Math.min(vw, vh) / 100);
+        if (u === "vmax") return String(v * Math.max(vw, vh) / 100);
+        return String(v);
+      });
+      if (/^[0-9eE.+\-*/()\s]+$/.test(replaced)) {
+        try {
+          const v = Function("return (" + replaced + ")")();
+          if (typeof v === "number" && Number.isFinite(v)) return v;
+        } catch (_) {}
+      }
+      return null;
+    }
+
+    function getPseudoHitRect(el, pseudo) {
+      if (!el || el.nodeType !== 1) return null;
+      const doc = el.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
+      if (!doc || !doc.querySelectorAll) return null;
+      const styles = doc.querySelectorAll("style");
+      let hasPseudo = false;
+      for (let i = 0; i < styles.length; i++) {
+        const t = styles[i].textContent || "";
+        if (t.includes("::before") || t.includes("::after")) { hasPseudo = true; break; }
+      }
+      if (!hasPseudo) return null;
+      const cascade = collectDocCascadeData(el);
+      const props = Object.create(null);
+      const pLow = pseudo.toLowerCase();
+      for (let i = 0; i < cascade.rules.length; i++) {
+        const r = cascade.rules[i];
+        const selParts = splitTopLevelComma(r.selectorText);
+        let matched = false;
+        for (let j = 0; j < selParts.length; j++) {
+          const sp = selParts[j].trim();
+          const idx = sp.toLowerCase().lastIndexOf(pLow);
+          if (idx !== -1 && idx + pLow.length === sp.length) {
+            const base = sp.slice(0, idx).trim() || "*";
+            try {
+              if (typeof el.matches === "function" && el.matches(base)) { matched = true; break; }
+            } catch (_) {}
+          }
+        }
+        if (matched) {
+          r.decls.forEach((d, k) => { props[k] = d.value; });
+        }
+      }
+      const content = props.content;
+      if (content === undefined || content === "none" || content === "normal") return null;
+      if (props.display === "none" || props["pointer-events"] === "none" || props.visibility === "hidden") return null;
+      const pos = String(props.position || "static").toLowerCase();
+      if (pos === "absolute" || pos === "fixed") {
+        let cbRect = null;
+        if (pos === "fixed") {
+          const vw = (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth : 800;
+          const vh = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight : 600;
+          cbRect = { left: 0, top: 0, right: vw, bottom: vh, width: vw, height: vh };
+        } else {
+          let cur = el.parentElement;
+          while (cur && cur.nodeType === 1) {
+            try {
+              const pcs = typeof getComputedStyle === "function" ? getComputedStyle(cur) : null;
+              if (pcs && pcs.position && pcs.position !== "static") {
+                cbRect = cur.getBoundingClientRect();
+                break;
+              }
+            } catch (_) {}
+            cur = cur.parentElement;
+          }
+          if (!cbRect && doc.documentElement && typeof doc.documentElement.getBoundingClientRect === "function") {
+            cbRect = doc.documentElement.getBoundingClientRect();
+          }
+        }
+        if (!cbRect || cbRect.width <= 0 || cbRect.height <= 0) return null;
+        const parseEdge = (v, dim) => {
+          if (v === undefined || v === "auto") return null;
+          const n = parseFloat(v);
+          if (!Number.isFinite(n)) return null;
+          return String(v).trim().endsWith("%") ? (n * dim / 100) : n;
+        };
+        const insetParts = props.inset ? splitCssTokens(props.inset) : [];
+        const topRaw = props.top ?? insetParts[0];
+        const rightRaw = props.right ?? (insetParts[1] ?? insetParts[0]);
+        const bottomRaw = props.bottom ?? (insetParts[2] ?? insetParts[0]);
+        const leftRaw = props.left ?? (insetParts[3] ?? insetParts[1] ?? insetParts[0]);
+        const tOff = parseEdge(topRaw, cbRect.height) ?? 0;
+        const lOff = parseEdge(leftRaw, cbRect.width) ?? 0;
+        const rOff = parseEdge(rightRaw, cbRect.width);
+        const bOff = parseEdge(bottomRaw, cbRect.height);
+        const wVal = parseEdge(props.width, cbRect.width);
+        const hVal = parseEdge(props.height, cbRect.height);
+        const left = cbRect.left + lOff;
+        const top = cbRect.top + tOff;
+        const right = wVal !== null ? (left + wVal) : (rOff !== null ? (cbRect.right - rOff) : cbRect.right);
+        const bottom = hVal !== null ? (top + hVal) : (bOff !== null ? (cbRect.bottom - bOff) : cbRect.bottom);
+        return { left, top, right, bottom, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+      }
+      if (typeof el.getBoundingClientRect === "function") {
+        const r = el.getBoundingClientRect();
+        if (r && r.width > 0 && r.height > 0) return r;
+      }
+      return null;
+    }
+    global.__capsurf_getPseudoHitRect = getPseudoHitRect;
+    if (typeof globalThis !== "undefined") globalThis.__capsurf_getPseudoHitRect = getPseudoHitRect;
 
     const NAMED_COLORS_MAP = {
       aliceblue: "rgb(240, 248, 255)", antiquewhite: "rgb(250, 235, 215)", aqua: "rgb(0, 255, 255)",
@@ -21037,6 +21192,150 @@
     global.__capsurf_normalizeSingleColor = normalizeSingleColor;
     if (typeof globalThis !== "undefined") globalThis.__capsurf_normalizeSingleColor = normalizeSingleColor;
 
+    function evalComputedLengthExprPx(expr, fontPx, rootPx) {
+      let s = String(expr || "").trim().toLowerCase();
+      if (!s) return null;
+      if (/^(?:calc|min|max|clamp)\(/.test(s)) {
+        const m = /^(calc|min|max|clamp)\((.*)\)$/.exec(s);
+        if (m) {
+          const fn = m[1], inner = m[2];
+          if (fn === "calc") return evalComputedLengthExprPx(inner, fontPx, rootPx);
+          const parts = [];
+          let cur = "", pd = 0;
+          for (let i = 0; i < inner.length; i++) {
+            const c = inner[i];
+            if (c === "(") pd++;
+            else if (c === ")") pd--;
+            if (pd === 0 && c === ",") { parts.push(cur.trim()); cur = ""; }
+            else cur += c;
+          }
+          parts.push(cur.trim());
+          const vals = parts.map((p) => evalComputedLengthExprPx(p, fontPx, rootPx));
+          if (vals.some((v) => v === null)) return null;
+          if (fn === "min") return Math.min(...vals);
+          if (fn === "max") return Math.max(...vals);
+          if (fn === "clamp" && vals.length === 3) return Math.max(vals[0], Math.min(vals[1], vals[2]));
+        }
+      }
+      const vw = (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth : 800;
+      const vh = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight : 600;
+      const replaced = s.replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(px|em|rem|pt|pc|in|cm|mm|q|vw|vh|vmin|vmax)\b/gi, function (_, n, u) {
+        const v = parseFloat(n);
+        if (u === "px") return String(v);
+        if (u === "em") return String(v * fontPx);
+        if (u === "rem") return String(v * rootPx);
+        if (u === "pt") return String(v * 96 / 72);
+        if (u === "pc") return String(v * 16);
+        if (u === "in") return String(v * 96);
+        if (u === "cm") return String(v * 96 / 2.54);
+        if (u === "mm") return String(v * 96 / 25.4);
+        if (u === "q") return String(v * 96 / 101.6);
+        if (u === "vw") return String(v * vw / 100);
+        if (u === "vh") return String(v * vh / 100);
+        if (u === "vmin") return String(v * Math.min(vw, vh) / 100);
+        if (u === "vmax") return String(v * Math.max(vw, vh) / 100);
+        return String(v);
+      });
+      if (/^[0-9eE.+\-*/()\s]+$/.test(replaced)) {
+        try {
+          const v = Function("return (" + replaced + ")")();
+          if (typeof v === "number" && Number.isFinite(v)) return v;
+        } catch (_) {}
+      }
+      return null;
+    }
+
+    function getPseudoHitRect(el, pseudo) {
+      if (!el || el.nodeType !== 1) return null;
+      const doc = el.ownerDocument || global.document || (typeof document !== "undefined" ? document : null);
+      if (!doc || !doc.querySelectorAll) return null;
+      const styles = doc.querySelectorAll("style");
+      let hasPseudo = false;
+      for (let i = 0; i < styles.length; i++) {
+        const t = styles[i].textContent || "";
+        if (t.includes("::before") || t.includes("::after")) { hasPseudo = true; break; }
+      }
+      if (!hasPseudo) return null;
+      const cascade = collectDocCascadeData(el);
+      const props = Object.create(null);
+      const pLow = pseudo.toLowerCase();
+      for (let i = 0; i < cascade.rules.length; i++) {
+        const r = cascade.rules[i];
+        const selParts = splitTopLevelComma(r.selectorText);
+        let matched = false;
+        for (let j = 0; j < selParts.length; j++) {
+          const sp = selParts[j].trim();
+          const idx = sp.toLowerCase().lastIndexOf(pLow);
+          if (idx !== -1 && idx + pLow.length === sp.length) {
+            const base = sp.slice(0, idx).trim() || "*";
+            try {
+              if (typeof el.matches === "function" && el.matches(base)) { matched = true; break; }
+            } catch (_) {}
+          }
+        }
+        if (matched) {
+          r.decls.forEach((d, k) => { props[k] = d.value; });
+        }
+      }
+      const content = props.content;
+      if (content === undefined || content === "none" || content === "normal") return null;
+      if (props.display === "none" || props["pointer-events"] === "none" || props.visibility === "hidden") return null;
+      const pos = String(props.position || "static").toLowerCase();
+      if (pos === "absolute" || pos === "fixed") {
+        let cbRect = null;
+        if (pos === "fixed") {
+          const vw = (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth : 800;
+          const vh = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight : 600;
+          cbRect = { left: 0, top: 0, right: vw, bottom: vh, width: vw, height: vh };
+        } else {
+          let cur = el.parentElement;
+          while (cur && cur.nodeType === 1) {
+            try {
+              const pcs = typeof getComputedStyle === "function" ? getComputedStyle(cur) : null;
+              if (pcs && pcs.position && pcs.position !== "static") {
+                cbRect = cur.getBoundingClientRect();
+                break;
+              }
+            } catch (_) {}
+            cur = cur.parentElement;
+          }
+          if (!cbRect && doc.documentElement && typeof doc.documentElement.getBoundingClientRect === "function") {
+            cbRect = doc.documentElement.getBoundingClientRect();
+          }
+        }
+        if (!cbRect || cbRect.width <= 0 || cbRect.height <= 0) return null;
+        const parseEdge = (v, dim) => {
+          if (v === undefined || v === "auto") return null;
+          const n = parseFloat(v);
+          if (!Number.isFinite(n)) return null;
+          return String(v).trim().endsWith("%") ? (n * dim / 100) : n;
+        };
+        const insetParts = props.inset ? splitCssTokens(props.inset) : [];
+        const topRaw = props.top ?? insetParts[0];
+        const rightRaw = props.right ?? (insetParts[1] ?? insetParts[0]);
+        const bottomRaw = props.bottom ?? (insetParts[2] ?? insetParts[0]);
+        const leftRaw = props.left ?? (insetParts[3] ?? insetParts[1] ?? insetParts[0]);
+        const tOff = parseEdge(topRaw, cbRect.height) ?? 0;
+        const lOff = parseEdge(leftRaw, cbRect.width) ?? 0;
+        const rOff = parseEdge(rightRaw, cbRect.width);
+        const bOff = parseEdge(bottomRaw, cbRect.height);
+        const wVal = parseEdge(props.width, cbRect.width);
+        const hVal = parseEdge(props.height, cbRect.height);
+        const left = cbRect.left + lOff;
+        const top = cbRect.top + tOff;
+        const right = wVal !== null ? (left + wVal) : (rOff !== null ? (cbRect.right - rOff) : cbRect.right);
+        const bottom = hVal !== null ? (top + hVal) : (bOff !== null ? (cbRect.bottom - bOff) : cbRect.bottom);
+        return { left, top, right, bottom, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+      }
+      if (typeof el.getBoundingClientRect === "function") {
+        const r = el.getBoundingClientRect();
+        if (r && r.width > 0 && r.height > 0) return r;
+      }
+      return null;
+    }
+    global.__capsurf_getPseudoHitRect = getPseudoHitRect;
+    if (typeof globalThis !== "undefined") globalThis.__capsurf_getPseudoHitRect = getPseudoHitRect;
+
     let _capturedGetComputedStyle = null;
 
     function formatCssMatrixNumber(n) {
@@ -21796,6 +22095,46 @@
                 val = val.replace(/\bpath\(\s*'([^']*)'\s*\)/gi, 'path("$1")');
               }
               return val || "";
+            }
+
+            if (kebab === "border-top-width" || kebab === "border-right-width" || kebab === "border-bottom-width" || kebab === "border-left-width") {
+              let val = target.getPropertyValue ? target.getPropertyValue(kebab) : target[prop];
+              val = resolveWithCascadeIfNeeded(element, kebab, val || "");
+              if (val) val = resolveCssVars(element, val);
+              const side = kebab.slice(7, -6);
+              const styleProp = "border-" + side + "-style";
+              let bStyle = target.getPropertyValue ? target.getPropertyValue(styleProp) : target[cssPropKebabToCamel(styleProp)];
+              if (!bStyle && element && element.style && element.style.getPropertyValue) {
+                bStyle = element.style.getPropertyValue(styleProp);
+              }
+              const bStyleLow = String(bStyle || "").trim().toLowerCase();
+              if (bStyleLow === "none" || bStyleLow === "hidden") return "0px";
+              let authored = (element && element.style && element.style.getPropertyValue) ? (element.style.getPropertyValue(kebab) || "") : "";
+              if (!authored && element && element.nodeType === 1) {
+                const cascade = collectDocCascadeData(element);
+                const win = findWinningDecl(element, kebab, cascade, 2e9, 2e9);
+                if (win && win.value) authored = win.value;
+              }
+              if (authored) authored = resolveCssVars(element, authored);
+              if (authored && /^(?:calc|min|max|clamp)\(/i.test(authored.trim())) {
+                const fsRaw = receiver.fontSize || (target.getPropertyValue ? target.getPropertyValue("font-size") : "16px");
+                const fontPx = parseFloat(fsRaw) || 16;
+                let rootPx = 16;
+                try {
+                  const docEl = element && element.ownerDocument && element.ownerDocument.documentElement;
+                  if (docEl && docEl !== element && typeof getComputedStyle === "function") {
+                    rootPx = parseFloat(getComputedStyle(docEl).fontSize) || 16;
+                  } else if (docEl === element) {
+                    rootPx = fontPx;
+                  }
+                } catch (_) {}
+                const pxVal = evalComputedLengthExprPx(authored, fontPx, rootPx);
+                if (pxVal !== null && Number.isFinite(pxVal)) {
+                  const clamped = Math.max(0, pxVal);
+                  return String(Number(clamped.toFixed(6))) + "px";
+                }
+              }
+              return val || "0px";
             }
 
             // Shorthand padding -> paddingTop / paddingBottom / etc.
@@ -25040,6 +25379,16 @@
           const r = k.getBoundingClientRect();
           if (r && r.width > 0 && r.height > 0 && vx >= r.left && vx <= r.right && vy >= r.top && vy <= r.bottom) {
             if (pe !== "none" && vis !== "hidden") best = k;
+          }
+        }
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getPseudoHitRect === "function") {
+          const pb = globalThis.__capsurf_getPseudoHitRect(k, "::before");
+          if (pb && pb.width > 0 && pb.height > 0 && vx >= pb.left && vx <= pb.right && vy >= pb.top && vy <= pb.bottom) {
+            best = k;
+          }
+          const pa = globalThis.__capsurf_getPseudoHitRect(k, "::after");
+          if (pa && pa.width > 0 && pa.height > 0 && vx >= pa.left && vx <= pa.right && vy >= pa.top && vy <= pa.bottom) {
+            best = k;
           }
         }
         hitWalk(k);
@@ -83435,6 +83784,42 @@
       }, "focus");
       if (typeof window !== "undefined" && window !== global) window.focus = global.focus;
       if (typeof globalThis !== "undefined" && globalThis !== global) globalThis.focus = global.focus;
+    }
+    if (typeof globalThis !== "undefined" && !Object.getOwnPropertyDescriptor(globalThis, "test_driver_internal")) {
+      try {
+        let _tdInternal;
+        Object.defineProperty(globalThis, "test_driver_internal", {
+          configurable: true,
+          get: function () { return _tdInternal; },
+          set: function (v) {
+            _tdInternal = v;
+            if (v && typeof v === "object" && typeof v.click === "function" && !v.__capsurf_wrapped) {
+              v.__capsurf_wrapped = true;
+              const origClick = v.click;
+              v.click = function (element, coords) {
+                if (v.in_automation) return origClick.call(this, element, coords);
+                const x = coords && typeof coords.x === "number" ? coords.x : 0;
+                const y = coords && typeof coords.y === "number" ? coords.y : 0;
+                const doc = (element && element.ownerDocument) || (typeof document !== "undefined" ? document : null);
+                let hit = (doc && typeof doc.elementFromPoint === "function") ? doc.elementFromPoint(x, y) : null;
+                if (!hit) hit = element;
+                if (hit && typeof hit.dispatchEvent === "function") {
+                  const EvCtor = typeof MouseEvent === "function" ? MouseEvent : Event;
+                  const ev = new EvCtor("click", {
+                    bubbles: true,
+                    cancelable: true,
+                    view: typeof window !== "undefined" ? window : undefined,
+                    clientX: x,
+                    clientY: y,
+                  });
+                  hit.dispatchEvent(ev);
+                }
+                return Promise.resolve();
+              };
+            }
+          },
+        });
+      } catch (e) {}
     }
   }
 
