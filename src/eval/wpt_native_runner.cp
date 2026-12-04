@@ -32,12 +32,43 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  if (typeof window !== 'undefined' && window !== root) {\n" ++
     "    window.__capsurfWptReport = report;\n" ++
     "  }\n" ++
-    "  function _fmt(v) {\n" ++
-    "    if (v === null) return 'null';\n" ++
-    "    if (v === undefined) return 'undefined';\n" ++
-    "    if (typeof v === 'string') return JSON.stringify(v);\n" ++
-    "    try { return String(v); } catch (e) { return '[object]'; }\n" ++
+    "  function format_value(val, seen) {\n" ++
+    "    if (val === null) return 'null';\n" ++
+    "    if (val === undefined) return 'undefined';\n" ++
+    "    var t = typeof val;\n" ++
+    "    if (t === 'string') return JSON.stringify(val);\n" ++
+    "    if (t === 'number') {\n" ++
+    "      if (val === 0 && 1 / val === -Infinity) return '-0';\n" ++
+    "      return String(val);\n" ++
+    "    }\n" ++
+    "    if (t === 'boolean' || t === 'bigint' || t === 'symbol') return String(val);\n" ++
+    "    if (t === 'function') return 'function ' + (val.name || '(anonymous)') + '()';\n" ++
+    "    if (Array.isArray(val)) {\n" ++
+    "      seen = seen || [];\n" ++
+    "      if (seen.indexOf(val) !== -1) return '[Circular]';\n" ++
+    "      seen.push(val);\n" ++
+    "      var parts = [];\n" ++
+    "      for (var i = 0; i < val.length; i++) {\n" ++
+    "        parts.push(format_value(val[i], seen));\n" ++
+    "      }\n" ++
+    "      seen.pop();\n" ++
+    "      return '[' + parts.join(', ') + ']';\n" ++
+    "    }\n" ++
+    "    if (t === 'object' && typeof val.nodeType === 'number') {\n" ++
+    "      if (val.nodeType === 1) {\n" ++
+    "        var out = '<' + String(val.localName || val.tagName || '').toLowerCase();\n" ++
+    "        if (val.id) out += ' id=\"' + val.id + '\"';\n" ++
+    "        if (val.className) out += ' class=\"' + val.className + '\"';\n" ++
+    "        return out + '>';\n" ++
+    "      }\n" ++
+    "      if (val.nodeType === 3) return 'Text node ' + JSON.stringify(String(val.data || val.textContent || ''));\n" ++
+    "      if (val.nodeType === 8) return 'Comment node ' + JSON.stringify(String(val.data || ''));\n" ++
+    "      if (val.nodeType === 9) return 'Document node';\n" ++
+    "      if (val.nodeType === 11) return 'DocumentFragment node';\n" ++
+    "    }\n" ++
+    "    try { return String(val); } catch (e) { return '[object]'; }\n" ++
     "  }\n" ++
+    "  var _fmt = format_value;\n" ++
     "  function _fail(msg) {\n" ++
     "    throw new Error(msg);\n" ++
     "  }\n" ++
@@ -63,22 +94,84 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      _fail((description ? description + ': ' : '') + 'assert_false: expected false got ' + _fmt(actual));\n" ++
     "    }\n" ++
     "  }\n" ++
+    "  function assert_unreached(description) {\n" ++
+    "    _fail((description ? description + ': ' : '') + 'assert_unreached: Reached unreachable code');\n" ++
+    "  }\n" ++
+    "  function assert_own_property(object, property_name, description) {\n" ++
+    "    if (object === null || object === undefined || !Object.prototype.hasOwnProperty.call(object, property_name)) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_own_property: expected property ' + _fmt(property_name) + ' on ' + _fmt(object));\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function assert_greater_than(actual, expected, description) {\n" ++
+    "    if (!(actual > expected)) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_greater_than: expected a number greater than ' + _fmt(expected) + ' but got ' + _fmt(actual));\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function assert_greater_than_equal(actual, expected, description) {\n" ++
+    "    if (!(actual >= expected)) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_greater_than_equal: expected a number greater than or equal to ' + _fmt(expected) + ' but got ' + _fmt(actual));\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function assert_less_than(actual, expected, description) {\n" ++
+    "    if (!(actual < expected)) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_less_than: expected a number less than ' + _fmt(expected) + ' but got ' + _fmt(actual));\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function assert_less_than_equal(actual, expected, description) {\n" ++
+    "    if (!(actual <= expected)) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_less_than_equal: expected a number less than or equal to ' + _fmt(expected) + ' but got ' + _fmt(actual));\n" ++
+    "    }\n" ++
+    "  }\n" ++
     "  function assert_array_equals(actual, expected, description) {\n" ++
-    "    if (!actual || !expected || actual.length !== expected.length) {\n" ++
-    "      _fail((description ? description + ': ' : '') + 'assert_array_equals: length mismatch');\n" ++
+    "    if (!actual || !expected || typeof actual.length !== 'number' || typeof expected.length !== 'number' || actual.length !== expected.length) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_array_equals: expected ' + _fmt(expected) + ' but got ' + _fmt(actual));\n" ++
     "    }\n" ++
     "    for (var i = 0; i < expected.length; i++) {\n" ++
     "      assert_equals(actual[i], expected[i], (description ? description + ' ' : '') + 'index ' + i);\n" ++
     "    }\n" ++
     "  }\n" ++
+    "  function assert_object_equals(actual, expected, description, seen) {\n" ++
+    "    if (typeof actual !== 'object' || actual === null || typeof expected !== 'object' || expected === null) {\n" ++
+    "      assert_equals(actual, expected, description);\n" ++
+    "      return;\n" ++
+    "    }\n" ++
+    "    if (actual === expected) return;\n" ++
+    "    seen = seen || [];\n" ++
+    "    for (var s = 0; s < seen.length; s++) {\n" ++
+    "      if (seen[s][0] === actual && seen[s][1] === expected) return;\n" ++
+    "    }\n" ++
+    "    seen.push([actual, expected]);\n" ++
+    "    var actualKeys = Object.keys(actual);\n" ++
+    "    var expectedKeys = Object.keys(expected);\n" ++
+    "    for (var i = 0; i < actualKeys.length; i++) {\n" ++
+    "      var k = actualKeys[i];\n" ++
+    "      if (!Object.prototype.hasOwnProperty.call(expected, k)) {\n" ++
+    "        _fail((description ? description + ': ' : '') + 'assert_object_equals: unexpected property ' + _fmt(k));\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    for (var j = 0; j < expectedKeys.length; j++) {\n" ++
+    "      var ek = expectedKeys[j];\n" ++
+    "      if (!Object.prototype.hasOwnProperty.call(actual, ek)) {\n" ++
+    "        _fail((description ? description + ': ' : '') + 'assert_object_equals: missing property ' + _fmt(ek));\n" ++
+    "      }\n" ++
+    "      assert_object_equals(actual[ek], expected[ek], (description ? description + '.' : '') + ek, seen);\n" ++
+    "    }\n" ++
+    "  }\n" ++
     "  function assert_in_array(actual, expected, description) {\n" ++
     "    if (!expected || expected.indexOf(actual) === -1) {\n" ++
-    "      _fail((description ? description + ': ' : '') + 'assert_in_array failed');\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_in_array: value ' + _fmt(actual) + ' not in ' + _fmt(expected));\n" ++
     "    }\n" ++
     "  }\n" ++
     "  function assert_regexp_match(actual, expected, description) {\n" ++
     "    if (!expected || !expected.test(String(actual))) {\n" ++
-    "      _fail((description ? description + ': ' : '') + 'assert_regexp_match failed');\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_regexp_match: expected ' + _fmt(actual) + ' to match ' + _fmt(expected));\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function assert_class_string(object, class_string, description) {\n" ++
+    "    var actual = Object.prototype.toString.call(object);\n" ++
+    "    var expected = '[object ' + class_string + ']';\n" ++
+    "    if (actual !== expected) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_class_string: expected ' + _fmt(expected) + ' but got ' + _fmt(actual));\n" ++
     "    }\n" ++
     "  }\n" ++
     "  function assert_implements(condition, description) {\n" ++
@@ -87,18 +180,79 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  function assert_implements_optional(condition, description) {\n" ++
     "    if (!condition) _fail((description ? description + ': ' : '') + 'assert_implements_optional failed');\n" ++
     "  }\n" ++
-    "  function async_test(func, name) {\n" ++
-    "    var tname = typeof func === 'string' ? func : (name || 'async_test');\n" ++
+    "  function async_test(func, name, properties) {\n" ++
+    "    var fn = typeof func === 'function' ? func : null;\n" ++
+    "    var tname = typeof func === 'string' ? func : String(name || 'async_test');\n" ++
+    "    var entry = { name: tname, status: 'FAIL', message: 'async_test did not complete' };\n" ++
+    "    report.tests.push(entry);\n" ++
+    "    var cleanups = [];\n" ++
+    "    function runCleanups() {\n" ++
+    "      while (cleanups.length > 0) {\n" ++
+    "        var cf = cleanups.shift();\n" ++
+    "        try { cf(); } catch (_ce) {}\n" ++
+    "      }\n" ++
+    "    }\n" ++
     "    var t = {\n" ++
     "      name: tname,\n" ++
+    "      properties: properties || {},\n" ++
     "      _done: false,\n" ++
-    "      step: function(f) { try { f(); } catch (e) { report.tests.push({ name: tname, status: 'FAIL', message: String(e) }); this._done = true; } },\n" ++
-    "      step_func: function(f) { var s = this; return function() { var a = arguments; s.step(function() { f.apply(null, a); }); }; },\n" ++
-    "      step_func_done: function(f) { var s = this; return function() { var a = arguments; s.step(function() { if (f) f.apply(null, a); s.done(); }); }; },\n" ++
-    "      done: function() { if (!this._done) { this._done = true; report.tests.push({ name: tname, status: 'PASS', message: '' }); } },\n" ++
-    "      unreached_func: function(msg) { return function() { _fail(msg || 'unreached_func called'); }; }\n" ++
+    "      _failed: false,\n" ++
+    "      add_cleanup: function(f) { if (typeof f === 'function') cleanups.push(f); },\n" ++
+    "      step: function(f, this_obj) {\n" ++
+    "        if (t._done) return;\n" ++
+    "        var args = [];\n" ++
+    "        for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);\n" ++
+    "        try {\n" ++
+    "          return f.apply(this_obj || t, args);\n" ++
+    "        } catch (e) {\n" ++
+    "          t._failed = true;\n" ++
+    "          t._done = true;\n" ++
+    "          entry.status = 'FAIL';\n" ++
+    "          entry.message = (e && e.message) ? String(e.message) : String(e);\n" ++
+    "          runCleanups();\n" ++
+    "        }\n" ++
+    "      },\n" ++
+    "      step_func: function(f, this_obj) {\n" ++
+    "        return function() {\n" ++
+    "          var a = arguments;\n" ++
+    "          var ctxObj = this_obj || this;\n" ++
+    "          return t.step(function() { return f.apply(ctxObj, a); });\n" ++
+    "        };\n" ++
+    "      },\n" ++
+    "      step_func_done: function(f, this_obj) {\n" ++
+    "        return function() {\n" ++
+    "          var a = arguments;\n" ++
+    "          var ctxObj = this_obj || this;\n" ++
+    "          return t.step(function() {\n" ++
+    "            if (f) f.apply(ctxObj, a);\n" ++
+    "            t.done();\n" ++
+    "          });\n" ++
+    "        };\n" ++
+    "      },\n" ++
+    "      step_timeout: function(f, timeout) {\n" ++
+    "        var args = [];\n" ++
+    "        for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);\n" ++
+    "        var cb = t.step_func(function() { if (typeof f === 'function') f.apply(t, args); });\n" ++
+    "        if (typeof setTimeout === 'function') return setTimeout(cb, timeout || 0);\n" ++
+    "        Promise.resolve().then(cb);\n" ++
+    "        return 0;\n" ++
+    "      },\n" ++
+    "      unreached_func: function(msg) {\n" ++
+    "        return t.step_func(function() { assert_unreached(msg); });\n" ++
+    "      },\n" ++
+    "      done: function() {\n" ++
+    "        if (t._done) return;\n" ++
+    "        t._done = true;\n" ++
+    "        if (!t._failed) {\n" ++
+    "          entry.status = 'PASS';\n" ++
+    "          entry.message = '';\n" ++
+    "        }\n" ++
+    "        runCleanups();\n" ++
+    "      }\n" ++
     "    };\n" ++
-    "    if (typeof func === 'function') { try { func(t); } catch (e) { report.tests.push({ name: tname, status: 'FAIL', message: String(e) }); t._done = true; } }\n" ++
+    "    if (fn) {\n" ++
+    "      t.step(function() { fn.call(t, t); });\n" ++
+    "    }\n" ++
     "    return t;\n" ++
     "  }\n" ++
     "  function assert_throws_dom(type, func_or_ctor, fn_or_desc, maybe_desc) {\n" ++
@@ -165,35 +319,115 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  function promise_test(fn, name) {\n" ++
     "    var entry = { name: String(name || ''), status: 'FAIL', message: 'promise did not settle' };\n" ++
     "    report.tests.push(entry);\n" ++
-    "    var t = { name: name || '', add_cleanup: function() {}, done: function() {} };\n" ++
+    "    var cleanups = [];\n" ++
+    "    function runCleanups() {\n" ++
+    "      while (cleanups.length > 0) {\n" ++
+    "        var cf = cleanups.shift();\n" ++
+    "        try { cf(); } catch (_ce) {}\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    var t = {\n" ++
+    "      name: name || '',\n" ++
+    "      step: function(f) { return f.call(t); },\n" ++
+    "      step_func: function(f) { return function() { return f.apply(this, arguments); }; },\n" ++
+    "      add_cleanup: function(f) { if (typeof f === 'function') cleanups.push(f); },\n" ++
+    "      done: function() {}\n" ++
+    "    };\n" ++
     "    try {\n" ++
     "      Promise.resolve(fn.call(t, t)).then(\n" ++
-    "        function() { entry.status = 'PASS'; entry.message = ''; },\n" ++
-    "        function(e) { entry.status = 'FAIL'; entry.message = (e && e.message) ? String(e.message) : String(e); }\n" ++
+    "        function() { entry.status = 'PASS'; entry.message = ''; runCleanups(); },\n" ++
+    "        function(e) { entry.status = 'FAIL'; entry.message = (e && e.message) ? String(e.message) : String(e); runCleanups(); }\n" ++
     "      );\n" ++
     "    } catch (e) {\n" ++
     "      entry.status = 'FAIL';\n" ++
     "      entry.message = (e && e.message) ? String(e.message) : String(e);\n" ++
+    "      runCleanups();\n" ++
     "    }\n" ++
+    "  }\n" ++
+    "  function on_event(object, event, callback) {\n" ++
+    "    if (object && typeof object.addEventListener === 'function') {\n" ++
+    "      object.addEventListener(event, callback, false);\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function EventWatcher(testObj, watched, events, timeout_func) {\n" ++
+    "    var targets = Array.isArray(watched) ? watched : [watched];\n" ++
+    "    var eventList = Array.isArray(events) ? events : [events];\n" ++
+    "    var waitingFor = null;\n" ++
+    "    var listeners = [];\n" ++
+    "    function eventListener(evt) {\n" ++
+    "      var type = evt && evt.type;\n" ++
+    "      if (!waitingFor) return;\n" ++
+    "      if (waitingFor.types.length > 0 && waitingFor.types[0] === type) {\n" ++
+    "        waitingFor.types.shift();\n" ++
+    "        if (waitingFor.types.length === 0) {\n" ++
+    "          var res = waitingFor.resolve;\n" ++
+    "          waitingFor = null;\n" ++
+    "          res(evt);\n" ++
+    "        }\n" ++
+    "      } else if (!waitingFor.recordAll) {\n" ++
+    "        var rej = waitingFor.reject;\n" ++
+    "        var exp = waitingFor.types[0];\n" ++
+    "        waitingFor = null;\n" ++
+    "        rej(new Error('EventWatcher: expected ' + exp + ' but got ' + type));\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    for (var ti = 0; ti < targets.length; ti++) {\n" ++
+    "      var tgt = targets[ti];\n" ++
+    "      if (!tgt || typeof tgt.addEventListener !== 'function') continue;\n" ++
+    "      for (var ei = 0; ei < eventList.length; ei++) {\n" ++
+    "        tgt.addEventListener(eventList[ei], eventListener, false);\n" ++
+    "        listeners.push([tgt, eventList[ei]]);\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    if (testObj && typeof testObj.add_cleanup === 'function') {\n" ++
+    "      testObj.add_cleanup(function() {\n" ++
+    "        for (var i = 0; i < listeners.length; i++) {\n" ++
+    "          try { listeners[i][0].removeEventListener(listeners[i][1], eventListener, false); } catch (_e) {}\n" ++
+    "        }\n" ++
+    "      });\n" ++
+    "    }\n" ++
+    "    this.wait_for = function(types, options) {\n" ++
+    "      var typeArr = Array.isArray(types) ? types.slice() : [types];\n" ++
+    "      if (typeArr.length === 0) return Promise.resolve(null);\n" ++
+    "      return new Promise(function(resolve, reject) {\n" ++
+    "        waitingFor = {\n" ++
+    "          types: typeArr,\n" ++
+    "          resolve: resolve,\n" ++
+    "          reject: reject,\n" ++
+    "          recordAll: options && options.record === 'all'\n" ++
+    "        };\n" ++
+    "      });\n" ++
+    "    };\n" ++
     "  }\n" ++
     "  function done() {\n" ++
     "    report.complete = true;\n" ++
     "  }\n" ++
     "  function setup() {}\n" ++
+    "  root.format_value = format_value;\n" ++
     "  root.test = test;\n" ++
     "  root.promise_test = promise_test;\n" ++
+    "  root.async_test = async_test;\n" ++
     "  root.assert_equals = assert_equals;\n" ++
     "  root.assert_not_equals = assert_not_equals;\n" ++
     "  root.assert_true = assert_true;\n" ++
     "  root.assert_false = assert_false;\n" ++
+    "  root.assert_unreached = assert_unreached;\n" ++
+    "  root.assert_own_property = assert_own_property;\n" ++
+    "  root.assert_greater_than = assert_greater_than;\n" ++
+    "  root.assert_greater_than_equal = assert_greater_than_equal;\n" ++
+    "  root.assert_less_than = assert_less_than;\n" ++
+    "  root.assert_less_than_equal = assert_less_than_equal;\n" ++
     "  root.assert_array_equals = assert_array_equals;\n" ++
+    "  root.assert_object_equals = assert_object_equals;\n" ++
     "  root.assert_in_array = assert_in_array;\n" ++
     "  root.assert_regexp_match = assert_regexp_match;\n" ++
+    "  root.assert_class_string = assert_class_string;\n" ++
     "  root.assert_implements = assert_implements;\n" ++
     "  root.assert_implements_optional = assert_implements_optional;\n" ++
-    "  root.async_test = async_test;\n" ++
     "  root.assert_throws_dom = assert_throws_dom;\n" ++
     "  root.assert_throws_js = assert_throws_js;\n" ++
+    "  root.on_event = on_event;\n" ++
+    "  root.EventWatcher = EventWatcher;\n" ++
     "  root.done = done;\n" ++
     "  root.setup = setup;\n" ++
     "  root.__capsurfFinalizeWptReport = function() {\n" ++
@@ -818,6 +1052,44 @@ fn wptReadJsPropString(ctx: *const JsContext, obj: JSValue, prop: [*c]const u8, 
     return wptDupeString(allocator, raw);
 }
 
+fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8): ([]u8)! {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    errdefer out.deinit(allocator);
+
+    out.appendSlice(allocator, "<!DOCTYPE html><html><head></head><body>\n")?;
+
+    let pos: usize = 0;
+    while (pos < js_code.len) {
+        let line_end = pos;
+        while (line_end < js_code.len && js_code[line_end] != '\n') : (line_end += 1) {}
+        const raw_line = js_code[pos..line_end];
+        const trimmed_line = std.mem.trim(u8, raw_line, " \t\r");
+        if (trimmed_line.len == 0) {
+            pos = if (line_end < js_code.len) line_end + 1 else js_code.len;
+            continue;
+        }
+        if (!std.mem.startsWith(u8, trimmed_line, "//")) break;
+        const after_slashes = std.mem.trim(u8, trimmed_line[2..], " \t");
+        if (std.mem.startsWith(u8, after_slashes, "META:")) {
+            const meta_body = std.mem.trim(u8, after_slashes[5..], " \t");
+            if (std.mem.startsWith(u8, meta_body, "script=")) {
+                const script_src = std.mem.trim(u8, meta_body[7..], " \t");
+                if (script_src.len > 0) {
+                    out.appendSlice(allocator, "<script src=\"")?;
+                    out.appendSlice(allocator, script_src)?;
+                    out.appendSlice(allocator, "\"></script>\n")?;
+                }
+            }
+        }
+        pos = if (line_end < js_code.len) line_end + 1 else js_code.len;
+    }
+
+    out.appendSlice(allocator, "<script>\n")?;
+    out.appendSlice(allocator, js_code)?;
+    out.appendSlice(allocator, "\n</script>\n</body></html>\n")?;
+    return out.toOwnedSlice(allocator);
+}
+
 pub struct WptNativeRunner {
     mem_limit_bytes: usize = 32 * 1024 * 1024;
     reduction_limit: u32 = 500000;
@@ -835,13 +1107,33 @@ pub struct WptNativeRunner {
     fn runWptFile(allocator: std.mem.Allocator, wpt_root: []const u8, rel_path: []const u8): WptFileReport! {
         const full_path = wptJoinPath(allocator, wpt_root, rel_path)?;
         defer allocator.free(full_path);
-        const html = wptReadFileAlloc(allocator, full_path)?;
-        defer allocator.free(html);
-        const meta = parseWptReftestMeta(html);
-        if (meta.kind != .none && meta.ref_href.len > 0) {
-            return _.runReftestWithRoot(allocator, wpt_root, rel_path, html, meta);
+        const html_opt = wptReadFileAlloc(allocator, full_path) catch null;
+        if (html := html_opt) {
+            defer allocator.free(html);
+            const meta = parseWptReftestMeta(html);
+            if (meta.kind != .none && meta.ref_href.len > 0) {
+                return _.runReftestWithRoot(allocator, wpt_root, rel_path, html, meta);
+            }
+            return _.runHtmlTestWithRoot(allocator, wpt_root, rel_path, html);
         }
-        return _.runHtmlTestWithRoot(allocator, wpt_root, rel_path, html);
+
+        const is_window_html = std.mem.endsWith(u8, rel_path, ".window.html");
+        const is_any_html = std.mem.endsWith(u8, rel_path, ".any.html");
+        if (!is_window_html && !is_any_html) {
+            return error.FileOpenFailed;
+        }
+
+        const stem = rel_path[0 .. rel_path.len - 5];
+        const js_rel = std.fmt.allocPrint(allocator, "{s}.js", .{stem})?;
+        defer allocator.free(js_rel);
+        const js_full = wptJoinPath(allocator, wpt_root, js_rel)?;
+        defer allocator.free(js_full);
+        const js_code = wptReadFileAlloc(allocator, js_full)?;
+        defer allocator.free(js_code);
+
+        const synth_html = wptBuildSyntheticHtmlFromJs(allocator, js_code)?;
+        defer allocator.free(synth_html);
+        return _.runHtmlTestWithRoot(allocator, wpt_root, rel_path, synth_html);
     }
 
     fn runReftestHtml(
@@ -1136,6 +1428,26 @@ pub struct WptNativeRunner {
             harness_ok = false;
         } else {
             ctx.freeValue(shim_val);
+        }
+
+        // 1b. Mount HTML [id] named globals onto globalThis before scripts run
+        const id_globals_js =
+            "(function(root) {\n" ++
+            "  if (typeof document !== 'undefined' && document.querySelectorAll) {\n" ++
+            "    var els = document.querySelectorAll('[id]');\n" ++
+            "    for (var i = 0; i < els.length; i++) {\n" ++
+            "      var el = els[i];\n" ++
+            "      var id = el.id || (el.getAttribute && el.getAttribute('id'));\n" ++
+            "      if (id && !(id in root)) root[id] = el;\n" ++
+            "    }\n" ++
+            "  }\n" ++
+            "})(typeof globalThis !== 'undefined' ? globalThis : this);\n";
+        const id_val = ctx.evalWithFilename(id_globals_js, "<wpt-id-globals>");
+        if (jsIsException(id_val)) {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
+        } else {
+            ctx.freeValue(id_val);
         }
 
         // 2. Execute inline <script> tags in document order

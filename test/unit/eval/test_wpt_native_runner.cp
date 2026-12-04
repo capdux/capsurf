@@ -161,4 +161,96 @@ fn main() {
         expect_eq(summary.subtests_total, @as(u32, 7));
         expect_eq(summary.subtests_passed, @as(u32, 6));
     });
+
+    test("5. WPT shim assertions, async_test, EventWatcher, format_value, and [id] globals", () => {
+        const runner = WptNativeRunner.init();
+        const html =
+            "<!DOCTYPE html>\n" ++
+            "<html><body>\n" ++
+            "  <div id=\"targetDiv\">ok</div>\n" ++
+            "  <button id=\"btn\">go</button>\n" ++
+            "  <script>\n" ++
+            "    test(function() {\n" ++
+            "      assert_equals(targetDiv.textContent, 'ok');\n" ++
+            "      assert_own_property({ a: 1 }, 'a');\n" ++
+            "      assert_greater_than(5, 3);\n" ++
+            "      assert_greater_than_equal(5, 5);\n" ++
+            "      assert_less_than(2, 3);\n" ++
+            "      assert_less_than_equal(3, 3);\n" ++
+            "      assert_object_equals({ x: 1, y: { z: 2 } }, { x: 1, y: { z: 2 } });\n" ++
+            "      assert_class_string([], 'Array');\n" ++
+            "      assert_equals(format_value(-0), '-0');\n" ++
+            "      assert_equals(format_value([1, 'a']), '[1, \"a\"]');\n" ++
+            "      assert_throws_js(Error, function() { assert_unreached('boom'); });\n" ++
+            "    }, 'new assertions, format_value, and [id] global');\n" ++
+            "    async_test(function(t) {\n" ++
+            "      var cleaned = false;\n" ++
+            "      t.add_cleanup(function() { cleaned = true; });\n" ++
+            "      var fn = t.step_func_done(function(val) {\n" ++
+            "        assert_equals(val, 99);\n" ++
+            "      });\n" ++
+            "      Promise.resolve(99).then(fn);\n" ++
+            "    }, 'async_test with step_func_done');\n" ++
+            "    var t2 = async_test('async_test manual done and on_event');\n" ++
+            "    t2.step(function() {\n" ++
+            "      on_event(btn, 'custom', t2.step_func_done(function(e) {\n" ++
+            "        assert_equals(e.type, 'custom');\n" ++
+            "      }));\n" ++
+            "      btn.dispatchEvent(new Event('custom'));\n" ++
+            "    });\n" ++
+            "    promise_test(function(t) {\n" ++
+            "      var watcher = new EventWatcher(t, btn, ['ping']);\n" ++
+            "      var p = watcher.wait_for('ping');\n" ++
+            "      btn.dispatchEvent(new Event('ping'));\n" ++
+            "      return p.then(function(evt) {\n" ++
+            "        assert_equals(evt.type, 'ping');\n" ++
+            "      });\n" ++
+            "    }, 'EventWatcher wait_for');\n" ++
+            "  </script>\n" ++
+            "</body></html>\n";
+
+        let report = runner.runHtmlTest(std.heap.page_allocator, "dom/shim_extended.html", html) catch unreachable;
+        defer report.deinit(std.heap.page_allocator);
+
+        expect_eq(report.passed, true);
+        expect_eq(report.subtests_passed, @as(u32, 4));
+        expect_eq(report.subtests_failed, @as(u32, 0));
+    });
+
+    test("6. WPT .window.html virtual file loads .window.js with META script", () => {
+        const runner = WptNativeRunner.init();
+        * = std.c.mkdir("temp", 0o755);
+        * = std.c.mkdir("temp/wpt_virtual", 0o755);
+        * = std.c.mkdir("temp/wpt_virtual/sub", 0o755);
+        defer {
+            * = std.c.unlink("temp/wpt_virtual/sub/helper.js");
+            * = std.c.unlink("temp/wpt_virtual/sub/sample.window.js");
+            * = std.c.rmdir("temp/wpt_virtual/sub");
+            * = std.c.rmdir("temp/wpt_virtual");
+        }
+
+        const helper_code = "globalThis.__helperVal = 123;\n";
+        const fd1: c_int = std.c.open("temp/wpt_virtual/sub/helper.js", .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(c_uint, 0o644));
+        expect_eq(fd1 >= 0, true);
+        * = std.c.write(fd1, helper_code.ptr, helper_code.len);
+        * = std.c.close(fd1);
+
+        const win_js =
+            "// META: title=Virtual Window Test\n" ++
+            "// META: script=helper.js\n" ++
+            "test(function() {\n" ++
+            "  assert_equals(globalThis.__helperVal, 123);\n" ++
+            "}, 'loaded META script and window.js');\n";
+        const fd2: c_int = std.c.open("temp/wpt_virtual/sub/sample.window.js", .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(c_uint, 0o644));
+        expect_eq(fd2 >= 0, true);
+        * = std.c.write(fd2, win_js.ptr, win_js.len);
+        * = std.c.close(fd2);
+
+        let report = runner.runWptFile(std.heap.page_allocator, "temp/wpt_virtual", "sub/sample.window.html") catch unreachable;
+        defer report.deinit(std.heap.page_allocator);
+
+        expect_eq(report.passed, true);
+        expect_eq(report.subtests_passed, @as(u32, 1));
+        expect_eq(report.subtests_failed, @as(u32, 0));
+    });
 }

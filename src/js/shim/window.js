@@ -13749,6 +13749,13 @@ function installWindow(global) {
       ["overlay", "none"],
       ["object-position", "50% 50%"],
       ["shape-outside", "none"],
+      ["border-shape", "none"],
+      ["border-clip", "normal"],
+      ["box-shadow-blur", "0px"],
+      ["box-shadow-color", "currentcolor"],
+      ["box-shadow-offset", "0px"],
+      ["box-shadow-position", "outset"],
+      ["box-shadow-spread", "0px"],
       ["shape-margin", "0px"],
       ["shape-image-threshold", "0"],
       ["accent-color", "auto"],
@@ -14271,6 +14278,83 @@ function installWindow(global) {
         return out.join(" ");
       }).join(", "));
     }
+    const splitCommaTop = (raw) => {
+      const out = [];
+      let cur = "", d = 0;
+      for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i];
+        if (ch === "(") d++; else if (ch === ")" && d > 0) d--;
+        if (d === 0 && ch === ",") { out.push(cur.trim()); cur = ""; }
+        else cur += ch;
+      }
+      if (cur.trim()) out.push(cur.trim());
+      return out;
+    };
+    const bsbRaw = (computedMap.get("box-shadow-blur") || "").trim();
+    if (!bsbRaw || bsbRaw.toLowerCase() === "initial" || bsbRaw.toLowerCase() === "revert" || bsbRaw.toLowerCase() === "revert-layer") {
+      computedMap.set("box-shadow-blur", "0px");
+    } else {
+      computedMap.set("box-shadow-blur", splitCommaTop(bsbRaw).map((t) => {
+        const v = evalLinLenPctTok(t);
+        return /^-/.test(v) ? "0px" : v;
+      }).join(", "));
+    }
+    const bssRaw = (computedMap.get("box-shadow-spread") || "").trim();
+    if (!bssRaw || bssRaw.toLowerCase() === "initial" || bssRaw.toLowerCase() === "revert" || bssRaw.toLowerCase() === "revert-layer") {
+      computedMap.set("box-shadow-spread", "0px");
+    } else {
+      computedMap.set("box-shadow-spread", splitCommaTop(bssRaw).map((t) => evalLinLenPctTok(t)).join(", "));
+    }
+    const bscRaw = (computedMap.get("box-shadow-color") || "").trim();
+    if (!bscRaw || bscRaw.toLowerCase() === "initial" || bscRaw.toLowerCase() === "revert" || bscRaw.toLowerCase() === "revert-layer") {
+      computedMap.set("box-shadow-color", elColor);
+    } else {
+      computedMap.set("box-shadow-color", splitCommaTop(bscRaw).map((t) => t.toLowerCase() === "currentcolor" ? elColor : normCol(t)).join(", "));
+    }
+    const bsoRaw = (computedMap.get("box-shadow-offset") || "").trim();
+    if (!bsoRaw || bsoRaw.toLowerCase() === "initial" || bsoRaw.toLowerCase() === "revert" || bsoRaw.toLowerCase() === "revert-layer") {
+      computedMap.set("box-shadow-offset", "0px");
+    } else {
+      computedMap.set("box-shadow-offset", splitCommaTop(bsoRaw).map((layer) => {
+        const toks = [];
+        let tc = "", td = 0;
+        for (let i = 0; i < layer.length; i++) {
+          const ch = layer[i];
+          if (ch === "(") td++; else if (ch === ")" && td > 0) td--;
+          if (td === 0 && /\s/.test(ch)) { if (tc) { toks.push(tc); tc = ""; } }
+          else tc += ch;
+        }
+        if (tc) toks.push(tc);
+        const ev = toks.map((t) => evalLinLenPctTok(t));
+        return (ev.length === 2 && ev[0] === ev[1]) ? ev[0] : ev.join(" ");
+      }).join(", "));
+    }
+    const bspRaw = (computedMap.get("box-shadow-position") || "").trim();
+    if (!bspRaw || bspRaw.toLowerCase() === "initial" || bspRaw.toLowerCase() === "revert" || bspRaw.toLowerCase() === "revert-layer") {
+      computedMap.set("box-shadow-position", "outset");
+    } else {
+      computedMap.set("box-shadow-position", splitCommaTop(bspRaw).map((t) => t.toLowerCase()).join(", "));
+    }
+    const bclipRaw = (computedMap.get("border-clip") || "").trim();
+    if (!bclipRaw || bclipRaw.toLowerCase() === "normal" || bclipRaw.toLowerCase() === "initial" || bclipRaw.toLowerCase() === "revert" || bclipRaw.toLowerCase() === "revert-layer") {
+      computedMap.set("border-clip", "normal");
+    } else {
+      const toks = [];
+      let tc = "", td = 0;
+      for (let i = 0; i < bclipRaw.length; i++) {
+        const ch = bclipRaw[i];
+        if (ch === "(") td++; else if (ch === ")" && td > 0) td--;
+        if (td === 0 && /\s/.test(ch)) { if (tc) { toks.push(tc); tc = ""; } }
+        else tc += ch;
+      }
+      if (tc) toks.push(tc);
+      computedMap.set("border-clip", toks.map((t) => {
+        if (t === "0") return "0";
+        if (/fr$/i.test(t)) return t.toLowerCase();
+        if (/%$/i.test(t)) return t;
+        return evalLinLenPctTok(t);
+      }).join(" "));
+    }
     const lsiRaw = (computedMap.get("list-style-image") || "").trim();
     if (lsiRaw && /^(?:linear-gradient|radial-gradient|conic-gradient)\(/i.test(lsiRaw)) {
       computedMap.set("list-style-image", evalGradientComputed(lsiRaw));
@@ -14653,25 +14737,20 @@ function installWindow(global) {
       computedMap.set("cursor", cParts.map((p) => /^(?:linear-gradient|radial-gradient|conic-gradient)\(/i.test(p) ? evalGradientComputed(p) : p).join(", "));
     }
     resolveContentGradients();
-    for (const sk of ["shape-outside", "clip-path"]) {
-      const sv = (computedMap.get(sk) || "").trim();
-      if (!sv || sv === "initial" || sv === "unset" || sv === "revert" || sv === "revert-layer") {
-        computedMap.set(sk, "none");
-        continue;
-      }
-      const fm = /^(inset|circle|ellipse|polygon|shape|rect|xywh|path)\(/i.exec(sv);
-      if (!fm) continue;
+    const evalBasicShapeComputed = (shapeInput) => {
+      const fm = /^(inset|circle|ellipse|polygon|shape|rect|xywh|path)\(/i.exec(shapeInput);
+      if (!fm) return { res: shapeInput, tail: "" };
       const fn = fm[1].toLowerCase();
       let d = 1, i = fm[0].length, q = "";
-      for (; i < sv.length && d > 0; i++) {
-        const ch = sv[i];
-        if (q) { if (ch === "\\" && i + 1 < sv.length) i++; else if (ch === q) q = ""; continue; }
+      for (; i < shapeInput.length && d > 0; i++) {
+        const ch = shapeInput[i];
+        if (q) { if (ch === "\\" && i + 1 < shapeInput.length) i++; else if (ch === q) q = ""; continue; }
         if (ch === '"' || ch === "'") { q = ch; continue; }
         if (ch === "(") d++; else if (ch === ")") d--;
       }
-      if (d !== 0) continue;
-      const inner = sv.slice(fm[0].length, i - 1).trim();
-      const tail = sv.slice(i).trim();
+      if (d !== 0) return { res: shapeInput, tail: "" };
+      const inner = shapeInput.slice(fm[0].length, i - 1).trim();
+      const tail = shapeInput.slice(i).trim();
       const splitWs = (s) => {
         const out = []; let cur = "", pd = 0;
         for (let k = 0; k < s.length; k++) {
@@ -14773,7 +14852,7 @@ function installWindow(global) {
         }
         return axisVal(xKw, xOff) + " " + axisVal(yKw, yOff);
       };
-      let res = sv;
+      let res = shapeInput;
       if (fn === "circle" || fn === "ellipse") {
         const toks = splitWs(inner);
         const atI = toks.findIndex((t) => t.toLowerCase() === "at");
@@ -14895,7 +14974,53 @@ function installWindow(global) {
         if (fn === "polygon" && outSegs.length > 1 && outSegs[0] === "round 0px") outSegs.shift();
         res = fn + "(" + outSegs.join(", ") + ")";
       }
-      computedMap.set(sk, res + (tail ? " " + tail : ""));
+      return { res, tail };
+    };
+    for (const sk of ["shape-outside", "clip-path"]) {
+      const sv = (computedMap.get(sk) || "").trim();
+      if (!sv || sv === "initial" || sv === "unset" || sv === "revert" || sv === "revert-layer") {
+        computedMap.set(sk, "none");
+        continue;
+      }
+      const ev = evalBasicShapeComputed(sv);
+      computedMap.set(sk, ev.res + (ev.tail ? " " + ev.tail : ""));
+    }
+    const bshapeRaw = (computedMap.get("border-shape") || "").trim();
+    if (!bshapeRaw || bshapeRaw === "none" || bshapeRaw === "initial" || bshapeRaw === "unset" || bshapeRaw === "revert" || bshapeRaw === "revert-layer") {
+      computedMap.set("border-shape", "none");
+    } else {
+      const BBOX = new Set(["content-box", "padding-box", "border-box", "margin-box", "fill-box", "stroke-box", "view-box", "half-border-box"]);
+      const pairs = [];
+      let rem = bshapeRaw;
+      while (rem) {
+        const ev = evalBasicShapeComputed(rem);
+        let box = "";
+        rem = ev.tail.trim();
+        if (rem) {
+          const spI = rem.search(/\s/);
+          const firstTok = (spI === -1 ? rem : rem.slice(0, spI)).toLowerCase();
+          if (BBOX.has(firstTok)) {
+            box = firstTok;
+            rem = spI === -1 ? "" : rem.slice(spI).trim();
+          }
+        }
+        pairs.push({ s: ev.res, b: box });
+        if (pairs.length >= 2) break;
+      }
+      if (pairs.length === 1) {
+        const eb1 = pairs[0].b || "half-border-box";
+        computedMap.set("border-shape", eb1 === "half-border-box" ? pairs[0].s : (pairs[0].s + " " + eb1));
+      } else if (pairs.length === 2) {
+        const eb1 = pairs[0].b || "border-box";
+        const eb2 = pairs[1].b || "padding-box";
+        if (pairs[0].s === pairs[1].s && eb1 === eb2) {
+          computedMap.set("border-shape", eb1 === "half-border-box" ? pairs[0].s : (pairs[0].s + " " + eb1));
+        } else {
+          const p1 = eb1 === "border-box" ? pairs[0].s : (pairs[0].s + " " + eb1);
+          const p2 = eb2 === "padding-box" ? pairs[1].s : (pairs[1].s + " " + eb2);
+          computedMap.set("border-shape", p1 + " " + p2);
+        }
+      }
     }
     if (!computedMap.get("hyphenate-character") || computedMap.get("hyphenate-character") === "initial") {
       computedMap.set("hyphenate-character", "auto");
@@ -15156,16 +15281,16 @@ function installWindow(global) {
     "block-ellipsis", "block-size", "bookmark-level", "bookmark-state", "border-block-end-color", "border-block-end-style", "border-block-end-width",
     "border-block-start-color", "border-block-start-style", "border-block-start-width",
     "border-bottom-color", "border-bottom-left-radius", "border-bottom-right-radius",
-    "border-bottom-style", "border-bottom-width", "border-collapse",
+    "border-bottom-style", "border-bottom-width", "border-clip", "border-collapse",
     "border-end-end-radius", "border-end-start-radius",
     "border-image-outset", "border-image-repeat", "border-image-slice", "border-image-source", "border-image-width",
     "border-inline-end-color", "border-inline-end-style", "border-inline-end-width",
     "border-inline-start-color", "border-inline-start-style", "border-inline-start-width",
     "border-left-color", "border-left-style", "border-left-width",
-    "border-right-color", "border-right-style", "border-right-width", "border-spacing",
+    "border-right-color", "border-right-style", "border-right-width", "border-shape", "border-spacing",
     "border-start-end-radius", "border-start-start-radius",
     "border-top-color", "border-top-left-radius", "border-top-right-radius",
-    "border-top-style", "border-top-width", "bottom", "box-decoration-break", "box-shadow",
+    "border-top-style", "border-top-width", "bottom", "box-decoration-break", "box-shadow", "box-shadow-blur", "box-shadow-color", "box-shadow-offset", "box-shadow-position", "box-shadow-spread",
     "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape",
     "clear", "clip", "clip-path", "color", "color-interpolation-filters", "color-scheme", "column-count", "column-fill", "column-gap",
     "flood-color", "flood-opacity", "lighting-color",

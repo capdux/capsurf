@@ -5410,3 +5410,7 @@
 - `src/layout/{taffy_driver,moli_adapter,layout}.cp`: 写回 `grid_used_cols/rows` 真实轨道像素，补齐 `::before/::after` 与 `inline-block` 尺寸计入（`test_css_counters_and_list_style.cp` 6/6 PASS）。
 - `src/css/cascade.cp`, `src/render/painter.cp`: 补齐 `@counter-style` 解析与 `Disc`/`Circle`/`Square` 8×8 点阵（`test_counter_style.cp` 1/1 PASS）。
 - `src/js/dom_binding.cp`: `grid-template-columns/rows` 优先序列化 `grid_used_cols/rows`。
+
+## [Phase 1088] WPT 零 CDP 补全 async_test/.window.js + CSS Borders 4 长属性 (css-borders 27/30, dom/events 24/43)
+- `src/eval/wpt_native_runner.cp`: 补齐 `async_test`、`assert_*`、`format_value`、`[id]` 全局引用及 `.window.js`/`.any.js` 虚拟 HTML 合成（`test_wpt_native_runner.cp` 6/6 PASS）。
+- `src/js/shim/cssom.js`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 支持 7 个 CSS Borders 4 长属性（`prev_fail_css_borders` 16/30 -> 27/30 PASS，子测 230/234）。

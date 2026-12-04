@@ -5218,7 +5218,7 @@
       "border-block-end-style", "border-block-end-width", "border-block-start", "border-block-start-color",
       "border-block-start-style", "border-block-start-width", "border-block-style", "border-block-width",
       "border-bottom", "border-bottom-color", "border-bottom-left-radius", "border-bottom-right-radius",
-      "border-bottom-style", "border-bottom-width", "border-collapse", "border-color",
+      "border-bottom-style", "border-bottom-width", "border-clip", "border-collapse", "border-color",
       "border-end-end-radius", "border-end-start-radius", "border-image", "border-image-outset",
       "border-image-repeat", "border-image-slice", "border-image-source", "border-image-width",
       "border-inline", "border-inline-color", "border-inline-end", "border-inline-end-color",
@@ -5226,11 +5226,11 @@
       "border-inline-start-color", "border-inline-start-style", "border-inline-start-width",
       "border-inline-style", "border-inline-width", "border-left", "border-left-color",
       "border-left-style", "border-left-width", "border-radius", "border-right",
-      "border-right-color", "border-right-style", "border-right-width", "border-spacing",
+      "border-right-color", "border-right-style", "border-right-width", "border-shape", "border-spacing",
       "border-start-end-radius", "border-start-start-radius", "border-style", "border-top",
       "border-top-color", "border-top-left-radius", "border-top-radius", "border-top-right-radius", "border-top-style",
       "border-top-width", "border-bottom-radius", "border-left-radius", "border-right-radius",
-      "border-block-start-radius", "border-block-end-radius", "border-inline-start-radius", "border-inline-end-radius", "border-width", "bottom", "box-decoration-break", "box-shadow",
+      "border-block-start-radius", "border-block-end-radius", "border-inline-start-radius", "border-inline-end-radius", "border-width", "bottom", "box-decoration-break", "box-shadow", "box-shadow-blur", "box-shadow-color", "box-shadow-offset", "box-shadow-position", "box-shadow-spread",
       "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape",
       "clear", "clip", "clip-path", "clip-rule", "color", "color-interpolation-filters", "color-scheme", "column-count", "column-fill",
       "column-gap", "column-height", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width",
@@ -7355,6 +7355,129 @@
       }
       _parseAndNormalizeShape = parseAndNormalizeShape;
 
+      const isValidShape = (sh) => {
+        const sm = /^([a-z-]+)\(([\s\S]*)\)$/i.exec(sh);
+        if (!sm) return false;
+        const fn = sm[1].toLowerCase(), body = sm[2].trim();
+        if (fn === "url") return body.length > 0;
+        if (fn === "shape") {
+          return parseAndNormalizeShape(body) !== null;
+        }
+        const splitTopLevelSlashStr = (str) => {
+          const out = []; let cur = "", d = 0;
+          for (let i = 0; i < str.length; i++) {
+            const ch = str[i];
+            if (ch === "(") d++; else if (ch === ")" && d > 0) d--;
+            if (d === 0 && ch === "/") { out.push(cur); cur = ""; }
+            else cur += ch;
+          }
+          out.push(cur);
+          return out;
+        };
+        const isValidRoundRadii = (st, rIdx) => {
+          if (rIdx === -1) return true;
+          const post = st.slice(rIdx + 1).join(" ");
+          if (!post) return false;
+          const sp = splitTopLevelSlashStr(post);
+          if (sp.length > 2) return false;
+          for (let k = 0; k < sp.length; k++) {
+            const rt = splitCssTokens(sp[k]);
+            if (rt.length < 1 || rt.length > 4 || !rt.every((t) => isValidLenPct(t, false))) return false;
+          }
+          return true;
+        };
+        if (fn === "inset") {
+          if (splitTopLevelComma(body).length > 1) return false;
+          const st = splitCssTokens(body.toLowerCase());
+          const rIdx = st.indexOf("round");
+          const pre = rIdx === -1 ? st : st.slice(0, rIdx);
+          if (pre.length < 1 || pre.length > 4 || !pre.every((t) => isValidLenPct(t, true))) return false;
+          return isValidRoundRadii(st, rIdx);
+        }
+        if (fn === "circle" || fn === "ellipse") {
+          if (splitTopLevelComma(body).length > 1) return false;
+          const st = splitCssTokens(body.toLowerCase());
+          const atIdx = st.indexOf("at");
+          const pre = atIdx === -1 ? st : st.slice(0, atIdx);
+          if (atIdx !== -1) {
+            const posToks = st.slice(atIdx + 1);
+            if (posToks.length === 0 || !isValidCssPositionTokens(posToks)) return false;
+          }
+          if (fn === "circle") {
+            if (pre.length > 1) return false;
+            if (pre.length === 1 && pre[0] !== "closest-side" && pre[0] !== "farthest-side" && pre[0] !== "closest-corner" && pre[0] !== "farthest-corner" && !isValidLenPct(pre[0], false)) return false;
+          } else {
+            if (pre.length !== 0 && pre.length !== 2) return false;
+            for (let k = 0; k < pre.length; k++) {
+              if (pre[k] !== "closest-side" && pre[k] !== "farthest-side" && pre[k] !== "closest-corner" && pre[k] !== "farthest-corner" && !isValidLenPct(pre[k], false)) return false;
+            }
+          }
+          return true;
+        }
+        if (fn === "polygon") {
+          const parts = splitTopLevelComma(body);
+          if (parts.length === 0) return false;
+          let idx = 0;
+          const p0 = splitCssTokens(parts[0].toLowerCase());
+          if (p0.length === 0) return false;
+          if (p0[0] === "nonzero" || p0[0] === "evenodd" || p0[0] === "round") {
+            let pi = 0, seenFR = false, seenR = false;
+            while (pi < p0.length) {
+              if (!seenFR && !seenR && (p0[pi] === "nonzero" || p0[pi] === "evenodd")) { seenFR = true; pi++; }
+              else if (!seenR && p0[pi] === "round" && pi + 1 < p0.length && !p0[pi + 1].endsWith("%") && isValidLenPct(p0[pi + 1], false)) { seenR = true; pi += 2; }
+              else return false;
+            }
+            idx = 1;
+          }
+          if (idx >= parts.length) return false;
+          for (let k = idx; k < parts.length; k++) {
+            const pt = splitCssTokens(parts[k].toLowerCase());
+            if (pt.length !== 2 || !isValidLenPct(pt[0], true) || !isValidLenPct(pt[1], true)) return false;
+          }
+          return true;
+        }
+        if (fn === "path") {
+          const parts = splitTopLevelComma(body);
+          if (parts.length < 1 || parts.length > 2) return false;
+          let strTok = parts[0].trim();
+          if (parts.length === 2) {
+            const fr = parts[0].trim().toLowerCase();
+            if (fr !== "nonzero" && fr !== "evenodd") return false;
+            strTok = parts[1].trim();
+          }
+          if (!((strTok.startsWith('"') && strTok.endsWith('"')) || (strTok.startsWith("'") && strTok.endsWith("'")))) return false;
+          const pathStr = strTok.slice(1, -1).trim();
+          return pathStr.length > 0 && /^[Mm][0-9.,+\-eE\sMmZzLlHhVvCcSsQqTtAa]*$/.test(pathStr);
+        }
+        if (fn === "xywh" || fn === "rect") {
+          if (splitTopLevelComma(body).length > 1) return false;
+          const st = splitCssTokens(body.toLowerCase());
+          const rIdx = st.indexOf("round");
+          const pre = rIdx === -1 ? st : st.slice(0, rIdx);
+          if (pre.length !== 4) return false;
+          if (!pre.every((t, idx) => (fn === "rect" && t === "auto") || isValidLenPct(t, fn === "rect" || idx < 2))) return false;
+          return isValidRoundRadii(st, rIdx);
+        }
+        return false;
+      };
+
+      if (prop === "border-shape") {
+        if (vLower === "none") return true;
+        const toks = splitCssTokens(trimmed);
+        if (toks.length < 1 || toks.length > 4) return false;
+        const BBOX = new Set(["content-box", "padding-box", "border-box", "margin-box", "fill-box", "stroke-box", "view-box", "half-border-box"]);
+        let idx = 0, shapeCount = 0;
+        while (idx < toks.length) {
+          if (shapeCount >= 2) return false;
+          const sh = toks[idx];
+          if (/^url\(/i.test(sh) || !isValidShape(sh)) return false;
+          shapeCount++;
+          idx++;
+          if (idx < toks.length && BBOX.has(toks[idx].toLowerCase())) idx++;
+        }
+        return shapeCount >= 1 && idx === toks.length;
+      }
+
       if (prop === "clip-path" || prop === "shape-outside") {
         if (vLower === "none") return true;
         const toks = splitCssTokens(trimmed);
@@ -7364,111 +7487,6 @@
           ? new Set(["content-box", "padding-box", "border-box", "margin-box", "fill-box", "stroke-box", "view-box"])
           : new Set(["content-box", "padding-box", "border-box", "margin-box"]);
         let hasShape = false, hasBox = false;
-        const isValidShape = (sh) => {
-          const sm = /^([a-z-]+)\(([\s\S]*)\)$/i.exec(sh);
-          if (!sm) return false;
-          const fn = sm[1].toLowerCase(), body = sm[2].trim();
-          if (fn === "url") return body.length > 0;
-          if (fn === "shape") {
-            return parseAndNormalizeShape(body) !== null;
-          }
-          const splitTopLevelSlashStr = (str) => {
-            const out = []; let cur = "", d = 0;
-            for (let i = 0; i < str.length; i++) {
-              const ch = str[i];
-              if (ch === "(") d++; else if (ch === ")" && d > 0) d--;
-              if (d === 0 && ch === "/") { out.push(cur); cur = ""; }
-              else cur += ch;
-            }
-            out.push(cur);
-            return out;
-          };
-          const isValidRoundRadii = (st, rIdx) => {
-            if (rIdx === -1) return true;
-            const post = st.slice(rIdx + 1).join(" ");
-            if (!post) return false;
-            const sp = splitTopLevelSlashStr(post);
-            if (sp.length > 2) return false;
-            for (let k = 0; k < sp.length; k++) {
-              const rt = splitCssTokens(sp[k]);
-              if (rt.length < 1 || rt.length > 4 || !rt.every((t) => isValidLenPct(t, false))) return false;
-            }
-            return true;
-          };
-          if (fn === "inset") {
-            if (splitTopLevelComma(body).length > 1) return false;
-            const st = splitCssTokens(body.toLowerCase());
-            const rIdx = st.indexOf("round");
-            const pre = rIdx === -1 ? st : st.slice(0, rIdx);
-            if (pre.length < 1 || pre.length > 4 || !pre.every((t) => isValidLenPct(t, true))) return false;
-            return isValidRoundRadii(st, rIdx);
-          }
-          if (fn === "circle" || fn === "ellipse") {
-            if (splitTopLevelComma(body).length > 1) return false;
-            const st = splitCssTokens(body.toLowerCase());
-            const atIdx = st.indexOf("at");
-            const pre = atIdx === -1 ? st : st.slice(0, atIdx);
-            if (atIdx !== -1) {
-              const posToks = st.slice(atIdx + 1);
-              if (posToks.length === 0 || !isValidCssPositionTokens(posToks)) return false;
-            }
-            if (fn === "circle") {
-              if (pre.length > 1) return false;
-              if (pre.length === 1 && pre[0] !== "closest-side" && pre[0] !== "farthest-side" && pre[0] !== "closest-corner" && pre[0] !== "farthest-corner" && !isValidLenPct(pre[0], false)) return false;
-            } else {
-              if (pre.length !== 0 && pre.length !== 2) return false;
-              for (let k = 0; k < pre.length; k++) {
-                if (pre[k] !== "closest-side" && pre[k] !== "farthest-side" && pre[k] !== "closest-corner" && pre[k] !== "farthest-corner" && !isValidLenPct(pre[k], false)) return false;
-              }
-            }
-            return true;
-          }
-          if (fn === "polygon") {
-            const parts = splitTopLevelComma(body);
-            if (parts.length === 0) return false;
-            let idx = 0;
-            const p0 = splitCssTokens(parts[0].toLowerCase());
-            if (p0.length === 0) return false;
-            if (p0[0] === "nonzero" || p0[0] === "evenodd" || p0[0] === "round") {
-              let pi = 0, seenFR = false, seenR = false;
-              while (pi < p0.length) {
-                if (!seenFR && !seenR && (p0[pi] === "nonzero" || p0[pi] === "evenodd")) { seenFR = true; pi++; }
-                else if (!seenR && p0[pi] === "round" && pi + 1 < p0.length && !p0[pi + 1].endsWith("%") && isValidLenPct(p0[pi + 1], false)) { seenR = true; pi += 2; }
-                else return false;
-              }
-              idx = 1;
-            }
-            if (idx >= parts.length) return false;
-            for (let k = idx; k < parts.length; k++) {
-              const pt = splitCssTokens(parts[k].toLowerCase());
-              if (pt.length !== 2 || !isValidLenPct(pt[0], true) || !isValidLenPct(pt[1], true)) return false;
-            }
-            return true;
-          }
-          if (fn === "path") {
-            const parts = splitTopLevelComma(body);
-            if (parts.length < 1 || parts.length > 2) return false;
-            let strTok = parts[0].trim();
-            if (parts.length === 2) {
-              const fr = parts[0].trim().toLowerCase();
-              if (fr !== "nonzero" && fr !== "evenodd") return false;
-              strTok = parts[1].trim();
-            }
-            if (!((strTok.startsWith('"') && strTok.endsWith('"')) || (strTok.startsWith("'") && strTok.endsWith("'")))) return false;
-            const pathStr = strTok.slice(1, -1).trim();
-            return pathStr.length > 0 && /^[Mm][0-9.,+\-eE\sMmZzLlHhVvCcSsQqTtAa]*$/.test(pathStr);
-          }
-          if (fn === "xywh" || fn === "rect") {
-            if (splitTopLevelComma(body).length > 1) return false;
-            const st = splitCssTokens(body.toLowerCase());
-            const rIdx = st.indexOf("round");
-            const pre = rIdx === -1 ? st : st.slice(0, rIdx);
-            if (pre.length !== 4) return false;
-            if (!pre.every((t, idx) => (fn === "rect" && t === "auto") || isValidLenPct(t, fn === "rect" || idx < 2))) return false;
-            return isValidRoundRadii(st, rIdx);
-          }
-          return false;
-        };
         for (let i = 0; i < toks.length; i++) {
           const tl = toks[i].toLowerCase();
           if (GBOX.has(tl)) { if (hasBox) return false; hasBox = true; }
@@ -9330,6 +9348,64 @@
           }
           if (lens.length < 2 || lens.length > 4) return false;
           if (lens.length >= 3 && (lens[2].includes("%") || !isValidLenPct(lens[2], false))) return false;
+        }
+        return true;
+      }
+      if (prop === "box-shadow-blur") {
+        const layers = splitTopLevelComma(trimmed);
+        if (layers.length === 0) return false;
+        for (let li = 0; li < layers.length; li++) {
+          const toks = splitCssTokens(layers[li]);
+          if (toks.length !== 1 || toks[0].includes("%") || !isValidLenPct(toks[0], false)) return false;
+        }
+        return true;
+      }
+      if (prop === "box-shadow-spread") {
+        const layers = splitTopLevelComma(trimmed);
+        if (layers.length === 0) return false;
+        for (let li = 0; li < layers.length; li++) {
+          const toks = splitCssTokens(layers[li]);
+          if (toks.length !== 1 || toks[0].includes("%") || !isValidLenPct(toks[0], true)) return false;
+        }
+        return true;
+      }
+      if (prop === "box-shadow-color") {
+        const layers = splitTopLevelComma(trimmed);
+        if (layers.length === 0) return false;
+        for (let li = 0; li < layers.length; li++) {
+          const toks = splitCssTokens(layers[li]);
+          if (toks.length !== 1 || !isValidColor(toks[0])) return false;
+        }
+        return true;
+      }
+      if (prop === "box-shadow-offset") {
+        const layers = splitTopLevelComma(trimmed);
+        if (layers.length === 0) return false;
+        for (let li = 0; li < layers.length; li++) {
+          const toks = splitCssTokens(layers[li]);
+          if (toks.length < 1 || toks.length > 2) return false;
+          for (let ti = 0; ti < toks.length; ti++) {
+            if (toks[ti].includes("%") || !isValidLenPct(toks[ti], true)) return false;
+          }
+        }
+        return true;
+      }
+      if (prop === "box-shadow-position") {
+        const layers = splitTopLevelComma(trimmed);
+        if (layers.length === 0) return false;
+        for (let li = 0; li < layers.length; li++) {
+          const toks = splitCssTokens(layers[li].toLowerCase());
+          if (toks.length !== 1 || (toks[0] !== "inset" && toks[0] !== "outset")) return false;
+        }
+        return true;
+      }
+      if (prop === "border-clip") {
+        if (vLower === "normal") return true;
+        const toks = splitCssTokens(trimmed);
+        if (toks.length === 0) return false;
+        for (let i = 0; i < toks.length; i++) {
+          const isFlex = /^(?:\d+(?:\.\d+)?|\.\d+)fr$/i.test(toks[i]);
+          if (!isFlex && !isValidLenPct(toks[i], false)) return false;
         }
         return true;
       }
@@ -11358,6 +11434,112 @@
       if (key === "perspective-origin" || key === "transform-origin" || key === "object-position") {
         return normalizePositionLayer(s, key === "transform-origin");
       }
+      const normalizeBasicShapeTok = (shapeSrc) => {
+        const fnM = /^(circle|ellipse|shape|path|inset|xywh|rect|polygon)\(/i.exec(shapeSrc);
+        if (!fnM) return shapeSrc;
+        const fnName = fnM[1].toLowerCase();
+        let depth = 1, i = fnM[0].length, q = "";
+        for (; i < shapeSrc.length && depth > 0; i++) {
+          const ch = shapeSrc[i];
+          if (q) { if (ch === "\\" && i + 1 < shapeSrc.length) i++; else if (ch === q) q = ""; continue; }
+          if (ch === '"' || ch === "'") { q = ch; continue; }
+          if (ch === "(") depth++;
+          else if (ch === ")") depth--;
+        }
+        if (depth !== 0) return shapeSrc;
+        const inner = shapeSrc.slice(fnM[0].length, i - 1).trim();
+        const normCalcTok = (t) => {
+          if (/^calc\(/i.test(t)) return canonicalizeCalcToken(t);
+          const nm = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))([a-z%]*)$/i.exec(t);
+          if (nm) {
+            const n = Number(nm[1]);
+            if (Number.isFinite(n)) {
+              const u = nm[2].toLowerCase();
+              return (n === 0 ? "0" : String(n)) + (u || "px");
+            }
+          }
+          return t;
+        };
+        if (fnName === "circle" || fnName === "ellipse") {
+          const toks = splitCssTokens(inner);
+          const atIdx = toks.findIndex((t) => t.toLowerCase() === "at");
+          let preToks = atIdx === -1 ? toks : toks.slice(0, atIdx);
+          if (fnName === "circle" && preToks.length === 1 && preToks[0].toLowerCase() === "closest-side") preToks = [];
+          else if (fnName === "ellipse" && preToks.length === 2 && preToks[0].toLowerCase() === "closest-side" && preToks[1].toLowerCase() === "closest-side") preToks = [];
+          preToks = preToks.map(normCalcTok);
+          const preStr = preToks.join(" ");
+          if (atIdx !== -1 && atIdx + 1 < toks.length) {
+            const pos = normalizePositionLayer(toks.slice(atIdx + 1).map(normCalcTok).join(" "), false);
+            return fnName + "(" + (preStr ? preStr + " at " : "at ") + pos + ")";
+          }
+          return fnName + "(" + preStr + ")";
+        } else if (fnName === "inset" || fnName === "xywh" || fnName === "rect") {
+          const toks = splitCssTokens(inner).map(normCalcTok);
+          const rIdx = toks.findIndex((t) => t.toLowerCase() === "round");
+          if (rIdx !== -1) {
+            const rPost = toks.slice(rIdx + 1);
+            if (rPost.length > 0 && rPost.every((t) => t === "0px" || t === "0%" || t === "/")) {
+              toks.length = rIdx;
+            }
+          }
+          if (fnName === "inset") {
+            const collapse4 = (arr) => {
+              let p = arr.slice();
+              if (p.length === 4 && p[1] === p[3]) p = p.slice(0, 3);
+              if (p.length === 3 && p[0] === p[2]) p = p.slice(0, 2);
+              if (p.length === 2 && p[0] === p[1]) p = p.slice(0, 1);
+              return p;
+            };
+            const rI = toks.findIndex((t) => t.toLowerCase() === "round");
+            const pre = collapse4(rI === -1 ? toks : toks.slice(0, rI));
+            let postStr = "";
+            if (rI !== -1) {
+              const rToks = toks.slice(rI + 1);
+              const sl = rToks.indexOf("/");
+              if (sl === -1) {
+                postStr = " round " + collapse4(rToks).join(" ");
+              } else {
+                const rx = collapse4(rToks.slice(0, sl)).join(" ");
+                const ry = collapse4(rToks.slice(sl + 1)).join(" ");
+                postStr = " round " + (rx === ry ? rx : (rx + " / " + ry));
+              }
+            }
+            return "inset(" + pre.join(" ") + postStr + ")";
+          }
+          return fnName + "(" + toks.join(" ") + ")";
+        } else if (fnName === "polygon") {
+          const segs = splitTopLevelComma(inner).map((seg) => splitCssTokens(seg).map(normCalcTok));
+          if (segs.length > 1) {
+            let s0 = segs[0].filter((t) => t.toLowerCase() !== "nonzero");
+            const rIdx = s0.findIndex((t) => t.toLowerCase() === "round");
+            if (rIdx !== -1 && rIdx + 1 < s0.length && s0[rIdx + 1] === "0px") {
+              s0.splice(rIdx, 2);
+            }
+            if (s0.length === 0) segs.shift();
+            else segs[0] = s0;
+          }
+          return "polygon(" + segs.map((t) => t.join(" ")).join(", ") + ")";
+        } else if (fnName === "path") {
+          const parts = splitTopLevelComma(inner);
+          let fr = "", strTok = parts[0].trim();
+          if (parts.length === 2) {
+            fr = parts[0].trim().toLowerCase();
+            strTok = parts[1].trim();
+          }
+          const rawPath = strTok.slice(1, -1).trim();
+          const pToks = rawPath.match(/[MmLlHhVvCcSsQqTtAa]|[Zz]|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/g) || [];
+          const normPath = pToks.map((t) => (t === "z" ? "Z" : t)).join(" ");
+          return "path(" + (fr === "evenodd" ? "evenodd, " : "") + '"' + normPath + '")';
+        } else {
+          const segs = splitTopLevelComma(inner).map((seg) => splitCssTokens(seg).map(normCalcTok).join(" "));
+          return "shape(" + segs.join(", ") + ")";
+        }
+      };
+      if (key === "border-shape") {
+        if (s.toLowerCase() === "none") return "none";
+        const toks = splitCssTokens(s);
+        return toks.map((t) => /^(?:circle|ellipse|shape|path|inset|xywh|rect|polygon)\(/i.test(t) ? normalizeBasicShapeTok(t) : t.toLowerCase()).join(" ");
+      }
       if (key === "shape-outside" || key === "clip-path") {
         let leadBox = "", shapeSrc = s;
         const leadM = /^(content-box|padding-box|border-box|margin-box|fill-box|stroke-box|view-box)\s+(.+)$/i.exec(s);
@@ -12363,6 +12545,34 @@
           if (isInset) out.push("inset");
           return out.join(" ");
         }).join(", ");
+      }
+      if (key === "box-shadow-blur" || key === "box-shadow-spread") {
+        return splitTopLevelComma(s).map((layer) => {
+          const t = layer.trim();
+          return /^calc\(/i.test(t) ? canonicalizeCalcToken(t) : t;
+        }).join(", ");
+      }
+      if (key === "box-shadow-color") {
+        const layers = splitTopLevelComma(s);
+        if (layers.length === 1) {
+          const t = layers[0].trim(), tl = t.toLowerCase();
+          if (tl === "currentcolor" || tl === "transparent" || /^[a-z]+$/i.test(tl)) return tl;
+          return normalizeSingleColor(t);
+        }
+        return layers.map((layer) => {
+          const t = layer.trim(), tl = t.toLowerCase();
+          return tl === "currentcolor" ? "currentcolor" : normalizeSingleColor(t);
+        }).join(", ");
+      }
+      if (key === "box-shadow-offset") {
+        return splitTopLevelComma(s).map((layer) => splitCssTokens(layer).map((t) => /^calc\(/i.test(t) ? canonicalizeCalcToken(t) : t).join(" ")).join(", ");
+      }
+      if (key === "box-shadow-position") {
+        return splitTopLevelComma(s).map((layer) => layer.trim().toLowerCase()).join(", ");
+      }
+      if (key === "border-clip") {
+        if (s.toLowerCase() === "normal") return "normal";
+        return splitCssTokens(s).map((t) => /^calc\(/i.test(t) ? canonicalizeCalcToken(t) : t.toLowerCase()).join(" ");
       }
       if (key === "cursor") {
         const normImg = (fn) => {
@@ -67583,6 +67793,13 @@
         ["overlay", "none"],
         ["object-position", "50% 50%"],
         ["shape-outside", "none"],
+        ["border-shape", "none"],
+        ["border-clip", "normal"],
+        ["box-shadow-blur", "0px"],
+        ["box-shadow-color", "currentcolor"],
+        ["box-shadow-offset", "0px"],
+        ["box-shadow-position", "outset"],
+        ["box-shadow-spread", "0px"],
         ["shape-margin", "0px"],
         ["shape-image-threshold", "0"],
         ["accent-color", "auto"],
@@ -68105,6 +68322,83 @@
           return out.join(" ");
         }).join(", "));
       }
+      const splitCommaTop = (raw) => {
+        const out = [];
+        let cur = "", d = 0;
+        for (let i = 0; i < raw.length; i++) {
+          const ch = raw[i];
+          if (ch === "(") d++; else if (ch === ")" && d > 0) d--;
+          if (d === 0 && ch === ",") { out.push(cur.trim()); cur = ""; }
+          else cur += ch;
+        }
+        if (cur.trim()) out.push(cur.trim());
+        return out;
+      };
+      const bsbRaw = (computedMap.get("box-shadow-blur") || "").trim();
+      if (!bsbRaw || bsbRaw.toLowerCase() === "initial" || bsbRaw.toLowerCase() === "revert" || bsbRaw.toLowerCase() === "revert-layer") {
+        computedMap.set("box-shadow-blur", "0px");
+      } else {
+        computedMap.set("box-shadow-blur", splitCommaTop(bsbRaw).map((t) => {
+          const v = evalLinLenPctTok(t);
+          return /^-/.test(v) ? "0px" : v;
+        }).join(", "));
+      }
+      const bssRaw = (computedMap.get("box-shadow-spread") || "").trim();
+      if (!bssRaw || bssRaw.toLowerCase() === "initial" || bssRaw.toLowerCase() === "revert" || bssRaw.toLowerCase() === "revert-layer") {
+        computedMap.set("box-shadow-spread", "0px");
+      } else {
+        computedMap.set("box-shadow-spread", splitCommaTop(bssRaw).map((t) => evalLinLenPctTok(t)).join(", "));
+      }
+      const bscRaw = (computedMap.get("box-shadow-color") || "").trim();
+      if (!bscRaw || bscRaw.toLowerCase() === "initial" || bscRaw.toLowerCase() === "revert" || bscRaw.toLowerCase() === "revert-layer") {
+        computedMap.set("box-shadow-color", elColor);
+      } else {
+        computedMap.set("box-shadow-color", splitCommaTop(bscRaw).map((t) => t.toLowerCase() === "currentcolor" ? elColor : normCol(t)).join(", "));
+      }
+      const bsoRaw = (computedMap.get("box-shadow-offset") || "").trim();
+      if (!bsoRaw || bsoRaw.toLowerCase() === "initial" || bsoRaw.toLowerCase() === "revert" || bsoRaw.toLowerCase() === "revert-layer") {
+        computedMap.set("box-shadow-offset", "0px");
+      } else {
+        computedMap.set("box-shadow-offset", splitCommaTop(bsoRaw).map((layer) => {
+          const toks = [];
+          let tc = "", td = 0;
+          for (let i = 0; i < layer.length; i++) {
+            const ch = layer[i];
+            if (ch === "(") td++; else if (ch === ")" && td > 0) td--;
+            if (td === 0 && /\s/.test(ch)) { if (tc) { toks.push(tc); tc = ""; } }
+            else tc += ch;
+          }
+          if (tc) toks.push(tc);
+          const ev = toks.map((t) => evalLinLenPctTok(t));
+          return (ev.length === 2 && ev[0] === ev[1]) ? ev[0] : ev.join(" ");
+        }).join(", "));
+      }
+      const bspRaw = (computedMap.get("box-shadow-position") || "").trim();
+      if (!bspRaw || bspRaw.toLowerCase() === "initial" || bspRaw.toLowerCase() === "revert" || bspRaw.toLowerCase() === "revert-layer") {
+        computedMap.set("box-shadow-position", "outset");
+      } else {
+        computedMap.set("box-shadow-position", splitCommaTop(bspRaw).map((t) => t.toLowerCase()).join(", "));
+      }
+      const bclipRaw = (computedMap.get("border-clip") || "").trim();
+      if (!bclipRaw || bclipRaw.toLowerCase() === "normal" || bclipRaw.toLowerCase() === "initial" || bclipRaw.toLowerCase() === "revert" || bclipRaw.toLowerCase() === "revert-layer") {
+        computedMap.set("border-clip", "normal");
+      } else {
+        const toks = [];
+        let tc = "", td = 0;
+        for (let i = 0; i < bclipRaw.length; i++) {
+          const ch = bclipRaw[i];
+          if (ch === "(") td++; else if (ch === ")" && td > 0) td--;
+          if (td === 0 && /\s/.test(ch)) { if (tc) { toks.push(tc); tc = ""; } }
+          else tc += ch;
+        }
+        if (tc) toks.push(tc);
+        computedMap.set("border-clip", toks.map((t) => {
+          if (t === "0") return "0";
+          if (/fr$/i.test(t)) return t.toLowerCase();
+          if (/%$/i.test(t)) return t;
+          return evalLinLenPctTok(t);
+        }).join(" "));
+      }
       const lsiRaw = (computedMap.get("list-style-image") || "").trim();
       if (lsiRaw && /^(?:linear-gradient|radial-gradient|conic-gradient)\(/i.test(lsiRaw)) {
         computedMap.set("list-style-image", evalGradientComputed(lsiRaw));
@@ -68487,25 +68781,20 @@
         computedMap.set("cursor", cParts.map((p) => /^(?:linear-gradient|radial-gradient|conic-gradient)\(/i.test(p) ? evalGradientComputed(p) : p).join(", "));
       }
       resolveContentGradients();
-      for (const sk of ["shape-outside", "clip-path"]) {
-        const sv = (computedMap.get(sk) || "").trim();
-        if (!sv || sv === "initial" || sv === "unset" || sv === "revert" || sv === "revert-layer") {
-          computedMap.set(sk, "none");
-          continue;
-        }
-        const fm = /^(inset|circle|ellipse|polygon|shape|rect|xywh|path)\(/i.exec(sv);
-        if (!fm) continue;
+      const evalBasicShapeComputed = (shapeInput) => {
+        const fm = /^(inset|circle|ellipse|polygon|shape|rect|xywh|path)\(/i.exec(shapeInput);
+        if (!fm) return { res: shapeInput, tail: "" };
         const fn = fm[1].toLowerCase();
         let d = 1, i = fm[0].length, q = "";
-        for (; i < sv.length && d > 0; i++) {
-          const ch = sv[i];
-          if (q) { if (ch === "\\" && i + 1 < sv.length) i++; else if (ch === q) q = ""; continue; }
+        for (; i < shapeInput.length && d > 0; i++) {
+          const ch = shapeInput[i];
+          if (q) { if (ch === "\\" && i + 1 < shapeInput.length) i++; else if (ch === q) q = ""; continue; }
           if (ch === '"' || ch === "'") { q = ch; continue; }
           if (ch === "(") d++; else if (ch === ")") d--;
         }
-        if (d !== 0) continue;
-        const inner = sv.slice(fm[0].length, i - 1).trim();
-        const tail = sv.slice(i).trim();
+        if (d !== 0) return { res: shapeInput, tail: "" };
+        const inner = shapeInput.slice(fm[0].length, i - 1).trim();
+        const tail = shapeInput.slice(i).trim();
         const splitWs = (s) => {
           const out = []; let cur = "", pd = 0;
           for (let k = 0; k < s.length; k++) {
@@ -68607,7 +68896,7 @@
           }
           return axisVal(xKw, xOff) + " " + axisVal(yKw, yOff);
         };
-        let res = sv;
+        let res = shapeInput;
         if (fn === "circle" || fn === "ellipse") {
           const toks = splitWs(inner);
           const atI = toks.findIndex((t) => t.toLowerCase() === "at");
@@ -68729,7 +69018,53 @@
           if (fn === "polygon" && outSegs.length > 1 && outSegs[0] === "round 0px") outSegs.shift();
           res = fn + "(" + outSegs.join(", ") + ")";
         }
-        computedMap.set(sk, res + (tail ? " " + tail : ""));
+        return { res, tail };
+      };
+      for (const sk of ["shape-outside", "clip-path"]) {
+        const sv = (computedMap.get(sk) || "").trim();
+        if (!sv || sv === "initial" || sv === "unset" || sv === "revert" || sv === "revert-layer") {
+          computedMap.set(sk, "none");
+          continue;
+        }
+        const ev = evalBasicShapeComputed(sv);
+        computedMap.set(sk, ev.res + (ev.tail ? " " + ev.tail : ""));
+      }
+      const bshapeRaw = (computedMap.get("border-shape") || "").trim();
+      if (!bshapeRaw || bshapeRaw === "none" || bshapeRaw === "initial" || bshapeRaw === "unset" || bshapeRaw === "revert" || bshapeRaw === "revert-layer") {
+        computedMap.set("border-shape", "none");
+      } else {
+        const BBOX = new Set(["content-box", "padding-box", "border-box", "margin-box", "fill-box", "stroke-box", "view-box", "half-border-box"]);
+        const pairs = [];
+        let rem = bshapeRaw;
+        while (rem) {
+          const ev = evalBasicShapeComputed(rem);
+          let box = "";
+          rem = ev.tail.trim();
+          if (rem) {
+            const spI = rem.search(/\s/);
+            const firstTok = (spI === -1 ? rem : rem.slice(0, spI)).toLowerCase();
+            if (BBOX.has(firstTok)) {
+              box = firstTok;
+              rem = spI === -1 ? "" : rem.slice(spI).trim();
+            }
+          }
+          pairs.push({ s: ev.res, b: box });
+          if (pairs.length >= 2) break;
+        }
+        if (pairs.length === 1) {
+          const eb1 = pairs[0].b || "half-border-box";
+          computedMap.set("border-shape", eb1 === "half-border-box" ? pairs[0].s : (pairs[0].s + " " + eb1));
+        } else if (pairs.length === 2) {
+          const eb1 = pairs[0].b || "border-box";
+          const eb2 = pairs[1].b || "padding-box";
+          if (pairs[0].s === pairs[1].s && eb1 === eb2) {
+            computedMap.set("border-shape", eb1 === "half-border-box" ? pairs[0].s : (pairs[0].s + " " + eb1));
+          } else {
+            const p1 = eb1 === "border-box" ? pairs[0].s : (pairs[0].s + " " + eb1);
+            const p2 = eb2 === "padding-box" ? pairs[1].s : (pairs[1].s + " " + eb2);
+            computedMap.set("border-shape", p1 + " " + p2);
+          }
+        }
       }
       if (!computedMap.get("hyphenate-character") || computedMap.get("hyphenate-character") === "initial") {
         computedMap.set("hyphenate-character", "auto");
@@ -68990,16 +69325,16 @@
       "block-ellipsis", "block-size", "bookmark-level", "bookmark-state", "border-block-end-color", "border-block-end-style", "border-block-end-width",
       "border-block-start-color", "border-block-start-style", "border-block-start-width",
       "border-bottom-color", "border-bottom-left-radius", "border-bottom-right-radius",
-      "border-bottom-style", "border-bottom-width", "border-collapse",
+      "border-bottom-style", "border-bottom-width", "border-clip", "border-collapse",
       "border-end-end-radius", "border-end-start-radius",
       "border-image-outset", "border-image-repeat", "border-image-slice", "border-image-source", "border-image-width",
       "border-inline-end-color", "border-inline-end-style", "border-inline-end-width",
       "border-inline-start-color", "border-inline-start-style", "border-inline-start-width",
       "border-left-color", "border-left-style", "border-left-width",
-      "border-right-color", "border-right-style", "border-right-width", "border-spacing",
+      "border-right-color", "border-right-style", "border-right-width", "border-shape", "border-spacing",
       "border-start-end-radius", "border-start-start-radius",
       "border-top-color", "border-top-left-radius", "border-top-right-radius",
-      "border-top-style", "border-top-width", "bottom", "box-decoration-break", "box-shadow",
+      "border-top-style", "border-top-width", "bottom", "box-decoration-break", "box-shadow", "box-shadow-blur", "box-shadow-color", "box-shadow-offset", "box-shadow-position", "box-shadow-spread",
       "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape",
       "clear", "clip", "clip-path", "color", "color-interpolation-filters", "color-scheme", "column-count", "column-fill", "column-gap",
       "flood-color", "flood-opacity", "lighting-color",
