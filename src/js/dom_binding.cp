@@ -63,12 +63,40 @@ import {
 
 import { Document, NodeId, NULL_NODE, NodeType, containsDisplayNone } from "../dom/dom.cp";
 import { Matcher } from "../css/matcher.cp";
-import { StyleSheet, Cascade, ComputedStyle, CssPosition } from "../css/cascade.cp";
+import {
+    StyleSheet,
+    Cascade,
+    ComputedStyle,
+    CssPosition,
+    DisplayKeyword,
+    DisplayOutside,
+    DisplayInside,
+    Visibility,
+    BoxSizing,
+    OverflowMode,
+    FloatMode,
+    ClearMode,
+    FlexDirection,
+    FlexWrap,
+    JustifyContent,
+    AlignItems,
+    AlignSelf,
+    WhiteSpace,
+    WritingMode,
+    TableLayout,
+    BorderCollapse,
+    LengthPercentageOrAuto,
+    IntrinsicSizeKeyword,
+    PROP_JUSTIFY_CONTENT,
+    PROP_ALIGN_ITEMS,
+} from "../css/cascade.cp";
+import { Direction } from "../css/bidi.cp";
 import {
     MediaQueryList,
     MediaEnv,
     MediaType,
     CssColor,
+    CssUnit,
     SupportsTree,
     SupportsKind,
     evalCssMathExpr,
@@ -131,7 +159,7 @@ import {
     isValidCssIsolationValue,
     isValidCssMixBlendModeValue,
 } from "cap:css";
-import { LayoutTree, Rect } from "../layout/layout.cp";
+import { LayoutTree, LayoutBox, Rect } from "../layout/layout.cp";
 import { RUNTIME_CHUNKS } from "./runtime_source.cp";
 import { MockFixtures } from "../net/mock_fixtures.cp";
 import { CookieJar } from "../net/cookies.cp";
@@ -260,6 +288,7 @@ pub type OnEvalHookFn = *const fn (opaque_ptr: *!?, code: []const u8, did_alloc:
 pub struct JsDomContext {
     doc: *Document,
     layout: (*LayoutTree)? = null,
+    cached_styles: ([]ComputedStyle)? = null,
     layout_dirty: bool = false,
     paint_prepares: u64 = 0,
     cookie_jar: (*CookieJar)? = null,
@@ -372,6 +401,10 @@ pub struct JsDomContext {
     fn deinitDomMutations(*_) {
         _.dom_mutations.deinit(std.heap.c_allocator);
         _.dom_mutations = std.ArrayListUnmanaged(DomMutationRecord).empty;
+        if (cs := _.cached_styles) {
+            std.heap.page_allocator.free(cs);
+            _.cached_styles = null;
+        }
         if (ac := _.adopted_css) {
             std.heap.c_allocator.free(ac);
             _.adopted_css = null;
@@ -1733,7 +1766,6 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
         }
 
         let styles = std.heap.page_allocator.alloc(ComputedStyle, count) catch return;
-        defer std.heap.page_allocator.free(styles);
         Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
         lt.computeLayout(doc, styles) catch {};
         if (sheet_ptr.container_rule_count > 0) {
@@ -1755,111 +1787,501 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
                 }
             }
         }
+        if (old_styles := dom_ctx.cached_styles) {
+            std.heap.page_allocator.free(old_styles);
+        }
+        dom_ctx.cached_styles = styles;
         dom_ctx.paint_prepares += 1;
     }
 }
 
-@c fn js_get_computed_prop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = this_val;
-    if (argc < 2) return jsNewString(ctx, "");
-    const opaque_ptr = JS_GetContextOpaque(ctx);
-    if (opaque_ptr == null) return jsNewString(ctx, "");
-    const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(opaque_ptr.?)) };
-
-    let nid_i32: i32 = 0;
-    if (JS_ToInt32(ctx, &nid_i32, unsafe { argv[0] }) != 0 || nid_i32 <= 0) return jsNewString(ctx, "");
-    const prop_slice = jsToSlice(ctx, unsafe { argv[1] });
-    defer if (prop_slice.len > 0) std.heap.page_allocator.free(prop_slice);
-    if (prop_slice.len == 0) return jsNewString(ctx, "");
-
+fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
+    const need_len = dom_ctx.doc.nodes.items.len;
+    if (!dom_ctx.layout_dirty) {
+        if (cs := dom_ctx.cached_styles) {
+            if (cs.len >= need_len && (dom_ctx.paint_prepares > 0 || !docHasContainerQuery(dom_ctx.doc))) {
+                return cs;
+            }
+        }
+    }
+    if (dom_ctx.layout != null && dom_ctx.layout_dirty) {
+        ensureLayoutUpToDate(dom_ctx);
+        if (cs := dom_ctx.cached_styles) {
+            if (cs.len >= need_len) return cs;
+        }
+    }
     const doc = dom_ctx.doc;
-    const nid_u = @as(usize, @intCast(nid_i32));
-    if (nid_u >= doc.nodes.items.len) return jsNewString(ctx, "");
-
     const count = @max(@as(usize, 1), doc.nodeCount());
-    const css_buf = std.heap.page_allocator.alloc(u8, 65536) catch return jsNewString(ctx, "");
+    const css_buf = std.heap.page_allocator.alloc(u8, 65536) catch return null;
     defer std.heap.page_allocator.free(css_buf);
     let css_len = collectDocCssInto(doc, dom_ctx.cookie_jar, css_buf);
     css_len = appendAdoptedCss(css_buf, css_len, dom_ctx.adopted_css);
     const full_css = css_buf[0..css_len];
     let vw: f32 = 1280.0;
-    let vh: f32 = 720.0;
     if (lt := dom_ctx.layout) {
         vw = lt.viewport_width;
-        vh = lt.viewport_height;
     }
-    let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return jsNewString(ctx, "");
+    let sheet_ptr = std.heap.c_allocator.create(StyleSheet) catch return null;
     defer std.heap.c_allocator.destroy(sheet_ptr);
     StyleSheet.parseInto(sheet_ptr, full_css, vw, false);
-    const styles = std.heap.page_allocator.alloc(ComputedStyle, count) catch return jsNewString(ctx, "");
-    defer std.heap.page_allocator.free(styles);
+    const styles = std.heap.page_allocator.alloc(ComputedStyle, count) catch return null;
     Cascade.computeStyles(doc, sheet_ptr, styles, 16.0);
     if (lt := dom_ctx.layout) {
-        lt.computeLayout(doc, styles) catch {};
         if (sheet_ptr.container_rule_count > 0) {
             let box_w = std.heap.page_allocator.alloc(f32, count) catch null;
             let box_h = std.heap.page_allocator.alloc(f32, count) catch null;
             defer if (box_w != null) std.heap.page_allocator.free(box_w.?);
             defer if (box_h != null) std.heap.page_allocator.free(box_h.?);
             if (box_w != null && box_h != null) {
-                let cq_pass: usize = 0;
-                while (cq_pass < 3) : (cq_pass += 1) {
-                    let bi: usize = 0;
-                    while (bi < count) : (bi += 1) {
-                        const br = lt.getBoundingClientRect(@as(u32, @intCast(bi)));
-                        box_w.?[bi] = br.width;
-                        box_h.?[bi] = br.height;
-                    }
-                    Cascade.computeStylesWithContainers(doc, sheet_ptr, styles, box_w.?, box_h.?, 16.0);
-                    lt.computeLayout(doc, styles) catch {};
+                let bi: usize = 0;
+                while (bi < count) : (bi += 1) {
+                    const br = lt.getBoundingClientRect(@as(u32, @intCast(bi)));
+                    box_w.?[bi] = br.width;
+                    box_h.?[bi] = br.height;
                 }
+                Cascade.computeStylesWithContainers(doc, sheet_ptr, styles, box_w.?, box_h.?, 16.0);
             }
         }
     }
+    if (old_styles := dom_ctx.cached_styles) {
+        std.heap.page_allocator.free(old_styles);
+    }
+    dom_ctx.cached_styles = styles;
+    return styles;
+}
+
+fn formatCssPxVal(out_buf: []u8, px_in: f32): []const u8 {
+    let px = px_in;
+    if (std.math.isNan(px) || std.math.isInf(px)) return "0px";
+    if (@abs(px) < 0.0005) px = 0.0;
+    const rounded = @round(px);
+    if (@abs(px - rounded) < 0.005) {
+        const iv = @as(i32, @intFromFloat(rounded));
+        return std.fmt.bufPrint(out_buf, "{d}px", .{iv}) catch "0px";
+    }
+    const s = std.fmt.bufPrint(out_buf, "{d:.2}", .{px}) catch return "0px";
+    let end = s.len;
+    while (end > 0 && s[end - 1] == '0') {
+        end -= 1;
+    }
+    if (end > 0 && s[end - 1] == '.') {
+        end -= 1;
+    }
+    if (end + 2 <= out_buf.len) {
+        out_buf[end] = 'p';
+        out_buf[end + 1] = 'x';
+        return out_buf[0 .. end + 2];
+    }
+    return "0px";
+}
+
+fn formatCssNumVal(out_buf: []u8, val_in: f32): []const u8 {
+    let v = val_in;
+    if (std.math.isNan(v) || std.math.isInf(v)) return "0";
+    if (@abs(v) < 0.00005) v = 0.0;
+    const rounded = @round(v);
+    if (@abs(v - rounded) < 0.0005) {
+        const iv = @as(i32, @intFromFloat(rounded));
+        return std.fmt.bufPrint(out_buf, "{d}", .{iv}) catch "0";
+    }
+    const s = std.fmt.bufPrint(out_buf, "{d:.4}", .{v}) catch return "0";
+    let end = s.len;
+    while (end > 0 && s[end - 1] == '0') {
+        end -= 1;
+    }
+    if (end > 0 && s[end - 1] == '.') {
+        end -= 1;
+    }
+    return s[0..end];
+}
+
+fn formatCssLengthOrAuto(out_buf: []u8, len: *const LengthPercentageOrAuto, parent_px: f32, font_px: f32, vw: f32, vh: f32): []const u8 {
+    if (len.is_auto) return "auto";
+    if (len.is_none) return "none";
+    if (len.intrinsic != IntrinsicSizeKeyword.None) {
+        if (len.intrinsic == IntrinsicSizeKeyword.MinContent) return "min-content";
+        if (len.intrinsic == IntrinsicSizeKeyword.MaxContent) return "max-content";
+        if (len.intrinsic == IntrinsicSizeKeyword.FitContent) return "fit-content";
+        if (len.intrinsic == IntrinsicSizeKeyword.Stretch) return "stretch";
+        if (len.intrinsic == IntrinsicSizeKeyword.Content) return "content";
+        return "auto";
+    }
+    if (!len.is_calc && len.length.unit == CssUnit.Percent) {
+        const pct: f32 = @floatCast(len.length.value);
+        const num_s = formatCssNumVal(out_buf, pct);
+        if (num_s.len + 1 <= out_buf.len) {
+            out_buf[num_s.len] = '%';
+            return out_buf[0 .. num_s.len + 1];
+        }
+        return "0%";
+    }
+    const px = len.resolvePx(parent_px, font_px, 16.0, vw, vh);
+    return formatCssPxVal(out_buf, px);
+}
+
+fn formatCssColorVal(out_buf: []u8, c: CssColor): []const u8 {
+    if (c.a == 255) {
+        return std.fmt.bufPrint(out_buf, "rgb({d}, {d}, {d})", .{ c.r, c.g, c.b }) catch "rgb(0, 0, 0)";
+    }
+    if (c.a == 0) {
+        return std.fmt.bufPrint(out_buf, "rgba({d}, {d}, {d}, 0)", .{ c.r, c.g, c.b }) catch "rgba(0, 0, 0, 0)";
+    }
+    const alpha: f32 = @as(f32, @floatFromInt(c.a)) / 255.0;
+    let a_buf: [24]u8 = undefined;
+    const a_str = formatCssNumVal(&a_buf, alpha);
+    return std.fmt.bufPrint(out_buf, "rgba({d}, {d}, {d}, {s})", .{ c.r, c.g, c.b, a_str }) catch "rgba(0, 0, 0, 0)";
+}
+
+fn formatDisplayVal(st: *const ComputedStyle): []const u8 {
+    if (st.display.is_keyword) {
+        if (st.display.keyword == DisplayKeyword.Contents) return "contents";
+        return "none";
+    }
+    if (st.display.pair.is_list_item) return "list-item";
+    const ins = st.display.pair.inside;
+    if (st.display.pair.outside == DisplayOutside.Inline) {
+        if (ins == DisplayInside.Flow) return "inline";
+        if (ins == DisplayInside.FlowRoot) return "inline-block";
+        if (ins == DisplayInside.Flex) return "inline-flex";
+        if (ins == DisplayInside.Grid) return "inline-grid";
+        if (ins == DisplayInside.Table) return "inline-table";
+        if (ins == DisplayInside.WebkitBox) return "-webkit-inline-box";
+    }
+    if (ins == DisplayInside.Flow) return "block";
+    if (ins == DisplayInside.FlowRoot) return "flow-root";
+    if (ins == DisplayInside.Flex) return "flex";
+    if (ins == DisplayInside.Grid) return "grid";
+    if (ins == DisplayInside.Table) return "table";
+    if (ins == DisplayInside.TableRowGroup) return "table-row-group";
+    if (ins == DisplayInside.TableHeaderGroup) return "table-header-group";
+    if (ins == DisplayInside.TableFooterGroup) return "table-footer-group";
+    if (ins == DisplayInside.TableRow) return "table-row";
+    if (ins == DisplayInside.TableCell) return "table-cell";
+    if (ins == DisplayInside.TableCaption) return "table-caption";
+    if (ins == DisplayInside.TableColumn) return "table-column";
+    if (ins == DisplayInside.TableColumnGroup) return "table-column-group";
+    if (ins == DisplayInside.WebkitBox) return "-webkit-box";
+    return "block";
+}
+
+fn formatOverflowVal(m: OverflowMode): []const u8 {
+    if (m == OverflowMode.Clip) return "clip";
+    if (m == OverflowMode.Hidden) return "hidden";
+    if (m == OverflowMode.Scroll) return "scroll";
+    if (m == OverflowMode.Auto) return "auto";
+    return "visible";
+}
+
+fn normalizePropToKebab(raw: []const u8, out_buf: []u8): []const u8 {
+    const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+    if (trimmed.len == 0) return "";
+    let out_len: usize = 0;
+    let i: usize = 0;
+    while (i < trimmed.len) : (i += 1) {
+        const ch = trimmed[i];
+        if (ch >= 'A' && ch <= 'Z') {
+            if (i > 0 && out_len < out_buf.len) {
+                out_buf[out_len] = '-';
+                out_len += 1;
+            }
+            if (out_len < out_buf.len) {
+                out_buf[out_len] = ch + 32;
+                out_len += 1;
+            }
+        } else {
+            if (out_len < out_buf.len) {
+                out_buf[out_len] = ch;
+                out_len += 1;
+            }
+        }
+    }
+    return out_buf[0..out_len];
+}
+
+@c fn js_get_computed_prop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsNull();
+    const opaque_ptr = JS_GetContextOpaque(ctx);
+    if (opaque_ptr == null) return jsNull();
+    const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(opaque_ptr.?)) };
+
+    let nid_i32: i32 = 0;
+    if (JS_ToInt32(ctx, &nid_i32, unsafe { argv[0] }) != 0 || nid_i32 <= 0) return jsNull();
+    const prop_slice = jsToSlice(ctx, unsafe { argv[1] });
+    defer if (prop_slice.len > 0) std.heap.page_allocator.free(prop_slice);
+    if (prop_slice.len == 0 || prop_slice.len > 60) return jsNull();
+    if (prop_slice.len >= 2 && prop_slice[0] == '-' && prop_slice[1] == '-') return jsNull();
+
+    const doc = dom_ctx.doc;
+    const nid_u = @as(usize, @intCast(nid_i32));
+    if (nid_u >= doc.nodes.items.len) return jsNull();
+
+    let prop_buf: [64]u8 = undefined;
+    const prop = normalizePropToKebab(prop_slice, &prop_buf);
+    if (prop.len == 0) return jsNull();
+
+    const styles_opt = ensureComputedStylesCached(dom_ctx);
+    if (styles_opt == null) return jsNull();
+    const styles = styles_opt.?;
+    if (nid_u >= styles.len) return jsNull();
 
     const st = &styles[nid_u];
+    let vw: f32 = 1280.0;
+    let vh: f32 = 720.0;
+    let has_box: bool = false;
+    let box_val = LayoutBox{};
+    if (lt := dom_ctx.layout) {
+        vw = lt.viewport_width;
+        vh = lt.viewport_height;
+        if (nid_u < lt.boxes.items.len && !lt.boxes.items[nid_u].no_box) {
+            has_box = true;
+            box_val = lt.boxes.items[nid_u];
+        }
+    }
+
     let out_buf: [128]u8 = undefined;
-    if (std.ascii.eqlIgnoreCase(prop_slice, "container-type") || std.ascii.eqlIgnoreCase(prop_slice, "containerType")) {
+
+    // Layout & positioning
+    if (std.mem.eql(u8, prop, "display")) {
+        return jsNewString(ctx, formatDisplayVal(st));
+    }
+    if (std.mem.eql(u8, prop, "position")) {
+        if (st.position == CssPosition.Relative) return jsNewString(ctx, "relative");
+        if (st.position == CssPosition.Absolute) return jsNewString(ctx, "absolute");
+        if (st.position == CssPosition.Fixed) return jsNewString(ctx, "fixed");
+        if (st.position == CssPosition.Sticky) return jsNewString(ctx, "sticky");
+        return jsNewString(ctx, "static");
+    }
+    if (std.mem.eql(u8, prop, "box-sizing")) {
+        if (st.box_sizing == BoxSizing.BorderBox) return jsNewString(ctx, "border-box");
+        return jsNewString(ctx, "content-box");
+    }
+    if (std.mem.eql(u8, prop, "visibility")) {
+        if (st.visibility == Visibility.Hidden) return jsNewString(ctx, "hidden");
+        if (st.visibility == Visibility.Collapse) return jsNewString(ctx, "collapse");
+        return jsNewString(ctx, "visible");
+    }
+    if (std.mem.eql(u8, prop, "overflow-x")) {
+        return jsNewString(ctx, formatOverflowVal(st.overflow_x));
+    }
+    if (std.mem.eql(u8, prop, "overflow-y")) {
+        return jsNewString(ctx, formatOverflowVal(st.overflow_y));
+    }
+    if (std.mem.eql(u8, prop, "z-index")) {
+        if (!st.has_z_index) return jsNewString(ctx, "auto");
+        const s = std.fmt.bufPrint(&out_buf, "{d}", .{st.z_index}) catch return jsNull();
+        return jsNewString(ctx, s);
+    }
+    if (std.mem.eql(u8, prop, "float")) {
+        if (st.float_mode == FloatMode.Left) return jsNewString(ctx, "left");
+        if (st.float_mode == FloatMode.Right) return jsNewString(ctx, "right");
+        return jsNewString(ctx, "none");
+    }
+    if (std.mem.eql(u8, prop, "clear")) {
+        if (st.clear_mode == ClearMode.Left) return jsNewString(ctx, "left");
+        if (st.clear_mode == ClearMode.Right) return jsNewString(ctx, "right");
+        if (st.clear_mode == ClearMode.Both) return jsNewString(ctx, "both");
+        return jsNewString(ctx, "none");
+    }
+
+    // Box dimensions
+    if (std.mem.eql(u8, prop, "width")) {
+        if (has_box) {
+            const w = if (st.box_sizing == BoxSizing.BorderBox) box_val.rect.width else box_val.content_width;
+            return jsNewString(ctx, formatCssPxVal(&out_buf, w));
+        }
+        return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.width, vw, st.font_size_px, vw, vh));
+    }
+    if (std.mem.eql(u8, prop, "height")) {
+        if (has_box) {
+            const h = if (st.box_sizing == BoxSizing.BorderBox) box_val.rect.height else box_val.content_height;
+            return jsNewString(ctx, formatCssPxVal(&out_buf, h));
+        }
+        return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.height, vh, st.font_size_px, vw, vh));
+    }
+    if (std.mem.eql(u8, prop, "min-width")) {
+        return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.min_width, vw, st.font_size_px, vw, vh));
+    }
+    if (std.mem.eql(u8, prop, "max-width")) {
+        return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.max_width, vw, st.font_size_px, vw, vh));
+    }
+    if (std.mem.eql(u8, prop, "min-height")) {
+        return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.min_height, vh, st.font_size_px, vw, vh));
+    }
+    if (std.mem.eql(u8, prop, "max-height")) {
+        return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.max_height, vh, st.font_size_px, vw, vh));
+    }
+
+    // Margins
+    if (std.mem.eql(u8, prop, "margin-top")) {
+        if (has_box) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.margin_top));
+        return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.margin_top, vw, st.font_size_px, vw, vh));
+    }
+    if (std.mem.eql(u8, prop, "margin-right")) {
+        if (has_box) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.margin_right));
+        return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.margin_right, vw, st.font_size_px, vw, vh));
+    }
+    if (std.mem.eql(u8, prop, "margin-bottom")) {
+        if (has_box) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.margin_bottom));
+        return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.margin_bottom, vw, st.font_size_px, vw, vh));
+    }
+    if (std.mem.eql(u8, prop, "margin-left")) {
+        if (has_box) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.margin_left));
+        return jsNewString(ctx, formatCssLengthOrAuto(&out_buf, &st.margin_left, vw, st.font_size_px, vw, vh));
+    }
+
+    // Paddings
+    if (std.mem.eql(u8, prop, "padding-top")) {
+        if (has_box) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.padding_top));
+        const px = st.padding_top.resolvePx(vw, st.font_size_px, 16.0, vw, vh);
+        return jsNewString(ctx, formatCssPxVal(&out_buf, px));
+    }
+    if (std.mem.eql(u8, prop, "padding-right")) {
+        if (has_box) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.padding_right));
+        const px = st.padding_right.resolvePx(vw, st.font_size_px, 16.0, vw, vh);
+        return jsNewString(ctx, formatCssPxVal(&out_buf, px));
+    }
+    if (std.mem.eql(u8, prop, "padding-bottom")) {
+        if (has_box) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.padding_bottom));
+        const px = st.padding_bottom.resolvePx(vw, st.font_size_px, 16.0, vw, vh);
+        return jsNewString(ctx, formatCssPxVal(&out_buf, px));
+    }
+    if (std.mem.eql(u8, prop, "padding-left")) {
+        if (has_box) return jsNewString(ctx, formatCssPxVal(&out_buf, box_val.padding_left));
+        const px = st.padding_left.resolvePx(vw, st.font_size_px, 16.0, vw, vh);
+        return jsNewString(ctx, formatCssPxVal(&out_buf, px));
+    }
+
+    // Border widths
+    if (std.mem.eql(u8, prop, "border-top-width")) {
+        const bw = if (has_box) box_val.border_top else st.border_top_width;
+        return jsNewString(ctx, formatCssPxVal(&out_buf, bw));
+    }
+    if (std.mem.eql(u8, prop, "border-right-width")) {
+        const bw = if (has_box) box_val.border_right else st.border_right_width;
+        return jsNewString(ctx, formatCssPxVal(&out_buf, bw));
+    }
+    if (std.mem.eql(u8, prop, "border-bottom-width")) {
+        const bw = if (has_box) box_val.border_bottom else st.border_bottom_width;
+        return jsNewString(ctx, formatCssPxVal(&out_buf, bw));
+    }
+    if (std.mem.eql(u8, prop, "border-left-width")) {
+        const bw = if (has_box) box_val.border_left else st.border_left_width;
+        return jsNewString(ctx, formatCssPxVal(&out_buf, bw));
+    }
+
+    // Flexbox
+    if (std.mem.eql(u8, prop, "flex-direction")) {
+        if (st.flex_direction == FlexDirection.RowReverse) return jsNewString(ctx, "row-reverse");
+        if (st.flex_direction == FlexDirection.Column) return jsNewString(ctx, "column");
+        if (st.flex_direction == FlexDirection.ColumnReverse) return jsNewString(ctx, "column-reverse");
+        return jsNewString(ctx, "row");
+    }
+    if (std.mem.eql(u8, prop, "flex-wrap")) {
+        if (st.flex_wrap == FlexWrap.Wrap) return jsNewString(ctx, "wrap");
+        if (st.flex_wrap == FlexWrap.WrapReverse) return jsNewString(ctx, "wrap-reverse");
+        return jsNewString(ctx, "nowrap");
+    }
+    if (std.mem.eql(u8, prop, "justify-content")) {
+        if (st.weights[PROP_JUSTIFY_CONTENT] == 0) return jsNewString(ctx, "normal");
+        if (st.justify_content == JustifyContent.FlexEnd) return jsNewString(ctx, "flex-end");
+        if (st.justify_content == JustifyContent.Start) return jsNewString(ctx, "start");
+        if (st.justify_content == JustifyContent.End) return jsNewString(ctx, "end");
+        if (st.justify_content == JustifyContent.Left) return jsNewString(ctx, "left");
+        if (st.justify_content == JustifyContent.Right) return jsNewString(ctx, "right");
+        if (st.justify_content == JustifyContent.Center) return jsNewString(ctx, "center");
+        if (st.justify_content == JustifyContent.SpaceBetween) return jsNewString(ctx, "space-between");
+        if (st.justify_content == JustifyContent.SpaceAround) return jsNewString(ctx, "space-around");
+        if (st.justify_content == JustifyContent.SpaceEvenly) return jsNewString(ctx, "space-evenly");
+        return jsNewString(ctx, "flex-start");
+    }
+    if (std.mem.eql(u8, prop, "align-items")) {
+        if (st.weights[PROP_ALIGN_ITEMS] == 0) return jsNewString(ctx, "normal");
+        if (st.align_items == AlignItems.FlexStart) return jsNewString(ctx, "flex-start");
+        if (st.align_items == AlignItems.FlexEnd) return jsNewString(ctx, "flex-end");
+        if (st.align_items == AlignItems.Center) return jsNewString(ctx, "center");
+        if (st.align_items == AlignItems.Baseline) return jsNewString(ctx, "baseline");
+        return jsNewString(ctx, "stretch");
+    }
+    if (std.mem.eql(u8, prop, "align-self")) {
+        if (st.align_self == AlignSelf.Stretch) return jsNewString(ctx, "stretch");
+        if (st.align_self == AlignSelf.FlexStart) return jsNewString(ctx, "flex-start");
+        if (st.align_self == AlignSelf.FlexEnd) return jsNewString(ctx, "flex-end");
+        if (st.align_self == AlignSelf.Start) return jsNewString(ctx, "start");
+        if (st.align_self == AlignSelf.End) return jsNewString(ctx, "end");
+        if (st.align_self == AlignSelf.SelfStart) return jsNewString(ctx, "self-start");
+        if (st.align_self == AlignSelf.SelfEnd) return jsNewString(ctx, "self-end");
+        if (st.align_self == AlignSelf.Center) return jsNewString(ctx, "center");
+        return jsNewString(ctx, "auto");
+    }
+    if (std.mem.eql(u8, prop, "flex-grow")) {
+        return jsNewString(ctx, formatCssNumVal(&out_buf, st.flex_grow));
+    }
+    if (std.mem.eql(u8, prop, "flex-shrink")) {
+        return jsNewString(ctx, formatCssNumVal(&out_buf, st.flex_shrink));
+    }
+
+    // Typography, writing mode, visual & table
+    if (std.mem.eql(u8, prop, "font-size")) {
+        return jsNewString(ctx, formatCssPxVal(&out_buf, st.font_size_px));
+    }
+    if (std.mem.eql(u8, prop, "font-weight")) {
+        return jsNewString(ctx, formatCssNumVal(&out_buf, st.font_weight));
+    }
+    if (std.mem.eql(u8, prop, "line-height")) {
+        if (!st.has_line_height) return jsNewString(ctx, "normal");
+        return jsNewString(ctx, formatCssPxVal(&out_buf, st.resolvedLineHeight()));
+    }
+    if (std.mem.eql(u8, prop, "white-space")) {
+        if (st.white_space == WhiteSpace.NoWrap) return jsNewString(ctx, "nowrap");
+        if (st.white_space == WhiteSpace.Pre) return jsNewString(ctx, "pre");
+        if (st.white_space == WhiteSpace.PreWrap) return jsNewString(ctx, "pre-wrap");
+        if (st.white_space == WhiteSpace.PreLine) return jsNewString(ctx, "pre-line");
+        if (st.white_space == WhiteSpace.BreakSpaces) return jsNewString(ctx, "break-spaces");
+        return jsNewString(ctx, "normal");
+    }
+    if (std.mem.eql(u8, prop, "direction")) {
+        if (st.direction == Direction.Rtl) return jsNewString(ctx, "rtl");
+        return jsNewString(ctx, "ltr");
+    }
+    if (std.mem.eql(u8, prop, "writing-mode")) {
+        if (st.writing_mode == WritingMode.VerticalRl) return jsNewString(ctx, "vertical-rl");
+        if (st.writing_mode == WritingMode.VerticalLr) return jsNewString(ctx, "vertical-lr");
+        if (st.writing_mode == WritingMode.SidewaysRl) return jsNewString(ctx, "sideways-rl");
+        if (st.writing_mode == WritingMode.SidewaysLr) return jsNewString(ctx, "sideways-lr");
+        return jsNewString(ctx, "horizontal-tb");
+    }
+    if (std.mem.eql(u8, prop, "opacity")) {
+        return jsNewString(ctx, formatCssNumVal(&out_buf, st.opacity));
+    }
+    if (std.mem.eql(u8, prop, "pointer-events")) {
+        return jsNewString(ctx, if (st.pointer_events_none) "none" else "auto");
+    }
+    if (std.mem.eql(u8, prop, "table-layout")) {
+        if (st.table_layout == TableLayout.Fixed) return jsNewString(ctx, "fixed");
+        return jsNewString(ctx, "auto");
+    }
+    if (std.mem.eql(u8, prop, "border-collapse")) {
+        if (st.border_collapse == BorderCollapse.Collapse) return jsNewString(ctx, "collapse");
+        return jsNewString(ctx, "separate");
+    }
+
+    // Container queries & colors (preserved from prior native impl)
+    if (std.mem.eql(u8, prop, "container-type")) {
         return jsNewString(ctx, st.containerTypeStr());
     }
-    if (std.ascii.eqlIgnoreCase(prop_slice, "container-name") || std.ascii.eqlIgnoreCase(prop_slice, "containerName")) {
+    if (std.mem.eql(u8, prop, "container-name")) {
         const cn = st.container_name_buf[0..st.container_name_len];
         return jsNewString(ctx, if (cn.len > 0) cn else "none");
     }
-    if (std.ascii.eqlIgnoreCase(prop_slice, "padding-left") || std.ascii.eqlIgnoreCase(prop_slice, "paddingLeft")) {
-        const px = st.padding_left.resolvePx(vw, st.font_size_px, 16.0, vw, vh);
-        const s = std.fmt.bufPrint(&out_buf, "{d}px", .{@as(i32, @intFromFloat(@round(px)))}) catch return jsNewString(ctx, "");
-        return jsNewString(ctx, s);
+    if (std.mem.eql(u8, prop, "color")) {
+        return jsNewString(ctx, formatCssColorVal(&out_buf, st.color));
     }
-    if (std.ascii.eqlIgnoreCase(prop_slice, "padding-right") || std.ascii.eqlIgnoreCase(prop_slice, "paddingRight")) {
-        const px = st.padding_right.resolvePx(vw, st.font_size_px, 16.0, vw, vh);
-        const s = std.fmt.bufPrint(&out_buf, "{d}px", .{@as(i32, @intFromFloat(@round(px)))}) catch return jsNewString(ctx, "");
-        return jsNewString(ctx, s);
+    if (std.mem.eql(u8, prop, "background-color")) {
+        return jsNewString(ctx, formatCssColorVal(&out_buf, st.background_color));
     }
-    if (std.ascii.eqlIgnoreCase(prop_slice, "padding-top") || std.ascii.eqlIgnoreCase(prop_slice, "paddingTop")) {
-        const px = st.padding_top.resolvePx(vh, st.font_size_px, 16.0, vw, vh);
-        const s = std.fmt.bufPrint(&out_buf, "{d}px", .{@as(i32, @intFromFloat(@round(px)))}) catch return jsNewString(ctx, "");
-        return jsNewString(ctx, s);
-    }
-    if (std.ascii.eqlIgnoreCase(prop_slice, "padding-bottom") || std.ascii.eqlIgnoreCase(prop_slice, "paddingBottom")) {
-        const px = st.padding_bottom.resolvePx(vh, st.font_size_px, 16.0, vw, vh);
-        const s = std.fmt.bufPrint(&out_buf, "{d}px", .{@as(i32, @intFromFloat(@round(px)))}) catch return jsNewString(ctx, "");
-        return jsNewString(ctx, s);
-    }
-    if (std.ascii.eqlIgnoreCase(prop_slice, "color")) {
-        const c = st.color;
-        const s = std.fmt.bufPrint(&out_buf, "rgb({d}, {d}, {d})", .{ c.r, c.g, c.b }) catch return jsNewString(ctx, "");
-        return jsNewString(ctx, s);
-    }
-    if (std.ascii.eqlIgnoreCase(prop_slice, "background-color") || std.ascii.eqlIgnoreCase(prop_slice, "backgroundColor")) {
-        const c = st.background_color;
-        const s = if (c.a == 255)
-            (std.fmt.bufPrint(&out_buf, "rgb({d}, {d}, {d})", .{ c.r, c.g, c.b }) catch return jsNewString(ctx, ""))
-        else
-            (std.fmt.bufPrint(&out_buf, "rgba({d}, {d}, {d}, {d})", .{ c.r, c.g, c.b, c.a }) catch return jsNewString(ctx, ""));
-        return jsNewString(ctx, s);
-    }
-    return jsNewString(ctx, "");
+
+    return jsNull();
 }
 
 @c fn js_get_layout_box(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

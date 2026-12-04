@@ -524,3 +524,9 @@
 
 - **显式目标类型绑定 `@floatCast`**：在函数实参或数组字面量中直接写 `@floatCast(x)` 或 `@as(f32, @floatCast(x))` 易触发 Zig `ast-check` 报错 `@floatCast must have a known result type`；统一先绑定 `const v: f64 = @floatCast(x);` 或 `const v: f32 = @floatCast(x);` 再传参/入数组，一次过编。
 - **子智能体大模块交付前置 3 项借用检查**：向并行子智能体下发 `>1,500` 行新模块时，在 Prompt 明确要求：① 需就地修改的元素指针一律用 `let p = *arr.items[i];`（严禁 `const p = &arr.items[i];`）；② 需修改副本时构造新结构体字面量（严禁 `let out = _;` 后改字段）；③ 函数内会写入元素的切片形参统一声明为 `s: *[]T`（严禁 `s: []T`）。
+
+### 11.40 3小时自进化固化：零 CDP 进程内 WPT 直跑优先、同名枚举 `switch` 避撞与 `impl Trait` 适配器模式 (2026-12-04 第19轮自进化)
+
+- **WPT 布局/DOM A/B 回归强制优先使用零 CDP 纯 CP 直跑器 (`test/wpt/wpt_native_cli.cp`)**：严禁先用 CDP WebSocket (`wpt_runner`) 或 Node + `wpt serve` (`wpt-batched.mjs`) 跑常规布局/DOM/Reftest 回归（耗时长、受 `/health` 与进程拉起拖累）；统一优先使用 `WPT_FILTER=... WPT_THREADS=16 cap run test/wpt/wpt_native_cli.cp`（进程内多线程直连 `WptNativeRunner`，已支持 Testharness + `800×600` 原生 RGBA Reftest 像素比对，78 文件仅需 16.8s），仅当测 HTTP 响应头或 CDP 协议本身时才使用 `wpt-batched.mjs`。
+- **跨模块同名枚举禁止裸 `switch`**：`cpc` 按非限定枚举名检查 `switch` 穷尽性，当 `cascade.cp` 与 `cap:css`/`taffy` 存在同名枚举（如 `BoxSizing`, `DisplayKeyword`, `DisplayInside`, `Visibility`, `WhiteSpace`, `FlexDirection`, `FlexWrap`, `JustifyContent`, `AlignItems`, `AlignSelf`, `ListStylePosition`）时，在桥接文件内改用显式 `if (v == EnumType.Variant)` 链，彻底避免多轮全量重编失败。
+- **同文件 `impl Trait` 挂载到轻量适配器结构体**：若 `pub struct Foo` 已有同名 `pub` 方法，同文件再写 `impl Trait for Foo` 会导致生成 Zig 方法失去 `pub` 可见性或自递归；统一新增 `pub struct FooAdapter { inner: *const Foo }` 并 `impl Trait for FooAdapter`，保证原结构体公开 API 与 Trait 契约双完备。

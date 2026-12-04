@@ -5,8 +5,9 @@
 
 import { Document, NodeId, NodeType, NULL_NODE } from "../dom/dom.cp";
 import { getHostMilliTimestamp } from "./host_clock.cp";
-import { ComputedStyle } from "../css/cascade.cp";
-import { LayoutTree } from "../layout/layout.cp";
+import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
+import { LayoutTree, Rect } from "../layout/layout.cp";
+import { ScreenshotOptions, renderDocumentToRgba } from "../render/painter.cp";
 import {
     JsRuntime,
     JsContext,
@@ -240,6 +241,398 @@ pub struct WptBatchSummary {
     elapsed_ms: u64 = 0;
 }
 
+pub enum WptReftestKind {
+    none,
+    match,
+    mismatch,
+}
+
+pub struct WptReftestMeta {
+    kind: WptReftestKind = .none;
+    ref_href: []const u8 = "";
+    fuzzy_max_diff: u32 = 0;
+    fuzzy_total_pixels: u64 = 0;
+}
+
+pub struct WptPixelDiff {
+    diff_pixels: u64 = 0;
+    max_channel_delta: u32 = 0;
+}
+
+fn wptIsSpace(c: u8): bool {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0x0c;
+}
+
+fn wptIsNameChar(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == ':';
+}
+
+fn wptParseFuzzyUpper(raw: []const u8): u64 {
+    const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (s.len == 0) return 0;
+    if (dash := std.mem.lastIndexOfScalar(u8, s, '-')) {
+        const rhs = std.mem.trim(u8, s[dash + 1 ..], " \t\r\n");
+        return std.fmt.parseInt(u64, rhs, 10) catch 0;
+    }
+    return std.fmt.parseInt(u64, s, 10) catch 0;
+}
+
+fn wptParseFuzzyContent(raw_content: []const u8, meta: *WptReftestMeta) {
+    let content = std.mem.trim(u8, raw_content, " \t\r\n");
+    if (content.len == 0) return;
+
+    // Optional reference filename prefix before ':' (e.g. "ref.html:maxDifference=0-1;totalPixels=0-10")
+    if (colon := std.mem.indexOfScalar(u8, content, ':')) {
+        const before = content[0..colon];
+        if (std.mem.indexOfScalar(u8, before, ';') == null && std.mem.indexOfScalar(u8, before, '=') == null) {
+            content = std.mem.trim(u8, content[colon + 1 ..], " \t\r\n");
+        }
+    }
+
+    let part_idx: usize = 0;
+    let it = std.mem.splitScalar(u8, content, ';');
+    while (part := it.next()) {
+        const trimmed = std.mem.trim(u8, part, " \t\r\n");
+        if (trimmed.len == 0) continue;
+        if (eq := std.mem.indexOfScalar(u8, trimmed, '=')) {
+            const key = std.mem.trim(u8, trimmed[0..eq], " \t\r\n");
+            const val = std.mem.trim(u8, trimmed[eq + 1 ..], " \t\r\n");
+            const upper = wptParseFuzzyUpper(val);
+            if (std.ascii.eqlIgnoreCase(key, "maxDifference")) {
+                meta.fuzzy_max_diff = @as(u32, @intCast(@min(upper, @as(u64, 255))));
+            } else if (std.ascii.eqlIgnoreCase(key, "totalPixels")) {
+                meta.fuzzy_total_pixels = upper;
+            }
+        } else {
+            const upper = wptParseFuzzyUpper(trimmed);
+            if (part_idx == 0) {
+                meta.fuzzy_max_diff = @as(u32, @intCast(@min(upper, @as(u64, 255))));
+            } else if (part_idx == 1) {
+                meta.fuzzy_total_pixels = upper;
+            }
+        }
+        part_idx += 1;
+    }
+}
+
+fn wptExtractAttrFromTag(tag_body: []const u8, attr_name: []const u8): []const u8 {
+    let i: usize = 0;
+    while (i < tag_body.len) {
+        while (i < tag_body.len && (wptIsSpace(tag_body[i]) || tag_body[i] == '/')) : (i += 1) {}
+        if (i >= tag_body.len) break;
+
+        const name_start = i;
+        while (i < tag_body.len && !wptIsSpace(tag_body[i]) && tag_body[i] != '=' && tag_body[i] != '/' && tag_body[i] != '>') : (i += 1) {}
+        const cur_name = tag_body[name_start..i];
+
+        while (i < tag_body.len && wptIsSpace(tag_body[i])) : (i += 1) {}
+
+        let val: []const u8 = "";
+        if (i < tag_body.len && tag_body[i] == '=') {
+            i += 1;
+            while (i < tag_body.len && wptIsSpace(tag_body[i])) : (i += 1) {}
+            if (i < tag_body.len && (tag_body[i] == '"' || tag_body[i] == '\'')) {
+                const quote = tag_body[i];
+                i += 1;
+                const val_start = i;
+                while (i < tag_body.len && tag_body[i] != quote) : (i += 1) {}
+                val = tag_body[val_start..i];
+                if (i < tag_body.len && tag_body[i] == quote) i += 1;
+            } else {
+                const val_start = i;
+                while (i < tag_body.len && !wptIsSpace(tag_body[i]) && tag_body[i] != '>') : (i += 1) {}
+                val = tag_body[val_start..i];
+                if (val.len > 0 && val[val.len - 1] == '/') {
+                    val = val[0 .. val.len - 1];
+                }
+            }
+        }
+
+        if (std.ascii.eqlIgnoreCase(cur_name, attr_name)) {
+            return std.mem.trim(u8, val, " \t\r\n");
+        }
+    }
+    return "";
+}
+
+pub fn parseWptReftestMeta(html: []const u8): WptReftestMeta {
+    let meta = WptReftestMeta{};
+    let pos: usize = 0;
+    while (pos < html.len) {
+        const lt_rel = std.mem.indexOfScalar(u8, html[pos..], '<') ?? break;
+        pos += lt_rel;
+
+        // Skip HTML comments <!-- ... -->
+        if (pos + 4 <= html.len && std.mem.eql(u8, html[pos .. pos + 4], "<!--")) {
+            if (end_rel := std.mem.indexOf(u8, html[pos + 4 ..], "-->")) {
+                pos = pos + 4 + end_rel + 3;
+                continue;
+            }
+            break;
+        }
+
+        let i = pos + 1;
+        if (i >= html.len) break;
+
+        let is_closing = false;
+        if (html[i] == '/') {
+            is_closing = true;
+            i += 1;
+        }
+
+        const tag_start = i;
+        while (i < html.len && wptIsNameChar(html[i])) : (i += 1) {}
+        const tag_name = html[tag_start..i];
+
+        // Find matching '>' respecting quoted attributes
+        let end_idx = i;
+        let quote: u8 = 0;
+        while (end_idx < html.len) : (end_idx += 1) {
+            const ch = html[end_idx];
+            if (quote != 0) {
+                if (ch == quote) quote = 0;
+            } else {
+                if (ch == '"' || ch == '\'') {
+                    quote = ch;
+                } else if (ch == '>') {
+                    break;
+                }
+            }
+        }
+        if (end_idx >= html.len) break;
+
+        if (is_closing) {
+            if (std.ascii.eqlIgnoreCase(tag_name, "head")) break;
+        } else {
+            if (std.ascii.eqlIgnoreCase(tag_name, "body")) break;
+
+            const tag_body = html[i..end_idx];
+            if (std.ascii.eqlIgnoreCase(tag_name, "link")) {
+                if (meta.kind == .none) {
+                    const rel = wptExtractAttrFromTag(tag_body, "rel");
+                    const href = wptExtractAttrFromTag(tag_body, "href");
+                    if (href.len > 0) {
+                        if (std.ascii.eqlIgnoreCase(rel, "match")) {
+                            meta.kind = .match;
+                            meta.ref_href = href;
+                        } else if (std.ascii.eqlIgnoreCase(rel, "mismatch")) {
+                            meta.kind = .mismatch;
+                            meta.ref_href = href;
+                        }
+                    }
+                }
+            } else if (std.ascii.eqlIgnoreCase(tag_name, "meta")) {
+                const mname = wptExtractAttrFromTag(tag_body, "name");
+                if (std.ascii.eqlIgnoreCase(mname, "fuzzy")) {
+                    const content = wptExtractAttrFromTag(tag_body, "content");
+                    wptParseFuzzyContent(content, &meta);
+                }
+            }
+        }
+
+        pos = end_idx + 1;
+    }
+    return meta;
+}
+
+pub fn wptResolveRelPath(allocator: std.mem.Allocator, rel_test: []const u8, href_raw: []const u8): ([]u8)! {
+    // Strip query string or fragment if present
+    let href = href_raw;
+    if (q := std.mem.indexOfScalar(u8, href, '?')) {
+        href = href[0..q];
+    }
+    if (h := std.mem.indexOfScalar(u8, href, '#')) {
+        href = href[0..h];
+    }
+
+    let segs = std.ArrayListUnmanaged([]const u8).empty;
+    defer segs.deinit(allocator);
+
+    if (!(href.len > 0 && href[0] == '/')) {
+        const base_dir = wptDirname(rel_test);
+        let base_it = std.mem.splitScalar(u8, base_dir, '/');
+        while (seg := base_it.next()) {
+            if (seg.len == 0 || std.mem.eql(u8, seg, ".")) continue;
+            if (std.mem.eql(u8, seg, "..")) {
+                if (segs.items.len > 0) segs.items.len -= 1;
+            } else {
+                segs.append(allocator, seg)?;
+            }
+        }
+    }
+
+    let href_it = std.mem.splitScalar(u8, href, '/');
+    while (seg := href_it.next()) {
+        if (seg.len == 0 || std.mem.eql(u8, seg, ".")) continue;
+        if (std.mem.eql(u8, seg, "..")) {
+            if (segs.items.len > 0) segs.items.len -= 1;
+        } else {
+            segs.append(allocator, seg)?;
+        }
+    }
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    errdefer out.deinit(allocator);
+    let idx: usize = 0;
+    while (idx < segs.items.len) : (idx += 1) {
+        if (idx > 0) out.append(allocator, '/')?;
+        out.appendSlice(allocator, segs.items[idx])?;
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+pub fn compareRgbaBuffers(a: []const u8, b: []const u8): WptPixelDiff {
+    let res = WptPixelDiff{};
+    const min_len = @min(a.len, b.len);
+    const max_len = @max(a.len, b.len);
+    const num_pixels = min_len / 4;
+
+    let p: usize = 0;
+    while (p < num_pixels) : (p += 1) {
+        const off = p * 4;
+        const dr = if (a[off] >= b[off]) @as(u32, a[off] - b[off]) else @as(u32, b[off] - a[off]);
+        const dg = if (a[off + 1] >= b[off + 1]) @as(u32, a[off + 1] - b[off + 1]) else @as(u32, b[off + 1] - a[off + 1]);
+        const db = if (a[off + 2] >= b[off + 2]) @as(u32, a[off + 2] - b[off + 2]) else @as(u32, b[off + 2] - a[off + 2]);
+        const da = if (a[off + 3] >= b[off + 3]) @as(u32, a[off + 3] - b[off + 3]) else @as(u32, b[off + 3] - a[off + 3]);
+        const pixel_max = @max(@max(dr, dg), @max(db, da));
+        if (pixel_max > 0) {
+            res.diff_pixels += 1;
+            if (pixel_max > res.max_channel_delta) {
+                res.max_channel_delta = pixel_max;
+            }
+        }
+    }
+    if (max_len > min_len) {
+        const extra_pixels = @as(u64, (max_len - min_len + 3) / 4);
+        res.diff_pixels += extra_pixels;
+        res.max_channel_delta = 255;
+    }
+    return res;
+}
+
+fn wptCollectCssFromDoc(
+    doc: *const Document,
+    allocator: std.mem.Allocator,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+    out_css: *std.ArrayListUnmanaged(u8),
+)! {
+    const total = doc.nodeCount();
+    if (total <= 1) return;
+
+    let stack = std.ArrayListUnmanaged(NodeId).empty;
+    defer stack.deinit(allocator);
+    stack.append(allocator, 1)?;
+
+    while (stack.items.len > 0) {
+        const nid = stack.items[stack.items.len - 1];
+        stack.items.len -= 1;
+
+        if (nid == NULL_NODE || @as(usize, nid) >= total) continue;
+        const node = &doc.nodes.items[@as(usize, nid)];
+
+        if (node.node_type == NodeType.Element) {
+            if (std.ascii.eqlIgnoreCase(node.tag_name, "style")) {
+                if (node.text_content.len > 0) {
+                    out_css.appendSlice(allocator, node.text_content)?;
+                    out_css.append(allocator, '\n')?;
+                }
+                let child = node.first_child;
+                while (child != NULL_NODE && @as(usize, child) < total) {
+                    const cn = &doc.nodes.items[@as(usize, child)];
+                    if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
+                        out_css.appendSlice(allocator, cn.text_content)?;
+                    }
+                    child = cn.next_sibling;
+                }
+                out_css.append(allocator, '\n')?;
+                continue;
+            } else if (std.ascii.eqlIgnoreCase(node.tag_name, "link") && wpt_root.len > 0) {
+                if (rel_attr := doc.getAttribute(nid, "rel")) {
+                    if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, rel_attr, " \t\r\n"), "stylesheet")) {
+                        if (href_attr := doc.getAttribute(nid, "href")) {
+                            const href_trimmed = std.mem.trim(u8, href_attr, " \t\r\n");
+                            if (href_trimmed.len > 0) {
+                                const rel_css = wptResolveRelPath(allocator, rel_path, href_trimmed) catch null;
+                                if (rc := rel_css) {
+                                    defer allocator.free(rc);
+                                    const full_css_path = wptJoinPath(allocator, wpt_root, rc) catch null;
+                                    if (fp := full_css_path) {
+                                        defer allocator.free(fp);
+                                        const css_bytes = wptReadFileAlloc(allocator, fp) catch null;
+                                        if (cb := css_bytes) {
+                                            defer allocator.free(cb);
+                                            out_css.appendSlice(allocator, cb)?;
+                                            out_css.append(allocator, '\n')?;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let child = node.last_child;
+        while (child != NULL_NODE && @as(usize, child) < total) {
+            stack.append(allocator, child)?;
+            child = doc.nodes.items[@as(usize, child)].prev_sibling;
+        }
+    }
+}
+
+fn wptRenderHtmlToRgba(
+    allocator: std.mem.Allocator,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+    html: []const u8,
+    vw: f32,
+    vh: f32,
+): ([]u8)! {
+    let doc = Document.init(allocator)?;
+    defer doc.deinit();
+    doc.parseHtml(html)?;
+
+    let css_buf = std.ArrayListUnmanaged(u8).empty;
+    defer css_buf.deinit(allocator);
+    wptCollectCssFromDoc(&doc, allocator, wpt_root, rel_path, &css_buf)?;
+
+    let sheet_ptr = allocator.create(StyleSheet)?;
+    defer allocator.destroy(sheet_ptr);
+    StyleSheet.parseInto(sheet_ptr, css_buf.items, vw, false);
+
+    const node_count = doc.nodeCount();
+    const alloc_count = @max(node_count, @as(usize, 1));
+    let styles = allocator.alloc(ComputedStyle, alloc_count)?;
+    defer allocator.free(styles);
+    if (node_count > 0) {
+        Cascade.computeStyles(&doc, sheet_ptr, styles[0..node_count], 16.0);
+    }
+
+    let layout = LayoutTree.init(allocator, vw, vh)?;
+    defer layout.deinit();
+    if (node_count > 0) {
+        layout.computeLayout(&doc, styles[0..node_count]) catch {};
+    }
+
+    let rects = allocator.alloc(Rect, alloc_count)?;
+    defer allocator.free(rects);
+    let nid: usize = 0;
+    while (nid < node_count) : (nid += 1) {
+        rects[nid] = layout.getBoundingClientRect(@as(u32, @intCast(nid)));
+    }
+
+    const vw_u32 = @as(u32, @intFromFloat(vw));
+    const vh_u32 = @as(u32, @intFromFloat(vh));
+    const opts = ScreenshotOptions{
+        viewport_w: vw_u32,
+        viewport_h: vh_u32,
+        compress_level: 1,
+    };
+    return renderDocumentToRgba(allocator, &doc, styles[0..node_count], rects[0..node_count], opts);
+}
+
 struct WptWorkerArg {
     wpt_root: []const u8 = "";
     rel_paths: []const []const u8 = [];
@@ -423,7 +816,139 @@ pub struct WptNativeRunner {
         defer allocator.free(full_path);
         const html = wptReadFileAlloc(allocator, full_path)?;
         defer allocator.free(html);
+        const meta = parseWptReftestMeta(html);
+        if (meta.kind != .none && meta.ref_href.len > 0) {
+            return _.runReftestWithRoot(allocator, wpt_root, rel_path, html, meta);
+        }
         return _.runHtmlTestWithRoot(allocator, wpt_root, rel_path, html);
+    }
+
+    fn runReftestHtml(
+        allocator: std.mem.Allocator,
+        name: []const u8,
+        test_html: []const u8,
+        ref_html: []const u8,
+        kind: WptReftestKind,
+        fuzzy_max_diff: u32,
+        fuzzy_total_pixels: u64,
+    ): WptFileReport! {
+        const start_ms = getHostMilliTimestamp();
+        let report = WptFileReport{
+            file_path: wptDupeString(allocator, name)?,
+            passed: false,
+            subtests_passed: 0,
+            subtests_failed: 0,
+            elapsed_ms: 0,
+        };
+        errdefer report.deinit(allocator);
+
+        const test_rgba = wptRenderHtmlToRgba(allocator, "", name, test_html, _.viewport_width, _.viewport_height)?;
+        defer allocator.free(test_rgba);
+        const ref_rgba = wptRenderHtmlToRgba(allocator, "", name, ref_html, _.viewport_width, _.viewport_height)?;
+        defer allocator.free(ref_rgba);
+
+        const diff = compareRgbaBuffers(test_rgba, ref_rgba);
+        let passed = false;
+        if (kind == .match) {
+            passed = diff.diff_pixels <= fuzzy_total_pixels && diff.max_channel_delta <= fuzzy_max_diff;
+        } else if (kind == .mismatch) {
+            passed = diff.diff_pixels > 0;
+        }
+
+        report.passed = passed;
+        report.subtests_passed = if (passed) @as(u32, 1) else @as(u32, 0);
+        report.subtests_failed = if (passed) @as(u32, 0) else @as(u32, 1);
+
+        let msg: []const u8 = "";
+        if (!passed) {
+            msg = std.fmt.allocPrint(allocator, "reftest diff_pixels={d} max_delta={d}", .{ diff.diff_pixels, diff.max_channel_delta }) catch "";
+        }
+        report.subtests.append(allocator, WptSubtestResult{
+            name: wptDupeString(allocator, "reftest")?,
+            passed: passed,
+            message: msg,
+        })?;
+
+        const end_ms = getHostMilliTimestamp();
+        if (end_ms > start_ms) {
+            report.elapsed_ms = @as(u64, @intCast(end_ms - start_ms));
+        }
+        return report;
+    }
+
+    fn runReftestWithRoot(
+        allocator: std.mem.Allocator,
+        wpt_root: []const u8,
+        rel_path: []const u8,
+        test_html: []const u8,
+        meta: WptReftestMeta,
+    ): WptFileReport! {
+        const start_ms = getHostMilliTimestamp();
+        let report = WptFileReport{
+            file_path: wptDupeString(allocator, rel_path)?,
+            passed: false,
+            subtests_passed: 0,
+            subtests_failed: 0,
+            elapsed_ms: 0,
+        };
+        errdefer report.deinit(allocator);
+
+        const rel_ref = wptResolveRelPath(allocator, rel_path, meta.ref_href)?;
+        defer allocator.free(rel_ref);
+        const full_ref_path = wptJoinPath(allocator, wpt_root, rel_ref)?;
+        defer allocator.free(full_ref_path);
+
+        const ref_html_opt = wptReadFileAlloc(allocator, full_ref_path) catch null;
+        if (ref_html_opt == null) {
+            report.passed = false;
+            report.subtests_passed = 0;
+            report.subtests_failed = 1;
+            report.subtests.append(allocator, WptSubtestResult{
+                name: wptDupeString(allocator, "reftest")?,
+                passed: false,
+                message: wptDupeString(allocator, "reference file not found")?,
+            })?;
+            const end_ms = getHostMilliTimestamp();
+            if (end_ms > start_ms) {
+                report.elapsed_ms = @as(u64, @intCast(end_ms - start_ms));
+            }
+            return report;
+        }
+        const ref_html = ref_html_opt.?;
+        defer allocator.free(ref_html);
+
+        const test_rgba = wptRenderHtmlToRgba(allocator, wpt_root, rel_path, test_html, _.viewport_width, _.viewport_height)?;
+        defer allocator.free(test_rgba);
+        const ref_rgba = wptRenderHtmlToRgba(allocator, wpt_root, rel_ref, ref_html, _.viewport_width, _.viewport_height)?;
+        defer allocator.free(ref_rgba);
+
+        const diff = compareRgbaBuffers(test_rgba, ref_rgba);
+        let passed = false;
+        if (meta.kind == .match) {
+            passed = diff.diff_pixels <= meta.fuzzy_total_pixels && diff.max_channel_delta <= meta.fuzzy_max_diff;
+        } else if (meta.kind == .mismatch) {
+            passed = diff.diff_pixels > 0;
+        }
+
+        report.passed = passed;
+        report.subtests_passed = if (passed) @as(u32, 1) else @as(u32, 0);
+        report.subtests_failed = if (passed) @as(u32, 0) else @as(u32, 1);
+
+        let msg: []const u8 = "";
+        if (!passed) {
+            msg = std.fmt.allocPrint(allocator, "reftest diff_pixels={d} max_delta={d}", .{ diff.diff_pixels, diff.max_channel_delta }) catch "";
+        }
+        report.subtests.append(allocator, WptSubtestResult{
+            name: wptDupeString(allocator, "reftest")?,
+            passed: passed,
+            message: msg,
+        })?;
+
+        const end_ms = getHostMilliTimestamp();
+        if (end_ms > start_ms) {
+            report.elapsed_ms = @as(u64, @intCast(end_ms - start_ms));
+        }
+        return report;
     }
 
     fn runWptFileBatch(allocator: std.mem.Allocator, wpt_root: []const u8, rel_paths: []const []const u8): WptBatchSummary! {

@@ -69110,8 +69110,21 @@
         return map;
       }
 
-      let computedMap = buildLiveComputedMap();
+      let computedMap = null;
       let _cachedPropList = null;
+      function tryNativeComputedProp(propName) {
+        if (normalizedPseudo) return null;
+        if (!element || element.isConnected === false) return null;
+        if (typeof propName !== "string" || propName.length === 0 || propName.startsWith("--")) return null;
+        const nid = (typeof element._nid === "number" && element._nid > 0) ? element._nid :
+                    ((typeof element.__nid === "number" && element.__nid > 0) ? element.__nid : 0);
+        if (nid <= 0) return null;
+        if (typeof globalThis === "undefined" || typeof globalThis.__capsurf_get_computed_prop !== "function") return null;
+        if (globalThis.__capsurf_capturingBeforeChange) return null;
+        if (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element)) return null;
+        const res = globalThis.__capsurf_get_computed_prop(nid, propName);
+        return (typeof res === "string") ? res : null;
+      }
       function ensureLiveComputed() {
         const curStyleAttr = (element && typeof element.getAttribute === "function") ? (element.getAttribute("style") || "") : "";
         const curActiveEl = liveDoc ? liveDoc.activeElement : null;
@@ -69121,7 +69134,7 @@
         const hasActiveAnim = !normalizedPseudo && typeof globalThis !== "undefined" &&
           typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element);
         const curAnimTick = hasActiveAnim ? (typeof performance !== "undefined" ? performance.now() : Date.now()) : -1;
-        if (curStyleAttr !== lastStyleAttr || curActiveEl !== lastActiveEl || curDomEpoch !== lastDomEpoch ||
+        if (computedMap === null || curStyleAttr !== lastStyleAttr || curActiveEl !== lastActiveEl || curDomEpoch !== lastDomEpoch ||
             curCssomEpoch !== lastCssomEpoch || curHoveredNid !== lastHoveredNid || curAnimTick !== lastAnimTick) {
           lastStyleAttr = curStyleAttr;
           lastActiveEl = curActiveEl;
@@ -69136,6 +69149,7 @@
 
       const declTarget = Object.create(CSSStyleDeclaration.prototype);
       function getPropList() {
+        if (computedMap === null) ensureLiveComputed();
         if (_cachedPropList) return _cachedPropList;
         const propSet = new Set(computedMap.keys());
         for (let i = 0; i < STANDARD_COMPUTED_LONGHANDS.length; i++) {
@@ -69145,7 +69159,9 @@
         return _cachedPropList;
       }
       function hasKnownComputedProp(p) {
-        return STANDARD_COMPUTED_LONGHAND_SET.has(p) || computedMap.has(p);
+        if (STANDARD_COMPUTED_LONGHAND_SET.has(p)) return true;
+        if (computedMap === null) ensureLiveComputed();
+        return computedMap.has(p);
       }
       Object.defineProperty(declTarget, "length", {
         get: function () { return getPropList().length; },
@@ -69195,6 +69211,7 @@
       }
 
       function getShorthandComputed(name) {
+        if (computedMap === null) ensureLiveComputed();
         if (name === "margin" || name === "padding") return serializeBoxShorthand(name, "");
         if (name === "border-width") return serializeBoxShorthand("border", "width");
         if (name === "border-style") return serializeBoxShorthand("border", "style");
@@ -69552,9 +69569,11 @@
       }
 
       declTarget.getPropertyValue = markNative(function (prop) {
-        ensureLiveComputed();
         if (element && element.isConnected === false) return "";
         const p = String(prop).trim();
+        const nativeVal = tryNativeComputedProp(p);
+        if (nativeVal !== null) return nativeVal;
+        ensureLiveComputed();
         const pLow = p.toLowerCase();
         if (pLow === "width" && computedMap._lazyWidth) {
           computedMap._lazyWidth = false;
@@ -69635,8 +69654,15 @@
               const list = getPropList();
               return idx < list.length ? list[idx] : undefined;
             }
-            ensureLiveComputed();
             if (element && element.isConnected === false) return "";
+            if (prop === "cssFloat") {
+              const nf = tryNativeComputedProp("float");
+              if (nf !== null) return nf;
+            } else {
+              const nv = tryNativeComputedProp(prop);
+              if (nv !== null) return nv;
+            }
+            ensureLiveComputed();
             if (prop === "size" || prop === "page-orientation" || prop === "pageOrientation") {
               return "";
             }

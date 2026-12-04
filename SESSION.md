@@ -8920,3 +8920,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
     - 6 个原生布局单测（默认 Moli）：**27 / 27 PASS (100%)**；
     - `bin_dev/main`（387 模块）：全量重编通过（31.92s）；
     - 纯 CP 16 线程零 CDP WPT（78 文件 / 397 子测）：**16.82s** 完成（`css-sizing` 8.15s 提速 2.85×、`css-tables` 6.03s、`css-flexbox/abspos` 2.64s，72/78 文件、362/397 子测）。
+
+- **[2026-12-04 11:50]** `[User]` 继续（推进 Phase 1083：下沉 `getComputedStyle` 高频属性到原生 CP + `WptNativeRunner` 零 CDP 进程内 Reftest 像素比对支持）。
+
+- **[2026-12-04 Phase 1083]** `getComputedStyle` 45 个高频属性下沉原生 CP + 零 CDP 进程内 Reftest 引擎 + 第 19 轮 3h 自进化审计（`GEMINI.md` 11.40）：
+  - `src/js/dom_binding.cp` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：新增文档级 `cached_styles` 与 `__capsurf_get_computed_prop`（45 个高频标准布局/盒模型/Flex/字体/颜色属性），`window.js` `computedMap` 改为惰性求值，彻底绕开 `cssom.js` 重复级联；`test_js_dom.cp` 9/9 PASS、`test_moli_layout_integration.cp` 5/5 PASS。
+  - `src/eval/wpt_native_runner.cp` + `test/unit/eval/test_wpt_native_reftest.cp`：补齐进程内 `800×600` RGBA Reftest 像素比对引擎（解析 `<link rel="match|mismatch">` 与 `<meta name="fuzzy">`），`test_wpt_native_reftest.cp` 4/4 PASS、`test_wpt_native_runner.cp` 4/4 PASS。
+  - `bin_dev/main`（387 模块）全量重编通过（29.79s）；16 线程零 CDP 直跑 111 个 WPT 文件（含 33 个 Grid Reftest）仅耗时 **15.24s**（提速 >12×，其中 `/css/css-grid/layout-algorithm/` 从 **100.97s -> 3.13s 提速 32.3×**、`/css/css-flexbox/abspos/` 仅 **1.08s**、`/css/css-sizing/` **6.31s**、`/css/css-tables/` **4.73s**）。

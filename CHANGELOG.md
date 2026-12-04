@@ -5385,3 +5385,8 @@
 - `src/cdp/css.cp`, `src/layout/moli_adapter.cp`: 消除跨模块同名枚举 `switch` 碰撞。
 - `test/wpt/wpt_native_cli.cp`: 自包含纯 CP 多线程零 CDP WPT CLI（直读 `wpt-tests.json`，16 线程 16.8s 跑完 78 文件 / 397 子测）。
 - `test/unit/layout/test_flex_and_table_layout.cp`: Test #5 对齐 W3C Flexbox §9.7 标准值 `80.0`，原生布局单测 27/27 PASS。
+
+## [Phase 1083] getComputedStyle 45 属性下沉原生 CP + 零 CDP Reftest 引擎 (111 WPT 仅 15.24s, Grid Reftest 提速 32.3x)
+- `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 45 个高频 `getComputedStyle` 属性下沉原生 CP + 文档级 `cached_styles` + JS 侧惰性 `computedMap`。
+- `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_reftest.cp` (新增): 进程内零 CDP `800×600` RGBA Reftest 像素比对引擎（4/4 PASS）。
+- `GEMINI.md`: 第 19 轮 3 小时自进化审计固化（第 11.40 节）。
