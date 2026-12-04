@@ -2246,6 +2246,46 @@
   const hydratedHandlersMap = new WeakMap();
   const eventHandlerSlotsMap = new WeakMap();
   let _currentEvent = undefined;
+  let _errorReportingDepth = 0;
+
+  function getWindowEvent(win) {
+    if (!win || win === global || (typeof window !== "undefined" && win === window) || (typeof globalThis !== "undefined" && win === globalThis)) {
+      return _currentEvent;
+    }
+    try {
+      return win.event;
+    } catch (e) {
+      return undefined;
+    }
+  }
+
+  function setWindowEvent(win, ev) {
+    if (!win || win === global || (typeof window !== "undefined" && win === window) || (typeof globalThis !== "undefined" && win === globalThis)) {
+      _currentEvent = ev;
+      return;
+    }
+    try {
+      win.event = ev;
+    } catch (e) {}
+  }
+
+  function getCallbackRealm(cb) {
+    if (cb && (typeof cb === "function" || typeof cb === "object") && cb.__capsurf_realm) {
+      return cb.__capsurf_realm;
+    }
+    return typeof window !== "undefined" ? window : global;
+  }
+
+  if (typeof global !== "undefined") {
+    global.__capsurf_getWindowEvent = getWindowEvent;
+    global.__capsurf_setWindowEvent = setWindowEvent;
+    global.__capsurf_getCallbackRealm = getCallbackRealm;
+  }
+  if (typeof globalThis !== "undefined") {
+    globalThis.__capsurf_getWindowEvent = getWindowEvent;
+    globalThis.__capsurf_setWindowEvent = setWindowEvent;
+    globalThis.__capsurf_getCallbackRealm = getCallbackRealm;
+  }
 
   function _invokeEventHandlerFn(target, eventType, fn, event) {
     if (typeof fn !== "function") return;
@@ -2789,6 +2829,28 @@
       const isComposed = eventState ? Boolean(eventState.composed) : Boolean(event.composed);
       _postDispatchComposed = isComposed;
 
+      if (eventType === "load" && (target === global || (typeof window !== "undefined" && target === window))) {
+        try {
+          const doc = global.document || (typeof document !== "undefined" ? document : null);
+          if (doc && typeof doc.querySelectorAll === "function") {
+            const styles = doc.querySelectorAll("style");
+            for (let si = 0; si < styles.length; si++) {
+              const stEl = styles[si];
+              if (!stEl || stEl._styleLoadDispatched) continue;
+              const stType = String((stEl.getAttribute && stEl.getAttribute("type")) || "").trim().toLowerCase();
+              if (stType && stType !== "text/css") continue;
+              stEl._styleLoadDispatched = true;
+              const onloadAttr = stEl.getAttribute ? stEl.getAttribute("onload") : null;
+              if (typeof onloadAttr === "string" && onloadAttr.length > 0 && typeof stEl.onload !== "function") {
+                try { stEl.onload = new Function("event", onloadAttr); } catch (e) {}
+              }
+              const stEv = typeof Event === "function" ? new Event("load", { bubbles: false, cancelable: false }) : { type: "load", bubbles: false, cancelable: false };
+              try { dispatchTrustedEvent(stEl, stEv); } catch (e) {}
+            }
+          }
+        } catch (e) {}
+      }
+
       if (typeof _setEventTrusted === "function") {
         _setEventTrusted(event, Boolean(trusted));
       } else {
@@ -2801,7 +2863,6 @@
       _postDispatchOrigRelated = origRelated;
       void origRelated;
 
-      _currentEvent = event;
       const eventTarget = (event && event._overrideTarget) ? event._overrideTarget : target;
       _postDispatchTarget = eventTarget;
       if (eventState) {
@@ -2817,12 +2878,14 @@
 
       // 1. Build propagation path from target up to window (supporting ShadowRoot & <slot>)
       const path = [];
+      const pathInShadow = [];
       let curr = target;
       const visited = new Set();
       while (curr) {
         if (visited.has(curr)) break;
         visited.add(curr);
         path.push(curr);
+        pathInShadow.push(Boolean(curr && curr.nodeType && isShadowRootNode(getNodeRoot(curr))));
 
         if (curr === (typeof window !== "undefined" ? window : globalThis)) {
           break;
@@ -2831,6 +2894,7 @@
         if (typeof document !== "undefined" && curr === document) {
           if (typeof window !== "undefined" && !visited.has(window) && eventType !== "load") {
             path.push(window);
+            pathInShadow.push(false);
           }
           break;
         }
@@ -2934,12 +2998,11 @@
         return eventState ? eventState.stopImmediatePropagation : Boolean(event._immediateStopped);
       }
 
-      let _inErrorReportingMode = false;
-      function reportListenerError(e) {
-        if (_inErrorReportingMode) return;
-        _inErrorReportingMode = true;
+      function reportListenerError(e, cb) {
+        if (_errorReportingDepth >= 8) return;
+        _errorReportingDepth++;
         try {
-          const win = typeof window !== "undefined" ? window : global;
+          const win = getCallbackRealm(cb);
           const msg = (e && typeof e === "object" && "message" in e) ? String(e.message) : String(e);
           if (win && typeof win.dispatchEvent === "function" && typeof ErrorEvent === "function") {
             const errEvt = new ErrorEvent("error", {
@@ -2951,23 +3014,18 @@
               cancelable: true,
               bubbles: false,
             });
-            const notCanceled = win.dispatchEvent(errEvt);
-            if (notCanceled && typeof win.onerror === "function") {
-              try { win.onerror.call(win, msg, errEvt.filename, errEvt.lineno, errEvt.colno, e); } catch (e2) {}
-            }
+            win.dispatchEvent(errEvt);
           } else if (win && typeof win.onerror === "function") {
             try { win.onerror.call(win, msg, "", 0, 0, e); } catch (e2) {}
           }
         } catch (_re) {
         } finally {
-          _inErrorReportingMode = false;
+          _errorReportingDepth--;
         }
       }
 
-      function invoke(entry, phase) {
-        const _entryInShadow = !!(entry && entry.nodeType && isShadowRootNode(getNodeRoot(entry)));
-        const _savedCurrentEvent = _currentEvent;
-        _currentEvent = _entryInShadow ? undefined : event;
+      function invoke(entry, phase, entryInShadow) {
+        const _entryInShadow = Boolean(entryInShadow);
         try {
         const retargeted = retargetEventTarget(eventTarget, entry);
         const retargetedRelated = origRelated ? retargetEventTarget(origRelated, entry) : null;
@@ -3024,6 +3082,9 @@
                 }
                 const prevPassive = eventState ? eventState.inPassiveListener : false;
                 if (eventState) eventState.inPassiveListener = Boolean(item.passive);
+                const cbRealm = getCallbackRealm(item.callback);
+                const savedRealmEvent = getWindowEvent(cbRealm);
+                setWindowEvent(cbRealm, _entryInShadow ? undefined : event);
                 try {
                   if (typeof item.callback === "function") {
                     item.callback.call(entry, event);
@@ -3034,8 +3095,9 @@
                     }
                   }
                 } catch (e) {
-                  reportListenerError(e);
+                  reportListenerError(e, item.callback);
                 } finally {
+                  setWindowEvent(cbRealm, savedRealmEvent);
                   if (eventState) eventState.inPassiveListener = prevPassive;
                 }
               }
@@ -3094,31 +3156,41 @@
               }
             }
           }
-          const skipWinOnerror = propName === "onerror" && (entry === global || (typeof window !== "undefined" && entry === window));
-          const fn = skipWinOnerror ? null : entry[propName];
+          const fn = entry[propName];
           if (typeof fn === "function" && !isImmediateStopped()) {
+            const fnRealm = getCallbackRealm(fn);
+            const savedFnEvent = getWindowEvent(fnRealm);
+            setWindowEvent(fnRealm, _entryInShadow ? undefined : event);
             try {
-              const ret = fn.call(entry, event);
-              if (propName === "onbeforeunload") {
-                if (typeof BeforeUnloadEvent === "function" && event instanceof BeforeUnloadEvent) {
-                  if (ret !== null && ret !== undefined) {
-                    if (event.returnValue === "") {
-                      try { event.returnValue = String(ret); } catch (_) {}
-                    }
-                    event.preventDefault();
-                  }
+              let ret;
+              if (propName === "onerror" && (entry === global || (typeof window !== "undefined" && entry === window)) && typeof ErrorEvent === "function" && event instanceof ErrorEvent) {
+                ret = fn.call(entry, event.message, event.filename, event.lineno, event.colno, event.error);
+                if (ret === true) {
+                  event.preventDefault();
                 }
-              } else if (ret === false) {
-                event.preventDefault();
+              } else {
+                ret = fn.call(entry, event);
+                if (propName === "onbeforeunload") {
+                  if (typeof BeforeUnloadEvent === "function" && event instanceof BeforeUnloadEvent) {
+                    if (ret !== null && ret !== undefined) {
+                      if (event.returnValue === "") {
+                        try { event.returnValue = String(ret); } catch (_) {}
+                      }
+                      event.preventDefault();
+                    }
+                  }
+                } else if (ret === false) {
+                  event.preventDefault();
+                }
               }
             } catch (e) {
-              if (typeof reportError === "function") reportError(e);
-              else if (typeof console !== "undefined" && console.error) console.error(e);
+              reportListenerError(e, fn);
+            } finally {
+              setWindowEvent(fnRealm, savedFnEvent);
             }
           }
         }
         } finally {
-          _currentEvent = _savedCurrentEvent;
         }
       }
 
@@ -3156,19 +3228,19 @@
       // Phase 1: Capturing (from top down to target's parent)
       for (let i = path.length - 1; i >= 1; i--) {
         if (isStopped()) break;
-        invoke(path[i], PHASE_CAPTURING);
+        invoke(path[i], PHASE_CAPTURING, pathInShadow[i]);
       }
 
       // Phase 2: At Target
       if (!isStopped()) {
-        invoke(target, PHASE_AT_TARGET);
+        invoke(target, PHASE_AT_TARGET, pathInShadow[0]);
       }
 
       // Phase 3: Bubbling (from target's parent up to top, if bubbles is true)
       if (isBubbles && !isStopped()) {
         for (let i = 1; i < path.length; i++) {
           if (isStopped()) break;
-          invoke(path[i], PHASE_BUBBLING);
+          invoke(path[i], PHASE_BUBBLING, pathInShadow[i]);
         }
       }
 
@@ -22195,8 +22267,13 @@
         global.__capsurf_on_iframe_connected(child);
       }
     }
-    if (this.nodeType === 1 && String(this.localName || this.tagName || "").toLowerCase() === "style") {
-      this._sheet = null;
+    globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+    if (child && child.nodeType === 1) {
+      const ctag = String(child.localName || child.tagName || "").toLowerCase();
+      if (ctag === "style" || ctag === "link") {
+        child._sheet = null;
+        globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+      }
     }
     {
       const _idDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || (typeof document !== "undefined" ? document : null));
@@ -22369,8 +22446,13 @@
         global.__capsurf_on_iframe_connected(newChild);
       }
     }
-    if (this.nodeType === 1 && String(this.localName || this.tagName || "").toLowerCase() === "style") {
-      this._sheet = null;
+    globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+    if (child && child.nodeType === 1) {
+      const ctag = String(child.localName || child.tagName || "").toLowerCase();
+      if (ctag === "style" || ctag === "link") {
+        child._sheet = null;
+        globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+      }
     }
     {
       const _idDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || (typeof document !== "undefined" ? document : null));
@@ -22455,8 +22537,13 @@
         global.__capsurf_scheduleSlotChange(rn.host);
       }
     }
-    if (this.nodeType === 1 && String(this.localName || this.tagName || "").toLowerCase() === "style") {
-      this._sheet = null;
+    globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+    if (child && child.nodeType === 1) {
+      const ctag = String(child.localName || child.tagName || "").toLowerCase();
+      if (ctag === "style" || ctag === "link") {
+        child._sheet = null;
+        globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+      }
     }
     { const _idDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || null); if (_idDoc) { try { _idDoc._capsurfIdDirty = true; } catch (e) {} } }
     if (this.isConnected && typeof global !== "undefined" && typeof global.__capsurf_syncNamedGlobals === "function") {
@@ -34769,15 +34856,27 @@
                   return _;
                 });
               } catch (e) {}
+              const bareAssigns = [];
+              try {
+                const kwSet = new Set(["var", "let", "const", "function", "return", "throw", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "try", "catch", "finally", "with", "typeof", "void", "delete", "new", "in", "of", "instanceof", "await", "yield", "import", "export", "class", "extends", "true", "false", "null", "undefined"]);
+                code.replace(/(?:^|[;\n\r{}])\s*([A-Za-z_$][\w$]*)\s*=(?!=|>)/g, function (_, n) {
+                  if (!kwSet.has(n) && bareAssigns.indexOf(n) === -1) bareAssigns.push(n);
+                  return _;
+                });
+              } catch (e) {}
               const rewritten = rewriteIframeTopLevelVars(code);
-              for (let vi = 0; vi < rewritten.vars.length; vi++) {
-                const vn = rewritten.vars[vi];
+              const allTopVars = rewritten.vars.slice();
+              for (let bi = 0; bi < bareAssigns.length; bi++) {
+                if (allTopVars.indexOf(bareAssigns[bi]) === -1) allTopVars.push(bareAssigns[bi]);
+              }
+              for (let vi = 0; vi < allTopVars.length; vi++) {
+                const vn = allTopVars[vi];
                 if (!Object.prototype.hasOwnProperty.call(win, vn)) {
                   win[vn] = undefined;
                 }
               }
               const exportTail = fnNames.length > 0
-                ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function')window." + n + "=" + n + ";}catch(_){}"; }).join("")
+                ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function'){window." + n + "=" + n + ";Object.defineProperty(" + n + ",'__capsurf_realm',{value:window,configurable:true,writable:true});}}catch(_){}"; }).join("")
                 : "";
               const wrappedCode = "with(window){\n" + rewritten.code + exportTail + "\n}";
               let fn;
@@ -34818,6 +34917,12 @@
                 lsVal,
                 ssVal
               );
+              for (let vi = 0; vi < allTopVars.length; vi++) {
+                const vVal = win[allTopVars[vi]];
+                if (vVal && (typeof vVal === "function" || typeof vVal === "object")) {
+                  try { Object.defineProperty(vVal, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (_) {}
+                }
+              }
               return;
             } catch (e) {
               if (typeof console !== "undefined" && console.error) {
@@ -35086,6 +35191,12 @@
         getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });
       } else if (iframeEl._hasLoadedDocument && typeof iframeEl._contentWindow.dispatchEvent === "function") {
         try {
+          const buEv = (typeof BeforeUnloadEvent === "function")
+            ? new BeforeUnloadEvent("beforeunload", { bubbles: false, cancelable: true })
+            : new Event("beforeunload", { bubbles: false, cancelable: true });
+          iframeEl._contentWindow.dispatchEvent(buEv);
+        } catch (e) {}
+        try {
           iframeEl._contentWindow.dispatchEvent(new Event("unload", { bubbles: false, cancelable: false }));
         } catch (e) {}
       }
@@ -35304,12 +35415,21 @@
 
       const parentWin = (iframeEl && iframeEl.ownerDocument && iframeEl.ownerDocument.defaultView) || global.window || global;
       const frameListeners = new Map();
+      let frameCurrentEvent = undefined;
+      let frameErrDepth = 0;
+      function FrameFunction() {
+        const fn = Function.apply(null, arguments);
+        try { Object.defineProperty(fn, "__capsurf_realm", { value: contentWindow, configurable: true, writable: true }); } catch (e) {}
+        return fn;
+      }
+      FrameFunction.prototype = Function.prototype;
       const contentWindow = {
         document: initialDoc,
         parent: parentWin,
         top: (parentWin && parentWin.top) || (global.window && global.window.top) || global,
         frames: [],
         frameElement: iframeEl,
+        Function: FrameFunction,
         name: (function () {
           try {
             return String(iframeEl.getAttribute ? (iframeEl.getAttribute("name") || "") : "");
@@ -35346,9 +35466,40 @@
         },
         dispatchEvent: function (evt) {
           if (!evt || !evt.type) return true;
+          const evType = String(evt.type).toLowerCase();
+          try { Object.defineProperty(evt, "target", { value: contentWindow, configurable: true }); } catch (e) {}
+          try { Object.defineProperty(evt, "currentTarget", { value: contentWindow, configurable: true }); } catch (e) {}
+          try { Object.defineProperty(evt, "eventPhase", { value: 2, configurable: true }); } catch (e) {}
+          const getWinEv = global.__capsurf_getWindowEvent || function (w) { return w ? w.event : undefined; };
+          const setWinEv = global.__capsurf_setWindowEvent || function (w, ev) { if (w) { try { w.event = ev; } catch (_) {} } };
+          const getRealm = function (cb) {
+            return (cb && (typeof cb === "function" || typeof cb === "object") && cb.__capsurf_realm) ? cb.__capsurf_realm : contentWindow;
+          };
+          const reportFrameErr = function (e, cb) {
+            if (frameErrDepth >= 8) return;
+            frameErrDepth++;
+            try {
+              const targetWin = getRealm(cb);
+              const msg = (e && typeof e === "object" && "message" in e) ? String(e.message) : String(e);
+              if (targetWin && typeof targetWin.dispatchEvent === "function" && typeof ErrorEvent === "function") {
+                const errEvt = new ErrorEvent("error", {
+                  message: msg,
+                  filename: (e && e.fileName) ? String(e.fileName) : "",
+                  lineno: (e && Number(e.lineNumber)) || 0,
+                  colno: (e && Number(e.columnNumber)) || 0,
+                  error: e,
+                  cancelable: true,
+                  bubbles: false,
+                });
+                targetWin.dispatchEvent(errEvt);
+              }
+            } catch (_re) {
+            } finally {
+              frameErrDepth--;
+            }
+          };
           const list = frameListeners.get(String(evt.type));
-          if (!list || list.length === 0) return !evt.defaultPrevented;
-          const snapshot = list.slice();
+          const snapshot = (list && list.length > 0) ? list.slice() : [];
           const stack = global.__capsurf_active_window_stack;
           if (Array.isArray(stack)) stack.push(contentWindow);
           try {
@@ -35358,13 +35509,51 @@
                 const idx = list.indexOf(item);
                 if (idx >= 0) list.splice(idx, 1);
               }
+              const cbRealm = getRealm(item.listener);
+              const savedEv = getWinEv(cbRealm);
+              setWinEv(cbRealm, evt);
               try {
                 if (typeof item.listener === "function") {
                   item.listener.call(contentWindow, evt);
                 } else if (item.listener && typeof item.listener.handleEvent === "function") {
                   item.listener.handleEvent(evt);
                 }
-              } catch (e) {}
+              } catch (e) {
+                reportFrameErr(e, item.listener);
+              } finally {
+                setWinEv(cbRealm, savedEv);
+              }
+            }
+            const onFn = contentWindow["on" + evType];
+            if (typeof onFn === "function") {
+              const fnRealm = getRealm(onFn);
+              const savedFnEv = getWinEv(fnRealm);
+              setWinEv(fnRealm, evt);
+              try {
+                let ret;
+                if (evType === "onerror" && typeof ErrorEvent === "function" && evt instanceof ErrorEvent) {
+                  ret = onFn.call(contentWindow, evt.message, evt.filename, evt.lineno, evt.colno, evt.error);
+                  if (ret === true && typeof evt.preventDefault === "function") evt.preventDefault();
+                } else {
+                  ret = onFn.call(contentWindow, evt);
+                  if (evType === "beforeunload") {
+                    if (typeof BeforeUnloadEvent === "function" && evt instanceof BeforeUnloadEvent) {
+                      if (ret !== null && ret !== undefined) {
+                        if (evt.returnValue === "") {
+                          try { evt.returnValue = String(ret); } catch (_) {}
+                        }
+                        if (typeof evt.preventDefault === "function") evt.preventDefault();
+                      }
+                    }
+                  } else if (ret === false && typeof evt.preventDefault === "function") {
+                    evt.preventDefault();
+                  }
+                }
+              } catch (e) {
+                reportFrameErr(e, onFn);
+              } finally {
+                setWinEv(fnRealm, savedFnEv);
+              }
             }
           } finally {
             if (Array.isArray(stack)) stack.pop();
@@ -35372,6 +35561,12 @@
           return !evt.defaultPrevented;
         },
       };
+      Object.defineProperty(contentWindow, "event", {
+        get: function () { return frameCurrentEvent; },
+        set: function (v) { frameCurrentEvent = v; },
+        configurable: true,
+        enumerable: false,
+      });
 
       Object.defineProperty(contentWindow, "origin", {
         enumerable: true,
@@ -56065,8 +56260,16 @@
       globalThis.__capsurf_hasCssAnimState = function (el, pseudoElt) {
         const base = _cssAnimStateMap.get(el);
         if (base) {
-          if (!pseudoElt) return true;
-          if (base._pseudos && base._pseudos.has(pseudoElt)) return true;
+          if (!pseudoElt) {
+            if ((base.transitions && base.transitions.size > 0) || (base.animations && base.animations.size > 0)) {
+              return true;
+            }
+          } else if (base._pseudos) {
+            const pst = base._pseudos.get(pseudoElt);
+            if (pst && ((pst.transitions && pst.transitions.size > 0) || (pst.animations && pst.animations.size > 0))) {
+              return true;
+            }
+          }
         }
         const wantPseudo = String(pseudoElt || "").toLowerCase();
         for (const anim of registeredAnimations) {
@@ -66586,7 +66789,7 @@
       const elInlineSelf = (element && element.getAttribute) ? resolveInlineStyleUrls(element, (element.getAttribute("style") || "")) : "";
       const rawInlineSelf = !normalizedPseudo ? elInlineSelf : "";
       const hasInlineImp = rawInlineSelf.toLowerCase().indexOf("!important") !== -1;
-      const canUseFullCache = !!fullCacheProp && styleNodes.length <= 64 &&
+      const canUseFullCache = !!fullCacheProp && !elInlineSelf && styleNodes.length <= 64 &&
         !(typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element));
       const canUseRawCache = !!cacheProp && (!hasInlineImp || isBeforeOrAfter) && styleNodes.length <= 64;
       let sheetKey = "";
@@ -72340,6 +72543,7 @@
             kebabProp === "grid-template-columns" || kebabProp === "grid-template-rows" ||
             kebabProp === "background-image" || kebabProp === "cursor" ||
             kebabProp === "text-combine-upright" ||
+            kebabProp === "overflow-x" || kebabProp === "overflow-y" ||
             kebabProp === "line-height" || kebabProp === "visibility") {
           return null;
         }
@@ -72376,6 +72580,9 @@
         }
         if (kebabProp === "display") {
           const selfInlineDisp = (element.style && element.style.display) ? String(element.style.display).trim().toLowerCase() : "";
+          if (selfInlineDisp === "-webkit-box" || selfInlineDisp === "-webkit-inline-box") {
+            return null;
+          }
           if (selfInlineDisp && res !== selfInlineDisp && (selfInlineDisp === "contents" || selfInlineDisp === "none" || selfInlineDisp === "grid" || selfInlineDisp === "flex" || selfInlineDisp === "block" || selfInlineDisp === "inline" || selfInlineDisp === "inline-block")) {
             return null;
           }
@@ -80510,14 +80717,6 @@
           }
         }
         if (win && typeof win.dispatchEvent === "function" && typeof ErrorEvent === "function") {
-          let canceledByOnerror = false;
-          if (typeof win.onerror === "function") {
-            try {
-              if (win.onerror.call(win, msg, filename, lineno, colno, err) === true) {
-                canceledByOnerror = true;
-              }
-            } catch (_e2) {}
-          }
           const errEvt = new ErrorEvent("error", {
             message: msg,
             filename: filename,
@@ -80527,9 +80726,6 @@
             cancelable: true,
             bubbles: false,
           });
-          if (canceledByOnerror) {
-            try { errEvt.preventDefault(); } catch (_e3) {}
-          }
           win.dispatchEvent(errEvt);
         }
       }, "reportError");

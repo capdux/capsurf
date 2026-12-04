@@ -5,6 +5,46 @@ const nodeListenersMap = new WeakMap();
 const hydratedHandlersMap = new WeakMap();
 const eventHandlerSlotsMap = new WeakMap();
 let _currentEvent = undefined;
+let _errorReportingDepth = 0;
+
+function getWindowEvent(win) {
+  if (!win || win === global || (typeof window !== "undefined" && win === window) || (typeof globalThis !== "undefined" && win === globalThis)) {
+    return _currentEvent;
+  }
+  try {
+    return win.event;
+  } catch (e) {
+    return undefined;
+  }
+}
+
+function setWindowEvent(win, ev) {
+  if (!win || win === global || (typeof window !== "undefined" && win === window) || (typeof globalThis !== "undefined" && win === globalThis)) {
+    _currentEvent = ev;
+    return;
+  }
+  try {
+    win.event = ev;
+  } catch (e) {}
+}
+
+function getCallbackRealm(cb) {
+  if (cb && (typeof cb === "function" || typeof cb === "object") && cb.__capsurf_realm) {
+    return cb.__capsurf_realm;
+  }
+  return typeof window !== "undefined" ? window : global;
+}
+
+if (typeof global !== "undefined") {
+  global.__capsurf_getWindowEvent = getWindowEvent;
+  global.__capsurf_setWindowEvent = setWindowEvent;
+  global.__capsurf_getCallbackRealm = getCallbackRealm;
+}
+if (typeof globalThis !== "undefined") {
+  globalThis.__capsurf_getWindowEvent = getWindowEvent;
+  globalThis.__capsurf_setWindowEvent = setWindowEvent;
+  globalThis.__capsurf_getCallbackRealm = getCallbackRealm;
+}
 
 function _invokeEventHandlerFn(target, eventType, fn, event) {
   if (typeof fn !== "function") return;
@@ -548,6 +588,28 @@ function internalDispatch(target, event, trusted) {
     const isComposed = eventState ? Boolean(eventState.composed) : Boolean(event.composed);
     _postDispatchComposed = isComposed;
 
+    if (eventType === "load" && (target === global || (typeof window !== "undefined" && target === window))) {
+      try {
+        const doc = global.document || (typeof document !== "undefined" ? document : null);
+        if (doc && typeof doc.querySelectorAll === "function") {
+          const styles = doc.querySelectorAll("style");
+          for (let si = 0; si < styles.length; si++) {
+            const stEl = styles[si];
+            if (!stEl || stEl._styleLoadDispatched) continue;
+            const stType = String((stEl.getAttribute && stEl.getAttribute("type")) || "").trim().toLowerCase();
+            if (stType && stType !== "text/css") continue;
+            stEl._styleLoadDispatched = true;
+            const onloadAttr = stEl.getAttribute ? stEl.getAttribute("onload") : null;
+            if (typeof onloadAttr === "string" && onloadAttr.length > 0 && typeof stEl.onload !== "function") {
+              try { stEl.onload = new Function("event", onloadAttr); } catch (e) {}
+            }
+            const stEv = typeof Event === "function" ? new Event("load", { bubbles: false, cancelable: false }) : { type: "load", bubbles: false, cancelable: false };
+            try { dispatchTrustedEvent(stEl, stEv); } catch (e) {}
+          }
+        }
+      } catch (e) {}
+    }
+
     if (typeof _setEventTrusted === "function") {
       _setEventTrusted(event, Boolean(trusted));
     } else {
@@ -560,7 +622,6 @@ function internalDispatch(target, event, trusted) {
     _postDispatchOrigRelated = origRelated;
     void origRelated;
 
-    _currentEvent = event;
     const eventTarget = (event && event._overrideTarget) ? event._overrideTarget : target;
     _postDispatchTarget = eventTarget;
     if (eventState) {
@@ -576,12 +637,14 @@ function internalDispatch(target, event, trusted) {
 
     // 1. Build propagation path from target up to window (supporting ShadowRoot & <slot>)
     const path = [];
+    const pathInShadow = [];
     let curr = target;
     const visited = new Set();
     while (curr) {
       if (visited.has(curr)) break;
       visited.add(curr);
       path.push(curr);
+      pathInShadow.push(Boolean(curr && curr.nodeType && isShadowRootNode(getNodeRoot(curr))));
 
       if (curr === (typeof window !== "undefined" ? window : globalThis)) {
         break;
@@ -590,6 +653,7 @@ function internalDispatch(target, event, trusted) {
       if (typeof document !== "undefined" && curr === document) {
         if (typeof window !== "undefined" && !visited.has(window) && eventType !== "load") {
           path.push(window);
+          pathInShadow.push(false);
         }
         break;
       }
@@ -693,12 +757,11 @@ function internalDispatch(target, event, trusted) {
       return eventState ? eventState.stopImmediatePropagation : Boolean(event._immediateStopped);
     }
 
-    let _inErrorReportingMode = false;
-    function reportListenerError(e) {
-      if (_inErrorReportingMode) return;
-      _inErrorReportingMode = true;
+    function reportListenerError(e, cb) {
+      if (_errorReportingDepth >= 8) return;
+      _errorReportingDepth++;
       try {
-        const win = typeof window !== "undefined" ? window : global;
+        const win = getCallbackRealm(cb);
         const msg = (e && typeof e === "object" && "message" in e) ? String(e.message) : String(e);
         if (win && typeof win.dispatchEvent === "function" && typeof ErrorEvent === "function") {
           const errEvt = new ErrorEvent("error", {
@@ -710,23 +773,18 @@ function internalDispatch(target, event, trusted) {
             cancelable: true,
             bubbles: false,
           });
-          const notCanceled = win.dispatchEvent(errEvt);
-          if (notCanceled && typeof win.onerror === "function") {
-            try { win.onerror.call(win, msg, errEvt.filename, errEvt.lineno, errEvt.colno, e); } catch (e2) {}
-          }
+          win.dispatchEvent(errEvt);
         } else if (win && typeof win.onerror === "function") {
           try { win.onerror.call(win, msg, "", 0, 0, e); } catch (e2) {}
         }
       } catch (_re) {
       } finally {
-        _inErrorReportingMode = false;
+        _errorReportingDepth--;
       }
     }
 
-    function invoke(entry, phase) {
-      const _entryInShadow = !!(entry && entry.nodeType && isShadowRootNode(getNodeRoot(entry)));
-      const _savedCurrentEvent = _currentEvent;
-      _currentEvent = _entryInShadow ? undefined : event;
+    function invoke(entry, phase, entryInShadow) {
+      const _entryInShadow = Boolean(entryInShadow);
       try {
       const retargeted = retargetEventTarget(eventTarget, entry);
       const retargetedRelated = origRelated ? retargetEventTarget(origRelated, entry) : null;
@@ -783,6 +841,9 @@ function internalDispatch(target, event, trusted) {
               }
               const prevPassive = eventState ? eventState.inPassiveListener : false;
               if (eventState) eventState.inPassiveListener = Boolean(item.passive);
+              const cbRealm = getCallbackRealm(item.callback);
+              const savedRealmEvent = getWindowEvent(cbRealm);
+              setWindowEvent(cbRealm, _entryInShadow ? undefined : event);
               try {
                 if (typeof item.callback === "function") {
                   item.callback.call(entry, event);
@@ -793,8 +854,9 @@ function internalDispatch(target, event, trusted) {
                   }
                 }
               } catch (e) {
-                reportListenerError(e);
+                reportListenerError(e, item.callback);
               } finally {
+                setWindowEvent(cbRealm, savedRealmEvent);
                 if (eventState) eventState.inPassiveListener = prevPassive;
               }
             }
@@ -853,31 +915,41 @@ function internalDispatch(target, event, trusted) {
             }
           }
         }
-        const skipWinOnerror = propName === "onerror" && (entry === global || (typeof window !== "undefined" && entry === window));
-        const fn = skipWinOnerror ? null : entry[propName];
+        const fn = entry[propName];
         if (typeof fn === "function" && !isImmediateStopped()) {
+          const fnRealm = getCallbackRealm(fn);
+          const savedFnEvent = getWindowEvent(fnRealm);
+          setWindowEvent(fnRealm, _entryInShadow ? undefined : event);
           try {
-            const ret = fn.call(entry, event);
-            if (propName === "onbeforeunload") {
-              if (typeof BeforeUnloadEvent === "function" && event instanceof BeforeUnloadEvent) {
-                if (ret !== null && ret !== undefined) {
-                  if (event.returnValue === "") {
-                    try { event.returnValue = String(ret); } catch (_) {}
-                  }
-                  event.preventDefault();
-                }
+            let ret;
+            if (propName === "onerror" && (entry === global || (typeof window !== "undefined" && entry === window)) && typeof ErrorEvent === "function" && event instanceof ErrorEvent) {
+              ret = fn.call(entry, event.message, event.filename, event.lineno, event.colno, event.error);
+              if (ret === true) {
+                event.preventDefault();
               }
-            } else if (ret === false) {
-              event.preventDefault();
+            } else {
+              ret = fn.call(entry, event);
+              if (propName === "onbeforeunload") {
+                if (typeof BeforeUnloadEvent === "function" && event instanceof BeforeUnloadEvent) {
+                  if (ret !== null && ret !== undefined) {
+                    if (event.returnValue === "") {
+                      try { event.returnValue = String(ret); } catch (_) {}
+                    }
+                    event.preventDefault();
+                  }
+                }
+              } else if (ret === false) {
+                event.preventDefault();
+              }
             }
           } catch (e) {
-            if (typeof reportError === "function") reportError(e);
-            else if (typeof console !== "undefined" && console.error) console.error(e);
+            reportListenerError(e, fn);
+          } finally {
+            setWindowEvent(fnRealm, savedFnEvent);
           }
         }
       }
       } finally {
-        _currentEvent = _savedCurrentEvent;
       }
     }
 
@@ -915,19 +987,19 @@ function internalDispatch(target, event, trusted) {
     // Phase 1: Capturing (from top down to target's parent)
     for (let i = path.length - 1; i >= 1; i--) {
       if (isStopped()) break;
-      invoke(path[i], PHASE_CAPTURING);
+      invoke(path[i], PHASE_CAPTURING, pathInShadow[i]);
     }
 
     // Phase 2: At Target
     if (!isStopped()) {
-      invoke(target, PHASE_AT_TARGET);
+      invoke(target, PHASE_AT_TARGET, pathInShadow[0]);
     }
 
     // Phase 3: Bubbling (from target's parent up to top, if bubbles is true)
     if (isBubbles && !isStopped()) {
       for (let i = 1; i < path.length; i++) {
         if (isStopped()) break;
-        invoke(path[i], PHASE_BUBBLING);
+        invoke(path[i], PHASE_BUBBLING, pathInShadow[i]);
       }
     }
 

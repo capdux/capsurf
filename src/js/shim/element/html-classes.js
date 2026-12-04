@@ -3080,15 +3080,27 @@ function installHtmlClasses(global) {
                 return _;
               });
             } catch (e) {}
+            const bareAssigns = [];
+            try {
+              const kwSet = new Set(["var", "let", "const", "function", "return", "throw", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "try", "catch", "finally", "with", "typeof", "void", "delete", "new", "in", "of", "instanceof", "await", "yield", "import", "export", "class", "extends", "true", "false", "null", "undefined"]);
+              code.replace(/(?:^|[;\n\r{}])\s*([A-Za-z_$][\w$]*)\s*=(?!=|>)/g, function (_, n) {
+                if (!kwSet.has(n) && bareAssigns.indexOf(n) === -1) bareAssigns.push(n);
+                return _;
+              });
+            } catch (e) {}
             const rewritten = rewriteIframeTopLevelVars(code);
-            for (let vi = 0; vi < rewritten.vars.length; vi++) {
-              const vn = rewritten.vars[vi];
+            const allTopVars = rewritten.vars.slice();
+            for (let bi = 0; bi < bareAssigns.length; bi++) {
+              if (allTopVars.indexOf(bareAssigns[bi]) === -1) allTopVars.push(bareAssigns[bi]);
+            }
+            for (let vi = 0; vi < allTopVars.length; vi++) {
+              const vn = allTopVars[vi];
               if (!Object.prototype.hasOwnProperty.call(win, vn)) {
                 win[vn] = undefined;
               }
             }
             const exportTail = fnNames.length > 0
-              ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function')window." + n + "=" + n + ";}catch(_){}"; }).join("")
+              ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function'){window." + n + "=" + n + ";Object.defineProperty(" + n + ",'__capsurf_realm',{value:window,configurable:true,writable:true});}}catch(_){}"; }).join("")
               : "";
             const wrappedCode = "with(window){\n" + rewritten.code + exportTail + "\n}";
             let fn;
@@ -3129,6 +3141,12 @@ function installHtmlClasses(global) {
               lsVal,
               ssVal
             );
+            for (let vi = 0; vi < allTopVars.length; vi++) {
+              const vVal = win[allTopVars[vi]];
+              if (vVal && (typeof vVal === "function" || typeof vVal === "object")) {
+                try { Object.defineProperty(vVal, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (_) {}
+              }
+            }
             return;
           } catch (e) {
             if (typeof console !== "undefined" && console.error) {
@@ -3397,6 +3415,12 @@ function installHtmlClasses(global) {
       getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });
     } else if (iframeEl._hasLoadedDocument && typeof iframeEl._contentWindow.dispatchEvent === "function") {
       try {
+        const buEv = (typeof BeforeUnloadEvent === "function")
+          ? new BeforeUnloadEvent("beforeunload", { bubbles: false, cancelable: true })
+          : new Event("beforeunload", { bubbles: false, cancelable: true });
+        iframeEl._contentWindow.dispatchEvent(buEv);
+      } catch (e) {}
+      try {
         iframeEl._contentWindow.dispatchEvent(new Event("unload", { bubbles: false, cancelable: false }));
       } catch (e) {}
     }
@@ -3615,12 +3639,21 @@ function installHtmlClasses(global) {
 
     const parentWin = (iframeEl && iframeEl.ownerDocument && iframeEl.ownerDocument.defaultView) || global.window || global;
     const frameListeners = new Map();
+    let frameCurrentEvent = undefined;
+    let frameErrDepth = 0;
+    function FrameFunction() {
+      const fn = Function.apply(null, arguments);
+      try { Object.defineProperty(fn, "__capsurf_realm", { value: contentWindow, configurable: true, writable: true }); } catch (e) {}
+      return fn;
+    }
+    FrameFunction.prototype = Function.prototype;
     const contentWindow = {
       document: initialDoc,
       parent: parentWin,
       top: (parentWin && parentWin.top) || (global.window && global.window.top) || global,
       frames: [],
       frameElement: iframeEl,
+      Function: FrameFunction,
       name: (function () {
         try {
           return String(iframeEl.getAttribute ? (iframeEl.getAttribute("name") || "") : "");
@@ -3657,9 +3690,40 @@ function installHtmlClasses(global) {
       },
       dispatchEvent: function (evt) {
         if (!evt || !evt.type) return true;
+        const evType = String(evt.type).toLowerCase();
+        try { Object.defineProperty(evt, "target", { value: contentWindow, configurable: true }); } catch (e) {}
+        try { Object.defineProperty(evt, "currentTarget", { value: contentWindow, configurable: true }); } catch (e) {}
+        try { Object.defineProperty(evt, "eventPhase", { value: 2, configurable: true }); } catch (e) {}
+        const getWinEv = global.__capsurf_getWindowEvent || function (w) { return w ? w.event : undefined; };
+        const setWinEv = global.__capsurf_setWindowEvent || function (w, ev) { if (w) { try { w.event = ev; } catch (_) {} } };
+        const getRealm = function (cb) {
+          return (cb && (typeof cb === "function" || typeof cb === "object") && cb.__capsurf_realm) ? cb.__capsurf_realm : contentWindow;
+        };
+        const reportFrameErr = function (e, cb) {
+          if (frameErrDepth >= 8) return;
+          frameErrDepth++;
+          try {
+            const targetWin = getRealm(cb);
+            const msg = (e && typeof e === "object" && "message" in e) ? String(e.message) : String(e);
+            if (targetWin && typeof targetWin.dispatchEvent === "function" && typeof ErrorEvent === "function") {
+              const errEvt = new ErrorEvent("error", {
+                message: msg,
+                filename: (e && e.fileName) ? String(e.fileName) : "",
+                lineno: (e && Number(e.lineNumber)) || 0,
+                colno: (e && Number(e.columnNumber)) || 0,
+                error: e,
+                cancelable: true,
+                bubbles: false,
+              });
+              targetWin.dispatchEvent(errEvt);
+            }
+          } catch (_re) {
+          } finally {
+            frameErrDepth--;
+          }
+        };
         const list = frameListeners.get(String(evt.type));
-        if (!list || list.length === 0) return !evt.defaultPrevented;
-        const snapshot = list.slice();
+        const snapshot = (list && list.length > 0) ? list.slice() : [];
         const stack = global.__capsurf_active_window_stack;
         if (Array.isArray(stack)) stack.push(contentWindow);
         try {
@@ -3669,13 +3733,51 @@ function installHtmlClasses(global) {
               const idx = list.indexOf(item);
               if (idx >= 0) list.splice(idx, 1);
             }
+            const cbRealm = getRealm(item.listener);
+            const savedEv = getWinEv(cbRealm);
+            setWinEv(cbRealm, evt);
             try {
               if (typeof item.listener === "function") {
                 item.listener.call(contentWindow, evt);
               } else if (item.listener && typeof item.listener.handleEvent === "function") {
                 item.listener.handleEvent(evt);
               }
-            } catch (e) {}
+            } catch (e) {
+              reportFrameErr(e, item.listener);
+            } finally {
+              setWinEv(cbRealm, savedEv);
+            }
+          }
+          const onFn = contentWindow["on" + evType];
+          if (typeof onFn === "function") {
+            const fnRealm = getRealm(onFn);
+            const savedFnEv = getWinEv(fnRealm);
+            setWinEv(fnRealm, evt);
+            try {
+              let ret;
+              if (evType === "onerror" && typeof ErrorEvent === "function" && evt instanceof ErrorEvent) {
+                ret = onFn.call(contentWindow, evt.message, evt.filename, evt.lineno, evt.colno, evt.error);
+                if (ret === true && typeof evt.preventDefault === "function") evt.preventDefault();
+              } else {
+                ret = onFn.call(contentWindow, evt);
+                if (evType === "beforeunload") {
+                  if (typeof BeforeUnloadEvent === "function" && evt instanceof BeforeUnloadEvent) {
+                    if (ret !== null && ret !== undefined) {
+                      if (evt.returnValue === "") {
+                        try { evt.returnValue = String(ret); } catch (_) {}
+                      }
+                      if (typeof evt.preventDefault === "function") evt.preventDefault();
+                    }
+                  }
+                } else if (ret === false && typeof evt.preventDefault === "function") {
+                  evt.preventDefault();
+                }
+              }
+            } catch (e) {
+              reportFrameErr(e, onFn);
+            } finally {
+              setWinEv(fnRealm, savedFnEv);
+            }
           }
         } finally {
           if (Array.isArray(stack)) stack.pop();
@@ -3683,6 +3785,12 @@ function installHtmlClasses(global) {
         return !evt.defaultPrevented;
       },
     };
+    Object.defineProperty(contentWindow, "event", {
+      get: function () { return frameCurrentEvent; },
+      set: function (v) { frameCurrentEvent = v; },
+      configurable: true,
+      enumerable: false,
+    });
 
     Object.defineProperty(contentWindow, "origin", {
       enumerable: true,

@@ -2385,8 +2385,16 @@ if (typeof globalThis !== "undefined") {
     globalThis.__capsurf_hasCssAnimState = function (el, pseudoElt) {
       const base = _cssAnimStateMap.get(el);
       if (base) {
-        if (!pseudoElt) return true;
-        if (base._pseudos && base._pseudos.has(pseudoElt)) return true;
+        if (!pseudoElt) {
+          if ((base.transitions && base.transitions.size > 0) || (base.animations && base.animations.size > 0)) {
+            return true;
+          }
+        } else if (base._pseudos) {
+          const pst = base._pseudos.get(pseudoElt);
+          if (pst && ((pst.transitions && pst.transitions.size > 0) || (pst.animations && pst.animations.size > 0))) {
+            return true;
+          }
+        }
       }
       const wantPseudo = String(pseudoElt || "").toLowerCase();
       for (const anim of registeredAnimations) {

@@ -1082,8 +1082,13 @@ Node.prototype.appendChild = function (child) {
       global.__capsurf_on_iframe_connected(child);
     }
   }
-  if (this.nodeType === 1 && String(this.localName || this.tagName || "").toLowerCase() === "style") {
-    this._sheet = null;
+  globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+  if (child && child.nodeType === 1) {
+    const ctag = String(child.localName || child.tagName || "").toLowerCase();
+    if (ctag === "style" || ctag === "link") {
+      child._sheet = null;
+      globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+    }
   }
   {
     const _idDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || (typeof document !== "undefined" ? document : null));
@@ -1256,8 +1261,13 @@ Node.prototype.insertBefore = function (newChild, refChild) {
       global.__capsurf_on_iframe_connected(newChild);
     }
   }
-  if (this.nodeType === 1 && String(this.localName || this.tagName || "").toLowerCase() === "style") {
-    this._sheet = null;
+  globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+  if (child && child.nodeType === 1) {
+    const ctag = String(child.localName || child.tagName || "").toLowerCase();
+    if (ctag === "style" || ctag === "link") {
+      child._sheet = null;
+      globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+    }
   }
   {
     const _idDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || (typeof document !== "undefined" ? document : null));
@@ -1342,8 +1352,13 @@ Node.prototype.removeChild = function (child) {
       global.__capsurf_scheduleSlotChange(rn.host);
     }
   }
-  if (this.nodeType === 1 && String(this.localName || this.tagName || "").toLowerCase() === "style") {
-    this._sheet = null;
+  globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
+  if (child && child.nodeType === 1) {
+    const ctag = String(child.localName || child.tagName || "").toLowerCase();
+    if (ctag === "style" || ctag === "link") {
+      child._sheet = null;
+      globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+    }
   }
   { const _idDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || null); if (_idDoc) { try { _idDoc._capsurfIdDirty = true; } catch (e) {} } }
   if (this.isConnected && typeof global !== "undefined" && typeof global.__capsurf_syncNamedGlobals === "function") {

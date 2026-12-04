@@ -5560,3 +5560,7 @@
 ## [Phase 1124] cssom 93/121 (+4/+29) + assert_throws_exactly + overflow/slow-path 根因定位
 - `src/css/cascade.cp`, `src/eval/wpt_native_runner.cp`, `test/unit/eval/test_wpt_native_runner.cp`: `resolvedOverflowX/Y` 同权重覆盖与 `assert_throws_exactly`（`14/14 PASS`，`Event-constructors` **14/14 PASS**）。
 - `src/js/shim/{cssom,element/element,events/dispatch,window,node-base,index}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `removeRule`、`font: var(--a)`、`Menu` 系统色、`capture` truthy 等 7 项修复（`/css/cssom/` **93/121, 496/535**）。
+
+## [Phase 1125] /css/css-overflow/ 33/33 100% PASS + dom/events 73/129 (+4) + hasCssAnimState 2.2× 提速
+- `src/js/shim/{animations,window,node-base,events/dispatch,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `__capsurf_hasCssAnimState` 精准判定、`window.event` per-realm 作用域与 `<style>` `load` 事件（`/css/css-overflow/` **33/33 (374/374)**、`/css/css-animations/` **58/58 (6.79s)**、`/dom/events/` **73/129**）。
+- ReleaseFast 摸底：`/dom/traversal/` **12/17 (856ms)**、`/css/css-grid/alignment/` **50/180**、`/css/css-grid/layout-algorithm/` **2/33**。

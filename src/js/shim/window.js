@@ -10499,7 +10499,7 @@ function installWindow(global) {
     const elInlineSelf = (element && element.getAttribute) ? resolveInlineStyleUrls(element, (element.getAttribute("style") || "")) : "";
     const rawInlineSelf = !normalizedPseudo ? elInlineSelf : "";
     const hasInlineImp = rawInlineSelf.toLowerCase().indexOf("!important") !== -1;
-    const canUseFullCache = !!fullCacheProp && styleNodes.length <= 64 &&
+    const canUseFullCache = !!fullCacheProp && !elInlineSelf && styleNodes.length <= 64 &&
       !(typeof globalThis !== "undefined" && typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(element));
     const canUseRawCache = !!cacheProp && (!hasInlineImp || isBeforeOrAfter) && styleNodes.length <= 64;
     let sheetKey = "";
@@ -16253,6 +16253,7 @@ function installWindow(global) {
           kebabProp === "grid-template-columns" || kebabProp === "grid-template-rows" ||
           kebabProp === "background-image" || kebabProp === "cursor" ||
           kebabProp === "text-combine-upright" ||
+          kebabProp === "overflow-x" || kebabProp === "overflow-y" ||
           kebabProp === "line-height" || kebabProp === "visibility") {
         return null;
       }
@@ -16289,6 +16290,9 @@ function installWindow(global) {
       }
       if (kebabProp === "display") {
         const selfInlineDisp = (element.style && element.style.display) ? String(element.style.display).trim().toLowerCase() : "";
+        if (selfInlineDisp === "-webkit-box" || selfInlineDisp === "-webkit-inline-box") {
+          return null;
+        }
         if (selfInlineDisp && res !== selfInlineDisp && (selfInlineDisp === "contents" || selfInlineDisp === "none" || selfInlineDisp === "grid" || selfInlineDisp === "flex" || selfInlineDisp === "block" || selfInlineDisp === "inline" || selfInlineDisp === "inline-block")) {
           return null;
         }
@@ -24423,14 +24427,6 @@ const CSS_TYPED_OM_GLOBALS = {
         }
       }
       if (win && typeof win.dispatchEvent === "function" && typeof ErrorEvent === "function") {
-        let canceledByOnerror = false;
-        if (typeof win.onerror === "function") {
-          try {
-            if (win.onerror.call(win, msg, filename, lineno, colno, err) === true) {
-              canceledByOnerror = true;
-            }
-          } catch (_e2) {}
-        }
         const errEvt = new ErrorEvent("error", {
           message: msg,
           filename: filename,
@@ -24440,9 +24436,6 @@ const CSS_TYPED_OM_GLOBALS = {
           cancelable: true,
           bubbles: false,
         });
-        if (canceledByOnerror) {
-          try { errEvt.preventDefault(); } catch (_e3) {}
-        }
         win.dispatchEvent(errEvt);
       }
     }, "reportError");
