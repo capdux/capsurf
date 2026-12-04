@@ -1930,6 +1930,26 @@ fn formatCssLengthOrAuto(out_buf: []u8, len: *const LengthPercentageOrAuto, pare
     return formatCssPxVal(out_buf, px);
 }
 
+fn formatUsedGridTracks(out_buf: []u8, vals: [16]f32, count: u8): ([]const u8)? {
+    if (count == 0) return null;
+    const eff_cnt: usize = @min(@as(usize, count), 16);
+    let pos: usize = 0;
+    let tmp_buf: [64]u8 = undefined;
+    let i: usize = 0;
+    while (i < eff_cnt) : (i += 1) {
+        if (i > 0) {
+            if (pos + 1 >= out_buf.len) return null;
+            out_buf[pos] = ' ';
+            pos += 1;
+        }
+        const s = formatCssPxVal(&tmp_buf, vals[i]);
+        if (pos + s.len > out_buf.len) return null;
+        @memcpy(out_buf[pos .. pos + s.len], s);
+        pos += s.len;
+    }
+    return out_buf[0..pos];
+}
+
 fn formatGridTemplateTracks(
     out_buf: []u8,
     tracks: []const LengthPercentageOrAuto,
@@ -2357,11 +2377,16 @@ fn normalizePropToKebab(raw: []const u8, out_buf: []u8): []const u8 {
     if (std.mem.eql(u8, prop, "grid-template-columns")) {
         const is_grid = !st.display.is_keyword && st.display.pair.inside == DisplayInside.Grid;
         if (!is_grid || !has_box || st.grid_col_track_count == 0) return jsNull();
+        let grid_buf: [512]u8 = undefined;
+        if (box_val.grid_used_col_count > 0) {
+            if (used_s := formatUsedGridTracks(&grid_buf, box_val.grid_used_cols, box_val.grid_used_col_count)) {
+                return jsNewString(ctx, used_s);
+            }
+        }
         let root_font_px: f32 = 16.0;
         if (lt := dom_ctx.layout) {
             root_font_px = lt.root_font_px;
         }
-        let grid_buf: [512]u8 = undefined;
         if (s := formatGridTemplateTracks(
             &grid_buf,
             st.grid_col_tracks[0..],
@@ -2380,11 +2405,16 @@ fn normalizePropToKebab(raw: []const u8, out_buf: []u8): []const u8 {
     if (std.mem.eql(u8, prop, "grid-template-rows")) {
         const is_grid = !st.display.is_keyword && st.display.pair.inside == DisplayInside.Grid;
         if (!is_grid || !has_box || st.grid_row_track_count == 0) return jsNull();
+        let grid_buf: [512]u8 = undefined;
+        if (box_val.grid_used_row_count > 0) {
+            if (used_s := formatUsedGridTracks(&grid_buf, box_val.grid_used_rows, box_val.grid_used_row_count)) {
+                return jsNewString(ctx, used_s);
+            }
+        }
         let root_font_px: f32 = 16.0;
         if (lt := dom_ctx.layout) {
             root_font_px = lt.root_font_px;
         }
-        let grid_buf: [512]u8 = undefined;
         if (s := formatGridTemplateTracks(
             &grid_buf,
             st.grid_row_tracks[0..],

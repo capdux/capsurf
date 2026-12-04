@@ -5405,3 +5405,8 @@
 - `src/css/font_face.cp`: `counter(name, style)` / `counters(name, sep, style)` 支持样式参数拆分。
 - `src/css/cascade.cp`, `src/render/painter.cp`: 支持 `background-clip: content-box / padding-box` 裁剪绘制（`test_box_shadow_and_clip.cp` 5/5 PASS；`descendant-static-position-001.html` PASS）。
 - `test/unit/css/test_css_counters_and_list_style.cp`, `test/unit/render/test_box_shadow_and_clip.cp`: 新增对应单测验证。
+
+## [Phase 1087] Grid 真实轨道写回 + 伪元素 Moli 布局 (6/6 PASS) + @counter-style 解析
+- `src/layout/{taffy_driver,moli_adapter,layout}.cp`: 写回 `grid_used_cols/rows` 真实轨道像素，补齐 `::before/::after` 与 `inline-block` 尺寸计入（`test_css_counters_and_list_style.cp` 6/6 PASS）。
+- `src/css/cascade.cp`, `src/render/painter.cp`: 补齐 `@counter-style` 解析与 `Disc`/`Circle`/`Square` 8×8 点阵（`test_counter_style.cp` 1/1 PASS）。
+- `src/js/dom_binding.cp`: `grid-template-columns/rows` 优先序列化 `grid_used_cols/rows`。

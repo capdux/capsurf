@@ -153,6 +153,39 @@ fn isCjkCodepoint(cp: u32): bool {
 /// Deterministic 8x8 glyph bitmap for non-ASCII / CJK codepoints so software rasterization
 /// renders visible, distinct stroke patterns without external font files.
 fn fillNonAsciiGlyph8x8(cp: u32, out: *[8]u8) {
+    if (cp == 0x2022) {
+        out.*[0] = 0b00000000;
+        out.*[1] = 0b00011000;
+        out.*[2] = 0b00111100;
+        out.*[3] = 0b01111110;
+        out.*[4] = 0b01111110;
+        out.*[5] = 0b00111100;
+        out.*[6] = 0b00011000;
+        out.*[7] = 0b00000000;
+        return;
+    }
+    if (cp == 0x25E6) {
+        out.*[0] = 0b00000000;
+        out.*[1] = 0b00111100;
+        out.*[2] = 0b01000010;
+        out.*[3] = 0b01000010;
+        out.*[4] = 0b01000010;
+        out.*[5] = 0b01000010;
+        out.*[6] = 0b00111100;
+        out.*[7] = 0b00000000;
+        return;
+    }
+    if (cp == 0x25AA) {
+        out.*[0] = 0b00000000;
+        out.*[1] = 0b00000000;
+        out.*[2] = 0b00111100;
+        out.*[3] = 0b00111100;
+        out.*[4] = 0b00111100;
+        out.*[5] = 0b00111100;
+        out.*[6] = 0b00000000;
+        out.*[7] = 0b00000000;
+        return;
+    }
     let h: u32 = cp ^ (cp >> 16);
     h = (h ^ (h >> 7)) *% 0x9E3779B1;
     h = h ^ (h >> 13);
@@ -3298,7 +3331,7 @@ fn paintNodeRecursive(
     const child_abs_scroll_dy = if (style.position != CssPosition.Static) child_scroll_dy else abs_scroll_dy;
 
     if (node.node_type == NodeType.Element && is_self_visible) {
-        if (node.hasTag("li") && node.parent != NULL_NODE && @as(usize, node.parent) < doc.nodes.items.len) {
+        if ((node.hasTag("li") || style.display.isListItem()) && node.parent != NULL_NODE && @as(usize, node.parent) < doc.nodes.items.len) {
             let marker_buf: [32]u8 = undefined;
             const marker_str = formatListMarker(doc, styles, node_id, &marker_buf);
             if (marker_str.len > 0) {

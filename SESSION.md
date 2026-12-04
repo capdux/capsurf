@@ -8947,3 +8947,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/css/font_face.cp`：实现 `formatCounterWithStyle` / `formatCountersWithStyle`（支持 `, style` 第二/三参数拆分与 12 种样式）。
   - `src/css/cascade.cp` + `src/render/painter.cp`：补齐 `BackgroundClip`（`BorderBox`/`PaddingBox`/`ContentBox`/`Text`）解析与绘制裁剪；`test_box_shadow_and_clip.cp` **5/5 PASS**。
   - 零 CDP 16 线程 WPT 复测：`descendant-static-position-001.html` **PASS**、`position-relative-002.html` **PASS**、`position-absolute-fit-content.html` **PASS**；`prev_fail_css_grid` `74 -> 76/185`，`prev_fail_css_position` `24 -> 25/102`（1.29s）。
+
+- **[2026-12-04 16:19]** `[User]` 继续, 不要停,你自主工作（启动 Phase 1087：Grid 真实轨道写回 + `::before/::after` 伪元素 Moli 布局 + `@counter-style` 解析）。
+
+- **[2026-12-04 Phase 1087]** Grid 真实轨道写回 + `::before/::after` 伪元素 Moli 布局 + `@counter-style` 解析与 8×8 点阵：
+  - `src/layout/taffy_driver.cp` + `src/layout/moli_adapter.cp` + `src/layout/layout.cp`：新增 `LayoutBox.grid_used_cols/rows` 真实轨道探测写回，补齐 `::before/::after` 伪元素与 `inline-block` 尺寸计入（`test_css_counters_and_list_style.cp` 从 3/5 升至 **6/6 PASS**，`test_moli_layout_integration.cp` **5/5 PASS**）。
+  - `src/css/cascade.cp` + `src/render/painter.cp` + `test/unit/css/test_counter_style.cp`：补齐 `ListStyleType`（`Disc`/`Circle`/`Square`/`LowerGreek`/`Armenian`/`Georgian`）与 `@counter-style <name> { system: extends ...; prefix/suffix }` 解析及 8×8 点阵字形（`test_counter_style.cp` **1/1 PASS**、`test_box_shadow_and_clip.cp` **5/5 PASS**）。
+  - `src/js/dom_binding.cp`：新增 `formatUsedGridTracks` 优先输出 `LayoutBox.grid_used_cols/rows`（`test_js_dom.cp` **9/9 PASS**）。

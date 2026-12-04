@@ -40,7 +40,7 @@ import {
     LayoutRect,
     NULL_DOM_NODE,
 } from "./layout_model.cp";
-import { computeMoliLayoutWithExtras, MoliGridItemPlacement, MoliIntrinsicKind } from "./taffy_driver.cp";
+import { computeMoliLayoutWithGridTracks, MoliGridItemPlacement, MoliGridUsedTracks, MoliIntrinsicKind } from "./taffy_driver.cp";
 
 // ============================================================================
 // Projected Box Model Output
@@ -73,6 +73,10 @@ pub struct MoliProjectedBox {
     creates_stacking_context: bool = false;
     scroll_content_width: f32 = 0.0;
     scroll_content_height: f32 = 0.0;
+    grid_used_cols: [16]f32 = [0.0; 16];
+    grid_used_col_count: u8 = 0;
+    grid_used_rows: [16]f32 = [0.0; 16];
+    grid_used_row_count: u8 = 0;
 }
 
 // ============================================================================
@@ -632,14 +636,24 @@ pub fn computeMoliProjectedBoxes(
             min_height_intrinsic: ma_mapIntrinsicKind(cs.min_height),
             max_width_intrinsic: ma_mapIntrinsicKind(cs.max_width),
             max_height_intrinsic: ma_mapIntrinsicKind(cs.max_height),
+            before_content: if (styles[si].has_before_content && styles[si].before_content_len > 0) styles[si].getBeforeContent() else "",
+            after_content: if (styles[si].has_after_content && styles[si].after_content_len > 0) styles[si].getAfterContent() else "",
         };
     }
 
-    let moli_tree: MoliLayoutTree = computeMoliLayoutWithExtras(
+    let grid_tracks_out = allocator.alloc(MoliGridUsedTracks, styles.len)?;
+    defer allocator.free(grid_tracks_out);
+    let gti: usize = 0;
+    while (gti < grid_tracks_out.len) : (gti += 1) {
+        grid_tracks_out[gti] = MoliGridUsedTracks{};
+    }
+
+    let moli_tree: MoliLayoutTree = computeMoliLayoutWithGridTracks(
         allocator,
         doc,
         stylo_styles,
         grid_placements,
+        grid_tracks_out,
         eff_vw,
         eff_vh,
     )?;
@@ -670,6 +684,7 @@ pub fn computeMoliProjectedBoxes(
         }
         const rect: LayoutRect = node.border_box;
         const has_zi: bool = if (idx < styles.len) styles[idx].has_z_index else (node.z_index != 0);
+        const gt: MoliGridUsedTracks = if (idx < grid_tracks_out.len) grid_tracks_out[idx] else MoliGridUsedTracks{};
         out.items[idx] = MoliProjectedBox{
             node_id: nid,
             x: rect.x,
@@ -697,6 +712,10 @@ pub fn computeMoliProjectedBoxes(
             creates_stacking_context: node.establishes_stacking_context,
             scroll_content_width: node.scroll.scroll_width,
             scroll_content_height: node.scroll.scroll_height,
+            grid_used_cols: gt.cols,
+            grid_used_col_count: gt.col_count,
+            grid_used_rows: gt.rows,
+            grid_used_row_count: gt.row_count,
         };
     }
 

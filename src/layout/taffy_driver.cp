@@ -125,6 +125,16 @@ pub struct MoliGridItemPlacement {
     min_height_intrinsic: MoliIntrinsicKind = .None,
     max_width_intrinsic: MoliIntrinsicKind = .None,
     max_height_intrinsic: MoliIntrinsicKind = .None,
+    before_content: []const u8 = "",
+    after_content: []const u8 = "",
+}
+
+/// Resolved CSS Grid column and row track sizes (in px) for `getComputedStyle`.
+pub struct MoliGridUsedTracks {
+    cols: [16]f32 = [0.0; 16],
+    col_count: u8 = 0,
+    rows: [16]f32 = [0.0; 16],
+    row_count: u8 = 0,
 }
 
 /// Driver context bridging `BoxTree`, `taffy.TaffyTree`, and `MoliLayoutTree`.
@@ -133,6 +143,7 @@ struct TaffyDriverCtx {
     doc: *const Document,
     styles: []const stylo.ComputedValues,
     grid_placements: []const MoliGridItemPlacement = [],
+    grid_tracks_out: []MoliGridUsedTracks = [],
     box_tree: *const BoxTree,
     taffy_tree: taffy.TaffyTree,
     box_to_taffy: std.ArrayListUnmanaged(u32) = std.ArrayListUnmanaged(u32).empty,
@@ -915,6 +926,34 @@ fn td_applyIntrinsicSizing(
     }
 }
 
+fn td_createPseudoTextLeaf(
+    ctx: *TaffyDriverCtx,
+    node: *const BoxNode,
+    text: []const u8,
+    avail_w: f32,
+): taffy.NodeId! {
+    let leaf_style = taffy.Style{};
+    leaf_style.display = .Block;
+    let max_w_opt: f32? = null;
+    if (std.math.isFinite(avail_w) && avail_w > 0.0) {
+        max_w_opt = avail_w;
+    }
+    const measured: TextMeasureResult = measureInlineText(
+        text,
+        &node.style.parley_style,
+        max_w_opt,
+        0,
+    );
+    ctx.stats.inline_runs += 1;
+    const w = if (measured.width > 0.0) measured.width else 0.0;
+    const h = if (measured.height > 0.0) measured.height else 0.0;
+    leaf_style.size.width = taffy.Dimension.length(w);
+    leaf_style.size.height = taffy.Dimension.length(h);
+    const tid = ctx.taffy_tree.newLeaf(leaf_style)?;
+    ctx.stats.taffy_nodes += 1;
+    return tid;
+}
+
 /// Recursively mirrors `BoxTree` into `ctx.taffy_tree` in post-order, applying leaf intrinsic
 /// measurements, grid template track injection, and grid item placement.
 fn td_buildTaffySubtree(
@@ -940,11 +979,22 @@ fn td_buildTaffySubtree(
         child_grid_cols = @intCast(style.grid_template_columns.len);
     }
 
+    let before_text: []const u8 = "";
+    let after_text: []const u8 = "";
+    let has_gp: bool = false;
+    let gp_val: MoliGridItemPlacement = MoliGridItemPlacement{};
+
     // Inject per-item grid placement (`grid-column`, `grid-row`, `grid-column: span N`).
     if (node.dom_node != NULL_NODE) {
         const gp_idx: usize = @as(usize, node.dom_node);
         if (gp_idx < ctx.grid_placements.len) {
-            const gp = ctx.grid_placements[gp_idx];
+            has_gp = true;
+            gp_val = ctx.grid_placements[gp_idx];
+            const gp = gp_val;
+            if (!node.is_anonymous && node.kind != .Replaced && node.kind != .Text && node.kind != .GeneratedContent && node.kind != .ListMarker) {
+                before_text = gp.before_content;
+                after_text = gp.after_content;
+            }
             if (gp.col_start > 0) {
                 style.grid_column.start = taffy.GridPlacement.line(@intCast(gp.col_start));
                 if (gp.col_end > 0) {
@@ -975,6 +1025,10 @@ fn td_buildTaffySubtree(
     defer child_taffy_ids.deinit(ctx.allocator);
 
     if (depth < MAX_DRIVER_DEPTH && node.kind != .Replaced) {
+        if (before_text.len > 0) {
+            const b_tid = td_createPseudoTextLeaf(ctx, node, before_text, cur_avail_w)?;
+            child_taffy_ids.append(ctx.allocator, b_tid)?;
+        }
         let child_id = node.first_child;
         while (child_id != NULL_BOX_ID) {
             const c_node = &ctx.box_tree.nodes.items[@as(usize, child_id)];
@@ -986,6 +1040,20 @@ fn td_buildTaffySubtree(
             }
             child_id = c_node.next_sibling;
         }
+        if (after_text.len > 0) {
+            const a_tid = td_createPseudoTextLeaf(ctx, node, after_text, cur_avail_w)?;
+            child_taffy_ids.append(ctx.allocator, a_tid)?;
+        }
+    }
+
+    if ((before_text.len > 0 || after_text.len > 0)
+        && style.display == .Block
+        && (node.establishes_ifc || node.style.display == .InlineBlock || child_taffy_ids.items.len > 1))
+    {
+        style.display = .Flex;
+        style.flex_direction = .Row;
+        style.flex_wrap = .Wrap;
+        style.align_items = .Baseline;
     }
 
     // Apply intrinsic leaf sizing for text, generated content, list markers, and replaced elements.
@@ -1002,12 +1070,17 @@ fn td_buildTaffySubtree(
     else
         ctx.taffy_tree.newWithChildren(style, child_taffy_ids.items)?;
 
-    if (node.dom_node != NULL_NODE) {
-        const gp_idx: usize = @as(usize, node.dom_node);
-        if (gp_idx < ctx.grid_placements.len) {
-            const gp = ctx.grid_placements[gp_idx];
-            td_applyIntrinsicSizing(ctx, tid, &style, gp, cur_avail_w)?;
-        }
+    if (has_gp) {
+        td_applyIntrinsicSizing(ctx, tid, &style, gp_val, cur_avail_w)?;
+    }
+    if (node.style.display == .InlineBlock && style.size.width.isAuto() && (!has_gp || !td_hasIntrinsicSizing(gp_val))) {
+        const TAvail = taffy.AvailableSpace;
+        const min_sz = td_measureContentSize(ctx, tid, &style, TAvail.minContent(), TAvail.maxContent(), true, false)?;
+        const max_sz = td_measureContentSize(ctx, tid, &style, TAvail.maxContent(), TAvail.maxContent(), true, false)?;
+        const eff_avail = if (std.math.isFinite(parent_avail_w) && parent_avail_w > 0.0) parent_avail_w else max_sz[0];
+        const fit_w = @min(max_sz[0], @max(min_sz[0], eff_avail));
+        style.size.width = taffy.Dimension.length(fit_w);
+        ctx.taffy_tree.setStyle(tid, style)?;
     }
 
     ctx.box_to_taffy.items[@as(usize, box_id)] = tid;
@@ -1476,6 +1549,124 @@ fn td_projectSubtree(
 }
 
 // ============================================================================
+// Step 4b: Grid Used Track Probing (after projection)
+// ============================================================================
+
+/// Probes exact used column widths and row heights for every DOM-backed Grid container
+/// by appending `position: absolute` zero-inset probe leaves locked to each explicit track.
+fn td_probeAllGridTracks(
+    ctx: *TaffyDriverCtx,
+    layout_tree: *const MoliLayoutTree,
+)! {
+    if (ctx.grid_tracks_out.len == 0) {
+        return;
+    }
+    const TSize = taffy.Size;
+    const TAvail = taffy.AvailableSpace;
+
+    let bi: usize = 1;
+    while (bi < ctx.box_tree.nodes.items.len) : (bi += 1) {
+        const node = &ctx.box_tree.nodes.items[bi];
+        if (node.is_anonymous || node.dom_node == NULL_NODE || !node.style.display.isGridContainer()) {
+            continue;
+        }
+        const dom_idx: usize = @as(usize, node.dom_node);
+        if (dom_idx >= ctx.grid_tracks_out.len) {
+            continue;
+        }
+        const tid = ctx.box_to_taffy.items[bi];
+        if (tid == NULL_TAFFY_NODE) {
+            continue;
+        }
+        if (dom_idx >= layout_tree.dom_to_box.items.len) {
+            continue;
+        }
+        const lbox_id = layout_tree.dom_to_box.items[dom_idx];
+        if (lbox_id == NULL_BOX || @as(usize, lbox_id) >= layout_tree.boxes.items.len) {
+            continue;
+        }
+        const lbox = &layout_tree.boxes.items[@as(usize, lbox_id)];
+        const box_w = lbox.border_box.width;
+        const box_h = lbox.border_box.height;
+
+        const g_style = ctx.taffy_tree.style(tid) catch continue;
+        const exp_cols = g_style.grid_template_columns.len;
+        const exp_rows = g_style.grid_template_rows.len;
+        const child_cnt = ctx.taffy_tree.childCount(tid);
+
+        let col_n: usize = @min(exp_cols, 16);
+        if (col_n == 0 && child_cnt > 0) {
+            col_n = 1;
+        }
+        let row_n: usize = @min(exp_rows, 16);
+        if (row_n == 0 && child_cnt > 0) {
+            row_n = 1;
+        }
+        if (col_n == 0 && row_n == 0) {
+            continue;
+        }
+
+        let col_probes: [16]taffy.NodeId = [@as(taffy.NodeId, NULL_TAFFY_NODE); 16];
+        let row_probes: [16]taffy.NodeId = [@as(taffy.NodeId, NULL_TAFFY_NODE); 16];
+
+        let ci: usize = 0;
+        while (ci < col_n) : (ci += 1) {
+            let p_style = taffy.Style{};
+            p_style.position = .Absolute;
+            p_style.inset.left = taffy.LengthPercentageAuto.length(0.0);
+            p_style.inset.right = taffy.LengthPercentageAuto.length(0.0);
+            p_style.inset.top = taffy.LengthPercentageAuto.length(0.0);
+            p_style.inset.bottom = taffy.LengthPercentageAuto.length(0.0);
+            const c_line: i16 = @intCast(ci + 1);
+            p_style.grid_column.start = taffy.GridPlacement.line(c_line);
+            p_style.grid_column.end = taffy.GridPlacement.line(c_line + 1);
+            const ptid = ctx.taffy_tree.newLeaf(p_style)?;
+            ctx.taffy_tree.addChild(tid, ptid)?;
+            col_probes[ci] = ptid;
+        }
+
+        let ri: usize = 0;
+        while (ri < row_n) : (ri += 1) {
+            let p_style = taffy.Style{};
+            p_style.position = .Absolute;
+            p_style.inset.left = taffy.LengthPercentageAuto.length(0.0);
+            p_style.inset.right = taffy.LengthPercentageAuto.length(0.0);
+            p_style.inset.top = taffy.LengthPercentageAuto.length(0.0);
+            p_style.inset.bottom = taffy.LengthPercentageAuto.length(0.0);
+            const r_line: i16 = @intCast(ri + 1);
+            p_style.grid_row.start = taffy.GridPlacement.line(r_line);
+            p_style.grid_row.end = taffy.GridPlacement.line(r_line + 1);
+            const ptid = ctx.taffy_tree.newLeaf(p_style)?;
+            ctx.taffy_tree.addChild(tid, ptid)?;
+            row_probes[ri] = ptid;
+        }
+
+        const probe_avail = TSize<TAvail>{
+            width: TAvail.definite(box_w),
+            height: TAvail.definite(box_h),
+        };
+        ctx.taffy_tree.computeLayout(tid, probe_avail)?;
+
+        let used = MoliGridUsedTracks{};
+        ci = 0;
+        while (ci < col_n) : (ci += 1) {
+            const play = ctx.taffy_tree.layout(col_probes[ci])?;
+            used.cols[ci] = if (play.size.width > 0.0) play.size.width else 0.0;
+        }
+        used.col_count = @intCast(col_n);
+
+        ri = 0;
+        while (ri < row_n) : (ri += 1) {
+            const play = ctx.taffy_tree.layout(row_probes[ri])?;
+            used.rows[ri] = if (play.size.height > 0.0) play.size.height else 0.0;
+        }
+        used.row_count = @intCast(row_n);
+
+        ctx.grid_tracks_out[dom_idx] = used;
+    }
+}
+
+// ============================================================================
 // Step 5: Overflow & Scroll Metrics Refresh
 // ============================================================================
 
@@ -1525,6 +1716,19 @@ pub fn computeMoliLayoutWithExtras(
     viewport_w: f32,
     viewport_h: f32,
 ): MoliLayoutTree! {
+    return computeMoliLayoutWithGridTracks(allocator, doc, styles, grid_placements, [], viewport_w, viewport_h);
+}
+
+/// Extended Moli layout pipeline entry point also outputting resolved Grid column/row track sizes.
+pub fn computeMoliLayoutWithGridTracks(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const stylo.ComputedValues,
+    grid_placements: []const MoliGridItemPlacement,
+    grid_tracks_out: []MoliGridUsedTracks,
+    viewport_w: f32,
+    viewport_h: f32,
+): MoliLayoutTree! {
     const eff_vw: f32 = if (std.math.isFinite(viewport_w) && viewport_w > 0.0) viewport_w else 1280.0;
     const eff_vh: f32 = if (std.math.isFinite(viewport_h) && viewport_h > 0.0) viewport_h else 800.0;
 
@@ -1550,6 +1754,7 @@ pub fn computeMoliLayoutWithExtras(
         doc: doc,
         styles: styles,
         grid_placements: grid_placements,
+        grid_tracks_out: grid_tracks_out,
         box_tree: &box_tree,
         taffy_tree: taffy.TaffyTree.initWithAllocator(allocator),
         viewport_w: eff_vw,
@@ -1602,6 +1807,9 @@ pub fn computeMoliLayoutWithExtras(
         true,
         0,
     )?;
+
+    // Step 4b: Probe exact used Grid track sizes into `grid_tracks_out`.
+    td_probeAllGridTracks(&ctx, &layout_tree)?;
 
     // Step 5: Refresh overflow/scroll metrics and populate telemetry stats.
     td_refreshAllScrollMetrics(&layout_tree);

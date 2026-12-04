@@ -112,6 +112,10 @@ pub struct LayoutBox {
     forced_height: f32 = -1.0;
     ignore_height_for_flex_content: bool = false;
     baseline_offset: f32 = -1.0;
+    grid_used_cols: [16]f32 = [0.0; 16];
+    grid_used_col_count: u8 = 0;
+    grid_used_rows: [16]f32 = [0.0; 16];
+    grid_used_row_count: u8 = 0;
 
     fn paddingHorizontal(): f32 {
         return _.padding_left + _.padding_right;
@@ -5037,6 +5041,10 @@ pub struct LayoutTree {
                 lbox.creates_stacking_context = p.creates_stacking_context;
                 lbox.scroll_content_width = p.scroll_content_width;
                 lbox.scroll_content_height = p.scroll_content_height;
+                lbox.grid_used_cols = p.grid_used_cols;
+                lbox.grid_used_col_count = p.grid_used_col_count;
+                lbox.grid_used_rows = p.grid_used_rows;
+                lbox.grid_used_row_count = p.grid_used_row_count;
                 lbox.no_box = !p.has_box;
             }
             if (i < styles.len) {
