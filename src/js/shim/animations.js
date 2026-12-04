@@ -730,6 +730,47 @@ function interpolateAnimValue(prop, fromVal, toVal, p) {
     if (fLow === "none" && tLow !== "none") return p > 0 ? String(toVal) : String(fromVal);
     if (tLow === "none" && fLow !== "none") return p < 1 ? String(fromVal) : String(toVal);
   }
+  if (k === "dynamic-range-limit") {
+    const parseDrl = (str) => {
+      const s = String(str || "").trim().toLowerCase();
+      if (s === "standard") return [1, 0, 0];
+      if (s === "constrained") return [0, 1, 0];
+      if (s === "no-limit") return [0, 0, 1];
+      if (!s.startsWith("dynamic-range-limit-mix(") || !s.endsWith(")")) return null;
+      const items = splitTopLevelCommas(s.slice(24, -1));
+      if (items.length < 2) return null;
+      let sW = 0, cW = 0, nW = 0, tot = 0;
+      for (let i = 0; i < items.length; i++) {
+        const toks = splitTopLevelSpaces(items[i].trim());
+        if (toks.length !== 2) return null;
+        const sub = parseDrl(toks[0]);
+        const pm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(toks[1]);
+        if (!sub || !pm) return null;
+        const w = parseFloat(pm[1]);
+        sW += sub[0] * w; cW += sub[1] * w; nW += sub[2] * w; tot += w;
+      }
+      return tot > 0 ? [sW / tot, cW / tot, nW / tot] : null;
+    };
+    const w1 = parseDrl(fromVal), w2 = parseDrl(toVal);
+    if (w1 && w2) {
+      const s = w1[0] + (w2[0] - w1[0]) * p;
+      const c = w1[1] + (w2[1] - w1[1]) * p;
+      const n = w1[2] + (w2[2] - w1[2]) * p;
+      const tot = s + c + n;
+      if (tot > 0) {
+        const ns = s / tot, nc = c / tot, nn = n / tot;
+        if (ns >= 1 - 1e-6) return "standard";
+        if (nc >= 1 - 1e-6) return "constrained";
+        if (nn >= 1 - 1e-6) return "no-limit";
+        const parts = [];
+        if (ns > 1e-6) parts.push("standard " + formatAnimNum(ns * 100) + "%");
+        if (nc > 1e-6) parts.push("constrained " + formatAnimNum(nc * 100) + "%");
+        if (nn > 1e-6) parts.push("no-limit " + formatAnimNum(nn * 100) + "%");
+        if (parts.length === 1) return parts[0].split(" ")[0];
+        if (parts.length >= 2) return "dynamic-range-limit-mix(" + parts.join(", ") + ")";
+      }
+    }
+  }
   return String(p < 0.5 ? fromVal : toVal);
 }
 
@@ -748,6 +789,7 @@ function parseLinearLengthTerms(val, prop) {
   if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(s) && parseFloat(s) === 0) {
     return { px: 0 };
   }
+  const ABS_PX = { px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 96 / 72, pc: 16 };
   const terms = Object.create(null);
   let i = 0;
   const n = s.length;
@@ -770,8 +812,12 @@ function parseLinearLengthTerms(val, prop) {
       continue;
     }
     const num = nextSign * parseFloat(m[1]);
-    const unit = m[2].toLowerCase();
-    terms[unit] = (terms[unit] || 0) + num;
+    const rawUnit = m[2].toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(ABS_PX, rawUnit)) {
+      terms.px = (terms.px || 0) + num * ABS_PX[rawUnit];
+    } else {
+      terms[rawUnit] = (terms[rawUnit] || 0) + num;
+    }
     i += m[0].length;
     expectTerm = false;
   }
@@ -876,6 +922,30 @@ function composeCustomPropToken(ty, uVal, kVal) {
       for (const u of new Set(Object.keys(tU).concat(Object.keys(tK)))) sum[u] = (tU[u] || 0) + (tK[u] || 0);
       return formatLinearLengthTerms(sum, false, true);
     }
+  }
+  if (ty === "<transform-list>") {
+    if (a !== "none" && b !== "none") return a + " " + b;
+    return a !== "none" ? a : b;
+  }
+  if (ty === "<transform-function>") {
+    const mA = /^([a-zA-Z0-9_-]+)\s*\(([^)]*)\)$/.exec(a);
+    const mB = /^([a-zA-Z0-9_-]+)\s*\(([^)]*)\)$/.exec(b);
+    if (mA && mB && mA[1].toLowerCase() === mB[1].toLowerCase()) {
+      const argsA = mA[2].split(",").map((x) => x.trim());
+      const argsB = mB[2].split(",").map((x) => x.trim());
+      if (argsA.length === argsB.length) {
+        const summed = [];
+        let ok = true;
+        for (let i = 0; i < argsA.length; i++) {
+          const pA = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i.exec(argsA[i]);
+          const pB = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i.exec(argsB[i]);
+          if (!pA || !pB || pA[2].toLowerCase() !== pB[2].toLowerCase()) { ok = false; break; }
+          summed.push(formatAnimNum(parseFloat(pA[1]) + parseFloat(pB[1])) + pA[2].toLowerCase());
+        }
+        if (ok) return mA[1] + "(" + summed.join(", ") + ")";
+      }
+    }
+    return kVal;
   }
   return kVal;
 }

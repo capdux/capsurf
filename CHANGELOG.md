@@ -5716,3 +5716,7 @@
 ## [Phase 1162] css-speech 11/11 (100%, 第 42 个全绿目录) + css-size-adjust 4/5 + css-properties-values-api 47/124 (613/928)
 - `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 预热 `_isValidCalcSyntax`、`transform` 驼峰修正、`text-size-adjust` 全链路与 `dynamic-range-limit` 接入，`/css/css-size-adjust/` **4/5 (47/48)**，`/css/css-properties-values-api/` **47/124 (613/928)**。
 - `test/stats.md`: 登记第 42 个全绿目录 `/css/css-speech/`，同步 `/css/css-size-adjust/`、`/css/css-properties-values-api/`、`/css/css-viewport/`、`/css/css-color-hdr/` 最新实测。
+
+## [Phase 1163] css-color-hdr 4/4 (100%, 第 43 个全绿目录) + css-properties-values-api 51/124 (623/928)
+- `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 实现 `dynamic-range-limit` 与 `dynamic-range-limit-mix(...)` 全链路支持、`resolvePropCascade` 注册表与无效值回退、以及 `<transform-*>` `additivity`，`/css/css-color-hdr/` **4/4 (116/116)**，`/css/css-properties-values-api/` **51/124 (623/928)**。
+- `test/stats.md`: 登记第 43 个全绿目录 `/css/css-color-hdr/`，同步 `/css/css-properties-values-api/`、`/css/css-device-adapt/`、`/css/css-layout-api/`、`/css/css-paint-api/` 最新实测。

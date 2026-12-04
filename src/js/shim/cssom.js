@@ -3508,7 +3508,37 @@
       return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(t) && Number.isFinite(parseFloat(t));
     }
     if (prop === "dynamic-range-limit") {
-      return vLower === "standard" || vLower === "high" || vLower === "constrained-high" || /^(?:dynamic-range-limit-mix)\(/i.test(vLower);
+      if (vLower === "standard" || vLower === "no-limit" || vLower === "constrained") return true;
+      function parseMixWeights(str) {
+        const s = String(str || "").trim();
+        if (!/^dynamic-range-limit-mix\(/i.test(s) || !s.endsWith(")")) return null;
+        const inner = s.slice(s.indexOf("(") + 1, -1);
+        const items = splitTopLevelComma(inner);
+        if (items.length < 2) return null;
+        let tot = 0;
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i].trim();
+          if (!item) return null;
+          const toks = splitCssTokens(item);
+          if (toks.length !== 2) return null;
+          const kTok = toks[0].toLowerCase(), pTok = toks[1].toLowerCase();
+          if (kTok !== "standard" && kTok !== "no-limit" && kTok !== "constrained") {
+            if (!parseMixWeights(kTok)) return null;
+          }
+          if (/^(?:calc|min|max|clamp)\(/i.test(pTok)) {
+            if (!_isValidCalcSyntax || !_isValidCalcSyntax(pTok)) return null;
+            tot += 1;
+          } else {
+            const pm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(pTok);
+            if (!pm) return null;
+            const pv = parseFloat(pm[1]);
+            if (!Number.isFinite(pv) || pv < 0 || pv > 100) return null;
+            tot += pv;
+          }
+        }
+        return tot > 0 ? true : null;
+      }
+      return parseMixWeights(vLower) !== null;
     }
     if (prop === "font-size-adjust") {
       const METRICS = new Set(["ex-height", "cap-height", "ch-width", "ic-height", "ic-width"]);
@@ -14057,7 +14087,7 @@
   const _STD_INITIAL_VALUES = {
     "display": "inline",
     "text-size-adjust": "auto",
-    "dynamic-range-limit": "high",
+    "dynamic-range-limit": "no-limit",
     "border-spacing": "0px",
     "text-indent": "0px",
     "margin": "0px",
@@ -14466,7 +14496,7 @@
       visited.add(prop);
     }
     try {
-      const reg = isCustom ? cascade.regProps[prop] : null;
+      const reg = isCustom ? (cascade.regProps[prop] || _registeredProperties.get(prop) || null) : null;
       const d = findWinningDecl(el, prop, cascade, maxLayerOrder, maxRuleOrder);
       if (!d) {
         if (isCustom) {
@@ -14489,6 +14519,9 @@
         const substituted = substituteVarsWithCascade(el, val, cascade, visited, cyclicSet, isCustom ? prop : null);
         if (substituted === null) {
           if (isCustom && !reg) return null;
+          if (isCustom && reg && (!reg.syntax || reg.syntax.trim() === "*")) return "";
+          val = "unset";
+        } else if (isCustom && reg && reg.syntax && reg.syntax.trim() !== "*" && !isValidRegisteredPropertyValue(reg.syntax, substituted, false)) {
           val = "unset";
         } else {
           val = substituted;

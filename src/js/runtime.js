@@ -8868,7 +8868,37 @@
         return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(t) && Number.isFinite(parseFloat(t));
       }
       if (prop === "dynamic-range-limit") {
-        return vLower === "standard" || vLower === "high" || vLower === "constrained-high" || /^(?:dynamic-range-limit-mix)\(/i.test(vLower);
+        if (vLower === "standard" || vLower === "no-limit" || vLower === "constrained") return true;
+        function parseMixWeights(str) {
+          const s = String(str || "").trim();
+          if (!/^dynamic-range-limit-mix\(/i.test(s) || !s.endsWith(")")) return null;
+          const inner = s.slice(s.indexOf("(") + 1, -1);
+          const items = splitTopLevelComma(inner);
+          if (items.length < 2) return null;
+          let tot = 0;
+          for (let i = 0; i < items.length; i++) {
+            const item = items[i].trim();
+            if (!item) return null;
+            const toks = splitCssTokens(item);
+            if (toks.length !== 2) return null;
+            const kTok = toks[0].toLowerCase(), pTok = toks[1].toLowerCase();
+            if (kTok !== "standard" && kTok !== "no-limit" && kTok !== "constrained") {
+              if (!parseMixWeights(kTok)) return null;
+            }
+            if (/^(?:calc|min|max|clamp)\(/i.test(pTok)) {
+              if (!_isValidCalcSyntax || !_isValidCalcSyntax(pTok)) return null;
+              tot += 1;
+            } else {
+              const pm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(pTok);
+              if (!pm) return null;
+              const pv = parseFloat(pm[1]);
+              if (!Number.isFinite(pv) || pv < 0 || pv > 100) return null;
+              tot += pv;
+            }
+          }
+          return tot > 0 ? true : null;
+        }
+        return parseMixWeights(vLower) !== null;
       }
       if (prop === "font-size-adjust") {
         const METRICS = new Set(["ex-height", "cap-height", "ch-width", "ic-height", "ic-width"]);
@@ -19417,7 +19447,7 @@
     const _STD_INITIAL_VALUES = {
       "display": "inline",
       "text-size-adjust": "auto",
-      "dynamic-range-limit": "high",
+      "dynamic-range-limit": "no-limit",
       "border-spacing": "0px",
       "text-indent": "0px",
       "margin": "0px",
@@ -19826,7 +19856,7 @@
         visited.add(prop);
       }
       try {
-        const reg = isCustom ? cascade.regProps[prop] : null;
+        const reg = isCustom ? (cascade.regProps[prop] || _registeredProperties.get(prop) || null) : null;
         const d = findWinningDecl(el, prop, cascade, maxLayerOrder, maxRuleOrder);
         if (!d) {
           if (isCustom) {
@@ -19849,6 +19879,9 @@
           const substituted = substituteVarsWithCascade(el, val, cascade, visited, cyclicSet, isCustom ? prop : null);
           if (substituted === null) {
             if (isCustom && !reg) return null;
+            if (isCustom && reg && (!reg.syntax || reg.syntax.trim() === "*")) return "";
+            val = "unset";
+          } else if (isCustom && reg && reg.syntax && reg.syntax.trim() !== "*" && !isValidRegisteredPropertyValue(reg.syntax, substituted, false)) {
             val = "unset";
           } else {
             val = substituted;
@@ -56538,6 +56571,47 @@
       if (fLow === "none" && tLow !== "none") return p > 0 ? String(toVal) : String(fromVal);
       if (tLow === "none" && fLow !== "none") return p < 1 ? String(fromVal) : String(toVal);
     }
+    if (k === "dynamic-range-limit") {
+      const parseDrl = (str) => {
+        const s = String(str || "").trim().toLowerCase();
+        if (s === "standard") return [1, 0, 0];
+        if (s === "constrained") return [0, 1, 0];
+        if (s === "no-limit") return [0, 0, 1];
+        if (!s.startsWith("dynamic-range-limit-mix(") || !s.endsWith(")")) return null;
+        const items = splitTopLevelCommas(s.slice(24, -1));
+        if (items.length < 2) return null;
+        let sW = 0, cW = 0, nW = 0, tot = 0;
+        for (let i = 0; i < items.length; i++) {
+          const toks = splitTopLevelSpaces(items[i].trim());
+          if (toks.length !== 2) return null;
+          const sub = parseDrl(toks[0]);
+          const pm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(toks[1]);
+          if (!sub || !pm) return null;
+          const w = parseFloat(pm[1]);
+          sW += sub[0] * w; cW += sub[1] * w; nW += sub[2] * w; tot += w;
+        }
+        return tot > 0 ? [sW / tot, cW / tot, nW / tot] : null;
+      };
+      const w1 = parseDrl(fromVal), w2 = parseDrl(toVal);
+      if (w1 && w2) {
+        const s = w1[0] + (w2[0] - w1[0]) * p;
+        const c = w1[1] + (w2[1] - w1[1]) * p;
+        const n = w1[2] + (w2[2] - w1[2]) * p;
+        const tot = s + c + n;
+        if (tot > 0) {
+          const ns = s / tot, nc = c / tot, nn = n / tot;
+          if (ns >= 1 - 1e-6) return "standard";
+          if (nc >= 1 - 1e-6) return "constrained";
+          if (nn >= 1 - 1e-6) return "no-limit";
+          const parts = [];
+          if (ns > 1e-6) parts.push("standard " + formatAnimNum(ns * 100) + "%");
+          if (nc > 1e-6) parts.push("constrained " + formatAnimNum(nc * 100) + "%");
+          if (nn > 1e-6) parts.push("no-limit " + formatAnimNum(nn * 100) + "%");
+          if (parts.length === 1) return parts[0].split(" ")[0];
+          if (parts.length >= 2) return "dynamic-range-limit-mix(" + parts.join(", ") + ")";
+        }
+      }
+    }
     return String(p < 0.5 ? fromVal : toVal);
   }
 
@@ -56556,6 +56630,7 @@
     if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(s) && parseFloat(s) === 0) {
       return { px: 0 };
     }
+    const ABS_PX = { px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 96 / 72, pc: 16 };
     const terms = Object.create(null);
     let i = 0;
     const n = s.length;
@@ -56578,8 +56653,12 @@
         continue;
       }
       const num = nextSign * parseFloat(m[1]);
-      const unit = m[2].toLowerCase();
-      terms[unit] = (terms[unit] || 0) + num;
+      const rawUnit = m[2].toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(ABS_PX, rawUnit)) {
+        terms.px = (terms.px || 0) + num * ABS_PX[rawUnit];
+      } else {
+        terms[rawUnit] = (terms[rawUnit] || 0) + num;
+      }
       i += m[0].length;
       expectTerm = false;
     }
@@ -56684,6 +56763,30 @@
         for (const u of new Set(Object.keys(tU).concat(Object.keys(tK)))) sum[u] = (tU[u] || 0) + (tK[u] || 0);
         return formatLinearLengthTerms(sum, false, true);
       }
+    }
+    if (ty === "<transform-list>") {
+      if (a !== "none" && b !== "none") return a + " " + b;
+      return a !== "none" ? a : b;
+    }
+    if (ty === "<transform-function>") {
+      const mA = /^([a-zA-Z0-9_-]+)\s*\(([^)]*)\)$/.exec(a);
+      const mB = /^([a-zA-Z0-9_-]+)\s*\(([^)]*)\)$/.exec(b);
+      if (mA && mB && mA[1].toLowerCase() === mB[1].toLowerCase()) {
+        const argsA = mA[2].split(",").map((x) => x.trim());
+        const argsB = mB[2].split(",").map((x) => x.trim());
+        if (argsA.length === argsB.length) {
+          const summed = [];
+          let ok = true;
+          for (let i = 0; i < argsA.length; i++) {
+            const pA = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i.exec(argsA[i]);
+            const pB = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i.exec(argsB[i]);
+            if (!pA || !pB || pA[2].toLowerCase() !== pB[2].toLowerCase()) { ok = false; break; }
+            summed.push(formatAnimNum(parseFloat(pA[1]) + parseFloat(pB[1])) + pA[2].toLowerCase());
+          }
+          if (ok) return mA[1] + "(" + summed.join(", ") + ")";
+        }
+      }
+      return kVal;
     }
     return kVal;
   }
@@ -70462,21 +70565,6 @@
           }
         }
       }
-      if (computedMap.has("text-size-adjust")) {
-        const tsa = String(computedMap.get("text-size-adjust") || "").trim();
-        const tsaLow = tsa.toLowerCase();
-        if (tsaLow === "none") {
-          computedMap.set("text-size-adjust", "100%");
-        } else if (/^(?:calc|min|max|clamp)\(/i.test(tsa) && tsa.includes("%")) {
-          const inner = evalSignCalls(tsa.slice(tsa.indexOf("(") + 1, -1), element).replace(/%/g, "");
-          if (/^[\d+\-*/().\s]+$/.test(inner)) {
-            try {
-              const nv = Function("return (" + inner + ")")();
-              if (typeof nv === "number" && isFinite(nv)) computedMap.set("text-size-adjust", String(Math.max(0, Number(nv.toFixed(6)))) + "%");
-            } catch (_) {}
-          }
-        }
-      }
       if (computedMap.has("flow-tolerance")) {
         const ft = String(computedMap.get("flow-tolerance") || "").trim();
         const ftLow = ft.toLowerCase();
@@ -71905,6 +71993,75 @@
           return full;
         });
       };
+      if (computedMap.has("dynamic-range-limit")) {
+        const drlRaw = String(computedMap.get("dynamic-range-limit") || "").trim();
+        const evalDrlMix = (str) => {
+          const s = String(str || "").trim().toLowerCase();
+          if (s === "standard") return [1, 0, 0];
+          if (s === "constrained") return [0, 1, 0];
+          if (s === "no-limit") return [0, 0, 1];
+          if (!s.startsWith("dynamic-range-limit-mix(") || !s.endsWith(")")) return null;
+          const inner = s.slice(24, -1);
+          const items = [];
+          let cur = "", d = 0;
+          for (let i = 0; i < inner.length; i++) {
+            const ch = inner[i];
+            if (ch === "(") d++;
+            else if (ch === ")" && d > 0) d--;
+            if (ch === "," && d === 0) { items.push(cur.trim()); cur = ""; }
+            else cur += ch;
+          }
+          if (cur.trim()) items.push(cur.trim());
+          if (items.length < 2) return null;
+          let sW = 0, cW = 0, nW = 0, tot = 0;
+          for (let i = 0; i < items.length; i++) {
+            const toks = splitCssTopLevelWhitespace(items[i]);
+            if (toks.length !== 2) return null;
+            const sub = evalDrlMix(toks[0]);
+            if (!sub) return null;
+            let w = NaN;
+            const pm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(toks[1]);
+            if (pm) w = parseFloat(pm[1]);
+            else if (/^(?:calc|min|max|clamp)\(/i.test(toks[1])) {
+              const expr = evalSignCalls(toks[1].slice(toks[1].indexOf("(") + 1, -1), element).replace(/%/g, "");
+              if (/^[\d+\-*/().\s]+$/.test(expr)) {
+                try { w = Function("return (" + expr + ")")(); } catch (_) {}
+              }
+            }
+            if (!Number.isFinite(w) || w < 0 || w > 100) return null;
+            sW += sub[0] * w; cW += sub[1] * w; nW += sub[2] * w; tot += w;
+          }
+          return tot > 0 ? [sW / tot, cW / tot, nW / tot] : null;
+        };
+        const w = evalDrlMix(drlRaw);
+        if (w) {
+          if (w[0] >= 1 - 1e-6) computedMap.set("dynamic-range-limit", "standard");
+          else if (w[1] >= 1 - 1e-6) computedMap.set("dynamic-range-limit", "constrained");
+          else if (w[2] >= 1 - 1e-6) computedMap.set("dynamic-range-limit", "no-limit");
+          else {
+            const parts = [];
+            if (w[0] > 1e-6) parts.push("standard " + String(Number((w[0] * 100).toFixed(6))) + "%");
+            if (w[1] > 1e-6) parts.push("constrained " + String(Number((w[1] * 100).toFixed(6))) + "%");
+            if (w[2] > 1e-6) parts.push("no-limit " + String(Number((w[2] * 100).toFixed(6))) + "%");
+            computedMap.set("dynamic-range-limit", parts.length === 1 ? parts[0].split(" ")[0] : ("dynamic-range-limit-mix(" + parts.join(", ") + ")"));
+          }
+        }
+      }
+      if (computedMap.has("text-size-adjust")) {
+        const tsa = String(computedMap.get("text-size-adjust") || "").trim();
+        const tsaLow = tsa.toLowerCase();
+        if (tsaLow === "none") {
+          computedMap.set("text-size-adjust", "100%");
+        } else if (/^(?:calc|min|max|clamp)\(/i.test(tsa) && tsa.includes("%")) {
+          const inner = evalSignCalls(tsa.slice(tsa.indexOf("(") + 1, -1), element).replace(/%/g, "");
+          if (/^[\d+\-*/().\s]+$/.test(inner)) {
+            try {
+              const nv = Function("return (" + inner + ")")();
+              if (typeof nv === "number" && isFinite(nv)) computedMap.set("text-size-adjust", String(Math.max(0, Number(nv.toFixed(6)))) + "%");
+            } catch (_) {}
+          }
+        }
+      }
       const lhRaw = (computedMap.get("line-height") || "").trim();
       if (lhRaw && lhRaw.toLowerCase() !== "normal") {
         const lhExpr = /sign\(/i.test(lhRaw) ? evalSignCalls(lhRaw, element) : lhRaw;
@@ -74883,7 +75040,7 @@
       "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule",
       "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width",
       "color-interpolation", "dominant-baseline", "marker-start", "marker-mid", "marker-end",
-      "paint-order", "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "text-rendering", "vector-effect", "font-variant-alternates"
+      "paint-order", "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "text-rendering", "vector-effect", "font-variant-alternates", "dynamic-range-limit"
     ];
     const STANDARD_COMPUTED_LONGHAND_SET = new Set(STANDARD_COMPUTED_LONGHANDS);
 
@@ -75685,7 +75842,7 @@
         if (lower === "fill-opacity" || lower === "stroke-opacity") return "1";
         if (lower === "fill-rule") return "nonzero";
         if (lower === "scroll-behavior" || lower === "text-rendering" || lower === "text-size-adjust") return "auto";
-        if (lower === "dynamic-range-limit") return "high";
+        if (lower === "dynamic-range-limit") return "no-limit";
         if (lower === "stroke-linecap") return "butt";
         if (lower === "stroke-miterlimit") return "4";
         if (lower === "font-variant-alternates") return "normal";

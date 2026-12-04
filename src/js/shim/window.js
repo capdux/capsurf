@@ -11893,21 +11893,6 @@ function installWindow(global) {
         }
       }
     }
-    if (computedMap.has("text-size-adjust")) {
-      const tsa = String(computedMap.get("text-size-adjust") || "").trim();
-      const tsaLow = tsa.toLowerCase();
-      if (tsaLow === "none") {
-        computedMap.set("text-size-adjust", "100%");
-      } else if (/^(?:calc|min|max|clamp)\(/i.test(tsa) && tsa.includes("%")) {
-        const inner = evalSignCalls(tsa.slice(tsa.indexOf("(") + 1, -1), element).replace(/%/g, "");
-        if (/^[\d+\-*/().\s]+$/.test(inner)) {
-          try {
-            const nv = Function("return (" + inner + ")")();
-            if (typeof nv === "number" && isFinite(nv)) computedMap.set("text-size-adjust", String(Math.max(0, Number(nv.toFixed(6)))) + "%");
-          } catch (_) {}
-        }
-      }
-    }
     if (computedMap.has("flow-tolerance")) {
       const ft = String(computedMap.get("flow-tolerance") || "").trim();
       const ftLow = ft.toLowerCase();
@@ -13336,6 +13321,75 @@ function installWindow(global) {
         return full;
       });
     };
+    if (computedMap.has("dynamic-range-limit")) {
+      const drlRaw = String(computedMap.get("dynamic-range-limit") || "").trim();
+      const evalDrlMix = (str) => {
+        const s = String(str || "").trim().toLowerCase();
+        if (s === "standard") return [1, 0, 0];
+        if (s === "constrained") return [0, 1, 0];
+        if (s === "no-limit") return [0, 0, 1];
+        if (!s.startsWith("dynamic-range-limit-mix(") || !s.endsWith(")")) return null;
+        const inner = s.slice(24, -1);
+        const items = [];
+        let cur = "", d = 0;
+        for (let i = 0; i < inner.length; i++) {
+          const ch = inner[i];
+          if (ch === "(") d++;
+          else if (ch === ")" && d > 0) d--;
+          if (ch === "," && d === 0) { items.push(cur.trim()); cur = ""; }
+          else cur += ch;
+        }
+        if (cur.trim()) items.push(cur.trim());
+        if (items.length < 2) return null;
+        let sW = 0, cW = 0, nW = 0, tot = 0;
+        for (let i = 0; i < items.length; i++) {
+          const toks = splitCssTopLevelWhitespace(items[i]);
+          if (toks.length !== 2) return null;
+          const sub = evalDrlMix(toks[0]);
+          if (!sub) return null;
+          let w = NaN;
+          const pm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(toks[1]);
+          if (pm) w = parseFloat(pm[1]);
+          else if (/^(?:calc|min|max|clamp)\(/i.test(toks[1])) {
+            const expr = evalSignCalls(toks[1].slice(toks[1].indexOf("(") + 1, -1), element).replace(/%/g, "");
+            if (/^[\d+\-*/().\s]+$/.test(expr)) {
+              try { w = Function("return (" + expr + ")")(); } catch (_) {}
+            }
+          }
+          if (!Number.isFinite(w) || w < 0 || w > 100) return null;
+          sW += sub[0] * w; cW += sub[1] * w; nW += sub[2] * w; tot += w;
+        }
+        return tot > 0 ? [sW / tot, cW / tot, nW / tot] : null;
+      };
+      const w = evalDrlMix(drlRaw);
+      if (w) {
+        if (w[0] >= 1 - 1e-6) computedMap.set("dynamic-range-limit", "standard");
+        else if (w[1] >= 1 - 1e-6) computedMap.set("dynamic-range-limit", "constrained");
+        else if (w[2] >= 1 - 1e-6) computedMap.set("dynamic-range-limit", "no-limit");
+        else {
+          const parts = [];
+          if (w[0] > 1e-6) parts.push("standard " + String(Number((w[0] * 100).toFixed(6))) + "%");
+          if (w[1] > 1e-6) parts.push("constrained " + String(Number((w[1] * 100).toFixed(6))) + "%");
+          if (w[2] > 1e-6) parts.push("no-limit " + String(Number((w[2] * 100).toFixed(6))) + "%");
+          computedMap.set("dynamic-range-limit", parts.length === 1 ? parts[0].split(" ")[0] : ("dynamic-range-limit-mix(" + parts.join(", ") + ")"));
+        }
+      }
+    }
+    if (computedMap.has("text-size-adjust")) {
+      const tsa = String(computedMap.get("text-size-adjust") || "").trim();
+      const tsaLow = tsa.toLowerCase();
+      if (tsaLow === "none") {
+        computedMap.set("text-size-adjust", "100%");
+      } else if (/^(?:calc|min|max|clamp)\(/i.test(tsa) && tsa.includes("%")) {
+        const inner = evalSignCalls(tsa.slice(tsa.indexOf("(") + 1, -1), element).replace(/%/g, "");
+        if (/^[\d+\-*/().\s]+$/.test(inner)) {
+          try {
+            const nv = Function("return (" + inner + ")")();
+            if (typeof nv === "number" && isFinite(nv)) computedMap.set("text-size-adjust", String(Math.max(0, Number(nv.toFixed(6)))) + "%");
+          } catch (_) {}
+        }
+      }
+    }
     const lhRaw = (computedMap.get("line-height") || "").trim();
     if (lhRaw && lhRaw.toLowerCase() !== "normal") {
       const lhExpr = /sign\(/i.test(lhRaw) ? evalSignCalls(lhRaw, element) : lhRaw;
@@ -16314,7 +16368,7 @@ function installWindow(global) {
     "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule",
     "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width",
     "color-interpolation", "dominant-baseline", "marker-start", "marker-mid", "marker-end",
-    "paint-order", "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "text-rendering", "vector-effect", "font-variant-alternates"
+    "paint-order", "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "text-rendering", "vector-effect", "font-variant-alternates", "dynamic-range-limit"
   ];
   const STANDARD_COMPUTED_LONGHAND_SET = new Set(STANDARD_COMPUTED_LONGHANDS);
 
@@ -17116,7 +17170,7 @@ function installWindow(global) {
       if (lower === "fill-opacity" || lower === "stroke-opacity") return "1";
       if (lower === "fill-rule") return "nonzero";
       if (lower === "scroll-behavior" || lower === "text-rendering" || lower === "text-size-adjust") return "auto";
-      if (lower === "dynamic-range-limit") return "high";
+      if (lower === "dynamic-range-limit") return "no-limit";
       if (lower === "stroke-linecap") return "butt";
       if (lower === "stroke-miterlimit") return "4";
       if (lower === "font-variant-alternates") return "normal";
