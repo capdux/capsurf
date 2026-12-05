@@ -6,7 +6,7 @@
 
 ## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1165）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（122 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（125 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -131,6 +131,9 @@
 | `/html/semantics/forms/form-control-infrastructure/` | **2/2 (2/2)** | Phase 1248 |
 | `/dom/nodes/insertion-removing-steps/` | **8/8 (17/17)** | Phase 1248 |
 | `/WebCryptoAPI/serialization/` | **19/19 (63/63)** | Phase 1251 |
+| `/workers/interfaces/` | **29/29 (40/40)** | Phase 1252 |
+| `/workers/constructors/` | **7/7 (5/5)** | Phase 1252 |
+| `/workers/semantics/` | **2/2 (2/2)** | Phase 1252 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -301,7 +304,7 @@
 | `/webmessaging/without-ports/` (29 全量) | **28/29 (39/40, 96.6%)** | Phase 1232 修复 `onmessage` 双触发、`0` 参校验与 `MessagePort` 构造令牌（**+2/+15**）；仅余 `025.html` (`fetch_tests_from_worker`) |
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |
-| `/workers/interfaces/` (29 全量) | **27/29 (37/40, 93.1%)** | Phase 1251 接入 `@tls` Worker hooks、`MessageEvent` `Symbol.toStringTag`、`NaN`/`Infinity`/`-0` 编解码、`_closing` 定时器 ID 与 `Linux x86_64`（**+21/+34**，仅余 2 文件 3 子测） |
+| `/workers/` (81 全量含子目录) | **75/81 (89/95, 92.6%)** | Phase 1252 `interfaces/` 29/29、`constructors/` 7/7、`semantics/` 2/2 全绿（**+4/+5**）；仅余 6 项（`ErrorEvent_lineno`(2)、`WorkerLocation_search_empty`、`importScripts_NetworkErr`、`postMessage_clone_port`、`Worker-structure-message`） |
 | `/WebCryptoAPI/import_export/` (20 全量) | **0/20 (61/7,667, 0.0%)** | Phase 1233 摸底；`spki`/`jwk` 公钥 `type` 误为 `secret`、坏 `usages` 未拒与 `algorithm.length` 缺失 |
 | `/fetch/api/basic/` (31 全量) | **4/31 (126/392, 12.9%)** | Phase 1234 摸底；`.py` 处理器源码返回、`Response.type` `"default"` vs `"basic"` 与 `.sub` 宏未替换 |
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
@@ -322,7 +325,6 @@
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |
 | `/html/semantics/embedded-content/the-img-element/` (5 全量) | **2/5 (14/28, 40.0%)** | Phase 1241 摸底；`img.complete` 空 `src` 判定、`.density` 未定义与 `sizes=auto` 超时 |
-| `/workers/constructors/` (7 全量) | **6/7 (4/5, 85.7%)** | Phase 1250 `@tls` 隔离 Worker 槽位、接入 `registerWorkerHooksOnly` 与 `__capsurf_native_load_fixture` 回退（`use-base-url` 通过，**+1/+1**）；仅余 `Blob-url.html` |
 | `/wasm/jsapi/memory/` (11 全量) | **0/11 (18/72, 0.0%)** | Phase 1242 摸底；`WebAssembly.Memory` 未定义 |
 | `/html/semantics/embedded-content/the-iframe-element/` (152 全量) | **61/152 (66/192, 40.1%)** | Phase 1250 摸底；余 `loading="lazy"`(17)、跨源/权限(6)、`load` `isTrusted`(3)、`.py`/URL(2) |
 | `/webmcp/` (60 全量) | **9/60 (20/116, 15.0%)** | Phase 1250 摸底；余 `executeTool`/`toolchange` 挂起(18)、detached frame(5)、错误类型(4)、WebIDL2/Harness(3) |

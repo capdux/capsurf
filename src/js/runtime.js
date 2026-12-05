@@ -1605,6 +1605,7 @@
   }
   ErrorEvent.prototype = Object.create(Event.prototype);
   ErrorEvent.prototype.constructor = ErrorEvent;
+  Object.defineProperty(ErrorEvent.prototype, Symbol.toStringTag, { value: "ErrorEvent", configurable: true });
   markNative(ErrorEvent, "ErrorEvent");
 
   ["message", "filename", "lineno", "colno", "error"].forEach(function (prop) {
@@ -88151,6 +88152,13 @@
             for (let j = 0; j < v.length; j++) arr[j] = enc(v[j]);
             return arr;
           }
+          if (v instanceof Date) {
+            const t = v.getTime();
+            return { __t: "date", v: Number.isNaN(t) ? null : t };
+          }
+          if (v instanceof RegExp) {
+            return { __t: "re", s: v.source, f: v.flags };
+          }
           if (typeof DOMPointReadOnly !== "undefined" && v instanceof DOMPointReadOnly) {
           const pt = (typeof DOMPoint !== "undefined" && v instanceof DOMPoint)
             ? new DOMPoint(v.x, v.y, v.z, v.w)
@@ -88214,6 +88222,8 @@
             const Ctor = global[v.c] || (typeof globalThis !== "undefined" && globalThis[v.c]) || Uint8Array;
             return new Ctor(buf, v.o, v.l);
           }
+          if (v.__t === "date") return new Date(v.v === null ? NaN : v.v);
+          if (v.__t === "re") return new RegExp(v.s, v.f);
           if (typeof DOMPointReadOnly !== "undefined" && v instanceof DOMPointReadOnly) {
           const pt = (typeof DOMPoint !== "undefined" && v instanceof DOMPoint)
             ? new DOMPoint(v.x, v.y, v.z, v.w)
@@ -88274,7 +88284,7 @@
         if (!ws) return;
         if (evName === "worker.message") {
           const data = decodeFromWorker(payloadJson);
-          const mev = new MessageEvent("message", { data: data, origin: ws.origin });
+          const mev = new MessageEvent("message", { data: data, origin: "" });
           if (data === undefined) {
             Object.defineProperty(mev, "data", { value: undefined, configurable: true, enumerable: true });
           }

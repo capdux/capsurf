@@ -2987,7 +2987,7 @@ pub struct WptNativeRunner {
 
         let pump_iter: u32 = 0;
         let total_slept_ms: u64 = 0;
-        while (pump_iter < 120) : (pump_iter += 1) {
+        while (pump_iter < 2000) : (pump_iter += 1) {
             const pending_val = ctx.eval("typeof __capsurfHasPendingAsyncTests === 'function' ? __capsurfHasPendingAsyncTests() : false;");
             let has_pending = false;
             if (!jsIsException(pending_val)) {
@@ -3021,7 +3021,10 @@ pub struct WptNativeRunner {
                 const sleep_ms = @as(u64, @intCast(step_ms));
                 * = usleep(@as(u32, @intCast(step_ms)) * 1000);
                 total_slept_ms += sleep_ms;
-            } else if (rem_ms != 0) {
+            } else if (rem_ms == 0 && total_slept_ms < 1600) {
+                * = usleep(1000);
+                total_slept_ms += 1;
+            } else {
                 break;
             }
         }

@@ -9667,3 +9667,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1251]** `/workers/interfaces/` **27/29 (+21/+34 至 37/40)** + **#122 `/WebCryptoAPI/serialization/` (19/19 全绿, 63/63)** + `/FileAPI/file/` 摸底：
   - `src/js/shim/{element/forms/label,events/event,window}.js` + `src/cdp/session_hooks.cp` + `src/js/runtime{,_source.cp}`：`getLabelControl` `if (!el)` 兜底、`MessageEvent` `Symbol.toStringTag`、Worker `NaN`/`Infinity`/`-0` 编解码、`_closing` 返回定时器 ID、`navigator.platform: "Linux x86_64"`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`3ead4f8d`）：`/WebCryptoAPI/serialization/`（19 全量）**19/19 (63/63)**、`/FileAPI/file/`（5 全量）**1/5 (51/97)**。
+
+- **[2026-12-05 Phase 1252]** **3 个 Worker 全绿目录（#123 `/workers/interfaces/` 29/29、#124 `/workers/constructors/` 7/7、#125 `/workers/semantics/` 2/2）** + `/workers/` 全量 **75/81 (89/95, 92.6%)**：
+  - `src/js/shim/{window,events/event}.js` + `src/cdp/session_hooks.cp` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：DedicatedWorker `MessageEvent.origin: ""`、Worker 双向结构化克隆 `Date`/`RegExp`、`ErrorEvent.prototype[Symbol.toStringTag]`、`wpt_native_runner` `rem_ms == 0` 1ms 休眠步进防空转退出（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`410efd98`）：`/workers/semantics/`（2 全量）**2/2 (2/2)**、`/workers/`（81 全量）**71/81 -> 75/81 (89/95)**。

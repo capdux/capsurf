@@ -2383,6 +2383,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        if (typeof SharedArrayBuffer !== 'undefined' && v.buffer instanceof SharedArrayBuffer) throw new DOMException('SharedArrayBuffer transfer requires self.crossOriginIsolated.', 'DataCloneError');\n" ++
     "        return { __t: 'ta', c: v.constructor ? v.constructor.name : 'Uint8Array', b: enc(v.buffer), o: v.byteOffset, l: v.length };\n" ++
     "      }\n" ++
+    "      if (v instanceof Date) { var t = v.getTime(); return { __t: 'date', v: Number.isNaN(t) ? null : t }; }\n" ++
+    "      if (v instanceof RegExp) return { __t: 're', s: v.source, f: v.flags };\n" ++
     "      if (Array.isArray(v)) return v.map(enc);\n" ++
     "      var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = enc(v[ks[j]]); return o;\n" ++
     "    }\n" ++
@@ -2398,6 +2400,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (Array.isArray(v)) return v.map(dec);\n" ++
     "      if (v.__t === 'undef') return undefined;\n" ++
     "      if (v.__t === 'num') { if (v.v === 'NaN') return NaN; if (v.v === 'Inf') return Infinity; if (v.v === '-Inf') return -Infinity; if (v.v === '-0') return -0; }\n" ++
+    "      if (v.__t === 'date') return new Date(v.v === null ? NaN : v.v);\n" ++
+    "      if (v.__t === 're') return new RegExp(v.s, v.f);\n" ++
     "      if (v.__t === 'ab') { var ab = new ArrayBuffer(v.d.length); new Uint8Array(ab).set(v.d); return ab; }\n" ++
     "      if (v.__t === 'ta') { var buf = dec(v.b); var Ctor = g[v.c] || Uint8Array; return new Ctor(buf, v.o, v.l); }\n" ++
     "      var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = dec(v[ks[j]]); return o;\n" ++

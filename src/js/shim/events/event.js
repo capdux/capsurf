@@ -1175,6 +1175,7 @@ function ErrorEvent(type, options) {
 }
 ErrorEvent.prototype = Object.create(Event.prototype);
 ErrorEvent.prototype.constructor = ErrorEvent;
+Object.defineProperty(ErrorEvent.prototype, Symbol.toStringTag, { value: "ErrorEvent", configurable: true });
 markNative(ErrorEvent, "ErrorEvent");
 
 ["message", "filename", "lineno", "colno", "error"].forEach(function (prop) {

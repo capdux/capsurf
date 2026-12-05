@@ -6072,3 +6072,7 @@
 ## [Phase 1251] workers/interfaces 27/29 (+21/+34) + WebCryptoAPI/serialization 19/19 (#122)
 - `src/js/shim/{element/forms/label,events/event,window}.js`, `src/cdp/session_hooks.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `getLabelControl` 兜底、`MessageEvent` `toStringTag`、Worker `NaN`/`Infinity`/`-0`、`_closing` timer ID、`Linux x86_64`。
 - `test/stats.md`: 晋升 `WebCryptoAPI/serialization/` (#122) 至 §0.1，更新 `workers/interfaces/` (**27/29, 37/40**)，登记 `FileAPI/file/` (**1/5, 51/97**)。
+
+## [Phase 1252] workers/interfaces 29/29 (#123) + constructors 7/7 (#124) + semantics 2/2 (#125)
+- `src/js/shim/{window,events/event}.js`, `src/cdp/session_hooks.cp`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `MessageEvent.origin: ""`、Worker `Date`/`RegExp` 克隆、`ErrorEvent` `toStringTag`、`wpt_native_runner` `rem_ms == 0` 步进。
+- `test/stats.md`: 晋升 `workers/interfaces/` (#123)、`workers/constructors/` (#124)、`workers/semantics/` (#125) 至 §0.1，登记 `/workers/` 81 全量 (**75/81, 89/95**)。
