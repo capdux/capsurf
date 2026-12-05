@@ -5988,3 +5988,7 @@
 ## [Phase 1230] writable-streams 6/15 (+2/+43) + transform-streams 4/11 (+1/+27) + 2 新池摸底
 - `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `CountQueuingStrategy`/`ByteLengthQueuingStrategy`、`WritableStreamDefaultController` `.signal`/`.error()`/`"erroring"` 状态机、`TransformStream` 构造校验/同步 `start`/`cancel`/`terminate`/`error`。
 - `test/stats.md`: 更新 `streams/writable-streams/` (**6/15, 124/191**)、`streams/transform-streams/` (**4/11, 102/133**)，登记 `fetch/content-encoding/` (**0/10**)、`webmessaging/with-ports/` (**19/24**)。
+
+## [Phase 1231] webmessaging/with-ports 23/24 (+4/+5) + writable-streams 9/15 (+3/+16) + 2 池更新
+- `src/js/shim/{events/event,window,element/html-classes,streams}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `postMessage` 透传 `transfer` 与 `_structuredClone`、`extractSize` 校验序与 `Reflect.apply` 同步调用。
+- `test/stats.md`: 更新 `webmessaging/with-ports/` (**23/24, 24/37**)、`streams/writable-streams/` (**9/15, 140/191**)，登记 `fetch/api/response/` (**14/28**)、`webmessaging/without-ports/` (**26/29**)。

@@ -1257,7 +1257,7 @@
     Event.call(this, type, options);
     const opts = (options !== null && typeof options === "object") ? options : {};
     _messageEventState.set(this, {
-      data: opts.data !== undefined ? opts.data : null,
+      data: opts._preserveUndefinedData ? opts.data : (opts.data !== undefined ? opts.data : null),
       origin: opts.origin !== undefined ? String(opts.origin) : "",
       lastEventId: opts.lastEventId !== undefined ? String(opts.lastEventId) : "",
       source: opts.source !== undefined ? opts.source : null,
@@ -38679,9 +38679,12 @@
         } catch (e) {}
       }
 
-      contentWindow.postMessage = function (message, targetOrigin) {
+      contentWindow.postMessage = function (message, targetOrigin, transfer) {
         const fn = global.__capsurf_postMessage || (typeof globalThis !== "undefined" && globalThis.__capsurf_postMessage);
         if (typeof fn === "function") {
+          if (arguments.length >= 3) {
+            return fn(contentWindow, message, targetOrigin, transfer);
+          }
           if (arguments.length >= 2) {
             return fn(contentWindow, message, targetOrigin);
           }
@@ -45630,12 +45633,12 @@
         throw new TypeError("Invalid queuing strategy");
       }
       const hwm = strategy.highWaterMark !== undefined ? Number(strategy.highWaterMark) : defaultHwm;
-      if (Number.isNaN(hwm) || hwm < 0) {
-        throw new RangeError("Invalid highWaterMark");
-      }
       const rawSize = strategy.size;
       if (rawSize !== undefined && typeof rawSize !== "function") {
         throw new TypeError("Queuing strategy 'size' is not a function");
+      }
+      if (Number.isNaN(hwm) || hwm < 0) {
+        throw new RangeError("Invalid highWaterMark");
       }
       const size = typeof rawSize === "function" ? rawSize : function () { return 1; };
       return { highWaterMark: hwm, size: size };
@@ -45667,7 +45670,8 @@
       }
       let chunkSize = 1;
       try {
-        chunkSize = Number(s._sizeFn(chunk));
+        const sizeFn = s._sizeFn;
+        chunkSize = Number(Reflect.apply(sizeFn, undefined, [chunk]));
         if (!Number.isFinite(chunkSize) || chunkSize < 0) throw new RangeError("Invalid chunk size");
       } catch (e) {
         this.error(e);
@@ -46176,7 +46180,8 @@
       }
       let sz = 1;
       try {
-        sz = Number(s._sizeFn(chunk));
+        const sizeFn = s._sizeFn;
+        sz = Number(Reflect.apply(sizeFn, undefined, [chunk]));
         if (Number.isNaN(sz) || sz < 0 || !Number.isFinite(sz)) {
           throw new RangeError("Invalid chunk size");
         }
@@ -46289,7 +46294,7 @@
 
       const self = this;
       if (typeof startFn === "function") {
-        const startResult = startFn.call(underlyingSink, this._controller);
+        const startResult = Reflect.apply(startFn, underlyingSink, [this._controller]);
         if (startResult && typeof startResult.then === "function") {
           startResult.then(function () {
             self._started = true;
@@ -46317,9 +46322,14 @@
       const self = this;
       if (item.type === "close") {
         const closeFn = this._closeFn;
-        Promise.resolve().then(function () {
-          return typeof closeFn === "function" ? closeFn.call(self._underlyingSink) : undefined;
-        }).then(function () {
+        let closePromise;
+        try {
+          const res = typeof closeFn === "function" ? Reflect.apply(closeFn, self._underlyingSink, []) : undefined;
+          closePromise = Promise.resolve(res);
+        } catch (e) {
+          closePromise = Promise.reject(e);
+        }
+        closePromise.then(function () {
           self._inFlight = false;
           if (self._state === "erroring") {
             item.deferred.reject(self._storedError);
@@ -46344,9 +46354,14 @@
         return;
       }
       const writeFn = this._writeFn;
-      Promise.resolve().then(function () {
-        return typeof writeFn === "function" ? writeFn.call(self._underlyingSink, item.chunk, self._controller) : undefined;
-      }).then(function () {
+      let writePromise;
+      try {
+        const res = typeof writeFn === "function" ? Reflect.apply(writeFn, self._underlyingSink, [item.chunk, self._controller]) : undefined;
+        writePromise = Promise.resolve(res);
+      } catch (e) {
+        writePromise = Promise.reject(e);
+      }
+      writePromise.then(function () {
         self._inFlight = false;
         self._queueTotalSize = Math.max(0, self._queueTotalSize - item.size);
         if (self._state === "erroring") {
@@ -46407,9 +46422,14 @@
           req.deferred.reject(e);
         } else if (typeof this._abortFn === "function") {
           const self = this;
-          Promise.resolve().then(function () {
-            return self._abortFn.call(self._underlyingSink, req.reason);
-          }).then(function () {
+          let abortPromise;
+          try {
+            const res = Reflect.apply(self._abortFn, self._underlyingSink, [req.reason]);
+            abortPromise = Promise.resolve(res);
+          } catch (e) {
+            abortPromise = Promise.reject(e);
+          }
+          abortPromise.then(function () {
             req.deferred.resolve(undefined);
           }, function (abortErr) {
             req.deferred.reject(abortErr);
@@ -65880,6 +65900,7 @@
             evt = new MessageEvent("message", {
               data: item.data,
               ports: item.ports,
+              _preserveUndefinedData: true,
             });
           } else {
             evt = new Event("message");
@@ -66062,6 +66083,7 @@
             evt = new MessageEvent("message", {
               data: peerData,
               origin: origin,
+              _preserveUndefinedData: true,
             });
           } else {
             evt = new Event("message");
@@ -85969,17 +85991,24 @@
       }
     }
 
-    function dispatchPostMessage(targetWin, message, targetOriginOrOptions) {
+    function dispatchPostMessage(targetWin, message, targetOriginOrOptions, transfer) {
       if (!targetWin) return;
       const senderWin = activeWindowStack.length > 0
         ? activeWindowStack[activeWindowStack.length - 1]
         : (typeof window !== "undefined" ? window : global);
       const senderOrigin = getWindowOrigin(senderWin);
       let targetOrigin = "/";
+      let transferList = undefined;
       if (targetOriginOrOptions && typeof targetOriginOrOptions === "object") {
         targetOrigin = targetOriginOrOptions.targetOrigin !== undefined ? String(targetOriginOrOptions.targetOrigin) : "/";
-      } else if (arguments.length >= 3 && targetOriginOrOptions !== undefined) {
-        targetOrigin = String(targetOriginOrOptions);
+        transferList = targetOriginOrOptions.transfer;
+      } else {
+        if (arguments.length >= 3 && targetOriginOrOptions !== undefined) {
+          targetOrigin = String(targetOriginOrOptions);
+        }
+        if (arguments.length >= 4) {
+          transferList = transfer;
+        }
       }
 
       const receiverOrigin = getWindowOrigin(targetWin);
@@ -86002,13 +86031,15 @@
         }
       }
 
-      const cloned = clonePostMessageData(message);
+      const cloned = _structuredClone(message, transferList, null);
       Promise.resolve().then(function () {
         try {
           const evt = new _NativeMessageEvent("message", {
-            data: cloned,
+            data: cloned.data,
             origin: senderOrigin,
             source: senderWin,
+            ports: cloned.ports,
+            _preserveUndefinedData: true,
           });
           activeWindowStack.push(targetWin);
           try {
@@ -86028,10 +86059,13 @@
     global.__capsurf_postMessage = dispatchPostMessage;
     if (typeof globalThis !== "undefined") globalThis.__capsurf_postMessage = dispatchPostMessage;
 
-    function windowPostMessage(message, targetOriginOrOptions) {
+    function windowPostMessage(message, targetOriginOrOptions, transfer) {
       const target = (this && typeof this.dispatchEvent === "function")
         ? this
         : (typeof window !== "undefined" ? window : global);
+      if (arguments.length >= 3) {
+        return dispatchPostMessage(target, message, targetOriginOrOptions, transfer);
+      }
       if (arguments.length >= 2) {
         return dispatchPostMessage(target, message, targetOriginOrOptions);
       }

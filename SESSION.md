@@ -9585,3 +9585,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1230]** `/streams/writable-streams/` **6/15 (+2/+43 至 124/191)** + `/streams/transform-streams/` **4/11 (+1/+27 至 102/133)** + 2 个新池摸底：
   - `src/js/shim/streams.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：升级 `CountQueuingStrategy`/`ByteLengthQueuingStrategy`、`extractSize`、`WritableStreamDefaultController`（`.signal`/`.error()`/同步 `start`/状态机 `"erroring"`）、`WritableStreamDefaultWriter`（`size` 重入校验与 `_readySettled`）、`TransformStream`（构造校验、同步 `start`、`cancel`/`terminate`/`error` 解背压阻塞）（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`b554e147`）：`/fetch/content-encoding/`（10 全量）**0/10 (5/33)**、`/webmessaging/with-ports/`（24 全量）**19/24 (19/37)**。
+
+- **[2026-12-05 Phase 1231]** `/webmessaging/with-ports/` **23/24 (+4/+5 至 24/37)** + `/webmessaging/without-ports/` **26/29 (+1/+1)** + `/streams/writable-streams/` **9/15 (+3/+16 至 140/191)** + 1 个新池摸底：
+  - `src/js/shim/{events/event,window,element/html-classes,streams}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`MessageEvent` 支持 `_preserveUndefinedData`、`windowPostMessage`/`contentWindow.postMessage` 透传 `transfer` 并接通 `_structuredClone`、`extractSize` 校验序、同步 `write`/`close`/`abort` 与 `Reflect.apply`（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`ef5cf318`）：`/fetch/api/response/`（28 全量）**14/28 (143/234)**。

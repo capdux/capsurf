@@ -4955,6 +4955,7 @@ function installWindow(global) {
           evt = new MessageEvent("message", {
             data: item.data,
             ports: item.ports,
+            _preserveUndefinedData: true,
           });
         } else {
           evt = new Event("message");
@@ -5137,6 +5138,7 @@ function installWindow(global) {
           evt = new MessageEvent("message", {
             data: peerData,
             origin: origin,
+            _preserveUndefinedData: true,
           });
         } else {
           evt = new Event("message");
@@ -25044,17 +25046,24 @@ const CSS_TYPED_OM_GLOBALS = {
     }
   }
 
-  function dispatchPostMessage(targetWin, message, targetOriginOrOptions) {
+  function dispatchPostMessage(targetWin, message, targetOriginOrOptions, transfer) {
     if (!targetWin) return;
     const senderWin = activeWindowStack.length > 0
       ? activeWindowStack[activeWindowStack.length - 1]
       : (typeof window !== "undefined" ? window : global);
     const senderOrigin = getWindowOrigin(senderWin);
     let targetOrigin = "/";
+    let transferList = undefined;
     if (targetOriginOrOptions && typeof targetOriginOrOptions === "object") {
       targetOrigin = targetOriginOrOptions.targetOrigin !== undefined ? String(targetOriginOrOptions.targetOrigin) : "/";
-    } else if (arguments.length >= 3 && targetOriginOrOptions !== undefined) {
-      targetOrigin = String(targetOriginOrOptions);
+      transferList = targetOriginOrOptions.transfer;
+    } else {
+      if (arguments.length >= 3 && targetOriginOrOptions !== undefined) {
+        targetOrigin = String(targetOriginOrOptions);
+      }
+      if (arguments.length >= 4) {
+        transferList = transfer;
+      }
     }
 
     const receiverOrigin = getWindowOrigin(targetWin);
@@ -25077,13 +25086,15 @@ const CSS_TYPED_OM_GLOBALS = {
       }
     }
 
-    const cloned = clonePostMessageData(message);
+    const cloned = _structuredClone(message, transferList, null);
     Promise.resolve().then(function () {
       try {
         const evt = new _NativeMessageEvent("message", {
-          data: cloned,
+          data: cloned.data,
           origin: senderOrigin,
           source: senderWin,
+          ports: cloned.ports,
+          _preserveUndefinedData: true,
         });
         activeWindowStack.push(targetWin);
         try {
@@ -25103,10 +25114,13 @@ const CSS_TYPED_OM_GLOBALS = {
   global.__capsurf_postMessage = dispatchPostMessage;
   if (typeof globalThis !== "undefined") globalThis.__capsurf_postMessage = dispatchPostMessage;
 
-  function windowPostMessage(message, targetOriginOrOptions) {
+  function windowPostMessage(message, targetOriginOrOptions, transfer) {
     const target = (this && typeof this.dispatchEvent === "function")
       ? this
       : (typeof window !== "undefined" ? window : global);
+    if (arguments.length >= 3) {
+      return dispatchPostMessage(target, message, targetOriginOrOptions, transfer);
+    }
     if (arguments.length >= 2) {
       return dispatchPostMessage(target, message, targetOriginOrOptions);
     }

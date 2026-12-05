@@ -827,7 +827,7 @@ function MessageEvent(type, options) {
   Event.call(this, type, options);
   const opts = (options !== null && typeof options === "object") ? options : {};
   _messageEventState.set(this, {
-    data: opts.data !== undefined ? opts.data : null,
+    data: opts._preserveUndefinedData ? opts.data : (opts.data !== undefined ? opts.data : null),
     origin: opts.origin !== undefined ? String(opts.origin) : "",
     lastEventId: opts.lastEventId !== undefined ? String(opts.lastEventId) : "",
     source: opts.source !== undefined ? opts.source : null,

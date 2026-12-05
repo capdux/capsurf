@@ -4134,9 +4134,12 @@ function installHtmlClasses(global) {
       } catch (e) {}
     }
 
-    contentWindow.postMessage = function (message, targetOrigin) {
+    contentWindow.postMessage = function (message, targetOrigin, transfer) {
       const fn = global.__capsurf_postMessage || (typeof globalThis !== "undefined" && globalThis.__capsurf_postMessage);
       if (typeof fn === "function") {
+        if (arguments.length >= 3) {
+          return fn(contentWindow, message, targetOrigin, transfer);
+        }
         if (arguments.length >= 2) {
           return fn(contentWindow, message, targetOrigin);
         }
