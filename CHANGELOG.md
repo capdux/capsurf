@@ -5968,3 +5968,7 @@
 ## [Phase 1225] encoding/streams 7/14 (+1/+2) + 3 新池摸底
 - `src/js/shim/{file,streams}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `TextDecoder` `iso-8859-2`/UTF-16 代理对校验、`TransformStream` 背压、`TextEncoderStream` 代理缓存与 `TextDecoderStream` 块校验。
 - `test/stats.md`: 更新 `encoding/streams/` (**7/14, 87/112**)，登记 `fetch/api/headers/` (**4/12**)、`streams/readable-streams/` (**8/18**)、`FileAPI/reading-data-section/` (**4/12**)。
+
+## [Phase 1226] FileAPI/blob (#100) 100% + reading-data-section 10/12 + encoding/streams 9/14 + 3 新池摸底
+- `src/eval/wpt_native_runner.cp`, `src/js/shim/{streams,file}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `step_func` 缺省 `this` 绑定 `t`、`TransformStream` `enqueue`/`pull` 解死锁与 `FileReader.readAsText` `charset`/BOM 嗅探。
+- `test/stats.md`: 晋级 `/FileAPI/blob/` (**11/11, 259/259, #100**) 至 §0.1 全绿，更新 `FileAPI/reading-data-section/` (**10/12, 40/45**)、`encoding/streams/` (**9/14, 100/112**)，登记 `streams/piping/` (**3/13**)、`streams/transform-streams/` (**3/11**)、`streams/writable-streams/` (**4/15**)。

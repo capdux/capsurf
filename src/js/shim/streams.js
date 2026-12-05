@@ -604,6 +604,9 @@
   });
   TransformStreamDefaultController.prototype.enqueue = function (chunk) {
     this._ts._readableController.enqueue(chunk);
+    if (this._ts._backpressure === false && this._ts._readableController.desiredSize <= 0) {
+      this._ts._setBackpressure(true);
+    }
   };
   TransformStreamDefaultController.prototype.terminate = function () {
     this._ts._readableController.close();
@@ -646,7 +649,7 @@
           self._pullResolve = null;
           r();
         }
-        return self._backpressureChangePromise;
+        return Promise.resolve(undefined);
       },
       cancel: function (reason) {
         self._writableController.error(reason);
@@ -686,11 +689,7 @@
             return self._backpressureChangePromise.then(doTransform);
           }
           return doTransform();
-        }).then(function () {
-          if (self._readableController && self._readableController.desiredSize <= 0) {
-            self._setBackpressure(true);
-          }
-        }, function (e) {
+        }).then(undefined, function (e) {
           self._controller.error(e);
           throw e;
         });

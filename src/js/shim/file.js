@@ -1914,8 +1914,25 @@ FileReader.prototype._read = function (blob, readType, encoding) {
       if (readType === "arrayBuffer") {
         result = buffer;
       } else if (readType === "text") {
+        let resolvedEnc = null;
+        if (encoding !== undefined && encoding !== null && String(encoding) !== "") {
+          try { new TextDecoder(String(encoding)); resolvedEnc = String(encoding); } catch (_e) {}
+        }
+        if (!resolvedEnc && blob && blob.type) {
+          const m = /;\s*charset\s*=\s*(?:"([^"]*)"|([^;\s]*))/i.exec(String(blob.type));
+          const cs = m ? (m[1] !== undefined ? m[1] : m[2]) : null;
+          if (cs) {
+            try { new TextDecoder(cs); resolvedEnc = cs; } catch (_e) {}
+          }
+        }
+        if (!resolvedEnc) {
+          if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) resolvedEnc = "utf-8";
+          else if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) resolvedEnc = "utf-16be";
+          else if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) resolvedEnc = "utf-16le";
+          else resolvedEnc = "utf-8";
+        }
         try {
-          const decoder = new TextDecoder(encoding || "utf-8");
+          const decoder = new TextDecoder(resolvedEnc);
           result = decoder.decode(bytes);
         } catch (e) {
           result = "";

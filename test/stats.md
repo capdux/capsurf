@@ -108,6 +108,7 @@
 | `/html/webappapis/animation-frames/` | **8/8 (8/8)** | Phase 1220 |
 | `/html/semantics/forms/the-button-element/` | **16/16 (35/35)** | Phase 1221 |
 | `/xhr/formdata/` | **13/13 (65/65)** | Phase 1224 |
+| `/FileAPI/blob/` | **11/11 (259/259)** | Phase 1226 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -263,13 +264,14 @@
 | `/console/` (13 全量) | **5/13 (20/29, 38.5%)** | Phase 1221 摸底；WebDriver BiDi、`console` 命名空间描述符、`large-array` OOM 与 `WebIDL2` |
 | `/svg/shapes/` (28 全量) | **24/28 (16/20, 85.7%)** | Phase 1222 摸底；仅余 4 项 reftest（`rect-01/02`、`pathlength-005`、`polygon-with-filtered-marker`） |
 | `/svg/geometry/` (22 全量) | **5/22 (5/22, 22.7%)** | Phase 1223 修复 `<html:link>` reftest 识别与 `<![CDATA[...]]>` 后实测；17 项 SVG 几何 reftest 像素差异 |
-| `/FileAPI/blob/` (11 全量) | **10/11 (258/259, 90.9%)** | Phase 1223 修复 `Blob` 序列/求值顺序、分离缓冲、`slice` 偶数舍入与 `TextDecoder` UTF-8（**+3/+23**）；仅余 `FrozenArray<MessagePort>` 1 子测 |
-| `/svg/coordinate-systems/` (15 全量) | **6/15 (6/15, 40.0%)** | Phase 1224 摸底；9 项 SVG `viewBox`/坐标 reftest 像素差异 |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
-| `/encoding/streams/` (14 全量) | **7/14 (87/112, 50.0%)** | Phase 1225 `TextDecoder` 新增 `iso-8859-2` 与 UTF-16 代理对校验、`TextDecoderStream` 块类型校验（`decode-attributes`/`decode-bad-chunks` 通过，**+1/+2**）；余 `TransformStream` 背压、`Shift_JIS`、跨块 UTF-8/代理对 |
+| `/encoding/streams/` (14 全量) | **9/14 (100/112, 64.3%)** | Phase 1226 修复 `TransformStream` `enqueue`/`pull` 背压解死锁（`decode-split-character`/`encode-utf8` 通过，**+2/+13**）；余 `backpressure`、`Shift_JIS`/`ISO-2022-JP`、`decode-utf8` |
 | `/fetch/api/headers/` (12 全量) | **4/12 (106/218, 33.3%)** | Phase 1225 摸底；`isWorker` 未定义、尾逗号归一化、禁止覆写校验与 `set-cookie` 顺序 |
 | `/streams/readable-streams/` (18 全量) | **8/18 (216/347, 44.4%)** | Phase 1225 摸底；`asyncIterator` 缺失、`getReader` 参数校验、`from`/`tee`/`releaseLock` 边界 |
-| `/FileAPI/reading-data-section/` (12 全量) | **4/12 (27/45, 33.3%)** | Phase 1225 摸底；`filereader_*` `not a function`、UTF-16BE BOM 识别与并发读 `InvalidStateError` |
+| `/FileAPI/reading-data-section/` (12 全量) | **10/12 (40/45, 83.3%)** | Phase 1226 修复 `step_func` 缺省 `this` 绑定与 `readAsText` `charset`/BOM 嗅探（**+6/+13**）；仅余 `FileReader-multiple-reads` 与 `filereader_events` |
+| `/streams/piping/` (13 全量) | **3/13 (93/229, 23.1%)** | Phase 1226 摸底；`pipeTo`/`pipeThrough` 错误与关闭传播、`signal` 校验及 `flow-control` |
+| `/streams/transform-streams/` (11 全量) | **3/11 (75/133, 27.3%)** | Phase 1226 摸底；`controller.error`/`terminate`、`start`/`flush`/背压时序与策略校验 |
+| `/streams/writable-streams/` (15 全量) | **4/15 (81/191, 26.7%)** | Phase 1226 摸底；`WritableStreamDefaultController`、`CountQueuingStrategy`、`abort`/`ready`/`closed` 状态 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

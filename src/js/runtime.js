@@ -46164,6 +46164,9 @@
     });
     TransformStreamDefaultController.prototype.enqueue = function (chunk) {
       this._ts._readableController.enqueue(chunk);
+      if (this._ts._backpressure === false && this._ts._readableController.desiredSize <= 0) {
+        this._ts._setBackpressure(true);
+      }
     };
     TransformStreamDefaultController.prototype.terminate = function () {
       this._ts._readableController.close();
@@ -46206,7 +46209,7 @@
             self._pullResolve = null;
             r();
           }
-          return self._backpressureChangePromise;
+          return Promise.resolve(undefined);
         },
         cancel: function (reason) {
           self._writableController.error(reason);
@@ -46246,11 +46249,7 @@
               return self._backpressureChangePromise.then(doTransform);
             }
             return doTransform();
-          }).then(function () {
-            if (self._readableController && self._readableController.desiredSize <= 0) {
-              self._setBackpressure(true);
-            }
-          }, function (e) {
+          }).then(undefined, function (e) {
             self._controller.error(e);
             throw e;
           });
@@ -48306,8 +48305,25 @@
         if (readType === "arrayBuffer") {
           result = buffer;
         } else if (readType === "text") {
+          let resolvedEnc = null;
+          if (encoding !== undefined && encoding !== null && String(encoding) !== "") {
+            try { new TextDecoder(String(encoding)); resolvedEnc = String(encoding); } catch (_e) {}
+          }
+          if (!resolvedEnc && blob && blob.type) {
+            const m = /;\s*charset\s*=\s*(?:"([^"]*)"|([^;\s]*))/i.exec(String(blob.type));
+            const cs = m ? (m[1] !== undefined ? m[1] : m[2]) : null;
+            if (cs) {
+              try { new TextDecoder(cs); resolvedEnc = cs; } catch (_e) {}
+            }
+          }
+          if (!resolvedEnc) {
+            if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) resolvedEnc = "utf-8";
+            else if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) resolvedEnc = "utf-16be";
+            else if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) resolvedEnc = "utf-16le";
+            else resolvedEnc = "utf-8";
+          }
           try {
-            const decoder = new TextDecoder(encoding || "utf-8");
+            const decoder = new TextDecoder(resolvedEnc);
             result = decoder.decode(bytes);
           } catch (e) {
             result = "";

@@ -401,16 +401,16 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        }\n" ++
     "      },\n" ++
     "      step_func: function(f, this_obj) {\n" ++
+    "        var ctxObj = arguments.length > 1 ? this_obj : t;\n" ++
     "        return function() {\n" ++
     "          var a = arguments;\n" ++
-    "          var ctxObj = this_obj || this;\n" ++
     "          return t.step(function() { return f.apply(ctxObj, a); });\n" ++
     "        };\n" ++
     "      },\n" ++
     "      step_func_done: function(f, this_obj) {\n" ++
+    "        var ctxObj = arguments.length > 1 ? this_obj : t;\n" ++
     "        return function() {\n" ++
     "          var a = arguments;\n" ++
-    "          var ctxObj = this_obj || this;\n" ++
     "          return t.step(function() {\n" ++
     "            if (f) f.apply(ctxObj, a);\n" ++
     "            t.done();\n" ++
@@ -557,16 +557,16 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        return f.apply(this_obj || t, args);\n" ++
     "      },\n" ++
     "      step_func: function(f, this_obj) {\n" ++
+    "        var ctxObj = arguments.length > 1 ? this_obj : t;\n" ++
     "        return function() {\n" ++
     "          var a = arguments;\n" ++
-    "          var ctxObj = this_obj || this;\n" ++
     "          return t.step(function() { return f.apply(ctxObj, a); });\n" ++
     "        };\n" ++
     "      },\n" ++
     "      step_func_done: function(f, this_obj) {\n" ++
+    "        var ctxObj = arguments.length > 1 ? this_obj : t;\n" ++
     "        return function() {\n" ++
     "          var a = arguments;\n" ++
-    "          var ctxObj = this_obj || this;\n" ++
     "          return t.step(function() {\n" ++
     "            if (f) f.apply(ctxObj, a);\n" ++
     "            t.done();\n" ++
@@ -630,16 +630,16 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        return f.apply(this_obj || t, args);\n" ++
     "      },\n" ++
     "      step_func: function(f, this_obj) {\n" ++
+    "        var ctxObj = arguments.length > 1 ? this_obj : t;\n" ++
     "        return function() {\n" ++
     "          var a = arguments;\n" ++
-    "          var ctxObj = this_obj || this;\n" ++
     "          return f.apply(ctxObj, a);\n" ++
     "        };\n" ++
     "      },\n" ++
     "      step_func_done: function(f, this_obj) {\n" ++
+    "        var ctxObj = arguments.length > 1 ? this_obj : t;\n" ++
     "        return function() {\n" ++
     "          var a = arguments;\n" ++
-    "          var ctxObj = this_obj || this;\n" ++
     "          if (f) return f.apply(ctxObj, a);\n" ++
     "        };\n" ++
     "      },\n" ++

@@ -9565,3 +9565,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1225]** `/encoding/streams/` **7/14 (+1 文件 / +2 子测至 87/112)** + 3 个新池摸底：
   - `src/js/shim/{file,streams}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`TextDecoder` 新增 `iso-8859-2` 与 UTF-16 代理对校验、`TransformStream` 背压框架、`TextEncoderStream` 高代理缓存与 `TextDecoderStream` 块类型校验（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`b333847c`）：`/fetch/api/headers/`（12 全量）**4/12 (106/218)**、`/streams/readable-streams/`（18 全量）**8/18 (216/347)**、`/FileAPI/reading-data-section/`（12 全量）**4/12 (27/45)**。
+
+- **[2026-12-05 Phase 1226]** `/FileAPI/blob/` **11/11 (259/259, 100%, 第 100 个全绿目录！)** + `/FileAPI/reading-data-section/` **10/12 (+6/+13 至 40/45)** + `/encoding/streams/` **9/14 (+2/+13 至 100/112)** + 3 个新池摸底：
+  - `src/eval/wpt_native_runner.cp` + `src/js/shim/{streams,file}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`step_func`/`step_func_done` 缺省 `this` 绑定测试对象 `t`、`TransformStream` `enqueue`/`pull` 背压解死锁、`FileReader.readAsText` `charset`/BOM 嗅探（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`7230ce84`）：`/streams/piping/`（13 全量）**3/13 (93/229)**、`/streams/transform-streams/`（11 全量）**3/11 (75/133)**、`/streams/writable-streams/`（15 全量）**4/15 (81/191)**。
