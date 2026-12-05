@@ -9674,3 +9674,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-05 Phase 1253]** **`/workers/` 全量 81/81 全绿 (95/95, #126)**：
   - `src/cdp/session_hooks.cp` + `src/js/shim/window.js` + `src/js/runtime{,_source.cp}`：Worker `reportException` 帧尾行号正则、Worker `URL` 过滤孤立 `?`/`#`、Worker `DOMException` 补齐 `code`/`NETWORK_ERR` 等常量、`dispatchWorkerEvent`/`worker.closed` 改经 `enqueueMessageTask`、`MessagePort` 转移生成新克隆端口并重绑纠缠关系（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-05 Phase 1254]** **`/dom/abort/` 7/7 全绿 (37/37, #127)** + **`/html/webappapis/microtask-queuing/` 3/3 全绿 (8/8, #128)** + `/webmessaging/message-channels/` **7/14 (+2/+5 至 15/25)**：
+  - `src/eval/wpt_native_runner.cp` + `src/js/shim/{element/html-classes,window,events/event}.js` + `src/js/runtime{,_source.cp}`：定时器泵放宽至 `2500ms`、`FrameAbortSignal.timeout` 检查 `win.parent === null`、`queueMicrotask` 异常转交 `reportError`、`MessagePort` `onclose` 派发与 options/iterable 区分、`MessageEvent.userActivation`、`FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。

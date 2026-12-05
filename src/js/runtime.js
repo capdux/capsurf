@@ -1262,6 +1262,7 @@
       lastEventId: opts.lastEventId !== undefined ? String(opts.lastEventId) : "",
       source: opts.source !== undefined ? opts.source : null,
       ports: normalizeMessageEventPorts(opts.ports),
+      userActivation: opts.userActivation !== undefined ? opts.userActivation : null,
     });
   }
   MessageEvent.prototype = Object.create(Event.prototype);
@@ -1269,7 +1270,7 @@
   Object.defineProperty(MessageEvent.prototype, Symbol.toStringTag, { value: "MessageEvent", configurable: true });
   markNative(MessageEvent, "MessageEvent");
 
-  ["data", "origin", "lastEventId", "source", "ports"].forEach(function (prop) {
+  ["data", "origin", "lastEventId", "source", "ports", "userActivation"].forEach(function (prop) {
     Object.defineProperty(MessageEvent.prototype, prop, {
       get: function () {
         const s = _messageEventState.get(this);
@@ -37119,7 +37120,7 @@
       "Array", "Object", "String", "Number", "Boolean", "Symbol",
       "Promise", "Function", "Date", "RegExp", "Map", "Set", "WeakMap", "WeakSet",
       "JSON", "Math", "Node", "Element", "Document", "DocumentFragment",
-      "Event", "MessageEvent", "CustomEvent", "NodeList", "HTMLCollection",
+      "Event", "MessageEvent", "CustomEvent", "MessageChannel", "MessagePort", "NodeList", "HTMLCollection",
       "DOMParser", "Range", "StaticRange", "URL", "URLSearchParams",
       "Blob", "FormData", "Headers", "Request", "Response",
       "AbortController", "AbortSignal", "HTMLElement", "HTMLIFrameElement", "HTMLFrameElement", "HTMLFrameSetElement",
@@ -37158,7 +37159,7 @@
           const sig = BaseAS.timeout.call(BaseAS, milliseconds);
           const origAbort = sig._abort;
           sig._abort = function (reason) {
-            if (win._frameElement && win._frameElement.isConnected === false) return;
+            if ((win._frameElement && win._frameElement.isConnected === false) || win.parent === null) return;
             return origAbort.call(this, reason);
           };
           return sig;
@@ -65833,7 +65834,14 @@
       if (typeof callback !== "function") {
         throw new TypeError("Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.");
       }
-      Promise.resolve().then(function () { callback(); });
+      Promise.resolve().then(function () {
+        try {
+          callback();
+        } catch (e) {
+          if (typeof reportError === "function") reportError(e);
+          else throw e;
+        }
+      });
     }, "queueMicrotask");
 
     global.queueMicrotask = queueMicrotaskFn;
@@ -66501,8 +66509,19 @@
       enumerable: true,
     });
 
+    Object.defineProperty(MessagePort.prototype, "onclose", {
+      get: function () {
+        return this._onclose || null;
+      },
+      set: function (handler) {
+        this._onclose = typeof handler === "function" ? handler : null;
+      },
+      configurable: true,
+      enumerable: true,
+    });
+
     MessagePort.prototype._scheduleFlush = function () {
-      if (this._flushScheduled || !this._started || this._closed || this._queue.length === 0) return;
+      if (this._flushScheduled || !this._started || this._closed || (this._queue.length === 0 && !this._pendingClose)) return;
       this._flushScheduled = true;
       const port = this;
       enqueueMessageTask(function () {
@@ -66514,6 +66533,7 @@
             evt = new MessageEvent("message", {
               data: item.data,
               ports: item.ports,
+              userActivation: item.includeUserActivation ? { isActive: false, hasBeenActive: false } : null,
               _preserveUndefinedData: true,
             });
           } else {
@@ -66525,12 +66545,19 @@
           evt.currentTarget = port;
           port.dispatchEvent(evt);
         }
+        if (port._started && !port._closed && port._queue.length === 0 && port._pendingClose) {
+          port._pendingClose = false;
+          const closeEvt = new Event("close");
+          closeEvt.target = port;
+          closeEvt.currentTarget = port;
+          port.dispatchEvent(closeEvt);
+        }
       });
     };
 
-    MessagePort.prototype._enqueue = function (data, ports) {
+    MessagePort.prototype._enqueue = function (data, ports, includeUserActivation) {
       if (this._closed) return;
-      this._queue.push({ data: data, ports: ports || [] });
+      this._queue.push({ data: data, ports: ports || [], includeUserActivation: Boolean(includeUserActivation) });
       if (this._started) {
         this._scheduleFlush();
       }
@@ -66539,14 +66566,24 @@
     MessagePort.prototype.start = function () {
       if (this._started) return;
       this._started = true;
-      if (this._queue.length > 0) {
+      if (this._queue.length > 0 || this._pendingClose) {
         this._scheduleFlush();
       }
     };
 
     MessagePort.prototype.close = function () {
+      if (this._closed) return;
       this._closed = true;
       this._queue.length = 0;
+      const peer = this._entangled;
+      this._entangled = null;
+      if (peer && !peer._closed) {
+        peer._entangled = null;
+        peer._pendingClose = true;
+        if (peer._started) {
+          peer._scheduleFlush();
+        }
+      }
     };
 
     MessagePort.prototype.postMessage = function (message, optionsOrTransfer) {
@@ -66554,11 +66591,13 @@
         throw new TypeError("Failed to execute 'postMessage' on 'MessagePort': 1 argument required, but only 0 present.");
       }
       let transferList;
+      let includeUserActivation = false;
       if (optionsOrTransfer !== undefined) {
-        if (Array.isArray(optionsOrTransfer)) {
+        if (Array.isArray(optionsOrTransfer) || (optionsOrTransfer && typeof optionsOrTransfer[Symbol.iterator] === "function")) {
           transferList = optionsOrTransfer;
-        } else if (optionsOrTransfer && typeof optionsOrTransfer === "object" && "transfer" in optionsOrTransfer) {
-          transferList = optionsOrTransfer.transfer;
+        } else if (optionsOrTransfer && typeof optionsOrTransfer === "object") {
+          if ("transfer" in optionsOrTransfer) transferList = optionsOrTransfer.transfer;
+          if ("includeUserActivation" in optionsOrTransfer) includeUserActivation = Boolean(optionsOrTransfer.includeUserActivation);
         } else {
           transferList = optionsOrTransfer;
         }
@@ -66569,7 +66608,7 @@
       const peer = this._entangled;
       if (!peer || peer._closed) return;
 
-      peer._enqueue(result.data, result.ports);
+      peer._enqueue(result.data, result.ports, includeUserActivation);
     };
 
     markNative(MessagePort, "MessagePort");

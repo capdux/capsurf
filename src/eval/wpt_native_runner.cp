@@ -3016,7 +3016,7 @@ pub struct WptNativeRunner {
                 ctx.freeValue(exc);
             }
             ctx.drainJobs();
-            if (rem_ms > 0 && rem_ms <= 1000 && total_slept_ms < 1600) {
+            if (rem_ms > 0 && rem_ms <= 2500 && total_slept_ms < 2500) {
                 const step_ms: i32 = if (rem_ms > 50) @as(i32, 50) else rem_ms;
                 const sleep_ms = @as(u64, @intCast(step_ms));
                 * = usleep(@as(u32, @intCast(step_ms)) * 1000);

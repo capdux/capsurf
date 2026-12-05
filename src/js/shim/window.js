@@ -4299,7 +4299,14 @@ function installWindow(global) {
     if (typeof callback !== "function") {
       throw new TypeError("Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.");
     }
-    Promise.resolve().then(function () { callback(); });
+    Promise.resolve().then(function () {
+      try {
+        callback();
+      } catch (e) {
+        if (typeof reportError === "function") reportError(e);
+        else throw e;
+      }
+    });
   }, "queueMicrotask");
 
   global.queueMicrotask = queueMicrotaskFn;
@@ -4967,8 +4974,19 @@ function installWindow(global) {
     enumerable: true,
   });
 
+  Object.defineProperty(MessagePort.prototype, "onclose", {
+    get: function () {
+      return this._onclose || null;
+    },
+    set: function (handler) {
+      this._onclose = typeof handler === "function" ? handler : null;
+    },
+    configurable: true,
+    enumerable: true,
+  });
+
   MessagePort.prototype._scheduleFlush = function () {
-    if (this._flushScheduled || !this._started || this._closed || this._queue.length === 0) return;
+    if (this._flushScheduled || !this._started || this._closed || (this._queue.length === 0 && !this._pendingClose)) return;
     this._flushScheduled = true;
     const port = this;
     enqueueMessageTask(function () {
@@ -4980,6 +4998,7 @@ function installWindow(global) {
           evt = new MessageEvent("message", {
             data: item.data,
             ports: item.ports,
+            userActivation: item.includeUserActivation ? { isActive: false, hasBeenActive: false } : null,
             _preserveUndefinedData: true,
           });
         } else {
@@ -4991,12 +5010,19 @@ function installWindow(global) {
         evt.currentTarget = port;
         port.dispatchEvent(evt);
       }
+      if (port._started && !port._closed && port._queue.length === 0 && port._pendingClose) {
+        port._pendingClose = false;
+        const closeEvt = new Event("close");
+        closeEvt.target = port;
+        closeEvt.currentTarget = port;
+        port.dispatchEvent(closeEvt);
+      }
     });
   };
 
-  MessagePort.prototype._enqueue = function (data, ports) {
+  MessagePort.prototype._enqueue = function (data, ports, includeUserActivation) {
     if (this._closed) return;
-    this._queue.push({ data: data, ports: ports || [] });
+    this._queue.push({ data: data, ports: ports || [], includeUserActivation: Boolean(includeUserActivation) });
     if (this._started) {
       this._scheduleFlush();
     }
@@ -5005,14 +5031,24 @@ function installWindow(global) {
   MessagePort.prototype.start = function () {
     if (this._started) return;
     this._started = true;
-    if (this._queue.length > 0) {
+    if (this._queue.length > 0 || this._pendingClose) {
       this._scheduleFlush();
     }
   };
 
   MessagePort.prototype.close = function () {
+    if (this._closed) return;
     this._closed = true;
     this._queue.length = 0;
+    const peer = this._entangled;
+    this._entangled = null;
+    if (peer && !peer._closed) {
+      peer._entangled = null;
+      peer._pendingClose = true;
+      if (peer._started) {
+        peer._scheduleFlush();
+      }
+    }
   };
 
   MessagePort.prototype.postMessage = function (message, optionsOrTransfer) {
@@ -5020,11 +5056,13 @@ function installWindow(global) {
       throw new TypeError("Failed to execute 'postMessage' on 'MessagePort': 1 argument required, but only 0 present.");
     }
     let transferList;
+    let includeUserActivation = false;
     if (optionsOrTransfer !== undefined) {
-      if (Array.isArray(optionsOrTransfer)) {
+      if (Array.isArray(optionsOrTransfer) || (optionsOrTransfer && typeof optionsOrTransfer[Symbol.iterator] === "function")) {
         transferList = optionsOrTransfer;
-      } else if (optionsOrTransfer && typeof optionsOrTransfer === "object" && "transfer" in optionsOrTransfer) {
-        transferList = optionsOrTransfer.transfer;
+      } else if (optionsOrTransfer && typeof optionsOrTransfer === "object") {
+        if ("transfer" in optionsOrTransfer) transferList = optionsOrTransfer.transfer;
+        if ("includeUserActivation" in optionsOrTransfer) includeUserActivation = Boolean(optionsOrTransfer.includeUserActivation);
       } else {
         transferList = optionsOrTransfer;
       }
@@ -5035,7 +5073,7 @@ function installWindow(global) {
     const peer = this._entangled;
     if (!peer || peer._closed) return;
 
-    peer._enqueue(result.data, result.ports);
+    peer._enqueue(result.data, result.ports, includeUserActivation);
   };
 
   markNative(MessagePort, "MessagePort");

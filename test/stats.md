@@ -6,7 +6,7 @@
 
 ## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1165）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（126 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（128 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -135,6 +135,8 @@
 | `/workers/constructors/` | **7/7 (5/5)** | Phase 1252 |
 | `/workers/semantics/` | **2/2 (2/2)** | Phase 1252 |
 | `/workers/` (81 全量含上述 3 子目录) | **81/81 (95/95)** | Phase 1253 |
+| `/dom/abort/` | **7/7 (37/37)** | Phase 1254 |
+| `/html/webappapis/microtask-queuing/` | **3/3 (8/8)** | Phase 1254 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -297,7 +299,7 @@
 | `/selection/shadow-dom/` (19 全量) | **9/19 (14/58, 47.4%)** | Phase 1227 摸底；`Selection.prototype.getComposedRanges` 未实现(7)、`host` 未定义(2) 与 `attachShadow()` 0 参 |
 | `/streams/readable-byte-streams/` (10 全量) | **0/10 (67/233, 0.0%)** | Phase 1227 摸底；`ReadableByteStreamController`/`byobRequest` 未实现、BYOB `getReader` 与缓冲转移 |
 | `/fetch/api/request/` (25 全量) | **7/25 (257/432, 28.0%)** | Phase 1228 摸底；`.py` 缓存测试(7)、`bytes()`/`keepalive`/`destination`、`bodyUsed` 与 `RequestInit` 校验 |
-| `/webmessaging/message-channels/` (14 全量) | **5/14 (10/25, 35.7%)** | Phase 1228 摸底；`MessagePort` `close` 事件(4)、`worker`/跨文档超时(3) 与 `detached-iframe` |
+| `/webmessaging/message-channels/` (14 全量) | **7/14 (15/25, 50.0%)** | Phase 1254 `MessagePort` `onclose` 派发、`postMessage` options/iterable 区分、`userActivation` 与 `FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（**+2/+5**） |
 | `/webmessaging/broadcastchannel/` (12 全量) | **2/12 (20/49, 16.7%)** | Phase 1229 摸底；跨源/`SharedWorker`/`ServiceWorker` 超时与 `basics` `close()` 后事件顺序 |
 | `/wasm/webapi/` (16 全量) | **0/16 (32/196, 0.0%)** | Phase 1229 摸底；`WebAssembly.compileStreaming` 缺失、`instantiateStreaming` 被禁用与 `WebIDL2` |
 | `/fetch/content-encoding/` (10 全量) | **0/10 (5/33, 0.0%)** | Phase 1230 摸底；`br`/`gzip`/`zstd` 响应解码、坏压缩体拒绝及 `byob` 读取 |
@@ -321,7 +323,6 @@
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
 | `/fetch/api/credentials/` (3 全量) | **0/3 (0/14, 0.0%)** | Phase 1239 摸底；`Response.type` `"default"` vs `"basic"` (2) 与 `.py` 未执行 (1) |
 | `/fetch/metadata/` (3 全量) | **0/3 (0/11, 0.0%)** | Phase 1239 摸底；CORS `Access-Control-Allow-Origin` 响应头缺失与 `.sub` 宏未替换 |
-| `/html/webappapis/microtask-queuing/` (3 全量) | **2/3 (7/8, 66.7%)** | Phase 1241 修复 `queueMicrotask` 0 参调用回调（**+1/+1**）；仅余 `queue-microtask-exceptions` 异常闭环 |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |
 | `/html/semantics/embedded-content/the-img-element/` (5 全量) | **2/5 (14/28, 40.0%)** | Phase 1241 摸底；`img.complete` 空 `src` 判定、`.density` 未定义与 `sizes=auto` 超时 |
@@ -338,7 +339,6 @@
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
 | `/css/css-masking/` (179 全量) | **98/179 (1,275/2,003, 54.7%)** | Phase 1155 全量摸底（`parsing/` **28/28**, `clip/` **9/9**, `clip-path/` **53/61**） |
 | `/dom/ranges/` (32 非超时) | **21/32 (35,633/35,899, 99.3% 子测)** | `cloneContents`/`deleteContents` 边界 |
-| `/dom/abort/` (7 全量) | **5/7 (35/37, 71.4%)** | Phase 1149 修复 `AbortSignal.any()` 源信号扁平化与 `_abort` 先标后派发；余 `AbortSignal.any.html` (2s timeout) / `abort-signal-timeout` |
 | `/html/semantics/document-metadata/` | **18/28 (37/48, 64.3%)** | `color-scheme` / `<link>` 非 OK 状态 |
 | `/css/css-color/` (56 全量) | **36/56 (9,299/10,897, 85.3% 子测)** | `color-computed-*` 8 项提速中 |
 | `/dom/events/` (129 全量) | **76/129 (629/872, 58.9%)** | `scrollend` / `testdriver` 手势 |

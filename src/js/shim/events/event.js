@@ -832,6 +832,7 @@ function MessageEvent(type, options) {
     lastEventId: opts.lastEventId !== undefined ? String(opts.lastEventId) : "",
     source: opts.source !== undefined ? opts.source : null,
     ports: normalizeMessageEventPorts(opts.ports),
+    userActivation: opts.userActivation !== undefined ? opts.userActivation : null,
   });
 }
 MessageEvent.prototype = Object.create(Event.prototype);
@@ -839,7 +840,7 @@ MessageEvent.prototype.constructor = MessageEvent;
 Object.defineProperty(MessageEvent.prototype, Symbol.toStringTag, { value: "MessageEvent", configurable: true });
 markNative(MessageEvent, "MessageEvent");
 
-["data", "origin", "lastEventId", "source", "ports"].forEach(function (prop) {
+["data", "origin", "lastEventId", "source", "ports", "userActivation"].forEach(function (prop) {
   Object.defineProperty(MessageEvent.prototype, prop, {
     get: function () {
       const s = _messageEventState.get(this);

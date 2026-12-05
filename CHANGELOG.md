@@ -6080,3 +6080,7 @@
 ## [Phase 1253] /workers/ 全量 81/81 全绿 (#126)
 - `src/cdp/session_hooks.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: Worker `lineno` 正则/`URL` 孤立 `?`/`DOMException` 错误码/`enqueueMessageTask` 派发/`MessagePort` 克隆转移。
 - `test/stats.md`: 晋升 `/workers/` 81 全量 (**81/81, 95/95, #126**) 至 §0.1，移除 §0.2 遗留项。
+
+## [Phase 1254] dom/abort 7/7 (#127) + microtask-queuing 3/3 (#128) + message-channels 7/14 (+2/+5)
+- `src/eval/wpt_native_runner.cp`, `src/js/shim/{element/html-classes,window,events/event}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `2500ms` 定时器上限、`FrameAbortSignal` detach 检查、`queueMicrotask` `reportError`、`MessagePort` `onclose`/`userActivation`/`MessageChannel`。
+- `test/stats.md`: 晋升 `dom/abort/` (#127)、`microtask-queuing/` (#128) 至 §0.1，更新 `message-channels/` (**7/14, 15/25**)。

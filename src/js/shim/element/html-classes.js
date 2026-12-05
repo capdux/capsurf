@@ -2559,7 +2559,7 @@ function installHtmlClasses(global) {
     "Array", "Object", "String", "Number", "Boolean", "Symbol",
     "Promise", "Function", "Date", "RegExp", "Map", "Set", "WeakMap", "WeakSet",
     "JSON", "Math", "Node", "Element", "Document", "DocumentFragment",
-    "Event", "MessageEvent", "CustomEvent", "NodeList", "HTMLCollection",
+    "Event", "MessageEvent", "CustomEvent", "MessageChannel", "MessagePort", "NodeList", "HTMLCollection",
     "DOMParser", "Range", "StaticRange", "URL", "URLSearchParams",
     "Blob", "FormData", "Headers", "Request", "Response",
     "AbortController", "AbortSignal", "HTMLElement", "HTMLIFrameElement", "HTMLFrameElement", "HTMLFrameSetElement",
@@ -2598,7 +2598,7 @@ function installHtmlClasses(global) {
         const sig = BaseAS.timeout.call(BaseAS, milliseconds);
         const origAbort = sig._abort;
         sig._abort = function (reason) {
-          if (win._frameElement && win._frameElement.isConnected === false) return;
+          if ((win._frameElement && win._frameElement.isConnected === false) || win.parent === null) return;
           return origAbort.call(this, reason);
         };
         return sig;
