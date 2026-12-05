@@ -9446,3 +9446,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1195]** `/css/css-pseudo/parsing/` **5/5 (283/283, 100%, 第 66 个全绿目录)** + `/css/css-overflow/parsing/` **35/35 (375/375, 100%, 第 67 个全绿目录)** + 4 个新池摸底（含第 68、69 个全绿目录）：
   - `src/js/shim/{animations,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`animations.js` 启用 `PCT_STRETCH` 并同步 `font-stretch`/`font-width`、`window.js` `font` 简写关键字映射及 `::scroll-button(...)` 逻辑/物理方向映射与合法性校验（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增：`/css/css-contain/parsing/`（4 全量）**4/4 (43/43, 100%, 第 68 个全绿目录)**、`/css/cssom-view/parsing/`（3 全量）**3/3 (7/7, 100%, 第 69 个全绿目录)**、`/css/css-display/parsing/`（5 全量）**3/5 (221/291)**、`/css/css-forms/parsing/`（3 全量）**1/3 (41/52)**。
+
+- **[2026-12-05 Phase 1196]** `/css/css-images/parsing/` **24/25 (+1/+1,245 至 2,628/2,836)** + 3 个新池摸底（含第 70 个全绿目录）：
+  - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补齐渐变 `in <color-interpolation-method>` 解析剥离、位置重排与默认 `srgb`/`oklab` 省略（`gradient-interpolation-method-valid` 全绿，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增：`/css/css-transitions/parsing/`（18 全量）**18/18 (190/190, 100%, 第 70 个全绿目录)**、`/css/css-animations/parsing/`（42 全量）**37/42 (475/575)**、`/css/css-sizing/parsing/`（19 全量）**15/19 (143/155)**。

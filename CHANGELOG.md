@@ -5848,3 +5848,7 @@
 ## [Phase 1195] pseudo/parsing (#66) & overflow/parsing (#67) & contain/parsing (#68) & cssom-view/parsing (#69) 100%
 - `src/js/shim/{animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `PCT_STRETCH` 与 `font-stretch`/`font-width` 同步、`font` 简写关键字映射与 `::scroll-button` 方向映射校验。
 - `test/stats.md`: 晋级 `/css/css-pseudo/parsing/` (**5/5, #66**)、`/css/css-overflow/parsing/` (**35/35, #67**) 及新增 `/css/css-contain/parsing/` (**4/4, #68**)、`/css/cssom-view/parsing/` (**3/3, #69**) 至 §0.1 全绿，登记 `display/parsing` (**3/5**)、`forms/parsing` (**1/3**)。
+
+## [Phase 1196] images/parsing 24/25 (2,628/2,836, +1,245) + transitions/parsing 100% (#70) + animations/sizing parsing 摸底
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 渐变 `in <color-interpolation-method>` 剥离/重排与默认色域省略。
+- `test/stats.md`: 新增全绿 `/css/css-transitions/parsing/` (**18/18, #70**)，同步 `/css/css-images/parsing/` (**24/25, 2,628/2,836**)，登记 `/css/css-animations/parsing/` (**37/42**)、`/css/css-sizing/parsing/` (**15/19**)。

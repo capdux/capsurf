@@ -13192,27 +13192,76 @@
         return [w, st, c].filter(Boolean).join(" ");
       }
       if (key === "background-image" || key === "list-style-image") {
-        const gm = /^((?:repeating-)?(?:radial|conic)-gradient)\(\s*(.*)\s*\)$/i.exec(s);
+        const gm = /^((?:repeating-)?(?:linear|radial|conic)-gradient)\(\s*(.*)\s*\)$/i.exec(s);
         if (gm) {
+          const fnL = gm[1].toLowerCase();
           const args = splitTopLevelComma(gm[2]);
           let changed = false;
           if (args.length >= 2) {
             const toks0 = splitCssTokens(args[0]);
-            const atIdx = toks0.findIndex((t) => t.toLowerCase() === "at");
-            if (atIdx !== -1 && atIdx + 1 < toks0.length) {
-              const pos = toks0.slice(atIdx + 1).map((t) => (t === "0" || t === "+0" || t === "-0") ? "0px" : t);
-              let normPos = pos;
-              if (pos.length === 2) {
-                const a = pos[0].toLowerCase(), b = pos[1].toLowerCase();
-                if (a === "top" || a === "bottom" || (a === "center" && (b === "left" || b === "right"))) {
-                  normPos = [pos[1], pos[0]];
+            const RECT_SP = new Set(["srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "lab", "oklab", "xyz", "xyz-d50", "xyz-d65"]);
+            const POLAR_SP = new Set(["hsl", "hwb", "lch", "oklch"]);
+            const HUE_M = new Set(["shorter", "longer", "increasing", "decreasing"]);
+            const inIdx = toks0.findIndex((t) => t.toLowerCase() === "in");
+            let interpStr = "", remToks0 = toks0;
+            if (inIdx !== -1 && inIdx + 1 < toks0.length) {
+              const spL = toks0[inIdx + 1].toLowerCase();
+              if (RECT_SP.has(spL)) {
+                const normSp = spL === "xyz" ? "xyz-d65" : spL;
+                interpStr = "in " + normSp;
+                remToks0 = toks0.slice(0, inIdx).concat(toks0.slice(inIdx + 2));
+                changed = true;
+              } else if (POLAR_SP.has(spL)) {
+                let endIdx = inIdx + 2;
+                let huePart = "";
+                if (inIdx + 3 < toks0.length && HUE_M.has(toks0[inIdx + 2].toLowerCase()) && toks0[inIdx + 3].toLowerCase() === "hue") {
+                  const hm = toks0[inIdx + 2].toLowerCase();
+                  if (hm !== "shorter") huePart = hm + " hue";
+                  endIdx = inIdx + 4;
                 }
-              } else if (pos.length === 4) {
-                const a = pos[0].toLowerCase();
-                if (a === "top" || a === "bottom") normPos = [pos[2], pos[3], pos[0], pos[1]];
+                interpStr = "in " + spL + (huePart ? " " + huePart : "");
+                remToks0 = toks0.slice(0, inIdx).concat(toks0.slice(endIdx));
+                changed = true;
               }
-              args[0] = toks0.slice(0, atIdx + 1).concat(normPos).join(" ");
-              changed = true;
+            }
+            if (interpStr) {
+              const hasNonLegacy = args.slice(1).some((a) => /\b(?:lab|oklab|lch|oklch|color|color-mix)\(/i.test(a));
+              if ((!hasNonLegacy && interpStr === "in srgb") || (hasNonLegacy && interpStr === "in oklab")) {
+                interpStr = "";
+              }
+            }
+            if (remToks0.length > 0) {
+              if (fnL.includes("radial-gradient")) {
+                const hasSizing = remToks0.some((t) => {
+                  const tl = t.toLowerCase();
+                  return tl !== "ellipse" && tl !== "circle" && tl !== "at" && !/^(?:left|right|top|bottom|center)$/.test(tl);
+                });
+                if (hasSizing) {
+                  const filt = remToks0.filter((t) => t.toLowerCase() !== "ellipse" && t.toLowerCase() !== "farthest-corner");
+                  if (filt.length !== remToks0.length) { remToks0 = filt; changed = true; }
+                }
+              }
+              const atIdx = remToks0.findIndex((t) => t.toLowerCase() === "at");
+              if (atIdx !== -1 && atIdx + 1 < remToks0.length) {
+                const pos = remToks0.slice(atIdx + 1).map((t) => (t === "0" || t === "+0" || t === "-0") ? "0px" : t);
+                let normPos = pos;
+                if (pos.length === 2) {
+                  const a = pos[0].toLowerCase(), b = pos[1].toLowerCase();
+                  if (a === "top" || a === "bottom" || (a === "center" && (b === "left" || b === "right"))) {
+                    normPos = [pos[1], pos[0]];
+                  }
+                } else if (pos.length === 4) {
+                  const a = pos[0].toLowerCase();
+                  if (a === "top" || a === "bottom") normPos = [pos[2], pos[3], pos[0], pos[1]];
+                }
+                remToks0 = remToks0.slice(0, atIdx + 1).concat(normPos);
+                changed = true;
+              }
+            }
+            if (changed) {
+              const head0 = [remToks0.join(" "), interpStr].filter(Boolean).join(" ").trim();
+              if (head0) args[0] = head0;
+              else args.shift();
             }
             if (/\bcalc\(/i.test(gm[2])) {
               for (let ai = 0; ai < args.length; ai++) {
@@ -13227,7 +13276,7 @@
                 if (argChanged) { args[ai] = atoks.join(" "); changed = true; }
               }
             }
-            if (changed) return gm[1].toLowerCase() + "(" + args.join(", ") + ")";
+            if (changed) return fnL + "(" + args.join(", ") + ")";
           }
         }
       }
@@ -22888,32 +22937,67 @@
           return t;
         }).join(" ");
       };
-      if (fn === "linear-gradient" || fn === "repeating-linear-gradient") {
-        const firstLow = args[0].trim().toLowerCase().replace(/\s+/g, " ");
-        if (firstLow === "to bottom" || firstLow === "180deg") {
-          args.shift();
-        }
-        return fn + "(" + args.map(normStop).join(", ") + ")";
-      }
-      if (fn === "radial-gradient" || fn === "repeating-radial-gradient") {
-        const first = args[0].trim();
-        const firstLow = first.toLowerCase();
-        if (/\b(?:ellipse|circle|closest-side|closest-corner|farthest-side|farthest-corner|at)\b/i.test(firstLow)) {
-          const atIdx = firstLow.indexOf(" at ");
-          let shapePart = atIdx !== -1 ? first.slice(0, atIdx) : (firstLow.startsWith("at ") ? "" : first);
-          let posPart = atIdx !== -1 ? first.slice(atIdx + 1) : (firstLow.startsWith("at ") ? first : "");
-          if (shapePart) {
-            const stoks = splitCssTokens(shapePart).filter((t) => {
-              const tl = t.toLowerCase();
-              return tl !== "ellipse" && tl !== "farthest-corner";
-            });
-            shapePart = stoks.join(" ");
+      if (args.length >= 2) {
+        const toks0 = splitCssTokens(args[0]);
+        const RECT_SP = new Set(["srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "lab", "oklab", "xyz", "xyz-d50", "xyz-d65"]);
+        const POLAR_SP = new Set(["hsl", "hwb", "lch", "oklch"]);
+        const HUE_M = new Set(["shorter", "longer", "increasing", "decreasing"]);
+        const inIdx = toks0.findIndex((t) => t.toLowerCase() === "in");
+        let interpStr = "", remToks0 = toks0;
+        if (inIdx !== -1 && inIdx + 1 < toks0.length) {
+          const spL = toks0[inIdx + 1].toLowerCase();
+          if (RECT_SP.has(spL)) {
+            interpStr = "in " + (spL === "xyz" ? "xyz-d65" : spL);
+            remToks0 = toks0.slice(0, inIdx).concat(toks0.slice(inIdx + 2));
+          } else if (POLAR_SP.has(spL)) {
+            let endIdx = inIdx + 2, huePart = "";
+            if (inIdx + 3 < toks0.length && HUE_M.has(toks0[inIdx + 2].toLowerCase()) && toks0[inIdx + 3].toLowerCase() === "hue") {
+              const hm = toks0[inIdx + 2].toLowerCase();
+              if (hm !== "shorter") huePart = hm + " hue";
+              endIdx = inIdx + 4;
+            }
+            interpStr = "in " + spL + (huePart ? " " + huePart : "");
+            remToks0 = toks0.slice(0, inIdx).concat(toks0.slice(endIdx));
           }
-          const combined = [shapePart, posPart].filter(Boolean).join(" ").trim();
-          if (combined) args[0] = combined;
-          else args.shift();
         }
-        return fn + "(" + args.map(normStop).join(", ") + ")";
+        if (interpStr) {
+          const hasNonLegacy = args.slice(1).some((a) => /\b(?:lab|oklab|lch|oklch|color|color-mix)\(/i.test(a));
+          if ((!hasNonLegacy && interpStr === "in srgb") || (hasNonLegacy && interpStr === "in oklab")) interpStr = "";
+        }
+        const remStr = remToks0.join(" ").trim();
+        const remLow = remStr.toLowerCase().replace(/\s+/g, " ");
+        if (fn === "linear-gradient" || fn === "repeating-linear-gradient") {
+          let head = (remLow === "to bottom" || remLow === "180deg") ? "" : remStr;
+          const comb = [head, interpStr].filter(Boolean).join(" ").trim();
+          if (comb) args[0] = comb;
+          else if (inIdx !== -1 || remLow === "to bottom" || remLow === "180deg") args.shift();
+          return fn + "(" + args.map((a, idx) => (idx === 0 && comb) ? a : normStop(a)).join(", ") + ")";
+        }
+        if (fn === "radial-gradient" || fn === "repeating-radial-gradient") {
+          let head = remStr;
+          if (/\b(?:ellipse|circle|closest-side|closest-corner|farthest-side|farthest-corner|at)\b/i.test(remLow)) {
+            const atIdx = remLow.indexOf(" at ");
+            let shapePart = atIdx !== -1 ? remStr.slice(0, atIdx) : (remLow.startsWith("at ") ? "" : remStr);
+            let posPart = atIdx !== -1 ? remStr.slice(atIdx + 1) : (remLow.startsWith("at ") ? remStr : "");
+            if (shapePart) {
+              shapePart = splitCssTokens(shapePart).filter((t) => {
+                const tl = t.toLowerCase();
+                return tl !== "ellipse" && tl !== "farthest-corner";
+              }).join(" ");
+            }
+            head = [shapePart, posPart].filter(Boolean).join(" ").trim();
+          }
+          const comb = [head, interpStr].filter(Boolean).join(" ").trim();
+          if (comb) args[0] = comb;
+          else if (inIdx !== -1 || /\b(?:ellipse|farthest-corner)\b/i.test(remLow)) args.shift();
+          return fn + "(" + args.map((a, idx) => (idx === 0 && comb) ? a : normStop(a)).join(", ") + ")";
+        }
+        if (inIdx !== -1) {
+          const comb = [remStr, interpStr].filter(Boolean).join(" ").trim();
+          if (comb) args[0] = comb;
+          else args.shift();
+          return fn + "(" + args.map((a, idx) => (idx === 0 && comb) ? a : normStop(a)).join(", ") + ")";
+        }
       }
       return fn + "(" + args.map(normStop).join(", ") + ")";
     }
@@ -72517,19 +72601,54 @@
           return tl;
         };
         const outArgs = [];
+        const RECT_SP = new Set(["srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "lab", "oklab", "xyz", "xyz-d50", "xyz-d65"]);
+        const POLAR_SP = new Set(["hsl", "hwb", "lch", "oklch"]);
+        const HUE_M = new Set(["shorter", "longer", "increasing", "decreasing"]);
+        const hasNonLegacyG = args.slice(1).some((a) => /\b(?:lab|oklab|lch|oklch|color|color-mix)\(/i.test(a));
         for (let ai = 0; ai < args.length; ai++) {
-          const toks = splitTop(args[ai]);
-          if (ai === 0 && fn === "linear-gradient" && (toks[0].toLowerCase() === "to" || /(?:deg|turn|grad|rad)\)?$/i.test(toks[0]))) {
+          let toks = splitTop(args[ai]);
+          let interpStr = "";
+          if (ai === 0) {
+            const inIdx = toks.findIndex((t) => t.toLowerCase() === "in");
+            if (inIdx !== -1 && inIdx + 1 < toks.length) {
+              const spL = toks[inIdx + 1].toLowerCase();
+              if (RECT_SP.has(spL)) {
+                interpStr = "in " + (spL === "xyz" ? "xyz-d65" : spL);
+                toks = toks.slice(0, inIdx).concat(toks.slice(inIdx + 2));
+              } else if (POLAR_SP.has(spL)) {
+                let endIdx = inIdx + 2, huePart = "";
+                if (inIdx + 3 < toks.length && HUE_M.has(toks[inIdx + 2].toLowerCase()) && toks[inIdx + 3].toLowerCase() === "hue") {
+                  const hm = toks[inIdx + 2].toLowerCase();
+                  if (hm !== "shorter") huePart = hm + " hue";
+                  endIdx = inIdx + 4;
+                }
+                interpStr = "in " + spL + (huePart ? " " + huePart : "");
+                toks = toks.slice(0, inIdx).concat(toks.slice(endIdx));
+              }
+              if ((!hasNonLegacyG && interpStr === "in srgb") || (hasNonLegacyG && interpStr === "in oklab")) {
+                interpStr = "";
+              }
+              if (toks.length === 0) {
+                if (interpStr) outArgs.push(interpStr);
+                continue;
+              }
+            }
+          }
+          if (ai === 0 && (fn === "linear-gradient" || fn === "repeating-linear-gradient") && (toks[0].toLowerCase() === "to" || /(?:deg|turn|grad|rad)\)?$/i.test(toks[0]))) {
+            let linHead = "";
             if (toks[0].toLowerCase() === "to") {
               const sideToks = toks.map(t => t.toLowerCase());
               if (sideToks.length === 3 && (sideToks[1] === "top" || sideToks[1] === "bottom") && (sideToks[2] === "left" || sideToks[2] === "right")) {
-                outArgs.push("to " + sideToks[2] + " " + sideToks[1]);
+                linHead = "to " + sideToks[2] + " " + sideToks[1];
               } else {
-                outArgs.push(sideToks.join(" "));
+                linHead = sideToks.join(" ");
               }
             } else {
-              outArgs.push(evalAng(toks[0]));
+              linHead = evalAng(toks[0]);
             }
+            if (linHead === "to bottom" || linHead === "180deg") linHead = "";
+            const combL = [linHead, interpStr].filter(Boolean).join(" ").trim();
+            if (combL) outArgs.push(combL);
             continue;
           }
           const resolveGradientAtPos = (atPos) => {
@@ -72599,6 +72718,7 @@
                 cOut.push("at", resolved[0], resolved[1]);
               }
             }
+            if (interpStr) cOut.push(interpStr);
             if (cOut.length > 0) outArgs.push(cOut.join(" "));
             continue;
           }
@@ -72625,6 +72745,7 @@
                 rOut.push("at", resolved[0], resolved[1]);
               }
             }
+            if (interpStr) rOut.push(interpStr);
             if (rOut.length > 0) outArgs.push(rOut.join(" "));
             continue;
           }

@@ -12832,19 +12832,54 @@ function installWindow(global) {
         return tl;
       };
       const outArgs = [];
+      const RECT_SP = new Set(["srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "lab", "oklab", "xyz", "xyz-d50", "xyz-d65"]);
+      const POLAR_SP = new Set(["hsl", "hwb", "lch", "oklch"]);
+      const HUE_M = new Set(["shorter", "longer", "increasing", "decreasing"]);
+      const hasNonLegacyG = args.slice(1).some((a) => /\b(?:lab|oklab|lch|oklch|color|color-mix)\(/i.test(a));
       for (let ai = 0; ai < args.length; ai++) {
-        const toks = splitTop(args[ai]);
-        if (ai === 0 && fn === "linear-gradient" && (toks[0].toLowerCase() === "to" || /(?:deg|turn|grad|rad)\)?$/i.test(toks[0]))) {
+        let toks = splitTop(args[ai]);
+        let interpStr = "";
+        if (ai === 0) {
+          const inIdx = toks.findIndex((t) => t.toLowerCase() === "in");
+          if (inIdx !== -1 && inIdx + 1 < toks.length) {
+            const spL = toks[inIdx + 1].toLowerCase();
+            if (RECT_SP.has(spL)) {
+              interpStr = "in " + (spL === "xyz" ? "xyz-d65" : spL);
+              toks = toks.slice(0, inIdx).concat(toks.slice(inIdx + 2));
+            } else if (POLAR_SP.has(spL)) {
+              let endIdx = inIdx + 2, huePart = "";
+              if (inIdx + 3 < toks.length && HUE_M.has(toks[inIdx + 2].toLowerCase()) && toks[inIdx + 3].toLowerCase() === "hue") {
+                const hm = toks[inIdx + 2].toLowerCase();
+                if (hm !== "shorter") huePart = hm + " hue";
+                endIdx = inIdx + 4;
+              }
+              interpStr = "in " + spL + (huePart ? " " + huePart : "");
+              toks = toks.slice(0, inIdx).concat(toks.slice(endIdx));
+            }
+            if ((!hasNonLegacyG && interpStr === "in srgb") || (hasNonLegacyG && interpStr === "in oklab")) {
+              interpStr = "";
+            }
+            if (toks.length === 0) {
+              if (interpStr) outArgs.push(interpStr);
+              continue;
+            }
+          }
+        }
+        if (ai === 0 && (fn === "linear-gradient" || fn === "repeating-linear-gradient") && (toks[0].toLowerCase() === "to" || /(?:deg|turn|grad|rad)\)?$/i.test(toks[0]))) {
+          let linHead = "";
           if (toks[0].toLowerCase() === "to") {
             const sideToks = toks.map(t => t.toLowerCase());
             if (sideToks.length === 3 && (sideToks[1] === "top" || sideToks[1] === "bottom") && (sideToks[2] === "left" || sideToks[2] === "right")) {
-              outArgs.push("to " + sideToks[2] + " " + sideToks[1]);
+              linHead = "to " + sideToks[2] + " " + sideToks[1];
             } else {
-              outArgs.push(sideToks.join(" "));
+              linHead = sideToks.join(" ");
             }
           } else {
-            outArgs.push(evalAng(toks[0]));
+            linHead = evalAng(toks[0]);
           }
+          if (linHead === "to bottom" || linHead === "180deg") linHead = "";
+          const combL = [linHead, interpStr].filter(Boolean).join(" ").trim();
+          if (combL) outArgs.push(combL);
           continue;
         }
         const resolveGradientAtPos = (atPos) => {
@@ -12914,6 +12949,7 @@ function installWindow(global) {
               cOut.push("at", resolved[0], resolved[1]);
             }
           }
+          if (interpStr) cOut.push(interpStr);
           if (cOut.length > 0) outArgs.push(cOut.join(" "));
           continue;
         }
@@ -12940,6 +12976,7 @@ function installWindow(global) {
               rOut.push("at", resolved[0], resolved[1]);
             }
           }
+          if (interpStr) rOut.push(interpStr);
           if (rOut.length > 0) outArgs.push(rOut.join(" "));
           continue;
         }
