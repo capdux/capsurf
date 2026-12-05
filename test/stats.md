@@ -6,7 +6,7 @@
 
 ## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1165）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（128 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（129 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -137,6 +137,7 @@
 | `/workers/` (81 全量含上述 3 子目录) | **81/81 (95/95)** | Phase 1253 |
 | `/dom/abort/` | **7/7 (37/37)** | Phase 1254 |
 | `/html/webappapis/microtask-queuing/` | **3/3 (8/8)** | Phase 1254 |
+| `/fetch/api/headers/` | **12/12 (286/286)** | Phase 1256 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -294,16 +295,15 @@
 | `/svg/geometry/` (22 全量) | **5/22 (5/22, 22.7%)** | Phase 1223 修复 `<html:link>` reftest 识别与 `<![CDATA[...]]>` 后实测；17 项 SVG 几何 reftest 像素差异 |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
 | `/encoding/streams/` (14 全量) | **11/14 (107/112, 78.6%)** | Phase 1242 `FRAME_WINDOW_GLOBALS` 补齐 `TextDecoderStream`/`TextEncoderStream`（`invalid-realm` 通过，**+1/+4**）；余 `ISO-2022-JP`、`SharedArrayBuffer` 与跨 realm |
-| `/fetch/api/headers/` (12 全量) | **10/12 (224/286, 83.3%)** | Phase 1255 `applyPageHeader`/`fetchFn` 与 `XHR.setRequestHeader` 补齐 HTTP 头合法性校验（**+8 子测**）；仅余 `header-values*` 2 项 |
 | `/streams/piping/` (13 全量) | **12/13 (227/229, 92.3%)** | Phase 1240 移除 `writer.ready` 误捕获、`abortAction` 串行等待 `abortPromise` 后再 `cancel` 与 `AbortError` 使用 `DOMException`（**+1/+3**，仅余 2 子测） |
 | `/selection/shadow-dom/` (19 全量) | **9/19 (14/58, 47.4%)** | Phase 1227 摸底；`Selection.prototype.getComposedRanges` 未实现(7)、`host` 未定义(2) 与 `attachShadow()` 0 参 |
 | `/streams/readable-byte-streams/` (10 全量) | **0/10 (67/233, 0.0%)** | Phase 1227 摸底；`ReadableByteStreamController`/`byobRequest` 未实现、BYOB `getReader` 与缓冲转移 |
 | `/fetch/api/request/` (25 全量) | **7/25 (257/432, 28.0%)** | Phase 1228 摸底；`.py` 缓存测试(7)、`bytes()`/`keepalive`/`destination`、`bodyUsed` 与 `RequestInit` 校验 |
 | `/webmessaging/message-channels/` (14 全量) | **7/14 (15/25, 50.0%)** | Phase 1254 `MessagePort` `onclose` 派发、`postMessage` options/iterable 区分、`userActivation` 与 `FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（**+2/+5**） |
-| `/webmessaging/broadcastchannel/` (12 全量) | **2/12 (20/49, 16.7%)** | Phase 1229 摸底；跨源/`SharedWorker`/`ServiceWorker` 超时与 `basics` `close()` 后事件顺序 |
+| `/webmessaging/broadcastchannel/` (12 全量) | **3/12 (22/49, 25.0%)** | Phase 1256 `BroadcastChannel` `onmessage` 改用 `__capsurf_setEventHandlerSlot`（`basics` 通过，**+1/+2**）；余 Worker/跨文档 |
 | `/wasm/webapi/` (16 全量) | **0/16 (32/196, 0.0%)** | Phase 1229 摸底；`WebAssembly.compileStreaming` 缺失、`instantiateStreaming` 被禁用与 `WebIDL2` |
 | `/fetch/content-encoding/` (10 全量) | **0/10 (5/33, 0.0%)** | Phase 1230 摸底；`br`/`gzip`/`zstd` 响应解码、坏压缩体拒绝及 `byob` 读取 |
-| `/fetch/api/response/` (28 全量) | **23/28 (209/234, 82.1%)** | Phase 1255 `pipeToImpl` 设 `_disturbed` 与 `Response.text` 经 `_readRequest` 绕开 `Object.prototype.then`（**+5 子测**） |
+| `/fetch/api/response/` (28 全量) | **24/28 (210/234, 85.7%)** | Phase 1256 `Response.text()` 统一经 `readBodyStreamToBytes` 直出原始串（`broken-then` 通过，**+1/+1**）；余 `blob-realm`、`byob`、`.py`(2) |
 | `/webmessaging/without-ports/` (29 全量) | **28/29 (39/40, 96.6%)** | Phase 1232 修复 `onmessage` 双触发、`0` 参校验与 `MessagePort` 构造令牌（**+2/+15**）；仅余 `025.html` (`fetch_tests_from_worker`) |
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |

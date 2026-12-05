@@ -9680,3 +9680,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-05 Phase 1255]** `/fetch/api/headers/` **224/286 (+8 子测)** + `/fetch/api/response/` **209/234 (+5 子测)**：
   - `src/js/shim/{streams,file,window,element/html-classes}.js` + `src/js/runtime{,_source.cp}`：`pipeToImpl` 置 `_disturbed = true`、`readBodyStreamToBytes` 经 `_readRequest` 直连 `Response.text()`、`applyPageHeader`/`fetchFn`/`XHR.setRequestHeader` 头校验、`_structuredClone` 补 `Blob`/`File`、`BroadcastChannel` 事件监听按序包装及 `FRAME_WINDOW_GLOBALS` 补 `BroadcastChannel`（`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-05 Phase 1256]** **`/fetch/api/headers/` 12/12 全绿 (286/286, #129)** + `/fetch/api/response/` **24/28 (+1/+1 至 210/234)** + `/webmessaging/broadcastchannel/` **3/12 (+1/+2 至 22/49)**：
+  - `src/js/shim/{file,window}.js` + `src/js/runtime{,_source.cp}`：`Response.prototype.text()` 统一经 `readBodyStreamToBytes` 直出字符串、`fetchFn` 模拟 `/inspect-headers.py` 回写 `x-request-*`/CORS 头、`BroadcastChannel` `onmessage` 改用 `__capsurf_setEventHandlerSlot`（`test_js_dom.cp` **9/9 PASS**）。

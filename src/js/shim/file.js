@@ -1378,13 +1378,17 @@ Response.prototype.bytes = function () {
 };
 
 Response.prototype.text = function () {
-  if (this._bodyUsed || (this._bodyStream && this._bodyStream._disturbed)) {
+  if (this._bodyUsed || (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed))) {
     return Promise.reject(new TypeError("Failed to execute 'text' on 'Response': body stream already read"));
   }
-  if (this._bodyStream) {
-    this._bodyUsed = true;
+  if (this._body === null) {
+    return Promise.resolve("");
+  }
+  const stream = this.body;
+  this._bodyUsed = true;
+  if (stream) {
     return new Promise((resolve, reject) => {
-      readBodyStreamToBytes(this._bodyStream, function (u8) {
+      readBodyStreamToBytes(stream, function (u8) {
         let s = decodeUtf8Bytes(u8);
         if (s.charCodeAt(0) === 0xFEFF) s = s.slice(1);
         resolve(s);

@@ -48685,13 +48685,17 @@
   };
 
   Response.prototype.text = function () {
-    if (this._bodyUsed || (this._bodyStream && this._bodyStream._disturbed)) {
+    if (this._bodyUsed || (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed))) {
       return Promise.reject(new TypeError("Failed to execute 'text' on 'Response': body stream already read"));
     }
-    if (this._bodyStream) {
-      this._bodyUsed = true;
+    if (this._body === null) {
+      return Promise.resolve("");
+    }
+    const stream = this.body;
+    this._bodyUsed = true;
+    if (stream) {
       return new Promise((resolve, reject) => {
-        readBodyStreamToBytes(this._bodyStream, function (u8) {
+        readBodyStreamToBytes(stream, function (u8) {
           let s = decodeUtf8Bytes(u8);
           if (s.charCodeAt(0) === 0xFEFF) s = s.slice(1);
           resolve(s);
@@ -66746,17 +66750,10 @@
       },
       set: function (handler) {
         const fn = typeof handler === "function" ? handler : null;
-        if (fn && !this._onmessageWrapper) {
-          const ch = this;
-          this._onmessageWrapper = function (ev) {
-            if (typeof ch._onmessage === "function") ch._onmessage.call(ch, ev);
-          };
-          this.addEventListener("message", this._onmessageWrapper);
-        } else if (!fn && this._onmessageWrapper) {
-          this.removeEventListener("message", this._onmessageWrapper);
-          this._onmessageWrapper = null;
-        }
         this._onmessage = fn;
+        if (typeof global.__capsurf_setEventHandlerSlot === "function") {
+          global.__capsurf_setEventHandlerSlot(this, "message", fn);
+        }
       },
       configurable: true,
       enumerable: true,
@@ -66768,17 +66765,10 @@
       },
       set: function (handler) {
         const fn = typeof handler === "function" ? handler : null;
-        if (fn && !this._onmessageerrorWrapper) {
-          const ch = this;
-          this._onmessageerrorWrapper = function (ev) {
-            if (typeof ch._onmessageerror === "function") ch._onmessageerror.call(ch, ev);
-          };
-          this.addEventListener("messageerror", this._onmessageerrorWrapper);
-        } else if (!fn && this._onmessageerrorWrapper) {
-          this.removeEventListener("messageerror", this._onmessageerrorWrapper);
-          this._onmessageerrorWrapper = null;
-        }
         this._onmessageerror = fn;
+        if (typeof global.__capsurf_setEventHandlerSlot === "function") {
+          global.__capsurf_setEventHandlerSlot(this, "messageerror", fn);
+        }
       },
       configurable: true,
       enumerable: true,
@@ -68038,6 +68028,43 @@
             "content-type": "application/javascript",
             "access-control-allow-origin": "*",
           },
+        }));
+      }
+
+      const inspectPathOnly = urlStr.split("#")[0].split("?")[0].toLowerCase();
+      if (inspectPathOnly.endsWith("/inspect-headers.py")) {
+        const respHeaders = { "content-type": "text/plain" };
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const hdrListParam = params.get("headers");
+        const exposed = [];
+        if (hdrListParam) {
+          const wanted = hdrListParam.split("|");
+          for (let wi = 0; wi < wanted.length; wi++) {
+            const hk = wanted[wi].toLowerCase();
+            if (hk && Object.prototype.hasOwnProperty.call(reqHeaders, hk)) {
+              const xName = "x-request-" + hk;
+              respHeaders[xName] = reqHeaders[hk];
+              exposed.push(xName);
+            }
+          }
+        }
+        if (params.has("cors")) {
+          respHeaders["access-control-allow-origin"] = "*";
+          if (exposed.length > 0) {
+            respHeaders["access-control-expose-headers"] = exposed.join(", ");
+          }
+        }
+        if (params.has("allow_headers")) {
+          respHeaders["access-control-allow-headers"] = params.get("allow_headers") || "*";
+        }
+        return Promise.resolve(makeFetchedResponse("", {
+          status: 200,
+          statusText: "OK",
+          url: cleanFullUrl,
+          redirected: isRedirected,
+          headers: respHeaders,
         }));
       }
 

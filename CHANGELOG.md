@@ -6088,3 +6088,7 @@
 ## [Phase 1255] fetch/api/headers (+8 子测) + fetch/api/response (+5 子测)
 - `src/js/shim/{streams,file,window,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `pipeToImpl` `_disturbed`、`readBodyStreamToBytes` 经 `_readRequest`、`fetch`/`XHR` 头校验、`_structuredClone` `Blob`/`File`、`BroadcastChannel` 按序监听器与导出。
 - `test/stats.md`: 更新 `fetch/api/headers/` (**10/12, 224/286**)、`fetch/api/response/` (**23/28, 209/234**)。
+
+## [Phase 1256] fetch/api/headers 12/12 (#129) + fetch/api/response 24/28 + broadcastchannel 3/12
+- `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Response.text()` 绕过 `Object.prototype.then`、`inspect-headers.py` 模拟、`BroadcastChannel` `__capsurf_setEventHandlerSlot`。
+- `test/stats.md`: 晋升 `fetch/api/headers/` (#129) 至 §0.1，更新 `fetch/api/response/` (**24/28, 210/234**)、`broadcastchannel/` (**3/12, 22/49**)。
