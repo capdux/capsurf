@@ -618,24 +618,45 @@
     const self = this;
     this._transformer = transformer;
     this._controller = new TransformStreamDefaultController(this);
+    this._backpressure = undefined;
+    this._backpressureChangePromise = undefined;
+    this._backpressureChangeResolve = undefined;
+    this._setBackpressure = function (backpressure) {
+      if (self._backpressure === backpressure) return;
+      if (self._backpressureChangePromise !== undefined && self._backpressureChangeResolve) {
+        self._backpressureChangeResolve();
+      }
+      self._backpressureChangePromise = new Promise(function (res) {
+        self._backpressureChangeResolve = res;
+      });
+      self._backpressure = backpressure;
+    };
     let startResolve;
     const startPromise = new Promise(function (res) { startResolve = res; });
 
+    const rStrategy = readableStrategy === undefined ? { highWaterMark: 0 } : readableStrategy;
     this.readable = new ReadableStream({
       start: function (c) {
         self._readableController = c;
       },
       pull: function () {
+        self._setBackpressure(false);
         if (self._pullResolve) {
           const r = self._pullResolve;
           self._pullResolve = null;
           r();
         }
+        return self._backpressureChangePromise;
       },
       cancel: function (reason) {
         self._writableController.error(reason);
       },
-    }, readableStrategy);
+    }, rStrategy);
+    if (this._readableController && this._readableController.desiredSize <= 0) {
+      this._setBackpressure(true);
+    } else {
+      this._setBackpressure(false);
+    }
 
     this.writable = new WritableStream({
       start: function (c) {
@@ -650,16 +671,26 @@
       },
       write: function (chunk) {
         return startPromise.then(function () {
-          try {
-            if (typeof transformer.transform === "function") {
-              return Promise.resolve(transformer.transform(chunk, self._controller));
+          const doTransform = function () {
+            try {
+              if (typeof transformer.transform === "function") {
+                return Promise.resolve(transformer.transform(chunk, self._controller));
+              }
+              self._controller.enqueue(chunk);
+            } catch (e) {
+              self._controller.error(e);
+              throw e;
             }
-            self._controller.enqueue(chunk);
-          } catch (e) {
-            self._controller.error(e);
-            throw e;
+          };
+          if (self._backpressure === true && self._backpressureChangePromise) {
+            return self._backpressureChangePromise.then(doTransform);
           }
-        }).catch(function (e) {
+          return doTransform();
+        }).then(function () {
+          if (self._readableController && self._readableController.desiredSize <= 0) {
+            self._setBackpressure(true);
+          }
+        }, function (e) {
           self._controller.error(e);
           throw e;
         });
@@ -690,11 +721,33 @@
   // ==================== TextEncoderStream & TextDecoderStream ====================
   function TextEncoderStream() {
     const encoder = new TextEncoder();
+    let pendingHighSurrogate = null;
     const ts = new TransformStream({
       transform: function (chunk, controller) {
-        const str = String(chunk);
+        let str = String(chunk);
+        if (str.length === 0) return;
+        if (pendingHighSurrogate !== null) {
+          const first = str.charCodeAt(0);
+          if (first >= 0xDC00 && first <= 0xDFFF) {
+            str = pendingHighSurrogate + str;
+          } else {
+            str = "\uFFFD" + str;
+          }
+          pendingHighSurrogate = null;
+        }
+        const last = str.charCodeAt(str.length - 1);
+        if (last >= 0xD800 && last <= 0xDBFF) {
+          pendingHighSurrogate = str.charAt(str.length - 1);
+          str = str.slice(0, -1);
+        }
         if (str.length > 0) {
           controller.enqueue(encoder.encode(str));
+        }
+      },
+      flush: function (controller) {
+        if (pendingHighSurrogate !== null) {
+          pendingHighSurrogate = null;
+          controller.enqueue(new Uint8Array([0xef, 0xbf, 0xbd]));
         }
       },
     });
@@ -726,6 +779,9 @@
     this._ignoreBOM = decoder.ignoreBOM;
     const ts = new TransformStream({
       transform: function (chunk, controller) {
+        if (!(chunk instanceof ArrayBuffer) && !ArrayBuffer.isView(chunk)) {
+          throw new TypeError("Failed to execute 'transform' on 'TextDecoderStream': parameter 1 is not of type 'BufferSource'.");
+        }
         const out = decoder.decode(chunk, { stream: true });
         if (out.length > 0) controller.enqueue(out);
       },

@@ -266,7 +266,10 @@
 | `/FileAPI/blob/` (11 全量) | **10/11 (258/259, 90.9%)** | Phase 1223 修复 `Blob` 序列/求值顺序、分离缓冲、`slice` 偶数舍入与 `TextDecoder` UTF-8（**+3/+23**）；仅余 `FrozenArray<MessagePort>` 1 子测 |
 | `/svg/coordinate-systems/` (15 全量) | **6/15 (6/15, 40.0%)** | Phase 1224 摸底；9 项 SVG `viewBox`/坐标 reftest 像素差异 |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
-| `/encoding/streams/` (14 全量) | **6/14 (85/112, 42.9%)** | Phase 1224 摸底；`backpressure`、`iso-8859-2`、`undefined` 块校验、UTF-16BE 非法序列与跨块代理对 |
+| `/encoding/streams/` (14 全量) | **7/14 (87/112, 50.0%)** | Phase 1225 `TextDecoder` 新增 `iso-8859-2` 与 UTF-16 代理对校验、`TextDecoderStream` 块类型校验（`decode-attributes`/`decode-bad-chunks` 通过，**+1/+2**）；余 `TransformStream` 背压、`Shift_JIS`、跨块 UTF-8/代理对 |
+| `/fetch/api/headers/` (12 全量) | **4/12 (106/218, 33.3%)** | Phase 1225 摸底；`isWorker` 未定义、尾逗号归一化、禁止覆写校验与 `set-cookie` 顺序 |
+| `/streams/readable-streams/` (18 全量) | **8/18 (216/347, 44.4%)** | Phase 1225 摸底；`asyncIterator` 缺失、`getReader` 参数校验、`from`/`tee`/`releaseLock` 边界 |
+| `/FileAPI/reading-data-section/` (12 全量) | **4/12 (27/45, 33.3%)** | Phase 1225 摸底；`filereader_*` `not a function`、UTF-16BE BOM 识别与并发读 `InvalidStateError` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

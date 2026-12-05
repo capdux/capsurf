@@ -1360,6 +1360,7 @@ const _TEXT_DECODER_LABELS = {
   "utf-16be": "utf-16be", "unicodefffe": "utf-16be",
   "windows-1252": "windows-1252", "iso-8859-1": "windows-1252", "iso_8859-1": "windows-1252", "latin1": "windows-1252", "l1": "windows-1252",
   "ascii": "windows-1252", "us-ascii": "windows-1252", "cp1252": "windows-1252", "x-cp1252": "windows-1252",
+  "iso-8859-2": "iso-8859-2", "iso_8859-2": "iso-8859-2", "iso8859-2": "iso-8859-2", "iso88592": "iso-8859-2", "latin2": "iso-8859-2", "l2": "iso-8859-2", "csisolatin2": "iso-8859-2", "iso-ir-101": "iso-8859-2",
   "gbk": "gbk", "gb2312": "gbk", "x-gbk": "gbk",
   "gb18030": "gb18030",
   "shift_jis": "shift_jis", "shift-jis": "shift_jis", "sjis": "shift_jis", "x-sjis": "shift_jis",
@@ -1500,20 +1501,53 @@ TextDecoder.prototype.decode = function(input, options) {
 
   if (enc === "utf-16le" || enc === "utf-16be") {
     const be = enc === "utf-16be";
-    const buf = this._pending.length > 0 ? this._pending.concat(Array.from(bytes)) : bytes;
+    let buf = bytes;
+    if (this._pending.length > 0) {
+      buf = new Uint8Array(this._pending.length + bytes.length);
+      buf.set(this._pending, 0);
+      buf.set(bytes, this._pending.length);
+    }
     this._pending = [];
     let str = "";
     let i = 0;
     const evenLen = buf.length & ~1;
     while (i < evenLen) {
       const cu = be ? ((buf[i] << 8) | buf[i + 1]) : (buf[i] | (buf[i + 1] << 8));
-      str += String.fromCharCode(cu);
-      i += 2;
+      if (cu >= 0xD800 && cu <= 0xDBFF) {
+        if (i + 2 < evenLen) {
+          const nextCu = be ? ((buf[i + 2] << 8) | buf[i + 3]) : (buf[i + 2] | (buf[i + 3] << 8));
+          if (nextCu >= 0xDC00 && nextCu <= 0xDFFF) {
+            str += String.fromCharCode(cu, nextCu);
+            i += 4;
+            continue;
+          }
+        } else if (stream && evenLen === buf.length) {
+          this._pending = [buf[i], buf[i + 1]];
+          i += 2;
+          break;
+        }
+        if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
+        str += "\uFFFD";
+        i += 2;
+      } else if (cu >= 0xDC00 && cu <= 0xDFFF) {
+        if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
+        str += "\uFFFD";
+        i += 2;
+      } else {
+        str += String.fromCharCode(cu);
+        i += 2;
+      }
     }
     if (i < buf.length) {
-      if (stream) this._pending = [buf[i]];
-      else if (this.fatal) { this._pending = []; this._bomSeen = false; throw new TypeError("The encoded data was not valid."); }
-      else str += "\uFFFD";
+      if (stream) {
+        for (let k = i; k < buf.length; k++) this._pending.push(buf[k]);
+      } else if (this.fatal) {
+        this._pending = [];
+        this._bomSeen = false;
+        throw new TypeError("The encoded data was not valid.");
+      } else {
+        str += "\uFFFD";
+      }
     }
     if (!this.ignoreBOM && !this._bomSeen && str.length > 0) {
       this._bomSeen = true;
@@ -1522,6 +1556,23 @@ TextDecoder.prototype.decode = function(input, options) {
     if (!stream) {
       this._bomSeen = false;
       this._pending = [];
+    }
+    return str;
+  }
+
+  if (enc === "iso-8859-2") {
+    const _iso2 = [
+      0x00A0,0x0104,0x02D8,0x0141,0x00A4,0x013D,0x015A,0x00A7,0x00A8,0x0160,0x015E,0x0164,0x0179,0x00AD,0x017D,0x017B,
+      0x00B0,0x0105,0x02DB,0x0142,0x00B4,0x013E,0x015B,0x02C7,0x00B8,0x0161,0x015F,0x0165,0x017A,0x02DD,0x017E,0x017C,
+      0x0154,0x00C1,0x00C2,0x0102,0x00C4,0x0139,0x0106,0x00C7,0x010C,0x00C9,0x0118,0x00CB,0x011A,0x00CD,0x00CE,0x010E,
+      0x0110,0x0143,0x0147,0x00D3,0x00D4,0x0150,0x00D6,0x00D7,0x0158,0x016E,0x00DA,0x0170,0x00DC,0x00DD,0x0162,0x00DF,
+      0x0155,0x00E1,0x00E2,0x0103,0x00E4,0x013A,0x0107,0x00E7,0x010D,0x00E9,0x0119,0x00EB,0x011B,0x00ED,0x00EE,0x010F,
+      0x0111,0x0144,0x0148,0x00F3,0x00F4,0x0151,0x00F6,0x00F7,0x0159,0x016F,0x00FA,0x0171,0x00FC,0x00FD,0x0163,0x02D9
+    ];
+    let str = "";
+    for (let i = 0; i < bytes.length; i++) {
+      const b = bytes[i];
+      str += String.fromCharCode(b < 0xA0 ? b : _iso2[b - 0xA0]);
     }
     return str;
   }

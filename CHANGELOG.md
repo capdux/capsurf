@@ -5964,3 +5964,7 @@
 ## [Phase 1224] xhr/formdata (#99) 100% + label 83/84 + 3 新池摸底
 - `src/js/shim/{window,form-data,element/forms/label}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `MessagePort` `Symbol.toStringTag`、`FormData` 3 参 `Blob` 校验 / 跳过 `<output>`/`<object>`/`<datalist>` / `toUSVString`、`label.control` 断开树 `for`。
 - `test/stats.md`: 晋级 `/xhr/formdata/` (**13/13, 65/65, #99**) 至 §0.1 全绿，更新 `the-label-element/` (**6/7, 83/84**)，登记 `svg/coordinate-systems/` (**6/15**)、`uievents/mouse/` (**0/17**)、`encoding/streams/` (**6/14**)。
+
+## [Phase 1225] encoding/streams 7/14 (+1/+2) + 3 新池摸底
+- `src/js/shim/{file,streams}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `TextDecoder` `iso-8859-2`/UTF-16 代理对校验、`TransformStream` 背压、`TextEncoderStream` 代理缓存与 `TextDecoderStream` 块校验。
+- `test/stats.md`: 更新 `encoding/streams/` (**7/14, 87/112**)，登记 `fetch/api/headers/` (**4/12**)、`streams/readable-streams/` (**8/18**)、`FileAPI/reading-data-section/` (**4/12**)。

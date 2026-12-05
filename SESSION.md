@@ -9561,3 +9561,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1224]** `/xhr/formdata/` **13/13 (65/65, 100%, 第 99 个全绿目录)** + `/html/semantics/forms/the-label-element/` **83/84 (+1)** + 3 个新池摸底：
   - `src/js/shim/{window,form-data,element/forms/label}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`MessagePort.prototype[Symbol.toStringTag]`、`FormData` 3 参 `Blob` 校验 / 跳过 `<output>`/`<object>`/`<datalist>` 后代 / `toUSVString`、`HTMLLabelElement.control` 支持断开树 `for` 查找（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`136ce864` + `d5c3344a`）：`/svg/coordinate-systems/`（15 全量）**6/15 (6/15)**、`/uievents/mouse/`（17 全量）**0/17 (1/75)**、`/encoding/streams/`（14 全量）**6/14 (85/112)**。
+
+- **[2026-12-05 Phase 1225]** `/encoding/streams/` **7/14 (+1 文件 / +2 子测至 87/112)** + 3 个新池摸底：
+  - `src/js/shim/{file,streams}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`TextDecoder` 新增 `iso-8859-2` 与 UTF-16 代理对校验、`TransformStream` 背压框架、`TextEncoderStream` 高代理缓存与 `TextDecoderStream` 块类型校验（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`b333847c`）：`/fetch/api/headers/`（12 全量）**4/12 (106/218)**、`/streams/readable-streams/`（18 全量）**8/18 (216/347)**、`/FileAPI/reading-data-section/`（12 全量）**4/12 (27/45)**。
