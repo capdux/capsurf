@@ -79,6 +79,8 @@
 | `/css/css-contain/parsing/` | **4/4 (43/43)** | Phase 1195 |
 | `/css/cssom-view/parsing/` | **3/3 (7/7)** | Phase 1195 |
 | `/css/css-transitions/parsing/` | **18/18 (190/190)** | Phase 1196 |
+| `/css/css-images/parsing/` | **25/25 (2,836/2,836)** | Phase 1197 |
+| `/css/css-forms/parsing/` | **3/3 (52/52)** | Phase 1197 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -179,15 +181,16 @@
 | `/css/css-image-animation/` (23 全量) | **13/23 (13/27, 56.5%)** | Phase 1188 摸底；`image-animation` paused/stopped reftest 与 `:animated-image` |
 | `/css/css-navigation/` (28 全量) | **5/28 (37/86, 17.9%)** | Phase 1188 摸底；`@navigation`/`link-to()`/`crossdoc-*` |
 | `/css/css-ui/parsing/` (39 全量) | **35/39 (334/358, 89.7%)** | Phase 1191 摸底；仅余 `outline: invert`/`cursor` 渐变角度/`interactivity` 过渡/`outline-color: auto` 4 项 |
-| `/css/css-images/parsing/` (25 全量) | **24/25 (2,628/2,836, 96.0%)** | Phase 1196 修复 `in <color-interpolation-method>` 剥离/重排与默认 `srgb`/`oklab` 省略（+1 文件 / +1,245 子测）；仅余 `radial-gradient(50px in lab, ...)` 1 处条件 |
 | `/css/css-fonts/parsing/` (84 全量) | **81/84 (1,388/1,481, 96.4%)** | Phase 1194 修复 `element.js` `fvLhs is not defined`（+2 文件 / +330 子测）；仅余 `font-computed`、`font-size-computed`、`font-stretch-alias` 3 项 |
 | `/css/css-gaps/parsing/` (50 全量) | **16/50 (425/1,750, 32.0%)** | Phase 1193 摸底；`repeat(...)`/多值 `column-rule-*` 与 `rule-color`/`rule-width` 简写 |
 | `/css/selectors/parsing/` (22 全量) | **17/22 (352/404, 77.3%)** | Phase 1194 摸底；`:has(:is(:has(*)))`、`:has-slotted`、`:heading`、`:host(:is(...))`、`::part()` |
 | `/css/css-rhythm/parsing/` (15 全量) | **5/15 (55/155, 33.3%)** | Phase 1194 摸底；`block-step*` 解析与计算样式未接入 |
-| `/css/css-display/parsing/` (5 全量) | **3/5 (221/291, 60.0%)** | Phase 1195 摸底；仅余 `run-in`/`ruby` 与 `tentative/grid-lanes` |
-| `/css/css-forms/parsing/` (3 全量) | **1/3 (41/52, 33.3%)** | Phase 1195 摸底；仅余 `::checkmark` 与 `::picker(...)` 2 项 |
+| `/css/css-display/parsing/` (5 全量) | **4/5 (287/291, 80.0%)** | Phase 1197 修复 `display` `tryNativeComputedProp` 绕行（+1 文件 / +66 子测，`tentative` 全绿）；仅余 `inline-table` 块化映射 |
 | `/css/css-animations/parsing/` (42 全量) | **37/42 (475/575, 88.1%)** | Phase 1196 摸底；仅余 `animation-range` 简写、`isValidCalcSyntax`、`@keyframes` 空格等 5 项 |
 | `/css/css-sizing/parsing/` (19 全量) | **15/19 (143/155, 78.9%)** | Phase 1196 摸底；仅余 `{min,max}-{width,height}` `fit-content(...)` 4 项 |
+| `/css/css-borders/tentative/parsing/` (45 全量) | **38/45 (290/360, 84.4%)** | Phase 1197 摸底；仅余 7 项 `border-*-radius` 拒绝 `"auto"`/`"none"` |
+| `/css/css-grid/grid-lanes/tentative/parsing/` (16 全量) | **10/16 (90/206, 62.5%)** | Phase 1197 摸底；`grid-lanes` 简写、`grid-lanes-direction` 序与 `subgrid` |
+| `/css/css-inline/text-box-trim/parsing/` (11 全量) | **4/11 (93/209, 36.4%)** | Phase 1197 摸底；`text-box` 简写、`text-box-edge` 与 `text-box-trim` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

@@ -12953,7 +12953,7 @@ function installWindow(global) {
           if (cOut.length > 0) outArgs.push(cOut.join(" "));
           continue;
         }
-        if (ai === 0 && (fn === "radial-gradient" || fn === "repeating-radial-gradient") && (toks.indexOf("at") !== -1 || /^(?:circle|ellipse|closest-side|closest-corner|farthest-side|farthest-corner)$/i.test(toks[0]))) {
+        if (ai === 0 && (fn === "radial-gradient" || fn === "repeating-radial-gradient") && (toks.indexOf("at") !== -1 || /^(?:circle|ellipse|closest-side|closest-corner|farthest-side|farthest-corner)$/i.test(toks[0]) || (/^(?:calc\(|[+-]?(?:\d|\.))/.test(toks[0]) && toks.every((tk) => !/^(?:rgb|hsl|hwb|lab|oklab|lch|oklch|color)/i.test(tk))))) {
           const rOut = [];
           let inAt = false, atPos = [], hasCircle = false, lenCount = 0;
           for (let ti = 0; ti < toks.length; ti++) {
@@ -17570,7 +17570,8 @@ function installWindow(global) {
         if (selfInlineDisp === "-webkit-box" || selfInlineDisp === "-webkit-inline-box") {
           return null;
         }
-        if (selfInlineDisp && res !== selfInlineDisp && (selfInlineDisp === "contents" || selfInlineDisp === "none" || selfInlineDisp === "grid" || selfInlineDisp === "flex" || selfInlineDisp === "block" || selfInlineDisp === "inline" || selfInlineDisp === "inline-block")) {
+        const canonInline = (selfInlineDisp && typeof globalThis.__capsurf_canonicalizeDisplay === "function") ? (globalThis.__capsurf_canonicalizeDisplay(selfInlineDisp) || selfInlineDisp) : selfInlineDisp;
+        if (canonInline && res !== canonInline) {
           return null;
         }
         if (!element.namespaceURI || element.namespaceURI.indexOf("MathML") === -1) {

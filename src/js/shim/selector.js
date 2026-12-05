@@ -39,7 +39,7 @@ const KNOWN_PSEUDO_ELEMENTS = new Set([
   "::marker", "::placeholder", "::backdrop", "::slotted", "::part",
   "::file-selector-button", "::target-text", "::spelling-error", "::grammar-error",
   "::highlight", "::search-text", "::view-transition", "::details-content",
-  "::column", "::scroll-marker", "::scroll-button", "::picker", "::picker-icon", "::cue",
+  "::column", "::scroll-marker", "::scroll-button", "::picker", "::picker-icon", "::checkmark", "::cue",
   "::view-transition-group", "::view-transition-image-pair", "::view-transition-new", "::view-transition-old"
 ]);
 
@@ -320,7 +320,8 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
         const allowChain = (isDouble && (
           (pName === "::column" && (lastPseudoEl === "::before" || lastPseudoEl === "::after")) ||
           (pName === "::marker" && (lastPseudoEl === "::before" || lastPseudoEl === "::after")) ||
-          (pName === "::scroll-marker" && lastPseudoEl === "::column")
+          (pName === "::scroll-marker" && lastPseudoEl === "::column") ||
+          (lastPseudoEl === "::picker" && (pName === "::picker" || pName === "::before" || pName === "::after" || pName === "::marker" || pName === "::placeholder"))
         )) || (!isDouble && lastPseudoEl.startsWith("::-webkit-scrollbar") && (
           pName === ":hover" || pName === ":active" || pName === ":focus" ||
           pName === ":horizontal" || pName === ":vertical" || pName === ":decrement" || pName === ":increment" ||
@@ -344,7 +345,7 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
           (isDouble && (
             pName === "::before" || pName === "::after" || pName === "::details-content" ||
             pName === "::file-selector-button" || pName === "::placeholder" || pName === "::marker" ||
-            pName === "::picker" || pName === "::picker-icon" || pName === "::backdrop"
+            pName === "::picker" || pName === "::picker-icon" || pName === "::checkmark" || pName === "::backdrop"
           )) ||
           (!isDouble && (pName === ":is" || pName === ":where"))
         )) || (!isDouble && (
@@ -510,7 +511,7 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
           lastPseudoEl = pName;
         } else if (pName === "::picker") {
           if (inner.toLowerCase() !== "select") return null;
-          out += "::picker(" + inner + ")";
+          out += "::picker(" + inner.toLowerCase() + ")";
           seenTerminalPseudoEl = true;
           lastPseudoEl = "::picker";
         } else {

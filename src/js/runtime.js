@@ -26929,7 +26929,7 @@
     "::marker", "::placeholder", "::backdrop", "::slotted", "::part",
     "::file-selector-button", "::target-text", "::spelling-error", "::grammar-error",
     "::highlight", "::search-text", "::view-transition", "::details-content",
-    "::column", "::scroll-marker", "::scroll-button", "::picker", "::picker-icon", "::cue",
+    "::column", "::scroll-marker", "::scroll-button", "::picker", "::picker-icon", "::checkmark", "::cue",
     "::view-transition-group", "::view-transition-image-pair", "::view-transition-new", "::view-transition-old"
   ]);
 
@@ -27210,7 +27210,8 @@
           const allowChain = (isDouble && (
             (pName === "::column" && (lastPseudoEl === "::before" || lastPseudoEl === "::after")) ||
             (pName === "::marker" && (lastPseudoEl === "::before" || lastPseudoEl === "::after")) ||
-            (pName === "::scroll-marker" && lastPseudoEl === "::column")
+            (pName === "::scroll-marker" && lastPseudoEl === "::column") ||
+            (lastPseudoEl === "::picker" && (pName === "::picker" || pName === "::before" || pName === "::after" || pName === "::marker" || pName === "::placeholder"))
           )) || (!isDouble && lastPseudoEl.startsWith("::-webkit-scrollbar") && (
             pName === ":hover" || pName === ":active" || pName === ":focus" ||
             pName === ":horizontal" || pName === ":vertical" || pName === ":decrement" || pName === ":increment" ||
@@ -27234,7 +27235,7 @@
             (isDouble && (
               pName === "::before" || pName === "::after" || pName === "::details-content" ||
               pName === "::file-selector-button" || pName === "::placeholder" || pName === "::marker" ||
-              pName === "::picker" || pName === "::picker-icon" || pName === "::backdrop"
+              pName === "::picker" || pName === "::picker-icon" || pName === "::checkmark" || pName === "::backdrop"
             )) ||
             (!isDouble && (pName === ":is" || pName === ":where"))
           )) || (!isDouble && (
@@ -27400,7 +27401,7 @@
             lastPseudoEl = pName;
           } else if (pName === "::picker") {
             if (inner.toLowerCase() !== "select") return null;
-            out += "::picker(" + inner + ")";
+            out += "::picker(" + inner.toLowerCase() + ")";
             seenTerminalPseudoEl = true;
             lastPseudoEl = "::picker";
           } else {
@@ -72722,7 +72723,7 @@
             if (cOut.length > 0) outArgs.push(cOut.join(" "));
             continue;
           }
-          if (ai === 0 && (fn === "radial-gradient" || fn === "repeating-radial-gradient") && (toks.indexOf("at") !== -1 || /^(?:circle|ellipse|closest-side|closest-corner|farthest-side|farthest-corner)$/i.test(toks[0]))) {
+          if (ai === 0 && (fn === "radial-gradient" || fn === "repeating-radial-gradient") && (toks.indexOf("at") !== -1 || /^(?:circle|ellipse|closest-side|closest-corner|farthest-side|farthest-corner)$/i.test(toks[0]) || (/^(?:calc\(|[+-]?(?:\d|\.))/.test(toks[0]) && toks.every((tk) => !/^(?:rgb|hsl|hwb|lab|oklab|lch|oklch|color)/i.test(tk))))) {
             const rOut = [];
             let inAt = false, atPos = [], hasCircle = false, lenCount = 0;
             for (let ti = 0; ti < toks.length; ti++) {
@@ -77339,7 +77340,8 @@
           if (selfInlineDisp === "-webkit-box" || selfInlineDisp === "-webkit-inline-box") {
             return null;
           }
-          if (selfInlineDisp && res !== selfInlineDisp && (selfInlineDisp === "contents" || selfInlineDisp === "none" || selfInlineDisp === "grid" || selfInlineDisp === "flex" || selfInlineDisp === "block" || selfInlineDisp === "inline" || selfInlineDisp === "inline-block")) {
+          const canonInline = (selfInlineDisp && typeof globalThis.__capsurf_canonicalizeDisplay === "function") ? (globalThis.__capsurf_canonicalizeDisplay(selfInlineDisp) || selfInlineDisp) : selfInlineDisp;
+          if (canonInline && res !== canonInline) {
             return null;
           }
           if (!element.namespaceURI || element.namespaceURI.indexOf("MathML") === -1) {

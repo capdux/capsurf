@@ -5852,3 +5852,7 @@
 ## [Phase 1196] images/parsing 24/25 (2,628/2,836, +1,245) + transitions/parsing 100% (#70) + animations/sizing parsing 摸底
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 渐变 `in <color-interpolation-method>` 剥离/重排与默认色域省略。
 - `test/stats.md`: 新增全绿 `/css/css-transitions/parsing/` (**18/18, #70**)，同步 `/css/css-images/parsing/` (**24/25, 2,628/2,836**)，登记 `/css/css-animations/parsing/` (**37/42**)、`/css/css-sizing/parsing/` (**15/19**)。
+
+## [Phase 1197] images/parsing (#71) & forms/parsing (#72) 100% + display/parsing 4/5 (+66) + 3 池摸底
+- `src/js/shim/{window,selector}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `radial-gradient` `in lab`、`display` 绕行、`::checkmark` 与 `::picker()`。
+- `test/stats.md`: 晋级 `/css/css-images/parsing/` (**25/25, #71**) 与 `/css/css-forms/parsing/` (**3/3, #72**) 至 §0.1 全绿，同步 `/css/css-display/parsing/` (**4/5, 287/291**)，登记 `borders/tentative/parsing` (**38/45**)、`grid-lanes/tentative/parsing` (**10/16**)、`text-box-trim/parsing` (**4/11**)。
