@@ -5924,3 +5924,7 @@
 ## [Phase 1214] focus() 选区保留 + label 转发点击 + the-fieldset-element (#94) 100%
 - `src/js/shim/{element/html-element,element/forms/label,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `focus()` 选区保留、`collectLabelsArray` 树序与 `<label>` 转发点击透传。
 - `test/stats.md`: 新增 `/html/semantics/forms/the-fieldset-element/` (**8/8, 15/15, #94**) 至 §0.1 全绿，更新 `textfieldselection/`，登记 `animation-frames/` (**7/8**)、`the-label-element/` (**5/7**)。
+
+## [Phase 1215] media-elements 26/40 (+8/+27) + 3 新池摸底
+- `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `TextTrack`/`TextTrackCue`/`VTTCue`/`TextTrackList` `EventTarget`、`TrackEvent`、只读索引拦截、`HTMLTrackElement.src` 与 `HTMLMediaElement.crossOrigin`。
+- `test/stats.md`: 更新 `media-elements/` (**26/40, 132/154**)，登记 `the-innertext-and-outertext-properties/` (**18/20**)、`css-values/urls/` (**10/20**)、`css-values/tree-counting/` (**1/23**)。

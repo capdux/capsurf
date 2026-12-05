@@ -4509,6 +4509,10 @@ function installHtmlClasses(global) {
         if (typeof prop === "string" && /^\d+$/.test(prop)) return Number(prop) < getCuesFn().length;
         return Reflect.has(t, prop);
       },
+      set: function (t, prop, val) {
+        if (typeof prop === "string" && /^\d+$/.test(prop)) return false;
+        return Reflect.set(t, prop, val);
+      },
     });
   }
   TextTrackCueList.prototype.getCueById = function (id) {
@@ -4525,7 +4529,66 @@ function installHtmlClasses(global) {
   if (typeof globalThis !== "undefined") globalThis.TextTrackCueList = TextTrackCueList;
   if (typeof window !== "undefined") window.TextTrackCueList = TextTrackCueList;
 
+  function TextTrackCue() {
+    throw new TypeError("Illegal constructor");
+  }
+  if (typeof EventTarget === "function") {
+    TextTrackCue.prototype = Object.create(EventTarget.prototype);
+    TextTrackCue.prototype.constructor = TextTrackCue;
+  }
+  Object.defineProperty(TextTrackCue.prototype, Symbol.toStringTag, { value: "TextTrackCue", configurable: true });
+  ["onenter", "onexit"].forEach(function (evProp) {
+    Object.defineProperty(TextTrackCue.prototype, evProp, {
+      get: function () { return this["_" + evProp] !== undefined ? this["_" + evProp] : null; },
+      set: function (v) { this["_" + evProp] = typeof v === "function" ? v : null; },
+      configurable: true,
+    });
+  });
+  markNative(TextTrackCue, "TextTrackCue");
+  global.TextTrackCue = TextTrackCue;
+  if (typeof globalThis !== "undefined") globalThis.TextTrackCue = TextTrackCue;
+  if (typeof window !== "undefined") window.TextTrackCue = TextTrackCue;
+
+  function VTTCue(startTime, endTime, text) {
+    if (arguments.length < 3) throw new TypeError("Failed to construct 'VTTCue': 3 arguments required.");
+    const st = Number(startTime), et = Number(endTime);
+    if (!Number.isFinite(st) || !Number.isFinite(et)) throw new TypeError("Failed to construct 'VTTCue': non-finite time.");
+    if (typeof EventTarget === "function") EventTarget.call(this);
+    this.id = "";
+    this.startTime = st;
+    this.endTime = et;
+    this.pauseOnExit = false;
+    this.text = String(text);
+    this.track = null;
+  }
+  VTTCue.prototype = Object.create(TextTrackCue.prototype);
+  VTTCue.prototype.constructor = VTTCue;
+  markNative(VTTCue, "VTTCue");
+  global.VTTCue = VTTCue;
+  if (typeof globalThis !== "undefined") globalThis.VTTCue = VTTCue;
+  if (typeof window !== "undefined") window.VTTCue = VTTCue;
+
+  function TrackEvent(type, eventInitDict) {
+    if (arguments.length < 1) throw new TypeError("Failed to construct 'TrackEvent': 1 argument required.");
+    if (typeof Event === "function") Event.call(this, type, eventInitDict);
+    const opts = (eventInitDict && typeof eventInitDict === "object") ? eventInitDict : {};
+    this._track = opts.track !== undefined ? opts.track : null;
+  }
+  if (typeof Event === "function") {
+    TrackEvent.prototype = Object.create(Event.prototype);
+    TrackEvent.prototype.constructor = TrackEvent;
+  }
+  Object.defineProperty(TrackEvent.prototype, "track", {
+    get: function () { return this._track !== undefined ? this._track : null; },
+    configurable: true,
+  });
+  markNative(TrackEvent, "TrackEvent");
+  global.TrackEvent = TrackEvent;
+  if (typeof globalThis !== "undefined") globalThis.TrackEvent = TrackEvent;
+  if (typeof window !== "undefined") window.TrackEvent = TrackEvent;
+
   function TextTrack(trackEl, manualOpts) {
+    if (typeof EventTarget === "function") EventTarget.call(this);
     this._trackEl = trackEl || null;
     this._manualOpts = manualOpts || null;
     this._mode = manualOpts
@@ -4622,6 +4685,19 @@ function installHtmlClasses(global) {
     this._cuesArr.splice(idx, 1);
     cue.track = null;
   };
+  if (typeof EventTarget === "function") {
+    const _ttProtoOld = TextTrack.prototype;
+    TextTrack.prototype = Object.create(EventTarget.prototype);
+    TextTrack.prototype.constructor = TextTrack;
+    Object.getOwnPropertyNames(_ttProtoOld).forEach(function (k) {
+      if (k !== "constructor") Object.defineProperty(TextTrack.prototype, k, Object.getOwnPropertyDescriptor(_ttProtoOld, k));
+    });
+  }
+  Object.defineProperty(TextTrack.prototype, "oncuechange", {
+    get: function () { return this._oncuechange !== undefined ? this._oncuechange : null; },
+    set: function (v) { this._oncuechange = typeof v === "function" ? v : null; },
+    configurable: true,
+  });
   markNative(TextTrack, "TextTrack");
   global.TextTrack = TextTrack;
   if (typeof globalThis !== "undefined") globalThis.TextTrack = TextTrack;
@@ -4636,6 +4712,17 @@ function installHtmlClasses(global) {
   }
 
   function TextTrackList() {}
+  if (typeof EventTarget === "function") {
+    TextTrackList.prototype = Object.create(EventTarget.prototype);
+    TextTrackList.prototype.constructor = TextTrackList;
+  }
+  ["onchange", "onaddtrack", "onremovetrack"].forEach(function (evProp) {
+    Object.defineProperty(TextTrackList.prototype, evProp, {
+      get: function () { return this["_" + evProp] !== undefined ? this["_" + evProp] : null; },
+      set: function (v) { this["_" + evProp] = typeof v === "function" ? v : null; },
+      configurable: true,
+    });
+  });
   Object.defineProperty(TextTrackList.prototype, Symbol.toStringTag, {
     value: "TextTrackList",
     configurable: true,
@@ -4667,6 +4754,7 @@ function installHtmlClasses(global) {
       return out;
     }
     const target = Object.create(TextTrackList.prototype);
+    if (typeof EventTarget === "function") EventTarget.call(target);
     target.getTrackById = function (id) {
       const list = collectTracks();
       const needle = String(id);
@@ -4703,6 +4791,10 @@ function installHtmlClasses(global) {
         }
         return prop in t;
       },
+      set: function (t, prop, val) {
+        if (typeof prop === "string" && /^\d+$/.test(prop)) return false;
+        return Reflect.set(t, prop, val);
+      },
     });
   }
 
@@ -4719,7 +4811,11 @@ function installHtmlClasses(global) {
     configurable: true,
   });
   Object.defineProperty(HTMLTrackElement.prototype, "src", {
-    get: function () { return this.getAttribute("src") || ""; },
+    get: function () {
+      const raw = this.getAttribute("src");
+      if (raw === null) return "";
+      return resolveMediaUrl(this, raw);
+    },
     set: function (v) { this.setAttribute("src", String(v)); },
     configurable: true,
   });
@@ -4814,6 +4910,22 @@ function installHtmlClasses(global) {
     Object.defineProperty(HTMLMediaElement, k, { value: v, enumerable: true });
     Object.defineProperty(HTMLMediaElement.prototype, k, { value: v, enumerable: true });
   }
+  Object.defineProperty(HTMLMediaElement.prototype, "crossOrigin", {
+    get: function () {
+      const v = this.getAttribute("crossorigin");
+      if (v === null) return null;
+      const lower = String(v).replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
+      return lower === "use-credentials" ? "use-credentials" : "anonymous";
+    },
+    set: function (v) {
+      if (v === null || v === undefined) {
+        this.removeAttribute("crossorigin");
+      } else {
+        this.setAttribute("crossorigin", String(v));
+      }
+    },
+    configurable: true,
+  });
   Object.defineProperty(HTMLMediaElement.prototype, "paused", {
     get: function () { return getMediaState(this).paused; },
     configurable: true,

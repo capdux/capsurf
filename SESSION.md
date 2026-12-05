@@ -9522,3 +9522,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1214]** `textfieldselection/selection-start-end` **37/45** + `<label>` 树序与转发点击 + 3 个新池摸底（含第 94 个全绿目录）：
   - `src/js/shim/{element/html-element,element/forms/label,events/dispatch}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`focus()` 保留已有选区、`collectLabelsArray` 文档树序遍历及 `<label>` 转发点击 `isTrusted`/指针属性透传（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`86c9cce8`）：`/html/semantics/forms/the-fieldset-element/`（8 全量）**8/8 (15/15, 100%, 第 94 个全绿目录)**、`/html/webappapis/animation-frames/`（8 全量）**7/8 (7/8)**、`/html/semantics/forms/the-label-element/`（7 全量）**5/7 (79/84)**。
+
+- **[2026-12-05 Phase 1215]** `/html/semantics/embedded-content/media-elements/` **26/40 (+8 文件 / +27 子测至 132/154)** + 3 个新池摸底：
+  - `src/js/shim/element/html-classes.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`TextTrack`/`TextTrackCue`/`VTTCue`/`TextTrackList` `EventTarget` 继承与事件属性、`TrackEvent`、只读索引拦截、`HTMLTrackElement.src` URL 解析及 `HTMLMediaElement.crossOrigin`（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`779fc2b9`）：`/html/dom/elements/the-innertext-and-outertext-properties/`（20 全量）**18/20 (1,209/1,236)**、`/css/css-values/urls/`（20 全量）**10/20 (68/137)**、`/css/css-values/tree-counting/`（23 全量）**1/23 (59/145)**。
