@@ -6192,3 +6192,7 @@
 ## [Phase 1281] #161 selection/textcontrols 5/5 + #162 timers 10/10 + dom/traversal 17/17
 - `src/js/shim/{traversal,element/html-element,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `__capsurf_active_window_stack` 初始化与 detached realm 检验、`ShadowRoot` `focus()` 隔离、`img.srcset`/`complete`/`naturalWidth`。
 - `test/stats.md`: 晋升 `/selection/textcontrols/` (#161) 与 `/html/webappapis/timers/` (#162) 至 §0.1，更新 `/the-img-element/` (**2/5, 120/285**)。
+
+## [Phase 1282] the-button-element 16/16 恢复 + the-label-element 6/7 恢复 + constraints 537/541
+- `src/js/shim/{events/dispatch,element/html-classes,element/forms/validity}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `dispatch.js` `_activationHandled`、`validity.js` 移除 `"u"` 回退、`win.eval` `with (window)`、`triggerImageLoad` 严格魔数与宏任务。
+- `test/stats.md`: 更新 `constraints/` (**10/12, 537/541**)、`/the-img-element/` (**2/5, 118/285**)。

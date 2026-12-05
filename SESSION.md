@@ -9764,3 +9764,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1281]** **#161 `/selection/textcontrols/` 5/5 全绿 (68/68)** + **#162 `/html/webappapis/timers/` 10/10 全绿 (10/10)** + **`/dom/traversal/` 恢复 17/17 全绿 (1,603/1,603)**：
   - `src/js/shim/{traversal,element/html-element,element/html-classes}.js` + `src/js/runtime{,_source.cp}`：`__capsurf_active_window_stack` 初始化与 `_iframeElement`/`realm.parent` 检验、`ShadowRoot` 内 `focus()` 不触发文档 `selectionchange`、`HTMLImageElement` `srcset`/`complete`/`naturalWidth`/`naturalHeight` 规范修复（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1282]** **`/html/semantics/forms/the-button-element/` 恢复 16/16 全绿 (35/35)** + **`/html/semantics/forms/the-label-element/` 恢复 6/7 (83/84)** + **`/html/semantics/forms/constraints/` 537/541 (+3 子测)**：
+  - `src/js/shim/{events/dispatch,element/html-classes,element/forms/validity}.js` + `src/js/runtime{,_source.cp}`：`dispatch.js` 点击激活决策权威标记（消除 `<button command>` 与 `<label><audio controls>` 误激活回归）、`validity.js` 移除 `"u"` 回退、`win.eval` 包裹 `with (window)`、`triggerImageLoad` 严格魔数与 SVG 300x150 + 宏任务派发（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。

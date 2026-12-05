@@ -297,7 +297,7 @@
 | `/html/browsers/` (35 全量) | **24/35 (35/53, 68.6%)** | Phase 1210 修复 `popstate` `PopStateEvent`/`_isTrusted`、`window.length` 与 `contentWindow` getter（+1/+7）；余 `<object>`/`window.open` 子上下文 |
 | `/css/CSS2/abspos/` (10 全量) | **8/10 (8/10, 80.0%)** | Phase 1209 摸底；`static-inside-float-inside-inline` 与 `static-inside-table-cell` reftest |
 | `/html/semantics/forms/the-textarea-element/` (17 全量) | **16/17 (19/20, 94.1%)** | Phase 1222 复测 **16/17 (+1/+1)**；仅余 `textarea-newline-bidi.html` reftest |
-| `/html/semantics/forms/constraints/` (12 全量) | **11/12 (534/541, 91.7%)** | Phase 1212 恢复 `compilePatternRegex` `"u"` 回退（`checkValidity`/`reportValidity` 全绿，+1）；仅余 `patternMismatch` `v` 标志无效正则 |
+| `/html/semantics/forms/constraints/` (12 全量) | **10/12 (537/541, 83.3%)** | Phase 1282 移除 `"u"` 回退后 `patternMismatch` 满分通过（**+3 子测**），余 `checkValidity`/`reportValidity` `URL` 正则待查 |
 | `/html/semantics/forms/the-select-element/` (54 全量) | **45/54 (60/69, 83.3%)** | Phase 1212 补齐 `HTMLSelectElement` 索引代理与 `computeSelectedIndex` 重置（+3/+6，JS 测试全绿）；仅余 9 项 reftest |
 | `/html/semantics/scripting-1/` (58 全量) | **2/58 (225/624, 3.4%)** | Phase 1211 摸底；动态 `import()` / JSON 模块与 `importScripts` |
 | `/html/semantics/forms/textfieldselection/` (14 全量) | **7/14 (274+/576, 50.0%)** | Phase 1214 修复 `focus()` 选区保留（`selection-start-end` 升至 **37/45**）；余 `onselect`/`textarea` `select()` 队列与 `selection.html` |
@@ -346,7 +346,7 @@
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |
-| `/html/semantics/embedded-content/the-img-element/` (5 全量) | **2/5 (120/285, 40.0%)** | Phase 1281 补 `srcset`/`complete` 与移除 `naturalWidth` 属性回退（`non-existent` 归 0）；余 SVG 300x150 与 `sizes=auto` |
+| `/html/semantics/embedded-content/the-img-element/` (5 全量) | **2/5 (118/285, 40.0%)** | Phase 1282 严格图片魔数（`brokenimg.jpg` 拦截）与宏任务派发；余 `cat.jpg`/`cache` 异步时序与 `sizes=auto` |
 | `/wasm/jsapi/memory/` (11 全量) | **0/11 (18/72, 0.0%)** | Phase 1242 摸底；`WebAssembly.Memory` 未定义 |
 | `/html/semantics/embedded-content/the-iframe-element/` (152 全量) | **61/152 (66/192, 40.1%)** | Phase 1250 摸底；余 `loading="lazy"`(17)、跨源/权限(6)、`load` `isTrusted`(3)、`.py`/URL(2) |
 | `/webmcp/` (60 全量) | **9/60 (20/116, 15.0%)** | Phase 1250 摸底；余 `executeTool`/`toolchange` 挂起(18)、detached frame(5)、错误类型(4)、WebIDL2/Harness(3) |

@@ -536,12 +536,7 @@ function compilePatternRegex(pattern) {
     new RegExp(pattern, "v");
     return new RegExp("^(?:" + pattern + ")$", "v");
   } catch (e1) {
-    try {
-      new RegExp(pattern, "u");
-      return new RegExp("^(?:" + pattern + ")$", "u");
-    } catch (e2) {
-      return null;
-    }
+    return null;
   }
 }
 

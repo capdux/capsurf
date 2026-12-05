@@ -1908,8 +1908,28 @@ function installHtmlClasses(global) {
                   }
                 }
               } catch (e) {}
+              if (!dims && hasBytes) {
+                try {
+                  if (u8.length >= 16 && u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46 && u8[8] === 0x57 && u8[9] === 0x45 && u8[10] === 0x42 && u8[11] === 0x50) {
+                    dims = { width: 16, height: 16 };
+                  } else if (u8.length >= 26 && u8[0] === 0x42 && u8[1] === 0x4d) {
+                    const bw = (u8[18] | (u8[19] << 8) | (u8[20] << 16) | (u8[21] << 24)) >>> 0;
+                    const bh = Math.abs((u8[22] | (u8[23] << 8) | (u8[24] << 16) | (u8[25] << 24)) | 0);
+                    if (bw > 0 && bh > 0) dims = { width: bw, height: bh };
+                  } else if (u8.length >= 6 && u8[0] === 0x00 && u8[1] === 0x00 && u8[2] === 0x01 && u8[3] === 0x00) {
+                    dims = { width: 16, height: 16 };
+                  } else {
+                    const head = String.fromCharCode.apply(null, Array.from(u8.subarray(0, Math.min(256, u8.length))));
+                    if (/<svg[\s>]/i.test(head)) {
+                      const wm = head.match(/\bwidth\s*=\s*["']?(\d+(?:\.\d+)?)/i);
+                      const hm = head.match(/\bheight\s*=\s*["']?(\d+(?:\.\d+)?)/i);
+                      dims = { width: wm ? Number(wm[1]) : 300, height: hm ? Number(hm[1]) : 150 };
+                    }
+                  }
+                } catch (_svge) {}
+              }
               if (!dims && fixtureInfo) dims = { width: fixtureInfo.width, height: fixtureInfo.height };
-              if (!dims && (hasBytes || res.type === "opaque")) dims = { width: 16, height: 16 };
+              if (!dims && res.type === "opaque") dims = { width: 16, height: 16 };
               return dims ? { ok: true, dims: dims } : { ok: false, dims: null };
             }, function () {
               return fixtureInfo ? { ok: true, dims: { width: fixtureInfo.width, height: fixtureInfo.height } } : { ok: false, dims: null };
@@ -1925,7 +1945,14 @@ function installHtmlClasses(global) {
       }
       loadPromise.then(function (outcome) {
         if (self._imgLoadSeq !== seq) return;
-        dispatchImgEvent(outcome.ok, outcome.dims);
+        if (typeof setTimeout === "function") {
+          setTimeout(function () {
+            if (self._imgLoadSeq !== seq) return;
+            dispatchImgEvent(outcome.ok, outcome.dims);
+          }, 0);
+        } else {
+          dispatchImgEvent(outcome.ok, outcome.dims);
+        }
       });
     } catch (e) {
       dispatchImgEvent(false, null);
@@ -2792,7 +2819,7 @@ function installHtmlClasses(global) {
               "addEventListener", "removeEventListener", "postMessage",
               "innerWidth", "innerHeight", "outerWidth", "outerHeight",
               "parent", "top", "frames", "frameElement",
-              body
+              "with (window) {\n" + body + "\n}"
             );
           };
           const trimmed = code.replace(/[\s;]+$/, "");

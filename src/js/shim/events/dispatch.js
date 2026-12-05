@@ -1020,6 +1020,7 @@ function internalDispatch(target, event, trusted) {
       : (typeof global !== "undefined" && typeof global.MouseEvent === "function" ? global.MouseEvent : null);
     const isClickActivationEvent = eventType === "click" && (!MouseEventCtor || event instanceof MouseEventCtor);
     const activationInfo = isClickActivationEvent ? _findActivationTarget(path, isBubbles, target) : null;
+    if (isClickActivationEvent) event._activationHandled = true;
     let preClickState = null;
     if (activationInfo && (activationInfo.kind === "checkbox" || activationInfo.kind === "radio") && !event._checkablePreClickHandled) {
       const actEl = activationInfo.node;
