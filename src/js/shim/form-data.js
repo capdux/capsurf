@@ -138,7 +138,7 @@ function FormData(form) {
         }
       } else {
         if (c.name) {
-          this.append(c.name, c.value);
+          this.append(c.name, (tag === "input" && type === "hidden" && c.name === "_charset_") ? "UTF-8" : c.value);
         }
         if (hasDirname) {
           this.append(String(dirnameAttr), resolveDirForControl(c));

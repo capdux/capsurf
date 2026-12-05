@@ -43280,11 +43280,11 @@
 
     Object.defineProperty(HTMLTextAreaElement.prototype, "value", {
       get: function () {
-        if (this._value !== undefined) return this._value;
+        if (this._valueDirty && this._value !== undefined) return this._value;
         return getTextAreaDefaultValue(this).replace(/\r\n?/g, "\n");
       },
       set: function (v) {
-        const cur = this._value !== undefined ? this._value : getTextAreaDefaultValue(this).replace(/\r\n?/g, "\n");
+        const cur = (this._valueDirty && this._value !== undefined) ? this._value : getTextAreaDefaultValue(this).replace(/\r\n?/g, "\n");
         const next = String(v).replace(/\r\n?/g, "\n");
         this._value = next;
         this._valueDirty = true;
@@ -43819,8 +43819,8 @@
       const opt = typeof document !== "undefined" && document.createElement ? document.createElement("option") : new HTMLOptionElement();
       if (text !== undefined && String(text) !== "") opt.text = text;
       if (value !== undefined) opt.value = value;
-      if (defaultSelected !== undefined) opt.defaultSelected = Boolean(defaultSelected);
-      if (selected !== undefined) opt.selected = Boolean(selected);
+      if (defaultSelected) opt.defaultSelected = true;
+      getOptionState(opt).selected = Boolean(selected);
       return opt;
     };
     Object.defineProperty(OptionCtor, "name", { value: "Option", configurable: true });
@@ -44795,7 +44795,7 @@
       if (enctype === "text/plain") {
         const lines = [];
         for (let ei = 0; ei < entries.length; ei++) {
-          lines.push(entries[ei].name + "=" + entries[ei].value + "\n");
+          lines.push(entries[ei].name + "=" + entries[ei].value + "\r\n");
         }
         bodyStr = lines.join("");
         bodyPayload = bodyStr;
@@ -45132,6 +45132,7 @@
             c.value = attrVal !== null ? attrVal : "";
           }
           c._valueDirty = false;
+          if (tag === "textarea") c._value = undefined;
           if (c.defaultChecked !== undefined) {
             c.checked = c.defaultChecked;
           } else if (typeof c.hasAttribute === "function") {
@@ -50060,7 +50061,7 @@
           }
         } else {
           if (c.name) {
-            this.append(c.name, c.value);
+            this.append(c.name, (tag === "input" && type === "hidden" && c.name === "_charset_") ? "UTF-8" : c.value);
           }
           if (hasDirname) {
             this.append(String(dirnameAttr), resolveDirForControl(c));

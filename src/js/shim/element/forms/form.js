@@ -259,7 +259,7 @@ function performFormSubmission(form, submitter) {
     if (enctype === "text/plain") {
       const lines = [];
       for (let ei = 0; ei < entries.length; ei++) {
-        lines.push(entries[ei].name + "=" + entries[ei].value + "\n");
+        lines.push(entries[ei].name + "=" + entries[ei].value + "\r\n");
       }
       bodyStr = lines.join("");
       bodyPayload = bodyStr;
@@ -596,6 +596,7 @@ function installFormElement(global) {
           c.value = attrVal !== null ? attrVal : "";
         }
         c._valueDirty = false;
+        if (tag === "textarea") c._value = undefined;
         if (c.defaultChecked !== undefined) {
           c.checked = c.defaultChecked;
         } else if (typeof c.hasAttribute === "function") {

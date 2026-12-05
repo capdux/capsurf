@@ -6048,3 +6048,7 @@
 ## [Phase 1245] attributes-common-to-form-controls 8/8 (#113) + the-datalist (#114) + the-meter (#115)
 - `src/js/shim/{element/forms/form,form-data,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `hasDirname` 扩充、submitter `dirname`、`history` 同步 `document.URL`/`documentURI`、表单 reset 清 `option.dirty`。
 - `test/stats.md`: 晋升 `attributes-common-to-form-controls/` (#113)、`the-datalist-element/` (#114)、`the-meter-element/` (#115) 至 §0.1，登记 `resetting-a-form/` (**2/4, 12/14**)。
+
+## [Phase 1246] the-option-element 7/7 (#116) + the-legend (#117) + resetting-a-form 3/4 + 2 新池摸底
+- `src/js/shim/{element/forms/select,element/forms/textarea,element/forms/form,form-data}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `OptionCtor`、`textarea` `_valueDirty`、`reset()` 清 `_value`、`text/plain` `\r\n`、`FormData` `_charset_`。
+- `test/stats.md`: 晋升 `the-option-element/` (#116)、`the-legend-element/` (#117) 至 §0.1，更新 `resetting-a-form/` (**3/4, 13/14**)、`form-submission-0/` (**1/5, 23/30**)，登记 `form-control-infrastructure/` (**1/2**)、`selection/textcontrols/` (**1/5**)。

@@ -353,8 +353,8 @@ function installSelectElement(global) {
     const opt = typeof document !== "undefined" && document.createElement ? document.createElement("option") : new HTMLOptionElement();
     if (text !== undefined && String(text) !== "") opt.text = text;
     if (value !== undefined) opt.value = value;
-    if (defaultSelected !== undefined) opt.defaultSelected = Boolean(defaultSelected);
-    if (selected !== undefined) opt.selected = Boolean(selected);
+    if (defaultSelected) opt.defaultSelected = true;
+    getOptionState(opt).selected = Boolean(selected);
     return opt;
   };
   Object.defineProperty(OptionCtor, "name", { value: "Option", configurable: true });

@@ -9645,3 +9645,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1245]** `/html/semantics/forms/attributes-common-to-form-controls/` **8/8 全绿 (42/42, #113)** + **#114 `the-datalist-element/` (3/3)** + **#115 `the-meter-element/` (2/2)** + `resetting-a-form/` 摸底：
   - `src/js/shim/{element/forms/form,form-data,window}.js` + `src/js/runtime{,_source.cp}`：`hasDirname` 扩充 `hidden`/`tel`/`url`/`email`/`password`/`submit` 并纳入 submitter、`history.{pushState,replaceState,back,forward,go}` 同步 `document.URL`/`documentURI`、`HTMLFormElement.reset` 清除 `<option>` `dirty`（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`e8585a7f`）：`/html/semantics/forms/the-datalist-element/`（3 全量）**3/3 (2/2)**、`/html/semantics/forms/the-meter-element/`（2 全量）**2/2 (13/13)**、`/html/semantics/forms/resetting-a-form/`（4 全量）**2/4 (12/14)**。
+
+- **[2026-12-05 Phase 1246]** `/html/semantics/forms/the-option-element/` **7/7 全绿 (23/23, #116)** + **#117 `the-legend-element/` (2/2)** + `resetting-a-form/` **3/4 (+1/+1)** + 2 个新池摸底：
+  - `src/js/shim/{element/forms/select,element/forms/textarea,element/forms/form,form-data}.js` + `src/js/runtime{,_source.cp}`：`OptionCtor` 不置 `dirty`、`<textarea>` `_valueDirty` 守卫与 `reset()` 清 `_value`、`text/plain` `\r\n`、`FormData` `_charset_`（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`82dfc1fb`）：`/html/semantics/forms/the-legend-element/`（2 全量）**2/2 (5/5)**、`/html/semantics/forms/form-control-infrastructure/`（2 全量）**1/2 (1/3)**、`/selection/textcontrols/`（5 全量）**1/5 (46/68)**。

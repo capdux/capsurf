@@ -43,11 +43,11 @@ function installTextAreaElement(global) {
 
   Object.defineProperty(HTMLTextAreaElement.prototype, "value", {
     get: function () {
-      if (this._value !== undefined) return this._value;
+      if (this._valueDirty && this._value !== undefined) return this._value;
       return getTextAreaDefaultValue(this).replace(/\r\n?/g, "\n");
     },
     set: function (v) {
-      const cur = this._value !== undefined ? this._value : getTextAreaDefaultValue(this).replace(/\r\n?/g, "\n");
+      const cur = (this._valueDirty && this._value !== undefined) ? this._value : getTextAreaDefaultValue(this).replace(/\r\n?/g, "\n");
       const next = String(v).replace(/\r\n?/g, "\n");
       this._value = next;
       this._valueDirty = true;

@@ -6,7 +6,7 @@
 
 ## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1165）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（115 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（117 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -124,6 +124,8 @@
 | `/html/semantics/forms/attributes-common-to-form-controls/` | **8/8 (42/42)** | Phase 1245 |
 | `/html/semantics/forms/the-datalist-element/` | **3/3 (2/2)** | Phase 1245 |
 | `/html/semantics/forms/the-meter-element/` | **2/2 (13/13)** | Phase 1245 |
+| `/html/semantics/forms/the-option-element/` | **7/7 (23/23)** | Phase 1246 |
+| `/html/semantics/forms/the-legend-element/` | **2/2 (5/5)** | Phase 1246 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -317,10 +319,11 @@
 | `/html/semantics/embedded-content/the-img-element/` (5 全量) | **2/5 (14/28, 40.0%)** | Phase 1241 摸底；`img.complete` 空 `src` 判定、`.density` 未定义与 `sizes=auto` 超时 |
 | `/workers/constructors/` (7 全量) | **5/7 (3/5, 71.4%)** | Phase 1242 摸底；仅余 `Blob-url.html` (`blob:` Worker 超时) 与 `use-base-url.html` (`<base>` URL 解析) |
 | `/wasm/jsapi/memory/` (11 全量) | **0/11 (18/72, 0.0%)** | Phase 1242 摸底；`WebAssembly.Memory` 未定义 |
-| `/html/semantics/forms/the-option-element/` (7 全量) | **6/7 (21/23, 85.7%)** | Phase 1243 摸底；仅余 `option-selected.html` 2 子测（dirtyness 与 `selected` 联动） |
 | `/html/semantics/forms/the-input-element/` (103 全量) | **88/103 (1,216/1,254, 85.4%)** | Phase 1244 补齐 `alpha`/`colorSpace`、`multiple` 变动重清洗 `email`、`cloneNode` 复制 `_indeterminate` 与 `DataTransfer.files` 缓存（**+3/+4**） |
-| `/html/semantics/forms/form-submission-0/` (5 全量) | **1/5 (22/30, 20.0%)** | Phase 1244 摸底；余 `_charset_`/`formdata` 事件、USV 代理转换、`data:` URL 提交与 `requestSubmit` |
-| `/html/semantics/forms/resetting-a-form/` (4 全量) | **2/4 (12/14, 50.0%)** | Phase 1245 摸底并同步在 `HTMLFormElement.reset` 清除 `<option>` `dirty`；余 `reset-event.html` 与 `reset-form-2.html` |
+| `/html/semantics/forms/form-submission-0/` (5 全量) | **1/5 (23/30, 20.0%)** | Phase 1246 `FormData` 补 `_charset_` (`"UTF-8"`) 与 `text/plain` `\r\n`（**+1 子测**）；余 `formdata` 事件/USV/`requestSubmit` |
+| `/html/semantics/forms/resetting-a-form/` (4 全量) | **3/4 (13/14, 75.0%)** | Phase 1246 `<textarea>` 增 `_valueDirty` 守卫与 `reset()` 清 `_value`（`reset-form-2` 通过，**+1/+1**）；仅余 `reset-event.html` |
+| `/html/semantics/forms/form-control-infrastructure/` (2 全量) | **1/2 (1/3, 50.0%)** | Phase 1246 摸底；仅余 `form_owner_and_table_2.html` (`NotFoundError` 与 table 嵌套关联) |
+| `/selection/textcontrols/` (5 全量) | **1/5 (46/68, 20.0%)** | Phase 1246 摸底；余 `selectionchange` 冒泡/Shadow DOM/初值置 0 与 `focus.html` 空值异常 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
