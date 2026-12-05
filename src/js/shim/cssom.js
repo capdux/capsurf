@@ -902,10 +902,10 @@
         idx++;
         continue;
       }
-      if (tl === "bold" || tl === "bolder" || tl === "lighter" || (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(tl) && parseFloat(tl) >= 1 && parseFloat(tl) <= 1000)) {
+      if (tl === "bold" || tl === "bolder" || tl === "lighter" || (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(tl) && parseFloat(tl) >= 1 && parseFloat(tl) <= 1000) || (/^(?:calc|min|max|clamp)\(/i.test(tl) && isValidCssValue("font-weight", t))) {
         if (hasWeight) return null;
         hasWeight = true;
-        weightVal = tl;
+        weightVal = /^(?:calc|min|max|clamp)\(/i.test(tl) ? canonicalizeCalcToken(t) : tl;
         idx++;
         continue;
       }
@@ -8816,7 +8816,11 @@
           continue;
         }
         if (fl === "small-caps") { fVar = "small-caps"; fi++; continue; }
-        if (fl === "bold" || fl === "bolder" || fl === "lighter" || /^\d+(?:\.\d+)?$/.test(fl)) { fWt = fl; fi++; continue; }
+        if (fl === "bold" || fl === "bolder" || fl === "lighter" || /^\d+(?:\.\d+)?$/.test(fl) || (/^(?:calc|min|max|clamp)\(/i.test(fl) && isValidCssValue("font-weight", ft[fi]))) {
+          fWt = /^(?:calc|min|max|clamp)\(/i.test(fl) ? canonicalizeCalcToken(ft[fi]) : fl;
+          fi++;
+          continue;
+        }
         if (F_STRETCH.has(fl)) { fStr = fl; fi++; continue; }
         break;
       }
@@ -15704,6 +15708,10 @@
   function normalizeSingleColor(val) {
     if (!val || typeof val !== "string") return val;
     const s = val.trim().toLowerCase();
+    if (/^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*from\s+/i.test(s) && !/\bcurrentcolor\b/i.test(s)) {
+      const rel = resolveRelativeColor(val, "rgb(0, 0, 0)");
+      if (rel) return rel;
+    }
     if (Object.prototype.hasOwnProperty.call(NAMED_COLORS_MAP, s)) {
       return NAMED_COLORS_MAP[s];
     }

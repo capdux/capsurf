@@ -7053,6 +7053,7 @@ pub struct ComputedStyle {
             if (hasCssMathOrEnvFunc(val)) {
                 if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) _.font_size_needs_js = true;
                 if (_.tryClaimSlot(PROP_FONT_WEIGHT, weight)) _.font_weight_needs_js = true;
+                return;
             }
             let it = std.mem.tokenizeAny(u8, val, " \t\r\n");
             let found_size = false;

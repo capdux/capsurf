@@ -6262,10 +6262,10 @@
           idx++;
           continue;
         }
-        if (tl === "bold" || tl === "bolder" || tl === "lighter" || (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(tl) && parseFloat(tl) >= 1 && parseFloat(tl) <= 1000)) {
+        if (tl === "bold" || tl === "bolder" || tl === "lighter" || (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(tl) && parseFloat(tl) >= 1 && parseFloat(tl) <= 1000) || (/^(?:calc|min|max|clamp)\(/i.test(tl) && isValidCssValue("font-weight", t))) {
           if (hasWeight) return null;
           hasWeight = true;
-          weightVal = tl;
+          weightVal = /^(?:calc|min|max|clamp)\(/i.test(tl) ? canonicalizeCalcToken(t) : tl;
           idx++;
           continue;
         }
@@ -14176,7 +14176,11 @@
             continue;
           }
           if (fl === "small-caps") { fVar = "small-caps"; fi++; continue; }
-          if (fl === "bold" || fl === "bolder" || fl === "lighter" || /^\d+(?:\.\d+)?$/.test(fl)) { fWt = fl; fi++; continue; }
+          if (fl === "bold" || fl === "bolder" || fl === "lighter" || /^\d+(?:\.\d+)?$/.test(fl) || (/^(?:calc|min|max|clamp)\(/i.test(fl) && isValidCssValue("font-weight", ft[fi]))) {
+            fWt = /^(?:calc|min|max|clamp)\(/i.test(fl) ? canonicalizeCalcToken(ft[fi]) : fl;
+            fi++;
+            continue;
+          }
           if (F_STRETCH.has(fl)) { fStr = fl; fi++; continue; }
           break;
         }
@@ -21064,6 +21068,10 @@
     function normalizeSingleColor(val) {
       if (!val || typeof val !== "string") return val;
       const s = val.trim().toLowerCase();
+      if (/^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*from\s+/i.test(s) && !/\bcurrentcolor\b/i.test(s)) {
+        const rel = resolveRelativeColor(val, "rgb(0, 0, 0)");
+        if (rel) return rel;
+      }
       if (Object.prototype.hasOwnProperty.call(NAMED_COLORS_MAP, s)) {
         return NAMED_COLORS_MAP[s];
       }
@@ -70389,6 +70397,21 @@
             const deg = u === "deg" ? n : (u === "rad" ? (n * 180) / Math.PI : (u === "grad" ? n * 0.9 : n * 360));
             return String(Number(deg.toFixed(6))) + "deg";
           }
+          if (/^(?:calc|min|max|clamp|sin|cos|tan|atan|asin|acos|atan2|pow|sqrt|hypot|log|exp|abs|sign|round|mod|rem)\(/i.test(val)) {
+            const norm = val
+              .replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(rad|grad|turn|deg)\b/gi, (_, n, u) => {
+                const v = Number(n), ul = u.toLowerCase();
+                return String(ul === "deg" ? v : (ul === "turn" ? v * 360 : (ul === "grad" ? v * 0.9 : v * 180 / Math.PI)));
+              })
+              .replace(/sign\(([^()]+)\)/gi, (_, inner) => {
+                const v = evalCssLengthExpr(inner, 0, fsPx);
+                return v !== null ? String(Math.sign(v)) : "0";
+              });
+            const deg = evalCssLengthExpr(norm, 0, fsPx);
+            if (deg !== null && isFinite(deg)) {
+              return String(Number(deg.toFixed(6))) + "deg";
+            }
+          }
         } else if (syn === "<time>") {
           const tm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(s|ms)$/i.exec(val);
           if (tm) {
@@ -70478,16 +70501,25 @@
               (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(k));
             if (!reg) continue;
             const val = String(rawV == null ? "" : rawV).trim();
+            let propFsPx = fsPx;
+            const kEsc = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const kVarRe = new RegExp(`var\\(\\s*${kEsc}(?:\\s*[,)])`);
+            for (const [ck, cv] of computedMap.entries()) {
+              if ((ck === "font" || ck.startsWith("font-")) && kVarRe.test(String(cv || ""))) {
+                propFsPx = getParentFsForCanon();
+                break;
+              }
+            }
             const syn = String(reg.syntax || "*").trim();
             if (syn !== "*" && typeof globalThis.__capsurf_isValidRegisteredPropertyValue === "function" &&
                 !globalThis.__capsurf_isValidRegisteredPropertyValue(syn, val, false)) {
               computedMap.delete(k);
               if (reg.initialValue !== null && reg.initialValue !== undefined) {
-                computedMap.set(k, canonicalizeRegisteredPropVal(syn, String(reg.initialValue), fsPx, undefined, lhForCanon));
+                computedMap.set(k, canonicalizeRegisteredPropVal(syn, String(reg.initialValue), propFsPx, undefined, lhForCanon));
               }
               continue;
             }
-            computedMap.set(k, canonicalizeRegisteredPropVal(syn, val, fsPx, undefined, lhForCanon));
+            computedMap.set(k, canonicalizeRegisteredPropVal(syn, val, propFsPx, undefined, lhForCanon));
           }
         } finally {
           _activeComputedEl = prevElForCanon;
@@ -73092,6 +73124,14 @@
       const fstRaw = (computedMap.get("font-style") || "").trim();
       if (/^oblique\s+/i.test(fstRaw)) {
         const angPart = fstRaw.slice(8).trim();
+        let fstParentFs = fontSize;
+        const pElFst = element ? (element.parentElement || element.parentNode) : null;
+        if (pElFst && pElFst.nodeType === 1) {
+          const pm = collectRawComputedMapReadonly(pElFst, "");
+          const pfs = pm ? String(pm.get("font-size") || "").trim() : "";
+          const ppx = evalCssLengthExpr(pfs || "16px", 16, 16);
+          if (ppx !== null && isFinite(ppx) && ppx > 0) fstParentFs = ppx;
+        }
         const evalAngDeg = (tok) => {
           const tl = tok.toLowerCase();
           const am = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(tl);
@@ -73099,17 +73139,17 @@
             const n = Number(am[1]), u = am[2].toLowerCase();
             return u === "deg" ? n : (u === "turn" ? n * 360 : (u === "grad" ? n * 0.9 : n * 180 / Math.PI));
           }
-          if (/^calc\(/i.test(tl)) {
+          if (/^(?:calc|min|max|clamp|sin|cos|tan|atan|asin|acos|atan2|pow|sqrt|hypot|log|exp|abs|sign|round|mod|rem)\(/i.test(tl)) {
             const norm = evalSignCalls(tl, element)
               .replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(rad|grad|turn|deg)\b/gi, (_, n, u) => {
                 const v = Number(n), ul = u.toLowerCase();
                 return String(ul === "deg" ? v : (ul === "turn" ? v * 360 : (ul === "grad" ? v * 0.9 : v * 180 / Math.PI)));
               })
               .replace(/sign\(([^()]+)\)/gi, (_, inner) => {
-                const v = evalCssLengthExpr(inner, 0, fontSize);
+                const v = evalCssLengthExpr(inner, 0, fstParentFs);
                 return v !== null ? String(Math.sign(v)) : "0";
               });
-            const v = evalCssLengthExpr(norm, 0, fontSize);
+            const v = evalCssLengthExpr(norm, 0, fstParentFs);
             if (v !== null && isFinite(v)) return v;
           }
           return null;

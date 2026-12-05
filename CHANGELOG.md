@@ -5800,3 +5800,7 @@
 ## [Phase 1183] css-fonts/variations 23/34 (335/486) + props-values 1,237/1,372 (90.2%) + box/mask-image/matrix 摸底
 - `src/js/shim/{window,cssom,fonts}.js`, `src/css/cascade.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `currentcolor` 祖先解析、`font-stretch` 数学函数、`canonicalizeFontFaceDescriptor` 折叠与越界字重拒绝。
 - `test/stats.md`: 同步 `/css/css-fonts/variations/` (**23/34, 335/486**)、`/css/css-properties-values-api/` (**97/124, 1,237/1,372**)，登记 `/css/css-box/` (**31/147**)、`/css/css-masking/mask-image/` (**17/119**)、`/css/css-transforms/matrix/` (**0/69**)。
+
+## [Phase 1184] css-fonts/variations 344/486 (+9) + props-values 1,250/1,372 (+13) + flexbox/parsing 100% (#46) + grid/parsing & skewX 摸底
+- `src/js/shim/{cssom,window}.js`, `src/css/cascade.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `font` 简写 `calc()` 字重、`cascade.cp` 提前返回、`normalizeSingleColor` 相对颜色、`<angle>` 数学函数求值、`var()` 引用 `font-*` 父字号与 `font-style` 数学函数。
+- `test/stats.md`: 新增 `/css/css-flexbox/parsing/` (**27/27, 183/183, #46 全绿目录**)，同步 `/css/css-fonts/variations/` (**23/34, 344/486**)、`/css/css-properties-values-api/` (**97/124, 1,250/1,372**)，登记 `/css/css-grid/parsing/` (**45/61**)、`/css/css-transforms/skewX/` (**1/7**)。
