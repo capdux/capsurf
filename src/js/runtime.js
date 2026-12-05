@@ -1245,6 +1245,14 @@
   // -------------------------------------------------------------
   // MessageEvent
   // -------------------------------------------------------------
+  function normalizeMessageEventPorts(ports) {
+    if (ports === undefined) return Object.freeze([]);
+    if (ports === null || typeof ports !== "object" || typeof ports[Symbol.iterator] !== "function") {
+      throw new TypeError("Failed to convert value to 'sequence<MessagePort>'.");
+    }
+    return Object.freeze(Array.from(ports));
+  }
+
   function MessageEvent(type, options) {
     Event.call(this, type, options);
     const opts = (options !== null && typeof options === "object") ? options : {};
@@ -1253,7 +1261,7 @@
       origin: opts.origin !== undefined ? String(opts.origin) : "",
       lastEventId: opts.lastEventId !== undefined ? String(opts.lastEventId) : "",
       source: opts.source !== undefined ? opts.source : null,
-      ports: Array.isArray(opts.ports) ? Object.freeze(opts.ports.slice()) : Object.freeze([]),
+      ports: normalizeMessageEventPorts(opts.ports),
     });
   }
   MessageEvent.prototype = Object.create(Event.prototype);
@@ -1284,7 +1292,7 @@
       s.origin = origin !== undefined ? String(origin) : "";
       s.lastEventId = lastEventId !== undefined ? String(lastEventId) : "";
       s.source = source ?? null;
-      s.ports = Array.isArray(ports) ? Object.freeze(ports.slice()) : Object.freeze([]);
+      s.ports = normalizeMessageEventPorts(ports);
     }
   };
   markNative(MessageEvent.prototype.initMessageEvent, "initMessageEvent");
@@ -3225,7 +3233,7 @@
             setWindowEvent(fnRealm, _entryInShadow ? undefined : event);
             try {
               let ret;
-              if (propName === "onerror" && (entry === global || (typeof window !== "undefined" && entry === window)) && typeof ErrorEvent === "function" && event instanceof ErrorEvent) {
+              if (propName === "onerror" && (entry === global || (typeof window !== "undefined" && entry === window) || (entry && typeof entry === "object" && entry.window === entry)) && typeof ErrorEvent === "function" && event instanceof ErrorEvent) {
                 ret = fn.call(entry, event.message, event.filename, event.lineno, event.colno, event.error);
                 if (ret === true) {
                   event.preventDefault();
@@ -3489,6 +3497,36 @@
   markNative(EventTarget.prototype.addEventListener, "addEventListener");
   markNative(EventTarget.prototype.removeEventListener, "removeEventListener");
   markNative(EventTarget.prototype.dispatchEvent, "dispatchEvent");
+
+  let _inReportError = false;
+  function reportError(err) {
+    if (arguments.length < 1) {
+      throw new TypeError("Failed to execute 'reportError': 1 argument required, but only 0 present.");
+    }
+    if (_inReportError) return;
+    _inReportError = true;
+    try {
+      const target = (typeof window !== "undefined" && window) ? window : globalThis;
+      if (target && typeof target.dispatchEvent === "function" && typeof ErrorEvent === "function") {
+        const msg = (err && typeof err === "object" && err.message !== undefined) ? String(err.message) : String(err);
+        const evt = new ErrorEvent("error", {
+          message: msg,
+          filename: (err && typeof err === "object" && err.fileName) ? String(err.fileName) : "",
+          lineno: (err && typeof err === "object" && typeof err.lineNumber === "number") ? err.lineNumber : 0,
+          colno: (err && typeof err === "object" && typeof err.columnNumber === "number") ? err.columnNumber : 0,
+          error: err,
+          cancelable: true,
+        });
+        target.dispatchEvent(evt);
+      }
+    } finally {
+      _inReportError = false;
+    }
+  }
+  markNative(reportError, "reportError");
+  global.reportError = reportError;
+  if (typeof globalThis !== "undefined") globalThis.reportError = reportError;
+  if (typeof window !== "undefined" && window) window.reportError = reportError;
 
   // =============================================================
   // Module: mutations/observer.js
@@ -35707,7 +35745,7 @@
       get: function () {
         const v = this.getAttribute("crossorigin");
         if (v === null) return null;
-        const lower = String(v).toLowerCase();
+        const lower = String(v).replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
         return lower === "use-credentials" ? "use-credentials" : "anonymous";
       },
       set: function (v) {
@@ -36175,6 +36213,22 @@
     HTMLImageElement.prototype.constructor = HTMLImageElement;
     Object.defineProperty(HTMLImageElement.prototype, Symbol.toStringTag, {
       value: "HTMLImageElement",
+      configurable: true,
+    });
+    Object.defineProperty(HTMLImageElement.prototype, "crossOrigin", {
+      get: function () {
+        const v = this.getAttribute("crossorigin");
+        if (v === null) return null;
+        const lower = String(v).replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
+        return lower === "use-credentials" ? "use-credentials" : "anonymous";
+      },
+      set: function (v) {
+        if (v === null || v === undefined) {
+          this.removeAttribute("crossorigin");
+        } else {
+          this.setAttribute("crossorigin", String(v));
+        }
+      },
       configurable: true,
     });
 
@@ -38306,27 +38360,6 @@
           const stack = global.__capsurf_active_window_stack;
           if (Array.isArray(stack)) stack.push(contentWindow);
           try {
-            for (let i = 0; i < snapshot.length; i++) {
-              const item = snapshot[i];
-              if (item.once) {
-                const idx = list.indexOf(item);
-                if (idx >= 0) list.splice(idx, 1);
-              }
-              const cbRealm = getRealm(item.listener);
-              const savedEv = getWinEv(cbRealm);
-              setWinEv(cbRealm, evt);
-              try {
-                if (typeof item.listener === "function") {
-                  item.listener.call(contentWindow, evt);
-                } else if (item.listener && typeof item.listener.handleEvent === "function") {
-                  item.listener.handleEvent(evt);
-                }
-              } catch (e) {
-                reportFrameErr(e, item.listener);
-              } finally {
-                setWinEv(cbRealm, savedEv);
-              }
-            }
             const onFn = contentWindow["on" + evType];
             if (typeof onFn === "function") {
               const fnRealm = getRealm(onFn);
@@ -38334,7 +38367,7 @@
               setWinEv(fnRealm, evt);
               try {
                 let ret;
-                if (evType === "onerror" && typeof ErrorEvent === "function" && evt instanceof ErrorEvent) {
+                if (evType === "error" && typeof ErrorEvent === "function" && evt instanceof ErrorEvent) {
                   ret = onFn.call(contentWindow, evt.message, evt.filename, evt.lineno, evt.colno, evt.error);
                   if (ret === true && typeof evt.preventDefault === "function") evt.preventDefault();
                 } else {
@@ -38356,6 +38389,27 @@
                 reportFrameErr(e, onFn);
               } finally {
                 setWinEv(fnRealm, savedFnEv);
+              }
+            }
+            for (let i = 0; i < snapshot.length; i++) {
+              const item = snapshot[i];
+              if (item.once) {
+                const idx = list.indexOf(item);
+                if (idx >= 0) list.splice(idx, 1);
+              }
+              const cbRealm = getRealm(item.listener);
+              const savedEv = getWinEv(cbRealm);
+              setWinEv(cbRealm, evt);
+              try {
+                if (typeof item.listener === "function") {
+                  item.listener.call(contentWindow, evt);
+                } else if (item.listener && typeof item.listener.handleEvent === "function") {
+                  item.listener.handleEvent(evt);
+                }
+              } catch (e) {
+                reportFrameErr(e, item.listener);
+              } finally {
+                setWinEv(cbRealm, savedEv);
               }
             }
           } finally {
@@ -77502,7 +77556,8 @@
                 lowCol.indexOf("var(") === -1 && lowCol.indexOf("env(") === -1 &&
                 lowCol.indexOf("currentcolor") === -1 && lowCol.indexOf("from ") === -1 &&
                 lowCol.indexOf("color-mix(") === -1 && lowCol.indexOf("contrast-color(") === -1 &&
-                lowCol.indexOf("light-dark(") === -1 && lowCol.indexOf("none") === -1) {
+                lowCol.indexOf("light-dark(") === -1 && lowCol.indexOf("none") === -1 &&
+                lowCol.indexOf("sign(") === -1) {
               const normCol = globalThis.__capsurf_normalizeCssColor(cleanCol);
               if (typeof normCol === "string" && (/^(?:rgba?|color|lab|lch|oklab|oklch)\(/i.test(normCol))) {
                 return normCol;

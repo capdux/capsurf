@@ -9490,3 +9490,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1206]** `/css/CSS2/normal-flow/` **13/16 (+1 文件 / +3 子测至 23/26)** + 3 个新池摸底：
   - `src/js/dom_binding.cp` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`js_document_element_from_point` 增加非定位浮动元素命中层级优先（`block-in-inline-hittest-float-002.html` 通过）及 `color` `sign()` 延迟求值准备（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`536e70f6`）：`/css/printing/`（18 全量）**9/18 (9/18)**、`/html/infrastructure/`（22 全量）**9/22 (41/85)**、`/html/webappapis/scripting/`（21 全量）**10/21 (33/50)**。
+
+- **[2026-12-05 Phase 1207]** `color-computed-{color-function,lab}` **100%** + `/html/webappapis/scripting/` **11/21 (+1/+3)** + `/html/infrastructure/` **10/22 (+1/+2)** + 3 个新池摸底（含第 87 个全绿目录）：
+  - `src/js/shim/{window,element/html-classes,events/event,events/dispatch}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`tryNativeComputedProp` `sign(` 绕行（`color-computed-color-function` **468/468**、`color-computed-lab` **120/120** 全绿）、`HTMLImageElement.crossOrigin` + ASCII 小写、`MessageEvent` `ports` 序列校验、`iframe` `dispatchEvent` `error` 处理器顺序及 `self.reportError`（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`d5443bbc`）：`/html/dom/render-blocking/`（13 全量）**13/13 (17/17, 100%, 第 87 个全绿目录)**、`/html/semantics/tabular-data/`（11 全量）**8/11 (35/38)**、`/html/semantics/grouping-content/`（27 全量）**19/27 (52/60)**。

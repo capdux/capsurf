@@ -984,7 +984,7 @@ function internalDispatch(target, event, trusted) {
           setWindowEvent(fnRealm, _entryInShadow ? undefined : event);
           try {
             let ret;
-            if (propName === "onerror" && (entry === global || (typeof window !== "undefined" && entry === window)) && typeof ErrorEvent === "function" && event instanceof ErrorEvent) {
+            if (propName === "onerror" && (entry === global || (typeof window !== "undefined" && entry === window) || (entry && typeof entry === "object" && entry.window === entry)) && typeof ErrorEvent === "function" && event instanceof ErrorEvent) {
               ret = fn.call(entry, event.message, event.filename, event.lineno, event.colno, event.error);
               if (ret === true) {
                 event.preventDefault();
@@ -1248,3 +1248,33 @@ markNative(EventTarget, "EventTarget");
 markNative(EventTarget.prototype.addEventListener, "addEventListener");
 markNative(EventTarget.prototype.removeEventListener, "removeEventListener");
 markNative(EventTarget.prototype.dispatchEvent, "dispatchEvent");
+
+let _inReportError = false;
+function reportError(err) {
+  if (arguments.length < 1) {
+    throw new TypeError("Failed to execute 'reportError': 1 argument required, but only 0 present.");
+  }
+  if (_inReportError) return;
+  _inReportError = true;
+  try {
+    const target = (typeof window !== "undefined" && window) ? window : globalThis;
+    if (target && typeof target.dispatchEvent === "function" && typeof ErrorEvent === "function") {
+      const msg = (err && typeof err === "object" && err.message !== undefined) ? String(err.message) : String(err);
+      const evt = new ErrorEvent("error", {
+        message: msg,
+        filename: (err && typeof err === "object" && err.fileName) ? String(err.fileName) : "",
+        lineno: (err && typeof err === "object" && typeof err.lineNumber === "number") ? err.lineNumber : 0,
+        colno: (err && typeof err === "object" && typeof err.columnNumber === "number") ? err.columnNumber : 0,
+        error: err,
+        cancelable: true,
+      });
+      target.dispatchEvent(evt);
+    }
+  } finally {
+    _inReportError = false;
+  }
+}
+markNative(reportError, "reportError");
+global.reportError = reportError;
+if (typeof globalThis !== "undefined") globalThis.reportError = reportError;
+if (typeof window !== "undefined" && window) window.reportError = reportError;

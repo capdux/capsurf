@@ -5892,3 +5892,7 @@
 ## [Phase 1206] CSS2/normal-flow 13/16 (+1/+3) + 3 池摸底
 - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `elementFromPoint` 浮动元素命中层级优先与 `color` `sign()` 绕行。
 - `test/stats.md`: 更新 `CSS2/normal-flow/` (**13/16, 23/26**)，登记 `printing/` (**9/18**)、`html/infrastructure/` (**9/22**)、`html/webappapis/scripting/` (**10/21**)。
+
+## [Phase 1207] color-computed-{color-function,lab} 100% + html/render-blocking (#87) + scripting/infra 提分
+- `src/js/shim/{window,element/html-classes,events/event,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `color` `sign()` 绕行、`HTMLImageElement.crossOrigin`、`MessageEvent` `ports` 校验、`iframe` `onerror` 顺序与 `reportError`。
+- `test/stats.md`: 新增 `/html/dom/render-blocking/` (**13/13, #87**) 至 §0.1 全绿，更新 `css-color/parsing/` (**29/43**)、`html/infrastructure/` (**10/22**)、`html/webappapis/scripting/` (**11/21**)，登记 `tabular-data/` (**8/11**)、`grouping-content/` (**19/27**)。

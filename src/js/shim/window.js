@@ -17563,7 +17563,8 @@ function installWindow(global) {
               lowCol.indexOf("var(") === -1 && lowCol.indexOf("env(") === -1 &&
               lowCol.indexOf("currentcolor") === -1 && lowCol.indexOf("from ") === -1 &&
               lowCol.indexOf("color-mix(") === -1 && lowCol.indexOf("contrast-color(") === -1 &&
-              lowCol.indexOf("light-dark(") === -1 && lowCol.indexOf("none") === -1) {
+              lowCol.indexOf("light-dark(") === -1 && lowCol.indexOf("none") === -1 &&
+              lowCol.indexOf("sign(") === -1) {
             const normCol = globalThis.__capsurf_normalizeCssColor(cleanCol);
             if (typeof normCol === "string" && (/^(?:rgba?|color|lab|lch|oklab|oklch)\(/i.test(normCol))) {
               return normCol;

@@ -815,6 +815,14 @@ markNative(InputEvent.prototype.getTargetRanges, "getTargetRanges");
 // -------------------------------------------------------------
 // MessageEvent
 // -------------------------------------------------------------
+function normalizeMessageEventPorts(ports) {
+  if (ports === undefined) return Object.freeze([]);
+  if (ports === null || typeof ports !== "object" || typeof ports[Symbol.iterator] !== "function") {
+    throw new TypeError("Failed to convert value to 'sequence<MessagePort>'.");
+  }
+  return Object.freeze(Array.from(ports));
+}
+
 function MessageEvent(type, options) {
   Event.call(this, type, options);
   const opts = (options !== null && typeof options === "object") ? options : {};
@@ -823,7 +831,7 @@ function MessageEvent(type, options) {
     origin: opts.origin !== undefined ? String(opts.origin) : "",
     lastEventId: opts.lastEventId !== undefined ? String(opts.lastEventId) : "",
     source: opts.source !== undefined ? opts.source : null,
-    ports: Array.isArray(opts.ports) ? Object.freeze(opts.ports.slice()) : Object.freeze([]),
+    ports: normalizeMessageEventPorts(opts.ports),
   });
 }
 MessageEvent.prototype = Object.create(Event.prototype);
@@ -854,7 +862,7 @@ MessageEvent.prototype.initMessageEvent = function (
     s.origin = origin !== undefined ? String(origin) : "";
     s.lastEventId = lastEventId !== undefined ? String(lastEventId) : "";
     s.source = source ?? null;
-    s.ports = Array.isArray(ports) ? Object.freeze(ports.slice()) : Object.freeze([]);
+    s.ports = normalizeMessageEventPorts(ports);
   }
 };
 markNative(MessageEvent.prototype.initMessageEvent, "initMessageEvent");

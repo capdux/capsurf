@@ -95,6 +95,7 @@
 | `/css/css-viewport/zoom/parsing/` | **3/3 (40/40)** | Phase 1202 |
 | `/css/css-display/parsing/` | **5/5 (291/291)** | Phase 1203 |
 | `/css/CSS2/floats/` | **13/13 (15/15)** | Phase 1204 |
+| `/html/dom/render-blocking/` | **13/13 (17/17)** | Phase 1207 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -208,13 +209,15 @@
 | `/css/css-borders/corner-shape/` (52 全量) | **5/52 (118/442, 9.6%)** | Phase 1203 摸底；`corner-shape` 解析/计算样式及渲染 |
 | `/dom/observable/` (23 全量) | **0/23 (0/235, 0.0%)** | Phase 1203 摸底；`Observable` 与 `EventTarget.prototype.when` 未实现 |
 | `/css/css-values/calc-size/` (32 全量) | **2/32 (206/900, 6.3%)** | Phase 1204 摸底；`calc-size()` 与 `interpolate-size` 插值及 `flex-basis` 解析 |
-| `/css/css-color/parsing/` (43 全量) | **27/43 (9,653/10,834, 62.8%)** | Phase 1205 修复 `evalSpecCalc` 数值/NaN 回落（`color-computed-color-function` **446/468**、`color-computed-lab` **104/120**）与 `none` 颜色分量绕行；余 `sign()`/`alpha(from)`/`color-layers` |
+| `/css/css-color/parsing/` (43 全量) | **29/43 (9,711+/10,834, 67.4%)** | Phase 1207 修复 `tryNativeComputedProp` `sign(` 绕行（`color-computed-color-function` **468/468**、`color-computed-lab` **120/120** 全绿）；余 `alpha(from)`/`color-layers`/`hsl(none)` 等 |
 | `/css/CSS2/normal-flow/` (16 全量) | **13/16 (23/26, 81.3%)** | Phase 1206 修复 `js_document_element_from_point` 浮动元素层级优先（`block-in-inline-hittest-float-002` 通过）；余包含块 `%` padding 与 `block-in-inline-hittest-001` |
 | `/html/semantics/text-level-semantics/` (23 全量) | **8/23 (17/32, 34.8%)** | Phase 1205 摸底；`<bdi>` / `unicode-bidi: isolate` 双向隔离渲染 |
 | `/html/syntax/parsing/` (12 全量) | **2/12 (49/2,283, 16.7%)** | Phase 1205 摸底；`html5lib_url` `dataset`、SVG 驼峰标签与命名字符实体 |
 | `/css/printing/` (18 全量) | **9/18 (9/18, 50.0%)** | Phase 1206 摸底；打印动画与背景图 reftest |
-| `/html/infrastructure/` (22 全量) | **9/22 (41/85, 40.9%)** | Phase 1206 摸底；`.sub.html` 服务端模板、`crossOrigin` 与孤立代理字符 |
-| `/html/webappapis/scripting/` (21 全量) | **10/21 (33/50, 47.6%)** | Phase 1206 摸底；`Atomics.waitAsync`、`reportError` 与事件处理器重绘 |
+| `/html/infrastructure/` (22 全量) | **10/22 (43/85, 45.5%)** | Phase 1207 补齐 `HTMLImageElement.crossOrigin` 与 ASCII 小写（+1/+2）；余 `.sub.html` 服务端模板与孤立代理字符 |
+| `/html/webappapis/scripting/` (21 全量) | **11/21 (36/50, 52.4%)** | Phase 1207 修复 `iframe` `dispatchEvent` `onerror` 顺序、`MessageEvent` `ports` 序列校验与 `reportError`（+1/+3）；余 `Atomics.waitAsync` 等 |
+| `/html/semantics/tabular-data/` (11 全量) | **8/11 (35/38, 72.7%)** | Phase 1207 摸底；`insertRow`/`insertCell` 方法缺失 |
+| `/html/semantics/grouping-content/` (27 全量) | **19/27 (52/60, 70.4%)** | Phase 1207 摸底；`<li>`/`<pre>` reftest 与 `HTMLDListElement` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

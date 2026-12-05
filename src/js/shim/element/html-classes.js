@@ -1253,7 +1253,7 @@ function installHtmlClasses(global) {
     get: function () {
       const v = this.getAttribute("crossorigin");
       if (v === null) return null;
-      const lower = String(v).toLowerCase();
+      const lower = String(v).replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
       return lower === "use-credentials" ? "use-credentials" : "anonymous";
     },
     set: function (v) {
@@ -1721,6 +1721,22 @@ function installHtmlClasses(global) {
   HTMLImageElement.prototype.constructor = HTMLImageElement;
   Object.defineProperty(HTMLImageElement.prototype, Symbol.toStringTag, {
     value: "HTMLImageElement",
+    configurable: true,
+  });
+  Object.defineProperty(HTMLImageElement.prototype, "crossOrigin", {
+    get: function () {
+      const v = this.getAttribute("crossorigin");
+      if (v === null) return null;
+      const lower = String(v).replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
+      return lower === "use-credentials" ? "use-credentials" : "anonymous";
+    },
+    set: function (v) {
+      if (v === null || v === undefined) {
+        this.removeAttribute("crossorigin");
+      } else {
+        this.setAttribute("crossorigin", String(v));
+      }
+    },
     configurable: true,
   });
 
@@ -3852,27 +3868,6 @@ function installHtmlClasses(global) {
         const stack = global.__capsurf_active_window_stack;
         if (Array.isArray(stack)) stack.push(contentWindow);
         try {
-          for (let i = 0; i < snapshot.length; i++) {
-            const item = snapshot[i];
-            if (item.once) {
-              const idx = list.indexOf(item);
-              if (idx >= 0) list.splice(idx, 1);
-            }
-            const cbRealm = getRealm(item.listener);
-            const savedEv = getWinEv(cbRealm);
-            setWinEv(cbRealm, evt);
-            try {
-              if (typeof item.listener === "function") {
-                item.listener.call(contentWindow, evt);
-              } else if (item.listener && typeof item.listener.handleEvent === "function") {
-                item.listener.handleEvent(evt);
-              }
-            } catch (e) {
-              reportFrameErr(e, item.listener);
-            } finally {
-              setWinEv(cbRealm, savedEv);
-            }
-          }
           const onFn = contentWindow["on" + evType];
           if (typeof onFn === "function") {
             const fnRealm = getRealm(onFn);
@@ -3880,7 +3875,7 @@ function installHtmlClasses(global) {
             setWinEv(fnRealm, evt);
             try {
               let ret;
-              if (evType === "onerror" && typeof ErrorEvent === "function" && evt instanceof ErrorEvent) {
+              if (evType === "error" && typeof ErrorEvent === "function" && evt instanceof ErrorEvent) {
                 ret = onFn.call(contentWindow, evt.message, evt.filename, evt.lineno, evt.colno, evt.error);
                 if (ret === true && typeof evt.preventDefault === "function") evt.preventDefault();
               } else {
@@ -3902,6 +3897,27 @@ function installHtmlClasses(global) {
               reportFrameErr(e, onFn);
             } finally {
               setWinEv(fnRealm, savedFnEv);
+            }
+          }
+          for (let i = 0; i < snapshot.length; i++) {
+            const item = snapshot[i];
+            if (item.once) {
+              const idx = list.indexOf(item);
+              if (idx >= 0) list.splice(idx, 1);
+            }
+            const cbRealm = getRealm(item.listener);
+            const savedEv = getWinEv(cbRealm);
+            setWinEv(cbRealm, evt);
+            try {
+              if (typeof item.listener === "function") {
+                item.listener.call(contentWindow, evt);
+              } else if (item.listener && typeof item.listener.handleEvent === "function") {
+                item.listener.handleEvent(evt);
+              }
+            } catch (e) {
+              reportFrameErr(e, item.listener);
+            } finally {
+              setWinEv(cbRealm, savedEv);
             }
           }
         } finally {
