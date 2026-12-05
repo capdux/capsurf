@@ -852,6 +852,29 @@ Object.defineProperty(Request.prototype, "body", {
     const rawBody = this._body;
     this._bodyStream = new ReadableStream({
       start: function (controller) {
+        if (rawBody instanceof Uint8Array) {
+          if (rawBody.byteLength > 0) controller.enqueue(rawBody);
+          controller.close();
+          return;
+        }
+        if (rawBody instanceof ArrayBuffer) {
+          const u8 = new Uint8Array(rawBody);
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+          return;
+        }
+        if (ArrayBuffer.isView(rawBody)) {
+          const u8 = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+          return;
+        }
+        if (typeof rawBody === "string") {
+          const u8 = stringToUtf8(rawBody);
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+          return;
+        }
         readBodyAsUint8Array(rawBody).then(function (u8) {
           if (u8.byteLength > 0) controller.enqueue(u8);
           controller.close();
@@ -975,7 +998,9 @@ function validateResponseStatusText(st) {
 function serializeFormDataBody(fd) {
   const boundary = "----CapSurfFormBoundary" + Math.random().toString(36).slice(2);
   let out = "";
+  let count = 0;
   fd.forEach(function (val, key) {
+    count++;
     out += "--" + boundary + "\r\n";
     if (typeof File === "function" && val instanceof File) {
       out += 'Content-Disposition: form-data; name="' + String(key) + '"; filename="' + String(val.name || "blob") + '"\r\n';
@@ -990,6 +1015,9 @@ function serializeFormDataBody(fd) {
       out += String(val) + "\r\n";
     }
   });
+  if (count === 0) {
+    return { body: "", contentType: "multipart/form-data; boundary=" + boundary };
+  }
   out += "--" + boundary + "--\r\n";
   return { body: out, contentType: "multipart/form-data; boundary=" + boundary };
 }
@@ -1224,6 +1252,29 @@ Object.defineProperty(Response.prototype, "body", {
     const rawBody = this._body;
     this._bodyStream = new ReadableStream({
       start: function (controller) {
+        if (rawBody instanceof Uint8Array) {
+          if (rawBody.byteLength > 0) controller.enqueue(rawBody);
+          controller.close();
+          return;
+        }
+        if (rawBody instanceof ArrayBuffer) {
+          const u8 = new Uint8Array(rawBody);
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+          return;
+        }
+        if (ArrayBuffer.isView(rawBody)) {
+          const u8 = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+          return;
+        }
+        if (typeof rawBody === "string") {
+          const u8 = stringToUtf8(rawBody);
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+          return;
+        }
         readBodyAsUint8Array(rawBody).then(function (u8) {
           if (u8.byteLength > 0) controller.enqueue(u8);
           controller.close();

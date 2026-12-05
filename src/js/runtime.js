@@ -46421,9 +46421,6 @@
     };
     WritableStream.prototype._startErroring = function (e) {
       if (this._state === "errored" || this._state === "closed" || this._state === "erroring") return;
-      if (this._controller && this._controller._abortController) {
-        try { this._controller._abortController.abort(e); } catch (_e) {}
-      }
       this._storedError = e;
       if (!this._inFlight && this._started) {
         this._finishErroring();
@@ -46433,9 +46430,6 @@
       this._ensureReadyRejected(e);
     };
     WritableStream.prototype._finishErroringWith = function (e) {
-      if (this._controller && this._controller._abortController) {
-        try { this._controller._abortController.abort(e); } catch (_e) {}
-      }
       this._storedError = e;
       this._finishErroring();
     };
@@ -46501,7 +46495,8 @@
       this._startErroring(e);
     };
     WritableStream.prototype._abortInternal = function (reason) {
-      if (this._state === "closed" || this._state === "errored") return Promise.resolve(undefined);
+      if (this._state === "closed") return Promise.resolve(undefined);
+      if (this._state === "errored") return Promise.reject(this._storedError);
       if (this._pendingAbortRequest) return this._pendingAbortRequest.deferred.promise;
       const wasErroring = this._state === "erroring";
       const err = wasErroring ? this._storedError : reason;
@@ -46550,13 +46545,23 @@
       configurable: true,
     });
     TransformStreamDefaultController.prototype.enqueue = function (chunk) {
-      this._ts._readableController.enqueue(chunk);
-      const ds = this._ts._readableController.desiredSize;
-      if (this._ts._backpressure === false && ds !== null && ds <= 0) {
-        this._ts._setBackpressure(true);
+      if (!(this instanceof TransformStreamDefaultController)) throw new TypeError("Illegal invocation");
+      try {
+        this._ts._readableController.enqueue(chunk);
+      } catch (e) {
+        this._ts._writableController.error(e);
+        this._ts._setBackpressure(false);
+        throw e;
+      }
+      if (this._ts.readable._state === "readable") {
+        const ds = this._ts._readableController.desiredSize;
+        if (this._ts._backpressure === false && ds !== null && ds <= 0) {
+          this._ts._setBackpressure(true);
+        }
       }
     };
     TransformStreamDefaultController.prototype.terminate = function () {
+      if (!(this instanceof TransformStreamDefaultController)) throw new TypeError("Illegal invocation");
       const r = this._ts.readable;
       if (r._state === "readable" && !r._closeRequested) {
         this._ts._readableController.close();
@@ -46566,6 +46571,7 @@
       this._ts._setBackpressure(false);
     };
     TransformStreamDefaultController.prototype.error = function (reason) {
+      if (!(this instanceof TransformStreamDefaultController)) throw new TypeError("Illegal invocation");
       this._ts._readableController.error(reason);
       this._ts._writableController.error(reason);
       this._ts._setBackpressure(false);
@@ -46618,8 +46624,23 @@
         });
         self._backpressure = backpressure;
       };
+      this._cancelPromise = null;
       let startResolve;
       const startPromise = new Promise(function (res) { startResolve = res; });
+
+      const runCancelOnce = function (reason) {
+        if (self._cancelPromise) return self._cancelPromise;
+        if (typeof cancelFn === "function") {
+          try {
+            self._cancelPromise = Promise.resolve(cancelFn.call(transformer, reason));
+          } catch (e) {
+            self._cancelPromise = Promise.reject(e);
+          }
+        } else {
+          self._cancelPromise = Promise.resolve(undefined);
+        }
+        return self._cancelPromise;
+      };
 
       this.readable = new ReadableStream({
         start: function (c) {
@@ -46635,19 +46656,13 @@
           return Promise.resolve(undefined);
         },
         cancel: function (reason) {
-          if (typeof cancelFn === "function") {
-            return Promise.resolve().then(function () {
-              return cancelFn.call(transformer, reason);
-            }).then(function () {
-              self._writableController.error(reason);
-              self._setBackpressure(false);
-            }, function (e) {
-              self._controller.error(e);
-              throw e;
-            });
-          }
-          self._writableController.error(reason);
-          self._setBackpressure(false);
+          return runCancelOnce(reason).then(function () {
+            self._writableController.error(reason);
+            self._setBackpressure(false);
+          }, function (e) {
+            self._controller.error(e);
+            throw e;
+          });
         },
       }, rStrat);
       if (this._readableController && this._readableController.desiredSize <= 0) {
@@ -46663,6 +46678,9 @@
         write: function (chunk) {
           return startPromise.then(function () {
             const doTransform = function () {
+              if (self.writable._state !== "writable" || self.readable._state !== "readable") {
+                return Promise.reject(self.writable._storedError);
+              }
               try {
                 if (typeof transformFn === "function") {
                   return Promise.resolve(transformFn.call(transformer, chunk, self._controller));
@@ -46702,19 +46720,13 @@
           });
         },
         abort: function (reason) {
-          if (typeof cancelFn === "function") {
-            return Promise.resolve().then(function () {
-              return cancelFn.call(transformer, reason);
-            }).then(function () {
-              self._readableController.error(reason);
-              self._setBackpressure(false);
-            }, function (e) {
-              self._controller.error(e);
-              throw e;
-            });
-          }
-          self._readableController.error(reason);
-          self._setBackpressure(false);
+          return runCancelOnce(reason).then(function () {
+            self._readableController.error(reason);
+            self._setBackpressure(false);
+          }, function (e) {
+            self._controller.error(e);
+            throw e;
+          });
         },
       }, wStrat);
 
@@ -47695,6 +47707,29 @@
       const rawBody = this._body;
       this._bodyStream = new ReadableStream({
         start: function (controller) {
+          if (rawBody instanceof Uint8Array) {
+            if (rawBody.byteLength > 0) controller.enqueue(rawBody);
+            controller.close();
+            return;
+          }
+          if (rawBody instanceof ArrayBuffer) {
+            const u8 = new Uint8Array(rawBody);
+            if (u8.byteLength > 0) controller.enqueue(u8);
+            controller.close();
+            return;
+          }
+          if (ArrayBuffer.isView(rawBody)) {
+            const u8 = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+            if (u8.byteLength > 0) controller.enqueue(u8);
+            controller.close();
+            return;
+          }
+          if (typeof rawBody === "string") {
+            const u8 = stringToUtf8(rawBody);
+            if (u8.byteLength > 0) controller.enqueue(u8);
+            controller.close();
+            return;
+          }
           readBodyAsUint8Array(rawBody).then(function (u8) {
             if (u8.byteLength > 0) controller.enqueue(u8);
             controller.close();
@@ -47818,7 +47853,9 @@
   function serializeFormDataBody(fd) {
     const boundary = "----CapSurfFormBoundary" + Math.random().toString(36).slice(2);
     let out = "";
+    let count = 0;
     fd.forEach(function (val, key) {
+      count++;
       out += "--" + boundary + "\r\n";
       if (typeof File === "function" && val instanceof File) {
         out += 'Content-Disposition: form-data; name="' + String(key) + '"; filename="' + String(val.name || "blob") + '"\r\n';
@@ -47833,6 +47870,9 @@
         out += String(val) + "\r\n";
       }
     });
+    if (count === 0) {
+      return { body: "", contentType: "multipart/form-data; boundary=" + boundary };
+    }
     out += "--" + boundary + "--\r\n";
     return { body: out, contentType: "multipart/form-data; boundary=" + boundary };
   }
@@ -48067,6 +48107,29 @@
       const rawBody = this._body;
       this._bodyStream = new ReadableStream({
         start: function (controller) {
+          if (rawBody instanceof Uint8Array) {
+            if (rawBody.byteLength > 0) controller.enqueue(rawBody);
+            controller.close();
+            return;
+          }
+          if (rawBody instanceof ArrayBuffer) {
+            const u8 = new Uint8Array(rawBody);
+            if (u8.byteLength > 0) controller.enqueue(u8);
+            controller.close();
+            return;
+          }
+          if (ArrayBuffer.isView(rawBody)) {
+            const u8 = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+            if (u8.byteLength > 0) controller.enqueue(u8);
+            controller.close();
+            return;
+          }
+          if (typeof rawBody === "string") {
+            const u8 = stringToUtf8(rawBody);
+            if (u8.byteLength > 0) controller.enqueue(u8);
+            controller.close();
+            return;
+          }
           readBodyAsUint8Array(rawBody).then(function (u8) {
             if (u8.byteLength > 0) controller.enqueue(u8);
             controller.close();

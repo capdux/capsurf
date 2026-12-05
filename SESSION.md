@@ -9601,3 +9601,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1234]** `/streams/writable-streams/` **14/15 (+1/+3 至 184/191)** + `/fetch/api/response/` **22/28 (+8/+60 至 203/234)** + 2 个新池摸底：
   - `src/js/shim/{streams,file}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`WritableStream` `_rejectCloseAndClosedIfNeeded` 延后至 `abortPromise` 后、无锁 `close()`、`ReadableStream._disturbed` 跟踪、`Response` `locked`/`_disturbed`/经 `this.body` 读取/`Uint8Array` 块校验与 `Response.prototype.formData`（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`a819347d`）：`/fetch/api/basic/`（31 全量）**4/31 (126/392)**、`/uievents/order-of-events/`（16 全量）**3/16 (2/15)**。
+
+- **[2026-12-05 Phase 1235]** `/streams/transform-streams/` **5/11 (+1/+11 至 113/133)** + `/fetch/api/response/` **23/28 (+1/+1 至 204/234)** + `/streams/writable-streams/` **185/191 (+1)** + 2 个新池摸底：
+  - `src/js/shim/{streams,file}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`WritableStream` 仅 `_abortInternal` 触发 `signal`、`TransformStream` `enqueue` 传染 `writable`/背压检查/`cancel`/`abort` 去重、`serializeFormDataBody` 空串与 `Response.body` 同步入队（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`d300ca35`）：`/WebCryptoAPI/generateKey/`（38 全量）**0/38 (1,242/9,087)**、`/fetch/http-cache/`（12 全量）**0/12 (0/136)**。

@@ -6004,3 +6004,7 @@
 ## [Phase 1234] writable-streams 14/15 (+1/+3) + fetch/api/response 22/28 (+8/+60) + 2 新池摸底
 - `src/js/shim/{streams,file}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `WritableStream` `_rejectCloseAndClosedIfNeeded`/无锁 `close()`、`ReadableStream._disturbed`、`Response` `bodyUsed`/`Uint8Array` 块校验与 `formData()`。
 - `test/stats.md`: 更新 `streams/writable-streams/` (**14/15, 184/191**)、`fetch/api/response/` (**22/28, 203/234**)，登记 `fetch/api/basic/` (**4/31**)、`uievents/order-of-events/` (**3/16**)。
+
+## [Phase 1235] transform-streams 5/11 (+1/+11) + fetch/api/response 23/28 (+1/+1) + 2 新池摸底
+- `src/js/shim/{streams,file}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `WritableStream` 仅 `abort()` 触发 `signal`、`TransformStream` `enqueue` 传染/背压/去重、`serializeFormDataBody` 空串与 `Response.body` 同步入队。
+- `test/stats.md`: 更新 `transform-streams/` (**5/11, 113/133**)、`writable-streams/` (**14/15, 185/191**)、`fetch/api/response/` (**23/28, 204/234**)，登记 `WebCryptoAPI/generateKey/` (**0/38**)、`fetch/http-cache/` (**0/12**)。
