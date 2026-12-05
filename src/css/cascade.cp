@@ -488,8 +488,19 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
     const node = &doc.nodes.items[@as(usize, node_id)];
     const style = &styles[@as(usize, node_id)];
     if (node.parent == NULL_NODE || @as(usize, node.parent) >= doc.nodes.items.len) return "";
+    let owner_id: NodeId = NULL_NODE;
+    let cur_anc: NodeId = node.parent;
+    let anc_steps: usize = 0;
+    while (cur_anc != NULL_NODE && @as(usize, cur_anc) < doc.nodes.items.len && anc_steps < 32) : (anc_steps += 1) {
+        const an = &doc.nodes.items[@as(usize, cur_anc)];
+        if (an.hasTag("ol") || an.hasTag("ul") || an.hasTag("menu")) {
+            owner_id = cur_anc;
+            break;
+        }
+        cur_anc = an.parent;
+    }
     const pnode = &doc.nodes.items[@as(usize, node.parent)];
-    const is_ol_ul = pnode.hasTag("ol") || pnode.hasTag("ul");
+    const is_ol_ul = owner_id != NULL_NODE;
     if (!is_ol_ul && !style.display.isListItem()) return "";
     if (style.has_marker_content_none) return "";
     if (style.has_list_style_string) {
@@ -498,7 +509,9 @@ pub fn formatListMarker(doc: *const Document, styles: []const ComputedStyle, nod
     const p_lt = if (@as(usize, node.parent) < styles.len) styles[@as(usize, node.parent)].list_style_type else ListStyleType.Decimal;
     const eff_lt = if (style.list_style_type != ListStyleType.Decimal) style.list_style_type else p_lt;
     if (eff_lt == ListStyleType.None) return "";
-    if (pnode.hasTag("ul") && style.list_style_type == ListStyleType.Decimal && p_lt == ListStyleType.Decimal) {
+    const owner_is_ul = if (owner_id != NULL_NODE) (doc.nodes.items[@as(usize, owner_id)].hasTag("ul") || doc.nodes.items[@as(usize, owner_id)].hasTag("menu")) else false;
+    const has_explicit_lt = style.weights[PROP_LIST_STYLE_TYPE] != 0;
+    if (owner_is_ul && !has_explicit_lt && p_lt == ListStyleType.Decimal) {
         if (style.has_custom_counter_prefix || style.has_custom_counter_suffix) {
             let ul_pos: usize = 0;
             if (style.has_custom_counter_prefix) {
@@ -11770,7 +11783,7 @@ pub struct Cascade {
                     stack.pushResetScoped(cname, rval, op.reversed, scope_base);
                 }
             }
-            if (!reset_list_item && !st.has_counter_reset) {
+            if (!reset_list_item) {
                 if (node.hasTag("ol")) {
                     const is_rev = node.hasAttribute("reversed");
                     let init_val: i32 = 0;

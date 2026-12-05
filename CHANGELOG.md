@@ -6255,3 +6255,7 @@
 ## [Phase 1297] css-cascade/revert-rule-* 4/4 (14/14) + ic/ric + nested @supports
 - `src/css/cascade.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `inlineAttr` 识别 `revert-rule`、`ic`/`ric` 单位、`appendNestedStyleConditionals` 跳过前置声明。
 - `test/stats.md`: 更新 `/css/css-cascade/` (**52/71**)。
+
+## [Phase 1298] html/semantics/grouping-content 24/27 (+4) + utf-8?include=scheme
+- `src/css/cascade.cp`, `src/layout/box_builder.cp`, `src/render/painter.cp`, `src/js/shim/element/html-classes.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 列表祖先查找与计数器透传、`<pre>` `\n` 换行绘制、`HTMLQuoteElement.cite` URL 解析、`pipe=sub` `{{GET[k]}}`。
+- `test/stats.md`: 更新 `/html/semantics/grouping-content/` (**24/27, 57/60**) 与 `/html/infrastructure/` (**14/22**)。

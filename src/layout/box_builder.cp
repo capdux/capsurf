@@ -1335,16 +1335,18 @@ struct BoxBuilderCtx {
             children.append(_.allocator, gen_id)?;
         }
 
-        // Determine list counter for children: list containers (`<ol>`, `<ul>`, `<menu>`) start a fresh counter.
-        let local_list_counter = ListCounter{ value: 0 };
+        // Determine list counter for children: only list containers (`<ol>`, `<ul>`, `<menu>`) start a fresh counter.
         if (isListContainerTag(node_data.tag_name)) {
+            let local_list_counter = ListCounter{ value: 0 };
             if (start_str := node_data.getAttribute("start")) {
                 if (start_val := bb_parseIntAttr(start_str)) {
                     local_list_counter.value = start_val - 1;
                 }
             }
+            _.collectChildBoxes(dom_node, cv, &local_list_counter, depth, &children)?;
+        } else {
+            _.collectChildBoxes(dom_node, cv, list_counter, depth, &children)?;
         }
-        _.collectChildBoxes(dom_node, cv, &local_list_counter, depth, &children)?;
 
         // 5. Normalize and attach children according to container formatting context.
         _.attachAndNormalizeChildren(

@@ -3280,6 +3280,27 @@ pub struct WptNativeRunner {
                             sub_ext_code = subst;
                             code_to_eval = subst;
                         }
+                        if (q_idx := std.mem.indexOfScalar(u8, src_trimmed, '?')) {
+                            const query = src_trimmed[q_idx + 1 ..];
+                            let q_it = std.mem.splitScalar(u8, query, '&');
+                            while (pair := q_it.next()) {
+                                if (eq_idx := std.mem.indexOfScalar(u8, pair, '=')) {
+                                    const qk = pair[0..eq_idx];
+                                    const qv = pair[eq_idx + 1 ..];
+                                    let pat_buf: [128]u8 = [0; 128];
+                                    if (qk.len + 9 <= pat_buf.len) {
+                                        const pat = std.fmt.bufPrint(&pat_buf, "{{{{GET[{s}]}}}}", .{qk}) catch "";
+                                        if (pat.len > 0 && std.mem.indexOf(u8, code_to_eval, pat) != null) {
+                                            if (rep := std.mem.replaceOwned(u8, allocator, code_to_eval, pat, qv) catch null) {
+                                                if (old := sub_ext_code) allocator.free(old);
+                                                sub_ext_code = rep;
+                                                code_to_eval = rep;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     rel_src_path = wptResolveRelPath(allocator, name, src_trimmed) catch null;
                 }

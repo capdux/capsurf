@@ -5777,7 +5777,25 @@ function installHtmlClasses(global) {
   defStrAttr("HTMLOListElement", "type", "type");
   defIntAttr("HTMLLIElement", "value", "value", 0);
   defStrAttr("HTMLTimeElement", "dateTime", "datetime");
-  defStrAttr("HTMLQuoteElement", "cite", "cite");
+  if (global.HTMLQuoteElement && global.HTMLQuoteElement.prototype) {
+    Object.defineProperty(global.HTMLQuoteElement.prototype, "cite", {
+      get: function () {
+        const raw = this.getAttribute("cite");
+        if (raw === null) return "";
+        const base = (this.ownerDocument && this.ownerDocument.baseURI) ||
+          (typeof document !== "undefined" && document && document.baseURI) ||
+          (global.location && global.location.href) || "";
+        try {
+          return base ? new URL(raw, base).href : raw;
+        } catch (_) {
+          return raw;
+        }
+      },
+      set: function (v) { this.setAttribute("cite", String(v)); },
+      configurable: true,
+      enumerable: true,
+    });
+  }
   defStrAttr("HTMLParamElement", "name", "name");
   defStrAttr("HTMLParamElement", "value", "value");
   defStrAttr("HTMLMarqueeElement", "behavior", "behavior");

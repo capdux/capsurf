@@ -4442,7 +4442,30 @@ fn countUtf8Cols(s: []const u8): usize {
                         }
                     }
                     if (!painted_grad_text && txt_color.a > 0) {
-                        if (fsz >= 14.0) {
+                        let pre_newlines = false;
+                        let pre_lh: f32 = scaled_h;
+                        if (parent_id != NULL_NODE && @as(usize, parent_id) < styles.len) {
+                            const ps_pre = &styles[@as(usize, parent_id)];
+                            if (ps_pre.white_space.preservesNewlines() && std.mem.indexOfScalar(u8, trimmed, '\n') != null) {
+                                pre_newlines = true;
+                                pre_lh = ps_pre.resolvedLineHeight();
+                            }
+                        }
+                        if (pre_newlines) {
+                            let line_it = std.mem.splitScalar(u8, trimmed, '\n');
+                            let line_y: f32 = draw_y;
+                            while (line_part := line_it.next()) {
+                                const lp = std.mem.trimEnd(u8, line_part, "\r");
+                                if (lp.len > 0) {
+                                    if (fsz >= 14.0) {
+                                        canvas.drawScaledTextClipped(text_x, line_y, lp, scaled_h, txt_color, active_clip);
+                                    } else {
+                                        canvas.drawTextClipped(r.x + 1.0, line_y, lp, txt_color, active_clip);
+                                    }
+                                }
+                                line_y += pre_lh;
+                            }
+                        } else if (fsz >= 14.0) {
                             canvas.drawScaledTextClipped(text_x, draw_y, trimmed, scaled_h, txt_color, active_clip);
                         } else {
                             canvas.drawTextClipped(r.x + 1.0, r.y + 2.0, trimmed, txt_color, active_clip);

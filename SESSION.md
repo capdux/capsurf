@@ -9814,3 +9814,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1297]** **`css/css-cascade/revert-rule-*` 4/4 全绿 (14/14)** + **`cascade.cp` `ic`/`ric` 与嵌套 `@supports` 跳过前置声明**：
   - `src/css/cascade.cp` + `src/js/shim/cssom.js` + `src/js/runtime{,_source.cp}`：`cssom.js` `resolveWithCascadeIfNeeded` 在 `inlineAttr` 中识别 `revert-rule`（`revert-rule-basic.html` 全绿）、`cascade.cp` `LengthPercentageOrAuto.parse` 新增 `ic`/`ric` 单位、`appendNestedStyleConditionals` 跳过前置声明（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1298]** **`/html/semantics/grouping-content/` 20/27 -> 24/27 (57/60)** + **`query-encoding/utf-8?include=scheme` 全绿**：
+  - `src/css/cascade.cp` + `src/layout/box_builder.cp` + `src/render/painter.cp` + `src/js/shim/element/html-classes.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：`formatListMarker` 沿祖先查找列表容器并尊重显式 `list-style-type`、`box_builder` 非列表容器透传 `list_counter`、`painter.cp` `<pre>` 按 `\n` 换行绘制、`HTMLQuoteElement.cite` 解析为绝对 URL、`wpt_native_runner` `pipe=sub` 替换 `{{GET[k]}}`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。

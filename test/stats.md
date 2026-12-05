@@ -301,9 +301,9 @@
 | `/html/semantics/text-level-semantics/` (23 全量) | **8/23 (17/32, 34.8%)** | Phase 1205 摸底；`<bdi>` / `unicode-bidi: isolate` 双向隔离渲染 |
 | `/html/syntax/parsing/` (12 全量) | **5/12 (69/2,517, 41.7%)** | Phase 1289 修复 `js_element_get_tag_name` 对 `<foreignObject>` 自身提前 break（`foreign-01.html` **37/37** 全绿）；余 `altGlyph` 1/2、实体与片段 |
 | `/css/printing/` (18 全量) | **9/18 (9/18, 50.0%)** | Phase 1206 摸底；打印动画与背景图 reftest |
-| `/html/infrastructure/` (22 全量) | **10/22 (43/85, 45.5%)** | Phase 1207 补齐 `HTMLImageElement.crossOrigin` 与 ASCII 小写（+1/+2）；余 `.sub.html` 服务端模板与孤立代理字符 |
+| `/html/infrastructure/` (22 全量) | **14/22 (59+/85, 63.6%)** | Phase 1298 补齐 `HTMLQuoteElement.cite` URL 解析与 `pipe=sub` `?encoding=` 参数替换（`utf-8?include=scheme` 通过） |
 | `/html/webappapis/scripting/` (21 全量) | **12/21 (39/50, 57.1%)** | Phase 1283 `initMessageEvent.length === 1`（**+1 子测**）；余 `reporterror`、`Atomics.waitAsync` 等 |
-| `/html/semantics/grouping-content/` (27 全量) | **20/27 (53/60, 74.1%)** | Phase 1208 补齐 `HTMLDListElement`（`grouping-dl` 通过）；余 `<li>`/`<pre>` reftest |
+| `/html/semantics/grouping-content/` (27 全量) | **24/27 (57/60, 88.9%)** | Phase 1298 修复 `cascade.cp` 祖先列表查找与 `box_builder.cp` 非列表容器透传计数器及 `painter.cp` `<pre>` 换行（`list-owner-ul/ol`、`not-being-rendered`、`reversed-1d`、`pre-reftest-001` 通过） |
 | `/css/CSS2/bidi-text/` (48 全量) | **6/48 (6/48, 12.5%)** | Phase 1208 摸底；`bidi-box-model-*.xht` reftest |
 | `/html/browsers/` (35 全量) | **24/35 (35/53, 68.6%)** | Phase 1210 修复 `popstate` `PopStateEvent`/`_isTrusted`、`window.length` 与 `contentWindow` getter（+1/+7）；余 `<object>`/`window.open` 子上下文 |
 | `/css/CSS2/abspos/` (10 全量) | **8/10 (8/10, 80.0%)** | Phase 1209 摸底；`static-inside-float-inside-inline` 与 `static-inside-table-cell` reftest |
