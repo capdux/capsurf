@@ -5960,3 +5960,7 @@
 ## [Phase 1223] FileAPI/blob 10/11 (+3/+23) + label 82/84 + SVG `<html:link>`/`CDATA`
 - `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,element/forms/label}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `<html:link>` 前缀剥离与 `<![CDATA[...]]>` 处理、`Blob` 单趟序列/分离缓冲/`slice` 偶数舍入/`TextDecoder`、`collectLabelsArray` 任意根节点。
 - `test/stats.md`: 更新 `FileAPI/blob/` (**10/11, 258/259**)、`the-label-element/` (**6/7, 82/84**) 与 `svg/geometry/` (**5/22** 真实 reftest 实测)。
+
+## [Phase 1224] xhr/formdata (#99) 100% + label 83/84 + 3 新池摸底
+- `src/js/shim/{window,form-data,element/forms/label}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `MessagePort` `Symbol.toStringTag`、`FormData` 3 参 `Blob` 校验 / 跳过 `<output>`/`<object>`/`<datalist>` / `toUSVString`、`label.control` 断开树 `for`。
+- `test/stats.md`: 晋级 `/xhr/formdata/` (**13/13, 65/65, #99**) 至 §0.1 全绿，更新 `the-label-element/` (**6/7, 83/84**)，登记 `svg/coordinate-systems/` (**6/15**)、`uievents/mouse/` (**0/17**)、`encoding/streams/` (**6/14**)。

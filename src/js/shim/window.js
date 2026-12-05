@@ -4925,6 +4925,10 @@ function installWindow(global) {
   }
   MessagePort.prototype = Object.create(EventTarget.prototype);
   MessagePort.prototype.constructor = MessagePort;
+  Object.defineProperty(MessagePort.prototype, Symbol.toStringTag, {
+    value: "MessagePort",
+    configurable: true,
+  });
 
   Object.defineProperty(MessagePort.prototype, "onmessage", {
     get: function () {

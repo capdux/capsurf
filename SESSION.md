@@ -9557,3 +9557,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-05 Phase 1223]** `/FileAPI/blob/` **10/11 (+3 文件 / +23 子测至 258/259)** + `/html/semantics/forms/the-label-element/` **82/84 (+1)** + SVG `<html:link>`/`CDATA` 修复：
   - `src/eval/wpt_native_runner.cp` + `src/js/shim/{file,element/forms/label}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`parseWptReftestMeta` 剥离 XML 命名空间前缀识别 `<html:link>`、`wptCollectScriptCode` 剥离 `<![CDATA[...]]>`、`Blob` 单趟序列转换/分离缓冲/`slice` 偶数舍入/`TextDecoder`、`collectLabelsArray` 支持任意根节点（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-05 Phase 1224]** `/xhr/formdata/` **13/13 (65/65, 100%, 第 99 个全绿目录)** + `/html/semantics/forms/the-label-element/` **83/84 (+1)** + 3 个新池摸底：
+  - `src/js/shim/{window,form-data,element/forms/label}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`MessagePort.prototype[Symbol.toStringTag]`、`FormData` 3 参 `Blob` 校验 / 跳过 `<output>`/`<object>`/`<datalist>` 后代 / `toUSVString`、`HTMLLabelElement.control` 支持断开树 `for` 查找（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`136ce864` + `d5c3344a`）：`/svg/coordinate-systems/`（15 全量）**6/15 (6/15)**、`/uievents/mouse/`（17 全量）**0/17 (1/75)**、`/encoding/streams/`（14 全量）**6/14 (85/112)**。

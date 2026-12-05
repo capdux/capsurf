@@ -102,8 +102,33 @@ function installLabelElement(global) {
         const forId = this.getAttribute("for");
         if (!forId) return null;
         const root = typeof this.getRootNode === "function" ? this.getRootNode() : null;
-        if (!root || (root.nodeType !== 9 && root.nodeType !== 11)) return null;
-        const el = typeof root.getElementById === "function" ? root.getElementById(forId) : null;
+        if (!root) return null;
+        let el = typeof root.getElementById === "function" ? root.getElementById(forId) : null;
+        if (!el && typeof root.getElementById !== "function") {
+          function findById(node) {
+            if (!node) return null;
+            if (node.nodeType === 1) {
+              const nid = typeof node.getAttribute === "function" ? node.getAttribute("id") : node.id;
+              if (nid === forId) return node;
+            }
+            const kids = node.childNodes || node._children;
+            if (kids && kids.length > 0) {
+              for (let i = 0; i < kids.length; i++) {
+                const found = findById(kids[i]);
+                if (found) return found;
+              }
+            } else {
+              let c = node.firstChild;
+              while (c) {
+                const found = findById(c);
+                if (found) return found;
+                c = c.nextSibling;
+              }
+            }
+            return null;
+          }
+          el = findById(root);
+        }
         return (el && isLabelable(el)) ? el : null;
       }
       function findFirst(node) {

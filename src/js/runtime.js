@@ -45478,8 +45478,33 @@
           const forId = this.getAttribute("for");
           if (!forId) return null;
           const root = typeof this.getRootNode === "function" ? this.getRootNode() : null;
-          if (!root || (root.nodeType !== 9 && root.nodeType !== 11)) return null;
-          const el = typeof root.getElementById === "function" ? root.getElementById(forId) : null;
+          if (!root) return null;
+          let el = typeof root.getElementById === "function" ? root.getElementById(forId) : null;
+          if (!el && typeof root.getElementById !== "function") {
+            function findById(node) {
+              if (!node) return null;
+              if (node.nodeType === 1) {
+                const nid = typeof node.getAttribute === "function" ? node.getAttribute("id") : node.id;
+                if (nid === forId) return node;
+              }
+              const kids = node.childNodes || node._children;
+              if (kids && kids.length > 0) {
+                for (let i = 0; i < kids.length; i++) {
+                  const found = findById(kids[i]);
+                  if (found) return found;
+                }
+              } else {
+                let c = node.firstChild;
+                while (c) {
+                  const found = findById(c);
+                  if (found) return found;
+                  c = c.nextSibling;
+                }
+              }
+              return null;
+            }
+            el = findById(root);
+          }
           return (el && isLabelable(el)) ? el : null;
         }
         function findFirst(node) {
@@ -48731,7 +48756,17 @@
       for (let i = 0; i < controls.length; i++) {
         const c = controls[i];
         const tag = (c.tagName || "").toLowerCase();
-        if (tag === "fieldset") continue;
+        if (tag === "fieldset" || tag === "output" || tag === "object") continue;
+        let inDatalist = false;
+        let anc = c.parentNode;
+        while (anc) {
+          if (anc.nodeType === 1 && (anc.tagName || "").toLowerCase() === "datalist") {
+            inDatalist = true;
+            break;
+          }
+          anc = anc.parentNode;
+        }
+        if (inDatalist) continue;
         const type = (c.type || "").toLowerCase();
         if (isFormControlActuallyDisabled(c)) continue;
         const dirnameAttr = (typeof c.getAttribute === "function") ? c.getAttribute("dirname") : null;
@@ -48818,32 +48853,60 @@
     }
   }
 
+  function toUSVString(val) {
+    const s = String(val);
+    if (typeof s.toWellFormed === "function") return s.toWellFormed();
+    let out = "";
+    for (let i = 0; i < s.length; i++) {
+      const code = s.charCodeAt(i);
+      if (code >= 0xD800 && code <= 0xDBFF) {
+        if (i + 1 < s.length) {
+          const next = s.charCodeAt(i + 1);
+          if (next >= 0xDC00 && next <= 0xDFFF) {
+            out += s[i] + s[i + 1];
+            i++;
+            continue;
+          }
+        }
+        out += "\uFFFD";
+      } else if (code >= 0xDC00 && code <= 0xDFFF) {
+        out += "\uFFFD";
+      } else {
+        out += s[i];
+      }
+    }
+    return out;
+  }
+
   function normalizeFormDataValue(value, filename) {
     if (typeof File === "function" && value instanceof File) {
       if (filename !== undefined) {
-        return new File([value], String(filename), { type: value.type, lastModified: value.lastModified });
+        return new File([value], toUSVString(filename), { type: value.type, lastModified: value.lastModified });
       }
       return value;
     }
     if (typeof Blob === "function" && value instanceof Blob) {
-      const fname = filename !== undefined ? String(filename) : "blob";
+      const fname = filename !== undefined ? toUSVString(filename) : "blob";
       if (typeof File === "function") {
         return new File([value], fname, { type: value.type });
       }
       return value;
     }
-    return String(value);
+    return toUSVString(value);
   }
 
   FormData.prototype.append = function (name, value) {
+    if (arguments.length >= 3 && (typeof Blob !== "function" || !(value instanceof Blob))) {
+      throw new TypeError("Failed to execute 'append' on 'FormData': parameter 2 is not of type 'Blob'.");
+    }
     const entries = getFdEntries(this);
     const filename = arguments[2];
-    entries.push([String(name), normalizeFormDataValue(value, filename)]);
+    entries.push([toUSVString(name), normalizeFormDataValue(value, filename)]);
   };
 
   FormData.prototype.delete = function (name) {
     const entries = getFdEntries(this);
-    const n = String(name);
+    const n = toUSVString(name);
     const kept = entries.filter(function (entry) {
       return entry[0] !== n;
     });
@@ -48852,7 +48915,7 @@
 
   FormData.prototype.get = function (name) {
     const entries = getFdEntries(this);
-    const n = String(name);
+    const n = toUSVString(name);
     for (let i = 0; i < entries.length; i++) {
       if (entries[i][0] === n) {
         return entries[i][1];
@@ -48863,7 +48926,7 @@
 
   FormData.prototype.getAll = function (name) {
     const entries = getFdEntries(this);
-    const n = String(name);
+    const n = toUSVString(name);
     const res = [];
     for (let i = 0; i < entries.length; i++) {
       if (entries[i][0] === n) {
@@ -48875,7 +48938,7 @@
 
   FormData.prototype.has = function (name) {
     const entries = getFdEntries(this);
-    const n = String(name);
+    const n = toUSVString(name);
     for (let i = 0; i < entries.length; i++) {
       if (entries[i][0] === n) return true;
     }
@@ -48883,9 +48946,12 @@
   };
 
   FormData.prototype.set = function (name, value) {
+    if (arguments.length >= 3 && (typeof Blob !== "function" || !(value instanceof Blob))) {
+      throw new TypeError("Failed to execute 'set' on 'FormData': parameter 2 is not of type 'Blob'.");
+    }
     const entries = getFdEntries(this);
     const filename = arguments[2];
-    const n = String(name);
+    const n = toUSVString(name);
     const val = normalizeFormDataValue(value, filename);
     let found = false;
     const newEntries = [];
@@ -65185,6 +65251,10 @@
     }
     MessagePort.prototype = Object.create(EventTarget.prototype);
     MessagePort.prototype.constructor = MessagePort;
+    Object.defineProperty(MessagePort.prototype, Symbol.toStringTag, {
+      value: "MessagePort",
+      configurable: true,
+    });
 
     Object.defineProperty(MessagePort.prototype, "onmessage", {
       get: function () {
