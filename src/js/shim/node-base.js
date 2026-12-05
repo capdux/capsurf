@@ -1037,10 +1037,29 @@ Node.prototype.appendChild = function (child) {
   // Handle DocumentFragment
   if (child.nodeType === DOCUMENT_FRAGMENT_NODE) {
     const kids = Array.from(child.childNodes || child._children || []);
-    for (let i = 0; i < kids.length; i++) {
-      this.appendChild(kids[i]);
+    const willBeConn = Boolean(this.isConnected);
+    globalThis.__capsurf_deferPostInsertionDepth = (globalThis.__capsurf_deferPostInsertionDepth || 0) + 1;
+    try {
+      for (let i = 0; i < kids.length; i++) {
+        this.appendChild(kids[i]);
+      }
+      if (child._children) child._children.length = 0;
+    } finally {
+      globalThis.__capsurf_deferPostInsertionDepth--;
     }
-    if (child._children) child._children.length = 0;
+    if (globalThis.__capsurf_deferPostInsertionDepth === 0) {
+      for (let i = 0; i < kids.length; i++) {
+        const k = kids[i];
+        executeConnectedScripts(k);
+        if (willBeConn) notifyConnectedCustomElements(k);
+        if (k && k.nodeType === 1 && k.isConnected) {
+          const ctag = String(k.localName || k.tagName || "").toLowerCase();
+          if ((ctag === "iframe" || ctag === "frame") && typeof global !== "undefined" && typeof global.__capsurf_on_iframe_connected === "function") {
+            global.__capsurf_on_iframe_connected(k);
+          }
+        }
+      }
+    }
     return child;
   }
 
@@ -1079,9 +1098,11 @@ Node.prototype.appendChild = function (child) {
     if (wasConnected && (!willBeConnected || docChanged)) {
       notifyDisconnectedCustomElements(child);
     }
-    executeConnectedScripts(child);
-    if (willBeConnected && (!wasConnected || docChanged)) {
-      notifyConnectedCustomElements(child);
+    if (!(globalThis.__capsurf_deferPostInsertionDepth > 0)) {
+      executeConnectedScripts(child);
+      if (willBeConnected && (!wasConnected || docChanged)) {
+        notifyConnectedCustomElements(child);
+      }
     }
     return child;
   }
@@ -1126,16 +1147,6 @@ Node.prototype.appendChild = function (child) {
     }
   }
 
-  executeConnectedScripts(child);
-  if (willBeConnected && (!wasConnected || docChanged)) {
-    notifyConnectedCustomElements(child);
-  }
-  if (child && child.nodeType === 1 && child.isConnected) {
-    const ctag = String(child.localName || child.tagName || "").toLowerCase();
-    if ((ctag === "iframe" || ctag === "frame") && typeof global !== "undefined" && typeof global.__capsurf_on_iframe_connected === "function") {
-      global.__capsurf_on_iframe_connected(child);
-    }
-  }
   globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
   if (child && child.nodeType === 1) {
     const ctag = String(child.localName || child.tagName || "").toLowerCase();
@@ -1143,6 +1154,20 @@ Node.prototype.appendChild = function (child) {
       child._sheet = null;
       globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
     }
+  }
+  if (!(globalThis.__capsurf_deferPostInsertionDepth > 0)) {
+    executeConnectedScripts(child);
+    if (willBeConnected && (!wasConnected || docChanged)) {
+      notifyConnectedCustomElements(child);
+    }
+    if (child && child.nodeType === 1 && child.isConnected) {
+      const ctag = String(child.localName || child.tagName || "").toLowerCase();
+      if ((ctag === "iframe" || ctag === "frame") && typeof global !== "undefined" && typeof global.__capsurf_on_iframe_connected === "function") {
+        global.__capsurf_on_iframe_connected(child);
+      }
+    }
+  }
+  if (child && child.nodeType === 1) {
   }
   {
     const _idDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || (typeof document !== "undefined" ? document : null));
@@ -1212,12 +1237,18 @@ Node.prototype.insertBefore = function (newChild, refChild) {
 
   if (newChild.nodeType === DOCUMENT_FRAGMENT_NODE) {
     const kids = Array.from(newChild.childNodes || newChild._children || []);
+    const willBeConn = Boolean(this.isConnected);
     const insertPos = idx >= 0 ? idx : children.length;
     const prevSib = insertPos > 0 ? children[insertPos - 1] : null;
     const nextSib = refChild;
     const doInsert = () => {
-      for (let i = 0; i < kids.length; i++) {
-        this.insertBefore(kids[i], refChild);
+      globalThis.__capsurf_deferPostInsertionDepth = (globalThis.__capsurf_deferPostInsertionDepth || 0) + 1;
+      try {
+        for (let i = 0; i < kids.length; i++) {
+          this.insertBefore(kids[i], refChild);
+        }
+      } finally {
+        globalThis.__capsurf_deferPostInsertionDepth--;
       }
     };
     if (typeof suppressChildListMutations === "function") {
@@ -1232,6 +1263,19 @@ Node.prototype.insertBefore = function (newChild, refChild) {
       rec.previousSibling = prevSib;
       rec.nextSibling = nextSib;
       notifyMutation(rec);
+    }
+    if (!(globalThis.__capsurf_deferPostInsertionDepth > 0)) {
+      for (let i = 0; i < kids.length; i++) {
+        const k = kids[i];
+        executeConnectedScripts(k);
+        if (willBeConn) notifyConnectedCustomElements(k);
+        if (k && k.nodeType === 1 && k.isConnected) {
+          const ctag = String(k.localName || k.tagName || "").toLowerCase();
+          if ((ctag === "iframe" || ctag === "frame") && typeof global !== "undefined" && typeof global.__capsurf_on_iframe_connected === "function") {
+            global.__capsurf_on_iframe_connected(k);
+          }
+        }
+      }
     }
     return newChild;
   }
@@ -1305,22 +1349,24 @@ Node.prototype.insertBefore = function (newChild, refChild) {
     }
   }
 
-  executeConnectedScripts(newChild);
-  if (willBeConnected && (!wasConnected || docChanged)) {
-    notifyConnectedCustomElements(newChild);
-  }
-  if (newChild && newChild.nodeType === 1 && newChild.isConnected) {
-    const ctag = String(newChild.localName || newChild.tagName || "").toLowerCase();
-    if ((ctag === "iframe" || ctag === "frame") && typeof global !== "undefined" && typeof global.__capsurf_on_iframe_connected === "function") {
-      global.__capsurf_on_iframe_connected(newChild);
-    }
-  }
   globalThis.__capsurf_domMutationEpoch = (globalThis.__capsurf_domMutationEpoch || 0) + 1;
   if (newChild && newChild.nodeType === 1) {
     const ctag = String(newChild.localName || newChild.tagName || "").toLowerCase();
     if (ctag === "style" || ctag === "link") {
       newChild._sheet = null;
       globalThis.__capsurf_cssom_epoch = (globalThis.__capsurf_cssom_epoch || 0) + 1;
+    }
+  }
+  if (!(globalThis.__capsurf_deferPostInsertionDepth > 0)) {
+    executeConnectedScripts(newChild);
+    if (willBeConnected && (!wasConnected || docChanged)) {
+      notifyConnectedCustomElements(newChild);
+    }
+    if (newChild && newChild.nodeType === 1 && newChild.isConnected) {
+      const ctag = String(newChild.localName || newChild.tagName || "").toLowerCase();
+      if ((ctag === "iframe" || ctag === "frame") && typeof global !== "undefined" && typeof global.__capsurf_on_iframe_connected === "function") {
+        global.__capsurf_on_iframe_connected(newChild);
+      }
     }
   }
   {
@@ -2659,33 +2705,14 @@ Object.defineProperty(DocumentFragment.prototype, "childElementCount", {
 });
 
 DocumentFragment.prototype.append = function (...nodes) {
-  for (const n of nodes) {
-    let node;
-    if (n && typeof n === "object" && typeof n.nodeType === "number") {
-      node = n;
-    } else if (typeof document !== "undefined" && document.createTextNode) {
-      node = document.createTextNode(String(n));
-    } else {
-      node = new Text(String(n));
-    }
-    this.appendChild(node);
-  }
+  if (nodes.length === 0) return;
+  this.appendChild(convertNodesToFragment(nodes, this.ownerDocument));
 };
 markNative(DocumentFragment.prototype.append, "append");
 
 DocumentFragment.prototype.prepend = function (...nodes) {
-  const first = this.firstChild;
-  for (const n of nodes) {
-    let node;
-    if (n && typeof n === "object" && typeof n.nodeType === "number") {
-      node = n;
-    } else if (typeof document !== "undefined" && document.createTextNode) {
-      node = document.createTextNode(String(n));
-    } else {
-      node = new Text(String(n));
-    }
-    this.insertBefore(node, first);
-  }
+  if (nodes.length === 0) return;
+  this.insertBefore(convertNodesToFragment(nodes, this.ownerDocument), this.firstChild);
 };
 markNative(DocumentFragment.prototype.prepend, "prepend");
 

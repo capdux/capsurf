@@ -1342,35 +1342,16 @@ function installElementExtensions(proto) {
 
   if (!proto.append) {
     proto.append = function (...nodes) {
-      for (const n of nodes) {
-        let node;
-        if (n && typeof n === "object" && typeof n.nodeType === "number") {
-          node = n;
-        } else if (typeof document !== "undefined" && document.createTextNode) {
-          node = document.createTextNode(String(n));
-        } else {
-          node = new Text(String(n));
-        }
-        this.appendChild(node);
-      }
+      if (nodes.length === 0) return;
+      this.appendChild(convertNodesToFragment(nodes, this.ownerDocument));
     };
     markNative(proto.append, "append");
   }
 
   if (!proto.prepend) {
     proto.prepend = function (...nodes) {
-      const first = this.firstChild || null;
-      for (const n of nodes) {
-        let node;
-        if (n && typeof n === "object" && typeof n.nodeType === "number") {
-          node = n;
-        } else if (typeof document !== "undefined" && document.createTextNode) {
-          node = document.createTextNode(String(n));
-        } else {
-          node = new Text(String(n));
-        }
-        this.insertBefore(node, first);
-      }
+      if (nodes.length === 0) return;
+      this.insertBefore(convertNodesToFragment(nodes, this.ownerDocument), this.firstChild || null);
     };
     markNative(proto.prepend, "prepend");
   }

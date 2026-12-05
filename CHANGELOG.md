@@ -6056,3 +6056,7 @@
 ## [Phase 1247] resetting-a-form 4/4 (#118) + moveBefore (#119) + selection/textcontrols 4/5 (+3/+21)
 - `src/eval/wpt_native_runner.cp`, `src/html/tree_builder.cp`, `src/js/shim/element/forms/selection.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `async_test` `_done` 守卫、`processInTable` `<form>`/`<script>`、`selectionchange` 冒泡与 `rangeChanged`。
 - `test/stats.md`: 晋升 `resetting-a-form/` (#118)、`moveBefore/` (#119) 至 §0.1，更新 `textcontrols/` (**4/5, 67/68**)、`form-control-infrastructure/` (**1/2, 1/2**)，登记 `insertion-removing-steps/` (**5/8**)、`selection/caret/` (**4/7**)。
+
+## [Phase 1248] form-control-infrastructure 2/2 (#120) + insertion-removing-steps 8/8 (#121)
+- `src/html/tree_builder.cp`, `src/js/shim/{node-base,element/element,index}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `processInBody` `Form` 标签处理、`DocumentFragment`/`append`/`prepend` 批量挂树后触发 post-insertion steps。
+- `test/stats.md`: 晋升 `form-control-infrastructure/` (#120)、`insertion-removing-steps/` (#121) 至 §0.1。

@@ -9653,3 +9653,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1247]** `/html/semantics/forms/resetting-a-form/` **4/4 全绿 (14/14, #118)** + **#119 `/dom/nodes/moveBefore/` (4/4)** + `/selection/textcontrols/` **4/5 (+3/+21 至 67/68)** + 2 个新池摸底：
   - `src/eval/wpt_native_runner.cp` + `src/html/tree_builder.cp` + `src/js/shim/element/forms/selection.js` + `src/js/runtime{,_source.cp}`：`async_test.step` 增 `if (t._done) return;`、`processInTable` 补 `Form`/`Script`/`Style`/`Template`、`selectionchange` `{ bubbles: true, composed: true }` 与 `rangeChanged` 守卫（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`121907b3`）：`/dom/nodes/moveBefore/`（4 全量）**4/4 (1/1)**、`/dom/nodes/insertion-removing-steps/`（8 全量）**5/8 (11/17)**、`/selection/caret/`（7 全量）**4/7 (6/15)**。
+
+- **[2026-12-05 Phase 1248]** `/html/semantics/forms/form-control-infrastructure/` **2/2 全绿 (2/2, #120)** + `/dom/nodes/insertion-removing-steps/` **8/8 全绿 (17/17, #121)**：
+  - `src/html/tree_builder.cp` + `src/js/shim/{node-base,element/element,index}.js` + `src/js/runtime{,_source.cp}`：`processInBody` 补齐 `HtmlTag.Form` 开始/结束标签与 `_.form_element`、`DocumentFragment` 批量插入与 `append`/`prepend` 先统一挂树与失效 CSSOM epoch 再执行 post-insertion steps（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。

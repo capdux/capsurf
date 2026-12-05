@@ -2365,8 +2365,8 @@ function installShim(global) {
           const existing = Array.from(this.childNodes || []);
           _validateDocumentChildren(existing.concat(converted));
         }
-        for (const node of converted) {
-          this.appendChild(node);
+        if (converted.length > 0) {
+          this.appendChild(convertNodesToFragment(converted, this));
         }
       };
       markNative(docProto.append, "append");

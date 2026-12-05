@@ -1276,6 +1276,19 @@ pub struct TreeBuilder {
                         _.insertElement(tag_tok);
                         _.mode = InsertionMode.InBody;
                         return NextTokenizerState.PlainText;
+                    } else if (tag == HtmlTag.Form) {
+                        if (_.form_element != NULL_NODE && !_.isTagInStack(HtmlTag.Template)) {
+                            return NextTokenizerState.Data;
+                        }
+                        if (_.inButtonScope(HtmlTag.P)) {
+                            _.generateImpliedEndTags(HtmlTag.P);
+                            _.popUntil(HtmlTag.P);
+                        }
+                        const form_node = _.insertElement(tag_tok);
+                        if (!_.isTagInStack(HtmlTag.Template)) {
+                            _.form_element = form_node;
+                        }
+                        return NextTokenizerState.Data;
                     } else {
                         // General block/inline element
                         if (tag.closesP() && _.inButtonScope(HtmlTag.P)) {
@@ -1338,6 +1351,19 @@ pub struct TreeBuilder {
                                     }
                                 }
                             }
+                        }
+                        return NextTokenizerState.Data;
+                    } else if (tag == HtmlTag.Form) {
+                        if (!_.isTagInStack(HtmlTag.Template)) {
+                            const form_node = _.form_element;
+                            _.form_element = NULL_NODE;
+                            if (form_node != NULL_NODE) {
+                                _.generateImpliedEndTags(HtmlTag.Unknown);
+                                _.removeElementFromStack(form_node);
+                            }
+                        } else if (_.inDefaultScope(HtmlTag.Form)) {
+                            _.generateImpliedEndTags(HtmlTag.Unknown);
+                            _.popUntil(HtmlTag.Form);
                         }
                         return NextTokenizerState.Data;
                     } else {
