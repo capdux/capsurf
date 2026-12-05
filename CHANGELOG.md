@@ -6140,3 +6140,7 @@
 ## [Phase 1268] #134 credentials 3/3 + #135 nosniff 1/1 + cors 20/22 + abort 2/3 + range 2/4 + data-urls 1/2
 - `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 空 `FormData` 边界、URL 校验前置、`redirect.py` 预检与 `authStripHdrs`、`data:` 字节解码、`blob:` `Range` 206、`Range` `identity`/safelist、`long-wav.py`/`partial-script.py`/`nosniff.py`、`<script src>` `nosniff` 与 `<audio>` `progress`。
 - `test/stats.md`: 晋升 `/fetch/api/credentials/` (#134) 与 `/fetch/nosniff/` (#135) 至 §0.1，更新 `cors/` (**20/22, 334/379**)、`abort/` (**2/3, 46/81**)、`range/` (**2/4, 35/38**)、`data-urls/` (**1/2, 132/154**)。
+
+## [Phase 1269] #136 fetch/range 4/4 (38/38) + basic 27/31 (+4/+12) + redirect 12/15 + data-urls 153/154 + abort 69/81
+- `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `long-wav.py` 完善、`data:` MIME 全规范、参数校验前置、`infinite-slow-response.py` 流、`Response` 合并头、`reqHeaderCase`、`.h2.` 空 `statusText`、`trickle.py` 多 chunk 流、同源重定向剥离 `Origin`。
+- `test/stats.md`: 晋升 `/fetch/range/` (#136) 至 §0.1，更新 `basic/` (**27/31, 369/393**)、`redirect/` (**12/15, 365/373**)、`data-urls/` (**1/2, 153/154**)、`abort/` (**2/3, 69/81**)、`cors/` (**18/22, 326/379**)。

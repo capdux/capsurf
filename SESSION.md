@@ -9725,3 +9725,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1268]** **#134 `/fetch/api/credentials/` 3/3 全绿 (14/14)** + **#135 `/fetch/nosniff/` 1/1 全绿 (16/16)** + **`/fetch/api/cors/` 20/22 (+4/+33 至 334/379)** + **`/fetch/api/abort/` 2/3 (+1/+4 至 46/81)** + **`/fetch/range/` 2/4 (+1/+28 至 35/38)** + **`/fetch/data-urls/` 1/2 (+1/+100 至 132/154)**：
   - `src/js/shim/{file,window}.js` + `src/js/runtime{,_source.cp}`：空 `FormData` 结尾边界、URL/凭证校验前置、`redirect.py` 预检恢复与 `authStripHdrs` 清洗、WHATWG `data:` URL 字节解码与 MIME 规范化、`blob:` `Range` 206、`Range` `Accept-Encoding: identity` 与 safelist 校验、`long-wav.py`/`partial-script.py`/`nosniff.py`、动态 `<script src>` `nosniff` 与 `<audio>` `progress`（`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1269]** **#136 `/fetch/range/` 4/4 全绿 (38/38)** + **`/fetch/api/basic/` 27/31 (+4/+12 至 369/393)** + **`/fetch/api/redirect/` 12/15 (+1/+2 至 365/373)** + **`/fetch/data-urls/` 153/154 (+21 子测)** + **`/fetch/api/abort/` 69/81 (+23 子测)**：
+  - `src/js/shim/{file,window}.js` + `src/js/runtime{,_source.cp}`：`long-wav.py` `accept-encoding-key` + CORS 预检、WHATWG `data:` MIME 引号解析与非法回退、`fetch()` 参数校验前置与 `infinite-slow-response.py` 流式挂起、`Response` 保留合并头、`reqHeaderCase`、`redirect` 剥离 `Origin`、`.h2.` 空 `statusText`、`trickle.py` 多 chunk 流（`test_js_dom.cp` **9/9 PASS**）。

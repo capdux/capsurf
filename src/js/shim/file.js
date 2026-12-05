@@ -1269,9 +1269,18 @@ function Response(body, init) {
   if (hasInit("headers") && init.headers !== undefined) {
     const tmpHeaders = new Headers(init.headers);
     const selfHeaders = this._headers;
-    tmpHeaders.forEach(function (v, k) {
-      selfHeaders.append(k, v);
-    });
+    if (tmpHeaders._map instanceof Map && selfHeaders._map instanceof Map) {
+      tmpHeaders._map.forEach(function (v, k) {
+        selfHeaders._map.set(k, v);
+      });
+      if (Array.isArray(tmpHeaders._setCookies) && tmpHeaders._setCookies.length > 0) {
+        selfHeaders._setCookies = tmpHeaders._setCookies.slice();
+      }
+    } else {
+      tmpHeaders.forEach(function (v, k) {
+        selfHeaders.append(k, v);
+      });
+    }
   }
   this._bodyUsed = false;
   this._bodyStream = null;

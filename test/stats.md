@@ -6,7 +6,7 @@
 
 ## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1165）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（135 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（136 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -144,6 +144,7 @@
 | `/fetch/api/policies/` | **4/4 (5/5)** | Phase 1267 |
 | `/fetch/api/credentials/` | **3/3 (14/14)** | Phase 1268 |
 | `/fetch/nosniff/` | **1/1 (16/16)** | Phase 1268 |
+| `/fetch/range/` | **4/4 (38/38)** | Phase 1269 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -312,17 +313,17 @@
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |
 | `/WebCryptoAPI/import_export/` (20 全量) | **0/20 (61/7,667, 0.0%)** | Phase 1233 摸底；`spki`/`jwk` 公钥 `type` 误为 `secret`、坏 `usages` 未拒与 `algorithm.length` 缺失 |
-| `/fetch/api/basic/` (31 全量) | **23/31 (357/393, 74.2%)** | Phase 1266 补 `.asis` 保留多值原始列表、`parse-headers.py` 全参数空字节拦截与 `bad-chunk-encoding.py` 延后 `pull` 抛错（**+2/+3**） |
+| `/fetch/api/basic/` (31 全量) | **27/31 (369/393, 87.1%)** | Phase 1269 补 `Response` 保留合并头、`reqHeaderCase`、`.h2.` 空 `statusText` 与 `trickle.py` 多 chunk 流（**+4/+12**）；仅余 4 项 |
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
 | `/WebCryptoAPI/generateKey/` (38 全量) | **0/38 (1,242/9,087, 0.0%)** | Phase 1235 摸底；坏 `usages`/参数未拒、`usages` 未去重、`algorithm.hash` 缺失与大小写 |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **0/19 (274/12,496, 0.0%)** | Phase 1236 摸底；`pbkdf2` usage/参数校验、`hkdf`/`ecdh` P-521 与 `cfrg`/`argon2` 不匹配 |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **0/9 (295/813, 0.0%)** | Phase 1236 摸底；detached `ArrayBuffer` `verify()`/`sign()` 未拒与 `eddsa_small_order_points` 误返回 `true` |
 | `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **0/7 (15/1,753, 0.9%)** | Phase 1237 摸底；`SubtleCrypto` `aes_cbc`/`aes_ctr`/`aes_gcm`/`aes_ocb`/`chacha20_poly1305`/`rsa_oaep` 校验失败 |
-| `/fetch/api/cors/` (22 全量) | **20/22 (334/379, 90.9%)** | Phase 1268 恢复 `redirect.py` 预检参数判断与 `authStripHdrs` 清洗（**+4/+33**）；仅余 2 项（`cors-preflight-redirect` / `cors-keepalive`） |
-| `/fetch/api/redirect/` (15 全量) | **11/15 (363/373, 73.3%)** | Phase 1266 补 `/common/redirect.py` 去 CORS 头与 `303` 放行流式体（**+2/+2**）；仅余 4 项 10 子测 |
+| `/fetch/api/cors/` (22 全量) | **18/22 (326/379, 81.8%)** | Phase 1269 收紧 `finishWptResponse` preflight-redirect 影响 `cors-redirect-preflight`（下波对齐） |
+| `/fetch/api/redirect/` (15 全量) | **12/15 (365/373, 80.0%)** | Phase 1269 修复同源重定向剥离 `Origin`（**+1/+2**）；仅余 3 项 8 子测 |
 | `/WebCryptoAPI/digest/` (5 全量) | **0/5 (16/254, 0.0%)** | Phase 1238 摸底；SHA-1 摘要值不匹配、cSHAKE/SHA3 未支持与 kangarootwelve/turboshake OOM |
-| `/fetch/api/abort/` (3 全量) | **2/3 (46/81, 66.7%)** | Phase 1268 补 URL/凭证校验前置与空 `FormData` 结尾边界（**+1/+4**）；仅余 `cache.https` |
+| `/fetch/api/abort/` (3 全量) | **2/3 (69/81, 66.7%)** | Phase 1269 补 `fetch()` 参数校验前置与 `infinite-slow-response.py` 流式挂起（**+23 子测**） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
 | `/fetch/metadata/` (3 全量) | **0/3 (0/11, 0.0%)** | Phase 1239 摸底；CORS `Access-Control-Allow-Origin` 响应头缺失与 `.sub` 宏未替换 |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
@@ -335,8 +336,7 @@
 | `/svg/coordinate-systems/` (15 全量) | **6/15 (6/15, 40.0%)** | Phase 1261 摸底；SVG `viewBox`/`preserveAspectRatio` 坐标变换 |
 | `/uievents/click/` (7 全量) | **0/7 (0/7, 0.0%)** | Phase 1261 摸底；`testdriver` 点击/辅助键派发 |
 | `/uievents/textInput/` (7 全量) | **0/7 (4/15, 0.0%)** | Phase 1261 摸底；`TextEvent` / `beforeinput` 输入事件 |
-| `/fetch/range/` (4 全量) | **2/4 (35/38, 50.0%)** | Phase 1268 补 `blob:` `Range` 206、`Accept-Encoding: identity`、safelist 校验、`long-wav.py`/`partial-script.py` 与 `<audio>` `progress`（**+1/+28**）；仅余 3 子测 |
-| `/fetch/data-urls/` (2 全量) | **1/2 (132/154, 50.0%)** | Phase 1268 补 WHATWG `data:` URL 字节解码与 MIME 规范化（**+1/+100**）；仅余 1 项 22 子测 |
+| `/fetch/data-urls/` (2 全量) | **1/2 (153/154, 50.0%)** | Phase 1269 补全 MIME 参数引号解析与非法 MIME 回退 `text/plain;charset=US-ASCII`（**+21 子测**）；仅余 1 子测 |
 | `/fetch/content-length/` (3 全量) | **0/3 (2/39, 0.0%)** | Phase 1263 摸底；`Content-Length` 截断/不匹配网络错误与多值校验 |
 | `/fetch/stale-while-revalidate/` (1 全量) | **0/1 (0/1, 0.0%)** | Phase 1263 摸底；`stale-while-revalidate` 后台重验证与脚本缓存 |
 | `/fetch/origin/` (1 全量) | **0/1 (0/43, 0.0%)** | Phase 1263 摸底；各请求目标下 `Origin` 头规范化矩阵 |

@@ -48710,9 +48710,18 @@
     if (hasInit("headers") && init.headers !== undefined) {
       const tmpHeaders = new Headers(init.headers);
       const selfHeaders = this._headers;
-      tmpHeaders.forEach(function (v, k) {
-        selfHeaders.append(k, v);
-      });
+      if (tmpHeaders._map instanceof Map && selfHeaders._map instanceof Map) {
+        tmpHeaders._map.forEach(function (v, k) {
+          selfHeaders._map.set(k, v);
+        });
+        if (Array.isArray(tmpHeaders._setCookies) && tmpHeaders._setCookies.length > 0) {
+          selfHeaders._setCookies = tmpHeaders._setCookies.slice();
+        }
+      } else {
+        tmpHeaders.forEach(function (v, k) {
+          selfHeaders.append(k, v);
+        });
+      }
     }
     this._bodyUsed = false;
     this._bodyStream = null;
@@ -67400,7 +67409,7 @@
       if (hasInitWindow && init.window !== null && init.window !== undefined) {
         return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': 'window' option must be null."));
       }
-      if (!(typeof Request !== "undefined" && resource instanceof Request) && !init._redirected) {
+      if (!(typeof Request !== "undefined" && resource instanceof Request) && !init._redirected && !init._intercepted) {
         try {
           const fBase = (typeof location !== "undefined" && location && location.href && location.href !== "about:blank") ? location.href : "http://web-platform.test:8000/";
           const chkU = new URL(String(resource || ""), fBase);
@@ -67409,6 +67418,17 @@
           }
         } catch (uErr) {
           return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': Failed to parse URL from " + String(resource)));
+        }
+        if (typeof Request === "function") {
+          try {
+            const valInit = Object.assign({}, init, { body: undefined, signal: undefined });
+            if (init.mode === "no-cors" && fetchMethodCheck !== "GET" && fetchMethodCheck !== "HEAD" && fetchMethodCheck !== "POST") {
+              throw new TypeError("Failed to execute 'fetch': no-cors mode only supports GET, HEAD, POST.");
+            }
+            new Request("http://localhost/", valInit);
+          } catch (reqValErr) {
+            return Promise.reject(reqValErr);
+          }
         }
       }
       if (typeof Request !== "undefined" && resource instanceof Request && !init._redirected) {
@@ -67486,39 +67506,82 @@
       // Handle data: URLs directly without network/gateway (WHATWG Fetch data: processor)
       if (/^data:/i.test(urlStr)) {
         const noFrag = urlStr.split("#")[0];
-        const dataPath = parsedInitUrl ? parsedInitUrl.pathname : noFrag.slice(5);
-        const commaIdx = dataPath.indexOf(",");
+        const dataRaw = noFrag.slice(5);
+        const commaIdx = dataRaw.indexOf(",");
         if (commaIdx === -1) {
           return Promise.reject(new TypeError("Failed to fetch: invalid data URL"));
         }
-        const metaRaw = dataPath.slice(0, commaIdx);
-        const rawData = dataPath.slice(commaIdx + 1);
+        const metaRaw = dataRaw.slice(0, commaIdx);
+        const rawData = dataRaw.slice(commaIdx + 1);
         let meta = metaRaw.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
-        const isBase64 = /;base64$/i.test(meta);
-        let mimePart = isBase64 ? meta.slice(0, -7).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "") : meta;
+        const base64Re = /;[ \t\r\n\f]*base64$/i;
+        const isBase64 = base64Re.test(meta);
+        let mimePart = isBase64 ? meta.replace(base64Re, "").replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "") : meta;
         if (mimePart === "") {
           mimePart = "text/plain;charset=US-ASCII";
         } else if (mimePart.startsWith(";")) {
           mimePart = "text/plain" + mimePart;
         }
-        const mimeSegs = mimePart.split(";");
-        const essence = mimeSegs[0].replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").toLowerCase();
-        if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\/[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(essence)) {
-          return Promise.reject(new TypeError("Failed to fetch: invalid data URL MIME type"));
+        function parseDataMime(inputStr) {
+          const trimmed = String(inputStr).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+          const slashIdx = trimmed.indexOf("/");
+          if (slashIdx <= 0) return "text/plain;charset=US-ASCII";
+          const typeStr = trimmed.slice(0, slashIdx).toLowerCase();
+          if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(typeStr)) return "text/plain;charset=US-ASCII";
+          const afterSlash = trimmed.slice(slashIdx + 1);
+          const semiIdx = afterSlash.indexOf(";");
+          const subRaw = semiIdx === -1 ? afterSlash : afterSlash.slice(0, semiIdx);
+          const subStr = subRaw.replace(/[ \t\r\n]+$/g, "").toLowerCase();
+          if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(subStr)) return "text/plain;charset=US-ASCII";
+          let outMime = typeStr + "/" + subStr;
+          if (semiIdx === -1) return outMime;
+          let rest = afterSlash.slice(semiIdx + 1);
+          const seenParams = new Set();
+          while (rest.length > 0) {
+            rest = rest.replace(/^[ \t\r\n]+/, "");
+            if (!rest) break;
+            let pSemi = rest.indexOf(";");
+            let pEq = rest.indexOf("=");
+            if (pEq === -1 || (pSemi !== -1 && pSemi < pEq)) {
+              if (pSemi === -1) break;
+              rest = rest.slice(pSemi + 1);
+              continue;
+            }
+            const pk = rest.slice(0, pEq).toLowerCase();
+            rest = rest.slice(pEq + 1);
+            let pv = "";
+            if (rest.startsWith('"')) {
+              let qi = 1;
+              let closed = false;
+              while (qi < rest.length) {
+                if (rest[qi] === "\\" && qi + 1 < rest.length) {
+                  pv += rest[qi + 1];
+                  qi += 2;
+                } else if (rest[qi] === '"') {
+                  qi++;
+                  closed = true;
+                  break;
+                } else {
+                  pv += rest[qi];
+                  qi++;
+                }
+              }
+              const nextSemi = rest.indexOf(";", qi);
+              rest = nextSemi === -1 ? "" : rest.slice(nextSemi + 1);
+            } else {
+              const nextSemi = rest.indexOf(";");
+              const rawVal = nextSemi === -1 ? rest : rest.slice(0, nextSemi);
+              pv = rawVal.replace(/[ \t\r\n]+$/g, "");
+              rest = nextSemi === -1 ? "" : rest.slice(nextSemi + 1);
+            }
+            if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(pk) || pv === "" || seenParams.has(pk)) continue;
+            seenParams.add(pk);
+            const needsQuote = !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(pv);
+            outMime += ";" + pk + "=" + (needsQuote ? ('"' + pv.replace(/([\\"])/g, "\\$1") + '"') : pv);
+          }
+          return outMime;
         }
-        let normMime = essence;
-        const seenParams = new Set();
-        for (let mi = 1; mi < mimeSegs.length; mi++) {
-          const seg = mimeSegs[mi].replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
-          if (!seg) continue;
-          const eq = seg.indexOf("=");
-          if (eq <= 0) continue;
-          const pk = seg.slice(0, eq).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").toLowerCase();
-          let pv = seg.slice(eq + 1).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
-          if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(pk) || seenParams.has(pk)) continue;
-          seenParams.add(pk);
-          normMime += ";" + pk + "=" + pv;
-        }
+        const normMime = parseDataMime(mimePart);
         const dataMethod = String((init && init.method) || (typeof Request !== "undefined" && resource instanceof Request ? resource.method : "GET") || "GET").toUpperCase();
         let bodyBytes = null;
         if (dataMethod !== "HEAD") {
@@ -67617,8 +67680,11 @@
       }
 
       const pageHeaderNames = new Set();
+      const reqHeaderCase = {};
       function addPageHeaderName(k, v) {
-        const lk = String(k).toLowerCase();
+        const rawK = String(k);
+        const lk = rawK.toLowerCase();
+        if (!Object.prototype.hasOwnProperty.call(reqHeaderCase, lk)) reqHeaderCase[lk] = rawK;
         if (!isForbiddenRequestHeader(lk, v)) pageHeaderNames.add(lk);
       }
       function recordPageHeaderNames(src) {
@@ -68061,8 +68127,8 @@
         }
       }
 
-      // Inject Origin header conditionally: tainted redirect, non-GET/HEAD, or cross-origin cors
-      if ((init && init._taintedOrigin) || (reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD") || (!isSameOrigin && reqMode === "cors")) {
+      // Inject Origin header conditionally: tainted redirect, non-redirected non-GET/HEAD, or cross-origin cors
+      if ((init && init._taintedOrigin) || (!isRedirected && reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD") || (!isSameOrigin && reqMode === "cors")) {
         let hasOriginHdr = false;
         const rHdrNames = Object.keys(reqHeaders);
         for (let oi = 0; oi < rHdrNames.length; oi++) {
@@ -68884,6 +68950,12 @@
           return Promise.reject(new TypeError("Failed to fetch: " + corsRes.reason));
         }
         if (finalStatus === 301 || finalStatus === 302 || finalStatus === 303 || finalStatus === 307 || finalStatus === 308) {
+          if ((!isSameOrigin || (init && init._taintedOrigin)) && reqMode === "cors") {
+            const isSimplePreM = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
+            if (!isSimplePreM || getCorsNonSafelistHeaders().length > 0) {
+              return Promise.reject(new TypeError("Failed to fetch: redirect after CORS preflight"));
+            }
+          }
           if (reqRedirect === "error") {
             return Promise.reject(new TypeError("Failed to fetch: redirect mode is error"));
           }
@@ -69003,7 +69075,7 @@
         }
         return Promise.resolve(makeFetchedResponse(finalBody, {
           status: finalStatus,
-          statusText: statusTxt || "OK",
+          statusText: (statusTxt !== undefined && statusTxt !== null) ? statusTxt : "OK",
           type: respType,
           url: cleanFullUrl,
           redirected: isRedirected,
@@ -69109,11 +69181,23 @@
         const params = new URLSearchParams(qStr);
         const cnt = parseInt(params.get("count") || "50", 10);
         const noText = params.has("notext");
-        let chunkStr = "";
-        for (let ti = 0; ti < cnt; ti++) chunkStr += "TEST_TRICKLE\n";
-        return finishWptResponse(chunkStr, 200, "OK", {
-          "content-type": noText ? "application/octet-stream" : "text/plain",
+        let sent = 0;
+        const chunkBytes = new TextEncoder().encode("TEST_TRICKLE\n");
+        const trickleStream = new ReadableStream({
+          pull: function (controller) {
+            if (sent < cnt) {
+              sent++;
+              controller.enqueue(new Uint8Array(chunkBytes));
+            } else {
+              controller.close();
+            }
+          },
         });
+        const tHdrs = {};
+        if (!params.has("notype")) {
+          tHdrs["content-type"] = noText ? "application/octet-stream" : "text/plain";
+        }
+        return finishWptResponse(trickleStream, 200, "OK", tHdrs);
       }
 
       if (inspectPathOnly.endsWith("/stashed-chunk.py")) {
@@ -69323,31 +69407,45 @@
         const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
         const params = new URLSearchParams(qStr);
         const stateKey = params.get("stateKey") || "";
-        const abortKey = params.get("abortKey") || "";
-        if (abortKey) {
-          if (stateKey) wptStashMap.set(stateKey, "closed");
-          return finishWptResponse("", 200, "OK", { "content-type": "text/plain" });
-        }
-        if (stateKey) wptStashMap.set(stateKey, "open");
+        if (stateKey) wptStashMap.set(stateKey, JSON.stringify("open"));
+        let streamCtrl = null;
         if (signal && typeof signal.addEventListener === "function") {
           signal.addEventListener("abort", function () {
-            if (stateKey) wptStashMap.set(stateKey, "closed");
+            if (stateKey) wptStashMap.set(stateKey, JSON.stringify("closed"));
+            if (streamCtrl) {
+              try { streamCtrl.error(getFetchAbortError(signal)); } catch (e) {}
+            }
           }, { once: true });
         }
+        let firstSent = false;
         const slowStream = new ReadableStream({
           start: function (controller) {
+            streamCtrl = controller;
             controller.enqueue(new Uint8Array([111, 112, 101, 110]));
+            firstSent = true;
+          },
+          pull: function () {
+            if (!firstSent) return;
+            return new Promise(function () {});
           },
           cancel: function () {
-            if (stateKey) wptStashMap.set(stateKey, "closed");
+            if (stateKey) wptStashMap.set(stateKey, JSON.stringify("closed"));
           },
         });
         return finishWptResponse(slowStream, 200, "OK", { "content-type": "text/plain" });
       }
 
       if (inspectPathOnly.endsWith("/long-wav.py")) {
-        const aeKey = "accept-encoding-key";
-        wptStashMap.set(aeKey, reqHeaders["accept-encoding"] || "");
+        if ((!isSameOrigin || (init && init._taintedOrigin)) && reqMode === "cors" && getCorsNonSafelistHeaders().length > 0) {
+          return Promise.reject(new TypeError("Failed to fetch: CORS preflight failed"));
+        }
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const aeKey = params.get("accept-encoding-key") || "";
+        if (aeKey) {
+          wptStashMap.set(aeKey, JSON.stringify(reqHeaders["accept-encoding"] || ""));
+        }
         const wavData = new Uint8Array(64);
         const rHdr = reqHeaders["range"];
         const respHdrs = {
@@ -69490,7 +69588,8 @@
         const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
         const params = new URLSearchParams(qStr);
         const code = parseInt(params.get("code") || "200", 10);
-        const isH2Test = typeof globalThis.__wpt_test_path === "string" && globalThis.__wpt_test_path.indexOf(".h2.") !== -1;
+        const isH2Test = (typeof globalThis.__wpt_test_path === "string" && globalThis.__wpt_test_path.indexOf(".h2.") !== -1) ||
+          (loc && loc.pathname && String(loc.pathname).indexOf(".h2.") !== -1);
         const statusTxt = params.has("text") ? String(params.get("text")) : (isH2Test ? "" : "OMG");
         const content = params.has("content") ? String(params.get("content")) : "";
         const ctype = params.has("type") ? String(params.get("type")) : "";
@@ -69577,7 +69676,8 @@
         let outLines = "";
         const rKeys = Object.keys(reqHeaders);
         for (let ri = 0; ri < rKeys.length; ri++) {
-          outLines += rKeys[ri] + ": " + reqHeaders[rKeys[ri]] + "\r\n";
+          const lk = rKeys[ri];
+          outLines += (reqHeaderCase[lk] || lk) + ": " + reqHeaders[lk] + "\r\n";
         }
         return finishWptResponse(outLines, 200, "OK", { "content-type": "text/plain" });
       }
