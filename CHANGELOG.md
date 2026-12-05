@@ -6212,3 +6212,7 @@
 ## [Phase 1286] #165 tabular-data 11/11 (38/38) + dom/documents 32/32 恢复 + media-elements 33/40
 - `src/html/tree_builder.cp`, `src/eval/wpt_native_runner.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `processInTable` 纯空白不 foster-parent、`adjustSvgTagName`、`CookieJar` 挂载、`cs_buf` `[512]u8`、`this.textTracks`。
 - `test/stats.md`: 晋升 `/html/semantics/tabular-data/` (#165) 至 §0.1，更新 `/html/syntax/parsing/` (**5/12, 62/2,517**)、`/html/semantics/embedded-content/media-elements/` (**33/40, 150/154**)。
+
+## [Phase 1287] media-elements 39/40 (+6) + css/CSS2/normal-flow 15/16 (+2) + html/syntax/parsing 68/2,517
+- `src/js/dom_binding.cp`, `src/layout/{moli_adapter,style_bridge,layout_world}.cp`, `src/js/shim/{parser,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `js_element_get_tag_name` 保留非 HTML 驼峰、`parser.js` `childNodes`、`HTMLTrackElement` WebVTT 解析、百分比 `padding`、`normalizeBlockInInlineTree`。
+- `test/stats.md`: 更新 `media-elements/` (**39/40, 152/154**)、`normal-flow/` (**15/16, 25/26**)、`parsing/` (**5/12, 68/2,517**)。

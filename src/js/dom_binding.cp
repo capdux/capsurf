@@ -3686,16 +3686,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
         }
     }
     if (!is_html_ns) {
-        if (explicit_ns) {
-            return jsNewString(ctx, node.tag_name);
-        }
-        let lbuf: [64]u8 = [0; 64];
-        const llen = @min(node.tag_name.len, lbuf.len);
-        let li: usize = 0;
-        while (li < llen) : (li += 1) {
-            lbuf[li] = std.ascii.toLower(node.tag_name[li]);
-        }
-        return jsNewString(ctx, lbuf[0..llen]);
+        return jsNewString(ctx, node.tag_name);
     }
     let buf: [64]u8 = [0; 64];
     const len = @min(node.tag_name.len, buf.len);

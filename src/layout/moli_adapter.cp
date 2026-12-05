@@ -575,6 +575,27 @@ fn ma_mapNonNegPx(
     return px;
 }
 
+fn ma_mapPaddingOrNegPct(
+    l: LengthPercentageOrAuto,
+    font_px: f32,
+    root_font_px: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+    is_vertical: bool,
+): f32 {
+    if (l.is_auto || l.is_none || l.isIntrinsic()) {
+        return 0.0;
+    }
+    if (!l.is_calc && l.vp_unit == .None && l.length.unit == CssUnit.Percent) {
+        const pct: f32 = @floatCast(l.length.value);
+        if (std.math.isFinite(pct) && pct >= 0.0) {
+            return -(pct + 1.0);
+        }
+        return 0.0;
+    }
+    return ma_mapNonNegPx(l, font_px, root_font_px, viewport_w, viewport_h, is_vertical);
+}
+
 fn ma_clampFontWeight(w: f32): u16 {
     if (!std.math.isFinite(w) || w <= 0.0) {
         return 400;
@@ -674,10 +695,10 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
     cv.mpb.margin_bottom = ma_mapDimValue(cs.margin_bottom, font_px, root_font_px, viewport_w, viewport_h, is_vert);
     cv.mpb.margin_left = ma_mapDimValue(cs.margin_left, font_px, root_font_px, viewport_w, viewport_h, is_vert);
 
-    cv.mpb.padding_top_px = ma_mapNonNegPx(cs.padding_top, font_px, root_font_px, viewport_w, viewport_h, is_vert);
-    cv.mpb.padding_right_px = ma_mapNonNegPx(cs.padding_right, font_px, root_font_px, viewport_w, viewport_h, is_vert);
-    cv.mpb.padding_bottom_px = ma_mapNonNegPx(cs.padding_bottom, font_px, root_font_px, viewport_w, viewport_h, is_vert);
-    cv.mpb.padding_left_px = ma_mapNonNegPx(cs.padding_left, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.mpb.padding_top_px = ma_mapPaddingOrNegPct(cs.padding_top, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.mpb.padding_right_px = ma_mapPaddingOrNegPct(cs.padding_right, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.mpb.padding_bottom_px = ma_mapPaddingOrNegPct(cs.padding_bottom, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    cv.mpb.padding_left_px = ma_mapPaddingOrNegPct(cs.padding_left, font_px, root_font_px, viewport_w, viewport_h, is_vert);
 
     const bt: f32 = if (std.math.isFinite(cs.border_top_width) && cs.border_top_width > 0.0) cs.border_top_width else 0.0;
     const br: f32 = if (std.math.isFinite(cs.border_right_width) && cs.border_right_width > 0.0) cs.border_right_width else 0.0;

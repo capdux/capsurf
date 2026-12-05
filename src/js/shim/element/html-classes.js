@@ -5071,13 +5071,78 @@ function installHtmlClasses(global) {
     set: function (v) { this.setAttribute("kind", String(v)); },
     configurable: true,
   });
+  function parseVttTimestamp(ts) {
+    const m = /^(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})$/.exec(String(ts || "").trim());
+    if (!m) return NaN;
+    const h = m[1] ? parseInt(m[1], 10) : 0;
+    const min = parseInt(m[2], 10);
+    const sec = parseInt(m[3], 10);
+    const ms = parseInt(m[4], 10);
+    return h * 3600 + min * 60 + sec + ms / 1000;
+  }
+
+  function loadTrackVtt(trackEl) {
+    if (!trackEl) return;
+    const srcRaw = trackEl.getAttribute && trackEl.getAttribute("src");
+    if (!srcRaw) return;
+    const seq = (trackEl._vttSeq = (trackEl._vttSeq || 0) + 1);
+    trackEl._readyState = 1;
+    const resolved = resolveMediaUrl(trackEl, srcRaw);
+    const finishVtt = function (vttText) {
+      if (trackEl._vttSeq !== seq) return;
+      const tt = getOrCreateTrackObject(trackEl);
+      const blocks = String(vttText || "").replace(/\r\n?/g, "\n").split(/\n{2,}/);
+      for (let bi = 0; bi < blocks.length; bi++) {
+        const lines = blocks[bi].split("\n").map(function (l) { return l.trim(); }).filter(Boolean);
+        if (lines.length === 0) continue;
+        let arrowIdx = -1;
+        for (let li = 0; li < lines.length; li++) {
+          if (lines[li].indexOf("-->") !== -1) { arrowIdx = li; break; }
+        }
+        if (arrowIdx === -1) continue;
+        const times = lines[arrowIdx].split("-->");
+        const startT = parseVttTimestamp(times[0]);
+        const endT = parseVttTimestamp(String(times[1] || "").trim().split(/\s+/)[0]);
+        if (!isNaN(startT) && !isNaN(endT) && typeof VTTCue === "function") {
+          const cue = new VTTCue(startT, endT, lines.slice(arrowIdx + 1).join("\n"));
+          if (arrowIdx > 0) cue.id = lines[0];
+          tt.addCue(cue);
+        }
+      }
+      trackEl._readyState = 2;
+      try { trackEl.dispatchEvent(new Event("load", { bubbles: false, cancelable: false })); } catch (_e) {}
+    };
+    Promise.resolve().then(function () {
+      if (trackEl._vttSeq !== seq) return;
+      if (resolved.startsWith("data:")) {
+        const comma = resolved.indexOf(",");
+        const rawData = comma !== -1 ? resolved.slice(comma + 1) : "";
+        let txt = "";
+        try { txt = decodeURIComponent(rawData); } catch (_de) { txt = rawData; }
+        finishVtt(txt);
+        return;
+      }
+      const nativeFetch = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
+      if (typeof nativeFetch === "function") {
+        nativeFetch(resolved).then(function (r) { return r.ok ? r.text() : Promise.reject(); }).then(finishVtt, function () {
+          if (trackEl._vttSeq !== seq) return;
+          trackEl._readyState = 3;
+          try { trackEl.dispatchEvent(new Event("error", { bubbles: false, cancelable: false })); } catch (_e) {}
+        });
+      }
+    });
+  }
+
   Object.defineProperty(HTMLTrackElement.prototype, "src", {
     get: function () {
       const raw = this.getAttribute("src");
       if (raw === null) return "";
       return resolveMediaUrl(this, raw);
     },
-    set: function (v) { this.setAttribute("src", String(v)); },
+    set: function (v) {
+      this.setAttribute("src", String(v));
+      loadTrackVtt(this);
+    },
     configurable: true,
   });
   Object.defineProperty(HTMLTrackElement.prototype, "srclang", {

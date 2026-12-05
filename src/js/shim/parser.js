@@ -229,6 +229,10 @@ Object.defineProperty(ParsedText.prototype, "tagName", {
   get: function () { return undefined; },
   configurable: true,
 });
+Object.defineProperty(ParsedText.prototype, "childNodes", {
+  get: function () { return new NodeList([]); },
+  configurable: true,
+});
 
 function ParsedComment(data, ownerDoc) {
   this.nodeType = COMMENT_NODE;
@@ -254,6 +258,10 @@ Object.defineProperty(ParsedComment.prototype, "length", {
 });
 Object.defineProperty(ParsedComment.prototype, "parentElement", {
   get: function () { return (this.parentNode && this.parentNode.nodeType === ELEMENT_NODE) ? this.parentNode : null; },
+  configurable: true,
+});
+Object.defineProperty(ParsedComment.prototype, "childNodes", {
+  get: function () { return new NodeList([]); },
   configurable: true,
 });
 
@@ -1526,6 +1534,7 @@ Object.defineProperty(ParsedDocument.prototype, "doctype", {
         systemId: this._doctypeInfo.systemId,
         ownerDocument: this,
         parentNode: this,
+        childNodes: new NodeList([]),
       };
     }
     return this._doctypeNode;

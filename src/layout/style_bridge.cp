@@ -838,11 +838,11 @@ pub fn toTaffyStyle(cv: *const stylo.ComputedValues): taffy.Style {
     s.margin.bottom = sb_dimToTaffyLpa(cv.mpb.margin_bottom);
     s.margin.left = sb_dimToTaffyLpa(cv.mpb.margin_left);
 
-    // Padding (non-negative)
-    s.padding.top = taffy.LengthPercentage.length(if (cv.mpb.padding_top_px > 0.0) cv.mpb.padding_top_px else 0.0);
-    s.padding.right = taffy.LengthPercentage.length(if (cv.mpb.padding_right_px > 0.0) cv.mpb.padding_right_px else 0.0);
-    s.padding.bottom = taffy.LengthPercentage.length(if (cv.mpb.padding_bottom_px > 0.0) cv.mpb.padding_bottom_px else 0.0);
-    s.padding.left = taffy.LengthPercentage.length(if (cv.mpb.padding_left_px > 0.0) cv.mpb.padding_left_px else 0.0);
+    // Padding (non-negative; negative values encode -(pct + 1.0))
+    s.padding.top = if (cv.mpb.padding_top_px < 0.0) taffy.LengthPercentage.percent((-cv.mpb.padding_top_px - 1.0) / 100.0) else taffy.LengthPercentage.length(cv.mpb.padding_top_px);
+    s.padding.right = if (cv.mpb.padding_right_px < 0.0) taffy.LengthPercentage.percent((-cv.mpb.padding_right_px - 1.0) / 100.0) else taffy.LengthPercentage.length(cv.mpb.padding_right_px);
+    s.padding.bottom = if (cv.mpb.padding_bottom_px < 0.0) taffy.LengthPercentage.percent((-cv.mpb.padding_bottom_px - 1.0) / 100.0) else taffy.LengthPercentage.length(cv.mpb.padding_bottom_px);
+    s.padding.left = if (cv.mpb.padding_left_px < 0.0) taffy.LengthPercentage.percent((-cv.mpb.padding_left_px - 1.0) / 100.0) else taffy.LengthPercentage.length(cv.mpb.padding_left_px);
 
     // Border (zeroed when border-style is none or hidden per CSS Backgrounds & Borders)
     s.border.top = taffy.LengthPercentage.length(sb_effectiveBorderWidth(cv.mpb.border_top_width_px, cv.mpb.border_top_style));

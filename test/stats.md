@@ -288,9 +288,9 @@
 | `/dom/observable/` (23 全量) | **0/23 (0/235, 0.0%)** | Phase 1203 摸底；`Observable` 与 `EventTarget.prototype.when` 未实现 |
 | `/css/css-values/calc-size/` (32 全量) | **2/32 (206/900, 6.3%)** | Phase 1204 摸底；`calc-size()` 与 `interpolate-size` 插值及 `flex-basis` 解析 |
 | `/css/css-color/parsing/` (43 全量) | **29/43 (9,711+/10,834, 67.4%)** | Phase 1207 修复 `tryNativeComputedProp` `sign(` 绕行（`color-computed-color-function` **468/468**、`color-computed-lab` **120/120** 全绿）；余 `alpha(from)`/`color-layers`/`hsl(none)` 等 |
-| `/css/CSS2/normal-flow/` (16 全量) | **13/16 (23/26, 81.3%)** | Phase 1206 修复 `js_document_element_from_point` 浮动元素层级优先（`block-in-inline-hittest-float-002` 通过）；余包含块 `%` padding 与 `block-in-inline-hittest-001` |
+| `/css/CSS2/normal-flow/` (16 全量) | **15/16 (25/26, 93.8%)** | Phase 1287 补 `moli_adapter`/`style_bridge` 百分比 `padding` 与 `layout_world` `normalizeBlockInInlineTree`（**+2/+2**）；仅余 `block-in-inline-hittest-001` |
 | `/html/semantics/text-level-semantics/` (23 全量) | **8/23 (17/32, 34.8%)** | Phase 1205 摸底；`<bdi>` / `unicode-bidi: isolate` 双向隔离渲染 |
-| `/html/syntax/parsing/` (12 全量) | **5/12 (62/2,517, 41.7%)** | Phase 1286 放大 `cs_buf` 解封 `html5lib_url` `currentScript`（**+10 子测**）；余 `altGlyph` 与 `html5lib_url` `Symbol.iterator` |
+| `/html/syntax/parsing/` (12 全量) | **5/12 (68/2,517, 41.7%)** | Phase 1287 `js_element_get_tag_name` 保留非 HTML 驼峰与 `parser.js` 补 `childNodes`（**+6 子测**）；余 `altGlyph` 1/2、实体与片段 |
 | `/css/printing/` (18 全量) | **9/18 (9/18, 50.0%)** | Phase 1206 摸底；打印动画与背景图 reftest |
 | `/html/infrastructure/` (22 全量) | **10/22 (43/85, 45.5%)** | Phase 1207 补齐 `HTMLImageElement.crossOrigin` 与 ASCII 小写（+1/+2）；余 `.sub.html` 服务端模板与孤立代理字符 |
 | `/html/webappapis/scripting/` (21 全量) | **12/21 (39/50, 57.1%)** | Phase 1283 `initMessageEvent.length === 1`（**+1 子测**）；余 `reporterror`、`Atomics.waitAsync` 等 |
@@ -303,7 +303,7 @@
 | `/html/semantics/scripting-1/` (58 全量) | **2/58 (225/624, 3.4%)** | Phase 1211 摸底；动态 `import()` / JSON 模块与 `importScripts` |
 | `/html/semantics/forms/textfieldselection/` (14 全量) | **7/14 (274+/576, 50.0%)** | Phase 1214 修复 `focus()` 选区保留（`selection-start-end` 升至 **37/45**）；余 `onselect`/`textarea` `select()` 队列与 `selection.html` |
 | `/html/semantics/permission-element/` (11 全量) | **3/11 (6/15, 27.3%)** | Phase 1213 摸底；`font-weight`/`word-spacing` 限幅与 `border-image` 禁用 |
-| `/html/semantics/embedded-content/media-elements/` (40 全量) | **33/40 (150/154, 82.5%)** | Phase 1286 修复 `HTMLMediaElement.play()` 读 `this.textTracks`（`TextTrack/cues` 全绿，**+1/+5**）；余 `<track>` WebVTT 加载 |
+| `/html/semantics/embedded-content/media-elements/` (40 全量) | **39/40 (152/154, 97.5%)** | Phase 1287 补 `HTMLTrackElement` WebVTT 解析与 `load` 派发（`addCue`/`removeCue`/`TextTrackCue/*` 全绿，**+6/+2**）；仅余 `TextTrack/activeCues.html` |
 | `/html/dom/elements/the-innertext-and-outertext-properties/` (20 全量) | **18/20 (1,209/1,236, 90.0%)** | Phase 1215 摸底；仅余 `getter.html` `<input>` 空白与 `multiple-text-nodes.window.html` |
 | `/css/css-values/urls/` (20 全量) | **10/20 (68/137, 50.0%)** | Phase 1215 摸底；URL 请求修饰符与自定义属性相对 URL 解析 |
 | `/css/css-values/tree-counting/` (23 全量) | **1/23 (59/145, 4.3%)** | Phase 1215 摸底；动态 `sibling-index()`/`sibling-count()` 求值与序列化 |

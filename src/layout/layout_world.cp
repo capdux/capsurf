@@ -42,6 +42,7 @@ import {
     MoliPassOutput,
     runMoliLayoutPassWithConfig,
 } from "./taffy_pass.cp";
+import { normalizeBlockInInlineTree } from "./box_retained.cp";
 import {
     LayoutScrollbarGutter,
     LayoutScrollbarAxis,
@@ -1489,6 +1490,7 @@ pub struct LayoutWorld {
 
         if (path == .FullRebuild) {
             let new_box_tree = buildBoxTree(_.allocator, doc, styles)?;
+            * = normalizeBlockInInlineTree(_.allocator, &new_box_tree)?;
             _.box_tree.deinit();
             _.box_tree = new_box_tree;
         }
