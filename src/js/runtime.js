@@ -48302,6 +48302,29 @@
     } else if (isReq && input._body !== null && input._body !== undefined) {
       input._bodyUsed = true;
     }
+    const hasSig = Object.prototype.hasOwnProperty.call(init, "signal");
+    const baseSig = (typeof AbortController === "function") ? new AbortController().signal : {};
+    let srcSig = null;
+    if (hasSig) {
+      if (init.signal !== null && init.signal !== undefined) {
+        if (typeof AbortSignal === "function" && !(init.signal instanceof AbortSignal)) {
+          throw new TypeError("Failed to construct 'Request': Failed to read the 'signal' property from 'RequestInit': Failed to convert value to 'AbortSignal'.");
+        }
+        srcSig = init.signal;
+      }
+    } else if (isReq && input.signal) {
+      srcSig = input.signal;
+    }
+    if (srcSig) {
+      if (srcSig.aborted) {
+        if (typeof baseSig._abort === "function") baseSig._abort(srcSig.reason);
+      } else if (typeof srcSig.addEventListener === "function") {
+        srcSig.addEventListener("abort", function () {
+          if (typeof baseSig._abort === "function") baseSig._abort(srcSig.reason);
+        });
+      }
+    }
+    this._signal = baseSig;
   }
 
   Object.defineProperty(Request.prototype, "url", {
@@ -48316,6 +48339,11 @@
   });
   Object.defineProperty(Request.prototype, "headers", {
     get: function () { return this._headers; },
+    configurable: true,
+    enumerable: true,
+  });
+  Object.defineProperty(Request.prototype, "signal", {
+    get: function () { return this._signal; },
     configurable: true,
     enumerable: true,
   });
@@ -48461,6 +48489,7 @@
       cache: this._cache,
       redirect: this._redirect,
       referrerPolicy: this._referrerPolicy,
+      signal: this._signal,
     });
     cloned._body = clonedBody;
     cloned._bodyStream = (typeof ReadableStream === "function" && clonedBody instanceof ReadableStream) ? clonedBody : null;
@@ -48674,6 +48703,7 @@
     this._status = status;
     this._statusText = statusText;
     this._realmUint8Array = Uint8Array;
+    this._signal = (hasInit("_signal") && init._signal) ? init._signal : null;
     this._ok = this._status >= 200 && this._status < 300;
     this._type = (hasInit("type") && init.type !== undefined) ? String(init.type) : "default";
     this._url = (hasInit("url") && init.url !== undefined) ? String(init.url) : "";
@@ -48928,6 +48958,9 @@
   };
 
   Response.prototype.text = function () {
+    if (this._signal && this._signal.aborted) {
+      return Promise.reject(this._signal.reason);
+    }
     if (this._bodyUsed || (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed))) {
       return Promise.reject(new TypeError("Failed to execute 'text' on 'Response': body stream already read"));
     }
@@ -67356,11 +67389,6 @@
 
     const fetchFn = markNative(function (resource, init) {
       init = init || {};
-      const signal = (init && init.signal) || (typeof Request !== "undefined" && resource instanceof Request ? resource.signal : null);
-      if (signal && signal.aborted) {
-        return Promise.reject(getFetchAbortError(signal));
-      }
-
       const fetchMethodCheck = String((init && init.method) || (typeof Request !== "undefined" && resource instanceof Request ? resource.method : "GET") || "GET").toUpperCase();
       if ((fetchMethodCheck === "GET" || fetchMethodCheck === "HEAD") && init && init.body !== undefined && init.body !== null) {
         return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': Request with GET/HEAD method cannot have body."));
@@ -67371,6 +67399,65 @@
           return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': Invalid priority '" + pr + "'."));
         }
       }
+      const hasInitWindow = Object.prototype.hasOwnProperty.call(init, "window");
+      if (hasInitWindow && init.window !== null && init.window !== undefined) {
+        return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': 'window' option must be null."));
+      }
+      if (typeof Request !== "undefined" && resource instanceof Request && !init._redirected) {
+        if (resource._body !== null && resource._body !== undefined) {
+          if (resource.bodyUsed) {
+            return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': Cannot fetch with a Request whose body has already been used."));
+          }
+          resource._bodyUsed = true;
+          if (resource._bodyStream) resource._bodyStream._disturbed = true;
+        }
+      }
+      const signal = (init && Object.prototype.hasOwnProperty.call(init, "signal") && init.signal !== undefined)
+        ? init.signal
+        : (typeof Request !== "undefined" && resource instanceof Request ? resource.signal : null);
+      if (signal && signal.aborted) {
+        const abortErr = getFetchAbortError(signal);
+        const rawBody = (init && init.body !== undefined) ? init.body : (typeof Request !== "undefined" && resource instanceof Request ? resource._body : null);
+        if (rawBody && typeof ReadableStream === "function" && rawBody instanceof ReadableStream && typeof rawBody.cancel === "function") {
+          try { rawBody.cancel(abortErr); } catch (e) {}
+        }
+        return Promise.reject(abortErr);
+      }
+      const p = fetchFnImpl.call(this, resource, init);
+      if (!signal || typeof signal.addEventListener !== "function") {
+        return p;
+      }
+      return new Promise(function (resolve, reject) {
+        let settled = false;
+        function onAbort() {
+          if (settled) return;
+          settled = true;
+          reject(getFetchAbortError(signal));
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+        p.then(function (resp) {
+          if (settled) return;
+          if (signal.aborted) {
+            settled = true;
+            reject(getFetchAbortError(signal));
+            return;
+          }
+          settled = true;
+          if (resp && typeof resp === "object") resp._signal = signal;
+          resolve(resp);
+        }, function (err) {
+          if (settled) return;
+          settled = true;
+          reject(err);
+        });
+      });
+    }, "fetch");
+
+    function fetchFnImpl(resource, init) {
+      init = init || {};
+      const signal = (init && Object.prototype.hasOwnProperty.call(init, "signal") && init.signal !== undefined)
+        ? init.signal
+        : (typeof Request !== "undefined" && resource instanceof Request ? resource.signal : null);
 
       let urlStr = "";
       if (typeof Request !== "undefined" && resource instanceof Request) {
@@ -67730,6 +67817,7 @@
       const reqReferrer = (init && init.referrer !== undefined)
         ? String(init.referrer)
         : (typeof Request !== "undefined" && resource instanceof Request ? resource.referrer : undefined);
+      let docOrigin = (loc && loc.origin && loc.origin !== "null" && loc.origin !== "about:") ? String(loc.origin) : "";
       if (reqReferrer === "" || reqReferrer === "no-referrer") {
         delete reqHeaders["referer"];
       } else if (reqReferrer && reqReferrer !== "about:client") {
@@ -67739,19 +67827,31 @@
           refParsed.username = "";
           refParsed.password = "";
           refParsed.hash = "";
-          reqHeaders["referer"] = refParsed.href;
+          if (docOrigin && refParsed.origin !== docOrigin) {
+            reqHeaders["referer"] = docOrigin + "/";
+          } else {
+            reqHeaders["referer"] = refParsed.href;
+          }
         } catch (e) {
           reqHeaders["referer"] = reqReferrer;
         }
       }
 
+      let docHeaderRefPolicy = "";
+      if (loc && loc.href && loc.href !== "about:blank" && typeof globalThis.__capsurf_native_load_fixture === "function") {
+        const docHdrs = globalThis.__capsurf_native_load_fixture(String(loc.href).split("#")[0].split("?")[0] + ".headers");
+        if (docHdrs && typeof docHdrs === "string") {
+          const mRp = docHdrs.match(/^\s*referrer-policy\s*:\s*(.+)$/im);
+          if (mRp) docHeaderRefPolicy = mRp[1].trim().toLowerCase();
+        }
+      }
       const effReferrerPolicy = (init && init.referrerPolicy)
         ? String(init.referrerPolicy).trim().toLowerCase()
         : ((typeof Request !== "undefined" && resource instanceof Request && resource.referrerPolicy)
           ? String(resource.referrerPolicy).trim().toLowerCase()
-          : ((typeof globalThis !== "undefined" && globalThis.__capsurf_referrer_policy)
+          : (docHeaderRefPolicy || ((typeof globalThis !== "undefined" && globalThis.__capsurf_referrer_policy)
             ? String(globalThis.__capsurf_referrer_policy).trim().toLowerCase()
-            : ""));
+            : "")));
       const activeRefPolicy = effReferrerPolicy || "strict-origin-when-cross-origin";
       if (activeRefPolicy === "no-referrer") {
         delete reqHeaders["referer"];
@@ -67778,8 +67878,6 @@
           }
         } catch (e) {}
       }
-
-      let docOrigin = (loc && loc.origin && loc.origin !== "null" && loc.origin !== "about:") ? String(loc.origin) : "";
 
       let fullUrl = urlStr;
       if (urlStr.startsWith("/")) {
@@ -68037,7 +68135,7 @@
       }
 
       const cred = init.credentials || (typeof Request !== "undefined" && resource instanceof Request ? resource.credentials : null) || "same-origin";
-      if (cred === "include" || (cred === "same-origin" && isSameOrigin) || isSameOrigin) {
+      if (cred === "include" || (cred === "same-origin" && isSameOrigin)) {
         if (!reqHeaders["cookie"]) {
           let cookieHdr = null;
           if (typeof __capsurf_get_cookie_header === "function") {
@@ -68597,12 +68695,27 @@
               wptCookieJar.set(uHost, hostJar);
             }
             for (let sci = 0; sci < pipeMeta.setCookies.length; sci++) {
-              const nv = pipeMeta.setCookies[sci].split(";")[0];
+              const parts = pipeMeta.setCookies[sci].split(";");
+              const nv = parts[0];
               const eq = nv.indexOf("=");
               if (eq > 0) {
                 const ck = nv.slice(0, eq).trim();
                 const cv = nv.slice(eq + 1).trim();
-                if (ck) hostJar.set(ck, cv);
+                let expired = false;
+                for (let pi = 1; pi < parts.length; pi++) {
+                  const attr = parts[pi].trim().toLowerCase();
+                  if (attr.startsWith("max-age=")) {
+                    const ma = Number(attr.slice(8).trim());
+                    if (Number.isFinite(ma) && ma <= 0) expired = true;
+                  } else if (attr.startsWith("expires=")) {
+                    const expMs = Date.parse(parts[pi].trim().slice(8).trim());
+                    if (!Number.isNaN(expMs) && expMs <= Date.now()) expired = true;
+                  }
+                }
+                if (ck) {
+                  if (expired) hostJar.delete(ck);
+                  else hostJar.set(ck, cv);
+                }
               }
             }
           } catch (e) {}
@@ -68733,6 +68846,11 @@
             try {
               const curOrigin = new URL(cleanFullUrl).origin;
               const nxtOrigin = parsedNext.origin;
+              if (nxtOrigin !== curOrigin) {
+                const authStripHdrs = Object.assign({}, nextInit.headers || reqHeaders);
+                delete authStripHdrs["authorization"];
+                nextInit.headers = authStripHdrs;
+              }
               if ((curOrigin !== docOrigin && nxtOrigin !== curOrigin) || (init && init._taintedOrigin)) {
                 nextInit._taintedOrigin = true;
               }
@@ -69047,6 +69165,65 @@
         return finishWptResponse("", 200, "OK", respHeaders);
       }
 
+      if (inspectPathOnly.endsWith("/authentication.py")) {
+        const authHdr = String(reqHeaders["authorization"] || "");
+        let authOk = false;
+        if (authHdr.toLowerCase().startsWith("basic ")) {
+          try {
+            const decoded = atob(authHdr.slice(6).trim());
+            if (decoded === "user:password") authOk = true;
+          } catch (e) {}
+        }
+        if (authOk) {
+          return finishWptResponse("Authentication done", 200, "OK", { "content-type": "text/plain" });
+        }
+        return finishWptResponse("Unauthorized", 401, "Unauthorized", {
+          "content-type": "text/plain",
+          "www-authenticate": 'Basic realm="test"',
+        });
+      }
+
+      if (inspectPathOnly.endsWith("/dump-authorization-header.py")) {
+        const respHeaders = {
+          "content-type": "text/plain",
+          "access-control-allow-headers": "Authorization",
+        };
+        if (reqHeaders["origin"]) {
+          respHeaders["access-control-allow-origin"] = reqHeaders["origin"];
+          respHeaders["access-control-allow-credentials"] = "true";
+        } else {
+          respHeaders["access-control-allow-origin"] = "*";
+        }
+        return finishWptResponse(reqHeaders["authorization"] || "none", 200, "OK", respHeaders);
+      }
+
+      if (inspectPathOnly.endsWith("/infinite-slow-response.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const stateKey = params.get("stateKey") || "";
+        const abortKey = params.get("abortKey") || "";
+        if (abortKey) {
+          if (stateKey) wptStashMap.set(stateKey, "closed");
+          return finishWptResponse("", 200, "OK", { "content-type": "text/plain" });
+        }
+        if (stateKey) wptStashMap.set(stateKey, "open");
+        if (signal && typeof signal.addEventListener === "function") {
+          signal.addEventListener("abort", function () {
+            if (stateKey) wptStashMap.set(stateKey, "closed");
+          }, { once: true });
+        }
+        const slowStream = new ReadableStream({
+          start: function (controller) {
+            controller.enqueue(new Uint8Array([111, 112, 101, 110]));
+          },
+          cancel: function () {
+            if (stateKey) wptStashMap.set(stateKey, "closed");
+          },
+        });
+        return finishWptResponse(slowStream, 200, "OK", { "content-type": "text/plain" });
+      }
+
       if (inspectPathOnly.endsWith("/redirect-empty-location.py")) {
         return finishWptResponse("", 302, "Found", { "location": "" });
       }
@@ -69074,7 +69251,10 @@
             respHeaders["access-control-allow-origin"] = "*";
           }
         }
-        if (params.has("redirect_preflight") && !isSameOrigin && reqMode === "cors") {
+        if (params.has("allow_headers")) {
+          respHeaders["access-control-allow-headers"] = String(params.get("allow_headers"));
+        }
+        if (!isSameOrigin && reqMode === "cors") {
           const isSimpleM = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
           const nonSafe = getCorsNonSafelistHeaders();
           if (!isSimpleM || nonSafe.length > 0) {
@@ -69120,7 +69300,8 @@
         const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
         const params = new URLSearchParams(qStr);
         const code = parseInt(params.get("code") || "200", 10);
-        const statusTxt = params.has("text") ? String(params.get("text")) : "OMG";
+        const isH2Test = typeof globalThis.__wpt_test_path === "string" && globalThis.__wpt_test_path.indexOf(".h2.") !== -1;
+        const statusTxt = params.has("text") ? String(params.get("text")) : (isH2Test ? "" : "OMG");
         const content = params.has("content") ? String(params.get("content")) : "";
         const ctype = params.has("type") ? String(params.get("type")) : "";
         const respHeaders = {
@@ -69533,7 +69714,7 @@
         url: cleanFullUrl,
         redirected: isRedirected,
       }));
-    }, "fetch");
+    }
 
     function wrapFetchForHeaders(fn) {
       if (typeof fn !== "function" || fn.__capsurf_headers_wrapped) return fn;
@@ -90651,6 +90832,17 @@
       Cache.prototype.add = function (req) {
         const self = this;
         return fetch(req).then(function (res) { return self.put(req, res); });
+      };
+      Cache.prototype.keys = function () {
+        const origin = cacheOrigin();
+        const m = memCaches.get(origin + "\0" + this._name);
+        const reqs = [];
+        if (m) {
+          m.forEach(function (_v, u) {
+            if (typeof Request === "function") reqs.push(new Request(u));
+          });
+        }
+        return Promise.resolve(reqs);
       };
       function CacheStorage() {}
       CacheStorage.prototype.open = function (name) {

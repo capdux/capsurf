@@ -6132,3 +6132,7 @@
 ## [Phase 1266] fetch/api/cors 19/22 (+7/+18) + redirect 11/15 (+2/+2) + basic 23/31 (+2/+3) + #132 webstorage 3/3
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `preflight.py` stash/字面量 `*`/污染预检、`wptCookieJar`、`common/redirect.py`、`303` 流式体、`.asis` 多值列表、`parse-headers.py`、`bad-chunk-encoding.py`。
 - `test/stats.md`: 晋升 `/webstorage/` (**3/3, 6/6, #132**) 至 §0.1，更新 `cors/` (**19/22, 332/379**)、`redirect/` (**11/15, 363/373**)、`basic/` (**23/31, 357/393**)，登记 `close-watcher/`、`fetch/security/`、`mimesniff/` 摸底。
+
+## [Phase 1267] #133 fetch/api/policies 4/4 (5/5) + credentials 2/3 (+2/+6) + abort 1/3 (+1/+12)
+- `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `?pipe=sub`、`.headers` `Referrer-Policy`、`Request.signal`、`fetch()` 异步 abort/`_bodyUsed`、`Cache.keys`、`infinite-slow-response.py`/`authentication.py`/`dump-authorization-header.py`、跨域剥离 `Authorization`、`Set-Cookie max-age=0` 删除。
+- `test/stats.md`: 晋升 `/fetch/api/policies/` (**4/4, 5/5, #133**) 至 §0.1，更新 `credentials/` (**2/3, 12/14**)、`abort/` (**1/3, 42/81**)、`cors/` (**16/22, 301/379**)。

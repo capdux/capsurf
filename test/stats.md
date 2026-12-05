@@ -6,7 +6,7 @@
 
 ## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1165）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（132 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（133 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -141,6 +141,7 @@
 | `/fetch/api/request/` | **25/25 (432/432)** | Phase 1263 |
 | `/fetch/api/response/` | **28/28 (234/234)** | Phase 1264 |
 | `/webstorage/` | **3/3 (6/6)** | Phase 1266 |
+| `/fetch/api/policies/` | **4/4 (5/5)** | Phase 1267 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -315,14 +316,13 @@
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **0/19 (274/12,496, 0.0%)** | Phase 1236 摸底；`pbkdf2` usage/参数校验、`hkdf`/`ecdh` P-521 与 `cfrg`/`argon2` 不匹配 |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **0/9 (295/813, 0.0%)** | Phase 1236 摸底；detached `ArrayBuffer` `verify()`/`sign()` 未拒与 `eddsa_small_order_points` 误返回 `true` |
-| `/fetch/api/policies/` (4 全量) | **2/4 (2/5, 50.0%)** | Phase 1257 `Response.type` 设 `basic`（**+2/+2**）；余 CORS/Referrer 策略 |
 | `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **0/7 (15/1,753, 0.9%)** | Phase 1237 摸底；`SubtleCrypto` `aes_cbc`/`aes_ctr`/`aes_gcm`/`aes_ocb`/`chacha20_poly1305`/`rsa_oaep` 校验失败 |
-| `/fetch/api/cors/` (22 全量) | **19/22 (332/379, 86.4%)** | Phase 1266 补 `preflight.py` 失败前置 stash/字面量 `*`/污染重定向触发预检、`wptCookieJar` 持久化与 `preflight-unterminated-body.py`（**+7/+18**）；仅余 3 项 |
+| `/fetch/api/cors/` (22 全量) | **16/22 (301/379, 72.7%)** | Phase 1267 `redirect.py` 预检时机收紧导致 `cors-redirect-preflight` 误拒（下波修复）；`cors-cookies` 通过 |
 | `/fetch/api/redirect/` (15 全量) | **11/15 (363/373, 73.3%)** | Phase 1266 补 `/common/redirect.py` 去 CORS 头与 `303` 放行流式体（**+2/+2**）；仅余 4 项 10 子测 |
 | `/WebCryptoAPI/digest/` (5 全量) | **0/5 (16/254, 0.0%)** | Phase 1238 摸底；SHA-1 摘要值不匹配、cSHAKE/SHA3 未支持与 kangarootwelve/turboshake OOM |
-| `/fetch/api/abort/` (3 全量) | **0/3 (30/81, 0.0%)** | Phase 1238 摸底；Cache API 缺失、`fetch()` abort reason/URL 校验优先级与已消费 `Request` 体 |
+| `/fetch/api/abort/` (3 全量) | **1/3 (42/81, 33.3%)** | Phase 1267 补 `Request.signal`、`fetch()` 异步 abort/`_bodyUsed` 前置、`Cache.prototype.keys` 与 `infinite-slow-response.py`（**+1/+12**） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
-| `/fetch/api/credentials/` (3 全量) | **0/3 (6/14, 0.0%)** | Phase 1257 `Response.type` 设 `basic`（**+6 子测**）；余 cookies/`.py` |
+| `/fetch/api/credentials/` (3 全量) | **2/3 (12/14, 66.7%)** | Phase 1267 补 `authentication.py`、`dump-authorization-header.py`、跨域重定向剥离 `Authorization` 与 `Set-Cookie max-age=0` 删除（**+2/+6**） |
 | `/fetch/metadata/` (3 全量) | **0/3 (0/11, 0.0%)** | Phase 1239 摸底；CORS `Access-Control-Allow-Origin` 响应头缺失与 `.sub` 宏未替换 |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |

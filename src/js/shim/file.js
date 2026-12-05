@@ -861,6 +861,29 @@ function Request(input, init) {
   } else if (isReq && input._body !== null && input._body !== undefined) {
     input._bodyUsed = true;
   }
+  const hasSig = Object.prototype.hasOwnProperty.call(init, "signal");
+  const baseSig = (typeof AbortController === "function") ? new AbortController().signal : {};
+  let srcSig = null;
+  if (hasSig) {
+    if (init.signal !== null && init.signal !== undefined) {
+      if (typeof AbortSignal === "function" && !(init.signal instanceof AbortSignal)) {
+        throw new TypeError("Failed to construct 'Request': Failed to read the 'signal' property from 'RequestInit': Failed to convert value to 'AbortSignal'.");
+      }
+      srcSig = init.signal;
+    }
+  } else if (isReq && input.signal) {
+    srcSig = input.signal;
+  }
+  if (srcSig) {
+    if (srcSig.aborted) {
+      if (typeof baseSig._abort === "function") baseSig._abort(srcSig.reason);
+    } else if (typeof srcSig.addEventListener === "function") {
+      srcSig.addEventListener("abort", function () {
+        if (typeof baseSig._abort === "function") baseSig._abort(srcSig.reason);
+      });
+    }
+  }
+  this._signal = baseSig;
 }
 
 Object.defineProperty(Request.prototype, "url", {
@@ -875,6 +898,11 @@ Object.defineProperty(Request.prototype, "method", {
 });
 Object.defineProperty(Request.prototype, "headers", {
   get: function () { return this._headers; },
+  configurable: true,
+  enumerable: true,
+});
+Object.defineProperty(Request.prototype, "signal", {
+  get: function () { return this._signal; },
   configurable: true,
   enumerable: true,
 });
@@ -1020,6 +1048,7 @@ Request.prototype.clone = function () {
     cache: this._cache,
     redirect: this._redirect,
     referrerPolicy: this._referrerPolicy,
+    signal: this._signal,
   });
   cloned._body = clonedBody;
   cloned._bodyStream = (typeof ReadableStream === "function" && clonedBody instanceof ReadableStream) ? clonedBody : null;
@@ -1233,6 +1262,7 @@ function Response(body, init) {
   this._status = status;
   this._statusText = statusText;
   this._realmUint8Array = Uint8Array;
+  this._signal = (hasInit("_signal") && init._signal) ? init._signal : null;
   this._ok = this._status >= 200 && this._status < 300;
   this._type = (hasInit("type") && init.type !== undefined) ? String(init.type) : "default";
   this._url = (hasInit("url") && init.url !== undefined) ? String(init.url) : "";
@@ -1487,6 +1517,9 @@ Response.prototype.bytes = function () {
 };
 
 Response.prototype.text = function () {
+  if (this._signal && this._signal.aborted) {
+    return Promise.reject(this._signal.reason);
+  }
   if (this._bodyUsed || (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed))) {
     return Promise.reject(new TypeError("Failed to execute 'text' on 'Response': body stream already read"));
   }

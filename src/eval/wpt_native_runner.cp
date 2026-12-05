@@ -2495,7 +2495,7 @@ pub struct WptNativeRunner {
 
     fn runWptFile(allocator: std.mem.Allocator, wpt_root: []const u8, rel_path: []const u8): WptFileReport! {
         const clean_rel_path = wptStripQueryAndHash(rel_path);
-        const is_sub = std.mem.indexOf(u8, clean_rel_path, ".sub.") != null;
+        const is_sub = std.mem.indexOf(u8, clean_rel_path, ".sub.") != null || std.mem.indexOf(u8, rel_path, "pipe=sub") != null;
         const full_path = wptJoinPath(allocator, wpt_root, clean_rel_path)?;
         defer allocator.free(full_path);
         const html_opt = wptReadFileAlloc(allocator, full_path) catch null;
@@ -2927,7 +2927,7 @@ pub struct WptNativeRunner {
                     const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
                     ext_code = loaded;
                     code_to_eval = loaded;
-                    if (std.mem.indexOf(u8, src_trimmed, ".sub.") != null) {
+                    if (std.mem.indexOf(u8, src_trimmed, ".sub.") != null || std.mem.indexOf(u8, src_trimmed, "pipe=sub") != null) {
                         if (subst := wptSubstSubVarsAlloc(allocator, loaded)) {
                             sub_ext_code = subst;
                             code_to_eval = subst;
