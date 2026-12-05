@@ -453,7 +453,16 @@
         }
         const SP = new Set(["srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50", "xyz-d65"]);
         if (!SP.has(mainToks[spIdx])) return false;
-        const isCh = (s, allowAlpha) => s === "none" || (isFrom && (s === "r" || s === "g" || s === "b" || s === "x" || s === "y" || s === "z" || (allowAlpha && s === "alpha"))) || /^(?:calc|min|max|clamp)\(/i.test(s) || /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i.test(s);
+        const isXyzSpace = mainToks[spIdx].startsWith("xyz");
+        const isCh = (s, allowAlpha) => {
+          if (s === "none") return true;
+          if (isFrom && ((isXyzSpace ? (s === "x" || s === "y" || s === "z") : (s === "r" || s === "g" || s === "b")) || (allowAlpha && s === "alpha"))) return true;
+          if (/^(?:calc|min|max|clamp)\(/i.test(s)) {
+            if (isFrom && /%/.test(s) && /\b(?:r|g|b|x|y|z|alpha)\b/.test(s)) return false;
+            return true;
+          }
+          return /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?$/i.test(s);
+        };
         if (!isCh(mainToks[spIdx + 1], false) || !isCh(mainToks[spIdx + 2], false) || !isCh(mainToks[spIdx + 3], false)) return false;
         if (slashParts.length === 2) {
           const aToks = splitCssTokens(slashParts[1]);
@@ -18046,11 +18055,15 @@
             const side = kebab.slice(7, -6);
             const styleProp = "border-" + side + "-style";
             let bStyle = target.getPropertyValue ? target.getPropertyValue(styleProp) : target[cssPropKebabToCamel(styleProp)];
-            if (!bStyle && element && element.style && element.style.getPropertyValue) {
-              bStyle = element.style.getPropertyValue(styleProp);
+            bStyle = resolveWithCascadeIfNeeded(element, styleProp, bStyle || "");
+            if ((!bStyle || bStyle === "none") && element && element.nodeType === 1) {
+              const cascade = collectDocCascadeData(element);
+              const winStyle = findWinningDecl(element, styleProp, cascade, 2e9, 2e9);
+              if (winStyle && winStyle.value) bStyle = winStyle.value;
             }
+            if (bStyle) bStyle = resolveCssVars(element, bStyle);
             const bStyleLow = String(bStyle || "").trim().toLowerCase();
-            if (bStyleLow === "none" || bStyleLow === "hidden") return "0px";
+            if (!bStyleLow || bStyleLow === "none" || bStyleLow === "hidden") return "0px";
             let authored = (element && element.style && element.style.getPropertyValue) ? (element.style.getPropertyValue(kebab) || "") : "";
             if (!authored && element && element.nodeType === 1) {
               const cascade = collectDocCascadeData(element);
@@ -18058,6 +18071,8 @@
               if (win && win.value) authored = win.value;
             }
             if (authored) authored = resolveCssVars(element, authored);
+            const authLow = String(authored || "").trim().toLowerCase();
+            if ((!authLow || authLow === "initial" || authLow === "unset" || authLow === "revert" || authLow === "medium") && (!val || val === "0px")) return "3px";
             if (authored && /^(?:calc|min|max|clamp)\(/i.test(authored.trim())) {
               const fsRaw = receiver.fontSize || (target.getPropertyValue ? target.getPropertyValue("font-size") : "16px");
               const fontPx = parseFloat(fsRaw) || 16;

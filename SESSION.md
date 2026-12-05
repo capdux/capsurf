@@ -9785,3 +9785,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1288]** **#166 `/html/semantics/embedded-content/media-elements/` 40/40 全绿 (154/154)** + **7 项 CSS 子目录入账 §0.1 (#167–#173, 共 91 文件)** + **`/css/css-flexbox/align-content` 10/10 (16/16)** + **`foreign-01` 36/37**：
   - `src/layout/taffy_driver.cp` + `src/html/tree_builder.cp` + `src/js/shim/element/html-classes.js` + `src/js/runtime{,_source.cp}`：`taffy_driver` 调用 `roundLayoutToCssSubpixels` 与 `normalizeBlockInInlineTree`、`adjustSvgTagName` 大小写不敏感映射、`HTMLMediaElement` `loadeddata`/`playing` 与 `TextTrack.activeCues` 同步（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1289]** **#174 `/css/css-backgrounds/` 115/115 全绿（含 `animations/` 8/8 160/160、`inheritance.sub.html` 64/64）** + **#175 `/css/css-color/parsing/color-invalid*` 12/12 全绿 (811/811)** + **`/css/CSS2/normal-flow/` 15/16 (25/26)** + **`foreign-01.html` 37/37**：
+  - `src/js/dom_binding.cp` + `src/js/shim/cssom.js` + `src/js/runtime{,_source.cp}`：`js_document_element_from_point` 为 IB-split inline 补齐块级子元素 margin 盒命中（通过 `margin` 与 `relpos-zindex`）、`js_element_get_tag_name` 仅对祖先 `<foreignObject>` 提前 break（`foreign-01` **37/37**）、`cssom.js` `border-*-width` 结合 `findWinningDecl(border-*-style)` 还原 `3px` 初始值、相对颜色 `color(from ...)` 区分 RGB/XYZ 通道关键词并拒绝混合 `%` 与通道关键词的 `calc()`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+  - `[Cron 30m 汇报]` 已输出 Phase 1287 -> Phase 1289 变化对比表（仅列变化项）。

@@ -6220,3 +6220,7 @@
 ## [Phase 1288] #166 media-elements 40/40 (154/154) + #167-#173 CSS 子目录 91 文件 + align-content 10/10
 - `src/layout/taffy_driver.cp`, `src/html/tree_builder.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `roundLayoutToCssSubpixels`、`normalizeBlockInInlineTree`、`adjustSvgTagName` 大小写不敏感、`TextTrack.activeCues` 与 `playing`/`loadeddata`。
 - `test/stats.md`: 晋升 `media-elements` (#166) 及 7 项 CSS 子目录 (#167–#173) 至 §0.1，更新 `normal-flow/` (**13/16, 23/26**)。
+
+## [Phase 1289] #174 css-backgrounds 115/115 + #175 color-invalid 12/12 (811/811) + normal-flow 15/16 + foreign-01 37/37
+- `src/js/dom_binding.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: IB-split inline 补齐块级子元素 margin 盒命中、`js_element_get_tag_name` 仅对祖先 `foreignobject` break、`border-*-width` 结合 `findWinningDecl(border-*-style)` 还原 `3px` 初始值、`color(from ...)` 通道与 `calc()` 校验。
+- `test/stats.md`: 晋升 `/css/css-backgrounds/` (#174) 与 `/css/css-color/parsing/color-invalid*` (#175) 至 §0.1，更新 `normal-flow/` (**15/16, 25/26**) 与 `html/syntax/parsing/` (**5/12, 69/2,517**)。

@@ -3439,16 +3439,55 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
             if (node.node_type != NodeType.Element) continue;
             if (node.hasTag("head") || node.hasTag("style") || node.hasTag("script") || node.hasTag("title") || node.hasTag("meta") || node.hasTag("link")) continue;
             const box = &lt.boxes.items[nid];
-            if (!box.rect.visible || box.rect.width <= 0.0 || box.rect.height <= 0.0) continue;
             if (box.pointer_events_none) continue;
-
-            const info = computeViewportRect(ctx, dom_ctx, lt, node_id, false);
-            const r = info.rect;
-            if (px < @floor(r.x) || px >= @ceil(r.x + r.width) || py < @floor(r.y) || py >= @ceil(r.y + r.height)) continue;
-            if (cs_slice := dom_ctx.cached_styles) {
-                if (nid < cs_slice.len) {
-                    if (!pointInsideNodeClipPath(cs_slice[nid], r, px, py, lt.viewport_width, lt.viewport_height)) continue;
+            let hit_self = box.rect.visible && box.rect.width > 0.0 && box.rect.height > 0.0;
+            let r = Rect{};
+            if (hit_self) {
+                const info = computeViewportRect(ctx, dom_ctx, lt, node_id, false);
+                r = info.rect;
+                if (px < @floor(r.x) || px >= @ceil(r.x + r.width) || py < @floor(r.y) || py >= @ceil(r.y + r.height)) {
+                    hit_self = false;
+                } else if (cs_slice := dom_ctx.cached_styles) {
+                    if (nid < cs_slice.len) {
+                        if (!pointInsideNodeClipPath(cs_slice[nid], r, px, py, lt.viewport_width, lt.viewport_height)) hit_self = false;
+                    }
                 }
+            }
+            if (!hit_self) {
+                // IB-split inline elements (e.g. <a><div>...</div></a>) wrap block children whose
+                // margin boxes remain part of the inline element's hit-test region.
+                let is_inline = false;
+                if (cs_slice := dom_ctx.cached_styles) {
+                    if (nid < cs_slice.len) is_inline = cs_slice[nid].display.isInline();
+                }
+                if (!is_inline) continue;
+                let hit_ib_child = false;
+                let cid = node.first_child;
+                while (cid != NULL_NODE && @as(usize, cid) < doc.nodes.items.len) {
+                    const cnode = &doc.nodes.items[@as(usize, cid)];
+                    const cnid = @as(usize, cid);
+                    if (cnode.node_type == NodeType.Element && cnid < lt.boxes.items.len) {
+                        const cbox = &lt.boxes.items[cnid];
+                        let child_is_block = true;
+                        if (cs_slice := dom_ctx.cached_styles) {
+                            if (cnid < cs_slice.len && cs_slice[cnid].display.isInline()) child_is_block = false;
+                        }
+                        if (child_is_block && cbox.rect.visible && !cbox.pointer_events_none) {
+                            const cinfo = computeViewportRect(ctx, dom_ctx, lt, cid, false);
+                            const cr = cinfo.rect;
+                            const mx0 = cr.x - cbox.margin_left;
+                            const my0 = cr.y - cbox.margin_top;
+                            const mx1 = cr.x + cr.width + cbox.margin_right;
+                            const my1 = cr.y + cr.height + cbox.margin_bottom;
+                            if (mx1 > mx0 && my1 > my0 && px >= @floor(mx0) && px < @ceil(mx1) && py >= @floor(my0) && py < @ceil(my1)) {
+                                hit_ib_child = true;
+                                break;
+                            }
+                        }
+                    }
+                    cid = cnode.next_sibling;
+                }
+                if (!hit_ib_child) continue;
             }
 
             // Build ancestor chain (from root down to node_id) for overflow clipping & stacking context
@@ -3678,7 +3717,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                     is_html_ns = false;
                     break;
                 }
-                if (std.ascii.eqlIgnoreCase(cn.tag_name, "foreignobject")) {
+                if (cur_id != el.node_id && std.ascii.eqlIgnoreCase(cn.tag_name, "foreignobject")) {
                     break;
                 }
             }
