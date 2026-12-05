@@ -6172,3 +6172,7 @@
 ## [Phase 1276] #150 FileAPI/url 3/3 + #151 h1-parsing 3/3 + #152 redirects 1/1 + #153 FileReader 1/1
 - `src/js/shim/{file,node-base,element/html-classes,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `_blobObj` 快照、`serializeFormDataBody` `Uint8Array` 与转义、`message.py`/`status-code.py`/`0x00`、`<audio>`/`<video>`/`<img>`/`<script>` `no-cors` 与部分 ORB。
 - `test/stats.md`: 晋升 `/FileAPI/url/` (#150)、`/fetch/h1-parsing/` (#151)、`/fetch/redirects/` (#152)、`/FileAPI/FileReader/` (#153) 至 §0.1，更新 `FileAPI/file/` (**4/5, 94/97**)、`fetch/orb/` (**1/5, 40/75**)。
+
+## [Phase 1277] #154 FileAPI/file 5/5 + #155 webmessaging/without-ports 29/29 + encoding/streams 115/118
+- `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,window,element/html-element,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `normalizeFdCRLF`、`proto.click` 激活、`createIframePlaceholderDoc` `_iframeElement`、`ISO-2022-JP`、`SharedArrayBuffer`/`WebAssembly.Memory`、`explicit_done` 与 `fetch_tests_from_worker`。
+- `test/stats.md`: 晋升 `/FileAPI/file/` (#154) 与 `/webmessaging/without-ports/` (#155) 至 §0.1，更新 `/encoding/streams/` (**11/14, 115/118**)、`/fetch/origin/` (**0/1, 4/43**)。

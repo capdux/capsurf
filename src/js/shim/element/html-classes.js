@@ -2915,6 +2915,7 @@ function installHtmlClasses(global) {
         doc = parser.parseFromString("<html><head></head><body></body></html>", "text/html");
         if (doc) {
           ensureParsedElementLayoutProps(doc);
+          doc._iframeElement = iframeEl;
           doc._mutable = true;
           doc.compatMode = "BackCompat";
           doc._doctypeInfo = null;

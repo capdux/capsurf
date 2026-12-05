@@ -9749,3 +9749,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1276]** **#150 `/FileAPI/url/` 3/3 全绿 (36/36)** + **#151 `/fetch/h1-parsing/` 3/3 全绿 (30/30)** + **#152 `/fetch/redirects/` 1/1 全绿 (3/3)** + **#153 `/FileAPI/FileReader/` 1/1 全绿 (1/1)** + **`/FileAPI/file/` 4/5 (+3/+43 至 94/97)** + **`/fetch/orb/` 1/5 (+1/+31 至 40/75)**：
   - `src/js/shim/{file,node-base,element/html-classes,window}.js` + `src/js/runtime{,_source.cp}`：`Request`/`XHR` 撤销前快照 `_blobObj`、`serializeFormDataBody` `Uint8Array` 与转义、`message.py`/`status-code.py`/`0x00` 校验、`.asis` 头校验、`<audio>`/`<video>`/`<img>`/`<script>` `no-cors` 与部分 ORB 规则（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1277]** **#154 `/FileAPI/file/` 5/5 全绿 (97/97)** + **#155 `/webmessaging/without-ports/` 29/29 全绿 (39/39)** + **`/encoding/streams/` 11/14 (+8 子测至 115/118)** + **`/fetch/origin/` 4/43 (+2 子测)**：
+  - `src/eval/wpt_native_runner.cp` + `src/js/shim/{file,window,element/html-element,element/html-classes}.js` + `src/js/runtime{,_source.cp}`：`normalizeFdCRLF`、`HTMLElement.prototype.click` 激活、`createIframePlaceholderDoc` `_iframeElement`、`ISO-2022-JP` `TextDecoder`、`SharedArrayBuffer`/`WebAssembly.Memory`、`explicit_done` 与 `fetch_tests_from_worker`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。

@@ -30326,4 +30326,22 @@ const CSS_TYPED_OM_GLOBALS = {
       });
     } catch (e) {}
   }
+  if (typeof global.SharedArrayBuffer !== "function") {
+    function SharedArrayBuffer(byteLength) {
+      return new ArrayBuffer(byteLength);
+    }
+    global.SharedArrayBuffer = SharedArrayBuffer;
+    if (typeof globalThis !== "undefined") globalThis.SharedArrayBuffer = SharedArrayBuffer;
+  }
+  if (typeof global.WebAssembly !== "object" || global.WebAssembly === null) {
+    global.WebAssembly = {};
+    if (typeof globalThis !== "undefined") globalThis.WebAssembly = global.WebAssembly;
+  }
+  if (typeof global.WebAssembly.Memory !== "function") {
+    global.WebAssembly.Memory = function (desc) {
+      const initPages = (desc && typeof desc.initial === "number") ? desc.initial : 0;
+      const SabCtor = (desc && desc.shared && typeof global.SharedArrayBuffer === "function") ? global.SharedArrayBuffer : ArrayBuffer;
+      return { buffer: new SabCtor(initPages * 65536) };
+    };
+  }
 }

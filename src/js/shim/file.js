@@ -1249,6 +1249,10 @@ function validateResponseStatusText(st) {
   return s;
 }
 
+function normalizeFdCRLF(s) {
+  return String(s).replace(/\r\n?|\n/g, "\r\n");
+}
+
 function escFdParam(s) {
   return String(s).replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/"/g, "%22");
 }
@@ -1269,7 +1273,7 @@ function serializeFormDataBody(fd) {
   const crlf = stringToUtf8("\r\n");
   fd.forEach(function (val, key) {
     pushStr("--" + boundary + "\r\n");
-    const kEsc = escFdParam(key);
+    const kEsc = escFdParam(normalizeFdCRLF(key));
     if (typeof File === "function" && val instanceof File) {
       const fname = val.name != null ? escFdParam(val.name) : "blob";
       pushStr('Content-Disposition: form-data; name="' + kEsc + '"; filename="' + fname + '"\r\n');
@@ -1285,7 +1289,7 @@ function serializeFormDataBody(fd) {
       pushBytes(crlf);
     } else {
       pushStr('Content-Disposition: form-data; name="' + kEsc + '"\r\n\r\n');
-      pushStr(String(val) + "\r\n");
+      pushStr(normalizeFdCRLF(val) + "\r\n");
     }
   });
   pushStr("--" + boundary + "--\r\n");
@@ -1914,7 +1918,8 @@ const _TEXT_DECODER_LABELS = {
   "gb18030": "gb18030",
   "shift_jis": "shift_jis", "shift-jis": "shift_jis", "sjis": "shift_jis", "x-sjis": "shift_jis",
   "euc-jp": "euc-jp", "x-euc-jp": "euc-jp",
-  "big5": "big5", "big5-hkscs": "big5"
+  "big5": "big5", "big5-hkscs": "big5",
+  "iso-2022-jp": "iso-2022-jp", "csiso2022jp": "iso-2022-jp"
 };
 
 function TextDecoder(label, options) {
@@ -2046,6 +2051,67 @@ TextDecoder.prototype.decode = function(input, options) {
       this._pending = [];
     }
     return str;
+  }
+
+  if (enc === "iso-2022-jp") {
+    let buf = bytes;
+    if (this._pending.length > 0) {
+      buf = new Uint8Array(this._pending.length + bytes.length);
+      buf.set(this._pending, 0);
+      buf.set(bytes, this._pending.length);
+    }
+    this._pending = [];
+    let state = this._isoState || 0; // 0: ASCII, 1: Roman, 2: Katakana, 3: LeadByte, 4: EscStart, 5: EscDollar
+    let out = "";
+    for (let i = 0; i < buf.length; i++) {
+      const b = buf[i];
+      if (state === 4) {
+        if (b === 0x24) { state = 5; continue; }
+        if (b === 0x28) { state = 6; continue; }
+        if (this.fatal) { this._pending = []; this._isoState = 0; throw new TypeError("The encoded data was not valid."); }
+        out += "\uFFFD";
+        state = 0;
+        i--;
+        continue;
+      }
+      if (state === 5) {
+        if (b === 0x40 || b === 0x42) { state = 3; continue; }
+        if (this.fatal) { this._pending = []; this._isoState = 0; throw new TypeError("The encoded data was not valid."); }
+        out += "\uFFFD";
+        state = 0;
+        continue;
+      }
+      if (state === 6) {
+        if (b === 0x42 || b === 0x4A) { state = b === 0x4A ? 1 : 0; continue; }
+        if (b === 0x49) { state = 2; continue; }
+        if (this.fatal) { this._pending = []; this._isoState = 0; throw new TypeError("The encoded data was not valid."); }
+        out += "\uFFFD";
+        state = 0;
+        continue;
+      }
+      if (b === 0x1B) { state = 4; continue; }
+      if (b === 0x0E || b === 0x0F || b > 0x7F) {
+        if (this.fatal) { this._pending = []; this._isoState = 0; throw new TypeError("The encoded data was not valid."); }
+        out += "\uFFFD";
+        continue;
+      }
+      if (state === 2 && b >= 0x21 && b <= 0x5F) {
+        out += String.fromCharCode(0xFF61 + (b - 0x21));
+      } else if (state === 1 && b === 0x5C) {
+        out += "\u00A5";
+      } else if (state === 1 && b === 0x7E) {
+        out += "\u203E";
+      } else {
+        out += String.fromCharCode(b);
+      }
+    }
+    if (!stream && (state === 4 || state === 5 || state === 6)) {
+      if (this.fatal) { this._pending = []; this._isoState = 0; throw new TypeError("The encoded data was not valid."); }
+      out += "\uFFFD";
+      state = 0;
+    }
+    this._isoState = stream ? state : 0;
+    return out;
   }
 
   if (enc === "utf-16le" || enc === "utf-16be") {

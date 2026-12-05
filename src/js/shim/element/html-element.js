@@ -349,6 +349,9 @@ function installHtmlElementExtensions(proto) {
       const MouseCtor = (global.__capsurf_nativeEvents && global.__capsurf_nativeEvents.MouseEvent) || MouseEvent;
       const evt = new MouseCtor("click", { bubbles: true, cancelable: true, composed: true });
       this.dispatchEvent(evt);
+      if (!evt.defaultPrevented && !evt._activationHandled && typeof global.__capsurf_activate_clicked_element === "function") {
+        global.__capsurf_activate_clicked_element(this, false, 0, 0, 1);
+      }
     };
     markNative(proto.click, "click");
   }

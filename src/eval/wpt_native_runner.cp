@@ -162,6 +162,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  var _setupPromise = Promise.resolve();\n" ++
     "  var _activeAsyncTests = [];\n" ++
     "  root.__capsurfHasPendingAsyncTests = function() {\n" ++
+    "    if (_setupProps && _setupProps.explicit_done && !report.complete) return true;\n" ++
     "    for (var i = 0; i < _activeAsyncTests.length; i++) {\n" ++
     "      if (!_activeAsyncTests[i]._done) return true;\n" ++
     "    }\n" ++
@@ -801,6 +802,30 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  }\n" ++
     "  function done() {\n" ++
     "    report.complete = true;\n" ++
+    "    if (typeof root.importScripts === 'function' && typeof root.postMessage === 'function') {\n" ++
+    "      try { root.postMessage({ __capsurf_worker_tests: report.tests }); } catch (_e) {}\n" ++
+    "    }\n" ++
+    "  }\n" ++
+    "  function fetch_tests_from_worker(worker) {\n" ++
+    "    if (!worker || typeof worker.addEventListener !== 'function') return;\n" ++
+    "    var token = { _done: false };\n" ++
+    "    _activeAsyncTests.push(token);\n" ++
+    "    worker.addEventListener('message', function(ev) {\n" ++
+    "      var d = ev && ev.data;\n" ++
+    "      if (!d || typeof d !== 'object') return;\n" ++
+    "      if (Array.isArray(d.__capsurf_worker_tests)) {\n" ++
+    "        for (var i = 0; i < d.__capsurf_worker_tests.length; i++) report.tests.push(d.__capsurf_worker_tests[i]);\n" ++
+    "        token._done = true;\n" ++
+    "      } else if (d.type === 'complete' && Array.isArray(d.tests)) {\n" ++
+    "        for (var j = 0; j < d.tests.length; j++) {\n" ++
+    "          var wt = d.tests[j];\n" ++
+    "          var st = wt.status === 0 ? 'PASS' : (wt.status === 2 ? 'TIMEOUT' : 'FAIL');\n" ++
+    "          report.tests.push({ name: String(wt.name || ''), status: st, message: wt.message ? String(wt.message) : '', stack: wt.stack ? String(wt.stack) : '' });\n" ++
+    "        }\n" ++
+    "        token._done = true;\n" ++
+    "      }\n" ++
+    "    });\n" ++
+    "    worker.addEventListener('error', function() { token._done = true; });\n" ++
     "  }\n" ++
     "  function setup(func, properties) {\n" ++
     "    var props = properties;\n" ++
@@ -932,6 +957,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.on_event = on_event;\n" ++
     "  root.EventWatcher = EventWatcher;\n" ++
     "  root.done = done;\n" ++
+    "  root.fetch_tests_from_worker = fetch_tests_from_worker;\n" ++
     "  root.add_result_callback = function () {};\n" ++
     "  root.add_completion_callback = function () {};\n" ++
     "  root.setup = setup;\n" ++

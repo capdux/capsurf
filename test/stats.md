@@ -162,6 +162,8 @@
 | `/fetch/h1-parsing/` | **3/3 (30/30)** | Phase 1276 |
 | `/fetch/redirects/` | **1/1 (3/3)** | Phase 1276 |
 | `/FileAPI/FileReader/` | **1/1 (1/1)** | Phase 1276 |
+| `/FileAPI/file/` | **5/5 (97/97)** | Phase 1277 |
+| `/webmessaging/without-ports/` | **29/29 (39/39)** | Phase 1277 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -318,14 +320,13 @@
 | `/svg/shapes/` (28 全量) | **24/28 (16/20, 85.7%)** | Phase 1222 摸底；仅余 4 项 reftest（`rect-01/02`、`pathlength-005`、`polygon-with-filtered-marker`） |
 | `/svg/geometry/` (22 全量) | **5/22 (5/22, 22.7%)** | Phase 1223 修复 `<html:link>` reftest 识别与 `<![CDATA[...]]>` 后实测；17 项 SVG 几何 reftest 像素差异 |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
-| `/encoding/streams/` (14 全量) | **11/14 (107/112, 78.6%)** | Phase 1242 `FRAME_WINDOW_GLOBALS` 补齐 `TextDecoderStream`/`TextEncoderStream`（`invalid-realm` 通过，**+1/+4**）；余 `ISO-2022-JP`、`SharedArrayBuffer` 与跨 realm |
+| `/encoding/streams/` (14 全量) | **11/14 (115/118, 78.6%)** | Phase 1277 补 `ISO-2022-JP`、`SharedArrayBuffer` 与 `explicit_done`（**+8 子测**）；仅余 `ISO-8859-14`、detached `ArrayBuffer` 与 `realms` |
 | `/selection/shadow-dom/` (19 全量) | **9/19 (14/58, 47.4%)** | Phase 1227 摸底；`Selection.prototype.getComposedRanges` 未实现(7)、`host` 未定义(2) 与 `attachShadow()` 0 参 |
 | `/streams/readable-byte-streams/` (10 全量) | **0/10 (67/233, 0.0%)** | Phase 1227 摸底；`ReadableByteStreamController`/`byobRequest` 未实现、BYOB `getReader` 与缓冲转移 |
 | `/webmessaging/message-channels/` (14 全量) | **7/14 (15/25, 50.0%)** | Phase 1254 `MessagePort` `onclose` 派发、`postMessage` options/iterable 区分、`userActivation` 与 `FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（**+2/+5**） |
 | `/webmessaging/broadcastchannel/` (12 全量) | **3/12 (22/49, 25.0%)** | Phase 1256 `BroadcastChannel` `onmessage` 改用 `__capsurf_setEventHandlerSlot`（`basics` 通过，**+1/+2**）；余 Worker/跨文档 |
 | `/wasm/webapi/` (16 全量) | **0/16 (32/196, 0.0%)** | Phase 1229 摸底；`WebAssembly.compileStreaming` 缺失、`instantiateStreaming` 被禁用与 `WebIDL2` |
 | `/fetch/content-encoding/` (10 全量) | **0/10 (5/33, 0.0%)** | Phase 1230 摸底；`br`/`gzip`/`zstd` 响应解码、坏压缩体拒绝及 `byob` 读取 |
-| `/webmessaging/without-ports/` (29 全量) | **28/29 (39/40, 96.6%)** | Phase 1232 修复 `onmessage` 双触发、`0` 参校验与 `MessagePort` 构造令牌（**+2/+15**）；仅余 `025.html` (`fetch_tests_from_worker`) |
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |
 | `/WebCryptoAPI/import_export/` (20 全量) | **0/20 (61/7,667, 0.0%)** | Phase 1233 摸底；`spki`/`jwk` 公钥 `type` 误为 `secret`、坏 `usages` 未拒与 `algorithm.length` 缺失 |
@@ -347,7 +348,7 @@
 | `/svg/coordinate-systems/` (15 全量) | **6/15 (6/15, 40.0%)** | Phase 1261 摸底；SVG `viewBox`/`preserveAspectRatio` 坐标变换 |
 | `/uievents/click/` (7 全量) | **0/7 (0/7, 0.0%)** | Phase 1261 摸底；`testdriver` 点击/辅助键派发 |
 | `/uievents/textInput/` (7 全量) | **0/7 (4/15, 0.0%)** | Phase 1261 摸底；`TextEvent` / `beforeinput` 输入事件 |
-| `/fetch/origin/` (1 全量) | **0/1 (2/43, 4.7%)** | Phase 1276 补 `iframe.onload` 与 `postMessage` 宏任务时序；POST 导航回调待查 |
+| `/fetch/origin/` (1 全量) | **0/1 (4/43, 9.3%)** | Phase 1277 补 `proto.click` 激活与 `createIframePlaceholderDoc` `_iframeElement`（**+2 子测**）；POST `redirect-and-stash` 待查 |
 | `/fetch/orb/` (5 全量) | **1/5 (40/75, 20.0%)** | Phase 1276 补 `<audio>`/`<video>`/`<img>`/`<script>` `no-cors` 与部分 ORB 校验（**+1/+31**）；余 `text/plain` 嗅探与 206 |
 | `/urlpattern/` (5 全量) | **0/5 (4/745, 0.0%)** | Phase 1265 摸底；`URLPattern` 构造与正则匹配 |
 | `/uievents/keyboard/` (5 全量) | **1/5 (2/15, 20.0%)** | Phase 1265 摸底；`KeyboardEvent` `key`/`code`/`location` 与修饰键 |
