@@ -855,6 +855,9 @@ markNative(MessageEvent, "MessageEvent");
 MessageEvent.prototype.initMessageEvent = function (
   type, bubbles = false, cancelable = false, data = null, origin = "", lastEventId = "", source = null, ports = []
 ) {
+  if (arguments.length < 1) {
+    throw new TypeError("Failed to execute 'initMessageEvent' on 'MessageEvent': 1 argument required, but only 0 present.");
+  }
   const es = _eventState.get(this);
   if (!es || es.dispatched) return;
   this.initEvent(type, bubbles, cancelable);

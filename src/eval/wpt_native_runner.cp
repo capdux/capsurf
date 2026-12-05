@@ -2073,6 +2073,10 @@ fn wptCollectCssFromDocFiltered(
     const total = doc.nodeCount();
     if (total <= 1) return;
 
+    if (std.mem.endsWith(u8, rel_path, ".svg") || std.mem.endsWith(u8, rel_path, ".svgz")) {
+        out_css.appendSlice(allocator, "html, body { margin: 0; padding: 0; }\n")?;
+    }
+
     let stack = std.ArrayListUnmanaged(NodeId).empty;
     defer stack.deinit(allocator);
     stack.append(allocator, 1)?;

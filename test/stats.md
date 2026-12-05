@@ -331,7 +331,7 @@
 | `/cors/` (21 全量) | **0/21 (1/239, 0.0%)** | Phase 1221 摸底；`cors/support.js` 未替换 WPT 模板宏及预检/暴露头 |
 | `/import-maps/` (17 全量) | **0/17 (0/26, 0.0%)** | Phase 1221 摸底；`importmap` 未初始化及 `?pipe=sub` `{{GET[name]}}` 宏 |
 | `/console/` (13 全量) | **5/13 (20/29, 38.5%)** | Phase 1221 摸底；WebDriver BiDi、`console` 命名空间描述符、`large-array` OOM 与 `WebIDL2` |
-| `/svg/shapes/` (28 全量) | **24/28 (16/20, 85.7%)** | Phase 1222 摸底；仅余 4 项 reftest（`rect-01/02`、`pathlength-005`、`polygon-with-filtered-marker`） |
+| `/svg/shapes/` (28 全量) | **25/28 (89.3%)** | Phase 1305 清除 standalone `.svg` `html, body` 默认 margin（`rect-01.svg` 通过）；仅余 `rect-02..04` 等圆角像素差 |
 | `/svg/geometry/` (22 全量) | **5/22 (5/22, 22.7%)** | Phase 1223 修复 `<html:link>` reftest 识别与 `<![CDATA[...]]>` 后实测；17 项 SVG 几何 reftest 像素差异 |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
 | `/encoding/streams/` (14 全量) | **13/14 (118/118, 92.9%)** | Phase 1278 补 `ISO-8859-14` 与 detached `ArrayBuffer` 零字节守卫（`decode-non-utf8` 与 `decode-utf8` 均满分，**+2/+3**）；仅余 `realms.window.html` |

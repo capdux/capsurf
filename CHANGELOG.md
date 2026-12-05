@@ -6282,3 +6282,7 @@
 ## [Phase 1304] shadow-dom 58/100 -> 64/100
 - `src/js/shim/{node-base,element/html-classes,index}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `DocumentFragment.removeChild` `isConnected` 修复、`processSubtreeTemplates(content)` 非 shadow `<template>` 递归、`clonable` shadow root 浅克隆。
 - `test/stats.md`: 更新 `/shadow-dom/` (**64/100**)。
+
+## [Phase 1305] webmessaging/MessageEvent 3/5 (12/14) + svg/shapes 25/28
+- `src/js/shim/{window,events/event}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`, `src/eval/wpt_native_runner.cp`: `dispatchTrustedEvent` 修复 `MessagePort`/`dispatchPostMessage` `isTrusted`、`initMessageEvent` 参数校验、队列交错调度、`.svg` 清除默认 `body` margin。
+- `test/stats.md`: 更新 `/svg/shapes/` (**25/28**)。

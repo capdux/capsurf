@@ -9837,3 +9837,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1304]** **`shadow-dom/` 58/100 -> 64/100**：`DocumentFragment.removeChild` `isConnected` + 非 shadow `<template>` 递归 + `clonable` 浅克隆：
   - `src/js/shim/{node-base,element/html-classes,index}.js` + `src/js/runtime{,_source.cp}`：`DocumentFragment.prototype.removeChild` 修正 `wasConnected`、`processSubtreeTemplates(content)` 递归处理非 shadow `<template>`、`cloneNode(!deep)` 保留 `clonable` shadow root。
   - 验证：`test_js_dom.cp` **9/9 PASS**；`ShadowRoot-interface` **12/12**、`HTMLSlotElement-interface` **18/18**、`form-control-form-attribute` **3/3**、`getElementById-dynamic-001` **1/1**；`shadow-dom/e*` **6/12 (91/107)**、`i*` **13/15 (38/42)**、`s*` **16/27 (73/119)**。
+
+- **[2026-12-06 Phase 1305]** **`webmessaging/MessageEvent` 3/5 (12/14) + `svg/shapes/rect-01.svg` PASS**：
+  - `src/js/shim/{window,events/event}.js` + `src/js/runtime{,_source.cp}`：`MessagePort._scheduleFlush` 与 `dispatchPostMessage` 改用 `dispatchTrustedEvent` 修复 `isTrusted`、`initMessageEvent` 必传参数校验、`messageTaskQueue`/`taskQueue` 交错调度；`src/eval/wpt_native_runner.cp` 对 `.svg`/`.svgz` 注入 `html, body { margin: 0; padding: 0; }`。
+  - 验证：`cpc fix`/`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**，`webmessaging/MessageEvent` **3/5 (12/14)**（`MessageEvent.any.html`、`MessageEvent-trusted.window.html` 通过），`svg/shapes/rect-0*` **2/5**（`rect-01.svg` 通过）。

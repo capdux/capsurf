@@ -4055,10 +4055,17 @@ function installWindow(global) {
     }
   }
 
+  let messageTurnCounter = 0;
+
   function drainOneTask() {
     isDrainingTasks = false;
     microtaskDrainBudget++;
-    if (messageTaskQueue.length > 0) {
+    while (taskQueue.length > 0 && !activeTimers.has(taskQueue[0].id)) {
+      taskQueue.shift();
+    }
+    const now = nativeDateNow();
+    const hasDueTimer = taskQueue.length > 0 && taskQueue[0].due <= now;
+    if (messageTaskQueue.length > 0 && (!hasDueTimer || ((messageTurnCounter++ & 3) !== 3))) {
       const msgTask = messageTaskQueue.shift();
       isExecutingTask = true;
       try {
@@ -4075,12 +4082,8 @@ function installWindow(global) {
       scheduleTaskDrain(true);
       return;
     }
-    while (taskQueue.length > 0 && !activeTimers.has(taskQueue[0].id)) {
-      taskQueue.shift();
-    }
     if (taskQueue.length === 0) return;
 
-    const now = nativeDateNow();
     const item = taskQueue[0];
     if (item.due > now) {
       return;
@@ -4132,7 +4135,11 @@ function installWindow(global) {
     let pumped = 0;
     const batchNow = nativeDateNow();
     while (pumped < 32) {
-      if (messageTaskQueue.length > 0) {
+      while (taskQueue.length > 0 && !activeTimers.has(taskQueue[0].id)) {
+        taskQueue.shift();
+      }
+      const hasDueTimerPump = taskQueue.length > 0 && taskQueue[0].due <= batchNow;
+      if (messageTaskQueue.length > 0 && (!hasDueTimerPump || ((messageTurnCounter++ & 3) !== 3))) {
         const msgTask = messageTaskQueue.shift();
         pumped++;
         try {
@@ -5036,14 +5043,22 @@ function installWindow(global) {
         }
         evt.target = port;
         evt.currentTarget = port;
-        port.dispatchEvent(evt);
+        if (typeof dispatchTrustedEvent === "function") {
+          dispatchTrustedEvent(port, evt);
+        } else {
+          port.dispatchEvent(evt);
+        }
       }
       if (port._started && !port._closed && port._queue.length === 0 && port._pendingClose) {
         port._pendingClose = false;
         const closeEvt = new Event("close");
         closeEvt.target = port;
         closeEvt.currentTarget = port;
-        port.dispatchEvent(closeEvt);
+        if (typeof dispatchTrustedEvent === "function") {
+          dispatchTrustedEvent(port, closeEvt);
+        } else {
+          port.dispatchEvent(closeEvt);
+        }
       }
     });
   };
@@ -27343,7 +27358,9 @@ const CSS_TYPED_OM_GLOBALS = {
         });
         activeWindowStack.push(targetWin);
         try {
-          if (typeof targetWin.dispatchEvent === "function") {
+          if (typeof dispatchTrustedEvent === "function" && typeof targetWin.dispatchEvent === "function") {
+            dispatchTrustedEvent(targetWin, evt);
+          } else if (typeof targetWin.dispatchEvent === "function") {
             targetWin.dispatchEvent(evt);
           } else if (typeof targetWin.onmessage === "function") {
             targetWin.onmessage.call(targetWin, evt);
