@@ -9707,3 +9707,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1263]** **#130 `/fetch/api/request/` 25/25 全绿 (432/432, +1/+4)** + **`/fetch/api/response/` 26/28 (232/234, +11 子测)** + **`/fetch/api/cors/` 12/22 (+2/+13 至 313/379)** + **`/fetch/api/redirect/` 8/15 (+1 文件)** + 3 池摸底：
   - `src/js/shim/{window,streams,file}.js` + `src/js/runtime{,_source.cp}`：`204`/`205`/`304` 强制空响应体、`tee()` 保留 TypedArray 子类、`Response.bytes()` 跨 realm `Uint8Array`、`no-cors` 回跳 `opaque`、`303` 流式体改写、相对 `referrer` 策略、`preflight.py` 大小写方法/`redirect.py` 预检禁重定向/多 `origin` 校验（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`6f79ba37`，45s 硬超时）：`/fetch/content-length/` **0/3 (2/39)**、`/fetch/stale-while-revalidate/` **0/1 (0/1)**、`/fetch/origin/` **0/1 (0/43)**。
+
+- **[2026-12-06 Phase 1264]** **#131 `/fetch/api/response/` 28/28 全绿 (234/234, +2/+2)** + **`/fetch/api/basic/` 19/31 (+3/+14 至 347/393)** + 3 池摸底：
+  - `src/js/shim/{element/html-classes,streams,window}.js` + `src/js/runtime{,_source.cp}`：`decorateIframeWindow` 构造跨 realm `FrameUint8Array` + `FrameResponse`、`tee()` 保留 `byteOffset`、`HEAD` 强制空响应体、`referrer` 剥离凭证与 `#fragment`、`redirect.py` 预检条件调整（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`a196921f`，45s 硬超时）：`/fetch/orb/` **0/5 (9/75)**、`/fetch/content-type/` **1/4 (2/153)**、`/fetch/cross-origin-resource-policy/` **1/4 (9/29)**。

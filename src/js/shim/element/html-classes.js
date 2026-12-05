@@ -2587,6 +2587,33 @@ function installHtmlClasses(global) {
         win[key] = pageGlobal[key];
       }
     }
+    if (typeof pageGlobal.Uint8Array === "function" && (!win.Uint8Array || win.Uint8Array === pageGlobal.Uint8Array)) {
+      const BaseU8 = pageGlobal.Uint8Array;
+      const TypedArrayProto = Object.getPrototypeOf(BaseU8.prototype);
+      const FrameUint8Array = function Uint8Array() {
+        const arr = Reflect.construct(BaseU8, arguments);
+        Object.setPrototypeOf(arr, FrameUint8Array.prototype);
+        return arr;
+      };
+      FrameUint8Array.prototype = Object.create(TypedArrayProto);
+      Object.defineProperty(FrameUint8Array.prototype, "constructor", {
+        value: FrameUint8Array,
+        writable: true,
+        configurable: true,
+      });
+      win.Uint8Array = FrameUint8Array;
+      if (typeof pageGlobal.Response === "function") {
+        const BaseResp = pageGlobal.Response;
+        const FrameResponse = function Response(body, init) {
+          const r = new BaseResp(body, init);
+          r._realmUint8Array = FrameUint8Array;
+          return r;
+        };
+        FrameResponse.prototype = BaseResp.prototype;
+        Object.setPrototypeOf(FrameResponse, BaseResp);
+        win.Response = FrameResponse;
+      }
+    }
     if (typeof pageGlobal.AbortSignal === "function") {
       const BaseAS = pageGlobal.AbortSignal;
       const FrameAbortSignal = function AbortSignal() {

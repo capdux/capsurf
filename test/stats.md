@@ -6,7 +6,7 @@
 
 ## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1165）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（130 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（131 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -139,6 +139,7 @@
 | `/html/webappapis/microtask-queuing/` | **3/3 (8/8)** | Phase 1254 |
 | `/fetch/api/headers/` | **12/12 (286/286)** | Phase 1256 |
 | `/fetch/api/request/` | **25/25 (432/432)** | Phase 1263 |
+| `/fetch/api/response/` | **28/28 (234/234)** | Phase 1264 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -303,12 +304,11 @@
 | `/webmessaging/broadcastchannel/` (12 全量) | **3/12 (22/49, 25.0%)** | Phase 1256 `BroadcastChannel` `onmessage` 改用 `__capsurf_setEventHandlerSlot`（`basics` 通过，**+1/+2**）；余 Worker/跨文档 |
 | `/wasm/webapi/` (16 全量) | **0/16 (32/196, 0.0%)** | Phase 1229 摸底；`WebAssembly.compileStreaming` 缺失、`instantiateStreaming` 被禁用与 `WebIDL2` |
 | `/fetch/content-encoding/` (10 全量) | **0/10 (5/33, 0.0%)** | Phase 1230 摸底；`br`/`gzip`/`zstd` 响应解码、坏压缩体拒绝及 `byob` 读取 |
-| `/fetch/api/response/` (28 全量) | **26/28 (232/234, 92.9%)** | Phase 1263 补 `tee()` 保留 TypedArray 子类与 `Response.bytes()` 跨 realm（**+11 子测**）；仅余 2 项 2 子测 |
 | `/webmessaging/without-ports/` (29 全量) | **28/29 (39/40, 96.6%)** | Phase 1232 修复 `onmessage` 双触发、`0` 参校验与 `MessagePort` 构造令牌（**+2/+15**）；仅余 `025.html` (`fetch_tests_from_worker`) |
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |
 | `/WebCryptoAPI/import_export/` (20 全量) | **0/20 (61/7,667, 0.0%)** | Phase 1233 摸底；`spki`/`jwk` 公钥 `type` 误为 `secret`、坏 `usages` 未拒与 `algorithm.length` 缺失 |
-| `/fetch/api/basic/` (31 全量) | **16/31 (333/393, 51.6%)** | Phase 1260 补 `pipe` 无 `|` 分隔归一、`inspect-headers.py` CORS 凭据、`stash-*.py` 与重定向状态机（**+1/+4**） |
+| `/fetch/api/basic/` (31 全量) | **19/31 (347/393, 61.3%)** | Phase 1264 补 `HEAD` 空响应体与 `referrer` 剥离凭证/hash（**+3/+14**）；余 `header-value-*`/`stream-response`/`request-upload`/`integrity` |
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
 | `/WebCryptoAPI/generateKey/` (38 全量) | **0/38 (1,242/9,087, 0.0%)** | Phase 1235 摸底；坏 `usages`/参数未拒、`usages` 未去重、`algorithm.hash` 缺失与大小写 |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
@@ -316,7 +316,7 @@
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **0/9 (295/813, 0.0%)** | Phase 1236 摸底；detached `ArrayBuffer` `verify()`/`sign()` 未拒与 `eddsa_small_order_points` 误返回 `true` |
 | `/fetch/api/policies/` (4 全量) | **2/4 (2/5, 50.0%)** | Phase 1257 `Response.type` 设 `basic`（**+2/+2**）；余 CORS/Referrer 策略 |
 | `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **0/7 (15/1,753, 0.9%)** | Phase 1237 摸底；`SubtleCrypto` `aes_cbc`/`aes_ctr`/`aes_gcm`/`aes_ocb`/`chacha20_poly1305`/`rsa_oaep` 校验失败 |
-| `/fetch/api/cors/` (22 全量) | **12/22 (313/379, 54.5%)** | Phase 1263 补 `preflight.py` 大小写方法、`redirect.py` 预检禁重定向与多 `origin` 校验（**+2/+13**） |
+| `/fetch/api/cors/` (22 全量) | **12/22 (310/379, 54.5%)** | Phase 1264 调整 `redirect.py` 预检判定；余 preflight-cache / cookies / preflight-redirect |
 | `/fetch/api/redirect/` (15 全量) | **8/15 (341/373, 53.3%)** | Phase 1263 补 `no-cors` 回跳 `opaque`、`303` 流式体改写与相对 `referrer` 策略（**+1 文件**）；余 `redirect-origin` 等 |
 | `/WebCryptoAPI/digest/` (5 全量) | **0/5 (16/254, 0.0%)** | Phase 1238 摸底；SHA-1 摘要值不匹配、cSHAKE/SHA3 未支持与 kangarootwelve/turboshake OOM |
 | `/fetch/api/abort/` (3 全量) | **0/3 (30/81, 0.0%)** | Phase 1238 摸底；Cache API 缺失、`fetch()` abort reason/URL 校验优先级与已消费 `Request` 体 |
@@ -339,6 +339,9 @@
 | `/fetch/content-length/` (3 全量) | **0/3 (2/39, 0.0%)** | Phase 1263 摸底；`Content-Length` 截断/不匹配网络错误与多值校验 |
 | `/fetch/stale-while-revalidate/` (1 全量) | **0/1 (0/1, 0.0%)** | Phase 1263 摸底；`stale-while-revalidate` 后台重验证与脚本缓存 |
 | `/fetch/origin/` (1 全量) | **0/1 (0/43, 0.0%)** | Phase 1263 摸底；各请求目标下 `Origin` 头规范化矩阵 |
+| `/fetch/orb/` (5 全量) | **0/5 (9/75, 0.0%)** | Phase 1264 摸底；Opaque Response Blocking (ORB) 音频/视频/图像嗅探拦截 |
+| `/fetch/content-type/` (4 全量) | **1/4 (2/153, 25.0%)** | Phase 1264 摸底；`Content-Type` 多值/参数解析与 MIME 嗅探 |
+| `/fetch/cross-origin-resource-policy/` (4 全量) | **1/4 (9/29, 25.0%)** | Phase 1264 摸底；CORP `same-origin` / `same-site` / `cross-origin` 拦截 |
 | `/html/semantics/forms/the-input-element/` (103 全量) | **88/103 (1,216/1,254, 85.4%)** | Phase 1244 补齐 `alpha`/`colorSpace`、`multiple` 变动重清洗 `email`、`cloneNode` 复制 `_indeterminate` 与 `DataTransfer.files` 缓存（**+3/+4**） |
 | `/html/semantics/forms/form-submission-0/` (5 全量) | **4/5 (28/30, 80.0%)** | Phase 1250 兼容 `ParsedElement` 自有 `action` 及默认 `_self` 导航当前 iframe（`getactionurl` 通过，**+1/+1**）；仅余 `form-data-set-usv.html` |
 | `/selection/textcontrols/` (5 全量) | **4/5 (67/68, 80.0%)** | Phase 1247 修复 `selectionchange` `bubbles`/`composed` 与 `rangeChanged` 守卫（**+3/+21**）；仅余 `focus.html` (`document.all` / `action_sequence`) |

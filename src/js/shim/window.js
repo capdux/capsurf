@@ -5899,7 +5899,11 @@ function installWindow(global) {
     } else if (reqReferrer && reqReferrer !== "about:client") {
       try {
         const refBase = (loc && loc.href && loc.href !== "about:blank") ? loc.href : "http://localhost/";
-        reqHeaders["referer"] = new URL(reqReferrer, refBase).href;
+        const refParsed = new URL(reqReferrer, refBase);
+        refParsed.username = "";
+        refParsed.password = "";
+        refParsed.hash = "";
+        reqHeaders["referer"] = refParsed.href;
       } catch (e) {
         reqHeaders["referer"] = reqReferrer;
       }
@@ -6863,7 +6867,7 @@ function installWindow(global) {
         ? "opaque"
         : ((isSameOrigin && !(init && init._taintedOrigin)) ? "basic" : "cors");
       const allowAny = finalStatus === 0 || finalStatus === 204 || finalStatus === 205 || finalStatus === 304;
-      const finalBody = (finalStatus === 204 || finalStatus === 205 || finalStatus === 304) ? null : bodyData;
+      const finalBody = (reqMethodNorm === "HEAD" || finalStatus === 204 || finalStatus === 205 || finalStatus === 304) ? null : bodyData;
       if (isCacheableMethod && effectiveCacheMode !== "no-store" && finalStatus === 200) {
         const ccResp = String(respHeaders["cache-control"] || "").toLowerCase();
         if (ccResp.indexOf("no-store") === -1) {
@@ -7134,7 +7138,7 @@ function installWindow(global) {
       } else {
         respHeaders["access-control-allow-origin"] = "*";
       }
-      if (!isSameOrigin && reqMode === "cors") {
+      if (params.has("redirect_preflight") && !isSameOrigin && reqMode === "cors") {
         const isSimpleM = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
         const nonSafe = getCorsNonSafelistHeaders();
         if (!isSimpleM || nonSafe.length > 0) {

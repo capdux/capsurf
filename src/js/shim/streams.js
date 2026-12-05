@@ -528,7 +528,8 @@
               let value2 = value;
               if (ArrayBuffer.isView(value)) {
                 const Ctor = value.constructor;
-                value2 = new Ctor(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+                const elemSize = Ctor.BYTES_PER_ELEMENT || 1;
+                value2 = new Ctor(value.buffer.slice(0), value.byteOffset, Math.floor(value.byteLength / elemSize));
               } else if (value instanceof ArrayBuffer) {
                 value2 = value.slice(0);
               }

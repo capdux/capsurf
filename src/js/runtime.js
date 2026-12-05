@@ -37148,6 +37148,33 @@
           win[key] = pageGlobal[key];
         }
       }
+      if (typeof pageGlobal.Uint8Array === "function" && (!win.Uint8Array || win.Uint8Array === pageGlobal.Uint8Array)) {
+        const BaseU8 = pageGlobal.Uint8Array;
+        const TypedArrayProto = Object.getPrototypeOf(BaseU8.prototype);
+        const FrameUint8Array = function Uint8Array() {
+          const arr = Reflect.construct(BaseU8, arguments);
+          Object.setPrototypeOf(arr, FrameUint8Array.prototype);
+          return arr;
+        };
+        FrameUint8Array.prototype = Object.create(TypedArrayProto);
+        Object.defineProperty(FrameUint8Array.prototype, "constructor", {
+          value: FrameUint8Array,
+          writable: true,
+          configurable: true,
+        });
+        win.Uint8Array = FrameUint8Array;
+        if (typeof pageGlobal.Response === "function") {
+          const BaseResp = pageGlobal.Response;
+          const FrameResponse = function Response(body, init) {
+            const r = new BaseResp(body, init);
+            r._realmUint8Array = FrameUint8Array;
+            return r;
+          };
+          FrameResponse.prototype = BaseResp.prototype;
+          Object.setPrototypeOf(FrameResponse, BaseResp);
+          win.Response = FrameResponse;
+        }
+      }
       if (typeof pageGlobal.AbortSignal === "function") {
         const BaseAS = pageGlobal.AbortSignal;
         const FrameAbortSignal = function AbortSignal() {
@@ -46100,7 +46127,8 @@
                 let value2 = value;
                 if (ArrayBuffer.isView(value)) {
                   const Ctor = value.constructor;
-                  value2 = new Ctor(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+                  const elemSize = Ctor.BYTES_PER_ELEMENT || 1;
+                  value2 = new Ctor(value.buffer.slice(0), value.byteOffset, Math.floor(value.byteLength / elemSize));
                 } else if (value instanceof ArrayBuffer) {
                   value2 = value.slice(0);
                 }
@@ -67704,7 +67732,11 @@
       } else if (reqReferrer && reqReferrer !== "about:client") {
         try {
           const refBase = (loc && loc.href && loc.href !== "about:blank") ? loc.href : "http://localhost/";
-          reqHeaders["referer"] = new URL(reqReferrer, refBase).href;
+          const refParsed = new URL(reqReferrer, refBase);
+          refParsed.username = "";
+          refParsed.password = "";
+          refParsed.hash = "";
+          reqHeaders["referer"] = refParsed.href;
         } catch (e) {
           reqHeaders["referer"] = reqReferrer;
         }
@@ -68668,7 +68700,7 @@
           ? "opaque"
           : ((isSameOrigin && !(init && init._taintedOrigin)) ? "basic" : "cors");
         const allowAny = finalStatus === 0 || finalStatus === 204 || finalStatus === 205 || finalStatus === 304;
-        const finalBody = (finalStatus === 204 || finalStatus === 205 || finalStatus === 304) ? null : bodyData;
+        const finalBody = (reqMethodNorm === "HEAD" || finalStatus === 204 || finalStatus === 205 || finalStatus === 304) ? null : bodyData;
         if (isCacheableMethod && effectiveCacheMode !== "no-store" && finalStatus === 200) {
           const ccResp = String(respHeaders["cache-control"] || "").toLowerCase();
           if (ccResp.indexOf("no-store") === -1) {
@@ -68939,7 +68971,7 @@
         } else {
           respHeaders["access-control-allow-origin"] = "*";
         }
-        if (!isSameOrigin && reqMode === "cors") {
+        if (params.has("redirect_preflight") && !isSameOrigin && reqMode === "cors") {
           const isSimpleM = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
           const nonSafe = getCorsNonSafelistHeaders();
           if (!isSimpleM || nonSafe.length > 0) {

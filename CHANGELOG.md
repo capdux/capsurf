@@ -6120,3 +6120,7 @@
 ## [Phase 1263] #130 fetch/api/request 25/25 全绿 (432/432) + response 26/28 (232/234) + cors 12/22 + redirect 8/15
 - `src/js/shim/{window,streams,file}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 空响应体状态强置 `null`、`tee()` 保留 TypedArray 子类、`Response.bytes()` 跨 realm、`no-cors` 回跳 `opaque`、`303` 流式体、相对 `referrer`、`preflight.py` 大小写方法与 `redirect.py` 预检拒绝。
 - `test/stats.md`: 晋升 `/fetch/api/request/` (**25/25, 432/432, #130**) 至 §0.1，更新 `response/` (**26/28, 232/234**)、`cors/` (**12/22, 313/379**)、`redirect/` (**8/15, 341/373**)，登记 `fetch/content-length/`、`fetch/stale-while-revalidate/`、`fetch/origin/` 摸底。
+
+## [Phase 1264] #131 fetch/api/response 28/28 全绿 (234/234) + basic 19/31 (+3/+14)
+- `src/js/shim/{element/html-classes,streams,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `FrameUint8Array`/`FrameResponse` 跨 realm、`tee()` 保留 `byteOffset`、`HEAD` 空体、`referrer` 剥离凭证/hash。
+- `test/stats.md`: 晋升 `/fetch/api/response/` (**28/28, 234/234, #131**) 至 §0.1，更新 `basic/` (**19/31, 347/393**)、`cors/` (**12/22, 310/379**)，登记 `fetch/orb/`、`fetch/content-type/`、`fetch/cross-origin-resource-policy/` 摸底。
