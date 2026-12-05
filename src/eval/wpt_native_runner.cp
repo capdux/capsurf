@@ -31,6 +31,7 @@ import {
     jsNull,
 } from "../js/qjs_engine.cp";
 import { JsDomContext, mountDom } from "../js/dom_binding.cp";
+import { registerWorkerHooksOnly, terminateAllWorkers } from "../cdp/session_hooks.cp";
 
 @c {
     "unistd.h",
@@ -2776,6 +2777,8 @@ pub struct WptNativeRunner {
 
         let ctx = rt.createContext()?;
         defer ctx.deinit();
+        registerWorkerHooksOnly(ctx.raw_ctx);
+        defer terminateAllWorkers();
 
         dom_ctx = mountDom(&ctx, &doc, &layout)?;
         if (dc := dom_ctx) {
@@ -2996,6 +2999,13 @@ pub struct WptNativeRunner {
             }
             if (!has_pending) break;
 
+            const wp_val = ctx.eval("if (typeof __capsurf_worker_pump === 'function') __capsurf_worker_pump();");
+            if (!jsIsException(wp_val)) {
+                ctx.freeValue(wp_val);
+            } else {
+                const exc = ctx.getException();
+                ctx.freeValue(exc);
+            }
             const pump_val = ctx.eval("typeof __capsurf_pump_timers === 'function' ? __capsurf_pump_timers() : -1;");
             let rem_ms: i32 = -1;
             if (!jsIsException(pump_val)) {

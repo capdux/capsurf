@@ -155,7 +155,7 @@ struct CtxSessionEntry {
     session_ptr: (*void)? = null,
 }
 
-let g_ctx_sessions: [32]CtxSessionEntry = [CtxSessionEntry{}; 32];
+@tls let g_ctx_sessions: [32]CtxSessionEntry = [CtxSessionEntry{}; 32];
 
 pub fn registerCtxSession(ctx: *JSContext, session_ptr: *void) {
     let i: usize = 0;
@@ -1557,6 +1557,16 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_delete", js_capsurf_cache_delete, 3);
 }
 
+pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
+    const global_obj = JS_GetGlobalObject(raw_ctx);
+    defer JS_FreeValue(raw_ctx, global_obj);
+    defineMethod(raw_ctx, global_obj, "__capsurf_worker_spawn", js_capsurf_worker_spawn, 7);
+    defineMethod(raw_ctx, global_obj, "__capsurf_worker_post", js_capsurf_worker_post, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_worker_terminate", js_capsurf_worker_terminate, 1);
+    defineMethod(raw_ctx, global_obj, "__capsurf_worker_pump", js_capsurf_worker_pump, 0);
+    defineMethod(raw_ctx, global_obj, "__capsurf_hr_now", js_capsurf_hr_now, 0);
+}
+
 const MAX_WORKER_SLOTS: usize = 8;
 const MAX_WORKER_UPSTREAM: usize = 64;
 
@@ -1588,12 +1598,12 @@ struct WorkerUpstreamItem {
     payload: []u8 = "",
 }
 
-let g_worker_slots: [MAX_WORKER_SLOTS]NativeWorkerSlot = [NativeWorkerSlot{}; MAX_WORKER_SLOTS];
-let g_worker_active_count: usize = 0;
-let g_worker_upstream: [MAX_WORKER_UPSTREAM]WorkerUpstreamItem = [WorkerUpstreamItem{}; MAX_WORKER_UPSTREAM];
-let g_worker_upstream_head: usize = 0;
-let g_worker_upstream_tail: usize = 0;
-let g_worker_upstream_count: usize = 0;
+@tls let g_worker_slots: [MAX_WORKER_SLOTS]NativeWorkerSlot = [NativeWorkerSlot{}; MAX_WORKER_SLOTS];
+@tls let g_worker_active_count: usize = 0;
+@tls let g_worker_upstream: [MAX_WORKER_UPSTREAM]WorkerUpstreamItem = [WorkerUpstreamItem{}; MAX_WORKER_UPSTREAM];
+@tls let g_worker_upstream_head: usize = 0;
+@tls let g_worker_upstream_tail: usize = 0;
+@tls let g_worker_upstream_count: usize = 0;
 
 fn resolveWorkerPoolAndRegistry(
     ctx: *JSContext,

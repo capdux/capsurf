@@ -65,7 +65,7 @@ function performFormSubmission(form, submitter) {
   }
 
   // Resolve action URL
-  let action = form.getAttribute("action") || "";
+  let action = form.getAttribute("action") || (Object.prototype.hasOwnProperty.call(form, "action") ? String(form.action || "") : "");
   if (submitter && typeof submitter.getAttribute === "function") {
     const formAction = submitter.getAttribute("formaction");
     if (formAction) {
@@ -172,6 +172,8 @@ function performFormSubmission(form, submitter) {
         }
       }
     }
+  } else if ((!formTarget || formTarget === "_self") && doc && doc._iframeElement && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_navigate_iframe === "function") {
+    targetIframe = doc._iframeElement;
   }
 
   if (method === "get") {

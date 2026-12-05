@@ -883,7 +883,7 @@ ParsedElement.prototype.querySelector = function (sel) {
   const root = useMatcher ? (typeof this.getRootNode === "function" ? this.getRootNode() : (this.ownerDocument || null)) : null;
   const scopeEl = root ? (root.nodeType === 9 ? root.documentElement : root) : null;
   function walk(node) {
-    const kids = node._children || [];
+    const kids = node._children || node.childNodes || [];
     for (let i = 0; i < kids.length; i++) {
       const k = kids[i];
       if (k.nodeType === ELEMENT_NODE) {
@@ -907,7 +907,7 @@ ParsedElement.prototype.querySelectorAll = function (sel) {
   const scopeEl = root ? (root.nodeType === 9 ? root.documentElement : root) : null;
   const results = [];
   function walk(node) {
-    const kids = node._children || [];
+    const kids = node._children || node.childNodes || [];
     for (let i = 0; i < kids.length; i++) {
       const k = kids[i];
       if (k.nodeType === ELEMENT_NODE) {

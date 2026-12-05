@@ -9659,3 +9659,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-05 Phase 1249]** `/html/semantics/forms/form-submission-0/` **3/5 (+2/+4 至 27/30)**：
   - `src/js/shim/{node-base,element/forms/form,form-data}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：`appendChild`/`insertBefore` 在 `detachChildInternal` 后重置 `_capsurf_disconnected = false`、`performFormSubmission` 复用 `new FormData(form, submitter)` 触发 `"formdata"` 事件与 `submitCharset`、`.sub.` 用例 `wptSubstSubVarsAlloc` 宏替换（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-05 Phase 1250]** `/html/semantics/forms/form-submission-0/` **4/5 (+1/+1 至 28/30)** + `/workers/constructors/` **6/7 (+1/+1 至 4/5)** + 2 个新池摸底：
+  - `src/js/shim/{element/forms/label,parser,element/forms/form,window}.js` + `src/cdp/session_hooks.cp` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：`getLabelControl` 与 `ParsedElement.querySelector*` 兼容 `childNodes`、`form.js` 自有 `action` 与 iframe `_self` 导航、`session_hooks` `@tls` Worker 槽位 + `registerWorkerHooksOnly` + `__capsurf_native_load_fixture` 回退（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`2a7105f8`）：`/html/semantics/embedded-content/the-iframe-element/`（152 全量）**61/152 (66/192)**、`/webmcp/`（60 全量）**9/60 (20/116)**。

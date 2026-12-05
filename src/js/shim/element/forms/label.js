@@ -14,6 +14,58 @@ function isLabelable(el) {
 
 const _labelsCache = new WeakMap();
 
+function getLabelControl(labelEl) {
+  if (!labelEl) return null;
+  const hasFor = typeof labelEl.hasAttribute === "function" ? labelEl.hasAttribute("for") : (labelEl.getAttribute && labelEl.getAttribute("for") !== null);
+  if (hasFor) {
+    const forId = labelEl.getAttribute("for");
+    if (!forId) return null;
+    const root = typeof labelEl.getRootNode === "function" ? labelEl.getRootNode() : null;
+    if (!root) return null;
+    let el = typeof root.getElementById === "function" ? root.getElementById(forId) : null;
+    if (!el && typeof root.getElementById !== "function") {
+      function findById(node) {
+        if (!node) return null;
+        if (node.nodeType === 1) {
+          const nid = typeof node.getAttribute === "function" ? node.getAttribute("id") : node.id;
+          if (nid === forId) return node;
+        }
+        const kids = node.childNodes || node._children;
+        if (kids && kids.length > 0) {
+          for (let i = 0; i < kids.length; i++) {
+            const found = findById(kids[i]);
+            if (found) return found;
+          }
+        } else {
+          let c = node.firstChild;
+          while (c) {
+            const found = findById(c);
+            if (found) return found;
+            c = c.nextSibling;
+          }
+        }
+        return null;
+      }
+      el = findById(root);
+    }
+    return (el && isLabelable(el)) ? el : null;
+  }
+  function findFirst(node) {
+    if (!node) return null;
+    let child = node.firstChild;
+    while (child) {
+      if (child.nodeType === 1) {
+        if (isLabelable(child)) return child;
+        const sub = findFirst(child);
+        if (sub) return sub;
+      }
+      child = child.nextSibling;
+    }
+    return null;
+  }
+  return findFirst(labelEl);
+}
+
 function collectLabelsArray(control) {
   if (!isLabelable(control)) return [];
   const root = typeof control.getRootNode === "function" ? control.getRootNode() : null;
@@ -25,7 +77,7 @@ function collectLabelsArray(control) {
       const tag = (n.tagName || n.localName || "").toLowerCase();
       if (tag === "label") {
         const up = typeof upgradeElement === "function" ? upgradeElement(n) : n;
-        if (up && up.control === control) {
+        if (up && getLabelControl(up) === control) {
           matches.push(up);
         }
       }
@@ -97,54 +149,7 @@ function installLabelElement(global) {
 
   Object.defineProperty(HTMLLabelElement.prototype, "control", {
     get: function () {
-      const hasFor = typeof this.hasAttribute === "function" ? this.hasAttribute("for") : (this.getAttribute("for") !== null);
-      if (hasFor) {
-        const forId = this.getAttribute("for");
-        if (!forId) return null;
-        const root = typeof this.getRootNode === "function" ? this.getRootNode() : null;
-        if (!root) return null;
-        let el = typeof root.getElementById === "function" ? root.getElementById(forId) : null;
-        if (!el && typeof root.getElementById !== "function") {
-          function findById(node) {
-            if (!node) return null;
-            if (node.nodeType === 1) {
-              const nid = typeof node.getAttribute === "function" ? node.getAttribute("id") : node.id;
-              if (nid === forId) return node;
-            }
-            const kids = node.childNodes || node._children;
-            if (kids && kids.length > 0) {
-              for (let i = 0; i < kids.length; i++) {
-                const found = findById(kids[i]);
-                if (found) return found;
-              }
-            } else {
-              let c = node.firstChild;
-              while (c) {
-                const found = findById(c);
-                if (found) return found;
-                c = c.nextSibling;
-              }
-            }
-            return null;
-          }
-          el = findById(root);
-        }
-        return (el && isLabelable(el)) ? el : null;
-      }
-      function findFirst(node) {
-        if (!node) return null;
-        let child = node.firstChild;
-        while (child) {
-          if (child.nodeType === 1) {
-            if (isLabelable(child)) return child;
-            const sub = findFirst(child);
-            if (sub) return sub;
-          }
-          child = child.nextSibling;
-        }
-        return null;
-      }
-      return findFirst(this);
+      return getLabelControl(this);
     },
     configurable: true,
   });

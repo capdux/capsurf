@@ -6064,3 +6064,7 @@
 ## [Phase 1249] form-submission-0 3/5 (+2/+4)
 - `src/js/shim/{node-base,element/forms/form,form-data}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `appendChild`/`insertBefore` 重置 `_capsurf_disconnected`、`performFormSubmission` 复用 `FormData`、`wptSubstSubVarsAlloc` `.sub.` 宏替换。
 - `test/stats.md`: 更新 `form-submission-0/` (**3/5, 27/30**)。
+
+## [Phase 1250] form-submission-0 4/5 (+1/+1) + workers/constructors 6/7 (+1/+1) + 2 新池摸底
+- `src/js/shim/{element/forms/label,parser,element/forms/form,window}.js`, `src/cdp/session_hooks.cp`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `getLabelControl`/`childNodes`、iframe `_self` 表单提交、`@tls` Worker 钩子与 fixture 加载。
+- `test/stats.md`: 更新 `form-submission-0/` (**4/5, 28/30**)、`workers/constructors/` (**6/7, 4/5**)，登记 `the-iframe-element/` (**61/152**)、`webmcp/` (**9/60**)。

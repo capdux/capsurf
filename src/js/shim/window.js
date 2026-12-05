@@ -26884,6 +26884,14 @@ const CSS_TYPED_OM_GLOBALS = {
               return;
             }
             source = String(fx);
+          } else if (typeof globalThis.__capsurf_native_load_fixture === "function") {
+            const nfx = globalThis.__capsurf_native_load_fixture(href);
+            if (nfx === null || nfx === undefined) {
+              finishWorker(ws);
+              dispatchWorkerEvent(ws, new Event("error"));
+              return;
+            }
+            source = String(nfx);
           }
         }
         startNativeWorker(source || "");
