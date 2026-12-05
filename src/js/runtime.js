@@ -15195,13 +15195,15 @@
       if (key === "grid-lanes-direction") {
         const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
         if (toks.length === 1 && toks[0] === "normal") return "normal";
-        let axis = "", fill = "", track = "";
+        let axis = "";
+        const flags = [];
         for (let i = 0; i < toks.length; i++) {
           if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
-          else if (toks[i] === "fill-reverse") fill = "fill-reverse";
-          else if (toks[i] === "track-reverse") track = "track-reverse";
+          else if (toks[i] === "fill-reverse" || toks[i] === "track-reverse") {
+            if (flags.indexOf(toks[i]) === -1) flags.push(toks[i]);
+          }
         }
-        return [axis, fill, track].filter(Boolean).join(" ");
+        return (axis ? [axis].concat(flags) : flags).join(" ");
       }
       if (key === "container") {
         return vals[1] === "normal" ? vals[0] : (vals[0] + " / " + vals[1]);
@@ -15400,13 +15402,15 @@
       if (key === "grid-lanes-direction") {
         const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
         if (toks.length === 1 && toks[0] === "normal") return "normal";
-        let axis = "", fill = "", track = "";
+        let axis = "";
+        const flags = [];
         for (let i = 0; i < toks.length; i++) {
           if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
-          else if (toks[i] === "fill-reverse") fill = "fill-reverse";
-          else if (toks[i] === "track-reverse") track = "track-reverse";
+          else if (toks[i] === "fill-reverse" || toks[i] === "track-reverse") {
+            if (flags.indexOf(toks[i]) === -1) flags.push(toks[i]);
+          }
         }
-        return [axis, fill, track].filter(Boolean).join(" ");
+        return (axis ? [axis].concat(flags) : flags).join(" ");
       }
       if (key === "transition") {
         const pArr = splitTopLevelComma(vals[0]), dArr = splitTopLevelComma(vals[1]), tArr = splitTopLevelComma(vals[2]), dlArr = splitTopLevelComma(vals[3]), bArr = splitTopLevelComma(vals[4]);
@@ -15434,13 +15438,15 @@
       if (key === "grid-lanes-direction") {
         const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
         if (toks.length === 1 && toks[0] === "normal") return "normal";
-        let axis = "", fill = "", track = "";
+        let axis = "";
+        const flags = [];
         for (let i = 0; i < toks.length; i++) {
           if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
-          else if (toks[i] === "fill-reverse") fill = "fill-reverse";
-          else if (toks[i] === "track-reverse") track = "track-reverse";
+          else if (toks[i] === "fill-reverse" || toks[i] === "track-reverse") {
+            if (flags.indexOf(toks[i]) === -1) flags.push(toks[i]);
+          }
         }
-        return [axis, fill, track].filter(Boolean).join(" ");
+        return (axis ? [axis].concat(flags) : flags).join(" ");
       }
       if (key === "white-space") {
         return normalizeCssSpecifiedValue("white-space", vals[0] + " " + vals[1]);
@@ -25678,9 +25684,9 @@
 
   Node.prototype.lookupNamespaceURI = function (prefix) {
     let p = prefix === "" ? null : prefix;
-    if (p === "xml") return "http://www.w3.org/XML/1998/namespace";
-    if (p === "xmlns") return "http://www.w3.org/2000/xmlns/";
     if (this.nodeType === 1) { // ELEMENT_NODE
+      if (p === "xml") return "http://www.w3.org/XML/1998/namespace";
+      if (p === "xmlns") return "http://www.w3.org/2000/xmlns/";
       let n = this;
       while (n && n.nodeType === 1) {
         if (n.prefix === p && n.namespaceURI) return n.namespaceURI;
@@ -30603,10 +30609,10 @@
             for (let i = 0; i < raw.length; i++) {
               const item = raw[i];
               if (item && item.name) {
-                const lowerItemName = item.name.toLowerCase();
+                const asciiLower = item.name.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
                 const adjName = isHtml
-                  ? lowerItemName
-                  : ((SVG_ATTR_CASE && SVG_ATTR_CASE[lowerItemName]) ? SVG_ATTR_CASE[lowerItemName] : item.name);
+                  ? asciiLower
+                  : ((SVG_ATTR_CASE && SVG_ATTR_CASE[asciiLower]) ? SVG_ATTR_CASE[asciiLower] : item.name);
                 const colon = adjName.indexOf(":");
                 const prefix = colon !== -1 ? adjName.slice(0, colon) : null;
                 const localName = colon !== -1 ? adjName.slice(colon + 1) : adjName;
@@ -30695,7 +30701,7 @@
         throw e;
       }
       const isHtml = isHtmlElement(this);
-      const key = isHtml ? rawName.toLowerCase() : rawName;
+      const key = isHtml ? rawName.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32)) : rawName;
       if (key === "popovertarget" && !this._settingPopoverTarget) {
         this._popoverTargetExplicit = null;
       }
@@ -51390,7 +51396,7 @@
   ParsedElement.prototype.setAttribute = function (name, value) {
     const isHtml = !this.ownerDocument || this.ownerDocument.contentType === "text/html";
     const rawName = String(name);
-    const k = isHtml ? rawName.toLowerCase() : rawName;
+    const k = isHtml ? rawName.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32)) : rawName;
     const val = String(value);
     this._attrs.set(k, val);
     if (!this._attrCases.has(k)) {

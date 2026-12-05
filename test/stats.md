@@ -250,7 +250,10 @@
 | `/html/webappapis/` (56 全量) | **33/56 (435/541, 58.9%)** | Phase 1217 摸底；`Atomics.waitAsync`、event-handler reftest、`navigator`/`.py`、`document.write` in module、`reportError`/`queueMicrotask` |
 | `/quirks/` (51 全量) | **22/51 (5,564/7,004, 43.1%)** | Phase 1218 摸底；reftest(19)、`hashless-hex-color`/`unitless-length` 非怪异拒绝及怪异行高/百分比高度 |
 | `/domparsing/` (33 全量) | **14/33 (345/450, 42.4%)** | Phase 1218 摸底；`DOMParser` `<parsererror>`/CDATA/URL、`XMLSerializer` `xmlns` 及 `ParsedElement` |
-| `/domxpath/` (28 全量) | **23/28 (106/117, 82.1%)** | Phase 1218 摸底；余 `resolver-callback`/`non-string-result`、`createNSResolver('xml')`、非 ASCII HTML 属性及 `node-sets` |
+| `/domxpath/` (28 全量) | **27/28 (114/117, 96.4%)** | Phase 1219 补齐 `promise_test.step_timeout`、`lookupNamespaceURI('xml')` 限定元素、HTML 属性 ASCII 小写与 `html.innerHTML` 保留 `body`（**+4/+8**）；仅余 1 项 |
+| `/url/` (34 全量) | **14/34 (4,471/8,604, 41.2%)** | Phase 1219 摸底；特殊协议相对解析/`origin`/设协议限制、`<a>.username`、IDNA 与 `URLSearchParams` |
+| `/user-timing/` (36 全量) | **17/36 (452/541, 47.2%)** | Phase 1219 摸底；`PerformanceMark`/`PerformanceMeasure` L3 参数与异常、`detail` 结构化克隆及 `PerformanceObserver` `buffered` |
+| `/compression/` (19 全量) | **0/19 (2/319, 0.0%)** | Phase 1219 摸底；`CompressionStream`/`DecompressionStream` 未定义及 `WebIDL2` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

@@ -1993,9 +1993,9 @@ if (typeof Element !== "undefined" && Element.prototype) {
 
 Node.prototype.lookupNamespaceURI = function (prefix) {
   let p = prefix === "" ? null : prefix;
-  if (p === "xml") return "http://www.w3.org/XML/1998/namespace";
-  if (p === "xmlns") return "http://www.w3.org/2000/xmlns/";
   if (this.nodeType === 1) { // ELEMENT_NODE
+    if (p === "xml") return "http://www.w3.org/XML/1998/namespace";
+    if (p === "xmlns") return "http://www.w3.org/2000/xmlns/";
     let n = this;
     while (n && n.nodeType === 1) {
       if (n.prefix === p && n.namespaceURI) return n.namespaceURI;

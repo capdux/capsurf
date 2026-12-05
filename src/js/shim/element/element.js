@@ -1662,10 +1662,10 @@ function installElementExtensions(proto) {
           for (let i = 0; i < raw.length; i++) {
             const item = raw[i];
             if (item && item.name) {
-              const lowerItemName = item.name.toLowerCase();
+              const asciiLower = item.name.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
               const adjName = isHtml
-                ? lowerItemName
-                : ((SVG_ATTR_CASE && SVG_ATTR_CASE[lowerItemName]) ? SVG_ATTR_CASE[lowerItemName] : item.name);
+                ? asciiLower
+                : ((SVG_ATTR_CASE && SVG_ATTR_CASE[asciiLower]) ? SVG_ATTR_CASE[asciiLower] : item.name);
               const colon = adjName.indexOf(":");
               const prefix = colon !== -1 ? adjName.slice(0, colon) : null;
               const localName = colon !== -1 ? adjName.slice(colon + 1) : adjName;
@@ -1754,7 +1754,7 @@ function installElementExtensions(proto) {
       throw e;
     }
     const isHtml = isHtmlElement(this);
-    const key = isHtml ? rawName.toLowerCase() : rawName;
+    const key = isHtml ? rawName.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32)) : rawName;
     if (key === "popovertarget" && !this._settingPopoverTarget) {
       this._popoverTargetExplicit = null;
     }

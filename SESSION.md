@@ -9538,3 +9538,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1218]** `/dom/nodes/Document-contentType/` **15/15 (15/15, 100%, 第 95 个全绿目录)** + 3 个新池摸底：
   - `src/js/shim/{window,element/html-classes,cssom}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`fetchFn` 夹具识别 `.xml`/`.xhtml`/`.svg` MIME、`iframe` 夹具及 `wptMimeFromSrc` 解析 `contenttype_setter.py` 查询参数、`grid-lanes-direction` 指定值保留输入顺序（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`84466be1`）：`/quirks/`（51 全量）**22/51 (5,564/7,004)**、`/domparsing/`（33 全量）**14/33 (345/450)**、`/domxpath/`（28 全量）**23/28 (106/117)**。
+
+- **[2026-12-05 Phase 1219]** `/domxpath/` **27/28 (+4 文件 / +8 子测至 114/117)** + 3 个新池摸底：
+  - `src/eval/wpt_native_runner.cp` + `src/dom/dom.cp` + `src/js/shim/{node-base,element/element,parser,cssom}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`promise_test.step_timeout`、`lookupNamespaceURI` 限定 `xml`/`xmlns` 至元素节点、HTML 属性 ASCII 小写折叠、`Document.setInnerHtml` 对 `<html>` 保留 `<body>` 及 `grid-lanes-direction` 保序（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`90ceaedc`）：`/url/`（34 全量）**14/34 (4,471/8,604)**、`/user-timing/`（36 全量）**17/36 (452/541)**、`/compression/`（19 全量）**0/19 (2/319)**。

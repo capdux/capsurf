@@ -1686,15 +1686,17 @@ pub struct Document {
         if (html.len == 0) {
             return;
         }
-        const wrapped = std.fmt.allocPrint(_.allocator, "<html><body>{s}", .{html})?;
+        const is_html_root = node_id != NULL_NODE && @as(usize, node_id) < _.nodes.items.len && std.ascii.eqlIgnoreCase(_.nodes.items[@as(usize, node_id)].tag_name, "html");
+        const wrapped = if (is_html_root) std.fmt.allocPrint(_.allocator, "<html>{s}", .{html})? else std.fmt.allocPrint(_.allocator, "<html><body>{s}", .{html})?;
         defer _.allocator.free(wrapped);
         let tmp = Document.init(_.allocator)?;
         defer tmp.deinit();
         tmp.parseHtml(wrapped)?;
+        const target_tag: []const u8 = if (is_html_root) "html" else "body";
         let i: usize = 1;
         while (i < tmp.nodes.items.len) : (i += 1) {
             const n = &tmp.nodes.items[i];
-            if (n.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(n.tag_name, "body")) {
+            if (n.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(n.tag_name, target_tag)) {
                 let c = n.first_child;
                 while (c != NULL_NODE) {
                     _.copySubtreeFrom(&tmp, c, node_id)?;

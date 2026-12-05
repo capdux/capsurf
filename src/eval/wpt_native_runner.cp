@@ -576,6 +576,13 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      unreached_func: function(msg) {\n" ++
     "        return t.step_func(function() { assert_unreached(msg); });\n" ++
     "      },\n" ++
+    "      step_timeout: function(f, timeout) {\n" ++
+    "        var args = [];\n" ++
+    "        for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);\n" ++
+    "        return setTimeout(function() {\n" ++
+    "          t.step(function() { f.apply(t, args); });\n" ++
+    "        }, timeout || 0);\n" ++
+    "      },\n" ++
     "      add_cleanup: function(f) { if (typeof f === 'function') cleanups.push(f); },\n" ++
     "      done: function() {}\n" ++
     "    };\n" ++
@@ -638,6 +645,13 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      },\n" ++
     "      unreached_func: function(msg) {\n" ++
     "        return t.step_func(function() { assert_unreached(msg); });\n" ++
+    "      },\n" ++
+    "      step_timeout: function(f, timeout) {\n" ++
+    "        var args = [];\n" ++
+    "        for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);\n" ++
+    "        return setTimeout(function() {\n" ++
+    "          t.step(function() { f.apply(t, args); });\n" ++
+    "        }, timeout || 0);\n" ++
     "      },\n" ++
     "      add_cleanup: function(f) { if (typeof f === 'function') cleanups.push(f); },\n" ++
     "      done: function() {}\n" ++

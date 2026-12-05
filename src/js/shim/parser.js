@@ -400,7 +400,7 @@ ParsedElement.prototype.getAttribute = function (name) {
 ParsedElement.prototype.setAttribute = function (name, value) {
   const isHtml = !this.ownerDocument || this.ownerDocument.contentType === "text/html";
   const rawName = String(name);
-  const k = isHtml ? rawName.toLowerCase() : rawName;
+  const k = isHtml ? rawName.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32)) : rawName;
   const val = String(value);
   this._attrs.set(k, val);
   if (!this._attrCases.has(k)) {

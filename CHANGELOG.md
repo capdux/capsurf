@@ -5940,3 +5940,7 @@
 ## [Phase 1218] Document-contentType (#95) 100% + 3 新池摸底
 - `src/js/shim/{window,element/html-classes,cssom}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `fetchFn` `.xml`/`.xhtml`/`.svg` MIME、`contenttype_setter.py` 参数透传与 `grid-lanes-direction` 指定值保序。
 - `test/stats.md`: 晋级 `/dom/nodes/Document-contentType/` (**15/15, 15/15, #95**) 至 §0.1 全绿，登记 `quirks/` (**22/51**)、`domparsing/` (**14/33**)、`domxpath/` (**23/28**)。
+
+## [Phase 1219] domxpath 27/28 (+4/+8) + 3 新池摸底
+- `src/eval/wpt_native_runner.cp`, `src/dom/dom.cp`, `src/js/shim/{node-base,element/element,parser,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `promise_test.step_timeout`、`lookupNamespaceURI` 限定元素、HTML 属性 ASCII 小写、`html.innerHTML` 保留 `body` 与 `grid-lanes-direction` 保序。
+- `test/stats.md`: 更新 `domxpath/` (**27/28, 114/117**)，登记 `url/` (**14/34**)、`user-timing/` (**17/36**)、`compression/` (**0/19**)。

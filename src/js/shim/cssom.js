@@ -9747,13 +9747,15 @@
     if (key === "grid-lanes-direction") {
       const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
       if (toks.length === 1 && toks[0] === "normal") return "normal";
-      let axis = "", fill = "", track = "";
+      let axis = "";
+      const flags = [];
       for (let i = 0; i < toks.length; i++) {
         if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
-        else if (toks[i] === "fill-reverse") fill = "fill-reverse";
-        else if (toks[i] === "track-reverse") track = "track-reverse";
+        else if (toks[i] === "fill-reverse" || toks[i] === "track-reverse") {
+          if (flags.indexOf(toks[i]) === -1) flags.push(toks[i]);
+        }
       }
-      return [axis, fill, track].filter(Boolean).join(" ");
+      return (axis ? [axis].concat(flags) : flags).join(" ");
     }
     if (key === "container") {
       return vals[1] === "normal" ? vals[0] : (vals[0] + " / " + vals[1]);
@@ -9952,13 +9954,15 @@
     if (key === "grid-lanes-direction") {
       const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
       if (toks.length === 1 && toks[0] === "normal") return "normal";
-      let axis = "", fill = "", track = "";
+      let axis = "";
+      const flags = [];
       for (let i = 0; i < toks.length; i++) {
         if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
-        else if (toks[i] === "fill-reverse") fill = "fill-reverse";
-        else if (toks[i] === "track-reverse") track = "track-reverse";
+        else if (toks[i] === "fill-reverse" || toks[i] === "track-reverse") {
+          if (flags.indexOf(toks[i]) === -1) flags.push(toks[i]);
+        }
       }
-      return [axis, fill, track].filter(Boolean).join(" ");
+      return (axis ? [axis].concat(flags) : flags).join(" ");
     }
     if (key === "transition") {
       const pArr = splitTopLevelComma(vals[0]), dArr = splitTopLevelComma(vals[1]), tArr = splitTopLevelComma(vals[2]), dlArr = splitTopLevelComma(vals[3]), bArr = splitTopLevelComma(vals[4]);
@@ -9986,13 +9990,15 @@
     if (key === "grid-lanes-direction") {
       const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
       if (toks.length === 1 && toks[0] === "normal") return "normal";
-      let axis = "", fill = "", track = "";
+      let axis = "";
+      const flags = [];
       for (let i = 0; i < toks.length; i++) {
         if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
-        else if (toks[i] === "fill-reverse") fill = "fill-reverse";
-        else if (toks[i] === "track-reverse") track = "track-reverse";
+        else if (toks[i] === "fill-reverse" || toks[i] === "track-reverse") {
+          if (flags.indexOf(toks[i]) === -1) flags.push(toks[i]);
+        }
       }
-      return [axis, fill, track].filter(Boolean).join(" ");
+      return (axis ? [axis].concat(flags) : flags).join(" ");
     }
     if (key === "white-space") {
       return normalizeCssSpecifiedValue("white-space", vals[0] + " " + vals[1]);
