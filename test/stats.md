@@ -273,11 +273,11 @@
 | `/svg/shapes/` (28 全量) | **24/28 (16/20, 85.7%)** | Phase 1222 摸底；仅余 4 项 reftest（`rect-01/02`、`pathlength-005`、`polygon-with-filtered-marker`） |
 | `/svg/geometry/` (22 全量) | **5/22 (5/22, 22.7%)** | Phase 1223 修复 `<html:link>` reftest 识别与 `<![CDATA[...]]>` 后实测；17 项 SVG 几何 reftest 像素差异 |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
-| `/encoding/streams/` (14 全量) | **10/14 (103/112, 71.4%)** | Phase 1227 延迟 `setTimeout(0)` 至 8 跳微任务后排干（`backpressure.any.html` 通过）及 `SJIS_MAP` 补齐 `0x9085`（**+1/+3**）；余 `ISO-2022-JP`、`SharedArrayBuffer` 与跨 realm |
+| `/encoding/streams/` (14 全量) | **11/14 (107/112, 78.6%)** | Phase 1242 `FRAME_WINDOW_GLOBALS` 补齐 `TextDecoderStream`/`TextEncoderStream`（`invalid-realm` 通过，**+1/+4**）；余 `ISO-2022-JP`、`SharedArrayBuffer` 与跨 realm |
 | `/fetch/api/headers/` (12 全量) | **10/12 (216/286, 83.3%)** | Phase 1229 补齐 `GLOBAL.{isWindow,isWorker}`、`Headers` 构造顺序及 `HeadersIteratorPrototype`（**+2/+13**）；仅余 `header-values*` `%00`/`.py` |
-| `/streams/readable-streams/` (18 全量) | **15/18 (289/347, 83.3%)** | Phase 1241 `pipeTo`/`WritableStream` 改用 `_promiseThen` 规避原型劫持、`FRAME_WINDOW_GLOBALS` 补 Streams 与 `ReadableStreamAsyncIteratorPrototype`（**+2/+11**） |
+| `/streams/readable-streams/` (18 全量) | **17/18 (346/347, 94.4%)** | Phase 1242 修复 `AsyncIterProto` 原型链、`return()` 同步解锁、`tee()` `readAgain` 重置顺序与 `wpt_native_runner` 定时器泵至 `1600ms` 解锁 `templated`（**+2/+57**，仅余 1 子测） |
 | `/streams/piping/` (13 全量) | **12/13 (227/229, 92.3%)** | Phase 1240 移除 `writer.ready` 误捕获、`abortAction` 串行等待 `abortPromise` 后再 `cancel` 与 `AbortError` 使用 `DOMException`（**+1/+3**，仅余 2 子测） |
-| `/streams/transform-streams/` (11 全量) | **9/11 (131/133, 81.8%)** | Phase 1241 `_abortCalled` 在 `sink.abort` 晚于 `runCancelOnce.then` 置位致 `cancel.any` 回退 1 子测（待改判 `_pendingAbortRequest`） |
+| `/streams/transform-streams/` (11 全量) | **10/11 (132/133, 90.9%)** | Phase 1242 改用 `!_abortCalled && _pendingAbortRequest === null && _writable._state === "errored"` 恢复 `cancel.any`（**+1/+1**，仅余 `errors.any` 1 子测） |
 | `/selection/shadow-dom/` (19 全量) | **9/19 (14/58, 47.4%)** | Phase 1227 摸底；`Selection.prototype.getComposedRanges` 未实现(7)、`host` 未定义(2) 与 `attachShadow()` 0 参 |
 | `/streams/readable-byte-streams/` (10 全量) | **0/10 (67/233, 0.0%)** | Phase 1227 摸底；`ReadableByteStreamController`/`byobRequest` 未实现、BYOB `getReader` 与缓冲转移 |
 | `/fetch/api/request/` (25 全量) | **7/25 (257/432, 28.0%)** | Phase 1228 摸底；`.py` 缓存测试(7)、`bytes()`/`keepalive`/`destination`、`bodyUsed` 与 `RequestInit` 校验 |
@@ -310,6 +310,8 @@
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |
 | `/html/semantics/embedded-content/the-img-element/` (5 全量) | **2/5 (14/28, 40.0%)** | Phase 1241 摸底；`img.complete` 空 `src` 判定、`.density` 未定义与 `sizes=auto` 超时 |
+| `/workers/constructors/` (7 全量) | **5/7 (3/5, 71.4%)** | Phase 1242 摸底；仅余 `Blob-url.html` (`blob:` Worker 超时) 与 `use-base-url.html` (`<base>` URL 解析) |
+| `/wasm/jsapi/memory/` (11 全量) | **0/11 (18/72, 0.0%)** | Phase 1242 摸底；`WebAssembly.Memory` 未定义 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

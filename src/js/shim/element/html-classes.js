@@ -2571,7 +2571,7 @@ function installHtmlClasses(global) {
     "Worker", "SharedWorker", "ErrorEvent",
     "getComputedStyle", "CSS", "matchMedia",
     "navigator", "crypto", "btoa", "atob", "queueMicrotask", "structuredClone",
-    "TextEncoder", "TextDecoder", "EventTarget", "MutationObserver", "ResizeObserver",
+    "TextEncoder", "TextDecoder", "TextDecoderStream", "TextEncoderStream", "EventTarget", "MutationObserver", "ResizeObserver",
     "ReadableStream", "ReadableStreamDefaultReader", "WritableStream", "TransformStream",
     "CountQueuingStrategy", "ByteLengthQueuingStrategy",
     "IntersectionObserver", "screen", "devicePixelRatio", "Option", "Image",

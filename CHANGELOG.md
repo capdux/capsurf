@@ -6032,3 +6032,7 @@
 ## [Phase 1241] readable-streams 15/18 (+2/+11) + microtask-queuing 2/3 + #107/#108 全绿目录
 - `src/js/shim/{streams,window,element/html-classes}.js`, `src/cdp/session_hooks.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ReadableStreamAsyncIteratorPrototype`、`_promiseThen`、`FRAME_WINDOW_GLOBALS` Streams、`queueMicrotask` 0 参调用。
 - `test/stats.md`: 晋升 `the-canvas-element/` (#107)、`non-cancelable-when-passive/` (#108) 至 §0.1，更新 `readable-streams/` (**15/18, 289/347**)、`microtask-queuing/` (**2/3, 7/8**)、`transform-streams/` (**9/11, 131/133**)，登记 `the-img-element/` (**2/5**)。
+
+## [Phase 1242] readable-streams 17/18 (+2/+57) + transform-streams 10/11 + encoding/streams 11/14 + 2 新池摸底
+- `src/js/shim/{streams,element/html-classes}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `AsyncIterProto`/`return()` 同步解锁/`tee()` `readAgain`/`TextDecoderStream`+`TextEncoderStream` 导出/`wpt_native_runner` `1600ms` 定时器上限。
+- `test/stats.md`: 更新 `readable-streams/` (**17/18, 346/347**)、`transform-streams/` (**10/11, 132/133**)、`encoding/streams/` (**11/14, 107/112**)，登记 `workers/constructors/` (**5/7**)、`wasm/jsapi/memory/` (**0/11**)。

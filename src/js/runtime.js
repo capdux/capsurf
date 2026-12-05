@@ -37116,7 +37116,7 @@
       "Worker", "SharedWorker", "ErrorEvent",
       "getComputedStyle", "CSS", "matchMedia",
       "navigator", "crypto", "btoa", "atob", "queueMicrotask", "structuredClone",
-      "TextEncoder", "TextDecoder", "EventTarget", "MutationObserver", "ResizeObserver",
+      "TextEncoder", "TextDecoder", "TextDecoderStream", "TextEncoderStream", "EventTarget", "MutationObserver", "ResizeObserver",
       "ReadableStream", "ReadableStreamDefaultReader", "WritableStream", "TransformStream",
       "CountQueuingStrategy", "ByteLengthQueuingStrategy",
       "IntersectionObserver", "screen", "devicePixelRatio", "Option", "Image",
@@ -45990,16 +45990,17 @@
         reader._readRequest(
           function (value) {
             queueMicrotask(function () {
-              reading = false;
+              readAgain = false;
               if (!canceled1) try { ctrl1.enqueue(value); } catch (e) {}
               if (!canceled2) try { ctrl2.enqueue(value); } catch (e) {}
+              reading = false;
               if (hasClosedError) {
                 try { ctrl1.error(closedError); } catch (_) {}
                 try { ctrl2.error(closedError); } catch (_) {}
                 if (!canceled1 || !canceled2) cancelPromise.resolve(undefined);
                 return;
               }
-              if (readAgain) { readAgain = false; pullAlgorithm(); }
+              if (readAgain) { pullAlgorithm(); }
             });
           },
           function () {
@@ -46343,7 +46344,7 @@
     };
     let AsyncIterProto = Object.prototype;
     try {
-      AsyncIterProto = Object.getPrototypeOf(Object.getPrototypeOf((async function* () {})()).prototype);
+      AsyncIterProto = Object.getPrototypeOf(Object.getPrototypeOf((async function* () {}).prototype));
     } catch (_e) {
       try {
         AsyncIterProto = Object.getPrototypeOf(Object.getPrototypeOf((async function* () {})()));
@@ -46380,12 +46381,10 @@
         if (state.isFinished) return Promise.resolve({ value: value, done: true });
         state.isFinished = true;
         if (!state.preventCancel) {
-          return _promiseThen.call(_origReaderCancel.call(state.reader, value), function () {
-            try { _origReaderReleaseLock.call(state.reader); } catch (_) {}
+          const cancelPromise = _origReaderCancel.call(state.reader, value);
+          try { _origReaderReleaseLock.call(state.reader); } catch (_) {}
+          return _promiseThen.call(cancelPromise, function () {
             return { value: value, done: true };
-          }, function (e) {
-            try { _origReaderReleaseLock.call(state.reader); } catch (_) {}
-            throw e;
           });
         }
         try { _origReaderReleaseLock.call(state.reader); } catch (_) {}
@@ -47043,7 +47042,7 @@
           const finishDef = createDeferred();
           self._finishPromise = finishDef.promise;
           runCancelOnce(reason).then(function () {
-            if (self._abortCalled && self._writable._state === "errored") {
+            if (!self._abortCalled && self._writable._pendingAbortRequest === null && self._writable._state === "errored") {
               finishDef.reject(self._writable._storedError);
               return;
             }

@@ -9629,3 +9629,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1241]** `/streams/readable-streams/` **15/18 (+2/+11 至 289/347)** + `/html/webappapis/microtask-queuing/` **2/3 (+1/+1 至 7/8)** + 2 个新全绿目录（**#107 `the-canvas-element/`**、**#108 `non-cancelable-when-passive/`**）：
   - `src/js/shim/{streams,window,element/html-classes}.js` + `src/cdp/session_hooks.cp` + `src/js/runtime{,_source.cp}`：`ReadableStreamAsyncIteratorPrototype` 状态机与 `_promiseThen` 规避原型劫持、`FRAME_WINDOW_GLOBALS` 补 Streams 构造器、`queueMicrotask` 0 参调用（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`09f60f0b`）：`/html/semantics/embedded-content/the-canvas-element/`（1 全量）**1/1 (100%)**、`/dom/events/non-cancelable-when-passive/`（7 全量）**7/7 (13/13, 100%)**、`/html/semantics/embedded-content/the-img-element/`（5 全量）**2/5 (14/28)**。
+
+- **[2026-12-05 Phase 1242]** `/streams/readable-streams/` **17/18 (+2/+57 至 346/347)** + `/streams/transform-streams/` **10/11 (+1/+1 至 132/133)** + `/encoding/streams/` **11/14 (+1/+4 至 107/112)** + 2 个新池摸底：
+  - `src/js/shim/{streams,element/html-classes}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：`AsyncIterProto` 原型链与 `return()` 同步解锁、`tee()` `readAgain` 重置顺序、`TransformStream` `cancel` 精确区分 `_abortCalled`/`_pendingAbortRequest`、`FRAME_WINDOW_GLOBALS` 补 `TextDecoderStream`/`TextEncoderStream`、`wpt_native_runner` 定时器泵上限放宽至 `1600ms`（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`a2de1bf5`）：`/workers/constructors/`（7 全量）**5/7 (3/5)**、`/wasm/jsapi/memory/`（11 全量）**0/11 (18/72)**。
