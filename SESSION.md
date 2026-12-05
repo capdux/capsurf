@@ -9526,3 +9526,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1215]** `/html/semantics/embedded-content/media-elements/` **26/40 (+8 文件 / +27 子测至 132/154)** + 3 个新池摸底：
   - `src/js/shim/element/html-classes.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`TextTrack`/`TextTrackCue`/`VTTCue`/`TextTrackList` `EventTarget` 继承与事件属性、`TrackEvent`、只读索引拦截、`HTMLTrackElement.src` URL 解析及 `HTMLMediaElement.crossOrigin`（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`779fc2b9`）：`/html/dom/elements/the-innertext-and-outertext-properties/`（20 全量）**18/20 (1,209/1,236)**、`/css/css-values/urls/`（20 全量）**10/20 (68/137)**、`/css/css-values/tree-counting/`（23 全量）**1/23 (59/145)**。
+
+- **[2026-12-05 Phase 1216]** `/html/semantics/embedded-content/media-elements/` **27/40 (+1 文件)** + `innerText` 原子行内空白隔离 + 3 个新池摸底：
+  - `src/js/shim/element/html-classes.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`collectRenderedText` 原子行内元素（`<input>`/`<img>`/`<canvas>`/`inline-block` 等）空白隔离、`TextTrackCue`/`VTTCue` WebIDL 访问器与 `onenter`/`onexit` 事件监听绑定、`resolveMediaUrl` 空串与 C0 控制符解析（`HTMLTrackElement/src.html` 通过，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`9cbbb89a`）：`/html/browsers/history/`（18 全量）**17/18 (17/18)**、`/dom/nodes/Document-contentType/`（15 全量）**13/15 (13/15)**、`/css/css-position/static-position/`（26 全量）**4/26 (4/26)**。

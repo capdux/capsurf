@@ -415,6 +415,19 @@ function installHtmlClasses(global) {
         return;
       }
 
+      const isAtomicInline = !isRoot && (
+        tag === "input" || tag === "textarea" || tag === "select" || tag === "button" ||
+        tag === "img" || tag === "canvas" || tag === "video" || tag === "audio" ||
+        tag === "svg" || tag === "object" || tag === "iframe" || tag === "meter" || tag === "progress" ||
+        disp === "inline-block" || disp === "inline-flex" || disp === "inline-grid"
+      );
+      if (isAtomicInline && vis !== "hidden" && vis !== "collapse") {
+        items.push({ type: "inline-atomic" });
+      }
+      if (tag === "input" || tag === "img" || tag === "canvas") {
+        return;
+      }
+
       const isP = tag === "p";
       const isBlock = !isRoot && (IT_BLOCK_DISPLAYS.has(disp) || isP);
       if (isBlock) {
@@ -449,6 +462,9 @@ function installHtmlClasses(global) {
         } else if (isBlock) {
           items.push({ type: "rb", count: isP ? 2 : 1 });
         }
+      }
+      if (isAtomicInline && vis !== "hidden" && vis !== "collapse") {
+        items.push({ type: "inline-atomic" });
       }
     }
 
@@ -4538,11 +4554,56 @@ function installHtmlClasses(global) {
   }
   Object.defineProperty(TextTrackCue.prototype, Symbol.toStringTag, { value: "TextTrackCue", configurable: true });
   ["onenter", "onexit"].forEach(function (evProp) {
+    const evType = evProp.slice(2);
     Object.defineProperty(TextTrackCue.prototype, evProp, {
       get: function () { return this["_" + evProp] !== undefined ? this["_" + evProp] : null; },
-      set: function (v) { this["_" + evProp] = typeof v === "function" ? v : null; },
+      set: function (v) {
+        const fn = typeof v === "function" ? v : null;
+        if (this["_" + evProp + "_wrap"] && typeof this.removeEventListener === "function") {
+          this.removeEventListener(evType, this["_" + evProp + "_wrap"]);
+          this["_" + evProp + "_wrap"] = null;
+        }
+        this["_" + evProp] = fn;
+        if (fn && typeof this.addEventListener === "function") {
+          const wrap = function (ev) { return fn.call(this, ev); };
+          this["_" + evProp + "_wrap"] = wrap;
+          this.addEventListener(evType, wrap);
+        }
+      },
       configurable: true,
     });
+  });
+  Object.defineProperty(TextTrackCue.prototype, "track", {
+    get: function () { return this._track !== undefined ? this._track : null; },
+    configurable: true,
+  });
+  Object.defineProperty(TextTrackCue.prototype, "id", {
+    get: function () { return this._id !== undefined ? this._id : ""; },
+    set: function (v) { this._id = String(v); },
+    configurable: true,
+  });
+  Object.defineProperty(TextTrackCue.prototype, "startTime", {
+    get: function () { return this._startTime !== undefined ? this._startTime : 0; },
+    set: function (v) {
+      const n = Number(v);
+      if (!Number.isFinite(n)) throw new TypeError("Failed to set the 'startTime' property on 'TextTrackCue': The provided double value is non-finite.");
+      this._startTime = n;
+    },
+    configurable: true,
+  });
+  Object.defineProperty(TextTrackCue.prototype, "endTime", {
+    get: function () { return this._endTime !== undefined ? this._endTime : 0; },
+    set: function (v) {
+      const n = Number(v);
+      if (Number.isNaN(n) || n === -Infinity) throw new TypeError("Failed to set the 'endTime' property on 'TextTrackCue': The provided double value is non-finite.");
+      this._endTime = n;
+    },
+    configurable: true,
+  });
+  Object.defineProperty(TextTrackCue.prototype, "pauseOnExit", {
+    get: function () { return Boolean(this._pauseOnExit); },
+    set: function (v) { this._pauseOnExit = Boolean(v); },
+    configurable: true,
   });
   markNative(TextTrackCue, "TextTrackCue");
   global.TextTrackCue = TextTrackCue;
@@ -4552,14 +4613,15 @@ function installHtmlClasses(global) {
   function VTTCue(startTime, endTime, text) {
     if (arguments.length < 3) throw new TypeError("Failed to construct 'VTTCue': 3 arguments required.");
     const st = Number(startTime), et = Number(endTime);
-    if (!Number.isFinite(st) || !Number.isFinite(et)) throw new TypeError("Failed to construct 'VTTCue': non-finite time.");
+    if (!Number.isFinite(st)) throw new TypeError("Failed to construct 'VTTCue': startTime is non-finite.");
+    if (Number.isNaN(et) || et === -Infinity) throw new TypeError("Failed to construct 'VTTCue': endTime is non-finite.");
     if (typeof EventTarget === "function") EventTarget.call(this);
-    this.id = "";
-    this.startTime = st;
-    this.endTime = et;
-    this.pauseOnExit = false;
+    this._id = "";
+    this._startTime = st;
+    this._endTime = et;
+    this._pauseOnExit = false;
     this.text = String(text);
-    this.track = null;
+    this._track = null;
   }
   VTTCue.prototype = Object.create(TextTrackCue.prototype);
   VTTCue.prototype.constructor = VTTCue;
@@ -4676,14 +4738,14 @@ function installHtmlClasses(global) {
     }
     if (this._cuesArr.indexOf(cue) === -1) {
       this._cuesArr.push(cue);
-      cue.track = this;
+      cue._track = this;
     }
   };
   TextTrack.prototype.removeCue = function (cue) {
     const idx = this._cuesArr.indexOf(cue);
     if (idx === -1) throw new DOMException("The cue was not found in the track.", "NotFoundError");
     this._cuesArr.splice(idx, 1);
-    cue.track = null;
+    cue._track = null;
   };
   if (typeof EventTarget === "function") {
     const _ttProtoOld = TextTrack.prototype;
@@ -4875,14 +4937,15 @@ function installHtmlClasses(global) {
   }
 
   function resolveMediaUrl(el, raw) {
-    if (!raw) return "";
+    if (raw === null || raw === undefined) return "";
+    const trimmed = String(raw).replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "");
     try {
       const base = (el && el.ownerDocument && el.ownerDocument.baseURI && el.ownerDocument.baseURI !== "about:blank")
         ? el.ownerDocument.baseURI
         : ((typeof location !== "undefined" && location.href) ? location.href : "about:blank");
-      return new URL(String(raw), base).href;
+      return new URL(trimmed, base).href;
     } catch (_) {
-      return String(raw);
+      return trimmed;
     }
   }
 

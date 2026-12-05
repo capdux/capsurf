@@ -5928,3 +5928,7 @@
 ## [Phase 1215] media-elements 26/40 (+8/+27) + 3 新池摸底
 - `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `TextTrack`/`TextTrackCue`/`VTTCue`/`TextTrackList` `EventTarget`、`TrackEvent`、只读索引拦截、`HTMLTrackElement.src` 与 `HTMLMediaElement.crossOrigin`。
 - `test/stats.md`: 更新 `media-elements/` (**26/40, 132/154**)，登记 `the-innertext-and-outertext-properties/` (**18/20**)、`css-values/urls/` (**10/20**)、`css-values/tree-counting/` (**1/23**)。
+
+## [Phase 1216] media-elements 27/40 (+1) + innerText 原子行内空白 + 3 新池摸底
+- `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `collectRenderedText` 原子行内空白隔离、`TextTrackCue` 访问器与 `resolveMediaUrl` 空串/C0 控制符解析。
+- `test/stats.md`: 更新 `media-elements/` (**27/40, 131/154**)，登记 `html/browsers/history/` (**17/18**)、`Document-contentType/` (**13/15**)、`static-position/` (**4/26**)。

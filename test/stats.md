@@ -236,12 +236,15 @@
 | `/html/semantics/scripting-1/` (58 全量) | **2/58 (225/624, 3.4%)** | Phase 1211 摸底；动态 `import()` / JSON 模块与 `importScripts` |
 | `/html/semantics/forms/textfieldselection/` (14 全量) | **7/14 (274+/576, 50.0%)** | Phase 1214 修复 `focus()` 选区保留（`selection-start-end` 升至 **37/45**）；余 `onselect`/`textarea` `select()` 队列与 `selection.html` |
 | `/html/semantics/permission-element/` (11 全量) | **3/11 (6/15, 27.3%)** | Phase 1213 摸底；`font-weight`/`word-spacing` 限幅与 `border-image` 禁用 |
-| `/html/semantics/embedded-content/media-elements/` (40 全量) | **26/40 (132/154, 65.0%)** | Phase 1215 补齐 `TextTrack`/`TextTrackCue`/`VTTCue`/`TextTrackList` `EventTarget`、事件属性、`TrackEvent`、只读索引拦截与 `HTMLMediaElement.crossOrigin`（+8/+27） |
+| `/html/semantics/embedded-content/media-elements/` (40 全量) | **27/40 (131/154, 67.5%)** | Phase 1216 修复 `resolveMediaUrl` 空串/C0 控制符（`HTMLTrackElement/src.html` 通过，+1）；余 `VTTCue`/`TextTrackCue` 与 `<track>` 加载 |
 | `/html/webappapis/animation-frames/` (8 全量) | **7/8 (7/8, 87.5%)** | Phase 1214 摸底；仅余 `spurious-frame-callbacks-optimization.html` |
 | `/html/semantics/forms/the-label-element/` (7 全量) | **5/7 (79/84, 71.4%)** | Phase 1214 摸底；`label-attributes.sub.html` 与 `label-forwarded-click-pointer-properties` |
 | `/html/dom/elements/the-innertext-and-outertext-properties/` (20 全量) | **18/20 (1,209/1,236, 90.0%)** | Phase 1215 摸底；仅余 `getter.html` `<input>` 空白与 `multiple-text-nodes.window.html` |
 | `/css/css-values/urls/` (20 全量) | **10/20 (68/137, 50.0%)** | Phase 1215 摸底；URL 请求修饰符与自定义属性相对 URL 解析 |
 | `/css/css-values/tree-counting/` (23 全量) | **1/23 (59/145, 4.3%)** | Phase 1215 摸底；动态 `sibling-index()`/`sibling-count()` 求值与序列化 |
+| `/html/browsers/history/` (18 全量) | **17/18 (17/18, 94.4%)** | Phase 1216 摸底；仅余 `navigation-in-onload.html` |
+| `/dom/nodes/Document-contentType/` (15 全量) | **13/15 (13/15, 86.7%)** | Phase 1216 摸底；仅余 `contenttype_mimeheader_01` 与 `xhr_responseType_document` |
+| `/css/css-position/static-position/` (26 全量) | **4/26 (4/26, 15.4%)** | Phase 1216 摸底；行内绝对定位静态位置与书写模式 reftest |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
