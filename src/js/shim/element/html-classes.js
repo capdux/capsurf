@@ -3790,10 +3790,26 @@ function installHtmlClasses(global) {
     FrameFunction.prototype = Function.prototype;
     const contentWindow = {
       document: initialDoc,
-      parent: parentWin,
-      top: (parentWin && parentWin.top) || (global.window && global.window.top) || global,
+      get parent() {
+        return (iframeEl && iframeEl.isConnected) ? parentWin : null;
+      },
+      get top() {
+        if (!iframeEl || !iframeEl.isConnected) return null;
+        return (parentWin && parentWin.top) || (global.window && global.window.top) || global;
+      },
       frames: [],
-      frameElement: iframeEl,
+      get length() {
+        const d = this.document;
+        if (!d || !d.documentElement || typeof d.querySelectorAll !== "function") return 0;
+        return d.querySelectorAll("iframe, frame").length;
+      },
+      get frameElement() {
+        if (!iframeEl || !iframeEl.isConnected) return null;
+        if (iframeEl.__capsurf_is_oopif) {
+          throw new DOMException("Blocked a frame with origin from accessing a cross-origin frame.", "SecurityError");
+        }
+        return iframeEl;
+      },
       Function: FrameFunction,
       name: (function () {
         try {

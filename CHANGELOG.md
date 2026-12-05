@@ -5904,3 +5904,7 @@
 ## [Phase 1209] the-form-element (#89) 100% + 3 池摸底
 - `src/js/shim/{element/forms/form,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `collectFormControls` 文档树序遍历与 `reportError` 防 getter 触发。
 - `test/stats.md`: 晋级 `/html/semantics/forms/the-form-element/` (**15/15, 20/20, #89**) 至 §0.1 全绿，登记 `html/browsers/` (**23/35**)、`CSS2/abspos/` (**8/10**)、`html/webappapis/timers/` (**6/10**)。
+
+## [Phase 1210] html/browsers 24/35 (+1/+7) + 3 表单新池摸底
+- `src/js/shim/{window,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `PopStateEvent` 受信任派发、`window.length`、`contentWindow` getter 与 `reportError` 去重。
+- `test/stats.md`: 更新 `html/browsers/` (**24/35, 35/53**)，登记 `the-button-element/` (**15/16**)、`the-textarea-element/` (**15/17**)、`forms/constraints/` (**10/12**)。

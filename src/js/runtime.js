@@ -38310,10 +38310,26 @@
       FrameFunction.prototype = Function.prototype;
       const contentWindow = {
         document: initialDoc,
-        parent: parentWin,
-        top: (parentWin && parentWin.top) || (global.window && global.window.top) || global,
+        get parent() {
+          return (iframeEl && iframeEl.isConnected) ? parentWin : null;
+        },
+        get top() {
+          if (!iframeEl || !iframeEl.isConnected) return null;
+          return (parentWin && parentWin.top) || (global.window && global.window.top) || global;
+        },
         frames: [],
-        frameElement: iframeEl,
+        get length() {
+          const d = this.document;
+          if (!d || !d.documentElement || typeof d.querySelectorAll !== "function") return 0;
+          return d.querySelectorAll("iframe, frame").length;
+        },
+        get frameElement() {
+          if (!iframeEl || !iframeEl.isConnected) return null;
+          if (iframeEl.__capsurf_is_oopif) {
+            throw new DOMException("Blocked a frame with origin from accessing a cross-origin frame.", "SecurityError");
+          }
+          return iframeEl;
+        },
         Function: FrameFunction,
         name: (function () {
           try {
@@ -63786,9 +63802,13 @@
           global.__capsurf_same_doc_nav.push({ url: currentHref, type: "historyApi" });
           setTimeout(() => {
             try {
-              const ev = new NativeEvent("popstate");
-              ev.state = st;
-              global.dispatchEvent(ev);
+              const ev = typeof PopStateEvent === "function"
+                ? new PopStateEvent("popstate", { state: st })
+                : new NativeEvent("popstate");
+              if (!("state" in ev) || ev.state !== st) ev.state = st;
+              ev._isTrusted = true;
+              if (typeof global.__capsurf_dispatchTrustedEvent === "function") global.__capsurf_dispatchTrustedEvent(global, ev);
+              else global.dispatchEvent(ev);
             } catch (e) {}
             if (oldUrl.split("#")[0] === currentHref.split("#")[0] && currentHref.includes("#")) {
               try { global.dispatchEvent(new NativeEvent("hashchange")); } catch (e) {}
@@ -63811,9 +63831,13 @@
           global.__capsurf_same_doc_nav.push({ url: currentHref, type: "historyApi" });
           setTimeout(() => {
             try {
-              const ev = new NativeEvent("popstate");
-              ev.state = st;
-              global.dispatchEvent(ev);
+              const ev = typeof PopStateEvent === "function"
+                ? new PopStateEvent("popstate", { state: st })
+                : new NativeEvent("popstate");
+              if (!("state" in ev) || ev.state !== st) ev.state = st;
+              ev._isTrusted = true;
+              if (typeof global.__capsurf_dispatchTrustedEvent === "function") global.__capsurf_dispatchTrustedEvent(global, ev);
+              else global.dispatchEvent(ev);
             } catch (e) {}
             if (oldUrl.split("#")[0] === currentHref.split("#")[0] && currentHref.includes("#")) {
               try { global.dispatchEvent(new NativeEvent("hashchange")); } catch (e) {}
@@ -63838,9 +63862,13 @@
           global.__capsurf_same_doc_nav.push({ url: currentHref, type: "historyApi" });
           setTimeout(() => {
             try {
-              const ev = new NativeEvent("popstate");
-              ev.state = st;
-              global.dispatchEvent(ev);
+              const ev = typeof PopStateEvent === "function"
+                ? new PopStateEvent("popstate", { state: st })
+                : new NativeEvent("popstate");
+              if (!("state" in ev) || ev.state !== st) ev.state = st;
+              ev._isTrusted = true;
+              if (typeof global.__capsurf_dispatchTrustedEvent === "function") global.__capsurf_dispatchTrustedEvent(global, ev);
+              else global.dispatchEvent(ev);
             } catch (e) {}
             if (oldUrl.split("#")[0] === currentHref.split("#")[0] && currentHref.includes("#")) {
               try { global.dispatchEvent(new NativeEvent("hashchange")); } catch (e) {}
@@ -86150,7 +86178,7 @@
 
           walkConnectedTree(doc.documentElement, function (el) {
             const tag = String(el.localName || el.tagName || "").toLowerCase();
-            if (tag === "iframe" || tag === "frame") {
+            if (tag === "iframe" || tag === "frame" || (tag === "object" && el.contentWindow)) {
               iframes.push(el);
             }
             const idAttr = typeof el.getAttribute === "function" ? el.getAttribute("id") : (el.id || "");
@@ -86380,9 +86408,27 @@
           win.dispatchEvent(errEvt);
         }
       }, "reportError");
-      global.reportError = reportErrorFn;
-      if (typeof globalThis !== "undefined") globalThis.reportError = reportErrorFn;
-      if (typeof window !== "undefined") window.reportError = reportErrorFn;
+      if (typeof globalThis.reportError !== "function") {
+        global.reportError = reportErrorFn;
+        if (typeof globalThis !== "undefined") globalThis.reportError = reportErrorFn;
+        if (typeof window !== "undefined") window.reportError = reportErrorFn;
+      }
+      try {
+        const getWinLen = function () {
+          const doc = winTarget.document;
+          if (!doc || !doc.documentElement) return 0;
+          let cnt = 0;
+          walkConnectedTree(doc.documentElement, function (el) {
+            const tag = String(el.localName || el.tagName || "").toLowerCase();
+            if (tag === "iframe" || tag === "frame" || (tag === "object" && el.contentWindow)) cnt++;
+          });
+          return cnt;
+        };
+        Object.defineProperty(winTarget, "length", { get: getWinLen, configurable: true });
+        if (typeof window !== "undefined" && window !== winTarget) {
+          Object.defineProperty(window, "length", { get: getWinLen, configurable: true });
+        }
+      } catch (_) {}
       for (let i = 0; i < WINDOW_EVENT_HANDLER_NAMES.length; i++) {
         const prop = WINDOW_EVENT_HANDLER_NAMES[i];
         if (Object.prototype.hasOwnProperty.call(winTarget, prop)) {

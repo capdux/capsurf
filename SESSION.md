@@ -9502,3 +9502,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1209]** `/html/semantics/forms/the-form-element/` **15/15 (20/20, 100%, 第 89 个全绿目录)** + 3 个新池摸底：
   - `src/js/shim/{element/forms/form,events/dispatch}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`collectFormControls` 按文档树序遍历外部 `form=` 关联控件（`form-elements-filter.html` 通过）及 `reportError` 调用栈与防 getter 触发改进（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`3dadf929`）：`/html/browsers/`（35 全量）**23/35 (28/53)**、`/css/CSS2/abspos/`（10 全量）**8/10 (8/10)**、`/html/webappapis/timers/`（10 全量）**6/10 (5/10)**。
+
+- **[2026-12-05 Phase 1210]** `/html/browsers/` **24/35 (+1 文件 / +7 子测至 35/53)** + 3 个新池摸底：
+  - `src/js/shim/{window,element/html-classes}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`history.{back,forward,go}` 派发受信任 `PopStateEvent`（`popstate_event.html` 通过）、`window.length` 动态 getter、`contentWindow.{parent,top,length,frameElement}` getter 及 `reportError` 去重（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`747b8518`）：`/html/semantics/forms/the-button-element/`（16 全量）**15/16 (34/35)**、`/html/semantics/forms/the-textarea-element/`（17 全量）**15/17 (18/20)**、`/html/semantics/forms/constraints/`（12 全量）**10/12 (525/541)**。
