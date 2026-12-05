@@ -878,7 +878,7 @@ function isNonNegativeAnimProp(prop) {
   return prop === "border-top-width" || prop === "border-right-width" ||
     prop === "border-bottom-width" || prop === "border-left-width" ||
     prop === "border-width" || prop === "width" || prop === "height" ||
-    prop.startsWith("padding-");
+    prop === "text-size-adjust" || prop.startsWith("padding-");
 }
 
 function clampAnimPropValue(prop, val) {

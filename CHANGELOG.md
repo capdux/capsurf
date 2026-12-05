@@ -5784,3 +5784,7 @@
 ## [Phase 1179] css-env 10/10 (100%, 第 45 个全绿目录) + props-values 1,189/1,372 + inline/will-change/overscroll 摸底
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `env(...)` 带整数索引、`isValidDeclarationValue` EOF/`!`、`fsForCanon` 父字号与 `cap`/`ic` 原生旁路。
 - `test/stats.md`: 登记第 45 个全绿目录 `/css/css-env/` (**10/10, 52/52**)，同步 `/css/css-properties-values-api/` (**96/124, 1,189/1,372**)，登记 `/css/css-inline/` (**35/150**)、`/css/css-will-change/` (**26/53**)、`/css/css-overscroll-behavior/` (**6/13**)。
+
+## [Phase 1180] css-properties-values-api 97/124 (1,198/1,372, register-property-syntax-parsing 100%) + scroll-snap/content 摸底
+- `src/js/shim/{animations,window,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `text-size-adjust` 非负裁剪、`ch` 单位 `fontSizePx * 0.5`、`<length>` 禁 `%` 及 `<bad-url-token>` 校验。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` (**97/124, 1,198/1,372**)，登记 `/css/css-scroll-snap/` (**47/150**)、`/css/css-content/` (**24/81**)。

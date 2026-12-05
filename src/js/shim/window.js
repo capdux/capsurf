@@ -11284,7 +11284,7 @@ function installWindow(global) {
         return (num / 100) * (unit === "cqmin" ? Math.min(cwAxis, chAxis) : Math.max(cwAxis, chAxis));
       }
       if (unit === "ch") {
-        const cw = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_w === "number" && globalThis.__capsurf_tty_cell_w > 0) ? globalThis.__capsurf_tty_cell_w : 8;
+        const cw = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_tty_cell_w === "number" && globalThis.__capsurf_tty_cell_w > 0) ? globalThis.__capsurf_tty_cell_w : ((fontSizePx || 16) * 0.5);
         return num * cw;
       }
       if (unit === "rch") {

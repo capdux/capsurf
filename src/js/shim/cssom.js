@@ -10090,7 +10090,7 @@
       return unescTok === comp.name;
     }
     const ty = comp.name;
-    if (ty === "<length>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
+    if (ty === "<length>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && !/%/.test(t) && _isValidCalcSyntax(t));
     if (ty === "<percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<length-percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<number>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
@@ -10134,6 +10134,36 @@
         continue;
       }
       if (ch === "(" || ch === "[" || ch === "{") {
+        if (ch === "(" && i >= 3 && s.slice(i - 3, i).toLowerCase() === "url" &&
+            (i === 3 || !/[a-zA-Z0-9_-\u0080-\uFFFF]/.test(s[i - 4]))) {
+          let j = i + 1;
+          while (j < s.length && (s[j] === " " || s[j] === "\t" || s[j] === "\n" || s[j] === "\r" || s[j] === "\f")) j++;
+          if (j < s.length && s[j] !== '"' && s[j] !== "'") {
+            let sawWsAfterNonWs = false;
+            let sawNonWs = false;
+            while (j < s.length) {
+              const uc = s[j];
+              const code = s.charCodeAt(j);
+              if (uc === ")") break;
+              if (uc === '"' || uc === "'" || uc === "(" || code <= 0x08 || code === 0x0b || (code >= 0x0e && code <= 0x1f) || code === 0x7f) {
+                return false;
+              }
+              if (uc === " " || uc === "\t" || uc === "\n" || uc === "\r" || uc === "\f") {
+                if (sawNonWs) sawWsAfterNonWs = true;
+              } else {
+                if (sawWsAfterNonWs) return false;
+                sawNonWs = true;
+                if (uc === "\\") {
+                  if (j + 1 >= s.length || s[j + 1] === "\n" || s[j + 1] === "\r" || s[j + 1] === "\f") return false;
+                  j++;
+                }
+              }
+              j++;
+            }
+            i = j;
+            continue;
+          }
+        }
         stack.push(ch === "(" ? ")" : (ch === "[" ? "]" : "}"));
       } else if (ch === ")" || ch === "]" || ch === "}") {
         if (stack.length === 0 || stack[stack.length - 1] !== ch) return false;
