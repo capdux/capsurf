@@ -243,8 +243,9 @@
       throw new TypeError("Failed to construct 'ReadableStream': parameter 1 is not an object.");
     }
     const strat = strategy === undefined ? { highWaterMark: 1, size: function () { return 1; } } : extractSize(strategy, 1);
-    if (underlyingSource.type !== undefined) {
-      const typeStr = String(underlyingSource.type);
+    const rawType = Object.prototype.hasOwnProperty.call(underlyingSource, "type") ? underlyingSource.type : undefined;
+    if (rawType !== undefined) {
+      const typeStr = String(rawType);
       if (typeStr !== "bytes") {
         throw new TypeError("Failed to construct 'ReadableStream': Invalid type '" + typeStr + "'.");
       }

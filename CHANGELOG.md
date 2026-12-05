@@ -6092,3 +6092,7 @@
 ## [Phase 1256] fetch/api/headers 12/12 (#129) + fetch/api/response 24/28 + broadcastchannel 3/12
 - `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Response.text()` 绕过 `Object.prototype.then`、`inspect-headers.py` 模拟、`BroadcastChannel` `__capsurf_setEventHandlerSlot`。
 - `test/stats.md`: 晋升 `fetch/api/headers/` (#129) 至 §0.1，更新 `fetch/api/response/` (**24/28, 210/234**)、`broadcastchannel/` (**3/12, 22/49**)。
+
+## [Phase 1257] fetch/api/request 12/25 (+5/+51) + basic 11/31 (+7/+161) + policies 2/4
+- `src/js/shim/{file,window,streams}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Request.bytes()`/`keepalive`/`destination`/`integrity`/`priority`/凭据校验、`fetchFn` `basic`/`cors` 类型与 URL/`blob:`/`GET`/`HEAD` 规范化、`ReadableStream` `hasOwnProperty("type")`。
+- `test/stats.md`: 更新 `fetch/api/request/` (**12/25, 308/432**)、`fetch/api/basic/` (**11/31, 287/393**)、`fetch/api/policies/` (**2/4, 2/5**)、`fetch/api/credentials/` (**0/3, 6/14**)。

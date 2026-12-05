@@ -710,10 +710,17 @@ function Request(input, init) {
   }
   const isReq = input && typeof input === "object" && input instanceof Request;
   init = init || {};
+  if ("window" in init && init.window !== undefined && init.window !== null) {
+    throw new TypeError("Failed to construct 'Request': 'window' must be null.");
+  }
   const rawUrl = isReq ? input.url : String(input);
   const loc = (typeof location !== "undefined" && location) || (typeof globalThis !== "undefined" && globalThis.location);
   const base = (loc && loc.href && loc.href !== "about:blank") ? loc.href : "http://localhost/";
-  const resolvedUrl = new URL(rawUrl, base).href;
+  const parsedReqUrl = new URL(rawUrl, base);
+  if (parsedReqUrl.username !== "" || parsedReqUrl.password !== "") {
+    throw new TypeError("Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials.");
+  }
+  const resolvedUrl = parsedReqUrl.href;
   this._url = resolvedUrl;
   const rawMethod = String(init.method !== undefined ? init.method : (isReq ? input.method : "GET"));
   if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(rawMethod)) {
@@ -754,6 +761,7 @@ function Request(input, init) {
       const teed = reqStream.tee();
       input._body = teed[0];
       input._bodyStream = teed[0];
+      input._bodyUsed = true;
       initBody = teed[1];
     } else {
       input._bodyUsed = true;
@@ -762,6 +770,9 @@ function Request(input, init) {
   }
   this._body = initBody;
   this._bodyStream = (typeof ReadableStream === "function" && initBody instanceof ReadableStream) ? initBody : null;
+  if (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed)) {
+    throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a locked or disturbed ReadableStream body.");
+  }
   if ((this._method === "GET" || this._method === "HEAD") && this._body !== null && this._body !== undefined) {
     throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
   }
@@ -780,6 +791,23 @@ function Request(input, init) {
   }
   this._rawMimeType = extractMimeFromHeaders(this._headers);
   this._bodyUsed = false;
+  this._keepalive = init.keepalive !== undefined ? Boolean(init.keepalive) : (isReq ? Boolean(input.keepalive) : false);
+  if (this._keepalive && this._bodyStream) {
+    throw new TypeError("Failed to construct 'Request': Cannot construct a Request with keepalive and a ReadableStream body.");
+  }
+  if (init.priority !== undefined) {
+    const pr = String(init.priority);
+    if (pr !== "high" && pr !== "low" && pr !== "auto") {
+      throw new TypeError("Failed to construct 'Request': Invalid priority '" + pr + "'.");
+    }
+    this._priority = pr;
+  } else {
+    this._priority = isReq && input._priority ? input._priority : "auto";
+  }
+  this._destination = isReq ? input.destination : "";
+  this._integrity = init.integrity !== undefined ? String(init.integrity) : (isReq ? input.integrity : "");
+  this._isReloadNavigation = isReq ? Boolean(input.isReloadNavigation) : false;
+  this._isHistoryNavigation = isReq ? Boolean(input.isHistoryNavigation) : false;
   this._credentials = init.credentials !== undefined ? String(init.credentials) : (isReq ? input.credentials : "same-origin");
   this._cache = init.cache !== undefined ? String(init.cache) : (isReq ? input.cache : "default");
   this._redirect = init.redirect !== undefined ? String(init.redirect) : (isReq ? input.redirect : "follow");
@@ -841,6 +869,31 @@ Object.defineProperty(Request.prototype, "referrerPolicy", {
 });
 Object.defineProperty(Request.prototype, "referrer", {
   get: function () { return this._referrer; },
+  configurable: true,
+  enumerable: true,
+});
+Object.defineProperty(Request.prototype, "keepalive", {
+  get: function () { return Boolean(this._keepalive); },
+  configurable: true,
+  enumerable: true,
+});
+Object.defineProperty(Request.prototype, "destination", {
+  get: function () { return this._destination || ""; },
+  configurable: true,
+  enumerable: true,
+});
+Object.defineProperty(Request.prototype, "integrity", {
+  get: function () { return this._integrity || ""; },
+  configurable: true,
+  enumerable: true,
+});
+Object.defineProperty(Request.prototype, "isReloadNavigation", {
+  get: function () { return Boolean(this._isReloadNavigation); },
+  configurable: true,
+  enumerable: true,
+});
+Object.defineProperty(Request.prototype, "isHistoryNavigation", {
+  get: function () { return Boolean(this._isHistoryNavigation); },
   configurable: true,
   enumerable: true,
 });
@@ -957,6 +1010,10 @@ Request.prototype.arrayBuffer = function () {
   });
 };
 
+Request.prototype.bytes = function () {
+  return this._consumeBytes();
+};
+
 Response.prototype.formData = function () {
   const self = this;
   return this._consumeBytes().then(function (u8) {
@@ -982,6 +1039,7 @@ markNative(Request.prototype.blob, "blob");
 markNative(Request.prototype.text, "text");
 markNative(Request.prototype.json, "json");
 markNative(Request.prototype.arrayBuffer, "arrayBuffer");
+markNative(Request.prototype.bytes, "bytes");
 markNative(Request.prototype.formData, "formData");
 
 function validateResponseStatusText(st) {

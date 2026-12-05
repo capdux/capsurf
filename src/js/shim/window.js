@@ -5525,11 +5525,26 @@ function installWindow(global) {
       return Promise.reject(getFetchAbortError(signal));
     }
 
+    const fetchMethodCheck = String((init && init.method) || (typeof Request !== "undefined" && resource instanceof Request ? resource.method : "GET") || "GET").toUpperCase();
+    if ((fetchMethodCheck === "GET" || fetchMethodCheck === "HEAD") && init && init.body !== undefined && init.body !== null) {
+      return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': Request with GET/HEAD method cannot have body."));
+    }
+    if (init && init.priority !== undefined) {
+      const pr = String(init.priority);
+      if (pr !== "high" && pr !== "low" && pr !== "auto") {
+        return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': Invalid priority '" + pr + "'."));
+      }
+    }
+
     let urlStr = "";
     if (typeof Request !== "undefined" && resource instanceof Request) {
       urlStr = resource.url;
     } else {
       urlStr = String(resource || "");
+      try {
+        const fBase = (typeof location !== "undefined" && location && location.href && location.href !== "about:blank") ? location.href : "http://web-platform.test:8000/";
+        urlStr = new URL(urlStr, fBase).href;
+      } catch (_uErr) {}
     }
 
     // Handle data: URLs directly without network/gateway
@@ -5754,6 +5769,10 @@ function installWindow(global) {
     }
 
     if (urlStr.startsWith("blob:")) {
+      const blobMethod = String((init && init.method) || (typeof Request !== "undefined" && resource instanceof Request ? resource.method : "GET") || "GET").toUpperCase();
+      if (blobMethod !== "GET") {
+        return Promise.reject(new TypeError("Failed to fetch blob URL: method must be GET"));
+      }
       const blobKey = urlStr.split("#")[0];
       if (!init._intercepted) {
         const fetchInterceptor = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_fetch_interceptor === "function")
@@ -5840,6 +5859,7 @@ function installWindow(global) {
           redirected: false,
           headers: {
             "content-type": blobObj.type || "application/octet-stream",
+            "content-length": String(blobObj.size || 0),
           },
         });
       });
@@ -6471,6 +6491,7 @@ function installWindow(global) {
       return Promise.resolve(makeFetchedResponse("", {
         status: 200,
         statusText: "OK",
+        type: isSameOrigin ? "basic" : "cors",
         url: cleanFullUrl,
         redirected: isRedirected,
         headers: respHeaders,
@@ -6510,6 +6531,7 @@ function installWindow(global) {
         return Promise.resolve(makeFetchedResponse(fixtureText, {
           status: 200,
           statusText: "OK",
+          type: isSameOrigin ? "basic" : "cors",
           url: cleanFullUrl,
           redirected: isRedirected,
           headers: {

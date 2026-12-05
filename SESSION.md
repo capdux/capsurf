@@ -9683,3 +9683,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-05 Phase 1256]** **`/fetch/api/headers/` 12/12 全绿 (286/286, #129)** + `/fetch/api/response/` **24/28 (+1/+1 至 210/234)** + `/webmessaging/broadcastchannel/` **3/12 (+1/+2 至 22/49)**：
   - `src/js/shim/{file,window}.js` + `src/js/runtime{,_source.cp}`：`Response.prototype.text()` 统一经 `readBodyStreamToBytes` 直出字符串、`fetchFn` 模拟 `/inspect-headers.py` 回写 `x-request-*`/CORS 头、`BroadcastChannel` `onmessage` 改用 `__capsurf_setEventHandlerSlot`（`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-05 Phase 1257]** **`/fetch/api/` 四大池批量跃升（+14 文件 / +220 子测）**：`/fetch/api/request/` **12/25 (+5/+51 至 308/432)** + `/fetch/api/basic/` **11/31 (+7/+161 至 287/393)** + `/fetch/api/policies/` **2/4 (+2/+2)** + `/fetch/api/credentials/` **6/14 (+6)**：
+  - `src/js/shim/{file,window,streams}.js` + `src/js/runtime{,_source.cp}`：`Request` `bytes()`/`keepalive`/`destination`/`integrity`/`priority`/`window !== null`/凭据校验/`tee()` `_bodyUsed`、`fetchFn` `GET`/`HEAD` 带体拒绝/`new URL` 规范化/`blob:` 非 `GET` 拒绝与 `content-length`、`inspect-headers.py` 与 fixture 统一返回 `type: isSameOrigin ? "basic" : "cors"`、`ReadableStream` `hasOwnProperty("type")`（`test_js_dom.cp` **9/9 PASS**）。
