@@ -6016,3 +6016,7 @@
 ## [Phase 1237] writable-streams 15/15 全绿 (#104) + transform-streams 9/11 + piping 5/13 + 3 新池摸底
 - `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `WritableStream` `closePromise` 规范收尾与 `_abortInternal` 递归防护、`TransformStream` 原型 getter/`enqueue` 首错/`cancel`-`flush` 互斥、`pipeTo`/`pipeThrough` `currentWrite` 与关闭回调。
 - `test/stats.md`: 晋升 `streams/writable-streams/` 至 §0.1 **#104** (**15/15, 191/191**)，更新 `transform-streams/` (**9/11, 127/133**)、`piping/` (**5/13, 198/229**)，登记 `fetch/api/policies/` (**0/4**)、`WebCryptoAPI/encrypt_decrypt/` (**0/7**)、`fetch/api/cors/` (**2/22**)。
+
+## [Phase 1238] piping 7/13 (+2/+18) + transform-streams 131/133 (+4) + queuing-strategies 18/20 + 4 新池摸底
+- `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `QueuingStrategy` 箭头 `size`、`ReadableStreamDefaultReader._readRequest`、`pipeToImpl` `reading` 防丢块/`source.errored` 优先/`AbortSignal` brand 检查、`TransformStream` `_hasControllerError` 与 `createDeferred()` 占位。
+- `test/stats.md`: 更新 `piping/` (**7/13, 216/229**)、`transform-streams/` (**9/11, 131/133**)，登记 `fetch/api/redirect/` (**0/15**)、`WebCryptoAPI/digest/` (**0/5**)、`fetch/api/abort/` (**0/3**)、`streams/queuing-strategies.any.html` (**0/1, 18/20**)。
