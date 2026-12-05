@@ -24700,6 +24700,7 @@ const CSS_TYPED_OM_GLOBALS = {
     const codeStr = String(code || "");
 
     if (type === "keyup") {
+      const downPrevented = _lastKeyDownPrevented;
       _lastKeyDownPrevented = false;
       const evt = new _NativeKeyboardEvent("keyup", {
         key: keyStr,
@@ -24713,7 +24714,7 @@ const CSS_TYPED_OM_GLOBALS = {
         composed: true,
       });
       _dispatchTrusted(target, evt);
-      if (!evt.defaultPrevented && (keyStr === " " || keyStr === "Spacebar")) {
+      if (!downPrevented && !evt.defaultPrevented && (keyStr === " " || keyStr === "Spacebar")) {
         const upTag = String(target.tagName || target.localName || "").toLowerCase();
         if (upTag === "button" && !target.disabled && typeof target.click === "function") {
           target.click();

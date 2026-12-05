@@ -9506,3 +9506,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1210]** `/html/browsers/` **24/35 (+1 文件 / +7 子测至 35/53)** + 3 个新池摸底：
   - `src/js/shim/{window,element/html-classes}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`history.{back,forward,go}` 派发受信任 `PopStateEvent`（`popstate_event.html` 通过）、`window.length` 动态 getter、`contentWindow.{parent,top,length,frameElement}` getter 及 `reportError` 去重（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`747b8518`）：`/html/semantics/forms/the-button-element/`（16 全量）**15/16 (34/35)**、`/html/semantics/forms/the-textarea-element/`（17 全量）**15/17 (18/20)**、`/html/semantics/forms/constraints/`（12 全量）**10/12 (525/541)**。
+
+- **[2026-12-05 Phase 1211]** `/html/semantics/forms/constraints/` **537/541 (+12 子测)** + 3 个新池摸底（含第 90 个全绿目录）：
+  - `src/js/shim/{element/element,element/forms/validity,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：移除 `Element.prototype.readOnly`、`compilePatternRegex` 严格 `v` 标志（`customError`/`patternMismatch` 全绿）及 `keyup` `_lastKeyDownPrevented` 拦截（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`e31a4289`）：`/html/canvas/element/pixel-manipulation/`（71 全量）**71/71 (100%, 第 90 个全绿目录)**、`/html/semantics/forms/the-select-element/`（54 全量）**42/54 (54/69)**、`/html/semantics/scripting-1/`（58 全量）**2/58 (225/624)**。

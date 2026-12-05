@@ -33639,12 +33639,6 @@
       configurable: true,
     });
 
-    Object.defineProperty(proto, "readOnly", {
-      get: function () { return this.hasAttribute("readonly"); },
-      set: function (v) { if (v) this.setAttribute("readonly", ""); else this.removeAttribute("readonly"); },
-      configurable: true,
-    });
-
     Object.defineProperty(proto, "placeholder", {
       get: function () { return this.getAttribute("placeholder") || ""; },
       set: function (v) { this.setAttribute("placeholder", String(v)); },
@@ -41789,16 +41783,7 @@
       new RegExp(pattern, "v");
       return new RegExp("^(?:" + pattern + ")$", "v");
     } catch (e1) {
-      try {
-        new RegExp(pattern, "u");
-        return new RegExp("^(?:" + pattern + ")$", "u");
-      } catch (e2) {
-        try {
-          return new RegExp("^(?:" + pattern + ")$");
-        } catch (e3) {
-          return null;
-        }
-      }
+      return null;
     }
   }
 
@@ -84705,6 +84690,7 @@
       const codeStr = String(code || "");
 
       if (type === "keyup") {
+        const downPrevented = _lastKeyDownPrevented;
         _lastKeyDownPrevented = false;
         const evt = new _NativeKeyboardEvent("keyup", {
           key: keyStr,
@@ -84718,7 +84704,7 @@
           composed: true,
         });
         _dispatchTrusted(target, evt);
-        if (!evt.defaultPrevented && (keyStr === " " || keyStr === "Spacebar")) {
+        if (!downPrevented && !evt.defaultPrevented && (keyStr === " " || keyStr === "Spacebar")) {
           const upTag = String(target.tagName || target.localName || "").toLowerCase();
           if (upTag === "button" && !target.disabled && typeof target.click === "function") {
             target.click();

@@ -5908,3 +5908,7 @@
 ## [Phase 1210] html/browsers 24/35 (+1/+7) + 3 表单新池摸底
 - `src/js/shim/{window,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `PopStateEvent` 受信任派发、`window.length`、`contentWindow` getter 与 `reportError` 去重。
 - `test/stats.md`: 更新 `html/browsers/` (**24/35, 35/53**)，登记 `the-button-element/` (**15/16**)、`the-textarea-element/` (**15/17**)、`forms/constraints/` (**10/12**)。
+
+## [Phase 1211] forms/constraints +12 (537/541) + canvas/pixel-manipulation (#90) 100%
+- `src/js/shim/{element/element,element/forms/validity,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Element.prototype.readOnly` 移除、`v` 标志正则与 `keyup` 拦截。
+- `test/stats.md`: 新增 `/html/canvas/element/pixel-manipulation/` (**71/71, #90**) 至 §0.1 全绿，更新 `forms/constraints/` (**10/12, 537/541**)，登记 `the-select-element/` (**42/54**)、`scripting-1/` (**2/58**)。

@@ -4711,12 +4711,6 @@ function installElementExtensions(proto) {
     configurable: true,
   });
 
-  Object.defineProperty(proto, "readOnly", {
-    get: function () { return this.hasAttribute("readonly"); },
-    set: function (v) { if (v) this.setAttribute("readonly", ""); else this.removeAttribute("readonly"); },
-    configurable: true,
-  });
-
   Object.defineProperty(proto, "placeholder", {
     get: function () { return this.getAttribute("placeholder") || ""; },
     set: function (v) { this.setAttribute("placeholder", String(v)); },
