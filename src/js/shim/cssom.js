@@ -2090,6 +2090,30 @@
       }
       return true;
     }
+    if (prop === "border-top-radius" || prop === "border-right-radius" ||
+        prop === "border-bottom-radius" || prop === "border-left-radius" ||
+        prop === "border-block-start-radius" || prop === "border-block-end-radius" ||
+        prop === "border-inline-start-radius" || prop === "border-inline-end-radius") {
+      const slashParts = [];
+      let curS = "", pdS = 0;
+      for (let i = 0; i < vLower.length; i++) {
+        const ch = vLower[i];
+        if (ch === "(") pdS++;
+        else if (ch === ")" && pdS > 0) pdS--;
+        if (ch === "/" && pdS === 0) { slashParts.push(curS); curS = ""; }
+        else curS += ch;
+      }
+      slashParts.push(curS);
+      if (slashParts.length > 2) return false;
+      for (let sIdx = 0; sIdx < slashParts.length; sIdx++) {
+        const toks = splitCssTokens(slashParts[sIdx].trim());
+        if (toks.length < 1 || toks.length > 2) return false;
+        for (let tIdx = 0; tIdx < toks.length; tIdx++) {
+          if (!isValidLenPct(toks[tIdx], false)) return false;
+        }
+      }
+      return true;
+    }
     if (prop === "border-width" || prop === "border-block-width" || prop === "border-inline-width" ||
         prop === "border-top-width" || prop === "border-right-width" || prop === "border-bottom-width" || prop === "border-left-width" ||
         prop === "border-block-start-width" || prop === "border-block-end-width" || prop === "border-inline-start-width" || prop === "border-inline-end-width") {

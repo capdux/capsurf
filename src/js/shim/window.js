@@ -12663,6 +12663,19 @@ function installWindow(global) {
       }
     }
 
+    if (computedMap.has("font")) {
+      const fLow = String(computedMap.get("font") || "").trim().toLowerCase();
+      if (fLow === "caption" || fLow === "icon" || fLow === "menu" || fLow === "message-box" || fLow === "small-caption" || fLow === "status-bar") {
+        computedMap.delete("font");
+        if (!computedMap.has("font-style")) computedMap.set("font-style", "normal");
+        if (!computedMap.has("font-variant-caps")) computedMap.set("font-variant-caps", "normal");
+        if (!computedMap.has("font-weight")) computedMap.set("font-weight", "400");
+        if (!computedMap.has("font-width")) computedMap.set("font-width", "100%");
+        if (!computedMap.has("font-size")) computedMap.set("font-size", "16px");
+        if (!computedMap.has("line-height")) computedMap.set("line-height", "normal");
+        if (!computedMap.has("font-family")) computedMap.set("font-family", "sans-serif");
+      }
+    }
     if (!computedMap.has("font-size") && computedMap.has("font")) {
       const fm = String(computedMap.get("font") || "").match(/(?:^|\s)([+-]?(?:\d+\.?\d*|\.\d+)(?:px|em|rem|pt|%))(?=\s|\/|$)/i);
       if (fm) computedMap.set("font-size", fm[1]);
@@ -17139,7 +17152,7 @@ function installWindow(global) {
     }
     const syncedFontWidth = computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
     computedMap.set("font-width", syncedFontWidth);
-    computedMap.set("font-stretch", syncedFontWidth);
+    computedMap.delete("font-stretch");
   }
 
   const STANDARD_COMPUTED_LONGHANDS = [
