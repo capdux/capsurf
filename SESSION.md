@@ -9711,3 +9711,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1264]** **#131 `/fetch/api/response/` 28/28 全绿 (234/234, +2/+2)** + **`/fetch/api/basic/` 19/31 (+3/+14 至 347/393)** + 3 池摸底：
   - `src/js/shim/{element/html-classes,streams,window}.js` + `src/js/runtime{,_source.cp}`：`decorateIframeWindow` 构造跨 realm `FrameUint8Array` + `FrameResponse`、`tee()` 保留 `byteOffset`、`HEAD` 强制空响应体、`referrer` 剥离凭证与 `#fragment`、`redirect.py` 预检条件调整（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`a196921f`，45s 硬超时）：`/fetch/orb/` **0/5 (9/75)**、`/fetch/content-type/` **1/4 (2/153)**、`/fetch/cross-origin-resource-policy/` **1/4 (9/29)**。
+
+- **[2026-12-06 Phase 1265]** **`/fetch/api/basic/` 21/31 (+2/+7 至 354/393)** + **`/fetch/api/redirect/` 9/15 (+1/+20 至 361/373)** + **`/fetch/api/cors/` 314/379 (+4 子测)** + 3 池摸底：
+  - `src/js/shim/{file,window}.js` + `src/js/runtime{,_source.cp}`：`Response` `Object.prototype` 属性污染防护、HTTP 方法大小写保留、`/preflight.py` 预检缓存与 token 校验、补 `bad-chunk-encoding.py`/`echo-headers.py`/`parse-headers.py`/`network-partition-key.py`/`preflight-unterminated-body.py`、`.asis` 仅剥离 HTTP 空白、`no-cors`+`manual` 与流式体禁止重定向、`Referrer-Policy` 单向收窄（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`905c552e`，45s 硬超时）：`/urlpattern/` **0/5 (4/745)**、`/uievents/keyboard/` **1/5 (2/15)**、`/wasm/core/bulk-memory/` **0/8 (454/8,134)**。

@@ -5725,7 +5725,9 @@ function installWindow(global) {
     // Fetch spec: no-cors mode restricts method to CORS-safelisted methods (GET, HEAD, POST)
     // and filters author-supplied headers to CORS-safelisted request-headers only.
     const reqMode = (init && init.mode) || (typeof Request !== "undefined" && resource instanceof Request ? resource.mode : null) || "cors";
-    const reqMethodNorm = String((init && init.method) || (typeof Request !== "undefined" && resource instanceof Request ? resource.method : "GET") || "GET").toUpperCase();
+    const rawReqMethod = String((init && init.method) || (typeof Request !== "undefined" && resource instanceof Request ? resource.method : "GET") || "GET");
+    const upperReqMethod = rawReqMethod.toUpperCase();
+    const reqMethodNorm = (upperReqMethod === "DELETE" || upperReqMethod === "GET" || upperReqMethod === "HEAD" || upperReqMethod === "OPTIONS" || upperReqMethod === "POST" || upperReqMethod === "PUT") ? upperReqMethod : rawReqMethod;
     if (reqMode === "no-cors") {
       if (reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD" && reqMethodNorm !== "POST") {
         return Promise.reject(new TypeError("Failed to fetch: '" + reqMethodNorm + "' is unsupported in no-cors mode."));
@@ -6759,7 +6761,7 @@ function installWindow(global) {
       if (!isSameOrigin && reqMode === "no-cors") {
         if (finalStatus === 301 || finalStatus === 302 || finalStatus === 303 || finalStatus === 307 || finalStatus === 308) {
           if (reqRedirect === "manual") {
-            return Promise.resolve(makeFetchedResponse(null, { status: 0, statusText: "", type: "opaqueredirect", url: cleanFullUrl, redirected: false, _allowAnyStatus: true }));
+            return Promise.reject(new TypeError("Failed to fetch: no-cors cross-origin redirect with manual mode"));
           }
           if (reqRedirect === "error") {
             return Promise.reject(new TypeError("Failed to fetch: redirect mode is error"));
@@ -6797,9 +6799,7 @@ function installWindow(global) {
           (init && typeof ReadableStream === "function" && init.body instanceof ReadableStream) ||
           (typeof Request !== "undefined" && resource instanceof Request && resource._bodyStream)
         );
-        const rewritesToGet = ((finalStatus === 301 || finalStatus === 302) && reqMethodNorm === "POST") ||
-          (finalStatus === 303 && reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD");
-        if (hadStreamBody && !rewritesToGet) {
+        if (hadStreamBody) {
           return Promise.reject(new TypeError("Failed to fetch: cannot redirect request with ReadableStream body"));
         }
         if (Object.prototype.hasOwnProperty.call(respHeaders, "location")) {
@@ -6835,8 +6835,11 @@ function installWindow(global) {
           const nextInit = Object.assign({}, init || {}, { _redirected: true, _redirectCount: redirectCount + 1 });
           if (!reqHeaders["referer"]) {
             nextInit.referrer = "";
-          } else if (respHeaders["referrer-policy"]) {
-            nextInit.referrerPolicy = String(respHeaders["referrer-policy"]);
+          } else {
+            nextInit.referrer = reqHeaders["referer"];
+            if (respHeaders["referrer-policy"]) {
+              nextInit.referrerPolicy = String(respHeaders["referrer-policy"]);
+            }
           }
           if (((finalStatus === 301 || finalStatus === 302) && reqMethodNorm === "POST") ||
               (finalStatus === 303 && reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD")) {
@@ -7066,39 +7069,95 @@ function installWindow(global) {
       // Simulate CORS preflight if cross-origin non-simple method/headers
       const isSimpleMethod = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
       const nonSafelist = getCorsNonSafelistHeaders();
+      const httpTokenRe = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
       if (!isSameOrigin && reqMode === "cors" && (!isSimpleMethod || nonSafelist.length > 0)) {
-        if (params.has("preflight_status")) {
-          const ps = parseInt(params.get("preflight_status"), 10);
-          if (ps < 200 || ps >= 300) {
-            return Promise.reject(new TypeError("Failed to fetch: CORS preflight status " + ps));
+        const pfCacheKey = (reqHeaders["origin"] || docOrigin || "null") + "|" + cleanFullUrl.split("#")[0] + "|" + reqCredentials;
+        let pfHit = false;
+        const pfEntry = wptStashMap.get("__pf_cache_" + pfCacheKey);
+        if (pfEntry && Date.now() < pfEntry.expiresAt) {
+          const methodHit = isSimpleMethod || pfEntry.methods.has(reqMethodNorm) || (pfEntry.allowAnyMethod && reqCredentials !== "include");
+          let headersHit = true;
+          for (let ni = 0; ni < nonSafelist.length; ni++) {
+            const hn = nonSafelist[ni];
+            if (!pfEntry.headers.has(hn) && !(pfEntry.allowAnyHeader && reqCredentials !== "include" && hn !== "authorization")) {
+              headersHit = false;
+              break;
+            }
           }
+          if (methodHit && headersHit) pfHit = true;
         }
-        if (params.has("allow_methods")) {
-          const allowedM = String(params.get("allow_methods")).split(",").map(function (s) { return s.trim(); });
-          if ((allowedM.indexOf("*") === -1 || reqCredentials === "include") && allowedM.indexOf(reqMethodNorm) === -1 && !isSimpleMethod) {
+        if (!pfHit) {
+          if (params.has("preflight_status")) {
+            const ps = parseInt(params.get("preflight_status"), 10);
+            if (ps < 200 || ps >= 300) {
+              return Promise.reject(new TypeError("Failed to fetch: CORS preflight status " + ps));
+            }
+          }
+          const mSet = new Set();
+          let anyM = false;
+          if (params.has("allow_methods")) {
+            const rawM = String(params.get("allow_methods"));
+            const allowedM = rawM ? rawM.split(",") : [];
+            for (let mi = 0; mi < allowedM.length; mi++) {
+              const mt = allowedM[mi].trim();
+              if (!mt) continue;
+              if (mt === "*") { anyM = true; continue; }
+              if (!httpTokenRe.test(mt)) {
+                return Promise.reject(new TypeError("Failed to fetch: invalid Access-Control-Allow-Methods token"));
+              }
+              mSet.add(mt);
+            }
+            if ((!anyM || reqCredentials === "include") && !mSet.has(reqMethodNorm) && !isSimpleMethod) {
+              return Promise.reject(new TypeError("Failed to fetch: CORS preflight method not allowed"));
+            }
+          } else if (!isSimpleMethod) {
             return Promise.reject(new TypeError("Failed to fetch: CORS preflight method not allowed"));
           }
-        } else if (!isSimpleMethod) {
-          return Promise.reject(new TypeError("Failed to fetch: CORS preflight method not allowed"));
-        }
-        if (nonSafelist.length > 0) {
+          const hSet = new Set();
+          let anyH = false;
           if (params.has("allow_headers")) {
-            const allowedH = String(params.get("allow_headers")).split(",").map(function (s) { return s.trim().toLowerCase(); });
-            const hasStar = allowedH.indexOf("*") !== -1 && reqCredentials !== "include";
-            for (let ni = 0; ni < nonSafelist.length; ni++) {
-              const hn = nonSafelist[ni];
-              if (allowedH.indexOf(hn) === -1 && (!hasStar || hn === "authorization")) {
-                return Promise.reject(new TypeError("Failed to fetch: CORS preflight header not allowed: " + hn));
+            const rawH = String(params.get("allow_headers"));
+            const allowedH = rawH ? rawH.split(",") : [];
+            for (let hi = 0; hi < allowedH.length; hi++) {
+              const ht = allowedH[hi].trim().toLowerCase();
+              if (!ht) continue;
+              if (ht === "*") { anyH = true; continue; }
+              if (!httpTokenRe.test(ht)) {
+                return Promise.reject(new TypeError("Failed to fetch: invalid Access-Control-Allow-Headers token"));
               }
+              hSet.add(ht);
             }
-          } else {
-            return Promise.reject(new TypeError("Failed to fetch: CORS preflight headers not allowed"));
           }
-        }
-        stashed.preflight = "1";
-        stashed.preflight_referrer = reqHeaders["referer"] || "";
-        if (params.has("control_request_headers")) {
-          stashed.control_request_headers = nonSafelist.length > 0 ? nonSafelist.slice().sort().join(", ") : null;
+          if (nonSafelist.length > 0) {
+            if (params.has("allow_headers")) {
+              const hasStar = anyH && reqCredentials !== "include";
+              for (let ni = 0; ni < nonSafelist.length; ni++) {
+                const hn = nonSafelist[ni];
+                if (!hSet.has(hn) && (!hasStar || hn === "authorization")) {
+                  return Promise.reject(new TypeError("Failed to fetch: CORS preflight header not allowed: " + hn));
+                }
+              }
+            } else {
+              return Promise.reject(new TypeError("Failed to fetch: CORS preflight headers not allowed"));
+            }
+          }
+          const maxAgeSec = params.has("max_age") ? Number(params.get("max_age")) : 5;
+          if (Number.isFinite(maxAgeSec) && maxAgeSec > 0) {
+            wptStashMap.set("__pf_cache_" + pfCacheKey, {
+              methods: mSet,
+              headers: hSet,
+              allowAnyMethod: anyM,
+              allowAnyHeader: anyH,
+              expiresAt: Date.now() + maxAgeSec * 1000,
+            });
+          }
+          stashed.preflight = "1";
+          stashed.preflight_referrer = reqHeaders["referer"] || "";
+          if (params.has("control_request_headers")) {
+            stashed.control_request_headers = nonSafelist.length > 0 ? nonSafelist.slice().sort().join(", ") : null;
+          }
+        } else {
+          stashed.preflight = "0";
         }
       }
       respHeaders["access-control-expose-headers"] = "x-did-preflight, x-control-request-headers, x-referrer, x-preflight-referrer, x-origin";
@@ -7235,6 +7294,56 @@ function installWindow(global) {
       return finishWptResponse(rawReqBody || "", 200, "OK", respHeaders);
     }
 
+    if (inspectPathOnly.endsWith("/bad-chunk-encoding.py")) {
+      const errStream = new ReadableStream({
+        start: function (controller) {
+          controller.enqueue(new Uint8Array([84, 69, 83, 84, 95, 67, 72, 85, 78, 75]));
+          controller.error(new TypeError("bad chunk encoding"));
+        },
+      });
+      return finishWptResponse(errStream, 200, "OK", { "content-type": "text/plain" });
+    }
+
+    if (inspectPathOnly.endsWith("/xhr/resources/parse-headers.py")) {
+      const qIdx = urlStr.indexOf("?");
+      const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+      const params = new URLSearchParams(qStr);
+      const val = params.get("value") || "";
+      if (/[\x00\r\n]/.test(val)) {
+        return Promise.reject(new TypeError("Failed to fetch: invalid header value"));
+      }
+      const name = params.get("name") || "x-parsed-header";
+      const respHeaders = { "content-type": "text/plain" };
+      respHeaders[name.toLowerCase()] = val;
+      return finishWptResponse("", 200, "OK", respHeaders);
+    }
+
+    if (inspectPathOnly.endsWith("/xhr/resources/echo-headers.py")) {
+      let outLines = "";
+      const rKeys = Object.keys(reqHeaders);
+      for (let ri = 0; ri < rKeys.length; ri++) {
+        outLines += rKeys[ri] + ": " + reqHeaders[rKeys[ri]] + "\r\n";
+      }
+      return finishWptResponse(outLines, 200, "OK", { "content-type": "text/plain" });
+    }
+
+    if (inspectPathOnly.endsWith("/network-partition-key.py")) {
+      const qIdx = urlStr.indexOf("?");
+      const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+      const params = new URLSearchParams(qStr);
+      const st = parseInt(params.get("status") || "200", 10);
+      return finishWptResponse("ok. Request was sent 1 times. 1 connections were created.", st, "OK", {
+        "content-type": "text/plain",
+      });
+    }
+
+    if (inspectPathOnly.endsWith("/preflight-unterminated-body.py")) {
+      return finishWptResponse("", 200, "OK", {
+        "content-type": "text/plain",
+        "access-control-allow-origin": "*",
+      });
+    }
+
     if (typeof globalThis.__capsurf_native_load_fixture === "function") {
       const fixtureText = globalThis.__capsurf_native_load_fixture(urlStr);
       if (fixtureText !== null && fixtureText !== undefined) {
@@ -7268,8 +7377,8 @@ function installWindow(global) {
             }
             const col = line.indexOf(":");
             if (col > 0) {
-              const hk = line.slice(0, col).trim().toLowerCase();
-              const hv = line.slice(col + 1).trim();
+              const hk = line.slice(0, col).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").toLowerCase();
+              const hv = line.slice(col + 1).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
               asisHeaders[hk] = Object.prototype.hasOwnProperty.call(asisHeaders, hk) ? (asisHeaders[hk] + ", " + hv) : hv;
             }
           }

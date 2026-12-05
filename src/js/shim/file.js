@@ -1220,12 +1220,13 @@ function decodeUtf8Bytes(u8) {
 }
 
 function Response(body, init) {
-  init = init || {};
-  const status = init.status !== undefined ? Number(init.status) : 200;
-  if (!init._allowAnyStatus && (!Number.isFinite(status) || status < 200 || status > 599)) {
+  init = init || Object.create(null);
+  const hasInit = function (k) { return Object.prototype.hasOwnProperty.call(init, k); };
+  const status = (hasInit("status") && init.status !== undefined) ? Number(init.status) : 200;
+  if (!(hasInit("_allowAnyStatus") && init._allowAnyStatus) && (!Number.isFinite(status) || status < 200 || status > 599)) {
     throw new RangeError("Failed to construct 'Response': The status provided (" + status + ") is outside the range [200, 599].");
   }
-  const statusText = init.statusText !== undefined ? validateResponseStatusText(init.statusText) : "";
+  const statusText = (hasInit("statusText") && init.statusText !== undefined) ? validateResponseStatusText(init.statusText) : "";
   if ((status === 204 || status === 205 || status === 304) && body !== undefined && body !== null) {
     throw new TypeError("Failed to construct 'Response': Response with null body status cannot have body");
   }
@@ -1233,12 +1234,12 @@ function Response(body, init) {
   this._statusText = statusText;
   this._realmUint8Array = Uint8Array;
   this._ok = this._status >= 200 && this._status < 300;
-  this._type = init.type !== undefined ? String(init.type) : "default";
-  this._url = init.url !== undefined ? String(init.url) : "";
-  this._redirected = Boolean(init.redirected);
+  this._type = (hasInit("type") && init.type !== undefined) ? String(init.type) : "default";
+  this._url = (hasInit("url") && init.url !== undefined) ? String(init.url) : "";
+  this._redirected = Boolean(hasInit("redirected") && init.redirected);
   this._headers = new Headers();
   this._headers._guard = "response";
-  if (init.headers !== undefined) {
+  if (hasInit("headers") && init.headers !== undefined) {
     const tmpHeaders = new Headers(init.headers);
     const selfHeaders = this._headers;
     tmpHeaders.forEach(function (v, k) {

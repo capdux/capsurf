@@ -6124,3 +6124,7 @@
 ## [Phase 1264] #131 fetch/api/response 28/28 全绿 (234/234) + basic 19/31 (+3/+14)
 - `src/js/shim/{element/html-classes,streams,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `FrameUint8Array`/`FrameResponse` 跨 realm、`tee()` 保留 `byteOffset`、`HEAD` 空体、`referrer` 剥离凭证/hash。
 - `test/stats.md`: 晋升 `/fetch/api/response/` (**28/28, 234/234, #131**) 至 §0.1，更新 `basic/` (**19/31, 347/393**)、`cors/` (**12/22, 310/379**)，登记 `fetch/orb/`、`fetch/content-type/`、`fetch/cross-origin-resource-policy/` 摸底。
+
+## [Phase 1265] fetch/api/basic 21/31 (+2/+7) + redirect 9/15 (+1/+20) + cors 314/379 (+4)
+- `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Response` 原型污染防护、方法大小写保留、`/preflight.py` 缓存与 token 校验、5 个 `.py` 端点、`.asis` HTTP 空白修剪、`no-cors`+`manual`/流式体重定向与 `Referrer-Policy` 收窄。
+- `test/stats.md`: 更新 `basic/` (**21/31, 354/393**)、`redirect/` (**9/15, 361/373**)、`cors/` (**12/22, 314/379**)，登记 `urlpattern/`、`uievents/keyboard/`、`wasm/core/bulk-memory/` 摸底。
