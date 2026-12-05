@@ -103,6 +103,7 @@
 | `/html/canvas/element/transformations/` | **22/22 (0/0)** | Phase 1212 |
 | `/html/canvas/element/the-canvas-state/` | **23/23 (0/0)** | Phase 1213 |
 | `/html/semantics/forms/the-fieldset-element/` | **8/8 (15/15)** | Phase 1214 |
+| `/dom/nodes/Document-contentType/` | **15/15 (15/15)** | Phase 1218 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -243,11 +244,13 @@
 | `/css/css-values/urls/` (20 全量) | **10/20 (68/137, 50.0%)** | Phase 1215 摸底；URL 请求修饰符与自定义属性相对 URL 解析 |
 | `/css/css-values/tree-counting/` (23 全量) | **1/23 (59/145, 4.3%)** | Phase 1215 摸底；动态 `sibling-index()`/`sibling-count()` 求值与序列化 |
 | `/html/browsers/history/` (18 全量) | **17/18 (17/18, 94.4%)** | Phase 1216 摸底；仅余 `navigation-in-onload.html` |
-| `/dom/nodes/Document-contentType/` (15 全量) | **13/15 (13/15, 86.7%)** | Phase 1216 摸底；仅余 `contenttype_mimeheader_01` 与 `xhr_responseType_document` |
 | `/css/css-position/static-position/` (26 全量) | **4/26 (4/26, 15.4%)** | Phase 1216 摸底；行内绝对定位静态位置与书写模式 reftest |
 | `/html/syntax/` (18 全量) | **6/18 (169/2,417, 33.3%)** | Phase 1217 摸底；`html5lib_url` (`dataset` TypeError)、SVG 大小写、命名字符实体与片段序列化 |
 | `/css/css-grid/grid-lanes/` (14 全量) | **10/14 (90/178, 71.4%)** | Phase 1217 摸底；`grid-lanes` shorthand 计算/序列化/valid 及 `grid-lanes-direction` 序列顺序 |
 | `/html/webappapis/` (56 全量) | **33/56 (435/541, 58.9%)** | Phase 1217 摸底；`Atomics.waitAsync`、event-handler reftest、`navigator`/`.py`、`document.write` in module、`reportError`/`queueMicrotask` |
+| `/quirks/` (51 全量) | **22/51 (5,564/7,004, 43.1%)** | Phase 1218 摸底；reftest(19)、`hashless-hex-color`/`unitless-length` 非怪异拒绝及怪异行高/百分比高度 |
+| `/domparsing/` (33 全量) | **14/33 (345/450, 42.4%)** | Phase 1218 摸底；`DOMParser` `<parsererror>`/CDATA/URL、`XMLSerializer` `xmlns` 及 `ParsedElement` |
+| `/domxpath/` (28 全量) | **23/28 (106/117, 82.1%)** | Phase 1218 摸底；余 `resolver-callback`/`non-string-result`、`createNSResolver('xml')`、非 ASCII HTML 属性及 `node-sets` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

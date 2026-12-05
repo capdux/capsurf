@@ -9534,3 +9534,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1217]** `/html/semantics/embedded-content/media-elements/` **30/40 (+3 文件 / +11 子测至 142/154)** + `XMLHttpRequest.responseXML` / `iframe` MIME 透传 + 3 个新池摸底：
   - `src/js/shim/{window,element/html-classes}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：移除 `window.js` 对 `TextTrackCue`/`VTTCue` 的重复覆写、`XMLHttpRequest` 新增 `responseXML` 与 `responseType === "document"` 解析、`iframe` 导航透传 `content-type` MIME 至 `DOMParser`（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`07c57157`）：`/html/syntax/`（18 全量）**6/18 (169/2,417)**、`/css/css-grid/grid-lanes/`（14 全量）**10/14 (90/178)**、`/html/webappapis/`（56 全量）**33/56 (435/541)**。
+
+- **[2026-12-05 Phase 1218]** `/dom/nodes/Document-contentType/` **15/15 (15/15, 100%, 第 95 个全绿目录)** + 3 个新池摸底：
+  - `src/js/shim/{window,element/html-classes,cssom}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`fetchFn` 夹具识别 `.xml`/`.xhtml`/`.svg` MIME、`iframe` 夹具及 `wptMimeFromSrc` 解析 `contenttype_setter.py` 查询参数、`grid-lanes-direction` 指定值保留输入顺序（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`84466be1`）：`/quirks/`（51 全量）**22/51 (5,564/7,004)**、`/domparsing/`（33 全量）**14/33 (345/450)**、`/domxpath/`（28 全量）**23/28 (106/117)**。

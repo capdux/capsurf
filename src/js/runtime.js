@@ -11689,13 +11689,15 @@
       if (key === "grid-lanes-direction") {
         const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
         if (toks.length === 1 && toks[0] === "normal") return "normal";
-        let axis = "", fill = "", track = "";
+        let axis = "";
+        const flags = [];
         for (let i = 0; i < toks.length; i++) {
           if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
-          else if (toks[i] === "fill-reverse") fill = "fill-reverse";
-          else if (toks[i] === "track-reverse") track = "track-reverse";
+          else if (toks[i] === "fill-reverse" || toks[i] === "track-reverse") {
+            if (flags.indexOf(toks[i]) === -1) flags.push(toks[i]);
+          }
         }
-        return [axis, fill, track].filter(Boolean).join(" ");
+        return (axis ? [axis].concat(flags) : flags).join(" ");
       }
       if (key === "font-variation-settings") {
         if (s.toLowerCase() === "normal") return "normal";
@@ -11723,17 +11725,6 @@
         if (low === "normal" || low === "infinite") return low;
         if (/^[+-]?(?:0(?:\.0+)?|\.0+)$/.test(low)) return "0px";
         return canonicalizeCalcToken(s);
-      }
-      if (key === "grid-lanes-direction") {
-        const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
-        if (toks.length === 1 && toks[0] === "normal") return "normal";
-        let axis = "", fill = "", track = "";
-        for (let i = 0; i < toks.length; i++) {
-          if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
-          else if (toks[i] === "fill-reverse") fill = "fill-reverse";
-          else if (toks[i] === "track-reverse") track = "track-reverse";
-        }
-        return [axis, fill, track].filter(Boolean).join(" ");
       }
       if (key === "font-variant-alternates") {
         const FVA_ORDER = ["stylistic", "historical-forms", "styleset", "character-variant", "swash", "ornaments", "annotation"];
@@ -38200,7 +38191,27 @@
               return;
             }
           }
-          Promise.resolve(applyLoadedIframeHtml(iframeEl, resolvedUrl, fixtureHtml)).then(function () {
+          let fixtureMime = null;
+          const qIdxFix = resolvedUrl.indexOf("?");
+          const pathNoQ = (qIdxFix >= 0 ? resolvedUrl.slice(0, qIdxFix) : resolvedUrl).toLowerCase();
+          if (pathNoQ.indexOf("contenttype_setter.py") !== -1 && qIdxFix >= 0) {
+            const qs = resolvedUrl.slice(qIdxFix + 1).split("#")[0];
+            const params = new URLSearchParams(qs);
+            if (!params.has("removeContentType")) {
+              const explicitMime = params.get("mime");
+              const tp = params.get("type");
+              const stp = params.get("subtype");
+              if (explicitMime) fixtureMime = explicitMime.split(";")[0].trim().toLowerCase();
+              else if (tp && stp) fixtureMime = (tp + "/" + stp).toLowerCase();
+            }
+          } else if (pathNoQ.endsWith(".xml")) {
+            fixtureMime = "application/xml";
+          } else if (pathNoQ.endsWith(".xhtml")) {
+            fixtureMime = "application/xhtml+xml";
+          } else if (pathNoQ.endsWith(".svg")) {
+            fixtureMime = "image/svg+xml";
+          }
+          Promise.resolve(applyLoadedIframeHtml(iframeEl, resolvedUrl, fixtureHtml, fixtureMime ? { mimeType: fixtureMime } : undefined)).then(function () {
             if (iframeEl._navSeq !== seq) return;
             fireIframeLoadEvent(iframeEl);
           });
@@ -66558,9 +66569,19 @@
             if (!isRedirected && typeof console !== "undefined" && typeof console.error === "function") console.error("Access to fetch at '" + cleanFullUrl + "' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.");
           return Promise.reject(new TypeError("Failed to fetch: CORS header 'Access-Control-Allow-Origin' missing"));
           }
-          const isHtml = urlStr.indexOf(".htm") !== -1 || urlStr.indexOf("html") !== -1;
-          const isJson = urlStr.indexOf(".json") !== -1;
-          const cType = isHtml ? "text/html; charset=utf-8" : (isJson ? "application/json; charset=utf-8" : "text/plain; charset=utf-8");
+          const cleanPath = urlStr.split("#")[0].split("?")[0].toLowerCase();
+          const isXhtml = cleanPath.endsWith(".xhtml") || cleanPath.endsWith(".xht");
+          const isSvg = cleanPath.endsWith(".svg");
+          const isXml = cleanPath.endsWith(".xml");
+          const isHtml = cleanPath.endsWith(".htm") || cleanPath.endsWith(".html") || (!isXhtml && !isSvg && !isXml && urlStr.indexOf("html") !== -1);
+          const isJson = cleanPath.endsWith(".json") || urlStr.indexOf(".json") !== -1;
+          const cType = isXhtml
+            ? "application/xhtml+xml; charset=utf-8"
+            : (isSvg
+              ? "image/svg+xml; charset=utf-8"
+              : (isXml
+                ? "application/xml; charset=utf-8"
+                : (isHtml ? "text/html; charset=utf-8" : (isJson ? "application/json; charset=utf-8" : "text/plain; charset=utf-8"))));
           return Promise.resolve(makeFetchedResponse(fixtureText, {
             status: 200,
             statusText: "OK",

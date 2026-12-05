@@ -6241,13 +6241,15 @@
     if (key === "grid-lanes-direction") {
       const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
       if (toks.length === 1 && toks[0] === "normal") return "normal";
-      let axis = "", fill = "", track = "";
+      let axis = "";
+      const flags = [];
       for (let i = 0; i < toks.length; i++) {
         if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
-        else if (toks[i] === "fill-reverse") fill = "fill-reverse";
-        else if (toks[i] === "track-reverse") track = "track-reverse";
+        else if (toks[i] === "fill-reverse" || toks[i] === "track-reverse") {
+          if (flags.indexOf(toks[i]) === -1) flags.push(toks[i]);
+        }
       }
-      return [axis, fill, track].filter(Boolean).join(" ");
+      return (axis ? [axis].concat(flags) : flags).join(" ");
     }
     if (key === "font-variation-settings") {
       if (s.toLowerCase() === "normal") return "normal";
@@ -6275,17 +6277,6 @@
       if (low === "normal" || low === "infinite") return low;
       if (/^[+-]?(?:0(?:\.0+)?|\.0+)$/.test(low)) return "0px";
       return canonicalizeCalcToken(s);
-    }
-    if (key === "grid-lanes-direction") {
-      const toks = s.toLowerCase().split(/\s+/).filter(Boolean);
-      if (toks.length === 1 && toks[0] === "normal") return "normal";
-      let axis = "", fill = "", track = "";
-      for (let i = 0; i < toks.length; i++) {
-        if (toks[i] === "row" || toks[i] === "column") axis = toks[i];
-        else if (toks[i] === "fill-reverse") fill = "fill-reverse";
-        else if (toks[i] === "track-reverse") track = "track-reverse";
-      }
-      return [axis, fill, track].filter(Boolean).join(" ");
     }
     if (key === "font-variant-alternates") {
       const FVA_ORDER = ["stylistic", "historical-forms", "styleset", "character-variant", "swash", "ornaments", "annotation"];

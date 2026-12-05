@@ -976,7 +976,25 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      var hashIdx = lower.indexOf('#');\n" ++
     "      if (hashIdx >= 0) lower = lower.slice(0, hashIdx);\n" ++
     "      var qIdx = lower.indexOf('?');\n" ++
+    "      var queryPart = qIdx >= 0 ? lower.slice(qIdx + 1) : '';\n" ++
     "      if (qIdx >= 0) lower = lower.slice(0, qIdx);\n" ++
+    "      if (lower.indexOf('contenttype_setter.py') >= 0 && queryPart) {\n" ++
+    "        var qParts = queryPart.split('&'), qType = '', qSub = '', qMime = '', qRem = false;\n" ++
+    "        for (var qi = 0; qi < qParts.length; qi++) {\n" ++
+    "          var kv = qParts[qi].split('=');\n" ++
+    "          var qk = decodeURIComponent(kv[0] || '');\n" ++
+    "          var qv = kv.length > 1 ? decodeURIComponent(kv.slice(1).join('=')) : '';\n" ++
+    "          if (qk === 'removecontenttype') qRem = true;\n" ++
+    "          else if (qk === 'type') qType = qv;\n" ++
+    "          else if (qk === 'subtype') qSub = qv;\n" ++
+    "          else if (qk === 'mime') qMime = qv;\n" ++
+    "        }\n" ++
+    "        if (!qRem) {\n" ++
+    "          if (qMime) return qMime.split(';')[0].trim();\n" ++
+    "          if (qType && qSub) return qType + '/' + qSub;\n" ++
+    "        }\n" ++
+    "        return '';\n" ++
+    "      }\n" ++
     "      var slashIdx = lower.lastIndexOf('/');\n" ++
     "      var baseName = slashIdx >= 0 ? lower.slice(slashIdx + 1) : lower;\n" ++
     "      var dotIdx = baseName.lastIndexOf('.');\n" ++

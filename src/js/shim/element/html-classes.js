@@ -3664,7 +3664,27 @@ function installHtmlClasses(global) {
             return;
           }
         }
-        Promise.resolve(applyLoadedIframeHtml(iframeEl, resolvedUrl, fixtureHtml)).then(function () {
+        let fixtureMime = null;
+        const qIdxFix = resolvedUrl.indexOf("?");
+        const pathNoQ = (qIdxFix >= 0 ? resolvedUrl.slice(0, qIdxFix) : resolvedUrl).toLowerCase();
+        if (pathNoQ.indexOf("contenttype_setter.py") !== -1 && qIdxFix >= 0) {
+          const qs = resolvedUrl.slice(qIdxFix + 1).split("#")[0];
+          const params = new URLSearchParams(qs);
+          if (!params.has("removeContentType")) {
+            const explicitMime = params.get("mime");
+            const tp = params.get("type");
+            const stp = params.get("subtype");
+            if (explicitMime) fixtureMime = explicitMime.split(";")[0].trim().toLowerCase();
+            else if (tp && stp) fixtureMime = (tp + "/" + stp).toLowerCase();
+          }
+        } else if (pathNoQ.endsWith(".xml")) {
+          fixtureMime = "application/xml";
+        } else if (pathNoQ.endsWith(".xhtml")) {
+          fixtureMime = "application/xhtml+xml";
+        } else if (pathNoQ.endsWith(".svg")) {
+          fixtureMime = "image/svg+xml";
+        }
+        Promise.resolve(applyLoadedIframeHtml(iframeEl, resolvedUrl, fixtureHtml, fixtureMime ? { mimeType: fixtureMime } : undefined)).then(function () {
           if (iframeEl._navSeq !== seq) return;
           fireIframeLoadEvent(iframeEl);
         });

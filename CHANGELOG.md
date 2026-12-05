@@ -5936,3 +5936,7 @@
 ## [Phase 1217] media-elements 30/40 (+3/+11) + XHR responseXML / iframe MIME + 3 新池摸底
 - `src/js/shim/{window,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 移除 `window.js` 重复 `TextTrackCue`/`VTTCue` 覆写、补全 `XMLHttpRequest.responseXML` 与 `responseType === "document"` 解析、`iframe` 透传 `content-type` MIME。
 - `test/stats.md`: 更新 `media-elements/` (**30/40, 142/154**)，登记 `html/syntax/` (**6/18**)、`css-grid/grid-lanes/` (**10/14**)、`html/webappapis/` (**33/56**)。
+
+## [Phase 1218] Document-contentType (#95) 100% + 3 新池摸底
+- `src/js/shim/{window,element/html-classes,cssom}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `fetchFn` `.xml`/`.xhtml`/`.svg` MIME、`contenttype_setter.py` 参数透传与 `grid-lanes-direction` 指定值保序。
+- `test/stats.md`: 晋级 `/dom/nodes/Document-contentType/` (**15/15, 15/15, #95**) 至 §0.1 全绿，登记 `quirks/` (**22/51**)、`domparsing/` (**14/33**)、`domxpath/` (**23/28**)。
