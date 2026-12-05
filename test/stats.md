@@ -70,6 +70,9 @@
 | `/css/css-writing-modes/parsing/` | **15/15 (42/42)** | Phase 1192 |
 | `/css/css-text-decor/parsing/` | **31/31 (314/314)** | Phase 1192 |
 | `/css/css-view-transitions/parsing/` | **12/12 (1,024/1,024)** | Phase 1192 |
+| `/css/css-inline/parsing/` | **15/15 (159/159)** | Phase 1193 |
+| `/css/css-text/parsing/` | **86/86 (754/754)** | Phase 1193 |
+| `/css/compositing/parsing/` | **10/10 (86/86)** | Phase 1193 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -169,9 +172,12 @@
 | `/css/motion/parsing/` (20 全量) | **14/20 (306/352, 70.0%)** | Phase 1190 清理重复 `offset` 分支、支持 `ray(at ...)` 与 `path(nonzero)` 拒绝（+26 子测） |
 | `/css/css-image-animation/` (23 全量) | **13/23 (13/27, 56.5%)** | Phase 1188 摸底；`image-animation` paused/stopped reftest 与 `:animated-image` |
 | `/css/css-navigation/` (28 全量) | **5/28 (37/86, 17.9%)** | Phase 1188 摸底；`@navigation`/`link-to()`/`crossdoc-*` |
-| `/css/css-inline/parsing/` (15 全量) | **13/15 (155/159, 86.7%)** | Phase 1192 修复多值 `vertical-align` `baseline 0` / `0px baseline -> baseline`（+8 子测）；仅余 `calc(10px - 0.5em)` 与规范排序 4 子测 |
 | `/css/css-ui/parsing/` (39 全量) | **35/39 (334/358, 89.7%)** | Phase 1191 摸底；仅余 `outline: invert`/`cursor` 渐变角度/`interactivity` 过渡/`outline-color: auto` 4 项 |
-| `/css/css-text/parsing/` (86 全量) | **84/86 (733/754, 97.7%)** | Phase 1191 摸底；仅余 `white-space-computed` 与 `white-space-shorthand` 2 项 |
+| `/css/css-overflow/parsing/` (35 全量) | **34/35 (371/375, 97.1%)** | Phase 1193 摸底；仅余 `getComputedStyle-scroll-button` 1 项 |
+| `/css/css-images/parsing/` (25 全量) | **23/25 (1,383/2,836, 92.0%)** | Phase 1193 摸底；仅余 `gradient-interpolation-method-{computed,valid}` 2 项 |
+| `/css/css-fonts/parsing/` (84 全量) | **79/84 (1,058/1,485, 94.0%)** | Phase 1193 摸底；`fvLhs is not defined` (3 项)、`font-size-computed`、`font-stretch-alias` |
+| `/css/css-pseudo/parsing/` (5 全量) | **4/5 (281/283, 80.0%)** | Phase 1193 摸底；仅余 `marker-supported-properties-in-animation` (`125% -> expanded`) |
+| `/css/css-gaps/parsing/` (50 全量) | **16/50 (425/1,750, 32.0%)** | Phase 1193 摸底；`repeat(...)`/多值 `column-rule-*` 与 `rule-color`/`rule-width` 简写 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

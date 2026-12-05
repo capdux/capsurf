@@ -5836,3 +5836,7 @@
 ## [Phase 1192] inline/parsing 155/159 (+8) + writing-modes/text-decor/view-transitions parsing 100% (#59-#61)
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 多值 `vertical-align`、`@custom-media` 注释/`matchMedia` 右括号校验。
 - `test/stats.md`: 新增全绿 `/css/css-writing-modes/parsing/` (**15/15, #59**)、`/css/css-text-decor/parsing/` (**31/31, #60**)、`/css/css-view-transitions/parsing/` (**12/12, #61**)，同步 `/css/css-inline/parsing/` (**13/15, 155/159**)。
+
+## [Phase 1193] inline/parsing (#62) & text/parsing (#63) & compositing/parsing (#64) 100% + 5 池摸底
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `vertical-align` `calc()`/排序、`tryNativeComputedProp` 绕行 `white-space*`/`text-wrap*`/`outline*`/`interactivity`。
+- `test/stats.md`: 晋级 `/css/css-inline/parsing/` (**15/15, #62**)、`/css/css-text/parsing/` (**86/86, #63**) 及新增 `/css/compositing/parsing/` (**10/10, #64**) 至 §0.1 全绿，登记 `overflow`/`images`/`fonts`/`pseudo`/`gaps` `parsing/`。

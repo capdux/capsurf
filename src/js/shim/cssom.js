@@ -6615,18 +6615,19 @@
     }
     if (key === "vertical-align") {
       const toks = splitCssTokens(s);
-      const out = [];
-      let hasBs = false;
+      let bs = "", ab = "", bsh = "";
       for (let i = 0; i < toks.length; i++) {
         const tl = toks[i].toLowerCase();
-        if (tl === "0" || tl === "+0" || tl === "-0" || tl === "0px" || tl === "baseline") {
-          if (tl === "baseline") hasBs = true;
-          continue;
+        if (tl === "0" || tl === "+0" || tl === "-0" || tl === "0px" || tl === "baseline") continue;
+        if (tl === "first" || tl === "last") bs = tl;
+        else if (tl === "sub" || tl === "super" || !/^[a-z-]+$/i.test(tl) || /^(?:calc|min|max|clamp)\(/i.test(tl)) {
+          bsh = /^(?:calc|min|max|clamp)\(/i.test(tl) ? canonicalizeCalcToken(toks[i]) : tl;
+        } else {
+          ab = tl;
         }
-        out.push(tl);
       }
-      if (out.length === 0) return "baseline";
-      return out.join(" ");
+      const out = [bs, ab, bsh].filter(Boolean);
+      return out.length > 0 ? out.join(" ") : "baseline";
     }
     if (key === "offset-position" || key === "offset-anchor") {
       const sl = s.toLowerCase();

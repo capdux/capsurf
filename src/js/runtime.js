@@ -11975,18 +11975,19 @@
       }
       if (key === "vertical-align") {
         const toks = splitCssTokens(s);
-        const out = [];
-        let hasBs = false;
+        let bs = "", ab = "", bsh = "";
         for (let i = 0; i < toks.length; i++) {
           const tl = toks[i].toLowerCase();
-          if (tl === "0" || tl === "+0" || tl === "-0" || tl === "0px" || tl === "baseline") {
-            if (tl === "baseline") hasBs = true;
-            continue;
+          if (tl === "0" || tl === "+0" || tl === "-0" || tl === "0px" || tl === "baseline") continue;
+          if (tl === "first" || tl === "last") bs = tl;
+          else if (tl === "sub" || tl === "super" || !/^[a-z-]+$/i.test(tl) || /^(?:calc|min|max|clamp)\(/i.test(tl)) {
+            bsh = /^(?:calc|min|max|clamp)\(/i.test(tl) ? canonicalizeCalcToken(toks[i]) : tl;
+          } else {
+            ab = tl;
           }
-          out.push(tl);
         }
-        if (out.length === 0) return "baseline";
-        return out.join(" ");
+        const out = [bs, ab, bsh].filter(Boolean);
+        return out.length > 0 ? out.join(" ") : "baseline";
       }
       if (key === "offset-position" || key === "offset-anchor") {
         const sl = s.toLowerCase();
@@ -75215,12 +75216,19 @@
       const vaRaw = (computedMap.get("vertical-align") || "").trim();
       if (vaRaw) {
         const vaToks = (typeof globalThis.__capsurf_splitCssTokens === "function") ? globalThis.__capsurf_splitCssTokens(vaRaw) : vaRaw.split(/\s+/);
-        const vaOut = [];
+        let bs = "", ab = "", bsh = "";
         for (let i = 0; i < vaToks.length; i++) {
           const tl = vaToks[i].toLowerCase();
           if (tl === "0" || tl === "+0" || tl === "-0" || tl === "0px" || tl === "baseline") continue;
-          vaOut.push(tl);
+          if (tl === "first" || tl === "last") bs = tl;
+          else if (tl === "sub" || tl === "super") bsh = tl;
+          else if (/^[a-z-]+$/i.test(tl)) ab = tl;
+          else {
+            const ev = evalLinLenPctTok(vaToks[i]);
+            if (ev !== "0px") bsh = ev;
+          }
         }
+        const vaOut = [bs, ab, bsh].filter(Boolean);
         computedMap.set("vertical-align", vaOut.length > 0 ? vaOut.join(" ") : "baseline");
       }
       const isTopLayer = (element && element._isModalDialog) || (typeof element.matches === "function" && (() => { try { return element.matches(":popover-open"); } catch (_) { return false; } })());
@@ -77094,6 +77102,10 @@
             kebabProp === "grid-template-columns" || kebabProp === "grid-template-rows" ||
             kebabProp === "background-image" || kebabProp === "cursor" ||
             kebabProp === "text-combine-upright" ||
+            kebabProp === "white-space" || kebabProp === "white-space-collapse" ||
+            kebabProp === "text-wrap-mode" || kebabProp === "text-wrap-style" || kebabProp === "text-wrap" ||
+            kebabProp === "outline" || kebabProp === "outline-width" || kebabProp === "outline-style" || kebabProp === "outline-color" ||
+            kebabProp === "interactivity" ||
             kebabProp === "overflow-x" || kebabProp === "overflow-y" ||
             kebabProp === "line-height" || kebabProp === "visibility" ||
             kebabProp === "opacity") {
@@ -77343,7 +77355,7 @@
           const ow = computedMap.get("outline-width") || "0px";
           const os = computedMap.get("outline-style") || "none";
           const oc = computedMap.get("outline-color") || "rgb(0, 0, 0)";
-          return ow + " " + os + " " + oc;
+          return oc + " " + os + " " + ow;
         }
         if (name === "contain-intrinsic-size") {
           const w = computedMap.get("contain-intrinsic-width") || "none";

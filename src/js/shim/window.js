@@ -15534,12 +15534,19 @@ function installWindow(global) {
     const vaRaw = (computedMap.get("vertical-align") || "").trim();
     if (vaRaw) {
       const vaToks = (typeof globalThis.__capsurf_splitCssTokens === "function") ? globalThis.__capsurf_splitCssTokens(vaRaw) : vaRaw.split(/\s+/);
-      const vaOut = [];
+      let bs = "", ab = "", bsh = "";
       for (let i = 0; i < vaToks.length; i++) {
         const tl = vaToks[i].toLowerCase();
         if (tl === "0" || tl === "+0" || tl === "-0" || tl === "0px" || tl === "baseline") continue;
-        vaOut.push(tl);
+        if (tl === "first" || tl === "last") bs = tl;
+        else if (tl === "sub" || tl === "super") bsh = tl;
+        else if (/^[a-z-]+$/i.test(tl)) ab = tl;
+        else {
+          const ev = evalLinLenPctTok(vaToks[i]);
+          if (ev !== "0px") bsh = ev;
+        }
       }
+      const vaOut = [bs, ab, bsh].filter(Boolean);
       computedMap.set("vertical-align", vaOut.length > 0 ? vaOut.join(" ") : "baseline");
     }
     const isTopLayer = (element && element._isModalDialog) || (typeof element.matches === "function" && (() => { try { return element.matches(":popover-open"); } catch (_) { return false; } })());
@@ -17413,6 +17420,10 @@ function installWindow(global) {
           kebabProp === "grid-template-columns" || kebabProp === "grid-template-rows" ||
           kebabProp === "background-image" || kebabProp === "cursor" ||
           kebabProp === "text-combine-upright" ||
+          kebabProp === "white-space" || kebabProp === "white-space-collapse" ||
+          kebabProp === "text-wrap-mode" || kebabProp === "text-wrap-style" || kebabProp === "text-wrap" ||
+          kebabProp === "outline" || kebabProp === "outline-width" || kebabProp === "outline-style" || kebabProp === "outline-color" ||
+          kebabProp === "interactivity" ||
           kebabProp === "overflow-x" || kebabProp === "overflow-y" ||
           kebabProp === "line-height" || kebabProp === "visibility" ||
           kebabProp === "opacity") {
@@ -17662,7 +17673,7 @@ function installWindow(global) {
         const ow = computedMap.get("outline-width") || "0px";
         const os = computedMap.get("outline-style") || "none";
         const oc = computedMap.get("outline-color") || "rgb(0, 0, 0)";
-        return ow + " " + os + " " + oc;
+        return oc + " " + os + " " + ow;
       }
       if (name === "contain-intrinsic-size") {
         const w = computedMap.get("contain-intrinsic-width") || "none";
