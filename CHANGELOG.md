@@ -6232,3 +6232,7 @@
 ## [Phase 1291] css-ui 44/47 (754/772) + css-scrollbars MOLI 45/57
 - `src/js/dom_binding.cp`, `src/layout/taffy_driver.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `html` 视口 `clientWidth`/`clientHeight` 反映根滚动条缩减、`sb_h` 水平滚动条子盒高度收缩。
 - `test/stats.md`: 更新 `/css/css-ui/` (**44/47, 754/772**) 与 `/css/css-scrollbars/`。
+
+## [Phase 1292] #177 css-contain 69/69 (78/78) + css-fonts 114/121
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `font-size-adjust`/`font-synthesis*`/`font-variant-*`/`math-depth`/`math-style` 继承与初值、`font-stretch` -> `font-width` 映射、`oblique` 角度范围与 `font-family` 校验、`<font size>` 绕行。
+- `test/stats.md`: 晋升 `/css/css-contain/` (#177) 至 §0.1，更新 `/css/css-fonts/` (**114/121**)。

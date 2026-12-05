@@ -37,7 +37,7 @@
     "border-top-color", "border-top-left-radius", "border-top-radius", "border-top-right-radius", "border-top-style",
     "border-top-width", "border-bottom-radius", "border-left-radius", "border-right-radius",
     "border-block-start-radius", "border-block-end-radius", "border-inline-start-radius", "border-inline-end-radius", "border-width", "bottom", "box-decoration-break", "box-shadow", "box-shadow-blur", "box-shadow-color", "box-shadow-offset", "box-shadow-position", "box-shadow-spread",
-    "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape", "dynamic-range-limit",
+    "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape", "dynamic-range-limit", "math-depth", "math-style",
     "clear", "clip", "clip-path", "clip-rule", "color", "color-interpolation-filters", "color-scheme", "column-count", "column-fill",
     "column-gap", "column-height", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width",
     "column-span", "column-width", "column-wrap", "columns", "contain", "contain-intrinsic-block-size",
@@ -899,6 +899,11 @@
         styleVal = tl;
         idx++;
         if (tl === "oblique" && idx < toks.length && /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|rad|grad|turn)$/i.test(toks[idx])) {
+          const am = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(deg|rad|grad|turn)$/i.exec(toks[idx]);
+          if (!am) return null;
+          const av = Number(am[1]), au = am[2].toLowerCase();
+          const adeg = au === "deg" ? av : (au === "turn" ? av * 360 : (au === "grad" ? av * 0.9 : av * 180 / Math.PI));
+          if (adeg < -90 || adeg > 90) return null;
           styleVal += " " + toks[idx].toLowerCase();
           idx++;
         }
@@ -941,6 +946,15 @@
     if (idx >= toks.length) return null;
     for (let j = idx; j < toks.length; j++) {
       if (toks[j] === "/") return null;
+    }
+    const famStr = toks.slice(idx).join(" ");
+    const famParts = famStr.split(",");
+    for (let fp = 0; fp < famParts.length; fp++) {
+      const item = famParts[fp].trim();
+      if (!item) return null;
+      if ((item.startsWith('"') && item.endsWith('"')) || (item.startsWith("'") && item.endsWith("'"))) continue;
+      const ft0 = item.split(/\s+/)[0].toLowerCase();
+      if (/^\d/.test(ft0) || ft0 === "initial" || ft0 === "inherit" || ft0 === "unset" || ft0 === "revert" || ft0 === "default") return null;
     }
     const out = [];
     if (styleVal) out.push(styleVal);
@@ -3562,6 +3576,15 @@
         return deg >= -90 && deg <= 90;
       }
       return false;
+    }
+    if (prop === "math-style") {
+      return vLower === "normal" || vLower === "compact";
+    }
+    if (prop === "math-depth") {
+      if (vLower === "auto-add") return true;
+      if (/^[+-]?\d+$/.test(vLower)) return true;
+      const am = /^add\(\s*([+-]?\d+)\s*\)$/i.exec(vLower);
+      return !!am;
     }
     if (prop === "font-stretch" || prop === "font-width") {
       if (/^(?:calc|min|max|clamp)\(/i.test(vLower)) {
@@ -9089,7 +9112,15 @@
         const fl = ft[fi].toLowerCase();
         if (fl === "italic" || fl === "oblique") {
           fSt = fl; fi++;
-          if (fl === "oblique" && fi < ft.length && /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|rad|grad|turn)$/i.test(ft[fi])) { fSt += " " + ft[fi]; fi++; }
+          if (fl === "oblique" && fi < ft.length && /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|rad|grad|turn)$/i.test(ft[fi])) {
+            const am = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(deg|rad|grad|turn)$/i.exec(ft[fi]);
+            if (!am) return null;
+            const av = Number(am[1]), au = am[2].toLowerCase();
+            const adeg = au === "deg" ? av : (au === "turn" ? av * 360 : (au === "grad" ? av * 0.9 : av * 180 / Math.PI));
+            if (adeg < -90 || adeg > 90) return null;
+            fSt += " " + ft[fi];
+            fi++;
+          }
           continue;
         }
         if (fl === "small-caps") { fVar = "small-caps"; fi++; continue; }
@@ -14795,12 +14826,19 @@
     "letter-spacing", "line-height", "text-align", "text-indent", "text-transform", "visibility",
     "white-space", "word-spacing", "border-spacing", "border-collapse", "caption-side", "cursor",
     "empty-cells", "list-style", "list-style-image", "list-style-position", "list-style-type",
-    "orphans", "quotes", "widows", "text-size-adjust", "dynamic-range-limit"
+    "orphans", "quotes", "widows", "text-size-adjust", "dynamic-range-limit",
+    "font-size-adjust", "font-synthesis", "font-synthesis-weight", "font-synthesis-style",
+    "font-synthesis-small-caps", "font-synthesis-position",
+    "font-variant-alternates", "font-variant-caps", "font-variant-east-asian",
+    "font-variant-ligatures", "font-variant-numeric",
+    "math-depth", "math-style"
   ]);
   const _STD_INITIAL_VALUES = {
     "display": "inline",
     "text-size-adjust": "auto",
     "dynamic-range-limit": "no-limit",
+    "math-depth": "0",
+    "math-style": "normal",
     "border-spacing": "0px",
     "text-indent": "0px",
     "margin": "0px",

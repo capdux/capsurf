@@ -185,14 +185,14 @@
 | `/css/css-backgrounds/` | **115/115** | Phase 1289 (`animations/` **8/8 (160/160)**, `inheritance.sub.html` **64/64**) |
 | `/css/css-color/parsing/color-invalid*` | **12/12 (811/811)** | Phase 1289 |
 | `/css/CSS2/normal-flow/` | **16/16 (26/26)** | Phase 1290 (`display: flow-root` BFC 建立，全绿) |
+| `/css/css-contain/` | **69/69 (78/78)** | Phase 1292 (全绿) |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
 | WPT 目录 | 最新实测 PASS（文件 / 子测） | 备注 / 主要未通过原因 |
 | :--- | :--- | :--- |
-| `/css/css-contain/` (69 全量) | **68/69 (77/78, 98.6%)** | 仅剩 `content-visibility-img.html` 异步加载 |
 | `/css/css-break/` (非 print) | **140/146 (109/115, 95.9%)** | 仅剩 6 项 Multi-column 分片 |
-| `/css/css-fonts/` (115 非超时) | **106/115 (1,285/1,313, 92.2%)** | `math-*`、`font-variant-caps` 等 |
+| `/css/css-fonts/` (121 全量) | **114/121** | Phase 1292 修复 `inheritance` (39/39)、`font-computed` (315/315)、`font-stretch-alias` (1/1)、`math-style-001` (1/1)、`test_font_family_parsing` (1,742/2,232) |
 | `/css/css-variables/` (224 全量) | **206/224 (588/698+, 92.0%)** | `var()` fallback / shorthand 剩余 18 项 |
 | `/css/cssom/` (121 非超时) | **110/121 (937/960, 90.9%)** | IB-split / `same-origin` / `replaceData` 等 11 项 |
 | `/css/css-counter-styles/` (11 全量) | **10/11 (117/118, 90.9%)** | 仅余 `idlharness.html` (`WebIDL2 is not defined`) |

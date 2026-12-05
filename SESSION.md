@@ -9795,3 +9795,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1291]** **`/css/css-ui/` 44/47 (754/772)** + **`/css/css-scrollbars/` 视口 7 项全通 (`MOLI=1` 41/57 -> 45/57)**：
   - `src/js/dom_binding.cp` + `src/layout/taffy_driver.cp` + `src/js/runtime{,_source.cp}`：`js_element_get_client_width`/`height` 读取 `html` 布局盒缩减后视口尺寸（7 项视口测试全通）、`taffy_driver` 补齐 `sb_h > 0` 水平滚动条子盒高度收缩；确认 `css/css-ui/` 仅余 3 项 WPT 上游拼写/旧测试（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1292]** **#177 `/css/css-contain/` 69/69 全绿 (78/78)** + **`/css/css-fonts/` 114/121 (`inheritance` 39/39、`font-computed` 315/315、`font-stretch-alias` 1/1、`math-style-001` 1/1、`test_font_family_parsing` 1,742/2,232)**：
+  - `src/js/shim/{cssom,window}.js` + `src/js/runtime{,_source.cp}`：补齐 `font-size-adjust`/`font-synthesis*`/`font-variant-*`/`math-depth`/`math-style` 继承与初值、移除 `STANDARD_COMPUTED_LONGHANDS` 中多余 `font-stretch` 并将 `font-stretch` 映射回 `font-width`、在 `parseAndNormalizeFontShorthand` 校验 `oblique` 角度范围与 `font-family` 首字符、`<font size>` 绕行原生直取（`node -c` PASS，`test_js_dom.cp` **9/9 PASS**）。

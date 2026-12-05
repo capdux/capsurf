@@ -11984,6 +11984,10 @@ function installWindow(global) {
     "ruby-align", "ruby-position", "ruby-merge", "ruby-overhang",
     "list-style-image", "list-style-position", "list-style-type",
     "font-feature-settings", "font-kerning", "font-stretch", "font-width", "font-variant",
+    "font-variant-alternates", "font-variant-caps", "font-variant-east-asian",
+    "font-variant-ligatures", "font-variant-numeric",
+    "font-size-adjust", "font-synthesis", "font-synthesis-weight", "font-synthesis-style",
+    "font-synthesis-small-caps", "font-synthesis-position", "math-depth", "math-style",
     "font-language-override", "font-optical-sizing", "font-palette", "font-variant-emoji", "font-variant-position", "font-variation-settings",
     "hanging-punctuation", "hyphens", "line-break", "overflow-wrap", "tab-size",
     "text-align-all", "text-align-last", "text-fit", "text-indent", "text-justify",
@@ -15925,6 +15929,26 @@ function installWindow(global) {
         }
       }
     }
+    if (computedMap.has("math-depth")) {
+      const mdRaw = String(computedMap.get("math-depth") || "0").trim().toLowerCase();
+      if (mdRaw === "auto-add" || mdRaw.startsWith("add(")) {
+        let pDepth = 0;
+        const pEl = element && (element.parentElement || (element.parentNode && element.parentNode.nodeType === 1 ? element.parentNode : null));
+        if (pEl) {
+          const pd = parseInt(String(getComputedStyle(pEl).getPropertyValue("math-depth") || "0").trim(), 10);
+          if (Number.isFinite(pd)) pDepth = pd;
+        }
+        if (mdRaw === "auto-add") {
+          const pMs = pEl ? String(getComputedStyle(pEl).getPropertyValue("math-style") || "normal").trim().toLowerCase() : "normal";
+          computedMap.set("math-depth", String(pDepth + (pMs === "compact" ? 0 : 1)));
+        } else {
+          const am = /^add\(\s*([+-]?\d+)\s*\)$/.exec(mdRaw);
+          computedMap.set("math-depth", am ? String(pDepth + parseInt(am[1], 10)) : String(pDepth));
+        }
+      } else if (/^[+-]?\d+$/.test(mdRaw)) {
+        computedMap.set("math-depth", String(parseInt(mdRaw, 10)));
+      }
+    }
     if (computedMap.has("dynamic-range-limit")) {
       const drlRaw = String(computedMap.get("dynamic-range-limit") || "").trim();
       const evalDrlMix = (str) => {
@@ -17539,7 +17563,9 @@ function installWindow(global) {
       ["nav-up", "auto"],
       ["margin-trim", "none"],
       ["font-size-adjust", "none"],
-      ["font-synthesis", "weight style small-caps"],
+      ["font-synthesis", "weight style small-caps position"],
+      ["math-depth", "0"],
+      ["math-style", "normal"],
       ["font-synthesis-weight", "auto"],
       ["font-synthesis-style", "auto"],
       ["font-synthesis-small-caps", "auto"],
@@ -19229,7 +19255,12 @@ function installWindow(global) {
         computedMap.set("font-variation-settings", sorted.map((e) => '"' + e[0] + '" ' + e[1]).join(", "));
       }
     }
-    const fWidthRaw = (computedMap.get("font-width") || computedMap.get("font-stretch") || "100%").trim();
+    const fStretchRaw = (computedMap.get("font-stretch") || "").trim();
+    let fWidthRaw = (computedMap.get("font-width") || "100%").trim();
+    if (fStretchRaw && fStretchRaw.toLowerCase() !== "normal" && fWidthRaw === "100%") {
+      fWidthRaw = fStretchRaw;
+      computedMap.set("font-width", fStretchRaw);
+    }
     const FW_KW = {
       "ultra-condensed": "50%", "extra-condensed": "62.5%", "condensed": "75%", "semi-condensed": "87.5%",
       "normal": "100%", "semi-expanded": "112.5%", "expanded": "125%", "extra-expanded": "150%", "ultra-expanded": "200%"
@@ -19320,7 +19351,7 @@ function installWindow(global) {
     "view-transition-class", "view-transition-group", "view-transition-name",
     "visibility", "white-space", "white-space-collapse", "widows", "width", "will-change", "word-break", "word-space-transform", "word-spacing", "word-wrap",
     "writing-mode", "z-index", "zoom", "scroll-initial-target",
-    "accent-color", "font-stretch", "offset-anchor", "offset-distance", "offset-path", "offset-position", "offset-rotate",
+    "accent-color", "math-depth", "math-style", "offset-anchor", "offset-distance", "offset-path", "offset-position", "offset-rotate",
     "text-size-adjust", "text-box-trim",
     "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule",
     "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width",
@@ -19547,6 +19578,10 @@ function installWindow(global) {
                   ((typeof element.__nid === "number" && element.__nid > 0) ? element.__nid : 0);
       if (nid <= 0) return null;
       if (typeof globalThis === "undefined" || typeof globalThis.__capsurf_get_computed_prop !== "function") return null;
+      if (propName === "math-depth" || propName === "math-style") return null;
+      if (propName === "font-size" && String(element.tagName || "").toLowerCase() === "font" && element.hasAttribute && element.hasAttribute("size")) {
+        return null;
+      }
       if (propName === "width" || propName === "height") {
         let anc = element.parentElement || element.parentNode;
         while (anc && anc.nodeType === 1) {
