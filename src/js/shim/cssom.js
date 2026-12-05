@@ -17794,12 +17794,16 @@
         k === "grid-row" || k === "grid-column" || k === "grid-area") return val;
     if (MULTI_COLOR_PROPS.has(k)) {
       if (k === "caret-color" && val.trim().toLowerCase() === "auto") return "auto";
-      return splitCssTokens(val).map((t) => {
+      const arr = splitCssTokens(val).map((t) => {
         const tl = t.trim().toLowerCase();
         if (tl === "currentcolor" || (k === "caret-color" && tl === "auto")) return curColor || "rgb(0, 0, 0)";
         if (/\bfrom\s+/i.test(t)) return resolveRelativeColor(t, curColor || "rgb(0, 0, 0)");
         return normalizeCssColor(t);
-      }).join(" ");
+      });
+      if ((k === "border-block-color" || k === "border-inline-color") && arr.length === 2 && arr[0] === arr[1]) {
+        return arr[0];
+      }
+      return arr.join(" ");
     }
     let resolvedVal = val;
     if (/\bcurrentcolor\b/i.test(resolvedVal)) {

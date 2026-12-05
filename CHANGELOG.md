@@ -5868,3 +5868,7 @@
 ## [Phase 1200] box/parsing (#78), aspect-ratio/parsing (#79), content-visibility/parsing (#80) 100% + zoom/parsing 摸底
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `float`/`clear` `inline-start`/`end`、`padding-*` `%` 与 `@keyframes` 转义解码。
 - `test/stats.md`: 晋级 `/css/css-box/parsing/` (**29/29, #78**) 及新增 `/css/css-sizing/aspect-ratio/parsing/` (**3/3, #79**)、`/css/css-contain/content-visibility/parsing/` (**3/3, #80**) 至 §0.1 全绿，登记 `/css/css-viewport/zoom/parsing/` (**0/3**)。
+
+## [Phase 1201] logical/parsing (#81), contain-intrinsic-size (#82), text-shadow (#83) 100% + selectors/parsing +15
+- `src/js/shim/{window,cssom,selector}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `border-{block,inline}-color` 绕行与同色折叠、`::part()` 转义空格保留。
+- `test/stats.md`: 晋级 `/css/css-logical/parsing/` (**54/54, #81**) 及新增 `/css/css-sizing/contain-intrinsic-size/parsing/` (**3/3, #82**)、`/css/css-text-decor/text-shadow/parsing/` (**3/3, #83**) 至 §0.1 全绿，更新 `/css/selectors/parsing/` (**17/22, 367/404**)，登记 `/css/css-scroll-snap/scroll-initial-target/parsing/` (**2/3**)。

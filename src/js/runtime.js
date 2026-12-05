@@ -23154,12 +23154,16 @@
           k === "grid-row" || k === "grid-column" || k === "grid-area") return val;
       if (MULTI_COLOR_PROPS.has(k)) {
         if (k === "caret-color" && val.trim().toLowerCase() === "auto") return "auto";
-        return splitCssTokens(val).map((t) => {
+        const arr = splitCssTokens(val).map((t) => {
           const tl = t.trim().toLowerCase();
           if (tl === "currentcolor" || (k === "caret-color" && tl === "auto")) return curColor || "rgb(0, 0, 0)";
           if (/\bfrom\s+/i.test(t)) return resolveRelativeColor(t, curColor || "rgb(0, 0, 0)");
           return normalizeCssColor(t);
-        }).join(" ");
+        });
+        if ((k === "border-block-color" || k === "border-inline-color") && arr.length === 2 && arr[0] === arr[1]) {
+          return arr[0];
+        }
+        return arr.join(" ");
       }
       let resolvedVal = val;
       if (/\bcurrentcolor\b/i.test(resolvedVal)) {
@@ -27202,7 +27206,7 @@
       if (/\s/.test(s[i])) {
         while (i < s.length && /\s/.test(s[i])) i++;
         if (i < s.length && s[i] !== ">" && s[i] !== "+" && s[i] !== "~" && !prevWasCombinator && !atStart) {
-          if (seenTerminalPseudoEl && s[i] !== ":") return null;
+          if ((seenTerminalPseudoEl || seenPart) && s[i] !== ":") return null;
           out += " ";
           prevWasCombinator = true;
         }
@@ -27210,7 +27214,7 @@
       }
       // Combinator > + ~
       if (s[i] === ">" || s[i] === "+" || s[i] === "~") {
-        if (seenTerminalPseudoEl && s[i] !== ":") return null;
+        if ((seenTerminalPseudoEl || seenPart) && s[i] !== ":") return null;
         const comb = s[i++];
         while (i < s.length && /\s/.test(s[i])) i++;
         if (i >= s.length || s[i] === ">" || s[i] === "+" || s[i] === "~") return null;
@@ -27224,7 +27228,7 @@
         atStart = false;
         continue;
       }
-      if (seenTerminalPseudoEl && s[i] !== ":") return null;
+      if ((seenTerminalPseudoEl || seenPart) && s[i] !== ":") return null;
       const atSimpleStart = (atStart || prevWasCombinator);
       atStart = false;
       prevWasCombinator = false;
@@ -27361,7 +27365,7 @@
         }
         if (j < s.length && s[j] === "(") {
           if (pName === "::view-transition" || pName === ":current") return null;
-          if (!REQUIRED_FUNC_PSEUDOS.has(pName) && pName !== ":host" && pName !== ":host-context" && pName !== "::highlight" && pName !== "::cue") {
+          if (!REQUIRED_FUNC_PSEUDOS.has(pName) && pName !== ":host" && pName !== ":host-context" && pName !== ":has-slotted" && pName !== ":heading" && pName !== "::highlight" && pName !== "::cue") {
             return null;
           }
           let k = j + 1, dp = 1, q = "";
@@ -27403,6 +27407,11 @@
               }
             }
             if (!pOut) return null;
+            const partNames = pOut.split(" ");
+            for (let pni = 0; pni < partNames.length; pni++) {
+              const pn = partNames[pni];
+              if (!pn || consumeSelectorIdent(pn, 0) !== pn.length) return null;
+            }
             out += "::part(" + pOut + ")";
             seenPart = true;
             i = k;
@@ -27414,14 +27423,14 @@
             out += "::slotted(" + sub + ")";
             seenTerminalPseudoEl = true;
             lastPseudoEl = "::slotted";
-          } else if (pName === ":host" || pName === ":host-context") {
+          } else if (pName === ":host" || pName === ":host-context" || pName === ":has-slotted") {
+            if (!inner) return null;
             const sub = canonicalizeComplexSelector(inner, false, true, false, nsOpts);
             if (sub === null || /[\s>+~]/.test(sub.replace(/\[[^\]]*\]/g, ""))) return null;
             out += pName + "(" + sub + ")";
           } else if (pName === ":is" || pName === ":where") {
-            if (!inner) {
-              out += pName + "()";
-            } else {
+            if (!inner) return null;
+            {
               const items = splitTopLevelSelectorList(inner);
               if (!items) return null;
               const kept = [];
@@ -27481,6 +27490,30 @@
               anbStr += " of " + sub;
             }
             out += pName + "(" + anbStr + ")";
+          } else if (pName === ":heading") {
+            if (!inner) return null;
+            const hItems = splitTopLevelSelectorList(inner);
+            if (!hItems || hItems.length === 0) return null;
+            const hOut = [];
+            for (let hi = 0; hi < hItems.length; hi++) {
+              const hTok = hItems[hi].trim().toLowerCase();
+              if (!hTok) return null;
+              let A = 0, B = 0, ok = true;
+              if (hTok === "odd") { A = 2; B = 1; }
+              else if (hTok === "even") { A = 2; B = 0; }
+              else if (/^[+-]?\d+$/.test(hTok)) { A = 0; B = parseInt(hTok, 10); }
+              else {
+                const am = /^([+-]?\d*)n(?:\s*([+-])\s*(\d+))?$/.exec(hTok);
+                if (!am) ok = false;
+                else {
+                  A = am[1] === "" || am[1] === "+" ? 1 : (am[1] === "-" ? -1 : parseInt(am[1], 10));
+                  B = am[2] ? parseInt(am[2] + am[3], 10) : 0;
+                }
+              }
+              if (!ok) return null;
+              hOut.push(A === 0 ? String(B) : ((A === 1 ? "n" : (A === -1 ? "-n" : A + "n")) + (B === 0 ? "" : (B > 0 ? "+" + B : String(B)))));
+            }
+            out += ":heading(" + hOut.join(", ") + ")";
           } else if (pName === "::scroll-button") {
             const sbArg = inner.toLowerCase();
             const SB_ARGS = new Set(["*", "up", "down", "left", "right", "block-start", "block-end", "inline-start", "inline-end"]);
@@ -77414,6 +77447,7 @@
             kebabProp === "outline" || kebabProp === "outline-width" || kebabProp === "outline-style" || kebabProp === "outline-color" ||
             kebabProp === "interactivity" ||
             kebabProp === "overflow-x" || kebabProp === "overflow-y" ||
+            kebabProp === "border-block-color" || kebabProp === "border-inline-color" ||
             kebabProp === "line-height" || kebabProp === "visibility" ||
             kebabProp === "opacity") {
           return null;

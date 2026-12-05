@@ -89,6 +89,9 @@
 | `/css/css-box/parsing/` | **29/29 (255/255)** | Phase 1200 |
 | `/css/css-sizing/aspect-ratio/parsing/` | **3/3 (38/38)** | Phase 1200 |
 | `/css/css-contain/content-visibility/parsing/` | **3/3 (11/11)** | Phase 1200 |
+| `/css/css-logical/parsing/` | **54/54 (517/517)** | Phase 1201 |
+| `/css/css-sizing/contain-intrinsic-size/parsing/` | **3/3 (88/88)** | Phase 1201 |
+| `/css/css-text-decor/text-shadow/parsing/` | **3/3 (25/25)** | Phase 1201 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -191,12 +194,12 @@
 | `/css/css-ui/parsing/` (39 全量) | **35/39 (334/358, 89.7%)** | Phase 1191 摸底；仅余 `outline: invert`/`cursor` 渐变角度/`interactivity` 过渡/`outline-color: auto` 4 项 |
 | `/css/css-fonts/parsing/` (84 全量) | **81/84 (1,389/1,481, 96.4%)** | Phase 1199 展开 `menu` 系统字体简写与删除 `font-stretch` 索引暴露（+1 子测）；仅余 `font-computed`、`font-size-computed`、`font-stretch-alias` 3 项 |
 | `/css/css-gaps/parsing/` (50 全量) | **16/50 (425/1,750, 32.0%)** | Phase 1193 摸底；`repeat(...)`/多值 `column-rule-*` 与 `rule-color`/`rule-width` 简写 |
-| `/css/selectors/parsing/` (22 全量) | **17/22 (352/404, 77.3%)** | Phase 1194 摸底；`:has(:is(:has(*)))`、`:has-slotted`、`:heading`、`:host(:is(...))`、`::part()` |
+| `/css/selectors/parsing/` (22 全量) | **17/22 (367/404, 77.3%)** | Phase 1201 修复 `::part()` 转义尾随空格（+15 子测）；余 `:has(:is(:has(*)))`、`:has-slotted`、`:heading`、`:host(:is(...))` |
 | `/css/css-rhythm/parsing/` (15 全量) | **5/15 (55/155, 33.3%)** | Phase 1194 摸底；`block-step*` 解析与计算样式未接入 |
 | `/css/css-display/parsing/` (5 全量) | **4/5 (287/291, 80.0%)** | Phase 1197 修复 `display` `tryNativeComputedProp` 绕行（+1 文件 / +66 子测，`tentative` 全绿）；仅余 `inline-table` 块化映射 |
 | `/css/css-animations/parsing/` (42 全量) | **39/42 (517/575, 92.9%)** | Phase 1198 修复 `keyframe-selectors` `_isValidCalcSyntax`、`animation-range` 简写全链路与 `@keyframes` 空块（+2 文件 / +42 子测） |
 | `/css/css-navigation/tentative/parsing/` (9 全量) | **1/9 (37/71, 11.1%)** | Phase 1199 摸底；`@location`/`@navigation` 序列化与 `:link-to()` |
-| `/css/css-logical/parsing/` (54 全量) | **52/54 (515/517, 96.3%)** | Phase 1199 摸底；仅余 `border-{block,inline}-color` `'currentcolor lime'` 2 项 |
+| `/css/css-scroll-snap/scroll-initial-target/parsing/` (3 全量) | **2/3 (7/9, 66.7%)** | Phase 1201 摸底；仅余 `scroll-initial-target` 计算样式支持 |
 | `/css/css-viewport/zoom/parsing/` (3 全量) | **0/3 (7/40, 0.0%)** | Phase 1200 摸底；`zoom` 解析与计算样式未接入 |
 | `/css/css-grid/grid-lanes/tentative/parsing/` (16 全量) | **10/16 (90/206, 62.5%)** | Phase 1197 摸底；`grid-lanes` 简写、`grid-lanes-direction` 序与 `subgrid` |
 | `/css/css-inline/text-box-trim/parsing/` (11 全量) | **4/11 (93/209, 36.4%)** | Phase 1197 摸底；`text-box` 简写、`text-box-edge` 与 `text-box-trim` |

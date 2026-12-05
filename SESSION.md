@@ -9466,3 +9466,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1200]** `/css/css-box/parsing/` **29/29 (255/255, 100%, 第 78 个全绿目录)** + 3 个新池摸底（含第 79、80 个全绿目录）：
   - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`float`/`clear` `inline-start`/`end` 与行内元素 `padding-*` `%` 绕行及包含块百分比求值、以及 `@keyframes` 十六进制转义解码（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增：`/css/css-sizing/aspect-ratio/parsing/`（3 全量）**3/3 (38/38, 100%, 第 79 个全绿目录)**、`/css/css-contain/content-visibility/parsing/`（3 全量）**3/3 (11/11, 100%, 第 80 个全绿目录)**、`/css/css-viewport/zoom/parsing/`（3 全量）**0/3 (7/40)**。
+
+- **[2026-12-05 Phase 1201]** `/css/css-logical/parsing/` **54/54 (517/517, 100%, 第 81 个全绿目录)** + `/css/selectors/parsing/` **17/22 (+15 子测至 367/404)** + 3 个新池摸底（含第 82、83 个全绿目录）：
+  - `src/js/shim/{window,cssom,selector}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`border-{block,inline}-color` `tryNativeComputedProp` 绕行与同色折叠、以及 `::part()` 转义尾随空格保留（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增：`/css/css-sizing/contain-intrinsic-size/parsing/`（3 全量）**3/3 (88/88, 100%, 第 82 个全绿目录)**、`/css/css-text-decor/text-shadow/parsing/`（3 全量）**3/3 (25/25, 100%, 第 83 个全绿目录)**、`/css/css-scroll-snap/scroll-initial-target/parsing/`（3 全量）**2/3 (7/9)**。
