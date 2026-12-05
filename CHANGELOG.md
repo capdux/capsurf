@@ -5788,3 +5788,7 @@
 ## [Phase 1180] css-properties-values-api 97/124 (1,198/1,372, register-property-syntax-parsing 100%) + scroll-snap/content 摸底
 - `src/js/shim/{animations,window,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `text-size-adjust` 非负裁剪、`ch` 单位 `fontSizePx * 0.5`、`<length>` 禁 `%` 及 `<bad-url-token>` 校验。
 - `test/stats.md`: 同步 `/css/css-properties-values-api/` (**97/124, 1,198/1,372**)，登记 `/css/css-scroll-snap/` (**47/150**)、`/css/css-content/` (**24/81**)。
+
+## [Phase 1181] css-properties-values-api 97/124 (1,217/1,372, +19 子测) + images/gaps/grid-definition 摸底
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `font-weight` `atan2`/`progress` 校验与父字号求值、`canonicalizeRegisteredPropVal` `lhPxOpt` 与 `#`/`+`/`|` 支持。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` (**97/124, 1,217/1,372**)，登记 `/css/css-images/` (**74/150**)、`/css/css-gaps/` (**36/150**)、`/css/css-grid/grid-definition/` (**24/76**)。

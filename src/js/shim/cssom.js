@@ -2422,7 +2422,7 @@
     if (prop === "font-weight") {
       if (hasInvalidCalcUnitMix(vLower) || /\b(?:sign|abs)\([^)]*%/i.test(vLower)) return false;
       if (/^(?:calc|min|max|clamp)\(/i.test(vLower)) {
-        const noSign = vLower.replace(/\bsign\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
+        const noSign = vLower.replace(/\b(?:sign|atan2|progress|media-progress|container-progress)\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
         if (/(?:\d|\.)(?:%|(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b)/i.test(noSign)) return false;
       }
       if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_font_weight === "function") {
@@ -2433,7 +2433,7 @@
       const t = toks[0];
       if (t === "normal" || t === "bold" || t === "bolder" || t === "lighter") return true;
       if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) {
-        const noSign = t.replace(/\bsign\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
+        const noSign = t.replace(/\b(?:sign|atan2|progress|media-progress|container-progress)\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
         if (/^(?:calc|min|max|clamp)\(/i.test(noSign) && /(?:\d|\.)(?:%|(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b)/i.test(noSign)) return false;
         return true;
       }
@@ -3488,7 +3488,7 @@
         if (/^(?:var|env)\(/i.test(t)) return true;
         if (/^(?:calc|min|max|clamp)\(/i.test(t)) {
           if (!isValidCalcSyntax(t)) return false;
-          const noSign = t.replace(/\bsign\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
+          const noSign = t.replace(/\b(?:sign|atan2|progress|media-progress|container-progress)\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
           return /(?:deg|rad|grad|turn)\b/i.test(noSign) && !/(?:\d|\.)(?:%|(?:px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc|s|ms)\b)/i.test(noSign);
         }
         const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(t);
@@ -3502,7 +3502,7 @@
     if (prop === "font-stretch" || prop === "font-width") {
       if (/^(?:calc|min|max|clamp)\(/i.test(vLower)) {
         if (!isValidCalcSyntax(vLower)) return false;
-        const noSign = vLower.replace(/\bsign\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
+        const noSign = vLower.replace(/\b(?:sign|atan2|progress|media-progress|container-progress)\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
         if (/(?:\d|\.)(?:px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b/i.test(noSign)) return false;
         if (!/%/.test(noSign)) return false;
         return !hasInvalidCalcUnitMix(vLower);

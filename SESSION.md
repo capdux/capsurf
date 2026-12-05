@@ -9386,3 +9386,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1180]** `/css/css-properties-values-api/` **97/124 (1,198/1,372 子测, +1/+9)** + 2 个新池摸底：
   - `src/js/shim/{animations,window,cssom}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补齐 `text-size-adjust` 非负裁剪、`ch` 单位回退 `fontSizePx * 0.5`、`<length>` `calc()` 禁 `%` 及 `isValidDeclarationValue` `<bad-url-token>` 校验（`test_js_dom.cp` **9/9 PASS**）；`register-property-syntax-parsing` 100% 全绿。
   - 摸底新增：`/css/css-scroll-snap/`（前 150）**47/150 (502/715, 31.3%)**、`/css/css-content/`（81 全量）**24/81 (248/316, 29.6%)**。
+
+- **[2026-12-05 Phase 1181]** `/css/css-properties-values-api/` **97/124 (1,217/1,372 子测, +19 子测)** + 3 个新池摸底：
+  - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `font-weight` `atan2`/`progress` 校验与父 `font-size` 求值、`canonicalizeRegisteredPropVal` 传入 `lhPxOpt` 并支持 `#`/`+`/`|` 列表与分支规范化（`test_js_dom.cp` **9/9 PASS**）；`registered-property-computation` `<length>`/`lh`/`#`/`+` 全绿（+19 子测）。
+  - 摸底新增：`/css/css-images/`（前 150）**74/150 (299/561, 49.3%)**、`/css/css-gaps/`（前 150）**36/150 (90/661, 24.0%)**、`/css/css-grid/grid-definition/`（76 全量）**24/76 (604/1,314, 31.6%)**。

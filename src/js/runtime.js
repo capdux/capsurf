@@ -7782,7 +7782,7 @@
       if (prop === "font-weight") {
         if (hasInvalidCalcUnitMix(vLower) || /\b(?:sign|abs)\([^)]*%/i.test(vLower)) return false;
         if (/^(?:calc|min|max|clamp)\(/i.test(vLower)) {
-          const noSign = vLower.replace(/\bsign\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
+          const noSign = vLower.replace(/\b(?:sign|atan2|progress|media-progress|container-progress)\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
           if (/(?:\d|\.)(?:%|(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b)/i.test(noSign)) return false;
         }
         if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_font_weight === "function") {
@@ -7793,7 +7793,7 @@
         const t = toks[0];
         if (t === "normal" || t === "bold" || t === "bolder" || t === "lighter") return true;
         if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) {
-          const noSign = t.replace(/\bsign\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
+          const noSign = t.replace(/\b(?:sign|atan2|progress|media-progress|container-progress)\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
           if (/^(?:calc|min|max|clamp)\(/i.test(noSign) && /(?:\d|\.)(?:%|(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b)/i.test(noSign)) return false;
           return true;
         }
@@ -8848,7 +8848,7 @@
           if (/^(?:var|env)\(/i.test(t)) return true;
           if (/^(?:calc|min|max|clamp)\(/i.test(t)) {
             if (!isValidCalcSyntax(t)) return false;
-            const noSign = t.replace(/\bsign\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
+            const noSign = t.replace(/\b(?:sign|atan2|progress|media-progress|container-progress)\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
             return /(?:deg|rad|grad|turn)\b/i.test(noSign) && !/(?:\d|\.)(?:%|(?:px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc|s|ms)\b)/i.test(noSign);
           }
           const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(t);
@@ -8862,7 +8862,7 @@
       if (prop === "font-stretch" || prop === "font-width") {
         if (/^(?:calc|min|max|clamp)\(/i.test(vLower)) {
           if (!isValidCalcSyntax(vLower)) return false;
-          const noSign = vLower.replace(/\bsign\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
+          const noSign = vLower.replace(/\b(?:sign|atan2|progress|media-progress|container-progress)\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
           if (/(?:\d|\.)(?:px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b/i.test(noSign)) return false;
           if (!/%/.test(noSign)) return false;
           return !hasInvalidCalcUnitMix(vLower);
@@ -70221,7 +70221,7 @@
       resolveVarsInMap(computedMap);
       delete computedMap._inheritedSnap;
 
-      function canonicalizeRegisteredPropVal(synRaw, rawVal, fsPx, elOpt) {
+      function canonicalizeRegisteredPropVal(synRaw, rawVal, fsPx, elOpt, lhPxOpt) {
         const prevCanonEl = _activeComputedEl;
         if (elOpt !== undefined) _activeComputedEl = elOpt;
         try {
@@ -70229,23 +70229,49 @@
         if (syn === "*" && String(rawVal) === " ") return " ";
         const val = String(rawVal == null ? "" : rawVal).trim();
         if (!val || syn === "*") return val;
+        if (syn.includes("|")) {
+          const branches = syn.split("|").map((x) => x.trim()).filter(Boolean);
+          for (let bi = 0; bi < branches.length; bi++) {
+            if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isValidRegisteredPropertyValue === "function" &&
+                globalThis.__capsurf_isValidRegisteredPropertyValue(branches[bi], val, false)) {
+              return canonicalizeRegisteredPropVal(branches[bi], val, fsPx, undefined, lhPxOpt);
+            }
+          }
+          return val;
+        }
+        if (syn.endsWith("#")) {
+          const baseSyn = syn.slice(0, -1).trim();
+          const items = splitTopLevelCommas(val);
+          if (items.length > 0) {
+            return items.map((it) => canonicalizeRegisteredPropVal(baseSyn, it.trim(), fsPx, undefined, lhPxOpt)).join(", ");
+          }
+        }
+        if (syn.endsWith("+") && !/^<string>\+$/i.test(syn)) {
+          const baseSyn = syn.slice(0, -1).trim();
+          if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_splitCssTokens === "function") {
+            const toks = globalThis.__capsurf_splitCssTokens(val);
+            if (toks.length > 0) {
+              return toks.map((tk) => canonicalizeRegisteredPropVal(baseSyn, tk, fsPx, undefined, lhPxOpt)).join(" ");
+            }
+          }
+        }
         if (syn === "<length>") {
-          const px = evalCssLengthExpr(val, 0, fsPx);
+          const px = evalCssLengthExpr(val, 0, fsPx, lhPxOpt);
           if (px !== null && isFinite(px)) return String(Number(px.toFixed(6))) + "px";
         } else if (syn === "<percentage>") {
           if (val.includes("%")) {
-            const fakePx = evalCssLengthExpr(val.replace(/%/g, "px"), 0, fsPx);
+            const fakePx = evalCssLengthExpr(val.replace(/%/g, "px"), 0, fsPx, lhPxOpt);
             if (fakePx !== null && isFinite(fakePx)) return String(Number(fakePx.toFixed(6))) + "%";
           }
         } else if (syn === "<length-percentage>") {
           if (!val.includes("%")) {
-            const px = evalCssLengthExpr(val, 0, fsPx);
+            const px = evalCssLengthExpr(val, 0, fsPx, lhPxOpt);
             if (px !== null && isFinite(px)) return String(Number(px.toFixed(6))) + "px";
           } else {
             let s = val;
             if (/^calc\(/i.test(s) && s.endsWith(")")) s = s.slice(5, -1).trim();
-            const p0 = evalCssLengthExpr("calc(" + s.replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%/gi, "0px") + ")", 0, fsPx);
-            const p100 = evalCssLengthExpr("calc(" + s.replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%/gi, "$1px") + ")", 0, fsPx);
+            const p0 = evalCssLengthExpr("calc(" + s.replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%/gi, "0px") + ")", 0, fsPx, lhPxOpt);
+            const p100 = evalCssLengthExpr("calc(" + s.replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%/gi, "$1px") + ")", 0, fsPx, lhPxOpt);
             if (p0 !== null && isFinite(p0) && p100 !== null && isFinite(p100)) {
               const pct = p100 - p0;
               const pctStr = String(Number(pct.toFixed(6))) + "%";
@@ -70340,6 +70366,16 @@
           fsForCanon = evalCssLengthExpr(rawFsStr, 16, 16) || 16;
         }
         const fsPx = fsForCanon;
+        let lhForCanon = fsPx * 1.2;
+        const rawLhStr = String(computedMap.get("line-height") || "").trim();
+        if (rawLhStr && rawLhStr.toLowerCase() !== "normal") {
+          if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(rawLhStr)) {
+            lhForCanon = parseFloat(rawLhStr) * fsPx;
+          } else {
+            const lpx = evalCssLengthExpr(rawLhStr, fsPx, fsPx);
+            if (lpx !== null && isFinite(lpx) && lpx > 0) lhForCanon = lpx;
+          }
+        }
         const prevElForCanon = _activeComputedEl;
         _activeComputedEl = element;
         try {
@@ -70354,11 +70390,11 @@
                 !globalThis.__capsurf_isValidRegisteredPropertyValue(syn, val, false)) {
               computedMap.delete(k);
               if (reg.initialValue !== null && reg.initialValue !== undefined) {
-                computedMap.set(k, canonicalizeRegisteredPropVal(syn, String(reg.initialValue), fsPx));
+                computedMap.set(k, canonicalizeRegisteredPropVal(syn, String(reg.initialValue), fsPx, undefined, lhForCanon));
               }
               continue;
             }
-            computedMap.set(k, canonicalizeRegisteredPropVal(syn, val, fsPx));
+            computedMap.set(k, canonicalizeRegisteredPropVal(syn, val, fsPx, undefined, lhForCanon));
           }
         } finally {
           _activeComputedEl = prevElForCanon;
@@ -72947,8 +72983,16 @@
             else if (inh >= 100) resW = 100;
           }
           computedMap.set("font-weight", String(resW));
-        } else if (/^calc\(/i.test(fwRaw)) {
-          const val = evalCssLengthExpr(evalSignCalls(fwRaw, element), 0, fontSize);
+        } else if (/^(?:calc|min|max|clamp|sin|cos|tan|atan|asin|acos|atan2|pow|sqrt|hypot|log|exp|abs|sign|round|mod|rem)\(/i.test(fwRaw)) {
+          let fwParentFs = 16;
+          const pElFw = element ? (element.parentElement || element.parentNode) : null;
+          if (pElFw && pElFw.nodeType === 1) {
+            const pm = collectRawComputedMapReadonly(pElFw, "");
+            const pfs = pm ? String(pm.get("font-size") || "").trim() : "";
+            const ppx = evalCssLengthExpr(pfs || "16px", 16, 16);
+            if (ppx !== null && isFinite(ppx) && ppx > 0) fwParentFs = ppx;
+          }
+          const val = evalCssLengthExpr(evalSignCalls(fwRaw, element), 0, fwParentFs);
           if (val !== null) computedMap.set("font-weight", String(Math.min(1000, Math.max(1, val))));
         }
       }
