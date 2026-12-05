@@ -9367,3 +9367,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1175]** `/css/css-properties-values-api/` **92/124 (1,117/1,372 子测, +3/+33)** + 3 个新池摸底：
   - `src/js/shim/{window,cssom}.js` + `src/js/shim/element/html-classes.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：实现 `canonicalizeRegisteredPropVal` `elOpt` 透传、`getIframeViewportDim` 优先读内联样式、`default` 移出 `_CSS_WIDE_KW_SET`、剥离注释后校验、`resolvePropCascade` 非 `var()` 注册属性校验与标准继承回退、及 `resolveWithCascadeIfNeeded` 动画保护前置（`test_js_dom.cp` **9/9 PASS**）；`at-property-viewport-units`、`at-property-viewport-units-dynamic`、`property-cascade` 100% 全绿。
   - 摸底新增：`/css/css-values/`（前 150）**55/150 (974/1,972, 36.7%)**、`/css/css-pseudo/`（前 150）**58/150 (158/336, 38.7%)**、`/css/css-tables/`（前 150）**70/150 (125/305, 46.7%)**。
+
+- **[2026-12-05 Phase 1176]** `/css/css-properties-values-api/` **94/124 (1,131/1,372 子测, +2/+14)**：
+  - `src/js/shim/{cssom,animations}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `<string>` EOF 未闭合字符串、`registerProperty` 合法名空格放行、`canonCustom` 读取元素真实 `font-size`（透传 `visited` 防递归环）、JS/CSS 动画关键帧 `"inherit"`/`"unset"` 读取父节点计算值、及 `reftest-wait` 派发 `TestRendered` 事件（`cpc brief` 4 门禁 + `test_js_dom.cp` **9/9 PASS**）；`registered-properties-inheritance` 100% 全绿。

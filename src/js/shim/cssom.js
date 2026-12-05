@@ -10105,7 +10105,7 @@
     }
     if (ty === "<url>") return /^url\(/i.test(t);
     if (ty === "<image>") return /^url\(/i.test(t) || /^(?:linear|radial|conic)-gradient\(/i.test(t);
-    if (ty === "<string>") return /^"(?:[^"\\]|\\.)*"$|^'(?:[^'\\]|\\.)*'$/.test(t);
+    if (ty === "<string>") return /^"(?:[^"\\\n\r\f]|\\[\s\S])*(?:"|$)|^'(?:[^'\\\n\r\f]|\\[\s\S])*(?:'|$)/.test(t);
     if (ty === "<transform-function>" || ty === "<transform-list>") return isValidCssValue("transform", t);
     return false;
   }
@@ -10152,7 +10152,7 @@
       throw new TypeError("Failed to execute 'registerProperty' on 'CSS': parameter 1 is not of type 'PropertyDefinition'.");
     }
     const name = String(definition.name == null ? "" : definition.name);
-    if (!name.startsWith("--") || name.length <= 2 || /\s/.test(name)) {
+    if (!name.startsWith("--") || name.length <= 2) {
       throw new DOMException("Failed to execute 'registerProperty' on 'CSS': The name provided ('" + name + "') is not a valid custom property name.", "SyntaxError");
     }
     if (typeof definition.inherits !== "boolean") {
@@ -14647,7 +14647,13 @@
       const canonCustom = (v) => {
         if (v !== null && v !== undefined && isCustom && reg && reg.syntax && reg.syntax.trim() !== "*" &&
             typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function") {
-          return globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, v, 16, el);
+          let fsPx = 16;
+          if (prop !== "font-size" && (!visited || !visited.has("font-size"))) {
+            const fsRaw = resolvePropCascade(el, "font-size", cascade, 2e9, 2e9, visited || new Set(), false, cyclicSet);
+            const fm = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(String(fsRaw || "").trim());
+            if (fm) fsPx = parseFloat(fm[1]) || 16;
+          }
+          return globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, v, fsPx, el);
         }
         return v;
       };

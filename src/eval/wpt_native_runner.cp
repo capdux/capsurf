@@ -2771,7 +2771,12 @@ pub struct WptNativeRunner {
         ctx.drainJobs();
 
         // 2b. Dispatch window load and pump pending async_test timers
-        const load_val = ctx.eval("if (typeof __capsurfDispatchWindowLoad === 'function') __capsurfDispatchWindowLoad();");
+        const load_val = ctx.eval(
+            "if (typeof __capsurfDispatchWindowLoad === 'function') __capsurfDispatchWindowLoad();\n" ++
+            "if (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList && document.documentElement.classList.contains('reftest-wait') && typeof document.documentElement.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
+            "  try { document.documentElement.dispatchEvent(new Event('TestRendered')); } catch (_e) {}\n" ++
+            "}"
+        );
         if (jsIsException(load_val)) {
             const exc = ctx.getException();
             ctx.freeValue(exc);

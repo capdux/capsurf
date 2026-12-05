@@ -15465,7 +15465,7 @@
       }
       if (ty === "<url>") return /^url\(/i.test(t);
       if (ty === "<image>") return /^url\(/i.test(t) || /^(?:linear|radial|conic)-gradient\(/i.test(t);
-      if (ty === "<string>") return /^"(?:[^"\\]|\\.)*"$|^'(?:[^'\\]|\\.)*'$/.test(t);
+      if (ty === "<string>") return /^"(?:[^"\\\n\r\f]|\\[\s\S])*(?:"|$)|^'(?:[^'\\\n\r\f]|\\[\s\S])*(?:'|$)/.test(t);
       if (ty === "<transform-function>" || ty === "<transform-list>") return isValidCssValue("transform", t);
       return false;
     }
@@ -15512,7 +15512,7 @@
         throw new TypeError("Failed to execute 'registerProperty' on 'CSS': parameter 1 is not of type 'PropertyDefinition'.");
       }
       const name = String(definition.name == null ? "" : definition.name);
-      if (!name.startsWith("--") || name.length <= 2 || /\s/.test(name)) {
+      if (!name.startsWith("--") || name.length <= 2) {
         throw new DOMException("Failed to execute 'registerProperty' on 'CSS': The name provided ('" + name + "') is not a valid custom property name.", "SyntaxError");
       }
       if (typeof definition.inherits !== "boolean") {
@@ -20007,7 +20007,13 @@
         const canonCustom = (v) => {
           if (v !== null && v !== undefined && isCustom && reg && reg.syntax && reg.syntax.trim() !== "*" &&
               typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function") {
-            return globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, v, 16, el);
+            let fsPx = 16;
+            if (prop !== "font-size" && (!visited || !visited.has("font-size"))) {
+              const fsRaw = resolvePropCascade(el, "font-size", cascade, 2e9, 2e9, visited || new Set(), false, cyclicSet);
+              const fm = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(String(fsRaw || "").trim());
+              if (fm) fsPx = parseFloat(fm[1]) || 16;
+            }
+            return globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, v, fsPx, el);
           }
           return v;
         };
@@ -57831,6 +57837,13 @@
                 (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(kebab)));
               if (reg && reg.initialValue !== null && reg.initialValue !== undefined) return reg.initialValue;
             } else if (low === "inherit" || low === "unset") {
+              const pEl = element && element.parentElement;
+              if (pEl && typeof getComputedStyle === "function") {
+                try {
+                  const pv = String(getComputedStyle(pEl).getPropertyValue(kebab) || "").trim();
+                  if (pv) return pv;
+                } catch (e) {}
+              }
               if (u !== undefined) return u;
             }
           }
@@ -58371,7 +58384,7 @@
       return interpolateAnimValue(tr.prop, tr.fromVal, tr.toVal, easedT);
     }
 
-    function evalCssAnimationStyles(anim, frames, now, baseStyles) {
+    function evalCssAnimationStyles(anim, frames, now, baseStyles, elForInherit) {
       const out = {};
       if (!frames || frames.length === 0) return out;
       let localTime;
@@ -58465,8 +58478,31 @@
         if (propFrames[propFrames.length - 1].offset < 1 && baseVal !== undefined) {
           propFrames.push({ offset: 1, val: baseVal, composite: "replace" });
         }
+        const resolveCssWideKw = (rawVal) => {
+          if (typeof rawVal !== "string") return rawVal;
+          const low = rawVal.trim().toLowerCase();
+          if (low === "initial") {
+            const reg = prop.startsWith("--") ? getRegisteredAnimProp(prop) : null;
+            if (reg && reg.initialValue !== null && reg.initialValue !== undefined) return String(reg.initialValue);
+          } else if (low === "inherit" || low === "unset") {
+            if (low === "unset" && prop.startsWith("--")) {
+              const reg = getRegisteredAnimProp(prop);
+              if (reg && reg.inherits === false && reg.initialValue !== null && reg.initialValue !== undefined) {
+                return String(reg.initialValue);
+              }
+            }
+            const pEl = elForInherit && elForInherit.parentElement;
+            if (pEl && typeof getComputedStyle === "function") {
+              try {
+                const pv = String(getComputedStyle(pEl).getPropertyValue(prop) || "").trim();
+                if (pv) return pv;
+              } catch (e) {}
+            }
+          }
+          return rawVal;
+        };
         if (propFrames.length === 1) {
-          out[prop] = clampAnimPropValue(prop, composeAnimValue(prop, baseVal, propFrames[0].val, propFrames[0].composite));
+          out[prop] = clampAnimPropValue(prop, composeAnimValue(prop, baseVal, resolveCssWideKw(propFrames[0].val), propFrames[0].composite));
           return;
         }
         let idx = 0;
@@ -58481,8 +58517,8 @@
         const f1 = propFrames[idx + 1] || f0;
         const span = f1.offset - f0.offset;
         const segT = span > 0 ? (easedP - f0.offset) / span : (easedP >= f1.offset ? 1 : 0);
-        const v0 = composeAnimValue(prop, baseVal, f0.val, f0.composite);
-        const v1 = composeAnimValue(prop, baseVal, f1.val, f1.composite);
+        const v0 = composeAnimValue(prop, baseVal, resolveCssWideKw(f0.val), f0.composite);
+        const v1 = composeAnimValue(prop, baseVal, resolveCssWideKw(f1.val), f1.composite);
         const fsM = /^([+-]?(?:\d+\.?\d*|\.\d+))px$/i.exec(String(out["font-size"] || (baseStyles && baseStyles.get("font-size")) || ""));
         const elFsPx = fsM ? parseFloat(fsM[1]) : 16;
         out[prop] = clampAnimPropValue(prop, interpolateAnimValue(prop, v0, v1, segT, elFsPx));
@@ -58861,7 +58897,7 @@
         st.animations.forEach(function (animRec, animName) {
           const frames = keyframesMap.get(animName);
           if (!frames) return;
-          const vals = evalCssAnimationStyles(animRec, frames, now, st.lastStyle);
+          const vals = evalCssAnimationStyles(animRec, frames, now, st.lastStyle, element);
           for (const k in vals) {
             if (Object.prototype.hasOwnProperty.call(vals, k)) {
               if (isMarker && MARKER_UNSUPPORTED_PROPS.has(k)) continue;
@@ -59062,7 +59098,7 @@
           st.animations.forEach(function (animRec, animName) {
             const frames = keyframesMap.get(animName);
             if (!frames) return;
-            const vals = evalCssAnimationStyles(animRec, frames, now, st.lastStyle);
+            const vals = evalCssAnimationStyles(animRec, frames, now, st.lastStyle, el);
             for (const k in vals) {
               if (Object.prototype.hasOwnProperty.call(vals, k)) {
                 decls.push(k + ":" + vals[k]);
@@ -59148,7 +59184,7 @@
           st.animations.forEach(function (animRec, animName) {
             const frames = kfMap.get(animName);
             if (!frames) return;
-            const vals = evalCssAnimationStyles(animRec, frames, now, st.lastStyle);
+            const vals = evalCssAnimationStyles(animRec, frames, now, st.lastStyle, el);
             for (const k in vals) {
               if (Object.prototype.hasOwnProperty.call(vals, k)) out[k] = vals[k];
             }

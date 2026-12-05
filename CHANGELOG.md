@@ -5768,3 +5768,7 @@
 ## [Phase 1175] css-properties-values-api 92/124 (1,117/1,372, +3/+33) + values/pseudo/tables 摸底
 - `src/js/shim/{window,cssom}.js`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `elOpt` 透传、`getIframeViewportDim` 内联优先、`default` 关键字修正、剥离注释校验、`resolvePropCascade` 非 `var()` 校验与继承回退及动画保护前置。
 - `test/stats.md`: 同步 `/css/css-properties-values-api/` (**92/124, 1,117/1,372**)，登记 `/css/css-values/` (**55/150**)、`/css/css-pseudo/` (**58/150**)、`/css/css-tables/` (**70/150**)。
+
+## [Phase 1176] css-properties-values-api 94/124 (1,131/1,372, +2/+14)
+- `src/js/shim/{cssom,animations}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `<string>` EOF 字符串、`registerProperty` 空格名、`canonCustom` 真实 `font-size`、动画 `"inherit"`/`"unset"` 及 `TestRendered` 事件。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` (**94/124, 1,131/1,372**)。

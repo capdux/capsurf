@@ -83,7 +83,7 @@
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
 | `/css/css-highlight-api/` (124 全量) | **28/124 (115/228, 22.6%)** | Phase 1158 摸底；主要为 `::highlight()` 绘制 reftest (87) 及 `highlightsFromPoint` 等 JS API |
-| `/css/css-properties-values-api/` (124 全量) | **92/124 (1,117/1,372, 81.4% 子测)** | Phase 1175 修复 `canonicalizeRegisteredPropVal` `elOpt` 透传、`getIframeViewportDim` 优先读内联样式、`default` 移出 `_CSS_WIDE_KW_SET`、剥离注释校验、`resolvePropCascade` 非 `var()` 验证与标准继承回退及 `resolveWithCascadeIfNeeded` 动画保护前置（+3 文件 / +33 子测：`at-property-viewport-units`、`at-property-viewport-units-dynamic`、`property-cascade` 全绿） |
+| `/css/css-properties-values-api/` (124 全量) | **94/124 (1,131/1,372, 82.4% 子测)** | Phase 1176 修复 `<string>` EOF 未闭合字符串、`registerProperty` 合法名放行、`canonCustom` 解析真实 `font-size`（含 `visited` 防环）、JS/CSS 动画 `"inherit"`/`"unset"` 读取父节点及 `TestRendered` 事件派发（+2 文件 / +14 子测：`registered-properties-inheritance` 全绿，`at-property-animation` 与 `register-property` 仅余 1-2 项） |
 | `/css/css-font-loading/` (33 全量) | **10/33 (24/106, 30.3%)** | Phase 1158 摸底；`FontFaceSet` CSS-connected 与描述符校验 |
 | `/css/cssom-view/` (前 150 项) | **54/150 (212/598, 36.0%)** | Phase 1159 摸底（共 247 项）；`getBoundingClientRect`/命中测试/`GeometryUtils`/`MediaQueryList` |
 | `/css/css-rhythm/` (35 全量) | **8/35 (70/201, 22.9%)** | Phase 1159 摸底；`block-step-*` 属性解析与块级步进布局 |
