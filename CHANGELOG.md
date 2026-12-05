@@ -6020,3 +6020,7 @@
 ## [Phase 1238] piping 7/13 (+2/+18) + transform-streams 131/133 (+4) + queuing-strategies 18/20 + 4 新池摸底
 - `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `QueuingStrategy` 箭头 `size`、`ReadableStreamDefaultReader._readRequest`、`pipeToImpl` `reading` 防丢块/`source.errored` 优先/`AbortSignal` brand 检查、`TransformStream` `_hasControllerError` 与 `createDeferred()` 占位。
 - `test/stats.md`: 更新 `piping/` (**7/13, 216/229**)、`transform-streams/` (**9/11, 131/133**)，登记 `fetch/api/redirect/` (**0/15**)、`WebCryptoAPI/digest/` (**0/5**)、`fetch/api/abort/` (**0/3**)、`streams/queuing-strategies.any.html` (**0/1, 18/20**)。
+
+## [Phase 1239] queuing-strategies 1/1 (#105) + transferable 1/1 (#106) + piping 11/13 + transform-streams 10/11
+- `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `QueuingStrategy` `size` 命名、`TransformStream` `_finishPromise`、`pipeToImpl` `AbortSignal`/`abortAction`/`closeDest()`/`queueMicrotask`/`inFlightWrite`/`source.closed`。
+- `test/stats.md`: 晋升 `streams/queuing-strategies.any.html` (#105)、`streams/transferable/` (#106) 至 §0.1，更新 `piping/` (**11/13, 224/229**)、`transform-streams/` (**10/11, 132/133**)，登记 `WebCryptoAPI/wrapKey_unwrapKey/` (**0/1**)、`fetch/api/credentials/` (**0/3**)、`fetch/metadata/` (**0/3**)。
