@@ -12074,9 +12074,12 @@ pub struct Cascade {
         }
     }
 
-    static fn evalContainerCondition(cond_raw: []const u8, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32): bool {
+    static fn evalContainerAndClause(cond_raw: []const u8, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32): bool {
         const s = std.mem.trim(u8, cond_raw, " \t\r\n");
         if (s.len == 0) return false;
+        if (s.len >= 4 && std.ascii.eqlIgnoreCase(s[0..3], "not") && (s[3] == ' ' || s[3] == '\t' || s[3] == '(')) {
+            return !Cascade.evalContainerAndClause(s[3..], cw, ch, has_block, container_font_px, root_font_px);
+        }
         let pos: usize = 0;
         let seg_start: usize = 0;
         let depth: i32 = 0;
@@ -12105,6 +12108,52 @@ pub struct Cascade {
             if (!Cascade.evalSingleContainerClause(tail, cw, ch, has_block, container_font_px, root_font_px)) return false;
         }
         return any_clause;
+    }
+
+    static fn evalContainerOrClause(cond_raw: []const u8, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32): bool {
+        const s = std.mem.trim(u8, cond_raw, " \t\r\n");
+        if (s.len == 0) return false;
+        let pos: usize = 0;
+        let seg_start: usize = 0;
+        let depth: i32 = 0;
+        while (pos < s.len) : (pos += 1) {
+            if (s[pos] == '(') {
+                depth += 1;
+            } else if (s[pos] == ')') {
+                if (depth > 0) depth -= 1;
+            } else if (depth == 0 && pos + 4 <= s.len &&
+                (s[pos] == ' ' || s[pos] == '\t') &&
+                std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+                (s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '(')) {
+                const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
+                if (seg.len > 0 && Cascade.evalContainerAndClause(seg, cw, ch, has_block, container_font_px, root_font_px)) return true;
+                seg_start = pos + 3;
+                pos += 2;
+            }
+        }
+        const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
+        return tail.len > 0 && Cascade.evalContainerAndClause(tail, cw, ch, has_block, container_font_px, root_font_px);
+    }
+
+    static fn evalContainerCondition(cond_raw: []const u8, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32): bool {
+        const s = std.mem.trim(u8, cond_raw, " \t\r\n");
+        if (s.len == 0) return false;
+        let pos: usize = 0;
+        let seg_start: usize = 0;
+        let depth: i32 = 0;
+        while (pos < s.len) : (pos += 1) {
+            if (s[pos] == '(') {
+                depth += 1;
+            } else if (s[pos] == ')') {
+                if (depth > 0) depth -= 1;
+            } else if (depth == 0 && s[pos] == ',') {
+                const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
+                if (seg.len > 0 && Cascade.evalContainerOrClause(seg, cw, ch, has_block, container_font_px, root_font_px)) return true;
+                seg_start = pos + 1;
+            }
+        }
+        const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
+        return tail.len > 0 && Cascade.evalContainerOrClause(tail, cw, ch, has_block, container_font_px, root_font_px);
     }
 
     /// Recomputes styles including `@container` queries resolved against the laid-out ancestor container boxes.

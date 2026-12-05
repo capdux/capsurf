@@ -1869,8 +1869,15 @@ fn ensureComputedStylesCached(dom_ctx: *JsDomContext): ([]ComputedStyle)? {
                 let bi: usize = 0;
                 while (bi < count) : (bi += 1) {
                     const br = lt.getBoundingClientRect(@as(u32, @intCast(bi)));
-                    box_w.?[bi] = br.width;
-                    box_h.?[bi] = br.height;
+                    let cw = br.width;
+                    let ch = br.height;
+                    if (bi < lt.boxes.items.len) {
+                        const lbox = &lt.boxes.items[bi];
+                        cw = @max(0.0, br.width - lbox.border_left - lbox.border_right - lbox.padding_left - lbox.padding_right);
+                        ch = @max(0.0, br.height - lbox.border_top - lbox.border_bottom - lbox.padding_top - lbox.padding_bottom);
+                    }
+                    box_w.?[bi] = cw;
+                    box_h.?[bi] = ch;
                 }
                 Cascade.computeStylesWithContainers(doc, sheet_ptr, styles, box_w.?, box_h.?, 16.0);
             }

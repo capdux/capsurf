@@ -6247,3 +6247,7 @@
 
 ## [Phase 1295] SVGFilterElement + 25 项 SVGFE*Element 接口 + tryNativeComputedProp 绕行保护
 - `src/js/shim/{element/html-classes,index,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `SVGFilterElement`/`SVGFE*Element` 接口（`filter-effects/idlharness` **140/485**, +63 子测）与 `tryNativeComputedProp` `var`/`calc` 绕行。
+
+## [Phase 1296] is-where-basic 15/15 + revert-rule-important 全绿 + has-sibling 57/71 (+12)
+- `src/js/shim/{selector,cssom}.js`, `src/css/{matcher,cascade}.cp`, `src/js/dom_binding.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 空 `:is()`/`:where()`、`:has(+ / ~)` 兄弟子树、`revert-rule` 精确排除、`@container` `or`/`not`/`,` 与 content-box 尺寸。
+- `test/stats.md`: 更新 `/css/selectors/` (**42/57**) 与 `/css/css-cascade/` (**51/71**)。

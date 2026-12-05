@@ -203,8 +203,8 @@
 | `/css/css-display/` (52 全量) | **44/52 (386/572, 84.6%)** | Phase 1151 修复 `<details>` 规则后置隐藏、`inlineGrid()` 与 `display: initial` -> `inline`（+2 文件） |
 | `/css/css-conditional/` (135 全量) | **104/135 (1,779/1,835, 77.0%)** | `@supports` / `@container` 求值 |
 | `/css/css-text/` (121 非超时) | **91/121 (827/1,093, 75.2%)** | `i18n` 日/中/德禁则换行 |
-| `/css/selectors/` (57 非超时) | **41/57 (562/599, 71.9%)** | `:dir()` 动态重排 / `invalidation/` |
-| `/css/css-cascade/` (71 非超时) | **50/71 (181/214, 70.4%)** | `@layer` 动态增删 / `revert` 剩余项 |
+| `/css/selectors/` (57 非超时) | **42/57 (574+/599, 73.7%)** | Phase 1296 修复空 `:is()`/`:where()` 容错列表（`is-where-basic` **15/15** 全绿）与 `:has(+ / ~)` 兄弟子树匹配（`has-sibling` **57/71**, +12）；余 `:dir()` 重排 / `invalidation/` |
+| `/css/css-cascade/` (71 非超时) | **51/71 (182+/214, 71.8%)** | Phase 1296 修复 `cssom.js` `revert-rule` 精确排除胜出声明（`revert-rule-important` 全绿）；余 `@layer` 动态增删 / `revert` 剩余项 |
 | `/css/css-grid/grid-model/` (55 全量) | **39/55 (101/162, 70.9%)** | 固有尺寸 / percentage gutter |
 | `/dom/nodes/` (247 非超时) | **172/247 (8,268/10,753, 69.6%)** | `DOMException` / `DocumentType` |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |

@@ -15169,7 +15169,7 @@
     return { value: v, priority: pri, layerOrder: 2e9, ruleOrder: 2e9, seq: seq, spec: [1e9, 0, 0], fromShorthand: fromShorthand || null };
   }
 
-  function findWinningDecl(el, prop, cascade, maxLayerOrder, maxRuleOrder) {
+  function findWinningDecl(el, prop, cascade, maxLayerOrder, maxRuleOrder, skipDecls) {
     const candidates = [];
     const shList = !prop.startsWith("--") ? _LONGHAND_TO_SHORTHANDS[prop] : null;
     if (maxLayerOrder >= 2e9 && maxRuleOrder >= 2e9) {
@@ -15243,6 +15243,14 @@
       if (!a.fromShorthand && b.fromShorthand) return -1;
       return 0;
     });
+    if (skipDecls && skipDecls.size > 0) {
+      for (let ci = 0; ci < candidates.length; ci++) {
+        const c = candidates[ci];
+        const key = c.layerOrder + ":" + c.ruleOrder + ":" + c.priority + ":" + (c.seq || 0);
+        if (!skipDecls.has(key)) return c;
+      }
+      return null;
+    }
     return candidates[0];
   }
 
@@ -15331,7 +15339,7 @@
     return val.replace(_SYS_COLOR_RE, (m) => map[m.toLowerCase()] || m);
   }
 
-  function resolvePropCascade(el, prop, cascade, maxLayerOrder, maxRuleOrder, visited, isInheritedWalk, cyclicSet) {
+  function resolvePropCascade(el, prop, cascade, maxLayerOrder, maxRuleOrder, visited, isInheritedWalk, cyclicSet, skipDecls) {
     if (!el || el.nodeType !== 1) return null;
     const isCustom = prop.startsWith("--");
     if (isCustom && !isInheritedWalk) {
@@ -15353,7 +15361,7 @@
         }
         return v;
       };
-      const d = findWinningDecl(el, prop, cascade, maxLayerOrder, maxRuleOrder);
+      const d = findWinningDecl(el, prop, cascade, maxLayerOrder, maxRuleOrder, skipDecls);
       if (!d) {
         if (isCustom) {
           if (reg && !reg.inherits) return canonCustom(reg.initialValue);
@@ -15424,9 +15432,11 @@
         }
         if (low === "revert-rule") {
           if (d.layerOrder >= 2e9) {
-            return resolvePropCascade(el, prop, cascade, 1e9, 2e9, visited, true, cyclicSet);
+            return resolvePropCascade(el, prop, cascade, 1e9, 2e9, visited, true, cyclicSet, skipDecls);
           }
-          return resolvePropCascade(el, prop, cascade, d.layerOrder, d.ruleOrder - 1, visited, true, cyclicSet);
+          const nextSkip = new Set(skipDecls || []);
+          nextSkip.add(d.layerOrder + ":" + d.ruleOrder + ":" + d.priority + ":" + (d.seq || 0));
+          return resolvePropCascade(el, prop, cascade, maxLayerOrder, maxRuleOrder, visited, true, cyclicSet, nextSkip);
         }
       }
 

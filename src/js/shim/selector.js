@@ -440,8 +440,9 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
           if (/[\s>]/.test(top.replace(/\s*([+~>])\s*/g, "$1"))) return null;
           out += pName + "(" + sub + ")";
         } else if (pName === ":is" || pName === ":where") {
-          if (!inner) return null;
-          {
+          if (!inner) {
+            out += pName + "()";
+          } else {
             const items = splitTopLevelSelectorList(inner);
             if (!items) return null;
             const kept = [];

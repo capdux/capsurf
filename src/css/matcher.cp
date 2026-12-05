@@ -1322,12 +1322,18 @@ pub struct Matcher {
                     .NextSibling => {
                         const nxt = doc.nextElementSibling(node_id);
                         if (nxt == NULL_NODE) return false;
-                        return Matcher.matchesSelectorListPtr(doc, nxt, list_ptr);
+                        if (Matcher.matchesSelectorListPtr(doc, nxt, list_ptr)) return true;
+                        if (std.mem.indexOfAny(u8, comp.sub_selector_raw, " >+~") != null) {
+                            return Matcher.subtreeMatchesPtr(doc, nxt, list_ptr);
+                        }
+                        return false;
                     },
                     .LaterSibling => {
+                        const has_comb = std.mem.indexOfAny(u8, comp.sub_selector_raw, " >+~") != null;
                         let nxt = doc.nextElementSibling(node_id);
                         while (nxt != NULL_NODE) {
                             if (Matcher.matchesSelectorListPtr(doc, nxt, list_ptr)) return true;
+                            if (has_comb && Matcher.subtreeMatchesPtr(doc, nxt, list_ptr)) return true;
                             nxt = doc.nextElementSibling(nxt);
                         }
                         return false;

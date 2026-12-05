@@ -9808,3 +9808,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1295]** **`filter-effects/idlharness.any.html` 77/497 -> 140/485 (+63 子测)** + **`tryNativeComputedProp` `var/calc/%` 绕行保护**：
   - `src/js/shim/{element/html-classes,index,window}.js` + `src/js/runtime{,_source.cp}`：补齐 `SVGFilterElement` 及 25 项 `SVGFE*Element` 接口与 SVG 标签构造映射；`tryNativeComputedProp` 对未求值 `var`/`env`/`calc`/`min`/`max`/`clamp` 及含 `%` 的 `perspective-origin` 回退至 `buildLiveComputedMap`（`node -c` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1296]** **`css/selectors/is-where-basic.html` 15/15 全绿** + **`revert-rule-important.html` 全绿** + **`has-sibling.html` 45/71 -> 57/71 (+12 子测)**：
+  - `src/js/shim/{selector,cssom}.js` + `src/css/{matcher,cascade}.cp` + `src/js/dom_binding.cp` + `src/js/runtime{,_source.cp}`：`selector.js` 支持空 `:is()`/`:where()` 容错列表、`matcher.cp` `.Has` `.NextSibling`/`.LaterSibling` 支持兄弟子树组合子匹配、`cssom.js` `revert-rule` 精确排除胜出声明（`revert-rule-important` 全绿）、`cascade.cp` `evalContainerCondition` 支持 `,`/`or`/`not`、`dom_binding.cp` `@container` 传入 content-box 尺寸（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
