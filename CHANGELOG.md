@@ -6012,3 +6012,7 @@
 ## [Phase 1236] transform-streams 7/11 (+2/+10) + piping 4/13 (+1/+68) + 2 新池摸底
 - `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `TransformStream` `startPromise`/`Reflect.apply`/`flush`/`backpressure` 修复、`pipeTo`/`pipeThrough` 状态机与 `signal` 校验、`WritableStream` `closePromise` `erroring` 守卫。
 - `test/stats.md`: 更新 `transform-streams/` (**7/11, 123/133**)、`piping/` (**4/13, 161/229**)、`writable-streams/` (**13/15, 180/191**)，登记 `WebCryptoAPI/derive_bits_keys/` (**0/19**)、`WebCryptoAPI/sign_verify/` (**0/9**)。
+
+## [Phase 1237] writable-streams 15/15 全绿 (#104) + transform-streams 9/11 + piping 5/13 + 3 新池摸底
+- `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `WritableStream` `closePromise` 规范收尾与 `_abortInternal` 递归防护、`TransformStream` 原型 getter/`enqueue` 首错/`cancel`-`flush` 互斥、`pipeTo`/`pipeThrough` `currentWrite` 与关闭回调。
+- `test/stats.md`: 晋升 `streams/writable-streams/` 至 §0.1 **#104** (**15/15, 191/191**)，更新 `transform-streams/` (**9/11, 127/133**)、`piping/` (**5/13, 198/229**)，登记 `fetch/api/policies/` (**0/4**)、`WebCryptoAPI/encrypt_decrypt/` (**0/7**)、`fetch/api/cors/` (**2/22**)。

@@ -9609,3 +9609,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1236]** `/streams/transform-streams/` **7/11 (+2/+10 至 123/133)** + `/streams/piping/` **4/13 (+1/+68 至 161/229)** + `/streams/writable-streams/` **13/15 (180/191)** + 2 个新池摸底：
   - `src/js/shim/streams.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`TransformStream` `startPromise`/`Reflect.apply`/`flush`/`backpressure` 同步与状态守卫、`pipeTo`/`pipeThrough` 状态机与 `signal` 校验、`WritableStream` `_abortInternal` 与 `closePromise` `erroring` 守卫（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`8e2e731a`）：`/WebCryptoAPI/derive_bits_keys/`（19 全量）**0/19 (274/12,496)**、`/WebCryptoAPI/sign_verify/`（9 全量）**0/9 (295/813)**。
+
+- **[2026-12-05 Phase 1237]** `/streams/writable-streams/` **15/15 全绿 (191/191, #104)** + `/streams/transform-streams/` **9/11 (+2/+4 至 127/133)** + `/streams/piping/` **5/13 (+1/+37 至 198/229)** + 3 个新池摸底：
+  - `src/js/shim/streams.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`WritableStream` `closePromise` 完成不再触发 `_finishErroring()` 与 `_abortInternal` 递归防护、`TransformStream` 原型 getter/`enqueue` 首错/`flush` 放行 `erroring`/`cancel`-`flush` 互斥、`pipeTo`/`pipeThrough` `currentWrite` 与 `reader.closed`/`writer.closed` fulfillment 回调（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`b3e7bdca`）：`/fetch/api/policies/`（4 全量）**0/4 (0/5)**、`/WebCryptoAPI/encrypt_decrypt/`（7 全量）**0/7 (15/1,753)**、`/fetch/api/cors/`（22 全量）**2/22 (162/379)**。

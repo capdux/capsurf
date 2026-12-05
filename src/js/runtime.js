@@ -45990,38 +45990,41 @@
       });
       return [s1, s2];
     };
-    ReadableStream.prototype.pipeTo = function (dest, options) {
-      if (!(this instanceof ReadableStream)) return Promise.reject(new TypeError("Illegal invocation"));
-      if (!(dest instanceof WritableStream)) return Promise.reject(new TypeError("dest must be a WritableStream"));
-      let preventClose, preventAbort, preventCancel, signal;
-      try {
-        if (options !== undefined && options !== null && typeof options !== "object") {
-          throw new TypeError("options must be an object");
-        }
-        const opts = options || {};
-        preventAbort = Boolean(opts.preventAbort);
-        preventCancel = Boolean(opts.preventCancel);
-        preventClose = Boolean(opts.preventClose);
-        signal = opts.signal;
-        if (signal !== undefined) {
-          if (!signal || typeof signal !== "object" || !("aborted" in signal)) {
-            throw new TypeError("signal must be an AbortSignal");
-          }
-        }
-      } catch (e) {
-        return Promise.reject(e);
+    function parsePipeOptions(options) {
+      if (options !== undefined && options !== null && typeof options !== "object") {
+        throw new TypeError("options must be an object");
       }
-      if (this.locked) return Promise.reject(new TypeError("ReadableStream is locked"));
+      const opts = options || {};
+      const preventAbort = Boolean(opts.preventAbort);
+      const preventCancel = Boolean(opts.preventCancel);
+      const preventClose = Boolean(opts.preventClose);
+      const signal = opts.signal;
+      if (signal !== undefined) {
+        const isSignal = signal && typeof signal === "object" &&
+          (typeof AbortSignal === "function" ? signal instanceof AbortSignal : ("aborted" in signal && typeof signal.addEventListener === "function"));
+        if (!isSignal) {
+          throw new TypeError("signal must be an AbortSignal");
+        }
+      }
+      return { preventAbort: preventAbort, preventCancel: preventCancel, preventClose: preventClose, signal: signal };
+    }
+    function pipeToImpl(source, dest, opts) {
+      const preventClose = opts.preventClose;
+      const preventAbort = opts.preventAbort;
+      const preventCancel = opts.preventCancel;
+      const signal = opts.signal;
+      if (source.locked) return Promise.reject(new TypeError("ReadableStream is locked"));
       if (dest.locked) return Promise.reject(new TypeError("WritableStream is locked"));
       let reader, writer;
       try {
-        reader = this.getReader();
+        reader = source.getReader();
         writer = dest.getWriter();
       } catch (e) {
         if (reader) try { reader.releaseLock(); } catch (_) {}
         return Promise.reject(e);
       }
       let shuttingDown = false;
+      let currentWrite = Promise.resolve();
       let resolvePipe, rejectPipe;
       const pipePromise = new Promise(function (res, rej) {
         resolvePipe = res;
@@ -46044,24 +46047,35 @@
         if (shuttingDown) return;
         shuttingDown = true;
         cleanupSignal();
-        let p;
-        try {
-          p = action();
-        } catch (e) {
-          finalize(true, e);
-          return;
+        function runAction() {
+          let p;
+          try {
+            p = action();
+          } catch (e) {
+            finalize(true, e);
+            return;
+          }
+          Promise.resolve(p).then(function () {
+            finalize(originalIsError, originalError);
+          }, function (newError) {
+            finalize(true, newError);
+          });
         }
-        Promise.resolve(p).then(function () {
-          finalize(originalIsError, originalError);
-        }, function (newError) {
-          finalize(true, newError);
-        });
+        if (dest._state === "writable" && dest._writeQueue && dest._writeQueue.length === 0 && !dest._inFlight) {
+          runAction();
+        } else {
+          currentWrite.then(runAction, runAction);
+        }
       }
       function shutdown(isError, error) {
         if (shuttingDown) return;
         shuttingDown = true;
         cleanupSignal();
-        finalize(isError, error);
+        currentWrite.then(function () {
+          finalize(isError, error);
+        }, function () {
+          finalize(isError, error);
+        });
       }
       function abortAction(error) {
         const actions = [];
@@ -46088,7 +46102,7 @@
           signal.addEventListener("abort", abortAlgorithm, { once: true });
         }
       }
-      if (dest._state === "errored") {
+      if (dest._state === "errored" || dest._state === "erroring") {
         const err = dest._storedError;
         if (!preventCancel) {
           shutdownWithAction(function () { return reader.cancel(err); }, true, err);
@@ -46097,7 +46111,7 @@
         }
         return pipePromise;
       }
-      if (dest._state === "closing" || dest._state === "closed") {
+      if (dest._state === "closed" || dest._closeRequest !== null || dest._inFlightClose) {
         const err = new TypeError("Cannot pipe to a closing or closed WritableStream");
         if (!preventCancel) {
           shutdownWithAction(function () { return reader.cancel(err); }, true, err);
@@ -46106,14 +46120,27 @@
         }
         return pipePromise;
       }
-      reader.closed.then(undefined, function (err) {
+      reader.closed.then(function () {
+        if (!preventClose) {
+          shutdownWithAction(function () { return writer.close(); }, false, undefined);
+        } else {
+          shutdown(false, undefined);
+        }
+      }, function (err) {
         if (!preventAbort) {
           shutdownWithAction(function () { return writer.abort(err); }, true, err);
         } else {
           shutdown(true, err);
         }
       });
-      writer.closed.then(undefined, function (err) {
+      writer.closed.then(function () {
+        const err = new TypeError("Cannot pipe to a closing or closed WritableStream");
+        if (!preventCancel) {
+          shutdownWithAction(function () { return reader.cancel(err); }, true, err);
+        } else {
+          shutdown(true, err);
+        }
+      }, function (err) {
         if (!preventCancel) {
           shutdownWithAction(function () { return reader.cancel(err); }, true, err);
         } else {
@@ -46134,7 +46161,7 @@
               }
               return;
             }
-            writer.write(res.value).catch(function () {});
+            currentWrite = writer.write(res.value).catch(function () {});
             pump();
           });
         }).catch(function (err) {
@@ -46148,6 +46175,17 @@
       }
       pump();
       return pipePromise;
+    }
+    ReadableStream.prototype.pipeTo = function (dest, options) {
+      if (!(this instanceof ReadableStream)) return Promise.reject(new TypeError("Illegal invocation"));
+      if (!(dest instanceof WritableStream)) return Promise.reject(new TypeError("dest must be a WritableStream"));
+      let opts;
+      try {
+        opts = parsePipeOptions(options);
+      } catch (e) {
+        return Promise.reject(e);
+      }
+      return pipeToImpl(this, dest, opts);
     };
     ReadableStream.prototype.pipeThrough = function (transform, options) {
       if (!(this instanceof ReadableStream)) throw new TypeError("Illegal invocation");
@@ -46158,9 +46196,10 @@
       const readable = transform.readable;
       if (!(writable instanceof WritableStream)) throw new TypeError("writable must be a WritableStream");
       if (!(readable instanceof ReadableStream)) throw new TypeError("readable must be a ReadableStream");
+      const opts = parsePipeOptions(options);
       if (this.locked) throw new TypeError("ReadableStream is locked");
       if (writable.locked) throw new TypeError("WritableStream is locked");
-      const promise = this.pipeTo(writable, options);
+      const promise = pipeToImpl(this, writable, opts);
       promise.catch(function () {});
       return readable;
     };
@@ -46486,8 +46525,12 @@
           self._closeRequest = null;
           item.deferred.resolve(undefined);
           if (self._state === "erroring") {
-            self._finishErroring();
-            return;
+            self._storedError = undefined;
+            if (self._pendingAbortRequest) {
+              const req = self._pendingAbortRequest;
+              self._pendingAbortRequest = null;
+              req.deferred.resolve(undefined);
+            }
           }
           self._state = "closed";
           if (self._pendingAbortRequest) {
@@ -46641,6 +46684,8 @@
       const err = wasErroring ? this._storedError : reason;
       if (this._controller && this._controller._abortController) {
         try { this._controller._abortController.abort(err); } catch (_e) {}
+        if (this._state === "closed" || this._state === "errored") return Promise.resolve(undefined);
+        if (this._pendingAbortRequest) return this._pendingAbortRequest.deferred.promise;
       }
       const def = createDeferred();
       this._pendingAbortRequest = { reason: err, deferred: def, wasAlreadyErroring: wasErroring };
@@ -46690,7 +46735,7 @@
       } catch (e) {
         this._ts._writableController.error(e);
         this._ts._setBackpressure(false);
-        throw e;
+        throw this._ts._readable._state === "errored" ? this._ts._readable._storedError : e;
       }
       if (this._ts.readable._state === "readable") {
         const ds = this._ts._readableController.desiredSize;
@@ -46764,10 +46809,12 @@
         self._backpressure = backpressure;
       };
       this._cancelPromise = null;
+      this._flushPromise = null;
       let startResolve;
       const startPromise = new Promise(function (res) { startResolve = res; });
 
       const runCancelOnce = function (reason) {
+        if (self._flushPromise) return self._flushPromise;
         if (self._cancelPromise) return self._cancelPromise;
         if (typeof cancelFn === "function") {
           try {
@@ -46781,7 +46828,7 @@
         return self._cancelPromise;
       };
 
-      this.readable = new ReadableStream({
+      this._readable = new ReadableStream({
         start: function (c) {
           self._readableController = c;
           return startPromise;
@@ -46797,6 +46844,9 @@
         },
         cancel: function (reason) {
           return runCancelOnce(reason).then(function () {
+            if (self._readable._state === "errored") {
+              throw self._readable._storedError;
+            }
             self._writableController.error(reason);
             self._setBackpressure(false);
           }, function (e) {
@@ -46811,18 +46861,18 @@
         this._setBackpressure(false);
       }
 
-      this.writable = new WritableStream({
+      this._writable = new WritableStream({
         start: function (c) {
           self._writableController = c;
           return startPromise;
         },
         write: function (chunk) {
           const doTransform = function () {
-            if (self.writable._state === "erroring" && self.readable._state === "closed") {
+            if (self._writable._state === "erroring" && self._readable._state === "closed") {
               return Promise.resolve(undefined);
             }
-            if (self.writable._state !== "writable" || self.readable._state !== "readable") {
-              return Promise.reject(self.writable._storedError);
+            if (self._writable._state !== "writable" || self._readable._state !== "readable") {
+              return Promise.reject(self._writable._storedError);
             }
             try {
               if (typeof transformFn === "function") {
@@ -46844,6 +46894,13 @@
           return doTransform();
         },
         close: function () {
+          if (self._cancelPromise) {
+            return self._cancelPromise.then(function () {
+              if (self._readable._state === "errored") {
+                throw self._readable._storedError;
+              }
+            });
+          }
           let flushP;
           try {
             if (typeof flushFn === "function") {
@@ -46855,11 +46912,12 @@
             self._controller.error(e);
             return Promise.reject(e);
           }
+          self._flushPromise = flushP;
           return flushP.then(function () {
-            if (self.readable._state === "errored" || self.writable._state === "erroring") {
-              return Promise.reject(self.readable._storedError);
+            if (self._readable._state === "errored") {
+              return Promise.reject(self._readable._storedError);
             }
-            if (self.readable._state === "readable" && !self.readable._closeRequested) {
+            if (self._readable._state === "readable" && !self._readable._closeRequested) {
               self._readableController.close();
             }
           }, function (e) {
@@ -46869,6 +46927,9 @@
         },
         abort: function (reason) {
           return runCancelOnce(reason).then(function () {
+            if (self._readable._state === "errored") {
+              throw self._readable._storedError;
+            }
             self._readableController.error(reason);
             self._setBackpressure(false);
           }, function (e) {
@@ -46888,6 +46949,20 @@
         startResolve();
       }
     }
+    Object.defineProperty(TransformStream.prototype, "readable", {
+      get: function () {
+        if (!(this instanceof TransformStream)) throw new TypeError("Illegal invocation");
+        return this._readable;
+      },
+      configurable: true,
+    });
+    Object.defineProperty(TransformStream.prototype, "writable", {
+      get: function () {
+        if (!(this instanceof TransformStream)) throw new TypeError("Illegal invocation");
+        return this._writable;
+      },
+      configurable: true,
+    });
 
     // ==================== TextEncoderStream & TextDecoderStream ====================
     function TextEncoderStream() {
