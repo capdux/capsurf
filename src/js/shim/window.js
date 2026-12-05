@@ -4914,7 +4914,11 @@ function installWindow(global) {
     if (typeof globalThis !== "undefined") globalThis.structuredClone = structuredCloneFn;
   }
 
-  function MessagePort() {
+  const _messagePortToken = Symbol("MessagePortInternal");
+  function MessagePort(token) {
+    if (token !== _messagePortToken) {
+      throw new TypeError("Illegal constructor");
+    }
     EventTarget.call(this);
     this._entangled = null;
     this._started = false;
@@ -5019,8 +5023,8 @@ function installWindow(global) {
   markNative(MessagePort.prototype.postMessage, "postMessage");
 
   function MessageChannel() {
-    this.port1 = new MessagePort();
-    this.port2 = new MessagePort();
+    this.port1 = new MessagePort(_messagePortToken);
+    this.port2 = new MessagePort(_messagePortToken);
     this.port1._entangled = this.port2;
     this.port2._entangled = this.port1;
   }
@@ -25100,8 +25104,7 @@ const CSS_TYPED_OM_GLOBALS = {
         try {
           if (typeof targetWin.dispatchEvent === "function") {
             targetWin.dispatchEvent(evt);
-          }
-          if (typeof targetWin.onmessage === "function") {
+          } else if (typeof targetWin.onmessage === "function") {
             targetWin.onmessage.call(targetWin, evt);
           }
         } finally {
@@ -25115,6 +25118,9 @@ const CSS_TYPED_OM_GLOBALS = {
   if (typeof globalThis !== "undefined") globalThis.__capsurf_postMessage = dispatchPostMessage;
 
   function windowPostMessage(message, targetOriginOrOptions, transfer) {
+    if (arguments.length === 0) {
+      throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
+    }
     const target = (this && typeof this.dispatchEvent === "function")
       ? this
       : (typeof window !== "undefined" ? window : global);

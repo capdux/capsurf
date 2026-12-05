@@ -110,6 +110,8 @@
 | `/xhr/formdata/` | **13/13 (65/65)** | Phase 1224 |
 | `/FileAPI/blob/` | **11/11 (259/259)** | Phase 1226 |
 | `/FileAPI/reading-data-section/` | **12/12 (45/45)** | Phase 1227 |
+| `/webmessaging/with-options/` | **9/9 (9/9)** | Phase 1232 |
+| `/webmessaging/with-ports/` | **24/24 (37/37)** | Phase 1232 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -271,7 +273,7 @@
 | `/streams/readable-streams/` (18 全量) | **10/18 (262/347, 55.6%)** | Phase 1229 修复 `strategy` 求值顺序、同步 `pull` 与 `tee` 延迟报错（`constructor`/`bad-underlying-sources` 通过，**+2/+6**） |
 | `/streams/piping/` (13 全量) | **3/13 (93/229, 23.1%)** | Phase 1226 摸底；`pipeTo`/`pipeThrough` 错误与关闭传播、`signal` 校验及 `flow-control` |
 | `/streams/transform-streams/` (11 全量) | **4/11 (102/133, 36.4%)** | Phase 1230 修复构造校验、同步 `start`、`cancel`/`terminate`/`error` 解背压阻塞（**+1/+27**） |
-| `/streams/writable-streams/` (15 全量) | **9/15 (140/191, 60.0%)** | Phase 1231 修复 `extractSize` 校验序、同步 `write`/`close`/`abort` 与 `Reflect.apply`（`bad-strategies`/`count-queuing-strategy`/`general` 通过，**+3/+16**） |
+| `/streams/writable-streams/` (15 全量) | **11/15 (150/191, 73.3%)** | Phase 1232 补齐 `_readyRejected`、结算序、`!_started` 延迟 erroring 与 `_inFlightClose`（`bad-underlying-sinks`/`reentrant-strategy`/`start`/`write` 通过，**+2/+10**） |
 | `/selection/shadow-dom/` (19 全量) | **9/19 (14/58, 47.4%)** | Phase 1227 摸底；`Selection.prototype.getComposedRanges` 未实现(7)、`host` 未定义(2) 与 `attachShadow()` 0 参 |
 | `/streams/readable-byte-streams/` (10 全量) | **0/10 (67/233, 0.0%)** | Phase 1227 摸底；`ReadableByteStreamController`/`byobRequest` 未实现、BYOB `getReader` 与缓冲转移 |
 | `/fetch/api/request/` (25 全量) | **7/25 (257/432, 28.0%)** | Phase 1228 摸底；`.py` 缓存测试(7)、`bytes()`/`keepalive`/`destination`、`bodyUsed` 与 `RequestInit` 校验 |
@@ -279,9 +281,9 @@
 | `/webmessaging/broadcastchannel/` (12 全量) | **2/12 (20/49, 16.7%)** | Phase 1229 摸底；跨源/`SharedWorker`/`ServiceWorker` 超时与 `basics` `close()` 后事件顺序 |
 | `/wasm/webapi/` (16 全量) | **0/16 (32/196, 0.0%)** | Phase 1229 摸底；`WebAssembly.compileStreaming` 缺失、`instantiateStreaming` 被禁用与 `WebIDL2` |
 | `/fetch/content-encoding/` (10 全量) | **0/10 (5/33, 0.0%)** | Phase 1230 摸底；`br`/`gzip`/`zstd` 响应解码、坏压缩体拒绝及 `byob` 读取 |
-| `/webmessaging/with-ports/` (24 全量) | **23/24 (24/37, 95.8%)** | Phase 1231 透传 `postMessage` 第 3 参 `transfer` 并接通 `_structuredClone`（`023`/`025`/`026`/`027` 通过，**+4/+5**）；仅余 `010.html` |
 | `/fetch/api/response/` (28 全量) | **14/28 (143/234, 50.0%)** | Phase 1231 摸底；`bodyUsed`/disturbed 流状态跟踪、`Response.clone()`、`bytes()`/`byob`/空的 `FormData` |
-| `/webmessaging/without-ports/` (29 全量) | **26/29 (24/40, 89.7%)** | Phase 1231 实测（**+1/+1**）；仅余 `009`/`010`/`025` |
+| `/webmessaging/without-ports/` (29 全量) | **28/29 (39/40, 96.6%)** | Phase 1232 修复 `onmessage` 双触发、`0` 参校验与 `MessagePort` 构造令牌（**+2/+15**）；仅余 `025.html` (`fetch_tests_from_worker`) |
+| `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

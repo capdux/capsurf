@@ -9589,3 +9589,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1231]** `/webmessaging/with-ports/` **23/24 (+4/+5 至 24/37)** + `/webmessaging/without-ports/` **26/29 (+1/+1)** + `/streams/writable-streams/` **9/15 (+3/+16 至 140/191)** + 1 个新池摸底：
   - `src/js/shim/{events/event,window,element/html-classes,streams}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`MessageEvent` 支持 `_preserveUndefinedData`、`windowPostMessage`/`contentWindow.postMessage` 透传 `transfer` 并接通 `_structuredClone`、`extractSize` 校验序、同步 `write`/`close`/`abort` 与 `Reflect.apply`（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`ef5cf318`）：`/fetch/api/response/`（28 全量）**14/28 (143/234)**。
+
+- **[2026-12-05 Phase 1232]** `/webmessaging/with-options/` **9/9 (#102)** + `/webmessaging/with-ports/` **24/24 (37/37, #103)** + `/webmessaging/without-ports/` **28/29 (+2/+15)** + `/streams/writable-streams/` **11/15 (+2/+10 至 150/191)** + 1 个新池摸底：
+  - `src/js/shim/{window,streams}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`dispatchPostMessage` 消除双触发 `onmessage`、`postMessage()` 0 参校验、`MessagePort` 构造令牌、`WritableStream` `_readyRejected`/结算序/`!_started` 延迟 erroring 与 `_inFlightClose`（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`6020592e`）：`/webmessaging/with-options/`（9 全量）**9/9 (9/9, 第 102 个全绿目录)**、`/selection/contenteditable/`（8 全量）**1/8 (22/188)**。

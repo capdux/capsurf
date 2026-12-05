@@ -5992,3 +5992,7 @@
 ## [Phase 1231] webmessaging/with-ports 23/24 (+4/+5) + writable-streams 9/15 (+3/+16) + 2 池更新
 - `src/js/shim/{events/event,window,element/html-classes,streams}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `postMessage` 透传 `transfer` 与 `_structuredClone`、`extractSize` 校验序与 `Reflect.apply` 同步调用。
 - `test/stats.md`: 更新 `webmessaging/with-ports/` (**23/24, 24/37**)、`streams/writable-streams/` (**9/15, 140/191**)，登记 `fetch/api/response/` (**14/28**)、`webmessaging/without-ports/` (**26/29**)。
+
+## [Phase 1232] with-options (#102) & with-ports (#103) 100% + without-ports 28/29 + writable-streams 11/15
+- `src/js/shim/{window,streams}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `postMessage` 去重触发/0 参校验/`MessagePort` 令牌、`WritableStream` `_readyRejected`/结算序/`!_started` erroring/`_inFlightClose`。
+- `test/stats.md`: 晋级 `/webmessaging/with-options/` (**9/9, #102**) 与 `/webmessaging/with-ports/` (**24/24, #103**) 至 §0.1 全绿，更新 `without-ports/` (**28/29**)、`writable-streams/` (**11/15, 150/191**)，登记 `selection/contenteditable/` (**1/8**)。

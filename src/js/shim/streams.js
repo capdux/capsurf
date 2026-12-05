@@ -570,6 +570,7 @@
     this._readyDeferred = createDeferred();
     this._closedDeferred = createDeferred();
     this._readySettled = false;
+    this._readyRejected = false;
     this._closedSettled = false;
     if (stream._state === "writable") {
       if (stream._highWaterMark - stream._queueTotalSize > 0) {
@@ -584,6 +585,7 @@
     } else if (stream._state === "errored" || stream._state === "erroring") {
       this._readyDeferred.reject(stream._storedError);
       this._readySettled = true;
+      this._readyRejected = true;
       if (stream._state === "errored") {
         this._closedDeferred.reject(stream._storedError);
         this._closedSettled = true;
@@ -638,6 +640,7 @@
     if (s._highWaterMark - s._queueTotalSize <= 0 && this._readySettled) {
       this._readyDeferred = createDeferred();
       this._readySettled = false;
+      this._readyRejected = false;
     }
     s._advanceQueue();
     return def.promise;
@@ -648,14 +651,15 @@
     if (s._closeRequest || s._state === "closed") {
       return Promise.reject(new TypeError("WritableStream is already closed"));
     }
-    if (s._state === "errored" || s._state === "erroring") {
+    if (s._state === "errored") {
       return Promise.reject(new TypeError("Cannot close an errored WritableStream"));
     }
     const def = createDeferred();
     s._closeRequest = def;
     s._writeQueue.push({ type: "close", deferred: def });
-    if (this._readySettled) {
-      // keep ready settled
+    if (s._state === "writable" && !this._readySettled) {
+      this._readyDeferred.resolve(undefined);
+      this._readySettled = true;
     }
     s._advanceQueue();
     return def.promise;
@@ -674,6 +678,7 @@
     }
     this._readyDeferred.reject(err);
     this._readySettled = true;
+    this._readyRejected = true;
     if (this._closedSettled) {
       this._closedDeferred = createDeferred();
     }
@@ -723,6 +728,7 @@
     this._writeQueue = [];
     this._queueTotalSize = 0;
     this._inFlight = false;
+    this._inFlightClose = false;
     this._closeRequest = null;
     this._pendingAbortRequest = null;
     this._writer = null;
@@ -733,12 +739,20 @@
     if (typeof startFn === "function") {
       const startResult = Reflect.apply(startFn, underlyingSink, [this._controller]);
       if (startResult && typeof startResult.then === "function") {
-        startResult.then(function () {
+        Promise.resolve(startResult).then(function () {
           self._started = true;
-          self._advanceQueue();
+          if (self._state === "erroring") {
+            self._finishErroring();
+          } else {
+            self._advanceQueue();
+          }
         }, function (e) {
           self._started = true;
-          self._startErroring(e);
+          if (self._state === "erroring") {
+            self._finishErroring();
+          } else {
+            self._startErroring(e);
+          }
         });
       } else {
         this._started = true;
@@ -758,6 +772,7 @@
     this._inFlight = true;
     const self = this;
     if (item.type === "close") {
+      this._inFlightClose = true;
       const closeFn = this._closeFn;
       let closePromise;
       try {
@@ -768,20 +783,27 @@
       }
       closePromise.then(function () {
         self._inFlight = false;
-        if (self._state === "erroring") {
-          item.deferred.reject(self._storedError);
-          self._finishErroring();
-          return;
-        }
+        self._inFlightClose = false;
         self._state = "closed";
         item.deferred.resolve(undefined);
-        if (self._writer) {
+        if (self._pendingAbortRequest) {
+          const req = self._pendingAbortRequest;
+          self._pendingAbortRequest = null;
+          req.deferred.resolve(undefined);
+        }
+        if (self._writer && !self._writer._closedSettled) {
           self._writer._closedDeferred.resolve(undefined);
           self._writer._closedSettled = true;
         }
       }, function (e) {
         self._inFlight = false;
+        self._inFlightClose = false;
         item.deferred.reject(e);
+        if (self._pendingAbortRequest && !self._pendingAbortRequest.wasAlreadyErroring) {
+          const req = self._pendingAbortRequest;
+          self._pendingAbortRequest = null;
+          req.deferred.reject(e);
+        }
         if (self._state === "erroring") {
           self._finishErroring();
         } else {
@@ -806,11 +828,11 @@
         self._finishErroring();
         return;
       }
+      item.deferred.resolve(undefined);
       if (self._writer && !self._writer._readySettled && self._highWaterMark - self._queueTotalSize > 0) {
         self._writer._readyDeferred.resolve(undefined);
         self._writer._readySettled = true;
       }
-      item.deferred.resolve(undefined);
       self._advanceQueue();
     }, function (e) {
       self._inFlight = false;
@@ -822,21 +844,28 @@
       }
     });
   };
+  WritableStream.prototype._ensureReadyRejected = function (e) {
+    if (!this._writer) return;
+    if (this._writer._readySettled) {
+      if (this._writer._readyRejected) return;
+      this._writer._readyDeferred = createDeferred();
+    }
+    this._writer._readyDeferred.reject(e);
+    this._writer._readySettled = true;
+    this._writer._readyRejected = true;
+  };
   WritableStream.prototype._startErroring = function (e) {
     if (this._state === "errored" || this._state === "closed" || this._state === "erroring") return;
     if (this._controller && this._controller._abortController) {
       try { this._controller._abortController.abort(e); } catch (_e) {}
     }
     this._storedError = e;
-    if (!this._inFlight) {
+    if (!this._inFlight && this._started) {
       this._finishErroring();
       return;
     }
     this._state = "erroring";
-    if (this._writer && !this._writer._readySettled) {
-      this._writer._readyDeferred.reject(e);
-      this._writer._readySettled = true;
-    }
+    this._ensureReadyRejected(e);
   };
   WritableStream.prototype._finishErroringWith = function (e) {
     if (this._controller && this._controller._abortController) {
@@ -849,6 +878,7 @@
     if (this._state === "errored" || this._state === "closed") return;
     this._state = "errored";
     const e = this._storedError;
+    this._ensureReadyRejected(e);
     while (this._writeQueue.length > 0) {
       this._writeQueue.shift().deferred.reject(e);
     }
@@ -876,10 +906,6 @@
       }
     }
     if (this._writer) {
-      if (!this._writer._readySettled) {
-        this._writer._readyDeferred.reject(e);
-        this._writer._readySettled = true;
-      }
       if (!this._writer._closedSettled) {
         this._writer._closedDeferred.reject(e);
         this._writer._closedSettled = true;
