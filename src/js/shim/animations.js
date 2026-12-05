@@ -1109,6 +1109,11 @@ Object.defineProperty(KeyframeEffect.prototype, "target", {
   configurable: true,
 });
 
+KeyframeEffect.prototype.setKeyframes = function (keyframes) {
+  this.keyframes = normalizeKeyframesInput(keyframes);
+  bumpAnimationDomEpoch();
+};
+
 AnimationEffect.prototype.getTiming = function () {
   return {
     delay: this.delay,
@@ -1586,12 +1591,18 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
   const result = {};
   if (!element) return result;
   const wantPseudo = String(pseudoElt || "").toLowerCase();
+  const matchingAnims = [];
   for (const anim of registeredAnimations) {
     if (!anim || !anim.effect || anim.effect.target !== element) continue;
     if (anim._transitionProperty || anim._animationName) continue;
     const animPseudo = String(anim.effect.pseudoElement || "").toLowerCase();
     if (animPseudo !== wantPseudo) continue;
     if (anim.playState === "idle") continue;
+    matchingAnims.push(anim);
+  }
+  const passCount = matchingAnims.length > 1 ? 2 : 1;
+  for (let animPass = 0; animPass < passCount; animPass++) {
+  for (const anim of matchingAnims) {
     const effect = anim.effect;
     const frames = effect.keyframes;
     if (!frames || frames.length === 0) continue;
@@ -1718,8 +1729,22 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
           (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(kebab));
         if (reg && reg.initialValue !== null && reg.initialValue !== undefined) u = reg.initialValue;
       }
-      const rawF0 = resolveKeyframeVars(f0[prop], result);
-      const rawF1 = resolveKeyframeVars(f1[prop], result);
+      const resolveWideAndVars = (rawV) => {
+        const r = resolveKeyframeVars(rawV, result);
+        if (kebab.startsWith("--") && typeof r === "string") {
+          const low = r.trim().toLowerCase();
+          if (low === "initial") {
+            const reg = (typeof globalThis !== "undefined") && ((globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(kebab)) ||
+              (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(kebab)));
+            if (reg && reg.initialValue !== null && reg.initialValue !== undefined) return reg.initialValue;
+          } else if (low === "inherit" || low === "unset") {
+            if (u !== undefined) return u;
+          }
+        }
+        return r;
+      };
+      const rawF0 = resolveWideAndVars(f0[prop]);
+      const rawF1 = resolveWideAndVars(f1[prop]);
       const v0 = composeAnimValue(kebab, u, rawF0, f0.composite || effect.composite);
       const v1 = composeAnimValue(kebab, u, rawF1, f1.composite || effect.composite);
       let outVal;
@@ -1743,6 +1768,7 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
         result[kebab] = clampAnimPropValue(kebab, outVal);
       }
     }
+  }
   }
   return result;
 }
@@ -2262,39 +2288,46 @@ if (typeof globalThis !== "undefined") {
     } else {
       localTime = anim.playState === "paused" ? 0 : (now - anim.startTime);
     }
-    const activeMs = localTime - anim.delayMs;
-    const totalMs = anim.iterations === Infinity ? Infinity : anim.durationMs * anim.iterations;
-    if (activeMs < 0 && anim.fill !== "backwards" && anim.fill !== "both") return out;
-    if (activeMs >= totalMs && anim.fill !== "forwards" && anim.fill !== "both") return out;
+    const effT = (anim.anim && anim.anim.effect && typeof anim.anim.effect.getTiming === "function") ? anim.anim.effect.getTiming() : null;
+    const effDelay = effT && typeof effT.delay === "number" ? effT.delay : anim.delayMs;
+    const effDuration = effT && typeof effT.duration === "number" ? effT.duration : anim.durationMs;
+    const effIterations = effT && typeof effT.iterations === "number" ? effT.iterations : anim.iterations;
+    const effFill = effT && effT.fill ? effT.fill : anim.fill;
+    const effDirection = effT && effT.direction ? effT.direction : anim.direction;
+    const effEasing = effT && effT.easing ? effT.easing : anim.easing;
+    const activeMs = localTime - effDelay;
+    const totalMs = effIterations === Infinity ? Infinity : effDuration * effIterations;
+    if (activeMs < 0 && effFill !== "backwards" && effFill !== "both") return out;
+    if (activeMs >= totalMs && effFill !== "forwards" && effFill !== "both") return out;
 
     let progress;
     if (activeMs <= 0) {
-      progress = (anim.direction === "reverse" || anim.direction === "alternate-reverse") ? 1 : 0;
+      progress = (effDirection === "reverse" || effDirection === "alternate-reverse") ? 1 : 0;
     } else if (activeMs >= totalMs) {
-      if (anim.iterations === 0) {
-        const rev0 = anim.direction === "reverse" || anim.direction === "alternate-reverse";
+      if (effIterations === 0) {
+        const rev0 = effDirection === "reverse" || effDirection === "alternate-reverse";
         progress = rev0 ? 1 : 0;
       } else {
-        const frac = anim.iterations % 1;
+        const frac = effIterations % 1;
         const baseP = frac === 0 ? 1 : frac;
-        const lastIter = Math.max(0, Math.ceil(anim.iterations) - 1);
-        const rev = anim.direction === "reverse" ||
-          (anim.direction === "alternate" && (lastIter % 2) === 1) ||
-          (anim.direction === "alternate-reverse" && (lastIter % 2) === 0);
+        const lastIter = Math.max(0, Math.ceil(effIterations) - 1);
+        const rev = effDirection === "reverse" ||
+          (effDirection === "alternate" && (lastIter % 2) === 1) ||
+          (effDirection === "alternate-reverse" && (lastIter % 2) === 0);
         progress = rev ? (1 - baseP) : baseP;
       }
     } else {
-      const iterIdx = Math.floor(activeMs / anim.durationMs);
-      progress = (activeMs % anim.durationMs) / anim.durationMs;
+      const iterIdx = Math.floor(activeMs / effDuration);
+      progress = (activeMs % effDuration) / effDuration;
       if (
-        anim.direction === "reverse" ||
-        (anim.direction === "alternate" && (iterIdx % 2) === 1) ||
-        (anim.direction === "alternate-reverse" && (iterIdx % 2) === 0)
+        effDirection === "reverse" ||
+        (effDirection === "alternate" && (iterIdx % 2) === 1) ||
+        (effDirection === "alternate-reverse" && (iterIdx % 2) === 0)
       ) {
         progress = 1 - progress;
       }
     }
-    const easedP = evaluateAnimationEasing(anim.easing, progress);
+    const easedP = evaluateAnimationEasing(effEasing, progress);
 
     const allProps = new Set();
     for (let i = 0; i < frames.length; i++) {

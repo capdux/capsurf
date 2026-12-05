@@ -5736,3 +5736,7 @@
 ## [Phase 1167] css-properties-values-api 78/124 (+2/+11, 705/928) + variations (+7 子测) + css-text 摸底
 - `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `hasInvalidCalcUnitMix` 裸数+单位混排拒绝、`@font-face` `calc()` 描述符、`__capsurf_syncAtProperties`、`__capsurf_flushPendingStyleChecks`、`updateTiming`、关键帧 `var()` 解析与 `resolveVarsInMap` 简写展开。
 - `test/stats.md`: 同步 `/css/css-properties-values-api/` (**78/124, 705/928**)、`/css/css-fonts/variations/` (**22/34, 285/486**)，登记 `/css/css-text/letter-spacing/` (**10/33**)、`/css/css-text/word-spacing/` (**4/8**)、`/css/css-text/text-indent/` (**10/28**)。
+
+## [Phase 1168] css-properties-values-api 81/124 (+3/+7, 712/928) + css-text 摸底
+- `src/js/shim/{cssom,animations}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `syntax: "*"` 空空格 `initial-value`、ShadowRoot `@property` 收集、`CSSStyleValue`/`CSSUnitValue`/`CSSUnparsedValue`、`KeyframeEffect.setKeyframes`、两遍动画求值与 `evalCssAnimationStyles` 实时 `getTiming()`。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` (**81/124, 712/928**)，登记 `/css/css-text/white-space/` (**84/456**)、`/css/css-text/text-align/` (**38/114**)、`/css/css-text/text-justify/` (**7/22**)。

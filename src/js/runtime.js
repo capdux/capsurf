@@ -15452,10 +15452,15 @@
       const parsed = parsePropertySyntax(syntaxStr);
       if (!parsed) return false;
       const raw = String(valStr == null ? "" : valStr).trim();
+      if (parsed.universal) {
+        if (typeof valStr === "string" && valStr.length > 0 && !_CSS_WIDE_KW_SET.has(raw.toLowerCase())) {
+          return !requireIndependent || isComputationallyIndependentValue(valStr);
+        }
+        return false;
+      }
       if (!raw) return false;
       if (_CSS_WIDE_KW_SET.has(raw.toLowerCase())) return false;
       if (requireIndependent && !isComputationallyIndependentValue(raw)) return false;
-      if (parsed.universal) return true;
       for (let i = 0; i < parsed.components.length; i++) {
         const comp = parsed.components[i];
         if (!comp.mult) {
@@ -19730,6 +19735,40 @@
         const nsMap = { defaultNs: null, prefixes: new Map() };
         walkBlock(styles[i].textContent || "", 1e9, "", nsMap);
       }
+      // Also collect @property rules from any shadow roots in the document,
+      // and normal rules from the element's own shadow root (if inside one).
+      const elRoot = el && typeof el.getRootNode === "function" ? el.getRootNode() : null;
+      const isElInShadow = !!(elRoot && elRoot !== doc && elRoot.host);
+      const visitedRoots = new Set();
+      function walkShadowRootsForCascade(rootNode) {
+        if (!rootNode || visitedRoots.has(rootNode)) return;
+        visitedRoots.add(rootNode);
+        if (rootNode !== doc && typeof rootNode.querySelectorAll === "function") {
+          const sStyles = rootNode.querySelectorAll("style");
+          for (let i = 0; i < sStyles.length; i++) {
+            const nsMap = { defaultNs: null, prefixes: new Map() };
+            if (isElInShadow && rootNode === elRoot) {
+              walkBlock(sStyles[i].textContent || "", 1e9, "", nsMap);
+            } else {
+              const chunks = splitStylesheetRules(sStyles[i].textContent || "");
+              for (let ci = 0; ci < chunks.length; ci++) {
+                const rawSel = (chunks[ci].selectorText || "").trim();
+                if (rawSel.startsWith("@property ")) {
+                  walkBlock(chunks[ci].cssText || (rawSel + "{" + (chunks[ci].declText || "") + "}"), 1e9, "", nsMap);
+                }
+              }
+            }
+          }
+        }
+        if (typeof rootNode.querySelectorAll === "function") {
+          const allEls = rootNode.querySelectorAll("*");
+          for (let i = 0; i < allEls.length; i++) {
+            const sr = allEls[i]._shadowRoot || allEls[i].shadowRoot;
+            if (sr) walkShadowRootsForCascade(sr);
+          }
+        }
+      }
+      walkShadowRootsForCascade(doc);
       return { rules, regProps, hasNamespace };
     }
 
@@ -22765,14 +22804,57 @@
     installGetComputedStyle(global);
     if (typeof globalThis !== "undefined") installGetComputedStyle(globalThis);
     if (typeof window !== "undefined") installGetComputedStyle(window);
-    if (typeof Element !== "undefined" && Element.prototype && !Element.prototype.computedStyleMap) {
+    if (typeof globalThis !== "undefined" && typeof globalThis.CSSStyleValue !== "function") {
+      function CSSStyleValue() {}
+      CSSStyleValue.prototype.toString = function () { return ""; };
+      function CSSUnitValue(value, unit) {
+        this.value = Number(value);
+        this.unit = String(unit || "number");
+      }
+      CSSUnitValue.prototype = Object.create(CSSStyleValue.prototype);
+      CSSUnitValue.prototype.constructor = CSSUnitValue;
+      CSSUnitValue.prototype.toString = function () {
+        return this.unit === "number" ? String(this.value) : (this.unit === "percent" ? String(this.value) + "%" : String(this.value) + this.unit);
+      };
+      function CSSUnparsedValue(members) {
+        const arr = Array.isArray(members) ? members.slice() : [];
+        arr.__proto__ = CSSUnparsedValue.prototype;
+        return arr;
+      }
+      CSSUnparsedValue.prototype = Object.create(Array.prototype);
+      CSSUnparsedValue.prototype.constructor = CSSUnparsedValue;
+      CSSUnparsedValue.prototype.toString = function () { return this.join(""); };
+      global.CSSStyleValue = globalThis.CSSStyleValue = CSSStyleValue;
+      global.CSSUnitValue = globalThis.CSSUnitValue = CSSUnitValue;
+      global.CSSUnparsedValue = globalThis.CSSUnparsedValue = CSSUnparsedValue;
+      if (typeof window !== "undefined") {
+        window.CSSStyleValue = CSSStyleValue;
+        window.CSSUnitValue = CSSUnitValue;
+        window.CSSUnparsedValue = CSSUnparsedValue;
+      }
+    }
+    if (typeof Element !== "undefined" && Element.prototype) {
       Element.prototype.computedStyleMap = function () {
         const el = this;
         return {
           get: function (prop) {
+            const pname = String(prop || "");
             const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
-            const v = cs ? cs.getPropertyValue(prop) : "";
-            return { toString: function () { return String(v || ""); } };
+            const v = cs ? String(cs.getPropertyValue(pname) || "").trim() : "";
+            if (pname.startsWith("--")) {
+              const reg = (typeof globalThis !== "undefined" && globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(pname)) ||
+                _atProperties.get(pname);
+              const syn = reg && reg.syntax ? String(reg.syntax).trim() : "*";
+              if (syn !== "*" && v) {
+                const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms|dppx|dpi|dpcm|%)?$/i.exec(v);
+                if (m) {
+                  const u = m[2] ? (m[2] === "%" ? "percent" : m[2].toLowerCase()) : "number";
+                  if (typeof CSSUnitValue === "function") return new CSSUnitValue(Number(m[1]), u);
+                }
+              }
+              if (typeof CSSUnparsedValue === "function") return new CSSUnparsedValue(v ? [v] : []);
+            }
+            return { toString: function () { return v; } };
           },
           has: function (prop) {
             const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
@@ -57020,6 +57102,11 @@
     configurable: true,
   });
 
+  KeyframeEffect.prototype.setKeyframes = function (keyframes) {
+    this.keyframes = normalizeKeyframesInput(keyframes);
+    bumpAnimationDomEpoch();
+  };
+
   AnimationEffect.prototype.getTiming = function () {
     return {
       delay: this.delay,
@@ -57497,12 +57584,18 @@
     const result = {};
     if (!element) return result;
     const wantPseudo = String(pseudoElt || "").toLowerCase();
+    const matchingAnims = [];
     for (const anim of registeredAnimations) {
       if (!anim || !anim.effect || anim.effect.target !== element) continue;
       if (anim._transitionProperty || anim._animationName) continue;
       const animPseudo = String(anim.effect.pseudoElement || "").toLowerCase();
       if (animPseudo !== wantPseudo) continue;
       if (anim.playState === "idle") continue;
+      matchingAnims.push(anim);
+    }
+    const passCount = matchingAnims.length > 1 ? 2 : 1;
+    for (let animPass = 0; animPass < passCount; animPass++) {
+    for (const anim of matchingAnims) {
       const effect = anim.effect;
       const frames = effect.keyframes;
       if (!frames || frames.length === 0) continue;
@@ -57629,8 +57722,22 @@
             (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(kebab));
           if (reg && reg.initialValue !== null && reg.initialValue !== undefined) u = reg.initialValue;
         }
-        const rawF0 = resolveKeyframeVars(f0[prop], result);
-        const rawF1 = resolveKeyframeVars(f1[prop], result);
+        const resolveWideAndVars = (rawV) => {
+          const r = resolveKeyframeVars(rawV, result);
+          if (kebab.startsWith("--") && typeof r === "string") {
+            const low = r.trim().toLowerCase();
+            if (low === "initial") {
+              const reg = (typeof globalThis !== "undefined") && ((globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(kebab)) ||
+                (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(kebab)));
+              if (reg && reg.initialValue !== null && reg.initialValue !== undefined) return reg.initialValue;
+            } else if (low === "inherit" || low === "unset") {
+              if (u !== undefined) return u;
+            }
+          }
+          return r;
+        };
+        const rawF0 = resolveWideAndVars(f0[prop]);
+        const rawF1 = resolveWideAndVars(f1[prop]);
         const v0 = composeAnimValue(kebab, u, rawF0, f0.composite || effect.composite);
         const v1 = composeAnimValue(kebab, u, rawF1, f1.composite || effect.composite);
         let outVal;
@@ -57654,6 +57761,7 @@
           result[kebab] = clampAnimPropValue(kebab, outVal);
         }
       }
+    }
     }
     return result;
   }
@@ -58173,39 +58281,46 @@
       } else {
         localTime = anim.playState === "paused" ? 0 : (now - anim.startTime);
       }
-      const activeMs = localTime - anim.delayMs;
-      const totalMs = anim.iterations === Infinity ? Infinity : anim.durationMs * anim.iterations;
-      if (activeMs < 0 && anim.fill !== "backwards" && anim.fill !== "both") return out;
-      if (activeMs >= totalMs && anim.fill !== "forwards" && anim.fill !== "both") return out;
+      const effT = (anim.anim && anim.anim.effect && typeof anim.anim.effect.getTiming === "function") ? anim.anim.effect.getTiming() : null;
+      const effDelay = effT && typeof effT.delay === "number" ? effT.delay : anim.delayMs;
+      const effDuration = effT && typeof effT.duration === "number" ? effT.duration : anim.durationMs;
+      const effIterations = effT && typeof effT.iterations === "number" ? effT.iterations : anim.iterations;
+      const effFill = effT && effT.fill ? effT.fill : anim.fill;
+      const effDirection = effT && effT.direction ? effT.direction : anim.direction;
+      const effEasing = effT && effT.easing ? effT.easing : anim.easing;
+      const activeMs = localTime - effDelay;
+      const totalMs = effIterations === Infinity ? Infinity : effDuration * effIterations;
+      if (activeMs < 0 && effFill !== "backwards" && effFill !== "both") return out;
+      if (activeMs >= totalMs && effFill !== "forwards" && effFill !== "both") return out;
 
       let progress;
       if (activeMs <= 0) {
-        progress = (anim.direction === "reverse" || anim.direction === "alternate-reverse") ? 1 : 0;
+        progress = (effDirection === "reverse" || effDirection === "alternate-reverse") ? 1 : 0;
       } else if (activeMs >= totalMs) {
-        if (anim.iterations === 0) {
-          const rev0 = anim.direction === "reverse" || anim.direction === "alternate-reverse";
+        if (effIterations === 0) {
+          const rev0 = effDirection === "reverse" || effDirection === "alternate-reverse";
           progress = rev0 ? 1 : 0;
         } else {
-          const frac = anim.iterations % 1;
+          const frac = effIterations % 1;
           const baseP = frac === 0 ? 1 : frac;
-          const lastIter = Math.max(0, Math.ceil(anim.iterations) - 1);
-          const rev = anim.direction === "reverse" ||
-            (anim.direction === "alternate" && (lastIter % 2) === 1) ||
-            (anim.direction === "alternate-reverse" && (lastIter % 2) === 0);
+          const lastIter = Math.max(0, Math.ceil(effIterations) - 1);
+          const rev = effDirection === "reverse" ||
+            (effDirection === "alternate" && (lastIter % 2) === 1) ||
+            (effDirection === "alternate-reverse" && (lastIter % 2) === 0);
           progress = rev ? (1 - baseP) : baseP;
         }
       } else {
-        const iterIdx = Math.floor(activeMs / anim.durationMs);
-        progress = (activeMs % anim.durationMs) / anim.durationMs;
+        const iterIdx = Math.floor(activeMs / effDuration);
+        progress = (activeMs % effDuration) / effDuration;
         if (
-          anim.direction === "reverse" ||
-          (anim.direction === "alternate" && (iterIdx % 2) === 1) ||
-          (anim.direction === "alternate-reverse" && (iterIdx % 2) === 0)
+          effDirection === "reverse" ||
+          (effDirection === "alternate" && (iterIdx % 2) === 1) ||
+          (effDirection === "alternate-reverse" && (iterIdx % 2) === 0)
         ) {
           progress = 1 - progress;
         }
       }
-      const easedP = evaluateAnimationEasing(anim.easing, progress);
+      const easedP = evaluateAnimationEasing(effEasing, progress);
 
       const allProps = new Set();
       for (let i = 0; i < frames.length; i++) {
