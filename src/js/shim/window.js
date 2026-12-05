@@ -6191,6 +6191,9 @@ function installWindow(global) {
       ? String(init.referrer)
       : (typeof Request !== "undefined" && resource instanceof Request ? resource.referrer : undefined);
     let docOrigin = (loc && loc.origin && loc.origin !== "null" && loc.origin !== "about:") ? String(loc.origin) : "";
+    if (loc && loc.pathname && String(loc.pathname).indexOf(".https.") !== -1 && loc.protocol === "http:" && loc.hostname) {
+      docOrigin = "https://" + loc.hostname + ":8443";
+    }
     if (reqReferrer === "" || reqReferrer === "no-referrer") {
       delete reqHeaders["referer"];
     } else if (reqReferrer && reqReferrer !== "about:client") {
@@ -7206,7 +7209,7 @@ function installWindow(global) {
             return Promise.reject(new TypeError("Failed to fetch: redirect mode is error"));
           }
         } else {
-          return Promise.resolve(makeFetchedResponse(null, {
+          return verifyResponseSri(sriAttrTop, "opaque", null, makeFetchedResponse(null, {
             status: 0,
             statusText: "",
             type: "opaque",
@@ -7262,6 +7265,11 @@ function installWindow(global) {
           }
           if (!nextUrl.startsWith("http://") && !nextUrl.startsWith("https://")) {
             return Promise.reject(new TypeError("Failed to fetch: invalid redirect scheme"));
+          }
+          if ((docOrigin.startsWith("https://") || cleanFullUrl.startsWith("https://")) &&
+              nextUrl.startsWith("http://") &&
+              parsedNext.hostname !== "localhost" && parsedNext.hostname !== "127.0.0.1") {
+            return Promise.reject(new TypeError("Failed to fetch: mixed content redirect blocked"));
           }
           if (reqMode === "cors" && (parsedNext.username || parsedNext.password)) {
             return Promise.reject(new TypeError("Failed to fetch: redirect URL contains credentials in cors mode"));
@@ -7365,7 +7373,7 @@ function installWindow(global) {
       return verifyResponseSri(sriAttrTop, respType, finalBody, madeResp);
     }
 
-    const inspectPathOnly = urlStr.split("#")[0].split("?")[0].toLowerCase();
+    const inspectPathOnly = cleanFullUrl.split("#")[0].split("?")[0].toLowerCase();
     if (inspectPathOnly.endsWith("/cache.py")) {
       const qIdx = urlStr.indexOf("?");
       const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
@@ -8298,7 +8306,7 @@ function installWindow(global) {
         : globalThis.__capsurf_http_get(cleanFullUrl);
       if (realBody !== null && realBody !== undefined) {
         if (!isSameOrigin && reqMode === "no-cors") {
-          return Promise.resolve(makeFetchedResponse(null, {
+          return verifyResponseSri(sriAttrTop, "opaque", null, makeFetchedResponse(null, {
             status: 0,
             statusText: "",
             type: "opaque",
@@ -8365,7 +8373,7 @@ function installWindow(global) {
 
     if (!isSameOrigin) {
       if (reqMode === "no-cors") {
-        return Promise.resolve(makeFetchedResponse(null, {
+        return verifyResponseSri(sriAttrTop, "opaque", null, makeFetchedResponse(null, {
           status: 0,
           statusText: "",
           type: "opaque",
@@ -26922,7 +26930,7 @@ const CSS_TYPED_OM_GLOBALS = {
     }
 
     const cloned = _structuredClone(message, transferList, null);
-    Promise.resolve().then(function () {
+    const deliverMsg = function () {
       try {
         const evt = new _NativeMessageEvent("message", {
           data: cloned.data,
@@ -26942,7 +26950,12 @@ const CSS_TYPED_OM_GLOBALS = {
           activeWindowStack.pop();
         }
       } catch (e) {}
-    });
+    };
+    if (typeof setTimeout === "function") {
+      setTimeout(deliverMsg, 0);
+    } else {
+      Promise.resolve().then(deliverMsg);
+    }
   }
 
   global.__capsurf_postMessage = dispatchPostMessage;

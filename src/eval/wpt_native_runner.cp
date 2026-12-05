@@ -611,6 +611,26 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        }, timeout || 0);\n" ++
     "      },\n" ++
     "      add_cleanup: function(f) { if (typeof f === 'function') cleanups.push(f); },\n" ++
+    "      step_wait_func: function(cond, func, description, timeout, interval) {\n" ++
+    "        if (timeout === undefined) timeout = 3000;\n" ++
+    "        if (interval === undefined) interval = 50;\n" ++
+    "        var deadline = Date.now() + timeout;\n" ++
+    "        var test_this = t;\n" ++
+    "        function poll() {\n" ++
+    "          Promise.resolve(cond()).then(function(res) {\n" ++
+    "            if (res) { func(); }\n" ++
+    "            else if (Date.now() >= deadline) { assert_true(false, description || 'Timed out waiting on condition'); }\n" ++
+    "            else { setTimeout(poll, interval); }\n" ++
+    "          }, test_this.unreached_func('step_wait_func'));\n" ++
+    "        }\n" ++
+    "        poll();\n" ++
+    "      },\n" ++
+    "      step_wait_func_done: function(cond, func, description, timeout, interval) {\n" ++
+    "        t.step_wait_func(cond, function() { if (func) func(); t.done(); }, description, timeout, interval);\n" ++
+    "      },\n" ++
+    "      step_wait: function(cond, description, timeout, interval) {\n" ++
+    "        return new Promise(function(resolve) { t.step_wait_func(cond, resolve, description, timeout, interval); });\n" ++
+    "      },\n" ++
     "      done: function() {}\n" ++
     "    };\n" ++
     "    var status = 'PASS';\n" ++
@@ -681,6 +701,26 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        }, timeout || 0);\n" ++
     "      },\n" ++
     "      add_cleanup: function(f) { if (typeof f === 'function') cleanups.push(f); },\n" ++
+    "      step_wait_func: function(cond, func, description, timeout, interval) {\n" ++
+    "        if (timeout === undefined) timeout = 3000;\n" ++
+    "        if (interval === undefined) interval = 50;\n" ++
+    "        var deadline = Date.now() + timeout;\n" ++
+    "        var test_this = t;\n" ++
+    "        function poll() {\n" ++
+    "          Promise.resolve(cond()).then(function(res) {\n" ++
+    "            if (res) { func(); }\n" ++
+    "            else if (Date.now() >= deadline) { assert_true(false, description || 'Timed out waiting on condition'); }\n" ++
+    "            else { setTimeout(poll, interval); }\n" ++
+    "          }, test_this.unreached_func('step_wait_func'));\n" ++
+    "        }\n" ++
+    "        poll();\n" ++
+    "      },\n" ++
+    "      step_wait_func_done: function(cond, func, description, timeout, interval) {\n" ++
+    "        t.step_wait_func(cond, function() { if (func) func(); t.done(); }, description, timeout, interval);\n" ++
+    "      },\n" ++
+    "      step_wait: function(cond, description, timeout, interval) {\n" ++
+    "        return new Promise(function(resolve) { t.step_wait_func(cond, resolve, description, timeout, interval); });\n" ++
+    "      },\n" ++
     "      done: function() {}\n" ++
     "    };\n" ++
     "    var pToken = { _done: false };\n" ++
@@ -2438,12 +2478,16 @@ pub struct WptNativeRunner {
                         const key = body[i + 2 .. i + 2 + rel_end];
                         if (std.mem.indexOfScalar(u8, key, '\n') == null && std.mem.indexOfScalar(u8, key, '{') == null) {
                             let repl: ([]const u8)? = null;
-                            if (std.mem.eql(u8, key, "domains[www]") || std.mem.eql(u8, key, "domains[www1]") ||
-                                std.mem.eql(u8, key, "hosts[alt][www]") || std.mem.eql(u8, key, "hosts[alt][www1]"))
-                            {
+                            if (std.mem.eql(u8, key, "hosts[alt][]")) {
+                                repl = "localhost";
+                            } else if (std.mem.eql(u8, key, "domains[www]") || std.mem.eql(u8, key, "domains[www1]")) {
                                 repl = "www1.web-platform.test";
-                            } else if (std.mem.eql(u8, key, "domains[www2]") || std.mem.eql(u8, key, "hosts[alt][www2]")) {
+                            } else if (std.mem.eql(u8, key, "hosts[alt][www]") || std.mem.eql(u8, key, "hosts[alt][www1]")) {
+                                repl = "www1.localhost";
+                            } else if (std.mem.eql(u8, key, "domains[www2]")) {
                                 repl = "www2.web-platform.test";
+                            } else if (std.mem.eql(u8, key, "hosts[alt][www2]")) {
+                                repl = "www2.localhost";
                             } else if (std.mem.eql(u8, key, "host") || std.mem.eql(u8, key, "domains[]") ||
                                 std.mem.startsWith(u8, key, "domains[") || std.mem.startsWith(u8, key, "hosts[") ||
                                 std.mem.eql(u8, key, "location[hostname]"))
@@ -3056,7 +3100,7 @@ pub struct WptNativeRunner {
                 ctx.freeValue(exc);
             }
             ctx.drainJobs();
-            if (rem_ms > 0 && rem_ms <= 2500 && total_slept_ms < 2500) {
+            if (rem_ms > 0 && rem_ms <= 3600 && total_slept_ms < 3600) {
                 const step_ms: i32 = if (rem_ms > 50) @as(i32, 50) else rem_ms;
                 const sleep_ms = @as(u64, @intCast(step_ms));
                 * = usleep(@as(u32, @intCast(step_ms)) * 1000);

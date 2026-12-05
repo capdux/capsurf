@@ -3445,7 +3445,10 @@ function installHtmlClasses(global) {
         const parser = new Ctor();
         const reqMime = (opts && opts.mimeType) ? String(opts.mimeType).toLowerCase() : "text/html";
         const parseType = (reqMime === "text/xml" || reqMime === "application/xml" || reqMime.endsWith("+xml") || reqMime === "image/svg+xml" || reqMime === "application/xhtml+xml") ? reqMime : "text/html";
-        newDoc = parser.parseFromString(html, parseType);
+        const parseInput = (reqMime === "text/plain")
+          ? ("<!doctype html><html><head></head><body><pre>" + String(html).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</pre></body></html>")
+          : html;
+        newDoc = parser.parseFromString(parseInput, parseType);
         if (newDoc) {
           if (opts && opts.mimeType) newDoc.contentType = reqMime;
           ensureParsedElementLayoutProps(newDoc);
@@ -4235,6 +4238,23 @@ function installHtmlClasses(global) {
 
   global.__capsurf_on_iframe_connected = onIframeConnected;
   if (typeof globalThis !== "undefined") globalThis.__capsurf_on_iframe_connected = onIframeConnected;
+  function onIframeDisconnected(iframeEl) {
+    if (!iframeEl) return;
+    const cw = iframeEl._contentWindow;
+    if (!cw) return;
+    try {
+      const phEv = typeof Event === "function" ? new Event("pagehide", { bubbles: false, cancelable: false }) : { type: "pagehide" };
+      if (typeof cw.dispatchEvent === "function") cw.dispatchEvent(phEv);
+      if (typeof cw.onpagehide === "function") cw.onpagehide.call(cw, phEv);
+    } catch (_e) {}
+    try {
+      const ulEv = typeof Event === "function" ? new Event("unload", { bubbles: false, cancelable: false }) : { type: "unload" };
+      if (typeof cw.dispatchEvent === "function") cw.dispatchEvent(ulEv);
+      if (typeof cw.onunload === "function") cw.onunload.call(cw, ulEv);
+    } catch (_e) {}
+  }
+  global.__capsurf_on_iframe_disconnected = onIframeDisconnected;
+  if (typeof globalThis !== "undefined") globalThis.__capsurf_on_iframe_disconnected = onIframeDisconnected;
   global.__capsurf_getOrCreateIframeWindow = getOrCreateIframeWindow;
   if (typeof globalThis !== "undefined") globalThis.__capsurf_getOrCreateIframeWindow = getOrCreateIframeWindow;
 

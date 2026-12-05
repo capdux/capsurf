@@ -948,6 +948,12 @@ function detachChildInternal(parent, child, suppressLifecycle) {
     children.splice(idx, 1);
   }
   child.parentNode = null;
+  if (wasConnected && child && child.nodeType === 1) {
+    const dtag = String(child.localName || child.tagName || "").toLowerCase();
+    if ((dtag === "iframe" || dtag === "frame") && typeof global !== "undefined" && typeof global.__capsurf_on_iframe_disconnected === "function") {
+      global.__capsurf_on_iframe_disconnected(child);
+    }
+  }
   child._capsurf_disconnected = true;
   markDetachedIframeContentWindow(child);
   if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
@@ -1415,6 +1421,12 @@ Node.prototype.removeChild = function (child) {
     children.splice(idx, 1);
   }
   child.parentNode = null;
+  if (wasConnected && child && child.nodeType === 1) {
+    const dtag = String(child.localName || child.tagName || "").toLowerCase();
+    if ((dtag === "iframe" || dtag === "frame") && typeof global !== "undefined" && typeof global.__capsurf_on_iframe_disconnected === "function") {
+      global.__capsurf_on_iframe_disconnected(child);
+    }
+  }
   child._capsurf_disconnected = true;
   markDetachedIframeContentWindow(child);
   if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {
@@ -2626,6 +2638,12 @@ DocumentFragment.prototype.removeChild = function (child) {
   if (idx >= 0) kids.splice(idx, 1);
   if (child._ownerFragment === this) child._ownerFragment = null;
   child.parentNode = null;
+  if (wasConnected && child && child.nodeType === 1) {
+    const dtag = String(child.localName || child.tagName || "").toLowerCase();
+    if ((dtag === "iframe" || dtag === "frame") && typeof global !== "undefined" && typeof global.__capsurf_on_iframe_disconnected === "function") {
+      global.__capsurf_on_iframe_disconnected(child);
+    }
+  }
   child._capsurf_disconnected = true;
   markDetachedIframeContentWindow(child);
   if (child._capsurfLinkMirror && child._capsurfLinkMirror.parentNode && child._capsurfLinkMirror !== child) {

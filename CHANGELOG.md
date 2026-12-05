@@ -6152,3 +6152,7 @@
 ## [Phase 1271] #138 fetch/content-length 3/3 + basic 29/31 + redirect 13/15 + content-type 3/4 + corp 2/4
 - `src/js/native_webapis.cp`, `src/js/shim/{file,element/html-classes,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 原生 SHA 摘要与 `SubtleCrypto.digest`、同步 abort 检查、WHATWG MIME 提取、CORP 拦截、`content-length.py`/`content-type.py`、421/401/407 与流式体重定向、`stash-take.py` JSON。
 - `test/stats.md`: 晋升 `/fetch/content-length/` (#138) 至 §0.1，更新 `basic/` (**29/31, 385/393**)、`redirect/` (**13/15, 366/373**)、`content-type/` (**3/4, 94/153**)、`corp/` (**2/4, 23/29**)、`abort/` (**2/3, 78/81**)。
+
+## [Phase 1272] fetch/content-type 152/153 (+58) + basic 30/31 + cors 380/419 (+41) + redirect 367/374
+- `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,element/html-classes,node-base,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `blob()` 动态 MIME、`text/plain` iframe、CORP `hosts[alt]` 与 `.https.`、`formData` abort、`step_wait*`、`opaque` SRI、定时器 `3600ms`、`postMessage` 宏任务、`iframe.remove()` `pagehide`/`unload` 与混合内容拦截。
+- `test/stats.md`: 更新 `content-type/` (**3/4, 152/153**)、`basic/` (**30/31, 387/393**)、`cors/` (**21/22, 380/419**)、`redirect/` (**13/15, 367/374**)。

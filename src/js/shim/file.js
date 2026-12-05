@@ -1174,7 +1174,7 @@ Request.prototype.clone = function () {
 Request.prototype.blob = function () {
   const self = this;
   return this._consumeBytes().then(function (u8) {
-    const mime = self._rawMimeType || "";
+    const mime = extractMimeFromHeaders(self._headers) || self._rawMimeType || "";
     return new Blob([u8], { _rawType: mime, type: mime });
   });
 };
@@ -1627,7 +1627,7 @@ Response.prototype.blob = function () {
   }
   const self = this;
   return this._consumeBytes().then(function (u8) {
-    const mime = self._rawMimeType || "";
+    const mime = extractMimeFromHeaders(self._headers) || self._rawMimeType || "";
     const blob = new Blob([u8], { _rawType: mime, type: mime });
     return blob;
   });
@@ -1811,6 +1811,9 @@ function parseFormDataFromBytes(u8, ct) {
 }
 
 Response.prototype.formData = function () {
+  if (this._signal && this._signal.aborted) {
+    return Promise.reject(this._signal.reason !== undefined ? this._signal.reason : new DOMException("The operation was aborted.", "AbortError"));
+  }
   if (typeof FormData !== "function") {
     return Promise.reject(new TypeError("FormData is not defined"));
   }

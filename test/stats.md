@@ -315,15 +315,15 @@
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |
 | `/WebCryptoAPI/import_export/` (20 全量) | **0/20 (61/7,667, 0.0%)** | Phase 1233 摸底；`spki`/`jwk` 公钥 `type` 误为 `secret`、坏 `usages` 未拒与 `algorithm.length` 缺失 |
-| `/fetch/api/basic/` (31 全量) | **29/31 (385/393, 93.5%)** | Phase 1271 补原生 SHA-1/256/384/512 `SubtleCrypto.digest`、`421` 重试与 `401`/`407` 流式拒绝（**+2/+13**）；仅余 2 项 |
+| `/fetch/api/basic/` (31 全量) | **30/31 (387/393, 96.8%)** | Phase 1272 补 `opaque` SRI 校验（`integrity` 全绿，**+1/+2**）；仅余 `keepalive` 1 项 |
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
 | `/WebCryptoAPI/generateKey/` (38 全量) | **0/38 (1,242/9,087, 0.0%)** | Phase 1235 摸底；坏 `usages`/参数未拒、`usages` 未去重、`algorithm.hash` 缺失与大小写 |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **0/19 (274/12,496, 0.0%)** | Phase 1236 摸底；`pbkdf2` usage/参数校验、`hkdf`/`ecdh` P-521 与 `cfrg`/`argon2` 不匹配 |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **0/9 (295/813, 0.0%)** | Phase 1236 摸底；detached `ArrayBuffer` `verify()`/`sign()` 未拒与 `eddsa_small_order_points` 误返回 `true` |
 | `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **0/7 (15/1,753, 0.9%)** | Phase 1237 摸底；`SubtleCrypto` `aes_cbc`/`aes_ctr`/`aes_gcm`/`aes_ocb`/`chacha20_poly1305`/`rsa_oaep` 校验失败 |
-| `/fetch/api/cors/` (22 全量) | **21/22 (339/379, 95.5%)** | Phase 1270 作用域限定同源 preflight-redirect 恢复 `cors-redirect-preflight`/`cors-preflight-cache-tainted`（**+3/+13**）；仅余 `cors-keepalive` 1 项 |
-| `/fetch/api/redirect/` (15 全量) | **13/15 (366/373, 86.7%)** | Phase 1271 补 `_streamDrained` 标记录入 `hadStreamBody` 拒绝流式体重定向（**+1/+4**）；仅余 2 项 keepalive |
+| `/fetch/api/cors/` (22 全量) | **21/22 (380/419, 95.5%)** | Phase 1272 补 `iframe.remove()` 派发 `pagehide`/`unload` 与 `postMessage` 宏任务（`cors-keepalive` **+41 子测**） |
+| `/fetch/api/redirect/` (15 全量) | **13/15 (367/374, 86.7%)** | Phase 1272 补定时器上限 `3600ms` 与混合内容重定向拦截（**+1 子测**）；余 2 项 keepalive |
 | `/WebCryptoAPI/digest/` (5 全量) | **0/5 (16/254, 0.0%)** | Phase 1238 摸底；SHA-1 摘要值不匹配、cSHAKE/SHA3 未支持与 kangarootwelve/turboshake OOM |
 | `/fetch/api/abort/` (3 全量) | **2/3 (78/81, 66.7%)** | Phase 1271 补 `Response.{blob,bytes,json,arrayBuffer,formData}` 同步 abort 检查（**+4 子测**）；仅余 `cache.https` 与 3 子测 |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
@@ -341,8 +341,8 @@
 | `/fetch/stale-while-revalidate/` (1 全量) | **0/1 (0/1, 0.0%)** | Phase 1263 摸底；`stale-while-revalidate` 后台重验证与脚本缓存 |
 | `/fetch/origin/` (1 全量) | **0/1 (0/43, 0.0%)** | Phase 1263 摸底；各请求目标下 `Origin` 头规范化矩阵 |
 | `/fetch/orb/` (5 全量) | **0/5 (9/75, 0.0%)** | Phase 1264 摸底；Opaque Response Blocking (ORB) 音频/视频/图像嗅探拦截 |
-| `/fetch/content-type/` (4 全量) | **3/4 (94/153, 75.0%)** | Phase 1271 补 WHATWG MIME 提取与 `charset` 继承、`iframe` 放行 `.py` 及 `<script>` charset 解码（**+1/+82**）；仅余 1 项 |
-| `/fetch/cross-origin-resource-policy/` (4 全量) | **2/4 (23/29, 50.0%)** | Phase 1271 补 CORP `hello.py`/`redirect.py` 与 `same-origin`/`same-site` 拦截（**+1/+14**） |
+| `/fetch/content-type/` (4 全量) | **3/4 (152/153, 75.0%)** | Phase 1272 补 `blob()` 动态重算 MIME 与 `text/plain` iframe `<pre>` 包裹（**+58 子测**）；仅余 1 子测 |
+| `/fetch/cross-origin-resource-policy/` (4 全量) | **2/4 (21/29, 50.0%)** | Phase 1272 补 `hosts[alt][] = localhost`、`.https.` `docOrigin` 与 `inspectPathOnly` 取 `cleanFullUrl` |
 | `/urlpattern/` (5 全量) | **0/5 (4/745, 0.0%)** | Phase 1265 摸底；`URLPattern` 构造与正则匹配 |
 | `/uievents/keyboard/` (5 全量) | **1/5 (2/15, 20.0%)** | Phase 1265 摸底；`KeyboardEvent` `key`/`code`/`location` 与修饰键 |
 | `/wasm/core/bulk-memory/` (8 全量) | **0/8 (454/8,134, 0.0%)** | Phase 1265 摸底；WASM `bulk-memory` 指令校验与越界陷阱 |
