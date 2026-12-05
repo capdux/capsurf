@@ -104,7 +104,7 @@
     "transition-timing-function", "translate", "unicode-bidi", "unicode-range",
     "user-select", "vertical-align", "view-transition-class", "view-transition-group", "view-transition-name",
     "visibility", "white-space", "white-space-collapse", "widows", "width",
-    "will-change", "word-break", "word-space-transform", "word-spacing", "word-wrap", "writing-mode", "z-index",
+    "will-change", "word-break", "word-space-transform", "word-spacing", "word-wrap", "writing-mode", "z-index", "zoom",
     "accent-color", "font-stretch", "offset", "offset-anchor", "offset-distance", "offset-path", "offset-position", "offset-rotate",
     "text-size-adjust", "text-box-trim",
     "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule",
@@ -1976,6 +1976,9 @@
       if (toks.length === 2) return /^(?:text|cap|ex|ideographic|ideographic-ink)$/.test(toks[0]) && /^(?:text|alphabetic|ideographic|ideographic-ink)$/.test(toks[1]);
       return false;
     }
+    if (prop === "text-box-trim") {
+      return /^(?:none|trim-start|trim-end|trim-both)$/.test(vLower);
+    }
     if (prop === "tab-size") {
       const toks = splitCssTokens(vLower);
       if (toks.length !== 1) return false;
@@ -2025,6 +2028,19 @@
         return true;
       }
       return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(t);
+    }
+    if (prop === "zoom") {
+      const toks = splitCssTokens(vLower);
+      if (toks.length !== 1) return false;
+      const t = toks[0];
+      if (t === "normal" || /^(?:var|env)\(/i.test(t)) return true;
+      if (/^(?:calc|min|max|clamp)\(/i.test(t)) {
+        if (!isValidCalcSyntax(t)) return false;
+        const tNoSign = t.replace(/sign\([^()]*\)/gi, "0");
+        if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms|hz|khz|dpi|dpcm|dppx|fr)\b/i.test(tNoSign)) return false;
+        return true;
+      }
+      return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(t);
     }
     if (prop === "font-feature-settings") {
       if (vLower === "normal") return true;
@@ -5582,6 +5598,19 @@
       if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
       return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(t);
     }
+    if (prop === "zoom") {
+      const toks = splitCssTokens(vLower);
+      if (toks.length !== 1) return false;
+      const t = toks[0];
+      if (t === "normal" || /^(?:var|env)\(/i.test(t)) return true;
+      if (/^(?:calc|min|max|clamp)\(/i.test(t)) {
+        if (!isValidCalcSyntax(t)) return false;
+        const tNoSign = t.replace(/sign\([^()]*\)/gi, "0");
+        if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms|hz|khz|dpi|dpcm|dppx|fr)\b/i.test(tNoSign)) return false;
+        return true;
+      }
+      return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(t);
+    }
     if (prop === "stroke-miterlimit") {
       const toks = splitCssTokens(vLower);
       if (toks.length !== 1) return false;
@@ -6110,6 +6139,9 @@
           if (r !== null && Number.isFinite(r)) return "calc(" + String(r === 0 ? 0 : r) + unit + ")";
         }
       }
+    }
+    if (key === "zoom") {
+      if (/^(?:calc|min|max|clamp|abs|sign|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(s)) return canonicalizeCalcToken(s);
     }
     if (ZERO_PX_PROPS.has(key)) {
       if (s === "0" || s === "+0" || s === "-0") return "0px";

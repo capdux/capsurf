@@ -423,10 +423,21 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
           out += "::slotted(" + sub + ")";
           seenTerminalPseudoEl = true;
           lastPseudoEl = "::slotted";
-        } else if (pName === ":host" || pName === ":host-context" || pName === ":has-slotted") {
+        } else if (pName === ":host" || pName === ":host-context") {
           if (!inner) return null;
           const sub = canonicalizeComplexSelector(inner, false, true, false, nsOpts);
-          if (sub === null || /[\s>+~]/.test(sub.replace(/\[[^\]]*\]/g, ""))) return null;
+          if (sub === null) return null;
+          let top = sub.replace(/\[[^\]]*\]/g, "");
+          while (/:(?:is|where|has)\([^()]*\)/i.test(top)) top = top.replace(/:(?:is|where|has)\([^()]*\)/gi, "");
+          if (/[\s>+~]/.test(top)) return null;
+          out += pName + "(" + sub + ")";
+        } else if (pName === ":has-slotted") {
+          if (!inner) return null;
+          const sub = canonicalizeComplexSelector(inner, false, true, false, nsOpts);
+          if (sub === null) return null;
+          let top = sub.replace(/\[[^\]]*\]/g, "");
+          while (/\([^()]*\)/.test(top)) top = top.replace(/\([^()]*\)/g, "");
+          if (/[\s>]/.test(top.replace(/\s*([+~>])\s*/g, "$1"))) return null;
           out += pName + "(" + sub + ")";
         } else if (pName === ":is" || pName === ":where") {
           if (!inner) return null;
@@ -496,22 +507,9 @@ function canonicalizeComplexSelector(raw, inHas, inFunc, inPart, nsOpts) {
           if (!hItems || hItems.length === 0) return null;
           const hOut = [];
           for (let hi = 0; hi < hItems.length; hi++) {
-            const hTok = hItems[hi].trim().toLowerCase();
-            if (!hTok) return null;
-            let A = 0, B = 0, ok = true;
-            if (hTok === "odd") { A = 2; B = 1; }
-            else if (hTok === "even") { A = 2; B = 0; }
-            else if (/^[+-]?\d+$/.test(hTok)) { A = 0; B = parseInt(hTok, 10); }
-            else {
-              const am = /^([+-]?\d*)n(?:\s*([+-])\s*(\d+))?$/.exec(hTok);
-              if (!am) ok = false;
-              else {
-                A = am[1] === "" || am[1] === "+" ? 1 : (am[1] === "-" ? -1 : parseInt(am[1], 10));
-                B = am[2] ? parseInt(am[2] + am[3], 10) : 0;
-              }
-            }
-            if (!ok) return null;
-            hOut.push(A === 0 ? String(B) : ((A === 1 ? "n" : (A === -1 ? "-n" : A + "n")) + (B === 0 ? "" : (B > 0 ? "+" + B : String(B)))));
+            const hTok = hItems[hi].trim();
+            if (!/^[+-]?\d+$/.test(hTok)) return null;
+            hOut.push(String(parseInt(hTok, 10)));
           }
           out += ":heading(" + hOut.join(", ") + ")";
         } else if (pName === "::scroll-button") {

@@ -5464,7 +5464,7 @@
       "transition-timing-function", "translate", "unicode-bidi", "unicode-range",
       "user-select", "vertical-align", "view-transition-class", "view-transition-group", "view-transition-name",
       "visibility", "white-space", "white-space-collapse", "widows", "width",
-      "will-change", "word-break", "word-space-transform", "word-spacing", "word-wrap", "writing-mode", "z-index",
+      "will-change", "word-break", "word-space-transform", "word-spacing", "word-wrap", "writing-mode", "z-index", "zoom",
       "accent-color", "font-stretch", "offset", "offset-anchor", "offset-distance", "offset-path", "offset-position", "offset-rotate",
       "text-size-adjust", "text-box-trim",
       "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule",
@@ -7336,6 +7336,9 @@
         if (toks.length === 2) return /^(?:text|cap|ex|ideographic|ideographic-ink)$/.test(toks[0]) && /^(?:text|alphabetic|ideographic|ideographic-ink)$/.test(toks[1]);
         return false;
       }
+      if (prop === "text-box-trim") {
+        return /^(?:none|trim-start|trim-end|trim-both)$/.test(vLower);
+      }
       if (prop === "tab-size") {
         const toks = splitCssTokens(vLower);
         if (toks.length !== 1) return false;
@@ -7385,6 +7388,19 @@
           return true;
         }
         return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(t);
+      }
+      if (prop === "zoom") {
+        const toks = splitCssTokens(vLower);
+        if (toks.length !== 1) return false;
+        const t = toks[0];
+        if (t === "normal" || /^(?:var|env)\(/i.test(t)) return true;
+        if (/^(?:calc|min|max|clamp)\(/i.test(t)) {
+          if (!isValidCalcSyntax(t)) return false;
+          const tNoSign = t.replace(/sign\([^()]*\)/gi, "0");
+          if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms|hz|khz|dpi|dpcm|dppx|fr)\b/i.test(tNoSign)) return false;
+          return true;
+        }
+        return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(t);
       }
       if (prop === "font-feature-settings") {
         if (vLower === "normal") return true;
@@ -10942,6 +10958,19 @@
         if (/^(?:calc|min|max|clamp|var|env)\(/i.test(t)) return true;
         return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(t);
       }
+      if (prop === "zoom") {
+        const toks = splitCssTokens(vLower);
+        if (toks.length !== 1) return false;
+        const t = toks[0];
+        if (t === "normal" || /^(?:var|env)\(/i.test(t)) return true;
+        if (/^(?:calc|min|max|clamp)\(/i.test(t)) {
+          if (!isValidCalcSyntax(t)) return false;
+          const tNoSign = t.replace(/sign\([^()]*\)/gi, "0");
+          if (/(?:\d|\.)(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms|hz|khz|dpi|dpcm|dppx|fr)\b/i.test(tNoSign)) return false;
+          return true;
+        }
+        return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(t);
+      }
       if (prop === "stroke-miterlimit") {
         const toks = splitCssTokens(vLower);
         if (toks.length !== 1) return false;
@@ -11470,6 +11499,9 @@
             if (r !== null && Number.isFinite(r)) return "calc(" + String(r === 0 ? 0 : r) + unit + ")";
           }
         }
+      }
+      if (key === "zoom") {
+        if (/^(?:calc|min|max|clamp|abs|sign|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(s)) return canonicalizeCalcToken(s);
       }
       if (ZERO_PX_PROPS.has(key)) {
         if (s === "0" || s === "+0" || s === "-0") return "0px";
@@ -27423,10 +27455,21 @@
             out += "::slotted(" + sub + ")";
             seenTerminalPseudoEl = true;
             lastPseudoEl = "::slotted";
-          } else if (pName === ":host" || pName === ":host-context" || pName === ":has-slotted") {
+          } else if (pName === ":host" || pName === ":host-context") {
             if (!inner) return null;
             const sub = canonicalizeComplexSelector(inner, false, true, false, nsOpts);
-            if (sub === null || /[\s>+~]/.test(sub.replace(/\[[^\]]*\]/g, ""))) return null;
+            if (sub === null) return null;
+            let top = sub.replace(/\[[^\]]*\]/g, "");
+            while (/:(?:is|where|has)\([^()]*\)/i.test(top)) top = top.replace(/:(?:is|where|has)\([^()]*\)/gi, "");
+            if (/[\s>+~]/.test(top)) return null;
+            out += pName + "(" + sub + ")";
+          } else if (pName === ":has-slotted") {
+            if (!inner) return null;
+            const sub = canonicalizeComplexSelector(inner, false, true, false, nsOpts);
+            if (sub === null) return null;
+            let top = sub.replace(/\[[^\]]*\]/g, "");
+            while (/\([^()]*\)/.test(top)) top = top.replace(/\([^()]*\)/g, "");
+            if (/[\s>]/.test(top.replace(/\s*([+~>])\s*/g, "$1"))) return null;
             out += pName + "(" + sub + ")";
           } else if (pName === ":is" || pName === ":where") {
             if (!inner) return null;
@@ -27496,22 +27539,9 @@
             if (!hItems || hItems.length === 0) return null;
             const hOut = [];
             for (let hi = 0; hi < hItems.length; hi++) {
-              const hTok = hItems[hi].trim().toLowerCase();
-              if (!hTok) return null;
-              let A = 0, B = 0, ok = true;
-              if (hTok === "odd") { A = 2; B = 1; }
-              else if (hTok === "even") { A = 2; B = 0; }
-              else if (/^[+-]?\d+$/.test(hTok)) { A = 0; B = parseInt(hTok, 10); }
-              else {
-                const am = /^([+-]?\d*)n(?:\s*([+-])\s*(\d+))?$/.exec(hTok);
-                if (!am) ok = false;
-                else {
-                  A = am[1] === "" || am[1] === "+" ? 1 : (am[1] === "-" ? -1 : parseInt(am[1], 10));
-                  B = am[2] ? parseInt(am[2] + am[3], 10) : 0;
-                }
-              }
-              if (!ok) return null;
-              hOut.push(A === 0 ? String(B) : ((A === 1 ? "n" : (A === -1 ? "-n" : A + "n")) + (B === 0 ? "" : (B > 0 ? "+" + B : String(B)))));
+              const hTok = hItems[hi].trim();
+              if (!/^[+-]?\d+$/.test(hTok)) return null;
+              hOut.push(String(parseInt(hTok, 10)));
             }
             out += ":heading(" + hOut.join(", ") + ")";
           } else if (pName === "::scroll-button") {
@@ -73486,6 +73516,9 @@
           computedMap.set("opacity", opRaw);
         }
       }
+      if (!computedMap.has("scroll-initial-target") || computedMap.get("scroll-initial-target") === "") {
+        computedMap.set("scroll-initial-target", "none");
+      }
       if (!computedMap.has("color") || computedMap.get("color") === "") {
         computedMap.set("color", isDarkColorScheme ? "rgb(255, 255, 255)" : "rgb(0, 0, 0)");
       } else {
@@ -73726,7 +73759,17 @@
             .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))cqw\b/gi, (_, n) => String(Number(n) * cw / 100))
             .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))px\b/gi, (_, n) => String(Number(n)))
             .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))rem\b/gi, (_, n) => String(Number(n) * rootFs))
-            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))em\b/gi, (_, n) => String(Number(n) * fs));
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))em\b/gi, (_, n) => String(Number(n) * fs))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))cm\b/gi, (_, n) => String(Number(n) * 96 / 2.54))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))mm\b/gi, (_, n) => String(Number(n) * 96 / 25.4))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))q\b/gi, (_, n) => String(Number(n) * 96 / 101.6))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))in\b/gi, (_, n) => String(Number(n) * 96))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))pt\b/gi, (_, n) => String(Number(n) * 96 / 72))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))pc\b/gi, (_, n) => String(Number(n) * 16))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))deg\b/gi, (_, n) => String(Number(n)))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))rad\b/gi, (_, n) => String(Number(n) * 180 / Math.PI))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))grad\b/gi, (_, n) => String(Number(n) * 0.9))
+            .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))turn\b/gi, (_, n) => String(Number(n) * 360));
           if (/^[\d+\-*/().\s]+$/.test(rep)) {
             try {
               const v = Function("return (" + rep + ")")();
@@ -73736,6 +73779,32 @@
           return full;
         });
       };
+      if (!computedMap.has("zoom") || computedMap.get("zoom") === "") {
+        computedMap.set("zoom", "1");
+      } else {
+        const zRaw = String(computedMap.get("zoom")).trim();
+        const zLower = zRaw.toLowerCase();
+        if (zLower === "normal" || zLower === "0" || zLower === "0%") {
+          computedMap.set("zoom", "1");
+        } else {
+          let zNum = null;
+          if (/^[+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(zRaw)) zNum = Number(zRaw);
+          else {
+            const zm = /^([+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(zRaw);
+            if (zm) zNum = Number(zm[1]) / 100;
+            else if (/^(?:calc|min|max|clamp|sign|abs|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(zRaw)) {
+              const zSig = evalSignCalls(zRaw, element);
+              const norm = zSig.replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))%/g, (_, n) => String(Number(n) / 100));
+              zNum = evalCssLengthExpr(norm, 0, fontSize);
+            }
+          }
+          if (zNum !== null && !isNaN(zNum) && isFinite(zNum)) {
+            computedMap.set("zoom", zNum === 0 ? "1" : String(Math.round(zNum * 1e6) / 1e6));
+          } else {
+            computedMap.set("zoom", zRaw);
+          }
+        }
+      }
       if (computedMap.has("dynamic-range-limit")) {
         const drlRaw = String(computedMap.get("dynamic-range-limit") || "").trim();
         const evalDrlMix = (str) => {
@@ -77128,7 +77197,7 @@
       "transition-timing-function", "translate", "unicode-bidi", "user-select", "vertical-align",
       "view-transition-class", "view-transition-group", "view-transition-name",
       "visibility", "white-space", "white-space-collapse", "widows", "width", "will-change", "word-break", "word-space-transform", "word-spacing", "word-wrap",
-      "writing-mode", "z-index",
+      "writing-mode", "z-index", "zoom", "scroll-initial-target",
       "accent-color", "font-stretch", "offset-anchor", "offset-distance", "offset-path", "offset-position", "offset-rotate",
       "text-size-adjust", "text-box-trim",
       "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule",

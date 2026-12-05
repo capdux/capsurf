@@ -13577,6 +13577,9 @@ function installWindow(global) {
         computedMap.set("opacity", opRaw);
       }
     }
+    if (!computedMap.has("scroll-initial-target") || computedMap.get("scroll-initial-target") === "") {
+      computedMap.set("scroll-initial-target", "none");
+    }
     if (!computedMap.has("color") || computedMap.get("color") === "") {
       computedMap.set("color", isDarkColorScheme ? "rgb(255, 255, 255)" : "rgb(0, 0, 0)");
     } else {
@@ -13817,7 +13820,17 @@ function installWindow(global) {
           .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))cqw\b/gi, (_, n) => String(Number(n) * cw / 100))
           .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))px\b/gi, (_, n) => String(Number(n)))
           .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))rem\b/gi, (_, n) => String(Number(n) * rootFs))
-          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))em\b/gi, (_, n) => String(Number(n) * fs));
+          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))em\b/gi, (_, n) => String(Number(n) * fs))
+          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))cm\b/gi, (_, n) => String(Number(n) * 96 / 2.54))
+          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))mm\b/gi, (_, n) => String(Number(n) * 96 / 25.4))
+          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))q\b/gi, (_, n) => String(Number(n) * 96 / 101.6))
+          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))in\b/gi, (_, n) => String(Number(n) * 96))
+          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))pt\b/gi, (_, n) => String(Number(n) * 96 / 72))
+          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))pc\b/gi, (_, n) => String(Number(n) * 16))
+          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))deg\b/gi, (_, n) => String(Number(n)))
+          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))rad\b/gi, (_, n) => String(Number(n) * 180 / Math.PI))
+          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))grad\b/gi, (_, n) => String(Number(n) * 0.9))
+          .replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))turn\b/gi, (_, n) => String(Number(n) * 360));
         if (/^[\d+\-*/().\s]+$/.test(rep)) {
           try {
             const v = Function("return (" + rep + ")")();
@@ -13827,6 +13840,32 @@ function installWindow(global) {
         return full;
       });
     };
+    if (!computedMap.has("zoom") || computedMap.get("zoom") === "") {
+      computedMap.set("zoom", "1");
+    } else {
+      const zRaw = String(computedMap.get("zoom")).trim();
+      const zLower = zRaw.toLowerCase();
+      if (zLower === "normal" || zLower === "0" || zLower === "0%") {
+        computedMap.set("zoom", "1");
+      } else {
+        let zNum = null;
+        if (/^[+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(zRaw)) zNum = Number(zRaw);
+        else {
+          const zm = /^([+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(zRaw);
+          if (zm) zNum = Number(zm[1]) / 100;
+          else if (/^(?:calc|min|max|clamp|sign|abs|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i.test(zRaw)) {
+            const zSig = evalSignCalls(zRaw, element);
+            const norm = zSig.replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))%/g, (_, n) => String(Number(n) / 100));
+            zNum = evalCssLengthExpr(norm, 0, fontSize);
+          }
+        }
+        if (zNum !== null && !isNaN(zNum) && isFinite(zNum)) {
+          computedMap.set("zoom", zNum === 0 ? "1" : String(Math.round(zNum * 1e6) / 1e6));
+        } else {
+          computedMap.set("zoom", zRaw);
+        }
+      }
+    }
     if (computedMap.has("dynamic-range-limit")) {
       const drlRaw = String(computedMap.get("dynamic-range-limit") || "").trim();
       const evalDrlMix = (str) => {
@@ -17219,7 +17258,7 @@ function installWindow(global) {
     "transition-timing-function", "translate", "unicode-bidi", "user-select", "vertical-align",
     "view-transition-class", "view-transition-group", "view-transition-name",
     "visibility", "white-space", "white-space-collapse", "widows", "width", "will-change", "word-break", "word-space-transform", "word-spacing", "word-wrap",
-    "writing-mode", "z-index",
+    "writing-mode", "z-index", "zoom", "scroll-initial-target",
     "accent-color", "font-stretch", "offset-anchor", "offset-distance", "offset-path", "offset-position", "offset-rotate",
     "text-size-adjust", "text-box-trim",
     "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule",
