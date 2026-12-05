@@ -73523,7 +73523,7 @@
         computedMap.set("color", isDarkColorScheme ? "rgb(255, 255, 255)" : "rgb(0, 0, 0)");
       } else {
         const cResolved = resolveSysColorForScheme(computedMap.get("color"));
-        if (typeof globalThis.__capsurf_normalizeSingleColor === "function") {
+        if (!/sign\(/i.test(String(cResolved || "")) && typeof globalThis.__capsurf_normalizeSingleColor === "function") {
           computedMap.set("color", globalThis.__capsurf_normalizeSingleColor(cResolved));
         } else {
           computedMap.set("color", cResolved);
@@ -73779,6 +73779,9 @@
           return full;
         });
       };
+      if (computedMap.has("color") && /sign\(/i.test(String(computedMap.get("color") || ""))) {
+        computedMap.set("color", normCol(computedMap.get("color")));
+      }
       if (!computedMap.has("zoom") || computedMap.get("zoom") === "") {
         computedMap.set("zoom", "1");
       } else {
@@ -77523,7 +77526,7 @@
           return null;
         }
         if ((kebabProp === "color" || kebabProp.endsWith("-color") || kebabProp === "fill" || kebabProp === "stroke") &&
-            animStyleAttr && (/\b(?:color-mix|contrast-color|color)\s*\(/i.test(animStyleAttr) || /\bfrom\s+/i.test(animStyleAttr) || /\bnone\b/i.test(animStyleAttr))) {
+            animStyleAttr && (/\b(?:color-mix|contrast-color|color)\s*\(/i.test(animStyleAttr) || /\bfrom\s+/i.test(animStyleAttr) || /\bnone\b/i.test(animStyleAttr) || /\bsign\s*\(/i.test(animStyleAttr))) {
           return null;
         }
         const res = globalThis.__capsurf_get_computed_prop(nid, propName);

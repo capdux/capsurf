@@ -2486,6 +2486,7 @@ fn normalizePropToKebab(raw: []const u8, out_buf: []u8): []const u8 {
     if (nid_u >= dom_ctx.doc.nodes.items.len) return jsNull();
 
     ensureLayoutUpToDate(dom_ctx);
+    const styles_opt = ensureComputedStylesCached(dom_ctx);
     if (lt := dom_ctx.layout) {
         if (nid_u < lt.boxes.items.len) {
             const box = &lt.boxes.items[nid_u];
@@ -3400,6 +3401,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     const py: f32 = @floatCast(py_f64);
 
     ensureLayoutUpToDate(dom_ctx);
+    const styles_opt = ensureComputedStylesCached(dom_ctx);
     if (lt := dom_ctx.layout) {
         if (px < 0.0 || py < 0.0 || px >= lt.viewport_width || py >= lt.viewport_height) {
             return jsNull();
@@ -3409,6 +3411,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
         let best_sc_root: NodeId = NULL_NODE;
         let best_sc_z: i32 = -2147483647;
         let best_sc_pos: i32 = -1;
+        let best_sc_float: i32 = -1;
         let best_local_z: i32 = -2147483647;
         let best_local_pos: i32 = -1;
 
@@ -3508,6 +3511,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
             let sc_root: NodeId = NULL_NODE;
             let sc_z: i32 = 0;
             let sc_pos: i32 = 0;
+            let sc_float: i32 = 0;
             let local_z: i32 = 0;
             let local_pos: i32 = 0;
             let ci2: usize = 0;
@@ -3517,8 +3521,10 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                 if (anode.node_type != NodeType.Element || anode.hasTag("html") || anode.hasTag("body")) continue;
                 const abox = &lt.boxes.items[@as(usize, aid)];
                 const is_pos = (abox.position != CssPosition.Static);
+                const is_float = if (styles := styles_opt) (@as(usize, aid) < styles.len && styles[@as(usize, aid)].float_mode != FloatMode.None) else false;
                 if (sc_root == NULL_NODE) {
                     if (is_pos) sc_pos = 1;
+                    if (is_float) sc_float = 1;
                     if (abox.creates_stacking_context) {
                         sc_root = aid;
                         sc_z = if (abox.has_z_index) abox.z_index else 0;
@@ -3536,6 +3542,8 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                 wins = (sc_z > best_sc_z);
             } else if (sc_pos != best_sc_pos) {
                 wins = (sc_pos > best_sc_pos);
+            } else if (sc_pos == 0 && sc_float != best_sc_float) {
+                wins = (sc_float > best_sc_float);
             } else if (sc_root != NULL_NODE && sc_root == best_sc_root) {
                 if (local_z != best_local_z) {
                     wins = (local_z > best_local_z);
@@ -3552,6 +3560,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                 best_sc_root = sc_root;
                 best_sc_z = sc_z;
                 best_sc_pos = sc_pos;
+                best_sc_float = sc_float;
                 best_local_z = local_z;
                 best_local_pos = local_pos;
             }

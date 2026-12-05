@@ -5888,3 +5888,7 @@
 ## [Phase 1205] color-computed calc/NaN/none 提分 + @container ic/ric + 3 池摸底
 - `src/css/cascade.cp`, `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `evalSpecCalc` 数值/`NaN` 回落、`tryNativeComputedProp` `none` 绕行与 `@container` `ic`/`ric`。
 - `test/stats.md`: 更新 `css-color/parsing/` 细项，登记 `CSS2/normal-flow/` (**12/16**)、`text-level-semantics/` (**8/23**)、`html/syntax/parsing/` (**2/12**)。
+
+## [Phase 1206] CSS2/normal-flow 13/16 (+1/+3) + 3 池摸底
+- `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `elementFromPoint` 浮动元素命中层级优先与 `color` `sign()` 绕行。
+- `test/stats.md`: 更新 `CSS2/normal-flow/` (**13/16, 23/26**)，登记 `printing/` (**9/18**)、`html/infrastructure/` (**9/22**)、`html/webappapis/scripting/` (**10/21**)。

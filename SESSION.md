@@ -9486,3 +9486,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1205]** `/css/css-color/parsing/` `color-computed-{color-function,lab,rgb}` 提分 + `@container` `ic`/`ric` + 3 个新池摸底：
   - `src/css/cascade.cp` + `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`evalSpecCalc` 数值/`NaN` 回落求值（`color-computed-color-function` 升至 **446/468**、`color-computed-lab` 升至 **104/120**、`color-computed-rgb` **78/99** `none` 通过）、`tryNativeComputedProp` `none` 颜色分量绕行及 `@container` `ic`/`ric`（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`e06bde8c`）：`/css/CSS2/normal-flow/`（16 全量）**12/16 (20/26)**、`/html/semantics/text-level-semantics/`（23 全量）**8/23 (17/32)**、`/html/syntax/parsing/`（12 全量）**2/12 (49/2,283)**。
+
+- **[2026-12-05 Phase 1206]** `/css/CSS2/normal-flow/` **13/16 (+1 文件 / +3 子测至 23/26)** + 3 个新池摸底：
+  - `src/js/dom_binding.cp` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`js_document_element_from_point` 增加非定位浮动元素命中层级优先（`block-in-inline-hittest-float-002.html` 通过）及 `color` `sign()` 延迟求值准备（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`536e70f6`）：`/css/printing/`（18 全量）**9/18 (9/18)**、`/html/infrastructure/`（22 全量）**9/22 (41/85)**、`/html/webappapis/scripting/`（21 全量）**10/21 (33/50)**。

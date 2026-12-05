@@ -209,9 +209,12 @@
 | `/dom/observable/` (23 全量) | **0/23 (0/235, 0.0%)** | Phase 1203 摸底；`Observable` 与 `EventTarget.prototype.when` 未实现 |
 | `/css/css-values/calc-size/` (32 全量) | **2/32 (206/900, 6.3%)** | Phase 1204 摸底；`calc-size()` 与 `interpolate-size` 插值及 `flex-basis` 解析 |
 | `/css/css-color/parsing/` (43 全量) | **27/43 (9,653/10,834, 62.8%)** | Phase 1205 修复 `evalSpecCalc` 数值/NaN 回落（`color-computed-color-function` **446/468**、`color-computed-lab` **104/120**）与 `none` 颜色分量绕行；余 `sign()`/`alpha(from)`/`color-layers` |
-| `/css/CSS2/normal-flow/` (16 全量) | **12/16 (20/26, 75.0%)** | Phase 1205 摸底；包含块百分比 padding 与 block-in-inline 命中测试 |
+| `/css/CSS2/normal-flow/` (16 全量) | **13/16 (23/26, 81.3%)** | Phase 1206 修复 `js_document_element_from_point` 浮动元素层级优先（`block-in-inline-hittest-float-002` 通过）；余包含块 `%` padding 与 `block-in-inline-hittest-001` |
 | `/html/semantics/text-level-semantics/` (23 全量) | **8/23 (17/32, 34.8%)** | Phase 1205 摸底；`<bdi>` / `unicode-bidi: isolate` 双向隔离渲染 |
 | `/html/syntax/parsing/` (12 全量) | **2/12 (49/2,283, 16.7%)** | Phase 1205 摸底；`html5lib_url` `dataset`、SVG 驼峰标签与命名字符实体 |
+| `/css/printing/` (18 全量) | **9/18 (9/18, 50.0%)** | Phase 1206 摸底；打印动画与背景图 reftest |
+| `/html/infrastructure/` (22 全量) | **9/22 (41/85, 40.9%)** | Phase 1206 摸底；`.sub.html` 服务端模板、`crossOrigin` 与孤立代理字符 |
+| `/html/webappapis/scripting/` (21 全量) | **10/21 (33/50, 47.6%)** | Phase 1206 摸底；`Atomics.waitAsync`、`reportError` 与事件处理器重绘 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
