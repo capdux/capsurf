@@ -6,7 +6,7 @@
 
 ## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1165）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（108 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（111 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -117,6 +117,9 @@
 | `/streams/transferable/` | **1/1 (4/4)** | Phase 1239 |
 | `/html/semantics/embedded-content/the-canvas-element/` | **1/1 (0/0)** | Phase 1241 |
 | `/dom/events/non-cancelable-when-passive/` | **7/7 (13/13)** | Phase 1241 |
+| `/streams/readable-streams/` | **18/18 (347/347)** | Phase 1243 |
+| `/streams/transform-streams/` | **11/11 (133/133)** | Phase 1243 |
+| `/html/semantics/forms/the-output-element/` | **2/2 (2/2)** | Phase 1243 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -275,9 +278,7 @@
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
 | `/encoding/streams/` (14 全量) | **11/14 (107/112, 78.6%)** | Phase 1242 `FRAME_WINDOW_GLOBALS` 补齐 `TextDecoderStream`/`TextEncoderStream`（`invalid-realm` 通过，**+1/+4**）；余 `ISO-2022-JP`、`SharedArrayBuffer` 与跨 realm |
 | `/fetch/api/headers/` (12 全量) | **10/12 (216/286, 83.3%)** | Phase 1229 补齐 `GLOBAL.{isWindow,isWorker}`、`Headers` 构造顺序及 `HeadersIteratorPrototype`（**+2/+13**）；仅余 `header-values*` `%00`/`.py` |
-| `/streams/readable-streams/` (18 全量) | **17/18 (346/347, 94.4%)** | Phase 1242 修复 `AsyncIterProto` 原型链、`return()` 同步解锁、`tee()` `readAgain` 重置顺序与 `wpt_native_runner` 定时器泵至 `1600ms` 解锁 `templated`（**+2/+57**，仅余 1 子测） |
 | `/streams/piping/` (13 全量) | **12/13 (227/229, 92.3%)** | Phase 1240 移除 `writer.ready` 误捕获、`abortAction` 串行等待 `abortPromise` 后再 `cancel` 与 `AbortError` 使用 `DOMException`（**+1/+3**，仅余 2 子测） |
-| `/streams/transform-streams/` (11 全量) | **10/11 (132/133, 90.9%)** | Phase 1242 改用 `!_abortCalled && _pendingAbortRequest === null && _writable._state === "errored"` 恢复 `cancel.any`（**+1/+1**，仅余 `errors.any` 1 子测） |
 | `/selection/shadow-dom/` (19 全量) | **9/19 (14/58, 47.4%)** | Phase 1227 摸底；`Selection.prototype.getComposedRanges` 未实现(7)、`host` 未定义(2) 与 `attachShadow()` 0 参 |
 | `/streams/readable-byte-streams/` (10 全量) | **0/10 (67/233, 0.0%)** | Phase 1227 摸底；`ReadableByteStreamController`/`byobRequest` 未实现、BYOB `getReader` 与缓冲转移 |
 | `/fetch/api/request/` (25 全量) | **7/25 (257/432, 28.0%)** | Phase 1228 摸底；`.py` 缓存测试(7)、`bytes()`/`keepalive`/`destination`、`bodyUsed` 与 `RequestInit` 校验 |
@@ -312,6 +313,8 @@
 | `/html/semantics/embedded-content/the-img-element/` (5 全量) | **2/5 (14/28, 40.0%)** | Phase 1241 摸底；`img.complete` 空 `src` 判定、`.density` 未定义与 `sizes=auto` 超时 |
 | `/workers/constructors/` (7 全量) | **5/7 (3/5, 71.4%)** | Phase 1242 摸底；仅余 `Blob-url.html` (`blob:` Worker 超时) 与 `use-base-url.html` (`<base>` URL 解析) |
 | `/wasm/jsapi/memory/` (11 全量) | **0/11 (18/72, 0.0%)** | Phase 1242 摸底；`WebAssembly.Memory` 未定义 |
+| `/html/semantics/forms/the-option-element/` (7 全量) | **6/7 (21/23, 85.7%)** | Phase 1243 摸底；仅余 `option-selected.html` 2 子测（dirtyness 与 `selected` 联动） |
+| `/html/semantics/forms/the-input-element/` (103 全量) | **85/103 (1,212/1,254, 82.5%)** | Phase 1243 摸底；余 reftest(4)、键盘/testdriver(5)、值清洗/克隆(6)、属性/API(3) |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

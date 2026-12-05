@@ -46374,7 +46374,7 @@
       state.ongoingPromise = _promiseThen.call(p, function () {}, function () {});
       return p;
     };
-    ReadableStreamAsyncIteratorPrototype.return = function (value) {
+    const _rsAsyncIterReturn = function (value) {
       const state = this && this._rsAsyncIterState;
       if (!state) return Promise.reject(new TypeError("Illegal invocation"));
       function doReturn() {
@@ -46396,6 +46396,8 @@
       state.ongoingPromise = _promiseThen.call(p, function () {}, function () {});
       return p;
     };
+    Object.defineProperty(_rsAsyncIterReturn, "name", { value: "return", configurable: true });
+    ReadableStreamAsyncIteratorPrototype.return = _rsAsyncIterReturn;
     ReadableStream.prototype.values = function (options) {
       if (!(this instanceof ReadableStream)) throw new TypeError("Illegal invocation");
       const preventCancel = Boolean(options && options.preventCancel);
@@ -47041,8 +47043,9 @@
           if (self._finishPromise) return self._finishPromise;
           const finishDef = createDeferred();
           self._finishPromise = finishDef.promise;
+          const abortBeforeCancel = self._writable._state === "erroring" || self._writable._state === "errored";
           runCancelOnce(reason).then(function () {
-            if (!self._abortCalled && self._writable._pendingAbortRequest === null && self._writable._state === "errored") {
+            if (!abortBeforeCancel && (self._writable._state === "errored" || (self._abortCalled && self._writable._state === "erroring"))) {
               finishDef.reject(self._writable._storedError);
               return;
             }

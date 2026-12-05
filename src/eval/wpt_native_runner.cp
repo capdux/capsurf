@@ -179,8 +179,14 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    try { return String(val); } catch (e) { return '[object]'; }\n" ++
     "  }\n" ++
     "  var _fmt = format_value;\n" ++
+    "  function AssertionError(message) {\n" ++
+    "    this.message = message;\n" ++
+    "  }\n" ++
+    "  AssertionError.prototype = Object.create(Error.prototype);\n" ++
+    "  AssertionError.prototype.constructor = AssertionError;\n" ++
+    "  AssertionError.prototype.name = 'AssertionError';\n" ++
     "  function _fail(msg) {\n" ++
-    "    throw new Error(msg);\n" ++
+    "    throw new AssertionError(msg);\n" ++
     "  }\n" ++
     "  function assert_equals(actual, expected, description) {\n" ++
     "    var eq = (actual === expected) ? (actual !== 0 || 1 / actual === 1 / expected) : (actual !== actual && expected !== expected);\n" ++
@@ -856,6 +862,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.add_result_callback = function () {};\n" ++
     "  root.add_completion_callback = function () {};\n" ++
     "  root.setup = setup;\n" ++
+    "  root.AssertionError = AssertionError;\n" ++
     "  root.promise_setup = promise_setup;\n" ++
     "  if (typeof root.GLOBAL === 'undefined') {\n" ++
     "    root.GLOBAL = {\n" ++

@@ -9633,3 +9633,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1242]** `/streams/readable-streams/` **17/18 (+2/+57 至 346/347)** + `/streams/transform-streams/` **10/11 (+1/+1 至 132/133)** + `/encoding/streams/` **11/14 (+1/+4 至 107/112)** + 2 个新池摸底：
   - `src/js/shim/{streams,element/html-classes}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：`AsyncIterProto` 原型链与 `return()` 同步解锁、`tee()` `readAgain` 重置顺序、`TransformStream` `cancel` 精确区分 `_abortCalled`/`_pendingAbortRequest`、`FRAME_WINDOW_GLOBALS` 补 `TextDecoderStream`/`TextEncoderStream`、`wpt_native_runner` 定时器泵上限放宽至 `1600ms`（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`a2de1bf5`）：`/workers/constructors/`（7 全量）**5/7 (3/5)**、`/wasm/jsapi/memory/`（11 全量）**0/11 (18/72)**。
+
+- **[2026-12-05 Phase 1243]** `/streams/readable-streams/` **18/18 全绿 (347/347, #109)** + `/streams/transform-streams/` **11/11 全绿 (133/133, #110)** + `/html/semantics/forms/the-output-element/` **2/2 全绿 (#111)** + 2 个新池摸底：
+  - `src/js/shim/streams.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：`_rsAsyncIterReturn` 具名 `"return"`、`TransformStream` `abortBeforeCancel` 精确区分 `cancel.any`/`errors.any`、`WPT_TESTHARNESS_SHIM` 补齐 `AssertionError`（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`0f8f8bcc`）：`/html/semantics/forms/the-output-element/`（2 全量）**2/2 (2/2)**、`/html/semantics/forms/the-option-element/`（7 全量）**6/7 (21/23)**、`/html/semantics/forms/the-input-element/`（103 全量）**85/103 (1,212/1,254)**。

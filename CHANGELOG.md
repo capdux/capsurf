@@ -6036,3 +6036,7 @@
 ## [Phase 1242] readable-streams 17/18 (+2/+57) + transform-streams 10/11 + encoding/streams 11/14 + 2 新池摸底
 - `src/js/shim/{streams,element/html-classes}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `AsyncIterProto`/`return()` 同步解锁/`tee()` `readAgain`/`TextDecoderStream`+`TextEncoderStream` 导出/`wpt_native_runner` `1600ms` 定时器上限。
 - `test/stats.md`: 更新 `readable-streams/` (**17/18, 346/347**)、`transform-streams/` (**10/11, 132/133**)、`encoding/streams/` (**11/14, 107/112**)，登记 `workers/constructors/` (**5/7**)、`wasm/jsapi/memory/` (**0/11**)。
+
+## [Phase 1243] readable-streams 18/18 (#109) + transform-streams 11/11 (#110) + the-output-element 2/2 (#111)
+- `src/js/shim/streams.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `_rsAsyncIterReturn` 命名、`TransformStream` `abortBeforeCancel`、`AssertionError`。
+- `test/stats.md`: 晋升 `readable-streams/` (#109)、`transform-streams/` (#110)、`the-output-element/` (#111) 至 §0.1，登记 `the-option-element/` (**6/7**)、`the-input-element/` (**85/103**)。
