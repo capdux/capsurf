@@ -26577,7 +26577,14 @@ const CSS_TYPED_OM_GLOBALS = {
       }
       function enc(v) {
         if (v === undefined) return { __t: "undef" };
-        if (v === null || typeof v === "boolean" || typeof v === "number" || typeof v === "string") return v;
+        if (typeof v === "number") {
+          if (Number.isNaN(v)) return { __t: "num", v: "NaN" };
+          if (v === Infinity) return { __t: "num", v: "Inf" };
+          if (v === -Infinity) return { __t: "num", v: "-Inf" };
+          if (Object.is(v, -0)) return { __t: "num", v: "-0" };
+          return v;
+        }
+        if (v === null || typeof v === "boolean" || typeof v === "string") return v;
         if (typeof v === "function" || typeof v === "symbol") {
           throw new DOMException("Failed to clone value of type " + typeof v, "DataCloneError");
         }
@@ -26658,6 +26665,12 @@ const CSS_TYPED_OM_GLOBALS = {
           return arr;
         }
         if (v.__t === "undef") return undefined;
+        if (v.__t === "num") {
+          if (v.v === "NaN") return NaN;
+          if (v.v === "Inf") return Infinity;
+          if (v.v === "-Inf") return -Infinity;
+          if (v.v === "-0") return -0;
+        }
         if (v.__t === "ab") {
           const ab = new ArrayBuffer(v.d.length);
           new Uint8Array(ab).set(v.d);

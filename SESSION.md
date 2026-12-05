@@ -9663,3 +9663,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1250]** `/html/semantics/forms/form-submission-0/` **4/5 (+1/+1 至 28/30)** + `/workers/constructors/` **6/7 (+1/+1 至 4/5)** + 2 个新池摸底：
   - `src/js/shim/{element/forms/label,parser,element/forms/form,window}.js` + `src/cdp/session_hooks.cp` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：`getLabelControl` 与 `ParsedElement.querySelector*` 兼容 `childNodes`、`form.js` 自有 `action` 与 iframe `_self` 导航、`session_hooks` `@tls` Worker 槽位 + `registerWorkerHooksOnly` + `__capsurf_native_load_fixture` 回退（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`2a7105f8`）：`/html/semantics/embedded-content/the-iframe-element/`（152 全量）**61/152 (66/192)**、`/webmcp/`（60 全量）**9/60 (20/116)**。
+
+- **[2026-12-05 Phase 1251]** `/workers/interfaces/` **27/29 (+21/+34 至 37/40)** + **#122 `/WebCryptoAPI/serialization/` (19/19 全绿, 63/63)** + `/FileAPI/file/` 摸底：
+  - `src/js/shim/{element/forms/label,events/event,window}.js` + `src/cdp/session_hooks.cp` + `src/js/runtime{,_source.cp}`：`getLabelControl` `if (!el)` 兜底、`MessageEvent` `Symbol.toStringTag`、Worker `NaN`/`Infinity`/`-0` 编解码、`_closing` 返回定时器 ID、`navigator.platform: "Linux x86_64"`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`3ead4f8d`）：`/WebCryptoAPI/serialization/`（19 全量）**19/19 (63/63)**、`/FileAPI/file/`（5 全量）**1/5 (51/97)**。

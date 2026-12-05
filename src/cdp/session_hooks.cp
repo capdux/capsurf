@@ -2200,8 +2200,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    now: function() { return Math.max(0.01, g.__capsurf_hr_now() - _startHr); }\n" ++
     "  };\n" ++
     "  g.setTimeout = function(fn, ms) {\n" ++
-    "    if (_closing) return 0;\n" ++
     "    var id = _nextTimerId++;\n" ++
+    "    if (_closing) return id;\n" ++
     "    var due = g.__capsurf_hr_now() + Math.max(0, Number(ms) || 0);\n" ++
     "    var args = Array.prototype.slice.call(arguments, 2);\n" ++
     "    _timers.push({ id: id, fn: fn, args: args, due: due, interval: 0, cancelled: false });\n" ++
@@ -2209,8 +2209,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  };\n" ++
     "  g.clearTimeout = function(id) { for (var i = 0; i < _timers.length; i++) if (_timers[i].id === id) _timers[i].cancelled = true; };\n" ++
     "  g.setInterval = function(fn, ms) {\n" ++
-    "    if (_closing) return 0;\n" ++
     "    var id = _nextTimerId++;\n" ++
+    "    if (_closing) return id;\n" ++
     "    var iv = Math.max(1, Number(ms) || 0);\n" ++
     "    var due = g.__capsurf_hr_now() + iv;\n" ++
     "    var args = Array.prototype.slice.call(arguments, 2);\n" ++
@@ -2371,7 +2371,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    }\n" ++
     "    function enc(v) {\n" ++
     "      if (v === undefined) return { __t: 'undef' };\n" ++
-    "      if (v === null || typeof v === 'boolean' || typeof v === 'number' || typeof v === 'string') return v;\n" ++
+    "      if (typeof v === 'number') { if (Number.isNaN(v)) return { __t: 'num', v: 'NaN' }; if (v === Infinity) return { __t: 'num', v: 'Inf' }; if (v === -Infinity) return { __t: 'num', v: '-Inf' }; if (Object.is(v, -0)) return { __t: 'num', v: '-0' }; return v; }\n" ++
+    "      if (v === null || typeof v === 'boolean' || typeof v === 'string') return v;\n" ++
     "      if (typeof v === 'function' || typeof v === 'symbol') throw new DOMException('Cannot clone ' + typeof v, 'DataCloneError');\n" ++
     "      if (typeof SharedArrayBuffer !== 'undefined' && v instanceof SharedArrayBuffer) throw new DOMException('SharedArrayBuffer transfer requires self.crossOriginIsolated.', 'DataCloneError');\n" ++
     "      if (v instanceof ArrayBuffer) {\n" ++
@@ -2396,6 +2397,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (v === null || typeof v !== 'object') return v;\n" ++
     "      if (Array.isArray(v)) return v.map(dec);\n" ++
     "      if (v.__t === 'undef') return undefined;\n" ++
+    "      if (v.__t === 'num') { if (v.v === 'NaN') return NaN; if (v.v === 'Inf') return Infinity; if (v.v === '-Inf') return -Infinity; if (v.v === '-0') return -0; }\n" ++
     "      if (v.__t === 'ab') { var ab = new ArrayBuffer(v.d.length); new Uint8Array(ab).set(v.d); return ab; }\n" ++
     "      if (v.__t === 'ta') { var buf = dec(v.b); var Ctor = g[v.c] || Uint8Array; return new Ctor(buf, v.o, v.l); }\n" ++
     "      var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = dec(v[ks[j]]); return o;\n" ++
@@ -2654,7 +2656,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    g.name = wname || '';\n" ++
     "    var loc = new URL(url);\n" ++
     "    g.location = Object.freeze({ href: loc.href, origin: loc.origin !== 'null' ? loc.origin : _creatorOrigin, protocol: loc.protocol, host: loc.host, hostname: loc.hostname, port: loc.port, pathname: loc.pathname, search: loc.search, hash: loc.hash, toString: function(){ return loc.href; } });\n" ++
-    "    g.navigator = Object.freeze({ userAgent: ua || '', language: 'en-US', languages: Object.freeze(['en-US']), platform: 'Linux', onLine: true, hardwareConcurrency: 1 });\n" ++
+    "    g.navigator = Object.freeze({ userAgent: ua || '', language: 'en-US', languages: Object.freeze(['en-US']), platform: 'Linux x86_64', onLine: true, hardwareConcurrency: 1 });\n" ++
     "  };\n" ++
     "})(globalThis);\n";
 

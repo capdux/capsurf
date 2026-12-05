@@ -6068,3 +6068,7 @@
 ## [Phase 1250] form-submission-0 4/5 (+1/+1) + workers/constructors 6/7 (+1/+1) + 2 新池摸底
 - `src/js/shim/{element/forms/label,parser,element/forms/form,window}.js`, `src/cdp/session_hooks.cp`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `getLabelControl`/`childNodes`、iframe `_self` 表单提交、`@tls` Worker 钩子与 fixture 加载。
 - `test/stats.md`: 更新 `form-submission-0/` (**4/5, 28/30**)、`workers/constructors/` (**6/7, 4/5**)，登记 `the-iframe-element/` (**61/152**)、`webmcp/` (**9/60**)。
+
+## [Phase 1251] workers/interfaces 27/29 (+21/+34) + WebCryptoAPI/serialization 19/19 (#122)
+- `src/js/shim/{element/forms/label,events/event,window}.js`, `src/cdp/session_hooks.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `getLabelControl` 兜底、`MessageEvent` `toStringTag`、Worker `NaN`/`Infinity`/`-0`、`_closing` timer ID、`Linux x86_64`。
+- `test/stats.md`: 晋升 `WebCryptoAPI/serialization/` (#122) 至 §0.1，更新 `workers/interfaces/` (**27/29, 37/40**)，登记 `FileAPI/file/` (**1/5, 51/97**)。

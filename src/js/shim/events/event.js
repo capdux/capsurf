@@ -836,6 +836,7 @@ function MessageEvent(type, options) {
 }
 MessageEvent.prototype = Object.create(Event.prototype);
 MessageEvent.prototype.constructor = MessageEvent;
+Object.defineProperty(MessageEvent.prototype, Symbol.toStringTag, { value: "MessageEvent", configurable: true });
 markNative(MessageEvent, "MessageEvent");
 
 ["data", "origin", "lastEventId", "source", "ports"].forEach(function (prop) {

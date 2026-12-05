@@ -23,7 +23,7 @@ function getLabelControl(labelEl) {
     const root = typeof labelEl.getRootNode === "function" ? labelEl.getRootNode() : null;
     if (!root) return null;
     let el = typeof root.getElementById === "function" ? root.getElementById(forId) : null;
-    if (!el && typeof root.getElementById !== "function") {
+    if (!el) {
       function findById(node) {
         if (!node) return null;
         if (node.nodeType === 1) {
