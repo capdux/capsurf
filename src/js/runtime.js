@@ -15498,11 +15498,11 @@
         } else if (ch === ")" || ch === "]" || ch === "}") {
           if (stack.length === 0 || stack[stack.length - 1] !== ch) return false;
           stack.pop();
-        } else if (ch === ";" && stack.length === 0) {
+        } else if ((ch === ";" || ch === "!") && stack.length === 0) {
           return false;
         }
       }
-      return stack.length === 0;
+      return true;
     }
 
     function isValidRegisteredPropertyValue(syntaxStr, valStr, requireIndependent) {
@@ -20175,7 +20175,7 @@
         if (!call) break;
         let replacement = null;
         if (call.kind === "env") {
-          if (!/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(call.name)) {
+          if (!/^[a-zA-Z_-][a-zA-Z0-9_-]*(?:\s+(?:0|[1-9][0-9]*))*$/.test(call.name)) {
             return null;
           }
           // No built-in env variables resolve differently here; use fallback or guaranteed-invalid
@@ -70305,8 +70305,7 @@
           return 16;
         };
         if (!rawFsStr || /(?:em|ex|cap|ch|ic|rem|lh|rlh)\b|var\(/i.test(rawFsStr)) {
-          const pFs = getParentFsForCanon();
-          fsForCanon = evalCssLengthExpr(rawFsStr || "16px", pFs, pFs) || pFs;
+          fsForCanon = getParentFsForCanon();
         } else {
           fsForCanon = evalCssLengthExpr(rawFsStr, 16, 16) || 16;
         }
@@ -76167,7 +76166,7 @@
           if (pIsContents || selfStyle.indexOf("inherit") !== -1) return null;
         }
         if (/^(?:width|height|min-width|max-width|min-height|max-height|block-size|inline-size|min-block-size|max-block-size|min-inline-size|max-inline-size|top|right|bottom|left|(?:padding|margin)-(?:top|right|bottom|left)|(?:padding|margin|inset)-(?:block|inline)-(?:start|end))$/.test(kebabProp)) {
-          if (animStyleAttr && /(?:calc|min|max|clamp)\s*\(|(?:^|[\d.])(?:lh|rlh)\b/i.test(animStyleAttr)) {
+          if (animStyleAttr && /(?:calc|min|max|clamp)\s*\(|(?:^|[\d.])(?:lh|rlh|cap|rcap|ic|ric|rex|rch)\b/i.test(animStyleAttr)) {
             return null;
           }
           const elDisp = globalThis.__capsurf_get_computed_prop(nid, "display");

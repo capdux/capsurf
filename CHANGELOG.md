@@ -5780,3 +5780,7 @@
 ## [Phase 1178] css-properties-values-api 96/124 (1,170/1,372, +1/+32) + sizing/logical/env 摸底
 - `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `isValidDeclarationValue` 括号/分号校验、JS 动画 `unset`/`currentcolor` 及父 `font-size` `fsPx`。
 - `test/stats.md`: 同步 `/css/css-properties-values-api/` (**96/124, 1,170/1,372**)，登记 `/css/css-sizing/` (**78/150**)、`/css/css-logical/` (**62/92**)、`/css/css-env/` (**9/10**)。
+
+## [Phase 1179] css-env 10/10 (100%, 第 45 个全绿目录) + props-values 1,189/1,372 + inline/will-change/overscroll 摸底
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `env(...)` 带整数索引、`isValidDeclarationValue` EOF/`!`、`fsForCanon` 父字号与 `cap`/`ic` 原生旁路。
+- `test/stats.md`: 登记第 45 个全绿目录 `/css/css-env/` (**10/10, 52/52**)，同步 `/css/css-properties-values-api/` (**96/124, 1,189/1,372**)，登记 `/css/css-inline/` (**35/150**)、`/css/css-will-change/` (**26/53**)、`/css/css-overscroll-behavior/` (**6/13**)。

@@ -9378,3 +9378,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1178]** `/css/css-properties-values-api/` **96/124 (1,170/1,372 子测, +1/+32)** + 3 个新池摸底：
   - `src/js/shim/{cssom,animations,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：实现 `isValidDeclarationValue` 括号/分号/坏字符串校验、JS 动画 `unset` `inherits` 判定与 `currentcolor` 解析、及 `collectRawComputedMap` 父 `font-size` 真实 `fsPx` 计算（`test_js_dom.cp` **9/9 PASS**）；`at-property-animation` 100% 全绿，`font-property-unit-cycles` `em` 通过。
   - 摸底新增：`/css/css-sizing/`（前 150）**78/150 (623/810, 52.0%)**、`/css/css-logical/`（92 全量）**62/92 (854/1,372, 67.4%)**、`/css/css-env/`（10 全量）**9/10 (51/52, 90.0%)**。
+
+- **[2026-12-05 Phase 1179]** `/css/css-env/` **10/10 (100%, 52/52 子测, 第 45 个全绿目录)** + `/css/css-properties-values-api/` **96/124 (1,189/1,372 子测, +19 子测)** + 3 个新池摸底：
+  - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：放行 `env(...)` 带整数索引、修正 `isValidDeclarationValue` EOF 自动闭合与 `!` 拒绝、`fsForCanon` 直接使用父 `font-size` 及 `cap`/`ic` 原生旁路（`test_js_dom.cp` **9/9 PASS**）；`/css/css-env/` 达成 **10/10 (52/52)**，`/css/css-properties-values-api/` 升至 **96/124 (1,189/1,372)**。
+  - 摸底新增：`/css/css-inline/`（前 150）**35/150 (372/730, 23.3%)**、`/css/css-will-change/`（53 全量）**26/53 (193/220, 49.1%)**、`/css/css-overscroll-behavior/`（13 全量）**6/13 (70/97, 46.2%)**。

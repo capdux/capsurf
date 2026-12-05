@@ -10138,11 +10138,11 @@
       } else if (ch === ")" || ch === "]" || ch === "}") {
         if (stack.length === 0 || stack[stack.length - 1] !== ch) return false;
         stack.pop();
-      } else if (ch === ";" && stack.length === 0) {
+      } else if ((ch === ";" || ch === "!") && stack.length === 0) {
         return false;
       }
     }
-    return stack.length === 0;
+    return true;
   }
 
   function isValidRegisteredPropertyValue(syntaxStr, valStr, requireIndependent) {
@@ -14815,7 +14815,7 @@
       if (!call) break;
       let replacement = null;
       if (call.kind === "env") {
-        if (!/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(call.name)) {
+        if (!/^[a-zA-Z_-][a-zA-Z0-9_-]*(?:\s+(?:0|[1-9][0-9]*))*$/.test(call.name)) {
           return null;
         }
         // No built-in env variables resolve differently here; use fallback or guaranteed-invalid

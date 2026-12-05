@@ -53,6 +53,7 @@
 | `/css/css-speech/` | **11/11 (reftest)** | Phase 1162 |
 | `/css/css-color-hdr/` | **4/4 (116/116)** | Phase 1163 |
 | `/css/css-device-adapt/` | **7/7 (7/7)** | Phase 1164 |
+| `/css/css-env/` | **10/10 (52/52)** | Phase 1179 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -83,7 +84,7 @@
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
 | `/css/css-highlight-api/` (124 全量) | **28/124 (115/228, 22.6%)** | Phase 1158 摸底；主要为 `::highlight()` 绘制 reftest (87) 及 `highlightsFromPoint` 等 JS API |
-| `/css/css-properties-values-api/` (124 全量) | **96/124 (1,170/1,372, 85.3% 子测)** | Phase 1178 修复 `isValidDeclarationValue` 括号/分号校验、JS 动画 `unset` 继承判定与 `currentcolor` 解析及 `collectRawComputedMap` 父 `font-size` `fsPx` 计算（+1 文件 / +32 子测：`at-property-animation` 100% 全绿） |
+| `/css/css-properties-values-api/` (124 全量) | **96/124 (1,189/1,372, 86.7% 子测)** | Phase 1179 修复 `isValidDeclarationValue` EOF 自动闭合与 `!` 拒绝、`fsForCanon` 直接使用父 `font-size` 及 `cap`/`ic` 原生旁路（+19 子测，`font-property-unit-cycles` `ex`/`cap` 与 `register-property-syntax-parsing` 括号/感叹号通过） |
 | `/css/css-font-loading/` (33 全量) | **10/33 (24/106, 30.3%)** | Phase 1158 摸底；`FontFaceSet` CSS-connected 与描述符校验 |
 | `/css/cssom-view/` (前 150 项) | **54/150 (212/598, 36.0%)** | Phase 1159 摸底（共 247 项）；`getBoundingClientRect`/命中测试/`GeometryUtils`/`MediaQueryList` |
 | `/css/css-rhythm/` (35 全量) | **8/35 (70/201, 22.9%)** | Phase 1159 摸底；`block-step-*` 属性解析与块级步进布局 |
@@ -129,7 +130,9 @@
 | `/css/css-view-transitions/` (前 150 项) | **10/150 (3/163, 6.7%)** | Phase 1177 摸底（共 504 项）；视图过渡伪元素渲染 reftest |
 | `/css/css-sizing/` (前 150 项) | **78/150 (623/810, 52.0%)** | Phase 1178 摸底（共 758 项）；尺寸插值/组合与 `abspos-stretch` reftest |
 | `/css/css-logical/` (92 全量) | **62/92 (854/1,372, 67.4%)** | Phase 1178 摸底；逻辑属性动画与书写模式映射 |
-| `/css/css-env/` (10 全量) | **9/10 (51/52, 90.0%)** | Phase 1178 摸底；仅余 `env-fallback-substitution` 1 个子测即全绿 |
+| `/css/css-inline/` (前 150 项) | **35/150 (372/730, 23.3%)** | Phase 1179 摸底（共 244 项）；`alignment-baseline` reftest 与离散过渡 |
+| `/css/css-will-change/` (53 全量) | **26/53 (193/220, 49.1%)** | Phase 1179 摸底；`will-change` 作为 abspos/fixedpos 包含块 |
+| `/css/css-overscroll-behavior/` (13 全量) | **6/13 (70/97, 46.2%)** | Phase 1179 摸底；`testdriver action_sequence` 缺失 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

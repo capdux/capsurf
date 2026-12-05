@@ -11033,8 +11033,7 @@ function installWindow(global) {
         return 16;
       };
       if (!rawFsStr || /(?:em|ex|cap|ch|ic|rem|lh|rlh)\b|var\(/i.test(rawFsStr)) {
-        const pFs = getParentFsForCanon();
-        fsForCanon = evalCssLengthExpr(rawFsStr || "16px", pFs, pFs) || pFs;
+        fsForCanon = getParentFsForCanon();
       } else {
         fsForCanon = evalCssLengthExpr(rawFsStr, 16, 16) || 16;
       }
@@ -16895,7 +16894,7 @@ function installWindow(global) {
         if (pIsContents || selfStyle.indexOf("inherit") !== -1) return null;
       }
       if (/^(?:width|height|min-width|max-width|min-height|max-height|block-size|inline-size|min-block-size|max-block-size|min-inline-size|max-inline-size|top|right|bottom|left|(?:padding|margin)-(?:top|right|bottom|left)|(?:padding|margin|inset)-(?:block|inline)-(?:start|end))$/.test(kebabProp)) {
-        if (animStyleAttr && /(?:calc|min|max|clamp)\s*\(|(?:^|[\d.])(?:lh|rlh)\b/i.test(animStyleAttr)) {
+        if (animStyleAttr && /(?:calc|min|max|clamp)\s*\(|(?:^|[\d.])(?:lh|rlh|cap|rcap|ic|ric|rex|rch)\b/i.test(animStyleAttr)) {
           return null;
         }
         const elDisp = globalThis.__capsurf_get_computed_prop(nid, "display");
