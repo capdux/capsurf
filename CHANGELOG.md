@@ -6259,3 +6259,7 @@
 ## [Phase 1298] html/semantics/grouping-content 24/27 (+4) + utf-8?include=scheme
 - `src/css/cascade.cp`, `src/layout/box_builder.cp`, `src/render/painter.cp`, `src/js/shim/element/html-classes.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 列表祖先查找与计数器透传、`<pre>` `\n` 换行绘制、`HTMLQuoteElement.cite` URL 解析、`pipe=sub` `{{GET[k]}}`。
 - `test/stats.md`: 更新 `/html/semantics/grouping-content/` (**24/27, 57/60**) 与 `/html/infrastructure/` (**14/22**)。
+
+## [Phase 1299] css-grid/grid-model 45/55 (+2) + css-flexbox 244/261 (+3)
+- `src/layout/{taffy_driver,layout_model}.cp`, `src/css/cascade.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ContentBox` `min/max` 补齐 `pad_bdr`、根滚动条仅缩减 `html`/`body`、溢出 `scrollHeight` 补齐 trailing padding、`flex` 三元速记校验。
+- `test/stats.md`: 更新 `/css/css-grid/grid-model/` (**45/55**) 与 `/css/css-flexbox/` (**244/261**)。

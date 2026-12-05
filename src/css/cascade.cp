@@ -6519,30 +6519,38 @@ pub struct ComputedStyle {
                 }
                 const fg = std.fmt.parseFloat(f32, first_tok) catch -1.0;
                 if (fg >= 0.0) {
-                    if (_.tryClaimSlot(PROP_FLEX_GROW, weight)) _.flex_grow = fg;
+                    let parsed_shrink: f32 = 1.0;
+                    let parsed_basis = LengthPercentageOrAuto.zeroPx();
+                    let valid = true;
                     if (second_tok := it.next()) {
                         const fs = std.fmt.parseFloat(f32, second_tok) catch -1.0;
                         if (fs >= 0.0) {
-                            if (_.tryClaimSlot(PROP_FLEX_SHRINK, weight)) _.flex_shrink = fs;
+                            parsed_shrink = fs;
                             if (third_tok := it.next()) {
-                                if (std.ascii.eqlIgnoreCase(third_tok, "content")) {
-                                    if (_.tryClaimSlot(PROP_FLEX_BASIS, weight)) {
-                                        _.flex_basis = LengthPercentageOrAuto{ is_auto: false, is_none: false, intrinsic: IntrinsicSizeKeyword.Content };
-                                    }
+                                if (it.next() != null) {
+                                    valid = false;
+                                } else if (std.ascii.eqlIgnoreCase(third_tok, "content")) {
+                                    parsed_basis = LengthPercentageOrAuto{ is_auto: false, is_none: false, intrinsic: IntrinsicSizeKeyword.Content };
                                 } else if (lpa := LengthPercentageOrAuto.parse(third_tok)) {
-                                    if (_.tryClaimSlot(PROP_FLEX_BASIS, weight)) _.flex_basis = lpa;
+                                    parsed_basis = lpa;
+                                } else {
+                                    valid = false;
                                 }
                             }
+                        } else if (it.next() != null) {
+                            valid = false;
                         } else if (std.ascii.eqlIgnoreCase(second_tok, "content")) {
-                            if (_.tryClaimSlot(PROP_FLEX_BASIS, weight)) {
-                                _.flex_basis = LengthPercentageOrAuto{ is_auto: false, is_none: false, intrinsic: IntrinsicSizeKeyword.Content };
-                            }
+                            parsed_basis = LengthPercentageOrAuto{ is_auto: false, is_none: false, intrinsic: IntrinsicSizeKeyword.Content };
                         } else if (lpa := LengthPercentageOrAuto.parse(second_tok)) {
-                            if (_.tryClaimSlot(PROP_FLEX_BASIS, weight)) _.flex_basis = lpa;
+                            parsed_basis = lpa;
+                        } else {
+                            valid = false;
                         }
-                    } else {
-                        if (_.tryClaimSlot(PROP_FLEX_SHRINK, weight)) _.flex_shrink = 1.0;
-                        if (_.tryClaimSlot(PROP_FLEX_BASIS, weight)) _.flex_basis = LengthPercentageOrAuto.zeroPx();
+                    }
+                    if (valid) {
+                        if (_.tryClaimSlot(PROP_FLEX_GROW, weight)) _.flex_grow = fg;
+                        if (_.tryClaimSlot(PROP_FLEX_SHRINK, weight)) _.flex_shrink = parsed_shrink;
+                        if (_.tryClaimSlot(PROP_FLEX_BASIS, weight)) _.flex_basis = parsed_basis;
                     }
                 }
             }

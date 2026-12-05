@@ -1356,7 +1356,7 @@ fn td_applyReplacedMeasurement(
         return;
     }
 
-    if (td_isFormControlTag(tag)) {
+    if (td_isFormControlTag(tag) && !node.style.display.isFlexContainer() && !node.style.display.isGridContainer()) {
         let input_type: []const u8 = "text";
         let value_text: []const u8 = "";
         let placeholder: []const u8 = "";
@@ -2468,17 +2468,25 @@ fn td_resolveOutOfFlowBox(
             }
         }
 
+        const abs_pad_bdr_w = if (node.style.taffy_style.box_sizing == .ContentBox)
+            t_layout.padding.left + t_layout.padding.right + t_layout.border.left + t_layout.border.right
+        else
+            0.0;
+        const abs_pad_bdr_h = if (node.style.taffy_style.box_sizing == .ContentBox)
+            t_layout.padding.top + t_layout.padding.bottom + t_layout.border.top + t_layout.border.bottom
+        else
+            0.0;
         if (max_w := td_resolveDimValue(cv.box.max_width, cb_w)) {
-            if (box_w > max_w) { box_w = max_w; }
+            if (box_w > max_w + abs_pad_bdr_w) { box_w = max_w + abs_pad_bdr_w; }
         }
         if (min_w := td_resolveDimValue(cv.box.min_width, cb_w)) {
-            if (box_w < min_w) { box_w = min_w; }
+            if (box_w < min_w + abs_pad_bdr_w) { box_w = min_w + abs_pad_bdr_w; }
         }
         if (max_h := td_resolveDimValue(cv.box.max_height, cb_h)) {
-            if (box_h > max_h) { box_h = max_h; }
+            if (box_h > max_h + abs_pad_bdr_h) { box_h = max_h + abs_pad_bdr_h; }
         }
         if (min_h := td_resolveDimValue(cv.box.min_height, cb_h)) {
-            if (box_h < min_h) { box_h = min_h; }
+            if (box_h < min_h + abs_pad_bdr_h) { box_h = min_h + abs_pad_bdr_h; }
         }
     }
 
@@ -2486,34 +2494,34 @@ fn td_resolveOutOfFlowBox(
         const gp_idx: usize = @as(usize, node.dom_node);
         if (gp_idx < ctx.grid_placements.len) {
             const gp = ctx.grid_placements[gp_idx];
+            const pad_bdr_w = if (node.style.taffy_style.box_sizing == .ContentBox)
+                t_layout.padding.left + t_layout.padding.right + t_layout.border.left + t_layout.border.right
+            else
+                0.0;
+            const pad_bdr_h = if (node.style.taffy_style.box_sizing == .ContentBox)
+                t_layout.padding.top + t_layout.padding.bottom + t_layout.border.top + t_layout.border.bottom
+            else
+                0.0;
             if (gp.width_calc.has_calc) {
-                const pad_bdr_w = if (node.style.taffy_style.box_sizing == .ContentBox)
-                    t_layout.padding.left + t_layout.padding.right + t_layout.border.left + t_layout.border.right
-                else
-                    0.0;
                 box_w = gp.width_calc.resolve(cb_w) + pad_bdr_w;
             }
             if (gp.height_calc.has_calc) {
-                const pad_bdr_h = if (node.style.taffy_style.box_sizing == .ContentBox)
-                    t_layout.padding.top + t_layout.padding.bottom + t_layout.border.top + t_layout.border.bottom
-                else
-                    0.0;
                 box_h = gp.height_calc.resolve(cb_h) + pad_bdr_h;
             }
             if (gp.max_width_calc.has_calc) {
-                const mw = gp.max_width_calc.resolve(cb_w);
+                const mw = gp.max_width_calc.resolve(cb_w) + pad_bdr_w;
                 if (box_w > mw) { box_w = mw; }
             }
             if (gp.min_width_calc.has_calc) {
-                const mnw = gp.min_width_calc.resolve(cb_w);
+                const mnw = gp.min_width_calc.resolve(cb_w) + pad_bdr_w;
                 if (box_w < mnw) { box_w = mnw; }
             }
             if (gp.max_height_calc.has_calc) {
-                const mh = gp.max_height_calc.resolve(cb_h);
+                const mh = gp.max_height_calc.resolve(cb_h) + pad_bdr_h;
                 if (box_h > mh) { box_h = mh; }
             }
             if (gp.min_height_calc.has_calc) {
-                const mnh = gp.min_height_calc.resolve(cb_h);
+                const mnh = gp.min_height_calc.resolve(cb_h) + pad_bdr_h;
                 if (box_h < mnh) { box_h = mnh; }
             }
             if (td_isContentIntrinsic(gp.max_height_intrinsic) || td_isContentIntrinsic(gp.height_intrinsic)) {
@@ -3123,10 +3131,13 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
                 let bi: usize = si + 1;
                 while (bi < total) : (bi += 1) {
                     const cbox = &layout_tree.boxes.items[bi];
-                    if (cbox.border_box.width >= ctx.viewport_w - 0.5) {
-                        cbox.border_box.width = @max(0.0, cbox.border_box.width - sb_w);
-                        cbox.padding_box.width = @max(0.0, cbox.padding_box.width - sb_w);
-                        cbox.content_box.width = @max(0.0, cbox.content_box.width - sb_w);
+                    if (cbox.dom_node != NULL_NODE && @as(usize, cbox.dom_node) < ctx.doc.nodes.items.len) {
+                        const dn = &ctx.doc.nodes.items[@as(usize, cbox.dom_node)];
+                        if ((dn.hasTag("html") || dn.hasTag("body")) && cbox.border_box.width >= ctx.viewport_w - 0.5) {
+                            cbox.border_box.width = @max(0.0, cbox.border_box.width - sb_w);
+                            cbox.padding_box.width = @max(0.0, cbox.padding_box.width - sb_w);
+                            cbox.content_box.width = @max(0.0, cbox.content_box.width - sb_w);
+                        }
                     }
                 }
             } else if (!is_root_box && (sb_w > 0.0 || sb_h > 0.0)) {

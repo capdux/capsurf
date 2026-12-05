@@ -945,8 +945,12 @@ pub struct MoliLayoutTree {
         _.accumulateSubtreeOverflow(box_id, &max_right, &max_bottom, 0);
 
         // Add trailing padding when children extend past the content edge.
-        const raw_scroll_w = max_right - origin_x;
-        const raw_scroll_h = max_bottom - pb.y;
+        const pad_r = @max(0.0, (pb.x + pb.width) - (node.content_box.x + node.content_box.width));
+        const pad_b = @max(0.0, (pb.y + pb.height) - (node.content_box.y + node.content_box.height));
+        const extra_r = if (max_right > node.content_box.x + node.content_box.width + 0.5) pad_r else 0.0;
+        const extra_b = if (max_bottom > node.content_box.y + node.content_box.height + 0.5) pad_b else 0.0;
+        const raw_scroll_w = (max_right + extra_r) - origin_x;
+        const raw_scroll_h = (max_bottom + extra_b) - pb.y;
         const scroll_w = if (raw_scroll_w > client_w) raw_scroll_w else client_w;
         const scroll_h = if (raw_scroll_h > client_h) raw_scroll_h else client_h;
 

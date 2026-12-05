@@ -9817,3 +9817,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1298]** **`/html/semantics/grouping-content/` 20/27 -> 24/27 (57/60)** + **`query-encoding/utf-8?include=scheme` 全绿**：
   - `src/css/cascade.cp` + `src/layout/box_builder.cp` + `src/render/painter.cp` + `src/js/shim/element/html-classes.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：`formatListMarker` 沿祖先查找列表容器并尊重显式 `list-style-type`、`box_builder` 非列表容器透传 `list_counter`、`painter.cp` `<pre>` 按 `\n` 换行绘制、`HTMLQuoteElement.cite` 解析为绝对 URL、`wpt_native_runner` `pipe=sub` 替换 `{{GET[k]}}`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1299]** **`/css/css-grid/grid-model/` 43/55 -> 45/55 (+2/+36)** + **`/css/css-flexbox/` 241/261 -> 244/261 (+3/+15)**：
+  - `src/layout/{taffy_driver,layout_model}.cp` + `src/css/cascade.cp` + `src/js/shim/element/html-classes.js` + `src/js/runtime{,_source.cp}`：`taffy_driver` `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` **24/24**）、根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` **12/12**、`flex-minimum-size-003` **2/2**）、`<button>` flex/grid 不作替换控件、`layout_model` 溢出 `scrollHeight` 补齐 trailing padding（`negative-overflow` **11/11**）、`cascade.cp` `flex` 三元速记全量校验（`flex-shorthand-flex-basis-middle` **2/2**）（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
