@@ -9656,3 +9656,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-05 Phase 1248]** `/html/semantics/forms/form-control-infrastructure/` **2/2 全绿 (2/2, #120)** + `/dom/nodes/insertion-removing-steps/` **8/8 全绿 (17/17, #121)**：
   - `src/html/tree_builder.cp` + `src/js/shim/{node-base,element/element,index}.js` + `src/js/runtime{,_source.cp}`：`processInBody` 补齐 `HtmlTag.Form` 开始/结束标签与 `_.form_element`、`DocumentFragment` 批量插入与 `append`/`prepend` 先统一挂树与失效 CSSOM epoch 再执行 post-insertion steps（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-05 Phase 1249]** `/html/semantics/forms/form-submission-0/` **3/5 (+2/+4 至 27/30)**：
+  - `src/js/shim/{node-base,element/forms/form,form-data}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：`appendChild`/`insertBefore` 在 `detachChildInternal` 后重置 `_capsurf_disconnected = false`、`performFormSubmission` 复用 `new FormData(form, submitter)` 触发 `"formdata"` 事件与 `submitCharset`、`.sub.` 用例 `wptSubstSubVarsAlloc` 宏替换（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。

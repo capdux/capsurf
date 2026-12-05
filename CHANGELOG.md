@@ -6060,3 +6060,7 @@
 ## [Phase 1248] form-control-infrastructure 2/2 (#120) + insertion-removing-steps 8/8 (#121)
 - `src/html/tree_builder.cp`, `src/js/shim/{node-base,element/element,index}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `processInBody` `Form` 标签处理、`DocumentFragment`/`append`/`prepend` 批量挂树后触发 post-insertion steps。
 - `test/stats.md`: 晋升 `form-control-infrastructure/` (#120)、`insertion-removing-steps/` (#121) 至 §0.1。
+
+## [Phase 1249] form-submission-0 3/5 (+2/+4)
+- `src/js/shim/{node-base,element/forms/form,form-data}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `appendChild`/`insertBefore` 重置 `_capsurf_disconnected`、`performFormSubmission` 复用 `FormData`、`wptSubstSubVarsAlloc` `.sub.` 宏替换。
+- `test/stats.md`: 更新 `form-submission-0/` (**3/5, 27/30**)。

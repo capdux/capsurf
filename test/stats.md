@@ -324,7 +324,7 @@
 | `/workers/constructors/` (7 全量) | **5/7 (3/5, 71.4%)** | Phase 1242 摸底；仅余 `Blob-url.html` (`blob:` Worker 超时) 与 `use-base-url.html` (`<base>` URL 解析) |
 | `/wasm/jsapi/memory/` (11 全量) | **0/11 (18/72, 0.0%)** | Phase 1242 摸底；`WebAssembly.Memory` 未定义 |
 | `/html/semantics/forms/the-input-element/` (103 全量) | **88/103 (1,216/1,254, 85.4%)** | Phase 1244 补齐 `alpha`/`colorSpace`、`multiple` 变动重清洗 `email`、`cloneNode` 复制 `_indeterminate` 与 `DataTransfer.files` 缓存（**+3/+4**） |
-| `/html/semantics/forms/form-submission-0/` (5 全量) | **1/5 (23/30, 20.0%)** | Phase 1246 `FormData` 补 `_charset_` (`"UTF-8"`) 与 `text/plain` `\r\n`（**+1 子测**）；余 `formdata` 事件/USV/`requestSubmit` |
+| `/html/semantics/forms/form-submission-0/` (5 全量) | **3/5 (27/30, 60.0%)** | Phase 1249 修复 `appendChild`/`insertBefore` 移位节点重置 `_capsurf_disconnected`、`performFormSubmission` 复用 `FormData` 触发 `"formdata"` 事件与 `.sub.` 宏替换（**+2/+4**，仅余 3 子测） |
 | `/selection/textcontrols/` (5 全量) | **4/5 (67/68, 80.0%)** | Phase 1247 修复 `selectionchange` `bubbles`/`composed` 与 `rangeChanged` 守卫（**+3/+21**）；仅余 `focus.html` (`document.all` / `action_sequence`) |
 | `/selection/caret/` (7 全量) | **4/7 (6/15, 57.1%)** | Phase 1247 摸底；余 `testdriver` `action_sequence`(2) 与 `after-designMode-off` reftest(1) |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |

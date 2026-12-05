@@ -1063,7 +1063,6 @@ Node.prototype.appendChild = function (child) {
     return child;
   }
 
-  child._capsurf_disconnected = false;
   const oldDoc = child.ownerDocument || null;
   const newDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || null);
   const wasConnected = Boolean(child.isConnected);
@@ -1082,6 +1081,7 @@ Node.prototype.appendChild = function (child) {
       detachChildInternal(child.parentNode, child, true);
     } catch (e) {}
   }
+  child._capsurf_disconnected = false;
 
   if (docChanged) {
     adoptSubtreeOnInsert(child, oldDoc, newDoc);
@@ -1297,6 +1297,7 @@ Node.prototype.insertBefore = function (newChild, refChild) {
       detachChildInternal(newChild.parentNode, newChild, true);
     } catch (e) {}
   }
+  newChild._capsurf_disconnected = false;
 
   if (docChanged) {
     adoptSubtreeOnInsert(newChild, oldDoc, newDoc);
@@ -1583,6 +1584,7 @@ Node.prototype.replaceChild = function (newChild, oldChild) {
       detachChildInternal(newChild.parentNode, newChild, true);
     } catch (e) {}
   }
+  newChild._capsurf_disconnected = false;
 
   if (wasNewConnected && (!willBeConnected || docChanged)) {
     notifyDisconnectedCustomElements(newChild);

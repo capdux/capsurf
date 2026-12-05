@@ -24762,7 +24762,6 @@
       return child;
     }
 
-    child._capsurf_disconnected = false;
     const oldDoc = child.ownerDocument || null;
     const newDoc = this.nodeType === DOCUMENT_NODE ? this : (this.ownerDocument || null);
     const wasConnected = Boolean(child.isConnected);
@@ -24781,6 +24780,7 @@
         detachChildInternal(child.parentNode, child, true);
       } catch (e) {}
     }
+    child._capsurf_disconnected = false;
 
     if (docChanged) {
       adoptSubtreeOnInsert(child, oldDoc, newDoc);
@@ -24996,6 +24996,7 @@
         detachChildInternal(newChild.parentNode, newChild, true);
       } catch (e) {}
     }
+    newChild._capsurf_disconnected = false;
 
     if (docChanged) {
       adoptSubtreeOnInsert(newChild, oldDoc, newDoc);
@@ -25282,6 +25283,7 @@
         detachChildInternal(newChild.parentNode, newChild, true);
       } catch (e) {}
     }
+    newChild._capsurf_disconnected = false;
 
     if (wasNewConnected && (!willBeConnected || docChanged)) {
       notifyDisconnectedCustomElements(newChild);
@@ -44657,88 +44659,22 @@
       }
     }
 
-    const resolveDirForControl = function (el) {
-      const detectAutoDir = function (txt) {
-        const s = String(txt || "");
-        for (let k = 0; k < s.length; k++) {
-          const cp = s.codePointAt(k);
-          if (cp > 0xFFFF) k++;
-          if ((cp >= 0x0590 && cp <= 0x08FF) || cp === 0x200F || (cp >= 0xFB1D && cp <= 0xFEFC)) return "rtl";
-          if ((cp >= 0x0041 && cp <= 0x005A) || (cp >= 0x0061 && cp <= 0x007A) || (cp >= 0x00C0 && cp <= 0x02B8) || (cp >= 0x0370 && cp <= 0x052F)) return "ltr";
-        }
-        return "ltr";
-      };
-      let cur = el;
-      while (cur && cur.nodeType === 1) {
-        const d = (typeof cur.getAttribute === "function") ? cur.getAttribute("dir") : null;
-        if (d !== null && d !== undefined) {
-          const dl = String(d).trim().toLowerCase();
-          if (dl === "ltr") return "ltr";
-          if (dl === "rtl") return "rtl";
-          if (dl === "auto") {
-            return detectAutoDir(cur === el ? (el.value !== undefined ? el.value : "") : (cur.textContent || ""));
-          }
-        }
-        cur = cur.parentNode;
-      }
-      return "ltr";
-    };
-
-    const controls = collectFormControls(form);
     const entries = [];
-    for (let i = 0; i < controls.length; i++) {
-      const c = controls[i];
-      if (c.disabled || (typeof c.hasAttribute === "function" && c.hasAttribute("disabled"))) {
-        continue;
+    if (typeof FormData === "function") {
+      let fd;
+      form._capsurfSubmitCharset = submitCharset;
+      try {
+        fd = new FormData(form, submitter || undefined);
+      } finally {
+        delete form._capsurfSubmitCharset;
       }
-      const name = c.name || (typeof c.getAttribute === "function" ? c.getAttribute("name") : "");
-      const tag = (c.tagName || "").toLowerCase();
-      const type = (c.type || (typeof c.getAttribute === "function" ? c.getAttribute("type") : "") || "").toLowerCase();
-      const dirnameAttr = (typeof c.getAttribute === "function") ? c.getAttribute("dirname") : null;
-      const hasDirname = (tag === "textarea" || (tag === "input" && (type === "hidden" || type === "text" || type === "search" || type === "tel" || type === "url" || type === "email" || type === "password" || type === "submit" || type === ""))) && dirnameAttr !== null && dirnameAttr !== undefined && String(dirnameAttr) !== "";
-      if (!name && !hasDirname) continue;
-
-      // For buttons and submit inputs: only include if it is the submitter
-      if (tag === "button" || type === "submit" || type === "image") {
-        if (c !== submitter) continue;
-      }
-
-      // Skip non-submitting input types
-      if (type === "button" || type === "reset") {
-        continue;
-      }
-
-      // Checkable inputs: only include if checked
-      if (type === "checkbox" || type === "radio") {
-        if (!c.checked) continue;
-      }
-
-      if (tag === "input" && type === "file") {
-        const files = c.files;
-        if (files && files.length > 0) {
-          for (let fi = 0; fi < files.length; fi++) {
-            const f = files[fi];
-            if (f) entries.push({ name: name, file: f, value: f.name || "" });
-          }
+      fd.forEach(function (val, key) {
+        if (typeof File === "function" && val instanceof File) {
+          entries.push({ name: key, file: val, value: val.name || "" });
         } else {
-          entries.push({ name: name, file: null, value: "" });
+          entries.push({ name: key, file: null, value: String(val) });
         }
-        continue;
-      }
-
-      let val = c.value !== undefined ? String(c.value) : "";
-      if (tag === "input" && type === "hidden" && name === "_charset_") {
-        val = submitCharset;
-      }
-      if ((type === "checkbox" || type === "radio") && !val && (typeof c.hasAttribute === "function" && !c.hasAttribute("value"))) {
-        val = "on";
-      }
-      if (name) {
-        entries.push({ name: name, file: null, value: val });
-      }
-      if (hasDirname) {
-        entries.push({ name: String(dirnameAttr), file: null, value: resolveDirForControl(c) });
-      }
+      });
     }
 
     function decodeFileBytesSync(fileObj) {
@@ -50069,7 +50005,8 @@
           }
         } else {
           if (c.name) {
-            this.append(c.name, (tag === "input" && type === "hidden" && c.name === "_charset_") ? "UTF-8" : c.value);
+            const charsetVal = form._capsurfSubmitCharset ? form._capsurfSubmitCharset : "UTF-8";
+            this.append(c.name, (tag === "input" && type === "hidden" && c.name === "_charset_") ? charsetVal : c.value);
           }
           if (hasDirname) {
             this.append(String(dirnameAttr), resolveDirForControl(c));

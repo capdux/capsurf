@@ -2407,13 +2407,78 @@ pub struct WptNativeRunner {
         return _.runHtmlTestWithRoot(allocator, "", name, html);
     }
 
+    fn wptSubstSubVarsAlloc(alloc: std.mem.Allocator, body: []const u8): ([]u8)? {
+        let out: std.ArrayList(u8) = .empty;
+        let i: usize = 0;
+        let changed = false;
+        while (i < body.len) {
+            if (i + 3 < body.len && body[i] == '{' && body[i + 1] == '{') {
+                if (rel_end := std.mem.indexOf(u8, body[i + 2 ..], "}}")) {
+                    if (rel_end <= 64) {
+                        const key = body[i + 2 .. i + 2 + rel_end];
+                        if (std.mem.indexOfScalar(u8, key, '\n') == null && std.mem.indexOfScalar(u8, key, '{') == null) {
+                            let repl: ([]const u8)? = null;
+                            if (std.mem.eql(u8, key, "host") || std.mem.eql(u8, key, "domains[]") ||
+                                std.mem.startsWith(u8, key, "domains[") || std.mem.startsWith(u8, key, "hosts[") ||
+                                std.mem.eql(u8, key, "location[hostname]"))
+                            {
+                                repl = "web-platform.test";
+                            } else if (std.mem.eql(u8, key, "ports[http][0]") || std.mem.eql(u8, key, "ports[http][1]") ||
+                                std.mem.eql(u8, key, "ports[https][0]") || std.mem.eql(u8, key, "ports[https][1]") ||
+                                std.mem.eql(u8, key, "location[port]"))
+                            {
+                                repl = "8000";
+                            } else if (std.mem.eql(u8, key, "location[server]")) {
+                                repl = "http://web-platform.test:8000";
+                            } else if (std.mem.eql(u8, key, "location[host]")) {
+                                repl = "web-platform.test:8000";
+                            } else if (std.mem.eql(u8, key, "location[scheme]")) {
+                                repl = "http";
+                            }
+                            if (r := repl) {
+                                out.appendSlice(alloc, r) catch {
+                                    out.deinit(alloc);
+                                    return null;
+                                };
+                                i += 4 + rel_end;
+                                changed = true;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            out.append(alloc, body[i]) catch {
+                out.deinit(alloc);
+                return null;
+            };
+            i += 1;
+        }
+        if (!changed) {
+            out.deinit(alloc);
+            return null;
+        }
+        return out.toOwnedSlice(alloc) catch {
+            out.deinit(alloc);
+            return null;
+        };
+    }
+
     fn runWptFile(allocator: std.mem.Allocator, wpt_root: []const u8, rel_path: []const u8): WptFileReport! {
         const clean_rel_path = wptStripQueryAndHash(rel_path);
+        const is_sub = std.mem.indexOf(u8, clean_rel_path, ".sub.") != null;
         const full_path = wptJoinPath(allocator, wpt_root, clean_rel_path)?;
         defer allocator.free(full_path);
         const html_opt = wptReadFileAlloc(allocator, full_path) catch null;
-        if (html := html_opt) {
-            defer allocator.free(html);
+        if (raw_html := html_opt) {
+            defer allocator.free(raw_html);
+            let html: []const u8 = raw_html;
+            let sub_html_opt: ([]u8)? = null;
+            if (is_sub) {
+                sub_html_opt = wptSubstSubVarsAlloc(allocator, raw_html);
+                if (sh := sub_html_opt) html = sh;
+            }
+            defer if (sh := sub_html_opt) allocator.free(sh);
             const meta = parseWptReftestMeta(html);
             if (meta.kind != .none && meta.ref_href.len > 0) {
                 return _.runReftestWithRoot(allocator, wpt_root, rel_path, html, meta);
@@ -2432,8 +2497,15 @@ pub struct WptNativeRunner {
         defer allocator.free(js_rel);
         const js_full = wptJoinPath(allocator, wpt_root, js_rel)?;
         defer allocator.free(js_full);
-        const js_code = wptReadFileAlloc(allocator, js_full)?;
-        defer allocator.free(js_code);
+        const raw_js_code = wptReadFileAlloc(allocator, js_full)?;
+        defer allocator.free(raw_js_code);
+        let js_code: []const u8 = raw_js_code;
+        let sub_js_opt: ([]u8)? = null;
+        if (is_sub) {
+            sub_js_opt = wptSubstSubVarsAlloc(allocator, raw_js_code);
+            if (sj := sub_js_opt) js_code = sj;
+        }
+        defer if (sj := sub_js_opt) allocator.free(sj);
 
         const synth_html = wptBuildSyntheticHtmlFromJs(allocator, js_code)?;
         defer allocator.free(synth_html);

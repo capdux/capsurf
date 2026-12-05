@@ -138,7 +138,8 @@ function FormData(form) {
         }
       } else {
         if (c.name) {
-          this.append(c.name, (tag === "input" && type === "hidden" && c.name === "_charset_") ? "UTF-8" : c.value);
+          const charsetVal = form._capsurfSubmitCharset ? form._capsurfSubmitCharset : "UTF-8";
+          this.append(c.name, (tag === "input" && type === "hidden" && c.name === "_charset_") ? charsetVal : c.value);
         }
         if (hasDirname) {
           this.append(String(dirnameAttr), resolveDirForControl(c));
