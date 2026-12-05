@@ -99,6 +99,8 @@
 | `/html/canvas/element/drawing-rectangles-to-the-canvas/` | **32/32 (0/0)** | Phase 1208 |
 | `/html/semantics/forms/the-form-element/` | **15/15 (20/20)** | Phase 1209 |
 | `/html/canvas/element/pixel-manipulation/` | **71/71 (0/0)** | Phase 1211 |
+| `/html/canvas/element/line-styles/` | **33/33 (0/0)** | Phase 1212 |
+| `/html/canvas/element/transformations/` | **22/22 (0/0)** | Phase 1212 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -227,9 +229,10 @@
 | `/html/webappapis/timers/` (10 全量) | **6/10 (5/10, 60.0%)** | Phase 1209 摸底；定时器嵌套/清除异步回调超时 |
 | `/html/semantics/forms/the-button-element/` (16 全量) | **15/16 (34/35, 93.8%)** | Phase 1210 摸底；仅余 `button-activate-keyup-prevented.html` |
 | `/html/semantics/forms/the-textarea-element/` (17 全量) | **15/17 (18/20, 88.2%)** | Phase 1210 摸底；仅余 `selection-after-whitespace-change` 与 `textarea-newline-bidi` |
-| `/html/semantics/forms/constraints/` (12 全量) | **10/12 (537/541, 83.3%)** | Phase 1211 修复 `Element.prototype.readOnly` 与 `compilePatternRegex` `v` 标志（`customError`/`patternMismatch` 全绿，+12）；余 `URL` `patternMismatch` 2 项 |
-| `/html/semantics/forms/the-select-element/` (54 全量) | **42/54 (54/69, 77.8%)** | Phase 1211 摸底；`HTMLOptionsCollection` 索引与外观 reftest |
+| `/html/semantics/forms/constraints/` (12 全量) | **11/12 (534/541, 91.7%)** | Phase 1212 恢复 `compilePatternRegex` `"u"` 回退（`checkValidity`/`reportValidity` 全绿，+1）；仅余 `patternMismatch` `v` 标志无效正则 |
+| `/html/semantics/forms/the-select-element/` (54 全量) | **45/54 (60/69, 83.3%)** | Phase 1212 补齐 `HTMLSelectElement` 索引代理与 `computeSelectedIndex` 重置（+3/+6，JS 测试全绿）；仅余 9 项 reftest |
 | `/html/semantics/scripting-1/` (58 全量) | **2/58 (225/624, 3.4%)** | Phase 1211 摸底；动态 `import()` / JSON 模块与 `importScripts` |
+| `/html/semantics/forms/textfieldselection/` (14 全量) | **3/14 (253/576, 21.4%)** | Phase 1212 摸底；同值赋 `.value` 重置选区、`select` 事件 `isTrusted` 与 `selectionStart` `null` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

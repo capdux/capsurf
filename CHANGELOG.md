@@ -5912,3 +5912,7 @@
 ## [Phase 1211] forms/constraints +12 (537/541) + canvas/pixel-manipulation (#90) 100%
 - `src/js/shim/{element/element,element/forms/validity,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Element.prototype.readOnly` 移除、`v` 标志正则与 `keyup` 拦截。
 - `test/stats.md`: 新增 `/html/canvas/element/pixel-manipulation/` (**71/71, #90**) 至 §0.1 全绿，更新 `forms/constraints/` (**10/12, 537/541**)，登记 `the-select-element/` (**42/54**)、`scripting-1/` (**2/58**)。
+
+## [Phase 1212] the-select-element 45/54 (JS 全绿) + constraints 11/12 + canvas line-styles (#91) & transformations (#92) 100%
+- `src/js/shim/{index,element/forms/select,element/forms/validity}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `HTMLSelectElement` 索引代理、`computeSelectedIndex` 缓存重置与 `"u"` 回退。
+- `test/stats.md`: 新增 `/html/canvas/element/line-styles/` (**33/33, #91**) 与 `/html/canvas/element/transformations/` (**22/22, #92**) 至 §0.1 全绿，更新 `the-select-element/` (**45/54, 60/69**)、`forms/constraints/` (**11/12, 534/541**)，登记 `textfieldselection/` (**3/14**)。

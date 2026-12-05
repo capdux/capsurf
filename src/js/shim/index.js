@@ -950,7 +950,7 @@ function installShim(global) {
       case "base": Object.setPrototypeOf(el, (global.HTMLBaseElement || global.HTMLElement).prototype); break;
       case "input": Object.setPrototypeOf(el, global.HTMLInputElement.prototype); break;
       case "textarea": Object.setPrototypeOf(el, global.HTMLTextAreaElement.prototype); break;
-      case "select": Object.setPrototypeOf(el, global.HTMLSelectElement.prototype); break;
+      case "select": Object.setPrototypeOf(el, global.__capsurf_selectIndexedPropsProxy || global.HTMLSelectElement.prototype); break;
       case "option": Object.setPrototypeOf(el, global.HTMLOptionElement.prototype); break;
       case "optgroup": Object.setPrototypeOf(el, (global.HTMLOptGroupElement || global.HTMLElement).prototype); break;
       case "button": Object.setPrototypeOf(el, global.HTMLButtonElement.prototype); break;

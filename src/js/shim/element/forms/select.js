@@ -60,10 +60,14 @@ function findOwnerSelect(opt) {
 
 function computeSelectedIndex(selectEl) {
   const selState = getSelectState(selectEl);
-  if (selState.selectedIndex !== undefined) {
-    return selState.selectedIndex;
-  }
   const opts = Array.prototype.slice.call(selectEl.options || []);
+  if (selState.selectedIndex !== undefined) {
+    if (selState._cachedLen !== undefined && selState._cachedLen !== opts.length) {
+      selState.selectedIndex = undefined;
+    } else {
+      return selState.selectedIndex;
+    }
+  }
   if (opts.length === 0) return -1;
 
   if (selectEl.multiple) {
@@ -93,7 +97,8 @@ function computeSelectedIndex(selectEl) {
     }
   }
 
-  // 3. Default selection: first enabled option
+  // 3. Default selection: first enabled option (only when display size <= 1)
+  if (selectEl.size > 1) return -1;
   for (let i = 0; i < opts.length; i++) {
     if (!opts[i].disabled) return i;
   }
@@ -207,6 +212,7 @@ function installSelectElement(global) {
             for (let i = 0; i < opts.length; i++) {
               if (isSameElement(opts[i], this)) {
                 selState.selectedIndex = i;
+                selState._cachedLen = opts.length;
               } else {
                 getOptionState(opts[i]).selected = false;
               }
@@ -800,6 +806,17 @@ function installSelectElement(global) {
     return true;
   }
 
+  if (typeof Proxy === "function" && global.HTMLSelectElement && global.HTMLSelectElement.prototype) {
+    global.__capsurf_selectIndexedPropsProxy = new Proxy(global.HTMLSelectElement.prototype, {
+      get: function (target, prop, receiver) {
+        if (typeof prop === "string" && /^\d+$/.test(prop)) {
+          const opts = receiver && receiver.options;
+          return opts ? opts[Number(prop)] : undefined;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+  }
   global.__capsurf_toggleSelectDropdown = toggleSelectDropdown;
   global.__capsurf_closeSelectDropdown = closeSelectDropdown;
   if (typeof globalThis !== "undefined") {

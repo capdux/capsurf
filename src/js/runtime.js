@@ -41783,7 +41783,12 @@
       new RegExp(pattern, "v");
       return new RegExp("^(?:" + pattern + ")$", "v");
     } catch (e1) {
-      return null;
+      try {
+        new RegExp(pattern, "u");
+        return new RegExp("^(?:" + pattern + ")$", "u");
+      } catch (e2) {
+        return null;
+      }
     }
   }
 
@@ -43222,10 +43227,14 @@
 
   function computeSelectedIndex(selectEl) {
     const selState = getSelectState(selectEl);
-    if (selState.selectedIndex !== undefined) {
-      return selState.selectedIndex;
-    }
     const opts = Array.prototype.slice.call(selectEl.options || []);
+    if (selState.selectedIndex !== undefined) {
+      if (selState._cachedLen !== undefined && selState._cachedLen !== opts.length) {
+        selState.selectedIndex = undefined;
+      } else {
+        return selState.selectedIndex;
+      }
+    }
     if (opts.length === 0) return -1;
 
     if (selectEl.multiple) {
@@ -43255,7 +43264,8 @@
       }
     }
 
-    // 3. Default selection: first enabled option
+    // 3. Default selection: first enabled option (only when display size <= 1)
+    if (selectEl.size > 1) return -1;
     for (let i = 0; i < opts.length; i++) {
       if (!opts[i].disabled) return i;
     }
@@ -43369,6 +43379,7 @@
               for (let i = 0; i < opts.length; i++) {
                 if (isSameElement(opts[i], this)) {
                   selState.selectedIndex = i;
+                  selState._cachedLen = opts.length;
                 } else {
                   getOptionState(opts[i]).selected = false;
                 }
@@ -43962,6 +43973,17 @@
       return true;
     }
 
+    if (typeof Proxy === "function" && global.HTMLSelectElement && global.HTMLSelectElement.prototype) {
+      global.__capsurf_selectIndexedPropsProxy = new Proxy(global.HTMLSelectElement.prototype, {
+        get: function (target, prop, receiver) {
+          if (typeof prop === "string" && /^\d+$/.test(prop)) {
+            const opts = receiver && receiver.options;
+            return opts ? opts[Number(prop)] : undefined;
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+    }
     global.__capsurf_toggleSelectDropdown = toggleSelectDropdown;
     global.__capsurf_closeSelectDropdown = closeSelectDropdown;
     if (typeof globalThis !== "undefined") {
@@ -90026,7 +90048,7 @@
         case "base": Object.setPrototypeOf(el, (global.HTMLBaseElement || global.HTMLElement).prototype); break;
         case "input": Object.setPrototypeOf(el, global.HTMLInputElement.prototype); break;
         case "textarea": Object.setPrototypeOf(el, global.HTMLTextAreaElement.prototype); break;
-        case "select": Object.setPrototypeOf(el, global.HTMLSelectElement.prototype); break;
+        case "select": Object.setPrototypeOf(el, global.__capsurf_selectIndexedPropsProxy || global.HTMLSelectElement.prototype); break;
         case "option": Object.setPrototypeOf(el, global.HTMLOptionElement.prototype); break;
         case "optgroup": Object.setPrototypeOf(el, (global.HTMLOptGroupElement || global.HTMLElement).prototype); break;
         case "button": Object.setPrototypeOf(el, global.HTMLButtonElement.prototype); break;

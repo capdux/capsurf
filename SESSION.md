@@ -9510,3 +9510,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1211]** `/html/semantics/forms/constraints/` **537/541 (+12 子测)** + 3 个新池摸底（含第 90 个全绿目录）：
   - `src/js/shim/{element/element,element/forms/validity,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：移除 `Element.prototype.readOnly`、`compilePatternRegex` 严格 `v` 标志（`customError`/`patternMismatch` 全绿）及 `keyup` `_lastKeyDownPrevented` 拦截（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`e31a4289`）：`/html/canvas/element/pixel-manipulation/`（71 全量）**71/71 (100%, 第 90 个全绿目录)**、`/html/semantics/forms/the-select-element/`（54 全量）**42/54 (54/69)**、`/html/semantics/scripting-1/`（58 全量）**2/58 (225/624)**。
+
+- **[2026-12-05 Phase 1212]** `/html/semantics/forms/the-select-element/` **45/54 (+3/+6 至 60/69, JS 全绿)** + `/html/semantics/forms/constraints/` **11/12 (+1)** + 3 个新池摸底（含第 91、92 个全绿目录）：
+  - `src/js/shim/{index,element/forms/select,element/forms/validity}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`HTMLSelectElement` 索引代理（`select[i]`）、`computeSelectedIndex` 缓存失效与 `size > 1` 重置（`common-HTMLOptionsCollection*`、`select-ask-for-reset` 通过）及 `compilePatternRegex` `"u"` 回退（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`be57d497`）：`/html/canvas/element/line-styles/`（33 全量）**33/33 (100%, 第 91 个全绿目录)**、`/html/canvas/element/transformations/`（22 全量）**22/22 (100%, 第 92 个全绿目录)**、`/html/semantics/forms/textfieldselection/`（14 全量）**3/14 (253/576)**。
