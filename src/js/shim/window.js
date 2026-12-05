@@ -13327,6 +13327,19 @@ function installWindow(global) {
         }
       }
     }
+    // Resolve padding-* percentages / calc / relative units against cbW (even for inline elements)
+    const padProps = [
+      "padding-top", "padding-right", "padding-bottom", "padding-left",
+      "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end"
+    ];
+    for (let i = 0; i < padProps.length; i++) {
+      const pk = padProps[i];
+      const pv = computedMap.get(pk);
+      if (pv && !/^[+-]?(?:\d+\.?\d*|\.\d+)px$/i.test(pv.trim())) {
+        const px = evalCssLengthExpr(pv, getCbW(), fontSize);
+        if (px !== null) computedMap.set(pk, formatCssPx(Math.max(0, px)));
+      }
+    }
     if (!isNonReplacedInline && !isInsideReplacedContent) {
       const isReplacedImg = String(element.tagName || element.localName || "").toLowerCase() === "img";
       const wRaw = (computedMap.get("width") || "").trim().toLowerCase();
@@ -13336,20 +13349,6 @@ function installWindow(global) {
       const hRaw = (computedMap.get("height") || "").trim().toLowerCase();
       if ((hRaw === "" && (disp === "block" || isReplacedImg)) || hRaw !== "") {
         computedMap._lazyHeight = true;
-      }
-
-      // Resolve padding-* percentages / calc / relative units against cbW
-      const padProps = [
-        "padding-top", "padding-right", "padding-bottom", "padding-left",
-        "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end"
-      ];
-      for (let i = 0; i < padProps.length; i++) {
-        const pk = padProps[i];
-        const pv = computedMap.get(pk);
-        if (pv && !/^[+-]?(?:\d+\.?\d*|\.\d+)px$/i.test(pv.trim())) {
-          const px = evalCssLengthExpr(pv, getCbW(), fontSize);
-          if (px !== null) computedMap.set(pk, formatCssPx(Math.max(0, px)));
-        }
       }
 
       // Resolve block-size, inline-size, min/max logical sizes
@@ -17549,6 +17548,9 @@ function installWindow(global) {
       }
       const res = globalThis.__capsurf_get_computed_prop(nid, propName);
       if (typeof res !== "string") return null;
+      if ((kebabProp === "float" || kebabProp === "clear") && (res === "left" || res === "right")) {
+        return null;
+      }
       if (kebabProp.endsWith("-radius") && res.indexOf("calc(") !== -1) {
         return null;
       }
@@ -17560,7 +17562,7 @@ function installWindow(global) {
         if (pIsContents || selfStyle.indexOf("inherit") !== -1) return null;
       }
       if (/^(?:width|height|min-width|max-width|min-height|max-height|block-size|inline-size|min-block-size|max-block-size|min-inline-size|max-inline-size|top|right|bottom|left|(?:padding|margin)-(?:top|right|bottom|left)|(?:padding|margin|inset)-(?:block|inline)-(?:start|end))$/.test(kebabProp)) {
-        if (animStyleAttr && /(?:calc|min|max|clamp|fit-content)\s*\(|(?:^|[\d.])(?:lh|rlh|cap|rcap|ic|ric|rex|rch)\b/i.test(animStyleAttr)) {
+        if (animStyleAttr && (/(?:calc|min|max|clamp|fit-content)\s*\(|(?:^|[\d.])(?:lh|rlh|cap|rcap|ic|ric|rex|rch)\b/i.test(animStyleAttr) || (kebabProp.startsWith("padding-") && animStyleAttr.indexOf("%") !== -1))) {
           return null;
         }
         const elDisp = globalThis.__capsurf_get_computed_prop(nid, "display");

@@ -5864,3 +5864,7 @@
 ## [Phase 1199] borders/tentative/parsing (#77) & content/parsing (#76) 100% + logical/navigation parsing 摸底
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 两角 `border-*-radius` 校验、`menu` 系统字体展开。
 - `test/stats.md`: 晋级 `/css/css-borders/tentative/parsing/` (**45/45, #77**) 及新增 `/css/css-content/parsing/` (**4/4, #76**) 至 §0.1 全绿，登记 `/css/css-logical/parsing/` (**52/54**)、`/css/css-navigation/tentative/parsing/` (**1/9**)。
+
+## [Phase 1200] box/parsing (#78), aspect-ratio/parsing (#79), content-visibility/parsing (#80) 100% + zoom/parsing 摸底
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `float`/`clear` `inline-start`/`end`、`padding-*` `%` 与 `@keyframes` 转义解码。
+- `test/stats.md`: 晋级 `/css/css-box/parsing/` (**29/29, #78**) 及新增 `/css/css-sizing/aspect-ratio/parsing/` (**3/3, #79**)、`/css/css-contain/content-visibility/parsing/` (**3/3, #80**) 至 §0.1 全绿，登记 `/css/css-viewport/zoom/parsing/` (**0/3**)。

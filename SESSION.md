@@ -9462,3 +9462,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1199]** `/css/css-borders/tentative/parsing/` **45/45 (360/360, 100%, 第 77 个全绿目录)** + 3 个新池摸底（含第 76 个全绿目录）：
   - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补齐 8 个两角 `border-*-radius` 简写校验（拒绝 `"auto"`/`"none"`）、展开 `menu` 系统字体简写并清理 `font-stretch` 索引暴露（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增：`/css/css-content/parsing/`（4 全量）**4/4 (202/202, 100%, 第 76 个全绿目录)**、`/css/css-logical/parsing/`（54 全量）**52/54 (515/517)**、`/css/css-navigation/tentative/parsing/`（9 全量）**1/9 (37/71)**。
+
+- **[2026-12-05 Phase 1200]** `/css/css-box/parsing/` **29/29 (255/255, 100%, 第 78 个全绿目录)** + 3 个新池摸底（含第 79、80 个全绿目录）：
+  - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`float`/`clear` `inline-start`/`end` 与行内元素 `padding-*` `%` 绕行及包含块百分比求值、以及 `@keyframes` 十六进制转义解码（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增：`/css/css-sizing/aspect-ratio/parsing/`（3 全量）**3/3 (38/38, 100%, 第 79 个全绿目录)**、`/css/css-contain/content-visibility/parsing/`（3 全量）**3/3 (11/11, 100%, 第 80 个全绿目录)**、`/css/css-viewport/zoom/parsing/`（3 全量）**0/3 (7/40)**。

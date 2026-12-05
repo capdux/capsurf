@@ -86,6 +86,9 @@
 | `/css/css-size-adjust/parsing/` | **3/3 (17/17)** | Phase 1198 |
 | `/css/css-content/parsing/` | **4/4 (202/202)** | Phase 1199 |
 | `/css/css-borders/tentative/parsing/` | **45/45 (360/360)** | Phase 1199 |
+| `/css/css-box/parsing/` | **29/29 (255/255)** | Phase 1200 |
+| `/css/css-sizing/aspect-ratio/parsing/` | **3/3 (38/38)** | Phase 1200 |
+| `/css/css-contain/content-visibility/parsing/` | **3/3 (11/11)** | Phase 1200 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -192,9 +195,9 @@
 | `/css/css-rhythm/parsing/` (15 全量) | **5/15 (55/155, 33.3%)** | Phase 1194 摸底；`block-step*` 解析与计算样式未接入 |
 | `/css/css-display/parsing/` (5 全量) | **4/5 (287/291, 80.0%)** | Phase 1197 修复 `display` `tryNativeComputedProp` 绕行（+1 文件 / +66 子测，`tentative` 全绿）；仅余 `inline-table` 块化映射 |
 | `/css/css-animations/parsing/` (42 全量) | **39/42 (517/575, 92.9%)** | Phase 1198 修复 `keyframe-selectors` `_isValidCalcSyntax`、`animation-range` 简写全链路与 `@keyframes` 空块（+2 文件 / +42 子测） |
-| `/css/css-box/parsing/` (29 全量) | **26/29 (250/255, 89.7%)** | Phase 1198 摸底；仅余 `clear`/`float` `inline-start`/`end` 与 `padding-computed` `20%` 3 项 |
-| `/css/css-logical/parsing/` (54 全量) | **52/54 (515/517, 96.3%)** | Phase 1199 摸底；仅余 `border-{block,inline}-color` `'currentcolor lime'` 2 项 |
 | `/css/css-navigation/tentative/parsing/` (9 全量) | **1/9 (37/71, 11.1%)** | Phase 1199 摸底；`@location`/`@navigation` 序列化与 `:link-to()` |
+| `/css/css-logical/parsing/` (54 全量) | **52/54 (515/517, 96.3%)** | Phase 1199 摸底；仅余 `border-{block,inline}-color` `'currentcolor lime'` 2 项 |
+| `/css/css-viewport/zoom/parsing/` (3 全量) | **0/3 (7/40, 0.0%)** | Phase 1200 摸底；`zoom` 解析与计算样式未接入 |
 | `/css/css-grid/grid-lanes/tentative/parsing/` (16 全量) | **10/16 (90/206, 62.5%)** | Phase 1197 摸底；`grid-lanes` 简写、`grid-lanes-direction` 序与 `subgrid` |
 | `/css/css-inline/text-box-trim/parsing/` (11 全量) | **4/11 (93/209, 36.4%)** | Phase 1197 摸底；`text-box` 简写、`text-box-edge` 与 `text-box-trim` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |

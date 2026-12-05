@@ -13721,16 +13721,28 @@
       let kfName = "";
       if ((rawName.startsWith('"') && rawName.endsWith('"') && rawName.length >= 2) ||
           (rawName.startsWith("'") && rawName.endsWith("'") && rawName.length >= 2)) {
-        kfName = rawName.slice(1, -1).replace(/\\(.)/g, "$1");
+        kfName = rawName.slice(1, -1)
+          .replace(/\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?/g, (_, hex) => {
+            const cp = parseInt(hex, 16);
+            return (cp > 0 && cp <= 0x10ffff) ? String.fromCodePoint(cp) : "\uFFFD";
+          })
+          .replace(/\\(.)/g, "$1");
       } else {
-        if (/[\s,]/.test(rawName.replace(/\\./g, ""))) return null;
-        const lowName = rawName.toLowerCase();
+        const unescCheck = rawName.replace(/\\(?:[0-9a-fA-F]{1,6}[ \t\r\n\f]?|.)/g, "_");
+        if (/[\s,]/.test(unescCheck)) return null;
+        const unescaped = rawName
+          .replace(/\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?/g, (_, hex) => {
+            const cp = parseInt(hex, 16);
+            return (cp > 0 && cp <= 0x10ffff) ? String.fromCodePoint(cp) : "\uFFFD";
+          })
+          .replace(/\\(.)/g, "$1");
+        const lowName = unescaped.toLowerCase();
         if (lowName === "none" || lowName === "default" || lowName === "initial" ||
             lowName === "inherit" || lowName === "unset" || lowName === "revert" || lowName === "revert-layer") {
           return null;
         }
-        if (/^(?:\d|-\d)/.test(rawName) || /\./.test(rawName.replace(/\\./g, ""))) return null;
-        kfName = rawName.replace(/\\(.)/g, "$1");
+        if (/^(?:\d|-\d)/.test(unescCheck) || /\./.test(unescCheck)) return null;
+        kfName = unescaped;
       }
       const rule = new CSSKeyframesRule();
       rule._parentRule = parentRule || null;
