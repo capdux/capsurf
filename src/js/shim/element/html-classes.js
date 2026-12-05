@@ -7198,6 +7198,8 @@ function processSubtreeTemplates(root) {
           }
         }
       }
+    } else if (content) {
+      processSubtreeTemplates(content);
     }
   }
 }

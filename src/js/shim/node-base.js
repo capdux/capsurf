@@ -2635,6 +2635,7 @@ DocumentFragment.prototype.insertBefore = function (newChild, refChild) {
 };
 DocumentFragment.prototype.removeChild = function (child) {
   if (!child) return child;
+  const wasConnected = Boolean(this.isConnected);
   const kids = this._children || [];
   const idx = kids.indexOf(child);
   if (idx === -1 && child._ownerFragment !== this && child.parentNode !== this) {

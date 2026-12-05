@@ -564,26 +564,26 @@ function installShim(global) {
           dst._alreadyStarted = true;
         }
       }
+      if (src._shadowRoot && src._shadowRoot.clonable && !dst._shadowRoot && typeof dst.attachShadow === "function") {
+        const sr = src._shadowRoot;
+        const clonedSr = dst.attachShadow({
+          mode: sr.mode || "open",
+          clonable: true,
+          delegatesFocus: Boolean(sr.delegatesFocus),
+          serializable: Boolean(sr.serializable),
+          slotAssignment: sr.slotAssignment || "named",
+        });
+        const srKids = sr.childNodes || sr._children || [];
+        for (let si = 0; si < srKids.length; si++) {
+          clonedSr.appendChild(srKids[si].cloneNode(true));
+        }
+      }
       if (deep) {
         if (tag === "template" && src.content && dst.content) {
           while (dst.content.firstChild) dst.content.removeChild(dst.content.firstChild);
           const tKids = src.content.childNodes || src.content._children || [];
           for (let ti = 0; ti < tKids.length; ti++) {
             dst.content.appendChild(tKids[ti].cloneNode(true));
-          }
-        }
-        if (src._shadowRoot && src._shadowRoot.clonable && !dst._shadowRoot && typeof dst.attachShadow === "function") {
-          const sr = src._shadowRoot;
-          const clonedSr = dst.attachShadow({
-            mode: sr.mode || "open",
-            clonable: true,
-            delegatesFocus: Boolean(sr.delegatesFocus),
-            serializable: Boolean(sr.serializable),
-            slotAssignment: sr.slotAssignment || "named",
-          });
-          const srKids = sr.childNodes || sr._children || [];
-          for (let si = 0; si < srKids.length; si++) {
-            clonedSr.appendChild(srKids[si].cloneNode(true));
           }
         }
         const sk = src.children || src._children || [];

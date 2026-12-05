@@ -6278,3 +6278,7 @@
 ## [Phase 1303] fetch/orb 58/75 (+7) + iframe contentWindow pre-defined handlers
 - `src/js/shim/{element/html-classes,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: ORB `application/json`/`text/xml`/`application/xml`/非 2xx 拦截、`contentWindow` 预置 `onmessage` 等处理器。
 - `test/stats.md`: 更新 `/fetch/orb/` (**58/75**)。
+
+## [Phase 1304] shadow-dom 58/100 -> 64/100
+- `src/js/shim/{node-base,element/html-classes,index}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `DocumentFragment.removeChild` `isConnected` 修复、`processSubtreeTemplates(content)` 非 shadow `<template>` 递归、`clonable` shadow root 浅克隆。
+- `test/stats.md`: 更新 `/shadow-dom/` (**64/100**)。

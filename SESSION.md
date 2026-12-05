@@ -9833,3 +9833,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1303]** **`fetch/orb/` 51/75 -> 58/75 (+7 子测)** + **iframe `contentWindow` 预置事件处理器**：
   - `src/js/shim/{element/html-classes,window}.js` + `src/js/runtime{,_source.cp}`：`window.js` ORB 拦截 `application/json`/`text/xml`/`application/xml` 与非 2xx 状态；`html-classes.js` `contentWindow` 预置 `onmessage`/`onload`/`onerror`/`onmessageerror`（`node -c` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1304]** **`shadow-dom/` 58/100 -> 64/100**：`DocumentFragment.removeChild` `isConnected` + 非 shadow `<template>` 递归 + `clonable` 浅克隆：
+  - `src/js/shim/{node-base,element/html-classes,index}.js` + `src/js/runtime{,_source.cp}`：`DocumentFragment.prototype.removeChild` 修正 `wasConnected`、`processSubtreeTemplates(content)` 递归处理非 shadow `<template>`、`cloneNode(!deep)` 保留 `clonable` shadow root。
+  - 验证：`test_js_dom.cp` **9/9 PASS**；`ShadowRoot-interface` **12/12**、`HTMLSlotElement-interface` **18/18**、`form-control-form-attribute` **3/3**、`getElementById-dynamic-001` **1/1**；`shadow-dom/e*` **6/12 (91/107)**、`i*` **13/15 (38/42)**、`s*` **16/27 (73/119)**。
