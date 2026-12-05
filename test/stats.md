@@ -60,6 +60,9 @@
 | `/css/css-lists/parsing/` | **23/23 (254/254)** | Phase 1187 |
 | `/css/css-cascade/parsing/` | **5/5 (58/58)** | Phase 1187 |
 | `/css/css-gcpm/` | **20/20 (reftest)** | Phase 1188 |
+| `/css/css-scroll-snap/parsing/` | **25/25 (435/435)** | Phase 1189 |
+| `/css/css-multicol/parsing/` | **31/31 (183/183)** | Phase 1189 |
+| `/css/css-page/parsing/` | **11/11 (95/95)** | Phase 1189 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -156,7 +159,7 @@
 | `/css/css-forms/` (30 全量) | **11/30 (44/81, 36.7%)** | Phase 1186 摸底；`appearance: base` 表单控件渲染与默认样式 |
 | `/css/geometry/` (26 全量) | **16/26 (729/827, 61.5%)** | Phase 1188 修复 `DOMMatrix` 空白串/`calc()`/`90°` 零误差、`DOMQuad` 参数校验、`multiply`/`matrixTransform` `.length` 及 `canvas2d` `DOMMatrix2DInit` 校验（+22 子测） |
 | `/css/mediaqueries/` (92 全量) | **31/92 (937/1,820, 33.7%)** | Phase 1186 摸底；`@custom-media`、`<ratio>` 序列化与未知特性值校验 |
-| `/css/motion/parsing/` (20 全量) | **6/20 (149/352, 30.0%)** | Phase 1187 摸底；`offset-anchor`/`offset-distance`/`offset-path` (`ray()`/`shape()`) |
+| `/css/motion/parsing/` (20 全量) | **14/20 (280/352, 70.0%)** | Phase 1189 修复 `path()` 矢量命令参数校验、`ray()`/`shape()`/`coord-box`、`offset-distance` `0px`、`offset-rotate`、`offset-position`/`offset-anchor` 计算值与 `offset` 简写（+8 文件 / +131 子测） |
 | `/css/css-image-animation/` (23 全量) | **13/23 (13/27, 56.5%)** | Phase 1188 摸底；`image-animation` paused/stopped reftest 与 `:animated-image` |
 | `/css/css-navigation/` (28 全量) | **5/28 (37/86, 17.9%)** | Phase 1188 摸底；`@navigation`/`link-to()`/`crossdoc-*` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |

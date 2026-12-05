@@ -14417,9 +14417,8 @@ function installWindow(global) {
         computedMap.set(ok, res);
       }
     }
-    if (computedMap.has("object-position")) {
-      const opv = (computedMap.get("object-position") || "").trim();
-      const opToks = (typeof globalThis.__capsurf_splitCssTokens === "function") ? globalThis.__capsurf_splitCssTokens(opv) : opv.split(/\s+/);
+    const resolvePosComputed = (rawPos) => {
+      const opToks = (typeof globalThis.__capsurf_splitCssTokens === "function") ? globalThis.__capsurf_splitCssTokens(rawPos) : rawPos.split(/\s+/);
       const normOpAxis = (edge, off) => {
         const el = edge.toLowerCase();
         if (!off) {
@@ -14427,6 +14426,17 @@ function installWindow(global) {
           if (el === "center") return "50%";
           if (el === "right" || el === "bottom") return "100%";
           if (el.endsWith("%")) return el;
+          if (/^(?:calc|min|max|clamp)\(/i.test(el) && el.includes("%")) {
+            const p0 = evalCssLengthExpr(el, 0, fontSize);
+            const p100 = evalCssLengthExpr(el, 100, fontSize);
+            if (p0 !== null && p100 !== null && isFinite(p0) && isFinite(p100)) {
+              const pctC = p100 - p0;
+              if (Math.abs(pctC) < 1e-6) return formatCssPx(p0);
+              const pctS = String(Number(pctC.toFixed(6))) + "%";
+              if (Math.abs(p0) < 1e-6) return pctS;
+              return "calc(" + pctS + (p0 < 0 ? " - " + formatCssPx(-p0) : " + " + formatCssPx(p0)) + ")";
+            }
+          }
           const px = evalCssLengthExpr(el, null, fontSize);
           return px !== null ? formatCssPx(px) : el;
         }
@@ -14462,7 +14472,108 @@ function installWindow(global) {
           oy = normOpAxis(opToks[0], opToks[1]); ox = normOpAxis(opToks[2], opToks[3]);
         }
       }
-      computedMap.set("object-position", ox + " " + oy);
+      return ox + " " + oy;
+    };
+    if (computedMap.has("object-position")) {
+      computedMap.set("object-position", resolvePosComputed((computedMap.get("object-position") || "").trim()));
+    }
+    if (computedMap.has("offset-position")) {
+      const opv = (computedMap.get("offset-position") || "").trim();
+      if (opv && opv.toLowerCase() !== "normal" && opv.toLowerCase() !== "auto") {
+        computedMap.set("offset-position", resolvePosComputed(opv));
+      } else if (opv) {
+        computedMap.set("offset-position", opv.toLowerCase());
+      }
+    }
+    if (computedMap.has("offset-anchor")) {
+      const oav = (computedMap.get("offset-anchor") || "").trim();
+      if (oav && oav.toLowerCase() !== "auto") {
+        computedMap.set("offset-anchor", resolvePosComputed(oav));
+      } else if (oav) {
+        computedMap.set("offset-anchor", "auto");
+      }
+    }
+    if (computedMap.has("offset-distance")) {
+      const odv = (computedMap.get("offset-distance") || "").trim();
+      if (odv === "0" || odv === "+0" || odv === "-0") {
+        computedMap.set("offset-distance", "0px");
+      } else if (odv && !odv.endsWith("%")) {
+        const px = evalCssLengthExpr(odv, null, fontSize);
+        if (px !== null && isFinite(px)) computedMap.set("offset-distance", formatCssPx(px));
+      }
+    }
+    if (computedMap.has("offset-rotate")) {
+      const orv = (computedMap.get("offset-rotate") || "").trim();
+      const orToks = (typeof globalThis.__capsurf_splitCssTokens === "function") ? globalThis.__capsurf_splitCssTokens(orv) : orv.split(/\s+/);
+      let kw = "", angDeg = null;
+      const evalAngD = (tok) => {
+        const tl = tok.toLowerCase();
+        const am = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(tl);
+        if (am) {
+          const n = Number(am[1]), u = am[2].toLowerCase();
+          return u === "deg" ? n : (u === "turn" ? n * 360 : (u === "grad" ? n * 0.9 : n * 180 / Math.PI));
+        }
+        if (/^(?:calc|min|max|clamp|sin|cos|tan|atan|asin|acos|atan2|pow|sqrt|hypot|log|exp|abs|sign|round|mod|rem)\(/i.test(tl)) {
+          const norm = evalSignCalls(tl, element)
+            .replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(rad|grad|turn|deg)\b/gi, (_, n, u) => {
+              const v = Number(n), ul = u.toLowerCase();
+              return String(ul === "deg" ? v : (ul === "turn" ? v * 360 : (ul === "grad" ? v * 0.9 : v * 180 / Math.PI)));
+            });
+          const v = evalCssLengthExpr(norm, 0, fontSize);
+          if (v !== null && isFinite(v)) return v;
+        }
+        return null;
+      };
+      for (let i = 0; i < orToks.length; i++) {
+        const tl = orToks[i].toLowerCase();
+        if (tl === "auto" || tl === "reverse") kw = tl;
+        else { const d = evalAngD(orToks[i]); if (d !== null) angDeg = d; }
+      }
+      if (kw === "reverse") {
+        kw = "auto";
+        angDeg = (angDeg === null ? 0 : angDeg) + 180;
+      }
+      if (kw === "auto" && (angDeg === null || angDeg === 0)) {
+        computedMap.set("offset-rotate", "auto");
+      } else if (angDeg !== null) {
+        const dStr = String(Number(angDeg.toFixed(6))) + "deg";
+        computedMap.set("offset-rotate", kw ? (kw + " " + dStr) : dStr);
+      }
+    }
+    if (computedMap.has("offset-path")) {
+      const opth = (computedMap.get("offset-path") || "").trim();
+      const rm = /^(.*?)\bray\(([^()]+)\)(.*)$/i.exec(opth);
+      if (rm) {
+        const rToks = (typeof globalThis.__capsurf_splitCssTokens === "function") ? globalThis.__capsurf_splitCssTokens(rm[2].trim()) : rm[2].trim().split(/\s+/);
+        let angStr = "", szStr = "", contStr = "";
+        for (let i = 0; i < rToks.length; i++) {
+          const rt = rToks[i], rtl = rt.toLowerCase();
+          if (rtl === "contain") contStr = "contain";
+          else if (rtl === "closest-side" || rtl === "closest-corner" || rtl === "farthest-side" || rtl === "farthest-corner" || rtl === "sides") {
+            if (rtl !== "closest-side") szStr = rtl;
+          } else {
+            const am = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(rtl);
+            if (am) {
+              const n = Number(am[1]), u = am[2].toLowerCase();
+              const d = u === "deg" ? n : (u === "turn" ? n * 360 : (u === "grad" ? n * 0.9 : n * 180 / Math.PI));
+              angStr = String(Number(d.toFixed(6))) + "deg";
+            } else if (/^(?:calc|min|max|clamp)\(/i.test(rtl)) {
+              const norm = evalSignCalls(rtl, element)
+                .replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(rad|grad|turn|deg)\b/gi, (_, n, u) => {
+                  const v = Number(n), ul = u.toLowerCase();
+                  return String(ul === "deg" ? v : (ul === "turn" ? v * 360 : (ul === "grad" ? v * 0.9 : v * 180 / Math.PI)));
+                });
+              const v = evalCssLengthExpr(norm, 0, fontSize);
+              angStr = (v !== null && isFinite(v)) ? (String(Number(v.toFixed(6))) + "deg") : rt;
+            } else {
+              angStr = rt;
+            }
+          }
+        }
+        const pre = rm[1].trim(), post = rm[3].trim();
+        const rayOut = "ray(" + [angStr, szStr, contStr].filter(Boolean).join(" ") + ")";
+        computedMap.set("offset-path", [pre, rayOut, post].filter(Boolean).join(" "));
+      }
     }
     const intCalcProps = ["column-count", "orphans", "widows"];
     for (let ii = 0; ii < intCalcProps.length; ii++) {
@@ -17775,6 +17886,9 @@ function installWindow(global) {
       if (lower.startsWith("scroll-padding")) return "auto";
       if (lower.startsWith("inset-")) return "auto";
       if (lower === "counter-set" || lower === "offset-path" || lower === "d") return "none";
+      if (lower === "offset-position") return "normal";
+      if (lower === "offset-anchor" || lower === "offset-rotate") return "auto";
+      if (lower === "offset-distance") return "0px";
       if (lower === "fill-opacity" || lower === "stroke-opacity") return "1";
       if (lower === "fill-rule") return "nonzero";
       if (lower === "scroll-behavior" || lower === "text-rendering" || lower === "text-size-adjust") return "auto";

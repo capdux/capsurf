@@ -5820,3 +5820,7 @@
 ## [Phase 1188] css/geometry 729/827 (+22) + css-gcpm 100% (#51) + image-animation/navigation 摸底
 - `src/js/shim/{window,canvas2d}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `DOMMatrix` 空白串/`calc()`/`90°` 对齐、`DOMQuad` 校验、`canvas2d` `DOMMatrix2DInit` 校验。
 - `test/stats.md`: 新增全绿 `/css/css-gcpm/` (**20/20, #51**)，同步 `/css/geometry/` (**16/26, 729/827**)，登记 `/css/css-image-animation/` (**13/23**)、`/css/css-navigation/` (**5/28**)。
+
+## [Phase 1189] motion/parsing 14/20 (280/352, +131) + scroll-snap/multicol/page parsing 100% (#52-#54)
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `path()` 参数校验、`ray()`/`shape()`、`offset-*` 计算值与 `offset` 简写。
+- `test/stats.md`: 新增全绿 `/css/css-scroll-snap/parsing/` (**25/25, #52**)、`/css/css-multicol/parsing/` (**31/31, #53**)、`/css/css-page/parsing/` (**11/11, #54**)，同步 `/css/motion/parsing/` (**14/20, 280/352**)。

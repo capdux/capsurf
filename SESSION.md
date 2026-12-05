@@ -9418,3 +9418,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1188]** `/css/geometry/` **16/26 (+22 至 729/827)** + 3 个新池摸底（含第 51 个全绿目录）：
   - `src/js/shim/{window,canvas2d}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`DOMMatrix` 空白串/`calc()`/`90°` 零误差对齐、`DOMQuad` 参数校验、`matrixTransform`/`multiply` `.length` 与 `canvas2d` `DOMMatrix2DInit` 校验（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增：`/css/css-gcpm/`（20 全量）**20/20 (100%, 第 51 个全绿目录)**、`/css/css-image-animation/`（23 全量）**13/23 (13/27)**、`/css/css-navigation/`（28 全量）**5/28 (37/86)**。
+
+- **[2026-12-05 Phase 1189]** `/css/motion/parsing/` **14/20 (+8/+131 至 280/352)** + 3 个新全绿目录（第 52–54 个）：
+  - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`path()` 矢量命令参数校验、`ray()`/`shape()`/`coord-box` 解析与规范化、`offset-distance` `0px`、`offset-rotate`、`offset-position`/`offset-anchor` `calc(% + em)` 计算值与 `offset` 简写展开/序列化（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增三连全绿：`/css/css-scroll-snap/parsing/` **25/25 (435/435, #52)**、`/css/css-multicol/parsing/` **31/31 (183/183, #53)**、`/css/css-page/parsing/` **11/11 (95/95, #54)**。
