@@ -15580,7 +15580,7 @@
     const isColorOnlyProp = prop === "color" || prop.endsWith("-color");
     if (!maybeAuthoredVar) {
       const inlineAttr = el.getAttribute ? (el.getAttribute("style") || "") : "";
-      if (hasVarOrEnvCall(inlineAttr) || _ADV_COLOR_RE.test(inlineAttr) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(inlineAttr))) maybeAuthoredVar = true;
+      if (hasVarOrEnvCall(inlineAttr) || _ADV_COLOR_RE.test(inlineAttr) || /\brevert-rule\b/i.test(inlineAttr) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(inlineAttr))) maybeAuthoredVar = true;
       else if (isColorOnlyProp && el.style && typeof el.style.getPropertyValue === "function" && /\bcurrentcolor\b/i.test(el.style.getPropertyValue(prop) || "")) {
         maybeAuthoredVar = true;
       } else {

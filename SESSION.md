@@ -9811,3 +9811,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1296]** **`css/selectors/is-where-basic.html` 15/15 全绿** + **`revert-rule-important.html` 全绿** + **`has-sibling.html` 45/71 -> 57/71 (+12 子测)**：
   - `src/js/shim/{selector,cssom}.js` + `src/css/{matcher,cascade}.cp` + `src/js/dom_binding.cp` + `src/js/runtime{,_source.cp}`：`selector.js` 支持空 `:is()`/`:where()` 容错列表、`matcher.cp` `.Has` `.NextSibling`/`.LaterSibling` 支持兄弟子树组合子匹配、`cssom.js` `revert-rule` 精确排除胜出声明（`revert-rule-important` 全绿）、`cascade.cp` `evalContainerCondition` 支持 `,`/`or`/`not`、`dom_binding.cp` `@container` 传入 content-box 尺寸（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1297]** **`css/css-cascade/revert-rule-*` 4/4 全绿 (14/14)** + **`cascade.cp` `ic`/`ric` 与嵌套 `@supports` 跳过前置声明**：
+  - `src/css/cascade.cp` + `src/js/shim/cssom.js` + `src/js/runtime{,_source.cp}`：`cssom.js` `resolveWithCascadeIfNeeded` 在 `inlineAttr` 中识别 `revert-rule`（`revert-rule-basic.html` 全绿）、`cascade.cp` `LengthPercentageOrAuto.parse` 新增 `ic`/`ric` 单位、`appendNestedStyleConditionals` 跳过前置声明（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。

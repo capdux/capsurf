@@ -6251,3 +6251,7 @@
 ## [Phase 1296] is-where-basic 15/15 + revert-rule-important 全绿 + has-sibling 57/71 (+12)
 - `src/js/shim/{selector,cssom}.js`, `src/css/{matcher,cascade}.cp`, `src/js/dom_binding.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 空 `:is()`/`:where()`、`:has(+ / ~)` 兄弟子树、`revert-rule` 精确排除、`@container` `or`/`not`/`,` 与 content-box 尺寸。
 - `test/stats.md`: 更新 `/css/selectors/` (**42/57**) 与 `/css/css-cascade/` (**51/71**)。
+
+## [Phase 1297] css-cascade/revert-rule-* 4/4 (14/14) + ic/ric + nested @supports
+- `src/css/cascade.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `inlineAttr` 识别 `revert-rule`、`ic`/`ric` 单位、`appendNestedStyleConditionals` 跳过前置声明。
+- `test/stats.md`: 更新 `/css/css-cascade/` (**52/71**)。

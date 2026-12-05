@@ -1606,6 +1606,24 @@ pub struct LengthPercentageOrAuto {
                 vp_unit: vp.kind,
             };
         }
+        if (s.len > 3 && std.ascii.endsWithIgnoreCase(s, "ric")) {
+            const num_s = std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n");
+            if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                return LengthPercentageOrAuto {
+                    is_auto: false,
+                    length: CssLength { value: v, unit: CssUnit.Rem },
+                };
+            }
+        }
+        if (s.len > 2 && std.ascii.endsWithIgnoreCase(s, "ic")) {
+            const num_s = std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n");
+            if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                return LengthPercentageOrAuto {
+                    is_auto: false,
+                    length: CssLength { value: v, unit: CssUnit.Em },
+                };
+            }
+        }
         return null;
     }
 
@@ -9705,7 +9723,14 @@ pub struct StyleSheet {
         viewport_w: f32,
         is_dark: bool,
     ) {
-        if (std.mem.indexOfScalar(u8, nested_body, '@') == null) return;
+        const at_idx = std.mem.indexOfScalar(u8, nested_body, '@') orelse return;
+        let parse_slice = nested_body;
+        if (at_idx > 0) {
+            const prefix = nested_body[0..at_idx];
+            if (std.mem.indexOfScalar(u8, prefix, '{') == null && std.mem.indexOfScalar(u8, prefix, ';') != null) {
+                parse_slice = nested_body[at_idx..];
+            }
+        }
         const nested_opt = std.heap.page_allocator.alloc(CssRule, 32) catch null;
         if (nested_opt == null) return;
         let nested_rules = nested_opt.?;
@@ -9714,7 +9739,7 @@ pub struct StyleSheet {
         while (ni < 32) : (ni += 1) {
             nested_rules[ni] = CssRule{};
         }
-        const n_cnt = CssStylesheetParser.parseStylesheet(nested_body, nested_rules);
+        const n_cnt = CssStylesheetParser.parseStylesheet(parse_slice, nested_rules);
         let j: usize = 0;
         while (j < n_cnt) : (j += 1) {
             const nr = &nested_rules[j];
