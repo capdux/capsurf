@@ -3665,6 +3665,7 @@ function installWindow(global) {
       const target = resolveHistoryUrl(url, "pushState");
       const oldUrl = currentHref;
       currentHref = target;
+      if (global.document) { global.document.URL = currentHref; global.document.documentURI = currentHref; }
       historyIdx++;
       historyStack.splice(historyIdx, historyStack.length - historyIdx, { state: st, url: currentHref });
 
@@ -3701,6 +3702,7 @@ function installWindow(global) {
       const target = resolveHistoryUrl(url, "replaceState");
       const oldUrl = currentHref;
       currentHref = target;
+      if (global.document) { global.document.URL = currentHref; global.document.documentURI = currentHref; }
       historyStack[historyIdx] = { state: st, url: currentHref };
 
       let isPathChange = false;
@@ -3737,6 +3739,7 @@ function installWindow(global) {
         historyIdx--;
         const oldUrl = currentHref;
         currentHref = historyStack[historyIdx].url;
+        if (global.document) { global.document.URL = currentHref; global.document.documentURI = currentHref; }
         const st = historyStack[historyIdx].state;
         if (!global.__capsurf_same_doc_nav) global.__capsurf_same_doc_nav = [];
         global.__capsurf_same_doc_nav.push({ url: currentHref, type: "historyApi" });
@@ -3766,6 +3769,7 @@ function installWindow(global) {
         historyIdx++;
         const oldUrl = currentHref;
         currentHref = historyStack[historyIdx].url;
+        if (global.document) { global.document.URL = currentHref; global.document.documentURI = currentHref; }
         const st = historyStack[historyIdx].state;
         if (!global.__capsurf_same_doc_nav) global.__capsurf_same_doc_nav = [];
         global.__capsurf_same_doc_nav.push({ url: currentHref, type: "historyApi" });
@@ -3797,6 +3801,7 @@ function installWindow(global) {
         historyIdx = target;
         const oldUrl = currentHref;
         currentHref = historyStack[historyIdx].url;
+        if (global.document) { global.document.URL = currentHref; global.document.documentURI = currentHref; }
         const st = historyStack[historyIdx].state;
         if (!global.__capsurf_same_doc_nav) global.__capsurf_same_doc_nav = [];
         global.__capsurf_same_doc_nav.push({ url: currentHref, type: "historyApi" });

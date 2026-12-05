@@ -151,7 +151,7 @@ function performFormSubmission(form, submitter) {
     const tag = (c.tagName || "").toLowerCase();
     const type = (c.type || (typeof c.getAttribute === "function" ? c.getAttribute("type") : "") || "").toLowerCase();
     const dirnameAttr = (typeof c.getAttribute === "function") ? c.getAttribute("dirname") : null;
-    const hasDirname = (tag === "textarea" || (tag === "input" && (type === "text" || type === "search" || type === ""))) && dirnameAttr !== null && dirnameAttr !== undefined && String(dirnameAttr) !== "";
+    const hasDirname = (tag === "textarea" || (tag === "input" && (type === "hidden" || type === "text" || type === "search" || type === "tel" || type === "url" || type === "email" || type === "password" || type === "submit" || type === ""))) && dirnameAttr !== null && dirnameAttr !== undefined && String(dirnameAttr) !== "";
     if (!name && !hasDirname) continue;
 
     // For buttons and submit inputs: only include if it is the submitter
@@ -611,7 +611,11 @@ function installFormElement(global) {
           for (let j = 0; j < opts.length; j++) {
             const hasSel = typeof opts[j].hasAttribute === "function" && opts[j].hasAttribute("selected");
             if (hasSel) anySel = true;
-            if (typeof getOptionState === "function") getOptionState(opts[j]).selected = hasSel ? true : undefined;
+            if (typeof getOptionState === "function") {
+              const ost = getOptionState(opts[j]);
+              ost.selected = hasSel ? true : undefined;
+              ost.dirty = false;
+            }
             opts[j]._selected = hasSel ? true : undefined;
           }
           if (!anySel && !c.multiple && opts.length > 0 && typeof getSelectState === "function") {

@@ -6,7 +6,7 @@
 
 ## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1165）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（112 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（115 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -121,6 +121,9 @@
 | `/streams/transform-streams/` | **11/11 (133/133)** | Phase 1243 |
 | `/html/semantics/forms/the-output-element/` | **2/2 (2/2)** | Phase 1243 |
 | `/html/semantics/forms/the-progress-element/` | **4/4 (18/18)** | Phase 1244 |
+| `/html/semantics/forms/attributes-common-to-form-controls/` | **8/8 (42/42)** | Phase 1245 |
+| `/html/semantics/forms/the-datalist-element/` | **3/3 (2/2)** | Phase 1245 |
+| `/html/semantics/forms/the-meter-element/` | **2/2 (13/13)** | Phase 1245 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -316,8 +319,8 @@
 | `/wasm/jsapi/memory/` (11 全量) | **0/11 (18/72, 0.0%)** | Phase 1242 摸底；`WebAssembly.Memory` 未定义 |
 | `/html/semantics/forms/the-option-element/` (7 全量) | **6/7 (21/23, 85.7%)** | Phase 1243 摸底；仅余 `option-selected.html` 2 子测（dirtyness 与 `selected` 联动） |
 | `/html/semantics/forms/the-input-element/` (103 全量) | **88/103 (1,216/1,254, 85.4%)** | Phase 1244 补齐 `alpha`/`colorSpace`、`multiple` 变动重清洗 `email`、`cloneNode` 复制 `_indeterminate` 与 `DataTransfer.files` 缓存（**+3/+4**） |
-| `/html/semantics/forms/attributes-common-to-form-controls/` (8 全量) | **6/8 (38/42, 75.0%)** | Phase 1244 摸底；仅余 `dirname-only-if-applies` (`input type=hidden`) 与 `formAction_document_address` (`pushState`) |
 | `/html/semantics/forms/form-submission-0/` (5 全量) | **1/5 (22/30, 20.0%)** | Phase 1244 摸底；余 `_charset_`/`formdata` 事件、USV 代理转换、`data:` URL 提交与 `requestSubmit` |
+| `/html/semantics/forms/resetting-a-form/` (4 全量) | **2/4 (12/14, 50.0%)** | Phase 1245 摸底并同步在 `HTMLFormElement.reset` 清除 `<option>` `dirty`；余 `reset-event.html` 与 `reset-form-2.html` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
