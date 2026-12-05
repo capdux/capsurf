@@ -1661,13 +1661,18 @@ pub fn parseWptReftestMeta(html: []const u8): WptReftestMeta {
         }
         if (end_idx >= html.len) break;
 
+        let local_tag = tag_name;
+        if (ci := std.mem.indexOfScalar(u8, tag_name, ':')) {
+            local_tag = tag_name[ci + 1 ..];
+        }
+
         if (is_closing) {
-            if (std.ascii.eqlIgnoreCase(tag_name, "head")) break;
+            if (std.ascii.eqlIgnoreCase(local_tag, "head")) break;
         } else {
-            if (std.ascii.eqlIgnoreCase(tag_name, "body")) break;
+            if (std.ascii.eqlIgnoreCase(local_tag, "body")) break;
 
             const tag_body = html[i..end_idx];
-            if (std.ascii.eqlIgnoreCase(tag_name, "link")) {
+            if (std.ascii.eqlIgnoreCase(local_tag, "link")) {
                 if (meta.kind == .none) {
                     const rel = wptExtractAttrFromTag(tag_body, "rel");
                     const href = wptExtractAttrFromTag(tag_body, "href");
@@ -2237,15 +2242,21 @@ fn wptCollectScriptCode(doc: *const Document, node_id: NodeId, allocator: std.me
     const n = &doc.nodes.items[@as(usize, node_id)];
     if (n.text_content.len > 0) {
         out.appendSlice(allocator, n.text_content)?;
-        return;
-    }
-    let child = n.first_child;
-    while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
-        const cn = &doc.nodes.items[@as(usize, child)];
-        if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
-            out.appendSlice(allocator, cn.text_content)?;
+    } else {
+        let child = n.first_child;
+        while (child != NULL_NODE && @as(usize, child) < doc.nodes.items.len) {
+            const cn = &doc.nodes.items[@as(usize, child)];
+            if (cn.node_type == NodeType.Text && cn.text_content.len > 0) {
+                out.appendSlice(allocator, cn.text_content)?;
+            }
+            child = cn.next_sibling;
         }
-        child = cn.next_sibling;
+    }
+    const trimmed = std.mem.trim(u8, out.items, " \t\r\n");
+    if (std.mem.startsWith(u8, trimmed, "<![CDATA[") && std.mem.endsWith(u8, trimmed, "]]>")) {
+        const inner = trimmed[9 .. trimmed.len - 3];
+        std.mem.copyForwards(u8, out.items[0..inner.len], inner);
+        out.items.len = inner.len;
     }
 }
 

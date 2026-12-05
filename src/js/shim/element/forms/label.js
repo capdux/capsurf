@@ -17,7 +17,7 @@ const _labelsCache = new WeakMap();
 function collectLabelsArray(control) {
   if (!isLabelable(control)) return [];
   const root = typeof control.getRootNode === "function" ? control.getRootNode() : null;
-  if (!root || (root.nodeType !== 9 && root.nodeType !== 11)) return [];
+  if (!root) return [];
   const matches = [];
   function walkLabels(n) {
     if (!n) return;

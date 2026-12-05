@@ -5956,3 +5956,7 @@
 ## [Phase 1222] the-label-element 6/7 (+1/+2) + the-textarea-element 16/17 (+1/+1) + 3 新池摸底
 - `src/js/shim/{element/html-classes,element/forms/label,events/dispatch}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `inline-atomic-start/end`、`test_driver_internal.click`、`isPrimary` 透传与 DFS `collectLabelsArray`。
 - `test/stats.md`: 更新 `the-label-element/` (**6/7, 81/84**)、`the-textarea-element/` (**16/17, 19/20**)，登记 `svg/shapes/` (**24/28**)、`svg/geometry/` (**21/22**)、`FileAPI/blob/` (**7/11**)。
+
+## [Phase 1223] FileAPI/blob 10/11 (+3/+23) + label 82/84 + SVG `<html:link>`/`CDATA`
+- `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,element/forms/label}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `<html:link>` 前缀剥离与 `<![CDATA[...]]>` 处理、`Blob` 单趟序列/分离缓冲/`slice` 偶数舍入/`TextDecoder`、`collectLabelsArray` 任意根节点。
+- `test/stats.md`: 更新 `FileAPI/blob/` (**10/11, 258/259**)、`the-label-element/` (**6/7, 82/84**) 与 `svg/geometry/` (**5/22** 真实 reftest 实测)。

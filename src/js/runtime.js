@@ -45393,7 +45393,7 @@
   function collectLabelsArray(control) {
     if (!isLabelable(control)) return [];
     const root = typeof control.getRootNode === "function" ? control.getRootNode() : null;
-    if (!root || (root.nodeType !== 9 && root.nodeType !== 11)) return [];
+    if (!root) return [];
     const matches = [];
     function walkLabels(n) {
       if (!n) return;
@@ -46396,44 +46396,59 @@
     return str.replace(/\r\n?/g, "\n");
   }
 
-  function processBlobParts(blobParts, endings) {
-    if (blobParts === undefined || blobParts === null) {
-      return new Uint8Array(0);
+  function collectBlobPartsRaw(blobParts) {
+    const rawParts = [];
+    if (blobParts === undefined) {
+      return rawParts;
     }
-    let list = [];
-    if (Array.isArray(blobParts)) {
-      list = blobParts;
-    } else if (typeof blobParts[Symbol.iterator] === "function") {
-      for (const item of blobParts) {
-        list.push(item);
-      }
-    } else if (typeof blobParts.length === "number") {
-      for (let i = 0; i < blobParts.length; i++) {
-        list.push(blobParts[i]);
-      }
-    } else {
+    if (blobParts === null || (typeof blobParts !== "object" && typeof blobParts !== "function")) {
       throw new TypeError("Failed to construct 'Blob': The provided value cannot be converted to a sequence.");
     }
+    const iterMethod = blobParts[Symbol.iterator];
+    if (typeof iterMethod !== "function") {
+      throw new TypeError("Failed to construct 'Blob': The provided value cannot be converted to a sequence.");
+    }
+    const it = iterMethod.call(blobParts);
+    let step;
+    while (!(step = it.next()).done) {
+      const part = step.value;
+      if (typeof part === "string") {
+        rawParts.push({ kind: "str", val: part });
+      } else if (part instanceof ArrayBuffer) {
+        let u8;
+        if (part.detached) {
+          u8 = new Uint8Array(0);
+        } else {
+          try { u8 = new Uint8Array(part.slice(0)); } catch (_e) { u8 = new Uint8Array(0); }
+        }
+        rawParts.push({ kind: "bytes", val: u8 });
+      } else if (ArrayBuffer.isView(part)) {
+        let u8;
+        if (part.buffer && part.buffer.detached) {
+          u8 = new Uint8Array(0);
+        } else {
+          try { u8 = new Uint8Array(part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength)); } catch (_e) { u8 = new Uint8Array(0); }
+        }
+        rawParts.push({ kind: "bytes", val: u8 });
+      } else if (part && part._bytes instanceof Uint8Array) {
+        rawParts.push({ kind: "bytes", val: part._bytes });
+      } else {
+        rawParts.push({ kind: "str", val: String(part) });
+      }
+    }
+    return rawParts;
+  }
 
+  function encodeRawBlobParts(rawParts, endings) {
     const isNativeEndings = endings === "native";
     const chunks = [];
     let totalLength = 0;
 
-    for (let i = 0; i < list.length; i++) {
-      const part = list[i];
-      let u8;
-      if (typeof part === "string") {
-        u8 = stringToUtf8(isNativeEndings ? normalizeNativeEndings(part) : part);
-      } else if (part instanceof ArrayBuffer) {
-        u8 = new Uint8Array(part.slice(0));
-      } else if (ArrayBuffer.isView(part)) {
-        u8 = new Uint8Array(part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength));
-      } else if (part && part._bytes instanceof Uint8Array) {
-        u8 = part._bytes;
-      } else {
-        const s = String(part);
-        u8 = stringToUtf8(isNativeEndings ? normalizeNativeEndings(s) : s);
-      }
+    for (let i = 0; i < rawParts.length; i++) {
+      const rp = rawParts[i];
+      const u8 = rp.kind === "bytes"
+        ? rp.val
+        : stringToUtf8(isNativeEndings ? normalizeNativeEndings(rp.val) : rp.val);
       chunks.push(u8);
       totalLength += u8.length;
     }
@@ -46447,10 +46462,22 @@
     return result;
   }
 
+  function toClampedInt64(val, fallback) {
+    if (val === undefined) return fallback;
+    const n = Number(val);
+    if (Number.isNaN(n)) return 0;
+    if (!Number.isFinite(n)) return n;
+    const fl = Math.floor(n);
+    const frac = n - fl;
+    if (frac === 0.5) return (fl % 2 === 0) ? fl : fl + 1;
+    return Math.round(n);
+  }
+
   function Blob(blobParts = undefined, options = undefined) {
     if (!(this instanceof Blob)) {
       throw new TypeError("Failed to construct 'Blob': Please use the 'new' operator.");
     }
+    const rawParts = collectBlobPartsRaw(blobParts);
     if (options !== undefined && options !== null && typeof options !== "object" && typeof options !== "function") {
       throw new TypeError("Failed to construct 'Blob': parameter 2 is not an object.");
     }
@@ -46466,7 +46493,7 @@
       this._type = normalizeBlobType(options.type);
     }
 
-    this._bytes = processBlobParts(blobParts, endings);
+    this._bytes = encodeRawBlobParts(rawParts, endings);
   }
 
   Object.defineProperty(Blob.prototype, "size", {
@@ -46483,11 +46510,8 @@
 
   Blob.prototype.slice = function (start, end, contentType) {
     const size = this._bytes.length;
-    let relativeStart = start !== undefined ? Number(start) : 0;
-    let relativeEnd = end !== undefined ? Number(end) : size;
-
-    if (Number.isNaN(relativeStart)) relativeStart = 0;
-    if (Number.isNaN(relativeEnd)) relativeEnd = 0;
+    const relativeStart = toClampedInt64(start, 0);
+    const relativeEnd = toClampedInt64(end, size);
 
     let spanStart;
     if (relativeStart < 0) {
@@ -46515,7 +46539,7 @@
 
   Blob.prototype.text = function () {
     try {
-      return Promise.resolve(utf8ToString(this._bytes));
+      return Promise.resolve(new TextDecoder().decode(this._bytes));
     } catch (e) {
       return Promise.reject(e);
     }

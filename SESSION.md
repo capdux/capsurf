@@ -9554,3 +9554,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1222]** `/html/semantics/forms/the-label-element/` **6/7 (+1 文件 / +2 子测至 81/84)** + `/html/semantics/forms/the-textarea-element/` **16/17 (+1/+1)** + 3 个新池摸底：
   - `src/js/shim/{element/html-classes,element/forms/label,events/dispatch}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`collectRenderedText` `inline-atomic-start/end` 首尾空格折叠、`test_driver_internal.click`、`label` 转发点击 `isPrimary`、`collectLabelsArray` 前序 DFS 与 128MB 堆上限（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`b7f309ee`）：`/svg/shapes/`（28 全量）**24/28 (16/20)**、`/svg/geometry/`（22 全量）**21/22 (0/1)**、`/FileAPI/blob/`（11 全量）**7/11 (235/259)**。
+
+- **[2026-12-05 Phase 1223]** `/FileAPI/blob/` **10/11 (+3 文件 / +23 子测至 258/259)** + `/html/semantics/forms/the-label-element/` **82/84 (+1)** + SVG `<html:link>`/`CDATA` 修复：
+  - `src/eval/wpt_native_runner.cp` + `src/js/shim/{file,element/forms/label}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`parseWptReftestMeta` 剥离 XML 命名空间前缀识别 `<html:link>`、`wptCollectScriptCode` 剥离 `<![CDATA[...]]>`、`Blob` 单趟序列转换/分离缓冲/`slice` 偶数舍入/`TextDecoder`、`collectLabelsArray` 支持任意根节点（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。

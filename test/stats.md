@@ -240,7 +240,7 @@
 | `/html/semantics/forms/textfieldselection/` (14 全量) | **7/14 (274+/576, 50.0%)** | Phase 1214 修复 `focus()` 选区保留（`selection-start-end` 升至 **37/45**）；余 `onselect`/`textarea` `select()` 队列与 `selection.html` |
 | `/html/semantics/permission-element/` (11 全量) | **3/11 (6/15, 27.3%)** | Phase 1213 摸底；`font-weight`/`word-spacing` 限幅与 `border-image` 禁用 |
 | `/html/semantics/embedded-content/media-elements/` (40 全量) | **30/40 (142/154, 75.0%)** | Phase 1217 移除 `window.js` 重复 `TextTrackCue`/`VTTCue` 覆写（**+3 文件 / +11 子测**）；余 `<track>` 加载与 `HTMLMediaElement` 异步事件 |
-| `/html/semantics/forms/the-label-element/` (7 全量) | **6/7 (81/84, 85.7%)** | Phase 1222 补齐 `test_driver_internal.click`、`isPrimary` 与 DFS `collectLabelsArray`（**+1/+2**）；仅余 `label-attributes.sub.html` (iframe `.sub` 替换与断开树 `labels`) |
+| `/html/semantics/forms/the-label-element/` (7 全量) | **6/7 (82/84, 85.7%)** | Phase 1223 `collectLabelsArray` 支持断开树（**+1 子测**）；仅余 `label-attributes.sub.html` (iframe `.sub` 与断开树 `for`) |
 | `/html/dom/elements/the-innertext-and-outertext-properties/` (20 全量) | **18/20 (1,209/1,236, 90.0%)** | Phase 1215 摸底；仅余 `getter.html` `<input>` 空白与 `multiple-text-nodes.window.html` |
 | `/css/css-values/urls/` (20 全量) | **10/20 (68/137, 50.0%)** | Phase 1215 摸底；URL 请求修饰符与自定义属性相对 URL 解析 |
 | `/css/css-values/tree-counting/` (23 全量) | **1/23 (59/145, 4.3%)** | Phase 1215 摸底；动态 `sibling-index()`/`sibling-count()` 求值与序列化 |
@@ -261,8 +261,8 @@
 | `/import-maps/` (17 全量) | **0/17 (0/26, 0.0%)** | Phase 1221 摸底；`importmap` 未初始化及 `?pipe=sub` `{{GET[name]}}` 宏 |
 | `/console/` (13 全量) | **5/13 (20/29, 38.5%)** | Phase 1221 摸底；WebDriver BiDi、`console` 命名空间描述符、`large-array` OOM 与 `WebIDL2` |
 | `/svg/shapes/` (28 全量) | **24/28 (16/20, 85.7%)** | Phase 1222 摸底；仅余 4 项 reftest（`rect-01/02`、`pathlength-005`、`polygon-with-filtered-marker`） |
-| `/svg/geometry/` (22 全量) | **21/22 (0/1, 95.5%)** | Phase 1222 摸底；仅余 `circle-005.svg` (`<harness>: SyntaxError: '<'`) |
-| `/FileAPI/blob/` (11 全量) | **7/11 (235/259, 63.6%)** | Phase 1222 摸底；余 `Blob-constructor-detached-buffer`、`Blob-constructor`、`Blob-slice` 偏移与 `Blob-text` UTF-8 U+FFFD |
+| `/svg/geometry/` (22 全量) | **5/22 (5/22, 22.7%)** | Phase 1223 修复 `<html:link>` reftest 识别与 `<![CDATA[...]]>` 后实测；17 项 SVG 几何 reftest 像素差异 |
+| `/FileAPI/blob/` (11 全量) | **10/11 (258/259, 90.9%)** | Phase 1223 修复 `Blob` 序列/求值顺序、分离缓冲、`slice` 偶数舍入与 `TextDecoder` UTF-8（**+3/+23**）；仅余 `FrozenArray<MessagePort>` `toStringTag` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
