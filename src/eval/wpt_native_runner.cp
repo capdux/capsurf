@@ -1347,7 +1347,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          if (!win || typeof win !== 'object') {\n" ++
     "            if (this._capsurfWptWin) return this._capsurfWptWin;\n" ++
     "            var fdoc = ensureFrameDoc(this);\n" ++
-    "            win = { document: fdoc, addEventListener: function(){}, removeEventListener: function(){}, dispatchEvent: function(){ return true; } };\n" ++
+    "            win = { document: fdoc, Uint8Array: Uint8Array, ArrayBuffer: ArrayBuffer, Response: Response, Request: Request, Headers: Headers, addEventListener: function(){}, removeEventListener: function(){}, dispatchEvent: function(){ return true; } };\n" ++
     "            this._capsurfWptWin = win;\n" ++
     "          }\n" ++
     "          return augmentFrameWindow(win, this, null);\n" ++

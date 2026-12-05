@@ -400,6 +400,29 @@
     return new ReadableStreamDefaultReader(this);
   };
 
+  ReadableStream.prototype._readInternal = function () {
+    const s = this;
+    s._disturbed = true;
+    if (s._state === "errored") return Promise.reject(s._storedError);
+    if (s._queue.length > 0) {
+      const item = s._queue.shift();
+      s._queueTotalSize = Math.max(0, s._queueTotalSize - item.size);
+      if (s._closeRequested && s._queue.length === 0) {
+        s._finishClose();
+      } else {
+        s._callPullIfNeeded();
+      }
+      return Promise.resolve({ value: item.value, done: false });
+    }
+    if (s._state === "closed") {
+      return Promise.resolve({ value: undefined, done: true });
+    }
+    const def = createDeferred();
+    s._readRequests.push(def);
+    s._callPullIfNeeded();
+    return def.promise;
+  };
+
   function ReadableStreamBYOBReader(stream) {
     if (!(stream instanceof ReadableStream)) {
       throw new TypeError("ReadableStreamBYOBReader requires a ReadableStream.");
@@ -445,7 +468,8 @@
       const dst = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
       dst.set(srcBytes.subarray(0, nCopy), 0);
       if (nCopy < srcBytes.byteLength) {
-        stream._queue.unshift(srcBytes.subarray(nCopy));
+        stream._queue.unshift({ value: srcBytes.subarray(nCopy), size: 1 });
+        stream._queueTotalSize += 1;
       }
       const elemSize = view.BYTES_PER_ELEMENT || 1;
       const outLen = Math.floor(nCopy / elemSize);
@@ -500,7 +524,13 @@
           queueMicrotask(function () {
             readAgain = false;
             if (!canceled1) try { ctrl1.enqueue(value); } catch (e) {}
-            if (!canceled2) try { ctrl2.enqueue(value); } catch (e) {}
+            if (!canceled2) {
+              let value2 = value;
+              if (value instanceof Uint8Array) value2 = new Uint8Array(value);
+              else if (ArrayBuffer.isView(value)) value2 = new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+              else if (value instanceof ArrayBuffer) value2 = value.slice(0);
+              try { ctrl2.enqueue(value2); } catch (e) {}
+            }
             reading = false;
             if (hasClosedError) {
               try { ctrl1.error(closedError); } catch (_) {}

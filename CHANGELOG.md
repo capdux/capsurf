@@ -6112,3 +6112,7 @@
 ## [Phase 1261] fetch/api/request 22/25 (+4/+72) + cors 8/22 (+2/+97) + redirect 7/15 (+2/+48)
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `recordPageHeaderNames` 数组分支顺序、补 `cache.py` 与 `wptHttpCache`、重定向 `taintedOrigin`/`POST->GET`/凭证/`Referrer-Policy`/`manual` URL、Cookie 附加与 `Authorization` 预检。
 - `test/stats.md`: 更新 `fetch/api/request/` (**22/25, 402/432**)、`cors/` (**8/22, 287/379**)、`redirect/` (**7/15, 314/373**)，登记 `svg/coordinate-systems/`、`uievents/click/`、`uievents/textInput/` 摸底。
+
+## [Phase 1262] fetch/api/request 24/25 (+2/+26) + response 26/28 (+1/+8) + cors 10/22 (+2/+13) + redirect (+27)
+- `src/js/shim/{streams,window}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: HTTP 缓存边界修复、`_readInternal` + `tee()` 克隆、`contentWindow.Uint8Array`、重定向跨源回跳污染与流式体拒绝、CORS safelist 值域校验。
+- `test/stats.md`: 更新 `request/` (**24/25, 428/432**)、`response/` (**26/28, 221/234**)、`cors/` (**10/22, 300/379**)、`redirect/` (**7/15, 341/373**)，登记 `fetch/range/`、`fetch/nosniff/`、`fetch/data-urls/` 摸底。
