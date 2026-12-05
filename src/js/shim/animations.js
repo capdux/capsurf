@@ -1754,6 +1754,13 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
               (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(kebab)));
             if (reg && reg.initialValue !== null && reg.initialValue !== undefined) return reg.initialValue;
           } else if (low === "inherit" || low === "unset") {
+            if (low === "unset") {
+              const reg = (typeof globalThis !== "undefined") && ((globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(kebab)) ||
+                (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(kebab)));
+              if (reg && reg.inherits === false && reg.initialValue !== null && reg.initialValue !== undefined) {
+                return reg.initialValue;
+              }
+            }
             const pEl = element && element.parentElement;
             if (pEl && typeof getComputedStyle === "function") {
               try {
@@ -1762,6 +1769,19 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
               } catch (e) {}
             }
             if (u !== undefined) return u;
+          } else if (low === "currentcolor") {
+            const reg = (typeof globalThis !== "undefined") && ((globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(kebab)) ||
+              (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(kebab)));
+            if (reg && String(reg.syntax || "").includes("<color>")) {
+              let c = result["color"] || (underlyingMap && underlyingMap.get("color"));
+              if (!c || String(c).trim().toLowerCase() === "currentcolor") {
+                const pEl = element && element.parentElement;
+                if (pEl && typeof getComputedStyle === "function") {
+                  try { c = getComputedStyle(pEl).getPropertyValue("color"); } catch (e) {}
+                }
+              }
+              return c ? String(c) : "rgb(0, 0, 0)";
+            }
           }
         }
         return r;

@@ -5776,3 +5776,7 @@
 ## [Phase 1177] css-properties-values-api 95/124 (1,138/1,372, +1/+7) + grid-abspos/layout-algorithm/view-transitions 摸底
 - `src/js/shim/{cssom,animations,window}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `registerProperty` `TypeError`、`<length> +` 拒绝、`<image>` 函数扩展、`currentColor` 关键帧、`ex`/`rex` `0.5` 及 reftest `TestRendered`。
 - `test/stats.md`: 同步 `/css/css-properties-values-api/` (**95/124, 1,138/1,372**)，登记 `/css/css-grid/abspos/` (**112/134**)、`/css/css-grid/layout-algorithm/` (**16/66**)、`/css/css-view-transitions/` (**10/150**)。
+
+## [Phase 1178] css-properties-values-api 96/124 (1,170/1,372, +1/+32) + sizing/logical/env 摸底
+- `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `isValidDeclarationValue` 括号/分号校验、JS 动画 `unset`/`currentcolor` 及父 `font-size` `fsPx`。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` (**96/124, 1,170/1,372**)，登记 `/css/css-sizing/` (**78/150**)、`/css/css-logical/` (**62/92**)、`/css/css-env/` (**9/10**)。

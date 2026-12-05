@@ -10110,12 +10110,48 @@
     return false;
   }
 
+  function isValidDeclarationValue(valStr) {
+    const s = String(valStr || "");
+    const stack = [];
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === "/" && s[i + 1] === "*") {
+        const end = s.indexOf("*/", i + 2);
+        if (end === -1) return true;
+        i = end + 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        const q = ch;
+        i++;
+        while (i < s.length) {
+          const c = s[i];
+          if (c === "\\") { i++; if (s[i] === "\r" && s[i + 1] === "\n") i++; }
+          else if (c === "\n" || c === "\r" || c === "\f") return false;
+          else if (c === q) break;
+          i++;
+        }
+        continue;
+      }
+      if (ch === "(" || ch === "[" || ch === "{") {
+        stack.push(ch === "(" ? ")" : (ch === "[" ? "]" : "}"));
+      } else if (ch === ")" || ch === "]" || ch === "}") {
+        if (stack.length === 0 || stack[stack.length - 1] !== ch) return false;
+        stack.pop();
+      } else if (ch === ";" && stack.length === 0) {
+        return false;
+      }
+    }
+    return stack.length === 0;
+  }
+
   function isValidRegisteredPropertyValue(syntaxStr, valStr, requireIndependent) {
     const parsed = parsePropertySyntax(syntaxStr);
     if (!parsed) return false;
     let raw = String(valStr == null ? "" : valStr).trim();
     if (parsed.universal) {
       if (typeof valStr === "string" && valStr.length > 0 && !_CSS_WIDE_KW_SET.has(raw.toLowerCase())) {
+        if (!isValidDeclarationValue(valStr)) return false;
         return !requireIndependent || isComputationallyIndependentValue(valStr);
       }
       return false;

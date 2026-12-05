@@ -11020,7 +11020,25 @@ function installWindow(global) {
 
     // Canonicalize & validate registered custom properties at computed-value time
     if (typeof globalThis !== "undefined") {
-      const fsPx = evalCssLengthExpr(computedMap.get("font-size") || "16px", 16, 16) || 16;
+      let fsForCanon = 16;
+      const rawFsStr = String(computedMap.get("font-size") || "").trim();
+      const parentElForFs = element ? (element.parentElement || element.parentNode) : null;
+      const getParentFsForCanon = () => {
+        if (parentElForFs && parentElForFs.nodeType === 1) {
+          const pm = collectRawComputedMapReadonly(parentElForFs, "");
+          const pfs = pm ? String(pm.get("font-size") || "").trim() : "";
+          const ppx = evalCssLengthExpr(pfs || "16px", 16, 16);
+          if (ppx !== null && isFinite(ppx) && ppx > 0) return ppx;
+        }
+        return 16;
+      };
+      if (!rawFsStr || /(?:em|ex|cap|ch|ic|rem|lh|rlh)\b|var\(/i.test(rawFsStr)) {
+        const pFs = getParentFsForCanon();
+        fsForCanon = evalCssLengthExpr(rawFsStr || "16px", pFs, pFs) || pFs;
+      } else {
+        fsForCanon = evalCssLengthExpr(rawFsStr, 16, 16) || 16;
+      }
+      const fsPx = fsForCanon;
       const prevElForCanon = _activeComputedEl;
       _activeComputedEl = element;
       try {
