@@ -9767,3 +9767,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1282]** **`/html/semantics/forms/the-button-element/` 恢复 16/16 全绿 (35/35)** + **`/html/semantics/forms/the-label-element/` 恢复 6/7 (83/84)** + **`/html/semantics/forms/constraints/` 537/541 (+3 子测)**：
   - `src/js/shim/{events/dispatch,element/html-classes,element/forms/validity}.js` + `src/js/runtime{,_source.cp}`：`dispatch.js` 点击激活决策权威标记（消除 `<button command>` 与 `<label><audio controls>` 误激活回归）、`validity.js` 移除 `"u"` 回退、`win.eval` 包裹 `with (window)`、`triggerImageLoad` 严格魔数与 SVG 300x150 + 宏任务派发（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1283]** **#163 `/html/semantics/forms/constraints/` 12/12 全绿 (541/541)** + **`/html/semantics/forms/the-textarea-element/` 恢复 16/17 (19/20)** + **`/html/webappapis/scripting/` 39/50 (+1 子测)**：
+  - `vendor/quickjs/libregexp.c` + `src/eval/wpt_native_runner.cp` + `src/js/shim/{index,events/event,events/dispatch}.js` + `src/js/runtime{,_source.cp}`：QuickJS `libregexp.c` `v` 标志补 `&& inclass`（重编 `libqjs.a`，修复 `pattern` `"http://..."`）、`wpt_native_runner.cp` 先 `drainJobs()` 再 `__capsurf_pump_timers()`、`textarea` 克隆保留 `_valueDirty`、`initMessageEvent.length === 1` 与 `reportError` `colno`/`filename`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。

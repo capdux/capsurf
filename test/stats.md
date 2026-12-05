@@ -171,6 +171,7 @@
 | `/uievents/legacy-domevents-tests/` | **4/4 (5/5)** | Phase 1280 |
 | `/selection/textcontrols/` | **5/5 (68/68)** | Phase 1281 |
 | `/html/webappapis/timers/` | **10/10 (10/10)** | Phase 1281 |
+| `/html/semantics/forms/constraints/` | **12/12 (541/541)** | Phase 1283 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -296,8 +297,7 @@
 | `/css/CSS2/bidi-text/` (48 全量) | **6/48 (6/48, 12.5%)** | Phase 1208 摸底；`bidi-box-model-*.xht` reftest |
 | `/html/browsers/` (35 全量) | **24/35 (35/53, 68.6%)** | Phase 1210 修复 `popstate` `PopStateEvent`/`_isTrusted`、`window.length` 与 `contentWindow` getter（+1/+7）；余 `<object>`/`window.open` 子上下文 |
 | `/css/CSS2/abspos/` (10 全量) | **8/10 (8/10, 80.0%)** | Phase 1209 摸底；`static-inside-float-inside-inline` 与 `static-inside-table-cell` reftest |
-| `/html/semantics/forms/the-textarea-element/` (17 全量) | **16/17 (19/20, 94.1%)** | Phase 1222 复测 **16/17 (+1/+1)**；仅余 `textarea-newline-bidi.html` reftest |
-| `/html/semantics/forms/constraints/` (12 全量) | **10/12 (537/541, 83.3%)** | Phase 1282 移除 `"u"` 回退后 `patternMismatch` 满分通过（**+3 子测**），余 `checkValidity`/`reportValidity` `URL` 正则待查 |
+| `/html/semantics/forms/the-textarea-element/` (17 全量) | **16/17 (19/20, 94.1%)** | Phase 1283 `cloning-steps` 恢复 `_valueDirty` 克隆；仅余 `textarea-newline-bidi.html` reftest |
 | `/html/semantics/forms/the-select-element/` (54 全量) | **45/54 (60/69, 83.3%)** | Phase 1212 补齐 `HTMLSelectElement` 索引代理与 `computeSelectedIndex` 重置（+3/+6，JS 测试全绿）；仅余 9 项 reftest |
 | `/html/semantics/scripting-1/` (58 全量) | **2/58 (225/624, 3.4%)** | Phase 1211 摸底；动态 `import()` / JSON 模块与 `importScripts` |
 | `/html/semantics/forms/textfieldselection/` (14 全量) | **7/14 (274+/576, 50.0%)** | Phase 1214 修复 `focus()` 选区保留（`selection-start-end` 升至 **37/45**）；余 `onselect`/`textarea` `select()` 队列与 `selection.html` |

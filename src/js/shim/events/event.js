@@ -853,7 +853,7 @@ markNative(MessageEvent, "MessageEvent");
 });
 
 MessageEvent.prototype.initMessageEvent = function (
-  type, bubbles, cancelable, data, origin, lastEventId, source, ports
+  type, bubbles = false, cancelable = false, data = null, origin = "", lastEventId = "", source = null, ports = []
 ) {
   const es = _eventState.get(this);
   if (!es || es.dispatched) return;

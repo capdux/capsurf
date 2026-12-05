@@ -552,7 +552,10 @@ function installShim(global) {
           dst._checked = src._checked;
         }
       } else if (tag === "textarea") {
-        if (src._value !== undefined) {
+        if (src._valueDirty) {
+          dst._valueDirty = true;
+          dst._value = src._value;
+        } else if (src._value !== undefined) {
           dst._value = src._value;
         }
       } else if (tag === "script") {

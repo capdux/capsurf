@@ -1283,7 +1283,7 @@
   });
 
   MessageEvent.prototype.initMessageEvent = function (
-    type, bubbles, cancelable, data, origin, lastEventId, source, ports
+    type, bubbles = false, cancelable = false, data = null, origin = "", lastEventId = "", source = null, ports = []
   ) {
     const es = _eventState.get(this);
     if (!es || es.dispatched) return;
@@ -3555,14 +3555,18 @@
             const m = /(?:at\s+.*?\(|at\s+|@)([^\s()]+):(\d+):(\d+)/.exec(line) || /([^\s()]+):(\d+)/.exec(line);
             if (m) {
               filename = m[1];
-              lineno = parseInt(m[2], 10) || 0;
-              colno = m[3] ? (parseInt(m[3], 10) || 0) : 1;
+              lineno = parseInt(m[2], 10) || 1;
+              colno = m[3] ? (parseInt(m[3], 10) || 1) : 1;
               break;
             }
           }
         } catch (_) {}
-        if (!filename && typeof location !== "undefined" && location && location.href) {
-          filename = String(location.href);
+        if (typeof location !== "undefined" && location && location.href) {
+          if (!filename || filename === "<eval>" || filename === "eval") {
+            filename = String(location.href);
+          } else if (filename.indexOf("://") === -1) {
+            try { filename = new URL(filename, location.href).href; } catch (_u) {}
+          }
         }
         const evt = new ErrorEvent("error", {
           message: msg,
@@ -94394,7 +94398,10 @@
             dst._checked = src._checked;
           }
         } else if (tag === "textarea") {
-          if (src._value !== undefined) {
+          if (src._valueDirty) {
+            dst._valueDirty = true;
+            dst._value = src._value;
+          } else if (src._value !== undefined) {
             dst._value = src._value;
           }
         } else if (tag === "script") {

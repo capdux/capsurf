@@ -3302,6 +3302,7 @@ pub struct WptNativeRunner {
                 const exc = ctx.getException();
                 ctx.freeValue(exc);
             }
+            ctx.drainJobs();
             const pump_val = ctx.eval("typeof __capsurf_pump_timers === 'function' ? __capsurf_pump_timers() : -1;");
             let rem_ms: i32 = -1;
             if (!jsIsException(pump_val)) {
@@ -3312,6 +3313,16 @@ pub struct WptNativeRunner {
                 ctx.freeValue(exc);
             }
             ctx.drainJobs();
+            if (rem_ms < 0) {
+                const pump_val2 = ctx.eval("typeof __capsurf_pump_timers === 'function' ? __capsurf_pump_timers() : -1;");
+                if (!jsIsException(pump_val2)) {
+                    * = JS_ToInt32(ctx.raw_ctx, &rem_ms, pump_val2);
+                    ctx.freeValue(pump_val2);
+                } else {
+                    const exc2 = ctx.getException();
+                    ctx.freeValue(exc2);
+                }
+            }
             if (rem_ms > 0 && rem_ms <= 4500 && total_slept_ms < 4500) {
                 zero_pumps = 0;
                 const step_ms: i32 = if (rem_ms > 50) @as(i32, 50) else rem_ms;

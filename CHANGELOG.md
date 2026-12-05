@@ -6196,3 +6196,7 @@
 ## [Phase 1282] the-button-element 16/16 恢复 + the-label-element 6/7 恢复 + constraints 537/541
 - `src/js/shim/{events/dispatch,element/html-classes,element/forms/validity}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `dispatch.js` `_activationHandled`、`validity.js` 移除 `"u"` 回退、`win.eval` `with (window)`、`triggerImageLoad` 严格魔数与宏任务。
 - `test/stats.md`: 更新 `constraints/` (**10/12, 537/541**)、`/the-img-element/` (**2/5, 118/285**)。
+
+## [Phase 1283] #163 html/semantics/forms/constraints 12/12 (541/541) + the-textarea-element 16/17 恢复
+- `vendor/quickjs/libregexp.c`, `src/eval/wpt_native_runner.cp`, `src/js/shim/{index,events/event,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: QuickJS `v` 标志 `&& inclass` 修复并重编 `libqjs.a`、`drainJobs()` 前置、`textarea` 克隆 `_valueDirty`、`initMessageEvent.length === 1`、`reportError`。
+- `test/stats.md`: 晋升 `/html/semantics/forms/constraints/` (#163) 至 §0.1，更新 `/html/semantics/forms/the-textarea-element/` (**16/17, 19/20**)。
