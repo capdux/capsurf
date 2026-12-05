@@ -5952,3 +5952,7 @@
 ## [Phase 1221] the-button-element (#98) 100% + custom-elements 16/17 (+3/+14) + 3 新池摸底
 - `src/eval/wpt_native_runner.cp`, `src/js/shim/{index,element/element,element/html-element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `test_driver_internal` 防覆写、`removeAttribute`/`dataset`/`classList` 反应回调与 `cloneNode` 自定义元素升级。
 - `test/stats.md`: 晋级 `/html/semantics/forms/the-button-element/` (**16/16, 35/35, #98**) 至 §0.1 全绿，更新 `custom-elements/` (**16/17, 147/148**)，登记 `cors/` (**0/21**)、`import-maps/` (**0/17**)、`console/` (**5/13**)。
+
+## [Phase 1222] the-label-element 6/7 (+1/+2) + the-textarea-element 16/17 (+1/+1) + 3 新池摸底
+- `src/js/shim/{element/html-classes,element/forms/label,events/dispatch}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `inline-atomic-start/end`、`test_driver_internal.click`、`isPrimary` 透传与 DFS `collectLabelsArray`。
+- `test/stats.md`: 更新 `the-label-element/` (**6/7, 81/84**)、`the-textarea-element/` (**16/17, 19/20**)，登记 `svg/shapes/` (**24/28**)、`svg/geometry/` (**21/22**)、`FileAPI/blob/` (**7/11**)。

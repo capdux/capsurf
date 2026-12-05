@@ -1181,6 +1181,7 @@ function internalDispatch(target, event, trusted) {
           if (PC) {
             fwdInit.pointerId = event.pointerId !== undefined ? event.pointerId : -1;
             fwdInit.pointerType = event.pointerType !== undefined ? event.pointerType : "";
+            fwdInit.isPrimary = Boolean(event.isPrimary);
           }
           const fwdEvt = new MC("click", fwdInit);
           internalDispatch(ctrl, fwdEvt, Boolean(event.isTrusted));

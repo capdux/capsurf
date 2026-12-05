@@ -9550,3 +9550,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1221]** `/html/semantics/forms/the-button-element/` **16/16 (35/35, 100%, 第 98 个全绿目录)** + `/custom-elements/` **16/17 (+3 文件 / +14 子测至 147/148)** + 3 个新池摸底：
   - `src/eval/wpt_native_runner.cp` + `src/js/shim/{index,element/element,element/html-element}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`test_driver_internal` 属性访问器防 `testdriver.js` 覆写（`button-activate-keyup-prevented.html` 通过）、`removeAttribute`/`removeAttributeNS`/`dataset`/`classList` 自定义元素反应回调精度与 `cloneNode` 自定义元素递归升级（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`ea4a444a`）：`/cors/`（21 全量）**0/21 (1/239)**、`/import-maps/`（17 全量）**0/17 (0/26)**、`/console/`（13 全量）**5/13 (20/29)**。
+
+- **[2026-12-05 Phase 1222]** `/html/semantics/forms/the-label-element/` **6/7 (+1 文件 / +2 子测至 81/84)** + `/html/semantics/forms/the-textarea-element/` **16/17 (+1/+1)** + 3 个新池摸底：
+  - `src/js/shim/{element/html-classes,element/forms/label,events/dispatch}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`collectRenderedText` `inline-atomic-start/end` 首尾空格折叠、`test_driver_internal.click`、`label` 转发点击 `isPrimary`、`collectLabelsArray` 前序 DFS 与 128MB 堆上限（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`b7f309ee`）：`/svg/shapes/`（28 全量）**24/28 (16/20)**、`/svg/geometry/`（22 全量）**21/22 (0/1)**、`/FileAPI/blob/`（11 全量）**7/11 (235/259)**。

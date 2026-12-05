@@ -3430,6 +3430,7 @@
             if (PC) {
               fwdInit.pointerId = event.pointerId !== undefined ? event.pointerId : -1;
               fwdInit.pointerType = event.pointerType !== undefined ? event.pointerType : "";
+              fwdInit.isPrimary = Boolean(event.isPrimary);
             }
             const fwdEvt = new MC("click", fwdInit);
             internalDispatch(ctrl, fwdEvt, Boolean(event.isTrusted));
@@ -34966,9 +34967,12 @@
           disp === "inline-block" || disp === "inline-flex" || disp === "inline-grid"
         );
         if (isAtomicInline && vis !== "hidden" && vis !== "collapse") {
-          items.push({ type: "inline-atomic" });
+          items.push({ type: "inline-atomic-start" });
         }
         if (tag === "input" || tag === "img" || tag === "canvas") {
+          if (isAtomicInline && vis !== "hidden" && vis !== "collapse") {
+            items.push({ type: "inline-atomic-end" });
+          }
           return;
         }
 
@@ -35008,7 +35012,7 @@
           }
         }
         if (isAtomicInline && vis !== "hidden" && vis !== "collapse") {
-          items.push({ type: "inline-atomic" });
+          items.push({ type: "inline-atomic-end" });
         }
       }
 
@@ -35055,10 +35059,10 @@
         if (it.type === "text" && !it.preserveWs) {
           const prev = i > 0 ? merged[i - 1] : null;
           const next = i + 1 < merged.length ? merged[i + 1] : null;
-          if (!prev || prev.type === "br" || prev.type === "rb" || prev.type === "tab") {
+          if (!prev || prev.type === "br" || prev.type === "rb" || prev.type === "tab" || prev.type === "inline-atomic-start") {
             it.text = it.text.replace(/^ +/, "");
           }
-          if (!next || next.type === "br" || next.type === "rb" || next.type === "tab") {
+          if (!next || next.type === "br" || next.type === "rb" || next.type === "tab" || next.type === "inline-atomic-end") {
             it.text = it.text.replace(/ +$/, "");
           }
         }
@@ -45391,17 +45395,29 @@
     const root = typeof control.getRootNode === "function" ? control.getRootNode() : null;
     if (!root || (root.nodeType !== 9 && root.nodeType !== 11)) return [];
     const matches = [];
-    if (typeof root.querySelectorAll === "function") {
-      try {
-        const all = root.querySelectorAll("label");
-        for (let i = 0; i < all.length; i++) {
-          const up = typeof upgradeElement === "function" ? upgradeElement(all[i]) : all[i];
+    function walkLabels(n) {
+      if (!n) return;
+      if (n.nodeType === 1) {
+        const tag = (n.tagName || n.localName || "").toLowerCase();
+        if (tag === "label") {
+          const up = typeof upgradeElement === "function" ? upgradeElement(n) : n;
           if (up && up.control === control) {
             matches.push(up);
           }
         }
-      } catch (e) {}
+      }
+      const kids = n.childNodes || n._children;
+      if (kids && kids.length > 0) {
+        for (let i = 0; i < kids.length; i++) walkLabels(kids[i]);
+      } else {
+        let c = n.firstChild;
+        while (c) {
+          walkLabels(c);
+          c = c.nextSibling;
+        }
+      }
     }
+    walkLabels(root);
     return matches;
   }
 

@@ -19,17 +19,29 @@ function collectLabelsArray(control) {
   const root = typeof control.getRootNode === "function" ? control.getRootNode() : null;
   if (!root || (root.nodeType !== 9 && root.nodeType !== 11)) return [];
   const matches = [];
-  if (typeof root.querySelectorAll === "function") {
-    try {
-      const all = root.querySelectorAll("label");
-      for (let i = 0; i < all.length; i++) {
-        const up = typeof upgradeElement === "function" ? upgradeElement(all[i]) : all[i];
+  function walkLabels(n) {
+    if (!n) return;
+    if (n.nodeType === 1) {
+      const tag = (n.tagName || n.localName || "").toLowerCase();
+      if (tag === "label") {
+        const up = typeof upgradeElement === "function" ? upgradeElement(n) : n;
         if (up && up.control === control) {
           matches.push(up);
         }
       }
-    } catch (e) {}
+    }
+    const kids = n.childNodes || n._children;
+    if (kids && kids.length > 0) {
+      for (let i = 0; i < kids.length; i++) walkLabels(kids[i]);
+    } else {
+      let c = n.firstChild;
+      while (c) {
+        walkLabels(c);
+        c = c.nextSibling;
+      }
+    }
   }
+  walkLabels(root);
   return matches;
 }
 

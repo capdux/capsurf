@@ -422,9 +422,12 @@ function installHtmlClasses(global) {
         disp === "inline-block" || disp === "inline-flex" || disp === "inline-grid"
       );
       if (isAtomicInline && vis !== "hidden" && vis !== "collapse") {
-        items.push({ type: "inline-atomic" });
+        items.push({ type: "inline-atomic-start" });
       }
       if (tag === "input" || tag === "img" || tag === "canvas") {
+        if (isAtomicInline && vis !== "hidden" && vis !== "collapse") {
+          items.push({ type: "inline-atomic-end" });
+        }
         return;
       }
 
@@ -464,7 +467,7 @@ function installHtmlClasses(global) {
         }
       }
       if (isAtomicInline && vis !== "hidden" && vis !== "collapse") {
-        items.push({ type: "inline-atomic" });
+        items.push({ type: "inline-atomic-end" });
       }
     }
 
@@ -511,10 +514,10 @@ function installHtmlClasses(global) {
       if (it.type === "text" && !it.preserveWs) {
         const prev = i > 0 ? merged[i - 1] : null;
         const next = i + 1 < merged.length ? merged[i + 1] : null;
-        if (!prev || prev.type === "br" || prev.type === "rb" || prev.type === "tab") {
+        if (!prev || prev.type === "br" || prev.type === "rb" || prev.type === "tab" || prev.type === "inline-atomic-start") {
           it.text = it.text.replace(/^ +/, "");
         }
-        if (!next || next.type === "br" || next.type === "rb" || next.type === "tab") {
+        if (!next || next.type === "br" || next.type === "rb" || next.type === "tab" || next.type === "inline-atomic-end") {
           it.text = it.text.replace(/ +$/, "");
         }
       }

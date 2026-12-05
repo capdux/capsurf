@@ -1081,9 +1081,22 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        return Promise.reject(errSend);\n" ++
     "      }\n" ++
     "    };\n" ++
+    "    root.__capsurf_test_driver_click = function(element) {\n" ++
+    "      try {\n" ++
+    "        var PE = typeof root.PointerEvent === 'function' ? root.PointerEvent : (typeof root.MouseEvent === 'function' ? root.MouseEvent : root.Event);\n" ++
+    "        var disp = typeof root.__capsurf_dispatchTrustedEvent === 'function' ? root.__capsurf_dispatchTrustedEvent : function(t, ev) { return t.dispatchEvent(ev); };\n" ++
+    "        if (element && typeof element.focus === 'function') element.focus();\n" ++
+    "        var ev = new PE('click', { bubbles: true, cancelable: true, composed: true, view: root, detail: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true });\n" ++
+    "        disp(element, ev);\n" ++
+    "        return Promise.resolve();\n" ++
+    "      } catch (errClick) {\n" ++
+    "        return Promise.reject(errClick);\n" ++
+    "      }\n" ++
+    "    };\n" ++
     "    var _tdInternal = (root.test_driver_internal && typeof root.test_driver_internal === 'object') ? root.test_driver_internal : {};\n" ++
     "    _tdInternal.in_automation = true;\n" ++
     "    _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
+    "    _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
     "    try {\n" ++
     "      Object.defineProperty(root, 'test_driver_internal', {\n" ++
     "        configurable: true,\n" ++
@@ -1094,6 +1107,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            _tdInternal = v;\n" ++
     "            _tdInternal.in_automation = true;\n" ++
     "            _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
+    "            _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
     "          }\n" ++
     "        }\n" ++
     "      });\n" ++
@@ -2351,7 +2365,7 @@ fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8
 }
 
 pub struct WptNativeRunner {
-    mem_limit_bytes: usize = 32 * 1024 * 1024;
+    mem_limit_bytes: usize = 128 * 1024 * 1024;
     reduction_limit: u32 = 500000;
     viewport_width: f32 = 800.0;
     viewport_height: f32 = 600.0;
