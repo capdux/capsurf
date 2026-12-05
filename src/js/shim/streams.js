@@ -526,9 +526,12 @@
             if (!canceled1) try { ctrl1.enqueue(value); } catch (e) {}
             if (!canceled2) {
               let value2 = value;
-              if (value instanceof Uint8Array) value2 = new Uint8Array(value);
-              else if (ArrayBuffer.isView(value)) value2 = new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
-              else if (value instanceof ArrayBuffer) value2 = value.slice(0);
+              if (ArrayBuffer.isView(value)) {
+                const Ctor = value.constructor;
+                value2 = new Ctor(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+              } else if (value instanceof ArrayBuffer) {
+                value2 = value.slice(0);
+              }
               try { ctrl2.enqueue(value2); } catch (e) {}
             }
             reading = false;

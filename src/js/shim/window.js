@@ -5897,7 +5897,12 @@ function installWindow(global) {
     if (reqReferrer === "" || reqReferrer === "no-referrer") {
       delete reqHeaders["referer"];
     } else if (reqReferrer && reqReferrer !== "about:client") {
-      reqHeaders["referer"] = reqReferrer;
+      try {
+        const refBase = (loc && loc.href && loc.href !== "about:blank") ? loc.href : "http://localhost/";
+        reqHeaders["referer"] = new URL(reqReferrer, refBase).href;
+      } catch (e) {
+        reqHeaders["referer"] = reqReferrer;
+      }
     }
 
     const effReferrerPolicy = (init && init.referrerPolicy)
@@ -5907,27 +5912,28 @@ function installWindow(global) {
         : ((typeof globalThis !== "undefined" && globalThis.__capsurf_referrer_policy)
           ? String(globalThis.__capsurf_referrer_policy).trim().toLowerCase()
           : ""));
-    if (effReferrerPolicy === "no-referrer") {
+    const activeRefPolicy = effReferrerPolicy || "strict-origin-when-cross-origin";
+    if (activeRefPolicy === "no-referrer") {
       delete reqHeaders["referer"];
-    } else if (effReferrerPolicy && reqHeaders["referer"]) {
+    } else if (reqHeaders["referer"]) {
       try {
         const refUrlObj = new URL(reqHeaders["referer"]);
         const tgtUrlObj = new URL(urlStr, (loc && loc.href && loc.href !== "about:blank") ? loc.href : "http://localhost/");
         const sameOrig = refUrlObj.origin === tgtUrlObj.origin;
         const downgrade = refUrlObj.protocol === "https:" && tgtUrlObj.protocol === "http:";
-        if (effReferrerPolicy === "same-origin") {
+        if (activeRefPolicy === "same-origin") {
           if (!sameOrig) delete reqHeaders["referer"];
-        } else if (effReferrerPolicy === "origin") {
+        } else if (activeRefPolicy === "origin") {
           reqHeaders["referer"] = refUrlObj.origin + "/";
-        } else if (effReferrerPolicy === "strict-origin") {
+        } else if (activeRefPolicy === "strict-origin") {
           if (downgrade) delete reqHeaders["referer"];
           else reqHeaders["referer"] = refUrlObj.origin + "/";
-        } else if (effReferrerPolicy === "origin-when-cross-origin") {
+        } else if (activeRefPolicy === "origin-when-cross-origin") {
           if (!sameOrig) reqHeaders["referer"] = refUrlObj.origin + "/";
-        } else if (effReferrerPolicy === "strict-origin-when-cross-origin") {
+        } else if (activeRefPolicy === "strict-origin-when-cross-origin") {
           if (downgrade) delete reqHeaders["referer"];
           else if (!sameOrig) reqHeaders["referer"] = refUrlObj.origin + "/";
-        } else if (effReferrerPolicy === "no-referrer-when-downgrade") {
+        } else if (activeRefPolicy === "no-referrer-when-downgrade") {
           if (downgrade) delete reqHeaders["referer"];
         }
       } catch (e) {}
@@ -6787,7 +6793,9 @@ function installWindow(global) {
           (init && typeof ReadableStream === "function" && init.body instanceof ReadableStream) ||
           (typeof Request !== "undefined" && resource instanceof Request && resource._bodyStream)
         );
-        if (hadStreamBody) {
+        const rewritesToGet = ((finalStatus === 301 || finalStatus === 302) && reqMethodNorm === "POST") ||
+          (finalStatus === 303 && reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD");
+        if (hadStreamBody && !rewritesToGet) {
           return Promise.reject(new TypeError("Failed to fetch: cannot redirect request with ReadableStream body"));
         }
         if (Object.prototype.hasOwnProperty.call(respHeaders, "location")) {
@@ -6851,15 +6859,16 @@ function installWindow(global) {
           return fetchFn.call(selfFetchCtx, nextUrl, nextInit);
         }
       }
-      const respType = (!isSameOrigin && reqMode === "no-cors")
+      const respType = (reqMode === "no-cors" && (!isSameOrigin || (init && init._taintedOrigin)))
         ? "opaque"
         : ((isSameOrigin && !(init && init._taintedOrigin)) ? "basic" : "cors");
       const allowAny = finalStatus === 0 || finalStatus === 204 || finalStatus === 205 || finalStatus === 304;
+      const finalBody = (finalStatus === 204 || finalStatus === 205 || finalStatus === 304) ? null : bodyData;
       if (isCacheableMethod && effectiveCacheMode !== "no-store" && finalStatus === 200) {
         const ccResp = String(respHeaders["cache-control"] || "").toLowerCase();
         if (ccResp.indexOf("no-store") === -1) {
           wptHttpCache.set(httpCacheKey, {
-            body: bodyData,
+            body: finalBody,
             status: finalStatus,
             statusText: statusTxt || "OK",
             type: respType,
@@ -6872,7 +6881,7 @@ function installWindow(global) {
           });
         }
       }
-      return Promise.resolve(makeFetchedResponse(bodyData, {
+      return Promise.resolve(makeFetchedResponse(finalBody, {
         status: finalStatus,
         statusText: statusTxt || "OK",
         type: respType,
@@ -7032,7 +7041,7 @@ function installWindow(global) {
       const params = new URLSearchParams(qStr);
       const respHeaders = { "content-type": "text/plain" };
       if (params.has("origin")) {
-        respHeaders["access-control-allow-origin"] = String(params.get("origin")).split(", ")[0];
+        respHeaders["access-control-allow-origin"] = String(params.get("origin"));
       } else {
         respHeaders["access-control-allow-origin"] = "*";
       }
@@ -7061,7 +7070,7 @@ function installWindow(global) {
           }
         }
         if (params.has("allow_methods")) {
-          const allowedM = String(params.get("allow_methods")).split(",").map(function (s) { return s.trim().toUpperCase(); });
+          const allowedM = String(params.get("allow_methods")).split(",").map(function (s) { return s.trim(); });
           if ((allowedM.indexOf("*") === -1 || reqCredentials === "include") && allowedM.indexOf(reqMethodNorm) === -1 && !isSimpleMethod) {
             return Promise.reject(new TypeError("Failed to fetch: CORS preflight method not allowed"));
           }
@@ -7125,7 +7134,7 @@ function installWindow(global) {
       } else {
         respHeaders["access-control-allow-origin"] = "*";
       }
-      if (params.has("redirect_preflight") && !isSameOrigin && reqMode === "cors") {
+      if (!isSameOrigin && reqMode === "cors") {
         const isSimpleM = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
         const nonSafe = getCorsNonSafelistHeaders();
         if (!isSimpleM || nonSafe.length > 0) {

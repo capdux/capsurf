@@ -6116,3 +6116,7 @@
 ## [Phase 1262] fetch/api/request 24/25 (+2/+26) + response 26/28 (+1/+8) + cors 10/22 (+2/+13) + redirect (+27)
 - `src/js/shim/{streams,window}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: HTTP 缓存边界修复、`_readInternal` + `tee()` 克隆、`contentWindow.Uint8Array`、重定向跨源回跳污染与流式体拒绝、CORS safelist 值域校验。
 - `test/stats.md`: 更新 `request/` (**24/25, 428/432**)、`response/` (**26/28, 221/234**)、`cors/` (**10/22, 300/379**)、`redirect/` (**7/15, 341/373**)，登记 `fetch/range/`、`fetch/nosniff/`、`fetch/data-urls/` 摸底。
+
+## [Phase 1263] #130 fetch/api/request 25/25 全绿 (432/432) + response 26/28 (232/234) + cors 12/22 + redirect 8/15
+- `src/js/shim/{window,streams,file}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 空响应体状态强置 `null`、`tee()` 保留 TypedArray 子类、`Response.bytes()` 跨 realm、`no-cors` 回跳 `opaque`、`303` 流式体、相对 `referrer`、`preflight.py` 大小写方法与 `redirect.py` 预检拒绝。
+- `test/stats.md`: 晋升 `/fetch/api/request/` (**25/25, 432/432, #130**) 至 §0.1，更新 `response/` (**26/28, 232/234**)、`cors/` (**12/22, 313/379**)、`redirect/` (**8/15, 341/373**)，登记 `fetch/content-length/`、`fetch/stale-while-revalidate/`、`fetch/origin/` 摸底。

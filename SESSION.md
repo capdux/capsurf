@@ -9703,3 +9703,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1262]** **`/fetch/api/request/` 24/25 (+2/+26 至 428/432)** + **`/fetch/api/response/` 26/28 (+1/+8 至 221/234)** + **`/fetch/api/cors/` 10/22 (+2/+13 至 300/379)** + **`/fetch/api/redirect/` 341/373 (+27 子测)** + 3 池摸底：
   - `src/js/shim/{streams,window}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：HTTP 缓存条件请求头 `no-store`/`no-cache` 免注 `pragma`/`only-if-cached` 缓存重定向、`_readInternal` 补全 `BYOBReader`、`tee()` 缓冲克隆、`iframe.contentWindow.Uint8Array` 跨 realm、重定向跨源回跳污染/`no-referrer`/流式体拒绝、CORS safelist 值域校验（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`5a23502a`，45s 硬超时）：`/fetch/range/` **1/4 (7/38)**、`/fetch/nosniff/` **0/1 (1/16)**、`/fetch/data-urls/` **0/2 (32/154)**。
+
+- **[2026-12-06 Phase 1263]** **#130 `/fetch/api/request/` 25/25 全绿 (432/432, +1/+4)** + **`/fetch/api/response/` 26/28 (232/234, +11 子测)** + **`/fetch/api/cors/` 12/22 (+2/+13 至 313/379)** + **`/fetch/api/redirect/` 8/15 (+1 文件)** + 3 池摸底：
+  - `src/js/shim/{window,streams,file}.js` + `src/js/runtime{,_source.cp}`：`204`/`205`/`304` 强制空响应体、`tee()` 保留 TypedArray 子类、`Response.bytes()` 跨 realm `Uint8Array`、`no-cors` 回跳 `opaque`、`303` 流式体改写、相对 `referrer` 策略、`preflight.py` 大小写方法/`redirect.py` 预检禁重定向/多 `origin` 校验（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`6f79ba37`，45s 硬超时）：`/fetch/content-length/` **0/3 (2/39)**、`/fetch/stale-while-revalidate/` **0/1 (0/1)**、`/fetch/origin/` **0/1 (0/43)**。

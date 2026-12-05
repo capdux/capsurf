@@ -1231,6 +1231,7 @@ function Response(body, init) {
   }
   this._status = status;
   this._statusText = statusText;
+  this._realmUint8Array = Uint8Array;
   this._ok = this._status >= 200 && this._status < 300;
   this._type = init.type !== undefined ? String(init.type) : "default";
   this._url = init.url !== undefined ? String(init.url) : "";
@@ -1475,7 +1476,13 @@ Response.prototype.blob = function () {
 };
 
 Response.prototype.bytes = function () {
-  return this._consumeBytes();
+  const RealmU8 = (this && this._realmUint8Array) || Uint8Array;
+  return this._consumeBytes().then(function (u8) {
+    if (RealmU8 === Uint8Array) return u8;
+    const out = new RealmU8(u8.byteLength);
+    out.set(u8);
+    return out;
+  });
 };
 
 Response.prototype.text = function () {
