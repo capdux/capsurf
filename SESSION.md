@@ -9426,3 +9426,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1190]** `/css/motion/parsing/` **14/20 (+26 至 306/352)** + `/css/mediaqueries/` **32/92 (+1)** + 3 个新池摸底（含第 55、56 个全绿目录）：
   - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：清理重复 `offset` 分支、支持 `ray(at ...)` 与 `offset-path` `path(nonzero)` 拒绝、`matchMedia().media` `<ratio>` 序列化及三值 Kleene 未知特性求值（`aspect-ratio-serialization` 与 `display-mode` 全绿）。
   - 摸底新增：`/css/filter-effects/parsing/`（15 全量）**15/15 (322/322, 100%, 第 55 个全绿目录)**、`/css/css-anchor-position/parsing/`（10 全量）**10/10 (220/220, 100%, 第 56 个全绿目录)**、`/css/css-inline/parsing/`（15 全量）**11/15 (139/159)**。
+
+- **[2026-12-05 Phase 1191]** `/css/mediaqueries/` **38/92 (+6/+28 至 902/1,820)** + `/css/css-inline/parsing/` **13/15 (+2/+8 至 147/159)** + 4 个新池摸底（含第 57、58 个全绿目录）：
+  - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：落地 `CSSCustomMediaRule` (`@custom-media`)、`mediaqueries` 布尔上下文与 `display-state`/`display-mode: unframed`、以及 `alignment-baseline: hanging` 与 `vertical-align` `0`/`0px -> baseline`（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增：`/css/css-break/parsing/`（18 全量）**18/18 (90/90, 100%, 第 57 个全绿目录)**、`/css/css-position/parsing/`（22 全量）**22/22 (166/166, 100%, 第 58 个全绿目录)**、`/css/css-ui/parsing/`（39 全量）**35/39 (334/358)**、`/css/css-text/parsing/`（86 全量）**84/86 (733/754)**。

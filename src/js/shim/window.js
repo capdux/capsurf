@@ -8367,25 +8367,34 @@ function installWindow(global) {
       return ef["prefers-reduced-motion"] ? val === ef["prefers-reduced-motion"] : val === "no-preference";
     }
     if (feat === "forced-colors") {
+      if (!val) return false;
       if (val !== "none" && val !== "active") return null;
       return val === (ef["forced-colors"] || "none");
     }
     if (feat === "inverted-colors") {
+      if (!val) return false;
       if (val !== "none" && val !== "inverted") return null;
       return val === (ef["inverted-colors"] || "none");
     }
     if (feat === "prefers-contrast") {
+      if (!val) return false;
       if (val !== "no-preference" && val !== "more" && val !== "less" && val !== "custom") return null;
       return val === (ef["prefers-contrast"] || "no-preference");
     }
     if (feat === "display-mode") {
-      const VALID_DM = new Set(["fullscreen", "standalone", "minimal-ui", "browser", "picture-in-picture", "window-controls-overlay"]);
+      const VALID_DM = new Set(["fullscreen", "standalone", "minimal-ui", "browser", "picture-in-picture", "window-controls-overlay", "unframed"]);
       if (!val) return true;
       if (!VALID_DM.has(val)) return null;
       return val === (ef["display-mode"] || "browser");
     }
-    if (feat === "dynamic-range" || feat === "video-dynamic-range") {
+    if (feat === "display-state") {
+      const VALID_DS = new Set(["normal", "minimized", "maximized", "fullscreen"]);
       if (!val) return true;
+      if (!VALID_DS.has(val)) return null;
+      return val === (ef["display-state"] || "normal");
+    }
+    if (feat === "dynamic-range" || feat === "video-dynamic-range") {
+      if (!val) return false;
       if (val !== "standard" && val !== "high") return null;
       return val === (ef[feat] || "standard");
     }
@@ -8414,8 +8423,14 @@ function installWindow(global) {
     const raw = String(query || "").replace(/\/\*[\s\S]*?\*\//g, "").trim();
     if (!raw) return "";
     return raw.split(",").map((branch) => {
-      const b = branch.trim().replace(/\s+/g, " ");
+      let b = branch.trim().replace(/\s+/g, " ");
       if (!b) return "not all";
+      let openP = 0;
+      for (let i = 0; i < b.length; i++) {
+        if (b[i] === "(") openP++;
+        else if (b[i] === ")" && openP > 0) openP--;
+      }
+      while (openP > 0) { b += ")"; openP--; }
       return b
         .replace(/\(\s+/g, "(")
         .replace(/\s+\)/g, ")")
@@ -8442,7 +8457,7 @@ function installWindow(global) {
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_eval_media_query === "function" &&
         raw.indexOf("device-") === -1 && raw.indexOf("resolution") === -1 && raw.indexOf("aspect-ratio") === -1 &&
         raw.indexOf("prefers-") === -1 && raw.indexOf("hover") === -1 && raw.indexOf("em") === -1 &&
-        raw.indexOf("display-mode") === -1 && raw.indexOf("dynamic-range") === -1 &&
+        raw.indexOf("display-mode") === -1 && raw.indexOf("display-state") === -1 && raw.indexOf("dynamic-range") === -1 &&
         raw.indexOf("forced-colors") === -1 && raw.indexOf("inverted-colors") === -1 && !/\d\.\d/.test(raw)) {
       const nativeRes = globalThis.__capsurf_eval_media_query(raw, w, h, curMedia);
       if (typeof nativeRes === "boolean") return nativeRes;
@@ -15512,6 +15527,10 @@ function installWindow(global) {
     const bsftRaw = (computedMap.get("baseline-shift") || "").trim();
     if (bsftRaw && !/^(?:sub|super|top|center|bottom)$/i.test(bsftRaw)) {
       computedMap.set("baseline-shift", evalLinLenPctTok(bsftRaw));
+    }
+    const vaRaw = (computedMap.get("vertical-align") || "").trim().toLowerCase();
+    if (vaRaw === "0" || vaRaw === "+0" || vaRaw === "-0" || vaRaw === "0px") {
+      computedMap.set("vertical-align", "baseline");
     }
     const isTopLayer = (element && element._isModalDialog) || (typeof element.matches === "function" && (() => { try { return element.matches(":popover-open"); } catch (_) { return false; } })());
     if (!isTopLayer) {

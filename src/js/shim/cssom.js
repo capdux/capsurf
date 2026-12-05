@@ -2634,7 +2634,7 @@
       if (toks.length < 1 || toks.length > 3) return false;
       const BS = new Set(["first", "last"]);
       const BSH = new Set(["sub", "super"]);
-      const AB = new Set(["baseline", "text-bottom", "alphabetic", "ideographic", "middle", "central", "mathematical", "text-top", "top", "bottom"]);
+      const AB = new Set(["baseline", "text-bottom", "alphabetic", "ideographic", "middle", "central", "mathematical", "text-top", "top", "center", "bottom", "hanging"]);
       let seenBs = false, seenBsh = false, seenAb = false;
       for (let i = 0; i < toks.length; i++) {
         const t = toks[i];
@@ -4647,7 +4647,7 @@
     if (prop === "alignment-baseline") {
       return vLower === "baseline" || vLower === "text-bottom" || vLower === "alphabetic" ||
         vLower === "ideographic" || vLower === "middle" || vLower === "central" ||
-        vLower === "mathematical" || vLower === "text-top";
+        vLower === "mathematical" || vLower === "text-top" || vLower === "hanging";
     }
     if (prop === "baseline-shift") {
       const toks = splitCssTokens(vLower);
@@ -5582,7 +5582,7 @@
     "width", "height", "min-width", "min-height", "max-width", "max-height", "block-size", "inline-size", "min-block-size", "min-inline-size", "max-block-size", "max-inline-size",
     "row-gap", "column-gap", "grid-row-gap", "grid-column-gap", "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
     "outline-width", "outline-offset", "column-rule-width", "letter-spacing", "word-spacing", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
-    "perspective", "column-width", "column-height", "flex-basis", "translate", "font-size", "vertical-align", "text-underline-offset", "text-decoration-thickness", "baseline-shift", "offset-distance"
+    "perspective", "column-width", "column-height", "flex-basis", "translate", "font-size", "text-underline-offset", "text-decoration-thickness", "baseline-shift", "offset-distance"
   ]);
   const TWO_SIDE_PROPS = new Set([
     "inset-block", "inset-inline", "margin-block", "margin-inline", "padding-block", "padding-inline",
@@ -6612,6 +6612,11 @@
     }
     if (key === "perspective-origin" || key === "transform-origin" || key === "object-position") {
       return normalizePositionLayer(s, key === "transform-origin");
+    }
+    if (key === "vertical-align") {
+      const sl = s.toLowerCase();
+      if (sl === "0" || sl === "+0" || sl === "-0" || sl === "0px") return "baseline";
+      return sl;
     }
     if (key === "offset-position" || key === "offset-anchor") {
       const sl = s.toLowerCase();
@@ -12744,6 +12749,30 @@
   if (typeof globalThis !== "undefined") globalThis.CSSFontFeatureValuesMap = CSSFontFeatureValuesMap;
   if (typeof window !== "undefined") window.CSSFontFeatureValuesMap = CSSFontFeatureValuesMap;
 
+  function CSSCustomMediaRule() {
+    CSSRule.call(this);
+    this._type = 0;
+    this._name = "";
+    this._query = false;
+  }
+  CSSCustomMediaRule.prototype = Object.create(CSSRule.prototype);
+  CSSCustomMediaRule.prototype.constructor = CSSCustomMediaRule;
+  Object.setPrototypeOf(CSSCustomMediaRule, CSSRule);
+  Object.defineProperty(CSSCustomMediaRule.prototype, "name", {
+    get: function () { return this._name; },
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(CSSCustomMediaRule.prototype, "query", {
+    get: function () { return this._query; },
+    enumerable: true,
+    configurable: true,
+  });
+  markNative(CSSCustomMediaRule, "CSSCustomMediaRule");
+  Object.defineProperty(global, "CSSCustomMediaRule", { value: CSSCustomMediaRule, writable: true, enumerable: false, configurable: true });
+  if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "CSSCustomMediaRule", { value: CSSCustomMediaRule, writable: true, enumerable: false, configurable: true });
+  if (typeof window !== "undefined") Object.defineProperty(window, "CSSCustomMediaRule", { value: CSSCustomMediaRule, writable: true, enumerable: false, configurable: true });
+
   function CSSFontFeatureValuesRule() {
     CSSRule.call(this);
     this._type = 14;
@@ -12850,7 +12879,12 @@
     }
 
     const tail = text.slice(chunkStart).trim();
-    out.trailingGarbage = tail.length > 0 ? tail : "";
+    if (depth === 0 && parenDepth === 0 && inStr === "" && /^@custom-media\b/i.test(tail)) {
+      out.push({ cssText: tail, selectorText: "", declText: "" });
+      out.trailingGarbage = "";
+    } else {
+      out.trailingGarbage = tail.length > 0 ? tail : "";
+    }
     out.unbalanced = depth !== 0 || parenDepth !== 0 || inStr !== "";
     return out;
   }
@@ -12887,6 +12921,7 @@
       case "charset": return "charset";
       case "counter-style": return "counter-style";
       case "property": return "property";
+      case "custom-media": return "custom-media";
       default: return "unknown";
     }
   }
@@ -12942,6 +12977,21 @@
     return { kind: "layer-block", name: name };
   }
 
+  function parseCustomMediaRuleText(rawCss) {
+    const raw = String(rawCss || "").trim();
+    const m = /^@custom-media\s+(--(?:[a-zA-Z0-9_-]|[^\x00-\x7f])+)\s+([\s\S]+?);?\s*$/i.exec(raw);
+    if (!m) return null;
+    const name = m[1];
+    const rest = m[2].trim();
+    if (!rest) return null;
+    const rl = rest.toLowerCase();
+    if (rl === "true") return { name, query: true };
+    if (rl === "false") return { name, query: false };
+    if (/^(?:true|false)\b/i.test(rl)) return null;
+    if (rest === "()" || /\(\s*\)/.test(rest)) return null;
+    return { name, query: rest };
+  }
+
   function parseSingleRuleOrThrow(text) {
     const t = String(text == null ? "" : text);
     const split = splitStylesheetRules(t);
@@ -12959,6 +13009,13 @@
       if (canonSel === null) {
         throw new DOMException("Failed to parse CSS rule: invalid page selector", "SyntaxError");
       }
+    }
+    if (kind === "custom-media") {
+      const cm = parseCustomMediaRuleText(parsed.cssText || "");
+      if (!cm) {
+        throw new DOMException("Failed to parse CSS rule: invalid @custom-media rule", "SyntaxError");
+      }
+      parsed._customMedia = cm;
     }
     if (kind === "counter-style") {
       const cs = parseCounterStyleRule(parsed.cssText);
@@ -13036,6 +13093,22 @@
         let d = style.cssText;
         if (d && !d.endsWith(";")) d += ";";
         return rule.selectorText + (d ? " { " + d + " }" : " { }");
+      };
+      return rule;
+    }
+
+    if (kind === "custom-media") {
+      const cm = parsed._customMedia || parseCustomMediaRuleText(parsed.cssText || "");
+      if (!cm) return null;
+      const rule = new CSSCustomMediaRule();
+      rule._parentRule = parentRule || null;
+      rule._parentStyleSheet = parentSheet || null;
+      rule._onMutate = onMutate || null;
+      rule._name = cm.name;
+      rule._query = typeof cm.query === "boolean" ? cm.query : new MediaList(cm.query, onMutate);
+      rule._serialize = function () {
+        const qStr = typeof rule._query === "boolean" ? String(rule._query) : rule._query.mediaText;
+        return "@custom-media " + rule._name + " " + qStr + ";";
       };
       return rule;
     }

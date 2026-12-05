@@ -5828,3 +5828,7 @@
 ## [Phase 1190] motion/parsing 306/352 (+26) + mediaqueries 32/92 (+1) + filter-effects/anchor-position parsing 100% (#55-#56)
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ray(at ...)`、`offset-path` 校验、`matchMedia().media` `<ratio>` 序列化与三值 Kleene 逻辑。
 - `test/stats.md`: 新增全绿 `/css/filter-effects/parsing/` (**15/15, #55**) 与 `/css/css-anchor-position/parsing/` (**10/10, #56**)，同步 `/css/motion/parsing/` (**14/20, 306/352**)、`/css/mediaqueries/` (**32/92**)，登记 `/css/css-inline/parsing/` (**11/15**)。
+
+## [Phase 1191] mediaqueries 38/92 (+6/+28) + inline/parsing 13/15 (+2) + break/position parsing 100% (#57-#58)
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `CSSCustomMediaRule`、`mediaqueries` 布尔上下文、`alignment-baseline: hanging` 与 `vertical-align: 0/0px -> baseline`。
+- `test/stats.md`: 新增全绿 `/css/css-break/parsing/` (**18/18, #57**) 与 `/css/css-position/parsing/` (**22/22, #58**)，同步 `/css/mediaqueries/` (**38/92, 902/1,820**)、`/css/css-inline/parsing/` (**13/15**)，登记 `/css/css-ui/parsing/` (**35/39**)、`/css/css-text/parsing/` (**84/86**)。
