@@ -45623,6 +45623,7 @@
       if (s._readRequests.length > 0) {
         const req = s._readRequests.shift();
         req.resolve({ value: chunk, done: false });
+        s._callPullIfNeeded();
         return;
       }
       let chunkSize = 1;
@@ -45724,6 +45725,7 @@
       } else if (typeof underlyingSource !== "object" && typeof underlyingSource !== "function") {
         throw new TypeError("Failed to construct 'ReadableStream': parameter 1 is not an object.");
       }
+      const strat = extractSize(strategy, 1);
       if (underlyingSource.type !== undefined) {
         const typeStr = String(underlyingSource.type);
         if (typeStr !== "bytes") {
@@ -45743,7 +45745,6 @@
       if (cancelFn !== undefined && typeof cancelFn !== "function") {
         throw new TypeError("Failed to construct 'ReadableStream': 'cancel' is not a function.");
       }
-      const strat = extractSize(strategy, 1);
       this._underlyingSource = underlyingSource;
       this._pullFn = pullFn;
       this._cancelFn = cancelFn;
@@ -45795,9 +45796,13 @@
       }
       this._pulling = true;
       const self = this;
-      Promise.resolve().then(function () {
-        return self._pullFn.call(self._underlyingSource, self._controller);
-      }).then(function () {
+      let pullPromise;
+      try {
+        pullPromise = Promise.resolve(this._pullFn.call(this._underlyingSource, this._controller));
+      } catch (syncErr) {
+        pullPromise = Promise.reject(syncErr);
+      }
+      pullPromise.then(function () {
         self._pulling = false;
         if (self._pullAgain) {
           self._pullAgain = false;
@@ -45873,7 +45878,14 @@
       const cancelPromise = createDeferred();
       let reading = false;
       let readAgain = false;
+      let hasClosedError = false;
+      let closedError = undefined;
       reader.closed.catch(function (e) {
+        if (reading) {
+          hasClosedError = true;
+          closedError = e;
+          return;
+        }
         try { ctrl1.error(e); } catch (_) {}
         try { ctrl2.error(e); } catch (_) {}
         if (!canceled1 || !canceled2) {
@@ -45888,16 +45900,23 @@
           if (res.done) {
             if (!canceled1) try { ctrl1.close(); } catch (e) {}
             if (!canceled2) try { ctrl2.close(); } catch (e) {}
-            cancelPromise.resolve(undefined);
+            if (!canceled1 || !canceled2) cancelPromise.resolve(undefined);
             return;
           }
           if (!canceled1) try { ctrl1.enqueue(res.value); } catch (e) {}
           if (!canceled2) try { ctrl2.enqueue(res.value); } catch (e) {}
+          if (hasClosedError) {
+            try { ctrl1.error(closedError); } catch (_) {}
+            try { ctrl2.error(closedError); } catch (_) {}
+            if (!canceled1 || !canceled2) cancelPromise.resolve(undefined);
+            return;
+          }
           if (readAgain) { readAgain = false; return pullAlgorithm(); }
         }, function (e) {
           reading = false;
           try { ctrl1.error(e); } catch (_) {}
           try { ctrl2.error(e); } catch (_) {}
+          if (!canceled1 || !canceled2) cancelPromise.resolve(undefined);
         });
       }
       const s1 = new ReadableStream({
@@ -46020,6 +46039,9 @@
           return Promise.resolve().then(function () {
             return iter.next();
           }).then(function (res) {
+            if (!res || (typeof res !== "object" && typeof res !== "function")) {
+              throw new TypeError("Iterator result is not an object");
+            }
             if (res.done) {
               controller.close();
             } else {
@@ -46856,21 +46878,19 @@
     }
 
     const iterMethod = init[Symbol.iterator];
-    if (init instanceof Headers && iterMethod === Headers.prototype[Symbol.iterator]) {
-      init._map.forEach(function (v, k) {
-        if (k === "set-cookie" && init._setCookies && init._setCookies.length > 0) {
-          for (let j = 0; j < init._setCookies.length; j++) {
-            this.append("set-cookie", init._setCookies[j]);
-          }
-        } else {
-          this.append(k, v);
-        }
-      }, this);
-      return;
-    }
-
-    // If init is iterable and not a string: follow Web IDL single-read sequence conversion
     if (typeof iterMethod === "function") {
+      if (init instanceof Headers && iterMethod === Headers.prototype[Symbol.iterator]) {
+        init._map.forEach(function (v, k) {
+          if (k === "set-cookie" && init._setCookies && init._setCookies.length > 0) {
+            for (let j = 0; j < init._setCookies.length; j++) {
+              this.append("set-cookie", init._setCookies[j]);
+            }
+          } else {
+            this.append(k, v);
+          }
+        }, this);
+        return;
+      }
       const it = iterMethod.call(init);
       if (!it || typeof it !== "object") {
         throw new TypeError("Failed to construct 'Headers': The provided value is not iterable");
@@ -47104,24 +47124,28 @@
     }
   };
 
+  const _headersBaseIterProto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
+  const HeadersIteratorPrototype = Object.create(_headersBaseIterProto);
+  Object.defineProperty(HeadersIteratorPrototype, "next", {
+    value: function () {
+      const list = getSortedHeaderEntries(this._h);
+      if (this._i >= list.length) {
+        return { value: undefined, done: true };
+      }
+      const entry = list[this._i++];
+      const val = this._k === "keys" ? entry[0] : (this._k === "values" ? entry[1] : entry);
+      return { value: val, done: false };
+    },
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+
   function createHeadersIterator(headers, kind) {
-    const iterProto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
-    const it = Object.create(iterProto);
-    let idx = 0;
-    Object.defineProperty(it, "next", {
-      value: function () {
-        const list = getSortedHeaderEntries(headers);
-        if (idx >= list.length) {
-          return { value: undefined, done: true };
-        }
-        const entry = list[idx++];
-        const val = kind === "keys" ? entry[0] : (kind === "values" ? entry[1] : entry);
-        return { value: val, done: false };
-      },
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
+    const it = Object.create(HeadersIteratorPrototype);
+    Object.defineProperty(it, "_h", { value: headers });
+    Object.defineProperty(it, "_k", { value: kind });
+    Object.defineProperty(it, "_i", { value: 0, writable: true });
     return it;
   }
 

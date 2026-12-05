@@ -267,8 +267,8 @@
 | `/svg/geometry/` (22 全量) | **5/22 (5/22, 22.7%)** | Phase 1223 修复 `<html:link>` reftest 识别与 `<![CDATA[...]]>` 后实测；17 项 SVG 几何 reftest 像素差异 |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
 | `/encoding/streams/` (14 全量) | **10/14 (103/112, 71.4%)** | Phase 1227 延迟 `setTimeout(0)` 至 8 跳微任务后排干（`backpressure.any.html` 通过）及 `SJIS_MAP` 补齐 `0x9085`（**+1/+3**）；余 `ISO-2022-JP`、`SharedArrayBuffer` 与跨 realm |
-| `/fetch/api/headers/` (12 全量) | **8/12 (203/218, 66.7%)** | Phase 1228 修复 `Headers` `Symbol.iterator` 优先、`normalizeHeaderValue` `\r\n`、`request`/`no-cors` 守卫与实时迭代器（**+4/+97**）；余 `isWorker`、`[object Iterator]` 与 `record` 计数 |
-| `/streams/readable-streams/` (18 全量) | **8/18 (256/347, 44.4%)** | Phase 1228 修复 `releaseLock` 拒绝挂起读取、`ReadableStream` 校验、`tee` 错误传播、`values`/`from` 解包（**+40 子测**） |
+| `/fetch/api/headers/` (12 全量) | **10/12 (216/286, 83.3%)** | Phase 1229 补齐 `GLOBAL.{isWindow,isWorker}`、`Headers` 构造顺序及 `HeadersIteratorPrototype`（**+2/+13**）；仅余 `header-values*` `%00`/`.py` |
+| `/streams/readable-streams/` (18 全量) | **10/18 (262/347, 55.6%)** | Phase 1229 修复 `strategy` 求值顺序、同步 `pull` 与 `tee` 延迟报错（`constructor`/`bad-underlying-sources` 通过，**+2/+6**） |
 | `/streams/piping/` (13 全量) | **3/13 (93/229, 23.1%)** | Phase 1226 摸底；`pipeTo`/`pipeThrough` 错误与关闭传播、`signal` 校验及 `flow-control` |
 | `/streams/transform-streams/` (11 全量) | **3/11 (75/133, 27.3%)** | Phase 1226 摸底；`controller.error`/`terminate`、`start`/`flush`/背压时序与策略校验 |
 | `/streams/writable-streams/` (15 全量) | **4/15 (81/191, 26.7%)** | Phase 1226 摸底；`WritableStreamDefaultController`、`CountQueuingStrategy`、`abort`/`ready`/`closed` 状态 |
@@ -276,6 +276,8 @@
 | `/streams/readable-byte-streams/` (10 全量) | **0/10 (67/233, 0.0%)** | Phase 1227 摸底；`ReadableByteStreamController`/`byobRequest` 未实现、BYOB `getReader` 与缓冲转移 |
 | `/fetch/api/request/` (25 全量) | **7/25 (257/432, 28.0%)** | Phase 1228 摸底；`.py` 缓存测试(7)、`bytes()`/`keepalive`/`destination`、`bodyUsed` 与 `RequestInit` 校验 |
 | `/webmessaging/message-channels/` (14 全量) | **5/14 (10/25, 35.7%)** | Phase 1228 摸底；`MessagePort` `close` 事件(4)、`worker`/跨文档超时(3) 与 `detached-iframe` |
+| `/webmessaging/broadcastchannel/` (12 全量) | **2/12 (20/49, 16.7%)** | Phase 1229 摸底；跨源/`SharedWorker`/`ServiceWorker` 超时与 `basics` `close()` 后事件顺序 |
+| `/wasm/webapi/` (16 全量) | **0/16 (32/196, 0.0%)** | Phase 1229 摸底；`WebAssembly.compileStreaming` 缺失、`instantiateStreaming` 被禁用与 `WebIDL2` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

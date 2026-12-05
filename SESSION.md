@@ -9577,3 +9577,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1228]** `/fetch/api/headers/` **8/12 (+4 文件 / +97 子测至 203/218)** + `/streams/readable-streams/` **256/347 (+40 子测)** + 2 个新池摸底：
   - `src/js/shim/{file,streams}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`Headers` `Symbol.iterator` 优先、`normalizeHeaderValue` `\r\n`、`request`/`no-cors` 守卫与实时迭代器、`ReadableStreamDefaultReader.releaseLock()` 拒绝挂起读取、`ReadableStream` 参数校验、`tee` `reader.closed.catch` 与 `values`/`from` 解包（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`eb4c5d2f`）：`/fetch/api/request/`（25 全量）**7/25 (257/432)**、`/webmessaging/message-channels/`（14 全量）**5/14 (10/25)**。
+
+- **[2026-12-05 Phase 1229]** `/fetch/api/headers/` **10/12 (+2/+13 至 216/286)** + `/streams/readable-streams/` **10/18 (+2/+6 至 262/347)** + 2 个新池摸底：
+  - `src/eval/wpt_native_runner.cp` + `src/js/shim/{file,streams}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`GLOBAL.{isWindow,isWorker}`、`Headers` 先 `Symbol.iterator` 后 `instanceof` 与 `HeadersIteratorPrototype`、`ReadableStream` `strategy` 先求值、同步 `pull`、`tee` 延迟 `closed.catch` 与 `from` `next()` 返回值校验（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`189fb5f8`）：`/webmessaging/broadcastchannel/`（12 全量）**2/12 (20/49)**、`/wasm/webapi/`（16 全量）**0/16 (32/196)**。

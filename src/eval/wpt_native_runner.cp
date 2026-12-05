@@ -857,6 +857,16 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.add_completion_callback = function () {};\n" ++
     "  root.setup = setup;\n" ++
     "  root.promise_setup = promise_setup;\n" ++
+    "  if (typeof root.GLOBAL === 'undefined') {\n" ++
+    "    root.GLOBAL = {\n" ++
+    "      isWindow: function() { return true; },\n" ++
+    "      isWorker: function() { return false; },\n" ++
+    "      isShadowRealm: function() { return false; }\n" ++
+    "    };\n" ++
+    "  }\n" ++
+    "  if (typeof window !== 'undefined' && typeof window.GLOBAL === 'undefined') {\n" ++
+    "    window.GLOBAL = root.GLOBAL;\n" ++
+    "  }\n" ++
     "  (function ensureDomCompat() {\n" ++
     "    var doc = typeof document !== 'undefined' ? document : null;\n" ++
     "    var docProto = (typeof Document !== 'undefined' && Document.prototype) ? Document.prototype : (doc ? Object.getPrototypeOf(doc) : null);\n" ++

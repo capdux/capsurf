@@ -63,6 +63,7 @@
     if (s._readRequests.length > 0) {
       const req = s._readRequests.shift();
       req.resolve({ value: chunk, done: false });
+      s._callPullIfNeeded();
       return;
     }
     let chunkSize = 1;
@@ -164,6 +165,7 @@
     } else if (typeof underlyingSource !== "object" && typeof underlyingSource !== "function") {
       throw new TypeError("Failed to construct 'ReadableStream': parameter 1 is not an object.");
     }
+    const strat = extractSize(strategy, 1);
     if (underlyingSource.type !== undefined) {
       const typeStr = String(underlyingSource.type);
       if (typeStr !== "bytes") {
@@ -183,7 +185,6 @@
     if (cancelFn !== undefined && typeof cancelFn !== "function") {
       throw new TypeError("Failed to construct 'ReadableStream': 'cancel' is not a function.");
     }
-    const strat = extractSize(strategy, 1);
     this._underlyingSource = underlyingSource;
     this._pullFn = pullFn;
     this._cancelFn = cancelFn;
@@ -235,9 +236,13 @@
     }
     this._pulling = true;
     const self = this;
-    Promise.resolve().then(function () {
-      return self._pullFn.call(self._underlyingSource, self._controller);
-    }).then(function () {
+    let pullPromise;
+    try {
+      pullPromise = Promise.resolve(this._pullFn.call(this._underlyingSource, this._controller));
+    } catch (syncErr) {
+      pullPromise = Promise.reject(syncErr);
+    }
+    pullPromise.then(function () {
       self._pulling = false;
       if (self._pullAgain) {
         self._pullAgain = false;
@@ -313,7 +318,14 @@
     const cancelPromise = createDeferred();
     let reading = false;
     let readAgain = false;
+    let hasClosedError = false;
+    let closedError = undefined;
     reader.closed.catch(function (e) {
+      if (reading) {
+        hasClosedError = true;
+        closedError = e;
+        return;
+      }
       try { ctrl1.error(e); } catch (_) {}
       try { ctrl2.error(e); } catch (_) {}
       if (!canceled1 || !canceled2) {
@@ -328,16 +340,23 @@
         if (res.done) {
           if (!canceled1) try { ctrl1.close(); } catch (e) {}
           if (!canceled2) try { ctrl2.close(); } catch (e) {}
-          cancelPromise.resolve(undefined);
+          if (!canceled1 || !canceled2) cancelPromise.resolve(undefined);
           return;
         }
         if (!canceled1) try { ctrl1.enqueue(res.value); } catch (e) {}
         if (!canceled2) try { ctrl2.enqueue(res.value); } catch (e) {}
+        if (hasClosedError) {
+          try { ctrl1.error(closedError); } catch (_) {}
+          try { ctrl2.error(closedError); } catch (_) {}
+          if (!canceled1 || !canceled2) cancelPromise.resolve(undefined);
+          return;
+        }
         if (readAgain) { readAgain = false; return pullAlgorithm(); }
       }, function (e) {
         reading = false;
         try { ctrl1.error(e); } catch (_) {}
         try { ctrl2.error(e); } catch (_) {}
+        if (!canceled1 || !canceled2) cancelPromise.resolve(undefined);
       });
     }
     const s1 = new ReadableStream({
@@ -460,6 +479,9 @@
         return Promise.resolve().then(function () {
           return iter.next();
         }).then(function (res) {
+          if (!res || (typeof res !== "object" && typeof res !== "function")) {
+            throw new TypeError("Iterator result is not an object");
+          }
           if (res.done) {
             controller.close();
           } else {

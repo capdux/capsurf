@@ -378,21 +378,19 @@ function Headers(init) {
   }
 
   const iterMethod = init[Symbol.iterator];
-  if (init instanceof Headers && iterMethod === Headers.prototype[Symbol.iterator]) {
-    init._map.forEach(function (v, k) {
-      if (k === "set-cookie" && init._setCookies && init._setCookies.length > 0) {
-        for (let j = 0; j < init._setCookies.length; j++) {
-          this.append("set-cookie", init._setCookies[j]);
-        }
-      } else {
-        this.append(k, v);
-      }
-    }, this);
-    return;
-  }
-
-  // If init is iterable and not a string: follow Web IDL single-read sequence conversion
   if (typeof iterMethod === "function") {
+    if (init instanceof Headers && iterMethod === Headers.prototype[Symbol.iterator]) {
+      init._map.forEach(function (v, k) {
+        if (k === "set-cookie" && init._setCookies && init._setCookies.length > 0) {
+          for (let j = 0; j < init._setCookies.length; j++) {
+            this.append("set-cookie", init._setCookies[j]);
+          }
+        } else {
+          this.append(k, v);
+        }
+      }, this);
+      return;
+    }
     const it = iterMethod.call(init);
     if (!it || typeof it !== "object") {
       throw new TypeError("Failed to construct 'Headers': The provided value is not iterable");
@@ -626,24 +624,28 @@ Headers.prototype.forEach = function (cb, thisArg) {
   }
 };
 
+const _headersBaseIterProto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
+const HeadersIteratorPrototype = Object.create(_headersBaseIterProto);
+Object.defineProperty(HeadersIteratorPrototype, "next", {
+  value: function () {
+    const list = getSortedHeaderEntries(this._h);
+    if (this._i >= list.length) {
+      return { value: undefined, done: true };
+    }
+    const entry = list[this._i++];
+    const val = this._k === "keys" ? entry[0] : (this._k === "values" ? entry[1] : entry);
+    return { value: val, done: false };
+  },
+  writable: true,
+  enumerable: true,
+  configurable: true,
+});
+
 function createHeadersIterator(headers, kind) {
-  const iterProto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
-  const it = Object.create(iterProto);
-  let idx = 0;
-  Object.defineProperty(it, "next", {
-    value: function () {
-      const list = getSortedHeaderEntries(headers);
-      if (idx >= list.length) {
-        return { value: undefined, done: true };
-      }
-      const entry = list[idx++];
-      const val = kind === "keys" ? entry[0] : (kind === "values" ? entry[1] : entry);
-      return { value: val, done: false };
-    },
-    writable: true,
-    enumerable: true,
-    configurable: true,
-  });
+  const it = Object.create(HeadersIteratorPrototype);
+  Object.defineProperty(it, "_h", { value: headers });
+  Object.defineProperty(it, "_k", { value: kind });
+  Object.defineProperty(it, "_i", { value: 0, writable: true });
   return it;
 }
 

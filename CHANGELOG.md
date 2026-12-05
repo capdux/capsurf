@@ -5980,3 +5980,7 @@
 ## [Phase 1228] fetch/api/headers 8/12 (+4/+97) + readable-streams +40 + 2 新池摸底
 - `src/js/shim/{file,streams}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Headers` `Symbol.iterator`/`request`/`no-cors`/实时迭代器、`ReadableStream` `releaseLock`/参数校验/`tee`/`values`/`from`。
 - `test/stats.md`: 更新 `fetch/api/headers/` (**8/12, 203/218**)、`streams/readable-streams/` (**8/18, 256/347**)，登记 `fetch/api/request/` (**7/25**)、`webmessaging/message-channels/` (**5/14**)。
+
+## [Phase 1229] fetch/api/headers 10/12 (+2/+13) + readable-streams 10/18 (+2/+6) + 2 新池摸底
+- `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,streams}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `GLOBAL.isWorker`、`HeadersIteratorPrototype`、`ReadableStream` `strategy` 求值顺序/同步 `pull`/`tee`/`from`。
+- `test/stats.md`: 更新 `fetch/api/headers/` (**10/12, 216/286**)、`streams/readable-streams/` (**10/18, 262/347**)，登记 `webmessaging/broadcastchannel/` (**2/12**)、`wasm/webapi/` (**0/16**)。
