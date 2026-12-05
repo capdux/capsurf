@@ -9345,3 +9345,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1169]** `/css/css-properties-values-api/` **82/124 (+1 文件 / +4 子测至 716/928)** + 3 个 `css-transforms` 子目录摸底：
   - `src/js/shim/{window,animations,cssom}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`canonicalizeRegisteredPropVal` `<color>` 改调 `__capsurf_normalizeSingleColor`、新增 `AnimationEffect.prototype.updateTiming` 并同步 `existingRec.*`、`@property` CSS 转义解析/序列化与 `computedStyleMap` Typed OM（`test_js_dom.cp` **9/9 PASS**）；`registered-neutral-keyframe` 全绿。
   - 摸底新增：`/css/css-transforms/rotate/` **5/14 (5/14, 35.7%)**、`/css/css-transforms/scale/` **0/16 (0/16, 0.0%)**、`/css/css-transforms/translate/` **1/19 (1/19, 5.3%)**。
+
+- **[2026-12-05 Phase 1170]** `/css/css-properties-values-api/` **84/124 (+2 文件 / +45 子测至 761/928, 82.0%)**：
+  - `src/js/shim/{cssom,animations,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `CSS.escape` 控制字符十六进制转义、`parsePropertySyntax` 转义 `<custom-ident>`、`resolvePropCascade` 注册优先级（`registerProperty` 优先于 `@property`）与规范化、`evalTransitionValue` `activeMs === 0` `steps(2, start)` 缓动求值、以及 `makeComputedStyleMap` `--*` Typed OM 重化（`test_js_dom.cp` **9/9 PASS**）；`at-property-typedom` 与 `determine-registration` 全绿。

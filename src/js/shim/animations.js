@@ -2282,9 +2282,9 @@ if (typeof globalThis !== "undefined") {
     } else {
       activeMs = (now - tr.startTime) - tr.delayMs;
     }
-    if (activeMs <= 0) return tr.fromVal;
+    if (activeMs < 0) return tr.fromVal;
     if (activeMs >= tr.durationMs) return tr.toVal;
-    const rawT = activeMs / tr.durationMs;
+    const rawT = Math.max(0, activeMs / tr.durationMs);
     const easedT = evaluateAnimationEasing(tr.easing, rawT);
     return interpolateAnimValue(tr.prop, tr.fromVal, tr.toVal, easedT);
   }

@@ -15347,7 +15347,7 @@
       escape(ident) {
         const s = String(ident).replace(/\0/g, "\uFFFD");
         if (s === "-") return "\\-";
-        return s.replace(/[^\x80-\uFFFFa-zA-Z0-9_-]/g, (c) => "\\" + c).replace(/^-?[0-9]/, (m) => (m.length === 2 ? "-\\3" + m[1] + " " : "\\3" + m[0] + " "));
+        return s.replace(/[\x01-\x1f\x7f]/g, (c) => "\\" + c.charCodeAt(0).toString(16) + " ").replace(/[^\x80-\uFFFFa-zA-Z0-9_-]/g, (c) => (c === "\\" || c === " ") ? c : "\\" + c).replace(/^-?[0-9]/, (m) => (m.length === 2 ? "-\\3" + m[1] + " " : "\\3" + m[0] + " "));
       },
       supports(propertyOrCondition, value) {
         if (typeof propertyOrCondition === "string" && typeof value === "string") {
@@ -15409,10 +15409,19 @@
           if (!_PROP_DATA_TYPES.has(comp)) return null;
           if (comp === "<transform-list>" && mult) return null;
           components.push({ kind: "type", name: comp, mult: mult });
-        } else if (/^(?:--|-?[a-zA-Z_])[a-zA-Z0-9_-]*$/.test(comp) && !_CSS_WIDE_KW_SET.has(comp.toLowerCase())) {
-          components.push({ kind: "ident", name: comp, mult: mult });
         } else {
-          return null;
+          const unescComp = comp.replace(/\\([0-9a-fA-F]{1,6})\s?|\\([\s\S])/g, (_, hex, ch) => {
+            if (hex) {
+              const cp = parseInt(hex, 16);
+              return (cp > 0 && cp <= 0x10ffff) ? String.fromCodePoint(cp) : "\uFFFD";
+            }
+            return ch;
+          });
+          if (/^(?:--|-?[a-zA-Z_])[a-zA-Z0-9_-]*$/.test(unescComp.replace(/[^a-zA-Z0-9_-]/g, "_")) && unescComp.length > 0 && !_CSS_WIDE_KW_SET.has(unescComp.toLowerCase())) {
+            components.push({ kind: "ident", name: unescComp, mult: mult });
+          } else {
+            return null;
+          }
         }
       }
       return { universal: false, components: components };
@@ -19973,13 +19982,20 @@
         visited.add(prop);
       }
       try {
-        const reg = isCustom ? (cascade.regProps[prop] || _registeredProperties.get(prop) || null) : null;
+        const reg = isCustom ? (_registeredProperties.get(prop) || cascade.regProps[prop] || null) : null;
+        const canonCustom = (v) => {
+          if (v !== null && v !== undefined && isCustom && reg && reg.syntax && reg.syntax.trim() !== "*" &&
+              typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function") {
+            return globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, v, 16);
+          }
+          return v;
+        };
         const d = findWinningDecl(el, prop, cascade, maxLayerOrder, maxRuleOrder);
         if (!d) {
           if (isCustom) {
-            if (reg && !reg.inherits) return reg.initialValue;
+            if (reg && !reg.inherits) return canonCustom(reg.initialValue);
             const parent = el.parentElement || el.parentNode;
-            return (parent && parent.nodeType === 1) ? resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited, true, cyclicSet) : (reg ? reg.initialValue : null);
+            return (parent && parent.nodeType === 1) ? resolvePropCascade(parent, prop, cascade, 2e9, 2e9, visited, true, cyclicSet) : canonCustom(reg ? reg.initialValue : null);
           }
           if (_INHERITED_STD_PROPS.has(prop)) {
             const parent = el.parentElement || el.parentNode;
@@ -20076,7 +20092,7 @@
         if (!isCustom && (prop === "color" || prop.endsWith("-color") || prop === "box-shadow" || prop === "text-shadow" || prop === "fill" || prop === "stroke" || MULTI_COLOR_PROPS.has(prop))) {
           val = resolveSystemColorForEl(el, val, cascade);
         }
-        return val;
+        return isCustom ? canonCustom(val) : val;
       } finally {
         if (isCustom && !isInheritedWalk) visited.delete(prop);
       }
@@ -58289,9 +58305,9 @@
       } else {
         activeMs = (now - tr.startTime) - tr.delayMs;
       }
-      if (activeMs <= 0) return tr.fromVal;
+      if (activeMs < 0) return tr.fromVal;
       if (activeMs >= tr.durationMs) return tr.toVal;
-      const rawT = activeMs / tr.durationMs;
+      const rawT = Math.max(0, activeMs / tr.durationMs);
       const easedT = evaluateAnimationEasing(tr.easing, rawT);
       return interpolateAnimValue(tr.prop, tr.fromVal, tr.toVal, easedT);
     }
@@ -75916,6 +75932,9 @@
           if (cachedEntry && cachedEntry.styleAttr === curStyleAttr && cachedEntry.activeEl === curActiveEl &&
               cachedEntry.domEpoch === curDomEpoch && cachedEntry.cssomEpoch === curCssomEpoch &&
               cachedEntry.hoveredNid === curHoveredNid) {
+            if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAtProperties === "function") {
+              globalThis.__capsurf_syncAtProperties(liveDoc);
+            }
             computedMap = cachedEntry.map;
           } else {
             computedMap = buildLiveComputedMap();
@@ -79961,6 +79980,24 @@
     const getAll = map.getAll.bind(map);
     map.getAll = (propertyName) => {
       const property = normalizeProperty(propertyName);
+      if (property.startsWith("--") && element && element.isConnected) {
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAtProperties === "function") {
+          globalThis.__capsurf_syncAtProperties(element.ownerDocument);
+        }
+        const reg = (typeof globalThis !== "undefined" && globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(property)) ||
+          (typeof globalThis !== "undefined" && globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(property));
+        const syn = reg && reg.syntax ? String(reg.syntax).trim() : "*";
+        if (syn !== "*") {
+          const raw = String(getComputedStyle(element).getPropertyValue(property) || "").trim();
+          if (raw) {
+            const num = reifyNumeric(raw);
+            if (num) return [num];
+            if (/^(?:none|auto|normal)$/i.test(raw) || /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(raw)) {
+              return [new CSSKeywordValue(raw)];
+            }
+          }
+        }
+      }
       if (isColorProperty(property)) {
         const value = specified.get(property);
         if (value instanceof CSSKeywordValue)

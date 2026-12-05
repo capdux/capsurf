@@ -16865,6 +16865,9 @@ function installWindow(global) {
         if (cachedEntry && cachedEntry.styleAttr === curStyleAttr && cachedEntry.activeEl === curActiveEl &&
             cachedEntry.domEpoch === curDomEpoch && cachedEntry.cssomEpoch === curCssomEpoch &&
             cachedEntry.hoveredNid === curHoveredNid) {
+          if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAtProperties === "function") {
+            globalThis.__capsurf_syncAtProperties(liveDoc);
+          }
           computedMap = cachedEntry.map;
         } else {
           computedMap = buildLiveComputedMap();
@@ -20910,6 +20913,24 @@ function makeComputedStyleMap(element, getComputedStyle, specified) {
   const getAll = map.getAll.bind(map);
   map.getAll = (propertyName) => {
     const property = normalizeProperty(propertyName);
+    if (property.startsWith("--") && element && element.isConnected) {
+      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAtProperties === "function") {
+        globalThis.__capsurf_syncAtProperties(element.ownerDocument);
+      }
+      const reg = (typeof globalThis !== "undefined" && globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(property)) ||
+        (typeof globalThis !== "undefined" && globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(property));
+      const syn = reg && reg.syntax ? String(reg.syntax).trim() : "*";
+      if (syn !== "*") {
+        const raw = String(getComputedStyle(element).getPropertyValue(property) || "").trim();
+        if (raw) {
+          const num = reifyNumeric(raw);
+          if (num) return [num];
+          if (/^(?:none|auto|normal)$/i.test(raw) || /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(raw)) {
+            return [new CSSKeywordValue(raw)];
+          }
+        }
+      }
+    }
     if (isColorProperty(property)) {
       const value = specified.get(property);
       if (value instanceof CSSKeywordValue)

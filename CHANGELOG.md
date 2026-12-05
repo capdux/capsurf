@@ -5744,3 +5744,7 @@
 ## [Phase 1169] css-properties-values-api 82/124 (+1/+4, 716/928) + css-transforms 子目录摸底
 - `src/js/shim/{window,animations,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `canonicalizeRegisteredPropVal` `<color>` 单色规范化、`AnimationEffect.prototype.updateTiming`、`@property` 转义解析/序列化与 `computedStyleMap` Typed OM。
 - `test/stats.md`: 同步 `/css/css-properties-values-api/` (**82/124, 716/928**)，登记 `/css/css-transforms/rotate/` (**5/14**)、`/css/css-transforms/scale/` (**0/16**)、`/css/css-transforms/translate/` (**1/19**)。
+
+## [Phase 1170] css-properties-values-api 84/124 (+2/+45, 761/928)
+- `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `CSS.escape` 十六进制转义、`parsePropertySyntax` 转义 `<custom-ident>`、`resolvePropCascade` 注册优先级与规范化、`evalTransitionValue` `t=0` 缓动及 `makeComputedStyleMap` Typed OM。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` (**84/124, 761/928**)。
