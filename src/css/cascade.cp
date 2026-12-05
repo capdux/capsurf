@@ -7050,6 +7050,10 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "font")) {
+            if (hasCssMathOrEnvFunc(val)) {
+                if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) _.font_size_needs_js = true;
+                if (_.tryClaimSlot(PROP_FONT_WEIGHT, weight)) _.font_weight_needs_js = true;
+            }
             let it = std.mem.tokenizeAny(u8, val, " \t\r\n");
             let found_size = false;
             let expect_lh = false;
@@ -7107,7 +7111,14 @@ pub struct ComputedStyle {
                             }
                         }
                     } else if (l := CssLength.parse(tok)) {
-                        if (l.unit != CssUnit.Unitless) {
+                        if (l.unit == CssUnit.Unitless) {
+                            if (l.value >= 1.0 && l.value <= 1000.0) {
+                                if (_.tryClaimSlot(PROP_FONT_WEIGHT, weight)) {
+                                    _.font_weight = @floatCast(l.value);
+                                    _.font_weight_needs_js = false;
+                                }
+                            }
+                        } else {
                             let fs: f32 = 16.0;
                             if (l.unit == CssUnit.Percent) {
                                 const ratio: f32 = @floatCast(l.value / 100.0);
@@ -7127,6 +7138,13 @@ pub struct ComputedStyle {
                             }
                             found_size = true;
                         }
+                    } else if (std.ascii.eqlIgnoreCase(tok, "bold")) {
+                        if (_.tryClaimSlot(PROP_FONT_WEIGHT, weight)) {
+                            _.font_weight = 700.0;
+                            _.font_weight_needs_js = false;
+                        }
+                    } else if (std.ascii.eqlIgnoreCase(tok, "bolder") || std.ascii.eqlIgnoreCase(tok, "lighter")) {
+                        if (_.tryClaimSlot(PROP_FONT_WEIGHT, weight)) _.font_weight_needs_js = true;
                     }
                 } else if (fam_pos == 0 && (expect_lh || std.mem.eql(u8, tok, "/") || std.mem.startsWith(u8, tok, "/"))) {
                     if (std.mem.eql(u8, tok, "/")) {

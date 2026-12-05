@@ -2424,6 +2424,7 @@
       if (/^(?:calc|min|max|clamp)\(/i.test(vLower)) {
         const noSign = vLower.replace(/\b(?:sign|atan2|progress|media-progress|container-progress)\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
         if (/(?:\d|\.)(?:%|(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b)/i.test(noSign)) return false;
+        if (/\b(?:atan2|media-progress|container-progress)\(/i.test(vLower)) return true;
       }
       if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_font_weight === "function") {
         return globalThis.__capsurf_is_valid_css_font_weight(vLower);
@@ -10861,7 +10862,7 @@
         } else {
           if (context === "font-face" && (key === "font-stretch" || key === "font-weight" || key === "font-style")) {
           if (!isValidFontFaceDescriptor(key, v)) return;
-          v = v.trim().toLowerCase();
+          v = splitCssTokens(v.trim().toLowerCase()).map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canonicalizeCalcToken(tk) : tk).join(" ");
         } else {
           if (!isValidCssValue(key, v)) return;
           v = normalizeCssSpecifiedValue(key, v);
@@ -11298,6 +11299,10 @@
       return (toks.length === 2 && okAng(toks[1])) || (toks.length === 3 && okAng(toks[1]) && okAng(toks[2]));
     }
     return true;
+  }
+  if (typeof globalThis !== "undefined") {
+    globalThis.__capsurf_isValidFontFaceDescriptor = isValidFontFaceDescriptor;
+    globalThis.__capsurf_canonicalizeCalcToken = canonicalizeCalcToken;
   }
   function canonicalizePageSize(raw) {
     const s = String(raw == null ? "" : raw).trim().toLowerCase();

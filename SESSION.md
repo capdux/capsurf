@@ -9390,3 +9390,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1181]** `/css/css-properties-values-api/` **97/124 (1,217/1,372 子测, +19 子测)** + 3 个新池摸底：
   - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `font-weight` `atan2`/`progress` 校验与父 `font-size` 求值、`canonicalizeRegisteredPropVal` 传入 `lhPxOpt` 并支持 `#`/`+`/`|` 列表与分支规范化（`test_js_dom.cp` **9/9 PASS**）；`registered-property-computation` `<length>`/`lh`/`#`/`+` 全绿（+19 子测）。
   - 摸底新增：`/css/css-images/`（前 150）**74/150 (299/561, 49.3%)**、`/css/css-gaps/`（前 150）**36/150 (90/661, 24.0%)**、`/css/css-grid/grid-definition/`（76 全量）**24/76 (604/1,314, 31.6%)**。
+
+- **[2026-12-05 Phase 1182]** `/css/css-fonts/variations/` **22/34 (+42 子测至 327/486)** + `/css/css-properties-values-api/` **97/124 (+11 子测至 1,228/1,372, 89.5%)** + 3 个新池摸底：
+  - `src/js/shim/{cssom,window,fonts}.js` + `src/css/cascade.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `font-weight` `atan2`/`progress` JS 兜底、`setProperty` `calc` 化简、`FontFace` 描述符校验与 `calc` 化简、`canonicalizeRegisteredPropVal` 支持 `<transform-function>`/`<transform-list>`、及 `cascade.cp` `font` 简写 `font-weight`/数学函数支持（`cpc brief` 4 门禁 + `test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增：`/css/css-color-adjust/`（36 全量）**15/36 (133/178, 41.7%)**、`/css/css-page/`（前 150）**57/150 (59/152, 38.0%)**、`/css/css-nesting/`（43 全量）**10/43 (49/132, 23.3%)**。

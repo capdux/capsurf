@@ -13,14 +13,29 @@
            (typeof window !== "undefined" && window[ksSym]) || null;
   }
 
+  function normalizeFontFaceDescriptor(propName, rawVal) {
+    const s = String(rawVal == null ? "" : rawVal).trim();
+    const fn = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isValidFontFaceDescriptor === "function")
+      ? globalThis.__capsurf_isValidFontFaceDescriptor : null;
+    if (fn && !fn(propName, s)) {
+      const DomExc = (typeof DOMException === "function") ? DOMException : Error;
+      throw new DomExc("Failed to set '" + propName + "' on 'FontFace': The value provided ('" + s + "') could not be parsed.", "SyntaxError");
+    }
+    const canon = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeCalcToken === "function")
+      ? globalThis.__capsurf_canonicalizeCalcToken : null;
+    const low = s.toLowerCase();
+    if (!canon) return low;
+    return low.split(/\s+/).filter(Boolean).map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canon(tk) : tk).join(" ");
+  }
+
   // 1. FontFace class
   function FontFace(family, source, descriptors) {
     descriptors = descriptors || {};
     this.family = String(family || "").replace(/^["']|["']$/g, "").trim();
     this.source = source;
-    this.style = String(descriptors.style || "normal");
-    this.weight = String(descriptors.weight || "normal");
-    this.stretch = String(descriptors.stretch || "normal");
+    this._style = descriptors.style !== undefined ? normalizeFontFaceDescriptor("font-style", descriptors.style) : "normal";
+    this._weight = descriptors.weight !== undefined ? normalizeFontFaceDescriptor("font-weight", descriptors.weight) : "normal";
+    this._stretch = descriptors.stretch !== undefined ? normalizeFontFaceDescriptor("font-stretch", descriptors.stretch) : "normal";
     this.unicodeRange = String(descriptors.unicodeRange || "U+0-10ffff");
     this.variant = String(descriptors.variant || "normal");
     this.featureSettings = String(descriptors.featureSettings || "normal");
@@ -32,6 +47,24 @@
     this.status = "loaded";
     this.loaded = Promise.resolve(this);
   }
+
+  Object.defineProperties(FontFace.prototype, {
+    style: {
+      get: function () { return this._style; },
+      set: function (v) { this._style = normalizeFontFaceDescriptor("font-style", v); },
+      enumerable: true, configurable: true,
+    },
+    weight: {
+      get: function () { return this._weight; },
+      set: function (v) { this._weight = normalizeFontFaceDescriptor("font-weight", v); },
+      enumerable: true, configurable: true,
+    },
+    stretch: {
+      get: function () { return this._stretch; },
+      set: function (v) { this._stretch = normalizeFontFaceDescriptor("font-stretch", v); },
+      enumerable: true, configurable: true,
+    },
+  });
 
   FontFace.prototype.load = function () {
     this.status = "loaded";

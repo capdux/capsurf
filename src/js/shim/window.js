@@ -10953,6 +10953,46 @@ function installWindow(global) {
           }
         }
       }
+      if (syn === "<transform-list>") {
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_splitCssTokens === "function") {
+          const toks = globalThis.__capsurf_splitCssTokens(val);
+          if (toks.length > 0) {
+            return toks.map((tk) => canonicalizeRegisteredPropVal("<transform-function>", tk, fsPx, undefined, lhPxOpt)).join(" ");
+          }
+        }
+        return val;
+      }
+      if (syn === "<transform-function>") {
+        const fm = /^([a-zA-Z0-9_-]+)\((.*)\)$/.exec(val);
+        if (fm) {
+          const fn = fm[1];
+          const fl = fn.toLowerCase();
+          const args = splitTopLevelCommas(fm[2]).map((a) => a.trim());
+          const outArgs = args.map((a, idx) => {
+            if (fl === "translate" || fl === "translatex" || fl === "translatey") {
+              return canonicalizeRegisteredPropVal("<length-percentage>", a, fsPx, undefined, lhPxOpt);
+            }
+            if (fl === "translatez" || fl === "perspective") {
+              return canonicalizeRegisteredPropVal("<length>", a, fsPx, undefined, lhPxOpt);
+            }
+            if (fl === "translate3d") {
+              return canonicalizeRegisteredPropVal(idx < 2 ? "<length-percentage>" : "<length>", a, fsPx, undefined, lhPxOpt);
+            }
+            if (fl === "rotate" || fl === "rotatex" || fl === "rotatey" || fl === "rotatez" || fl === "skew" || fl === "skewx" || fl === "skewy") {
+              return canonicalizeRegisteredPropVal("<angle>", a, fsPx, undefined, lhPxOpt);
+            }
+            if (fl === "rotate3d") {
+              return canonicalizeRegisteredPropVal(idx === 3 ? "<angle>" : "<number>", a, fsPx, undefined, lhPxOpt);
+            }
+            if (fl.startsWith("scale") || fl.startsWith("matrix")) {
+              return canonicalizeRegisteredPropVal("<number>", a, fsPx, undefined, lhPxOpt);
+            }
+            return a;
+          });
+          return fn + "(" + outArgs.join(", ") + ")";
+        }
+        return val;
+      }
       if (syn === "<length>") {
         const px = evalCssLengthExpr(val, 0, fsPx, lhPxOpt);
         if (px !== null && isFinite(px)) return String(Number(px.toFixed(6))) + "px";

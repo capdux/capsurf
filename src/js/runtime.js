@@ -7784,6 +7784,7 @@
         if (/^(?:calc|min|max|clamp)\(/i.test(vLower)) {
           const noSign = vLower.replace(/\b(?:sign|atan2|progress|media-progress|container-progress)\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, "1");
           if (/(?:\d|\.)(?:%|(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms)\b)/i.test(noSign)) return false;
+          if (/\b(?:atan2|media-progress|container-progress)\(/i.test(vLower)) return true;
         }
         if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_is_valid_css_font_weight === "function") {
           return globalThis.__capsurf_is_valid_css_font_weight(vLower);
@@ -16221,7 +16222,7 @@
           } else {
             if (context === "font-face" && (key === "font-stretch" || key === "font-weight" || key === "font-style")) {
             if (!isValidFontFaceDescriptor(key, v)) return;
-            v = v.trim().toLowerCase();
+            v = splitCssTokens(v.trim().toLowerCase()).map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canonicalizeCalcToken(tk) : tk).join(" ");
           } else {
             if (!isValidCssValue(key, v)) return;
             v = normalizeCssSpecifiedValue(key, v);
@@ -16658,6 +16659,10 @@
         return (toks.length === 2 && okAng(toks[1])) || (toks.length === 3 && okAng(toks[1]) && okAng(toks[2]));
       }
       return true;
+    }
+    if (typeof globalThis !== "undefined") {
+      globalThis.__capsurf_isValidFontFaceDescriptor = isValidFontFaceDescriptor;
+      globalThis.__capsurf_canonicalizeCalcToken = canonicalizeCalcToken;
     }
     function canonicalizePageSize(raw) {
       const s = String(raw == null ? "" : raw).trim().toLowerCase();
@@ -70255,6 +70260,46 @@
             }
           }
         }
+        if (syn === "<transform-list>") {
+          if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_splitCssTokens === "function") {
+            const toks = globalThis.__capsurf_splitCssTokens(val);
+            if (toks.length > 0) {
+              return toks.map((tk) => canonicalizeRegisteredPropVal("<transform-function>", tk, fsPx, undefined, lhPxOpt)).join(" ");
+            }
+          }
+          return val;
+        }
+        if (syn === "<transform-function>") {
+          const fm = /^([a-zA-Z0-9_-]+)\((.*)\)$/.exec(val);
+          if (fm) {
+            const fn = fm[1];
+            const fl = fn.toLowerCase();
+            const args = splitTopLevelCommas(fm[2]).map((a) => a.trim());
+            const outArgs = args.map((a, idx) => {
+              if (fl === "translate" || fl === "translatex" || fl === "translatey") {
+                return canonicalizeRegisteredPropVal("<length-percentage>", a, fsPx, undefined, lhPxOpt);
+              }
+              if (fl === "translatez" || fl === "perspective") {
+                return canonicalizeRegisteredPropVal("<length>", a, fsPx, undefined, lhPxOpt);
+              }
+              if (fl === "translate3d") {
+                return canonicalizeRegisteredPropVal(idx < 2 ? "<length-percentage>" : "<length>", a, fsPx, undefined, lhPxOpt);
+              }
+              if (fl === "rotate" || fl === "rotatex" || fl === "rotatey" || fl === "rotatez" || fl === "skew" || fl === "skewx" || fl === "skewy") {
+                return canonicalizeRegisteredPropVal("<angle>", a, fsPx, undefined, lhPxOpt);
+              }
+              if (fl === "rotate3d") {
+                return canonicalizeRegisteredPropVal(idx === 3 ? "<angle>" : "<number>", a, fsPx, undefined, lhPxOpt);
+              }
+              if (fl.startsWith("scale") || fl.startsWith("matrix")) {
+                return canonicalizeRegisteredPropVal("<number>", a, fsPx, undefined, lhPxOpt);
+              }
+              return a;
+            });
+            return fn + "(" + outArgs.join(", ") + ")";
+          }
+          return val;
+        }
         if (syn === "<length>") {
           const px = evalCssLengthExpr(val, 0, fsPx, lhPxOpt);
           if (px !== null && isFinite(px)) return String(Number(px.toFixed(6))) + "px";
@@ -86430,14 +86475,29 @@
              (typeof window !== "undefined" && window[ksSym]) || null;
     }
 
+    function normalizeFontFaceDescriptor(propName, rawVal) {
+      const s = String(rawVal == null ? "" : rawVal).trim();
+      const fn = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isValidFontFaceDescriptor === "function")
+        ? globalThis.__capsurf_isValidFontFaceDescriptor : null;
+      if (fn && !fn(propName, s)) {
+        const DomExc = (typeof DOMException === "function") ? DOMException : Error;
+        throw new DomExc("Failed to set '" + propName + "' on 'FontFace': The value provided ('" + s + "') could not be parsed.", "SyntaxError");
+      }
+      const canon = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeCalcToken === "function")
+        ? globalThis.__capsurf_canonicalizeCalcToken : null;
+      const low = s.toLowerCase();
+      if (!canon) return low;
+      return low.split(/\s+/).filter(Boolean).map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canon(tk) : tk).join(" ");
+    }
+
     // 1. FontFace class
     function FontFace(family, source, descriptors) {
       descriptors = descriptors || {};
       this.family = String(family || "").replace(/^["']|["']$/g, "").trim();
       this.source = source;
-      this.style = String(descriptors.style || "normal");
-      this.weight = String(descriptors.weight || "normal");
-      this.stretch = String(descriptors.stretch || "normal");
+      this._style = descriptors.style !== undefined ? normalizeFontFaceDescriptor("font-style", descriptors.style) : "normal";
+      this._weight = descriptors.weight !== undefined ? normalizeFontFaceDescriptor("font-weight", descriptors.weight) : "normal";
+      this._stretch = descriptors.stretch !== undefined ? normalizeFontFaceDescriptor("font-stretch", descriptors.stretch) : "normal";
       this.unicodeRange = String(descriptors.unicodeRange || "U+0-10ffff");
       this.variant = String(descriptors.variant || "normal");
       this.featureSettings = String(descriptors.featureSettings || "normal");
@@ -86449,6 +86509,24 @@
       this.status = "loaded";
       this.loaded = Promise.resolve(this);
     }
+
+    Object.defineProperties(FontFace.prototype, {
+      style: {
+        get: function () { return this._style; },
+        set: function (v) { this._style = normalizeFontFaceDescriptor("font-style", v); },
+        enumerable: true, configurable: true,
+      },
+      weight: {
+        get: function () { return this._weight; },
+        set: function (v) { this._weight = normalizeFontFaceDescriptor("font-weight", v); },
+        enumerable: true, configurable: true,
+      },
+      stretch: {
+        get: function () { return this._stretch; },
+        set: function (v) { this._stretch = normalizeFontFaceDescriptor("font-stretch", v); },
+        enumerable: true, configurable: true,
+      },
+    });
 
     FontFace.prototype.load = function () {
       this.status = "loaded";
