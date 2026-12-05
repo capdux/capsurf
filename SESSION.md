@@ -9414,3 +9414,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1187]** `/css/geometry/` **16/26 (+7/+157 至 707/827)** + `grid-content-sized-columns-resolution` **25/42 (+16)** + 3 个新池摸底（含第 49、50 个全绿目录）：
   - `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：实现 `DOMPoint*`/`DOMMatrix*` `Symbol.toStringTag`、`DOMRect` `NaN` 传播、`DOMMatrix` 2D 逆矩阵/变换串解析/`scale` 原点/`preMultiplySelf` 等方法、新增 `DOMQuad` 与 `WebKitCSSMatrix`，以及 Grid CSS §11.5.2 四阶段跨轨道尺寸分配（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增：`/css/css-lists/parsing/`（23 全量）**23/23 (254/254, 100%, 第 49 个全绿目录)**、`/css/css-cascade/parsing/`（5 全量）**5/5 (58/58, 100%, 第 50 个全绿目录)**、`/css/motion/parsing/`（20 全量）**6/20 (149/352)**。
+
+- **[2026-12-05 Phase 1188]** `/css/geometry/` **16/26 (+22 至 729/827)** + 3 个新池摸底（含第 51 个全绿目录）：
+  - `src/js/shim/{window,canvas2d}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`DOMMatrix` 空白串/`calc()`/`90°` 零误差对齐、`DOMQuad` 参数校验、`matrixTransform`/`multiply` `.length` 与 `canvas2d` `DOMMatrix2DInit` 校验（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增：`/css/css-gcpm/`（20 全量）**20/20 (100%, 第 51 个全绿目录)**、`/css/css-image-animation/`（23 全量）**13/23 (13/27)**、`/css/css-navigation/`（28 全量）**5/28 (37/86)**。

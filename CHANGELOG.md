@@ -5816,3 +5816,7 @@
 ## [Phase 1187] css/geometry 16/26 (707/827, +157) + lists/cascade parsing 100% (#49, #50) + motion/parsing 摸底
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `DOMPoint*`/`DOMMatrix*` `toStringTag`、`DOMRect` `NaN`、`DOMMatrix` 2D 逆矩阵/变换串/`scale` 原点/`DOMQuad`/`WebKitCSSMatrix` 与 Grid §11.5.2 跨轨道分配。
 - `test/stats.md`: 新增全绿 `/css/css-lists/parsing/` (**23/23, #49**) 与 `/css/css-cascade/parsing/` (**5/5, #50**)，同步 `/css/geometry/` (**16/26, 707/827**)，登记 `/css/motion/parsing/` (**6/20, 149/352**)。
+
+## [Phase 1188] css/geometry 729/827 (+22) + css-gcpm 100% (#51) + image-animation/navigation 摸底
+- `src/js/shim/{window,canvas2d}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `DOMMatrix` 空白串/`calc()`/`90°` 对齐、`DOMQuad` 校验、`canvas2d` `DOMMatrix2DInit` 校验。
+- `test/stats.md`: 新增全绿 `/css/css-gcpm/` (**20/20, #51**)，同步 `/css/geometry/` (**16/26, 729/827**)，登记 `/css/css-image-animation/` (**13/23**)、`/css/css-navigation/` (**5/28**)。

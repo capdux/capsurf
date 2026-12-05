@@ -54430,18 +54430,23 @@
     }
     let a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
     if (transform && typeof transform === "object") {
-      if (transform.a !== undefined) a = Number(transform.a);
-      else if (transform.m11 !== undefined) a = Number(transform.m11);
-      if (transform.b !== undefined) b = Number(transform.b);
-      else if (transform.m12 !== undefined) b = Number(transform.m12);
-      if (transform.c !== undefined) c = Number(transform.c);
-      else if (transform.m21 !== undefined) c = Number(transform.m21);
-      if (transform.d !== undefined) d = Number(transform.d);
-      else if (transform.m22 !== undefined) d = Number(transform.m22);
-      if (transform.e !== undefined) e = Number(transform.e);
-      else if (transform.m41 !== undefined) e = Number(transform.m41);
-      if (transform.f !== undefined) f = Number(transform.f);
-      else if (transform.m42 !== undefined) f = Number(transform.m42);
+      if (typeof DOMMatrixReadOnly === "function") {
+        const m = DOMMatrixReadOnly.fromMatrix(transform);
+        a = m.a; b = m.b; c = m.c; d = m.d; e = m.e; f = m.f;
+      } else {
+        if (transform.a !== undefined) a = Number(transform.a);
+        else if (transform.m11 !== undefined) a = Number(transform.m11);
+        if (transform.b !== undefined) b = Number(transform.b);
+        else if (transform.m12 !== undefined) b = Number(transform.m12);
+        if (transform.c !== undefined) c = Number(transform.c);
+        else if (transform.m21 !== undefined) c = Number(transform.m21);
+        if (transform.d !== undefined) d = Number(transform.d);
+        else if (transform.m22 !== undefined) d = Number(transform.m22);
+        if (transform.e !== undefined) e = Number(transform.e);
+        else if (transform.m41 !== undefined) e = Number(transform.m41);
+        if (transform.f !== undefined) f = Number(transform.f);
+        else if (transform.m42 !== undefined) f = Number(transform.m42);
+      }
     }
     if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(c) ||
         !Number.isFinite(d) || !Number.isFinite(e) || !Number.isFinite(f)) {
@@ -54908,7 +54913,12 @@
   CanvasRenderingContext2D.prototype.setTransform = function (a, b, c, d, e, f) {
     checkCtx(this);
     if (typeof a === "object" && a !== null) {
-      this._state.matrix = [a.a || 1, a.b || 0, a.c || 0, a.d || 1, a.e || 0, a.f || 0];
+      if (typeof DOMMatrixReadOnly === "function") {
+        const m = DOMMatrixReadOnly.fromMatrix(a);
+        this._state.matrix = [m.a, m.b, m.c, m.d, m.e, m.f];
+      } else {
+        this._state.matrix = [a.a || 1, a.b || 0, a.c || 0, a.d || 1, a.e || 0, a.f || 0];
+      }
     } else {
       this._state.matrix = [a || 1, b || 0, c || 0, d || 1, e || 0, f || 0];
     }
@@ -60684,7 +60694,7 @@
         other.w !== undefined ? other.w : 1
       );
     };
-    DOMPointReadOnly.prototype.matrixTransform = function (matrix) {
+    DOMPointReadOnly.prototype.matrixTransform = function (matrix = {}) {
       const st = getPointState(this);
       const m = matrix instanceof DOMMatrixReadOnly ? matrix : DOMMatrixReadOnly.fromMatrix(matrix);
       const x = st.x, y = st.y, z = st.z, w = st.w;
@@ -79373,10 +79383,13 @@
     return state;
   }
   function parseMatrixString(value) {
-    const stripped = String(value).replace(/\/\*[\s\S]*?\*\//g, " ");
+    const rawStr = String(value);
+    const stripped = rawStr.replace(/\/\*[\s\S]*?\*\//g, "");
     const text = stripped.trim();
-    if (text === "" || text.toLowerCase() === "none")
+    if (rawStr === "" || text.toLowerCase() === "none")
       return [1, 0, 0, 1, 0, 0];
+    if (text === "")
+      return null;
     const singleMatch = /^matrix(3d)?\(([^)]*)\)$/i.exec(text);
     if (singleMatch) {
       const parts = singleMatch[2].split(",").map((part) => Number(part.trim()));
@@ -79388,6 +79401,11 @@
     const parseAbsLen = (tok) => {
       const t = tok.trim();
       if (t === "0" || t === "+0" || t === "-0") return 0;
+      if (/^(?:calc|min|max|clamp)\(/i.test(t) && typeof evalCssLengthExpr === "function") {
+        if (/%|em|rem|ex|ch|vw|vh|vmin|vmax|lh/i.test(t)) return null;
+        const v = evalCssLengthExpr(t, 0, 16);
+        return (v !== null && Number.isFinite(v)) ? v : null;
+      }
       const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|cm|mm|in|pt|pc|q)$/i.exec(t);
       if (!m) return null;
       const v = Number(m[1]), u = m[2].toLowerCase();
@@ -79725,7 +79743,7 @@
       const inv = invertMatrix4x4(st.values);
       return matrixFrom4x4(inv, Number.isNaN(inv[0]) ? false : false);
     }
-    multiply(other) {
+    multiply(other = {}) {
       if (other === undefined) return DOMMatrix.fromMatrix(this);
       if (!(other instanceof DOMMatrixReadOnly)) {
         if (typeof other === "object" && other !== null) {
@@ -79762,8 +79780,17 @@
       nx /= length;
       ny /= length;
       nz /= length;
-      const radians = Number(angle) * Math.PI / 180;
-      const c = Math.cos(radians), s = Math.sin(radians), t = 1 - c;
+      const deg = Number(angle);
+      const radians = deg * Math.PI / 180;
+      let c = Math.cos(radians), s = Math.sin(radians);
+      if (Number.isFinite(deg) && (deg % 90) === 0) {
+        const q = ((deg % 360) + 360) % 360;
+        if (q === 0) { c = 1; s = 0; }
+        else if (q === 90) { c = 0; s = 1; }
+        else if (q === 180) { c = -1; s = 0; }
+        else if (q === 270) { c = 0; s = -1; }
+      }
+      const t = 1 - c;
       const rotation = [
         t * nx * nx + c,
         t * nx * ny + s * nz,
@@ -79908,6 +79935,11 @@
   Object.defineProperty(DOMMatrix.prototype, Symbol.toStringTag, { value: "DOMMatrix", configurable: true });
   class DOMQuad {
     constructor(p1 = {}, p2 = {}, p3 = {}, p4 = {}) {
+      for (const pt of [p1, p2, p3, p4]) {
+        if (pt !== undefined && (typeof pt !== "object" || pt === null)) {
+          throw new TypeError("Failed to construct 'DOMQuad': parameter is not of type 'DOMPointInit'.");
+        }
+      }
       this.p1 = DOMPoint.fromPoint(p1);
       this.p2 = DOMPoint.fromPoint(p2);
       this.p3 = DOMPoint.fromPoint(p3);

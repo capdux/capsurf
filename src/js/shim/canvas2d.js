@@ -379,18 +379,23 @@ Path2D.prototype.addPath = function (path, transform) {
   }
   let a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
   if (transform && typeof transform === "object") {
-    if (transform.a !== undefined) a = Number(transform.a);
-    else if (transform.m11 !== undefined) a = Number(transform.m11);
-    if (transform.b !== undefined) b = Number(transform.b);
-    else if (transform.m12 !== undefined) b = Number(transform.m12);
-    if (transform.c !== undefined) c = Number(transform.c);
-    else if (transform.m21 !== undefined) c = Number(transform.m21);
-    if (transform.d !== undefined) d = Number(transform.d);
-    else if (transform.m22 !== undefined) d = Number(transform.m22);
-    if (transform.e !== undefined) e = Number(transform.e);
-    else if (transform.m41 !== undefined) e = Number(transform.m41);
-    if (transform.f !== undefined) f = Number(transform.f);
-    else if (transform.m42 !== undefined) f = Number(transform.m42);
+    if (typeof DOMMatrixReadOnly === "function") {
+      const m = DOMMatrixReadOnly.fromMatrix(transform);
+      a = m.a; b = m.b; c = m.c; d = m.d; e = m.e; f = m.f;
+    } else {
+      if (transform.a !== undefined) a = Number(transform.a);
+      else if (transform.m11 !== undefined) a = Number(transform.m11);
+      if (transform.b !== undefined) b = Number(transform.b);
+      else if (transform.m12 !== undefined) b = Number(transform.m12);
+      if (transform.c !== undefined) c = Number(transform.c);
+      else if (transform.m21 !== undefined) c = Number(transform.m21);
+      if (transform.d !== undefined) d = Number(transform.d);
+      else if (transform.m22 !== undefined) d = Number(transform.m22);
+      if (transform.e !== undefined) e = Number(transform.e);
+      else if (transform.m41 !== undefined) e = Number(transform.m41);
+      if (transform.f !== undefined) f = Number(transform.f);
+      else if (transform.m42 !== undefined) f = Number(transform.m42);
+    }
   }
   if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(c) ||
       !Number.isFinite(d) || !Number.isFinite(e) || !Number.isFinite(f)) {
@@ -857,7 +862,12 @@ CanvasRenderingContext2D.prototype.transform = function (a, b, c, d, e, f) {
 CanvasRenderingContext2D.prototype.setTransform = function (a, b, c, d, e, f) {
   checkCtx(this);
   if (typeof a === "object" && a !== null) {
-    this._state.matrix = [a.a || 1, a.b || 0, a.c || 0, a.d || 1, a.e || 0, a.f || 0];
+    if (typeof DOMMatrixReadOnly === "function") {
+      const m = DOMMatrixReadOnly.fromMatrix(a);
+      this._state.matrix = [m.a, m.b, m.c, m.d, m.e, m.f];
+    } else {
+      this._state.matrix = [a.a || 1, a.b || 0, a.c || 0, a.d || 1, a.e || 0, a.f || 0];
+    }
   } else {
     this._state.matrix = [a || 1, b || 0, c || 0, d || 1, e || 0, f || 0];
   }

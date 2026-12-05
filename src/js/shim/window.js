@@ -1310,7 +1310,7 @@ function installWindow(global) {
       other.w !== undefined ? other.w : 1
     );
   };
-  DOMPointReadOnly.prototype.matrixTransform = function (matrix) {
+  DOMPointReadOnly.prototype.matrixTransform = function (matrix = {}) {
     const st = getPointState(this);
     const m = matrix instanceof DOMMatrixReadOnly ? matrix : DOMMatrixReadOnly.fromMatrix(matrix);
     const x = st.x, y = st.y, z = st.z, w = st.w;
@@ -19999,10 +19999,13 @@ function matrixState(matrix) {
   return state;
 }
 function parseMatrixString(value) {
-  const stripped = String(value).replace(/\/\*[\s\S]*?\*\//g, " ");
+  const rawStr = String(value);
+  const stripped = rawStr.replace(/\/\*[\s\S]*?\*\//g, "");
   const text = stripped.trim();
-  if (text === "" || text.toLowerCase() === "none")
+  if (rawStr === "" || text.toLowerCase() === "none")
     return [1, 0, 0, 1, 0, 0];
+  if (text === "")
+    return null;
   const singleMatch = /^matrix(3d)?\(([^)]*)\)$/i.exec(text);
   if (singleMatch) {
     const parts = singleMatch[2].split(",").map((part) => Number(part.trim()));
@@ -20014,6 +20017,11 @@ function parseMatrixString(value) {
   const parseAbsLen = (tok) => {
     const t = tok.trim();
     if (t === "0" || t === "+0" || t === "-0") return 0;
+    if (/^(?:calc|min|max|clamp)\(/i.test(t) && typeof evalCssLengthExpr === "function") {
+      if (/%|em|rem|ex|ch|vw|vh|vmin|vmax|lh/i.test(t)) return null;
+      const v = evalCssLengthExpr(t, 0, 16);
+      return (v !== null && Number.isFinite(v)) ? v : null;
+    }
     const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|cm|mm|in|pt|pc|q)$/i.exec(t);
     if (!m) return null;
     const v = Number(m[1]), u = m[2].toLowerCase();
@@ -20351,7 +20359,7 @@ class DOMMatrixReadOnly {
     const inv = invertMatrix4x4(st.values);
     return matrixFrom4x4(inv, Number.isNaN(inv[0]) ? false : false);
   }
-  multiply(other) {
+  multiply(other = {}) {
     if (other === undefined) return DOMMatrix.fromMatrix(this);
     if (!(other instanceof DOMMatrixReadOnly)) {
       if (typeof other === "object" && other !== null) {
@@ -20388,8 +20396,17 @@ class DOMMatrixReadOnly {
     nx /= length;
     ny /= length;
     nz /= length;
-    const radians = Number(angle) * Math.PI / 180;
-    const c = Math.cos(radians), s = Math.sin(radians), t = 1 - c;
+    const deg = Number(angle);
+    const radians = deg * Math.PI / 180;
+    let c = Math.cos(radians), s = Math.sin(radians);
+    if (Number.isFinite(deg) && (deg % 90) === 0) {
+      const q = ((deg % 360) + 360) % 360;
+      if (q === 0) { c = 1; s = 0; }
+      else if (q === 90) { c = 0; s = 1; }
+      else if (q === 180) { c = -1; s = 0; }
+      else if (q === 270) { c = 0; s = -1; }
+    }
+    const t = 1 - c;
     const rotation = [
       t * nx * nx + c,
       t * nx * ny + s * nz,
@@ -20534,6 +20551,11 @@ Object.defineProperty(DOMMatrixReadOnly.prototype, Symbol.toStringTag, { value: 
 Object.defineProperty(DOMMatrix.prototype, Symbol.toStringTag, { value: "DOMMatrix", configurable: true });
 class DOMQuad {
   constructor(p1 = {}, p2 = {}, p3 = {}, p4 = {}) {
+    for (const pt of [p1, p2, p3, p4]) {
+      if (pt !== undefined && (typeof pt !== "object" || pt === null)) {
+        throw new TypeError("Failed to construct 'DOMQuad': parameter is not of type 'DOMPointInit'.");
+      }
+    }
     this.p1 = DOMPoint.fromPoint(p1);
     this.p2 = DOMPoint.fromPoint(p2);
     this.p3 = DOMPoint.fromPoint(p3);

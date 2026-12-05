@@ -59,6 +59,7 @@
 | `/css/css-align/` | **119/119 (2,867/2,867)** | Phase 1185 |
 | `/css/css-lists/parsing/` | **23/23 (254/254)** | Phase 1187 |
 | `/css/css-cascade/parsing/` | **5/5 (58/58)** | Phase 1187 |
+| `/css/css-gcpm/` | **20/20 (reftest)** | Phase 1188 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -153,9 +154,11 @@
 | `/css/css-transforms/skewY/` (6 全量) | **1/6 (1/6, 16.7%)** | Phase 1185 摸底；SVG `skewY` reftest 差异 |
 | `/css/css-transforms/transform-origin/` (81 全量) | **0/81 (0/81, 0.0%)** | Phase 1185 摸底；SVG `transform-origin` reftest 差异 |
 | `/css/css-forms/` (30 全量) | **11/30 (44/81, 36.7%)** | Phase 1186 摸底；`appearance: base` 表单控件渲染与默认样式 |
-| `/css/geometry/` (26 全量) | **16/26 (707/827, 61.5%)** | Phase 1187 补齐 `DOMPoint*`/`DOMMatrix*` `Symbol.toStringTag`、`DOMRect` `NaN` 传播、`DOMMatrix` 2D 逆矩阵/CSS 变换串解析/`scale` 原点/`preMultiplySelf` 等方法、`DOMQuad` 与 `WebKitCSSMatrix`（+7 文件 / +157 子测） |
+| `/css/geometry/` (26 全量) | **16/26 (729/827, 61.5%)** | Phase 1188 修复 `DOMMatrix` 空白串/`calc()`/`90°` 零误差、`DOMQuad` 参数校验、`multiply`/`matrixTransform` `.length` 及 `canvas2d` `DOMMatrix2DInit` 校验（+22 子测） |
 | `/css/mediaqueries/` (92 全量) | **31/92 (937/1,820, 33.7%)** | Phase 1186 摸底；`@custom-media`、`<ratio>` 序列化与未知特性值校验 |
 | `/css/motion/parsing/` (20 全量) | **6/20 (149/352, 30.0%)** | Phase 1187 摸底；`offset-anchor`/`offset-distance`/`offset-path` (`ray()`/`shape()`) |
+| `/css/css-image-animation/` (23 全量) | **13/23 (13/27, 56.5%)** | Phase 1188 摸底；`image-animation` paused/stopped reftest 与 `:animated-image` |
+| `/css/css-navigation/` (28 全量) | **5/28 (37/86, 17.9%)** | Phase 1188 摸底；`@navigation`/`link-to()`/`crossdoc-*` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
