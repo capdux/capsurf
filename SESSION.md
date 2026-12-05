@@ -9410,3 +9410,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1186]** `/css/css-grid/parsing/` **50/61 (+3/+32 至 1,435/1,598, 非 tentative 仅余 1 项)** + 3 个新池摸底：
   - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`grid-template-columns/rows` `calc()` 规范化、`growableTracks` 同步更新 `nonFlexBase`、`grid-column: 1 / -1` 负线号跨轨道尺寸分配与 `autoCursor` 自动布局推进（`grid-columns-rows-get-set-multiple` 全绿）。
   - 摸底新增：`/css/css-forms/`（30 全量）**11/30 (44/81)**、`/css/geometry/`（26 全量）**9/26 (550/827)**、`/css/mediaqueries/`（92 全量）**31/92 (937/1,820)**。
+
+- **[2026-12-05 Phase 1187]** `/css/geometry/` **16/26 (+7/+157 至 707/827)** + `grid-content-sized-columns-resolution` **25/42 (+16)** + 3 个新池摸底（含第 49、50 个全绿目录）：
+  - `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：实现 `DOMPoint*`/`DOMMatrix*` `Symbol.toStringTag`、`DOMRect` `NaN` 传播、`DOMMatrix` 2D 逆矩阵/变换串解析/`scale` 原点/`preMultiplySelf` 等方法、新增 `DOMQuad` 与 `WebKitCSSMatrix`，以及 Grid CSS §11.5.2 四阶段跨轨道尺寸分配（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增：`/css/css-lists/parsing/`（23 全量）**23/23 (254/254, 100%, 第 49 个全绿目录)**、`/css/css-cascade/parsing/`（5 全量）**5/5 (58/58, 100%, 第 50 个全绿目录)**、`/css/motion/parsing/`（20 全量）**6/20 (149/352)**。

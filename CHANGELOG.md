@@ -5812,3 +5812,7 @@
 ## [Phase 1186] css-grid/parsing 50/61 (1,435/1,598, +32) + css-forms/geometry/mediaqueries 摸底
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `grid-template-*` `calc()` 规范化、`nonFlexBase` 同步、`1 / -1` 跨轨道分配与 `autoCursor`。
 - `test/stats.md`: 同步 `/css/css-grid/parsing/` (**50/61, 1,435/1,598**)，登记 `/css/css-forms/` (**11/30**)、`/css/geometry/` (**9/26**)、`/css/mediaqueries/` (**31/92**)。
+
+## [Phase 1187] css/geometry 16/26 (707/827, +157) + lists/cascade parsing 100% (#49, #50) + motion/parsing 摸底
+- `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `DOMPoint*`/`DOMMatrix*` `toStringTag`、`DOMRect` `NaN`、`DOMMatrix` 2D 逆矩阵/变换串/`scale` 原点/`DOMQuad`/`WebKitCSSMatrix` 与 Grid §11.5.2 跨轨道分配。
+- `test/stats.md`: 新增全绿 `/css/css-lists/parsing/` (**23/23, #49**) 与 `/css/css-cascade/parsing/` (**5/5, #50**)，同步 `/css/geometry/` (**16/26, 707/827**)，登记 `/css/motion/parsing/` (**6/20, 149/352**)。

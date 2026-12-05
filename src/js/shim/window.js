@@ -1333,6 +1333,10 @@ function installWindow(global) {
     const st = getPointState(this);
     return { x: st.x, y: st.y, z: st.z, w: st.w };
   };
+  Object.defineProperty(DOMPointReadOnly.prototype, Symbol.toStringTag, {
+    value: "DOMPointReadOnly",
+    configurable: true,
+  });
 
   function DOMPoint(x = 0, y = 0, z = 0, w = 1) {
     if (!(this instanceof DOMPoint)) {
@@ -1342,6 +1346,10 @@ function installWindow(global) {
   }
   DOMPoint.prototype = Object.create(DOMPointReadOnly.prototype);
   DOMPoint.prototype.constructor = DOMPoint;
+  Object.defineProperty(DOMPoint.prototype, Symbol.toStringTag, {
+    value: "DOMPoint",
+    configurable: true,
+  });
   Object.defineProperty(DOMPoint.prototype, "x", {
     get: function () { return getPointState(this).x; },
     set: function (v) { getPointState(this).x = Number(v); },
@@ -1419,7 +1427,7 @@ function installWindow(global) {
   Object.defineProperty(DOMRectReadOnly.prototype, "top", {
     get: markNative(function () {
       const s = getRectState(this);
-      return s.height < 0 ? s.y + s.height : s.y;
+      return Math.min(s.y, s.y + s.height);
     }, "get top"),
     enumerable: true,
     configurable: true,
@@ -1427,7 +1435,7 @@ function installWindow(global) {
   Object.defineProperty(DOMRectReadOnly.prototype, "right", {
     get: markNative(function () {
       const s = getRectState(this);
-      return s.width < 0 ? s.x : s.x + s.width;
+      return Math.max(s.x, s.x + s.width);
     }, "get right"),
     enumerable: true,
     configurable: true,
@@ -1435,7 +1443,7 @@ function installWindow(global) {
   Object.defineProperty(DOMRectReadOnly.prototype, "bottom", {
     get: markNative(function () {
       const s = getRectState(this);
-      return s.height < 0 ? s.y : s.y + s.height;
+      return Math.max(s.y, s.y + s.height);
     }, "get bottom"),
     enumerable: true,
     configurable: true,
@@ -1443,7 +1451,7 @@ function installWindow(global) {
   Object.defineProperty(DOMRectReadOnly.prototype, "left", {
     get: markNative(function () {
       const s = getRectState(this);
-      return s.width < 0 ? s.x + s.width : s.x;
+      return Math.min(s.x, s.x + s.width);
     }, "get left"),
     enumerable: true,
     configurable: true,
@@ -1451,10 +1459,10 @@ function installWindow(global) {
   Object.defineProperty(DOMRectReadOnly.prototype, "toJSON", {
     value: markNative(function () {
       const s = getRectState(this);
-      const top = s.height < 0 ? s.y + s.height : s.y;
-      const right = s.width < 0 ? s.x : s.x + s.width;
-      const bottom = s.height < 0 ? s.y : s.y + s.height;
-      const left = s.width < 0 ? s.x + s.width : s.x;
+      const top = Math.min(s.y, s.y + s.height);
+      const right = Math.max(s.x, s.x + s.width);
+      const bottom = Math.max(s.y, s.y + s.height);
+      const left = Math.min(s.x, s.x + s.width);
       return {
         x: s.x,
         y: s.y,
@@ -16534,6 +16542,8 @@ function installWindow(global) {
           tr.flex = 0;
           tr.isAutoMax = false;
           tr.pctVal = null;
+          tr.minType = "fixed";
+          tr.maxType = "fixed";
           if (tLow === "0" || tLow === "+0" || tLow === "-0") {
             tr.base = 0; tr.limit = 0;
           } else if (pctBase === 0 && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)%$/.test(tLow)) {
@@ -16546,15 +16556,22 @@ function installWindow(global) {
             tr.flex = parseFloat(tLow);
             tr.base = cSz;
             tr.limit = Infinity;
-          } else if (tLow === "min-content" || tLow === "max-content") {
+            tr.minType = "auto"; tr.maxType = "flex";
+          } else if (tLow === "min-content") {
             tr.base = cSz; tr.limit = cSz;
+            tr.minType = "min-content"; tr.maxType = "min-content";
+          } else if (tLow === "max-content") {
+            tr.base = cSz; tr.limit = cSz;
+            tr.minType = "max-content"; tr.maxType = "max-content";
           } else if (tLow === "auto") {
             tr.base = cSz; tr.limit = Infinity; tr.isAutoMax = true;
+            tr.minType = "auto"; tr.maxType = "auto";
           } else if (/^fit-content\((.+)\)$/i.test(t)) {
             const arg = /^fit-content\((.+)\)$/i.exec(t)[1].trim();
             const argPx = Math.max(0, evalCssLengthExpr(arg, pctBase, fsG) || 0);
             const sz = trackHasChild ? Math.min(cSz, Math.max(cSz, argPx)) : 0;
             tr.base = sz; tr.limit = sz;
+            tr.minType = "auto"; tr.maxType = "auto";
           } else if (/^minmax\((.+)\)$/i.test(t)) {
             const inner = /^minmax\((.+)\)$/i.exec(t)[1];
             const parts = splitGridComma(inner);
@@ -16562,14 +16579,19 @@ function installWindow(global) {
               const p0 = parts[0].trim(), p0L = p0.toLowerCase();
               const p1 = parts[1].trim(), p1L = p1.toLowerCase();
               let minV = 0;
-              if (p0L === "auto" || p0L === "min-content" || p0L === "max-content") minV = cSz;
-              else minV = Math.max(0, evalCssLengthExpr(p0, pctBase, fsG) || 0);
+              if (p0L === "auto" || p0L === "min-content" || p0L === "max-content") {
+                minV = cSz;
+                tr.minType = p0L;
+              } else {
+                minV = Math.max(0, evalCssLengthExpr(p0, pctBase, fsG) || 0);
+              }
               let maxV = 0;
-              if (p1L === "auto") { maxV = Infinity; tr.isAutoMax = true; }
-              else if (p1L === "min-content" || p1L === "max-content") maxV = cSz;
+              if (p1L === "auto") { maxV = Infinity; tr.isAutoMax = true; tr.maxType = "auto"; }
+              else if (p1L === "min-content" || p1L === "max-content") { maxV = cSz; tr.maxType = p1L; }
               else if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?fr$/i.test(p1L)) {
                 tr.flex = parseFloat(p1L);
                 maxV = Infinity;
+                tr.maxType = "flex";
               } else {
                 maxV = Math.max(0, evalCssLengthExpr(p1, pctBase, fsG) || 0);
               }
@@ -16587,42 +16609,53 @@ function installWindow(global) {
           tr.used = tr.base;
         }
         if (spannedItems.length > 0) {
+          spannedItems.sort((a, b) => (a.end - a.start) - (b.end - b.start));
+          const distributeSpan = (spanTracks, targetSize, matchFn, isBasePass) => {
+            let curSum = 0;
+            for (let ti2 = 0; ti2 < spanTracks.length; ti2++) {
+              curSum += isBasePass ? spanTracks[ti2].base : (isFinite(spanTracks[ti2].limit) ? spanTracks[ti2].limit : spanTracks[ti2].used);
+            }
+            let rem = targetSize - curSum;
+            if (rem <= 0.001) return;
+            let active = spanTracks.filter(matchFn);
+            while (rem > 0.001 && active.length > 0) {
+              const share = rem / active.length;
+              const nextActive = [];
+              let consumed = 0;
+              for (let ai = 0; ai < active.length; ai++) {
+                const tr = active[ai];
+                const capLim = isBasePass ? ((tr.maxType === "fixed") ? tr.limit : Infinity) : ((tr.maxType === "fixed") ? tr.limit : Infinity);
+                const curVal = isBasePass ? tr.base : (isFinite(tr.limit) ? tr.limit : tr.used);
+                const maxAdd = isFinite(capLim) ? Math.max(0, capLim - curVal) : Infinity;
+                const add = Math.min(share, maxAdd);
+                if (isBasePass) {
+                  tr.base += add;
+                  if (tr.base > tr.used) tr.used = tr.base;
+                  if (tr.limit < tr.base) tr.limit = tr.base;
+                } else {
+                  tr.used += add;
+                  if (isFinite(tr.limit) && tr.used > tr.limit) tr.limit = tr.used;
+                }
+                consumed += add;
+                if (maxAdd > share + 0.001) nextActive.push(tr);
+              }
+              if (consumed <= 0.001) break;
+              rem -= consumed;
+              active = nextActive;
+            }
+          };
           for (let si = 0; si < spannedItems.length; si++) {
             const sp = spannedItems[si];
             const spanTracks = [];
-            let curSum = 0;
             for (let ti2 = sp.start; ti2 < sp.end && ti2 < tracks.length; ti2++) {
               spanTracks.push(tracks[ti2]);
-              curSum += tracks[ti2].used;
             }
             if (spanTracks.length === 0) continue;
-            let extraNeeded = sp.max - curSum;
-            if (extraNeeded > 0) {
-              const targets = spanTracks.filter((tr) => {
-                const capLim = (tr.intrinsicLimit !== undefined) ? tr.intrinsicLimit : tr.limit;
-                return tr.isAutoMax || tr.flex > 0 || (isFinite(capLim) && capLim > tr.used);
-              });
-              let rem = extraNeeded;
-              let active = targets.slice();
-              while (rem > 0.001 && active.length > 0) {
-                const share = rem / active.length;
-                const nextActive = [];
-                let consumed = 0;
-                for (let ai = 0; ai < active.length; ai++) {
-                  const tr = active[ai];
-                  const capLim = (tr.intrinsicLimit !== undefined) ? tr.intrinsicLimit : tr.limit;
-                  const maxAdd = isFinite(capLim) ? Math.max(0, capLim - tr.used) : Infinity;
-                  const add = Math.min(share, maxAdd);
-                  tr.used += add;
-                  tr.base = Math.max(tr.base, tr.used);
-                  consumed += add;
-                  if (maxAdd > share + 0.001) nextActive.push(tr);
-                }
-                if (consumed <= 0.001) break;
-                rem -= consumed;
-                active = nextActive;
-              }
-            }
+            // CSS Grid 11.5.2: 1) min to intrinsic min bases; 2) max to max-content bases; 3) min to intrinsic limits; 4) max to max-content/auto limits
+            distributeSpan(spanTracks, sp.min, (tr) => tr.minType === "min-content" || tr.minType === "max-content" || tr.minType === "auto", true);
+            distributeSpan(spanTracks, sp.max, (tr) => tr.minType === "max-content", true);
+            distributeSpan(spanTracks, sp.min, (tr) => tr.maxType === "min-content" || tr.maxType === "max-content" || tr.maxType === "auto", false);
+            distributeSpan(spanTracks, sp.max, (tr) => tr.maxType === "max-content" || tr.maxType === "auto", false);
           }
         }
         // Maximize tracks up to their growth limit, then distribute free space to flex or auto tracks
@@ -19966,17 +19999,117 @@ function matrixState(matrix) {
   return state;
 }
 function parseMatrixString(value) {
-  const text = value.trim();
-  if (text === "" || text === "none")
+  const stripped = String(value).replace(/\/\*[\s\S]*?\*\//g, " ");
+  const text = stripped.trim();
+  if (text === "" || text.toLowerCase() === "none")
     return [1, 0, 0, 1, 0, 0];
-  const match = /^matrix(3d)?\(([^)]*)\)$/i.exec(text);
-  if (!match)
+  const singleMatch = /^matrix(3d)?\(([^)]*)\)$/i.exec(text);
+  if (singleMatch) {
+    const parts = singleMatch[2].split(",").map((part) => Number(part.trim()));
+    if (parts.some((part) => !Number.isFinite(part)))
+      return null;
+    const wanted = singleMatch[1] ? 16 : 6;
+    return parts.length === wanted ? parts : null;
+  }
+  const parseAbsLen = (tok) => {
+    const t = tok.trim();
+    if (t === "0" || t === "+0" || t === "-0") return 0;
+    const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|cm|mm|in|pt|pc|q)$/i.exec(t);
+    if (!m) return null;
+    const v = Number(m[1]), u = m[2].toLowerCase();
+    if (u === "px") return v;
+    if (u === "in") return v * 96;
+    if (u === "cm") return v * 96 / 2.54;
+    if (u === "mm") return v * 96 / 25.4;
+    if (u === "q") return v * 96 / 101.6;
+    if (u === "pt") return v * 96 / 72;
+    if (u === "pc") return v * 16;
     return null;
-  const parts = match[2].split(",").map((part) => Number(part.trim()));
-  if (parts.some((part) => !Number.isFinite(part)))
-    return null;
-  const wanted = match[1] ? 16 : 6;
-  return parts.length === wanted ? parts : null;
+  };
+  const parseAngleDeg = (tok) => {
+    const t = tok.trim();
+    if (t === "0" || t === "+0" || t === "-0") return 0;
+    const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(t);
+    if (!m) return null;
+    const v = Number(m[1]), u = m[2].toLowerCase();
+    return u === "deg" ? v : (u === "turn" ? v * 360 : (u === "grad" ? v * 0.9 : v * 180 / Math.PI));
+  };
+  let cur = [1, 0, 0, 1, 0, 0];
+  let is2d = true;
+  const to4x4 = (arr) => arr.length === 16 ? arr : [arr[0], arr[1], 0, 0, arr[2], arr[3], 0, 0, 0, 0, 1, 0, arr[4], arr[5], 0, 1];
+  const fnRe = /([a-zA-Z0-9_-]+)\(([^()]*)\)/g;
+  let pos = 0, fm;
+  while ((fm = fnRe.exec(text)) !== null) {
+    if (text.slice(pos, fm.index).trim() !== "") return null;
+    pos = fnRe.lastIndex;
+    const fn = fm[1].toLowerCase();
+    const args = fm[2].trim() === "" ? [] : fm[2].split(",").map((s) => s.trim());
+    let next = null, next2d = true;
+    if (fn === "matrix" && args.length === 6) {
+      const nums = args.map(Number);
+      if (nums.some((n) => !Number.isFinite(n))) return null;
+      next = to4x4(nums);
+    } else if (fn === "matrix3d" && args.length === 16) {
+      const nums = args.map(Number);
+      if (nums.some((n) => !Number.isFinite(n))) return null;
+      next = nums; next2d = false;
+    } else if (fn === "translate" && (args.length === 1 || args.length === 2)) {
+      const tx = parseAbsLen(args[0]), ty = args.length === 2 ? parseAbsLen(args[1]) : 0;
+      if (tx === null || ty === null) return null;
+      next = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, ty, 0, 1];
+    } else if (fn === "translatex" && args.length === 1) {
+      const tx = parseAbsLen(args[0]); if (tx === null) return null;
+      next = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, 0, 0, 1];
+    } else if (fn === "translatey" && args.length === 1) {
+      const ty = parseAbsLen(args[0]); if (ty === null) return null;
+      next = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, ty, 0, 1];
+    } else if (fn === "translatez" && args.length === 1) {
+      const tz = parseAbsLen(args[0]); if (tz === null) return null;
+      next = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, tz, 1]; next2d = false;
+    } else if (fn === "translate3d" && args.length === 3) {
+      const tx = parseAbsLen(args[0]), ty = parseAbsLen(args[1]), tz = parseAbsLen(args[2]);
+      if (tx === null || ty === null || tz === null) return null;
+      next = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, ty, tz, 1]; next2d = false;
+    } else if (fn === "scale" && (args.length === 1 || args.length === 2)) {
+      const sx = Number(args[0]), sy = args.length === 2 ? Number(args[1]) : sx;
+      if (!Number.isFinite(sx) || !Number.isFinite(sy)) return null;
+      next = [sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    } else if (fn === "scalex" && args.length === 1) {
+      const sx = Number(args[0]); if (!Number.isFinite(sx)) return null;
+      next = [sx, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    } else if (fn === "scaley" && args.length === 1) {
+      const sy = Number(args[0]); if (!Number.isFinite(sy)) return null;
+      next = [1, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    } else if (fn === "scalez" && args.length === 1) {
+      const sz = Number(args[0]); if (!Number.isFinite(sz)) return null;
+      next = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1]; next2d = false;
+    } else if (fn === "scale3d" && args.length === 3) {
+      const sx = Number(args[0]), sy = Number(args[1]), sz = Number(args[2]);
+      if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(sz)) return null;
+      next = [sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1]; next2d = false;
+    } else if ((fn === "rotate" || fn === "rotatez") && args.length === 1) {
+      const deg = parseAngleDeg(args[0]); if (deg === null) return null;
+      const rad = deg * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
+      next = [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+      if (fn === "rotatez") next2d = false;
+    } else if (fn === "skew" && (args.length === 1 || args.length === 2)) {
+      const ax = parseAngleDeg(args[0]), ay = args.length === 2 ? parseAngleDeg(args[1]) : 0;
+      if (ax === null || ay === null) return null;
+      next = [1, Math.tan(ay * Math.PI / 180), 0, 0, Math.tan(ax * Math.PI / 180), 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    } else if (fn === "skewx" && args.length === 1) {
+      const ax = parseAngleDeg(args[0]); if (ax === null) return null;
+      next = [1, 0, 0, 0, Math.tan(ax * Math.PI / 180), 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    } else if (fn === "skewy" && args.length === 1) {
+      const ay = parseAngleDeg(args[0]); if (ay === null) return null;
+      next = [1, Math.tan(ay * Math.PI / 180), 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    } else {
+      return null;
+    }
+    cur = multiplyMatrices(to4x4(cur), next);
+    if (!next2d) is2d = false;
+  }
+  if (pos === 0 || text.slice(pos).trim() !== "") return null;
+  return is2d ? [cur[0], cur[1], cur[4], cur[5], cur[12], cur[13]] : cur;
 }
 function matrixValues(values) {
   if (values instanceof DOMMatrixReadOnly) {
@@ -20200,7 +20333,23 @@ class DOMMatrixReadOnly {
   }
   inverse() {
     const st = matrixState(this);
-    return matrixFrom4x4(invertMatrix4x4(st.values), st.is2D);
+    if (st.is2D) {
+      const m = st.values;
+      const a = m[0], b = m[1], c = m[4], d = m[5], e = m[12], f = m[13];
+      const det = a * d - b * c;
+      if (!det || !Number.isFinite(det)) {
+        return matrixFrom4x4([NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN], false);
+      }
+      const invDet = 1 / det;
+      return matrixFrom4x4([
+        d * invDet, -b * invDet, 0, 0,
+        -c * invDet, a * invDet, 0, 0,
+        0, 0, 1, 0,
+        (c * f - d * e) * invDet, (b * e - a * f) * invDet, 0, 1
+      ], true);
+    }
+    const inv = invertMatrix4x4(st.values);
+    return matrixFrom4x4(inv, Number.isNaN(inv[0]) ? false : false);
   }
   multiply(other) {
     if (other === undefined) return DOMMatrix.fromMatrix(this);
@@ -20216,8 +20365,17 @@ class DOMMatrixReadOnly {
   translate(tx = 0, ty = 0, tz = 0) {
     return this.multiply(matrixFrom4x4([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, Number(tx), Number(ty), Number(tz), 1], Number(tz) === 0));
   }
-  scale(scaleX = 1, scaleY = scaleX, scaleZ = 1) {
-    return this.multiply(matrixFrom4x4([Number(scaleX), 0, 0, 0, 0, Number(scaleY), 0, 0, 0, 0, Number(scaleZ), 0, 0, 0, 0, 1], Number(scaleZ) === 1));
+  scale(scaleX = 1, scaleY = scaleX, scaleZ = 1, originX = 0, originY = 0, originZ = 0) {
+    const sx = Number(scaleX), sy = Number(scaleY), sz = Number(scaleZ);
+    const ox = Number(originX), oy = Number(originY), oz = Number(originZ);
+    let r = this;
+    if (ox !== 0 || oy !== 0 || oz !== 0) r = r.translate(ox, oy, oz);
+    r = r.multiply(matrixFrom4x4([sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1], sz === 1));
+    if (ox !== 0 || oy !== 0 || oz !== 0) r = r.translate(-ox, -oy, -oz);
+    return r;
+  }
+  transformPoint(point) {
+    return DOMPointReadOnly.fromPoint(point).matrixTransform(this);
   }
   rotate(angle = 0) {
     return this.rotateAxisAngle(0, 0, 1, angle);
@@ -20309,13 +20467,29 @@ class DOMMatrix extends DOMMatrixReadOnly {
     matrixStates.set(this, { values: matrixState(result).values.slice(), is2D: result.is2D });
     return this;
   }
+  preMultiplySelf(other) {
+    let o = other;
+    if (o === undefined) return this;
+    if (!(o instanceof DOMMatrixReadOnly)) {
+      if (typeof o === "object" && o !== null) o = DOMMatrixReadOnly.fromMatrix(o);
+      else throw new TypeError("Matrix required");
+    }
+    const vals = multiplyMatrices(matrixState(o).values, matrixState(this).values);
+    matrixStates.set(this, { values: vals, is2D: this.is2D && o.is2D });
+    return this;
+  }
   translateSelf(tx = 0, ty = 0, tz = 0) {
     const result = this.translate(tx, ty, tz);
     matrixStates.set(this, { values: matrixState(result).values.slice(), is2D: result.is2D });
     return this;
   }
-  scaleSelf(scaleX = 1, scaleY = scaleX, scaleZ = 1) {
-    const result = this.scale(scaleX, scaleY, scaleZ);
+  scaleSelf(scaleX = 1, scaleY = scaleX, scaleZ = 1, originX = 0, originY = 0, originZ = 0) {
+    const result = this.scale(scaleX, scaleY, scaleZ, originX, originY, originZ);
+    matrixStates.set(this, { values: matrixState(result).values.slice(), is2D: result.is2D });
+    return this;
+  }
+  scale3dSelf(scale = 1, originX = 0, originY = 0, originZ = 0) {
+    const result = this.scale3d(scale, originX, originY, originZ);
     matrixStates.set(this, { values: matrixState(result).values.slice(), is2D: result.is2D });
     return this;
   }
@@ -20324,16 +20498,72 @@ class DOMMatrix extends DOMMatrixReadOnly {
     matrixStates.set(this, { values: matrixState(result).values.slice(), is2D: result.is2D });
     return this;
   }
+  rotateFromVectorSelf(x = 0, y = 0) {
+    const result = this.rotateFromVector(x, y);
+    matrixStates.set(this, { values: matrixState(result).values.slice(), is2D: result.is2D });
+    return this;
+  }
+  rotateAxisAngleSelf(x = 0, y = 0, z = 0, angle = 0) {
+    const result = this.rotateAxisAngle(x, y, z, angle);
+    matrixStates.set(this, { values: matrixState(result).values.slice(), is2D: result.is2D });
+    return this;
+  }
+  skewXSelf(angle = 0) {
+    const result = this.skewX(angle);
+    matrixStates.set(this, { values: matrixState(result).values.slice(), is2D: result.is2D });
+    return this;
+  }
+  skewYSelf(angle = 0) {
+    const result = this.skewY(angle);
+    matrixStates.set(this, { values: matrixState(result).values.slice(), is2D: result.is2D });
+    return this;
+  }
+  setMatrixValue(transformList) {
+    const parsed = matrixValues(String(transformList));
+    matrixStates.set(this, { values: parsed.values.slice(), is2D: parsed.is2D });
+    return this;
+  }
   invertSelf() {
-    const st = matrixState(this);
-    const inv = invertMatrix4x4(st.values);
-    if (Number.isNaN(inv[0])) {
-      st.is2D = false;
-    }
-    st.values = inv;
+    const inv = this.inverse();
+    const ist = matrixState(inv);
+    matrixStates.set(this, { values: ist.values.slice(), is2D: ist.is2D });
     return this;
   }
 }
+Object.defineProperty(DOMMatrixReadOnly.prototype, Symbol.toStringTag, { value: "DOMMatrixReadOnly", configurable: true });
+Object.defineProperty(DOMMatrix.prototype, Symbol.toStringTag, { value: "DOMMatrix", configurable: true });
+class DOMQuad {
+  constructor(p1 = {}, p2 = {}, p3 = {}, p4 = {}) {
+    this.p1 = DOMPoint.fromPoint(p1);
+    this.p2 = DOMPoint.fromPoint(p2);
+    this.p3 = DOMPoint.fromPoint(p3);
+    this.p4 = DOMPoint.fromPoint(p4);
+  }
+  static fromRect(other = {}) {
+    const r = DOMRectReadOnly.fromRect(other);
+    return new DOMQuad(
+      { x: r.x, y: r.y },
+      { x: r.x + r.width, y: r.y },
+      { x: r.x + r.width, y: r.y + r.height },
+      { x: r.x, y: r.y + r.height }
+    );
+  }
+  static fromQuad(other = {}) {
+    return new DOMQuad(other.p1, other.p2, other.p3, other.p4);
+  }
+  getBounds() {
+    const minX = Math.min(this.p1.x, this.p2.x, this.p3.x, this.p4.x);
+    const maxX = Math.max(this.p1.x, this.p2.x, this.p3.x, this.p4.x);
+    const minY = Math.min(this.p1.y, this.p2.y, this.p3.y, this.p4.y);
+    const maxY = Math.max(this.p1.y, this.p2.y, this.p3.y, this.p4.y);
+    return new DOMRect(minX, minY, maxX - minX, maxY - minY);
+  }
+  toJSON() {
+    return { p1: this.p1.toJSON(), p2: this.p2.toJSON(), p3: this.p3.toJSON(), p4: this.p4.toJSON() };
+  }
+}
+Object.defineProperty(DOMQuad.prototype, Symbol.toStringTag, { value: "DOMQuad", configurable: true });
+const WebKitCSSMatrix = DOMMatrix;
 const MATRIX_FIELDS = {
   a: [0, null],
   b: [1, null],
@@ -21442,7 +21672,9 @@ const CSS_TYPED_OM_GLOBALS = {
   CSSPerspective,
   CSSMatrixComponent,
   DOMMatrixReadOnly,
-  DOMMatrix
+  DOMMatrix,
+  DOMQuad,
+  WebKitCSSMatrix
 };
 
 
