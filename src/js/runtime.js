@@ -37120,7 +37120,7 @@
       "Array", "Object", "String", "Number", "Boolean", "Symbol",
       "Promise", "Function", "Date", "RegExp", "Map", "Set", "WeakMap", "WeakSet",
       "JSON", "Math", "Node", "Element", "Document", "DocumentFragment",
-      "Event", "MessageEvent", "CustomEvent", "MessageChannel", "MessagePort", "NodeList", "HTMLCollection",
+      "Event", "MessageEvent", "CustomEvent", "MessageChannel", "MessagePort", "BroadcastChannel", "NodeList", "HTMLCollection",
       "DOMParser", "Range", "StaticRange", "URL", "URLSearchParams",
       "Blob", "FormData", "Headers", "Request", "Response",
       "AbortController", "AbortSignal", "HTMLElement", "HTMLIFrameElement", "HTMLFrameElement", "HTMLFrameSetElement",
@@ -46099,6 +46099,7 @@
         if (reader) try { reader.releaseLock(); } catch (_) {}
         return Promise.reject(e);
       }
+      source._disturbed = true;
       let shuttingDown = false;
       let reading = false;
       let inFlightWrite = false;
@@ -48328,38 +48329,76 @@
     return { body: out, contentType: "multipart/form-data; boundary=" + boundary };
   }
 
+  function readBodyStreamToBytes(body, onSuccess, onError) {
+    let reader;
+    try {
+      reader = body.getReader();
+    } catch (e) {
+      onError(e);
+      return;
+    }
+    const chunks = [];
+    let totalLen = 0;
+    function finish() {
+      const out = new Uint8Array(totalLen);
+      let off = 0;
+      for (let i = 0; i < chunks.length; i++) {
+        out.set(chunks[i], off);
+        off += chunks[i].byteLength;
+      }
+      onSuccess(out);
+    }
+    if (typeof reader._readRequest === "function") {
+      function pumpReq() {
+        reader._readRequest(
+          function (v) {
+            if (!(v instanceof Uint8Array)) {
+              const err = new TypeError("Body stream chunk must be a Uint8Array");
+              try { reader.cancel(err); } catch (_) {}
+              onError(err);
+              return;
+            }
+            chunks.push(v);
+            totalLen += v.byteLength;
+            pumpReq();
+          },
+          finish,
+          onError
+        );
+      }
+      pumpReq();
+      return;
+    }
+    function pump() {
+      reader.read().then(function (step) {
+        if (step.done) {
+          finish();
+          return;
+        }
+        const v = step.value;
+        if (!(v instanceof Uint8Array)) {
+          const err = new TypeError("Body stream chunk must be a Uint8Array");
+          try { reader.cancel(err); } catch (_) {}
+          onError(err);
+          return;
+        }
+        chunks.push(v);
+        totalLen += v.byteLength;
+        pump();
+      }, onError);
+    }
+    pump();
+  }
+
   function readBodyAsUint8Array(body) {
     if (body === null || body === undefined) {
       return Promise.resolve(new Uint8Array(0));
     }
     if ((typeof ReadableStream === "function" && body instanceof ReadableStream) ||
         (body && typeof body === "object" && typeof body.getReader === "function" && typeof body.tee === "function")) {
-      const reader = body.getReader();
-      const chunks = [];
-      let totalLen = 0;
-      function pump() {
-        return reader.read().then(function (step) {
-          if (step.done) {
-            const out = new Uint8Array(totalLen);
-            let off = 0;
-            for (let i = 0; i < chunks.length; i++) {
-              out.set(chunks[i], off);
-              off += chunks[i].byteLength;
-            }
-            return out;
-          }
-          const v = step.value;
-          if (!(v instanceof Uint8Array)) {
-            const err = new TypeError("Body stream chunk must be a Uint8Array");
-            try { reader.cancel(err); } catch (_) {}
-            throw err;
-          }
-          chunks.push(v);
-          totalLen += v.byteLength;
-          return pump();
-        });
-      }
-      return pump();
+      return new Promise(function (resolve, reject) {
+        readBodyStreamToBytes(body, resolve, reject);
+      });
     }
     if (typeof Blob === "function" && body instanceof Blob) {
       if (typeof body.arrayBuffer === "function") {
@@ -48646,6 +48685,19 @@
   };
 
   Response.prototype.text = function () {
+    if (this._bodyUsed || (this._bodyStream && this._bodyStream._disturbed)) {
+      return Promise.reject(new TypeError("Failed to execute 'text' on 'Response': body stream already read"));
+    }
+    if (this._bodyStream) {
+      this._bodyUsed = true;
+      return new Promise((resolve, reject) => {
+        readBodyStreamToBytes(this._bodyStream, function (u8) {
+          let s = decodeUtf8Bytes(u8);
+          if (s.charCodeAt(0) === 0xFEFF) s = s.slice(1);
+          resolve(s);
+        }, reject);
+      });
+    }
     return this._consumeBytes().then(function (u8) {
       let s = decodeUtf8Bytes(u8);
       if (s.charCodeAt(0) === 0xFEFF) s = s.slice(1);
@@ -66433,6 +66485,16 @@
           memo.set(v, mx);
           return mx;
         }
+        if (typeof File === "function" && v instanceof File) {
+          const outFile = new File([v._bytes ? v._bytes.slice() : new Uint8Array(0)], v.name || "", { type: v.type || "", lastModified: v.lastModified });
+          memo.set(v, outFile);
+          return outFile;
+        }
+        if (typeof Blob === "function" && v instanceof Blob) {
+          const outBlob = new Blob([v._bytes ? v._bytes.slice() : new Uint8Array(0)], { type: v.type || "" });
+          memo.set(v, outBlob);
+          return outBlob;
+        }
         const out = {};
         memo.set(v, out);
         const keys = Object.keys(v);
@@ -66680,10 +66742,21 @@
 
     Object.defineProperty(BroadcastChannel.prototype, "onmessage", {
       get: function () {
-        return this._onmessage;
+        return this._onmessage || null;
       },
       set: function (handler) {
-        this._onmessage = typeof handler === "function" ? handler : null;
+        const fn = typeof handler === "function" ? handler : null;
+        if (fn && !this._onmessageWrapper) {
+          const ch = this;
+          this._onmessageWrapper = function (ev) {
+            if (typeof ch._onmessage === "function") ch._onmessage.call(ch, ev);
+          };
+          this.addEventListener("message", this._onmessageWrapper);
+        } else if (!fn && this._onmessageWrapper) {
+          this.removeEventListener("message", this._onmessageWrapper);
+          this._onmessageWrapper = null;
+        }
+        this._onmessage = fn;
       },
       configurable: true,
       enumerable: true,
@@ -66691,10 +66764,21 @@
 
     Object.defineProperty(BroadcastChannel.prototype, "onmessageerror", {
       get: function () {
-        return this._onmessageerror;
+        return this._onmessageerror || null;
       },
       set: function (handler) {
-        this._onmessageerror = typeof handler === "function" ? handler : null;
+        const fn = typeof handler === "function" ? handler : null;
+        if (fn && !this._onmessageerrorWrapper) {
+          const ch = this;
+          this._onmessageerrorWrapper = function (ev) {
+            if (typeof ch._onmessageerror === "function") ch._onmessageerror.call(ch, ev);
+          };
+          this.addEventListener("messageerror", this._onmessageerrorWrapper);
+        } else if (!fn && this._onmessageerrorWrapper) {
+          this.removeEventListener("messageerror", this._onmessageerrorWrapper);
+          this._onmessageerrorWrapper = null;
+        }
+        this._onmessageerror = fn;
       },
       configurable: true,
       enumerable: true,
@@ -66820,8 +66904,8 @@
     }
 
     function applyPageHeader(reqHeaders, rawName, rawVal, seenPageHeaders) {
-      const lk = String(rawName).toLowerCase();
-      const valStr = String(rawVal);
+      const lk = typeof validateHeaderName === "function" ? validateHeaderName(rawName) : String(rawName).toLowerCase();
+      const valStr = typeof normalizeHeaderValue === "function" ? normalizeHeaderValue(rawVal) : String(rawVal);
       if (isForbiddenRequestHeader(lk, valStr)) return;
       if (seenPageHeaders) {
         if (seenPageHeaders.has(lk) && Object.prototype.hasOwnProperty.call(reqHeaders, lk)) {
@@ -67169,6 +67253,7 @@
           }
         }
       } else {
+      try {
         if (typeof Request !== "undefined" && resource instanceof Request && resource.headers) {
           copyHeadersInto(reqHeaders, resource.headers);
           recordPageHeaderNames(resource.headers);
@@ -67178,6 +67263,9 @@
           copyHeadersInto(reqHeaders, init.headers);
           recordPageHeaderNames(init.headers);
         }
+      } catch (hdrErr) {
+        return Promise.reject(hdrErr);
+      }
       }
 
       function getCorsNonSafelistHeaders() {
@@ -84941,7 +85029,22 @@
         this._emit("readystatechange");
       };
       XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
-        this._reqHeaders[String(name).toLowerCase()] = String(value);
+        if (this.readyState !== 1) {
+          throw new DOMException("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.", "InvalidStateError");
+        }
+        const n = String(name);
+        if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(n)) {
+          throw new DOMException("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '" + n + "' is not a valid HTTP header field name.", "SyntaxError");
+        }
+        const v = String(value).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+        for (let i = 0; i < v.length; i++) {
+          const c = v.charCodeAt(i);
+          if (c === 0 || c === 10 || c === 13 || c > 255) {
+            throw new DOMException("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '" + v + "' is not a valid HTTP header field value.", "SyntaxError");
+          }
+        }
+        const lk = n.toLowerCase();
+        this._reqHeaders[lk] = Object.prototype.hasOwnProperty.call(this._reqHeaders, lk) ? (this._reqHeaders[lk] + ", " + v) : v;
       };
       XMLHttpRequest.prototype.getResponseHeader = function (name) {
         const k = String(name).toLowerCase();

@@ -2559,7 +2559,7 @@ function installHtmlClasses(global) {
     "Array", "Object", "String", "Number", "Boolean", "Symbol",
     "Promise", "Function", "Date", "RegExp", "Map", "Set", "WeakMap", "WeakSet",
     "JSON", "Math", "Node", "Element", "Document", "DocumentFragment",
-    "Event", "MessageEvent", "CustomEvent", "MessageChannel", "MessagePort", "NodeList", "HTMLCollection",
+    "Event", "MessageEvent", "CustomEvent", "MessageChannel", "MessagePort", "BroadcastChannel", "NodeList", "HTMLCollection",
     "DOMParser", "Range", "StaticRange", "URL", "URLSearchParams",
     "Blob", "FormData", "Headers", "Request", "Response",
     "AbortController", "AbortSignal", "HTMLElement", "HTMLIFrameElement", "HTMLFrameElement", "HTMLFrameSetElement",

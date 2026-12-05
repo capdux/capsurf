@@ -6084,3 +6084,7 @@
 ## [Phase 1254] dom/abort 7/7 (#127) + microtask-queuing 3/3 (#128) + message-channels 7/14 (+2/+5)
 - `src/eval/wpt_native_runner.cp`, `src/js/shim/{element/html-classes,window,events/event}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `2500ms` 定时器上限、`FrameAbortSignal` detach 检查、`queueMicrotask` `reportError`、`MessagePort` `onclose`/`userActivation`/`MessageChannel`。
 - `test/stats.md`: 晋升 `dom/abort/` (#127)、`microtask-queuing/` (#128) 至 §0.1，更新 `message-channels/` (**7/14, 15/25**)。
+
+## [Phase 1255] fetch/api/headers (+8 子测) + fetch/api/response (+5 子测)
+- `src/js/shim/{streams,file,window,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `pipeToImpl` `_disturbed`、`readBodyStreamToBytes` 经 `_readRequest`、`fetch`/`XHR` 头校验、`_structuredClone` `Blob`/`File`、`BroadcastChannel` 按序监听器与导出。
+- `test/stats.md`: 更新 `fetch/api/headers/` (**10/12, 224/286**)、`fetch/api/response/` (**23/28, 209/234**)。

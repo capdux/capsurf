@@ -9677,3 +9677,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-05 Phase 1254]** **`/dom/abort/` 7/7 全绿 (37/37, #127)** + **`/html/webappapis/microtask-queuing/` 3/3 全绿 (8/8, #128)** + `/webmessaging/message-channels/` **7/14 (+2/+5 至 15/25)**：
   - `src/eval/wpt_native_runner.cp` + `src/js/shim/{element/html-classes,window,events/event}.js` + `src/js/runtime{,_source.cp}`：定时器泵放宽至 `2500ms`、`FrameAbortSignal.timeout` 检查 `win.parent === null`、`queueMicrotask` 异常转交 `reportError`、`MessagePort` `onclose` 派发与 options/iterable 区分、`MessageEvent.userActivation`、`FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-05 Phase 1255]** `/fetch/api/headers/` **224/286 (+8 子测)** + `/fetch/api/response/` **209/234 (+5 子测)**：
+  - `src/js/shim/{streams,file,window,element/html-classes}.js` + `src/js/runtime{,_source.cp}`：`pipeToImpl` 置 `_disturbed = true`、`readBodyStreamToBytes` 经 `_readRequest` 直连 `Response.text()`、`applyPageHeader`/`fetchFn`/`XHR.setRequestHeader` 头校验、`_structuredClone` 补 `Blob`/`File`、`BroadcastChannel` 事件监听按序包装及 `FRAME_WINDOW_GLOBALS` 补 `BroadcastChannel`（`test_js_dom.cp` **9/9 PASS**）。

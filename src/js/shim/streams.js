@@ -527,6 +527,7 @@
       if (reader) try { reader.releaseLock(); } catch (_) {}
       return Promise.reject(e);
     }
+    source._disturbed = true;
     let shuttingDown = false;
     let reading = false;
     let inFlightWrite = false;

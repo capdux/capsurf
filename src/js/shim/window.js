@@ -4898,6 +4898,16 @@ function installWindow(global) {
         memo.set(v, mx);
         return mx;
       }
+      if (typeof File === "function" && v instanceof File) {
+        const outFile = new File([v._bytes ? v._bytes.slice() : new Uint8Array(0)], v.name || "", { type: v.type || "", lastModified: v.lastModified });
+        memo.set(v, outFile);
+        return outFile;
+      }
+      if (typeof Blob === "function" && v instanceof Blob) {
+        const outBlob = new Blob([v._bytes ? v._bytes.slice() : new Uint8Array(0)], { type: v.type || "" });
+        memo.set(v, outBlob);
+        return outBlob;
+      }
       const out = {};
       memo.set(v, out);
       const keys = Object.keys(v);
@@ -5145,10 +5155,21 @@ function installWindow(global) {
 
   Object.defineProperty(BroadcastChannel.prototype, "onmessage", {
     get: function () {
-      return this._onmessage;
+      return this._onmessage || null;
     },
     set: function (handler) {
-      this._onmessage = typeof handler === "function" ? handler : null;
+      const fn = typeof handler === "function" ? handler : null;
+      if (fn && !this._onmessageWrapper) {
+        const ch = this;
+        this._onmessageWrapper = function (ev) {
+          if (typeof ch._onmessage === "function") ch._onmessage.call(ch, ev);
+        };
+        this.addEventListener("message", this._onmessageWrapper);
+      } else if (!fn && this._onmessageWrapper) {
+        this.removeEventListener("message", this._onmessageWrapper);
+        this._onmessageWrapper = null;
+      }
+      this._onmessage = fn;
     },
     configurable: true,
     enumerable: true,
@@ -5156,10 +5177,21 @@ function installWindow(global) {
 
   Object.defineProperty(BroadcastChannel.prototype, "onmessageerror", {
     get: function () {
-      return this._onmessageerror;
+      return this._onmessageerror || null;
     },
     set: function (handler) {
-      this._onmessageerror = typeof handler === "function" ? handler : null;
+      const fn = typeof handler === "function" ? handler : null;
+      if (fn && !this._onmessageerrorWrapper) {
+        const ch = this;
+        this._onmessageerrorWrapper = function (ev) {
+          if (typeof ch._onmessageerror === "function") ch._onmessageerror.call(ch, ev);
+        };
+        this.addEventListener("messageerror", this._onmessageerrorWrapper);
+      } else if (!fn && this._onmessageerrorWrapper) {
+        this.removeEventListener("messageerror", this._onmessageerrorWrapper);
+        this._onmessageerrorWrapper = null;
+      }
+      this._onmessageerror = fn;
     },
     configurable: true,
     enumerable: true,
@@ -5285,8 +5317,8 @@ function installWindow(global) {
   }
 
   function applyPageHeader(reqHeaders, rawName, rawVal, seenPageHeaders) {
-    const lk = String(rawName).toLowerCase();
-    const valStr = String(rawVal);
+    const lk = typeof validateHeaderName === "function" ? validateHeaderName(rawName) : String(rawName).toLowerCase();
+    const valStr = typeof normalizeHeaderValue === "function" ? normalizeHeaderValue(rawVal) : String(rawVal);
     if (isForbiddenRequestHeader(lk, valStr)) return;
     if (seenPageHeaders) {
       if (seenPageHeaders.has(lk) && Object.prototype.hasOwnProperty.call(reqHeaders, lk)) {
@@ -5634,6 +5666,7 @@ function installWindow(global) {
         }
       }
     } else {
+    try {
       if (typeof Request !== "undefined" && resource instanceof Request && resource.headers) {
         copyHeadersInto(reqHeaders, resource.headers);
         recordPageHeaderNames(resource.headers);
@@ -5643,6 +5676,9 @@ function installWindow(global) {
         copyHeadersInto(reqHeaders, init.headers);
         recordPageHeaderNames(init.headers);
       }
+    } catch (hdrErr) {
+      return Promise.reject(hdrErr);
+    }
     }
 
     function getCorsNonSafelistHeaders() {
@@ -23406,7 +23442,22 @@ const CSS_TYPED_OM_GLOBALS = {
       this._emit("readystatechange");
     };
     XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
-      this._reqHeaders[String(name).toLowerCase()] = String(value);
+      if (this.readyState !== 1) {
+        throw new DOMException("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.", "InvalidStateError");
+      }
+      const n = String(name);
+      if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(n)) {
+        throw new DOMException("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '" + n + "' is not a valid HTTP header field name.", "SyntaxError");
+      }
+      const v = String(value).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+      for (let i = 0; i < v.length; i++) {
+        const c = v.charCodeAt(i);
+        if (c === 0 || c === 10 || c === 13 || c > 255) {
+          throw new DOMException("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '" + v + "' is not a valid HTTP header field value.", "SyntaxError");
+        }
+      }
+      const lk = n.toLowerCase();
+      this._reqHeaders[lk] = Object.prototype.hasOwnProperty.call(this._reqHeaders, lk) ? (this._reqHeaders[lk] + ", " + v) : v;
     };
     XMLHttpRequest.prototype.getResponseHeader = function (name) {
       const k = String(name).toLowerCase();

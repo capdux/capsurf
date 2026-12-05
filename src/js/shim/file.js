@@ -1022,38 +1022,76 @@ function serializeFormDataBody(fd) {
   return { body: out, contentType: "multipart/form-data; boundary=" + boundary };
 }
 
+function readBodyStreamToBytes(body, onSuccess, onError) {
+  let reader;
+  try {
+    reader = body.getReader();
+  } catch (e) {
+    onError(e);
+    return;
+  }
+  const chunks = [];
+  let totalLen = 0;
+  function finish() {
+    const out = new Uint8Array(totalLen);
+    let off = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      out.set(chunks[i], off);
+      off += chunks[i].byteLength;
+    }
+    onSuccess(out);
+  }
+  if (typeof reader._readRequest === "function") {
+    function pumpReq() {
+      reader._readRequest(
+        function (v) {
+          if (!(v instanceof Uint8Array)) {
+            const err = new TypeError("Body stream chunk must be a Uint8Array");
+            try { reader.cancel(err); } catch (_) {}
+            onError(err);
+            return;
+          }
+          chunks.push(v);
+          totalLen += v.byteLength;
+          pumpReq();
+        },
+        finish,
+        onError
+      );
+    }
+    pumpReq();
+    return;
+  }
+  function pump() {
+    reader.read().then(function (step) {
+      if (step.done) {
+        finish();
+        return;
+      }
+      const v = step.value;
+      if (!(v instanceof Uint8Array)) {
+        const err = new TypeError("Body stream chunk must be a Uint8Array");
+        try { reader.cancel(err); } catch (_) {}
+        onError(err);
+        return;
+      }
+      chunks.push(v);
+      totalLen += v.byteLength;
+      pump();
+    }, onError);
+  }
+  pump();
+}
+
 function readBodyAsUint8Array(body) {
   if (body === null || body === undefined) {
     return Promise.resolve(new Uint8Array(0));
   }
   if ((typeof ReadableStream === "function" && body instanceof ReadableStream) ||
       (body && typeof body === "object" && typeof body.getReader === "function" && typeof body.tee === "function")) {
-    const reader = body.getReader();
-    const chunks = [];
-    let totalLen = 0;
-    function pump() {
-      return reader.read().then(function (step) {
-        if (step.done) {
-          const out = new Uint8Array(totalLen);
-          let off = 0;
-          for (let i = 0; i < chunks.length; i++) {
-            out.set(chunks[i], off);
-            off += chunks[i].byteLength;
-          }
-          return out;
-        }
-        const v = step.value;
-        if (!(v instanceof Uint8Array)) {
-          const err = new TypeError("Body stream chunk must be a Uint8Array");
-          try { reader.cancel(err); } catch (_) {}
-          throw err;
-        }
-        chunks.push(v);
-        totalLen += v.byteLength;
-        return pump();
-      });
-    }
-    return pump();
+    return new Promise(function (resolve, reject) {
+      readBodyStreamToBytes(body, resolve, reject);
+    });
   }
   if (typeof Blob === "function" && body instanceof Blob) {
     if (typeof body.arrayBuffer === "function") {
@@ -1340,6 +1378,19 @@ Response.prototype.bytes = function () {
 };
 
 Response.prototype.text = function () {
+  if (this._bodyUsed || (this._bodyStream && this._bodyStream._disturbed)) {
+    return Promise.reject(new TypeError("Failed to execute 'text' on 'Response': body stream already read"));
+  }
+  if (this._bodyStream) {
+    this._bodyUsed = true;
+    return new Promise((resolve, reject) => {
+      readBodyStreamToBytes(this._bodyStream, function (u8) {
+        let s = decodeUtf8Bytes(u8);
+        if (s.charCodeAt(0) === 0xFEFF) s = s.slice(1);
+        resolve(s);
+      }, reject);
+    });
+  }
   return this._consumeBytes().then(function (u8) {
     let s = decodeUtf8Bytes(u8);
     if (s.charCodeAt(0) === 0xFEFF) s = s.slice(1);
