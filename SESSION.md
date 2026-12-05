@@ -9605,3 +9605,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1235]** `/streams/transform-streams/` **5/11 (+1/+11 至 113/133)** + `/fetch/api/response/` **23/28 (+1/+1 至 204/234)** + `/streams/writable-streams/` **185/191 (+1)** + 2 个新池摸底：
   - `src/js/shim/{streams,file}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`WritableStream` 仅 `_abortInternal` 触发 `signal`、`TransformStream` `enqueue` 传染 `writable`/背压检查/`cancel`/`abort` 去重、`serializeFormDataBody` 空串与 `Response.body` 同步入队（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`d300ca35`）：`/WebCryptoAPI/generateKey/`（38 全量）**0/38 (1,242/9,087)**、`/fetch/http-cache/`（12 全量）**0/12 (0/136)**。
+
+- **[2026-12-05 Phase 1236]** `/streams/transform-streams/` **7/11 (+2/+10 至 123/133)** + `/streams/piping/` **4/13 (+1/+68 至 161/229)** + `/streams/writable-streams/` **13/15 (180/191)** + 2 个新池摸底：
+  - `src/js/shim/streams.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`TransformStream` `startPromise`/`Reflect.apply`/`flush`/`backpressure` 同步与状态守卫、`pipeTo`/`pipeThrough` 状态机与 `signal` 校验、`WritableStream` `_abortInternal` 与 `closePromise` `erroring` 守卫（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`8e2e731a`）：`/WebCryptoAPI/derive_bits_keys/`（19 全量）**0/19 (274/12,496)**、`/WebCryptoAPI/sign_verify/`（9 全量）**0/9 (295/813)**。

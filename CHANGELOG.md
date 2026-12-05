@@ -6008,3 +6008,7 @@
 ## [Phase 1235] transform-streams 5/11 (+1/+11) + fetch/api/response 23/28 (+1/+1) + 2 新池摸底
 - `src/js/shim/{streams,file}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `WritableStream` 仅 `abort()` 触发 `signal`、`TransformStream` `enqueue` 传染/背压/去重、`serializeFormDataBody` 空串与 `Response.body` 同步入队。
 - `test/stats.md`: 更新 `transform-streams/` (**5/11, 113/133**)、`writable-streams/` (**14/15, 185/191**)、`fetch/api/response/` (**23/28, 204/234**)，登记 `WebCryptoAPI/generateKey/` (**0/38**)、`fetch/http-cache/` (**0/12**)。
+
+## [Phase 1236] transform-streams 7/11 (+2/+10) + piping 4/13 (+1/+68) + 2 新池摸底
+- `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `TransformStream` `startPromise`/`Reflect.apply`/`flush`/`backpressure` 修复、`pipeTo`/`pipeThrough` 状态机与 `signal` 校验、`WritableStream` `closePromise` `erroring` 守卫。
+- `test/stats.md`: 更新 `transform-streams/` (**7/11, 123/133**)、`piping/` (**4/13, 161/229**)、`writable-streams/` (**13/15, 180/191**)，登记 `WebCryptoAPI/derive_bits_keys/` (**0/19**)、`WebCryptoAPI/sign_verify/` (**0/9**)。

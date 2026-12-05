@@ -271,9 +271,9 @@
 | `/encoding/streams/` (14 全量) | **10/14 (103/112, 71.4%)** | Phase 1227 延迟 `setTimeout(0)` 至 8 跳微任务后排干（`backpressure.any.html` 通过）及 `SJIS_MAP` 补齐 `0x9085`（**+1/+3**）；余 `ISO-2022-JP`、`SharedArrayBuffer` 与跨 realm |
 | `/fetch/api/headers/` (12 全量) | **10/12 (216/286, 83.3%)** | Phase 1229 补齐 `GLOBAL.{isWindow,isWorker}`、`Headers` 构造顺序及 `HeadersIteratorPrototype`（**+2/+13**）；仅余 `header-values*` `%00`/`.py` |
 | `/streams/readable-streams/` (18 全量) | **10/18 (262/347, 55.6%)** | Phase 1229 修复 `strategy` 求值顺序、同步 `pull` 与 `tee` 延迟报错（`constructor`/`bad-underlying-sources` 通过，**+2/+6**） |
-| `/streams/piping/` (13 全量) | **3/13 (93/229, 23.1%)** | Phase 1226 摸底；`pipeTo`/`pipeThrough` 错误与关闭传播、`signal` 校验及 `flow-control` |
-| `/streams/transform-streams/` (11 全量) | **5/11 (113/133, 45.5%)** | Phase 1235 修复 `enqueue` 抛错传染 `writable`、背压后流状态检查与 `cancel`/`abort` 去重（`strategies` 通过，**+1/+11**） |
-| `/streams/writable-streams/` (15 全量) | **14/15 (185/191, 93.3%)** | Phase 1235 仅余 `aborting.any.html` 中 `"errored"` 状态 `abort()` 应返回 `Promise.resolve(undefined)`（**+1 子测**） |
+| `/streams/piping/` (13 全量) | **4/13 (161/229, 30.8%)** | Phase 1236 重写 `pipeTo`/`pipeThrough` 状态机、`signal` 中断、options 校验与关闭/错误传播（**+1/+68**）；余 `flow-control`/abort 细节 |
+| `/streams/transform-streams/` (11 全量) | **7/11 (123/133, 63.6%)** | Phase 1236 修复 `startPromise` 返回 `start` 同步 `transform`/`flush`、`Reflect.apply`、`flush` erroring 与背压 cancel（**+2/+10**） |
+| `/streams/writable-streams/` (15 全量) | **13/15 (180/191, 86.7%)** | Phase 1236 改回 `_abortInternal` `"errored"` 返回 `resolve(undefined)` 并加 `closePromise` `erroring` 守卫；余 `close.any.html` (22/26) 与 `aborting.any.html` |
 | `/selection/shadow-dom/` (19 全量) | **9/19 (14/58, 47.4%)** | Phase 1227 摸底；`Selection.prototype.getComposedRanges` 未实现(7)、`host` 未定义(2) 与 `attachShadow()` 0 参 |
 | `/streams/readable-byte-streams/` (10 全量) | **0/10 (67/233, 0.0%)** | Phase 1227 摸底；`ReadableByteStreamController`/`byobRequest` 未实现、BYOB `getReader` 与缓冲转移 |
 | `/fetch/api/request/` (25 全量) | **7/25 (257/432, 28.0%)** | Phase 1228 摸底；`.py` 缓存测试(7)、`bytes()`/`keepalive`/`destination`、`bodyUsed` 与 `RequestInit` 校验 |
@@ -291,6 +291,8 @@
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
 | `/WebCryptoAPI/generateKey/` (38 全量) | **0/38 (1,242/9,087, 0.0%)** | Phase 1235 摸底；坏 `usages`/参数未拒、`usages` 未去重、`algorithm.hash` 缺失与大小写 |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
+| `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **0/19 (274/12,496, 0.0%)** | Phase 1236 摸底；`pbkdf2` usage/参数校验、`hkdf`/`ecdh` P-521 与 `cfrg`/`argon2` 不匹配 |
+| `/WebCryptoAPI/sign_verify/` (9 全量) | **0/9 (295/813, 0.0%)** | Phase 1236 摸底；detached `ArrayBuffer` `verify()`/`sign()` 未拒与 `eddsa_small_order_points` 误返回 `true` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
