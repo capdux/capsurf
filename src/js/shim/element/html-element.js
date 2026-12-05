@@ -94,7 +94,7 @@ function createDatasetProxy(element) {
       if (typeof prop !== "string") return true;
       if (/-[a-z]/.test(prop)) return true;
       const kebab = "data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-      remNS(kebab);
+      if (hasNS(kebab)) remNS(kebab);
       return true;
     },
     has: function (_t, prop) {

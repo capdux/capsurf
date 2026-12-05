@@ -5948,3 +5948,7 @@
 ## [Phase 1220] domxpath (#96) & animation-frames (#97) 100% + 3 新池摸底
 - `src/js/shim/{collections,element/element}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `NamedNodeMap`/`_syncAttrs` ASCII 小写、`async_test` 800ms 定时器泵与 `test_driver_internal.send_keys`。
 - `test/stats.md`: 晋级 `/domxpath/` (**28/28, 117/117, #96**) 与 `/html/webappapis/animation-frames/` (**8/8, 8/8, #97**) 至 §0.1 全绿，登记 `custom-elements/` (**13/17**)、`performance-timeline/` (**4/21**)、`hr-time/` (**3/14**)。
+
+## [Phase 1221] the-button-element (#98) 100% + custom-elements 16/17 (+3/+14) + 3 新池摸底
+- `src/eval/wpt_native_runner.cp`, `src/js/shim/{index,element/element,element/html-element}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `test_driver_internal` 防覆写、`removeAttribute`/`dataset`/`classList` 反应回调与 `cloneNode` 自定义元素升级。
+- `test/stats.md`: 晋级 `/html/semantics/forms/the-button-element/` (**16/16, 35/35, #98**) 至 §0.1 全绿，更新 `custom-elements/` (**16/17, 147/148**)，登记 `cors/` (**0/21**)、`import-maps/` (**0/17**)、`console/` (**5/13**)。

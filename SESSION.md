@@ -9546,3 +9546,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1220]** `/domxpath/` **28/28 (117/117, 100%, 第 96 个全绿目录)** + `/html/webappapis/animation-frames/` **8/8 (8/8, 100%, 第 97 个全绿目录)** + 3 个新池摸底：
   - `src/js/shim/{collections,element/element}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`NamedNodeMap`/`_syncAttrs` HTML 属性键全面 ASCII 小写（`text-html-attributes.html` 通过）、`wpt_native_runner` `async_test` 定时器泵放宽至 800ms（`spurious-frame-callbacks-optimization.html` 通过）及 `test_driver_internal.send_keys` 桩（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`edf663eb`）：`/custom-elements/`（17 全量）**13/17 (133/148)**、`/performance-timeline/`（21 全量）**4/21 (15/43)**、`/hr-time/`（14 全量）**3/14 (9/21)**。
+
+- **[2026-12-05 Phase 1221]** `/html/semantics/forms/the-button-element/` **16/16 (35/35, 100%, 第 98 个全绿目录)** + `/custom-elements/` **16/17 (+3 文件 / +14 子测至 147/148)** + 3 个新池摸底：
+  - `src/eval/wpt_native_runner.cp` + `src/js/shim/{index,element/element,element/html-element}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`test_driver_internal` 属性访问器防 `testdriver.js` 覆写（`button-activate-keyup-prevented.html` 通过）、`removeAttribute`/`removeAttributeNS`/`dataset`/`classList` 自定义元素反应回调精度与 `cloneNode` 自定义元素递归升级（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`ea4a444a`）：`/cors/`（21 全量）**0/21 (1/239)**、`/import-maps/`（17 全量）**0/17 (0/26)**、`/console/`（13 全量）**5/13 (20/29)**。

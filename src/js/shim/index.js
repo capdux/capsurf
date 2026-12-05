@@ -606,7 +606,23 @@ function installShim(global) {
         }
         const cloned = origElCloneNode.call(this, Boolean(deep));
         if (!cloned) return cloned;
-        return copyCloneFormState(this, upgradeElement(cloned), Boolean(deep));
+        const upgraded = upgradeElement(cloned);
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getCustomElementDefinition === "function" && typeof globalThis.upgradeCustomElement === "function") {
+          const upgradeTree = function (node) {
+            if (!node || node.nodeType !== 1) return;
+            const localName = (node.localName || node.tagName || "").toLowerCase();
+            const isAttr = node.getAttribute ? node.getAttribute("is") : null;
+            const def = globalThis.__capsurf_getCustomElementDefinition(localName, isAttr);
+            if (def && def.constructor && !def.constructor.prototype.isPrototypeOf(node)) {
+              globalThis.upgradeCustomElement(node, def.constructor, { tagName: def.name, fireConnectedCallback: false });
+            }
+            if (deep && node.children) {
+              for (let ci = 0; ci < node.children.length; ci++) upgradeTree(node.children[ci]);
+            }
+          };
+          upgradeTree(upgraded);
+        }
+        return copyCloneFormState(this, upgraded, Boolean(deep));
       }, "cloneNode");
     }
 

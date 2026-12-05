@@ -1051,41 +1051,53 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      frameEl._capsurfWptDoc = fdoc;\n" ++
     "      return fdoc;\n" ++
     "    }\n" ++
-    "    if (!root.test_driver_internal || typeof root.test_driver_internal !== 'object') {\n" ++
-    "      root.test_driver_internal = {};\n" ++
-    "    }\n" ++
-    "    if (typeof root.test_driver_internal.send_keys !== 'function') {\n" ++
-    "      root.test_driver_internal.send_keys = function(element, keys) {\n" ++
-    "        try {\n" ++
-    "          if (element && typeof element.focus === 'function') element.focus();\n" ++
-    "          var s = String(keys == null ? '' : keys);\n" ++
-    "          var KE = typeof root.KeyboardEvent === 'function' ? root.KeyboardEvent : (typeof KeyboardEvent === 'function' ? KeyboardEvent : root.Event);\n" ++
-    "          var disp = typeof root.__capsurf_dispatchTrustedEvent === 'function' ? root.__capsurf_dispatchTrustedEvent : function(t, ev) { return t.dispatchEvent(ev); };\n" ++
-    "          for (var i = 0; i < s.length; i++) {\n" ++
-    "            var ch = s.charAt(i);\n" ++
-    "            var kd = new KE('keydown', { key: ch, bubbles: true, cancelable: true, view: root });\n" ++
-    "            disp(element, kd);\n" ++
-    "            if (!kd.defaultPrevented) {\n" ++
-    "              var kp = new KE('keypress', { key: ch, bubbles: true, cancelable: true, view: root });\n" ++
-    "              disp(element, kp);\n" ++
-    "            }\n" ++
-    "            if (element && element.tagName === 'BUTTON' && (ch === ' ' || ch === '\\r' || ch === '\\n')) {\n" ++
-    "              element._capsurfBtnKeyPending = !kd.defaultPrevented;\n" ++
-    "            }\n" ++
-    "            var ku = new KE('keyup', { key: ch, bubbles: true, cancelable: true, view: root });\n" ++
-    "            disp(element, ku);\n" ++
-    "            if (element && element.tagName === 'BUTTON' && (ch === ' ' || ch === '\\r' || ch === '\\n')) {\n" ++
-    "              var shouldClick = element._capsurfBtnKeyPending && !ku.defaultPrevented && !element.disabled;\n" ++
-    "              element._capsurfBtnKeyPending = false;\n" ++
-    "              if (shouldClick && typeof element.click === 'function') element.click();\n" ++
-    "            }\n" ++
+    "    root.__capsurf_test_driver_send_keys = function(element, keys) {\n" ++
+    "      try {\n" ++
+    "        if (element && typeof element.focus === 'function') element.focus();\n" ++
+    "        var s = String(keys == null ? '' : keys);\n" ++
+    "        var KE = typeof root.KeyboardEvent === 'function' ? root.KeyboardEvent : (typeof KeyboardEvent === 'function' ? KeyboardEvent : root.Event);\n" ++
+    "        var disp = typeof root.__capsurf_dispatchTrustedEvent === 'function' ? root.__capsurf_dispatchTrustedEvent : function(t, ev) { return t.dispatchEvent(ev); };\n" ++
+    "        for (var i = 0; i < s.length; i++) {\n" ++
+    "          var ch = s.charAt(i);\n" ++
+    "          var kd = new KE('keydown', { key: ch, bubbles: true, cancelable: true, view: root });\n" ++
+    "          disp(element, kd);\n" ++
+    "          if (!kd.defaultPrevented) {\n" ++
+    "            var kp = new KE('keypress', { key: ch, bubbles: true, cancelable: true, view: root });\n" ++
+    "            disp(element, kp);\n" ++
     "          }\n" ++
-    "          return Promise.resolve();\n" ++
-    "        } catch (errSend) {\n" ++
-    "          return Promise.reject(errSend);\n" ++
+    "          if (element && element.tagName === 'BUTTON' && (ch === ' ' || ch === '\\r' || ch === '\\n')) {\n" ++
+    "            element._capsurfBtnKeyPending = !kd.defaultPrevented;\n" ++
+    "          }\n" ++
+    "          var ku = new KE('keyup', { key: ch, bubbles: true, cancelable: true, view: root });\n" ++
+    "          disp(element, ku);\n" ++
+    "          if (element && element.tagName === 'BUTTON' && (ch === ' ' || ch === '\\r' || ch === '\\n')) {\n" ++
+    "            var shouldClick = element._capsurfBtnKeyPending && !ku.defaultPrevented && !element.disabled;\n" ++
+    "            element._capsurfBtnKeyPending = false;\n" ++
+    "            if (shouldClick && typeof element.click === 'function') element.click();\n" ++
+    "          }\n" ++
     "        }\n" ++
-    "      };\n" ++
-    "    }\n" ++
+    "        return Promise.resolve();\n" ++
+    "      } catch (errSend) {\n" ++
+    "        return Promise.reject(errSend);\n" ++
+    "      }\n" ++
+    "    };\n" ++
+    "    var _tdInternal = (root.test_driver_internal && typeof root.test_driver_internal === 'object') ? root.test_driver_internal : {};\n" ++
+    "    _tdInternal.in_automation = true;\n" ++
+    "    _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
+    "    try {\n" ++
+    "      Object.defineProperty(root, 'test_driver_internal', {\n" ++
+    "        configurable: true,\n" ++
+    "        enumerable: true,\n" ++
+    "        get: function() { return _tdInternal; },\n" ++
+    "        set: function(v) {\n" ++
+    "          if (v && typeof v === 'object') {\n" ++
+    "            _tdInternal = v;\n" ++
+    "            _tdInternal.in_automation = true;\n" ++
+    "            _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      });\n" ++
+    "    } catch (_eTd) { root.test_driver_internal = _tdInternal; }\n" ++
     "    function augmentFrameWindow(win, frameEl, fallbackDoc) {\n" ++
     "      if (!win || typeof win !== 'object') return win;\n" ++
     "      var fdoc = win.document || fallbackDoc || ensureFrameDoc(frameEl);\n" ++

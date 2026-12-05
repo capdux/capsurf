@@ -106,6 +106,7 @@
 | `/dom/nodes/Document-contentType/` | **15/15 (15/15)** | Phase 1218 |
 | `/domxpath/` | **28/28 (117/117)** | Phase 1220 |
 | `/html/webappapis/animation-frames/` | **8/8 (8/8)** | Phase 1220 |
+| `/html/semantics/forms/the-button-element/` | **16/16 (35/35)** | Phase 1221 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -232,7 +233,6 @@
 | `/html/browsers/` (35 全量) | **24/35 (35/53, 68.6%)** | Phase 1210 修复 `popstate` `PopStateEvent`/`_isTrusted`、`window.length` 与 `contentWindow` getter（+1/+7）；余 `<object>`/`window.open` 子上下文 |
 | `/css/CSS2/abspos/` (10 全量) | **8/10 (8/10, 80.0%)** | Phase 1209 摸底；`static-inside-float-inside-inline` 与 `static-inside-table-cell` reftest |
 | `/html/webappapis/timers/` (10 全量) | **6/10 (5/10, 60.0%)** | Phase 1209 摸底；定时器嵌套/清除异步回调超时 |
-| `/html/semantics/forms/the-button-element/` (16 全量) | **15/16 (34/35, 93.8%)** | Phase 1210 摸底；仅余 `button-activate-keyup-prevented.html` |
 | `/html/semantics/forms/the-textarea-element/` (17 全量) | **15/17 (18/20, 88.2%)** | Phase 1210 摸底；仅余 `selection-after-whitespace-change` 与 `textarea-newline-bidi` |
 | `/html/semantics/forms/constraints/` (12 全量) | **11/12 (534/541, 91.7%)** | Phase 1212 恢复 `compilePatternRegex` `"u"` 回退（`checkValidity`/`reportValidity` 全绿，+1）；仅余 `patternMismatch` `v` 标志无效正则 |
 | `/html/semantics/forms/the-select-element/` (54 全量) | **45/54 (60/69, 83.3%)** | Phase 1212 补齐 `HTMLSelectElement` 索引代理与 `computeSelectedIndex` 重置（+3/+6，JS 测试全绿）；仅余 9 项 reftest |
@@ -254,9 +254,12 @@
 | `/url/` (34 全量) | **14/34 (4,471/8,604, 41.2%)** | Phase 1219 摸底；特殊协议相对解析/`origin`/设协议限制、`<a>.username`、IDNA 与 `URLSearchParams` |
 | `/user-timing/` (36 全量) | **17/36 (452/541, 47.2%)** | Phase 1219 摸底；`PerformanceMark`/`PerformanceMeasure` L3 参数与异常、`detail` 结构化克隆及 `PerformanceObserver` `buffered` |
 | `/compression/` (19 全量) | **0/19 (2/319, 0.0%)** | Phase 1219 摸底；`CompressionStream`/`DecompressionStream` 未定义及 `WebIDL2` |
-| `/custom-elements/` (17 全量) | **13/17 (133/148, 76.5%)** | Phase 1220 摸底；余 `append-children-to-new-parent-cycle`、`reaction-timing` (`cloneNode`)、`DOMStringMap` 删键与 `DOMTokenList.add` |
+| `/custom-elements/` (17 全量) | **16/17 (147/148, 94.1%)** | Phase 1221 修复 `removeAttribute`/`dataset`/`classList` 反应回调与 `cloneNode` 升级（**+3/+14**）；仅余 `append-children-to-new-parent-cycle` |
 | `/performance-timeline/` (21 全量) | **4/21 (15/43, 19.0%)** | Phase 1220 摸底；`PerformanceObserver` 回调/`takeRecords`/`observe`、`resource` 条目与 `WebIDL2` |
 | `/hr-time/` (14 全量) | **3/14 (9/21, 21.4%)** | Phase 1220 摸底；`crossOriginIsolated`、异步计时/`timeOrigin` 与 `WebIDL2` |
+| `/cors/` (21 全量) | **0/21 (1/239, 0.0%)** | Phase 1221 摸底；`cors/support.js` 未替换 WPT 模板宏及预检/暴露头 |
+| `/import-maps/` (17 全量) | **0/17 (0/26, 0.0%)** | Phase 1221 摸底；`importmap` 未初始化及 `?pipe=sub` `{{GET[name]}}` 宏 |
+| `/console/` (13 全量) | **5/13 (20/29, 38.5%)** | Phase 1221 摸底；WebDriver BiDi、`console` 命名空间描述符、`large-array` OOM 与 `WebIDL2` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

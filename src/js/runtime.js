@@ -30457,8 +30457,8 @@
               return (self.getAttribute && self.getAttribute("class")) || "";
             },
             function (val) {
-              if (self.className && typeof self.className === "object" && "baseVal" in self.className) {
-                if (self.setAttribute) self.setAttribute("class", String(val));
+              if (self.setAttribute) {
+                self.setAttribute("class", String(val));
               } else {
                 self.className = val;
               }
@@ -30924,14 +30924,16 @@
       if (this._attributesMap) {
         this._attributesMap._sync();
       }
-      if (typeof notifyMutation === "function") {
-        const rec = new MutationRecord("attributes", this);
-        rec.attributeName = name;
-        rec.oldValue = oldVal;
-        notifyMutation(rec);
-      }
-      if (typeof notifyCustomElementAttributeChanged === "function") {
-        notifyCustomElementAttributeChanged(this, key, oldVal, null, null);
+      if (oldVal !== null) {
+        if (typeof notifyMutation === "function") {
+          const rec = new MutationRecord("attributes", this);
+          rec.attributeName = name;
+          rec.oldValue = oldVal;
+          notifyMutation(rec);
+        }
+        if (typeof notifyCustomElementAttributeChanged === "function") {
+          notifyCustomElementAttributeChanged(this, key, oldVal, null, null);
+        }
       }
       if ((key === "id" || key === "name") && this.isConnected && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncNamedGlobals === "function") {
         globalThis.__capsurf_syncNamedGlobals();
@@ -31262,15 +31264,17 @@
       if (this._attributesMap) {
         this._attributesMap._sync();
       }
-      if (typeof notifyMutation === "function") {
-        const rec = new MutationRecord("attributes", this);
-        rec.attributeName = removedName;
-        rec.attributeNamespace = ns;
-        rec.oldValue = oldVal;
-        notifyMutation(rec);
-      }
-      if (typeof notifyCustomElementAttributeChanged === "function") {
-        notifyCustomElementAttributeChanged(this, loc, oldVal, null, ns);
+      if (removed) {
+        if (typeof notifyMutation === "function") {
+          const rec = new MutationRecord("attributes", this);
+          rec.attributeName = removedName;
+          rec.attributeNamespace = ns;
+          rec.oldValue = oldVal;
+          notifyMutation(rec);
+        }
+        if (typeof notifyCustomElementAttributeChanged === "function") {
+          notifyCustomElementAttributeChanged(this, loc, oldVal, null, ns);
+        }
       }
     };
     markNative(proto.removeAttributeNS, "removeAttributeNS");
@@ -34103,7 +34107,7 @@
         if (typeof prop !== "string") return true;
         if (/-[a-z]/.test(prop)) return true;
         const kebab = "data-" + prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-        remNS(kebab);
+        if (hasNS(kebab)) remNS(kebab);
         return true;
       },
       has: function (_t, prop) {
@@ -89887,7 +89891,23 @@
           }
           const cloned = origElCloneNode.call(this, Boolean(deep));
           if (!cloned) return cloned;
-          return copyCloneFormState(this, upgradeElement(cloned), Boolean(deep));
+          const upgraded = upgradeElement(cloned);
+          if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_getCustomElementDefinition === "function" && typeof globalThis.upgradeCustomElement === "function") {
+            const upgradeTree = function (node) {
+              if (!node || node.nodeType !== 1) return;
+              const localName = (node.localName || node.tagName || "").toLowerCase();
+              const isAttr = node.getAttribute ? node.getAttribute("is") : null;
+              const def = globalThis.__capsurf_getCustomElementDefinition(localName, isAttr);
+              if (def && def.constructor && !def.constructor.prototype.isPrototypeOf(node)) {
+                globalThis.upgradeCustomElement(node, def.constructor, { tagName: def.name, fireConnectedCallback: false });
+              }
+              if (deep && node.children) {
+                for (let ci = 0; ci < node.children.length; ci++) upgradeTree(node.children[ci]);
+              }
+            };
+            upgradeTree(upgraded);
+          }
+          return copyCloneFormState(this, upgraded, Boolean(deep));
         }, "cloneNode");
       }
 

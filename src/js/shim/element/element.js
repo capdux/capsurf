@@ -1503,8 +1503,8 @@ function installElementExtensions(proto) {
             return (self.getAttribute && self.getAttribute("class")) || "";
           },
           function (val) {
-            if (self.className && typeof self.className === "object" && "baseVal" in self.className) {
-              if (self.setAttribute) self.setAttribute("class", String(val));
+            if (self.setAttribute) {
+              self.setAttribute("class", String(val));
             } else {
               self.className = val;
             }
@@ -1970,14 +1970,16 @@ function installElementExtensions(proto) {
     if (this._attributesMap) {
       this._attributesMap._sync();
     }
-    if (typeof notifyMutation === "function") {
-      const rec = new MutationRecord("attributes", this);
-      rec.attributeName = name;
-      rec.oldValue = oldVal;
-      notifyMutation(rec);
-    }
-    if (typeof notifyCustomElementAttributeChanged === "function") {
-      notifyCustomElementAttributeChanged(this, key, oldVal, null, null);
+    if (oldVal !== null) {
+      if (typeof notifyMutation === "function") {
+        const rec = new MutationRecord("attributes", this);
+        rec.attributeName = name;
+        rec.oldValue = oldVal;
+        notifyMutation(rec);
+      }
+      if (typeof notifyCustomElementAttributeChanged === "function") {
+        notifyCustomElementAttributeChanged(this, key, oldVal, null, null);
+      }
     }
     if ((key === "id" || key === "name") && this.isConnected && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncNamedGlobals === "function") {
       globalThis.__capsurf_syncNamedGlobals();
@@ -2308,15 +2310,17 @@ function installElementExtensions(proto) {
     if (this._attributesMap) {
       this._attributesMap._sync();
     }
-    if (typeof notifyMutation === "function") {
-      const rec = new MutationRecord("attributes", this);
-      rec.attributeName = removedName;
-      rec.attributeNamespace = ns;
-      rec.oldValue = oldVal;
-      notifyMutation(rec);
-    }
-    if (typeof notifyCustomElementAttributeChanged === "function") {
-      notifyCustomElementAttributeChanged(this, loc, oldVal, null, ns);
+    if (removed) {
+      if (typeof notifyMutation === "function") {
+        const rec = new MutationRecord("attributes", this);
+        rec.attributeName = removedName;
+        rec.attributeNamespace = ns;
+        rec.oldValue = oldVal;
+        notifyMutation(rec);
+      }
+      if (typeof notifyCustomElementAttributeChanged === "function") {
+        notifyCustomElementAttributeChanged(this, loc, oldVal, null, ns);
+      }
     }
   };
   markNative(proto.removeAttributeNS, "removeAttributeNS");
