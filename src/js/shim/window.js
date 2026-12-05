@@ -17673,7 +17673,7 @@ function installWindow(global) {
         const ow = computedMap.get("outline-width") || "0px";
         const os = computedMap.get("outline-style") || "none";
         const oc = computedMap.get("outline-color") || "rgb(0, 0, 0)";
-        return oc + " " + os + " " + ow;
+        return ow + " " + os + " " + oc;
       }
       if (name === "contain-intrinsic-size") {
         const w = computedMap.get("contain-intrinsic-width") || "none";

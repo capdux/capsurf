@@ -599,6 +599,7 @@ function propToKebab(p) {
       }
       if (hasPVar) return allPVar ? pVar : "";
       if (key === "font" && globalThis.__capsurf_shorthandLonghands["font-variant"]) {
+        const fvLhs = globalThis.__capsurf_shorthandLonghands["font-variant"];
         for (let i = 0; i < fvLhs.length; i++) {
           const lh = fvLhs[i];
           if (lh === "font-variant-caps") continue;

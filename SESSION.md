@@ -9438,3 +9438,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1193]** `/css/css-inline/parsing/` **15/15 (159/159, 100%, 第 62 个全绿目录)** + `/css/css-text/parsing/` **86/86 (754/754, 100%, 第 63 个全绿目录)** + 6 个新池摸底（含第 64 个全绿目录）：
   - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`vertical-align` `calc()` 求值与 `[first|last] [alignment-baseline] [baseline-shift]` 规范排序、`tryNativeComputedProp` 绕行 `white-space*`/`text-wrap*`/`outline*`/`interactivity`（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增：`/css/compositing/parsing/`（10 全量）**10/10 (86/86, 100%, 第 64 个全绿目录)**、`/css/css-overflow/parsing/`（35 全量）**34/35 (371/375)**、`/css/css-images/parsing/`（25 全量）**23/25 (1,383/2,836)**、`/css/css-fonts/parsing/`（84 全量）**79/84 (1,058/1,485)**、`/css/css-pseudo/parsing/`（5 全量）**4/5 (281/283)**、`/css/css-gaps/parsing/`（50 全量）**16/50 (425/1,750)**。
+
+- **[2026-12-05 Phase 1194]** `/css/css-fonts/parsing/` **81/84 (+2/+330 至 1,388/1,481)** + 3 个新池摸底（含第 65 个全绿目录）：
+  - `src/js/shim/element/element.js` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `element.js` `fvLhs is not defined`（`font-shorthand-variant` 与 `font-valid` 全绿）并恢复 `outline` `ow + os + oc` 序（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增：`/css/css-ruby/parsing/`（8 全量）**8/8 (39/39, 100%, 第 65 个全绿目录)**、`/css/selectors/parsing/`（22 全量）**17/22 (352/404)**、`/css/css-rhythm/parsing/`（15 全量）**5/15 (55/155)**。
