@@ -7111,6 +7111,8 @@ pub struct ComputedStyle {
                                 _.line_height_px = lh_px;
                             }
                         }
+                    } else if (std.ascii.endsWithIgnoreCase(tok, "deg") || std.ascii.endsWithIgnoreCase(tok, "rad") || std.ascii.endsWithIgnoreCase(tok, "grad") || std.ascii.endsWithIgnoreCase(tok, "turn")) {
+                        continue;
                     } else if (l := CssLength.parse(tok)) {
                         if (l.unit == CssUnit.Unitless) {
                             if (l.value >= 1.0 && l.value <= 1000.0) {

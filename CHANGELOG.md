@@ -5804,3 +5804,7 @@
 ## [Phase 1184] css-fonts/variations 344/486 (+9) + props-values 1,250/1,372 (+13) + flexbox/parsing 100% (#46) + grid/parsing & skewX 摸底
 - `src/js/shim/{cssom,window}.js`, `src/css/cascade.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `font` 简写 `calc()` 字重、`cascade.cp` 提前返回、`normalizeSingleColor` 相对颜色、`<angle>` 数学函数求值、`var()` 引用 `font-*` 父字号与 `font-style` 数学函数。
 - `test/stats.md`: 新增 `/css/css-flexbox/parsing/` (**27/27, 183/183, #46 全绿目录**)，同步 `/css/css-fonts/variations/` (**23/34, 344/486**)、`/css/css-properties-values-api/` (**97/124, 1,250/1,372**)，登记 `/css/css-grid/parsing/` (**45/61**)、`/css/css-transforms/skewX/` (**1/7**)。
+
+## [Phase 1185] css-align 100% (#48) + css-shapes/parsing 100% (#47) + grid/parsing 1,403/1,598 (+60) + variations 348/486 (+4)
+- `src/js/shim/{cssom,window}.js`, `src/css/cascade.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `linkOverrides` `first baseline` 规范化、`cascade.cp` `font` 跳过角度 token、Grid 多子项轨道占用与隐式轨道。
+- `test/stats.md`: 晋级 `/css/css-shapes/parsing/` (**13/13, #47**) 与 `/css/css-align/` (**119/119, #48**) 至 §0.1 全绿，同步 `/css/css-grid/parsing/` (**47/61, 1,403/1,598**)、`/css/css-fonts/variations/` (**23/34, 348/486**)，登记 `skewY` (**1/6**)、`transform-origin` (**0/81**)。

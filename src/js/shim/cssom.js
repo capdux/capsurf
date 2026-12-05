@@ -17337,6 +17337,13 @@
                 let ov = resolveVarsWithOverrides(element, linkOverrides[k], linkOverrides);
                 const curCol = (k === "color") ? ((target.getPropertyValue ? target.getPropertyValue("color") : target.color) || "rgb(0, 0, 0)") : receiver.color;
                 if (k === "color" || k.endsWith("-color")) ov = normalizePropColors(k, ov, curCol);
+                if (k === "align-content" || k === "align-items" || k === "align-self" || k === "justify-items" || k === "justify-self") {
+                  ov = ov.trim().replace(/\s+/g, " ").toLowerCase();
+                  if (ov === "first baseline") ov = "baseline";
+                  else if (k === "justify-items" && (ov === "left legacy" || ov === "right legacy" || ov === "center legacy")) {
+                    ov = "legacy " + ov.split(" ")[0];
+                  }
+                }
                 return ov;
               }
               if (k === "-webkit-transform" || k === "transform") {

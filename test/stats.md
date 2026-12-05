@@ -55,6 +55,8 @@
 | `/css/css-device-adapt/` | **7/7 (7/7)** | Phase 1164 |
 | `/css/css-env/` | **10/10 (52/52)** | Phase 1179 |
 | `/css/css-flexbox/parsing/` | **27/27 (183/183)** | Phase 1184 |
+| `/css/css-shapes/parsing/` | **13/13 (121/121)** | Phase 1185 |
+| `/css/css-align/` | **119/119 (2,867/2,867)** | Phase 1185 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -63,7 +65,6 @@
 | `/css/css-contain/` (69 全量) | **68/69 (77/78, 98.6%)** | 仅剩 `content-visibility-img.html` 异步加载 |
 | `/css/css-backgrounds/` (115 全量) | **111/115 (1,066/1,226)** | 非动画 **111/111 (100%)**；`animations/` 124/160 |
 | `/css/css-break/` (非 print) | **140/146 (109/115, 95.9%)** | 仅剩 6 项 Multi-column 分片 |
-| `/css/css-align/` (119 全量) | **114/119 (2,862/2,867, 95.8%)** | Phase 1152 修复 `justify-items: initial` 继承、`gap` 折叠、`align-content` `baseline`/`safe`/`unsafe` 及 Grid 负空间 `unsafe`（+5 文件）；仅余 5 项 `parse-*-001` `"first baseline"` |
 | `/css/css-fonts/` (115 非超时) | **106/115 (1,285/1,313, 92.2%)** | `math-*`、`font-variant-caps` 等 |
 | `/css/css-variables/` (224 全量) | **206/224 (588/698+, 92.0%)** | `var()` fallback / shorthand 剩余 18 项 |
 | `/css/cssom/` (121 非超时) | **110/121 (937/960, 90.9%)** | IB-split / `same-origin` / `replaceData` 等 11 项 |
@@ -101,7 +102,7 @@
 | `/dom/events/scrolling/` (38 全量) | **4/38 (6/88, 10.5%)** | Phase 1164 摸底；`scrollend` 事件与 `testdriver action_sequence` |
 | `/css/css-contain/content-visibility/` (前 150 项) | **77/150 (133/246, 51.3%)** | Phase 1165 摸底（共 243 项）；reftest 与 hit-test 隐藏跳过 |
 | `/css/css-text/overflow-wrap/` (58 全量) | **19/58 (19/58, 32.8%)** | Phase 1165 摸底；`overflow-wrap` 断行 reftest |
-| `/css/css-fonts/variations/` (34 全量) | **23/34 (344/486, 70.8% 子测)** | Phase 1184 修复 `font` 简写 `calc()` 字重校验/展开及 `cascade.cp` 含数学函数提前返回避免拆词（+9 子测：`font-shorthand` `calc()` 字重全绿） |
+| `/css/css-fonts/variations/` (34 全量) | **23/34 (348/486, 71.6% 子测)** | Phase 1185 修复 `cascade.cp` `font` 简写跳过角度 token 避免覆盖 `font-size`（+4 子测：`font-shorthand` `oblique ±45deg` 通过） |
 | `/css/css-text/word-break/` (138 全量) | **52/138 (19/105, 37.7%)** | Phase 1166 摸底；86 项 reftest 断词像素差异 |
 | `/css/css-text/line-break/` (85 全量) | **5/85 (5/85, 5.9%)** | Phase 1166 摸底；80 项 reftest 禁则换行像素差异 |
 | `/css/css-text/hyphens/` (62 全量) | **10/62 (5/57, 16.1%)** | Phase 1166 摸底；52 项 reftest 连字符像素差异 |
@@ -145,8 +146,10 @@
 | `/css/css-box/` (147 全量) | **31/147 (665/910, 21.1%)** | Phase 1183 摸底；`margin`/`padding` 动画组合与插值 |
 | `/css/css-masking/mask-image/` (119 全量) | **17/119 (15/117, 14.3%)** | Phase 1183 摸底；`mask-clip` / `backdrop-filter` reftest |
 | `/css/css-transforms/matrix/` (69 全量) | **0/69 (0/69, 0.0%)** | Phase 1183 摸底；69 项 SVG `transform="matrix(...)"` reftest |
-| `/css/css-grid/parsing/` (61 全量) | **45/61 (1,343/1,598, 73.8%)** | Phase 1184 摸底；`grid-template-*` / `grid-auto-*` 解析与序列化 |
+| `/css/css-grid/parsing/` (61 全量) | **47/61 (1,403/1,598, 77.0%)** | Phase 1185 修复多子项 `auto-fit` 轨道占用、`canStretchAuto`、不定 `%` 轨道及前导/尾随隐式轨道（+2 文件 / +60 子测：`repeat-auto-computed-withcontent-001/002` 与 `computed-implicit-track` 全绿） |
 | `/css/css-transforms/skewX/` (7 全量) | **1/7 (1/7, 14.3%)** | Phase 1184 摸底；`skewX` 矩阵变换 reftest |
+| `/css/css-transforms/skewY/` (6 全量) | **1/6 (1/6, 16.7%)** | Phase 1185 摸底；SVG `skewY` reftest 差异 |
+| `/css/css-transforms/transform-origin/` (81 全量) | **0/81 (0/81, 0.0%)** | Phase 1185 摸底；SVG `transform-origin` reftest 差异 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

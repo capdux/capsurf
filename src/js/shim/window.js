@@ -16226,14 +16226,25 @@ function installWindow(global) {
       const dispG = (computedMap.get("display") || "block").toLowerCase();
       const isGrid = dispG === "grid" || dispG === "inline-grid";
       const fsG = evalCssLengthExpr(computedMap.get("font-size") || "16px", 16, 16) || 16;
-      const firstChild = (element && element.children && element.children.length > 0) ? element.children[0] : null;
-      const hasChild = Boolean(firstChild);
-      let childMap = null;
-      let childFs = fsG;
-      if (isGrid && firstChild) {
-        childMap = collectRawComputedMap(firstChild, "");
-        childFs = evalCssLengthExpr(childMap.get("font-size") || "16px", fsG, fsG) || fsG;
+      const gridChildren = [];
+      if (isGrid && element && element.children) {
+        for (let ci = 0; ci < element.children.length; ci++) {
+          const ch = element.children[ci];
+          if (ch && ch.nodeType === 1) gridChildren.push(ch);
+        }
       }
+      const hasChild = gridChildren.length > 0;
+      const childInfos = [];
+      if (isGrid && hasChild) {
+        for (let ci = 0; ci < gridChildren.length; ci++) {
+          const ch = gridChildren[ci];
+          const cMap = collectRawComputedMap(ch, "");
+          const cFs = evalCssLengthExpr(cMap.get("font-size") || "16px", fsG, fsG) || fsG;
+          childInfos.push({ el: ch, map: cMap, fs: cFs });
+        }
+      }
+      const childMap = childInfos.length > 0 ? childInfos[0].map : null;
+      const childFs = childInfos.length > 0 ? childInfos[0].fs : fsG;
       const tokGridComp = (str) => {
         const out = [];
         let c = "", p = 0, b = 0;
@@ -16269,29 +16280,71 @@ function installWindow(global) {
         const gRaw = computedMap.get(gProp);
         const pctBaseRaw = gi === 0 ? computedMap.get("width") : computedMap.get("height");
         const pctBase = (pctBaseRaw && pctBaseRaw !== "auto") ? Math.max(0, evalCssLengthExpr(pctBaseRaw, 0, fsG) || 0) : 0;
-        let childSize = 0;
-        if (isGrid && childMap) {
+        const calcChildAxisSize = (cInfo) => {
+          let sz = 0;
           const szProp = gi === 0 ? "width" : "height";
           const minProp = gi === 0 ? "min-width" : "min-height";
           const maxProp = gi === 0 ? "max-width" : "max-height";
-          const cSzRaw = childMap.get(szProp);
+          const cSzRaw = cInfo.map.get(szProp);
           if (cSzRaw && cSzRaw !== "auto") {
-            childSize = Math.max(0, evalCssLengthExpr(cSzRaw, pctBase, childFs) || 0);
+            sz = Math.max(0, evalCssLengthExpr(cSzRaw, pctBase, cInfo.fs) || 0);
+          } else {
+            const txt = String((cInfo.el && cInfo.el.textContent) || "").trim();
+            if (txt.length > 0) {
+              if (gi === 0) {
+                sz = txt.length * cInfo.fs;
+              } else {
+                const lhR = cInfo.map.get("line-height");
+                const lhV = (lhR && lhR !== "normal") ? (evalCssLengthExpr(lhR, cInfo.fs, cInfo.fs) || cInfo.fs) : cInfo.fs;
+                sz = lhV;
+              }
+            }
           }
-          const cMinRaw = childMap.get(minProp);
+          const cMinRaw = cInfo.map.get(minProp);
           if (cMinRaw && cMinRaw !== "auto") {
-            const cMin = Math.max(0, evalCssLengthExpr(cMinRaw, pctBase, childFs) || 0);
-            if (cMin > childSize) childSize = cMin;
+            const cMin = Math.max(0, evalCssLengthExpr(cMinRaw, pctBase, cInfo.fs) || 0);
+            if (cMin > sz) sz = cMin;
           }
-          const cMaxRaw = childMap.get(maxProp);
+          const cMaxRaw = cInfo.map.get(maxProp);
           if (cMaxRaw && cMaxRaw !== "none") {
-            const cMax = Math.max(0, evalCssLengthExpr(cMaxRaw, pctBase, childFs) || 0);
-            if (cMax < childSize) childSize = cMax;
+            const cMax = Math.max(0, evalCssLengthExpr(cMaxRaw, pctBase, cInfo.fs) || 0);
+            if (cMax < sz) sz = cMax;
+          }
+          return sz;
+        };
+        let childSize = 0;
+        const trackChildSizes = new Map();
+        let leadingImplicitSize = null;
+        if (isGrid && hasChild) {
+          const sProp = gi === 0 ? "grid-column-start" : "grid-row-start";
+          const eProp = gi === 0 ? "grid-column-end" : "grid-row-end";
+          let autoCursor = 0;
+          for (let ci = 0; ci < childInfos.length; ci++) {
+            const cInfo = childInfos[ci];
+            const cSz = calcChildAxisSize(cInfo);
+            if (cSz > childSize) childSize = cSz;
+            const sRaw = String(cInfo.map.get(sProp) || "auto").trim();
+            const eRaw = String(cInfo.map.get(eProp) || "auto").trim();
+            let tIdx = -1;
+            if (/^[+-]?\d+$/.test(sRaw)) {
+              const sNum = parseInt(sRaw, 10);
+              if (sNum >= 1) tIdx = sNum - 1;
+              else if (sNum < 0) { leadingImplicitSize = Math.max(leadingImplicitSize || 0, cSz); continue; }
+            } else if (sRaw === "auto" && /^[+-]?\d+$/.test(eRaw)) {
+              const eNum = parseInt(eRaw, 10);
+              if (eNum <= 1) { leadingImplicitSize = Math.max(leadingImplicitSize || 0, cSz); continue; }
+              else tIdx = Math.max(0, eNum - 2);
+            } else {
+              tIdx = autoCursor++;
+            }
+            if (tIdx >= 0) {
+              trackChildSizes.set(tIdx, Math.max(trackChildSizes.get(tIdx) || 0, cSz));
+            }
           }
         }
         if (!gRaw || gRaw === "none") {
           if (isGrid && hasChild) {
-            computedMap.set(gProp, formatCssPx(pctBase > 0 ? pctBase : childSize));
+            computedMap.set(gProp, formatCssPx(leadingImplicitSize !== null ? leadingImplicitSize : (pctBase > 0 ? pctBase : childSize)));
           }
           continue;
         }
@@ -16431,15 +16484,19 @@ function installWindow(global) {
           const tr = tracks[trIdx];
           const t = tr.val.trim();
           const tLow = t.toLowerCase();
-          const trackHasChild = hasChild && trIdx === 0;
-          const cSz = trackHasChild ? childSize : 0;
+          const trackHasChild = trackChildSizes.has(trIdx);
+          const cSz = trackHasChild ? trackChildSizes.get(trIdx) : 0;
           tr.trackHasChild = trackHasChild;
           tr.base = 0;
           tr.limit = 0;
           tr.flex = 0;
           tr.isAutoMax = false;
+          tr.pctVal = null;
           if (tLow === "0" || tLow === "+0" || tLow === "-0") {
             tr.base = 0; tr.limit = 0;
+          } else if (pctBase === 0 && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)%$/.test(tLow)) {
+            tr.pctVal = parseFloat(tLow);
+            tr.base = cSz; tr.limit = cSz;
           } else if (isLenOrCalc(t)) {
             const px = Math.max(0, evalCssLengthExpr(t, pctBase, fsG) || 0);
             tr.base = px; tr.limit = px;
@@ -16512,16 +16569,33 @@ function installWindow(global) {
             totalBase += add;
           }
         }
+        const jcAc = String(computedMap.get(gi === 0 ? "justify-content" : "align-content") || "normal").toLowerCase().trim();
+        const canStretchAuto = jcAc === "" || jcAc === "normal" || jcAc === "stretch";
         if (totalFlex > 0 && pctBase > nonFlexBase) {
           const frPx = (pctBase - nonFlexBase) / Math.max(1, totalFlex);
           for (let trIdx = 0; trIdx < tracks.length; trIdx++) {
             const tr = tracks[trIdx];
             if (tr.flex > 0) tr.used = Math.max(tr.base, tr.flex * frPx);
           }
-        } else if (autoTracks.length > 0 && pctBase > totalBase) {
+        } else if (canStretchAuto && autoTracks.length > 0 && pctBase > totalBase) {
           const extra = (pctBase - totalBase) / autoTracks.length;
           for (let ai = 0; ai < autoTracks.length; ai++) {
             autoTracks[ai].used += extra;
+          }
+        }
+        if (pctBase === 0) {
+          let sumIntrinsic = 0;
+          let hasPctTrack = false;
+          for (let trIdx = 0; trIdx < tracks.length; trIdx++) {
+            sumIntrinsic += tracks[trIdx].used;
+            if (tracks[trIdx].pctVal !== null) hasPctTrack = true;
+          }
+          if (hasPctTrack && sumIntrinsic > 0) {
+            for (let trIdx = 0; trIdx < tracks.length; trIdx++) {
+              if (tracks[trIdx].pctVal !== null) {
+                tracks[trIdx].used = sumIntrinsic * (tracks[trIdx].pctVal / 100);
+              }
+            }
           }
         }
         for (let trIdx = 0; trIdx < tracks.length; trIdx++) {
@@ -16529,11 +16603,21 @@ function installWindow(global) {
           if (tr.isAutoFit && !tr.trackHasChild) tr.used = 0;
         }
         const rawOut = [];
+        if (leadingImplicitSize !== null) {
+          rawOut.push(formatCssPx(leadingImplicitSize));
+        }
         for (let ii = 0; ii < items.length; ii++) {
           const it = items[ii];
           if (it.kind === "line") rawOut.push(it.val);
           else if (it.kind === "track") rawOut.push(formatCssPx(it.used));
           else rawOut.push(it.val);
+        }
+        let maxChildIdx = tracks.length - 1;
+        for (const kIdx of trackChildSizes.keys()) {
+          if (kIdx > maxChildIdx) maxChildIdx = kIdx;
+        }
+        for (let exIdx = tracks.length; exIdx <= maxChildIdx; exIdx++) {
+          rawOut.push(formatCssPx(trackChildSizes.get(exIdx) || 0));
         }
         // Merge adjacent [a] [b] -> [a b]
         const merged = [];

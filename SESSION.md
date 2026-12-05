@@ -9402,3 +9402,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1184]** `/css/css-fonts/variations/` **23/34 (+9 子测至 344/486)** + `/css/css-properties-values-api/` **97/124 (+13 子测至 1,250/1,372, 91.1%)** + 3 个新池摸底（含第 46 个 100% 全绿目录）：
   - `src/js/shim/{cssom,window}.js` + `src/css/cascade.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `font` 简写 `calc()` 字重校验/展开、`cascade.cp` `font` 含数学函数提前返回避免拆词、`normalizeSingleColor` 相对颜色支持、`<angle>` 注册属性数学函数求值、`var()` 引用 `font-*` 沿用父字号及 `font-style: oblique` 数学函数与父字号基准（`cpc brief` 4 门禁 + `test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增：`/css/css-flexbox/parsing/`（27 全量）**27/27 (183/183, 100%, 第 46 个全绿目录)**、`/css/css-grid/parsing/`（61 全量）**45/61 (1,343/1,598, 73.8%)**、`/css/css-transforms/skewX/`（7 全量）**1/7 (1/7, 14.3%)**。
+
+- **[2026-12-05 Phase 1185]** `/css/css-align/` **119/119 (2,867/2,867, 100%, 第 48 个全绿目录)** + `/css/css-shapes/parsing/` **13/13 (121/121, 100%, 第 47 个全绿目录)** + `/css/css-grid/parsing/` **47/61 (+2/+60 至 1,403/1,598)** + `/css/css-fonts/variations/` **23/34 (+4 至 348/486)** + 2 个新池摸底：
+  - `src/js/shim/{cssom,window}.js` + `src/css/cascade.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`linkOverrides` 规范化 `first baseline`/`legacy`、`cascade.cp` `font` 简写跳过角度 token、Grid 多子项轨道占用/`canStretchAuto`/不定 `%`/前导尾随隐式轨道（`cpc brief` 4 门禁 + `test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增：`/css/css-transforms/skewY/`（6 全量）**1/6 (1/6)**、`/css/css-transforms/transform-origin/`（81 全量）**0/81 (0/81)**。
