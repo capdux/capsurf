@@ -9351,3 +9351,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-05 Phase 1171]** `/css/css-properties-values-api/` **85/124 (+1 文件 / +7 子测至 768/928, 82.8%)**：
   - `src/js/shim/{cssom,window,animations}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `parsePropertySyntax` `<custom-ident>` 校验与转义匹配、`<resolution>` (`dpi`/`dpcm` -> `dppx`) 规范化、`animations.js` `nextVal` `initialValue` 兜底及 `wpt_native_runner.cp` 解析器 `<iframe>` `srcdoc` 预连接（`cpc brief` 4 门禁 + `test_js_dom.cp` **9/9 PASS**）；`at-property-cssom` 全绿，`at-property-animation` 与 `at-property` 仅余 1-2 项细节。
+
+- **[2026-12-05 Phase 1172]** `/css/css-properties-values-api/` **86/123 (+1 文件 / +30 子测至 798/1047)** + 3 个新池摸底：
+  - `src/js/shim/{cssom,window,animations}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：放行视口单位计算独立性、按文档隔离 `@property` 同步、`<string>` 单引号规范化、`reMap` 放行未注册 `--*`、`getPropList` 枚举已注册属性、`st.lastInitials` 初始值快照过渡及 `add_result_callback` 补齐（`cpc brief` 4 门禁 + `test_js_dom.cp` **9/9 PASS**）；`get-computed-style-enumeration` 全绿。
+  - 摸底新增：`/css/css-transitions/`（142 非挂起）**86/142 (519/768, 60.6%)**、`/css/css-animations/`（前 150）**97/150 (111/319, 64.7%)**、`/css/css-writing-modes/`（前 150）**61/150 (62/151, 40.7%)**。

@@ -15432,7 +15432,7 @@
       const s = String(valStr || "");
       if (/(?:^|[^a-zA-Z0-9_-])(?:var|env)\s*\(/i.test(s)) return false;
       if (/\bcurrentcolor\b/i.test(s)) return false;
-      if (/\d(?:\.\d+)?(?:e[+-]?\d+)?(?:em|ex|cap|ch|ic|rem|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax)\b/i.test(s)) return false;
+      if (/\d(?:\.\d+)?(?:e[+-]?\d+)?(?:em|ex|cap|ch|ic|rem|lh|rlh|cqw|cqh|cqi|cqb|cqmin|cqmax)\b/i.test(s)) return false;
       return true;
     }
 
@@ -19804,11 +19804,18 @@
     }
 
     let _lastAtPropEpochKey = "";
+    const _atPropDocIds = typeof WeakMap === "function" ? new WeakMap() : null;
+    let _nextAtPropDocId = 1;
     if (typeof globalThis !== "undefined") {
       globalThis.__capsurf_syncAtProperties = function (doc) {
         const d = doc || global.document || (typeof document !== "undefined" ? document : null);
         if (!d || !d.querySelectorAll) return;
-        const epochKey = String(globalThis.__capsurf_domMutationEpoch || 0) + ":" + String(globalThis.__capsurf_cssom_epoch || 0);
+        let docId = 0;
+        if (_atPropDocIds) {
+          docId = _atPropDocIds.get(d) || 0;
+          if (!docId) { docId = _nextAtPropDocId++; _atPropDocIds.set(d, docId); }
+        }
+        const epochKey = String(docId) + ":" + String(globalThis.__capsurf_domMutationEpoch || 0) + ":" + String(globalThis.__capsurf_cssom_epoch || 0);
         if (epochKey === _lastAtPropEpochKey) return;
         _lastAtPropEpochKey = epochKey;
         _atProperties.clear();
@@ -56429,7 +56436,7 @@
       (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(propStr)) || null;
   }
 
-  function interpolateCustomPropToken(ty, fromVal, toVal, p) {
+  function interpolateCustomPropToken(ty, fromVal, toVal, p, fsPx) {
     const a = String(fromVal == null ? "" : fromVal).trim();
     const b = String(toVal == null ? "" : toVal).trim();
     if (ty === "<color>") return interpolateAnimValue("color", a, b, p);
@@ -56510,7 +56517,8 @@
         if (u === "q") return (n * 96) / 101.6;
         if (u === "pt") return (n * 96) / 72;
         if (u === "pc") return n * 16;
-        if (u === "em" || u === "rem") return n * 16;
+        if (u === "em") return n * (fsPx || 16);
+        if (u === "rem") return n * 16;
         return null;
       };
       const l1 = toPx(a), l2 = toPx(b);
@@ -56533,7 +56541,7 @@
     return p < 0.5 ? a : b;
   }
 
-  function interpolateAnimValue(prop, fromVal, toVal, p) {
+  function interpolateAnimValue(prop, fromVal, toVal, p, fsPx) {
     const propStr = String(prop);
     const k = propStr.toLowerCase();
     if (propStr.startsWith("--")) {
@@ -56545,17 +56553,17 @@
           const aList = splitTopLevelCommas(String(fromVal));
           const bList = splitTopLevelCommas(String(toVal));
           if (aList.length === bList.length && aList.length > 0) {
-            return aList.map((av, idx) => interpolateCustomPropToken(baseTy, av, bList[idx], p)).join(", ");
+            return aList.map((av, idx) => interpolateCustomPropToken(baseTy, av, bList[idx], p, fsPx)).join(", ");
           }
         } else if (syn.endsWith("+")) {
           const baseTy = syn.slice(0, -1).trim();
           const aList = splitTopLevelSpaces(String(fromVal).trim());
           const bList = splitTopLevelSpaces(String(toVal).trim());
           if (aList.length === bList.length && aList.length > 0) {
-            return aList.map((av, idx) => interpolateCustomPropToken(baseTy, av, bList[idx], p)).join(" ");
+            return aList.map((av, idx) => interpolateCustomPropToken(baseTy, av, bList[idx], p, fsPx)).join(" ");
           }
         } else {
-          return interpolateCustomPropToken(syn, fromVal, toVal, p);
+          return interpolateCustomPropToken(syn, fromVal, toVal, p, fsPx);
         }
       }
       return p < 0.5 ? String(fromVal) : String(toVal);
@@ -57675,7 +57683,9 @@
             const targetVal = composeAnimValue(kebab, u, f[k], f.composite || effect.composite);
             let outVal;
             if (u !== undefined && (f.offset == null || Number(f.offset) === 1)) {
-              outVal = String(interpolateAnimValue(kebab, u, targetVal, easedSingle));
+              const fsM = /^([+-]?(?:\d+\.?\d*|\.\d+))px$/i.exec(String(result["font-size"] || (underlyingMap && underlyingMap.get("font-size")) || ""));
+              const elFsPx = fsM ? parseFloat(fsM[1]) : 16;
+              outVal = String(interpolateAnimValue(kebab, u, targetVal, easedSingle, elFsPx));
             } else {
               outVal = String(targetVal);
             }
@@ -57798,7 +57808,9 @@
         const v1 = composeAnimValue(kebab, u, rawF1, f1.composite || effect.composite);
         let outVal;
         if (v0 !== undefined && v1 !== undefined) {
-          outVal = String(interpolateAnimValue(kebab, v0, v1, easedP));
+          const fsM = /^([+-]?(?:\d+\.?\d*|\.\d+))px$/i.exec(String(result["font-size"] || (underlyingMap && underlyingMap.get("font-size")) || ""));
+          const elFsPx = fsM ? parseFloat(fsM[1]) : 16;
+          outVal = String(interpolateAnimValue(kebab, v0, v1, easedP, elFsPx));
         } else if (v1 !== undefined) {
           outVal = String(v1);
         } else if (v0 !== undefined) {
@@ -58524,11 +58536,15 @@
           if (!spec || spec.durationMs <= 0) return;
           let prevVal = st.lastStyle.get(prop);
           if (prevVal === undefined && prop.startsWith("--")) {
-            const reg = getRegisteredAnimProp(prop);
-            if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
-              prevVal = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function")
-                ? globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, reg.initialValue, 16)
-                : String(reg.initialValue);
+            if (st.lastInitials && st.lastInitials.has(prop)) {
+              prevVal = st.lastInitials.get(prop);
+            } else {
+              const reg = getRegisteredAnimProp(prop);
+              if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
+                prevVal = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function")
+                  ? globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, reg.initialValue, 16)
+                  : String(reg.initialValue);
+              }
             }
           }
           let nextVal = staticSnapshot.get(prop);
@@ -58636,8 +58652,25 @@
         });
       }
 
-      // Update lastStyle snapshot with static styles
+      // Update lastStyle snapshot with static styles & registered initial values
       st.lastStyle = staticSnapshot;
+      const initSnap = new Map();
+      const saveRegInitials = (rmap) => {
+        if (!rmap || typeof rmap.forEach !== "function") return;
+        rmap.forEach((reg, name) => {
+          if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
+            const cv = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function")
+              ? globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, reg.initialValue, 16)
+              : String(reg.initialValue);
+            initSnap.set(name, cv);
+          }
+        });
+      };
+      if (typeof globalThis !== "undefined") {
+        saveRegInitials(globalThis.__capsurf_atProperties);
+        saveRegInitials(globalThis.__capsurf_registeredProperties);
+      }
+      st.lastInitials = initSnap;
 
       // 2. Handle CSS @keyframes Animations
       const animSpecs = parseAnimationSpecs(staticSnapshot);
@@ -70033,6 +70066,25 @@
             const dppx = (u === "dppx" || u === "x") ? n : (u === "dpi" ? n / 96 : (n * 2.54) / 96);
             return String(Number(dppx.toFixed(6))) + "dppx";
           }
+        } else if (syn === "<string>" || /^<string>(?:[+#]|\s*\|\s*<string>[+#]?)*$/.test(syn)) {
+          const normStrTok = (tk) => {
+            if ((tk.startsWith("'") && tk.endsWith("'")) || (tk.startsWith('"') && tk.endsWith('"'))) {
+              const inner = tk.slice(1, -1).replace(/\\([0-9a-fA-F]{1,6})\s?|\\([\s\S])/g, (_, hex, ch) => {
+                if (hex) {
+                  const cp = parseInt(hex, 16);
+                  return (cp > 0 && cp <= 0x10ffff) ? String.fromCodePoint(cp) : "\uFFFD";
+                }
+                return ch;
+              });
+              return '"' + inner.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+            }
+            return tk;
+          };
+          if (typeof globalThis.__capsurf_splitCssTokens === "function") {
+            const toks = globalThis.__capsurf_splitCssTokens(val);
+            if (toks.length > 0) return toks.map(normStrTok).join(" ");
+          }
+          return normStrTok(val);
         } else if (syn === "<integer>" || syn === "<number>") {
           if (/^calc\(/i.test(val)) {
             const num = evalCssLengthExpr(val, 0, fsPx);
@@ -70048,22 +70100,28 @@
       // Canonicalize & validate registered custom properties at computed-value time
       if (typeof globalThis !== "undefined") {
         const fsPx = evalCssLengthExpr(computedMap.get("font-size") || "16px", 16, 16) || 16;
-        for (const [k, rawV] of Array.from(computedMap.entries())) {
-          if (!k.startsWith("--")) continue;
-          const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(k)) ||
-            (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(k));
-          if (!reg) continue;
-          const val = String(rawV == null ? "" : rawV).trim();
-          const syn = String(reg.syntax || "*").trim();
-          if (syn !== "*" && typeof globalThis.__capsurf_isValidRegisteredPropertyValue === "function" &&
-              !globalThis.__capsurf_isValidRegisteredPropertyValue(syn, val, false)) {
-            computedMap.delete(k);
-            if (reg.initialValue !== null && reg.initialValue !== undefined) {
-              computedMap.set(k, canonicalizeRegisteredPropVal(syn, String(reg.initialValue), fsPx));
+        const prevElForCanon = _activeComputedEl;
+        _activeComputedEl = element;
+        try {
+          for (const [k, rawV] of Array.from(computedMap.entries())) {
+            if (!k.startsWith("--")) continue;
+            const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(k)) ||
+              (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(k));
+            if (!reg) continue;
+            const val = String(rawV == null ? "" : rawV).trim();
+            const syn = String(reg.syntax || "*").trim();
+            if (syn !== "*" && typeof globalThis.__capsurf_isValidRegisteredPropertyValue === "function" &&
+                !globalThis.__capsurf_isValidRegisteredPropertyValue(syn, val, false)) {
+              computedMap.delete(k);
+              if (reg.initialValue !== null && reg.initialValue !== undefined) {
+                computedMap.set(k, canonicalizeRegisteredPropVal(syn, String(reg.initialValue), fsPx));
+              }
+              continue;
             }
-            continue;
+            computedMap.set(k, canonicalizeRegisteredPropVal(syn, val, fsPx));
           }
-          computedMap.set(k, canonicalizeRegisteredPropVal(syn, val, fsPx));
+        } finally {
+          _activeComputedEl = prevElForCanon;
         }
       }
 
@@ -75750,10 +75808,27 @@
             }
             applyUsedValuesToComputedMap(element, reMap, normalizedPseudo);
             reMap.forEach(function (v, k) {
-              if (k !== "font-size" && k !== "line-height" && k !== "display" && !k.startsWith("--") && map.get(k) === preSnapshot.get(k)) {
+              if (k === "font-size" || k === "line-height" || k === "display") return;
+              if (k.startsWith("--")) {
+                if (!(rawMap._animatedKeys && rawMap._animatedKeys.has(k)) && map.get(k) === preSnapshot.get(k)) {
+                  map.set(k, v);
+                }
+              } else if (map.get(k) === preSnapshot.get(k)) {
                 map.set(k, v);
               }
             });
+            if (postFs !== preSnapshot.get("font-size")) {
+              const postFsPx = evalCssLengthExpr(postFs || "16px", 16, 16) || 16;
+              const dimKeys = ["width", "height", "inline-size", "block-size"];
+              for (let di = 0; di < dimKeys.length; di++) {
+                const dk = dimKeys[di];
+                const dv = map.get(dk);
+                if (typeof dv === "string" && fontUnitRe.test(dv)) {
+                  const px = evalCssLengthExpr(dv, 0, postFsPx);
+                  if (px !== null && isFinite(px)) map.set(dk, formatCssPx(px));
+                }
+              }
+            }
           }
         }
         return map;
@@ -75994,6 +76069,16 @@
         if (computedMap === null) ensureLiveComputed();
         if (_cachedPropList) return _cachedPropList;
         const propSet = new Set(computedMap.keys());
+        if (typeof globalThis !== "undefined") {
+          const addRegs = (regMap) => {
+            if (!regMap || typeof regMap.forEach !== "function") return;
+            regMap.forEach((reg, name) => {
+              if (reg && reg.initialValue !== null && reg.initialValue !== undefined) propSet.add(name);
+            });
+          };
+          addRegs(globalThis.__capsurf_registeredProperties);
+          addRegs(globalThis.__capsurf_atProperties);
+        }
         for (let i = 0; i < STANDARD_COMPUTED_LONGHANDS.length; i++) {
           propSet.add(STANDARD_COMPUTED_LONGHANDS[i]);
         }
@@ -76549,9 +76634,16 @@
             ((globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(p)) ||
              (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(p)))) || null;
           if (!reg || reg.initialValue === null || reg.initialValue === undefined) return "";
-          return (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function")
-            ? globalThis.__capsurf_canonicalizeRegisteredPropVal(String(reg.syntax || "*"), String(reg.initialValue), 16)
-            : String(reg.initialValue);
+          if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function") {
+            const prevElForCanon = _activeComputedEl;
+            _activeComputedEl = element;
+            try {
+              return globalThis.__capsurf_canonicalizeRegisteredPropVal(String(reg.syntax || "*"), String(reg.initialValue), 16);
+            } finally {
+              _activeComputedEl = prevElForCanon;
+            }
+          }
+          return String(reg.initialValue);
         }
         const lower = pLow.startsWith("scroll-snap-margin") ? pLow.replace("scroll-snap-margin", "scroll-margin") : pLow;
         const shL = getShorthandComputed(lower);

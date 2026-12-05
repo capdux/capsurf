@@ -393,7 +393,7 @@ function getRegisteredAnimProp(propStr) {
     (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(propStr)) || null;
 }
 
-function interpolateCustomPropToken(ty, fromVal, toVal, p) {
+function interpolateCustomPropToken(ty, fromVal, toVal, p, fsPx) {
   const a = String(fromVal == null ? "" : fromVal).trim();
   const b = String(toVal == null ? "" : toVal).trim();
   if (ty === "<color>") return interpolateAnimValue("color", a, b, p);
@@ -474,7 +474,8 @@ function interpolateCustomPropToken(ty, fromVal, toVal, p) {
       if (u === "q") return (n * 96) / 101.6;
       if (u === "pt") return (n * 96) / 72;
       if (u === "pc") return n * 16;
-      if (u === "em" || u === "rem") return n * 16;
+      if (u === "em") return n * (fsPx || 16);
+      if (u === "rem") return n * 16;
       return null;
     };
     const l1 = toPx(a), l2 = toPx(b);
@@ -497,7 +498,7 @@ function interpolateCustomPropToken(ty, fromVal, toVal, p) {
   return p < 0.5 ? a : b;
 }
 
-function interpolateAnimValue(prop, fromVal, toVal, p) {
+function interpolateAnimValue(prop, fromVal, toVal, p, fsPx) {
   const propStr = String(prop);
   const k = propStr.toLowerCase();
   if (propStr.startsWith("--")) {
@@ -509,17 +510,17 @@ function interpolateAnimValue(prop, fromVal, toVal, p) {
         const aList = splitTopLevelCommas(String(fromVal));
         const bList = splitTopLevelCommas(String(toVal));
         if (aList.length === bList.length && aList.length > 0) {
-          return aList.map((av, idx) => interpolateCustomPropToken(baseTy, av, bList[idx], p)).join(", ");
+          return aList.map((av, idx) => interpolateCustomPropToken(baseTy, av, bList[idx], p, fsPx)).join(", ");
         }
       } else if (syn.endsWith("+")) {
         const baseTy = syn.slice(0, -1).trim();
         const aList = splitTopLevelSpaces(String(fromVal).trim());
         const bList = splitTopLevelSpaces(String(toVal).trim());
         if (aList.length === bList.length && aList.length > 0) {
-          return aList.map((av, idx) => interpolateCustomPropToken(baseTy, av, bList[idx], p)).join(" ");
+          return aList.map((av, idx) => interpolateCustomPropToken(baseTy, av, bList[idx], p, fsPx)).join(" ");
         }
       } else {
-        return interpolateCustomPropToken(syn, fromVal, toVal, p);
+        return interpolateCustomPropToken(syn, fromVal, toVal, p, fsPx);
       }
     }
     return p < 0.5 ? String(fromVal) : String(toVal);
@@ -1639,7 +1640,9 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
           const targetVal = composeAnimValue(kebab, u, f[k], f.composite || effect.composite);
           let outVal;
           if (u !== undefined && (f.offset == null || Number(f.offset) === 1)) {
-            outVal = String(interpolateAnimValue(kebab, u, targetVal, easedSingle));
+            const fsM = /^([+-]?(?:\d+\.?\d*|\.\d+))px$/i.exec(String(result["font-size"] || (underlyingMap && underlyingMap.get("font-size")) || ""));
+            const elFsPx = fsM ? parseFloat(fsM[1]) : 16;
+            outVal = String(interpolateAnimValue(kebab, u, targetVal, easedSingle, elFsPx));
           } else {
             outVal = String(targetVal);
           }
@@ -1762,7 +1765,9 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
       const v1 = composeAnimValue(kebab, u, rawF1, f1.composite || effect.composite);
       let outVal;
       if (v0 !== undefined && v1 !== undefined) {
-        outVal = String(interpolateAnimValue(kebab, v0, v1, easedP));
+        const fsM = /^([+-]?(?:\d+\.?\d*|\.\d+))px$/i.exec(String(result["font-size"] || (underlyingMap && underlyingMap.get("font-size")) || ""));
+        const elFsPx = fsM ? parseFloat(fsM[1]) : 16;
+        outVal = String(interpolateAnimValue(kebab, v0, v1, easedP, elFsPx));
       } else if (v1 !== undefined) {
         outVal = String(v1);
       } else if (v0 !== undefined) {
@@ -2488,11 +2493,15 @@ if (typeof globalThis !== "undefined") {
         if (!spec || spec.durationMs <= 0) return;
         let prevVal = st.lastStyle.get(prop);
         if (prevVal === undefined && prop.startsWith("--")) {
-          const reg = getRegisteredAnimProp(prop);
-          if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
-            prevVal = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function")
-              ? globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, reg.initialValue, 16)
-              : String(reg.initialValue);
+          if (st.lastInitials && st.lastInitials.has(prop)) {
+            prevVal = st.lastInitials.get(prop);
+          } else {
+            const reg = getRegisteredAnimProp(prop);
+            if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
+              prevVal = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function")
+                ? globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, reg.initialValue, 16)
+                : String(reg.initialValue);
+            }
           }
         }
         let nextVal = staticSnapshot.get(prop);
@@ -2600,8 +2609,25 @@ if (typeof globalThis !== "undefined") {
       });
     }
 
-    // Update lastStyle snapshot with static styles
+    // Update lastStyle snapshot with static styles & registered initial values
     st.lastStyle = staticSnapshot;
+    const initSnap = new Map();
+    const saveRegInitials = (rmap) => {
+      if (!rmap || typeof rmap.forEach !== "function") return;
+      rmap.forEach((reg, name) => {
+        if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
+          const cv = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function")
+            ? globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, reg.initialValue, 16)
+            : String(reg.initialValue);
+          initSnap.set(name, cv);
+        }
+      });
+    };
+    if (typeof globalThis !== "undefined") {
+      saveRegInitials(globalThis.__capsurf_atProperties);
+      saveRegInitials(globalThis.__capsurf_registeredProperties);
+    }
+    st.lastInitials = initSnap;
 
     // 2. Handle CSS @keyframes Animations
     const animSpecs = parseAnimationSpecs(staticSnapshot);

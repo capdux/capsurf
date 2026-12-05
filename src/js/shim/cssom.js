@@ -10072,7 +10072,7 @@
     const s = String(valStr || "");
     if (/(?:^|[^a-zA-Z0-9_-])(?:var|env)\s*\(/i.test(s)) return false;
     if (/\bcurrentcolor\b/i.test(s)) return false;
-    if (/\d(?:\.\d+)?(?:e[+-]?\d+)?(?:em|ex|cap|ch|ic|rem|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax)\b/i.test(s)) return false;
+    if (/\d(?:\.\d+)?(?:e[+-]?\d+)?(?:em|ex|cap|ch|ic|rem|lh|rlh|cqw|cqh|cqi|cqb|cqmin|cqmax)\b/i.test(s)) return false;
     return true;
   }
 
@@ -14444,11 +14444,18 @@
   }
 
   let _lastAtPropEpochKey = "";
+  const _atPropDocIds = typeof WeakMap === "function" ? new WeakMap() : null;
+  let _nextAtPropDocId = 1;
   if (typeof globalThis !== "undefined") {
     globalThis.__capsurf_syncAtProperties = function (doc) {
       const d = doc || global.document || (typeof document !== "undefined" ? document : null);
       if (!d || !d.querySelectorAll) return;
-      const epochKey = String(globalThis.__capsurf_domMutationEpoch || 0) + ":" + String(globalThis.__capsurf_cssom_epoch || 0);
+      let docId = 0;
+      if (_atPropDocIds) {
+        docId = _atPropDocIds.get(d) || 0;
+        if (!docId) { docId = _nextAtPropDocId++; _atPropDocIds.set(d, docId); }
+      }
+      const epochKey = String(docId) + ":" + String(globalThis.__capsurf_domMutationEpoch || 0) + ":" + String(globalThis.__capsurf_cssom_epoch || 0);
       if (epochKey === _lastAtPropEpochKey) return;
       _lastAtPropEpochKey = epochKey;
       _atProperties.clear();

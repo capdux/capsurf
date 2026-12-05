@@ -5752,3 +5752,7 @@
 ## [Phase 1171] css-properties-values-api 85/124 (+1/+7, 768/928)
 - `src/js/shim/{cssom,window,animations}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `<custom-ident>` 校验与转义匹配、`<resolution>` 规范化、`nextVal` `initialValue` 兜底与 `iframe` `srcdoc` 预连接。
 - `test/stats.md`: 同步 `/css/css-properties-values-api/` (**85/124, 768/928**)。
+
+## [Phase 1172] css-properties-values-api 86/123 (+1/+30, 798/1047) + transitions/animations/writing-modes 摸底
+- `src/js/shim/{cssom,window,animations}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 视口单位计算独立性放行、按文档隔离 `@property` 同步、`<string>` 规范化、`reMap` 放行未注册 `--*`、`getPropList` 枚举、初始值快照过渡及 `add_result_callback`。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` (**86/123, 798/1047**)，登记 `/css/css-transitions/` (**86/142**)、`/css/css-animations/` (**97/150**)、`/css/css-writing-modes/` (**61/150**)。

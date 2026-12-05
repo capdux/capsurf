@@ -10943,6 +10943,25 @@ function installWindow(global) {
           const dppx = (u === "dppx" || u === "x") ? n : (u === "dpi" ? n / 96 : (n * 2.54) / 96);
           return String(Number(dppx.toFixed(6))) + "dppx";
         }
+      } else if (syn === "<string>" || /^<string>(?:[+#]|\s*\|\s*<string>[+#]?)*$/.test(syn)) {
+        const normStrTok = (tk) => {
+          if ((tk.startsWith("'") && tk.endsWith("'")) || (tk.startsWith('"') && tk.endsWith('"'))) {
+            const inner = tk.slice(1, -1).replace(/\\([0-9a-fA-F]{1,6})\s?|\\([\s\S])/g, (_, hex, ch) => {
+              if (hex) {
+                const cp = parseInt(hex, 16);
+                return (cp > 0 && cp <= 0x10ffff) ? String.fromCodePoint(cp) : "\uFFFD";
+              }
+              return ch;
+            });
+            return '"' + inner.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+          }
+          return tk;
+        };
+        if (typeof globalThis.__capsurf_splitCssTokens === "function") {
+          const toks = globalThis.__capsurf_splitCssTokens(val);
+          if (toks.length > 0) return toks.map(normStrTok).join(" ");
+        }
+        return normStrTok(val);
       } else if (syn === "<integer>" || syn === "<number>") {
         if (/^calc\(/i.test(val)) {
           const num = evalCssLengthExpr(val, 0, fsPx);
@@ -10958,22 +10977,28 @@ function installWindow(global) {
     // Canonicalize & validate registered custom properties at computed-value time
     if (typeof globalThis !== "undefined") {
       const fsPx = evalCssLengthExpr(computedMap.get("font-size") || "16px", 16, 16) || 16;
-      for (const [k, rawV] of Array.from(computedMap.entries())) {
-        if (!k.startsWith("--")) continue;
-        const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(k)) ||
-          (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(k));
-        if (!reg) continue;
-        const val = String(rawV == null ? "" : rawV).trim();
-        const syn = String(reg.syntax || "*").trim();
-        if (syn !== "*" && typeof globalThis.__capsurf_isValidRegisteredPropertyValue === "function" &&
-            !globalThis.__capsurf_isValidRegisteredPropertyValue(syn, val, false)) {
-          computedMap.delete(k);
-          if (reg.initialValue !== null && reg.initialValue !== undefined) {
-            computedMap.set(k, canonicalizeRegisteredPropVal(syn, String(reg.initialValue), fsPx));
+      const prevElForCanon = _activeComputedEl;
+      _activeComputedEl = element;
+      try {
+        for (const [k, rawV] of Array.from(computedMap.entries())) {
+          if (!k.startsWith("--")) continue;
+          const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(k)) ||
+            (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(k));
+          if (!reg) continue;
+          const val = String(rawV == null ? "" : rawV).trim();
+          const syn = String(reg.syntax || "*").trim();
+          if (syn !== "*" && typeof globalThis.__capsurf_isValidRegisteredPropertyValue === "function" &&
+              !globalThis.__capsurf_isValidRegisteredPropertyValue(syn, val, false)) {
+            computedMap.delete(k);
+            if (reg.initialValue !== null && reg.initialValue !== undefined) {
+              computedMap.set(k, canonicalizeRegisteredPropVal(syn, String(reg.initialValue), fsPx));
+            }
+            continue;
           }
-          continue;
+          computedMap.set(k, canonicalizeRegisteredPropVal(syn, val, fsPx));
         }
-        computedMap.set(k, canonicalizeRegisteredPropVal(syn, val, fsPx));
+      } finally {
+        _activeComputedEl = prevElForCanon;
       }
     }
 
@@ -16660,10 +16685,27 @@ function installWindow(global) {
           }
           applyUsedValuesToComputedMap(element, reMap, normalizedPseudo);
           reMap.forEach(function (v, k) {
-            if (k !== "font-size" && k !== "line-height" && k !== "display" && !k.startsWith("--") && map.get(k) === preSnapshot.get(k)) {
+            if (k === "font-size" || k === "line-height" || k === "display") return;
+            if (k.startsWith("--")) {
+              if (!(rawMap._animatedKeys && rawMap._animatedKeys.has(k)) && map.get(k) === preSnapshot.get(k)) {
+                map.set(k, v);
+              }
+            } else if (map.get(k) === preSnapshot.get(k)) {
               map.set(k, v);
             }
           });
+          if (postFs !== preSnapshot.get("font-size")) {
+            const postFsPx = evalCssLengthExpr(postFs || "16px", 16, 16) || 16;
+            const dimKeys = ["width", "height", "inline-size", "block-size"];
+            for (let di = 0; di < dimKeys.length; di++) {
+              const dk = dimKeys[di];
+              const dv = map.get(dk);
+              if (typeof dv === "string" && fontUnitRe.test(dv)) {
+                const px = evalCssLengthExpr(dv, 0, postFsPx);
+                if (px !== null && isFinite(px)) map.set(dk, formatCssPx(px));
+              }
+            }
+          }
         }
       }
       return map;
@@ -16904,6 +16946,16 @@ function installWindow(global) {
       if (computedMap === null) ensureLiveComputed();
       if (_cachedPropList) return _cachedPropList;
       const propSet = new Set(computedMap.keys());
+      if (typeof globalThis !== "undefined") {
+        const addRegs = (regMap) => {
+          if (!regMap || typeof regMap.forEach !== "function") return;
+          regMap.forEach((reg, name) => {
+            if (reg && reg.initialValue !== null && reg.initialValue !== undefined) propSet.add(name);
+          });
+        };
+        addRegs(globalThis.__capsurf_registeredProperties);
+        addRegs(globalThis.__capsurf_atProperties);
+      }
       for (let i = 0; i < STANDARD_COMPUTED_LONGHANDS.length; i++) {
         propSet.add(STANDARD_COMPUTED_LONGHANDS[i]);
       }
@@ -17459,9 +17511,16 @@ function installWindow(global) {
           ((globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(p)) ||
            (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(p)))) || null;
         if (!reg || reg.initialValue === null || reg.initialValue === undefined) return "";
-        return (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function")
-          ? globalThis.__capsurf_canonicalizeRegisteredPropVal(String(reg.syntax || "*"), String(reg.initialValue), 16)
-          : String(reg.initialValue);
+        if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function") {
+          const prevElForCanon = _activeComputedEl;
+          _activeComputedEl = element;
+          try {
+            return globalThis.__capsurf_canonicalizeRegisteredPropVal(String(reg.syntax || "*"), String(reg.initialValue), 16);
+          } finally {
+            _activeComputedEl = prevElForCanon;
+          }
+        }
+        return String(reg.initialValue);
       }
       const lower = pLow.startsWith("scroll-snap-margin") ? pLow.replace("scroll-snap-margin", "scroll-margin") : pLow;
       const shL = getShorthandComputed(lower);

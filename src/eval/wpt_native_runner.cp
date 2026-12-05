@@ -839,6 +839,8 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.on_event = on_event;\n" ++
     "  root.EventWatcher = EventWatcher;\n" ++
     "  root.done = done;\n" ++
+    "  root.add_result_callback = function () {};\n" ++
+    "  root.add_completion_callback = function () {};\n" ++
     "  root.setup = setup;\n" ++
     "  root.promise_setup = promise_setup;\n" ++
     "  (function ensureDomCompat() {\n" ++

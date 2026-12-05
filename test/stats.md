@@ -83,7 +83,7 @@
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
 | `/css/css-highlight-api/` (124 全量) | **28/124 (115/228, 22.6%)** | Phase 1158 摸底；主要为 `::highlight()` 绘制 reftest (87) 及 `highlightsFromPoint` 等 JS API |
-| `/css/css-properties-values-api/` (124 全量) | **85/124 (768/928, 82.8% 子测)** | Phase 1171 修复 `parsePropertySyntax` `<custom-ident>` 校验与转义匹配、`<resolution>` 规范化、`nextVal` `initialValue` 兜底及 `iframe` `srcdoc` 预连接（+1 文件 / +7 子测：`at-property-cssom` 全绿） |
+| `/css/css-properties-values-api/` (123 非挂起) | **86/123 (798/1047, 76.2% 子测)** | Phase 1172 修复视口单位计算独立性放行、按文档隔离 `@property` 同步、`<string>` 规范化、`reMap` 放行未注册 `--*`、`getPropList` 枚举、初始值快照过渡及 `add_result_callback`（+1 文件 / +30 子测：`get-computed-style-enumeration` 全绿） |
 | `/css/css-font-loading/` (33 全量) | **10/33 (24/106, 30.3%)** | Phase 1158 摸底；`FontFaceSet` CSS-connected 与描述符校验 |
 | `/css/cssom-view/` (前 150 项) | **54/150 (212/598, 36.0%)** | Phase 1159 摸底（共 247 项）；`getBoundingClientRect`/命中测试/`GeometryUtils`/`MediaQueryList` |
 | `/css/css-rhythm/` (35 全量) | **8/35 (70/201, 22.9%)** | Phase 1159 摸底；`block-step-*` 属性解析与块级步进布局 |
@@ -112,6 +112,9 @@
 | `/css/css-transforms/rotate/` (14 全量) | **5/14 (5/14, 35.7%)** | Phase 1169 摸底；9 项 SVG `transform="rotate(...)"` reftest 像素差异 |
 | `/css/css-transforms/scale/` (16 全量) | **0/16 (0/16, 0.0%)** | Phase 1169 摸底；16 项 SVG `transform="scale(...)"` reftest 像素差异 |
 | `/css/css-transforms/translate/` (19 全量) | **1/19 (1/19, 5.3%)** | Phase 1169 摸底；18 项 SVG `transform="translate(...)"` reftest 像素差异 |
+| `/css/css-transitions/` (142 非挂起) | **86/142 (519/768, 60.6%)** | Phase 1172 摸底（共 196 项，前 150 中 8 项挂起）；`CSSTransition` 生命周期/`getAnimations()` 排序/过渡事件 |
+| `/css/css-animations/` (前 150 项) | **97/150 (111/319, 64.7%)** | Phase 1172 摸底（共 267 项）；`getAnimations()`/`playState`/合成顺序 |
+| `/css/css-writing-modes/` (前 150 项) | **61/150 (62/151, 40.7%)** | Phase 1172 摸底（共 541 项）；竖排布局与 `available-size` reftest |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
