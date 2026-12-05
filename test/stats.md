@@ -93,6 +93,7 @@
 | `/css/css-sizing/contain-intrinsic-size/parsing/` | **3/3 (88/88)** | Phase 1201 |
 | `/css/css-text-decor/text-shadow/parsing/` | **3/3 (25/25)** | Phase 1201 |
 | `/css/css-viewport/zoom/parsing/` | **3/3 (40/40)** | Phase 1202 |
+| `/css/css-display/parsing/` | **5/5 (291/291)** | Phase 1203 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -192,17 +193,19 @@
 | `/css/motion/parsing/` (20 全量) | **14/20 (306/352, 70.0%)** | Phase 1190 清理重复 `offset` 分支、支持 `ray(at ...)` 与 `path(nonzero)` 拒绝（+26 子测） |
 | `/css/css-image-animation/` (23 全量) | **13/23 (13/27, 56.5%)** | Phase 1188 摸底；`image-animation` paused/stopped reftest 与 `:animated-image` |
 | `/css/css-navigation/` (28 全量) | **5/28 (37/86, 17.9%)** | Phase 1188 摸底；`@navigation`/`link-to()`/`crossdoc-*` |
-| `/css/css-ui/parsing/` (39 全量) | **35/39 (334/358, 89.7%)** | Phase 1191 摸底；仅余 `outline: invert`/`cursor` 渐变角度/`interactivity` 过渡/`outline-color: auto` 4 项 |
+| `/css/css-ui/parsing/` (39 全量) | **36/39 (340/358, 92.3%)** | Phase 1203 修复 `interactivity` 离散过渡（+1 文件）；余 3 项（`cursor` 上游拼写 bug / `outline: invert` 历史兼容 / `outline-color` 测试隔离） |
 | `/css/css-fonts/parsing/` (84 全量) | **81/84 (1,389/1,481, 96.4%)** | Phase 1199 展开 `menu` 系统字体简写与删除 `font-stretch` 索引暴露（+1 子测）；仅余 `font-computed`、`font-size-computed`、`font-stretch-alias` 3 项 |
 | `/css/css-gaps/parsing/` (50 全量) | **16/50 (425/1,750, 32.0%)** | Phase 1193 摸底；`repeat(...)`/多值 `column-rule-*` 与 `rule-color`/`rule-width` 简写 |
 | `/css/selectors/parsing/` (22 全量 / `wpt-tests.json` 16) | **16/16 (161/161 `wpt-tests.json`, 100%)** | Phase 1202 修复 `:host(:is(...))`/`:host(:not(.a .b))`、`:has-slotted(div + div)` 与 `:heading` 仅整数校验（`wpt-tests.json` 16/16 全绿） |
 | `/css/css-rhythm/parsing/` (15 全量) | **5/15 (55/155, 33.3%)** | Phase 1194 摸底；`block-step*` 解析与计算样式未接入 |
-| `/css/css-display/parsing/` (5 全量) | **4/5 (287/291, 80.0%)** | Phase 1197 修复 `display` `tryNativeComputedProp` 绕行（+1 文件 / +66 子测，`tentative` 全绿）；仅余 `inline-table` 块化映射 |
 | `/css/css-animations/parsing/` (42 全量) | **39/42 (517/575, 92.9%)** | Phase 1198 修复 `keyframe-selectors` `_isValidCalcSyntax`、`animation-range` 简写全链路与 `@keyframes` 空块（+2 文件 / +42 子测） |
 | `/css/css-navigation/tentative/parsing/` (9 全量) | **1/9 (37/71, 11.1%)** | Phase 1199 摸底；`@location`/`@navigation` 序列化与 `:link-to()` |
 | `/css/css-scroll-snap/scroll-initial-target/parsing/` (3 全量 / `wpt-tests.json` 1) | **1/1 (5/5 `wpt-tests.json`, 100%)** | Phase 1202 补齐 `scroll-initial-target` 计算样式支持 |
 | `/css/css-grid/grid-lanes/tentative/parsing/` (16 全量) | **10/16 (90/206, 62.5%)** | Phase 1197 摸底；`grid-lanes` 简写、`grid-lanes-direction` 序与 `subgrid` |
 | `/css/css-inline/text-box-trim/parsing/` (11 全量 / `wpt-tests.json` 3) | **3/3 (49/49 `wpt-tests.json`, 100%)** | Phase 1202 补齐 `text-box-trim` 关键字白名单（`none \| trim-start \| trim-end \| trim-both`） |
+| `/css/css-conditional/container-queries/` (67 全量) | **42/67 (209/258, 62.7%)** | Phase 1203 摸底；`@container` `em`/`rem`/`calc()` 与伪元素容器查询 |
+| `/css/css-borders/corner-shape/` (52 全量) | **5/52 (118/442, 9.6%)** | Phase 1203 摸底；`corner-shape` 解析/计算样式及渲染 |
+| `/dom/observable/` (23 全量) | **0/23 (0/235, 0.0%)** | Phase 1203 摸底；`Observable` 与 `EventTarget.prototype.when` 未实现 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

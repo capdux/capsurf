@@ -59371,9 +59371,9 @@
             }
           }
           if (prevVal === undefined || nextVal === undefined || prevVal === nextVal) return;
-          if (prop === "display") {
+          if (prop === "display" || prop === "interactivity") {
             if (spec.behavior !== "allow-discrete") return;
-            if (String(prevVal).trim().toLowerCase() === "none") return;
+            if (prop === "display" && String(prevVal).trim().toLowerCase() === "none") return;
           }
 
           let startFromVal = prevVal;
@@ -77568,9 +77568,11 @@
           if (canonInline && res !== canonInline) {
             return null;
           }
-          if (res === "inline-table") {
+          if (res !== "none" && res !== "contents") {
             const elPos = (globalThis.__capsurf_get_computed_prop(nid, "position") || "static").trim().toLowerCase();
             if (elPos === "absolute" || elPos === "fixed") return null;
+            const elFloat = (globalThis.__capsurf_get_computed_prop(nid, "float") || "none").trim().toLowerCase();
+            if (elFloat !== "none" && elFloat !== "") return null;
           }
           if (!element.namespaceURI || element.namespaceURI.indexOf("MathML") === -1) {
             const inlineDisp = (element.style && element.style.display) ? String(element.style.display) : "";

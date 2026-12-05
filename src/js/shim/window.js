@@ -17629,9 +17629,11 @@ function installWindow(global) {
         if (canonInline && res !== canonInline) {
           return null;
         }
-        if (res === "inline-table") {
+        if (res !== "none" && res !== "contents") {
           const elPos = (globalThis.__capsurf_get_computed_prop(nid, "position") || "static").trim().toLowerCase();
           if (elPos === "absolute" || elPos === "fixed") return null;
+          const elFloat = (globalThis.__capsurf_get_computed_prop(nid, "float") || "none").trim().toLowerCase();
+          if (elFloat !== "none" && elFloat !== "") return null;
         }
         if (!element.namespaceURI || element.namespaceURI.indexOf("MathML") === -1) {
           const inlineDisp = (element.style && element.style.display) ? String(element.style.display) : "";

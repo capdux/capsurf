@@ -2581,9 +2581,9 @@ if (typeof globalThis !== "undefined") {
           }
         }
         if (prevVal === undefined || nextVal === undefined || prevVal === nextVal) return;
-        if (prop === "display") {
+        if (prop === "display" || prop === "interactivity") {
           if (spec.behavior !== "allow-discrete") return;
-          if (String(prevVal).trim().toLowerCase() === "none") return;
+          if (prop === "display" && String(prevVal).trim().toLowerCase() === "none") return;
         }
 
         let startFromVal = prevVal;

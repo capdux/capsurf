@@ -5876,3 +5876,7 @@
 ## [Phase 1202] zoom/parsing (#84) 100% + text-box-trim/selectors/scroll-initial-target 全绿
 - `src/js/shim/{cssom,window,selector}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `zoom` 全链路（含 `sign()` 单位）、`scroll-initial-target` 计算样式、`text-box-trim` 白名单及 `:host`/`:has-slotted`/`:heading` 选择器。
 - `test/stats.md`: 晋级 `/css/css-viewport/zoom/parsing/` (**3/3, 40/40, #84**) 至 §0.1 全绿，同步 `selectors/parsing/` (**16/16**)、`text-box-trim/parsing/` (**3/3**)、`scroll-initial-target/parsing/` (**1/1**)。
+
+## [Phase 1203] display/parsing (#85) 100% + css-ui/parsing 36/39 + 3 池摸底
+- `src/js/shim/{window,animations}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `display` `absolute/fixed/float` 块化绕行、`interactivity` 离散过渡门控。
+- `test/stats.md`: 晋级 `/css/css-display/parsing/` (**5/5, 291/291, #85**) 至 §0.1 全绿，更新 `/css/css-ui/parsing/` (**36/39, 340/358**)，登记 `container-queries` (**42/67**)、`corner-shape` (**5/52**)、`observable` (**0/23**)。
