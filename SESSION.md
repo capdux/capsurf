@@ -9637,3 +9637,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1243]** `/streams/readable-streams/` **18/18 全绿 (347/347, #109)** + `/streams/transform-streams/` **11/11 全绿 (133/133, #110)** + `/html/semantics/forms/the-output-element/` **2/2 全绿 (#111)** + 2 个新池摸底：
   - `src/js/shim/streams.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：`_rsAsyncIterReturn` 具名 `"return"`、`TransformStream` `abortBeforeCancel` 精确区分 `cancel.any`/`errors.any`、`WPT_TESTHARNESS_SHIM` 补齐 `AssertionError`（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`0f8f8bcc`）：`/html/semantics/forms/the-output-element/`（2 全量）**2/2 (2/2)**、`/html/semantics/forms/the-option-element/`（7 全量）**6/7 (21/23)**、`/html/semantics/forms/the-input-element/`（103 全量）**85/103 (1,212/1,254)**。
+
+- **[2026-12-05 Phase 1244]** `/html/semantics/forms/the-input-element/` **88/103 (+3/+4 至 1,216/1,254)** + `/html/semantics/forms/the-progress-element/` **4/4 全绿 (18/18, #112)** + 2 个新池摸底：
+  - `src/js/shim/{element/forms/select,element/forms/input,node-base,file}.js` + `src/js/runtime{,_source.cp}`：`HTMLInputElement` `alpha`/`colorSpace`、`multiple` 变更重清洗 `email`、`_cloneNodeImpl` 复制 `_indeterminate`、`DataTransfer.files` 缓存及 `HTMLOptionElement` `dirty` 标志（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`542533e2`）：`/html/semantics/forms/the-progress-element/`（4 全量）**4/4 (18/18)**、`/html/semantics/forms/attributes-common-to-form-controls/`（8 全量）**6/8 (38/42)**、`/html/semantics/forms/form-submission-0/`（5 全量）**1/5 (22/30)**。

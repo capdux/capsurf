@@ -448,6 +448,9 @@ function _cloneNodeImpl(deep) {
         upgraded._checkedDirty = true;
         upgraded._checked = this._checked;
       }
+      if (this._indeterminate !== undefined) {
+        upgraded._indeterminate = Boolean(this._indeterminate);
+      }
     } else if (tag === "textarea") {
       if (this._value !== undefined) {
         upgraded._value = this._value;

@@ -21,7 +21,7 @@ function getSelectState(el) {
 }
 
 function getOptionState(el) {
-  if (!el || typeof el !== "object") return { selected: undefined, value: undefined };
+  if (!el || typeof el !== "object") return { selected: undefined, value: undefined, dirty: false };
   if (el._optState) return el._optState;
   const nid = typeof el._nid === "number" ? el._nid : 0;
   let st = null;
@@ -29,7 +29,7 @@ function getOptionState(el) {
     st = globalThis.__capsurf_optionState.get(nid);
   }
   if (!st) {
-    st = { selected: undefined, value: undefined };
+    st = { selected: undefined, value: undefined, dirty: false };
     if (nid > 0) globalThis.__capsurf_optionState.set(nid, st);
   }
   el._optState = st;
@@ -204,6 +204,7 @@ function installSelectElement(global) {
       const curIdx = owner ? owner.selectedIndex : -1;
       const ost = getOptionState(this);
       ost.selected = Boolean(v);
+      ost.dirty = true;
       if (owner) {
         const selState = getSelectState(owner);
         if (!owner.multiple) {
@@ -300,14 +301,17 @@ function installSelectElement(global) {
   HTMLOptionElement.prototype.setAttribute = function (name, value) {
     if (origOptSetAttr) origOptSetAttr.call(this, name, value);
     if (String(name).toLowerCase() === "selected") {
-      getOptionState(this).selected = true;
-      const owner = findOwnerSelect(this);
-      if (owner && !owner.multiple) {
-        getSelectState(owner).selectedIndex = undefined;
-        const opts = owner.options;
-        for (let i = 0; i < opts.length; i++) {
-          if (!isSameElement(opts[i], this)) {
-            getOptionState(opts[i]).selected = false;
+      const ost = getOptionState(this);
+      if (!ost.dirty) {
+        ost.selected = true;
+        const owner = findOwnerSelect(this);
+        if (owner && !owner.multiple) {
+          getSelectState(owner).selectedIndex = undefined;
+          const opts = owner.options;
+          for (let i = 0; i < opts.length; i++) {
+            if (!isSameElement(opts[i], this)) {
+              getOptionState(opts[i]).selected = false;
+            }
           }
         }
       }
@@ -318,10 +322,13 @@ function installSelectElement(global) {
   HTMLOptionElement.prototype.removeAttribute = function (name) {
     if (origOptRemoveAttr) origOptRemoveAttr.call(this, name);
     if (String(name).toLowerCase() === "selected") {
-      getOptionState(this).selected = false;
-      const owner = findOwnerSelect(this);
-      if (owner && !owner.multiple) {
-        getSelectState(owner).selectedIndex = undefined;
+      const ost = getOptionState(this);
+      if (!ost.dirty) {
+        ost.selected = false;
+        const owner = findOwnerSelect(this);
+        if (owner && !owner.multiple) {
+          getSelectState(owner).selectedIndex = undefined;
+        }
       }
     }
   };
@@ -347,7 +354,7 @@ function installSelectElement(global) {
     if (text !== undefined && String(text) !== "") opt.text = text;
     if (value !== undefined) opt.value = value;
     if (defaultSelected !== undefined) opt.defaultSelected = Boolean(defaultSelected);
-    if (selected !== undefined || defaultSelected) opt.selected = Boolean(selected);
+    if (selected !== undefined) opt.selected = Boolean(selected);
     return opt;
   };
   Object.defineProperty(OptionCtor, "name", { value: "Option", configurable: true });

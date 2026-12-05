@@ -6040,3 +6040,7 @@
 ## [Phase 1243] readable-streams 18/18 (#109) + transform-streams 11/11 (#110) + the-output-element 2/2 (#111)
 - `src/js/shim/streams.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `_rsAsyncIterReturn` 命名、`TransformStream` `abortBeforeCancel`、`AssertionError`。
 - `test/stats.md`: 晋升 `readable-streams/` (#109)、`transform-streams/` (#110)、`the-output-element/` (#111) 至 §0.1，登记 `the-option-element/` (**6/7**)、`the-input-element/` (**85/103**)。
+
+## [Phase 1244] the-input-element 88/103 (+3/+4) + the-progress-element 4/4 (#112) + 2 新池摸底
+- `src/js/shim/{element/forms/select,element/forms/input,node-base,file}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `alpha`/`colorSpace`、`multiple` 重清洗 `email`、`_indeterminate` 克隆、`DataTransfer.files` 缓存、`option` `dirty`。
+- `test/stats.md`: 晋升 `the-progress-element/` (#112) 至 §0.1，更新 `the-input-element/` (**88/103, 1,216/1,254**)，登记 `attributes-common-to-form-controls/` (**6/8**)、`form-submission-0/` (**1/5**)。

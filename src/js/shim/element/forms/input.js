@@ -535,6 +535,44 @@ function installInputElement(global) {
     configurable: true,
   });
 
+  Object.defineProperty(HTMLInputElement.prototype, "alpha", {
+    get: function () {
+      return this.hasAttribute ? this.hasAttribute("alpha") : false;
+    },
+    set: function (v) {
+      if (v) this.setAttribute("alpha", "");
+      else this.removeAttribute("alpha");
+    },
+    configurable: true,
+  });
+
+  Object.defineProperty(HTMLInputElement.prototype, "colorSpace", {
+    get: function () {
+      const v = this.getAttribute ? this.getAttribute("colorspace") : null;
+      return (v && /^[dD][iI][sS][pP][lL][aA][yY]-[pP]3$/.test(v)) ? "display-p3" : "limited-srgb";
+    },
+    set: function (v) {
+      this.setAttribute("colorspace", String(v));
+    },
+    configurable: true,
+  });
+
+  const origInputSetAttr = HTMLInputElement.prototype.setAttribute;
+  HTMLInputElement.prototype.setAttribute = function (name, value) {
+    if (origInputSetAttr) origInputSetAttr.call(this, name, value);
+    if (String(name).toLowerCase() === "multiple" && this.type === "email" && this._valueDirty) {
+      this._value = sanitizeForInput(this, this._value);
+    }
+  };
+
+  const origInputRemoveAttr = HTMLInputElement.prototype.removeAttribute;
+  HTMLInputElement.prototype.removeAttribute = function (name) {
+    if (origInputRemoveAttr) origInputRemoveAttr.call(this, name);
+    if (String(name).toLowerCase() === "multiple" && this.type === "email" && this._valueDirty) {
+      this._value = sanitizeForInput(this, this._value);
+    }
+  };
+
   Object.defineProperty(HTMLInputElement.prototype, "form", {
     get: function () {
       return findAssociatedForm(this);

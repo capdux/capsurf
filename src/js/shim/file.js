@@ -2433,13 +2433,15 @@ Object.defineProperty(DataTransfer.prototype, "files", {
   get: function () {
     const st = _dtState.get(this);
     if (!st) throw new TypeError("Illegal invocation");
-    const files = [];
+    if (!st.fileList) st.fileList = createFileList([]);
+    const targetFiles = st.fileList._files;
+    targetFiles.length = 0;
     for (let i = 0; i < st.items.length; i++) {
       if (st.items[i].kind === "file") {
-        files.push(st.items[i].getAsFile());
+        targetFiles.push(st.items[i].getAsFile());
       }
     }
-    return createFileList(files);
+    return st.fileList;
   },
   configurable: true,
   enumerable: true,

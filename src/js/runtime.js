@@ -24147,6 +24147,9 @@
           upgraded._checkedDirty = true;
           upgraded._checked = this._checked;
         }
+        if (this._indeterminate !== undefined) {
+          upgraded._indeterminate = Boolean(this._indeterminate);
+        }
       } else if (tag === "textarea") {
         if (this._value !== undefined) {
           upgraded._value = this._value;
@@ -43048,6 +43051,44 @@
       configurable: true,
     });
 
+    Object.defineProperty(HTMLInputElement.prototype, "alpha", {
+      get: function () {
+        return this.hasAttribute ? this.hasAttribute("alpha") : false;
+      },
+      set: function (v) {
+        if (v) this.setAttribute("alpha", "");
+        else this.removeAttribute("alpha");
+      },
+      configurable: true,
+    });
+
+    Object.defineProperty(HTMLInputElement.prototype, "colorSpace", {
+      get: function () {
+        const v = this.getAttribute ? this.getAttribute("colorspace") : null;
+        return (v && /^[dD][iI][sS][pP][lL][aA][yY]-[pP]3$/.test(v)) ? "display-p3" : "limited-srgb";
+      },
+      set: function (v) {
+        this.setAttribute("colorspace", String(v));
+      },
+      configurable: true,
+    });
+
+    const origInputSetAttr = HTMLInputElement.prototype.setAttribute;
+    HTMLInputElement.prototype.setAttribute = function (name, value) {
+      if (origInputSetAttr) origInputSetAttr.call(this, name, value);
+      if (String(name).toLowerCase() === "multiple" && this.type === "email" && this._valueDirty) {
+        this._value = sanitizeForInput(this, this._value);
+      }
+    };
+
+    const origInputRemoveAttr = HTMLInputElement.prototype.removeAttribute;
+    HTMLInputElement.prototype.removeAttribute = function (name) {
+      if (origInputRemoveAttr) origInputRemoveAttr.call(this, name);
+      if (String(name).toLowerCase() === "multiple" && this.type === "email" && this._valueDirty) {
+        this._value = sanitizeForInput(this, this._value);
+      }
+    };
+
     Object.defineProperty(HTMLInputElement.prototype, "form", {
       get: function () {
         return findAssociatedForm(this);
@@ -43446,7 +43487,7 @@
   }
 
   function getOptionState(el) {
-    if (!el || typeof el !== "object") return { selected: undefined, value: undefined };
+    if (!el || typeof el !== "object") return { selected: undefined, value: undefined, dirty: false };
     if (el._optState) return el._optState;
     const nid = typeof el._nid === "number" ? el._nid : 0;
     let st = null;
@@ -43454,7 +43495,7 @@
       st = globalThis.__capsurf_optionState.get(nid);
     }
     if (!st) {
-      st = { selected: undefined, value: undefined };
+      st = { selected: undefined, value: undefined, dirty: false };
       if (nid > 0) globalThis.__capsurf_optionState.set(nid, st);
     }
     el._optState = st;
@@ -43629,6 +43670,7 @@
         const curIdx = owner ? owner.selectedIndex : -1;
         const ost = getOptionState(this);
         ost.selected = Boolean(v);
+        ost.dirty = true;
         if (owner) {
           const selState = getSelectState(owner);
           if (!owner.multiple) {
@@ -43725,14 +43767,17 @@
     HTMLOptionElement.prototype.setAttribute = function (name, value) {
       if (origOptSetAttr) origOptSetAttr.call(this, name, value);
       if (String(name).toLowerCase() === "selected") {
-        getOptionState(this).selected = true;
-        const owner = findOwnerSelect(this);
-        if (owner && !owner.multiple) {
-          getSelectState(owner).selectedIndex = undefined;
-          const opts = owner.options;
-          for (let i = 0; i < opts.length; i++) {
-            if (!isSameElement(opts[i], this)) {
-              getOptionState(opts[i]).selected = false;
+        const ost = getOptionState(this);
+        if (!ost.dirty) {
+          ost.selected = true;
+          const owner = findOwnerSelect(this);
+          if (owner && !owner.multiple) {
+            getSelectState(owner).selectedIndex = undefined;
+            const opts = owner.options;
+            for (let i = 0; i < opts.length; i++) {
+              if (!isSameElement(opts[i], this)) {
+                getOptionState(opts[i]).selected = false;
+              }
             }
           }
         }
@@ -43743,10 +43788,13 @@
     HTMLOptionElement.prototype.removeAttribute = function (name) {
       if (origOptRemoveAttr) origOptRemoveAttr.call(this, name);
       if (String(name).toLowerCase() === "selected") {
-        getOptionState(this).selected = false;
-        const owner = findOwnerSelect(this);
-        if (owner && !owner.multiple) {
-          getSelectState(owner).selectedIndex = undefined;
+        const ost = getOptionState(this);
+        if (!ost.dirty) {
+          ost.selected = false;
+          const owner = findOwnerSelect(this);
+          if (owner && !owner.multiple) {
+            getSelectState(owner).selectedIndex = undefined;
+          }
         }
       }
     };
@@ -43772,7 +43820,7 @@
       if (text !== undefined && String(text) !== "") opt.text = text;
       if (value !== undefined) opt.value = value;
       if (defaultSelected !== undefined) opt.defaultSelected = Boolean(defaultSelected);
-      if (selected !== undefined || defaultSelected) opt.selected = Boolean(selected);
+      if (selected !== undefined) opt.selected = Boolean(selected);
       return opt;
     };
     Object.defineProperty(OptionCtor, "name", { value: "Option", configurable: true });
@@ -49732,13 +49780,15 @@
     get: function () {
       const st = _dtState.get(this);
       if (!st) throw new TypeError("Illegal invocation");
-      const files = [];
+      if (!st.fileList) st.fileList = createFileList([]);
+      const targetFiles = st.fileList._files;
+      targetFiles.length = 0;
       for (let i = 0; i < st.items.length; i++) {
         if (st.items[i].kind === "file") {
-          files.push(st.items[i].getAsFile());
+          targetFiles.push(st.items[i].getAsFile());
         }
       }
-      return createFileList(files);
+      return st.fileList;
     },
     configurable: true,
     enumerable: true,
