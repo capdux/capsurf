@@ -1667,6 +1667,49 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
     for (const k in f0) if (k !== "offset" && k !== "easing" && k !== "composite") props.add(k);
     for (const k in f1) if (k !== "offset" && k !== "easing" && k !== "composite") props.add(k);
 
+    function resolveKeyframeVars(rawVal, extraMap) {
+      if (typeof rawVal !== "string" || rawVal.indexOf("var(") === -1) return rawVal;
+      const resolveName = (name, depth) => {
+        if (depth > 8) return undefined;
+        let v = extraMap && extraMap[name] !== undefined ? extraMap[name] : (underlyingMap ? underlyingMap.get(name) : undefined);
+        if (v === undefined && name.startsWith("--") && typeof globalThis !== "undefined") {
+          const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(name)) ||
+            (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(name));
+          if (reg && reg.initialValue !== null && reg.initialValue !== undefined) v = reg.initialValue;
+        }
+        if (typeof v === "string" && v.indexOf("var(") !== -1) return subst(v, depth + 1);
+        return v;
+      };
+      const subst = (str, depth) => {
+        if (typeof str !== "string" || str.indexOf("var(") === -1 || depth > 8) return str;
+        let out = "";
+        let i = 0;
+        while (i < str.length) {
+          const idx = str.indexOf("var(", i);
+          if (idx === -1) { out += str.slice(i); break; }
+          out += str.slice(i, idx);
+          let j = idx + 4, d = 1, comma = -1;
+          while (j < str.length && d > 0) {
+            const ch = str[j];
+            if (ch === "(") d++;
+            else if (ch === ")") d--;
+            else if (ch === "," && d === 1 && comma === -1) comma = j;
+            j++;
+          }
+          if (d !== 0) { out += str.slice(idx); break; }
+          const vn = str.slice(idx + 4, comma !== -1 ? comma : j - 1).trim();
+          const fb = comma !== -1 ? str.slice(comma + 1, j - 1).trim() : null;
+          const rep = resolveName(vn, depth);
+          if (rep !== undefined && rep !== "") out += String(rep);
+          else if (fb !== null) out += String(subst(fb, depth + 1));
+          else return str;
+          i = j;
+        }
+        return out;
+      };
+      return subst(rawVal, 0);
+    }
+
     for (const prop of props) {
       const kebab = prop.startsWith("--") ? prop : prop.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
       let u = underlyingMap ? underlyingMap.get(kebab) : undefined;
@@ -1675,8 +1718,10 @@ function computeAnimatedStylesForElement(element, pseudoElt, underlyingMap) {
           (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(kebab));
         if (reg && reg.initialValue !== null && reg.initialValue !== undefined) u = reg.initialValue;
       }
-      const v0 = composeAnimValue(kebab, u, f0[prop], f0.composite || effect.composite);
-      const v1 = composeAnimValue(kebab, u, f1[prop], f1.composite || effect.composite);
+      const rawF0 = resolveKeyframeVars(f0[prop], result);
+      const rawF1 = resolveKeyframeVars(f1[prop], result);
+      const v0 = composeAnimValue(kebab, u, rawF0, f0.composite || effect.composite);
+      const v1 = composeAnimValue(kebab, u, rawF1, f1.composite || effect.composite);
       let outVal;
       if (v0 !== undefined && v1 !== undefined) {
         outVal = String(interpolateAnimValue(kebab, v0, v1, easedP));
@@ -2570,6 +2615,21 @@ if (typeof globalThis !== "undefined") {
           fireAnimationEvent(element, "animationstart", sp.name, initialElapsed);
         });
       } else if (existingRec.anim) {
+        const eff = existingRec.anim.effect;
+        if (eff && typeof eff.getTiming === "function" && typeof eff.updateTiming === "function") {
+          const curT = eff.getTiming();
+          if (curT.delay !== sp.delayMs || curT.duration !== sp.durationMs || curT.easing !== sp.easing ||
+              curT.iterations !== sp.iterations || curT.direction !== sp.direction || curT.fill !== sp.fill) {
+            eff.updateTiming({
+              delay: sp.delayMs,
+              duration: sp.durationMs,
+              easing: sp.easing,
+              iterations: sp.iterations,
+              direction: sp.direction,
+              fill: sp.fill
+            });
+          }
+        }
         const nextCssPlayState = sp.playState || "running";
         if (nextCssPlayState !== existingRec.cssPlayState) {
           existingRec.cssPlayState = nextCssPlayState;
@@ -2856,6 +2916,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.__capsurf_syncCssTransitionsAndAnimations = syncCssTransitionsAndAnimations;
     globalThis.__capsurf_notifyCssStyleChange = notifyCssStyleChange;
     globalThis.__capsurf_ensureBeforeChangeSnapshot = ensureBeforeChangeSnapshot;
+    globalThis.__capsurf_flushPendingStyleChecks = _flushCssAnimHook;
     globalThis.__capsurf_hasCssAnimState = function (el, pseudoElt) {
       const base = _cssAnimStateMap.get(el);
       if (base) {

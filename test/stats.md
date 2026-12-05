@@ -83,7 +83,7 @@
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
 | `/css/css-highlight-api/` (124 全量) | **28/124 (115/228, 22.6%)** | Phase 1158 摸底；主要为 `::highlight()` 绘制 reftest (87) 及 `highlightsFromPoint` 等 JS API |
-| `/css/css-properties-values-api/` (124 全量) | **76/124 (694/928, 74.8% 子测)** | Phase 1165 修复 `transition` 简写 `--*` 校验、`Symbol.toStringTag`、`parseTransitionSpecs` `--*` 大小写及 `<transform-list>` 前缀补全与 `accumulate`（+24 文件 / +52 子测：`transition-*` 批量全绿） |
+| `/css/css-properties-values-api/` (124 全量) | **78/124 (705/928, 76.0% 子测)** | Phase 1167 新增 `__capsurf_syncAtProperties`、`__capsurf_flushPendingStyleChecks`、`resolveVarsInMap` 简写展开与关键帧 `var()` 解析（+2 文件 / +11 子测，`used-in-shorthand` 与 `transition-inherited-used-by-standard-property` 全绿） |
 | `/css/css-font-loading/` (33 全量) | **10/33 (24/106, 30.3%)** | Phase 1158 摸底；`FontFaceSet` CSS-connected 与描述符校验 |
 | `/css/cssom-view/` (前 150 项) | **54/150 (212/598, 36.0%)** | Phase 1159 摸底（共 247 项）；`getBoundingClientRect`/命中测试/`GeometryUtils`/`MediaQueryList` |
 | `/css/css-rhythm/` (35 全量) | **8/35 (70/201, 22.9%)** | Phase 1159 摸底；`block-step-*` 属性解析与块级步进布局 |
@@ -99,10 +99,13 @@
 | `/dom/events/scrolling/` (38 全量) | **4/38 (6/88, 10.5%)** | Phase 1164 摸底；`scrollend` 事件与 `testdriver action_sequence` |
 | `/css/css-contain/content-visibility/` (前 150 项) | **77/150 (133/246, 51.3%)** | Phase 1165 摸底（共 243 项）；reftest 与 hit-test 隐藏跳过 |
 | `/css/css-text/overflow-wrap/` (58 全量) | **19/58 (19/58, 32.8%)** | Phase 1165 摸底；`overflow-wrap` 断行 reftest |
-| `/css/css-fonts/variations/` (34 全量) | **22/34 (278/486, 64.7%)** | Phase 1166 补齐 `font-weight`/`font-style`/`font-stretch` `calc` 维度校验、`serializeCssValue` 科学计数法与 `@font-face` 描述符（+2 子测）；余 `calc(100.5)`/`1e+009%`/字重匹配 |
+| `/css/css-fonts/variations/` (34 全量) | **22/34 (285/486, 64.7%)** | Phase 1167 补齐 `hasInvalidCalcUnitMix` 裸数+单位混排拒绝与 `@font-face` 描述符 `calc()` 支持（+7 子测）；余 `calc` 化简/`1e+009%`/字重匹配 |
 | `/css/css-text/word-break/` (138 全量) | **52/138 (19/105, 37.7%)** | Phase 1166 摸底；86 项 reftest 断词像素差异 |
 | `/css/css-text/line-break/` (85 全量) | **5/85 (5/85, 5.9%)** | Phase 1166 摸底；80 项 reftest 禁则换行像素差异 |
 | `/css/css-text/hyphens/` (62 全量) | **10/62 (5/57, 16.1%)** | Phase 1166 摸底；52 项 reftest 连字符像素差异 |
+| `/css/css-text/letter-spacing/` (33 全量) | **10/33 (11/34, 30.3%)** | Phase 1167 摸底；23 项 reftest 字距像素差异 |
+| `/css/css-text/word-spacing/` (8 全量) | **4/8 (15/19, 50.0%)** | Phase 1167 摸底；4 项 reftest 词距像素差异 |
+| `/css/css-text/text-indent/` (28 全量) | **10/28 (9/27, 35.7%)** | Phase 1167 摸底；reftest 首行缩进像素差异与 `percentage-value-intrinsic-size` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

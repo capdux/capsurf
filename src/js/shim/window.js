@@ -10042,6 +10042,17 @@ function installWindow(global) {
           computedMap.delete(k);
         } else {
           computedMap.set(k, res);
+          if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_expandShorthand === "function") {
+            const exp = globalThis.__capsurf_expandShorthand(k, res);
+            if (Array.isArray(exp) && exp.length > 0) {
+              for (let ei = 0; ei < exp.length; ei++) {
+                const pair = exp[ei];
+                if (pair && pair[0] && pair[1] !== undefined && !computedMap.has(pair[0])) {
+                  computedMap.set(pair[0], String(pair[1]));
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -10875,6 +10886,7 @@ function installWindow(global) {
 
     function canonicalizeRegisteredPropVal(synRaw, rawVal, fsPx) {
       const syn = String(synRaw || "*").trim();
+      if (syn === "*" && String(rawVal) === " ") return " ";
       const val = String(rawVal == null ? "" : rawVal).trim();
       if (!val || syn === "*") return val;
       if (syn === "<length>") {
@@ -16556,6 +16568,14 @@ function installWindow(global) {
     }
 
     function buildLiveComputedMap() {
+      if (typeof globalThis !== "undefined") {
+        if (!globalThis.__capsurf_capturingBeforeChange && typeof globalThis.__capsurf_flushPendingStyleChecks === "function") {
+          globalThis.__capsurf_flushPendingStyleChecks();
+        }
+        if (typeof globalThis.__capsurf_syncAtProperties === "function") {
+          globalThis.__capsurf_syncAtProperties(liveDoc);
+        }
+      }
       const rawMap = collectRawComputedMap(element, normalizedPseudo);
       const map = new Map(rawMap);
       applyUsedValuesToComputedMap(element, map, normalizedPseudo);

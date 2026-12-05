@@ -5732,3 +5732,7 @@
 ## [Phase 1166] css-fonts/variations (+2 子测) + css-properties-values-api 76/124 + css-text 子目录摸底
 - `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `font-*` `calc` 维度校验、`serializeCssValue` 科学计数法、`isValidFontFaceDescriptor`、`--*` 动画大小写/初始值/祖先覆盖。
 - `test/stats.md`: 更新 `/css/css-fonts/variations/` (**22/34, 278/486**)，登记 `/css/css-text/word-break/` (**52/138**)、`/css/css-text/line-break/` (**5/85**)、`/css/css-text/hyphens/` (**10/62**)。
+
+## [Phase 1167] css-properties-values-api 78/124 (+2/+11, 705/928) + variations (+7 子测) + css-text 摸底
+- `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `hasInvalidCalcUnitMix` 裸数+单位混排拒绝、`@font-face` `calc()` 描述符、`__capsurf_syncAtProperties`、`__capsurf_flushPendingStyleChecks`、`updateTiming`、关键帧 `var()` 解析与 `resolveVarsInMap` 简写展开。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` (**78/124, 705/928**)、`/css/css-fonts/variations/` (**22/34, 285/486**)，登记 `/css/css-text/letter-spacing/` (**10/33**)、`/css/css-text/word-spacing/` (**4/8**)、`/css/css-text/text-indent/` (**10/28**)。
