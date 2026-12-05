@@ -7199,10 +7199,44 @@
       return rows.map((cells) => '"' + cells.join(" ") + '"').join(" ");
     }
     if (key === "grid-template-columns" || key === "grid-template-rows") {
-      if (s.includes("[]") || /\[\s+\]/.test(s)) {
-        return s.replace(/\[\s*\]/g, "").replace(/\s+/g, " ").replace(/,\s+/g, ", ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").trim();
+      let res = s;
+      if (res.includes("[]") || /\[\s+\]/.test(res)) {
+        res = res.replace(/\[\s*\]/g, "").replace(/\s+/g, " ").replace(/,\s+/g, ", ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").trim();
       }
-      return s;
+      if (/(?:calc|min|max|clamp)\(/i.test(res)) {
+        const splitGT = (str) => {
+          const out = []; let c = "", p = 0, b = 0;
+          for (let i = 0; i < str.length; i++) {
+            const ch = str[i];
+            if (ch === "(") p++; else if (ch === ")" && p > 0) p--;
+            else if (ch === "[" && p === 0) b++; else if (ch === "]" && p === 0 && b > 0) b--;
+            if (p === 0 && b === 0 && /\s/.test(ch)) { if (c) { out.push(c); c = ""; } }
+            else c += ch;
+          }
+          if (c) out.push(c);
+          return out;
+        };
+        const canonGridExpr = (str) => {
+          const toks = splitGT(str);
+          return toks.map((tk) => {
+            if (/^(?:calc|min|max|clamp)\(/i.test(tk)) return canonicalizeCalcToken(tk);
+            if (/^(?:minmax|fit-content)\(/i.test(tk) && tk.endsWith(")")) {
+              const op = tk.indexOf("(");
+              const fn = tk.slice(0, op + 1);
+              const inn = tk.slice(op + 1, -1);
+              const parts = splitTopLevelComma(inn);
+              return fn + parts.map((pt) => canonGridExpr(pt.trim())).join(", ") + ")";
+            }
+            if (/^repeat\(/i.test(tk) && tk.endsWith(")")) {
+              const rm = /^repeat\(\s*([^,]+)\s*,\s*(.+)\s*\)$/i.exec(tk);
+              if (rm) return "repeat(" + rm[1].trim() + ", " + canonGridExpr(rm[2].trim()) + ")";
+            }
+            return tk;
+          }).join(" ");
+        };
+        res = canonGridExpr(res);
+      }
+      return res;
     }
     if (key === "font-synthesis") {
       const p = splitCssTokens(s.toLowerCase());

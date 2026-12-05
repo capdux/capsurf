@@ -16280,65 +16280,83 @@ function installWindow(global) {
         const gRaw = computedMap.get(gProp);
         const pctBaseRaw = gi === 0 ? computedMap.get("width") : computedMap.get("height");
         const pctBase = (pctBaseRaw && pctBaseRaw !== "auto") ? Math.max(0, evalCssLengthExpr(pctBaseRaw, 0, fsG) || 0) : 0;
-        const calcChildAxisSize = (cInfo) => {
-          let sz = 0;
+        const calcChildAxisSizes = (cInfo) => {
+          let szMin = 0, szMax = 0;
           const szProp = gi === 0 ? "width" : "height";
           const minProp = gi === 0 ? "min-width" : "min-height";
           const maxProp = gi === 0 ? "max-width" : "max-height";
           const cSzRaw = cInfo.map.get(szProp);
           if (cSzRaw && cSzRaw !== "auto") {
-            sz = Math.max(0, evalCssLengthExpr(cSzRaw, pctBase, cInfo.fs) || 0);
+            const px = Math.max(0, evalCssLengthExpr(cSzRaw, pctBase, cInfo.fs) || 0);
+            szMin = px; szMax = px;
           } else {
             const txt = String((cInfo.el && cInfo.el.textContent) || "").trim();
             if (txt.length > 0) {
               if (gi === 0) {
-                sz = txt.length * cInfo.fs;
+                szMax = txt.length * cInfo.fs;
+                const words = txt.split(/\s+/).filter(Boolean);
+                let maxW = 0;
+                for (let wi = 0; wi < words.length; wi++) {
+                  if (words[wi].length > maxW) maxW = words[wi].length;
+                }
+                szMin = maxW * cInfo.fs;
               } else {
                 const lhR = cInfo.map.get("line-height");
                 const lhV = (lhR && lhR !== "normal") ? (evalCssLengthExpr(lhR, cInfo.fs, cInfo.fs) || cInfo.fs) : cInfo.fs;
-                sz = lhV;
+                szMin = lhV; szMax = lhV;
               }
             }
           }
           const cMinRaw = cInfo.map.get(minProp);
           if (cMinRaw && cMinRaw !== "auto") {
             const cMin = Math.max(0, evalCssLengthExpr(cMinRaw, pctBase, cInfo.fs) || 0);
-            if (cMin > sz) sz = cMin;
+            if (cMin > szMin) szMin = cMin;
+            if (cMin > szMax) szMax = cMin;
           }
           const cMaxRaw = cInfo.map.get(maxProp);
           if (cMaxRaw && cMaxRaw !== "none") {
             const cMax = Math.max(0, evalCssLengthExpr(cMaxRaw, pctBase, cInfo.fs) || 0);
-            if (cMax < sz) sz = cMax;
+            if (cMax < szMin) szMin = cMax;
+            if (cMax < szMax) szMax = cMax;
           }
-          return sz;
+          return { min: szMin, max: szMax };
         };
         let childSize = 0;
         const trackChildSizes = new Map();
+        const rawChildPlacements = [];
         let leadingImplicitSize = null;
         if (isGrid && hasChild) {
           const sProp = gi === 0 ? "grid-column-start" : "grid-row-start";
           const eProp = gi === 0 ? "grid-column-end" : "grid-row-end";
+          const gFlow = String(computedMap.get("grid-auto-flow") || "row").toLowerCase();
+          const isColFlow = gFlow.includes("column");
           let autoCursor = 0;
           for (let ci = 0; ci < childInfos.length; ci++) {
             const cInfo = childInfos[ci];
-            const cSz = calcChildAxisSize(cInfo);
+            const cSzObj = calcChildAxisSizes(cInfo);
+            const cSz = cSzObj.max;
             if (cSz > childSize) childSize = cSz;
             const sRaw = String(cInfo.map.get(sProp) || "auto").trim();
             const eRaw = String(cInfo.map.get(eProp) || "auto").trim();
             let tIdx = -1;
             if (/^[+-]?\d+$/.test(sRaw)) {
               const sNum = parseInt(sRaw, 10);
-              if (sNum >= 1) tIdx = sNum - 1;
-              else if (sNum < 0) { leadingImplicitSize = Math.max(leadingImplicitSize || 0, cSz); continue; }
+              if (sNum >= 1) {
+                tIdx = sNum - 1;
+                if ((gi === 0 && !isColFlow) || (gi === 1 && isColFlow)) autoCursor = Math.max(autoCursor, tIdx + 1);
+              } else if (sNum < 0) { leadingImplicitSize = Math.max(leadingImplicitSize || 0, cSz); continue; }
             } else if (sRaw === "auto" && /^[+-]?\d+$/.test(eRaw)) {
               const eNum = parseInt(eRaw, 10);
               if (eNum <= 1) { leadingImplicitSize = Math.max(leadingImplicitSize || 0, cSz); continue; }
-              else tIdx = Math.max(0, eNum - 2);
+              else {
+                tIdx = Math.max(0, eNum - 2);
+                if ((gi === 0 && !isColFlow) || (gi === 1 && isColFlow)) autoCursor = Math.max(autoCursor, tIdx + 1);
+              }
             } else {
-              tIdx = autoCursor++;
+              tIdx = ((gi === 0 && !isColFlow) || (gi === 1 && isColFlow)) ? autoCursor++ : 0;
             }
             if (tIdx >= 0) {
-              trackChildSizes.set(tIdx, Math.max(trackChildSizes.get(tIdx) || 0, cSz));
+              rawChildPlacements.push({ tIdx: tIdx, eRaw: eRaw, min: cSzObj.min, max: cSzObj.max });
             }
           }
         }
@@ -16480,6 +16498,30 @@ function installWindow(global) {
             tracks.push(items[ii]);
           }
         }
+        const spannedItems = [];
+        for (let pi2 = 0; pi2 < rawChildPlacements.length; pi2++) {
+          const pl = rawChildPlacements[pi2];
+          let spanCount = 1;
+          if (/^span\s+(\d+)$/i.test(pl.eRaw)) {
+            spanCount = Math.max(1, parseInt(/^span\s+(\d+)$/i.exec(pl.eRaw)[1], 10));
+          } else if (/^[+-]?\d+$/.test(pl.eRaw)) {
+            const eNum = parseInt(pl.eRaw, 10);
+            if (eNum < 0) {
+              const endTrack = tracks.length + 1 + eNum;
+              if (endTrack > pl.tIdx) spanCount = endTrack - pl.tIdx;
+            } else if (eNum - 1 > pl.tIdx) {
+              spanCount = (eNum - 1) - pl.tIdx;
+            }
+          }
+          if (spanCount > 1) {
+            for (let sp = 0; sp < spanCount; sp++) {
+              if (!trackChildSizes.has(pl.tIdx + sp)) trackChildSizes.set(pl.tIdx + sp, 0);
+            }
+            spannedItems.push({ start: pl.tIdx, end: pl.tIdx + spanCount, min: pl.min, max: pl.max });
+          } else {
+            trackChildSizes.set(pl.tIdx, Math.max(trackChildSizes.get(pl.tIdx) || 0, pl.max));
+          }
+        }
         for (let trIdx = 0; trIdx < tracks.length; trIdx++) {
           const tr = tracks[trIdx];
           const t = tr.val.trim();
@@ -16544,6 +16586,45 @@ function installWindow(global) {
           }
           tr.used = tr.base;
         }
+        if (spannedItems.length > 0) {
+          for (let si = 0; si < spannedItems.length; si++) {
+            const sp = spannedItems[si];
+            const spanTracks = [];
+            let curSum = 0;
+            for (let ti2 = sp.start; ti2 < sp.end && ti2 < tracks.length; ti2++) {
+              spanTracks.push(tracks[ti2]);
+              curSum += tracks[ti2].used;
+            }
+            if (spanTracks.length === 0) continue;
+            let extraNeeded = sp.max - curSum;
+            if (extraNeeded > 0) {
+              const targets = spanTracks.filter((tr) => {
+                const capLim = (tr.intrinsicLimit !== undefined) ? tr.intrinsicLimit : tr.limit;
+                return tr.isAutoMax || tr.flex > 0 || (isFinite(capLim) && capLim > tr.used);
+              });
+              let rem = extraNeeded;
+              let active = targets.slice();
+              while (rem > 0.001 && active.length > 0) {
+                const share = rem / active.length;
+                const nextActive = [];
+                let consumed = 0;
+                for (let ai = 0; ai < active.length; ai++) {
+                  const tr = active[ai];
+                  const capLim = (tr.intrinsicLimit !== undefined) ? tr.intrinsicLimit : tr.limit;
+                  const maxAdd = isFinite(capLim) ? Math.max(0, capLim - tr.used) : Infinity;
+                  const add = Math.min(share, maxAdd);
+                  tr.used += add;
+                  tr.base = Math.max(tr.base, tr.used);
+                  consumed += add;
+                  if (maxAdd > share + 0.001) nextActive.push(tr);
+                }
+                if (consumed <= 0.001) break;
+                rem -= consumed;
+                active = nextActive;
+              }
+            }
+          }
+        }
         // Maximize tracks up to their growth limit, then distribute free space to flex or auto tracks
         let totalBase = 0;
         let totalFlex = 0;
@@ -16567,6 +16648,7 @@ function installWindow(global) {
             const add = Math.min(g.cap - g.tr.base, share);
             g.tr.used += add;
             totalBase += add;
+            nonFlexBase += add;
           }
         }
         const jcAc = String(computedMap.get(gi === 0 ? "justify-content" : "align-content") || "normal").toLowerCase().trim();

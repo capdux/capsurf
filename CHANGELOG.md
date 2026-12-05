@@ -5808,3 +5808,7 @@
 ## [Phase 1185] css-align 100% (#48) + css-shapes/parsing 100% (#47) + grid/parsing 1,403/1,598 (+60) + variations 348/486 (+4)
 - `src/js/shim/{cssom,window}.js`, `src/css/cascade.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `linkOverrides` `first baseline` 规范化、`cascade.cp` `font` 跳过角度 token、Grid 多子项轨道占用与隐式轨道。
 - `test/stats.md`: 晋级 `/css/css-shapes/parsing/` (**13/13, #47**) 与 `/css/css-align/` (**119/119, #48**) 至 §0.1 全绿，同步 `/css/css-grid/parsing/` (**47/61, 1,403/1,598**)、`/css/css-fonts/variations/` (**23/34, 348/486**)，登记 `skewY` (**1/6**)、`transform-origin` (**0/81**)。
+
+## [Phase 1186] css-grid/parsing 50/61 (1,435/1,598, +32) + css-forms/geometry/mediaqueries 摸底
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `grid-template-*` `calc()` 规范化、`nonFlexBase` 同步、`1 / -1` 跨轨道分配与 `autoCursor`。
+- `test/stats.md`: 同步 `/css/css-grid/parsing/` (**50/61, 1,435/1,598**)，登记 `/css/css-forms/` (**11/30**)、`/css/geometry/` (**9/26**)、`/css/mediaqueries/` (**31/92**)。

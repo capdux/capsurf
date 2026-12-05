@@ -146,10 +146,13 @@
 | `/css/css-box/` (147 全量) | **31/147 (665/910, 21.1%)** | Phase 1183 摸底；`margin`/`padding` 动画组合与插值 |
 | `/css/css-masking/mask-image/` (119 全量) | **17/119 (15/117, 14.3%)** | Phase 1183 摸底；`mask-clip` / `backdrop-filter` reftest |
 | `/css/css-transforms/matrix/` (69 全量) | **0/69 (0/69, 0.0%)** | Phase 1183 摸底；69 项 SVG `transform="matrix(...)"` reftest |
-| `/css/css-grid/parsing/` (61 全量) | **47/61 (1,403/1,598, 77.0%)** | Phase 1185 修复多子项 `auto-fit` 轨道占用、`canStretchAuto`、不定 `%` 轨道及前导/尾随隐式轨道（+2 文件 / +60 子测：`repeat-auto-computed-withcontent-001/002` 与 `computed-implicit-track` 全绿） |
+| `/css/css-grid/parsing/` (61 全量) | **50/61 (1,435/1,598, 82.0%)** | Phase 1186 修复 `grid-template-*` `calc()` 规范化、`growableTracks` 同步更新 `nonFlexBase`、`grid-column: 1 / -1` 跨轨道与 `autoCursor` 自动布局（+3 文件 / +32 子测，仅余 1 项非 tentative 及 10 项 `.tentative.html`） |
 | `/css/css-transforms/skewX/` (7 全量) | **1/7 (1/7, 14.3%)** | Phase 1184 摸底；`skewX` 矩阵变换 reftest |
 | `/css/css-transforms/skewY/` (6 全量) | **1/6 (1/6, 16.7%)** | Phase 1185 摸底；SVG `skewY` reftest 差异 |
 | `/css/css-transforms/transform-origin/` (81 全量) | **0/81 (0/81, 0.0%)** | Phase 1185 摸底；SVG `transform-origin` reftest 差异 |
+| `/css/css-forms/` (30 全量) | **11/30 (44/81, 36.7%)** | Phase 1186 摸底；`appearance: base` 表单控件渲染与默认样式 |
+| `/css/geometry/` (26 全量) | **9/26 (550/827, 34.6%)** | Phase 1186 摸底；`DOMQuad`、`DOMMatrix` `toStringTag`/奇异矩阵/校验 |
+| `/css/mediaqueries/` (92 全量) | **31/92 (937/1,820, 33.7%)** | Phase 1186 摸底；`@custom-media`、`<ratio>` 序列化与未知特性值校验 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

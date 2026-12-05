@@ -9406,3 +9406,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1185]** `/css/css-align/` **119/119 (2,867/2,867, 100%, 第 48 个全绿目录)** + `/css/css-shapes/parsing/` **13/13 (121/121, 100%, 第 47 个全绿目录)** + `/css/css-grid/parsing/` **47/61 (+2/+60 至 1,403/1,598)** + `/css/css-fonts/variations/` **23/34 (+4 至 348/486)** + 2 个新池摸底：
   - `src/js/shim/{cssom,window}.js` + `src/css/cascade.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`linkOverrides` 规范化 `first baseline`/`legacy`、`cascade.cp` `font` 简写跳过角度 token、Grid 多子项轨道占用/`canStretchAuto`/不定 `%`/前导尾随隐式轨道（`cpc brief` 4 门禁 + `test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增：`/css/css-transforms/skewY/`（6 全量）**1/6 (1/6)**、`/css/css-transforms/transform-origin/`（81 全量）**0/81 (0/81)**。
+
+- **[2026-12-05 Phase 1186]** `/css/css-grid/parsing/` **50/61 (+3/+32 至 1,435/1,598, 非 tentative 仅余 1 项)** + 3 个新池摸底：
+  - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`grid-template-columns/rows` `calc()` 规范化、`growableTracks` 同步更新 `nonFlexBase`、`grid-column: 1 / -1` 负线号跨轨道尺寸分配与 `autoCursor` 自动布局推进（`grid-columns-rows-get-set-multiple` 全绿）。
+  - 摸底新增：`/css/css-forms/`（30 全量）**11/30 (44/81)**、`/css/geometry/`（26 全量）**9/26 (550/827)**、`/css/mediaqueries/`（92 全量）**31/92 (937/1,820)**。
