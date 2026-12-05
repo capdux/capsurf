@@ -19731,6 +19731,8 @@ function installWindow(global) {
       }
       const res = globalThis.__capsurf_get_computed_prop(nid, propName);
       if (typeof res !== "string") return null;
+      if (/(?:var|env|calc|min|max|clamp)\(/i.test(res)) return null;
+      if (kebabProp === "perspective-origin" && res.indexOf("%") !== -1) return null;
       if ((kebabProp === "float" || kebabProp === "clear") && (res === "left" || res === "right")) {
         return null;
       }

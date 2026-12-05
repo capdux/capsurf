@@ -9805,3 +9805,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1294]** **`/css/css-typed-om/` 254/256 (99.2%)** + **`clip-under-filter-003` 1/1** + **`clip-path` 插值修复**：
   - `src/js/shim/{window,animations}.js` + `src/render/painter.cp` + `src/js/runtime{,_source.cp}`：`window.js` 补齐 `resolveVarString` 解封 `animation-*` (7/7, 241/241) 与 `transition-*` (4/4, 137/137)、`animations.js` 补齐 `clip-path` `initial`->`none` 与 `circle()`/`ellipse()` 负半径归零、`painter.cp` `overflow: hidden` 改用 padding box 裁剪通过 `clip-under-filter-003.html`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
   - `[Cron 30m 汇报]` 已输出 Phase 1289 -> Phase 1293 变化对比表（仅列变化项）。
+
+- **[2026-12-06 Phase 1295]** **`filter-effects/idlharness.any.html` 77/497 -> 140/485 (+63 子测)** + **`tryNativeComputedProp` `var/calc/%` 绕行保护**：
+  - `src/js/shim/{element/html-classes,index,window}.js` + `src/js/runtime{,_source.cp}`：补齐 `SVGFilterElement` 及 25 项 `SVGFE*Element` 接口与 SVG 标签构造映射；`tryNativeComputedProp` 对未求值 `var`/`env`/`calc`/`min`/`max`/`clamp` 及含 `%` 的 `perspective-origin` 回退至 `buildLiveComputedMap`（`node -c` PASS，`test_js_dom.cp` **9/9 PASS**）。

@@ -6244,3 +6244,6 @@
 ## [Phase 1294] css-typed-om 254/256 (99.2%) + clip-under-filter-003 1/1 + clip-path 插值修复
 - `src/js/shim/{window,animations}.js`, `src/render/painter.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `window.js` `resolveVarString`、`animations.js` `clip-path` `initial` 与非负半径、`painter.cp` padding box 裁剪。
 - `test/stats.md`: 更新 `/css/css-typed-om/` (**254/256**)、`/css/filter-effects/` (**149/164**)、`/css/css-masking/clip-path/`。
+
+## [Phase 1295] SVGFilterElement + 25 项 SVGFE*Element 接口 + tryNativeComputedProp 绕行保护
+- `src/js/shim/{element/html-classes,index,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `SVGFilterElement`/`SVGFE*Element` 接口（`filter-effects/idlharness` **140/485**, +63 子测）与 `tryNativeComputedProp` `var`/`calc` 绕行。

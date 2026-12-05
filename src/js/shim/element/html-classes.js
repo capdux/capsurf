@@ -6807,7 +6807,32 @@ function installHtmlClasses(global) {
     SVG_FEBLEND_MODE_COLOR: 15,
     SVG_FEBLEND_MODE_LUMINOSITY: 16,
   };
+  defSvgSub("SVGFilterElement", SVGElement);
   defSvgSub("SVGFEBlendElement", SVGElement, FEBLEND_MODES);
+  defSvgSub("SVGFEColorMatrixElement", SVGElement);
+  defSvgSub("SVGFEComponentTransferElement", SVGElement);
+  defSvgSub("SVGFECompositeElement", SVGElement);
+  defSvgSub("SVGFEConvolveMatrixElement", SVGElement);
+  defSvgSub("SVGFEDiffuseLightingElement", SVGElement);
+  defSvgSub("SVGFEDisplacementMapElement", SVGElement);
+  defSvgSub("SVGFEDistantLightElement", SVGElement);
+  defSvgSub("SVGFEDropShadowElement", SVGElement);
+  defSvgSub("SVGFEFloodElement", SVGElement);
+  defSvgSub("SVGFEFuncAElement", SVGElement);
+  defSvgSub("SVGFEFuncBElement", SVGElement);
+  defSvgSub("SVGFEFuncGElement", SVGElement);
+  defSvgSub("SVGFEFuncRElement", SVGElement);
+  defSvgSub("SVGFEGaussianBlurElement", SVGElement);
+  defSvgSub("SVGFEImageElement", SVGElement);
+  defSvgSub("SVGFEMergeElement", SVGElement);
+  defSvgSub("SVGFEMergeNodeElement", SVGElement);
+  defSvgSub("SVGFEMorphologyElement", SVGElement);
+  defSvgSub("SVGFEOffsetElement", SVGElement);
+  defSvgSub("SVGFEPointLightElement", SVGElement);
+  defSvgSub("SVGFESpecularLightingElement", SVGElement);
+  defSvgSub("SVGFESpotLightElement", SVGElement);
+  defSvgSub("SVGFETileElement", SVGElement);
+  defSvgSub("SVGFETurbulenceElement", SVGElement);
   const FEBLEND_STR_TO_NUM = {
     "normal": 1, "multiply": 2, "screen": 3, "darken": 4, "lighten": 5,
     "overlay": 6, "color-dodge": 7, "color-burn": 8, "hard-light": 9,

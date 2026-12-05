@@ -41503,7 +41503,32 @@
       SVG_FEBLEND_MODE_COLOR: 15,
       SVG_FEBLEND_MODE_LUMINOSITY: 16,
     };
+    defSvgSub("SVGFilterElement", SVGElement);
     defSvgSub("SVGFEBlendElement", SVGElement, FEBLEND_MODES);
+    defSvgSub("SVGFEColorMatrixElement", SVGElement);
+    defSvgSub("SVGFEComponentTransferElement", SVGElement);
+    defSvgSub("SVGFECompositeElement", SVGElement);
+    defSvgSub("SVGFEConvolveMatrixElement", SVGElement);
+    defSvgSub("SVGFEDiffuseLightingElement", SVGElement);
+    defSvgSub("SVGFEDisplacementMapElement", SVGElement);
+    defSvgSub("SVGFEDistantLightElement", SVGElement);
+    defSvgSub("SVGFEDropShadowElement", SVGElement);
+    defSvgSub("SVGFEFloodElement", SVGElement);
+    defSvgSub("SVGFEFuncAElement", SVGElement);
+    defSvgSub("SVGFEFuncBElement", SVGElement);
+    defSvgSub("SVGFEFuncGElement", SVGElement);
+    defSvgSub("SVGFEFuncRElement", SVGElement);
+    defSvgSub("SVGFEGaussianBlurElement", SVGElement);
+    defSvgSub("SVGFEImageElement", SVGElement);
+    defSvgSub("SVGFEMergeElement", SVGElement);
+    defSvgSub("SVGFEMergeNodeElement", SVGElement);
+    defSvgSub("SVGFEMorphologyElement", SVGElement);
+    defSvgSub("SVGFEOffsetElement", SVGElement);
+    defSvgSub("SVGFEPointLightElement", SVGElement);
+    defSvgSub("SVGFESpecularLightingElement", SVGElement);
+    defSvgSub("SVGFESpotLightElement", SVGElement);
+    defSvgSub("SVGFETileElement", SVGElement);
+    defSvgSub("SVGFETurbulenceElement", SVGElement);
     const FEBLEND_STR_TO_NUM = {
       "normal": 1, "multiply": 2, "screen": 3, "darken": 4, "lighten": 5,
       "overlay": 6, "color-dodge": 7, "color-burn": 8, "hard-light": 9,
@@ -82366,6 +82391,8 @@
         }
         const res = globalThis.__capsurf_get_computed_prop(nid, propName);
         if (typeof res !== "string") return null;
+        if (/(?:var|env|calc|min|max|clamp)\(/i.test(res)) return null;
+        if (kebabProp === "perspective-origin" && res.indexOf("%") !== -1) return null;
         if ((kebabProp === "float" || kebabProp === "clear") && (res === "left" || res === "right")) {
           return null;
         }
@@ -95099,7 +95126,32 @@
           mask: global.SVGMaskElement,
           marker: global.SVGMarkerElement,
           pattern: global.SVGPatternElement,
+          filter: global.SVGFilterElement,
           feBlend: global.SVGFEBlendElement,
+          feColorMatrix: global.SVGFEColorMatrixElement,
+          feComponentTransfer: global.SVGFEComponentTransferElement,
+          feComposite: global.SVGFECompositeElement,
+          feConvolveMatrix: global.SVGFEConvolveMatrixElement,
+          feDiffuseLighting: global.SVGFEDiffuseLightingElement,
+          feDisplacementMap: global.SVGFEDisplacementMapElement,
+          feDistantLight: global.SVGFEDistantLightElement,
+          feDropShadow: global.SVGFEDropShadowElement,
+          feFlood: global.SVGFEFloodElement,
+          feFuncA: global.SVGFEFuncAElement,
+          feFuncB: global.SVGFEFuncBElement,
+          feFuncG: global.SVGFEFuncGElement,
+          feFuncR: global.SVGFEFuncRElement,
+          feGaussianBlur: global.SVGFEGaussianBlurElement,
+          feImage: global.SVGFEImageElement,
+          feMerge: global.SVGFEMergeElement,
+          feMergeNode: global.SVGFEMergeNodeElement,
+          feMorphology: global.SVGFEMorphologyElement,
+          feOffset: global.SVGFEOffsetElement,
+          fePointLight: global.SVGFEPointLightElement,
+          feSpecularLighting: global.SVGFESpecularLightingElement,
+          feSpotLight: global.SVGFESpotLightElement,
+          feTile: global.SVGFETileElement,
+          feTurbulence: global.SVGFETurbulenceElement,
         };
         const svgHtmlFallbackMap = {
           foreignobject: global.SVGForeignObjectElement,
@@ -95108,6 +95160,30 @@
           radialgradient: global.SVGRadialGradientElement,
           clippath: global.SVGClipPathElement,
           feblend: global.SVGFEBlendElement,
+          fecolormatrix: global.SVGFEColorMatrixElement,
+          fecomponenttransfer: global.SVGFEComponentTransferElement,
+          fecomposite: global.SVGFECompositeElement,
+          feconvolvematrix: global.SVGFEConvolveMatrixElement,
+          fediffuselighting: global.SVGFEDiffuseLightingElement,
+          fedisplacementmap: global.SVGFEDisplacementMapElement,
+          fedistantlight: global.SVGFEDistantLightElement,
+          fedropshadow: global.SVGFEDropShadowElement,
+          feflood: global.SVGFEFloodElement,
+          fefunca: global.SVGFEFuncAElement,
+          fefuncb: global.SVGFEFuncBElement,
+          fefuncg: global.SVGFEFuncGElement,
+          fefuncr: global.SVGFEFuncRElement,
+          fegaussianblur: global.SVGFEGaussianBlurElement,
+          feimage: global.SVGFEImageElement,
+          femerge: global.SVGFEMergeElement,
+          femergenode: global.SVGFEMergeNodeElement,
+          femorphology: global.SVGFEMorphologyElement,
+          feoffset: global.SVGFEOffsetElement,
+          fepointlight: global.SVGFEPointLightElement,
+          fespecularlighting: global.SVGFESpecularLightingElement,
+          fespotlight: global.SVGFESpotLightElement,
+          fetile: global.SVGFETileElement,
+          feturbulence: global.SVGFETurbulenceElement,
         };
         const SvgCtor = svgCtorMap[exactTag] || (el._localNameOverride === undefined ? (svgCtorMap[exactTag.toLowerCase()] || svgHtmlFallbackMap[exactTag.toLowerCase()]) : null) || global.SVGElement;
         if (SvgCtor && SvgCtor.prototype) {
