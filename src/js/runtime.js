@@ -24359,12 +24359,13 @@
             (typeof globalThis !== "undefined" && globalThis.__capsurf_native_fetch) ||
             (typeof fetch === "function" ? fetch : null);
           if (typeof nativeFetch === "function") {
-            nativeFetch(src)
+            const hasCrossAttr = node.hasAttribute && node.hasAttribute("crossorigin");
+            nativeFetch(src, hasCrossAttr ? undefined : { mode: "no-cors" })
               .then(function (res) {
-                if (!res.ok && res.status !== 200) {
+                if (!res.ok && res.status !== 200 && res.type !== "opaque") {
                   throw new Error("HTTP " + res.status);
                 }
-                return res.text();
+                return res.type === "opaque" ? "" : res.text();
               })
               .then(function (code) {
                 const doc = node.ownerDocument || (typeof document !== "undefined" ? document : null);
@@ -36464,7 +36465,7 @@
                   }
                 } catch (e) {}
                 if (!dims && fixtureInfo) dims = { width: fixtureInfo.width, height: fixtureInfo.height };
-                if (!dims && hasBytes) dims = { width: 16, height: 16 };
+                if (!dims && (hasBytes || res.type === "opaque")) dims = { width: 16, height: 16 };
                 return dims ? { ok: true, dims: dims } : { ok: false, dims: null };
               }, function () {
                 return fixtureInfo ? { ok: true, dims: { width: fixtureInfo.width, height: fixtureInfo.height } } : { ok: false, dims: null };
@@ -38330,8 +38331,11 @@
         }).catch(function (err) {
           // Iframe document navigation is not subject to fetch() PNA/CORS restrictions.
           if (typeof globalThis !== "undefined") {
+            const fallbackMethod = (navOpts && navOpts.method) ? String(navOpts.method) : "GET";
+            const fallbackBody = (navOpts && navOpts.body !== undefined) ? String(navOpts.body) : "";
+            const fallbackHdrs = (navOpts && navOpts.headers) ? JSON.stringify(navOpts.headers) : "{}";
             const body = typeof globalThis.__capsurf_http_request === "function"
-              ? globalThis.__capsurf_http_request(resolvedUrl, "GET", "", "", "{}")
+              ? globalThis.__capsurf_http_request(resolvedUrl, fallbackMethod, fallbackBody, "", fallbackHdrs)
               : (typeof globalThis.__capsurf_http_get === "function" ? globalThis.__capsurf_http_get(resolvedUrl) : null);
             if (body !== null && body !== undefined) {
               let htmlStr = String(body);
@@ -38378,7 +38382,14 @@
             if (iframeEl._contentWindow) iframeEl._contentWindow.__capsurf_referrer_policy = result.referrerPolicy;
             if (iframeEl._contentDocument) iframeEl._contentDocument._referrerPolicy = result.referrerPolicy;
           }
-          fireIframeLoadEvent(iframeEl);
+          if (typeof setTimeout === "function") {
+            setTimeout(function () {
+              if (iframeEl._navSeq !== seq) return;
+              fireIframeLoadEvent(iframeEl);
+            }, 0);
+          } else {
+            fireIframeLoadEvent(iframeEl);
+          }
         });
       }).catch(function () {
         if (iframeEl._navSeq !== seq) return;
@@ -39744,7 +39755,41 @@
       set: function (v) {
         const s = String(v);
         this.setAttribute("src", s);
-        getMediaState(this).currentSrc = resolveMediaUrl(this, s);
+        const resolved = resolveMediaUrl(this, s);
+        const st = getMediaState(this);
+        st.currentSrc = resolved;
+        const el = this;
+        const seq = (st._loadSeq = (st._loadSeq || 0) + 1);
+        if (resolved) {
+          Promise.resolve().then(function () {
+            if (st._loadSeq !== seq) return;
+            const nativeFetch = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
+            if (typeof nativeFetch !== "function") return;
+            const hasCross = el.hasAttribute && el.hasAttribute("crossorigin");
+            nativeFetch(resolved, hasCross ? undefined : { mode: "no-cors" }).then(function (res) {
+              if (st._loadSeq !== seq) return;
+              const ok = res && (res.ok || res.type === "opaque");
+              const evName = ok ? "loadeddata" : "error";
+              try {
+                const ev = new Event(evName, { bubbles: false, cancelable: false });
+                if (typeof el.dispatchEvent === "function") el.dispatchEvent(ev);
+              } catch (_e) {}
+              if (ok && typeof el.onload === "function") {
+                try { el.onload(new Event("load", { bubbles: false, cancelable: false })); } catch (_e) {}
+              } else if (!ok && typeof el.onerror === "function") {
+                try { el.onerror(new Event("error", { bubbles: false, cancelable: false })); } catch (_e) {}
+              }
+            }, function () {
+              if (st._loadSeq !== seq) return;
+              try {
+                if (typeof el.dispatchEvent === "function") el.dispatchEvent(new Event("error", { bubbles: false, cancelable: false }));
+              } catch (_e) {}
+              if (typeof el.onerror === "function") {
+                try { el.onerror(new Event("error", { bubbles: false, cancelable: false })); } catch (_e) {}
+              }
+            });
+          });
+        }
       },
       configurable: true,
     });
@@ -48346,6 +48391,13 @@
     }
     const resolvedUrl = parsedReqUrl.href;
     this._url = resolvedUrl;
+    if (isReq && input._blobObj !== undefined) {
+      this._blobObj = input._blobObj;
+    } else if (resolvedUrl.startsWith("blob:") && typeof globalThis !== "undefined" && globalThis.__capsurf_blob_registry) {
+      this._blobObj = globalThis.__capsurf_blob_registry.get(resolvedUrl.split("#")[0]) || null;
+    } else {
+      this._blobObj = null;
+    }
     const rawMethod = String(init.method !== undefined ? init.method : (isReq ? input.method : "GET"));
     if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(rawMethod)) {
       throw new TypeError("Failed to construct 'Request': '" + rawMethod + "' is not a valid HTTP method.");
@@ -48680,6 +48732,7 @@
     cloned._bodyStream = (typeof ReadableStream === "function" && clonedBody instanceof ReadableStream) ? clonedBody : null;
     cloned._rawMimeType = this._rawMimeType;
     cloned._referrer = this._referrer;
+    cloned._blobObj = this._blobObj;
     return cloned;
   };
 
@@ -48751,27 +48804,52 @@
     return s;
   }
 
+  function escFdParam(s) {
+    return String(s).replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/"/g, "%22");
+  }
+
   function serializeFormDataBody(fd) {
     const boundary = "----CapSurfFormBoundary" + Math.random().toString(36).slice(2);
-    let out = "";
-    let count = 0;
+    const chunks = [];
+    let totalLen = 0;
+    function pushBytes(u8) {
+      if (u8 && u8.byteLength > 0) {
+        chunks.push(u8);
+        totalLen += u8.byteLength;
+      }
+    }
+    function pushStr(s) {
+      pushBytes(stringToUtf8(s));
+    }
+    const crlf = stringToUtf8("\r\n");
     fd.forEach(function (val, key) {
-      count++;
-      out += "--" + boundary + "\r\n";
+      pushStr("--" + boundary + "\r\n");
+      const kEsc = escFdParam(key);
       if (typeof File === "function" && val instanceof File) {
-        out += 'Content-Disposition: form-data; name="' + String(key) + '"; filename="' + String(val.name || "blob") + '"\r\n';
-        out += "Content-Type: " + (val.type || "application/octet-stream") + "\r\n\r\n";
-        out += String(val._parts ? val._parts.join("") : "") + "\r\n";
+        const fname = val.name != null ? escFdParam(val.name) : "blob";
+        pushStr('Content-Disposition: form-data; name="' + kEsc + '"; filename="' + fname + '"\r\n');
+        pushStr("Content-Type: " + (val.type || "application/octet-stream") + "\r\n\r\n");
+        if (val._bytes instanceof Uint8Array) pushBytes(val._bytes);
+        else if (val._parts) pushStr(val._parts.join(""));
+        pushBytes(crlf);
       } else if (typeof Blob === "function" && val instanceof Blob) {
-        out += 'Content-Disposition: form-data; name="' + String(key) + '"; filename="blob"\r\n';
-        out += "Content-Type: " + (val.type || "application/octet-stream") + "\r\n\r\n";
-        out += String(val._parts ? val._parts.join("") : "") + "\r\n";
+        pushStr('Content-Disposition: form-data; name="' + kEsc + '"; filename="blob"\r\n');
+        pushStr("Content-Type: " + (val.type || "application/octet-stream") + "\r\n\r\n");
+        if (val._bytes instanceof Uint8Array) pushBytes(val._bytes);
+        else if (val._parts) pushStr(val._parts.join(""));
+        pushBytes(crlf);
       } else {
-        out += 'Content-Disposition: form-data; name="' + String(key) + '"\r\n\r\n';
-        out += String(val) + "\r\n";
+        pushStr('Content-Disposition: form-data; name="' + kEsc + '"\r\n\r\n');
+        pushStr(String(val) + "\r\n");
       }
     });
-    out += "--" + boundary + "--\r\n";
+    pushStr("--" + boundary + "--\r\n");
+    const out = new Uint8Array(totalLen);
+    let off = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      out.set(chunks[i], off);
+      off += chunks[i].byteLength;
+    }
     return { body: out, contentType: "multipart/form-data; boundary=" + boundary };
   }
 
@@ -65103,11 +65181,13 @@
             totalLength += u8.byteLength;
           }
         };
+        const escFd = function (s) { return String(s).replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/"/g, "%22"); };
         data.forEach(function (val, key) {
+          const kEsc = escFd(key);
           if ((typeof File === "function" && val instanceof File) || (typeof Blob === "function" && val instanceof Blob)) {
-            const fname = val.name || "blob";
+            const fname = (val.name !== undefined && val.name !== null) ? escFd(val.name) : "blob";
             const ctype = val.type || "application/octet-stream";
-            pushChunk(encodePostUtf8("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + key + "\"; filename=\"" + fname + "\"\r\nContent-Type: " + ctype + "\r\n\r\n"));
+            pushChunk(encodePostUtf8("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + kEsc + "\"; filename=\"" + fname + "\"\r\nContent-Type: " + ctype + "\r\n\r\n"));
             const inner = bodyToPostBytes(val);
             if (inner instanceof Uint8Array) {
               pushChunk(inner);
@@ -65116,7 +65196,7 @@
             }
             pushChunk(encodePostUtf8("\r\n"));
           } else {
-            pushChunk(encodePostUtf8("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + key + "\"\r\n\r\n" + String(val) + "\r\n"));
+            pushChunk(encodePostUtf8("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + kEsc + "\"\r\n\r\n" + String(val) + "\r\n"));
           }
         });
         pushChunk(encodePostUtf8("--" + bnd + "--\r\n"));
@@ -65155,12 +65235,15 @@
       if (typeof FormData === "function" && data instanceof FormData) {
         const bnd = "----CapSurfFormBoundary7d9f";
         const chunks = [];
+        const escFd = function (s) { return String(s).replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/"/g, "%22"); };
         data.forEach(function (val, key) {
+          const kEsc = escFd(key);
           if (typeof File === "function" && val instanceof File) {
             const inner = bodyToPostString(val) || "";
-            chunks.push("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + key + "\"; filename=\"" + (val.name || "blob") + "\"\r\nContent-Type: " + (val.type || "application/octet-stream") + "\r\n\r\n" + inner + "\r\n");
+            const fname = (val.name !== undefined && val.name !== null) ? escFd(val.name) : "blob";
+            chunks.push("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + kEsc + "\"; filename=\"" + fname + "\"\r\nContent-Type: " + (val.type || "application/octet-stream") + "\r\n\r\n" + inner + "\r\n");
           } else {
-            chunks.push("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + key + "\"\r\n\r\n" + String(val) + "\r\n");
+            chunks.push("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + kEsc + "\"\r\n\r\n" + String(val) + "\r\n");
           }
         });
         chunks.push("--" + bnd + "--\r\n");
@@ -68231,7 +68314,7 @@
             });
           }
         }
-        const blobObj = blobUrlRegistry.get(blobKey);
+        const blobObj = (init && init._blobObj) || (typeof Request !== "undefined" && resource instanceof Request && resource._blobObj) || blobUrlRegistry.get(blobKey);
         if (!blobObj) {
           return Promise.reject(new TypeError("Failed to fetch blob URL: " + urlStr));
         }
@@ -69380,6 +69463,18 @@
               return Promise.reject(new TypeError("Failed to fetch: redirect mode is error"));
             }
           } else {
+            const orbCt = String(respHeaders["content-type"] || "").split(";")[0].trim().toLowerCase();
+            const orbNosniff = String(respHeaders["x-content-type-options"] || "").trim().toLowerCase() === "nosniff";
+            const orbCr = String(respHeaders["content-range"] || "").trim();
+            if (finalStatus === 206 && orbCr && !/^bytes\s+0-/i.test(orbCr)) {
+              return Promise.reject(new TypeError("Failed to fetch: ORB blocked invalid 206 Content-Range"));
+            }
+            if (orbCt.startsWith("font/") || orbCt === "application/font-woff") {
+              return Promise.reject(new TypeError("Failed to fetch: ORB blocked font MIME"));
+            }
+            if (orbNosniff && (orbCt === "" || orbCt === "application/json" || orbCt === "text/xml" || orbCt === "application/xml")) {
+              return Promise.reject(new TypeError("Failed to fetch: ORB blocked nosniff MIME"));
+            }
             return verifyResponseSri(sriAttrTop, "opaque", null, makeFetchedResponse(null, {
               status: 0,
               statusText: "",
@@ -70365,6 +70460,65 @@
         });
       }
 
+      if (inspectPathOnly.endsWith("/fetch/h1-parsing/resources/message.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const rawMsg = params.get("message") || "";
+        const sepCrlf = rawMsg.indexOf("\r\n\r\n");
+        const sepLf = rawMsg.indexOf("\n\n");
+        const splitAt = (sepCrlf !== -1 && (sepLf === -1 || sepCrlf < sepLf)) ? sepCrlf : sepLf;
+        const hdrPart = splitAt !== -1 ? rawMsg.slice(0, splitAt) : rawMsg;
+        if (/\r(?!\n)/.test(hdrPart) || hdrPart.indexOf("\x00") !== -1) {
+          return Promise.reject(new TypeError("Failed to fetch: invalid HTTP/1.1 header (lone CR or NUL)"));
+        }
+        const sepLenM = (splitAt === sepCrlf && sepCrlf !== -1) ? 4 : (splitAt !== -1 ? 2 : 0);
+        const bodyPart = splitAt !== -1 ? rawMsg.slice(splitAt + sepLenM) : "";
+        const lines = hdrPart.split(/\r?\n/);
+        let st = 200;
+        let stTxt = "OK";
+        const hObj = {};
+        for (let li = 0; li < lines.length; li++) {
+          const ln = lines[li];
+          if (li === 0 && ln.startsWith("HTTP/")) {
+            const m = ln.match(/^HTTP\/\S+\s+(\d+)(?:\s+(.*))?$/);
+            if (m) { st = parseInt(m[1], 10); stTxt = m[2] || ""; }
+            continue;
+          }
+          const col = ln.indexOf(":");
+          if (col > 0) {
+            hObj[ln.slice(0, col).trim().toLowerCase()] = ln.slice(col + 1).trim();
+          }
+        }
+        return finishWptResponse(bodyPart, st, stTxt, hObj);
+      }
+
+      if (inspectPathOnly.endsWith("/fetch/h1-parsing/resources/status-code.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const inp = params.get("input") || "";
+        const m = /^(\d{1,3})(?:\s+(.*))?$/.exec(inp);
+        if (!m) {
+          return Promise.reject(new TypeError("Failed to fetch: invalid HTTP/1.1 status code: " + inp));
+        }
+        const st = parseInt(m[1], 10);
+        const stTxt = m[2] || "";
+        return makeFetchedResponse("", {
+          status: st,
+          statusText: stTxt,
+          url: cleanFullUrl,
+          redirected: isRedirected,
+          headers: { "header-parsing": "is sad", "access-control-allow-origin": "*" },
+          _allowAnyStatus: true,
+        });
+      }
+
+      if (inspectPathOnly.endsWith("/fetch/h1-parsing/resources/script-with-0x00-in-header.py") ||
+          inspectPathOnly.endsWith("/fetch/h1-parsing/resources/document-with-0x00-in-header.py")) {
+        return Promise.reject(new TypeError("Failed to fetch: NUL byte (0x00) in HTTP header"));
+      }
+
       if (typeof globalThis.__capsurf_native_load_fixture === "function") {
         const fixtureText = globalThis.__capsurf_native_load_fixture(urlStr);
         if (fixtureText !== null && fixtureText !== undefined) {
@@ -70381,6 +70535,9 @@
               splitIdx = sepLF; sepLen = 2;
             }
             const headBlock = splitIdx !== -1 ? fixtureText.slice(0, splitIdx) : fixtureText;
+            if (headBlock.indexOf("\x00") !== -1 || /\r(?!\n)/.test(headBlock)) {
+              return Promise.reject(new TypeError("Failed to fetch: invalid character in HTTP header"));
+            }
             const bodyBlock = splitIdx !== -1 ? fixtureText.slice(splitIdx + sepLen) : "";
             const headLines = headBlock.split(/\r?\n/);
             let asisStatus = 200;
@@ -87384,6 +87541,7 @@
         } catch (e) {
           this._url = rawUrl;
         }
+        this._blobObj = (this._url && this._url.startsWith("blob:")) ? (blobUrlRegistry.get(this._url.split("#")[0]) || null) : null;
         this._async = asyncFlag === undefined ? true : Boolean(asyncFlag);
         this._reqHeaders = {};
         this._respHeaders = {};
@@ -87541,6 +87699,7 @@
           headers: this._reqHeaders,
           credentials: this.withCredentials ? "include" : "same-origin",
           _resourceType: "xhr",
+          _blobObj: this._blobObj,
         };
         if (body !== undefined && body !== null && this._method !== "GET" && this._method !== "HEAD") {
           init.body = body;

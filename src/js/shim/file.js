@@ -836,6 +836,13 @@ function Request(input, init) {
   }
   const resolvedUrl = parsedReqUrl.href;
   this._url = resolvedUrl;
+  if (isReq && input._blobObj !== undefined) {
+    this._blobObj = input._blobObj;
+  } else if (resolvedUrl.startsWith("blob:") && typeof globalThis !== "undefined" && globalThis.__capsurf_blob_registry) {
+    this._blobObj = globalThis.__capsurf_blob_registry.get(resolvedUrl.split("#")[0]) || null;
+  } else {
+    this._blobObj = null;
+  }
   const rawMethod = String(init.method !== undefined ? init.method : (isReq ? input.method : "GET"));
   if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(rawMethod)) {
     throw new TypeError("Failed to construct 'Request': '" + rawMethod + "' is not a valid HTTP method.");
@@ -1170,6 +1177,7 @@ Request.prototype.clone = function () {
   cloned._bodyStream = (typeof ReadableStream === "function" && clonedBody instanceof ReadableStream) ? clonedBody : null;
   cloned._rawMimeType = this._rawMimeType;
   cloned._referrer = this._referrer;
+  cloned._blobObj = this._blobObj;
   return cloned;
 };
 
@@ -1241,27 +1249,52 @@ function validateResponseStatusText(st) {
   return s;
 }
 
+function escFdParam(s) {
+  return String(s).replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/"/g, "%22");
+}
+
 function serializeFormDataBody(fd) {
   const boundary = "----CapSurfFormBoundary" + Math.random().toString(36).slice(2);
-  let out = "";
-  let count = 0;
+  const chunks = [];
+  let totalLen = 0;
+  function pushBytes(u8) {
+    if (u8 && u8.byteLength > 0) {
+      chunks.push(u8);
+      totalLen += u8.byteLength;
+    }
+  }
+  function pushStr(s) {
+    pushBytes(stringToUtf8(s));
+  }
+  const crlf = stringToUtf8("\r\n");
   fd.forEach(function (val, key) {
-    count++;
-    out += "--" + boundary + "\r\n";
+    pushStr("--" + boundary + "\r\n");
+    const kEsc = escFdParam(key);
     if (typeof File === "function" && val instanceof File) {
-      out += 'Content-Disposition: form-data; name="' + String(key) + '"; filename="' + String(val.name || "blob") + '"\r\n';
-      out += "Content-Type: " + (val.type || "application/octet-stream") + "\r\n\r\n";
-      out += String(val._parts ? val._parts.join("") : "") + "\r\n";
+      const fname = val.name != null ? escFdParam(val.name) : "blob";
+      pushStr('Content-Disposition: form-data; name="' + kEsc + '"; filename="' + fname + '"\r\n');
+      pushStr("Content-Type: " + (val.type || "application/octet-stream") + "\r\n\r\n");
+      if (val._bytes instanceof Uint8Array) pushBytes(val._bytes);
+      else if (val._parts) pushStr(val._parts.join(""));
+      pushBytes(crlf);
     } else if (typeof Blob === "function" && val instanceof Blob) {
-      out += 'Content-Disposition: form-data; name="' + String(key) + '"; filename="blob"\r\n';
-      out += "Content-Type: " + (val.type || "application/octet-stream") + "\r\n\r\n";
-      out += String(val._parts ? val._parts.join("") : "") + "\r\n";
+      pushStr('Content-Disposition: form-data; name="' + kEsc + '"; filename="blob"\r\n');
+      pushStr("Content-Type: " + (val.type || "application/octet-stream") + "\r\n\r\n");
+      if (val._bytes instanceof Uint8Array) pushBytes(val._bytes);
+      else if (val._parts) pushStr(val._parts.join(""));
+      pushBytes(crlf);
     } else {
-      out += 'Content-Disposition: form-data; name="' + String(key) + '"\r\n\r\n';
-      out += String(val) + "\r\n";
+      pushStr('Content-Disposition: form-data; name="' + kEsc + '"\r\n\r\n');
+      pushStr(String(val) + "\r\n");
     }
   });
-  out += "--" + boundary + "--\r\n";
+  pushStr("--" + boundary + "--\r\n");
+  const out = new Uint8Array(totalLen);
+  let off = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    out.set(chunks[i], off);
+    off += chunks[i].byteLength;
+  }
   return { body: out, contentType: "multipart/form-data; boundary=" + boundary };
 }
 

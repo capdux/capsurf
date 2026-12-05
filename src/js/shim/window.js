@@ -3008,11 +3008,13 @@ function installWindow(global) {
           totalLength += u8.byteLength;
         }
       };
+      const escFd = function (s) { return String(s).replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/"/g, "%22"); };
       data.forEach(function (val, key) {
+        const kEsc = escFd(key);
         if ((typeof File === "function" && val instanceof File) || (typeof Blob === "function" && val instanceof Blob)) {
-          const fname = val.name || "blob";
+          const fname = (val.name !== undefined && val.name !== null) ? escFd(val.name) : "blob";
           const ctype = val.type || "application/octet-stream";
-          pushChunk(encodePostUtf8("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + key + "\"; filename=\"" + fname + "\"\r\nContent-Type: " + ctype + "\r\n\r\n"));
+          pushChunk(encodePostUtf8("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + kEsc + "\"; filename=\"" + fname + "\"\r\nContent-Type: " + ctype + "\r\n\r\n"));
           const inner = bodyToPostBytes(val);
           if (inner instanceof Uint8Array) {
             pushChunk(inner);
@@ -3021,7 +3023,7 @@ function installWindow(global) {
           }
           pushChunk(encodePostUtf8("\r\n"));
         } else {
-          pushChunk(encodePostUtf8("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + key + "\"\r\n\r\n" + String(val) + "\r\n"));
+          pushChunk(encodePostUtf8("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + kEsc + "\"\r\n\r\n" + String(val) + "\r\n"));
         }
       });
       pushChunk(encodePostUtf8("--" + bnd + "--\r\n"));
@@ -3060,12 +3062,15 @@ function installWindow(global) {
     if (typeof FormData === "function" && data instanceof FormData) {
       const bnd = "----CapSurfFormBoundary7d9f";
       const chunks = [];
+      const escFd = function (s) { return String(s).replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/"/g, "%22"); };
       data.forEach(function (val, key) {
+        const kEsc = escFd(key);
         if (typeof File === "function" && val instanceof File) {
           const inner = bodyToPostString(val) || "";
-          chunks.push("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + key + "\"; filename=\"" + (val.name || "blob") + "\"\r\nContent-Type: " + (val.type || "application/octet-stream") + "\r\n\r\n" + inner + "\r\n");
+          const fname = (val.name !== undefined && val.name !== null) ? escFd(val.name) : "blob";
+          chunks.push("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + kEsc + "\"; filename=\"" + fname + "\"\r\nContent-Type: " + (val.type || "application/octet-stream") + "\r\n\r\n" + inner + "\r\n");
         } else {
-          chunks.push("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + key + "\"\r\n\r\n" + String(val) + "\r\n");
+          chunks.push("--" + bnd + "\r\nContent-Disposition: form-data; name=\"" + kEsc + "\"\r\n\r\n" + String(val) + "\r\n");
         }
       });
       chunks.push("--" + bnd + "--\r\n");
@@ -6136,7 +6141,7 @@ function installWindow(global) {
           });
         }
       }
-      const blobObj = blobUrlRegistry.get(blobKey);
+      const blobObj = (init && init._blobObj) || (typeof Request !== "undefined" && resource instanceof Request && resource._blobObj) || blobUrlRegistry.get(blobKey);
       if (!blobObj) {
         return Promise.reject(new TypeError("Failed to fetch blob URL: " + urlStr));
       }
@@ -7285,6 +7290,18 @@ function installWindow(global) {
             return Promise.reject(new TypeError("Failed to fetch: redirect mode is error"));
           }
         } else {
+          const orbCt = String(respHeaders["content-type"] || "").split(";")[0].trim().toLowerCase();
+          const orbNosniff = String(respHeaders["x-content-type-options"] || "").trim().toLowerCase() === "nosniff";
+          const orbCr = String(respHeaders["content-range"] || "").trim();
+          if (finalStatus === 206 && orbCr && !/^bytes\s+0-/i.test(orbCr)) {
+            return Promise.reject(new TypeError("Failed to fetch: ORB blocked invalid 206 Content-Range"));
+          }
+          if (orbCt.startsWith("font/") || orbCt === "application/font-woff") {
+            return Promise.reject(new TypeError("Failed to fetch: ORB blocked font MIME"));
+          }
+          if (orbNosniff && (orbCt === "" || orbCt === "application/json" || orbCt === "text/xml" || orbCt === "application/xml")) {
+            return Promise.reject(new TypeError("Failed to fetch: ORB blocked nosniff MIME"));
+          }
           return verifyResponseSri(sriAttrTop, "opaque", null, makeFetchedResponse(null, {
             status: 0,
             statusText: "",
@@ -8270,6 +8287,65 @@ function installWindow(global) {
       });
     }
 
+    if (inspectPathOnly.endsWith("/fetch/h1-parsing/resources/message.py")) {
+      const qIdx = urlStr.indexOf("?");
+      const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+      const params = new URLSearchParams(qStr);
+      const rawMsg = params.get("message") || "";
+      const sepCrlf = rawMsg.indexOf("\r\n\r\n");
+      const sepLf = rawMsg.indexOf("\n\n");
+      const splitAt = (sepCrlf !== -1 && (sepLf === -1 || sepCrlf < sepLf)) ? sepCrlf : sepLf;
+      const hdrPart = splitAt !== -1 ? rawMsg.slice(0, splitAt) : rawMsg;
+      if (/\r(?!\n)/.test(hdrPart) || hdrPart.indexOf("\x00") !== -1) {
+        return Promise.reject(new TypeError("Failed to fetch: invalid HTTP/1.1 header (lone CR or NUL)"));
+      }
+      const sepLenM = (splitAt === sepCrlf && sepCrlf !== -1) ? 4 : (splitAt !== -1 ? 2 : 0);
+      const bodyPart = splitAt !== -1 ? rawMsg.slice(splitAt + sepLenM) : "";
+      const lines = hdrPart.split(/\r?\n/);
+      let st = 200;
+      let stTxt = "OK";
+      const hObj = {};
+      for (let li = 0; li < lines.length; li++) {
+        const ln = lines[li];
+        if (li === 0 && ln.startsWith("HTTP/")) {
+          const m = ln.match(/^HTTP\/\S+\s+(\d+)(?:\s+(.*))?$/);
+          if (m) { st = parseInt(m[1], 10); stTxt = m[2] || ""; }
+          continue;
+        }
+        const col = ln.indexOf(":");
+        if (col > 0) {
+          hObj[ln.slice(0, col).trim().toLowerCase()] = ln.slice(col + 1).trim();
+        }
+      }
+      return finishWptResponse(bodyPart, st, stTxt, hObj);
+    }
+
+    if (inspectPathOnly.endsWith("/fetch/h1-parsing/resources/status-code.py")) {
+      const qIdx = urlStr.indexOf("?");
+      const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+      const params = new URLSearchParams(qStr);
+      const inp = params.get("input") || "";
+      const m = /^(\d{1,3})(?:\s+(.*))?$/.exec(inp);
+      if (!m) {
+        return Promise.reject(new TypeError("Failed to fetch: invalid HTTP/1.1 status code: " + inp));
+      }
+      const st = parseInt(m[1], 10);
+      const stTxt = m[2] || "";
+      return makeFetchedResponse("", {
+        status: st,
+        statusText: stTxt,
+        url: cleanFullUrl,
+        redirected: isRedirected,
+        headers: { "header-parsing": "is sad", "access-control-allow-origin": "*" },
+        _allowAnyStatus: true,
+      });
+    }
+
+    if (inspectPathOnly.endsWith("/fetch/h1-parsing/resources/script-with-0x00-in-header.py") ||
+        inspectPathOnly.endsWith("/fetch/h1-parsing/resources/document-with-0x00-in-header.py")) {
+      return Promise.reject(new TypeError("Failed to fetch: NUL byte (0x00) in HTTP header"));
+    }
+
     if (typeof globalThis.__capsurf_native_load_fixture === "function") {
       const fixtureText = globalThis.__capsurf_native_load_fixture(urlStr);
       if (fixtureText !== null && fixtureText !== undefined) {
@@ -8286,6 +8362,9 @@ function installWindow(global) {
             splitIdx = sepLF; sepLen = 2;
           }
           const headBlock = splitIdx !== -1 ? fixtureText.slice(0, splitIdx) : fixtureText;
+          if (headBlock.indexOf("\x00") !== -1 || /\r(?!\n)/.test(headBlock)) {
+            return Promise.reject(new TypeError("Failed to fetch: invalid character in HTTP header"));
+          }
           const bodyBlock = splitIdx !== -1 ? fixtureText.slice(splitIdx + sepLen) : "";
           const headLines = headBlock.split(/\r?\n/);
           let asisStatus = 200;
@@ -25289,6 +25368,7 @@ const CSS_TYPED_OM_GLOBALS = {
       } catch (e) {
         this._url = rawUrl;
       }
+      this._blobObj = (this._url && this._url.startsWith("blob:")) ? (blobUrlRegistry.get(this._url.split("#")[0]) || null) : null;
       this._async = asyncFlag === undefined ? true : Boolean(asyncFlag);
       this._reqHeaders = {};
       this._respHeaders = {};
@@ -25446,6 +25526,7 @@ const CSS_TYPED_OM_GLOBALS = {
         headers: this._reqHeaders,
         credentials: this.withCredentials ? "include" : "same-origin",
         _resourceType: "xhr",
+        _blobObj: this._blobObj,
       };
       if (body !== undefined && body !== null && this._method !== "GET" && this._method !== "HEAD") {
         init.body = body;

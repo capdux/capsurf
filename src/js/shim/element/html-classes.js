@@ -1885,7 +1885,7 @@ function installHtmlClasses(global) {
                 }
               } catch (e) {}
               if (!dims && fixtureInfo) dims = { width: fixtureInfo.width, height: fixtureInfo.height };
-              if (!dims && hasBytes) dims = { width: 16, height: 16 };
+              if (!dims && (hasBytes || res.type === "opaque")) dims = { width: 16, height: 16 };
               return dims ? { ok: true, dims: dims } : { ok: false, dims: null };
             }, function () {
               return fixtureInfo ? { ok: true, dims: { width: fixtureInfo.width, height: fixtureInfo.height } } : { ok: false, dims: null };
@@ -3751,8 +3751,11 @@ function installHtmlClasses(global) {
       }).catch(function (err) {
         // Iframe document navigation is not subject to fetch() PNA/CORS restrictions.
         if (typeof globalThis !== "undefined") {
+          const fallbackMethod = (navOpts && navOpts.method) ? String(navOpts.method) : "GET";
+          const fallbackBody = (navOpts && navOpts.body !== undefined) ? String(navOpts.body) : "";
+          const fallbackHdrs = (navOpts && navOpts.headers) ? JSON.stringify(navOpts.headers) : "{}";
           const body = typeof globalThis.__capsurf_http_request === "function"
-            ? globalThis.__capsurf_http_request(resolvedUrl, "GET", "", "", "{}")
+            ? globalThis.__capsurf_http_request(resolvedUrl, fallbackMethod, fallbackBody, "", fallbackHdrs)
             : (typeof globalThis.__capsurf_http_get === "function" ? globalThis.__capsurf_http_get(resolvedUrl) : null);
           if (body !== null && body !== undefined) {
             let htmlStr = String(body);
@@ -3799,7 +3802,14 @@ function installHtmlClasses(global) {
           if (iframeEl._contentWindow) iframeEl._contentWindow.__capsurf_referrer_policy = result.referrerPolicy;
           if (iframeEl._contentDocument) iframeEl._contentDocument._referrerPolicy = result.referrerPolicy;
         }
-        fireIframeLoadEvent(iframeEl);
+        if (typeof setTimeout === "function") {
+          setTimeout(function () {
+            if (iframeEl._navSeq !== seq) return;
+            fireIframeLoadEvent(iframeEl);
+          }, 0);
+        } else {
+          fireIframeLoadEvent(iframeEl);
+        }
       });
     }).catch(function () {
       if (iframeEl._navSeq !== seq) return;
@@ -5165,7 +5175,41 @@ function installHtmlClasses(global) {
     set: function (v) {
       const s = String(v);
       this.setAttribute("src", s);
-      getMediaState(this).currentSrc = resolveMediaUrl(this, s);
+      const resolved = resolveMediaUrl(this, s);
+      const st = getMediaState(this);
+      st.currentSrc = resolved;
+      const el = this;
+      const seq = (st._loadSeq = (st._loadSeq || 0) + 1);
+      if (resolved) {
+        Promise.resolve().then(function () {
+          if (st._loadSeq !== seq) return;
+          const nativeFetch = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
+          if (typeof nativeFetch !== "function") return;
+          const hasCross = el.hasAttribute && el.hasAttribute("crossorigin");
+          nativeFetch(resolved, hasCross ? undefined : { mode: "no-cors" }).then(function (res) {
+            if (st._loadSeq !== seq) return;
+            const ok = res && (res.ok || res.type === "opaque");
+            const evName = ok ? "loadeddata" : "error";
+            try {
+              const ev = new Event(evName, { bubbles: false, cancelable: false });
+              if (typeof el.dispatchEvent === "function") el.dispatchEvent(ev);
+            } catch (_e) {}
+            if (ok && typeof el.onload === "function") {
+              try { el.onload(new Event("load", { bubbles: false, cancelable: false })); } catch (_e) {}
+            } else if (!ok && typeof el.onerror === "function") {
+              try { el.onerror(new Event("error", { bubbles: false, cancelable: false })); } catch (_e) {}
+            }
+          }, function () {
+            if (st._loadSeq !== seq) return;
+            try {
+              if (typeof el.dispatchEvent === "function") el.dispatchEvent(new Event("error", { bubbles: false, cancelable: false }));
+            } catch (_e) {}
+            if (typeof el.onerror === "function") {
+              try { el.onerror(new Event("error", { bubbles: false, cancelable: false })); } catch (_e) {}
+            }
+          });
+        });
+      }
     },
     configurable: true,
   });

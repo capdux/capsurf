@@ -6168,3 +6168,7 @@
 ## [Phase 1275] #145 basic 31/31 + #146 security 1/1 + #147 swr 1/1 + #148 body 2/2 + #149 piping 13/13
 - `src/cdp/session_hooks.cp`, `src/js/shim/{file,streams,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `registerWorkerHooksOnly` 补齐 stash、放行 `navigate` 校验与污染 `Origin` 门控、`1xx`/`101`、`stale-while-revalidate` + `stale-script.py`、`pipeTo` `AbortError`、`Request`/`Response.blob()` 空 MIME。
 - `test/stats.md`: 晋升 `/fetch/api/basic/` (#145)、`/fetch/security/` (#146)、`/fetch/stale-while-revalidate/` (#147)、`/fetch/api/body/` (#148)、`/streams/piping/` (#149) 至 §0.1，更新 `origin/` (**0/1, 4/43**)。
+
+## [Phase 1276] #150 FileAPI/url 3/3 + #151 h1-parsing 3/3 + #152 redirects 1/1 + #153 FileReader 1/1
+- `src/js/shim/{file,node-base,element/html-classes,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `_blobObj` 快照、`serializeFormDataBody` `Uint8Array` 与转义、`message.py`/`status-code.py`/`0x00`、`<audio>`/`<video>`/`<img>`/`<script>` `no-cors` 与部分 ORB。
+- `test/stats.md`: 晋升 `/FileAPI/url/` (#150)、`/fetch/h1-parsing/` (#151)、`/fetch/redirects/` (#152)、`/FileAPI/FileReader/` (#153) 至 §0.1，更新 `FileAPI/file/` (**4/5, 94/97**)、`fetch/orb/` (**1/5, 40/75**)。

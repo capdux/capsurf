@@ -158,6 +158,10 @@
 | `/fetch/stale-while-revalidate/` | **1/1 (1/1)** | Phase 1275 |
 | `/fetch/api/body/` | **2/2 (23/23)** | Phase 1275 |
 | `/streams/piping/` | **13/13 (229/229)** | Phase 1275 |
+| `/FileAPI/url/` | **3/3 (36/36)** | Phase 1276 |
+| `/fetch/h1-parsing/` | **3/3 (30/30)** | Phase 1276 |
+| `/fetch/redirects/` | **1/1 (3/3)** | Phase 1276 |
+| `/FileAPI/FileReader/` | **1/1 (1/1)** | Phase 1276 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -339,12 +343,12 @@
 | `/wasm/jsapi/memory/` (11 全量) | **0/11 (18/72, 0.0%)** | Phase 1242 摸底；`WebAssembly.Memory` 未定义 |
 | `/html/semantics/embedded-content/the-iframe-element/` (152 全量) | **61/152 (66/192, 40.1%)** | Phase 1250 摸底；余 `loading="lazy"`(17)、跨源/权限(6)、`load` `isTrusted`(3)、`.py`/URL(2) |
 | `/webmcp/` (60 全量) | **9/60 (20/116, 15.0%)** | Phase 1250 摸底；余 `executeTool`/`toolchange` 挂起(18)、detached frame(5)、错误类型(4)、WebIDL2/Harness(3) |
-| `/FileAPI/file/` (5 全量) | **1/5 (51/97, 20.0%)** | Phase 1251 摸底；余 4 项均因 `.py` 服务端 multipart 回显脚本未执行 |
+| `/FileAPI/file/` (5 全量) | **4/5 (94/97, 80.0%)** | Phase 1276 补 `serializeFormDataBody` `Uint8Array` 读取 `val._bytes` 与参数转义（**+3/+43**）；仅余 `send-file-formdata-controls` 3 条 CRLF 规范化 |
 | `/svg/coordinate-systems/` (15 全量) | **6/15 (6/15, 40.0%)** | Phase 1261 摸底；SVG `viewBox`/`preserveAspectRatio` 坐标变换 |
 | `/uievents/click/` (7 全量) | **0/7 (0/7, 0.0%)** | Phase 1261 摸底；`testdriver` 点击/辅助键派发 |
 | `/uievents/textInput/` (7 全量) | **0/7 (4/15, 0.0%)** | Phase 1261 摸底；`TextEvent` / `beforeinput` 输入事件 |
-| `/fetch/origin/` (1 全量) | **0/1 (4/43, 9.3%)** | Phase 1275 放行 `navigate` 模式校验与门控污染 `Origin`（**+3 子测**）；余 POST 表单 `redirect-and-stash.py` 回显 |
-| `/fetch/orb/` (5 全量) | **0/5 (9/75, 0.0%)** | Phase 1264 摸底；Opaque Response Blocking (ORB) 音频/视频/图像嗅探拦截 |
+| `/fetch/origin/` (1 全量) | **0/1 (2/43, 4.7%)** | Phase 1276 补 `iframe.onload` 与 `postMessage` 宏任务时序；POST 导航回调待查 |
+| `/fetch/orb/` (5 全量) | **1/5 (40/75, 20.0%)** | Phase 1276 补 `<audio>`/`<video>`/`<img>`/`<script>` `no-cors` 与部分 ORB 校验（**+1/+31**）；余 `text/plain` 嗅探与 206 |
 | `/urlpattern/` (5 全量) | **0/5 (4/745, 0.0%)** | Phase 1265 摸底；`URLPattern` 构造与正则匹配 |
 | `/uievents/keyboard/` (5 全量) | **1/5 (2/15, 20.0%)** | Phase 1265 摸底；`KeyboardEvent` `key`/`code`/`location` 与修饰键 |
 | `/wasm/core/bulk-memory/` (8 全量) | **0/8 (454/8,134, 0.0%)** | Phase 1265 摸底；WASM `bulk-memory` 指令校验与越界陷阱 |

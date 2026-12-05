@@ -657,12 +657,13 @@ function executeConnectedScripts(node) {
           (typeof globalThis !== "undefined" && globalThis.__capsurf_native_fetch) ||
           (typeof fetch === "function" ? fetch : null);
         if (typeof nativeFetch === "function") {
-          nativeFetch(src)
+          const hasCrossAttr = node.hasAttribute && node.hasAttribute("crossorigin");
+          nativeFetch(src, hasCrossAttr ? undefined : { mode: "no-cors" })
             .then(function (res) {
-              if (!res.ok && res.status !== 200) {
+              if (!res.ok && res.status !== 200 && res.type !== "opaque") {
                 throw new Error("HTTP " + res.status);
               }
-              return res.text();
+              return res.type === "opaque" ? "" : res.text();
             })
             .then(function (code) {
               const doc = node.ownerDocument || (typeof document !== "undefined" ? document : null);
