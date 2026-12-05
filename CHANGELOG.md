@@ -6144,3 +6144,7 @@
 ## [Phase 1269] #136 fetch/range 4/4 (38/38) + basic 27/31 (+4/+12) + redirect 12/15 + data-urls 153/154 + abort 69/81
 - `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `long-wav.py` 完善、`data:` MIME 全规范、参数校验前置、`infinite-slow-response.py` 流、`Response` 合并头、`reqHeaderCase`、`.h2.` 空 `statusText`、`trickle.py` 多 chunk 流、同源重定向剥离 `Origin`。
 - `test/stats.md`: 晋升 `/fetch/range/` (#136) 至 §0.1，更新 `basic/` (**27/31, 369/393**)、`redirect/` (**12/15, 365/373**)、`data-urls/` (**1/2, 153/154**)、`abort/` (**2/3, 69/81**)、`cors/` (**18/22, 326/379**)。
+
+## [Phase 1270] #137 fetch/data-urls 2/2 (154/154) + cors 21/22 + content-length 1/3 + content-type 2/4 + abort 74/81
+- `src/cdp/session_hooks.cp`, `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `data:` `wasQuoted`、abort 立即拒绝与 `_signal` 传递、XHR 尾 `\r\n`、`FormData` `sawClose`、`content-length.py`/`content-type.py`、preflight-redirect 作用域、SRI 校验、`ReadableStream` 上传校验与 `%FF` 保留。
+- `test/stats.md`: 晋升 `/fetch/data-urls/` (#137) 至 §0.1，更新 `cors/` (**21/22, 339/379**)、`content-length/` (**1/3, 27/39**)、`content-type/` (**2/4, 12/153**)、`abort/` (**2/3, 74/81**)、`basic/` (**27/31, 372/393**)。

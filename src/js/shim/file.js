@@ -1467,6 +1467,9 @@ Object.defineProperty(Response.prototype, "body", {
 });
 
 Response.prototype._consumeBytes = function () {
+  if (this._signal && this._signal.aborted) {
+    return Promise.reject(this._signal.reason !== undefined ? this._signal.reason : new DOMException("The operation was aborted.", "AbortError"));
+  }
   if (this._bodyUsed || (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed))) {
     return Promise.reject(new TypeError("Failed to execute on 'Response': body stream already read"));
   }
@@ -1500,6 +1503,7 @@ Response.prototype.clone = function () {
     headers: clonedHeaders,
     _allowAnyStatus: this._type === "error" || this._type === "opaque" || this._type === "opaqueredirect",
     _immutableHeaders: this._headers._guard === "immutable",
+    _signal: this._signal,
   });
 };
 
@@ -1640,15 +1644,22 @@ function parseFormDataFromBytes(u8, ct) {
     throw new TypeError("Invalid multipart/form-data body");
   }
   const parts = bodyStr.split(delim);
+  let sawClose = false;
   for (let i = 1; i < parts.length; i++) {
     let part = parts[i];
-    if (!part || part.startsWith("--")) continue;
+    if (part.startsWith("--")) {
+      sawClose = true;
+      break;
+    }
+    if (!part.startsWith("\r\n") && !part.startsWith("\n")) {
+      throw new TypeError("Invalid multipart/form-data body");
+    }
     if (part.startsWith("\r\n")) part = part.slice(2);
     else if (part.startsWith("\n")) part = part.slice(1);
     let sepIdx = part.indexOf("\r\n\r\n");
     let sepLen = 4;
     if (sepIdx === -1) { sepIdx = part.indexOf("\n\n"); sepLen = 2; }
-    if (sepIdx === -1) continue;
+    if (sepIdx === -1) throw new TypeError("Invalid multipart/form-data body");
     const hdrRaw = part.slice(0, sepIdx);
     let val = part.slice(sepIdx + sepLen);
     if (val.endsWith("\r\n")) val = val.slice(0, -2);
@@ -1663,6 +1674,9 @@ function parseFormDataFromBytes(u8, ct) {
     } else {
       fd.append(fieldName, val);
     }
+  }
+  if (!sawClose) {
+    throw new TypeError("Invalid multipart/form-data body");
   }
   return fd;
 }

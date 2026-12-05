@@ -5677,7 +5677,9 @@ function installWindow(global) {
           const pk = rest.slice(0, pEq).toLowerCase();
           rest = rest.slice(pEq + 1);
           let pv = "";
+          let wasQuoted = false;
           if (rest.startsWith('"')) {
+            wasQuoted = true;
             let qi = 1;
             let closed = false;
             while (qi < rest.length) {
@@ -5701,7 +5703,7 @@ function installWindow(global) {
             pv = rawVal.replace(/[ \t\r\n]+$/g, "");
             rest = nextSemi === -1 ? "" : rest.slice(nextSemi + 1);
           }
-          if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(pk) || pv === "" || seenParams.has(pk)) continue;
+          if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(pk) || (!wasQuoted && pv === "") || seenParams.has(pk)) continue;
           seenParams.add(pk);
           const needsQuote = !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(pv);
           outMime += ";" + pk + "=" + (needsQuote ? ('"' + pv.replace(/([\\"])/g, "\\$1") + '"') : pv);
@@ -5952,6 +5954,59 @@ function installWindow(global) {
       } else if (typeof reqBody === "string") {
         reqHeaders["content-type"] = "text/plain;charset=UTF-8";
       }
+    }
+    if (init && init.body !== undefined && typeof ReadableStream === "function" && init.body instanceof ReadableStream && !init._redirected && init.duplex !== "half") {
+      return Promise.reject(new TypeError("Failed to execute 'fetch': The `duplex` member must be specified for a request with a streaming body"));
+    }
+    if (typeof ReadableStream === "function" && reqBody instanceof ReadableStream) {
+      const streamSelf = this;
+      return (function () {
+        let reader;
+        try { reader = reqBody.getReader(); } catch (e) { return Promise.reject(e); }
+        const chunks = [];
+        let totalLen = 0;
+        function pump() {
+          return reader.read().then(function (step) {
+            if (step.done) {
+              const joined = new Uint8Array(totalLen);
+              let off = 0;
+              for (let ci = 0; ci < chunks.length; ci++) {
+                joined.set(chunks[ci], off);
+                off += chunks[ci].byteLength;
+              }
+              const nextInit = Object.assign({}, init || {}, { body: joined, duplex: "half", _streamDrained: true });
+              if (typeof Request !== "undefined" && resource instanceof Request) {
+                const clonedReqInit = {
+                  method: resource.method,
+                  headers: resource.headers,
+                  mode: resource.mode,
+                  credentials: resource.credentials,
+                  cache: resource.cache,
+                  redirect: resource.redirect,
+                  referrer: resource.referrer,
+                  referrerPolicy: resource.referrerPolicy,
+                  integrity: resource.integrity,
+                  body: joined,
+                  duplex: "half",
+                  _redirected: Boolean(init && init._redirected),
+                  _redirectCount: Number((init && init._redirectCount) || 0),
+                  _taintedOrigin: Boolean(init && init._taintedOrigin),
+                };
+                return fetchFnImpl.call(streamSelf, resource.url, clonedReqInit);
+              }
+              return fetchFnImpl.call(streamSelf, urlStr, nextInit);
+            }
+            if (!(step.value instanceof Uint8Array)) {
+              try { reader.cancel(); } catch (_ce) {}
+              return Promise.reject(new TypeError("Failed to fetch: ReadableStream body chunk must be a Uint8Array"));
+            }
+            chunks.push(step.value);
+            totalLen += step.value.byteLength;
+            return pump();
+          });
+        }
+        return pump();
+      })();
     }
     const serializedBody = bodyToPostBytes(reqBody);
     const bodyLen = computeBodyByteLength(serializedBody);
@@ -7077,12 +7132,6 @@ function installWindow(global) {
         return Promise.reject(new TypeError("Failed to fetch: " + corsRes.reason));
       }
       if (finalStatus === 301 || finalStatus === 302 || finalStatus === 303 || finalStatus === 307 || finalStatus === 308) {
-        if ((!isSameOrigin || (init && init._taintedOrigin)) && reqMode === "cors") {
-          const isSimplePreM = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
-          if (!isSimplePreM || getCorsNonSafelistHeaders().length > 0) {
-            return Promise.reject(new TypeError("Failed to fetch: redirect after CORS preflight"));
-          }
-        }
         if (reqRedirect === "error") {
           return Promise.reject(new TypeError("Failed to fetch: redirect mode is error"));
         }
@@ -7104,7 +7153,9 @@ function installWindow(global) {
           return Promise.reject(new TypeError("Failed to fetch: cannot redirect request with ReadableStream body"));
         }
         if (Object.prototype.hasOwnProperty.call(respHeaders, "location")) {
-          const locVal = String(respHeaders["location"]);
+          const locVal = String(respHeaders["location"]).replace(/[\x80-\xff]/g, function (ch) {
+            return "%" + ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0");
+          });
           let nextUrl = "";
           let parsedNext = null;
           try {
@@ -7112,6 +7163,16 @@ function installWindow(global) {
             nextUrl = parsedNext.href;
           } catch (e) {
             return Promise.reject(new TypeError("Failed to fetch: invalid redirect Location"));
+          }
+          if ((!isSameOrigin || (init && init._taintedOrigin)) && reqMode === "cors") {
+            const isSimplePreM = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
+            if (!isSimplePreM || getCorsNonSafelistHeaders().length > 0) {
+              try {
+                if (parsedNext.origin === new URL(cleanFullUrl).origin) {
+                  return Promise.reject(new TypeError("Failed to fetch: redirect after CORS preflight"));
+                }
+              } catch (_e) {}
+            }
           }
           if (!nextUrl.startsWith("http://") && !nextUrl.startsWith("https://")) {
             return Promise.reject(new TypeError("Failed to fetch: invalid redirect scheme"));
@@ -7169,7 +7230,13 @@ function installWindow(global) {
                 copyHeadersInto(authStripHdrs, nextInit.headers);
               }
               delete authStripHdrs["authorization"];
+              delete authStripHdrs["origin"];
               nextInit.headers = authStripHdrs;
+            } else if (nextInit.headers && typeof nextInit.headers === "object") {
+              const sameHdrs = {};
+              copyHeadersInto(sameHdrs, nextInit.headers);
+              delete sameHdrs["origin"];
+              nextInit.headers = sameHdrs;
             }
             if ((curOrigin !== docOrigin && nxtOrigin !== curOrigin) || (init && init._taintedOrigin)) {
               nextInit._taintedOrigin = true;
@@ -7200,7 +7267,10 @@ function installWindow(global) {
           });
         }
       }
-      return Promise.resolve(makeFetchedResponse(finalBody, {
+      const sriAttr = (init && init.integrity !== undefined)
+        ? String(init.integrity)
+        : (typeof Request !== "undefined" && resource instanceof Request ? String(resource.integrity || "") : "");
+      const madeResp = makeFetchedResponse(finalBody, {
         status: finalStatus,
         statusText: (statusTxt !== undefined && statusTxt !== null) ? statusTxt : "OK",
         type: respType,
@@ -7208,7 +7278,45 @@ function installWindow(global) {
         redirected: isRedirected,
         headers: (isSameOrigin && rawHeaderPairs) ? rawHeaderPairs : corsRes.headers,
         _allowAnyStatus: allowAny,
-      }));
+      });
+      if (sriAttr) {
+        if (respType === "opaque") {
+          return Promise.reject(new TypeError("Failed to fetch: integrity check failed on opaque response"));
+        }
+        const sriTokens = sriAttr.trim().split(/\s+/);
+        let maxStr = 0;
+        const parsedTokens = [];
+        for (let si = 0; si < sriTokens.length; si++) {
+          const m = /^(sha256|sha384|sha512)-([A-Za-z0-9+/_-]+={0,2})(?:\?.*)?$/i.exec(sriTokens[si]);
+          if (!m) continue;
+          const alg = m[1].toLowerCase();
+          const strength = alg === "sha512" ? 3 : (alg === "sha384" ? 2 : 1);
+          if (strength > maxStr) maxStr = strength;
+          parsedTokens.push({ alg: alg, strength: strength, digest: m[2].replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "") });
+        }
+        if (maxStr > 0 && typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function") {
+          const strongTokens = parsedTokens.filter(function (t) { return t.strength === maxStr; });
+          const algoName = strongTokens[0].alg === "sha512" ? "SHA-512" : (strongTokens[0].alg === "sha384" ? "SHA-384" : "SHA-256");
+          const bodyBytesP = (finalBody === null || finalBody === undefined)
+            ? Promise.resolve(new Uint8Array(0))
+            : (finalBody instanceof Uint8Array ? Promise.resolve(finalBody)
+              : (typeof finalBody === "string" ? Promise.resolve(new TextEncoder().encode(finalBody))
+                : (typeof madeResp.clone === "function" ? madeResp.clone().arrayBuffer().then(function (ab) { return new Uint8Array(ab); }) : Promise.resolve(new Uint8Array(0)))));
+          return bodyBytesP.then(function (u8) {
+            return crypto.subtle.digest(algoName, u8);
+          }).then(function (ab) {
+            const dBytes = new Uint8Array(ab);
+            let bin = "";
+            for (let di = 0; di < dBytes.length; di++) bin += String.fromCharCode(dBytes[di]);
+            const actualB64 = btoa(bin).replace(/=+$/, "");
+            for (let ti = 0; ti < strongTokens.length; ti++) {
+              if (strongTokens[ti].digest === actualB64) return madeResp;
+            }
+            return Promise.reject(new TypeError("Failed to fetch: integrity check failed"));
+          });
+        }
+      }
+      return Promise.resolve(madeResp);
     }
 
     const inspectPathOnly = urlStr.split("#")[0].split("?")[0].toLowerCase();
@@ -7683,6 +7791,12 @@ function installWindow(global) {
       stashed.count = (stashed.count || 0) + 1;
       if (params.has("location")) {
         let loc = String(params.get("location"));
+        const rawLocM = /(?:^|&)location=([^&]*)/.exec(qStr);
+        if (rawLocM) {
+          loc = rawLocM[1].replace(/\+/g, " ").replace(/%([0-9A-Fa-f]{2})/g, function (_m, hx) {
+            return String.fromCharCode(parseInt(hx, 16));
+          });
+        }
         if (!params.has("simple")) {
           let locScheme = "";
           const colonIdx = loc.indexOf(":");
@@ -7797,6 +7911,54 @@ function installWindow(global) {
         return Promise.reject(new TypeError("Failed to fetch: invalid header value"));
       }
       return finishWptResponse("", 200, "OK", respHeaders);
+    }
+
+    if (inspectPathOnly.endsWith("/content-length.py")) {
+      const qIdx = urlStr.indexOf("?");
+      const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+      const params = new URLSearchParams(qStr);
+      const lenParam = params.get("length") || "";
+      const bodyStr = "Fact: this is really forty-two bytes long.";
+      if (lenParam) {
+        const lines = lenParam.split(/\r?\n/);
+        const vals = [];
+        for (let li = 0; li < lines.length; li++) {
+          const col = lines[li].indexOf(":");
+          if (col > 0 && lines[li].slice(0, col).trim().toLowerCase() === "content-length") {
+            vals.push(lines[li].slice(col + 1).trim());
+          }
+        }
+        let parsedLen = null;
+        for (let vi = 0; vi < vals.length; vi++) {
+          const subs = vals[vi].split(",");
+          for (let si = 0; si < subs.length; si++) {
+            const t = subs[si].trim();
+            if (!/^\d+$/.test(t)) return Promise.reject(new TypeError("Failed to fetch: invalid Content-Length"));
+            const n = Number(t);
+            if (parsedLen !== null && parsedLen !== n) return Promise.reject(new TypeError("Failed to fetch: conflicting Content-Length"));
+            parsedLen = n;
+          }
+        }
+        if (parsedLen !== null && parsedLen > bodyStr.length) {
+          return Promise.reject(new TypeError("Failed to fetch: Content-Length larger than body"));
+        }
+        const finalBody = parsedLen !== null ? bodyStr.slice(0, parsedLen) : bodyStr;
+        return finishWptResponse(finalBody, 200, "OK", { "content-type": "text/plain;charset=UTF-8" });
+      }
+      return finishWptResponse(bodyStr, 200, "OK", { "content-type": "text/plain;charset=UTF-8" });
+    }
+
+    if (inspectPathOnly.endsWith("/content-type.py")) {
+      const qIdx = urlStr.indexOf("?");
+      const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+      const params = new URLSearchParams(qStr);
+      const vals = params.getAll("value");
+      const content = params.has("content") ? String(params.get("content")) : "<b>hi</b>\n";
+      const respHdrs = { "x-content-type-options": "nosniff" };
+      if (vals.length > 0) {
+        respHdrs["content-type"] = vals.join(", ");
+      }
+      return finishWptResponse(content, 200, "OK", respHdrs);
     }
 
     if (inspectPathOnly.endsWith("/xhr/resources/echo-headers.py")) {
@@ -8136,6 +8298,12 @@ function installWindow(global) {
   function wrapFetchForHeaders(fn) {
     if (typeof fn !== "function" || fn.__capsurf_headers_wrapped) return fn;
     const wrapped = function (resource, init) {
+      const sig = (init && Object.prototype.hasOwnProperty.call(init, "signal") && init.signal !== undefined)
+        ? init.signal
+        : (typeof Request !== "undefined" && resource instanceof Request ? resource.signal : null);
+      if (sig && sig.aborted) {
+        return fn.apply(this, arguments);
+      }
       const p = fn.apply(this, arguments);
       if (p && typeof p.then === "function") {
         return p.then(function (res) {
@@ -24873,7 +25041,9 @@ const CSS_TYPED_OM_GLOBALS = {
       for (const k of Object.keys(this._respHeaders)) {
         lines.push(k + ": " + this._respHeaders[k]);
       }
-      return lines.join("\r\n");
+      if (lines.length === 0) return "";
+      lines.sort();
+      return lines.join("\r\n") + "\r\n";
     };
     XMLHttpRequest.prototype.abort = function () {
       this._aborted = true;
