@@ -6204,3 +6204,7 @@
 ## [Phase 1284] #164 html/semantics/forms/the-label-element 7/7 (84/84)
 - `src/js/shim/{parser,events/dispatch,element/forms/label,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ParsedElement.appendChild` 覆盖原生 `parentNode`/`ownerDocument`、`label.js` `findFirst` 遍历 `childNodes || _children`、`reportError` 前导 `/`、`postMessage` `srcWin`。
 - `test/stats.md`: 晋升 `/html/semantics/forms/the-label-element/` (#164) 至 §0.1。
+
+## [Phase 1285] html/syntax/parsing 5/12 (+3) + media-elements 32/40 (+2) + dom/events (+2)
+- `src/eval/wpt_native_runner.cp`, `src/js/shim/{index,events/dispatch,events/event,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `evalWithFilename` 真实路径与 `_currentScript`、`dispatch.js` legacy 守卫与动态重切片、`ErrorEvent.error` `undefined`、`_makeTagCollection` 异构命名空间大小写、`Audio()` `loadstart`。
+- `test/stats.md`: 更新 `/html/syntax/parsing/` (**5/12, 52/2,283**)、`/html/semantics/embedded-content/media-elements/` (**32/40, 145/154**)。

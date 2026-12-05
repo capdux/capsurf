@@ -4854,9 +4854,7 @@ function installHtmlClasses(global) {
     if (typeof EventTarget === "function") EventTarget.call(this);
     this._trackEl = trackEl || null;
     this._manualOpts = manualOpts || null;
-    this._mode = manualOpts
-      ? "hidden"
-      : ((trackEl && typeof trackEl.hasAttribute === "function" && trackEl.hasAttribute("default")) ? "showing" : "disabled");
+    this._mode = manualOpts ? "hidden" : "disabled";
     this._cuesArr = [];
     this._activeCuesArr = [];
     const self = this;
@@ -5341,6 +5339,14 @@ function installHtmlClasses(global) {
     const st = getMediaState(this);
     if (st.paused) {
       st.paused = false;
+      if (st.textTracks && typeof st.textTracks.length === "number") {
+        for (let ti = 0; ti < st.textTracks.length; ti++) {
+          const tt = st.textTracks[ti];
+          if (tt && tt._trackEl && tt._trackEl.hasAttribute && tt._trackEl.hasAttribute("default") && tt._mode === "disabled") {
+            tt._mode = "showing";
+          }
+        }
+      }
       try {
         this.dispatchEvent(new Event("play"));
       } catch (_) {}
@@ -5515,6 +5521,9 @@ function installHtmlClasses(global) {
     el.setAttribute("preload", "auto");
     if (arguments.length > 0 && arguments[0] !== undefined) {
       el.setAttribute("src", String(arguments[0]));
+      Promise.resolve().then(function () {
+        try { el.dispatchEvent(new Event("loadstart")); } catch (_e) {}
+      });
     }
     return el;
   }

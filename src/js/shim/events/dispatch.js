@@ -780,7 +780,7 @@ function internalDispatch(target, event, trusted) {
 
     let lookupEventType = eventType;
     const legacyType = LEGACY_EVENT_MAP[eventType];
-    if (legacyType) {
+    if (trusted && legacyType) {
       const legacyKey = legacyType.toLowerCase();
       let hasStandard = false;
       let hasLegacy = false;
@@ -879,9 +879,9 @@ function internalDispatch(target, event, trusted) {
       if (map) {
         const list = map.get(lookupEventType);
         if (list && list.length > 0) {
-          const copy = list.slice();
           const passes = phase === PHASE_AT_TARGET ? [true, false] : [null];
           for (let p = 0; p < passes.length; p++) {
+            const copy = list.slice();
             const wantCapture = passes[p];
             for (let i = 0; i < copy.length; i++) {
               if (isImmediateStopped()) return;
@@ -1310,7 +1310,7 @@ function reportError(err) {
         }
       } catch (_) {}
       if (typeof location !== "undefined" && location && location.href) {
-        if (!filename || filename === "<eval>" || filename === "eval") {
+        if (!filename || filename === "<eval>" || filename === "eval" || filename === "<wpt-script>" || filename === "<input>") {
           filename = String(location.href);
         } else if (filename.indexOf("://") === -1) {
           const relPath = filename.charAt(0) === "/" ? filename : ("/" + filename);

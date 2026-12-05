@@ -1601,7 +1601,7 @@
       filename: typeof opts.filename === "string" ? opts.filename : "",
       lineno: (opts.lineno | 0) || 0,
       colno: (opts.colno | 0) || 0,
-      error: opts.error !== undefined ? opts.error : null,
+      error: Object.prototype.hasOwnProperty.call(opts, "error") ? opts.error : null,
     });
   }
   ErrorEvent.prototype = Object.create(Event.prototype);
@@ -3032,7 +3032,7 @@
 
       let lookupEventType = eventType;
       const legacyType = LEGACY_EVENT_MAP[eventType];
-      if (legacyType) {
+      if (trusted && legacyType) {
         const legacyKey = legacyType.toLowerCase();
         let hasStandard = false;
         let hasLegacy = false;
@@ -3131,9 +3131,9 @@
         if (map) {
           const list = map.get(lookupEventType);
           if (list && list.length > 0) {
-            const copy = list.slice();
             const passes = phase === PHASE_AT_TARGET ? [true, false] : [null];
             for (let p = 0; p < passes.length; p++) {
+              const copy = list.slice();
               const wantCapture = passes[p];
               for (let i = 0; i < copy.length; i++) {
                 if (isImmediateStopped()) return;
@@ -3562,7 +3562,7 @@
           }
         } catch (_) {}
         if (typeof location !== "undefined" && location && location.href) {
-          if (!filename || filename === "<eval>" || filename === "eval") {
+          if (!filename || filename === "<eval>" || filename === "eval" || filename === "<wpt-script>" || filename === "<input>") {
             filename = String(location.href);
           } else if (filename.indexOf("://") === -1) {
             const relPath = filename.charAt(0) === "/" ? filename : ("/" + filename);
@@ -39460,9 +39460,7 @@
       if (typeof EventTarget === "function") EventTarget.call(this);
       this._trackEl = trackEl || null;
       this._manualOpts = manualOpts || null;
-      this._mode = manualOpts
-        ? "hidden"
-        : ((trackEl && typeof trackEl.hasAttribute === "function" && trackEl.hasAttribute("default")) ? "showing" : "disabled");
+      this._mode = manualOpts ? "hidden" : "disabled";
       this._cuesArr = [];
       this._activeCuesArr = [];
       const self = this;
@@ -39947,6 +39945,14 @@
       const st = getMediaState(this);
       if (st.paused) {
         st.paused = false;
+        if (st.textTracks && typeof st.textTracks.length === "number") {
+          for (let ti = 0; ti < st.textTracks.length; ti++) {
+            const tt = st.textTracks[ti];
+            if (tt && tt._trackEl && tt._trackEl.hasAttribute && tt._trackEl.hasAttribute("default") && tt._mode === "disabled") {
+              tt._mode = "showing";
+            }
+          }
+        }
         try {
           this.dispatchEvent(new Event("play"));
         } catch (_) {}
@@ -40121,6 +40127,9 @@
       el.setAttribute("preload", "auto");
       if (arguments.length > 0 && arguments[0] !== undefined) {
         el.setAttribute("src", String(arguments[0]));
+        Promise.resolve().then(function () {
+          try { el.dispatchEvent(new Event("loadstart")); } catch (_e) {}
+        });
       }
       return el;
     }
@@ -93866,7 +93875,8 @@
       const list = findInSubtree(root, function (el) {
         if (isWildcard) return true;
         const tag = el.tagName || el.nodeName || "";
-        return isHtmlDoc ? (tag.toLowerCase() === qLower) : (tag === q);
+        const isHtmlEl = !el.namespaceURI || el.namespaceURI === "http://www.w3.org/1999/xhtml";
+        return (isHtmlDoc && isHtmlEl) ? (tag.toLowerCase() === qLower) : (tag === q);
       }, false) || [];
       if (typeof upgradeElement === "function") {
         for (let i = 0; i < list.length; i++) list[i] = upgradeElement(list[i]);

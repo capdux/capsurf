@@ -2252,6 +2252,14 @@ fn wptExecuteReftestScripts(
         if (trimmed.len == 0) continue;
 
         let eval_val = jsNull();
+        {
+            let cs_buf: [256]u8 = undefined;
+            const cs_js = std.fmt.bufPrint(&cs_buf, "if (typeof document !== 'undefined') {{ (globalThis.__capsurf_wpt_cs_stack || (globalThis.__capsurf_wpt_cs_stack = [])).push(document._currentScript || null); if (document.querySelectorAll) document._currentScript = document.querySelectorAll('script')[{d}] || null; }}", .{idx}) catch "";
+            if (cs_js.len > 0) {
+                const sv = ctx.eval(cs_js);
+                ctx.freeValue(sv);
+            }
+        }
         if (is_module) {
             let mod_fname = rel_path;
             if (rp := rel_src_path) {
@@ -2270,7 +2278,19 @@ fn wptExecuteReftestScripts(
 
             eval_val = JS_Eval(ctx.raw_ctx, code_z[0..trimmed.len].ptr, trimmed.len, fname_z[0..mod_fname.len].ptr, 1);
         } else {
-            eval_val = ctx.evalWithFilename(trimmed, "<wpt-script>");
+            let scr_fname = rel_path;
+            if (rp := rel_src_path) {
+                scr_fname = rp;
+            }
+            if (scr_fname.len == 0) scr_fname = "<wpt-script>";
+            let fname_z = allocator.allocSentinel(u8, scr_fname.len, 0)?;
+            defer allocator.free(fname_z);
+            @memcpy(fname_z[0..scr_fname.len], scr_fname);
+            eval_val = ctx.evalWithFilename(trimmed, fname_z);
+        }
+        {
+            const rv = ctx.eval("if (typeof document !== 'undefined' && Array.isArray(globalThis.__capsurf_wpt_cs_stack) && globalThis.__capsurf_wpt_cs_stack.length > 0) document._currentScript = globalThis.__capsurf_wpt_cs_stack.pop();");
+            ctx.freeValue(rv);
         }
         if (jsIsException(eval_val)) {
             const exc = ctx.getException();
@@ -3199,6 +3219,14 @@ pub struct WptNativeRunner {
             if (trimmed.len == 0) continue;
 
             let eval_val = jsNull();
+            {
+                let cs_buf: [256]u8 = undefined;
+                const cs_js = std.fmt.bufPrint(&cs_buf, "if (typeof document !== 'undefined') {{ (globalThis.__capsurf_wpt_cs_stack || (globalThis.__capsurf_wpt_cs_stack = [])).push(document._currentScript || null); if (document.querySelectorAll) document._currentScript = document.querySelectorAll('script')[{d}] || null; }}", .{idx}) catch "";
+                if (cs_js.len > 0) {
+                    const sv = ctx.eval(cs_js);
+                    ctx.freeValue(sv);
+                }
+            }
             if (is_module) {
                 let mod_fname = name;
                 if (rp := rel_src_path) {
@@ -3217,7 +3245,19 @@ pub struct WptNativeRunner {
 
                 eval_val = JS_Eval(ctx.raw_ctx, code_z[0..trimmed.len].ptr, trimmed.len, fname_z[0..mod_fname.len].ptr, 1);
             } else {
-                eval_val = ctx.evalWithFilename(trimmed, "<wpt-script>");
+                let scr_fname = name;
+                if (rp := rel_src_path) {
+                    scr_fname = rp;
+                }
+                if (scr_fname.len == 0) scr_fname = "<wpt-script>";
+                let fname_z = allocator.allocSentinel(u8, scr_fname.len, 0)?;
+                defer allocator.free(fname_z);
+                @memcpy(fname_z[0..scr_fname.len], scr_fname);
+                eval_val = ctx.evalWithFilename(trimmed, fname_z);
+            }
+            {
+                const rv = ctx.eval("if (typeof document !== 'undefined' && Array.isArray(globalThis.__capsurf_wpt_cs_stack) && globalThis.__capsurf_wpt_cs_stack.length > 0) document._currentScript = globalThis.__capsurf_wpt_cs_stack.pop();");
+                ctx.freeValue(rv);
             }
             if (jsIsException(eval_val)) {
                 const exc = ctx.getException();

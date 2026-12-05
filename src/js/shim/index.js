@@ -12,7 +12,8 @@ function _makeTagCollection(root, qualifiedName) {
     const list = findInSubtree(root, function (el) {
       if (isWildcard) return true;
       const tag = el.tagName || el.nodeName || "";
-      return isHtmlDoc ? (tag.toLowerCase() === qLower) : (tag === q);
+      const isHtmlEl = !el.namespaceURI || el.namespaceURI === "http://www.w3.org/1999/xhtml";
+      return (isHtmlDoc && isHtmlEl) ? (tag.toLowerCase() === qLower) : (tag === q);
     }, false) || [];
     if (typeof upgradeElement === "function") {
       for (let i = 0; i < list.length; i++) list[i] = upgradeElement(list[i]);

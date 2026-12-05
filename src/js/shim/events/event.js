@@ -1171,7 +1171,7 @@ function ErrorEvent(type, options) {
     filename: typeof opts.filename === "string" ? opts.filename : "",
     lineno: (opts.lineno | 0) || 0,
     colno: (opts.colno | 0) || 0,
-    error: opts.error !== undefined ? opts.error : null,
+    error: Object.prototype.hasOwnProperty.call(opts, "error") ? opts.error : null,
   });
 }
 ErrorEvent.prototype = Object.create(Event.prototype);

@@ -9773,3 +9773,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1284]** **#164 `/html/semantics/forms/the-label-element/` 7/7 全绿 (84/84)**：
   - `src/js/shim/{parser,events/dispatch,element/forms/label,element/html-classes}.js` + `src/js/runtime{,_source.cp}`：`ParsedElement.appendChild` 用 `Object.defineProperty` 覆盖原生 `parentNode`/`ownerDocument`、`label.js` `findFirst` 遍历 `childNodes || _children`、`dispatch.js` `reportError` 栈帧前导 `/`、`contentWindow.postMessage` `srcWin` 对齐 `contentWindow.parent`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1285]** **`/html/syntax/parsing/` 5/12 (+3/+3 至 52/2,283)** + **`/html/semantics/embedded-content/media-elements/` 32/40 (+2/+2)** + **`Event-dispatch-handlers-changed` (1/1)** + **`EventListener-invoke-legacy` (6/6)**：
+  - `src/eval/wpt_native_runner.cp` + `src/js/shim/{index,events/dispatch,events/event,element/html-classes}.js` + `src/js/runtime{,_source.cp}`：`evalWithFilename` 传真实脚本路径并维护 `document._currentScript`、`dispatch.js` 仅信任派发触发 legacy 事件与目标阶段动态重切片、`ErrorEvent.error` 保留 `undefined`、`_makeTagCollection` 区分 SVG/MathML 大小写、`Audio()` 派发 `loadstart`、`TextTrack` `default` 延迟至 `play()`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
