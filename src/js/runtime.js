@@ -48044,6 +48044,9 @@
       throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a RequestMode of 'navigate'");
     }
     this._mode = modeVal;
+    if (this._mode === "no-cors" && this._method !== "GET" && this._method !== "HEAD" && this._method !== "POST") {
+      throw new TypeError("Failed to construct 'Request': no-cors mode only supports GET, HEAD, POST.");
+    }
     this._headers = new Headers();
     this._headers._guard = this._mode === "no-cors" ? "request-no-cors" : "request";
     const hdrSrc = init.headers !== undefined ? init.headers : (isReq ? input.headers : undefined);
@@ -48063,12 +48066,11 @@
       }
       const reqStream = input._bodyStream || (typeof ReadableStream === "function" && input._body instanceof ReadableStream ? input._body : null);
       if (reqStream) {
-        if (reqStream.locked) {
+        if (reqStream.locked || reqStream._disturbed) {
           throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a locked ReadableStream body.");
         }
         const teed = reqStream.tee();
         input._body = teed[0];
-        input._bodyStream = teed[0];
         input._bodyUsed = true;
         initBody = teed[1];
       } else {
@@ -48081,20 +48083,29 @@
     if (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed)) {
       throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a locked or disturbed ReadableStream body.");
     }
+    if (init.body !== undefined && this._bodyStream && init.duplex !== "half") {
+      throw new TypeError("Failed to construct 'Request': The `duplex` member must be specified for a request with a streaming body");
+    }
+    this._duplex = init.duplex !== undefined ? String(init.duplex) : (isReq && input._duplex ? input._duplex : "half");
     if ((this._method === "GET" || this._method === "HEAD") && this._body !== null && this._body !== undefined) {
       throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
     }
-    if (init.body !== undefined && init.body !== null && !this._headers.has("content-type")) {
+    if (init.body !== undefined && init.body !== null) {
       if (typeof init.body === "string") {
-        this._headers.set("content-type", "text/plain;charset=UTF-8");
+        if (!this._headers.has("content-type")) this._headers.set("content-type", "text/plain;charset=UTF-8");
       } else if (typeof URLSearchParams === "function" && init.body instanceof URLSearchParams) {
-        this._headers.set("content-type", "application/x-www-form-urlencoded;charset=UTF-8");
-      } else if (typeof Blob === "function" && init.body instanceof Blob && init.body.type) {
-        this._headers.set("content-type", init.body.type);
+        if (!this._headers.has("content-type")) this._headers.set("content-type", "application/x-www-form-urlencoded;charset=UTF-8");
+      } else if (typeof Blob === "function" && init.body instanceof Blob) {
+        if (init.body.type && !this._headers.has("content-type")) {
+          this._headers.set("content-type", init.body.type);
+        }
       } else if (typeof FormData === "function" && init.body instanceof FormData) {
         const ser = serializeFormDataBody(init.body);
         this._body = ser.body;
-        this._headers.set("content-type", ser.contentType);
+        if (!this._headers.has("content-type")) this._headers.set("content-type", ser.contentType);
+      } else if (!(init.body instanceof ArrayBuffer) && !ArrayBuffer.isView(init.body) && !(typeof ReadableStream === "function" && init.body instanceof ReadableStream)) {
+        this._body = String(init.body);
+        if (!this._headers.has("content-type")) this._headers.set("content-type", "text/plain;charset=UTF-8");
       }
     }
     this._rawMimeType = extractMimeFromHeaders(this._headers);
@@ -48118,6 +48129,9 @@
     this._isHistoryNavigation = isReq ? Boolean(input.isHistoryNavigation) : false;
     this._credentials = init.credentials !== undefined ? String(init.credentials) : (isReq ? input.credentials : "same-origin");
     this._cache = init.cache !== undefined ? String(init.cache) : (isReq ? input.cache : "default");
+    if (this._cache === "only-if-cached" && this._mode !== "same-origin") {
+      throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a cache mode of 'only-if-cached' and a mode of '" + this._mode + "'");
+    }
     this._redirect = init.redirect !== undefined ? String(init.redirect) : (isReq ? input.redirect : "follow");
 
     const rp = init.referrerPolicy !== undefined ? String(init.referrerPolicy) : (isReq ? input.referrerPolicy : "");
@@ -48132,6 +48146,9 @@
       this._referrer = input.referrer;
     } else {
       this._referrer = "about:client";
+    }
+    if (isReq && input._body !== null && input._body !== undefined) {
+      input._bodyUsed = true;
     }
   }
 
@@ -48205,58 +48222,63 @@
     configurable: true,
     enumerable: true,
   });
+  Object.defineProperty(Request.prototype, "duplex", {
+    get: function () { return this._duplex || "half"; },
+    configurable: true,
+    enumerable: true,
+  });
   Object.defineProperty(Request.prototype, "body", {
     get: function () {
       if (this._body === null || this._body === undefined) return null;
       if (this._bodyStream) return this._bodyStream;
       if (typeof ReadableStream !== "function") return null;
       const rawBody = this._body;
-      this._bodyStream = new ReadableStream({
-        start: function (controller) {
-          if (rawBody instanceof Uint8Array) {
-            if (rawBody.byteLength > 0) controller.enqueue(rawBody);
-            controller.close();
-            return;
-          }
-          if (rawBody instanceof ArrayBuffer) {
-            const u8 = new Uint8Array(rawBody);
-            if (u8.byteLength > 0) controller.enqueue(u8);
-            controller.close();
-            return;
-          }
-          if (ArrayBuffer.isView(rawBody)) {
-            const u8 = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
-            if (u8.byteLength > 0) controller.enqueue(u8);
-            controller.close();
-            return;
-          }
-          if (typeof rawBody === "string") {
-            const u8 = stringToUtf8(rawBody);
-            if (u8.byteLength > 0) controller.enqueue(u8);
-            controller.close();
-            return;
-          }
-          readBodyAsUint8Array(rawBody).then(function (u8) {
-            if (u8.byteLength > 0) controller.enqueue(u8);
-            controller.close();
-          }, function (e) {
-            controller.error(e);
-          });
-        },
-      });
+      const rsOpts = Object.create(null);
+      rsOpts.start = function (controller) {
+        if (rawBody instanceof Uint8Array) {
+          if (rawBody.byteLength > 0) controller.enqueue(rawBody);
+          controller.close();
+          return;
+        }
+        if (rawBody instanceof ArrayBuffer) {
+          const u8 = new Uint8Array(rawBody);
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+          return;
+        }
+        if (ArrayBuffer.isView(rawBody)) {
+          const u8 = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+          return;
+        }
+        if (typeof rawBody === "string") {
+          const u8 = stringToUtf8(rawBody);
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+          return;
+        }
+        readBodyAsUint8Array(rawBody).then(function (u8) {
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+        }, function (e) {
+          controller.error(e);
+        });
+      };
+      this._bodyStream = new ReadableStream(rsOpts, Object.create(null));
       return this._bodyStream;
     },
     configurable: true,
     enumerable: true,
   });
   Object.defineProperty(Request.prototype, "bodyUsed", {
-    get: function () { return Boolean(this._bodyUsed || (this._bodyStream && this._bodyStream.locked)); },
+    get: function () { return Boolean(this._bodyUsed || (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed))); },
     configurable: true,
     enumerable: true,
   });
 
   Request.prototype._consumeBytes = function () {
-    if (this._bodyUsed || (this._bodyStream && this._bodyStream.locked)) {
+    if (this._bodyUsed || (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed))) {
       return Promise.reject(new TypeError("Failed to execute on 'Request': body stream already read"));
     }
     if (this._body === null || this._body === undefined) {
@@ -48654,39 +48676,39 @@
       if (this._bodyStream) return this._bodyStream;
       if (typeof ReadableStream !== "function") return null;
       const rawBody = this._body;
-      this._bodyStream = new ReadableStream({
-        start: function (controller) {
-          if (rawBody instanceof Uint8Array) {
-            if (rawBody.byteLength > 0) controller.enqueue(rawBody);
-            controller.close();
-            return;
-          }
-          if (rawBody instanceof ArrayBuffer) {
-            const u8 = new Uint8Array(rawBody);
-            if (u8.byteLength > 0) controller.enqueue(u8);
-            controller.close();
-            return;
-          }
-          if (ArrayBuffer.isView(rawBody)) {
-            const u8 = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
-            if (u8.byteLength > 0) controller.enqueue(u8);
-            controller.close();
-            return;
-          }
-          if (typeof rawBody === "string") {
-            const u8 = stringToUtf8(rawBody);
-            if (u8.byteLength > 0) controller.enqueue(u8);
-            controller.close();
-            return;
-          }
-          readBodyAsUint8Array(rawBody).then(function (u8) {
-            if (u8.byteLength > 0) controller.enqueue(u8);
-            controller.close();
-          }, function (e) {
-            controller.error(e);
-          });
-        },
-      });
+      const rsOpts = Object.create(null);
+      rsOpts.start = function (controller) {
+        if (rawBody instanceof Uint8Array) {
+          if (rawBody.byteLength > 0) controller.enqueue(rawBody);
+          controller.close();
+          return;
+        }
+        if (rawBody instanceof ArrayBuffer) {
+          const u8 = new Uint8Array(rawBody);
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+          return;
+        }
+        if (ArrayBuffer.isView(rawBody)) {
+          const u8 = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+          return;
+        }
+        if (typeof rawBody === "string") {
+          const u8 = stringToUtf8(rawBody);
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+          return;
+        }
+        readBodyAsUint8Array(rawBody).then(function (u8) {
+          if (u8.byteLength > 0) controller.enqueue(u8);
+          controller.close();
+        }, function (e) {
+          controller.error(e);
+        });
+      };
+      this._bodyStream = new ReadableStream(rsOpts, Object.create(null));
       return this._bodyStream;
     },
     configurable: true,
@@ -67242,6 +67264,7 @@
       const reqHeaders = {
         "user-agent": navUa,
         "accept": "*/*",
+        "accept-language": "*",
         "accept-encoding": "gzip, br",
       };
       if (loc && loc.href && loc.href !== "about:blank") {
@@ -67508,7 +67531,7 @@
             type: "basic",
             redirected: false,
             headers: {
-              "content-type": blobObj.type || "application/octet-stream",
+              "content-type": blobObj.type || "",
               "content-length": String(blobObj.size || 0),
             },
           });
@@ -67584,6 +67607,10 @@
             isSameOrigin = true;
           }
         } catch (e) {}
+      }
+
+      if (reqMode === "same-origin" && !isSameOrigin) {
+        return Promise.reject(new TypeError("Failed to fetch: mode is 'same-origin' for cross-origin URL " + cleanFullUrl));
       }
 
       const reqCredentials = (init && init.credentials) || (typeof Request !== "undefined" && resource instanceof Request ? resource.credentials : null) || "same-origin";
@@ -68110,6 +68137,107 @@
         }));
       }
 
+      function splitPipeUnescaped(s, sep) {
+        const out = [];
+        let cur = "";
+        for (let i = 0; i < s.length; i++) {
+          const ch = s[i];
+          if (ch === "\\" && i + 1 < s.length) {
+            cur += s[i + 1];
+            i++;
+          } else if (ch === sep) {
+            out.push(cur);
+            cur = "";
+          } else {
+            cur += ch;
+          }
+        }
+        out.push(cur);
+        return out;
+      }
+
+      function applyWptPipeHeaders(fullUrl, hdrs) {
+        const meta = { status: null };
+        const qPos = fullUrl.indexOf("?");
+        if (qPos === -1) return meta;
+        const qStr = fullUrl.slice(qPos + 1).split("#")[0];
+        const pipeRaw = new URLSearchParams(qStr).get("pipe");
+        if (!pipeRaw) return meta;
+        const cmds = splitPipeUnescaped(pipeRaw, "|");
+        for (let ci = 0; ci < cmds.length; ci++) {
+          const cmd = cmds[ci].trim();
+          if (cmd.startsWith("header(") && cmd.endsWith(")")) {
+            const inner = cmd.slice(7, -1);
+            const parts = splitPipeUnescaped(inner, ",");
+            if (parts.length >= 2) {
+              const hName = parts[0].trim().toLowerCase();
+              const hVal = parts[1].trim();
+              const appendFlag = parts.length >= 3 && parts[2].trim().toLowerCase() === "true";
+              if (hName) {
+                if (appendFlag && Object.prototype.hasOwnProperty.call(hdrs, hName)) {
+                  hdrs[hName] = hdrs[hName] + ", " + hVal;
+                } else {
+                  hdrs[hName] = hVal;
+                }
+              }
+            }
+          } else if (cmd.startsWith("status(") && cmd.endsWith(")")) {
+            const code = parseInt(cmd.slice(7, -1).trim(), 10);
+            if (code >= 100 && code <= 599) meta.status = code;
+          }
+        }
+        return meta;
+      }
+
+      function validateAndFilterCors(respHeaders) {
+        if (isSameOrigin) return { ok: true, headers: respHeaders };
+        const acao = respHeaders["access-control-allow-origin"];
+        if (!acao) {
+          return { ok: false, reason: "CORS header 'Access-Control-Allow-Origin' missing" };
+        }
+        if (reqCredentials === "include") {
+          const acac = String(respHeaders["access-control-allow-credentials"] || "").toLowerCase();
+          if (acao !== docOrigin || acac !== "true") {
+            return { ok: false, reason: "CORS credentials check failed" };
+          }
+        } else {
+          if (acao !== "*" && acao !== docOrigin) {
+            return { ok: false, reason: "CORS Access-Control-Allow-Origin mismatch" };
+          }
+        }
+        const safelist = {
+          "cache-control": true,
+          "content-language": true,
+          "content-length": true,
+          "content-type": true,
+          "expires": true,
+          "last-modified": true,
+          "pragma": true,
+        };
+        const exposeAll = false;
+        let exposeWildcard = false;
+        const exposedSet = Object.create(null);
+        const aceh = respHeaders["access-control-expose-headers"];
+        if (aceh) {
+          const parts = String(aceh).split(",");
+          for (let ei = 0; ei < parts.length; ei++) {
+            const k = parts[ei].trim().toLowerCase();
+            if (k === "*" && reqCredentials !== "include") exposeWildcard = true;
+            else if (k) exposedSet[k] = true;
+          }
+        }
+        const filtered = {};
+        const keys = Object.keys(respHeaders);
+        for (let ki = 0; ki < keys.length; ki++) {
+          const k = keys[ki];
+          const lk = k.toLowerCase();
+          if (exposeWildcard || safelist[lk] || exposedSet[lk]) {
+            filtered[k] = respHeaders[k];
+          }
+        }
+        return { ok: true, headers: filtered };
+      }
+
       const inspectPathOnly = urlStr.split("#")[0].split("?")[0].toLowerCase();
       if (inspectPathOnly.endsWith("/inspect-headers.py")) {
         const respHeaders = { "content-type": "text/plain" };
@@ -68138,33 +68266,34 @@
         if (params.has("allow_headers")) {
           respHeaders["access-control-allow-headers"] = params.get("allow_headers") || "*";
         }
+        const pipeMeta = applyWptPipeHeaders(urlStr, respHeaders);
+        if (!isSameOrigin && reqMode === "no-cors") {
+          return Promise.resolve(makeFetchedResponse(null, {
+            status: 0,
+            statusText: "",
+            type: "opaque",
+            url: "",
+            redirected: false,
+            _allowAnyStatus: true,
+          }));
+        }
+        const corsRes = validateAndFilterCors(respHeaders);
+        if (!corsRes.ok) {
+          return Promise.reject(new TypeError("Failed to fetch: " + corsRes.reason));
+        }
         return Promise.resolve(makeFetchedResponse("", {
-          status: 200,
+          status: pipeMeta.status || 200,
           statusText: "OK",
           type: isSameOrigin ? "basic" : "cors",
           url: cleanFullUrl,
           redirected: isRedirected,
-          headers: respHeaders,
+          headers: corsRes.headers,
         }));
       }
 
       if (typeof globalThis.__capsurf_native_load_fixture === "function") {
         const fixtureText = globalThis.__capsurf_native_load_fixture(urlStr);
         if (fixtureText !== null && fixtureText !== undefined) {
-          if (!isSameOrigin) {
-            if (init && init.mode === "no-cors") {
-              return Promise.resolve(makeFetchedResponse(null, {
-                status: 0,
-                statusText: "",
-                type: "opaque",
-                url: "",
-                redirected: false,
-                _allowAnyStatus: true,
-              }));
-            }
-            if (!isRedirected && typeof console !== "undefined" && typeof console.error === "function") console.error("Access to fetch at '" + cleanFullUrl + "' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.");
-          return Promise.reject(new TypeError("Failed to fetch: CORS header 'Access-Control-Allow-Origin' missing"));
-          }
           const cleanPath = urlStr.split("#")[0].split("?")[0].toLowerCase();
           const isXhtml = cleanPath.endsWith(".xhtml") || cleanPath.endsWith(".xht");
           const isSvg = cleanPath.endsWith(".svg");
@@ -68178,15 +68307,40 @@
               : (isXml
                 ? "application/xml; charset=utf-8"
                 : (isHtml ? "text/html; charset=utf-8" : (isJson ? "application/json; charset=utf-8" : "text/plain; charset=utf-8"))));
+          const respHeaders = { "content-type": cType };
+          const pipeMeta = applyWptPipeHeaders(urlStr, respHeaders);
+          if (!isSameOrigin) {
+            if (reqMode === "no-cors") {
+              return Promise.resolve(makeFetchedResponse(null, {
+                status: 0,
+                statusText: "",
+                type: "opaque",
+                url: "",
+                redirected: false,
+                _allowAnyStatus: true,
+              }));
+            }
+            const corsRes = validateAndFilterCors(respHeaders);
+            if (!corsRes.ok) {
+              if (!isRedirected && typeof console !== "undefined" && typeof console.error === "function") console.error("Access to fetch at '" + cleanFullUrl + "' has been blocked by CORS policy: " + corsRes.reason);
+              return Promise.reject(new TypeError("Failed to fetch: " + corsRes.reason));
+            }
+            return Promise.resolve(makeFetchedResponse(fixtureText, {
+              status: pipeMeta.status || 200,
+              statusText: "OK",
+              type: "cors",
+              url: cleanFullUrl,
+              redirected: isRedirected,
+              headers: corsRes.headers,
+            }));
+          }
           return Promise.resolve(makeFetchedResponse(fixtureText, {
-            status: 200,
+            status: pipeMeta.status || 200,
             statusText: "OK",
-            type: isSameOrigin ? "basic" : "cors",
+            type: "basic",
             url: cleanFullUrl,
             redirected: isRedirected,
-            headers: {
-              "content-type": cType,
-            },
+            headers: respHeaders,
           }));
         }
       }

@@ -736,6 +736,9 @@ function Request(input, init) {
     throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a RequestMode of 'navigate'");
   }
   this._mode = modeVal;
+  if (this._mode === "no-cors" && this._method !== "GET" && this._method !== "HEAD" && this._method !== "POST") {
+    throw new TypeError("Failed to construct 'Request': no-cors mode only supports GET, HEAD, POST.");
+  }
   this._headers = new Headers();
   this._headers._guard = this._mode === "no-cors" ? "request-no-cors" : "request";
   const hdrSrc = init.headers !== undefined ? init.headers : (isReq ? input.headers : undefined);
@@ -755,12 +758,11 @@ function Request(input, init) {
     }
     const reqStream = input._bodyStream || (typeof ReadableStream === "function" && input._body instanceof ReadableStream ? input._body : null);
     if (reqStream) {
-      if (reqStream.locked) {
+      if (reqStream.locked || reqStream._disturbed) {
         throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a locked ReadableStream body.");
       }
       const teed = reqStream.tee();
       input._body = teed[0];
-      input._bodyStream = teed[0];
       input._bodyUsed = true;
       initBody = teed[1];
     } else {
@@ -773,20 +775,29 @@ function Request(input, init) {
   if (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed)) {
     throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a locked or disturbed ReadableStream body.");
   }
+  if (init.body !== undefined && this._bodyStream && init.duplex !== "half") {
+    throw new TypeError("Failed to construct 'Request': The `duplex` member must be specified for a request with a streaming body");
+  }
+  this._duplex = init.duplex !== undefined ? String(init.duplex) : (isReq && input._duplex ? input._duplex : "half");
   if ((this._method === "GET" || this._method === "HEAD") && this._body !== null && this._body !== undefined) {
     throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
   }
-  if (init.body !== undefined && init.body !== null && !this._headers.has("content-type")) {
+  if (init.body !== undefined && init.body !== null) {
     if (typeof init.body === "string") {
-      this._headers.set("content-type", "text/plain;charset=UTF-8");
+      if (!this._headers.has("content-type")) this._headers.set("content-type", "text/plain;charset=UTF-8");
     } else if (typeof URLSearchParams === "function" && init.body instanceof URLSearchParams) {
-      this._headers.set("content-type", "application/x-www-form-urlencoded;charset=UTF-8");
-    } else if (typeof Blob === "function" && init.body instanceof Blob && init.body.type) {
-      this._headers.set("content-type", init.body.type);
+      if (!this._headers.has("content-type")) this._headers.set("content-type", "application/x-www-form-urlencoded;charset=UTF-8");
+    } else if (typeof Blob === "function" && init.body instanceof Blob) {
+      if (init.body.type && !this._headers.has("content-type")) {
+        this._headers.set("content-type", init.body.type);
+      }
     } else if (typeof FormData === "function" && init.body instanceof FormData) {
       const ser = serializeFormDataBody(init.body);
       this._body = ser.body;
-      this._headers.set("content-type", ser.contentType);
+      if (!this._headers.has("content-type")) this._headers.set("content-type", ser.contentType);
+    } else if (!(init.body instanceof ArrayBuffer) && !ArrayBuffer.isView(init.body) && !(typeof ReadableStream === "function" && init.body instanceof ReadableStream)) {
+      this._body = String(init.body);
+      if (!this._headers.has("content-type")) this._headers.set("content-type", "text/plain;charset=UTF-8");
     }
   }
   this._rawMimeType = extractMimeFromHeaders(this._headers);
@@ -810,6 +821,9 @@ function Request(input, init) {
   this._isHistoryNavigation = isReq ? Boolean(input.isHistoryNavigation) : false;
   this._credentials = init.credentials !== undefined ? String(init.credentials) : (isReq ? input.credentials : "same-origin");
   this._cache = init.cache !== undefined ? String(init.cache) : (isReq ? input.cache : "default");
+  if (this._cache === "only-if-cached" && this._mode !== "same-origin") {
+    throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a cache mode of 'only-if-cached' and a mode of '" + this._mode + "'");
+  }
   this._redirect = init.redirect !== undefined ? String(init.redirect) : (isReq ? input.redirect : "follow");
 
   const rp = init.referrerPolicy !== undefined ? String(init.referrerPolicy) : (isReq ? input.referrerPolicy : "");
@@ -824,6 +838,9 @@ function Request(input, init) {
     this._referrer = input.referrer;
   } else {
     this._referrer = "about:client";
+  }
+  if (isReq && input._body !== null && input._body !== undefined) {
+    input._bodyUsed = true;
   }
 }
 
@@ -897,58 +914,63 @@ Object.defineProperty(Request.prototype, "isHistoryNavigation", {
   configurable: true,
   enumerable: true,
 });
+Object.defineProperty(Request.prototype, "duplex", {
+  get: function () { return this._duplex || "half"; },
+  configurable: true,
+  enumerable: true,
+});
 Object.defineProperty(Request.prototype, "body", {
   get: function () {
     if (this._body === null || this._body === undefined) return null;
     if (this._bodyStream) return this._bodyStream;
     if (typeof ReadableStream !== "function") return null;
     const rawBody = this._body;
-    this._bodyStream = new ReadableStream({
-      start: function (controller) {
-        if (rawBody instanceof Uint8Array) {
-          if (rawBody.byteLength > 0) controller.enqueue(rawBody);
-          controller.close();
-          return;
-        }
-        if (rawBody instanceof ArrayBuffer) {
-          const u8 = new Uint8Array(rawBody);
-          if (u8.byteLength > 0) controller.enqueue(u8);
-          controller.close();
-          return;
-        }
-        if (ArrayBuffer.isView(rawBody)) {
-          const u8 = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
-          if (u8.byteLength > 0) controller.enqueue(u8);
-          controller.close();
-          return;
-        }
-        if (typeof rawBody === "string") {
-          const u8 = stringToUtf8(rawBody);
-          if (u8.byteLength > 0) controller.enqueue(u8);
-          controller.close();
-          return;
-        }
-        readBodyAsUint8Array(rawBody).then(function (u8) {
-          if (u8.byteLength > 0) controller.enqueue(u8);
-          controller.close();
-        }, function (e) {
-          controller.error(e);
-        });
-      },
-    });
+    const rsOpts = Object.create(null);
+    rsOpts.start = function (controller) {
+      if (rawBody instanceof Uint8Array) {
+        if (rawBody.byteLength > 0) controller.enqueue(rawBody);
+        controller.close();
+        return;
+      }
+      if (rawBody instanceof ArrayBuffer) {
+        const u8 = new Uint8Array(rawBody);
+        if (u8.byteLength > 0) controller.enqueue(u8);
+        controller.close();
+        return;
+      }
+      if (ArrayBuffer.isView(rawBody)) {
+        const u8 = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+        if (u8.byteLength > 0) controller.enqueue(u8);
+        controller.close();
+        return;
+      }
+      if (typeof rawBody === "string") {
+        const u8 = stringToUtf8(rawBody);
+        if (u8.byteLength > 0) controller.enqueue(u8);
+        controller.close();
+        return;
+      }
+      readBodyAsUint8Array(rawBody).then(function (u8) {
+        if (u8.byteLength > 0) controller.enqueue(u8);
+        controller.close();
+      }, function (e) {
+        controller.error(e);
+      });
+    };
+    this._bodyStream = new ReadableStream(rsOpts, Object.create(null));
     return this._bodyStream;
   },
   configurable: true,
   enumerable: true,
 });
 Object.defineProperty(Request.prototype, "bodyUsed", {
-  get: function () { return Boolean(this._bodyUsed || (this._bodyStream && this._bodyStream.locked)); },
+  get: function () { return Boolean(this._bodyUsed || (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed))); },
   configurable: true,
   enumerable: true,
 });
 
 Request.prototype._consumeBytes = function () {
-  if (this._bodyUsed || (this._bodyStream && this._bodyStream.locked)) {
+  if (this._bodyUsed || (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed))) {
     return Promise.reject(new TypeError("Failed to execute on 'Request': body stream already read"));
   }
   if (this._body === null || this._body === undefined) {
@@ -1346,39 +1368,39 @@ Object.defineProperty(Response.prototype, "body", {
     if (this._bodyStream) return this._bodyStream;
     if (typeof ReadableStream !== "function") return null;
     const rawBody = this._body;
-    this._bodyStream = new ReadableStream({
-      start: function (controller) {
-        if (rawBody instanceof Uint8Array) {
-          if (rawBody.byteLength > 0) controller.enqueue(rawBody);
-          controller.close();
-          return;
-        }
-        if (rawBody instanceof ArrayBuffer) {
-          const u8 = new Uint8Array(rawBody);
-          if (u8.byteLength > 0) controller.enqueue(u8);
-          controller.close();
-          return;
-        }
-        if (ArrayBuffer.isView(rawBody)) {
-          const u8 = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
-          if (u8.byteLength > 0) controller.enqueue(u8);
-          controller.close();
-          return;
-        }
-        if (typeof rawBody === "string") {
-          const u8 = stringToUtf8(rawBody);
-          if (u8.byteLength > 0) controller.enqueue(u8);
-          controller.close();
-          return;
-        }
-        readBodyAsUint8Array(rawBody).then(function (u8) {
-          if (u8.byteLength > 0) controller.enqueue(u8);
-          controller.close();
-        }, function (e) {
-          controller.error(e);
-        });
-      },
-    });
+    const rsOpts = Object.create(null);
+    rsOpts.start = function (controller) {
+      if (rawBody instanceof Uint8Array) {
+        if (rawBody.byteLength > 0) controller.enqueue(rawBody);
+        controller.close();
+        return;
+      }
+      if (rawBody instanceof ArrayBuffer) {
+        const u8 = new Uint8Array(rawBody);
+        if (u8.byteLength > 0) controller.enqueue(u8);
+        controller.close();
+        return;
+      }
+      if (ArrayBuffer.isView(rawBody)) {
+        const u8 = new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+        if (u8.byteLength > 0) controller.enqueue(u8);
+        controller.close();
+        return;
+      }
+      if (typeof rawBody === "string") {
+        const u8 = stringToUtf8(rawBody);
+        if (u8.byteLength > 0) controller.enqueue(u8);
+        controller.close();
+        return;
+      }
+      readBodyAsUint8Array(rawBody).then(function (u8) {
+        if (u8.byteLength > 0) controller.enqueue(u8);
+        controller.close();
+      }, function (e) {
+        controller.error(e);
+      });
+    };
+    this._bodyStream = new ReadableStream(rsOpts, Object.create(null));
     return this._bodyStream;
   },
   configurable: true,

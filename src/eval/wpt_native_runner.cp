@@ -93,18 +93,37 @@ fn wptIsBinaryResource(path: []const u8): bool {
     defer JS_FreeCString(raw_ctx, cptr);
     const raw_url = unsafe { cptr.?[0..len] };
     let path_part = raw_url;
-    const wpt_prefix = "http://web-platform.test:8000";
+    const wpt_hosts: [12][]const u8 = [
+        "http://web-platform.test:8000",
+        "http://web-platform.test:8001",
+        "http://www1.web-platform.test:8000",
+        "http://www1.web-platform.test:8001",
+        "http://www2.web-platform.test:8000",
+        "http://www2.web-platform.test:8001",
+        "https://web-platform.test:8443",
+        "https://web-platform.test:8444",
+        "https://www1.web-platform.test:8443",
+        "https://www1.web-platform.test:8444",
+        "https://www2.web-platform.test:8443",
+        "https://www2.web-platform.test:8444",
+    ];
+    let matched_wpt = false;
+    for (prefix of wpt_hosts) {
+        if (std.mem.startsWith(u8, raw_url, prefix)) {
+            path_part = raw_url[prefix.len..];
+            matched_wpt = true;
+            break;
+        }
+    }
     const local_prefix = "http://localhost";
-    if (std.mem.startsWith(u8, raw_url, wpt_prefix)) {
-        path_part = raw_url[wpt_prefix.len..];
-    } else if (std.mem.startsWith(u8, raw_url, local_prefix)) {
+    if (!matched_wpt && std.mem.startsWith(u8, raw_url, local_prefix)) {
         path_part = raw_url[local_prefix.len..];
         if (slash_i := std.mem.indexOfScalar(u8, path_part, '/')) {
             if (path_part.len > 0 && path_part[0] == ':') {
                 path_part = path_part[slash_i..];
             }
         }
-    } else if (std.mem.startsWith(u8, raw_url, "data:") || std.mem.indexOf(u8, raw_url, "://") != null) {
+    } else if (!matched_wpt && (std.mem.startsWith(u8, raw_url, "data:") || std.mem.indexOf(u8, raw_url, "://") != null)) {
         return jsNull();
     }
     const alloc = std.heap.c_allocator;
@@ -2419,16 +2438,25 @@ pub struct WptNativeRunner {
                         const key = body[i + 2 .. i + 2 + rel_end];
                         if (std.mem.indexOfScalar(u8, key, '\n') == null && std.mem.indexOfScalar(u8, key, '{') == null) {
                             let repl: ([]const u8)? = null;
-                            if (std.mem.eql(u8, key, "host") || std.mem.eql(u8, key, "domains[]") ||
+                            if (std.mem.eql(u8, key, "domains[www]") || std.mem.eql(u8, key, "domains[www1]") ||
+                                std.mem.eql(u8, key, "hosts[alt][www]") || std.mem.eql(u8, key, "hosts[alt][www1]"))
+                            {
+                                repl = "www1.web-platform.test";
+                            } else if (std.mem.eql(u8, key, "domains[www2]") || std.mem.eql(u8, key, "hosts[alt][www2]")) {
+                                repl = "www2.web-platform.test";
+                            } else if (std.mem.eql(u8, key, "host") || std.mem.eql(u8, key, "domains[]") ||
                                 std.mem.startsWith(u8, key, "domains[") || std.mem.startsWith(u8, key, "hosts[") ||
                                 std.mem.eql(u8, key, "location[hostname]"))
                             {
                                 repl = "web-platform.test";
-                            } else if (std.mem.eql(u8, key, "ports[http][0]") || std.mem.eql(u8, key, "ports[http][1]") ||
-                                std.mem.eql(u8, key, "ports[https][0]") || std.mem.eql(u8, key, "ports[https][1]") ||
-                                std.mem.eql(u8, key, "location[port]"))
-                            {
+                            } else if (std.mem.eql(u8, key, "ports[http][0]") || std.mem.eql(u8, key, "location[port]")) {
                                 repl = "8000";
+                            } else if (std.mem.eql(u8, key, "ports[http][1]")) {
+                                repl = "8001";
+                            } else if (std.mem.eql(u8, key, "ports[https][0]")) {
+                                repl = "8443";
+                            } else if (std.mem.eql(u8, key, "ports[https][1]")) {
+                                repl = "8444";
                             } else if (std.mem.eql(u8, key, "location[server]")) {
                                 repl = "http://web-platform.test:8000";
                             } else if (std.mem.eql(u8, key, "location[host]")) {

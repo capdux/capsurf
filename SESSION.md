@@ -9686,3 +9686,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-05 Phase 1257]** **`/fetch/api/` 四大池批量跃升（+14 文件 / +220 子测）**：`/fetch/api/request/` **12/25 (+5/+51 至 308/432)** + `/fetch/api/basic/` **11/31 (+7/+161 至 287/393)** + `/fetch/api/policies/` **2/4 (+2/+2)** + `/fetch/api/credentials/` **6/14 (+6)**：
   - `src/js/shim/{file,window,streams}.js` + `src/js/runtime{,_source.cp}`：`Request` `bytes()`/`keepalive`/`destination`/`integrity`/`priority`/`window !== null`/凭据校验/`tee()` `_bodyUsed`、`fetchFn` `GET`/`HEAD` 带体拒绝/`new URL` 规范化/`blob:` 非 `GET` 拒绝与 `content-length`、`inspect-headers.py` 与 fixture 统一返回 `type: isSameOrigin ? "basic" : "cors"`、`ReadableStream` `hasOwnProperty("type")`（`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1258]** **`/fetch/api/request/` 14/25 (+2/+11 至 319/432)** + **`/fetch/api/basic/` 13/31 (+2/+11 至 298/393)** + **`/fetch/api/cors/` 175/379 (+13 子测)**：
+  - `src/js/shim/{file,window}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：`Request` `duplex`/`no-cors` 方法/`only-if-cached`/disturbed 流/`Object.create(null)` 流选项、`fetchFn` `accept-language: *`/`blob:` 空 `content-type`/`mode: "same-origin"`/`?pipe=header(...)` 与 CORS 暴露头校验、`.sub.` 跨域端口域名替换与 fixture 白名单（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
