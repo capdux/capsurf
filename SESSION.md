@@ -9824,3 +9824,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1300]** **`dom/nodes/` +5 文件全绿 (`CharacterData-*` 9/9 157/157、`Node-parentElement` 12/12、`remove-unscopable` 6/6、`Document-adoptNode` 4/4)** + **`/html/webappapis/scripting/` 12/21 -> 13/21**：
   - `src/render/painter.cp` + `src/js/shim/{node-base,index,element/html-classes,events/dispatch}.js` + `src/js/runtime{,_source.cp}`：`Node.prototype.parentElement`、`Element.prototype[Symbol.unscopables]`、`CharacterData` 参数个数校验与 `String(data)`、`adoptNode(Document)` 抛 `NotSupportedError`、补齐 `onpagereveal`/`onpageswap` 与无 `defaultView` 禁用内联事件编译、`textarea` `\n` bidi 分行（`diff_pixels` 850->248）（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
   - `[Cron 30m 汇报]` 已输出 Phase 1293 -> Phase 1299 变化对比表（仅列变化项）。
+
+- **[2026-12-06 Phase 1301]** **`Node.insertBefore` `NotFoundError` 前置校验 + `HTMLElement` `onbeforematch`/`onbeforetoggle` + `DOMTokenList` 防护**：
+  - `src/js/shim/{collections,node-base,element/element,element/html-classes}.js` + `src/js/runtime{,_source.cp}`：`insertBefore` 先校验 `refChild.parentNode === this`、`GLOBAL_EVENT_HANDLER_NAMES` 补齐 `onbeforematch`/`onbeforetoggle`、`DOMTokenList` 与 `toggleAttribute` 边界防护（`node -c` PASS，`test_js_dom.cp` **9/9 PASS**）。

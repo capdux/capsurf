@@ -6267,3 +6267,6 @@
 ## [Phase 1300] dom/nodes +5 (CharacterData-* 9/9) + webappapis/scripting 13/21
 - `src/render/painter.cp`, `src/js/shim/{node-base,index,element/html-classes,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Node.parentElement`、`Element[Symbol.unscopables]`、`CharacterData` 参数校验、`adoptNode(Document)`、`onpagereveal`/`onpageswap`、无 `defaultView` 禁用内联事件编译。
 - `test/stats.md`: 更新 `/dom/nodes/` (**177/247**) 与 `/html/webappapis/scripting/` (**13/21**)。
+
+## [Phase 1301] Node.insertBefore NotFoundError + onbeforematch/onbeforetoggle
+- `src/js/shim/{collections,node-base,element/element,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `insertBefore` `refChild` 前置校验、`onbeforematch`/`onbeforetoggle`、`DOMTokenList` 与 `toggleAttribute` 防护。

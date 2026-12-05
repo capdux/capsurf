@@ -3906,8 +3906,13 @@
     for (let i = 0; i < arguments.length; i++) {
       validated.push(validateDOMToken(arguments[i], "add"));
     }
-    if (validated.length === 0) return;
     const tokens = this._getTokens();
+    if (validated.length === 0) {
+      if (this._el && this._el.hasAttribute && this._el.hasAttribute(this._attr)) {
+        this._setTokens(tokens);
+      }
+      return;
+    }
     for (let i = 0; i < validated.length; i++) {
       if (tokens.indexOf(validated[i]) === -1) {
         tokens.push(validated[i]);
@@ -3922,6 +3927,7 @@
       validated.push(validateDOMToken(arguments[i], "remove"));
     }
     if (validated.length === 0) return;
+    if (this._el && this._el.getAttribute && this._el.getAttribute(this._attr) === null) return;
     const tokens = this._getTokens();
     for (let i = 0; i < validated.length; i++) {
       const idx = tokens.indexOf(validated[i]);
@@ -25013,6 +25019,20 @@
     if (this.nodeType !== ELEMENT_NODE && this.nodeType !== DOCUMENT_NODE && this.nodeType !== DOCUMENT_FRAGMENT_NODE) {
       throw new DOMEx("Failed to execute 'insertBefore' on 'Node': This node type does not support this method.", "HierarchyRequestError");
     }
+    // Prevent cycles: newChild must not be an inclusive ancestor of this
+    let anc = this;
+    while (anc) {
+      if (anc === newChild) {
+        throw new DOMEx("Failed to execute 'insertBefore' on 'Node': The new child element contains the parent.", "HierarchyRequestError");
+      }
+      anc = anc.parentNode;
+    }
+    if (refChild != null) {
+      const preChildren = ensureChildren(this);
+      if (preChildren.indexOf(refChild) === -1 && refChild.parentNode !== this) {
+        throw new DOMEx("Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.", "NotFoundError");
+      }
+    }
     if (newChild.nodeType !== DOCUMENT_FRAGMENT_NODE && newChild.nodeType !== DOCUMENT_TYPE_NODE &&
         newChild.nodeType !== ELEMENT_NODE && newChild.nodeType !== TEXT_NODE &&
         newChild.nodeType !== PROCESSING_INSTRUCTION_NODE && newChild.nodeType !== COMMENT_NODE &&
@@ -25024,14 +25044,6 @@
     }
     if (newChild.nodeType === TEXT_NODE && this.nodeType === DOCUMENT_NODE) {
       throw new DOMEx("Failed to execute 'insertBefore' on 'Node': Nodes of type '#text' may not be inserted inside nodes of type '#document'.", "HierarchyRequestError");
-    }
-    // Prevent cycles: newChild must not be an inclusive ancestor of this
-    let anc = this;
-    while (anc) {
-      if (anc === newChild) {
-        throw new DOMEx("Failed to execute 'insertBefore' on 'Node': The new child element contains the parent.", "HierarchyRequestError");
-      }
-      anc = anc.parentNode;
     }
     if (refChild == null) {
       return this.appendChild(newChild);
@@ -31575,19 +31587,20 @@
           try { Object.defineProperty(e, "code", { value: 5, configurable: true }); } catch (_) {}
           throw e;
         }
-        const has = this.hasAttribute(name);
+        const attrName = isHtmlElement(this) ? rawName.toLowerCase() : rawName;
+        const has = this.hasAttribute(attrName);
         if (force === true) {
-          if (!has) this.setAttribute(name, "");
+          if (!has) this.setAttribute(attrName, "");
           return true;
         } else if (force === false) {
-          if (has) this.removeAttribute(name);
+          if (has) this.removeAttribute(attrName);
           return false;
         } else {
           if (has) {
-            this.removeAttribute(name);
+            this.removeAttribute(attrName);
             return false;
           } else {
-            this.setAttribute(name, "");
+            this.setAttribute(attrName, "");
             return true;
           }
         }
@@ -34830,7 +34843,7 @@
     }
     const GLOBAL_EVENT_HANDLER_NAMES = [
       "onabort", "onanimationcancel", "onanimationend", "onanimationiteration", "onanimationstart",
-      "onauxclick", "onbeforeinput", "onblur", "oncancel", "oncanplay",
+      "onauxclick", "onbeforeinput", "onbeforematch", "onbeforetoggle", "onblur", "oncancel", "oncanplay",
       "oncanplaythrough", "onchange", "onclick", "onclose", "oncontextmenu",
       "oncopy", "oncut", "ondblclick", "ondrag", "ondragend", "ondragenter",
       "ondragleave", "ondragover", "ondragstart", "ondrop", "ondurationchange",

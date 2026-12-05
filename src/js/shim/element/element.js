@@ -2434,19 +2434,20 @@ function installElementExtensions(proto) {
         try { Object.defineProperty(e, "code", { value: 5, configurable: true }); } catch (_) {}
         throw e;
       }
-      const has = this.hasAttribute(name);
+      const attrName = isHtmlElement(this) ? rawName.toLowerCase() : rawName;
+      const has = this.hasAttribute(attrName);
       if (force === true) {
-        if (!has) this.setAttribute(name, "");
+        if (!has) this.setAttribute(attrName, "");
         return true;
       } else if (force === false) {
-        if (has) this.removeAttribute(name);
+        if (has) this.removeAttribute(attrName);
         return false;
       } else {
         if (has) {
-          this.removeAttribute(name);
+          this.removeAttribute(attrName);
           return false;
         } else {
-          this.setAttribute(name, "");
+          this.setAttribute(attrName, "");
           return true;
         }
       }

@@ -1203,6 +1203,20 @@ Node.prototype.insertBefore = function (newChild, refChild) {
   if (this.nodeType !== ELEMENT_NODE && this.nodeType !== DOCUMENT_NODE && this.nodeType !== DOCUMENT_FRAGMENT_NODE) {
     throw new DOMEx("Failed to execute 'insertBefore' on 'Node': This node type does not support this method.", "HierarchyRequestError");
   }
+  // Prevent cycles: newChild must not be an inclusive ancestor of this
+  let anc = this;
+  while (anc) {
+    if (anc === newChild) {
+      throw new DOMEx("Failed to execute 'insertBefore' on 'Node': The new child element contains the parent.", "HierarchyRequestError");
+    }
+    anc = anc.parentNode;
+  }
+  if (refChild != null) {
+    const preChildren = ensureChildren(this);
+    if (preChildren.indexOf(refChild) === -1 && refChild.parentNode !== this) {
+      throw new DOMEx("Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.", "NotFoundError");
+    }
+  }
   if (newChild.nodeType !== DOCUMENT_FRAGMENT_NODE && newChild.nodeType !== DOCUMENT_TYPE_NODE &&
       newChild.nodeType !== ELEMENT_NODE && newChild.nodeType !== TEXT_NODE &&
       newChild.nodeType !== PROCESSING_INSTRUCTION_NODE && newChild.nodeType !== COMMENT_NODE &&
@@ -1214,14 +1228,6 @@ Node.prototype.insertBefore = function (newChild, refChild) {
   }
   if (newChild.nodeType === TEXT_NODE && this.nodeType === DOCUMENT_NODE) {
     throw new DOMEx("Failed to execute 'insertBefore' on 'Node': Nodes of type '#text' may not be inserted inside nodes of type '#document'.", "HierarchyRequestError");
-  }
-  // Prevent cycles: newChild must not be an inclusive ancestor of this
-  let anc = this;
-  while (anc) {
-    if (anc === newChild) {
-      throw new DOMEx("Failed to execute 'insertBefore' on 'Node': The new child element contains the parent.", "HierarchyRequestError");
-    }
-    anc = anc.parentNode;
   }
   if (refChild == null) {
     return this.appendChild(newChild);

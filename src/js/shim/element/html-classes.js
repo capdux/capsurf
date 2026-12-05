@@ -98,7 +98,7 @@ function installHtmlClasses(global) {
   }
   const GLOBAL_EVENT_HANDLER_NAMES = [
     "onabort", "onanimationcancel", "onanimationend", "onanimationiteration", "onanimationstart",
-    "onauxclick", "onbeforeinput", "onblur", "oncancel", "oncanplay",
+    "onauxclick", "onbeforeinput", "onbeforematch", "onbeforetoggle", "onblur", "oncancel", "oncanplay",
     "oncanplaythrough", "onchange", "onclick", "onclose", "oncontextmenu",
     "oncopy", "oncut", "ondblclick", "ondrag", "ondragend", "ondragenter",
     "ondragleave", "ondragover", "ondragstart", "ondrop", "ondurationchange",

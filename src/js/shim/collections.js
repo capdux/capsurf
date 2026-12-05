@@ -94,8 +94,13 @@ DOMTokenList.prototype.add = function () {
   for (let i = 0; i < arguments.length; i++) {
     validated.push(validateDOMToken(arguments[i], "add"));
   }
-  if (validated.length === 0) return;
   const tokens = this._getTokens();
+  if (validated.length === 0) {
+    if (this._el && this._el.hasAttribute && this._el.hasAttribute(this._attr)) {
+      this._setTokens(tokens);
+    }
+    return;
+  }
   for (let i = 0; i < validated.length; i++) {
     if (tokens.indexOf(validated[i]) === -1) {
       tokens.push(validated[i]);
@@ -110,6 +115,7 @@ DOMTokenList.prototype.remove = function () {
     validated.push(validateDOMToken(arguments[i], "remove"));
   }
   if (validated.length === 0) return;
+  if (this._el && this._el.getAttribute && this._el.getAttribute(this._attr) === null) return;
   const tokens = this._getTokens();
   for (let i = 0; i < validated.length; i++) {
     const idx = tokens.indexOf(validated[i]);
