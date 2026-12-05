@@ -13035,7 +13035,7 @@ function installWindow(global) {
       const fm = s.match(/^fit-content\((.*)\)$/i);
       if (fm) {
         const inner = fm[1].trim();
-        if (!inner.includes("%") && (inner.includes("(") || /em|rem|vw|vh|pt/i.test(inner))) {
+        if (!inner.includes("%")) {
           const px = evalCssLengthExpr(inner, null, fSize);
           if (px !== null && isFinite(px)) {
             return "fit-content(" + formatCssPx(Math.max(0, px)) + ")";
@@ -17547,7 +17547,7 @@ function installWindow(global) {
         if (pIsContents || selfStyle.indexOf("inherit") !== -1) return null;
       }
       if (/^(?:width|height|min-width|max-width|min-height|max-height|block-size|inline-size|min-block-size|max-block-size|min-inline-size|max-inline-size|top|right|bottom|left|(?:padding|margin)-(?:top|right|bottom|left)|(?:padding|margin|inset)-(?:block|inline)-(?:start|end))$/.test(kebabProp)) {
-        if (animStyleAttr && /(?:calc|min|max|clamp)\s*\(|(?:^|[\d.])(?:lh|rlh|cap|rcap|ic|ric|rex|rch)\b/i.test(animStyleAttr)) {
+        if (animStyleAttr && /(?:calc|min|max|clamp|fit-content)\s*\(|(?:^|[\d.])(?:lh|rlh|cap|rcap|ic|ric|rex|rch)\b/i.test(animStyleAttr)) {
           return null;
         }
         const elDisp = globalThis.__capsurf_get_computed_prop(nid, "display");
@@ -17573,6 +17573,10 @@ function installWindow(global) {
         const canonInline = (selfInlineDisp && typeof globalThis.__capsurf_canonicalizeDisplay === "function") ? (globalThis.__capsurf_canonicalizeDisplay(selfInlineDisp) || selfInlineDisp) : selfInlineDisp;
         if (canonInline && res !== canonInline) {
           return null;
+        }
+        if (res === "inline-table") {
+          const elPos = (globalThis.__capsurf_get_computed_prop(nid, "position") || "static").trim().toLowerCase();
+          if (elPos === "absolute" || elPos === "fixed") return null;
         }
         if (!element.namespaceURI || element.namespaceURI.indexOf("MathML") === -1) {
           const inlineDisp = (element.style && element.style.display) ? String(element.style.display) : "";
@@ -17966,13 +17970,11 @@ function installWindow(global) {
           const rsToks = rs.split(/\s+/);
           const reToks = re.split(/\s+/);
           const rsRange = rsToks.length >= 1 && /^(?:cover|contain|entry|exit|entry-crossing|exit-crossing)$/i.test(rsToks[0]) ? rsToks[0].toLowerCase() : "";
-          if (rs === re) {
+          if (rs === "normal" && re === "normal") {
+            out.push("normal");
+          } else if (re === "normal" && !rsRange && rsToks.length === 1) {
             out.push(rs);
-          } else if (re === "normal" && !rsRange) {
-            out.push(rs);
-          } else if (rsRange && reToks.length === 1 && reToks[0].toLowerCase() === rsRange) {
-            out.push(rs);
-          } else if (rsRange && reToks.length === 2 && reToks[0].toLowerCase() === rsRange && reToks[1] === "100%") {
+          } else if (rsRange && rsToks.length === 1 && ((reToks.length === 1 && reToks[0].toLowerCase() === rsRange) || (reToks.length === 2 && reToks[0].toLowerCase() === rsRange && reToks[1] === "100%"))) {
             out.push(rs);
           } else {
             out.push(rs + " " + re);

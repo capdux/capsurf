@@ -5856,3 +5856,7 @@
 ## [Phase 1197] images/parsing (#71) & forms/parsing (#72) 100% + display/parsing 4/5 (+66) + 3 池摸底
 - `src/js/shim/{window,selector}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `radial-gradient` `in lab`、`display` 绕行、`::checkmark` 与 `::picker()`。
 - `test/stats.md`: 晋级 `/css/css-images/parsing/` (**25/25, #71**) 与 `/css/css-forms/parsing/` (**3/3, #72**) 至 §0.1 全绿，同步 `/css/css-display/parsing/` (**4/5, 287/291**)，登记 `borders/tentative/parsing` (**38/45**)、`grid-lanes/tentative/parsing` (**10/16**)、`text-box-trim/parsing` (**4/11**)。
+
+## [Phase 1198] sizing (#73), tables (#74), size-adjust (#75) parsing 100% + animations/parsing 39/42 (+42) + box/parsing 摸底
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `fit-content(` 放行与全单位求值、`keyframe-selectors`、空 `@keyframes` 与 `animation-range` 简写。
+- `test/stats.md`: 晋级 `/css/css-sizing/parsing/` (**19/19, #73**) 及新增 `/css/css-tables/parsing/` (**15/15, #74**)、`/css/css-size-adjust/parsing/` (**3/3, #75**) 至 §0.1 全绿，同步 `/css/css-animations/parsing/` (**39/42, 517/575**)，登记 `/css/css-box/parsing/` (**26/29**)。

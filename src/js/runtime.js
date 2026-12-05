@@ -14818,6 +14818,7 @@
       "white-space": ["white-space-collapse", "text-wrap-mode"],
       "text-spacing": ["text-spacing-trim", "text-autospace"],
       animation: ["animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state", "animation-name", "animation-timeline", "animation-range-start", "animation-range-end"],
+      "animation-range": ["animation-range-start", "animation-range-end"],
       transition: ["transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"],
       outline: ["outline-color", "outline-style", "outline-width"],
       "column-rule": ["column-rule-width", "column-rule-style", "column-rule-color"],
@@ -14983,7 +14984,30 @@
           }
           return vals[0] + " " + vals[1] + " " + vals[2];
         }
-        return vals.join(" ");
+        if (key === "animation-range") {
+        const rsArr = splitTopLevelComma(vals[0] || "normal");
+        const reArr = splitTopLevelComma(vals[1] || "normal");
+        const n = Math.max(rsArr.length, reArr.length);
+        const out = [];
+        for (let i = 0; i < n; i++) {
+          const rs = (rsArr[i % rsArr.length] || "normal").trim();
+          const re = (reArr[i % reArr.length] || "normal").trim();
+          const rsToks = splitCssTokens(rs);
+          const reToks = splitCssTokens(re);
+          const rsRange = rsToks.length >= 1 && /^(?:cover|contain|entry|exit|entry-crossing|exit-crossing)$/i.test(rsToks[0]) ? rsToks[0].toLowerCase() : "";
+          if (rs === "normal" && re === "normal") {
+            out.push("normal");
+          } else if (re === "normal" && !rsRange && rsToks.length === 1) {
+            out.push(rs);
+          } else if (rsRange && rsToks.length === 1 && ((reToks.length === 1 && reToks[0].toLowerCase() === rsRange) || (reToks.length === 2 && reToks[0].toLowerCase() === rsRange && reToks[1] === "100%"))) {
+            out.push(rs);
+          } else {
+            out.push(rs + " " + re);
+          }
+        }
+        return out.join(", ");
+      }
+      return vals.join(" ");
       }
       if (key === "list-style") {
         if (vals[0] === "outside" && vals[1] === "none" && vals[2] === "outside") return "outside outside";
@@ -15343,6 +15367,29 @@
         }
         const left = [pos !== "normal" ? pos : "", ...pathGroup].filter(Boolean).join(" ") || "none";
         return anc !== "auto" ? (left + " / " + anc) : left;
+      }
+      if (key === "animation-range") {
+        const rsArr = splitTopLevelComma(vals[0] || "normal");
+        const reArr = splitTopLevelComma(vals[1] || "normal");
+        const n = Math.max(rsArr.length, reArr.length);
+        const out = [];
+        for (let i = 0; i < n; i++) {
+          const rs = (rsArr[i % rsArr.length] || "normal").trim();
+          const re = (reArr[i % reArr.length] || "normal").trim();
+          const rsToks = splitCssTokens(rs);
+          const reToks = splitCssTokens(re);
+          const rsRange = rsToks.length >= 1 && /^(?:cover|contain|entry|exit|entry-crossing|exit-crossing)$/i.test(rsToks[0]) ? rsToks[0].toLowerCase() : "";
+          if (rs === "normal" && re === "normal") {
+            out.push("normal");
+          } else if (re === "normal" && !rsRange && rsToks.length === 1) {
+            out.push(rs);
+          } else if (rsRange && rsToks.length === 1 && ((reToks.length === 1 && reToks[0].toLowerCase() === rsRange) || (reToks.length === 2 && reToks[0].toLowerCase() === rsRange && reToks[1] === "100%"))) {
+            out.push(rs);
+          } else {
+            out.push(rs + " " + re);
+          }
+        }
+        return out.join(", ");
       }
       return vals.join(" ");
     }
@@ -16419,7 +16466,30 @@
             if (vals[0] === vals[1] && vals[1] === vals[2] && vals[2] === vals[3]) return vals[0];
             if (vals[0] === vals[2] && vals[1] === vals[3]) return vals[0] + " " + vals[1];
             if (vals[1] === vals[3]) return vals[0] + " " + vals[1] + " " + vals[2];
-            return vals.join(" ");
+            if (key === "animation-range") {
+        const rsArr = splitTopLevelComma(vals[0] || "normal");
+        const reArr = splitTopLevelComma(vals[1] || "normal");
+        const n = Math.max(rsArr.length, reArr.length);
+        const out = [];
+        for (let i = 0; i < n; i++) {
+          const rs = (rsArr[i % rsArr.length] || "normal").trim();
+          const re = (reArr[i % reArr.length] || "normal").trim();
+          const rsToks = splitCssTokens(rs);
+          const reToks = splitCssTokens(re);
+          const rsRange = rsToks.length >= 1 && /^(?:cover|contain|entry|exit|entry-crossing|exit-crossing)$/i.test(rsToks[0]) ? rsToks[0].toLowerCase() : "";
+          if (rs === "normal" && re === "normal") {
+            out.push("normal");
+          } else if (re === "normal" && !rsRange && rsToks.length === 1) {
+            out.push(rs);
+          } else if (rsRange && rsToks.length === 1 && ((reToks.length === 1 && reToks[0].toLowerCase() === rsRange) || (reToks.length === 2 && reToks[0].toLowerCase() === rsRange && reToks[1] === "100%"))) {
+            out.push(rs);
+          } else {
+            out.push(rs + " " + re);
+          }
+        }
+        return out.join(", ");
+      }
+      return vals.join(" ");
           }
         }
         if (key === "all") {
@@ -17538,7 +17608,7 @@
         if (!(num >= 0 && num <= 100)) return null;
         return String(num) + "%";
       }
-      if (/^calc\(/i.test(tok) && isValidCalcSyntax(tok)) {
+      if (/^calc\(/i.test(tok) && _isValidCalcSyntax && _isValidCalcSyntax(tok)) {
         return canonicalizeCalcToken(tok);
       }
       return null;
@@ -19028,10 +19098,10 @@
           const inner = rule.cssRules.map((r) => r.cssText).join("\n  ");
           const rawName = String(rule.name || "");
           const lowName = rawName.toLowerCase();
-          const serializedName = (lowName === "none" || lowName === "initial" || lowName === "inherit" || lowName === "unset" || lowName === "revert" || lowName === "revert-layer")
+          const serializedName = (lowName === "none" || lowName === "default" || lowName === "initial" || lowName === "inherit" || lowName === "unset" || lowName === "revert" || lowName === "revert-layer")
             ? ('"' + rawName + '"')
             : CSS.escape(rawName);
-          return "@keyframes " + serializedName + (inner ? " {\n  " + inner + "\n}" : " {\n}");
+          return "@keyframes " + serializedName + (inner ? " {\n  " + inner + "\n}" : " { }");
         };
         return rule;
       }
@@ -72805,7 +72875,7 @@
         const fm = s.match(/^fit-content\((.*)\)$/i);
         if (fm) {
           const inner = fm[1].trim();
-          if (!inner.includes("%") && (inner.includes("(") || /em|rem|vw|vh|pt/i.test(inner))) {
+          if (!inner.includes("%")) {
             const px = evalCssLengthExpr(inner, null, fSize);
             if (px !== null && isFinite(px)) {
               return "fit-content(" + formatCssPx(Math.max(0, px)) + ")";
@@ -77317,7 +77387,7 @@
           if (pIsContents || selfStyle.indexOf("inherit") !== -1) return null;
         }
         if (/^(?:width|height|min-width|max-width|min-height|max-height|block-size|inline-size|min-block-size|max-block-size|min-inline-size|max-inline-size|top|right|bottom|left|(?:padding|margin)-(?:top|right|bottom|left)|(?:padding|margin|inset)-(?:block|inline)-(?:start|end))$/.test(kebabProp)) {
-          if (animStyleAttr && /(?:calc|min|max|clamp)\s*\(|(?:^|[\d.])(?:lh|rlh|cap|rcap|ic|ric|rex|rch)\b/i.test(animStyleAttr)) {
+          if (animStyleAttr && /(?:calc|min|max|clamp|fit-content)\s*\(|(?:^|[\d.])(?:lh|rlh|cap|rcap|ic|ric|rex|rch)\b/i.test(animStyleAttr)) {
             return null;
           }
           const elDisp = globalThis.__capsurf_get_computed_prop(nid, "display");
@@ -77343,6 +77413,10 @@
           const canonInline = (selfInlineDisp && typeof globalThis.__capsurf_canonicalizeDisplay === "function") ? (globalThis.__capsurf_canonicalizeDisplay(selfInlineDisp) || selfInlineDisp) : selfInlineDisp;
           if (canonInline && res !== canonInline) {
             return null;
+          }
+          if (res === "inline-table") {
+            const elPos = (globalThis.__capsurf_get_computed_prop(nid, "position") || "static").trim().toLowerCase();
+            if (elPos === "absolute" || elPos === "fixed") return null;
           }
           if (!element.namespaceURI || element.namespaceURI.indexOf("MathML") === -1) {
             const inlineDisp = (element.style && element.style.display) ? String(element.style.display) : "";
@@ -77736,13 +77810,11 @@
             const rsToks = rs.split(/\s+/);
             const reToks = re.split(/\s+/);
             const rsRange = rsToks.length >= 1 && /^(?:cover|contain|entry|exit|entry-crossing|exit-crossing)$/i.test(rsToks[0]) ? rsToks[0].toLowerCase() : "";
-            if (rs === re) {
+            if (rs === "normal" && re === "normal") {
+              out.push("normal");
+            } else if (re === "normal" && !rsRange && rsToks.length === 1) {
               out.push(rs);
-            } else if (re === "normal" && !rsRange) {
-              out.push(rs);
-            } else if (rsRange && reToks.length === 1 && reToks[0].toLowerCase() === rsRange) {
-              out.push(rs);
-            } else if (rsRange && reToks.length === 2 && reToks[0].toLowerCase() === rsRange && reToks[1] === "100%") {
+            } else if (rsRange && rsToks.length === 1 && ((reToks.length === 1 && reToks[0].toLowerCase() === rsRange) || (reToks.length === 2 && reToks[0].toLowerCase() === rsRange && reToks[1] === "100%"))) {
               out.push(rs);
             } else {
               out.push(rs + " " + re);

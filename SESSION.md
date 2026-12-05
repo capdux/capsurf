@@ -9454,3 +9454,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1197]** `/css/css-images/parsing/` **25/25 (2,836/2,836, 100%, 第 71 个全绿目录)** + `/css/css-forms/parsing/` **3/3 (52/52, 100%, 第 72 个全绿目录)** + `/css/css-display/parsing/` **4/5 (+1/+66 至 287/291)** + 3 个新池摸底：
   - `src/js/shim/{window,selector}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`radial-gradient(50px in lab, ...)`、`display` `tryNativeComputedProp` 绕行、`::checkmark` 与 `::picker(...)` 规范化及伪元素链式组合（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增：`/css/css-borders/tentative/parsing/`（45 全量）**38/45 (290/360)**、`/css/css-grid/grid-lanes/tentative/parsing/`（16 全量）**10/16 (90/206)**、`/css/css-inline/text-box-trim/parsing/`（11 全量）**4/11 (93/209)**。
+
+- **[2026-12-05 Phase 1198]** `/css/css-sizing/parsing/` **19/19 (155/155, 100%, 第 73 个全绿目录)** + `/css/css-animations/parsing/` **39/42 (+2/+42 至 517/575)** + 3 个新池摸底（含第 74、75 个全绿目录）：
+  - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`tryNativeComputedProp` 放行 `fit-content(` 与全单位求值、`keyframe-selectors` `_isValidCalcSyntax`、`@keyframes` 空块 `" { }"` 及 `animation-range` 简写全链路（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增：`/css/css-tables/parsing/`（15 全量）**15/15 (37/37, 100%, 第 74 个全绿目录)**、`/css/css-size-adjust/parsing/`（3 全量）**3/3 (17/17, 100%, 第 75 个全绿目录)**、`/css/css-box/parsing/`（29 全量）**26/29 (250/255)**。

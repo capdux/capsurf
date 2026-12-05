@@ -81,6 +81,9 @@
 | `/css/css-transitions/parsing/` | **18/18 (190/190)** | Phase 1196 |
 | `/css/css-images/parsing/` | **25/25 (2,836/2,836)** | Phase 1197 |
 | `/css/css-forms/parsing/` | **3/3 (52/52)** | Phase 1197 |
+| `/css/css-sizing/parsing/` | **19/19 (155/155)** | Phase 1198 |
+| `/css/css-tables/parsing/` | **15/15 (37/37)** | Phase 1198 |
+| `/css/css-size-adjust/parsing/` | **3/3 (17/17)** | Phase 1198 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -186,9 +189,9 @@
 | `/css/selectors/parsing/` (22 全量) | **17/22 (352/404, 77.3%)** | Phase 1194 摸底；`:has(:is(:has(*)))`、`:has-slotted`、`:heading`、`:host(:is(...))`、`::part()` |
 | `/css/css-rhythm/parsing/` (15 全量) | **5/15 (55/155, 33.3%)** | Phase 1194 摸底；`block-step*` 解析与计算样式未接入 |
 | `/css/css-display/parsing/` (5 全量) | **4/5 (287/291, 80.0%)** | Phase 1197 修复 `display` `tryNativeComputedProp` 绕行（+1 文件 / +66 子测，`tentative` 全绿）；仅余 `inline-table` 块化映射 |
-| `/css/css-animations/parsing/` (42 全量) | **37/42 (475/575, 88.1%)** | Phase 1196 摸底；仅余 `animation-range` 简写、`isValidCalcSyntax`、`@keyframes` 空格等 5 项 |
-| `/css/css-sizing/parsing/` (19 全量) | **15/19 (143/155, 78.9%)** | Phase 1196 摸底；仅余 `{min,max}-{width,height}` `fit-content(...)` 4 项 |
+| `/css/css-animations/parsing/` (42 全量) | **39/42 (517/575, 92.9%)** | Phase 1198 修复 `keyframe-selectors` `_isValidCalcSyntax`、`animation-range` 简写全链路与 `@keyframes` 空块（+2 文件 / +42 子测） |
 | `/css/css-borders/tentative/parsing/` (45 全量) | **38/45 (290/360, 84.4%)** | Phase 1197 摸底；仅余 7 项 `border-*-radius` 拒绝 `"auto"`/`"none"` |
+| `/css/css-box/parsing/` (29 全量) | **26/29 (250/255, 89.7%)** | Phase 1198 摸底；仅余 `clear`/`float` `inline-start`/`end` 与 `padding-computed` `20%` 3 项 |
 | `/css/css-grid/grid-lanes/tentative/parsing/` (16 全量) | **10/16 (90/206, 62.5%)** | Phase 1197 摸底；`grid-lanes` 简写、`grid-lanes-direction` 序与 `subgrid` |
 | `/css/css-inline/text-box-trim/parsing/` (11 全量) | **4/11 (93/209, 36.4%)** | Phase 1197 摸底；`text-box` 简写、`text-box-edge` 与 `text-box-trim` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
