@@ -63,6 +63,8 @@
 | `/css/css-scroll-snap/parsing/` | **25/25 (435/435)** | Phase 1189 |
 | `/css/css-multicol/parsing/` | **31/31 (183/183)** | Phase 1189 |
 | `/css/css-page/parsing/` | **11/11 (95/95)** | Phase 1189 |
+| `/css/filter-effects/parsing/` | **15/15 (322/322)** | Phase 1190 |
+| `/css/css-anchor-position/parsing/` | **10/10 (220/220)** | Phase 1190 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -158,10 +160,11 @@
 | `/css/css-transforms/transform-origin/` (81 全量) | **0/81 (0/81, 0.0%)** | Phase 1185 摸底；SVG `transform-origin` reftest 差异 |
 | `/css/css-forms/` (30 全量) | **11/30 (44/81, 36.7%)** | Phase 1186 摸底；`appearance: base` 表单控件渲染与默认样式 |
 | `/css/geometry/` (26 全量) | **16/26 (729/827, 61.5%)** | Phase 1188 修复 `DOMMatrix` 空白串/`calc()`/`90°` 零误差、`DOMQuad` 参数校验、`multiply`/`matrixTransform` `.length` 及 `canvas2d` `DOMMatrix2DInit` 校验（+22 子测） |
-| `/css/mediaqueries/` (92 全量) | **31/92 (937/1,820, 33.7%)** | Phase 1186 摸底；`@custom-media`、`<ratio>` 序列化与未知特性值校验 |
-| `/css/motion/parsing/` (20 全量) | **14/20 (280/352, 70.0%)** | Phase 1189 修复 `path()` 矢量命令参数校验、`ray()`/`shape()`/`coord-box`、`offset-distance` `0px`、`offset-rotate`、`offset-position`/`offset-anchor` 计算值与 `offset` 简写（+8 文件 / +131 子测） |
+| `/css/mediaqueries/` (92 全量) | **32/92 (874/1,820, 34.8%)** | Phase 1190 修复 `matchMedia().media` `<ratio>` 序列化与三值 Kleene 未知特性求值（+1 文件：`aspect-ratio-serialization` 与 `display-mode` 全绿） |
+| `/css/motion/parsing/` (20 全量) | **14/20 (306/352, 70.0%)** | Phase 1190 清理重复 `offset` 分支、支持 `ray(at ...)` 与 `path(nonzero)` 拒绝（+26 子测） |
 | `/css/css-image-animation/` (23 全量) | **13/23 (13/27, 56.5%)** | Phase 1188 摸底；`image-animation` paused/stopped reftest 与 `:animated-image` |
 | `/css/css-navigation/` (28 全量) | **5/28 (37/86, 17.9%)** | Phase 1188 摸底；`@navigation`/`link-to()`/`crossdoc-*` |
+| `/css/css-inline/parsing/` (15 全量) | **11/15 (139/159, 73.3%)** | Phase 1190 摸底；仅余 `alignment-baseline: hanging` 与 `vertical-align: 0/0px -> baseline` 4 项 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

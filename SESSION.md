@@ -9422,3 +9422,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1189]** `/css/motion/parsing/` **14/20 (+8/+131 至 280/352)** + 3 个新全绿目录（第 52–54 个）：
   - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`path()` 矢量命令参数校验、`ray()`/`shape()`/`coord-box` 解析与规范化、`offset-distance` `0px`、`offset-rotate`、`offset-position`/`offset-anchor` `calc(% + em)` 计算值与 `offset` 简写展开/序列化（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增三连全绿：`/css/css-scroll-snap/parsing/` **25/25 (435/435, #52)**、`/css/css-multicol/parsing/` **31/31 (183/183, #53)**、`/css/css-page/parsing/` **11/11 (95/95, #54)**。
+
+- **[2026-12-05 Phase 1190]** `/css/motion/parsing/` **14/20 (+26 至 306/352)** + `/css/mediaqueries/` **32/92 (+1)** + 3 个新池摸底（含第 55、56 个全绿目录）：
+  - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：清理重复 `offset` 分支、支持 `ray(at ...)` 与 `offset-path` `path(nonzero)` 拒绝、`matchMedia().media` `<ratio>` 序列化及三值 Kleene 未知特性求值（`aspect-ratio-serialization` 与 `display-mode` 全绿）。
+  - 摸底新增：`/css/filter-effects/parsing/`（15 全量）**15/15 (322/322, 100%, 第 55 个全绿目录)**、`/css/css-anchor-position/parsing/`（10 全量）**10/10 (220/220, 100%, 第 56 个全绿目录)**、`/css/css-inline/parsing/`（15 全量）**11/15 (139/159)**。

@@ -5824,3 +5824,7 @@
 ## [Phase 1189] motion/parsing 14/20 (280/352, +131) + scroll-snap/multicol/page parsing 100% (#52-#54)
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `path()` 参数校验、`ray()`/`shape()`、`offset-*` 计算值与 `offset` 简写。
 - `test/stats.md`: 新增全绿 `/css/css-scroll-snap/parsing/` (**25/25, #52**)、`/css/css-multicol/parsing/` (**31/31, #53**)、`/css/css-page/parsing/` (**11/11, #54**)，同步 `/css/motion/parsing/` (**14/20, 280/352**)。
+
+## [Phase 1190] motion/parsing 306/352 (+26) + mediaqueries 32/92 (+1) + filter-effects/anchor-position parsing 100% (#55-#56)
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ray(at ...)`、`offset-path` 校验、`matchMedia().media` `<ratio>` 序列化与三值 Kleene 逻辑。
+- `test/stats.md`: 新增全绿 `/css/filter-effects/parsing/` (**15/15, #55**) 与 `/css/css-anchor-position/parsing/` (**10/10, #56**)，同步 `/css/motion/parsing/` (**14/20, 306/352**)、`/css/mediaqueries/` (**32/92**)，登记 `/css/css-inline/parsing/` (**11/15**)。

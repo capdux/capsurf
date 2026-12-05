@@ -5508,10 +5508,16 @@
         const body = rt.slice(4, -1).trim();
         const rToks = splitCssTokens(body);
         const atIdx = rToks.findIndex((x) => x.toLowerCase() === "at");
-        const mainToks = atIdx === -1 ? rToks : rToks.slice(0, atIdx);
+        let mainToks = rToks;
         if (atIdx !== -1) {
-          const posToks = rToks.slice(atIdx + 1).map((x) => x.toLowerCase());
+          let posEnd = rToks.length;
+          const SIZES = new Set(["closest-side", "closest-corner", "farthest-side", "farthest-corner", "sides"]);
+          while (posEnd > atIdx + 1 && (SIZES.has(rToks[posEnd - 1].toLowerCase()) || rToks[posEnd - 1].toLowerCase() === "contain")) {
+            posEnd--;
+          }
+          const posToks = rToks.slice(atIdx + 1, posEnd).map((x) => x.toLowerCase());
           if (posToks.length === 0 || !isValidCssPositionTokens(posToks)) return false;
+          mainToks = rToks.slice(0, atIdx).concat(rToks.slice(posEnd));
         }
         if (mainToks.length === 0 || mainToks.length > 3) return false;
         const SIZES = new Set(["closest-side", "closest-corner", "farthest-side", "farthest-corner", "sides"]);
@@ -6742,13 +6748,21 @@
       if (/^ray\(/i.test(mainTok) && mainTok.endsWith(")")) {
         const rToks = splitCssTokens(mainTok.slice(4, -1).trim());
         const atIdx = rToks.findIndex((x) => x.toLowerCase() === "at");
-        const mainRay = atIdx === -1 ? rToks : rToks.slice(0, atIdx);
-        const posRay = atIdx === -1 ? [] : rToks.slice(atIdx + 1);
+        const SIZES = new Set(["closest-side", "closest-corner", "farthest-side", "farthest-corner", "sides"]);
+        let mainRay = rToks, posRay = [];
+        if (atIdx !== -1) {
+          let posEnd = rToks.length;
+          while (posEnd > atIdx + 1 && (SIZES.has(rToks[posEnd - 1].toLowerCase()) || rToks[posEnd - 1].toLowerCase() === "contain")) {
+            posEnd--;
+          }
+          posRay = rToks.slice(atIdx + 1, posEnd);
+          mainRay = rToks.slice(0, atIdx).concat(rToks.slice(posEnd));
+        }
         let ang = "", sz = "", cont = "";
         for (let i = 0; i < mainRay.length; i++) {
           const rt = mainRay[i], rtl = rt.toLowerCase();
           if (rtl === "contain") cont = "contain";
-          else if (rtl === "closest-side" || rtl === "closest-corner" || rtl === "farthest-side" || rtl === "farthest-corner" || rtl === "sides") {
+          else if (SIZES.has(rtl)) {
             if (rtl !== "closest-side") sz = rtl;
           } else {
             ang = /^(?:calc|min|max|clamp)\(/i.test(rtl) ? canonicalizeCalcToken(rt) : rtl;
@@ -9560,84 +9574,6 @@
         return vals.slice(1).every((v) => v === "normal") ? "none" : "";
       }
       return vals.filter((v) => v !== "normal").join(" ");
-    }
-    if (key === "offset") {
-      const slashParts = [];
-      let cur = "", pd = 0, q = "";
-      for (let i = 0; i < normV.length; i++) {
-        const ch = normV[i];
-        if (q) { cur += ch; if (ch === "\\" && i + 1 < normV.length) cur += normV[++i]; else if (ch === q) q = ""; continue; }
-        if (ch === '"' || ch === "'") { q = ch; cur += ch; continue; }
-        if (ch === "(") pd++; else if (ch === ")" && pd > 0) pd--;
-        if (ch === "/" && pd === 0) { slashParts.push(cur.trim()); cur = ""; }
-        else cur += ch;
-      }
-      slashParts.push(cur.trim());
-      if (slashParts.length > 2) return null;
-      const leftStr = slashParts[0];
-      let anchorVal = "auto";
-      if (slashParts.length === 2) {
-        if (!slashParts[1] || !isValidCssValue("offset-anchor", slashParts[1])) return null;
-        anchorVal = normalizeCssSpecifiedValue("offset-anchor", slashParts[1]);
-      }
-      if (!leftStr) return null;
-      const toks = splitCssTokens(leftStr);
-      if (toks.length === 0) return null;
-      const COORD_BOX = new Set(["content-box", "padding-box", "border-box", "margin-box", "fill-box", "stroke-box", "view-box"]);
-      const isPathFn = (t) => /^(?:ray|path|shape|url|inset|circle|ellipse|polygon|xywh|rect)\(/i.test(t) || t.toLowerCase() === "none";
-      let pathStart = -1, pathEnd = -1;
-      for (let i = 0; i < toks.length; i++) {
-        if (isPathFn(toks[i]) || COORD_BOX.has(toks[i].toLowerCase())) {
-          pathStart = i;
-          pathEnd = i + 1;
-          if (i + 1 < toks.length && (isPathFn(toks[i + 1]) || COORD_BOX.has(toks[i + 1].toLowerCase()))) {
-            pathEnd = i + 2;
-          }
-          break;
-        }
-      }
-      let posVal = "normal", pathVal = "none", distVal = "0px", rotVal = "auto";
-      if (pathStart === -1) {
-        if (!isValidCssValue("offset-position", leftStr)) return null;
-        posVal = normalizeCssSpecifiedValue("offset-position", leftStr);
-      } else {
-        if (pathStart > 0) {
-          const posStr = toks.slice(0, pathStart).join(" ");
-          if (!isValidCssValue("offset-position", posStr)) return null;
-          posVal = normalizeCssSpecifiedValue("offset-position", posStr);
-        }
-        const pathStr = toks.slice(pathStart, pathEnd).join(" ");
-        if (!isValidCssValue("offset-path", pathStr)) return null;
-        pathVal = normalizeCssSpecifiedValue("offset-path", pathStr);
-        const tailToks = toks.slice(pathEnd);
-        if (tailToks.length > 0) {
-          let seenDist = false, rotToks = [];
-          for (let i = 0; i < tailToks.length; i++) {
-            const tt = tailToks[i], ttl = tt.toLowerCase();
-            if (ttl === "auto" || ttl === "reverse" || /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|rad|grad|turn)$/i.test(ttl) ||
-                (/^(?:calc|min|max|clamp)\(/i.test(ttl) && /(?:deg|rad|grad|turn)\b/i.test(ttl))) {
-              rotToks.push(tt);
-            } else if (!seenDist && isValidCssValue("offset-distance", tt)) {
-              seenDist = true;
-              distVal = normalizeCssSpecifiedValue("offset-distance", tt);
-            } else {
-              return null;
-            }
-          }
-          if (rotToks.length > 0) {
-            const rotStr = rotToks.join(" ");
-            if (!isValidCssValue("offset-rotate", rotStr)) return null;
-            rotVal = normalizeCssSpecifiedValue("offset-rotate", rotStr);
-          }
-        }
-      }
-      return [
-        ["offset-position", posVal],
-        ["offset-path", pathVal],
-        ["offset-distance", distVal],
-        ["offset-rotate", rotVal],
-        ["offset-anchor", anchorVal]
-      ];
     }
     if (key === "background") {
       const imgs = splitTopLevelComma(vals[0]), poss = splitTopLevelComma(vals[1]), sizes = splitTopLevelComma(vals[2]);

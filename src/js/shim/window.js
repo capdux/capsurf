@@ -8306,36 +8306,36 @@ function installWindow(global) {
 
   function evaluateMediaFeature(featureStr, w, h, dpr) {
     const m = featureStr.match(/^\(\s*([a-z-]+)\s*(?::\s*(.+?))?\s*\)$/);
-    if (!m) return false;
+    if (!m) return null;
     const feat = m[1];
     const val = (m[2] || "").trim();
 
     if (feat === "min-width" || feat === "max-width" || feat === "width") {
       const numM = val.match(/^([0-9.]+)\s*(px|em|rem)?$/);
-      if (!numM) return false;
+      if (!numM) return null;
       const unit = numM[2] || "px";
       const px = parseFloat(numM[1]) * (unit === "em" || unit === "rem" ? 16 : 1);
-      if (isNaN(px)) return false;
+      if (isNaN(px)) return null;
       if (feat === "min-width") return w >= px;
       if (feat === "max-width") return w <= px;
       return w === px;
     }
     if (feat === "min-height" || feat === "max-height" || feat === "height") {
       const numM = val.match(/^([0-9.]+)\s*(px|em|rem)?$/);
-      if (!numM) return false;
+      if (!numM) return null;
       const unit = numM[2] || "px";
       const px = parseFloat(numM[1]) * (unit === "em" || unit === "rem" ? 16 : 1);
-      if (isNaN(px)) return false;
+      if (isNaN(px)) return null;
       if (feat === "min-height") return h >= px;
       if (feat === "max-height") return h <= px;
       return h === px;
     }
     if (feat === "min-device-width" || feat === "max-device-width" || feat === "device-width") {
       const numM = val.match(/^([0-9.]+)\s*(px|em|rem)?$/);
-      if (!numM) return false;
+      if (!numM) return null;
       const unit = numM[2] || "px";
       const px = parseFloat(numM[1]) * (unit === "em" || unit === "rem" ? 16 : 1);
-      if (isNaN(px)) return false;
+      if (isNaN(px)) return null;
       const dw = (typeof screen !== "undefined" && screen.width) || w;
       if (feat === "min-device-width") return dw >= px;
       if (feat === "max-device-width") return dw <= px;
@@ -8343,10 +8343,10 @@ function installWindow(global) {
     }
     if (feat === "min-device-height" || feat === "max-device-height" || feat === "device-height") {
       const numM = val.match(/^([0-9.]+)\s*(px|em|rem)?$/);
-      if (!numM) return false;
+      if (!numM) return null;
       const unit = numM[2] || "px";
       const px = parseFloat(numM[1]) * (unit === "em" || unit === "rem" ? 16 : 1);
-      if (isNaN(px)) return false;
+      if (isNaN(px)) return null;
       const dh = (typeof screen !== "undefined" && screen.height) || h;
       if (feat === "min-device-height") return dh >= px;
       if (feat === "max-device-height") return dh <= px;
@@ -8355,38 +8355,73 @@ function installWindow(global) {
     if (feat === "orientation") {
       if (val === "landscape") return w >= h;
       if (val === "portrait") return w < h;
-      return false;
+      return null;
     }
     const ef = (typeof globalThis !== "undefined" && globalThis.__capsurf_emulated_features) || {};
     if (feat === "prefers-color-scheme") {
-      return ef["prefers-color-scheme"] ? val === ef["prefers-color-scheme"] : false;
+      if (val !== "light" && val !== "dark") return null;
+      return ef["prefers-color-scheme"] ? val === ef["prefers-color-scheme"] : val === "light";
     }
     if (feat === "prefers-reduced-motion") {
-      return ef["prefers-reduced-motion"] ? val === ef["prefers-reduced-motion"] : false;
+      if (val !== "no-preference" && val !== "reduce") return null;
+      return ef["prefers-reduced-motion"] ? val === ef["prefers-reduced-motion"] : val === "no-preference";
     }
     if (feat === "forced-colors") {
+      if (val !== "none" && val !== "active") return null;
       return val === (ef["forced-colors"] || "none");
     }
+    if (feat === "inverted-colors") {
+      if (val !== "none" && val !== "inverted") return null;
+      return val === (ef["inverted-colors"] || "none");
+    }
     if (feat === "prefers-contrast") {
+      if (val !== "no-preference" && val !== "more" && val !== "less" && val !== "custom") return null;
       return val === (ef["prefers-contrast"] || "no-preference");
     }
+    if (feat === "display-mode") {
+      const VALID_DM = new Set(["fullscreen", "standalone", "minimal-ui", "browser", "picture-in-picture", "window-controls-overlay"]);
+      if (!val) return true;
+      if (!VALID_DM.has(val)) return null;
+      return val === (ef["display-mode"] || "browser");
+    }
+    if (feat === "dynamic-range" || feat === "video-dynamic-range") {
+      if (!val) return true;
+      if (val !== "standard" && val !== "high") return null;
+      return val === (ef[feat] || "standard");
+    }
     if (feat === "hover") {
-      return ef["hover"] ? val === ef["hover"] : false;
+      if (val !== "none" && val !== "hover") return null;
+      return ef["hover"] ? val === ef["hover"] : val === "hover";
     }
     if (feat === "pointer") {
+      if (val !== "none" && val !== "coarse" && val !== "fine") return null;
       return val === "fine";
     }
     if (feat === "min-resolution" || feat === "max-resolution" || feat === "resolution") {
       const resM = val.match(/^([0-9.]+)\s*(dppx|x|dpi)$/);
-      if (!resM) return false;
+      if (!resM) return null;
       let targetDpr = parseFloat(resM[1]);
-      if (isNaN(targetDpr)) return false;
+      if (isNaN(targetDpr)) return null;
       if (resM[2] === "dpi") targetDpr = targetDpr / 96;
       if (feat === "min-resolution") return dpr >= targetDpr;
       if (feat === "max-resolution") return dpr <= targetDpr;
       return dpr === targetDpr;
     }
-    return false;
+    return null;
+  }
+
+  function serializeMediaQueryList(query) {
+    const raw = String(query || "").replace(/\/\*[\s\S]*?\*\//g, "").trim();
+    if (!raw) return "";
+    return raw.split(",").map((branch) => {
+      const b = branch.trim().replace(/\s+/g, " ");
+      if (!b) return "not all";
+      return b
+        .replace(/\(\s+/g, "(")
+        .replace(/\s+\)/g, ")")
+        .replace(/\s*:\s*/g, ": ")
+        .replace(/(\d+)\s*\/\s*(\d+)/g, "$1 / $2");
+    }).join(", ");
   }
 
   function evaluateSupportsCondition(cond) {
@@ -8406,7 +8441,9 @@ function installWindow(global) {
     const curMedia = ((typeof globalThis !== "undefined" && globalThis.__capsurf_emulated_media) || "screen").toLowerCase();
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_eval_media_query === "function" &&
         raw.indexOf("device-") === -1 && raw.indexOf("resolution") === -1 && raw.indexOf("aspect-ratio") === -1 &&
-        raw.indexOf("prefers-") === -1 && raw.indexOf("hover") === -1 && raw.indexOf("em") === -1 && !/\d\.\d/.test(raw)) {
+        raw.indexOf("prefers-") === -1 && raw.indexOf("hover") === -1 && raw.indexOf("em") === -1 &&
+        raw.indexOf("display-mode") === -1 && raw.indexOf("dynamic-range") === -1 &&
+        raw.indexOf("forced-colors") === -1 && raw.indexOf("inverted-colors") === -1 && !/\d\.\d/.test(raw)) {
       const nativeRes = globalThis.__capsurf_eval_media_query(raw, w, h, curMedia);
       if (typeof nativeRes === "boolean") return nativeRes;
     }
@@ -8423,33 +8460,37 @@ function installWindow(global) {
         branch = branch.slice(4).trim();
       }
       const parts = branch.split(/\s+and\s+/);
-      let branchOk = true;
+      let branchState = true;
       for (let j = 0; j < parts.length; j++) {
         const part = parts[j].trim();
         if (!part) {
-          branchOk = false;
+          branchState = false;
           break;
         }
         if (part.startsWith("(") && part.endsWith(")")) {
-          if (!evaluateMediaFeature(part, w, h, dpr)) {
-            branchOk = false;
+          const fRes = evaluateMediaFeature(part, w, h, dpr);
+          if (fRes === false) {
+            branchState = false;
             break;
+          }
+          if (fRes === null) {
+            branchState = null;
           }
         } else if (part === "all") {
           // matches
         } else if (part === "screen" || part === "print") {
           const curMedia = ((typeof globalThis !== "undefined" && globalThis.__capsurf_emulated_media) || "screen").toLowerCase();
           if (part !== curMedia) {
-            branchOk = false;
+            branchState = false;
             break;
           }
         } else {
-          branchOk = false;
+          branchState = false;
           break;
         }
       }
-      if (negate) branchOk = !branchOk;
-      if (branchOk) return true;
+      const finalBranch = branchState === null ? null : (negate ? !branchState : branchState);
+      if (finalBranch === true) return true;
     }
     return false;
   }
@@ -8482,7 +8523,7 @@ function installWindow(global) {
   global.matchMedia = markNative(function (query) {
     const mql = (typeof EventTarget === "function") ? new EventTarget() : {};
     mql.matches = evaluateMediaQuery(query);
-    mql.media = String(query);
+    mql.media = serializeMediaQueryList(query);
     mql.onchange = null;
     mql.addListener = markNative(function (fn) {
       if (typeof fn === "function" && typeof mql.addEventListener === "function") mql.addEventListener("change", fn);
@@ -14545,11 +14586,22 @@ function installWindow(global) {
       const rm = /^(.*?)\bray\(([^()]+)\)(.*)$/i.exec(opth);
       if (rm) {
         const rToks = (typeof globalThis.__capsurf_splitCssTokens === "function") ? globalThis.__capsurf_splitCssTokens(rm[2].trim()) : rm[2].trim().split(/\s+/);
+        const atIdx = rToks.findIndex((x) => x.toLowerCase() === "at");
+        const SIZES = new Set(["closest-side", "closest-corner", "farthest-side", "farthest-corner", "sides"]);
+        let mainRay = rToks, posRay = [];
+        if (atIdx !== -1) {
+          let posEnd = rToks.length;
+          while (posEnd > atIdx + 1 && (SIZES.has(rToks[posEnd - 1].toLowerCase()) || rToks[posEnd - 1].toLowerCase() === "contain")) {
+            posEnd--;
+          }
+          posRay = rToks.slice(atIdx + 1, posEnd);
+          mainRay = rToks.slice(0, atIdx).concat(rToks.slice(posEnd));
+        }
         let angStr = "", szStr = "", contStr = "";
-        for (let i = 0; i < rToks.length; i++) {
-          const rt = rToks[i], rtl = rt.toLowerCase();
+        for (let i = 0; i < mainRay.length; i++) {
+          const rt = mainRay[i], rtl = rt.toLowerCase();
           if (rtl === "contain") contStr = "contain";
-          else if (rtl === "closest-side" || rtl === "closest-corner" || rtl === "farthest-side" || rtl === "farthest-corner" || rtl === "sides") {
+          else if (SIZES.has(rtl)) {
             if (rtl !== "closest-side") szStr = rtl;
           } else {
             const am = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(rtl);
@@ -14563,15 +14615,16 @@ function installWindow(global) {
                   const v = Number(n), ul = u.toLowerCase();
                   return String(ul === "deg" ? v : (ul === "turn" ? v * 360 : (ul === "grad" ? v * 0.9 : v * 180 / Math.PI)));
                 });
-              const v = evalCssLengthExpr(norm, 0, fontSize);
+              const v = (typeof globalThis.__capsurf_eval_css_math === "function") ? globalThis.__capsurf_eval_css_math(norm) : evalCssLengthExpr(norm, 0, fontSize);
               angStr = (v !== null && isFinite(v)) ? (String(Number(v.toFixed(6))) + "deg") : rt;
             } else {
               angStr = rt;
             }
           }
         }
+        const atStr = posRay.length > 0 ? ("at " + resolvePosComputed(posRay.join(" "))) : "";
         const pre = rm[1].trim(), post = rm[3].trim();
-        const rayOut = "ray(" + [angStr, szStr, contStr].filter(Boolean).join(" ") + ")";
+        const rayOut = "ray(" + [angStr, szStr, contStr, atStr].filter(Boolean).join(" ") + ")";
         computedMap.set("offset-path", [pre, rayOut, post].filter(Boolean).join(" "));
       }
     }
