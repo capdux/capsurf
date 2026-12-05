@@ -5339,9 +5339,10 @@ function installHtmlClasses(global) {
     const st = getMediaState(this);
     if (st.paused) {
       st.paused = false;
-      if (st.textTracks && typeof st.textTracks.length === "number") {
-        for (let ti = 0; ti < st.textTracks.length; ti++) {
-          const tt = st.textTracks[ti];
+      const tracks = this.textTracks;
+      if (tracks && typeof tracks.length === "number") {
+        for (let ti = 0; ti < tracks.length; ti++) {
+          const tt = tracks[ti];
           if (tt && tt._trackEl && tt._trackEl.hasAttribute && tt._trackEl.hasAttribute("default") && tt._mode === "disabled") {
             tt._mode = "showing";
           }

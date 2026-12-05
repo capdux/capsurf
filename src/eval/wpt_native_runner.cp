@@ -31,6 +31,7 @@ import {
     jsNull,
 } from "../js/qjs_engine.cp";
 import { JsDomContext, mountDom } from "../js/dom_binding.cp";
+import { CookieJar } from "../net/cookies.cp";
 import { registerWorkerHooksOnly, terminateAllWorkers } from "../cdp/session_hooks.cp";
 
 @c {
@@ -2177,9 +2178,13 @@ fn wptExecuteReftestScripts(
     let ctx = rt.createContext()?;
     defer ctx.deinit();
 
+    let wpt_jar = CookieJar.init(allocator);
+    defer wpt_jar.deinit();
+
     dom_ctx = mountDom(&ctx, doc, layout)?;
     if (dc := dom_ctx) {
         dc.external_css = link_css;
+        dc.cookie_jar = &wpt_jar;
     }
 
     g_wpt_fixture_root = wpt_root;
@@ -2253,7 +2258,7 @@ fn wptExecuteReftestScripts(
 
         let eval_val = jsNull();
         {
-            let cs_buf: [256]u8 = undefined;
+            let cs_buf: [512]u8 = undefined;
             const cs_js = std.fmt.bufPrint(&cs_buf, "if (typeof document !== 'undefined') {{ (globalThis.__capsurf_wpt_cs_stack || (globalThis.__capsurf_wpt_cs_stack = [])).push(document._currentScript || null); if (document.querySelectorAll) document._currentScript = document.querySelectorAll('script')[{d}] || null; }}", .{idx}) catch "";
             if (cs_js.len > 0) {
                 const sv = ctx.eval(cs_js);
@@ -3080,9 +3085,13 @@ pub struct WptNativeRunner {
         registerWorkerHooksOnly(ctx.raw_ctx);
         defer terminateAllWorkers();
 
+        let wpt_jar = CookieJar.init(allocator);
+        defer wpt_jar.deinit();
+
         dom_ctx = mountDom(&ctx, &doc, &layout)?;
         if (dc := dom_ctx) {
             dc.external_css = link_css_buf.items;
+            dc.cookie_jar = &wpt_jar;
         }
 
         g_wpt_fixture_root = wpt_root;
@@ -3220,7 +3229,7 @@ pub struct WptNativeRunner {
 
             let eval_val = jsNull();
             {
-                let cs_buf: [256]u8 = undefined;
+                let cs_buf: [512]u8 = undefined;
                 const cs_js = std.fmt.bufPrint(&cs_buf, "if (typeof document !== 'undefined') {{ (globalThis.__capsurf_wpt_cs_stack || (globalThis.__capsurf_wpt_cs_stack = [])).push(document._currentScript || null); if (document.querySelectorAll) document._currentScript = document.querySelectorAll('script')[{d}] || null; }}", .{idx}) catch "";
                 if (cs_js.len > 0) {
                     const sv = ctx.eval(cs_js);

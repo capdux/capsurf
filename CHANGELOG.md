@@ -6208,3 +6208,7 @@
 ## [Phase 1285] html/syntax/parsing 5/12 (+3) + media-elements 32/40 (+2) + dom/events (+2)
 - `src/eval/wpt_native_runner.cp`, `src/js/shim/{index,events/dispatch,events/event,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `evalWithFilename` 真实路径与 `_currentScript`、`dispatch.js` legacy 守卫与动态重切片、`ErrorEvent.error` `undefined`、`_makeTagCollection` 异构命名空间大小写、`Audio()` `loadstart`。
 - `test/stats.md`: 更新 `/html/syntax/parsing/` (**5/12, 52/2,283**)、`/html/semantics/embedded-content/media-elements/` (**32/40, 145/154**)。
+
+## [Phase 1286] #165 tabular-data 11/11 (38/38) + dom/documents 32/32 恢复 + media-elements 33/40
+- `src/html/tree_builder.cp`, `src/eval/wpt_native_runner.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `processInTable` 纯空白不 foster-parent、`adjustSvgTagName`、`CookieJar` 挂载、`cs_buf` `[512]u8`、`this.textTracks`。
+- `test/stats.md`: 晋升 `/html/semantics/tabular-data/` (#165) 至 §0.1，更新 `/html/syntax/parsing/` (**5/12, 62/2,517**)、`/html/semantics/embedded-content/media-elements/` (**33/40, 150/154**)。
