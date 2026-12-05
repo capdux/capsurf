@@ -4930,6 +4930,22 @@ function installHtmlClasses(global) {
     get: function () { return this._mode === "disabled" ? null : this._activeCuesList; },
     configurable: true,
   });
+  function syncActiveCues(track) {
+    if (!track || !track._activeCuesArr) return;
+    track._activeCuesArr.length = 0;
+    if (track._mode === "disabled") return;
+    const mediaEl = track._mediaEl || (track._trackEl && track._trackEl.parentNode);
+    const mst = mediaEl ? getMediaState(mediaEl) : null;
+    if (!mst || !mst._hasPlayed) return;
+    const curT = typeof mst.currentTime === "number" ? mst.currentTime : 0;
+    for (let i = 0; i < track._cuesArr.length; i++) {
+      const c = track._cuesArr[i];
+      if (c && c.startTime <= curT && curT < c.endTime) {
+        track._activeCuesArr.push(c);
+      }
+    }
+  }
+
   TextTrack.prototype.addCue = function (cue) {
     if (!cue || typeof cue !== "object") throw new TypeError("Failed to execute 'addCue' on 'TextTrack': parameter 1 is not of type 'TextTrackCue'.");
     if (cue.track && cue.track !== this) {
@@ -4938,6 +4954,7 @@ function installHtmlClasses(global) {
     if (this._cuesArr.indexOf(cue) === -1) {
       this._cuesArr.push(cue);
       cue._track = this;
+      syncActiveCues(this);
     }
   };
   TextTrack.prototype.removeCue = function (cue) {
@@ -4945,6 +4962,7 @@ function installHtmlClasses(global) {
     if (idx === -1) throw new DOMException("The cue was not found in the track.", "NotFoundError");
     this._cuesArr.splice(idx, 1);
     cue._track = null;
+    syncActiveCues(this);
   };
   if (typeof EventTarget === "function") {
     const _ttProtoOld = TextTrack.prototype;
@@ -5336,12 +5354,9 @@ function installHtmlClasses(global) {
       if (resolved) {
         Promise.resolve().then(function () {
           if (st._loadSeq !== seq) return;
-          const nativeFetch = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
-          if (typeof nativeFetch !== "function") return;
-          const hasCross = el.hasAttribute && el.hasAttribute("crossorigin");
-          nativeFetch(resolved, hasCross ? undefined : { mode: "no-cors" }).then(function (res) {
+          const finishMediaLoad = function (ok) {
             if (st._loadSeq !== seq) return;
-            const ok = res && (res.ok || res.type === "opaque");
+            if (ok) st.readyState = 4;
             const evName = ok ? "loadeddata" : "error";
             try {
               const ev = new Event(evName, { bubbles: false, cancelable: false });
@@ -5352,14 +5367,17 @@ function installHtmlClasses(global) {
             } else if (!ok && typeof el.onerror === "function") {
               try { el.onerror(new Event("error", { bubbles: false, cancelable: false })); } catch (_e) {}
             }
+          };
+          const nativeFetch = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
+          if (typeof nativeFetch !== "function") {
+            finishMediaLoad(true);
+            return;
+          }
+          const hasCross = el.hasAttribute && el.hasAttribute("crossorigin");
+          nativeFetch(resolved, hasCross ? undefined : { mode: "no-cors" }).then(function (res) {
+            finishMediaLoad(Boolean(res && (res.ok || res.type === "opaque")));
           }, function () {
-            if (st._loadSeq !== seq) return;
-            try {
-              if (typeof el.dispatchEvent === "function") el.dispatchEvent(new Event("error", { bubbles: false, cancelable: false }));
-            } catch (_e) {}
-            if (typeof el.onerror === "function") {
-              try { el.onerror(new Event("error", { bubbles: false, cancelable: false })); } catch (_e) {}
-            }
+            finishMediaLoad(false);
           });
         });
       }
@@ -5417,13 +5435,25 @@ function installHtmlClasses(global) {
         this.dispatchEvent(new Event("play"));
       } catch (_) {}
     }
+    const mediaSelf = this;
     return new Promise(function (resolve, reject) {
       st._pendingPlayReject = reject;
       queueMicrotask(function () {
         if (st._pendingPlayReject === reject) {
           st._pendingPlayReject = null;
-          if (!st.paused) resolve();
-          else reject(new DOMException("The play() request was interrupted by a call to pause().", "AbortError"));
+          if (!st.paused) {
+            st._hasPlayed = true;
+            const tracks2 = mediaSelf.textTracks;
+            if (tracks2 && typeof tracks2.length === "number") {
+              for (let ti2 = 0; ti2 < tracks2.length; ti2++) {
+                syncActiveCues(tracks2[ti2]);
+              }
+            }
+            try { mediaSelf.dispatchEvent(new Event("playing")); } catch (_pe) {}
+            resolve();
+          } else {
+            reject(new DOMException("The play() request was interrupted by a call to pause().", "AbortError"));
+          }
         }
       });
     });
@@ -5526,6 +5556,7 @@ function installHtmlClasses(global) {
       language: language !== undefined ? String(language) : "",
     });
     if (!this._manualTextTracks) this._manualTextTracks = [];
+    tr._mediaEl = this;
     this._manualTextTracks.push(tr);
     return tr;
   };

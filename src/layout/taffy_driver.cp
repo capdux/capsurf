@@ -21,6 +21,8 @@ import {
     NULL_BOX_ID,
     buildBoxTree,
 } from "./box_builder.cp";
+import { normalizeBlockInInlineTree } from "./box_retained.cp";
+import { PassDiagnostics, roundLayoutToCssSubpixels } from "./taffy_pass.cp";
 import {
     measureInlineText,
     resolveReplacedIntrinsicSize,
@@ -3180,6 +3182,7 @@ pub fn computeMoliLayoutWithGridTracks(
     // Step 1: Build normalized BoxTree.
     let box_tree = buildBoxTree(allocator, doc, styles)?;
     defer box_tree.deinit();
+    * = normalizeBlockInInlineTree(allocator, &box_tree)?;
 
     let layout_tree = MoliLayoutTree.init(allocator, eff_vw, eff_vh)?;
     errdefer layout_tree.deinit();
@@ -3260,6 +3263,8 @@ pub fn computeMoliLayoutWithGridTracks(
 
     // Step 5: Refresh overflow/scroll metrics and populate telemetry stats.
     td_refreshAllScrollMetrics(&ctx, &layout_tree);
+    let _round_diag = PassDiagnostics{};
+    roundLayoutToCssSubpixels(&layout_tree, &_round_diag);
     layout_tree.stats.total_boxes = layout_tree.boxCount();
     layout_tree.stats.taffy_nodes = ctx.stats.taffy_nodes;
     layout_tree.stats.inline_runs = ctx.stats.inline_runs;

@@ -6216,3 +6216,7 @@
 ## [Phase 1287] media-elements 39/40 (+6) + css/CSS2/normal-flow 15/16 (+2) + html/syntax/parsing 68/2,517
 - `src/js/dom_binding.cp`, `src/layout/{moli_adapter,style_bridge,layout_world}.cp`, `src/js/shim/{parser,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `js_element_get_tag_name` 保留非 HTML 驼峰、`parser.js` `childNodes`、`HTMLTrackElement` WebVTT 解析、百分比 `padding`、`normalizeBlockInInlineTree`。
 - `test/stats.md`: 更新 `media-elements/` (**39/40, 152/154**)、`normal-flow/` (**15/16, 25/26**)、`parsing/` (**5/12, 68/2,517**)。
+
+## [Phase 1288] #166 media-elements 40/40 (154/154) + #167-#173 CSS 子目录 91 文件 + align-content 10/10
+- `src/layout/taffy_driver.cp`, `src/html/tree_builder.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `roundLayoutToCssSubpixels`、`normalizeBlockInInlineTree`、`adjustSvgTagName` 大小写不敏感、`TextTrack.activeCues` 与 `playing`/`loadeddata`。
+- `test/stats.md`: 晋升 `media-elements` (#166) 及 7 项 CSS 子目录 (#167–#173) 至 §0.1，更新 `normal-flow/` (**13/16, 23/26**)。

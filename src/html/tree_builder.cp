@@ -605,43 +605,43 @@ pub struct TreeBuilder {
     }
 
     static fn adjustSvgTagName(name: []const u8): []const u8 {
-        if (std.mem.eql(u8, name, "altglyph")) return "altGlyph";
-        if (std.mem.eql(u8, name, "altglyphdef")) return "altGlyphDef";
-        if (std.mem.eql(u8, name, "altglyphitem")) return "altGlyphItem";
-        if (std.mem.eql(u8, name, "animatecolor")) return "animateColor";
-        if (std.mem.eql(u8, name, "animatemotion")) return "animateMotion";
-        if (std.mem.eql(u8, name, "animatetransform")) return "animateTransform";
-        if (std.mem.eql(u8, name, "clippath")) return "clipPath";
-        if (std.mem.eql(u8, name, "feblend")) return "feBlend";
-        if (std.mem.eql(u8, name, "fecolormatrix")) return "feColorMatrix";
-        if (std.mem.eql(u8, name, "fecomponenttransfer")) return "feComponentTransfer";
-        if (std.mem.eql(u8, name, "fecomposite")) return "feComposite";
-        if (std.mem.eql(u8, name, "feconvolvematrix")) return "feConvolveMatrix";
-        if (std.mem.eql(u8, name, "fediffuselighting")) return "feDiffuseLighting";
-        if (std.mem.eql(u8, name, "fedisplacementmap")) return "feDisplacementMap";
-        if (std.mem.eql(u8, name, "fedistantlight")) return "feDistantLight";
-        if (std.mem.eql(u8, name, "fedropshadow")) return "feDropShadow";
-        if (std.mem.eql(u8, name, "feflood")) return "feFlood";
-        if (std.mem.eql(u8, name, "fefunca")) return "feFuncA";
-        if (std.mem.eql(u8, name, "fefuncb")) return "feFuncB";
-        if (std.mem.eql(u8, name, "fefuncg")) return "feFuncG";
-        if (std.mem.eql(u8, name, "fefuncr")) return "feFuncR";
-        if (std.mem.eql(u8, name, "fegaussianblur")) return "feGaussianBlur";
-        if (std.mem.eql(u8, name, "feimage")) return "feImage";
-        if (std.mem.eql(u8, name, "femerge")) return "feMerge";
-        if (std.mem.eql(u8, name, "femergenode")) return "feMergeNode";
-        if (std.mem.eql(u8, name, "femorphology")) return "feMorphology";
-        if (std.mem.eql(u8, name, "feoffset")) return "feOffset";
-        if (std.mem.eql(u8, name, "fepointlight")) return "fePointLight";
-        if (std.mem.eql(u8, name, "fespecularlighting")) return "feSpecularLighting";
-        if (std.mem.eql(u8, name, "fespotlight")) return "feSpotLight";
-        if (std.mem.eql(u8, name, "fetile")) return "feTile";
-        if (std.mem.eql(u8, name, "feturbulence")) return "feTurbulence";
-        if (std.mem.eql(u8, name, "foreignobject")) return "foreignObject";
-        if (std.mem.eql(u8, name, "glyphref")) return "glyphRef";
-        if (std.mem.eql(u8, name, "lineargradient")) return "linearGradient";
-        if (std.mem.eql(u8, name, "radialgradient")) return "radialGradient";
-        if (std.mem.eql(u8, name, "textpath")) return "textPath";
+        if (std.ascii.eqlIgnoreCase(name, "altglyph")) return "altGlyph";
+        if (std.ascii.eqlIgnoreCase(name, "altglyphdef")) return "altGlyphDef";
+        if (std.ascii.eqlIgnoreCase(name, "altglyphitem")) return "altGlyphItem";
+        if (std.ascii.eqlIgnoreCase(name, "animatecolor")) return "animateColor";
+        if (std.ascii.eqlIgnoreCase(name, "animatemotion")) return "animateMotion";
+        if (std.ascii.eqlIgnoreCase(name, "animatetransform")) return "animateTransform";
+        if (std.ascii.eqlIgnoreCase(name, "clippath")) return "clipPath";
+        if (std.ascii.eqlIgnoreCase(name, "feblend")) return "feBlend";
+        if (std.ascii.eqlIgnoreCase(name, "fecolormatrix")) return "feColorMatrix";
+        if (std.ascii.eqlIgnoreCase(name, "fecomponenttransfer")) return "feComponentTransfer";
+        if (std.ascii.eqlIgnoreCase(name, "fecomposite")) return "feComposite";
+        if (std.ascii.eqlIgnoreCase(name, "feconvolvematrix")) return "feConvolveMatrix";
+        if (std.ascii.eqlIgnoreCase(name, "fediffuselighting")) return "feDiffuseLighting";
+        if (std.ascii.eqlIgnoreCase(name, "fedisplacementmap")) return "feDisplacementMap";
+        if (std.ascii.eqlIgnoreCase(name, "fedistantlight")) return "feDistantLight";
+        if (std.ascii.eqlIgnoreCase(name, "fedropshadow")) return "feDropShadow";
+        if (std.ascii.eqlIgnoreCase(name, "feflood")) return "feFlood";
+        if (std.ascii.eqlIgnoreCase(name, "fefunca")) return "feFuncA";
+        if (std.ascii.eqlIgnoreCase(name, "fefuncb")) return "feFuncB";
+        if (std.ascii.eqlIgnoreCase(name, "fefuncg")) return "feFuncG";
+        if (std.ascii.eqlIgnoreCase(name, "fefuncr")) return "feFuncR";
+        if (std.ascii.eqlIgnoreCase(name, "fegaussianblur")) return "feGaussianBlur";
+        if (std.ascii.eqlIgnoreCase(name, "feimage")) return "feImage";
+        if (std.ascii.eqlIgnoreCase(name, "femerge")) return "feMerge";
+        if (std.ascii.eqlIgnoreCase(name, "femergenode")) return "feMergeNode";
+        if (std.ascii.eqlIgnoreCase(name, "femorphology")) return "feMorphology";
+        if (std.ascii.eqlIgnoreCase(name, "feoffset")) return "feOffset";
+        if (std.ascii.eqlIgnoreCase(name, "fepointlight")) return "fePointLight";
+        if (std.ascii.eqlIgnoreCase(name, "fespecularlighting")) return "feSpecularLighting";
+        if (std.ascii.eqlIgnoreCase(name, "fespotlight")) return "feSpotLight";
+        if (std.ascii.eqlIgnoreCase(name, "fetile")) return "feTile";
+        if (std.ascii.eqlIgnoreCase(name, "feturbulence")) return "feTurbulence";
+        if (std.ascii.eqlIgnoreCase(name, "foreignobject")) return "foreignObject";
+        if (std.ascii.eqlIgnoreCase(name, "glyphref")) return "glyphRef";
+        if (std.ascii.eqlIgnoreCase(name, "lineargradient")) return "linearGradient";
+        if (std.ascii.eqlIgnoreCase(name, "radialgradient")) return "radialGradient";
+        if (std.ascii.eqlIgnoreCase(name, "textpath")) return "textPath";
         return name;
     }
 
@@ -651,15 +651,15 @@ pub struct TreeBuilder {
             idx -= 1;
             const el = _.open_elements[idx];
             const tn = _.doc.getTagName(el);
-            if (std.mem.eql(u8, tn, "svg")) return true;
-            if (std.mem.eql(u8, tn, "foreignobject") || std.mem.eql(u8, tn, "foreignObject") || std.mem.eql(u8, tn, "desc") || std.mem.eql(u8, tn, "title")) return false;
+            if (std.ascii.eqlIgnoreCase(tn, "svg")) return true;
+            if (std.ascii.eqlIgnoreCase(tn, "foreignobject") || std.ascii.eqlIgnoreCase(tn, "desc") || std.ascii.eqlIgnoreCase(tn, "title")) return false;
         }
         return false;
     }
 
     fn insertElement(*_, tag_tok: *const TagToken): NodeId {
         const in_svg_ctx = _.isInSvgContext();
-        const is_svg = std.mem.eql(u8, tag_tok.name, "svg") || in_svg_ctx;
+        const is_svg = std.ascii.eqlIgnoreCase(tag_tok.name, "svg") || in_svg_ctx;
         const elem_name = if (in_svg_ctx) TreeBuilder.adjustSvgTagName(tag_tok.name) else tag_tok.name;
         const nid = _.doc.createElement(elem_name) catch NULL_NODE;
         if (nid == NULL_NODE) return NULL_NODE;
