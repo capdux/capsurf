@@ -6236,3 +6236,7 @@
 ## [Phase 1292] #177 css-contain 69/69 (78/78) + css-fonts 114/121
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `font-size-adjust`/`font-synthesis*`/`font-variant-*`/`math-depth`/`math-style` 继承与初值、`font-stretch` -> `font-width` 映射、`oblique` 角度范围与 `font-family` 校验、`<font size>` 绕行。
 - `test/stats.md`: 晋升 `/css/css-contain/` (#177) 至 §0.1，更新 `/css/css-fonts/` (**114/121**)。
+
+## [Phase 1293] #178 css-counter-styles 11/11 (154/154) + cssom 114/121 (+4)
+- `src/eval/wpt_native_runner.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `/resources/WebIDLParser.js` -> `webidl2.js`、reftest `[id]` 全局挂载、`data:text/css`、`constructRule` `@namespace` `nsOpts`、`CSSStyleSheet` 默认 `baseURL` 与 `ShadowRoot.adoptedStyleSheets` 同步。
+- `test/stats.md`: 晋升 `/css/css-counter-styles/` (#178) 至 §0.1，更新 `/css/cssom/` (**114/121**)。

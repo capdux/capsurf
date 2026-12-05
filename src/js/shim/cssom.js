@@ -13149,10 +13149,27 @@
     }
   }
 
-  function validateSelectorOrThrow(sel) {
+  function buildSheetNsOpts(sheet) {
+    const nsOpts = { hasDefaultNs: false, declaredPrefixes: new Set() };
+    const rules = sheet && sheet._rules;
+    if (rules) {
+      for (let ri = 0; ri < rules.length; ri++) {
+        const r = rules[ri];
+        if (r && (r._type === 10 || r.type === 10)) {
+          if (!r.prefix) nsOpts.hasDefaultNs = true;
+          else nsOpts.declaredPrefixes.add(r.prefix);
+        }
+      }
+    }
+    return nsOpts;
+  }
+
+  function validateSelectorOrThrow(sel, sheet) {
     if (typeof sel !== "string") sel = String(sel);
     if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeSelector === "function") {
-      const canon = globalThis.__capsurf_canonicalizeSelector(sel, false);
+      const canon = sheet
+        ? globalThis.__capsurf_canonicalizeSelector(sel, false, false, buildSheetNsOpts(sheet))
+        : globalThis.__capsurf_canonicalizeSelector(sel, false);
       if (canon === null) {
         throw new DOMException("The provided selector is invalid.", "SyntaxError");
       }
@@ -13278,7 +13295,9 @@
       const isNestedRule = !!(parentRule && parentRule.type === 1);
       let canonSel = sel;
       if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeSelector === "function") {
-        const cRes = globalThis.__capsurf_canonicalizeSelector(sel, isNestedRule);
+        const cRes = parentSheet
+          ? globalThis.__capsurf_canonicalizeSelector(sel, isNestedRule, false, buildSheetNsOpts(parentSheet))
+          : globalThis.__capsurf_canonicalizeSelector(sel, isNestedRule);
         if (cRes === null) return null;
         canonSel = cRes;
       }
@@ -14120,6 +14139,11 @@
         }
       }
       actualOwner = null;
+      if (!initBaseURL) {
+        initBaseURL = (typeof document !== "undefined" && document && (document.baseURI || document.URL))
+          || (typeof location !== "undefined" && location && location.href)
+          || null;
+      }
     }
     if (actualOwner && actualOwner.nodeType === 1) {
       if (typeof actualOwner.getAttribute === "function") {
@@ -14438,7 +14462,20 @@
           return out;
         };
         const parts = [];
-        const sheets = dedupLastOccurrence(targetDoc ? getAdoptedStyleSheets(targetDoc) : []);
+        const docSheets = targetDoc ? getAdoptedStyleSheets(targetDoc) : [];
+        const allAdopted = docSheets.slice();
+        if (targetDoc) {
+          const srSet = _docShadowRootsMap.get(targetDoc);
+          if (srSet) {
+            srSet.forEach((sr) => {
+              if (sr && sr.host && sr.host.isConnected !== false) {
+                const srSheets = getAdoptedStyleSheets(sr);
+                for (let si = 0; si < srSheets.length; si++) allAdopted.push(srSheets[si]);
+              }
+            });
+          }
+        }
+        const sheets = dedupLastOccurrence(allAdopted);
         for (let i = 0; i < sheets.length; i++) {
           const s = sheets[i];
           if (s && !s.disabled && s._cascadeCssText) {

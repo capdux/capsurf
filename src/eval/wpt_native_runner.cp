@@ -2115,21 +2115,40 @@ fn wptCollectCssFromDocFiltered(
                         }
                     }
                     const is_disabled = doc.getAttribute(nid, "disabled") != null;
-                    if (has_stylesheet && !has_alternate && !is_disabled) {
+                    const is_alt_enabled = has_alternate && (doc.getAttribute(nid, "data-capsurf-alt-enabled") != null);
+                    if (has_stylesheet && (!has_alternate || is_alt_enabled) && !is_disabled) {
                         if (href_attr := doc.getAttribute(nid, "href")) {
                             const href_trimmed = std.mem.trim(u8, href_attr, " \t\r\n");
                             if (href_trimmed.len > 0) {
-                                const rel_css = wptResolveRelPath(allocator, rel_path, href_trimmed) catch null;
-                                if (rc := rel_css) {
-                                    defer allocator.free(rc);
-                                    const full_css_path = wptJoinPath(allocator, wpt_root, rc) catch null;
-                                    if (fp := full_css_path) {
-                                        defer allocator.free(fp);
-                                        const css_bytes = wptReadFileAlloc(allocator, fp) catch null;
-                                        if (cb := css_bytes) {
-                                            defer allocator.free(cb);
-                                            out_css.appendSlice(allocator, cb)?;
-                                            out_css.append(allocator, '\n')?;
+                                if (std.ascii.startsWithIgnoreCase(href_trimmed, "data:text/css,")) {
+                                    const raw_css = href_trimmed["data:text/css,".len..];
+                                    let di: usize = 0;
+                                    while (di < raw_css.len) : (di += 1) {
+                                        if (raw_css[di] == '%' && di + 2 < raw_css.len) {
+                                            const hi = std.fmt.charToDigit(raw_css[di + 1], 16) catch null;
+                                            const lo = std.fmt.charToDigit(raw_css[di + 2], 16) catch null;
+                                            if (hi != null && lo != null) {
+                                                out_css.append(allocator, (hi.? << 4) | lo.?)?;
+                                                di += 2;
+                                                continue;
+                                            }
+                                        }
+                                        out_css.append(allocator, raw_css[di])?;
+                                    }
+                                    out_css.append(allocator, '\n')?;
+                                } else {
+                                    const rel_css = wptResolveRelPath(allocator, rel_path, href_trimmed) catch null;
+                                    if (rc := rel_css) {
+                                        defer allocator.free(rc);
+                                        const full_css_path = wptJoinPath(allocator, wpt_root, rc) catch null;
+                                        if (fp := full_css_path) {
+                                            defer allocator.free(fp);
+                                            const css_bytes = wptReadFileAlloc(allocator, fp) catch null;
+                                            if (cb := css_bytes) {
+                                                defer allocator.free(cb);
+                                                out_css.appendSlice(allocator, cb)?;
+                                                out_css.append(allocator, '\n')?;
+                                            }
                                         }
                                     }
                                 }
@@ -2215,6 +2234,25 @@ fn wptExecuteReftestScripts(
         base_buf.appendSlice(allocator, trimmed_name)?;
         const base_js_val = JS_NewStringLen(ctx.raw_ctx, base_buf.items.ptr, base_buf.items.len);
         * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurfWptBaseUrl", base_js_val);
+    }
+
+    const reftest_id_globals_js =
+        "(function(root) {\n" ++
+        "  if (typeof document !== 'undefined' && document.querySelectorAll) {\n" ++
+        "    var els = document.querySelectorAll('[id]');\n" ++
+        "    for (var i = 0; i < els.length; i++) {\n" ++
+        "      var el = els[i];\n" ++
+        "      var id = el.id || (el.getAttribute && el.getAttribute('id'));\n" ++
+        "      if (id && !(id in root)) root[id] = el;\n" ++
+        "    }\n" ++
+        "  }\n" ++
+        "})(typeof globalThis !== 'undefined' ? globalThis : this);\n";
+    const reftest_id_val = ctx.evalWithFilename(reftest_id_globals_js, "<wpt-reftest-id-globals>");
+    if (jsIsException(reftest_id_val)) {
+        const exc = ctx.getException();
+        ctx.freeValue(exc);
+    } else {
+        ctx.freeValue(reftest_id_val);
     }
 
     let script_buf = std.ArrayListUnmanaged(u8).empty;
@@ -2633,6 +2671,9 @@ fn wptIsBuiltinHarnessSrc(src_raw: []const u8): bool {
 
 fn wptResolveScriptPath(allocator: std.mem.Allocator, wpt_root: []const u8, rel_test: []const u8, src_attr: []const u8): ([]u8)! {
     const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
+    if (std.mem.eql(u8, src_trimmed, "/resources/WebIDLParser.js")) {
+        return wptJoinPath(allocator, wpt_root, "resources/webidl2/lib/webidl2.js");
+    }
     const rel_resolved = wptResolveRelPath(allocator, rel_test, src_trimmed)?;
     defer allocator.free(rel_resolved);
     return wptJoinPath(allocator, wpt_root, rel_resolved);
@@ -3176,7 +3217,26 @@ pub struct WptNativeRunner {
         wptCollectScriptNodes(&doc, allocator, &script_nodes)?;
         const is_crash_without_harness = wptIsCrashTestPath(name) && !wptHasTestharnessScript(&doc, script_nodes.items);
 
-        let script_buf = std.ArrayListUnmanaged(u8).empty;
+        const reftest_id_globals_js =
+        "(function(root) {\n" ++
+        "  if (typeof document !== 'undefined' && document.querySelectorAll) {\n" ++
+        "    var els = document.querySelectorAll('[id]');\n" ++
+        "    for (var i = 0; i < els.length; i++) {\n" ++
+        "      var el = els[i];\n" ++
+        "      var id = el.id || (el.getAttribute && el.getAttribute('id'));\n" ++
+        "      if (id && !(id in root)) root[id] = el;\n" ++
+        "    }\n" ++
+        "  }\n" ++
+        "})(typeof globalThis !== 'undefined' ? globalThis : this);\n";
+    const reftest_id_val = ctx.evalWithFilename(reftest_id_globals_js, "<wpt-reftest-id-globals>");
+    if (jsIsException(reftest_id_val)) {
+        const exc = ctx.getException();
+        ctx.freeValue(exc);
+    } else {
+        ctx.freeValue(reftest_id_val);
+    }
+
+    let script_buf = std.ArrayListUnmanaged(u8).empty;
         defer script_buf.deinit(allocator);
 
         let idx: usize = 0;

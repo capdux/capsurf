@@ -186,6 +186,7 @@
 | `/css/css-color/parsing/color-invalid*` | **12/12 (811/811)** | Phase 1289 |
 | `/css/CSS2/normal-flow/` | **16/16 (26/26)** | Phase 1290 (`display: flow-root` BFC 建立，全绿) |
 | `/css/css-contain/` | **69/69 (78/78)** | Phase 1292 (全绿) |
+| `/css/css-counter-styles/` | **11/11 (154/154)** | Phase 1293 (`WebIDLParser.js` -> `webidl2.js` 映射，全绿) |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -194,8 +195,7 @@
 | `/css/css-break/` (非 print) | **140/146 (109/115, 95.9%)** | 仅剩 6 项 Multi-column 分片 |
 | `/css/css-fonts/` (121 全量) | **114/121** | Phase 1292 修复 `inheritance` (39/39)、`font-computed` (315/315)、`font-stretch-alias` (1/1)、`math-style-001` (1/1)、`test_font_family_parsing` (1,742/2,232) |
 | `/css/css-variables/` (224 全量) | **206/224 (588/698+, 92.0%)** | `var()` fallback / shorthand 剩余 18 项 |
-| `/css/cssom/` (121 非超时) | **110/121 (937/960, 90.9%)** | IB-split / `same-origin` / `replaceData` 等 11 项 |
-| `/css/css-counter-styles/` (11 全量) | **10/11 (117/118, 90.9%)** | 仅余 `idlharness.html` (`WebIDL2 is not defined`) |
+| `/css/cssom/` (121 非超时) | **114/121** | Phase 1293 修复 `constructRule` `@namespace` `nsOpts` 与 reftest `[id]` 全局挂载（`selectorText-namespace` 5/5、`ruleTypeAndOrder` 7/7、`restyle-001` 1/1、`style-attr-clone` 1/1 通过）；余 7 项 |
 | `/css/css-flexbox/` (261 全量) | **233/261 (556/666, 89.3%)** | 浮点舍入 / 剩余布局项 |
 | `/css/filter-effects/` (164 全量) | **148/164 (502/518, 90.2%)** | Phase 1146 修复 `filter` `calc()`/`sign()`（`filter-sign-function` 3/3、`filter-computed` 83/83）；余 `backdrop-filter` 合成(9) / `filter` reftest(6) / `WebIDL2`(1) |
 | `/css/css-ui/` (47 非超时含 query) | **44/47 (754/772, 93.6%)** | Phase 1291 验证 `caret-color-computed` 与 `interactivity-computed` 通过（**+1/+6**）；仅余 3 项 WPT 上游拼写/旧测试 (`cursor-computed`, `outline-color-computed`, `canonical-order-outline-sub-properties-001`) |
