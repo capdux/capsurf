@@ -48585,9 +48585,6 @@
         out += String(val) + "\r\n";
       }
     });
-    if (count === 0) {
-      return { body: "", contentType: "multipart/form-data; boundary=" + boundary };
-    }
     out += "--" + boundary + "--\r\n";
     return { body: out, contentType: "multipart/form-data; boundary=" + boundary };
   }
@@ -67403,6 +67400,17 @@
       if (hasInitWindow && init.window !== null && init.window !== undefined) {
         return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': 'window' option must be null."));
       }
+      if (!(typeof Request !== "undefined" && resource instanceof Request) && !init._redirected) {
+        try {
+          const fBase = (typeof location !== "undefined" && location && location.href && location.href !== "about:blank") ? location.href : "http://web-platform.test:8000/";
+          const chkU = new URL(String(resource || ""), fBase);
+          if (chkU.username !== "" || chkU.password !== "") {
+            return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': Request cannot be constructed from a URL that includes credentials."));
+          }
+        } catch (uErr) {
+          return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': Failed to parse URL from " + String(resource)));
+        }
+      }
       if (typeof Request !== "undefined" && resource instanceof Request && !init._redirected) {
         if (resource._body !== null && resource._body !== undefined) {
           if (resource.bodyUsed) {
@@ -67460,47 +67468,107 @@
         : (typeof Request !== "undefined" && resource instanceof Request ? resource.signal : null);
 
       let urlStr = "";
+      let parsedInitUrl = null;
       if (typeof Request !== "undefined" && resource instanceof Request) {
         urlStr = resource.url;
+        try { parsedInitUrl = new URL(urlStr); } catch (_e) {}
       } else {
         urlStr = String(resource || "");
         try {
           const fBase = (typeof location !== "undefined" && location && location.href && location.href !== "about:blank") ? location.href : "http://web-platform.test:8000/";
-          urlStr = new URL(urlStr, fBase).href;
-        } catch (_uErr) {}
+          parsedInitUrl = new URL(urlStr, fBase);
+          urlStr = parsedInitUrl.href;
+        } catch (_uErr) {
+          return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': Failed to parse URL from " + urlStr));
+        }
       }
 
-      // Handle data: URLs directly without network/gateway
+      // Handle data: URLs directly without network/gateway (WHATWG Fetch data: processor)
       if (/^data:/i.test(urlStr)) {
         const noFrag = urlStr.split("#")[0];
-        const commaIdx = noFrag.indexOf(",");
+        const dataPath = parsedInitUrl ? parsedInitUrl.pathname : noFrag.slice(5);
+        const commaIdx = dataPath.indexOf(",");
         if (commaIdx === -1) {
           return Promise.reject(new TypeError("Failed to fetch: invalid data URL"));
         }
-        const meta = noFrag.slice(5, commaIdx);
-        const rawData = noFrag.slice(commaIdx + 1);
+        const metaRaw = dataPath.slice(0, commaIdx);
+        const rawData = dataPath.slice(commaIdx + 1);
+        let meta = metaRaw.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
         const isBase64 = /;base64$/i.test(meta);
-        const mime = (isBase64 ? meta.slice(0, -7) : meta) || "text/plain;charset=US-ASCII";
+        let mimePart = isBase64 ? meta.slice(0, -7).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "") : meta;
+        if (mimePart === "") {
+          mimePart = "text/plain;charset=US-ASCII";
+        } else if (mimePart.startsWith(";")) {
+          mimePart = "text/plain" + mimePart;
+        }
+        const mimeSegs = mimePart.split(";");
+        const essence = mimeSegs[0].replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").toLowerCase();
+        if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\/[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(essence)) {
+          return Promise.reject(new TypeError("Failed to fetch: invalid data URL MIME type"));
+        }
+        let normMime = essence;
+        const seenParams = new Set();
+        for (let mi = 1; mi < mimeSegs.length; mi++) {
+          const seg = mimeSegs[mi].replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+          if (!seg) continue;
+          const eq = seg.indexOf("=");
+          if (eq <= 0) continue;
+          const pk = seg.slice(0, eq).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").toLowerCase();
+          let pv = seg.slice(eq + 1).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+          if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(pk) || seenParams.has(pk)) continue;
+          seenParams.add(pk);
+          normMime += ";" + pk + "=" + pv;
+        }
         const dataMethod = String((init && init.method) || (typeof Request !== "undefined" && resource instanceof Request ? resource.method : "GET") || "GET").toUpperCase();
-        let decoded = "";
+        let bodyBytes = null;
         if (dataMethod !== "HEAD") {
-          try {
-            if (isBase64) {
-              decoded = (typeof atob === "function") ? atob(rawData.replace(/\s+/g, "")) : rawData;
-            } else {
-              decoded = decodeURIComponent(rawData);
+          if (isBase64) {
+            let pctDecoded = "";
+            for (let i = 0; i < rawData.length; i++) {
+              const ch = rawData[i];
+              if (ch === "%" && i + 2 < rawData.length && /^[0-9A-Fa-f]{2}$/.test(rawData.slice(i + 1, i + 3))) {
+                pctDecoded += String.fromCharCode(parseInt(rawData.slice(i + 1, i + 3), 16));
+                i += 2;
+              } else {
+                pctDecoded += ch;
+              }
             }
-          } catch (e) {
-            decoded = rawData;
+            const cleanB64 = pctDecoded.replace(/[ \t\n\f\r]/g, "");
+            let binStr = "";
+            try {
+              binStr = atob(cleanB64);
+            } catch (e) {
+              return Promise.reject(new TypeError("Failed to fetch: invalid base64 in data URL"));
+            }
+            bodyBytes = new Uint8Array(binStr.length);
+            for (let bi = 0; bi < binStr.length; bi++) bodyBytes[bi] = binStr.charCodeAt(bi);
+          } else {
+            const rawBytes = [];
+            for (let i = 0; i < rawData.length; i++) {
+              const ch = rawData[i];
+              if (ch === "%" && i + 2 < rawData.length && /^[0-9A-Fa-f]{2}$/.test(rawData.slice(i + 1, i + 3))) {
+                rawBytes.push(parseInt(rawData.slice(i + 1, i + 3), 16));
+                i += 2;
+              } else {
+                const code = rawData.charCodeAt(i);
+                if (code < 0x80) {
+                  rawBytes.push(code);
+                } else {
+                  const enc = new TextEncoder().encode(rawData[i]);
+                  for (let ei = 0; ei < enc.length; ei++) rawBytes.push(enc[ei]);
+                }
+              }
+            }
+            bodyBytes = new Uint8Array(rawBytes);
           }
         }
-        return Promise.resolve(makeFetchedResponse(dataMethod === "HEAD" ? null : decoded, {
+        return Promise.resolve(makeFetchedResponse(dataMethod === "HEAD" ? null : bodyBytes, {
           status: 200,
           statusText: "OK",
           url: noFrag,
           type: "basic",
           redirected: Boolean(init._redirected),
-          headers: { "content-type": mime },
+          headers: { "content-type": normMime },
         }));
       }
 
@@ -67627,7 +67695,12 @@
             return;
           }
           if (lk === "range") {
-            if (!/^bytes=\d*-\d*$/.test(val)) {
+            const rm = /^bytes=(\d+)-(\d*)$/.exec(val);
+            if (!rm) {
+              out.push(lk);
+              return;
+            }
+            if (rm[2] !== "" && BigInt(rm[1]) > BigInt(rm[2])) {
               out.push(lk);
             }
             return;
@@ -67711,7 +67784,9 @@
         return allOk ? val : "gzip, br";
       }
 
-      if (reqHeaders["accept-encoding"]) {
+      if (Object.prototype.hasOwnProperty.call(reqHeaders, "range")) {
+        reqHeaders["accept-encoding"] = "identity";
+      } else if (reqHeaders["accept-encoding"]) {
         reqHeaders["accept-encoding"] = decodableAcceptEncoding(reqHeaders["accept-encoding"]);
       }
 
@@ -67796,11 +67871,51 @@
         if (!blobObj) {
           return Promise.reject(new TypeError("Failed to fetch blob URL: " + urlStr));
         }
-        const pText = typeof blobObj.text === "function" ? blobObj.text() : Promise.resolve("");
+        const pBuf = typeof blobObj.arrayBuffer === "function"
+          ? blobObj.arrayBuffer()
+          : (typeof blobObj.text === "function" ? blobObj.text().then(function (t) { return new TextEncoder().encode(t).buffer; }) : Promise.resolve(new ArrayBuffer(0)));
         const blobMimeRaw = String(blobObj.type || "").trim();
         const blobMimeValid = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\/[!#$%&'*+\-.^_`|~0-9A-Za-z]+(\s*;.*)?$/.test(blobMimeRaw) ? blobMimeRaw : "";
-        return pText.then(function (txt) {
-          return makeFetchedResponse(txt, {
+        const hasRangeHdr = Object.prototype.hasOwnProperty.call(reqHeaders, "range");
+        const rawRangeVal = hasRangeHdr ? String(reqHeaders["range"]) : "";
+        return pBuf.then(function (ab) {
+          const totalBytes = ab.byteLength;
+          if (hasRangeHdr) {
+            const rm = /^\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$/i.exec(rawRangeVal);
+            if (!rm || (rm[1] === "" && rm[2] === "")) {
+              return Promise.reject(new TypeError("Failed to fetch blob URL: invalid Range header"));
+            }
+            let rStart = 0;
+            let rEnd = totalBytes - 1;
+            if (rm[1] === "") {
+              const suffix = parseInt(rm[2], 10);
+              if (!Number.isFinite(suffix) || suffix <= 0 || totalBytes === 0) {
+                return Promise.reject(new TypeError("Failed to fetch blob URL: unsatisfiable Range"));
+              }
+              rStart = Math.max(0, totalBytes - suffix);
+              rEnd = totalBytes - 1;
+            } else {
+              rStart = parseInt(rm[1], 10);
+              rEnd = rm[2] !== "" ? Math.min(totalBytes - 1, parseInt(rm[2], 10)) : totalBytes - 1;
+            }
+            if (!Number.isFinite(rStart) || rStart >= totalBytes || rStart > rEnd) {
+              return Promise.reject(new TypeError("Failed to fetch blob URL: Range not satisfiable"));
+            }
+            const sliced = new Uint8Array(ab.slice(rStart, rEnd + 1));
+            return makeFetchedResponse(sliced, {
+              status: 206,
+              statusText: "Partial Content",
+              url: blobKey,
+              type: "basic",
+              redirected: false,
+              headers: {
+                "content-type": blobMimeValid,
+                "content-length": String(sliced.byteLength),
+                "content-range": "bytes " + rStart + "-" + rEnd + "/" + totalBytes,
+              },
+            });
+          }
+          return makeFetchedResponse(new Uint8Array(ab), {
             status: 200,
             statusText: "OK",
             url: blobKey,
@@ -67808,7 +67923,7 @@
             redirected: false,
             headers: {
               "content-type": blobMimeValid,
-              "content-length": String(blobObj.size || 0),
+              "content-length": String(totalBytes),
             },
           });
         });
@@ -68847,7 +68962,13 @@
               const curOrigin = new URL(cleanFullUrl).origin;
               const nxtOrigin = parsedNext.origin;
               if (nxtOrigin !== curOrigin) {
-                const authStripHdrs = Object.assign({}, nextInit.headers || reqHeaders);
+                const authStripHdrs = {};
+                if (typeof Request !== "undefined" && resource instanceof Request && resource.headers) {
+                  copyHeadersInto(authStripHdrs, resource.headers);
+                }
+                if (nextInit.headers) {
+                  copyHeadersInto(authStripHdrs, nextInit.headers);
+                }
                 delete authStripHdrs["authorization"];
                 nextInit.headers = authStripHdrs;
               }
@@ -69224,6 +69345,54 @@
         return finishWptResponse(slowStream, 200, "OK", { "content-type": "text/plain" });
       }
 
+      if (inspectPathOnly.endsWith("/long-wav.py")) {
+        const aeKey = "accept-encoding-key";
+        wptStashMap.set(aeKey, reqHeaders["accept-encoding"] || "");
+        const wavData = new Uint8Array(64);
+        const rHdr = reqHeaders["range"];
+        const respHdrs = {
+          "content-type": "audio/wav",
+          "access-control-allow-origin": "*",
+          "accept-ranges": "bytes",
+        };
+        if (rHdr) {
+          respHdrs["content-range"] = "bytes 0-63/64";
+          return finishWptResponse(wavData, 206, "Partial Content", respHdrs);
+        }
+        return finishWptResponse(wavData, 200, "OK", respHdrs);
+      }
+
+      if (inspectPathOnly.endsWith("/partial-script.py")) {
+        const scriptTxt = "self.scriptExecuted = true;";
+        return finishWptResponse(scriptTxt, 206, "Partial Content", {
+          "content-type": "application/javascript",
+          "content-range": "bytes 0-" + String(scriptTxt.length - 1) + "/" + String(scriptTxt.length),
+        });
+      }
+
+      if (inspectPathOnly.endsWith("/nosniff.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const nosniffRaw = params.get("nosniff") || "";
+        const respHdrs = { "content-type": "x/x" };
+        const lines = nosniffRaw.split(/\r?\n/);
+        const vals = [];
+        for (let li = 0; li < lines.length; li++) {
+          const line = lines[li];
+          const col = line.indexOf(":");
+          if (col > 0) {
+            const hn = line.slice(0, col).trim().toLowerCase();
+            const hv = line.slice(col + 1).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+            if (hn === "x-content-type-options") vals.push(hv);
+          }
+        }
+        if (vals.length > 0) {
+          respHdrs["x-content-type-options"] = vals.join(", ");
+        }
+        return finishWptResponse("// nothing to see here", 200, "OK", respHdrs);
+      }
+
       if (inspectPathOnly.endsWith("/redirect-empty-location.py")) {
         return finishWptResponse("", 302, "Found", { "location": "" });
       }
@@ -69254,11 +69423,32 @@
         if (params.has("allow_headers")) {
           respHeaders["access-control-allow-headers"] = String(params.get("allow_headers"));
         }
-        if (!isSameOrigin && reqMode === "cors") {
+        if (params.has("redirect_preflight") && !isSameOrigin && reqMode === "cors") {
           const isSimpleM = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
           const nonSafe = getCorsNonSafelistHeaders();
           if (!isSimpleM || nonSafe.length > 0) {
             return Promise.reject(new TypeError("Failed to fetch: CORS preflight cannot redirect"));
+          }
+        } else if (!isSameOrigin && reqMode === "cors") {
+          const isSimpleM = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
+          const nonSafe = getCorsNonSafelistHeaders();
+          if (!isSimpleM || nonSafe.length > 0) {
+            if (!isSimpleM) {
+              const am = params.has("allow_methods") ? String(params.get("allow_methods")).split(",").map(function (s) { return s.trim(); }) : [];
+              if (am.indexOf(reqMethodNorm) === -1 && (am.indexOf("*") === -1 || reqCredentials === "include")) {
+                return Promise.reject(new TypeError("Failed to fetch: CORS preflight method not allowed"));
+              }
+            }
+            if (nonSafe.length > 0) {
+              const ah = params.has("allow_headers") ? String(params.get("allow_headers")).split(",").map(function (s) { return s.trim().toLowerCase(); }) : [];
+              const hasStar = ah.indexOf("*") !== -1 && reqCredentials !== "include";
+              for (let ni = 0; ni < nonSafe.length; ni++) {
+                if (ah.indexOf(nonSafe[ni]) === -1 && (!hasStar || nonSafe[ni] === "authorization")) {
+                  return Promise.reject(new TypeError("Failed to fetch: CORS preflight header not allowed"));
+                }
+              }
+            }
+            stashed.preflight = "1";
           }
         }
         let redirStatus = 302;
@@ -87027,6 +87217,35 @@
                 const _ = child.contentWindow;
               }
             } catch (e) {}
+          } else if (tag === "script" && child.src && !child._capsurfScriptFetched) {
+            const sSrc = String(child.src);
+            if (sSrc && !sSrc.endsWith("/testharness.js") && !sSrc.endsWith("/testharnessreport.js")) {
+              child._capsurfScriptFetched = true;
+              fetchFn.call(global, sSrc).then(function (resp) {
+                const xcto = resp && resp.headers ? String(resp.headers.get("x-content-type-options") || "") : "";
+                const firstTok = xcto.split(",")[0].replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").toLowerCase();
+                const ct = resp && resp.headers ? String(resp.headers.get("content-type") || "").split(";")[0].trim().toLowerCase() : "";
+                const isJsMime = ct === "text/javascript" || ct === "application/javascript" || ct === "application/x-javascript" || ct === "text/ecmascript" || ct === "application/ecmascript" || ct === "text/jscript" || ct === "text/livescript" || ct === "text/javascript1.0" || ct === "text/javascript1.1" || ct === "text/javascript1.2" || ct === "text/javascript1.3" || ct === "text/javascript1.4" || ct === "text/javascript1.5";
+                if (firstTok === "nosniff" && !isJsMime) {
+                  if (typeof child.dispatchEvent === "function") child.dispatchEvent(new Event("error"));
+                  return;
+                }
+                return resp.text().then(function (codeTxt) {
+                  try {
+                    (0, eval)(codeTxt);
+                    if (typeof child.dispatchEvent === "function") child.dispatchEvent(new Event("load"));
+                  } catch (e) {
+                    if (typeof child.dispatchEvent === "function") child.dispatchEvent(new Event("error"));
+                  }
+                });
+              }, function () {
+                if (typeof child.dispatchEvent === "function") child.dispatchEvent(new Event("error"));
+              });
+            }
+          } else if ((tag === "audio" || tag === "video") && child.src) {
+            fetchFn.call(global, String(child.src), { headers: { Range: "bytes=0-" } }).then(function () {
+              if (typeof child.dispatchEvent === "function") child.dispatchEvent(new Event("progress"));
+            }, function () {});
           }
         }
       } catch (e) {}

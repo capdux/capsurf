@@ -1144,9 +1144,6 @@ function serializeFormDataBody(fd) {
       out += String(val) + "\r\n";
     }
   });
-  if (count === 0) {
-    return { body: "", contentType: "multipart/form-data; boundary=" + boundary };
-  }
   out += "--" + boundary + "--\r\n";
   return { body: out, contentType: "multipart/form-data; boundary=" + boundary };
 }

@@ -6136,3 +6136,7 @@
 ## [Phase 1267] #133 fetch/api/policies 4/4 (5/5) + credentials 2/3 (+2/+6) + abort 1/3 (+1/+12)
 - `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `?pipe=sub`、`.headers` `Referrer-Policy`、`Request.signal`、`fetch()` 异步 abort/`_bodyUsed`、`Cache.keys`、`infinite-slow-response.py`/`authentication.py`/`dump-authorization-header.py`、跨域剥离 `Authorization`、`Set-Cookie max-age=0` 删除。
 - `test/stats.md`: 晋升 `/fetch/api/policies/` (**4/4, 5/5, #133**) 至 §0.1，更新 `credentials/` (**2/3, 12/14**)、`abort/` (**1/3, 42/81**)、`cors/` (**16/22, 301/379**)。
+
+## [Phase 1268] #134 credentials 3/3 + #135 nosniff 1/1 + cors 20/22 + abort 2/3 + range 2/4 + data-urls 1/2
+- `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 空 `FormData` 边界、URL 校验前置、`redirect.py` 预检与 `authStripHdrs`、`data:` 字节解码、`blob:` `Range` 206、`Range` `identity`/safelist、`long-wav.py`/`partial-script.py`/`nosniff.py`、`<script src>` `nosniff` 与 `<audio>` `progress`。
+- `test/stats.md`: 晋升 `/fetch/api/credentials/` (#134) 与 `/fetch/nosniff/` (#135) 至 §0.1，更新 `cors/` (**20/22, 334/379**)、`abort/` (**2/3, 46/81**)、`range/` (**2/4, 35/38**)、`data-urls/` (**1/2, 132/154**)。
