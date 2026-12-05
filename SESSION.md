@@ -9482,3 +9482,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1204]** `/css/css-conditional/container-queries/` **46/67 (+4 文件 / +21 子测至 230/258)** + 3 个新池摸底（含第 86 个全绿目录）：
   - `src/css/cascade.cp` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`@container` 传入容器 `font_size_px` 与 `:root` 实际 `rem` 字号，补齐 `rex`/`rch` 与 `evalContainerCalcExpr` 递归 `calc()` 四则求值，`calc-evaluation`/`font-relative-calc-dynamic`/`font-relative-units-dynamic`/`container-size-rem-change` 全绿（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`1c842f2d`）：`/css/CSS2/floats/`（13 全量）**13/13 (15/15, 100%, 第 86 个全绿目录)**、`/css/css-values/calc-size/`（32 全量）**2/32 (206/900)**、`/css/css-color/parsing/`（43 全量）**27/43 (9,653/10,834)**。
+
+- **[2026-12-05 Phase 1205]** `/css/css-color/parsing/` `color-computed-{color-function,lab,rgb}` 提分 + `@container` `ic`/`ric` + 3 个新池摸底：
+  - `src/css/cascade.cp` + `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`evalSpecCalc` 数值/`NaN` 回落求值（`color-computed-color-function` 升至 **446/468**、`color-computed-lab` 升至 **104/120**、`color-computed-rgb` **78/99** `none` 通过）、`tryNativeComputedProp` `none` 颜色分量绕行及 `@container` `ic`/`ric`（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`e06bde8c`）：`/css/CSS2/normal-flow/`（16 全量）**12/16 (20/26)**、`/html/semantics/text-level-semantics/`（23 全量）**8/23 (17/32)**、`/html/syntax/parsing/`（12 全量）**2/12 (49/2,283)**。

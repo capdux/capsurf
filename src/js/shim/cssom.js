@@ -16389,11 +16389,11 @@
       const ev = evalColorExpr(t);
       if (ev === t) return canonCalcColor(t);
       const body = t.slice(5, -1).trim();
-      if (/\b(?:NaN|0\s*\/\s*0)\b/i.test(body) && ev === "0") return "calc(NaN)";
+      if (/\b(?:NaN|0\s*\/\s*0)\b/i.test(body) && ev === "0") return null;
       if (ev === "Infinity") return "calc(infinity)";
       if (ev === "-Infinity") return "calc(-infinity)";
       const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(%|deg|rad|grad|turn)?$/i.exec(ev);
-      if (m) return "calc(" + String(Number(parseFloat(m[1]).toFixed(6))) + (m[2] || "") + ")";
+      if (m) return null;
       return canonCalcColor(t);
     };
     const canonCalcColor = (t) => t.replace(/\(\s*(sign\([^()]+\))\s*\*\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|%|deg|rad|grad|turn)?)\s*\)/gi, "($2 * $1)");

@@ -5884,3 +5884,7 @@
 ## [Phase 1204] container-queries +4/+21 (46/67) + CSS2/floats (#86) 100% + 2 池摸底
 - `src/css/cascade.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `@container` 容器 `em`/根 `:root` `rem`/`rex`/`rch` 与 `calc()` 四则递归求值。
 - `test/stats.md`: 新增 `/css/CSS2/floats/` (**13/13, 15/15, #86**) 至 §0.1 全绿，更新 `container-queries` (**46/67, 230/258**)，登记 `calc-size` (**2/32**)、`css-color/parsing` (**27/43**)。
+
+## [Phase 1205] color-computed calc/NaN/none 提分 + @container ic/ric + 3 池摸底
+- `src/css/cascade.cp`, `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `evalSpecCalc` 数值/`NaN` 回落、`tryNativeComputedProp` `none` 绕行与 `@container` `ic`/`ric`。
+- `test/stats.md`: 更新 `css-color/parsing/` 细项，登记 `CSS2/normal-flow/` (**12/16**)、`text-level-semantics/` (**8/23**)、`html/syntax/parsing/` (**2/12**)。

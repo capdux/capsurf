@@ -17584,7 +17584,7 @@ function installWindow(global) {
         return null;
       }
       if ((kebabProp === "color" || kebabProp.endsWith("-color") || kebabProp === "fill" || kebabProp === "stroke") &&
-          animStyleAttr && (/\b(?:color-mix|contrast-color|color)\s*\(/i.test(animStyleAttr) || /\bfrom\s+/i.test(animStyleAttr))) {
+          animStyleAttr && (/\b(?:color-mix|contrast-color|color)\s*\(/i.test(animStyleAttr) || /\bfrom\s+/i.test(animStyleAttr) || /\bnone\b/i.test(animStyleAttr))) {
         return null;
       }
       const res = globalThis.__capsurf_get_computed_prop(nid, propName);

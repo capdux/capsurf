@@ -11896,6 +11896,18 @@ pub struct Cascade {
                 return v * root_font_px * 0.5;
             }
         }
+        if (s.len > 3 && std.ascii.endsWithIgnoreCase(s, "ric")) {
+            const num_s = std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n");
+            if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                return v * root_font_px;
+            }
+        }
+        if (s.len > 2 && std.ascii.endsWithIgnoreCase(s, "ic") && !std.ascii.isAlphabetic(s[s.len - 3])) {
+            const num_s = std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n");
+            if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                return v * container_font_px;
+            }
+        }
         if (l := CssLength.parse(s)) {
             const is_root_rel = std.ascii.endsWithIgnoreCase(s, "rem") ||
                 std.ascii.endsWithIgnoreCase(s, "rex") ||
