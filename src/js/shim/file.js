@@ -945,6 +945,7 @@ Object.defineProperty(Request.prototype, "body", {
     if (typeof ReadableStream !== "function") return null;
     const rawBody = this._body;
     const rsOpts = Object.create(null);
+    rsOpts.type = "bytes";
     rsOpts.start = function (controller) {
       if (rawBody instanceof Uint8Array) {
         if (rawBody.byteLength > 0) controller.enqueue(rawBody);
@@ -1388,6 +1389,7 @@ Object.defineProperty(Response.prototype, "body", {
     if (typeof ReadableStream !== "function") return null;
     const rawBody = this._body;
     const rsOpts = Object.create(null);
+    rsOpts.type = "bytes";
     rsOpts.start = function (controller) {
       if (rawBody instanceof Uint8Array) {
         if (rawBody.byteLength > 0) controller.enqueue(rawBody);

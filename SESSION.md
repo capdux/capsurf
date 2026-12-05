@@ -9692,3 +9692,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1259]** **`/fetch/api/request/` 17/25 (+3/+9 至 328/432)** + **`/fetch/api/basic/` 15/31 (+2/+31 至 329/393)** + **`/fetch/api/cors/` 4/22 (+2/+2 至 177/379)**：
   - `src/eval/wpt_native_runner.cp` + `src/js/shim/{file,window}.js` + `src/js/runtime{,_source.cp}`：外链 `.sub.js` 宏替换、`Request` WebIDL 枚举与延迟 `_bodyUsed`、`blob:` MIME 校验、`pipe` 转义保留与禁暴露 `set-cookie*`、`.headers` sidecar、`.asis` 与 `status.py`/`echo-content.py`/`method.py`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1260]** **`/fetch/api/redirect/` 5/15 (+5/+194 至 266/373)** + **`/fetch/api/cors/` 6/22 (+2/+13 至 190/379)** + **`/fetch/api/response/` 25/28 (+1/+3)** + **`/fetch/api/request/` 18/25 (+1/+2)** + **`/fetch/api/basic/` 16/31 (+1/+4)**：
+  - `src/js/shim/{streams,file,window}.js` + `src/js/runtime{,_source.cp}`：`ReadableStream` `type: "bytes"` 与 `ReadableStreamBYOBReader`、`fetch()` 重定向状态机 + `redirect.py`/`redirect-empty-location.py`/`preflight.py`/`trickle.py`/`stashed-chunk.py`/`stash-*.py`、`inspect-headers.py` 凭据回写、无 `|` 分隔 `pipe` 归一、URL 孤立代理对转义（`test_js_dom.cp` **9/9 PASS**）。

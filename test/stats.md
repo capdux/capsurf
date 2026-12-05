@@ -298,17 +298,17 @@
 | `/streams/piping/` (13 全量) | **12/13 (227/229, 92.3%)** | Phase 1240 移除 `writer.ready` 误捕获、`abortAction` 串行等待 `abortPromise` 后再 `cancel` 与 `AbortError` 使用 `DOMException`（**+1/+3**，仅余 2 子测） |
 | `/selection/shadow-dom/` (19 全量) | **9/19 (14/58, 47.4%)** | Phase 1227 摸底；`Selection.prototype.getComposedRanges` 未实现(7)、`host` 未定义(2) 与 `attachShadow()` 0 参 |
 | `/streams/readable-byte-streams/` (10 全量) | **0/10 (67/233, 0.0%)** | Phase 1227 摸底；`ReadableByteStreamController`/`byobRequest` 未实现、BYOB `getReader` 与缓冲转移 |
-| `/fetch/api/request/` (25 全量) | **17/25 (328/432, 68.0%)** | Phase 1259 补 WebIDL `mode`/`credentials`/`cache`/`redirect`/`duplex` 枚举校验与延迟 `_bodyUsed`（**+3/+9**）；余 `request-cache-*`(7) 与 `.py` |
+| `/fetch/api/request/` (25 全量) | **18/25 (330/432, 72.0%)** | Phase 1260 补 URL 孤立代理对转义（`url-encoding` 通过，**+1/+2**）；余 `request-cache-*`(7) 与 `cache.py` |
 | `/webmessaging/message-channels/` (14 全量) | **7/14 (15/25, 50.0%)** | Phase 1254 `MessagePort` `onclose` 派发、`postMessage` options/iterable 区分、`userActivation` 与 `FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（**+2/+5**） |
 | `/webmessaging/broadcastchannel/` (12 全量) | **3/12 (22/49, 25.0%)** | Phase 1256 `BroadcastChannel` `onmessage` 改用 `__capsurf_setEventHandlerSlot`（`basics` 通过，**+1/+2**）；余 Worker/跨文档 |
 | `/wasm/webapi/` (16 全量) | **0/16 (32/196, 0.0%)** | Phase 1229 摸底；`WebAssembly.compileStreaming` 缺失、`instantiateStreaming` 被禁用与 `WebIDL2` |
 | `/fetch/content-encoding/` (10 全量) | **0/10 (5/33, 0.0%)** | Phase 1230 摸底；`br`/`gzip`/`zstd` 响应解码、坏压缩体拒绝及 `byob` 读取 |
-| `/fetch/api/response/` (28 全量) | **24/28 (210/234, 85.7%)** | Phase 1256 `Response.text()` 统一经 `readBodyStreamToBytes` 直出原始串（`broken-then` 通过，**+1/+1**）；余 `blob-realm`、`byob`、`.py`(2) |
+| `/fetch/api/response/` (28 全量) | **25/28 (213/234, 89.3%)** | Phase 1260 补 `ReadableStream` `type: "bytes"` + `BYOBReader`、`trickle.py` 与 `stashed-chunk.py`（**+1/+3**）；余 `blob-realm`/`clone` |
 | `/webmessaging/without-ports/` (29 全量) | **28/29 (39/40, 96.6%)** | Phase 1232 修复 `onmessage` 双触发、`0` 参校验与 `MessagePort` 构造令牌（**+2/+15**）；仅余 `025.html` (`fetch_tests_from_worker`) |
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |
 | `/WebCryptoAPI/import_export/` (20 全量) | **0/20 (61/7,667, 0.0%)** | Phase 1233 摸底；`spki`/`jwk` 公钥 `type` 误为 `secret`、坏 `usages` 未拒与 `algorithm.length` 缺失 |
-| `/fetch/api/basic/` (31 全量) | **15/31 (329/393, 48.4%)** | Phase 1259 补外链 `.sub.js` 宏替换、`status.py`/`echo-content.py`/`method.py`、`.asis`/`.headers` sidecar 与 `blob:` MIME 校验（**+2/+31**） |
+| `/fetch/api/basic/` (31 全量) | **16/31 (333/393, 51.6%)** | Phase 1260 补 `pipe` 无 `|` 分隔归一、`inspect-headers.py` CORS 凭据、`stash-*.py` 与重定向状态机（**+1/+4**） |
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
 | `/WebCryptoAPI/generateKey/` (38 全量) | **0/38 (1,242/9,087, 0.0%)** | Phase 1235 摸底；坏 `usages`/参数未拒、`usages` 未去重、`algorithm.hash` 缺失与大小写 |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
@@ -316,8 +316,8 @@
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **0/9 (295/813, 0.0%)** | Phase 1236 摸底；detached `ArrayBuffer` `verify()`/`sign()` 未拒与 `eddsa_small_order_points` 误返回 `true` |
 | `/fetch/api/policies/` (4 全量) | **2/4 (2/5, 50.0%)** | Phase 1257 `Response.type` 设 `basic`（**+2/+2**）；余 CORS/Referrer 策略 |
 | `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **0/7 (15/1,753, 0.9%)** | Phase 1237 摸底；`SubtleCrypto` `aes_cbc`/`aes_ctr`/`aes_gcm`/`aes_ocb`/`chacha20_poly1305`/`rsa_oaep` 校验失败 |
-| `/fetch/api/cors/` (22 全量) | **4/22 (177/379, 18.2%)** | Phase 1259 补 `pipe` `\,` 转义保留、CORS 禁暴露 `set-cookie*`、`.txt` `text/plain` 与 `.headers` sidecar（**+2/+2**）；余 `preflight.py` / `redirect.py` |
-| `/fetch/api/redirect/` (15 全量) | **0/15 (73/372, 0.0%)** | Phase 1238 摸底；`.py`/WPT 宏未替换、`Response.type`、重定向限制与 Referrer/Keepalive |
+| `/fetch/api/cors/` (22 全量) | **6/22 (190/379, 27.3%)** | Phase 1260 补 `preflight.py` 预检与 `inspect-headers.py` 凭据回写（**+2/+13**）；余 cookies / preflight-cache / redirect |
+| `/fetch/api/redirect/` (15 全量) | **5/15 (266/373, 33.3%)** | Phase 1260 补通用 HTTP 重定向状态机、`redirect.py` 与 `redirect-empty-location.py`（**+5/+194**）；余 referrer/origin/preflight-redirect |
 | `/WebCryptoAPI/digest/` (5 全量) | **0/5 (16/254, 0.0%)** | Phase 1238 摸底；SHA-1 摘要值不匹配、cSHAKE/SHA3 未支持与 kangarootwelve/turboshake OOM |
 | `/fetch/api/abort/` (3 全量) | **0/3 (30/81, 0.0%)** | Phase 1238 摸底；Cache API 缺失、`fetch()` abort reason/URL 校验优先级与已消费 `Request` 体 |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |

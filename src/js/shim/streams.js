@@ -242,15 +242,17 @@
     } else if (typeof underlyingSource !== "object" && typeof underlyingSource !== "function") {
       throw new TypeError("Failed to construct 'ReadableStream': parameter 1 is not an object.");
     }
-    const strat = strategy === undefined ? { highWaterMark: 1, size: function () { return 1; } } : extractSize(strategy, 1);
     const rawType = Object.prototype.hasOwnProperty.call(underlyingSource, "type") ? underlyingSource.type : undefined;
+    let isByteStream = false;
     if (rawType !== undefined) {
       const typeStr = String(rawType);
       if (typeStr !== "bytes") {
         throw new TypeError("Failed to construct 'ReadableStream': Invalid type '" + typeStr + "'.");
       }
-      throw new TypeError("Failed to construct 'ReadableStream': 'bytes' stream type requires ReadableByteStreamController.");
+      isByteStream = true;
     }
+    this._isByteStream = isByteStream;
+    const strat = strategy === undefined ? { highWaterMark: isByteStream ? 0 : 1, size: isByteStream ? undefined : function () { return 1; } } : extractSize(strategy, isByteStream ? 0 : 1);
     const startFn = underlyingSource.start;
     if (startFn !== undefined && typeof startFn !== "function") {
       throw new TypeError("Failed to construct 'ReadableStream': 'start' is not a function.");
@@ -389,10 +391,80 @@
         if (mode !== "byob") {
           throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': Invalid mode '" + mode + "'.");
         }
-        throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': Cannot get BYOB reader for a non-byte stream.");
+        if (!this._isByteStream) {
+          throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': Cannot get BYOB reader for a non-byte stream.");
+        }
+        return new ReadableStreamBYOBReader(this);
       }
     }
     return new ReadableStreamDefaultReader(this);
+  };
+
+  function ReadableStreamBYOBReader(stream) {
+    if (!(stream instanceof ReadableStream)) {
+      throw new TypeError("ReadableStreamBYOBReader requires a ReadableStream.");
+    }
+    if (stream._reader !== null) {
+      throw new TypeError("ReadableStream is already locked.");
+    }
+    this._stream = stream;
+    stream._reader = this;
+    this._closedDeferred = createDeferred();
+    this.closed = this._closedDeferred.promise;
+    if (stream._state === "closed") {
+      this._closedDeferred.resolve(undefined);
+    } else if (stream._state === "errored") {
+      this._closedDeferred.reject(stream._storedError);
+    }
+  }
+  ReadableStreamBYOBReader.prototype.read = function (view) {
+    if (!this._stream) {
+      return Promise.reject(new TypeError("Reader is released."));
+    }
+    if (!view || !ArrayBuffer.isView(view) || view instanceof DataView) {
+      return Promise.reject(new TypeError("Failed to execute 'read' on 'ReadableStreamBYOBReader': parameter 1 is not of type 'ArrayBufferView'."));
+    }
+    if (view.byteLength === 0) {
+      return Promise.reject(new TypeError("Failed to execute 'read' on 'ReadableStreamBYOBReader': view must have non-zero byteLength."));
+    }
+    const stream = this._stream;
+    return _promiseThen.call(stream._readInternal(), function (res) {
+      if (res.done) return { value: undefined, done: true };
+      const val = res.value;
+      let srcBytes;
+      if (val instanceof Uint8Array) {
+        srcBytes = val;
+      } else if (val instanceof ArrayBuffer) {
+        srcBytes = new Uint8Array(val);
+      } else if (ArrayBuffer.isView(val)) {
+        srcBytes = new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+      } else {
+        return { value: val, done: false };
+      }
+      const nCopy = Math.min(view.byteLength, srcBytes.byteLength);
+      const dst = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+      dst.set(srcBytes.subarray(0, nCopy), 0);
+      if (nCopy < srcBytes.byteLength) {
+        stream._queue.unshift(srcBytes.subarray(nCopy));
+      }
+      const elemSize = view.BYTES_PER_ELEMENT || 1;
+      const outLen = Math.floor(nCopy / elemSize);
+      const Ctor = view.constructor;
+      return { value: new Ctor(view.buffer, view.byteOffset, outLen), done: false };
+    });
+  };
+  ReadableStreamBYOBReader.prototype.releaseLock = function () {
+    if (!this._stream) return;
+    if (this._stream._reader === this) {
+      this._stream._reader = null;
+    }
+    this._stream = null;
+  };
+  ReadableStreamBYOBReader.prototype.cancel = function (reason) {
+    if (!this._stream) {
+      return Promise.reject(new TypeError("Reader is released."));
+    }
+    return this._stream._cancelInternal(reason);
   };
   ReadableStream.prototype.cancel = function (reason) {
     if (this.locked) return Promise.reject(new TypeError("Cannot cancel a locked ReadableStream"));

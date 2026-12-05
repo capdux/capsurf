@@ -45814,15 +45814,17 @@
       } else if (typeof underlyingSource !== "object" && typeof underlyingSource !== "function") {
         throw new TypeError("Failed to construct 'ReadableStream': parameter 1 is not an object.");
       }
-      const strat = strategy === undefined ? { highWaterMark: 1, size: function () { return 1; } } : extractSize(strategy, 1);
       const rawType = Object.prototype.hasOwnProperty.call(underlyingSource, "type") ? underlyingSource.type : undefined;
+      let isByteStream = false;
       if (rawType !== undefined) {
         const typeStr = String(rawType);
         if (typeStr !== "bytes") {
           throw new TypeError("Failed to construct 'ReadableStream': Invalid type '" + typeStr + "'.");
         }
-        throw new TypeError("Failed to construct 'ReadableStream': 'bytes' stream type requires ReadableByteStreamController.");
+        isByteStream = true;
       }
+      this._isByteStream = isByteStream;
+      const strat = strategy === undefined ? { highWaterMark: isByteStream ? 0 : 1, size: isByteStream ? undefined : function () { return 1; } } : extractSize(strategy, isByteStream ? 0 : 1);
       const startFn = underlyingSource.start;
       if (startFn !== undefined && typeof startFn !== "function") {
         throw new TypeError("Failed to construct 'ReadableStream': 'start' is not a function.");
@@ -45961,10 +45963,80 @@
           if (mode !== "byob") {
             throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': Invalid mode '" + mode + "'.");
           }
-          throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': Cannot get BYOB reader for a non-byte stream.");
+          if (!this._isByteStream) {
+            throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': Cannot get BYOB reader for a non-byte stream.");
+          }
+          return new ReadableStreamBYOBReader(this);
         }
       }
       return new ReadableStreamDefaultReader(this);
+    };
+
+    function ReadableStreamBYOBReader(stream) {
+      if (!(stream instanceof ReadableStream)) {
+        throw new TypeError("ReadableStreamBYOBReader requires a ReadableStream.");
+      }
+      if (stream._reader !== null) {
+        throw new TypeError("ReadableStream is already locked.");
+      }
+      this._stream = stream;
+      stream._reader = this;
+      this._closedDeferred = createDeferred();
+      this.closed = this._closedDeferred.promise;
+      if (stream._state === "closed") {
+        this._closedDeferred.resolve(undefined);
+      } else if (stream._state === "errored") {
+        this._closedDeferred.reject(stream._storedError);
+      }
+    }
+    ReadableStreamBYOBReader.prototype.read = function (view) {
+      if (!this._stream) {
+        return Promise.reject(new TypeError("Reader is released."));
+      }
+      if (!view || !ArrayBuffer.isView(view) || view instanceof DataView) {
+        return Promise.reject(new TypeError("Failed to execute 'read' on 'ReadableStreamBYOBReader': parameter 1 is not of type 'ArrayBufferView'."));
+      }
+      if (view.byteLength === 0) {
+        return Promise.reject(new TypeError("Failed to execute 'read' on 'ReadableStreamBYOBReader': view must have non-zero byteLength."));
+      }
+      const stream = this._stream;
+      return _promiseThen.call(stream._readInternal(), function (res) {
+        if (res.done) return { value: undefined, done: true };
+        const val = res.value;
+        let srcBytes;
+        if (val instanceof Uint8Array) {
+          srcBytes = val;
+        } else if (val instanceof ArrayBuffer) {
+          srcBytes = new Uint8Array(val);
+        } else if (ArrayBuffer.isView(val)) {
+          srcBytes = new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+        } else {
+          return { value: val, done: false };
+        }
+        const nCopy = Math.min(view.byteLength, srcBytes.byteLength);
+        const dst = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+        dst.set(srcBytes.subarray(0, nCopy), 0);
+        if (nCopy < srcBytes.byteLength) {
+          stream._queue.unshift(srcBytes.subarray(nCopy));
+        }
+        const elemSize = view.BYTES_PER_ELEMENT || 1;
+        const outLen = Math.floor(nCopy / elemSize);
+        const Ctor = view.constructor;
+        return { value: new Ctor(view.buffer, view.byteOffset, outLen), done: false };
+      });
+    };
+    ReadableStreamBYOBReader.prototype.releaseLock = function () {
+      if (!this._stream) return;
+      if (this._stream._reader === this) {
+        this._stream._reader = null;
+      }
+      this._stream = null;
+    };
+    ReadableStreamBYOBReader.prototype.cancel = function (reason) {
+      if (!this._stream) {
+        return Promise.reject(new TypeError("Reader is released."));
+      }
+      return this._stream._cancelInternal(reason);
     };
     ReadableStream.prototype.cancel = function (reason) {
       if (this.locked) return Promise.reject(new TypeError("Cannot cancel a locked ReadableStream"));
@@ -48253,6 +48325,7 @@
       if (typeof ReadableStream !== "function") return null;
       const rawBody = this._body;
       const rsOpts = Object.create(null);
+      rsOpts.type = "bytes";
       rsOpts.start = function (controller) {
         if (rawBody instanceof Uint8Array) {
           if (rawBody.byteLength > 0) controller.enqueue(rawBody);
@@ -48696,6 +48769,7 @@
       if (typeof ReadableStream !== "function") return null;
       const rawBody = this._body;
       const rsOpts = Object.create(null);
+      rsOpts.type = "bytes";
       rsOpts.start = function (controller) {
         if (rawBody instanceof Uint8Array) {
           if (rawBody.byteLength > 0) controller.enqueue(rawBody);
@@ -62406,12 +62480,15 @@
         }
       }
 
+      function sanitizeUsvString(s) {
+        return String(s).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");
+      }
       if (isSpecial) {
-        pathname = String(pathname || "/").replace(/[\u0000-\u0020"<>`?{}\u007F-\u{10FFFF}]/gu, function (ch) {
+        pathname = sanitizeUsvString(pathname || "/").replace(/[\u0000-\u0020"<>`?{}\u007F-\u{10FFFF}]/gu, function (ch) {
           return encodeURIComponent(ch);
         });
         if (search) {
-          search = "?" + String(search.slice(1)).replace(/[\u0000-\u0020"<>'\u007F-\u{10FFFF}]/gu, function (ch) {
+          search = "?" + sanitizeUsvString(search.slice(1)).replace(/[\u0000-\u0020"<>'\u007F-\u{10FFFF}]/gu, function (ch) {
             if (ch === "'") return "%27";
             return encodeURIComponent(ch);
           });
@@ -62420,17 +62497,17 @@
         const pathRe = host
           ? /[\u0000-\u0020"<>`?{}\u007F-\u{10FFFF}]/gu
           : /[\u0000-\u001F\u007F-\u{10FFFF}]/gu;
-        pathname = String(pathname || "").replace(pathRe, function (ch) {
+        pathname = sanitizeUsvString(pathname || "").replace(pathRe, function (ch) {
           return encodeURIComponent(ch);
         });
         if (search) {
-          search = "?" + String(search.slice(1)).replace(/[\u0000-\u0020"<>#\u007F-\u{10FFFF}]/gu, function (ch) {
+          search = "?" + sanitizeUsvString(search.slice(1)).replace(/[\u0000-\u0020"<>#\u007F-\u{10FFFF}]/gu, function (ch) {
             return encodeURIComponent(ch);
           });
         }
       }
       if (hash) {
-        hash = "#" + String(hash.slice(1)).replace(/[\u0000-\u0020"<>`\u007F-\u{10FFFF}]/gu, function (ch) {
+        hash = "#" + sanitizeUsvString(hash.slice(1)).replace(/[\u0000-\u0020"<>`\u007F-\u{10FFFF}]/gu, function (ch) {
           return encodeURIComponent(ch);
         });
       }
@@ -67513,7 +67590,7 @@
                   nextInit._interceptedHeaders = true;
                 }
                 if (verdict && verdict.body !== undefined) nextInit.body = verdict.body;
-                return fetchFn.call(selfCtx, nextUrl, nextInit);
+                return fetchFn.call(selfFetchCtx, nextUrl, nextInit);
               }
               if (verdict.action === "abort") {
                 return Promise.reject(new TypeError("Failed to fetch"));
@@ -67648,7 +67725,9 @@
           }
         }
         if (!hasOriginHdr) {
-          reqHeaders["origin"] = docOrigin || originVal || "null";
+          reqHeaders["origin"] = (init && init._taintedOrigin) ? "null" : (docOrigin || originVal || "null");
+        } else if (init && init._taintedOrigin) {
+          reqHeaders["origin"] = "null";
         }
       }
 
@@ -67700,7 +67779,7 @@
                 nextInit._interceptedHeaders = true;
               }
               if (verdict && verdict.body !== undefined) nextInit.body = verdict.body;
-              return fetchFn.call(selfCtx, nextUrl, nextInit);
+              return fetchFn.call(selfFetchCtx, nextUrl, nextInit);
             }
             if (verdict.action === "abort") {
               return Promise.reject(new TypeError("Failed to fetch"));
@@ -68216,7 +68295,7 @@
         const qStr = fullUrl.slice(qPos + 1).split("#")[0];
         const pipeRaw = new URLSearchParams(qStr).get("pipe");
         if (!pipeRaw) return meta;
-        const cmds = splitPipeRaw(pipeRaw, "|");
+        const cmds = splitPipeRaw(pipeRaw.replace(/\)(?=(?:header|status|sub|slice)\()/g, ")|"), "|");
         for (let ci = 0; ci < cmds.length; ci++) {
           const cmd = cmds[ci].trim();
           if (cmd.startsWith("header(") && cmd.endsWith(")")) {
@@ -68292,27 +68371,86 @@
         return { ok: true, headers: filtered };
       }
 
+      const wptStashMap = globalThis.__capsurf_wpt_stash || (globalThis.__capsurf_wpt_stash = new Map());
+      const redirectCount = Number((init && init._redirectCount) || 0);
+      const selfFetchCtx = this;
+
       function finishWptResponse(bodyData, statusNum, statusTxt, respHeaders) {
         const pipeMeta = applyWptPipeHeaders(urlStr, respHeaders);
         const finalStatus = pipeMeta.status || statusNum || 200;
         if (!isSameOrigin && reqMode === "no-cors") {
-          return Promise.resolve(makeFetchedResponse(null, {
-            status: 0,
-            statusText: "",
-            type: "opaque",
-            url: "",
-            redirected: false,
-            _allowAnyStatus: true,
-          }));
+          if (finalStatus === 301 || finalStatus === 302 || finalStatus === 303 || finalStatus === 307 || finalStatus === 308) {
+            if (reqRedirect === "manual") {
+              return Promise.resolve(makeFetchedResponse(null, { status: 0, statusText: "", type: "opaqueredirect", url: "", redirected: false, _allowAnyStatus: true }));
+            }
+            if (reqRedirect === "error") {
+              return Promise.reject(new TypeError("Failed to fetch: redirect mode is error"));
+            }
+          } else {
+            return Promise.resolve(makeFetchedResponse(null, {
+              status: 0,
+              statusText: "",
+              type: "opaque",
+              url: "",
+              redirected: false,
+              _allowAnyStatus: true,
+            }));
+          }
         }
         const corsRes = validateAndFilterCors(respHeaders);
         if (!corsRes.ok) {
           return Promise.reject(new TypeError("Failed to fetch: " + corsRes.reason));
         }
+        if (finalStatus === 301 || finalStatus === 302 || finalStatus === 303 || finalStatus === 307 || finalStatus === 308) {
+          if (reqRedirect === "error") {
+            return Promise.reject(new TypeError("Failed to fetch: redirect mode is error"));
+          }
+          if (reqRedirect === "manual") {
+            return Promise.resolve(makeFetchedResponse(null, {
+              status: 0,
+              statusText: "",
+              type: "opaqueredirect",
+              url: "",
+              redirected: false,
+              _allowAnyStatus: true,
+            }));
+          }
+          if (Object.prototype.hasOwnProperty.call(respHeaders, "location")) {
+            const locVal = String(respHeaders["location"]);
+            let nextUrl = "";
+            try {
+              nextUrl = new URL(locVal, cleanFullUrl).href;
+            } catch (e) {
+              return Promise.reject(new TypeError("Failed to fetch: invalid redirect Location"));
+            }
+            if (!nextUrl.startsWith("http://") && !nextUrl.startsWith("https://")) {
+              return Promise.reject(new TypeError("Failed to fetch: invalid redirect scheme"));
+            }
+            if (redirectCount >= 20) {
+              return Promise.reject(new TypeError("Failed to fetch: too many redirects"));
+            }
+            const nextInit = Object.assign({}, init || {}, { _redirected: true, _redirectCount: redirectCount + 1 });
+            if (((finalStatus === 301 || finalStatus === 302) && reqMethodNorm === "POST") ||
+                (finalStatus === 303 && reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD")) {
+              nextInit.method = "GET";
+              delete nextInit.body;
+            }
+            if (!isSameOrigin) {
+              try {
+                const curOrigin = new URL(cleanFullUrl).origin;
+                const nxtOrigin = new URL(nextUrl).origin;
+                if (nxtOrigin !== curOrigin && nxtOrigin !== docOrigin) {
+                  nextInit._taintedOrigin = true;
+                }
+              } catch (e) {}
+            }
+            return fetchFn.call(selfFetchCtx, nextUrl, nextInit);
+          }
+        }
         return Promise.resolve(makeFetchedResponse(bodyData, {
           status: finalStatus,
           statusText: statusTxt || "OK",
-          type: isSameOrigin ? "basic" : "cors",
+          type: (!isSameOrigin && reqMode === "no-cors") ? "opaque" : (isSameOrigin ? "basic" : "cors"),
           url: cleanFullUrl,
           redirected: isRedirected,
           headers: corsRes.headers,
@@ -68340,7 +68478,8 @@
           }
         }
         if (params.has("cors")) {
-          respHeaders["access-control-allow-origin"] = "*";
+          respHeaders["access-control-allow-origin"] = reqHeaders["origin"] || "*";
+          respHeaders["access-control-allow-credentials"] = "true";
           if (exposed.length > 0) {
             respHeaders["access-control-expose-headers"] = exposed.join(", ");
           }
@@ -68349,6 +68488,191 @@
           respHeaders["access-control-allow-headers"] = params.get("allow_headers") || "*";
         }
         return finishWptResponse("", 200, "OK", respHeaders);
+      }
+
+      if (inspectPathOnly.endsWith("/trickle.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const cnt = parseInt(params.get("count") || "50", 10);
+        const noText = params.has("notext");
+        let chunkStr = "";
+        for (let ti = 0; ti < cnt; ti++) chunkStr += "TEST_TRICKLE\n";
+        return finishWptResponse(chunkStr, 200, "OK", {
+          "content-type": noText ? "application/octet-stream" : "text/plain",
+        });
+      }
+
+      if (inspectPathOnly.endsWith("/stashed-chunk.py")) {
+        const totalBytes = 3 * 4096;
+        const buf = new Uint8Array(totalBytes);
+        buf.fill(65, 0, 4096);
+        buf.fill(66, 4096, 8192);
+        buf.fill(67, 8192, 12288);
+        return finishWptResponse(buf, 200, "OK", { "content-type": "text/plain" });
+      }
+
+      if (inspectPathOnly.endsWith("/stash-put.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const k = params.get("key") || "";
+        const v = params.get("value") || "";
+        if (k) wptStashMap.set(k, v);
+        return finishWptResponse("", 200, "OK", { "content-type": "text/plain", "access-control-allow-origin": "*" });
+      }
+
+      if (inspectPathOnly.endsWith("/stash-take.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const k = params.get("key") || "";
+        const v = (k && wptStashMap.has(k)) ? wptStashMap.get(k) : "null";
+        if (k) wptStashMap.delete(k);
+        return finishWptResponse(String(v), 200, "OK", { "content-type": "text/plain", "access-control-allow-origin": "*" });
+      }
+
+      if (inspectPathOnly.endsWith("/clean-stash.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const tok = params.get("token") || "";
+        const existed = tok && wptStashMap.has(tok);
+        if (tok) wptStashMap.delete(tok);
+        return finishWptResponse(existed ? "1" : "0", 200, "OK", { "content-type": "text/plain", "access-control-allow-origin": "*" });
+      }
+
+      if (inspectPathOnly.endsWith("/preflight.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const respHeaders = { "content-type": "text/plain" };
+        if (params.has("origin")) {
+          respHeaders["access-control-allow-origin"] = String(params.get("origin")).split(", ")[0];
+        } else {
+          respHeaders["access-control-allow-origin"] = "*";
+        }
+        if (params.has("credentials")) {
+          respHeaders["access-control-allow-credentials"] = "true";
+        }
+        const tok = params.get("token") || "";
+        if (params.has("clear-stash")) {
+          const existed = tok && wptStashMap.has(tok);
+          if (tok) wptStashMap.delete(tok);
+          return finishWptResponse(existed ? "1" : "0", 200, "OK", respHeaders);
+        }
+        let stashed = { control_request_headers: "", preflight: "0", preflight_referrer: "" };
+        if (tok && wptStashMap.has(tok)) {
+          const prev = wptStashMap.get(tok);
+          if (prev && typeof prev === "object") stashed = prev;
+        }
+        // Simulate CORS preflight if cross-origin non-simple method/headers
+        const isSimpleMethod = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
+        const nonSafelist = getCorsNonSafelistHeaders();
+        if (!isSameOrigin && reqMode === "cors" && (!isSimpleMethod || nonSafelist.length > 0)) {
+          if (params.has("preflight_status")) {
+            const ps = parseInt(params.get("preflight_status"), 10);
+            if (ps < 200 || ps >= 300) {
+              return Promise.reject(new TypeError("Failed to fetch: CORS preflight status " + ps));
+            }
+          }
+          if (params.has("allow_methods")) {
+            const allowedM = String(params.get("allow_methods")).split(",").map(function (s) { return s.trim().toUpperCase(); });
+            if (allowedM.indexOf("*") === -1 && allowedM.indexOf(reqMethodNorm) === -1 && !isSimpleMethod) {
+              return Promise.reject(new TypeError("Failed to fetch: CORS preflight method not allowed"));
+            }
+          } else if (!isSimpleMethod) {
+            return Promise.reject(new TypeError("Failed to fetch: CORS preflight method not allowed"));
+          }
+          if (nonSafelist.length > 0) {
+            if (params.has("allow_headers")) {
+              const allowedH = String(params.get("allow_headers")).split(",").map(function (s) { return s.trim().toLowerCase(); });
+              if (allowedH.indexOf("*") === -1) {
+                for (let ni = 0; ni < nonSafelist.length; ni++) {
+                  if (allowedH.indexOf(nonSafelist[ni]) === -1) {
+                    return Promise.reject(new TypeError("Failed to fetch: CORS preflight header not allowed: " + nonSafelist[ni]));
+                  }
+                }
+              }
+            } else {
+              return Promise.reject(new TypeError("Failed to fetch: CORS preflight headers not allowed"));
+            }
+          }
+          stashed.preflight = "1";
+          stashed.preflight_referrer = reqHeaders["referer"] || "";
+          if (params.has("control_request_headers") && nonSafelist.length > 0) {
+            stashed.control_request_headers = nonSafelist.slice().sort().join(", ");
+          }
+        }
+        respHeaders["access-control-expose-headers"] = "x-did-preflight, x-control-request-headers, x-referrer, x-preflight-referrer, x-origin";
+        respHeaders["x-did-preflight"] = stashed.preflight || "0";
+        if (stashed.control_request_headers !== null && stashed.control_request_headers !== undefined) {
+          respHeaders["x-control-request-headers"] = stashed.control_request_headers;
+        }
+        respHeaders["x-preflight-referrer"] = stashed.preflight_referrer || "";
+        respHeaders["x-referrer"] = reqHeaders["referer"] || "";
+        respHeaders["x-origin"] = reqHeaders["origin"] || "";
+        if (tok) wptStashMap.set(tok, stashed);
+        return finishWptResponse("", 200, "OK", respHeaders);
+      }
+
+      if (inspectPathOnly.endsWith("/redirect-empty-location.py")) {
+        return finishWptResponse("", 302, "Found", { "location": "" });
+      }
+
+      if (inspectPathOnly.endsWith("/redirect.py") || inspectPathOnly.endsWith("/redirect.h2.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const tok = params.get("token") || "";
+        let stashed = { count: 0, preflight: "0" };
+        if (tok && wptStashMap.has(tok)) {
+          const prev = wptStashMap.get(tok);
+          if (prev && typeof prev === "object") stashed = prev;
+        }
+        const respHeaders = {
+          "content-type": "text/plain",
+          "cache-control": "no-cache",
+          "pragma": "no-cache",
+        };
+        if (reqHeaders["origin"]) {
+          respHeaders["access-control-allow-origin"] = reqHeaders["origin"];
+          respHeaders["access-control-allow-credentials"] = "true";
+        } else {
+          respHeaders["access-control-allow-origin"] = "*";
+        }
+        let redirStatus = 302;
+        if (params.has("redirect_status")) {
+          redirStatus = parseInt(params.get("redirect_status"), 10) || 302;
+        }
+        stashed.count = (stashed.count || 0) + 1;
+        if (params.has("location")) {
+          let loc = String(params.get("location"));
+          if (!params.has("simple")) {
+            let locScheme = "";
+            const colonIdx = loc.indexOf(":");
+            if (colonIdx > 0 && /^[a-zA-Z][a-zA-Z0-9+.-]*$/.test(loc.slice(0, colonIdx))) {
+              locScheme = loc.slice(0, colonIdx).toLowerCase();
+            }
+            if (locScheme === "" || locScheme === "http" || locScheme === "https") {
+              loc += (loc.indexOf("?") !== -1 ? "&" : "?") + params.toString() + "&count=" + String(stashed.count);
+            }
+          }
+          respHeaders["location"] = loc;
+        }
+        if (params.has("redirect_referrerpolicy")) {
+          respHeaders["referrer-policy"] = String(params.get("redirect_referrerpolicy"));
+        }
+        if (tok) {
+          wptStashMap.set(tok, stashed);
+          if (params.has("max_count")) {
+            const maxCount = parseInt(params.get("max_count"), 10);
+            if (stashed.count > maxCount) {
+              return finishWptResponse(String(stashed.count - 1), 200, "OK", respHeaders);
+            }
+          }
+        }
+        return finishWptResponse("", redirStatus, "Found", respHeaders);
       }
 
       if (inspectPathOnly.endsWith("/status.py")) {

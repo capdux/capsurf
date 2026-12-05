@@ -6104,3 +6104,7 @@
 ## [Phase 1259] fetch/api/request 17/25 (+3/+9) + basic 15/31 (+2/+31) + cors 4/22 (+2/+2)
 - `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 外链 `.sub.js` 宏替换、`Request` 枚举校验与延迟 `_bodyUsed`、`blob:` MIME 校验、`pipe` 转义、禁暴露 `set-cookie*`、`.headers`/`.asis` 与 `status.py`/`echo-content.py`/`method.py`。
 - `test/stats.md`: 更新 `fetch/api/request/` (**17/25, 328/432**)、`fetch/api/basic/` (**15/31, 329/393**)、`fetch/api/cors/` (**4/22, 177/379**)。
+
+## [Phase 1260] fetch/api/redirect 5/15 (+5/+194) + cors 6/22 (+2/+13) + response 25/28 + request 18/25 + basic 16/31
+- `src/js/shim/{streams,file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ReadableStream` `type: "bytes"` + `BYOBReader`、`fetch()` 重定向状态机 + `redirect.py`/`preflight.py`/`trickle.py`/`stashed-chunk.py`/`stash-*.py`、URL 孤立代理对转义。
+- `test/stats.md`: 更新 `fetch/api/redirect/` (**5/15, 266/373**)、`cors/` (**6/22, 190/379**)、`response/` (**25/28, 213/234**)、`request/` (**18/25, 330/432**)、`basic/` (**16/31, 333/393**)。
