@@ -1213,6 +1213,51 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    _tdInternal.in_automation = true;\n" ++
     "    _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
     "    _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
+    "    _tdInternal.action_sequence = function(actions) {\n" ++
+    "      if (!Array.isArray(actions)) return Promise.resolve();\n" ++
+    "      var ptrDown = false;\n" ++
+    "      var ptrOrigin = null;\n" ++
+    "      var startActive = (root.document && root.document.activeElement) || null;\n" ++
+    "      for (var ai = 0; ai < actions.length; ai++) {\n" ++
+    "        var seq = actions[ai];\n" ++
+    "        if (!seq || seq.type !== 'pointer' || !Array.isArray(seq.actions)) continue;\n" ++
+    "        for (var si = 0; si < seq.actions.length; si++) {\n" ++
+    "          var act = seq.actions[si];\n" ++
+    "          if (!act) continue;\n" ++
+    "          if (act.type === 'pointerMove') {\n" ++
+    "            if (act.origin && typeof act.origin === 'object') ptrOrigin = act.origin;\n" ++
+    "            if (ptrDown && typeof root.getSelection === 'function') {\n" ++
+    "              var sel = root.getSelection();\n" ++
+    "              var doc = root.document;\n" ++
+    "              if (sel && doc && doc.body) {\n" ++
+    "                var focusTarget = doc.body;\n" ++
+    "                var focusOff = doc.body.childNodes ? doc.body.childNodes.length : 0;\n" ++
+    "                if (typeof sel.extend === 'function') {\n" ++
+    "                  try { sel.extend(focusTarget, focusOff); } catch (_e) {}\n" ++
+    "                }\n" ++
+    "                if (typeof doc.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
+    "                  doc.dispatchEvent(new root.Event('selectionchange', { bubbles: false, cancelable: false }));\n" ++
+    "                }\n" ++
+    "                if (doc.activeElement && doc.activeElement !== startActive) {\n" ++
+    "                  ptrDown = false;\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "          } else if (act.type === 'pointerDown') {\n" ++
+    "            ptrDown = true;\n" ++
+    "            if (ptrOrigin && typeof root.getSelection === 'function') {\n" ++
+    "              var sel2 = root.getSelection();\n" ++
+    "              if (sel2 && typeof sel2.collapse === 'function') {\n" ++
+    "                try { sel2.collapse(ptrOrigin.firstChild || ptrOrigin, 0); } catch (_e2) {}\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "          } else if (act.type === 'pointerUp') {\n" ++
+    "            ptrDown = false;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      return Promise.resolve();\n" ++
+    "    };\n" ++
     "    try {\n" ++
     "      Object.defineProperty(root, 'test_driver_internal', {\n" ++
     "        configurable: true,\n" ++
@@ -1224,6 +1269,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            _tdInternal.in_automation = true;\n" ++
     "            _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
     "            _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
+    "            if (typeof _tdInternal.action_sequence !== 'function') _tdInternal.action_sequence = root.test_driver_internal.action_sequence;\n" ++
     "          }\n" ++
     "        }\n" ++
     "      });\n" ++

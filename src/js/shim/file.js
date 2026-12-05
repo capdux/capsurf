@@ -1919,7 +1919,8 @@ const _TEXT_DECODER_LABELS = {
   "shift_jis": "shift_jis", "shift-jis": "shift_jis", "sjis": "shift_jis", "x-sjis": "shift_jis",
   "euc-jp": "euc-jp", "x-euc-jp": "euc-jp",
   "big5": "big5", "big5-hkscs": "big5",
-  "iso-2022-jp": "iso-2022-jp", "csiso2022jp": "iso-2022-jp"
+  "iso-2022-jp": "iso-2022-jp", "csiso2022jp": "iso-2022-jp",
+  "iso-8859-14": "iso-8859-14", "iso8859-14": "iso-8859-14", "iso885914": "iso-8859-14", "iso_8859-14": "iso-8859-14", "iso-ir-199": "iso-8859-14", "latin8": "iso-8859-14", "l8": "iso-8859-14", "iso-celtic": "iso-8859-14"
 };
 
 function TextDecoder(label, options) {
@@ -1941,9 +1942,17 @@ TextDecoder.prototype.decode = function(input, options) {
   if (input === undefined) {
     bytes = new Uint8Array(0);
   } else if (input instanceof ArrayBuffer) {
-    bytes = new Uint8Array(input);
+    try {
+      bytes = new Uint8Array(input);
+    } catch (_eDet) {
+      bytes = new Uint8Array(0);
+    }
   } else if (ArrayBuffer.isView(input)) {
-    bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    try {
+      bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    } catch (_eDet2) {
+      bytes = new Uint8Array(0);
+    }
   } else {
     throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBufferView or ArrayBuffer)'");
   }
@@ -2188,6 +2197,23 @@ TextDecoder.prototype.decode = function(input, options) {
     for (let i = 0; i < bytes.length; i++) {
       const b = bytes[i];
       str += String.fromCharCode(b < 0xA0 ? b : _iso2[b - 0xA0]);
+    }
+    return str;
+  }
+
+  if (enc === "iso-8859-14") {
+    const _iso14 = [
+      0x00A0,0x1E02,0x1E03,0x00A3,0x010A,0x010B,0x1E0A,0x00A7,0x1E80,0x00A9,0x1E82,0x1E0B,0x1EF2,0x00AD,0x00AE,0x0178,
+      0x1E1E,0x1E1F,0x0120,0x0121,0x1E40,0x1E41,0x00B6,0x1E56,0x1E81,0x1E57,0x1E83,0x1E60,0x1EF3,0x1E84,0x1E85,0x1E61,
+      0x00C0,0x00C1,0x00C2,0x00C3,0x00C4,0x00C5,0x00C6,0x00C7,0x00C8,0x00C9,0x00CA,0x00CB,0x00CC,0x00CD,0x00CE,0x00CF,
+      0x0174,0x00D1,0x00D2,0x00D3,0x00D4,0x00D5,0x00D6,0x1E6A,0x00D8,0x00D9,0x00DA,0x00DB,0x00DC,0x00DD,0x0176,0x00DF,
+      0x00E0,0x00E1,0x00E2,0x00E3,0x00E4,0x00E5,0x00E6,0x00E7,0x00E8,0x00E9,0x00EA,0x00EB,0x00EC,0x00ED,0x00EE,0x00EF,
+      0x0175,0x00F1,0x00F2,0x00F3,0x00F4,0x00F5,0x00F6,0x1E6B,0x00F8,0x00F9,0x00FA,0x00FB,0x00FC,0x00FD,0x0177,0x00FF
+    ];
+    let str = "";
+    for (let i = 0; i < bytes.length; i++) {
+      const b = bytes[i];
+      str += String.fromCharCode(b < 0xA0 ? b : _iso14[b - 0xA0]);
     }
     return str;
   }

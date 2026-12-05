@@ -320,7 +320,7 @@
 | `/svg/shapes/` (28 全量) | **24/28 (16/20, 85.7%)** | Phase 1222 摸底；仅余 4 项 reftest（`rect-01/02`、`pathlength-005`、`polygon-with-filtered-marker`） |
 | `/svg/geometry/` (22 全量) | **5/22 (5/22, 22.7%)** | Phase 1223 修复 `<html:link>` reftest 识别与 `<![CDATA[...]]>` 后实测；17 项 SVG 几何 reftest 像素差异 |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
-| `/encoding/streams/` (14 全量) | **11/14 (115/118, 78.6%)** | Phase 1277 补 `ISO-2022-JP`、`SharedArrayBuffer` 与 `explicit_done`（**+8 子测**）；仅余 `ISO-8859-14`、detached `ArrayBuffer` 与 `realms` |
+| `/encoding/streams/` (14 全量) | **13/14 (118/118, 92.9%)** | Phase 1278 补 `ISO-8859-14` 与 detached `ArrayBuffer` 零字节守卫（`decode-non-utf8` 与 `decode-utf8` 均满分，**+2/+3**）；仅余 `realms.window.html` |
 | `/selection/shadow-dom/` (19 全量) | **9/19 (14/58, 47.4%)** | Phase 1227 摸底；`Selection.prototype.getComposedRanges` 未实现(7)、`host` 未定义(2) 与 `attachShadow()` 0 参 |
 | `/streams/readable-byte-streams/` (10 全量) | **0/10 (67/233, 0.0%)** | Phase 1227 摸底；`ReadableByteStreamController`/`byobRequest` 未实现、BYOB `getReader` 与缓冲转移 |
 | `/webmessaging/message-channels/` (14 全量) | **7/14 (15/25, 50.0%)** | Phase 1254 `MessagePort` `onclose` 派发、`postMessage` options/iterable 区分、`userActivation` 与 `FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（**+2/+5**） |

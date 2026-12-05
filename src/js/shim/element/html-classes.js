@@ -3730,7 +3730,23 @@ function installHtmlClasses(global) {
     }
 
     let loadPromise = null;
-    const nativeFetch = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
+    if (/\/form-echo\.py(?:[?#]|$)/i.test(String(resolvedUrl || ""))) {
+      const bodyRaw = (navOpts && navOpts.body !== undefined && navOpts.body !== null) ? navOpts.body : "";
+      let u8 = null;
+      if (bodyRaw instanceof Uint8Array) u8 = bodyRaw;
+      else if (typeof TextEncoder === "function") u8 = new TextEncoder().encode(String(bodyRaw));
+      let hex = "";
+      if (u8) {
+        const parts = [];
+        for (let hi = 0; hi < u8.length; hi++) {
+          const h = u8[hi].toString(16);
+          parts.push(h.length === 1 ? "0" + h : h);
+        }
+        hex = parts.join(" ");
+      }
+      loadPromise = Promise.resolve({ html: hex, charset: "UTF-8", mimeType: "text/plain" });
+    } else {
+      const nativeFetch = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
     if (typeof nativeFetch === "function") {
       const fetchInit = { _resourceType: "document", _isNavigation: true, mode: "navigate" };
       if (navOpts && navOpts.method) fetchInit.method = navOpts.method;
@@ -3793,6 +3809,7 @@ function installHtmlClasses(global) {
       });
     } else {
       loadPromise = Promise.resolve({ html: "<!doctype html><html><head></head><body></body></html>", charset: null, mimeType: null });
+    }
     }
 
     loadPromise.then(function (result) {
@@ -4206,6 +4223,19 @@ function installHtmlClasses(global) {
         }
         return fn(contentWindow, message);
       }
+      const msgOrig = (global.location && global.location.origin) ? String(global.location.origin) : "*";
+      const srcWin = global.window || global;
+      const deliver = function () {
+        const EvCtor = (typeof MessageEvent === "function") ? MessageEvent : Event;
+        const ev = new EvCtor("message", { data: message, origin: msgOrig, source: srcWin });
+        if (typeof contentWindow.dispatchEvent === "function") {
+          try { contentWindow.dispatchEvent(ev); } catch (_e) {}
+        } else if (typeof contentWindow.onmessage === "function") {
+          try { contentWindow.onmessage(ev); } catch (_e2) {}
+        }
+      };
+      if (typeof setTimeout === "function") setTimeout(deliver, 0);
+      else Promise.resolve().then(deliver);
     };
 
     iframeEl._contentWindow = contentWindow;

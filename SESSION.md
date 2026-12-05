@@ -9752,3 +9752,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1277]** **#154 `/FileAPI/file/` 5/5 全绿 (97/97)** + **#155 `/webmessaging/without-ports/` 29/29 全绿 (39/39)** + **`/encoding/streams/` 11/14 (+8 子测至 115/118)** + **`/fetch/origin/` 4/43 (+2 子测)**：
   - `src/eval/wpt_native_runner.cp` + `src/js/shim/{file,window,element/html-element,element/html-classes}.js` + `src/js/runtime{,_source.cp}`：`normalizeFdCRLF`、`HTMLElement.prototype.click` 激活、`createIframePlaceholderDoc` `_iframeElement`、`ISO-2022-JP` `TextDecoder`、`SharedArrayBuffer`/`WebAssembly.Memory`、`explicit_done` 与 `fetch_tests_from_worker`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1278]** **`/encoding/streams/` 13/14 (+2/+3 至 118/118)**：
+  - `src/eval/wpt_native_runner.cp` + `src/js/shim/{file,index,element/html-classes,element/forms/input}.js` + `src/js/runtime{,_source.cp}`：`ISO-8859-14` `TextDecoder` 表、detached `ArrayBuffer` 零字节守卫、`contentWindow.postMessage` 异步派发、`document.all`、`test_driver_internal.action_sequence`、`/form-echo.py` 与 `HTMLInputElement.name` USV 规范化（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。

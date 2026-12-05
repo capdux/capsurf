@@ -389,7 +389,23 @@ function installInputElement(global) {
 
   Object.defineProperty(HTMLInputElement.prototype, "name", {
     get: function () { return this.getAttribute("name") || ""; },
-    set: function (v) { this.setAttribute("name", String(v)); },
+    set: function (v) {
+      const s = String(v);
+      let usv = "";
+      for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        if (c >= 0xD800 && c <= 0xDBFF) {
+          const next = (i + 1 < s.length) ? s.charCodeAt(i + 1) : 0;
+          if (next >= 0xDC00 && next <= 0xDFFF) { usv += s[i] + s[i + 1]; i++; }
+          else usv += "\uFFFD";
+        } else if (c >= 0xDC00 && c <= 0xDFFF) {
+          usv += "\uFFFD";
+        } else {
+          usv += s[i];
+        }
+      }
+      this.setAttribute("name", usv);
+    },
     configurable: true,
   });
 

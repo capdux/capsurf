@@ -2413,7 +2413,36 @@ function installShim(global) {
     if (!Object.getOwnPropertyDescriptor(docProto, "all")) {
       Object.defineProperty(docProto, "all", {
         get: function () {
-          return undefined;
+          const docRef = this;
+          const base = {
+            item: function (idxOrName) {
+              const list = docRef.querySelectorAll("*");
+              if (typeof idxOrName === "number") return list[idxOrName] || null;
+              return base.namedItem(String(idxOrName));
+            },
+            namedItem: function (name) {
+              const list = docRef.querySelectorAll("*");
+              const k = String(name);
+              for (let i = 0; i < list.length; i++) {
+                const el = list[i];
+                if ((el.getAttribute && el.getAttribute("id") === k) || (el.getAttribute && el.getAttribute("name") === k)) {
+                  return el;
+                }
+              }
+              return null;
+            },
+          };
+          return new Proxy(base, {
+            get: function (target, prop) {
+              if (prop === "length") return docRef.querySelectorAll("*").length;
+              if (prop in target) return target[prop];
+              if (typeof prop === "string") {
+                if (/^\d+$/.test(prop)) return docRef.querySelectorAll("*")[parseInt(prop, 10)];
+                return target.namedItem(prop) || undefined;
+              }
+              return undefined;
+            },
+          });
         },
         configurable: true,
       });

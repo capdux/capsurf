@@ -6176,3 +6176,7 @@
 ## [Phase 1277] #154 FileAPI/file 5/5 + #155 webmessaging/without-ports 29/29 + encoding/streams 115/118
 - `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,window,element/html-element,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `normalizeFdCRLF`、`proto.click` 激活、`createIframePlaceholderDoc` `_iframeElement`、`ISO-2022-JP`、`SharedArrayBuffer`/`WebAssembly.Memory`、`explicit_done` 与 `fetch_tests_from_worker`。
 - `test/stats.md`: 晋升 `/FileAPI/file/` (#154) 与 `/webmessaging/without-ports/` (#155) 至 §0.1，更新 `/encoding/streams/` (**11/14, 115/118**)、`/fetch/origin/` (**0/1, 4/43**)。
+
+## [Phase 1278] encoding/streams 13/14 (118/118)
+- `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,index,element/html-classes,element/forms/input}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ISO-8859-14`、detached `ArrayBuffer` 零字节守卫、`contentWindow.postMessage`、`document.all`、`action_sequence`、`/form-echo.py`、`HTMLInputElement.name` USV。
+- `test/stats.md`: 更新 `/encoding/streams/` (**13/14, 118/118**)。

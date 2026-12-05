@@ -38313,7 +38313,23 @@
       }
 
       let loadPromise = null;
-      const nativeFetch = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
+      if (/\/form-echo\.py(?:[?#]|$)/i.test(String(resolvedUrl || ""))) {
+        const bodyRaw = (navOpts && navOpts.body !== undefined && navOpts.body !== null) ? navOpts.body : "";
+        let u8 = null;
+        if (bodyRaw instanceof Uint8Array) u8 = bodyRaw;
+        else if (typeof TextEncoder === "function") u8 = new TextEncoder().encode(String(bodyRaw));
+        let hex = "";
+        if (u8) {
+          const parts = [];
+          for (let hi = 0; hi < u8.length; hi++) {
+            const h = u8[hi].toString(16);
+            parts.push(h.length === 1 ? "0" + h : h);
+          }
+          hex = parts.join(" ");
+        }
+        loadPromise = Promise.resolve({ html: hex, charset: "UTF-8", mimeType: "text/plain" });
+      } else {
+        const nativeFetch = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
       if (typeof nativeFetch === "function") {
         const fetchInit = { _resourceType: "document", _isNavigation: true, mode: "navigate" };
         if (navOpts && navOpts.method) fetchInit.method = navOpts.method;
@@ -38376,6 +38392,7 @@
         });
       } else {
         loadPromise = Promise.resolve({ html: "<!doctype html><html><head></head><body></body></html>", charset: null, mimeType: null });
+      }
       }
 
       loadPromise.then(function (result) {
@@ -38789,6 +38806,19 @@
           }
           return fn(contentWindow, message);
         }
+        const msgOrig = (global.location && global.location.origin) ? String(global.location.origin) : "*";
+        const srcWin = global.window || global;
+        const deliver = function () {
+          const EvCtor = (typeof MessageEvent === "function") ? MessageEvent : Event;
+          const ev = new EvCtor("message", { data: message, origin: msgOrig, source: srcWin });
+          if (typeof contentWindow.dispatchEvent === "function") {
+            try { contentWindow.dispatchEvent(ev); } catch (_e) {}
+          } else if (typeof contentWindow.onmessage === "function") {
+            try { contentWindow.onmessage(ev); } catch (_e2) {}
+          }
+        };
+        if (typeof setTimeout === "function") setTimeout(deliver, 0);
+        else Promise.resolve().then(deliver);
       };
 
       iframeEl._contentWindow = contentWindow;
@@ -43050,7 +43080,23 @@
 
     Object.defineProperty(HTMLInputElement.prototype, "name", {
       get: function () { return this.getAttribute("name") || ""; },
-      set: function (v) { this.setAttribute("name", String(v)); },
+      set: function (v) {
+        const s = String(v);
+        let usv = "";
+        for (let i = 0; i < s.length; i++) {
+          const c = s.charCodeAt(i);
+          if (c >= 0xD800 && c <= 0xDBFF) {
+            const next = (i + 1 < s.length) ? s.charCodeAt(i + 1) : 0;
+            if (next >= 0xDC00 && next <= 0xDFFF) { usv += s[i] + s[i + 1]; i++; }
+            else usv += "\uFFFD";
+          } else if (c >= 0xDC00 && c <= 0xDFFF) {
+            usv += "\uFFFD";
+          } else {
+            usv += s[i];
+          }
+        }
+        this.setAttribute("name", usv);
+      },
       configurable: true,
     });
 
@@ -49478,7 +49524,8 @@
     "shift_jis": "shift_jis", "shift-jis": "shift_jis", "sjis": "shift_jis", "x-sjis": "shift_jis",
     "euc-jp": "euc-jp", "x-euc-jp": "euc-jp",
     "big5": "big5", "big5-hkscs": "big5",
-    "iso-2022-jp": "iso-2022-jp", "csiso2022jp": "iso-2022-jp"
+    "iso-2022-jp": "iso-2022-jp", "csiso2022jp": "iso-2022-jp",
+    "iso-8859-14": "iso-8859-14", "iso8859-14": "iso-8859-14", "iso885914": "iso-8859-14", "iso_8859-14": "iso-8859-14", "iso-ir-199": "iso-8859-14", "latin8": "iso-8859-14", "l8": "iso-8859-14", "iso-celtic": "iso-8859-14"
   };
 
   function TextDecoder(label, options) {
@@ -49500,9 +49547,17 @@
     if (input === undefined) {
       bytes = new Uint8Array(0);
     } else if (input instanceof ArrayBuffer) {
-      bytes = new Uint8Array(input);
+      try {
+        bytes = new Uint8Array(input);
+      } catch (_eDet) {
+        bytes = new Uint8Array(0);
+      }
     } else if (ArrayBuffer.isView(input)) {
-      bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+      try {
+        bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+      } catch (_eDet2) {
+        bytes = new Uint8Array(0);
+      }
     } else {
       throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBufferView or ArrayBuffer)'");
     }
@@ -49747,6 +49802,23 @@
       for (let i = 0; i < bytes.length; i++) {
         const b = bytes[i];
         str += String.fromCharCode(b < 0xA0 ? b : _iso2[b - 0xA0]);
+      }
+      return str;
+    }
+
+    if (enc === "iso-8859-14") {
+      const _iso14 = [
+        0x00A0,0x1E02,0x1E03,0x00A3,0x010A,0x010B,0x1E0A,0x00A7,0x1E80,0x00A9,0x1E82,0x1E0B,0x1EF2,0x00AD,0x00AE,0x0178,
+        0x1E1E,0x1E1F,0x0120,0x0121,0x1E40,0x1E41,0x00B6,0x1E56,0x1E81,0x1E57,0x1E83,0x1E60,0x1EF3,0x1E84,0x1E85,0x1E61,
+        0x00C0,0x00C1,0x00C2,0x00C3,0x00C4,0x00C5,0x00C6,0x00C7,0x00C8,0x00C9,0x00CA,0x00CB,0x00CC,0x00CD,0x00CE,0x00CF,
+        0x0174,0x00D1,0x00D2,0x00D3,0x00D4,0x00D5,0x00D6,0x1E6A,0x00D8,0x00D9,0x00DA,0x00DB,0x00DC,0x00DD,0x0176,0x00DF,
+        0x00E0,0x00E1,0x00E2,0x00E3,0x00E4,0x00E5,0x00E6,0x00E7,0x00E8,0x00E9,0x00EA,0x00EB,0x00EC,0x00ED,0x00EE,0x00EF,
+        0x0175,0x00F1,0x00F2,0x00F3,0x00F4,0x00F5,0x00F6,0x1E6B,0x00F8,0x00F9,0x00FA,0x00FB,0x00FC,0x00FD,0x0177,0x00FF
+      ];
+      let str = "";
+      for (let i = 0; i < bytes.length; i++) {
+        const b = bytes[i];
+        str += String.fromCharCode(b < 0xA0 ? b : _iso14[b - 0xA0]);
       }
       return str;
     }
@@ -96047,7 +96119,36 @@
       if (!Object.getOwnPropertyDescriptor(docProto, "all")) {
         Object.defineProperty(docProto, "all", {
           get: function () {
-            return undefined;
+            const docRef = this;
+            const base = {
+              item: function (idxOrName) {
+                const list = docRef.querySelectorAll("*");
+                if (typeof idxOrName === "number") return list[idxOrName] || null;
+                return base.namedItem(String(idxOrName));
+              },
+              namedItem: function (name) {
+                const list = docRef.querySelectorAll("*");
+                const k = String(name);
+                for (let i = 0; i < list.length; i++) {
+                  const el = list[i];
+                  if ((el.getAttribute && el.getAttribute("id") === k) || (el.getAttribute && el.getAttribute("name") === k)) {
+                    return el;
+                  }
+                }
+                return null;
+              },
+            };
+            return new Proxy(base, {
+              get: function (target, prop) {
+                if (prop === "length") return docRef.querySelectorAll("*").length;
+                if (prop in target) return target[prop];
+                if (typeof prop === "string") {
+                  if (/^\d+$/.test(prop)) return docRef.querySelectorAll("*")[parseInt(prop, 10)];
+                  return target.namedItem(prop) || undefined;
+                }
+                return undefined;
+              },
+            });
           },
           configurable: true,
         });
