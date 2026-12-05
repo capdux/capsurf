@@ -2050,27 +2050,30 @@ function parseDocument(str, mime) {
           const el = doc.createElement(tagName);
           applyAttributes(el, attrStr);
 
+          const appendRawTextIfNeeded = (tagEl, lTag) => {
+            if (lTag === "style" || lTag === "script" || lTag === "title" || lTag === "textarea") {
+              const closeRe = new RegExp("</" + lTag + "\\s*>", "i");
+              const rest = input.slice(tokenRegex.lastIndex);
+              const cm = closeRe.exec(rest);
+              const rawEnd = cm ? tokenRegex.lastIndex + cm.index : input.length;
+              const rawBody = input.slice(tokenRegex.lastIndex, rawEnd);
+              const textBody = (lTag === "title" || lTag === "textarea") ? unescapeEntities(rawBody) : rawBody;
+              if (textBody.length > 0) tagEl.appendChild(doc.createTextNode(textBody));
+              tokenRegex.lastIndex = cm ? (rawEnd + cm[0].length) : input.length;
+              return true;
+            }
+            return false;
+          };
+
           if (lowerTag === "title" || lowerTag === "meta" || lowerTag === "link" || lowerTag === "style") {
             head.appendChild(el);
             if ((lowerTag === "title" || lowerTag === "style") && !isSelfClosing) {
-              stack.push(el);
+              if (!appendRawTextIfNeeded(el, lowerTag)) stack.push(el);
             }
           } else {
             stack[stack.length - 1].appendChild(el);
             if (!isSelfClosing && !HTML_VOID_TAGS.has(lowerTag)) {
-              if (lowerTag === "style" || lowerTag === "script" || lowerTag === "title" || lowerTag === "textarea") {
-                const closeRe = new RegExp("</" + lowerTag + "\\s*>", "i");
-                closeRe.lastIndex = tokenRegex.lastIndex;
-                const rest = input.slice(tokenRegex.lastIndex);
-                const cm = closeRe.exec(rest);
-                const rawEnd = cm ? tokenRegex.lastIndex + cm.index : input.length;
-                const rawBody = input.slice(tokenRegex.lastIndex, rawEnd);
-                const textBody = (lowerTag === "title" || lowerTag === "textarea") ? unescapeEntities(rawBody) : rawBody;
-                if (textBody.length > 0) el.appendChild(doc.createTextNode(textBody));
-                tokenRegex.lastIndex = cm ? (rawEnd + cm[0].length) : input.length;
-              } else {
-                stack.push(el);
-              }
+              if (!appendRawTextIfNeeded(el, lowerTag)) stack.push(el);
             }
           }
         }

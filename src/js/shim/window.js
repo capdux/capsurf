@@ -10034,12 +10034,20 @@ function installWindow(global) {
       if (!k.startsWith("--") && typeof v === "string" && /(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(v)) {
         const res = substituteStr(v, 0);
         if (res === INVALID || CSS_WIDE_AFTER_VAR.test(String(res).trim())) {
-          computedMap.delete(k);
+          if (INHERITED_CSS_PROPS.has(k) && computedMap._inheritedSnap && computedMap._inheritedSnap.has(k)) {
+            computedMap.set(k, computedMap._inheritedSnap.get(k));
+          } else {
+            computedMap.delete(k);
+          }
         } else if (typeof CSS !== "undefined" && typeof CSS.supports === "function" &&
                    STANDARD_COMPUTED_LONGHAND_SET.has(k) &&
                    !/\b(?:sign|abs|calc|min|max|clamp|sibling-|attr)\(/i.test(res) &&
                    !CSS.supports(k, res)) {
-          computedMap.delete(k);
+          if (INHERITED_CSS_PROPS.has(k) && computedMap._inheritedSnap && computedMap._inheritedSnap.has(k)) {
+            computedMap.set(k, computedMap._inheritedSnap.get(k));
+          } else {
+            computedMap.delete(k);
+          }
         } else {
           computedMap.set(k, res);
           if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_expandShorthand === "function") {
@@ -10617,6 +10625,7 @@ function installWindow(global) {
             fCache.elInline === elInlineSelf) {
           const cloned = new Map(fCache.map);
           if (fCache.impKeys && fCache.impKeys.size > 0) cloned._importantKeys = new Set(fCache.impKeys);
+          if (fCache.varTemplates && fCache.varTemplates.size > 0) cloned._varTemplates = new Map(fCache.varTemplates);
           return cloned;
         }
       }
@@ -10881,8 +10890,34 @@ function installWindow(global) {
     });
     if (_varTemplates) computedMap._varTemplates = _varTemplates;
 
+    // Pre-validate non-var registered custom properties before var() substitution
+    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isValidRegisteredPropertyValue === "function") {
+      for (const [k, rawV] of Array.from(computedMap.entries())) {
+        if (!k.startsWith("--")) continue;
+        const rawStr = String(rawV == null ? "" : rawV).trim();
+        if (!rawStr || /(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(rawStr)) continue;
+        const reg = (globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(k)) ||
+          (globalThis.__capsurf_atProperties && globalThis.__capsurf_atProperties.get(k));
+        if (!reg) continue;
+        const syn = String(reg.syntax || "*").trim();
+        if (syn !== "*" && !globalThis.__capsurf_isValidRegisteredPropertyValue(syn, rawStr, false)) {
+          if (reg.initialValue !== null && reg.initialValue !== undefined) {
+            computedMap.set(k, String(reg.initialValue));
+          } else {
+            computedMap.delete(k);
+          }
+        }
+      }
+    }
+    const parentElForInh = element ? (element.parentElement || element.parentNode) : null;
+    if (parentElForInh && parentElForInh.nodeType === 1 && computedMap.has("color") && /(?:^|[^a-z0-9_-])(?:var|env)\(/i.test(String(computedMap.get("color") || ""))) {
+      const pForInh = collectRawComputedMapReadonly(parentElForInh, "");
+      if (pForInh) computedMap._inheritedSnap = pForInh;
+    }
+
     // Resolve var() references using the complete (inherited + own) map
     resolveVarsInMap(computedMap);
+    delete computedMap._inheritedSnap;
 
     function canonicalizeRegisteredPropVal(synRaw, rawVal, fsPx) {
       const syn = String(synRaw || "*").trim();
@@ -11043,7 +11078,8 @@ function installWindow(global) {
     if (canUseFullCache && element && element.nodeType === 1) {
       const fullSnap = new Map(computedMap);
       const fullImp = computedMap._importantKeys ? new Set(computedMap._importantKeys) : null;
-      element[fullCacheProp] = { domEpoch: curDomEpoch, cssomEpoch: curCssomEpoch, sheetKey: sheetKey, activeEl: curActiveEl, hoveredNid: curHoveredNid, styleCount: styleNodes.length, elInline: elInlineSelf, map: fullSnap, impKeys: fullImp };
+      const fullTpl = computedMap._varTemplates ? new Map(computedMap._varTemplates) : null;
+      element[fullCacheProp] = { domEpoch: curDomEpoch, cssomEpoch: curCssomEpoch, sheetKey: sheetKey, activeEl: curActiveEl, hoveredNid: curHoveredNid, styleCount: styleNodes.length, elInline: elInlineSelf, map: fullSnap, impKeys: fullImp, varTemplates: fullTpl };
     } else if (fullCacheProp && element && element.nodeType === 1) {
       delete element[fullCacheProp];
     }
@@ -21010,9 +21046,13 @@ function makeComputedStyleMap(element, getComputedStyle, specified) {
         if (raw) {
           const num = reifyNumeric(raw);
           if (num) return [num];
+          if ((syn.includes("<image>") || syn.includes("<url>")) && /^url\(/i.test(raw)) {
+            return [new CSSImageValue(raw, property)];
+          }
           if (/^(?:none|auto|normal)$/i.test(raw) || /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(raw)) {
             return [new CSSKeywordValue(raw)];
           }
+          return [new CSSStyleValue(raw, property)];
         }
       }
     }

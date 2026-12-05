@@ -10098,7 +10098,7 @@
     if (ty === "<color>") return isValidCssValue("color", t);
     if (ty === "<angle>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<time>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:s|ms)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
-    if (ty === "<resolution>") return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:dpi|dpcm|dppx|x)$/i.test(t);
+    if (ty === "<resolution>") return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:dpi|dpcm|dppx|x)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<custom-ident>") {
       const cssIdentEscRe = /^(?:--|-?(?:[a-zA-Z_\u0080-\uFFFF]|\\(?:[0-9a-fA-F]{1,6}\s?|[^\r\n\f])))(?:[a-zA-Z0-9_\-\u0080-\uFFFF]|\\(?:[0-9a-fA-F]{1,6}\s?|[^\r\n\f]))*$/;
       return cssIdentEscRe.test(t) && !_CSS_WIDE_KW_SET.has(t.toLowerCase());

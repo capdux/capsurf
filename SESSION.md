@@ -9359,3 +9359,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1173]** `/css/css-properties-values-api/` **88/124 (1,080/1,372 子测, +2 文件)** + 3 个新池摸底：
   - `src/js/shim/{parser,cssom,animations,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `parser.js` `<style>`/`<script>`/`<title>`/`<textarea>` RAWTEXT 原文解析、`cssom.js` `svi`..`dvmax` 单位、`evalCssAnimationStyles` `elFsPx` 传参、`<string>#` 逗号列表规范化、`reMap` 保留 `_varTemplates` 及 `StylePropertyMapReadOnly._entries()` 缓存提速（`test_js_dom.cp` **9/9 PASS**）；`at-property` 与 `font-size-animation` 100% 全绿，且 `typedom.html` 从 >90s 超时提速至 **6.08s** 并直接拿下 **278/325** 子测。
   - 摸底新增：`/css/css-overflow/`（前 150）**37/150 (48/176, 24.7%)**、`/css/css-position/`（前 150）**83/150 (665/799, 55.3%)**、`/css/css-text-decor/`（前 150）**106/150 (492/554, 70.7%)**。
+
+- **[2026-12-05 Phase 1174]** `/css/css-properties-values-api/` **89/124 (1,084/1,372 子测, +1/+4)** + 3 个新池摸底：
+  - `src/js/shim/{parser,cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `parser.js` `<style>`/`<title>` RAWTEXT 优先拦截、`cssom.js` `<resolution>` `calc()` 支持、`fullCacheProp` 缓存 `_varTemplates`、注册属性预处理与继承回退及 `makeComputedStyleMap` `<image>`/`<color>` 重化（`test_js_dom.cp` **9/9 PASS**）；`register-property-sign-mixed-lengths` 全绿，`at-property-viewport-units*` 已解析出 `80px`/`60px`（仅余 iframe 视口尺寸 `400x200` 匹配）。
+  - 摸底新增：`/css/css-multicol/`（前 150）**75/150 (229/364, 50.0%)**、`/css/css-shapes/`（前 150）**95/150 (768/947, 63.3%)**、`/css/css-transforms/animation/`（64 全量）**14/64 (575/1,750, 21.9%)**。

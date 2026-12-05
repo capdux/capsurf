@@ -83,7 +83,7 @@
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
 | `/css/css-highlight-api/` (124 全量) | **28/124 (115/228, 22.6%)** | Phase 1158 摸底；主要为 `::highlight()` 绘制 reftest (87) 及 `highlightsFromPoint` 等 JS API |
-| `/css/css-properties-values-api/` (124 全量) | **88/124 (1,080/1,372, 78.7% 子测)** | Phase 1173 修复 `parser.js` RAWTEXT 原文解析、`svi`..`dvmax` 单位、`evalCssAnimationStyles` `elFsPx` 传参、`<string>#` 逗号列表规范化、`reMap` 保留 `_varTemplates` 及 `StylePropertyMapReadOnly._entries()` 缓存提速（+2 文件 / `at-property` 与 `font-size-animation` 全绿，且 `typedom.html` 6s 解锁 **278/325** 子测） |
+| `/css/css-properties-values-api/` (124 全量) | **89/124 (1,084/1,372, 79.0% 子测)** | Phase 1174 修复 `parser.js` `<style>`/`<title>` RAWTEXT 优先拦截、`<resolution>` `calc()` 支持、`fullCacheProp` 缓存 `_varTemplates`、注册属性预处理与继承回退及 `makeComputedStyleMap` `<image>`/`<color>` 重化（+1 文件 / +4 子测：`register-property-sign-mixed-lengths` 全绿） |
 | `/css/css-font-loading/` (33 全量) | **10/33 (24/106, 30.3%)** | Phase 1158 摸底；`FontFaceSet` CSS-connected 与描述符校验 |
 | `/css/cssom-view/` (前 150 项) | **54/150 (212/598, 36.0%)** | Phase 1159 摸底（共 247 项）；`getBoundingClientRect`/命中测试/`GeometryUtils`/`MediaQueryList` |
 | `/css/css-rhythm/` (35 全量) | **8/35 (70/201, 22.9%)** | Phase 1159 摸底；`block-step-*` 属性解析与块级步进布局 |
@@ -118,6 +118,9 @@
 | `/css/css-overflow/` (前 150 项) | **37/150 (48/176, 24.7%)** | Phase 1173 摸底（共 866 项）；滚动条占位与 `overflow: clip` reftest |
 | `/css/css-position/` (前 150 项) | **83/150 (665/799, 55.3%)** | Phase 1173 摸底（共 387 项）；`calc()` 项序与插值 |
 | `/css/css-text-decor/` (前 150 项) | **106/150 (492/554, 70.7%)** | Phase 1173 摸底（共 444 项）；装饰线重绘 invalidation reftest 与插值单位 |
+| `/css/css-multicol/` (前 150 项) | **75/150 (229/364, 50.0%)** | Phase 1174 摸底（共 722 项）；`spanner` 布局 reftest 与插值 |
+| `/css/css-shapes/` (前 150 项) | **95/150 (768/947, 63.3%)** | Phase 1174 摸底（共 383 项）；负进度缓动、`calc()` 项序与 `path()` 序列化 |
+| `/css/css-transforms/animation/` (64 全量) | **14/64 (575/1,750, 21.9%)** | Phase 1174 摸底；`transform`/`perspective`/`rotate` 合成与 OOM |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
