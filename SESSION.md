@@ -9827,3 +9827,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1301]** **`Node.insertBefore` `NotFoundError` 前置校验 + `HTMLElement` `onbeforematch`/`onbeforetoggle` + `DOMTokenList` 防护**：
   - `src/js/shim/{collections,node-base,element/element,element/html-classes}.js` + `src/js/runtime{,_source.cp}`：`insertBefore` 先校验 `refChild.parentNode === this`、`GLOBAL_EVENT_HANDLER_NAMES` 补齐 `onbeforematch`/`onbeforetoggle`、`DOMTokenList` 与 `toggleAttribute` 边界防护（`node -c` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1302]** **`img.complete.html` 19/19 全绿 (`the-img-element/` 3/5)** + **`fetch/orb/` 40/75 -> 51/75 (`nosniff.sub.any` 全绿)**：
+  - `src/js/shim/{element/html-classes,window}.js` + `src/js/runtime{,_source.cp}`：`triggerImageLoad` 维护 `doc._imgResolvedCache` 同步命中状态与 `about:` 异步 `error` 派发（`img.complete.html` **19/19**）；`window.js` ORB 拦截 `text/plain` 与无 `Content-Range` 206（`nosniff.sub.any` 全绿）（`node -c` PASS，`test_js_dom.cp` **9/9 PASS**）。

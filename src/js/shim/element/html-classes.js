@@ -1863,7 +1863,26 @@ function installHtmlClasses(global) {
       } catch (e) {}
       const docRef = self.ownerDocument || (typeof document !== "undefined" ? document : null);
       const imgCache = docRef ? (docRef._imgCache || (docRef._imgCache = new Map())) : null;
+      const resolvedCache = docRef ? (docRef._imgResolvedCache || (docRef._imgResolvedCache = new Map())) : null;
       const cacheKey = cacheUrl + (hasCrossOriginAttr ? "|co" : "|nc");
+      if (/^(?:about|javascript|mailto):/i.test(cacheUrl)) {
+        if (typeof setTimeout === "function") {
+          setTimeout(function () {
+            if (self._imgLoadSeq !== seq) return;
+            dispatchImgEvent(false, null);
+          }, 0);
+        } else {
+          dispatchImgEvent(false, null);
+        }
+        return;
+      }
+      if (resolvedCache && resolvedCache.has(cacheKey)) {
+        const cachedOutcome = resolvedCache.get(cacheKey);
+        if (cachedOutcome && cachedOutcome.ok) {
+          self._imgComplete = true;
+          self._lastDims = cachedOutcome.dims || { width: 0, height: 0 };
+        }
+      }
       let loadPromise = imgCache ? imgCache.get(cacheKey) : null;
       if (!loadPromise) {
         loadPromise = nativeFetch(str, hasCrossOriginAttr ? undefined : { mode: "no-cors" }).then(function (res) {
@@ -1944,6 +1963,7 @@ function installHtmlClasses(global) {
         if (imgCache) imgCache.set(cacheKey, loadPromise);
       }
       loadPromise.then(function (outcome) {
+        if (resolvedCache && outcome && outcome.ok) resolvedCache.set(cacheKey, outcome);
         if (self._imgLoadSeq !== seq) return;
         if (typeof setTimeout === "function") {
           setTimeout(function () {
@@ -1955,7 +1975,14 @@ function installHtmlClasses(global) {
         }
       });
     } catch (e) {
-      dispatchImgEvent(false, null);
+      if (typeof setTimeout === "function") {
+        setTimeout(function () {
+          if (self._imgLoadSeq !== seq) return;
+          dispatchImgEvent(false, null);
+        }, 0);
+      } else {
+        dispatchImgEvent(false, null);
+      }
     }
   }
   global.__capsurf_load_image_element = triggerImageLoad;

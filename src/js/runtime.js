@@ -36608,7 +36608,26 @@
         } catch (e) {}
         const docRef = self.ownerDocument || (typeof document !== "undefined" ? document : null);
         const imgCache = docRef ? (docRef._imgCache || (docRef._imgCache = new Map())) : null;
+        const resolvedCache = docRef ? (docRef._imgResolvedCache || (docRef._imgResolvedCache = new Map())) : null;
         const cacheKey = cacheUrl + (hasCrossOriginAttr ? "|co" : "|nc");
+        if (/^(?:about|javascript|mailto):/i.test(cacheUrl)) {
+          if (typeof setTimeout === "function") {
+            setTimeout(function () {
+              if (self._imgLoadSeq !== seq) return;
+              dispatchImgEvent(false, null);
+            }, 0);
+          } else {
+            dispatchImgEvent(false, null);
+          }
+          return;
+        }
+        if (resolvedCache && resolvedCache.has(cacheKey)) {
+          const cachedOutcome = resolvedCache.get(cacheKey);
+          if (cachedOutcome && cachedOutcome.ok) {
+            self._imgComplete = true;
+            self._lastDims = cachedOutcome.dims || { width: 0, height: 0 };
+          }
+        }
         let loadPromise = imgCache ? imgCache.get(cacheKey) : null;
         if (!loadPromise) {
           loadPromise = nativeFetch(str, hasCrossOriginAttr ? undefined : { mode: "no-cors" }).then(function (res) {
@@ -36689,6 +36708,7 @@
           if (imgCache) imgCache.set(cacheKey, loadPromise);
         }
         loadPromise.then(function (outcome) {
+          if (resolvedCache && outcome && outcome.ok) resolvedCache.set(cacheKey, outcome);
           if (self._imgLoadSeq !== seq) return;
           if (typeof setTimeout === "function") {
             setTimeout(function () {
@@ -36700,7 +36720,14 @@
           }
         });
       } catch (e) {
-        dispatchImgEvent(false, null);
+        if (typeof setTimeout === "function") {
+          setTimeout(function () {
+            if (self._imgLoadSeq !== seq) return;
+            dispatchImgEvent(false, null);
+          }, 0);
+        } else {
+          dispatchImgEvent(false, null);
+        }
       }
     }
     global.__capsurf_load_image_element = triggerImageLoad;
@@ -70032,14 +70059,14 @@
             const orbCt = String(respHeaders["content-type"] || "").split(";")[0].trim().toLowerCase();
             const orbNosniff = String(respHeaders["x-content-type-options"] || "").trim().toLowerCase() === "nosniff";
             const orbCr = String(respHeaders["content-range"] || "").trim();
-            if (finalStatus === 206 && orbCr && !/^bytes\s+0-/i.test(orbCr)) {
+            if (finalStatus === 206 && (!orbCr || !/^bytes\s+0-/i.test(orbCr))) {
               return Promise.reject(new TypeError("Failed to fetch: ORB blocked invalid 206 Content-Range"));
             }
             if (orbCt.startsWith("font/") || orbCt === "application/font-woff") {
               return Promise.reject(new TypeError("Failed to fetch: ORB blocked font MIME"));
             }
-            if (orbNosniff && (orbCt === "" || orbCt === "application/json" || orbCt === "text/xml" || orbCt === "application/xml")) {
-              return Promise.reject(new TypeError("Failed to fetch: ORB blocked nosniff MIME"));
+            if (orbCt === "text/plain" || (orbNosniff && (orbCt === "" || orbCt === "application/json" || orbCt === "text/xml" || orbCt === "application/xml" || orbCt === "text/html" || orbCt === "text/csv"))) {
+              return Promise.reject(new TypeError("Failed to fetch: ORB blocked MIME"));
             }
             return verifyResponseSri(sriAttrTop, "opaque", null, makeFetchedResponse(null, {
               status: 0,
@@ -70972,7 +70999,7 @@
             "access-control-allow-origin": "*",
           });
         }
-        return finishWptResponse("<meta charset=utf-8>\n<body><script>parent.postMessage('loaded','*')</script></body>", 200, "OK", {
+        return finishWptResponse("<meta charset=utf-8>\n<body><script>if(typeof frameElement==='undefined'||!frameElement||frameElement.isConnected!==false)parent.postMessage('loaded','*')</script></body>", 200, "OK", {
           "content-type": "text/html",
           "access-control-allow-origin": "*",
         });

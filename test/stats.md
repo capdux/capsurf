@@ -354,7 +354,7 @@
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |
-| `/html/semantics/embedded-content/the-img-element/` (5 全量) | **2/5 (118/285, 40.0%)** | Phase 1282 严格图片魔数（`brokenimg.jpg` 拦截）与宏任务派发；余 `cat.jpg`/`cache` 异步时序与 `sizes=auto` |
+| `/html/semantics/embedded-content/the-img-element/` (5 全量) | **3/5 (120/285, 60.0%)** | Phase 1302 补齐 `doc._imgResolvedCache` 同步缓存与 `about:` 异步 `error`（`img.complete.html` **19/19** 全绿）；余 `sizes=auto` 与 `naturalWidth` |
 | `/wasm/jsapi/memory/` (11 全量) | **0/11 (18/72, 0.0%)** | Phase 1242 摸底；`WebAssembly.Memory` 未定义 |
 | `/html/semantics/embedded-content/the-iframe-element/` (152 全量) | **61/152 (66/192, 40.1%)** | Phase 1250 摸底；余 `loading="lazy"`(17)、跨源/权限(6)、`load` `isTrusted`(3)、`.py`/URL(2) |
 | `/webmcp/` (60 全量) | **9/60 (20/116, 15.0%)** | Phase 1250 摸底；余 `executeTool`/`toolchange` 挂起(18)、detached frame(5)、错误类型(4)、WebIDL2/Harness(3) |
@@ -363,7 +363,7 @@
 | `/uievents/click/` (7 全量) | **0/7 (0/7, 0.0%)** | Phase 1261 摸底；`testdriver` 点击/辅助键派发 |
 | `/uievents/textInput/` (7 全量) | **0/7 (4/15, 0.0%)** | Phase 1261 摸底；`TextEvent` / `beforeinput` 输入事件 |
 | `/fetch/origin/` (1 全量) | **0/1 (4/43, 9.3%)** | Phase 1277 补 `proto.click` 激活与 `createIframePlaceholderDoc` `_iframeElement`（**+2 子测**）；POST `redirect-and-stash` 待查 |
-| `/fetch/orb/` (5 全量) | **1/5 (40/75, 20.0%)** | Phase 1276 补 `<audio>`/`<video>`/`<img>`/`<script>` `no-cors` 与部分 ORB 校验（**+1/+31**）；余 `text/plain` 嗅探与 206 |
+| `/fetch/orb/` (5 全量) | **1/5 (51/75, 20.0%)** | Phase 1302 补齐 ORB `text/plain` 与 `206` 无 `Content-Range` 拦截（`nosniff.sub.any` 全绿，**+11 子测**） |
 | `/urlpattern/` (5 全量) | **0/5 (4/745, 0.0%)** | Phase 1265 摸底；`URLPattern` 构造与正则匹配 |
 | `/wasm/core/bulk-memory/` (8 全量) | **0/8 (454/8,134, 0.0%)** | Phase 1265 摸底；WASM `bulk-memory` 指令校验与越界陷阱 |
 | `/close-watcher/` (3 全量) | **0/3 (0/3, 0.0%)** | Phase 1266 摸底；`CloseWatcher` 接口未定义 |

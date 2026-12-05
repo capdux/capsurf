@@ -6270,3 +6270,7 @@
 
 ## [Phase 1301] Node.insertBefore NotFoundError + onbeforematch/onbeforetoggle
 - `src/js/shim/{collections,node-base,element/element,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `insertBefore` `refChild` 前置校验、`onbeforematch`/`onbeforetoggle`、`DOMTokenList` 与 `toggleAttribute` 防护。
+
+## [Phase 1302] img.complete.html 19/19 (the-img-element 3/5) + fetch/orb 51/75
+- `src/js/shim/{element/html-classes,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `doc._imgResolvedCache` 同步命中与 `about:` 异步 `error`、ORB `text/plain` 与 206 拦截。
+- `test/stats.md`: 更新 `/html/semantics/embedded-content/the-img-element/` (**3/5, 120/285**) 与 `/fetch/orb/` (**51/75**)。
