@@ -3408,9 +3408,31 @@
         } else if (activationInfo.kind === "label") {
           const ctrl = activationInfo.control;
           if (ctrl && typeof ctrl.dispatchEvent === "function") {
-            const MC = MouseEventCtor || Event;
-            const fwdEvt = new MC("click", { bubbles: true, cancelable: true, composed: true });
-            ctrl.dispatchEvent(fwdEvt);
+            const PC = (typeof PointerEvent === "function" && event instanceof PointerEvent) ? PointerEvent : null;
+            const MC = PC || MouseEventCtor || Event;
+            const fwdInit = {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              view: event.view || null,
+              detail: event.detail || 0,
+              screenX: event.screenX || 0,
+              screenY: event.screenY || 0,
+              clientX: event.clientX || 0,
+              clientY: event.clientY || 0,
+              ctrlKey: Boolean(event.ctrlKey),
+              altKey: Boolean(event.altKey),
+              shiftKey: Boolean(event.shiftKey),
+              metaKey: Boolean(event.metaKey),
+              button: event.button || 0,
+              buttons: event.buttons || 0,
+            };
+            if (PC) {
+              fwdInit.pointerId = event.pointerId !== undefined ? event.pointerId : -1;
+              fwdInit.pointerType = event.pointerType !== undefined ? event.pointerType : "";
+            }
+            const fwdEvt = new MC("click", fwdInit);
+            internalDispatch(ctrl, fwdEvt, Boolean(event.isTrusted));
           }
         } else if (activationInfo.kind === "select") {
           if (!event._ksSelectHandled && typeof global.__capsurf_toggleSelectDropdown === "function") {
@@ -34399,7 +34421,7 @@
           }
           document.activeElement = this;
           const focusTag = this.tagName ? String(this.tagName).toUpperCase() : "";
-          if ((focusTag === "INPUT" || focusTag === "TEXTAREA") && typeof this.selectionStart === "number") {
+          if ((focusTag === "INPUT" || focusTag === "TEXTAREA") && this._selectionStart === undefined && typeof this.selectionStart === "number") {
             this._selectionStart = 0;
             this._selectionEnd = 0;
             this._selectionDirection = "none";
@@ -45158,58 +45180,17 @@
     const root = typeof control.getRootNode === "function" ? control.getRootNode() : null;
     if (!root || (root.nodeType !== 9 && root.nodeType !== 11)) return [];
     const matches = [];
-    const seen = new Set();
-
-    // 1. Explicit label with for="control.id"
-    const id = control.id || (typeof control.getAttribute === "function" ? control.getAttribute("id") : "");
-    if (id) {
-      const doc = root;
-      const primaryTarget = (doc && typeof doc.getElementById === "function") ? doc.getElementById(id) : control;
-      if (doc && typeof doc.querySelectorAll === "function" && (!primaryTarget || primaryTarget === control)) {
-        try {
-          const all = doc.querySelectorAll('label[for="' + id + '"]');
-          for (let i = 0; i < all.length; i++) {
-            const l = all[i];
-            if (!seen.has(l)) {
-              seen.add(l);
-              matches.push(l);
-            }
+    if (typeof root.querySelectorAll === "function") {
+      try {
+        const all = root.querySelectorAll("label");
+        for (let i = 0; i < all.length; i++) {
+          const up = typeof upgradeElement === "function" ? upgradeElement(all[i]) : all[i];
+          if (up && up.control === control) {
+            matches.push(up);
           }
-        } catch (e) {}
-        if (matches.length === 0) {
-          try {
-            const all = doc.querySelectorAll("label");
-            for (let i = 0; i < all.length; i++) {
-              const l = all[i];
-              const forAttr = typeof l.getAttribute === "function" ? l.getAttribute("for") : l.htmlFor;
-              if (forAttr === id && !seen.has(l)) {
-                seen.add(l);
-                matches.push(l);
-              }
-            }
-          } catch (e) {}
         }
-      }
+      } catch (e) {}
     }
-
-    // 2. Ancestor label(s) (only when label has no `for` attr and this control is its first labelable descendant)
-    const ancLabels = [];
-    let p = control.parentElement || control.parentNode;
-    while (p) {
-      if ((p.tagName || "").toLowerCase() === "label") {
-        const up = typeof upgradeElement === "function" ? upgradeElement(p) : p;
-        const hasFor = typeof up.hasAttribute === "function" ? up.hasAttribute("for") : (up.getAttribute && up.getAttribute("for") !== null);
-        if (!hasFor && up.control === control && !seen.has(up)) {
-          seen.add(up);
-          ancLabels.push(up);
-        }
-      }
-      p = p.parentElement || p.parentNode;
-    }
-    for (let i = ancLabels.length - 1; i >= 0; i--) {
-      matches.push(ancLabels[i]);
-    }
-
     return matches;
   }
 

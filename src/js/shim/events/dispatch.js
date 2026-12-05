@@ -1159,9 +1159,31 @@ function internalDispatch(target, event, trusted) {
       } else if (activationInfo.kind === "label") {
         const ctrl = activationInfo.control;
         if (ctrl && typeof ctrl.dispatchEvent === "function") {
-          const MC = MouseEventCtor || Event;
-          const fwdEvt = new MC("click", { bubbles: true, cancelable: true, composed: true });
-          ctrl.dispatchEvent(fwdEvt);
+          const PC = (typeof PointerEvent === "function" && event instanceof PointerEvent) ? PointerEvent : null;
+          const MC = PC || MouseEventCtor || Event;
+          const fwdInit = {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            view: event.view || null,
+            detail: event.detail || 0,
+            screenX: event.screenX || 0,
+            screenY: event.screenY || 0,
+            clientX: event.clientX || 0,
+            clientY: event.clientY || 0,
+            ctrlKey: Boolean(event.ctrlKey),
+            altKey: Boolean(event.altKey),
+            shiftKey: Boolean(event.shiftKey),
+            metaKey: Boolean(event.metaKey),
+            button: event.button || 0,
+            buttons: event.buttons || 0,
+          };
+          if (PC) {
+            fwdInit.pointerId = event.pointerId !== undefined ? event.pointerId : -1;
+            fwdInit.pointerType = event.pointerType !== undefined ? event.pointerType : "";
+          }
+          const fwdEvt = new MC("click", fwdInit);
+          internalDispatch(ctrl, fwdEvt, Boolean(event.isTrusted));
         }
       } else if (activationInfo.kind === "select") {
         if (!event._ksSelectHandled && typeof global.__capsurf_toggleSelectDropdown === "function") {

@@ -19,58 +19,17 @@ function collectLabelsArray(control) {
   const root = typeof control.getRootNode === "function" ? control.getRootNode() : null;
   if (!root || (root.nodeType !== 9 && root.nodeType !== 11)) return [];
   const matches = [];
-  const seen = new Set();
-
-  // 1. Explicit label with for="control.id"
-  const id = control.id || (typeof control.getAttribute === "function" ? control.getAttribute("id") : "");
-  if (id) {
-    const doc = root;
-    const primaryTarget = (doc && typeof doc.getElementById === "function") ? doc.getElementById(id) : control;
-    if (doc && typeof doc.querySelectorAll === "function" && (!primaryTarget || primaryTarget === control)) {
-      try {
-        const all = doc.querySelectorAll('label[for="' + id + '"]');
-        for (let i = 0; i < all.length; i++) {
-          const l = all[i];
-          if (!seen.has(l)) {
-            seen.add(l);
-            matches.push(l);
-          }
+  if (typeof root.querySelectorAll === "function") {
+    try {
+      const all = root.querySelectorAll("label");
+      for (let i = 0; i < all.length; i++) {
+        const up = typeof upgradeElement === "function" ? upgradeElement(all[i]) : all[i];
+        if (up && up.control === control) {
+          matches.push(up);
         }
-      } catch (e) {}
-      if (matches.length === 0) {
-        try {
-          const all = doc.querySelectorAll("label");
-          for (let i = 0; i < all.length; i++) {
-            const l = all[i];
-            const forAttr = typeof l.getAttribute === "function" ? l.getAttribute("for") : l.htmlFor;
-            if (forAttr === id && !seen.has(l)) {
-              seen.add(l);
-              matches.push(l);
-            }
-          }
-        } catch (e) {}
       }
-    }
+    } catch (e) {}
   }
-
-  // 2. Ancestor label(s) (only when label has no `for` attr and this control is its first labelable descendant)
-  const ancLabels = [];
-  let p = control.parentElement || control.parentNode;
-  while (p) {
-    if ((p.tagName || "").toLowerCase() === "label") {
-      const up = typeof upgradeElement === "function" ? upgradeElement(p) : p;
-      const hasFor = typeof up.hasAttribute === "function" ? up.hasAttribute("for") : (up.getAttribute && up.getAttribute("for") !== null);
-      if (!hasFor && up.control === control && !seen.has(up)) {
-        seen.add(up);
-        ancLabels.push(up);
-      }
-    }
-    p = p.parentElement || p.parentNode;
-  }
-  for (let i = ancLabels.length - 1; i >= 0; i--) {
-    matches.push(ancLabels[i]);
-  }
-
   return matches;
 }
 

@@ -5920,3 +5920,7 @@
 ## [Phase 1213] textfieldselection 7/14 (+4/+21) + canvas/the-canvas-state (#93) 100% + 2 池摸底
 - `src/js/shim/element/forms/{input,selection}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `input.value` 同值保护、受信任 `select` 事件与 `setRangeText()` 缺参 `TypeError`。
 - `test/stats.md`: 新增 `/html/canvas/element/the-canvas-state/` (**23/23, #93**) 至 §0.1 全绿，更新 `textfieldselection/` (**7/14, 274/576**)，登记 `permission-element/` (**3/11**)、`media-elements/` (**18/40**)。
+
+## [Phase 1214] focus() 选区保留 + label 转发点击 + the-fieldset-element (#94) 100%
+- `src/js/shim/{element/html-element,element/forms/label,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `focus()` 选区保留、`collectLabelsArray` 树序与 `<label>` 转发点击透传。
+- `test/stats.md`: 新增 `/html/semantics/forms/the-fieldset-element/` (**8/8, 15/15, #94**) 至 §0.1 全绿，更新 `textfieldselection/`，登记 `animation-frames/` (**7/8**)、`the-label-element/` (**5/7**)。

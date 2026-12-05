@@ -9518,3 +9518,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1213]** `/html/semantics/forms/textfieldselection/` **7/14 (+4 文件 / +21 子测至 274/576)** + 3 个新池摸底（含第 93 个全绿目录）：
   - `src/js/shim/element/forms/{input,selection}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`input.value` 同值赋不重置选区、`selectionchange`/`select` 受信任事件派发与 `setRangeText()` 缺参 `TypeError` 校验（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`e4d29ce4`）：`/html/canvas/element/the-canvas-state/`（23 全量）**23/23 (100%, 第 93 个全绿目录)**、`/html/semantics/permission-element/`（11 全量）**3/11 (6/15)**、`/html/semantics/embedded-content/media-elements/`（40 全量）**18/40 (105/154)**。
+
+- **[2026-12-05 Phase 1214]** `textfieldselection/selection-start-end` **37/45** + `<label>` 树序与转发点击 + 3 个新池摸底（含第 94 个全绿目录）：
+  - `src/js/shim/{element/html-element,element/forms/label,events/dispatch}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`focus()` 保留已有选区、`collectLabelsArray` 文档树序遍历及 `<label>` 转发点击 `isTrusted`/指针属性透传（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`86c9cce8`）：`/html/semantics/forms/the-fieldset-element/`（8 全量）**8/8 (15/15, 100%, 第 94 个全绿目录)**、`/html/webappapis/animation-frames/`（8 全量）**7/8 (7/8)**、`/html/semantics/forms/the-label-element/`（7 全量）**5/7 (79/84)**。
