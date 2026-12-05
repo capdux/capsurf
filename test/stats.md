@@ -206,7 +206,7 @@
 | `/css/selectors/` (57 非超时) | **42/57 (574+/599, 73.7%)** | Phase 1296 修复空 `:is()`/`:where()` 容错列表（`is-where-basic` **15/15** 全绿）与 `:has(+ / ~)` 兄弟子树匹配（`has-sibling` **57/71**, +12）；余 `:dir()` 重排 / `invalidation/` |
 | `/css/css-cascade/` (71 非超时) | **52/71 (183+/214, 73.2%)** | Phase 1297 修复 `cssom.js` `inlineAttr` 识别 `revert-rule`（`revert-rule-*` **4/4, 14/14** 全绿）；余 `@layer` 动态增删 / `revert` 剩余项 |
 | `/css/css-grid/grid-model/` (55 全量) | **45/55 (160/162, 81.8%)** | Phase 1299 修复 `ContentBox` 绝对定位 `min/max` 补齐 `pad_bdr`（`grid-box-sizing-001` 24/24）与根滚动条仅缩减 `html`/`body`（`grid-min-max-height-001` 12/12） |
-| `/dom/nodes/` (247 非超时) | **172/247 (8,268/10,753, 69.6%)** | `DOMException` / `DocumentType` |
+| `/dom/nodes/` (247 非超时) | **177/247 (8,320+/10,753, 71.7%)** | Phase 1300 修复 `Node.parentElement`、`Element[Symbol.unscopables]`、`CharacterData` 参数校验、`adoptNode(Document)`（`Node-parentElement` 12/12、`CharacterData-*` 9/9 157/157、`remove-unscopable` 6/6、`Document-adoptNode` 4/4 全绿） |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
 | `/css/css-typed-om/` (256 全量) | **254/256 (99.2%)** | Phase 1294 补齐 `window.js` `resolveVarString`（`animation-*` 7/7 241/241、`transition-*` 4/4 137/137 全通）；仅余 2 项 WPT 上游 `<position>` 缺失 |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |
@@ -302,7 +302,7 @@
 | `/html/syntax/parsing/` (12 全量) | **5/12 (69/2,517, 41.7%)** | Phase 1289 修复 `js_element_get_tag_name` 对 `<foreignObject>` 自身提前 break（`foreign-01.html` **37/37** 全绿）；余 `altGlyph` 1/2、实体与片段 |
 | `/css/printing/` (18 全量) | **9/18 (9/18, 50.0%)** | Phase 1206 摸底；打印动画与背景图 reftest |
 | `/html/infrastructure/` (22 全量) | **14/22 (59+/85, 63.6%)** | Phase 1298 补齐 `HTMLQuoteElement.cite` URL 解析与 `pipe=sub` `?encoding=` 参数替换（`utf-8?include=scheme` 通过） |
-| `/html/webappapis/scripting/` (21 全量) | **12/21 (39/50, 57.1%)** | Phase 1283 `initMessageEvent.length === 1`（**+1 子测**）；余 `reporterror`、`Atomics.waitAsync` 等 |
+| `/html/webappapis/scripting/` (21 全量) | **13/21 (374/426, 61.9%)** | Phase 1300 补齐 `onpagereveal`/`onpageswap` 与无 `defaultView` 禁用内联事件编译（`uncompiled_event_handler_with_scripting_disabled` 通过）；余 `beforematch`/`beforetoggle`/`reporterror` |
 | `/html/semantics/grouping-content/` (27 全量) | **24/27 (57/60, 88.9%)** | Phase 1298 修复 `cascade.cp` 祖先列表查找与 `box_builder.cp` 非列表容器透传计数器及 `painter.cp` `<pre>` 换行（`list-owner-ul/ol`、`not-being-rendered`、`reversed-1d`、`pre-reftest-001` 通过） |
 | `/css/CSS2/bidi-text/` (48 全量) | **6/48 (6/48, 12.5%)** | Phase 1208 摸底；`bidi-box-model-*.xht` reftest |
 | `/html/browsers/` (35 全量) | **24/35 (35/53, 68.6%)** | Phase 1210 修复 `popstate` `PopStateEvent`/`_isTrusted`、`window.length` 与 `contentWindow` getter（+1/+7）；余 `<object>`/`window.open` 子上下文 |

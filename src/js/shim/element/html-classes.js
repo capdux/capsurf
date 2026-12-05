@@ -6331,7 +6331,7 @@ function installHtmlClasses(global) {
       "onafterprint", "onbeforeprint", "onbeforeunload", "onblur",
       "onerror", "onfocus", "onhashchange", "onlanguagechange",
       "onload", "onmessage", "onmessageerror", "onoffline",
-      "ononline", "onpagehide", "onpageshow", "onpopstate",
+      "ononline", "onpagehide", "onpagereveal", "onpageshow", "onpageswap", "onpopstate",
       "onrejectionhandled", "onresize", "onscroll", "onstorage",
       "onunhandledrejection", "onunload",
     ];

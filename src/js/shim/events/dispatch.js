@@ -137,6 +137,7 @@ function _hydrateContentAttrHandler(target, eventType) {
     propName !== "ontouchstart" && propName !== "ontouchmove" &&
     propName !== "ontouchend" && propName !== "ontouchcancel"
   ) {
+    if (target.ownerDocument && target.ownerDocument.defaultView === null) return;
     const attrVal = target.getAttribute(propName);
     if (typeof attrVal === "string") {
       try {
@@ -939,6 +940,7 @@ function internalDispatch(target, event, trusted) {
         if (!hydrated[propName]) {
           hydrated[propName] = true;
           if (!hasOwnProp && typeof entry.getAttribute === "function" &&
+              !(entry.ownerDocument && entry.ownerDocument.defaultView === null) &&
               propName !== "ontouchstart" && propName !== "ontouchmove" &&
               propName !== "ontouchend" && propName !== "ontouchcancel") {
             const attrVal = entry.getAttribute(propName);
@@ -961,7 +963,7 @@ function internalDispatch(target, event, trusted) {
               onafterprint: 1, onbeforeprint: 1, onbeforeunload: 1, onblur: 1,
               onerror: 1, onfocus: 1, onhashchange: 1, onlanguagechange: 1,
               onload: 1, onmessage: 1, onmessageerror: 1, onoffline: 1,
-              ononline: 1, onpagehide: 1, onpageshow: 1, onpopstate: 1,
+              ononline: 1, onpagehide: 1, onpagereveal: 1, onpageshow: 1, onpageswap: 1, onpopstate: 1,
               onrejectionhandled: 1, onresize: 1, onscroll: 1, onstorage: 1,
               onunhandledrejection: 1, onunload: 1,
             };

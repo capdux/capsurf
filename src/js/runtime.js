@@ -2389,6 +2389,7 @@
       propName !== "ontouchstart" && propName !== "ontouchmove" &&
       propName !== "ontouchend" && propName !== "ontouchcancel"
     ) {
+      if (target.ownerDocument && target.ownerDocument.defaultView === null) return;
       const attrVal = target.getAttribute(propName);
       if (typeof attrVal === "string") {
         try {
@@ -3191,6 +3192,7 @@
           if (!hydrated[propName]) {
             hydrated[propName] = true;
             if (!hasOwnProp && typeof entry.getAttribute === "function" &&
+                !(entry.ownerDocument && entry.ownerDocument.defaultView === null) &&
                 propName !== "ontouchstart" && propName !== "ontouchmove" &&
                 propName !== "ontouchend" && propName !== "ontouchcancel") {
               const attrVal = entry.getAttribute(propName);
@@ -3213,7 +3215,7 @@
                 onafterprint: 1, onbeforeprint: 1, onbeforeunload: 1, onblur: 1,
                 onerror: 1, onfocus: 1, onhashchange: 1, onlanguagechange: 1,
                 onload: 1, onmessage: 1, onmessageerror: 1, onoffline: 1,
-                ononline: 1, onpagehide: 1, onpageshow: 1, onpopstate: 1,
+                ononline: 1, onpagehide: 1, onpagereveal: 1, onpageshow: 1, onpageswap: 1, onpopstate: 1,
                 onrejectionhandled: 1, onresize: 1, onscroll: 1, onstorage: 1,
                 onunhandledrejection: 1, onunload: 1,
               };
@@ -26129,7 +26131,7 @@
     if (off + cnt > len) {
       cnt = len - off;
     }
-    const str = String(data !== undefined ? data : "");
+    const str = String(data);
     const oldVal = cur;
     node._data = cur.slice(0, off) + str + cur.slice(off + cnt);
     if (node._nid !== undefined && nativeElementSetTextContent) {
@@ -26209,6 +26211,7 @@
       configurable: true,
     });
     proto.substringData = function (offset, count) {
+      if (arguments.length < 2) throw new TypeError("Failed to execute 'substringData' on 'CharacterData': 2 arguments required.");
       const cur = this.data;
       const len = cur.length;
       const off = offset >>> 0;
@@ -26225,9 +26228,11 @@
       return cur.slice(off, off + cnt);
     };
     proto.appendData = function (data) {
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'appendData' on 'CharacterData': 1 argument required.");
       characterDataReplaceData(this, this.length, 0, data);
     };
     proto.insertData = function (offset, data) {
+      if (arguments.length < 2) throw new TypeError("Failed to execute 'insertData' on 'CharacterData': 2 arguments required.");
       characterDataReplaceData(this, offset, 0, data);
     };
     proto.deleteData = function (offset, count) {
@@ -26729,7 +26734,27 @@
   }
 
   installChildNodeMethods(CharacterData.prototype);
-  if (typeof Element !== "undefined" && Element.prototype) installChildNodeMethods(Element.prototype);
+  if (typeof Element !== "undefined" && Element.prototype) {
+    installChildNodeMethods(Element.prototype);
+    if (typeof Symbol !== "undefined" && Symbol.unscopables) {
+      const existingUnscopables = Element.prototype[Symbol.unscopables] || {};
+      Object.defineProperty(Element.prototype, Symbol.unscopables, {
+        value: Object.assign(Object.create(null), existingUnscopables, {
+          before: true, after: true, replaceWith: true, remove: true, prepend: true, append: true,
+        }),
+        configurable: true,
+      });
+    }
+  }
+  if (typeof Node !== "undefined" && Node.prototype && !Object.getOwnPropertyDescriptor(Node.prototype, "parentElement")) {
+    Object.defineProperty(Node.prototype, "parentElement", {
+      get: function () {
+        const p = this.parentNode;
+        return (p && p.nodeType === 1) ? p : null;
+      },
+      configurable: true,
+    });
+  }
   if (typeof DocumentType !== "undefined" && DocumentType.prototype) installChildNodeMethods(DocumentType.prototype);
   global.__capsurf_installChildNodeMethods = installChildNodeMethods;
   if (typeof globalThis !== "undefined") globalThis.__capsurf_installChildNodeMethods = installChildNodeMethods;
@@ -41038,7 +41063,7 @@
         "onafterprint", "onbeforeprint", "onbeforeunload", "onblur",
         "onerror", "onfocus", "onhashchange", "onlanguagechange",
         "onload", "onmessage", "onmessageerror", "onoffline",
-        "ononline", "onpagehide", "onpageshow", "onpopstate",
+        "ononline", "onpagehide", "onpagereveal", "onpageshow", "onpageswap", "onpopstate",
         "onrejectionhandled", "onresize", "onscroll", "onstorage",
         "onunhandledrejection", "onunload",
       ];
@@ -96102,6 +96127,14 @@
       if (typeof docProto.adoptNode !== "function") {
         docProto.adoptNode = markNative(function (node) {
           if (!node || typeof node !== "object") return node;
+          if (node.nodeType === 9) {
+            if (typeof DOMException !== "undefined") {
+              throw new DOMException("Failed to execute 'adoptNode' on 'Document': The node provided is of type 'DOCUMENT_NODE', which may not be adopted.", "NotSupportedError");
+            }
+            const err = new Error("NotSupportedError");
+            err.name = "NotSupportedError";
+            throw err;
+          }
           if ((typeof ShadowRoot === "function" && node instanceof ShadowRoot) || (node.nodeType === 11 && node.host !== undefined && node.mode !== undefined)) {
             if (typeof DOMException !== "undefined") {
               throw new DOMException("Failed to execute 'adoptNode' on 'Document': The node provided is a shadow root, which may not be adopted.", "HierarchyRequestError");

@@ -6263,3 +6263,7 @@
 ## [Phase 1299] css-grid/grid-model 45/55 (+2) + css-flexbox 244/261 (+3)
 - `src/layout/{taffy_driver,layout_model}.cp`, `src/css/cascade.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ContentBox` `min/max` 补齐 `pad_bdr`、根滚动条仅缩减 `html`/`body`、溢出 `scrollHeight` 补齐 trailing padding、`flex` 三元速记校验。
 - `test/stats.md`: 更新 `/css/css-grid/grid-model/` (**45/55**) 与 `/css/css-flexbox/` (**244/261**)。
+
+## [Phase 1300] dom/nodes +5 (CharacterData-* 9/9) + webappapis/scripting 13/21
+- `src/render/painter.cp`, `src/js/shim/{node-base,index,element/html-classes,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Node.parentElement`、`Element[Symbol.unscopables]`、`CharacterData` 参数校验、`adoptNode(Document)`、`onpagereveal`/`onpageswap`、无 `defaultView` 禁用内联事件编译。
+- `test/stats.md`: 更新 `/dom/nodes/` (**177/247**) 与 `/html/webappapis/scripting/` (**13/21**)。

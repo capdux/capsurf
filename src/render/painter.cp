@@ -3387,24 +3387,34 @@ fn needsBidiParagraphPaint(doc: *const Document, styles: []const ComputedStyle, 
 
 fn findFirstVisibleTextRect(doc: *const Document, styles: []const ComputedStyle, rects: []const Rect, node_id: NodeId, depth: usize): Rect? {
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || depth > 48) return null;
+    let best: Rect? = null;
     let ch = doc.nodes.items[@as(usize, node_id)].first_child;
     while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
         const cn = &doc.nodes.items[@as(usize, ch)];
         if (cn.node_type == NodeType.Text) {
             if (@as(usize, ch) < rects.len && rects[@as(usize, ch)].visible && rects[@as(usize, ch)].width > 0.0) {
-                return rects[@as(usize, ch)];
+                const rc = rects[@as(usize, ch)];
+                if (b := best) {
+                    if (rc.x < b.x) best = rc;
+                } else {
+                    best = rc;
+                }
             }
         } else if (cn.node_type == NodeType.Element) {
             const cst = &styles[@as(usize, ch)];
             if (!isBlockOrOutOfFlowForBidi(cn, cst)) {
                 if (found := findFirstVisibleTextRect(doc, styles, rects, ch, depth + 1)) {
-                    return found;
+                    if (b := best) {
+                        if (found.x < b.x) best = found;
+                    } else {
+                        best = found;
+                    }
                 }
             }
         }
         ch = cn.next_sibling;
     }
-    return null;
+    return best;
 }
 
 fn pushBidiItem(buf: []BidiCharItem, count: *usize, item: BidiCharItem) {
@@ -4261,6 +4271,29 @@ fn countUtf8Cols(s: []const u8): usize {
                 const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
                 const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
                 canvas.drawAhemTextClipped(r.x + pad_l, draw_y, display_text, fsz, draw_color, active_clip);
+            } else if (node.hasTag("textarea") && (textHasBidiSignal(display_text) || style.direction == Direction.Rtl || style.unicode_bidi != UnicodeBidi.Normal)) {
+                const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
+                const line_h = style.resolvedLineHeight();
+                const base_rtl = (style.direction == Direction.Rtl);
+                let line_it = std.mem.splitScalar(u8, display_text, '\n');
+                let cur_y = r.y + pad_t + 2.0;
+                while (line_part := line_it.next()) {
+                    const lp = std.mem.trimEnd(u8, line_part, "\r");
+                    if (lp.len > 0) {
+                        let line_items: [1024]BidiCharItem = undefined;
+                        let line_cnt: usize = 0;
+                        let bi: usize = 0;
+                        while (bi < lp.len && line_cnt < 1024) {
+                            const cp = decodeUtf8Next(lp, &bi);
+                            line_items[line_cnt] = BidiCharItem{ cp: cp, color: draw_color, font_size: fsz, visible: true };
+                            line_cnt += 1;
+                        }
+                        if (line_cnt > 0) {
+                            drawBidiParagraphLine(canvas, line_items[0..line_cnt], base_rtl, r.x + pad_l + 2.0, cur_y, fsz, active_clip);
+                        }
+                    }
+                    cur_y += line_h;
+                }
             } else {
                 canvas.drawTextClipped(r.x + pad_l + 2.0, r.y + pad_t + 2.0, display_text, draw_color, active_clip);
             }

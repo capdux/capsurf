@@ -2321,7 +2321,7 @@ function characterDataReplaceData(node, offset, count, data) {
   if (off + cnt > len) {
     cnt = len - off;
   }
-  const str = String(data !== undefined ? data : "");
+  const str = String(data);
   const oldVal = cur;
   node._data = cur.slice(0, off) + str + cur.slice(off + cnt);
   if (node._nid !== undefined && nativeElementSetTextContent) {
@@ -2401,6 +2401,7 @@ function installCharacterDataMethods(proto) {
     configurable: true,
   });
   proto.substringData = function (offset, count) {
+    if (arguments.length < 2) throw new TypeError("Failed to execute 'substringData' on 'CharacterData': 2 arguments required.");
     const cur = this.data;
     const len = cur.length;
     const off = offset >>> 0;
@@ -2417,9 +2418,11 @@ function installCharacterDataMethods(proto) {
     return cur.slice(off, off + cnt);
   };
   proto.appendData = function (data) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'appendData' on 'CharacterData': 1 argument required.");
     characterDataReplaceData(this, this.length, 0, data);
   };
   proto.insertData = function (offset, data) {
+    if (arguments.length < 2) throw new TypeError("Failed to execute 'insertData' on 'CharacterData': 2 arguments required.");
     characterDataReplaceData(this, offset, 0, data);
   };
   proto.deleteData = function (offset, count) {
@@ -2921,7 +2924,27 @@ function installChildNodeMethods(proto) {
 }
 
 installChildNodeMethods(CharacterData.prototype);
-if (typeof Element !== "undefined" && Element.prototype) installChildNodeMethods(Element.prototype);
+if (typeof Element !== "undefined" && Element.prototype) {
+  installChildNodeMethods(Element.prototype);
+  if (typeof Symbol !== "undefined" && Symbol.unscopables) {
+    const existingUnscopables = Element.prototype[Symbol.unscopables] || {};
+    Object.defineProperty(Element.prototype, Symbol.unscopables, {
+      value: Object.assign(Object.create(null), existingUnscopables, {
+        before: true, after: true, replaceWith: true, remove: true, prepend: true, append: true,
+      }),
+      configurable: true,
+    });
+  }
+}
+if (typeof Node !== "undefined" && Node.prototype && !Object.getOwnPropertyDescriptor(Node.prototype, "parentElement")) {
+  Object.defineProperty(Node.prototype, "parentElement", {
+    get: function () {
+      const p = this.parentNode;
+      return (p && p.nodeType === 1) ? p : null;
+    },
+    configurable: true,
+  });
+}
 if (typeof DocumentType !== "undefined" && DocumentType.prototype) installChildNodeMethods(DocumentType.prototype);
 global.__capsurf_installChildNodeMethods = installChildNodeMethods;
 if (typeof globalThis !== "undefined") globalThis.__capsurf_installChildNodeMethods = installChildNodeMethods;
