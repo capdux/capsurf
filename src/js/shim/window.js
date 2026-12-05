@@ -5553,6 +5553,9 @@ function installWindow(global) {
       if (typeof Request === "function") {
         try {
           const valInit = Object.assign({}, init, { body: undefined, signal: undefined });
+          if (valInit._isNavigation && valInit.mode === "navigate") {
+            delete valInit.mode;
+          }
           if (init.mode === "no-cors" && fetchMethodCheck !== "GET" && fetchMethodCheck !== "HEAD" && fetchMethodCheck !== "POST") {
             throw new TypeError("Failed to execute 'fetch': no-cors mode only supports GET, HEAD, POST.");
           }
@@ -6333,9 +6336,10 @@ function installWindow(global) {
       }
     }
 
-    // Inject Origin header conditionally: tainted redirect, non-redirected non-GET/HEAD, or cross-origin cors (not navigation)
+    // Inject Origin header conditionally: tainted redirect (non-GET/HEAD or cors), non-redirected non-GET/HEAD, or cross-origin cors (not navigation)
     const isNavReq = Boolean(init && init._isNavigation);
-    if ((init && init._taintedOrigin) || (!isRedirected && reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD") || (!isSameOrigin && reqMode === "cors" && !isNavReq)) {
+    const allowTaintedOrigin = Boolean(init && init._taintedOrigin) && (reqMode === "cors" || (reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD"));
+    if (allowTaintedOrigin || (!isRedirected && reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD") || (!isSameOrigin && reqMode === "cors" && !isNavReq)) {
       let hasOriginHdr = false;
       const rHdrNames = Object.keys(reqHeaders);
       for (let oi = 0; oi < rHdrNames.length; oi++) {
@@ -7125,7 +7129,27 @@ function installWindow(global) {
       : (typeof Request !== "undefined" && resource instanceof Request ? String(resource.integrity || "") : "");
 
     if (isCacheableMethod && cachedEntry && cacheVaryOk) {
-      if (effectiveCacheMode === "force-cache" || effectiveCacheMode === "only-if-cached" || (effectiveCacheMode === "default" && isCacheEntryFresh(cachedEntry))) {
+      let isSwrHit = false;
+      if (effectiveCacheMode === "default" && !isCacheEntryFresh(cachedEntry)) {
+        const ccCached = String((cachedEntry.headers && cachedEntry.headers["cache-control"]) || "").toLowerCase();
+        if (ccCached.indexOf("no-store") === -1 && ccCached.indexOf("no-cache") === -1 && ccCached.indexOf("must-revalidate") === -1) {
+          const swrM = /stale-while-revalidate=(\d+)/.exec(ccCached);
+          if (swrM) {
+            const maxAgeM = /max-age=(\d+)/.exec(ccCached);
+            const maxAgeSec = maxAgeM ? parseInt(maxAgeM[1], 10) : 0;
+            const swrSec = parseInt(swrM[1], 10);
+            if ((Date.now() - (cachedEntry.storedAt || 0)) < (maxAgeSec + swrSec) * 1000) {
+              isSwrHit = true;
+            }
+          }
+        }
+      }
+      if (effectiveCacheMode === "force-cache" || effectiveCacheMode === "only-if-cached" || (effectiveCacheMode === "default" && (isCacheEntryFresh(cachedEntry) || isSwrHit))) {
+        if (isSwrHit && typeof setTimeout === "function") {
+          setTimeout(function () {
+            fetchFn.call(selfFetchCtx, cleanFullUrl, Object.assign({}, init || {}, { cache: "reload" })).catch(function () {});
+          }, 0);
+        }
         if (cachedEntry.redirectUrl) {
           const redirInit = Object.assign({}, init || {}, { _redirected: true, _redirectCount: redirectCount + 1 });
           return fetchFn.call(selfFetchCtx, cachedEntry.redirectUrl, redirInit);
@@ -7391,11 +7415,14 @@ function installWindow(global) {
           return fetchFn.call(selfFetchCtx, nextUrl, nextInit);
         }
       }
+      if (finalStatus >= 100 && finalStatus < 200 && finalStatus !== 101) {
+        return Promise.reject(new TypeError("Failed to fetch: unexpected 1xx response status " + finalStatus));
+      }
       const respType = (reqMode === "no-cors" && (!isSameOrigin || (init && init._taintedOrigin)))
         ? "opaque"
         : ((isSameOrigin && !(init && init._taintedOrigin)) ? "basic" : "cors");
-      const allowAny = finalStatus === 0 || finalStatus === 204 || finalStatus === 205 || finalStatus === 304;
-      const finalBody = (reqMethodNorm === "HEAD" || finalStatus === 204 || finalStatus === 205 || finalStatus === 304) ? null : bodyData;
+      const allowAny = finalStatus === 0 || finalStatus === 101 || finalStatus === 204 || finalStatus === 205 || finalStatus === 304;
+      const finalBody = (reqMethodNorm === "HEAD" || finalStatus === 101 || finalStatus === 204 || finalStatus === 205 || finalStatus === 304) ? null : bodyData;
       if (isCacheableMethod && effectiveCacheMode !== "no-store" && finalStatus === 200) {
         const ccResp = String(respHeaders["cache-control"] || "").toLowerCase();
         if (ccResp.indexOf("no-store") === -1) {
@@ -8183,6 +8210,30 @@ function installWindow(global) {
         respHdrs["referrer-policy"] = String(params.get("referrerPolicy"));
       }
       return finishWptResponse("<meta charset=utf-8>\n<body><script>parent.postMessage('action','*')</script></body>", 200, "OK", respHdrs);
+    }
+
+    if (inspectPathOnly.endsWith("/fetch/stale-while-revalidate/resources/stale-script.py")) {
+      const qIdx = urlStr.indexOf("?");
+      const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+      const params = new URLSearchParams(qStr);
+      const tok = params.get("token") || "";
+      const skey = "swr:" + tok;
+      let count = parseInt(String(wptStashMap.get(skey) || "0"), 10) || 0;
+      if (params.has("query")) {
+        return finishWptResponse("", 200, "OK", { "count": String(count) });
+      }
+      count += 1;
+      wptStashMap.set(skey, count);
+      let uid = "";
+      const alpha = "abcdefghijklmnopqrstuvwxyz";
+      for (let ui = 0; ui < 20; ui++) {
+        uid += alpha.charAt(Math.floor(Math.random() * 26));
+      }
+      return finishWptResponse("report('" + uid + "')", 200, "OK", {
+        "content-type": "text/javascript",
+        "cache-control": "private, max-age=0, stale-while-revalidate=60",
+        "unique-id": uid,
+      });
     }
 
     if (inspectPathOnly.endsWith("/xhr/resources/echo-headers.py")) {

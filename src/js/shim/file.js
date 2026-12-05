@@ -1176,7 +1176,8 @@ Request.prototype.clone = function () {
 Request.prototype.blob = function () {
   const self = this;
   return this._consumeBytes().then(function (u8) {
-    const mime = extractMimeFromHeaders(self._headers) || self._rawMimeType || "";
+    const hasCt = self._headers && typeof self._headers.has === "function" ? self._headers.has("content-type") : true;
+    const mime = extractMimeFromHeaders(self._headers) || (hasCt ? self._rawMimeType : "") || "";
     return new Blob([u8], { _rawType: mime, type: mime });
   });
 };
@@ -1629,7 +1630,8 @@ Response.prototype.blob = function () {
   }
   const self = this;
   return this._consumeBytes().then(function (u8) {
-    const mime = extractMimeFromHeaders(self._headers) || self._rawMimeType || "";
+    const hasCt = self._headers && typeof self._headers.has === "function" ? self._headers.has("content-type") : true;
+    const mime = extractMimeFromHeaders(self._headers) || (hasCt ? self._rawMimeType : "") || "";
     const blob = new Blob([u8], { _rawType: mime, type: mime });
     return blob;
   });
@@ -1846,7 +1848,10 @@ function patchExistingBodyBlob(Ctor) {
     Ctor.prototype.blob = function () {
       const self = this;
       return origBlob.call(self).then(function (b) {
-        if (self._rawMimeType != null) {
+        const hasCt = self.headers && typeof self.headers.has === "function" ? self.headers.has("content-type") : true;
+        if (!hasCt) {
+          b._type = "";
+        } else if (self._rawMimeType != null) {
           b._type = self._rawMimeType;
         } else {
           try {

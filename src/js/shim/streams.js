@@ -707,7 +707,7 @@
     function abortAction(error) {
       let abortPromise = Promise.resolve(undefined);
       if (!preventAbort) {
-        const shouldPropagateAbortError = dest._state === "writable" || dest._state === "erroring";
+        const shouldPropagateAbortError = dest._state === "writable";
         abortPromise = _promiseThen.call(writer.abort(error), undefined, function (e) {
           if (shouldPropagateAbortError) throw e;
         });

@@ -6164,3 +6164,7 @@
 ## [Phase 1274] #141 corp 4/4 + #142 metadata 3/3 + #143 cors 22/22 + #144 redirect 15/15
 - `src/eval/wpt_native_runner.cp`, `src/cdp/session_hooks.cp`, `src/js/shim/{window,element/html-classes,element/forms/form}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: CORP `redirect.py`、`validateAndFilterCors` 限 `cors`、`hosts[][www]`、`Sec-Fetch-*` + `echo-as-json.py`、`redirect-and-stash.py` + `referrer-policy.py`、定时器 `4500ms` 排空、`window.open` 外链脚本与 `with (window)`、`about:blank` iframe `fetch`、Worker `@tls` stash 桥。
 - `test/stats.md`: 晋升 `/fetch/cross-origin-resource-policy/` (#141)、`/fetch/metadata/` (#142)、`/fetch/api/cors/` (#143)、`/fetch/api/redirect/` (#144) 至 §0.1，更新 `basic/` (**30/31, 392/393**)、`origin/` (**0/1, 1/43**)。
+
+## [Phase 1275] #145 basic 31/31 + #146 security 1/1 + #147 swr 1/1 + #148 body 2/2 + #149 piping 13/13
+- `src/cdp/session_hooks.cp`, `src/js/shim/{file,streams,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `registerWorkerHooksOnly` 补齐 stash、放行 `navigate` 校验与污染 `Origin` 门控、`1xx`/`101`、`stale-while-revalidate` + `stale-script.py`、`pipeTo` `AbortError`、`Request`/`Response.blob()` 空 MIME。
+- `test/stats.md`: 晋升 `/fetch/api/basic/` (#145)、`/fetch/security/` (#146)、`/fetch/stale-while-revalidate/` (#147)、`/fetch/api/body/` (#148)、`/streams/piping/` (#149) 至 §0.1，更新 `origin/` (**0/1, 4/43**)。
