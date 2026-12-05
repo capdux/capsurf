@@ -4245,12 +4245,12 @@ function installHtmlClasses(global) {
     try {
       const phEv = typeof Event === "function" ? new Event("pagehide", { bubbles: false, cancelable: false }) : { type: "pagehide" };
       if (typeof cw.dispatchEvent === "function") cw.dispatchEvent(phEv);
-      if (typeof cw.onpagehide === "function") cw.onpagehide.call(cw, phEv);
+      else if (typeof cw.onpagehide === "function") cw.onpagehide.call(cw, phEv);
     } catch (_e) {}
     try {
       const ulEv = typeof Event === "function" ? new Event("unload", { bubbles: false, cancelable: false }) : { type: "unload" };
       if (typeof cw.dispatchEvent === "function") cw.dispatchEvent(ulEv);
-      if (typeof cw.onunload === "function") cw.onunload.call(cw, ulEv);
+      else if (typeof cw.onunload === "function") cw.onunload.call(cw, ulEv);
     } catch (_e) {}
   }
   global.__capsurf_on_iframe_disconnected = onIframeDisconnected;

@@ -93,7 +93,7 @@ fn wptIsBinaryResource(path: []const u8): bool {
     defer JS_FreeCString(raw_ctx, cptr);
     const raw_url = unsafe { cptr.?[0..len] };
     let path_part = raw_url;
-    const wpt_hosts: [12][]const u8 = [
+    const wpt_hosts: [24][]const u8 = [
         "http://web-platform.test:8000",
         "http://web-platform.test:8001",
         "http://www1.web-platform.test:8000",
@@ -106,6 +106,18 @@ fn wptIsBinaryResource(path: []const u8): bool {
         "https://www1.web-platform.test:8444",
         "https://www2.web-platform.test:8443",
         "https://www2.web-platform.test:8444",
+        "http://not-web-platform.test:8000",
+        "http://not-web-platform.test:8001",
+        "http://www1.not-web-platform.test:8000",
+        "http://www1.not-web-platform.test:8001",
+        "http://www2.not-web-platform.test:8000",
+        "http://www2.not-web-platform.test:8001",
+        "https://not-web-platform.test:8443",
+        "https://not-web-platform.test:8444",
+        "https://www1.not-web-platform.test:8443",
+        "https://www1.not-web-platform.test:8444",
+        "https://www2.not-web-platform.test:8443",
+        "https://www2.not-web-platform.test:8444",
     ];
     let matched_wpt = false;
     for (prefix of wpt_hosts) {
@@ -1991,11 +2003,12 @@ fn wptExecuteReftestScripts(
         * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_fixture", fix_fn);
         let base_buf = std.ArrayListUnmanaged(u8).empty;
         defer base_buf.deinit(allocator);
-        base_buf.appendSlice(allocator, "http://web-platform.test:8000/")?;
         let trimmed_name = rel_path;
         while (trimmed_name.len > 0 && trimmed_name[0] == '/') {
             trimmed_name = trimmed_name[1..];
         }
+        const base_origin = if (std.mem.indexOf(u8, trimmed_name, ".https.") != null) "https://web-platform.test:8443/" else "http://web-platform.test:8000/";
+        base_buf.appendSlice(allocator, base_origin)?;
         base_buf.appendSlice(allocator, trimmed_name)?;
         const base_js_val = JS_NewStringLen(ctx.raw_ctx, base_buf.items.ptr, base_buf.items.len);
         * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurfWptBaseUrl", base_js_val);
@@ -2176,7 +2189,8 @@ fn wptRenderHtmlToRgba(
             trimmed_rel = trimmed_rel[1..];
         }
         if (trimmed_rel.len > 0) {
-            doc_url_buf.appendSlice(allocator, "http://web-platform.test:8000/")?;
+            const base_origin = if (std.mem.indexOf(u8, trimmed_rel, ".https.") != null) "https://web-platform.test:8443/" else "http://web-platform.test:8000/";
+            doc_url_buf.appendSlice(allocator, base_origin)?;
             doc_url_buf.appendSlice(allocator, trimmed_rel)?;
             doc_url = doc_url_buf.items;
         }
@@ -2479,15 +2493,15 @@ pub struct WptNativeRunner {
                         if (std.mem.indexOfScalar(u8, key, '\n') == null && std.mem.indexOfScalar(u8, key, '{') == null) {
                             let repl: ([]const u8)? = null;
                             if (std.mem.eql(u8, key, "hosts[alt][]")) {
-                                repl = "localhost";
+                                repl = "not-web-platform.test";
                             } else if (std.mem.eql(u8, key, "domains[www]") || std.mem.eql(u8, key, "domains[www1]")) {
                                 repl = "www1.web-platform.test";
                             } else if (std.mem.eql(u8, key, "hosts[alt][www]") || std.mem.eql(u8, key, "hosts[alt][www1]")) {
-                                repl = "www1.localhost";
+                                repl = "www1.not-web-platform.test";
                             } else if (std.mem.eql(u8, key, "domains[www2]")) {
                                 repl = "www2.web-platform.test";
                             } else if (std.mem.eql(u8, key, "hosts[alt][www2]")) {
-                                repl = "www2.localhost";
+                                repl = "www2.not-web-platform.test";
                             } else if (std.mem.eql(u8, key, "host") || std.mem.eql(u8, key, "domains[]") ||
                                 std.mem.startsWith(u8, key, "domains[") || std.mem.startsWith(u8, key, "hosts[") ||
                                 std.mem.eql(u8, key, "location[hostname]"))
@@ -2870,11 +2884,12 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_fixture", fix_fn);
             let base_buf = std.ArrayListUnmanaged(u8).empty;
             defer base_buf.deinit(allocator);
-            base_buf.appendSlice(allocator, "http://web-platform.test:8000/")?;
             let trimmed_name = name;
             while (trimmed_name.len > 0 && trimmed_name[0] == '/') {
                 trimmed_name = trimmed_name[1..];
             }
+            const base_origin = if (std.mem.indexOf(u8, trimmed_name, ".https.") != null) "https://web-platform.test:8443/" else "http://web-platform.test:8000/";
+            base_buf.appendSlice(allocator, base_origin)?;
             base_buf.appendSlice(allocator, trimmed_name)?;
             const base_js_val = JS_NewStringLen(ctx.raw_ctx, base_buf.items.ptr, base_buf.items.len);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurfWptBaseUrl", base_js_val);

@@ -991,6 +991,8 @@ function Request(input, init) {
   if (srcSig) {
     if (srcSig.aborted) {
       if (typeof baseSig._abort === "function") baseSig._abort(srcSig.reason);
+    } else if (Array.isArray(srcSig._dependents)) {
+      srcSig._dependents.push(baseSig);
     } else if (typeof srcSig.addEventListener === "function") {
       srcSig.addEventListener("abort", function () {
         if (typeof baseSig._abort === "function") baseSig._abort(srcSig.reason);

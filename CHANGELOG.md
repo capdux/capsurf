@@ -6156,3 +6156,7 @@
 ## [Phase 1272] fetch/content-type 152/153 (+58) + basic 30/31 + cors 380/419 (+41) + redirect 367/374
 - `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,element/html-classes,node-base,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `blob()` 动态 MIME、`text/plain` iframe、CORP `hosts[alt]` 与 `.https.`、`formData` abort、`step_wait*`、`opaque` SRI、定时器 `3600ms`、`postMessage` 宏任务、`iframe.remove()` `pagehide`/`unload` 与混合内容拦截。
 - `test/stats.md`: 更新 `content-type/` (**3/4, 152/153**)、`basic/` (**30/31, 387/393**)、`cors/` (**21/22, 380/419**)、`redirect/` (**13/15, 367/374**)。
+
+## [Phase 1273] #139 fetch/content-type 4/4 + #140 fetch/api/abort 3/3 + redirect 14/15 + corp 25/29
+- `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,element/html-classes,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `content-type.py` `join(", ")`、`not-web-platform.test` 避开 PNA、`.https.` origin、`Request.signal` `_dependents`、`stash-put.py` `disallow_cross_origin`、`window.open`/`close` 生命周期。
+- `test/stats.md`: 晋升 `/fetch/content-type/` (#139) 与 `/fetch/api/abort/` (#140) 至 §0.1，更新 `redirect/` (**14/15, 368/374**)、`corp/` (**2/4, 25/29**)。

@@ -38824,12 +38824,12 @@
       try {
         const phEv = typeof Event === "function" ? new Event("pagehide", { bubbles: false, cancelable: false }) : { type: "pagehide" };
         if (typeof cw.dispatchEvent === "function") cw.dispatchEvent(phEv);
-        if (typeof cw.onpagehide === "function") cw.onpagehide.call(cw, phEv);
+        else if (typeof cw.onpagehide === "function") cw.onpagehide.call(cw, phEv);
       } catch (_e) {}
       try {
         const ulEv = typeof Event === "function" ? new Event("unload", { bubbles: false, cancelable: false }) : { type: "unload" };
         if (typeof cw.dispatchEvent === "function") cw.dispatchEvent(ulEv);
-        if (typeof cw.onunload === "function") cw.onunload.call(cw, ulEv);
+        else if (typeof cw.onunload === "function") cw.onunload.call(cw, ulEv);
       } catch (_e) {}
     }
     global.__capsurf_on_iframe_disconnected = onIframeDisconnected;
@@ -48473,6 +48473,8 @@
     if (srcSig) {
       if (srcSig.aborted) {
         if (typeof baseSig._abort === "function") baseSig._abort(srcSig.reason);
+      } else if (Array.isArray(srcSig._dependents)) {
+        srcSig._dependents.push(baseSig);
       } else if (typeof srcSig.addEventListener === "function") {
         srcSig.addEventListener("abort", function () {
           if (typeof baseSig._abort === "function") baseSig._abort(srcSig.reason);
@@ -67598,7 +67600,9 @@
       }
       if (!(typeof Request !== "undefined" && resource instanceof Request) && !init._redirected && !init._intercepted) {
         try {
-          const fBase = (typeof location !== "undefined" && location && location.href && location.href !== "about:blank") ? location.href : "http://web-platform.test:8000/";
+          const fBase = (this && this.location && this.location.href && this.location.href !== "about:blank")
+            ? this.location.href
+            : ((typeof location !== "undefined" && location && location.href && location.href !== "about:blank") ? location.href : "http://web-platform.test:8000/");
           const chkU = new URL(String(resource || ""), fBase);
           if (chkU.username !== "" || chkU.password !== "") {
             return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': Request cannot be constructed from a URL that includes credentials."));
@@ -67682,7 +67686,9 @@
       } else {
         urlStr = String(resource || "");
         try {
-          const fBase = (typeof location !== "undefined" && location && location.href && location.href !== "about:blank") ? location.href : "http://web-platform.test:8000/";
+          const fBase = (this && this.location && this.location.href && this.location.href !== "about:blank")
+            ? this.location.href
+            : ((typeof location !== "undefined" && location && location.href && location.href !== "about:blank") ? location.href : "http://web-platform.test:8000/");
           parsedInitUrl = new URL(urlStr, fBase);
           urlStr = parsedInitUrl.href;
         } catch (_uErr) {
@@ -69564,6 +69570,15 @@
         const params = new URLSearchParams(qStr);
         const k = params.get("key") || "";
         const v = params.get("value") || "";
+        if (params.has("disallow_cross_origin")) {
+          let curOrig = "";
+          try { curOrig = new URL(cleanFullUrl).origin; } catch (_e) {}
+          if (params.get("mode") !== "no-cors" && params.get("frame_origin") !== curOrig) {
+            return finishWptResponse("not stashing for cors request", 200, "OK", { "content-type": "text/plain" });
+          }
+          if (k) wptStashMap.set(k, v);
+          return finishWptResponse("", 200, "OK", { "content-type": "text/plain" });
+        }
         if (k) wptStashMap.set(k, v);
         return finishWptResponse("", 200, "OK", { "content-type": "text/plain", "access-control-allow-origin": "*" });
       }
@@ -70082,7 +70097,7 @@
         const content = params.has("content") ? String(params.get("content")) : "<b>hi</b>\n";
         if (params.has("single_header")) {
           const respHdrs = { "x-content-type-options": "nosniff" };
-          if (vals.length > 0) respHdrs["content-type"] = vals.join(",");
+          if (vals.length > 0) respHdrs["content-type"] = vals.join(", ");
           return finishWptResponse(content, 200, "OK", respHdrs);
         }
         const pairs = [["x-content-type-options", "nosniff"]];
@@ -91734,25 +91749,131 @@
       if (!popupDoc) {
         popupDoc = { title: "", URL: fullUrl };
       }
+      let parsedLoc = null;
+      try { parsedLoc = new URL(fullUrl); } catch (_e) {}
+      const popupLoc = parsedLoc ? {
+        href: parsedLoc.href,
+        origin: parsedLoc.origin,
+        protocol: parsedLoc.protocol,
+        host: parsedLoc.host,
+        hostname: parsedLoc.hostname,
+        port: parsedLoc.port,
+        pathname: parsedLoc.pathname,
+        search: parsedLoc.search,
+        hash: parsedLoc.hash,
+      } : { href: fullUrl };
+      const popupListeners = new Map();
+      const callerWin = (this && typeof this === "object" && typeof this.postMessage === "function") ? this : global;
       const popupWin = {
         closed: false,
-        opener: global,
+        opener: callerWin,
+        parent: null,
+        top: null,
         console: global.console,
         Promise: global.Promise,
-        location: { href: fullUrl },
+        location: popupLoc,
         document: popupDoc,
-        close: function () { this.closed = true; },
+        addEventListener: function (type, cb) {
+          const k = String(type);
+          if (!popupListeners.has(k)) popupListeners.set(k, []);
+          const arr = popupListeners.get(k);
+          if (typeof cb === "function" && arr.indexOf(cb) === -1) arr.push(cb);
+        },
+        removeEventListener: function (type, cb) {
+          const arr = popupListeners.get(String(type));
+          if (!arr) return;
+          const idx = arr.indexOf(cb);
+          if (idx !== -1) arr.splice(idx, 1);
+        },
+        dispatchEvent: function (ev) {
+          const arr = popupListeners.get(String(ev && ev.type));
+          if (arr) {
+            const copy = arr.slice();
+            for (let i = 0; i < copy.length; i++) {
+              try { copy[i].call(popupWin, ev); } catch (_e) {}
+            }
+          }
+          const onProp = ev && ev.type ? popupWin["on" + ev.type] : null;
+          if (typeof onProp === "function") {
+            try { onProp.call(popupWin, ev); } catch (_e) {}
+          }
+          return true;
+        },
+        fetch: function (res, init) { return fetchFn.call(popupWin, res, init); },
+        postMessage: function (msg, targetOrig, transfer) {
+          if (typeof global.__capsurf_postMessage === "function") {
+            return global.__capsurf_postMessage(popupWin, msg, targetOrig, transfer);
+          }
+        },
+        close: function () {
+          if (this.closed) return;
+          try {
+            if (popupDoc && typeof popupDoc.querySelectorAll === "function" && typeof global.__capsurf_on_iframe_disconnected === "function") {
+              const frms = popupDoc.querySelectorAll("iframe, frame");
+              for (let fi = 0; fi < frms.length; fi++) {
+                global.__capsurf_on_iframe_disconnected(frms[fi]);
+              }
+            }
+          } catch (_e) {}
+          try {
+            popupWin.dispatchEvent(new Event("pagehide", { bubbles: false, cancelable: false }));
+            popupWin.dispatchEvent(new Event("unload", { bubbles: false, cancelable: false }));
+          } catch (_e) {}
+          this.closed = true;
+        },
         focus: function () {},
         blur: function () {},
-        postMessage: function () {},
         alert: function (msg) { if (typeof global.alert === "function") return global.alert(msg); },
         confirm: function (msg) { return typeof global.confirm === "function" ? global.confirm(msg) : false; },
         prompt: function (msg, def) { return typeof global.prompt === "function" ? global.prompt(msg, def) : null; },
       };
       popupWin.window = popupWin;
       popupWin.self = popupWin;
+      popupWin.parent = popupWin;
+      popupWin.top = popupWin;
+      if (typeof global.__capsurf_decorate_iframe_window === "function") {
+        try { global.__capsurf_decorate_iframe_window(popupWin); } catch (_e) {}
+      }
       if (popupDoc && typeof popupDoc === "object") {
         try { popupDoc.defaultView = popupWin; } catch (e) {}
+      }
+      if (fullUrl && fullUrl !== "about:blank") {
+        const loadPopupHtml = function () {
+          let html = null;
+          if (typeof global.__capsurf_native_load_fixture === "function") {
+            html = global.__capsurf_native_load_fixture(fullUrl);
+          }
+          if (html !== null && html !== undefined) {
+            try {
+              const DP = global.DOMParser || (typeof DOMParser === "function" ? DOMParser : null);
+              if (DP) {
+                const nd = new DP().parseFromString(String(html), "text/html");
+                nd._mutable = true;
+                nd.URL = fullUrl;
+                nd.documentURI = fullUrl;
+                nd.baseURI = fullUrl;
+                nd.defaultView = popupWin;
+                popupWin.document = nd;
+                if (typeof nd.querySelectorAll === "function") {
+                  const scripts = nd.querySelectorAll("script");
+                  for (let si = 0; si < scripts.length; si++) {
+                    const sc = scripts[si];
+                    const code = sc.textContent || "";
+                    if (code.trim()) {
+                      try {
+                        const fn = new Function("window", "self", "document", "location", "opener", "fetch", "setTimeout", code);
+                        fn.call(popupWin, popupWin, popupWin, nd, popupLoc, callerWin, popupWin.fetch, global.setTimeout);
+                      } catch (_se) {}
+                    }
+                  }
+                }
+              }
+            } catch (_pe) {}
+            try { popupWin.dispatchEvent(new Event("load", { bubbles: false, cancelable: false })); } catch (_le) {}
+          }
+        };
+        if (typeof setTimeout === "function") setTimeout(loadPopupHtml, 0);
+        else Promise.resolve().then(loadPopupHtml);
       }
       return popupWin;
     }, "open");
