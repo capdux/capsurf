@@ -532,6 +532,19 @@ fn it_isSpaceLike(code: u32): bool {
     return code == ' ' || code == '\t';
 }
 
+fn it_tabAdvance(pos: f32, style: *const ParleyTextStyle): f32 {
+    const space_adv = it_codepointAdvance(' ', style);
+    const tab_w: f32 = if (style.tab_size_is_length)
+        style.tab_size
+    else
+        (if (style.tab_size >= 0.0) style.tab_size else 8.0) * space_adv;
+    if (tab_w <= 0.001) return 0.0;
+    const safe_pos = if (pos >= 0.0) pos else 0.0;
+    const stop_idx = @floor((safe_pos + 0.0001) / tab_w) + 1.0;
+    const delta = stop_idx * tab_w - safe_pos;
+    return if (delta > 0.001) delta else tab_w;
+}
+
 /// Measures inline text layout, intrinsic min/max-content widths, soft/hard line breaking,
 /// baselines, and `-webkit-line-clamp` truncation using Parley font metrics and UAX #14 rules.
 pub fn measureInlineText(
@@ -599,7 +612,10 @@ pub fn measureInlineText(
                 continue;
             }
 
-            const adv = it_codepointAdvance(step.code, style);
+            const adv = if (step.code == '\t' && preserve_trailing_space)
+                it_tabAdvance(seg_visible_w + seg_trailing_space_w, style)
+            else
+                it_codepointAdvance(step.code, style);
             if (it_isSpaceLike(step.code)) {
                 seg_trailing_space_w += adv;
                 if (atom_w > min_content_w) min_content_w = atom_w;
@@ -710,7 +726,10 @@ pub fn measureInlineText(
             continue;
         }
 
-        const adv = it_codepointAdvance(step.code, style);
+        const adv = if (step.code == '\t' && preserve_trailing_space)
+            it_tabAdvance(cur_line_w + pending_sp_w + word_w, style)
+        else
+            it_codepointAdvance(step.code, style);
 
         if (it_isSpaceLike(step.code)) {
             if (word_w > 0.0) {

@@ -584,6 +584,14 @@ pub fn resolveStrutMetrics(style: *const ParleyTextStyle): ResolvedFontMetrics {
 /// A tab character advances to the next multiple of `tab_size_spaces * space_advance`
 /// strictly greater than `current_x` (minimum advance of one space if aligned).
 pub fn advanceTabStop(current_x: f32, tab_size_spaces: f32, space_advance: f32): f32 {
+    if (tab_size_spaces < 0.0) {
+        const tab_width = -tab_size_spaces;
+        if (tab_width <= 0.001) return 0.0;
+        const pos: f32 = if (current_x >= 0.0) current_x else 0.0;
+        const stop_idx: f32 = ifc_floorF32((pos + 0.0001) / tab_width) + 1.0;
+        const delta: f32 = stop_idx * tab_width - pos;
+        return if (delta > 0.001) delta else tab_width;
+    }
     const safe_spaces: f32 = if (tab_size_spaces > 0.0) tab_size_spaces else IFC_DEFAULT_TAB_SIZE;
     const safe_space_adv: f32 = if (space_advance > 0.0) space_advance else 4.0;
     const tab_width: f32 = safe_spaces * safe_space_adv;
@@ -1020,7 +1028,7 @@ pub struct InlineBoxSpan {
             vertical_align: VerticalAlignSpec.baseline(),
             font_metrics: fm,
             is_monospace: false,
-            tab_size: IFC_DEFAULT_TAB_SIZE,
+            tab_size: if (style.tab_size_is_length) -style.tab_size else style.tab_size,
             has_background_or_border: false,
             bidi_level: if (style.direction == .Rtl) @as(u8, 1) else @as(u8, 0),
         };
@@ -1475,7 +1483,7 @@ fn ifc_effectiveMonospace(span_idx: u32, spans: []const InlineBoxSpan): bool {
 fn ifc_effectiveTabSize(span_idx: u32, spans: []const InlineBoxSpan): f32 {
     if (span_idx != IFC_NO_SPAN) {
         const idx: usize = @as(usize, span_idx);
-        if (idx < spans.len && spans[idx].tab_size > 0.0) return spans[idx].tab_size;
+        if (idx < spans.len && spans[idx].tab_size != 0.0) return spans[idx].tab_size;
     }
     return IFC_DEFAULT_TAB_SIZE;
 }

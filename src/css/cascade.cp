@@ -2000,7 +2000,8 @@ pub const PROP_ANIMATION_DELAY: usize = 132;
 pub const PROP_SCROLLBAR_WIDTH: usize = 133;
 pub const PROP_SCROLLBAR_GUTTER: usize = 134;
 pub const PROP_SCROLLBAR_COLOR: usize = 135;
-pub const TOTAL_PROP_SLOTS: usize = 136;
+pub const PROP_TAB_SIZE: usize = 136;
+pub const TOTAL_PROP_SLOTS: usize = 137;
 
 fn parseCssTimeSeconds(raw: []const u8): f32? {
     const s = std.mem.trim(u8, raw, " \t\r\n");
@@ -3354,6 +3355,8 @@ pub struct ComputedStyle {
     vertical_align_kind: VerticalAlignKind = VerticalAlignKind.Baseline;
     vertical_align_length: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     white_space: WhiteSpace = WhiteSpace.Normal;
+    tab_size: f32 = 8.0;
+    tab_size_is_length: bool = false;
     direction: Direction = Direction.Ltr;
     unicode_bidi: UnicodeBidi = UnicodeBidi.Normal;
     is_dir_auto: bool = false;
@@ -4102,6 +4105,8 @@ pub struct ComputedStyle {
             if (!node.hasTag("pre")) {
                 _.white_space = p.white_space;
             }
+            _.tab_size = p.tab_size;
+            _.tab_size_is_length = p.tab_size_is_length;
             if (tag != .H1 && tag != .H2 && tag != .H3 && tag != .H4 && tag != .H5 && tag != .H6) {
                 _.font_size_px = p.font_size_px;
             }
@@ -7353,6 +7358,43 @@ pub struct ComputedStyle {
             if (ws := WhiteSpace.parse(val)) {
                 if (_.tryClaimSlot(PROP_WHITE_SPACE, weight)) {
                     _.white_space = ws;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "tab-size")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial")) {
+                if (_.tryClaimSlot(PROP_TAB_SIZE, weight)) {
+                    _.tab_size = 8.0;
+                    _.tab_size_is_length = false;
+                }
+                return;
+            }
+            if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (_.tryClaimSlot(PROP_TAB_SIZE, weight)) {
+                    // Inherited by default; inheritFrom already copied parent's resolved value.
+                }
+                return;
+            }
+            if (num := std.fmt.parseFloat(f32, tv) catch null) {
+                if (std.math.isFinite(num) && num >= 0.0) {
+                    if (_.tryClaimSlot(PROP_TAB_SIZE, weight)) {
+                        _.tab_size = num;
+                        _.tab_size_is_length = false;
+                    }
+                }
+                return;
+            }
+            if (lpa := LengthPercentageOrAuto.parse(tv)) {
+                if (!lpa.is_auto && !lpa.is_none && lpa.length.unit != CssUnit.Percent) {
+                    const px = lpa.resolvePx(0.0, _.font_size_px, 16.0, 0.0, 0.0);
+                    if (std.math.isFinite(px) && px >= 0.0) {
+                        if (_.tryClaimSlot(PROP_TAB_SIZE, weight)) {
+                            _.tab_size = px;
+                            _.tab_size_is_length = true;
+                        }
+                    }
                 }
             }
             return;

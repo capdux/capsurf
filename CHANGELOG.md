@@ -6224,3 +6224,7 @@
 ## [Phase 1289] #174 css-backgrounds 115/115 + #175 color-invalid 12/12 (811/811) + normal-flow 15/16 + foreign-01 37/37
 - `src/js/dom_binding.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: IB-split inline 补齐块级子元素 margin 盒命中、`js_element_get_tag_name` 仅对祖先 `foreignobject` break、`border-*-width` 结合 `findWinningDecl(border-*-style)` 还原 `3px` 初始值、`color(from ...)` 通道与 `calc()` 校验。
 - `test/stats.md`: 晋升 `/css/css-backgrounds/` (#174) 与 `/css/css-color/parsing/color-invalid*` (#175) 至 §0.1，更新 `normal-flow/` (**15/16, 25/26**) 与 `html/syntax/parsing/` (**5/12, 69/2,517**)。
+
+## [Phase 1290] #176 css/CSS2/normal-flow 16/16 (26/26) + css-text/tab-size 1/2 (11/12)
+- `src/css/cascade.cp`, `src/layout/{moli_adapter,style_bridge,taffy_driver,inline_ifc,inline_text}.cp`, `src/eval/wpt_native_runner.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `display: flow-root` BFC 修复 `float-002`、`tab-size` 全链路属性与制表位步进、`assert_array_approx_equals` 标量兼容、`Ahem` `ex=0.8em`。
+- `test/stats.md`: 晋升 `/css/CSS2/normal-flow/` (#176) 至 §0.1。

@@ -229,6 +229,9 @@ pub struct MoliGridItemPlacement {
     before_content: []const u8 = "",
     after_content: []const u8 = "",
     is_ahem: bool = false,
+    is_flow_root: bool = false,
+    tab_size: f32 = 8.0,
+    tab_size_is_length: bool = false,
     width_calc: MoliCalcDim = MoliCalcDim{},
     height_calc: MoliCalcDim = MoliCalcDim{},
     min_width_calc: MoliCalcDim = MoliCalcDim{},
@@ -997,7 +1000,16 @@ fn td_measureLeafText(
         const lh = if (node.style.parley_style.line_height_is_normal) fsz else node.style.parley_style.line_height_px;
         return td_measureAhemText(text, fsz, lh, max_w_opt);
     }
-    return measureInlineText(text, &node.style.parley_style, max_w_opt, 0);
+    let ps = node.style.parley_style;
+    if (owner_dom != NULL_NODE) {
+        const gp_idx: usize = @as(usize, owner_dom);
+        if (gp_idx < ctx.grid_placements.len) {
+            const gp = ctx.grid_placements[gp_idx];
+            ps.tab_size = gp.tab_size;
+            ps.tab_size_is_length = gp.tab_size_is_length;
+        }
+    }
+    return measureInlineText(text, &ps, max_w_opt, 0);
 }
 
 fn td_isAtIfcStart(ctx: *const TaffyDriverCtx, box_id: u32): bool {
@@ -2023,6 +2035,9 @@ fn td_buildTaffySubtree(
     // Map `height: stretch` / `width: stretch` (CSS Sizing 4) to 100% of containing block,
     // and resolve mixed percentage+pixel `calc()` dimensions against parent available sizes.
     if (has_gp) {
+        if (gp_val.is_flow_root && style.align_content == null && style.display == .Block) {
+            style.align_content = .Start;
+        }
         if (gp_val.height_intrinsic == .Stretch && style.size.height.isAuto()) {
             style.size.height = taffy.Dimension.percent(1.0);
         }

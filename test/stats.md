@@ -184,6 +184,7 @@
 | `/css/css-display/focus/` | **1/1 (1/1)** | Phase 1288 |
 | `/css/css-backgrounds/` | **115/115** | Phase 1289 (`animations/` **8/8 (160/160)**, `inheritance.sub.html` **64/64**) |
 | `/css/css-color/parsing/color-invalid*` | **12/12 (811/811)** | Phase 1289 |
+| `/css/CSS2/normal-flow/` | **16/16 (26/26)** | Phase 1290 (`display: flow-root` BFC 建立，全绿) |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -297,7 +298,6 @@
 | `/dom/observable/` (23 全量) | **0/23 (0/235, 0.0%)** | Phase 1203 摸底；`Observable` 与 `EventTarget.prototype.when` 未实现 |
 | `/css/css-values/calc-size/` (32 全量) | **2/32 (206/900, 6.3%)** | Phase 1204 摸底；`calc-size()` 与 `interpolate-size` 插值及 `flex-basis` 解析 |
 | `/css/css-color/parsing/` (43 全量) | **29/43 (9,711+/10,834, 67.4%)** | Phase 1207 修复 `tryNativeComputedProp` `sign(` 绕行（`color-computed-color-function` **468/468**、`color-computed-lab` **120/120** 全绿）；余 `alpha(from)`/`color-layers`/`hsl(none)` 等 |
-| `/css/CSS2/normal-flow/` (16 全量) | **15/16 (25/26, 93.8%)** | Phase 1289 `js_document_element_from_point` 补齐 IB-split 块级子元素 margin 盒命中（`margin` 与 `relpos-zindex` 通过）；仅余 `block-in-inline-hittest-float-002.html` |
 | `/html/semantics/text-level-semantics/` (23 全量) | **8/23 (17/32, 34.8%)** | Phase 1205 摸底；`<bdi>` / `unicode-bidi: isolate` 双向隔离渲染 |
 | `/html/syntax/parsing/` (12 全量) | **5/12 (69/2,517, 41.7%)** | Phase 1289 修复 `js_element_get_tag_name` 对 `<foreignObject>` 自身提前 break（`foreign-01.html` **37/37** 全绿）；余 `altGlyph` 1/2、实体与片段 |
 | `/css/printing/` (18 全量) | **9/18 (9/18, 50.0%)** | Phase 1206 摸底；打印动画与背景图 reftest |

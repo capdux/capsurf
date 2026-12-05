@@ -321,6 +321,10 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    }\n" ++
     "  }\n" ++
     "  function assert_array_approx_equals(actual, expected, epsilon, description) {\n" ++
+    "    if (typeof actual === 'number' && typeof expected === 'number') {\n" ++
+    "      assert_approx_equals(actual, expected, epsilon, description);\n" ++
+    "      return;\n" ++
+    "    }\n" ++
     "    if (!actual || !expected || typeof actual.length !== 'number' || typeof expected.length !== 'number' || actual.length !== expected.length) {\n" ++
     "      _fail((description ? description + ': ' : '') + 'assert_array_approx_equals: expected array of length ' + _fmt(expected && expected.length) + ' but got ' + _fmt(actual && actual.length));\n" ++
     "    }\n" ++

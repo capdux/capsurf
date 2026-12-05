@@ -482,6 +482,8 @@ pub struct ParleyTextStyle {
     overflow_wrap: parley.OverflowWrap = .Normal,
     letter_spacing: f32 = 0.0,
     word_spacing: f32 = 0.0,
+    tab_size: f32 = 8.0,
+    tab_size_is_length: bool = false,
     text_decoration_line: u8 = stylo.TEXT_DECORATION_NONE,
     text_decoration_style: stylo.TextDecorationStyleKind = .Solid,
     text_decoration_color: stylo.RgbaColor = BLACK_COLOR,

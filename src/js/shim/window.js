@@ -13534,7 +13534,17 @@ function installWindow(global) {
       if (unit === "vb" || unit === "svb" || unit === "lvb" || unit === "dvb") return (num / 100) * vp.vb;
       if (unit === "vmin" || unit === "svmin" || unit === "lvmin" || unit === "dvmin") return (num / 100) * Math.min(_vw, _vh);
       if (unit === "vmax" || unit === "svmax" || unit === "lvmax" || unit === "dvmax") return (num / 100) * Math.max(_vw, _vh);
-      if (unit === "ex") return num * (fontSizePx || 16) * 0.5;
+      if (unit === "ex") {
+        let exFactor = 0.5;
+        if (_activeComputedEl) {
+          let ff = (_activeComputedEl.style && _activeComputedEl.style.fontFamily) || "";
+          if (!ff && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_get_computed_prop === "function" && typeof _activeComputedEl._nid === "number" && _activeComputedEl._nid > 0) {
+            ff = globalThis.__capsurf_get_computed_prop(_activeComputedEl._nid, "font-family") || "";
+          }
+          if (/\bahem\b/i.test(String(ff))) exFactor = 0.8;
+        }
+        return num * (fontSizePx || 16) * exFactor;
+      }
       if (unit === "rex") return num * getRootFontSize() * 0.5;
       if (unit === "cap") return num * (fontSizePx || 16) * 0.7;
       if (unit === "rcap") return num * getRootFontSize() * 0.7;
@@ -16160,7 +16170,9 @@ function installWindow(global) {
           })()
         : tsRaw;
       if (/(?:px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc)/i.test(tsEval)) {
-        const px = evalCssLengthExpr(tsEval, 0, fontSize);
+        const ff = (computedMap.get("font-family") || "").toLowerCase();
+        const tsAdj = /\bahem\b/.test(ff) ? tsEval.replace(/([+-]?(?:\d+(?:\.\d+)?|\.\d+))ex\b/gi, (_, n) => String(Number(n) * fontSize * 0.8) + "px") : tsEval;
+        const px = evalCssLengthExpr(tsAdj, 0, fontSize);
         if (px !== null) computedMap.set("tab-size", formatCssPx(Math.max(0, px)));
       } else if (/^calc\(/i.test(tsEval)) {
         const inner = tsEval.slice(5, -1).trim();
