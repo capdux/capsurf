@@ -1383,7 +1383,8 @@ function NamedNodeMap(ownerElement) {
       }
       if (typeof prop === "string" && prop !== "_owner" && prop !== "_list" && prop !== "_byName" && prop !== "_length" && !(prop in t)) {
         t._sync();
-        const attr = t._byName[prop.toLowerCase()];
+        const k = String(prop).replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+        const attr = t._byName[prop] || t._byName[k];
         if (attr) return attr;
       }
       return Reflect.get(t, prop, receiver);
@@ -1396,7 +1397,8 @@ function NamedNodeMap(ownerElement) {
       if (typeof prop === "string" && prop !== "_owner" && prop !== "_list" && prop !== "_byName" && prop !== "_length") {
         if (prop in t) return true;
         t._sync();
-        return !!t._byName[prop.toLowerCase()];
+        const k = String(prop).replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+        return !!(t._byName[prop] || t._byName[k]);
       }
       return prop in t;
     },
@@ -1428,7 +1430,8 @@ function NamedNodeMap(ownerElement) {
         return undefined;
       }
       if (typeof prop === "string" && prop !== "_owner" && prop !== "_list" && prop !== "_byName" && prop !== "_length") {
-        const attr = t._byName[prop.toLowerCase()];
+        const k = String(prop).replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+        const attr = t._byName[prop] || t._byName[k];
         if (attr) {
           return { value: attr, writable: false, enumerable: false, configurable: true };
         }
@@ -1451,14 +1454,15 @@ NamedNodeMap.prototype._sync = function () {
 
   const ownerNs = this._owner.namespaceURI;
   const isHtmlOwner = !ownerNs || ownerNs === "http://www.w3.org/1999/xhtml";
+  const toAsciiLower = (s) => String(s).replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
   for (let i = 0; i < currentAttrs.length; i++) {
     const item = currentAttrs[i];
-    const effName = isHtmlOwner ? String(item.name).toLowerCase() : String(item.name);
+    const effName = isHtmlOwner ? toAsciiLower(item.name) : String(item.name);
     const colon = effName.indexOf(":");
     const pfx = item.prefix !== undefined ? item.prefix : (colon !== -1 ? effName.slice(0, colon) : null);
-    const loc = item.localName !== undefined ? (isHtmlOwner ? String(item.localName).toLowerCase() : item.localName) : (colon !== -1 ? effName.slice(colon + 1) : effName);
+    const loc = item.localName !== undefined ? (isHtmlOwner ? toAsciiLower(item.localName) : item.localName) : (colon !== -1 ? effName.slice(colon + 1) : effName);
     const ns = item.namespaceURI !== undefined ? item.namespaceURI : null;
-    const key = effName.toLowerCase();
+    const key = isHtmlOwner ? effName : effName;
     let attrNode = prevByName && prevByName[key];
     if (attrNode) {
       attrNode.name = effName;
@@ -1505,7 +1509,10 @@ NamedNodeMap.prototype.item = function (index) {
 NamedNodeMap.prototype.getNamedItem = function (name) {
   this._sync();
   if (typeof name !== "string") name = String(name);
-  return this._byName[name.toLowerCase()] || null;
+  const ownerNs = this._owner && this._owner.namespaceURI;
+  const isHtmlOwner = !ownerNs || ownerNs === "http://www.w3.org/1999/xhtml";
+  const key = isHtmlOwner ? name.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32)) : name;
+  return this._byName[key] || null;
 };
 
 NamedNodeMap.prototype.setNamedItem = function (attr) {

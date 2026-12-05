@@ -104,6 +104,8 @@
 | `/html/canvas/element/the-canvas-state/` | **23/23 (0/0)** | Phase 1213 |
 | `/html/semantics/forms/the-fieldset-element/` | **8/8 (15/15)** | Phase 1214 |
 | `/dom/nodes/Document-contentType/` | **15/15 (15/15)** | Phase 1218 |
+| `/domxpath/` | **28/28 (117/117)** | Phase 1220 |
+| `/html/webappapis/animation-frames/` | **8/8 (8/8)** | Phase 1220 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -238,7 +240,6 @@
 | `/html/semantics/forms/textfieldselection/` (14 全量) | **7/14 (274+/576, 50.0%)** | Phase 1214 修复 `focus()` 选区保留（`selection-start-end` 升至 **37/45**）；余 `onselect`/`textarea` `select()` 队列与 `selection.html` |
 | `/html/semantics/permission-element/` (11 全量) | **3/11 (6/15, 27.3%)** | Phase 1213 摸底；`font-weight`/`word-spacing` 限幅与 `border-image` 禁用 |
 | `/html/semantics/embedded-content/media-elements/` (40 全量) | **30/40 (142/154, 75.0%)** | Phase 1217 移除 `window.js` 重复 `TextTrackCue`/`VTTCue` 覆写（**+3 文件 / +11 子测**）；余 `<track>` 加载与 `HTMLMediaElement` 异步事件 |
-| `/html/webappapis/animation-frames/` (8 全量) | **7/8 (7/8, 87.5%)** | Phase 1214 摸底；仅余 `spurious-frame-callbacks-optimization.html` |
 | `/html/semantics/forms/the-label-element/` (7 全量) | **5/7 (79/84, 71.4%)** | Phase 1214 摸底；`label-attributes.sub.html` 与 `label-forwarded-click-pointer-properties` |
 | `/html/dom/elements/the-innertext-and-outertext-properties/` (20 全量) | **18/20 (1,209/1,236, 90.0%)** | Phase 1215 摸底；仅余 `getter.html` `<input>` 空白与 `multiple-text-nodes.window.html` |
 | `/css/css-values/urls/` (20 全量) | **10/20 (68/137, 50.0%)** | Phase 1215 摸底；URL 请求修饰符与自定义属性相对 URL 解析 |
@@ -250,10 +251,12 @@
 | `/html/webappapis/` (56 全量) | **33/56 (435/541, 58.9%)** | Phase 1217 摸底；`Atomics.waitAsync`、event-handler reftest、`navigator`/`.py`、`document.write` in module、`reportError`/`queueMicrotask` |
 | `/quirks/` (51 全量) | **22/51 (5,564/7,004, 43.1%)** | Phase 1218 摸底；reftest(19)、`hashless-hex-color`/`unitless-length` 非怪异拒绝及怪异行高/百分比高度 |
 | `/domparsing/` (33 全量) | **14/33 (345/450, 42.4%)** | Phase 1218 摸底；`DOMParser` `<parsererror>`/CDATA/URL、`XMLSerializer` `xmlns` 及 `ParsedElement` |
-| `/domxpath/` (28 全量) | **27/28 (114/117, 96.4%)** | Phase 1219 补齐 `promise_test.step_timeout`、`lookupNamespaceURI('xml')` 限定元素、HTML 属性 ASCII 小写与 `html.innerHTML` 保留 `body`（**+4/+8**）；仅余 1 项 |
 | `/url/` (34 全量) | **14/34 (4,471/8,604, 41.2%)** | Phase 1219 摸底；特殊协议相对解析/`origin`/设协议限制、`<a>.username`、IDNA 与 `URLSearchParams` |
 | `/user-timing/` (36 全量) | **17/36 (452/541, 47.2%)** | Phase 1219 摸底；`PerformanceMark`/`PerformanceMeasure` L3 参数与异常、`detail` 结构化克隆及 `PerformanceObserver` `buffered` |
 | `/compression/` (19 全量) | **0/19 (2/319, 0.0%)** | Phase 1219 摸底；`CompressionStream`/`DecompressionStream` 未定义及 `WebIDL2` |
+| `/custom-elements/` (17 全量) | **13/17 (133/148, 76.5%)** | Phase 1220 摸底；余 `append-children-to-new-parent-cycle`、`reaction-timing` (`cloneNode`)、`DOMStringMap` 删键与 `DOMTokenList.add` |
+| `/performance-timeline/` (21 全量) | **4/21 (15/43, 19.0%)** | Phase 1220 摸底；`PerformanceObserver` 回调/`takeRecords`/`observe`、`resource` 条目与 `WebIDL2` |
+| `/hr-time/` (14 全量) | **3/14 (9/21, 21.4%)** | Phase 1220 摸底；`crossOriginIsolated`、异步计时/`timeOrigin` 与 `WebIDL2` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

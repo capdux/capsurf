@@ -1683,7 +1683,7 @@ function installElementExtensions(proto) {
                 prefix: prefix,
               };
               this._attrList.push(entry);
-              const mapKey = isHtml ? adjName.toLowerCase() : adjName;
+              const mapKey = isHtml ? asciiLower : adjName;
               this._attrs.set(mapKey, entry);
             }
           }

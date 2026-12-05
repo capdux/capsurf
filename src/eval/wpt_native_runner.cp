@@ -1051,6 +1051,41 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      frameEl._capsurfWptDoc = fdoc;\n" ++
     "      return fdoc;\n" ++
     "    }\n" ++
+    "    if (!root.test_driver_internal || typeof root.test_driver_internal !== 'object') {\n" ++
+    "      root.test_driver_internal = {};\n" ++
+    "    }\n" ++
+    "    if (typeof root.test_driver_internal.send_keys !== 'function') {\n" ++
+    "      root.test_driver_internal.send_keys = function(element, keys) {\n" ++
+    "        try {\n" ++
+    "          if (element && typeof element.focus === 'function') element.focus();\n" ++
+    "          var s = String(keys == null ? '' : keys);\n" ++
+    "          var KE = typeof root.KeyboardEvent === 'function' ? root.KeyboardEvent : (typeof KeyboardEvent === 'function' ? KeyboardEvent : root.Event);\n" ++
+    "          var disp = typeof root.__capsurf_dispatchTrustedEvent === 'function' ? root.__capsurf_dispatchTrustedEvent : function(t, ev) { return t.dispatchEvent(ev); };\n" ++
+    "          for (var i = 0; i < s.length; i++) {\n" ++
+    "            var ch = s.charAt(i);\n" ++
+    "            var kd = new KE('keydown', { key: ch, bubbles: true, cancelable: true, view: root });\n" ++
+    "            disp(element, kd);\n" ++
+    "            if (!kd.defaultPrevented) {\n" ++
+    "              var kp = new KE('keypress', { key: ch, bubbles: true, cancelable: true, view: root });\n" ++
+    "              disp(element, kp);\n" ++
+    "            }\n" ++
+    "            if (element && element.tagName === 'BUTTON' && (ch === ' ' || ch === '\\r' || ch === '\\n')) {\n" ++
+    "              element._capsurfBtnKeyPending = !kd.defaultPrevented;\n" ++
+    "            }\n" ++
+    "            var ku = new KE('keyup', { key: ch, bubbles: true, cancelable: true, view: root });\n" ++
+    "            disp(element, ku);\n" ++
+    "            if (element && element.tagName === 'BUTTON' && (ch === ' ' || ch === '\\r' || ch === '\\n')) {\n" ++
+    "              var shouldClick = element._capsurfBtnKeyPending && !ku.defaultPrevented && !element.disabled;\n" ++
+    "              element._capsurfBtnKeyPending = false;\n" ++
+    "              if (shouldClick && typeof element.click === 'function') element.click();\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          return Promise.resolve();\n" ++
+    "        } catch (errSend) {\n" ++
+    "          return Promise.reject(errSend);\n" ++
+    "        }\n" ++
+    "      };\n" ++
+    "    }\n" ++
     "    function augmentFrameWindow(win, frameEl, fallbackDoc) {\n" ++
     "      if (!win || typeof win !== 'object') return win;\n" ++
     "      var fdoc = win.document || fallbackDoc || ensureFrameDoc(frameEl);\n" ++
@@ -2822,7 +2857,7 @@ pub struct WptNativeRunner {
 
         let pump_iter: u32 = 0;
         let total_slept_ms: u64 = 0;
-        while (pump_iter < 20) : (pump_iter += 1) {
+        while (pump_iter < 80) : (pump_iter += 1) {
             const pending_val = ctx.eval("typeof __capsurfHasPendingAsyncTests === 'function' ? __capsurfHasPendingAsyncTests() : false;");
             let has_pending = false;
             if (!jsIsException(pending_val)) {
@@ -2844,9 +2879,10 @@ pub struct WptNativeRunner {
                 ctx.freeValue(exc);
             }
             ctx.drainJobs();
-            if (rem_ms > 0 && rem_ms <= 50 && total_slept_ms < 100) {
-                const sleep_ms = @as(u64, @intCast(rem_ms));
-                * = usleep(@as(u32, @intCast(rem_ms)) * 1000);
+            if (rem_ms > 0 && rem_ms <= 1000 && total_slept_ms < 800) {
+                const step_ms: i32 = if (rem_ms > 50) @as(i32, 50) else rem_ms;
+                const sleep_ms = @as(u64, @intCast(step_ms));
+                * = usleep(@as(u32, @intCast(step_ms)) * 1000);
                 total_slept_ms += sleep_ms;
             } else if (rem_ms != 0) {
                 break;

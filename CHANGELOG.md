@@ -5944,3 +5944,7 @@
 ## [Phase 1219] domxpath 27/28 (+4/+8) + 3 新池摸底
 - `src/eval/wpt_native_runner.cp`, `src/dom/dom.cp`, `src/js/shim/{node-base,element/element,parser,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `promise_test.step_timeout`、`lookupNamespaceURI` 限定元素、HTML 属性 ASCII 小写、`html.innerHTML` 保留 `body` 与 `grid-lanes-direction` 保序。
 - `test/stats.md`: 更新 `domxpath/` (**27/28, 114/117**)，登记 `url/` (**14/34**)、`user-timing/` (**17/36**)、`compression/` (**0/19**)。
+
+## [Phase 1220] domxpath (#96) & animation-frames (#97) 100% + 3 新池摸底
+- `src/js/shim/{collections,element/element}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `NamedNodeMap`/`_syncAttrs` ASCII 小写、`async_test` 800ms 定时器泵与 `test_driver_internal.send_keys`。
+- `test/stats.md`: 晋级 `/domxpath/` (**28/28, 117/117, #96**) 与 `/html/webappapis/animation-frames/` (**8/8, 8/8, #97**) 至 §0.1 全绿，登记 `custom-elements/` (**13/17**)、`performance-timeline/` (**4/21**)、`hr-time/` (**3/14**)。
