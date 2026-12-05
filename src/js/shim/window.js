@@ -17578,6 +17578,7 @@ function installWindow(global) {
           kebabProp === "interactivity" ||
           kebabProp === "overflow-x" || kebabProp === "overflow-y" ||
           kebabProp === "border-block-color" || kebabProp === "border-inline-color" ||
+          kebabProp === "container-name" || kebabProp === "container-type" ||
           kebabProp === "line-height" || kebabProp === "visibility" ||
           kebabProp === "opacity") {
         return null;

@@ -5880,3 +5880,7 @@
 ## [Phase 1203] display/parsing (#85) 100% + css-ui/parsing 36/39 + 3 池摸底
 - `src/js/shim/{window,animations}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `display` `absolute/fixed/float` 块化绕行、`interactivity` 离散过渡门控。
 - `test/stats.md`: 晋级 `/css/css-display/parsing/` (**5/5, 291/291, #85**) 至 §0.1 全绿，更新 `/css/css-ui/parsing/` (**36/39, 340/358**)，登记 `container-queries` (**42/67**)、`corner-shape` (**5/52**)、`observable` (**0/23**)。
+
+## [Phase 1204] container-queries +4/+21 (46/67) + CSS2/floats (#86) 100% + 2 池摸底
+- `src/css/cascade.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `@container` 容器 `em`/根 `:root` `rem`/`rex`/`rch` 与 `calc()` 四则递归求值。
+- `test/stats.md`: 新增 `/css/CSS2/floats/` (**13/13, 15/15, #86**) 至 §0.1 全绿，更新 `container-queries` (**46/67, 230/258**)，登记 `calc-size` (**2/32**)、`css-color/parsing` (**27/43**)。

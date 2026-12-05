@@ -9478,3 +9478,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1203]** `/css/css-display/parsing/` **5/5 (291/291, 100%, 第 85 个全绿目录)** + `/css/css-ui/parsing/` **36/39 (+1 文件至 340/358)** + 3 个新池摸底：
   - `src/js/shim/{window,animations}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`display` 原生快速路径增加 `position: absolute/fixed` 与 `float` 块化绕行、`interactivity` 离散过渡按 `transition-behavior: allow-discrete` 门控（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`ed26fde7`）：`/css/css-conditional/container-queries/`（67 全量）**42/67 (209/258)**、`/css/css-borders/corner-shape/`（52 全量）**5/52 (118/442)**、`/dom/observable/`（23 全量）**0/23 (0/235)**。
+
+- **[2026-12-05 Phase 1204]** `/css/css-conditional/container-queries/` **46/67 (+4 文件 / +21 子测至 230/258)** + 3 个新池摸底（含第 86 个全绿目录）：
+  - `src/css/cascade.cp` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`@container` 传入容器 `font_size_px` 与 `:root` 实际 `rem` 字号，补齐 `rex`/`rch` 与 `evalContainerCalcExpr` 递归 `calc()` 四则求值，`calc-evaluation`/`font-relative-calc-dynamic`/`font-relative-units-dynamic`/`container-size-rem-change` 全绿（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`1c842f2d`）：`/css/CSS2/floats/`（13 全量）**13/13 (15/15, 100%, 第 86 个全绿目录)**、`/css/css-values/calc-size/`（32 全量）**2/32 (206/900)**、`/css/css-color/parsing/`（43 全量）**27/43 (9,653/10,834)**。

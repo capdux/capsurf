@@ -94,6 +94,7 @@
 | `/css/css-text-decor/text-shadow/parsing/` | **3/3 (25/25)** | Phase 1201 |
 | `/css/css-viewport/zoom/parsing/` | **3/3 (40/40)** | Phase 1202 |
 | `/css/css-display/parsing/` | **5/5 (291/291)** | Phase 1203 |
+| `/css/CSS2/floats/` | **13/13 (15/15)** | Phase 1204 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -203,9 +204,11 @@
 | `/css/css-scroll-snap/scroll-initial-target/parsing/` (3 全量 / `wpt-tests.json` 1) | **1/1 (5/5 `wpt-tests.json`, 100%)** | Phase 1202 补齐 `scroll-initial-target` 计算样式支持 |
 | `/css/css-grid/grid-lanes/tentative/parsing/` (16 全量) | **10/16 (90/206, 62.5%)** | Phase 1197 摸底；`grid-lanes` 简写、`grid-lanes-direction` 序与 `subgrid` |
 | `/css/css-inline/text-box-trim/parsing/` (11 全量 / `wpt-tests.json` 3) | **3/3 (49/49 `wpt-tests.json`, 100%)** | Phase 1202 补齐 `text-box-trim` 关键字白名单（`none \| trim-start \| trim-end \| trim-both`） |
-| `/css/css-conditional/container-queries/` (67 全量) | **42/67 (209/258, 62.7%)** | Phase 1203 摸底；`@container` `em`/`rem`/`calc()` 与伪元素容器查询 |
+| `/css/css-conditional/container-queries/` (67 全量) | **46/67 (230/258, 68.7%)** | Phase 1204 修复 `@container` 容器 `em`/`rem`/`rex`/`rch` 与 `calc()` 递归求值（+4/+21，`calc-evaluation` 等全绿）；余 `ic`/`ric`、容器继承与 reftest |
 | `/css/css-borders/corner-shape/` (52 全量) | **5/52 (118/442, 9.6%)** | Phase 1203 摸底；`corner-shape` 解析/计算样式及渲染 |
 | `/dom/observable/` (23 全量) | **0/23 (0/235, 0.0%)** | Phase 1203 摸底；`Observable` 与 `EventTarget.prototype.when` 未实现 |
+| `/css/css-values/calc-size/` (32 全量) | **2/32 (206/900, 6.3%)** | Phase 1204 摸底；`calc-size()` 与 `interpolate-size` 插值及 `flex-basis` 解析 |
+| `/css/css-color/parsing/` (43 全量) | **27/43 (9,653/10,834, 62.8%)** | Phase 1204 摸底；`alpha(from)`/`color-layers`/`contrast-color` 与 `none` 分量保留 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

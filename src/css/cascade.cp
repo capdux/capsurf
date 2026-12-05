@@ -11828,11 +11828,83 @@ pub struct Cascade {
         Cascade.resolveCountersRecursive(doc, styles, root_id, &stack, 0);
     }
 
-    static fn parseContainerLengthPx(raw: []const u8, root_font_px: f32): f32? {
+    static fn evalContainerCalcExpr(expr_raw: []const u8, container_font_px: f32, root_font_px: f32): f32? {
+        let s = std.mem.trim(u8, expr_raw, " \t\r\n");
+        if (s.len == 0) return null;
+        while (s.len >= 2 && s[0] == '(' && s[s.len - 1] == ')') {
+            let d: i32 = 0;
+            let wraps = true;
+            let k: usize = 0;
+            while (k + 1 < s.len) : (k += 1) {
+                if (s[k] == '(') d += 1
+                else if (s[k] == ')') {
+                    d -= 1;
+                    if (d == 0) { wraps = false; break; }
+                }
+            }
+            if (!wraps) break;
+            s = std.mem.trim(u8, s[1 .. s.len - 1], " \t\r\n");
+        }
+        // Pass 1: right-to-left + / - at depth 0 (with whitespace around operator for -)
+        let depth: i32 = 0;
+        let i: usize = s.len;
+        while (i > 0) {
+            i -= 1;
+            const c = s[i];
+            if (c == ')') depth += 1
+            else if (c == '(') { if (depth > 0) depth -= 1; }
+            else if (depth == 0 && (c == '+' || c == '-') && i > 0 && (s[i - 1] == ' ' || s[i - 1] == '\t' || s[i - 1] == ')') && i + 1 < s.len && (s[i + 1] == ' ' || s[i + 1] == '\t' || s[i + 1] == '(')) {
+                if (lhs := Cascade.evalContainerCalcExpr(s[0..i], container_font_px, root_font_px)) {
+                    if (rhs := Cascade.evalContainerCalcExpr(s[i + 1 ..], container_font_px, root_font_px)) {
+                        return if (c == '+') (lhs + rhs) else (lhs - rhs);
+                    }
+                }
+                return null;
+            }
+        }
+        // Pass 2: right-to-left * / / at depth 0
+        depth = 0;
+        i = s.len;
+        while (i > 0) {
+            i -= 1;
+            const c = s[i];
+            if (c == ')') depth += 1
+            else if (c == '(') { if (depth > 0) depth -= 1; }
+            else if (depth == 0 && (c == '*' || c == '/') && i > 0 && i + 1 < s.len) {
+                if (lhs := Cascade.evalContainerCalcExpr(s[0..i], container_font_px, root_font_px)) {
+                    if (rhs := Cascade.evalContainerCalcExpr(s[i + 1 ..], container_font_px, root_font_px)) {
+                        if (c == '*') return lhs * rhs;
+                        if (rhs == 0.0) return null;
+                        return lhs / rhs;
+                    }
+                }
+                return null;
+            }
+        }
+        return Cascade.parseContainerLengthPx(s, container_font_px, root_font_px);
+    }
+
+    static fn parseContainerLengthPx(raw: []const u8, container_font_px: f32, root_font_px: f32): f32? {
         const s = std.mem.trim(u8, raw, " \t\r\n");
         if (s.len == 0) return null;
+        if (s.len >= 6 && std.ascii.startsWithIgnoreCase(s, "calc(") && s[s.len - 1] == ')') {
+            return Cascade.evalContainerCalcExpr(s[5 .. s.len - 1], container_font_px, root_font_px);
+        }
+        if (s.len > 3 && (std.ascii.endsWithIgnoreCase(s, "rex") || std.ascii.endsWithIgnoreCase(s, "rch"))) {
+            const num_s = std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n");
+            if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                return v * root_font_px * 0.5;
+            }
+        }
         if (l := CssLength.parse(s)) {
-            return @floatCast(l.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
+            const is_root_rel = std.ascii.endsWithIgnoreCase(s, "rem") ||
+                std.ascii.endsWithIgnoreCase(s, "rex") ||
+                std.ascii.endsWithIgnoreCase(s, "rcap") ||
+                std.ascii.endsWithIgnoreCase(s, "rch") ||
+                std.ascii.endsWithIgnoreCase(s, "ric") ||
+                std.ascii.endsWithIgnoreCase(s, "rlh");
+            const fpx = if (is_root_rel) root_font_px else container_font_px;
+            return @floatCast(l.toPx(@as(f64, fpx), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
         }
         if (vp := parseViewportLength(s)) {
             return @floatCast(resolveViewportUnitPx(vp.value, vp.kind, g_cascade_viewport_w, g_cascade_viewport_h, false));
@@ -11840,7 +11912,7 @@ pub struct Cascade {
         return std.fmt.parseFloat(f32, s) catch null;
     }
 
-    static fn evalSingleContainerClause(clause_raw: []const u8, cw: f32, ch: f32, has_block: bool, root_font_px: f32): bool {
+    static fn evalSingleContainerClause(clause_raw: []const u8, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32): bool {
         let s = std.mem.trim(u8, clause_raw, " \t\r\n");
         while (s.len >= 2 && s[0] == '(' && s[s.len - 1] == ')') {
             s = std.mem.trim(u8, s[1 .. s.len - 1], " \t\r\n");
@@ -11851,7 +11923,7 @@ pub struct Cascade {
         if (colon := std.mem.indexOfScalar(u8, s, ':')) {
             const prop = std.mem.trim(u8, s[0..colon], " \t\r\n");
             const val_s = std.mem.trim(u8, s[colon + 1 ..], " \t\r\n");
-            const rhs_opt = Cascade.parseContainerLengthPx(val_s, root_font_px);
+            const rhs_opt = Cascade.parseContainerLengthPx(val_s, container_font_px, root_font_px);
             if (rhs_opt == null) return false;
             const rhs = rhs_opt.?;
             if (std.ascii.eqlIgnoreCase(prop, "min-width") || std.ascii.eqlIgnoreCase(prop, "min-inline-size")) {
@@ -11914,7 +11986,7 @@ pub struct Cascade {
         }
 
         if (lhs_is_prop) {
-            const cmp_opt = Cascade.parseContainerLengthPx(rhs_s, root_font_px);
+            const cmp_opt = Cascade.parseContainerLengthPx(rhs_s, container_font_px, root_font_px);
             if (cmp_opt == null) return false;
             const cmp_v = cmp_opt.?;
             return switch (op_kind) {
@@ -11926,7 +11998,7 @@ pub struct Cascade {
                 * => false,
             };
         } else {
-            const cmp_opt = Cascade.parseContainerLengthPx(lhs_s, root_font_px);
+            const cmp_opt = Cascade.parseContainerLengthPx(lhs_s, container_font_px, root_font_px);
             if (cmp_opt == null) return false;
             const cmp_v = cmp_opt.?;
             if (std.ascii.eqlIgnoreCase(rhs_s, "width") || std.ascii.eqlIgnoreCase(rhs_s, "inline-size")) {
@@ -11948,7 +12020,7 @@ pub struct Cascade {
         }
     }
 
-    static fn evalContainerCondition(cond_raw: []const u8, cw: f32, ch: f32, has_block: bool, root_font_px: f32): bool {
+    static fn evalContainerCondition(cond_raw: []const u8, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32): bool {
         const s = std.mem.trim(u8, cond_raw, " \t\r\n");
         if (s.len == 0) return false;
         let pos: usize = 0;
@@ -11967,7 +12039,7 @@ pub struct Cascade {
                 const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
                 if (seg.len > 0) {
                     any_clause = true;
-                    if (!Cascade.evalSingleContainerClause(seg, cw, ch, has_block, root_font_px)) return false;
+                    if (!Cascade.evalSingleContainerClause(seg, cw, ch, has_block, container_font_px, root_font_px)) return false;
                 }
                 seg_start = pos + 4;
                 pos += 3;
@@ -11976,7 +12048,7 @@ pub struct Cascade {
         const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
         if (tail.len > 0) {
             any_clause = true;
-            if (!Cascade.evalSingleContainerClause(tail, cw, ch, has_block, root_font_px)) return false;
+            if (!Cascade.evalSingleContainerClause(tail, cw, ch, has_block, container_font_px, root_font_px)) return false;
         }
         return any_clause;
     }
@@ -11995,6 +12067,9 @@ pub struct Cascade {
 
         const total = doc.nodes.items.len;
         let effective_root_font_px: f32 = root_font_px;
+        if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < out_styles.len) {
+            effective_root_font_px = out_styles[@as(usize, doc.root_element)].font_size_px;
+        }
         let nid: usize = 1;
         while (nid < total && nid < out_styles.len) : (nid += 1) {
             const node = &doc.nodes.items[nid];
@@ -12024,7 +12099,8 @@ pub struct Cascade {
                 const cw = if (anc_idx < box_widths.len) box_widths[anc_idx] else 0.0;
                 const ch = if (anc_idx < box_heights.len) box_heights[anc_idx] else 0.0;
                 const has_block = (out_styles[anc_idx].container_type == ContainerType.Size);
-                if (!Cascade.evalContainerCondition(cr.condition, cw, ch, has_block, root_font_px)) continue;
+                const container_font_px = out_styles[anc_idx].font_size_px;
+                if (!Cascade.evalContainerCondition(cr.condition, cw, ch, has_block, container_font_px, effective_root_font_px)) continue;
 
                 const nested_opt = std.heap.page_allocator.alloc(CssRule, 8) catch null;
                 if (nested_opt == null) continue;
