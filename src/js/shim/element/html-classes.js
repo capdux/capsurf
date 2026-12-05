@@ -5110,6 +5110,7 @@ function installHtmlClasses(global) {
     "HTMLParagraphElement",
     "HTMLUListElement",
     "HTMLOListElement",
+    "HTMLDListElement",
     "HTMLLIElement",
     "HTMLPreElement",
     "HTMLBRElement",
@@ -5467,12 +5468,17 @@ function installHtmlClasses(global) {
       const arr = typeof arrOrFn === "function" ? arrOrFn() : arrOrFn;
       return typeof HTMLCollection === "function" ? new HTMLCollection(arr) : arr;
     };
+    const elLocalLower = function (el) {
+      if (!el) return "";
+      const raw = el._localNameOverride !== undefined ? el._localNameOverride : (el.localName || el.tagName || "");
+      return String(raw).toLowerCase();
+    };
     const childTags = function (el, tagSet) {
       const out = [];
       const kids = el && el.children ? el.children : [];
       for (let i = 0; i < kids.length; i++) {
         if (!isHtmlEl(kids[i])) continue;
-        const tn = String(kids[i].tagName || "").toLowerCase();
+        const tn = elLocalLower(kids[i]);
         if (tagSet.has(tn)) out.push(kids[i]);
       }
       return out;
@@ -5486,7 +5492,7 @@ function installHtmlClasses(global) {
       for (let i = 0; i < kids.length; i++) {
         const ch = kids[i];
         if (!isHtmlEl(ch)) continue;
-        const tn = String(ch.tagName || "").toLowerCase();
+        const tn = elLocalLower(ch);
         if (tn === "thead") theadRows.push.apply(theadRows, childTags(ch, trSet));
         else if (tn === "tfoot") tfootRows.push.apply(tfootRows, childTags(ch, trSet));
         else if (tn === "tbody") bodyRows.push.apply(bodyRows, childTags(ch, trSet));
@@ -5618,7 +5624,7 @@ function installHtmlClasses(global) {
 
     const secProto = global.HTMLTableSectionElement.prototype;
     Object.defineProperty(secProto, "rows", {
-      get: function () { return makeColl(childTags(this, new Set(["tr"]))); },
+      get: function () { const self = this; return makeColl(function () { return childTags(self, new Set(["tr"])); }); },
       configurable: true,
     });
     secProto.insertRow = function (index) {
@@ -5644,14 +5650,14 @@ function installHtmlClasses(global) {
     const rowProto = global.HTMLTableRowElement.prototype;
     const cellSet = new Set(["td", "th"]);
     Object.defineProperty(rowProto, "cells", {
-      get: function () { return makeColl(childTags(this, cellSet)); },
+      get: function () { const self = this; return makeColl(function () { return childTags(self, cellSet); }); },
       configurable: true,
     });
     Object.defineProperty(rowProto, "rowIndex", {
       get: function () {
         let p = this.parentNode;
-        while (p && String(p.tagName || "").toLowerCase() !== "table") {
-          const pt = String(p.tagName || "").toLowerCase();
+        while (p && elLocalLower(p) !== "table") {
+          const pt = elLocalLower(p);
           if (pt !== "thead" && pt !== "tbody" && pt !== "tfoot") return -1;
           p = p.parentNode;
         }
@@ -5668,7 +5674,7 @@ function installHtmlClasses(global) {
       get: function () {
         const p = this.parentNode;
         if (!p) return -1;
-        const pt = String(p.tagName || "").toLowerCase();
+        const pt = elLocalLower(p);
         if (pt !== "thead" && pt !== "tbody" && pt !== "tfoot" && pt !== "table") return -1;
         const rows = pt === "table" ? getTableRows(p) : childTags(p, new Set(["tr"]));
         for (let i = 0; i < rows.length; i++) {
@@ -5690,7 +5696,10 @@ function installHtmlClasses(global) {
     rowProto.deleteCell = function (index) {
       let idx = Number(index) | 0;
       const cells = childTags(this, cellSet);
-      if (idx === -1) idx = cells.length - 1;
+      if (idx === -1) {
+        if (cells.length === 0) return;
+        idx = cells.length - 1;
+      }
       if (idx < 0 || idx >= cells.length) throwIdxErr("Failed to execute 'deleteCell' on 'HTMLTableRowElement': index out of range.");
       this.removeChild(cells[idx]);
     };
@@ -5699,7 +5708,7 @@ function installHtmlClasses(global) {
     Object.defineProperty(cellProto, "cellIndex", {
       get: function () {
         const p = this.parentNode;
-        if (!isHtmlEl(p) || String(p.tagName || "").toLowerCase() !== "tr") return -1;
+        if (!isHtmlEl(p) || elLocalLower(p) !== "tr") return -1;
         const cells = childTags(p, cellSet);
         for (let i = 0; i < cells.length; i++) {
           if (cells[i] === this || (this._nid && cells[i]._nid === this._nid)) return i;

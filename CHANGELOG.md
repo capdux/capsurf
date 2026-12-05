@@ -5896,3 +5896,7 @@
 ## [Phase 1207] color-computed-{color-function,lab} 100% + html/render-blocking (#87) + scripting/infra 提分
 - `src/js/shim/{window,element/html-classes,events/event,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `color` `sign()` 绕行、`HTMLImageElement.crossOrigin`、`MessageEvent` `ports` 校验、`iframe` `onerror` 顺序与 `reportError`。
 - `test/stats.md`: 新增 `/html/dom/render-blocking/` (**13/13, #87**) 至 §0.1 全绿，更新 `css-color/parsing/` (**29/43**)、`html/infrastructure/` (**10/22**)、`html/webappapis/scripting/` (**11/21**)，登记 `tabular-data/` (**8/11**)、`grouping-content/` (**19/27**)。
+
+## [Phase 1208] tabular-data 10/11 (+2/+2) + grouping-content 20/27 + canvas/rects (#88) 100%
+- `src/js/shim/{index,parser,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `HTMLDListElement`、`createElementNS` 前缀重升级、`rows`/`cells` 动态集合与 `deleteCell`。
+- `test/stats.md`: 新增 `/html/canvas/element/drawing-rectangles-to-the-canvas/` (**32/32, #88**) 至 §0.1 全绿，更新 `tabular-data/` (**10/11, 37/38**)、`grouping-content/` (**20/27, 53/60**)，登记 `the-form-element/` (**14/15**)、`CSS2/bidi-text/` (**6/48**)。

@@ -1281,6 +1281,7 @@ Object.defineProperty(ParsedElement.prototype, Symbol.toStringTag, {
     if (t === "td" || t === "th") return "HTMLTableCellElement";
     if (t === "ul") return "HTMLUListElement";
     if (t === "ol") return "HTMLOListElement";
+    if (t === "dl") return "HTMLDListElement";
     if (t === "li") return "HTMLLIElement";
     if (t === "br") return "HTMLBRElement";
     if (t === "hr") return "HTMLHRElement";

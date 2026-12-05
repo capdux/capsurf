@@ -39602,6 +39602,7 @@
       "HTMLParagraphElement",
       "HTMLUListElement",
       "HTMLOListElement",
+      "HTMLDListElement",
       "HTMLLIElement",
       "HTMLPreElement",
       "HTMLBRElement",
@@ -39959,12 +39960,17 @@
         const arr = typeof arrOrFn === "function" ? arrOrFn() : arrOrFn;
         return typeof HTMLCollection === "function" ? new HTMLCollection(arr) : arr;
       };
+      const elLocalLower = function (el) {
+        if (!el) return "";
+        const raw = el._localNameOverride !== undefined ? el._localNameOverride : (el.localName || el.tagName || "");
+        return String(raw).toLowerCase();
+      };
       const childTags = function (el, tagSet) {
         const out = [];
         const kids = el && el.children ? el.children : [];
         for (let i = 0; i < kids.length; i++) {
           if (!isHtmlEl(kids[i])) continue;
-          const tn = String(kids[i].tagName || "").toLowerCase();
+          const tn = elLocalLower(kids[i]);
           if (tagSet.has(tn)) out.push(kids[i]);
         }
         return out;
@@ -39978,7 +39984,7 @@
         for (let i = 0; i < kids.length; i++) {
           const ch = kids[i];
           if (!isHtmlEl(ch)) continue;
-          const tn = String(ch.tagName || "").toLowerCase();
+          const tn = elLocalLower(ch);
           if (tn === "thead") theadRows.push.apply(theadRows, childTags(ch, trSet));
           else if (tn === "tfoot") tfootRows.push.apply(tfootRows, childTags(ch, trSet));
           else if (tn === "tbody") bodyRows.push.apply(bodyRows, childTags(ch, trSet));
@@ -40110,7 +40116,7 @@
 
       const secProto = global.HTMLTableSectionElement.prototype;
       Object.defineProperty(secProto, "rows", {
-        get: function () { return makeColl(childTags(this, new Set(["tr"]))); },
+        get: function () { const self = this; return makeColl(function () { return childTags(self, new Set(["tr"])); }); },
         configurable: true,
       });
       secProto.insertRow = function (index) {
@@ -40136,14 +40142,14 @@
       const rowProto = global.HTMLTableRowElement.prototype;
       const cellSet = new Set(["td", "th"]);
       Object.defineProperty(rowProto, "cells", {
-        get: function () { return makeColl(childTags(this, cellSet)); },
+        get: function () { const self = this; return makeColl(function () { return childTags(self, cellSet); }); },
         configurable: true,
       });
       Object.defineProperty(rowProto, "rowIndex", {
         get: function () {
           let p = this.parentNode;
-          while (p && String(p.tagName || "").toLowerCase() !== "table") {
-            const pt = String(p.tagName || "").toLowerCase();
+          while (p && elLocalLower(p) !== "table") {
+            const pt = elLocalLower(p);
             if (pt !== "thead" && pt !== "tbody" && pt !== "tfoot") return -1;
             p = p.parentNode;
           }
@@ -40160,7 +40166,7 @@
         get: function () {
           const p = this.parentNode;
           if (!p) return -1;
-          const pt = String(p.tagName || "").toLowerCase();
+          const pt = elLocalLower(p);
           if (pt !== "thead" && pt !== "tbody" && pt !== "tfoot" && pt !== "table") return -1;
           const rows = pt === "table" ? getTableRows(p) : childTags(p, new Set(["tr"]));
           for (let i = 0; i < rows.length; i++) {
@@ -40182,7 +40188,10 @@
       rowProto.deleteCell = function (index) {
         let idx = Number(index) | 0;
         const cells = childTags(this, cellSet);
-        if (idx === -1) idx = cells.length - 1;
+        if (idx === -1) {
+          if (cells.length === 0) return;
+          idx = cells.length - 1;
+        }
         if (idx < 0 || idx >= cells.length) throwIdxErr("Failed to execute 'deleteCell' on 'HTMLTableRowElement': index out of range.");
         this.removeChild(cells[idx]);
       };
@@ -40191,7 +40200,7 @@
       Object.defineProperty(cellProto, "cellIndex", {
         get: function () {
           const p = this.parentNode;
-          if (!isHtmlEl(p) || String(p.tagName || "").toLowerCase() !== "tr") return -1;
+          if (!isHtmlEl(p) || elLocalLower(p) !== "tr") return -1;
           const cells = childTags(p, cellSet);
           for (let i = 0; i < cells.length; i++) {
             if (cells[i] === this || (this._nid && cells[i]._nid === this._nid)) return i;
@@ -52062,6 +52071,7 @@
       if (t === "td" || t === "th") return "HTMLTableCellElement";
       if (t === "ul") return "HTMLUListElement";
       if (t === "ol") return "HTMLOListElement";
+      if (t === "dl") return "HTMLDListElement";
       if (t === "li") return "HTMLLIElement";
       if (t === "br") return "HTMLBRElement";
       if (t === "hr") return "HTMLHRElement";
@@ -89934,7 +89944,7 @@
       if (typeof global.__capsurf_recordCanonicalId === "function") {
         global.__capsurf_recordCanonicalId(el);
       }
-      const tag = String(el.localName || el.tagName || "").toLowerCase();
+      const tag = String(el._localNameOverride !== undefined ? el._localNameOverride : (el.localName || el.tagName || "")).toLowerCase();
       const ns = el.namespaceURI;
       if (ns === "http://www.w3.org/2000/svg") {
         const exactTag = String(el._localNameOverride !== undefined ? el._localNameOverride : (el.localName || el.tagName || ""));
@@ -90038,6 +90048,7 @@
         case "p": Object.setPrototypeOf(el, (global.HTMLParagraphElement || global.HTMLElement).prototype); break;
         case "ul": Object.setPrototypeOf(el, (global.HTMLUListElement || global.HTMLElement).prototype); break;
         case "ol": Object.setPrototypeOf(el, (global.HTMLOListElement || global.HTMLElement).prototype); break;
+        case "dl": Object.setPrototypeOf(el, (global.HTMLDListElement || global.HTMLElement).prototype); break;
         case "li": Object.setPrototypeOf(el, (global.HTMLLIElement || global.HTMLElement).prototype); break;
         case "pre": Object.setPrototypeOf(el, (global.HTMLPreElement || global.HTMLElement).prototype); break;
         case "br": Object.setPrototypeOf(el, (global.HTMLBRElement || global.HTMLElement).prototype); break;
@@ -90813,7 +90824,7 @@
           } catch (e) {
             try { el.namespaceURI = nsVal; } catch (e2) {}
           }
-          if (!isHtmlNs || localVal !== localVal.toLowerCase()) {
+          if (!isHtmlNs || prefixVal !== null || localVal !== localVal.toLowerCase()) {
             upgradedElementsSet.delete(el);
             const nonHtmlNid = typeof el._nid === "number" ? el._nid : (typeof el._id === "number" ? el._id : -1);
             if (nonHtmlNid > 0 && global.__capsurf_upgradedCustomNodeIds) {
@@ -90821,6 +90832,8 @@
             }
             if (!isHtmlNs && global.Element && global.Element.prototype) {
               Object.setPrototypeOf(el, global.Element.prototype);
+            } else if (isHtmlNs && prefixVal !== null) {
+              upgradeElement(el);
             } else if (isHtmlNs && global.HTMLUnknownElement && global.HTMLUnknownElement.prototype) {
               Object.setPrototypeOf(el, global.HTMLUnknownElement.prototype);
             }

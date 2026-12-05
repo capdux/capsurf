@@ -886,7 +886,7 @@ function installShim(global) {
     if (typeof global.__capsurf_recordCanonicalId === "function") {
       global.__capsurf_recordCanonicalId(el);
     }
-    const tag = String(el.localName || el.tagName || "").toLowerCase();
+    const tag = String(el._localNameOverride !== undefined ? el._localNameOverride : (el.localName || el.tagName || "")).toLowerCase();
     const ns = el.namespaceURI;
     if (ns === "http://www.w3.org/2000/svg") {
       const exactTag = String(el._localNameOverride !== undefined ? el._localNameOverride : (el.localName || el.tagName || ""));
@@ -990,6 +990,7 @@ function installShim(global) {
       case "p": Object.setPrototypeOf(el, (global.HTMLParagraphElement || global.HTMLElement).prototype); break;
       case "ul": Object.setPrototypeOf(el, (global.HTMLUListElement || global.HTMLElement).prototype); break;
       case "ol": Object.setPrototypeOf(el, (global.HTMLOListElement || global.HTMLElement).prototype); break;
+      case "dl": Object.setPrototypeOf(el, (global.HTMLDListElement || global.HTMLElement).prototype); break;
       case "li": Object.setPrototypeOf(el, (global.HTMLLIElement || global.HTMLElement).prototype); break;
       case "pre": Object.setPrototypeOf(el, (global.HTMLPreElement || global.HTMLElement).prototype); break;
       case "br": Object.setPrototypeOf(el, (global.HTMLBRElement || global.HTMLElement).prototype); break;
@@ -1765,7 +1766,7 @@ function installShim(global) {
         } catch (e) {
           try { el.namespaceURI = nsVal; } catch (e2) {}
         }
-        if (!isHtmlNs || localVal !== localVal.toLowerCase()) {
+        if (!isHtmlNs || prefixVal !== null || localVal !== localVal.toLowerCase()) {
           upgradedElementsSet.delete(el);
           const nonHtmlNid = typeof el._nid === "number" ? el._nid : (typeof el._id === "number" ? el._id : -1);
           if (nonHtmlNid > 0 && global.__capsurf_upgradedCustomNodeIds) {
@@ -1773,6 +1774,8 @@ function installShim(global) {
           }
           if (!isHtmlNs && global.Element && global.Element.prototype) {
             Object.setPrototypeOf(el, global.Element.prototype);
+          } else if (isHtmlNs && prefixVal !== null) {
+            upgradeElement(el);
           } else if (isHtmlNs && global.HTMLUnknownElement && global.HTMLUnknownElement.prototype) {
             Object.setPrototypeOf(el, global.HTMLUnknownElement.prototype);
           }
