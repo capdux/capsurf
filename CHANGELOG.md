@@ -5916,3 +5916,7 @@
 ## [Phase 1212] the-select-element 45/54 (JS 全绿) + constraints 11/12 + canvas line-styles (#91) & transformations (#92) 100%
 - `src/js/shim/{index,element/forms/select,element/forms/validity}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `HTMLSelectElement` 索引代理、`computeSelectedIndex` 缓存重置与 `"u"` 回退。
 - `test/stats.md`: 新增 `/html/canvas/element/line-styles/` (**33/33, #91**) 与 `/html/canvas/element/transformations/` (**22/22, #92**) 至 §0.1 全绿，更新 `the-select-element/` (**45/54, 60/69**)、`forms/constraints/` (**11/12, 534/541**)，登记 `textfieldselection/` (**3/14**)。
+
+## [Phase 1213] textfieldselection 7/14 (+4/+21) + canvas/the-canvas-state (#93) 100% + 2 池摸底
+- `src/js/shim/element/forms/{input,selection}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `input.value` 同值保护、受信任 `select` 事件与 `setRangeText()` 缺参 `TypeError`。
+- `test/stats.md`: 新增 `/html/canvas/element/the-canvas-state/` (**23/23, #93**) 至 §0.1 全绿，更新 `textfieldselection/` (**7/14, 274/576**)，登记 `permission-element/` (**3/11**)、`media-elements/` (**18/40**)。

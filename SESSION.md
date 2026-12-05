@@ -9514,3 +9514,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1212]** `/html/semantics/forms/the-select-element/` **45/54 (+3/+6 至 60/69, JS 全绿)** + `/html/semantics/forms/constraints/` **11/12 (+1)** + 3 个新池摸底（含第 91、92 个全绿目录）：
   - `src/js/shim/{index,element/forms/select,element/forms/validity}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`HTMLSelectElement` 索引代理（`select[i]`）、`computeSelectedIndex` 缓存失效与 `size > 1` 重置（`common-HTMLOptionsCollection*`、`select-ask-for-reset` 通过）及 `compilePatternRegex` `"u"` 回退（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`be57d497`）：`/html/canvas/element/line-styles/`（33 全量）**33/33 (100%, 第 91 个全绿目录)**、`/html/canvas/element/transformations/`（22 全量）**22/22 (100%, 第 92 个全绿目录)**、`/html/semantics/forms/textfieldselection/`（14 全量）**3/14 (253/576)**。
+
+- **[2026-12-05 Phase 1213]** `/html/semantics/forms/textfieldselection/` **7/14 (+4 文件 / +21 子测至 274/576)** + 3 个新池摸底（含第 93 个全绿目录）：
+  - `src/js/shim/element/forms/{input,selection}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`input.value` 同值赋不重置选区、`selectionchange`/`select` 受信任事件派发与 `setRangeText()` 缺参 `TypeError` 校验（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`e4d29ce4`）：`/html/canvas/element/the-canvas-state/`（23 全量）**23/23 (100%, 第 93 个全绿目录)**、`/html/semantics/permission-element/`（11 全量）**3/11 (6/15)**、`/html/semantics/embedded-content/media-elements/`（40 全量）**18/40 (105/154)**。

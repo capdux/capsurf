@@ -101,6 +101,7 @@
 | `/html/canvas/element/pixel-manipulation/` | **71/71 (0/0)** | Phase 1211 |
 | `/html/canvas/element/line-styles/` | **33/33 (0/0)** | Phase 1212 |
 | `/html/canvas/element/transformations/` | **22/22 (0/0)** | Phase 1212 |
+| `/html/canvas/element/the-canvas-state/` | **23/23 (0/0)** | Phase 1213 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -232,7 +233,9 @@
 | `/html/semantics/forms/constraints/` (12 全量) | **11/12 (534/541, 91.7%)** | Phase 1212 恢复 `compilePatternRegex` `"u"` 回退（`checkValidity`/`reportValidity` 全绿，+1）；仅余 `patternMismatch` `v` 标志无效正则 |
 | `/html/semantics/forms/the-select-element/` (54 全量) | **45/54 (60/69, 83.3%)** | Phase 1212 补齐 `HTMLSelectElement` 索引代理与 `computeSelectedIndex` 重置（+3/+6，JS 测试全绿）；仅余 9 项 reftest |
 | `/html/semantics/scripting-1/` (58 全量) | **2/58 (225/624, 3.4%)** | Phase 1211 摸底；动态 `import()` / JSON 模块与 `importScripts` |
-| `/html/semantics/forms/textfieldselection/` (14 全量) | **3/14 (253/576, 21.4%)** | Phase 1212 摸底；同值赋 `.value` 重置选区、`select` 事件 `isTrusted` 与 `selectionStart` `null` |
+| `/html/semantics/forms/textfieldselection/` (14 全量) | **7/14 (274/576, 50.0%)** | Phase 1213 修复 `input.value` 同值保护、`selectionchange`/`select` 受信任事件与 `setRangeText()` 缺参 `TypeError`（+4/+21）；余 `textarea` `select()` 队列与 `selection.html` |
+| `/html/semantics/permission-element/` (11 全量) | **3/11 (6/15, 27.3%)** | Phase 1213 摸底；`font-weight`/`word-spacing` 限幅与 `border-image` 禁用 |
+| `/html/semantics/embedded-content/media-elements/` (40 全量) | **18/40 (105/154, 45.0%)** | Phase 1213 摸底；`TextTrack`/`TextTrackCue` `EventTarget` 与 `TrackEvent` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

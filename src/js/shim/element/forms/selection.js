@@ -78,7 +78,12 @@ function installSelectionMixin(Cls) {
       setTimeout(function () {
         el._selectionChangeScheduled = false;
         try {
-          el.dispatchEvent(new Event("selectionchange"));
+          const ev = new Event("selectionchange");
+          if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_dispatchTrustedEvent === "function") {
+            globalThis.__capsurf_dispatchTrustedEvent(el, ev);
+          } else {
+            el.dispatchEvent(ev);
+          }
         } catch (e) {}
       }, 0);
     }
@@ -87,7 +92,12 @@ function installSelectionMixin(Cls) {
       setTimeout(function () {
         el._selectEventScheduled = false;
         try {
-          el.dispatchEvent(new Event("select", { bubbles: true, cancelable: false }));
+          const ev = new Event("select", { bubbles: true, cancelable: false });
+          if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_dispatchTrustedEvent === "function") {
+            globalThis.__capsurf_dispatchTrustedEvent(el, ev);
+          } else {
+            el.dispatchEvent(ev);
+          }
         } catch (e) {}
       }, 0);
     }
@@ -163,6 +173,7 @@ function installSelectionMixin(Cls) {
   };
 
   Cls.prototype.setRangeText = function (replacement, start, end, selectionMode) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'setRangeText': 1 argument required, but only 0 present.");
     if (!supportsSelection(this)) throw new DOMException("The object is in an invalid state.", "InvalidStateError");
     const repl = String(replacement);
     const val = this.value || "";

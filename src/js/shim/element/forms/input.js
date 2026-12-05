@@ -205,10 +205,15 @@ function installInputElement(global) {
         this.setAttribute("value", str);
         return;
       }
+      const curVal = this.value;
+      const nextVal = sanitizeForInput(this, str);
       this._valueDirty = true;
-      this._value = sanitizeForInput(this, str);
-      this._selectionStart = this._value.length;
-      this._selectionEnd = this._value.length;
+      this._value = nextVal;
+      if (nextVal !== curVal) {
+        this._selectionStart = nextVal.length;
+        this._selectionEnd = nextVal.length;
+        this._selectionDirection = "none";
+      }
     },
     configurable: true,
   });
