@@ -9430,3 +9430,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1191]** `/css/mediaqueries/` **38/92 (+6/+28 至 902/1,820)** + `/css/css-inline/parsing/` **13/15 (+2/+8 至 147/159)** + 4 个新池摸底（含第 57、58 个全绿目录）：
   - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：落地 `CSSCustomMediaRule` (`@custom-media`)、`mediaqueries` 布尔上下文与 `display-state`/`display-mode: unframed`、以及 `alignment-baseline: hanging` 与 `vertical-align` `0`/`0px -> baseline`（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增：`/css/css-break/parsing/`（18 全量）**18/18 (90/90, 100%, 第 57 个全绿目录)**、`/css/css-position/parsing/`（22 全量）**22/22 (166/166, 100%, 第 58 个全绿目录)**、`/css/css-ui/parsing/`（39 全量）**35/39 (334/358)**、`/css/css-text/parsing/`（86 全量）**84/86 (733/754)**。
+
+- **[2026-12-05 Phase 1192]** `/css/css-inline/parsing/` **13/15 (+8 至 155/159)** + 3 个新全绿目录（第 59–61 个）：
+  - `src/js/shim/{cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：多值 `vertical-align` `baseline 0` / `0px baseline -> baseline`、`@custom-media` 注释与空查询、`matchMedia` 冗余右括号校验（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增三连全绿：`/css/css-writing-modes/parsing/` **15/15 (42/42, #59)**、`/css/css-text-decor/parsing/` **31/31 (314/314, #60)**、`/css/css-view-transitions/parsing/` **12/12 (1,024/1,024, #61)**。

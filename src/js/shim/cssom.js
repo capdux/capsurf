@@ -6614,9 +6614,19 @@
       return normalizePositionLayer(s, key === "transform-origin");
     }
     if (key === "vertical-align") {
-      const sl = s.toLowerCase();
-      if (sl === "0" || sl === "+0" || sl === "-0" || sl === "0px") return "baseline";
-      return sl;
+      const toks = splitCssTokens(s);
+      const out = [];
+      let hasBs = false;
+      for (let i = 0; i < toks.length; i++) {
+        const tl = toks[i].toLowerCase();
+        if (tl === "0" || tl === "+0" || tl === "-0" || tl === "0px" || tl === "baseline") {
+          if (tl === "baseline") hasBs = true;
+          continue;
+        }
+        out.push(tl);
+      }
+      if (out.length === 0) return "baseline";
+      return out.join(" ");
     }
     if (key === "offset-position" || key === "offset-anchor") {
       const sl = s.toLowerCase();
@@ -12978,12 +12988,12 @@
   }
 
   function parseCustomMediaRuleText(rawCss) {
-    const raw = String(rawCss || "").trim();
-    const m = /^@custom-media\s+(--(?:[a-zA-Z0-9_-]|[^\x00-\x7f])+)\s+([\s\S]+?);?\s*$/i.exec(raw);
+    const raw = String(rawCss || "").replace(/\/\*[\s\S]*?\*\//g, " ").trim();
+    const m = /^@custom-media\s+(--(?:[a-zA-Z0-9_-]|[^\x00-\x7f])*)\s*([\s\S]*?);?\s*$/i.exec(raw);
     if (!m) return null;
     const name = m[1];
     const rest = m[2].trim();
-    if (!rest) return null;
+    if (!rest) return { name, query: false };
     const rl = rest.toLowerCase();
     if (rl === "true") return { name, query: true };
     if (rl === "false") return { name, query: false };

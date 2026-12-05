@@ -5832,3 +5832,7 @@
 ## [Phase 1191] mediaqueries 38/92 (+6/+28) + inline/parsing 13/15 (+2) + break/position parsing 100% (#57-#58)
 - `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `CSSCustomMediaRule`、`mediaqueries` 布尔上下文、`alignment-baseline: hanging` 与 `vertical-align: 0/0px -> baseline`。
 - `test/stats.md`: 新增全绿 `/css/css-break/parsing/` (**18/18, #57**) 与 `/css/css-position/parsing/` (**22/22, #58**)，同步 `/css/mediaqueries/` (**38/92, 902/1,820**)、`/css/css-inline/parsing/` (**13/15**)，登记 `/css/css-ui/parsing/` (**35/39**)、`/css/css-text/parsing/` (**84/86**)。
+
+## [Phase 1192] inline/parsing 155/159 (+8) + writing-modes/text-decor/view-transitions parsing 100% (#59-#61)
+- `src/js/shim/{cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 多值 `vertical-align`、`@custom-media` 注释/`matchMedia` 右括号校验。
+- `test/stats.md`: 新增全绿 `/css/css-writing-modes/parsing/` (**15/15, #59**)、`/css/css-text-decor/parsing/` (**31/31, #60**)、`/css/css-view-transitions/parsing/` (**12/12, #61**)，同步 `/css/css-inline/parsing/` (**13/15, 155/159**)。

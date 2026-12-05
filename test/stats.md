@@ -67,6 +67,9 @@
 | `/css/css-anchor-position/parsing/` | **10/10 (220/220)** | Phase 1190 |
 | `/css/css-break/parsing/` | **18/18 (90/90)** | Phase 1191 |
 | `/css/css-position/parsing/` | **22/22 (166/166)** | Phase 1191 |
+| `/css/css-writing-modes/parsing/` | **15/15 (42/42)** | Phase 1192 |
+| `/css/css-text-decor/parsing/` | **31/31 (314/314)** | Phase 1192 |
+| `/css/css-view-transitions/parsing/` | **12/12 (1,024/1,024)** | Phase 1192 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -166,7 +169,7 @@
 | `/css/motion/parsing/` (20 全量) | **14/20 (306/352, 70.0%)** | Phase 1190 清理重复 `offset` 分支、支持 `ray(at ...)` 与 `path(nonzero)` 拒绝（+26 子测） |
 | `/css/css-image-animation/` (23 全量) | **13/23 (13/27, 56.5%)** | Phase 1188 摸底；`image-animation` paused/stopped reftest 与 `:animated-image` |
 | `/css/css-navigation/` (28 全量) | **5/28 (37/86, 17.9%)** | Phase 1188 摸底；`@navigation`/`link-to()`/`crossdoc-*` |
-| `/css/css-inline/parsing/` (15 全量) | **13/15 (147/159, 86.7%)** | Phase 1191 补齐 `alignment-baseline: hanging` 与 `vertical-align: 0/0px -> baseline`（+2 文件 / +8 子测）；仅余多值 `baseline 0` / `0px baseline` |
+| `/css/css-inline/parsing/` (15 全量) | **13/15 (155/159, 86.7%)** | Phase 1192 修复多值 `vertical-align` `baseline 0` / `0px baseline -> baseline`（+8 子测）；仅余 `calc(10px - 0.5em)` 与规范排序 4 子测 |
 | `/css/css-ui/parsing/` (39 全量) | **35/39 (334/358, 89.7%)** | Phase 1191 摸底；仅余 `outline: invert`/`cursor` 渐变角度/`interactivity` 过渡/`outline-color: auto` 4 项 |
 | `/css/css-text/parsing/` (86 全量) | **84/86 (733/754, 97.7%)** | Phase 1191 摸底；仅余 `white-space-computed` 与 `white-space-shorthand` 2 项 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |

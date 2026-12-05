@@ -8428,7 +8428,10 @@ function installWindow(global) {
       let openP = 0;
       for (let i = 0; i < b.length; i++) {
         if (b[i] === "(") openP++;
-        else if (b[i] === ")" && openP > 0) openP--;
+        else if (b[i] === ")") {
+          if (openP === 0) return "not all";
+          openP--;
+        }
       }
       while (openP > 0) { b += ")"; openP--; }
       return b
@@ -15528,9 +15531,16 @@ function installWindow(global) {
     if (bsftRaw && !/^(?:sub|super|top|center|bottom)$/i.test(bsftRaw)) {
       computedMap.set("baseline-shift", evalLinLenPctTok(bsftRaw));
     }
-    const vaRaw = (computedMap.get("vertical-align") || "").trim().toLowerCase();
-    if (vaRaw === "0" || vaRaw === "+0" || vaRaw === "-0" || vaRaw === "0px") {
-      computedMap.set("vertical-align", "baseline");
+    const vaRaw = (computedMap.get("vertical-align") || "").trim();
+    if (vaRaw) {
+      const vaToks = (typeof globalThis.__capsurf_splitCssTokens === "function") ? globalThis.__capsurf_splitCssTokens(vaRaw) : vaRaw.split(/\s+/);
+      const vaOut = [];
+      for (let i = 0; i < vaToks.length; i++) {
+        const tl = vaToks[i].toLowerCase();
+        if (tl === "0" || tl === "+0" || tl === "-0" || tl === "0px" || tl === "baseline") continue;
+        vaOut.push(tl);
+      }
+      computedMap.set("vertical-align", vaOut.length > 0 ? vaOut.join(" ") : "baseline");
     }
     const isTopLayer = (element && element._isModalDialog) || (typeof element.matches === "function" && (() => { try { return element.matches(":popover-open"); } catch (_) { return false; } })());
     if (!isTopLayer) {

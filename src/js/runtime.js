@@ -11974,9 +11974,19 @@
         return normalizePositionLayer(s, key === "transform-origin");
       }
       if (key === "vertical-align") {
-        const sl = s.toLowerCase();
-        if (sl === "0" || sl === "+0" || sl === "-0" || sl === "0px") return "baseline";
-        return sl;
+        const toks = splitCssTokens(s);
+        const out = [];
+        let hasBs = false;
+        for (let i = 0; i < toks.length; i++) {
+          const tl = toks[i].toLowerCase();
+          if (tl === "0" || tl === "+0" || tl === "-0" || tl === "0px" || tl === "baseline") {
+            if (tl === "baseline") hasBs = true;
+            continue;
+          }
+          out.push(tl);
+        }
+        if (out.length === 0) return "baseline";
+        return out.join(" ");
       }
       if (key === "offset-position" || key === "offset-anchor") {
         const sl = s.toLowerCase();
@@ -18338,12 +18348,12 @@
     }
 
     function parseCustomMediaRuleText(rawCss) {
-      const raw = String(rawCss || "").trim();
-      const m = /^@custom-media\s+(--(?:[a-zA-Z0-9_-]|[^\x00-\x7f])+)\s+([\s\S]+?);?\s*$/i.exec(raw);
+      const raw = String(rawCss || "").replace(/\/\*[\s\S]*?\*\//g, " ").trim();
+      const m = /^@custom-media\s+(--(?:[a-zA-Z0-9_-]|[^\x00-\x7f])*)\s*([\s\S]*?);?\s*$/i.exec(raw);
       if (!m) return null;
       const name = m[1];
       const rest = m[2].trim();
-      if (!rest) return null;
+      if (!rest) return { name, query: false };
       const rl = rest.toLowerCase();
       if (rl === "true") return { name, query: true };
       if (rl === "false") return { name, query: false };
@@ -68099,7 +68109,10 @@
         let openP = 0;
         for (let i = 0; i < b.length; i++) {
           if (b[i] === "(") openP++;
-          else if (b[i] === ")" && openP > 0) openP--;
+          else if (b[i] === ")") {
+            if (openP === 0) return "not all";
+            openP--;
+          }
         }
         while (openP > 0) { b += ")"; openP--; }
         return b
@@ -75199,9 +75212,16 @@
       if (bsftRaw && !/^(?:sub|super|top|center|bottom)$/i.test(bsftRaw)) {
         computedMap.set("baseline-shift", evalLinLenPctTok(bsftRaw));
       }
-      const vaRaw = (computedMap.get("vertical-align") || "").trim().toLowerCase();
-      if (vaRaw === "0" || vaRaw === "+0" || vaRaw === "-0" || vaRaw === "0px") {
-        computedMap.set("vertical-align", "baseline");
+      const vaRaw = (computedMap.get("vertical-align") || "").trim();
+      if (vaRaw) {
+        const vaToks = (typeof globalThis.__capsurf_splitCssTokens === "function") ? globalThis.__capsurf_splitCssTokens(vaRaw) : vaRaw.split(/\s+/);
+        const vaOut = [];
+        for (let i = 0; i < vaToks.length; i++) {
+          const tl = vaToks[i].toLowerCase();
+          if (tl === "0" || tl === "+0" || tl === "-0" || tl === "0px" || tl === "baseline") continue;
+          vaOut.push(tl);
+        }
+        computedMap.set("vertical-align", vaOut.length > 0 ? vaOut.join(" ") : "baseline");
       }
       const isTopLayer = (element && element._isModalDialog) || (typeof element.matches === "function" && (() => { try { return element.matches(":popover-open"); } catch (_) { return false; } })());
       if (!isTopLayer) {
