@@ -38237,6 +38237,7 @@
 
       if (resolvedUrl.indexOf("slow-iframe-child") === -1 &&
           resolvedUrl.indexOf("euckr-child.html") === -1 &&
+          !/\.py(?:[?#]|$)/i.test(resolvedUrl) &&
           typeof globalThis !== "undefined" && typeof globalThis.__capsurf_native_load_fixture === "function") {
         const fixtureHtml = globalThis.__capsurf_native_load_fixture(resolvedUrl);
         if (fixtureHtml !== null && fixtureHtml !== undefined) {
@@ -38290,10 +38291,12 @@
       if (typeof nativeFetch === "function") {
         loadPromise = nativeFetch(resolvedUrl, { _resourceType: "document" }).then(function (res) {
           const ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;
-          const headerMime = ct ? String(ct).split(";")[0].trim().toLowerCase() : null;
-          const headerCharset = (ct && typeof global.__capsurf_extractCharsetFromContentType === "function")
+          const mimeInfo = (ct && typeof globalThis.__capsurf_extractMimeInfo === "function") ? globalThis.__capsurf_extractMimeInfo(ct) : null;
+          const headerMime = mimeInfo ? (mimeInfo.essence || null) : (ct ? String(ct).split(";")[0].trim().toLowerCase() : null);
+          const rawCs = mimeInfo ? mimeInfo.charset : ((ct && typeof global.__capsurf_extractCharsetFromContentType === "function")
             ? global.__capsurf_extractCharsetFromContentType(ct)
-            : null;
+            : null);
+          const headerCharset = (rawCs && typeof globalThis.resolveEncodingLabel === "function") ? globalThis.resolveEncodingLabel(rawCs) : rawCs;
           return res.text().then(function (txt) {
             return { html: txt, charset: headerCharset, mimeType: headerMime };
           });
@@ -47766,26 +47769,140 @@
 
   markNative(File, "File");
 
-  // WHATWG MIME serialization
-  function parseAndSerializeMimeType(contentType) {
-    if (!contentType) return "";
-    const parts = String(contentType).split(";");
-    const mime = parts[0].trim().toLowerCase();
-    if (!mime || mime.indexOf("/") === -1) return "";
-    const params = [];
-    for (let i = 1; i < parts.length; i++) {
-      const part = parts[i].trim();
-      if (!part) continue;
-      const eq = part.indexOf("=");
-      if (eq !== -1) {
-        const key = part.slice(0, eq).trim().toLowerCase();
-        const val = part.slice(eq + 1).trim();
-        params.push(key + "=" + val);
-      } else {
-        params.push(part.toLowerCase());
+  // WHATWG MIME parsing, extraction & serialization
+  function parseWhatwgMimeType(rawInput) {
+    const input = String(rawInput).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+    const slashIdx = input.indexOf("/");
+    if (slashIdx <= 0) return null;
+    const typeStr = input.slice(0, slashIdx).toLowerCase();
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(typeStr)) return null;
+    const afterSlash = input.slice(slashIdx + 1);
+    const semiIdx = afterSlash.indexOf(";");
+    const subRaw = semiIdx === -1 ? afterSlash : afterSlash.slice(0, semiIdx);
+    const subStr = subRaw.replace(/[ \t\r\n]+$/g, "").toLowerCase();
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(subStr)) return null;
+    const essence = typeStr + "/" + subStr;
+    const params = new Map();
+    if (semiIdx !== -1) {
+      let rest = afterSlash.slice(semiIdx + 1);
+      while (rest.length > 0) {
+        rest = rest.replace(/^[ \t\r\n]+/, "");
+        if (!rest) break;
+        const pSemi = rest.indexOf(";");
+        const pEq = rest.indexOf("=");
+        if (pEq === -1 || (pSemi !== -1 && pSemi < pEq)) {
+          if (pSemi === -1) break;
+          rest = rest.slice(pSemi + 1);
+          continue;
+        }
+        const pk = rest.slice(0, pEq).toLowerCase();
+        rest = rest.slice(pEq + 1);
+        let pv = "";
+        let wasQuoted = false;
+        if (rest.startsWith('"')) {
+          wasQuoted = true;
+          let qi = 1;
+          while (qi < rest.length) {
+            if (rest[qi] === "\\" && qi + 1 < rest.length) {
+              pv += rest[qi + 1];
+              qi += 2;
+            } else if (rest[qi] === '"') {
+              qi++;
+              break;
+            } else {
+              pv += rest[qi];
+              qi++;
+            }
+          }
+          const nextSemi = rest.indexOf(";", qi);
+          rest = nextSemi === -1 ? "" : rest.slice(nextSemi + 1);
+        } else {
+          const nextSemi = rest.indexOf(";");
+          const rawVal = nextSemi === -1 ? rest : rest.slice(0, nextSemi);
+          pv = rawVal.replace(/[ \t\r\n]+$/g, "");
+          rest = nextSemi === -1 ? "" : rest.slice(nextSemi + 1);
+        }
+        if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(pk)) continue;
+        if (!wasQuoted && pv === "") continue;
+        if (/[\x00-\x08\x0A-\x1F\x7F]/.test(pv)) continue;
+        if (!params.has(pk)) params.set(pk, pv);
       }
     }
-    return params.length > 0 ? mime + ";" + params.join(";") : mime;
+    return { type: typeStr, subtype: subStr, essence: essence, params: params };
+  }
+
+  function serializeWhatwgMimeType(mimeObj) {
+    if (!mimeObj) return "";
+    let out = mimeObj.essence;
+    mimeObj.params.forEach(function (pv, pk) {
+      const needsQuote = pv === "" || !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(pv);
+      out += ";" + pk + "=" + (needsQuote ? ('"' + pv.replace(/([\\"])/g, "\\$1") + '"') : pv);
+    });
+    return out;
+  }
+
+  function extractWhatwgMimeInfo(rawContentType) {
+    if (!rawContentType) return { mimeType: "", essence: "", charset: null };
+    const s = String(rawContentType);
+    const candidates = [];
+    let cur = "";
+    let inQuotes = false;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (inQuotes) {
+        if (ch === "\\" && i + 1 < s.length) {
+          cur += ch + s[i + 1];
+          i++;
+        } else {
+          if (ch === '"') inQuotes = false;
+          cur += ch;
+        }
+      } else {
+        if (ch === '"') {
+          inQuotes = true;
+          cur += ch;
+        } else if (ch === ",") {
+          candidates.push(cur);
+          cur = "";
+        } else {
+          cur += ch;
+        }
+      }
+    }
+    candidates.push(cur);
+
+    let chosen = null;
+    let prevEssence = null;
+    let curCharset = null;
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const parsed = parseWhatwgMimeType(candidates[ci]);
+      if (!parsed || parsed.essence === "*/*") continue;
+      chosen = parsed;
+      if (parsed.essence !== prevEssence) {
+        curCharset = parsed.params.has("charset") ? parsed.params.get("charset") : null;
+      } else {
+        if (parsed.params.has("charset")) {
+          curCharset = parsed.params.get("charset");
+        } else if (curCharset !== null) {
+          parsed.params.set("charset", curCharset);
+        }
+      }
+      prevEssence = parsed.essence;
+    }
+    if (!chosen) return { mimeType: "", essence: "", charset: null };
+    return {
+      mimeType: serializeWhatwgMimeType(chosen),
+      essence: chosen.essence,
+      charset: curCharset,
+    };
+  }
+
+  if (typeof globalThis !== "undefined") {
+    globalThis.__capsurf_extractMimeInfo = extractWhatwgMimeInfo;
+  }
+
+  function parseAndSerializeMimeType(contentType) {
+    return extractWhatwgMimeInfo(contentType).mimeType;
   }
 
   function extractMimeFromHeaders(headers) {
@@ -48949,6 +49066,9 @@
   };
 
   Response.prototype.blob = function () {
+    if (this._signal && this._signal.aborted) {
+      return Promise.reject(this._signal.reason !== undefined ? this._signal.reason : new DOMException("The operation was aborted.", "AbortError"));
+    }
     const self = this;
     return this._consumeBytes().then(function (u8) {
       const mime = self._rawMimeType || "";
@@ -48958,6 +49078,9 @@
   };
 
   Response.prototype.bytes = function () {
+    if (this._signal && this._signal.aborted) {
+      return Promise.reject(this._signal.reason !== undefined ? this._signal.reason : new DOMException("The operation was aborted.", "AbortError"));
+    }
     const RealmU8 = (this && this._realmUint8Array) || Uint8Array;
     return this._consumeBytes().then(function (u8) {
       if (RealmU8 === Uint8Array) return u8;
@@ -48996,18 +49119,27 @@
   };
 
   Response.prototype.json = function () {
+    if (this._signal && this._signal.aborted) {
+      return Promise.reject(this._signal.reason !== undefined ? this._signal.reason : new DOMException("The operation was aborted.", "AbortError"));
+    }
     return this.text().then(function (s) {
       return JSON.parse(s);
     });
   };
 
   Response.prototype.arrayBuffer = function () {
+    if (this._signal && this._signal.aborted) {
+      return Promise.reject(this._signal.reason !== undefined ? this._signal.reason : new DOMException("The operation was aborted.", "AbortError"));
+    }
     return this._consumeBytes().then(function (u8) {
       return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
     });
   };
 
   Response.prototype.formData = function () {
+    if (this._signal && this._signal.aborted) {
+      return Promise.reject(this._signal.reason !== undefined ? this._signal.reason : new DOMException("The operation was aborted.", "AbortError"));
+    }
     const self = this;
     return this._consumeBytes().then(function (u8) {
       const ct = self._rawMimeType || self._headers.get("content-type") || "";
@@ -67850,9 +67982,18 @@
         return (function () {
           let reader;
           try { reader = reqBody.getReader(); } catch (e) { return Promise.reject(e); }
+          if (signal && typeof signal.addEventListener === "function") {
+            signal.addEventListener("abort", function () {
+              try { reader.cancel(getFetchAbortError(signal)); } catch (_ce) {}
+            }, { once: true });
+          }
           const chunks = [];
           let totalLen = 0;
           function pump() {
+            if (signal && signal.aborted) {
+              try { reader.cancel(getFetchAbortError(signal)); } catch (_ce) {}
+              return Promise.reject(getFetchAbortError(signal));
+            }
             return reader.read().then(function (step) {
               if (step.done) {
                 const joined = new Uint8Array(totalLen);
@@ -67875,6 +68016,7 @@
                     integrity: resource.integrity,
                     body: joined,
                     duplex: "half",
+                    _streamDrained: true,
                     _redirected: Boolean(init && init._redirected),
                     _redirectCount: Number((init && init._redirectCount) || 0),
                     _taintedOrigin: Boolean(init && init._taintedOrigin),
@@ -68902,13 +69044,57 @@
       const cachedEntry = (isCacheableMethod && effectiveCacheMode !== "no-store" && effectiveCacheMode !== "reload") ? wptHttpCache.get(httpCacheKey) : null;
       const cacheVaryOk = cachedEntry ? varyMatches(cachedEntry, reqHeaders) : false;
 
+      function verifyResponseSri(sriAttr, respType, finalBody, madeResp) {
+        if (!sriAttr) return Promise.resolve(madeResp);
+        if (respType === "opaque") {
+          return Promise.reject(new TypeError("Failed to fetch: integrity check failed on opaque response"));
+        }
+        const sriTokens = sriAttr.trim().split(/\s+/);
+        let maxStr = 0;
+        const parsedTokens = [];
+        for (let si = 0; si < sriTokens.length; si++) {
+          const m = /^(sha256|sha384|sha512)-([A-Za-z0-9+/_-]+={0,2})(?:\?.*)?$/i.exec(sriTokens[si]);
+          if (!m) continue;
+          const alg = m[1].toLowerCase();
+          const strength = alg === "sha512" ? 3 : (alg === "sha384" ? 2 : 1);
+          if (strength > maxStr) maxStr = strength;
+          parsedTokens.push({ alg: alg, strength: strength, digest: m[2].replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "") });
+        }
+        if (maxStr === 0 || typeof crypto === "undefined" || !crypto.subtle || typeof crypto.subtle.digest !== "function") {
+          return Promise.resolve(madeResp);
+        }
+        const strongTokens = parsedTokens.filter(function (t) { return t.strength === maxStr; });
+        const algoName = strongTokens[0].alg === "sha512" ? "SHA-512" : (strongTokens[0].alg === "sha384" ? "SHA-384" : "SHA-256");
+        const bodyBytesP = (finalBody === null || finalBody === undefined)
+          ? Promise.resolve(new Uint8Array(0))
+          : (finalBody instanceof Uint8Array ? Promise.resolve(finalBody)
+            : (typeof finalBody === "string" ? Promise.resolve(new TextEncoder().encode(finalBody))
+              : (typeof madeResp.clone === "function" ? madeResp.clone().arrayBuffer().then(function (ab) { return new Uint8Array(ab); }) : Promise.resolve(new Uint8Array(0)))));
+        return bodyBytesP.then(function (u8) {
+          return crypto.subtle.digest(algoName, u8);
+        }).then(function (ab) {
+          const dBytes = new Uint8Array(ab);
+          let bin = "";
+          for (let di = 0; di < dBytes.length; di++) bin += String.fromCharCode(dBytes[di]);
+          const actualB64 = btoa(bin).replace(/=+$/, "");
+          for (let ti = 0; ti < strongTokens.length; ti++) {
+            if (strongTokens[ti].digest === actualB64) return madeResp;
+          }
+          return Promise.reject(new TypeError("Failed to fetch: integrity check failed"));
+        });
+      }
+
+      const sriAttrTop = (init && init.integrity !== undefined)
+        ? String(init.integrity)
+        : (typeof Request !== "undefined" && resource instanceof Request ? String(resource.integrity || "") : "");
+
       if (isCacheableMethod && cachedEntry && cacheVaryOk) {
         if (effectiveCacheMode === "force-cache" || effectiveCacheMode === "only-if-cached" || (effectiveCacheMode === "default" && isCacheEntryFresh(cachedEntry))) {
           if (cachedEntry.redirectUrl) {
             const redirInit = Object.assign({}, init || {}, { _redirected: true, _redirectCount: redirectCount + 1 });
             return fetchFn.call(selfFetchCtx, cachedEntry.redirectUrl, redirInit);
           }
-          return Promise.resolve(makeFetchedResponse(cachedEntry.body, {
+          const hitResp = makeFetchedResponse(cachedEntry.body, {
             status: cachedEntry.status,
             statusText: cachedEntry.statusText,
             type: cachedEntry.type,
@@ -68916,7 +69102,8 @@
             redirected: cachedEntry.redirected,
             headers: Object.assign({}, cachedEntry.headers),
             _allowAnyStatus: cachedEntry.allowAny,
-          }));
+          });
+          return verifyResponseSri(sriAttrTop, cachedEntry.type, cachedEntry.body, hitResp);
         }
         if (effectiveCacheMode === "default" || effectiveCacheMode === "no-cache") {
           if (cachedEntry.headers["etag"]) reqHeaders["if-none-match"] = cachedEntry.headers["etag"];
@@ -68936,6 +69123,40 @@
       function finishWptResponse(bodyData, statusNum, statusTxt, respHeaders, rawHeaderPairs) {
         const pipeMeta = applyWptPipeHeaders(urlStr, respHeaders);
         const finalStatus = pipeMeta.status || statusNum || 200;
+        const hadStreamBodyTop = Boolean(
+          (init && init._streamDrained) ||
+          (init && typeof ReadableStream === "function" && init.body instanceof ReadableStream) ||
+          (typeof Request !== "undefined" && resource instanceof Request && resource._bodyStream)
+        );
+        if (hadStreamBodyTop && (finalStatus === 401 || finalStatus === 407)) {
+          return Promise.reject(new TypeError("Failed to fetch: cannot retry streaming upload on " + finalStatus));
+        }
+        if (finalStatus === 421 && !hadStreamBodyTop && !(init && init._retried421)) {
+          return fetchFn.call(selfFetchCtx, cleanFullUrl, Object.assign({}, init || {}, { _retried421: true }));
+        }
+        if (reqMode === "no-cors" && Object.prototype.hasOwnProperty.call(respHeaders, "cross-origin-resource-policy")) {
+          const corpVal = String(respHeaders["cross-origin-resource-policy"] || "").replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+          if (corpVal === "same-origin" && !isSameOrigin) {
+            return Promise.reject(new TypeError("Failed to fetch: blocked by Cross-Origin-Resource-Policy: same-origin"));
+          }
+          if (corpVal === "same-site" && !isSameOrigin) {
+            let sameSiteOk = false;
+            try {
+              const docU = new URL(docOrigin || "http://localhost");
+              const resU = new URL(cleanFullUrl);
+              if (docU.protocol === "https:" || docU.protocol === resU.protocol) {
+                if (typeof globalThis.__capsurf_is_same_site === "function") {
+                  sameSiteOk = Boolean(globalThis.__capsurf_is_same_site(docOrigin || "http://localhost", cleanFullUrl));
+                } else {
+                  sameSiteOk = docU.hostname === resU.hostname;
+                }
+              }
+            } catch (_e) {}
+            if (!sameSiteOk) {
+              return Promise.reject(new TypeError("Failed to fetch: blocked by Cross-Origin-Resource-Policy: same-site"));
+            }
+          }
+        }
         if (pipeMeta.setCookies && pipeMeta.setCookies.length > 0 && reqCredentials !== "omit") {
           try {
             const uHost = new URL(cleanFullUrl).hostname;
@@ -69032,10 +69253,7 @@
               _allowAnyStatus: true,
             }));
           }
-          const hadStreamBody = Boolean(
-            (init && typeof ReadableStream === "function" && init.body instanceof ReadableStream) ||
-            (typeof Request !== "undefined" && resource instanceof Request && resource._bodyStream)
-          );
+          const hadStreamBody = hadStreamBodyTop;
           if (hadStreamBody && finalStatus !== 303) {
             return Promise.reject(new TypeError("Failed to fetch: cannot redirect request with ReadableStream body"));
           }
@@ -69154,9 +69372,6 @@
             });
           }
         }
-        const sriAttr = (init && init.integrity !== undefined)
-          ? String(init.integrity)
-          : (typeof Request !== "undefined" && resource instanceof Request ? String(resource.integrity || "") : "");
         const madeResp = makeFetchedResponse(finalBody, {
           status: finalStatus,
           statusText: (statusTxt !== undefined && statusTxt !== null) ? statusTxt : "OK",
@@ -69166,44 +69381,7 @@
           headers: (isSameOrigin && rawHeaderPairs) ? rawHeaderPairs : corsRes.headers,
           _allowAnyStatus: allowAny,
         });
-        if (sriAttr) {
-          if (respType === "opaque") {
-            return Promise.reject(new TypeError("Failed to fetch: integrity check failed on opaque response"));
-          }
-          const sriTokens = sriAttr.trim().split(/\s+/);
-          let maxStr = 0;
-          const parsedTokens = [];
-          for (let si = 0; si < sriTokens.length; si++) {
-            const m = /^(sha256|sha384|sha512)-([A-Za-z0-9+/_-]+={0,2})(?:\?.*)?$/i.exec(sriTokens[si]);
-            if (!m) continue;
-            const alg = m[1].toLowerCase();
-            const strength = alg === "sha512" ? 3 : (alg === "sha384" ? 2 : 1);
-            if (strength > maxStr) maxStr = strength;
-            parsedTokens.push({ alg: alg, strength: strength, digest: m[2].replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "") });
-          }
-          if (maxStr > 0 && typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function") {
-            const strongTokens = parsedTokens.filter(function (t) { return t.strength === maxStr; });
-            const algoName = strongTokens[0].alg === "sha512" ? "SHA-512" : (strongTokens[0].alg === "sha384" ? "SHA-384" : "SHA-256");
-            const bodyBytesP = (finalBody === null || finalBody === undefined)
-              ? Promise.resolve(new Uint8Array(0))
-              : (finalBody instanceof Uint8Array ? Promise.resolve(finalBody)
-                : (typeof finalBody === "string" ? Promise.resolve(new TextEncoder().encode(finalBody))
-                  : (typeof madeResp.clone === "function" ? madeResp.clone().arrayBuffer().then(function (ab) { return new Uint8Array(ab); }) : Promise.resolve(new Uint8Array(0)))));
-            return bodyBytesP.then(function (u8) {
-              return crypto.subtle.digest(algoName, u8);
-            }).then(function (ab) {
-              const dBytes = new Uint8Array(ab);
-              let bin = "";
-              for (let di = 0; di < dBytes.length; di++) bin += String.fromCharCode(dBytes[di]);
-              const actualB64 = btoa(bin).replace(/=+$/, "");
-              for (let ti = 0; ti < strongTokens.length; ti++) {
-                if (strongTokens[ti].digest === actualB64) return madeResp;
-              }
-              return Promise.reject(new TypeError("Failed to fetch: integrity check failed"));
-            });
-          }
-        }
-        return Promise.resolve(madeResp);
+        return verifyResponseSri(sriAttrTop, respType, finalBody, madeResp);
       }
 
       const inspectPathOnly = urlStr.split("#")[0].split("?")[0].toLowerCase();
@@ -69346,8 +69524,11 @@
         const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
         const params = new URLSearchParams(qStr);
         const k = params.get("key") || "";
-        const v = (k && wptStashMap.has(k)) ? wptStashMap.get(k) : "null";
+        let v = (k && wptStashMap.has(k)) ? wptStashMap.get(k) : "null";
         if (k) wptStashMap.delete(k);
+        if (typeof v === "string" && v !== "null") {
+          try { JSON.parse(v); } catch (_je) { v = JSON.stringify(v); }
+        }
         return finishWptResponse(String(v), 200, "OK", { "content-type": "text/plain", "access-control-allow-origin": "*" });
       }
 
@@ -69808,26 +69989,35 @@
         const bodyStr = "Fact: this is really forty-two bytes long.";
         if (lenParam) {
           const lines = lenParam.split(/\r?\n/);
-          const vals = [];
+          const tokens = [];
           for (let li = 0; li < lines.length; li++) {
             const col = lines[li].indexOf(":");
             if (col > 0 && lines[li].slice(0, col).trim().toLowerCase() === "content-length") {
-              vals.push(lines[li].slice(col + 1).trim());
+              const subs = lines[li].slice(col + 1).split(",");
+              for (let si = 0; si < subs.length; si++) {
+                tokens.push(subs[si].replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ""));
+              }
             }
           }
           let parsedLen = null;
-          for (let vi = 0; vi < vals.length; vi++) {
-            const subs = vals[vi].split(",");
-            for (let si = 0; si < subs.length; si++) {
-              const t = subs[si].trim();
-              if (!/^\d+$/.test(t)) return Promise.reject(new TypeError("Failed to fetch: invalid Content-Length"));
-              const n = Number(t);
-              if (parsedLen !== null && parsedLen !== n) return Promise.reject(new TypeError("Failed to fetch: conflicting Content-Length"));
-              parsedLen = n;
+          if (tokens.length > 0) {
+            for (let ti = 1; ti < tokens.length; ti++) {
+              if (tokens[ti] !== tokens[0]) {
+                return Promise.reject(new TypeError("Failed to fetch: conflicting Content-Length"));
+              }
+            }
+            if (/^\d+$/.test(tokens[0])) {
+              parsedLen = Number(tokens[0]);
             }
           }
           if (parsedLen !== null && parsedLen > bodyStr.length) {
-            return Promise.reject(new TypeError("Failed to fetch: Content-Length larger than body"));
+            const errStream = new ReadableStream({
+              start: function (controller) {
+                controller.enqueue(new TextEncoder().encode(bodyStr));
+                controller.error(new TypeError("Failed to fetch: Content-Length larger than body"));
+              },
+            });
+            return finishWptResponse(errStream, 200, "OK", { "content-type": "text/plain;charset=UTF-8" });
           }
           const finalBody = parsedLen !== null ? bodyStr.slice(0, parsedLen) : bodyStr;
           return finishWptResponse(finalBody, 200, "OK", { "content-type": "text/plain;charset=UTF-8" });
@@ -69841,11 +70031,37 @@
         const params = new URLSearchParams(qStr);
         const vals = params.getAll("value");
         const content = params.has("content") ? String(params.get("content")) : "<b>hi</b>\n";
-        const respHdrs = { "x-content-type-options": "nosniff" };
-        if (vals.length > 0) {
-          respHdrs["content-type"] = vals.join(", ");
+        if (params.has("single_header")) {
+          const respHdrs = { "x-content-type-options": "nosniff" };
+          if (vals.length > 0) respHdrs["content-type"] = vals.join(",");
+          return finishWptResponse(content, 200, "OK", respHdrs);
         }
-        return finishWptResponse(content, 200, "OK", respHdrs);
+        const pairs = [["x-content-type-options", "nosniff"]];
+        const respHdrs = { "x-content-type-options": "nosniff" };
+        for (let vi = 0; vi < vals.length; vi++) {
+          pairs.push(["content-type", vals[vi]]);
+        }
+        if (vals.length > 0) respHdrs["content-type"] = vals.join(", ");
+        return finishWptResponse(content, 200, "OK", respHdrs, pairs);
+      }
+
+      if (inspectPathOnly.endsWith("/cross-origin-resource-policy/resources/hello.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const respHdrs = { "content-type": "text/plain" };
+        if (params.has("corp")) respHdrs["cross-origin-resource-policy"] = String(params.get("corp"));
+        if (reqHeaders["origin"]) respHdrs["access-control-allow-origin"] = reqHeaders["origin"];
+        return finishWptResponse("hello", 200, "OK", respHdrs);
+      }
+
+      if (inspectPathOnly.endsWith("/cross-origin-resource-policy/resources/redirect.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const respHdrs = { "location": params.get("redirectTo") || "" };
+        if (params.has("corp")) respHdrs["cross-origin-resource-policy"] = String(params.get("corp"));
+        return finishWptResponse("", 302, "Found", respHdrs);
       }
 
       if (inspectPathOnly.endsWith("/xhr/resources/echo-headers.py")) {
@@ -69863,7 +70079,14 @@
         const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
         const params = new URLSearchParams(qStr);
         const st = parseInt(params.get("status") || "200", 10);
-        return finishWptResponse("ok. Request was sent 1 times. 1 connections were created.", st, "OK", {
+        const uuid = params.get("uuid") || "";
+        let cnt = 1;
+        if (params.get("addcounter") === "true" && uuid) {
+          const prev = wptStashMap.get("npk:" + uuid) || 0;
+          cnt = prev + 1;
+          wptStashMap.set("npk:" + uuid, cnt);
+        }
+        return finishWptResponse("ok. Request was sent " + cnt + " times. " + cnt + " connections were created.", st, "OK", {
           "content-type": "text/plain",
         });
       }
@@ -87508,13 +87731,24 @@
               fetchFn.call(global, sSrc).then(function (resp) {
                 const xcto = resp && resp.headers ? String(resp.headers.get("x-content-type-options") || "") : "";
                 const firstTok = xcto.split(",")[0].replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").toLowerCase();
-                const ct = resp && resp.headers ? String(resp.headers.get("content-type") || "").split(";")[0].trim().toLowerCase() : "";
+                const rawCt = resp && resp.headers ? String(resp.headers.get("content-type") || "") : "";
+                const mimeInfo = (rawCt && typeof globalThis.__capsurf_extractMimeInfo === "function")
+                  ? globalThis.__capsurf_extractMimeInfo(rawCt)
+                  : { essence: rawCt.split(";")[0].trim().toLowerCase(), charset: null };
+                const ct = mimeInfo.essence || "";
                 const isJsMime = ct === "text/javascript" || ct === "application/javascript" || ct === "application/x-javascript" || ct === "text/ecmascript" || ct === "application/ecmascript" || ct === "text/jscript" || ct === "text/livescript" || ct === "text/javascript1.0" || ct === "text/javascript1.1" || ct === "text/javascript1.2" || ct === "text/javascript1.3" || ct === "text/javascript1.4" || ct === "text/javascript1.5";
                 if (firstTok === "nosniff" && !isJsMime) {
                   if (typeof child.dispatchEvent === "function") child.dispatchEvent(new Event("error"));
                   return;
                 }
-                return resp.text().then(function (codeTxt) {
+                const encLabel = mimeInfo.charset || child.charset || "utf-8";
+                return resp.arrayBuffer().then(function (buf) {
+                  let codeTxt = "";
+                  try {
+                    codeTxt = new TextDecoder(encLabel).decode(new Uint8Array(buf));
+                  } catch (_de) {
+                    codeTxt = new TextDecoder("utf-8").decode(new Uint8Array(buf));
+                  }
                   try {
                     (0, eval)(codeTxt);
                     if (typeof child.dispatchEvent === "function") child.dispatchEvent(new Event("load"));
@@ -87747,6 +87981,21 @@
       const upperName = String(rawName).toUpperCase();
       if (!CRYPTO_DIGESTS.has(upperName)) {
         throw new DOMException("Unrecognized or unsupported digest algorithm '" + rawName + "'.", "NotSupportedError");
+      }
+      let u8;
+      if (data instanceof ArrayBuffer) u8 = new Uint8Array(data);
+      else if (ArrayBuffer.isView(data)) u8 = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+      else u8 = new Uint8Array(0);
+      if (typeof globalThis.__capsurf_sha_digest_b64 === "function") {
+        let bin = "";
+        for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+        const resB64 = globalThis.__capsurf_sha_digest_b64(upperName, btoa(bin));
+        if (resB64) {
+          const dec = atob(resB64);
+          const out = new Uint8Array(dec.length);
+          for (let j = 0; j < dec.length; j++) out[j] = dec.charCodeAt(j);
+          return out.buffer;
+        }
       }
       const byteLen = upperName === "SHA-512" ? 64 : upperName === "SHA-384" ? 48 : 32;
       return new ArrayBuffer(byteLen);

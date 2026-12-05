@@ -6148,3 +6148,7 @@
 ## [Phase 1270] #137 fetch/data-urls 2/2 (154/154) + cors 21/22 + content-length 1/3 + content-type 2/4 + abort 74/81
 - `src/cdp/session_hooks.cp`, `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `data:` `wasQuoted`、abort 立即拒绝与 `_signal` 传递、XHR 尾 `\r\n`、`FormData` `sawClose`、`content-length.py`/`content-type.py`、preflight-redirect 作用域、SRI 校验、`ReadableStream` 上传校验与 `%FF` 保留。
 - `test/stats.md`: 晋升 `/fetch/data-urls/` (#137) 至 §0.1，更新 `cors/` (**21/22, 339/379**)、`content-length/` (**1/3, 27/39**)、`content-type/` (**2/4, 12/153**)、`abort/` (**2/3, 74/81**)、`basic/` (**27/31, 372/393**)。
+
+## [Phase 1271] #138 fetch/content-length 3/3 + basic 29/31 + redirect 13/15 + content-type 3/4 + corp 2/4
+- `src/js/native_webapis.cp`, `src/js/shim/{file,element/html-classes,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 原生 SHA 摘要与 `SubtleCrypto.digest`、同步 abort 检查、WHATWG MIME 提取、CORP 拦截、`content-length.py`/`content-type.py`、421/401/407 与流式体重定向、`stash-take.py` JSON。
+- `test/stats.md`: 晋升 `/fetch/content-length/` (#138) 至 §0.1，更新 `basic/` (**29/31, 385/393**)、`redirect/` (**13/15, 366/373**)、`content-type/` (**3/4, 94/153**)、`corp/` (**2/4, 23/29**)、`abort/` (**2/3, 78/81**)。

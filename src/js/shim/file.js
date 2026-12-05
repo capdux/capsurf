@@ -325,26 +325,140 @@ Object.defineProperty(File.prototype, Symbol.toStringTag, {
 
 markNative(File, "File");
 
-// WHATWG MIME serialization
-function parseAndSerializeMimeType(contentType) {
-  if (!contentType) return "";
-  const parts = String(contentType).split(";");
-  const mime = parts[0].trim().toLowerCase();
-  if (!mime || mime.indexOf("/") === -1) return "";
-  const params = [];
-  for (let i = 1; i < parts.length; i++) {
-    const part = parts[i].trim();
-    if (!part) continue;
-    const eq = part.indexOf("=");
-    if (eq !== -1) {
-      const key = part.slice(0, eq).trim().toLowerCase();
-      const val = part.slice(eq + 1).trim();
-      params.push(key + "=" + val);
-    } else {
-      params.push(part.toLowerCase());
+// WHATWG MIME parsing, extraction & serialization
+function parseWhatwgMimeType(rawInput) {
+  const input = String(rawInput).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+  const slashIdx = input.indexOf("/");
+  if (slashIdx <= 0) return null;
+  const typeStr = input.slice(0, slashIdx).toLowerCase();
+  if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(typeStr)) return null;
+  const afterSlash = input.slice(slashIdx + 1);
+  const semiIdx = afterSlash.indexOf(";");
+  const subRaw = semiIdx === -1 ? afterSlash : afterSlash.slice(0, semiIdx);
+  const subStr = subRaw.replace(/[ \t\r\n]+$/g, "").toLowerCase();
+  if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(subStr)) return null;
+  const essence = typeStr + "/" + subStr;
+  const params = new Map();
+  if (semiIdx !== -1) {
+    let rest = afterSlash.slice(semiIdx + 1);
+    while (rest.length > 0) {
+      rest = rest.replace(/^[ \t\r\n]+/, "");
+      if (!rest) break;
+      const pSemi = rest.indexOf(";");
+      const pEq = rest.indexOf("=");
+      if (pEq === -1 || (pSemi !== -1 && pSemi < pEq)) {
+        if (pSemi === -1) break;
+        rest = rest.slice(pSemi + 1);
+        continue;
+      }
+      const pk = rest.slice(0, pEq).toLowerCase();
+      rest = rest.slice(pEq + 1);
+      let pv = "";
+      let wasQuoted = false;
+      if (rest.startsWith('"')) {
+        wasQuoted = true;
+        let qi = 1;
+        while (qi < rest.length) {
+          if (rest[qi] === "\\" && qi + 1 < rest.length) {
+            pv += rest[qi + 1];
+            qi += 2;
+          } else if (rest[qi] === '"') {
+            qi++;
+            break;
+          } else {
+            pv += rest[qi];
+            qi++;
+          }
+        }
+        const nextSemi = rest.indexOf(";", qi);
+        rest = nextSemi === -1 ? "" : rest.slice(nextSemi + 1);
+      } else {
+        const nextSemi = rest.indexOf(";");
+        const rawVal = nextSemi === -1 ? rest : rest.slice(0, nextSemi);
+        pv = rawVal.replace(/[ \t\r\n]+$/g, "");
+        rest = nextSemi === -1 ? "" : rest.slice(nextSemi + 1);
+      }
+      if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(pk)) continue;
+      if (!wasQuoted && pv === "") continue;
+      if (/[\x00-\x08\x0A-\x1F\x7F]/.test(pv)) continue;
+      if (!params.has(pk)) params.set(pk, pv);
     }
   }
-  return params.length > 0 ? mime + ";" + params.join(";") : mime;
+  return { type: typeStr, subtype: subStr, essence: essence, params: params };
+}
+
+function serializeWhatwgMimeType(mimeObj) {
+  if (!mimeObj) return "";
+  let out = mimeObj.essence;
+  mimeObj.params.forEach(function (pv, pk) {
+    const needsQuote = pv === "" || !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(pv);
+    out += ";" + pk + "=" + (needsQuote ? ('"' + pv.replace(/([\\"])/g, "\\$1") + '"') : pv);
+  });
+  return out;
+}
+
+function extractWhatwgMimeInfo(rawContentType) {
+  if (!rawContentType) return { mimeType: "", essence: "", charset: null };
+  const s = String(rawContentType);
+  const candidates = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (inQuotes) {
+      if (ch === "\\" && i + 1 < s.length) {
+        cur += ch + s[i + 1];
+        i++;
+      } else {
+        if (ch === '"') inQuotes = false;
+        cur += ch;
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true;
+        cur += ch;
+      } else if (ch === ",") {
+        candidates.push(cur);
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+  }
+  candidates.push(cur);
+
+  let chosen = null;
+  let prevEssence = null;
+  let curCharset = null;
+  for (let ci = 0; ci < candidates.length; ci++) {
+    const parsed = parseWhatwgMimeType(candidates[ci]);
+    if (!parsed || parsed.essence === "*/*") continue;
+    chosen = parsed;
+    if (parsed.essence !== prevEssence) {
+      curCharset = parsed.params.has("charset") ? parsed.params.get("charset") : null;
+    } else {
+      if (parsed.params.has("charset")) {
+        curCharset = parsed.params.get("charset");
+      } else if (curCharset !== null) {
+        parsed.params.set("charset", curCharset);
+      }
+    }
+    prevEssence = parsed.essence;
+  }
+  if (!chosen) return { mimeType: "", essence: "", charset: null };
+  return {
+    mimeType: serializeWhatwgMimeType(chosen),
+    essence: chosen.essence,
+    charset: curCharset,
+  };
+}
+
+if (typeof globalThis !== "undefined") {
+  globalThis.__capsurf_extractMimeInfo = extractWhatwgMimeInfo;
+}
+
+function parseAndSerializeMimeType(contentType) {
+  return extractWhatwgMimeInfo(contentType).mimeType;
 }
 
 function extractMimeFromHeaders(headers) {
@@ -1508,6 +1622,9 @@ Response.prototype.clone = function () {
 };
 
 Response.prototype.blob = function () {
+  if (this._signal && this._signal.aborted) {
+    return Promise.reject(this._signal.reason !== undefined ? this._signal.reason : new DOMException("The operation was aborted.", "AbortError"));
+  }
   const self = this;
   return this._consumeBytes().then(function (u8) {
     const mime = self._rawMimeType || "";
@@ -1517,6 +1634,9 @@ Response.prototype.blob = function () {
 };
 
 Response.prototype.bytes = function () {
+  if (this._signal && this._signal.aborted) {
+    return Promise.reject(this._signal.reason !== undefined ? this._signal.reason : new DOMException("The operation was aborted.", "AbortError"));
+  }
   const RealmU8 = (this && this._realmUint8Array) || Uint8Array;
   return this._consumeBytes().then(function (u8) {
     if (RealmU8 === Uint8Array) return u8;
@@ -1555,18 +1675,27 @@ Response.prototype.text = function () {
 };
 
 Response.prototype.json = function () {
+  if (this._signal && this._signal.aborted) {
+    return Promise.reject(this._signal.reason !== undefined ? this._signal.reason : new DOMException("The operation was aborted.", "AbortError"));
+  }
   return this.text().then(function (s) {
     return JSON.parse(s);
   });
 };
 
 Response.prototype.arrayBuffer = function () {
+  if (this._signal && this._signal.aborted) {
+    return Promise.reject(this._signal.reason !== undefined ? this._signal.reason : new DOMException("The operation was aborted.", "AbortError"));
+  }
   return this._consumeBytes().then(function (u8) {
     return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
   });
 };
 
 Response.prototype.formData = function () {
+  if (this._signal && this._signal.aborted) {
+    return Promise.reject(this._signal.reason !== undefined ? this._signal.reason : new DOMException("The operation was aborted.", "AbortError"));
+  }
   const self = this;
   return this._consumeBytes().then(function (u8) {
     const ct = self._rawMimeType || self._headers.get("content-type") || "";

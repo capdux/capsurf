@@ -3676,6 +3676,7 @@ function installHtmlClasses(global) {
 
     if (resolvedUrl.indexOf("slow-iframe-child") === -1 &&
         resolvedUrl.indexOf("euckr-child.html") === -1 &&
+        !/\.py(?:[?#]|$)/i.test(resolvedUrl) &&
         typeof globalThis !== "undefined" && typeof globalThis.__capsurf_native_load_fixture === "function") {
       const fixtureHtml = globalThis.__capsurf_native_load_fixture(resolvedUrl);
       if (fixtureHtml !== null && fixtureHtml !== undefined) {
@@ -3729,10 +3730,12 @@ function installHtmlClasses(global) {
     if (typeof nativeFetch === "function") {
       loadPromise = nativeFetch(resolvedUrl, { _resourceType: "document" }).then(function (res) {
         const ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;
-        const headerMime = ct ? String(ct).split(";")[0].trim().toLowerCase() : null;
-        const headerCharset = (ct && typeof global.__capsurf_extractCharsetFromContentType === "function")
+        const mimeInfo = (ct && typeof globalThis.__capsurf_extractMimeInfo === "function") ? globalThis.__capsurf_extractMimeInfo(ct) : null;
+        const headerMime = mimeInfo ? (mimeInfo.essence || null) : (ct ? String(ct).split(";")[0].trim().toLowerCase() : null);
+        const rawCs = mimeInfo ? mimeInfo.charset : ((ct && typeof global.__capsurf_extractCharsetFromContentType === "function")
           ? global.__capsurf_extractCharsetFromContentType(ct)
-          : null;
+          : null);
+        const headerCharset = (rawCs && typeof globalThis.resolveEncodingLabel === "function") ? globalThis.resolveEncodingLabel(rawCs) : rawCs;
         return res.text().then(function (txt) {
           return { html: txt, charset: headerCharset, mimeType: headerMime };
         });

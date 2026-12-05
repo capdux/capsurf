@@ -498,6 +498,52 @@ fn nwaIsSafeDbName(name: []const u8): bool {
     return jsNewString(ctx, ws.collected());
 }
 
+@c fn nwaShaDigestB64(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsNull();
+    let algo_len: usize = 0;
+    const algo_ptr = JS_ToCStringLen2(ctx, &algo_len, unsafe { argv[0] }, 0);
+    if (algo_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, algo_ptr);
+    const algo = unsafe { algo_ptr.?[0..algo_len] };
+
+    let b64_len: usize = 0;
+    const b64_ptr = JS_ToCStringLen2(ctx, &b64_len, unsafe { argv[1] }, 0);
+    if (b64_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, b64_ptr);
+    const b64 = unsafe { b64_ptr.?[0..b64_len] };
+
+    const alloc = std.heap.c_allocator;
+    const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64) catch return jsNull();
+    const raw = alloc.alloc(u8, dec_len) catch return jsNull();
+    defer alloc.free(raw);
+    std.base64.standard.Decoder.decode(raw, b64) catch return jsNull();
+
+    let out_buf: [128]u8 = [0; 128];
+    if (std.ascii.eqlIgnoreCase(algo, "SHA-256")) {
+        let h: [32]u8 = [0; 32];
+        std.crypto.hash.sha2.Sha256.hash(raw, &h, .{});
+        const enc = std.base64.standard.Encoder.encode(&out_buf, &h);
+        return jsNewString(ctx, enc);
+    } else if (std.ascii.eqlIgnoreCase(algo, "SHA-384")) {
+        let h: [48]u8 = [0; 48];
+        std.crypto.hash.sha2.Sha384.hash(raw, &h, .{});
+        const enc = std.base64.standard.Encoder.encode(&out_buf, &h);
+        return jsNewString(ctx, enc);
+    } else if (std.ascii.eqlIgnoreCase(algo, "SHA-512")) {
+        let h: [64]u8 = [0; 64];
+        std.crypto.hash.sha2.Sha512.hash(raw, &h, .{});
+        const enc = std.base64.standard.Encoder.encode(&out_buf, &h);
+        return jsNewString(ctx, enc);
+    } else if (std.ascii.eqlIgnoreCase(algo, "SHA-1")) {
+        let h: [20]u8 = [0; 20];
+        std.crypto.hash.Sha1.hash(raw, &h, .{});
+        const enc = std.base64.standard.Encoder.encode(&out_buf, &h);
+        return jsNewString(ctx, enc);
+    }
+    return jsNull();
+}
+
 const URLPATTERN_WRAPPER_JS: []const u8 =
     "(function(){if(typeof globalThis.URLPattern==='undefined'){globalThis.URLPattern=class URLPattern{constructor(pattern,baseURL){this._pattern=typeof pattern==='string'?pattern:String(pattern);this._baseURL=baseURL;}test(input,baseURL){return __capsurf_urlpattern_test(this._pattern,String(input),this._baseURL,baseURL);}};}})();";
 
@@ -519,6 +565,7 @@ pub fn mountNativeWebApis(ctx: *JsContext)! {
     defineMethod(raw, global, "__capsurf_idb_put", nwaIdbPut, 3);
     defineMethod(raw, global, "__capsurf_idb_get", nwaIdbGet, 2);
     defineMethod(raw, global, "__capsurf_stream_roundtrip", nwaStreamRoundtrip, 1);
+    defineMethod(raw, global, "__capsurf_sha_digest_b64", nwaShaDigestB64, 2);
 
     const res = ctx.evalWithFilename(URLPATTERN_WRAPPER_JS, "<native_webapis>");
     defer ctx.freeValue(res);
