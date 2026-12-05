@@ -12,33 +12,72 @@
     return { promise: promise, resolve: resolve, reject: reject };
   }
 
+  const _countSizeFn = function () { return 1; };
   function CountQueuingStrategy(init) {
-    if (!init || typeof init !== "object" || init.highWaterMark === undefined) {
+    if (!(this instanceof CountQueuingStrategy)) {
+      throw new TypeError("Failed to construct 'CountQueuingStrategy': Please use the 'new' operator.");
+    }
+    if (!init || (typeof init !== "object" && typeof init !== "function") || init.highWaterMark === undefined) {
       throw new TypeError("CountQueuingStrategy requires an options object with highWaterMark");
     }
-    this.highWaterMark = Number(init.highWaterMark);
+    this._highWaterMark = Number(init.highWaterMark);
   }
-  CountQueuingStrategy.prototype.size = function () { return 1; };
+  Object.defineProperty(CountQueuingStrategy.prototype, "highWaterMark", {
+    get: function () {
+      if (!(this instanceof CountQueuingStrategy)) throw new TypeError("Illegal invocation");
+      return this._highWaterMark;
+    },
+    configurable: true,
+  });
+  Object.defineProperty(CountQueuingStrategy.prototype, "size", {
+    get: function () {
+      if (!(this instanceof CountQueuingStrategy)) throw new TypeError("Illegal invocation");
+      return _countSizeFn;
+    },
+    configurable: true,
+  });
 
+  const _byteLengthSizeFn = function (chunk) { return chunk.byteLength; };
   function ByteLengthQueuingStrategy(init) {
-    if (!init || typeof init !== "object" || init.highWaterMark === undefined) {
+    if (!(this instanceof ByteLengthQueuingStrategy)) {
+      throw new TypeError("Failed to construct 'ByteLengthQueuingStrategy': Please use the 'new' operator.");
+    }
+    if (!init || (typeof init !== "object" && typeof init !== "function") || init.highWaterMark === undefined) {
       throw new TypeError("ByteLengthQueuingStrategy requires an options object with highWaterMark");
     }
-    this.highWaterMark = Number(init.highWaterMark);
+    this._highWaterMark = Number(init.highWaterMark);
   }
-  ByteLengthQueuingStrategy.prototype.size = function (chunk) {
-    return chunk.byteLength;
-  };
+  Object.defineProperty(ByteLengthQueuingStrategy.prototype, "highWaterMark", {
+    get: function () {
+      if (!(this instanceof ByteLengthQueuingStrategy)) throw new TypeError("Illegal invocation");
+      return this._highWaterMark;
+    },
+    configurable: true,
+  });
+  Object.defineProperty(ByteLengthQueuingStrategy.prototype, "size", {
+    get: function () {
+      if (!(this instanceof ByteLengthQueuingStrategy)) throw new TypeError("Illegal invocation");
+      return _byteLengthSizeFn;
+    },
+    configurable: true,
+  });
 
   function extractSize(strategy, defaultHwm) {
-    if (!strategy || typeof strategy !== "object") {
+    if (strategy === undefined) {
       return { highWaterMark: defaultHwm, size: function () { return 1; } };
+    }
+    if (strategy === null || (typeof strategy !== "object" && typeof strategy !== "function")) {
+      throw new TypeError("Invalid queuing strategy");
     }
     const hwm = strategy.highWaterMark !== undefined ? Number(strategy.highWaterMark) : defaultHwm;
     if (Number.isNaN(hwm) || hwm < 0) {
       throw new RangeError("Invalid highWaterMark");
     }
-    const size = typeof strategy.size === "function" ? strategy.size : function () { return 1; };
+    const rawSize = strategy.size;
+    if (rawSize !== undefined && typeof rawSize !== "function") {
+      throw new TypeError("Queuing strategy 'size' is not a function");
+    }
+    const size = typeof rawSize === "function" ? rawSize : function () { return 1; };
     return { highWaterMark: hwm, size: size };
   }
 
@@ -74,6 +113,7 @@
       this.error(e);
       throw e;
     }
+    if (s._closeRequested || s._state !== "readable") return;
     s._queue.push({ value: chunk, size: chunkSize });
     s._queueTotalSize += chunkSize;
     s._callPullIfNeeded();
@@ -500,11 +540,25 @@
   };
 
   // ==================== WritableStream ====================
-  function WritableStreamDefaultController(stream) {
+  const _wsCtrlToken = {};
+  function WritableStreamDefaultController(stream, token) {
+    if (token !== _wsCtrlToken) {
+      throw new TypeError("Illegal constructor");
+    }
     this._stream = stream;
+    this._abortController = typeof AbortController === "function" ? new AbortController() : null;
   }
+  Object.defineProperty(WritableStreamDefaultController.prototype, "signal", {
+    get: function () {
+      if (!(this instanceof WritableStreamDefaultController)) throw new TypeError("Illegal invocation");
+      return this._abortController ? this._abortController.signal : undefined;
+    },
+    configurable: true,
+  });
   WritableStreamDefaultController.prototype.error = function (e) {
-    this._stream._errorInternal(e);
+    if (!(this instanceof WritableStreamDefaultController)) throw new TypeError("Illegal invocation");
+    if (this._stream._state !== "writable") return;
+    this._stream._startErroring(e);
   };
 
   function WritableStreamDefaultWriter(stream) {
@@ -514,16 +568,25 @@
     stream._writer = this;
     this._readyDeferred = createDeferred();
     this._closedDeferred = createDeferred();
+    this._readySettled = false;
+    this._closedSettled = false;
     if (stream._state === "writable") {
       if (stream._highWaterMark - stream._queueTotalSize > 0) {
         this._readyDeferred.resolve(undefined);
+        this._readySettled = true;
       }
     } else if (stream._state === "closed") {
       this._readyDeferred.resolve(undefined);
+      this._readySettled = true;
       this._closedDeferred.resolve(undefined);
-    } else if (stream._state === "errored") {
+      this._closedSettled = true;
+    } else if (stream._state === "errored" || stream._state === "erroring") {
       this._readyDeferred.reject(stream._storedError);
-      this._closedDeferred.reject(stream._storedError);
+      this._readySettled = true;
+      if (stream._state === "errored") {
+        this._closedDeferred.reject(stream._storedError);
+        this._closedSettled = true;
+      }
     }
   }
   Object.defineProperty(WritableStreamDefaultWriter.prototype, "desiredSize", {
@@ -547,22 +610,32 @@
   WritableStreamDefaultWriter.prototype.write = function (chunk) {
     const s = this._stream;
     if (!s) return Promise.reject(new TypeError("Writer is released"));
-    if (s._state === "errored") return Promise.reject(s._storedError);
+    if (s._state === "errored" || s._state === "erroring") return Promise.reject(s._storedError);
     if (s._closeRequest || s._state === "closed") {
       return Promise.reject(new TypeError("Cannot write to a closed WritableStream"));
     }
     let sz = 1;
     try {
       sz = Number(s._sizeFn(chunk));
+      if (Number.isNaN(sz) || sz < 0 || !Number.isFinite(sz)) {
+        throw new RangeError("Invalid chunk size");
+      }
     } catch (e) {
-      s._errorInternal(e);
+      if (s._state === "writable") s._startErroring(e);
       return Promise.reject(e);
+    }
+    if (this._stream !== s || s._state !== "writable" || s._closeRequest) {
+      const err = s._state === "errored" || s._state === "erroring"
+        ? s._storedError
+        : new TypeError("Cannot write to a closed or released WritableStream");
+      return Promise.reject(err);
     }
     const def = createDeferred();
     s._writeQueue.push({ type: "write", chunk: chunk, size: sz, deferred: def });
     s._queueTotalSize += sz;
-    if (s._highWaterMark - s._queueTotalSize <= 0 && this._readyDeferred) {
+    if (s._highWaterMark - s._queueTotalSize <= 0 && this._readySettled) {
       this._readyDeferred = createDeferred();
+      this._readySettled = false;
     }
     s._advanceQueue();
     return def.promise;
@@ -573,10 +646,15 @@
     if (s._closeRequest || s._state === "closed") {
       return Promise.reject(new TypeError("WritableStream is already closed"));
     }
-    if (s._state === "errored") return Promise.reject(new TypeError("Cannot close an errored WritableStream"));
+    if (s._state === "errored" || s._state === "erroring") {
+      return Promise.reject(new TypeError("Cannot close an errored WritableStream"));
+    }
     const def = createDeferred();
     s._closeRequest = def;
     s._writeQueue.push({ type: "close", deferred: def });
+    if (this._readySettled) {
+      // keep ready settled
+    }
     s._advanceQueue();
     return def.promise;
   };
@@ -588,14 +666,54 @@
   WritableStreamDefaultWriter.prototype.releaseLock = function () {
     const s = this._stream;
     if (!s) return;
+    const err = new TypeError("Writer lock released");
+    if (this._readySettled) {
+      this._readyDeferred = createDeferred();
+    }
+    this._readyDeferred.reject(err);
+    this._readySettled = true;
+    if (this._closedSettled) {
+      this._closedDeferred = createDeferred();
+    }
+    this._closedDeferred.reject(err);
+    this._closedSettled = true;
     s._writer = null;
     this._stream = null;
   };
 
   function WritableStream(underlyingSink, strategy) {
-    underlyingSink = underlyingSink || {};
+    if (underlyingSink === null) {
+      throw new TypeError("Failed to construct 'WritableStream': parameter 1 is not an object.");
+    }
+    if (underlyingSink === undefined) {
+      underlyingSink = {};
+    } else if (typeof underlyingSink !== "object" && typeof underlyingSink !== "function") {
+      throw new TypeError("Failed to construct 'WritableStream': parameter 1 is not an object.");
+    }
     const strat = extractSize(strategy, 1);
+    if (underlyingSink.type !== undefined) {
+      throw new RangeError("Failed to construct 'WritableStream': Invalid type is specified");
+    }
+    const startFn = underlyingSink.start;
+    if (startFn !== undefined && typeof startFn !== "function") {
+      throw new TypeError("Failed to construct 'WritableStream': 'start' is not a function.");
+    }
+    const writeFn = underlyingSink.write;
+    if (writeFn !== undefined && typeof writeFn !== "function") {
+      throw new TypeError("Failed to construct 'WritableStream': 'write' is not a function.");
+    }
+    const closeFn = underlyingSink.close;
+    if (closeFn !== undefined && typeof closeFn !== "function") {
+      throw new TypeError("Failed to construct 'WritableStream': 'close' is not a function.");
+    }
+    const abortFn = underlyingSink.abort;
+    if (abortFn !== undefined && typeof abortFn !== "function") {
+      throw new TypeError("Failed to construct 'WritableStream': 'abort' is not a function.");
+    }
     this._underlyingSink = underlyingSink;
+    this._writeFn = writeFn;
+    this._closeFn = closeFn;
+    this._abortFn = abortFn;
     this._highWaterMark = strat.highWaterMark;
     this._sizeFn = strat.size;
     this._state = "writable";
@@ -604,20 +722,25 @@
     this._queueTotalSize = 0;
     this._inFlight = false;
     this._closeRequest = null;
+    this._pendingAbortRequest = null;
     this._writer = null;
     this._started = false;
-    this._controller = new WritableStreamDefaultController(this);
+    this._controller = new WritableStreamDefaultController(this, _wsCtrlToken);
 
     const self = this;
-    if (typeof underlyingSink.start === "function") {
-      Promise.resolve().then(function () {
-        return underlyingSink.start(self._controller);
-      }).then(function () {
-        self._started = true;
-        self._advanceQueue();
-      }, function (e) {
-        self._errorInternal(e);
-      });
+    if (typeof startFn === "function") {
+      const startResult = startFn.call(underlyingSink, this._controller);
+      if (startResult && typeof startResult.then === "function") {
+        startResult.then(function () {
+          self._started = true;
+          self._advanceQueue();
+        }, function (e) {
+          self._started = true;
+          self._startErroring(e);
+        });
+      } else {
+        this._started = true;
+      }
     } else {
       this._started = true;
     }
@@ -633,62 +756,136 @@
     this._inFlight = true;
     const self = this;
     if (item.type === "close") {
-      const closeFn = this._underlyingSink.close;
+      const closeFn = this._closeFn;
       Promise.resolve().then(function () {
-        return typeof closeFn === "function" ? closeFn() : undefined;
+        return typeof closeFn === "function" ? closeFn.call(self._underlyingSink) : undefined;
       }).then(function () {
         self._inFlight = false;
+        if (self._state === "erroring") {
+          item.deferred.reject(self._storedError);
+          self._finishErroring();
+          return;
+        }
         self._state = "closed";
         item.deferred.resolve(undefined);
-        if (self._writer) self._writer._closedDeferred.resolve(undefined);
+        if (self._writer) {
+          self._writer._closedDeferred.resolve(undefined);
+          self._writer._closedSettled = true;
+        }
       }, function (e) {
         self._inFlight = false;
         item.deferred.reject(e);
-        self._errorInternal(e);
+        if (self._state === "erroring") {
+          self._finishErroring();
+        } else {
+          self._finishErroringWith(e);
+        }
       });
       return;
     }
-    const writeFn = this._underlyingSink.write;
+    const writeFn = this._writeFn;
     Promise.resolve().then(function () {
-      return typeof writeFn === "function" ? writeFn(item.chunk, self._controller) : undefined;
+      return typeof writeFn === "function" ? writeFn.call(self._underlyingSink, item.chunk, self._controller) : undefined;
     }).then(function () {
       self._inFlight = false;
       self._queueTotalSize = Math.max(0, self._queueTotalSize - item.size);
-      if (self._writer && self._highWaterMark - self._queueTotalSize > 0) {
+      if (self._state === "erroring") {
+        item.deferred.resolve(undefined);
+        self._finishErroring();
+        return;
+      }
+      if (self._writer && !self._writer._readySettled && self._highWaterMark - self._queueTotalSize > 0) {
         self._writer._readyDeferred.resolve(undefined);
+        self._writer._readySettled = true;
       }
       item.deferred.resolve(undefined);
       self._advanceQueue();
     }, function (e) {
       self._inFlight = false;
       item.deferred.reject(e);
-      self._errorInternal(e);
+      if (self._state === "erroring") {
+        self._finishErroring();
+      } else {
+        self._finishErroringWith(e);
+      }
     });
   };
-  WritableStream.prototype._errorInternal = function (e) {
+  WritableStream.prototype._startErroring = function (e) {
+    if (this._state === "errored" || this._state === "closed" || this._state === "erroring") return;
+    if (this._controller && this._controller._abortController) {
+      try { this._controller._abortController.abort(e); } catch (_e) {}
+    }
+    this._storedError = e;
+    if (!this._inFlight) {
+      this._finishErroring();
+      return;
+    }
+    this._state = "erroring";
+    if (this._writer && !this._writer._readySettled) {
+      this._writer._readyDeferred.reject(e);
+      this._writer._readySettled = true;
+    }
+  };
+  WritableStream.prototype._finishErroringWith = function (e) {
+    if (this._controller && this._controller._abortController) {
+      try { this._controller._abortController.abort(e); } catch (_e) {}
+    }
+    this._storedError = e;
+    this._finishErroring();
+  };
+  WritableStream.prototype._finishErroring = function () {
     if (this._state === "errored" || this._state === "closed") return;
     this._state = "errored";
-    this._storedError = e;
+    const e = this._storedError;
     while (this._writeQueue.length > 0) {
       this._writeQueue.shift().deferred.reject(e);
     }
-    if (this._writer) {
-      this._writer._readyDeferred.reject(e);
-      this._writer._closedDeferred.reject(e);
+    if (this._pendingAbortRequest) {
+      const req = this._pendingAbortRequest;
+      this._pendingAbortRequest = null;
+      if (req.wasAlreadyErroring) {
+        req.deferred.reject(e);
+      } else if (typeof this._abortFn === "function") {
+        const self = this;
+        Promise.resolve().then(function () {
+          return self._abortFn.call(self._underlyingSink, req.reason);
+        }).then(function () {
+          req.deferred.resolve(undefined);
+        }, function (abortErr) {
+          req.deferred.reject(abortErr);
+        });
+      } else {
+        req.deferred.resolve(undefined);
+      }
     }
+    if (this._writer) {
+      if (!this._writer._readySettled) {
+        this._writer._readyDeferred.reject(e);
+        this._writer._readySettled = true;
+      }
+      if (!this._writer._closedSettled) {
+        this._writer._closedDeferred.reject(e);
+        this._writer._closedSettled = true;
+      }
+    }
+  };
+  WritableStream.prototype._errorInternal = function (e) {
+    this._startErroring(e);
   };
   WritableStream.prototype._abortInternal = function (reason) {
     if (this._state === "closed" || this._state === "errored") return Promise.resolve(undefined);
-    const err = reason !== undefined ? reason : new DOMException("Aborted", "AbortError");
-    this._errorInternal(err);
-    if (typeof this._underlyingSink.abort === "function") {
-      try {
-        return Promise.resolve(this._underlyingSink.abort(reason)).then(function () { return undefined; });
-      } catch (e) {
-        return Promise.reject(e);
-      }
+    if (this._pendingAbortRequest) return this._pendingAbortRequest.deferred.promise;
+    const wasErroring = this._state === "erroring";
+    const err = wasErroring ? this._storedError : reason;
+    if (this._controller && this._controller._abortController) {
+      try { this._controller._abortController.abort(err); } catch (_e) {}
     }
-    return Promise.resolve(undefined);
+    const def = createDeferred();
+    this._pendingAbortRequest = { reason: err, deferred: def, wasAlreadyErroring: wasErroring };
+    if (!wasErroring) {
+      this._startErroring(err);
+    }
+    return def.promise;
   };
   WritableStream.prototype.getWriter = function () {
     return new WritableStreamDefaultWriter(this);
@@ -700,11 +897,20 @@
   WritableStream.prototype.close = function () {
     if (this.locked) return Promise.reject(new TypeError("Cannot close a locked WritableStream"));
     const w = this.getWriter();
-    return w.close().then(function () { w.releaseLock(); });
+    return w.close().then(function () {
+      w.releaseLock();
+    }, function (e) {
+      w.releaseLock();
+      throw e;
+    });
   };
 
   // ==================== TransformStream ====================
-  function TransformStreamDefaultController(ts) {
+  const _tsCtrlToken = {};
+  function TransformStreamDefaultController(ts, token) {
+    if (token !== _tsCtrlToken) {
+      throw new TypeError("Illegal constructor");
+    }
     this._ts = ts;
   }
   Object.defineProperty(TransformStreamDefaultController.prototype, "desiredSize", {
@@ -713,23 +919,60 @@
   });
   TransformStreamDefaultController.prototype.enqueue = function (chunk) {
     this._ts._readableController.enqueue(chunk);
-    if (this._ts._backpressure === false && this._ts._readableController.desiredSize <= 0) {
+    const ds = this._ts._readableController.desiredSize;
+    if (this._ts._backpressure === false && ds !== null && ds <= 0) {
       this._ts._setBackpressure(true);
     }
   };
   TransformStreamDefaultController.prototype.terminate = function () {
-    this._ts._readableController.close();
+    const r = this._ts.readable;
+    if (r._state === "readable" && !r._closeRequested) {
+      this._ts._readableController.close();
+    }
+    const err = new TypeError("TransformStream terminated");
+    this._ts._writableController.error(err);
+    this._ts._setBackpressure(false);
   };
   TransformStreamDefaultController.prototype.error = function (reason) {
     this._ts._readableController.error(reason);
     this._ts._writableController.error(reason);
+    this._ts._setBackpressure(false);
   };
 
   function TransformStream(transformer, writableStrategy, readableStrategy) {
-    transformer = transformer || {};
+    if (transformer === null) {
+      throw new TypeError("Failed to construct 'TransformStream': parameter 1 is not an object.");
+    }
+    if (transformer === undefined) {
+      transformer = {};
+    } else if (typeof transformer !== "object" && typeof transformer !== "function") {
+      throw new TypeError("Failed to construct 'TransformStream': parameter 1 is not an object.");
+    }
+    if (transformer.readableType !== undefined || transformer.writableType !== undefined) {
+      throw new RangeError("Failed to construct 'TransformStream': Invalid type is specified");
+    }
+    const startFn = transformer.start;
+    if (startFn !== undefined && typeof startFn !== "function") {
+      throw new TypeError("Failed to construct 'TransformStream': 'start' is not a function.");
+    }
+    const transformFn = transformer.transform;
+    if (transformFn !== undefined && typeof transformFn !== "function") {
+      throw new TypeError("Failed to construct 'TransformStream': 'transform' is not a function.");
+    }
+    const flushFn = transformer.flush;
+    if (flushFn !== undefined && typeof flushFn !== "function") {
+      throw new TypeError("Failed to construct 'TransformStream': 'flush' is not a function.");
+    }
+    const cancelFn = transformer.cancel;
+    if (cancelFn !== undefined && typeof cancelFn !== "function") {
+      throw new TypeError("Failed to construct 'TransformStream': 'cancel' is not a function.");
+    }
+    const wStrat = extractSize(writableStrategy, 1);
+    const rStrat = readableStrategy === undefined ? { highWaterMark: 0 } : extractSize(readableStrategy, 0);
+
     const self = this;
     this._transformer = transformer;
-    this._controller = new TransformStreamDefaultController(this);
+    this._controller = new TransformStreamDefaultController(this, _tsCtrlToken);
     this._backpressure = undefined;
     this._backpressureChangePromise = undefined;
     this._backpressureChangeResolve = undefined;
@@ -746,7 +989,6 @@
     let startResolve;
     const startPromise = new Promise(function (res) { startResolve = res; });
 
-    const rStrategy = readableStrategy === undefined ? { highWaterMark: 0 } : readableStrategy;
     this.readable = new ReadableStream({
       start: function (c) {
         self._readableController = c;
@@ -761,9 +1003,21 @@
         return Promise.resolve(undefined);
       },
       cancel: function (reason) {
+        if (typeof cancelFn === "function") {
+          return Promise.resolve().then(function () {
+            return cancelFn.call(transformer, reason);
+          }).then(function () {
+            self._writableController.error(reason);
+            self._setBackpressure(false);
+          }, function (e) {
+            self._controller.error(e);
+            throw e;
+          });
+        }
         self._writableController.error(reason);
+        self._setBackpressure(false);
       },
-    }, rStrategy);
+    }, rStrat);
     if (this._readableController && this._readableController.desiredSize <= 0) {
       this._setBackpressure(true);
     } else {
@@ -773,20 +1027,13 @@
     this.writable = new WritableStream({
       start: function (c) {
         self._writableController = c;
-        if (typeof transformer.start === "function") {
-          return Promise.resolve(transformer.start(self._controller)).then(startResolve, function (e) {
-            startResolve();
-            throw e;
-          });
-        }
-        startResolve();
       },
       write: function (chunk) {
         return startPromise.then(function () {
           const doTransform = function () {
             try {
-              if (typeof transformer.transform === "function") {
-                return Promise.resolve(transformer.transform(chunk, self._controller));
+              if (typeof transformFn === "function") {
+                return Promise.resolve(transformFn.call(transformer, chunk, self._controller));
               }
               self._controller.enqueue(chunk);
             } catch (e) {
@@ -806,24 +1053,48 @@
       close: function () {
         return startPromise.then(function () {
           try {
-            if (typeof transformer.flush === "function") {
-              return Promise.resolve(transformer.flush(self._controller));
+            if (typeof flushFn === "function") {
+              return Promise.resolve(flushFn.call(transformer, self._controller));
             }
           } catch (e) {
             self._controller.error(e);
             throw e;
           }
         }).then(function () {
-          try { self._readableController.close(); } catch (e) {}
+          if (self.readable._state === "readable" && !self.readable._closeRequested) {
+            self._readableController.close();
+          }
         }, function (e) {
           self._controller.error(e);
           throw e;
         });
       },
       abort: function (reason) {
+        if (typeof cancelFn === "function") {
+          return Promise.resolve().then(function () {
+            return cancelFn.call(transformer, reason);
+          }).then(function () {
+            self._readableController.error(reason);
+            self._setBackpressure(false);
+          }, function (e) {
+            self._controller.error(e);
+            throw e;
+          });
+        }
         self._readableController.error(reason);
+        self._setBackpressure(false);
       },
-    }, writableStrategy);
+    }, wStrat);
+
+    if (typeof startFn === "function") {
+      const sRes = startFn.call(transformer, this._controller);
+      Promise.resolve(sRes).then(startResolve, function (e) {
+        self._controller.error(e);
+        startResolve();
+      });
+    } else {
+      startResolve();
+    }
   }
 
   // ==================== TextEncoderStream & TextDecoderStream ====================

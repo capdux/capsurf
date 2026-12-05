@@ -5984,3 +5984,7 @@
 ## [Phase 1229] fetch/api/headers 10/12 (+2/+13) + readable-streams 10/18 (+2/+6) + 2 新池摸底
 - `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,streams}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `GLOBAL.isWorker`、`HeadersIteratorPrototype`、`ReadableStream` `strategy` 求值顺序/同步 `pull`/`tee`/`from`。
 - `test/stats.md`: 更新 `fetch/api/headers/` (**10/12, 216/286**)、`streams/readable-streams/` (**10/18, 262/347**)，登记 `webmessaging/broadcastchannel/` (**2/12**)、`wasm/webapi/` (**0/16**)。
+
+## [Phase 1230] writable-streams 6/15 (+2/+43) + transform-streams 4/11 (+1/+27) + 2 新池摸底
+- `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `CountQueuingStrategy`/`ByteLengthQueuingStrategy`、`WritableStreamDefaultController` `.signal`/`.error()`/`"erroring"` 状态机、`TransformStream` 构造校验/同步 `start`/`cancel`/`terminate`/`error`。
+- `test/stats.md`: 更新 `streams/writable-streams/` (**6/15, 124/191**)、`streams/transform-streams/` (**4/11, 102/133**)，登记 `fetch/content-encoding/` (**0/10**)、`webmessaging/with-ports/` (**19/24**)。
