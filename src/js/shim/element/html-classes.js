@@ -1680,8 +1680,8 @@ function installHtmlClasses(global) {
 
   function getImageResolvedDimensions(img) {
     const candidate = selectImageSource(img);
-    if (!candidate) {
-      return { width: 0, height: 0, candidate: "" };
+    if (!candidate || img._imgComplete === false) {
+      return { width: 0, height: 0, candidate: candidate || "" };
     }
     if (img._lastCandidate === candidate && img._lastDims) {
       const d = applyImageOrientationDims(img, img._lastDims);
@@ -1960,7 +1960,16 @@ function installHtmlClasses(global) {
 
   Object.defineProperty(HTMLImageElement.prototype, "srcset", {
     get: function () { return this.getAttribute("srcset") || ""; },
-    set: function (v) { this.setAttribute("srcset", String(v)); },
+    set: function (v) {
+      this.setAttribute("srcset", String(v));
+      const cand = selectImageSource(this);
+      if (cand) {
+        triggerImageLoad(this, cand, true);
+      } else {
+        this._imgLoadSeq = (this._imgLoadSeq || 0) + 1;
+        this._imgComplete = true;
+      }
+    },
     configurable: true,
     enumerable: true,
   });
@@ -2009,10 +2018,7 @@ function installHtmlClasses(global) {
   Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", {
     get: function () {
       const dims = getImageResolvedDimensions(this);
-      if (dims.width > 0) return dims.width;
-      const attr = this.getAttribute("width");
-      if (attr != null) return Number(attr) || 0;
-      return 0;
+      return dims.width > 0 ? dims.width : 0;
     },
     configurable: true,
   });
@@ -2020,16 +2026,14 @@ function installHtmlClasses(global) {
   Object.defineProperty(HTMLImageElement.prototype, "naturalHeight", {
     get: function () {
       const dims = getImageResolvedDimensions(this);
-      if (dims.height > 0) return dims.height;
-      const attr = this.getAttribute("height");
-      if (attr != null) return Number(attr) || 0;
-      return 0;
+      return dims.height > 0 ? dims.height : 0;
     },
     configurable: true,
   });
 
   Object.defineProperty(HTMLImageElement.prototype, "complete", {
     get: function () {
+      if ((!this.hasAttribute || !this.hasAttribute("srcset")) && !this.getAttribute("src")) return true;
       if (this._imgComplete !== undefined) return Boolean(this._imgComplete);
       return true;
     },

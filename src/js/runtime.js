@@ -34474,7 +34474,7 @@
               this._selectionEnd = 0;
               this._selectionDirection = "none";
             }
-            if (this.parentNode && typeof document.getSelection === "function") {
+            if (this.parentNode && typeof document.getSelection === "function" && (!this.getRootNode || this.getRootNode() === document)) {
               const cList = this.parentNode.childNodes;
               let idx = -1;
               if (cList) {
@@ -36280,8 +36280,8 @@
 
     function getImageResolvedDimensions(img) {
       const candidate = selectImageSource(img);
-      if (!candidate) {
-        return { width: 0, height: 0, candidate: "" };
+      if (!candidate || img._imgComplete === false) {
+        return { width: 0, height: 0, candidate: candidate || "" };
       }
       if (img._lastCandidate === candidate && img._lastDims) {
         const d = applyImageOrientationDims(img, img._lastDims);
@@ -36560,7 +36560,16 @@
 
     Object.defineProperty(HTMLImageElement.prototype, "srcset", {
       get: function () { return this.getAttribute("srcset") || ""; },
-      set: function (v) { this.setAttribute("srcset", String(v)); },
+      set: function (v) {
+        this.setAttribute("srcset", String(v));
+        const cand = selectImageSource(this);
+        if (cand) {
+          triggerImageLoad(this, cand, true);
+        } else {
+          this._imgLoadSeq = (this._imgLoadSeq || 0) + 1;
+          this._imgComplete = true;
+        }
+      },
       configurable: true,
       enumerable: true,
     });
@@ -36609,10 +36618,7 @@
     Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", {
       get: function () {
         const dims = getImageResolvedDimensions(this);
-        if (dims.width > 0) return dims.width;
-        const attr = this.getAttribute("width");
-        if (attr != null) return Number(attr) || 0;
-        return 0;
+        return dims.width > 0 ? dims.width : 0;
       },
       configurable: true,
     });
@@ -36620,16 +36626,14 @@
     Object.defineProperty(HTMLImageElement.prototype, "naturalHeight", {
       get: function () {
         const dims = getImageResolvedDimensions(this);
-        if (dims.height > 0) return dims.height;
-        const attr = this.getAttribute("height");
-        if (attr != null) return Number(attr) || 0;
-        return 0;
+        return dims.height > 0 ? dims.height : 0;
       },
       configurable: true,
     });
 
     Object.defineProperty(HTMLImageElement.prototype, "complete", {
       get: function () {
+        if ((!this.hasAttribute || !this.hasAttribute("srcset")) && !this.getAttribute("src")) return true;
         if (this._imgComplete !== undefined) return Boolean(this._imgComplete);
         return true;
       },
@@ -51082,8 +51086,12 @@
       filterOwnRealm = filter && filter.__capsurf_realm;
     } catch (e) {}
     const realm = filterOwnRealm || (state && state.filterRealm) || null;
-    if (realm && realm.frameElement && (!realm.frameElement.isConnected || realm.frameElement._capsurf_disconnected)) {
-      throw new TypeError("Cannot execute NodeFilter callback from a detached browsing context.");
+    if (realm) {
+      const fe = (realm.document && realm.document._iframeElement) || null;
+      if ((fe && (!fe.isConnected || fe._capsurf_disconnected)) ||
+          (typeof global !== "undefined" && realm !== global && realm !== global.window && realm.parent === null)) {
+        throw new TypeError("Cannot execute NodeFilter callback from a detached browsing context.");
+      }
     }
     let res;
     if (state) state.active = true;
@@ -51104,6 +51112,9 @@
   }
 
   const _twState = new WeakMap();
+  if (typeof global !== "undefined" && !Array.isArray(global.__capsurf_active_window_stack)) {
+    global.__capsurf_active_window_stack = [];
+  }
 
   function _getFilterRealm(filter) {
     if (!filter) return null;

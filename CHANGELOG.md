@@ -6188,3 +6188,7 @@
 ## [Phase 1280] #157 es-exceptions 6/6 + #158 system-state 6/6 + #159 multi-globals 4/4 + #160 legacy-domevents 4/4
 - `src/eval/wpt_native_runner.cp`, `src/js/dom_binding.cp`, `src/js/shim/{parser,window,element/html-element,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `HierarchyRequestError`、`window.clientInformation`、`/inspect-headers.py`、`focus.html`、`removeAttribute` `img.complete`、`wptNativeLoadBinaryFixture` Base64 + GIF/JPEG 尺寸嗅探、`decorateIframeWindow` `onmessage`。
 - `test/stats.md`: 晋升 `es-exceptions` (#157)、`system-state-and-capabilities` (#158)、`multi-globals` (#159)、`legacy-domevents-tests` (#160) 至 §0.1，更新 `/the-img-element/` (**2/5, 169/285**)。
+
+## [Phase 1281] #161 selection/textcontrols 5/5 + #162 timers 10/10 + dom/traversal 17/17
+- `src/js/shim/{traversal,element/html-element,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `__capsurf_active_window_stack` 初始化与 detached realm 检验、`ShadowRoot` `focus()` 隔离、`img.srcset`/`complete`/`naturalWidth`。
+- `test/stats.md`: 晋升 `/selection/textcontrols/` (#161) 与 `/html/webappapis/timers/` (#162) 至 §0.1，更新 `/the-img-element/` (**2/5, 120/285**)。

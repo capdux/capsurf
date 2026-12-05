@@ -425,7 +425,7 @@ function installHtmlElementExtensions(proto) {
             this._selectionEnd = 0;
             this._selectionDirection = "none";
           }
-          if (this.parentNode && typeof document.getSelection === "function") {
+          if (this.parentNode && typeof document.getSelection === "function" && (!this.getRootNode || this.getRootNode() === document)) {
             const cList = this.parentNode.childNodes;
             let idx = -1;
             if (cList) {

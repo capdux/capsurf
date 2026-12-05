@@ -36,8 +36,12 @@ function filterNode(node, whatToShow, filter, state) {
     filterOwnRealm = filter && filter.__capsurf_realm;
   } catch (e) {}
   const realm = filterOwnRealm || (state && state.filterRealm) || null;
-  if (realm && realm.frameElement && (!realm.frameElement.isConnected || realm.frameElement._capsurf_disconnected)) {
-    throw new TypeError("Cannot execute NodeFilter callback from a detached browsing context.");
+  if (realm) {
+    const fe = (realm.document && realm.document._iframeElement) || null;
+    if ((fe && (!fe.isConnected || fe._capsurf_disconnected)) ||
+        (typeof global !== "undefined" && realm !== global && realm !== global.window && realm.parent === null)) {
+      throw new TypeError("Cannot execute NodeFilter callback from a detached browsing context.");
+    }
   }
   let res;
   if (state) state.active = true;
@@ -58,6 +62,9 @@ function filterNode(node, whatToShow, filter, state) {
 }
 
 const _twState = new WeakMap();
+if (typeof global !== "undefined" && !Array.isArray(global.__capsurf_active_window_stack)) {
+  global.__capsurf_active_window_stack = [];
+}
 
 function _getFilterRealm(filter) {
   if (!filter) return null;
