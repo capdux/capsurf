@@ -246,6 +246,19 @@ function performFormSubmission(form, submitter) {
       }
       contentType = "multipart/form-data; boundary=" + boundary;
     }
+    if (targetIframe && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_navigate_iframe === "function") {
+      const frame = targetIframe;
+      const formRefPolicy = (doc && doc._referrerPolicy) || "";
+      Promise.resolve().then(function () {
+        globalThis.__capsurf_navigate_iframe(frame, postUrl, {
+          method: "POST",
+          body: bodyPayload,
+          headers: { "content-type": contentType },
+          referrerPolicy: formRefPolicy,
+        });
+      });
+      return;
+    }
     if (targetIframe && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_apply_iframe_html === "function") {
       const escHtml = function (s) {
         return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

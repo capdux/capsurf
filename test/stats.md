@@ -149,6 +149,10 @@
 | `/fetch/content-length/` | **3/3 (39/39)** | Phase 1271 |
 | `/fetch/content-type/` | **4/4 (153/153)** | Phase 1273 |
 | `/fetch/api/abort/` | **3/3 (81/81)** | Phase 1273 |
+| `/fetch/cross-origin-resource-policy/` | **4/4 (29/29)** | Phase 1274 |
+| `/fetch/metadata/` | **3/3 (55/55)** | Phase 1274 |
+| `/fetch/api/cors/` | **22/22 (419/419)** | Phase 1274 |
+| `/fetch/api/redirect/` | **15/15 (374/374)** | Phase 1274 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -317,18 +321,15 @@
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |
 | `/WebCryptoAPI/import_export/` (20 全量) | **0/20 (61/7,667, 0.0%)** | Phase 1233 摸底；`spki`/`jwk` 公钥 `type` 误为 `secret`、坏 `usages` 未拒与 `algorithm.length` 缺失 |
-| `/fetch/api/basic/` (31 全量) | **30/31 (387/393, 96.8%)** | Phase 1272 补 `opaque` SRI 校验（`integrity` 全绿，**+1/+2**）；仅余 `keepalive` 1 项 |
+| `/fetch/api/basic/` (31 全量) | **30/31 (392/393, 96.8%)** | Phase 1274 补定时器 `4500ms` 排空（`keepalive` **+5 子测**至 13/14）；仅余 Web Worker `stash-put.py` 1 子测 |
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
 | `/WebCryptoAPI/generateKey/` (38 全量) | **0/38 (1,242/9,087, 0.0%)** | Phase 1235 摸底；坏 `usages`/参数未拒、`usages` 未去重、`algorithm.hash` 缺失与大小写 |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **0/19 (274/12,496, 0.0%)** | Phase 1236 摸底；`pbkdf2` usage/参数校验、`hkdf`/`ecdh` P-521 与 `cfrg`/`argon2` 不匹配 |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **0/9 (295/813, 0.0%)** | Phase 1236 摸底；detached `ArrayBuffer` `verify()`/`sign()` 未拒与 `eddsa_small_order_points` 误返回 `true` |
 | `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **0/7 (15/1,753, 0.9%)** | Phase 1237 摸底；`SubtleCrypto` `aes_cbc`/`aes_ctr`/`aes_gcm`/`aes_ocb`/`chacha20_poly1305`/`rsa_oaep` 校验失败 |
-| `/fetch/api/cors/` (22 全量) | **21/22 (380/419, 95.5%)** | Phase 1272 补 `iframe.remove()` 派发 `pagehide`/`unload` 与 `postMessage` 宏任务（`cors-keepalive` **+41 子测**） |
-| `/fetch/api/redirect/` (15 全量) | **14/15 (368/374, 93.3%)** | Phase 1273 补 `not-web-platform.test` 混合内容重定向（`redirect-keepalive.https` 通过，**+1/+1**）；仅余 `redirect-keepalive.any` 1 项 |
 | `/WebCryptoAPI/digest/` (5 全量) | **0/5 (16/254, 0.0%)** | Phase 1238 摸底；SHA-1 摘要值不匹配、cSHAKE/SHA3 未支持与 kangarootwelve/turboshake OOM |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
-| `/fetch/metadata/` (3 全量) | **0/3 (0/11, 0.0%)** | Phase 1239 摸底；CORS `Access-Control-Allow-Origin` 响应头缺失与 `.sub` 宏未替换 |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |
 | `/html/semantics/embedded-content/the-img-element/` (5 全量) | **2/5 (14/28, 40.0%)** | Phase 1241 摸底；`img.complete` 空 `src` 判定、`.density` 未定义与 `sizes=auto` 超时 |
@@ -340,9 +341,8 @@
 | `/uievents/click/` (7 全量) | **0/7 (0/7, 0.0%)** | Phase 1261 摸底；`testdriver` 点击/辅助键派发 |
 | `/uievents/textInput/` (7 全量) | **0/7 (4/15, 0.0%)** | Phase 1261 摸底；`TextEvent` / `beforeinput` 输入事件 |
 | `/fetch/stale-while-revalidate/` (1 全量) | **0/1 (0/1, 0.0%)** | Phase 1263 摸底；`stale-while-revalidate` 后台重验证与脚本缓存 |
-| `/fetch/origin/` (1 全量) | **0/1 (0/43, 0.0%)** | Phase 1263 摸底；各请求目标下 `Origin` 头规范化矩阵 |
+| `/fetch/origin/` (1 全量) | **0/1 (1/43, 2.3%)** | Phase 1274 补 `redirect-and-stash.py`/`referrer-policy.py` 与 `no-cors` 308（**+1 子测**）；余 iframe GET/POST 导航 `Origin` |
 | `/fetch/orb/` (5 全量) | **0/5 (9/75, 0.0%)** | Phase 1264 摸底；Opaque Response Blocking (ORB) 音频/视频/图像嗅探拦截 |
-| `/fetch/cross-origin-resource-policy/` (4 全量) | **2/4 (25/29, 50.0%)** | Phase 1273 补 `hosts[alt]` 改用 `not-web-platform.test` 避开 PNA（**+4 子测**）；仅余 4 子测 |
 | `/urlpattern/` (5 全量) | **0/5 (4/745, 0.0%)** | Phase 1265 摸底；`URLPattern` 构造与正则匹配 |
 | `/uievents/keyboard/` (5 全量) | **1/5 (2/15, 20.0%)** | Phase 1265 摸底；`KeyboardEvent` `key`/`code`/`location` 与修饰键 |
 | `/wasm/core/bulk-memory/` (8 全量) | **0/8 (454/8,134, 0.0%)** | Phase 1265 摸底；WASM `bulk-memory` 指令校验与越界陷阱 |

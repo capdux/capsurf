@@ -38183,7 +38183,7 @@
       });
     }
 
-    function handleIframeNavigation(iframeEl, resolvedUrl) {
+    function handleIframeNavigation(iframeEl, resolvedUrl, navOpts) {
       if (!iframeEl) return;
       if (!iframeEl._contentWindow) {
         getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });
@@ -38310,8 +38310,14 @@
       let loadPromise = null;
       const nativeFetch = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
       if (typeof nativeFetch === "function") {
-        loadPromise = nativeFetch(resolvedUrl, { _resourceType: "document" }).then(function (res) {
+        const fetchInit = { _resourceType: "document", _isNavigation: true, mode: "navigate" };
+        if (navOpts && navOpts.method) fetchInit.method = navOpts.method;
+        if (navOpts && navOpts.body !== undefined) fetchInit.body = navOpts.body;
+        if (navOpts && navOpts.headers) fetchInit.headers = navOpts.headers;
+        if (navOpts && navOpts.referrerPolicy) fetchInit.referrerPolicy = navOpts.referrerPolicy;
+        loadPromise = nativeFetch(resolvedUrl, fetchInit).then(function (res) {
           const ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;
+          const rp = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("referrer-policy") : null;
           const mimeInfo = (ct && typeof globalThis.__capsurf_extractMimeInfo === "function") ? globalThis.__capsurf_extractMimeInfo(ct) : null;
           const headerMime = mimeInfo ? (mimeInfo.essence || null) : (ct ? String(ct).split(";")[0].trim().toLowerCase() : null);
           const rawCs = mimeInfo ? mimeInfo.charset : ((ct && typeof global.__capsurf_extractCharsetFromContentType === "function")
@@ -38319,7 +38325,7 @@
             : null);
           const headerCharset = (rawCs && typeof globalThis.resolveEncodingLabel === "function") ? globalThis.resolveEncodingLabel(rawCs) : rawCs;
           return res.text().then(function (txt) {
-            return { html: txt, charset: headerCharset, mimeType: headerMime };
+            return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp };
           });
         }).catch(function (err) {
           // Iframe document navigation is not subject to fetch() PNA/CORS restrictions.
@@ -38368,6 +38374,10 @@
         if (iframeEl._navSeq !== seq) return;
         return Promise.resolve(applyLoadedIframeHtml(iframeEl, resolvedUrl, result.html, { charset: result.charset, mimeType: result.mimeType })).then(function () {
           if (iframeEl._navSeq !== seq) return;
+          if (result && result.referrerPolicy) {
+            if (iframeEl._contentWindow) iframeEl._contentWindow.__capsurf_referrer_policy = result.referrerPolicy;
+            if (iframeEl._contentDocument) iframeEl._contentDocument._referrerPolicy = result.referrerPolicy;
+          }
           fireIframeLoadEvent(iframeEl);
         });
       }).catch(function () {
@@ -38472,6 +38482,11 @@
           return iframeEl;
         },
         Function: FrameFunction,
+        fetch: function (resource, init) {
+          const f = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
+          if (typeof f === "function") return f.call(contentWindow, resource, init);
+          return Promise.reject(new TypeError("fetch is not available"));
+        },
         name: (function () {
           try {
             return String(iframeEl.getAttribute ? (iframeEl.getAttribute("name") || "") : "");
@@ -44862,6 +44877,19 @@
           bodyStr = typeof utf8ToString === "function" ? utf8ToString(out) : "";
         }
         contentType = "multipart/form-data; boundary=" + boundary;
+      }
+      if (targetIframe && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_navigate_iframe === "function") {
+        const frame = targetIframe;
+        const formRefPolicy = (doc && doc._referrerPolicy) || "";
+        Promise.resolve().then(function () {
+          globalThis.__capsurf_navigate_iframe(frame, postUrl, {
+            method: "POST",
+            body: bodyPayload,
+            headers: { "content-type": contentType },
+            referrerPolicy: formRefPolicy,
+          });
+        });
+        return;
       }
       if (targetIframe && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_apply_iframe_html === "function") {
         const escHtml = function (s) {
@@ -67602,7 +67630,9 @@
         try {
           const fBase = (this && this.location && this.location.href && this.location.href !== "about:blank")
             ? this.location.href
-            : ((typeof location !== "undefined" && location && location.href && location.href !== "about:blank") ? location.href : "http://web-platform.test:8000/");
+            : ((this && this.parent && this.parent.location && this.parent.location.href && this.parent.location.href !== "about:blank")
+              ? this.parent.location.href
+              : ((typeof location !== "undefined" && location && location.href && location.href !== "about:blank") ? location.href : "http://web-platform.test:8000/"));
           const chkU = new URL(String(resource || ""), fBase);
           if (chkU.username !== "" || chkU.password !== "") {
             return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': Request cannot be constructed from a URL that includes credentials."));
@@ -67688,7 +67718,9 @@
         try {
           const fBase = (this && this.location && this.location.href && this.location.href !== "about:blank")
             ? this.location.href
-            : ((typeof location !== "undefined" && location && location.href && location.href !== "about:blank") ? location.href : "http://web-platform.test:8000/");
+            : ((this && this.parent && this.parent.location && this.parent.location.href && this.parent.location.href !== "about:blank")
+              ? this.parent.location.href
+              : ((typeof location !== "undefined" && location && location.href && location.href !== "about:blank") ? location.href : "http://web-platform.test:8000/"));
           parsedInitUrl = new URL(urlStr, fBase);
           urlStr = parsedInitUrl.href;
         } catch (_uErr) {
@@ -68257,6 +68289,9 @@
         ? String(init.referrer)
         : (typeof Request !== "undefined" && resource instanceof Request ? resource.referrer : undefined);
       let docOrigin = (loc && loc.origin && loc.origin !== "null" && loc.origin !== "about:") ? String(loc.origin) : "";
+      if (!docOrigin && this && this.location && this.location.href === "about:blank" && this.parent && this.parent.location && this.parent.location.origin && this.parent.location.origin !== "null") {
+        docOrigin = String(this.parent.location.origin);
+      }
       if (loc && loc.pathname && String(loc.pathname).indexOf(".https.") !== -1 && loc.protocol === "http:" && loc.hostname) {
         docOrigin = "https://" + loc.hostname + ":8443";
       }
@@ -68388,8 +68423,9 @@
         }
       }
 
-      // Inject Origin header conditionally: tainted redirect, non-redirected non-GET/HEAD, or cross-origin cors
-      if ((init && init._taintedOrigin) || (!isRedirected && reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD") || (!isSameOrigin && reqMode === "cors")) {
+      // Inject Origin header conditionally: tainted redirect, non-redirected non-GET/HEAD, or cross-origin cors (not navigation)
+      const isNavReq = Boolean(init && init._isNavigation);
+      if ((init && init._taintedOrigin) || (!isRedirected && reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD") || (!isSameOrigin && reqMode === "cors" && !isNavReq)) {
         let hasOriginHdr = false;
         const rHdrNames = Object.keys(reqHeaders);
         for (let oi = 0; oi < rHdrNames.length; oi++) {
@@ -68398,12 +68434,52 @@
             break;
           }
         }
+        const suppressOriginByRef = (reqMode !== "cors") && (activeRefPolicy === "no-referrer" || (activeRefPolicy === "same-origin" && !isSameOrigin));
         if (!hasOriginHdr) {
-          reqHeaders["origin"] = (init && init._taintedOrigin) ? "null" : (docOrigin || originVal || "null");
-        } else if (init && init._taintedOrigin) {
+          reqHeaders["origin"] = ((init && init._taintedOrigin) || suppressOriginByRef) ? "null" : (docOrigin || originVal || "null");
+        } else if ((init && init._taintedOrigin) || suppressOriginByRef) {
           reqHeaders["origin"] = "null";
         }
       }
+
+      // Inject Sec-Fetch-* headers for potentially trustworthy destinations/origins
+      try {
+        const targetU = new URL(cleanFullUrl);
+        const isPotentiallyTrustworthy = targetU.protocol === "https:" || targetU.hostname === "localhost" || targetU.hostname === "127.0.0.1" || targetU.hostname === "[::1]";
+        if (isPotentiallyTrustworthy) {
+          if (!Object.prototype.hasOwnProperty.call(reqHeaders, "sec-fetch-mode")) {
+            reqHeaders["sec-fetch-mode"] = isNavReq ? "navigate" : String(reqMode || "cors");
+          }
+          if (!Object.prototype.hasOwnProperty.call(reqHeaders, "sec-fetch-dest")) {
+            const rtLow = (init && init._resourceType) ? String(init._resourceType).toLowerCase() : "empty";
+            reqHeaders["sec-fetch-dest"] = (rtLow === "fetch" || rtLow === "xhr") ? "empty" : rtLow;
+          }
+          if (!Object.prototype.hasOwnProperty.call(reqHeaders, "sec-fetch-site")) {
+            let sfSite = "cross-site";
+            if (isSameOrigin) {
+              sfSite = "same-origin";
+            } else if (docOrigin) {
+              try {
+                const docU = new URL(docOrigin);
+                if (docU.protocol === targetU.protocol && docU.hostname.endsWith(".") === targetU.hostname.endsWith(".")) {
+                  const h1 = docU.hostname.replace(/\.$/, "").toLowerCase();
+                  const h2 = targetU.hostname.replace(/\.$/, "").toLowerCase();
+                  if (h1 === h2) {
+                    sfSite = "same-site";
+                  } else {
+                    const p1 = h1.split(".");
+                    const p2 = h2.split(".");
+                    if (p1.length >= 2 && p2.length >= 2 && p1[p1.length - 1] === p2[p2.length - 1] && p1[p1.length - 2] === p2[p2.length - 2]) {
+                      sfSite = "same-site";
+                    }
+                  }
+                }
+              } catch (e) {}
+            }
+            reqHeaders["sec-fetch-site"] = sfSite;
+          }
+        }
+      } catch (e) {}
 
       // Fetch interception hook (CDP Fetch.enable / page.setRequestInterception)
       const fetchInterceptor = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_fetch_interceptor === "function")
@@ -69285,7 +69361,7 @@
             }));
           }
         }
-        const corsRes = validateAndFilterCors(respHeaders);
+        const corsRes = (reqMode === "cors") ? validateAndFilterCors(respHeaders) : { ok: true, headers: respHeaders };
         if (!corsRes.ok) {
           return Promise.reject(new TypeError("Failed to fetch: " + corsRes.reason));
         }
@@ -69576,10 +69652,16 @@
           if (params.get("mode") !== "no-cors" && params.get("frame_origin") !== curOrig) {
             return finishWptResponse("not stashing for cors request", 200, "OK", { "content-type": "text/plain" });
           }
-          if (k) wptStashMap.set(k, v);
+          if (k) {
+            wptStashMap.set(k, v);
+            if (typeof globalThis.__capsurf_wpt_stash_put === "function") globalThis.__capsurf_wpt_stash_put(k, String(v));
+          }
           return finishWptResponse("", 200, "OK", { "content-type": "text/plain" });
         }
-        if (k) wptStashMap.set(k, v);
+        if (k) {
+          wptStashMap.set(k, v);
+          if (typeof globalThis.__capsurf_wpt_stash_put === "function") globalThis.__capsurf_wpt_stash_put(k, String(v));
+        }
         return finishWptResponse("", 200, "OK", { "content-type": "text/plain", "access-control-allow-origin": "*" });
       }
 
@@ -69590,6 +69672,10 @@
         const k = params.get("key") || "";
         let v = (k && wptStashMap.has(k)) ? wptStashMap.get(k) : "null";
         if (k) wptStashMap.delete(k);
+        if (v === "null" && k && typeof globalThis.__capsurf_wpt_stash_take === "function") {
+          const nv = globalThis.__capsurf_wpt_stash_take(k);
+          if (nv !== null && nv !== undefined) v = nv;
+        }
         if (typeof v === "string" && v !== "null") {
           try { JSON.parse(v); } catch (_je) { v = JSON.stringify(v); }
         }
@@ -69862,7 +69948,7 @@
         return finishWptResponse("", 302, "Found", { "location": "" });
       }
 
-      if (inspectPathOnly.endsWith("/redirect.py") || inspectPathOnly.endsWith("/redirect.h2.py")) {
+      if ((inspectPathOnly.endsWith("/redirect.py") || inspectPathOnly.endsWith("/redirect.h2.py")) && !inspectPathOnly.endsWith("/cross-origin-resource-policy/resources/redirect.py")) {
         const qIdx = urlStr.indexOf("?");
         const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
         const params = new URLSearchParams(qStr);
@@ -70126,6 +70212,67 @@
         const respHdrs = { "location": params.get("redirectTo") || "" };
         if (params.has("corp")) respHdrs["cross-origin-resource-policy"] = String(params.get("corp"));
         return finishWptResponse("", 302, "Found", respHdrs);
+      }
+
+      if (inspectPathOnly.endsWith("/fetch/metadata/resources/echo-as-json.py")) {
+        const respHdrs = {
+          "content-type": "application/json",
+          "access-control-allow-credentials": "true",
+          "access-control-allow-methods": "*",
+          "access-control-allow-headers": "*",
+        };
+        if (reqHeaders["origin"]) {
+          respHdrs["access-control-allow-origin"] = reqHeaders["origin"];
+        }
+        const bodyJson = JSON.stringify({
+          dest: reqHeaders["sec-fetch-dest"] || "",
+          mode: reqHeaders["sec-fetch-mode"] || "",
+          site: reqHeaders["sec-fetch-site"] || "",
+          user: reqHeaders["sec-fetch-user"] || "",
+        });
+        return finishWptResponse(bodyJson, 200, "OK", respHdrs);
+      }
+
+      if (inspectPathOnly.endsWith("/fetch/origin/resources/redirect-and-stash.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const key = "origin_stash:" + (params.get("stash") || "");
+        if (params.has("dump")) {
+          const list = wptStashMap.get(key) || null;
+          return finishWptResponse(JSON.stringify(list), 200, "OK", {
+            "content-type": "application/json",
+            "access-control-allow-origin": "*",
+          });
+        }
+        const list = wptStashMap.get(key) || [];
+        list.push(reqHeaders["origin"] || "no Origin header");
+        wptStashMap.set(key, list);
+        if (params.has("location")) {
+          const locTarget = String(params.get("location") || "") + (params.has("dummyJS") ? "&dummyJS" : "");
+          return finishWptResponse("", 308, "Permanent Redirect", { "location": locTarget });
+        }
+        if (params.has("dummyJS")) {
+          return finishWptResponse("console.log('dummy JS')", 200, "OK", {
+            "content-type": "application/javascript",
+            "access-control-allow-origin": "*",
+          });
+        }
+        return finishWptResponse("<meta charset=utf-8>\n<body><script>parent.postMessage('loaded','*')</script></body>", 200, "OK", {
+          "content-type": "text/html",
+          "access-control-allow-origin": "*",
+        });
+      }
+
+      if (inspectPathOnly.endsWith("/fetch/origin/resources/referrer-policy.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const respHdrs = { "content-type": "text/html" };
+        if (params.has("referrerPolicy")) {
+          respHdrs["referrer-policy"] = String(params.get("referrerPolicy"));
+        }
+        return finishWptResponse("<meta charset=utf-8>\n<body><script>parent.postMessage('action','*')</script></body>", 200, "OK", respHdrs);
       }
 
       if (inspectPathOnly.endsWith("/xhr/resources/echo-headers.py")) {
@@ -91808,8 +91955,9 @@
         close: function () {
           if (this.closed) return;
           try {
-            if (popupDoc && typeof popupDoc.querySelectorAll === "function" && typeof global.__capsurf_on_iframe_disconnected === "function") {
-              const frms = popupDoc.querySelectorAll("iframe, frame");
+            const curDoc = popupWin.document || popupDoc;
+            if (curDoc && typeof curDoc.querySelectorAll === "function" && typeof global.__capsurf_on_iframe_disconnected === "function") {
+              const frms = curDoc.querySelectorAll("iframe, frame");
               for (let fi = 0; fi < frms.length; fi++) {
                 global.__capsurf_on_iframe_disconnected(frms[fi]);
               }
@@ -91853,18 +92001,43 @@
                 nd.documentURI = fullUrl;
                 nd.baseURI = fullUrl;
                 nd.defaultView = popupWin;
+                popupDoc = nd;
                 popupWin.document = nd;
                 if (typeof nd.querySelectorAll === "function") {
                   const scripts = nd.querySelectorAll("script");
+                  const chunks = [];
                   for (let si = 0; si < scripts.length; si++) {
                     const sc = scripts[si];
-                    const code = sc.textContent || "";
-                    if (code.trim()) {
+                    const srcAttr = (typeof sc.getAttribute === "function") ? sc.getAttribute("src") : sc.src;
+                    let code = "";
+                    if (srcAttr) {
                       try {
-                        const fn = new Function("window", "self", "document", "location", "opener", "fetch", "setTimeout", code);
-                        fn.call(popupWin, popupWin, popupWin, nd, popupLoc, callerWin, popupWin.fetch, global.setTimeout);
-                      } catch (_se) {}
+                        const sUrl = new URL(String(srcAttr), fullUrl).href;
+                        if (typeof global.__capsurf_native_load_fixture === "function") {
+                          const loaded = global.__capsurf_native_load_fixture(sUrl);
+                          if (loaded !== null && loaded !== undefined) code = String(loaded);
+                        }
+                      } catch (_su) {}
+                    } else {
+                      code = sc.textContent || "";
                     }
+                    if (code.trim()) chunks.push(code);
+                  }
+                  if (chunks.length > 0) {
+                    try {
+                      const fn = new Function(
+                        "window", "self", "document", "location", "opener", "fetch", "setTimeout",
+                        "addEventListener", "removeEventListener", "dispatchEvent", "postMessage",
+                        "with (window) {\n" + chunks.join("\n;\n") + "\n}"
+                      );
+                      fn.call(
+                        popupWin, popupWin, popupWin, nd, popupLoc, callerWin, popupWin.fetch, global.setTimeout,
+                        popupWin.addEventListener.bind(popupWin),
+                        popupWin.removeEventListener.bind(popupWin),
+                        popupWin.dispatchEvent.bind(popupWin),
+                        popupWin.postMessage.bind(popupWin)
+                      );
+                    } catch (_se) {}
                   }
                 }
               }

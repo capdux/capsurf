@@ -6160,3 +6160,7 @@
 ## [Phase 1273] #139 fetch/content-type 4/4 + #140 fetch/api/abort 3/3 + redirect 14/15 + corp 25/29
 - `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,element/html-classes,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `content-type.py` `join(", ")`、`not-web-platform.test` 避开 PNA、`.https.` origin、`Request.signal` `_dependents`、`stash-put.py` `disallow_cross_origin`、`window.open`/`close` 生命周期。
 - `test/stats.md`: 晋升 `/fetch/content-type/` (#139) 与 `/fetch/api/abort/` (#140) 至 §0.1，更新 `redirect/` (**14/15, 368/374**)、`corp/` (**2/4, 25/29**)。
+
+## [Phase 1274] #141 corp 4/4 + #142 metadata 3/3 + #143 cors 22/22 + #144 redirect 15/15
+- `src/eval/wpt_native_runner.cp`, `src/cdp/session_hooks.cp`, `src/js/shim/{window,element/html-classes,element/forms/form}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: CORP `redirect.py`、`validateAndFilterCors` 限 `cors`、`hosts[][www]`、`Sec-Fetch-*` + `echo-as-json.py`、`redirect-and-stash.py` + `referrer-policy.py`、定时器 `4500ms` 排空、`window.open` 外链脚本与 `with (window)`、`about:blank` iframe `fetch`、Worker `@tls` stash 桥。
+- `test/stats.md`: 晋升 `/fetch/cross-origin-resource-policy/` (#141)、`/fetch/metadata/` (#142)、`/fetch/api/cors/` (#143)、`/fetch/api/redirect/` (#144) 至 §0.1，更新 `basic/` (**30/31, 392/393**)、`origin/` (**0/1, 1/43**)。

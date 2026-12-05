@@ -3604,7 +3604,7 @@ function installHtmlClasses(global) {
     });
   }
 
-  function handleIframeNavigation(iframeEl, resolvedUrl) {
+  function handleIframeNavigation(iframeEl, resolvedUrl, navOpts) {
     if (!iframeEl) return;
     if (!iframeEl._contentWindow) {
       getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });
@@ -3731,8 +3731,14 @@ function installHtmlClasses(global) {
     let loadPromise = null;
     const nativeFetch = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
     if (typeof nativeFetch === "function") {
-      loadPromise = nativeFetch(resolvedUrl, { _resourceType: "document" }).then(function (res) {
+      const fetchInit = { _resourceType: "document", _isNavigation: true, mode: "navigate" };
+      if (navOpts && navOpts.method) fetchInit.method = navOpts.method;
+      if (navOpts && navOpts.body !== undefined) fetchInit.body = navOpts.body;
+      if (navOpts && navOpts.headers) fetchInit.headers = navOpts.headers;
+      if (navOpts && navOpts.referrerPolicy) fetchInit.referrerPolicy = navOpts.referrerPolicy;
+      loadPromise = nativeFetch(resolvedUrl, fetchInit).then(function (res) {
         const ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;
+        const rp = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("referrer-policy") : null;
         const mimeInfo = (ct && typeof globalThis.__capsurf_extractMimeInfo === "function") ? globalThis.__capsurf_extractMimeInfo(ct) : null;
         const headerMime = mimeInfo ? (mimeInfo.essence || null) : (ct ? String(ct).split(";")[0].trim().toLowerCase() : null);
         const rawCs = mimeInfo ? mimeInfo.charset : ((ct && typeof global.__capsurf_extractCharsetFromContentType === "function")
@@ -3740,7 +3746,7 @@ function installHtmlClasses(global) {
           : null);
         const headerCharset = (rawCs && typeof globalThis.resolveEncodingLabel === "function") ? globalThis.resolveEncodingLabel(rawCs) : rawCs;
         return res.text().then(function (txt) {
-          return { html: txt, charset: headerCharset, mimeType: headerMime };
+          return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp };
         });
       }).catch(function (err) {
         // Iframe document navigation is not subject to fetch() PNA/CORS restrictions.
@@ -3789,6 +3795,10 @@ function installHtmlClasses(global) {
       if (iframeEl._navSeq !== seq) return;
       return Promise.resolve(applyLoadedIframeHtml(iframeEl, resolvedUrl, result.html, { charset: result.charset, mimeType: result.mimeType })).then(function () {
         if (iframeEl._navSeq !== seq) return;
+        if (result && result.referrerPolicy) {
+          if (iframeEl._contentWindow) iframeEl._contentWindow.__capsurf_referrer_policy = result.referrerPolicy;
+          if (iframeEl._contentDocument) iframeEl._contentDocument._referrerPolicy = result.referrerPolicy;
+        }
         fireIframeLoadEvent(iframeEl);
       });
     }).catch(function () {
@@ -3893,6 +3903,11 @@ function installHtmlClasses(global) {
         return iframeEl;
       },
       Function: FrameFunction,
+      fetch: function (resource, init) {
+        const f = (typeof global !== "undefined" && global.__capsurf_native_fetch) || (typeof fetch === "function" ? fetch : null);
+        if (typeof f === "function") return f.call(contentWindow, resource, init);
+        return Promise.reject(new TypeError("fetch is not available"));
+      },
       name: (function () {
         try {
           return String(iframeEl.getAttribute ? (iframeEl.getAttribute("name") || "") : "");

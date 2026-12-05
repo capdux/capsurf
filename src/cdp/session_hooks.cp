@@ -157,6 +157,73 @@ struct CtxSessionEntry {
 
 @tls let g_ctx_sessions: [32]CtxSessionEntry = [CtxSessionEntry{}; 32];
 
+struct WptStashEntry {
+    active: bool = false,
+    key_len: usize = 0,
+    val_len: usize = 0,
+    key: [64]u8 = [0; 64],
+    val: [64]u8 = [0; 64],
+}
+
+@tls let g_wpt_stash: [16]WptStashEntry = [WptStashEntry{}; 16];
+
+@c fn js_capsurf_wpt_stash_put(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    let k_len: usize = 0;
+    const k_ptr = JS_ToCStringLen2(ctx, &k_len, unsafe { argv[0] }, 0);
+    if (k_ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, k_ptr);
+    let v_len: usize = 0;
+    const v_ptr = JS_ToCStringLen2(ctx, &v_len, unsafe { argv[1] }, 0);
+    if (v_ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, v_ptr);
+    const k = unsafe { k_ptr.?[0..k_len] };
+    const v = unsafe { v_ptr.?[0..v_len] };
+    if (k.len == 0 || k.len > 64 || v.len > 64) return jsUndefined();
+    let free_idx: usize = g_wpt_stash.len;
+    let i: usize = 0;
+    while (i < g_wpt_stash.len) : (i += 1) {
+        if (g_wpt_stash[i].active) {
+            if (g_wpt_stash[i].key_len == k.len && std.mem.eql(u8, g_wpt_stash[i].key[0..k.len], k)) {
+                @memcpy(g_wpt_stash[i].val[0..v.len], v);
+                g_wpt_stash[i].val_len = v.len;
+                return jsUndefined();
+            }
+        } else if (free_idx == g_wpt_stash.len) {
+            free_idx = i;
+        }
+    }
+    const target = if (free_idx < g_wpt_stash.len) free_idx else 0;
+    g_wpt_stash[target].active = true;
+    g_wpt_stash[target].key_len = k.len;
+    g_wpt_stash[target].val_len = v.len;
+    @memcpy(g_wpt_stash[target].key[0..k.len], k);
+    @memcpy(g_wpt_stash[target].val[0..v.len], v);
+    return jsUndefined();
+}
+
+@c fn js_capsurf_wpt_stash_take(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNull();
+    let k_len: usize = 0;
+    const k_ptr = JS_ToCStringLen2(ctx, &k_len, unsafe { argv[0] }, 0);
+    if (k_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, k_ptr);
+    const k = unsafe { k_ptr.?[0..k_len] };
+    if (k.len == 0 || k.len > 64) return jsNull();
+    let i: usize = 0;
+    while (i < g_wpt_stash.len) : (i += 1) {
+        if (g_wpt_stash[i].active && g_wpt_stash[i].key_len == k.len && std.mem.eql(u8, g_wpt_stash[i].key[0..k.len], k)) {
+            const vl = g_wpt_stash[i].val_len;
+            const res = JS_NewStringLen(ctx, &g_wpt_stash[i].val[0], vl);
+            g_wpt_stash[i].active = false;
+            return res;
+        }
+    }
+    return jsNull();
+}
+
 pub fn registerCtxSession(ctx: *JSContext, session_ptr: *void) {
     let i: usize = 0;
     let free_idx: usize = g_ctx_sessions.len;
@@ -1532,6 +1599,8 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     const global_obj = JS_GetGlobalObject(raw_ctx);
     defer JS_FreeValue(raw_ctx, global_obj);
     defineMethod(raw_ctx, global_obj, "__capsurf_fixture_fetch", js_capsurf_fixture_fetch, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_wpt_stash_put", js_capsurf_wpt_stash_put, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_wpt_stash_take", js_capsurf_wpt_stash_take, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_wba_headers", js_capsurf_wba_headers, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_http_get", js_capsurf_http_get, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_http_request", js_capsurf_http_request, 5);
@@ -2586,6 +2655,26 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "        });\n" ++
     "      }\n" ++
     "    }\n" ++
+    "    if (absUrl.indexOf('/stash-put.py') !== -1 && typeof g.__capsurf_wpt_stash_put === 'function') {\n" ++
+    "      var spPath = absUrl.split('?')[0].split('#')[0];\n" ++
+    "      if (spPath.slice(-13) === '/stash-put.py') {\n" ++
+    "        var qIdx = absUrl.indexOf('?');\n" ++
+    "        var qStr = qIdx !== -1 ? absUrl.slice(qIdx + 1).split('#')[0] : '';\n" ++
+    "        var sk = '', sv = '';\n" ++
+    "        var qParts = qStr.split('&');\n" ++
+    "        for (var qi = 0; qi < qParts.length; qi++) {\n" ++
+    "          var eq = qParts[qi].indexOf('=');\n" ++
+    "          if (eq !== -1) {\n" ++
+    "            var qk = decodeURIComponent(qParts[qi].slice(0, eq));\n" ++
+    "            var qv = decodeURIComponent(qParts[qi].slice(eq + 1));\n" ++
+    "            if (qk === 'key') sk = qv;\n" ++
+    "            else if (qk === 'value') sv = qv;\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        if (sk) g.__capsurf_wpt_stash_put(sk, sv);\n" ++
+    "        return Promise.resolve({ ok: true, status: 200, statusText: 'OK', url: absUrl, redirected: false, type: 'basic', headers: { get: function() { return null; }, has: function() { return false; }, forEach: function() {} }, text: function() { return Promise.resolve(''); }, json: function() { return Promise.resolve(null); }, arrayBuffer: function() { return Promise.resolve(new ArrayBuffer(0)); } });\n" ++
+    "      }\n" ++
+    "    }\n" ++
     "    var isHttp = absUrl.indexOf('http://') === 0 || absUrl.indexOf('https://') === 0;\n" ++
     "    var rawResp = null;\n" ++
     "    if (isHttp && typeof g.__capsurf_http_request === 'function') {\n" ++
@@ -2756,6 +2845,8 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     defineMethod(w_ctx, wg, "__capsurf_worker_close", js_capsurf_worker_close, 1);
     defineMethod(w_ctx, wg, "__capsurf_worker_import_script", js_capsurf_worker_import_script, 1);
     defineMethod(w_ctx, wg, "__capsurf_fixture_fetch", js_capsurf_fixture_fetch, 2);
+    defineMethod(w_ctx, wg, "__capsurf_wpt_stash_put", js_capsurf_wpt_stash_put, 2);
+    defineMethod(w_ctx, wg, "__capsurf_wpt_stash_take", js_capsurf_wpt_stash_take, 1);
     defineMethod(w_ctx, wg, "__capsurf_wba_headers", js_capsurf_wba_headers, 1);
     defineMethod(w_ctx, wg, "__capsurf_http_get", js_capsurf_http_get, 1);
     defineMethod(w_ctx, wg, "__capsurf_http_request", js_capsurf_http_request, 5);

@@ -2494,11 +2494,11 @@ pub struct WptNativeRunner {
                             let repl: ([]const u8)? = null;
                             if (std.mem.eql(u8, key, "hosts[alt][]")) {
                                 repl = "not-web-platform.test";
-                            } else if (std.mem.eql(u8, key, "domains[www]") || std.mem.eql(u8, key, "domains[www1]")) {
+                            } else if (std.mem.eql(u8, key, "hosts[][www]") || std.mem.eql(u8, key, "hosts[][www1]") || std.mem.eql(u8, key, "domains[www]") || std.mem.eql(u8, key, "domains[www1]")) {
                                 repl = "www1.web-platform.test";
                             } else if (std.mem.eql(u8, key, "hosts[alt][www]") || std.mem.eql(u8, key, "hosts[alt][www1]")) {
                                 repl = "www1.not-web-platform.test";
-                            } else if (std.mem.eql(u8, key, "domains[www2]")) {
+                            } else if (std.mem.eql(u8, key, "hosts[][www2]") || std.mem.eql(u8, key, "domains[www2]")) {
                                 repl = "www2.web-platform.test";
                             } else if (std.mem.eql(u8, key, "hosts[alt][www2]")) {
                                 repl = "www2.not-web-platform.test";
@@ -3086,6 +3086,7 @@ pub struct WptNativeRunner {
 
         let pump_iter: u32 = 0;
         let total_slept_ms: u64 = 0;
+        let zero_pumps: u32 = 0;
         while (pump_iter < 2000) : (pump_iter += 1) {
             const pending_val = ctx.eval("typeof __capsurfHasPendingAsyncTests === 'function' ? __capsurfHasPendingAsyncTests() : false;");
             let has_pending = false;
@@ -3115,14 +3116,18 @@ pub struct WptNativeRunner {
                 ctx.freeValue(exc);
             }
             ctx.drainJobs();
-            if (rem_ms > 0 && rem_ms <= 3600 && total_slept_ms < 3600) {
+            if (rem_ms > 0 && rem_ms <= 4500 && total_slept_ms < 4500) {
+                zero_pumps = 0;
                 const step_ms: i32 = if (rem_ms > 50) @as(i32, 50) else rem_ms;
                 const sleep_ms = @as(u64, @intCast(step_ms));
                 * = usleep(@as(u32, @intCast(step_ms)) * 1000);
                 total_slept_ms += sleep_ms;
-            } else if (rem_ms == 0 && total_slept_ms < 1600) {
-                * = usleep(1000);
-                total_slept_ms += 1;
+            } else if (rem_ms == 0 && total_slept_ms < 4500 && zero_pumps < 512) {
+                zero_pumps += 1;
+                if ((zero_pumps % 16) == 0) {
+                    * = usleep(1000);
+                    total_slept_ms += 1;
+                }
             } else {
                 break;
             }
