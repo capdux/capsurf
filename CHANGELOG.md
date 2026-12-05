@@ -6108,3 +6108,7 @@
 ## [Phase 1260] fetch/api/redirect 5/15 (+5/+194) + cors 6/22 (+2/+13) + response 25/28 + request 18/25 + basic 16/31
 - `src/js/shim/{streams,file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ReadableStream` `type: "bytes"` + `BYOBReader`、`fetch()` 重定向状态机 + `redirect.py`/`preflight.py`/`trickle.py`/`stashed-chunk.py`/`stash-*.py`、URL 孤立代理对转义。
 - `test/stats.md`: 更新 `fetch/api/redirect/` (**5/15, 266/373**)、`cors/` (**6/22, 190/379**)、`response/` (**25/28, 213/234**)、`request/` (**18/25, 330/432**)、`basic/` (**16/31, 333/393**)。
+
+## [Phase 1261] fetch/api/request 22/25 (+4/+72) + cors 8/22 (+2/+97) + redirect 7/15 (+2/+48)
+- `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `recordPageHeaderNames` 数组分支顺序、补 `cache.py` 与 `wptHttpCache`、重定向 `taintedOrigin`/`POST->GET`/凭证/`Referrer-Policy`/`manual` URL、Cookie 附加与 `Authorization` 预检。
+- `test/stats.md`: 更新 `fetch/api/request/` (**22/25, 402/432**)、`cors/` (**8/22, 287/379**)、`redirect/` (**7/15, 314/373**)，登记 `svg/coordinate-systems/`、`uievents/click/`、`uievents/textInput/` 摸底。

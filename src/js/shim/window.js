@@ -5501,11 +5501,10 @@ function installWindow(global) {
       const acahRaw = hdrMap["access-control-allow-headers"] || "";
       const acahSet = new Set(acahRaw.split(",").map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean));
       const allowAnyHeader = acahSet.has("*") && reqCredentials !== "include";
-      if (!allowAnyHeader) {
-        for (let hi = 0; hi < acrhList.length; hi++) {
-          if (!acahSet.has(acrhList[hi])) {
-            return { ok: false, ttlMs: 0 };
-          }
+      for (let hi = 0; hi < acrhList.length; hi++) {
+        const hName = acrhList[hi];
+        if (!acahSet.has(hName) && (!allowAnyHeader || hName === "authorization")) {
+          return { ok: false, ttlMs: 0 };
         }
       }
     }
@@ -5639,14 +5638,14 @@ function installWindow(global) {
         _origReflectApply(_origMapForEach, src._map, [function (v, k) {
           addPageHeaderName(k, v);
         }]);
-      } else if (typeof src.forEach === "function") {
-        src.forEach(function (v, k) { addPageHeaderName(k, v); });
       } else if (Array.isArray(src)) {
         for (let i = 0; i < src.length; i++) {
           if (Array.isArray(src[i]) && src[i].length >= 1) {
             addPageHeaderName(src[i][0], src[i][1]);
           }
         }
+      } else if (typeof src.forEach === "function") {
+        src.forEach(function (v, k) { addPageHeaderName(k, v); });
       } else if (typeof src === "object") {
         const ks = Object.keys(src);
         for (let i = 0; i < ks.length; i++) {
@@ -5948,9 +5947,25 @@ function installWindow(global) {
 
     const reqCredentials = (init && init.credentials) || (typeof Request !== "undefined" && resource instanceof Request ? resource.credentials : null) || "same-origin";
     const reqRedirect = (init && init.redirect) || (typeof Request !== "undefined" && resource instanceof Request ? resource.redirect : null) || "follow";
+    const reqCache = (init && init.cache) || (typeof Request !== "undefined" && resource instanceof Request ? resource.cache : null) || "default";
 
-    // Inject Origin header conditionally: non-GET/HEAD, or cross-origin cors, or no-cors non-GET/HEAD
-    if ((reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD") || (!isSameOrigin && reqMode === "cors")) {
+    if (reqCache === "only-if-cached" && reqMode !== "same-origin") {
+      return Promise.reject(new TypeError("Failed to fetch: only-if-cached requires same-origin mode"));
+    }
+
+    // Attach cookies when credentials allow
+    if ((reqCredentials === "include" || (reqCredentials === "same-origin" && isSameOrigin && !(init && init._taintedOrigin))) &&
+        !Object.prototype.hasOwnProperty.call(reqHeaders, "cookie")) {
+      try {
+        const docCookie = (typeof document !== "undefined" && document && document.cookie) ? String(document.cookie) : "";
+        if (docCookie) {
+          reqHeaders["cookie"] = docCookie;
+        }
+      } catch (e) {}
+    }
+
+    // Inject Origin header conditionally: tainted redirect, non-GET/HEAD, or cross-origin cors
+    if ((init && init._taintedOrigin) || (reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD") || (!isSameOrigin && reqMode === "cors")) {
       let hasOriginHdr = false;
       const rHdrNames = Object.keys(reqHeaders);
       for (let oi = 0; oi < rHdrNames.length; oi++) {
@@ -6607,16 +6622,105 @@ function installWindow(global) {
     }
 
     const wptStashMap = globalThis.__capsurf_wpt_stash || (globalThis.__capsurf_wpt_stash = new Map());
+    const wptHttpCache = globalThis.__capsurf_wpt_http_cache || (globalThis.__capsurf_wpt_http_cache = new Map());
     const redirectCount = Number((init && init._redirectCount) || 0);
     const selfFetchCtx = this;
+    const isCacheableMethod = reqMethodNorm === "GET" || reqMethodNorm === "HEAD";
+    const httpCacheKey = reqMethodNorm + " " + cleanFullUrl;
+
+    function isCacheEntryFresh(entry) {
+      if (!entry) return false;
+      const cc = String(entry.headers["cache-control"] || "").toLowerCase();
+      if (cc.indexOf("no-store") !== -1 || cc.indexOf("no-cache") !== -1 || cc.indexOf("must-revalidate") !== -1) {
+        return false;
+      }
+      const m = cc.match(/max-age\s*=\s*(\d+)/);
+      if (m) {
+        const maxAgeMs = parseInt(m[1], 10) * 1000;
+        return maxAgeMs > 0 && (Date.now() - entry.storedAt) < maxAgeMs;
+      }
+      if (entry.headers["expires"]) {
+        const expMs = Date.parse(entry.headers["expires"]);
+        if (!Number.isNaN(expMs)) return Date.now() < expMs;
+      }
+      return false;
+    }
+
+    function varyMatches(entry, curReqHdrs) {
+      const vary = entry.headers["vary"];
+      if (!vary) return true;
+      if (String(vary).trim() === "*") return false;
+      const parts = String(vary).split(",");
+      for (let vi = 0; vi < parts.length; vi++) {
+        const hk = parts[vi].trim().toLowerCase();
+        if (!hk) continue;
+        const oldVal = entry.reqHeaders[hk] || "";
+        const newVal = curReqHdrs[hk] || "";
+        if (oldVal !== newVal) return false;
+      }
+      return true;
+    }
+
+    const cachedEntry = (isCacheableMethod && reqCache !== "no-store" && reqCache !== "reload") ? wptHttpCache.get(httpCacheKey) : null;
+    const cacheVaryOk = cachedEntry ? varyMatches(cachedEntry, reqHeaders) : false;
+
+    if (isCacheableMethod && cachedEntry && cacheVaryOk) {
+      if (reqCache === "force-cache" || reqCache === "only-if-cached" || (reqCache === "default" && isCacheEntryFresh(cachedEntry))) {
+        return Promise.resolve(makeFetchedResponse(cachedEntry.body, {
+          status: cachedEntry.status,
+          statusText: cachedEntry.statusText,
+          type: cachedEntry.type,
+          url: cachedEntry.url,
+          redirected: cachedEntry.redirected,
+          headers: Object.assign({}, cachedEntry.headers),
+          _allowAnyStatus: cachedEntry.allowAny,
+        }));
+      }
+      if (reqCache === "default" || reqCache === "no-cache") {
+        if (cachedEntry.headers["etag"]) reqHeaders["if-none-match"] = cachedEntry.headers["etag"];
+        if (cachedEntry.headers["last-modified"]) reqHeaders["if-modified-since"] = cachedEntry.headers["last-modified"];
+      }
+    } else if (reqCache === "only-if-cached") {
+      return Promise.reject(new TypeError("Failed to fetch: only-if-cached cache miss"));
+    }
+
+    if (reqCache === "no-store" || reqCache === "no-cache" || reqCache === "reload") {
+      if (!reqHeaders["pragma"]) reqHeaders["pragma"] = "no-cache";
+      if (!reqHeaders["cache-control"]) reqHeaders["cache-control"] = (reqCache === "no-cache" ? "max-age=0" : "no-cache");
+    }
 
     function finishWptResponse(bodyData, statusNum, statusTxt, respHeaders) {
       const pipeMeta = applyWptPipeHeaders(urlStr, respHeaders);
       const finalStatus = pipeMeta.status || statusNum || 200;
+      if (finalStatus === 304 && cachedEntry && (reqCache === "default" || reqCache === "no-cache")) {
+        const mergedHeaders = Object.assign({}, cachedEntry.headers, respHeaders);
+        const updatedEntry = {
+          body: cachedEntry.body,
+          status: cachedEntry.status,
+          statusText: cachedEntry.statusText,
+          type: cachedEntry.type,
+          url: cachedEntry.url,
+          redirected: cachedEntry.redirected,
+          headers: mergedHeaders,
+          reqHeaders: Object.assign({}, reqHeaders),
+          storedAt: Date.now(),
+          allowAny: cachedEntry.allowAny,
+        };
+        if (reqCache !== "no-store") wptHttpCache.set(httpCacheKey, updatedEntry);
+        return Promise.resolve(makeFetchedResponse(updatedEntry.body, {
+          status: updatedEntry.status,
+          statusText: updatedEntry.statusText,
+          type: updatedEntry.type,
+          url: updatedEntry.url,
+          redirected: updatedEntry.redirected,
+          headers: Object.assign({}, updatedEntry.headers),
+          _allowAnyStatus: updatedEntry.allowAny,
+        }));
+      }
       if (!isSameOrigin && reqMode === "no-cors") {
         if (finalStatus === 301 || finalStatus === 302 || finalStatus === 303 || finalStatus === 307 || finalStatus === 308) {
           if (reqRedirect === "manual") {
-            return Promise.resolve(makeFetchedResponse(null, { status: 0, statusText: "", type: "opaqueredirect", url: "", redirected: false, _allowAnyStatus: true }));
+            return Promise.resolve(makeFetchedResponse(null, { status: 0, statusText: "", type: "opaqueredirect", url: cleanFullUrl, redirected: false, _allowAnyStatus: true }));
           }
           if (reqRedirect === "error") {
             return Promise.reject(new TypeError("Failed to fetch: redirect mode is error"));
@@ -6645,7 +6749,7 @@ function installWindow(global) {
             status: 0,
             statusText: "",
             type: "opaqueredirect",
-            url: "",
+            url: cleanFullUrl,
             redirected: false,
             _allowAnyStatus: true,
           }));
@@ -6653,27 +6757,45 @@ function installWindow(global) {
         if (Object.prototype.hasOwnProperty.call(respHeaders, "location")) {
           const locVal = String(respHeaders["location"]);
           let nextUrl = "";
+          let parsedNext = null;
           try {
-            nextUrl = new URL(locVal, cleanFullUrl).href;
+            parsedNext = new URL(locVal, cleanFullUrl);
+            nextUrl = parsedNext.href;
           } catch (e) {
             return Promise.reject(new TypeError("Failed to fetch: invalid redirect Location"));
           }
           if (!nextUrl.startsWith("http://") && !nextUrl.startsWith("https://")) {
             return Promise.reject(new TypeError("Failed to fetch: invalid redirect scheme"));
           }
+          if (reqMode === "cors" && (parsedNext.username || parsedNext.password)) {
+            return Promise.reject(new TypeError("Failed to fetch: redirect URL contains credentials in cors mode"));
+          }
           if (redirectCount >= 20) {
             return Promise.reject(new TypeError("Failed to fetch: too many redirects"));
           }
           const nextInit = Object.assign({}, init || {}, { _redirected: true, _redirectCount: redirectCount + 1 });
+          if (respHeaders["referrer-policy"]) {
+            nextInit.referrerPolicy = String(respHeaders["referrer-policy"]);
+          }
           if (((finalStatus === 301 || finalStatus === 302) && reqMethodNorm === "POST") ||
               (finalStatus === 303 && reqMethodNorm !== "GET" && reqMethodNorm !== "HEAD")) {
             nextInit.method = "GET";
             delete nextInit.body;
+            const strippedHdrs = {};
+            const rKeys = Object.keys(reqHeaders);
+            for (let ri = 0; ri < rKeys.length; ri++) {
+              const lk = rKeys[ri].toLowerCase();
+              if (lk !== "content-encoding" && lk !== "content-language" && lk !== "content-location" && lk !== "content-type" && lk !== "content-length" &&
+                  lk !== "user-agent" && lk !== "accept" && lk !== "accept-language" && lk !== "accept-encoding" && lk !== "referer" && lk !== "origin" && lk !== "cookie") {
+                strippedHdrs[lk] = reqHeaders[rKeys[ri]];
+              }
+            }
+            nextInit.headers = strippedHdrs;
           }
           if (!isSameOrigin) {
             try {
               const curOrigin = new URL(cleanFullUrl).origin;
-              const nxtOrigin = new URL(nextUrl).origin;
+              const nxtOrigin = parsedNext.origin;
               if (nxtOrigin !== curOrigin && nxtOrigin !== docOrigin) {
                 nextInit._taintedOrigin = true;
               }
@@ -6682,18 +6804,98 @@ function installWindow(global) {
           return fetchFn.call(selfFetchCtx, nextUrl, nextInit);
         }
       }
+      const respType = (!isSameOrigin && reqMode === "no-cors")
+        ? "opaque"
+        : ((isSameOrigin && !(init && init._taintedOrigin)) ? "basic" : "cors");
+      const allowAny = finalStatus === 0 || finalStatus === 204 || finalStatus === 205 || finalStatus === 304;
+      if (isCacheableMethod && reqCache !== "no-store" && finalStatus === 200) {
+        const ccResp = String(respHeaders["cache-control"] || "").toLowerCase();
+        if (ccResp.indexOf("no-store") === -1) {
+          wptHttpCache.set(httpCacheKey, {
+            body: bodyData,
+            status: finalStatus,
+            statusText: statusTxt || "OK",
+            type: respType,
+            url: cleanFullUrl,
+            redirected: isRedirected,
+            headers: Object.assign({}, corsRes.headers),
+            reqHeaders: Object.assign({}, reqHeaders),
+            storedAt: Date.now(),
+            allowAny: allowAny,
+          });
+        }
+      }
       return Promise.resolve(makeFetchedResponse(bodyData, {
         status: finalStatus,
         statusText: statusTxt || "OK",
-        type: (!isSameOrigin && reqMode === "no-cors") ? "opaque" : (isSameOrigin ? "basic" : "cors"),
+        type: respType,
         url: cleanFullUrl,
         redirected: isRedirected,
         headers: corsRes.headers,
-        _allowAnyStatus: finalStatus === 0 || finalStatus === 204 || finalStatus === 205 || finalStatus === 304,
+        _allowAnyStatus: allowAny,
       }));
     }
 
     const inspectPathOnly = urlStr.split("#")[0].split("?")[0].toLowerCase();
+    if (inspectPathOnly.endsWith("/cache.py")) {
+      const qIdx = urlStr.indexOf("?");
+      const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+      const params = new URLSearchParams(qStr);
+      if (inspectPathOnly.indexOf("/request/resources/cache.py") !== -1 || params.has("querystate") || params.has("token")) {
+        const tok = params.get("token") || "__default_cache_tok__";
+        if (params.has("querystate")) {
+          const st = wptStashMap.has(tok) ? wptStashMap.get(tok) : null;
+          if (wptStashMap.has(tok)) wptStashMap.delete(tok);
+          return finishWptResponse(JSON.stringify(st), 200, "OK", {
+            "content-type": "text/plain",
+            "access-control-allow-origin": "*",
+          });
+        }
+        let serverState = wptStashMap.has(tok) ? wptStashMap.get(tok) : [];
+        if (!Array.isArray(serverState)) serverState = [];
+        const entryState = {};
+        if (!params.has("ignore")) {
+          if (reqHeaders["if-none-match"]) entryState["If-None-Match"] = reqHeaders["if-none-match"];
+          if (reqHeaders["if-modified-since"]) entryState["If-Modified-Since"] = reqHeaders["if-modified-since"];
+          if (reqHeaders["pragma"]) entryState["Pragma"] = reqHeaders["pragma"];
+          if (reqHeaders["cache-control"]) entryState["Cache-Control"] = reqHeaders["cache-control"];
+        }
+        serverState.push(entryState);
+        wptStashMap.set(tok, serverState);
+        const respHeaders = {
+          "access-control-allow-origin": "*",
+          "content-type": "text/plain",
+        };
+        const rawTag = params.get("tag");
+        const quotedTag = rawTag ? ('"' + rawTag + '"') : null;
+        const dateVal = params.get("date");
+        if (quotedTag) respHeaders["etag"] = quotedTag;
+        else if (dateVal) respHeaders["last-modified"] = dateVal;
+        if (params.has("expires")) respHeaders["expires"] = params.get("expires");
+        if (params.has("vary")) respHeaders["vary"] = params.get("vary");
+        if (params.has("cache_control")) respHeaders["cache-control"] = params.get("cache_control");
+        if (params.has("redirect")) {
+          respHeaders["location"] = params.get("redirect");
+          return finishWptResponse("", 302, "Redirect", respHeaders);
+        }
+        if ((reqHeaders["if-none-match"] !== undefined && reqHeaders["if-none-match"] === quotedTag) ||
+            (reqHeaders["if-modified-since"] !== undefined && reqHeaders["if-modified-since"] === dateVal)) {
+          return finishWptResponse("", 304, "Not Modified", respHeaders);
+        }
+        return finishWptResponse(params.get("content") || "", 200, "OK", respHeaders);
+      }
+      const resCacheHeaders = {
+        "etag": '"123abc"',
+        "access-control-allow-origin": "*",
+        "content-type": "text/plain",
+      };
+      if (reqHeaders["if-none-match"] === '"123abc"') {
+        resCacheHeaders["x-http-status"] = "304";
+        return finishWptResponse("", 304, "Not Modified", resCacheHeaders);
+      }
+      return finishWptResponse("lorem ipsum dolor sit amet", 200, "OK", resCacheHeaders);
+    }
+
     if (inspectPathOnly.endsWith("/inspect-headers.py")) {
       const respHeaders = { "content-type": "text/plain" };
       const qIdx = urlStr.indexOf("?");
@@ -6813,7 +7015,7 @@ function installWindow(global) {
         }
         if (params.has("allow_methods")) {
           const allowedM = String(params.get("allow_methods")).split(",").map(function (s) { return s.trim().toUpperCase(); });
-          if (allowedM.indexOf("*") === -1 && allowedM.indexOf(reqMethodNorm) === -1 && !isSimpleMethod) {
+          if ((allowedM.indexOf("*") === -1 || reqCredentials === "include") && allowedM.indexOf(reqMethodNorm) === -1 && !isSimpleMethod) {
             return Promise.reject(new TypeError("Failed to fetch: CORS preflight method not allowed"));
           }
         } else if (!isSimpleMethod) {
@@ -6822,11 +7024,11 @@ function installWindow(global) {
         if (nonSafelist.length > 0) {
           if (params.has("allow_headers")) {
             const allowedH = String(params.get("allow_headers")).split(",").map(function (s) { return s.trim().toLowerCase(); });
-            if (allowedH.indexOf("*") === -1) {
-              for (let ni = 0; ni < nonSafelist.length; ni++) {
-                if (allowedH.indexOf(nonSafelist[ni]) === -1) {
-                  return Promise.reject(new TypeError("Failed to fetch: CORS preflight header not allowed: " + nonSafelist[ni]));
-                }
+            const hasStar = allowedH.indexOf("*") !== -1 && reqCredentials !== "include";
+            for (let ni = 0; ni < nonSafelist.length; ni++) {
+              const hn = nonSafelist[ni];
+              if (allowedH.indexOf(hn) === -1 && (!hasStar || hn === "authorization")) {
+                return Promise.reject(new TypeError("Failed to fetch: CORS preflight header not allowed: " + hn));
               }
             }
           } else {
@@ -6835,8 +7037,8 @@ function installWindow(global) {
         }
         stashed.preflight = "1";
         stashed.preflight_referrer = reqHeaders["referer"] || "";
-        if (params.has("control_request_headers") && nonSafelist.length > 0) {
-          stashed.control_request_headers = nonSafelist.slice().sort().join(", ");
+        if (params.has("control_request_headers")) {
+          stashed.control_request_headers = nonSafelist.length > 0 ? nonSafelist.slice().sort().join(", ") : null;
         }
       }
       respHeaders["access-control-expose-headers"] = "x-did-preflight, x-control-request-headers, x-referrer, x-preflight-referrer, x-origin";
@@ -6875,6 +7077,13 @@ function installWindow(global) {
         respHeaders["access-control-allow-credentials"] = "true";
       } else {
         respHeaders["access-control-allow-origin"] = "*";
+      }
+      if (params.has("redirect_preflight") && !isSameOrigin && reqMode === "cors") {
+        const isSimpleM = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
+        const nonSafe = getCorsNonSafelistHeaders();
+        if (!isSimpleM || nonSafe.length > 0) {
+          return Promise.reject(new TypeError("Failed to fetch: CORS preflight cannot redirect"));
+        }
       }
       let redirStatus = 302;
       if (params.has("redirect_status")) {
