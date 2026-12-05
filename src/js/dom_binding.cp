@@ -2801,7 +2801,11 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
     ensureLayoutUpToDate(el.dom_ctx);
     if (lt := el.dom_ctx.layout) {
         if (node.hasTag("html") || node.hasTag("body")) {
-            const vw: f32 = if (lt.viewport_width > 0.0) lt.viewport_width else 1280.0;
+            let vw: f32 = if (lt.viewport_width > 0.0) lt.viewport_width else 1280.0;
+            if (node.hasTag("html") && nid_u < lt.boxes.items.len) {
+                const r_w = lt.boxes.items[nid_u].rect.width;
+                if (r_w > 0.0 && r_w < vw) vw = r_w;
+            }
             return jsFloat(@floatCast(@round(vw)));
         }
         if (!el.dom_ctx.doc.isConnectedNode(el.node_id) || el.dom_ctx.doc.isNodeDisplayNone(el.node_id)) return jsFloat(0.0);
@@ -2829,7 +2833,13 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
     ensureLayoutUpToDate(el.dom_ctx);
     if (lt := el.dom_ctx.layout) {
         if (node.hasTag("html") || node.hasTag("body")) {
-            const vh: f32 = if (lt.viewport_height > 0.0) lt.viewport_height else 720.0;
+            let vh: f32 = if (lt.viewport_height > 0.0) lt.viewport_height else 720.0;
+            if (node.hasTag("html") && nid_u < lt.boxes.items.len) {
+                const box = &lt.boxes.items[nid_u];
+                if (box.client_height > 0.0 && box.rect.height >= vh - 20.0 && box.client_height < vh) {
+                    vh = box.client_height;
+                }
+            }
             return jsFloat(@floatCast(@round(vh)));
         }
         if (!el.dom_ctx.doc.isConnectedNode(el.node_id) || el.dom_ctx.doc.isNodeDisplayNone(el.node_id)) return jsFloat(0.0);

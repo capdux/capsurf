@@ -3129,15 +3129,27 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
                         cbox.content_box.width = @max(0.0, cbox.content_box.width - sb_w);
                     }
                 }
-            } else if (!is_root_box && sb_w > 0.0 && pb_w > sb_w) {
+            } else if (!is_root_box && (sb_w > 0.0 || sb_h > 0.0)) {
                 let bi: usize = si + 1;
                 while (bi < total) : (bi += 1) {
                     const cbox = &layout_tree.boxes.items[bi];
-                    if (cbox.parent == box_id && cbox.border_box.width >= pb_w - 0.5 && cbox.border_box.width <= pb_w + 0.5) {
-                        cbox.border_box.width = @max(0.0, cbox.border_box.width - sb_w);
-                        cbox.padding_box.width = @max(0.0, cbox.padding_box.width - sb_w);
-                        cbox.content_box.width = @max(0.0, cbox.content_box.width - sb_w);
-                        * = layout_tree.refreshScrollMetrics(@intCast(bi));
+                    if (cbox.parent == box_id) {
+                        let shrunk = false;
+                        if (sb_w > 0.0 && pb_w > sb_w && cbox.border_box.width >= pb_w - 0.5 && cbox.border_box.width <= pb_w + 0.5) {
+                            cbox.border_box.width = @max(0.0, cbox.border_box.width - sb_w);
+                            cbox.padding_box.width = @max(0.0, cbox.padding_box.width - sb_w);
+                            cbox.content_box.width = @max(0.0, cbox.content_box.width - sb_w);
+                            shrunk = true;
+                        }
+                        if (sb_h > 0.0 && pb_h > sb_h && cbox.border_box.height >= pb_h - 0.5 && cbox.border_box.height <= pb_h + 0.5) {
+                            cbox.border_box.height = @max(0.0, cbox.border_box.height - sb_h);
+                            cbox.padding_box.height = @max(0.0, cbox.padding_box.height - sb_h);
+                            cbox.content_box.height = @max(0.0, cbox.content_box.height - sb_h);
+                            shrunk = true;
+                        }
+                        if (shrunk) {
+                            * = layout_tree.refreshScrollMetrics(@intCast(bi));
+                        }
                     }
                 }
             }

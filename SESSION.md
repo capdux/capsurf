@@ -9792,3 +9792,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1290]** **#176 `/css/CSS2/normal-flow/` 16/16 全绿 (26/26)** + **`/css/css-text/tab-size/` 1/2 (11/12)**：
   - `src/css/cascade.cp` + `src/layout/{moli_adapter,style_bridge,taffy_driver,inline_ifc,inline_text}.cp` + `src/eval/wpt_native_runner.cp` + `src/js/shim/window.js` + `src/js/runtime{,_source.cp}`：`MoliNodeGridProps.is_flow_root` 在 `taffy_driver` 中建立 BFC（通过 `block-in-inline-hittest-float-002.html`）、`ComputedStyle` 新增 `tab_size`/`tab_size_is_length` 并贯通 `ParleyTextStyle`/`inline_text`/`inline_ifc`、`wpt_native_runner` `assert_array_approx_equals` 支持标量、`window.js` `Ahem` `ex` 采用 `0.8` 系数通过 `tab-size-computed-value-001.html`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1291]** **`/css/css-ui/` 44/47 (754/772)** + **`/css/css-scrollbars/` 视口 7 项全通 (`MOLI=1` 41/57 -> 45/57)**：
+  - `src/js/dom_binding.cp` + `src/layout/taffy_driver.cp` + `src/js/runtime{,_source.cp}`：`js_element_get_client_width`/`height` 读取 `html` 布局盒缩减后视口尺寸（7 项视口测试全通）、`taffy_driver` 补齐 `sb_h > 0` 水平滚动条子盒高度收缩；确认 `css/css-ui/` 仅余 3 项 WPT 上游拼写/旧测试（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。

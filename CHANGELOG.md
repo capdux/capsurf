@@ -6228,3 +6228,7 @@
 ## [Phase 1290] #176 css/CSS2/normal-flow 16/16 (26/26) + css-text/tab-size 1/2 (11/12)
 - `src/css/cascade.cp`, `src/layout/{moli_adapter,style_bridge,taffy_driver,inline_ifc,inline_text}.cp`, `src/eval/wpt_native_runner.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `display: flow-root` BFC 修复 `float-002`、`tab-size` 全链路属性与制表位步进、`assert_array_approx_equals` 标量兼容、`Ahem` `ex=0.8em`。
 - `test/stats.md`: 晋升 `/css/CSS2/normal-flow/` (#176) 至 §0.1。
+
+## [Phase 1291] css-ui 44/47 (754/772) + css-scrollbars MOLI 45/57
+- `src/js/dom_binding.cp`, `src/layout/taffy_driver.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `html` 视口 `clientWidth`/`clientHeight` 反映根滚动条缩减、`sb_h` 水平滚动条子盒高度收缩。
+- `test/stats.md`: 更新 `/css/css-ui/` (**44/47, 754/772**) 与 `/css/css-scrollbars/`。
