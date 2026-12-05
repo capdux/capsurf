@@ -14,7 +14,11 @@ function isFormListed(el) {
 
 function collectFormControls(form) {
   const controls = [];
-  const seen = new Set();
+  const formId = (typeof form.getAttribute === "function" ? form.getAttribute("id") : null);
+  let root = form;
+  if (formId) {
+    while (root.parentNode) root = root.parentNode;
+  }
 
   function walk(node) {
     if (!node) return;
@@ -24,7 +28,6 @@ function collectFormControls(form) {
         if (isFormListed(child)) {
           if (typeof findAssociatedForm === "function" && findAssociatedForm(child) === form) {
             controls.push(child);
-            seen.add(child);
           }
         }
         walk(child);
@@ -32,52 +35,7 @@ function collectFormControls(form) {
       child = child.nextSibling;
     }
   }
-  walk(form);
-
-  const formId = (typeof form.getAttribute === "function" ? form.getAttribute("id") : null);
-  if (formId) {
-    const doc = form.ownerDocument || (typeof document !== "undefined" ? document : null);
-    let foundExternals = false;
-    if (doc && typeof doc.querySelectorAll === "function") {
-      try {
-        const externals = doc.querySelectorAll('[form="' + formId + '"]');
-        for (let i = 0; i < externals.length; i++) {
-          const ext = externals[i];
-          if (!seen.has(ext) && isFormListed(ext)) {
-            const owner = typeof findAssociatedForm === "function" ? findAssociatedForm(ext) : null;
-            if (owner === form) {
-              controls.push(ext);
-              seen.add(ext);
-              foundExternals = true;
-            }
-          }
-        }
-      } catch (e) {}
-    }
-    if (!foundExternals) {
-      let root = form;
-      while (root.parentNode) root = root.parentNode;
-      function walkExt(n) {
-        if (!n) return;
-        if (n.nodeType === 1 && !seen.has(n) && isFormListed(n)) {
-          const fAttr = typeof n.getAttribute === "function" ? n.getAttribute("form") : null;
-          if (fAttr === formId) {
-            const owner = typeof findAssociatedForm === "function" ? findAssociatedForm(n) : null;
-            if (owner === form) {
-              controls.push(n);
-              seen.add(n);
-            }
-          }
-        }
-        let c = n.firstChild;
-        while (c) {
-          walkExt(c);
-          c = c.nextSibling;
-        }
-      }
-      walkExt(root);
-    }
-  }
+  walk(root);
 
   return controls;
 }

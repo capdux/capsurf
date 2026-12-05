@@ -5900,3 +5900,7 @@
 ## [Phase 1208] tabular-data 10/11 (+2/+2) + grouping-content 20/27 + canvas/rects (#88) 100%
 - `src/js/shim/{index,parser,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `HTMLDListElement`、`createElementNS` 前缀重升级、`rows`/`cells` 动态集合与 `deleteCell`。
 - `test/stats.md`: 新增 `/html/canvas/element/drawing-rectangles-to-the-canvas/` (**32/32, #88**) 至 §0.1 全绿，更新 `tabular-data/` (**10/11, 37/38**)、`grouping-content/` (**20/27, 53/60**)，登记 `the-form-element/` (**14/15**)、`CSS2/bidi-text/` (**6/48**)。
+
+## [Phase 1209] the-form-element (#89) 100% + 3 池摸底
+- `src/js/shim/{element/forms/form,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `collectFormControls` 文档树序遍历与 `reportError` 防 getter 触发。
+- `test/stats.md`: 晋级 `/html/semantics/forms/the-form-element/` (**15/15, 20/20, #89**) 至 §0.1 全绿，登记 `html/browsers/` (**23/35**)、`CSS2/abspos/` (**8/10**)、`html/webappapis/timers/` (**6/10**)。

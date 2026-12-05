@@ -97,6 +97,7 @@
 | `/css/CSS2/floats/` | **13/13 (15/15)** | Phase 1204 |
 | `/html/dom/render-blocking/` | **13/13 (17/17)** | Phase 1207 |
 | `/html/canvas/element/drawing-rectangles-to-the-canvas/` | **32/32 (0/0)** | Phase 1208 |
+| `/html/semantics/forms/the-form-element/` | **15/15 (20/20)** | Phase 1209 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -219,8 +220,10 @@
 | `/html/webappapis/scripting/` (21 全量) | **11/21 (36/50, 52.4%)** | Phase 1207 修复 `iframe` `dispatchEvent` `onerror` 顺序、`MessageEvent` `ports` 序列校验与 `reportError`（+1/+3）；余 `Atomics.waitAsync` 等 |
 | `/html/semantics/tabular-data/` (11 全量) | **10/11 (37/38, 90.9%)** | Phase 1208 修复 `createElementNS` 带前缀 HTML 升级与 `rows`/`cells` 动态集合（`table-insertRow`/`insertCell` 通过）；余 `insertRow-method-03` |
 | `/html/semantics/grouping-content/` (27 全量) | **20/27 (53/60, 74.1%)** | Phase 1208 补齐 `HTMLDListElement`（`grouping-dl` 通过）；余 `<li>`/`<pre>` reftest |
-| `/html/semantics/forms/the-form-element/` (15 全量) | **14/15 (19/20, 93.3%)** | Phase 1208 摸底；仅余 `form-elements-filter.html` |
 | `/css/CSS2/bidi-text/` (48 全量) | **6/48 (6/48, 12.5%)** | Phase 1208 摸底；`bidi-box-model-*.xht` reftest |
+| `/html/browsers/` (35 全量) | **23/35 (28/53, 65.7%)** | Phase 1209 摸底；`window[i]`/`frameElement`/跨域 `SecurityError` 与 `popstate` `isTrusted` |
+| `/css/CSS2/abspos/` (10 全量) | **8/10 (8/10, 80.0%)** | Phase 1209 摸底；`static-inside-float-inside-inline` 与 `static-inside-table-cell` reftest |
+| `/html/webappapis/timers/` (10 全量) | **6/10 (5/10, 60.0%)** | Phase 1209 摸底；定时器嵌套/清除异步回调超时 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

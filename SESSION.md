@@ -9498,3 +9498,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1208]** `/html/semantics/tabular-data/` **10/11 (+2/+2 至 37/38)** + `/html/semantics/grouping-content/` **20/27 (+1/+1 至 53/60)** + 3 个新池摸底（含第 88 个全绿目录）：
   - `src/js/shim/{index,parser,element/html-classes}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`HTMLDListElement` 注册与升级、`createElementNS` 带前缀 HTML 重升级、`HTMLTableSectionElement.rows` / `HTMLTableRowElement.cells` 动态集合与 `deleteCell(-1)` 空表保护（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`baebf7a1`）：`/html/canvas/element/drawing-rectangles-to-the-canvas/`（32 全量）**32/32 (100%, 第 88 个全绿目录)**、`/html/semantics/forms/the-form-element/`（15 全量）**14/15 (19/20)**、`/css/CSS2/bidi-text/`（48 全量）**6/48 (6/48)**。
+
+- **[2026-12-05 Phase 1209]** `/html/semantics/forms/the-form-element/` **15/15 (20/20, 100%, 第 89 个全绿目录)** + 3 个新池摸底：
+  - `src/js/shim/{element/forms/form,events/dispatch}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`collectFormControls` 按文档树序遍历外部 `form=` 关联控件（`form-elements-filter.html` 通过）及 `reportError` 调用栈与防 getter 触发改进（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`3dadf929`）：`/html/browsers/`（35 全量）**23/35 (28/53)**、`/css/CSS2/abspos/`（10 全量）**8/10 (8/10)**、`/html/webappapis/timers/`（10 全量）**6/10 (5/10)**。

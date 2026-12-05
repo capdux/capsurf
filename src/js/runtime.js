@@ -3508,12 +3508,40 @@
     try {
       const target = (typeof window !== "undefined" && window) ? window : globalThis;
       if (target && typeof target.dispatchEvent === "function" && typeof ErrorEvent === "function") {
-        const msg = (err && typeof err === "object" && err.message !== undefined) ? String(err.message) : String(err);
+        let msg = "";
+        if (err === null || (typeof err !== "object" && typeof err !== "function")) {
+          msg = "Uncaught " + String(err);
+        } else if (err instanceof Error) {
+          const d = Object.getOwnPropertyDescriptor(err, "message");
+          msg = (d && "value" in d) ? String(d.value) : "Error";
+        } else {
+          msg = "Uncaught " + Object.prototype.toString.call(err);
+        }
+        let filename = "";
+        let lineno = 0;
+        let colno = 0;
+        try {
+          const stLines = String(new Error().stack || "").split("\n");
+          for (let si = 0; si < stLines.length; si++) {
+            const line = stLines[si];
+            if (!line || line.indexOf("reportError") !== -1) continue;
+            const m = /(?:at\s+.*?\(|at\s+|@)([^\s()]+):(\d+):(\d+)/.exec(line) || /([^\s()]+):(\d+)/.exec(line);
+            if (m) {
+              filename = m[1];
+              lineno = parseInt(m[2], 10) || 0;
+              colno = m[3] ? (parseInt(m[3], 10) || 0) : 1;
+              break;
+            }
+          }
+        } catch (_) {}
+        if (!filename && typeof location !== "undefined" && location && location.href) {
+          filename = String(location.href);
+        }
         const evt = new ErrorEvent("error", {
           message: msg,
-          filename: (err && typeof err === "object" && err.fileName) ? String(err.fileName) : "",
-          lineno: (err && typeof err === "object" && typeof err.lineNumber === "number") ? err.lineNumber : 0,
-          colno: (err && typeof err === "object" && typeof err.columnNumber === "number") ? err.columnNumber : 0,
+          filename: filename,
+          lineno: lineno,
+          colno: colno,
           error: err,
           cancelable: true,
         });
@@ -44193,7 +44221,11 @@
 
   function collectFormControls(form) {
     const controls = [];
-    const seen = new Set();
+    const formId = (typeof form.getAttribute === "function" ? form.getAttribute("id") : null);
+    let root = form;
+    if (formId) {
+      while (root.parentNode) root = root.parentNode;
+    }
 
     function walk(node) {
       if (!node) return;
@@ -44203,7 +44235,6 @@
           if (isFormListed(child)) {
             if (typeof findAssociatedForm === "function" && findAssociatedForm(child) === form) {
               controls.push(child);
-              seen.add(child);
             }
           }
           walk(child);
@@ -44211,52 +44242,7 @@
         child = child.nextSibling;
       }
     }
-    walk(form);
-
-    const formId = (typeof form.getAttribute === "function" ? form.getAttribute("id") : null);
-    if (formId) {
-      const doc = form.ownerDocument || (typeof document !== "undefined" ? document : null);
-      let foundExternals = false;
-      if (doc && typeof doc.querySelectorAll === "function") {
-        try {
-          const externals = doc.querySelectorAll('[form="' + formId + '"]');
-          for (let i = 0; i < externals.length; i++) {
-            const ext = externals[i];
-            if (!seen.has(ext) && isFormListed(ext)) {
-              const owner = typeof findAssociatedForm === "function" ? findAssociatedForm(ext) : null;
-              if (owner === form) {
-                controls.push(ext);
-                seen.add(ext);
-                foundExternals = true;
-              }
-            }
-          }
-        } catch (e) {}
-      }
-      if (!foundExternals) {
-        let root = form;
-        while (root.parentNode) root = root.parentNode;
-        function walkExt(n) {
-          if (!n) return;
-          if (n.nodeType === 1 && !seen.has(n) && isFormListed(n)) {
-            const fAttr = typeof n.getAttribute === "function" ? n.getAttribute("form") : null;
-            if (fAttr === formId) {
-              const owner = typeof findAssociatedForm === "function" ? findAssociatedForm(n) : null;
-              if (owner === form) {
-                controls.push(n);
-                seen.add(n);
-              }
-            }
-          }
-          let c = n.firstChild;
-          while (c) {
-            walkExt(c);
-            c = c.nextSibling;
-          }
-        }
-        walkExt(root);
-      }
-    }
+    walk(root);
 
     return controls;
   }

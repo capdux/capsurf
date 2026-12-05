@@ -1259,12 +1259,40 @@ function reportError(err) {
   try {
     const target = (typeof window !== "undefined" && window) ? window : globalThis;
     if (target && typeof target.dispatchEvent === "function" && typeof ErrorEvent === "function") {
-      const msg = (err && typeof err === "object" && err.message !== undefined) ? String(err.message) : String(err);
+      let msg = "";
+      if (err === null || (typeof err !== "object" && typeof err !== "function")) {
+        msg = "Uncaught " + String(err);
+      } else if (err instanceof Error) {
+        const d = Object.getOwnPropertyDescriptor(err, "message");
+        msg = (d && "value" in d) ? String(d.value) : "Error";
+      } else {
+        msg = "Uncaught " + Object.prototype.toString.call(err);
+      }
+      let filename = "";
+      let lineno = 0;
+      let colno = 0;
+      try {
+        const stLines = String(new Error().stack || "").split("\n");
+        for (let si = 0; si < stLines.length; si++) {
+          const line = stLines[si];
+          if (!line || line.indexOf("reportError") !== -1) continue;
+          const m = /(?:at\s+.*?\(|at\s+|@)([^\s()]+):(\d+):(\d+)/.exec(line) || /([^\s()]+):(\d+)/.exec(line);
+          if (m) {
+            filename = m[1];
+            lineno = parseInt(m[2], 10) || 0;
+            colno = m[3] ? (parseInt(m[3], 10) || 0) : 1;
+            break;
+          }
+        }
+      } catch (_) {}
+      if (!filename && typeof location !== "undefined" && location && location.href) {
+        filename = String(location.href);
+      }
       const evt = new ErrorEvent("error", {
         message: msg,
-        filename: (err && typeof err === "object" && err.fileName) ? String(err.fileName) : "",
-        lineno: (err && typeof err === "object" && typeof err.lineNumber === "number") ? err.lineNumber : 0,
-        colno: (err && typeof err === "object" && typeof err.columnNumber === "number") ? err.columnNumber : 0,
+        filename: filename,
+        lineno: lineno,
+        colno: colno,
         error: err,
         cancelable: true,
       });
