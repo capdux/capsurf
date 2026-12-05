@@ -10915,8 +10915,14 @@ function installWindow(global) {
             return "calc(" + pctStr + (p0 < 0 ? " - " : " + ") + pxStr + ")";
           }
         }
-      } else if (syn === "<color>" && typeof globalThis.__capsurf_normalizeCssValue === "function") {
-        return globalThis.__capsurf_normalizeCssValue("color", val);
+      } else if (syn === "<color>") {
+        if (typeof globalThis.__capsurf_normalizeSingleColor === "function") {
+          const nc = globalThis.__capsurf_normalizeSingleColor(val);
+          if (nc) return nc;
+        }
+        if (typeof globalThis.__capsurf_normalizeCssValue === "function") {
+          return globalThis.__capsurf_normalizeCssValue("color", val);
+        }
       } else if (syn === "<angle>") {
         const am = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(val);
         if (am) {

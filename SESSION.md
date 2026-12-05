@@ -9341,3 +9341,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1168]** `/css/css-properties-values-api/` **81/124 (+3 文件 / +7 子测至 712/928)** + 3 个 `css-text` 子目录摸底：
   - `src/js/shim/{cssom,animations}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补齐 `syntax: "*"` 空空格 `initial-value` 校验、`collectDocCascadeData` ShadowRoot `@property` 收集、`CSSStyleValue`/`CSSUnitValue`/`CSSUnparsedValue` Typed OM 重化、`KeyframeEffect.prototype.setKeyframes`、`computeAnimatedStylesForElement` 两遍求值与 CSS-wide 关键字及 `evalCssAnimationStyles` 实时 `getTiming()` 读取（`test_js_dom.cp` **9/9 PASS**）；`at-property-optional-initial-value`、`at-property-shadow`、`registered-var-to-registered-animating` 全绿。
   - 摸底新增：`/css/css-text/white-space/` **84/456 (364/830, 18.4%)**、`/css/css-text/text-align/` **38/114 (53/135, 33.3%)**、`/css/css-text/text-justify/` **7/22 (46/67, 31.8%)**。
+
+- **[2026-12-05 Phase 1169]** `/css/css-properties-values-api/` **82/124 (+1 文件 / +4 子测至 716/928)** + 3 个 `css-transforms` 子目录摸底：
+  - `src/js/shim/{window,animations,cssom}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`canonicalizeRegisteredPropVal` `<color>` 改调 `__capsurf_normalizeSingleColor`、新增 `AnimationEffect.prototype.updateTiming` 并同步 `existingRec.*`、`@property` CSS 转义解析/序列化与 `computedStyleMap` Typed OM（`test_js_dom.cp` **9/9 PASS**）；`registered-neutral-keyframe` 全绿。
+  - 摸底新增：`/css/css-transforms/rotate/` **5/14 (5/14, 35.7%)**、`/css/css-transforms/scale/` **0/16 (0/16, 0.0%)**、`/css/css-transforms/translate/` **1/19 (1/19, 5.3%)**。

@@ -5740,3 +5740,7 @@
 ## [Phase 1168] css-properties-values-api 81/124 (+3/+7, 712/928) + css-text 摸底
 - `src/js/shim/{cssom,animations}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `syntax: "*"` 空空格 `initial-value`、ShadowRoot `@property` 收集、`CSSStyleValue`/`CSSUnitValue`/`CSSUnparsedValue`、`KeyframeEffect.setKeyframes`、两遍动画求值与 `evalCssAnimationStyles` 实时 `getTiming()`。
 - `test/stats.md`: 同步 `/css/css-properties-values-api/` (**81/124, 712/928**)，登记 `/css/css-text/white-space/` (**84/456**)、`/css/css-text/text-align/` (**38/114**)、`/css/css-text/text-justify/` (**7/22**)。
+
+## [Phase 1169] css-properties-values-api 82/124 (+1/+4, 716/928) + css-transforms 子目录摸底
+- `src/js/shim/{window,animations,cssom}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `canonicalizeRegisteredPropVal` `<color>` 单色规范化、`AnimationEffect.prototype.updateTiming`、`@property` 转义解析/序列化与 `computedStyleMap` Typed OM。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` (**82/124, 716/928**)，登记 `/css/css-transforms/rotate/` (**5/14**)、`/css/css-transforms/scale/` (**0/16**)、`/css/css-transforms/translate/` (**1/19**)。

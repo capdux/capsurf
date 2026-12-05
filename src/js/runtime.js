@@ -18410,7 +18410,14 @@
       }
 
       if (kind === "property") {
-        const pname = sel.replace(/^@property\b/i, "").trim();
+        const unescCss = (s) => String(s || "").replace(/\\([0-9a-fA-F]{1,6})\s?|\\([\s\S])/g, (_, hex, ch) => {
+          if (hex) {
+            const cp = parseInt(hex, 16);
+            return (cp > 0 && cp <= 0x10ffff) ? String.fromCodePoint(cp) : "\uFFFD";
+          }
+          return ch;
+        });
+        const pname = unescCss(sel.replace(/^@property\b/i, "").trim());
         if (!pname.startsWith("--") || pname.length <= 2) return null;
         const pm = parseDeclsIntoMap(parsed.declText || "");
         const synE = pm.get("syntax");
@@ -18419,7 +18426,7 @@
         if (!synE || !inhE) return null;
         let synStr = synE.value.trim();
         if ((synStr.startsWith('"') && synStr.endsWith('"')) || (synStr.startsWith("'") && synStr.endsWith("'"))) {
-          synStr = synStr.slice(1, -1);
+          synStr = unescCss(synStr.slice(1, -1));
         } else {
           return null;
         }
@@ -18443,9 +18450,11 @@
         rule._inherits = inhVal;
         rule._initialValue = initVal;
         rule._serialize = function () {
-          let body = "syntax: \"" + rule._syntax + "\"; inherits: " + String(rule._inherits) + ";";
+          const escSyn = String(rule._syntax).replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
+          const escName = (typeof CSS !== "undefined" && typeof CSS.escape === "function") ? CSS.escape(rule._name) : rule._name;
+          let body = "syntax: \"" + escSyn + "\"; inherits: " + String(rule._inherits) + ";";
           if (rule._initialValue !== null) body += " initial-value: " + rule._initialValue + ";";
-          return "@property " + rule._name + " { " + body + " }";
+          return "@property " + escName + " { " + body + " }";
         };
         return rule;
       }
@@ -22839,20 +22848,25 @@
         return {
           get: function (prop) {
             const pname = String(prop || "");
+            if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAtProperties === "function") {
+              globalThis.__capsurf_syncAtProperties(el && el.ownerDocument);
+            }
             const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
             const v = cs ? String(cs.getPropertyValue(pname) || "").trim() : "";
             if (pname.startsWith("--")) {
               const reg = (typeof globalThis !== "undefined" && globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(pname)) ||
                 _atProperties.get(pname);
               const syn = reg && reg.syntax ? String(reg.syntax).trim() : "*";
-              if (syn !== "*" && v) {
+              const UnitCtor = (typeof globalThis !== "undefined" && globalThis.CSSUnitValue) || null;
+              if (syn !== "*" && v && typeof UnitCtor === "function") {
                 const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms|dppx|dpi|dpcm|%)?$/i.exec(v);
                 if (m) {
                   const u = m[2] ? (m[2] === "%" ? "percent" : m[2].toLowerCase()) : "number";
-                  if (typeof CSSUnitValue === "function") return new CSSUnitValue(Number(m[1]), u);
+                  return new UnitCtor(Number(m[1]), u);
                 }
               }
-              if (typeof CSSUnparsedValue === "function") return new CSSUnparsedValue(v ? [v] : []);
+              const UnparsedCtor = (typeof globalThis !== "undefined" && globalThis.CSSUnparsedValue) || null;
+              if (typeof UnparsedCtor === "function") return new UnparsedCtor(v ? [v] : []);
             }
             return { toString: function () { return v; } };
           },
@@ -57120,6 +57134,19 @@
     };
   };
 
+  AnimationEffect.prototype.updateTiming = function (timing) {
+    if (!timing || typeof timing !== "object") return;
+    if (timing.delay !== undefined) this.delay = Number(timing.delay) || 0;
+    if (timing.endDelay !== undefined) this.endDelay = Number(timing.endDelay) || 0;
+    if (timing.fill !== undefined) this.fill = String(timing.fill);
+    if (timing.iterationStart !== undefined) this.iterationStart = Number(timing.iterationStart) || 0;
+    if (timing.iterations !== undefined) this.iterations = timing.iterations === Infinity ? Infinity : Number(timing.iterations);
+    if (timing.duration !== undefined) this.duration = timing.duration === "auto" ? "auto" : Number(timing.duration);
+    if (timing.direction !== undefined) this.direction = String(timing.direction);
+    if (timing.easing !== undefined) this.easing = String(timing.easing);
+    bumpAnimationDomEpoch();
+  };
+
   KeyframeEffect.prototype.getComputedTiming = function () {
     const iterDur = typeof this.duration === "number" ? this.duration : 0;
     const activeDuration = this.iterations === 0 ? 0 : (this.iterations === Infinity ? (iterDur > 0 ? Infinity : 0) : iterDur * this.iterations);
@@ -58656,6 +58683,12 @@
               });
             }
           }
+          existingRec.delayMs = sp.delayMs;
+          existingRec.durationMs = sp.durationMs;
+          existingRec.easing = sp.easing;
+          existingRec.iterations = sp.iterations;
+          existingRec.direction = sp.direction;
+          existingRec.fill = sp.fill;
           const nextCssPlayState = sp.playState || "running";
           if (nextCssPlayState !== existingRec.cssPlayState) {
             existingRec.cssPlayState = nextCssPlayState;
@@ -69933,8 +69966,14 @@
               return "calc(" + pctStr + (p0 < 0 ? " - " : " + ") + pxStr + ")";
             }
           }
-        } else if (syn === "<color>" && typeof globalThis.__capsurf_normalizeCssValue === "function") {
-          return globalThis.__capsurf_normalizeCssValue("color", val);
+        } else if (syn === "<color>") {
+          if (typeof globalThis.__capsurf_normalizeSingleColor === "function") {
+            const nc = globalThis.__capsurf_normalizeSingleColor(val);
+            if (nc) return nc;
+          }
+          if (typeof globalThis.__capsurf_normalizeCssValue === "function") {
+            return globalThis.__capsurf_normalizeCssValue("color", val);
+          }
         } else if (syn === "<angle>") {
           const am = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(val);
           if (am) {

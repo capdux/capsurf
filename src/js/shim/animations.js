@@ -1127,6 +1127,19 @@ AnimationEffect.prototype.getTiming = function () {
   };
 };
 
+AnimationEffect.prototype.updateTiming = function (timing) {
+  if (!timing || typeof timing !== "object") return;
+  if (timing.delay !== undefined) this.delay = Number(timing.delay) || 0;
+  if (timing.endDelay !== undefined) this.endDelay = Number(timing.endDelay) || 0;
+  if (timing.fill !== undefined) this.fill = String(timing.fill);
+  if (timing.iterationStart !== undefined) this.iterationStart = Number(timing.iterationStart) || 0;
+  if (timing.iterations !== undefined) this.iterations = timing.iterations === Infinity ? Infinity : Number(timing.iterations);
+  if (timing.duration !== undefined) this.duration = timing.duration === "auto" ? "auto" : Number(timing.duration);
+  if (timing.direction !== undefined) this.direction = String(timing.direction);
+  if (timing.easing !== undefined) this.easing = String(timing.easing);
+  bumpAnimationDomEpoch();
+};
+
 KeyframeEffect.prototype.getComputedTiming = function () {
   const iterDur = typeof this.duration === "number" ? this.duration : 0;
   const activeDuration = this.iterations === 0 ? 0 : (this.iterations === Infinity ? (iterDur > 0 ? Infinity : 0) : iterDur * this.iterations);
@@ -2663,6 +2676,12 @@ if (typeof globalThis !== "undefined") {
             });
           }
         }
+        existingRec.delayMs = sp.delayMs;
+        existingRec.durationMs = sp.durationMs;
+        existingRec.easing = sp.easing;
+        existingRec.iterations = sp.iterations;
+        existingRec.direction = sp.direction;
+        existingRec.fill = sp.fill;
         const nextCssPlayState = sp.playState || "running";
         if (nextCssPlayState !== existingRec.cssPlayState) {
           existingRec.cssPlayState = nextCssPlayState;
