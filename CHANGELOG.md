@@ -5748,3 +5748,7 @@
 ## [Phase 1170] css-properties-values-api 84/124 (+2/+45, 761/928)
 - `src/js/shim/{cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `CSS.escape` 十六进制转义、`parsePropertySyntax` 转义 `<custom-ident>`、`resolvePropCascade` 注册优先级与规范化、`evalTransitionValue` `t=0` 缓动及 `makeComputedStyleMap` Typed OM。
 - `test/stats.md`: 同步 `/css/css-properties-values-api/` (**84/124, 761/928**)。
+
+## [Phase 1171] css-properties-values-api 85/124 (+1/+7, 768/928)
+- `src/js/shim/{cssom,window,animations}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `<custom-ident>` 校验与转义匹配、`<resolution>` 规范化、`nextVal` `initialValue` 兜底与 `iframe` `srcdoc` 预连接。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` (**85/124, 768/928**)。

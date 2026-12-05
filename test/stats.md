@@ -83,7 +83,7 @@
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
 | `/css/css-highlight-api/` (124 全量) | **28/124 (115/228, 22.6%)** | Phase 1158 摸底；主要为 `::highlight()` 绘制 reftest (87) 及 `highlightsFromPoint` 等 JS API |
-| `/css/css-properties-values-api/` (124 全量) | **84/124 (761/928, 82.0% 子测)** | Phase 1170 修复 `CSS.escape` 十六进制转义、`parsePropertySyntax` 转义 `<custom-ident>`、`resolvePropCascade` 注册优先级与规范化、`evalTransitionValue` `t=0` 缓动及 `makeComputedStyleMap` Typed OM（+2 文件 / +45 子测：`at-property-typedom` 与 `determine-registration` 全绿） |
+| `/css/css-properties-values-api/` (124 全量) | **85/124 (768/928, 82.8% 子测)** | Phase 1171 修复 `parsePropertySyntax` `<custom-ident>` 校验与转义匹配、`<resolution>` 规范化、`nextVal` `initialValue` 兜底及 `iframe` `srcdoc` 预连接（+1 文件 / +7 子测：`at-property-cssom` 全绿） |
 | `/css/css-font-loading/` (33 全量) | **10/33 (24/106, 30.3%)** | Phase 1158 摸底；`FontFaceSet` CSS-connected 与描述符校验 |
 | `/css/cssom-view/` (前 150 项) | **54/150 (212/598, 36.0%)** | Phase 1159 摸底（共 247 项）；`getBoundingClientRect`/命中测试/`GeometryUtils`/`MediaQueryList` |
 | `/css/css-rhythm/` (35 全量) | **8/35 (70/201, 22.9%)** | Phase 1159 摸底；`block-step-*` 属性解析与块级步进布局 |

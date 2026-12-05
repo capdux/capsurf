@@ -9348,3 +9348,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-05 Phase 1170]** `/css/css-properties-values-api/` **84/124 (+2 文件 / +45 子测至 761/928, 82.0%)**：
   - `src/js/shim/{cssom,animations,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `CSS.escape` 控制字符十六进制转义、`parsePropertySyntax` 转义 `<custom-ident>`、`resolvePropCascade` 注册优先级（`registerProperty` 优先于 `@property`）与规范化、`evalTransitionValue` `activeMs === 0` `steps(2, start)` 缓动求值、以及 `makeComputedStyleMap` `--*` Typed OM 重化（`test_js_dom.cp` **9/9 PASS**）；`at-property-typedom` 与 `determine-registration` 全绿。
+
+- **[2026-12-05 Phase 1171]** `/css/css-properties-values-api/` **85/124 (+1 文件 / +7 子测至 768/928, 82.8%)**：
+  - `src/js/shim/{cssom,window,animations}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `parsePropertySyntax` `<custom-ident>` 校验与转义匹配、`<resolution>` (`dpi`/`dpcm` -> `dppx`) 规范化、`animations.js` `nextVal` `initialValue` 兜底及 `wpt_native_runner.cp` 解析器 `<iframe>` `srcdoc` 预连接（`cpc brief` 4 门禁 + `test_js_dom.cp` **9/9 PASS**）；`at-property-cssom` 全绿，`at-property-animation` 与 `at-property` 仅余 1-2 项细节。

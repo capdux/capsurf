@@ -2742,10 +2742,16 @@ pub struct WptNativeRunner {
             ctx.drainJobs();
         }
 
-        // 2a. Transition document.readyState to interactive and dispatch DOMContentLoaded
+        // 2a. Initialize any parser-inserted iframe/frame elements before DOMContentLoaded/load
         const dcl_val = ctx.eval(
             "(function() {\n" ++
             "  if (typeof document !== 'undefined') {\n" ++
+            "    if (typeof __capsurf_on_iframe_connected === 'function' && typeof document.querySelectorAll === 'function') {\n" ++
+            "      var _ifs = document.querySelectorAll('iframe, frame');\n" ++
+            "      for (var _ii = 0; _ii < _ifs.length; _ii++) {\n" ++
+            "        try { if (!_ifs[_ii]._navSeq && !_ifs[_ii]._contentWindow) __capsurf_on_iframe_connected(_ifs[_ii]); } catch (_e) {}\n" ++
+            "      }\n" ++
+            "    }\n" ++
             "    document._readyState = 'interactive';\n" ++
             "    if (typeof document.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
             "      try { document.dispatchEvent(new Event('readystatechange', { bubbles: false, cancelable: false })); } catch (_e) {}\n" ++

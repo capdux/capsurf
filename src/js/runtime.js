@@ -15410,6 +15410,7 @@
           if (comp === "<transform-list>" && mult) return null;
           components.push({ kind: "type", name: comp, mult: mult });
         } else {
+          const cssIdentEscRe = /^(?:--|-?(?:[a-zA-Z_\u0080-\uFFFF]|\\(?:[0-9a-fA-F]{1,6}\s?|[^\r\n\f])))(?:[a-zA-Z0-9_\-\u0080-\uFFFF]|\\(?:[0-9a-fA-F]{1,6}\s?|[^\r\n\f]))*$/;
           const unescComp = comp.replace(/\\([0-9a-fA-F]{1,6})\s?|\\([\s\S])/g, (_, hex, ch) => {
             if (hex) {
               const cp = parseInt(hex, 16);
@@ -15417,7 +15418,7 @@
             }
             return ch;
           });
-          if (/^(?:--|-?[a-zA-Z_])[a-zA-Z0-9_-]*$/.test(unescComp.replace(/[^a-zA-Z0-9_-]/g, "_")) && unescComp.length > 0 && !_CSS_WIDE_KW_SET.has(unescComp.toLowerCase())) {
+          if (cssIdentEscRe.test(comp) && unescComp.length > 0 && !_CSS_WIDE_KW_SET.has(unescComp.toLowerCase())) {
             components.push({ kind: "ident", name: unescComp, mult: mult });
           } else {
             return null;
@@ -15438,7 +15439,16 @@
     function matchSingleSyntaxComponent(comp, tok) {
       const t = String(tok || "").trim();
       if (!t) return false;
-      if (comp.kind === "ident") return t === comp.name;
+      if (comp.kind === "ident") {
+        const unescTok = t.replace(/\\([0-9a-fA-F]{1,6})\s?|\\([\s\S])/g, (_, hex, ch) => {
+          if (hex) {
+            const cp = parseInt(hex, 16);
+            return (cp > 0 && cp <= 0x10ffff) ? String.fromCodePoint(cp) : "\uFFFD";
+          }
+          return ch;
+        });
+        return unescTok === comp.name;
+      }
       const ty = comp.name;
       if (ty === "<length>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
       if (ty === "<percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
@@ -15449,7 +15459,10 @@
       if (ty === "<angle>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
       if (ty === "<time>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:s|ms)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
       if (ty === "<resolution>") return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:dpi|dpcm|dppx|x)$/i.test(t);
-      if (ty === "<custom-ident>") return /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(t) && !_CSS_WIDE_KW_SET.has(t.toLowerCase());
+      if (ty === "<custom-ident>") {
+        const cssIdentEscRe = /^(?:--|-?(?:[a-zA-Z_\u0080-\uFFFF]|\\(?:[0-9a-fA-F]{1,6}\s?|[^\r\n\f])))(?:[a-zA-Z0-9_\-\u0080-\uFFFF]|\\(?:[0-9a-fA-F]{1,6}\s?|[^\r\n\f]))*$/;
+        return cssIdentEscRe.test(t) && !_CSS_WIDE_KW_SET.has(t.toLowerCase());
+      }
       if (ty === "<url>") return /^url\(/i.test(t);
       if (ty === "<image>") return /^url\(/i.test(t) || /^(?:linear|radial|conic)-gradient\(/i.test(t);
       if (ty === "<string>") return /^"(?:[^"\\]|\\.)*"$|^'(?:[^'\\]|\\.)*'$/.test(t);
@@ -58513,10 +58526,20 @@
           if (prevVal === undefined && prop.startsWith("--")) {
             const reg = getRegisteredAnimProp(prop);
             if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
-              prevVal = String(reg.initialValue);
+              prevVal = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function")
+                ? globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, reg.initialValue, 16)
+                : String(reg.initialValue);
             }
           }
-          const nextVal = staticSnapshot.get(prop);
+          let nextVal = staticSnapshot.get(prop);
+          if (nextVal === undefined && prop.startsWith("--")) {
+            const reg = getRegisteredAnimProp(prop);
+            if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
+              nextVal = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function")
+                ? globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, reg.initialValue, 16)
+                : String(reg.initialValue);
+            }
+          }
           if (prevVal === undefined || nextVal === undefined || prevVal === nextVal) return;
           if (prop === "display") {
             if (spec.behavior !== "allow-discrete") return;
@@ -70003,6 +70026,13 @@
             const sec = tm[2].toLowerCase() === "ms" ? parseFloat(tm[1]) / 1000 : parseFloat(tm[1]);
             return String(Number(sec.toFixed(6))) + "s";
           }
+        } else if (syn === "<resolution>") {
+          const rm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(dppx|x|dpi|dpcm)$/i.exec(val);
+          if (rm) {
+            const n = parseFloat(rm[1]), u = rm[2].toLowerCase();
+            const dppx = (u === "dppx" || u === "x") ? n : (u === "dpi" ? n / 96 : (n * 2.54) / 96);
+            return String(Number(dppx.toFixed(6))) + "dppx";
+          }
         } else if (syn === "<integer>" || syn === "<number>") {
           if (/^calc\(/i.test(val)) {
             const num = evalCssLengthExpr(val, 0, fsPx);
@@ -75694,6 +75724,13 @@
               }
             }
           });
+          if (postFs !== preSnapshot.get("font-size")) {
+            map.forEach(function (v, k) {
+              if (k !== "line-height" && k !== "font-size" && !k.startsWith("--") && typeof v === "string" && fontUnitRe.test(v)) {
+                reMap.set(k, v);
+              }
+            });
+          }
           if (customPropChanged && rawMap._varTemplates) {
             rawMap._varTemplates.forEach(function (tpl, k) {
               if (k !== "line-height" && k !== "font-size") {

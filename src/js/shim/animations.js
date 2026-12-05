@@ -2490,10 +2490,20 @@ if (typeof globalThis !== "undefined") {
         if (prevVal === undefined && prop.startsWith("--")) {
           const reg = getRegisteredAnimProp(prop);
           if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
-            prevVal = String(reg.initialValue);
+            prevVal = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function")
+              ? globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, reg.initialValue, 16)
+              : String(reg.initialValue);
           }
         }
-        const nextVal = staticSnapshot.get(prop);
+        let nextVal = staticSnapshot.get(prop);
+        if (nextVal === undefined && prop.startsWith("--")) {
+          const reg = getRegisteredAnimProp(prop);
+          if (reg && reg.initialValue !== null && reg.initialValue !== undefined) {
+            nextVal = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function")
+              ? globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, reg.initialValue, 16)
+              : String(reg.initialValue);
+          }
+        }
         if (prevVal === undefined || nextVal === undefined || prevVal === nextVal) return;
         if (prop === "display") {
           if (spec.behavior !== "allow-discrete") return;

@@ -10936,6 +10936,13 @@ function installWindow(global) {
           const sec = tm[2].toLowerCase() === "ms" ? parseFloat(tm[1]) / 1000 : parseFloat(tm[1]);
           return String(Number(sec.toFixed(6))) + "s";
         }
+      } else if (syn === "<resolution>") {
+        const rm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(dppx|x|dpi|dpcm)$/i.exec(val);
+        if (rm) {
+          const n = parseFloat(rm[1]), u = rm[2].toLowerCase();
+          const dppx = (u === "dppx" || u === "x") ? n : (u === "dpi" ? n / 96 : (n * 2.54) / 96);
+          return String(Number(dppx.toFixed(6))) + "dppx";
+        }
       } else if (syn === "<integer>" || syn === "<number>") {
         if (/^calc\(/i.test(val)) {
           const num = evalCssLengthExpr(val, 0, fsPx);
@@ -16627,6 +16634,13 @@ function installWindow(global) {
             }
           }
         });
+        if (postFs !== preSnapshot.get("font-size")) {
+          map.forEach(function (v, k) {
+            if (k !== "line-height" && k !== "font-size" && !k.startsWith("--") && typeof v === "string" && fontUnitRe.test(v)) {
+              reMap.set(k, v);
+            }
+          });
+        }
         if (customPropChanged && rawMap._varTemplates) {
           rawMap._varTemplates.forEach(function (tpl, k) {
             if (k !== "line-height" && k !== "font-size") {

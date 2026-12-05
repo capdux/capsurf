@@ -10050,6 +10050,7 @@
         if (comp === "<transform-list>" && mult) return null;
         components.push({ kind: "type", name: comp, mult: mult });
       } else {
+        const cssIdentEscRe = /^(?:--|-?(?:[a-zA-Z_\u0080-\uFFFF]|\\(?:[0-9a-fA-F]{1,6}\s?|[^\r\n\f])))(?:[a-zA-Z0-9_\-\u0080-\uFFFF]|\\(?:[0-9a-fA-F]{1,6}\s?|[^\r\n\f]))*$/;
         const unescComp = comp.replace(/\\([0-9a-fA-F]{1,6})\s?|\\([\s\S])/g, (_, hex, ch) => {
           if (hex) {
             const cp = parseInt(hex, 16);
@@ -10057,7 +10058,7 @@
           }
           return ch;
         });
-        if (/^(?:--|-?[a-zA-Z_])[a-zA-Z0-9_-]*$/.test(unescComp.replace(/[^a-zA-Z0-9_-]/g, "_")) && unescComp.length > 0 && !_CSS_WIDE_KW_SET.has(unescComp.toLowerCase())) {
+        if (cssIdentEscRe.test(comp) && unescComp.length > 0 && !_CSS_WIDE_KW_SET.has(unescComp.toLowerCase())) {
           components.push({ kind: "ident", name: unescComp, mult: mult });
         } else {
           return null;
@@ -10078,7 +10079,16 @@
   function matchSingleSyntaxComponent(comp, tok) {
     const t = String(tok || "").trim();
     if (!t) return false;
-    if (comp.kind === "ident") return t === comp.name;
+    if (comp.kind === "ident") {
+      const unescTok = t.replace(/\\([0-9a-fA-F]{1,6})\s?|\\([\s\S])/g, (_, hex, ch) => {
+        if (hex) {
+          const cp = parseInt(hex, 16);
+          return (cp > 0 && cp <= 0x10ffff) ? String.fromCodePoint(cp) : "\uFFFD";
+        }
+        return ch;
+      });
+      return unescTok === comp.name;
+    }
     const ty = comp.name;
     if (ty === "<length>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
@@ -10089,7 +10099,10 @@
     if (ty === "<angle>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<time>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:s|ms)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<resolution>") return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:dpi|dpcm|dppx|x)$/i.test(t);
-    if (ty === "<custom-ident>") return /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(t) && !_CSS_WIDE_KW_SET.has(t.toLowerCase());
+    if (ty === "<custom-ident>") {
+      const cssIdentEscRe = /^(?:--|-?(?:[a-zA-Z_\u0080-\uFFFF]|\\(?:[0-9a-fA-F]{1,6}\s?|[^\r\n\f])))(?:[a-zA-Z0-9_\-\u0080-\uFFFF]|\\(?:[0-9a-fA-F]{1,6}\s?|[^\r\n\f]))*$/;
+      return cssIdentEscRe.test(t) && !_CSS_WIDE_KW_SET.has(t.toLowerCase());
+    }
     if (ty === "<url>") return /^url\(/i.test(t);
     if (ty === "<image>") return /^url\(/i.test(t) || /^(?:linear|radial|conic)-gradient\(/i.test(t);
     if (ty === "<string>") return /^"(?:[^"\\]|\\.)*"$|^'(?:[^'\\]|\\.)*'$/.test(t);
