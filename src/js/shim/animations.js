@@ -556,7 +556,7 @@ function interpolateAnimValue(prop, fromVal, toVal, p, fsPx) {
     if (p1 !== null && p2 !== null) {
       const v = p1 + (p2 - p1) * p;
       const rounded = Math.round(v * 1000) / 1000;
-      return String(rounded) + "%";
+      return Object.prototype.hasOwnProperty.call(PCT_STRETCH, rounded) ? PCT_STRETCH[rounded] : (String(rounded) + "%");
     }
   }
   if (k === "font-style") {
@@ -2847,6 +2847,8 @@ if (typeof globalThis !== "undefined") {
           if (Object.prototype.hasOwnProperty.call(vals, k)) {
             if (isMarker && MARKER_UNSUPPORTED_PROPS.has(k)) continue;
             computedMap.set(k, vals[k]);
+            if (k === "font-stretch") computedMap.set("font-width", vals[k]);
+            else if (k === "font-width") computedMap.set("font-stretch", vals[k]);
             if (k.startsWith("font-") || k === "line-height") computedMap.delete("font");
             clearLazyFlagForProp(computedMap, k);
           }

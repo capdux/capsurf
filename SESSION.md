@@ -9442,3 +9442,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1194]** `/css/css-fonts/parsing/` **81/84 (+2/+330 至 1,388/1,481)** + 3 个新池摸底（含第 65 个全绿目录）：
   - `src/js/shim/element/element.js` + `src/js/shim/window.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `element.js` `fvLhs is not defined`（`font-shorthand-variant` 与 `font-valid` 全绿）并恢复 `outline` `ow + os + oc` 序（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增：`/css/css-ruby/parsing/`（8 全量）**8/8 (39/39, 100%, 第 65 个全绿目录)**、`/css/selectors/parsing/`（22 全量）**17/22 (352/404)**、`/css/css-rhythm/parsing/`（15 全量）**5/15 (55/155)**。
+
+- **[2026-12-05 Phase 1195]** `/css/css-pseudo/parsing/` **5/5 (283/283, 100%, 第 66 个全绿目录)** + `/css/css-overflow/parsing/` **35/35 (375/375, 100%, 第 67 个全绿目录)** + 4 个新池摸底（含第 68、69 个全绿目录）：
+  - `src/js/shim/{animations,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`animations.js` 启用 `PCT_STRETCH` 并同步 `font-stretch`/`font-width`、`window.js` `font` 简写关键字映射及 `::scroll-button(...)` 逻辑/物理方向映射与合法性校验（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增：`/css/css-contain/parsing/`（4 全量）**4/4 (43/43, 100%, 第 68 个全绿目录)**、`/css/cssom-view/parsing/`（3 全量）**3/3 (7/7, 100%, 第 69 个全绿目录)**、`/css/css-display/parsing/`（5 全量）**3/5 (221/291)**、`/css/css-forms/parsing/`（3 全量）**1/3 (41/52)**。

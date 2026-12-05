@@ -9292,6 +9292,49 @@ function installWindow(global) {
     return false;
   }
 
+  function resolveScrollButtonDir(pStr, el) {
+    const m = /^::scroll-button\(\s*([a-z*-]+)\s*\)$/i.exec(String(pStr || "").trim());
+    if (!m) return null;
+    const arg = m[1].toLowerCase();
+    if (arg === "*" || arg === "up" || arg === "down" || arg === "left" || arg === "right") return arg;
+    if (arg !== "block-start" && arg !== "block-end" && arg !== "inline-start" && arg !== "inline-end") return null;
+    let wm = "horizontal-tb", dir = "ltr";
+    if (el && typeof el._nid === "number" && el._nid > 0 && typeof globalThis.__capsurf_get_computed_prop === "function") {
+      const wv = globalThis.__capsurf_get_computed_prop(el._nid, "writing-mode");
+      if (wv) wm = String(wv).trim().toLowerCase();
+      const dv = globalThis.__capsurf_get_computed_prop(el._nid, "direction");
+      if (dv) dir = String(dv).trim().toLowerCase();
+    }
+    if (el && typeof el.getAttribute === "function") {
+      const st = (el.getAttribute("style") || "").toLowerCase();
+      const wmM = /(?:^|;)\s*writing-mode\s*:\s*([a-z-]+)/.exec(st);
+      if (wmM) wm = wmM[1];
+      const dM = /(?:^|;)\s*direction\s*:\s*(ltr|rtl)/.exec(st);
+      if (dM) dir = dM[1];
+      const dirAttr = (el.getAttribute("dir") || "").toLowerCase();
+      if (dirAttr === "ltr" || dirAttr === "rtl") dir = dirAttr;
+    }
+    const isRtl = dir === "rtl";
+    if (wm === "vertical-rl" || wm === "sideways-rl") {
+      if (arg === "block-start") return "right";
+      if (arg === "block-end") return "left";
+      return arg === "inline-start" ? (isRtl ? "down" : "up") : (isRtl ? "up" : "down");
+    }
+    if (wm === "vertical-lr") {
+      if (arg === "block-start") return "left";
+      if (arg === "block-end") return "right";
+      return arg === "inline-start" ? (isRtl ? "down" : "up") : (isRtl ? "up" : "down");
+    }
+    if (wm === "sideways-lr") {
+      if (arg === "block-start") return "left";
+      if (arg === "block-end") return "right";
+      return arg === "inline-start" ? (isRtl ? "up" : "down") : (isRtl ? "down" : "up");
+    }
+    if (arg === "block-start") return "up";
+    if (arg === "block-end") return "down";
+    return arg === "inline-start" ? (isRtl ? "right" : "left") : (isRtl ? "left" : "right");
+  }
+
   function matchesSelector(element, selectorStr, normalizedPseudo, scopeEl, nsMap) {
     if (!element || !selectorStr) return false;
     const selectors = [];
@@ -9318,14 +9361,18 @@ function installWindow(global) {
       if (pseudoMatch) {
         let p = pseudoMatch[1].toLowerCase();
         if (p.startsWith(":") && !p.startsWith("::")) p = ":" + p;
-        if (p === "::before" || p === "::after" || p === "::first-letter" || p === "::first-line" || p === "::marker" || p === "::backdrop" || p === "::selection" || p === "::target-text" || p === "::search-text" || p === "::spelling-error" || p === "::grammar-error" || p.startsWith("::highlight(") || p === "::column" || p === "::file-selector-button" || p === "::details-content" || p === "::placeholder" || p === "::picker-icon" || p === "::checkmark" || p === "::scroll-marker" || p === "::scroll-marker-group" || p === "::view-transition" || p.startsWith("::view-transition-group(") || p.startsWith("::view-transition-image-pair(") || p.startsWith("::view-transition-new(") || p.startsWith("::view-transition-old(")) {
+        if (p === "::before" || p === "::after" || p === "::first-letter" || p === "::first-line" || p === "::marker" || p === "::backdrop" || p === "::selection" || p === "::target-text" || p === "::search-text" || p === "::spelling-error" || p === "::grammar-error" || p.startsWith("::highlight(") || p === "::column" || p === "::file-selector-button" || p === "::details-content" || p === "::placeholder" || p === "::picker-icon" || p === "::checkmark" || p === "::scroll-marker" || p === "::scroll-marker-group" || p.startsWith("::scroll-button(") || p === "::view-transition" || p.startsWith("::view-transition-group(") || p.startsWith("::view-transition-image-pair(") || p.startsWith("::view-transition-new(") || p.startsWith("::view-transition-old(")) {
           selPseudo = p;
           baseSel = raw.slice(0, -pseudoMatch[1].length).trim();
         }
       }
 
       if (normalizedPseudo) {
-        if (selPseudo !== normalizedPseudo) continue;
+        if (selPseudo.startsWith("::scroll-button(") && normalizedPseudo.startsWith("::scroll-button(")) {
+          const d1 = resolveScrollButtonDir(selPseudo, element);
+          const d2 = resolveScrollButtonDir(normalizedPseudo, element);
+          if (!d1 || !d2 || d1 !== d2) continue;
+        } else if (selPseudo !== normalizedPseudo) continue;
       } else {
         if (selPseudo !== "") continue;
       }
@@ -17196,6 +17243,23 @@ function installWindow(global) {
         p = ":" + p;
       }
       normalizedPseudo = p;
+      if (normalizedPseudo.startsWith("::scroll-button(") && !resolveScrollButtonDir(normalizedPseudo, element)) {
+        const emptyDecl = {
+          length: 0,
+          cssText: "",
+          getPropertyValue: function () { return ""; },
+          getPropertyPriority: function () { return ""; },
+          setProperty: function () {},
+          removeProperty: function () { return ""; },
+          item: function () { return ""; },
+        };
+        return new Proxy(emptyDecl, {
+          get: function (t, prop) {
+            if (prop in t) return t[prop];
+            return typeof prop === "string" ? "" : undefined;
+          }
+        });
+      }
     }
 
     const liveDoc = (element && element.ownerDocument) || global.document || (typeof document !== "undefined" ? document : null);
@@ -17835,7 +17899,9 @@ function installWindow(global) {
         const fst = computedMap.get("font-style") || "normal";
         const fvc = computedMap.get("font-variant-caps") || "normal";
         const fwt = computedMap.get("font-weight") || "400";
-        const fwd = computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
+        const fwdRaw = computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
+        const FWD_KW = { "50%": "ultra-condensed", "62.5%": "extra-condensed", "75%": "condensed", "87.5%": "semi-condensed", "100%": "normal", "112.5%": "semi-expanded", "125%": "expanded", "150%": "extra-expanded", "200%": "ultra-expanded" };
+        const fwd = FWD_KW[fwdRaw.toLowerCase()] || fwdRaw;
         const fsz = computedMap.get("font-size") || "16px";
         const lh = computedMap.get("line-height") || "normal";
         const ff = computedMap.get("font-family") || "sans-serif";

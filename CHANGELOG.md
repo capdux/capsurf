@@ -5844,3 +5844,7 @@
 ## [Phase 1194] fonts/parsing 81/84 (1,388/1,481, +330) + ruby/parsing 100% (#65) + selectors/rhythm parsing 摸底
 - `src/js/shim/element/element.js`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 修复 `fvLhs` 未定义与 `outline` 简写序。
 - `test/stats.md`: 新增全绿 `/css/css-ruby/parsing/` (**8/8, #65**)，同步 `/css/css-fonts/parsing/` (**81/84, 1,388/1,481**)，登记 `/css/selectors/parsing/` (**17/22**)、`/css/css-rhythm/parsing/` (**5/15**)。
+
+## [Phase 1195] pseudo/parsing (#66) & overflow/parsing (#67) & contain/parsing (#68) & cssom-view/parsing (#69) 100%
+- `src/js/shim/{animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `PCT_STRETCH` 与 `font-stretch`/`font-width` 同步、`font` 简写关键字映射与 `::scroll-button` 方向映射校验。
+- `test/stats.md`: 晋级 `/css/css-pseudo/parsing/` (**5/5, #66**)、`/css/css-overflow/parsing/` (**35/35, #67**) 及新增 `/css/css-contain/parsing/` (**4/4, #68**)、`/css/cssom-view/parsing/` (**3/3, #69**) 至 §0.1 全绿，登记 `display/parsing` (**3/5**)、`forms/parsing` (**1/3**)。
