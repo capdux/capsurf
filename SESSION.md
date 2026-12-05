@@ -9597,3 +9597,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1233]** `/streams/writable-streams/` **13/15 (+2 文件 / +31 子测至 181/191)** + 3 个新池摸底：
   - `src/js/shim/streams.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`WritableStream` `_started` 统一微任务过渡、内部拒绝 `.catch(() => {})` 消除未处理拒绝、`_finishErroring` 保持 `_pendingAbortRequest` 直至 `abortPromise` 结算（`error`/`general` 通过，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`d60be32a`）：`/intersection-observer/v2/`（38 全量）**12/38 (23/61)**、`/workers/interfaces/`（29 全量）**6/29 (3/40)**、`/WebCryptoAPI/import_export/`（20 全量）**0/20 (61/7,667)**。
+
+- **[2026-12-05 Phase 1234]** `/streams/writable-streams/` **14/15 (+1/+3 至 184/191)** + `/fetch/api/response/` **22/28 (+8/+60 至 203/234)** + 2 个新池摸底：
+  - `src/js/shim/{streams,file}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`WritableStream` `_rejectCloseAndClosedIfNeeded` 延后至 `abortPromise` 后、无锁 `close()`、`ReadableStream._disturbed` 跟踪、`Response` `locked`/`_disturbed`/经 `this.body` 读取/`Uint8Array` 块校验与 `Response.prototype.formData`（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`a819347d`）：`/fetch/api/basic/`（31 全量）**4/31 (126/392)**、`/uievents/order-of-events/`（16 全量）**3/16 (2/15)**。

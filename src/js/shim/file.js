@@ -934,6 +934,14 @@ Request.prototype.arrayBuffer = function () {
   });
 };
 
+Response.prototype.formData = function () {
+  const self = this;
+  return this._consumeBytes().then(function (u8) {
+    const ct = self._rawMimeType || self._headers.get("content-type") || "";
+    return parseFormDataFromBytes(u8, ct);
+  });
+};
+
 Request.prototype.formData = function () {
   if (typeof FormData !== "function") {
     return Promise.reject(new TypeError("FormData is not defined"));
@@ -1007,18 +1015,13 @@ function readBodyAsUint8Array(body) {
           return out;
         }
         const v = step.value;
-        let u8;
-        if (v instanceof Uint8Array) {
-          u8 = v;
-        } else if (v instanceof ArrayBuffer) {
-          u8 = new Uint8Array(v);
-        } else if (ArrayBuffer.isView(v)) {
-          u8 = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
-        } else {
-          u8 = stringToUtf8(String(v));
+        if (!(v instanceof Uint8Array)) {
+          const err = new TypeError("Body stream chunk must be a Uint8Array");
+          try { reader.cancel(err); } catch (_) {}
+          throw err;
         }
-        chunks.push(u8);
-        totalLen += u8.byteLength;
+        chunks.push(v);
+        totalLen += v.byteLength;
         return pump();
       });
     }
@@ -1112,6 +1115,9 @@ function Response(body, init) {
     }
   } else if ((typeof ReadableStream === "function" && body instanceof ReadableStream) ||
              (body && typeof body === "object" && typeof body.getReader === "function" && typeof body.tee === "function")) {
+    if (body.locked || body._disturbed) {
+      throw new TypeError("Failed to construct 'Response': ReadableStream is locked or disturbed");
+    }
     this._body = body;
     this._bodyStream = body;
   } else {
@@ -1206,7 +1212,7 @@ Object.defineProperty(Response.prototype, "headers", {
   enumerable: true,
 });
 Object.defineProperty(Response.prototype, "bodyUsed", {
-  get: function () { return Boolean(this._bodyUsed); },
+  get: function () { return Boolean(this._bodyUsed || (this._bodyStream && this._bodyStream._disturbed)); },
   configurable: true,
   enumerable: true,
 });
@@ -1233,18 +1239,19 @@ Object.defineProperty(Response.prototype, "body", {
 });
 
 Response.prototype._consumeBytes = function () {
-  if (this._bodyUsed) {
+  if (this._bodyUsed || (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed))) {
     return Promise.reject(new TypeError("Failed to execute on 'Response': body stream already read"));
   }
   if (this._body === null) {
     return Promise.resolve(new Uint8Array(0));
   }
+  const stream = this.body;
   this._bodyUsed = true;
-  return readBodyAsUint8Array(this._body);
+  return readBodyAsUint8Array(stream || this._body);
 };
 
 Response.prototype.clone = function () {
-  if (this._bodyUsed || (this._bodyStream && this._bodyStream.locked)) {
+  if (this._bodyUsed || (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed))) {
     throw new TypeError("Failed to execute 'clone' on 'Response': Response body is already used");
   }
   let clonedBody = this._body;
@@ -1298,6 +1305,14 @@ Response.prototype.json = function () {
 Response.prototype.arrayBuffer = function () {
   return this._consumeBytes().then(function (u8) {
     return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+  });
+};
+
+Response.prototype.formData = function () {
+  const self = this;
+  return this._consumeBytes().then(function (u8) {
+    const ct = self._rawMimeType || self._headers.get("content-type") || "";
+    return parseFormDataFromBytes(u8, ct);
   });
 };
 
@@ -1367,6 +1382,9 @@ function parseFormDataFromBytes(u8, ct) {
     throw new TypeError("Invalid MIME type for formData()");
   }
   const delim = "--" + boundary;
+  if (bodyStr.indexOf(delim) === -1) {
+    throw new TypeError("Invalid multipart/form-data body");
+  }
   const parts = bodyStr.split(delim);
   for (let i = 1; i < parts.length; i++) {
     let part = parts[i];

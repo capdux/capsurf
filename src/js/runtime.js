@@ -45721,6 +45721,7 @@
     ReadableStreamDefaultReader.prototype.read = function () {
       const s = this._stream;
       if (!s) return Promise.reject(new TypeError("Reader is released"));
+      s._disturbed = true;
       if (s._state === "errored") return Promise.reject(s._storedError);
       if (s._queue.length > 0) {
         const item = s._queue.shift();
@@ -45800,6 +45801,7 @@
       this._queueTotalSize = 0;
       this._readRequests = [];
       this._reader = null;
+      this._disturbed = false;
       this._closeRequested = false;
       this._started = false;
       this._pulling = false;
@@ -45881,6 +45883,7 @@
       }
     };
     ReadableStream.prototype._cancelInternal = function (reason) {
+      this._disturbed = true;
       if (this._state === "closed") return Promise.resolve(undefined);
       if (this._state === "errored") return Promise.reject(this._storedError);
       this._queue = [];
@@ -46436,19 +46439,37 @@
       this._storedError = e;
       this._finishErroring();
     };
+    WritableStream.prototype._rejectCloseAndClosedIfNeeded = function (e) {
+      if (this._closeRequest) {
+        this._closeRequest.reject(e);
+        this._closeRequest = null;
+      }
+      if (this._writer && !this._writer._closedSettled) {
+        this._writer._closedDeferred.reject(e);
+        this._writer._closedDeferred.promise.catch(function () {});
+        this._writer._closedSettled = true;
+      }
+    };
     WritableStream.prototype._finishErroring = function () {
       if (this._state === "errored" || this._state === "closed") return;
       this._state = "errored";
       const e = this._storedError;
       this._ensureReadyRejected(e);
+      const remaining = [];
       while (this._writeQueue.length > 0) {
-        this._writeQueue.shift().deferred.reject(e);
+        const it = this._writeQueue.shift();
+        if (it.type === "close") {
+          remaining.push(it);
+        } else {
+          it.deferred.reject(e);
+        }
       }
       if (this._pendingAbortRequest) {
         const req = this._pendingAbortRequest;
         if (req.wasAlreadyErroring) {
           this._pendingAbortRequest = null;
           req.deferred.reject(e);
+          this._rejectCloseAndClosedIfNeeded(e);
         } else if (typeof this._abortFn === "function") {
           const self = this;
           let abortPromise;
@@ -46461,21 +46482,19 @@
           abortPromise.then(function () {
             if (self._pendingAbortRequest === req) self._pendingAbortRequest = null;
             req.deferred.resolve(undefined);
+            self._rejectCloseAndClosedIfNeeded(e);
           }, function (abortErr) {
             if (self._pendingAbortRequest === req) self._pendingAbortRequest = null;
             req.deferred.reject(abortErr);
+            self._rejectCloseAndClosedIfNeeded(e);
           });
         } else {
           this._pendingAbortRequest = null;
           req.deferred.resolve(undefined);
+          this._rejectCloseAndClosedIfNeeded(e);
         }
-      }
-      if (this._writer) {
-        if (!this._writer._closedSettled) {
-          this._writer._closedDeferred.reject(e);
-          this._writer._closedDeferred.promise.catch(function () {});
-          this._writer._closedSettled = true;
-        }
+      } else {
+        this._rejectCloseAndClosedIfNeeded(e);
       }
     };
     WritableStream.prototype._errorInternal = function (e) {
@@ -46505,13 +46524,17 @@
     };
     WritableStream.prototype.close = function () {
       if (this.locked) return Promise.reject(new TypeError("Cannot close a locked WritableStream"));
-      const w = this.getWriter();
-      return w.close().then(function () {
-        w.releaseLock();
-      }, function (e) {
-        w.releaseLock();
-        throw e;
-      });
+      if (this._closeRequest || this._state === "closed") {
+        return Promise.reject(new TypeError("WritableStream is already closed"));
+      }
+      if (this._state === "errored") {
+        return Promise.reject(new TypeError("Cannot close an errored WritableStream"));
+      }
+      const def = createDeferred();
+      this._closeRequest = def;
+      this._writeQueue.push({ type: "close", deferred: def });
+      this._advanceQueue();
+      return def.promise;
     };
 
     // ==================== TransformStream ====================
@@ -47754,6 +47777,14 @@
     });
   };
 
+  Response.prototype.formData = function () {
+    const self = this;
+    return this._consumeBytes().then(function (u8) {
+      const ct = self._rawMimeType || self._headers.get("content-type") || "";
+      return parseFormDataFromBytes(u8, ct);
+    });
+  };
+
   Request.prototype.formData = function () {
     if (typeof FormData !== "function") {
       return Promise.reject(new TypeError("FormData is not defined"));
@@ -47827,18 +47858,13 @@
             return out;
           }
           const v = step.value;
-          let u8;
-          if (v instanceof Uint8Array) {
-            u8 = v;
-          } else if (v instanceof ArrayBuffer) {
-            u8 = new Uint8Array(v);
-          } else if (ArrayBuffer.isView(v)) {
-            u8 = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
-          } else {
-            u8 = stringToUtf8(String(v));
+          if (!(v instanceof Uint8Array)) {
+            const err = new TypeError("Body stream chunk must be a Uint8Array");
+            try { reader.cancel(err); } catch (_) {}
+            throw err;
           }
-          chunks.push(u8);
-          totalLen += u8.byteLength;
+          chunks.push(v);
+          totalLen += v.byteLength;
           return pump();
         });
       }
@@ -47932,6 +47958,9 @@
       }
     } else if ((typeof ReadableStream === "function" && body instanceof ReadableStream) ||
                (body && typeof body === "object" && typeof body.getReader === "function" && typeof body.tee === "function")) {
+      if (body.locked || body._disturbed) {
+        throw new TypeError("Failed to construct 'Response': ReadableStream is locked or disturbed");
+      }
       this._body = body;
       this._bodyStream = body;
     } else {
@@ -48026,7 +48055,7 @@
     enumerable: true,
   });
   Object.defineProperty(Response.prototype, "bodyUsed", {
-    get: function () { return Boolean(this._bodyUsed); },
+    get: function () { return Boolean(this._bodyUsed || (this._bodyStream && this._bodyStream._disturbed)); },
     configurable: true,
     enumerable: true,
   });
@@ -48053,18 +48082,19 @@
   });
 
   Response.prototype._consumeBytes = function () {
-    if (this._bodyUsed) {
+    if (this._bodyUsed || (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed))) {
       return Promise.reject(new TypeError("Failed to execute on 'Response': body stream already read"));
     }
     if (this._body === null) {
       return Promise.resolve(new Uint8Array(0));
     }
+    const stream = this.body;
     this._bodyUsed = true;
-    return readBodyAsUint8Array(this._body);
+    return readBodyAsUint8Array(stream || this._body);
   };
 
   Response.prototype.clone = function () {
-    if (this._bodyUsed || (this._bodyStream && this._bodyStream.locked)) {
+    if (this._bodyUsed || (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed))) {
       throw new TypeError("Failed to execute 'clone' on 'Response': Response body is already used");
     }
     let clonedBody = this._body;
@@ -48118,6 +48148,14 @@
   Response.prototype.arrayBuffer = function () {
     return this._consumeBytes().then(function (u8) {
       return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+    });
+  };
+
+  Response.prototype.formData = function () {
+    const self = this;
+    return this._consumeBytes().then(function (u8) {
+      const ct = self._rawMimeType || self._headers.get("content-type") || "";
+      return parseFormDataFromBytes(u8, ct);
     });
   };
 
@@ -48187,6 +48225,9 @@
       throw new TypeError("Invalid MIME type for formData()");
     }
     const delim = "--" + boundary;
+    if (bodyStr.indexOf(delim) === -1) {
+      throw new TypeError("Invalid multipart/form-data body");
+    }
     const parts = bodyStr.split(delim);
     for (let i = 1; i < parts.length; i++) {
       let part = parts[i];
