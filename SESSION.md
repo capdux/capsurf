@@ -9370,3 +9370,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-05 Phase 1176]** `/css/css-properties-values-api/` **94/124 (1,131/1,372 子测, +2/+14)**：
   - `src/js/shim/{cssom,animations}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `<string>` EOF 未闭合字符串、`registerProperty` 合法名空格放行、`canonCustom` 读取元素真实 `font-size`（透传 `visited` 防递归环）、JS/CSS 动画关键帧 `"inherit"`/`"unset"` 读取父节点计算值、及 `reftest-wait` 派发 `TestRendered` 事件（`cpc brief` 4 门禁 + `test_js_dom.cp` **9/9 PASS**）；`registered-properties-inheritance` 100% 全绿。
+
+- **[2026-12-05 Phase 1177]** `/css/css-properties-values-api/` **95/124 (1,138/1,372 子测, +1/+7)** + 3 个新池摸底：
+  - `src/js/shim/{cssom,animations,window}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `registerProperty` `name === undefined` 抛 `TypeError`、`<length> +` 语法拒绝、`<image>` 扩展 `light-dark`/`image-set`/`cross-fade`、`enhancedGetComputedStyle` 前置同步 `@property`、CSS 动画 `currentColor` 解析、`ex`/`rex` 系数 `0.5` 及 `wptExecuteReftestScripts` 派发 `TestRendered`（`cpc brief` 4 门禁 + `test_js_dom.cp` **9/9 PASS**）；`register-property` 100% 全绿。
+  - 摸底新增：`/css/css-grid/abspos/`（134 非挂起）**112/134 (289/406, 83.6%)**、`/css/css-grid/layout-algorithm/`（66 全量）**16/66 (149/559, 24.2%)**、`/css/css-view-transitions/`（前 150）**10/150 (3/163, 6.7%)**。

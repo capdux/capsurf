@@ -1910,6 +1910,9 @@ fn wptExecuteReftestScripts(
         "  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
         "    try { window.dispatchEvent(new Event('load', { bubbles: false, cancelable: false })); } catch (_e) {}\n" ++
         "  }\n" ++
+        "  if (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList && document.documentElement.classList.contains('reftest-wait') && typeof document.documentElement.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
+        "    try { document.documentElement.dispatchEvent(new Event('TestRendered')); } catch (_e) {}\n" ++
+        "  }\n" ++
         "})();"
     );
     if (jsIsException(dcl_val)) {

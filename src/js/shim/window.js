@@ -11227,8 +11227,8 @@ function installWindow(global) {
       if (unit === "vb" || unit === "svb" || unit === "lvb" || unit === "dvb") return (num / 100) * vp.vb;
       if (unit === "vmin" || unit === "svmin" || unit === "lvmin" || unit === "dvmin") return (num / 100) * Math.min(_vw, _vh);
       if (unit === "vmax" || unit === "svmax" || unit === "lvmax" || unit === "dvmax") return (num / 100) * Math.max(_vw, _vh);
-      if (unit === "ex") return num * (fontSizePx || 16) * 0.8;
-      if (unit === "rex") return num * getRootFontSize() * 0.8;
+      if (unit === "ex") return num * (fontSizePx || 16) * 0.5;
+      if (unit === "rex") return num * getRootFontSize() * 0.5;
       if (unit === "cap") return num * (fontSizePx || 16) * 0.7;
       if (unit === "rcap") return num * getRootFontSize() * 0.7;
       if (unit === "ic") return num * (fontSizePx || 16);

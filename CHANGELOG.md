@@ -5772,3 +5772,7 @@
 ## [Phase 1176] css-properties-values-api 94/124 (1,131/1,372, +2/+14)
 - `src/js/shim/{cssom,animations}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `<string>` EOF 字符串、`registerProperty` 空格名、`canonCustom` 真实 `font-size`、动画 `"inherit"`/`"unset"` 及 `TestRendered` 事件。
 - `test/stats.md`: 同步 `/css/css-properties-values-api/` (**94/124, 1,131/1,372**)。
+
+## [Phase 1177] css-properties-values-api 95/124 (1,138/1,372, +1/+7) + grid-abspos/layout-algorithm/view-transitions 摸底
+- `src/js/shim/{cssom,animations,window}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `registerProperty` `TypeError`、`<length> +` 拒绝、`<image>` 函数扩展、`currentColor` 关键帧、`ex`/`rex` `0.5` 及 reftest `TestRendered`。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` (**95/124, 1,138/1,372**)，登记 `/css/css-grid/abspos/` (**112/134**)、`/css/css-grid/layout-algorithm/` (**16/66**)、`/css/css-view-transitions/` (**10/150**)。

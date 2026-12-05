@@ -15402,7 +15402,7 @@
         let mult = "";
         if (comp.endsWith("+") || comp.endsWith("#")) {
           mult = comp[comp.length - 1];
-          comp = comp.slice(0, -1).trim();
+          comp = comp.slice(0, -1);
         }
         if (!comp || comp === "*") return null;
         if (comp.startsWith("<") && comp.endsWith(">")) {
@@ -15464,7 +15464,7 @@
         return cssIdentEscRe.test(t) && !_CSS_WIDE_KW_SET.has(t.toLowerCase()) && t.toLowerCase() !== "default";
       }
       if (ty === "<url>") return /^url\(/i.test(t);
-      if (ty === "<image>") return /^url\(/i.test(t) || /^(?:linear|radial|conic)-gradient\(/i.test(t);
+      if (ty === "<image>") return /^(?:url|light-dark|image-set|-webkit-image-set|cross-fade|element|paint|(?:repeating-)?(?:linear|radial|conic)-gradient)\(/i.test(t);
       if (ty === "<string>") return /^"(?:[^"\\\n\r\f]|\\[\s\S])*(?:"|$)|^'(?:[^'\\\n\r\f]|\\[\s\S])*(?:'|$)/.test(t);
       if (ty === "<transform-function>" || ty === "<transform-list>") return isValidCssValue("transform", t);
       return false;
@@ -15510,6 +15510,9 @@
     CSS.registerProperty = markNative(function registerProperty(definition) {
       if (!definition || typeof definition !== "object") {
         throw new TypeError("Failed to execute 'registerProperty' on 'CSS': parameter 1 is not of type 'PropertyDefinition'.");
+      }
+      if (definition.name === undefined) {
+        throw new TypeError("Failed to execute 'registerProperty' on 'CSS': Failed to read the 'name' property from 'PropertyDefinition': Required member is undefined.");
       }
       const name = String(definition.name == null ? "" : definition.name);
       if (!name.startsWith("--") || name.length <= 2) {
@@ -22835,6 +22838,9 @@
     function enhancedGetComputedStyle(element, pseudoElt) {
       if (!_capturedGetComputedStyle) {
         throw new TypeError("getComputedStyle is not initialized");
+      }
+      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAtProperties === "function" && element && element.nodeType === 1) {
+        globalThis.__capsurf_syncAtProperties(element.ownerDocument);
       }
       const raw = _capturedGetComputedStyle.call(this, element, pseudoElt);
       return wrapComputedStyleDecl(raw, element, pseudoElt);
@@ -58498,6 +58504,14 @@
                 if (pv) return pv;
               } catch (e) {}
             }
+          } else if (low === "currentcolor") {
+            const isColorProp = prop === "color" || prop.endsWith("color") ||
+              (prop.startsWith("--") && getRegisteredAnimProp(prop) && String(getRegisteredAnimProp(prop).syntax || "").includes("<color>"));
+            if (isColorProp) {
+              const c = (baseStyles && typeof baseStyles.get === "function" && baseStyles.get("color")) ||
+                (elForInherit && typeof getComputedStyle === "function" ? getComputedStyle(elForInherit).getPropertyValue("color") : "");
+              if (c) return String(c);
+            }
           }
           return rawVal;
         };
@@ -70429,8 +70443,8 @@
         if (unit === "vb" || unit === "svb" || unit === "lvb" || unit === "dvb") return (num / 100) * vp.vb;
         if (unit === "vmin" || unit === "svmin" || unit === "lvmin" || unit === "dvmin") return (num / 100) * Math.min(_vw, _vh);
         if (unit === "vmax" || unit === "svmax" || unit === "lvmax" || unit === "dvmax") return (num / 100) * Math.max(_vw, _vh);
-        if (unit === "ex") return num * (fontSizePx || 16) * 0.8;
-        if (unit === "rex") return num * getRootFontSize() * 0.8;
+        if (unit === "ex") return num * (fontSizePx || 16) * 0.5;
+        if (unit === "rex") return num * getRootFontSize() * 0.5;
         if (unit === "cap") return num * (fontSizePx || 16) * 0.7;
         if (unit === "rcap") return num * getRootFontSize() * 0.7;
         if (unit === "ic") return num * (fontSizePx || 16);

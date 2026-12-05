@@ -83,7 +83,7 @@
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |
 | `/css/css-highlight-api/` (124 全量) | **28/124 (115/228, 22.6%)** | Phase 1158 摸底；主要为 `::highlight()` 绘制 reftest (87) 及 `highlightsFromPoint` 等 JS API |
-| `/css/css-properties-values-api/` (124 全量) | **94/124 (1,131/1,372, 82.4% 子测)** | Phase 1176 修复 `<string>` EOF 未闭合字符串、`registerProperty` 合法名放行、`canonCustom` 解析真实 `font-size`（含 `visited` 防环）、JS/CSS 动画 `"inherit"`/`"unset"` 读取父节点及 `TestRendered` 事件派发（+2 文件 / +14 子测：`registered-properties-inheritance` 全绿，`at-property-animation` 与 `register-property` 仅余 1-2 项） |
+| `/css/css-properties-values-api/` (124 全量) | **95/124 (1,138/1,372, 82.9% 子测)** | Phase 1177 修复 `registerProperty` `name === undefined` 抛 `TypeError`、`<length> +` 拒绝、`<image>` 扩展 `light-dark`/`image-set`/`cross-fade`、CSS 动画 `currentColor` 解析、`ex` 系数 `0.5` 及 reftest `TestRendered` 派发（+1 文件 / +7 子测：`register-property` 全绿） |
 | `/css/css-font-loading/` (33 全量) | **10/33 (24/106, 30.3%)** | Phase 1158 摸底；`FontFaceSet` CSS-connected 与描述符校验 |
 | `/css/cssom-view/` (前 150 项) | **54/150 (212/598, 36.0%)** | Phase 1159 摸底（共 247 项）；`getBoundingClientRect`/命中测试/`GeometryUtils`/`MediaQueryList` |
 | `/css/css-rhythm/` (35 全量) | **8/35 (70/201, 22.9%)** | Phase 1159 摸底；`block-step-*` 属性解析与块级步进布局 |
@@ -124,6 +124,9 @@
 | `/css/css-values/` (前 150 项) | **55/150 (974/1,972, 36.7%)** | Phase 1175 摸底（共 504 项）；`attr()` 类型求值与 `calc()` 插值 |
 | `/css/css-pseudo/` (前 150 项) | **58/150 (158/336, 38.7%)** | Phase 1175 摸底（共 359 项）；`Element.pseudo()`/`CSSPseudoElement` 与 `::selection` |
 | `/css/css-tables/` (前 150 项) | **70/150 (125/305, 46.7%)** | Phase 1175 摸底（共 339 项）；`absolute-tables-*` 绝对定位表格宽度与 reftest |
+| `/css/css-grid/abspos/` (134 非挂起) | **112/134 (289/406, 83.6%)** | Phase 1177 摸底（共 215 项，前 150 中 16 项 `orthogonal-*` 超时）；静态位置与网格区域尺寸 |
+| `/css/css-grid/layout-algorithm/` (66 全量) | **16/66 (149/559, 24.2%)** | Phase 1177 摸底；基线对齐固有尺寸与轨道弹性计算 |
+| `/css/css-view-transitions/` (前 150 项) | **10/150 (3/163, 6.7%)** | Phase 1177 摸底（共 504 项）；视图过渡伪元素渲染 reftest |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

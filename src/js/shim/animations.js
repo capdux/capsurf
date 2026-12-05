@@ -2415,6 +2415,14 @@ if (typeof globalThis !== "undefined") {
               if (pv) return pv;
             } catch (e) {}
           }
+        } else if (low === "currentcolor") {
+          const isColorProp = prop === "color" || prop.endsWith("color") ||
+            (prop.startsWith("--") && getRegisteredAnimProp(prop) && String(getRegisteredAnimProp(prop).syntax || "").includes("<color>"));
+          if (isColorProp) {
+            const c = (baseStyles && typeof baseStyles.get === "function" && baseStyles.get("color")) ||
+              (elForInherit && typeof getComputedStyle === "function" ? getComputedStyle(elForInherit).getPropertyValue("color") : "");
+            if (c) return String(c);
+          }
         }
         return rawVal;
       };
