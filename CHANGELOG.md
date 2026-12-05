@@ -5996,3 +5996,7 @@
 ## [Phase 1232] with-options (#102) & with-ports (#103) 100% + without-ports 28/29 + writable-streams 11/15
 - `src/js/shim/{window,streams}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `postMessage` 去重触发/0 参校验/`MessagePort` 令牌、`WritableStream` `_readyRejected`/结算序/`!_started` erroring/`_inFlightClose`。
 - `test/stats.md`: 晋级 `/webmessaging/with-options/` (**9/9, #102**) 与 `/webmessaging/with-ports/` (**24/24, #103**) 至 §0.1 全绿，更新 `without-ports/` (**28/29**)、`writable-streams/` (**11/15, 150/191**)，登记 `selection/contenteditable/` (**1/8**)。
+
+## [Phase 1233] writable-streams 13/15 (+2/+31) + 3 新池摸底
+- `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `WritableStream` `_started` 微任务过渡、内部拒绝 `.catch` 抑制与并发 `abort` 复用。
+- `test/stats.md`: 更新 `streams/writable-streams/` (**13/15, 181/191**)，登记 `intersection-observer/v2/` (**12/38**)、`workers/interfaces/` (**6/29**)、`WebCryptoAPI/import_export/` (**0/20**)。

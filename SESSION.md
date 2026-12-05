@@ -9593,3 +9593,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1232]** `/webmessaging/with-options/` **9/9 (#102)** + `/webmessaging/with-ports/` **24/24 (37/37, #103)** + `/webmessaging/without-ports/` **28/29 (+2/+15)** + `/streams/writable-streams/` **11/15 (+2/+10 至 150/191)** + 1 个新池摸底：
   - `src/js/shim/{window,streams}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`dispatchPostMessage` 消除双触发 `onmessage`、`postMessage()` 0 参校验、`MessagePort` 构造令牌、`WritableStream` `_readyRejected`/结算序/`!_started` 延迟 erroring 与 `_inFlightClose`（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`6020592e`）：`/webmessaging/with-options/`（9 全量）**9/9 (9/9, 第 102 个全绿目录)**、`/selection/contenteditable/`（8 全量）**1/8 (22/188)**。
+
+- **[2026-12-05 Phase 1233]** `/streams/writable-streams/` **13/15 (+2 文件 / +31 子测至 181/191)** + 3 个新池摸底：
+  - `src/js/shim/streams.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`WritableStream` `_started` 统一微任务过渡、内部拒绝 `.catch(() => {})` 消除未处理拒绝、`_finishErroring` 保持 `_pendingAbortRequest` 直至 `abortPromise` 结算（`error`/`general` 通过，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`d60be32a`）：`/intersection-observer/v2/`（38 全量）**12/38 (23/61)**、`/workers/interfaces/`（29 全量）**6/29 (3/40)**、`/WebCryptoAPI/import_export/`（20 全量）**0/20 (61/7,667)**。

@@ -584,10 +584,12 @@
       this._closedSettled = true;
     } else if (stream._state === "errored" || stream._state === "erroring") {
       this._readyDeferred.reject(stream._storedError);
+      this._readyDeferred.promise.catch(function () {});
       this._readySettled = true;
       this._readyRejected = true;
       if (stream._state === "errored") {
         this._closedDeferred.reject(stream._storedError);
+        this._closedDeferred.promise.catch(function () {});
         this._closedSettled = true;
       }
     }
@@ -677,12 +679,14 @@
       this._readyDeferred = createDeferred();
     }
     this._readyDeferred.reject(err);
+    this._readyDeferred.promise.catch(function () {});
     this._readySettled = true;
     this._readyRejected = true;
     if (this._closedSettled) {
       this._closedDeferred = createDeferred();
     }
     this._closedDeferred.reject(err);
+    this._closedDeferred.promise.catch(function () {});
     this._closedSettled = true;
     s._writer = null;
     this._stream = null;
@@ -736,30 +740,24 @@
     this._controller = new WritableStreamDefaultController(this, _wsCtrlToken);
 
     const self = this;
-    if (typeof startFn === "function") {
-      const startResult = Reflect.apply(startFn, underlyingSink, [this._controller]);
-      if (startResult && typeof startResult.then === "function") {
-        Promise.resolve(startResult).then(function () {
-          self._started = true;
-          if (self._state === "erroring") {
-            self._finishErroring();
-          } else {
-            self._advanceQueue();
-          }
-        }, function (e) {
-          self._started = true;
-          if (self._state === "erroring") {
-            self._finishErroring();
-          } else {
-            self._startErroring(e);
-          }
-        });
+    const startResult = typeof startFn === "function"
+      ? Reflect.apply(startFn, underlyingSink, [this._controller])
+      : undefined;
+    Promise.resolve(startResult).then(function () {
+      self._started = true;
+      if (self._state === "erroring") {
+        self._finishErroring();
       } else {
-        this._started = true;
+        self._advanceQueue();
       }
-    } else {
-      this._started = true;
-    }
+    }, function (e) {
+      self._started = true;
+      if (self._state === "erroring") {
+        self._finishErroring();
+      } else {
+        self._startErroring(e);
+      }
+    });
   }
   Object.defineProperty(WritableStream.prototype, "locked", {
     get: function () { return this._writer !== null; },
@@ -851,6 +849,7 @@
       this._writer._readyDeferred = createDeferred();
     }
     this._writer._readyDeferred.reject(e);
+    this._writer._readyDeferred.promise.catch(function () {});
     this._writer._readySettled = true;
     this._writer._readyRejected = true;
   };
@@ -884,8 +883,8 @@
     }
     if (this._pendingAbortRequest) {
       const req = this._pendingAbortRequest;
-      this._pendingAbortRequest = null;
       if (req.wasAlreadyErroring) {
+        this._pendingAbortRequest = null;
         req.deferred.reject(e);
       } else if (typeof this._abortFn === "function") {
         const self = this;
@@ -897,17 +896,21 @@
           abortPromise = Promise.reject(e);
         }
         abortPromise.then(function () {
+          if (self._pendingAbortRequest === req) self._pendingAbortRequest = null;
           req.deferred.resolve(undefined);
         }, function (abortErr) {
+          if (self._pendingAbortRequest === req) self._pendingAbortRequest = null;
           req.deferred.reject(abortErr);
         });
       } else {
+        this._pendingAbortRequest = null;
         req.deferred.resolve(undefined);
       }
     }
     if (this._writer) {
       if (!this._writer._closedSettled) {
         this._writer._closedDeferred.reject(e);
+        this._writer._closedDeferred.promise.catch(function () {});
         this._writer._closedSettled = true;
       }
     }
