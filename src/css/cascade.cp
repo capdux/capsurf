@@ -7117,6 +7117,8 @@ pub struct ComputedStyle {
                                     _.font_weight = @floatCast(l.value);
                                     _.font_weight_needs_js = false;
                                 }
+                            } else {
+                                return;
                             }
                         } else {
                             let fs: f32 = 16.0;

@@ -21,11 +21,17 @@
       const DomExc = (typeof DOMException === "function") ? DOMException : Error;
       throw new DomExc("Failed to set '" + propName + "' on 'FontFace': The value provided ('" + s + "') could not be parsed.", "SyntaxError");
     }
+    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeFontFaceDescriptor === "function") {
+      return globalThis.__capsurf_canonicalizeFontFaceDescriptor(propName, s);
+    }
     const canon = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeCalcToken === "function")
       ? globalThis.__capsurf_canonicalizeCalcToken : null;
+    const splitFn = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_splitCssTokens === "function")
+      ? globalThis.__capsurf_splitCssTokens : null;
     const low = s.toLowerCase();
     if (!canon) return low;
-    return low.split(/\s+/).filter(Boolean).map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canon(tk) : tk).join(" ");
+    const toks = splitFn ? splitFn(low) : low.split(/\s+/).filter(Boolean);
+    return toks.map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canon(tk) : tk).join(" ");
   }
 
   // 1. FontFace class

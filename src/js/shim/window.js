@@ -11020,12 +11020,42 @@ function installWindow(global) {
           }
         }
       } else if (syn === "<color>") {
+        let colVal = val;
+        if (/\bcurrentcolor\b/i.test(colVal) && !globalThis.__capsurf_inCanonColor) {
+          globalThis.__capsurf_inCanonColor = true;
+          try {
+            let curEl = (elOpt && elOpt.nodeType === 1) ? elOpt : _activeComputedEl;
+            let resolvedCol = "";
+            if (curEl === element && computedMap) {
+              const selfC = String(computedMap.get("color") || "").trim();
+              if (selfC && selfC.toLowerCase() !== "currentcolor" && selfC.toLowerCase() !== "inherit") {
+                resolvedCol = selfC;
+              } else {
+                curEl = curEl.parentElement || curEl.parentNode;
+              }
+            }
+            let guard = 0;
+            while (!resolvedCol && curEl && curEl.nodeType === 1 && guard++ < 32) {
+              const cMap = collectRawComputedMapReadonly(curEl, "");
+              const rawC = cMap ? String(cMap.get("color") || "").trim() : "";
+              if (rawC && rawC.toLowerCase() !== "currentcolor" && rawC.toLowerCase() !== "inherit") {
+                resolvedCol = rawC;
+                break;
+              }
+              curEl = curEl.parentElement || curEl.parentNode;
+            }
+            if (!resolvedCol) resolvedCol = "rgb(0, 0, 0)";
+            colVal = colVal.replace(/\bcurrentcolor\b/gi, resolvedCol);
+          } finally {
+            globalThis.__capsurf_inCanonColor = false;
+          }
+        }
         if (typeof globalThis.__capsurf_normalizeSingleColor === "function") {
-          const nc = globalThis.__capsurf_normalizeSingleColor(val);
+          const nc = globalThis.__capsurf_normalizeSingleColor(colVal);
           if (nc) return nc;
         }
         if (typeof globalThis.__capsurf_normalizeCssValue === "function") {
-          return globalThis.__capsurf_normalizeCssValue("color", val);
+          return globalThis.__capsurf_normalizeCssValue("color", colVal);
         }
       } else if (syn === "<angle>") {
         const am = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(val);
@@ -16580,14 +16610,17 @@ function installWindow(global) {
     const fWidthLow = fWidthRaw.toLowerCase();
     if (Object.prototype.hasOwnProperty.call(FW_KW, fWidthLow)) {
       computedMap.set("font-width", FW_KW[fWidthLow]);
-    } else if (/^calc\(/i.test(fWidthRaw)) {
-      const inner = evalSignCalls(fWidthRaw.slice(5, -1), element).trim().replace(/%/g, "");
-      if (/^[\d+\-*/().\s]+$/.test(inner)) {
-        try {
-          const nv = Function("return (" + inner + ")")();
-          if (typeof nv === "number" && isFinite(nv)) computedMap.set("font-width", String(Math.max(0, Number(nv.toFixed(6)))) + "%");
-        } catch (_) {}
+    } else if (/^(?:calc|min|max|clamp|sin|cos|tan|atan|asin|acos|atan2|pow|sqrt|hypot|log|exp|abs|sign|round|mod|rem)\(/i.test(fWidthRaw)) {
+      let fwStretchParentFs = 16;
+      const pElFwS = element ? (element.parentElement || element.parentNode) : null;
+      if (pElFwS && pElFwS.nodeType === 1) {
+        const pm = collectRawComputedMapReadonly(pElFwS, "");
+        const pfs = pm ? String(pm.get("font-size") || "").trim() : "";
+        const ppx = evalCssLengthExpr(pfs || "16px", 16, 16);
+        if (ppx !== null && isFinite(ppx) && ppx > 0) fwStretchParentFs = ppx;
       }
+      const nv = evalCssLengthExpr(evalSignCalls(fWidthRaw, element), 100, fwStretchParentFs);
+      if (nv !== null && isFinite(nv)) computedMap.set("font-width", String(Math.max(0, Number(nv.toFixed(6)))) + "%");
     }
     const syncedFontWidth = computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
     computedMap.set("font-width", syncedFontWidth);

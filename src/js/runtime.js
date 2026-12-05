@@ -15892,7 +15892,7 @@
           }
           if (context === "font-face" && (lowerName === "font-stretch" || lowerName === "font-weight" || lowerName === "font-style")) {
             if (!isValidFontFaceDescriptor(lowerName, val)) continue;
-            val = splitCssTokens(val.trim().toLowerCase()).map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canonicalizeCalcToken(tk) : tk).join(" ");
+            val = canonicalizeFontFaceDescriptor(lowerName, val);
           }
           if (context === "page" && rawName.toLowerCase() === "size") {
             val = canonicalizePageSize(val);
@@ -16222,7 +16222,7 @@
           } else {
             if (context === "font-face" && (key === "font-stretch" || key === "font-weight" || key === "font-style")) {
             if (!isValidFontFaceDescriptor(key, v)) return;
-            v = splitCssTokens(v.trim().toLowerCase()).map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canonicalizeCalcToken(tk) : tk).join(" ");
+            v = canonicalizeFontFaceDescriptor(key, v);
           } else {
             if (!isValidCssValue(key, v)) return;
             v = normalizeCssSpecifiedValue(key, v);
@@ -16660,9 +16660,27 @@
       }
       return true;
     }
+    function canonicalizeFontFaceDescriptor(key, val) {
+      const k = String(key || "").toLowerCase();
+      const toks = splitCssTokens(String(val || "").trim().toLowerCase()).map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canonicalizeCalcToken(tk) : tk);
+      if ((k === "font-weight" || k === "font-stretch" || k === "font-width") && toks.length === 2 && toks[0] === toks[1]) {
+        return toks[0];
+      }
+      if (k === "font-style" && toks.length >= 2 && toks[0] === "oblique") {
+        const isZeroAng = (a) => /^0(?:\.0+)?(?:deg|rad|grad|turn)?$/i.test(a);
+        if ((toks.length === 2 && isZeroAng(toks[1])) || (toks.length === 3 && isZeroAng(toks[1]) && isZeroAng(toks[2]))) {
+          return "normal";
+        }
+        if (toks.length === 3 && toks[1] === toks[2]) {
+          return "oblique " + toks[1];
+        }
+      }
+      return toks.join(" ");
+    }
     if (typeof globalThis !== "undefined") {
       globalThis.__capsurf_isValidFontFaceDescriptor = isValidFontFaceDescriptor;
       globalThis.__capsurf_canonicalizeCalcToken = canonicalizeCalcToken;
+      globalThis.__capsurf_canonicalizeFontFaceDescriptor = canonicalizeFontFaceDescriptor;
     }
     function canonicalizePageSize(raw) {
       const s = String(raw == null ? "" : raw).trim().toLowerCase();
@@ -70327,12 +70345,42 @@
             }
           }
         } else if (syn === "<color>") {
+          let colVal = val;
+          if (/\bcurrentcolor\b/i.test(colVal) && !globalThis.__capsurf_inCanonColor) {
+            globalThis.__capsurf_inCanonColor = true;
+            try {
+              let curEl = (elOpt && elOpt.nodeType === 1) ? elOpt : _activeComputedEl;
+              let resolvedCol = "";
+              if (curEl === element && computedMap) {
+                const selfC = String(computedMap.get("color") || "").trim();
+                if (selfC && selfC.toLowerCase() !== "currentcolor" && selfC.toLowerCase() !== "inherit") {
+                  resolvedCol = selfC;
+                } else {
+                  curEl = curEl.parentElement || curEl.parentNode;
+                }
+              }
+              let guard = 0;
+              while (!resolvedCol && curEl && curEl.nodeType === 1 && guard++ < 32) {
+                const cMap = collectRawComputedMapReadonly(curEl, "");
+                const rawC = cMap ? String(cMap.get("color") || "").trim() : "";
+                if (rawC && rawC.toLowerCase() !== "currentcolor" && rawC.toLowerCase() !== "inherit") {
+                  resolvedCol = rawC;
+                  break;
+                }
+                curEl = curEl.parentElement || curEl.parentNode;
+              }
+              if (!resolvedCol) resolvedCol = "rgb(0, 0, 0)";
+              colVal = colVal.replace(/\bcurrentcolor\b/gi, resolvedCol);
+            } finally {
+              globalThis.__capsurf_inCanonColor = false;
+            }
+          }
           if (typeof globalThis.__capsurf_normalizeSingleColor === "function") {
-            const nc = globalThis.__capsurf_normalizeSingleColor(val);
+            const nc = globalThis.__capsurf_normalizeSingleColor(colVal);
             if (nc) return nc;
           }
           if (typeof globalThis.__capsurf_normalizeCssValue === "function") {
-            return globalThis.__capsurf_normalizeCssValue("color", val);
+            return globalThis.__capsurf_normalizeCssValue("color", colVal);
           }
         } else if (syn === "<angle>") {
           const am = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)$/i.exec(val);
@@ -75887,14 +75935,17 @@
       const fWidthLow = fWidthRaw.toLowerCase();
       if (Object.prototype.hasOwnProperty.call(FW_KW, fWidthLow)) {
         computedMap.set("font-width", FW_KW[fWidthLow]);
-      } else if (/^calc\(/i.test(fWidthRaw)) {
-        const inner = evalSignCalls(fWidthRaw.slice(5, -1), element).trim().replace(/%/g, "");
-        if (/^[\d+\-*/().\s]+$/.test(inner)) {
-          try {
-            const nv = Function("return (" + inner + ")")();
-            if (typeof nv === "number" && isFinite(nv)) computedMap.set("font-width", String(Math.max(0, Number(nv.toFixed(6)))) + "%");
-          } catch (_) {}
+      } else if (/^(?:calc|min|max|clamp|sin|cos|tan|atan|asin|acos|atan2|pow|sqrt|hypot|log|exp|abs|sign|round|mod|rem)\(/i.test(fWidthRaw)) {
+        let fwStretchParentFs = 16;
+        const pElFwS = element ? (element.parentElement || element.parentNode) : null;
+        if (pElFwS && pElFwS.nodeType === 1) {
+          const pm = collectRawComputedMapReadonly(pElFwS, "");
+          const pfs = pm ? String(pm.get("font-size") || "").trim() : "";
+          const ppx = evalCssLengthExpr(pfs || "16px", 16, 16);
+          if (ppx !== null && isFinite(ppx) && ppx > 0) fwStretchParentFs = ppx;
         }
+        const nv = evalCssLengthExpr(evalSignCalls(fWidthRaw, element), 100, fwStretchParentFs);
+        if (nv !== null && isFinite(nv)) computedMap.set("font-width", String(Math.max(0, Number(nv.toFixed(6)))) + "%");
       }
       const syncedFontWidth = computedMap.get("font-width") || computedMap.get("font-stretch") || "100%";
       computedMap.set("font-width", syncedFontWidth);
@@ -86483,11 +86534,17 @@
         const DomExc = (typeof DOMException === "function") ? DOMException : Error;
         throw new DomExc("Failed to set '" + propName + "' on 'FontFace': The value provided ('" + s + "') could not be parsed.", "SyntaxError");
       }
+      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeFontFaceDescriptor === "function") {
+        return globalThis.__capsurf_canonicalizeFontFaceDescriptor(propName, s);
+      }
       const canon = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeCalcToken === "function")
         ? globalThis.__capsurf_canonicalizeCalcToken : null;
+      const splitFn = (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_splitCssTokens === "function")
+        ? globalThis.__capsurf_splitCssTokens : null;
       const low = s.toLowerCase();
       if (!canon) return low;
-      return low.split(/\s+/).filter(Boolean).map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canon(tk) : tk).join(" ");
+      const toks = splitFn ? splitFn(low) : low.split(/\s+/).filter(Boolean);
+      return toks.map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canon(tk) : tk).join(" ");
     }
 
     // 1. FontFace class

@@ -9394,3 +9394,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1182]** `/css/css-fonts/variations/` **22/34 (+42 子测至 327/486)** + `/css/css-properties-values-api/` **97/124 (+11 子测至 1,228/1,372, 89.5%)** + 3 个新池摸底：
   - `src/js/shim/{cssom,window,fonts}.js` + `src/css/cascade.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `font-weight` `atan2`/`progress` JS 兜底、`setProperty` `calc` 化简、`FontFace` 描述符校验与 `calc` 化简、`canonicalizeRegisteredPropVal` 支持 `<transform-function>`/`<transform-list>`、及 `cascade.cp` `font` 简写 `font-weight`/数学函数支持（`cpc brief` 4 门禁 + `test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增：`/css/css-color-adjust/`（36 全量）**15/36 (133/178, 41.7%)**、`/css/css-page/`（前 150）**57/150 (59/152, 38.0%)**、`/css/css-nesting/`（43 全量）**10/43 (49/132, 23.3%)**。
+
+- **[2026-12-05 Phase 1183]** `/css/css-fonts/variations/` **23/34 (+1/+8 至 335/486)** + `/css/css-properties-values-api/` **97/124 (+5 至 1,237/1,372, 90.2%)** + 3 个新池摸底：
+  - `src/js/shim/{window,cssom,fonts}.js` + `src/css/cascade.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：补齐 `<color>` `currentcolor` 祖先解析（含防递归环）、`font-stretch` 数学函数父字号求值、`canonicalizeFontFaceDescriptor` 等界范围折叠与 `oblique 0deg`/`0rad -> normal`、`splitCssTokens` 拆分、及 `cascade.cp` `font` 简写越界字重拒绝（`cpc brief` 4 门禁 + `test_js_dom.cp` **9/9 PASS**）；`font-parse-numeric-stretch-style-weight` 100% 全绿。
+  - 摸底新增：`/css/css-box/`（147 全量）**31/147 (665/910, 21.1%)**、`/css/css-masking/mask-image/`（119 全量）**17/119 (15/117, 14.3%)**、`/css/css-transforms/matrix/`（69 全量）**0/69 (0/69, 0.0%)**。

@@ -5796,3 +5796,7 @@
 ## [Phase 1182] css-fonts/variations 327/486 (+42 子测) + props-values 1,228/1,372 (+11) + color-adjust/page/nesting 摸底
 - `src/js/shim/{cssom,window,fonts}.js`, `src/css/cascade.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `font-weight` JS 兜底、`setProperty` `calc` 化简、`FontFace` 校验、`<transform-*>` 计算值规范化与 `cascade.cp` `font` 简写。
 - `test/stats.md`: 同步 `/css/css-fonts/variations/` (**22/34, 327/486**)、`/css/css-properties-values-api/` (**97/124, 1,228/1,372**)，登记 `/css/css-color-adjust/` (**15/36**)、`/css/css-page/` (**57/150**)、`/css/css-nesting/` (**10/43**)。
+
+## [Phase 1183] css-fonts/variations 23/34 (335/486) + props-values 1,237/1,372 (90.2%) + box/mask-image/matrix 摸底
+- `src/js/shim/{window,cssom,fonts}.js`, `src/css/cascade.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `currentcolor` 祖先解析、`font-stretch` 数学函数、`canonicalizeFontFaceDescriptor` 折叠与越界字重拒绝。
+- `test/stats.md`: 同步 `/css/css-fonts/variations/` (**23/34, 335/486**)、`/css/css-properties-values-api/` (**97/124, 1,237/1,372**)，登记 `/css/css-box/` (**31/147**)、`/css/css-masking/mask-image/` (**17/119**)、`/css/css-transforms/matrix/` (**0/69**)。

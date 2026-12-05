@@ -10532,7 +10532,7 @@
         }
         if (context === "font-face" && (lowerName === "font-stretch" || lowerName === "font-weight" || lowerName === "font-style")) {
           if (!isValidFontFaceDescriptor(lowerName, val)) continue;
-          val = splitCssTokens(val.trim().toLowerCase()).map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canonicalizeCalcToken(tk) : tk).join(" ");
+          val = canonicalizeFontFaceDescriptor(lowerName, val);
         }
         if (context === "page" && rawName.toLowerCase() === "size") {
           val = canonicalizePageSize(val);
@@ -10862,7 +10862,7 @@
         } else {
           if (context === "font-face" && (key === "font-stretch" || key === "font-weight" || key === "font-style")) {
           if (!isValidFontFaceDescriptor(key, v)) return;
-          v = splitCssTokens(v.trim().toLowerCase()).map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canonicalizeCalcToken(tk) : tk).join(" ");
+          v = canonicalizeFontFaceDescriptor(key, v);
         } else {
           if (!isValidCssValue(key, v)) return;
           v = normalizeCssSpecifiedValue(key, v);
@@ -11300,9 +11300,27 @@
     }
     return true;
   }
+  function canonicalizeFontFaceDescriptor(key, val) {
+    const k = String(key || "").toLowerCase();
+    const toks = splitCssTokens(String(val || "").trim().toLowerCase()).map((tk) => /^(?:calc|min|max|clamp)\(/i.test(tk) ? canonicalizeCalcToken(tk) : tk);
+    if ((k === "font-weight" || k === "font-stretch" || k === "font-width") && toks.length === 2 && toks[0] === toks[1]) {
+      return toks[0];
+    }
+    if (k === "font-style" && toks.length >= 2 && toks[0] === "oblique") {
+      const isZeroAng = (a) => /^0(?:\.0+)?(?:deg|rad|grad|turn)?$/i.test(a);
+      if ((toks.length === 2 && isZeroAng(toks[1])) || (toks.length === 3 && isZeroAng(toks[1]) && isZeroAng(toks[2]))) {
+        return "normal";
+      }
+      if (toks.length === 3 && toks[1] === toks[2]) {
+        return "oblique " + toks[1];
+      }
+    }
+    return toks.join(" ");
+  }
   if (typeof globalThis !== "undefined") {
     globalThis.__capsurf_isValidFontFaceDescriptor = isValidFontFaceDescriptor;
     globalThis.__capsurf_canonicalizeCalcToken = canonicalizeCalcToken;
+    globalThis.__capsurf_canonicalizeFontFaceDescriptor = canonicalizeFontFaceDescriptor;
   }
   function canonicalizePageSize(raw) {
     const s = String(raw == null ? "" : raw).trim().toLowerCase();
