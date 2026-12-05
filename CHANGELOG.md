@@ -6286,3 +6286,7 @@
 ## [Phase 1305] webmessaging/MessageEvent 3/5 (12/14) + svg/shapes 25/28
 - `src/js/shim/{window,events/event}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`, `src/eval/wpt_native_runner.cp`: `dispatchTrustedEvent` 修复 `MessagePort`/`dispatchPostMessage` `isTrusted`、`initMessageEvent` 参数校验、队列交错调度、`.svg` 清除默认 `body` margin。
 - `test/stats.md`: 更新 `/svg/shapes/` (**25/28**)。
+
+## [Phase 1306] WebCryptoAPI getRandomValues/randomUUID (42/42) + svg 36/65 + custom-elements
+- `src/render/painter.cp`, `src/js/shim/window.js`, `src/js/shim/element/{custom-element,html-classes,element}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime{,_source.cp}`: SVG `<circle>`/`<ellipse>` `parseSvgDimOrPct` + `url(#pattern)` 透明回退、`getRandomValues` `TypeMismatchError` + `assert_throws_quotaexceedederror`、`digest` 分块拼接、`generateKey` 空 `usages` 校验、`getName`/`HTMLElement`/`precustomized` 修复。
+- `test/stats.md`: 新增 `WebCryptoAPI/getRandomValues + randomUUID` (**2/2, 42/42**)，更新 `/svg/geometry/` (**7/22**)、`/svg/coordinate-systems/` (**7/15**)、`/WebCryptoAPI/digest/` (**100/535**)。

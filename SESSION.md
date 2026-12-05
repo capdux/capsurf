@@ -9841,3 +9841,9 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1305]** **`webmessaging/MessageEvent` 3/5 (12/14) + `svg/shapes/rect-01.svg` PASS**：
   - `src/js/shim/{window,events/event}.js` + `src/js/runtime{,_source.cp}`：`MessagePort._scheduleFlush` 与 `dispatchPostMessage` 改用 `dispatchTrustedEvent` 修复 `isTrusted`、`initMessageEvent` 必传参数校验、`messageTaskQueue`/`taskQueue` 交错调度；`src/eval/wpt_native_runner.cp` 对 `.svg`/`.svgz` 注入 `html, body { margin: 0; padding: 0; }`。
   - 验证：`cpc fix`/`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**，`webmessaging/MessageEvent` **3/5 (12/14)**（`MessageEvent.any.html`、`MessageEvent-trusted.window.html` 通过），`svg/shapes/rect-0*` **2/5**（`rect-01.svg` 通过）。
+
+- **[2026-12-06 Phase 1306]** **`WebCryptoAPI/getRandomValues` (39/39) + `randomUUID` (3/3) 全绿 + `/svg/` 33/65 -> 36/65**：
+  - `src/render/painter.cp`：`resolveSvgElementFill` 遇到未命中渐变的 `url(...)` 返回透明（`svg/coordinate-systems/` **6/15 -> 7/15**），`<circle>`/`<ellipse>` 接入 `parseSvgDimOrPct`（`svg/geometry/` **5/22 -> 7/22**）。
+  - `src/js/shim/window.js` + `src/eval/wpt_native_runner.cp`：`getRandomValues` 对 `DataView`/`Float16|32|64Array` 抛 `TypeMismatchError` 并补齐 `assert_throws_quotaexceedederror`；`digest` 改 8KB 分块消除 `O(N^2)` 超时（**100/535**）；`generateKey` 空 `usages` 抛 `SyntaxError`。
+  - `src/js/shim/element/{custom-element,html-classes,element}.js`：`CustomElementRegistry.getName` 非函数校验、`HTMLElement` 非法构造校验、`precustomized` 不误标 `_preDefinition`。
+  - 验证：`cpc fix`/`cpc brief` PASS，`svg/` **36/65**，`WebCryptoAPI/getRandomValues` **39/39**，`WebCryptoAPI/randomUUID` **3/3**。

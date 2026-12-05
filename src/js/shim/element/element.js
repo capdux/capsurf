@@ -4462,7 +4462,7 @@ function installElementExtensions(proto) {
     shadow.delegatesFocus = Boolean(init.delegatesFocus);
     shadow.serializable = Boolean(init.serializable);
     shadow.clonable = Boolean(init.clonable);
-    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isElementDefined === "function" && !globalThis.__capsurf_isElementDefined(this)) {
+    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isElementDefined === "function" && !globalThis.__capsurf_isElementDefined(this) && this._customElementState !== "precustomized") {
       shadow._preDefinition = true;
     }
     if (typeof global.__capsurf_attach_shadow_native === "function" && typeof this._nid === "number" && this._nid > 0) {

@@ -1008,6 +1008,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.assert_readonly = assert_readonly;\n" ++
     "  root.assert_any = assert_any;\n" ++
     "  root.assert_throws_dom = assert_throws_dom;\n" ++
+    "  root.assert_throws_quotaexceedederror = function (func, expected_quota, expected_requested, description) { return assert_throws_dom('QuotaExceededError', func, description); };\n" ++
     "  root.assert_throws_js = assert_throws_js;\n" ++
     "  root.assert_throws_exactly = assert_throws_exactly;\n" ++
     "  root.promise_rejects_exactly = promise_rejects_exactly;\n" ++

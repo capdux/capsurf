@@ -33619,7 +33619,7 @@
       shadow.delegatesFocus = Boolean(init.delegatesFocus);
       shadow.serializable = Boolean(init.serializable);
       shadow.clonable = Boolean(init.clonable);
-      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isElementDefined === "function" && !globalThis.__capsurf_isElementDefined(this)) {
+      if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isElementDefined === "function" && !globalThis.__capsurf_isElementDefined(this) && this._customElementState !== "precustomized") {
         shadow._preDefinition = true;
       }
       if (typeof global.__capsurf_attach_shadow_native === "function" && typeof this._nid === "number" && this._nid > 0) {
@@ -34779,6 +34779,9 @@
 
     function HTMLElement() {
       const targetCtor = new.target;
+      if (targetCtor === HTMLElement) {
+        throw new TypeError("Illegal constructor");
+      }
       if (targetCtor) {
         const stack = constructionStacks.get(targetCtor);
         if (stack && stack.length > 0) {
@@ -34801,6 +34804,9 @@
             return el;
           }
         }
+      }
+      if (targetCtor) {
+        throw new TypeError("Illegal constructor");
       }
     }
     HTMLElement.prototype = Object.create(ElementProto);
@@ -89124,6 +89130,10 @@
         ? Object.assign({}, algorithm, { name: entry.name })
         : { name: entry.name };
 
+      if (!Array.isArray(usages) || usages.length === 0) {
+        throw new DOMException("Usages cannot be empty when creating a key.", "SyntaxError");
+      }
+
       if (entry.asymmetric) {
         const pubAlg = Object.assign({}, normAlg);
         const privAlg = Object.assign({}, normAlg);
@@ -89159,8 +89169,12 @@
       else if (ArrayBuffer.isView(data)) u8 = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
       else u8 = new Uint8Array(0);
       if (typeof globalThis.__capsurf_sha_digest_b64 === "function") {
-        let bin = "";
-        for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+        const parts = [];
+        for (let i = 0; i < u8.length; i += 8192) {
+          const end = Math.min(i + 8192, u8.length);
+          parts.push(String.fromCharCode.apply(null, u8.subarray(i, end)));
+        }
+        const bin = parts.join("");
         const resB64 = globalThis.__capsurf_sha_digest_b64(upperName, btoa(bin));
         if (resB64) {
           const dec = atob(resB64);
@@ -89197,8 +89211,16 @@
     markNative(SubtleCrypto, "SubtleCrypto");
 
     function getRandomValues(typedArray) {
-      if (!typedArray || !ArrayBuffer.isView(typedArray) || (typedArray instanceof DataView)) {
+      if (!typedArray || !ArrayBuffer.isView(typedArray)) {
         throw new TypeError("Failed to execute 'getRandomValues' on 'Crypto': parameter 1 is not of type 'ArrayBufferView'.");
+      }
+      if (
+        (typedArray instanceof DataView) ||
+        (typedArray instanceof Float32Array) ||
+        (typedArray instanceof Float64Array) ||
+        (typeof Float16Array === "function" && (typedArray instanceof Float16Array))
+      ) {
+        throw new DOMException("The provided ArrayBufferView is not an integer type.", "TypeMismatchError");
       }
       if (typedArray.byteLength > 65536) {
         throw new DOMException("The requested length exceeds 65,536 bytes", "QuotaExceededError");
@@ -94151,6 +94173,9 @@
   };
 
   CustomElementRegistry.prototype.getName = function (constructor) {
+    if (typeof constructor !== "function") {
+      throw new TypeError("Failed to execute 'getName' on 'CustomElementRegistry': parameter 1 is not of type 'CustomElementConstructor'.");
+    }
     const def = customElementByCtor.get(constructor);
     return def ? def.name : null;
   };

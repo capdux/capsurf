@@ -187,6 +187,7 @@
 | `/css/CSS2/normal-flow/` | **16/16 (26/26)** | Phase 1290 (`display: flow-root` BFC 建立，全绿) |
 | `/css/css-contain/` | **69/69 (78/78)** | Phase 1292 (全绿) |
 | `/css/css-counter-styles/` | **11/11 (154/154)** | Phase 1293 (`WebIDLParser.js` -> `webidl2.js` 映射，全绿) |
+| `/WebCryptoAPI/getRandomValues` + `randomUUID` | **2/2 (42/42)** | Phase 1306 (`TypeMismatchError` 浮点/DataView 拦截 + `assert_throws_quotaexceedederror`) |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -332,7 +333,7 @@
 | `/import-maps/` (17 全量) | **0/17 (0/26, 0.0%)** | Phase 1221 摸底；`importmap` 未初始化及 `?pipe=sub` `{{GET[name]}}` 宏 |
 | `/console/` (13 全量) | **5/13 (20/29, 38.5%)** | Phase 1221 摸底；WebDriver BiDi、`console` 命名空间描述符、`large-array` OOM 与 `WebIDL2` |
 | `/svg/shapes/` (28 全量) | **25/28 (89.3%)** | Phase 1305 清除 standalone `.svg` `html, body` 默认 margin（`rect-01.svg` 通过）；仅余 `rect-02..04` 等圆角像素差 |
-| `/svg/geometry/` (22 全量) | **5/22 (5/22, 22.7%)** | Phase 1223 修复 `<html:link>` reftest 识别与 `<![CDATA[...]]>` 后实测；17 项 SVG 几何 reftest 像素差异 |
+| `/svg/geometry/` (22 全量) | **7/22 (31.8%)** | Phase 1306 接入 `parseSvgDimOrPct` 百分比支持（+2 文件） |
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
 | `/encoding/streams/` (14 全量) | **13/14 (118/118, 92.9%)** | Phase 1278 补 `ISO-8859-14` 与 detached `ArrayBuffer` 零字节守卫（`decode-non-utf8` 与 `decode-utf8` 均满分，**+2/+3**）；仅余 `realms.window.html` |
 | `/selection/shadow-dom/` (19 全量) | **9/19 (14/58, 47.4%)** | Phase 1227 摸底；`Selection.prototype.getComposedRanges` 未实现(7)、`host` 未定义(2) 与 `attachShadow()` 0 参 |
@@ -350,7 +351,7 @@
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **0/19 (274/12,496, 0.0%)** | Phase 1236 摸底；`pbkdf2` usage/参数校验、`hkdf`/`ecdh` P-521 与 `cfrg`/`argon2` 不匹配 |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **0/9 (295/813, 0.0%)** | Phase 1236 摸底；detached `ArrayBuffer` `verify()`/`sign()` 未拒与 `eddsa_small_order_points` 误返回 `true` |
 | `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **0/7 (15/1,753, 0.9%)** | Phase 1237 摸底；`SubtleCrypto` `aes_cbc`/`aes_ctr`/`aes_gcm`/`aes_ocb`/`chacha20_poly1305`/`rsa_oaep` 校验失败 |
-| `/WebCryptoAPI/digest/` (5 全量) | **0/5 (16/254, 0.0%)** | Phase 1238 摸底；SHA-1 摘要值不匹配、cSHAKE/SHA3 未支持与 kangarootwelve/turboshake OOM |
+| `/WebCryptoAPI/digest/` (5 全量) | **0/5 (100/535)** | Phase 1306 消除 `O(N^2)` 字符串拼接超时（`digest.https.any` 仅余 detached buffer 2 项） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |
@@ -359,7 +360,7 @@
 | `/html/semantics/embedded-content/the-iframe-element/` (152 全量) | **61/152 (66/192, 40.1%)** | Phase 1250 摸底；余 `loading="lazy"`(17)、跨源/权限(6)、`load` `isTrusted`(3)、`.py`/URL(2) |
 | `/webmcp/` (60 全量) | **9/60 (20/116, 15.0%)** | Phase 1250 摸底；余 `executeTool`/`toolchange` 挂起(18)、detached frame(5)、错误类型(4)、WebIDL2/Harness(3) |
 | `/FileAPI/file/` (5 全量) | **4/5 (94/97, 80.0%)** | Phase 1276 补 `serializeFormDataBody` `Uint8Array` 读取 `val._bytes` 与参数转义（**+3/+43**）；仅余 `send-file-formdata-controls` 3 条 CRLF 规范化 |
-| `/svg/coordinate-systems/` (15 全量) | **6/15 (6/15, 40.0%)** | Phase 1261 摸底；SVG `viewBox`/`preserveAspectRatio` 坐标变换 |
+| `/svg/coordinate-systems/` (15 全量) | **7/15 (46.7%)** | Phase 1306 `url(#pattern)` 未命中渐变返回透明（`viewBox-zero-disables-rendering-pattern` 通过） |
 | `/uievents/click/` (7 全量) | **0/7 (0/7, 0.0%)** | Phase 1261 摸底；`testdriver` 点击/辅助键派发 |
 | `/uievents/textInput/` (7 全量) | **0/7 (4/15, 0.0%)** | Phase 1261 摸底；`TextEvent` / `beforeinput` 输入事件 |
 | `/fetch/origin/` (1 全量) | **0/1 (4/43, 9.3%)** | Phase 1277 补 `proto.click` 激活与 `createIframePlaceholderDoc` `_iframeElement`（**+2 子测**）；POST `redirect-and-stash` 待查 |

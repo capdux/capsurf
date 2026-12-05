@@ -536,6 +536,9 @@ CustomElementRegistry.prototype.get = function (name) {
 };
 
 CustomElementRegistry.prototype.getName = function (constructor) {
+  if (typeof constructor !== "function") {
+    throw new TypeError("Failed to execute 'getName' on 'CustomElementRegistry': parameter 1 is not of type 'CustomElementConstructor'.");
+  }
   const def = customElementByCtor.get(constructor);
   return def ? def.name : null;
 };

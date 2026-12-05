@@ -26358,6 +26358,10 @@ const CSS_TYPED_OM_GLOBALS = {
       ? Object.assign({}, algorithm, { name: entry.name })
       : { name: entry.name };
 
+    if (!Array.isArray(usages) || usages.length === 0) {
+      throw new DOMException("Usages cannot be empty when creating a key.", "SyntaxError");
+    }
+
     if (entry.asymmetric) {
       const pubAlg = Object.assign({}, normAlg);
       const privAlg = Object.assign({}, normAlg);
@@ -26393,8 +26397,12 @@ const CSS_TYPED_OM_GLOBALS = {
     else if (ArrayBuffer.isView(data)) u8 = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     else u8 = new Uint8Array(0);
     if (typeof globalThis.__capsurf_sha_digest_b64 === "function") {
-      let bin = "";
-      for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+      const parts = [];
+      for (let i = 0; i < u8.length; i += 8192) {
+        const end = Math.min(i + 8192, u8.length);
+        parts.push(String.fromCharCode.apply(null, u8.subarray(i, end)));
+      }
+      const bin = parts.join("");
       const resB64 = globalThis.__capsurf_sha_digest_b64(upperName, btoa(bin));
       if (resB64) {
         const dec = atob(resB64);
@@ -26431,8 +26439,16 @@ const CSS_TYPED_OM_GLOBALS = {
   markNative(SubtleCrypto, "SubtleCrypto");
 
   function getRandomValues(typedArray) {
-    if (!typedArray || !ArrayBuffer.isView(typedArray) || (typedArray instanceof DataView)) {
+    if (!typedArray || !ArrayBuffer.isView(typedArray)) {
       throw new TypeError("Failed to execute 'getRandomValues' on 'Crypto': parameter 1 is not of type 'ArrayBufferView'.");
+    }
+    if (
+      (typedArray instanceof DataView) ||
+      (typedArray instanceof Float32Array) ||
+      (typedArray instanceof Float64Array) ||
+      (typeof Float16Array === "function" && (typedArray instanceof Float16Array))
+    ) {
+      throw new DOMException("The provided ArrayBufferView is not an integer type.", "TypeMismatchError");
     }
     if (typedArray.byteLength > 65536) {
       throw new DOMException("The requested length exceeds 65,536 bytes", "QuotaExceededError");

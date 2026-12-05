@@ -30,6 +30,9 @@ function installHtmlClasses(global) {
 
   function HTMLElement() {
     const targetCtor = new.target;
+    if (targetCtor === HTMLElement) {
+      throw new TypeError("Illegal constructor");
+    }
     if (targetCtor) {
       const stack = constructionStacks.get(targetCtor);
       if (stack && stack.length > 0) {
@@ -52,6 +55,9 @@ function installHtmlClasses(global) {
           return el;
         }
       }
+    }
+    if (targetCtor) {
+      throw new TypeError("Illegal constructor");
     }
   }
   HTMLElement.prototype = Object.create(ElementProto);

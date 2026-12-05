@@ -2082,6 +2082,9 @@ fn resolveSvgElementFill(
         if (c := CssColor.parse(t)) {
             return c;
         }
+        if (t.len >= 4 && std.ascii.eqlIgnoreCase(t[0..4], "url(")) {
+            return CssColor.rgba(0, 0, 0, 0);
+        }
     }
     return inherited_fill;
 }
@@ -2106,6 +2109,9 @@ fn resolveSvgElementStroke(
         }
         if (c := CssColor.parse(t)) {
             return c;
+        }
+        if (t.len >= 4 && std.ascii.eqlIgnoreCase(t[0..4], "url(")) {
+            return CssColor.rgba(0, 0, 0, 0);
         }
     }
     return CssColor.rgba(0, 0, 0, 0);
@@ -2459,14 +2465,15 @@ fn paintSvgChildrenDirect(
             let cx: f32 = 0.0;
             let cy: f32 = 0.0;
             let cr: f32 = 0.0;
+            const diag_ref = @sqrt((vb_w * vb_w + vb_h * vb_h) * 0.5);
             if (a := cnode.getAttribute("cx")) {
-                if (v := parseSvgNum(a)) cx = v;
+                if (v := parseSvgDimOrPct(a, vb_w)) cx = v;
             }
             if (a := cnode.getAttribute("cy")) {
-                if (v := parseSvgNum(a)) cy = v;
+                if (v := parseSvgDimOrPct(a, vb_h)) cy = v;
             }
             if (a := cnode.getAttribute("r")) {
-                if (v := parseSvgNum(a)) cr = v;
+                if (v := parseSvgDimOrPct(a, diag_ref)) cr = v;
             }
             if (cr > 0.0 && (fill_c.a > 0 || stroke_c.a > 0)) {
                 const sr = cr * scale;
@@ -2491,16 +2498,16 @@ fn paintSvgChildrenDirect(
             let rx: f32 = 0.0;
             let ry: f32 = 0.0;
             if (a := cnode.getAttribute("cx")) {
-                if (v := parseSvgNum(a)) cx = v;
+                if (v := parseSvgDimOrPct(a, vb_w)) cx = v;
             }
             if (a := cnode.getAttribute("cy")) {
-                if (v := parseSvgNum(a)) cy = v;
+                if (v := parseSvgDimOrPct(a, vb_h)) cy = v;
             }
             if (a := cnode.getAttribute("rx")) {
-                if (v := parseSvgNum(a)) rx = v;
+                if (v := parseSvgDimOrPct(a, vb_w)) rx = v;
             }
             if (a := cnode.getAttribute("ry")) {
-                if (v := parseSvgNum(a)) ry = v;
+                if (v := parseSvgDimOrPct(a, vb_h)) ry = v;
             }
             if (rx > 0.0 && ry > 0.0 && fill_c.a > 0) {
                 const srx = rx * scale;
