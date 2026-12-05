@@ -1313,7 +1313,8 @@ function reportError(err) {
         if (!filename || filename === "<eval>" || filename === "eval") {
           filename = String(location.href);
         } else if (filename.indexOf("://") === -1) {
-          try { filename = new URL(filename, location.href).href; } catch (_u) {}
+          const relPath = filename.charAt(0) === "/" ? filename : ("/" + filename);
+          try { filename = new URL(relPath, location.href).href; } catch (_u) {}
         }
       }
       const evt = new ErrorEvent("error", {

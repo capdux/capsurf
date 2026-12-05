@@ -52,14 +52,15 @@ function getLabelControl(labelEl) {
   }
   function findFirst(node) {
     if (!node) return null;
-    let child = node.firstChild;
-    while (child) {
-      if (child.nodeType === 1) {
+    const kids = node.childNodes || node._children;
+    if (!kids || !kids.length) return null;
+    for (let i = 0; i < kids.length; i++) {
+      const child = kids[i];
+      if (child && child.nodeType === 1) {
         if (isLabelable(child)) return child;
         const sub = findFirst(child);
         if (sub) return sub;
       }
-      child = child.nextSibling;
     }
     return null;
   }

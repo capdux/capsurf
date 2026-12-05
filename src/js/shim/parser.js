@@ -818,10 +818,16 @@ ParsedElement.prototype.appendChild = function (child) {
   const oldDoc = child.ownerDocument || null;
   const newDoc = this.ownerDocument || this;
   child.parentNode = this;
+  if (child.parentNode !== this) {
+    try { Object.defineProperty(child, "parentNode", { value: this, writable: true, configurable: true }); } catch (_ep) {}
+  }
   if (oldDoc !== newDoc) {
     adoptParsedSubtree(child, oldDoc, newDoc);
   } else {
     child.ownerDocument = newDoc;
+  }
+  if (child.ownerDocument !== newDoc) {
+    try { Object.defineProperty(child, "ownerDocument", { value: newDoc, writable: true, configurable: true }); } catch (_eo) {}
   }
   this._children.push(child);
   return child;

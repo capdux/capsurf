@@ -172,6 +172,7 @@
 | `/selection/textcontrols/` | **5/5 (68/68)** | Phase 1281 |
 | `/html/webappapis/timers/` | **10/10 (10/10)** | Phase 1281 |
 | `/html/semantics/forms/constraints/` | **12/12 (541/541)** | Phase 1283 |
+| `/html/semantics/forms/the-label-element/` | **7/7 (84/84)** | Phase 1284 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -303,7 +304,6 @@
 | `/html/semantics/forms/textfieldselection/` (14 全量) | **7/14 (274+/576, 50.0%)** | Phase 1214 修复 `focus()` 选区保留（`selection-start-end` 升至 **37/45**）；余 `onselect`/`textarea` `select()` 队列与 `selection.html` |
 | `/html/semantics/permission-element/` (11 全量) | **3/11 (6/15, 27.3%)** | Phase 1213 摸底；`font-weight`/`word-spacing` 限幅与 `border-image` 禁用 |
 | `/html/semantics/embedded-content/media-elements/` (40 全量) | **30/40 (142/154, 75.0%)** | Phase 1217 移除 `window.js` 重复 `TextTrackCue`/`VTTCue` 覆写（**+3 文件 / +11 子测**）；余 `<track>` 加载与 `HTMLMediaElement` 异步事件 |
-| `/html/semantics/forms/the-label-element/` (7 全量) | **6/7 (83/84, 85.7%)** | Phase 1224 `label.control` 支持断开元素树 `for` 查找（**+1 子测**）；仅余 `label-attributes.sub.html` 1 子测 (iframe `.sub` 宏替换) |
 | `/html/dom/elements/the-innertext-and-outertext-properties/` (20 全量) | **18/20 (1,209/1,236, 90.0%)** | Phase 1215 摸底；仅余 `getter.html` `<input>` 空白与 `multiple-text-nodes.window.html` |
 | `/css/css-values/urls/` (20 全量) | **10/20 (68/137, 50.0%)** | Phase 1215 摸底；URL 请求修饰符与自定义属性相对 URL 解析 |
 | `/css/css-values/tree-counting/` (23 全量) | **1/23 (59/145, 4.3%)** | Phase 1215 摸底；动态 `sibling-index()`/`sibling-count()` 求值与序列化 |

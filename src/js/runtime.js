@@ -3565,7 +3565,8 @@
           if (!filename || filename === "<eval>" || filename === "eval") {
             filename = String(location.href);
           } else if (filename.indexOf("://") === -1) {
-            try { filename = new URL(filename, location.href).href; } catch (_u) {}
+            const relPath = filename.charAt(0) === "/" ? filename : ("/" + filename);
+            try { filename = new URL(relPath, location.href).href; } catch (_u) {}
           }
         }
         const evt = new ErrorEvent("error", {
@@ -38888,7 +38889,7 @@
           return fn(contentWindow, message);
         }
         const msgOrig = (global.location && global.location.origin) ? String(global.location.origin) : "*";
-        const srcWin = global.window || global;
+        const srcWin = contentWindow.parent || global.window || global;
         const deliver = function () {
           const EvCtor = (typeof MessageEvent === "function") ? MessageEvent : Event;
           const ev = new EvCtor("message", { data: message, origin: msgOrig, source: srcWin });
@@ -45702,14 +45703,15 @@
     }
     function findFirst(node) {
       if (!node) return null;
-      let child = node.firstChild;
-      while (child) {
-        if (child.nodeType === 1) {
+      const kids = node.childNodes || node._children;
+      if (!kids || !kids.length) return null;
+      for (let i = 0; i < kids.length; i++) {
+        const child = kids[i];
+        if (child && child.nodeType === 1) {
           if (isLabelable(child)) return child;
           const sub = findFirst(child);
           if (sub) return sub;
         }
-        child = child.nextSibling;
       }
       return null;
     }
@@ -54003,10 +54005,16 @@
     const oldDoc = child.ownerDocument || null;
     const newDoc = this.ownerDocument || this;
     child.parentNode = this;
+    if (child.parentNode !== this) {
+      try { Object.defineProperty(child, "parentNode", { value: this, writable: true, configurable: true }); } catch (_ep) {}
+    }
     if (oldDoc !== newDoc) {
       adoptParsedSubtree(child, oldDoc, newDoc);
     } else {
       child.ownerDocument = newDoc;
+    }
+    if (child.ownerDocument !== newDoc) {
+      try { Object.defineProperty(child, "ownerDocument", { value: newDoc, writable: true, configurable: true }); } catch (_eo) {}
     }
     this._children.push(child);
     return child;

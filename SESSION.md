@@ -9770,3 +9770,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1283]** **#163 `/html/semantics/forms/constraints/` 12/12 全绿 (541/541)** + **`/html/semantics/forms/the-textarea-element/` 恢复 16/17 (19/20)** + **`/html/webappapis/scripting/` 39/50 (+1 子测)**：
   - `vendor/quickjs/libregexp.c` + `src/eval/wpt_native_runner.cp` + `src/js/shim/{index,events/event,events/dispatch}.js` + `src/js/runtime{,_source.cp}`：QuickJS `libregexp.c` `v` 标志补 `&& inclass`（重编 `libqjs.a`，修复 `pattern` `"http://..."`）、`wpt_native_runner.cp` 先 `drainJobs()` 再 `__capsurf_pump_timers()`、`textarea` 克隆保留 `_valueDirty`、`initMessageEvent.length === 1` 与 `reportError` `colno`/`filename`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1284]** **#164 `/html/semantics/forms/the-label-element/` 7/7 全绿 (84/84)**：
+  - `src/js/shim/{parser,events/dispatch,element/forms/label,element/html-classes}.js` + `src/js/runtime{,_source.cp}`：`ParsedElement.appendChild` 用 `Object.defineProperty` 覆盖原生 `parentNode`/`ownerDocument`、`label.js` `findFirst` 遍历 `childNodes || _children`、`dispatch.js` `reportError` 栈帧前导 `/`、`contentWindow.postMessage` `srcWin` 对齐 `contentWindow.parent`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。

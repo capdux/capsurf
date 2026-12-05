@@ -6200,3 +6200,7 @@
 ## [Phase 1283] #163 html/semantics/forms/constraints 12/12 (541/541) + the-textarea-element 16/17 恢复
 - `vendor/quickjs/libregexp.c`, `src/eval/wpt_native_runner.cp`, `src/js/shim/{index,events/event,events/dispatch}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: QuickJS `v` 标志 `&& inclass` 修复并重编 `libqjs.a`、`drainJobs()` 前置、`textarea` 克隆 `_valueDirty`、`initMessageEvent.length === 1`、`reportError`。
 - `test/stats.md`: 晋升 `/html/semantics/forms/constraints/` (#163) 至 §0.1，更新 `/html/semantics/forms/the-textarea-element/` (**16/17, 19/20**)。
+
+## [Phase 1284] #164 html/semantics/forms/the-label-element 7/7 (84/84)
+- `src/js/shim/{parser,events/dispatch,element/forms/label,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ParsedElement.appendChild` 覆盖原生 `parentNode`/`ownerDocument`、`label.js` `findFirst` 遍历 `childNodes || _children`、`reportError` 前导 `/`、`postMessage` `srcWin`。
+- `test/stats.md`: 晋升 `/html/semantics/forms/the-label-element/` (#164) 至 §0.1。

@@ -4283,7 +4283,7 @@ function installHtmlClasses(global) {
         return fn(contentWindow, message);
       }
       const msgOrig = (global.location && global.location.origin) ? String(global.location.origin) : "*";
-      const srcWin = global.window || global;
+      const srcWin = contentWindow.parent || global.window || global;
       const deliver = function () {
         const EvCtor = (typeof MessageEvent === "function") ? MessageEvent : Event;
         const ev = new EvCtor("message", { data: message, origin: msgOrig, source: srcWin });
