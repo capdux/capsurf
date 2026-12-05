@@ -45566,6 +45566,8 @@
   // TextEncoderStream, TextDecoderStream, ByteLengthQueuingStrategy, CountQueuingStrategy
 
   (function () {
+    const _promiseThen = Promise.prototype.then;
+    const _domException = typeof DOMException === "function" ? DOMException : null;
     function createDeferred() {
       let resolve, reject;
       const promise = new Promise(function (res, rej) {
@@ -45680,7 +45682,7 @@
         this.error(e);
         throw e;
       }
-      if (s._closeRequested || s._state !== "readable") return;
+      if (s._state !== "readable") return;
       s._queue.push({ value: chunk, size: chunkSize });
       s._queueTotalSize += chunkSize;
       s._callPullIfNeeded();
@@ -45803,7 +45805,7 @@
       } else if (typeof underlyingSource !== "object" && typeof underlyingSource !== "function") {
         throw new TypeError("Failed to construct 'ReadableStream': parameter 1 is not an object.");
       }
-      const strat = extractSize(strategy, 1);
+      const strat = strategy === undefined ? { highWaterMark: 1, size: function () { return 1; } } : extractSize(strategy, 1);
       if (underlyingSource.type !== undefined) {
         const typeStr = String(underlyingSource.type);
         if (typeStr !== "bytes") {
@@ -45845,19 +45847,23 @@
       if (typeof startFn === "function") {
         const startResult = startFn.call(underlyingSource, this._controller);
         if (startResult && typeof startResult.then === "function") {
-          startResult.then(function () {
+          _promiseThen.call(startResult, function () {
             self._started = true;
             self._callPullIfNeeded();
           }, function (e) {
             self._errorInternal(e);
           });
         } else {
-          this._started = true;
-          Promise.resolve().then(function () { self._callPullIfNeeded(); });
+          _promiseThen.call(Promise.resolve(), function () {
+            self._started = true;
+            self._callPullIfNeeded();
+          });
         }
       } else {
-        this._started = true;
-        Promise.resolve().then(function () { self._callPullIfNeeded(); });
+        _promiseThen.call(Promise.resolve(), function () {
+          self._started = true;
+          self._callPullIfNeeded();
+        });
       }
     }
     Object.defineProperty(ReadableStream.prototype, "locked", {
@@ -45964,7 +45970,7 @@
       let readAgain = false;
       let hasClosedError = false;
       let closedError = undefined;
-      reader.closed.catch(function (e) {
+      _promiseThen.call(reader.closed, undefined, function (e) {
         if (reading) {
           hasClosedError = true;
           closedError = e;
@@ -46011,30 +46017,34 @@
         );
         return Promise.resolve();
       }
-      const s1 = new ReadableStream({
-        start: function (c) { ctrl1 = c; },
-        pull: pullAlgorithm,
-        cancel: function (r) {
-          canceled1 = true; reason1 = r;
-          if (canceled2) {
-            reader.cancel([reason1, reason2]).then(cancelPromise.resolve, cancelPromise.reject);
-          }
-          return cancelPromise.promise;
-        },
-      });
-      const s2 = new ReadableStream({
-        start: function (c) { ctrl2 = c; },
-        pull: pullAlgorithm,
-        cancel: function (r) {
-          canceled2 = true; reason2 = r;
-          if (canceled1) {
-            reader.cancel([reason1, reason2]).then(cancelPromise.resolve, cancelPromise.reject);
-          }
-          return cancelPromise.promise;
-        },
-      });
+      const us1 = Object.create(null);
+      us1.start = function (c) { ctrl1 = c; };
+      us1.pull = pullAlgorithm;
+      us1.cancel = function (r) {
+        canceled1 = true; reason1 = r;
+        if (canceled2) {
+          _promiseThen.call(_origReaderCancel.call(reader, [reason1, reason2]), cancelPromise.resolve, cancelPromise.reject);
+        }
+        return cancelPromise.promise;
+      };
+      const s1 = new ReadableStream(us1);
+      const us2 = Object.create(null);
+      us2.start = function (c) { ctrl2 = c; };
+      us2.pull = pullAlgorithm;
+      us2.cancel = function (r) {
+        canceled2 = true; reason2 = r;
+        if (canceled1) {
+          _promiseThen.call(_origReaderCancel.call(reader, [reason1, reason2]), cancelPromise.resolve, cancelPromise.reject);
+        }
+        return cancelPromise.promise;
+      };
+      const s2 = new ReadableStream(us2);
       return [s1, s2];
     };
+    const _origGetReader = ReadableStream.prototype.getReader;
+    const _origReaderRead = ReadableStreamDefaultReader.prototype.read;
+    const _origReaderCancel = ReadableStreamDefaultReader.prototype.cancel;
+    const _origReaderReleaseLock = ReadableStreamDefaultReader.prototype.releaseLock;
     function parsePipeOptions(options) {
       if (options !== undefined && options !== null && typeof options !== "object") {
         throw new TypeError("options must be an object");
@@ -46156,11 +46166,16 @@
             if (shouldPropagateAbortError) throw e;
           });
         }
-        const cancelPromise = !preventCancel ? reader.cancel(error) : Promise.resolve(undefined);
+        function runCancel() {
+          if (preventCancel) return Promise.resolve(undefined);
+          const wasErrored = source._state === "errored";
+          const p = reader.cancel(error);
+          return wasErrored ? p.catch(function () {}) : p;
+        }
         return abortPromise.then(
-          function () { return cancelPromise; },
+          function () { return runCancel(); },
           function (abortErr) {
-            return Promise.resolve(cancelPromise).then(
+            return runCancel().then(
               function () { throw abortErr; },
               function () { throw abortErr; }
             );
@@ -46169,7 +46184,9 @@
       }
       if (signal) {
         abortAlgorithm = function () {
-          const error = signal.reason !== undefined ? signal.reason : new Error("Aborted");
+          const error = signal.reason !== undefined
+            ? signal.reason
+            : (_domException ? new _domException("The operation was aborted.", "AbortError") : Object.assign(new Error("Aborted"), { name: "AbortError" }));
           shutdownWithAction(function () { return abortAction(error); }, true, error);
         };
         if (signal.aborted) {
@@ -46284,15 +46301,7 @@
               }
             }
           );
-        }).catch(function (err) {
-          reading = false;
-          if (shuttingDown) return;
-          if (!preventAbort) {
-            shutdownWithAction(function () { return writer.abort(err); }, true, err);
-          } else {
-            shutdown(true, err);
-          }
-        });
+        }, function () {});
       }
       pump();
       return pipePromise;
@@ -46340,28 +46349,28 @@
     }
     ReadableStream.prototype.values = function (options) {
       const preventCancel = options && options.preventCancel;
-      const reader = this.getReader();
+      const reader = _origGetReader.call(this);
       const it = Object.create(AsyncIterProto);
       it.next = function () {
-        return reader.read().then(function (res) {
-          if (res.done) reader.releaseLock();
+        return _promiseThen.call(_origReaderRead.call(reader), function (res) {
+          if (res.done) _origReaderReleaseLock.call(reader);
           return res;
         }, function (e) {
-          try { reader.releaseLock(); } catch (_) {}
+          try { _origReaderReleaseLock.call(reader); } catch (_) {}
           throw e;
         });
       };
       it.return = function (value) {
         if (!preventCancel) {
-          return reader.cancel(value).then(function () {
-            try { reader.releaseLock(); } catch (_) {}
+          return _promiseThen.call(_origReaderCancel.call(reader, value), function () {
+            try { _origReaderReleaseLock.call(reader); } catch (_) {}
             return { value: value, done: true };
           }, function (e) {
-            try { reader.releaseLock(); } catch (_) {}
+            try { _origReaderReleaseLock.call(reader); } catch (_) {}
             throw e;
           });
         }
-        reader.releaseLock();
+        _origReaderReleaseLock.call(reader);
         return Promise.resolve({ value: value, done: true });
       };
       return it;
@@ -46400,11 +46409,24 @@
           });
         },
         cancel: function (reason) {
-          if (typeof iter.return === "function") {
-            return Promise.resolve(iter.return(reason)).then(function () {});
+          const ret = iter.return;
+          if (ret === undefined || ret === null) {
+            return Promise.resolve(undefined);
+          }
+          if (typeof ret !== "function") {
+            return Promise.reject(new TypeError("Iterator return is not a function"));
+          }
+          try {
+            return Promise.resolve(ret.call(iter, reason)).then(function (res) {
+              if (!res || (typeof res !== "object" && typeof res !== "function")) {
+                throw new TypeError("Iterator result is not an object");
+              }
+            });
+          } catch (e) {
+            return Promise.reject(e);
           }
         },
-      });
+      }, { highWaterMark: 0 });
     };
 
     // ==================== WritableStream ====================
@@ -46568,7 +46590,7 @@
       } else if (typeof underlyingSink !== "object" && typeof underlyingSink !== "function") {
         throw new TypeError("Failed to construct 'WritableStream': parameter 1 is not an object.");
       }
-      const strat = extractSize(strategy, 1);
+      const strat = strategy === undefined ? { highWaterMark: 1, size: function () { return 1; } } : extractSize(strategy, 1);
       if (underlyingSink.type !== undefined) {
         throw new RangeError("Failed to construct 'WritableStream': Invalid type is specified");
       }
@@ -46946,6 +46968,7 @@
       this._cancelPromise = null;
       this._flushPromise = null;
       this._finishPromise = null;
+      this._abortHandled = false;
       let startResolve;
       const startPromise = new Promise(function (res) { startResolve = res; });
 
@@ -46985,7 +47008,7 @@
           const finishDef = createDeferred();
           self._finishPromise = finishDef.promise;
           runCancelOnce(reason).then(function () {
-            if (self._writable._state === "errored") {
+            if (!self._abortHandled && self._writable._state === "errored") {
               finishDef.reject(self._writable._storedError);
               return;
             }
@@ -47078,7 +47101,10 @@
           });
         },
         abort: function (reason) {
-          if (self._finishPromise) return self._finishPromise;
+          if (self._finishPromise) {
+            self._abortHandled = true;
+            return self._finishPromise;
+          }
           const finishDef = createDeferred();
           self._finishPromise = finishDef.promise;
           runCancelOnce(reason).then(function () {

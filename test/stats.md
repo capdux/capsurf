@@ -273,8 +273,8 @@
 | `/uievents/mouse/` (17 全量) | **0/17 (1/75, 0.0%)** | Phase 1224 摸底；`action_sequence()` 未实现(12) 及异步鼠标事件超时(5) |
 | `/encoding/streams/` (14 全量) | **10/14 (103/112, 71.4%)** | Phase 1227 延迟 `setTimeout(0)` 至 8 跳微任务后排干（`backpressure.any.html` 通过）及 `SJIS_MAP` 补齐 `0x9085`（**+1/+3**）；余 `ISO-2022-JP`、`SharedArrayBuffer` 与跨 realm |
 | `/fetch/api/headers/` (12 全量) | **10/12 (216/286, 83.3%)** | Phase 1229 补齐 `GLOBAL.{isWindow,isWorker}`、`Headers` 构造顺序及 `HeadersIteratorPrototype`（**+2/+13**）；仅余 `header-values*` `%00`/`.py` |
-| `/streams/readable-streams/` (18 全量) | **10/18 (262/347, 55.6%)** | Phase 1229 修复 `strategy` 求值顺序、同步 `pull` 与 `tee` 延迟报错（`constructor`/`bad-underlying-sources` 通过，**+2/+6**） |
-| `/streams/piping/` (13 全量) | **11/13 (224/229, 84.6%)** | Phase 1239 补齐 `AbortSignal` 实例校验、`abortAction` 拒绝优先级、`closeDest()`、`queueMicrotask` 写入、`inFlightWrite` 与 `source.closed` 先检（**+4/+8**，仅余 5 子测） |
+| `/streams/readable-streams/` (18 全量) | **13/18 (278/347, 72.2%)** | Phase 1240 将 `_started` 移入 `start` 微任务、放宽 `enqueue` 尾端校验、`from` 补 `{ highWaterMark: 0 }` 与 `iter.return` 校验及 `tee`/`values` 防原型劫持（**+3/+16**） |
+| `/streams/piping/` (13 全量) | **12/13 (227/229, 92.3%)** | Phase 1240 移除 `writer.ready` 误捕获、`abortAction` 串行等待 `abortPromise` 后再 `cancel` 与 `AbortError` 使用 `DOMException`（**+1/+3**，仅余 2 子测） |
 | `/streams/transform-streams/` (11 全量) | **10/11 (132/133, 90.9%)** | Phase 1239 引入 `_finishPromise` 并移除 `cancel` 对 `_hasControllerError` 误抛（**+1/+1**，仅余 1 子测） |
 | `/selection/shadow-dom/` (19 全量) | **9/19 (14/58, 47.4%)** | Phase 1227 摸底；`Selection.prototype.getComposedRanges` 未实现(7)、`host` 未定义(2) 与 `attachShadow()` 0 参 |
 | `/streams/readable-byte-streams/` (10 全量) | **0/10 (67/233, 0.0%)** | Phase 1227 摸底；`ReadableByteStreamController`/`byobRequest` 未实现、BYOB `getReader` 与缓冲转移 |
@@ -304,6 +304,9 @@
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
 | `/fetch/api/credentials/` (3 全量) | **0/3 (0/14, 0.0%)** | Phase 1239 摸底；`Response.type` `"default"` vs `"basic"` (2) 与 `.py` 未执行 (1) |
 | `/fetch/metadata/` (3 全量) | **0/3 (0/11, 0.0%)** | Phase 1239 摸底；CORS `Access-Control-Allow-Origin` 响应头缺失与 `.sub` 宏未替换 |
+| `/html/webappapis/microtask-queuing/` (3 全量) | **1/3 (6/8, 33.3%)** | Phase 1240 摸底；`queueMicrotask` 透传多余参数与 `queue-microtask-exceptions` 异步异常闭环 |
+| `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
+| `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |
