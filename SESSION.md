@@ -9755,3 +9755,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1278]** **`/encoding/streams/` 13/14 (+2/+3 至 118/118)**：
   - `src/eval/wpt_native_runner.cp` + `src/js/shim/{file,index,element/html-classes,element/forms/input}.js` + `src/js/runtime{,_source.cp}`：`ISO-8859-14` `TextDecoder` 表、detached `ArrayBuffer` 零字节守卫、`contentWindow.postMessage` 异步派发、`document.all`、`test_driver_internal.action_sequence`、`/form-echo.py` 与 `HTMLInputElement.name` USV 规范化（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1279]** **#156 `/uievents/keyboard/` 5/5 全绿 (15/15)** + **`/the-img-element/` 162/285 (+149 子测)** + **`/selection/caret/` 12/31 (+6 子测)**：
+  - `src/eval/wpt_native_runner.cp` + `src/js/dom_binding.cp` + `src/js/shim/element/html-element.js` + `src/js/runtime{,_source.cp}`：`__capsurf_test_driver_send_keys` PUA 键码映射与粘滞修饰键、`action_sequence` 强制覆盖与 `key` 动作、`promise_test.get_signal()`、`img.complete` 空 `src`/`srcset` 同步完成与 `dataset` `ns === null` 放行（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。

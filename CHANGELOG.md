@@ -6180,3 +6180,7 @@
 ## [Phase 1278] encoding/streams 13/14 (118/118)
 - `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,index,element/html-classes,element/forms/input}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ISO-8859-14`、detached `ArrayBuffer` 零字节守卫、`contentWindow.postMessage`、`document.all`、`action_sequence`、`/form-echo.py`、`HTMLInputElement.name` USV。
 - `test/stats.md`: 更新 `/encoding/streams/` (**13/14, 118/118**)。
+
+## [Phase 1279] #156 uievents/keyboard 5/5 + the-img-element 162/285 (+149) + selection/caret 12/31
+- `src/eval/wpt_native_runner.cp`, `src/js/dom_binding.cp`, `src/js/shim/element/html-element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `send_keys` PUA 映射与粘滞修饰键、`action_sequence` 强制覆盖与 `key` 动作、`get_signal()`、`img.complete`、`dataset` `ns === null`。
+- `test/stats.md`: 晋升 `/uievents/keyboard/` (#156) 至 §0.1，更新 `/the-img-element/` (**2/5, 162/285**)、`/selection/caret/` (**4/7, 12/31**)。

@@ -591,6 +591,14 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    var cleanups = [];\n" ++
     "    var t = {\n" ++
     "      name: name || '',\n" ++
+    "      get_signal: function() {\n" ++
+    "        if (!this._signalCtrl && typeof root.AbortController === 'function') {\n" ++
+    "          var ctrl = new root.AbortController();\n" ++
+    "          this._signalCtrl = ctrl;\n" ++
+    "          cleanups.push(function() { try { ctrl.abort(); } catch (_ae) {} });\n" ++
+    "        }\n" ++
+    "        return this._signalCtrl ? this._signalCtrl.signal : undefined;\n" ++
+    "      },\n" ++
     "      step: function(f, this_obj) {\n" ++
     "        var args = [];\n" ++
     "        for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);\n" ++
@@ -684,6 +692,14 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    }\n" ++
     "    var t = {\n" ++
     "      name: name || '',\n" ++
+    "      get_signal: function() {\n" ++
+    "        if (!this._signalCtrl && typeof root.AbortController === 'function') {\n" ++
+    "          var ctrl = new root.AbortController();\n" ++
+    "          this._signalCtrl = ctrl;\n" ++
+    "          cleanups.push(function() { try { ctrl.abort(); } catch (_ae) {} });\n" ++
+    "        }\n" ++
+    "        return this._signalCtrl ? this._signalCtrl.signal : undefined;\n" ++
+    "      },\n" ++
     "      step: function(f, this_obj) {\n" ++
     "        var args = [];\n" ++
     "        for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);\n" ++
@@ -1167,30 +1183,57 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      frameEl._capsurfWptDoc = fdoc;\n" ++
     "      return fdoc;\n" ++
     "    }\n" ++
+    "    var _wptPuaMap = {\n" ++
+    "      '\\uE003': 'Backspace', '\\uE004': 'Tab', '\\uE007': 'Enter', '\\uE008': 'Shift',\n" ++
+    "      '\\uE009': 'Control', '\\uE00A': 'Alt', '\\uE00C': 'Escape', '\\uE00D': ' ',\n" ++
+    "      '\\uE012': 'ArrowLeft', '\\uE013': 'ArrowUp', '\\uE014': 'ArrowRight', '\\uE015': 'ArrowDown',\n" ++
+    "      '\\uE017': 'Delete', '\\uE03D': 'Meta', '\\uE050': 'Shift', '\\uE051': 'Control',\n" ++
+    "      '\\uE052': 'Alt', '\\uE053': 'Meta'\n" ++
+    "    };\n" ++
     "    root.__capsurf_test_driver_send_keys = function(element, keys) {\n" ++
     "      try {\n" ++
     "        if (element && typeof element.focus === 'function') element.focus();\n" ++
     "        var s = String(keys == null ? '' : keys);\n" ++
     "        var KE = typeof root.KeyboardEvent === 'function' ? root.KeyboardEvent : (typeof KeyboardEvent === 'function' ? KeyboardEvent : root.Event);\n" ++
     "        var disp = typeof root.__capsurf_dispatchTrustedEvent === 'function' ? root.__capsurf_dispatchTrustedEvent : function(t, ev) { return t.dispatchEvent(ev); };\n" ++
+    "        var modState = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false };\n" ++
+    "        var heldMods = [];\n" ++
     "        for (var i = 0; i < s.length; i++) {\n" ++
-    "          var ch = s.charAt(i);\n" ++
-    "          var kd = new KE('keydown', { key: ch, bubbles: true, cancelable: true, view: root });\n" ++
+    "          var rawCh = s.charAt(i);\n" ++
+    "          var ch = _wptPuaMap[rawCh] || rawCh;\n" ++
+    "          if (ch === 'Shift' || ch === 'Control' || ch === 'Alt' || ch === 'Meta') {\n" ++
+    "            if (ch === 'Shift') modState.shiftKey = true;\n" ++
+    "            else if (ch === 'Control') modState.ctrlKey = true;\n" ++
+    "            else if (ch === 'Alt') modState.altKey = true;\n" ++
+    "            else if (ch === 'Meta') modState.metaKey = true;\n" ++
+    "            heldMods.push(ch);\n" ++
+    "            disp(element, new KE('keydown', { key: ch, shiftKey: modState.shiftKey, ctrlKey: modState.ctrlKey, altKey: modState.altKey, metaKey: modState.metaKey, bubbles: true, cancelable: true, composed: true, view: root }));\n" ++
+    "            continue;\n" ++
+    "          }\n" ++
+    "          var kd = new KE('keydown', { key: ch, shiftKey: modState.shiftKey, ctrlKey: modState.ctrlKey, altKey: modState.altKey, metaKey: modState.metaKey, bubbles: true, cancelable: true, composed: true, view: root });\n" ++
     "          disp(element, kd);\n" ++
-    "          if (!kd.defaultPrevented) {\n" ++
-    "            var kp = new KE('keypress', { key: ch, bubbles: true, cancelable: true, view: root });\n" ++
+    "          if (!kd.defaultPrevented && !modState.ctrlKey && !modState.metaKey && (ch.length === 1 || ch === 'Enter')) {\n" ++
+    "            var kp = new KE('keypress', { key: ch, shiftKey: modState.shiftKey, ctrlKey: modState.ctrlKey, altKey: modState.altKey, metaKey: modState.metaKey, bubbles: true, cancelable: true, composed: true, view: root });\n" ++
     "            disp(element, kp);\n" ++
     "          }\n" ++
-    "          if (element && element.tagName === 'BUTTON' && (ch === ' ' || ch === '\\r' || ch === '\\n')) {\n" ++
+    "          if (element && element.tagName === 'BUTTON' && (ch === ' ' || ch === 'Enter' || ch === '\\r' || ch === '\\n')) {\n" ++
     "            element._capsurfBtnKeyPending = !kd.defaultPrevented;\n" ++
     "          }\n" ++
-    "          var ku = new KE('keyup', { key: ch, bubbles: true, cancelable: true, view: root });\n" ++
+    "          var ku = new KE('keyup', { key: ch, shiftKey: modState.shiftKey, ctrlKey: modState.ctrlKey, altKey: modState.altKey, metaKey: modState.metaKey, bubbles: true, cancelable: true, composed: true, view: root });\n" ++
     "          disp(element, ku);\n" ++
-    "          if (element && element.tagName === 'BUTTON' && (ch === ' ' || ch === '\\r' || ch === '\\n')) {\n" ++
+    "          if (element && element.tagName === 'BUTTON' && (ch === ' ' || ch === 'Enter' || ch === '\\r' || ch === '\\n')) {\n" ++
     "            var shouldClick = element._capsurfBtnKeyPending && !ku.defaultPrevented && !element.disabled;\n" ++
     "            element._capsurfBtnKeyPending = false;\n" ++
     "            if (shouldClick && typeof element.click === 'function') element.click();\n" ++
     "          }\n" ++
+    "        }\n" ++
+    "        for (var hi = heldMods.length - 1; hi >= 0; hi--) {\n" ++
+    "          var mk = heldMods[hi];\n" ++
+    "          if (mk === 'Shift') modState.shiftKey = false;\n" ++
+    "          else if (mk === 'Control') modState.ctrlKey = false;\n" ++
+    "          else if (mk === 'Alt') modState.altKey = false;\n" ++
+    "          else if (mk === 'Meta') modState.metaKey = false;\n" ++
+    "          disp(element, new KE('keyup', { key: mk, shiftKey: modState.shiftKey, ctrlKey: modState.ctrlKey, altKey: modState.altKey, metaKey: modState.metaKey, bubbles: true, cancelable: true, composed: true, view: root }));\n" ++
     "        }\n" ++
     "        return Promise.resolve();\n" ++
     "      } catch (errSend) {\n" ++
@@ -1213,14 +1256,45 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    _tdInternal.in_automation = true;\n" ++
     "    _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
     "    _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
-    "    _tdInternal.action_sequence = function(actions) {\n" ++
+    "    root.__capsurf_test_driver_action_sequence = function(actions) {\n" ++
     "      if (!Array.isArray(actions)) return Promise.resolve();\n" ++
     "      var ptrDown = false;\n" ++
     "      var ptrOrigin = null;\n" ++
     "      var startActive = (root.document && root.document.activeElement) || null;\n" ++
+    "      var KE = typeof root.KeyboardEvent === 'function' ? root.KeyboardEvent : (typeof KeyboardEvent === 'function' ? KeyboardEvent : root.Event);\n" ++
+    "      var disp = typeof root.__capsurf_dispatchTrustedEvent === 'function' ? root.__capsurf_dispatchTrustedEvent : function(t, ev) { return t.dispatchEvent(ev); };\n" ++
+    "      var kMod = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false };\n" ++
     "      for (var ai = 0; ai < actions.length; ai++) {\n" ++
     "        var seq = actions[ai];\n" ++
-    "        if (!seq || seq.type !== 'pointer' || !Array.isArray(seq.actions)) continue;\n" ++
+    "        if (!seq || !Array.isArray(seq.actions)) continue;\n" ++
+    "        if (seq.type === 'key') {\n" ++
+    "          var kTarget = (root.document && root.document.activeElement) || (root.document && root.document.body) || root.document || root;\n" ++
+    "          for (var ki = 0; ki < seq.actions.length; ki++) {\n" ++
+    "            var kact = seq.actions[ki];\n" ++
+    "            if (!kact || kact.type === 'pause') continue;\n" ++
+    "            var kval = _wptPuaMap[String(kact.value || '')] || String(kact.value || '');\n" ++
+    "            if (kact.type === 'keyDown') {\n" ++
+    "              if (kval === 'Shift') kMod.shiftKey = true;\n" ++
+    "              else if (kval === 'Control') kMod.ctrlKey = true;\n" ++
+    "              else if (kval === 'Alt') kMod.altKey = true;\n" ++
+    "              else if (kval === 'Meta') kMod.metaKey = true;\n" ++
+    "              var kd = new KE('keydown', { key: kval, shiftKey: kMod.shiftKey, ctrlKey: kMod.ctrlKey, altKey: kMod.altKey, metaKey: kMod.metaKey, bubbles: true, cancelable: true, composed: true, view: root });\n" ++
+    "              disp(kTarget, kd);\n" ++
+    "              var isModK = (kval === 'Shift' || kval === 'Control' || kval === 'Alt' || kval === 'Meta');\n" ++
+    "              if (!isModK && !kd.defaultPrevented && !kMod.ctrlKey && !kMod.metaKey && (kval.length === 1 || kval === 'Enter')) {\n" ++
+    "                disp(kTarget, new KE('keypress', { key: kval, shiftKey: kMod.shiftKey, ctrlKey: kMod.ctrlKey, altKey: kMod.altKey, metaKey: kMod.metaKey, bubbles: true, cancelable: true, composed: true, view: root }));\n" ++
+    "              }\n" ++
+    "            } else if (kact.type === 'keyUp') {\n" ++
+    "              if (kval === 'Shift') kMod.shiftKey = false;\n" ++
+    "              else if (kval === 'Control') kMod.ctrlKey = false;\n" ++
+    "              else if (kval === 'Alt') kMod.altKey = false;\n" ++
+    "              else if (kval === 'Meta') kMod.metaKey = false;\n" ++
+    "              disp(kTarget, new KE('keyup', { key: kval, shiftKey: kMod.shiftKey, ctrlKey: kMod.ctrlKey, altKey: kMod.altKey, metaKey: kMod.metaKey, bubbles: true, cancelable: true, composed: true, view: root }));\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          continue;\n" ++
+    "        }\n" ++
+    "        if (seq.type !== 'pointer') continue;\n" ++
     "        for (var si = 0; si < seq.actions.length; si++) {\n" ++
     "          var act = seq.actions[si];\n" ++
     "          if (!act) continue;\n" ++
@@ -1258,6 +1332,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      }\n" ++
     "      return Promise.resolve();\n" ++
     "    };\n" ++
+    "    _tdInternal.action_sequence = root.__capsurf_test_driver_action_sequence;\n" ++
     "    try {\n" ++
     "      Object.defineProperty(root, 'test_driver_internal', {\n" ++
     "        configurable: true,\n" ++
@@ -1269,7 +1344,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            _tdInternal.in_automation = true;\n" ++
     "            _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
     "            _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
-    "            if (typeof _tdInternal.action_sequence !== 'function') _tdInternal.action_sequence = root.test_driver_internal.action_sequence;\n" ++
+    "            _tdInternal.action_sequence = root.__capsurf_test_driver_action_sequence;\n" ++
     "          }\n" ++
     "        }\n" ++
     "      });\n" ++

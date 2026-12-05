@@ -5911,7 +5911,11 @@ pub fn mountDom(
         "          const srcsetRaw = this.getAttribute('srcset') || '';" ++
         "          const srcRaw = this.getAttribute('src') || '';" ++
         "          const candidate = srcsetRaw ? _parseFirstSrcsetUrl(srcsetRaw) : srcRaw;" ++
-        "          if (!candidate || !_isFetchableImgUrl(candidate)) {" ++
+        "          if (!srcRaw && !srcsetRaw) {" ++
+        "            self._imgComplete = true;" ++
+        "            self._lastCandidate = '';" ++
+        "            self._lastDims = { width: 0, height: 0 };" ++
+        "          } else if (!candidate || !_isFetchableImgUrl(candidate)) {" ++
         "            self._imgComplete = false;" ++
         "            self._imgLoadSeq = (self._imgLoadSeq || 0) + 1;" ++
         "            const seq = self._imgLoadSeq;" ++
