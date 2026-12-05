@@ -15450,9 +15450,9 @@
         return unescTok === comp.name;
       }
       const ty = comp.name;
-      if (ty === "<length>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
+      if (ty === "<length>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
       if (ty === "<percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
-      if (ty === "<length-percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
+      if (ty === "<length-percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
       if (ty === "<number>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
       if (ty === "<integer>") return /^[+-]?\d+$/.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
       if (ty === "<color>") return isValidCssValue("color", t);
@@ -52063,7 +52063,19 @@
             } else {
               stack[stack.length - 1].appendChild(el);
               if (!isSelfClosing && !HTML_VOID_TAGS.has(lowerTag)) {
-                stack.push(el);
+                if (lowerTag === "style" || lowerTag === "script" || lowerTag === "title" || lowerTag === "textarea") {
+                  const closeRe = new RegExp("</" + lowerTag + "\\s*>", "i");
+                  closeRe.lastIndex = tokenRegex.lastIndex;
+                  const rest = input.slice(tokenRegex.lastIndex);
+                  const cm = closeRe.exec(rest);
+                  const rawEnd = cm ? tokenRegex.lastIndex + cm.index : input.length;
+                  const rawBody = input.slice(tokenRegex.lastIndex, rawEnd);
+                  const textBody = (lowerTag === "title" || lowerTag === "textarea") ? unescapeEntities(rawBody) : rawBody;
+                  if (textBody.length > 0) el.appendChild(doc.createTextNode(textBody));
+                  tokenRegex.lastIndex = cm ? (rawEnd + cm[0].length) : input.length;
+                } else {
+                  stack.push(el);
+                }
               }
             }
           }
@@ -58395,7 +58407,14 @@
         for (const k in frames[i].props) allProps.add(k);
       }
 
-      allProps.forEach(function (prop) {
+      const sortedProps = Array.from(allProps);
+      const fsIdx = sortedProps.indexOf("font-size");
+      if (fsIdx > 0) {
+        sortedProps.splice(fsIdx, 1);
+        sortedProps.unshift("font-size");
+      }
+
+      sortedProps.forEach(function (prop) {
         if (prop === "text-combine-upright" || prop === "unicode-bidi" || prop === "direction" || prop === "animation-composition") return;
         // Collect keyframes that define this property
         const propFrames = [];
@@ -58442,7 +58461,9 @@
         const segT = span > 0 ? (easedP - f0.offset) / span : (easedP >= f1.offset ? 1 : 0);
         const v0 = composeAnimValue(prop, baseVal, f0.val, f0.composite);
         const v1 = composeAnimValue(prop, baseVal, f1.val, f1.composite);
-        out[prop] = clampAnimPropValue(prop, interpolateAnimValue(prop, v0, v1, segT));
+        const fsM = /^([+-]?(?:\d+\.?\d*|\.\d+))px$/i.exec(String(out["font-size"] || (baseStyles && baseStyles.get("font-size")) || ""));
+        const elFsPx = fsM ? parseFloat(fsM[1]) : 16;
+        out[prop] = clampAnimPropValue(prop, interpolateAnimValue(prop, v0, v1, segT, elFsPx));
       });
       return out;
     }
@@ -70080,9 +70101,12 @@
             }
             return tk;
           };
-          if (typeof globalThis.__capsurf_splitCssTokens === "function") {
+          if (syn.includes("#") && !syn.includes("+")) {
+            const items = splitTopLevelCommas(val);
+            if (items.length > 0) return items.map((it) => normStrTok(it.trim())).join(", ");
+          } else if (typeof globalThis.__capsurf_splitCssTokens === "function") {
             const toks = globalThis.__capsurf_splitCssTokens(val);
-            if (toks.length > 0) return toks.map(normStrTok).join(" ");
+            if (toks.length > 0) return toks.map((tk) => tk.endsWith(",") ? (normStrTok(tk.slice(0, -1)) + ",") : normStrTok(tk)).join(" ");
           }
           return normStrTok(val);
         } else if (syn === "<integer>" || syn === "<number>") {
@@ -75802,7 +75826,9 @@
             if (map.has("display")) reMap.set("display", map.get("display"));
             if (customPropChanged) {
               map.forEach(function (v, k) {
-                if (k.startsWith("--")) reMap.set(k, v);
+                if (k.startsWith("--") && !(rawMap._varTemplates && rawMap._varTemplates.has(k) && !(rawMap._animatedKeys && rawMap._animatedKeys.has(k)))) {
+                  reMap.set(k, v);
+                }
               });
               resolveVarsInMap(reMap);
             }
@@ -79798,19 +79824,26 @@
       return this.get(propertyName) !== undefined;
     }
     _entries() {
-      const declaration = this._declaration();
+      const origDeclFn = this._declaration;
+      const declaration = origDeclFn();
       const entries = [];
       const seen = new Set;
-      if (typeof declaration.item === "function" && typeof declaration.length === "number") {
-        for (let i = 0;i < declaration.length; i++) {
-          const property = declaration.item(i);
-          if (!property || seen.has(property))
-            continue;
-          seen.add(property);
-          const values = this.getAll(property);
-          if (values.length)
-            entries.push([property, values]);
+      this._declaration = () => declaration;
+      try {
+        if (typeof declaration.item === "function" && typeof declaration.length === "number") {
+          const len = declaration.length;
+          for (let i = 0; i < len; i++) {
+            const property = declaration.item(i);
+            if (!property || seen.has(property))
+              continue;
+            seen.add(property);
+            const values = this.getAll(property);
+            if (values.length)
+              entries.push([property, values]);
+          }
         }
+      } finally {
+        this._declaration = origDeclFn;
       }
       return entries;
     }
@@ -80360,13 +80393,15 @@
       // while calc/units/clamping (e.g. animation-delay, animation-iteration-count, column-count, baseline-shift)
       // use getComputedStyle's canonicalized & unit-converted values.
       function getTypedComputedStyle(el) {
-        const rawMap = collectRawComputedMap(el, "");
+        let rawMap = null;
         const cs = getComputedStyle(el);
         return {
           getPropertyValue(prop) {
             const p = String(prop || "").toLowerCase();
-            if (_TYPED_PCT_AUTO_PROPS.has(p) && rawMap.has(p)) {
-              const rawVal = String(rawMap.get(p) || "").trim();
+            if (_TYPED_PCT_AUTO_PROPS.has(p)) {
+              if (rawMap === null) rawMap = collectRawComputedMap(el, "");
+              if (rawMap.has(p)) {
+                const rawVal = String(rawMap.get(p) || "").trim();
               const rawLow = rawVal.toLowerCase();
               if (rawLow === "auto" || rawLow === "none" || rawLow === "normal" || rawLow === "min-content" || rawLow === "max-content" || rawLow === "fit-content") {
                 return rawLow;
@@ -80389,8 +80424,10 @@
                 } catch (e) {}
               }
             }
-            if (!rawMap.has(p) && (p === "width" || p === "height" || p === "min-width" || p === "min-height" || p === "block-size" || p === "inline-size" || p === "min-block-size" || p === "min-inline-size")) {
-              return "auto";
+            }
+            if (p === "width" || p === "height" || p === "min-width" || p === "min-height" || p === "block-size" || p === "inline-size" || p === "min-block-size" || p === "min-inline-size") {
+              if (rawMap === null) rawMap = collectRawComputedMap(el, "");
+              if (!rawMap.has(p)) return "auto";
             }
             let raw = cs.getPropertyValue(p);
             if ((p === "opacity" || p === "fill-opacity" || p === "stroke-opacity") && raw) {

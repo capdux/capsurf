@@ -10090,9 +10090,9 @@
       return unescTok === comp.name;
     }
     const ty = comp.name;
-    if (ty === "<length>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
+    if (ty === "<length>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
-    if (ty === "<length-percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
+    if (ty === "<length-percentage>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|px|cm|mm|q|in|pt|pc|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i.test(t) || t === "0" || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<number>") return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<integer>") return /^[+-]?\d+$/.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<color>") return isValidCssValue("color", t);

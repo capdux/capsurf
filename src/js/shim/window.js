@@ -10957,9 +10957,12 @@ function installWindow(global) {
           }
           return tk;
         };
-        if (typeof globalThis.__capsurf_splitCssTokens === "function") {
+        if (syn.includes("#") && !syn.includes("+")) {
+          const items = splitTopLevelCommas(val);
+          if (items.length > 0) return items.map((it) => normStrTok(it.trim())).join(", ");
+        } else if (typeof globalThis.__capsurf_splitCssTokens === "function") {
           const toks = globalThis.__capsurf_splitCssTokens(val);
-          if (toks.length > 0) return toks.map(normStrTok).join(" ");
+          if (toks.length > 0) return toks.map((tk) => tk.endsWith(",") ? (normStrTok(tk.slice(0, -1)) + ",") : normStrTok(tk)).join(" ");
         }
         return normStrTok(val);
       } else if (syn === "<integer>" || syn === "<number>") {
@@ -16679,7 +16682,9 @@ function installWindow(global) {
           if (map.has("display")) reMap.set("display", map.get("display"));
           if (customPropChanged) {
             map.forEach(function (v, k) {
-              if (k.startsWith("--")) reMap.set(k, v);
+              if (k.startsWith("--") && !(rawMap._varTemplates && rawMap._varTemplates.has(k) && !(rawMap._animatedKeys && rawMap._animatedKeys.has(k)))) {
+                reMap.set(k, v);
+              }
             });
             resolveVarsInMap(reMap);
           }
@@ -20675,19 +20680,26 @@ class StylePropertyMapReadOnly {
     return this.get(propertyName) !== undefined;
   }
   _entries() {
-    const declaration = this._declaration();
+    const origDeclFn = this._declaration;
+    const declaration = origDeclFn();
     const entries = [];
     const seen = new Set;
-    if (typeof declaration.item === "function" && typeof declaration.length === "number") {
-      for (let i = 0;i < declaration.length; i++) {
-        const property = declaration.item(i);
-        if (!property || seen.has(property))
-          continue;
-        seen.add(property);
-        const values = this.getAll(property);
-        if (values.length)
-          entries.push([property, values]);
+    this._declaration = () => declaration;
+    try {
+      if (typeof declaration.item === "function" && typeof declaration.length === "number") {
+        const len = declaration.length;
+        for (let i = 0; i < len; i++) {
+          const property = declaration.item(i);
+          if (!property || seen.has(property))
+            continue;
+          seen.add(property);
+          const values = this.getAll(property);
+          if (values.length)
+            entries.push([property, values]);
+        }
       }
+    } finally {
+      this._declaration = origDeclFn;
     }
     return entries;
   }
@@ -21237,13 +21249,15 @@ const CSS_TYPED_OM_GLOBALS = {
     // while calc/units/clamping (e.g. animation-delay, animation-iteration-count, column-count, baseline-shift)
     // use getComputedStyle's canonicalized & unit-converted values.
     function getTypedComputedStyle(el) {
-      const rawMap = collectRawComputedMap(el, "");
+      let rawMap = null;
       const cs = getComputedStyle(el);
       return {
         getPropertyValue(prop) {
           const p = String(prop || "").toLowerCase();
-          if (_TYPED_PCT_AUTO_PROPS.has(p) && rawMap.has(p)) {
-            const rawVal = String(rawMap.get(p) || "").trim();
+          if (_TYPED_PCT_AUTO_PROPS.has(p)) {
+            if (rawMap === null) rawMap = collectRawComputedMap(el, "");
+            if (rawMap.has(p)) {
+              const rawVal = String(rawMap.get(p) || "").trim();
             const rawLow = rawVal.toLowerCase();
             if (rawLow === "auto" || rawLow === "none" || rawLow === "normal" || rawLow === "min-content" || rawLow === "max-content" || rawLow === "fit-content") {
               return rawLow;
@@ -21266,8 +21280,10 @@ const CSS_TYPED_OM_GLOBALS = {
               } catch (e) {}
             }
           }
-          if (!rawMap.has(p) && (p === "width" || p === "height" || p === "min-width" || p === "min-height" || p === "block-size" || p === "inline-size" || p === "min-block-size" || p === "min-inline-size")) {
-            return "auto";
+          }
+          if (p === "width" || p === "height" || p === "min-width" || p === "min-height" || p === "block-size" || p === "inline-size" || p === "min-block-size" || p === "min-inline-size") {
+            if (rawMap === null) rawMap = collectRawComputedMap(el, "");
+            if (!rawMap.has(p)) return "auto";
           }
           let raw = cs.getPropertyValue(p);
           if ((p === "opacity" || p === "fill-opacity" || p === "stroke-opacity") && raw) {

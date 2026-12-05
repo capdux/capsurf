@@ -2058,7 +2058,19 @@ function parseDocument(str, mime) {
           } else {
             stack[stack.length - 1].appendChild(el);
             if (!isSelfClosing && !HTML_VOID_TAGS.has(lowerTag)) {
-              stack.push(el);
+              if (lowerTag === "style" || lowerTag === "script" || lowerTag === "title" || lowerTag === "textarea") {
+                const closeRe = new RegExp("</" + lowerTag + "\\s*>", "i");
+                closeRe.lastIndex = tokenRegex.lastIndex;
+                const rest = input.slice(tokenRegex.lastIndex);
+                const cm = closeRe.exec(rest);
+                const rawEnd = cm ? tokenRegex.lastIndex + cm.index : input.length;
+                const rawBody = input.slice(tokenRegex.lastIndex, rawEnd);
+                const textBody = (lowerTag === "title" || lowerTag === "textarea") ? unescapeEntities(rawBody) : rawBody;
+                if (textBody.length > 0) el.appendChild(doc.createTextNode(textBody));
+                tokenRegex.lastIndex = cm ? (rawEnd + cm[0].length) : input.length;
+              } else {
+                stack.push(el);
+              }
             }
           }
         }

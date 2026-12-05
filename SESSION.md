@@ -9355,3 +9355,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1172]** `/css/css-properties-values-api/` **86/123 (+1 文件 / +30 子测至 798/1047)** + 3 个新池摸底：
   - `src/js/shim/{cssom,window,animations}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime.js` + `src/js/runtime_source.cp`：放行视口单位计算独立性、按文档隔离 `@property` 同步、`<string>` 单引号规范化、`reMap` 放行未注册 `--*`、`getPropList` 枚举已注册属性、`st.lastInitials` 初始值快照过渡及 `add_result_callback` 补齐（`cpc brief` 4 门禁 + `test_js_dom.cp` **9/9 PASS**）；`get-computed-style-enumeration` 全绿。
   - 摸底新增：`/css/css-transitions/`（142 非挂起）**86/142 (519/768, 60.6%)**、`/css/css-animations/`（前 150）**97/150 (111/319, 64.7%)**、`/css/css-writing-modes/`（前 150）**61/150 (62/151, 40.7%)**。
+
+- **[2026-12-05 Phase 1173]** `/css/css-properties-values-api/` **88/124 (1,080/1,372 子测, +2 文件)** + 3 个新池摸底：
+  - `src/js/shim/{parser,cssom,animations,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `parser.js` `<style>`/`<script>`/`<title>`/`<textarea>` RAWTEXT 原文解析、`cssom.js` `svi`..`dvmax` 单位、`evalCssAnimationStyles` `elFsPx` 传参、`<string>#` 逗号列表规范化、`reMap` 保留 `_varTemplates` 及 `StylePropertyMapReadOnly._entries()` 缓存提速（`test_js_dom.cp` **9/9 PASS**）；`at-property` 与 `font-size-animation` 100% 全绿，且 `typedom.html` 从 >90s 超时提速至 **6.08s** 并直接拿下 **278/325** 子测。
+  - 摸底新增：`/css/css-overflow/`（前 150）**37/150 (48/176, 24.7%)**、`/css/css-position/`（前 150）**83/150 (665/799, 55.3%)**、`/css/css-text-decor/`（前 150）**106/150 (492/554, 70.7%)**。

@@ -5756,3 +5756,7 @@
 ## [Phase 1172] css-properties-values-api 86/123 (+1/+30, 798/1047) + transitions/animations/writing-modes 摸底
 - `src/js/shim/{cssom,window,animations}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 视口单位计算独立性放行、按文档隔离 `@property` 同步、`<string>` 规范化、`reMap` 放行未注册 `--*`、`getPropList` 枚举、初始值快照过渡及 `add_result_callback`。
 - `test/stats.md`: 同步 `/css/css-properties-values-api/` (**86/123, 798/1047**)，登记 `/css/css-transitions/` (**86/142**)、`/css/css-animations/` (**97/150**)、`/css/css-writing-modes/` (**61/150**)。
+
+## [Phase 1173] css-properties-values-api 88/124 (1,080/1,372, typedom 解锁) + overflow/position/text-decor 摸底
+- `src/js/shim/{parser,cssom,animations,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `parser.js` RAWTEXT 原文解析、`svi`..`dvmax` 单位、`evalCssAnimationStyles` `elFsPx` 传参、`<string>#` 规范化、`reMap` 保留 `_varTemplates` 及 `StylePropertyMapReadOnly._entries()` 缓存提速。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` (**88/124, 1,080/1,372**)，登记 `/css/css-overflow/` (**37/150**)、`/css/css-position/` (**83/150**)、`/css/css-text-decor/` (**106/150**)。

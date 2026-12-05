@@ -2352,7 +2352,14 @@ if (typeof globalThis !== "undefined") {
       for (const k in frames[i].props) allProps.add(k);
     }
 
-    allProps.forEach(function (prop) {
+    const sortedProps = Array.from(allProps);
+    const fsIdx = sortedProps.indexOf("font-size");
+    if (fsIdx > 0) {
+      sortedProps.splice(fsIdx, 1);
+      sortedProps.unshift("font-size");
+    }
+
+    sortedProps.forEach(function (prop) {
       if (prop === "text-combine-upright" || prop === "unicode-bidi" || prop === "direction" || prop === "animation-composition") return;
       // Collect keyframes that define this property
       const propFrames = [];
@@ -2399,7 +2406,9 @@ if (typeof globalThis !== "undefined") {
       const segT = span > 0 ? (easedP - f0.offset) / span : (easedP >= f1.offset ? 1 : 0);
       const v0 = composeAnimValue(prop, baseVal, f0.val, f0.composite);
       const v1 = composeAnimValue(prop, baseVal, f1.val, f1.composite);
-      out[prop] = clampAnimPropValue(prop, interpolateAnimValue(prop, v0, v1, segT));
+      const fsM = /^([+-]?(?:\d+\.?\d*|\.\d+))px$/i.exec(String(out["font-size"] || (baseStyles && baseStyles.get("font-size")) || ""));
+      const elFsPx = fsM ? parseFloat(fsM[1]) : 16;
+      out[prop] = clampAnimPropValue(prop, interpolateAnimValue(prop, v0, v1, segT, elFsPx));
     });
     return out;
   }
