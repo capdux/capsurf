@@ -66265,6 +66265,7 @@
       const transferSet = new Set();
       const transferMap = new Map();
       const transferredPorts = [];
+      const portTransfers = [];
 
       if (transferList !== undefined) {
         if (transferList === null || typeof transferList[Symbol.iterator] !== "function") {
@@ -66288,8 +66289,10 @@
             if (item._closed) {
               throw new DOMException("Port at index " + i + " is already closed.", "DataCloneError");
             }
-            transferredPorts.push(item);
-            transferMap.set(item, item);
+            const clonedPort = new MessagePort(_messagePortToken);
+            portTransfers.push([item, clonedPort]);
+            transferredPorts.push(clonedPort);
+            transferMap.set(item, clonedPort);
           } else if (item instanceof ArrayBuffer) {
             if (_isDetachedBuffer(item)) {
               throw new DOMException("ArrayBuffer at index " + i + " is already detached.", "DataCloneError");
@@ -66439,6 +66442,19 @@
           transferMap.set(key, _detachArrayBuffer(key));
         }
       });
+      for (let i = 0; i < portTransfers.length; i++) {
+        const origPort = portTransfers[i][0];
+        const clonedPort = portTransfers[i][1];
+        clonedPort._queue = origPort._queue.slice();
+        origPort._queue.length = 0;
+        const peer = origPort._entangled;
+        if (peer && !peer._closed) {
+          peer._entangled = clonedPort;
+          clonedPort._entangled = peer;
+        }
+        origPort._entangled = null;
+        origPort._closed = true;
+      }
 
       return { data: cloned, ports: transferredPorts };
     }
@@ -88269,7 +88285,10 @@
 
       function dispatchWorkerEvent(ws, ev) {
         if (ws.done && ev.type !== "error") return;
-        ws.owner.dispatchEvent(ev);
+        enqueueMessageTask(function () {
+          if (ws.done && ev.type !== "error") return;
+          ws.owner.dispatchEvent(ev);
+        });
       }
 
       function finishWorker(ws) {
@@ -88300,7 +88319,7 @@
             cancelable: true,
           }));
         } else if (evName === "worker.closed") {
-          finishWorker(ws);
+          enqueueMessageTask(function () { finishWorker(ws); });
         }
       };
       if (typeof globalThis !== "undefined") {

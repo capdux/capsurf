@@ -2094,13 +2094,18 @@ fn findPoolForNativeWid(wid: i32): (*DedicatedWorkerPool)? {
 const WORKER_BOOTSTRAP_JS: []const u8 =
     "(function(g){\n" ++
     "  'use strict';\n" ++
+    "  var _domErrCodes = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NoModificationAllowedError: 7, NotFoundError: 8, NotSupportedError: 9, InUseAttributeError: 10, InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14, InvalidAccessError: 15, TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20, URLMismatchError: 21, QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 };\n" ++
     "  function DOMException(message, name) {\n" ++
     "    this.message = message !== undefined ? String(message) : '';\n" ++
     "    this.name = name !== undefined ? String(name) : 'Error';\n" ++
+    "    this.code = _domErrCodes[this.name] || 0;\n" ++
     "    this.stack = (new Error(this.message)).stack;\n" ++
     "  }\n" ++
     "  DOMException.prototype = Object.create(Error.prototype);\n" ++
     "  DOMException.prototype.constructor = DOMException;\n" ++
+    "  Object.keys(_domErrCodes).forEach(function(k) {});\n" ++
+    "  var _domConstMap = { INDEX_SIZE_ERR: 1, DOMSTRING_SIZE_ERR: 2, HIERARCHY_REQUEST_ERR: 3, WRONG_DOCUMENT_ERR: 4, INVALID_CHARACTER_ERR: 5, NO_DATA_ALLOWED_ERR: 6, NO_MODIFICATION_ALLOWED_ERR: 7, NOT_FOUND_ERR: 8, NOT_SUPPORTED_ERR: 9, INUSE_ATTRIBUTE_ERR: 10, INVALID_STATE_ERR: 11, SYNTAX_ERR: 12, INVALID_MODIFICATION_ERR: 13, NAMESPACE_ERR: 14, INVALID_ACCESS_ERR: 15, VALIDATION_ERR: 16, TYPE_MISMATCH_ERR: 17, SECURITY_ERR: 18, NETWORK_ERR: 19, ABORT_ERR: 20, URL_MISMATCH_ERR: 21, QUOTA_EXCEEDED_ERR: 22, TIMEOUT_ERR: 23, INVALID_NODE_TYPE_ERR: 24, DATA_CLONE_ERR: 25 };\n" ++
+    "  for (var _dk in _domConstMap) { DOMException[_dk] = _domConstMap[_dk]; DOMException.prototype[_dk] = _domConstMap[_dk]; }\n" ++
     "  g.DOMException = DOMException;\n" ++
     "  function Event(type, init) {\n" ++
     "    this.type = String(type);\n" ++
@@ -2156,8 +2161,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.protocol = m[1].toLowerCase() + ':';\n" ++
     "    var rest = m[2];\n" ++
     "    this.host = ''; this.hostname = ''; this.port = ''; this.pathname = rest; this.search = ''; this.hash = ''; this.origin = 'null';\n" ++
-    "    var hi = rest.indexOf('#'); if (hi !== -1) { this.hash = rest.slice(hi); rest = rest.slice(0, hi); }\n" ++
-    "    var si = rest.indexOf('?'); if (si !== -1) { this.search = rest.slice(si); rest = rest.slice(0, si); }\n" ++
+    "    var hi = rest.indexOf('#'); if (hi !== -1) { var h = rest.slice(hi); this.hash = h.length > 1 ? h : ''; rest = rest.slice(0, hi); }\n" ++
+    "    var si = rest.indexOf('?'); if (si !== -1) { var q = rest.slice(si); this.search = q.length > 1 ? q : ''; rest = rest.slice(0, si); }\n" ++
     "    if (this.protocol === 'http:' || this.protocol === 'https:') {\n" ++
     "      if (rest.startsWith('//')) {\n" ++
     "        var r2 = rest.slice(2); var sl = r2.indexOf('/');\n" ++
@@ -2479,7 +2484,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var msg = (err && typeof err === 'object' && 'message' in err) ? ('Uncaught ' + String(err.name || 'Error') + ': ' + String(err.message)) : ('Uncaught ' + String(err));\n" ++
     "    var lineno = 0, colno = 0;\n" ++
     "    var st = (err && typeof err === 'object' && typeof err.stack === 'string') ? err.stack : '';\n" ++
-    "    var m = st.match(/:(\\d+)(?::(\\d+))?/);\n" ++
+    "    var m = st.match(/:(\\d+)(?::(\\d+))?(?=\\)|$|\\r?\\n)/);\n" ++
     "    if (m) { lineno = Number(m[1]) | 0; colno = m[2] ? (Number(m[2]) | 0) : 0; }\n" ++
     "    var info = { message: msg, filename: _scriptUrl, lineno: lineno, colno: colno };\n" ++
     "    var cls = (err && typeof err === 'object' && err.name) ? String(err.name) : 'Error';\n" ++

@@ -6076,3 +6076,7 @@
 ## [Phase 1252] workers/interfaces 29/29 (#123) + constructors 7/7 (#124) + semantics 2/2 (#125)
 - `src/js/shim/{window,events/event}.js`, `src/cdp/session_hooks.cp`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `MessageEvent.origin: ""`、Worker `Date`/`RegExp` 克隆、`ErrorEvent` `toStringTag`、`wpt_native_runner` `rem_ms == 0` 步进。
 - `test/stats.md`: 晋升 `workers/interfaces/` (#123)、`workers/constructors/` (#124)、`workers/semantics/` (#125) 至 §0.1，登记 `/workers/` 81 全量 (**75/81, 89/95**)。
+
+## [Phase 1253] /workers/ 全量 81/81 全绿 (#126)
+- `src/cdp/session_hooks.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: Worker `lineno` 正则/`URL` 孤立 `?`/`DOMException` 错误码/`enqueueMessageTask` 派发/`MessagePort` 克隆转移。
+- `test/stats.md`: 晋升 `/workers/` 81 全量 (**81/81, 95/95, #126**) 至 §0.1，移除 §0.2 遗留项。

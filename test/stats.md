@@ -6,7 +6,7 @@
 
 ## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1165）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（125 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（126 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -134,6 +134,7 @@
 | `/workers/interfaces/` | **29/29 (40/40)** | Phase 1252 |
 | `/workers/constructors/` | **7/7 (5/5)** | Phase 1252 |
 | `/workers/semantics/` | **2/2 (2/2)** | Phase 1252 |
+| `/workers/` (81 全量含上述 3 子目录) | **81/81 (95/95)** | Phase 1253 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -304,7 +305,6 @@
 | `/webmessaging/without-ports/` (29 全量) | **28/29 (39/40, 96.6%)** | Phase 1232 修复 `onmessage` 双触发、`0` 参校验与 `MessagePort` 构造令牌（**+2/+15**）；仅余 `025.html` (`fetch_tests_from_worker`) |
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |
-| `/workers/` (81 全量含子目录) | **75/81 (89/95, 92.6%)** | Phase 1252 `interfaces/` 29/29、`constructors/` 7/7、`semantics/` 2/2 全绿（**+4/+5**）；仅余 6 项（`ErrorEvent_lineno`(2)、`WorkerLocation_search_empty`、`importScripts_NetworkErr`、`postMessage_clone_port`、`Worker-structure-message`） |
 | `/WebCryptoAPI/import_export/` (20 全量) | **0/20 (61/7,667, 0.0%)** | Phase 1233 摸底；`spki`/`jwk` 公钥 `type` 误为 `secret`、坏 `usages` 未拒与 `algorithm.length` 缺失 |
 | `/fetch/api/basic/` (31 全量) | **4/31 (126/392, 12.9%)** | Phase 1234 摸底；`.py` 处理器源码返回、`Response.type` `"default"` vs `"basic"` 与 `.sub` 宏未替换 |
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |

@@ -9671,3 +9671,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1252]** **3 个 Worker 全绿目录（#123 `/workers/interfaces/` 29/29、#124 `/workers/constructors/` 7/7、#125 `/workers/semantics/` 2/2）** + `/workers/` 全量 **75/81 (89/95, 92.6%)**：
   - `src/js/shim/{window,events/event}.js` + `src/cdp/session_hooks.cp` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：DedicatedWorker `MessageEvent.origin: ""`、Worker 双向结构化克隆 `Date`/`RegExp`、`ErrorEvent.prototype[Symbol.toStringTag]`、`wpt_native_runner` `rem_ms == 0` 1ms 休眠步进防空转退出（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`410efd98`）：`/workers/semantics/`（2 全量）**2/2 (2/2)**、`/workers/`（81 全量）**71/81 -> 75/81 (89/95)**。
+
+- **[2026-12-05 Phase 1253]** **`/workers/` 全量 81/81 全绿 (95/95, #126)**：
+  - `src/cdp/session_hooks.cp` + `src/js/shim/window.js` + `src/js/runtime{,_source.cp}`：Worker `reportException` 帧尾行号正则、Worker `URL` 过滤孤立 `?`/`#`、Worker `DOMException` 补齐 `code`/`NETWORK_ERR` 等常量、`dispatchWorkerEvent`/`worker.closed` 改经 `enqueueMessageTask`、`MessagePort` 转移生成新克隆端口并重绑纠缠关系（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
