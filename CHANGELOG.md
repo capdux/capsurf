@@ -6184,3 +6184,7 @@
 ## [Phase 1279] #156 uievents/keyboard 5/5 + the-img-element 162/285 (+149) + selection/caret 12/31
 - `src/eval/wpt_native_runner.cp`, `src/js/dom_binding.cp`, `src/js/shim/element/html-element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `send_keys` PUA 映射与粘滞修饰键、`action_sequence` 强制覆盖与 `key` 动作、`get_signal()`、`img.complete`、`dataset` `ns === null`。
 - `test/stats.md`: 晋升 `/uievents/keyboard/` (#156) 至 §0.1，更新 `/the-img-element/` (**2/5, 162/285**)、`/selection/caret/` (**4/7, 12/31**)。
+
+## [Phase 1280] #157 es-exceptions 6/6 + #158 system-state 6/6 + #159 multi-globals 4/4 + #160 legacy-domevents 4/4
+- `src/eval/wpt_native_runner.cp`, `src/js/dom_binding.cp`, `src/js/shim/{parser,window,element/html-element,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `HierarchyRequestError`、`window.clientInformation`、`/inspect-headers.py`、`focus.html`、`removeAttribute` `img.complete`、`wptNativeLoadBinaryFixture` Base64 + GIF/JPEG 尺寸嗅探、`decorateIframeWindow` `onmessage`。
+- `test/stats.md`: 晋升 `es-exceptions` (#157)、`system-state-and-capabilities` (#158)、`multi-globals` (#159)、`legacy-domevents-tests` (#160) 至 §0.1，更新 `/the-img-element/` (**2/5, 169/285**)。

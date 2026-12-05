@@ -151,6 +151,44 @@ fn wptIsBinaryResource(path: []const u8): bool {
     return JS_NewStringLen(raw_ctx, content.ptr, content.len);
 }
 
+@c fn wptNativeLoadBinaryFixture(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1 or g_wpt_fixture_root.len == 0) return jsNull();
+    let url_len: usize = 0;
+    const url_ptr = JS_ToCStringLen2(raw_ctx, &url_len, unsafe { argv[0] }, 0);
+    if (url_ptr == null) return jsNull();
+    defer JS_FreeCString(raw_ctx, url_ptr);
+    const raw_url = unsafe { url_ptr.?[0..url_len] };
+
+    let path_part = raw_url;
+    if (hash_i := std.mem.indexOfScalar(u8, path_part, '#')) {
+        path_part = path_part[0..hash_i];
+    }
+    if (q_i := std.mem.indexOfScalar(u8, path_part, '?')) {
+        path_part = path_part[0..q_i];
+    }
+    if (scheme_i := std.mem.indexOf(u8, path_part, "://")) {
+        const after_scheme = path_part[scheme_i + 3 ..];
+        if (slash_i := std.mem.indexOfScalar(u8, after_scheme, '/')) {
+            path_part = after_scheme[slash_i..];
+        } else {
+            path_part = "/";
+        }
+    }
+    const alloc = std.heap.c_allocator;
+    const rel_resolved = wptResolveRelPath(alloc, g_wpt_fixture_rel, path_part) catch return jsNull();
+    defer alloc.free(rel_resolved);
+    const full_path = wptJoinPath(alloc, g_wpt_fixture_root, rel_resolved) catch return jsNull();
+    defer alloc.free(full_path);
+    const content = wptReadFileAlloc(alloc, full_path) catch return jsNull();
+    defer alloc.free(content);
+    const enc_len = std.base64.standard.Encoder.calcSize(content.len);
+    const b64_buf = alloc.alloc(u8, enc_len) catch return jsNull();
+    defer alloc.free(b64_buf);
+    const encoded = std.base64.standard.Encoder.encode(b64_buf, content);
+    return JS_NewStringLen(raw_ctx, encoded.ptr, encoded.len);
+}
+
 pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "(function(root) {\n" ++
     "  var report = {\n" ++
@@ -1324,6 +1362,13 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "              if (sel2 && typeof sel2.collapse === 'function') {\n" ++
     "                try { sel2.collapse(ptrOrigin.firstChild || ptrOrigin, 0); } catch (_e2) {}\n" ++
     "              }\n" ++
+    "              var doc2 = root.document;\n" ++
+    "              if (doc2 && typeof doc2.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
+    "                doc2.dispatchEvent(new root.Event('selectionchange', { bubbles: false, cancelable: false }));\n" ++
+    "              }\n" ++
+    "              if (doc2 && doc2.activeElement && doc2.activeElement !== startActive) {\n" ++
+    "                ptrDown = false;\n" ++
+    "              }\n" ++
     "            }\n" ++
     "          } else if (act.type === 'pointerUp') {\n" ++
     "            ptrDown = false;\n" ++
@@ -2148,6 +2193,8 @@ fn wptExecuteReftestScripts(
         defer ctx.freeValue(g_obj);
         const fix_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeLoadFixture, "__capsurf_native_load_fixture", 1, JS_CFUNC_generic, 0);
         * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_fixture", fix_fn);
+        const bin_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeLoadBinaryFixture, "__capsurf_native_load_binary_fixture", 1, JS_CFUNC_generic, 0);
+        * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_binary_fixture", bin_fn);
         let base_buf = std.ArrayListUnmanaged(u8).empty;
         defer base_buf.deinit(allocator);
         let trimmed_name = rel_path;
@@ -3029,6 +3076,8 @@ pub struct WptNativeRunner {
             defer ctx.freeValue(g_obj);
             const fix_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeLoadFixture, "__capsurf_native_load_fixture", 1, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_fixture", fix_fn);
+            const bin_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeLoadBinaryFixture, "__capsurf_native_load_binary_fixture", 1, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_binary_fixture", bin_fn);
             let base_buf = std.ArrayListUnmanaged(u8).empty;
             defer base_buf.deinit(allocator);
             let trimmed_name = name;

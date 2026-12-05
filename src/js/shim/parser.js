@@ -787,6 +787,23 @@ ParsedElement.prototype.appendChild = function (child) {
   if (!child || typeof child !== "object") {
     throw new TypeError("Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.");
   }
+  const cType = child.nodeType;
+  if (cType !== 1 && cType !== 3 && cType !== 4 && cType !== 7 && cType !== 8 && cType !== 11) {
+    if (typeof DOMException !== "undefined") {
+      throw new DOMException("Failed to execute 'appendChild' on 'Node': Nodes of this type cannot be inserted.", "HierarchyRequestError");
+    }
+    throw new Error("HierarchyRequestError");
+  }
+  let anc = this;
+  while (anc) {
+    if (anc === child) {
+      if (typeof DOMException !== "undefined") {
+        throw new DOMException("Failed to execute 'appendChild' on 'Node': The new child element contains the parent.", "HierarchyRequestError");
+      }
+      throw new Error("HierarchyRequestError");
+    }
+    anc = anc.parentNode;
+  }
   if (child.nodeType === DOCUMENT_FRAGMENT_NODE) {
     const kids = Array.from(child.childNodes || child._children || []);
     for (let i = 0; i < kids.length; i++) {

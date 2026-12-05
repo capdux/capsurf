@@ -1882,6 +1882,30 @@ function installHtmlClasses(global) {
                   const w = ((u8[16] << 24) | (u8[17] << 16) | (u8[18] << 8) | u8[19]) >>> 0;
                   const h = ((u8[20] << 24) | (u8[21] << 16) | (u8[22] << 8) | u8[23]) >>> 0;
                   if (w > 0 && h > 0) dims = { width: w, height: h };
+                } else if (u8.length >= 10 && u8[0] === 0x47 && u8[1] === 0x49 && u8[2] === 0x46) {
+                  const gw = u8[6] | (u8[7] << 8);
+                  const gh = u8[8] | (u8[9] << 8);
+                  if (gw > 0 && gh > 0) dims = { width: gw, height: gh };
+                } else if (u8.length >= 4 && u8[0] === 0xff && u8[1] === 0xd8) {
+                  let jp = 2;
+                  while (jp + 8 < u8.length) {
+                    if (u8[jp] !== 0xff) { jp++; continue; }
+                    while (jp < u8.length && u8[jp] === 0xff) jp++;
+                    if (jp >= u8.length) break;
+                    const mk = u8[jp++];
+                    if (mk === 0xd9 || mk === 0xda) break;
+                    if (mk === 0x00 || mk === 0x01 || (mk >= 0xd0 && mk <= 0xd8)) continue;
+                    if (jp + 1 >= u8.length) break;
+                    const segLen = (u8[jp] << 8) | u8[jp + 1];
+                    if ((mk >= 0xc0 && mk <= 0xc3) || (mk >= 0xc5 && mk <= 0xc7) || (mk >= 0xc9 && mk <= 0xcb) || (mk >= 0xcd && mk <= 0xcf)) {
+                      if (jp + 6 < u8.length) {
+                        const jh = (u8[jp + 3] << 8) | u8[jp + 4];
+                        const jw = (u8[jp + 5] << 8) | u8[jp + 6];
+                        if (jw > 0 && jh > 0) { dims = { width: jw, height: jh }; break; }
+                      }
+                    }
+                    jp += segLen;
+                  }
                 }
               } catch (e) {}
               if (!dims && fixtureInfo) dims = { width: fixtureInfo.width, height: fixtureInfo.height };
@@ -2738,6 +2762,10 @@ function installHtmlClasses(global) {
     }
     if (win.onhashchange === undefined) win.onhashchange = null;
     if (win.onpopstate === undefined) win.onpopstate = null;
+    if (win.onmessage === undefined) win.onmessage = null;
+    if (win.onmessageerror === undefined) win.onmessageerror = null;
+    if (win.onload === undefined) win.onload = null;
+    if (win.onerror === undefined) win.onerror = null;
     if (win.open === undefined && typeof pageGlobal.open === "function") {
       win.open = function (url, target, features) {
         return pageGlobal.open.call(win, url, target, features);

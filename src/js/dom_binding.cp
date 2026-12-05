@@ -5882,6 +5882,7 @@ pub fn mountDom(
         // 3. HTMLImageElement srcset/src setAttribute terminal broken & cache-hit reload
         "  if (typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.setAttribute === 'function') {" ++
         "    const _origSetAttr = Element.prototype.setAttribute;" ++
+        "    const _origRemoveAttr = Element.prototype.removeAttribute;" ++
         "    function _parseFirstSrcsetUrl(raw) {" ++
         "      if (!raw || typeof raw !== 'string') return '';" ++
         "      const parts = raw.split(',');" ++
@@ -5962,6 +5963,26 @@ pub fn mountDom(
         "      }" ++
         "      return res;" ++
         "    };" ++
+        "    if (typeof _origRemoveAttr === 'function') {" ++
+        "      Element.prototype.removeAttribute = function (name) {" ++
+        "        const res = _origRemoveAttr.call(this, name);" ++
+        "        const tag = String(this.localName || this.tagName || '').toLowerCase();" ++
+        "        if (tag === 'img') {" ++
+        "          const ln = String(name || '').toLowerCase();" ++
+        "          if (ln === 'src' || ln === 'srcset') {" ++
+        "            const sRaw = this.getAttribute('src') || '';" ++
+        "            const ssRaw = this.getAttribute('srcset') || '';" ++
+        "            if (!sRaw && !ssRaw) {" ++
+        "              this._imgLoadSeq = (this._imgLoadSeq || 0) + 1;" ++
+        "              this._imgComplete = true;" ++
+        "              this._lastCandidate = '';" ++
+        "              this._lastDims = { width: 0, height: 0 };" ++
+        "            }" ++
+        "          }" ++
+        "        }" ++
+        "        return res;" ++
+        "      };" ++
+        "    }" ++
         "  }" ++
         "})();";
     const ua_widgets_val = ctx.eval(ua_widgets_script);

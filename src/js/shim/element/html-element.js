@@ -419,10 +419,27 @@ function installHtmlElementExtensions(proto) {
         }
         document.activeElement = this;
         const focusTag = this.tagName ? String(this.tagName).toUpperCase() : "";
-        if ((focusTag === "INPUT" || focusTag === "TEXTAREA") && this._selectionStart === undefined && typeof this.selectionStart === "number") {
-          this._selectionStart = 0;
-          this._selectionEnd = 0;
-          this._selectionDirection = "none";
+        if (focusTag === "INPUT" || focusTag === "TEXTAREA") {
+          if (this._selectionStart === undefined && typeof this.selectionStart === "number") {
+            this._selectionStart = 0;
+            this._selectionEnd = 0;
+            this._selectionDirection = "none";
+          }
+          if (this.parentNode && typeof document.getSelection === "function") {
+            const cList = this.parentNode.childNodes;
+            let idx = -1;
+            if (cList) {
+              for (let ci = 0; ci < cList.length; ci++) {
+                if (cList[ci] === this) { idx = ci; break; }
+              }
+            }
+            if (idx >= 0) {
+              const docSel = document.getSelection();
+              if (docSel && typeof docSel.collapse === "function") {
+                try { docSel.collapse(this.parentNode, idx); } catch (_se) {}
+              }
+            }
+          }
         }
       }
       if (!(options && options.preventScroll)) {

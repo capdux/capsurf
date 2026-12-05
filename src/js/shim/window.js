@@ -3225,6 +3225,16 @@ function installWindow(global) {
       }
     } catch (e2) {}
   }
+  try {
+    Object.defineProperty(global, "clientInformation", {
+      get: function () { checkGlobalThis(this); return navigatorObj; },
+      set: function (v) {
+        Object.defineProperty(this, "clientInformation", { value: v, writable: true, enumerable: true, configurable: true });
+      },
+      configurable: true,
+      enumerable: true,
+    });
+  } catch (_eci) {}
 
   // Clipboard API (W3C Clipboard API & Events)
   (function () {
@@ -7534,15 +7544,19 @@ function installWindow(global) {
       const qIdx = urlStr.indexOf("?");
       const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
       const params = new URLSearchParams(qStr);
+      const effReqHdrs = Object.assign({}, reqHeaders);
+      if (!Object.prototype.hasOwnProperty.call(effReqHdrs, "user-agent") && navigatorObj && navigatorObj.userAgent) {
+        effReqHdrs["user-agent"] = navigatorObj.userAgent;
+      }
       const hdrListParam = params.get("headers");
       const exposed = [];
       if (hdrListParam) {
         const wanted = hdrListParam.split("|");
         for (let wi = 0; wi < wanted.length; wi++) {
           const hk = wanted[wi].toLowerCase();
-          if (hk && Object.prototype.hasOwnProperty.call(reqHeaders, hk)) {
+          if (hk && Object.prototype.hasOwnProperty.call(effReqHdrs, hk)) {
             const xName = "x-request-" + hk;
-            respHeaders[xName] = reqHeaders[hk];
+            respHeaders[xName] = effReqHdrs[hk];
             exposed.push(xName);
           }
         }
@@ -7557,7 +7571,24 @@ function installWindow(global) {
       if (params.has("allow_headers")) {
         respHeaders["access-control-allow-headers"] = params.get("allow_headers") || "*";
       }
-      return finishWptResponse("", 200, "OK", respHeaders);
+      let respBody = "";
+      const filterVal = params.get("filter_value");
+      const filterName = params.get("filter_name");
+      if (filterVal) {
+        const matchedNames = [];
+        const ek = Object.keys(effReqHdrs);
+        for (let ei = 0; ei < ek.length; ei++) {
+          if (effReqHdrs[ek[ei]] === filterVal) matchedNames.push(ek[ei]);
+        }
+        respBody = matchedNames.join(",");
+      } else if (filterName) {
+        const fnLow = filterName.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(effReqHdrs, fnLow)) {
+          const dispName = fnLow === "user-agent" ? "User-Agent" : filterName;
+          respBody = dispName + ": " + effReqHdrs[fnLow] + "\n";
+        }
+      }
+      return finishWptResponse(respBody, 200, "OK", respHeaders);
     }
 
     if (inspectPathOnly.endsWith("/trickle.py")) {
@@ -8418,6 +8449,15 @@ function installWindow(global) {
               const hv = sl.slice(col + 1).trim();
               respHeaders[hk] = Object.prototype.hasOwnProperty.call(respHeaders, hk) ? (respHeaders[hk] + ", " + hv) : hv;
             }
+          }
+        }
+        if (fixtureText === "" && typeof globalThis.__capsurf_native_load_binary_fixture === "function") {
+          const binB64 = globalThis.__capsurf_native_load_binary_fixture(urlStr);
+          if (typeof binB64 === "string" && binB64.length > 0 && typeof atob === "function") {
+            const rawBin = atob(binB64);
+            const u8Bin = new Uint8Array(rawBin.length);
+            for (let bi = 0; bi < rawBin.length; bi++) u8Bin[bi] = rawBin.charCodeAt(bi) & 255;
+            return finishWptResponse(u8Bin, 200, "OK", respHeaders);
           }
         }
         return finishWptResponse(fixtureText, 200, "OK", respHeaders);

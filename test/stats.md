@@ -165,6 +165,10 @@
 | `/FileAPI/file/` | **5/5 (97/97)** | Phase 1277 |
 | `/webmessaging/without-ports/` | **29/29 (39/39)** | Phase 1277 |
 | `/uievents/keyboard/` | **5/5 (15/15)** | Phase 1279 |
+| `/webidl/ecmascript-binding/es-exceptions/` | **6/6 (128/128)** | Phase 1280 |
+| `/html/webappapis/system-state-and-capabilities/` | **6/6 (22/22)** | Phase 1280 |
+| `/webmessaging/multi-globals/` | **4/4 (4/4)** | Phase 1280 |
+| `/uievents/legacy-domevents-tests/` | **4/4 (5/5)** | Phase 1280 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -341,7 +345,7 @@
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |
-| `/html/semantics/embedded-content/the-img-element/` (5 全量) | **2/5 (162/285, 40.0%)** | Phase 1279 补 `dataset` `ns === null` 与空 `src`/`srcset` `complete=true`（**+149 子测**）；余 `naturalWidth` 与 `sizes=auto` |
+| `/html/semantics/embedded-content/the-img-element/` (5 全量) | **2/5 (169/285, 40.0%)** | Phase 1280 补 `removeAttribute` `img.complete` 与 `wptNativeLoadBinaryFixture` Base64 + GIF/JPEG 尺寸嗅探（**+7 子测**）；余 `sizes=auto` 与 `srcset` 异步态 |
 | `/wasm/jsapi/memory/` (11 全量) | **0/11 (18/72, 0.0%)** | Phase 1242 摸底；`WebAssembly.Memory` 未定义 |
 | `/html/semantics/embedded-content/the-iframe-element/` (152 全量) | **61/152 (66/192, 40.1%)** | Phase 1250 摸底；余 `loading="lazy"`(17)、跨源/权限(6)、`load` `isTrusted`(3)、`.py`/URL(2) |
 | `/webmcp/` (60 全量) | **9/60 (20/116, 15.0%)** | Phase 1250 摸底；余 `executeTool`/`toolchange` 挂起(18)、detached frame(5)、错误类型(4)、WebIDL2/Harness(3) |

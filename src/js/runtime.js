@@ -34468,10 +34468,27 @@
           }
           document.activeElement = this;
           const focusTag = this.tagName ? String(this.tagName).toUpperCase() : "";
-          if ((focusTag === "INPUT" || focusTag === "TEXTAREA") && this._selectionStart === undefined && typeof this.selectionStart === "number") {
-            this._selectionStart = 0;
-            this._selectionEnd = 0;
-            this._selectionDirection = "none";
+          if (focusTag === "INPUT" || focusTag === "TEXTAREA") {
+            if (this._selectionStart === undefined && typeof this.selectionStart === "number") {
+              this._selectionStart = 0;
+              this._selectionEnd = 0;
+              this._selectionDirection = "none";
+            }
+            if (this.parentNode && typeof document.getSelection === "function") {
+              const cList = this.parentNode.childNodes;
+              let idx = -1;
+              if (cList) {
+                for (let ci = 0; ci < cList.length; ci++) {
+                  if (cList[ci] === this) { idx = ci; break; }
+                }
+              }
+              if (idx >= 0) {
+                const docSel = document.getSelection();
+                if (docSel && typeof docSel.collapse === "function") {
+                  try { docSel.collapse(this.parentNode, idx); } catch (_se) {}
+                }
+              }
+            }
           }
         }
         if (!(options && options.preventScroll)) {
@@ -36465,6 +36482,30 @@
                     const w = ((u8[16] << 24) | (u8[17] << 16) | (u8[18] << 8) | u8[19]) >>> 0;
                     const h = ((u8[20] << 24) | (u8[21] << 16) | (u8[22] << 8) | u8[23]) >>> 0;
                     if (w > 0 && h > 0) dims = { width: w, height: h };
+                  } else if (u8.length >= 10 && u8[0] === 0x47 && u8[1] === 0x49 && u8[2] === 0x46) {
+                    const gw = u8[6] | (u8[7] << 8);
+                    const gh = u8[8] | (u8[9] << 8);
+                    if (gw > 0 && gh > 0) dims = { width: gw, height: gh };
+                  } else if (u8.length >= 4 && u8[0] === 0xff && u8[1] === 0xd8) {
+                    let jp = 2;
+                    while (jp + 8 < u8.length) {
+                      if (u8[jp] !== 0xff) { jp++; continue; }
+                      while (jp < u8.length && u8[jp] === 0xff) jp++;
+                      if (jp >= u8.length) break;
+                      const mk = u8[jp++];
+                      if (mk === 0xd9 || mk === 0xda) break;
+                      if (mk === 0x00 || mk === 0x01 || (mk >= 0xd0 && mk <= 0xd8)) continue;
+                      if (jp + 1 >= u8.length) break;
+                      const segLen = (u8[jp] << 8) | u8[jp + 1];
+                      if ((mk >= 0xc0 && mk <= 0xc3) || (mk >= 0xc5 && mk <= 0xc7) || (mk >= 0xc9 && mk <= 0xcb) || (mk >= 0xcd && mk <= 0xcf)) {
+                        if (jp + 6 < u8.length) {
+                          const jh = (u8[jp + 3] << 8) | u8[jp + 4];
+                          const jw = (u8[jp + 5] << 8) | u8[jp + 6];
+                          if (jw > 0 && jh > 0) { dims = { width: jw, height: jh }; break; }
+                        }
+                      }
+                      jp += segLen;
+                    }
                   }
                 } catch (e) {}
                 if (!dims && fixtureInfo) dims = { width: fixtureInfo.width, height: fixtureInfo.height };
@@ -37321,6 +37362,10 @@
       }
       if (win.onhashchange === undefined) win.onhashchange = null;
       if (win.onpopstate === undefined) win.onpopstate = null;
+      if (win.onmessage === undefined) win.onmessage = null;
+      if (win.onmessageerror === undefined) win.onmessageerror = null;
+      if (win.onload === undefined) win.onload = null;
+      if (win.onerror === undefined) win.onerror = null;
       if (win.open === undefined && typeof pageGlobal.open === "function") {
         win.open = function (url, target, features) {
           return pageGlobal.open.call(win, url, target, features);
@@ -53889,6 +53934,23 @@
     if (!child || typeof child !== "object") {
       throw new TypeError("Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.");
     }
+    const cType = child.nodeType;
+    if (cType !== 1 && cType !== 3 && cType !== 4 && cType !== 7 && cType !== 8 && cType !== 11) {
+      if (typeof DOMException !== "undefined") {
+        throw new DOMException("Failed to execute 'appendChild' on 'Node': Nodes of this type cannot be inserted.", "HierarchyRequestError");
+      }
+      throw new Error("HierarchyRequestError");
+    }
+    let anc = this;
+    while (anc) {
+      if (anc === child) {
+        if (typeof DOMException !== "undefined") {
+          throw new DOMException("Failed to execute 'appendChild' on 'Node': The new child element contains the parent.", "HierarchyRequestError");
+        }
+        throw new Error("HierarchyRequestError");
+      }
+      anc = anc.parentNode;
+    }
     if (child.nodeType === DOCUMENT_FRAGMENT_NODE) {
       const kids = Array.from(child.childNodes || child._children || []);
       for (let i = 0; i < kids.length; i++) {
@@ -65540,6 +65602,16 @@
         }
       } catch (e2) {}
     }
+    try {
+      Object.defineProperty(global, "clientInformation", {
+        get: function () { checkGlobalThis(this); return navigatorObj; },
+        set: function (v) {
+          Object.defineProperty(this, "clientInformation", { value: v, writable: true, enumerable: true, configurable: true });
+        },
+        configurable: true,
+        enumerable: true,
+      });
+    } catch (_eci) {}
 
     // Clipboard API (W3C Clipboard API & Events)
     (function () {
@@ -69849,15 +69921,19 @@
         const qIdx = urlStr.indexOf("?");
         const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
         const params = new URLSearchParams(qStr);
+        const effReqHdrs = Object.assign({}, reqHeaders);
+        if (!Object.prototype.hasOwnProperty.call(effReqHdrs, "user-agent") && navigatorObj && navigatorObj.userAgent) {
+          effReqHdrs["user-agent"] = navigatorObj.userAgent;
+        }
         const hdrListParam = params.get("headers");
         const exposed = [];
         if (hdrListParam) {
           const wanted = hdrListParam.split("|");
           for (let wi = 0; wi < wanted.length; wi++) {
             const hk = wanted[wi].toLowerCase();
-            if (hk && Object.prototype.hasOwnProperty.call(reqHeaders, hk)) {
+            if (hk && Object.prototype.hasOwnProperty.call(effReqHdrs, hk)) {
               const xName = "x-request-" + hk;
-              respHeaders[xName] = reqHeaders[hk];
+              respHeaders[xName] = effReqHdrs[hk];
               exposed.push(xName);
             }
           }
@@ -69872,7 +69948,24 @@
         if (params.has("allow_headers")) {
           respHeaders["access-control-allow-headers"] = params.get("allow_headers") || "*";
         }
-        return finishWptResponse("", 200, "OK", respHeaders);
+        let respBody = "";
+        const filterVal = params.get("filter_value");
+        const filterName = params.get("filter_name");
+        if (filterVal) {
+          const matchedNames = [];
+          const ek = Object.keys(effReqHdrs);
+          for (let ei = 0; ei < ek.length; ei++) {
+            if (effReqHdrs[ek[ei]] === filterVal) matchedNames.push(ek[ei]);
+          }
+          respBody = matchedNames.join(",");
+        } else if (filterName) {
+          const fnLow = filterName.toLowerCase();
+          if (Object.prototype.hasOwnProperty.call(effReqHdrs, fnLow)) {
+            const dispName = fnLow === "user-agent" ? "User-Agent" : filterName;
+            respBody = dispName + ": " + effReqHdrs[fnLow] + "\n";
+          }
+        }
+        return finishWptResponse(respBody, 200, "OK", respHeaders);
       }
 
       if (inspectPathOnly.endsWith("/trickle.py")) {
@@ -70733,6 +70826,15 @@
                 const hv = sl.slice(col + 1).trim();
                 respHeaders[hk] = Object.prototype.hasOwnProperty.call(respHeaders, hk) ? (respHeaders[hk] + ", " + hv) : hv;
               }
+            }
+          }
+          if (fixtureText === "" && typeof globalThis.__capsurf_native_load_binary_fixture === "function") {
+            const binB64 = globalThis.__capsurf_native_load_binary_fixture(urlStr);
+            if (typeof binB64 === "string" && binB64.length > 0 && typeof atob === "function") {
+              const rawBin = atob(binB64);
+              const u8Bin = new Uint8Array(rawBin.length);
+              for (let bi = 0; bi < rawBin.length; bi++) u8Bin[bi] = rawBin.charCodeAt(bi) & 255;
+              return finishWptResponse(u8Bin, 200, "OK", respHeaders);
             }
           }
           return finishWptResponse(fixtureText, 200, "OK", respHeaders);
