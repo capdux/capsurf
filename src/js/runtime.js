@@ -48040,8 +48040,8 @@
     }
     this._method = (upperMethod === "DELETE" || upperMethod === "GET" || upperMethod === "HEAD" || upperMethod === "OPTIONS" || upperMethod === "POST" || upperMethod === "PUT") ? upperMethod : rawMethod;
     const modeVal = init.mode !== undefined ? String(init.mode) : (isReq ? input.mode : "cors");
-    if (modeVal === "navigate") {
-      throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a RequestMode of 'navigate'");
+    if (modeVal !== "cors" && modeVal !== "no-cors" && modeVal !== "same-origin") {
+      throw new TypeError("Failed to construct 'Request': The provided value '" + modeVal + "' is not a valid enum value of type RequestMode.");
     }
     this._mode = modeVal;
     if (this._mode === "no-cors" && this._method !== "GET" && this._method !== "HEAD" && this._method !== "POST") {
@@ -48058,6 +48058,7 @@
       }
     }
     let initBody = null;
+    let pendingTeeStream = null;
     if (init.body !== undefined) {
       initBody = init.body === null ? null : init.body;
     } else if (isReq && input._body !== null && input._body !== undefined) {
@@ -48069,19 +48070,19 @@
         if (reqStream.locked || reqStream._disturbed) {
           throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a locked ReadableStream body.");
         }
-        const teed = reqStream.tee();
-        input._body = teed[0];
-        input._bodyUsed = true;
-        initBody = teed[1];
+        pendingTeeStream = reqStream;
+        initBody = reqStream;
       } else {
-        input._bodyUsed = true;
         initBody = input._body;
       }
     }
     this._body = initBody;
     this._bodyStream = (typeof ReadableStream === "function" && initBody instanceof ReadableStream) ? initBody : null;
-    if (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed)) {
+    if (!pendingTeeStream && this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed)) {
       throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a locked or disturbed ReadableStream body.");
+    }
+    if (init.duplex !== undefined && String(init.duplex) !== "half") {
+      throw new TypeError("Failed to construct 'Request': The provided value '" + String(init.duplex) + "' is not a valid enum value of type RequestDuplex.");
     }
     if (init.body !== undefined && this._bodyStream && init.duplex !== "half") {
       throw new TypeError("Failed to construct 'Request': The `duplex` member must be specified for a request with a streaming body");
@@ -48127,12 +48128,24 @@
     this._integrity = init.integrity !== undefined ? String(init.integrity) : (isReq ? input.integrity : "");
     this._isReloadNavigation = isReq ? Boolean(input.isReloadNavigation) : false;
     this._isHistoryNavigation = isReq ? Boolean(input.isHistoryNavigation) : false;
-    this._credentials = init.credentials !== undefined ? String(init.credentials) : (isReq ? input.credentials : "same-origin");
-    this._cache = init.cache !== undefined ? String(init.cache) : (isReq ? input.cache : "default");
+    const credVal = init.credentials !== undefined ? String(init.credentials) : (isReq ? input.credentials : "same-origin");
+    if (credVal !== "omit" && credVal !== "same-origin" && credVal !== "include") {
+      throw new TypeError("Failed to construct 'Request': The provided value '" + credVal + "' is not a valid enum value of type RequestCredentials.");
+    }
+    this._credentials = credVal;
+    const cacheVal = init.cache !== undefined ? String(init.cache) : (isReq ? input.cache : "default");
+    if (cacheVal !== "default" && cacheVal !== "no-store" && cacheVal !== "reload" && cacheVal !== "no-cache" && cacheVal !== "force-cache" && cacheVal !== "only-if-cached") {
+      throw new TypeError("Failed to construct 'Request': The provided value '" + cacheVal + "' is not a valid enum value of type RequestCache.");
+    }
+    this._cache = cacheVal;
     if (this._cache === "only-if-cached" && this._mode !== "same-origin") {
       throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a cache mode of 'only-if-cached' and a mode of '" + this._mode + "'");
     }
-    this._redirect = init.redirect !== undefined ? String(init.redirect) : (isReq ? input.redirect : "follow");
+    const redirVal = init.redirect !== undefined ? String(init.redirect) : (isReq ? input.redirect : "follow");
+    if (redirVal !== "follow" && redirVal !== "error" && redirVal !== "manual") {
+      throw new TypeError("Failed to construct 'Request': The provided value '" + redirVal + "' is not a valid enum value of type RequestRedirect.");
+    }
+    this._redirect = redirVal;
 
     const rp = init.referrerPolicy !== undefined ? String(init.referrerPolicy) : (isReq ? input.referrerPolicy : "");
     if (!VALID_REFERRER_POLICIES.has(rp)) {
@@ -48147,7 +48160,13 @@
     } else {
       this._referrer = "about:client";
     }
-    if (isReq && input._body !== null && input._body !== undefined) {
+    if (pendingTeeStream) {
+      const teed = pendingTeeStream.tee();
+      input._body = teed[0];
+      input._bodyUsed = true;
+      this._body = teed[1];
+      this._bodyStream = teed[1];
+    } else if (isReq && input._body !== null && input._body !== undefined) {
       input._bodyUsed = true;
     }
   }
@@ -67523,6 +67542,8 @@
           return Promise.reject(new TypeError("Failed to fetch blob URL: " + urlStr));
         }
         const pText = typeof blobObj.text === "function" ? blobObj.text() : Promise.resolve("");
+        const blobMimeRaw = String(blobObj.type || "").trim();
+        const blobMimeValid = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\/[!#$%&'*+\-.^_`|~0-9A-Za-z]+(\s*;.*)?$/.test(blobMimeRaw) ? blobMimeRaw : "";
         return pText.then(function (txt) {
           return makeFetchedResponse(txt, {
             status: 200,
@@ -67531,7 +67552,7 @@
             type: "basic",
             redirected: false,
             headers: {
-              "content-type": blobObj.type || "",
+              "content-type": blobMimeValid,
               "content-length": String(blobObj.size || 0),
             },
           });
@@ -68156,6 +68177,38 @@
         return out;
       }
 
+      function splitPipeRaw(s, sep) {
+        const out = [];
+        let cur = "";
+        for (let i = 0; i < s.length; i++) {
+          const ch = s[i];
+          if (ch === "\\" && i + 1 < s.length) {
+            cur += ch + s[i + 1];
+            i++;
+          } else if (ch === sep) {
+            out.push(cur);
+            cur = "";
+          } else {
+            cur += ch;
+          }
+        }
+        out.push(cur);
+        return out;
+      }
+
+      function unescapePipeArg(s) {
+        let out = "";
+        for (let i = 0; i < s.length; i++) {
+          if (s[i] === "\\" && i + 1 < s.length) {
+            out += s[i + 1];
+            i++;
+          } else {
+            out += s[i];
+          }
+        }
+        return out;
+      }
+
       function applyWptPipeHeaders(fullUrl, hdrs) {
         const meta = { status: null };
         const qPos = fullUrl.indexOf("?");
@@ -68163,16 +68216,16 @@
         const qStr = fullUrl.slice(qPos + 1).split("#")[0];
         const pipeRaw = new URLSearchParams(qStr).get("pipe");
         if (!pipeRaw) return meta;
-        const cmds = splitPipeUnescaped(pipeRaw, "|");
+        const cmds = splitPipeRaw(pipeRaw, "|");
         for (let ci = 0; ci < cmds.length; ci++) {
           const cmd = cmds[ci].trim();
           if (cmd.startsWith("header(") && cmd.endsWith(")")) {
             const inner = cmd.slice(7, -1);
-            const parts = splitPipeUnescaped(inner, ",");
+            const parts = splitPipeRaw(inner, ",");
             if (parts.length >= 2) {
-              const hName = parts[0].trim().toLowerCase();
-              const hVal = parts[1].trim();
-              const appendFlag = parts.length >= 3 && parts[2].trim().toLowerCase() === "true";
+              const hName = unescapePipeArg(parts[0]).trim().toLowerCase();
+              const hVal = unescapePipeArg(parts[1]).trim();
+              const appendFlag = parts.length >= 3 && unescapePipeArg(parts[2]).trim().toLowerCase() === "true";
               if (hName) {
                 if (appendFlag && Object.prototype.hasOwnProperty.call(hdrs, hName)) {
                   hdrs[hName] = hdrs[hName] + ", " + hVal;
@@ -68214,7 +68267,7 @@
           "last-modified": true,
           "pragma": true,
         };
-        const exposeAll = false;
+        const forbiddenResp = { "set-cookie": true, "set-cookie2": true };
         let exposeWildcard = false;
         const exposedSet = Object.create(null);
         const aceh = respHeaders["access-control-expose-headers"];
@@ -68223,7 +68276,7 @@
           for (let ei = 0; ei < parts.length; ei++) {
             const k = parts[ei].trim().toLowerCase();
             if (k === "*" && reqCredentials !== "include") exposeWildcard = true;
-            else if (k) exposedSet[k] = true;
+            else if (k && !forbiddenResp[k]) exposedSet[k] = true;
           }
         }
         const filtered = {};
@@ -68231,11 +68284,40 @@
         for (let ki = 0; ki < keys.length; ki++) {
           const k = keys[ki];
           const lk = k.toLowerCase();
+          if (forbiddenResp[lk]) continue;
           if (exposeWildcard || safelist[lk] || exposedSet[lk]) {
             filtered[k] = respHeaders[k];
           }
         }
         return { ok: true, headers: filtered };
+      }
+
+      function finishWptResponse(bodyData, statusNum, statusTxt, respHeaders) {
+        const pipeMeta = applyWptPipeHeaders(urlStr, respHeaders);
+        const finalStatus = pipeMeta.status || statusNum || 200;
+        if (!isSameOrigin && reqMode === "no-cors") {
+          return Promise.resolve(makeFetchedResponse(null, {
+            status: 0,
+            statusText: "",
+            type: "opaque",
+            url: "",
+            redirected: false,
+            _allowAnyStatus: true,
+          }));
+        }
+        const corsRes = validateAndFilterCors(respHeaders);
+        if (!corsRes.ok) {
+          return Promise.reject(new TypeError("Failed to fetch: " + corsRes.reason));
+        }
+        return Promise.resolve(makeFetchedResponse(bodyData, {
+          status: finalStatus,
+          statusText: statusTxt || "OK",
+          type: isSameOrigin ? "basic" : "cors",
+          url: cleanFullUrl,
+          redirected: isRedirected,
+          headers: corsRes.headers,
+          _allowAnyStatus: finalStatus === 0 || finalStatus === 204 || finalStatus === 205 || finalStatus === 304,
+        }));
       }
 
       const inspectPathOnly = urlStr.split("#")[0].split("?")[0].toLowerCase();
@@ -68266,39 +68348,110 @@
         if (params.has("allow_headers")) {
           respHeaders["access-control-allow-headers"] = params.get("allow_headers") || "*";
         }
-        const pipeMeta = applyWptPipeHeaders(urlStr, respHeaders);
-        if (!isSameOrigin && reqMode === "no-cors") {
-          return Promise.resolve(makeFetchedResponse(null, {
-            status: 0,
-            statusText: "",
-            type: "opaque",
-            url: "",
-            redirected: false,
-            _allowAnyStatus: true,
-          }));
+        return finishWptResponse("", 200, "OK", respHeaders);
+      }
+
+      if (inspectPathOnly.endsWith("/status.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const code = parseInt(params.get("code") || "200", 10);
+        const statusTxt = params.has("text") ? String(params.get("text")) : "OMG";
+        const content = params.has("content") ? String(params.get("content")) : "";
+        const ctype = params.has("type") ? String(params.get("type")) : "";
+        const respHeaders = {
+          "content-type": ctype,
+          "x-request-method": reqMethodNorm,
+        };
+        return finishWptResponse(content, code, statusTxt, respHeaders);
+      }
+
+      if (inspectPathOnly.endsWith("/echo-content.py") || inspectPathOnly.endsWith("/echo-content.h2.py")) {
+        const rawReqBody = (init && init.body !== undefined) ? init.body : ((typeof Request !== "undefined" && resource instanceof Request) ? resource._body : null);
+        const respHeaders = {
+          "x-request-method": reqMethodNorm,
+          "x-request-content-length": reqHeaders["content-length"] || "NO",
+          "x-request-content-type": reqHeaders["content-type"] || "NO",
+          "content-type": "text/plain",
+        };
+        if (rawReqBody === null || rawReqBody === undefined) {
+          return finishWptResponse("", 200, "OK", respHeaders);
         }
-        const corsRes = validateAndFilterCors(respHeaders);
-        if (!corsRes.ok) {
-          return Promise.reject(new TypeError("Failed to fetch: " + corsRes.reason));
+        if (typeof rawReqBody === "string") {
+          respHeaders["x-request-content-length"] = reqHeaders["content-length"] || String(rawReqBody.length);
+          return finishWptResponse(rawReqBody, 200, "OK", respHeaders);
         }
-        return Promise.resolve(makeFetchedResponse("", {
-          status: pipeMeta.status || 200,
-          statusText: "OK",
-          type: isSameOrigin ? "basic" : "cors",
-          url: cleanFullUrl,
-          redirected: isRedirected,
-          headers: corsRes.headers,
-        }));
+        return finishWptResponse(rawReqBody, 200, "OK", respHeaders);
+      }
+
+      if (inspectPathOnly.endsWith("/method.py")) {
+        const qIdx = urlStr.indexOf("?");
+        const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
+        const params = new URLSearchParams(qStr);
+        const respHeaders = {
+          "x-request-method": reqMethodNorm,
+          "x-request-content-type": reqHeaders["content-type"] || "NO",
+          "x-request-content-length": reqHeaders["content-length"] || "NO",
+          "x-request-content-encoding": reqHeaders["content-encoding"] || "NO",
+          "x-request-content-language": reqHeaders["content-language"] || "NO",
+          "x-request-content-location": reqHeaders["content-location"] || "NO",
+        };
+        if (params.has("cors")) {
+          respHeaders["access-control-allow-origin"] = "*";
+          respHeaders["access-control-allow-credentials"] = "true";
+          respHeaders["access-control-allow-methods"] = "GET, POST, PUT, FOO";
+          respHeaders["access-control-allow-headers"] = "x-test, x-foo";
+          respHeaders["access-control-expose-headers"] = "x-request-method";
+        }
+        const rawReqBody = (init && init.body !== undefined) ? init.body : ((typeof Request !== "undefined" && resource instanceof Request) ? resource._body : null);
+        return finishWptResponse(rawReqBody || "", 200, "OK", respHeaders);
       }
 
       if (typeof globalThis.__capsurf_native_load_fixture === "function") {
         const fixtureText = globalThis.__capsurf_native_load_fixture(urlStr);
         if (fixtureText !== null && fixtureText !== undefined) {
-          const cleanPath = urlStr.split("#")[0].split("?")[0].toLowerCase();
+          const cleanUrlNoQuery = urlStr.split("#")[0].split("?")[0];
+          const cleanPath = cleanUrlNoQuery.toLowerCase();
+          if (cleanPath.endsWith(".asis")) {
+            const sepCRLF = fixtureText.indexOf("\r\n\r\n");
+            const sepLF = fixtureText.indexOf("\n\n");
+            let splitIdx = -1;
+            let sepLen = 0;
+            if (sepCRLF !== -1 && (sepLF === -1 || sepCRLF < sepLF)) {
+              splitIdx = sepCRLF; sepLen = 4;
+            } else if (sepLF !== -1) {
+              splitIdx = sepLF; sepLen = 2;
+            }
+            const headBlock = splitIdx !== -1 ? fixtureText.slice(0, splitIdx) : fixtureText;
+            const bodyBlock = splitIdx !== -1 ? fixtureText.slice(splitIdx + sepLen) : "";
+            const headLines = headBlock.split(/\r?\n/);
+            let asisStatus = 200;
+            let asisStatusText = "OK";
+            const asisHeaders = {};
+            for (let li = 0; li < headLines.length; li++) {
+              const line = headLines[li];
+              if (li === 0 && line.startsWith("HTTP/")) {
+                const m = line.match(/^HTTP\/\S+\s+(\d+)(?:\s+(.*))?$/);
+                if (m) {
+                  asisStatus = parseInt(m[1], 10);
+                  asisStatusText = m[2] || "";
+                }
+                continue;
+              }
+              const col = line.indexOf(":");
+              if (col > 0) {
+                const hk = line.slice(0, col).trim().toLowerCase();
+                const hv = line.slice(col + 1).trim();
+                asisHeaders[hk] = Object.prototype.hasOwnProperty.call(asisHeaders, hk) ? (asisHeaders[hk] + ", " + hv) : hv;
+              }
+            }
+            return finishWptResponse(bodyBlock, asisStatus, asisStatusText, asisHeaders);
+          }
           const isXhtml = cleanPath.endsWith(".xhtml") || cleanPath.endsWith(".xht");
           const isSvg = cleanPath.endsWith(".svg");
           const isXml = cleanPath.endsWith(".xml");
-          const isHtml = cleanPath.endsWith(".htm") || cleanPath.endsWith(".html") || (!isXhtml && !isSvg && !isXml && urlStr.indexOf("html") !== -1);
+          const isTxt = cleanPath.endsWith(".txt");
+          const isHtml = cleanPath.endsWith(".htm") || cleanPath.endsWith(".html") || (!isXhtml && !isSvg && !isXml && !isTxt && urlStr.indexOf("html") !== -1);
           const isJson = cleanPath.endsWith(".json") || urlStr.indexOf(".json") !== -1;
           const cType = isXhtml
             ? "application/xhtml+xml; charset=utf-8"
@@ -68306,42 +68459,24 @@
               ? "image/svg+xml; charset=utf-8"
               : (isXml
                 ? "application/xml; charset=utf-8"
-                : (isHtml ? "text/html; charset=utf-8" : (isJson ? "application/json; charset=utf-8" : "text/plain; charset=utf-8"))));
+                : (isTxt
+                  ? "text/plain"
+                  : (isHtml ? "text/html; charset=utf-8" : (isJson ? "application/json; charset=utf-8" : "text/plain; charset=utf-8")))));
           const respHeaders = { "content-type": cType };
-          const pipeMeta = applyWptPipeHeaders(urlStr, respHeaders);
-          if (!isSameOrigin) {
-            if (reqMode === "no-cors") {
-              return Promise.resolve(makeFetchedResponse(null, {
-                status: 0,
-                statusText: "",
-                type: "opaque",
-                url: "",
-                redirected: false,
-                _allowAnyStatus: true,
-              }));
+          const sidecarHdrs = globalThis.__capsurf_native_load_fixture(cleanUrlNoQuery + ".headers");
+          if (sidecarHdrs && typeof sidecarHdrs === "string") {
+            const sLines = sidecarHdrs.split(/\r?\n/);
+            for (let si = 0; si < sLines.length; si++) {
+              const sl = sLines[si];
+              const col = sl.indexOf(":");
+              if (col > 0) {
+                const hk = sl.slice(0, col).trim().toLowerCase();
+                const hv = sl.slice(col + 1).trim();
+                respHeaders[hk] = Object.prototype.hasOwnProperty.call(respHeaders, hk) ? (respHeaders[hk] + ", " + hv) : hv;
+              }
             }
-            const corsRes = validateAndFilterCors(respHeaders);
-            if (!corsRes.ok) {
-              if (!isRedirected && typeof console !== "undefined" && typeof console.error === "function") console.error("Access to fetch at '" + cleanFullUrl + "' has been blocked by CORS policy: " + corsRes.reason);
-              return Promise.reject(new TypeError("Failed to fetch: " + corsRes.reason));
-            }
-            return Promise.resolve(makeFetchedResponse(fixtureText, {
-              status: pipeMeta.status || 200,
-              statusText: "OK",
-              type: "cors",
-              url: cleanFullUrl,
-              redirected: isRedirected,
-              headers: corsRes.headers,
-            }));
           }
-          return Promise.resolve(makeFetchedResponse(fixtureText, {
-            status: pipeMeta.status || 200,
-            statusText: "OK",
-            type: "basic",
-            url: cleanFullUrl,
-            redirected: isRedirected,
-            headers: respHeaders,
-          }));
+          return finishWptResponse(fixtureText, 200, "OK", respHeaders);
         }
       }
 

@@ -6100,3 +6100,7 @@
 ## [Phase 1258] fetch/api/request 14/25 (+2/+11) + basic 13/31 (+2/+11) + cors (+13 子测)
 - `src/js/shim/{file,window}.js`, `src/eval/wpt_native_runner.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Request` `duplex`/`no-cors`/`only-if-cached`/disturbed 流/`Object.create(null)` 流选项、`fetchFn` `accept-language`/`blob:` 空类型/`same-origin`/`?pipe=header`/CORS 暴露头、`.sub.` 跨域域名端口与 fixture 白名单。
 - `test/stats.md`: 更新 `fetch/api/request/` (**14/25, 319/432**)、`fetch/api/basic/` (**13/31, 298/393**)、`fetch/api/cors/` (**2/22, 175/379**)。
+
+## [Phase 1259] fetch/api/request 17/25 (+3/+9) + basic 15/31 (+2/+31) + cors 4/22 (+2/+2)
+- `src/eval/wpt_native_runner.cp`, `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 外链 `.sub.js` 宏替换、`Request` 枚举校验与延迟 `_bodyUsed`、`blob:` MIME 校验、`pipe` 转义、禁暴露 `set-cookie*`、`.headers`/`.asis` 与 `status.py`/`echo-content.py`/`method.py`。
+- `test/stats.md`: 更新 `fetch/api/request/` (**17/25, 328/432**)、`fetch/api/basic/` (**15/31, 329/393**)、`fetch/api/cors/` (**4/22, 177/379**)。

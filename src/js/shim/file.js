@@ -732,8 +732,8 @@ function Request(input, init) {
   }
   this._method = (upperMethod === "DELETE" || upperMethod === "GET" || upperMethod === "HEAD" || upperMethod === "OPTIONS" || upperMethod === "POST" || upperMethod === "PUT") ? upperMethod : rawMethod;
   const modeVal = init.mode !== undefined ? String(init.mode) : (isReq ? input.mode : "cors");
-  if (modeVal === "navigate") {
-    throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a RequestMode of 'navigate'");
+  if (modeVal !== "cors" && modeVal !== "no-cors" && modeVal !== "same-origin") {
+    throw new TypeError("Failed to construct 'Request': The provided value '" + modeVal + "' is not a valid enum value of type RequestMode.");
   }
   this._mode = modeVal;
   if (this._mode === "no-cors" && this._method !== "GET" && this._method !== "HEAD" && this._method !== "POST") {
@@ -750,6 +750,7 @@ function Request(input, init) {
     }
   }
   let initBody = null;
+  let pendingTeeStream = null;
   if (init.body !== undefined) {
     initBody = init.body === null ? null : init.body;
   } else if (isReq && input._body !== null && input._body !== undefined) {
@@ -761,19 +762,19 @@ function Request(input, init) {
       if (reqStream.locked || reqStream._disturbed) {
         throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a locked ReadableStream body.");
       }
-      const teed = reqStream.tee();
-      input._body = teed[0];
-      input._bodyUsed = true;
-      initBody = teed[1];
+      pendingTeeStream = reqStream;
+      initBody = reqStream;
     } else {
-      input._bodyUsed = true;
       initBody = input._body;
     }
   }
   this._body = initBody;
   this._bodyStream = (typeof ReadableStream === "function" && initBody instanceof ReadableStream) ? initBody : null;
-  if (this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed)) {
+  if (!pendingTeeStream && this._bodyStream && (this._bodyStream.locked || this._bodyStream._disturbed)) {
     throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a locked or disturbed ReadableStream body.");
+  }
+  if (init.duplex !== undefined && String(init.duplex) !== "half") {
+    throw new TypeError("Failed to construct 'Request': The provided value '" + String(init.duplex) + "' is not a valid enum value of type RequestDuplex.");
   }
   if (init.body !== undefined && this._bodyStream && init.duplex !== "half") {
     throw new TypeError("Failed to construct 'Request': The `duplex` member must be specified for a request with a streaming body");
@@ -819,12 +820,24 @@ function Request(input, init) {
   this._integrity = init.integrity !== undefined ? String(init.integrity) : (isReq ? input.integrity : "");
   this._isReloadNavigation = isReq ? Boolean(input.isReloadNavigation) : false;
   this._isHistoryNavigation = isReq ? Boolean(input.isHistoryNavigation) : false;
-  this._credentials = init.credentials !== undefined ? String(init.credentials) : (isReq ? input.credentials : "same-origin");
-  this._cache = init.cache !== undefined ? String(init.cache) : (isReq ? input.cache : "default");
+  const credVal = init.credentials !== undefined ? String(init.credentials) : (isReq ? input.credentials : "same-origin");
+  if (credVal !== "omit" && credVal !== "same-origin" && credVal !== "include") {
+    throw new TypeError("Failed to construct 'Request': The provided value '" + credVal + "' is not a valid enum value of type RequestCredentials.");
+  }
+  this._credentials = credVal;
+  const cacheVal = init.cache !== undefined ? String(init.cache) : (isReq ? input.cache : "default");
+  if (cacheVal !== "default" && cacheVal !== "no-store" && cacheVal !== "reload" && cacheVal !== "no-cache" && cacheVal !== "force-cache" && cacheVal !== "only-if-cached") {
+    throw new TypeError("Failed to construct 'Request': The provided value '" + cacheVal + "' is not a valid enum value of type RequestCache.");
+  }
+  this._cache = cacheVal;
   if (this._cache === "only-if-cached" && this._mode !== "same-origin") {
     throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a cache mode of 'only-if-cached' and a mode of '" + this._mode + "'");
   }
-  this._redirect = init.redirect !== undefined ? String(init.redirect) : (isReq ? input.redirect : "follow");
+  const redirVal = init.redirect !== undefined ? String(init.redirect) : (isReq ? input.redirect : "follow");
+  if (redirVal !== "follow" && redirVal !== "error" && redirVal !== "manual") {
+    throw new TypeError("Failed to construct 'Request': The provided value '" + redirVal + "' is not a valid enum value of type RequestRedirect.");
+  }
+  this._redirect = redirVal;
 
   const rp = init.referrerPolicy !== undefined ? String(init.referrerPolicy) : (isReq ? input.referrerPolicy : "");
   if (!VALID_REFERRER_POLICIES.has(rp)) {
@@ -839,7 +852,13 @@ function Request(input, init) {
   } else {
     this._referrer = "about:client";
   }
-  if (isReq && input._body !== null && input._body !== undefined) {
+  if (pendingTeeStream) {
+    const teed = pendingTeeStream.tee();
+    input._body = teed[0];
+    input._bodyUsed = true;
+    this._body = teed[1];
+    this._bodyStream = teed[1];
+  } else if (isReq && input._body !== null && input._body !== undefined) {
     input._bodyUsed = true;
   }
 }

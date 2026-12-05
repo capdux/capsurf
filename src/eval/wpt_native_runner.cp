@@ -2912,6 +2912,12 @@ pub struct WptNativeRunner {
                 }
             }
             let code_to_eval: []const u8 = "";
+            let sub_ext_code: ([]u8)? = null;
+            defer {
+                if (sc := sub_ext_code) {
+                    allocator.free(sc);
+                }
+            }
             if (src_attr := doc.getAttribute(sid, "src")) {
                 const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
                 if (src_trimmed.len > 0) {
@@ -2921,6 +2927,12 @@ pub struct WptNativeRunner {
                     const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
                     ext_code = loaded;
                     code_to_eval = loaded;
+                    if (std.mem.indexOf(u8, src_trimmed, ".sub.") != null) {
+                        if (subst := wptSubstSubVarsAlloc(allocator, loaded)) {
+                            sub_ext_code = subst;
+                            code_to_eval = subst;
+                        }
+                    }
                     rel_src_path = wptResolveRelPath(allocator, name, src_trimmed) catch null;
                 }
             }

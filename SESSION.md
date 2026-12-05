@@ -9689,3 +9689,6 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1258]** **`/fetch/api/request/` 14/25 (+2/+11 至 319/432)** + **`/fetch/api/basic/` 13/31 (+2/+11 至 298/393)** + **`/fetch/api/cors/` 175/379 (+13 子测)**：
   - `src/js/shim/{file,window}.js` + `src/eval/wpt_native_runner.cp` + `src/js/runtime{,_source.cp}`：`Request` `duplex`/`no-cors` 方法/`only-if-cached`/disturbed 流/`Object.create(null)` 流选项、`fetchFn` `accept-language: *`/`blob:` 空 `content-type`/`mode: "same-origin"`/`?pipe=header(...)` 与 CORS 暴露头校验、`.sub.` 跨域端口域名替换与 fixture 白名单（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1259]** **`/fetch/api/request/` 17/25 (+3/+9 至 328/432)** + **`/fetch/api/basic/` 15/31 (+2/+31 至 329/393)** + **`/fetch/api/cors/` 4/22 (+2/+2 至 177/379)**：
+  - `src/eval/wpt_native_runner.cp` + `src/js/shim/{file,window}.js` + `src/js/runtime{,_source.cp}`：外链 `.sub.js` 宏替换、`Request` WebIDL 枚举与延迟 `_bodyUsed`、`blob:` MIME 校验、`pipe` 转义保留与禁暴露 `set-cookie*`、`.headers` sidecar、`.asis` 与 `status.py`/`echo-content.py`/`method.py`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
