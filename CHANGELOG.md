@@ -6128,3 +6128,7 @@
 ## [Phase 1265] fetch/api/basic 21/31 (+2/+7) + redirect 9/15 (+1/+20) + cors 314/379 (+4)
 - `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Response` 原型污染防护、方法大小写保留、`/preflight.py` 缓存与 token 校验、5 个 `.py` 端点、`.asis` HTTP 空白修剪、`no-cors`+`manual`/流式体重定向与 `Referrer-Policy` 收窄。
 - `test/stats.md`: 更新 `basic/` (**21/31, 354/393**)、`redirect/` (**9/15, 361/373**)、`cors/` (**12/22, 314/379**)，登记 `urlpattern/`、`uievents/keyboard/`、`wasm/core/bulk-memory/` 摸底。
+
+## [Phase 1266] fetch/api/cors 19/22 (+7/+18) + redirect 11/15 (+2/+2) + basic 23/31 (+2/+3) + #132 webstorage 3/3
+- `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `preflight.py` stash/字面量 `*`/污染预检、`wptCookieJar`、`common/redirect.py`、`303` 流式体、`.asis` 多值列表、`parse-headers.py`、`bad-chunk-encoding.py`。
+- `test/stats.md`: 晋升 `/webstorage/` (**3/3, 6/6, #132**) 至 §0.1，更新 `cors/` (**19/22, 332/379**)、`redirect/` (**11/15, 363/373**)、`basic/` (**23/31, 357/393**)，登记 `close-watcher/`、`fetch/security/`、`mimesniff/` 摸底。

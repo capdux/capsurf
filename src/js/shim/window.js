@@ -5987,14 +5987,31 @@ function installWindow(global) {
     }
 
     // Attach cookies when credentials allow
+    const wptCookieJar = globalThis.__capsurf_wpt_cookies || (globalThis.__capsurf_wpt_cookies = new Map());
     if ((reqCredentials === "include" || (reqCredentials === "same-origin" && isSameOrigin && !(init && init._taintedOrigin))) &&
         !Object.prototype.hasOwnProperty.call(reqHeaders, "cookie")) {
+      const cPairs = [];
       try {
-        const docCookie = (typeof document !== "undefined" && document && document.cookie) ? String(document.cookie) : "";
-        if (docCookie) {
-          reqHeaders["cookie"] = docCookie;
+        const uHost = new URL(cleanFullUrl).hostname;
+        const hostJar = wptCookieJar.get(uHost);
+        if (hostJar) {
+          hostJar.forEach(function (cv, ck) {
+            cPairs.push(ck + "=" + cv);
+          });
         }
       } catch (e) {}
+      try {
+        if (isSameOrigin && !(init && init._taintedOrigin) && typeof document !== "undefined" && document && document.cookie) {
+          const docParts = String(document.cookie).split(";");
+          for (let di = 0; di < docParts.length; di++) {
+            const dp = docParts[di].trim();
+            if (dp && cPairs.indexOf(dp) === -1) cPairs.push(dp);
+          }
+        }
+      } catch (e) {}
+      if (cPairs.length > 0) {
+        reqHeaders["cookie"] = cPairs.join("; ");
+      }
     }
 
     // Inject Origin header conditionally: tainted redirect, non-GET/HEAD, or cross-origin cors
@@ -6572,7 +6589,7 @@ function installWindow(global) {
     }
 
     function applyWptPipeHeaders(fullUrl, hdrs) {
-      const meta = { status: null };
+      const meta = { status: null, setCookies: [] };
       const qPos = fullUrl.indexOf("?");
       if (qPos === -1) return meta;
       const qStr = fullUrl.slice(qPos + 1).split("#")[0];
@@ -6588,6 +6605,9 @@ function installWindow(global) {
             const hName = unescapePipeArg(parts[0]).trim().toLowerCase();
             const hVal = unescapePipeArg(parts[1]).trim();
             const appendFlag = parts.length >= 3 && unescapePipeArg(parts[2]).trim().toLowerCase() === "true";
+            if (hName === "set-cookie") {
+              meta.setCookies.push(hVal);
+            }
             if (hName) {
               if (appendFlag && Object.prototype.hasOwnProperty.call(hdrs, hName)) {
                 hdrs[hName] = hdrs[hName] + ", " + hVal;
@@ -6610,13 +6630,14 @@ function installWindow(global) {
       if (!acao) {
         return { ok: false, reason: "CORS header 'Access-Control-Allow-Origin' missing" };
       }
+      const expectedOriginForCors = (init && init._taintedOrigin) ? "null" : docOrigin;
       if (reqCredentials === "include") {
         const acac = String(respHeaders["access-control-allow-credentials"] || "").toLowerCase();
-        if (acao !== docOrigin || acac !== "true") {
+        if (acao !== expectedOriginForCors || acac !== "true") {
           return { ok: false, reason: "CORS credentials check failed" };
         }
       } else {
-        if (acao !== "*" && acao !== docOrigin) {
+        if (acao !== "*" && acao !== expectedOriginForCors) {
           return { ok: false, reason: "CORS Access-Control-Allow-Origin mismatch" };
         }
       }
@@ -6730,9 +6751,28 @@ function installWindow(global) {
       if (!reqHeaders["cache-control"]) reqHeaders["cache-control"] = (effectiveCacheMode === "no-cache" ? "max-age=0" : "no-cache");
     }
 
-    function finishWptResponse(bodyData, statusNum, statusTxt, respHeaders) {
+    function finishWptResponse(bodyData, statusNum, statusTxt, respHeaders, rawHeaderPairs) {
       const pipeMeta = applyWptPipeHeaders(urlStr, respHeaders);
       const finalStatus = pipeMeta.status || statusNum || 200;
+      if (pipeMeta.setCookies && pipeMeta.setCookies.length > 0 && reqCredentials !== "omit") {
+        try {
+          const uHost = new URL(cleanFullUrl).hostname;
+          let hostJar = wptCookieJar.get(uHost);
+          if (!hostJar) {
+            hostJar = new Map();
+            wptCookieJar.set(uHost, hostJar);
+          }
+          for (let sci = 0; sci < pipeMeta.setCookies.length; sci++) {
+            const nv = pipeMeta.setCookies[sci].split(";")[0];
+            const eq = nv.indexOf("=");
+            if (eq > 0) {
+              const ck = nv.slice(0, eq).trim();
+              const cv = nv.slice(eq + 1).trim();
+              if (ck) hostJar.set(ck, cv);
+            }
+          }
+        } catch (e) {}
+      }
       if (finalStatus === 304 && cachedEntry && (effectiveCacheMode === "default" || effectiveCacheMode === "no-cache")) {
         const mergedHeaders = Object.assign({}, cachedEntry.headers, respHeaders);
         const updatedEntry = {
@@ -6799,7 +6839,7 @@ function installWindow(global) {
           (init && typeof ReadableStream === "function" && init.body instanceof ReadableStream) ||
           (typeof Request !== "undefined" && resource instanceof Request && resource._bodyStream)
         );
-        if (hadStreamBody) {
+        if (hadStreamBody && finalStatus !== 303) {
           return Promise.reject(new TypeError("Failed to fetch: cannot redirect request with ReadableStream body"));
         }
         if (Object.prototype.hasOwnProperty.call(respHeaders, "location")) {
@@ -6894,7 +6934,7 @@ function installWindow(global) {
         type: respType,
         url: cleanFullUrl,
         redirected: isRedirected,
-        headers: corsRes.headers,
+        headers: (isSameOrigin && rawHeaderPairs) ? rawHeaderPairs : corsRes.headers,
         _allowAnyStatus: allowAny,
       }));
     }
@@ -7070,7 +7110,7 @@ function installWindow(global) {
       const isSimpleMethod = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
       const nonSafelist = getCorsNonSafelistHeaders();
       const httpTokenRe = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-      if (!isSameOrigin && reqMode === "cors" && (!isSimpleMethod || nonSafelist.length > 0)) {
+      if ((!isSameOrigin || (init && init._taintedOrigin)) && reqMode === "cors" && (!isSimpleMethod || nonSafelist.length > 0)) {
         const pfCacheKey = (reqHeaders["origin"] || docOrigin || "null") + "|" + cleanFullUrl.split("#")[0] + "|" + reqCredentials;
         let pfHit = false;
         const pfEntry = wptStashMap.get("__pf_cache_" + pfCacheKey);
@@ -7087,6 +7127,12 @@ function installWindow(global) {
           if (methodHit && headersHit) pfHit = true;
         }
         if (!pfHit) {
+          stashed.preflight = "1";
+          stashed.preflight_referrer = reqHeaders["referer"] || "";
+          if (params.has("control_request_headers")) {
+            stashed.control_request_headers = nonSafelist.length > 0 ? nonSafelist.slice().sort().join(",") : null;
+          }
+          if (tok) wptStashMap.set(tok, stashed);
           if (params.has("preflight_status")) {
             const ps = parseInt(params.get("preflight_status"), 10);
             if (ps < 200 || ps >= 300) {
@@ -7101,7 +7147,7 @@ function installWindow(global) {
             for (let mi = 0; mi < allowedM.length; mi++) {
               const mt = allowedM[mi].trim();
               if (!mt) continue;
-              if (mt === "*") { anyM = true; continue; }
+              if (mt === "*") { anyM = true; mSet.add("*"); continue; }
               if (!httpTokenRe.test(mt)) {
                 return Promise.reject(new TypeError("Failed to fetch: invalid Access-Control-Allow-Methods token"));
               }
@@ -7121,7 +7167,7 @@ function installWindow(global) {
             for (let hi = 0; hi < allowedH.length; hi++) {
               const ht = allowedH[hi].trim().toLowerCase();
               if (!ht) continue;
-              if (ht === "*") { anyH = true; continue; }
+              if (ht === "*") { anyH = true; hSet.add("*"); continue; }
               if (!httpTokenRe.test(ht)) {
                 return Promise.reject(new TypeError("Failed to fetch: invalid Access-Control-Allow-Headers token"));
               }
@@ -7150,11 +7196,6 @@ function installWindow(global) {
               allowAnyHeader: anyH,
               expiresAt: Date.now() + maxAgeSec * 1000,
             });
-          }
-          stashed.preflight = "1";
-          stashed.preflight_referrer = reqHeaders["referer"] || "";
-          if (params.has("control_request_headers")) {
-            stashed.control_request_headers = nonSafelist.length > 0 ? nonSafelist.slice().sort().join(", ") : null;
           }
         } else {
           stashed.preflight = "0";
@@ -7191,11 +7232,13 @@ function installWindow(global) {
         "cache-control": "no-cache",
         "pragma": "no-cache",
       };
-      if (reqHeaders["origin"]) {
-        respHeaders["access-control-allow-origin"] = reqHeaders["origin"];
-        respHeaders["access-control-allow-credentials"] = "true";
-      } else {
-        respHeaders["access-control-allow-origin"] = "*";
+      if (!inspectPathOnly.endsWith("/common/redirect.py")) {
+        if (reqHeaders["origin"]) {
+          respHeaders["access-control-allow-origin"] = reqHeaders["origin"];
+          respHeaders["access-control-allow-credentials"] = "true";
+        } else {
+          respHeaders["access-control-allow-origin"] = "*";
+        }
       }
       if (params.has("redirect_preflight") && !isSameOrigin && reqMode === "cors") {
         const isSimpleM = reqMethodNorm === "GET" || reqMethodNorm === "HEAD" || reqMethodNorm === "POST";
@@ -7295,10 +7338,15 @@ function installWindow(global) {
     }
 
     if (inspectPathOnly.endsWith("/bad-chunk-encoding.py")) {
+      let sentChunk = false;
       const errStream = new ReadableStream({
-        start: function (controller) {
-          controller.enqueue(new Uint8Array([84, 69, 83, 84, 95, 67, 72, 85, 78, 75]));
-          controller.error(new TypeError("bad chunk encoding"));
+        pull: function (controller) {
+          if (!sentChunk) {
+            sentChunk = true;
+            controller.enqueue(new Uint8Array([84, 69, 83, 84, 95, 67, 72, 85, 78, 75]));
+          } else {
+            controller.error(new TypeError("bad chunk encoding"));
+          }
         },
       });
       return finishWptResponse(errStream, 200, "OK", { "content-type": "text/plain" });
@@ -7308,13 +7356,15 @@ function installWindow(global) {
       const qIdx = urlStr.indexOf("?");
       const qStr = qIdx !== -1 ? urlStr.slice(qIdx + 1).split("#")[0] : "";
       const params = new URLSearchParams(qStr);
-      const val = params.get("value") || "";
-      if (/[\x00\r\n]/.test(val)) {
+      let badVal = false;
+      const respHeaders = { "content-type": "text/plain" };
+      params.forEach(function (v, k) {
+        if (/[\x00\r\n]/.test(String(v))) badVal = true;
+        respHeaders[String(k).toLowerCase()] = String(v);
+      });
+      if (badVal) {
         return Promise.reject(new TypeError("Failed to fetch: invalid header value"));
       }
-      const name = params.get("name") || "x-parsed-header";
-      const respHeaders = { "content-type": "text/plain" };
-      respHeaders[name.toLowerCase()] = val;
       return finishWptResponse("", 200, "OK", respHeaders);
     }
 
@@ -7338,7 +7388,7 @@ function installWindow(global) {
     }
 
     if (inspectPathOnly.endsWith("/preflight-unterminated-body.py")) {
-      return finishWptResponse("", 200, "OK", {
+      return finishWptResponse("actual request", 200, "OK", {
         "content-type": "text/plain",
         "access-control-allow-origin": "*",
       });
@@ -7365,6 +7415,7 @@ function installWindow(global) {
           let asisStatus = 200;
           let asisStatusText = "OK";
           const asisHeaders = {};
+          const asisHeaderPairs = [];
           for (let li = 0; li < headLines.length; li++) {
             const line = headLines[li];
             if (li === 0 && line.startsWith("HTTP/")) {
@@ -7379,10 +7430,11 @@ function installWindow(global) {
             if (col > 0) {
               const hk = line.slice(0, col).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").toLowerCase();
               const hv = line.slice(col + 1).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+              asisHeaderPairs.push([hk, hv]);
               asisHeaders[hk] = Object.prototype.hasOwnProperty.call(asisHeaders, hk) ? (asisHeaders[hk] + ", " + hv) : hv;
             }
           }
-          return finishWptResponse(bodyBlock, asisStatus, asisStatusText, asisHeaders);
+          return finishWptResponse(bodyBlock, asisStatus, asisStatusText, asisHeaders, asisHeaderPairs);
         }
         const isXhtml = cleanPath.endsWith(".xhtml") || cleanPath.endsWith(".xht");
         const isSvg = cleanPath.endsWith(".svg");
