@@ -363,7 +363,7 @@
 | `/uievents/click/` (7 全量) | **0/7 (0/7, 0.0%)** | Phase 1261 摸底；`testdriver` 点击/辅助键派发 |
 | `/uievents/textInput/` (7 全量) | **0/7 (4/15, 0.0%)** | Phase 1261 摸底；`TextEvent` / `beforeinput` 输入事件 |
 | `/fetch/origin/` (1 全量) | **0/1 (4/43, 9.3%)** | Phase 1277 补 `proto.click` 激活与 `createIframePlaceholderDoc` `_iframeElement`（**+2 子测**）；POST `redirect-and-stash` 待查 |
-| `/fetch/orb/` (5 全量) | **1/5 (51/75, 20.0%)** | Phase 1302 补齐 ORB `text/plain` 与 `206` 无 `Content-Range` 拦截（`nosniff.sub.any` 全绿，**+11 子测**） |
+| `/fetch/orb/` (5 全量) | **1/5 (58/75, 20.0%)** | Phase 1303 补齐 ORB `application/json`/`text/xml`/`application/xml` 拦截（**+7 子测**） |
 | `/urlpattern/` (5 全量) | **0/5 (4/745, 0.0%)** | Phase 1265 摸底；`URLPattern` 构造与正则匹配 |
 | `/wasm/core/bulk-memory/` (8 全量) | **0/8 (454/8,134, 0.0%)** | Phase 1265 摸底；WASM `bulk-memory` 指令校验与越界陷阱 |
 | `/close-watcher/` (3 全量) | **0/3 (0/3, 0.0%)** | Phase 1266 摸底；`CloseWatcher` 接口未定义 |

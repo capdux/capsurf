@@ -4004,6 +4004,10 @@ function installHtmlClasses(global) {
         return (parentWin && parentWin.top) || (global.window && global.window.top) || global;
       },
       frames: [],
+      onmessage: null,
+      onload: null,
+      onerror: null,
+      onmessageerror: null,
       get length() {
         const d = this.document;
         if (!d || !d.documentElement || typeof d.querySelectorAll !== "function") return 0;

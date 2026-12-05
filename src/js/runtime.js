@@ -38749,6 +38749,10 @@
           return (parentWin && parentWin.top) || (global.window && global.window.top) || global;
         },
         frames: [],
+        onmessage: null,
+        onload: null,
+        onerror: null,
+        onmessageerror: null,
         get length() {
           const d = this.document;
           if (!d || !d.documentElement || typeof d.querySelectorAll !== "function") return 0;
@@ -70059,13 +70063,17 @@
             const orbCt = String(respHeaders["content-type"] || "").split(";")[0].trim().toLowerCase();
             const orbNosniff = String(respHeaders["x-content-type-options"] || "").trim().toLowerCase() === "nosniff";
             const orbCr = String(respHeaders["content-range"] || "").trim();
+            if (finalStatus < 200 || finalStatus >= 300) {
+              return Promise.reject(new TypeError("Failed to fetch: ORB blocked non-ok status"));
+            }
             if (finalStatus === 206 && (!orbCr || !/^bytes\s+0-/i.test(orbCr))) {
               return Promise.reject(new TypeError("Failed to fetch: ORB blocked invalid 206 Content-Range"));
             }
             if (orbCt.startsWith("font/") || orbCt === "application/font-woff") {
               return Promise.reject(new TypeError("Failed to fetch: ORB blocked font MIME"));
             }
-            if (orbCt === "text/plain" || (orbNosniff && (orbCt === "" || orbCt === "application/json" || orbCt === "text/xml" || orbCt === "application/xml" || orbCt === "text/html" || orbCt === "text/csv"))) {
+            if (orbCt === "text/plain" || orbCt === "application/json" || orbCt === "text/xml" || orbCt === "application/xml" ||
+                (orbNosniff && (orbCt === "" || orbCt === "text/html" || orbCt === "text/csv"))) {
               return Promise.reject(new TypeError("Failed to fetch: ORB blocked MIME"));
             }
             return verifyResponseSri(sriAttrTop, "opaque", null, makeFetchedResponse(null, {
