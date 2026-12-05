@@ -377,19 +377,23 @@ function Headers(init) {
     );
   }
 
-  if (init instanceof Headers) {
+  const iterMethod = init[Symbol.iterator];
+  if (init instanceof Headers && iterMethod === Headers.prototype[Symbol.iterator]) {
     init._map.forEach(function (v, k) {
-      this._map.set(k, v);
+      if (k === "set-cookie" && init._setCookies && init._setCookies.length > 0) {
+        for (let j = 0; j < init._setCookies.length; j++) {
+          this.append("set-cookie", init._setCookies[j]);
+        }
+      } else {
+        this.append(k, v);
+      }
     }, this);
-    if (init._setCookies && init._setCookies.length > 0) {
-      this._setCookies = init._setCookies.slice();
-    }
     return;
   }
 
   // If init is iterable and not a string: follow Web IDL single-read sequence conversion
-  if (typeof init[Symbol.iterator] === "function") {
-    const it = init[Symbol.iterator]();
+  if (typeof iterMethod === "function") {
+    const it = iterMethod.call(init);
     if (!it || typeof it !== "object") {
       throw new TypeError("Failed to construct 'Headers': The provided value is not iterable");
     }
@@ -433,11 +437,15 @@ function Headers(init) {
     return;
   }
 
-  // Plain record / dictionary: iterate own enumerable properties
-  const keys = Object.keys(init);
+  // Plain record / dictionary: iterate own enumerable properties in Reflect.ownKeys order
+  const keys = Reflect.ownKeys(init);
   for (let i = 0; i < keys.length; i++) {
     const k = keys[i];
-    this.append(k, init[k]);
+    const desc = Object.getOwnPropertyDescriptor(init, k);
+    if (!desc || !desc.enumerable) continue;
+    const keyStr = String(k);
+    validateHeaderName(keyStr);
+    this.append(keyStr, String(init[k]));
   }
 }
 
@@ -450,7 +458,7 @@ function validateHeaderName(k) {
 }
 
 function normalizeHeaderValue(v) {
-  const s = String(v).replace(/^[ \t]+|[ \t]+$/g, "");
+  const s = String(v).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
     if (c === 0 || c === 10 || c === 13 || c > 255) {
@@ -476,11 +484,55 @@ function getSortedHeaderEntries(headers) {
   return out;
 }
 
+const _FORBIDDEN_REQUEST_HEADERS = new Set([
+  "accept-charset", "accept-encoding", "access-control-request-headers",
+  "access-control-request-method", "connection", "content-length", "cookie",
+  "cookie2", "date", "dnt", "expect", "host", "keep-alive", "origin",
+  "referer", "set-cookie", "te", "trailer", "transfer-encoding", "upgrade", "via"
+]);
+
+function isForbiddenRequestHeader(key, val) {
+  if (_FORBIDDEN_REQUEST_HEADERS.has(key) || key.startsWith("proxy-") || key.startsWith("sec-")) {
+    return true;
+  }
+  if (key === "x-http-method" || key === "x-http-method-override" || key === "x-method-override") {
+    if (val === undefined) return true;
+    const parts = String(val).split(",");
+    for (let i = 0; i < parts.length; i++) {
+      const m = parts[i].trim().toUpperCase();
+      if (m === "CONNECT" || m === "TRACE" || m === "TRACK") return true;
+    }
+  }
+  return false;
+}
+
+function hasCorsUnsafeRequestHeaderByte(val) {
+  for (let i = 0; i < val.length; i++) {
+    const c = val.charCodeAt(i);
+    if ((c < 0x20 && c !== 0x09) || c === 0x22 || c === 0x28 || c === 0x29 ||
+        c === 0x3a || c === 0x3c || c === 0x3e || c === 0x3f || c === 0x40 ||
+        (c >= 0x5b && c <= 0x5d) || c === 0x7b || c === 0x7d || c === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isNoCorsSafelistedHeader(key, val) {
-  if (key === "accept" || key === "accept-language" || key === "content-language") return true;
+  if (val.length > 128) return false;
+  if (key === "accept") {
+    return !hasCorsUnsafeRequestHeaderByte(val);
+  }
+  if (key === "accept-language" || key === "content-language") {
+    return /^[0-9A-Za-z *,\-.;=]*$/.test(val);
+  }
   if (key === "content-type") {
+    if (hasCorsUnsafeRequestHeaderByte(val)) return false;
     const mime = val.split(";")[0].trim().toLowerCase();
     return mime === "application/x-www-form-urlencoded" || mime === "multipart/form-data" || mime === "text/plain";
+  }
+  if (key === "range") {
+    return /^bytes=\d+-\d*$/.test(val);
   }
   return false;
 }
@@ -491,7 +543,12 @@ Headers.prototype.append = function (k, v) {
   }
   const key = validateHeaderName(k);
   const val = normalizeHeaderValue(v);
-  if (this._guard === "request-no-cors" && !isNoCorsSafelistedHeader(key, val)) {
+  if (this._guard === "request" && isForbiddenRequestHeader(key, val)) {
+    return;
+  }
+  const existing = this._map.get(key);
+  const combined = existing !== undefined ? existing + ", " + val : val;
+  if (this._guard === "request-no-cors" && !isNoCorsSafelistedHeader(key, combined)) {
     return;
   }
   if (this._guard === "response" && (key === "set-cookie" || key === "set-cookie2")) {
@@ -502,8 +559,7 @@ Headers.prototype.append = function (k, v) {
     this._map.set(key, this._setCookies.join(", "));
     return;
   }
-  const existing = this._map.get(key);
-  this._map.set(key, existing !== undefined ? existing + ", " + val : val);
+  this._map.set(key, combined);
 };
 
 Headers.prototype.set = function (k, v) {
@@ -512,6 +568,9 @@ Headers.prototype.set = function (k, v) {
   }
   const key = validateHeaderName(k);
   const val = normalizeHeaderValue(v);
+  if (this._guard === "request" && isForbiddenRequestHeader(key, val)) {
+    return;
+  }
   if (this._guard === "request-no-cors" && !isNoCorsSafelistedHeader(key, val)) {
     return;
   }
@@ -542,6 +601,9 @@ Headers.prototype.delete = function (k) {
     throw new TypeError("Failed to execute 'delete' on 'Headers': Headers are immutable");
   }
   const key = validateHeaderName(k);
+  if (this._guard === "request" && isForbiddenRequestHeader(key, undefined)) {
+    return;
+  }
   if (this._guard === "request-no-cors" && !isNoCorsSafelistedHeader(key, "") && key !== "content-type" && key !== "range") {
     return;
   }
@@ -564,16 +626,37 @@ Headers.prototype.forEach = function (cb, thisArg) {
   }
 };
 
+function createHeadersIterator(headers, kind) {
+  const iterProto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
+  const it = Object.create(iterProto);
+  let idx = 0;
+  Object.defineProperty(it, "next", {
+    value: function () {
+      const list = getSortedHeaderEntries(headers);
+      if (idx >= list.length) {
+        return { value: undefined, done: true };
+      }
+      const entry = list[idx++];
+      const val = kind === "keys" ? entry[0] : (kind === "values" ? entry[1] : entry);
+      return { value: val, done: false };
+    },
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+  return it;
+}
+
 Headers.prototype.entries = function () {
-  return getSortedHeaderEntries(this)[Symbol.iterator]();
+  return createHeadersIterator(this, "entries");
 };
 
 Headers.prototype.keys = function () {
-  return getSortedHeaderEntries(this).map(function (e) { return e[0]; })[Symbol.iterator]();
+  return createHeadersIterator(this, "keys");
 };
 
 Headers.prototype.values = function () {
-  return getSortedHeaderEntries(this).map(function (e) { return e[1]; })[Symbol.iterator]();
+  return createHeadersIterator(this, "values");
 };
 
 Headers.prototype[Symbol.iterator] = Headers.prototype.entries;
@@ -644,9 +727,15 @@ function Request(input, init) {
     throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a RequestMode of 'navigate'");
   }
   this._mode = modeVal;
-  this._headers = new Headers(init.headers !== undefined ? init.headers : (isReq ? input.headers : undefined));
-  if (this._mode === "no-cors") {
-    this._headers._guard = "request-no-cors";
+  this._headers = new Headers();
+  this._headers._guard = this._mode === "no-cors" ? "request-no-cors" : "request";
+  const hdrSrc = init.headers !== undefined ? init.headers : (isReq ? input.headers : undefined);
+  if (hdrSrc !== undefined) {
+    const tmp = new Headers(hdrSrc);
+    const tmpEntries = getSortedHeaderEntries(tmp);
+    for (let hi = 0; hi < tmpEntries.length; hi++) {
+      this._headers.append(tmpEntries[hi][0], tmpEntries[hi][1]);
+    }
   }
   let initBody = null;
   if (init.body !== undefined) {

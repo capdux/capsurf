@@ -5976,3 +5976,7 @@
 ## [Phase 1227] FileAPI/reading-data-section (#101) 100% + encoding/streams 10/14 + 2 新池摸底
 - `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `FileReader` `InvalidStateError`/空 Blob `progress`、`SJIS_MAP` `0x9085` 与 `setTimeout(0)` 8 跳微任务排干。
 - `test/stats.md`: 晋级 `/FileAPI/reading-data-section/` (**12/12, 45/45, #101**) 至 §0.1 全绿，更新 `encoding/streams/` (**10/14, 103/112**)，登记 `selection/shadow-dom/` (**9/19**)、`streams/readable-byte-streams/` (**0/10**)。
+
+## [Phase 1228] fetch/api/headers 8/12 (+4/+97) + readable-streams +40 + 2 新池摸底
+- `src/js/shim/{file,streams}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `Headers` `Symbol.iterator`/`request`/`no-cors`/实时迭代器、`ReadableStream` `releaseLock`/参数校验/`tee`/`values`/`from`。
+- `test/stats.md`: 更新 `fetch/api/headers/` (**8/12, 203/218**)、`streams/readable-streams/` (**8/18, 256/347**)，登记 `fetch/api/request/` (**7/25**)、`webmessaging/message-channels/` (**5/14**)。

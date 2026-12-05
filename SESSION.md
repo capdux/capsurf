@@ -9573,3 +9573,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1227]** `/FileAPI/reading-data-section/` **12/12 (45/45, 100%, 第 101 个全绿目录)** + `/encoding/streams/` **10/14 (+1/+3 至 103/112)** + 2 个新池摸底：
   - `src/js/shim/{file,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`FileReader._read` `readyState === 1` `InvalidStateError`、空 Blob 跳过 `progress`、`SJIS_MAP` 补齐 `0x9085`、`setTimeout(0)` 8 跳微任务后排干（`backpressure.any.html` 通过，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`1118688d`）：`/selection/shadow-dom/`（19 全量）**9/19 (14/58)**、`/streams/readable-byte-streams/`（10 全量）**0/10 (67/233)**。
+
+- **[2026-12-05 Phase 1228]** `/fetch/api/headers/` **8/12 (+4 文件 / +97 子测至 203/218)** + `/streams/readable-streams/` **256/347 (+40 子测)** + 2 个新池摸底：
+  - `src/js/shim/{file,streams}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`Headers` `Symbol.iterator` 优先、`normalizeHeaderValue` `\r\n`、`request`/`no-cors` 守卫与实时迭代器、`ReadableStreamDefaultReader.releaseLock()` 拒绝挂起读取、`ReadableStream` 参数校验、`tee` `reader.closed.catch` 与 `values`/`from` 解包（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`eb4c5d2f`）：`/fetch/api/request/`（25 全量）**7/25 (257/432)**、`/webmessaging/message-channels/`（14 全量）**5/14 (10/25)**。

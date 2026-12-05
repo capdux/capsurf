@@ -138,8 +138,9 @@
   ReadableStreamDefaultReader.prototype.releaseLock = function () {
     const s = this._stream;
     if (!s) return;
-    if (s._readRequests.length > 0) {
-      throw new TypeError("Cannot release lock while read requests are pending");
+    while (s._readRequests.length > 0) {
+      const req = s._readRequests.shift();
+      req.reject(new TypeError("Reader lock released"));
     }
     s._reader = null;
     this._stream = null;
@@ -155,9 +156,37 @@
   };
 
   function ReadableStream(underlyingSource, strategy) {
-    underlyingSource = underlyingSource || {};
+    if (underlyingSource === null) {
+      throw new TypeError("Failed to construct 'ReadableStream': parameter 1 is not an object.");
+    }
+    if (underlyingSource === undefined) {
+      underlyingSource = {};
+    } else if (typeof underlyingSource !== "object" && typeof underlyingSource !== "function") {
+      throw new TypeError("Failed to construct 'ReadableStream': parameter 1 is not an object.");
+    }
+    if (underlyingSource.type !== undefined) {
+      const typeStr = String(underlyingSource.type);
+      if (typeStr !== "bytes") {
+        throw new TypeError("Failed to construct 'ReadableStream': Invalid type '" + typeStr + "'.");
+      }
+      throw new TypeError("Failed to construct 'ReadableStream': 'bytes' stream type requires ReadableByteStreamController.");
+    }
+    const startFn = underlyingSource.start;
+    if (startFn !== undefined && typeof startFn !== "function") {
+      throw new TypeError("Failed to construct 'ReadableStream': 'start' is not a function.");
+    }
+    const pullFn = underlyingSource.pull;
+    if (pullFn !== undefined && typeof pullFn !== "function") {
+      throw new TypeError("Failed to construct 'ReadableStream': 'pull' is not a function.");
+    }
+    const cancelFn = underlyingSource.cancel;
+    if (cancelFn !== undefined && typeof cancelFn !== "function") {
+      throw new TypeError("Failed to construct 'ReadableStream': 'cancel' is not a function.");
+    }
     const strat = extractSize(strategy, 1);
     this._underlyingSource = underlyingSource;
+    this._pullFn = pullFn;
+    this._cancelFn = cancelFn;
     this._highWaterMark = strat.highWaterMark;
     this._sizeFn = strat.size;
     this._state = "readable";
@@ -173,8 +202,8 @@
     this._controller = new ReadableStreamDefaultController(this);
 
     const self = this;
-    if (typeof underlyingSource.start === "function") {
-      const startResult = underlyingSource.start(this._controller);
+    if (typeof startFn === "function") {
+      const startResult = startFn.call(underlyingSource, this._controller);
       if (startResult && typeof startResult.then === "function") {
         startResult.then(function () {
           self._started = true;
@@ -197,7 +226,7 @@
   });
   ReadableStream.prototype._callPullIfNeeded = function () {
     if (!this._started || this._state !== "readable" || this._closeRequested) return;
-    if (typeof this._underlyingSource.pull !== "function") return;
+    if (typeof this._pullFn !== "function") return;
     const desired = this._highWaterMark - this._queueTotalSize;
     if (desired <= 0 && this._readRequests.length === 0) return;
     if (this._pulling) {
@@ -207,7 +236,7 @@
     this._pulling = true;
     const self = this;
     Promise.resolve().then(function () {
-      return self._underlyingSource.pull(self._controller);
+      return self._pullFn.call(self._underlyingSource, self._controller);
     }).then(function () {
       self._pulling = false;
       if (self._pullAgain) {
@@ -257,7 +286,19 @@
     }
     return Promise.resolve(undefined);
   };
-  ReadableStream.prototype.getReader = function () {
+  ReadableStream.prototype.getReader = function (options) {
+    if (options !== undefined && options !== null) {
+      if (typeof options !== "object" && typeof options !== "function") {
+        throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': parameter 1 is not an object.");
+      }
+      if (options.mode !== undefined) {
+        const mode = String(options.mode);
+        if (mode !== "byob") {
+          throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': Invalid mode '" + mode + "'.");
+        }
+        throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': Cannot get BYOB reader for a non-byte stream.");
+      }
+    }
     return new ReadableStreamDefaultReader(this);
   };
   ReadableStream.prototype.cancel = function (reason) {
@@ -272,6 +313,13 @@
     const cancelPromise = createDeferred();
     let reading = false;
     let readAgain = false;
+    reader.closed.catch(function (e) {
+      try { ctrl1.error(e); } catch (_) {}
+      try { ctrl2.error(e); } catch (_) {}
+      if (!canceled1 || !canceled2) {
+        cancelPromise.resolve(undefined);
+      }
+    });
     function pullAlgorithm() {
       if (reading) { readAgain = true; return Promise.resolve(); }
       reading = true;
@@ -290,7 +338,6 @@
         reading = false;
         try { ctrl1.error(e); } catch (_) {}
         try { ctrl2.error(e); } catch (_) {}
-        cancelPromise.reject(e);
       });
     }
     const s1 = new ReadableStream({
@@ -356,36 +403,76 @@
     this.pipeTo(transform.writable, options).catch(function () {});
     return transform.readable;
   };
-  ReadableStream.prototype[Symbol.asyncIterator] = function (options) {
+  let AsyncIterProto = Object.prototype;
+  try {
+    AsyncIterProto = Object.getPrototypeOf(Object.getPrototypeOf((async function* () {})()).prototype);
+  } catch (_e) {
+    try {
+      AsyncIterProto = Object.getPrototypeOf(Object.getPrototypeOf((async function* () {})()));
+    } catch (_e2) {}
+  }
+  ReadableStream.prototype.values = function (options) {
     const preventCancel = options && options.preventCancel;
     const reader = this.getReader();
-    return {
-      next: function () {
-        return reader.read().then(function (res) {
-          if (res.done) reader.releaseLock();
-          return res;
-        });
-      },
-      return: function () {
-        if (!preventCancel) return reader.cancel().then(function () { reader.releaseLock(); return { value: undefined, done: true }; });
-        reader.releaseLock();
-        return Promise.resolve({ value: undefined, done: true });
-      },
+    const it = Object.create(AsyncIterProto);
+    it.next = function () {
+      return reader.read().then(function (res) {
+        if (res.done) reader.releaseLock();
+        return res;
+      }, function (e) {
+        try { reader.releaseLock(); } catch (_) {}
+        throw e;
+      });
     };
+    it.return = function (value) {
+      if (!preventCancel) {
+        return reader.cancel(value).then(function () {
+          try { reader.releaseLock(); } catch (_) {}
+          return { value: value, done: true };
+        }, function (e) {
+          try { reader.releaseLock(); } catch (_) {}
+          throw e;
+        });
+      }
+      reader.releaseLock();
+      return Promise.resolve({ value: value, done: true });
+    };
+    return it;
   };
+  ReadableStream.prototype[Symbol.asyncIterator] = ReadableStream.prototype.values;
   ReadableStream.from = function (asyncIterable) {
-    const iter = asyncIterable[Symbol.asyncIterator]
-      ? asyncIterable[Symbol.asyncIterator]()
-      : asyncIterable[Symbol.iterator]();
+    if (asyncIterable === null || (typeof asyncIterable !== "object" && typeof asyncIterable !== "function")) {
+      throw new TypeError("Failed to execute 'from' on 'ReadableStream': parameter 1 is not an object.");
+    }
+    let iterMethod = asyncIterable[Symbol.asyncIterator];
+    if (iterMethod === undefined || iterMethod === null) {
+      iterMethod = asyncIterable[Symbol.iterator];
+    }
+    if (typeof iterMethod !== "function") {
+      throw new TypeError("Failed to execute 'from' on 'ReadableStream': object is not iterable.");
+    }
+    const iter = iterMethod.call(asyncIterable);
+    if (!iter || (typeof iter !== "object" && typeof iter !== "function")) {
+      throw new TypeError("Failed to execute 'from' on 'ReadableStream': iterator is not an object.");
+    }
     return new ReadableStream({
       pull: function (controller) {
-        return Promise.resolve(iter.next()).then(function (res) {
-          if (res.done) controller.close();
-          else controller.enqueue(res.value);
+        return Promise.resolve().then(function () {
+          return iter.next();
+        }).then(function (res) {
+          if (res.done) {
+            controller.close();
+          } else {
+            return Promise.resolve(res.value).then(function (val) {
+              controller.enqueue(val);
+            });
+          }
         });
       },
-      cancel: function () {
-        if (typeof iter.return === "function") return iter.return();
+      cancel: function (reason) {
+        if (typeof iter.return === "function") {
+          return Promise.resolve(iter.return(reason)).then(function () {});
+        }
       },
     });
   };
