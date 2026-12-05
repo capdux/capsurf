@@ -9801,3 +9801,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 
 - **[2026-12-06 Phase 1293]** **#178 `/css/css-counter-styles/` 11/11 全绿 (154/154)** + **`/css/cssom/` 114/121 (+4 文件)**：
   - `src/eval/wpt_native_runner.cp` + `src/js/shim/cssom.js` + `src/js/runtime{,_source.cp}`：`wptResolveScriptPath` 映射 `/resources/WebIDLParser.js` -> `webidl2.js`（`idlharness.html` 通过）、`wptExecuteReftestScripts` 挂载 `[id]` 全局对象（`style-attr-clone.html` 1/1）、`wptCollectCssFromDocFiltered` 支持 `data:text/css`、`cssom.js` `constructRule` 传入 `@namespace` `nsOpts`（`CSSStyleRule-set-selectorText-namespace` 5/5、`cssom-ruleTypeAndOrder` 7/7、`selectorText-modification-restyle-001` 1/1 全通）、`CSSStyleSheet` 构造补齐默认 `baseURL` 与 `ShadowRoot.adoptedStyleSheets` 同步（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+
+- **[2026-12-06 Phase 1294]** **`/css/css-typed-om/` 254/256 (99.2%)** + **`clip-under-filter-003` 1/1** + **`clip-path` 插值修复**：
+  - `src/js/shim/{window,animations}.js` + `src/render/painter.cp` + `src/js/runtime{,_source.cp}`：`window.js` 补齐 `resolveVarString` 解封 `animation-*` (7/7, 241/241) 与 `transition-*` (4/4, 137/137)、`animations.js` 补齐 `clip-path` `initial`->`none` 与 `circle()`/`ellipse()` 负半径归零、`painter.cp` `overflow: hidden` 改用 padding box 裁剪通过 `clip-under-filter-003.html`（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+  - `[Cron 30m 汇报]` 已输出 Phase 1289 -> Phase 1293 变化对比表（仅列变化项）。

@@ -6240,3 +6240,7 @@
 ## [Phase 1293] #178 css-counter-styles 11/11 (154/154) + cssom 114/121 (+4)
 - `src/eval/wpt_native_runner.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `/resources/WebIDLParser.js` -> `webidl2.js`、reftest `[id]` 全局挂载、`data:text/css`、`constructRule` `@namespace` `nsOpts`、`CSSStyleSheet` 默认 `baseURL` 与 `ShadowRoot.adoptedStyleSheets` 同步。
 - `test/stats.md`: 晋升 `/css/css-counter-styles/` (#178) 至 §0.1，更新 `/css/cssom/` (**114/121**)。
+
+## [Phase 1294] css-typed-om 254/256 (99.2%) + clip-under-filter-003 1/1 + clip-path 插值修复
+- `src/js/shim/{window,animations}.js`, `src/render/painter.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `window.js` `resolveVarString`、`animations.js` `clip-path` `initial` 与非负半径、`painter.cp` padding box 裁剪。
+- `test/stats.md`: 更新 `/css/css-typed-om/` (**254/256**)、`/css/filter-effects/` (**149/164**)、`/css/css-masking/clip-path/`。

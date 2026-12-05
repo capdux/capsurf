@@ -701,25 +701,31 @@ function interpolateAnimValue(prop, fromVal, toVal, p, fsPx) {
   }
   const fn1 = String(fromVal == null ? "" : fromVal).trim().match(/^([a-zA-Z0-9_-]+)\(([^)]*)\)$/);
   const fn2 = String(toVal == null ? "" : toVal).trim().match(/^([a-zA-Z0-9_-]+)\(([^)]*)\)$/);
-  if (fn1 && fn2 && fn1[1].toLowerCase() === fn2[1].toLowerCase()) {
-    const a1 = fn1[2].trim().split(/\s+/).filter(Boolean);
-    const a2 = fn2[2].trim().split(/\s+/).filter(Boolean);
-    if (a1.length > 0 && a1.length === a2.length) {
-      const parts = [];
-      let allNum = true;
-      for (let i = 0; i < a1.length; i++) {
-        if (a1[i].toLowerCase() === a2[i].toLowerCase() && (/^[a-z\/]+$/i.test(a1[i]) || a1[i] === "/")) {
-          parts.push(a1[i].toLowerCase());
-          continue;
+  if (fn1 && fn2) {
+    const fnName = fn1[1].toLowerCase();
+    if (fnName === fn2[1].toLowerCase()) {
+      const a1 = fn1[2].trim().split(/\s+/).filter(Boolean);
+      const a2 = fn2[2].trim().split(/\s+/).filter(Boolean);
+      if (a1.length > 0 && a1.length === a2.length) {
+        const parts = [];
+        let allNum = true;
+        let seenAt = false;
+        for (let i = 0; i < a1.length; i++) {
+          if (a1[i].toLowerCase() === a2[i].toLowerCase() && (/^[a-z\/]+$/i.test(a1[i]) || a1[i] === "/")) {
+            if (a1[i].toLowerCase() === "at") seenAt = true;
+            parts.push(a1[i].toLowerCase());
+            continue;
+          }
+          const m1 = a1[i].match(/^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$/i);
+          const m2 = a2[i].match(/^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$/i);
+          if (!m1 || !m2 || m1[2] !== m2[2]) { allNum = false; break; }
+          let v = parseFloat(m1[1]) + (parseFloat(m2[1]) - parseFloat(m1[1])) * p;
+          if ((fnName === "circle" || fnName === "ellipse") && !seenAt && v < 0) v = 0;
+          const formatted = Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : String(Number(v.toFixed(6)));
+          parts.push(formatted + m1[2]);
         }
-        const m1 = a1[i].match(/^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$/i);
-        const m2 = a2[i].match(/^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$/i);
-        if (!m1 || !m2 || m1[2] !== m2[2]) { allNum = false; break; }
-        const v = parseFloat(m1[1]) + (parseFloat(m2[1]) - parseFloat(m1[1])) * p;
-        const formatted = Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : String(Number(v.toFixed(6)));
-        parts.push(formatted + m1[2]);
+        if (allNum) return fnName + "(" + parts.join(" ") + ")";
       }
-      if (allNum) return fn1[1].toLowerCase() + "(" + parts.join(" ") + ")";
     }
   }
   const n1 = String(fromVal == null ? "" : fromVal).trim().match(/^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$/i);
@@ -2421,6 +2427,7 @@ if (typeof globalThis !== "undefined") {
         if (low === "initial") {
           const reg = prop.startsWith("--") ? getRegisteredAnimProp(prop) : null;
           if (reg && reg.initialValue !== null && reg.initialValue !== undefined) return String(reg.initialValue);
+          if (prop === "clip-path") return "none";
         } else if (low === "inherit" || low === "unset") {
           if (low === "unset" && prop.startsWith("--")) {
             const reg = getRegisteredAnimProp(prop);

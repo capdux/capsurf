@@ -197,9 +197,9 @@
 | `/css/css-variables/` (224 全量) | **206/224 (588/698+, 92.0%)** | `var()` fallback / shorthand 剩余 18 项 |
 | `/css/cssom/` (121 非超时) | **114/121** | Phase 1293 修复 `constructRule` `@namespace` `nsOpts` 与 reftest `[id]` 全局挂载（`selectorText-namespace` 5/5、`ruleTypeAndOrder` 7/7、`restyle-001` 1/1、`style-attr-clone` 1/1 通过）；余 7 项 |
 | `/css/css-flexbox/` (261 全量) | **233/261 (556/666, 89.3%)** | 浮点舍入 / 剩余布局项 |
-| `/css/filter-effects/` (164 全量) | **148/164 (502/518, 90.2%)** | Phase 1146 修复 `filter` `calc()`/`sign()`（`filter-sign-function` 3/3、`filter-computed` 83/83）；余 `backdrop-filter` 合成(9) / `filter` reftest(6) / `WebIDL2`(1) |
+| `/css/filter-effects/` (164 全量) | **149/164** | Phase 1294 修复 `painter.cp` `overflow: hidden` padding box 裁剪（`clip-under-filter-003` **1/1** 通过）；余 `backdrop-filter`(11)/`SVGFilterElement` 等 |
 | `/css/css-ui/` (47 非超时含 query) | **44/47 (754/772, 93.6%)** | Phase 1291 验证 `caret-color-computed` 与 `interactivity-computed` 通过（**+1/+6**）；仅余 3 项 WPT 上游拼写/旧测试 (`cursor-computed`, `outline-color-computed`, `canonical-order-outline-sub-properties-001`) |
-| `/css/css-masking/clip-path/` (61 全量) | **53/61 (143/159, 86.9%)** | `shape()` / SVG `backdrop-filter` / AA 容差 |
+| `/css/css-masking/clip-path/` (61 全量) | **53/61 (146+/159, 86.9%)** | Phase 1294 修复 `clip-path` `initial` 解析与 `circle()` 非负半径裁剪；余 `ellipse`/`inset`/`shape()` 等 |
 | `/css/css-display/` (52 全量) | **44/52 (386/572, 84.6%)** | Phase 1151 修复 `<details>` 规则后置隐藏、`inlineGrid()` 与 `display: initial` -> `inline`（+2 文件） |
 | `/css/css-conditional/` (135 全量) | **104/135 (1,779/1,835, 77.0%)** | `@supports` / `@container` 求值 |
 | `/css/css-text/` (121 非超时) | **91/121 (827/1,093, 75.2%)** | `i18n` 日/中/德禁则换行 |
@@ -208,7 +208,7 @@
 | `/css/css-grid/grid-model/` (55 全量) | **39/55 (101/162, 70.9%)** | 固有尺寸 / percentage gutter |
 | `/dom/nodes/` (247 非超时) | **172/247 (8,268/10,753, 69.6%)** | `DOMException` / `DocumentType` |
 | `/css/css-syntax/` (24 全量) | **16/24 (223/233+, 66.7%)** | 7 项异步 charset 编码 |
-| `/css/css-typed-om/` (256 全量) | **253/256 (6,953/6,956, 98.8%)** | Phase 1157 修复 `simplifySumDto`、`vertical-align`、`fill-opacity`/`stroke-opacity`/`stroke-miterlimit`、`cx`/`cy`/`x`/`y`/`r`/`fill-rule`/`stroke-linecap`/`text-rendering`/`offset-path`（+12 文件，99.96% 子测全绿）；仅余 2 项 WPT 上游 `<position>` 缺失与 1 项渐变 reftest |
+| `/css/css-typed-om/` (256 全量) | **254/256 (99.2%)** | Phase 1294 补齐 `window.js` `resolveVarString`（`animation-*` 7/7 241/241、`transition-*` 4/4 137/137 全通）；仅余 2 项 WPT 上游 `<position>` 缺失 |
 | `/css/css-scrollbars/` (57 全量) | **52/57 (105/114, 91.2%)** | Phase 1291 修复 `html` 视口 `clientWidth`/`clientHeight`（7 项全通，`MOLI=1` **45/57**）与 `sb_h` 收缩；余容器 `200px` `scrollWidth`/`clientWidth` |
 | `/css/css-easing/` (14 全量) | **10/14 (132/156, 71.4%)** | Phase 1157–1158 摸底与 `animation-play-state` 补齐；余 4 项 `step-jump-*.html` |
 | `/css/compositing/` (92 全量) | **37/92 (150/226, 40.2%)** | Phase 1157 摸底；余 `mix-blend-mode` 等 52 项 reftest + 3 项 JS 测试 |

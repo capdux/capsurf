@@ -13024,6 +13024,51 @@ function installWindow(global) {
       }
     }
 
+    const resolveVarString = (str, map, visited) => {
+      let cur = String(str || "");
+      for (let pass = 0; pass < 8 && cur.indexOf("var(") !== -1; pass++) {
+        let out = "";
+        let i = 0;
+        let changed = false;
+        while (i < cur.length) {
+          const idx = cur.indexOf("var(", i);
+          if (idx === -1) { out += cur.slice(i); break; }
+          out += cur.slice(i, idx);
+          let depth = 1;
+          let j = idx + 4;
+          let commaIdx = -1;
+          while (j < cur.length && depth > 0) {
+            const ch = cur[j];
+            if (ch === "(") depth++;
+            else if (ch === ")") { depth--; if (depth === 0) break; }
+            else if (ch === "," && depth === 1 && commaIdx === -1) commaIdx = j;
+            j++;
+          }
+          if (depth !== 0) { out += cur.slice(idx); break; }
+          const vName = cur.slice(idx + 4, commaIdx === -1 ? j : commaIdx).trim();
+          const fb = commaIdx === -1 ? null : cur.slice(commaIdx + 1, j);
+          let rep = null;
+          if (vName.startsWith("--") && (!visited || !visited.has(vName)) && map.has(vName)) {
+            const nv = new Set(visited || []);
+            nv.add(vName);
+            rep = resolveVarString(map.get(vName), map, nv);
+          } else if (fb !== null) {
+            rep = resolveVarString(fb, map, visited);
+          }
+          if (rep !== null && rep !== undefined) {
+            out += rep;
+            changed = true;
+          } else {
+            out += cur.slice(idx, j + 1);
+          }
+          i = j + 1;
+        }
+        cur = out;
+        if (!changed) break;
+      }
+      return cur;
+    };
+
     // Resolve var() references in timing/animation properties before sampling CSS animations
     for (const animK of ["animation-delay", "animation-duration", "animation-timing-function", "animation-play-state", "transition-delay", "transition-duration"]) {
       const av = computedMap.get(animK);

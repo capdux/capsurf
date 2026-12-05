@@ -3905,7 +3905,14 @@ fn paintNodeRecursive(
     const clip_x = style.clipsOverflowX();
     const clip_y = style.clipsOverflowY();
     if (node.node_type == NodeType.Element && (clip_x || clip_y) && r.width >= 0.0 && r.height >= 0.0) {
-        const box_clip = ClipRect.fromRect(r);
+        const pad_r = Rect{
+            x: r.x + style.border_left_width,
+            y: r.y + style.border_top_width,
+            width: @max(0.0, r.width - style.border_left_width - style.border_right_width),
+            height: @max(0.0, r.height - style.border_top_width - style.border_bottom_width),
+            visible: r.visible,
+        };
+        const box_clip = ClipRect.fromRect(pad_r);
         const own_clip = ClipRect {
             x0: if (clip_x) box_clip.x0 else -100000000,
             y0: if (clip_y) box_clip.y0 else -100000000,

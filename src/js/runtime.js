@@ -60180,25 +60180,31 @@
     }
     const fn1 = String(fromVal == null ? "" : fromVal).trim().match(/^([a-zA-Z0-9_-]+)\(([^)]*)\)$/);
     const fn2 = String(toVal == null ? "" : toVal).trim().match(/^([a-zA-Z0-9_-]+)\(([^)]*)\)$/);
-    if (fn1 && fn2 && fn1[1].toLowerCase() === fn2[1].toLowerCase()) {
-      const a1 = fn1[2].trim().split(/\s+/).filter(Boolean);
-      const a2 = fn2[2].trim().split(/\s+/).filter(Boolean);
-      if (a1.length > 0 && a1.length === a2.length) {
-        const parts = [];
-        let allNum = true;
-        for (let i = 0; i < a1.length; i++) {
-          if (a1[i].toLowerCase() === a2[i].toLowerCase() && (/^[a-z\/]+$/i.test(a1[i]) || a1[i] === "/")) {
-            parts.push(a1[i].toLowerCase());
-            continue;
+    if (fn1 && fn2) {
+      const fnName = fn1[1].toLowerCase();
+      if (fnName === fn2[1].toLowerCase()) {
+        const a1 = fn1[2].trim().split(/\s+/).filter(Boolean);
+        const a2 = fn2[2].trim().split(/\s+/).filter(Boolean);
+        if (a1.length > 0 && a1.length === a2.length) {
+          const parts = [];
+          let allNum = true;
+          let seenAt = false;
+          for (let i = 0; i < a1.length; i++) {
+            if (a1[i].toLowerCase() === a2[i].toLowerCase() && (/^[a-z\/]+$/i.test(a1[i]) || a1[i] === "/")) {
+              if (a1[i].toLowerCase() === "at") seenAt = true;
+              parts.push(a1[i].toLowerCase());
+              continue;
+            }
+            const m1 = a1[i].match(/^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$/i);
+            const m2 = a2[i].match(/^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$/i);
+            if (!m1 || !m2 || m1[2] !== m2[2]) { allNum = false; break; }
+            let v = parseFloat(m1[1]) + (parseFloat(m2[1]) - parseFloat(m1[1])) * p;
+            if ((fnName === "circle" || fnName === "ellipse") && !seenAt && v < 0) v = 0;
+            const formatted = Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : String(Number(v.toFixed(6)));
+            parts.push(formatted + m1[2]);
           }
-          const m1 = a1[i].match(/^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$/i);
-          const m2 = a2[i].match(/^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$/i);
-          if (!m1 || !m2 || m1[2] !== m2[2]) { allNum = false; break; }
-          const v = parseFloat(m1[1]) + (parseFloat(m2[1]) - parseFloat(m1[1])) * p;
-          const formatted = Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : String(Number(v.toFixed(6)));
-          parts.push(formatted + m1[2]);
+          if (allNum) return fnName + "(" + parts.join(" ") + ")";
         }
-        if (allNum) return fn1[1].toLowerCase() + "(" + parts.join(" ") + ")";
       }
     }
     const n1 = String(fromVal == null ? "" : fromVal).trim().match(/^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$/i);
@@ -61900,6 +61906,7 @@
           if (low === "initial") {
             const reg = prop.startsWith("--") ? getRegisteredAnimProp(prop) : null;
             if (reg && reg.initialValue !== null && reg.initialValue !== undefined) return String(reg.initialValue);
+            if (prop === "clip-path") return "none";
           } else if (low === "inherit" || low === "unset") {
             if (low === "unset" && prop.startsWith("--")) {
               const reg = getRegisteredAnimProp(prop);
@@ -75651,6 +75658,51 @@
           }
         }
       }
+
+      const resolveVarString = (str, map, visited) => {
+        let cur = String(str || "");
+        for (let pass = 0; pass < 8 && cur.indexOf("var(") !== -1; pass++) {
+          let out = "";
+          let i = 0;
+          let changed = false;
+          while (i < cur.length) {
+            const idx = cur.indexOf("var(", i);
+            if (idx === -1) { out += cur.slice(i); break; }
+            out += cur.slice(i, idx);
+            let depth = 1;
+            let j = idx + 4;
+            let commaIdx = -1;
+            while (j < cur.length && depth > 0) {
+              const ch = cur[j];
+              if (ch === "(") depth++;
+              else if (ch === ")") { depth--; if (depth === 0) break; }
+              else if (ch === "," && depth === 1 && commaIdx === -1) commaIdx = j;
+              j++;
+            }
+            if (depth !== 0) { out += cur.slice(idx); break; }
+            const vName = cur.slice(idx + 4, commaIdx === -1 ? j : commaIdx).trim();
+            const fb = commaIdx === -1 ? null : cur.slice(commaIdx + 1, j);
+            let rep = null;
+            if (vName.startsWith("--") && (!visited || !visited.has(vName)) && map.has(vName)) {
+              const nv = new Set(visited || []);
+              nv.add(vName);
+              rep = resolveVarString(map.get(vName), map, nv);
+            } else if (fb !== null) {
+              rep = resolveVarString(fb, map, visited);
+            }
+            if (rep !== null && rep !== undefined) {
+              out += rep;
+              changed = true;
+            } else {
+              out += cur.slice(idx, j + 1);
+            }
+            i = j + 1;
+          }
+          cur = out;
+          if (!changed) break;
+        }
+        return cur;
+      };
 
       // Resolve var() references in timing/animation properties before sampling CSS animations
       for (const animK of ["animation-delay", "animation-duration", "animation-timing-function", "animation-play-state", "transition-delay", "transition-duration"]) {
