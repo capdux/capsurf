@@ -9530,3 +9530,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1216]** `/html/semantics/embedded-content/media-elements/` **27/40 (+1 文件)** + `innerText` 原子行内空白隔离 + 3 个新池摸底：
   - `src/js/shim/element/html-classes.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`collectRenderedText` 原子行内元素（`<input>`/`<img>`/`<canvas>`/`inline-block` 等）空白隔离、`TextTrackCue`/`VTTCue` WebIDL 访问器与 `onenter`/`onexit` 事件监听绑定、`resolveMediaUrl` 空串与 C0 控制符解析（`HTMLTrackElement/src.html` 通过，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`9cbbb89a`）：`/html/browsers/history/`（18 全量）**17/18 (17/18)**、`/dom/nodes/Document-contentType/`（15 全量）**13/15 (13/15)**、`/css/css-position/static-position/`（26 全量）**4/26 (4/26)**。
+
+- **[2026-12-05 Phase 1217]** `/html/semantics/embedded-content/media-elements/` **30/40 (+3 文件 / +11 子测至 142/154)** + `XMLHttpRequest.responseXML` / `iframe` MIME 透传 + 3 个新池摸底：
+  - `src/js/shim/{window,element/html-classes}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：移除 `window.js` 对 `TextTrackCue`/`VTTCue` 的重复覆写、`XMLHttpRequest` 新增 `responseXML` 与 `responseType === "document"` 解析、`iframe` 导航透传 `content-type` MIME 至 `DOMParser`（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`07c57157`）：`/html/syntax/`（18 全量）**6/18 (169/2,417)**、`/css/css-grid/grid-lanes/`（14 全量）**10/14 (90/178)**、`/html/webappapis/`（56 全量）**33/56 (435/541)**。

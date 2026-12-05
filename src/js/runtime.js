@@ -37947,8 +37947,11 @@
         const Ctor = global.DOMParser || (typeof DOMParser !== "undefined" ? DOMParser : null);
         if (Ctor) {
           const parser = new Ctor();
-          newDoc = parser.parseFromString(html, "text/html");
+          const reqMime = (opts && opts.mimeType) ? String(opts.mimeType).toLowerCase() : "text/html";
+          const parseType = (reqMime === "text/xml" || reqMime === "application/xml" || reqMime.endsWith("+xml") || reqMime === "image/svg+xml" || reqMime === "application/xhtml+xml") ? reqMime : "text/html";
+          newDoc = parser.parseFromString(html, parseType);
           if (newDoc) {
+            if (opts && opts.mimeType) newDoc.contentType = reqMime;
             ensureParsedElementLayoutProps(newDoc);
             newDoc._mutable = true;
             const embedderBase = (typeof document !== "undefined" && document.baseURI)
@@ -38210,11 +38213,12 @@
       if (typeof nativeFetch === "function") {
         loadPromise = nativeFetch(resolvedUrl, { _resourceType: "document" }).then(function (res) {
           const ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;
+          const headerMime = ct ? String(ct).split(";")[0].trim().toLowerCase() : null;
           const headerCharset = (ct && typeof global.__capsurf_extractCharsetFromContentType === "function")
             ? global.__capsurf_extractCharsetFromContentType(ct)
             : null;
           return res.text().then(function (txt) {
-            return { html: txt, charset: headerCharset };
+            return { html: txt, charset: headerCharset, mimeType: headerMime };
           });
         }).catch(function (err) {
           // Iframe document navigation is not subject to fetch() PNA/CORS restrictions.
@@ -38225,6 +38229,7 @@
             if (body !== null && body !== undefined) {
               let htmlStr = String(body);
               let hdrCharset = null;
+              let hdrMime = null;
               if (typeof body === "string" && body.length > 0 && body.charAt(0) === "{") {
                 try {
                   const meta = JSON.parse(body);
@@ -38239,25 +38244,28 @@
                     }
                     if (meta.headers && typeof meta.headers === "object") {
                       const ct = meta.headers["content-type"] || meta.headers["Content-Type"];
-                      if (ct && typeof global.__capsurf_extractCharsetFromContentType === "function") {
-                        hdrCharset = global.__capsurf_extractCharsetFromContentType(String(ct));
+                      if (ct) {
+                        hdrMime = String(ct).split(";")[0].trim().toLowerCase();
+                        if (typeof global.__capsurf_extractCharsetFromContentType === "function") {
+                          hdrCharset = global.__capsurf_extractCharsetFromContentType(String(ct));
+                        }
                       }
                     }
                   }
                 } catch (e) {}
               }
-              return { html: htmlStr, charset: hdrCharset };
+              return { html: htmlStr, charset: hdrCharset, mimeType: hdrMime };
             }
           }
           throw err;
         });
       } else {
-        loadPromise = Promise.resolve({ html: "<!doctype html><html><head></head><body></body></html>", charset: null });
+        loadPromise = Promise.resolve({ html: "<!doctype html><html><head></head><body></body></html>", charset: null, mimeType: null });
       }
 
       loadPromise.then(function (result) {
         if (iframeEl._navSeq !== seq) return;
-        return Promise.resolve(applyLoadedIframeHtml(iframeEl, resolvedUrl, result.html, { charset: result.charset })).then(function () {
+        return Promise.resolve(applyLoadedIframeHtml(iframeEl, resolvedUrl, result.html, { charset: result.charset, mimeType: result.mimeType })).then(function () {
           if (iframeEl._navSeq !== seq) return;
           fireIframeLoadEvent(iframeEl);
         });
@@ -62846,56 +62854,7 @@
       window.LockManager = LockManager;
     }
 
-    // VTTCue, TextTrackCue, VTTRegion
-    function TextTrackCue() {
-      if (typeof EventTarget === "function") EventTarget.call(this);
-    }
-    if (typeof EventTarget === "function") TextTrackCue.prototype = Object.create(EventTarget.prototype);
-    TextTrackCue.prototype.constructor = TextTrackCue;
-    markNative(TextTrackCue, "TextTrackCue");
-
-    function VTTCue(startTime, endTime, text) {
-      if (arguments.length < 3) throw new TypeError("Failed to construct 'VTTCue': 3 arguments required.");
-      TextTrackCue.call(this);
-      this.startTime = Number(startTime);
-      this.endTime = Number(endTime);
-      this.text = String(text);
-      this.id = "";
-      this.pauseOnExit = false;
-      this.region = null;
-      this._vertical = "";
-      this.snapToLines = true;
-      this.line = "auto";
-      this._lineAlign = "start";
-      this.position = "auto";
-      this._positionAlign = "auto";
-      this.size = 100;
-      this._align = "center";
-    }
-    VTTCue.prototype = Object.create(TextTrackCue.prototype);
-    VTTCue.prototype.constructor = VTTCue;
-    [
-      ["vertical", "_vertical", ["", "rl", "lr"]],
-      ["align", "_align", ["start", "center", "end", "left", "right"]],
-      ["lineAlign", "_lineAlign", ["start", "center", "end"]],
-      ["positionAlign", "_positionAlign", ["line-left", "center", "line-right", "auto"]],
-    ].forEach(function (spec) {
-      const prop = spec[0], slot = spec[1], valid = new Set(spec[2]);
-      Object.defineProperty(VTTCue.prototype, prop, {
-        get: function () { return this[slot]; },
-        set: function (v) { const s = String(v); if (valid.has(s)) this[slot] = s; },
-        configurable: true,
-        enumerable: true,
-      });
-    });
-    VTTCue.prototype.getCueAsHTML = function () {
-      const doc = global.document || (typeof document !== "undefined" ? document : null);
-      const frag = doc && doc.createDocumentFragment ? doc.createDocumentFragment() : null;
-      if (frag && doc.createTextNode) frag.appendChild(doc.createTextNode(this.text || ""));
-      return frag;
-    };
-    markNative(VTTCue, "VTTCue");
-
+    // VTTRegion (TextTrackCue & VTTCue are defined earlier in html-classes.js)
     function VTTRegion() {
       this.id = "";
       this._width = 100;
@@ -62934,17 +62893,11 @@
     });
     markNative(VTTRegion, "VTTRegion");
 
-    global.TextTrackCue = TextTrackCue;
-    global.VTTCue = VTTCue;
     global.VTTRegion = VTTRegion;
     if (typeof globalThis !== "undefined") {
-      globalThis.TextTrackCue = TextTrackCue;
-      globalThis.VTTCue = VTTCue;
       globalThis.VTTRegion = VTTRegion;
     }
     if (typeof window !== "undefined") {
-      window.TextTrackCue = TextTrackCue;
-      window.VTTCue = VTTCue;
       window.VTTRegion = VTTRegion;
     }
 
@@ -83453,6 +83406,7 @@
         this.statusText = "";
         this._responseText = "";
         this.response = "";
+        this.responseXML = null;
         this.responseType = "";
         this.responseURL = "";
         this.withCredentials = false;
@@ -83669,6 +83623,18 @@
             } else if (this.responseType === "json") {
               this._responseText = bodyText;
               try { this.response = JSON.parse(bodyText); } catch (e) { this.response = null; }
+            } else if (this.responseType === "document") {
+              this._responseText = bodyText;
+              const rawCt = (this._respHeaders && this._respHeaders["content-type"]) || "";
+              const mime = rawCt.split(";")[0].trim().toLowerCase() || (/\.xml(?:$|\?)/i.test(this.responseURL || this._url || "") ? "application/xml" : "text/html");
+              const parseMime = (mime === "text/xml" || mime === "application/xml" || mime.endsWith("+xml") || mime === "image/svg+xml" || mime === "application/xhtml+xml") ? mime : "text/html";
+              try {
+                const DP = global.DOMParser || (typeof DOMParser !== "undefined" ? DOMParser : null);
+                const doc = DP ? new DP().parseFromString(this._responseText, parseMime) : null;
+                if (doc && parseMime !== "text/html") doc.contentType = mime;
+                this.response = doc;
+                this.responseXML = doc;
+              } catch (e) { this.response = null; this.responseXML = null; }
             } else {
               this._responseText = bodyText;
               this.response = bodyText;
@@ -83727,6 +83693,17 @@
               self.response = bytes.buffer;
             } else if (self.responseType === "json") {
               try { self.response = JSON.parse(self._responseText); } catch (e) { self.response = null; }
+            } else if (self.responseType === "document") {
+              const rawCt = (self._respHeaders && self._respHeaders["content-type"]) || "";
+              const mime = rawCt.split(";")[0].trim().toLowerCase() || (/\.xml(?:$|\?)/i.test(self.responseURL || self._url || "") ? "application/xml" : "text/html");
+              const parseMime = (mime === "text/xml" || mime === "application/xml" || mime.endsWith("+xml") || mime === "image/svg+xml" || mime === "application/xhtml+xml") ? mime : "text/html";
+              try {
+                const DP = global.DOMParser || (typeof DOMParser !== "undefined" ? DOMParser : null);
+                const doc = DP ? new DP().parseFromString(self._responseText, parseMime) : null;
+                if (doc && parseMime !== "text/html") doc.contentType = mime;
+                self.response = doc;
+                self.responseXML = doc;
+              } catch (e) { self.response = null; self.responseXML = null; }
             } else {
               self.response = self._responseText;
             }

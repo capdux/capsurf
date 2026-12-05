@@ -236,7 +236,7 @@
 | `/html/semantics/scripting-1/` (58 全量) | **2/58 (225/624, 3.4%)** | Phase 1211 摸底；动态 `import()` / JSON 模块与 `importScripts` |
 | `/html/semantics/forms/textfieldselection/` (14 全量) | **7/14 (274+/576, 50.0%)** | Phase 1214 修复 `focus()` 选区保留（`selection-start-end` 升至 **37/45**）；余 `onselect`/`textarea` `select()` 队列与 `selection.html` |
 | `/html/semantics/permission-element/` (11 全量) | **3/11 (6/15, 27.3%)** | Phase 1213 摸底；`font-weight`/`word-spacing` 限幅与 `border-image` 禁用 |
-| `/html/semantics/embedded-content/media-elements/` (40 全量) | **27/40 (131/154, 67.5%)** | Phase 1216 修复 `resolveMediaUrl` 空串/C0 控制符（`HTMLTrackElement/src.html` 通过，+1）；余 `VTTCue`/`TextTrackCue` 与 `<track>` 加载 |
+| `/html/semantics/embedded-content/media-elements/` (40 全量) | **30/40 (142/154, 75.0%)** | Phase 1217 移除 `window.js` 重复 `TextTrackCue`/`VTTCue` 覆写（**+3 文件 / +11 子测**）；余 `<track>` 加载与 `HTMLMediaElement` 异步事件 |
 | `/html/webappapis/animation-frames/` (8 全量) | **7/8 (7/8, 87.5%)** | Phase 1214 摸底；仅余 `spurious-frame-callbacks-optimization.html` |
 | `/html/semantics/forms/the-label-element/` (7 全量) | **5/7 (79/84, 71.4%)** | Phase 1214 摸底；`label-attributes.sub.html` 与 `label-forwarded-click-pointer-properties` |
 | `/html/dom/elements/the-innertext-and-outertext-properties/` (20 全量) | **18/20 (1,209/1,236, 90.0%)** | Phase 1215 摸底；仅余 `getter.html` `<input>` 空白与 `multiple-text-nodes.window.html` |
@@ -245,6 +245,9 @@
 | `/html/browsers/history/` (18 全量) | **17/18 (17/18, 94.4%)** | Phase 1216 摸底；仅余 `navigation-in-onload.html` |
 | `/dom/nodes/Document-contentType/` (15 全量) | **13/15 (13/15, 86.7%)** | Phase 1216 摸底；仅余 `contenttype_mimeheader_01` 与 `xhr_responseType_document` |
 | `/css/css-position/static-position/` (26 全量) | **4/26 (4/26, 15.4%)** | Phase 1216 摸底；行内绝对定位静态位置与书写模式 reftest |
+| `/html/syntax/` (18 全量) | **6/18 (169/2,417, 33.3%)** | Phase 1217 摸底；`html5lib_url` (`dataset` TypeError)、SVG 大小写、命名字符实体与片段序列化 |
+| `/css/css-grid/grid-lanes/` (14 全量) | **10/14 (90/178, 71.4%)** | Phase 1217 摸底；`grid-lanes` shorthand 计算/序列化/valid 及 `grid-lanes-direction` 序列顺序 |
+| `/html/webappapis/` (56 全量) | **33/56 (435/541, 58.9%)** | Phase 1217 摸底；`Atomics.waitAsync`、event-handler reftest、`navigator`/`.py`、`document.write` in module、`reportError`/`queueMicrotask` |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

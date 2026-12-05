@@ -3411,8 +3411,11 @@ function installHtmlClasses(global) {
       const Ctor = global.DOMParser || (typeof DOMParser !== "undefined" ? DOMParser : null);
       if (Ctor) {
         const parser = new Ctor();
-        newDoc = parser.parseFromString(html, "text/html");
+        const reqMime = (opts && opts.mimeType) ? String(opts.mimeType).toLowerCase() : "text/html";
+        const parseType = (reqMime === "text/xml" || reqMime === "application/xml" || reqMime.endsWith("+xml") || reqMime === "image/svg+xml" || reqMime === "application/xhtml+xml") ? reqMime : "text/html";
+        newDoc = parser.parseFromString(html, parseType);
         if (newDoc) {
+          if (opts && opts.mimeType) newDoc.contentType = reqMime;
           ensureParsedElementLayoutProps(newDoc);
           newDoc._mutable = true;
           const embedderBase = (typeof document !== "undefined" && document.baseURI)
@@ -3674,11 +3677,12 @@ function installHtmlClasses(global) {
     if (typeof nativeFetch === "function") {
       loadPromise = nativeFetch(resolvedUrl, { _resourceType: "document" }).then(function (res) {
         const ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;
+        const headerMime = ct ? String(ct).split(";")[0].trim().toLowerCase() : null;
         const headerCharset = (ct && typeof global.__capsurf_extractCharsetFromContentType === "function")
           ? global.__capsurf_extractCharsetFromContentType(ct)
           : null;
         return res.text().then(function (txt) {
-          return { html: txt, charset: headerCharset };
+          return { html: txt, charset: headerCharset, mimeType: headerMime };
         });
       }).catch(function (err) {
         // Iframe document navigation is not subject to fetch() PNA/CORS restrictions.
@@ -3689,6 +3693,7 @@ function installHtmlClasses(global) {
           if (body !== null && body !== undefined) {
             let htmlStr = String(body);
             let hdrCharset = null;
+            let hdrMime = null;
             if (typeof body === "string" && body.length > 0 && body.charAt(0) === "{") {
               try {
                 const meta = JSON.parse(body);
@@ -3703,25 +3708,28 @@ function installHtmlClasses(global) {
                   }
                   if (meta.headers && typeof meta.headers === "object") {
                     const ct = meta.headers["content-type"] || meta.headers["Content-Type"];
-                    if (ct && typeof global.__capsurf_extractCharsetFromContentType === "function") {
-                      hdrCharset = global.__capsurf_extractCharsetFromContentType(String(ct));
+                    if (ct) {
+                      hdrMime = String(ct).split(";")[0].trim().toLowerCase();
+                      if (typeof global.__capsurf_extractCharsetFromContentType === "function") {
+                        hdrCharset = global.__capsurf_extractCharsetFromContentType(String(ct));
+                      }
                     }
                   }
                 }
               } catch (e) {}
             }
-            return { html: htmlStr, charset: hdrCharset };
+            return { html: htmlStr, charset: hdrCharset, mimeType: hdrMime };
           }
         }
         throw err;
       });
     } else {
-      loadPromise = Promise.resolve({ html: "<!doctype html><html><head></head><body></body></html>", charset: null });
+      loadPromise = Promise.resolve({ html: "<!doctype html><html><head></head><body></body></html>", charset: null, mimeType: null });
     }
 
     loadPromise.then(function (result) {
       if (iframeEl._navSeq !== seq) return;
-      return Promise.resolve(applyLoadedIframeHtml(iframeEl, resolvedUrl, result.html, { charset: result.charset })).then(function () {
+      return Promise.resolve(applyLoadedIframeHtml(iframeEl, resolvedUrl, result.html, { charset: result.charset, mimeType: result.mimeType })).then(function () {
         if (iframeEl._navSeq !== seq) return;
         fireIframeLoadEvent(iframeEl);
       });

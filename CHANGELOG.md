@@ -5932,3 +5932,7 @@
 ## [Phase 1216] media-elements 27/40 (+1) + innerText 原子行内空白 + 3 新池摸底
 - `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `collectRenderedText` 原子行内空白隔离、`TextTrackCue` 访问器与 `resolveMediaUrl` 空串/C0 控制符解析。
 - `test/stats.md`: 更新 `media-elements/` (**27/40, 131/154**)，登记 `html/browsers/history/` (**17/18**)、`Document-contentType/` (**13/15**)、`static-position/` (**4/26**)。
+
+## [Phase 1217] media-elements 30/40 (+3/+11) + XHR responseXML / iframe MIME + 3 新池摸底
+- `src/js/shim/{window,element/html-classes}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 移除 `window.js` 重复 `TextTrackCue`/`VTTCue` 覆写、补全 `XMLHttpRequest.responseXML` 与 `responseType === "document"` 解析、`iframe` 透传 `content-type` MIME。
+- `test/stats.md`: 更新 `media-elements/` (**30/40, 142/154**)，登记 `html/syntax/` (**6/18**)、`css-grid/grid-lanes/` (**10/14**)、`html/webappapis/` (**33/56**)。
