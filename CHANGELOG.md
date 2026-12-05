@@ -5764,3 +5764,7 @@
 ## [Phase 1174] css-properties-values-api 89/124 (1,084/1,372) + multicol/shapes/transforms-animation 摸底
 - `src/js/shim/{parser,cssom,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `<style>`/`<title>` RAWTEXT 优先拦截、`<resolution>` `calc()`、`fullCacheProp` 缓存 `_varTemplates`、注册属性预处理与继承回退及 `<image>`/`<color>` Typed OM 重化。
 - `test/stats.md`: 同步 `/css/css-properties-values-api/` (**89/124, 1,084/1,372**)，登记 `/css/css-multicol/` (**75/150**)、`/css/css-shapes/` (**95/150**)、`/css/css-transforms/animation/` (**14/64**)。
+
+## [Phase 1175] css-properties-values-api 92/124 (1,117/1,372, +3/+33) + values/pseudo/tables 摸底
+- `src/js/shim/{window,cssom}.js`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `elOpt` 透传、`getIframeViewportDim` 内联优先、`default` 关键字修正、剥离注释校验、`resolvePropCascade` 非 `var()` 校验与继承回退及动画保护前置。
+- `test/stats.md`: 同步 `/css/css-properties-values-api/` (**92/124, 1,117/1,372**)，登记 `/css/css-values/` (**55/150**)、`/css/css-pseudo/` (**58/150**)、`/css/css-tables/` (**70/150**)。

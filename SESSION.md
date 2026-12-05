@@ -9363,3 +9363,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1174]** `/css/css-properties-values-api/` **89/124 (1,084/1,372 子测, +1/+4)** + 3 个新池摸底：
   - `src/js/shim/{parser,cssom,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：修复 `parser.js` `<style>`/`<title>` RAWTEXT 优先拦截、`cssom.js` `<resolution>` `calc()` 支持、`fullCacheProp` 缓存 `_varTemplates`、注册属性预处理与继承回退及 `makeComputedStyleMap` `<image>`/`<color>` 重化（`test_js_dom.cp` **9/9 PASS**）；`register-property-sign-mixed-lengths` 全绿，`at-property-viewport-units*` 已解析出 `80px`/`60px`（仅余 iframe 视口尺寸 `400x200` 匹配）。
   - 摸底新增：`/css/css-multicol/`（前 150）**75/150 (229/364, 50.0%)**、`/css/css-shapes/`（前 150）**95/150 (768/947, 63.3%)**、`/css/css-transforms/animation/`（64 全量）**14/64 (575/1,750, 21.9%)**。
+
+- **[2026-12-05 Phase 1175]** `/css/css-properties-values-api/` **92/124 (1,117/1,372 子测, +3/+33)** + 3 个新池摸底：
+  - `src/js/shim/{window,cssom}.js` + `src/js/shim/element/html-classes.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：实现 `canonicalizeRegisteredPropVal` `elOpt` 透传、`getIframeViewportDim` 优先读内联样式、`default` 移出 `_CSS_WIDE_KW_SET`、剥离注释后校验、`resolvePropCascade` 非 `var()` 注册属性校验与标准继承回退、及 `resolveWithCascadeIfNeeded` 动画保护前置（`test_js_dom.cp` **9/9 PASS**）；`at-property-viewport-units`、`at-property-viewport-units-dynamic`、`property-cascade` 100% 全绿。
+  - 摸底新增：`/css/css-values/`（前 150）**55/150 (974/1,972, 36.7%)**、`/css/css-pseudo/`（前 150）**58/150 (158/336, 38.7%)**、`/css/css-tables/`（前 150）**70/150 (125/305, 46.7%)**。

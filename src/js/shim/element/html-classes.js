@@ -3978,6 +3978,14 @@ function installHtmlClasses(global) {
 
     function getIframeViewportDim(el, axis) {
       try {
+        const inlineRaw = el && el.style && el.style[axis] ? String(el.style[axis]).trim() : "";
+        const im = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(inlineRaw);
+        if (im) {
+          const n = parseFloat(im[1]);
+          if (Number.isFinite(n) && n > 0) return Math.round(n);
+        }
+      } catch (e) {}
+      try {
         if (axis === "width" && typeof el.clientWidth === "number" && el.clientWidth > 0) {
           return el.clientWidth;
         }

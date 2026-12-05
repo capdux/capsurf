@@ -10027,7 +10027,7 @@
     "<image>", "<url>", "<integer>", "<angle>", "<time>", "<resolution>",
     "<transform-function>", "<transform-list>", "<custom-ident>", "<string>"
   ]);
-  const _CSS_WIDE_KW_SET = new Set(["initial", "inherit", "unset", "revert", "revert-layer", "default"]);
+  const _CSS_WIDE_KW_SET = new Set(["initial", "inherit", "unset", "revert", "revert-layer"]);
 
   function parsePropertySyntax(syntaxStr) {
     if (typeof syntaxStr !== "string") return null;
@@ -10058,7 +10058,7 @@
           }
           return ch;
         });
-        if (cssIdentEscRe.test(comp) && unescComp.length > 0 && !_CSS_WIDE_KW_SET.has(unescComp.toLowerCase())) {
+        if (cssIdentEscRe.test(comp) && unescComp.length > 0 && !_CSS_WIDE_KW_SET.has(unescComp.toLowerCase()) && unescComp.toLowerCase() !== "default") {
           components.push({ kind: "ident", name: unescComp, mult: mult });
         } else {
           return null;
@@ -10101,7 +10101,7 @@
     if (ty === "<resolution>") return /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:dpi|dpcm|dppx|x)$/i.test(t) || (/^(?:calc|min|max|clamp)\(/i.test(t) && _isValidCalcSyntax(t));
     if (ty === "<custom-ident>") {
       const cssIdentEscRe = /^(?:--|-?(?:[a-zA-Z_\u0080-\uFFFF]|\\(?:[0-9a-fA-F]{1,6}\s?|[^\r\n\f])))(?:[a-zA-Z0-9_\-\u0080-\uFFFF]|\\(?:[0-9a-fA-F]{1,6}\s?|[^\r\n\f]))*$/;
-      return cssIdentEscRe.test(t) && !_CSS_WIDE_KW_SET.has(t.toLowerCase());
+      return cssIdentEscRe.test(t) && !_CSS_WIDE_KW_SET.has(t.toLowerCase()) && t.toLowerCase() !== "default";
     }
     if (ty === "<url>") return /^url\(/i.test(t);
     if (ty === "<image>") return /^url\(/i.test(t) || /^(?:linear|radial|conic)-gradient\(/i.test(t);
@@ -10113,13 +10113,14 @@
   function isValidRegisteredPropertyValue(syntaxStr, valStr, requireIndependent) {
     const parsed = parsePropertySyntax(syntaxStr);
     if (!parsed) return false;
-    const raw = String(valStr == null ? "" : valStr).trim();
+    let raw = String(valStr == null ? "" : valStr).trim();
     if (parsed.universal) {
       if (typeof valStr === "string" && valStr.length > 0 && !_CSS_WIDE_KW_SET.has(raw.toLowerCase())) {
         return !requireIndependent || isComputationallyIndependentValue(valStr);
       }
       return false;
     }
+    raw = raw.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\//g, (m) => (m[0] === "/" ? " " : m)).trim();
     if (!raw) return false;
     if (_CSS_WIDE_KW_SET.has(raw.toLowerCase())) return false;
     if (requireIndependent && !isComputationallyIndependentValue(raw)) return false;
@@ -14646,7 +14647,7 @@
       const canonCustom = (v) => {
         if (v !== null && v !== undefined && isCustom && reg && reg.syntax && reg.syntax.trim() !== "*" &&
             typeof globalThis !== "undefined" && typeof globalThis.__capsurf_canonicalizeRegisteredPropVal === "function") {
-          return globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, v, 16);
+          return globalThis.__capsurf_canonicalizeRegisteredPropVal(reg.syntax, v, 16, el);
         }
         return v;
       };
@@ -14679,6 +14680,8 @@
         } else {
           val = substituted;
         }
+      } else if (isCustom && reg && reg.syntax && reg.syntax.trim() !== "*" && !_WIDE_KW_SET.has(val.trim().toLowerCase()) && !isValidRegisteredPropertyValue(reg.syntax, val, false)) {
+        val = "unset";
       }
 
       const low = val.trim().toLowerCase();
@@ -14841,8 +14844,15 @@
   function resolveWithCascadeIfNeeded(el, prop, val) {
     if (!el || el.nodeType !== 1) return val;
     const isCustom = prop.startsWith("--");
+    const low = typeof val === "string" ? val.trim().toLowerCase() : "";
+    const hasSpecialVal = typeof val === "string" && (hasVarOrEnvCall(val) || low === "revert-layer" || low === "revert-rule");
+    if (!hasSpecialVal && val && typeof globalThis !== "undefined" &&
+        ((typeof globalThis.__capsurf_hasAnyCssAnimState === "function" && globalThis.__capsurf_hasAnyCssAnimState(el)) ||
+         (typeof globalThis.__capsurf_hasWebAnimForEl === "function" && globalThis.__capsurf_hasWebAnimForEl(el)) ||
+         (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(el)))) {
+      return val;
+    }
     if (isCustom) {
-      const low = typeof val === "string" ? val.trim().toLowerCase() : "";
       const cascade = collectDocCascadeData(el);
       const win = findWinningDecl(el, prop, cascade, 2e9, 2e9);
       if (!val || _WIDE_KW_SET.has(low) || hasVarOrEnvCall(val) || (win && (hasVarOrEnvCall(win.value) || _WIDE_KW_SET.has(win.value.trim().toLowerCase())))) {
@@ -14850,14 +14860,6 @@
         if (r !== null && r !== undefined) return r;
         if (_WIDE_KW_SET.has(low) || (win && hasVarOrEnvCall(win.value))) return "";
       }
-      return val;
-    }
-    const low = typeof val === "string" ? val.trim().toLowerCase() : "";
-    const hasSpecialVal = typeof val === "string" && (hasVarOrEnvCall(val) || low === "revert-layer" || low === "revert-rule");
-    if (!hasSpecialVal && typeof globalThis !== "undefined" &&
-        ((typeof globalThis.__capsurf_hasAnyCssAnimState === "function" && globalThis.__capsurf_hasAnyCssAnimState(el)) ||
-         (typeof globalThis.__capsurf_hasWebAnimForEl === "function" && globalThis.__capsurf_hasWebAnimForEl(el)) ||
-         (typeof globalThis.__capsurf_hasCssAnimState === "function" && globalThis.__capsurf_hasCssAnimState(el)))) {
       return val;
     }
     let maybeAuthoredVar = hasSpecialVal;
@@ -14905,8 +14907,17 @@
     if (win && (hasVarOrEnvCall(win.value) || _WIDE_KW_SET.has(win.value.trim().toLowerCase()) || prop === "white-space" || cascade.hasNamespace || (isAdvColorProp && _ADV_COLOR_RE.test(win.value)) || (isColorOnlyProp && /\bcurrentcolor\b/i.test(win.value)))) {
       const resolved = resolvePropCascade(el, prop, cascade, 2e9, 2e9, new Set(), false, new Set());
       if (resolved !== null && resolved !== undefined) {
-        if (!isValidCssValue(prop, resolved) && Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop)) {
-          return _STD_INITIAL_VALUES[prop];
+        if (!isValidCssValue(prop, resolved)) {
+          if (_INHERITED_STD_PROPS.has(prop)) {
+            const parent = el.parentElement || el.parentNode;
+            if (parent && parent.nodeType === 1) {
+              const pv = resolvePropCascade(parent, prop, cascade, 2e9, 2e9, new Set(), true, new Set());
+              if (pv !== null && pv !== undefined) return pv;
+            }
+          }
+          if (Object.prototype.hasOwnProperty.call(_STD_INITIAL_VALUES, prop)) {
+            return _STD_INITIAL_VALUES[prop];
+          }
         }
         return resolved;
       }

@@ -10919,7 +10919,10 @@ function installWindow(global) {
     resolveVarsInMap(computedMap);
     delete computedMap._inheritedSnap;
 
-    function canonicalizeRegisteredPropVal(synRaw, rawVal, fsPx) {
+    function canonicalizeRegisteredPropVal(synRaw, rawVal, fsPx, elOpt) {
+      const prevCanonEl = _activeComputedEl;
+      if (elOpt !== undefined) _activeComputedEl = elOpt;
+      try {
       const syn = String(synRaw || "*").trim();
       if (syn === "*" && String(rawVal) === " ") return " ";
       const val = String(rawVal == null ? "" : rawVal).trim();
@@ -11009,6 +11012,9 @@ function installWindow(global) {
         }
       }
       return val;
+      } finally {
+        _activeComputedEl = prevCanonEl;
+      }
     }
     if (typeof globalThis !== "undefined") globalThis.__capsurf_canonicalizeRegisteredPropVal = canonicalizeRegisteredPropVal;
 
