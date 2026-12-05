@@ -9649,3 +9649,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1246]** `/html/semantics/forms/the-option-element/` **7/7 全绿 (23/23, #116)** + **#117 `the-legend-element/` (2/2)** + `resetting-a-form/` **3/4 (+1/+1)** + 2 个新池摸底：
   - `src/js/shim/{element/forms/select,element/forms/textarea,element/forms/form,form-data}.js` + `src/js/runtime{,_source.cp}`：`OptionCtor` 不置 `dirty`、`<textarea>` `_valueDirty` 守卫与 `reset()` 清 `_value`、`text/plain` `\r\n`、`FormData` `_charset_`（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`82dfc1fb`）：`/html/semantics/forms/the-legend-element/`（2 全量）**2/2 (5/5)**、`/html/semantics/forms/form-control-infrastructure/`（2 全量）**1/2 (1/3)**、`/selection/textcontrols/`（5 全量）**1/5 (46/68)**。
+
+- **[2026-12-05 Phase 1247]** `/html/semantics/forms/resetting-a-form/` **4/4 全绿 (14/14, #118)** + **#119 `/dom/nodes/moveBefore/` (4/4)** + `/selection/textcontrols/` **4/5 (+3/+21 至 67/68)** + 2 个新池摸底：
+  - `src/eval/wpt_native_runner.cp` + `src/html/tree_builder.cp` + `src/js/shim/element/forms/selection.js` + `src/js/runtime{,_source.cp}`：`async_test.step` 增 `if (t._done) return;`、`processInTable` 补 `Form`/`Script`/`Style`/`Template`、`selectionchange` `{ bubbles: true, composed: true }` 与 `rangeChanged` 守卫（`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`121907b3`）：`/dom/nodes/moveBefore/`（4 全量）**4/4 (1/1)**、`/dom/nodes/insertion-removing-steps/`（8 全量）**5/8 (11/17)**、`/selection/caret/`（7 全量）**4/7 (6/15)**。

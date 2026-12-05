@@ -73,12 +73,12 @@ function notifyControlValueMutation(control, cursor) {
 
 function installSelectionMixin(Cls) {
   function scheduleSelectEvents(el, rangeChanged) {
-    if (!el._selectionChangeScheduled) {
+    if (rangeChanged && !el._selectionChangeScheduled) {
       el._selectionChangeScheduled = true;
       setTimeout(function () {
         el._selectionChangeScheduled = false;
         try {
-          const ev = new Event("selectionchange");
+          const ev = new Event("selectionchange", { bubbles: true, cancelable: false, composed: true });
           if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_dispatchTrustedEvent === "function") {
             globalThis.__capsurf_dispatchTrustedEvent(el, ev);
           } else {

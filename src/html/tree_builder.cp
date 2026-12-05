@@ -1429,6 +1429,18 @@ pub struct TreeBuilder {
                         _.insertPhantomElement(HtmlTag.Tbody);
                         _.mode = InsertionMode.InTableBody;
                         return _.processInTableBody(tok);
+                    } else if (tag == HtmlTag.Form) {
+                        if (_.form_element == NULL_NODE) {
+                            const prev_foster = _.foster_parenting;
+                            _.foster_parenting = false;
+                            _.insertElement(tag_tok);
+                            const form_node = _.popElement();
+                            _.form_element = form_node;
+                            _.foster_parenting = prev_foster;
+                        }
+                        return NextTokenizerState.Data;
+                    } else if (tag == HtmlTag.Script || tag == HtmlTag.Style || tag == HtmlTag.Template) {
+                        return _.processInHead(tok);
                     }
                 } else {
                     if (tag_tok.tag == HtmlTag.Table) {

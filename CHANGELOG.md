@@ -6052,3 +6052,7 @@
 ## [Phase 1246] the-option-element 7/7 (#116) + the-legend (#117) + resetting-a-form 3/4 + 2 新池摸底
 - `src/js/shim/{element/forms/select,element/forms/textarea,element/forms/form,form-data}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `OptionCtor`、`textarea` `_valueDirty`、`reset()` 清 `_value`、`text/plain` `\r\n`、`FormData` `_charset_`。
 - `test/stats.md`: 晋升 `the-option-element/` (#116)、`the-legend-element/` (#117) 至 §0.1，更新 `resetting-a-form/` (**3/4, 13/14**)、`form-submission-0/` (**1/5, 23/30**)，登记 `form-control-infrastructure/` (**1/2**)、`selection/textcontrols/` (**1/5**)。
+
+## [Phase 1247] resetting-a-form 4/4 (#118) + moveBefore (#119) + selection/textcontrols 4/5 (+3/+21)
+- `src/eval/wpt_native_runner.cp`, `src/html/tree_builder.cp`, `src/js/shim/element/forms/selection.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `async_test` `_done` 守卫、`processInTable` `<form>`/`<script>`、`selectionchange` 冒泡与 `rangeChanged`。
+- `test/stats.md`: 晋升 `resetting-a-form/` (#118)、`moveBefore/` (#119) 至 §0.1，更新 `textcontrols/` (**4/5, 67/68**)、`form-control-infrastructure/` (**1/2, 1/2**)，登记 `insertion-removing-steps/` (**5/8**)、`selection/caret/` (**4/7**)。

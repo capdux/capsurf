@@ -6,7 +6,7 @@
 
 ## 零、Moli 直连零 CDP WPT 实测汇总（Phase 1077–1165）
 
-### 0.1 已达 100% 全绿 WPT 目录 / 专题（117 个，已通过目录不再重复测试）
+### 0.1 已达 100% 全绿 WPT 目录 / 专题（119 个，已通过目录不再重复测试）
 
 | WPT 目录 / 专题 | 实测 PASS（文件 / 子测） | 达成里程碑 |
 | :--- | :--- | :--- |
@@ -126,6 +126,8 @@
 | `/html/semantics/forms/the-meter-element/` | **2/2 (13/13)** | Phase 1245 |
 | `/html/semantics/forms/the-option-element/` | **7/7 (23/23)** | Phase 1246 |
 | `/html/semantics/forms/the-legend-element/` | **2/2 (5/5)** | Phase 1246 |
+| `/html/semantics/forms/resetting-a-form/` | **4/4 (14/14)** | Phase 1247 |
+| `/dom/nodes/moveBefore/` | **4/4 (1/1)** | Phase 1247 |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -321,9 +323,10 @@
 | `/wasm/jsapi/memory/` (11 全量) | **0/11 (18/72, 0.0%)** | Phase 1242 摸底；`WebAssembly.Memory` 未定义 |
 | `/html/semantics/forms/the-input-element/` (103 全量) | **88/103 (1,216/1,254, 85.4%)** | Phase 1244 补齐 `alpha`/`colorSpace`、`multiple` 变动重清洗 `email`、`cloneNode` 复制 `_indeterminate` 与 `DataTransfer.files` 缓存（**+3/+4**） |
 | `/html/semantics/forms/form-submission-0/` (5 全量) | **1/5 (23/30, 20.0%)** | Phase 1246 `FormData` 补 `_charset_` (`"UTF-8"`) 与 `text/plain` `\r\n`（**+1 子测**）；余 `formdata` 事件/USV/`requestSubmit` |
-| `/html/semantics/forms/resetting-a-form/` (4 全量) | **3/4 (13/14, 75.0%)** | Phase 1246 `<textarea>` 增 `_valueDirty` 守卫与 `reset()` 清 `_value`（`reset-form-2` 通过，**+1/+1**）；仅余 `reset-event.html` |
-| `/html/semantics/forms/form-control-infrastructure/` (2 全量) | **1/2 (1/3, 50.0%)** | Phase 1246 摸底；仅余 `form_owner_and_table_2.html` (`NotFoundError` 与 table 嵌套关联) |
-| `/selection/textcontrols/` (5 全量) | **1/5 (46/68, 20.0%)** | Phase 1246 摸底；余 `selectionchange` 冒泡/Shadow DOM/初值置 0 与 `focus.html` 空值异常 |
+| `/html/semantics/forms/form-control-infrastructure/` (2 全量) | **1/2 (1/2, 50.0%)** | Phase 1247 `processInTable` 补 `<form>`/`<script>`/`<style>`/`<template>` 消除 `NotFoundError`；仅余 `form_owner_and_table_2` 1 子测 |
+| `/selection/textcontrols/` (5 全量) | **4/5 (67/68, 80.0%)** | Phase 1247 修复 `selectionchange` `bubbles`/`composed` 与 `rangeChanged` 守卫（**+3/+21**）；仅余 `focus.html` (`document.all` / `action_sequence`) |
+| `/dom/nodes/insertion-removing-steps/` (8 全量) | **5/8 (11/17, 62.5%)** | Phase 1247 摸底；余 3 项均为 `DocumentFragment`/`append()` 批量插入 steps 时机 |
+| `/selection/caret/` (7 全量) | **4/7 (6/15, 57.1%)** | Phase 1247 摸底；余 `testdriver` `action_sequence`(2) 与 `after-designMode-off` reftest(1) |
 | `/css/css-shadow/` (前 150 项) | **41/150 (186/314, 27.3%)** | Phase 1156 摸底（共 207 项） |
 | `/css/css-namespaces/` (24 全量) | **7/24 (6/23, 29.2%)** | Phase 1156 摸底；余 17 项为 XML 命名空间 reftest |
 | `/css/css-anchor-position/` (82 全量) | **59/82 (2,864/10,274, 72.0%)** | Phase 1155 摸底；余 `anchor()`/`@position-try`/auto-inset 解析 |

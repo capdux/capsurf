@@ -399,6 +399,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        try {\n" ++
     "          return f.apply(this_obj || t, args);\n" ++
     "        } catch (e) {\n" ++
+    "          if (t._done) return;\n" ++
     "          t._failed = true;\n" ++
     "          t._done = true;\n" ++
     "          entry.status = 'FAIL';\n" ++
