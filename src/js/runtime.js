@@ -37117,6 +37117,8 @@
       "getComputedStyle", "CSS", "matchMedia",
       "navigator", "crypto", "btoa", "atob", "queueMicrotask", "structuredClone",
       "TextEncoder", "TextDecoder", "EventTarget", "MutationObserver", "ResizeObserver",
+      "ReadableStream", "ReadableStreamDefaultReader", "WritableStream", "TransformStream",
+      "CountQueuingStrategy", "ByteLengthQueuingStrategy",
       "IntersectionObserver", "screen", "devicePixelRatio", "Option", "Image",
       "XPathResult", "NodeFilter"
     ];
@@ -46132,7 +46134,7 @@
             finalize(true, e);
             return;
           }
-          Promise.resolve(p).then(function () {
+          _promiseThen.call(Promise.resolve(p), function () {
             finalize(originalIsError, originalError);
           }, function (newError) {
             finalize(true, newError);
@@ -46141,7 +46143,7 @@
         if (!inFlightWrite) {
           runAction();
         } else {
-          currentWrite.then(runAction, runAction);
+          _promiseThen.call(currentWrite, runAction, runAction);
         }
       }
       function shutdown(isError, error) {
@@ -46151,7 +46153,7 @@
         if (!inFlightWrite) {
           finalize(isError, error);
         } else {
-          currentWrite.then(function () {
+          _promiseThen.call(currentWrite, function () {
             finalize(isError, error);
           }, function () {
             finalize(isError, error);
@@ -46162,7 +46164,7 @@
         let abortPromise = Promise.resolve(undefined);
         if (!preventAbort) {
           const shouldPropagateAbortError = dest._state === "writable" || dest._state === "erroring";
-          abortPromise = writer.abort(error).catch(function (e) {
+          abortPromise = _promiseThen.call(writer.abort(error), undefined, function (e) {
             if (shouldPropagateAbortError) throw e;
           });
         }
@@ -46170,12 +46172,12 @@
           if (preventCancel) return Promise.resolve(undefined);
           const wasErrored = source._state === "errored";
           const p = reader.cancel(error);
-          return wasErrored ? p.catch(function () {}) : p;
+          return wasErrored ? _promiseThen.call(p, undefined, function () {}) : p;
         }
-        return abortPromise.then(
+        return _promiseThen.call(abortPromise,
           function () { return runCancel(); },
           function (abortErr) {
-            return runCancel().then(
+            return _promiseThen.call(runCancel(),
               function () { throw abortErr; },
               function () { throw abortErr; }
             );
@@ -46232,7 +46234,7 @@
         }
         return pipePromise;
       }
-      reader.closed.then(function () {
+      _promiseThen.call(reader.closed, function () {
         if (reading || shuttingDown) return;
         if (!preventClose) {
           shutdownWithAction(closeDest, false, undefined);
@@ -46247,7 +46249,7 @@
           shutdown(true, err);
         }
       });
-      writer.closed.then(function () {
+      _promiseThen.call(writer.closed, function () {
         if (shuttingDown) return;
         const err = new TypeError("Cannot pipe to a closing or closed WritableStream");
         if (!preventCancel) {
@@ -46265,7 +46267,7 @@
       });
       function pump() {
         if (shuttingDown) return;
-        writer.ready.then(function () {
+        _promiseThen.call(writer.ready, function () {
           if (shuttingDown) return;
           reading = true;
           reader._readRequest(
@@ -46274,7 +46276,7 @@
                 reading = false;
                 if (shuttingDown) return;
                 inFlightWrite = true;
-                currentWrite = writer.write(value).then(function () {
+                currentWrite = _promiseThen.call(writer.write(value), function () {
                   inFlightWrite = false;
                 }, function () {
                   inFlightWrite = false;
@@ -46336,7 +46338,7 @@
       if (this.locked) throw new TypeError("ReadableStream is locked");
       if (writable.locked) throw new TypeError("WritableStream is locked");
       const promise = pipeToImpl(this, writable, opts);
-      promise.catch(function () {});
+      _promiseThen.call(promise, undefined, function () {});
       return readable;
     };
     let AsyncIterProto = Object.prototype;
@@ -46347,32 +46349,65 @@
         AsyncIterProto = Object.getPrototypeOf(Object.getPrototypeOf((async function* () {})()));
       } catch (_e2) {}
     }
-    ReadableStream.prototype.values = function (options) {
-      const preventCancel = options && options.preventCancel;
-      const reader = _origGetReader.call(this);
-      const it = Object.create(AsyncIterProto);
-      it.next = function () {
-        return _promiseThen.call(_origReaderRead.call(reader), function (res) {
-          if (res.done) _origReaderReleaseLock.call(reader);
+    const ReadableStreamAsyncIteratorPrototype = Object.create(AsyncIterProto);
+    ReadableStreamAsyncIteratorPrototype.next = function next() {
+      const state = this && this._rsAsyncIterState;
+      if (!state) return Promise.reject(new TypeError("Illegal invocation"));
+      function doNext() {
+        if (state.isFinished) return Promise.resolve({ value: undefined, done: true });
+        return _promiseThen.call(_origReaderRead.call(state.reader), function (res) {
+          if (res.done) {
+            state.isFinished = true;
+            try { _origReaderReleaseLock.call(state.reader); } catch (_) {}
+          }
           return res;
         }, function (e) {
-          try { _origReaderReleaseLock.call(reader); } catch (_) {}
+          state.isFinished = true;
+          try { _origReaderReleaseLock.call(state.reader); } catch (_) {}
           throw e;
         });
-      };
-      it.return = function (value) {
-        if (!preventCancel) {
-          return _promiseThen.call(_origReaderCancel.call(reader, value), function () {
-            try { _origReaderReleaseLock.call(reader); } catch (_) {}
+      }
+      const p = state.ongoingPromise
+        ? _promiseThen.call(state.ongoingPromise, doNext, doNext)
+        : doNext();
+      state.ongoingPromise = _promiseThen.call(p, function () {}, function () {});
+      return p;
+    };
+    ReadableStreamAsyncIteratorPrototype.return = function (value) {
+      const state = this && this._rsAsyncIterState;
+      if (!state) return Promise.reject(new TypeError("Illegal invocation"));
+      function doReturn() {
+        if (state.isFinished) return Promise.resolve({ value: value, done: true });
+        state.isFinished = true;
+        if (!state.preventCancel) {
+          return _promiseThen.call(_origReaderCancel.call(state.reader, value), function () {
+            try { _origReaderReleaseLock.call(state.reader); } catch (_) {}
             return { value: value, done: true };
           }, function (e) {
-            try { _origReaderReleaseLock.call(reader); } catch (_) {}
+            try { _origReaderReleaseLock.call(state.reader); } catch (_) {}
             throw e;
           });
         }
-        _origReaderReleaseLock.call(reader);
+        try { _origReaderReleaseLock.call(state.reader); } catch (_) {}
         return Promise.resolve({ value: value, done: true });
-      };
+      }
+      const p = state.ongoingPromise
+        ? _promiseThen.call(state.ongoingPromise, doReturn, doReturn)
+        : doReturn();
+      state.ongoingPromise = _promiseThen.call(p, function () {}, function () {});
+      return p;
+    };
+    ReadableStream.prototype.values = function (options) {
+      if (!(this instanceof ReadableStream)) throw new TypeError("Illegal invocation");
+      const preventCancel = Boolean(options && options.preventCancel);
+      const reader = _origGetReader.call(this);
+      const it = Object.create(ReadableStreamAsyncIteratorPrototype);
+      Object.defineProperty(it, "_rsAsyncIterState", {
+        value: { reader: reader, preventCancel: preventCancel, isFinished: false, ongoingPromise: null },
+        writable: false,
+        enumerable: false,
+        configurable: false,
+      });
       return it;
     };
     ReadableStream.prototype[Symbol.asyncIterator] = ReadableStream.prototype.values;
@@ -46632,7 +46667,7 @@
       const startResult = typeof startFn === "function"
         ? Reflect.apply(startFn, underlyingSink, [this._controller])
         : undefined;
-      Promise.resolve(startResult).then(function () {
+      _promiseThen.call(Promise.resolve(startResult), function () {
         self._started = true;
         if (self._state === "erroring") {
           self._finishErroring();
@@ -46968,7 +47003,7 @@
       this._cancelPromise = null;
       this._flushPromise = null;
       this._finishPromise = null;
-      this._abortHandled = false;
+      this._abortCalled = false;
       let startResolve;
       const startPromise = new Promise(function (res) { startResolve = res; });
 
@@ -47008,7 +47043,7 @@
           const finishDef = createDeferred();
           self._finishPromise = finishDef.promise;
           runCancelOnce(reason).then(function () {
-            if (!self._abortHandled && self._writable._state === "errored") {
+            if (self._abortCalled && self._writable._state === "errored") {
               finishDef.reject(self._writable._storedError);
               return;
             }
@@ -47101,8 +47136,8 @@
           });
         },
         abort: function (reason) {
+          self._abortCalled = true;
           if (self._finishPromise) {
-            self._abortHandled = true;
             return self._finishPromise;
           }
           const finishDef = createDeferred();
@@ -65779,7 +65814,7 @@
       if (typeof callback !== "function") {
         throw new TypeError("Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.");
       }
-      Promise.resolve().then(callback);
+      Promise.resolve().then(function () { callback(); });
     }, "queueMicrotask");
 
     global.queueMicrotask = queueMicrotaskFn;

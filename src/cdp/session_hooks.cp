@@ -2208,7 +2208,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    return id;\n" ++
     "  };\n" ++
     "  g.clearInterval = g.clearTimeout;\n" ++
-    "  g.queueMicrotask = function(fn) { Promise.resolve().then(fn); };\n" ++
+    "  g.queueMicrotask = function(fn) { if (typeof fn !== 'function') throw new TypeError(\"Failed to execute 'queueMicrotask': parameter 1 is not of type 'Function'.\"); Promise.resolve().then(function() { fn(); }); };\n" ++
     "  g.__capsurf_worker_pump_timers = function() {\n" ++
     "    if (_closing) return -1;\n" ++
     "    var now = g.__capsurf_hr_now();\n" ++

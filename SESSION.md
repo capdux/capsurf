@@ -9625,3 +9625,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1240]** `/streams/piping/` **12/13 (+1/+3 至 227/229)** + `/streams/readable-streams/` **13/18 (+3/+16 至 278/347)** + 3 个新池摸底：
   - `src/js/shim/streams.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`pipeToImpl` 移除 `writer.ready` 误捕获/`abortAction` 串行 `cancel`/`AbortError` 用 `DOMException`、`ReadableStream` `_started` 入微任务/`enqueue` 尾端放宽/`from` `{ highWaterMark: 0 }` 与 `iter.return`/`tee` & `values` 原型防劫持、`TransformStream` `_abortHandled`（`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`f6e8b00f`）：`/html/webappapis/microtask-queuing/`（3 全量）**1/3 (6/8)**、`/encoding/legacy-mb-schinese/`（4 全量）**0/4 (10/660)**、`/encoding/`（非 `streams`/`legacy-mb-*` 49 项）**12/49 (3,884/11,982)**。
+
+- **[2026-12-05 Phase 1241]** `/streams/readable-streams/` **15/18 (+2/+11 至 289/347)** + `/html/webappapis/microtask-queuing/` **2/3 (+1/+1 至 7/8)** + 2 个新全绿目录（**#107 `the-canvas-element/`**、**#108 `non-cancelable-when-passive/`**）：
+  - `src/js/shim/{streams,window,element/html-classes}.js` + `src/cdp/session_hooks.cp` + `src/js/runtime{,_source.cp}`：`ReadableStreamAsyncIteratorPrototype` 状态机与 `_promiseThen` 规避原型劫持、`FRAME_WINDOW_GLOBALS` 补 Streams 构造器、`queueMicrotask` 0 参调用（`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`09f60f0b`）：`/html/semantics/embedded-content/the-canvas-element/`（1 全量）**1/1 (100%)**、`/dom/events/non-cancelable-when-passive/`（7 全量）**7/7 (13/13, 100%)**、`/html/semantics/embedded-content/the-img-element/`（5 全量）**2/5 (14/28)**。

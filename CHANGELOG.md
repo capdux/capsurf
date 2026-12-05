@@ -6028,3 +6028,7 @@
 ## [Phase 1240] piping 12/13 (+1/+3) + readable-streams 13/18 (+3/+16) + 3 新池摸底
 - `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `pipeToImpl` `writer.ready`/`abortAction`/`DOMException`、`ReadableStream` `_started` 微任务/`from`/`tee` & `values` 防劫持。
 - `test/stats.md`: 更新 `piping/` (**12/13, 227/229**)、`readable-streams/` (**13/18, 278/347**)，登记 `microtask-queuing/` (**1/3**)、`legacy-mb-schinese/` (**0/4**)、`encoding/` 49 项 (**12/49**)。
+
+## [Phase 1241] readable-streams 15/18 (+2/+11) + microtask-queuing 2/3 + #107/#108 全绿目录
+- `src/js/shim/{streams,window,element/html-classes}.js`, `src/cdp/session_hooks.cp`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `ReadableStreamAsyncIteratorPrototype`、`_promiseThen`、`FRAME_WINDOW_GLOBALS` Streams、`queueMicrotask` 0 参调用。
+- `test/stats.md`: 晋升 `the-canvas-element/` (#107)、`non-cancelable-when-passive/` (#108) 至 §0.1，更新 `readable-streams/` (**15/18, 289/347**)、`microtask-queuing/` (**2/3, 7/8**)、`transform-streams/` (**9/11, 131/133**)，登记 `the-img-element/` (**2/5**)。

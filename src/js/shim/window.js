@@ -4294,7 +4294,7 @@ function installWindow(global) {
     if (typeof callback !== "function") {
       throw new TypeError("Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.");
     }
-    Promise.resolve().then(callback);
+    Promise.resolve().then(function () { callback(); });
   }, "queueMicrotask");
 
   global.queueMicrotask = queueMicrotaskFn;

@@ -2572,6 +2572,8 @@ function installHtmlClasses(global) {
     "getComputedStyle", "CSS", "matchMedia",
     "navigator", "crypto", "btoa", "atob", "queueMicrotask", "structuredClone",
     "TextEncoder", "TextDecoder", "EventTarget", "MutationObserver", "ResizeObserver",
+    "ReadableStream", "ReadableStreamDefaultReader", "WritableStream", "TransformStream",
+    "CountQueuingStrategy", "ByteLengthQueuingStrategy",
     "IntersectionObserver", "screen", "devicePixelRatio", "Option", "Image",
     "XPathResult", "NodeFilter"
   ];
