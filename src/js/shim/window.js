@@ -4026,9 +4026,9 @@ function installWindow(global) {
     if (taskQueue.length === 0) return;
     if (taskQueue[0].due <= nativeDateNow()) {
       isDrainingTasks = true;
-      Promise.resolve().then(function () {
-        Promise.resolve().then(drainOneTask);
-      });
+      let p = Promise.resolve();
+      for (let hi = 0; hi < 8; hi++) p = p.then(function () {});
+      p.then(drainOneTask);
     }
   }
 

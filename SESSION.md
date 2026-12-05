@@ -9569,3 +9569,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-05 Phase 1226]** `/FileAPI/blob/` **11/11 (259/259, 100%, 第 100 个全绿目录！)** + `/FileAPI/reading-data-section/` **10/12 (+6/+13 至 40/45)** + `/encoding/streams/` **9/14 (+2/+13 至 100/112)** + 3 个新池摸底：
   - `src/eval/wpt_native_runner.cp` + `src/js/shim/{streams,file}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`step_func`/`step_func_done` 缺省 `this` 绑定测试对象 `t`、`TransformStream` `enqueue`/`pull` 背压解死锁、`FileReader.readAsText` `charset`/BOM 嗅探（`cpc brief` 4 门禁通过，`test_js_dom.cp` **9/9 PASS**）。
   - 摸底新增（`7230ce84`）：`/streams/piping/`（13 全量）**3/13 (93/229)**、`/streams/transform-streams/`（11 全量）**3/11 (75/133)**、`/streams/writable-streams/`（15 全量）**4/15 (81/191)**。
+
+- **[2026-12-05 Phase 1227]** `/FileAPI/reading-data-section/` **12/12 (45/45, 100%, 第 101 个全绿目录)** + `/encoding/streams/` **10/14 (+1/+3 至 103/112)** + 2 个新池摸底：
+  - `src/js/shim/{file,window}.js` + `src/js/runtime.js` + `src/js/runtime_source.cp`：`FileReader._read` `readyState === 1` `InvalidStateError`、空 Blob 跳过 `progress`、`SJIS_MAP` 补齐 `0x9085`、`setTimeout(0)` 8 跳微任务后排干（`backpressure.any.html` 通过，`test_js_dom.cp` **9/9 PASS**）。
+  - 摸底新增（`1118688d`）：`/selection/shadow-dom/`（19 全量）**9/19 (14/58)**、`/streams/readable-byte-streams/`（10 全量）**0/10 (67/233)**。

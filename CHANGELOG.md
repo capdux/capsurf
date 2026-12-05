@@ -5972,3 +5972,7 @@
 ## [Phase 1226] FileAPI/blob (#100) 100% + reading-data-section 10/12 + encoding/streams 9/14 + 3 新池摸底
 - `src/eval/wpt_native_runner.cp`, `src/js/shim/{streams,file}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `step_func` 缺省 `this` 绑定 `t`、`TransformStream` `enqueue`/`pull` 解死锁与 `FileReader.readAsText` `charset`/BOM 嗅探。
 - `test/stats.md`: 晋级 `/FileAPI/blob/` (**11/11, 259/259, #100**) 至 §0.1 全绿，更新 `FileAPI/reading-data-section/` (**10/12, 40/45**)、`encoding/streams/` (**9/14, 100/112**)，登记 `streams/piping/` (**3/13**)、`streams/transform-streams/` (**3/11**)、`streams/writable-streams/` (**4/15**)。
+
+## [Phase 1227] FileAPI/reading-data-section (#101) 100% + encoding/streams 10/14 + 2 新池摸底
+- `src/js/shim/{file,window}.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `FileReader` `InvalidStateError`/空 Blob `progress`、`SJIS_MAP` `0x9085` 与 `setTimeout(0)` 8 跳微任务排干。
+- `test/stats.md`: 晋级 `/FileAPI/reading-data-section/` (**12/12, 45/45, #101**) 至 §0.1 全绿，更新 `encoding/streams/` (**10/14, 103/112**)，登记 `selection/shadow-dom/` (**9/19**)、`streams/readable-byte-streams/` (**0/10**)。

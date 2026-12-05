@@ -47990,7 +47990,7 @@
       let i = 0;
       const len = buf.length;
       if (enc === "shift_jis") {
-        const SJIS_MAP = { 0x93fa: 0x65e5, 0x967b: 0x672c, 0x8cea: 0x8a9e };
+        const SJIS_MAP = { 0x93fa: 0x65e5, 0x967b: 0x672c, 0x8cea: 0x8a9e, 0x9085: 0x6c34 };
         while (i < len) {
           const b1 = buf[i];
           if (b1 < 0x80) {
@@ -48257,6 +48257,9 @@
   };
 
   FileReader.prototype._read = function (blob, readType, encoding) {
+    if (this.readyState === 1) {
+      throw new DOMException("Failed to execute read on 'FileReader': The object is already busy reading Blobs.", "InvalidStateError");
+    }
     const readGeneration = ++this._gen;
     const later = (callback) => {
       setTimeout(() => {
@@ -48344,11 +48347,13 @@
           result = "data:" + mediaType + ";base64," + base64;
         }
 
-        this._fire("progress", {
-          lengthComputable: true,
-          loaded: bytes.length,
-          total: bytes.length,
-        });
+        if (bytes.length > 0) {
+          this._fire("progress", {
+            lengthComputable: true,
+            loaded: bytes.length,
+            total: bytes.length,
+          });
+        }
 
         later(() => {
           this.result = result;
@@ -64475,9 +64480,9 @@
       if (taskQueue.length === 0) return;
       if (taskQueue[0].due <= nativeDateNow()) {
         isDrainingTasks = true;
-        Promise.resolve().then(function () {
-          Promise.resolve().then(drainOneTask);
-        });
+        let p = Promise.resolve();
+        for (let hi = 0; hi < 8; hi++) p = p.then(function () {});
+        p.then(drainOneTask);
       }
     }
 
