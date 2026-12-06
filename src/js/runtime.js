@@ -2708,71 +2708,7 @@
       globalThis.__capsurf_installGetComputedStyle(globalThis);
       if (typeof window !== "undefined") globalThis.__capsurf_installGetComputedStyle(window);
     }
-    if (typeof globalThis !== "undefined" && typeof globalThis.CSSStyleValue !== "function") {
-      function CSSStyleValue() {}
-      CSSStyleValue.prototype.toString = function () { return ""; };
-      function CSSUnitValue(value, unit) {
-        this.value = Number(value);
-        this.unit = String(unit || "number");
-      }
-      CSSUnitValue.prototype = Object.create(CSSStyleValue.prototype);
-      CSSUnitValue.prototype.constructor = CSSUnitValue;
-      CSSUnitValue.prototype.toString = function () {
-        return this.unit === "number" ? String(this.value) : (this.unit === "percent" ? String(this.value) + "%" : String(this.value) + this.unit);
-      };
-      function CSSUnparsedValue(members) {
-        const arr = Array.isArray(members) ? members.slice() : [];
-        arr.__proto__ = CSSUnparsedValue.prototype;
-        return arr;
-      }
-      CSSUnparsedValue.prototype = Object.create(Array.prototype);
-      CSSUnparsedValue.prototype.constructor = CSSUnparsedValue;
-      CSSUnparsedValue.prototype.toString = function () { return this.join(""); };
-      global.CSSStyleValue = globalThis.CSSStyleValue = CSSStyleValue;
-      global.CSSUnitValue = globalThis.CSSUnitValue = CSSUnitValue;
-      global.CSSUnparsedValue = globalThis.CSSUnparsedValue = CSSUnparsedValue;
-      if (typeof window !== "undefined") {
-        window.CSSStyleValue = CSSStyleValue;
-        window.CSSUnitValue = CSSUnitValue;
-        window.CSSUnparsedValue = CSSUnparsedValue;
-      }
-    }
-    if (typeof Element !== "undefined" && Element.prototype) {
-      Element.prototype.computedStyleMap = function () {
-        const el = this;
-        return {
-          get: function (prop) {
-            const pname = String(prop || "");
-            if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_syncAtProperties === "function") {
-              globalThis.__capsurf_syncAtProperties(el && el.ownerDocument);
-            }
-            const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
-            const v = cs ? String(cs.getPropertyValue(pname) || "").trim() : "";
-            if (pname.startsWith("--")) {
-              const reg = (typeof globalThis !== "undefined" && globalThis.__capsurf_registeredProperties && globalThis.__capsurf_registeredProperties.get(pname)) ||
-                _atProperties.get(pname);
-              const syn = reg && reg.syntax ? String(reg.syntax).trim() : "*";
-              const UnitCtor = (typeof globalThis !== "undefined" && globalThis.CSSUnitValue) || null;
-              if (syn !== "*" && v && typeof UnitCtor === "function") {
-                const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|q|in|pt|pc|deg|rad|grad|turn|s|ms|dppx|dpi|dpcm|%)?$/i.exec(v);
-                if (m) {
-                  const u = m[2] ? (m[2] === "%" ? "percent" : m[2].toLowerCase()) : "number";
-                  return new UnitCtor(Number(m[1]), u);
-                }
-              }
-              const UnparsedCtor = (typeof globalThis !== "undefined" && globalThis.CSSUnparsedValue) || null;
-              if (typeof UnparsedCtor === "function") return new UnparsedCtor(v ? [v] : []);
-            }
-            return { toString: function () { return v; } };
-          },
-          has: function (prop) {
-            const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
-            return !!(cs && cs.getPropertyValue(prop));
-          },
-        };
-      };
-    }
-
+    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_install_cssom_typed_tail === "function") globalThis.__capsurf_install_cssom_typed_tail();
   })(typeof window !== "undefined" ? window : globalThis);
 
   // =============================================================

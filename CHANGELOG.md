@@ -6585,3 +6585,6 @@
 - **Phase 1356A (`window_page_ops_impl.cp` Index Tail Native CP Sink)**:
   - `src/js/impl/window_page_ops_impl.cp` (修改): 新增 `__capsurf_install_index_tail`（`kitesurf.internals` 锁定、`__ks_import`、`Object.prototype.fetch`、`global.eval` 包装与构造器不可枚举化）。
   - `src/js/shim/index.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `index.js` 末尾 101 行；`runtime.js` 降至 `1,179,183` B（-4,010 B）。
+- **Phase 1356B (`cssom_computed_impl.cp` `CSSStyleValue`/`computedStyleMap` Native CP Sink)**:
+  - `src/js/impl/cssom_computed_impl.cp` (修改): 新增 `__capsurf_install_cssom_typed_tail`（`CSSStyleValue`/`CSSUnitValue`/`CSSUnparsedValue` 与 `Element.prototype.computedStyleMap`）。
+  - `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `cssom.js` 末尾 63 行；`runtime.js` 降至 `1,175,829` B（-3,354 B）。

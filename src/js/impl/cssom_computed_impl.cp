@@ -20,7 +20,12 @@ import {
     JS_TAG_UNDEFINED,
     JS_PROP_CONFIGURABLE,
     JS_PROP_ENUMERABLE,
+    JS_PROP_C_W_E,
     JS_CFUNC_generic,
+    JS_CFUNC_constructor,
+    JS_SetConstructor,
+    JS_SetPrototype,
+    JS_DefinePropertyValueStr,
     JS_GetRuntime,
     JS_DupValue,
     JS_FreeValue,
@@ -3177,4 +3182,379 @@ pub fn registerCssomComputedHelpers(ctx: *JSContext, global: JSValue) {
     let i_data: [2]JSValue = [state, enhanced_fn];
     const install_fn = JS_NewCFunctionData2(ctx, qjs_installGetComputedStyle, "__capsurf_installGetComputedStyle", 1, 0, 2, unsafe { @ptrCast(&i_data[0]) });
     * = JS_SetPropertyStr(ctx, global, "__capsurf_installGetComputedStyle", install_fn);
+    defineMethod(ctx, global, "__capsurf_install_cssom_typed_tail", qjs_install_cssom_typed_tail, 0);
+}
+
+// ============================================================================
+// CSSStyleValue / CSSUnitValue / CSSUnparsedValue & Element.prototype.computedStyleMap
+// ============================================================================
+
+@c fn qjs_css_style_value_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx; * = new_target; * = argc; * = argv;
+    return jsUndefined();
+}
+
+@c fn qjs_css_style_value_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_css_unit_value_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    const obj = JS_NewObject(ctx);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, JS_GetGlobalObject(ctx), "CSSUnitValue") };
+    const proto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
+    if (cmIsObject(proto)) * = JS_SetPrototype(ctx, obj, proto);
+    JS_FreeValue(ctx, proto);
+    JS_FreeValue(ctx, ctor);
+    let num_v: f64 = 0.0;
+    if (argc >= 1) * = JS_ToFloat64(ctx, &num_v, unsafe { argv[0] });
+    * = JS_SetPropertyStr(ctx, obj, "value", jsFloat(num_v));
+    if (argc >= 2 && !cmIsNullOrUndef(unsafe { argv[1] }) && JS_ToBool(ctx, unsafe { argv[1] }) != 0) {
+        let len: usize = 0;
+        const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[1] }, 0);
+        if (ptr != null) {
+            * = JS_SetPropertyStr(ctx, obj, "unit", jsNewString(ctx, unsafe { ptr.?[0..len] }));
+            JS_FreeCString(ctx, ptr);
+        } else {
+            * = JS_SetPropertyStr(ctx, obj, "unit", jsNewString(ctx, "number"));
+        }
+    } else {
+        * = JS_SetPropertyStr(ctx, obj, "unit", jsNewString(ctx, "number"));
+    }
+    return obj;
+}
+
+@c fn qjs_css_unit_value_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const alloc = std.heap.c_allocator;
+    const v_val = JS_GetPropertyStr(ctx, this_val, "value");
+    let v_len: usize = 0;
+    const v_ptr = JS_ToCStringLen2(ctx, &v_len, v_val, 0);
+    const v_s = if (v_ptr != null) unsafe { v_ptr.?[0..v_len] } else "";
+    const u_val = JS_GetPropertyStr(ctx, this_val, "unit");
+    let u_len: usize = 0;
+    const u_ptr = JS_ToCStringLen2(ctx, &u_len, u_val, 0);
+    const u_s = if (u_ptr != null) unsafe { u_ptr.?[0..u_len] } else "";
+    const out = if (std.mem.eql(u8, u_s, "number"))
+        (alloc.dupe(u8, v_s) catch "")
+    else if (std.mem.eql(u8, u_s, "percent"))
+        (std.fmt.allocPrint(alloc, "{s}%", .{v_s}) catch "")
+    else
+        (std.fmt.allocPrint(alloc, "{s}{s}", .{ v_s, u_s }) catch "");
+    if (v_ptr != null) JS_FreeCString(ctx, v_ptr);
+    if (u_ptr != null) JS_FreeCString(ctx, u_ptr);
+    JS_FreeValue(ctx, v_val);
+    JS_FreeValue(ctx, u_val);
+    const res = jsNewString(ctx, out);
+    if (out.len > 0) alloc.free(out);
+    return res;
+}
+
+@c fn qjs_css_unparsed_value_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let arr = JS_NewArray(ctx);
+    if (argc >= 1 && JS_IsArray(unsafe { argv[0] })) {
+        const sl_fn = JS_GetPropertyStr(ctx, unsafe { argv[0] }, "slice");
+        if (JS_IsFunction(ctx, sl_fn)) {
+            const sl = JS_Call(ctx, sl_fn, unsafe { argv[0] }, 0, cmDummyPtr());
+            if (!jsIsException(sl)) {
+                JS_FreeValue(ctx, arr);
+                arr = sl;
+            } else {
+                cmClearException(ctx);
+            }
+        }
+        JS_FreeValue(ctx, sl_fn);
+    }
+    const ctor = JS_GetPropertyStr(ctx, g, "CSSUnparsedValue");
+    const proto = JS_GetPropertyStr(ctx, ctor, "prototype");
+    if (cmIsObject(proto)) * = JS_SetPrototype(ctx, arr, proto);
+    JS_FreeValue(ctx, proto);
+    JS_FreeValue(ctx, ctor);
+    return arr;
+}
+
+@c fn qjs_css_unparsed_value_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const join_fn = JS_GetPropertyStr(ctx, this_val, "join");
+    defer JS_FreeValue(ctx, join_fn);
+    if (JS_IsFunction(ctx, join_fn)) {
+        let jargs: [1]JSValue = [jsNewString(ctx, "")];
+        const r = JS_Call(ctx, join_fn, this_val, 1, unsafe { @ptrCast(&jargs[0]) });
+        JS_FreeValue(ctx, jargs[0]);
+        return r;
+    }
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_csm_fallback_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    return JS_DupValue(ctx, unsafe { func_data[0] });
+}
+
+fn cmSplitNumberUnit(s: []const u8): struct { num: f64, unit: []const u8 }? {
+    if (s.len == 0) return null;
+    let i: usize = 0;
+    if (s[i] == '+' || s[i] == '-') i += 1;
+    let has_digit = false;
+    while (i < s.len && std.ascii.isDigit(s[i])) : (i += 1) has_digit = true;
+    if (i < s.len && s[i] == '.') {
+        i += 1;
+        while (i < s.len && std.ascii.isDigit(s[i])) : (i += 1) has_digit = true;
+    }
+    if (!has_digit) return null;
+    if (i < s.len && (s[i] == 'e' || s[i] == 'E')) {
+        let ei = i + 1;
+        if (ei < s.len && (s[ei] == '+' || s[ei] == '-')) ei += 1;
+        let exp_d = false;
+        while (ei < s.len && std.ascii.isDigit(s[ei])) : (ei += 1) exp_d = true;
+        if (exp_d) i = ei;
+    }
+    const num = std.fmt.parseFloat(f64, s[0..i]) catch return null;
+    const unit = s[i..];
+    if (unit.len == 0) return .{ .num = num, .unit = "number" };
+    if (std.mem.eql(u8, unit, "%")) return .{ .num = num, .unit = "percent" };
+    const valid_units: [24][]const u8 = [
+        "px", "em", "rem", "ex", "ch", "vw", "vh", "vmin", "vmax",
+        "cm", "mm", "q", "in", "pt", "pc", "deg", "rad", "grad",
+        "turn", "s", "ms", "dppx", "dpi", "dpcm",
+    ];
+    for (vu of valid_units) {
+        if (std.ascii.eqlIgnoreCase(unit, vu)) return .{ .num = num, .unit = vu };
+    }
+    return null;
+}
+
+@c fn qjs_csm_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = magic;
+    const el = unsafe { func_data[0] };
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const alloc = std.heap.c_allocator;
+    const pname = if (argc >= 1 && !cmIsNullOrUndef(unsafe { argv[0] })) blk_p: {
+        let l: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &l, unsafe { argv[0] }, 0);
+        if (p == null) break :blk_p alloc.dupe(u8, "") catch unreachable;
+        defer JS_FreeCString(ctx, p);
+        break :blk_p alloc.dupe(u8, unsafe { p.?[0..l] }) catch unreachable;
+    } else alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(pname);
+
+    if (cmIsObject(el)) {
+        const sync_fn = JS_GetPropertyStr(ctx, g, "__capsurf_syncAtProperties");
+        if (JS_IsFunction(ctx, sync_fn)) {
+            let sargs: [1]JSValue = [JS_GetPropertyStr(ctx, el, "ownerDocument")];
+            const sr = JS_Call(ctx, sync_fn, g, 1, unsafe { @ptrCast(&sargs[0]) });
+            if (jsIsException(sr)) cmClearException(ctx) else JS_FreeValue(ctx, sr);
+            JS_FreeValue(ctx, sargs[0]);
+        }
+        JS_FreeValue(ctx, sync_fn);
+    }
+
+    let v_str = alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(v_str);
+    const gcs = JS_GetPropertyStr(ctx, g, "getComputedStyle");
+    if (JS_IsFunction(ctx, gcs)) {
+        let gargs: [1]JSValue = [el];
+        const cs = JS_Call(ctx, gcs, g, 1, unsafe { @ptrCast(&gargs[0]) });
+        if (!jsIsException(cs) && cmIsObject(cs)) {
+            const gpv = JS_GetPropertyStr(ctx, cs, "getPropertyValue");
+            if (JS_IsFunction(ctx, gpv)) {
+                let pargs: [1]JSValue = [jsNewString(ctx, pname)];
+                const pv = JS_Call(ctx, gpv, cs, 1, unsafe { @ptrCast(&pargs[0]) });
+                JS_FreeValue(ctx, pargs[0]);
+                if (!jsIsException(pv) && !cmIsNullOrUndef(pv)) {
+                    let vl: usize = 0;
+                    const vp = JS_ToCStringLen2(ctx, &vl, pv, 0);
+                    if (vp != null) {
+                        alloc.free(v_str);
+                        v_str = alloc.dupe(u8, cmTrim(unsafe { vp.?[0..vl] })) catch unreachable;
+                        JS_FreeCString(ctx, vp);
+                    }
+                    JS_FreeValue(ctx, pv);
+                } else if (jsIsException(pv)) cmClearException(ctx);
+            }
+            JS_FreeValue(ctx, gpv);
+        } else if (jsIsException(cs)) cmClearException(ctx);
+        JS_FreeValue(ctx, cs);
+    }
+    JS_FreeValue(ctx, gcs);
+
+    if (std.mem.startsWith(u8, pname, "--")) {
+        let syn_str = alloc.dupe(u8, "*") catch unreachable;
+        defer alloc.free(syn_str);
+        const reg_map = JS_GetPropertyStr(ctx, g, "__capsurf_registeredProperties");
+        let reg = jsUndefined();
+        if (cmIsObject(reg_map)) {
+            const get_fn = JS_GetPropertyStr(ctx, reg_map, "get");
+            if (JS_IsFunction(ctx, get_fn)) {
+                let rargs: [1]JSValue = [jsNewString(ctx, pname)];
+                reg = JS_Call(ctx, get_fn, reg_map, 1, unsafe { @ptrCast(&rargs[0]) });
+                JS_FreeValue(ctx, rargs[0]);
+            }
+            JS_FreeValue(ctx, get_fn);
+        }
+        JS_FreeValue(ctx, reg_map);
+        if (cmIsNullOrUndef(reg)) {
+            JS_FreeValue(ctx, reg);
+            const at_map = JS_GetPropertyStr(ctx, g, "__capsurf_atProperties");
+            if (cmIsObject(at_map)) {
+                const get_fn = JS_GetPropertyStr(ctx, at_map, "get");
+                if (JS_IsFunction(ctx, get_fn)) {
+                    let rargs: [1]JSValue = [jsNewString(ctx, pname)];
+                    reg = JS_Call(ctx, get_fn, at_map, 1, unsafe { @ptrCast(&rargs[0]) });
+                    JS_FreeValue(ctx, rargs[0]);
+                }
+                JS_FreeValue(ctx, get_fn);
+            }
+            JS_FreeValue(ctx, at_map);
+        }
+        if (cmIsObject(reg)) {
+            const sv = JS_GetPropertyStr(ctx, reg, "syntax");
+            if (!cmIsNullOrUndef(sv)) {
+                let sl: usize = 0;
+                const sp = JS_ToCStringLen2(ctx, &sl, sv, 0);
+                if (sp != null) {
+                    const tr = cmTrim(unsafe { sp.?[0..sl] });
+                    if (tr.len > 0) {
+                        alloc.free(syn_str);
+                        syn_str = alloc.dupe(u8, tr) catch unreachable;
+                    }
+                    JS_FreeCString(ctx, sp);
+                }
+            }
+            JS_FreeValue(ctx, sv);
+        }
+        JS_FreeValue(ctx, reg);
+
+        const unit_ctor = JS_GetPropertyStr(ctx, g, "CSSUnitValue");
+        defer JS_FreeValue(ctx, unit_ctor);
+        if (!std.mem.eql(u8, syn_str, "*") && v_str.len > 0 && JS_IsFunction(ctx, unit_ctor)) {
+            if (parsed := cmSplitNumberUnit(v_str)) {
+                let uargs: [2]JSValue = [jsFloat(parsed.num), jsNewString(ctx, parsed.unit)];
+                const r = JS_CallConstructor(ctx, unit_ctor, 2, unsafe { @ptrCast(&uargs[0]) });
+                JS_FreeValue(ctx, uargs[1]);
+                return r;
+            }
+        }
+        const unp_ctor = JS_GetPropertyStr(ctx, g, "CSSUnparsedValue");
+        defer JS_FreeValue(ctx, unp_ctor);
+        if (JS_IsFunction(ctx, unp_ctor)) {
+            const arr = JS_NewArray(ctx);
+            if (v_str.len > 0) * = JS_SetPropertyUint32(ctx, arr, 0, jsNewString(ctx, v_str));
+            let uargs: [1]JSValue = [arr];
+            const r = JS_CallConstructor(ctx, unp_ctor, 1, unsafe { @ptrCast(&uargs[0]) });
+            JS_FreeValue(ctx, arr);
+            return r;
+        }
+    }
+
+    const fb = JS_NewObject(ctx);
+    let fdata: [1]JSValue = [jsNewString(ctx, v_str)];
+    const ts_fn = JS_NewCFunctionData2(ctx, qjs_csm_fallback_to_string, "toString", 0, 0, 1, unsafe { @ptrCast(&fdata[0]) });
+    JS_FreeValue(ctx, fdata[0]);
+    * = JS_SetPropertyStr(ctx, fb, "toString", ts_fn);
+    return fb;
+}
+
+@c fn qjs_csm_has(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = magic;
+    const el = unsafe { func_data[0] };
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const gcs = JS_GetPropertyStr(ctx, g, "getComputedStyle");
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return jsBool(false);
+    let gargs: [1]JSValue = [el];
+    const cs = JS_Call(ctx, gcs, g, 1, unsafe { @ptrCast(&gargs[0]) });
+    if (jsIsException(cs)) {
+        cmClearException(ctx);
+        return jsBool(false);
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (!cmIsObject(cs)) return jsBool(false);
+    const gpv = JS_GetPropertyStr(ctx, cs, "getPropertyValue");
+    defer JS_FreeValue(ctx, gpv);
+    if (!JS_IsFunction(ctx, gpv)) return jsBool(false);
+    let pargs: [1]JSValue = [if (argc >= 1) unsafe { argv[0] } else jsUndefined()];
+    const pv = JS_Call(ctx, gpv, cs, 1, unsafe { @ptrCast(&pargs[0]) });
+    if (jsIsException(pv)) {
+        cmClearException(ctx);
+        return jsBool(false);
+    }
+    const ok = JS_ToBool(ctx, pv) != 0;
+    JS_FreeValue(ctx, pv);
+    return jsBool(ok);
+}
+
+@c fn qjs_el_computed_style_map(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const obj = JS_NewObject(ctx);
+    let fdata: [1]JSValue = [this_val];
+    const get_fn = JS_NewCFunctionData2(ctx, qjs_csm_get, "get", 1, 0, 1, unsafe { @ptrCast(&fdata[0]) });
+    const has_fn = JS_NewCFunctionData2(ctx, qjs_csm_has, "has", 1, 0, 1, unsafe { @ptrCast(&fdata[0]) });
+    * = JS_SetPropertyStr(ctx, obj, "get", get_fn);
+    * = JS_SetPropertyStr(ctx, obj, "has", has_fn);
+    return obj;
+}
+
+@c fn qjs_install_cssom_typed_tail(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+
+    const cur_csv = JS_GetPropertyStr(ctx, g, "CSSStyleValue");
+    const need_csv = !JS_IsFunction(ctx, cur_csv);
+    JS_FreeValue(ctx, cur_csv);
+    if (need_csv) {
+        const csv_proto = JS_NewObject(ctx);
+        defineMethod(ctx, csv_proto, "toString", qjs_css_style_value_to_string, 0);
+        const csv_ctor = unsafe { JS_NewCFunction2(ctx, qjs_css_style_value_ctor, "CSSStyleValue", 0, JS_CFUNC_constructor, 0) };
+        * = JS_SetConstructor(ctx, csv_ctor, csv_proto);
+
+        const cuv_proto = JS_NewObject(ctx);
+        * = JS_SetPrototype(ctx, cuv_proto, csv_proto);
+        defineMethod(ctx, cuv_proto, "toString", qjs_css_unit_value_to_string, 0);
+        const cuv_ctor = unsafe { JS_NewCFunction2(ctx, qjs_css_unit_value_ctor, "CSSUnitValue", 2, JS_CFUNC_constructor, 0) };
+        * = JS_SetConstructor(ctx, cuv_ctor, cuv_proto);
+
+        const arr_ctor = JS_GetPropertyStr(ctx, g, "Array");
+        const arr_proto = JS_GetPropertyStr(ctx, arr_ctor, "prototype");
+        const cuvp_proto = JS_NewObject(ctx);
+        if (cmIsObject(arr_proto)) * = JS_SetPrototype(ctx, cuvp_proto, arr_proto);
+        JS_FreeValue(ctx, arr_proto);
+        JS_FreeValue(ctx, arr_ctor);
+        defineMethod(ctx, cuvp_proto, "toString", qjs_css_unparsed_value_to_string, 0);
+        const cuvp_ctor = unsafe { JS_NewCFunction2(ctx, qjs_css_unparsed_value_ctor, "CSSUnparsedValue", 1, JS_CFUNC_constructor, 0) };
+        * = JS_SetConstructor(ctx, cuvp_ctor, cuvp_proto);
+
+        unsafe { * = JS_DefinePropertyValueStr(ctx, g, "CSSStyleValue", JS_DupValue(ctx, csv_ctor), JS_PROP_C_W_E); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, g, "CSSUnitValue", JS_DupValue(ctx, cuv_ctor), JS_PROP_C_W_E); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, g, "CSSUnparsedValue", JS_DupValue(ctx, cuvp_ctor), JS_PROP_C_W_E); }
+        const win = JS_GetPropertyStr(ctx, g, "window");
+        if (cmIsObject(win)) {
+            unsafe { * = JS_DefinePropertyValueStr(ctx, win, "CSSStyleValue", JS_DupValue(ctx, csv_ctor), JS_PROP_C_W_E); }
+            unsafe { * = JS_DefinePropertyValueStr(ctx, win, "CSSUnitValue", JS_DupValue(ctx, cuv_ctor), JS_PROP_C_W_E); }
+            unsafe { * = JS_DefinePropertyValueStr(ctx, win, "CSSUnparsedValue", JS_DupValue(ctx, cuvp_ctor), JS_PROP_C_W_E); }
+        }
+        JS_FreeValue(ctx, win);
+        JS_FreeValue(ctx, csv_ctor);
+        JS_FreeValue(ctx, csv_proto);
+        JS_FreeValue(ctx, cuv_ctor);
+        JS_FreeValue(ctx, cuv_proto);
+        JS_FreeValue(ctx, cuvp_ctor);
+        JS_FreeValue(ctx, cuvp_proto);
+    }
+
+    const el_ctor = JS_GetPropertyStr(ctx, g, "Element");
+    defer JS_FreeValue(ctx, el_ctor);
+    const el_proto = JS_GetPropertyStr(ctx, el_ctor, "prototype");
+    defer JS_FreeValue(ctx, el_proto);
+    if (cmIsObject(el_proto)) {
+        defineMethod(ctx, el_proto, "computedStyleMap", qjs_el_computed_style_map, 0);
+    }
+    return jsUndefined();
 }

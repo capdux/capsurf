@@ -4299,3 +4299,5 @@
   - `window_page_ops_impl.cp` 一次通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,183,193` B（累计瘦身 3,100,823 B，减幅达 72.38%）。
 - **Phase 1356A — `index.js` 收尾安装与 `eval`/`fetch`/`__ks_import` 下沉 CP 底座**:
   - `window_page_ops_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,179,183` B（累计瘦身 3,104,833 B，减幅达 72.48%）。
+- **Phase 1356B — `CSSStyleValue`/`CSSUnitValue`/`CSSUnparsedValue` 与 `computedStyleMap` 下沉 CP 底座**:
+  - `cssom_computed_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,175,829` B（累计瘦身 3,108,187 B，减幅达 72.55%）。
