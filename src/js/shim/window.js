@@ -1090,64 +1090,7 @@ function installWindow(global) {
   function evaluateMediaQuery(query) { return typeof matchMedia === "function" ? matchMedia(query).matches : true; }
 
   // AudioContext sunk to src/js/impl/geo_audio_impl.cp
-  // 9. User Interaction Prompts (delegates to native CDP dialog hook when present)
-  function isHeadlessNonBlockingDialog() {
-    return (
-      typeof globalThis !== "undefined" &&
-      ((typeof globalThis.testing === "object" &&
-        globalThis.testing !== null &&
-        typeof globalThis.testing.assertOk === "function") ||
-        globalThis.__capsurf_dialog_disabled === true)
-    );
-  }
-  const alertFn = markNative(function (msg) {
-    if (!isHeadlessNonBlockingDialog() && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_dialog_open === "function") {
-      globalThis.__capsurf_dialog_open("alert", msg === undefined ? "" : String(msg), "");
-    }
-    return undefined;
-  }, "alert");
-  const confirmFn = markNative(function (msg) {
-    if (!isHeadlessNonBlockingDialog() && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_dialog_open === "function") {
-      return Boolean(globalThis.__capsurf_dialog_open("confirm", msg === undefined ? "" : String(msg), ""));
-    }
-    return false;
-  }, "confirm");
-  const promptFn = markNative(function (msg, defaultText) {
-    if (!isHeadlessNonBlockingDialog() && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_dialog_open === "function") {
-      return globalThis.__capsurf_dialog_open(
-        "prompt",
-        msg === undefined ? "" : String(msg),
-        defaultText === undefined ? "" : String(defaultText)
-      );
-    }
-    return null;
-  }, "prompt");
-  const stopFn = markNative(function () {
-    global.__capsurf_pending_navigation = "";
-    global.__capsurf_window_stopped = true;
-    if (typeof globalThis !== "undefined") {
-      globalThis.__capsurf_pending_navigation = "";
-      globalThis.__capsurf_window_stopped = true;
-    }
-  }, "stop");
-
-  global.alert = alertFn;
-  global.confirm = confirmFn;
-  global.prompt = promptFn;
-  global.stop = stopFn;
-
-  if (typeof window !== "undefined") {
-    window.alert = alertFn;
-    window.confirm = confirmFn;
-    window.prompt = promptFn;
-    window.stop = stopFn;
-  }
-  if (typeof globalThis !== "undefined") {
-    globalThis.alert = alertFn;
-    globalThis.confirm = confirmFn;
-    globalThis.prompt = promptFn;
-    globalThis.stop = stopFn;
-  }
+  // 9. User Interaction Prompts -> native CP (web_apis_misc_impl.cp)
 
   // 10. CSSOM getComputedStyle & CSSStyleDeclaration (uses global.CSSStyleDeclaration from cssom.js)
 
@@ -11788,30 +11731,7 @@ if (typeof globalThis !== "undefined") globalThis.DOMQuad = DOMQuad;
     globalThis.getComputedStyle = getComputedStyle;
   }
 
-  // 12. CDP Runtime.addBinding & Runtime.bindingCalled queue
-  global.__capsurf_binding_queue = [];
-  global.__capsurf_call_binding = function (name, payload) {
-    global.__capsurf_binding_queue.push({
-      name: String(name),
-      payload: String(payload),
-    });
-  };
-  global.__capsurf_drain_bindings = function () {
-    const q = global.__capsurf_binding_queue || [];
-    global.__capsurf_binding_queue = [];
-    if (!q.length) return "[]";
-    const parts = [];
-    for (let i = 0; i < q.length; i++) {
-      const item = q[i];
-      parts.push(JSON.stringify({ name: item.name, payload: item.payload }));
-    }
-    return "[" + parts.join(",") + "]";
-  };
-  if (typeof globalThis !== "undefined") {
-    globalThis.__capsurf_binding_queue = global.__capsurf_binding_queue;
-    globalThis.__capsurf_call_binding = global.__capsurf_call_binding;
-    globalThis.__capsurf_drain_bindings = global.__capsurf_drain_bindings;
-  }
+  // 12. CDP Runtime.addBinding -> native CP (web_apis_misc_impl.cp)
 
   // 13. HTML5 Lifecycle Events Dispatcher (DOMContentLoaded on document, load on window)
   let deferredLifecyclePending = false;

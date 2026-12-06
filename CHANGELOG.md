@@ -6570,3 +6570,6 @@
 - **Phase 1353B (`element_ext_impl.cp` `Element.prototype` Full Extensions Native CP Sink)**:
   - `src/js/impl/element_ext_impl.cp` (新增/接入): 原生实现 `installElementExtensions` 全部属性、方法、选择器、ARIA 与几何逻辑。
   - `src/js/dom_binding.cp`, `src/js/shim/element/element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简 `element.js` 为 3 行桥接；`runtime.js` 降至 `1,376,404` B（-77,220 B）。
+- **Phase 1354A (`web_apis_misc_impl.cp` Prompts & CDP Binding Queue Native CP Sink)**:
+  - `src/js/impl/web_apis_misc_impl.cp` (修改): 新增 `alert`/`confirm`/`prompt`/`stop` 与 `__capsurf_call_binding`/`__capsurf_drain_bindings`。
+  - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `window.js` 第 9、12 节；`runtime.js` 降至 `1,373,238` B（-3,166 B）。

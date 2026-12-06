@@ -33,6 +33,7 @@ import {
     JS_CallConstructor,
     JS_ToCStringLen2,
     JS_ToFloat64,
+    JS_ToInt32,
     JS_FreeCString,
     JS_FreeValue,
     JS_FreeValueRT,
@@ -912,6 +913,163 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     }
     JS_FreeValue(ctx, cb_ctor);
     JS_FreeValue(ctx, cb_proto);
+
+    // 10. User Interaction Prompts (alert, confirm, prompt, stop)
+    const alert_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_alert, "alert", 1, JS_CFUNC_generic, 0) };
+    wmInstallGlobalAlias(ctx, global_obj, "alert", alert_fn);
+    JS_FreeValue(ctx, alert_fn);
+    const confirm_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_confirm, "confirm", 1, JS_CFUNC_generic, 0) };
+    wmInstallGlobalAlias(ctx, global_obj, "confirm", confirm_fn);
+    JS_FreeValue(ctx, confirm_fn);
+    const prompt_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_prompt, "prompt", 2, JS_CFUNC_generic, 0) };
+    wmInstallGlobalAlias(ctx, global_obj, "prompt", prompt_fn);
+    JS_FreeValue(ctx, prompt_fn);
+    const stop_fn = unsafe { JS_NewCFunction2(ctx, qjs_window_stop, "stop", 0, JS_CFUNC_generic, 0) };
+    wmInstallGlobalAlias(ctx, global_obj, "stop", stop_fn);
+    JS_FreeValue(ctx, stop_fn);
+
+    // 11. CDP Runtime.addBinding & Runtime.bindingCalled queue
+    const bq = JS_NewArray(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, global_obj, "__capsurf_binding_queue", bq) };
+    webidlDefineMethod(ctx, global_obj, "__capsurf_call_binding", qjs_call_binding, 2);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_drain_bindings", qjs_drain_bindings, 0);
+}
+
+fn wmIsHeadlessNonBlockingDialog(ctx: *JSContext, g: JSValue): bool {
+    const dis = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_dialog_disabled") };
+    const is_dis = dis.tag == 1 && jsToBool(ctx, dis);
+    JS_FreeValue(ctx, dis);
+    if (is_dis) return true;
+    const testing_v = unsafe { JS_GetPropertyStr(ctx, g, "testing") };
+    defer JS_FreeValue(ctx, testing_v);
+    if (testing_v.tag == JS_TAG_OBJECT && !jsIsNull(testing_v)) {
+        const aok = unsafe { JS_GetPropertyStr(ctx, testing_v, "assertOk") };
+        const has_aok = JS_IsFunction(ctx, aok);
+        JS_FreeValue(ctx, aok);
+        if (has_aok) return true;
+    }
+    return false;
+}
+
+fn wmCallDialogOpen(ctx: *JSContext, kind: [*:0]const u8, msg_val: JSValue, def_val: JSValue, has_def: bool): (JSValue)? {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    if (wmIsHeadlessNonBlockingDialog(ctx, g)) return null;
+    const open_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_dialog_open") };
+    defer JS_FreeValue(ctx, open_fn);
+    if (!JS_IsFunction(ctx, open_fn)) return null;
+    const alloc = std.heap.c_allocator;
+    const msg_s = if (jsIsUndefined(msg_val)) alloc.dupe(u8, "") catch unreachable else csToSlice(ctx, alloc, msg_val);
+    defer alloc.free(msg_s);
+    const def_s = if (!has_def || jsIsUndefined(def_val)) alloc.dupe(u8, "") catch unreachable else csToSlice(ctx, alloc, def_val);
+    defer alloc.free(def_s);
+    let args: [3]JSValue = [jsNewString(ctx, std.mem.span(kind)), jsNewString(ctx, msg_s), jsNewString(ctx, def_s)];
+    const r = unsafe { JS_Call(ctx, open_fn, g, 3, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, args[1]);
+    JS_FreeValue(ctx, args[2]);
+    return r;
+}
+
+@c fn qjs_window_alert(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const msg_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (r := wmCallDialogOpen(ctx, "alert", msg_v, jsUndefined(), false)) {
+        if (jsIsException(r)) return r;
+        JS_FreeValue(ctx, r);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_window_confirm(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const msg_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (r := wmCallDialogOpen(ctx, "confirm", msg_v, jsUndefined(), false)) {
+        if (jsIsException(r)) return r;
+        const b = jsToBool(ctx, r);
+        JS_FreeValue(ctx, r);
+        return jsBool(b);
+    }
+    return jsBool(false);
+}
+
+@c fn qjs_window_prompt(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const msg_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const def_v = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    if (r := wmCallDialogOpen(ctx, "prompt", msg_v, def_v, argc >= 2)) {
+        return r;
+    }
+    return jsNull();
+}
+
+@c fn qjs_window_stop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    * = unsafe { JS_SetPropertyStr(ctx, g, "__capsurf_pending_navigation", jsNewString(ctx, "")) };
+    * = unsafe { JS_SetPropertyStr(ctx, g, "__capsurf_window_stopped", jsBool(true)) };
+    return jsUndefined();
+}
+
+@c fn qjs_call_binding(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let q = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_binding_queue") };
+    if (!JS_IsArray(q)) {
+        JS_FreeValue(ctx, q);
+        q = JS_NewArray(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, g, "__capsurf_binding_queue", JS_DupValue(ctx, q)) };
+    }
+    defer JS_FreeValue(ctx, q);
+    const alloc = std.heap.c_allocator;
+    const n_s = if (argc >= 1) csToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
+    defer alloc.free(n_s);
+    const p_s = if (argc >= 2) csToSlice(ctx, alloc, unsafe { argv[1] }) else alloc.dupe(u8, "undefined") catch unreachable;
+    defer alloc.free(p_s);
+    const item = JS_NewObject(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, item, "name", jsNewString(ctx, n_s)) };
+    * = unsafe { JS_SetPropertyStr(ctx, item, "payload", jsNewString(ctx, p_s)) };
+    const push_fn = unsafe { JS_GetPropertyStr(ctx, q, "push") };
+    if (JS_IsFunction(ctx, push_fn)) {
+        let pargs: [1]JSValue = [item];
+        const r = unsafe { JS_Call(ctx, push_fn, q, 1, @ptrCast(&pargs[0])) };
+        JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, push_fn);
+    JS_FreeValue(ctx, item);
+    return jsUndefined();
+}
+
+@c fn qjs_drain_bindings(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const q = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_binding_queue") };
+    defer JS_FreeValue(ctx, q);
+    * = unsafe { JS_SetPropertyStr(ctx, g, "__capsurf_binding_queue", JS_NewArray(ctx)) };
+    if (!JS_IsArray(q)) return jsNewString(ctx, "[]");
+    const len_v = unsafe { JS_GetPropertyStr(ctx, q, "length") };
+    let qlen: i32 = 0;
+    * = JS_ToInt32(ctx, &qlen, len_v);
+    JS_FreeValue(ctx, len_v);
+    if (qlen <= 0) return jsNewString(ctx, "[]");
+    const json_obj = unsafe { JS_GetPropertyStr(ctx, g, "JSON") };
+    defer JS_FreeValue(ctx, json_obj);
+    const str_fn = unsafe { JS_GetPropertyStr(ctx, json_obj, "stringify") };
+    defer JS_FreeValue(ctx, str_fn);
+    if (JS_IsFunction(ctx, str_fn)) {
+        let jargs: [1]JSValue = [q];
+        const r = unsafe { JS_Call(ctx, str_fn, json_obj, 1, @ptrCast(&jargs[0])) };
+        if (!jsIsException(r)) return r;
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    return jsNewString(ctx, "[]");
 }
 
 @c fn qjs_clipboard_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
