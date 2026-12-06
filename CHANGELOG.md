@@ -6612,3 +6612,6 @@
 - **Phase 1360B (`window_page_ops_impl.cp` `validation.js`/`selector.js` Native CP Sink)**:
   - `src/js/impl/window_page_ops_impl.cp` (修改): 新增 XML 名称校验与 `DocumentFragment.prototype.getElementById`。
   - `src/js/shim/util/validation.js`, `src/js/shim/selector.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 精简为薄桥接；`runtime.js` 降至 `1,151,134` B（-1,233 B）。
+- **Phase 1361A (`node_core_impl.cp` `Document.prototype` Node Methods Native CP Sink)**:
+  - `src/js/impl/node_core_impl.cp` (修改): 新增 `Document.prototype.textContent`/`createTextNode`/`createComment`/`createDocumentFragment`/`importNode`。
+  - `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `node-base.js` 74 行；`runtime.js` 降至 `1,147,563` B（-3,571 B）。

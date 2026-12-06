@@ -4317,3 +4317,5 @@
   - `window_page_ops_impl.cp` 扩展后一次通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,152,367` B（累计瘦身 3,131,649 B，减幅达 73.10%）。
 - **Phase 1360B — `util/validation.js` 与 `DocumentFragment.getElementById` 下沉 CP 底座**:
   - `window_page_ops_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,151,134` B（累计瘦身 3,132,882 B，减幅达 73.13%）。
+- **Phase 1361A — `Document.prototype` 节点工厂与 `importNode` 下沉 CP 底座**:
+  - `node_core_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,147,563` B（累计瘦身 3,136,453 B，减幅达 73.21%）。

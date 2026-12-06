@@ -35,6 +35,7 @@ import {
     JS_NewAtom,
     JS_FreeAtom,
     JS_NewCFunction2,
+    JS_NewCFunctionData2,
     JS_CFUNC_constructor,
     JS_CFUNC_generic,
     JS_Call,
@@ -3375,6 +3376,7 @@ pub fn registerNodeCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineMethod(ctx, global_obj, "__capsurf_suppressChildListMutations", qjs_suppress_child_list_mutations, 2);
     webidlDefineMethod(ctx, global_obj, "__capsurf_patchNodeCore", qjs_patch_node_core, 4);
     webidlDefineMethod(ctx, global_obj, "__capsurf_computeDocumentBaseURI", qjs_compute_doc_base_uri, 1);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_install_doc_node_methods", qjs_nc_install_doc_node_methods, 0);
     const node_ctor = JS_GetPropertyStr(ctx, global_obj, "Node");
     const node_proto = JS_GetPropertyStr(ctx, node_ctor, "prototype");
     if (node_proto.tag == JS_TAG_OBJECT) {
@@ -3549,4 +3551,249 @@ fn ncFindFirstBaseHrefEl(ctx: *JSContext, node: JSValue): JSValue {
     defer JS_FreeValue(ctx, doc);
     let args: [1]JSValue = [doc];
     return qjs_compute_doc_base_uri(ctx, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
+}
+
+// ============================================================================
+// Document.prototype textContent / createTextNode / createComment / createDocumentFragment / importNode
+// ============================================================================
+
+@c fn qjs_nc_doc_text_content_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx; * = this_val; * = argc; * = argv;
+    return jsNull();
+}
+
+@c fn qjs_nc_doc_text_content_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx; * = this_val; * = argc; * = argv;
+    return jsUndefined();
+}
+
+@c fn qjs_nc_doc_create_text_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createTextNode' on 'Document': 1 argument required, but only 0 present.");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = JS_GetPropertyStr(ctx, g, "Text");
+    defer JS_FreeValue(ctx, ctor);
+    let len: usize = 0;
+    const p = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    const s_val = if (p != null) jsNewString(ctx, unsafe { p.?[0..len] }) else jsNewString(ctx, "");
+    if (p != null) JS_FreeCString(ctx, p);
+    let args: [1]JSValue = [s_val];
+    const r = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, s_val);
+    return r;
+}
+
+@c fn qjs_nc_doc_create_comment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createComment' on 'Document': 1 argument required, but only 0 present.");
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = JS_GetPropertyStr(ctx, g, "Comment");
+    defer JS_FreeValue(ctx, ctor);
+    let len: usize = 0;
+    const p = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    const s_val = if (p != null) jsNewString(ctx, unsafe { p.?[0..len] }) else jsNewString(ctx, "");
+    if (p != null) JS_FreeCString(ctx, p);
+    let args: [1]JSValue = [s_val];
+    const r = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, s_val);
+    return r;
+}
+
+@c fn qjs_nc_doc_create_fragment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = JS_GetPropertyStr(ctx, g, "DocumentFragment");
+    defer JS_FreeValue(ctx, ctor);
+    let dummy: [1]JSValue = [jsUndefined()];
+    return unsafe { JS_CallConstructor(ctx, ctor, 0, @ptrCast(&dummy[0])) };
+}
+
+fn ncSetOwnerDocRec(ctx: *JSContext, g: JSValue, n: JSValue, target_doc: JSValue) {
+    if (n.tag != JS_TAG_OBJECT || jsIsNull(n)) return;
+    const obj_ctor = JS_GetPropertyStr(ctx, g, "Object");
+    const dp = JS_GetPropertyStr(ctx, obj_ctor, "defineProperty");
+    if (JS_IsFunction(ctx, dp)) {
+        const desc = JS_NewObject(ctx);
+        * = JS_SetPropertyStr(ctx, desc, "value", JS_DupValue(ctx, target_doc));
+        * = JS_SetPropertyStr(ctx, desc, "writable", jsBool(true));
+        * = JS_SetPropertyStr(ctx, desc, "configurable", jsBool(true));
+        let dargs: [3]JSValue = [n, jsNewString(ctx, "ownerDocument"), desc];
+        const dr = unsafe { JS_Call(ctx, dp, obj_ctor, 3, @ptrCast(&dargs[0])) };
+        JS_FreeValue(ctx, dargs[1]);
+        if (jsIsException(dr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, dr);
+        JS_FreeValue(ctx, desc);
+    }
+    JS_FreeValue(ctx, dp);
+    JS_FreeValue(ctx, obj_ctor);
+
+    let kids = JS_GetPropertyStr(ctx, n, "_children");
+    if (jsIsUndefined(kids) || jsIsNull(kids)) {
+        JS_FreeValue(ctx, kids);
+        kids = JS_GetPropertyStr(ctx, n, "childNodes");
+    }
+    defer JS_FreeValue(ctx, kids);
+    if (kids.tag == JS_TAG_OBJECT && !jsIsNull(kids)) {
+        const lv = JS_GetPropertyStr(ctx, kids, "length");
+        let klen: i32 = 0;
+        * = JS_ToInt32(ctx, &klen, lv);
+        JS_FreeValue(ctx, lv);
+        let i: u32 = 0;
+        while (i < @as(u32, @intCast(if (klen > 0) klen else 0))) : (i += 1) {
+            const c = JS_GetPropertyUint32(ctx, kids, i);
+            ncSetOwnerDocRec(ctx, g, c, target_doc);
+            JS_FreeValue(ctx, c);
+        }
+    }
+}
+
+@c fn qjs_nc_doc_import_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig_import = unsafe { func_data[0] };
+    if (argc < 1 || unsafe { argv[0].tag != JS_TAG_OBJECT } || jsIsNull(unsafe { argv[0] })) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'importNode' on 'Document': parameter 1 is not of type 'Node'.");
+    }
+    const node = unsafe { argv[0] };
+    const deep = if (argc >= 2) jsToBool(ctx, unsafe { argv[1] }) else false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+
+    const sr_ctor = JS_GetPropertyStr(ctx, g, "ShadowRoot");
+    if (JS_IsFunction(ctx, sr_ctor)) {
+        const sr_proto = JS_GetPropertyStr(ctx, sr_ctor, "prototype");
+        const is_p = callMethod1(ctx, sr_proto, "isPrototypeOf", node);
+        const is_sr = jsToBool(ctx, is_p);
+        JS_FreeValue(ctx, is_p);
+        JS_FreeValue(ctx, sr_proto);
+        if (is_sr) {
+            JS_FreeValue(ctx, sr_ctor);
+            return webidlThrowDOMException(ctx, "Failed to execute 'importNode' on 'Document': ShadowRoot nodes are not importable.", "NotSupportedError");
+        }
+    }
+    JS_FreeValue(ctx, sr_ctor);
+
+    let is_parsed = false;
+    const ipn_fn = JS_GetPropertyStr(ctx, g, "isParsedNode");
+    if (JS_IsFunction(ctx, ipn_fn)) {
+        let iargs: [1]JSValue = [node];
+        const ir = unsafe { JS_Call(ctx, ipn_fn, g, 1, @ptrCast(&iargs[0])) };
+        if (!jsIsException(ir)) is_parsed = jsToBool(ctx, ir) else JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, ir);
+    }
+    JS_FreeValue(ctx, ipn_fn);
+
+    let is_tmpl = false;
+    const od = JS_GetPropertyStr(ctx, node, "ownerDocument");
+    if (od.tag == JS_TAG_OBJECT && !jsIsNull(od)) {
+        const td = JS_GetPropertyStr(ctx, od, "_isTemplateDoc");
+        is_tmpl = jsToBool(ctx, td);
+        JS_FreeValue(ctx, td);
+    }
+    JS_FreeValue(ctx, od);
+
+    if (!is_parsed && !is_tmpl && JS_IsFunction(ctx, orig_import)) {
+        let nargs: [2]JSValue = [node, jsBool(deep)];
+        const nc = unsafe { JS_Call(ctx, orig_import, this_val, 2, @ptrCast(&nargs[0])) };
+        if (!jsIsException(nc) && nc.tag == JS_TAG_OBJECT && !jsIsNull(nc)) {
+            ncSetOwnerDocRec(ctx, g, nc, this_val);
+            return nc;
+        }
+        if (jsIsException(nc)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, nc);
+    }
+
+    const cn_fn = JS_GetPropertyStr(ctx, node, "cloneNode");
+    defer JS_FreeValue(ctx, cn_fn);
+    if (!JS_IsFunction(ctx, cn_fn)) return jsNull();
+    let cargs: [1]JSValue = [jsBool(deep)];
+    const cloned = unsafe { JS_Call(ctx, cn_fn, node, 1, @ptrCast(&cargs[0])) };
+    if (jsIsException(cloned)) return cloned;
+    ncSetOwnerDocRec(ctx, g, cloned, this_val);
+
+    const it_doc = JS_GetPropertyStr(ctx, this_val, "_isInertTemplateDocument");
+    const is_inert = jsToBool(ctx, it_doc);
+    JS_FreeValue(ctx, it_doc);
+    if (!is_inert) {
+        const ce = JS_GetPropertyStr(ctx, g, "customElements");
+        if (ce.tag == JS_TAG_OBJECT && !jsIsNull(ce)) {
+            const up = JS_GetPropertyStr(ctx, ce, "upgrade");
+            if (JS_IsFunction(ctx, up)) {
+                let uargs: [1]JSValue = [cloned];
+                const ur = unsafe { JS_Call(ctx, up, ce, 1, @ptrCast(&uargs[0])) };
+                if (jsIsException(ur)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, ur);
+            }
+            JS_FreeValue(ctx, up);
+        }
+        JS_FreeValue(ctx, ce);
+    }
+    return cloned;
+}
+
+@c fn qjs_nc_install_doc_node_methods(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const doc_ctor = JS_GetPropertyStr(ctx, g, "Document");
+    defer JS_FreeValue(ctx, doc_ctor);
+    const doc_proto = JS_GetPropertyStr(ctx, doc_ctor, "prototype");
+    defer JS_FreeValue(ctx, doc_proto);
+    if (doc_proto.tag != JS_TAG_OBJECT || jsIsNull(doc_proto)) return jsUndefined();
+
+    const obj_ctor = JS_GetPropertyStr(ctx, g, "Object");
+    const gopd = JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyDescriptor");
+    let has_tc = false;
+    if (JS_IsFunction(ctx, gopd)) {
+        let args: [2]JSValue = [doc_proto, jsNewString(ctx, "textContent")];
+        const d = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, args[1]);
+        if (!jsIsException(d) && !jsIsUndefined(d) && !jsIsNull(d)) has_tc = true;
+        if (jsIsException(d)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, d);
+    }
+    JS_FreeValue(ctx, gopd);
+    JS_FreeValue(ctx, obj_ctor);
+    if (!has_tc) {
+        defineGetterSetter(ctx, doc_proto, "textContent", qjs_nc_doc_text_content_get, qjs_nc_doc_text_content_set, JS_PROP_CONFIGURABLE);
+    }
+
+    const ctn = JS_GetPropertyStr(ctx, doc_proto, "createTextNode");
+    if (!JS_IsFunction(ctx, ctn)) webidlDefineMethod(ctx, doc_proto, "createTextNode", qjs_nc_doc_create_text_node, 1);
+    JS_FreeValue(ctx, ctn);
+
+    const cc = JS_GetPropertyStr(ctx, doc_proto, "createComment");
+    if (!JS_IsFunction(ctx, cc)) webidlDefineMethod(ctx, doc_proto, "createComment", qjs_nc_doc_create_comment, 1);
+    JS_FreeValue(ctx, cc);
+
+    const cdf = JS_GetPropertyStr(ctx, doc_proto, "createDocumentFragment");
+    if (!JS_IsFunction(ctx, cdf)) webidlDefineMethod(ctx, doc_proto, "createDocumentFragment", qjs_nc_doc_create_fragment, 0);
+    JS_FreeValue(ctx, cdf);
+
+    const orig_imp = JS_GetPropertyStr(ctx, doc_proto, "importNode");
+    let fd: [1]JSValue = [orig_imp];
+    const imp_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_nc_doc_import_node, "importNode", 2, 0, 1, @ptrCast(&fd[0])) };
+    * = JS_SetPropertyStr(ctx, doc_proto, "importNode", JS_DupValue(ctx, imp_fn));
+    JS_FreeValue(ctx, orig_imp);
+
+    const doc_inst = JS_GetPropertyStr(ctx, g, "document");
+    if (doc_inst.tag == JS_TAG_OBJECT && !jsIsNull(doc_inst)) {
+        const obj_c2 = JS_GetPropertyStr(ctx, g, "Object");
+        const hop = JS_GetPropertyStr(ctx, obj_c2, "prototype");
+        const hop_fn = JS_GetPropertyStr(ctx, hop, "hasOwnProperty");
+        if (JS_IsFunction(ctx, hop_fn)) {
+            let hargs: [1]JSValue = [jsNewString(ctx, "importNode")];
+            const hr = unsafe { JS_Call(ctx, hop_fn, doc_inst, 1, @ptrCast(&hargs[0])) };
+            JS_FreeValue(ctx, hargs[0]);
+            if (!jsIsException(hr) && jsToBool(ctx, hr)) {
+                * = JS_SetPropertyStr(ctx, doc_inst, "importNode", JS_DupValue(ctx, imp_fn));
+            } else if (jsIsException(hr)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, hr);
+        }
+        JS_FreeValue(ctx, hop_fn);
+        JS_FreeValue(ctx, hop);
+        JS_FreeValue(ctx, obj_c2);
+    }
+    JS_FreeValue(ctx, doc_inst);
+    JS_FreeValue(ctx, imp_fn);
+    return jsUndefined();
 }
