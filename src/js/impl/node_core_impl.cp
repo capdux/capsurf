@@ -3377,6 +3377,7 @@ pub fn registerNodeCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineMethod(ctx, global_obj, "__capsurf_patchNodeCore", qjs_patch_node_core, 4);
     webidlDefineMethod(ctx, global_obj, "__capsurf_computeDocumentBaseURI", qjs_compute_doc_base_uri, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_install_doc_node_methods", qjs_nc_install_doc_node_methods, 0);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_install_char_subclasses", qjs_nc_install_char_subclasses, 0);
     const node_ctor = JS_GetPropertyStr(ctx, global_obj, "Node");
     const node_proto = JS_GetPropertyStr(ctx, node_ctor, "prototype");
     if (node_proto.tag == JS_TAG_OBJECT) {
@@ -3795,5 +3796,158 @@ fn ncSetOwnerDocRec(ctx: *JSContext, g: JSValue, n: JSValue, target_doc: JSValue
     }
     JS_FreeValue(ctx, doc_inst);
     JS_FreeValue(ctx, imp_fn);
+    return jsUndefined();
+}
+
+// ============================================================================
+// Comment, CDATASection, ProcessingInstruction Subclasses
+// ============================================================================
+
+@c fn qjs_nc_comment_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = JS_GetPropertyStr(ctx, g, "Comment");
+    const proto = JS_GetPropertyStr(ctx, ctor, "prototype");
+    JS_FreeValue(ctx, ctor);
+    const obj = JS_NewObject(ctx);
+    if (proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, obj, proto);
+    JS_FreeValue(ctx, proto);
+    const node_ctor = JS_GetPropertyStr(ctx, g, "Node");
+    if (JS_IsFunction(ctx, node_ctor)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const r = unsafe { JS_Call(ctx, node_ctor, obj, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, node_ctor);
+    if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] })) {
+        let l: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &l, unsafe { argv[0] }, 0);
+        * = JS_SetPropertyStr(ctx, obj, "_data", if (p != null) jsNewString(ctx, unsafe { p.?[0..l] }) else jsNewString(ctx, ""));
+        if (p != null) JS_FreeCString(ctx, p);
+    } else {
+        * = JS_SetPropertyStr(ctx, obj, "_data", jsNewString(ctx, ""));
+    }
+    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(COMMENT_NODE));
+    * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#comment"));
+    return obj;
+}
+
+@c fn qjs_nc_comment_tag_name_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx; * = this_val; * = argc; * = argv;
+    return jsUndefined();
+}
+
+@c fn qjs_nc_cdata_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const text_ctor = JS_GetPropertyStr(ctx, g, "Text");
+    let targs: [1]JSValue = [if (argc >= 1) unsafe { argv[0] } else jsUndefined()];
+    const obj = unsafe { JS_CallConstructor(ctx, text_ctor, if (argc >= 1) 1 else 0, @ptrCast(&targs[0])) };
+    JS_FreeValue(ctx, text_ctor);
+    if (jsIsException(obj)) return obj;
+    const ctor = JS_GetPropertyStr(ctx, g, "CDATASection");
+    const proto = JS_GetPropertyStr(ctx, ctor, "prototype");
+    JS_FreeValue(ctx, ctor);
+    if (proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, obj, proto);
+    JS_FreeValue(ctx, proto);
+    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(4));
+    * = JS_SetPropertyStr(ctx, obj, "nodeName", jsNewString(ctx, "#cdata-section"));
+    return obj;
+}
+
+@c fn qjs_nc_pi_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = JS_GetPropertyStr(ctx, g, "ProcessingInstruction");
+    const proto = JS_GetPropertyStr(ctx, ctor, "prototype");
+    JS_FreeValue(ctx, ctor);
+    const obj = JS_NewObject(ctx);
+    if (proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, obj, proto);
+    JS_FreeValue(ctx, proto);
+    const cd_ctor = JS_GetPropertyStr(ctx, g, "CharacterData");
+    if (JS_IsFunction(ctx, cd_ctor)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const r = unsafe { JS_Call(ctx, cd_ctor, obj, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, cd_ctor);
+    if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] })) {
+        let l: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &l, unsafe { argv[1] }, 0);
+        * = JS_SetPropertyStr(ctx, obj, "_data", if (p != null) jsNewString(ctx, unsafe { p.?[0..l] }) else jsNewString(ctx, ""));
+        if (p != null) JS_FreeCString(ctx, p);
+    } else {
+        * = JS_SetPropertyStr(ctx, obj, "_data", jsNewString(ctx, ""));
+    }
+    if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] })) {
+        let l: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &l, unsafe { argv[0] }, 0);
+        * = JS_SetPropertyStr(ctx, obj, "_target", if (p != null) jsNewString(ctx, unsafe { p.?[0..l] }) else jsNewString(ctx, ""));
+        if (p != null) JS_FreeCString(ctx, p);
+    } else {
+        * = JS_SetPropertyStr(ctx, obj, "_target", jsNewString(ctx, ""));
+    }
+    * = JS_SetPropertyStr(ctx, obj, "nodeType", jsInt(7));
+    return obj;
+}
+
+@c fn qjs_nc_pi_target_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const tv = JS_GetPropertyStr(ctx, this_val, "_target");
+    if (jsIsUndefined(tv) || jsIsNull(tv) || !jsToBool(ctx, tv)) {
+        JS_FreeValue(ctx, tv);
+        return jsNewString(ctx, "");
+    }
+    return tv;
+}
+
+@c fn qjs_nc_install_char_subclasses(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const cd_ctor = JS_GetPropertyStr(ctx, g, "CharacterData");
+    const cd_proto = JS_GetPropertyStr(ctx, cd_ctor, "prototype");
+    JS_FreeValue(ctx, cd_ctor);
+    defer JS_FreeValue(ctx, cd_proto);
+    const text_ctor = JS_GetPropertyStr(ctx, g, "Text");
+    const text_proto = JS_GetPropertyStr(ctx, text_ctor, "prototype");
+    JS_FreeValue(ctx, text_ctor);
+    defer JS_FreeValue(ctx, text_proto);
+
+    // Comment
+    const cm_proto = JS_NewObject(ctx);
+    if (cd_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, cm_proto, cd_proto);
+    * = JS_DefinePropertyValueStr(ctx, cm_proto, "nodeType", jsInt(COMMENT_NODE), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    * = JS_DefinePropertyValueStr(ctx, cm_proto, "nodeName", jsNewString(ctx, "#comment"), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    defineGetterSetter(ctx, cm_proto, "tagName", qjs_nc_comment_tag_name_get, null, JS_PROP_CONFIGURABLE);
+    const cm_ctor = JS_NewCFunction2(ctx, qjs_nc_comment_ctor, "Comment", 1, JS_CFUNC_constructor, 0);
+    * = JS_SetConstructor(ctx, cm_ctor, cm_proto);
+    * = JS_DefinePropertyValueStr(ctx, g, "Comment", cm_ctor, JS_PROP_C_W_E);
+    JS_FreeValue(ctx, cm_proto);
+
+    // CDATASection
+    const cd_s_proto = JS_NewObject(ctx);
+    if (text_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, cd_s_proto, text_proto);
+    * = JS_DefinePropertyValueStr(ctx, cd_s_proto, "nodeType", jsInt(4), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    * = JS_DefinePropertyValueStr(ctx, cd_s_proto, "nodeName", jsNewString(ctx, "#cdata-section"), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    const cd_s_ctor = JS_NewCFunction2(ctx, qjs_nc_cdata_ctor, "CDATASection", 1, JS_CFUNC_constructor, 0);
+    * = JS_SetConstructor(ctx, cd_s_ctor, cd_s_proto);
+    * = JS_DefinePropertyValueStr(ctx, g, "CDATASection", cd_s_ctor, JS_PROP_C_W_E);
+    JS_FreeValue(ctx, cd_s_proto);
+
+    // ProcessingInstruction
+    const pi_proto = JS_NewObject(ctx);
+    if (cd_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, pi_proto, cd_proto);
+    * = JS_DefinePropertyValueStr(ctx, pi_proto, "nodeType", jsInt(7), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    defineGetterSetter(ctx, pi_proto, "nodeName", qjs_nc_pi_target_get, null, JS_PROP_CONFIGURABLE);
+    defineGetterSetter(ctx, pi_proto, "target", qjs_nc_pi_target_get, null, JS_PROP_CONFIGURABLE);
+    const pi_ctor = JS_NewCFunction2(ctx, qjs_nc_pi_ctor, "ProcessingInstruction", 2, JS_CFUNC_constructor, 0);
+    * = JS_SetConstructor(ctx, pi_ctor, pi_proto);
+    * = JS_DefinePropertyValueStr(ctx, g, "ProcessingInstruction", pi_ctor, JS_PROP_C_W_E);
+    JS_FreeValue(ctx, pi_proto);
+
     return jsUndefined();
 }

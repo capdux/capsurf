@@ -3406,49 +3406,7 @@
   }
   markNative(Text, "Text");
 
-  function Comment(data) {
-    Node.call(this);
-    this._data = String(data !== undefined ? data : "");
-    this.nodeType = COMMENT_NODE;
-    this.nodeName = "#comment";
-  }
-  Comment.prototype = Object.create(CharacterData.prototype);
-  Comment.prototype.constructor = Comment;
-  Object.defineProperty(Comment.prototype, "nodeType", { value: COMMENT_NODE, writable: true, configurable: true });
-  Object.defineProperty(Comment.prototype, "nodeName", { value: "#comment", writable: true, configurable: true });
-  Object.defineProperty(Comment.prototype, "tagName", { get: function () { return undefined; }, configurable: true });
-  markNative(Comment, "Comment");
-
-  function CDATASection(data) {
-    Text.call(this, data);
-    this.nodeType = CDATA_SECTION_NODE;
-    this.nodeName = "#cdata-section";
-  }
-  CDATASection.prototype = Object.create(Text.prototype);
-  CDATASection.prototype.constructor = CDATASection;
-  Object.defineProperty(CDATASection.prototype, "nodeType", { value: CDATA_SECTION_NODE, writable: true, configurable: true });
-  Object.defineProperty(CDATASection.prototype, "nodeName", { value: "#cdata-section", writable: true, configurable: true });
-  markNative(CDATASection, "CDATASection");
-
-  function ProcessingInstruction(target, data) {
-    CharacterData.call(this);
-    this._data = String(data !== undefined ? data : "");
-    this._target = String(target !== undefined ? target : "");
-    this.nodeType = PROCESSING_INSTRUCTION_NODE;
-  }
-  ProcessingInstruction.prototype = Object.create(CharacterData.prototype);
-  ProcessingInstruction.prototype.constructor = ProcessingInstruction;
-  Object.defineProperty(ProcessingInstruction.prototype, "nodeType", { value: PROCESSING_INSTRUCTION_NODE, writable: true, configurable: true });
-  Object.defineProperty(ProcessingInstruction.prototype, "nodeName", {
-    get: function () { return this._target || ""; },
-    configurable: true,
-  });
-  Object.defineProperty(ProcessingInstruction.prototype, "target", {
-    get: function () { return this._target || ""; },
-    configurable: true,
-  });
-  markNative(ProcessingInstruction, "ProcessingInstruction");
-
+  if (typeof global.__capsurf_install_char_subclasses === "function") global.__capsurf_install_char_subclasses();
   if (typeof global.__capsurf_register_fragment_shadow === "function") global.__capsurf_register_fragment_shadow();
   const installChildNodeMethods = global.__capsurf_installChildNodeMethods;
   if (typeof DocumentFragment !== "undefined" && DocumentFragment.prototype && typeof global.__capsurf_moveBeforeFn === "function") {
