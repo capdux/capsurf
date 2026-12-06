@@ -3214,7 +3214,7 @@ fn computeSelectedIndex(ctx: *JSContext, select_el: JSValue): i32 {
     * = argc; * = argv;
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    const fn_v = unsafe { JS_GetPropertyStr(ctx, g, "getSelectOptionsCollection") };
+    const fn_v = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getSelectOptionsCollection") };
     defer JS_FreeValue(ctx, fn_v);
     if (JS_IsFunction(ctx, fn_v)) {
         return fcCall1(ctx, fn_v, g, this_val);

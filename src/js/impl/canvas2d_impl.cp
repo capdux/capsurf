@@ -1643,6 +1643,36 @@ struct CanvasRenderingContext2DNative {
 }
 
 let g_empty_u8: [0]u8 = [];
+let g_empty_f64: [0]f64 = [];
+
+fn isCanvasRecordingEnabled(ctx: *JSContext): bool {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const cfg = unsafe { JS_GetPropertyStr(ctx, g, "__CAP_RENDER_CONFIG") };
+    defer JS_FreeValue(ctx, cfg);
+    if (jsIsUndefined(cfg) || jsIsNull(cfg)) return false;
+    const rec = unsafe { JS_GetPropertyStr(ctx, cfg, "canvasRecording") };
+    defer JS_FreeValue(ctx, rec);
+    return jsToBool(ctx, rec);
+}
+
+fn recordCanvasOp(ctx: *JSContext, c: *CanvasRenderingContext2DNative, op_name: []const u8, args: []const f64) {
+    if (!isCanvasRecordingEnabled(ctx)) return;
+    const len_v = unsafe { JS_GetPropertyStr(ctx, c.ops_val, "length") };
+    defer JS_FreeValue(ctx, len_v);
+    let len_i: i32 = 0;
+    * = JS_ToInt32(ctx, &len_i, len_v);
+    if (len_i < 0) len_i = 0;
+    const obj = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "op", jsNewString(ctx, op_name)); }
+    const a_arr = JS_NewArray(ctx);
+    let ai: u32 = 0;
+    while (@as(usize, ai) < args.len) : (ai += 1) {
+        * = JS_SetPropertyUint32(ctx, a_arr, ai, jsFloat(args[@as(usize, ai)]));
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "args", a_arr); }
+    * = JS_SetPropertyUint32(ctx, c.ops_val, @intCast(len_i), obj);
+}
 
 fn defaultCanvasState(ctx: *JSContext): CanvasState {
     return CanvasState{
@@ -2230,6 +2260,7 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
     const gfx_col = GfxColorRgba.rgba(col.r, col.g, col.b, a_byte);
     const rule = if (is_evenodd) GfxFillRule.EvenOdd else GfxFillRule.NonZero;
     fillPath(gfx_canvas, &path, rule, gfx_col) catch {};
+    recordCanvasOp(ctx, c, "fill", g_empty_f64[0..0]);
     return jsUndefined();
 }
 
@@ -2278,6 +2309,7 @@ fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool,
     const gfx_col = GfxColorRgba.rgba(col.r, col.g, col.b, a_byte);
     const style = GfxStrokeStyle.init(@max(1.0, c.state.line_width));
     strokePath(gfx_canvas, &path, style, gfx_col) catch {};
+    recordCanvasOp(ctx, c, "stroke", g_empty_f64[0..0]);
     return jsUndefined();
 }
 
@@ -2398,6 +2430,8 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
             pix[idx + 3] = 0;
         }
     }
+    const args: [4]f64 = [x, y, w, h];
+    recordCanvasOp(ctx, c, "clearRect", args[0..]);
     return jsUndefined();
 }
 
@@ -2441,6 +2475,8 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
                 pix[idx + 3] = @intFromFloat(@max(0.0, @min(255.0, @round(a * c.state.global_alpha * 255.0))));
             }
         }
+        const grad_args: [4]f64 = [x, y, w, h];
+        recordCanvasOp(ctx, c, "fillRect", grad_args[0..]);
         return jsUndefined();
     }
 
@@ -2484,6 +2520,8 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
             }
         }
     }
+    const args: [4]f64 = [x, y, w, h];
+    recordCanvasOp(ctx, c, "fillRect", args[0..]);
     return jsUndefined();
 }
 
@@ -2520,6 +2558,8 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
     const gfx_col = GfxColorRgba.rgba(col.r, col.g, col.b, a_byte);
     const style = GfxStrokeStyle.init(@max(1.0, c.state.line_width));
     strokePath(gfx_canvas, &path, style, gfx_col) catch {};
+    const args: [4]f64 = [x, y, w, h];
+    recordCanvasOp(ctx, c, "strokeRect", args[0..]);
     return jsUndefined();
 }
 
@@ -2581,12 +2621,14 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
         }
         cur_x += char_adv;
     }
+    recordCanvasOp(ctx, c, "fillText", g_empty_f64[0..0]);
     return jsUndefined();
 }
 
 @c fn qjs_ctx2d_stroke_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    * = getCtx2DNative(ctx, this_val) orelse return jsException();
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    recordCanvasOp(ctx, c, "strokeText", g_empty_f64[0..0]);
     return jsUndefined();
 }
 
@@ -2691,6 +2733,7 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
             }
         }
     }
+    recordCanvasOp(ctx, c, "drawImage", g_empty_f64[0..0]);
     return jsUndefined();
 }
 

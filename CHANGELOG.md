@@ -6654,3 +6654,8 @@
   - `src/js/impl/window_page_ops_impl.cp`（拆分 `addEventListener`/`removeEventListener`/`dispatchEvent` 独立 `@c fn` 避免 `JS_CFUNC_generic` magic 未初始化）
   - `src/js/dom_binding.cp`（挂载 `registerIndexDocExt` 并调整 `EventTarget` + `NodeDomCore` 注册顺序）
   - `src/js/shim/index.js`（142.2 KB -> 893 B 薄入口）、`src/js/runtime.js`（`30,251` B）、`src/js/runtime_source.cp`
+
+### Phase 1367 (2026-12-07)
+- **修改**：
+  - `src/js/impl/html_forms_core_impl.cp`（`qjs_select_get_options` 改调 `__capsurf_getSelectOptionsCollection`）
+  - `src/js/impl/canvas2d_impl.cp`（新增 `isCanvasRecordingEnabled` 与 `recordCanvasOp`，按 `globalThis.__CAP_RENDER_CONFIG.canvasRecording` 记录绘制指令）
