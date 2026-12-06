@@ -4217,3 +4217,5 @@
   - `fetch_core_impl.cp` 单波削减 `window.js` 3,066 行（-147,783 B），`runtime.js` 降至 `3,183,276` B（累计瘦身 1,100,740 B）。
 - **Phase 1335B — IndexedDB 全栈基于 `cap:web/idb` 正式上线**:
   - 在 `cp_agy` 修复 `cap:web/idb/cursor.cp` 后第一时间解封接入，`runtime.js` 降至 `3,170,203` B（累计瘦身 1,113,813 B）。
+- **Phase 1336A — 事件核心与派发引擎全面下沉 CP 底座**:
+  - `events_core_impl.cp` 上线，`src/js/shim/events/event.js` 与 `dispatch.js` 彻底清零，`runtime.js` 降至 `3,104,725` B（累计瘦身 1,179,291 B）。
