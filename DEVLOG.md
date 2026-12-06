@@ -4279,3 +4279,5 @@
   - `html_input_impl.cp` 一次编译通过 9/9，`runtime.js` 降至 `1,666,563` B（累计瘦身 2,617,453 B，减幅达 61.10%）。
 - **Phase 1351A — `HTMLFieldSetElement`/`HTMLLegendElement`/`HTMLLabelElement` 下沉 CP 底座**:
   - `html_forms_aux_impl.cp` 解决 `faGetTagLower` 对 `ctx` 的借用冲突后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,656,949` B（累计瘦身 2,627,067 B，减幅达 61.32%）。
+- **Phase 1351B — Form/Select/Option/TextArea 核心表单家族下沉 CP 底座（跌破 1.60 MB 大关）**:
+  - `html_forms_core_impl.cp` 修复 `JSValueUnion.u.uint64`、`allocSentinel`、`JS_NewClassID(rt, ...)` 与 `JSClassDef.call_fn` 后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,589,256` B（累计瘦身 2,694,760 B，减幅达 62.90%）。

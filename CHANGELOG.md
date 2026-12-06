@@ -6555,3 +6555,6 @@
 - **Phase 1351A (`html_forms_aux_impl.cp` FieldSet/Legend/Label Native CP Sink)**:
   - `src/js/impl/html_forms_aux_impl.cp` (新增/接入): 原生实现 `HTMLFieldSetElement`、`HTMLLegendElement`、`HTMLLabelElement` 与 `Element.prototype.labels`。
   - `src/js/dom_binding.cp`, `src/js/shim/element/forms/fieldset.js`, `src/js/shim/element/forms/label.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简为薄桥接；`runtime.js` 降至 `1,656,949` B（-9,614 B）。
+- **Phase 1351B (`html_forms_core_impl.cp` Form/Select/Option/TextArea Native CP Sink)**:
+  - `src/js/impl/html_forms_core_impl.cp` (新增/接入): 原生实现 `HTMLFormElement`、`HTMLOptionElement`/`Option`、`HTMLOptGroupElement`、`HTMLSelectElement` 与 `HTMLTextAreaElement`。
+  - `src/js/dom_binding.cp`, `src/js/shim/element/forms/form.js`, `src/js/shim/element/forms/select.js`, `src/js/shim/element/forms/textarea.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简为薄桥接；`runtime.js` 降至 `1,589,256` B（-67,693 B）。
