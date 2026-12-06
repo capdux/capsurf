@@ -9895,3 +9895,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1316A]** **第 3 刀首波：`Canvas2D` 颜色解析 & PNG 编码下沉 CP**：
   - 新建 `src/js/impl/canvas2d_impl.cp`（接入 `cap:css` `CssColor.parse` + `PngCodec` `cap:image`），从 `src/js/shim/canvas2d.js` 删除 229 行 JS，`runtime.js` 降至 **`4,269,802` 字节（-7,837 B，累计 -14,214 B）**。
   - 验证：`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**，`html/canvas/element/drawing-rectangles-to-the-canvas/` **32/32 PASS**。
+
+- **[2026-12-06 Phase 1316B]** **第 3 刀二波：`Canvas2D` SVG `Path2D` 解析下沉 `cap:gfx`**：
+  - `src/js/impl/canvas2d_impl.cp` + `src/js/shim/canvas2d.js`：接入 `cap:gfx.Path2D.parseSvgPath`，删除 150 行 `_parseSvgPathData` JS 实现，`runtime.js` 降至 **`4,264,957` 字节（-4,845 B，累计 -19,059 B）**。
+  - 验证：`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**，`html/canvas/element/path-objects/2d.path.stroke` **13/13** + `drawing-rectangles-to-the-canvas/` **32/32** = **45/45 PASS**。

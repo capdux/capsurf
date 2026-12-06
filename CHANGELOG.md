@@ -6333,3 +6333,6 @@
 
 ## [Phase 1316A] 第 3 刀首波：Canvas2D 颜色解析 (cap:css) 与 PNG DataURL 编码 (cap:image) 下沉 CP
 - `src/js/impl/canvas2d_impl.cp`, `src/js/dom_binding.cp`, `src/js/shim/canvas2d.js`: 新建 `canvas2d_impl.cp` 接入 `CssColor.parse` 与 `PngCodec.encodeRgbaWithLevel`，物理删除 `canvas2d.js` 中 229 行手写颜色表与 zlib/CRC32/PNG 编码循环；`runtime.js` 再降 **-7,837 B** 至 **`4,269,802` 字节**（`test_js_dom.cp` **9/9 PASS**，`html/canvas/element/drawing-rectangles-to-the-canvas/` **32/32 PASS**）。
+
+## [Phase 1316B] 第 3 刀二波：Canvas2D SVG Path2D 解析下沉 cap:gfx (-4.8KB runtime.js)
+- `src/js/impl/canvas2d_impl.cp`, `src/js/shim/canvas2d.js`: 接入 `cap:gfx` `Path2D.parseSvgPath`，物理删除 `canvas2d.js` 中 150 行 `_parseSvgPathData` JS 实现；`runtime.js` 再降 **-4,845 B** 至 **`4,264,957` 字节**（`test_js_dom.cp` **9/9 PASS**，`2d.path.stroke` **13/13** + `drawing-rectangles` **32/32** = **45/45 PASS**）。

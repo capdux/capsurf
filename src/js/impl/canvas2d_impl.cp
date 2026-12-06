@@ -2,6 +2,7 @@
 // Native CP backend for Canvas2D Color Parsing (cap:css) & PNG Encoding (cap:image) (Phase 1316)
 
 import { CssColor } from "cap:css";
+import { Path2D, PathCmdKind } from "cap:gfx";
 import { PngCodec } from "../../render/png.cp";
 import {
     JSContext,
@@ -9,7 +10,9 @@ import {
     JS_ToCStringLen2,
     JS_FreeCString,
     JS_ToInt32,
+    JS_NewObject,
     JS_NewArray,
+    JS_SetPropertyStr,
     JS_SetPropertyUint32,
     jsInt,
     jsFloat,
@@ -65,7 +68,69 @@ import { webidlExtractBytes } from "../webidl_runtime.cp";
     return jsNewString(ctx, out);
 }
 
+fn pushPathOp(ctx: *JSContext, arr: JSValue, idx: u32, op_name: [*c]const u8, args: []const f64) {
+    const obj = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "op", jsNewString(ctx, std.mem.span(op_name))); }
+    const a_arr = JS_NewArray(ctx);
+    let ai: u32 = 0;
+    while (@as(usize, ai) < args.len) : (ai += 1) {
+        * = JS_SetPropertyUint32(ctx, a_arr, ai, jsFloat(args[@as(usize, ai)]));
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "args", a_arr); }
+    * = JS_SetPropertyUint32(ctx, arr, idx, obj);
+}
+
+@c fn qjs_canvas2d_parse_svg_path(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const arr = JS_NewArray(ctx);
+    if (argc < 1) return arr;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (ptr == null) return arr;
+    defer JS_FreeCString(ctx, ptr);
+    const d = unsafe { ptr.?[0..len] };
+    if (d.len == 0) return arr;
+
+    const alloc = std.heap.c_allocator;
+    let path = Path2D.init();
+    defer path.deinit(alloc);
+    path.parseSvgPath(alloc, d, 0.0, 0.0, 1.0, 1.0) catch return arr;
+
+    let out_idx: u32 = 0;
+    for (cmd of path.cmds.items) {
+        switch (cmd.kind) {
+            PathCmdKind.MoveTo => {
+                const args: [2]f64 = [cmd.x1, cmd.y1];
+                pushPathOp(ctx, arr, out_idx, "moveTo", args[0..]);
+                out_idx += 1;
+            },
+            PathCmdKind.LineTo => {
+                const args: [2]f64 = [cmd.x1, cmd.y1];
+                pushPathOp(ctx, arr, out_idx, "lineTo", args[0..]);
+                out_idx += 1;
+            },
+            PathCmdKind.QuadTo => {
+                const args: [4]f64 = [cmd.x1, cmd.y1, cmd.x2, cmd.y2];
+                pushPathOp(ctx, arr, out_idx, "quadraticCurveTo", args[0..]);
+                out_idx += 1;
+            },
+            PathCmdKind.CubicTo => {
+                const args: [6]f64 = [cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.x3, cmd.y3];
+                pushPathOp(ctx, arr, out_idx, "bezierCurveTo", args[0..]);
+                out_idx += 1;
+            },
+            PathCmdKind.Close => {
+                let empty: [0]f64 = [];
+                pushPathOp(ctx, arr, out_idx, "closePath", empty[0..0]);
+                out_idx += 1;
+            },
+        }
+    }
+    return arr;
+}
+
 pub fn registerCanvas2dHelpers(ctx: *JSContext, global_obj: JSValue) {
     defineMethod(ctx, global_obj, "__capsurf_css_parse_rgba", qjs_canvas2d_parse_color, 1);
     defineMethod(ctx, global_obj, "__capsurf_encode_png_data_url", qjs_canvas2d_encode_png_data_url, 3);
+    defineMethod(ctx, global_obj, "__capsurf_parse_svg_path", qjs_canvas2d_parse_svg_path, 1);
 }
