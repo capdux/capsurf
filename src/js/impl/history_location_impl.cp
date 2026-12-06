@@ -1,0 +1,1746 @@
+// src/js/impl/history_location_impl.cp
+// Native CP implementation for History & Location
+
+import {
+    JSRuntime,
+    JSContext,
+    JSClassDef,
+    JSGCObjectHeader,
+    JSValue,
+    JS_NewClassID,
+    JS_NewClass,
+    JS_NewObject,
+    JS_NewObjectClass,
+    JS_NewArray,
+    JS_IsArray,
+    JS_IsFunction,
+    JS_SetClassProto,
+    JS_SetConstructor,
+    JS_GetGlobalObject,
+    JS_GetPropertyStr,
+    JS_GetPropertyUint32,
+    JS_SetPropertyStr,
+    JS_SetPropertyUint32,
+    JS_DefinePropertyValue,
+    JS_DefinePropertyGetSet,
+    JS_DefinePropertyValueStr,
+    JS_NewAtom,
+    JS_FreeAtom,
+    JS_ValueToAtom,
+    JS_NewCFunction2,
+    JS_NewCFunctionData2,
+    JS_CFUNC_generic,
+    JS_CFUNC_constructor,
+    JS_Call,
+    JS_CallConstructor,
+    JS_Eval,
+    JS_NewStringLen,
+    JS_ToCStringLen2,
+    JS_ToFloat64,
+    JS_ToInt32,
+    JS_FreeCString,
+    JS_FreeValue,
+    JS_FreeValueRT,
+    JS_MarkValue,
+    JS_DupValue,
+    JS_GetOpaque,
+    JS_SetOpaque,
+    JS_GetException,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
+    JS_PROP_ENUMERABLE,
+    JS_PROP_C_W_E,
+    jsInt,
+    jsBool,
+    jsToBool,
+    jsNewString,
+    jsUndefined,
+    jsNull,
+    jsException,
+    jsIsUndefined,
+    jsIsNull,
+    jsIsException,
+} from "../qjs_engine.cp";
+import {
+    webidlRegisterDescriptor,
+    webidlCheckBrand,
+    webidlThrowTypeError,
+    webidlThrowDOMException,
+    webidlDefineMethod,
+    webidlDefineGetterSetter,
+    webidlDefineToStringTag,
+} from "../webidl_runtime.cp";
+
+pub let g_location_class_id: u32 = 0;
+pub let g_history_class_id: u32 = 0;
+pub let g_dom_string_list_class_id: u32 = 0;
+
+struct HistoryEntry {
+    state: JSValue;
+    url: []u8;
+}
+
+struct NavState {
+    ref_count: u32;
+    current_href: []u8;
+    committed_doc_url: []u8;
+    document_referrer: []u8;
+    refetch_on_pushstate: bool;
+    scroll_restoration: u8; // 0 = "auto", 1 = "manual"
+    history_stack: std.ArrayListUnmanaged(HistoryEntry);
+    history_idx: usize;
+}
+
+fn dupBytes(s: []const u8): []u8 {
+    const alloc = std.heap.c_allocator;
+    const buf = alloc.alloc(u8, s.len) catch {
+        let empty: [0]u8 = [];
+        return empty[0..0];
+    };
+    if (s.len > 0) @memcpy(buf, s);
+    return buf;
+}
+
+fn freeBytes(s: []u8) {
+    if (s.len > 0) {
+        std.heap.c_allocator.free(s);
+    }
+}
+
+fn createNavState(): (*NavState)? {
+    const alloc = std.heap.c_allocator;
+    let nav = alloc.create(NavState) catch return null;
+    nav.* = NavState {
+        ref_count: 0,
+        current_href: dupBytes("about:blank"),
+        committed_doc_url: dupBytes("about:blank"),
+        document_referrer: dupBytes(""),
+        refetch_on_pushstate: false,
+        scroll_restoration: 0,
+        history_stack: std.ArrayListUnmanaged(HistoryEntry).empty,
+        history_idx: 0,
+    };
+    nav.history_stack.append(alloc, HistoryEntry {
+        state: jsNull(),
+        url: dupBytes("about:blank"),
+    }) catch {};
+    return nav;
+}
+
+fn retainNavState(nav: *NavState) {
+    nav.ref_count += 1;
+}
+
+fn releaseNavState(rt: *JSRuntime, nav: *NavState) {
+    if (nav.ref_count > 1) {
+        nav.ref_count -= 1;
+        return;
+    }
+    const alloc = std.heap.c_allocator;
+    for (entry of nav.history_stack.items) {
+        JS_FreeValueRT(rt, entry.state);
+        freeBytes(entry.url);
+    }
+    nav.history_stack.deinit(alloc);
+    freeBytes(nav.current_href);
+    freeBytes(nav.committed_doc_url);
+    freeBytes(nav.document_referrer);
+    alloc.destroy(nav);
+}
+
+fn hlClearException(ctx: *JSContext, val: JSValue): JSValue {
+    if (jsIsException(val)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    }
+    return val;
+}
+
+fn hlGetPropStr(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
+    return JS_GetPropertyStr(ctx, obj, name);
+}
+
+fn hlSetGlobalPropBoth(ctx: *JSContext, global: JSValue, name: [*:0]const u8, val: JSValue) {
+    * = JS_SetPropertyStr(ctx, global, name, JS_DupValue(ctx, val));
+    const gt = hlGetPropStr(ctx, global, "globalThis");
+    defer JS_FreeValue(ctx, gt);
+    if (!jsIsUndefined(gt) && !jsIsNull(gt) && !jsIsException(gt)) {
+        * = JS_SetPropertyStr(ctx, gt, name, JS_DupValue(ctx, val));
+    }
+    JS_FreeValue(ctx, val);
+}
+
+fn hlCheckGlobalThis(ctx: *JSContext, this_val: JSValue, global: JSValue): bool {
+    if (jsIsUndefined(this_val) || jsIsNull(this_val)) return true;
+    if (this_val.u.uint64 == global.u.uint64 && this_val.tag == global.tag) return true;
+    const gt = hlGetPropStr(ctx, global, "globalThis");
+    defer JS_FreeValue(ctx, gt);
+    if (!jsIsUndefined(gt) && !jsIsNull(gt) && !jsIsException(gt)) {
+        if (this_val.u.uint64 == gt.u.uint64 && this_val.tag == gt.tag) return true;
+    }
+    const win = hlGetPropStr(ctx, global, "window");
+    defer JS_FreeValue(ctx, win);
+    if (!jsIsUndefined(win) && !jsIsNull(win) && !jsIsException(win)) {
+        if (this_val.u.uint64 == win.u.uint64 && this_val.tag == win.tag) return true;
+    }
+    * = webidlThrowTypeError(ctx, "Illegal invocation");
+    return false;
+}
+
+fn hlSyncDocumentUrl(ctx: *JSContext, global: JSValue, href: []const u8) {
+    const doc = hlGetPropStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, doc);
+    if (!jsIsUndefined(doc) && !jsIsNull(doc) && !jsIsException(doc)) {
+        * = JS_SetPropertyStr(ctx, doc, "URL", jsNewString(ctx, href));
+        * = JS_SetPropertyStr(ctx, doc, "documentURI", jsNewString(ctx, href));
+    }
+}
+
+fn hlPushSameDocNav(ctx: *JSContext, global: JSValue, url: []const u8, nav_type: []const u8) {
+    let arr = hlGetPropStr(ctx, global, "__capsurf_same_doc_nav");
+    if (!JS_IsArray(arr)) {
+        JS_FreeValue(ctx, arr);
+        arr = JS_NewArray(ctx);
+        * = JS_SetPropertyStr(ctx, global, "__capsurf_same_doc_nav", JS_DupValue(ctx, arr));
+        const gt = hlGetPropStr(ctx, global, "globalThis");
+        defer JS_FreeValue(ctx, gt);
+        if (!jsIsUndefined(gt) && !jsIsNull(gt) && !jsIsException(gt)) {
+            * = JS_SetPropertyStr(ctx, gt, "__capsurf_same_doc_nav", JS_DupValue(ctx, arr));
+        }
+    }
+    defer JS_FreeValue(ctx, arr);
+
+    const len_val = hlGetPropStr(ctx, arr, "length");
+    let len_i32: i32 = 0;
+    * = JS_ToInt32(ctx, &len_i32, len_val);
+    JS_FreeValue(ctx, len_val);
+    if (len_i32 < 0) len_i32 = 0;
+
+    const item = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, item, "url", jsNewString(ctx, url));
+    * = JS_SetPropertyStr(ctx, item, "type", jsNewString(ctx, nav_type));
+    * = JS_SetPropertyUint32(ctx, arr, @as(u32, @intCast(len_i32)), item);
+}
+
+fn hlTriggerOnLocationNavigate(ctx: *JSContext, global: JSValue, target_url: []const u8) {
+    const url_val = jsNewString(ctx, target_url);
+    hlSetGlobalPropBoth(ctx, global, "__capsurf_pending_navigation", url_val);
+
+    let cb = hlGetPropStr(ctx, global, "__capsurf_on_location_navigate");
+    if (!JS_IsFunction(ctx, cb)) {
+        JS_FreeValue(ctx, cb);
+        cb = jsUndefined();
+        const gt = hlGetPropStr(ctx, global, "globalThis");
+        defer JS_FreeValue(ctx, gt);
+        if (!jsIsUndefined(gt) && !jsIsNull(gt) && !jsIsException(gt)) {
+            cb = hlGetPropStr(ctx, gt, "__capsurf_on_location_navigate");
+        }
+    }
+    defer JS_FreeValue(ctx, cb);
+
+    if (JS_IsFunction(ctx, cb)) {
+        let arg = jsNewString(ctx, target_url);
+        defer JS_FreeValue(ctx, arg);
+        const res = hlClearException(ctx, JS_Call(ctx, cb, global, 1, unsafe { @ptrCast(&arg) }));
+        JS_FreeValue(ctx, res);
+    }
+}
+
+fn hlNewUrlObject(ctx: *JSContext, global: JSValue, input: []const u8, base: ([]const u8)?): JSValue {
+    const url_ctor = hlGetPropStr(ctx, global, "URL");
+    defer JS_FreeValue(ctx, url_ctor);
+    if (!JS_IsFunction(ctx, url_ctor)) return jsException();
+
+    if (b := base) {
+        let args: [2]JSValue = [jsNewString(ctx, input), jsNewString(ctx, b)];
+        defer {
+            JS_FreeValue(ctx, args[0]);
+            JS_FreeValue(ctx, args[1]);
+        }
+        return JS_CallConstructor(ctx, url_ctor, 2, unsafe { @ptrCast(&args[0]) });
+    }
+    let arg = jsNewString(ctx, input);
+    defer JS_FreeValue(ctx, arg);
+    return JS_CallConstructor(ctx, url_ctor, 1, unsafe { @ptrCast(&arg) });
+}
+
+fn hlGetUrlPropSlice(ctx: *JSContext, url_obj: JSValue, prop: [*:0]const u8, out_buf: *std.ArrayListUnmanaged(u8)): bool {
+    const alloc = std.heap.c_allocator;
+    const val = hlGetPropStr(ctx, url_obj, prop);
+    if (jsIsException(val)) {
+        * = hlClearException(ctx, val);
+        return false;
+    }
+    defer JS_FreeValue(ctx, val);
+
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (cstr == null) return false;
+    defer JS_FreeCString(ctx, cstr);
+
+    out_buf.clearRetainingCapacity();
+    out_buf.appendSlice(alloc, unsafe { cstr.?[0..len] }) catch return false;
+    return true;
+}
+
+fn hlSplitBeforeHash(s: []const u8): []const u8 {
+    if (idx := std.mem.indexOfScalar(u8, s, '#')) {
+        return s[0..idx];
+    }
+    return s;
+}
+
+fn hlHasHash(s: []const u8): bool {
+    return std.mem.indexOfScalar(u8, s, '#') != null;
+}
+
+fn hlAsciiLowerEq(a: []const u8, b: []const u8): bool {
+    if (a.len != b.len) return false;
+    let i: usize = 0;
+    while (i < a.len) : (i += 1) {
+        const ca = std.ascii.toLower(a[i]);
+        const cb = std.ascii.toLower(b[i]);
+        if (ca != cb) return false;
+    }
+    return true;
+}
+
+fn hlAsciiStartsWithIgnoreCase(s: []const u8, prefix: []const u8): bool {
+    if (s.len < prefix.len) return false;
+    return hlAsciiLowerEq(s[0..prefix.len], prefix);
+}
+
+fn hlIsLoopbackHostname(host_raw: []const u8): bool {
+    if (host_raw.len == 0) return false;
+    let h = host_raw;
+    if (h.len >= 2 && h[0] == '[' && h[h.len - 1] == ']') {
+        h = h[1 .. h.len - 1];
+    }
+    if (hlAsciiLowerEq(h, "localhost")) return true;
+    if (h.len > 10 && hlAsciiLowerEq(h[h.len - 10 .. h.len], ".localhost")) return true;
+    if (std.mem.eql(u8, h, "::1") || std.mem.eql(u8, h, "0:0:0:0:0:0:0:1")) return true;
+    if (std.mem.eql(u8, h, "0.0.0.0") || std.mem.eql(u8, h, "::")) return true;
+    if (std.mem.eql(u8, h, "127.0.0.1")) return true;
+
+    // Match 127.d.d.d
+    if (std.mem.startsWith(u8, h, "127.")) {
+        let rest = h[4..];
+        let parts: u8 = 0;
+        let cur_digits: u8 = 0;
+        let i: usize = 0;
+        while (i < rest.len) : (i += 1) {
+            const ch = rest[i];
+            if (ch == '.') {
+                if (cur_digits == 0 || cur_digits > 3) return false;
+                parts += 1;
+                cur_digits = 0;
+            } else if (ch >= '0' && ch <= '9') {
+                cur_digits += 1;
+                if (cur_digits > 3) return false;
+            } else {
+                return false;
+            }
+        }
+        if (parts == 2 && cur_digits >= 1 && cur_digits <= 3) return true;
+    }
+    return false;
+}
+
+fn hlReplaceHistoryEntry(ctx: *JSContext, nav: *NavState, idx: usize, state_val: JSValue, url: []const u8) {
+    if (idx < nav.history_stack.items.len) {
+        JS_FreeValue(ctx, nav.history_stack.items[idx].state);
+        freeBytes(nav.history_stack.items[idx].url);
+        nav.history_stack.items[idx] = HistoryEntry {
+            state: JS_DupValue(ctx, state_val),
+            url: dupBytes(url),
+        };
+    }
+}
+
+fn hlPushHistoryEntry(ctx: *JSContext, nav: *NavState, state_val: JSValue, url: []const u8) {
+    const alloc = std.heap.c_allocator;
+    nav.history_idx += 1;
+    while (nav.history_stack.items.len > nav.history_idx) {
+        const last = nav.history_stack.pop().?;
+        JS_FreeValue(ctx, last.state);
+        freeBytes(last.url);
+    }
+    nav.history_stack.append(alloc, HistoryEntry {
+        state: JS_DupValue(ctx, state_val),
+        url: dupBytes(url),
+    }) catch {};
+}
+
+fn hlDispatchHashChangeNow(ctx: *JSContext, global: JSValue, old_url: []const u8, new_url: []const u8) {
+    let ev_ctor = hlGetPropStr(ctx, global, "HashChangeEvent");
+    let use_hash_ctor = JS_IsFunction(ctx, ev_ctor);
+    if (!use_hash_ctor) {
+        JS_FreeValue(ctx, ev_ctor);
+        ev_ctor = hlGetPropStr(ctx, global, "NativeEvent");
+        if (!JS_IsFunction(ctx, ev_ctor)) {
+            JS_FreeValue(ctx, ev_ctor);
+            ev_ctor = hlGetPropStr(ctx, global, "Event");
+        }
+    }
+    defer JS_FreeValue(ctx, ev_ctor);
+    if (!JS_IsFunction(ctx, ev_ctor)) return;
+
+    let ev = jsUndefined();
+    if (use_hash_ctor) {
+        const init_obj = JS_NewObject(ctx);
+        * = JS_SetPropertyStr(ctx, init_obj, "oldURL", jsNewString(ctx, old_url));
+        * = JS_SetPropertyStr(ctx, init_obj, "newURL", jsNewString(ctx, new_url));
+        let args: [2]JSValue = [jsNewString(ctx, "hashchange"), init_obj];
+        defer {
+            JS_FreeValue(ctx, args[0]);
+            JS_FreeValue(ctx, args[1]);
+        }
+        ev = hlClearException(ctx, JS_CallConstructor(ctx, ev_ctor, 2, unsafe { @ptrCast(&args[0]) }));
+    } else {
+        let arg = jsNewString(ctx, "hashchange");
+        defer JS_FreeValue(ctx, arg);
+        ev = hlClearException(ctx, JS_CallConstructor(ctx, ev_ctor, 1, unsafe { @ptrCast(&arg) }));
+    }
+    defer JS_FreeValue(ctx, ev);
+    if (jsIsUndefined(ev) || jsIsException(ev)) return;
+
+    const disp_fn = hlGetPropStr(ctx, global, "dispatchEvent");
+    defer JS_FreeValue(ctx, disp_fn);
+    if (JS_IsFunction(ctx, disp_fn)) {
+        let d_arg = JS_DupValue(ctx, ev);
+        defer JS_FreeValue(ctx, d_arg);
+        const res = hlClearException(ctx, JS_Call(ctx, disp_fn, global, 1, unsafe { @ptrCast(&d_arg) }));
+        JS_FreeValue(ctx, res);
+    }
+}
+
+fn hlDispatchPopStateNow(ctx: *JSContext, global: JSValue, state_val: JSValue, old_url: []const u8, new_url: []const u8) {
+    let ev_ctor = hlGetPropStr(ctx, global, "PopStateEvent");
+    let use_pop_ctor = JS_IsFunction(ctx, ev_ctor);
+    if (!use_pop_ctor) {
+        JS_FreeValue(ctx, ev_ctor);
+        ev_ctor = hlGetPropStr(ctx, global, "NativeEvent");
+        if (!JS_IsFunction(ctx, ev_ctor)) {
+            JS_FreeValue(ctx, ev_ctor);
+            ev_ctor = hlGetPropStr(ctx, global, "Event");
+        }
+    }
+    defer JS_FreeValue(ctx, ev_ctor);
+
+    if (JS_IsFunction(ctx, ev_ctor)) {
+        let ev = jsUndefined();
+        if (use_pop_ctor) {
+            const init_obj = JS_NewObject(ctx);
+            * = JS_SetPropertyStr(ctx, init_obj, "state", JS_DupValue(ctx, state_val));
+            let args: [2]JSValue = [jsNewString(ctx, "popstate"), init_obj];
+            defer {
+                JS_FreeValue(ctx, args[0]);
+                JS_FreeValue(ctx, args[1]);
+            }
+            ev = hlClearException(ctx, JS_CallConstructor(ctx, ev_ctor, 2, unsafe { @ptrCast(&args[0]) }));
+        } else {
+            let arg = jsNewString(ctx, "popstate");
+            defer JS_FreeValue(ctx, arg);
+            ev = hlClearException(ctx, JS_CallConstructor(ctx, ev_ctor, 1, unsafe { @ptrCast(&arg) }));
+        }
+        defer JS_FreeValue(ctx, ev);
+
+        if (!jsIsUndefined(ev) && !jsIsException(ev)) {
+            * = JS_SetPropertyStr(ctx, ev, "state", JS_DupValue(ctx, state_val));
+            * = JS_SetPropertyStr(ctx, ev, "_isTrusted", jsBool(true));
+
+            const trusted_fn = hlGetPropStr(ctx, global, "__capsurf_dispatchTrustedEvent");
+            defer JS_FreeValue(ctx, trusted_fn);
+            if (JS_IsFunction(ctx, trusted_fn)) {
+                let t_args: [2]JSValue = [JS_DupValue(ctx, global), JS_DupValue(ctx, ev)];
+                defer {
+                    JS_FreeValue(ctx, t_args[0]);
+                    JS_FreeValue(ctx, t_args[1]);
+                }
+                const res = hlClearException(ctx, JS_Call(ctx, trusted_fn, global, 2, unsafe { @ptrCast(&t_args[0]) }));
+                JS_FreeValue(ctx, res);
+            } else {
+                const disp_fn = hlGetPropStr(ctx, global, "dispatchEvent");
+                defer JS_FreeValue(ctx, disp_fn);
+                if (JS_IsFunction(ctx, disp_fn)) {
+                    let d_arg = JS_DupValue(ctx, ev);
+                    defer JS_FreeValue(ctx, d_arg);
+                    const res = hlClearException(ctx, JS_Call(ctx, disp_fn, global, 1, unsafe { @ptrCast(&d_arg) }));
+                    JS_FreeValue(ctx, res);
+                }
+            }
+        }
+    }
+
+    if (std.mem.eql(u8, hlSplitBeforeHash(old_url), hlSplitBeforeHash(new_url)) && hlHasHash(new_url)) {
+        hlDispatchHashChangeNow(ctx, global, old_url, new_url);
+    }
+}
+
+@c fn qjs_hl_async_hashchange_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let old_len: usize = 0;
+    let new_len: usize = 0;
+    const old_c = JS_ToCStringLen2(ctx, &old_len, unsafe { func_data[0] }, 0);
+    const new_c = JS_ToCStringLen2(ctx, &new_len, unsafe { func_data[1] }, 0);
+    defer if (old_c != null) JS_FreeCString(ctx, old_c);
+    defer if (new_c != null) JS_FreeCString(ctx, new_c);
+
+    const old_s: []const u8 = if (old_c != null) unsafe { old_c.?[0..old_len] } else "";
+    const new_s: []const u8 = if (new_c != null) unsafe { new_c.?[0..new_len] } else "";
+    hlDispatchHashChangeNow(ctx, global, old_s, new_s);
+    return jsUndefined();
+}
+
+@c fn qjs_hl_async_popstate_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let old_len: usize = 0;
+    let new_len: usize = 0;
+    const old_c = JS_ToCStringLen2(ctx, &old_len, unsafe { func_data[1] }, 0);
+    const new_c = JS_ToCStringLen2(ctx, &new_len, unsafe { func_data[2] }, 0);
+    defer if (old_c != null) JS_FreeCString(ctx, old_c);
+    defer if (new_c != null) JS_FreeCString(ctx, new_c);
+
+    const old_s: []const u8 = if (old_c != null) unsafe { old_c.?[0..old_len] } else "";
+    const new_s: []const u8 = if (new_c != null) unsafe { new_c.?[0..new_len] } else "";
+    hlDispatchPopStateNow(ctx, global, unsafe { func_data[0] }, old_s, new_s);
+    return jsUndefined();
+}
+
+fn hlScheduleHashChange(ctx: *JSContext, global: JSValue, old_url: []const u8, new_url: []const u8) {
+    const st_fn = hlGetPropStr(ctx, global, "setTimeout");
+    defer JS_FreeValue(ctx, st_fn);
+    if (JS_IsFunction(ctx, st_fn)) {
+        let fdata: [2]JSValue = [jsNewString(ctx, old_url), jsNewString(ctx, new_url)];
+        const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_hl_async_hashchange_cb, "hashchangeTask", 0, 0, 2, @ptrCast(&fdata[0])) };
+        JS_FreeValue(ctx, fdata[0]);
+        JS_FreeValue(ctx, fdata[1]);
+        let st_args: [2]JSValue = [cb, jsInt(0)];
+        const res = hlClearException(ctx, JS_Call(ctx, st_fn, global, 2, unsafe { @ptrCast(&st_args[0]) }));
+        JS_FreeValue(ctx, res);
+        JS_FreeValue(ctx, cb);
+        return;
+    }
+    hlDispatchHashChangeNow(ctx, global, old_url, new_url);
+}
+
+fn hlSchedulePopState(ctx: *JSContext, global: JSValue, state_val: JSValue, old_url: []const u8, new_url: []const u8) {
+    const st_fn = hlGetPropStr(ctx, global, "setTimeout");
+    defer JS_FreeValue(ctx, st_fn);
+    if (JS_IsFunction(ctx, st_fn)) {
+        let fdata: [3]JSValue = [JS_DupValue(ctx, state_val), jsNewString(ctx, old_url), jsNewString(ctx, new_url)];
+        const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_hl_async_popstate_cb, "popstateTask", 0, 0, 3, @ptrCast(&fdata[0])) };
+        JS_FreeValue(ctx, fdata[0]);
+        JS_FreeValue(ctx, fdata[1]);
+        JS_FreeValue(ctx, fdata[2]);
+        let st_args: [2]JSValue = [cb, jsInt(0)];
+        const res = hlClearException(ctx, JS_Call(ctx, st_fn, global, 2, unsafe { @ptrCast(&st_args[0]) }));
+        JS_FreeValue(ctx, res);
+        JS_FreeValue(ctx, cb);
+        return;
+    }
+    hlDispatchPopStateNow(ctx, global, state_val, old_url, new_url);
+}
+
+fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSValue, is_replace: bool) {
+    const alloc = std.heap.c_allocator;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let tlen: usize = 0;
+    const tcstr = JS_ToCStringLen2(ctx, &tlen, target_input, 0);
+    if (tcstr == null) {
+        * = hlClearException(ctx, jsException());
+        return;
+    }
+    defer JS_FreeCString(ctx, tcstr);
+    const target_str = unsafe { tcstr.?[0..tlen] };
+    const trimmed = std.mem.trim(u8, target_str, " \t\r\n");
+
+    if (hlAsciiStartsWithIgnoreCase(trimmed, "javascript:")) {
+        const code = trimmed[11..];
+        let code_z = alloc.allocSentinel(u8, code.len, 0) catch return;
+        defer alloc.free(code_z);
+        if (code.len > 0) @memcpy(code_z[0..code.len], code);
+        const ev_res = JS_Eval(ctx, code_z.ptr, code.len, "<javascript-url>", 0);
+        if (jsIsException(ev_res)) {
+            * = hlClearException(ctx, ev_res);
+            const dec_fn = hlGetPropStr(ctx, global, "decodeURIComponent");
+            defer JS_FreeValue(ctx, dec_fn);
+            if (JS_IsFunction(ctx, dec_fn)) {
+                let arg = jsNewString(ctx, code);
+                defer JS_FreeValue(ctx, arg);
+                const dec_val = hlClearException(ctx, JS_Call(ctx, dec_fn, global, 1, unsafe { @ptrCast(&arg) }));
+                defer JS_FreeValue(ctx, dec_val);
+                if (!jsIsException(dec_val)) {
+                    let dlen: usize = 0;
+                    if (dcstr := JS_ToCStringLen2(ctx, &dlen, dec_val, 0)) {
+                        defer JS_FreeCString(ctx, dcstr);
+                        const ev2 = JS_Eval(ctx, dcstr, dlen, "<javascript-url>", 0);
+                        * = hlClearException(ctx, ev2);
+                        if (!jsIsException(ev2)) JS_FreeValue(ctx, ev2);
+                    }
+                }
+            }
+        } else {
+            JS_FreeValue(ctx, ev_res);
+        }
+        return;
+    }
+
+    let target_url_buf = std.ArrayListUnmanaged(u8).empty;
+    defer target_url_buf.deinit(alloc);
+    const resolved_obj = hlNewUrlObject(ctx, global, target_str, nav.current_href);
+    if (jsIsException(resolved_obj)) {
+        * = hlClearException(ctx, resolved_obj);
+        target_url_buf.appendSlice(alloc, target_str) catch return;
+    } else {
+        defer JS_FreeValue(ctx, resolved_obj);
+        if (!hlGetUrlPropSlice(ctx, resolved_obj, "href", &target_url_buf)) {
+            target_url_buf.appendSlice(alloc, target_str) catch return;
+        }
+    }
+    const target_url = target_url_buf.items;
+
+    const same_doc = std.mem.eql(u8, hlSplitBeforeHash(target_url), hlSplitBeforeHash(nav.current_href));
+
+    let cur_origin_buf = std.ArrayListUnmanaged(u8).empty;
+    let cur_proto_buf = std.ArrayListUnmanaged(u8).empty;
+    let cur_host_buf = std.ArrayListUnmanaged(u8).empty;
+    let cur_hostname_buf = std.ArrayListUnmanaged(u8).empty;
+    let tgt_origin_buf = std.ArrayListUnmanaged(u8).empty;
+    let tgt_proto_buf = std.ArrayListUnmanaged(u8).empty;
+    let tgt_host_buf = std.ArrayListUnmanaged(u8).empty;
+    let tgt_hostname_buf = std.ArrayListUnmanaged(u8).empty;
+    defer {
+        cur_origin_buf.deinit(alloc);
+        cur_proto_buf.deinit(alloc);
+        cur_host_buf.deinit(alloc);
+        cur_hostname_buf.deinit(alloc);
+        tgt_origin_buf.deinit(alloc);
+        tgt_proto_buf.deinit(alloc);
+        tgt_host_buf.deinit(alloc);
+        tgt_hostname_buf.deinit(alloc);
+    }
+
+    let parsed_both = false;
+    const cur_u = hlNewUrlObject(ctx, global, nav.current_href, null);
+    if (jsIsException(cur_u)) {
+        * = hlClearException(ctx, cur_u);
+    } else {
+        defer JS_FreeValue(ctx, cur_u);
+        const tgt_u = hlNewUrlObject(ctx, global, target_url, null);
+        if (jsIsException(tgt_u)) {
+            * = hlClearException(ctx, tgt_u);
+        } else {
+            defer JS_FreeValue(ctx, tgt_u);
+            * = hlGetUrlPropSlice(ctx, cur_u, "origin", &cur_origin_buf);
+            * = hlGetUrlPropSlice(ctx, cur_u, "protocol", &cur_proto_buf);
+            * = hlGetUrlPropSlice(ctx, cur_u, "host", &cur_host_buf);
+            * = hlGetUrlPropSlice(ctx, cur_u, "hostname", &cur_hostname_buf);
+            * = hlGetUrlPropSlice(ctx, tgt_u, "origin", &tgt_origin_buf);
+            * = hlGetUrlPropSlice(ctx, tgt_u, "protocol", &tgt_proto_buf);
+            * = hlGetUrlPropSlice(ctx, tgt_u, "host", &tgt_host_buf);
+            * = hlGetUrlPropSlice(ctx, tgt_u, "hostname", &tgt_hostname_buf);
+            parsed_both = true;
+        }
+    }
+
+    let can_intercept = same_doc;
+    if (parsed_both) {
+        if (cur_origin_buf.items.len > 0 && !std.mem.eql(u8, cur_origin_buf.items, "null") &&
+            tgt_origin_buf.items.len > 0 && !std.mem.eql(u8, tgt_origin_buf.items, "null")) {
+            can_intercept = std.mem.eql(u8, cur_origin_buf.items, tgt_origin_buf.items);
+        } else {
+            can_intercept = std.mem.eql(u8, cur_proto_buf.items, tgt_proto_buf.items) &&
+                std.mem.eql(u8, cur_host_buf.items, tgt_host_buf.items);
+        }
+    }
+
+    // Navigation API interception
+    const nav_inst = hlGetPropStr(ctx, global, "navigation");
+    defer JS_FreeValue(ctx, nav_inst);
+    if (!jsIsUndefined(nav_inst) && !jsIsNull(nav_inst) && !jsIsException(nav_inst)) {
+        const nav_disp = hlGetPropStr(ctx, nav_inst, "dispatchEvent");
+        const nav_ev_ctor = hlGetPropStr(ctx, global, "NavigateEvent");
+        defer {
+            JS_FreeValue(ctx, nav_disp);
+            JS_FreeValue(ctx, nav_ev_ctor);
+        }
+        if (JS_IsFunction(ctx, nav_disp) && JS_IsFunction(ctx, nav_ev_ctor)) {
+            const dest = JS_NewObject(ctx);
+            * = JS_SetPropertyStr(ctx, dest, "url", jsNewString(ctx, target_url));
+            * = JS_SetPropertyStr(ctx, dest, "key", jsNewString(ctx, ""));
+            * = JS_SetPropertyStr(ctx, dest, "id", jsNewString(ctx, ""));
+            const dest_idx: i32 = if (is_replace) @as(i32, @intCast(nav.history_idx)) else @as(i32, @intCast(nav.history_idx + 1));
+            * = JS_SetPropertyStr(ctx, dest, "index", jsInt(dest_idx));
+            * = JS_SetPropertyStr(ctx, dest, "sameDocument", jsBool(same_doc));
+
+            const init_obj = JS_NewObject(ctx);
+            * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(true));
+            * = JS_SetPropertyStr(ctx, init_obj, "canIntercept", jsBool(can_intercept));
+            * = JS_SetPropertyStr(ctx, init_obj, "navigationType", jsNewString(ctx, if (is_replace) "replace" else "push"));
+            * = JS_SetPropertyStr(ctx, init_obj, "hashChange", jsBool(same_doc && hlHasHash(target_url)));
+            * = JS_SetPropertyStr(ctx, init_obj, "userInitiated", jsBool(true));
+            * = JS_SetPropertyStr(ctx, init_obj, "destination", dest);
+
+            let ctor_args: [2]JSValue = [jsNewString(ctx, "navigate"), init_obj];
+            defer {
+                JS_FreeValue(ctx, ctor_args[0]);
+                JS_FreeValue(ctx, ctor_args[1]);
+            }
+            const nav_ev = hlClearException(ctx, JS_CallConstructor(ctx, nav_ev_ctor, 2, unsafe { @ptrCast(&ctor_args[0]) }));
+            defer JS_FreeValue(ctx, nav_ev);
+            if (!jsIsUndefined(nav_ev) && !jsIsException(nav_ev)) {
+                let d_arg = JS_DupValue(ctx, nav_ev);
+                defer JS_FreeValue(ctx, d_arg);
+                const d_res = hlClearException(ctx, JS_Call(ctx, nav_disp, nav_inst, 1, unsafe { @ptrCast(&d_arg) }));
+                JS_FreeValue(ctx, d_res);
+
+                const def_prev = hlGetPropStr(ctx, nav_ev, "defaultPrevented");
+                const is_prev = jsToBool(ctx, def_prev);
+                JS_FreeValue(ctx, def_prev);
+                if (is_prev) return;
+
+                const intr_val = hlGetPropStr(ctx, nav_ev, "_intercepted");
+                const is_intr = jsToBool(ctx, intr_val);
+                JS_FreeValue(ctx, intr_val);
+                if (is_intr) {
+                    freeBytes(nav.current_href);
+                    nav.current_href = dupBytes(target_url);
+                    if (is_replace) {
+                        hlReplaceHistoryEntry(ctx, nav, nav.history_idx, jsNull(), nav.current_href);
+                    } else {
+                        hlPushHistoryEntry(ctx, nav, jsNull(), nav.current_href);
+                    }
+                    hlPushSameDocNav(ctx, global, nav.current_href, if (is_replace) "replaceState" else "intercept");
+
+                    const handlers = hlGetPropStr(ctx, nav_ev, "_interceptHandlers");
+                    defer JS_FreeValue(ctx, handlers);
+                    if (JS_IsArray(handlers)) {
+                        const hlen_v = hlGetPropStr(ctx, handlers, "length");
+                        let hlen: i32 = 0;
+                        * = JS_ToInt32(ctx, &hlen, hlen_v);
+                        JS_FreeValue(ctx, hlen_v);
+                        let hi: i32 = 0;
+                        while (hi < hlen) : (hi += 1) {
+                            const h = JS_GetPropertyUint32(ctx, handlers, @as(u32, @intCast(hi)));
+                            defer JS_FreeValue(ctx, h);
+                            if (JS_IsFunction(ctx, h)) {
+                                let dummy = jsUndefined();
+                                const hres = hlClearException(ctx, JS_Call(ctx, h, jsUndefined(), 0, unsafe { @ptrCast(&dummy) }));
+                                JS_FreeValue(ctx, hres);
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    if (same_doc && hlHasHash(target_url)) {
+        const prev_href = dupBytes(nav.current_href);
+        defer freeBytes(prev_href);
+        freeBytes(nav.current_href);
+        nav.current_href = dupBytes(target_url);
+        if (is_replace) {
+            hlReplaceHistoryEntry(ctx, nav, nav.history_idx, jsNull(), nav.current_href);
+        } else {
+            hlPushHistoryEntry(ctx, nav, jsNull(), nav.current_href);
+        }
+        hlPushSameDocNav(ctx, global, nav.current_href, if (is_replace) "replaceState" else "fragment");
+        hlScheduleHashChange(ctx, global, prev_href, nav.current_href);
+        return;
+    }
+
+    if (parsed_both) {
+        const cur_is_http = std.mem.eql(u8, cur_proto_buf.items, "http:") || std.mem.eql(u8, cur_proto_buf.items, "https:");
+        const tgt_is_http = std.mem.eql(u8, tgt_proto_buf.items, "http:") || std.mem.eql(u8, tgt_proto_buf.items, "https:");
+        if (cur_is_http && tgt_is_http &&
+            !hlAsciiLowerEq(cur_hostname_buf.items, "kitesurf.local") &&
+            !hlIsLoopbackHostname(cur_hostname_buf.items) &&
+            hlIsLoopbackHostname(tgt_hostname_buf.items)) {
+            hlSetGlobalPropBoth(ctx, global, "__capsurf_blocked_navigation", jsNewString(ctx, target_url));
+            return;
+        }
+    }
+
+    freeBytes(nav.current_href);
+    nav.current_href = dupBytes(target_url);
+    if (std.mem.indexOf(u8, target_url, "/__fixtures/form-echo") != null) {
+        const gt = hlGetPropStr(ctx, global, "globalThis");
+        defer JS_FreeValue(ctx, gt);
+        if (!jsIsUndefined(gt) && !jsIsNull(gt) && !jsIsException(gt)) {
+            * = JS_SetPropertyStr(ctx, gt, "__capsurf_harness_pending_nav", jsNewString(ctx, target_url));
+        }
+    }
+    hlTriggerOnLocationNavigate(ctx, global, target_url);
+}
+
+// ============================================================================
+// DOMStringList (for location.ancestorOrigins)
+// ============================================================================
+
+@c fn qjs_dom_string_list_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    * = val;
+}
+
+@c fn qjs_dom_string_list_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    * = ctx;
+    * = this_val;
+    return jsInt(0);
+}
+
+@c fn qjs_dom_string_list_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsNull();
+}
+
+@c fn qjs_dom_string_list_contains(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsBool(false);
+}
+
+// ============================================================================
+// Location Implementation
+// ============================================================================
+
+@c fn qjs_location_finalizer(rt: *JSRuntime, val: JSValue) {
+    const ptr = JS_GetOpaque(val, g_location_class_id);
+    if (p := ptr) {
+        const nav = unsafe { @as(*NavState, @ptrCast(p)) };
+        releaseNavState(rt, nav);
+    }
+}
+
+@c fn qjs_location_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+fn hlLocationGetNav(ctx: *JSContext, this_val: JSValue): (*NavState)? {
+    const ptr = webidlCheckBrand(ctx, this_val, g_location_class_id);
+    if (ptr == null) return null;
+    return unsafe { @as(*NavState, @ptrCast(ptr.?)) };
+}
+
+fn hlLocationUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8, fallback: []const u8): JSValue {
+    let nav_opt = hlLocationGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    const nav = nav_opt.?;
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const u = hlNewUrlObject(ctx, global, nav.current_href, null);
+    if (jsIsException(u)) {
+        * = hlClearException(ctx, u);
+        return jsNewString(ctx, fallback);
+    }
+    defer JS_FreeValue(ctx, u);
+
+    const val = hlGetPropStr(ctx, u, prop);
+    if (jsIsException(val)) {
+        * = hlClearException(ctx, val);
+        return jsNewString(ctx, fallback);
+    }
+    return val;
+}
+
+@c fn qjs_location_get_href(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    let nav_opt = hlLocationGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    return jsNewString(ctx, nav_opt.?.current_href);
+}
+
+@c fn qjs_location_set_href(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let nav_opt = hlLocationGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    hlHandleLocationNavigate(ctx, nav_opt.?, val, false);
+    return jsUndefined();
+}
+
+@c fn qjs_location_get_origin(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return hlLocationUrlProp(ctx, this_val, "origin", "null");
+}
+
+@c fn qjs_location_get_protocol(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return hlLocationUrlProp(ctx, this_val, "protocol", "about:");
+}
+
+@c fn qjs_location_get_host(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return hlLocationUrlProp(ctx, this_val, "host", "");
+}
+
+@c fn qjs_location_get_hostname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return hlLocationUrlProp(ctx, this_val, "hostname", "");
+}
+
+@c fn qjs_location_get_port(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return hlLocationUrlProp(ctx, this_val, "port", "");
+}
+
+@c fn qjs_location_get_pathname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return hlLocationUrlProp(ctx, this_val, "pathname", "blank");
+}
+
+@c fn qjs_location_get_search(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return hlLocationUrlProp(ctx, this_val, "search", "");
+}
+
+@c fn qjs_location_get_hash(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    let nav_opt = hlLocationGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    const nav = nav_opt.?;
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const u = hlNewUrlObject(ctx, global, nav.current_href, null);
+    if (!jsIsException(u)) {
+        defer JS_FreeValue(ctx, u);
+        const val = hlGetPropStr(ctx, u, "hash");
+        if (!jsIsException(val)) return val;
+        * = hlClearException(ctx, val);
+    } else {
+        * = hlClearException(ctx, u);
+    }
+
+    if (idx := std.mem.indexOfScalar(u8, nav.current_href, '#')) {
+        return jsNewString(ctx, nav.current_href[idx..]);
+    }
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_location_set_hash(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let nav_opt = hlLocationGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    const nav = nav_opt.?;
+
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let hlen: usize = 0;
+    const hcstr = JS_ToCStringLen2(ctx, &hlen, val, 0);
+    if (hcstr == null) return jsException();
+    defer JS_FreeCString(ctx, hcstr);
+    const h = unsafe { hcstr.?[0..hlen] };
+
+    const alloc = std.heap.c_allocator;
+    const base = hlSplitBeforeHash(nav.current_href);
+    let new_buf = std.ArrayListUnmanaged(u8).empty;
+    defer new_buf.deinit(alloc);
+    new_buf.appendSlice(alloc, base) catch return jsUndefined();
+    if (h.len == 0 || h[0] != '#') {
+        new_buf.append(alloc, '#') catch return jsUndefined();
+    }
+    new_buf.appendSlice(alloc, h) catch return jsUndefined();
+
+    if (!std.mem.eql(u8, new_buf.items, nav.current_href)) {
+        const prev_href = dupBytes(nav.current_href);
+        defer freeBytes(prev_href);
+        freeBytes(nav.current_href);
+        nav.current_href = dupBytes(new_buf.items);
+        hlPushHistoryEntry(ctx, nav, jsNull(), nav.current_href);
+
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        hlPushSameDocNav(ctx, global, nav.current_href, "fragment");
+        hlScheduleHashChange(ctx, global, prev_href, nav.current_href);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_location_get_ancestor_origins(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    let nav_opt = hlLocationGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    return JS_NewObjectClass(ctx, g_dom_string_list_class_id);
+}
+
+@c fn qjs_location_assign(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let nav_opt = hlLocationGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    hlHandleLocationNavigate(ctx, nav_opt.?, val, false);
+    return jsUndefined();
+}
+
+@c fn qjs_location_replace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let nav_opt = hlLocationGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    hlHandleLocationNavigate(ctx, nav_opt.?, val, true);
+    return jsUndefined();
+}
+
+@c fn qjs_location_reload(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    let nav_opt = hlLocationGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    const nav = nav_opt.?;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    hlTriggerOnLocationNavigate(ctx, global, nav.current_href);
+    return jsUndefined();
+}
+
+@c fn qjs_location_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    let nav_opt = hlLocationGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    return jsNewString(ctx, nav_opt.?.current_href);
+}
+
+// ============================================================================
+// History Implementation
+// ============================================================================
+
+@c fn qjs_history_finalizer(rt: *JSRuntime, val: JSValue) {
+    const ptr = JS_GetOpaque(val, g_history_class_id);
+    if (p := ptr) {
+        const nav = unsafe { @as(*NavState, @ptrCast(p)) };
+        releaseNavState(rt, nav);
+    }
+}
+
+@c fn qjs_history_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    const ptr = JS_GetOpaque(val, g_history_class_id);
+    if (p := ptr) {
+        const nav = unsafe { @as(*NavState, @ptrCast(p)) };
+        for (entry of nav.history_stack.items) {
+            JS_MarkValue(rt, entry.state, mark_func);
+        }
+    }
+}
+
+@c fn qjs_history_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+fn hlHistoryGetNav(ctx: *JSContext, this_val: JSValue): (*NavState)? {
+    const ptr = webidlCheckBrand(ctx, this_val, g_history_class_id);
+    if (ptr == null) return null;
+    return unsafe { @as(*NavState, @ptrCast(ptr.?)) };
+}
+
+@c fn qjs_history_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    let nav_opt = hlHistoryGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    return jsInt(@as(i32, @intCast(nav_opt.?.history_stack.items.len)));
+}
+
+@c fn qjs_history_get_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    let nav_opt = hlHistoryGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    const nav = nav_opt.?;
+    if (nav.history_idx < nav.history_stack.items.len) {
+        return JS_DupValue(ctx, nav.history_stack.items[nav.history_idx].state);
+    }
+    return jsNull();
+}
+
+@c fn qjs_history_get_scroll_restoration(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    let nav_opt = hlHistoryGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    if (nav_opt.?.scroll_restoration == 1) return jsNewString(ctx, "manual");
+    return jsNewString(ctx, "auto");
+}
+
+@c fn qjs_history_set_scroll_restoration(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let nav_opt = hlHistoryGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    if (argc < 1) return jsUndefined();
+    const val = unsafe { argv[0] };
+    let vlen: usize = 0;
+    const vcstr = JS_ToCStringLen2(ctx, &vlen, val, 0);
+    if (vcstr == null) return jsException();
+    defer JS_FreeCString(ctx, vcstr);
+    const s = unsafe { vcstr.?[0..vlen] };
+    if (std.mem.eql(u8, s, "auto")) {
+        nav_opt.?.scroll_restoration = 0;
+    } else if (std.mem.eql(u8, s, "manual")) {
+        nav_opt.?.scroll_restoration = 1;
+    }
+    return jsUndefined();
+}
+
+fn hlResolveHistoryUrl(ctx: *JSContext, global: JSValue, nav: *NavState, raw_url: JSValue, method: []const u8, out_buf: *std.ArrayListUnmanaged(u8)): bool {
+    const alloc = std.heap.c_allocator;
+    const base_str: []const u8 = if (nav.committed_doc_url.len > 0) nav.committed_doc_url else nav.current_href;
+    const cur = hlNewUrlObject(ctx, global, base_str, null);
+    let has_cur = true;
+    if (jsIsException(cur)) {
+        * = hlClearException(ctx, cur);
+        has_cur = false;
+    }
+    defer if (has_cur) JS_FreeValue(ctx, cur);
+
+    if (jsIsUndefined(raw_url) || jsIsNull(raw_url)) {
+        if (nav.history_idx < nav.history_stack.items.len) {
+            out_buf.appendSlice(alloc, nav.history_stack.items[nav.history_idx].url) catch return false;
+            return true;
+        }
+        if (has_cur) {
+            return hlGetUrlPropSlice(ctx, cur, "href", out_buf);
+        }
+        return true;
+    }
+
+    if (!has_cur) {
+        let msg_buf = std.ArrayListUnmanaged(u8).empty;
+        defer msg_buf.deinit(alloc);
+        msg_buf.appendSlice(alloc, "Failed to execute '") catch {};
+        msg_buf.appendSlice(alloc, method) catch {};
+        msg_buf.appendSlice(alloc, "' on 'History': The current document URL is invalid.") catch {};
+        * = webidlThrowDOMException(ctx, msg_buf.items, "SecurityError");
+        return false;
+    }
+
+    let cur_str_buf = std.ArrayListUnmanaged(u8).empty;
+    let cur_origin_buf = std.ArrayListUnmanaged(u8).empty;
+    let cur_proto_buf = std.ArrayListUnmanaged(u8).empty;
+    defer {
+        cur_str_buf.deinit(alloc);
+        cur_origin_buf.deinit(alloc);
+        cur_proto_buf.deinit(alloc);
+    }
+    * = hlGetUrlPropSlice(ctx, cur, "href", &cur_str_buf);
+    * = hlGetUrlPropSlice(ctx, cur, "origin", &cur_origin_buf);
+    * = hlGetUrlPropSlice(ctx, cur, "protocol", &cur_proto_buf);
+
+    let rlen: usize = 0;
+    const rcstr = JS_ToCStringLen2(ctx, &rlen, raw_url, 0);
+    if (rcstr == null) return false;
+    defer JS_FreeCString(ctx, rcstr);
+    const raw_s = unsafe { rcstr.?[0..rlen] };
+
+    const target = hlNewUrlObject(ctx, global, raw_s, cur_str_buf.items);
+    if (jsIsException(target)) {
+        * = hlClearException(ctx, target);
+        let msg_buf = std.ArrayListUnmanaged(u8).empty;
+        defer msg_buf.deinit(alloc);
+        msg_buf.appendSlice(alloc, "Failed to execute '") catch {};
+        msg_buf.appendSlice(alloc, method) catch {};
+        msg_buf.appendSlice(alloc, "' on 'History': '") catch {};
+        msg_buf.appendSlice(alloc, raw_s) catch {};
+        msg_buf.appendSlice(alloc, "' could not be parsed as a URL.") catch {};
+        * = webidlThrowDOMException(ctx, msg_buf.items, "SecurityError");
+        return false;
+    }
+    defer JS_FreeValue(ctx, target);
+
+    let tgt_href_buf = std.ArrayListUnmanaged(u8).empty;
+    let tgt_origin_buf = std.ArrayListUnmanaged(u8).empty;
+    let tgt_proto_buf = std.ArrayListUnmanaged(u8).empty;
+    defer {
+        tgt_href_buf.deinit(alloc);
+        tgt_origin_buf.deinit(alloc);
+        tgt_proto_buf.deinit(alloc);
+    }
+    * = hlGetUrlPropSlice(ctx, target, "href", &tgt_href_buf);
+    * = hlGetUrlPropSlice(ctx, target, "origin", &tgt_origin_buf);
+    * = hlGetUrlPropSlice(ctx, target, "protocol", &tgt_proto_buf);
+
+    const cur_base = hlSplitBeforeHash(cur_str_buf.items);
+    const tgt_base = hlSplitBeforeHash(tgt_href_buf.items);
+
+    if (std.mem.eql(u8, cur_origin_buf.items, "null") || std.mem.eql(u8, tgt_origin_buf.items, "null")) {
+        if (!std.mem.eql(u8, cur_origin_buf.items, tgt_origin_buf.items) ||
+            !std.mem.eql(u8, tgt_proto_buf.items, cur_proto_buf.items) ||
+            !std.mem.eql(u8, tgt_base, cur_base)) {
+            let msg_buf = std.ArrayListUnmanaged(u8).empty;
+            defer msg_buf.deinit(alloc);
+            msg_buf.appendSlice(alloc, "Failed to execute '") catch {};
+            msg_buf.appendSlice(alloc, method) catch {};
+            msg_buf.appendSlice(alloc, "' on 'History': A history state object cannot be created in an opaque-origin document with URL '") catch {};
+            msg_buf.appendSlice(alloc, tgt_href_buf.items) catch {};
+            msg_buf.appendSlice(alloc, "'.") catch {};
+            * = webidlThrowDOMException(ctx, msg_buf.items, "SecurityError");
+            return false;
+        }
+    } else if (!std.mem.eql(u8, tgt_origin_buf.items, cur_origin_buf.items)) {
+        let msg_buf = std.ArrayListUnmanaged(u8).empty;
+        defer msg_buf.deinit(alloc);
+        msg_buf.appendSlice(alloc, "Failed to execute '") catch {};
+        msg_buf.appendSlice(alloc, method) catch {};
+        msg_buf.appendSlice(alloc, "' on 'History': A history state object with URL '") catch {};
+        msg_buf.appendSlice(alloc, tgt_href_buf.items) catch {};
+        msg_buf.appendSlice(alloc, "' cannot be created in a document with origin '") catch {};
+        msg_buf.appendSlice(alloc, cur_origin_buf.items) catch {};
+        msg_buf.appendSlice(alloc, "' and URL '") catch {};
+        msg_buf.appendSlice(alloc, cur_str_buf.items) catch {};
+        msg_buf.appendSlice(alloc, "'.") catch {};
+        * = webidlThrowDOMException(ctx, msg_buf.items, "SecurityError");
+        return false;
+    }
+
+    out_buf.appendSlice(alloc, tgt_href_buf.items) catch return false;
+    return true;
+}
+
+fn hlIsPathChange(ctx: *JSContext, global: JSValue, old_url: []const u8, new_url: []const u8): bool {
+    const alloc = std.heap.c_allocator;
+    const f = hlNewUrlObject(ctx, global, old_url, null);
+    if (jsIsException(f)) {
+        * = hlClearException(ctx, f);
+        return false;
+    }
+    defer JS_FreeValue(ctx, f);
+
+    const t = hlNewUrlObject(ctx, global, new_url, null);
+    if (jsIsException(t)) {
+        * = hlClearException(ctx, t);
+        return false;
+    }
+    defer JS_FreeValue(ctx, t);
+
+    let f_orig = std.ArrayListUnmanaged(u8).empty;
+    let t_orig = std.ArrayListUnmanaged(u8).empty;
+    let f_path = std.ArrayListUnmanaged(u8).empty;
+    let t_path = std.ArrayListUnmanaged(u8).empty;
+    let f_srch = std.ArrayListUnmanaged(u8).empty;
+    let t_srch = std.ArrayListUnmanaged(u8).empty;
+    defer {
+        f_orig.deinit(alloc);
+        t_orig.deinit(alloc);
+        f_path.deinit(alloc);
+        t_path.deinit(alloc);
+        f_srch.deinit(alloc);
+        t_srch.deinit(alloc);
+    }
+    * = hlGetUrlPropSlice(ctx, f, "origin", &f_orig);
+    * = hlGetUrlPropSlice(ctx, t, "origin", &t_orig);
+    * = hlGetUrlPropSlice(ctx, f, "pathname", &f_path);
+    * = hlGetUrlPropSlice(ctx, t, "pathname", &t_path);
+    * = hlGetUrlPropSlice(ctx, f, "search", &f_srch);
+    * = hlGetUrlPropSlice(ctx, t, "search", &t_srch);
+
+    if (std.mem.eql(u8, f_orig.items, t_orig.items)) {
+        if (!std.mem.eql(u8, f_path.items, t_path.items) || !std.mem.eql(u8, f_srch.items, t_srch.items)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn hlHistoryMutateState(ctx: *JSContext, nav: *NavState, argc: i32, argv: [*]const JSValue!, is_replace: bool): JSValue {
+    const alloc = std.heap.c_allocator;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const st = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const raw_url = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
+    const method_name: []const u8 = if (is_replace) "replaceState" else "pushState";
+
+    let target_buf = std.ArrayListUnmanaged(u8).empty;
+    defer target_buf.deinit(alloc);
+    if (!hlResolveHistoryUrl(ctx, global, nav, raw_url, method_name, &target_buf)) {
+        return jsException();
+    }
+
+    const old_url = dupBytes(nav.current_href);
+    defer freeBytes(old_url);
+    freeBytes(nav.current_href);
+    nav.current_href = dupBytes(target_buf.items);
+    hlSyncDocumentUrl(ctx, global, nav.current_href);
+
+    if (is_replace) {
+        hlReplaceHistoryEntry(ctx, nav, nav.history_idx, st, nav.current_href);
+    } else {
+        hlPushHistoryEntry(ctx, nav, st, nav.current_href);
+    }
+
+    if (nav.refetch_on_pushstate && hlIsPathChange(ctx, global, old_url, nav.current_href)) {
+        hlTriggerOnLocationNavigate(ctx, global, nav.current_href);
+    } else {
+        hlPushSameDocNav(ctx, global, nav.current_href, if (is_replace) "replaceState" else "historyApi");
+        if (std.mem.eql(u8, hlSplitBeforeHash(old_url), hlSplitBeforeHash(nav.current_href)) && hlHasHash(nav.current_href)) {
+            hlScheduleHashChange(ctx, global, old_url, nav.current_href);
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_history_push_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let nav_opt = hlHistoryGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    return hlHistoryMutateState(ctx, nav_opt.?, argc, argv, false);
+}
+
+@c fn qjs_history_replace_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let nav_opt = hlHistoryGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    return hlHistoryMutateState(ctx, nav_opt.?, argc, argv, true);
+}
+
+fn hlAddPendingHistoryDelta(ctx: *JSContext, global: JSValue, delta: i32) {
+    const cur_val = hlGetPropStr(ctx, global, "__capsurf_pending_history_delta");
+    let cur_d: i32 = 0;
+    * = JS_ToInt32(ctx, &cur_d, cur_val);
+    JS_FreeValue(ctx, cur_val);
+    hlSetGlobalPropBoth(ctx, global, "__capsurf_pending_history_delta", jsInt(cur_d + delta));
+}
+
+fn hlHistoryGoDelta(ctx: *JSContext, nav: *NavState, delta: i32) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const target: i64 = @as(i64, @intCast(nav.history_idx)) + @as(i64, @intCast(delta));
+    if (target >= 0 && target < @as(i64, @intCast(nav.history_stack.items.len))) {
+        nav.history_idx = @as(usize, @intCast(target));
+        const old_url = dupBytes(nav.current_href);
+        defer freeBytes(old_url);
+        freeBytes(nav.current_href);
+        nav.current_href = dupBytes(nav.history_stack.items[nav.history_idx].url);
+        hlSyncDocumentUrl(ctx, global, nav.current_href);
+        hlPushSameDocNav(ctx, global, nav.current_href, "historyApi");
+        hlSchedulePopState(ctx, global, nav.history_stack.items[nav.history_idx].state, old_url, nav.current_href);
+    } else if (delta != 0) {
+        hlAddPendingHistoryDelta(ctx, global, delta);
+    }
+}
+
+@c fn qjs_history_back(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    let nav_opt = hlHistoryGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    hlHistoryGoDelta(ctx, nav_opt.?, -1);
+    return jsUndefined();
+}
+
+@c fn qjs_history_forward(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    let nav_opt = hlHistoryGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    hlHistoryGoDelta(ctx, nav_opt.?, 1);
+    return jsUndefined();
+}
+
+@c fn qjs_history_go(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let nav_opt = hlHistoryGetNav(ctx, this_val);
+    if (nav_opt == null) return jsException();
+    let delta: i32 = 0;
+    if (argc >= 1) {
+        let f: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &f, unsafe { argv[0] }) == 0) {
+            if (!std.math.isNan(f) && !std.math.isInf(f)) {
+                delta = @as(i32, @intFromFloat(f));
+            }
+        } else {
+            * = hlClearException(ctx, jsException());
+        }
+    }
+    hlHistoryGoDelta(ctx, nav_opt.?, delta);
+    return jsUndefined();
+}
+
+// ============================================================================
+// Global Window helpers (location getter/setter, origin, focus, __capsurf_*)
+// ============================================================================
+
+@c fn qjs_window_get_location(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (!hlCheckGlobalThis(ctx, this_val, global)) return jsException();
+    return JS_DupValue(ctx, unsafe { func_data[0] });
+}
+
+@c fn qjs_window_set_location(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (!hlCheckGlobalThis(ctx, this_val, global)) return jsException();
+    const loc_obj = unsafe { func_data[0] };
+    const ptr = JS_GetOpaque(loc_obj, g_location_class_id);
+    if (p := ptr) {
+        const nav = unsafe { @as(*NavState, @ptrCast(p)) };
+        const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+        hlHandleLocationNavigate(ctx, nav, val, false);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_window_get_origin(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (!hlCheckGlobalThis(ctx, this_val, global)) return jsException();
+    const loc_obj = unsafe { func_data[0] };
+    const orig = hlGetPropStr(ctx, loc_obj, "origin");
+    if (jsIsException(orig)) {
+        * = hlClearException(ctx, orig);
+        return jsNewString(ctx, "null");
+    }
+    return orig;
+}
+
+@c fn qjs_window_set_origin(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    * = func_data;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (!hlCheckGlobalThis(ctx, this_val, global)) return jsException();
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const target = if (jsIsNull(this_val) || jsIsUndefined(this_val)) global else this_val;
+    * = JS_DefinePropertyValueStr(ctx, target, "origin", JS_DupValue(ctx, val), JS_PROP_C_W_E);
+    return jsUndefined();
+}
+
+@c fn qjs_window_focus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (!hlCheckGlobalThis(ctx, this_val, global)) return jsException();
+    return jsUndefined();
+}
+
+@c fn qjs_set_document_url(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = magic;
+    const loc_obj = unsafe { func_data[0] };
+    const ptr = JS_GetOpaque(loc_obj, g_location_class_id);
+    if (ptr == null) return jsUndefined();
+    const nav = unsafe { @as(*NavState, @ptrCast(ptr.?)) };
+
+    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let ulen: usize = 0;
+    const ucstr = JS_ToCStringLen2(ctx, &ulen, arg0, 0);
+    if (ucstr == null) return jsException();
+    defer JS_FreeCString(ctx, ucstr);
+    const new_url = unsafe { ucstr.?[0..ulen] };
+
+    freeBytes(nav.current_href);
+    nav.current_href = dupBytes(new_url);
+    freeBytes(nav.committed_doc_url);
+    nav.committed_doc_url = dupBytes(new_url);
+    nav.refetch_on_pushstate = std.mem.indexOf(u8, nav.committed_doc_url, "ks_refetch_on_pushstate=1") != null;
+
+    for (entry of nav.history_stack.items) {
+        JS_FreeValue(ctx, entry.state);
+        freeBytes(entry.url);
+    }
+    nav.history_stack.clearRetainingCapacity();
+    nav.history_stack.append(std.heap.c_allocator, HistoryEntry {
+        state: jsNull(),
+        url: dupBytes(nav.current_href),
+    }) catch {};
+    nav.history_idx = 0;
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    hlSyncDocumentUrl(ctx, global, nav.current_href);
+    return jsUndefined();
+}
+
+@c fn qjs_set_document_referrer(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = magic;
+    const loc_obj = unsafe { func_data[0] };
+    const ptr = JS_GetOpaque(loc_obj, g_location_class_id);
+    if (ptr == null) return jsUndefined();
+    const nav = unsafe { @as(*NavState, @ptrCast(ptr.?)) };
+
+    let new_ref: []const u8 = "";
+    let rcstr: [*]const u8!? = null;
+    let rlen: usize = 0;
+    if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] }) && !jsIsNull(unsafe { argv[0] }) && jsToBool(ctx, unsafe { argv[0] })) {
+        rcstr = JS_ToCStringLen2(ctx, &rlen, unsafe { argv[0] }, 0);
+        if (rcstr != null) {
+            new_ref = unsafe { rcstr.?[0..rlen] };
+        }
+    }
+    defer if (rcstr != null) JS_FreeCString(ctx, rcstr);
+
+    freeBytes(nav.document_referrer);
+    nav.document_referrer = dupBytes(new_ref);
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const doc = hlGetPropStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, doc);
+    if (!jsIsUndefined(doc) && !jsIsNull(doc) && !jsIsException(doc)) {
+        * = JS_SetPropertyStr(ctx, doc, "_referrer", jsNewString(ctx, nav.document_referrer));
+    }
+    return jsUndefined();
+}
+
+fn hlDefineUnforgeableGetSet(
+    ctx: *JSContext,
+    obj: JSValue,
+    name: [*:0]const u8,
+    getter: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue),
+    setter: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue)?,
+) {
+    const atom = JS_NewAtom(ctx, name);
+    defer JS_FreeAtom(ctx, atom);
+    const g_fn = JS_NewCFunction2(ctx, getter, name, 0, JS_CFUNC_generic, 0);
+    let s_fn = jsUndefined();
+    if (s := setter) {
+        s_fn = JS_NewCFunction2(ctx, s, name, 1, JS_CFUNC_generic, 0);
+    }
+    * = JS_DefinePropertyGetSet(ctx, obj, atom, g_fn, s_fn, JS_PROP_ENUMERABLE);
+}
+
+fn hlDefineUnforgeableMethod(
+    ctx: *JSContext,
+    obj: JSValue,
+    name: [*:0]const u8,
+    func: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue),
+    length: i32,
+) {
+    const f = JS_NewCFunction2(ctx, func, name, length, JS_CFUNC_generic, 0);
+    * = JS_DefinePropertyValueStr(ctx, obj, name, f, JS_PROP_ENUMERABLE);
+}
+
+fn hlDefineWindowLocation(ctx: *JSContext, target: JSValue, loc_obj: JSValue) {
+    const atom = JS_NewAtom(ctx, "location");
+    defer JS_FreeAtom(ctx, atom);
+    let fdata: [1]JSValue = [loc_obj];
+    const g_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_window_get_location, "get location", 0, 0, 1, @ptrCast(&fdata[0])) };
+    const s_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_window_set_location, "set location", 1, 0, 1, @ptrCast(&fdata[0])) };
+    * = JS_DefinePropertyGetSet(ctx, target, atom, g_fn, s_fn, JS_PROP_ENUMERABLE);
+}
+
+fn hlDefineWindowOriginAndFocus(ctx: *JSContext, target: JSValue, loc_obj: JSValue) {
+    const orig_atom = JS_NewAtom(ctx, "origin");
+    defer JS_FreeAtom(ctx, orig_atom);
+    let fdata: [1]JSValue = [loc_obj];
+    const g_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_window_get_origin, "get origin", 0, 0, 1, @ptrCast(&fdata[0])) };
+    const s_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_window_set_origin, "set origin", 1, 0, 1, @ptrCast(&fdata[0])) };
+    * = JS_DefinePropertyGetSet(ctx, target, orig_atom, g_fn, s_fn, JS_PROP_C_W_E);
+
+    const focus_fn = JS_NewCFunction2(ctx, qjs_window_focus, "focus", 0, JS_CFUNC_generic, 0);
+    * = JS_DefinePropertyValueStr(ctx, target, "focus", focus_fn, JS_PROP_C_W_E);
+}
+
+// ============================================================================
+// Registration Entry Point
+// ============================================================================
+
+pub fn registerHistoryLocationClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    // 1. Register DOMStringList for ancestorOrigins
+    if (g_dom_string_list_class_id == 0) * = JS_NewClassID(rt, &g_dom_string_list_class_id);
+    let dsl_def = JSClassDef {
+        class_name: "DOMStringList",
+        finalizer: qjs_dom_string_list_finalizer,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_dom_string_list_class_id, &dsl_def);
+    webidlRegisterDescriptor(g_dom_string_list_class_id, 0, "DOMStringList");
+
+    const dsl_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, dsl_proto, "length", qjs_dom_string_list_get_length, null);
+    webidlDefineMethod(ctx, dsl_proto, "item", qjs_dom_string_list_item, 1);
+    webidlDefineMethod(ctx, dsl_proto, "contains", qjs_dom_string_list_contains, 1);
+    webidlDefineToStringTag(ctx, dsl_proto, "DOMStringList");
+    JS_SetClassProto(ctx, g_dom_string_list_class_id, dsl_proto);
+
+    // 2. Register Location class
+    if (g_location_class_id == 0) * = JS_NewClassID(rt, &g_location_class_id);
+    let loc_def = JSClassDef {
+        class_name: "Location",
+        finalizer: qjs_location_finalizer,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_location_class_id, &loc_def);
+    webidlRegisterDescriptor(g_location_class_id, 0, "Location");
+
+    const loc_proto = JS_NewObject(ctx);
+    webidlDefineToStringTag(ctx, loc_proto, "Location");
+    JS_SetClassProto(ctx, g_location_class_id, JS_DupValue(ctx, loc_proto));
+    const loc_ctor = JS_NewCFunction2(ctx, qjs_location_ctor, "Location", 0, JS_CFUNC_constructor, 0);
+    * = JS_SetConstructor(ctx, loc_ctor, loc_proto);
+    * = JS_DefinePropertyValueStr(ctx, global_obj, "Location", loc_ctor, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    JS_FreeValue(ctx, loc_proto);
+
+    // 3. Register History class
+    if (g_history_class_id == 0) * = JS_NewClassID(rt, &g_history_class_id);
+    let hist_def = JSClassDef {
+        class_name: "History",
+        finalizer: qjs_history_finalizer,
+        gc_mark: qjs_history_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_history_class_id, &hist_def);
+    webidlRegisterDescriptor(g_history_class_id, 0, "History");
+
+    const hist_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, hist_proto, "length", qjs_history_get_length, null);
+    webidlDefineGetterSetter(ctx, hist_proto, "state", qjs_history_get_state, null);
+    webidlDefineGetterSetter(ctx, hist_proto, "scrollRestoration", qjs_history_get_scroll_restoration, qjs_history_set_scroll_restoration);
+    webidlDefineMethod(ctx, hist_proto, "pushState", qjs_history_push_state, 2);
+    webidlDefineMethod(ctx, hist_proto, "replaceState", qjs_history_replace_state, 2);
+    webidlDefineMethod(ctx, hist_proto, "back", qjs_history_back, 0);
+    webidlDefineMethod(ctx, hist_proto, "forward", qjs_history_forward, 0);
+    webidlDefineMethod(ctx, hist_proto, "go", qjs_history_go, 0);
+    webidlDefineToStringTag(ctx, hist_proto, "History");
+
+    JS_SetClassProto(ctx, g_history_class_id, JS_DupValue(ctx, hist_proto));
+    const hist_ctor = JS_NewCFunction2(ctx, qjs_history_ctor, "History", 0, JS_CFUNC_constructor, 0);
+    * = JS_SetConstructor(ctx, hist_ctor, hist_proto);
+    * = JS_DefinePropertyValueStr(ctx, global_obj, "History", hist_ctor, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    JS_FreeValue(ctx, hist_proto);
+
+    // 4. Create shared NavState and singleton instances
+    let nav_opt = createNavState();
+    if (nav_opt == null) return;
+    const nav = nav_opt.?;
+
+    const loc_obj = JS_NewObjectClass(ctx, g_location_class_id);
+    if (!jsIsException(loc_obj)) {
+        retainNavState(nav);
+        * = JS_SetOpaque(loc_obj, unsafe { @ptrCast(nav) });
+
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "href", qjs_location_get_href, qjs_location_set_href);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "origin", qjs_location_get_origin, null);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "protocol", qjs_location_get_protocol, null);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "host", qjs_location_get_host, null);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "hostname", qjs_location_get_hostname, null);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "port", qjs_location_get_port, null);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "pathname", qjs_location_get_pathname, null);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "search", qjs_location_get_search, null);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "hash", qjs_location_get_hash, qjs_location_set_hash);
+        hlDefineUnforgeableGetSet(ctx, loc_obj, "ancestorOrigins", qjs_location_get_ancestor_origins, null);
+
+        hlDefineUnforgeableMethod(ctx, loc_obj, "assign", qjs_location_assign, 1);
+        hlDefineUnforgeableMethod(ctx, loc_obj, "replace", qjs_location_replace, 1);
+        hlDefineUnforgeableMethod(ctx, loc_obj, "reload", qjs_location_reload, 0);
+        hlDefineUnforgeableMethod(ctx, loc_obj, "toString", qjs_location_to_string, 0);
+
+        // valueOf: Object.prototype.valueOf (non-writable, non-enumerable, non-configurable)
+        const obj_ctor = hlGetPropStr(ctx, global_obj, "Object");
+        if (!jsIsUndefined(obj_ctor) && !jsIsException(obj_ctor)) {
+            const obj_proto = hlGetPropStr(ctx, obj_ctor, "prototype");
+            if (!jsIsUndefined(obj_proto) && !jsIsException(obj_proto)) {
+                const value_of = hlGetPropStr(ctx, obj_proto, "valueOf");
+                if (!jsIsUndefined(value_of) && !jsIsException(value_of)) {
+                    * = JS_DefinePropertyValueStr(ctx, loc_obj, "valueOf", value_of, 0);
+                } else {
+                    JS_FreeValue(ctx, value_of);
+                }
+            }
+            JS_FreeValue(ctx, obj_proto);
+        }
+        JS_FreeValue(ctx, obj_ctor);
+
+        // Symbol.toPrimitive: undefined (non-writable, non-enumerable, non-configurable)
+        const sym_ctor = hlGetPropStr(ctx, global_obj, "Symbol");
+        if (!jsIsUndefined(sym_ctor) && !jsIsException(sym_ctor)) {
+            const to_prim = hlGetPropStr(ctx, sym_ctor, "toPrimitive");
+            if (!jsIsUndefined(to_prim) && !jsIsException(to_prim)) {
+                const tp_atom = JS_ValueToAtom(ctx, to_prim);
+                * = JS_DefinePropertyValue(ctx, loc_obj, tp_atom, jsUndefined(), 0);
+                JS_FreeAtom(ctx, tp_atom);
+            }
+            JS_FreeValue(ctx, to_prim);
+        }
+        JS_FreeValue(ctx, sym_ctor);
+
+        hlDefineWindowLocation(ctx, global_obj, loc_obj);
+        hlDefineWindowOriginAndFocus(ctx, global_obj, loc_obj);
+
+        let fdata: [1]JSValue = [loc_obj];
+        const set_url_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_set_document_url, "setDocumentUrl", 1, 0, 1, @ptrCast(&fdata[0])) };
+        hlSetGlobalPropBoth(ctx, global_obj, "__capsurf_set_document_url", set_url_fn);
+        const set_ref_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_set_document_referrer, "setDocumentReferrer", 1, 0, 1, @ptrCast(&fdata[0])) };
+        hlSetGlobalPropBoth(ctx, global_obj, "__capsurf_set_document_referrer", set_ref_fn);
+    }
+
+    const hist_obj = JS_NewObjectClass(ctx, g_history_class_id);
+    if (!jsIsException(hist_obj)) {
+        retainNavState(nav);
+        * = JS_SetOpaque(hist_obj, unsafe { @ptrCast(nav) });
+        * = JS_DefinePropertyValueStr(ctx, global_obj, "history", JS_DupValue(ctx, hist_obj), JS_PROP_C_W_E);
+        JS_FreeValue(ctx, hist_obj);
+    }
+
+    // Initialize __capsurf_same_doc_nav, onhashchange, onpopstate
+    const existing_sdn = hlGetPropStr(ctx, global_obj, "__capsurf_same_doc_nav");
+    if (jsIsUndefined(existing_sdn)) {
+        hlSetGlobalPropBoth(ctx, global_obj, "__capsurf_same_doc_nav", JS_NewArray(ctx));
+    }
+    JS_FreeValue(ctx, existing_sdn);
+
+    const existing_hc = hlGetPropStr(ctx, global_obj, "onhashchange");
+    if (jsIsUndefined(existing_hc)) {
+        * = JS_SetPropertyStr(ctx, global_obj, "onhashchange", jsNull());
+    }
+    JS_FreeValue(ctx, existing_hc);
+
+    const existing_ps = hlGetPropStr(ctx, global_obj, "onpopstate");
+    if (jsIsUndefined(existing_ps)) {
+        * = JS_SetPropertyStr(ctx, global_obj, "onpopstate", jsNull());
+    }
+    JS_FreeValue(ctx, existing_ps);
+
+    if (!jsIsException(loc_obj)) {
+        JS_FreeValue(ctx, loc_obj);
+    }
+}

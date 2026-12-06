@@ -4195,3 +4195,5 @@
   - `collections.js` 仅余 `HTMLCollection`/`RadioNodeList`；`matchMedia` 与 `Screen` 全部原生化。
 - **Phase 1330A — UI 事件群与 Fetch `Headers` 下沉 CP 底座**:
   - `event.js` 仅余基类 `Event`/`CustomEvent`（~390 行），其余 32 个子类已全部下沉 CP；`fetch_impl.cp` 通过 `_guard` getter/setter 与 `Request`/`Response` 无缝衔接。
+- **Phase 1330B — `History`/`Location` 与 `XMLHttpRequest`/`EventSource` 下沉 CP 底座**:
+  - `history_location_impl.cp` 与 `xhr_sse_impl.cp` 单波削减 `window.js` 1,096 行（-48,464 B），`runtime.js` 累计瘦身达 542,572 B。

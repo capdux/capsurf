@@ -6427,3 +6427,7 @@
   - `src/js/impl/ui_events_impl.cp` (新增): 原生实现 `UIEvent`..`TouchEvent` 13 个事件与触摸类。
   - `src/js/impl/fetch_impl.cp` (新增): 原生实现 `Headers`、`Headers Iterator` 与五态 guard 校验。
   - `src/js/dom_binding.cp`, `src/js/shim/events/event.js`, `src/js/shim/file.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `event.js` 755 行与 `file.js` 266 行；`runtime.js` 降至 `3,789,908` B（-40,001 B）。
+- **Phase 1330B (`History`/`Location` + `XMLHttpRequest`/`EventSource` Native CP Sink)**:
+  - `src/js/impl/history_location_impl.cp` (新增): 原生实现 `History`、`Location` 及状态栈/URL 解析同步。
+  - `src/js/impl/xhr_sse_impl.cp` (新增): 原生实现 `XMLHttpRequestEventTarget`、`XMLHttpRequestUpload`、`XMLHttpRequest` 与 `EventSource`。
+  - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 1,096 行；`runtime.js` 降至 `3,741,444` B（-48,464 B）。
