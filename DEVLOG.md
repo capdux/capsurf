@@ -4211,3 +4211,5 @@
   - `web_apis_misc_impl.cp` 上线，累计瘦身突破 803 KB（`3,480,720` B）。
 - **Phase 1334A — CSS Typed OM 与 4×4 `DOMMatrix` 全套接口下沉 CP 底座**:
   - `css_typed_om_impl.cp` 单波削减 `window.js` 3,209 行（-114,709 B），`runtime.js` 跌破 3.40 MB（`3,366,011` B，累计瘦身 918,005 B）。
+- **Phase 1334B — DOM 集合族（`HTMLCollection`/`NodeList`/`HTMLAllCollection`）下沉 CP 底座**:
+  - `collections_node_impl.cp` 上线，`collections.js` 35 KB 几乎清零，`runtime.js` 累计瘦身达 952,957 B（`3.33 MB`）。

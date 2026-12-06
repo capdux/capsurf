@@ -6453,3 +6453,6 @@
 - **Phase 1334A (CSS Typed OM + `DOMMatrix` Native CP Sink)**:
   - `src/js/impl/css_typed_om_impl.cp` (新增/接入): 原生实现 `DOMMatrix*`、`CSSStyleValue`/`CSSUnitValue`/`CSSMath*`/`CSSColor*`/`CSSTransform*`/`StylePropertyMap*` 全套 35+ WebIDL 类。
   - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 3,209 行；`runtime.js` 降至 `3,366,011` B（-114,709 B）。
+- **Phase 1334B (`HTMLCollection`/`NodeList` Collections Native CP Sink)**:
+  - `src/js/impl/collections_node_impl.cp` (新增/接入): 原生实现 `HTMLCollection`、`HTMLFormControlsCollection`、`RadioNodeList`、`HTMLOptionsCollection`、`HTMLAllCollection`、`NodeList`（含 QuickJS Exotic 代理与 `HTMLAllCollection` `call_fn`）。
+  - `src/js/dom_binding.cp`, `src/js/shim/collections.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简 `collections.js` 至 50 行桥接；`runtime.js` 降至 `3,331,059` B（-34,952 B）。
