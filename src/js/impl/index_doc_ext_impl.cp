@@ -1386,6 +1386,25 @@ fn deHasFormPseudo(sel: []const u8): bool {
     return JS_Call(ctx, match_fn, jsUndefined(), 4, &args);
 }
 
+fn deWrapSelectorMethod(ctx: *JSContext, global: JSValue, wrapper_name: [*:0]const u8, inner_fn: JSValue): JSValue {
+    const wrap_fn = deGetGlobalOrFallback(ctx, global, wrapper_name);
+    defer JS_FreeValue(ctx, wrap_fn);
+    if (JS_IsFunction(ctx, wrap_fn)) {
+        let wargs: [1]JSValue = [inner_fn];
+        const wrapped = JS_Call(ctx, wrap_fn, global, 1, &wargs);
+        if (!jsIsException(wrapped) && JS_IsFunction(ctx, wrapped)) {
+            JS_FreeValue(ctx, inner_fn);
+            return wrapped;
+        }
+        if (jsIsException(wrapped)) {
+            JS_FreeValue(ctx, deClearException(ctx, wrapped));
+        } else {
+            JS_FreeValue(ctx, wrapped);
+        }
+    }
+    return inner_fn;
+}
+
 fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
     const nl_ctor = deGetGlobalOrFallback(ctx, global, "NodeList");
     defer JS_FreeValue(ctx, nl_ctor);
@@ -1493,6 +1512,9 @@ fn deWrapNodeList(ctx: *JSContext, global: JSValue, arr: JSValue): JSValue {
             JS_FreeValue(ctx, deCallUpgradeElement(ctx, global, item));
             JS_FreeValue(ctx, item);
         }
+        const out = deWrapNodeList(ctx, global, nodes);
+        JS_FreeValue(ctx, nodes);
+        return out;
     }
     return nodes;
 }
@@ -4515,7 +4537,12 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     const orig_qs = JS_GetPropertyStr(ctx, doc_proto, "querySelector");
     if (JS_IsFunction(ctx, orig_qs)) {
         let qsdata: [2]JSValue = [orig_qs, global];
-        const qs_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_query_selector, "querySelector", 1, 0, 2, &qsdata);
+        const qs_fn = deWrapSelectorMethod(
+            ctx,
+            global,
+            "wrapQuerySelector",
+            JS_NewCFunctionData2(ctx, qjs_de_doc_query_selector, "querySelector", 1, 0, 2, &qsdata),
+        );
         deMarkNative(ctx, global, qs_fn, "querySelector");
         * = JS_SetPropertyStr(ctx, doc_proto, "querySelector", qs_fn);
     }
@@ -4525,7 +4552,12 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     const orig_qsa = JS_GetPropertyStr(ctx, doc_proto, "querySelectorAll");
     if (JS_IsFunction(ctx, orig_qsa)) {
         let qsadata: [2]JSValue = [orig_qsa, global];
-        const qsa_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_query_selector_all, "querySelectorAll", 1, 0, 2, &qsadata);
+        const qsa_fn = deWrapSelectorMethod(
+            ctx,
+            global,
+            "wrapQuerySelectorAll",
+            JS_NewCFunctionData2(ctx, qjs_de_doc_query_selector_all, "querySelectorAll", 1, 0, 2, &qsadata),
+        );
         deMarkNative(ctx, global, qsa_fn, "querySelectorAll");
         * = JS_SetPropertyStr(ctx, doc_proto, "querySelectorAll", qsa_fn);
     }

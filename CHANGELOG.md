@@ -6714,3 +6714,11 @@
   - `src/js/impl/{window_css_rawmap_impl,window_css_gcs_impl}.cp`（`getRootNode()` 为 `Document` 时优先作为样式作用域）
   - `src/js/impl/{html_input_impl,html_element_impl,shim_boot_bridges_impl}.cp`（`Element.prototype` 属性方法回退与 `__capsurf_register_html_element_core` 挂载）
   - `src/js/impl/{fragment_shadow_impl,html_classes_batch3_impl,node_core_impl}.cp`（`DocumentFragment.prototype.nodeType` getter、`_isTemplateDoc` 标记与 `characterDataReplaceData` 暴露）
+
+### Phase 1376 (2026-12-07)
+- **修改**：
+  - `src/js/impl/{html_input_impl,shim_boot_bridges_impl}.cp`（调整 `HTMLElement`/`HTMLInputElement` 注册顺序、重挂原型链与动态属性方法回退）
+  - `src/js/impl/index_doc_ext_impl.cp`（`Document.prototype.querySelector`/`querySelectorAll` 接入 `wrapQuerySelector`/`wrapQuerySelectorAll` 与 `NodeList` 包装）
+  - `src/js/impl/fetch_core_impl.cp`（`fcRunCorsPreflight` 跳过浏览器自注入标头）
+  - `src/js/impl/element_ext_impl.cp`（`qjs_element_set_data` 回退读取 `this_val.textContent` 长度）
+  - `src/js/impl/{index_boot_impl,node_core_impl}.cp`（`createElement` 跳过惰性模板文档、`cloneNodeImpl` 空命名空间处理）

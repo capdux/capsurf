@@ -1105,6 +1105,15 @@ fn fcRunCorsPreflight(
     defer unsafe_names.deinit(alloc);
 
     for (entry of req_headers) {
+        if (std.ascii.eqlIgnoreCase(entry.name, "origin") ||
+            std.ascii.eqlIgnoreCase(entry.name, "referer") ||
+            std.ascii.eqlIgnoreCase(entry.name, "user-agent") ||
+            std.ascii.eqlIgnoreCase(entry.name, "accept-encoding") ||
+            std.ascii.eqlIgnoreCase(entry.name, "cookie") ||
+            std.ascii.eqlIgnoreCase(entry.name, "host"))
+        {
+            continue;
+        }
         if (isCorsUnsafeRequestHeader(entry.name, entry.value)) {
             unsafe_names.append(alloc, entry.name) catch {};
         }

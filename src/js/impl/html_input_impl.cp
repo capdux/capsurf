@@ -2188,40 +2188,18 @@ fn callElementProtoAttrMethod(ctx: *JSContext, this_val: JSValue, is_set: bool, 
 @c fn qjs_input_set_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const name_v = argAt(argc, argv, 0);
     const val_v = argAt(argc, argv, 1);
-    let called = false;
-    if (rs := getRealmState(ctx)) {
-        if (JS_IsFunction(ctx, rs.orig_set_attr)) {
-            called = true;
-            const res = jsCall2(ctx, rs.orig_set_attr, this_val, name_v, val_v);
-            if (jsIsException(res)) return res;
-            JS_FreeValue(ctx, res);
-        }
-    }
-    if (!called) {
-        const res = callElementProtoAttrMethod(ctx, this_val, true, name_v, val_v);
-        if (jsIsException(res)) return res;
-        JS_FreeValue(ctx, res);
-    }
+    const res = callElementProtoAttrMethod(ctx, this_val, true, name_v, val_v);
+    if (jsIsException(res)) return res;
+    JS_FreeValue(ctx, res);
     maybeResanitizeEmailMultiple(ctx, this_val, name_v);
     return jsUndefined();
 }
 
 @c fn qjs_input_remove_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const name_v = argAt(argc, argv, 0);
-    let called = false;
-    if (rs := getRealmState(ctx)) {
-        if (JS_IsFunction(ctx, rs.orig_remove_attr)) {
-            called = true;
-            const res = jsCall1(ctx, rs.orig_remove_attr, this_val, name_v);
-            if (jsIsException(res)) return res;
-            JS_FreeValue(ctx, res);
-        }
-    }
-    if (!called) {
-        const res = callElementProtoAttrMethod(ctx, this_val, false, name_v, jsUndefined());
-        if (jsIsException(res)) return res;
-        JS_FreeValue(ctx, res);
-    }
+    const res = callElementProtoAttrMethod(ctx, this_val, false, name_v, jsUndefined());
+    if (jsIsException(res)) return res;
+    JS_FreeValue(ctx, res);
     maybeResanitizeEmailMultiple(ctx, this_val, name_v);
     return jsUndefined();
 }
@@ -3196,6 +3174,18 @@ fn registerHtmlInputElementImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
         JS_FreeValue(ctx, el_ctor);
     }
     defer JS_FreeValue(ctx, html_el_proto);
+
+    const existing_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLInputElement") };
+    if (isObjectOrFunction(existing_ctor)) {
+        const existing_proto = unsafe { JS_GetPropertyStr(ctx, existing_ctor, "prototype") };
+        if (isObjectOrFunction(existing_proto) && isObjectOrFunction(html_el_proto)) {
+            * = JS_SetPrototype(ctx, existing_proto, html_el_proto);
+        }
+        JS_FreeValue(ctx, existing_proto);
+        JS_FreeValue(ctx, existing_ctor);
+        return;
+    }
+    JS_FreeValue(ctx, existing_ctor);
 
     if (g_html_input_element_class_id == 0) {
         * = JS_NewClassID(rt, &g_html_input_element_class_id);

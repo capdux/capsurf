@@ -2617,7 +2617,7 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
         defer alloc.free(ns_str);
 
         let clone = jsNull();
-        if (ns.tag == JS_TAG_STRING && !std.mem.eql(u8, ns_str, "http://www.w3.org/1999/xhtml")) {
+        if (ns.tag == JS_TAG_STRING && ns_str.len > 0 && !std.mem.eql(u8, ns_str, "http://www.w3.org/1999/xhtml")) {
             clone = callMethod2(ctx, doc, "createElementNS", ns, qname);
         } else {
             const tag = getLowerTagName(ctx, node, alloc);

@@ -4385,3 +4385,9 @@
   - **`whpCurrentDocOrigin` 悬空切片崩溃**：`arena.deinit()` 在 `jsNewString(ctx, s)` 前提前释放导致 `new Worker()` 触发 `SIGSEGV`，改为 `defer arena.deinit()` 后首通。
   - **`d.ownerDocument !== document` 样式域断点**：在 `window_css_rawmap_impl.cp` 与 `window_css_gcs_impl.cp` 中优先使用 `nodeType == 9` 的 `getRootNode()`，打通 `cssom-insert-rule-cascade`。
 - **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `cssom-insert-rule-cascade` **1/1**、`intersection-observer` **14/17**、`dedicated-worker` `"a blob worker"` **PASS**。
+
+## Phase 1376: `form-named-properties` (6/6) & `invalid-selector-throws` (2/2) 全绿
+- **核心排障**：
+  - **`HTMLElement` 注册时序倒置**：`__capsurf_register_html_element_core` 原先在 `__capsurf_register_html_innertext_slot` 创建 `HTMLElement` 之前执行并早退，导致 `click`/`focus`/`blur` 缺失且 `HTMLInputElement.prototype` 原型链错落至 `Element.prototype`。调整顺序并重挂原型后 `form-named-properties` 6/6 全绿。
+  - **`Document.prototype.querySelector` 未接入校验**：`index_doc_ext_impl.cp` 覆盖 `Document.prototype` 时未通过 `wrapQuerySelector`/`wrapQuerySelectorAll` 包装，接入后 `invalid-selector-throws` 2/2 全绿。
+- **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `form-named-properties` **6/6**、`invalid-selector-throws` **2/2**、`shadow-dom` Test 2 **PASS**。

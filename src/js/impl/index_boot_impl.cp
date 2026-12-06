@@ -3428,9 +3428,15 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
             JS_FreeValue(ctx, sa);
         }
 
+        const inert_v = JS_GetPropertyStr(ctx, this_val, "_isInertTemplateDocument");
+        const tpl_v = JS_GetPropertyStr(ctx, this_val, "_isTemplateDoc");
+        const is_inert_tpl = jsToBool(ctx, inert_v) || jsToBool(ctx, tpl_v);
+        JS_FreeValue(ctx, inert_v);
+        JS_FreeValue(ctx, tpl_v);
+
         const get_def = JS_GetPropertyStr(ctx, gt, "__capsurf_getCustomElementDefinition");
         let def = jsNull();
-        if (is_html_doc && JS_IsFunction(ctx, get_def)) {
+        if (is_html_doc && !is_inert_tpl && JS_IsFunction(ctx, get_def)) {
             if (!jsIsNull(is_opt)) {
                 let d_args: [1]JSValue = [is_opt];
                 const ed = JS_Call(ctx, get_def, jsUndefined(), 1, &d_args);

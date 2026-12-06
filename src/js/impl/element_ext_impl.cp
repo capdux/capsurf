@@ -1146,22 +1146,25 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
             JS_FreeValue(ctx, s);
         } else {
             const nat = JS_GetPropertyStr(ctx, global, "nativeElementGetTextContent");
+            let tc_r = jsUndefined();
             if (JS_IsFunction(ctx, nat)) {
                 let dummy: [1]JSValue = [jsUndefined()];
-                const r = unsafe { JS_Call(ctx, nat, this_val, 0, @ptrCast(&dummy[0])) };
-                if (!jsIsException(r)) {
-                    if (extIsTruthy(ctx, r)) {
-                        const s = extToStringVal(ctx, r);
-                        const len_v = JS_GetPropertyStr(ctx, s, "length");
-                        cur_len = extGetInt32(ctx, len_v);
-                        JS_FreeValue(ctx, len_v);
-                        JS_FreeValue(ctx, s);
-                    }
-                } else {
-                    extClearExc(ctx);
-                }
-                JS_FreeValue(ctx, r);
+                tc_r = unsafe { JS_Call(ctx, nat, this_val, 0, @ptrCast(&dummy[0])) };
+            } else {
+                tc_r = JS_GetPropertyStr(ctx, this_val, "textContent");
             }
+            if (!jsIsException(tc_r)) {
+                if (extIsTruthy(ctx, tc_r)) {
+                    const s = extToStringVal(ctx, tc_r);
+                    const len_v = JS_GetPropertyStr(ctx, s, "length");
+                    cur_len = extGetInt32(ctx, len_v);
+                    JS_FreeValue(ctx, len_v);
+                    JS_FreeValue(ctx, s);
+                }
+            } else {
+                extClearExc(ctx);
+            }
+            JS_FreeValue(ctx, tc_r);
             JS_FreeValue(ctx, nat);
         }
         JS_FreeValue(ctx, dv);
