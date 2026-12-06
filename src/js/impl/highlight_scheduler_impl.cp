@@ -1,0 +1,2153 @@
+// src/js/impl/highlight_scheduler_impl.cp
+// Native CP implementation for CSS Custom Highlight API (Highlight, HighlightRegistry)
+// and Prioritized Task Scheduling API (TaskSignal, TaskController, Scheduler)
+
+import {
+    JSRuntime,
+    JSContext,
+    JSClassDef,
+    JSGCObjectHeader,
+    JSValue,
+    JS_TAG_OBJECT,
+    JS_NewClassID,
+    JS_NewClass,
+    JS_NewObject,
+    JS_NewObjectClass,
+    JS_NewArray,
+    JS_SetClassProto,
+    JS_SetPrototype,
+    JS_SetConstructor,
+    JS_GetGlobalObject,
+    JS_GetProperty,
+    JS_GetPropertyStr,
+    JS_GetPropertyUint32,
+    JS_SetPropertyStr,
+    JS_SetPropertyUint32,
+    JS_DefinePropertyValue,
+    JS_DefinePropertyValueStr,
+    JS_NewCFunction2,
+    JS_NewCFunctionData2,
+    JS_CFUNC_constructor,
+    JS_Call,
+    JS_CallConstructor,
+    JS_NewPromiseCapability,
+    JS_NewStringLen,
+    JS_ToCStringLen2,
+    JS_ToFloat64,
+    JS_FreeCString,
+    JS_FreeValue,
+    JS_FreeValueRT,
+    JS_FreeAtom,
+    JS_ValueToAtom,
+    JS_MarkValue,
+    JS_DupValue,
+    JS_GetOpaque,
+    JS_SetOpaque,
+    JS_IsArray,
+    JS_IsFunction,
+    JS_GetException,
+    JS_Throw,
+    JS_PROP_C_W_E,
+    JS_PROP_ENUMERABLE,
+    JS_PROP_CONFIGURABLE,
+    jsInt,
+    jsFloat,
+    jsBool,
+    jsToBool,
+    jsNewString,
+    jsUndefined,
+    jsNull,
+    jsException,
+    jsIsUndefined,
+    jsIsNull,
+    jsIsException,
+} from "../qjs_engine.cp";
+import {
+    webidlRegisterDescriptor,
+    webidlCheckBrand,
+    webidlThrowTypeError,
+    webidlThrowDOMException,
+    webidlDefineMethod,
+    webidlDefineGetterSetter,
+    webidlDefineToStringTag,
+} from "../webidl_runtime.cp";
+
+pub let g_highlight_class_id: u32 = 0;
+pub let g_highlight_registry_class_id: u32 = 0;
+pub let g_hs_iter_class_id: u32 = 0;
+pub let g_tasksignal_class_id: u32 = 0;
+pub let g_taskcontroller_class_id: u32 = 0;
+pub let g_scheduler_class_id: u32 = 0;
+
+// ---------------------------------------------------------------------------
+// Shared Helpers
+// ---------------------------------------------------------------------------
+
+fn clearPendingException(ctx: *JSContext) {
+    const exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
+fn newJsStr(ctx: *JSContext, s: []const u8): JSValue {
+    return unsafe { JS_NewStringLen(ctx, @ptrCast(s.ptr), s.len) };
+}
+
+fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const sym_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Symbol") };
+    defer JS_FreeValue(ctx, sym_ctor);
+    if (jsIsUndefined(sym_ctor) || jsIsException(sym_ctor)) {
+        clearPendingException(ctx);
+        return 0;
+    }
+    const iter_sym = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") };
+    defer JS_FreeValue(ctx, iter_sym);
+    if (jsIsUndefined(iter_sym) || jsIsException(iter_sym)) {
+        clearPendingException(ctx);
+        return 0;
+    }
+    return JS_ValueToAtom(ctx, iter_sym);
+}
+
+fn jsValToAllocString(ctx: *JSContext, val: JSValue): ([]u8)? {
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (cstr == null) return null;
+    defer JS_FreeCString(ctx, cstr);
+    const buf = std.heap.c_allocator.alloc(u8, len) catch return null;
+    if (len > 0) {
+        const src = unsafe { cstr.?[0..len] };
+        @memcpy(buf, src);
+    }
+    return buf;
+}
+
+fn createTypeErrorValue(ctx: *JSContext, msg: []const u8): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, global, "TypeError") };
+    defer JS_FreeValue(ctx, ctor);
+    if (jsIsUndefined(ctor) || jsIsException(ctor)) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    const msg_val = newJsStr(ctx, msg);
+    let args: [1]JSValue = [msg_val];
+    const err_obj = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, msg_val);
+    if (jsIsException(err_obj)) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    return err_obj;
+}
+
+fn createDOMExceptionValue(ctx: *JSContext, msg: []const u8, name: []const u8): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, global, "DOMException") };
+    defer JS_FreeValue(ctx, ctor);
+    if (jsIsUndefined(ctor) || jsIsException(ctor)) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    const msg_val = newJsStr(ctx, msg);
+    const name_val = newJsStr(ctx, name);
+    let args: [2]JSValue = [msg_val, name_val];
+    const err_obj = unsafe { JS_CallConstructor(ctx, ctor, 2, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, msg_val);
+    JS_FreeValue(ctx, name_val);
+    if (jsIsException(err_obj)) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    return err_obj;
+}
+
+fn createEventValue(ctx: *JSContext, evt_type: []const u8): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, global, "Event") };
+    defer JS_FreeValue(ctx, ctor);
+    if (jsIsUndefined(ctor) || jsIsException(ctor)) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    const type_val = newJsStr(ctx, evt_type);
+    let args: [1]JSValue = [type_val];
+    const evt = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, type_val);
+    if (jsIsException(evt)) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    return evt;
+}
+
+fn callGlobalSetTimeout(ctx: *JSContext, cb: JSValue, delay_ms: f64): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const st_fn = unsafe { JS_GetPropertyStr(ctx, global, "setTimeout") };
+    defer JS_FreeValue(ctx, st_fn);
+    if (!JS_IsFunction(ctx, st_fn)) {
+        return jsInt(0);
+    }
+    const delay_val = jsFloat(delay_ms);
+    let args: [2]JSValue = [cb, delay_val];
+    const res = unsafe { JS_Call(ctx, st_fn, global, 2, @ptrCast(&args[0])) };
+    if (jsIsException(res)) {
+        clearPendingException(ctx);
+        return jsInt(0);
+    }
+    return res;
+}
+
+fn callGlobalClearTimeout(ctx: *JSContext, timer_id: JSValue) {
+    if (jsIsUndefined(timer_id) || jsIsNull(timer_id)) return;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ct_fn = unsafe { JS_GetPropertyStr(ctx, global, "clearTimeout") };
+    defer JS_FreeValue(ctx, ct_fn);
+    if (!JS_IsFunction(ctx, ct_fn)) return;
+    let args: [1]JSValue = [timer_id];
+    const res = unsafe { JS_Call(ctx, ct_fn, global, 1, @ptrCast(&args[0])) };
+    if (jsIsException(res)) {
+        clearPendingException(ctx);
+    } else {
+        JS_FreeValue(ctx, res);
+    }
+}
+
+fn sameValueZero(ctx: *JSContext, a: JSValue, b: JSValue): bool {
+    if (a.tag == b.tag) {
+        if (a.tag == JS_TAG_OBJECT) {
+            return unsafe { a.u.uint64 == b.u.uint64 };
+        }
+        if (a.tag == 0 || a.tag == 1) {
+            return unsafe { a.u.uint64 == b.u.uint64 };
+        }
+        if (a.tag == 2 || a.tag == 3) {
+            return true;
+        }
+    }
+    // Fallback for strings / numbers / mixed numeric tags
+    let len_a: usize = 0;
+    let len_b: usize = 0;
+    const sa = JS_ToCStringLen2(ctx, &len_a, a, 0);
+    const sb = JS_ToCStringLen2(ctx, &len_b, b, 0);
+    if (sa != null && sb != null && a.tag == b.tag) {
+        const eq = len_a == len_b && std.mem.eql(u8, unsafe { sa.?[0..len_a] }, unsafe { sb.?[0..len_b] });
+        JS_FreeCString(ctx, sa);
+        JS_FreeCString(ctx, sb);
+        return eq;
+    }
+    if (sa != null) JS_FreeCString(ctx, sa);
+    if (sb != null) JS_FreeCString(ctx, sb);
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// Shared Native Iterator (for Highlight & HighlightRegistry)
+// ---------------------------------------------------------------------------
+
+// kind:
+//   0 = Highlight values / keys
+//   1 = Highlight entries ([v, v])
+//   2 = HighlightRegistry keys
+//   3 = HighlightRegistry values
+//   4 = HighlightRegistry entries ([k, v])
+struct HsIteratorData {
+    target: JSValue,
+    index: usize,
+    kind: u8,
+}
+
+@c fn qjs_hs_iter_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_hs_iter_class_id)) {
+        const data = unsafe { @as(*HsIteratorData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, data.target);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_hs_iter_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_hs_iter_class_id)) {
+        const data = unsafe { @as(*HsIteratorData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.target, mark_func);
+    }
+}
+
+@c fn qjs_hs_iter_self(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = argc;
+    * = argv;
+    return JS_DupValue(ctx, this_val);
+}
+
+fn makeIterResult(ctx: *JSContext, val: JSValue, done: bool): JSValue {
+    const res = JS_NewObject(ctx);
+    if (jsIsException(res)) {
+        JS_FreeValue(ctx, val);
+        return res;
+    }
+    * = unsafe { JS_DefinePropertyValueStr(ctx, res, "value", val, JS_PROP_C_W_E) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, res, "done", jsBool(done), JS_PROP_C_W_E) };
+    return res;
+}
+
+@c fn qjs_hs_iter_next(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_hs_iter_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HsIteratorData, @ptrCast(ptr.?)) };
+
+    if (data.kind <= 1) {
+        const hl_ptr = JS_GetOpaque(data.target, g_highlight_class_id);
+        if (hl_ptr == null) {
+            return makeIterResult(ctx, jsUndefined(), true);
+        }
+        const hl = unsafe { @as(*HighlightData, @ptrCast(hl_ptr.?)) };
+        if (data.index >= hl.items.items.len) {
+            return makeIterResult(ctx, jsUndefined(), true);
+        }
+        const item = hl.items.items[data.index];
+        data.index += 1;
+        if (data.kind == 0) {
+            return makeIterResult(ctx, JS_DupValue(ctx, item), false);
+        }
+        const pair = JS_NewArray(ctx);
+        if (jsIsException(pair)) return pair;
+        * = unsafe { JS_SetPropertyUint32(ctx, pair, 0, JS_DupValue(ctx, item)) };
+        * = unsafe { JS_SetPropertyUint32(ctx, pair, 1, JS_DupValue(ctx, item)) };
+        return makeIterResult(ctx, pair, false);
+    }
+
+    const reg_ptr = JS_GetOpaque(data.target, g_highlight_registry_class_id);
+    if (reg_ptr == null) {
+        return makeIterResult(ctx, jsUndefined(), true);
+    }
+    const reg = unsafe { @as(*HighlightRegistryData, @ptrCast(reg_ptr.?)) };
+    if (data.index >= reg.entries.items.len) {
+        return makeIterResult(ctx, jsUndefined(), true);
+    }
+    const ent = reg.entries.items[data.index];
+    data.index += 1;
+    if (data.kind == 2) {
+        return makeIterResult(ctx, newJsStr(ctx, ent.key), false);
+    }
+    if (data.kind == 3) {
+        return makeIterResult(ctx, JS_DupValue(ctx, ent.val), false);
+    }
+    const pair = JS_NewArray(ctx);
+    if (jsIsException(pair)) return pair;
+    * = unsafe { JS_SetPropertyUint32(ctx, pair, 0, newJsStr(ctx, ent.key)) };
+    * = unsafe { JS_SetPropertyUint32(ctx, pair, 1, JS_DupValue(ctx, ent.val)) };
+    return makeIterResult(ctx, pair, false);
+}
+
+fn createHsIterator(ctx: *JSContext, target: JSValue, kind: u8): JSValue {
+    const obj = JS_NewObjectClass(ctx, g_hs_iter_class_id);
+    if (jsIsException(obj)) return obj;
+    let data = std.heap.c_allocator.create(HsIteratorData) catch {
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    };
+    data.* = HsIteratorData{
+        target: JS_DupValue(ctx, target),
+        index: 0,
+        kind: kind,
+    };
+    unsafe { JS_SetOpaque(obj, @ptrCast(data)); }
+    return obj;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Highlight (CSS Custom Highlight API)
+// ---------------------------------------------------------------------------
+
+struct HighlightData {
+    items: std.ArrayListUnmanaged(JSValue),
+    priority: i32,
+    hl_type: u8, // 0 = "highlight", 1 = "spelling-error", 2 = "grammar-error"
+}
+
+fn highlightTypeStr(t: u8): []const u8 {
+    if (t == 1) return "spelling-error";
+    if (t == 2) return "grammar-error";
+    return "highlight";
+}
+
+fn parseHighlightType(s: []const u8): u8? {
+    if (std.mem.eql(u8, s, "highlight")) return 0;
+    if (std.mem.eql(u8, s, "spelling-error")) return 1;
+    if (std.mem.eql(u8, s, "grammar-error")) return 2;
+    return null;
+}
+
+fn hasPropDefined(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): bool {
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, name) };
+    if (jsIsException(v)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    const ok = !jsIsUndefined(v);
+    JS_FreeValue(ctx, v);
+    return ok;
+}
+
+fn isAbstractRange(ctx: *JSContext, v: JSValue): bool {
+    if (v.tag != JS_TAG_OBJECT) return false;
+    if (!hasPropDefined(ctx, v, "startContainer")) return false;
+    if (!hasPropDefined(ctx, v, "endContainer")) return false;
+    if (!hasPropDefined(ctx, v, "startOffset")) return false;
+    if (!hasPropDefined(ctx, v, "endOffset")) return false;
+    return true;
+}
+
+fn highlightContains(ctx: *JSContext, data: *const HighlightData, v: JSValue): usize? {
+    let i: usize = 0;
+    while (i < data.items.items.len) : (i += 1) {
+        if (sameValueZero(ctx, data.items.items[i], v)) {
+            return i;
+        }
+    }
+    return null;
+}
+
+@c fn qjs_highlight_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_highlight_class_id)) {
+        const data = unsafe { @as(*HighlightData, @ptrCast(ptr)) };
+        for (item of data.items.items) {
+            JS_FreeValueRT(rt, item);
+        }
+        data.items.deinit(std.heap.c_allocator);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_highlight_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_highlight_class_id)) {
+        const data = unsafe { @as(*HighlightData, @ptrCast(ptr)) };
+        for (item of data.items.items) {
+            JS_MarkValue(rt, item, mark_func);
+        }
+    }
+}
+
+@c fn qjs_highlight_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'Highlight': Please use the 'new' operator.");
+    }
+    let items: std.ArrayListUnmanaged(JSValue) = .empty;
+    let i: i32 = 0;
+    while (i < argc) : (i += 1) {
+        const r = unsafe { argv[@as(usize, @intCast(i))] };
+        if (!isAbstractRange(ctx, r)) {
+            for (item of items.items) {
+                JS_FreeValue(ctx, item);
+            }
+            items.deinit(std.heap.c_allocator);
+            const msg = std.fmt.allocPrint(
+                std.heap.c_allocator,
+                "Failed to construct 'Highlight': parameter {d} is not of type 'AbstractRange'.",
+                .{ i + 1 },
+            ) catch {
+                return webidlThrowTypeError(ctx, "Failed to construct 'Highlight': parameter is not of type 'AbstractRange'.");
+            };
+            defer std.heap.c_allocator.free(msg);
+            return webidlThrowTypeError(ctx, msg);
+        }
+        if (items.items.len == 0) {
+            items.append(std.heap.c_allocator, JS_DupValue(ctx, r)) catch {
+                items.deinit(std.heap.c_allocator);
+                return jsException();
+            };
+        } else {
+            let dup = false;
+            for (existing of items.items) {
+                if (sameValueZero(ctx, existing, r)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                items.append(std.heap.c_allocator, JS_DupValue(ctx, r)) catch {
+                    for (item of items.items) JS_FreeValue(ctx, item);
+                    items.deinit(std.heap.c_allocator);
+                    return jsException();
+                };
+            }
+        }
+    }
+
+    const obj = JS_NewObjectClass(ctx, g_highlight_class_id);
+    if (jsIsException(obj)) {
+        for (item of items.items) JS_FreeValue(ctx, item);
+        items.deinit(std.heap.c_allocator);
+        return obj;
+    }
+
+    let data = std.heap.c_allocator.create(HighlightData) catch {
+        for (item of items.items) JS_FreeValue(ctx, item);
+        items.deinit(std.heap.c_allocator);
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    };
+    data.* = HighlightData{
+        items: items,
+        priority: 0,
+        hl_type: 0,
+    };
+    unsafe { JS_SetOpaque(obj, @ptrCast(data)); }
+    return obj;
+}
+
+@c fn qjs_highlight_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightData, @ptrCast(ptr.?)) };
+    return jsInt(@as(i32, @intCast(data.items.items.len)));
+}
+
+@c fn qjs_highlight_get_priority(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightData, @ptrCast(ptr.?)) };
+    return jsInt(data.priority);
+}
+
+@c fn qjs_highlight_set_priority(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightData, @ptrCast(ptr.?)) };
+    if (argc < 1) {
+        data.priority = 0;
+        return jsUndefined();
+    }
+    let f: f64 = 0.0;
+    if (unsafe { JS_ToFloat64(ctx, &f, argv[0]) } != 0) {
+        return jsException();
+    }
+    if (!std.math.isFinite(f)) {
+        data.priority = 0;
+    } else {
+        const truncated = @trunc(f);
+        const mod_val = @rem(truncated, 4294967296.0);
+        let iv = @as(i64, @intFromFloat(mod_val));
+        if (iv >= 2147483648) iv -= 4294967296;
+        if (iv < -2147483648) iv += 4294967296;
+        data.priority = @as(i32, @intCast(iv));
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_highlight_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightData, @ptrCast(ptr.?)) };
+    return newJsStr(ctx, highlightTypeStr(data.hl_type));
+}
+
+@c fn qjs_highlight_set_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightData, @ptrCast(ptr.?)) };
+    if (argc < 1) return jsUndefined();
+    let len: usize = 0;
+    const cstr = unsafe { JS_ToCStringLen2(ctx, &len, argv[0], 0) };
+    if (cstr == null) return jsException();
+    defer JS_FreeCString(ctx, cstr);
+    if (t := parseHighlightType(unsafe { cstr.?[0..len] })) {
+        data.hl_type = t;
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_highlight_has(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightData, @ptrCast(ptr.?)) };
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return jsBool(highlightContains(ctx, data, val) != null);
+}
+
+@c fn qjs_highlight_add(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightData, @ptrCast(ptr.?)) };
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (!isAbstractRange(ctx, val)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'add' on 'Highlight': parameter 1 is not of type 'AbstractRange'.");
+    }
+    if (highlightContains(ctx, data, val) == null) {
+        data.items.append(std.heap.c_allocator, JS_DupValue(ctx, val)) catch return jsException();
+    }
+    return JS_DupValue(ctx, this_val);
+}
+
+@c fn qjs_highlight_delete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightData, @ptrCast(ptr.?)) };
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (idx := highlightContains(ctx, data, val)) {
+        const removed = data.items.orderedRemove(idx);
+        JS_FreeValue(ctx, removed);
+        return jsBool(true);
+    }
+    return jsBool(false);
+}
+
+@c fn qjs_highlight_clear(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightData, @ptrCast(ptr.?)) };
+    for (item of data.items.items) {
+        JS_FreeValue(ctx, item);
+    }
+    data.items.clearRetainingCapacity();
+    return jsUndefined();
+}
+
+@c fn qjs_highlight_values(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_highlight_class_id) == null) return jsException();
+    return createHsIterator(ctx, this_val, 0);
+}
+
+@c fn qjs_highlight_entries(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_highlight_class_id) == null) return jsException();
+    return createHsIterator(ctx, this_val, 1);
+}
+
+@c fn qjs_highlight_for_each(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightData, @ptrCast(ptr.?)) };
+    const cb = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (!JS_IsFunction(ctx, cb)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'forEach' on 'Highlight': parameter 1 is not of type 'Function'.");
+    }
+    const this_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    let i: usize = 0;
+    while (i < data.items.items.len) : (i += 1) {
+        const item = data.items.items[i];
+        let call_args: [3]JSValue = [item, item, this_val];
+        const res = unsafe { JS_Call(ctx, cb, this_arg, 3, @ptrCast(&call_args[0])) };
+        if (jsIsException(res)) return res;
+        JS_FreeValue(ctx, res);
+    }
+    return jsUndefined();
+}
+
+// ---------------------------------------------------------------------------
+// 2. HighlightRegistry (CSS.highlights)
+// ---------------------------------------------------------------------------
+
+struct RegistryEntry {
+    key: []u8,
+    val: JSValue,
+}
+
+struct HighlightRegistryData {
+    entries: std.ArrayListUnmanaged(RegistryEntry),
+}
+
+fn findRegistryIndex(data: *const HighlightRegistryData, key: []const u8): usize? {
+    let i: usize = 0;
+    while (i < data.entries.items.len) : (i += 1) {
+        if (std.mem.eql(u8, data.entries.items[i].key, key)) {
+            return i;
+        }
+    }
+    return null;
+}
+
+@c fn qjs_hreg_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_highlight_registry_class_id)) {
+        const data = unsafe { @as(*HighlightRegistryData, @ptrCast(ptr)) };
+        for (ent of data.entries.items) {
+            std.heap.c_allocator.free(ent.key);
+            JS_FreeValueRT(rt, ent.val);
+        }
+        data.entries.deinit(std.heap.c_allocator);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_hreg_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_highlight_registry_class_id)) {
+        const data = unsafe { @as(*HighlightRegistryData, @ptrCast(ptr)) };
+        for (ent of data.entries.items) {
+            JS_MarkValue(rt, ent.val, mark_func);
+        }
+    }
+}
+
+@c fn qjs_hreg_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+fn createHighlightRegistryObj(ctx: *JSContext): JSValue {
+    const obj = JS_NewObjectClass(ctx, g_highlight_registry_class_id);
+    if (jsIsException(obj)) return obj;
+    let data = std.heap.c_allocator.create(HighlightRegistryData) catch {
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    };
+    data.* = HighlightRegistryData{
+        entries: .empty,
+    };
+    unsafe { JS_SetOpaque(obj, @ptrCast(data)); }
+    return obj;
+}
+
+@c fn qjs_hreg_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_registry_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightRegistryData, @ptrCast(ptr.?)) };
+    return jsInt(@as(i32, @intCast(data.entries.items.len)));
+}
+
+@c fn qjs_hreg_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_registry_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightRegistryData, @ptrCast(ptr.?)) };
+    const k_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, k_val, 0);
+    if (cstr == null) return jsException();
+    defer JS_FreeCString(ctx, cstr);
+    if (idx := findRegistryIndex(data, unsafe { cstr.?[0..len] })) {
+        return JS_DupValue(ctx, data.entries.items[idx].val);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_hreg_has(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_registry_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightRegistryData, @ptrCast(ptr.?)) };
+    const k_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, k_val, 0);
+    if (cstr == null) return jsException();
+    defer JS_FreeCString(ctx, cstr);
+    return jsBool(findRegistryIndex(data, unsafe { cstr.?[0..len] }) != null);
+}
+
+@c fn qjs_hreg_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_registry_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightRegistryData, @ptrCast(ptr.?)) };
+    const k_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const v_val = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    if (JS_GetOpaque(v_val, g_highlight_class_id) == null) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'set' on 'HighlightRegistry': parameter 2 is not of type 'Highlight'.");
+    }
+    const key_opt = jsValToAllocString(ctx, k_val);
+    if (key_opt == null) return jsException();
+    const key = key_opt.?;
+    if (idx := findRegistryIndex(data, key)) {
+        std.heap.c_allocator.free(key);
+        JS_FreeValue(ctx, data.entries.items[idx].val);
+        data.entries.items[idx].val = JS_DupValue(ctx, v_val);
+    } else {
+        data.entries.append(std.heap.c_allocator, RegistryEntry{
+            key: key,
+            val: JS_DupValue(ctx, v_val),
+        }) catch {
+            std.heap.c_allocator.free(key);
+            return jsException();
+        };
+    }
+    return JS_DupValue(ctx, this_val);
+}
+
+@c fn qjs_hreg_delete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_registry_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightRegistryData, @ptrCast(ptr.?)) };
+    const k_val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, k_val, 0);
+    if (cstr == null) return jsException();
+    defer JS_FreeCString(ctx, cstr);
+    if (idx := findRegistryIndex(data, unsafe { cstr.?[0..len] })) {
+        const ent = data.entries.orderedRemove(idx);
+        std.heap.c_allocator.free(ent.key);
+        JS_FreeValue(ctx, ent.val);
+        return jsBool(true);
+    }
+    return jsBool(false);
+}
+
+@c fn qjs_hreg_clear(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_registry_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightRegistryData, @ptrCast(ptr.?)) };
+    for (ent of data.entries.items) {
+        std.heap.c_allocator.free(ent.key);
+        JS_FreeValue(ctx, ent.val);
+    }
+    data.entries.clearRetainingCapacity();
+    return jsUndefined();
+}
+
+@c fn qjs_hreg_keys(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_highlight_registry_class_id) == null) return jsException();
+    return createHsIterator(ctx, this_val, 2);
+}
+
+@c fn qjs_hreg_values(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_highlight_registry_class_id) == null) return jsException();
+    return createHsIterator(ctx, this_val, 3);
+}
+
+@c fn qjs_hreg_entries(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_highlight_registry_class_id) == null) return jsException();
+    return createHsIterator(ctx, this_val, 4);
+}
+
+@c fn qjs_hreg_for_each(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_registry_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightRegistryData, @ptrCast(ptr.?)) };
+    const cb = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (!JS_IsFunction(ctx, cb)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'forEach' on 'HighlightRegistry': parameter 1 is not of type 'Function'.");
+    }
+    const this_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    let i: usize = 0;
+    while (i < data.entries.items.len) : (i += 1) {
+        const ent = data.entries.items[i];
+        const k_js = newJsStr(ctx, ent.key);
+        let call_args: [3]JSValue = [ent.val, k_js, this_val];
+        const res = unsafe { JS_Call(ctx, cb, this_arg, 3, @ptrCast(&call_args[0])) };
+        JS_FreeValue(ctx, k_js);
+        if (jsIsException(res)) return res;
+        JS_FreeValue(ctx, res);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_hreg_highlights_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_highlight_registry_class_id) == null) return jsException();
+    return JS_NewArray(ctx);
+}
+
+// ---------------------------------------------------------------------------
+// 3. TaskSignal & TaskController (Prioritized Task Scheduling API)
+// ---------------------------------------------------------------------------
+
+// Priority codes:
+//   0 = "user-blocking"
+//   1 = "user-visible" (default)
+//   2 = "background"
+fn priorityCodeToStr(code: u8): []const u8 {
+    if (code == 0) return "user-blocking";
+    if (code == 2) return "background";
+    return "user-visible";
+}
+
+fn parseTaskPriority(s: []const u8): u8? {
+    if (std.mem.eql(u8, s, "user-blocking")) return 0;
+    if (std.mem.eql(u8, s, "user-visible")) return 1;
+    if (std.mem.eql(u8, s, "background")) return 2;
+    return null;
+}
+
+struct TaskSignalData {
+    aborted: bool,
+    reason: JSValue,
+    onabort: JSValue,
+    priority: u8,
+    onprioritychange: JSValue,
+    priority_changing: bool,
+    dependents: std.ArrayListUnmanaged(JSValue),
+}
+
+struct TaskControllerData {
+    signal: JSValue,
+}
+
+@c fn qjs_tasksignal_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_tasksignal_class_id)) {
+        const data = unsafe { @as(*TaskSignalData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, data.reason);
+        JS_FreeValueRT(rt, data.onabort);
+        JS_FreeValueRT(rt, data.onprioritychange);
+        for (dep of data.dependents.items) {
+            JS_FreeValueRT(rt, dep);
+        }
+        data.dependents.deinit(std.heap.c_allocator);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_tasksignal_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_tasksignal_class_id)) {
+        const data = unsafe { @as(*TaskSignalData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.reason, mark_func);
+        JS_MarkValue(rt, data.onabort, mark_func);
+        JS_MarkValue(rt, data.onprioritychange, mark_func);
+        for (dep of data.dependents.items) {
+            JS_MarkValue(rt, dep, mark_func);
+        }
+    }
+}
+
+fn createTaskSignalObj(ctx: *JSContext, priority: u8): JSValue {
+    const obj = JS_NewObjectClass(ctx, g_tasksignal_class_id);
+    if (jsIsException(obj)) return obj;
+    let data = std.heap.c_allocator.create(TaskSignalData) catch {
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    };
+    data.* = TaskSignalData{
+        aborted: false,
+        reason: jsUndefined(),
+        onabort: jsUndefined(),
+        priority: priority,
+        onprioritychange: jsUndefined(),
+        priority_changing: false,
+        dependents: .empty,
+    };
+    unsafe { JS_SetOpaque(obj, @ptrCast(data)); }
+    return obj;
+}
+
+fn dispatchSignalEvent(ctx: *JSContext, sig_obj: JSValue, handler: JSValue, evt: JSValue) {
+    if (JS_IsFunction(ctx, handler)) {
+        let args: [1]JSValue = [evt];
+        const r = unsafe { JS_Call(ctx, handler, sig_obj, 1, @ptrCast(&args[0])) };
+        if (jsIsException(r)) {
+            clearPendingException(ctx);
+        } else {
+            JS_FreeValue(ctx, r);
+        }
+    }
+    const disp_fn = unsafe { JS_GetPropertyStr(ctx, sig_obj, "dispatchEvent") };
+    defer JS_FreeValue(ctx, disp_fn);
+    if (JS_IsFunction(ctx, disp_fn)) {
+        let args: [1]JSValue = [evt];
+        const r = unsafe { JS_Call(ctx, disp_fn, sig_obj, 1, @ptrCast(&args[0])) };
+        if (jsIsException(r)) {
+            clearPendingException(ctx);
+        } else {
+            JS_FreeValue(ctx, r);
+        }
+    }
+}
+
+fn abortTaskSignalInternal(ctx: *JSContext, sig_obj: JSValue, reason_arg: JSValue) {
+    const ptr = JS_GetOpaque(sig_obj, g_tasksignal_class_id);
+    if (ptr == null) return;
+    const data = unsafe { @as(*TaskSignalData, @ptrCast(ptr.?)) };
+    if (data.aborted) return;
+
+    data.aborted = true;
+    JS_FreeValue(ctx, data.reason);
+    if (jsIsUndefined(reason_arg)) {
+        data.reason = createDOMExceptionValue(ctx, "The task was aborted.", "AbortError");
+    } else {
+        data.reason = JS_DupValue(ctx, reason_arg);
+    }
+
+    const evt = createEventValue(ctx, "abort");
+    if (!jsIsUndefined(evt)) {
+        dispatchSignalEvent(ctx, sig_obj, data.onabort, evt);
+        JS_FreeValue(ctx, evt);
+    }
+
+    for (dep of data.dependents.items) {
+        abortTaskSignalInternal(ctx, dep, data.reason);
+    }
+}
+
+@c fn qjs_tasksignal_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_tasksignal_get_aborted(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_tasksignal_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TaskSignalData, @ptrCast(ptr.?)) };
+    return jsBool(data.aborted);
+}
+
+@c fn qjs_tasksignal_get_reason(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_tasksignal_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TaskSignalData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.reason);
+}
+
+@c fn qjs_tasksignal_get_onabort(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_tasksignal_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TaskSignalData, @ptrCast(ptr.?)) };
+    if (JS_IsFunction(ctx, data.onabort)) return JS_DupValue(ctx, data.onabort);
+    return jsNull();
+}
+
+@c fn qjs_tasksignal_set_onabort(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_tasksignal_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TaskSignalData, @ptrCast(ptr.?)) };
+    JS_FreeValue(ctx, data.onabort);
+    if (argc >= 1) {
+        const arg0 = unsafe { argv[0] };
+        if (JS_IsFunction(ctx, arg0)) {
+            data.onabort = JS_DupValue(ctx, arg0);
+        } else {
+            data.onabort = jsUndefined();
+        }
+    } else {
+        data.onabort = jsUndefined();
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_tasksignal_get_priority(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_tasksignal_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TaskSignalData, @ptrCast(ptr.?)) };
+    return newJsStr(ctx, priorityCodeToStr(data.priority));
+}
+
+@c fn qjs_tasksignal_get_onprioritychange(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_tasksignal_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TaskSignalData, @ptrCast(ptr.?)) };
+    if (JS_IsFunction(ctx, data.onprioritychange)) return JS_DupValue(ctx, data.onprioritychange);
+    return jsNull();
+}
+
+@c fn qjs_tasksignal_set_onprioritychange(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_tasksignal_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TaskSignalData, @ptrCast(ptr.?)) };
+    JS_FreeValue(ctx, data.onprioritychange);
+    if (argc >= 1) {
+        const arg0 = unsafe { argv[0] };
+        if (JS_IsFunction(ctx, arg0)) {
+            data.onprioritychange = JS_DupValue(ctx, arg0);
+        } else {
+            data.onprioritychange = jsUndefined();
+        }
+    } else {
+        data.onprioritychange = jsUndefined();
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_tasksignal_throw_if_aborted(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_tasksignal_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TaskSignalData, @ptrCast(ptr.?)) };
+    if (data.aborted) {
+        return JS_Throw(ctx, JS_DupValue(ctx, data.reason));
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_tasksignal_source_abort_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const composite = unsafe { func_data[0] };
+    const src = unsafe { func_data[1] };
+    const reason = unsafe { JS_GetPropertyStr(ctx, src, "reason") };
+    abortTaskSignalInternal(ctx, composite, reason);
+    JS_FreeValue(ctx, reason);
+    return jsUndefined();
+}
+
+@c fn qjs_tasksignal_any(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'any' on 'TaskSignal': 1 argument required, but only 0 present.");
+    }
+    const signals_arg = unsafe { argv[0] };
+    if (!JS_IsArray(signals_arg)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'any' on 'TaskSignal': parameter 1 is not an array.");
+    }
+
+    let prio: u8 = 1; // "user-visible"
+    if (argc >= 2) {
+        const init_val = unsafe { argv[1] };
+        if (!jsIsUndefined(init_val) && !jsIsNull(init_val)) {
+            if (init_val.tag != JS_TAG_OBJECT) {
+                return webidlThrowTypeError(ctx, "Failed to execute 'any' on 'TaskSignal': parameter 2 ('init') is not an object.");
+            }
+            const p_val = unsafe { JS_GetPropertyStr(ctx, init_val, "priority") };
+            if (jsIsException(p_val)) return p_val;
+            defer JS_FreeValue(ctx, p_val);
+            if (!jsIsUndefined(p_val)) {
+                if (JS_GetOpaque(p_val, g_tasksignal_class_id) != null) {
+                    const src_ts = unsafe { @as(*TaskSignalData, @ptrCast(JS_GetOpaque(p_val, g_tasksignal_class_id).?)) };
+                    prio = src_ts.priority;
+                } else {
+                    let plen: usize = 0;
+                    const pcstr = JS_ToCStringLen2(ctx, &plen, p_val, 0);
+                    if (pcstr == null) return jsException();
+                    const parsed = parseTaskPriority(unsafe { pcstr.?[0..plen] });
+                    JS_FreeCString(ctx, pcstr);
+                    if (parsed == null) {
+                        return webidlThrowTypeError(ctx, "Failed to execute 'any' on 'TaskSignal': invalid TaskPriority.");
+                    }
+                    prio = parsed.?;
+                }
+            }
+        }
+    }
+
+    const len_val = unsafe { JS_GetPropertyStr(ctx, signals_arg, "length") };
+    defer JS_FreeValue(ctx, len_val);
+    let len_f: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &len_f, len_val) != 0) return jsException();
+    const count = @as(u32, @intFromFloat(len_f));
+
+    const composite = createTaskSignalObj(ctx, prio);
+    if (jsIsException(composite)) return composite;
+
+    let i: u32 = 0;
+    while (i < count) : (i += 1) {
+        const s = JS_GetPropertyUint32(ctx, signals_arg, i);
+        if (jsIsException(s)) {
+            JS_FreeValue(ctx, composite);
+            return s;
+        }
+        defer JS_FreeValue(ctx, s);
+        if (s.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, composite);
+            return webidlThrowTypeError(ctx, "Failed to execute 'any' on 'TaskSignal': element is not an AbortSignal.");
+        }
+        const aborted_val = unsafe { JS_GetPropertyStr(ctx, s, "aborted") };
+        if (jsIsException(aborted_val)) {
+            JS_FreeValue(ctx, composite);
+            return aborted_val;
+        }
+        const is_aborted = jsToBool(ctx, aborted_val);
+        JS_FreeValue(ctx, aborted_val);
+        if (is_aborted) {
+            const reason_val = unsafe { JS_GetPropertyStr(ctx, s, "reason") };
+            abortTaskSignalInternal(ctx, composite, reason_val);
+            JS_FreeValue(ctx, reason_val);
+            return composite;
+        }
+    }
+
+    i = 0;
+    while (i < count) : (i += 1) {
+        const s = JS_GetPropertyUint32(ctx, signals_arg, i);
+        if (jsIsException(s)) continue;
+        defer JS_FreeValue(ctx, s);
+        if (ts_ptr := JS_GetOpaque(s, g_tasksignal_class_id)) {
+            const ts_data = unsafe { @as(*TaskSignalData, @ptrCast(ts_ptr)) };
+            ts_data.dependents.append(std.heap.c_allocator, JS_DupValue(ctx, composite)) catch {};
+        } else {
+            const add_fn = unsafe { JS_GetPropertyStr(ctx, s, "addEventListener") };
+            defer JS_FreeValue(ctx, add_fn);
+            if (JS_IsFunction(ctx, add_fn)) {
+                let fdata: [2]JSValue = [composite, s];
+                const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_tasksignal_source_abort_cb, "onSourceAbort", 0, 0, 2, @ptrCast(&fdata[0])) };
+                const evt_name = newJsStr(ctx, "abort");
+                let add_args: [2]JSValue = [evt_name, cb];
+                const r = unsafe { JS_Call(ctx, add_fn, s, 2, @ptrCast(&add_args[0])) };
+                JS_FreeValue(ctx, evt_name);
+                JS_FreeValue(ctx, cb);
+                if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+            }
+        }
+    }
+    return composite;
+}
+
+// TaskController
+@c fn qjs_taskcontroller_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_taskcontroller_class_id)) {
+        const data = unsafe { @as(*TaskControllerData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, data.signal);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_taskcontroller_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_taskcontroller_class_id)) {
+        const data = unsafe { @as(*TaskControllerData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.signal, mark_func);
+    }
+}
+
+@c fn qjs_taskcontroller_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'TaskController': Please use the 'new' operator.");
+    }
+    let prio: u8 = 1; // "user-visible"
+    if (argc >= 1) {
+        const init_val = unsafe { argv[0] };
+        if (!jsIsUndefined(init_val) && !jsIsNull(init_val)) {
+            if (init_val.tag != JS_TAG_OBJECT) {
+                return webidlThrowTypeError(ctx, "Failed to construct 'TaskController': parameter 1 ('init') is not an object.");
+            }
+            const p_val = unsafe { JS_GetPropertyStr(ctx, init_val, "priority") };
+            if (jsIsException(p_val)) return p_val;
+            defer JS_FreeValue(ctx, p_val);
+            if (!jsIsUndefined(p_val)) {
+                let len: usize = 0;
+                const cstr = JS_ToCStringLen2(ctx, &len, p_val, 0);
+                if (cstr == null) return jsException();
+                const parsed = parseTaskPriority(unsafe { cstr.?[0..len] });
+                JS_FreeCString(ctx, cstr);
+                if (parsed == null) {
+                    return webidlThrowTypeError(ctx, "Failed to construct 'TaskController': invalid TaskPriority.");
+                }
+                prio = parsed.?;
+            }
+        }
+    }
+
+    const obj = JS_NewObjectClass(ctx, g_taskcontroller_class_id);
+    if (jsIsException(obj)) return obj;
+    const sig = createTaskSignalObj(ctx, prio);
+    if (jsIsException(sig)) {
+        JS_FreeValue(ctx, obj);
+        return sig;
+    }
+    let data = std.heap.c_allocator.create(TaskControllerData) catch {
+        JS_FreeValue(ctx, sig);
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    };
+    data.* = TaskControllerData{
+        signal: sig,
+    };
+    unsafe { JS_SetOpaque(obj, @ptrCast(data)); }
+    return obj;
+}
+
+@c fn qjs_taskcontroller_get_signal(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_taskcontroller_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TaskControllerData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.signal);
+}
+
+@c fn qjs_taskcontroller_abort(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_taskcontroller_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TaskControllerData, @ptrCast(ptr.?)) };
+    const reason_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    abortTaskSignalInternal(ctx, data.signal, reason_arg);
+    return jsUndefined();
+}
+
+@c fn qjs_taskcontroller_set_priority(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_taskcontroller_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TaskControllerData, @ptrCast(ptr.?)) };
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'setPriority' on 'TaskController': 1 argument required, but only 0 present.");
+    }
+    let len: usize = 0;
+    const cstr = unsafe { JS_ToCStringLen2(ctx, &len, argv[0], 0) };
+    if (cstr == null) return jsException();
+    const parsed = parseTaskPriority(unsafe { cstr.?[0..len] });
+    JS_FreeCString(ctx, cstr);
+    if (parsed == null) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'setPriority' on 'TaskController': invalid TaskPriority.");
+    }
+    const new_prio = parsed.?;
+
+    const sig_ptr = JS_GetOpaque(data.signal, g_tasksignal_class_id);
+    if (sig_ptr == null) return jsUndefined();
+    const sig_data = unsafe { @as(*TaskSignalData, @ptrCast(sig_ptr.?)) };
+    if (sig_data.priority_changing) {
+        return webidlThrowDOMException(ctx, "Cannot change priority while prioritychange event is being dispatched.", "NotAllowedError");
+    }
+    if (sig_data.priority == new_prio) {
+        return jsUndefined();
+    }
+
+    const prev_prio = sig_data.priority;
+    sig_data.priority = new_prio;
+    sig_data.priority_changing = true;
+
+    const evt = createEventValue(ctx, "prioritychange");
+    if (!jsIsUndefined(evt)) {
+        * = unsafe { JS_DefinePropertyValueStr(ctx, evt, "previousPriority", newJsStr(ctx, priorityCodeToStr(prev_prio)), JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE) };
+        dispatchSignalEvent(ctx, data.signal, sig_data.onprioritychange, evt);
+        JS_FreeValue(ctx, evt);
+    }
+
+    sig_data.priority_changing = false;
+    return jsUndefined();
+}
+
+// ---------------------------------------------------------------------------
+// 4. Scheduler (window.scheduler)
+// ---------------------------------------------------------------------------
+
+struct SchedulerTask {
+    cb: JSValue,
+    resolve: JSValue,
+    reject: JSValue,
+    signal: JSValue,
+    on_abort_fn: JSValue,
+    delay_timer_id: JSValue,
+    priority: u8,
+    aborted: bool,
+    is_yield: bool,
+}
+
+struct SchedulerData {
+    q_blocking: std.ArrayListUnmanaged(*SchedulerTask!),
+    q_visible: std.ArrayListUnmanaged(*SchedulerTask!),
+    q_background: std.ArrayListUnmanaged(*SchedulerTask!),
+    delayed: std.ArrayListUnmanaged(*SchedulerTask!),
+    drain_timer_id: JSValue,
+    drain_fn: JSValue,
+}
+
+fn freeSchedulerTaskRT(rt: *JSRuntime, task: *SchedulerTask!) {
+    JS_FreeValueRT(rt, task.cb);
+    JS_FreeValueRT(rt, task.resolve);
+    JS_FreeValueRT(rt, task.reject);
+    JS_FreeValueRT(rt, task.signal);
+    JS_FreeValueRT(rt, task.on_abort_fn);
+    JS_FreeValueRT(rt, task.delay_timer_id);
+    std.heap.c_allocator.destroy(task);
+}
+
+fn markSchedulerTask(rt: *JSRuntime, task: *SchedulerTask!, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    JS_MarkValue(rt, task.cb, mark_func);
+    JS_MarkValue(rt, task.resolve, mark_func);
+    JS_MarkValue(rt, task.reject, mark_func);
+    JS_MarkValue(rt, task.signal, mark_func);
+    JS_MarkValue(rt, task.on_abort_fn, mark_func);
+    JS_MarkValue(rt, task.delay_timer_id, mark_func);
+}
+
+@c fn qjs_scheduler_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_scheduler_class_id)) {
+        const data = unsafe { @as(*SchedulerData, @ptrCast(ptr)) };
+        for (t of data.q_blocking.items) freeSchedulerTaskRT(rt, t);
+        for (t of data.q_visible.items) freeSchedulerTaskRT(rt, t);
+        for (t of data.q_background.items) freeSchedulerTaskRT(rt, t);
+        for (t of data.delayed.items) freeSchedulerTaskRT(rt, t);
+        data.q_blocking.deinit(std.heap.c_allocator);
+        data.q_visible.deinit(std.heap.c_allocator);
+        data.q_background.deinit(std.heap.c_allocator);
+        data.delayed.deinit(std.heap.c_allocator);
+        JS_FreeValueRT(rt, data.drain_timer_id);
+        JS_FreeValueRT(rt, data.drain_fn);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_scheduler_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_scheduler_class_id)) {
+        const data = unsafe { @as(*SchedulerData, @ptrCast(ptr)) };
+        for (t of data.q_blocking.items) markSchedulerTask(rt, t, mark_func);
+        for (t of data.q_visible.items) markSchedulerTask(rt, t, mark_func);
+        for (t of data.q_background.items) markSchedulerTask(rt, t, mark_func);
+        for (t of data.delayed.items) markSchedulerTask(rt, t, mark_func);
+        JS_MarkValue(rt, data.drain_timer_id, mark_func);
+        JS_MarkValue(rt, data.drain_fn, mark_func);
+    }
+}
+
+fn schedulerHasPending(data: *const SchedulerData): bool {
+    return data.q_blocking.items.len > 0 || data.q_visible.items.len > 0 || data.q_background.items.len > 0;
+}
+
+fn scheduleSchedulerDrain(ctx: *JSContext, sched_obj: JSValue, data: *SchedulerData) {
+    if (!jsIsUndefined(data.drain_timer_id) && !jsIsNull(data.drain_timer_id)) {
+        let tid_val: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &tid_val, data.drain_timer_id) == 0 && tid_val != 0.0) {
+            return;
+        }
+    }
+    if (!schedulerHasPending(data)) return;
+    if (jsIsUndefined(data.drain_fn)) {
+        let fdata: [1]JSValue = [sched_obj];
+        data.drain_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_scheduler_drain_cb, "schedulerDrain", 0, 0, 1, @ptrCast(&fdata[0])) };
+    }
+    JS_FreeValue(ctx, data.drain_timer_id);
+    data.drain_timer_id = callGlobalSetTimeout(ctx, data.drain_fn, 0.0);
+}
+
+fn getSignalAbortReason(ctx: *JSContext, sig: JSValue): JSValue {
+    const r = unsafe { JS_GetPropertyStr(ctx, sig, "reason") };
+    if (jsIsException(r)) {
+        clearPendingException(ctx);
+        return createDOMExceptionValue(ctx, "The task was aborted.", "AbortError");
+    }
+    if (jsIsUndefined(r)) {
+        return createDOMExceptionValue(ctx, "The task was aborted.", "AbortError");
+    }
+    return r;
+}
+
+fn isSignalAborted(ctx: *JSContext, sig: JSValue): bool {
+    if (jsIsUndefined(sig) || jsIsNull(sig)) return false;
+    const v = unsafe { JS_GetPropertyStr(ctx, sig, "aborted") };
+    if (jsIsException(v)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    const b = jsToBool(ctx, v);
+    JS_FreeValue(ctx, v);
+    return b;
+}
+
+@c fn qjs_scheduler_drain_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const sched_obj = unsafe { func_data[0] };
+    const ptr = JS_GetOpaque(sched_obj, g_scheduler_class_id);
+    if (ptr == null) return jsUndefined();
+    const data = unsafe { @as(*SchedulerData, @ptrCast(ptr.?)) };
+
+    JS_FreeValue(ctx, data.drain_timer_id);
+    data.drain_timer_id = jsInt(0);
+
+    // Pop first non-aborted task; clean up any aborted tasks safely with ctx
+    let next_task: (*SchedulerTask!)? = null;
+    while (data.q_blocking.items.len > 0) {
+        const t = data.q_blocking.orderedRemove(0);
+        if (!t.aborted) {
+            next_task = t;
+            break;
+        }
+        JS_FreeValue(ctx, t.cb);
+        JS_FreeValue(ctx, t.resolve);
+        JS_FreeValue(ctx, t.reject);
+        JS_FreeValue(ctx, t.signal);
+        JS_FreeValue(ctx, t.on_abort_fn);
+        JS_FreeValue(ctx, t.delay_timer_id);
+        std.heap.c_allocator.destroy(t);
+    }
+    if (next_task == null) {
+        while (data.q_visible.items.len > 0) {
+            const t = data.q_visible.orderedRemove(0);
+            if (!t.aborted) {
+                next_task = t;
+                break;
+            }
+            JS_FreeValue(ctx, t.cb);
+            JS_FreeValue(ctx, t.resolve);
+            JS_FreeValue(ctx, t.reject);
+            JS_FreeValue(ctx, t.signal);
+            JS_FreeValue(ctx, t.on_abort_fn);
+            JS_FreeValue(ctx, t.delay_timer_id);
+            std.heap.c_allocator.destroy(t);
+        }
+    }
+    if (next_task == null) {
+        while (data.q_background.items.len > 0) {
+            const t = data.q_background.orderedRemove(0);
+            if (!t.aborted) {
+                next_task = t;
+                break;
+            }
+            JS_FreeValue(ctx, t.cb);
+            JS_FreeValue(ctx, t.resolve);
+            JS_FreeValue(ctx, t.reject);
+            JS_FreeValue(ctx, t.signal);
+            JS_FreeValue(ctx, t.on_abort_fn);
+            JS_FreeValue(ctx, t.delay_timer_id);
+            std.heap.c_allocator.destroy(t);
+        }
+    }
+
+    if (schedulerHasPending(data)) {
+        scheduleSchedulerDrain(ctx, sched_obj, data);
+    }
+
+    if (next_task == null) return jsUndefined();
+    const task = next_task.?;
+
+    if (!jsIsUndefined(task.signal) && !jsIsNull(task.signal) && !jsIsUndefined(task.on_abort_fn)) {
+        const rem_fn = unsafe { JS_GetPropertyStr(ctx, task.signal, "removeEventListener") };
+        if (JS_IsFunction(ctx, rem_fn)) {
+            const evt_name = newJsStr(ctx, "abort");
+            let rargs: [2]JSValue = [evt_name, task.on_abort_fn];
+            const r = unsafe { JS_Call(ctx, rem_fn, task.signal, 2, @ptrCast(&rargs[0])) };
+            JS_FreeValue(ctx, evt_name);
+            if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+        }
+        JS_FreeValue(ctx, rem_fn);
+    }
+
+    if (isSignalAborted(ctx, task.signal)) {
+        const reason = getSignalAbortReason(ctx, task.signal);
+        let rej_args: [1]JSValue = [reason];
+        const r = unsafe { JS_Call(ctx, task.reject, jsUndefined(), 1, @ptrCast(&rej_args[0])) };
+        if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+        JS_FreeValue(ctx, reason);
+    } else if (task.is_yield) {
+        let res_args: [1]JSValue = [jsUndefined()];
+        const r = unsafe { JS_Call(ctx, task.resolve, jsUndefined(), 1, @ptrCast(&res_args[0])) };
+        if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+    } else {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const cb_res = unsafe { JS_Call(ctx, task.cb, jsUndefined(), 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(cb_res)) {
+            const exc = JS_GetException(ctx);
+            let rej_args: [1]JSValue = [exc];
+            const r = unsafe { JS_Call(ctx, task.reject, jsUndefined(), 1, @ptrCast(&rej_args[0])) };
+            if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, exc);
+        } else {
+            let res_args: [1]JSValue = [cb_res];
+            const r = unsafe { JS_Call(ctx, task.resolve, jsUndefined(), 1, @ptrCast(&res_args[0])) };
+            if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, cb_res);
+        }
+    }
+
+    JS_FreeValue(ctx, task.cb);
+    JS_FreeValue(ctx, task.resolve);
+    JS_FreeValue(ctx, task.reject);
+    JS_FreeValue(ctx, task.signal);
+    JS_FreeValue(ctx, task.on_abort_fn);
+    JS_FreeValue(ctx, task.delay_timer_id);
+    std.heap.c_allocator.destroy(task);
+    return jsUndefined();
+}
+
+fn markTaskAborted(ctx: *JSContext, task: *SchedulerTask) {
+    task.*.aborted = true;
+    const tid = task.*.delay_timer_id;
+    task.*.delay_timer_id = jsInt(0);
+    if (!jsIsUndefined(tid) && !jsIsNull(tid)) {
+        callGlobalClearTimeout(ctx, tid);
+        JS_FreeValue(ctx, tid);
+    }
+}
+
+@c fn qjs_scheduler_task_abort_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const sched_obj = unsafe { func_data[0] };
+    const task_ptr_val = unsafe { func_data[1] };
+    let ptr_f: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &ptr_f, task_ptr_val) != 0) return jsUndefined();
+    const task_addr = @as(usize, @intFromFloat(ptr_f));
+    if (task_addr == 0) return jsUndefined();
+    const raw_p: *! = unsafe { @ptrFromInt(task_addr) };
+    let task = unsafe { @as(*SchedulerTask, @ptrCast(raw_p)) };
+
+    if (task.aborted) return jsUndefined();
+    markTaskAborted(ctx, task);
+
+    if (!jsIsUndefined(task.signal) && !jsIsNull(task.signal) && !jsIsUndefined(task.on_abort_fn)) {
+        const rem_fn = unsafe { JS_GetPropertyStr(ctx, task.signal, "removeEventListener") };
+        if (JS_IsFunction(ctx, rem_fn)) {
+            const evt_name = newJsStr(ctx, "abort");
+            let rargs: [2]JSValue = [evt_name, task.on_abort_fn];
+            const r = unsafe { JS_Call(ctx, rem_fn, task.signal, 2, @ptrCast(&rargs[0])) };
+            JS_FreeValue(ctx, evt_name);
+            if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+        }
+        JS_FreeValue(ctx, rem_fn);
+    }
+
+    const reason = getSignalAbortReason(ctx, task.signal);
+    let rej_args: [1]JSValue = [reason];
+    const r = unsafe { JS_Call(ctx, task.reject, jsUndefined(), 1, @ptrCast(&rej_args[0])) };
+    if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+    JS_FreeValue(ctx, reason);
+
+    * = sched_obj;
+    return jsUndefined();
+}
+
+@c fn qjs_scheduler_delay_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const sched_obj = unsafe { func_data[0] };
+    const task_ptr_val = unsafe { func_data[1] };
+    const s_ptr = JS_GetOpaque(sched_obj, g_scheduler_class_id);
+    if (s_ptr == null) return jsUndefined();
+    const data = unsafe { @as(*SchedulerData, @ptrCast(s_ptr.?)) };
+
+    let ptr_f: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &ptr_f, task_ptr_val) != 0) return jsUndefined();
+    const task_addr = @as(usize, @intFromFloat(ptr_f));
+    if (task_addr == 0) return jsUndefined();
+
+    let found_idx: usize? = null;
+    let i: usize = 0;
+    while (i < data.delayed.items.len) : (i += 1) {
+        if (unsafe { @intFromPtr(data.delayed.items[i]) } == task_addr) {
+            found_idx = i;
+            break;
+        }
+    }
+    if (found_idx == null) return jsUndefined();
+    let task = data.delayed.orderedRemove(found_idx.?);
+    JS_FreeValue(ctx, task.delay_timer_id);
+    task.*.delay_timer_id = jsInt(0);
+
+    if (task.aborted) {
+        JS_FreeValue(ctx, task.cb);
+        JS_FreeValue(ctx, task.resolve);
+        JS_FreeValue(ctx, task.reject);
+        JS_FreeValue(ctx, task.signal);
+        JS_FreeValue(ctx, task.on_abort_fn);
+        JS_FreeValue(ctx, task.delay_timer_id);
+        std.heap.c_allocator.destroy(task);
+        return jsUndefined();
+    }
+
+    if (task.priority == 0) {
+        data.q_blocking.append(std.heap.c_allocator, task) catch {};
+    } else if (task.priority == 2) {
+        data.q_background.append(std.heap.c_allocator, task) catch {};
+    } else {
+        data.q_visible.append(std.heap.c_allocator, task) catch {};
+    }
+    scheduleSchedulerDrain(ctx, sched_obj, data);
+    return jsUndefined();
+}
+
+@c fn qjs_scheduler_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+fn createSchedulerObj(ctx: *JSContext): JSValue {
+    const obj = JS_NewObjectClass(ctx, g_scheduler_class_id);
+    if (jsIsException(obj)) return obj;
+    let data = std.heap.c_allocator.create(SchedulerData) catch {
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    };
+    data.* = SchedulerData{
+        q_blocking: .empty,
+        q_visible: .empty,
+        q_background: .empty,
+        delayed: .empty,
+        drain_timer_id: jsInt(0),
+        drain_fn: jsUndefined(),
+    };
+    unsafe { JS_SetOpaque(obj, @ptrCast(data)); }
+    return obj;
+}
+
+fn rejectPromiseWithTypeError(ctx: *JSContext, resolving: *const [2]JSValue, msg: []const u8) {
+    const err_obj = createTypeErrorValue(ctx, msg);
+    let args: [1]JSValue = [err_obj];
+    const r = unsafe { JS_Call(ctx, resolving[1], jsUndefined(), 1, @ptrCast(&args[0])) };
+    if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+    JS_FreeValue(ctx, err_obj);
+    JS_FreeValue(ctx, resolving[0]);
+    JS_FreeValue(ctx, resolving[1]);
+}
+
+@c fn qjs_scheduler_post_task(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_scheduler_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*SchedulerData, @ptrCast(ptr.?)) };
+
+    let resolving: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const promise = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&resolving[0])) };
+    if (jsIsException(promise)) return promise;
+
+    const cb = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (!JS_IsFunction(ctx, cb)) {
+        rejectPromiseWithTypeError(ctx, &resolving, "Failed to execute 'postTask' on 'Scheduler': parameter 1 is not of type 'Function'.");
+        return promise;
+    }
+
+    let sig = jsUndefined();
+    let prio: u8 = 1; // "user-visible"
+    let has_explicit_prio = false;
+    let delay_ms: f64 = 0.0;
+
+    if (argc >= 2) {
+        const opts = unsafe { argv[1] };
+        if (!jsIsUndefined(opts) && !jsIsNull(opts)) {
+            if (opts.tag != JS_TAG_OBJECT) {
+                rejectPromiseWithTypeError(ctx, &resolving, "Failed to execute 'postTask' on 'Scheduler': parameter 2 ('options') is not an object.");
+                return promise;
+            }
+
+        const sig_val = unsafe { JS_GetPropertyStr(ctx, opts, "signal") };
+        if (jsIsException(sig_val)) {
+            clearPendingException(ctx);
+            rejectPromiseWithTypeError(ctx, &resolving, "Failed to execute 'postTask' on 'Scheduler': Failed to read the 'signal' property from 'SchedulerPostTaskOptions'.");
+            return promise;
+        }
+        if (!jsIsUndefined(sig_val) && !jsIsNull(sig_val)) {
+            if (sig_val.tag != JS_TAG_OBJECT || !hasPropDefined(ctx, sig_val, "aborted")) {
+                JS_FreeValue(ctx, sig_val);
+                rejectPromiseWithTypeError(ctx, &resolving, "Failed to execute 'postTask' on 'Scheduler': Failed to read the 'signal' property from 'SchedulerPostTaskOptions': Failed to convert value to 'AbortSignal'.");
+                return promise;
+            }
+            sig = sig_val;
+        } else {
+            JS_FreeValue(ctx, sig_val);
+        }
+
+        const prio_val = unsafe { JS_GetPropertyStr(ctx, opts, "priority") };
+        if (jsIsException(prio_val)) {
+            clearPendingException(ctx);
+            JS_FreeValue(ctx, sig);
+            rejectPromiseWithTypeError(ctx, &resolving, "Failed to execute 'postTask' on 'Scheduler': Failed to read 'priority'.");
+            return promise;
+        }
+        if (!jsIsUndefined(prio_val)) {
+            let plen: usize = 0;
+            const pcstr = JS_ToCStringLen2(ctx, &plen, prio_val, 0);
+            if (pcstr == null) {
+                clearPendingException(ctx);
+                JS_FreeValue(ctx, prio_val);
+                JS_FreeValue(ctx, sig);
+                rejectPromiseWithTypeError(ctx, &resolving, "Failed to execute 'postTask' on 'Scheduler': invalid TaskPriority.");
+                return promise;
+            }
+            const pstr = unsafe { pcstr.?[0..plen] };
+            const parsed = parseTaskPriority(pstr);
+            if (parsed == null) {
+                const msg = std.fmt.allocPrint(
+                    std.heap.c_allocator,
+                    "Failed to execute 'postTask' on 'Scheduler': The provided value '{s}' is not a valid enum value of type TaskPriority.",
+                    .{ pstr },
+                ) catch {
+                    JS_FreeCString(ctx, pcstr);
+                    JS_FreeValue(ctx, prio_val);
+                    JS_FreeValue(ctx, sig);
+                    rejectPromiseWithTypeError(ctx, &resolving, "Failed to execute 'postTask' on 'Scheduler': invalid TaskPriority.");
+                    return promise;
+                };
+                JS_FreeCString(ctx, pcstr);
+                JS_FreeValue(ctx, prio_val);
+                JS_FreeValue(ctx, sig);
+                rejectPromiseWithTypeError(ctx, &resolving, msg);
+                std.heap.c_allocator.free(msg);
+                return promise;
+            }
+            JS_FreeCString(ctx, pcstr);
+            prio = parsed.?;
+            has_explicit_prio = true;
+        }
+        JS_FreeValue(ctx, prio_val);
+
+        const delay_val = unsafe { JS_GetPropertyStr(ctx, opts, "delay") };
+        if (jsIsException(delay_val)) {
+            clearPendingException(ctx);
+            JS_FreeValue(ctx, sig);
+            rejectPromiseWithTypeError(ctx, &resolving, "Failed to execute 'postTask' on 'Scheduler': invalid delay.");
+            return promise;
+        }
+        if (!jsIsUndefined(delay_val)) {
+            if (JS_ToFloat64(ctx, &delay_ms, delay_val) != 0 || !std.math.isFinite(delay_ms) || delay_ms < 0.0) {
+                clearPendingException(ctx);
+                JS_FreeValue(ctx, delay_val);
+                JS_FreeValue(ctx, sig);
+                rejectPromiseWithTypeError(ctx, &resolving, "Failed to execute 'postTask' on 'Scheduler': 'delay' must be a non-negative number.");
+                return promise;
+            }
+        }
+        JS_FreeValue(ctx, delay_val);
+        }
+    }
+
+    if (!has_explicit_prio && !jsIsUndefined(sig)) {
+        if (ts_ptr := JS_GetOpaque(sig, g_tasksignal_class_id)) {
+            const ts_data = unsafe { @as(*TaskSignalData, @ptrCast(ts_ptr)) };
+            prio = ts_data.priority;
+        } else {
+            const sp_val = unsafe { JS_GetPropertyStr(ctx, sig, "priority") };
+            if (!jsIsException(sp_val) && !jsIsUndefined(sp_val)) {
+                let splen: usize = 0;
+                const spc = JS_ToCStringLen2(ctx, &splen, sp_val, 0);
+                if (spc != null) {
+                    if (parsed := parseTaskPriority(unsafe { spc.?[0..splen] })) {
+                        prio = parsed;
+                    }
+                    JS_FreeCString(ctx, spc);
+                }
+            } else if (jsIsException(sp_val)) {
+                clearPendingException(ctx);
+            }
+            JS_FreeValue(ctx, sp_val);
+        }
+    }
+
+    if (!jsIsUndefined(sig) && isSignalAborted(ctx, sig)) {
+        const reason = getSignalAbortReason(ctx, sig);
+        let rej_args: [1]JSValue = [reason];
+        const r = unsafe { JS_Call(ctx, resolving[1], jsUndefined(), 1, @ptrCast(&rej_args[0])) };
+        if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+        JS_FreeValue(ctx, reason);
+        JS_FreeValue(ctx, sig);
+        JS_FreeValue(ctx, resolving[0]);
+        JS_FreeValue(ctx, resolving[1]);
+        return promise;
+    }
+
+    let task = std.heap.c_allocator.create(SchedulerTask) catch {
+        JS_FreeValue(ctx, sig);
+        JS_FreeValue(ctx, resolving[0]);
+        JS_FreeValue(ctx, resolving[1]);
+        JS_FreeValue(ctx, promise);
+        return jsException();
+    };
+    task.* = SchedulerTask{
+        cb: JS_DupValue(ctx, cb),
+        resolve: resolving[0],
+        reject: resolving[1],
+        signal: sig,
+        on_abort_fn: jsUndefined(),
+        delay_timer_id: jsInt(0),
+        priority: prio,
+        aborted: false,
+        is_yield: false,
+    };
+
+    const task_addr_val = jsFloat(@as(f64, @floatFromInt(unsafe { @intFromPtr(task) })));
+
+    if (!jsIsUndefined(sig)) {
+        const add_fn = unsafe { JS_GetPropertyStr(ctx, sig, "addEventListener") };
+        if (JS_IsFunction(ctx, add_fn)) {
+            let fdata: [2]JSValue = [this_val, task_addr_val];
+            task.on_abort_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_scheduler_task_abort_cb, "onTaskAbort", 0, 0, 2, @ptrCast(&fdata[0])) };
+            const evt_name = newJsStr(ctx, "abort");
+            const opt_obj = JS_NewObject(ctx);
+            * = unsafe { JS_DefinePropertyValueStr(ctx, opt_obj, "once", jsBool(true), JS_PROP_C_W_E) };
+            let add_args: [3]JSValue = [evt_name, task.on_abort_fn, opt_obj];
+            const r = unsafe { JS_Call(ctx, add_fn, sig, 3, @ptrCast(&add_args[0])) };
+            JS_FreeValue(ctx, evt_name);
+            JS_FreeValue(ctx, opt_obj);
+            if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+        }
+        JS_FreeValue(ctx, add_fn);
+    }
+
+    if (delay_ms > 0.0) {
+        data.delayed.append(std.heap.c_allocator, task) catch {
+            JS_FreeValue(ctx, task.cb);
+            JS_FreeValue(ctx, task.resolve);
+            JS_FreeValue(ctx, task.reject);
+            JS_FreeValue(ctx, task.signal);
+            JS_FreeValue(ctx, task.on_abort_fn);
+            std.heap.c_allocator.destroy(task);
+            JS_FreeValue(ctx, promise);
+            return jsException();
+        };
+        let fdata: [2]JSValue = [this_val, task_addr_val];
+        const delay_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_scheduler_delay_cb, "onTaskDelay", 0, 0, 2, @ptrCast(&fdata[0])) };
+        task.delay_timer_id = callGlobalSetTimeout(ctx, delay_cb, delay_ms);
+        JS_FreeValue(ctx, delay_cb);
+    } else {
+        if (prio == 0) {
+            data.q_blocking.append(std.heap.c_allocator, task) catch {};
+        } else if (prio == 2) {
+            data.q_background.append(std.heap.c_allocator, task) catch {};
+        } else {
+            data.q_visible.append(std.heap.c_allocator, task) catch {};
+        }
+        scheduleSchedulerDrain(ctx, this_val, data);
+    }
+
+    return promise;
+}
+
+@c fn qjs_scheduler_yield(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_scheduler_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*SchedulerData, @ptrCast(ptr.?)) };
+
+    let resolving: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const promise = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&resolving[0])) };
+    if (jsIsException(promise)) return promise;
+
+    let task = std.heap.c_allocator.create(SchedulerTask) catch {
+        JS_FreeValue(ctx, resolving[0]);
+        JS_FreeValue(ctx, resolving[1]);
+        JS_FreeValue(ctx, promise);
+        return jsException();
+    };
+    task.* = SchedulerTask{
+        cb: jsUndefined(),
+        resolve: resolving[0],
+        reject: resolving[1],
+        signal: jsUndefined(),
+        on_abort_fn: jsUndefined(),
+        delay_timer_id: jsInt(0),
+        priority: 1,
+        aborted: false,
+        is_yield: true,
+    };
+    data.q_visible.append(std.heap.c_allocator, task) catch {};
+    scheduleSchedulerDrain(ctx, this_val, data);
+    return promise;
+}
+
+// ---------------------------------------------------------------------------
+// Registration Entry Point
+// ---------------------------------------------------------------------------
+
+pub fn registerHighlightSchedulerClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    const iter_atom = getSymbolIteratorAtom(ctx);
+
+    // 0. Shared Iterator Class
+    if (g_hs_iter_class_id == 0) * = JS_NewClassID(rt, &g_hs_iter_class_id);
+    let iter_def = JSClassDef{
+        class_name: "Highlight Iterator",
+        finalizer: qjs_hs_iter_finalizer,
+        gc_mark: qjs_hs_iter_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_hs_iter_class_id, &iter_def);
+    webidlRegisterDescriptor(g_hs_iter_class_id, 0, "Highlight Iterator");
+    const iter_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, iter_proto, "next", qjs_hs_iter_next, 0);
+    if (iter_atom != 0) {
+        const self_fn = unsafe { JS_NewCFunction2(ctx, qjs_hs_iter_self, "[Symbol.iterator]", 0, 0, 0) };
+        * = JS_DefinePropertyValue(ctx, iter_proto, iter_atom, self_fn, JS_PROP_C_W_E);
+    }
+    JS_SetClassProto(ctx, g_hs_iter_class_id, iter_proto);
+
+    // 1. Highlight
+    if (g_highlight_class_id == 0) * = JS_NewClassID(rt, &g_highlight_class_id);
+    let hl_def = JSClassDef{
+        class_name: "Highlight",
+        finalizer: qjs_highlight_finalizer,
+        gc_mark: qjs_highlight_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_highlight_class_id, &hl_def);
+    webidlRegisterDescriptor(g_highlight_class_id, 0, "Highlight");
+    const hl_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, hl_proto, "size", qjs_highlight_get_size, null);
+    webidlDefineGetterSetter(ctx, hl_proto, "priority", qjs_highlight_get_priority, qjs_highlight_set_priority);
+    webidlDefineGetterSetter(ctx, hl_proto, "type", qjs_highlight_get_type, qjs_highlight_set_type);
+    webidlDefineMethod(ctx, hl_proto, "has", qjs_highlight_has, 1);
+    webidlDefineMethod(ctx, hl_proto, "add", qjs_highlight_add, 1);
+    webidlDefineMethod(ctx, hl_proto, "delete", qjs_highlight_delete, 1);
+    webidlDefineMethod(ctx, hl_proto, "clear", qjs_highlight_clear, 0);
+    webidlDefineMethod(ctx, hl_proto, "keys", qjs_highlight_values, 0);
+    webidlDefineMethod(ctx, hl_proto, "values", qjs_highlight_values, 0);
+    webidlDefineMethod(ctx, hl_proto, "entries", qjs_highlight_entries, 0);
+    webidlDefineMethod(ctx, hl_proto, "forEach", qjs_highlight_for_each, 1);
+    if (iter_atom != 0) {
+        const val_fn = unsafe { JS_GetPropertyStr(ctx, hl_proto, "values") };
+        * = JS_DefinePropertyValue(ctx, hl_proto, iter_atom, val_fn, JS_PROP_C_W_E);
+    }
+    webidlDefineToStringTag(ctx, hl_proto, "Highlight");
+    JS_SetClassProto(ctx, g_highlight_class_id, JS_DupValue(ctx, hl_proto));
+    const hl_ctor = unsafe { JS_NewCFunction2(ctx, qjs_highlight_ctor, "Highlight", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, hl_ctor, hl_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Highlight", hl_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, hl_proto);
+
+    // 2. HighlightRegistry + CSS.highlights
+    if (g_highlight_registry_class_id == 0) * = JS_NewClassID(rt, &g_highlight_registry_class_id);
+    let hreg_def = JSClassDef{
+        class_name: "HighlightRegistry",
+        finalizer: qjs_hreg_finalizer,
+        gc_mark: qjs_hreg_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_highlight_registry_class_id, &hreg_def);
+    webidlRegisterDescriptor(g_highlight_registry_class_id, 0, "HighlightRegistry");
+    const hreg_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, hreg_proto, "size", qjs_hreg_get_size, null);
+    webidlDefineMethod(ctx, hreg_proto, "get", qjs_hreg_get, 1);
+    webidlDefineMethod(ctx, hreg_proto, "has", qjs_hreg_has, 1);
+    webidlDefineMethod(ctx, hreg_proto, "set", qjs_hreg_set, 2);
+    webidlDefineMethod(ctx, hreg_proto, "delete", qjs_hreg_delete, 1);
+    webidlDefineMethod(ctx, hreg_proto, "clear", qjs_hreg_clear, 0);
+    webidlDefineMethod(ctx, hreg_proto, "keys", qjs_hreg_keys, 0);
+    webidlDefineMethod(ctx, hreg_proto, "values", qjs_hreg_values, 0);
+    webidlDefineMethod(ctx, hreg_proto, "entries", qjs_hreg_entries, 0);
+    webidlDefineMethod(ctx, hreg_proto, "forEach", qjs_hreg_for_each, 1);
+    webidlDefineMethod(ctx, hreg_proto, "highlightsFromPoint", qjs_hreg_highlights_from_point, 2);
+    if (iter_atom != 0) {
+        const ent_fn = unsafe { JS_GetPropertyStr(ctx, hreg_proto, "entries") };
+        * = JS_DefinePropertyValue(ctx, hreg_proto, iter_atom, ent_fn, JS_PROP_C_W_E);
+        JS_FreeAtom(ctx, iter_atom);
+    }
+    webidlDefineToStringTag(ctx, hreg_proto, "HighlightRegistry");
+    JS_SetClassProto(ctx, g_highlight_registry_class_id, JS_DupValue(ctx, hreg_proto));
+    const hreg_ctor = unsafe { JS_NewCFunction2(ctx, qjs_hreg_ctor, "HighlightRegistry", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, hreg_ctor, hreg_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HighlightRegistry", hreg_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, hreg_proto);
+
+    const css_obj = unsafe { JS_GetPropertyStr(ctx, global_obj, "CSS") };
+    if (!jsIsUndefined(css_obj) && !jsIsException(css_obj) && css_obj.tag == JS_TAG_OBJECT) {
+        const reg_inst = createHighlightRegistryObj(ctx);
+        if (!jsIsException(reg_inst)) {
+            unsafe { * = JS_DefinePropertyValueStr(ctx, css_obj, "highlights", reg_inst, JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE); }
+        }
+    } else if (jsIsException(css_obj)) {
+        clearPendingException(ctx);
+    }
+    JS_FreeValue(ctx, css_obj);
+
+    // 3. TaskSignal (inherits AbortSignal.prototype or EventTarget.prototype)
+    let parent_proto = jsUndefined();
+    const as_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "AbortSignal") };
+    if (!jsIsUndefined(as_ctor) && !jsIsException(as_ctor)) {
+        parent_proto = unsafe { JS_GetPropertyStr(ctx, as_ctor, "prototype") };
+    } else if (jsIsException(as_ctor)) {
+        clearPendingException(ctx);
+    }
+    JS_FreeValue(ctx, as_ctor);
+    if (jsIsUndefined(parent_proto) || jsIsException(parent_proto) || parent_proto.tag != JS_TAG_OBJECT) {
+        if (jsIsException(parent_proto)) clearPendingException(ctx);
+        JS_FreeValue(ctx, parent_proto);
+        parent_proto = jsUndefined();
+        const et_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "EventTarget") };
+        if (!jsIsUndefined(et_ctor) && !jsIsException(et_ctor)) {
+            parent_proto = unsafe { JS_GetPropertyStr(ctx, et_ctor, "prototype") };
+        } else if (jsIsException(et_ctor)) {
+            clearPendingException(ctx);
+        }
+        JS_FreeValue(ctx, et_ctor);
+    }
+
+    if (g_tasksignal_class_id == 0) * = JS_NewClassID(rt, &g_tasksignal_class_id);
+    let ts_def = JSClassDef{
+        class_name: "TaskSignal",
+        finalizer: qjs_tasksignal_finalizer,
+        gc_mark: qjs_tasksignal_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_tasksignal_class_id, &ts_def);
+    webidlRegisterDescriptor(g_tasksignal_class_id, 0, "TaskSignal");
+    const ts_proto = JS_NewObject(ctx);
+    if (!jsIsUndefined(parent_proto) && !jsIsException(parent_proto) && parent_proto.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, ts_proto, parent_proto);
+    }
+    JS_FreeValue(ctx, parent_proto);
+    webidlDefineGetterSetter(ctx, ts_proto, "aborted", qjs_tasksignal_get_aborted, null);
+    webidlDefineGetterSetter(ctx, ts_proto, "reason", qjs_tasksignal_get_reason, null);
+    webidlDefineGetterSetter(ctx, ts_proto, "onabort", qjs_tasksignal_get_onabort, qjs_tasksignal_set_onabort);
+    webidlDefineGetterSetter(ctx, ts_proto, "priority", qjs_tasksignal_get_priority, null);
+    webidlDefineGetterSetter(ctx, ts_proto, "onprioritychange", qjs_tasksignal_get_onprioritychange, qjs_tasksignal_set_onprioritychange);
+    webidlDefineMethod(ctx, ts_proto, "throwIfAborted", qjs_tasksignal_throw_if_aborted, 0);
+    webidlDefineToStringTag(ctx, ts_proto, "TaskSignal");
+    JS_SetClassProto(ctx, g_tasksignal_class_id, JS_DupValue(ctx, ts_proto));
+    const ts_ctor = unsafe { JS_NewCFunction2(ctx, qjs_tasksignal_ctor, "TaskSignal", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, ts_ctor, ts_proto);
+    webidlDefineMethod(ctx, ts_ctor, "any", qjs_tasksignal_any, 1);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "TaskSignal", ts_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, ts_proto);
+
+    // 4. TaskController
+    if (g_taskcontroller_class_id == 0) * = JS_NewClassID(rt, &g_taskcontroller_class_id);
+    let tc_def = JSClassDef{
+        class_name: "TaskController",
+        finalizer: qjs_taskcontroller_finalizer,
+        gc_mark: qjs_taskcontroller_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_taskcontroller_class_id, &tc_def);
+    webidlRegisterDescriptor(g_taskcontroller_class_id, 0, "TaskController");
+    const tc_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, tc_proto, "signal", qjs_taskcontroller_get_signal, null);
+    webidlDefineMethod(ctx, tc_proto, "abort", qjs_taskcontroller_abort, 0);
+    webidlDefineMethod(ctx, tc_proto, "setPriority", qjs_taskcontroller_set_priority, 1);
+    webidlDefineToStringTag(ctx, tc_proto, "TaskController");
+    JS_SetClassProto(ctx, g_taskcontroller_class_id, JS_DupValue(ctx, tc_proto));
+    const tc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_taskcontroller_ctor, "TaskController", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, tc_ctor, tc_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "TaskController", tc_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, tc_proto);
+
+    // 5. Scheduler & window.scheduler
+    if (g_scheduler_class_id == 0) * = JS_NewClassID(rt, &g_scheduler_class_id);
+    let sch_def = JSClassDef{
+        class_name: "Scheduler",
+        finalizer: qjs_scheduler_finalizer,
+        gc_mark: qjs_scheduler_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_scheduler_class_id, &sch_def);
+    webidlRegisterDescriptor(g_scheduler_class_id, 0, "Scheduler");
+    const sch_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, sch_proto, "postTask", qjs_scheduler_post_task, 1);
+    webidlDefineMethod(ctx, sch_proto, "yield", qjs_scheduler_yield, 0);
+    webidlDefineToStringTag(ctx, sch_proto, "Scheduler");
+    JS_SetClassProto(ctx, g_scheduler_class_id, JS_DupValue(ctx, sch_proto));
+    const sch_ctor = unsafe { JS_NewCFunction2(ctx, qjs_scheduler_ctor, "Scheduler", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, sch_ctor, sch_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Scheduler", sch_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, sch_proto);
+
+    const sch_inst = createSchedulerObj(ctx);
+    if (!jsIsException(sch_inst)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "scheduler", sch_inst, JS_PROP_C_W_E); }
+    }
+}

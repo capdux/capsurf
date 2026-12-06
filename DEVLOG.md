@@ -4189,3 +4189,5 @@
   - 继 `traversal.js` 清空后，`range.js` 亦实现 100% 清零；`Selection` 与 `Range` 均已由原生 CP 对象托管。
 - **Phase 1328B — `Performance` 与 `PerformanceObserver` 下沉 CP 底座**:
   - 用 `cap:perf` 单调纳秒时钟替代 JS `Date.now()` 估算，并以 `JS_EnqueueJob` 驱动 `PerformanceObserver` 异步微任务回调。
+- **Phase 1329A — 现代观察者与优先级任务调度下沉 CP 底座**:
+  - `observer_impl.cp` 与 `highlight_scheduler_impl.cp` 单波削减 `window.js` 863 行（~38.5 KB），累计瘦身突破 424 KB。

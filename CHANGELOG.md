@@ -6415,3 +6415,7 @@
 - **Phase 1328B (`Performance` & `PerformanceObserver` Native CP Sink — `< 3.90 MB`!)**:
   - `src/js/impl/performance_impl.cp` (新增): 基于 `cap:perf` `osMonotonicNs()` 原生实现 `Performance` 全家桶与 `PerformanceObserver` 微任务派发。
   - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `__capsurf_register_performance_classes` 并删除 `window.js` 571 行；`runtime.js` 降至 `3,897,606` B（-22,405 B）。
+- **Phase 1329A (`IntersectionObserver`, `ResizeObserver`, `Highlight`, `HighlightRegistry`, `Scheduler`, `TaskController`, `TaskSignal` Native CP Sink)**:
+  - `src/js/impl/observer_impl.cp` (新增): 原生实现 `IntersectionObserverEntry`、`IntersectionObserver`、`ResizeObserver` 及微任务调度。
+  - `src/js/impl/highlight_scheduler_impl.cp` (新增): 原生实现 `Highlight`、`HighlightRegistry`、`TaskSignal`、`TaskController`、`Scheduler`。
+  - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 863 行；`runtime.js` 降至 `3,859,147` B（-38,459 B）。
