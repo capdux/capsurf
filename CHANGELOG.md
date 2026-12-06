@@ -6525,3 +6525,6 @@
 - **Phase 1346A (`cssom_norm_impl.cp` CSS Value Normalization & Shorthand Engine Native CP Sink)**:
   - `src/js/impl/cssom_norm_impl.cp` (新增/接入): 原生实现 `canonicalizeDisplayValue`、`normalizeCssSpecifiedValue`、`expandCssShorthand`、`serializeExpandedShorthand` 全套 CSS 规范化与简写展开/序列化引擎。
   - `src/js/dom_binding.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `cssom.js` 4,020 行；`runtime.js` 降至 `1,891,249` B（-199,222 B）。
+- **Phase 1346B (`Lock`/`LockManager`/`WebSocket`/`Geolocation`/`AudioContext` Native CP Sink)**:
+  - `src/js/impl/locks_ws_impl.cp` & `src/js/impl/geo_audio_impl.cp` (新增/接入): 原生实现 Web Locks API、`WebSocket`（含 PNA 与状态机）、`Geolocation` 与 `AudioContext`。
+  - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 354 行；`runtime.js` 降至 `1,876,134` B（-15,115 B）。

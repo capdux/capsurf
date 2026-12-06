@@ -58,6 +58,8 @@ import { registerHtmlShimParser } from "./impl/html_shim_parser_impl.cp";
 import { registerFontsClasses } from "./impl/fonts_impl.cp";
 import { registerEditingModelContext } from "./impl/editing_modelcontext_impl.cp";
 import { registerCssomNormHelpers } from "./impl/cssom_norm_impl.cp";
+import { registerLocksAndWsClasses } from "./impl/locks_ws_impl.cp";
+import { registerGeoAudioClasses } from "./impl/geo_audio_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5684,6 +5686,8 @@ pub fn mountDom(
     registerCanvas2DClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerFontsClasses(raw_ctx, global_obj);
     registerEditingModelContext(raw_ctx, global_obj);
+    registerLocksAndWsClasses(raw_ctx, global_obj);
+    registerGeoAudioClasses(raw_ctx, global_obj);
     registerEncodingClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCryptoClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCollectionClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

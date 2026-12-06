@@ -4259,3 +4259,5 @@
   - `editing_modelcontext_impl.cp` 上线并一次通过 Test 9，`runtime.js` 降至 `2,090,471` B（累计瘦身 2,193,545 B）。
 - **Phase 1346A — CSS 值规范化与简写引擎全量下沉 CP 底座（击穿 1.90 MB 大关）**:
   - `cssom_norm_impl.cp` 上线并删减 `cssom.js` 4,020 行，`runtime.js` 降至 `1,891,249` B（累计瘦身 2,392,767 B，减幅达 55.85%）。
+- **Phase 1346B — Web Locks / WebSocket / Geolocation / AudioContext 下沉 CP 底座**:
+  - `locks_ws_impl.cp` 与 `geo_audio_impl.cp` 上线并一次通过 9/9，`runtime.js` 降至 `1,876,134` B（累计瘦身 2,407,882 B）。
