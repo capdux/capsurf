@@ -4205,3 +4205,5 @@
   - `streams_core_impl.cp` 上线，`src/js/shim/streams.js` 彻底清零，`runtime.js` 跌破 3.60 MB（`3,591,705` B，累计瘦身 692,311 B）。
 - **Phase 1332B — Canvas 2D 全套 WebIDL 接口下沉 CP 底座**:
   - `canvas2d_impl.cp` 完整接管 `CanvasRenderingContext2D`/`Path2D`/`ImageData`/`TextMetrics`/`CanvasGradient`/`CanvasPattern`，`runtime.js` 累计瘦身达 745,011 B（`3.53 MB`）。
+- **Phase 1333A — XPath 1.0 解析与求值引擎全面下沉 CP 底座**:
+  - `xpath_impl.cp` 上线，`src/js/shim/xpath.js` 彻底清零，`runtime.js` 跌破 3.50 MB（`3,494,404` B，累计瘦身 789,612 B）。

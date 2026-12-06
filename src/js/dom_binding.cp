@@ -33,6 +33,7 @@ import { registerBlobFileClasses } from "./impl/blob_file_impl.cp";
 import { registerRequestResponseClasses } from "./impl/request_response_impl.cp";
 import { registerFormDataFileReaderClasses } from "./impl/formdata_filereader_impl.cp";
 import { registerStreamsCoreClasses } from "./impl/streams_core_impl.cp";
+import { registerXPathClasses } from "./impl/xpath_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5589,6 +5590,7 @@ pub fn mountDom(
     registerNativeDomException(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCanvas2dHelpers(raw_ctx, global_obj);
     registerCanvas2DClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerXPathClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomHelpers(raw_ctx, global_obj);
     registerCssStyleDeclHelpers(raw_ctx, global_obj);
     register_html_reflect_all(raw_ctx, ctx.runtime.raw_rt, global_obj);

@@ -6444,3 +6444,6 @@
 - **Phase 1332B (Canvas 2D Context & Associated Classes Native CP Sink)**:
   - `src/js/impl/canvas2d_impl.cp`: 新增 `registerCanvas2DClasses` 与 `__capsurf_createCanvasRenderingContext2D`，原生实现 `ImageData`、`TextMetrics`、`CanvasGradient`、`CanvasPattern`、`Path2D`、`CanvasRenderingContext2D`。
   - `src/js/dom_binding.cp`, `src/js/shim/index.js`, `src/js/shim/canvas2d.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `canvas2d.js` 1,389 行；`runtime.js` 降至 `3,539,005` B（-52,700 B）。
+- **Phase 1333A (XPath 1.0 Engine & WebIDL Native CP Sink)**:
+  - `src/js/impl/xpath_impl.cp` (新增/接入): 原生实现 `XPathResult`、`XPathExpression`、`XPathEvaluator` 与完整 XPath 1.0 解析求值引擎。
+  - `src/js/dom_binding.cp`, `src/js/shim/xpath.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并彻底清空 `src/js/shim/xpath.js`；`runtime.js` 降至 `3,494,404` B（-44,601 B）。
