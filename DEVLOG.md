@@ -4359,3 +4359,9 @@
 ## Phase 1371: `src/js/shim/` 100% 下沉 CP（`runtime.js` 8.08 KB，-99.81%）& `Proxy`/`getComputedStyle` 全局修复
 - **核心架构**：完成 `shim_boot_bridges_impl.cp` 并清空 `src/js/shim/` 全部 36 个 JS 模块残留逻辑，`runtime.js` 从 `4,284,016` B 降至 `8,087` B（1 个 chunk，`-99.81%`）；修复 `JS_NewCFunctionData2` 包装 `Proxy` 缺少 `JS_SetConstructorBit` 导致的全局 `new Proxy` 失败，以及 `qjs_installGetComputedStyle` 时序覆盖问题。
 - **验证**：`cpc brief -n 8` PASS，`node -c src/js/runtime.js` 通过，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9、`test_traversal_range.cp` 全绿。
+
+## Phase 1372: `get_own_property` 空描述符 SIGSEGV 根治 & E2E 回归批次修复
+- **核心架构与排障**：
+  - **QuickJS `get_own_property` `ReleaseFast` 段错误根治**：QuickJS 在 `JS_HasProperty()` 路径会向 `JSClassExoticMethods.get_own_property` 传入 `desc = NULL`。此前将参数声明为非空 `*JSPropertyDescriptor` 并写 `@intFromPtr(desc) != 0` 在 Zig `ReleaseFast` 下被 LLVM 视为非空指针而消除判空，导致解引用崩溃。统一改为 `desc: (*JSPropertyDescriptor)?` + `if (d := desc)` 后彻底消除崩溃。
+  - **`JS_NewCFunctionData2` 传参错位批量修复**：修正 17 处将 `JS_CFUNC_generic` 误传给 `magic` 槽且 `data_len` 传 `0` 的调用为 `0, <fd_len>`，恢复 `FileReader`、`Event`、`AudioContext` 等内置构造与闭包数据读取。
+- **验证**：`cpc brief -n 8` 15 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿；`bin/main` 重建后 `attributes-live-namednodemap`、`inline-style-flush`、`window-navigation`、`form-controls-named-item` 100% 通过。

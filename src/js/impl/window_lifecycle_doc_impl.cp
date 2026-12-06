@@ -27,6 +27,7 @@ import {
     JS_CFUNC_constructor,
     JS_SetPrototype,
     JS_SetConstructor,
+    JS_SetConstructorBit,
     JS_Call,
     JS_CallConstructor,
     JS_ToCStringLen2,
@@ -2114,6 +2115,7 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
         doc_proto = unsafe { JS_GetPropertyStr(ctx, existing_doc_ctor, "prototype") };
         let fdata: [1]JSValue = [existing_doc_ctor];
         const wrapped_ctor = unsafe { JS_NewCFunctionData2(ctx, qjs_wld_wrapped_doc_ctor, "Document", 0, 0, 1, @ptrCast(&fdata[0])) };
+        * = unsafe { JS_SetConstructorBit(ctx, wrapped_ctor, true) };
         if (wldIsObj(doc_proto)) {
             * = JS_SetConstructor(ctx, wrapped_ctor, doc_proto);
         }

@@ -971,7 +971,7 @@ fn bfParseArrayIndex(s: []const u8): usize? {
     return val;
 }
 
-@c fn qjs_filelist_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32 {
+@c fn qjs_filelist_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32 {
     const ptr = JS_GetOpaque(obj, g_filelist_class_id);
     if (ptr == null) return 0;
     const data = unsafe { @as(*FileListData!, @ptrCast(ptr.?)) };
@@ -984,13 +984,11 @@ fn bfParseArrayIndex(s: []const u8): usize? {
 
     if (idx := bfParseArrayIndex(s)) {
         if (idx >= data.files.items.len) return 0;
-        if (unsafe { @intFromPtr(desc) } != 0) {
-            unsafe {
-                desc.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
-                desc.value = JS_DupValue(ctx, data.files.items[idx]);
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
-            }
+        if (d := desc) {
+            d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+            d.value = JS_DupValue(ctx, data.files.items[idx]);
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
         }
         return 1;
     }
@@ -1421,7 +1419,7 @@ fn getDtDataFromDtil(ctx: *JSContext, dtil_val: JSValue): (*DataTransferData)? {
     return unsafe { @as(*DataTransferData, @ptrCast(dp)) };
 }
 
-@c fn qjs_dtil_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32 {
+@c fn qjs_dtil_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32 {
     const dtd = getDtDataFromDtil(ctx, obj) orelse return 0;
     let len: usize = 0;
     const cstr = JS_AtomToCStringLen(ctx, &len, prop);
@@ -1434,10 +1432,12 @@ fn getDtDataFromDtil(ctx: *JSContext, dtil_val: JSValue): (*DataTransferData)? {
     }
     const idx = std.fmt.parseInt(usize, name, 10) catch return 0;
     if (idx < dtd.items.items.len) {
-        desc.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
-        desc.value = JS_DupValue(ctx, dtd.items.items[idx]);
-        desc.getter = jsUndefined();
-        desc.setter = jsUndefined();
+        if (d := desc) {
+            d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+            d.value = JS_DupValue(ctx, dtd.items.items[idx]);
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
+        }
         return 1;
     }
     return 0;

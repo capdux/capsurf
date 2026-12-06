@@ -789,7 +789,7 @@ fn parseArrayIndexSlice(s: []const u8): usize? {
     return std.fmt.parseInt(usize, s, 10) catch null;
 }
 
-@c fn qjs_nnm_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32 {
+@c fn qjs_nnm_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32 {
     const ptr = JS_GetOpaque(obj, g_nnm_class_id);
     if (ptr == null) return 0;
     let data = unsafe { @as(*NamedNodeMapData, @ptrCast(ptr.?)) };
@@ -806,12 +806,12 @@ fn parseArrayIndexSlice(s: []const u8): usize? {
 
     if (idx := parseArrayIndexSlice(s)) {
         if (idx >= data.entries.items.len) return 0;
-        if (unsafe { @intFromPtr(desc) } != 0) {
+        if (d := desc) {
             unsafe {
-                desc.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
-                desc.value = JS_DupValue(ctx, data.entries.items[idx].attr);
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
+                d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+                d.value = JS_DupValue(ctx, data.entries.items[idx].attr);
+                d.getter = jsUndefined();
+                d.setter = jsUndefined();
             }
         }
         return 1;
@@ -819,12 +819,12 @@ fn parseArrayIndexSlice(s: []const u8): usize? {
 
     for (entry of data.entries.items) {
         if (std.mem.eql(u8, entry.key, s)) {
-            if (unsafe { @intFromPtr(desc) } != 0) {
+            if (d := desc) {
                 unsafe {
-                    desc.flags = JS_PROP_CONFIGURABLE;
-                    desc.value = JS_DupValue(ctx, entry.attr);
-                    desc.getter = jsUndefined();
-                    desc.setter = jsUndefined();
+                    d.flags = JS_PROP_CONFIGURABLE;
+                    d.value = JS_DupValue(ctx, entry.attr);
+                    d.getter = jsUndefined();
+                    d.setter = jsUndefined();
                 }
             }
             return 1;
@@ -835,12 +835,12 @@ fn parseArrayIndexSlice(s: []const u8): usize? {
     defer freeSliceAlloc(lower);
     for (entry of data.entries.items) {
         if (std.mem.eql(u8, entry.key, lower)) {
-            if (unsafe { @intFromPtr(desc) } != 0) {
+            if (d := desc) {
                 unsafe {
-                    desc.flags = JS_PROP_CONFIGURABLE;
-                    desc.value = JS_DupValue(ctx, entry.attr);
-                    desc.getter = jsUndefined();
-                    desc.setter = jsUndefined();
+                    d.flags = JS_PROP_CONFIGURABLE;
+                    d.value = JS_DupValue(ctx, entry.attr);
+                    d.getter = jsUndefined();
+                    d.setter = jsUndefined();
                 }
             }
             return 1;

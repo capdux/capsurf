@@ -362,6 +362,41 @@ fn serializeInlineSpecifiedValue(ctx: *JSContext, alloc: std.mem.Allocator, glob
         normalizeCssVal(ctx, alloc, global_obj, key, std.mem.trim(u8, val, " \t\n\r\x0c"), &norm);
         return alloc.dupe(u8, norm) catch "";
     }
+    if ((v.len > 5 && (std.ascii.eqlIgnoreCase(v[0..4], "rgb(") || std.ascii.eqlIgnoreCase(v[0..5], "rgba("))) &&
+        v[v.len - 1] == ')' &&
+        std.mem.indexOf(u8, v, "none") != null &&
+        std.mem.indexOf(u8, v, "from") == null)
+    {
+        const open_p = std.mem.indexOfScalar(u8, v, '(') orelse return v;
+        const inner = std.mem.trim(u8, v[open_p + 1 .. v.len - 1], " \t\n\r\x0c");
+        let parts: [4][]const u8 = ["0", "0", "0", ""];
+        let count: usize = 0;
+        const slash_idx = std.mem.indexOfScalar(u8, inner, '/');
+        let rgb_raw = inner;
+        if (si := slash_idx) {
+            rgb_raw = inner[0..si];
+        }
+        const rgb_part = std.mem.trim(u8, rgb_raw, " \t\n\r\x0c");
+        let it = std.mem.tokenizeAny(u8, rgb_part, " ,\t\n\r\x0c");
+        while (tok := it.next()) {
+            if (count < 4) {
+                parts[count] = if (std.ascii.eqlIgnoreCase(tok, "none")) "0" else tok;
+                count += 1;
+            }
+        }
+        if (si := slash_idx) {
+            const a_raw = std.mem.trim(u8, inner[si + 1 ..], " \t\n\r\x0c");
+            parts[3] = if (std.ascii.eqlIgnoreCase(a_raw, "none")) "0" else a_raw;
+            count = 4;
+        }
+        if (count == 3) {
+            return std.fmt.allocPrint(alloc, "rgb({s}, {s}, {s})", .{ parts[0], parts[1], parts[2] }) catch v;
+        } else if (count == 4 && parts[3].len > 0 && !std.mem.eql(u8, parts[3], "1")) {
+            return std.fmt.allocPrint(alloc, "rgba({s}, {s}, {s}, {s})", .{ parts[0], parts[1], parts[2], parts[3] }) catch v;
+        } else if (count == 4) {
+            return std.fmt.allocPrint(alloc, "rgb({s}, {s}, {s})", .{ parts[0], parts[1], parts[2] }) catch v;
+        }
+    }
     return std.mem.trim(u8, val, " \t\n\r\x0c");
 }
 

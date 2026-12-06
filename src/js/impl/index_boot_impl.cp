@@ -3038,6 +3038,13 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
         return dt;
     }
     JS_FreeValue(ctx, dt);
+    if (!jsToBool(ctx, orig)) {
+        JS_FreeValue(ctx, orig);
+        const de = JS_GetPropertyStr(ctx, this_val, "documentElement");
+        if (jsToBool(ctx, de)) return de;
+        JS_FreeValue(ctx, de);
+        return jsNull();
+    }
     return orig;
 }
 

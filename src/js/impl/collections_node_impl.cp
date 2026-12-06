@@ -626,7 +626,7 @@ fn hcNamedLookup(ctx: *JSContext, data: *const CollectionData, cid: u32, list: J
     return findNamedItemInList(ctx, list, key);
 }
 
-@c fn qjs_hc_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32 {
+@c fn qjs_hc_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32 {
     let cid: u32 = 0;
     const ptr = getCollectionDataAndId(obj, &cid);
     if (ptr == null) return 0;
@@ -651,14 +651,12 @@ fn hcNamedLookup(ctx: *JSContext, data: *const CollectionData, cid: u32, list: J
 
     if (idx := parseArrayIndexSlice(s)) {
         if (idx >= @as(usize, list_len)) return 0;
-        if (unsafe { @intFromPtr(desc) } != 0) {
+        if (d := desc) {
             const item_val = JS_GetPropertyUint32(ctx, list, @as(u32, @intCast(idx)));
-            unsafe {
-                desc.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
-                desc.value = item_val;
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
-            }
+            d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+            d.value = item_val;
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
         }
         return 1;
     }
@@ -666,13 +664,11 @@ fn hcNamedLookup(ctx: *JSContext, data: *const CollectionData, cid: u32, list: J
     const named = hcNamedLookup(ctx, data, cid, list, s);
     if (jsIsException(named)) return -1;
     if (!jsIsNull(named)) {
-        if (unsafe { @intFromPtr(desc) } != 0) {
-            unsafe {
-                desc.flags = JS_PROP_CONFIGURABLE;
-                desc.value = named;
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
-            }
+        if (d := desc) {
+            d.flags = JS_PROP_CONFIGURABLE;
+            d.value = named;
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
         } else {
             JS_FreeValue(ctx, named);
         }
@@ -1253,7 +1249,7 @@ fn isNlProtoProp(s: []const u8): bool {
         || std.mem.eql(u8, s, "hasOwnProperty");
 }
 
-@c fn qjs_nl_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32 {
+@c fn qjs_nl_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32 {
     let cid: u32 = 0;
     const ptr = getNodeListDataAndId(obj, &cid);
     if (ptr == null) return 0;
@@ -1273,14 +1269,12 @@ fn isNlProtoProp(s: []const u8): bool {
         defer JS_FreeValue(ctx, list);
         const list_len = getListLength(ctx, list);
         if (idx >= @as(usize, list_len)) return 0;
-        if (unsafe { @intFromPtr(desc) } != 0) {
+        if (d := desc) {
             const item_val = JS_GetPropertyUint32(ctx, list, @as(u32, @intCast(idx)));
-            unsafe {
-                desc.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
-                desc.value = item_val;
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
-            }
+            d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+            d.value = item_val;
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
         }
         return 1;
     }
@@ -1688,7 +1682,7 @@ fn isAllProtoProp(s: []const u8): bool {
         || std.mem.eql(u8, s, "hasOwnProperty");
 }
 
-@c fn qjs_all_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32 {
+@c fn qjs_all_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32 {
     const ptr = JS_GetOpaque(obj, g_html_all_collection_class_id);
     if (ptr == null) return 0;
     const data = unsafe { @as(*const CollectionData, @ptrCast(ptr.?)) };
@@ -1707,14 +1701,12 @@ fn isAllProtoProp(s: []const u8): bool {
         defer JS_FreeValue(ctx, list);
         const list_len = getListLength(ctx, list);
         if (idx >= @as(usize, list_len)) return 0;
-        if (unsafe { @intFromPtr(desc) } != 0) {
+        if (d := desc) {
             const item_val = JS_GetPropertyUint32(ctx, list, @as(u32, @intCast(idx)));
-            unsafe {
-                desc.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
-                desc.value = item_val;
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
-            }
+            d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+            d.value = item_val;
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
         }
         return 1;
     }
@@ -1722,13 +1714,11 @@ fn isAllProtoProp(s: []const u8): bool {
     const named = resolveAllNamed(ctx, data.owner, s);
     if (jsIsException(named)) return -1;
     if (!jsIsNull(named)) {
-        if (unsafe { @intFromPtr(desc) } != 0) {
-            unsafe {
-                desc.flags = JS_PROP_CONFIGURABLE;
-                desc.value = named;
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
-            }
+        if (d := desc) {
+            d.flags = JS_PROP_CONFIGURABLE;
+            d.value = named;
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
         } else {
             JS_FreeValue(ctx, named);
         }

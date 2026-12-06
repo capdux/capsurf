@@ -188,7 +188,7 @@ fn storageClearInternal(data: *StorageData) {
     }
 }
 
-@c fn qjs_storage_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32 {
+@c fn qjs_storage_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32 {
     if (isSymbolAtom(ctx, prop)) return 0;
     const ptr = JS_GetOpaque(obj, g_storage_class_id);
     if (ptr == null) return 0;
@@ -203,13 +203,11 @@ fn storageClearInternal(data: *StorageData) {
     if (isStorageProtoProp(k)) return 0;
 
     if (idx := storageFindIndex(data, k)) {
-        if (unsafe { @intFromPtr(desc) != 0 }) {
-            unsafe {
-                desc.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE;
-                desc.value = jsNewString(ctx, data.entries.items[idx].val);
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
-            }
+        if (d := desc) {
+            d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE;
+            d.value = jsNewString(ctx, data.entries.items[idx].val);
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
         }
         return 1;
     }

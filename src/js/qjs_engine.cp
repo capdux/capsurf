@@ -30,7 +30,7 @@ pub @c {
     }
 
     struct JSClassExoticMethods {
-        get_own_property: (@c fn(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32)?;
+        get_own_property: (@c fn(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32)?;
         get_own_property_names: (@c fn(ctx: *JSContext, ptab: *([*]JSPropertyEnum!?), plen: *u32, obj: JSValue): i32)?;
         delete_property: *!?;
         define_own_property: *!?;

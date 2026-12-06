@@ -221,7 +221,7 @@ fn parseArrayIndexAtom(ctx: *JSContext, atom: u32): usize? {
     return std.fmt.parseInt(usize, s, 10) catch null;
 }
 
-@c fn qjs_dtl_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32 {
+@c fn qjs_dtl_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32 {
     const idx = parseArrayIndexAtom(ctx, prop) orelse return 0;
     const ptr = JS_GetOpaque(obj, g_domtokenlist_class_id);
     if (ptr == null) return 0;
@@ -232,11 +232,11 @@ fn parseArrayIndexAtom(ctx: *JSContext, atom: u32): usize? {
     defer list.deinit(std.heap.c_allocator);
     dtlParseTokens(raw, &list, std.heap.c_allocator);
     if (idx >= list.items.len) return 0;
-    unsafe {
-        desc.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
-        desc.value = jsNewString(ctx, list.items[idx]);
-        desc.getter = jsUndefined();
-        desc.setter = jsUndefined();
+    if (d := desc) {
+        d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+        d.value = jsNewString(ctx, list.items[idx]);
+        d.getter = jsUndefined();
+        d.setter = jsUndefined();
     }
     return 1;
 }

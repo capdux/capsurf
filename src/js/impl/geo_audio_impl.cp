@@ -407,7 +407,7 @@ fn gaInvokeGeoCallbacks(ctx: *JSContext, success_fn: JSValue, error_fn: JSValue,
     const success_fn = gaGetArg(argc, argv, 0);
     const error_fn = gaGetArg(argc, argv, 1);
     let fd: [2]JSValue = [success_fn, error_fn];
-    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_geo_get_current_cb, "geoCurrentCb", 0, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_geo_get_current_cb, "geoCurrentCb", 0, 0, 2, @ptrCast(&fd[0])) };
     const tid = gaScheduleTimeout0(ctx, cb);
     JS_FreeValue(ctx, tid);
     JS_FreeValue(ctx, cb);
@@ -426,7 +426,7 @@ fn gaInvokeGeoCallbacks(ctx: *JSContext, success_fn: JSValue, error_fn: JSValue,
     const success_fn = gaGetArg(argc, argv, 0);
     const error_fn = gaGetArg(argc, argv, 1);
     let fd: [4]JSValue = [this_val, success_fn, error_fn, jsInt(id)];
-    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_geo_watch_cb, "geoWatchCb", 0, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_geo_watch_cb, "geoWatchCb", 0, 0, 4, @ptrCast(&fd[0])) };
     const tid = gaScheduleTimeout0(ctx, cb);
     JS_FreeValue(ctx, cb);
 

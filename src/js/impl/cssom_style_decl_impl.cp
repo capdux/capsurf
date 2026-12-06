@@ -2164,7 +2164,7 @@ fn isBuiltinDeclMethodOrProp(prop: []const u8): bool {
         std.mem.eql(u8, prop, "cssText");
 }
 
-@c fn qjs_rule_decl_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop_atom: u32): i32 {
+@c fn qjs_rule_decl_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop_atom: u32): i32 {
     const ptr = JS_GetOpaque(obj, g_rule_style_decl_class_id) orelse return 0;
     const data = unsafe { @as(*const RuleStyleDeclData, @ptrCast(ptr)) };
 
@@ -2174,61 +2174,50 @@ fn isBuiltinDeclMethodOrProp(prop: []const u8): bool {
     defer JS_FreeCString(ctx, cstr);
     const prop = unsafe { cstr.?[0..len] };
 
-    const has_desc = unsafe { @intFromPtr(desc) != 0 };
     if (entry := ruleDataGet(data, prop)) {
-        if (has_desc) {
-            unsafe {
-                desc.flags = JS_PROP_C_W_E;
-                desc.value = jsNewString(ctx, entry.value);
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
-            }
+        if (d := desc) {
+            d.flags = JS_PROP_C_W_E;
+            d.value = jsNewString(ctx, entry.value);
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
         }
         return 1;
     }
     if (std.mem.eql(u8, prop, "_isCSSStyleDeclaration")) {
-        if (has_desc) {
-            unsafe {
-                desc.flags = JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE;
-                desc.value = jsBool(true);
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
-            }
+        if (d := desc) {
+            d.flags = JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE;
+            d.value = jsBool(true);
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
         }
         return 1;
     }
     if (std.mem.eql(u8, prop, "_parentRule")) {
-        if (has_desc) {
-            unsafe {
-                desc.flags = JS_PROP_C_W_E;
-                desc.value = JS_DupValue(ctx, data.parent_rule);
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
-            }
+        if (d := desc) {
+            d.flags = JS_PROP_C_W_E;
+            d.value = JS_DupValue(ctx, data.parent_rule);
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
         }
         return 1;
     }
     if (isBuiltinDeclMethodOrProp(prop)) {
-        if (has_desc) {
+        if (d := desc) {
             const v = qjs_rule_decl_get_property(ctx, obj, prop_atom, obj);
-            unsafe {
-                desc.flags = JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE;
-                desc.value = v;
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
-            }
+            d.flags = JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE;
+            d.value = v;
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
         }
         return 1;
     }
     const extra_v = JS_GetProperty(ctx, data.extra_props, prop_atom);
     if (!jsIsUndefined(extra_v)) {
-        if (has_desc) {
-            unsafe {
-                desc.flags = JS_PROP_C_W_E;
-                desc.value = extra_v;
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
-            }
+        if (d := desc) {
+            d.flags = JS_PROP_C_W_E;
+            d.value = extra_v;
+            d.getter = jsUndefined();
+            d.setter = jsUndefined();
         } else {
             JS_FreeValue(ctx, extra_v);
         }

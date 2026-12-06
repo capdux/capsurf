@@ -1263,7 +1263,7 @@ fn whpIsReflectingAttr(prop: []const u8): bool {
     const handlers = unsafe { func_data[0] };
     const prop_val = unsafe { func_data[1] };
     const v = whpGetArg(argc, argv, 0);
-    const val = if (JS_IsFunction(ctx, v)) JS_DupValue(ctx, v) else jsNull();
+    const val = if (v.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, v)) JS_DupValue(ctx, v) else jsNull();
 
     const atom = JS_ValueToAtom(ctx, prop_val);
     * = JS_SetProperty(ctx, handlers, atom, JS_DupValue(ctx, val));
@@ -3087,7 +3087,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     * = magic;
     const key = unsafe { func_data[0] };
     const v = whpGetArg(argc, argv, 0);
-    const val = if (JS_IsFunction(ctx, v)) JS_DupValue(ctx, v) else jsNull();
+    const val = if (v.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, v)) JS_DupValue(ctx, v) else jsNull();
     const atom = JS_ValueToAtom(ctx, key);
     * = JS_SetProperty(ctx, this_val, atom, val);
     JS_FreeAtom(ctx, atom);

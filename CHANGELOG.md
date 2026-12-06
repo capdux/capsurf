@@ -6682,3 +6682,9 @@
   - `src/js/impl/window_page_ops_impl.cp`（`qjs_po_install_proxy_fmt_hook` 为 `Proxy` 包装函数调用 `JS_SetConstructorBit`）
   - `src/dom/traversal.cp`（`nodeTypeToWhatToShow` 补齐 `.DocumentFragment => SHOW_DOCUMENT_FRAGMENT`）
   - `src/js/dom_binding.cp`（调用 `registerShimBootBridges`）、`src/js/shim/**/*.js`（100% 清空）、`src/js/runtime.js`（`8,087` B）、`src/js/runtime_source.cp`（1 chunk）
+
+### Phase 1372 (2026-12-07)
+- **修改**：
+  - `src/js/qjs_engine.cp`、`src/js/impl/{attr_map_impl,storage_impl,cssom_rules_impl,collections_impl,blob_file_impl,collections_node_impl,cssom_style_decl_impl}.cp`（`get_own_property` 的 `desc` 统一为 `(*JSPropertyDescriptor)?` + `if (d := desc)` 安全解包）
+  - `src/js/impl/{cssom_norm_impl,css_style_decl_impl}.cp`（CSS Color 4 `rgb(...none...)` 行内指定值保留与序列化修复）
+  - `src/js/impl/{window_core_env_impl,web_apis_misc_impl,window_lifecycle_doc_impl,window_hit_pointer_impl,index_boot_impl}.cp`、`src/js/impl/{html_forms_aux_impl,geo_audio_impl,locks_ws_impl}.cp`（`JS_NewCFunctionData2` 参数错位、`new Document()`、`navigation` 桩移除、原生 `Event` 构造器返回实例、`document.firstChild` 回退及事件处理器对象兼容）

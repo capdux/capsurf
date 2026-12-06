@@ -565,8 +565,8 @@ fn lwCleanupAbortListener(ctx: *JSContext, req: *LockRequestData) {
     defer JS_FreeValue(ctx, then_fn);
     if (JS_IsFunction(ctx, then_fn)) {
         let fd: [1]JSValue = [req_val];
-        const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_lock_settle_fulfilled, "onFulfilled", 1, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
-        const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_lock_settle_rejected, "onRejected", 1, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+        const on_ok = unsafe { JS_NewCFunctionData2(ctx, qjs_lock_settle_fulfilled, "onFulfilled", 1, 0, 1, @ptrCast(&fd[0])) };
+        const on_err = unsafe { JS_NewCFunctionData2(ctx, qjs_lock_settle_rejected, "onRejected", 1, 0, 1, @ptrCast(&fd[0])) };
         let targs: [2]JSValue = [on_ok, on_err];
         const tr = unsafe { JS_Call(ctx, then_fn, p, 2, @ptrCast(&targs[0])) };
         if (jsIsException(tr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, tr);
@@ -631,7 +631,7 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
             const then_fn = unsafe { JS_GetPropertyStr(ctx, resolved_p, "then") };
             if (JS_IsFunction(ctx, then_fn)) {
                 let fd: [1]JSValue = [req_val];
-                const run_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_lock_run_callback, "runLock", 0, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+                const run_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_lock_run_callback, "runLock", 0, 0, 1, @ptrCast(&fd[0])) };
                 let targs: [1]JSValue = [run_cb];
                 const tr = unsafe { JS_Call(ctx, then_fn, resolved_p, 1, @ptrCast(&targs[0])) };
                 if (jsIsException(tr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, tr);
@@ -868,7 +868,7 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
         const p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
         if (jsIsException(p)) return p;
         let fd: [3]JSValue = [callback, rf[0], rf[1]];
-        const timer_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_lock_if_available_cb, "lockIfAvail", 0, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+        const timer_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_lock_if_available_cb, "lockIfAvail", 0, 0, 3, @ptrCast(&fd[0])) };
         lwScheduleTimeout0(ctx, timer_cb);
         JS_FreeValue(ctx, timer_cb);
         JS_FreeValue(ctx, rf[0]);
@@ -939,7 +939,7 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
         defer JS_FreeValue(ctx, add_fn);
         if (JS_IsFunction(ctx, add_fn)) {
             let fd: [1]JSValue = [req_obj];
-            const on_abort = unsafe { JS_NewCFunctionData2(ctx, qjs_lock_on_abort_cb, "onLockAbort", 0, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+            const on_abort = unsafe { JS_NewCFunctionData2(ctx, qjs_lock_on_abort_cb, "onLockAbort", 0, 0, 1, @ptrCast(&fd[0])) };
             req.on_abort_fn = on_abort;
             const opts_obj = JS_NewObject(ctx);
             * = unsafe { JS_SetPropertyStr(ctx, opts_obj, "once", jsBool(true)) };
@@ -980,7 +980,7 @@ fn lwProcessLockQueue(ctx: *JSContext, mgr_val: JSValue, mgr: *LockManagerData, 
     }
 
     let tfd: [1]JSValue = [req_obj];
-    const proc_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_lock_process_timer_cb, "processLocks", 0, JS_CFUNC_generic, 0, @ptrCast(&tfd[0])) };
+    const proc_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_lock_process_timer_cb, "processLocks", 0, 0, 1, @ptrCast(&tfd[0])) };
     lwScheduleTimeout0(ctx, proc_cb);
     JS_FreeValue(ctx, proc_cb);
 
@@ -1337,7 +1337,7 @@ fn lwCallHandlerAndDispatch(ctx: *JSContext, target_obj: JSValue, prop_name: [*:
     * = pna_blocked;
 
     let fd: [1]JSValue = [obj];
-    const fail_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ws_async_fail_cb, "wsAsyncFail", 0, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+    const fail_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_ws_async_fail_cb, "wsAsyncFail", 0, 0, 1, @ptrCast(&fd[0])) };
     lwScheduleTimeout0(ctx, fail_cb);
     JS_FreeValue(ctx, fail_cb);
 

@@ -836,11 +836,6 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     * = JS_SetConstructor(ctx, nav_ctor, nav_proto);
     wmInstallGlobalAlias(ctx, global_obj, "Navigation", nav_ctor);
     let dummy: [1]JSValue = [jsUndefined()];
-    const nav_inst = JS_CallConstructor(ctx, nav_ctor, 0, unsafe { @ptrCast(&dummy[0]) });
-    if (!jsIsException(nav_inst)) {
-        wmInstallGlobalAlias(ctx, global_obj, "navigation", nav_inst);
-    }
-    JS_FreeValue(ctx, nav_inst);
     JS_FreeValue(ctx, nav_ctor);
     JS_FreeValue(ctx, nav_proto);
 
@@ -1303,7 +1298,7 @@ fn csResolveValue(ctx: *JSContext, val: JSValue): JSValue {
     if (JS_IsFunction(ctx, v)) {
         d.onchange = JS_DupValue(ctx, v);
         let fd: [1]JSValue = [v];
-        const wrap = unsafe { JS_NewCFunctionData2(ctx, qjs_cs_onchange_wrapper_fn, "onchange", 1, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+        const wrap = unsafe { JS_NewCFunctionData2(ctx, qjs_cs_onchange_wrapper_fn, "onchange", 1, 0, 1, @ptrCast(&fd[0])) };
         d.onchange_wrapper = wrap;
         const add = unsafe { JS_GetPropertyStr(ctx, this_val, "addEventListener") };
         if (JS_IsFunction(ctx, add)) {
@@ -1434,7 +1429,7 @@ fn csScheduleChangeEvent(ctx: *JSContext, cs_obj: JSValue, changed_arr: JSValue,
     defer JS_FreeValue(ctx, qmt);
     if (JS_IsFunction(ctx, qmt)) {
         let fd: [2]JSValue = [cs_obj, evt];
-        const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_cs_dispatch_change_cb, "csChange", 0, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+        const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_cs_dispatch_change_cb, "csChange", 0, 0, 2, @ptrCast(&fd[0])) };
         let qargs: [1]JSValue = [cb];
         const r = unsafe { JS_Call(ctx, qmt, jsUndefined(), 1, @ptrCast(&qargs[0])) };
         if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
@@ -1846,7 +1841,7 @@ fn wmInstallNodeNameGetter(ctx: *JSContext, global_obj: JSValue, ctor_name: [*:0
                 const prev_set = unsafe { JS_GetPropertyStr(ctx, desc, "set") };
                 if (JS_IsFunction(ctx, prev_set)) {
                     let fd: [1]JSValue = [prev_set];
-                    const wrap_set = unsafe { JS_NewCFunctionData2(ctx, qjs_innerhtml_set_wrap, "innerHTML", 1, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+                    const wrap_set = unsafe { JS_NewCFunctionData2(ctx, qjs_innerhtml_set_wrap, "innerHTML", 1, 0, 1, @ptrCast(&fd[0])) };
                     const new_desc = JS_NewObject(ctx);
                     * = unsafe { JS_SetPropertyStr(ctx, new_desc, "get", JS_GetPropertyStr(ctx, desc, "get")) };
                     * = unsafe { JS_SetPropertyStr(ctx, new_desc, "set", wrap_set) };

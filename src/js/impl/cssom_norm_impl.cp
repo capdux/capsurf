@@ -1316,6 +1316,12 @@ fn normalizeSingleColor(nctx: NormCtx, val: []const u8): []const u8 {
     if (val.len == 0) return val;
     const s = toLowerAlloc(nctx.alloc, trimCss(val));
     if (named := callGlobalStr1(nctx, "__capsurf_named_color_rgb", s)) return named;
+    if ((std.mem.startsWith(u8, s, "rgb(") || std.mem.startsWith(u8, s, "rgba(")) &&
+        std.mem.indexOf(u8, s, "none") != null &&
+        std.mem.indexOf(u8, s, "from") == null)
+    {
+        return s;
+    }
     if (native_col := callGlobalStr1(nctx, "__capsurf_parse_color_css4", s)) return native_col;
     if (s.len > 1 && s[0] == '#') {
         const hex = s[1..];

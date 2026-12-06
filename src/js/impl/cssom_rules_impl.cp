@@ -304,7 +304,7 @@ fn createMediaListInstance(ctx: *JSContext, initial_text: []const u8, on_mutate:
     return obj;
 }
 
-@c fn qjs_media_list_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor!, obj: JSValue, prop: u32): i32 {
+@c fn qjs_media_list_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32 {
     const ptr = JS_GetOpaque(obj, g_media_list_class_id);
     if (ptr == null) return 0;
     const data = unsafe { @as(*const MediaListData, @ptrCast(ptr.?)) };
@@ -317,11 +317,11 @@ fn createMediaListInstance(ctx: *JSContext, initial_text: []const u8, on_mutate:
 
     if (idx := parseArrayIndexSlice(key)) {
         if (idx < data.items.items.len) {
-            unsafe {
-                desc.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
-                desc.value = jsNewString(ctx, data.items.items[idx]);
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
+            if (d := desc) {
+                d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+                d.value = jsNewString(ctx, data.items.items[idx]);
+                d.getter = jsUndefined();
+                d.setter = jsUndefined();
             }
             return 1;
         }
@@ -558,7 +558,7 @@ fn ruleListClear(ctx: *JSContext, list_val: JSValue) {
     }
 }
 
-@c fn qjs_rule_list_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor!, obj: JSValue, prop: u32): i32 {
+@c fn qjs_rule_list_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32 {
     const ptr = JS_GetOpaque(obj, g_css_rule_list_class_id);
     if (ptr == null) return 0;
     const data = unsafe { @as(*const CSSRuleListData, @ptrCast(ptr.?)) };
@@ -571,11 +571,11 @@ fn ruleListClear(ctx: *JSContext, list_val: JSValue) {
 
     if (idx := parseArrayIndexSlice(key)) {
         if (idx < data.rules.items.len) {
-            unsafe {
-                desc.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
-                desc.value = JS_DupValue(ctx, data.rules.items[idx]);
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
+            if (d := desc) {
+                d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+                d.value = JS_DupValue(ctx, data.rules.items[idx]);
+                d.getter = jsUndefined();
+                d.setter = jsUndefined();
             }
             return 1;
         }
@@ -1453,7 +1453,7 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
 
 // --- CSSKeyframesRule & CSSKeyframeRule ---
 
-@c fn qjs_keyframes_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor!, obj: JSValue, prop: u32): i32 {
+@c fn qjs_keyframes_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32 {
     const ptr = JS_GetOpaque(obj, g_css_keyframes_rule_class_id);
     if (ptr == null) return 0;
     const data = unsafe { @as(*const CSSRuleData, @ptrCast(ptr.?)) };
@@ -1467,11 +1467,11 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
 
     if (idx := parseArrayIndexSlice(key)) {
         if (idx < rl.rules.items.len) {
-            unsafe {
-                desc.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
-                desc.value = JS_DupValue(ctx, rl.rules.items[idx]);
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
+            if (d := desc) {
+                d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+                d.value = JS_DupValue(ctx, rl.rules.items[idx]);
+                d.getter = jsUndefined();
+                d.setter = jsUndefined();
             }
             return 1;
         }
@@ -2379,7 +2379,7 @@ fn getStyleSheetListArray(ctx: *JSContext, data: *const StyleSheetListData): JSV
     return arr;
 }
 
-@c fn qjs_style_sheet_list_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor!, obj: JSValue, prop: u32): i32 {
+@c fn qjs_style_sheet_list_get_own_property(ctx: *JSContext, desc: (*JSPropertyDescriptor)?, obj: JSValue, prop: u32): i32 {
     const ptr = JS_GetOpaque(obj, g_style_sheet_list_class_id);
     if (ptr == null) return 0;
     const data = unsafe { @as(*const StyleSheetListData, @ptrCast(ptr.?)) };
@@ -2399,11 +2399,11 @@ fn getStyleSheetListArray(ctx: *JSContext, data: *const StyleSheetListData): JSV
         * = JS_ToInt32(ctx, &count, lval);
         JS_FreeValue(ctx, lval);
         if (idx < @as(usize, @intCast(count))) {
-            unsafe {
-                desc.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
-                desc.value = JS_GetPropertyUint32(ctx, arr, @as(u32, @intCast(idx)));
-                desc.getter = jsUndefined();
-                desc.setter = jsUndefined();
+            if (d := desc) {
+                d.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+                d.value = JS_GetPropertyUint32(ctx, arr, @as(u32, @intCast(idx)));
+                d.getter = jsUndefined();
+                d.setter = jsUndefined();
             }
             return 1;
         }

@@ -574,13 +574,24 @@ fn wceCheckGlobalThis(ctx: *JSContext, this_val: JSValue): bool {
     }
     defer JS_FreeValue(ctx, native_ev_ctor);
 
+    let inst = jsUndefined();
     if (JS_IsFunction(ctx, native_ev_ctor)) {
-        const cr = wceCall2(ctx, native_ev_ctor, this_val, ev_type, init_val);
-        if (jsIsException(cr)) return cr;
-        JS_FreeValue(ctx, cr);
+        let cargs: [2]JSValue = [ev_type, init_val];
+        const call_argc: i32 = if (argc >= 2) 2 else if (argc >= 1) 1 else 0;
+        inst = JS_CallConstructor(ctx, native_ev_ctor, call_argc, unsafe { @ptrCast(&cargs[0]) });
+        if (jsIsException(inst)) return inst;
+    }
+    if (!wceIsObj(inst)) {
+        JS_FreeValue(ctx, inst);
+        inst = JS_NewObject(ctx);
+    }
+    if (wceIsObj(this_val)) {
+        const proto = unsafe { JS_GetPropertyStr(ctx, this_val, "prototype") };
+        if (wceIsObj(proto)) * = JS_SetPrototype(ctx, inst, proto);
+        JS_FreeValue(ctx, proto);
     }
 
-    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_isHarnessEvent", jsBool(true)); }
+    unsafe { * = JS_SetPropertyStr(ctx, inst, "_isHarnessEvent", jsBool(true)); }
 
     const target = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_last_queried_node_val") };
     defer JS_FreeValue(ctx, target);
@@ -591,9 +602,9 @@ fn wceCheckGlobalThis(ctx: *JSContext, this_val: JSValue): bool {
 
     let sched_data: [4]JSValue = [state_obj, target, ev_type, init_val];
     const sched_fn = unsafe { JS_NewCFunctionData2(ctx, wceNativeEventScheduleFallbackFn, "_scheduleTrustedFallback", 0, 0, 4, @ptrCast(&sched_data[0])) };
-    unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "_scheduleTrustedFallback", sched_fn, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "_scheduleTrustedFallback", sched_fn, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE); }
 
-    return jsUndefined();
+    return inst;
 }
 
 fn installNativeEventBridge(ctx: *JSContext, global: JSValue) {

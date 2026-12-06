@@ -334,7 +334,7 @@ fn walkFormListedDescendants(ctx: *JSContext, is_fl_fn: JSValue, g: JSValue, nod
     const mk = JS_GetPropertyStr(ctx, g, "makeHtmlCollection");
     defer JS_FreeValue(ctx, mk);
     let fd: [1]JSValue = [this_val];
-    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_fieldset_elements_cb, "elementsCb", 0, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_fieldset_elements_cb, "elementsCb", 0, 0, 1, @ptrCast(&fd[0])) };
     defer JS_FreeValue(ctx, cb);
     if (JS_IsFunction(ctx, mk)) {
         let args: [1]JSValue = [cb];
@@ -706,8 +706,8 @@ fn faCollectLabels(ctx: *JSContext, control: JSValue): JSValue {
     if (JS_IsFunction(ctx, proxy_ctor)) {
         const handler = JS_NewObject(ctx);
         let fd: [1]JSValue = [control];
-        const get_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_labels_proxy_get, "get", 3, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
-        const has_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_labels_proxy_has, "has", 2, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+        const get_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_labels_proxy_get, "get", 3, 0, 1, @ptrCast(&fd[0])) };
+        const has_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_labels_proxy_has, "has", 2, 0, 1, @ptrCast(&fd[0])) };
         * = JS_SetPropertyStr(ctx, handler, "get", get_fn);
         * = JS_SetPropertyStr(ctx, handler, "has", has_fn);
         let pargs: [2]JSValue = [nl, handler];
@@ -754,7 +754,7 @@ fn faCollectLabels(ctx: *JSContext, control: JSValue): JSValue {
         if (std.mem.eql(u8, ps, "item")) {
             JS_FreeCString(ctx, ptr);
             let fd: [1]JSValue = [control];
-            return unsafe { JS_NewCFunctionData2(ctx, qjs_labels_item, "item", 1, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+            return unsafe { JS_NewCFunctionData2(ctx, qjs_labels_item, "item", 1, 0, 1, @ptrCast(&fd[0])) };
         }
         let is_digits = ps.len > 0;
         for (ch of ps) {
@@ -785,7 +785,7 @@ fn faCollectLabels(ctx: *JSContext, control: JSValue): JSValue {
     defer JS_FreeValue(ctx, sym_iter);
     if (prop.tag == sym_iter.tag && unsafe { prop.u.uint64 == sym_iter.u.uint64 }) {
         let fd: [1]JSValue = [control];
-        return unsafe { JS_NewCFunctionData2(ctx, qjs_labels_iter_fn, "[Symbol.iterator]", 0, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+        return unsafe { JS_NewCFunctionData2(ctx, qjs_labels_iter_fn, "[Symbol.iterator]", 0, 0, 1, @ptrCast(&fd[0])) };
     }
 
     const refl = JS_GetPropertyStr(ctx, g, "Reflect");
