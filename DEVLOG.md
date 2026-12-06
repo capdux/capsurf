@@ -4436,3 +4436,7 @@
 ## Phase 1384: `ownerDocument` 节点类型校验与合成窗口受信任事件派发
 - **核心修改**：修正 `qjs_parsed_element_append_child` 误将元素节点赋为 `ownerDocument` 与 `wcrGetDocForEl` 未校验 `nodeType == 9` 的缺陷；在 `qjs_capsurf_dispatch_trusted_event` 补充合成 `contentWindow`（`nodeType == 0`）的 `dispatchEvent` 路由。
 - **验证**：`cpc brief -n 8` 3 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿，`bin/main` 重建通过。
+
+## Phase 1385: PNG Deflate 压缩修复 (`test_screenshot` 3/3) & 23 套件 73/73 E2E 全绿验收
+- **核心排障**：`cap:image` 内部仅封装了 RFC 1951 Stored 块，`src/render/png.cp` 接入 `cap:pack` `deflate` 与 `Crc32` 后 `test_screenshot.cp` 3/3 全绿。
+- **验证**：`test_screenshot.cp` 3/3 PASS；23 个已修复 E2E 套件集中回归 **73/73 PASS**（190 assertions, 38.27s）。

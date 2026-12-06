@@ -6775,3 +6775,7 @@
   - `src/js/impl/html_shim_parser_impl.cp`（`qjs_parsed_element_append_child` `ownerDocument` 仅赋值 `nodeType == 9` 文档）
   - `src/js/impl/window_css_rules_impl.cp`（`wcrGetDocForEl` 校验 `nodeType == 9`）
   - `src/js/impl/events_core_impl.cp`（`qjs_capsurf_dispatch_trusted_event` 支持 `nodeType == 0` 合成窗口对象派发）
+
+### Phase 1385 (2026-12-07)
+- **修改**：
+  - `src/render/png.cp`（`PngCodec.encodeRgbaWithLevel` 接入 `cap:pack` `deflate` 与 `Crc32` 压缩编码）

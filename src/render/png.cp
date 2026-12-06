@@ -1,7 +1,8 @@
 // src/render/png.cp
 // CapSurf Pure-CP PNG Codec Delegated to `cap:image` (Phase 1309)
 
-import { Png, PngFilterType } from "cap:image";
+import { Png } from "cap:image";
+import { deflate, Crc32 } from "cap:pack";
 
 pub struct RgbaPixel {
     r: u8 = 0;
@@ -32,15 +33,106 @@ pub struct DecodedImage {
     }
 }
 
+fn writeU32Be(buf: []u8, offset: usize, val: u32) {
+    buf[offset] = ((val >> 24) & 0xFF) as u8;
+    buf[offset + 1] = ((val >> 16) & 0xFF) as u8;
+    buf[offset + 2] = ((val >> 8) & 0xFF) as u8;
+    buf[offset + 3] = (val & 0xFF) as u8;
+}
+
 pub class PngCodec {
-    /// Encodes RGBA8 pixels to standard PNG byte stream with tunable filter level (0..=9).
+    /// Encodes RGBA8 pixels to standard PNG byte stream with tunable compression level (0..=9).
+    /// Level 0 uses uncompressed Zlib stored blocks + None filter; levels 1..=9 use Sub filter + Deflate.
     pub static fn encodeRgbaWithLevel(rgba: []const u8, width: u32, height: u32, compress_level: u8): []u8 {
         const needed = @as(usize, width) * @as(usize, height) * 4;
         if (width == 0 || height == 0 || rgba.len < needed) {
             return "";
         }
-        const ft = if (compress_level == 0) PngFilterType.None else PngFilterType.Sub;
-        return Png.encodeRgbaWithFilter(rgba[0..needed], width, height, ft);
+
+        const alloc = std.heap.page_allocator;
+        const row_stride = @as(usize, width) * 4;
+        const filtered_row_len = row_stride + 1;
+        const raw_scanlines_len = @as(usize, height) * filtered_row_len;
+        let scanlines = alloc.alloc(u8, raw_scanlines_len) catch return "";
+        defer alloc.free(scanlines);
+
+        const use_sub = compress_level > 0;
+        let y: usize = 0;
+        while (y < @as(usize, height)) : (y += 1) {
+            const row_offset = y * filtered_row_len;
+            const src_offset = y * row_stride;
+            if (!use_sub) {
+                scanlines[row_offset] = 0; // Filter None
+                @memcpy(scanlines[row_offset + 1 .. row_offset + filtered_row_len], rgba[src_offset .. src_offset + row_stride]);
+            } else {
+                scanlines[row_offset] = 1; // Filter Sub
+                let i: usize = 0;
+                while (i < row_stride) : (i += 1) {
+                    const left: u8 = if (i >= 4) rgba[src_offset + i - 4] else 0;
+                    scanlines[row_offset + 1 + i] = rgba[src_offset + i] -% left;
+                }
+            }
+        }
+
+        const lvl: i32 = if (compress_level > 9) 9 else @as(i32, compress_level);
+        const comp_buf = deflate(scanlines, lvl);
+        const comp_len = comp_buf.len;
+
+        // 8 (sig) + 25 (IHDR) + (12 + comp_len) (IDAT) + 12 (IEND)
+        const total_png_size: usize = comp_len + 57;
+        const out_png_ptr: [*]u8 = @alloc(total_png_size);
+        let out_png = unsafe { out_png_ptr[0..total_png_size] };
+        let pos: usize = 0;
+
+        // [1] PNG Signature
+        out_png[0] = 0x89;
+        out_png[1] = 0x50;
+        out_png[2] = 0x4E;
+        out_png[3] = 0x47;
+        out_png[4] = 0x0D;
+        out_png[5] = 0x0A;
+        out_png[6] = 0x1A;
+        out_png[7] = 0x0A;
+        pos += 8;
+
+        // [2] IHDR Chunk
+        writeU32Be(out_png, pos, 13);
+        out_png[pos + 4] = 0x49; // 'I'
+        out_png[pos + 5] = 0x48; // 'H'
+        out_png[pos + 6] = 0x44; // 'D'
+        out_png[pos + 7] = 0x52; // 'R'
+        writeU32Be(out_png, pos + 8, width);
+        writeU32Be(out_png, pos + 12, height);
+        out_png[pos + 16] = 8; // bit depth: 8
+        out_png[pos + 17] = 6; // color type: RGBA
+        out_png[pos + 18] = 0; // compression: deflate
+        out_png[pos + 19] = 0; // filter: adaptive
+        out_png[pos + 20] = 0; // interlace: none
+        const ihdr_crc = Crc32.checksum(out_png[pos + 4 .. pos + 21]);
+        writeU32Be(out_png, pos + 21, ihdr_crc);
+        pos += 25;
+
+        // [3] IDAT Chunk
+        writeU32Be(out_png, pos, comp_len as u32);
+        out_png[pos + 4] = 0x49; // 'I'
+        out_png[pos + 5] = 0x44; // 'D'
+        out_png[pos + 6] = 0x41; // 'A'
+        out_png[pos + 7] = 0x54; // 'T'
+        @memcpy(out_png[pos + 8 .. pos + 8 + comp_len], comp_buf[0..comp_len]);
+        const idat_crc = Crc32.checksum(out_png[pos + 4 .. pos + 8 + comp_len]);
+        writeU32Be(out_png, pos + 8 + comp_len, idat_crc);
+        pos += 12 + comp_len;
+
+        // [4] IEND Chunk
+        writeU32Be(out_png, pos, 0);
+        out_png[pos + 4] = 0x49; // 'I'
+        out_png[pos + 5] = 0x45; // 'E'
+        out_png[pos + 6] = 0x4E; // 'N'
+        out_png[pos + 7] = 0x44; // 'D'
+        const iend_crc = Crc32.checksum(out_png[pos + 4 .. pos + 8]);
+        writeU32Be(out_png, pos + 8, iend_crc);
+
+        return out_png;
     }
 
     /// Standard encode with default filter level.
