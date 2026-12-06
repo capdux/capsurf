@@ -6441,3 +6441,6 @@
 - **Phase 1332A (WHATWG Streams Core Native CP Sink)**:
   - `src/js/impl/streams_core_impl.cp` (新增/接入): 原生实现 `ReadableStream`/`WritableStream`/`TransformStream` 及 BYOB Reader/Controller 全套 11 个核心类。
   - `src/js/dom_binding.cp`, `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并彻底清空 `src/js/shim/streams.js`；`runtime.js` 降至 `3,591,705` B（-68,214 B）。
+- **Phase 1332B (Canvas 2D Context & Associated Classes Native CP Sink)**:
+  - `src/js/impl/canvas2d_impl.cp`: 新增 `registerCanvas2DClasses` 与 `__capsurf_createCanvasRenderingContext2D`，原生实现 `ImageData`、`TextMetrics`、`CanvasGradient`、`CanvasPattern`、`Path2D`、`CanvasRenderingContext2D`。
+  - `src/js/dom_binding.cp`, `src/js/shim/index.js`, `src/js/shim/canvas2d.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `canvas2d.js` 1,389 行；`runtime.js` 降至 `3,539,005` B（-52,700 B）。

@@ -318,13 +318,7 @@ function installShim(global) {
     global.XPathEvaluator = XPathEvaluator;
   }
 
-  // 8. Expose Canvas 2D
-  global.CanvasRenderingContext2D = CanvasRenderingContext2D;
-  global.CanvasGradient = CanvasGradient;
-  global.CanvasPattern = CanvasPattern;
-  global.Path2D = Path2D;
-  global.ImageData = ImageData;
-  global.TextMetrics = TextMetrics;
+  // 8. Canvas 2D registered via native CP (registerCanvas2DClasses); expose OffscreenCanvas
   if (typeof OffscreenCanvas !== "undefined") {
     global.OffscreenCanvas = OffscreenCanvas;
     if (typeof window !== "undefined") global.window.OffscreenCanvas = OffscreenCanvas;
@@ -738,7 +732,7 @@ function installShim(global) {
       }
       if (t === "2d") {
         if (!this._ctx2d) {
-          this._ctx2d = new CanvasRenderingContext2D(this, _INTERNAL_CTX_SECRET);
+          this._ctx2d = globalThis.__capsurf_createCanvasRenderingContext2D(this);
         }
         return this._ctx2d;
       }

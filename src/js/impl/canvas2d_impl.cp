@@ -1,5 +1,7 @@
 // src/js/impl/canvas2d_impl.cp
-// Native CP backend for Canvas2D Color Parsing (cap:css) & PNG Encoding (cap:image) (Phase 1316)
+// Native CP implementation for Canvas 2D Context & associated WebIDL interfaces:
+// ImageData, TextMetrics, CanvasGradient, CanvasPattern, Path2D, CanvasRenderingContext2D
+// Plus native helpers for CSS color parsing, PNG encoding, SVG path parsing, and cap:gfx rasterization.
 
 import { CssColor } from "cap:css";
 import {
@@ -7,40 +9,91 @@ import {
     ColorRgba as GfxColorRgba,
     FillRule as GfxFillRule,
     StrokeStyle as GfxStrokeStyle,
-    Path2D,
+    Path2D as GfxPath2D,
     PathCmdKind,
     fillPath,
     strokePath,
 } from "cap:gfx";
 import { PngCodec } from "../../render/png.cp";
 import {
+    JSRuntime,
     JSContext,
+    JSClassDef,
+    JSGCObjectHeader,
     JSValue,
-    JS_ToCStringLen2,
-    JS_FreeCString,
-    JS_ToInt32,
-    JS_ToFloat64,
+    JS_TAG_OBJECT,
+    JS_TAG_STRING,
+    JS_NewClassID,
+    JS_NewClass,
     JS_NewObject,
+    JS_NewObjectClass,
     JS_NewArray,
+    JS_SetClassProto,
+    JS_SetConstructor,
+    JS_GetGlobalObject,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
     JS_GetPropertyUint32,
     JS_SetPropertyUint32,
+    JS_DefinePropertyValueStr,
+    JS_NewCFunction2,
+    JS_CFUNC_constructor,
+    JS_Call,
+    JS_CallConstructor,
+    JS_ToCStringLen2,
+    JS_FreeCString,
+    JS_ToInt32,
+    JS_ToFloat64,
     JS_GetArrayBuffer,
     JS_GetTypedArrayBuffer,
     JS_GetException,
     JS_FreeValue,
+    JS_FreeValueRT,
+    JS_MarkValue,
+    JS_DupValue,
+    JS_GetOpaque,
+    JS_SetOpaque,
+    JS_IsArray,
+    JS_PROP_C_W_E,
     jsInt,
     jsFloat,
+    jsBool,
+    jsToBool,
     jsNull,
     jsUndefined,
+    jsException,
     jsNewString,
     jsIsException,
     jsIsUndefined,
     jsIsNull,
     defineMethod,
 } from "../qjs_engine.cp";
-import { webidlExtractBytes } from "../webidl_runtime.cp";
+import {
+    webidlRegisterDescriptor,
+    webidlCheckBrand,
+    webidlThrowTypeError,
+    webidlThrowRangeError,
+    webidlThrowDOMException,
+    webidlDefineMethod,
+    webidlDefineGetterSetter,
+    webidlDefineToStringTag,
+    webidlExtractBytes,
+} from "../webidl_runtime.cp";
+
+// ---------------------------------------------------------------------------
+// Global Class IDs
+// ---------------------------------------------------------------------------
+
+pub let g_image_data_class_id: u32 = 0;
+pub let g_text_metrics_class_id: u32 = 0;
+pub let g_canvas_gradient_class_id: u32 = 0;
+pub let g_canvas_pattern_class_id: u32 = 0;
+pub let g_path2d_class_id: u32 = 0;
+pub let g_ctx2d_class_id: u32 = 0;
+
+// ---------------------------------------------------------------------------
+// Existing __capsurf_* Canvas2D Helpers (preserved for dom_binding.cp)
+// ---------------------------------------------------------------------------
 
 @c fn qjs_canvas2d_parse_color(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
@@ -81,11 +134,11 @@ import { webidlExtractBytes } from "../webidl_runtime.cp";
 
     const prefix = "data:image/png;base64,";
     const enc_len = std.base64.standard.Encoder.calcSize(png_bytes.len);
-    const out = alloc.alloc(u8, prefix.len + enc_len) catch return jsNewString(ctx, "data:image/png;base64,");
-    defer alloc.free(out);
-    @memcpy(out[0..prefix.len], prefix);
-    * = std.base64.standard.Encoder.encode(out[prefix.len..], png_bytes);
-    return jsNewString(ctx, out);
+    let b64_buf = alloc.alloc(u8, prefix.len + enc_len) catch return jsNewString(ctx, "data:image/png;base64,");
+    defer alloc.free(b64_buf);
+    @memcpy(b64_buf[0..prefix.len], prefix);
+    * = std.base64.standard.Encoder.encode(b64_buf[prefix.len..], png_bytes);
+    return jsNewString(ctx, b64_buf);
 }
 
 fn pushPathOp(ctx: *JSContext, arr: JSValue, idx: u32, op_name: [*c]const u8, args: []const f64) {
@@ -112,7 +165,7 @@ fn pushPathOp(ctx: *JSContext, arr: JSValue, idx: u32, op_name: [*c]const u8, ar
     if (d.len == 0) return arr;
 
     const alloc = std.heap.c_allocator;
-    let path = Path2D.init();
+    let path = GfxPath2D.init();
     defer path.deinit(alloc);
     path.parseSvgPath(alloc, d, 0.0, 0.0, 1.0, 1.0) catch return arr;
 
@@ -154,7 +207,12 @@ fn readPropF64(ctx: *JSContext, obj: JSValue, prop: [*c]const u8, fallback: f64)
     defer JS_FreeValue(ctx, v);
     if (jsIsUndefined(v) || jsIsNull(v)) return fallback;
     let res: f64 = fallback;
-    if (JS_ToFloat64(ctx, &res, v) < 0) return fallback;
+    if (JS_ToFloat64(ctx, &res, v) < 0) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return fallback;
+    }
+    if (!std.math.isFinite(res)) return fallback;
     return res;
 }
 
@@ -163,7 +221,12 @@ fn readElemF64(ctx: *JSContext, arr: JSValue, idx: u32, fallback: f64): f64 {
     defer JS_FreeValue(ctx, v);
     if (jsIsUndefined(v) || jsIsNull(v)) return fallback;
     let res: f64 = fallback;
-    if (JS_ToFloat64(ctx, &res, v) < 0) return fallback;
+    if (JS_ToFloat64(ctx, &res, v) < 0) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return fallback;
+    }
+    if (!std.math.isFinite(res)) return fallback;
     return res;
 }
 
@@ -175,7 +238,7 @@ fn txY(m: [6]f64, x: f64, y: f64): f64 {
     return m[1] * x + m[3] * y + m[5];
 }
 
-fn appendJsOpsToPath2D(ctx: *JSContext, ops_val: JSValue, m: [6]f64, path: *Path2D, alloc: std.mem.Allocator) {
+fn appendJsOpsToPath2D(ctx: *JSContext, ops_val: JSValue, m: [6]f64, path: *GfxPath2D, alloc: std.mem.Allocator) {
     const len_v = unsafe { JS_GetPropertyStr(ctx, ops_val, "length") };
     defer JS_FreeValue(ctx, len_v);
     let len_i: i32 = 0;
@@ -358,7 +421,7 @@ fn extractBitmapSlice(ctx: *JSContext, bitmap_val: JSValue, bw: u32, bh: u32, ou
     computeClipBounds(ctx, unsafe { argv[10] }, @intCast(bw_i), @intCast(bh_i), &cx0, &cy0, &cw, &ch);
     canvas_ptr.setClip(cx0, cy0, cw, ch);
 
-    let path = Path2D.init();
+    let path = GfxPath2D.init();
     defer path.deinit(alloc);
     appendJsOpsToPath2D(ctx, unsafe { argv[3] }, readMatrix6(ctx, unsafe { argv[4] }), &path, alloc);
 
@@ -406,7 +469,7 @@ fn extractBitmapSlice(ctx: *JSContext, bitmap_val: JSValue, bw: u32, bh: u32, ou
     computeClipBounds(ctx, unsafe { argv[10] }, @intCast(bw_i), @intCast(bh_i), &cx0, &cy0, &cw, &ch);
     canvas_ptr.setClip(cx0, cy0, cw, ch);
 
-    let path = Path2D.init();
+    let path = GfxPath2D.init();
     defer path.deinit(alloc);
     appendJsOpsToPath2D(ctx, unsafe { argv[3] }, readMatrix6(ctx, unsafe { argv[4] }), &path, alloc);
 
@@ -422,4 +485,3033 @@ pub fn registerCanvas2dHelpers(ctx: *JSContext, global_obj: JSValue) {
     defineMethod(ctx, global_obj, "__capsurf_parse_svg_path", qjs_canvas2d_parse_svg_path, 1);
     defineMethod(ctx, global_obj, "__capsurf_canvas_fill_ops", qjs_canvas2d_fill_ops, 11);
     defineMethod(ctx, global_obj, "__capsurf_canvas_stroke_ops", qjs_canvas2d_stroke_ops, 11);
+}
+
+// ---------------------------------------------------------------------------
+// Shared Native Helpers for Canvas2D Classes
+// ---------------------------------------------------------------------------
+
+fn getArg(argc: i32, argv: [*]const JSValue!, idx: i32): JSValue {
+    if (idx < argc) return unsafe { argv[usize(idx)] };
+    return jsUndefined();
+}
+
+fn clearPendingException(ctx: *JSContext) {
+    const exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
+fn toNumberF64(ctx: *JSContext, val: JSValue, fallback: f64): f64 {
+    let res: f64 = fallback;
+    if (JS_ToFloat64(ctx, &res, val) < 0) {
+        clearPendingException(ctx);
+        return fallback;
+    }
+    return res;
+}
+
+fn toFiniteF64(ctx: *JSContext, val: JSValue, ok: *bool): f64 {
+    let res: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &res, val) < 0) {
+        ok.* = false;
+        return 0.0;
+    }
+    if (!std.math.isFinite(res)) {
+        ok.* = false;
+        return 0.0;
+    }
+    ok.* = true;
+    return res;
+}
+
+fn toU32Trunc(val: f64): u32 {
+    if (!std.math.isFinite(val) || val == 0.0) return 0;
+    const t = @trunc(val);
+    if (t < 0.0) {
+        const m = @mod(t, 4294967296.0);
+        const pos = if (m < 0.0) m + 4294967296.0 else m;
+        return @intFromFloat(pos);
+    }
+    return @intFromFloat(@mod(t, 4294967296.0));
+}
+
+fn jsValToOwnedString(ctx: *JSContext, val: JSValue): ([]u8)? {
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) {
+        clearPendingException(ctx);
+        return null;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    const slice = unsafe { ptr.?[0..len] };
+    return std.heap.c_allocator.dupe(u8, slice) catch null;
+}
+
+fn dupeStr(s: []const u8): ([]u8)? {
+    return std.heap.c_allocator.dupe(u8, s) catch null;
+}
+
+fn freeOwnedSlice(s: []u8) {
+    if (s.len > 0) std.heap.c_allocator.free(s);
+}
+
+fn newUint8ClampedArray(ctx: *JSContext, byte_len: usize): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, "Uint8ClampedArray") };
+    defer JS_FreeValue(ctx, ctor);
+    let len_arg = jsFloat(@floatFromInt(byte_len));
+    return unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&len_arg)) };
+}
+
+fn isInstanceOfGlobal(ctx: *JSContext, val: JSValue, ctor_name: [*c]const u8): bool {
+    if (val.tag != JS_TAG_OBJECT) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, ctor_name) };
+    defer JS_FreeValue(ctx, ctor);
+    if (jsIsUndefined(ctor) || jsIsNull(ctor)) return false;
+    const proto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
+    defer JS_FreeValue(ctx, proto);
+    if (jsIsUndefined(proto) || jsIsNull(proto)) return false;
+    // Check via JS_GetPropertyStr/Object.prototype.isPrototypeOf
+    const is_proto_fn = unsafe { JS_GetPropertyStr(ctx, proto, "isPrototypeOf") };
+    defer JS_FreeValue(ctx, is_proto_fn);
+    if (jsIsUndefined(is_proto_fn) || jsIsNull(is_proto_fn)) return false;
+    let arg = val;
+    const res = unsafe { JS_Call(ctx, is_proto_fn, proto, 1, @ptrCast(&arg)) };
+    defer JS_FreeValue(ctx, res);
+    if (jsIsException(res)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    return jsToBool(ctx, res);
+}
+
+fn formatCssRgba(r: u8, g: u8, b: u8, a_byte: u8): ([]u8)? {
+    const alloc = std.heap.c_allocator;
+    if (a_byte == 255) {
+        return std.fmt.allocPrint(alloc, "#{x:0>2}{x:0>2}{x:0>2}", .{ r, g, b }) catch null;
+    }
+    const a_f = @as(f64, @floatFromInt(a_byte)) / 255.0;
+    const a_rounded = @round(a_f * 1000.0) / 1000.0;
+    return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {d})", .{ r, g, b, a_rounded }) catch null;
+}
+
+fn parseMatrix2DFromObject(ctx: *JSContext, obj: JSValue, out_m: *[6]f64): bool {
+    if (obj.tag != JS_TAG_OBJECT) return false;
+    let a: f64 = 1.0;
+    let b: f64 = 0.0;
+    let c: f64 = 0.0;
+    let d: f64 = 1.0;
+    let e: f64 = 0.0;
+    let f: f64 = 0.0;
+
+    const va = unsafe { JS_GetPropertyStr(ctx, obj, "a") };
+    if (!jsIsUndefined(va)) {
+        a = toNumberF64(ctx, va, 1.0);
+        JS_FreeValue(ctx, va);
+    } else {
+        JS_FreeValue(ctx, va);
+        a = readPropF64(ctx, obj, "m11", 1.0);
+    }
+
+    const vb = unsafe { JS_GetPropertyStr(ctx, obj, "b") };
+    if (!jsIsUndefined(vb)) {
+        b = toNumberF64(ctx, vb, 0.0);
+        JS_FreeValue(ctx, vb);
+    } else {
+        JS_FreeValue(ctx, vb);
+        b = readPropF64(ctx, obj, "m12", 0.0);
+    }
+
+    const vc = unsafe { JS_GetPropertyStr(ctx, obj, "c") };
+    if (!jsIsUndefined(vc)) {
+        c = toNumberF64(ctx, vc, 0.0);
+        JS_FreeValue(ctx, vc);
+    } else {
+        JS_FreeValue(ctx, vc);
+        c = readPropF64(ctx, obj, "m21", 0.0);
+    }
+
+    const vd = unsafe { JS_GetPropertyStr(ctx, obj, "d") };
+    if (!jsIsUndefined(vd)) {
+        d = toNumberF64(ctx, vd, 1.0);
+        JS_FreeValue(ctx, vd);
+    } else {
+        JS_FreeValue(ctx, vd);
+        d = readPropF64(ctx, obj, "m22", 1.0);
+    }
+
+    const ve = unsafe { JS_GetPropertyStr(ctx, obj, "e") };
+    if (!jsIsUndefined(ve)) {
+        e = toNumberF64(ctx, ve, 0.0);
+        JS_FreeValue(ctx, ve);
+    } else {
+        JS_FreeValue(ctx, ve);
+        e = readPropF64(ctx, obj, "m41", 0.0);
+    }
+
+    const vf = unsafe { JS_GetPropertyStr(ctx, obj, "f") };
+    if (!jsIsUndefined(vf)) {
+        f = toNumberF64(ctx, vf, 0.0);
+        JS_FreeValue(ctx, vf);
+    } else {
+        JS_FreeValue(ctx, vf);
+        f = readPropF64(ctx, obj, "m42", 0.0);
+    }
+
+    if (!std.math.isFinite(a) || !std.math.isFinite(b) || !std.math.isFinite(c) ||
+        !std.math.isFinite(d) || !std.math.isFinite(e) || !std.math.isFinite(f)) {
+        return false;
+    }
+    const res_m: [6]f64 = [a, b, c, d, e, f];
+    out_m.* = res_m;
+    return true;
+}
+
+fn mulMatrix2D(m1: [6]f64, m2: [6]f64): [6]f64 {
+    const res_m: [6]f64 = [
+        m1[0] * m2[0] + m1[2] * m2[1],
+        m1[1] * m2[0] + m1[3] * m2[1],
+        m1[0] * m2[2] + m1[2] * m2[3],
+        m1[1] * m2[2] + m1[3] * m2[3],
+        m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+        m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+    ];
+    return res_m;
+}
+
+fn parseFontSizePx(font_str: []const u8): f64 {
+    if (font_str.len == 0) return 10.0;
+    let i: usize = 0;
+    while (i + 2 < font_str.len) : (i += 1) {
+        if (font_str[i] >= '0' && font_str[i] <= '9') {
+            let j = i;
+            let has_dot = false;
+            while (j < font_str.len) : (j += 1) {
+                const ch = font_str[j];
+                if (ch >= '0' && ch <= '9') continue;
+                if (ch == '.' && !has_dot) {
+                    has_dot = true;
+                    continue;
+                }
+                break;
+            }
+            if (j + 1 < font_str.len && font_str[j] == 'p' && font_str[j + 1] == 'x') {
+                const num_str = font_str[i..j];
+                return std.fmt.parseFloat(f64, num_str) catch 10.0;
+            }
+            i = j;
+        }
+    }
+    return 10.0;
+}
+
+// ---------------------------------------------------------------------------
+// 1. ImageData
+// ---------------------------------------------------------------------------
+
+struct ImageDataNative {
+    width: u32;
+    height: u32;
+    data_val: JSValue;
+    color_space: []u8;
+    pixel_format: []u8;
+}
+
+@c fn qjs_image_data_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_image_data_class_id)) {
+        const d = unsafe { @as(*ImageDataNative, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, d.data_val);
+        freeOwnedSlice(d.color_space);
+        freeOwnedSlice(d.pixel_format);
+        std.heap.c_allocator.destroy(d);
+    }
+}
+
+@c fn qjs_image_data_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_image_data_class_id)) {
+        const d = unsafe { @as(*ImageDataNative, @ptrCast(ptr)) };
+        JS_MarkValue(rt, d.data_val, mark_func);
+    }
+}
+
+fn createImageDataObject(ctx: *JSContext, width: u32, height: u32, data_val: JSValue, cs: []const u8): JSValue {
+    const alloc = std.heap.c_allocator;
+    let native = alloc.create(ImageDataNative) catch return webidlThrowRangeError(ctx, "Out of memory");
+    const cs_copy = dupeStr(cs) orelse {
+        alloc.destroy(native);
+        return webidlThrowRangeError(ctx, "Out of memory");
+    };
+    const pf_copy = dupeStr("rgba-unorm8") orelse {
+        freeOwnedSlice(cs_copy);
+        alloc.destroy(native);
+        return webidlThrowRangeError(ctx, "Out of memory");
+    };
+    native.* = ImageDataNative{
+        width: width,
+        height: height,
+        data_val: JS_DupValue(ctx, data_val),
+        color_space: cs_copy,
+        pixel_format: pf_copy,
+    };
+    const obj = JS_NewObjectClass(ctx, g_image_data_class_id);
+    if (jsIsException(obj)) {
+        JS_FreeValue(ctx, native.data_val);
+        freeOwnedSlice(native.color_space);
+        freeOwnedSlice(native.pixel_format);
+        alloc.destroy(native);
+        return obj;
+    }
+    * = JS_SetOpaque(obj, native);
+    return obj;
+}
+
+struct CsSettingOut {
+    cs: []const u8;
+    has_error: bool;
+}
+
+fn parseColorSpaceSetting(ctx: *JSContext, settings_val: JSValue, out_s: *CsSettingOut) {
+    out_s.has_error = false;
+    out_s.cs = "srgb";
+    if (jsIsUndefined(settings_val) || jsIsNull(settings_val) || settings_val.tag != JS_TAG_OBJECT) return;
+    const cs_v = unsafe { JS_GetPropertyStr(ctx, settings_val, "colorSpace") };
+    defer JS_FreeValue(ctx, cs_v);
+    if (jsIsUndefined(cs_v)) return;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, cs_v, 0);
+    if (ptr == null) {
+        out_s.has_error = true;
+        return;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    if (std.mem.eql(u8, s, "srgb")) {
+        out_s.cs = "srgb";
+    } else if (std.mem.eql(u8, s, "display-p3")) {
+        out_s.cs = "display-p3";
+    } else {
+        out_s.has_error = true;
+        * = webidlThrowTypeError(ctx, "Failed to construct 'ImageData': The provided value is not a valid enum value of type PredefinedColorSpace.");
+    }
+}
+
+@c fn qjs_image_data_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'ImageData': 2 arguments required.");
+    }
+    const arg0 = getArg(argc, argv, 0);
+    const arg1 = getArg(argc, argv, 1);
+    const arg2 = getArg(argc, argv, 2);
+    const arg3 = getArg(argc, argv, 3);
+
+    if (isInstanceOfGlobal(ctx, arg0, "Uint8ClampedArray")) {
+        let offset: usize = 0;
+        let byte_len: usize = 0;
+        let bpe: usize = 0;
+        const ab = JS_GetTypedArrayBuffer(ctx, arg0, &offset, &byte_len, &bpe);
+        if (jsIsException(ab)) return ab;
+        JS_FreeValue(ctx, ab);
+        if (byte_len == 0 || byte_len % 4 != 0) {
+            return webidlThrowDOMException(ctx, "The input data length is not a nonzero multiple of 4.", "InvalidStateError");
+        }
+        const width = toU32Trunc(toNumberF64(ctx, arg1, 0.0));
+        const px_count = byte_len / 4;
+        if (width == 0 || (px_count % @as(usize, width)) != 0) {
+            return webidlThrowDOMException(ctx, "The input data length is not a multiple of (4 * width).", "IndexSizeError");
+        }
+        let height: u32 = 0;
+        const has_settings = argc >= 4 && !jsIsUndefined(arg3);
+        if (!has_settings && jsIsUndefined(arg2)) {
+            height = @intCast(px_count / @as(usize, width));
+        } else {
+            height = toU32Trunc(toNumberF64(ctx, arg2, 0.0));
+        }
+        if (height == 0 || @as(u64, height) * @as(u64, width) * 4 != @as(u64, byte_len)) {
+            return webidlThrowDOMException(ctx, "The input data length is not equal to (4 * width * height).", "IndexSizeError");
+        }
+        let cs_out = CsSettingOut{ cs: "srgb", has_error: false };
+        if (has_settings) {
+            parseColorSpaceSetting(ctx, arg3, &cs_out);
+            if (cs_out.has_error) return jsException();
+        }
+        return createImageDataObject(ctx, width, height, arg0, cs_out.cs);
+    }
+
+    const width = toU32Trunc(toNumberF64(ctx, arg0, 0.0));
+    const height = toU32Trunc(toNumberF64(ctx, arg1, 0.0));
+    if (width == 0 || height == 0) {
+        return webidlThrowDOMException(ctx, "The source width and height must be non-zero.", "IndexSizeError");
+    }
+    let cs_out = CsSettingOut{ cs: "srgb", has_error: false };
+    if (!jsIsUndefined(arg2) && !jsIsNull(arg2) && !isInstanceOfGlobal(ctx, arg2, "Uint8ClampedArray")) {
+        parseColorSpaceSetting(ctx, arg2, &cs_out);
+        if (cs_out.has_error) return jsException();
+    }
+    const cs = cs_out.cs;
+
+    const total_bytes: u64 = @as(u64, width) * @as(u64, height) * 4;
+    if (total_bytes > 268435456) {
+        return webidlThrowDOMException(ctx, "Failed to construct 'ImageData': The requested image size exceeds the supported range.", "IndexSizeError");
+    }
+
+    const data_val = if (isInstanceOfGlobal(ctx, arg2, "Uint8ClampedArray")) JS_DupValue(ctx, arg2) else newUint8ClampedArray(ctx, @intCast(total_bytes));
+    if (jsIsException(data_val)) return data_val;
+    defer JS_FreeValue(ctx, data_val);
+    return createImageDataObject(ctx, width, height, data_val, cs);
+}
+
+fn getImageDataNative(ctx: *JSContext, this_val: JSValue): (*ImageDataNative)? {
+    if (ptr := webidlCheckBrand(ctx, this_val, g_image_data_class_id)) {
+        return unsafe { @as(*ImageDataNative, @ptrCast(ptr)) };
+    }
+    return null;
+}
+
+@c fn qjs_image_data_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getImageDataNative(ctx, this_val)) return jsInt(@intCast(d.width));
+    return jsException();
+}
+
+@c fn qjs_image_data_get_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getImageDataNative(ctx, this_val)) return jsInt(@intCast(d.height));
+    return jsException();
+}
+
+@c fn qjs_image_data_get_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getImageDataNative(ctx, this_val)) return JS_DupValue(ctx, d.data_val);
+    return jsException();
+}
+
+@c fn qjs_image_data_get_color_space(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getImageDataNative(ctx, this_val)) return jsNewString(ctx, d.color_space);
+    return jsException();
+}
+
+@c fn qjs_image_data_get_pixel_format(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getImageDataNative(ctx, this_val)) return jsNewString(ctx, d.pixel_format);
+    return jsException();
+}
+
+// ---------------------------------------------------------------------------
+// 2. TextMetrics
+// ---------------------------------------------------------------------------
+
+struct TextMetricsNative {
+    width: f64;
+    actual_bounding_box_left: f64;
+    actual_bounding_box_right: f64;
+    font_bounding_box_ascent: f64;
+    font_bounding_box_descent: f64;
+    actual_bounding_box_ascent: f64;
+    actual_bounding_box_descent: f64;
+    em_height_ascent: f64;
+    em_height_descent: f64;
+    hanging_baseline: f64;
+    alphabetic_baseline: f64;
+    ideographic_baseline: f64;
+}
+
+@c fn qjs_text_metrics_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    if (ptr := JS_GetOpaque(val, g_text_metrics_class_id)) {
+        std.heap.c_allocator.destroy(unsafe { @as(*TextMetricsNative, @ptrCast(ptr)) });
+    }
+}
+
+fn createTextMetricsObject(ctx: *JSContext, text_len: usize, font_str: []const u8): JSValue {
+    const font_size = parseFontSizePx(font_str);
+    const width = @as(f64, @floatFromInt(text_len)) * font_size * 0.6;
+    const alloc = std.heap.c_allocator;
+    let tm = alloc.create(TextMetricsNative) catch return webidlThrowRangeError(ctx, "Out of memory");
+    tm.* = TextMetricsNative{
+        width: width,
+        actual_bounding_box_left: 0.0,
+        actual_bounding_box_right: width,
+        font_bounding_box_ascent: font_size,
+        font_bounding_box_descent: font_size * 0.25,
+        actual_bounding_box_ascent: font_size * 0.8,
+        actual_bounding_box_descent: font_size * 0.2,
+        em_height_ascent: font_size * 0.8,
+        em_height_descent: font_size * 0.2,
+        hanging_baseline: font_size * 0.72,
+        alphabetic_baseline: 0.0,
+        ideographic_baseline: -font_size * 0.2,
+    };
+    const obj = JS_NewObjectClass(ctx, g_text_metrics_class_id);
+    if (jsIsException(obj)) {
+        alloc.destroy(tm);
+        return obj;
+    }
+    * = JS_SetOpaque(obj, tm);
+    return obj;
+}
+
+@c fn qjs_text_metrics_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    let text_len: usize = 0;
+    if (argc >= 1) {
+        const a0 = getArg(argc, argv, 0);
+        if (!jsIsUndefined(a0) && !jsIsNull(a0)) {
+            let l: usize = 0;
+            const p = JS_ToCStringLen2(ctx, &l, a0, 0);
+            if (p != null) {
+                text_len = l;
+                JS_FreeCString(ctx, p);
+            }
+        }
+    }
+    let font_slice: []const u8 = "10px sans-serif";
+    let owned_font: ([]u8)? = null;
+    if (argc >= 2) {
+        const a1 = getArg(argc, argv, 1);
+        if (!jsIsUndefined(a1) && !jsIsNull(a1)) {
+            owned_font = jsValToOwnedString(ctx, a1);
+            if (f := owned_font) font_slice = f;
+        }
+    }
+    const obj = createTextMetricsObject(ctx, text_len, font_slice);
+    if (f := owned_font) freeOwnedSlice(f);
+    return obj;
+}
+
+fn getTextMetricsNative(ctx: *JSContext, this_val: JSValue): (*TextMetricsNative)? {
+    if (ptr := webidlCheckBrand(ctx, this_val, g_text_metrics_class_id)) {
+        return unsafe { @as(*TextMetricsNative, @ptrCast(ptr)) };
+    }
+    return null;
+}
+
+@c fn qjs_tm_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (tm := getTextMetricsNative(ctx, this_val)) return jsFloat(tm.width);
+    return jsException();
+}
+@c fn qjs_tm_get_abbl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (tm := getTextMetricsNative(ctx, this_val)) return jsFloat(tm.actual_bounding_box_left);
+    return jsException();
+}
+@c fn qjs_tm_get_abbr(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (tm := getTextMetricsNative(ctx, this_val)) return jsFloat(tm.actual_bounding_box_right);
+    return jsException();
+}
+@c fn qjs_tm_get_fbba(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (tm := getTextMetricsNative(ctx, this_val)) return jsFloat(tm.font_bounding_box_ascent);
+    return jsException();
+}
+@c fn qjs_tm_get_fbbd(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (tm := getTextMetricsNative(ctx, this_val)) return jsFloat(tm.font_bounding_box_descent);
+    return jsException();
+}
+@c fn qjs_tm_get_abba(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (tm := getTextMetricsNative(ctx, this_val)) return jsFloat(tm.actual_bounding_box_ascent);
+    return jsException();
+}
+@c fn qjs_tm_get_abbd(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (tm := getTextMetricsNative(ctx, this_val)) return jsFloat(tm.actual_bounding_box_descent);
+    return jsException();
+}
+@c fn qjs_tm_get_emha(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (tm := getTextMetricsNative(ctx, this_val)) return jsFloat(tm.em_height_ascent);
+    return jsException();
+}
+@c fn qjs_tm_get_emhd(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (tm := getTextMetricsNative(ctx, this_val)) return jsFloat(tm.em_height_descent);
+    return jsException();
+}
+@c fn qjs_tm_get_hb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (tm := getTextMetricsNative(ctx, this_val)) return jsFloat(tm.hanging_baseline);
+    return jsException();
+}
+@c fn qjs_tm_get_ab(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (tm := getTextMetricsNative(ctx, this_val)) return jsFloat(tm.alphabetic_baseline);
+    return jsException();
+}
+@c fn qjs_tm_get_ib(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (tm := getTextMetricsNative(ctx, this_val)) return jsFloat(tm.ideographic_baseline);
+    return jsException();
+}
+
+// ---------------------------------------------------------------------------
+// 3. CanvasGradient
+// ---------------------------------------------------------------------------
+
+enum CanvasGradientKind {
+    Linear,
+    Radial,
+    Conic,
+}
+
+struct GradientStop {
+    offset: f64;
+    r: u8;
+    g: u8;
+    b: u8;
+    a: f64;
+}
+
+struct CanvasGradientNative {
+    kind: CanvasGradientKind;
+    coords: [6]f64;
+    stops: std.ArrayListUnmanaged(GradientStop);
+}
+
+@c fn qjs_canvas_gradient_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    if (ptr := JS_GetOpaque(val, g_canvas_gradient_class_id)) {
+        const g = unsafe { @as(*CanvasGradientNative, @ptrCast(ptr)) };
+        g.stops.deinit(std.heap.c_allocator);
+        std.heap.c_allocator.destroy(g);
+    }
+}
+
+fn createCanvasGradientObject(ctx: *JSContext, kind: CanvasGradientKind, coords: [6]f64): JSValue {
+    const alloc = std.heap.c_allocator;
+    let grad = alloc.create(CanvasGradientNative) catch return webidlThrowRangeError(ctx, "Out of memory");
+    grad.* = CanvasGradientNative{
+        kind: kind,
+        coords: coords,
+        stops: .empty,
+    };
+    const obj = JS_NewObjectClass(ctx, g_canvas_gradient_class_id);
+    if (jsIsException(obj)) {
+        alloc.destroy(grad);
+        return obj;
+    }
+    * = JS_SetOpaque(obj, grad);
+    return obj;
+}
+
+@c fn qjs_canvas_gradient_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_canvas_gradient_add_color_stop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_canvas_gradient_class_id) orelse return jsException();
+    let grad = unsafe { @as(*CanvasGradientNative, @ptrCast(ptr)) };
+    if (argc < 2) return webidlThrowTypeError(ctx, "Failed to execute 'addColorStop' on 'CanvasGradient': 2 arguments required.");
+
+    let ok = false;
+    const offset = toFiniteF64(ctx, getArg(argc, argv, 0), &ok);
+    if (!ok) return webidlThrowTypeError(ctx, "Failed to execute 'addColorStop' on 'CanvasGradient': The provided double value is non-finite.");
+    if (offset < 0.0 || offset > 1.0) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'addColorStop' on 'CanvasGradient': The provided value is outside the range [0, 1].", "IndexSizeError");
+    }
+
+    let len: usize = 0;
+    const c_ptr = JS_ToCStringLen2(ctx, &len, getArg(argc, argv, 1), 0);
+    if (c_ptr == null) return jsException();
+    defer JS_FreeCString(ctx, c_ptr);
+    const s = std.mem.trim(u8, unsafe { c_ptr.?[0..len] }, " \t\r\n");
+
+    let stop = GradientStop{ offset: offset, r: 0, g: 0, b: 0, a: 1.0 };
+    if (c := CssColor.parse(s)) {
+        stop.r = c.r;
+        stop.g = c.g;
+        stop.b = c.b;
+        stop.a = @as(f64, @floatFromInt(c.a)) / 255.0;
+    } else {
+        return webidlThrowDOMException(ctx, "Failed to execute 'addColorStop' on 'CanvasGradient': The value provided could not be parsed as a color.", "SyntaxError");
+    }
+    grad.stops.append(std.heap.c_allocator, stop) catch return webidlThrowRangeError(ctx, "Out of memory");
+    return jsUndefined();
+}
+
+// ---------------------------------------------------------------------------
+// 4. CanvasPattern
+// ---------------------------------------------------------------------------
+
+struct CanvasPatternNative {
+    image_val: JSValue;
+    repetition: []u8;
+    matrix: [6]f64;
+}
+
+@c fn qjs_canvas_pattern_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_canvas_pattern_class_id)) {
+        const p = unsafe { @as(*CanvasPatternNative, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, p.image_val);
+        freeOwnedSlice(p.repetition);
+        std.heap.c_allocator.destroy(p);
+    }
+}
+
+@c fn qjs_canvas_pattern_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_canvas_pattern_class_id)) {
+        const p = unsafe { @as(*CanvasPatternNative, @ptrCast(ptr)) };
+        JS_MarkValue(rt, p.image_val, mark_func);
+    }
+}
+
+fn createCanvasPatternObject(ctx: *JSContext, image_val: JSValue, rep: []const u8): JSValue {
+    const alloc = std.heap.c_allocator;
+    let pat = alloc.create(CanvasPatternNative) catch return webidlThrowRangeError(ctx, "Out of memory");
+    const rep_copy = dupeStr(rep) orelse {
+        alloc.destroy(pat);
+        return webidlThrowRangeError(ctx, "Out of memory");
+    };
+    pat.* = CanvasPatternNative{
+        image_val: JS_DupValue(ctx, image_val),
+        repetition: rep_copy,
+        matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+    };
+    const obj = JS_NewObjectClass(ctx, g_canvas_pattern_class_id);
+    if (jsIsException(obj)) {
+        JS_FreeValue(ctx, pat.image_val);
+        freeOwnedSlice(pat.repetition);
+        alloc.destroy(pat);
+        return obj;
+    }
+    * = JS_SetOpaque(obj, pat);
+    return obj;
+}
+
+@c fn qjs_canvas_pattern_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_canvas_pattern_set_transform(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_canvas_pattern_class_id) orelse return jsException();
+    let pat = unsafe { @as(*CanvasPatternNative, @ptrCast(ptr)) };
+    if (argc >= 1) {
+        let m: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        if (parseMatrix2DFromObject(ctx, getArg(argc, argv, 0), &m)) {
+            pat.matrix = m;
+        }
+    }
+    return jsUndefined();
+}
+
+// ---------------------------------------------------------------------------
+// 5. Path2D
+// ---------------------------------------------------------------------------
+
+enum PathOpKind {
+    MoveTo,
+    LineTo,
+    QuadTo,
+    CubicTo,
+    ArcTo,
+    Rect,
+    RoundRect,
+    Arc,
+    Ellipse,
+    ClosePath,
+}
+
+struct PathOp {
+    kind: PathOpKind;
+    args: [8]f64;
+    ccw: bool;
+}
+
+struct Path2DNative {
+    ops: std.ArrayListUnmanaged(PathOp);
+}
+
+@c fn qjs_path2d_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    if (ptr := JS_GetOpaque(val, g_path2d_class_id)) {
+        const p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
+        p.ops.deinit(std.heap.c_allocator);
+        std.heap.c_allocator.destroy(p);
+    }
+}
+
+fn makePathOp(kind: PathOpKind, a0: f64, a1: f64, a2: f64, a3: f64, a4: f64, a5: f64, a6: f64, a7: f64, ccw: bool): PathOp {
+    return PathOp{
+        kind: kind,
+        args: [a0, a1, a2, a3, a4, a5, a6, a7],
+        ccw: ccw,
+    };
+}
+
+@c fn qjs_path2d_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    const alloc = std.heap.c_allocator;
+    let p = alloc.create(Path2DNative) catch return webidlThrowRangeError(ctx, "Out of memory");
+    p.* = Path2DNative{ ops: .empty };
+
+    if (argc >= 1) {
+        const arg0 = getArg(argc, argv, 0);
+        if (src_ptr := JS_GetOpaque(arg0, g_path2d_class_id)) {
+            const src = unsafe { @as(*Path2DNative, @ptrCast(src_ptr)) };
+            p.ops.appendSlice(alloc, src.ops.items) catch {};
+        } else if (arg0.tag == JS_TAG_STRING) {
+            let len: usize = 0;
+            const d_ptr = JS_ToCStringLen2(ctx, &len, arg0, 0);
+            if (d_ptr != null) {
+                const d = unsafe { d_ptr.?[0..len] };
+                if (d.len > 0) {
+                    let gfx_path = GfxPath2D.init();
+                    defer gfx_path.deinit(alloc);
+                    gfx_path.parseSvgPath(alloc, d, 0.0, 0.0, 1.0, 1.0) catch {};
+                    for (cmd of gfx_path.cmds.items) {
+                        switch (cmd.kind) {
+                            PathCmdKind.MoveTo => {
+                                p.ops.append(alloc, makePathOp(PathOpKind.MoveTo, cmd.x1, cmd.y1, 0, 0, 0, 0, 0, 0, false)) catch {};
+                            },
+                            PathCmdKind.LineTo => {
+                                p.ops.append(alloc, makePathOp(PathOpKind.LineTo, cmd.x1, cmd.y1, 0, 0, 0, 0, 0, 0, false)) catch {};
+                            },
+                            PathCmdKind.QuadTo => {
+                                p.ops.append(alloc, makePathOp(PathOpKind.QuadTo, cmd.x1, cmd.y1, cmd.x2, cmd.y2, 0, 0, 0, 0, false)) catch {};
+                            },
+                            PathCmdKind.CubicTo => {
+                                p.ops.append(alloc, makePathOp(PathOpKind.CubicTo, cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.x3, cmd.y3, 0, 0, false)) catch {};
+                            },
+                            PathCmdKind.Close => {
+                                p.ops.append(alloc, makePathOp(PathOpKind.ClosePath, 0, 0, 0, 0, 0, 0, 0, 0, false)) catch {};
+                            },
+                        }
+                    }
+                }
+                JS_FreeCString(ctx, d_ptr);
+            }
+        }
+    }
+
+    const obj = JS_NewObjectClass(ctx, g_path2d_class_id);
+    if (jsIsException(obj)) {
+        p.ops.deinit(alloc);
+        alloc.destroy(p);
+        return obj;
+    }
+    * = JS_SetOpaque(obj, p);
+    return obj;
+}
+
+fn appendPathOpToList(ctx: *JSContext, list: *std.ArrayListUnmanaged(PathOp), kind: PathOpKind, argc: i32, argv: [*]const JSValue!, matrix: [6]f64, apply_tx: bool) {
+    const alloc = std.heap.c_allocator;
+    switch (kind) {
+        PathOpKind.ClosePath => {
+            list.append(alloc, makePathOp(PathOpKind.ClosePath, 0, 0, 0, 0, 0, 0, 0, 0, false)) catch {};
+        },
+        PathOpKind.MoveTo => {
+            if (argc < 2) return;
+            let ok0 = false; let ok1 = false;
+            const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+            const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+            if (!ok0 || !ok1) return;
+            const px = if (apply_tx) txX(matrix, x, y) else x;
+            const py = if (apply_tx) txY(matrix, x, y) else y;
+            list.append(alloc, makePathOp(PathOpKind.MoveTo, px, py, 0, 0, 0, 0, 0, 0, false)) catch {};
+        },
+        PathOpKind.LineTo => {
+            if (argc < 2) return;
+            let ok0 = false; let ok1 = false;
+            const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+            const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+            if (!ok0 || !ok1) return;
+            const px = if (apply_tx) txX(matrix, x, y) else x;
+            const py = if (apply_tx) txY(matrix, x, y) else y;
+            list.append(alloc, makePathOp(PathOpKind.LineTo, px, py, 0, 0, 0, 0, 0, 0, false)) catch {};
+        },
+        PathOpKind.QuadTo => {
+            if (argc < 4) return;
+            let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
+            const cpx = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+            const cpy = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+            const x = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
+            const y = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
+            if (!ok0 || !ok1 || !ok2 || !ok3) return;
+            const tcpx = if (apply_tx) txX(matrix, cpx, cpy) else cpx;
+            const tcpy = if (apply_tx) txY(matrix, cpx, cpy) else cpy;
+            const tx = if (apply_tx) txX(matrix, x, y) else x;
+            const ty = if (apply_tx) txY(matrix, x, y) else y;
+            list.append(alloc, makePathOp(PathOpKind.QuadTo, tcpx, tcpy, tx, ty, 0, 0, 0, 0, false)) catch {};
+        },
+        PathOpKind.CubicTo => {
+            if (argc < 6) return;
+            let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false; let ok4 = false; let ok5 = false;
+            const cp1x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+            const cp1y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+            const cp2x = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
+            const cp2y = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
+            const x = toFiniteF64(ctx, getArg(argc, argv, 4), &ok4);
+            const y = toFiniteF64(ctx, getArg(argc, argv, 5), &ok5);
+            if (!ok0 || !ok1 || !ok2 || !ok3 || !ok4 || !ok5) return;
+            const t1x = if (apply_tx) txX(matrix, cp1x, cp1y) else cp1x;
+            const t1y = if (apply_tx) txY(matrix, cp1x, cp1y) else cp1y;
+            const t2x = if (apply_tx) txX(matrix, cp2x, cp2y) else cp2x;
+            const t2y = if (apply_tx) txY(matrix, cp2x, cp2y) else cp2y;
+            const tx = if (apply_tx) txX(matrix, x, y) else x;
+            const ty = if (apply_tx) txY(matrix, x, y) else y;
+            list.append(alloc, makePathOp(PathOpKind.CubicTo, t1x, t1y, t2x, t2y, tx, ty, 0, 0, false)) catch {};
+        },
+        PathOpKind.ArcTo => {
+            if (argc < 5) return;
+            let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false; let ok4 = false;
+            const x1 = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+            const y1 = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+            const x2 = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
+            const y2 = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
+            const r = toFiniteF64(ctx, getArg(argc, argv, 4), &ok4);
+            if (!ok0 || !ok1 || !ok2 || !ok3 || !ok4) return;
+            const t1x = if (apply_tx) txX(matrix, x1, y1) else x1;
+            const t1y = if (apply_tx) txY(matrix, x1, y1) else y1;
+            const t2x = if (apply_tx) txX(matrix, x2, y2) else x2;
+            const t2y = if (apply_tx) txY(matrix, x2, y2) else y2;
+            list.append(alloc, makePathOp(PathOpKind.ArcTo, t1x, t1y, t2x, t2y, r, 0, 0, 0, false)) catch {};
+        },
+        PathOpKind.Rect => {
+            if (argc < 4) return;
+            let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
+            const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+            const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+            const w = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
+            const h = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
+            if (!ok0 || !ok1 || !ok2 || !ok3) return;
+            const tx = if (apply_tx) txX(matrix, x, y) else x;
+            const ty = if (apply_tx) txY(matrix, x, y) else y;
+            const sx = if (apply_tx) (if (matrix[0] != 0.0) matrix[0] else 1.0) else 1.0;
+            const sy = if (apply_tx) (if (matrix[3] != 0.0) matrix[3] else 1.0) else 1.0;
+            list.append(alloc, makePathOp(PathOpKind.Rect, tx, ty, w * sx, h * sy, 0, 0, 0, 0, false)) catch {};
+        },
+        PathOpKind.RoundRect => {
+            if (argc < 4) return;
+            let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
+            const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+            const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+            const w = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
+            const h = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
+            if (!ok0 || !ok1 || !ok2 || !ok3) return;
+            let rad: f64 = 0.0;
+            if (argc >= 5) {
+                const r_val = getArg(argc, argv, 4);
+                if (JS_IsArray(r_val)) {
+                    rad = readElemF64(ctx, r_val, 0, 0.0);
+                } else if (r_val.tag == JS_TAG_OBJECT) {
+                    rad = readPropF64(ctx, r_val, "x", 0.0);
+                } else {
+                    rad = toNumberF64(ctx, r_val, 0.0);
+                    if (!std.math.isFinite(rad)) rad = 0.0;
+                }
+            }
+            const tx = if (apply_tx) txX(matrix, x, y) else x;
+            const ty = if (apply_tx) txY(matrix, x, y) else y;
+            const sx = if (apply_tx) (if (matrix[0] != 0.0) matrix[0] else 1.0) else 1.0;
+            const sy = if (apply_tx) (if (matrix[3] != 0.0) matrix[3] else 1.0) else 1.0;
+            list.append(alloc, makePathOp(PathOpKind.RoundRect, tx, ty, w * sx, h * sy, rad, 0, 0, 0, false)) catch {};
+        },
+        PathOpKind.Arc => {
+            if (argc < 5) return;
+            let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false; let ok4 = false;
+            const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+            const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+            const r = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
+            const sa = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
+            const ea = toFiniteF64(ctx, getArg(argc, argv, 4), &ok4);
+            if (!ok0 || !ok1 || !ok2 || !ok3 || !ok4) return;
+            const ccw = if (argc >= 6) jsToBool(ctx, getArg(argc, argv, 5)) else false;
+            const tx = if (apply_tx) txX(matrix, x, y) else x;
+            const ty = if (apply_tx) txY(matrix, x, y) else y;
+            const scale_r = if (apply_tx) (if (matrix[0] != 0.0) @abs(matrix[0]) else 1.0) else 1.0;
+            list.append(alloc, makePathOp(PathOpKind.Arc, tx, ty, r * scale_r, sa, ea, 0, 0, 0, ccw)) catch {};
+        },
+        PathOpKind.Ellipse => {
+            if (argc < 7) return;
+            let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
+            let ok4 = false; let ok5 = false; let ok6 = false;
+            const x = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+            const y = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+            const rx = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
+            const ry = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
+            const rot = toFiniteF64(ctx, getArg(argc, argv, 4), &ok4);
+            const sa = toFiniteF64(ctx, getArg(argc, argv, 5), &ok5);
+            const ea = toFiniteF64(ctx, getArg(argc, argv, 6), &ok6);
+            if (!ok0 || !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6) return;
+            const ccw = if (argc >= 8) jsToBool(ctx, getArg(argc, argv, 7)) else false;
+            const tx = if (apply_tx) txX(matrix, x, y) else x;
+            const ty = if (apply_tx) txY(matrix, x, y) else y;
+            list.append(alloc, makePathOp(PathOpKind.Ellipse, tx, ty, rx, ry, rot, sa, ea, 0, ccw)) catch {};
+        },
+    }
+}
+
+fn transformPathOp(op: PathOp, m: [6]f64): PathOp {
+    let res_op = PathOp{ kind: op.kind, args: op.args, ccw: op.ccw };
+    switch (op.kind) {
+        PathOpKind.MoveTo, PathOpKind.LineTo => {
+            res_op.args[0] = txX(m, op.args[0], op.args[1]);
+            res_op.args[1] = txY(m, op.args[0], op.args[1]);
+        },
+        PathOpKind.QuadTo => {
+            res_op.args[0] = txX(m, op.args[0], op.args[1]);
+            res_op.args[1] = txY(m, op.args[0], op.args[1]);
+            res_op.args[2] = txX(m, op.args[2], op.args[3]);
+            res_op.args[3] = txY(m, op.args[2], op.args[3]);
+        },
+        PathOpKind.CubicTo => {
+            res_op.args[0] = txX(m, op.args[0], op.args[1]);
+            res_op.args[1] = txY(m, op.args[0], op.args[1]);
+            res_op.args[2] = txX(m, op.args[2], op.args[3]);
+            res_op.args[3] = txY(m, op.args[2], op.args[3]);
+            res_op.args[4] = txX(m, op.args[4], op.args[5]);
+            res_op.args[5] = txY(m, op.args[4], op.args[5]);
+        },
+        PathOpKind.Rect, PathOpKind.RoundRect => {
+            res_op.args[0] = txX(m, op.args[0], op.args[1]);
+            res_op.args[1] = txY(m, op.args[0], op.args[1]);
+            res_op.args[2] = op.args[2] * m[0];
+            res_op.args[3] = op.args[3] * m[3];
+        },
+        PathOpKind.Arc, PathOpKind.Ellipse => {
+            res_op.args[0] = txX(m, op.args[0], op.args[1]);
+            res_op.args[1] = txY(m, op.args[0], op.args[1]);
+        },
+        PathOpKind.ArcTo => {
+            res_op.args[0] = txX(m, op.args[0], op.args[1]);
+            res_op.args[1] = txY(m, op.args[0], op.args[1]);
+            res_op.args[2] = txX(m, op.args[2], op.args[3]);
+            res_op.args[3] = txY(m, op.args[2], op.args[3]);
+        },
+        PathOpKind.ClosePath => {},
+    }
+    return res_op;
+}
+
+@c fn qjs_path2d_add_path(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
+    let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'addPath' on 'Path2D': 1 argument required.");
+    const src_ptr = JS_GetOpaque(getArg(argc, argv, 0), g_path2d_class_id) orelse {
+        return webidlThrowTypeError(ctx, "Failed to execute 'addPath' on 'Path2D': parameter 1 is not of type 'Path2D'.");
+    };
+    const src = unsafe { @as(*Path2DNative, @ptrCast(src_ptr)) };
+    let m: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    if (argc >= 2) {
+        const tx_val = getArg(argc, argv, 1);
+        if (!jsIsUndefined(tx_val) && !jsIsNull(tx_val)) {
+            if (!parseMatrix2DFromObject(ctx, tx_val, &m)) return jsUndefined();
+        }
+    }
+    const alloc = std.heap.c_allocator;
+    for (op of src.ops.items) {
+        p.ops.append(alloc, transformPathOp(op, m)) catch {};
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_path2d_close_path(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
+    let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
+    const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    appendPathOpToList(ctx, &p.ops, PathOpKind.ClosePath, argc, argv, ident, false);
+    return jsUndefined();
+}
+
+@c fn qjs_path2d_move_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
+    let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
+    const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    appendPathOpToList(ctx, &p.ops, PathOpKind.MoveTo, argc, argv, ident, false);
+    return jsUndefined();
+}
+
+@c fn qjs_path2d_line_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
+    let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
+    const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    appendPathOpToList(ctx, &p.ops, PathOpKind.LineTo, argc, argv, ident, false);
+    return jsUndefined();
+}
+
+@c fn qjs_path2d_quad_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
+    let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
+    const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    appendPathOpToList(ctx, &p.ops, PathOpKind.QuadTo, argc, argv, ident, false);
+    return jsUndefined();
+}
+
+@c fn qjs_path2d_bezier_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
+    let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
+    const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    appendPathOpToList(ctx, &p.ops, PathOpKind.CubicTo, argc, argv, ident, false);
+    return jsUndefined();
+}
+
+@c fn qjs_path2d_arc_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
+    let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
+    const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    appendPathOpToList(ctx, &p.ops, PathOpKind.ArcTo, argc, argv, ident, false);
+    return jsUndefined();
+}
+
+@c fn qjs_path2d_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
+    let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
+    const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    appendPathOpToList(ctx, &p.ops, PathOpKind.Rect, argc, argv, ident, false);
+    return jsUndefined();
+}
+
+@c fn qjs_path2d_round_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
+    let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
+    const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    appendPathOpToList(ctx, &p.ops, PathOpKind.RoundRect, argc, argv, ident, false);
+    return jsUndefined();
+}
+
+@c fn qjs_path2d_arc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
+    let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
+    const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    appendPathOpToList(ctx, &p.ops, PathOpKind.Arc, argc, argv, ident, false);
+    return jsUndefined();
+}
+
+@c fn qjs_path2d_ellipse(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_path2d_class_id) orelse return jsException();
+    let p = unsafe { @as(*Path2DNative, @ptrCast(ptr)) };
+    const ident: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    appendPathOpToList(ctx, &p.ops, PathOpKind.Ellipse, argc, argv, ident, false);
+    return jsUndefined();
+}
+
+// ---------------------------------------------------------------------------
+// 6. CanvasRenderingContext2D
+// ---------------------------------------------------------------------------
+
+struct CanvasState {
+    stroke_style_val: JSValue;
+    fill_style_val: JSValue;
+    line_width: f64;
+    line_cap: []u8;
+    line_join: []u8;
+    miter_limit: f64;
+    line_dash: std.ArrayListUnmanaged(f64);
+    line_dash_offset: f64;
+    global_alpha: f64;
+    global_composite_op: []u8;
+    shadow_color: []u8;
+    shadow_blur: f64;
+    shadow_offset_x: f64;
+    shadow_offset_y: f64;
+    font: []u8;
+    text_align: []u8;
+    text_baseline: []u8;
+    direction: []u8;
+    filter: []u8;
+    image_smoothing_enabled: bool;
+    matrix: [6]f64;
+    has_clip: bool;
+    clip_x0: f64;
+    clip_y0: f64;
+    clip_x1: f64;
+    clip_y1: f64;
+}
+
+struct CanvasRenderingContext2DNative {
+    canvas_val: JSValue;
+    state: CanvasState;
+    stack: std.ArrayListUnmanaged(CanvasState);
+    current_path: std.ArrayListUnmanaged(PathOp);
+    bitmap_val: JSValue;
+    bitmap_width: u32;
+    bitmap_height: u32;
+    origin_clean: bool;
+    ops_val: JSValue;
+}
+
+let g_empty_u8: [0]u8 = [];
+
+fn defaultCanvasState(ctx: *JSContext): CanvasState {
+    return CanvasState{
+        stroke_style_val: jsNewString(ctx, "#000000"),
+        fill_style_val: jsNewString(ctx, "#000000"),
+        line_width: 1.0,
+        line_cap: dupeStr("butt") orelse g_empty_u8[0..0],
+        line_join: dupeStr("miter") orelse g_empty_u8[0..0],
+        miter_limit: 10.0,
+        line_dash: .empty,
+        line_dash_offset: 0.0,
+        global_alpha: 1.0,
+        global_composite_op: dupeStr("source-over") orelse g_empty_u8[0..0],
+        shadow_color: dupeStr("rgba(0, 0, 0, 0)") orelse g_empty_u8[0..0],
+        shadow_blur: 0.0,
+        shadow_offset_x: 0.0,
+        shadow_offset_y: 0.0,
+        font: dupeStr("10px sans-serif") orelse g_empty_u8[0..0],
+        text_align: dupeStr("start") orelse g_empty_u8[0..0],
+        text_baseline: dupeStr("alphabetic") orelse g_empty_u8[0..0],
+        direction: dupeStr("inherit") orelse g_empty_u8[0..0],
+        filter: dupeStr("none") orelse g_empty_u8[0..0],
+        image_smoothing_enabled: true,
+        matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        has_clip: false,
+        clip_x0: 0.0,
+        clip_y0: 0.0,
+        clip_x1: 0.0,
+        clip_y1: 0.0,
+    };
+}
+
+fn cloneCanvasState(ctx: *JSContext, s: *const CanvasState): CanvasState {
+    const alloc = std.heap.c_allocator;
+    let dash: std.ArrayListUnmanaged(f64) = .empty;
+    dash.appendSlice(alloc, s.line_dash.items) catch {};
+    return CanvasState{
+        stroke_style_val: JS_DupValue(ctx, s.stroke_style_val),
+        fill_style_val: JS_DupValue(ctx, s.fill_style_val),
+        line_width: s.line_width,
+        line_cap: dupeStr(s.line_cap) orelse g_empty_u8[0..0],
+        line_join: dupeStr(s.line_join) orelse g_empty_u8[0..0],
+        miter_limit: s.miter_limit,
+        line_dash: dash,
+        line_dash_offset: s.line_dash_offset,
+        global_alpha: s.global_alpha,
+        global_composite_op: dupeStr(s.global_composite_op) orelse g_empty_u8[0..0],
+        shadow_color: dupeStr(s.shadow_color) orelse g_empty_u8[0..0],
+        shadow_blur: s.shadow_blur,
+        shadow_offset_x: s.shadow_offset_x,
+        shadow_offset_y: s.shadow_offset_y,
+        font: dupeStr(s.font) orelse g_empty_u8[0..0],
+        text_align: dupeStr(s.text_align) orelse g_empty_u8[0..0],
+        text_baseline: dupeStr(s.text_baseline) orelse g_empty_u8[0..0],
+        direction: dupeStr(s.direction) orelse g_empty_u8[0..0],
+        filter: dupeStr(s.filter) orelse g_empty_u8[0..0],
+        image_smoothing_enabled: s.image_smoothing_enabled,
+        matrix: s.matrix,
+        has_clip: s.has_clip,
+        clip_x0: s.clip_x0,
+        clip_y0: s.clip_y0,
+        clip_x1: s.clip_x1,
+        clip_y1: s.clip_y1,
+    };
+}
+
+fn freeCanvasStateRT(rt: *JSRuntime, s: *CanvasState) {
+    JS_FreeValueRT(rt, s.stroke_style_val);
+    JS_FreeValueRT(rt, s.fill_style_val);
+    freeOwnedSlice(s.line_cap);
+    freeOwnedSlice(s.line_join);
+    s.line_dash.deinit(std.heap.c_allocator);
+    freeOwnedSlice(s.global_composite_op);
+    freeOwnedSlice(s.shadow_color);
+    freeOwnedSlice(s.font);
+    freeOwnedSlice(s.text_align);
+    freeOwnedSlice(s.text_baseline);
+    freeOwnedSlice(s.direction);
+    freeOwnedSlice(s.filter);
+}
+
+fn markCanvasState(rt: *JSRuntime, s: *const CanvasState, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    JS_MarkValue(rt, s.stroke_style_val, mark_func);
+    JS_MarkValue(rt, s.fill_style_val, mark_func);
+}
+
+@c fn qjs_ctx2d_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_ctx2d_class_id)) {
+        const c = unsafe { @as(*CanvasRenderingContext2DNative, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, c.canvas_val);
+        JS_FreeValueRT(rt, c.bitmap_val);
+        JS_FreeValueRT(rt, c.ops_val);
+        freeCanvasStateRT(rt, &c.state);
+        let si: usize = 0;
+        while (si < c.stack.items.len) : (si += 1) {
+            freeCanvasStateRT(rt, &c.stack.items[si]);
+        }
+        c.stack.deinit(std.heap.c_allocator);
+        c.current_path.deinit(std.heap.c_allocator);
+        std.heap.c_allocator.destroy(c);
+    }
+}
+
+@c fn qjs_ctx2d_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_ctx2d_class_id)) {
+        const c = unsafe { @as(*CanvasRenderingContext2DNative, @ptrCast(ptr)) };
+        JS_MarkValue(rt, c.canvas_val, mark_func);
+        JS_MarkValue(rt, c.bitmap_val, mark_func);
+        JS_MarkValue(rt, c.ops_val, mark_func);
+        markCanvasState(rt, &c.state, mark_func);
+        for (st of c.stack.items) {
+            markCanvasState(rt, &st, mark_func);
+        }
+    }
+}
+
+fn createCanvasRenderingContext2DObject(ctx: *JSContext, canvas_val: JSValue): JSValue {
+    const alloc = std.heap.c_allocator;
+    let native = alloc.create(CanvasRenderingContext2DNative) catch return webidlThrowRangeError(ctx, "Out of memory");
+    native.* = CanvasRenderingContext2DNative{
+        canvas_val: JS_DupValue(ctx, canvas_val),
+        state: defaultCanvasState(ctx),
+        stack: .empty,
+        current_path: .empty,
+        bitmap_val: jsUndefined(),
+        bitmap_width: 0,
+        bitmap_height: 0,
+        origin_clean: true,
+        ops_val: JS_NewArray(ctx),
+    };
+    const obj = JS_NewObjectClass(ctx, g_ctx2d_class_id);
+    if (jsIsException(obj)) {
+        JS_FreeValue(ctx, native.canvas_val);
+        JS_FreeValue(ctx, native.ops_val);
+        JS_FreeValue(ctx, native.state.stroke_style_val);
+        JS_FreeValue(ctx, native.state.fill_style_val);
+        alloc.destroy(native);
+        return obj;
+    }
+    * = JS_SetOpaque(obj, native);
+    return obj;
+}
+
+@c fn qjs_ctx2d_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_create_ctx2d_factory(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const canvas_val = if (argc >= 1) getArg(argc, argv, 0) else jsNull();
+    return createCanvasRenderingContext2DObject(ctx, canvas_val);
+}
+
+fn getCtx2DNative(ctx: *JSContext, this_val: JSValue): (*CanvasRenderingContext2DNative)? {
+    if (ptr := webidlCheckBrand(ctx, this_val, g_ctx2d_class_id)) {
+        return unsafe { @as(*CanvasRenderingContext2DNative, @ptrCast(ptr)) };
+    }
+    return null;
+}
+
+fn getCanvasDim(ctx: *JSContext, canvas_val: JSValue, prop: [*c]const u8, default_dim: u32): u32 {
+    if (jsIsUndefined(canvas_val) || jsIsNull(canvas_val) || canvas_val.tag != JS_TAG_OBJECT) return default_dim;
+    const v = unsafe { JS_GetPropertyStr(ctx, canvas_val, prop) };
+    defer JS_FreeValue(ctx, v);
+    if (jsIsUndefined(v) || jsIsNull(v)) return default_dim;
+    let dim_i: i32 = 0;
+    if (JS_ToInt32(ctx, &dim_i, v) < 0) {
+        clearPendingException(ctx);
+        return default_dim;
+    }
+    if (dim_i > 0) return @intCast(dim_i);
+    return default_dim;
+}
+
+fn ensureCtxBitmap(ctx: *JSContext, c: *CanvasRenderingContext2DNative): ([]u8)? {
+    const w = getCanvasDim(ctx, c.canvas_val, "width", 300);
+    const h = getCanvasDim(ctx, c.canvas_val, "height", 150);
+    if (jsIsUndefined(c.bitmap_val) || c.bitmap_width != w || c.bitmap_height != h) {
+        const byte_len: usize = @as(usize, w) * @as(usize, h) * 4;
+        const arr = newUint8ClampedArray(ctx, byte_len);
+        if (jsIsException(arr)) {
+            clearPendingException(ctx);
+            return null;
+        }
+        JS_FreeValue(ctx, c.bitmap_val);
+        c.bitmap_val = arr;
+        c.bitmap_width = w;
+        c.bitmap_height = h;
+    }
+    let offset: usize = 0;
+    let byte_len: usize = 0;
+    let bpe: usize = 0;
+    const ab = JS_GetTypedArrayBuffer(ctx, c.bitmap_val, &offset, &byte_len, &bpe);
+    if (jsIsException(ab)) {
+        clearPendingException(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, ab);
+    let full_len: usize = 0;
+    const ptr_opt = JS_GetArrayBuffer(ctx, &full_len, ab);
+    if (ptr_opt == null || offset + byte_len > full_len) return null;
+    return unsafe { ptr_opt.?[offset .. offset + byte_len] };
+}
+
+fn parseJsCssColor(ctx: *JSContext, val: JSValue): (CssColor)? {
+    if (val.tag != JS_TAG_STRING) return null;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) {
+        clearPendingException(ctx);
+        return null;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    const s = std.mem.trim(u8, unsafe { ptr.?[0..len] }, " \t\r\n");
+    if (s.len == 0) return null;
+    return CssColor.parse(s);
+}
+
+fn appendNativeOpsToGfxPath(ops: []const PathOp, matrix: [6]f64, apply_tx: bool, path: *GfxPath2D, alloc: std.mem.Allocator) {
+    for (op of ops) {
+        switch (op.kind) {
+            PathOpKind.MoveTo => {
+                const px = if (apply_tx) txX(matrix, op.args[0], op.args[1]) else op.args[0];
+                const py = if (apply_tx) txY(matrix, op.args[0], op.args[1]) else op.args[1];
+                path.moveTo(alloc, px, py) catch {};
+            },
+            PathOpKind.LineTo => {
+                const px = if (apply_tx) txX(matrix, op.args[0], op.args[1]) else op.args[0];
+                const py = if (apply_tx) txY(matrix, op.args[0], op.args[1]) else op.args[1];
+                path.lineTo(alloc, px, py) catch {};
+            },
+            PathOpKind.QuadTo => {
+                const cx = if (apply_tx) txX(matrix, op.args[0], op.args[1]) else op.args[0];
+                const cy = if (apply_tx) txY(matrix, op.args[0], op.args[1]) else op.args[1];
+                const px = if (apply_tx) txX(matrix, op.args[2], op.args[3]) else op.args[2];
+                const py = if (apply_tx) txY(matrix, op.args[2], op.args[3]) else op.args[3];
+                path.quadTo(alloc, cx, cy, px, py) catch {};
+            },
+            PathOpKind.CubicTo => {
+                const c1x = if (apply_tx) txX(matrix, op.args[0], op.args[1]) else op.args[0];
+                const c1y = if (apply_tx) txY(matrix, op.args[0], op.args[1]) else op.args[1];
+                const c2x = if (apply_tx) txX(matrix, op.args[2], op.args[3]) else op.args[2];
+                const c2y = if (apply_tx) txY(matrix, op.args[2], op.args[3]) else op.args[3];
+                const px = if (apply_tx) txX(matrix, op.args[4], op.args[5]) else op.args[4];
+                const py = if (apply_tx) txY(matrix, op.args[4], op.args[5]) else op.args[5];
+                path.cubicTo(alloc, c1x, c1y, c2x, c2y, px, py) catch {};
+            },
+            PathOpKind.Rect, PathOpKind.RoundRect => {
+                const x = op.args[0];
+                const y = op.args[1];
+                const w = op.args[2];
+                const h = op.args[3];
+                const x0 = if (apply_tx) txX(matrix, x, y) else x;
+                const y0 = if (apply_tx) txY(matrix, x, y) else y;
+                const x1 = if (apply_tx) txX(matrix, x + w, y) else x + w;
+                const y1 = if (apply_tx) txY(matrix, x + w, y) else y;
+                const x2 = if (apply_tx) txX(matrix, x + w, y + h) else x + w;
+                const y2 = if (apply_tx) txY(matrix, x + w, y + h) else y + h;
+                const x3 = if (apply_tx) txX(matrix, x, y + h) else x;
+                const y3 = if (apply_tx) txY(matrix, x, y + h) else y + h;
+                path.moveTo(alloc, x0, y0) catch {};
+                path.lineTo(alloc, x1, y1) catch {};
+                path.lineTo(alloc, x2, y2) catch {};
+                path.lineTo(alloc, x3, y3) catch {};
+                path.closePath(alloc) catch {};
+            },
+            PathOpKind.Arc => {
+                const cx = op.args[0];
+                const cy = op.args[1];
+                const r = op.args[2];
+                if (r > 0.0) {
+                    const segs: usize = 32;
+                    let si: usize = 0;
+                    while (si <= segs) : (si += 1) {
+                        const ang = (@as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(segs))) * 6.283185307179586;
+                        const px = cx + r * @cos(ang);
+                        const py = cy + r * @sin(ang);
+                        const tx = if (apply_tx) txX(matrix, px, py) else px;
+                        const ty = if (apply_tx) txY(matrix, px, py) else py;
+                        if (si == 0) path.moveTo(alloc, tx, ty) catch {} else path.lineTo(alloc, tx, ty) catch {};
+                    }
+                    path.closePath(alloc) catch {};
+                }
+            },
+            PathOpKind.Ellipse => {
+                const cx = op.args[0];
+                const cy = op.args[1];
+                const rx = op.args[2];
+                const ry = op.args[3];
+                if (rx > 0.0 && ry > 0.0) {
+                    const segs: usize = 32;
+                    let si: usize = 0;
+                    while (si <= segs) : (si += 1) {
+                        const ang = (@as(f64, @floatFromInt(si)) / @as(f64, @floatFromInt(segs))) * 6.283185307179586;
+                        const px = cx + rx * @cos(ang);
+                        const py = cy + ry * @sin(ang);
+                        const tx = if (apply_tx) txX(matrix, px, py) else px;
+                        const ty = if (apply_tx) txY(matrix, px, py) else py;
+                        if (si == 0) path.moveTo(alloc, tx, ty) catch {} else path.lineTo(alloc, tx, ty) catch {};
+                    }
+                    path.closePath(alloc) catch {};
+                }
+            },
+            PathOpKind.ArcTo => {
+                const px = if (apply_tx) txX(matrix, op.args[2], op.args[3]) else op.args[2];
+                const py = if (apply_tx) txY(matrix, op.args[2], op.args[3]) else op.args[3];
+                path.lineTo(alloc, px, py) catch {};
+            },
+            PathOpKind.ClosePath => {
+                path.closePath(alloc) catch {};
+            },
+        }
+    }
+}
+
+// --- State stack ---
+
+@c fn qjs_ctx2d_save(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    const cloned = cloneCanvasState(ctx, &c.state);
+    c.stack.append(std.heap.c_allocator, cloned) catch {};
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_restore(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (c.stack.items.len > 0) {
+        const idx = c.stack.items.len - 1;
+        let prev = c.stack.items[idx];
+        c.stack.items.len = idx;
+        // Free current state using JS_FreeValue
+        JS_FreeValue(ctx, c.state.stroke_style_val);
+        JS_FreeValue(ctx, c.state.fill_style_val);
+        freeOwnedSlice(c.state.line_cap);
+        freeOwnedSlice(c.state.line_join);
+        c.state.line_dash.deinit(std.heap.c_allocator);
+        freeOwnedSlice(c.state.global_composite_op);
+        freeOwnedSlice(c.state.shadow_color);
+        freeOwnedSlice(c.state.font);
+        freeOwnedSlice(c.state.text_align);
+        freeOwnedSlice(c.state.text_baseline);
+        freeOwnedSlice(c.state.direction);
+        freeOwnedSlice(c.state.filter);
+        c.state = prev;
+    }
+    return jsUndefined();
+}
+
+// --- Transforms ---
+
+@c fn qjs_ctx2d_scale(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 2) return jsUndefined();
+    let ok0 = false; let ok1 = false;
+    const sx = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+    const sy = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+    if (!ok0 || !ok1) return jsUndefined();
+    c.state.matrix[0] *= sx;
+    c.state.matrix[1] *= sx;
+    c.state.matrix[2] *= sy;
+    c.state.matrix[3] *= sy;
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_rotate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 1) return jsUndefined();
+    let ok = false;
+    const ang = toFiniteF64(ctx, getArg(argc, argv, 0), &ok);
+    if (!ok) return jsUndefined();
+    const cos_a = @cos(ang);
+    const sin_a = @sin(ang);
+    const rot: [6]f64 = [cos_a, sin_a, -sin_a, cos_a, 0.0, 0.0];
+    c.state.matrix = mulMatrix2D(c.state.matrix, rot);
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_translate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 2) return jsUndefined();
+    let ok0 = false; let ok1 = false;
+    const tx = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+    const ty = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+    if (!ok0 || !ok1) return jsUndefined();
+    c.state.matrix[4] += c.state.matrix[0] * tx + c.state.matrix[2] * ty;
+    c.state.matrix[5] += c.state.matrix[1] * tx + c.state.matrix[3] * ty;
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_transform(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 6) return jsUndefined();
+    let ok = true;
+    let m2: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let i: i32 = 0;
+    while (i < 6) : (i += 1) {
+        let item_ok = false;
+        m2[usize(i)] = toFiniteF64(ctx, getArg(argc, argv, i), &item_ok);
+        if (!item_ok) ok = false;
+    }
+    if (!ok) return jsUndefined();
+    c.state.matrix = mulMatrix2D(c.state.matrix, m2);
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_set_transform(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc == 0) {
+        const ident_m: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        c.state.matrix = ident_m;
+        return jsUndefined();
+    }
+    const arg0 = getArg(argc, argv, 0);
+    if (arg0.tag == JS_TAG_OBJECT) {
+        let m: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        if (parseMatrix2DFromObject(ctx, arg0, &m)) {
+            c.state.matrix = m;
+        }
+        return jsUndefined();
+    }
+    if (argc >= 6) {
+        let ok = true;
+        let m: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let i: i32 = 0;
+        while (i < 6) : (i += 1) {
+            let item_ok = false;
+            m[usize(i)] = toFiniteF64(ctx, getArg(argc, argv, i), &item_ok);
+            if (!item_ok) ok = false;
+        }
+        if (ok) c.state.matrix = m;
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_reset_transform(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    const ident_m2: [6]f64 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    c.state.matrix = ident_m2;
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_transform(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    const obj = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, obj, "a", jsFloat(c.state.matrix[0]));
+        * = JS_SetPropertyStr(ctx, obj, "b", jsFloat(c.state.matrix[1]));
+        * = JS_SetPropertyStr(ctx, obj, "c", jsFloat(c.state.matrix[2]));
+        * = JS_SetPropertyStr(ctx, obj, "d", jsFloat(c.state.matrix[3]));
+        * = JS_SetPropertyStr(ctx, obj, "e", jsFloat(c.state.matrix[4]));
+        * = JS_SetPropertyStr(ctx, obj, "f", jsFloat(c.state.matrix[5]));
+    }
+    return obj;
+}
+
+// --- Path Methods ---
+
+@c fn qjs_ctx2d_begin_path(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    c.current_path.items.len = 0;
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_close_path(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    appendPathOpToList(ctx, &c.current_path, PathOpKind.ClosePath, argc, argv, c.state.matrix, true);
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_move_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    appendPathOpToList(ctx, &c.current_path, PathOpKind.MoveTo, argc, argv, c.state.matrix, true);
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_line_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    appendPathOpToList(ctx, &c.current_path, PathOpKind.LineTo, argc, argv, c.state.matrix, true);
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_quad_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    appendPathOpToList(ctx, &c.current_path, PathOpKind.QuadTo, argc, argv, c.state.matrix, true);
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_bezier_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    appendPathOpToList(ctx, &c.current_path, PathOpKind.CubicTo, argc, argv, c.state.matrix, true);
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_arc_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    appendPathOpToList(ctx, &c.current_path, PathOpKind.ArcTo, argc, argv, c.state.matrix, true);
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    appendPathOpToList(ctx, &c.current_path, PathOpKind.Rect, argc, argv, c.state.matrix, true);
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_round_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    appendPathOpToList(ctx, &c.current_path, PathOpKind.RoundRect, argc, argv, c.state.matrix, true);
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_arc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    appendPathOpToList(ctx, &c.current_path, PathOpKind.Arc, argc, argv, c.state.matrix, true);
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_ellipse(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    appendPathOpToList(ctx, &c.current_path, PathOpKind.Ellipse, argc, argv, c.state.matrix, true);
+    return jsUndefined();
+}
+
+// --- Fill / Stroke / Clip / Hit Testing ---
+
+@c fn qjs_ctx2d_fill(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    const col = parseJsCssColor(ctx, c.state.fill_style_val) orelse return jsUndefined();
+    const a_f = (@as(f64, @floatFromInt(col.a)) / 255.0) * c.state.global_alpha;
+    const a_byte: u8 = @intFromFloat(@max(0.0, @min(255.0, @round(a_f * 255.0))));
+    if (a_byte == 0) return jsUndefined();
+
+    let is_path2d = false;
+    let ops_slice: []const PathOp = c.current_path.items;
+    if (argc >= 1) {
+        if (p_ptr := JS_GetOpaque(getArg(argc, argv, 0), g_path2d_class_id)) {
+            is_path2d = true;
+            const p = unsafe { @as(*Path2DNative, @ptrCast(p_ptr)) };
+            ops_slice = p.ops.items;
+        }
+    }
+    if (ops_slice.len == 0) return jsUndefined();
+
+    let is_evenodd = false;
+    const rule_arg = if (is_path2d) getArg(argc, argv, 1) else getArg(argc, argv, 0);
+    if (rule_arg.tag == JS_TAG_STRING) {
+        let rlen: usize = 0;
+        const rptr = JS_ToCStringLen2(ctx, &rlen, rule_arg, 0);
+        if (rptr != null) {
+            is_evenodd = std.mem.eql(u8, unsafe { rptr.?[0..rlen] }, "evenodd");
+            JS_FreeCString(ctx, rptr);
+        }
+    }
+
+    const pix = ensureCtxBitmap(ctx, c) orelse return jsUndefined();
+    const alloc = std.heap.c_allocator;
+    let gfx_canvas = alloc.create(GfxCanvas2D) catch return jsUndefined();
+    defer alloc.destroy(gfx_canvas);
+    gfx_canvas.* = GfxCanvas2D{
+        allocator: alloc,
+        width: c.bitmap_width,
+        height: c.bitmap_height,
+        pixels: pix,
+    };
+    if (c.state.has_clip) {
+        const cx0 = @max(0, @as(i32, @intFromFloat(@floor(c.state.clip_x0))));
+        const cy0 = @max(0, @as(i32, @intFromFloat(@floor(c.state.clip_y0))));
+        const cx1 = @min(@as(i32, @intCast(c.bitmap_width)), @as(i32, @intFromFloat(@ceil(c.state.clip_x1))));
+        const cy1 = @min(@as(i32, @intCast(c.bitmap_height)), @as(i32, @intFromFloat(@ceil(c.state.clip_y1))));
+        gfx_canvas.setClip(cx0, cy0, @max(0, cx1 - cx0), @max(0, cy1 - cy0));
+    } else {
+        gfx_canvas.setClip(0, 0, @intCast(c.bitmap_width), @intCast(c.bitmap_height));
+    }
+
+    let path = GfxPath2D.init();
+    defer path.deinit(alloc);
+    appendNativeOpsToGfxPath(ops_slice, c.state.matrix, is_path2d, &path, alloc);
+
+    const gfx_col = GfxColorRgba.rgba(col.r, col.g, col.b, a_byte);
+    const rule = if (is_evenodd) GfxFillRule.EvenOdd else GfxFillRule.NonZero;
+    fillPath(gfx_canvas, &path, rule, gfx_col) catch {};
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_stroke(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    const col = parseJsCssColor(ctx, c.state.stroke_style_val) orelse return jsUndefined();
+    const a_f = (@as(f64, @floatFromInt(col.a)) / 255.0) * c.state.global_alpha;
+    const a_byte: u8 = @intFromFloat(@max(0.0, @min(255.0, @round(a_f * 255.0))));
+    if (a_byte == 0) return jsUndefined();
+
+    let is_path2d = false;
+    let ops_slice: []const PathOp = c.current_path.items;
+    if (argc >= 1) {
+        if (p_ptr := JS_GetOpaque(getArg(argc, argv, 0), g_path2d_class_id)) {
+            is_path2d = true;
+            const p = unsafe { @as(*Path2DNative, @ptrCast(p_ptr)) };
+            ops_slice = p.ops.items;
+        }
+    }
+    if (ops_slice.len == 0) return jsUndefined();
+
+    const pix = ensureCtxBitmap(ctx, c) orelse return jsUndefined();
+    const alloc = std.heap.c_allocator;
+    let gfx_canvas = alloc.create(GfxCanvas2D) catch return jsUndefined();
+    defer alloc.destroy(gfx_canvas);
+    gfx_canvas.* = GfxCanvas2D{
+        allocator: alloc,
+        width: c.bitmap_width,
+        height: c.bitmap_height,
+        pixels: pix,
+    };
+    if (c.state.has_clip) {
+        const cx0 = @max(0, @as(i32, @intFromFloat(@floor(c.state.clip_x0))));
+        const cy0 = @max(0, @as(i32, @intFromFloat(@floor(c.state.clip_y0))));
+        const cx1 = @min(@as(i32, @intCast(c.bitmap_width)), @as(i32, @intFromFloat(@ceil(c.state.clip_x1))));
+        const cy1 = @min(@as(i32, @intCast(c.bitmap_height)), @as(i32, @intFromFloat(@ceil(c.state.clip_y1))));
+        gfx_canvas.setClip(cx0, cy0, @max(0, cx1 - cx0), @max(0, cy1 - cy0));
+    } else {
+        gfx_canvas.setClip(0, 0, @intCast(c.bitmap_width), @intCast(c.bitmap_height));
+    }
+
+    let path = GfxPath2D.init();
+    defer path.deinit(alloc);
+    appendNativeOpsToGfxPath(ops_slice, c.state.matrix, is_path2d, &path, alloc);
+
+    const gfx_col = GfxColorRgba.rgba(col.r, col.g, col.b, a_byte);
+    const style = GfxStrokeStyle.init(@max(1.0, c.state.line_width));
+    strokePath(gfx_canvas, &path, style, gfx_col) catch {};
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_clip(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    for (op of c.current_path.items) {
+        if (op.kind == PathOpKind.Rect || op.kind == PathOpKind.RoundRect) {
+            let x0 = if (op.args[2] < 0.0) op.args[0] + op.args[2] else op.args[0];
+            let y0 = if (op.args[3] < 0.0) op.args[1] + op.args[3] else op.args[1];
+            let x1 = x0 + @abs(op.args[2]);
+            let y1 = y0 + @abs(op.args[3]);
+            if (c.state.has_clip) {
+                x0 = @max(x0, c.state.clip_x0);
+                y0 = @max(y0, c.state.clip_y0);
+                x1 = @min(x1, c.state.clip_x1);
+                y1 = @min(y1, c.state.clip_y1);
+            }
+            c.state.has_clip = true;
+            c.state.clip_x0 = x0;
+            c.state.clip_y0 = y0;
+            c.state.clip_x1 = x1;
+            c.state.clip_y1 = y1;
+            break;
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_is_point_in_path(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 2) return jsBool(false);
+    let px: f64 = 0.0;
+    let py: f64 = 0.0;
+    let ops_slice: []const PathOp = c.current_path.items;
+    if (p_ptr := JS_GetOpaque(getArg(argc, argv, 0), g_path2d_class_id)) {
+        const p = unsafe { @as(*Path2DNative, @ptrCast(p_ptr)) };
+        ops_slice = p.ops.items;
+        px = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
+        py = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
+    } else {
+        px = toNumberF64(ctx, getArg(argc, argv, 0), 0.0);
+        py = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
+    }
+    for (op of ops_slice) {
+        if (op.kind == PathOpKind.Rect || op.kind == PathOpKind.RoundRect) {
+            const rx = if (op.args[2] < 0.0) op.args[0] + op.args[2] else op.args[0];
+            const ry = if (op.args[3] < 0.0) op.args[1] + op.args[3] else op.args[1];
+            const rw = @abs(op.args[2]);
+            const rh = @abs(op.args[3]);
+            if (px >= rx && px <= rx + rw && py >= ry && py <= ry + rh) return jsBool(true);
+        } else if (op.kind == PathOpKind.Arc) {
+            const dx = px - op.args[0];
+            const dy = py - op.args[1];
+            if (dx * dx + dy * dy <= op.args[2] * op.args[2]) return jsBool(true);
+        }
+    }
+    return jsBool(false);
+}
+
+@c fn qjs_ctx2d_is_point_in_stroke(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    * = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsBool(false);
+}
+
+// --- Rectangles ---
+
+fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f64, w: f64, h: f64, ox0: *usize, oy0: *usize, ox1: *usize, oy1: *usize): bool {
+    if (!std.math.isFinite(x) || !std.math.isFinite(y) || !std.math.isFinite(w) || !std.math.isFinite(h)) return false;
+    if (w == 0.0 || h == 0.0) return false;
+    const sx = txX(c.state.matrix, x, y);
+    const sy = txY(c.state.matrix, x, y);
+    const sw = w * (if (c.state.matrix[0] != 0.0) c.state.matrix[0] else 1.0);
+    const sh = h * (if (c.state.matrix[3] != 0.0) c.state.matrix[3] else 1.0);
+    const rx = if (sw < 0.0) sx + sw else sx;
+    const ry = if (sh < 0.0) sy + sh else sy;
+    const rw = @abs(sw);
+    const rh = @abs(sh);
+
+    let x0 = @max(0, @as(i32, @intFromFloat(@floor(rx))));
+    let y0 = @max(0, @as(i32, @intFromFloat(@floor(ry))));
+    let x1 = @min(@as(i32, @intCast(c.bitmap_width)), @as(i32, @intFromFloat(@ceil(rx + rw))));
+    let y1 = @min(@as(i32, @intCast(c.bitmap_height)), @as(i32, @intFromFloat(@ceil(ry + rh))));
+    if (c.state.has_clip) {
+        x0 = @max(x0, @as(i32, @intFromFloat(@floor(c.state.clip_x0))));
+        y0 = @max(y0, @as(i32, @intFromFloat(@floor(c.state.clip_y0))));
+        x1 = @min(x1, @as(i32, @intFromFloat(@ceil(c.state.clip_x1))));
+        y1 = @min(y1, @as(i32, @intFromFloat(@ceil(c.state.clip_y1))));
+    }
+    if (x0 >= x1 || y0 >= y1) return false;
+    ox0.* = @intCast(x0);
+    oy0.* = @intCast(y0);
+    ox1.* = @intCast(x1);
+    oy1.* = @intCast(y1);
+    return true;
+}
+
+@c fn qjs_ctx2d_clear_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 4) return jsUndefined();
+    const x = toNumberF64(ctx, getArg(argc, argv, 0), 0.0);
+    const y = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
+    const w = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
+    const h = toNumberF64(ctx, getArg(argc, argv, 3), 0.0);
+    let pix = ensureCtxBitmap(ctx, c) orelse return jsUndefined();
+    let x0: usize = 0; let y0: usize = 0; let x1: usize = 0; let y1: usize = 0;
+    if (!computeRectPixelBounds(c, x, y, w, h, &x0, &y0, &x1, &y1)) return jsUndefined();
+    const bw: usize = @intCast(c.bitmap_width);
+    let py = y0;
+    while (py < y1) : (py += 1) {
+        let px = x0;
+        while (px < x1) : (px += 1) {
+            const idx = (py * bw + px) * 4;
+            pix[idx] = 0;
+            pix[idx + 1] = 0;
+            pix[idx + 2] = 0;
+            pix[idx + 3] = 0;
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_fill_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 4) return jsUndefined();
+    const x = toNumberF64(ctx, getArg(argc, argv, 0), 0.0);
+    const y = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
+    const w = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
+    const h = toNumberF64(ctx, getArg(argc, argv, 3), 0.0);
+    let pix = ensureCtxBitmap(ctx, c) orelse return jsUndefined();
+    let x0: usize = 0; let y0: usize = 0; let x1: usize = 0; let y1: usize = 0;
+    if (!computeRectPixelBounds(c, x, y, w, h, &x0, &y0, &x1, &y1)) return jsUndefined();
+    const bw: usize = @intCast(c.bitmap_width);
+
+    if (grad_ptr := JS_GetOpaque(c.state.fill_style_val, g_canvas_gradient_class_id)) {
+        const grad = unsafe { @as(*CanvasGradientNative, @ptrCast(grad_ptr)) };
+        const x0_g = grad.coords[0];
+        const x1_g = grad.coords[3];
+        const dx_g = x1_g - x0_g;
+        let py = y0;
+        while (py < y1) : (py += 1) {
+            let px = x0;
+            while (px < x1) : (px += 1) {
+                let t = if (dx_g != 0.0) (@as(f64, @floatFromInt(px)) - x0_g) / dx_g else 0.0;
+                t = @max(0.0, @min(1.0, t));
+                let r: u8 = 0; let g: u8 = 0; let b: u8 = 0; let a: f64 = 1.0;
+                if (grad.stops.items.len > 0) {
+                    const s0 = grad.stops.items[0];
+                    r = s0.r; g = s0.g; b = s0.b; a = s0.a;
+                    for (st of grad.stops.items) {
+                        if (t >= st.offset) {
+                            r = st.r; g = st.g; b = st.b; a = st.a;
+                        }
+                    }
+                }
+                const idx = (py * bw + px) * 4;
+                pix[idx] = r;
+                pix[idx + 1] = g;
+                pix[idx + 2] = b;
+                pix[idx + 3] = @intFromFloat(@max(0.0, @min(255.0, @round(a * c.state.global_alpha * 255.0))));
+            }
+        }
+        return jsUndefined();
+    }
+
+    const col = parseJsCssColor(ctx, c.state.fill_style_val) orelse return jsUndefined();
+    const alpha = (@as(f64, @floatFromInt(col.a)) / 255.0) * c.state.global_alpha;
+    if (alpha <= 0.0) return jsUndefined();
+
+    if (alpha >= 1.0) {
+        let py = y0;
+        while (py < y1) : (py += 1) {
+            let px = x0;
+            while (px < x1) : (px += 1) {
+                const idx = (py * bw + px) * 4;
+                pix[idx] = col.r;
+                pix[idx + 1] = col.g;
+                pix[idx + 2] = col.b;
+                pix[idx + 3] = 255;
+            }
+        }
+    } else {
+        const inv_a = 1.0 - alpha;
+        const src_r: f64 = @floatFromInt(col.r);
+        const src_g: f64 = @floatFromInt(col.g);
+        const src_b: f64 = @floatFromInt(col.b);
+        let py = y0;
+        while (py < y1) : (py += 1) {
+            let px = x0;
+            while (px < x1) : (px += 1) {
+                const idx = (py * bw + px) * 4;
+                const dst_r: f64 = @floatFromInt(pix[idx]);
+                const dst_g: f64 = @floatFromInt(pix[idx + 1]);
+                const dst_b: f64 = @floatFromInt(pix[idx + 2]);
+                const dst_a = @as(f64, @floatFromInt(pix[idx + 3])) / 255.0;
+                const out_a = alpha + dst_a * inv_a;
+                if (out_a > 0.0) {
+                    pix[idx] = @intFromFloat(@round((src_r * alpha + dst_r * dst_a * inv_a) / out_a));
+                    pix[idx + 1] = @intFromFloat(@round((src_g * alpha + dst_g * dst_a * inv_a) / out_a));
+                    pix[idx + 2] = @intFromFloat(@round((src_b * alpha + dst_b * dst_a * inv_a) / out_a));
+                    pix[idx + 3] = @intFromFloat(@round(out_a * 255.0));
+                }
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_stroke_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 4) return jsUndefined();
+    const col = parseJsCssColor(ctx, c.state.stroke_style_val) orelse return jsUndefined();
+    const x = toNumberF64(ctx, getArg(argc, argv, 0), 0.0);
+    const y = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
+    const w = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
+    const h = toNumberF64(ctx, getArg(argc, argv, 3), 0.0);
+    if (!std.math.isFinite(x) || !std.math.isFinite(y) || !std.math.isFinite(w) || !std.math.isFinite(h)) return jsUndefined();
+
+    const pix = ensureCtxBitmap(ctx, c) orelse return jsUndefined();
+    const alloc = std.heap.c_allocator;
+    let gfx_canvas = alloc.create(GfxCanvas2D) catch return jsUndefined();
+    defer alloc.destroy(gfx_canvas);
+    gfx_canvas.* = GfxCanvas2D{
+        allocator: alloc,
+        width: c.bitmap_width,
+        height: c.bitmap_height,
+        pixels: pix,
+    };
+    gfx_canvas.setClip(0, 0, @intCast(c.bitmap_width), @intCast(c.bitmap_height));
+    let path = GfxPath2D.init();
+    defer path.deinit(alloc);
+    const m = c.state.matrix;
+    path.moveTo(alloc, txX(m, x, y), txY(m, x, y)) catch {};
+    path.lineTo(alloc, txX(m, x + w, y), txY(m, x + w, y)) catch {};
+    path.lineTo(alloc, txX(m, x + w, y + h), txY(m, x + w, y + h)) catch {};
+    path.lineTo(alloc, txX(m, x, y + h), txY(m, x, y + h)) catch {};
+    path.closePath(alloc) catch {};
+    const a_byte: u8 = @intFromFloat(@max(0.0, @min(255.0, @round((@as(f64, @floatFromInt(col.a)) / 255.0) * c.state.global_alpha * 255.0))));
+    const gfx_col = GfxColorRgba.rgba(col.r, col.g, col.b, a_byte);
+    const style = GfxStrokeStyle.init(@max(1.0, c.state.line_width));
+    strokePath(gfx_canvas, &path, style, gfx_col) catch {};
+    return jsUndefined();
+}
+
+// --- Text ---
+
+@c fn qjs_ctx2d_fill_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 3) return jsUndefined();
+    const col = parseJsCssColor(ctx, c.state.fill_style_val) orelse return jsUndefined();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, getArg(argc, argv, 0), 0);
+    if (ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, ptr);
+    if (len == 0) return jsUndefined();
+
+    let pix = ensureCtxBitmap(ctx, c) orelse return jsUndefined();
+    const bw: i32 = @intCast(c.bitmap_width);
+    const bh: i32 = @intCast(c.bitmap_height);
+    const x = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
+    const y = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
+    const start_x = txX(c.state.matrix, x, y);
+    const start_y = txY(c.state.matrix, x, y);
+    const font_size = parseFontSizePx(c.state.font);
+    const scale_y = @max(1, @as(i32, @intFromFloat(@round(font_size / 8.0))));
+    const char_adv = @max(6, @as(i32, @intFromFloat(@round(font_size * 0.55))));
+    const scale_x = @max(1, @divTrunc(char_adv, 8));
+    const a_byte: u8 = @intFromFloat(@max(0.0, @min(255.0, @round((@as(f64, @floatFromInt(col.a)) / 255.0) * c.state.global_alpha * 255.0))));
+
+    let cur_x: i32 = @intFromFloat(@round(start_x));
+    const base_y: i32 = @intFromFloat(@round(start_y));
+    const top_y = base_y - @as(i32, @intFromFloat(@round(font_size * 0.75)));
+    const glyph_default: [8]u8 = [0x7e, 0x42, 0x42, 0x7e, 0x42, 0x42, 0x7e, 0x00];
+
+    let ci: usize = 0;
+    while (ci < len) : (ci += 1) {
+        let row: i32 = 0;
+        while (row < 8) : (row += 1) {
+            const b = glyph_default[usize(row)];
+            let col_i: i32 = 0;
+            while (col_i < 8) : (col_i += 1) {
+                if (((b >> @as(u3, @intCast(7 - col_i))) & 1) != 0) {
+                    let sy: i32 = 0;
+                    while (sy < scale_y) : (sy += 1) {
+                        const py = top_y + row * scale_y + sy;
+                        if (py < 0 || py >= bh) continue;
+                        let sx: i32 = 0;
+                        while (sx < scale_x) : (sx += 1) {
+                            const px = cur_x + col_i * scale_x + sx;
+                            if (px < 0 || px >= bw) continue;
+                            const idx: usize = (@as(usize, @intCast(py)) * @as(usize, @intCast(bw)) + @as(usize, @intCast(px))) * 4;
+                            pix[idx] = col.r;
+                            pix[idx + 1] = col.g;
+                            pix[idx + 2] = col.b;
+                            pix[idx + 3] = a_byte;
+                        }
+                    }
+                }
+            }
+        }
+        cur_x += char_adv;
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_stroke_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    * = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_measure_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    let len: usize = 0;
+    if (argc >= 1) {
+        const a0 = getArg(argc, argv, 0);
+        if (!jsIsUndefined(a0) && !jsIsNull(a0)) {
+            const ptr = JS_ToCStringLen2(ctx, &len, a0, 0);
+            if (ptr != null) JS_FreeCString(ctx, ptr);
+        }
+    }
+    return createTextMetricsObject(ctx, len, c.state.font);
+}
+
+// --- Image Drawing ---
+
+@c fn qjs_ctx2d_draw_image(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 3) return webidlThrowTypeError(ctx, "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': 3 arguments required.");
+    const image = getArg(argc, argv, 0);
+    if (image.tag != JS_TAG_OBJECT) return jsUndefined();
+
+    // Check __capsurf_opaque_withheld
+    const withheld = unsafe { JS_GetPropertyStr(ctx, image, "__capsurf_opaque_withheld") };
+    const is_withheld = jsToBool(ctx, withheld);
+    JS_FreeValue(ctx, withheld);
+    if (is_withheld) {
+        c.origin_clean = false;
+        return jsUndefined();
+    }
+
+    // Try source canvas _ctx2d
+    let src_ctx_val = unsafe { JS_GetPropertyStr(ctx, image, "_ctx2d") };
+    defer JS_FreeValue(ctx, src_ctx_val);
+    if (src_ptr := JS_GetOpaque(src_ctx_val, g_ctx2d_class_id)) {
+        const src_c = unsafe { @as(*CanvasRenderingContext2DNative, @ptrCast(src_ptr)) };
+        if (!src_c.origin_clean) {
+            c.origin_clean = false;
+            return jsUndefined();
+        }
+        if (src_c.bitmap_width == 0 || src_c.bitmap_height == 0 || jsIsUndefined(src_c.bitmap_val)) return jsUndefined();
+        const src_w: f64 = @floatFromInt(src_c.bitmap_width);
+        const src_h: f64 = @floatFromInt(src_c.bitmap_height);
+
+        let sx: f64 = 0.0; let sy: f64 = 0.0; let sw: f64 = src_w; let sh: f64 = src_h;
+        let dx: f64 = 0.0; let dy: f64 = 0.0; let dw: f64 = src_w; let dh: f64 = src_h;
+        if (argc == 3) {
+            dx = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
+            dy = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
+        } else if (argc == 5) {
+            dx = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
+            dy = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
+            dw = toNumberF64(ctx, getArg(argc, argv, 3), 0.0);
+            dh = toNumberF64(ctx, getArg(argc, argv, 4), 0.0);
+        } else if (argc >= 9) {
+            sx = toNumberF64(ctx, getArg(argc, argv, 1), 0.0);
+            sy = toNumberF64(ctx, getArg(argc, argv, 2), 0.0);
+            sw = toNumberF64(ctx, getArg(argc, argv, 3), 0.0);
+            sh = toNumberF64(ctx, getArg(argc, argv, 4), 0.0);
+            dx = toNumberF64(ctx, getArg(argc, argv, 5), 0.0);
+            dy = toNumberF64(ctx, getArg(argc, argv, 6), 0.0);
+            dw = toNumberF64(ctx, getArg(argc, argv, 7), 0.0);
+            dh = toNumberF64(ctx, getArg(argc, argv, 8), 0.0);
+        } else {
+            return jsUndefined();
+        }
+        if (dw <= 0.0 || dh <= 0.0 || sw <= 0.0 || sh <= 0.0) return jsUndefined();
+
+        let src_offset: usize = 0; let src_len: usize = 0; let src_bpe: usize = 0;
+        const src_ab = JS_GetTypedArrayBuffer(ctx, src_c.bitmap_val, &src_offset, &src_len, &src_bpe);
+        if (jsIsException(src_ab)) {
+            clearPendingException(ctx);
+            return jsUndefined();
+        }
+        defer JS_FreeValue(ctx, src_ab);
+        let src_full_len: usize = 0;
+        const src_ptr_opt = JS_GetArrayBuffer(ctx, &src_full_len, src_ab);
+        if (src_ptr_opt == null) return jsUndefined();
+        const src_pix = unsafe { src_ptr_opt.?[src_offset .. src_offset + src_len] };
+
+        let dst_pix = ensureCtxBitmap(ctx, c) orelse return jsUndefined();
+        const bw: i32 = @intCast(c.bitmap_width);
+        const bh: i32 = @intCast(c.bitmap_height);
+        const x0 = @max(0, @as(i32, @intFromFloat(@floor(dx))));
+        const y0 = @max(0, @as(i32, @intFromFloat(@floor(dy))));
+        const x1 = @min(bw, @as(i32, @intFromFloat(@ceil(dx + dw))));
+        const y1 = @min(bh, @as(i32, @intFromFloat(@ceil(dy + dh))));
+        let py = y0;
+        while (py < y1) : (py += 1) {
+            const sample_y = @min(@as(i32, @intCast(src_c.bitmap_height)) - 1, @max(0, @as(i32, @intFromFloat(@floor(sy + ((@as(f64, @floatFromInt(py)) - dy) * sh) / dh)))));
+            let px = x0;
+            while (px < x1) : (px += 1) {
+                const sample_x = @min(@as(i32, @intCast(src_c.bitmap_width)) - 1, @max(0, @as(i32, @intFromFloat(@floor(sx + ((@as(f64, @floatFromInt(px)) - dx) * sw) / dw)))));
+                const s_idx: usize = (@as(usize, @intCast(sample_y)) * @as(usize, src_c.bitmap_width) + @as(usize, @intCast(sample_x))) * 4;
+                const d_idx: usize = (@as(usize, @intCast(py)) * @as(usize, c.bitmap_width) + @as(usize, @intCast(px))) * 4;
+                dst_pix[d_idx] = src_pix[s_idx];
+                dst_pix[d_idx + 1] = src_pix[s_idx + 1];
+                dst_pix[d_idx + 2] = src_pix[s_idx + 2];
+                dst_pix[d_idx + 3] = src_pix[s_idx + 3];
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+// --- Gradients and Patterns ---
+
+@c fn qjs_ctx2d_create_linear_gradient(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 4) return webidlThrowTypeError(ctx, "Failed to execute 'createLinearGradient' on 'CanvasRenderingContext2D': 4 arguments required.");
+    let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
+    const x0 = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+    const y0 = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+    const x1 = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
+    const y1 = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
+    if (!ok0 || !ok1 || !ok2 || !ok3) return webidlThrowTypeError(ctx, "Failed to execute 'createLinearGradient' on 'CanvasRenderingContext2D': The provided double value is non-finite.");
+    return createCanvasGradientObject(ctx, CanvasGradientKind.Linear, [x0, y0, 0.0, x1, y1, 0.0]);
+}
+
+@c fn qjs_ctx2d_create_radial_gradient(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 6) return webidlThrowTypeError(ctx, "Failed to execute 'createRadialGradient' on 'CanvasRenderingContext2D': 6 arguments required.");
+    let ok = true;
+    let vals: [6]f64 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let i: i32 = 0;
+    while (i < 6) : (i += 1) {
+        let item_ok = false;
+        vals[usize(i)] = toFiniteF64(ctx, getArg(argc, argv, i), &item_ok);
+        if (!item_ok) ok = false;
+    }
+    if (!ok) return webidlThrowTypeError(ctx, "Failed to execute 'createRadialGradient' on 'CanvasRenderingContext2D': The provided double value is non-finite.");
+    if (vals[2] < 0.0 || vals[5] < 0.0) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'createRadialGradient' on 'CanvasRenderingContext2D': The r0 or r1 provided is less than 0.", "IndexSizeError");
+    }
+    return createCanvasGradientObject(ctx, CanvasGradientKind.Radial, vals);
+}
+
+@c fn qjs_ctx2d_create_conic_gradient(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 3) return webidlThrowTypeError(ctx, "Failed to execute 'createConicGradient' on 'CanvasRenderingContext2D': 3 arguments required.");
+    let ok0 = false; let ok1 = false; let ok2 = false;
+    const sa = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+    const x = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+    const y = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
+    if (!ok0 || !ok1 || !ok2) return webidlThrowTypeError(ctx, "Failed to execute 'createConicGradient' on 'CanvasRenderingContext2D': The provided double value is non-finite.");
+    return createCanvasGradientObject(ctx, CanvasGradientKind.Conic, [sa, x, y, 0.0, 0.0, 0.0]);
+}
+
+@c fn qjs_ctx2d_create_pattern(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 2) return webidlThrowTypeError(ctx, "Failed to execute 'createPattern' on 'CanvasRenderingContext2D': 2 arguments required.");
+    const image = getArg(argc, argv, 0);
+    if (image.tag == JS_TAG_OBJECT) {
+        const withheld = unsafe { JS_GetPropertyStr(ctx, image, "__capsurf_opaque_withheld") };
+        const is_w = jsToBool(ctx, withheld);
+        JS_FreeValue(ctx, withheld);
+        if (is_w) {
+            c.origin_clean = false;
+            return jsNull();
+        }
+    }
+    let rep_slice: []const u8 = "repeat";
+    let owned_rep: ([]u8)? = null;
+    const rep_arg = getArg(argc, argv, 1);
+    if (!jsIsUndefined(rep_arg) && !jsIsNull(rep_arg)) {
+        owned_rep = jsValToOwnedString(ctx, rep_arg);
+        if (r := owned_rep) {
+            if (r.len > 0) rep_slice = r;
+        }
+    }
+    const pat = createCanvasPatternObject(ctx, image, rep_slice);
+    if (r := owned_rep) freeOwnedSlice(r);
+    return pat;
+}
+
+// --- Pixel Manipulation ---
+
+@c fn qjs_ctx2d_create_image_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'createImageData' on 'CanvasRenderingContext2D': 1 argument required.");
+    const arg0 = getArg(argc, argv, 0);
+    let nw: f64 = 0.0;
+    let nh: f64 = 0.0;
+    if (arg0.tag == JS_TAG_OBJECT) {
+        const vw = unsafe { JS_GetPropertyStr(ctx, arg0, "width") };
+        const vh = unsafe { JS_GetPropertyStr(ctx, arg0, "height") };
+        defer JS_FreeValue(ctx, vw);
+        defer JS_FreeValue(ctx, vh);
+        let okw = false; let okh = false;
+        nw = toFiniteF64(ctx, vw, &okw);
+        nh = toFiniteF64(ctx, vh, &okh);
+        if (!okw || !okh) return webidlThrowTypeError(ctx, "Failed to execute 'createImageData' on 'CanvasRenderingContext2D': The provided double value is non-finite.");
+    } else {
+        if (argc < 2) return webidlThrowTypeError(ctx, "Failed to execute 'createImageData' on 'CanvasRenderingContext2D': 2 arguments required.");
+        let okw = false; let okh = false;
+        nw = toFiniteF64(ctx, arg0, &okw);
+        nh = toFiniteF64(ctx, getArg(argc, argv, 1), &okh);
+        if (!okw || !okh) return webidlThrowTypeError(ctx, "Failed to execute 'createImageData' on 'CanvasRenderingContext2D': The provided double value is non-finite.");
+    }
+    const iw: i32 = @intFromFloat(@trunc(nw));
+    const ih: i32 = @intFromFloat(@trunc(nh));
+    if (iw == 0 || ih == 0) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'createImageData' on 'CanvasRenderingContext2D': The source width or height is zero.", "IndexSizeError");
+    }
+    const uw: u32 = @intCast(if (iw < 0) -iw else iw);
+    const uh: u32 = @intCast(if (ih < 0) -ih else ih);
+    const data_val = newUint8ClampedArray(ctx, @as(usize, uw) * @as(usize, uh) * 4);
+    if (jsIsException(data_val)) return data_val;
+    defer JS_FreeValue(ctx, data_val);
+    return createImageDataObject(ctx, uw, uh, data_val, "srgb");
+}
+
+@c fn qjs_ctx2d_get_image_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (!c.origin_clean) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.", "SecurityError");
+    }
+    if (argc < 4) return webidlThrowTypeError(ctx, "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': 4 arguments required.");
+    let ok0 = false; let ok1 = false; let ok2 = false; let ok3 = false;
+    const nsx = toFiniteF64(ctx, getArg(argc, argv, 0), &ok0);
+    const nsy = toFiniteF64(ctx, getArg(argc, argv, 1), &ok1);
+    const nsw = toFiniteF64(ctx, getArg(argc, argv, 2), &ok2);
+    const nsh = toFiniteF64(ctx, getArg(argc, argv, 3), &ok3);
+    if (!ok0 || !ok1 || !ok2 || !ok3) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The provided double value is non-finite.");
+    }
+    let sx: i32 = @intFromFloat(@trunc(nsx));
+    let sy: i32 = @intFromFloat(@trunc(nsy));
+    let sw: i32 = @intFromFloat(@trunc(nsw));
+    let sh: i32 = @intFromFloat(@trunc(nsh));
+    if (sw == 0 || sh == 0) {
+        return webidlThrowDOMException(ctx, "Index or size is negative or greater than the allowed amount", "IndexSizeError");
+    }
+    if (sw < 0) { sx += sw; sw = -sw; }
+    if (sh < 0) { sy += sh; sh = -sh; }
+
+    const uw: u32 = @intCast(sw);
+    const uh: u32 = @intCast(sh);
+    const data_val = newUint8ClampedArray(ctx, @as(usize, uw) * @as(usize, uh) * 4);
+    if (jsIsException(data_val)) return data_val;
+    defer JS_FreeValue(ctx, data_val);
+
+    let out_offset: usize = 0; let out_len: usize = 0; let out_bpe: usize = 0;
+    const out_ab = JS_GetTypedArrayBuffer(ctx, data_val, &out_offset, &out_len, &out_bpe);
+    if (!jsIsException(out_ab)) {
+        let full_len: usize = 0;
+        if (out_ptr := JS_GetArrayBuffer(ctx, &full_len, out_ab)) {
+            let out_pix = unsafe { out_ptr[out_offset .. out_offset + out_len] };
+            if (src_pix := ensureCtxBitmap(ctx, c)) {
+                const bw: i32 = @intCast(c.bitmap_width);
+                const bh: i32 = @intCast(c.bitmap_height);
+                let y: i32 = 0;
+                while (y < sh) : (y += 1) {
+                    const src_y = sy + y;
+                    if (src_y < 0 || src_y >= bh) continue;
+                    let x: i32 = 0;
+                    while (x < sw) : (x += 1) {
+                        const src_x = sx + x;
+                        if (src_x < 0 || src_x >= bw) continue;
+                        const s_idx: usize = (@as(usize, @intCast(src_y)) * @as(usize, @intCast(bw)) + @as(usize, @intCast(src_x))) * 4;
+                        const d_idx: usize = (@as(usize, @intCast(y)) * @as(usize, @intCast(sw)) + @as(usize, @intCast(x))) * 4;
+                        out_pix[d_idx] = src_pix[s_idx];
+                        out_pix[d_idx + 1] = src_pix[s_idx + 1];
+                        out_pix[d_idx + 2] = src_pix[s_idx + 2];
+                        out_pix[d_idx + 3] = src_pix[s_idx + 3];
+                    }
+                }
+            }
+        }
+        JS_FreeValue(ctx, out_ab);
+    }
+    return createImageDataObject(ctx, uw, uh, data_val, "srgb");
+}
+
+@c fn qjs_ctx2d_put_image_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 3) return webidlThrowTypeError(ctx, "Failed to execute 'putImageData' on 'CanvasRenderingContext2D': 3 arguments required.");
+    const img_arg = getArg(argc, argv, 0);
+    let img_w: i32 = 0;
+    let img_h: i32 = 0;
+    let in_data_val = jsUndefined();
+    if (img_ptr := JS_GetOpaque(img_arg, g_image_data_class_id)) {
+        const img = unsafe { @as(*ImageDataNative, @ptrCast(img_ptr)) };
+        img_w = @intCast(img.width);
+        img_h = @intCast(img.height);
+        in_data_val = JS_DupValue(ctx, img.data_val);
+    } else {
+        return webidlThrowTypeError(ctx, "Failed to execute 'putImageData' on 'CanvasRenderingContext2D': parameter 1 is not of type 'ImageData'.");
+    }
+    defer JS_FreeValue(ctx, in_data_val);
+
+    let dx_i: i32 = 0;
+    let dy_i: i32 = 0;
+    * = JS_ToInt32(ctx, &dx_i, getArg(argc, argv, 1));
+    * = JS_ToInt32(ctx, &dy_i, getArg(argc, argv, 2));
+
+    let in_off: usize = 0; let in_len: usize = 0; let in_bpe: usize = 0;
+    const in_ab = JS_GetTypedArrayBuffer(ctx, in_data_val, &in_off, &in_len, &in_bpe);
+    if (jsIsException(in_ab)) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, in_ab);
+    let in_full_len: usize = 0;
+    const in_ptr_opt = JS_GetArrayBuffer(ctx, &in_full_len, in_ab);
+    if (in_ptr_opt == null) return jsUndefined();
+    const in_pix = unsafe { in_ptr_opt.?[in_off .. in_off + in_len] };
+
+    let dst_pix = ensureCtxBitmap(ctx, c) orelse return jsUndefined();
+    const bw: i32 = @intCast(c.bitmap_width);
+    const bh: i32 = @intCast(c.bitmap_height);
+    let y: i32 = 0;
+    while (y < img_h) : (y += 1) {
+        const dst_y = dy_i + y;
+        if (dst_y < 0 || dst_y >= bh) continue;
+        let x: i32 = 0;
+        while (x < img_w) : (x += 1) {
+            const dst_x = dx_i + x;
+            if (dst_x < 0 || dst_x >= bw) continue;
+            const s_idx: usize = (@as(usize, @intCast(y)) * @as(usize, @intCast(img_w)) + @as(usize, @intCast(x))) * 4;
+            const d_idx: usize = (@as(usize, @intCast(dst_y)) * @as(usize, @intCast(bw)) + @as(usize, @intCast(dst_x))) * 4;
+            if (s_idx + 3 < in_pix.len) {
+                dst_pix[d_idx] = in_pix[s_idx];
+                dst_pix[d_idx + 1] = in_pix[s_idx + 1];
+                dst_pix[d_idx + 2] = in_pix[s_idx + 2];
+                dst_pix[d_idx + 3] = in_pix[s_idx + 3];
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+// --- Line Dash ---
+
+@c fn qjs_ctx2d_set_line_dash(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    c.state.line_dash.items.len = 0;
+    if (argc < 1) return jsUndefined();
+    const segs = getArg(argc, argv, 0);
+    if (!JS_IsArray(segs)) return jsUndefined();
+    const len_v = unsafe { JS_GetPropertyStr(ctx, segs, "length") };
+    defer JS_FreeValue(ctx, len_v);
+    let len_i: i32 = 0;
+    * = JS_ToInt32(ctx, &len_i, len_v);
+    if (len_i <= 0) return jsUndefined();
+    const alloc = std.heap.c_allocator;
+    let i: u32 = 0;
+    const count: u32 = @intCast(len_i);
+    while (i < count) : (i += 1) {
+        const v = JS_GetPropertyUint32(ctx, segs, i);
+        const f = toNumberF64(ctx, v, 0.0);
+        JS_FreeValue(ctx, v);
+        if (!std.math.isFinite(f) || f < 0.0) {
+            c.state.line_dash.items.len = 0;
+            return jsUndefined();
+        }
+        c.state.line_dash.append(alloc, f) catch {};
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_line_dash(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    const arr = JS_NewArray(ctx);
+    let i: u32 = 0;
+    for (v of c.state.line_dash.items) {
+        * = JS_SetPropertyUint32(ctx, arr, i, jsFloat(v));
+        i += 1;
+    }
+    return arr;
+}
+
+// --- Recording Helpers ---
+
+@c fn qjs_ctx2d_get_recording_ops(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return JS_DupValue(ctx, c.ops_val);
+}
+
+@c fn qjs_ctx2d_clear_recording_ops(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    JS_FreeValue(ctx, c.ops_val);
+    c.ops_val = JS_NewArray(ctx);
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_ops_count(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    const len_v = unsafe { JS_GetPropertyStr(ctx, c.ops_val, "length") };
+    defer JS_FreeValue(ctx, len_v);
+    let len_i: i32 = 0;
+    * = JS_ToInt32(ctx, &len_i, len_v);
+    return jsInt(len_i);
+}
+
+// --- Getters & Setters ---
+
+@c fn qjs_ctx2d_get_canvas(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return JS_DupValue(ctx, c.canvas_val);
+}
+
+@c fn qjs_ctx2d_get_fill_style(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return JS_DupValue(ctx, c.state.fill_style_val);
+}
+
+@c fn qjs_ctx2d_set_fill_style(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 1) return jsUndefined();
+    const v = getArg(argc, argv, 0);
+    if (v.tag == JS_TAG_STRING) {
+        if (col := parseJsCssColor(ctx, v)) {
+            if (formatted := formatCssRgba(col.r, col.g, col.b, col.a)) {
+                JS_FreeValue(ctx, c.state.fill_style_val);
+                c.state.fill_style_val = jsNewString(ctx, formatted);
+                freeOwnedSlice(formatted);
+            }
+        }
+    } else if (JS_GetOpaque(v, g_canvas_gradient_class_id) != null || JS_GetOpaque(v, g_canvas_pattern_class_id) != null) {
+        JS_FreeValue(ctx, c.state.fill_style_val);
+        c.state.fill_style_val = JS_DupValue(ctx, v);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_stroke_style(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return JS_DupValue(ctx, c.state.stroke_style_val);
+}
+
+@c fn qjs_ctx2d_set_stroke_style(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc < 1) return jsUndefined();
+    const v = getArg(argc, argv, 0);
+    if (v.tag == JS_TAG_STRING) {
+        if (col := parseJsCssColor(ctx, v)) {
+            if (formatted := formatCssRgba(col.r, col.g, col.b, col.a)) {
+                JS_FreeValue(ctx, c.state.stroke_style_val);
+                c.state.stroke_style_val = jsNewString(ctx, formatted);
+                freeOwnedSlice(formatted);
+            }
+        }
+    } else if (JS_GetOpaque(v, g_canvas_gradient_class_id) != null || JS_GetOpaque(v, g_canvas_pattern_class_id) != null) {
+        JS_FreeValue(ctx, c.state.stroke_style_val);
+        c.state.stroke_style_val = JS_DupValue(ctx, v);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_line_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsFloat(c.state.line_width);
+}
+@c fn qjs_ctx2d_set_line_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        let ok = false;
+        const v = toFiniteF64(ctx, getArg(argc, argv, 0), &ok);
+        if (ok && v > 0.0) c.state.line_width = v;
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_line_cap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsNewString(ctx, c.state.line_cap);
+}
+@c fn qjs_ctx2d_set_line_cap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        if (s := jsValToOwnedString(ctx, getArg(argc, argv, 0))) {
+            if (std.mem.eql(u8, s, "butt") || std.mem.eql(u8, s, "round") || std.mem.eql(u8, s, "square")) {
+                freeOwnedSlice(c.state.line_cap);
+                c.state.line_cap = s;
+            } else {
+                freeOwnedSlice(s);
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_line_join(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsNewString(ctx, c.state.line_join);
+}
+@c fn qjs_ctx2d_set_line_join(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        if (s := jsValToOwnedString(ctx, getArg(argc, argv, 0))) {
+            if (std.mem.eql(u8, s, "round") || std.mem.eql(u8, s, "bevel") || std.mem.eql(u8, s, "miter")) {
+                freeOwnedSlice(c.state.line_join);
+                c.state.line_join = s;
+            } else {
+                freeOwnedSlice(s);
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_miter_limit(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsFloat(c.state.miter_limit);
+}
+@c fn qjs_ctx2d_set_miter_limit(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        let ok = false;
+        const v = toFiniteF64(ctx, getArg(argc, argv, 0), &ok);
+        if (ok && v > 0.0) c.state.miter_limit = v;
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_line_dash_offset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsFloat(c.state.line_dash_offset);
+}
+@c fn qjs_ctx2d_set_line_dash_offset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        let ok = false;
+        const v = toFiniteF64(ctx, getArg(argc, argv, 0), &ok);
+        if (ok) c.state.line_dash_offset = v;
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_global_alpha(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsFloat(c.state.global_alpha);
+}
+@c fn qjs_ctx2d_set_global_alpha(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        let ok = false;
+        const v = toFiniteF64(ctx, getArg(argc, argv, 0), &ok);
+        if (ok && v >= 0.0 && v <= 1.0) c.state.global_alpha = v;
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_global_comp_op(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsNewString(ctx, c.state.global_composite_op);
+}
+@c fn qjs_ctx2d_set_global_comp_op(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        if (s := jsValToOwnedString(ctx, getArg(argc, argv, 0))) {
+            freeOwnedSlice(c.state.global_composite_op);
+            c.state.global_composite_op = s;
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_shadow_color(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsNewString(ctx, c.state.shadow_color);
+}
+@c fn qjs_ctx2d_set_shadow_color(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        if (s := jsValToOwnedString(ctx, getArg(argc, argv, 0))) {
+            freeOwnedSlice(c.state.shadow_color);
+            c.state.shadow_color = s;
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_shadow_blur(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsFloat(c.state.shadow_blur);
+}
+@c fn qjs_ctx2d_set_shadow_blur(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        let ok = false;
+        const v = toFiniteF64(ctx, getArg(argc, argv, 0), &ok);
+        if (ok && v >= 0.0) c.state.shadow_blur = v;
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_shadow_offset_x(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsFloat(c.state.shadow_offset_x);
+}
+@c fn qjs_ctx2d_set_shadow_offset_x(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        let ok = false;
+        const v = toFiniteF64(ctx, getArg(argc, argv, 0), &ok);
+        if (ok) c.state.shadow_offset_x = v;
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_shadow_offset_y(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsFloat(c.state.shadow_offset_y);
+}
+@c fn qjs_ctx2d_set_shadow_offset_y(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        let ok = false;
+        const v = toFiniteF64(ctx, getArg(argc, argv, 0), &ok);
+        if (ok) c.state.shadow_offset_y = v;
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_font(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsNewString(ctx, c.state.font);
+}
+@c fn qjs_ctx2d_set_font(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        if (s := jsValToOwnedString(ctx, getArg(argc, argv, 0))) {
+            freeOwnedSlice(c.state.font);
+            c.state.font = s;
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_text_align(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsNewString(ctx, c.state.text_align);
+}
+@c fn qjs_ctx2d_set_text_align(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        if (s := jsValToOwnedString(ctx, getArg(argc, argv, 0))) {
+            if (std.mem.eql(u8, s, "start") || std.mem.eql(u8, s, "end") ||
+                std.mem.eql(u8, s, "left") || std.mem.eql(u8, s, "right") || std.mem.eql(u8, s, "center")) {
+                freeOwnedSlice(c.state.text_align);
+                c.state.text_align = s;
+            } else {
+                freeOwnedSlice(s);
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_text_baseline(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsNewString(ctx, c.state.text_baseline);
+}
+@c fn qjs_ctx2d_set_text_baseline(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        if (s := jsValToOwnedString(ctx, getArg(argc, argv, 0))) {
+            if (std.mem.eql(u8, s, "top") || std.mem.eql(u8, s, "hanging") ||
+                std.mem.eql(u8, s, "middle") || std.mem.eql(u8, s, "alphabetic") ||
+                std.mem.eql(u8, s, "ideographic") || std.mem.eql(u8, s, "bottom")) {
+                freeOwnedSlice(c.state.text_baseline);
+                c.state.text_baseline = s;
+            } else {
+                freeOwnedSlice(s);
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_direction(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsNewString(ctx, c.state.direction);
+}
+@c fn qjs_ctx2d_set_direction(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        if (s := jsValToOwnedString(ctx, getArg(argc, argv, 0))) {
+            if (std.mem.eql(u8, s, "ltr") || std.mem.eql(u8, s, "rtl") || std.mem.eql(u8, s, "inherit")) {
+                freeOwnedSlice(c.state.direction);
+                c.state.direction = s;
+            } else {
+                freeOwnedSlice(s);
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_filter(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsNewString(ctx, c.state.filter);
+}
+@c fn qjs_ctx2d_set_filter(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) {
+        if (s := jsValToOwnedString(ctx, getArg(argc, argv, 0))) {
+            freeOwnedSlice(c.state.filter);
+            c.state.filter = s;
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ctx2d_get_image_smoothing(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    return jsBool(c.state.image_smoothing_enabled);
+}
+@c fn qjs_ctx2d_set_image_smoothing(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let c = getCtx2DNative(ctx, this_val) orelse return jsException();
+    if (argc >= 1) c.state.image_smoothing_enabled = jsToBool(ctx, getArg(argc, argv, 0));
+    return jsUndefined();
+}
+
+// ---------------------------------------------------------------------------
+// Registration Entry Point
+// ---------------------------------------------------------------------------
+
+pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    // 1. Allocate class IDs
+    if (g_image_data_class_id == 0) * = JS_NewClassID(rt, &g_image_data_class_id);
+    if (g_text_metrics_class_id == 0) * = JS_NewClassID(rt, &g_text_metrics_class_id);
+    if (g_canvas_gradient_class_id == 0) * = JS_NewClassID(rt, &g_canvas_gradient_class_id);
+    if (g_canvas_pattern_class_id == 0) * = JS_NewClassID(rt, &g_canvas_pattern_class_id);
+    if (g_path2d_class_id == 0) * = JS_NewClassID(rt, &g_path2d_class_id);
+    if (g_ctx2d_class_id == 0) * = JS_NewClassID(rt, &g_ctx2d_class_id);
+
+    // 2. Register QuickJS classes
+    let id_def = JSClassDef{ class_name: "ImageData", finalizer: qjs_image_data_finalizer, gc_mark: qjs_image_data_gc_mark, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_image_data_class_id, &id_def);
+    webidlRegisterDescriptor(g_image_data_class_id, 0, "ImageData");
+
+    let tm_def = JSClassDef{ class_name: "TextMetrics", finalizer: qjs_text_metrics_finalizer, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_text_metrics_class_id, &tm_def);
+    webidlRegisterDescriptor(g_text_metrics_class_id, 0, "TextMetrics");
+
+    let cg_def = JSClassDef{ class_name: "CanvasGradient", finalizer: qjs_canvas_gradient_finalizer, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_canvas_gradient_class_id, &cg_def);
+    webidlRegisterDescriptor(g_canvas_gradient_class_id, 0, "CanvasGradient");
+
+    let cp_def = JSClassDef{ class_name: "CanvasPattern", finalizer: qjs_canvas_pattern_finalizer, gc_mark: qjs_canvas_pattern_gc_mark, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_canvas_pattern_class_id, &cp_def);
+    webidlRegisterDescriptor(g_canvas_pattern_class_id, 0, "CanvasPattern");
+
+    let p2d_def = JSClassDef{ class_name: "Path2D", finalizer: qjs_path2d_finalizer, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_path2d_class_id, &p2d_def);
+    webidlRegisterDescriptor(g_path2d_class_id, 0, "Path2D");
+
+    let ctx_def = JSClassDef{ class_name: "CanvasRenderingContext2D", finalizer: qjs_ctx2d_finalizer, gc_mark: qjs_ctx2d_gc_mark, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_ctx2d_class_id, &ctx_def);
+    webidlRegisterDescriptor(g_ctx2d_class_id, 0, "CanvasRenderingContext2D");
+
+    // 3. ImageData prototype & constructor
+    const id_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, id_proto, "width", qjs_image_data_get_width, null);
+    webidlDefineGetterSetter(ctx, id_proto, "height", qjs_image_data_get_height, null);
+    webidlDefineGetterSetter(ctx, id_proto, "data", qjs_image_data_get_data, null);
+    webidlDefineGetterSetter(ctx, id_proto, "colorSpace", qjs_image_data_get_color_space, null);
+    webidlDefineGetterSetter(ctx, id_proto, "pixelFormat", qjs_image_data_get_pixel_format, null);
+    webidlDefineToStringTag(ctx, id_proto, "ImageData");
+    JS_SetClassProto(ctx, g_image_data_class_id, JS_DupValue(ctx, id_proto));
+    const id_ctor = unsafe { JS_NewCFunction2(ctx, qjs_image_data_ctor, "ImageData", 2, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, id_ctor, id_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "ImageData", id_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, id_proto);
+
+    // 4. TextMetrics prototype & constructor
+    const tm_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, tm_proto, "width", qjs_tm_get_width, null);
+    webidlDefineGetterSetter(ctx, tm_proto, "actualBoundingBoxLeft", qjs_tm_get_abbl, null);
+    webidlDefineGetterSetter(ctx, tm_proto, "actualBoundingBoxRight", qjs_tm_get_abbr, null);
+    webidlDefineGetterSetter(ctx, tm_proto, "fontBoundingBoxAscent", qjs_tm_get_fbba, null);
+    webidlDefineGetterSetter(ctx, tm_proto, "fontBoundingBoxDescent", qjs_tm_get_fbbd, null);
+    webidlDefineGetterSetter(ctx, tm_proto, "actualBoundingBoxAscent", qjs_tm_get_abba, null);
+    webidlDefineGetterSetter(ctx, tm_proto, "actualBoundingBoxDescent", qjs_tm_get_abbd, null);
+    webidlDefineGetterSetter(ctx, tm_proto, "emHeightAscent", qjs_tm_get_emha, null);
+    webidlDefineGetterSetter(ctx, tm_proto, "emHeightDescent", qjs_tm_get_emhd, null);
+    webidlDefineGetterSetter(ctx, tm_proto, "hangingBaseline", qjs_tm_get_hb, null);
+    webidlDefineGetterSetter(ctx, tm_proto, "alphabeticBaseline", qjs_tm_get_ab, null);
+    webidlDefineGetterSetter(ctx, tm_proto, "ideographicBaseline", qjs_tm_get_ib, null);
+    webidlDefineToStringTag(ctx, tm_proto, "TextMetrics");
+    JS_SetClassProto(ctx, g_text_metrics_class_id, JS_DupValue(ctx, tm_proto));
+    const tm_ctor = unsafe { JS_NewCFunction2(ctx, qjs_text_metrics_ctor, "TextMetrics", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, tm_ctor, tm_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "TextMetrics", tm_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, tm_proto);
+
+    // 5. CanvasGradient prototype & constructor
+    const cg_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, cg_proto, "addColorStop", qjs_canvas_gradient_add_color_stop, 2);
+    webidlDefineToStringTag(ctx, cg_proto, "CanvasGradient");
+    JS_SetClassProto(ctx, g_canvas_gradient_class_id, JS_DupValue(ctx, cg_proto));
+    const cg_ctor = unsafe { JS_NewCFunction2(ctx, qjs_canvas_gradient_ctor, "CanvasGradient", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, cg_ctor, cg_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CanvasGradient", cg_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, cg_proto);
+
+    // 6. CanvasPattern prototype & constructor
+    const cp_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, cp_proto, "setTransform", qjs_canvas_pattern_set_transform, 0);
+    webidlDefineToStringTag(ctx, cp_proto, "CanvasPattern");
+    JS_SetClassProto(ctx, g_canvas_pattern_class_id, JS_DupValue(ctx, cp_proto));
+    const cp_ctor = unsafe { JS_NewCFunction2(ctx, qjs_canvas_pattern_ctor, "CanvasPattern", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, cp_ctor, cp_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CanvasPattern", cp_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, cp_proto);
+
+    // 7. Path2D prototype & constructor
+    const p2d_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, p2d_proto, "addPath", qjs_path2d_add_path, 1);
+    webidlDefineMethod(ctx, p2d_proto, "closePath", qjs_path2d_close_path, 0);
+    webidlDefineMethod(ctx, p2d_proto, "moveTo", qjs_path2d_move_to, 2);
+    webidlDefineMethod(ctx, p2d_proto, "lineTo", qjs_path2d_line_to, 2);
+    webidlDefineMethod(ctx, p2d_proto, "quadraticCurveTo", qjs_path2d_quad_to, 4);
+    webidlDefineMethod(ctx, p2d_proto, "bezierCurveTo", qjs_path2d_bezier_to, 6);
+    webidlDefineMethod(ctx, p2d_proto, "arcTo", qjs_path2d_arc_to, 5);
+    webidlDefineMethod(ctx, p2d_proto, "rect", qjs_path2d_rect, 4);
+    webidlDefineMethod(ctx, p2d_proto, "roundRect", qjs_path2d_round_rect, 4);
+    webidlDefineMethod(ctx, p2d_proto, "arc", qjs_path2d_arc, 5);
+    webidlDefineMethod(ctx, p2d_proto, "ellipse", qjs_path2d_ellipse, 7);
+    webidlDefineToStringTag(ctx, p2d_proto, "Path2D");
+    JS_SetClassProto(ctx, g_path2d_class_id, JS_DupValue(ctx, p2d_proto));
+    const p2d_ctor = unsafe { JS_NewCFunction2(ctx, qjs_path2d_ctor, "Path2D", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, p2d_ctor, p2d_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Path2D", p2d_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, p2d_proto);
+
+    // 8. CanvasRenderingContext2D prototype & constructor
+    const ctx_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, ctx_proto, "canvas", qjs_ctx2d_get_canvas, null);
+    webidlDefineGetterSetter(ctx, ctx_proto, "fillStyle", qjs_ctx2d_get_fill_style, qjs_ctx2d_set_fill_style);
+    webidlDefineGetterSetter(ctx, ctx_proto, "strokeStyle", qjs_ctx2d_get_stroke_style, qjs_ctx2d_set_stroke_style);
+    webidlDefineGetterSetter(ctx, ctx_proto, "lineWidth", qjs_ctx2d_get_line_width, qjs_ctx2d_set_line_width);
+    webidlDefineGetterSetter(ctx, ctx_proto, "lineCap", qjs_ctx2d_get_line_cap, qjs_ctx2d_set_line_cap);
+    webidlDefineGetterSetter(ctx, ctx_proto, "lineJoin", qjs_ctx2d_get_line_join, qjs_ctx2d_set_line_join);
+    webidlDefineGetterSetter(ctx, ctx_proto, "miterLimit", qjs_ctx2d_get_miter_limit, qjs_ctx2d_set_miter_limit);
+    webidlDefineGetterSetter(ctx, ctx_proto, "lineDashOffset", qjs_ctx2d_get_line_dash_offset, qjs_ctx2d_set_line_dash_offset);
+    webidlDefineGetterSetter(ctx, ctx_proto, "globalAlpha", qjs_ctx2d_get_global_alpha, qjs_ctx2d_set_global_alpha);
+    webidlDefineGetterSetter(ctx, ctx_proto, "globalCompositeOperation", qjs_ctx2d_get_global_comp_op, qjs_ctx2d_set_global_comp_op);
+    webidlDefineGetterSetter(ctx, ctx_proto, "shadowColor", qjs_ctx2d_get_shadow_color, qjs_ctx2d_set_shadow_color);
+    webidlDefineGetterSetter(ctx, ctx_proto, "shadowBlur", qjs_ctx2d_get_shadow_blur, qjs_ctx2d_set_shadow_blur);
+    webidlDefineGetterSetter(ctx, ctx_proto, "shadowOffsetX", qjs_ctx2d_get_shadow_offset_x, qjs_ctx2d_set_shadow_offset_x);
+    webidlDefineGetterSetter(ctx, ctx_proto, "shadowOffsetY", qjs_ctx2d_get_shadow_offset_y, qjs_ctx2d_set_shadow_offset_y);
+    webidlDefineGetterSetter(ctx, ctx_proto, "font", qjs_ctx2d_get_font, qjs_ctx2d_set_font);
+    webidlDefineGetterSetter(ctx, ctx_proto, "textAlign", qjs_ctx2d_get_text_align, qjs_ctx2d_set_text_align);
+    webidlDefineGetterSetter(ctx, ctx_proto, "textBaseline", qjs_ctx2d_get_text_baseline, qjs_ctx2d_set_text_baseline);
+    webidlDefineGetterSetter(ctx, ctx_proto, "direction", qjs_ctx2d_get_direction, qjs_ctx2d_set_direction);
+    webidlDefineGetterSetter(ctx, ctx_proto, "filter", qjs_ctx2d_get_filter, qjs_ctx2d_set_filter);
+    webidlDefineGetterSetter(ctx, ctx_proto, "imageSmoothingEnabled", qjs_ctx2d_get_image_smoothing, qjs_ctx2d_set_image_smoothing);
+
+    webidlDefineMethod(ctx, ctx_proto, "save", qjs_ctx2d_save, 0);
+    webidlDefineMethod(ctx, ctx_proto, "restore", qjs_ctx2d_restore, 0);
+    webidlDefineMethod(ctx, ctx_proto, "scale", qjs_ctx2d_scale, 2);
+    webidlDefineMethod(ctx, ctx_proto, "rotate", qjs_ctx2d_rotate, 1);
+    webidlDefineMethod(ctx, ctx_proto, "translate", qjs_ctx2d_translate, 2);
+    webidlDefineMethod(ctx, ctx_proto, "transform", qjs_ctx2d_transform, 6);
+    webidlDefineMethod(ctx, ctx_proto, "setTransform", qjs_ctx2d_set_transform, 6);
+    webidlDefineMethod(ctx, ctx_proto, "resetTransform", qjs_ctx2d_reset_transform, 0);
+    webidlDefineMethod(ctx, ctx_proto, "getTransform", qjs_ctx2d_get_transform, 0);
+    webidlDefineMethod(ctx, ctx_proto, "beginPath", qjs_ctx2d_begin_path, 0);
+    webidlDefineMethod(ctx, ctx_proto, "closePath", qjs_ctx2d_close_path, 0);
+    webidlDefineMethod(ctx, ctx_proto, "moveTo", qjs_ctx2d_move_to, 2);
+    webidlDefineMethod(ctx, ctx_proto, "lineTo", qjs_ctx2d_line_to, 2);
+    webidlDefineMethod(ctx, ctx_proto, "quadraticCurveTo", qjs_ctx2d_quad_to, 4);
+    webidlDefineMethod(ctx, ctx_proto, "bezierCurveTo", qjs_ctx2d_bezier_to, 6);
+    webidlDefineMethod(ctx, ctx_proto, "arcTo", qjs_ctx2d_arc_to, 5);
+    webidlDefineMethod(ctx, ctx_proto, "rect", qjs_ctx2d_rect, 4);
+    webidlDefineMethod(ctx, ctx_proto, "roundRect", qjs_ctx2d_round_rect, 4);
+    webidlDefineMethod(ctx, ctx_proto, "arc", qjs_ctx2d_arc, 5);
+    webidlDefineMethod(ctx, ctx_proto, "ellipse", qjs_ctx2d_ellipse, 7);
+    webidlDefineMethod(ctx, ctx_proto, "fill", qjs_ctx2d_fill, 0);
+    webidlDefineMethod(ctx, ctx_proto, "stroke", qjs_ctx2d_stroke, 0);
+    webidlDefineMethod(ctx, ctx_proto, "clip", qjs_ctx2d_clip, 0);
+    webidlDefineMethod(ctx, ctx_proto, "isPointInPath", qjs_ctx2d_is_point_in_path, 2);
+    webidlDefineMethod(ctx, ctx_proto, "isPointInStroke", qjs_ctx2d_is_point_in_stroke, 2);
+    webidlDefineMethod(ctx, ctx_proto, "fillRect", qjs_ctx2d_fill_rect, 4);
+    webidlDefineMethod(ctx, ctx_proto, "strokeRect", qjs_ctx2d_stroke_rect, 4);
+    webidlDefineMethod(ctx, ctx_proto, "clearRect", qjs_ctx2d_clear_rect, 4);
+    webidlDefineMethod(ctx, ctx_proto, "fillText", qjs_ctx2d_fill_text, 3);
+    webidlDefineMethod(ctx, ctx_proto, "strokeText", qjs_ctx2d_stroke_text, 3);
+    webidlDefineMethod(ctx, ctx_proto, "measureText", qjs_ctx2d_measure_text, 1);
+    webidlDefineMethod(ctx, ctx_proto, "drawImage", qjs_ctx2d_draw_image, 3);
+    webidlDefineMethod(ctx, ctx_proto, "createImageData", qjs_ctx2d_create_image_data, 2);
+    webidlDefineMethod(ctx, ctx_proto, "getImageData", qjs_ctx2d_get_image_data, 4);
+    webidlDefineMethod(ctx, ctx_proto, "putImageData", qjs_ctx2d_put_image_data, 3);
+    webidlDefineMethod(ctx, ctx_proto, "createLinearGradient", qjs_ctx2d_create_linear_gradient, 4);
+    webidlDefineMethod(ctx, ctx_proto, "createRadialGradient", qjs_ctx2d_create_radial_gradient, 6);
+    webidlDefineMethod(ctx, ctx_proto, "createConicGradient", qjs_ctx2d_create_conic_gradient, 3);
+    webidlDefineMethod(ctx, ctx_proto, "createPattern", qjs_ctx2d_create_pattern, 2);
+    webidlDefineMethod(ctx, ctx_proto, "setLineDash", qjs_ctx2d_set_line_dash, 1);
+    webidlDefineMethod(ctx, ctx_proto, "getLineDash", qjs_ctx2d_get_line_dash, 0);
+    webidlDefineMethod(ctx, ctx_proto, "__getRecordingOps", qjs_ctx2d_get_recording_ops, 0);
+    webidlDefineMethod(ctx, ctx_proto, "__clearRecordingOps", qjs_ctx2d_clear_recording_ops, 0);
+    webidlDefineMethod(ctx, ctx_proto, "__opsCount", qjs_ctx2d_ops_count, 0);
+    webidlDefineToStringTag(ctx, ctx_proto, "CanvasRenderingContext2D");
+    JS_SetClassProto(ctx, g_ctx2d_class_id, JS_DupValue(ctx, ctx_proto));
+    const ctx_ctor = unsafe { JS_NewCFunction2(ctx, qjs_ctx2d_ctor, "CanvasRenderingContext2D", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, ctx_ctor, ctx_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CanvasRenderingContext2D", ctx_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, ctx_proto);
+
+    webidlDefineMethod(ctx, global_obj, "__capsurf_createCanvasRenderingContext2D", qjs_create_ctx2d_factory, 1);
 }

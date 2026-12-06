@@ -4,7 +4,7 @@
 
 import { mountNativeWebApis } from "./native_webapis.cp";
 import { registerNativeDomException } from "./impl/core_events_impl.cp";
-import { registerCanvas2dHelpers } from "./impl/canvas2d_impl.cp";
+import { registerCanvas2dHelpers, registerCanvas2DClasses } from "./impl/canvas2d_impl.cp";
 import { registerCssomHelpers } from "./impl/cssom_impl.cp";
 import { registerCssStyleDeclHelpers } from "./impl/css_style_decl_impl.cp";
 import { register_html_reflect_all, register_htmlfontelement_idl, register_htmldetailselement_idl } from "./gen/html_reflect_idl.cp";
@@ -5588,6 +5588,7 @@ pub fn mountDom(
 
     registerNativeDomException(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCanvas2dHelpers(raw_ctx, global_obj);
+    registerCanvas2DClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomHelpers(raw_ctx, global_obj);
     registerCssStyleDeclHelpers(raw_ctx, global_obj);
     register_html_reflect_all(raw_ctx, ctx.runtime.raw_rt, global_obj);
