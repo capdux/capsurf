@@ -89120,6 +89120,9 @@
       ["ML-KEM-768", { name: "ML-KEM-768", hash: false, asymmetric: true, allowed: ["encapsulateKey", "encapsulateBits", "decapsulateKey", "decapsulateBits"], pub: ["encapsulateKey", "encapsulateBits"], priv: ["decapsulateKey", "decapsulateBits"] }],
       ["ML-KEM-1024", { name: "ML-KEM-1024", hash: false, asymmetric: true, allowed: ["encapsulateKey", "encapsulateBits", "decapsulateKey", "decapsulateBits"], pub: ["encapsulateKey", "encapsulateBits"], priv: ["decapsulateKey", "decapsulateBits"] }],
       ["SLH-DSA", { name: "SLH-DSA", hash: false, asymmetric: true, allowed: ["sign", "verify"], pub: ["verify"], priv: ["sign"] }],
+      ["ARGON2D", { name: "Argon2d", hash: false, asymmetric: false, allowed: ["deriveKey", "deriveBits"] }],
+      ["ARGON2I", { name: "Argon2i", hash: false, asymmetric: false, allowed: ["deriveKey", "deriveBits"] }],
+      ["ARGON2ID", { name: "Argon2id", hash: false, asymmetric: false, allowed: ["deriveKey", "deriveBits"] }],
     ]);
 
     const CRYPTO_GEN_PASSTHROUGH = new Set([]);
@@ -89366,6 +89369,15 @@
       return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     }
 
+    function b64UrlDecode(str) {
+      let s = String(str).replace(/-/g, "+").replace(/_/g, "/");
+      while (s.length % 4 !== 0) s += "=";
+      const bin = atob(s);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out.buffer;
+    }
+
     SubtleCrypto.prototype.importKey = markNative(async function (format, keyData, algorithm, extractable, keyUsages) {
       const rawName = getAlgName(algorithm);
       const upperName = rawName.toUpperCase();
@@ -89374,20 +89386,21 @@
         throw new DOMException("Unrecognized or unsupported importKey algorithm '" + rawName + "'.", "NotSupportedError");
       }
       const usages = toKeyUsages(keyUsages);
-      for (let ui = 0; ui < usages.length; ui++) {
-        if (entry.allowed.indexOf(usages[ui]) === -1) {
-          throw new DOMException("Cannot create a key using the specified key usages.", "SyntaxError");
-        }
-      }
       let keyType = "secret";
-      if (format === "spki" || format === "raw-public") keyType = "public";
+      if (format === "spki" || format === "raw-public" || (format === "raw" && entry.asymmetric)) keyType = "public";
       else if (format === "pkcs8" || format === "raw-private" || format === "raw-seed") keyType = "private";
       else if (format === "jwk") {
         if (!keyData || typeof keyData !== "object") throw new TypeError("Invalid JWK");
         if (keyData.ext === false && extractable) throw new DOMException("JWK is not extractable", "DataError");
-        if (keyData.d !== undefined) keyType = "private";
+        if (keyData.d !== undefined || keyData.priv !== undefined) keyType = "private";
         else if (keyData.k !== undefined) keyType = "secret";
         else keyType = "public";
+      }
+      const allowedSet = entry.asymmetric ? (keyType === "public" ? entry.pub : entry.priv) : entry.allowed;
+      for (let ui = 0; ui < usages.length; ui++) {
+        if (allowedSet.indexOf(usages[ui]) === -1) {
+          throw new DOMException("Cannot create a key using the specified key usages.", "SyntaxError");
+        }
       }
       if ((keyType === "secret" || keyType === "private") && usages.length === 0) {
         throw new DOMException("Usages cannot be empty when creating a key.", "SyntaxError");
@@ -89399,11 +89412,23 @@
         const hn = typeof algorithm.hash === "object" ? String(algorithm.hash.name || "") : String(algorithm.hash);
         norm.hash = { name: hn.toUpperCase() };
       }
-      const key = new CryptoKey(keyType, Boolean(extractable), norm, usages);
       let rawBytes = null;
       if (keyData instanceof ArrayBuffer) rawBytes = keyData.slice(0);
       else if (ArrayBuffer.isView(keyData)) rawBytes = new Uint8Array(keyData.buffer, keyData.byteOffset, keyData.byteLength).slice().buffer;
+      else if (format === "jwk") {
+        const kStr = keyData.k || keyData.x || keyData.pub || keyData.d || keyData.priv;
+        if (typeof kStr === "string") {
+          try { rawBytes = b64UrlDecode(kStr); } catch (e) {}
+        }
+      }
+      if (rawBytes && norm.length === undefined && (upperName.indexOf("AES-") === 0 || upperName === "HMAC" || upperName.indexOf("KMAC") === 0)) {
+        if (upperName !== "AES-OCB" || format === "raw-secret" || format === "raw" || format === "jwk") {
+          if (upperName !== "CHACHA20-POLY1305") norm.length = rawBytes.byteLength * 8;
+        }
+      }
+      const key = new CryptoKey(keyType, Boolean(extractable), norm, usages);
       if (rawBytes) Object.defineProperty(key, "_raw", { value: rawBytes, enumerable: false, configurable: true });
+      if (format === "jwk") Object.defineProperty(key, "_jwk", { value: Object.assign({}, keyData), enumerable: false, configurable: true });
       return key;
     }, "importKey");
 
@@ -89417,6 +89442,11 @@
       const rawBuf = key._raw instanceof ArrayBuffer ? key._raw : new ArrayBuffer(32);
       const u8 = new Uint8Array(rawBuf);
       if (format === "jwk") {
+        if (key._jwk && typeof key._jwk === "object") {
+          const outJwk = Object.assign({}, key._jwk, { ext: true, key_ops: Array.from(key.usages) });
+          if (outJwk.alg === "EdDSA") outJwk.alg = key.algorithm.name;
+          return outJwk;
+        }
         const algName = String(key.algorithm && key.algorithm.name || "").toUpperCase();
         const jwk = { ext: true, key_ops: Array.from(key.usages) };
         if (algName === "ECDSA" || algName === "ECDH") {

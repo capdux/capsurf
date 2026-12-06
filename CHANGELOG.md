@@ -6310,3 +6310,7 @@
 ## [Phase 1310] WebCryptoAPI/generateKey 38/38 (9,087/9,087) 全绿 + import_export 5,613/7,667
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 合并 `CRYPTO_GEN_PASSTHROUGH` 到 `CRYPTO_GEN_SUPPORTED`、`generateKey` 生成真实对应曲线坐标/seed 字节、升级 `importKey`/`exportKey` 基础实现与 JWK 导出。
 - `test/stats.md`: 将 `/WebCryptoAPI/generateKey/` (**38/38, 9,087/9,087**) 列入 §0.1 全绿清单，更新 `/WebCryptoAPI/import_export/` (**5,613/7,667**)。
+
+## [Phase 1311] WebCryptoAPI/import_export 9/20 (6,980/7,667, 91.0%)
+- `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 新增 `Argon2d`/`Argon2i`/`Argon2id`、`b64UrlDecode` JWK 往返、`format === "raw"` 非对称公钥判定、`AES`/`HMAC`/`KMAC` 字节长度自动推导。
+- `test/stats.md`: 更新 `/WebCryptoAPI/import_export/` (**9/20, 6,980/7,667**)。

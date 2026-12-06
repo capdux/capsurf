@@ -9869,3 +9869,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1310]** **`WebCryptoAPI/generateKey/` 38/38 (9,087/9,087) 100% 全绿 + `import_export/` 5,613/7,667 (+5,535 子测)**：
   - `src/js/shim/window.js` + `src/js/runtime{,_source.cp}`：将 `ED448`/`X448`/`ML-DSA`/`ML-KEM`/`AES-OCB`/`CHACHA20-POLY1305`/`KMAC`/`SLH-DSA` 全部纳入 `CRYPTO_GEN_SUPPORTED` 校验；`generateKey` 生成正确长度（P-256=32B, P-384=48B, P-521=66B, Ed448=57B, X448=56B）密钥材料；升级 `importKey`/`exportKey` 替换原 stub。
   - 验证（`CAPSURF_RUNTIME_JS=src/js/runtime.js`）：`WebCryptoAPI/generateKey/` **38/38 (9,087/9,087 PASS)**，`WebCryptoAPI/import_export/` **5,613/7,667**。
+
+- **[2026-12-06 Phase 1311]** **`WebCryptoAPI/import_export/` 0/20 -> 9/20 (6,980/7,667, 91.0%)**：
+  - `src/js/shim/window.js` + `src/js/runtime{,_source.cp}`：加入 `Argon2d`/`Argon2i`/`Argon2id`、`b64UrlDecode` JWK 往返、`raw` 非对称公钥判定与对称密钥 `length` 推导。
+  - 验证（`CAPSURF_RUNTIME_JS=src/js/runtime.js`）：`WebCryptoAPI/import_export/` **9/20 (6,980/7,667)**（+9 文件 / +1,367 子测）。
