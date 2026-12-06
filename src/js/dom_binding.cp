@@ -65,6 +65,7 @@ import { registerElementStyleDirHelpers } from "./impl/element_style_dir_impl.cp
 import { registerCssomColorHelpers } from "./impl/cssom_color_impl.cp";
 import { registerElementScrollGeomHelpers } from "./impl/element_scroll_geom_impl.cp";
 import { registerCssomCascadeHelpers } from "./impl/cssom_cascade_impl.cp";
+import { registerTimersAndRaf } from "./impl/timers_raf_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5698,6 +5699,7 @@ pub fn mountDom(
     registerEditingModelContext(raw_ctx, global_obj);
     registerLocksAndWsClasses(raw_ctx, global_obj);
     registerGeoAudioClasses(raw_ctx, global_obj);
+    registerTimersAndRaf(raw_ctx, global_obj);
     registerEncodingClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCryptoClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCollectionClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

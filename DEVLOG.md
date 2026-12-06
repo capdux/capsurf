@@ -4271,3 +4271,5 @@
   - `element_scroll_geom_impl.cp` 上线并删减 `element.js` 549 行，`runtime.js` 降至 `1,757,538` B（累计瘦身 2,526,478 B）。
 - **Phase 1349A — CSS 级联与 `var()` 变量解析引擎下沉 CP 底座**:
   - `cssom_cascade_impl.cp` 上线并删减 `cssom.js` 309 行，`runtime.js` 降至 `1,741,177` B（累计瘦身 2,542,839 B）。
+- **Phase 1349B — 定时器/微任务/RAF 调度器下沉 CP 底座**:
+  - `timers_raf_impl.cp` 上线并删减 `window.js` 530 行，`runtime.js` 降至 `1,722,678` B（累计瘦身 2,561,338 B）。

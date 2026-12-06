@@ -6543,3 +6543,6 @@
 - **Phase 1349A (`cssom_cascade_impl.cp` CSS Cascade & `var()` Engine Native CP Sink)**:
   - `src/js/impl/cssom_cascade_impl.cp` (新增/接入): 原生实现 `resolveCssVars`、`resolveWithCascadeIfNeeded`、`calcMatchingSpecificity` 与 `collectDocCascadeData`。
   - `src/js/dom_binding.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `cssom.js` 309 行；`runtime.js` 降至 `1,741,177` B（-16,361 B）。
+- **Phase 1349B (`timers_raf_impl.cp` Timers/Microtask/RAF Scheduler Native CP Sink)**:
+  - `src/js/impl/timers_raf_impl.cp` (新增/接入): 原生实现 `setTimeout`/`clearTimeout`/`setInterval`/`clearInterval`/`queueMicrotask`/`requestAnimationFrame`/`cancelAnimationFrame` 与 `pumpRaf`/`pumpTimers` 调度器。
+  - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 530 行；`runtime.js` 降至 `1,722,678` B（-18,499 B）。
