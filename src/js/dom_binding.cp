@@ -12,6 +12,7 @@ import { registerEncodingClasses } from "./impl/encoding_impl.cp";
 import { registerCryptoClasses } from "./impl/crypto_impl.cp";
 import { registerCollectionClasses } from "./impl/collections_impl.cp";
 import { registerURLClasses } from "./impl/url_impl.cp";
+import { registerStandaloneEventSubclasses } from "./impl/events_sub_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -41,6 +42,7 @@ import {
     defineMethod,
     defineGetterSetter,
     JS_NewClassID,
+    JS_GetRuntime,
     JS_NewClass,
     JS_NewObjectClass,
     JS_SetClassProto,
@@ -5148,6 +5150,19 @@ fn handleJsConsole(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, level: [
     return jsUndefined();
 }
 
+let g_dom_raw_rt_ptr: *!? = null;
+
+@c fn js_capsurf_register_event_subclasses(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    if (ptr := g_dom_raw_rt_ptr) {
+        const rt = unsafe { @as(*JSRuntime, @ptrCast(ptr)) };
+        const g = JS_GetGlobalObject(ctx);
+        registerStandaloneEventSubclasses(ctx, rt, g);
+        JS_FreeValue(ctx, g);
+    }
+    return jsUndefined();
+}
+
 @c fn js_capsurf_native_pump_timers(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const ptr = JS_GetContextOpaque(ctx);
@@ -5187,6 +5202,7 @@ pub fn mountDom(
 ): (*JsDomContext)! {
     const raw_ctx = ctx.raw_ctx;
     const raw_rt = ctx.runtime.raw_rt;
+    g_dom_raw_rt_ptr = unsafe { @ptrCast(raw_rt) };
 
     if (g_element_class_id == 0) {
         * = JS_NewClassID(raw_rt, &g_element_class_id);
@@ -5438,6 +5454,7 @@ pub fn mountDom(
     registerCollectionClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerURLClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_doc", js_capsurf_parse_html_doc, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_register_event_subclasses", js_capsurf_register_event_subclasses, 0);
 
     const saved_limit = ctx.runtime.state.reduction_limit;
     ctx.runtime.state.reduction_limit = 0;

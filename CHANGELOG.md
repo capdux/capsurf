@@ -6392,3 +6392,6 @@
   - `src/js/impl/collections_impl.cp` (新增): 原生 `DOMTokenList`（含 exotic 数组索引与枚举、`supports`/`replace`/`toggle` 等）。
   - `src/js/impl/url_impl.cp` (新增): 原生 `URL`、`URLSearchParams` 及迭代器（含 Punycode/IDNA、IPv4/IPv6 归一化、10 个 setter 与双向同步）。
   - `src/js/dom_binding.cp`, `src/js/shim/collections.js`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `registerCollectionClasses` 与 `registerURLClasses`，删除 `collections.js` L4-198 与 `window.js` `DOMException` 冗余 + `URL`/`URLSearchParams`；`runtime.js` 降至 `4,062,915` B（-46,994 B）。
+- **Phase 1325B (19 Standalone `Event` Subclasses Native CP Sink)**:
+  - `src/js/impl/events_sub_impl.cp` (新增): 原生实现 `ErrorEvent`/`MessageEvent`/`StorageEvent`/`TransitionEvent`/`AnimationEvent` 等 19 个类（含 `gc_mark` 与 `Event` 基类继承）。
+  - `src/js/dom_binding.cp`, `src/js/shim/events/event.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 暴露 `__capsurf_register_event_subclasses` 并删除 `event.js` 669 行；`runtime.js` 降至 `4,035,481` B（-27,434 B）。

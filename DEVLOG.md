@@ -4175,3 +4175,5 @@
   - 在 `cssom_impl.cp` 中以栈上 `[16]f64` 矩阵完成 2D/3D Transform 累乘与科学计数法/有效数字格式化，并放开 `CssColor.parseColorToCssomString` 全量 CSS Color 4 通道。
 - **Phase 1325A — `DOMTokenList` (Exotic) 与 `URL`/`URLSearchParams` 全面下沉 CP 底座**:
   - 首次在 `qjs_engine.cp` 启用 `JSClassExoticMethods` 原生拦截数字索引与属性枚举，消除 `DOMTokenList` 的 JS `Proxy` 包装；同时将 1,090 行 `URL`/`URLSearchParams` 及 Punycode/IPv4/IPv6 解析逻辑整体迁入 `url_impl.cp`，单波削减 JS shim 47 KB。
+- **Phase 1325B — 19 个独立 `Event` 子类下沉 CP 底座**:
+  - 通过在 `event.js` 定义 `Event` 后即时触发 `__capsurf_register_event_subclasses`，使原生 `ErrorEvent`/`MessageEvent` 等类直接继承 `Event.prototype` 并与 `dispatch.js` 无缝兼容。
