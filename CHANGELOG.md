@@ -6609,3 +6609,6 @@
 - **Phase 1360A (`window_page_ops_impl.cp` `collections.js` Native CP Sink)**:
   - `src/js/impl/window_page_ops_impl.cp` (修改): 新增 `getSelectOptionsCollection`/`getElementChildren`/`getElementChildrenCollection`。
   - `src/js/shim/collections.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 精简 `collections.js` 为 8 行桥接；`runtime.js` 降至 `1,152,367` B（-1,421 B）。
+- **Phase 1360B (`window_page_ops_impl.cp` `validation.js`/`selector.js` Native CP Sink)**:
+  - `src/js/impl/window_page_ops_impl.cp` (修改): 新增 XML 名称校验与 `DocumentFragment.prototype.getElementById`。
+  - `src/js/shim/util/validation.js`, `src/js/shim/selector.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 精简为薄桥接；`runtime.js` 降至 `1,151,134` B（-1,233 B）。

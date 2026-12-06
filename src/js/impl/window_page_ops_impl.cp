@@ -37,6 +37,7 @@ import {
     JS_FreeValue,
     JS_DupValue,
     JS_GetException,
+    JS_Throw,
     JS_IsArray,
     JS_IsFunction,
     JS_PROP_CONFIGURABLE,
@@ -652,6 +653,10 @@ pub fn registerWindowPageOps(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, global, "__capsurf_getSelectOptionsCollection", qjs_po_get_select_options_coll, 1);
     webidlDefineMethod(ctx, global, "__capsurf_getElementChildren", qjs_po_get_element_children, 1);
     webidlDefineMethod(ctx, global, "__capsurf_getElementChildrenCollection", qjs_po_get_element_children_coll, 1);
+    webidlDefineMethod(ctx, global, "__capsurf_isXmlName", qjs_po_is_xml_name, 1);
+    webidlDefineMethod(ctx, global, "__capsurf_validateName", qjs_po_validate_name, 1);
+    webidlDefineMethod(ctx, global, "__capsurf_validateAttributeName", qjs_po_validate_attr_name, 1);
+    webidlDefineMethod(ctx, global, "__capsurf_install_docfrag_selectors", qjs_po_install_docfrag_selectors, 0);
 }
 
 // ============================================================================
@@ -1766,4 +1771,207 @@ fn poGetOrCreateWm(ctx: *JSContext, g: JSValue, prop: [*:0]const u8): JSValue {
         JS_FreeValue(ctx, set_fn);
     }
     return coll;
+}
+
+// ============================================================================
+// XML Name Validation & DocumentFragment Selectors (util/validation.js + selector.js)
+// ============================================================================
+
+fn poIsXmlNameStartCp(cp: u21): bool {
+    return (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || cp == '_' || cp == ':' ||
+        (cp >= 0xC0 && cp <= 0xD6) || (cp >= 0xD8 && cp <= 0xF6) || (cp >= 0xF8 && cp <= 0x2FF) ||
+        (cp >= 0x370 && cp <= 0x37D) || (cp >= 0x37F && cp <= 0x1FFF) ||
+        cp == 0x200C || cp == 0x200D || (cp >= 0x2070 && cp <= 0x218F) ||
+        (cp >= 0x2C00 && cp <= 0x2FEF) || (cp >= 0x3001 && cp <= 0xD7FF) ||
+        (cp >= 0xF900 && cp <= 0xFDCF) || (cp >= 0xFDF0 && cp <= 0xFFFD);
+}
+
+fn poIsXmlNameCharCp(cp: u21): bool {
+    return poIsXmlNameStartCp(cp) || (cp >= '0' && cp <= '9') || cp == '.' || cp == '-' || cp == 0xB7;
+}
+
+fn poCheckXmlName(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let view = std.unicode.Utf8View.init(s) catch return false;
+    let it = view.iterator();
+    const first = it.nextCodepoint() orelse return false;
+    if (!poIsXmlNameStartCp(first)) return false;
+    while (cp := it.nextCodepoint()) {
+        if (!poIsXmlNameCharCp(cp)) return false;
+    }
+    return true;
+}
+
+@c fn qjs_po_is_xml_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1 || unsafe { argv[0].tag != JS_TAG_STRING }) return jsBool(false);
+    const alloc = std.heap.c_allocator;
+    const s = poToSlice(ctx, alloc, unsafe { argv[0] });
+    defer alloc.free(s);
+    return jsBool(poCheckXmlName(s));
+}
+
+fn poThrowErrorMsg(ctx: *JSContext, msg: []const u8): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const err_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Error") };
+    defer JS_FreeValue(ctx, err_ctor);
+    let args: [1]JSValue = [jsNewString(ctx, msg)];
+    const err_obj = unsafe { JS_CallConstructor(ctx, err_ctor, 1, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, args[0]);
+    return unsafe { JS_Throw(ctx, err_obj) };
+}
+
+@c fn qjs_po_validate_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const alloc = std.heap.c_allocator;
+    const s = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
+    defer alloc.free(s);
+    if (argc < 1 || unsafe { argv[0].tag != JS_TAG_STRING } || !poCheckXmlName(s)) {
+        const msg = std.fmt.allocPrint(alloc, "InvalidCharacterError: '{s}' is not a valid XML name.", .{s}) catch "InvalidCharacterError";
+        defer if (msg.len > 21) alloc.free(msg);
+        return poThrowErrorMsg(ctx, msg);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_po_validate_attr_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1 || unsafe { argv[0].tag != JS_TAG_STRING }) {
+        return poThrowErrorMsg(ctx, "InvalidCharacterError: Empty attribute name.");
+    }
+    const alloc = std.heap.c_allocator;
+    const s = poToSlice(ctx, alloc, unsafe { argv[0] });
+    defer alloc.free(s);
+    if (s.len == 0) return poThrowErrorMsg(ctx, "InvalidCharacterError: Empty attribute name.");
+    if (!poCheckXmlName(s)) {
+        const msg = std.fmt.allocPrint(alloc, "InvalidCharacterError: '{s}' is not a valid attribute name.", .{s}) catch "InvalidCharacterError";
+        defer if (msg.len > 21) alloc.free(msg);
+        return poThrowErrorMsg(ctx, msg);
+    }
+    return jsUndefined();
+}
+
+fn poFindByIdInSubtree(ctx: *JSContext, node: JSValue, target_id: []const u8): JSValue {
+    if (!poIsObj(node)) return jsNull();
+    let c = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
+    const alloc = std.heap.c_allocator;
+    while (poIsObj(c)) {
+        const nt_v = unsafe { JS_GetPropertyStr(ctx, c, "nodeType") };
+        let nt: i32 = 0;
+        * = JS_ToInt32(ctx, &nt, nt_v);
+        JS_FreeValue(ctx, nt_v);
+        if (nt == 1) {
+            let id_v = unsafe { JS_GetPropertyStr(ctx, c, "id") };
+            let is_match = false;
+            if (id_v.tag == JS_TAG_STRING) {
+                const ids = poToSlice(ctx, alloc, id_v);
+                is_match = std.mem.eql(u8, ids, target_id);
+                alloc.free(ids);
+            }
+            JS_FreeValue(ctx, id_v);
+            if (!is_match) {
+                const ga = unsafe { JS_GetPropertyStr(ctx, c, "getAttribute") };
+                if (JS_IsFunction(ctx, ga)) {
+                    let gargs: [1]JSValue = [jsNewString(ctx, "id")];
+                    const av = unsafe { JS_Call(ctx, ga, c, 1, @ptrCast(&gargs[0])) };
+                    JS_FreeValue(ctx, gargs[0]);
+                    if (!jsIsException(av) && av.tag == JS_TAG_STRING) {
+                        const avs = poToSlice(ctx, alloc, av);
+                        is_match = std.mem.eql(u8, avs, target_id);
+                        alloc.free(avs);
+                    } else if (jsIsException(av)) poClearExc(ctx);
+                    JS_FreeValue(ctx, av);
+                }
+                JS_FreeValue(ctx, ga);
+            }
+            if (is_match) return c;
+        }
+        const sub = poFindByIdInSubtree(ctx, c, target_id);
+        if (poIsObj(sub)) {
+            JS_FreeValue(ctx, c);
+            return sub;
+        }
+        JS_FreeValue(ctx, sub);
+        const nxt = unsafe { JS_GetPropertyStr(ctx, c, "nextSibling") };
+        JS_FreeValue(ctx, c);
+        c = nxt;
+    }
+    JS_FreeValue(ctx, c);
+    return jsNull();
+}
+
+@c fn qjs_po_df_get_element_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const alloc = std.heap.c_allocator;
+    const tid = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
+    defer alloc.free(tid);
+    if (tid.len == 0) return jsNull();
+    const found = poFindByIdInSubtree(ctx, this_val, tid);
+    if (!poIsObj(found)) return found;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const up_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_upgradeElement") };
+    defer JS_FreeValue(ctx, up_fn);
+    if (JS_IsFunction(ctx, up_fn)) {
+        let uargs: [1]JSValue = [found];
+        const ur = unsafe { JS_Call(ctx, up_fn, g, 1, @ptrCast(&uargs[0])) };
+        if (!jsIsException(ur)) { JS_FreeValue(ctx, found); return ur; }
+        poClearExc(ctx);
+    }
+    return found;
+}
+
+@c fn qjs_po_df_query_selector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const sel_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_matchesElementSelector") };
+    const fis = unsafe { JS_GetPropertyStr(ctx, g, "findInSubtree") };
+    * = fis;
+    // Delegate via __capsurf_querySelector on DocumentFragment if available, else fallback JS walk
+    const qsa_native = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_querySelector") };
+    * = sel_fn;
+    if (JS_IsFunction(ctx, qsa_native) && argc >= 1) {
+        let args: [1]JSValue = [unsafe { argv[0] }];
+        const r = unsafe { JS_Call(ctx, qsa_native, this_val, 1, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, qsa_native);
+        JS_FreeValue(ctx, sel_fn);
+        JS_FreeValue(ctx, fis);
+        if (!jsIsException(r)) return r;
+        poClearExc(ctx);
+        return jsNull();
+    }
+    JS_FreeValue(ctx, qsa_native);
+    JS_FreeValue(ctx, sel_fn);
+    JS_FreeValue(ctx, fis);
+    return jsNull();
+}
+
+@c fn qjs_po_df_query_selector_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const qsa_native = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_querySelectorAll") };
+    if (JS_IsFunction(ctx, qsa_native) && argc >= 1) {
+        let args: [1]JSValue = [unsafe { argv[0] }];
+        const r = unsafe { JS_Call(ctx, qsa_native, this_val, 1, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, qsa_native);
+        if (!jsIsException(r)) return r;
+        poClearExc(ctx);
+    } else {
+        JS_FreeValue(ctx, qsa_native);
+    }
+    return JS_NewArray(ctx);
+}
+
+@c fn qjs_po_install_docfrag_selectors(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const df_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DocumentFragment") };
+    defer JS_FreeValue(ctx, df_ctor);
+    const df_proto = unsafe { JS_GetPropertyStr(ctx, df_ctor, "prototype") };
+    defer JS_FreeValue(ctx, df_proto);
+    if (poIsObj(df_proto)) {
+        webidlDefineMethod(ctx, df_proto, "getElementById", qjs_po_df_get_element_by_id, 1);
+    }
+    return jsUndefined();
 }

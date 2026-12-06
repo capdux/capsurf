@@ -215,35 +215,11 @@
   // =============================================================
   // Module: util/validation.js
   // =============================================================
-  // src/js/shim/util/validation.js
-  // Aligned with vendor/kitesurf/packages/dom-shim/src/util/validation.ts
+  // src/js/shim/util/validation.js — thin bridge to CP native window_page_ops_impl.cp
 
-  const NAME_START_CHAR = /^[a-zA-Z_:\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]/;
-  const NAME_CHAR = /^[a-zA-Z0-9._:\u00B7\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD-]/;
-
-  function isXmlName(name) {
-    if (typeof name !== "string" || name.length === 0) return false;
-    if (!NAME_START_CHAR.test(name[0])) return false;
-    for (let i = 1; i < name.length; i++) {
-      if (!NAME_CHAR.test(name[i])) return false;
-    }
-    return true;
-  }
-
-  function validateName(name) {
-    if (!isXmlName(name)) {
-      throw new Error("InvalidCharacterError: '" + name + "' is not a valid XML name.");
-    }
-  }
-
-  function validateAttributeName(name) {
-    if (typeof name !== "string" || name.length === 0) {
-      throw new Error("InvalidCharacterError: Empty attribute name.");
-    }
-    if (!isXmlName(name)) {
-      throw new Error("InvalidCharacterError: '" + name + "' is not a valid attribute name.");
-    }
-  }
+  function isXmlName(name) { return globalThis.__capsurf_isXmlName(name); }
+  function validateName(name) { return globalThis.__capsurf_validateName(name); }
+  function validateAttributeName(name) { return globalThis.__capsurf_validateAttributeName(name); }
 
   // =============================================================
   // Module: events/event.js
@@ -3589,17 +3565,9 @@
   // =============================================================
   // Module: selector.js
   // =============================================================
-  // src/js/shim/selector.js (selector parser & matcher sunk to src/js/impl/selector_impl.cp)
+  // src/js/shim/selector.js (selector parser & matcher sunk to src/js/impl/selector_impl.cp & window_page_ops_impl.cp)
+  if (typeof globalThis.__capsurf_install_docfrag_selectors === "function") globalThis.__capsurf_install_docfrag_selectors();
   if (typeof DocumentFragment !== "undefined" && DocumentFragment.prototype) {
-    DocumentFragment.prototype.getElementById = function (id) {
-      const targetId = String(id);
-      if (!targetId) return null;
-      const found = findInSubtree(this, function (el) {
-        return el.id === targetId || (typeof el.getAttribute === "function" && el.getAttribute("id") === targetId);
-      }, true);
-      return found ? (typeof upgradeElement === "function" ? upgradeElement(found) : found) : null;
-    };
-    markNative(DocumentFragment.prototype.getElementById, "getElementById");
     DocumentFragment.prototype.querySelector = wrapQuerySelector(function (sel) {
       const self = this;
       const found = findInSubtree(this, function (el) { return matchesElementSelector(el, sel, self); }, true);
