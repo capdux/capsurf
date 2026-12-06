@@ -4442,7 +4442,26 @@ fn heBumpDomMutationEpoch(ctx: *JSContext, global: JSValue) {
 // HTMLElement Core Registration Entry Point
 // ============================================================================
 
+@c fn qjs_register_html_element_core(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    registerHtmlElementCore(ctx, g);
+    return jsUndefined();
+}
+
 pub fn registerHtmlElementCore(ctx: *JSContext, global: JSValue) {
+    // 0. Expose deferred re-entry hook so boot bridges can install HTMLElement.prototype
+    //    methods/getters (click, focus, blur, dataset, etc.) after HTMLElement is created.
+    const existing_reg = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_register_html_element_core") };
+    const reg_is_fn = JS_IsFunction(ctx, existing_reg);
+    JS_FreeValue(ctx, existing_reg);
+    if (!reg_is_fn) {
+        webidlDefineMethod(ctx, global, "__capsurf_register_html_element_core", qjs_register_html_element_core, 0);
+    }
+
     // 1. __capsurf_notifyFileChooser (if not already defined)
     const existing_nfc = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_notifyFileChooser") };
     const nfc_is_fn = JS_IsFunction(ctx, existing_nfc);

@@ -3623,7 +3623,32 @@ fn gcsCreateEmptyScrollProxy(ctx: *JSContext, global_obj: JSValue): JSValue {
         }
     }
 
-    let live_doc = JS_GetPropertyStr(ctx, element, "ownerDocument");
+    let live_doc = jsUndefined();
+    const grn_fn = JS_GetPropertyStr(ctx, element, "getRootNode");
+    if (JS_IsFunction(ctx, grn_fn)) {
+        let empty_grn: [1]JSValue = [jsUndefined()];
+        const rn = JS_Call(ctx, grn_fn, element, 0, unsafe { @ptrCast(&empty_grn[0]) });
+        if (jsIsException(rn)) {
+            gcsClearEx(ctx);
+        } else if (gcsIsObj(rn)) {
+            const rnt_v = JS_GetPropertyStr(ctx, rn, "nodeType");
+            let rnt: i32 = 0;
+            * = JS_ToInt32(ctx, &rnt, rnt_v);
+            JS_FreeValue(ctx, rnt_v);
+            if (rnt == 9) {
+                live_doc = rn;
+            } else {
+                JS_FreeValue(ctx, rn);
+            }
+        } else {
+            JS_FreeValue(ctx, rn);
+        }
+    }
+    JS_FreeValue(ctx, grn_fn);
+    if (gcsIsNullOrUndef(live_doc)) {
+        JS_FreeValue(ctx, live_doc);
+        live_doc = JS_GetPropertyStr(ctx, element, "ownerDocument");
+    }
     if (gcsIsNullOrUndef(live_doc)) {
         JS_FreeValue(ctx, live_doc);
         live_doc = JS_GetPropertyStr(ctx, global_obj, "document");

@@ -2556,6 +2556,7 @@ pub fn registerFragmentAndShadowClasses(ctx: *JSContext, global: JSValue) {
     JS_FreeValue(ctx, move_before_fn);
 
     webidlDefineToStringTag(ctx, df_proto, "DocumentFragment");
+    webidlDefineGetterSetter(ctx, df_proto, "nodeType", qjs_sr_get_node_type, null);
     webidlDefineGetterSetter(ctx, df_proto, "tagName", qjs_df_get_tag_name, null);
     webidlDefineMethod(ctx, df_proto, "appendChild", qjs_df_append_child, 1);
     webidlDefineMethod(ctx, df_proto, "insertBefore", qjs_df_insert_before, 2);

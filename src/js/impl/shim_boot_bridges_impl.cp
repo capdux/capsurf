@@ -434,6 +434,7 @@ pub fn registerShimBootBridges(ctx: *JSContext, global: JSValue) {
     }
     JS_FreeValue(ctx, el_ctor);
 
+    sbCallGlobalFn0(ctx, global, "__capsurf_register_html_element_core");
     sbCallGlobalFn0(ctx, global, "__capsurf_register_html_innertext_slot");
     sbCallGlobalFn0(ctx, global, "__capsurf_register_html_image_iframe");
     sbCallGlobalFn0(ctx, global, "__capsurf_register_html_media_track");

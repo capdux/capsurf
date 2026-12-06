@@ -4245,6 +4245,15 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
     const has_num_nid = (nid_v.tag == JS_TAG_INT || nid_v.tag == JS_TAG_FLOAT64);
     JS_FreeValue(ctx, nid_v);
 
+    const disp_none_chk = extCallGlobal1(ctx, "__capsurf_isElementDisplayNone", this_val);
+    const is_disp_none = extIsTruthy(ctx, disp_none_chk);
+    JS_FreeValue(ctx, disp_none_chk);
+    if (is_disp_none) return extMakeDomRect(ctx, 0.0, 0.0, 0.0, 0.0);
+
+    if (svg_rect := extTrySvgShapeBoundingRect(ctx, this_val)) {
+        return svg_rect;
+    }
+
     const fast_chk = if (has_nid && JS_IsFunction(ctx, st.orig_get_bounding_client_rect))
         extCallGlobal1(ctx, "__capsurf_isElementInlineOrJsDisplayNone", this_val)
     else
@@ -4252,10 +4261,6 @@ fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
     const is_none = extIsTruthy(ctx, fast_chk);
     JS_FreeValue(ctx, fast_chk);
     if (is_none) return extMakeDomRect(ctx, 0.0, 0.0, 0.0, 0.0);
-
-    if (svg_rect := extTrySvgShapeBoundingRect(ctx, this_val)) {
-        return svg_rect;
-    }
 
     let raw_r = jsUndefined();
     if (has_nid && JS_IsFunction(ctx, st.orig_get_bounding_client_rect)) {

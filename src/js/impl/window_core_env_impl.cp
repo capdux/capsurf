@@ -2514,9 +2514,18 @@ fn installFetchEnv(ctx: *JSContext, global: JSValue) {
 
     wceCallGlobalIfFn(ctx, global, "__capsurf_register_fetch_core");
 
+    let native_fetch = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_native_fetch") };
+    if (!JS_IsFunction(ctx, native_fetch)) {
+        JS_FreeValue(ctx, native_fetch);
+        native_fetch = JS_DupValue(ctx, fetch_fn);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, global, "__capsurf_native_fetch", JS_DupValue(ctx, native_fetch));
+        }
+    }
+    defer JS_FreeValue(ctx, native_fetch);
+
     unsafe {
         * = JS_SetPropertyStr(ctx, global, "__capsurf_current_fetch_fn", JS_DupValue(ctx, fetch_fn));
-        * = JS_SetPropertyStr(ctx, global, "__capsurf_native_fetch", JS_DupValue(ctx, fetch_fn));
     }
 
     let targets: [3]JSValue = [jsUndefined(), jsUndefined(), jsUndefined()];
@@ -2525,7 +2534,7 @@ fn installFetchEnv(ctx: *JSContext, global: JSValue) {
     while (i < tc) : (i += 1) {
         wceInstallFetchAccessor(ctx, targets[i], fetch_fn);
         if (i > 0) {
-            unsafe { * = JS_SetPropertyStr(ctx, targets[i], "__capsurf_native_fetch", JS_DupValue(ctx, fetch_fn)); }
+            unsafe { * = JS_SetPropertyStr(ctx, targets[i], "__capsurf_native_fetch", JS_DupValue(ctx, native_fetch)); }
         }
         JS_FreeValue(ctx, targets[i]);
     }

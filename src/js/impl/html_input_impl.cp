@@ -2166,15 +2166,41 @@ fn maybeResanitizeEmailMultiple(ctx: *JSContext, el: JSValue, attr_name_val: JSV
     }
 }
 
+fn callElementProtoAttrMethod(ctx: *JSContext, this_val: JSValue, is_set: bool, a0: JSValue, a1: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const el_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Element") };
+    defer JS_FreeValue(ctx, el_ctor);
+    if (isObjectOrFunction(el_ctor)) {
+        const el_proto = unsafe { JS_GetPropertyStr(ctx, el_ctor, "prototype") };
+        defer JS_FreeValue(ctx, el_proto);
+        if (isObjectOrFunction(el_proto)) {
+            const m = unsafe { JS_GetPropertyStr(ctx, el_proto, if (is_set) "setAttribute" else "removeAttribute") };
+            defer JS_FreeValue(ctx, m);
+            if (JS_IsFunction(ctx, m)) {
+                return if (is_set) jsCall2(ctx, m, this_val, a0, a1) else jsCall1(ctx, m, this_val, a0);
+            }
+        }
+    }
+    return jsUndefined();
+}
+
 @c fn qjs_input_set_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const name_v = argAt(argc, argv, 0);
     const val_v = argAt(argc, argv, 1);
+    let called = false;
     if (rs := getRealmState(ctx)) {
         if (JS_IsFunction(ctx, rs.orig_set_attr)) {
+            called = true;
             const res = jsCall2(ctx, rs.orig_set_attr, this_val, name_v, val_v);
             if (jsIsException(res)) return res;
             JS_FreeValue(ctx, res);
         }
+    }
+    if (!called) {
+        const res = callElementProtoAttrMethod(ctx, this_val, true, name_v, val_v);
+        if (jsIsException(res)) return res;
+        JS_FreeValue(ctx, res);
     }
     maybeResanitizeEmailMultiple(ctx, this_val, name_v);
     return jsUndefined();
@@ -2182,12 +2208,19 @@ fn maybeResanitizeEmailMultiple(ctx: *JSContext, el: JSValue, attr_name_val: JSV
 
 @c fn qjs_input_remove_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const name_v = argAt(argc, argv, 0);
+    let called = false;
     if (rs := getRealmState(ctx)) {
         if (JS_IsFunction(ctx, rs.orig_remove_attr)) {
+            called = true;
             const res = jsCall1(ctx, rs.orig_remove_attr, this_val, name_v);
             if (jsIsException(res)) return res;
             JS_FreeValue(ctx, res);
         }
+    }
+    if (!called) {
+        const res = callElementProtoAttrMethod(ctx, this_val, false, name_v, jsUndefined());
+        if (jsIsException(res)) return res;
+        JS_FreeValue(ctx, res);
     }
     maybeResanitizeEmailMultiple(ctx, this_val, name_v);
     return jsUndefined();

@@ -2891,6 +2891,20 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
     if (this_val.tag != JS_TAG_OBJECT) return jsNewString(ctx, "");
     const nt = getNodeType(ctx, this_val);
     if (nt == DOCUMENT_NODE || nt == DOCUMENT_TYPE_NODE) return jsNull();
+    if (nt == TEXT_NODE || nt == CDATA_SECTION_NODE || nt == COMMENT_NODE || nt == PROCESSING_INSTRUCTION_NODE) {
+        const d = JS_GetPropertyStr(ctx, this_val, "_data");
+        if (!jsIsUndefined(d)) return d;
+        JS_FreeValue(ctx, d);
+        let s = getNodeCoreState(ctx);
+        if (s != null && JS_IsFunction(ctx, s.?.native_el_get_text_content)) {
+            let dummy: [1]JSValue = [jsUndefined()];
+            const r = unsafe { JS_Call(ctx, s.?.native_el_get_text_content, this_val, 0, @ptrCast(&dummy[0])) };
+            if (!jsIsException(r)) return r;
+            clearPendingException(ctx);
+            JS_FreeValue(ctx, r);
+        }
+        return jsNewString(ctx, "");
+    }
 
     const kids = ensureChildren(ctx, this_val);
     defer JS_FreeValue(ctx, kids);
@@ -2917,6 +2931,23 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
     if (this_val.tag != JS_TAG_OBJECT || argc < 1) return jsUndefined();
     const nt = getNodeType(ctx, this_val);
     if (nt == DOCUMENT_NODE || nt == DOCUMENT_TYPE_NODE) return jsUndefined();
+    if (nt == TEXT_NODE || nt == CDATA_SECTION_NODE || nt == COMMENT_NODE || nt == PROCESSING_INSTRUCTION_NODE) {
+        const alloc = std.heap.c_allocator;
+        const val_str = jsStringOrEmpty(ctx, unsafe { argv[0] }, alloc);
+        defer alloc.free(val_str);
+        const val_js = jsNewString(ctx, val_str);
+        * = JS_SetPropertyStr(ctx, this_val, "_data", JS_DupValue(ctx, val_js));
+        let s = getNodeCoreState(ctx);
+        if (s != null && JS_IsFunction(ctx, s.?.native_el_set_text_content)) {
+            let args: [1]JSValue = [val_js];
+            const r = unsafe { JS_Call(ctx, s.?.native_el_set_text_content, this_val, 1, @ptrCast(&args[0])) };
+            if (jsIsException(r)) clearPendingException(ctx);
+            JS_FreeValue(ctx, r);
+        }
+        JS_FreeValue(ctx, val_js);
+        bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
+        return jsUndefined();
+    }
 
     const alloc = std.heap.c_allocator;
     const old_kids_arr = ensureChildren(ctx, this_val);
@@ -3032,6 +3063,19 @@ fn characterDataReplaceDataImpl(ctx: *JSContext, node: JSValue, offset: i32, cou
     }
     JS_FreeValue(ctx, rec);
     return jsUndefined();
+}
+
+@c fn qjs_nc_character_data_replace_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 4) return jsUndefined();
+    const node = unsafe { argv[0] };
+    if (node.tag != JS_TAG_OBJECT) return jsUndefined();
+    let offset: i32 = 0;
+    let count: i32 = 0;
+    * = JS_ToInt32(ctx, &offset, unsafe { argv[1] });
+    * = JS_ToInt32(ctx, &count, unsafe { argv[2] });
+    const data_val = unsafe { argv[3] };
+    return characterDataReplaceDataImpl(ctx, node, offset, count, data_val);
 }
 
 @c fn qjs_char_data_get_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3398,6 +3442,7 @@ pub fn registerNodeCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineMethod(ctx, global_obj, "__capsurf_computeDocumentBaseURI", qjs_compute_doc_base_uri, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_install_doc_node_methods", qjs_nc_install_doc_node_methods, 0);
     webidlDefineMethod(ctx, global_obj, "__capsurf_install_char_subclasses", qjs_nc_install_char_subclasses, 0);
+    webidlDefineMethod(ctx, global_obj, "characterDataReplaceData", qjs_nc_character_data_replace_data, 4);
     const node_ctor = JS_GetPropertyStr(ctx, global_obj, "Node");
     const node_proto = JS_GetPropertyStr(ctx, node_ctor, "prototype");
     if (node_proto.tag == JS_TAG_OBJECT) {

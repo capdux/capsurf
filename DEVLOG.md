@@ -4378,3 +4378,10 @@
   - **`DocumentType.nextSibling` 缺失导致树遍历在首节点截断**：`qjs_wld_doc_doctype_get` 未设置 `dt.nextSibling`，导致 `deCollectLiveElements` 与 `walkCollectFormControls` 在 `doc.firstChild` 后立即终止，同步修复 `document-collections` 与 `form-named-properties`（`elements`/`FormData`/离屏关联）。
   - **SVG 图形元素 `getBoundingClientRect`**：在 `element_ext_impl.cp` 新增 `extSvgLocalBBox` 与 `extTrySvgShapeBoundingRect`，基于祖先 `<svg>` 框与逐级 `transform="translate(...)"` 计算包围盒，通过 `svg-shape-client-rect` 全部断言。
 - **验证**：7 套 CP 单元测试全部 100% 通过；E2E `document-collections` **2/2**、`svg-shape-client-rect` **1/1**、`form-named-properties` **4/6**。
+
+## Phase 1375: 全局 `fetch`/XHR 递归栈溢出根治、`Worker` `SIGSEGV` 消除 & `cssom-insert-rule-cascade` 全绿
+- **核心排障**：
+  - **`installFetchEnv` 自我覆写递归**：`window_core_env_impl.cp` 在调用 `__capsurf_register_fetch_core` 后无条件覆写 `__capsurf_native_fetch` 为 `wceFetchFn` 自身，导致所有 `fetch()` 与 `XHR` 无限递归。保留原函数后彻底恢复。
+  - **`whpCurrentDocOrigin` 悬空切片崩溃**：`arena.deinit()` 在 `jsNewString(ctx, s)` 前提前释放导致 `new Worker()` 触发 `SIGSEGV`，改为 `defer arena.deinit()` 后首通。
+  - **`d.ownerDocument !== document` 样式域断点**：在 `window_css_rawmap_impl.cp` 与 `window_css_gcs_impl.cp` 中优先使用 `nodeType == 9` 的 `getRootNode()`，打通 `cssom-insert-rule-cascade`。
+- **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `cssom-insert-rule-cascade` **1/1**、`intersection-observer` **14/17**、`dedicated-worker` `"a blob worker"` **PASS**。

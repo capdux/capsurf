@@ -1504,9 +1504,9 @@ fn whpCurrentDocOrigin(ctx: *JSContext, global: JSValue): JSValue {
         const d_orig = unsafe { JS_GetPropertyStr(ctx, gt, "__capsurf_doc_origin") };
         if (jsToBool(ctx, d_orig)) {
             let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+            defer arena.deinit();
             const alloc = arena.allocator();
             const s = whpToStr(ctx, alloc, d_orig);
-            arena.deinit();
             if (s.len > 0) {
                 JS_FreeValue(ctx, d_orig);
                 return jsNewString(ctx, s);
@@ -1522,10 +1522,10 @@ fn whpCurrentDocOrigin(ctx: *JSContext, global: JSValue): JSValue {
         defer JS_FreeValue(ctx, l_orig);
         if (jsToBool(ctx, l_orig)) {
             let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+            defer arena.deinit();
             const alloc = arena.allocator();
             const s = whpToStr(ctx, alloc, l_orig);
             const ok = s.len > 0 && !std.mem.eql(u8, s, "null") && !std.mem.eql(u8, s, "about:");
-            arena.deinit();
             if (ok) return jsNewString(ctx, s);
         }
     }

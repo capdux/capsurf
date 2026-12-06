@@ -1029,12 +1029,17 @@ fn getStyleNodesForElementImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.
     defer JS_FreeValue(ctx, root_node);
 
     let style_scope = doc;
-    if (rwIsValidObj(root_node) && rwGetIntProp(ctx, root_node, "nodeType", 0) == 11) {
-        const host = rwGetPropStr(ctx, root_node, "host");
-        const has_host = JS_ToBool(ctx, host) > 0;
-        JS_FreeValue(ctx, host);
-        if (has_host) {
+    if (rwIsValidObj(root_node)) {
+        const rnt = rwGetIntProp(ctx, root_node, "nodeType", 0);
+        if (rnt == 9) {
             style_scope = root_node;
+        } else if (rnt == 11) {
+            const host = rwGetPropStr(ctx, root_node, "host");
+            const has_host = JS_ToBool(ctx, host) > 0;
+            JS_FreeValue(ctx, host);
+            if (has_host) {
+                style_scope = root_node;
+            }
         }
     }
 
@@ -2530,13 +2535,24 @@ fn collectElementOwnDeclarationsImpl(
     const root_for_adopted = rwGetRootNode(ctx, element);
     defer JS_FreeValue(ctx, root_for_adopted);
     let is_in_shadow_adopted = false;
-    if (rwIsValidObj(root_for_adopted) && rwGetIntProp(ctx, root_for_adopted, "nodeType", 0) == 11) {
-        const h = rwGetPropStr(ctx, root_for_adopted, "host");
-        is_in_shadow_adopted = JS_ToBool(ctx, h) > 0;
-        JS_FreeValue(ctx, h);
+    let root_is_doc_adopted = false;
+    if (rwIsValidObj(root_for_adopted)) {
+        const rnt_ad = rwGetIntProp(ctx, root_for_adopted, "nodeType", 0);
+        if (rnt_ad == 11) {
+            const h = rwGetPropStr(ctx, root_for_adopted, "host");
+            is_in_shadow_adopted = JS_ToBool(ctx, h) > 0;
+            JS_FreeValue(ctx, h);
+        } else if (rnt_ad == 9) {
+            root_is_doc_adopted = true;
+        }
     }
 
-    const adopted = if (is_in_shadow_adopted) rwGetPropStr(ctx, root_for_adopted, "adoptedStyleSheets") else rwGetPropStr(ctx, doc_fallback, "adoptedStyleSheets");
+    let adopted: JSValue = jsUndefined();
+    if (is_in_shadow_adopted || root_is_doc_adopted) {
+        adopted = rwGetPropStr(ctx, root_for_adopted, "adoptedStyleSheets");
+    } else {
+        adopted = rwGetPropStr(ctx, doc_fallback, "adoptedStyleSheets");
+    }
     defer JS_FreeValue(ctx, adopted);
     if (rwIsValidObj(adopted)) {
         const alen = rwGetArrayLen(ctx, adopted);

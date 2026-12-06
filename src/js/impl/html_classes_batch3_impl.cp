@@ -2973,7 +2973,11 @@ fn getInertTemplateDocJS(ctx: *JSContext, doc: JSValue): JSValue {
         inert = JS_NewObject(ctx);
         unsafe { * = JS_SetPropertyStr(ctx, inert, "nodeType", jsInt(9)); }
     }
-    unsafe { * = JS_SetPropertyStr(ctx, doc, "_inertTemplateDoc", JS_DupValue(ctx, inert)); }
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, inert, "_isTemplateDoc", jsBool(true), JS_PROP_CONFIGURABLE);
+        * = JS_DefinePropertyValueStr(ctx, inert, "_isInertTemplateDocument", jsBool(true), JS_PROP_CONFIGURABLE);
+        * = JS_SetPropertyStr(ctx, doc, "_inertTemplateDoc", JS_DupValue(ctx, inert));
+    }
     return inert;
 }
 
@@ -3201,7 +3205,11 @@ fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    let doc = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    let doc = unsafe { JS_GetPropertyStr(ctx, content, "ownerDocument") };
+    if (!isObjectOrFunction(doc)) {
+        JS_FreeValue(ctx, doc);
+        doc = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    }
     if (!isObjectOrFunction(doc)) {
         JS_FreeValue(ctx, doc);
         doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };

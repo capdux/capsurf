@@ -6705,3 +6705,12 @@
   - `src/js/impl/window_hit_pointer_impl.cp`（`Worker` / `RTCError` `JS_SetConstructorBit` 与 `whpWorkerCtorFn` 实例构造返回）
   - `src/js/impl/html_shim_parser_impl.cp`（`ParsedDocument.querySelector` / `_all` 接入 `validateAndStripSelector` 与 `NodeList` 包装）
   - `src/js/impl/{cssom_rules_impl,window_css_gcs_impl,window_css_rawmap_impl,html_image_iframe_impl,range_impl}.cp`（`_hasCssomMutation` 失效回退、iframe charset 解码、`createContextualFragment` 修复）
+
+### Phase 1375 (2026-12-07)
+- **修改**：
+  - `src/js/impl/window_core_env_impl.cp`（`installFetchEnv` 保留 `__capsurf_native_fetch` 消除 `fetch`/`XHR` 递归栈溢出）
+  - `src/js/impl/element_ext_impl.cp`（`extTrySvgShapeBoundingRect` 提前到 `isElementInlineOrJsDisplayNone` 之前）
+  - `src/js/impl/window_hit_pointer_impl.cp`（`whpCurrentDocOrigin` 使用 `defer arena.deinit()` 消除 `SIGSEGV`）
+  - `src/js/impl/{window_css_rawmap_impl,window_css_gcs_impl}.cp`（`getRootNode()` 为 `Document` 时优先作为样式作用域）
+  - `src/js/impl/{html_input_impl,html_element_impl,shim_boot_bridges_impl}.cp`（`Element.prototype` 属性方法回退与 `__capsurf_register_html_element_core` 挂载）
+  - `src/js/impl/{fragment_shadow_impl,html_classes_batch3_impl,node_core_impl}.cp`（`DocumentFragment.prototype.nodeType` getter、`_isTemplateDoc` 标记与 `characterDataReplaceData` 暴露）
