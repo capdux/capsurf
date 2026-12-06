@@ -4239,3 +4239,5 @@
   - `cssom_rules_impl.cp` 上线，`cssom.js` 删减 3,030 行，`runtime.js` 降至 `2,381,658` B（累计瘦身 1,902,358 B）。
 - **Phase 1341A — 22 个 HTML 元素类（Batch 1 & Batch 2）下沉 CP 底座**:
   - `html_classes_batch1_impl.cp` 与 `html_classes_batch2_impl.cp` 上线，`html-classes.js` 删减 1,451 行，`runtime.js` 降至 `2,320,570` B（累计瘦身 1,963,446 B）。
+- **Phase 1341B — `node-base.js` 冗余 JS 清理（累计瘦身破 2.01 MB）**:
+  - 清除 `node-base.js` 中已被 `node_core_impl.cp` 原生接管的 1,141 行 `Node.prototype` 树操作与属性实现，`runtime.js` 降至 `2,270,274` B（累计瘦身 2,013,742 B）。
