@@ -1357,7 +1357,18 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
         * = JS_SetPropertyStr(ctx, child, "ownerDocument", od);
     } else {
         JS_FreeValue(ctx, od);
-        * = JS_SetPropertyStr(ctx, child, "ownerDocument", JS_DupValue(ctx, this_val));
+        if (getNodeTypeInt(ctx, this_val) == 9) {
+            * = JS_SetPropertyStr(ctx, child, "ownerDocument", JS_DupValue(ctx, this_val));
+        } else {
+            const g = JS_GetGlobalObject(ctx);
+            const gdoc = JS_GetPropertyStr(ctx, g, "document");
+            if (jsIsObject(gdoc)) {
+                * = JS_SetPropertyStr(ctx, child, "ownerDocument", gdoc);
+            } else {
+                JS_FreeValue(ctx, gdoc);
+            }
+            JS_FreeValue(ctx, g);
+        }
     }
     const kids = JS_GetPropertyStr(ctx, this_val, "_children");
     jsArrayPush(ctx, kids, child);

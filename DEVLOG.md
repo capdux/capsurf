@@ -4432,3 +4432,7 @@
   - **`fcGetPropU32` 忽略字符串 `.length`**：`html_forms_core_impl.cp` 中 `fcGetPropU32` 拒绝 `JS_TAG_STRING`，导致 `textarea.setSelectionRange` 将光标钳位为 0；放行 `JS_TAG_STRING` 并在 `src/cdp/input.cp` 补齐 UTF-16 代理对删除后，`mousedown-focus-default-action` 4/4 全绿。
   - **HTML5 `Doctype` 名称小写化**：`tree_builder.cp` 对 `dt.name` 执行 ASCII 小写化，`iframe-referrer` 7/7 全绿。
 - **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `iframe-referrer` **7/7**、`mousedown-focus-default-action` **4/4**、`keyboard-scroll` **6/7**。
+
+## Phase 1384: `ownerDocument` 节点类型校验与合成窗口受信任事件派发
+- **核心修改**：修正 `qjs_parsed_element_append_child` 误将元素节点赋为 `ownerDocument` 与 `wcrGetDocForEl` 未校验 `nodeType == 9` 的缺陷；在 `qjs_capsurf_dispatch_trusted_event` 补充合成 `contentWindow`（`nodeType == 0`）的 `dispatchEvent` 路由。
+- **验证**：`cpc brief -n 8` 3 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿，`bin/main` 重建通过。

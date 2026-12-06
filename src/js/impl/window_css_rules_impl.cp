@@ -1626,7 +1626,7 @@ fn wcrIsElementHovered(wctx: WcrCtx, node: JSValue): bool {
 
 fn wcrGetDocForEl(wctx: WcrCtx, el: JSValue): JSValue {
     const od = JS_GetPropertyStr(wctx.ctx, el, "ownerDocument");
-    if (wcrIsValidObj(od)) return od;
+    if (wcrIsValidObj(od) && wcrGetIntProp(wctx.ctx, od, "nodeType", 0) == 9) return od;
     JS_FreeValue(wctx.ctx, od);
     return JS_GetPropertyStr(wctx.ctx, wctx.global_obj, "document");
 }

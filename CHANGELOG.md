@@ -6769,3 +6769,9 @@
   - `src/js/impl/html_forms_core_impl.cp`（`fcGetPropU32` 支持 `JS_TAG_STRING` `.length`）
   - `src/cdp/input.cp`（`applyInputText` `Backspace`/`Delete` 支持 UTF-16 代理对）
   - `src/js/impl/window_css_gcs_impl.cp`（`gcsTryNativeComputedProp` 在 `__capsurf_tty_ua_css_text` 非空时回退）
+
+### Phase 1384 (2026-12-07)
+- **修改**：
+  - `src/js/impl/html_shim_parser_impl.cp`（`qjs_parsed_element_append_child` `ownerDocument` 仅赋值 `nodeType == 9` 文档）
+  - `src/js/impl/window_css_rules_impl.cp`（`wcrGetDocForEl` 校验 `nodeType == 9`）
+  - `src/js/impl/events_core_impl.cp`（`qjs_capsurf_dispatch_trusted_event` 支持 `nodeType == 0` 合成窗口对象派发）

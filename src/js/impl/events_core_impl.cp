@@ -4197,6 +4197,23 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             JS_FreeValue(ctx, ctor);
         }
     }
+    if (!isGlobalOrWindow(ctx, target) && hasOwnPropStr(ctx, target, "dispatchEvent")) {
+        const nt_v = getPropStr(ctx, target, "nodeType");
+        let nt: i32 = 0;
+        if (nt_v.tag == JS_TAG_INT) * = JS_ToInt32(ctx, &nt, nt_v);
+        JS_FreeValue(ctx, nt_v);
+        if (nt == 0) {
+            const de_fn = getPropStr(ctx, target, "dispatchEvent");
+            defer JS_FreeValue(ctx, de_fn);
+            if (JS_IsFunction(ctx, de_fn)) {
+                if (s := getEventState(ctx, event)) s.is_trusted = true;
+                let dargs: [1]JSValue = [event];
+                const dres = unsafe { JS_Call(ctx, de_fn, target, 1, @ptrCast(&dargs[0])) };
+                if (owned_fallback) JS_FreeValue(ctx, event);
+                return dres;
+            }
+        }
+    }
     const res = internalDispatch(ctx, target, event, true);
     if (owned_fallback) JS_FreeValue(ctx, event);
     return res;
