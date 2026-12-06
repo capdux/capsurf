@@ -64,6 +64,7 @@ import { registerSvgClasses } from "./impl/svg_classes_impl.cp";
 import { registerElementStyleDirHelpers } from "./impl/element_style_dir_impl.cp";
 import { registerCssomColorHelpers } from "./impl/cssom_color_impl.cp";
 import { registerElementScrollGeomHelpers } from "./impl/element_scroll_geom_impl.cp";
+import { registerCssomCascadeHelpers } from "./impl/cssom_cascade_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5671,6 +5672,7 @@ pub fn mountDom(
     registerCssValuesValidHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomNormHelpers(raw_ctx, global_obj);
     registerCssomColorHelpers(raw_ctx, global_obj);
+    registerCssomCascadeHelpers(raw_ctx, global_obj);
     registerCssStyleDeclClass(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomRuleClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerDomParserAndSerializer(raw_ctx, ctx.runtime.raw_rt, global_obj);

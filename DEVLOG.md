@@ -4269,3 +4269,5 @@
   - `cssom_color_impl.cp` 上线并删减 `cssom.js` 1,270 行，`runtime.js` 降至 `1,781,304` B（累计瘦身 2,502,712 B）。
 - **Phase 1348B — 滚动几何与溢出裁剪引擎下沉 CP 底座**:
   - `element_scroll_geom_impl.cp` 上线并删减 `element.js` 549 行，`runtime.js` 降至 `1,757,538` B（累计瘦身 2,526,478 B）。
+- **Phase 1349A — CSS 级联与 `var()` 变量解析引擎下沉 CP 底座**:
+  - `cssom_cascade_impl.cp` 上线并删减 `cssom.js` 309 行，`runtime.js` 降至 `1,741,177` B（累计瘦身 2,542,839 B）。

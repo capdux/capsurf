@@ -6540,3 +6540,6 @@
 - **Phase 1348B (`element_scroll_geom_impl.cp` Scroll Extents & Geometry Native CP Sink)**:
   - `src/js/impl/element_scroll_geom_impl.cp` (新增/接入): 原生实现 `getScrollParent`、`isElementDisplayNone`、`collectRootScrollExtents` 与 `computeElementScrollExtents`。
   - `src/js/dom_binding.cp`, `src/js/shim/element/element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `element.js` 549 行；`runtime.js` 降至 `1,757,538` B（-23,766 B）。
+- **Phase 1349A (`cssom_cascade_impl.cp` CSS Cascade & `var()` Engine Native CP Sink)**:
+  - `src/js/impl/cssom_cascade_impl.cp` (新增/接入): 原生实现 `resolveCssVars`、`resolveWithCascadeIfNeeded`、`calcMatchingSpecificity` 与 `collectDocCascadeData`。
+  - `src/js/dom_binding.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `cssom.js` 309 行；`runtime.js` 降至 `1,741,177` B（-16,361 B）。
