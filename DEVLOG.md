@@ -4219,3 +4219,5 @@
   - 在 `cp_agy` 修复 `cap:web/idb/cursor.cp` 后第一时间解封接入，`runtime.js` 降至 `3,170,203` B（累计瘦身 1,113,813 B）。
 - **Phase 1336A — 事件核心与派发引擎全面下沉 CP 底座**:
   - `events_core_impl.cp` 上线，`src/js/shim/events/event.js` 与 `dispatch.js` 彻底清零，`runtime.js` 降至 `3,104,725` B（累计瘦身 1,179,291 B）。
+- **Phase 1336B — CSS 选择器解析与 DOM 匹配引擎下沉 CP 底座**:
+  - `selector_impl.cp` 一次通过编译与测试，`runtime.js` 降至 `3,029,561` B（累计瘦身 1,254,455 B）。

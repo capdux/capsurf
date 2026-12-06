@@ -40,6 +40,7 @@ import { registerCollectionsNodeClasses } from "./impl/collections_node_impl.cp"
 import { registerFetchCore } from "./impl/fetch_core_impl.cp";
 import { registerIndexedDBClasses } from "./impl/idb_impl.cp";
 import { registerEventsCoreClasses } from "./impl/events_core_impl.cp";
+import { registerSelectorHelpers } from "./impl/selector_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5632,6 +5633,7 @@ pub fn mountDom(
     registerXPathClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssTypedOmClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCollectionsNodeClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerSelectorHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomHelpers(raw_ctx, global_obj);
     registerCssStyleDeclHelpers(raw_ctx, global_obj);
     register_html_reflect_all(raw_ctx, ctx.runtime.raw_rt, global_obj);

@@ -6465,3 +6465,6 @@
 - **Phase 1336A (`Event`/`CustomEvent`/`EventTarget` & Dispatch Engine Native CP Sink)**:
   - `src/js/impl/events_core_impl.cp` (新增/接入): 原生实现 `Event`、`CustomEvent`、`EventTarget` 与完整 DOM/Shadow DOM 事件派发状态机。
   - `src/js/dom_binding.cp`, `src/js/shim/events/event.js`, `src/js/shim/events/dispatch.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 前置注册并彻底清空 `event.js` 与 `dispatch.js`；`runtime.js` 降至 `3,104,725` B（-65,478 B）。
+- **Phase 1336B (CSS Selector Parser & Matcher Native CP Sink — 累计瘦身突破 1.25 MB)**:
+  - `src/js/impl/selector_impl.cp` (新增/接入): 原生实现完整 CSS 选择器预处理、规范化、伪类/属性/组合子匹配与子树遍历引擎。
+  - `src/js/dom_binding.cp`, `src/js/shim/selector.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简 `selector.js` 至 20 行桥接；`runtime.js` 降至 `3,029,561` B（-75,164 B）。
