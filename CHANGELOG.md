@@ -6558,3 +6558,6 @@
 - **Phase 1351B (`html_forms_core_impl.cp` Form/Select/Option/TextArea Native CP Sink)**:
   - `src/js/impl/html_forms_core_impl.cp` (新增/接入): 原生实现 `HTMLFormElement`、`HTMLOptionElement`/`Option`、`HTMLOptGroupElement`、`HTMLSelectElement` 与 `HTMLTextAreaElement`。
   - `src/js/dom_binding.cp`, `src/js/shim/element/forms/form.js`, `src/js/shim/element/forms/select.js`, `src/js/shim/element/forms/textarea.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简为薄桥接；`runtime.js` 降至 `1,589,256` B（-67,693 B）。
+- **Phase 1352A (`html_element_impl.cp` `HTMLElement` Core Native CP Sink)**:
+  - `src/js/impl/html_element_impl.cp` (新增/接入): 原生实现 `DOMStringMap`、`dataset`、`__capsurf_notifyFileChooser`、`HTMLElement` 核心属性、焦点/点击与 Popover API。
+  - `src/js/dom_binding.cp`, `src/js/shim/element/html-element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并清空 `html-element.js`；`runtime.js` 降至 `1,564,945` B（-24,311 B）。
