@@ -275,6 +275,9 @@ pub fn serializeCdpNodeWithOptions(
         .Document => {
             list.appendSlice(allocator, "\"nodeType\":9,\"nodeName\":\"#document\",\"localName\":\"\",\"nodeValue\":\"\",")?;
         },
+        .DocumentFragment => {
+            list.appendSlice(allocator, "\"nodeType\":11,\"nodeName\":\"#document-fragment\",\"localName\":\"\",\"nodeValue\":\"\",")?;
+        },
         .Element => {
             const tag = node.tag_name;
             const elem_in_svg = in_svg || std.ascii.eqlIgnoreCase(tag, "svg");

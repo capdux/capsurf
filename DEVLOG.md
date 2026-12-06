@@ -4159,3 +4159,5 @@
   - 将 `src/net/` 既有的 Header 名称/值、禁止头（含 `x-kitesurf-`）、CORS 安全头、ReferrerPolicy 与 Private Network Access 全部直接桥接至 QuickJS，`fetch/api/headers/` 12/12 (286/286) 全绿通过。
 - **Phase 1320B — WebIDL 代码生成扩展至 HTML/SVG 反射体系**:
   - 在 `scripts/webidl2cp.py` 中实现 `[Reflect]` / `[ReflectDefault]` 与 `const` 代码生成，并通过 `JS_ValueToAtom` + `JS_DefinePropertyValue` 原生设置 `Symbol.toStringTag`，使 90 个 HTML/SVG 元素类在 QuickJS 侧零 JS 样板自动挂载。
+- **Phase 1321A — `DocumentFragment` 下沉至 Arena DOM**:
+  - `NodeType.DocumentFragment` 与 `appendChild`/`insertBefore` 碎片展开已全部进入 `src/dom/dom.cp` 底座，并通过 `resolveOrCreateNativeChild`（`{ ... }` 作用域隔离 `ctx` 借用）平滑兼容 JS 侧既有 `DocumentFragment`/`Comment` 对象。

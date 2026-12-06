@@ -44,6 +44,8 @@ import {
     JS_GetOpaque,
     JS_SetPropertyStr,
     JS_GetPropertyStr,
+    JS_GetPropertyUint32,
+    JS_SetPrototype,
     JS_IsFunction,
     JS_Call,
     JS_SetPropertyUint32,
@@ -623,6 +625,21 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
     * = JS_SetOpaque(el_val, unsafe { @ptrCast(el) });
     * = JS_DefinePropertyValueStr(ctx, el_val, "_nid", jsInt(@intCast(node_id)), 3);
     * = JS_DefinePropertyValueStr(ctx, el_val, "_id", jsInt(@intCast(node_id)), 3);
+    if (@as(usize, node_id) < dom_ctx.doc.nodes.items.len &&
+        dom_ctx.doc.nodes.items[@as(usize, node_id)].node_type == NodeType.DocumentFragment)
+    {
+        const g_obj = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g_obj);
+        const df_ctor = JS_GetPropertyStr(ctx, g_obj, "DocumentFragment");
+        if (jsIsObject(df_ctor)) {
+            const df_proto = JS_GetPropertyStr(ctx, df_ctor, "prototype");
+            if (jsIsObject(df_proto)) {
+                * = JS_SetPrototype(ctx, el_val, df_proto);
+            }
+            JS_FreeValue(ctx, df_proto);
+        }
+        JS_FreeValue(ctx, df_ctor);
+    }
     if (key.len > 0) {
         * = JS_SetPropertyStr(ctx, cache, unsafe { @ptrCast(&key_z) }, JS_DupValue(ctx, el_val));
     }
@@ -771,17 +788,46 @@ fn resolveOrCreateNativeChild(ctx: *JSContext, doc: *Document, child_val: JSValu
         const child_el: *JsElement = unsafe { @ptrCast(@alignCast(child_ptr.?)) };
         return child_el.node_id;
     }
-    const nt_val = JS_GetPropertyStr(ctx, child_val, "nodeType");
-    defer JS_FreeValue(ctx, nt_val);
-    const nt_str = jsToSlice(ctx, nt_val);
-    defer std.heap.page_allocator.free(nt_str);
-    if (std.mem.eql(u8, nt_str, "3")) {
+    let nt_kind: u8 = 0;
+    {
+        const nt_val = JS_GetPropertyStr(ctx, child_val, "nodeType");
+        defer JS_FreeValue(ctx, nt_val);
+        const nt_str = jsToSlice(ctx, nt_val);
+        defer std.heap.page_allocator.free(nt_str);
+        if (std.mem.eql(u8, nt_str, "3")) nt_kind = 3
+        else if (std.mem.eql(u8, nt_str, "8")) nt_kind = 8
+        else if (std.mem.eql(u8, nt_str, "11")) nt_kind = 11;
+    }
+    if (nt_kind == 3 || nt_kind == 8) {
         const data_val = JS_GetPropertyStr(ctx, child_val, "data");
-        defer JS_FreeValue(ctx, data_val);
         const data_str = jsToSlice(ctx, data_val);
+        JS_FreeValue(ctx, data_val);
         defer std.heap.page_allocator.free(data_str);
         const duped = doc.allocString(data_str) catch return NULL_NODE;
-        return doc.createTextNode(duped) catch NULL_NODE;
+        if (nt_kind == 3) return doc.createTextNode(duped) catch NULL_NODE;
+        return doc.createCommentNode(duped) catch NULL_NODE;
+    }
+    if (nt_kind == 11) {
+        const frag_id = doc.createDocumentFragment() catch return NULL_NODE;
+        const kids_val = JS_GetPropertyStr(ctx, child_val, "childNodes");
+        defer JS_FreeValue(ctx, kids_val);
+        if (jsIsObject(kids_val)) {
+            const len_val = JS_GetPropertyStr(ctx, kids_val, "length");
+            defer JS_FreeValue(ctx, len_val);
+            let len_i32: i32 = 0;
+            if (JS_ToInt32(ctx, &len_i32, len_val) == 0 && len_i32 > 0) {
+                let ki: u32 = 0;
+                while (ki < @as(u32, @intCast(len_i32))) : (ki += 1) {
+                    const kid_val = JS_GetPropertyUint32(ctx, kids_val, ki);
+                    const kid_id = resolveOrCreateNativeChild(ctx, doc, kid_val);
+                    JS_FreeValue(ctx, kid_val);
+                    if (kid_id != NULL_NODE) {
+                        doc.appendChild(frag_id, kid_id);
+                    }
+                }
+            }
+        }
+        return frag_id;
     }
     return NULL_NODE;
 }
@@ -3698,6 +3744,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
         NodeType.Element => return jsInt(1),
         NodeType.Text => return jsInt(3),
         NodeType.Comment => return jsInt(8),
+        NodeType.DocumentFragment => return jsInt(11),
     }
 }
 
@@ -4164,6 +4211,24 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     const tag_dup = dom_ctx.doc.allocString(tag_str) catch tag_str;
     const new_id = dom_ctx.doc.createElement(tag_dup) catch return jsNull();
     return createJsElement(ctx, dom_ctx, new_id);
+}
+
+@c fn js_document_create_document_fragment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_document_class_id);
+    if (ptr == null) return jsNull();
+    const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const new_id = dom_ctx.doc.createDocumentFragment() catch return jsNull();
+    return createJsElement(ctx, dom_ctx, new_id);
+}
+
+@c fn js_document_get_parent_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsNull();
 }
 
 @c fn js_document_get_body(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5052,6 +5117,8 @@ pub fn mountDom(
     defineMethod(raw_ctx, doc_proto, "querySelectorAll", js_document_query_selector_all, 1);
     defineMethod(raw_ctx, doc_proto, "getElementById", js_document_get_element_by_id, 1);
     defineMethod(raw_ctx, doc_proto, "createElement", js_document_create_element, 1);
+    defineMethod(raw_ctx, doc_proto, "createDocumentFragment", js_document_create_document_fragment, 0);
+    defineGetterSetter(raw_ctx, doc_proto, "parentNode", js_document_get_parent_node, null);
     defineMethod(raw_ctx, doc_proto, "getElementsByName", js_document_get_elements_by_name, 1);
     defineMethod(raw_ctx, doc_proto, "elementFromPoint", js_document_element_from_point, 2);
     defineGetterSetter(raw_ctx, doc_proto, "head", js_document_get_head, null);

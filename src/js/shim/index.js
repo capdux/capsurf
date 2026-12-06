@@ -1159,28 +1159,6 @@ function installShim(global) {
   if (docProto) {
     // Inherit from Node
     Object.setPrototypeOf(docProto, Node.prototype);
-    if (!("parentNode" in docProto)) {
-      Object.defineProperty(docProto, "parentNode", {
-        get: function () { return null; },
-        configurable: true,
-      });
-    }
-    const _docNodeMethods = ["appendChild", "insertBefore", "removeChild", "replaceChild"];
-    for (let dmIdx = 0; dmIdx < _docNodeMethods.length; dmIdx++) {
-      const mName = _docNodeMethods[dmIdx];
-      const origDocMethod = Object.prototype.hasOwnProperty.call(docProto, mName) ? docProto[mName] : null;
-      docProto[mName] = function () {
-        if (this._isJsDocument || !origDocMethod) {
-          return Node.prototype[mName].apply(this, arguments);
-        }
-        return origDocMethod.apply(this, arguments);
-      };
-    }
-
-    const origQS = docProto.querySelector;
-    docProto.querySelector = wrapQuerySelector(origQS);
-    const origQSA = docProto.querySelectorAll;
-    docProto.querySelectorAll = wrapQuerySelectorAll(origQSA);
 
     if (typeof docProto.getElementsByTagName !== "function") {
       docProto.getElementsByTagName = markNative(function (qualifiedName) {

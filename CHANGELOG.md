@@ -6361,3 +6361,7 @@
   - `scripts/webidl2cp.py`, `src/js/webidl_runtime.cp`, `src/js/qjs_engine.cp`: 新增 `[Reflect*]` 属性反射、`const` 常量、`Symbol.toStringTag` 与外部父类继承支持。
   - `src/js/impl/html_reflect_impl.cp`, `src/js/idl/html_reflect.webidl`, `src/js/gen/html_reflect_idl.cp` (新增): 通用 HTML/SVG 属性反射辅助函数与 90 个自动生成的 WebIDL 接口。
   - `src/js/dom_binding.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `register_html_reflect_all` 并清理 JS 构造函数与反射样板；`runtime.js` 降至 `4,182,248` B（-8,497 B）。
+- **Phase 1321A (`DocumentFragment` Arena DOM & `index.js` `docProto` 去重)**:
+  - `src/dom/dom.cp`, `src/layout/box_builder.cp`, `src/layout/box_retained.cp`, `src/cdp/dom.cp`: 新增 `NodeType.DocumentFragment`、`createDocumentFragment` 与碎片展开语义。
+  - `src/js/dom_binding.cp`: 新增 `js_document_create_document_fragment`、`js_document_get_parent_node`，扩展 `resolveOrCreateNativeChild` 支持 `Comment`/`DocumentFragment`。
+  - `src/js/shim/index.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `docProto` 重复 `parentNode`/`appendChild`/`querySelector` 包装；`runtime.js` 降至 `4,181,274` B（-974 B）。

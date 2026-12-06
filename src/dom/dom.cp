@@ -93,6 +93,7 @@ pub enum NodeType {
     Element,
     Text,
     Comment,
+    DocumentFragment,
 }
 
 pub struct Attr {
@@ -697,7 +698,7 @@ pub struct HtmlSerializer {
                 _.buf.appendSlice(_.doc.allocator, node.tag_name)?;
                 _.buf.append(_.doc.allocator, '>')?;
             },
-            NodeType.Document => {
+            NodeType.Document, NodeType.DocumentFragment => {
                 let child = node.first_child;
                 while (child != NULL_NODE) {
                     const next_child = _.doc.nodes.items[@as(usize, child)].next_sibling;
@@ -866,6 +867,17 @@ pub struct Document {
         return new_id;
     }
 
+    fn createDocumentFragment(*_): NodeId! {
+        const new_id: NodeId = @intCast(_.nodes.items.len);
+        const node = NodeData {
+            id: new_id,
+            node_type: NodeType.DocumentFragment,
+            tag_name: "#document-fragment",
+        };
+        _.nodes.append(_.allocator, node)?;
+        return new_id;
+    }
+
     fn attachShadowRoot(*_, host_nid: NodeId): NodeId! {
         if (host_nid == NULL_NODE || @as(usize, host_nid) >= _.nodes.items.len) {
             return NULL_NODE;
@@ -935,6 +947,8 @@ pub struct Document {
             new_id = _.createTextNode(sn_text)?;
         } else if (sn_type == NodeType.Comment) {
             new_id = _.createCommentNode(sn_text)?;
+        } else if (sn_type == NodeType.DocumentFragment) {
+            new_id = _.createDocumentFragment()?;
         } else {
             return NULL_NODE;
         }
@@ -1314,6 +1328,15 @@ pub struct Document {
         if (@as(usize, parent_id) >= _.nodes.items.len || @as(usize, child_id) >= _.nodes.items.len) {
             return;
         }
+        if (_.nodes.items[@as(usize, child_id)].node_type == NodeType.DocumentFragment) {
+            while (true) {
+                const frag_child = _.nodes.items[@as(usize, child_id)].first_child;
+                if (frag_child == NULL_NODE) break;
+                _.removeChild(frag_child);
+                _.appendChild(parent_id, frag_child);
+            }
+            return;
+        }
 
         _.mutation_seq += 1;
         _.recordDamage(parent_id);
@@ -1407,6 +1430,15 @@ pub struct Document {
             return;
         }
         if (_.nodes.items[@as(usize, ref_id)].parent != parent_id) {
+            return;
+        }
+        if (_.nodes.items[@as(usize, child_id)].node_type == NodeType.DocumentFragment) {
+            while (true) {
+                const frag_child = _.nodes.items[@as(usize, child_id)].first_child;
+                if (frag_child == NULL_NODE) break;
+                _.removeChild(frag_child);
+                _.insertBefore(parent_id, frag_child, ref_id);
+            }
             return;
         }
         if (_.nodes.items[@as(usize, child_id)].parent == parent_id &&
@@ -1664,6 +1696,8 @@ pub struct Document {
             new_id = _.createTextNode(_.allocString(sn.text_content)?)?;
         } else if (sn.node_type == NodeType.Comment) {
             new_id = _.createCommentNode(_.allocString(sn.text_content)?)?;
+        } else if (sn.node_type == NodeType.DocumentFragment) {
+            new_id = _.createDocumentFragment()?;
         } else {
             return;
         }
