@@ -11,6 +11,7 @@ import {
     JSValue,
     JS_TAG_STRING,
     JS_TAG_OBJECT,
+    JS_TAG_BOOL,
     JS_TAG_NULL,
     JS_TAG_UNDEFINED,
     JS_GetGlobalObject,
@@ -21,12 +22,22 @@ import {
     JS_SetPropertyUint32,
     JS_IsFunction,
     JS_Call,
+    JS_CallConstructor,
+    JS_NewCFunctionData2,
     JS_DupValue,
     JS_FreeValue,
     JS_ToCStringLen2,
     JS_FreeCString,
+    JS_ToFloat64,
+    JS_Throw,
+    JS_DefinePropertyValue,
+    JS_DefinePropertyValueStr,
+    JS_FreeAtom,
+    JS_GetProperty,
+    JS_PROP_CONFIGURABLE,
     jsBool,
     jsToBool,
+    jsFloat,
     jsNull,
     jsUndefined,
     jsNewString,
@@ -2079,6 +2090,85 @@ fn stripCommentsKeepStringsAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]
     return out.toOwnedSlice(alloc) catch null;
 }
 
+struct ParsedPropSyntax {
+    universal: bool,
+    comps: std.ArrayListUnmanaged(SyntaxComponent),
+}
+
+fn freeParsedPropSyntax(alloc: std.mem.Allocator, p: *ParsedPropSyntax) {
+    for (c of p.comps.items) {
+        if (!c.is_type) alloc.free(c.name);
+    }
+    p.comps.deinit(alloc);
+}
+
+fn parsePropertySyntaxAlloc(alloc: std.mem.Allocator, syntax_str: []const u8): ParsedPropSyntax? {
+    const s = trimCss(syntax_str);
+    if (s.len == 0) return null;
+    if (std.mem.eql(u8, s, "*")) {
+        return ParsedPropSyntax{ universal: true, comps: .empty };
+    }
+    let comps: std.ArrayListUnmanaged(SyntaxComponent) = .empty;
+    let pi: usize = 0;
+    while (pi <= s.len) {
+        const bar = std.mem.indexOfScalarPos(u8, s, pi, '|') orelse s.len;
+        let comp = trimCss(s[pi..bar]);
+        if (comp.len == 0) {
+            for (c of comps.items) if (!c.is_type) alloc.free(c.name);
+            comps.deinit(alloc);
+            return null;
+        }
+        let mult: u8 = 0;
+        if (comp[comp.len - 1] == '+' || comp[comp.len - 1] == '#') {
+            mult = comp[comp.len - 1];
+            comp = comp[0 .. comp.len - 1];
+        }
+        if (comp.len == 0 || std.mem.eql(u8, comp, "*")) {
+            for (c of comps.items) if (!c.is_type) alloc.free(c.name);
+            comps.deinit(alloc);
+            return null;
+        }
+        if (comp[0] == '<' && comp[comp.len - 1] == '>') {
+            if (!isPropDataType(comp) || (std.mem.eql(u8, comp, "<transform-list>") && mult != 0)) {
+                for (c of comps.items) if (!c.is_type) alloc.free(c.name);
+                comps.deinit(alloc);
+                return null;
+            }
+            comps.append(alloc, SyntaxComponent{ is_type: true, name: comp, mult: mult }) catch {
+                for (c of comps.items) if (!c.is_type) alloc.free(c.name);
+                comps.deinit(alloc);
+                return null;
+            };
+        } else {
+            if (!isValidCssIdentEscaped(comp)) {
+                for (c of comps.items) if (!c.is_type) alloc.free(c.name);
+                comps.deinit(alloc);
+                return null;
+            }
+            const unesc = unescapeCssIdentAlloc(alloc, comp) orelse {
+                for (c of comps.items) if (!c.is_type) alloc.free(c.name);
+                comps.deinit(alloc);
+                return null;
+            };
+            if (unesc.len == 0 || isCssWideKeyword(unesc) || std.ascii.eqlIgnoreCase(unesc, "default")) {
+                alloc.free(unesc);
+                for (c of comps.items) if (!c.is_type) alloc.free(c.name);
+                comps.deinit(alloc);
+                return null;
+            }
+            comps.append(alloc, SyntaxComponent{ is_type: false, name: unesc, mult: mult }) catch {
+                alloc.free(unesc);
+                for (c of comps.items) if (!c.is_type) alloc.free(c.name);
+                comps.deinit(alloc);
+                return null;
+            };
+        }
+        if (bar == s.len) break;
+        pi = bar + 1;
+    }
+    return ParsedPropSyntax{ universal: false, comps: comps };
+}
+
 fn isValidRegisteredPropertyValueNative(
     ctx: *JSContext,
     global_obj: JSValue,
@@ -2088,10 +2178,10 @@ fn isValidRegisteredPropertyValueNative(
     val_is_string: bool,
     require_independent: bool,
 ): bool {
-    const s = trimCss(syntax_str);
-    if (s.len == 0) return false;
+    let parsed = parsePropertySyntaxAlloc(alloc, syntax_str) orelse return false;
+    defer freeParsedPropSyntax(alloc, &parsed);
     const raw_trimmed = trimCss(val_str);
-    if (std.mem.eql(u8, s, "*")) {
+    if (parsed.universal) {
         if (val_is_string && val_str.len > 0 && !isCssWideKeyword(raw_trimmed)) {
             if (!isValidDeclarationValue(val_str)) return false;
             return !require_independent || isComputationallyIndependentValue(val_str);
@@ -2099,44 +2189,7 @@ fn isValidRegisteredPropertyValueNative(
         return false;
     }
 
-    let comps: std.ArrayListUnmanaged(SyntaxComponent) = .empty;
-    defer {
-        for (c of comps.items) {
-            if (!c.is_type) alloc.free(c.name);
-        }
-        comps.deinit(alloc);
-    }
-
-    let pi: usize = 0;
-    while (pi <= s.len) {
-        const bar = std.mem.indexOfScalarPos(u8, s, pi, '|') orelse s.len;
-        let comp = trimCss(s[pi..bar]);
-        if (comp.len == 0) return false;
-        let mult: u8 = 0;
-        if (comp[comp.len - 1] == '+' || comp[comp.len - 1] == '#') {
-            mult = comp[comp.len - 1];
-            comp = comp[0 .. comp.len - 1];
-        }
-        if (comp.len == 0 || std.mem.eql(u8, comp, "*")) return false;
-        if (comp[0] == '<' && comp[comp.len - 1] == '>') {
-            if (!isPropDataType(comp)) return false;
-            if (std.mem.eql(u8, comp, "<transform-list>") && mult != 0) return false;
-            comps.append(alloc, SyntaxComponent{ is_type: true, name: comp, mult: mult }) catch return false;
-        } else {
-            if (!isValidCssIdentEscaped(comp)) return false;
-            const unesc = unescapeCssIdentAlloc(alloc, comp) orelse return false;
-            if (unesc.len == 0 || isCssWideKeyword(unesc) || std.ascii.eqlIgnoreCase(unesc, "default")) {
-                alloc.free(unesc);
-                return false;
-            }
-            comps.append(alloc, SyntaxComponent{ is_type: false, name: unesc, mult: mult }) catch {
-                alloc.free(unesc);
-                return false;
-            };
-        }
-        if (bar == s.len) break;
-        pi = bar + 1;
-    }
+    const comps = parsed.comps;
 
     const stripped_buf = stripCommentsKeepStringsAlloc(alloc, raw_trimmed) orelse return false;
     defer alloc.free(stripped_buf);
@@ -2392,6 +2445,211 @@ fn cssEscapeAlloc(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
     return jsNewString(ctx, escaped);
 }
 
+fn throwTypeError(ctx: *JSContext, global_obj: JSValue, msg: []const u8): JSValue {
+    const te_ctor = JS_GetPropertyStr(ctx, global_obj, "TypeError");
+    defer JS_FreeValue(ctx, te_ctor);
+    if (JS_IsFunction(ctx, te_ctor)) {
+        let args: [1]JSValue = [jsNewString(ctx, msg)];
+        const ex = JS_CallConstructor(ctx, te_ctor, 1, unsafe { @ptrCast(&args[0]) });
+        JS_FreeValue(ctx, args[0]);
+        return JS_Throw(ctx, ex);
+    }
+    return jsUndefined();
+}
+
+fn throwDomException(ctx: *JSContext, global_obj: JSValue, msg: []const u8, name: []const u8): JSValue {
+    const dom_ex = JS_GetPropertyStr(ctx, global_obj, "DOMException");
+    defer JS_FreeValue(ctx, dom_ex);
+    if (JS_IsFunction(ctx, dom_ex)) {
+        let args: [2]JSValue = [jsNewString(ctx, msg), jsNewString(ctx, name)];
+        const ex = JS_CallConstructor(ctx, dom_ex, 2, unsafe { @ptrCast(&args[0]) });
+        JS_FreeValue(ctx, args[0]);
+        JS_FreeValue(ctx, args[1]);
+        return JS_Throw(ctx, ex);
+    }
+    return throwTypeError(ctx, global_obj, msg);
+}
+
+fn ensureGlobalMap(ctx: *JSContext, global_obj: JSValue, prop_name: [*:0]const u8): JSValue {
+    const existing = JS_GetPropertyStr(ctx, global_obj, prop_name);
+    if (existing.tag == JS_TAG_OBJECT) return existing;
+    JS_FreeValue(ctx, existing);
+    const map_ctor = JS_GetPropertyStr(ctx, global_obj, "Map");
+    defer JS_FreeValue(ctx, map_ctor);
+    if (JS_IsFunction(ctx, map_ctor)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const m = JS_CallConstructor(ctx, map_ctor, 0, unsafe { @ptrCast(&dummy[0]) });
+        if (!jsIsException(m) && m.tag == JS_TAG_OBJECT) {
+            * = JS_SetPropertyStr(ctx, global_obj, prop_name, JS_DupValue(ctx, m));
+            return m;
+        }
+        JS_FreeValue(ctx, m);
+    }
+    const obj = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, global_obj, prop_name, JS_DupValue(ctx, obj));
+    return obj;
+}
+
+@c fn qjs_parsePropertySyntax(ctx: *JSContext, _: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1 || unsafe { argv[0].tag } != JS_TAG_STRING) return jsNull();
+    const alloc = std.heap.c_allocator;
+    const syntax_s = jsValToAllocSlice(ctx, unsafe { argv[0] }, alloc) orelse return jsNull();
+    defer alloc.free(syntax_s);
+    let parsed = parsePropertySyntaxAlloc(alloc, syntax_s) orelse return jsNull();
+    defer freeParsedPropSyntax(alloc, &parsed);
+
+    const out = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, out, "universal", jsBool(parsed.universal));
+    const arr = JS_NewArray(ctx);
+    let idx: u32 = 0;
+    for (c of parsed.comps.items) {
+        const item = JS_NewObject(ctx);
+        * = JS_SetPropertyStr(ctx, item, "kind", jsNewString(ctx, if (c.is_type) "type" else "ident"));
+        * = JS_SetPropertyStr(ctx, item, "name", jsNewString(ctx, c.name));
+        let mbuf: [1]u8 = [c.mult];
+        const mstr = if (c.mult != 0) mbuf[0..1] else "";
+        * = JS_SetPropertyStr(ctx, item, "mult", jsNewString(ctx, mstr));
+        * = JS_SetPropertyUint32(ctx, arr, idx, item);
+        idx += 1;
+    }
+    * = JS_SetPropertyStr(ctx, out, "components", arr);
+    return out;
+}
+
+@c fn qjs_css_registerProperty(ctx: *JSContext, _: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const alloc = std.heap.c_allocator;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    if (argc < 1 || unsafe { argv[0].tag } != JS_TAG_OBJECT) {
+        return throwTypeError(ctx, g, "Failed to execute 'registerProperty' on 'CSS': parameter 1 is not of type 'PropertyDefinition'.");
+    }
+    const def = unsafe { argv[0] };
+    const name_v = JS_GetPropertyStr(ctx, def, "name");
+    defer JS_FreeValue(ctx, name_v);
+    if (name_v.tag == JS_TAG_UNDEFINED) {
+        return throwTypeError(ctx, g, "Failed to execute 'registerProperty' on 'CSS': Failed to read the 'name' property from 'PropertyDefinition': Required member is undefined.");
+    }
+    const name_s = if (name_v.tag == JS_TAG_NULL) (alloc.dupe(u8, "") catch return jsUndefined()) else (jsValToAllocSlice(ctx, name_v, alloc) orelse return jsUndefined());
+    defer alloc.free(name_s);
+    if (!std.mem.startsWith(u8, name_s, "--") || name_s.len <= 2) {
+        const msg = std.fmt.allocPrint(alloc, "Failed to execute 'registerProperty' on 'CSS': The name provided ('{s}') is not a valid custom property name.", .{name_s}) catch "Invalid custom property name.";
+        defer if (@intFromPtr(msg.ptr) != @intFromPtr("Invalid custom property name.".ptr)) alloc.free(msg);
+        return throwDomException(ctx, g, msg, "SyntaxError");
+    }
+
+    const inherits_v = JS_GetPropertyStr(ctx, def, "inherits");
+    defer JS_FreeValue(ctx, inherits_v);
+    if (inherits_v.tag != JS_TAG_BOOL) {
+        return throwTypeError(ctx, g, "Failed to execute 'registerProperty' on 'CSS': Failed to read the 'inherits' property from 'PropertyDefinition': The provided value is not of type 'boolean'.");
+    }
+    const inherits_b = jsToBool(ctx, inherits_v);
+
+    const syntax_v = JS_GetPropertyStr(ctx, def, "syntax");
+    defer JS_FreeValue(ctx, syntax_v);
+    const syntax_s = if (syntax_v.tag == JS_TAG_UNDEFINED)
+        (alloc.dupe(u8, "*") catch return jsUndefined())
+    else
+        (jsValToAllocSlice(ctx, syntax_v, alloc) orelse return jsUndefined());
+    defer alloc.free(syntax_s);
+
+    let parsed = parsePropertySyntaxAlloc(alloc, syntax_s) orelse {
+        const msg = std.fmt.allocPrint(alloc, "Failed to execute 'registerProperty' on 'CSS': The syntax provided ('{s}') is not a valid syntax string.", .{syntax_s}) catch "Invalid syntax string.";
+        defer if (@intFromPtr(msg.ptr) != @intFromPtr("Invalid syntax string.".ptr)) alloc.free(msg);
+        return throwDomException(ctx, g, msg, "SyntaxError");
+    };
+    const is_universal = parsed.universal;
+    freeParsedPropSyntax(alloc, &parsed);
+
+    const init_v = JS_GetPropertyStr(ctx, def, "initialValue");
+    defer JS_FreeValue(ctx, init_v);
+    let init_js = jsNull();
+    if (init_v.tag != JS_TAG_UNDEFINED) {
+        const init_s = jsValToAllocSlice(ctx, init_v, alloc) orelse return jsUndefined();
+        defer alloc.free(init_s);
+        if (!isValidRegisteredPropertyValueNative(ctx, g, alloc, syntax_s, init_s, true, true)) {
+            const msg = std.fmt.allocPrint(alloc, "Failed to execute 'registerProperty' on 'CSS': The initial value provided ('{s}') is not valid for the given syntax.", .{init_s}) catch "Invalid initialValue.";
+            defer if (@intFromPtr(msg.ptr) != @intFromPtr("Invalid initialValue.".ptr)) alloc.free(msg);
+            return throwDomException(ctx, g, msg, "SyntaxError");
+        }
+        init_js = jsNewString(ctx, init_s);
+    } else if (!is_universal) {
+        return throwDomException(ctx, g, "Failed to execute 'registerProperty' on 'CSS': An initialValue must be provided for non-universal syntax.", "SyntaxError");
+    }
+
+    const reg_map = ensureGlobalMap(ctx, g, "__capsurf_registeredProperties");
+    defer JS_FreeValue(ctx, reg_map);
+    const name_js = jsNewString(ctx, name_s);
+    defer JS_FreeValue(ctx, name_js);
+
+    const has_fn = JS_GetPropertyStr(ctx, reg_map, "has");
+    defer JS_FreeValue(ctx, has_fn);
+    if (JS_IsFunction(ctx, has_fn)) {
+        let hargs: [1]JSValue = [name_js];
+        const hr = JS_Call(ctx, has_fn, reg_map, 1, unsafe { @ptrCast(&hargs[0]) });
+        const already = jsToBool(ctx, hr);
+        JS_FreeValue(ctx, hr);
+        if (already) {
+            JS_FreeValue(ctx, init_js);
+            const msg = std.fmt.allocPrint(alloc, "Failed to execute 'registerProperty' on 'CSS': The name provided ('{s}') has already been registered.", .{name_s}) catch "Property already registered.";
+            defer if (@intFromPtr(msg.ptr) != @intFromPtr("Property already registered.".ptr)) alloc.free(msg);
+            return throwDomException(ctx, g, msg, "InvalidModificationError");
+        }
+    }
+
+    const entry = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, entry, "name", JS_DupValue(ctx, name_js));
+    * = JS_SetPropertyStr(ctx, entry, "syntax", jsNewString(ctx, syntax_s));
+    * = JS_SetPropertyStr(ctx, entry, "inherits", jsBool(inherits_b));
+    * = JS_SetPropertyStr(ctx, entry, "initialValue", init_js);
+
+    const set_fn = JS_GetPropertyStr(ctx, reg_map, "set");
+    defer JS_FreeValue(ctx, set_fn);
+    if (JS_IsFunction(ctx, set_fn)) {
+        let sargs: [2]JSValue = [name_js, entry];
+        const sr = JS_Call(ctx, set_fn, reg_map, 2, unsafe { @ptrCast(&sargs[0]) });
+        JS_FreeValue(ctx, sr);
+    }
+    JS_FreeValue(ctx, entry);
+
+    const ep_v = JS_GetPropertyStr(ctx, g, "__capsurf_cssom_epoch");
+    let ep_n: f64 = 0.0;
+    * = JS_ToFloat64(ctx, &ep_n, ep_v);
+    JS_FreeValue(ctx, ep_v);
+    if (std.math.isNan(ep_n)) ep_n = 0.0;
+    * = JS_SetPropertyStr(ctx, g, "__capsurf_cssom_epoch", jsFloat(ep_n + 1.0));
+    return jsUndefined();
+}
+
+@c fn qjs_css_unit_factory(
+    ctx: *JSContext,
+    _: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    _: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    let num: f64 = std.math.nan(f64);
+    if (argc >= 1) {
+        if (JS_ToFloat64(ctx, &num, unsafe { argv[0] }) < 0) {
+            return jsUndefined();
+        }
+    }
+    const obj = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, obj, "value", jsFloat(num));
+    * = JS_SetPropertyStr(ctx, obj, "unit", JS_DupValue(ctx, unsafe { func_data[0] }));
+    return obj;
+}
+
+const CSS_UNIT_NAMES: [63][:0]const u8 = [
+    "number", "percent", "px", "cm", "mm", "Q", "in", "pt", "pc",
+    "em", "ex", "ch", "cap", "ic", "rem", "lh", "rlh", "rcap", "rch",
+    "rex", "ric", "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh",
+    "svi", "svb", "svmin", "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin",
+    "lvmax", "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "cqw", "cqh",
+    "cqi", "cqb", "cqmin", "cqmax", "deg", "grad", "rad", "turn", "s",
+    "ms", "Hz", "kHz", "dpi", "dpcm", "dppx", "fr",
+];
+
 pub fn registerCssomPropsHelpers(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     * = rt;
     defineMethod(ctx, global_obj, "__capsurf_isCssPropertySupported", qjs_isCssPropertySupported, 1);
@@ -2399,6 +2657,12 @@ pub fn registerCssomPropsHelpers(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineMethod(ctx, global_obj, "__capsurf_evalSupportsCondition", qjs_evalSupportsCondition, 1);
     defineMethod(ctx, global_obj, "__capsurf_splitCssDeclarations", qjs_splitCssDeclarations, 1);
     defineMethod(ctx, global_obj, "__capsurf_isValidRegisteredPropertyValue", qjs_isValidRegisteredPropertyValue, 3);
+    defineMethod(ctx, global_obj, "__capsurf_parsePropertySyntax", qjs_parsePropertySyntax, 1);
+
+    const reg_m = ensureGlobalMap(ctx, global_obj, "__capsurf_registeredProperties");
+    JS_FreeValue(ctx, reg_m);
+    const at_m = ensureGlobalMap(ctx, global_obj, "__capsurf_atProperties");
+    JS_FreeValue(ctx, at_m);
 
     let css_obj = JS_GetPropertyStr(ctx, global_obj, "CSS");
     if (css_obj.tag != JS_TAG_OBJECT) {
@@ -2408,5 +2672,45 @@ pub fn registerCssomPropsHelpers(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     }
     defineMethod(ctx, css_obj, "supports", qjs_css_supports, 2);
     defineMethod(ctx, css_obj, "escape", qjs_css_escape, 1);
+    defineMethod(ctx, css_obj, "registerProperty", qjs_css_registerProperty, 1);
+
+    for (u_name of CSS_UNIT_NAMES) {
+        let udata: [1]JSValue = [jsNewString(ctx, u_name)];
+        const ufn = unsafe { JS_NewCFunctionData2(ctx, qjs_css_unit_factory, u_name.ptr, 1, 0, 1, @ptrCast(&udata[0])) };
+        JS_FreeValue(ctx, udata[0]);
+        * = JS_SetPropertyStr(ctx, css_obj, u_name.ptr, ufn);
+    }
+
+    const es_v = JS_GetPropertyStr(ctx, css_obj, "elementSources");
+    if (es_v.tag == JS_TAG_UNDEFINED) {
+        const map_ctor = JS_GetPropertyStr(ctx, global_obj, "Map");
+        if (JS_IsFunction(ctx, map_ctor)) {
+            let dummy: [1]JSValue = [jsUndefined()];
+            const m = JS_CallConstructor(ctx, map_ctor, 0, unsafe { @ptrCast(&dummy[0]) });
+            * = JS_SetPropertyStr(ctx, css_obj, "elementSources", m);
+        }
+        JS_FreeValue(ctx, map_ctor);
+    }
+    JS_FreeValue(ctx, es_v);
+
+    const obj_cls = JS_GetPropertyStr(ctx, global_obj, "Object");
+    const sym_cls = JS_GetPropertyStr(ctx, global_obj, "Symbol");
+    if (obj_cls.tag == JS_TAG_OBJECT && sym_cls.tag == JS_TAG_OBJECT) {
+        const def_prop = JS_GetPropertyStr(ctx, obj_cls, "defineProperty");
+        const to_str_tag = JS_GetPropertyStr(ctx, sym_cls, "toStringTag");
+        if (JS_IsFunction(ctx, def_prop) && to_str_tag.tag != JS_TAG_UNDEFINED) {
+            const desc = JS_NewObject(ctx);
+            * = JS_SetPropertyStr(ctx, desc, "value", jsNewString(ctx, "CSS"));
+            * = JS_SetPropertyStr(ctx, desc, "configurable", jsBool(true));
+            let dargs: [3]JSValue = [css_obj, to_str_tag, desc];
+            const dr = JS_Call(ctx, def_prop, obj_cls, 3, unsafe { @ptrCast(&dargs[0]) });
+            JS_FreeValue(ctx, dr);
+            JS_FreeValue(ctx, desc);
+        }
+        JS_FreeValue(ctx, def_prop);
+        JS_FreeValue(ctx, to_str_tag);
+    }
+    JS_FreeValue(ctx, obj_cls);
+    JS_FreeValue(ctx, sym_cls);
     JS_FreeValue(ctx, css_obj);
 }

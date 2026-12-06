@@ -50,6 +50,7 @@ import { registerCssStyleDeclClass } from "./impl/cssom_style_decl_impl.cp";
 import { registerDomParserAndSerializer } from "./impl/dom_parser_impl.cp";
 import { registerElementCoreHelpers } from "./impl/element_core_impl.cp";
 import { registerNodeCoreClasses } from "./impl/node_core_impl.cp";
+import { registerNodeDomCore } from "./impl/node_dom_core_impl.cp";
 import { registerCssomRuleClasses } from "./impl/cssom_rules_impl.cp";
 import { registerHtmlClassesBatch1 } from "./impl/html_classes_batch1_impl.cp";
 import { registerHtmlClassesBatch2 } from "./impl/html_classes_batch2_impl.cp";
@@ -78,6 +79,18 @@ import { registerHtmlInnerTextAndSlot } from "./impl/html_innertext_slot_impl.cp
 import { registerHtmlImageAndIframe } from "./impl/html_image_iframe_impl.cp";
 import { registerHtmlMediaAndTrack } from "./impl/html_media_track_impl.cp";
 import { registerWindowPageOps } from "./impl/window_page_ops_impl.cp";
+import { registerWindowCssRules } from "./impl/window_css_rules_impl.cp";
+import { registerWindowCssRawMap } from "./impl/window_css_rawmap_impl.cp";
+import { registerWindowCssUsedGeom } from "./impl/window_css_used_geom_impl.cp";
+import { registerWindowCssUsedP1 } from "./impl/window_css_used_p1_impl.cp";
+import { registerWindowCssUsedMid } from "./impl/window_css_used_mid_impl.cp";
+import { registerWindowCssUsedP2 } from "./impl/window_css_used_p2_impl.cp";
+import { registerWindowCssGcs } from "./impl/window_css_gcs_impl.cp";
+import { registerWindowCssTypedOm } from "./impl/window_css_typed_om_impl.cp";
+import { registerWindowLifecycleAndDoc } from "./impl/window_lifecycle_doc_impl.cp";
+import { registerWindowTailGlobals } from "./impl/window_tail_globals_impl.cp";
+import { registerWindowKbdFocus } from "./impl/window_kbd_focus_impl.cp";
+import { registerWindowHitPointer } from "./impl/window_hit_pointer_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5695,6 +5708,7 @@ pub fn mountDom(
     registerElementStyleDirHelpers(raw_ctx, global_obj);
     registerElementScrollGeomHelpers(raw_ctx, global_obj);
     registerNodeCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerNodeDomCore(raw_ctx, global_obj);
     registerFragmentAndShadowClasses(raw_ctx, global_obj);
     registerAnimationsClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerAnimationsCssClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
@@ -5715,6 +5729,18 @@ pub fn mountDom(
     registerHtmlImageAndIframe(raw_ctx, global_obj);
     registerHtmlMediaAndTrack(raw_ctx, global_obj);
     registerWindowPageOps(raw_ctx, global_obj);
+    registerWindowCssRules(raw_ctx, global_obj);
+    registerWindowCssRawMap(raw_ctx, global_obj);
+    registerWindowCssUsedGeom(raw_ctx, global_obj);
+    registerWindowCssUsedP1(raw_ctx, global_obj);
+    registerWindowCssUsedMid(raw_ctx, global_obj);
+    registerWindowCssUsedP2(raw_ctx, global_obj);
+    registerWindowCssGcs(raw_ctx, global_obj);
+    registerWindowCssTypedOm(raw_ctx, global_obj);
+    registerWindowLifecycleAndDoc(raw_ctx, global_obj);
+    registerWindowTailGlobals(raw_ctx, global_obj);
+    registerWindowKbdFocus(raw_ctx, global_obj);
+    registerWindowHitPointer(raw_ctx, global_obj);
     registerEventsCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerStandaloneEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerUiEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

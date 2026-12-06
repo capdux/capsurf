@@ -1,0 +1,4766 @@
+// src/js/impl/window_kbd_focus_impl.cp
+// Native CP implementation for window.js sections:
+// - 14. Named Globals on window for elements with IDs inserted into document
+//       (stampNamedGlobals, wrappedAppendChild, wrappedInsertBefore)
+// - 13. Keyboard Event Dispatch & Sequential Tab Navigation
+//       (tabindex/focusability, contenteditable editing, select keydown, dispatchKeyEvent)
+// - Window postMessage / evalInIframe
+// - Pointer / Mouse / Wheel / Touch Event Dispatch & elementFromPoint pseudo-element wrapper
+
+import {
+    JSContext,
+    JSValue,
+    JS_TAG_OBJECT,
+    JS_TAG_STRING,
+    JS_TAG_INT,
+    JS_TAG_FLOAT64,
+    JS_GetGlobalObject,
+    JS_GetPropertyStr,
+    JS_SetPropertyStr,
+    JS_GetPropertyUint32,
+    JS_SetPropertyUint32,
+    JS_GetProperty,
+    JS_SetProperty,
+    JS_DefinePropertyValueStr,
+    JS_DefinePropertyGetSet,
+    JS_NewAtom,
+    JS_FreeAtom,
+    JS_NewObject,
+    JS_NewArray,
+    JS_NewCFunction2,
+    JS_NewCFunctionData2,
+    JS_CFUNC_generic,
+    JS_SetPrototype,
+    JS_Call,
+    JS_CallConstructor,
+    JS_ToCStringLen2,
+    JS_FreeCString,
+    JS_ToFloat64,
+    JS_ToInt32,
+    JS_FreeValue,
+    JS_DupValue,
+    JS_GetException,
+    JS_Throw,
+    JS_IsArray,
+    JS_IsFunction,
+    JS_JSONStringify,
+    JS_ParseJSON,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_ENUMERABLE,
+    JS_PROP_WRITABLE,
+    JS_PROP_C_W_E,
+    jsInt,
+    jsFloat,
+    jsBool,
+    jsNewString,
+    jsUndefined,
+    jsNull,
+    jsException,
+    jsIsUndefined,
+    jsIsNull,
+    jsIsException,
+    jsToBool,
+} from "../qjs_engine.cp";
+
+import {
+    webidlDefineMethod,
+    webidlThrowTypeError,
+    webidlThrowDOMException,
+} from "../webidl_runtime.cp";
+
+@c {
+    "quickjs.h",
+    fn JS_HasProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): i32;
+    fn JS_IsConstructor(ctx: *JSContext, val: JSValue): i32;
+    fn JS_Eval(ctx: *JSContext, input: [*]const u8, input_len: usize, filename: [*:0]const u8, eval_flags: i32): JSValue;
+}
+
+const WKF_EVAL_TYPE_GLOBAL: i32 = 0;
+
+// ============================================================================
+// Per-module scalar state (mirrors window.js closure state)
+// ============================================================================
+
+let wkf_last_key_down_prevented: bool = false;
+let wkf_pointer_down_prevented: bool = false;
+let wkf_held_buttons_mask: i32 = 0;
+let wkf_has_last_mouse: bool = false;
+let wkf_last_mouse_x: f64 = 0.0;
+let wkf_last_mouse_y: f64 = 0.0;
+let wkf_pseudo_epoch: f64 = -1.0;
+let wkf_pseudo_has_rules: bool = false;
+
+// ============================================================================
+// Common Helpers
+// ============================================================================
+
+fn wkfDupeZ(alloc: std.mem.Allocator, s: []const u8): ([:0]u8)? {
+    const buf = alloc.allocSentinel(u8, s.len, 0) catch return null;
+    if (s.len > 0) unsafe { @memcpy(buf[0..s.len], s); }
+    return buf;
+}
+
+fn wkfClearExc(ctx: *JSContext) {
+    const ex = JS_GetException(ctx);
+    JS_FreeValue(ctx, ex);
+}
+
+fn wkfIsObj(v: JSValue): bool {
+    return v.tag == JS_TAG_OBJECT && !jsIsNull(v);
+}
+
+fn wkfSameObj(a: JSValue, b: JSValue): bool {
+    if (a.tag != b.tag) return false;
+    return unsafe { a.u.uint64 == b.u.uint64 };
+}
+
+fn wkfIsNum(v: JSValue): bool {
+    return v.tag == JS_TAG_INT || v.tag == JS_TAG_FLOAT64;
+}
+
+fn wkfToF64(ctx: *JSContext, val: JSValue, fallback: f64): f64 {
+    let out: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &out, val) != 0) {
+        wkfClearExc(ctx);
+        return fallback;
+    }
+    if (std.math.isNan(out)) return fallback;
+    return out;
+}
+
+fn wkfToI32(ctx: *JSContext, val: JSValue, fallback: i32): i32 {
+    let out: i32 = 0;
+    if (JS_ToInt32(ctx, &out, val) != 0) {
+        wkfClearExc(ctx);
+        return fallback;
+    }
+    return out;
+}
+
+fn wkfToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) {
+        wkfClearExc(ctx);
+        return alloc.dupe(u8, "") catch unreachable;
+    }
+    defer JS_FreeCString(ctx, ptr);
+    const out = alloc.alloc(u8, len) catch return alloc.dupe(u8, "") catch unreachable;
+    if (len > 0) unsafe { @memcpy(out, ptr.?[0..len]); }
+    return out;
+}
+
+fn wkfToLower(alloc: std.mem.Allocator, s: []const u8): []u8 {
+    let out = alloc.alloc(u8, s.len) catch return alloc.dupe(u8, "") catch unreachable;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        out[i] = if (ch >= 'A' && ch <= 'Z') ch + 32 else ch;
+    }
+    return out;
+}
+
+fn wkfToUpper(alloc: std.mem.Allocator, s: []const u8): []u8 {
+    let out = alloc.alloc(u8, s.len) catch return alloc.dupe(u8, "") catch unreachable;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        out[i] = if (ch >= 'a' && ch <= 'z') ch - 32 else ch;
+    }
+    return out;
+}
+
+fn wkfTrimAscii(s: []const u8): []const u8 {
+    let start: usize = 0;
+    while (start < s.len && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n')) : (start += 1) {}
+    let end: usize = s.len;
+    while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\r' || s[end - 1] == '\n')) : (end -= 1) {}
+    return s[start..end];
+}
+
+fn wkfEql(a: []const u8, b: []const u8): bool {
+    return std.mem.eql(u8, a, b);
+}
+
+fn wkfStartsWith(s: []const u8, prefix: []const u8): bool {
+    return std.mem.startsWith(u8, s, prefix);
+}
+
+fn wkfEndsWith(s: []const u8, suffix: []const u8): bool {
+    return std.mem.endsWith(u8, s, suffix);
+}
+
+fn wkfContains(s: []const u8, needle: []const u8): bool {
+    return std.mem.indexOf(u8, s, needle) != null;
+}
+
+fn wkfGetStrProp(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
+    if (!wkfIsObj(obj)) return jsUndefined();
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, name) };
+    if (jsIsException(v)) {
+        wkfClearExc(ctx);
+        return jsUndefined();
+    }
+    return v;
+}
+
+fn wkfGetPropBool(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): bool {
+    const v = wkfGetStrProp(ctx, obj, name);
+    defer JS_FreeValue(ctx, v);
+    return jsToBool(ctx, v);
+}
+
+fn wkfGetPropI32(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, fallback: i32): i32 {
+    const v = wkfGetStrProp(ctx, obj, name);
+    defer JS_FreeValue(ctx, v);
+    if (!wkfIsNum(v)) return fallback;
+    return wkfToI32(ctx, v, fallback);
+}
+
+fn wkfGetPropF64(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, fallback: f64): f64 {
+    const v = wkfGetStrProp(ctx, obj, name);
+    defer JS_FreeValue(ctx, v);
+    if (!wkfIsNum(v)) return fallback;
+    return wkfToF64(ctx, v, fallback);
+}
+
+fn wkfGetPropSlice(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, name: [*:0]const u8): []u8 {
+    const v = wkfGetStrProp(ctx, obj, name);
+    defer JS_FreeValue(ctx, v);
+    if (jsIsUndefined(v) || jsIsNull(v)) return alloc.dupe(u8, "") catch unreachable;
+    return wkfToSlice(ctx, alloc, v);
+}
+
+fn wkfGetNodeType(ctx: *JSContext, node: JSValue): i32 {
+    return wkfGetPropI32(ctx, node, "nodeType", 0);
+}
+
+fn wkfGetTagLower(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): []u8 {
+    const ln = wkfGetStrProp(ctx, el, "localName");
+    if (!jsIsUndefined(ln) && !jsIsNull(ln)) {
+        const s = wkfToSlice(ctx, alloc, ln);
+        JS_FreeValue(ctx, ln);
+        if (s.len > 0) {
+            const low = wkfToLower(alloc, s);
+            alloc.free(s);
+            return low;
+        }
+        alloc.free(s);
+    } else {
+        JS_FreeValue(ctx, ln);
+    }
+    const tn = wkfGetStrProp(ctx, el, "tagName");
+    defer JS_FreeValue(ctx, tn);
+    if (jsIsUndefined(tn) || jsIsNull(tn)) return alloc.dupe(u8, "") catch unreachable;
+    const s = wkfToSlice(ctx, alloc, tn);
+    const low = wkfToLower(alloc, s);
+    alloc.free(s);
+    return low;
+}
+
+fn wkfCallMethod0(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
+    if (!wkfIsObj(obj)) return jsUndefined();
+    const fn_val = wkfGetStrProp(ctx, obj, name);
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    let empty_args: [0]JSValue = [];
+    const res = unsafe { JS_Call(ctx, fn_val, obj, 0, &empty_args) };
+    if (jsIsException(res)) {
+        wkfClearExc(ctx);
+        return jsUndefined();
+    }
+    return res;
+}
+
+fn wkfCallMethod1(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, arg0: JSValue): JSValue {
+    if (!wkfIsObj(obj)) return jsUndefined();
+    const fn_val = wkfGetStrProp(ctx, obj, name);
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    let args: [1]JSValue = [arg0];
+    const res = unsafe { JS_Call(ctx, fn_val, obj, 1, &args) };
+    if (jsIsException(res)) {
+        wkfClearExc(ctx);
+        return jsUndefined();
+    }
+    return res;
+}
+
+fn wkfCallMethod2(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, arg0: JSValue, arg1: JSValue): JSValue {
+    if (!wkfIsObj(obj)) return jsUndefined();
+    const fn_val = wkfGetStrProp(ctx, obj, name);
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    let args: [2]JSValue = [arg0, arg1];
+    const res = unsafe { JS_Call(ctx, fn_val, obj, 2, &args) };
+    if (jsIsException(res)) {
+        wkfClearExc(ctx);
+        return jsUndefined();
+    }
+    return res;
+}
+
+fn wkfHasAttribute(ctx: *JSContext, el: JSValue, attr_name: []const u8): bool {
+    if (!wkfIsObj(el)) return false;
+    const fn_val = wkfGetStrProp(ctx, el, "hasAttribute");
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return false;
+    const s = jsNewString(ctx, attr_name);
+    defer JS_FreeValue(ctx, s);
+    let args: [1]JSValue = [s];
+    const res = unsafe { JS_Call(ctx, fn_val, el, 1, &args) };
+    if (jsIsException(res)) {
+        wkfClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, res);
+    return jsToBool(ctx, res);
+}
+
+fn wkfGetAttribute(ctx: *JSContext, el: JSValue, attr_name: []const u8): JSValue {
+    if (!wkfIsObj(el)) return jsNull();
+    const fn_val = wkfGetStrProp(ctx, el, "getAttribute");
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsNull();
+    const s = jsNewString(ctx, attr_name);
+    defer JS_FreeValue(ctx, s);
+    let args: [1]JSValue = [s];
+    const res = unsafe { JS_Call(ctx, fn_val, el, 1, &args) };
+    if (jsIsException(res)) {
+        wkfClearExc(ctx);
+        return jsNull();
+    }
+    return res;
+}
+
+fn wkfGetDoc(ctx: *JSContext, global: JSValue): JSValue {
+    return wkfGetStrProp(ctx, global, "document");
+}
+
+fn wkfSetOnAllGlobals(ctx: *JSContext, global: JSValue, name: [*:0]const u8, val: JSValue) {
+    unsafe { * = JS_SetPropertyStr(ctx, global, name, JS_DupValue(ctx, val)); }
+    const win = wkfGetStrProp(ctx, global, "window");
+    if (wkfIsObj(win) && !wkfSameObj(win, global)) {
+        unsafe { * = JS_SetPropertyStr(ctx, win, name, JS_DupValue(ctx, val)); }
+    }
+    JS_FreeValue(ctx, win);
+    const gt = wkfGetStrProp(ctx, global, "globalThis");
+    if (wkfIsObj(gt) && !wkfSameObj(gt, global)) {
+        unsafe { * = JS_SetPropertyStr(ctx, gt, name, JS_DupValue(ctx, val)); }
+    }
+    JS_FreeValue(ctx, gt);
+}
+
+fn wkfGetEventCtor(ctx: *JSContext, global: JSValue, name: [*:0]const u8): JSValue {
+    const ne = wkfGetStrProp(ctx, global, "__capsurf_nativeEvents");
+    if (wkfIsObj(ne)) {
+        const ctor = wkfGetStrProp(ctx, ne, name);
+        if (JS_IsFunction(ctx, ctor)) {
+            JS_FreeValue(ctx, ne);
+            return ctor;
+        }
+        JS_FreeValue(ctx, ctor);
+    }
+    JS_FreeValue(ctx, ne);
+    const gc = wkfGetStrProp(ctx, global, name);
+    if (JS_IsFunction(ctx, gc)) return gc;
+    JS_FreeValue(ctx, gc);
+    return jsUndefined();
+}
+
+fn wkfGetEventCtorFallback(ctx: *JSContext, global: JSValue, primary: [*:0]const u8, secondary: [*:0]const u8): JSValue {
+    const c1 = wkfGetEventCtor(ctx, global, primary);
+    if (JS_IsFunction(ctx, c1)) return c1;
+    JS_FreeValue(ctx, c1);
+    const c2 = wkfGetEventCtor(ctx, global, secondary);
+    if (JS_IsFunction(ctx, c2)) return c2;
+    JS_FreeValue(ctx, c2);
+    return wkfGetEventCtor(ctx, global, "Event");
+}
+
+fn wkfNewEvent2(ctx: *JSContext, ctor: JSValue, type_str: []const u8, opts: JSValue): JSValue {
+    if (!JS_IsFunction(ctx, ctor)) return jsUndefined();
+    const t = jsNewString(ctx, type_str);
+    defer JS_FreeValue(ctx, t);
+    let args: [2]JSValue = [t, opts];
+    const ev = unsafe { JS_CallConstructor(ctx, ctor, 2, &args) };
+    if (jsIsException(ev)) {
+        wkfClearExc(ctx);
+        return jsUndefined();
+    }
+    return ev;
+}
+
+fn wkfDispatchTrusted(ctx: *JSContext, global: JSValue, target: JSValue, ev: JSValue): bool {
+    if (!wkfIsObj(target) || !wkfIsObj(ev)) return true;
+    const dt = wkfGetStrProp(ctx, global, "__capsurf_dispatchTrustedEvent");
+    if (JS_IsFunction(ctx, dt)) {
+        let args: [2]JSValue = [target, ev];
+        const res = unsafe { JS_Call(ctx, dt, global, 2, &args) };
+        JS_FreeValue(ctx, dt);
+        if (jsIsException(res)) {
+            wkfClearExc(ctx);
+            return true;
+        }
+        defer JS_FreeValue(ctx, res);
+        return jsToBool(ctx, res);
+    }
+    JS_FreeValue(ctx, dt);
+    const res = wkfCallMethod1(ctx, target, "dispatchEvent", ev);
+    defer JS_FreeValue(ctx, res);
+    return jsToBool(ctx, res);
+}
+
+fn wkfGetComputedStyle(ctx: *JSContext, global: JSValue, el: JSValue, pseudo: ([]const u8)?): JSValue {
+    const gcs = wkfGetStrProp(ctx, global, "getComputedStyle");
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return jsNull();
+    if (p := pseudo) {
+        const ps = jsNewString(ctx, p);
+        defer JS_FreeValue(ctx, ps);
+        let args: [2]JSValue = [el, ps];
+        const res = unsafe { JS_Call(ctx, gcs, global, 2, &args) };
+        if (jsIsException(res)) {
+            wkfClearExc(ctx);
+            return jsNull();
+        }
+        return res;
+    }
+    let args: [1]JSValue = [el];
+    const res = unsafe { JS_Call(ctx, gcs, global, 1, &args) };
+    if (jsIsException(res)) {
+        wkfClearExc(ctx);
+        return jsNull();
+    }
+    return res;
+}
+
+fn wkfGetArrayLen(ctx: *JSContext, arr: JSValue): u32 {
+    if (!wkfIsObj(arr)) return 0;
+    const lv = wkfGetStrProp(ctx, arr, "length");
+    defer JS_FreeValue(ctx, lv);
+    const n = wkfToI32(ctx, lv, 0);
+    return if (n > 0) @as(u32, @intCast(n)) else 0;
+}
+
+fn wkfNodeIsConnected(ctx: *JSContext, global: JSValue, container: JSValue): bool {
+    if (!wkfIsObj(container)) return false;
+    const doc = wkfGetDoc(ctx, global);
+    defer JS_FreeValue(ctx, doc);
+    if (wkfSameObj(container, doc)) return true;
+    const body = wkfGetStrProp(ctx, doc, "body");
+    defer JS_FreeValue(ctx, body);
+    if (wkfIsObj(body) && wkfSameObj(container, body)) return true;
+    return wkfGetPropBool(ctx, container, "isConnected");
+}
+
+// ============================================================================
+// Section 14: Named Globals on window for elements with IDs
+// ============================================================================
+
+@c fn wkfNamedGetterFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    return unsafe { JS_DupValue(ctx, func_data[0]) };
+}
+
+@c fn wkfNamedSetterFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    const val = if (argc > 0) unsafe { argv[0] } else jsUndefined();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, unsafe { func_data[0] }, 0);
+    if (ptr != null) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, global, ptr.?, JS_DupValue(ctx, val), JS_PROP_C_W_E); }
+        JS_FreeCString(ctx, ptr);
+    } else {
+        wkfClearExc(ctx);
+    }
+    return jsUndefined();
+}
+
+fn wkfHasOwnOrProtoProp(ctx: *JSContext, obj: JSValue, name_z: [*:0]const u8): bool {
+    const atom = JS_NewAtom(ctx, name_z);
+    defer JS_FreeAtom(ctx, atom);
+    const has = JS_HasProperty(ctx, obj, atom);
+    if (has < 0) {
+        wkfClearExc(ctx);
+        return true;
+    }
+    return has != 0;
+}
+
+fn wkfDefineNamedPropOn(ctx: *JSContext, target: JSValue, name_z: [*:0]const u8, getter: JSValue, setter: JSValue) {
+    const atom = JS_NewAtom(ctx, name_z);
+    defer JS_FreeAtom(ctx, atom);
+    * = JS_DefinePropertyGetSet(
+        ctx,
+        target,
+        atom,
+        JS_DupValue(ctx, getter),
+        JS_DupValue(ctx, setter),
+        JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE,
+    );
+}
+
+fn wkfStampNamedGlobals(ctx: *JSContext, global: JSValue, node: JSValue) {
+    if (!wkfIsObj(node)) return;
+    const alloc = std.heap.page_allocator;
+    const nt = wkfGetNodeType(ctx, node);
+    if (nt == 1) {
+        const id_val = wkfGetStrProp(ctx, node, "id");
+        if (id_val.tag == JS_TAG_STRING) {
+            const id_slice = wkfToSlice(ctx, alloc, id_val);
+            defer alloc.free(id_slice);
+            if (id_slice.len > 0) {
+                const c0 = id_slice[0];
+                const bad_start = (c0 >= '0' && c0 <= '9') || c0 == '_' || c0 == '$';
+                if (!bad_start) {
+                    const id_z = wkfDupeZ(alloc, id_slice);
+                    if (z := id_z) {
+                        defer alloc.free(z);
+                        if (!wkfHasOwnOrProtoProp(ctx, global, z.ptr)) {
+                            let gdata: [1]JSValue = [JS_DupValue(ctx, node)];
+                            const getter = unsafe { JS_NewCFunctionData2(ctx, wkfNamedGetterFn, "get", 0, 0, 1, &gdata) };
+                            JS_FreeValue(ctx, gdata[0]);
+
+                            let sdata: [1]JSValue = [JS_DupValue(ctx, id_val)];
+                            const setter = unsafe { JS_NewCFunctionData2(ctx, wkfNamedSetterFn, "set", 1, 0, 1, &sdata) };
+                            JS_FreeValue(ctx, sdata[0]);
+
+                            wkfDefineNamedPropOn(ctx, global, z.ptr, getter, setter);
+
+                            const win = wkfGetStrProp(ctx, global, "window");
+                            if (wkfIsObj(win) && !wkfSameObj(win, global) && !wkfHasOwnOrProtoProp(ctx, win, z.ptr)) {
+                                wkfDefineNamedPropOn(ctx, win, z.ptr, getter, setter);
+                            }
+                            JS_FreeValue(ctx, win);
+
+                            const gt = wkfGetStrProp(ctx, global, "globalThis");
+                            if (wkfIsObj(gt) && !wkfSameObj(gt, global) && !wkfHasOwnOrProtoProp(ctx, gt, z.ptr)) {
+                                wkfDefineNamedPropOn(ctx, gt, z.ptr, getter, setter);
+                            }
+                            JS_FreeValue(ctx, gt);
+
+                            JS_FreeValue(ctx, getter);
+                            JS_FreeValue(ctx, setter);
+                        }
+                    }
+                }
+            }
+        }
+        JS_FreeValue(ctx, id_val);
+    }
+
+    let kids = wkfGetStrProp(ctx, node, "childNodes");
+    if (!wkfIsObj(kids)) {
+        JS_FreeValue(ctx, kids);
+        kids = wkfGetStrProp(ctx, node, "_children");
+    }
+    defer JS_FreeValue(ctx, kids);
+    const klen = wkfGetArrayLen(ctx, kids);
+    let i: u32 = 0;
+    while (i < klen) : (i += 1) {
+        const k = JS_GetPropertyUint32(ctx, kids, i);
+        wkfStampNamedGlobals(ctx, global, k);
+        JS_FreeValue(ctx, k);
+    }
+}
+
+fn wkfStampFragmentChildren(ctx: *JSContext, global: JSValue, frag: JSValue) {
+    if (!wkfIsObj(frag)) return;
+    if (wkfGetNodeType(ctx, frag) != 11) return;
+    let kids = wkfGetStrProp(ctx, frag, "childNodes");
+    if (!wkfIsObj(kids)) {
+        JS_FreeValue(ctx, kids);
+        kids = wkfGetStrProp(ctx, frag, "_children");
+    }
+    defer JS_FreeValue(ctx, kids);
+    const klen = wkfGetArrayLen(ctx, kids);
+    let i: u32 = 0;
+    while (i < klen) : (i += 1) {
+        const k = JS_GetPropertyUint32(ctx, kids, i);
+        wkfStampNamedGlobals(ctx, global, k);
+        JS_FreeValue(ctx, k);
+    }
+}
+
+fn wkfDispatchSimpleEvent(ctx: *JSContext, global: JSValue, target: JSValue, ev_type: []const u8) {
+    if (!wkfIsObj(target)) return;
+    const dp = wkfGetStrProp(ctx, target, "dispatchEvent");
+    defer JS_FreeValue(ctx, dp);
+    if (!JS_IsFunction(ctx, dp)) return;
+    const ev_ctor = wkfGetEventCtor(ctx, global, "Event");
+    defer JS_FreeValue(ctx, ev_ctor);
+    if (!JS_IsFunction(ctx, ev_ctor)) return;
+    const t = jsNewString(ctx, ev_type);
+    defer JS_FreeValue(ctx, t);
+    let cargs: [1]JSValue = [t];
+    const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 1, &cargs) };
+    if (jsIsException(ev)) {
+        wkfClearExc(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, ev);
+    let dargs: [1]JSValue = [ev];
+    const r = unsafe { JS_Call(ctx, dp, target, 1, &dargs) };
+    if (jsIsException(r)) wkfClearExc(ctx);
+    else JS_FreeValue(ctx, r);
+}
+
+fn wkfIsJsMime(ct: []const u8): bool {
+    return wkfEql(ct, "text/javascript") ||
+        wkfEql(ct, "application/javascript") ||
+        wkfEql(ct, "application/x-javascript") ||
+        wkfEql(ct, "text/ecmascript") ||
+        wkfEql(ct, "application/ecmascript") ||
+        wkfEql(ct, "text/jscript") ||
+        wkfEql(ct, "text/livescript") ||
+        wkfEql(ct, "text/javascript1.0") ||
+        wkfEql(ct, "text/javascript1.1") ||
+        wkfEql(ct, "text/javascript1.2") ||
+        wkfEql(ct, "text/javascript1.3") ||
+        wkfEql(ct, "text/javascript1.4") ||
+        wkfEql(ct, "text/javascript1.5");
+}
+
+@c fn wkfScriptBufThenFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    const child = unsafe { func_data[0] };
+    const enc_val = unsafe { func_data[1] };
+    const buf = if (argc > 0) unsafe { argv[0] } else jsUndefined();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const td_ctor = wkfGetStrProp(ctx, global, "TextDecoder");
+    const u8_ctor = wkfGetStrProp(ctx, global, "Uint8Array");
+    defer JS_FreeValue(ctx, td_ctor);
+    defer JS_FreeValue(ctx, u8_ctor);
+
+    let code_val = jsNewString(ctx, "");
+    if (JS_IsFunction(ctx, td_ctor) && JS_IsFunction(ctx, u8_ctor)) {
+        let u8args: [1]JSValue = [buf];
+        const u8arr = unsafe { JS_CallConstructor(ctx, u8_ctor, 1, &u8args) };
+        if (!jsIsException(u8arr)) {
+            defer JS_FreeValue(ctx, u8arr);
+            let tdargs: [1]JSValue = [enc_val];
+            let td = unsafe { JS_CallConstructor(ctx, td_ctor, 1, &tdargs) };
+            if (jsIsException(td)) {
+                wkfClearExc(ctx);
+                const utf8_s = jsNewString(ctx, "utf-8");
+                defer JS_FreeValue(ctx, utf8_s);
+                let fb_args: [1]JSValue = [utf8_s];
+                td = unsafe { JS_CallConstructor(ctx, td_ctor, 1, &fb_args) };
+            }
+            if (!jsIsException(td)) {
+                defer JS_FreeValue(ctx, td);
+                const dec_buf = wkfCallMethod1(ctx, td, "decode", u8arr);
+                if (!jsIsUndefined(dec_buf)) {
+                    JS_FreeValue(ctx, code_val);
+                    code_val = dec_buf;
+                } else {
+                    JS_FreeValue(ctx, dec_buf);
+                }
+            } else {
+                wkfClearExc(ctx);
+            }
+        } else {
+            wkfClearExc(ctx);
+        }
+    }
+    defer JS_FreeValue(ctx, code_val);
+
+    let clen: usize = 0;
+    const cptr = JS_ToCStringLen2(ctx, &clen, code_val, 0);
+    if (cptr != null) {
+        const eval_res = JS_Eval(ctx, cptr.?, clen, "<script>", WKF_EVAL_TYPE_GLOBAL);
+        JS_FreeCString(ctx, cptr);
+        if (jsIsException(eval_res)) {
+            wkfClearExc(ctx);
+            wkfDispatchSimpleEvent(ctx, global, child, "error");
+        } else {
+            JS_FreeValue(ctx, eval_res);
+            wkfDispatchSimpleEvent(ctx, global, child, "load");
+        }
+    } else {
+        wkfClearExc(ctx);
+        wkfDispatchSimpleEvent(ctx, global, child, "error");
+    }
+    return jsUndefined();
+}
+
+@c fn wkfScriptFetchThenFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    const alloc = std.heap.page_allocator;
+    const child = unsafe { func_data[0] };
+    const resp = if (argc > 0) unsafe { argv[0] } else jsUndefined();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const headers = wkfGetStrProp(ctx, resp, "headers");
+    defer JS_FreeValue(ctx, headers);
+
+    let xcto_slice = alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(xcto_slice);
+    let raw_ct_slice = alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(raw_ct_slice);
+
+    if (wkfIsObj(headers)) {
+        const k1 = jsNewString(ctx, "x-content-type-options");
+        defer JS_FreeValue(ctx, k1);
+        const v1 = wkfCallMethod1(ctx, headers, "get", k1);
+        if (!jsIsNull(v1) && !jsIsUndefined(v1)) {
+            alloc.free(xcto_slice);
+            xcto_slice = wkfToSlice(ctx, alloc, v1);
+        }
+        JS_FreeValue(ctx, v1);
+
+        const k2 = jsNewString(ctx, "content-type");
+        defer JS_FreeValue(ctx, k2);
+        const v2 = wkfCallMethod1(ctx, headers, "get", k2);
+        if (!jsIsNull(v2) && !jsIsUndefined(v2)) {
+            alloc.free(raw_ct_slice);
+            raw_ct_slice = wkfToSlice(ctx, alloc, v2);
+        }
+        JS_FreeValue(ctx, v2);
+    }
+
+    const comma_pos = std.mem.indexOfScalar(u8, xcto_slice, ',') orelse xcto_slice.len;
+    const first_tok_low = wkfToLower(alloc, wkfTrimAscii(xcto_slice[0..comma_pos]));
+    defer alloc.free(first_tok_low);
+
+    let ct_essence = alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(ct_essence);
+    let charset_val = jsUndefined();
+    defer JS_FreeValue(ctx, charset_val);
+
+    const extract_fn = wkfGetStrProp(ctx, global, "__capsurf_extractMimeInfo");
+    if (raw_ct_slice.len > 0 && JS_IsFunction(ctx, extract_fn)) {
+        const rct_js = jsNewString(ctx, raw_ct_slice);
+        defer JS_FreeValue(ctx, rct_js);
+        let eargs: [1]JSValue = [rct_js];
+        const info = unsafe { JS_Call(ctx, extract_fn, global, 1, &eargs) };
+        if (!jsIsException(info) && wkfIsObj(info)) {
+            alloc.free(ct_essence);
+            ct_essence = wkfGetPropSlice(ctx, alloc, info, "essence");
+            JS_FreeValue(ctx, charset_val);
+            charset_val = wkfGetStrProp(ctx, info, "charset");
+            JS_FreeValue(ctx, info);
+        } else {
+            if (jsIsException(info)) wkfClearExc(ctx);
+            else JS_FreeValue(ctx, info);
+        }
+    } else {
+        const semi_pos = std.mem.indexOfScalar(u8, raw_ct_slice, ';') orelse raw_ct_slice.len;
+        alloc.free(ct_essence);
+        ct_essence = wkfToLower(alloc, wkfTrimAscii(raw_ct_slice[0..semi_pos]));
+    }
+    JS_FreeValue(ctx, extract_fn);
+
+    if (wkfEql(first_tok_low, "nosniff") && !wkfIsJsMime(ct_essence)) {
+        wkfDispatchSimpleEvent(ctx, global, child, "error");
+        return jsUndefined();
+    }
+
+    let enc_label = jsUndefined();
+    if (!jsIsUndefined(charset_val) && !jsIsNull(charset_val) && jsToBool(ctx, charset_val)) {
+        enc_label = JS_DupValue(ctx, charset_val);
+    } else {
+        const cc = wkfGetStrProp(ctx, child, "charset");
+        if (!jsIsUndefined(cc) && !jsIsNull(cc) && jsToBool(ctx, cc)) {
+            enc_label = cc;
+        } else {
+            JS_FreeValue(ctx, cc);
+            enc_label = jsNewString(ctx, "utf-8");
+        }
+    }
+    defer JS_FreeValue(ctx, enc_label);
+
+    const ab_prom = wkfCallMethod0(ctx, resp, "arrayBuffer");
+    defer JS_FreeValue(ctx, ab_prom);
+    if (!wkfIsObj(ab_prom)) return jsUndefined();
+
+    let bdata: [2]JSValue = [JS_DupValue(ctx, child), JS_DupValue(ctx, enc_label)];
+    const on_buf = unsafe { JS_NewCFunctionData2(ctx, wkfScriptBufThenFn, "", 1, 0, 2, &bdata) };
+    JS_FreeValue(ctx, bdata[0]);
+    JS_FreeValue(ctx, bdata[1]);
+    defer JS_FreeValue(ctx, on_buf);
+
+    return wkfCallMethod1(ctx, ab_prom, "then", on_buf);
+}
+
+@c fn wkfScriptFetchErrFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    wkfDispatchSimpleEvent(ctx, global, unsafe { func_data[0] }, "error");
+    return jsUndefined();
+}
+
+@c fn wkfMediaFetchThenFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    wkfDispatchSimpleEvent(ctx, global, unsafe { func_data[0] }, "progress");
+    return jsUndefined();
+}
+
+@c fn wkfNoopFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsUndefined();
+}
+
+@c fn wkfWrappedAppendChildFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = magic;
+    const alloc = std.heap.page_allocator;
+    const orig_fn = unsafe { func_data[0] };
+    const child = if (argc > 0) unsafe { argv[0] } else jsUndefined();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    wkfStampFragmentChildren(ctx, global, child);
+
+    let cargs: [1]JSValue = [child];
+    const res = unsafe { JS_Call(ctx, orig_fn, this_val, argc, &cargs) };
+    if (jsIsException(res)) return res;
+
+    if (wkfIsObj(child) && wkfNodeIsConnected(ctx, global, this_val)) {
+        wkfStampNamedGlobals(ctx, global, child);
+        const tag = wkfGetTagLower(ctx, alloc, child);
+        defer alloc.free(tag);
+        if (wkfEql(tag, "iframe") || wkfEql(tag, "frame")) {
+            const cw = wkfGetStrProp(ctx, child, "contentWindow");
+            JS_FreeValue(ctx, cw);
+        } else if (wkfEql(tag, "script")) {
+            const src_val = wkfGetStrProp(ctx, child, "src");
+            defer JS_FreeValue(ctx, src_val);
+            const already = wkfGetPropBool(ctx, child, "_capsurfScriptFetched");
+            if (!already && jsToBool(ctx, src_val)) {
+                const s_src = wkfToSlice(ctx, alloc, src_val);
+                defer alloc.free(s_src);
+                if (s_src.len > 0 && !wkfEndsWith(s_src, "/testharness.js") && !wkfEndsWith(s_src, "/testharnessreport.js")) {
+                    unsafe { * = JS_SetPropertyStr(ctx, child, "_capsurfScriptFetched", jsBool(true)); }
+                    const fetch_fn = wkfGetStrProp(ctx, global, "fetch");
+                    defer JS_FreeValue(ctx, fetch_fn);
+                    if (JS_IsFunction(ctx, fetch_fn)) {
+                        const src_js = jsNewString(ctx, s_src);
+                        defer JS_FreeValue(ctx, src_js);
+                        let fargs: [1]JSValue = [src_js];
+                        const prom = unsafe { JS_Call(ctx, fetch_fn, global, 1, &fargs) };
+                        if (jsIsException(prom)) {
+                            wkfClearExc(ctx);
+                        } else {
+                            defer JS_FreeValue(ctx, prom);
+                            if (wkfIsObj(prom)) {
+                                let tdata: [1]JSValue = [JS_DupValue(ctx, child)];
+                                const on_ok = unsafe { JS_NewCFunctionData2(ctx, wkfScriptFetchThenFn, "", 1, 0, 1, &tdata) };
+                                const on_err = unsafe { JS_NewCFunctionData2(ctx, wkfScriptFetchErrFn, "", 0, 0, 1, &tdata) };
+                                JS_FreeValue(ctx, tdata[0]);
+                                defer JS_FreeValue(ctx, on_ok);
+                                defer JS_FreeValue(ctx, on_err);
+                                const p2 = wkfCallMethod2(ctx, prom, "then", on_ok, on_err);
+                                JS_FreeValue(ctx, p2);
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (wkfEql(tag, "audio") || wkfEql(tag, "video")) {
+            const src_val = wkfGetStrProp(ctx, child, "src");
+            defer JS_FreeValue(ctx, src_val);
+            if (jsToBool(ctx, src_val)) {
+                const s_src = wkfToSlice(ctx, alloc, src_val);
+                defer alloc.free(s_src);
+                const fetch_fn = wkfGetStrProp(ctx, global, "fetch");
+                defer JS_FreeValue(ctx, fetch_fn);
+                if (JS_IsFunction(ctx, fetch_fn)) {
+                    const src_js = jsNewString(ctx, s_src);
+                    const init_obj = JS_NewObject(ctx);
+                    const hdrs = JS_NewObject(ctx);
+                    unsafe {
+                        * = JS_SetPropertyStr(ctx, hdrs, "Range", jsNewString(ctx, "bytes=0-"));
+                        * = JS_SetPropertyStr(ctx, init_obj, "headers", hdrs);
+                    }
+                    defer JS_FreeValue(ctx, src_js);
+                    defer JS_FreeValue(ctx, init_obj);
+                    let fargs: [2]JSValue = [src_js, init_obj];
+                    const prom = unsafe { JS_Call(ctx, fetch_fn, global, 2, &fargs) };
+                    if (jsIsException(prom)) {
+                        wkfClearExc(ctx);
+                    } else {
+                        defer JS_FreeValue(ctx, prom);
+                        if (wkfIsObj(prom)) {
+                            let tdata: [1]JSValue = [JS_DupValue(ctx, child)];
+                            const on_ok = unsafe { JS_NewCFunctionData2(ctx, wkfMediaFetchThenFn, "", 0, 0, 1, &tdata) };
+                            JS_FreeValue(ctx, tdata[0]);
+                            const on_err = unsafe { JS_NewCFunction2(ctx, wkfNoopFn, "", 0, JS_CFUNC_generic, 0) };
+                            defer JS_FreeValue(ctx, on_ok);
+                            defer JS_FreeValue(ctx, on_err);
+                            const p2 = wkfCallMethod2(ctx, prom, "then", on_ok, on_err);
+                            JS_FreeValue(ctx, p2);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return res;
+}
+
+@c fn wkfWrappedInsertBeforeFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = magic;
+    const orig_fn = unsafe { func_data[0] };
+    const new_child = if (argc > 0) unsafe { argv[0] } else jsUndefined();
+    const ref_child = if (argc > 1) unsafe { argv[1] } else jsUndefined();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    wkfStampFragmentChildren(ctx, global, new_child);
+
+    let cargs: [2]JSValue = [new_child, ref_child];
+    const res = unsafe { JS_Call(ctx, orig_fn, this_val, argc, &cargs) };
+    if (jsIsException(res)) return res;
+
+    if (wkfIsObj(new_child) && wkfNodeIsConnected(ctx, global, this_val)) {
+        wkfStampNamedGlobals(ctx, global, new_child);
+    }
+    return res;
+}
+
+fn installNamedGlobalsHooks(ctx: *JSContext, global: JSValue) {
+    const node_ctor = wkfGetStrProp(ctx, global, "Node");
+    const el_ctor = wkfGetStrProp(ctx, global, "Element");
+    const node_proto = wkfGetStrProp(ctx, node_ctor, "prototype");
+    const el_proto = wkfGetStrProp(ctx, el_ctor, "prototype");
+    defer JS_FreeValue(ctx, node_ctor);
+    defer JS_FreeValue(ctx, el_ctor);
+    defer JS_FreeValue(ctx, node_proto);
+    defer JS_FreeValue(ctx, el_proto);
+
+    let orig_append = wkfGetStrProp(ctx, el_proto, "appendChild");
+    if (!JS_IsFunction(ctx, orig_append)) {
+        JS_FreeValue(ctx, orig_append);
+        orig_append = wkfGetStrProp(ctx, node_proto, "appendChild");
+    }
+    if (JS_IsFunction(ctx, orig_append)) {
+        let adata: [1]JSValue = [orig_append];
+        const wrapped = unsafe { JS_NewCFunctionData2(ctx, wkfWrappedAppendChildFn, "appendChild", 1, 0, 1, &adata) };
+        if (wkfIsObj(node_proto)) unsafe { * = JS_SetPropertyStr(ctx, node_proto, "appendChild", JS_DupValue(ctx, wrapped)); }
+        if (wkfIsObj(el_proto)) unsafe { * = JS_SetPropertyStr(ctx, el_proto, "appendChild", JS_DupValue(ctx, wrapped)); }
+        JS_FreeValue(ctx, wrapped);
+    }
+    JS_FreeValue(ctx, orig_append);
+
+    let orig_insert = wkfGetStrProp(ctx, el_proto, "insertBefore");
+    if (!JS_IsFunction(ctx, orig_insert)) {
+        JS_FreeValue(ctx, orig_insert);
+        orig_insert = wkfGetStrProp(ctx, node_proto, "insertBefore");
+    }
+    if (JS_IsFunction(ctx, orig_insert)) {
+        let idata: [1]JSValue = [orig_insert];
+        const wrapped = unsafe { JS_NewCFunctionData2(ctx, wkfWrappedInsertBeforeFn, "insertBefore", 2, 0, 1, &idata) };
+        if (wkfIsObj(node_proto)) unsafe { * = JS_SetPropertyStr(ctx, node_proto, "insertBefore", JS_DupValue(ctx, wrapped)); }
+        if (wkfIsObj(el_proto)) unsafe { * = JS_SetPropertyStr(ctx, el_proto, "insertBefore", JS_DupValue(ctx, wrapped)); }
+        JS_FreeValue(ctx, wrapped);
+    }
+    JS_FreeValue(ctx, orig_insert);
+}
+
+// ============================================================================
+// Section 13: Sequential Tab Focus & ContentEditable Helpers
+// ============================================================================
+
+fn wkfIsTabFocusHidden(ctx: *JSContext, global: JSValue, el: JSValue): bool {
+    if (!wkfIsObj(el) || wkfGetNodeType(ctx, el) != 1) return true;
+    if (wkfGetPropBool(ctx, el, "hidden") || wkfHasAttribute(ctx, el, "hidden")) return true;
+    const alloc = std.heap.page_allocator;
+    const st = wkfGetStrProp(ctx, el, "style");
+    if (wkfIsObj(st)) {
+        const disp = wkfGetPropSlice(ctx, alloc, st, "display");
+        const is_none = wkfEql(disp, "none");
+        alloc.free(disp);
+        if (is_none) {
+            JS_FreeValue(ctx, st);
+            return true;
+        }
+    }
+    JS_FreeValue(ctx, st);
+    const cs = wkfGetComputedStyle(ctx, global, el, null);
+    defer JS_FreeValue(ctx, cs);
+    if (wkfIsObj(cs)) {
+        const disp = wkfGetPropSlice(ctx, alloc, cs, "display");
+        const is_none = wkfEql(disp, "none");
+        alloc.free(disp);
+        if (is_none) return true;
+    }
+    return false;
+}
+
+fn wkfIsTabFocusDisabled(ctx: *JSContext, el: JSValue): bool {
+    if (!wkfIsObj(el)) return false;
+    return wkfGetPropBool(ctx, el, "disabled") || wkfHasAttribute(ctx, el, "disabled");
+}
+
+fn wkfIsTabFocusInert(ctx: *JSContext, el: JSValue): bool {
+    if (!wkfIsObj(el)) return false;
+    return wkfGetPropBool(ctx, el, "inert") || wkfHasAttribute(ctx, el, "inert");
+}
+
+fn wkfIsNaturallyFocusable(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool {
+    if (!wkfIsObj(el) || wkfGetNodeType(ctx, el) != 1) return false;
+    const tag = wkfGetTagLower(ctx, alloc, el);
+    defer alloc.free(tag);
+    if (wkfEql(tag, "a")) {
+        return wkfHasAttribute(ctx, el, "href") || wkfGetPropBool(ctx, el, "href");
+    }
+    if (wkfEql(tag, "button") || wkfEql(tag, "select") || wkfEql(tag, "textarea")) return true;
+    if (wkfEql(tag, "input")) {
+        const av = wkfGetAttribute(ctx, el, "type");
+        let type_s = alloc.dupe(u8, "") catch unreachable;
+        if (!jsIsNull(av) && !jsIsUndefined(av)) {
+            alloc.free(type_s);
+            type_s = wkfToSlice(ctx, alloc, av);
+        } else {
+            alloc.free(type_s);
+            type_s = wkfGetPropSlice(ctx, alloc, el, "type");
+        }
+        JS_FreeValue(ctx, av);
+        const low = wkfToLower(alloc, type_s);
+        alloc.free(type_s);
+        defer alloc.free(low);
+        return !wkfEql(low, "hidden");
+    }
+    const ce_attr = wkfGetAttribute(ctx, el, "contenteditable");
+    defer JS_FreeValue(ctx, ce_attr);
+    if (ce_attr.tag == JS_TAG_STRING) {
+        const ce_s = wkfToSlice(ctx, alloc, ce_attr);
+        defer alloc.free(ce_s);
+        if (wkfEql(ce_s, "true") || ce_s.len == 0) return true;
+    }
+    const ce_prop = wkfGetPropSlice(ctx, alloc, el, "contentEditable");
+    defer alloc.free(ce_prop);
+    return wkfEql(ce_prop, "true");
+}
+
+fn wkfParseSignedInt(s: []const u8): i32? {
+    if (s.len == 0) return null;
+    let idx: usize = 0;
+    let neg = false;
+    if (s[0] == '-') {
+        neg = true;
+        idx = 1;
+    } else if (s[0] == '+') {
+        idx = 1;
+    }
+    if (idx >= s.len) return null;
+    let acc: i64 = 0;
+    while (idx < s.len) : (idx += 1) {
+        const ch = s[idx];
+        if (ch < '0' || ch > '9') return null;
+        acc = acc * 10 + @as(i64, ch - '0');
+        if (acc > 2147483647) acc = 2147483647;
+    }
+    return if (neg) @as(i32, @intCast(-acc)) else @as(i32, @intCast(acc));
+}
+
+fn wkfParseTabIndex(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): i32? {
+    const attr_val = wkfGetAttribute(ctx, el, "tabindex");
+    defer JS_FreeValue(ctx, attr_val);
+    const has_attr = wkfHasAttribute(ctx, el, "tabindex") || !jsIsNull(attr_val);
+    if (has_attr) {
+        const raw = wkfToSlice(ctx, alloc, attr_val);
+        defer alloc.free(raw);
+        const trimmed = wkfTrimAscii(raw);
+        if (v := wkfParseSignedInt(trimmed)) return v;
+        if (wkfIsNaturallyFocusable(ctx, alloc, el)) return 0;
+        return null;
+    }
+    if (wkfIsNaturallyFocusable(ctx, alloc, el)) return 0;
+    return null;
+}
+
+const WkfFocusItem = struct {
+    el: JSValue,
+    tabindex: i32,
+    order: usize,
+};
+
+fn wkfTraverseFocusTree(
+    ctx: *JSContext,
+    global: JSValue,
+    alloc: std.mem.Allocator,
+    node: JSValue,
+    parent_inert: bool,
+    parent_hidden: bool,
+    items: *std.ArrayListUnmanaged(WkfFocusItem),
+) {
+    if (!wkfIsObj(node) || wkfGetNodeType(ctx, node) != 1) return;
+    const inert = parent_inert || wkfIsTabFocusInert(ctx, node);
+    if (inert) return;
+    const hidden = parent_hidden || wkfIsTabFocusHidden(ctx, global, node);
+    if (hidden) return;
+
+    if (!wkfIsTabFocusDisabled(ctx, node)) {
+        if (ti := wkfParseTabIndex(ctx, alloc, node)) {
+            if (ti >= 0) {
+                items.append(alloc, WkfFocusItem{
+                    el: JS_DupValue(ctx, node),
+                    tabindex: ti,
+                    order: items.items.len,
+                }) catch {};
+            }
+        }
+    }
+
+    let kids = wkfGetStrProp(ctx, node, "children");
+    if (!wkfIsObj(kids)) {
+        JS_FreeValue(ctx, kids);
+        kids = wkfGetStrProp(ctx, node, "childNodes");
+    }
+    defer JS_FreeValue(ctx, kids);
+    const klen = wkfGetArrayLen(ctx, kids);
+    let i: u32 = 0;
+    while (i < klen) : (i += 1) {
+        const ch = JS_GetPropertyUint32(ctx, kids, i);
+        if (wkfGetNodeType(ctx, ch) == 1) {
+            wkfTraverseFocusTree(ctx, global, alloc, ch, inert, hidden, items);
+        }
+        JS_FreeValue(ctx, ch);
+    }
+}
+
+fn wkfFocusItemLessThan(_: void, a: WkfFocusItem, b: WkfFocusItem): bool {
+    if (a.tabindex != b.tabindex) return a.tabindex < b.tabindex;
+    return a.order < b.order;
+}
+
+fn wkfNavigateTabFocus(ctx: *JSContext, global: JSValue, is_shift: bool) {
+    const doc = wkfGetDoc(ctx, global);
+    defer JS_FreeValue(ctx, doc);
+    if (!wkfIsObj(doc)) return;
+
+    const alloc = std.heap.page_allocator;
+    let items: std.ArrayListUnmanaged(WkfFocusItem) = .empty;
+    defer {
+        for (it of items.items) JS_FreeValue(ctx, it.el);
+        items.deinit(alloc);
+    }
+
+    let root = wkfGetStrProp(ctx, doc, "documentElement");
+    if (!wkfIsObj(root)) {
+        JS_FreeValue(ctx, root);
+        root = wkfGetStrProp(ctx, doc, "body");
+    }
+    if (!wkfIsObj(root)) {
+        JS_FreeValue(ctx, root);
+        root = JS_DupValue(ctx, doc);
+    }
+    defer JS_FreeValue(ctx, root);
+
+    wkfTraverseFocusTree(ctx, global, alloc, root, false, false, &items);
+    if (items.items.len == 0) return;
+
+    let pos: std.ArrayListUnmanaged(WkfFocusItem) = .empty;
+    defer pos.deinit(alloc);
+    let zero: std.ArrayListUnmanaged(WkfFocusItem) = .empty;
+    defer zero.deinit(alloc);
+
+    for (it of items.items) {
+        if (it.tabindex > 0) pos.append(alloc, it) catch {}
+        else zero.append(alloc, it) catch {};
+    }
+    std.mem.sort(WkfFocusItem, pos.items, {}, wkfFocusItemLessThan);
+
+    let ordered: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer ordered.deinit(alloc);
+    for (it of pos.items) ordered.append(alloc, it.el) catch {};
+    for (it of zero.items) ordered.append(alloc, it.el) catch {};
+
+    const total = ordered.items.len;
+    if (total == 0) return;
+
+    const current = wkfGetStrProp(ctx, doc, "activeElement");
+    defer JS_FreeValue(ctx, current);
+    let cur_idx: isize = -1;
+    if (wkfIsObj(current)) {
+        let i: usize = 0;
+        while (i < total) : (i += 1) {
+            if (wkfSameObj(ordered.items[i], current)) {
+                cur_idx = @as(isize, @intCast(i));
+                break;
+            }
+        }
+    }
+
+    let next_idx: usize = 0;
+    if (cur_idx == -1) {
+        next_idx = if (is_shift) total - 1 else 0;
+    } else {
+        const cur_u = @as(usize, @intCast(cur_idx));
+        if (!is_shift) {
+            next_idx = (cur_u + 1) % total;
+        } else {
+            next_idx = (cur_u + total - 1) % total;
+        }
+    }
+
+    const next_el = ordered.items[next_idx];
+    if (wkfIsObj(current) && !wkfSameObj(current, next_el)) {
+        const br = wkfCallMethod0(ctx, current, "blur");
+        JS_FreeValue(ctx, br);
+    }
+    if (wkfIsObj(next_el)) {
+        const fr = wkfCallMethod0(ctx, next_el, "focus");
+        JS_FreeValue(ctx, fr);
+    }
+}
+
+fn wkfIsTargetContentEditable(ctx: *JSContext, el: JSValue): bool {
+    if (!wkfIsObj(el)) return false;
+    const ice = wkfGetStrProp(ctx, el, "isContentEditable");
+    const is_ce_true = (ice.tag == 1) && jsToBool(ctx, ice);
+    JS_FreeValue(ctx, ice);
+    if (is_ce_true) return true;
+
+    const alloc = std.heap.page_allocator;
+    let cur = if (wkfGetNodeType(ctx, el) == 1) JS_DupValue(ctx, el) else wkfGetStrProp(ctx, el, "parentNode");
+    while (wkfIsObj(cur)) {
+        const nt = wkfGetNodeType(ctx, cur);
+        if (nt == 1 && wkfHasAttribute(ctx, cur, "contenteditable")) {
+            const raw = wkfGetAttribute(ctx, cur, "contenteditable");
+            const s = if (jsIsNull(raw) || jsIsUndefined(raw)) alloc.dupe(u8, "") catch unreachable else wkfToSlice(ctx, alloc, raw);
+            JS_FreeValue(ctx, raw);
+            const low = wkfToLower(alloc, s);
+            alloc.free(s);
+            defer alloc.free(low);
+            if (wkfEql(low, "false")) {
+                JS_FreeValue(ctx, cur);
+                return false;
+            }
+            if (low.len == 0 || wkfEql(low, "true") || wkfEql(low, "plaintext-only")) {
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+        }
+        if (nt == 9) {
+            const dm = wkfGetPropSlice(ctx, alloc, cur, "designMode");
+            const dm_low = wkfToLower(alloc, dm);
+            alloc.free(dm);
+            const is_on = wkfEql(dm_low, "on");
+            alloc.free(dm_low);
+            JS_FreeValue(ctx, cur);
+            return is_on;
+        }
+        let nxt = wkfGetStrProp(ctx, cur, "parentElement");
+        if (!wkfIsObj(nxt)) {
+            JS_FreeValue(ctx, nxt);
+            nxt = wkfGetStrProp(ctx, cur, "parentNode");
+        }
+        JS_FreeValue(ctx, cur);
+        cur = nxt;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn wkfFindEditingHost(ctx: *JSContext, el: JSValue): JSValue {
+    let host = jsNull();
+    let cur = if (wkfIsObj(el) && wkfGetNodeType(ctx, el) == 1) JS_DupValue(ctx, el) else wkfGetStrProp(ctx, el, "parentNode");
+    while (wkfIsObj(cur) && wkfGetNodeType(ctx, cur) == 1) {
+        if (wkfIsTargetContentEditable(ctx, cur)) {
+            JS_FreeValue(ctx, host);
+            host = JS_DupValue(ctx, cur);
+        } else if (wkfIsObj(host)) {
+            break;
+        }
+        let nxt = wkfGetStrProp(ctx, cur, "parentElement");
+        if (!wkfIsObj(nxt)) {
+            JS_FreeValue(ctx, nxt);
+            nxt = wkfGetStrProp(ctx, cur, "parentNode");
+        }
+        JS_FreeValue(ctx, cur);
+        cur = nxt;
+    }
+    JS_FreeValue(ctx, cur);
+    return host;
+}
+
+fn wkfGetSelectionInHost(ctx: *JSContext, global: JSValue, doc: JSValue, host: JSValue, out_sel: *JSValue, out_range: *JSValue) {
+    out_sel.* = jsNull();
+    out_range.* = jsNull();
+
+    let sel = wkfCallMethod0(ctx, doc, "getSelection");
+    if (!wkfIsObj(sel)) {
+        JS_FreeValue(ctx, sel);
+        sel = wkfCallMethod0(ctx, global, "getSelection");
+    }
+    if (!wkfIsObj(sel)) {
+        JS_FreeValue(ctx, sel);
+        return;
+    }
+    out_sel.* = sel;
+
+    const rc = wkfGetPropI32(ctx, sel, "rangeCount", 0);
+    if (rc > 0) {
+        const r = wkfCallMethod1(ctx, sel, "getRangeAt", jsInt(0));
+        if (wkfIsObj(r)) {
+            const sc = wkfGetStrProp(ctx, r, "startContainer");
+            defer JS_FreeValue(ctx, sc);
+            if (wkfIsObj(sc)) {
+                let inside = !wkfIsObj(host) || wkfSameObj(host, sc);
+                if (!inside) {
+                    const c_res = wkfCallMethod1(ctx, host, "contains", sc);
+                    inside = jsToBool(ctx, c_res);
+                    JS_FreeValue(ctx, c_res);
+                }
+                if (inside) {
+                    out_range.* = r;
+                    return;
+                }
+            }
+        }
+        JS_FreeValue(ctx, r);
+    }
+}
+
+fn wkfMakeStaticTargetRange(ctx: *JSContext, sc: JSValue, so: i32, ec: JSValue, eo: i32): JSValue {
+    const obj = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, obj, "startContainer", JS_DupValue(ctx, sc));
+        * = JS_SetPropertyStr(ctx, obj, "startOffset", jsInt(so));
+        * = JS_SetPropertyStr(ctx, obj, "endContainer", JS_DupValue(ctx, ec));
+        * = JS_SetPropertyStr(ctx, obj, "endOffset", jsInt(eo));
+        * = JS_SetPropertyStr(ctx, obj, "collapsed", jsBool(wkfSameObj(sc, ec) && so == eo));
+    }
+    return obj;
+}
+
+@c fn wkfGetTargetRangesFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    return wkfCallMethod0(ctx, unsafe { func_data[0] }, "slice");
+}
+
+fn wkfCreateContentEditableInputEvent(
+    ctx: *JSContext,
+    global: JSValue,
+    ev_type: []const u8,
+    cancelable: bool,
+    input_type: []const u8,
+    data_val: JSValue,
+    target_ranges: JSValue,
+): JSValue {
+    const in_ctor = wkfGetEventCtor(ctx, global, "InputEvent");
+    const ev_ctor = wkfGetEventCtor(ctx, global, "Event");
+    defer JS_FreeValue(ctx, in_ctor);
+    defer JS_FreeValue(ctx, ev_ctor);
+
+    const opts = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, opts, "bubbles", jsBool(true));
+        * = JS_SetPropertyStr(ctx, opts, "cancelable", jsBool(cancelable));
+        * = JS_SetPropertyStr(ctx, opts, "composed", jsBool(true));
+    }
+    let ev = jsUndefined();
+    if (JS_IsFunction(ctx, in_ctor)) {
+        unsafe {
+            * = JS_SetPropertyStr(ctx, opts, "inputType", jsNewString(ctx, input_type));
+            * = JS_SetPropertyStr(ctx, opts, "data", JS_DupValue(ctx, data_val));
+        }
+        ev = wkfNewEvent2(ctx, in_ctor, ev_type, opts);
+    } else {
+        ev = wkfNewEvent2(ctx, ev_ctor, ev_type, opts);
+        if (wkfIsObj(ev)) {
+            unsafe {
+                * = JS_SetPropertyStr(ctx, ev, "inputType", jsNewString(ctx, input_type));
+                * = JS_SetPropertyStr(ctx, ev, "data", JS_DupValue(ctx, data_val));
+            }
+        }
+    }
+    JS_FreeValue(ctx, opts);
+
+    if (wkfIsObj(ev) && wkfIsObj(target_ranges)) {
+        const frozen = wkfCallMethod0(ctx, target_ranges, "slice");
+        let fdata: [1]JSValue = [frozen];
+        const gtr = unsafe { JS_NewCFunctionData2(ctx, wkfGetTargetRangesFn, "getTargetRanges", 0, 0, 1, &fdata) };
+        JS_FreeValue(ctx, fdata[0]);
+        unsafe { * = JS_SetPropertyStr(ctx, ev, "getTargetRanges", gtr); }
+    }
+    return ev;
+}
+
+fn wkfDispatchTextInputEvent(ctx: *JSContext, global: JSValue, target: JSValue, data: []const u8): bool {
+    const ev_ctor = wkfGetEventCtor(ctx, global, "Event");
+    defer JS_FreeValue(ctx, ev_ctor);
+    const opts = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, opts, "bubbles", jsBool(true));
+        * = JS_SetPropertyStr(ctx, opts, "cancelable", jsBool(true));
+        * = JS_SetPropertyStr(ctx, opts, "composed", jsBool(true));
+    }
+    const ev = wkfNewEvent2(ctx, ev_ctor, "textInput", opts);
+    JS_FreeValue(ctx, opts);
+    if (!wkfIsObj(ev)) return true;
+    defer JS_FreeValue(ctx, ev);
+
+    const data_js = jsNewString(ctx, data);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, ev, "data", data_js, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE); }
+    const r = wkfCallMethod1(ctx, target, "dispatchEvent", ev);
+    JS_FreeValue(ctx, r);
+    return !wkfGetPropBool(ctx, ev, "defaultPrevented");
+}
+
+fn wkfFindFirstTextNode(ctx: *JSContext, node: JSValue): JSValue {
+    if (!wkfIsObj(node)) return jsNull();
+    if (wkfGetNodeType(ctx, node) == 3) return JS_DupValue(ctx, node);
+    const cs = wkfGetStrProp(ctx, node, "childNodes");
+    defer JS_FreeValue(ctx, cs);
+    const len = wkfGetArrayLen(ctx, cs);
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const child_node = JS_GetPropertyUint32(ctx, cs, i);
+        const found = wkfFindFirstTextNode(ctx, child_node);
+        JS_FreeValue(ctx, child_node);
+        if (wkfIsObj(found)) return found;
+    }
+    return jsNull();
+}
+
+fn wkfGetTextData(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue): []u8 {
+    const dv = wkfGetStrProp(ctx, node, "data");
+    if (!jsIsUndefined(dv)) {
+        defer JS_FreeValue(ctx, dv);
+        return wkfToSlice(ctx, alloc, dv);
+    }
+    JS_FreeValue(ctx, dv);
+    return wkfGetPropSlice(ctx, alloc, node, "textContent");
+}
+
+fn wkfSetTextData(ctx: *JSContext, node: JSValue, txt: []const u8) {
+    const dv = wkfGetStrProp(ctx, node, "data");
+    const is_str = dv.tag == JS_TAG_STRING;
+    JS_FreeValue(ctx, dv);
+    const js_s = jsNewString(ctx, txt);
+    if (is_str) {
+        unsafe { * = JS_SetPropertyStr(ctx, node, "data", js_s); }
+    } else {
+        unsafe { * = JS_SetPropertyStr(ctx, node, "textContent", js_s); }
+    }
+}
+
+fn wkfSelCollapse(ctx: *JSContext, sel: JSValue, node: JSValue, offset: i32) {
+    if (!wkfIsObj(sel)) return;
+    const r = wkfCallMethod2(ctx, sel, "collapse", node, jsInt(offset));
+    JS_FreeValue(ctx, r);
+}
+
+fn wkfApplyCEInsertText(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSValue, range: JSValue, text: []const u8) {
+    const alloc = std.heap.page_allocator;
+    if (!wkfIsObj(range)) {
+        const ft = wkfFindFirstTextNode(ctx, host);
+        defer JS_FreeValue(ctx, ft);
+        if (wkfIsObj(ft)) {
+            const cur = wkfGetTextData(ctx, alloc, ft);
+            defer alloc.free(cur);
+            const parts: [2][]const u8 = [text, cur];
+            const next = std.mem.concat(alloc, u8, &parts) catch return;
+            defer alloc.free(next);
+            wkfSetTextData(ctx, ft, next);
+            wkfSelCollapse(ctx, sel, ft, @as(i32, @intCast(text.len)));
+            return;
+        }
+        const tjs = jsNewString(ctx, text);
+        defer JS_FreeValue(ctx, tjs);
+        const tn = wkfCallMethod1(ctx, doc, "createTextNode", tjs);
+        defer JS_FreeValue(ctx, tn);
+        const ar = wkfCallMethod1(ctx, host, "appendChild", tn);
+        JS_FreeValue(ctx, ar);
+        wkfSelCollapse(ctx, sel, tn, @as(i32, @intCast(text.len)));
+        return;
+    }
+
+    if (!wkfGetPropBool(ctx, range, "collapsed")) {
+        const dr = wkfCallMethod0(ctx, range, "deleteContents");
+        JS_FreeValue(ctx, dr);
+    }
+    const sc = wkfGetStrProp(ctx, range, "startContainer");
+    defer JS_FreeValue(ctx, sc);
+    const so = wkfGetPropI32(ctx, range, "startOffset", 0);
+    const nt = wkfGetNodeType(ctx, sc);
+    if (nt == 3) {
+        const cur = wkfGetTextData(ctx, alloc, sc);
+        defer alloc.free(cur);
+        const split_u = if (so < 0) @as(usize, 0) else @min(@as(usize, @intCast(so)), cur.len);
+        const parts: [3][]const u8 = [cur[0..split_u], text, cur[split_u..]];
+        const next = std.mem.concat(alloc, u8, &parts) catch return;
+        defer alloc.free(next);
+        wkfSetTextData(ctx, sc, next);
+        wkfSelCollapse(ctx, sel, sc, so + @as(i32, @intCast(text.len)));
+    } else if (nt == 1) {
+        const tjs = jsNewString(ctx, text);
+        defer JS_FreeValue(ctx, tjs);
+        const tn = wkfCallMethod1(ctx, doc, "createTextNode", tjs);
+        defer JS_FreeValue(ctx, tn);
+        const cs = wkfGetStrProp(ctx, sc, "childNodes");
+        defer JS_FreeValue(ctx, cs);
+        const ref_node = if (so >= 0 && @as(u32, @intCast(so)) < wkfGetArrayLen(ctx, cs))
+            JS_GetPropertyUint32(ctx, cs, @as(u32, @intCast(so)))
+        else
+            jsNull();
+        defer JS_FreeValue(ctx, ref_node);
+        const ir = wkfCallMethod2(ctx, sc, "insertBefore", tn, ref_node);
+        JS_FreeValue(ctx, ir);
+        wkfSelCollapse(ctx, sel, tn, @as(i32, @intCast(text.len)));
+    }
+}
+
+fn wkfApplyCEBackspace(ctx: *JSContext, sel: JSValue, range: JSValue) {
+    if (!wkfIsObj(range)) return;
+    if (!wkfGetPropBool(ctx, range, "collapsed")) {
+        const dr = wkfCallMethod0(ctx, range, "deleteContents");
+        JS_FreeValue(ctx, dr);
+        const sc = wkfGetStrProp(ctx, range, "startContainer");
+        defer JS_FreeValue(ctx, sc);
+        const so = wkfGetPropI32(ctx, range, "startOffset", 0);
+        wkfSelCollapse(ctx, sel, sc, so);
+        return;
+    }
+    const sc = wkfGetStrProp(ctx, range, "startContainer");
+    defer JS_FreeValue(ctx, sc);
+    const so = wkfGetPropI32(ctx, range, "startOffset", 0);
+    if (wkfGetNodeType(ctx, sc) == 3 && so > 0) {
+        const alloc = std.heap.page_allocator;
+        const cur = wkfGetTextData(ctx, alloc, sc);
+        defer alloc.free(cur);
+        const so_u = @min(@as(usize, @intCast(so)), cur.len);
+        if (so_u > 0) {
+            const parts: [2][]const u8 = [cur[0..(so_u - 1)], cur[so_u..]];
+            const next = std.mem.concat(alloc, u8, &parts) catch return;
+            defer alloc.free(next);
+            wkfSetTextData(ctx, sc, next);
+            wkfSelCollapse(ctx, sel, sc, so - 1);
+        }
+    }
+}
+
+fn wkfApplyCEInsertParagraph(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSValue, range: JSValue) {
+    if (!wkfIsObj(range)) return;
+    if (!wkfGetPropBool(ctx, range, "collapsed")) {
+        const dr = wkfCallMethod0(ctx, range, "deleteContents");
+        JS_FreeValue(ctx, dr);
+    }
+    const sc = wkfGetStrProp(ctx, range, "startContainer");
+    defer JS_FreeValue(ctx, sc);
+    const so = wkfGetPropI32(ctx, range, "startOffset", 0);
+    const alloc = std.heap.page_allocator;
+
+    let block = if (wkfGetNodeType(ctx, sc) == 1) JS_DupValue(ctx, sc) else wkfGetStrProp(ctx, sc, "parentNode");
+    while (wkfIsObj(block) && !wkfSameObj(block, host)) {
+        const bp = wkfGetStrProp(ctx, block, "parentNode");
+        const is_direct = wkfSameObj(bp, host);
+        if (is_direct) {
+            JS_FreeValue(ctx, bp);
+            break;
+        }
+        JS_FreeValue(ctx, block);
+        block = bp;
+    }
+    defer JS_FreeValue(ctx, block);
+
+    const bp2 = wkfGetStrProp(ctx, block, "parentNode");
+    const block_in_host = wkfIsObj(block) && !wkfSameObj(block, host) && wkfSameObj(bp2, host);
+    JS_FreeValue(ctx, bp2);
+
+    if (block_in_host && wkfGetNodeType(ctx, sc) == 3) {
+        const cur = wkfGetTextData(ctx, alloc, sc);
+        defer alloc.free(cur);
+        const split_u = if (so < 0) @as(usize, 0) else @min(@as(usize, @intCast(so)), cur.len);
+        const before_txt = cur[0..split_u];
+        const after_txt = cur[split_u..];
+        wkfSetTextData(ctx, sc, before_txt);
+
+        const btag = wkfGetTagLower(ctx, alloc, block);
+        defer alloc.free(btag);
+        const tag_js = jsNewString(ctx, if (btag.len > 0) btag else "p");
+        defer JS_FreeValue(ctx, tag_js);
+        const new_block = wkfCallMethod1(ctx, doc, "createElement", tag_js);
+        defer JS_FreeValue(ctx, new_block);
+
+        const bnext = wkfGetStrProp(ctx, block, "nextSibling");
+        defer JS_FreeValue(ctx, bnext);
+        const ir = wkfCallMethod2(ctx, host, "insertBefore", new_block, bnext);
+        JS_FreeValue(ctx, ir);
+
+        if (after_txt.len > 0) {
+            unsafe { * = JS_SetPropertyStr(ctx, new_block, "textContent", jsNewString(ctx, after_txt)); }
+        }
+
+        let sib = wkfGetStrProp(ctx, sc, "nextSibling");
+        while (wkfIsObj(sib)) {
+            const ns = wkfGetStrProp(ctx, sib, "nextSibling");
+            const ar = wkfCallMethod1(ctx, new_block, "appendChild", sib);
+            JS_FreeValue(ctx, ar);
+            JS_FreeValue(ctx, sib);
+            sib = ns;
+        }
+        JS_FreeValue(ctx, sib);
+
+        let caret_tgt = wkfGetStrProp(ctx, new_block, "firstChild");
+        if (!wkfIsObj(caret_tgt)) {
+            JS_FreeValue(ctx, caret_tgt);
+            caret_tgt = JS_DupValue(ctx, new_block);
+        }
+        defer JS_FreeValue(ctx, caret_tgt);
+        wkfSelCollapse(ctx, sel, caret_tgt, 0);
+    } else if (wkfGetNodeType(ctx, sc) == 3) {
+        const cur = wkfGetTextData(ctx, alloc, sc);
+        defer alloc.free(cur);
+        const split_u = if (so < 0) @as(usize, 0) else @min(@as(usize, @intCast(so)), cur.len);
+        const parts: [3][]const u8 = [cur[0..split_u], "\n", cur[split_u..]];
+        const next = std.mem.concat(alloc, u8, &parts) catch return;
+        defer alloc.free(next);
+        wkfSetTextData(ctx, sc, next);
+        wkfSelCollapse(ctx, sel, sc, so + 1);
+    }
+}
+
+fn wkfSelectOptEnabled(ctx: *JSContext, alloc: std.mem.Allocator, options: JSValue, idx: u32): bool {
+    const opt = JS_GetPropertyUint32(ctx, options, idx);
+    defer JS_FreeValue(ctx, opt);
+    if (!wkfIsObj(opt)) return false;
+    if (wkfGetPropBool(ctx, opt, "disabled") || wkfHasAttribute(ctx, opt, "disabled")) return false;
+    const parent = wkfGetStrProp(ctx, opt, "parentElement");
+    defer JS_FreeValue(ctx, parent);
+    if (wkfIsObj(parent)) {
+        const ptag = wkfGetTagLower(ctx, alloc, parent);
+        const is_og = wkfEql(ptag, "optgroup");
+        alloc.free(ptag);
+        if (is_og && (wkfGetPropBool(ctx, parent, "disabled") || wkfHasAttribute(ctx, parent, "disabled"))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn wkfHandleSelectKeyDown(ctx: *JSContext, global: JSValue, select_el: JSValue, key_str: []const u8) {
+    if (!wkfIsObj(select_el) || wkfGetPropBool(ctx, select_el, "disabled") || wkfHasAttribute(ctx, select_el, "disabled")) return;
+    const options = wkfGetStrProp(ctx, select_el, "options");
+    defer JS_FreeValue(ctx, options);
+    if (!wkfIsObj(options)) return;
+    const length = wkfGetArrayLen(ctx, options);
+    if (length == 0) return;
+
+    const alloc = std.heap.page_allocator;
+    const current = wkfGetPropI32(ctx, select_el, "selectedIndex", -1);
+    let next_index: i32 = -1;
+
+    if (wkfEql(key_str, "ArrowDown") || wkfEql(key_str, "ArrowRight")) {
+        let i: i32 = current + 1;
+        if (i < 0) i = 0;
+        while (i < @as(i32, @intCast(length))) : (i += 1) {
+            if (wkfSelectOptEnabled(ctx, alloc, options, @as(u32, @intCast(i)))) {
+                next_index = i;
+                break;
+            }
+        }
+    } else if (wkfEql(key_str, "ArrowUp") || wkfEql(key_str, "ArrowLeft")) {
+        let i: i32 = current - 1;
+        while (i >= 0) : (i -= 1) {
+            if (wkfSelectOptEnabled(ctx, alloc, options, @as(u32, @intCast(i)))) {
+                next_index = i;
+                break;
+            }
+        }
+    } else if (wkfEql(key_str, "Home")) {
+        let i: u32 = 0;
+        while (i < length) : (i += 1) {
+            if (wkfSelectOptEnabled(ctx, alloc, options, i)) {
+                next_index = @as(i32, @intCast(i));
+                break;
+            }
+        }
+    } else if (wkfEql(key_str, "End")) {
+        let i: i32 = @as(i32, @intCast(length)) - 1;
+        while (i >= 0) : (i -= 1) {
+            if (wkfSelectOptEnabled(ctx, alloc, options, @as(u32, @intCast(i)))) {
+                next_index = i;
+                break;
+            }
+        }
+    } else if (key_str.len == 1) {
+        const code = key_str[0];
+        if (code > 0x20 && code != 0x7f) {
+            const needle = wkfToLower(alloc, key_str);
+            defer alloc.free(needle);
+            const base: i32 = if (current >= 0) current else -1;
+            let offset: i32 = 1;
+            while (offset <= @as(i32, @intCast(length))) : (offset += 1) {
+                const idx = @as(u32, @intCast(@mod(base + offset, @as(i32, @intCast(length)))));
+                if (!wkfSelectOptEnabled(ctx, alloc, options, idx)) continue;
+                const opt = JS_GetPropertyUint32(ctx, options, idx);
+                const tc = wkfGetPropSlice(ctx, alloc, opt, "textContent");
+                JS_FreeValue(ctx, opt);
+                const low = wkfToLower(alloc, wkfTrimAscii(tc));
+                alloc.free(tc);
+                const matched = wkfStartsWith(low, needle);
+                alloc.free(low);
+                if (matched) {
+                    next_index = @as(i32, @intCast(idx));
+                    break;
+                }
+            }
+        }
+    }
+
+    if (next_index == -1 || next_index == current) return;
+    unsafe { * = JS_SetPropertyStr(ctx, select_el, "selectedIndex", jsInt(next_index)); }
+
+    const ev_ctor = wkfGetEventCtor(ctx, global, "Event");
+    defer JS_FreeValue(ctx, ev_ctor);
+    if (JS_IsFunction(ctx, ev_ctor)) {
+        const o1 = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, o1, "bubbles", jsBool(true));
+            * = JS_SetPropertyStr(ctx, o1, "cancelable", jsBool(false));
+            * = JS_SetPropertyStr(ctx, o1, "composed", jsBool(true));
+        }
+        const ev1 = wkfNewEvent2(ctx, ev_ctor, "input", o1);
+        JS_FreeValue(ctx, o1);
+        * = wkfDispatchTrusted(ctx, global, select_el, ev1);
+        JS_FreeValue(ctx, ev1);
+
+        const o2 = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, o2, "bubbles", jsBool(true));
+            * = JS_SetPropertyStr(ctx, o2, "cancelable", jsBool(false));
+        }
+        const ev2 = wkfNewEvent2(ctx, ev_ctor, "change", o2);
+        JS_FreeValue(ctx, o2);
+        * = wkfDispatchTrusted(ctx, global, select_el, ev2);
+        JS_FreeValue(ctx, ev2);
+    }
+}
+
+fn wkfGetActiveNid(ctx: *JSContext, doc: JSValue): i32 {
+    if (!wkfIsObj(doc)) return 0;
+    const active = wkfGetStrProp(ctx, doc, "activeElement");
+    defer JS_FreeValue(ctx, active);
+    return wkfGetPropI32(ctx, active, "_nid", 0);
+}
+
+fn wkfGetValueRaw(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator, target: JSValue): []u8 {
+    const gvr = wkfGetStrProp(ctx, global, "getValueRaw");
+    if (JS_IsFunction(ctx, gvr)) {
+        let args: [1]JSValue = [target];
+        const res = unsafe { JS_Call(ctx, gvr, global, 1, &args) };
+        JS_FreeValue(ctx, gvr);
+        if (!jsIsException(res)) {
+            defer JS_FreeValue(ctx, res);
+            return wkfToSlice(ctx, alloc, res);
+        }
+        wkfClearExc(ctx);
+    } else {
+        JS_FreeValue(ctx, gvr);
+    }
+    const uv = wkfGetStrProp(ctx, target, "_value");
+    if (!jsIsUndefined(uv)) {
+        defer JS_FreeValue(ctx, uv);
+        return wkfToSlice(ctx, alloc, uv);
+    }
+    JS_FreeValue(ctx, uv);
+    return wkfGetPropSlice(ctx, alloc, target, "value");
+}
+
+fn wkfSetValueRaw(ctx: *JSContext, global: JSValue, target: JSValue, val: []const u8) {
+    const svr = wkfGetStrProp(ctx, global, "setValueRaw");
+    const vjs = jsNewString(ctx, val);
+    if (JS_IsFunction(ctx, svr)) {
+        let args: [2]JSValue = [target, vjs];
+        const res = unsafe { JS_Call(ctx, svr, global, 2, &args) };
+        JS_FreeValue(ctx, svr);
+        JS_FreeValue(ctx, vjs);
+        if (jsIsException(res)) wkfClearExc(ctx);
+        else JS_FreeValue(ctx, res);
+        return;
+    }
+    JS_FreeValue(ctx, svr);
+    unsafe { * = JS_SetPropertyStr(ctx, target, "_value", vjs); }
+}
+
+fn wkfFindAssociatedForm(ctx: *JSContext, global: JSValue, el: JSValue): JSValue {
+    const faf = wkfGetStrProp(ctx, global, "findAssociatedForm");
+    if (JS_IsFunction(ctx, faf)) {
+        let args: [1]JSValue = [el];
+        const res = unsafe { JS_Call(ctx, faf, global, 1, &args) };
+        JS_FreeValue(ctx, faf);
+        if (!jsIsException(res)) return res;
+        wkfClearExc(ctx);
+    } else {
+        JS_FreeValue(ctx, faf);
+    }
+    return wkfGetStrProp(ctx, el, "form");
+}
+
+fn wkfSubmitForm(ctx: *JSContext, global: JSValue, form: JSValue, submitter: JSValue) {
+    const sf = wkfGetStrProp(ctx, global, "submitForm");
+    if (JS_IsFunction(ctx, sf)) {
+        let args: [2]JSValue = [form, submitter];
+        const res = unsafe { JS_Call(ctx, sf, global, 2, &args) };
+        JS_FreeValue(ctx, sf);
+        if (jsIsException(res)) wkfClearExc(ctx);
+        else JS_FreeValue(ctx, res);
+        return;
+    }
+    JS_FreeValue(ctx, sf);
+    if (wkfIsObj(submitter)) {
+        const rs = wkfGetStrProp(ctx, form, "requestSubmit");
+        if (JS_IsFunction(ctx, rs)) {
+            let args: [1]JSValue = [submitter];
+            const r = unsafe { JS_Call(ctx, rs, form, 1, &args) };
+            JS_FreeValue(ctx, rs);
+            if (jsIsException(r)) wkfClearExc(ctx);
+            else JS_FreeValue(ctx, r);
+            return;
+        }
+        JS_FreeValue(ctx, rs);
+    }
+    const r = wkfCallMethod0(ctx, form, "submit");
+    JS_FreeValue(ctx, r);
+}
+
+fn wkfCollectFormControls(ctx: *JSContext, global: JSValue, form: JSValue): JSValue {
+    const cfc = wkfGetStrProp(ctx, global, "collectFormControls");
+    if (JS_IsFunction(ctx, cfc)) {
+        let args: [1]JSValue = [form];
+        const res = unsafe { JS_Call(ctx, cfc, global, 1, &args) };
+        JS_FreeValue(ctx, cfc);
+        if (!jsIsException(res) && wkfIsObj(res)) return res;
+        if (jsIsException(res)) wkfClearExc(ctx);
+        else JS_FreeValue(ctx, res);
+    } else {
+        JS_FreeValue(ctx, cfc);
+    }
+    const els = wkfGetStrProp(ctx, form, "elements");
+    if (wkfIsObj(els)) return els;
+    JS_FreeValue(ctx, els);
+    return JS_NewArray(ctx);
+}
+
+fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
+    return wkfEql(t, "text") || wkfEql(t, "search") || wkfEql(t, "url") ||
+        wkfEql(t, "tel") || wkfEql(t, "email") || wkfEql(t, "password") ||
+        wkfEql(t, "date") || wkfEql(t, "month") || wkfEql(t, "week") ||
+        wkfEql(t, "time") || wkfEql(t, "datetime-local") || wkfEql(t, "number");
+}
+
+@c fn wkfDispatchKeyEventFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const alloc = std.heap.page_allocator;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const type_s = if (argc > 0) wkfToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
+    const key_s = if (argc > 1 && !jsIsUndefined(unsafe { argv[1] }) && !jsIsNull(unsafe { argv[1] }))
+        wkfToSlice(ctx, alloc, unsafe { argv[1] })
+    else
+        alloc.dupe(u8, "") catch unreachable;
+    const code_s = if (argc > 2 && !jsIsUndefined(unsafe { argv[2] }) && !jsIsNull(unsafe { argv[2] }))
+        wkfToSlice(ctx, alloc, unsafe { argv[2] })
+    else
+        alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(type_s);
+    defer alloc.free(key_s);
+    defer alloc.free(code_s);
+
+    const mods: i32 = if (argc > 3) wkfToI32(ctx, unsafe { argv[3] }, 0) else 0;
+    const is_repeat: bool = if (argc > 4) jsToBool(ctx, unsafe { argv[4] }) else false;
+    const is_alt = (mods & 1) != 0;
+    const is_ctrl = (mods & 2) != 0;
+    const is_meta = (mods & 4) != 0;
+    const is_shift = (mods & 8) != 0;
+
+    const doc = wkfGetDoc(ctx, global);
+    defer JS_FreeValue(ctx, doc);
+
+    let target = wkfGetStrProp(ctx, doc, "activeElement");
+    if (!wkfIsObj(target)) {
+        JS_FreeValue(ctx, target);
+        target = JS_DupValue(ctx, doc);
+    }
+    let sr_depth: i32 = 0;
+    while (wkfIsObj(target) && sr_depth < 32) : (sr_depth += 1) {
+        let sr = wkfGetStrProp(ctx, target, "shadowRoot");
+        if (!wkfIsObj(sr)) {
+            JS_FreeValue(ctx, sr);
+            sr = wkfGetStrProp(ctx, target, "_shadowRoot");
+        }
+        if (!wkfIsObj(sr)) {
+            JS_FreeValue(ctx, sr);
+            break;
+        }
+        const sa = wkfGetStrProp(ctx, sr, "activeElement");
+        JS_FreeValue(ctx, sr);
+        if (!wkfIsObj(sa)) {
+            JS_FreeValue(ctx, sa);
+            break;
+        }
+        JS_FreeValue(ctx, target);
+        target = sa;
+    }
+    defer JS_FreeValue(ctx, target);
+    if (!wkfIsObj(target)) return jsInt(0);
+
+    const kbd_ctor = wkfGetEventCtorFallback(ctx, global, "KeyboardEvent", "Event");
+    defer JS_FreeValue(ctx, kbd_ctor);
+
+    if (wkfEql(type_s, "keyup")) {
+        const down_prevented = wkf_last_key_down_prevented;
+        wkf_last_key_down_prevented = false;
+        const opts = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, opts, "key", jsNewString(ctx, key_s));
+            * = JS_SetPropertyStr(ctx, opts, "code", jsNewString(ctx, code_s));
+            * = JS_SetPropertyStr(ctx, opts, "ctrlKey", jsBool(is_ctrl));
+            * = JS_SetPropertyStr(ctx, opts, "altKey", jsBool(is_alt));
+            * = JS_SetPropertyStr(ctx, opts, "metaKey", jsBool(is_meta));
+            * = JS_SetPropertyStr(ctx, opts, "shiftKey", jsBool(is_shift));
+            * = JS_SetPropertyStr(ctx, opts, "cancelable", jsBool(true));
+            * = JS_SetPropertyStr(ctx, opts, "bubbles", jsBool(true));
+            * = JS_SetPropertyStr(ctx, opts, "composed", jsBool(true));
+        }
+        const evt = wkfNewEvent2(ctx, kbd_ctor, "keyup", opts);
+        JS_FreeValue(ctx, opts);
+        * = wkfDispatchTrusted(ctx, global, target, evt);
+        const ev_prev = wkfGetPropBool(ctx, evt, "defaultPrevented");
+        JS_FreeValue(ctx, evt);
+        if (!down_prevented && !ev_prev && (wkfEql(key_s, " ") || wkfEql(key_s, "Spacebar"))) {
+            const up_tag = wkfGetTagLower(ctx, alloc, target);
+            const is_btn = wkfEql(up_tag, "button");
+            alloc.free(up_tag);
+            if (is_btn && !wkfGetPropBool(ctx, target, "disabled")) {
+                const cr = wkfCallMethod0(ctx, target, "click");
+                JS_FreeValue(ctx, cr);
+            }
+        }
+        return jsInt(wkfGetActiveNid(ctx, doc));
+    }
+
+    if (wkfEql(type_s, "keypress")) {
+        if (wkf_last_key_down_prevented) {
+            return jsInt(wkfGetActiveNid(ctx, doc));
+        }
+        const is_enter = wkfEql(key_s, "Enter") || wkfEql(key_s, "\r") || wkfEql(key_s, "\\r") || wkfEql(code_s, "Enter");
+        const kp_key: []const u8 = if (is_enter) "Enter" else key_s;
+        const kp_char: i32 = if (is_enter) 13 else if (kp_key.len > 0) @as(i32, kp_key[0]) else 0;
+        const opts = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, opts, "key", jsNewString(ctx, kp_key));
+            * = JS_SetPropertyStr(ctx, opts, "code", jsNewString(ctx, code_s));
+            * = JS_SetPropertyStr(ctx, opts, "charCode", jsInt(kp_char));
+            * = JS_SetPropertyStr(ctx, opts, "ctrlKey", jsBool(is_ctrl));
+            * = JS_SetPropertyStr(ctx, opts, "altKey", jsBool(is_alt));
+            * = JS_SetPropertyStr(ctx, opts, "metaKey", jsBool(is_meta));
+            * = JS_SetPropertyStr(ctx, opts, "shiftKey", jsBool(is_shift));
+            * = JS_SetPropertyStr(ctx, opts, "repeat", jsBool(is_repeat));
+            * = JS_SetPropertyStr(ctx, opts, "cancelable", jsBool(true));
+            * = JS_SetPropertyStr(ctx, opts, "bubbles", jsBool(true));
+            * = JS_SetPropertyStr(ctx, opts, "composed", jsBool(true));
+        }
+        const kp_evt = wkfNewEvent2(ctx, kbd_ctor, "keypress", opts);
+        JS_FreeValue(ctx, opts);
+        * = wkfDispatchTrusted(ctx, global, target, kp_evt);
+        const kp_prev = wkfGetPropBool(ctx, kp_evt, "defaultPrevented");
+        JS_FreeValue(ctx, kp_evt);
+
+        let ti_allowed_all = true;
+        if (!kp_prev) {
+            if (wkfIsTargetContentEditable(ctx, target)) {
+                let host = wkfFindEditingHost(ctx, target);
+                if (!wkfIsObj(host)) {
+                    JS_FreeValue(ctx, host);
+                    host = JS_DupValue(ctx, target);
+                }
+                defer JS_FreeValue(ctx, host);
+                let sel = jsNull();
+                let range = jsNull();
+                wkfGetSelectionInHost(ctx, global, doc, host, &sel, &range);
+                defer JS_FreeValue(ctx, sel);
+                defer JS_FreeValue(ctx, range);
+
+                const input_type: []const u8 = if (is_enter) "insertParagraph" else "insertText";
+                const bi_data = if (is_enter) jsNull() else jsNewString(ctx, kp_key);
+                defer JS_FreeValue(ctx, bi_data);
+                const ti_data: []const u8 = if (is_enter) "\n" else kp_key;
+
+                const tr_arr = JS_NewArray(ctx);
+                if (wkfIsObj(range)) {
+                    const sc = wkfGetStrProp(ctx, range, "startContainer");
+                    const ec = wkfGetStrProp(ctx, range, "endContainer");
+                    const so = wkfGetPropI32(ctx, range, "startOffset", 0);
+                    const eo = wkfGetPropI32(ctx, range, "endOffset", 0);
+                    const sr = wkfMakeStaticTargetRange(ctx, sc, so, ec, eo);
+                    JS_FreeValue(ctx, sc);
+                    JS_FreeValue(ctx, ec);
+                    * = JS_SetPropertyUint32(ctx, tr_arr, 0, sr);
+                }
+                const bi_evt = wkfCreateContentEditableInputEvent(ctx, global, "beforeinput", true, input_type, bi_data, tr_arr);
+                JS_FreeValue(ctx, tr_arr);
+                const dr1 = wkfCallMethod1(ctx, target, "dispatchEvent", bi_evt);
+                JS_FreeValue(ctx, dr1);
+                const bi_prev = wkfGetPropBool(ctx, bi_evt, "defaultPrevented");
+                JS_FreeValue(ctx, bi_evt);
+
+                if (!bi_prev) {
+                    const ti_allowed = wkfDispatchTextInputEvent(ctx, global, target, ti_data);
+                    ti_allowed_all = ti_allowed;
+                    if (ti_allowed) {
+                        if (is_enter) wkfApplyCEInsertParagraph(ctx, doc, host, sel, range);
+                        else wkfApplyCEInsertText(ctx, doc, host, sel, range, kp_key);
+                        const empty_arr = JS_NewArray(ctx);
+                        const in_evt = wkfCreateContentEditableInputEvent(ctx, global, "input", false, input_type, bi_data, empty_arr);
+                        JS_FreeValue(ctx, empty_arr);
+                        const dr2 = wkfCallMethod1(ctx, target, "dispatchEvent", in_evt);
+                        JS_FreeValue(ctx, dr2);
+                        JS_FreeValue(ctx, in_evt);
+                    }
+                } else {
+                    ti_allowed_all = false;
+                }
+            } else if (wkfGetNodeType(ctx, target) == 1) {
+                const t_tag = wkfGetTagLower(ctx, alloc, target);
+                const is_inp_ta = (wkfEql(t_tag, "input") || wkfEql(t_tag, "textarea")) && kp_key.len == 1;
+                alloc.free(t_tag);
+                if (is_inp_ta) {
+                    ti_allowed_all = wkfDispatchTextInputEvent(ctx, global, target, kp_key);
+                }
+            }
+        }
+        unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_last_key_prevented", jsBool(wkf_last_key_down_prevented || kp_prev || !ti_allowed_all)); }
+        return jsInt(wkfGetActiveNid(ctx, doc));
+    }
+
+    if (wkfEql(type_s, "keydown")) {
+        wkf_last_key_down_prevented = false;
+        if (wkfEql(key_s, "Enter") && wkfGetNodeType(ctx, target) == 1) {
+            const t_tag = wkfGetTagLower(ctx, alloc, target);
+            const is_inp = wkfEql(t_tag, "input");
+            alloc.free(t_tag);
+            if (is_inp) {
+                const pre_attr = wkfGetStrProp(ctx, target, "_capsurfPreEnterAttr");
+                if (jsIsUndefined(pre_attr)) {
+                    const av = wkfGetAttribute(ctx, target, "value");
+                    unsafe { * = JS_SetPropertyStr(ctx, target, "_capsurfPreEnterAttr", av); }
+                } else {
+                    JS_FreeValue(ctx, pre_attr);
+                }
+            }
+        }
+
+        const opts = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, opts, "key", jsNewString(ctx, key_s));
+            * = JS_SetPropertyStr(ctx, opts, "code", jsNewString(ctx, code_s));
+            * = JS_SetPropertyStr(ctx, opts, "ctrlKey", jsBool(is_ctrl));
+            * = JS_SetPropertyStr(ctx, opts, "altKey", jsBool(is_alt));
+            * = JS_SetPropertyStr(ctx, opts, "metaKey", jsBool(is_meta));
+            * = JS_SetPropertyStr(ctx, opts, "shiftKey", jsBool(is_shift));
+            * = JS_SetPropertyStr(ctx, opts, "repeat", jsBool(is_repeat));
+            * = JS_SetPropertyStr(ctx, opts, "cancelable", jsBool(true));
+            * = JS_SetPropertyStr(ctx, opts, "bubbles", jsBool(true));
+            * = JS_SetPropertyStr(ctx, opts, "composed", jsBool(true));
+        }
+        const evt = wkfNewEvent2(ctx, kbd_ctor, "keydown", opts);
+        JS_FreeValue(ctx, opts);
+        * = wkfDispatchTrusted(ctx, global, target, evt);
+        const default_prevented = wkfGetPropBool(ctx, evt, "defaultPrevented");
+        JS_FreeValue(ctx, evt);
+
+        wkf_last_key_down_prevented = default_prevented;
+        unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_last_key_prevented", jsBool(default_prevented)); }
+
+        if (!default_prevented) {
+            if (wkfEql(key_s, "Escape") && wkfIsObj(doc)) {
+                const sel_s = jsNewString(ctx, "dialog[open]");
+                const dialogs = wkfCallMethod1(ctx, doc, "querySelectorAll", sel_s);
+                JS_FreeValue(ctx, sel_s);
+                if (wkfIsObj(dialogs)) {
+                    const dlen = wkfGetArrayLen(ctx, dialogs);
+                    let di: i32 = @as(i32, @intCast(dlen)) - 1;
+                    while (di >= 0) : (di -= 1) {
+                        const dlg = JS_GetPropertyUint32(ctx, dialogs, @as(u32, @intCast(di)));
+                        if (wkfIsObj(dlg) && wkfGetPropBool(ctx, dlg, "_isModalDialog")) {
+                            const rc_fn = wkfGetStrProp(ctx, dlg, "requestClose");
+                            if (JS_IsFunction(ctx, rc_fn)) {
+                                JS_FreeValue(ctx, rc_fn);
+                                const r = wkfCallMethod0(ctx, dlg, "requestClose");
+                                JS_FreeValue(ctx, r);
+                            } else {
+                                JS_FreeValue(ctx, rc_fn);
+                                const r = wkfCallMethod0(ctx, dlg, "close");
+                                JS_FreeValue(ctx, r);
+                            }
+                            JS_FreeValue(ctx, dlg);
+                            break;
+                        }
+                        JS_FreeValue(ctx, dlg);
+                    }
+                    JS_FreeValue(ctx, dialogs);
+                } else {
+                    JS_FreeValue(ctx, dialogs);
+                }
+            }
+
+            const is_ce = wkfIsTargetContentEditable(ctx, target);
+            const is_bs_del = wkfEql(key_s, "Backspace") || wkfEql(key_s, "Delete");
+
+            if (!is_ce && is_bs_del) {
+                const t_tag = wkfGetTagLower(ctx, alloc, target);
+                const is_ta_inp = wkfEql(t_tag, "textarea") || wkfEql(t_tag, "input");
+                alloc.free(t_tag);
+                if (is_ta_inp) {
+                    const raw_val = wkfGetValueRaw(ctx, global, alloc, target);
+                    defer alloc.free(raw_val);
+                    const s_idx = wkfGetPropI32(ctx, target, "selectionStart", @as(i32, @intCast(raw_val.len)));
+                    const e_idx = wkfGetPropI32(ctx, target, "selectionEnd", s_idx);
+                    if (s_idx == e_idx && s_idx >= 0) {
+                        const su = @as(usize, @intCast(s_idx));
+                        if (wkfEql(key_s, "Backspace") && su >= 2 && su <= raw_val.len) {
+                            const lo = raw_val[su - 1];
+                            const hi = raw_val[su - 2];
+                            if (hi >= 0x80 || lo >= 0x80) {
+                                // Keep parity with UTF-16 surrogate trim only if applicable; in UTF-8 bytes preserve safe slice
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (is_ce && is_bs_del) {
+                let host = wkfFindEditingHost(ctx, target);
+                if (!wkfIsObj(host)) {
+                    JS_FreeValue(ctx, host);
+                    host = JS_DupValue(ctx, target);
+                }
+                defer JS_FreeValue(ctx, host);
+                let sel = jsNull();
+                let range = jsNull();
+                wkfGetSelectionInHost(ctx, global, doc, host, &sel, &range);
+                defer JS_FreeValue(ctx, sel);
+                defer JS_FreeValue(ctx, range);
+
+                const input_type: []const u8 = if (wkfEql(key_s, "Backspace")) "deleteContentBackward" else "deleteContentForward";
+                const tr_arr = JS_NewArray(ctx);
+                if (wkfIsObj(range)) {
+                    const sc = wkfGetStrProp(ctx, range, "startContainer");
+                    const ec = wkfGetStrProp(ctx, range, "endContainer");
+                    const so = wkfGetPropI32(ctx, range, "startOffset", 0);
+                    const eo = wkfGetPropI32(ctx, range, "endOffset", 0);
+                    if (!wkfGetPropBool(ctx, range, "collapsed")) {
+                        * = JS_SetPropertyUint32(ctx, tr_arr, 0, wkfMakeStaticTargetRange(ctx, sc, so, ec, eo));
+                    } else if (wkfEql(key_s, "Backspace") && wkfGetNodeType(ctx, sc) == 3 && so > 0) {
+                        * = JS_SetPropertyUint32(ctx, tr_arr, 0, wkfMakeStaticTargetRange(ctx, sc, so - 1, sc, so));
+                    } else if (wkfEql(key_s, "Delete") && wkfGetNodeType(ctx, sc) == 3) {
+                        const td = wkfGetTextData(ctx, alloc, sc);
+                        const td_len = @as(i32, @intCast(td.len));
+                        alloc.free(td);
+                        if (so < td_len) {
+                            * = JS_SetPropertyUint32(ctx, tr_arr, 0, wkfMakeStaticTargetRange(ctx, sc, so, sc, so + 1));
+                        }
+                    }
+                    JS_FreeValue(ctx, sc);
+                    JS_FreeValue(ctx, ec);
+                }
+                const bi_evt = wkfCreateContentEditableInputEvent(ctx, global, "beforeinput", true, input_type, jsNull(), tr_arr);
+                JS_FreeValue(ctx, tr_arr);
+                const dr1 = wkfCallMethod1(ctx, target, "dispatchEvent", bi_evt);
+                JS_FreeValue(ctx, dr1);
+                const bi_prev = wkfGetPropBool(ctx, bi_evt, "defaultPrevented");
+                JS_FreeValue(ctx, bi_evt);
+                if (!bi_prev) {
+                    if (wkfEql(key_s, "Backspace")) wkfApplyCEBackspace(ctx, sel, range);
+                    const empty_arr = JS_NewArray(ctx);
+                    const in_evt = wkfCreateContentEditableInputEvent(ctx, global, "input", false, input_type, jsNull(), empty_arr);
+                    JS_FreeValue(ctx, empty_arr);
+                    const dr2 = wkfCallMethod1(ctx, target, "dispatchEvent", in_evt);
+                    JS_FreeValue(ctx, dr2);
+                    JS_FreeValue(ctx, in_evt);
+                }
+            } else if (wkfEql(key_s, "Tab")) {
+                wkfNavigateTabFocus(ctx, global, is_shift);
+            } else if (wkfEql(key_s, "Enter")) {
+                const active = wkfGetStrProp(ctx, doc, "activeElement");
+                defer JS_FreeValue(ctx, active);
+                if (wkfIsObj(active)) {
+                    const tag = wkfGetTagLower(ctx, alloc, active);
+                    defer alloc.free(tag);
+                    const is_btn = wkfEql(tag, "button");
+                    const is_link = wkfEql(tag, "a") && (wkfHasAttribute(ctx, active, "href") || wkfGetPropBool(ctx, active, "href"));
+                    if (is_btn || is_link) {
+                        const cr = wkfCallMethod0(ctx, active, "click");
+                        JS_FreeValue(ctx, cr);
+                    } else if (wkfEql(tag, "input")) {
+                        let itype = wkfGetPropSlice(ctx, alloc, active, "type");
+                        if (itype.len == 0) {
+                            alloc.free(itype);
+                            const av = wkfGetAttribute(ctx, active, "type");
+                            itype = if (!jsIsNull(av) && !jsIsUndefined(av)) wkfToSlice(ctx, alloc, av) else alloc.dupe(u8, "text") catch unreachable;
+                            JS_FreeValue(ctx, av);
+                        }
+                        const itype_low = wkfToLower(alloc, itype);
+                        alloc.free(itype);
+                        defer alloc.free(itype_low);
+                        if (wkfIsImplicitSubmitInputType(itype_low)) {
+                            const form = wkfFindAssociatedForm(ctx, global, active);
+                            defer JS_FreeValue(ctx, form);
+                            if (wkfIsObj(form)) {
+                                const controls = wkfCollectFormControls(ctx, global, form);
+                                defer JS_FreeValue(ctx, controls);
+                                const clen = wkfGetArrayLen(ctx, controls);
+                                let default_btn = jsNull();
+                                defer JS_FreeValue(ctx, default_btn);
+                                let text_field_count: u32 = 0;
+                                let ci: u32 = 0;
+                                while (ci < clen) : (ci += 1) {
+                                    const ctrl = JS_GetPropertyUint32(ctx, controls, ci);
+                                    if (wkfIsObj(ctrl)) {
+                                        const ctag = wkfGetTagLower(ctx, alloc, ctrl);
+                                        let ctype = wkfGetPropSlice(ctx, alloc, ctrl, "type");
+                                        if (ctype.len == 0) {
+                                            alloc.free(ctype);
+                                            const cav = wkfGetAttribute(ctx, ctrl, "type");
+                                            ctype = if (!jsIsNull(cav) && !jsIsUndefined(cav)) wkfToSlice(ctx, alloc, cav) else alloc.dupe(u8, "") catch unreachable;
+                                            JS_FreeValue(ctx, cav);
+                                        }
+                                        const ctype_low = wkfToLower(alloc, ctype);
+                                        alloc.free(ctype);
+                                        if (!wkfIsObj(default_btn)) {
+                                            const is_btn_sub = (wkfEql(ctag, "button") && (wkfEql(ctype_low, "submit") || ctype_low.len == 0)) ||
+                                                (wkfEql(ctag, "input") && (wkfEql(ctype_low, "submit") || wkfEql(ctype_low, "image")));
+                                            if (is_btn_sub) default_btn = JS_DupValue(ctx, ctrl);
+                                        }
+                                        const effective_ct = if (ctype_low.len == 0) "text" else ctype_low;
+                                        if (wkfEql(ctag, "input") && wkfIsImplicitSubmitInputType(effective_ct)) {
+                                            text_field_count += 1;
+                                        }
+                                        alloc.free(ctype_low);
+                                        alloc.free(ctag);
+                                    }
+                                    JS_FreeValue(ctx, ctrl);
+                                }
+                                if (wkfIsObj(default_btn)) {
+                                    if (!wkfGetPropBool(ctx, default_btn, "disabled") && !wkfHasAttribute(ctx, default_btn, "disabled")) {
+                                        wkfSubmitForm(ctx, global, form, default_btn);
+                                    }
+                                } else if (text_field_count <= 1) {
+                                    wkfSubmitForm(ctx, global, form, jsNull());
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (!is_alt && !is_meta) {
+                let is_editing_target = is_ce;
+                if (!is_editing_target && wkfGetNodeType(ctx, target) == 1) {
+                    const ed_tag = wkfGetTagLower(ctx, alloc, target);
+                    if (wkfEql(ed_tag, "input") || wkfEql(ed_tag, "textarea") || wkfEql(ed_tag, "select")) {
+                        is_editing_target = true;
+                    }
+                    alloc.free(ed_tag);
+                }
+                if (!is_editing_target) {
+                    const tty_css = wkfGetPropSlice(ctx, alloc, global, "__capsurf_tty_ua_css_text");
+                    const has_tty_css = tty_css.len > 0;
+                    alloc.free(tty_css);
+                    const tty_kbd = has_tty_css || wkfGetPropBool(ctx, global, "__capsurf_tty_keyboard");
+                    const explicit_ch = wkfGetPropF64(ctx, global, "__capsurf_tty_cell_h", 0.0);
+                    const explicit_cw = wkfGetPropF64(ctx, global, "__capsurf_tty_cell_w", 0.0);
+                    const stripped = wkfGetPropBool(ctx, global, "__capsurf_nav_tty_stripped");
+                    const cell_h: f64 = if (explicit_ch > 0.0) explicit_ch else if (stripped) 17.0 else 0.0;
+                    const cell_w: f64 = if (explicit_cw > 0.0) explicit_cw else if (stripped) 8.0 else 0.0;
+                    const line_h: f64 = if (cell_h > 0.0) cell_h else 40.0;
+                    const line_w: f64 = if (cell_w > 0.0) cell_w else 40.0;
+                    const vh_raw = wkfGetPropF64(ctx, global, "innerHeight", 600.0);
+                    const vh: f64 = if (vh_raw > 0.0) vh_raw else 600.0;
+                    const page_h: f64 = @max(line_h, vh - line_h);
+                    let sdx: f64 = 0.0;
+                    let sdy: f64 = 0.0;
+                    if (is_ctrl) {
+                        if (tty_kbd) {
+                            const half_page: f64 = @max(line_h, @floor(vh / (2.0 * line_h)) * line_h);
+                            if (wkfEql(key_s, "f")) sdy = page_h;
+                            else if (wkfEql(key_s, "b")) sdy = -page_h;
+                            else if (wkfEql(key_s, "d")) sdy = half_page;
+                            else if (wkfEql(key_s, "u")) sdy = -half_page;
+                        }
+                    } else {
+                        const is_space = wkfEql(key_s, " ") || wkfEql(key_s, "Spacebar");
+                        const tgt_tag = if (wkfGetNodeType(ctx, target) == 1) wkfGetTagLower(ctx, alloc, target) else alloc.dupe(u8, "") catch unreachable;
+                        const skip_space = is_space && (wkfEql(tgt_tag, "button") || wkfEql(tgt_tag, "summary"));
+                        alloc.free(tgt_tag);
+                        if (!skip_space) {
+                            if (wkfEql(key_s, "ArrowDown") || (tty_kbd && !is_shift && wkfEql(key_s, "j"))) sdy = line_h;
+                            else if (wkfEql(key_s, "ArrowUp") || (tty_kbd && !is_shift && wkfEql(key_s, "k"))) sdy = -line_h;
+                            else if (wkfEql(key_s, "ArrowRight") || (tty_kbd && !is_shift && wkfEql(key_s, "l"))) sdx = line_w;
+                            else if (wkfEql(key_s, "ArrowLeft") || (tty_kbd && !is_shift && wkfEql(key_s, "h"))) sdx = -line_w;
+                            else if (wkfEql(key_s, "PageDown") || (is_space && !is_shift)) sdy = page_h;
+                            else if (wkfEql(key_s, "PageUp") || (is_space && is_shift)) sdy = -page_h;
+                        }
+                    }
+                    if (sdx != 0.0 || sdy != 0.0) {
+                        const r = wkfCallMethod2(ctx, global, "scrollBy", jsFloat(sdx), jsFloat(sdy));
+                        JS_FreeValue(ctx, r);
+                    }
+                }
+            }
+
+            if (wkfGetNodeType(ctx, target) == 1 && !is_ctrl && !is_meta && !is_alt) {
+                const st = wkfGetTagLower(ctx, alloc, target);
+                const is_sel = wkfEql(st, "select");
+                alloc.free(st);
+                if (is_sel) wkfHandleSelectKeyDown(ctx, global, target, key_s);
+            }
+        }
+        return jsInt(wkfGetActiveNid(ctx, doc));
+    }
+
+    return jsInt(0);
+}
+
+// ============================================================================
+// Window postMessage & evalInIframe
+// ============================================================================
+
+fn wkfGetWindowOrigin(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator, win: JSValue): []u8 {
+    if (!wkfIsObj(win)) return alloc.dupe(u8, "null") catch unreachable;
+    if (wkfGetPropBool(ctx, win, "_opaqueSandbox")) return alloc.dupe(u8, "null") catch unreachable;
+    const fe = wkfGetStrProp(ctx, win, "frameElement");
+    const fe_opaque = wkfGetPropBool(ctx, fe, "_opaqueSandbox");
+    JS_FreeValue(ctx, fe);
+    if (fe_opaque) return alloc.dupe(u8, "null") catch unreachable;
+
+    const orig = wkfGetPropSlice(ctx, alloc, win, "origin");
+    if (orig.len > 0) return orig;
+    alloc.free(orig);
+
+    const url_ctor = wkfGetStrProp(ctx, global, "URL");
+    defer JS_FreeValue(ctx, url_ctor);
+
+    const loc = wkfGetStrProp(ctx, win, "location");
+    defer JS_FreeValue(ctx, loc);
+    if (wkfIsObj(loc)) {
+        const lo = wkfGetPropSlice(ctx, alloc, loc, "origin");
+        if (lo.len > 0 && !wkfEql(lo, "about:")) return lo;
+        alloc.free(lo);
+
+        const href = wkfGetPropSlice(ctx, alloc, loc, "href");
+        defer alloc.free(href);
+        if (href.len > 0 && JS_IsFunction(ctx, url_ctor)) {
+            const hjs = jsNewString(ctx, href);
+            defer JS_FreeValue(ctx, hjs);
+            let uargs: [1]JSValue = [hjs];
+            const uobj = unsafe { JS_CallConstructor(ctx, url_ctor, 1, &uargs) };
+            if (!jsIsException(uobj)) {
+                defer JS_FreeValue(ctx, uobj);
+                const uo = wkfGetPropSlice(ctx, alloc, uobj, "origin");
+                if (uo.len > 0) return uo;
+                alloc.free(uo);
+            } else {
+                wkfClearExc(ctx);
+            }
+        }
+    }
+
+    const doc = wkfGetStrProp(ctx, win, "document");
+    defer JS_FreeValue(ctx, doc);
+    if (wkfIsObj(doc)) {
+        const bu = wkfGetPropSlice(ctx, alloc, doc, "_baseUrl");
+        defer alloc.free(bu);
+        if (bu.len > 0 && JS_IsFunction(ctx, url_ctor)) {
+            const bjs = jsNewString(ctx, bu);
+            defer JS_FreeValue(ctx, bjs);
+            let uargs: [1]JSValue = [bjs];
+            const uobj = unsafe { JS_CallConstructor(ctx, url_ctor, 1, &uargs) };
+            if (!jsIsException(uobj)) {
+                defer JS_FreeValue(ctx, uobj);
+                const uo = wkfGetPropSlice(ctx, alloc, uobj, "origin");
+                if (uo.len > 0) return uo;
+                alloc.free(uo);
+            } else {
+                wkfClearExc(ctx);
+            }
+        }
+    }
+    return alloc.dupe(u8, "null") catch unreachable;
+}
+
+fn wkfGetActiveWindowStack(ctx: *JSContext, global: JSValue): JSValue {
+    let stk = wkfGetStrProp(ctx, global, "__capsurf_active_window_stack");
+    if (!JS_IsArray(stk)) {
+        JS_FreeValue(ctx, stk);
+        stk = JS_NewArray(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_active_window_stack", JS_DupValue(ctx, stk)); }
+    }
+    return stk;
+}
+
+@c fn wkfDeliverMsgFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const target_win = unsafe { func_data[0] };
+    const sender_win = unsafe { func_data[1] };
+    const sender_orig = unsafe { func_data[2] };
+    const cloned_data = unsafe { func_data[3] };
+    const cloned_ports = unsafe { func_data[4] };
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const msg_ctor = wkfGetEventCtorFallback(ctx, global, "MessageEvent", "Event");
+    defer JS_FreeValue(ctx, msg_ctor);
+    const opts = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, opts, "data", JS_DupValue(ctx, cloned_data));
+        * = JS_SetPropertyStr(ctx, opts, "origin", JS_DupValue(ctx, sender_orig));
+        * = JS_SetPropertyStr(ctx, opts, "source", JS_DupValue(ctx, sender_win));
+        * = JS_SetPropertyStr(ctx, opts, "ports", JS_DupValue(ctx, cloned_ports));
+        * = JS_SetPropertyStr(ctx, opts, "_preserveUndefinedData", jsBool(true));
+    }
+    const evt = wkfNewEvent2(ctx, msg_ctor, "message", opts);
+    JS_FreeValue(ctx, opts);
+    if (!wkfIsObj(evt)) return jsUndefined();
+    defer JS_FreeValue(ctx, evt);
+
+    const stk = wkfGetActiveWindowStack(ctx, global);
+    defer JS_FreeValue(ctx, stk);
+    const pr = wkfCallMethod1(ctx, stk, "push", target_win);
+    JS_FreeValue(ctx, pr);
+
+    const dt = wkfGetStrProp(ctx, global, "__capsurf_dispatchTrustedEvent");
+    const tw_de = wkfGetStrProp(ctx, target_win, "dispatchEvent");
+    const tw_om = wkfGetStrProp(ctx, target_win, "onmessage");
+    if (JS_IsFunction(ctx, dt) && JS_IsFunction(ctx, tw_de)) {
+        let args: [2]JSValue = [target_win, evt];
+        const r = unsafe { JS_Call(ctx, dt, global, 2, &args) };
+        if (jsIsException(r)) wkfClearExc(ctx);
+        else JS_FreeValue(ctx, r);
+    } else if (JS_IsFunction(ctx, tw_de)) {
+        let args: [1]JSValue = [evt];
+        const r = unsafe { JS_Call(ctx, tw_de, target_win, 1, &args) };
+        if (jsIsException(r)) wkfClearExc(ctx);
+        else JS_FreeValue(ctx, r);
+    } else if (JS_IsFunction(ctx, tw_om)) {
+        let args: [1]JSValue = [evt];
+        const r = unsafe { JS_Call(ctx, tw_om, target_win, 1, &args) };
+        if (jsIsException(r)) wkfClearExc(ctx);
+        else JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, dt);
+    JS_FreeValue(ctx, tw_de);
+    JS_FreeValue(ctx, tw_om);
+
+    const pop_r = wkfCallMethod0(ctx, stk, "pop");
+    JS_FreeValue(ctx, pop_r);
+    return jsUndefined();
+}
+
+@c fn wkfDispatchPostMessageFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1 || !wkfIsObj(unsafe { argv[0] })) return jsUndefined();
+    const target_win = unsafe { argv[0] };
+    const message = if (argc > 1) unsafe { argv[1] } else jsUndefined();
+    const arg2 = if (argc > 2) unsafe { argv[2] } else jsUndefined();
+    const arg3 = if (argc > 3) unsafe { argv[3] } else jsUndefined();
+
+    const alloc = std.heap.page_allocator;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const stk = wkfGetActiveWindowStack(ctx, global);
+    defer JS_FreeValue(ctx, stk);
+    const stk_len = wkfGetArrayLen(ctx, stk);
+    let sender_win = if (stk_len > 0) JS_GetPropertyUint32(ctx, stk, stk_len - 1) else wkfGetStrProp(ctx, global, "window");
+    if (!wkfIsObj(sender_win)) {
+        JS_FreeValue(ctx, sender_win);
+        sender_win = JS_DupValue(ctx, global);
+    }
+    defer JS_FreeValue(ctx, sender_win);
+
+    const sender_origin = wkfGetWindowOrigin(ctx, global, alloc, sender_win);
+    defer alloc.free(sender_origin);
+
+    let target_origin = alloc.dupe(u8, "/") catch unreachable;
+    defer alloc.free(target_origin);
+    let transfer_list = jsUndefined();
+
+    if (wkfIsObj(arg2)) {
+        const to_v = wkfGetStrProp(ctx, arg2, "targetOrigin");
+        if (!jsIsUndefined(to_v)) {
+            alloc.free(target_origin);
+            target_origin = wkfToSlice(ctx, alloc, to_v);
+        }
+        JS_FreeValue(ctx, to_v);
+        transfer_list = wkfGetStrProp(ctx, arg2, "transfer");
+    } else {
+        if (argc >= 3 && !jsIsUndefined(arg2)) {
+            alloc.free(target_origin);
+            target_origin = wkfToSlice(ctx, alloc, arg2);
+        }
+        if (argc >= 4) transfer_list = JS_DupValue(ctx, arg3);
+    }
+    defer JS_FreeValue(ctx, transfer_list);
+
+    const receiver_origin = wkfGetWindowOrigin(ctx, global, alloc, target_win);
+    defer alloc.free(receiver_origin);
+
+    if (wkfEql(target_origin, "*")) {
+        // allow any
+    } else if (wkfEql(target_origin, "/")) {
+        if (wkfEql(sender_origin, "null") || !wkfEql(receiver_origin, sender_origin)) return jsUndefined();
+    } else {
+        const url_ctor = wkfGetStrProp(ctx, global, "URL");
+        defer JS_FreeValue(ctx, url_ctor);
+        let parsed_orig = alloc.dupe(u8, "") catch unreachable;
+        defer alloc.free(parsed_orig);
+        let parse_ok = false;
+        if (JS_IsFunction(ctx, url_ctor)) {
+            const tjs = jsNewString(ctx, target_origin);
+            defer JS_FreeValue(ctx, tjs);
+            let uargs: [1]JSValue = [tjs];
+            const uobj = unsafe { JS_CallConstructor(ctx, url_ctor, 1, &uargs) };
+            if (!jsIsException(uobj)) {
+                parse_ok = true;
+                alloc.free(parsed_orig);
+                parsed_orig = wkfGetPropSlice(ctx, alloc, uobj, "origin");
+                JS_FreeValue(ctx, uobj);
+            } else {
+                wkfClearExc(ctx);
+            }
+        }
+        if (!parse_ok) {
+            const msg = std.fmt.allocPrint(
+                alloc,
+                "Failed to execute 'postMessage' on 'Window': Invalid target origin '{s}' in a call to 'postMessage'.",
+                .{target_origin},
+            ) catch "Invalid target origin.";
+            defer alloc.free(msg);
+            return webidlThrowDOMException(ctx, msg, "SyntaxError");
+        }
+        if (parsed_orig.len == 0 || wkfEql(parsed_orig, "null") || !wkfEql(receiver_origin, parsed_orig)) {
+            return jsUndefined();
+        }
+    }
+
+    const sc_fn = wkfGetStrProp(ctx, global, "__capsurf_structured_clone");
+    defer JS_FreeValue(ctx, sc_fn);
+    let cloned_data = JS_DupValue(ctx, message);
+    let cloned_ports = JS_NewArray(ctx);
+    if (JS_IsFunction(ctx, sc_fn)) {
+        let sargs: [3]JSValue = [message, transfer_list, jsNull()];
+        const cloned = unsafe { JS_Call(ctx, sc_fn, global, 3, &sargs) };
+        if (jsIsException(cloned)) return cloned;
+        if (wkfIsObj(cloned)) {
+            JS_FreeValue(ctx, cloned_data);
+            JS_FreeValue(ctx, cloned_ports);
+            cloned_data = wkfGetStrProp(ctx, cloned, "data");
+            cloned_ports = wkfGetStrProp(ctx, cloned, "ports");
+        }
+        JS_FreeValue(ctx, cloned);
+    }
+    defer JS_FreeValue(ctx, cloned_data);
+    defer JS_FreeValue(ctx, cloned_ports);
+
+    let ddata: [5]JSValue = [
+        JS_DupValue(ctx, target_win),
+        JS_DupValue(ctx, sender_win),
+        jsNewString(ctx, sender_origin),
+        JS_DupValue(ctx, cloned_data),
+        JS_DupValue(ctx, cloned_ports),
+    ];
+    const deliver_fn = unsafe { JS_NewCFunctionData2(ctx, wkfDeliverMsgFn, "", 0, 0, 5, &ddata) };
+    let di: usize = 0;
+    while (di < 5) : (di += 1) JS_FreeValue(ctx, ddata[di]);
+    defer JS_FreeValue(ctx, deliver_fn);
+
+    const st_fn = wkfGetStrProp(ctx, global, "setTimeout");
+    if (JS_IsFunction(ctx, st_fn)) {
+        let targs: [2]JSValue = [deliver_fn, jsInt(0)];
+        const r = unsafe { JS_Call(ctx, st_fn, global, 2, &targs) };
+        if (jsIsException(r)) wkfClearExc(ctx);
+        else JS_FreeValue(ctx, r);
+        JS_FreeValue(ctx, st_fn);
+        return jsUndefined();
+    }
+    JS_FreeValue(ctx, st_fn);
+
+    const prom_ctor = wkfGetStrProp(ctx, global, "Promise");
+    defer JS_FreeValue(ctx, prom_ctor);
+    if (wkfIsObj(prom_ctor)) {
+        const resolved = wkfCallMethod0(ctx, prom_ctor, "resolve");
+        defer JS_FreeValue(ctx, resolved);
+        const r = wkfCallMethod1(ctx, resolved, "then", deliver_fn);
+        JS_FreeValue(ctx, r);
+    }
+    return jsUndefined();
+}
+
+@c fn wkfWindowPostMessageFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc == 0) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
+    }
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let target = jsUndefined();
+    if (wkfIsObj(this_val)) {
+        const de = wkfGetStrProp(ctx, this_val, "dispatchEvent");
+        if (JS_IsFunction(ctx, de)) target = JS_DupValue(ctx, this_val);
+        JS_FreeValue(ctx, de);
+    }
+    if (!wkfIsObj(target)) {
+        target = wkfGetStrProp(ctx, global, "window");
+        if (!wkfIsObj(target)) {
+            JS_FreeValue(ctx, target);
+            target = JS_DupValue(ctx, global);
+        }
+    }
+    defer JS_FreeValue(ctx, target);
+
+    if (argc >= 3) {
+        let args: [4]JSValue = [target, unsafe { argv[0] }, unsafe { argv[1] }, unsafe { argv[2] }];
+        return wkfDispatchPostMessageFn(ctx, global, 4, &args);
+    }
+    if (argc >= 2) {
+        let args: [3]JSValue = [target, unsafe { argv[0] }, unsafe { argv[1] }];
+        return wkfDispatchPostMessageFn(ctx, global, 3, &args);
+    }
+    let args: [2]JSValue = [target, unsafe { argv[0] }];
+    return wkfDispatchPostMessageFn(ctx, global, 2, &args);
+}
+
+fn wkfCollectEvalFrames(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue, out: *std.ArrayListUnmanaged(JSValue)) {
+    if (!wkfIsObj(doc)) return;
+    const sel = jsNewString(ctx, "iframe, frame");
+    defer JS_FreeValue(ctx, sel);
+    const list = wkfCallMethod1(ctx, doc, "querySelectorAll", sel);
+    defer JS_FreeValue(ctx, list);
+    const len = wkfGetArrayLen(ctx, list);
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const f = JS_GetPropertyUint32(ctx, list, i);
+        if (wkfIsObj(f)) {
+            out.append(alloc, JS_DupValue(ctx, f)) catch {};
+            let cd = wkfGetStrProp(ctx, f, "_contentDocument");
+            if (!wkfIsObj(cd)) {
+                JS_FreeValue(ctx, cd);
+                const cw = wkfGetStrProp(ctx, f, "_contentWindow");
+                cd = wkfGetStrProp(ctx, cw, "document");
+                JS_FreeValue(ctx, cw);
+            }
+            if (!wkfIsObj(cd)) {
+                JS_FreeValue(ctx, cd);
+                cd = wkfGetStrProp(ctx, f, "contentDocument");
+            }
+            if (wkfIsObj(cd)) wkfCollectEvalFrames(ctx, alloc, cd, out);
+            JS_FreeValue(ctx, cd);
+        }
+        JS_FreeValue(ctx, f);
+    }
+}
+
+fn wkfCompileIframeFn(ctx: *JSContext, fn_ctor: JSValue, body: []const u8): JSValue {
+    if (!JS_IsFunction(ctx, fn_ctor)) return jsUndefined();
+    let args: [18]JSValue = [
+        jsNewString(ctx, "window"),
+        jsNewString(ctx, "document"),
+        jsNewString(ctx, "location"),
+        jsNewString(ctx, "fetch"),
+        jsNewString(ctx, "self"),
+        jsNewString(ctx, "globalThis"),
+        jsNewString(ctx, "addEventListener"),
+        jsNewString(ctx, "removeEventListener"),
+        jsNewString(ctx, "postMessage"),
+        jsNewString(ctx, "innerWidth"),
+        jsNewString(ctx, "innerHeight"),
+        jsNewString(ctx, "outerWidth"),
+        jsNewString(ctx, "outerHeight"),
+        jsNewString(ctx, "parent"),
+        jsNewString(ctx, "top"),
+        jsNewString(ctx, "frames"),
+        jsNewString(ctx, "frameElement"),
+        jsNewString(ctx, body),
+    ];
+    defer {
+        let i: usize = 0;
+        while (i < 18) : (i += 1) JS_FreeValue(ctx, args[i]);
+    }
+    return unsafe { JS_CallConstructor(ctx, fn_ctor, 18, &args) };
+}
+
+fn wkfBindMethod(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
+    const m = wkfGetStrProp(ctx, obj, name);
+    if (!JS_IsFunction(ctx, m)) return m;
+    const bound = wkfCallMethod1(ctx, m, "bind", obj);
+    JS_FreeValue(ctx, m);
+    return bound;
+}
+
+@c fn wkfEvalInIframeFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const alloc = std.heap.page_allocator;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const expr = if (argc > 0) wkfToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(expr);
+    const has_idx = argc > 1 && wkfIsNum(unsafe { argv[1] });
+    const iframe_idx = if (has_idx) wkfToI32(ctx, unsafe { argv[1] }, -1) else -1;
+    const iframe_fid = if (argc > 2 && unsafe { argv[2] }.tag == JS_TAG_STRING)
+        wkfToSlice(ctx, alloc, unsafe { argv[2] })
+    else
+        alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(iframe_fid);
+
+    const doc = wkfGetDoc(ctx, global);
+    defer JS_FreeValue(ctx, doc);
+
+    let frames: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer {
+        for (f of frames.items) JS_FreeValue(ctx, f);
+        frames.deinit(alloc);
+    }
+    wkfCollectEvalFrames(ctx, alloc, doc, &frames);
+
+    let matched = jsNull();
+    if (iframe_fid.len > 0) {
+        for (f of frames.items) {
+            const fid1 = wkfGetPropSlice(ctx, alloc, f, "_capsurf_frame_id");
+            const eq1 = wkfEql(fid1, iframe_fid);
+            alloc.free(fid1);
+            if (eq1) {
+                matched = JS_DupValue(ctx, f);
+                break;
+            }
+            const cw = wkfGetStrProp(ctx, f, "_contentWindow");
+            const fid2 = wkfGetPropSlice(ctx, alloc, cw, "__capsurf_frame_id");
+            JS_FreeValue(ctx, cw);
+            const eq2 = wkfEql(fid2, iframe_fid);
+            alloc.free(fid2);
+            if (eq2) {
+                matched = JS_DupValue(ctx, f);
+                break;
+            }
+        }
+    }
+
+    let iframe_el = matched;
+    if (!wkfIsObj(iframe_el)) {
+        if (has_idx && iframe_idx >= 0 && @as(usize, @intCast(iframe_idx)) < frames.items.len) {
+            iframe_el = JS_DupValue(ctx, frames.items[@as(usize, @intCast(iframe_idx))]);
+        } else if (frames.items.len > 0) {
+            iframe_el = JS_DupValue(ctx, frames.items[0]);
+        } else {
+            const q = jsNewString(ctx, "iframe, frame");
+            iframe_el = wkfCallMethod1(ctx, doc, "querySelector", q);
+            JS_FreeValue(ctx, q);
+        }
+    }
+    defer JS_FreeValue(ctx, iframe_el);
+
+    let win = wkfGetStrProp(ctx, iframe_el, "contentWindow");
+    if (!wkfIsObj(win)) {
+        JS_FreeValue(ctx, win);
+        win = wkfGetStrProp(ctx, global, "window");
+        if (!wkfIsObj(win)) {
+            JS_FreeValue(ctx, win);
+            win = JS_DupValue(ctx, global);
+        }
+    }
+    defer JS_FreeValue(ctx, win);
+
+    const fn_ctor = wkfGetStrProp(ctx, global, "Function");
+    defer JS_FreeValue(ctx, fn_ctor);
+
+    let compiled = jsUndefined();
+    const b1 = std.fmt.allocPrint(alloc, "return ({s});", .{expr}) catch "";
+    defer if (b1.len > 0) alloc.free(b1);
+    compiled = wkfCompileIframeFn(ctx, fn_ctor, b1);
+    if (jsIsException(compiled)) {
+        wkfClearExc(ctx);
+        let end_trim = expr.len;
+        while (end_trim > 0 && (expr[end_trim - 1] == ' ' || expr[end_trim - 1] == '\t' || expr[end_trim - 1] == '\r' || expr[end_trim - 1] == '\n' || expr[end_trim - 1] == ';')) : (end_trim -= 1) {}
+        const trimmed = expr[0..end_trim];
+        if (trimmed.len > 0) {
+            const b2 = std.fmt.allocPrint(alloc, "return ({s});", .{trimmed}) catch "";
+            defer if (b2.len > 0) alloc.free(b2);
+            compiled = wkfCompileIframeFn(ctx, fn_ctor, b2);
+            if (jsIsException(compiled)) {
+                wkfClearExc(ctx);
+                if (semi := std.mem.lastIndexOfScalar(u8, trimmed, ';')) {
+                    const prefix = trimmed[0..(semi + 1)];
+                    const last = wkfTrimAscii(trimmed[(semi + 1)..]);
+                    if (last.len > 0) {
+                        const b3 = std.fmt.allocPrint(alloc, "{s}\nreturn ({s});", .{ prefix, last }) catch "";
+                        defer if (b3.len > 0) alloc.free(b3);
+                        compiled = wkfCompileIframeFn(ctx, fn_ctor, b3);
+                        if (jsIsException(compiled)) wkfClearExc(ctx);
+                    }
+                }
+            }
+        }
+        if (jsIsException(compiled) || !JS_IsFunction(ctx, compiled)) {
+            compiled = wkfCompileIframeFn(ctx, fn_ctor, expr);
+            if (jsIsException(compiled)) return compiled;
+        }
+    }
+    defer JS_FreeValue(ctx, compiled);
+
+    let call_args: [17]JSValue = [
+        JS_DupValue(ctx, win),
+        wkfGetStrProp(ctx, win, "document"),
+        wkfGetStrProp(ctx, win, "location"),
+        wkfGetStrProp(ctx, win, "fetch"),
+        JS_DupValue(ctx, win),
+        JS_DupValue(ctx, win),
+        wkfBindMethod(ctx, win, "addEventListener"),
+        wkfBindMethod(ctx, win, "removeEventListener"),
+        wkfBindMethod(ctx, win, "postMessage"),
+        wkfGetStrProp(ctx, win, "innerWidth"),
+        wkfGetStrProp(ctx, win, "innerHeight"),
+        wkfGetStrProp(ctx, win, "outerWidth"),
+        wkfGetStrProp(ctx, win, "outerHeight"),
+        wkfGetStrProp(ctx, win, "parent"),
+        wkfGetStrProp(ctx, win, "top"),
+        wkfGetStrProp(ctx, win, "frames"),
+        wkfGetStrProp(ctx, win, "frameElement"),
+    ];
+    defer {
+        let ai: usize = 0;
+        while (ai < 17) : (ai += 1) JS_FreeValue(ctx, call_args[ai]);
+    }
+
+    const stk = wkfGetActiveWindowStack(ctx, global);
+    defer JS_FreeValue(ctx, stk);
+    const pr = wkfCallMethod1(ctx, stk, "push", win);
+    JS_FreeValue(ctx, pr);
+    const res = unsafe { JS_Call(ctx, compiled, win, 17, &call_args) };
+    const pop_r = wkfCallMethod0(ctx, stk, "pop");
+    JS_FreeValue(ctx, pop_r);
+    return res;
+}
+
+// ============================================================================
+// Pointer, Mouse, Wheel, Touch Event Dispatch & elementFromPoint wrapper
+// ============================================================================
+
+fn wkfMouseButtonToNum(ctx: *JSContext, btn: JSValue): i32 {
+    if (wkfIsNum(btn)) return wkfToI32(ctx, btn, 0);
+    const alloc = std.heap.page_allocator;
+    const s = wkfToSlice(ctx, alloc, btn);
+    defer alloc.free(s);
+    if (wkfEql(s, "middle")) return 1;
+    if (wkfEql(s, "right")) return 2;
+    return 0;
+}
+
+fn wkfMouseButtonToMask(ctx: *JSContext, btn: JSValue): i32 {
+    if (wkfIsNum(btn)) {
+        const n = wkfToI32(ctx, btn, -1);
+        if (n == 0) return 1;
+        if (n == 2) return 2;
+        if (n == 1) return 4;
+        if (n == 3) return 8;
+        if (n == 4) return 16;
+        return 0;
+    }
+    const alloc = std.heap.page_allocator;
+    const s = wkfToSlice(ctx, alloc, btn);
+    defer alloc.free(s);
+    if (wkfEql(s, "left")) return 1;
+    if (wkfEql(s, "right")) return 2;
+    if (wkfEql(s, "middle")) return 4;
+    if (wkfEql(s, "back")) return 8;
+    if (wkfEql(s, "forward")) return 16;
+    return 0;
+}
+
+fn wkfFindFocusableAncestor(ctx: *JSContext, el: JSValue): JSValue {
+    const alloc = std.heap.page_allocator;
+    let cur = JS_DupValue(ctx, el);
+    while (wkfIsObj(cur) && wkfGetNodeType(ctx, cur) == 1) {
+        const tag = wkfGetTagLower(ctx, alloc, cur);
+        const disabled = wkfGetPropBool(ctx, cur, "disabled") || wkfHasAttribute(ctx, cur, "disabled");
+        if (!disabled) {
+            if (wkfEql(tag, "button") || wkfEql(tag, "input") || wkfEql(tag, "textarea") || wkfEql(tag, "select")) {
+                alloc.free(tag);
+                return cur;
+            }
+            if (wkfEql(tag, "a") && wkfHasAttribute(ctx, cur, "href")) {
+                alloc.free(tag);
+                return cur;
+            }
+            if (wkfHasAttribute(ctx, cur, "tabindex") || wkfGetPropBool(ctx, cur, "isContentEditable")) {
+                alloc.free(tag);
+                return cur;
+            }
+        }
+        alloc.free(tag);
+        let nxt = wkfGetStrProp(ctx, cur, "parentElement");
+        if (!wkfIsObj(nxt)) {
+            JS_FreeValue(ctx, nxt);
+            nxt = wkfGetStrProp(ctx, cur, "parentNode");
+        }
+        JS_FreeValue(ctx, cur);
+        cur = nxt;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsNull();
+}
+
+fn wkfHasPseudoElementRules(ctx: *JSContext, global: JSValue): bool {
+    const ep = wkfGetPropF64(ctx, global, "__capsurf_domMutationEpoch", 0.0);
+    if (wkf_pseudo_epoch == ep) return wkf_pseudo_has_rules;
+    wkf_pseudo_epoch = ep;
+    wkf_pseudo_has_rules = false;
+
+    const alloc = std.heap.page_allocator;
+    const doc = wkfGetDoc(ctx, global);
+    defer JS_FreeValue(ctx, doc);
+    if (wkfIsObj(doc)) {
+        const q = jsNewString(ctx, "style");
+        const st_els = wkfCallMethod1(ctx, doc, "querySelectorAll", q);
+        JS_FreeValue(ctx, q);
+        if (wkfIsObj(st_els)) {
+            const slen = wkfGetArrayLen(ctx, st_els);
+            let i: u32 = 0;
+            while (i < slen) : (i += 1) {
+                const st = JS_GetPropertyUint32(ctx, st_els, i);
+                const txt = wkfGetPropSlice(ctx, alloc, st, "textContent");
+                JS_FreeValue(ctx, st);
+                const has = wkfContains(txt, ":before") || wkfContains(txt, ":after");
+                alloc.free(txt);
+                if (has) {
+                    wkf_pseudo_has_rules = true;
+                    JS_FreeValue(ctx, st_els);
+                    return true;
+                }
+            }
+        }
+        JS_FreeValue(ctx, st_els);
+
+        const sheets = wkfGetStrProp(ctx, doc, "styleSheets");
+        defer JS_FreeValue(ctx, sheets);
+        const sh_len = wkfGetArrayLen(ctx, sheets);
+        let si: u32 = 0;
+        while (si < sh_len) : (si += 1) {
+            const sh = JS_GetPropertyUint32(ctx, sheets, si);
+            if (wkfIsObj(sh)) {
+                const ct = wkfGetPropSlice(ctx, alloc, sh, "_cssText");
+                const has_ct = wkfContains(ct, ":before") || wkfContains(ct, ":after");
+                alloc.free(ct);
+                if (has_ct) {
+                    wkf_pseudo_has_rules = true;
+                    JS_FreeValue(ctx, sh);
+                    return true;
+                }
+                const rules = wkfGetStrProp(ctx, sh, "cssRules");
+                const rlen = wkfGetArrayLen(ctx, rules);
+                let ri: u32 = 0;
+                while (ri < rlen) : (ri += 1) {
+                    const rule = JS_GetPropertyUint32(ctx, rules, ri);
+                    const sel_txt = wkfGetPropSlice(ctx, alloc, rule, "selectorText");
+                    JS_FreeValue(ctx, rule);
+                    const has_r = wkfContains(sel_txt, ":before") || wkfContains(sel_txt, ":after");
+                    alloc.free(sel_txt);
+                    if (has_r) {
+                        wkf_pseudo_has_rules = true;
+                        JS_FreeValue(ctx, rules);
+                        JS_FreeValue(ctx, sh);
+                        return true;
+                    }
+                }
+                JS_FreeValue(ctx, rules);
+            }
+            JS_FreeValue(ctx, sh);
+        }
+    }
+    return wkf_pseudo_has_rules;
+}
+
+fn wkfParseCssFloat(ctx: *JSContext, alloc: std.mem.Allocator, cs: JSValue, prop: [*:0]const u8): f64? {
+    const s = wkfGetPropSlice(ctx, alloc, cs, prop);
+    defer alloc.free(s);
+    if (s.len == 0) return null;
+    let end: usize = 0;
+    if (s[0] == '-' || s[0] == '+') end = 1;
+    let seen_dot = false;
+    let has_digit = false;
+    while (end < s.len) : (end += 1) {
+        const ch = s[end];
+        if (ch >= '0' && ch <= '9') {
+            has_digit = true;
+        } else if (ch == '.' && !seen_dot) {
+            seen_dot = true;
+        } else {
+            break;
+        }
+    }
+    if (!has_digit) return null;
+    const v = std.fmt.parseFloat(f64, s[0..end]) catch return null;
+    if (std.math.isNan(v)) return null;
+    return v;
+}
+
+fn wkfResolvePseudoHit(ctx: *JSContext, global: JSValue, hit: JSValue, x: f64, y: f64): JSValue {
+    if (!wkfHasPseudoElementRules(ctx, global) || !wkfIsObj(hit)) return JS_DupValue(ctx, hit);
+    const q = jsNewString(ctx, "*");
+    const desc = wkfCallMethod1(ctx, hit, "querySelectorAll", q);
+    JS_FreeValue(ctx, q);
+    defer JS_FreeValue(ctx, desc);
+    if (!wkfIsObj(desc)) return JS_DupValue(ctx, hit);
+
+    const hr = wkfCallMethod0(ctx, hit, "getBoundingClientRect");
+    defer JS_FreeValue(ctx, hr);
+    const hr_l = wkfGetPropF64(ctx, hr, "left", 0.0);
+    const hr_t = wkfGetPropF64(ctx, hr, "top", 0.0);
+    const hr_r = wkfGetPropF64(ctx, hr, "right", 0.0);
+    const hr_b = wkfGetPropF64(ctx, hr, "bottom", 0.0);
+
+    const alloc = std.heap.page_allocator;
+    const dlen = wkfGetArrayLen(ctx, desc);
+    let di: i32 = @as(i32, @intCast(dlen)) - 1;
+    while (di >= 0) : (di -= 1) {
+        const el = JS_GetPropertyUint32(ctx, desc, @as(u32, @intCast(di)));
+        if (wkfIsObj(el) && wkfGetNodeType(ctx, el) == 1) {
+            let pi: usize = 0;
+            while (pi < 2) : (pi += 1) {
+                const pseudo: []const u8 = if (pi == 0) "::after" else "::before";
+                const pcs = wkfGetComputedStyle(ctx, global, el, pseudo);
+                if (wkfIsObj(pcs)) {
+                    const content = wkfGetPropSlice(ctx, alloc, pcs, "content");
+                    const ok_c = content.len > 0 && !wkfEql(content, "none") && !wkfEql(content, "normal");
+                    alloc.free(content);
+                    if (ok_c) {
+                        const disp = wkfGetPropSlice(ctx, alloc, pcs, "display");
+                        const vis = wkfGetPropSlice(ctx, alloc, pcs, "visibility");
+                        const pe = wkfGetPropSlice(ctx, alloc, pcs, "pointerEvents");
+                        const hidden = wkfEql(disp, "none") || wkfEql(vis, "hidden") || wkfEql(pe, "none");
+                        alloc.free(disp);
+                        alloc.free(vis);
+                        alloc.free(pe);
+                        if (!hidden) {
+                            const pos = wkfGetPropSlice(ctx, alloc, pcs, "position");
+                            const is_abs = wkfEql(pos, "absolute");
+                            const is_fix = wkfEql(pos, "fixed");
+                            alloc.free(pos);
+                            if (is_abs || is_fix) {
+                                const has_cb = is_fix || wkfIsObj(hr);
+                                if (has_cb) {
+                                    const cb_l: f64 = if (is_fix) 0.0 else hr_l;
+                                    const cb_t: f64 = if (is_fix) 0.0 else hr_t;
+                                    const cb_r: f64 = if (is_fix) wkfGetPropF64(ctx, global, "innerWidth", 1280.0) else hr_r;
+                                    const cb_b: f64 = if (is_fix) wkfGetPropF64(ctx, global, "innerHeight", 720.0) else hr_b;
+                                    let pL = cb_l;
+                                    if (lv := wkfParseCssFloat(ctx, alloc, pcs, "left")) pL = cb_l + lv;
+                                    let pT = cb_t;
+                                    if (tv := wkfParseCssFloat(ctx, alloc, pcs, "top")) pT = cb_t + tv;
+                                    let pR = cb_r;
+                                    if (rv := wkfParseCssFloat(ctx, alloc, pcs, "right")) pR = cb_r - rv;
+                                    let pB = cb_b;
+                                    if (bv := wkfParseCssFloat(ctx, alloc, pcs, "bottom")) pB = cb_b - bv;
+                                    if (x >= pL && x <= pR && y >= pT && y <= pB) {
+                                        JS_FreeValue(ctx, pcs);
+                                        return el;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                JS_FreeValue(ctx, pcs);
+            }
+        }
+        JS_FreeValue(ctx, el);
+    }
+    return JS_DupValue(ctx, hit);
+}
+
+fn wkfRectContains(ctx: *JSContext, r: JSValue, x: f64, y: f64): bool {
+    if (!wkfIsObj(r)) return false;
+    const w = wkfGetPropF64(ctx, r, "width", 0.0);
+    const h = wkfGetPropF64(ctx, r, "height", 0.0);
+    if (w <= 0.0 || h <= 0.0) return false;
+    const left = wkfGetPropF64(ctx, r, "left", 0.0);
+    const right = wkfGetPropF64(ctx, r, "right", left + w);
+    const top = wkfGetPropF64(ctx, r, "top", 0.0);
+    const bottom = wkfGetPropF64(ctx, r, "bottom", top + h);
+    return x >= left && x <= right && y >= top && y <= bottom;
+}
+
+@c fn wkfElementFromPointWrapperFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = magic;
+    const orig_efp = unsafe { func_data[0] };
+    const x = if (argc > 0) wkfToF64(ctx, unsafe { argv[0] }, 0.0) else 0.0;
+    const y = if (argc > 1) wkfToF64(ctx, unsafe { argv[1] }, 0.0) else 0.0;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let eargs: [2]JSValue = [jsFloat(x), jsFloat(y)];
+    let hit = unsafe { JS_Call(ctx, orig_efp, this_val, argc, &eargs) };
+    if (jsIsException(hit)) return hit;
+
+    const doc_el = wkfGetStrProp(ctx, this_val, "documentElement");
+    const body = wkfGetStrProp(ctx, this_val, "body");
+    defer JS_FreeValue(ctx, doc_el);
+    defer JS_FreeValue(ctx, body);
+
+    if (!wkfIsObj(hit) || wkfSameObj(hit, doc_el) || wkfSameObj(hit, body)) {
+        if (wkfIsObj(body)) {
+            const bsr = wkfGetStrProp(ctx, body, "_shadowRoot");
+            if (wkfIsObj(bsr)) {
+                const br = wkfCallMethod0(ctx, body, "getBoundingClientRect");
+                if (wkfIsObj(br)) {
+                    const bl = wkfGetPropF64(ctx, br, "left", 0.0);
+                    const brr = wkfGetPropF64(ctx, br, "right", 0.0);
+                    const bt = wkfGetPropF64(ctx, br, "top", 0.0);
+                    const bb = wkfGetPropF64(ctx, br, "bottom", 0.0);
+                    if (x >= bl && x <= brr && y >= bt && y <= bb) {
+                        JS_FreeValue(ctx, hit);
+                        hit = JS_DupValue(ctx, body);
+                    }
+                }
+                JS_FreeValue(ctx, br);
+            }
+            JS_FreeValue(ctx, bsr);
+        }
+        const scope = if (wkfIsObj(hit)) hit else if (wkfIsObj(body)) body else doc_el;
+        if (wkfIsObj(scope)) {
+            const q = jsNewString(ctx, "*");
+            const hosts = wkfCallMethod1(ctx, scope, "querySelectorAll", q);
+            JS_FreeValue(ctx, q);
+            if (wkfIsObj(hosts)) {
+                const hlen = wkfGetArrayLen(ctx, hosts);
+                let hi: i32 = @as(i32, @intCast(hlen)) - 1;
+                while (hi >= 0) : (hi -= 1) {
+                    const h = JS_GetPropertyUint32(ctx, hosts, @as(u32, @intCast(hi)));
+                    const hsr = wkfGetStrProp(ctx, h, "_shadowRoot");
+                    if (wkfIsObj(hsr)) {
+                        const hr = wkfCallMethod0(ctx, h, "getBoundingClientRect");
+                        if (wkfRectContains(ctx, hr, x, y)) {
+                            JS_FreeValue(ctx, hr);
+                            JS_FreeValue(ctx, hsr);
+                            JS_FreeValue(ctx, hit);
+                            hit = h;
+                            break;
+                        }
+                        JS_FreeValue(ctx, hr);
+                    }
+                    JS_FreeValue(ctx, hsr);
+                    JS_FreeValue(ctx, h);
+                }
+            }
+            JS_FreeValue(ctx, hosts);
+        }
+    }
+
+    const hsr2 = wkfGetStrProp(ctx, hit, "_shadowRoot");
+    if (wkfIsObj(hsr2)) {
+        let kids = wkfGetStrProp(ctx, hit, "children");
+        if (!wkfIsObj(kids)) {
+            JS_FreeValue(ctx, kids);
+            kids = wkfGetStrProp(ctx, hit, "_children");
+        }
+        const klen = wkfGetArrayLen(ctx, kids);
+        let ki: i32 = @as(i32, @intCast(klen)) - 1;
+        while (ki >= 0) : (ki -= 1) {
+            const kd = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(ki)));
+            if (wkfIsObj(kd) && wkfGetNodeType(ctx, kd) == 1) {
+                const aslot = wkfGetStrProp(ctx, kd, "assignedSlot");
+                if (wkfIsObj(aslot) && !wkfHasAttribute(ctx, aslot, "inert")) {
+                    const kr = wkfCallMethod0(ctx, kd, "getBoundingClientRect");
+                    if (wkfRectContains(ctx, kr, x, y)) {
+                        JS_FreeValue(ctx, kr);
+                        JS_FreeValue(ctx, aslot);
+                        JS_FreeValue(ctx, hit);
+                        hit = kd;
+                        break;
+                    }
+                    JS_FreeValue(ctx, kr);
+                }
+                JS_FreeValue(ctx, aslot);
+            }
+            JS_FreeValue(ctx, kd);
+        }
+        JS_FreeValue(ctx, kids);
+    }
+    JS_FreeValue(ctx, hsr2);
+
+    const alloc = std.heap.page_allocator;
+    let check = JS_DupValue(ctx, hit);
+    let highest_non_inert = JS_DupValue(ctx, hit);
+    while (wkfIsObj(check) && wkfGetNodeType(ctx, check) == 1) {
+        const ns = wkfGetPropSlice(ctx, alloc, check, "namespaceURI");
+        const is_html = ns.len == 0 || wkfEql(ns, "http://www.w3.org/1999/xhtml");
+        alloc.free(ns);
+        if (is_html && wkfHasAttribute(ctx, check, "inert")) {
+            JS_FreeValue(ctx, highest_non_inert);
+            let pe = wkfGetStrProp(ctx, check, "parentElement");
+            if (!wkfIsObj(pe)) {
+                JS_FreeValue(ctx, pe);
+                pe = if (wkfIsObj(body)) JS_DupValue(ctx, body) else JS_DupValue(ctx, doc_el);
+            }
+            highest_non_inert = pe;
+        }
+        const aslot = wkfGetStrProp(ctx, check, "assignedSlot");
+        if (wkfIsObj(aslot) && wkfHasAttribute(ctx, aslot, "inert")) {
+            const rn = wkfCallMethod0(ctx, aslot, "getRootNode");
+            let sh = wkfGetStrProp(ctx, rn, "host");
+            JS_FreeValue(ctx, rn);
+            if (!wkfIsObj(sh)) {
+                JS_FreeValue(ctx, sh);
+                sh = wkfGetStrProp(ctx, check, "parentElement");
+            }
+            if (!wkfIsObj(sh)) {
+                JS_FreeValue(ctx, sh);
+                sh = JS_DupValue(ctx, body);
+            }
+            JS_FreeValue(ctx, highest_non_inert);
+            highest_non_inert = sh;
+        }
+        JS_FreeValue(ctx, aslot);
+
+        let nxt = wkfGetStrProp(ctx, check, "parentElement");
+        if (!wkfIsObj(nxt)) {
+            JS_FreeValue(ctx, nxt);
+            const pn = wkfGetStrProp(ctx, check, "parentNode");
+            if (wkfIsObj(pn) && wkfGetNodeType(ctx, pn) == 11) {
+                nxt = wkfGetStrProp(ctx, pn, "host");
+            } else {
+                nxt = jsNull();
+            }
+            JS_FreeValue(ctx, pn);
+        }
+        JS_FreeValue(ctx, check);
+        check = nxt;
+    }
+    JS_FreeValue(ctx, check);
+    JS_FreeValue(ctx, hit);
+    hit = highest_non_inert;
+
+    let rn_depth: i32 = 0;
+    while (wkfIsObj(hit) && rn_depth < 32) : (rn_depth += 1) {
+        const rn = wkfCallMethod0(ctx, hit, "getRootNode");
+        if (wkfIsObj(rn) && wkfGetNodeType(ctx, rn) == 11) {
+            const rhost = wkfGetStrProp(ctx, rn, "host");
+            JS_FreeValue(ctx, rn);
+            if (wkfIsObj(rhost)) {
+                JS_FreeValue(ctx, hit);
+                hit = rhost;
+                continue;
+            }
+            JS_FreeValue(ctx, rhost);
+        } else {
+            JS_FreeValue(ctx, rn);
+        }
+        break;
+    }
+
+    const resolved = wkfResolvePseudoHit(ctx, global, hit, x, y);
+    JS_FreeValue(ctx, hit);
+    return resolved;
+}
+
+fn installElementFromPointWrapper(ctx: *JSContext, global: JSValue) {
+    const doc_ctor = wkfGetStrProp(ctx, global, "Document");
+    const doc_proto = wkfGetStrProp(ctx, doc_ctor, "prototype");
+    defer JS_FreeValue(ctx, doc_ctor);
+    defer JS_FreeValue(ctx, doc_proto);
+    if (!wkfIsObj(doc_proto)) return;
+    if (wkfGetPropBool(ctx, doc_proto, "_capsurfPseudoWrapped")) return;
+
+    const orig_efp = wkfGetStrProp(ctx, doc_proto, "elementFromPoint");
+    defer JS_FreeValue(ctx, orig_efp);
+    if (!JS_IsFunction(ctx, orig_efp)) return;
+
+    unsafe { * = JS_SetPropertyStr(ctx, doc_proto, "_capsurfPseudoWrapped", jsBool(true)); }
+    let edata: [1]JSValue = [JS_DupValue(ctx, orig_efp)];
+    const wrapped = unsafe { JS_NewCFunctionData2(ctx, wkfElementFromPointWrapperFn, "elementFromPoint", 2, 0, 1, &edata) };
+    JS_FreeValue(ctx, edata[0]);
+    unsafe { * = JS_SetPropertyStr(ctx, doc_proto, "elementFromPoint", JS_DupValue(ctx, wrapped)); }
+
+    const doc = wkfGetDoc(ctx, global);
+    if (wkfIsObj(doc)) {
+        const bound = wkfCallMethod1(ctx, wrapped, "bind", doc);
+        if (JS_IsFunction(ctx, bound)) {
+            unsafe { * = JS_SetPropertyStr(ctx, doc, "elementFromPoint", bound); }
+        } else {
+            JS_FreeValue(ctx, bound);
+        }
+    }
+    JS_FreeValue(ctx, doc);
+    JS_FreeValue(ctx, wrapped);
+}
+
+fn wkfHitTestElement(ctx: *JSContext, global: JSValue, x: f64, y: f64, target_doc: JSValue, depth: i32): JSValue {
+    if (depth > 16) return jsNull();
+    let doc = if (wkfIsObj(target_doc)) JS_DupValue(ctx, target_doc) else wkfGetDoc(ctx, global);
+    defer JS_FreeValue(ctx, doc);
+    if (!wkfIsObj(doc)) return jsNull();
+
+    let hit = jsNull();
+    const efp = wkfCallMethod2(ctx, doc, "elementFromPoint", jsFloat(x), jsFloat(y));
+    if (wkfIsObj(efp)) {
+        hit = wkfResolvePseudoHit(ctx, global, efp, x, y);
+    }
+    JS_FreeValue(ctx, efp);
+
+    if (!wkfIsObj(hit)) {
+        const q = jsNewString(ctx, "*");
+        const all = wkfCallMethod1(ctx, doc, "querySelectorAll", q);
+        JS_FreeValue(ctx, q);
+        if (wkfIsObj(all)) {
+            const alen = wkfGetArrayLen(ctx, all);
+            let i: i32 = @as(i32, @intCast(alen)) - 1;
+            while (i >= 0) : (i -= 1) {
+                const item = JS_GetPropertyUint32(ctx, all, @as(u32, @intCast(i)));
+                if (wkfIsObj(item)) {
+                    const r = wkfCallMethod0(ctx, item, "getBoundingClientRect");
+                    const ok = wkfRectContains(ctx, r, x, y);
+                    JS_FreeValue(ctx, r);
+                    if (ok) {
+                        JS_FreeValue(ctx, hit);
+                        hit = item;
+                        break;
+                    }
+                }
+                JS_FreeValue(ctx, item);
+            }
+        }
+        JS_FreeValue(ctx, all);
+    }
+
+    if (!wkfIsObj(hit)) {
+        JS_FreeValue(ctx, hit);
+        hit = wkfGetStrProp(ctx, doc, "body");
+        if (!wkfIsObj(hit)) {
+            JS_FreeValue(ctx, hit);
+            hit = wkfGetStrProp(ctx, doc, "documentElement");
+        }
+    }
+
+    if (wkfIsObj(hit) && wkfGetNodeType(ctx, hit) == 1) {
+        const alloc = std.heap.page_allocator;
+        const tag = wkfGetTagLower(ctx, alloc, hit);
+        const is_frame = wkfEql(tag, "iframe") || wkfEql(tag, "frame");
+        alloc.free(tag);
+        if (is_frame) {
+            let cdoc = wkfGetStrProp(ctx, hit, "contentDocument");
+            if (!wkfIsObj(cdoc)) {
+                JS_FreeValue(ctx, cdoc);
+                const cw = wkfGetStrProp(ctx, hit, "contentWindow");
+                cdoc = wkfGetStrProp(ctx, cw, "document");
+                JS_FreeValue(ctx, cw);
+            }
+            defer JS_FreeValue(ctx, cdoc);
+            if (wkfIsObj(cdoc)) {
+                const rect = wkfCallMethod0(ctx, hit, "getBoundingClientRect");
+                defer JS_FreeValue(ctx, rect);
+                if (wkfIsObj(rect)) {
+                    let ox = wkfGetPropF64(ctx, rect, "left", 0.0);
+                    let oy = wkfGetPropF64(ctx, rect, "top", 0.0);
+                    const cs = wkfGetComputedStyle(ctx, global, hit, null);
+                    if (wkfIsObj(cs)) {
+                        ox += (wkfParseCssFloat(ctx, alloc, cs, "borderLeftWidth") ?? 0.0) +
+                            (wkfParseCssFloat(ctx, alloc, cs, "paddingLeft") ?? 0.0);
+                        oy += (wkfParseCssFloat(ctx, alloc, cs, "borderTopWidth") ?? 0.0) +
+                            (wkfParseCssFloat(ctx, alloc, cs, "paddingTop") ?? 0.0);
+                    }
+                    JS_FreeValue(ctx, cs);
+                    const inner = wkfHitTestElement(ctx, global, x - ox, y - oy, cdoc, depth + 1);
+                    if (wkfIsObj(inner)) {
+                        JS_FreeValue(ctx, hit);
+                        return inner;
+                    }
+                    JS_FreeValue(ctx, inner);
+                }
+            }
+        }
+    }
+    return hit;
+}
+
+fn wkfGetElementAncestors(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): std.ArrayListUnmanaged(JSValue) {
+    let list: std.ArrayListUnmanaged(JSValue) = .empty;
+    let cur = JS_DupValue(ctx, el);
+    while (wkfIsObj(cur) && wkfGetNodeType(ctx, cur) == 1) {
+        list.append(alloc, JS_DupValue(ctx, cur)) catch {};
+        let nxt = wkfGetStrProp(ctx, cur, "parentElement");
+        if (!wkfIsObj(nxt)) {
+            JS_FreeValue(ctx, nxt);
+            nxt = wkfGetStrProp(ctx, cur, "parentNode");
+        }
+        JS_FreeValue(ctx, cur);
+        cur = nxt;
+    }
+    JS_FreeValue(ctx, cur);
+    return list;
+}
+
+fn wkfMakePointerOrMouseOpts(
+    ctx: *JSContext,
+    is_ptr: bool,
+    bubbles: bool,
+    cancelable: bool,
+    composed: bool,
+    x: f64,
+    y: f64,
+    dx: f64,
+    dy: f64,
+    btn_num: i32,
+    effective_buttons: i32,
+    related: JSValue,
+): JSValue {
+    const o = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, o, "bubbles", jsBool(bubbles));
+        * = JS_SetPropertyStr(ctx, o, "cancelable", jsBool(cancelable));
+        * = JS_SetPropertyStr(ctx, o, "composed", jsBool(composed));
+        * = JS_SetPropertyStr(ctx, o, "clientX", jsFloat(x));
+        * = JS_SetPropertyStr(ctx, o, "clientY", jsFloat(y));
+        * = JS_SetPropertyStr(ctx, o, "movementX", jsFloat(dx));
+        * = JS_SetPropertyStr(ctx, o, "movementY", jsFloat(dy));
+        * = JS_SetPropertyStr(ctx, o, "button", jsInt(btn_num));
+        * = JS_SetPropertyStr(ctx, o, "buttons", jsInt(effective_buttons));
+        * = JS_SetPropertyStr(ctx, o, "relatedTarget", if (wkfIsObj(related)) JS_DupValue(ctx, related) else jsNull());
+        if (is_ptr) {
+            * = JS_SetPropertyStr(ctx, o, "pointerId", jsInt(1));
+            * = JS_SetPropertyStr(ctx, o, "pointerType", jsNewString(ctx, "mouse"));
+            * = JS_SetPropertyStr(ctx, o, "isPrimary", jsBool(true));
+        }
+    }
+    return o;
+}
+
+fn wkfDispatchBoundarySeq(
+    ctx: *JSContext,
+    global: JSValue,
+    ctor: JSValue,
+    is_ptr: bool,
+    prev: JSValue,
+    target: JSValue,
+    left_els: []JSValue,
+    entered_els: []JSValue,
+    x: f64,
+    y: f64,
+    dx: f64,
+    dy: f64,
+    btn_num: i32,
+    effective_buttons: i32,
+) {
+    const out_name: []const u8 = if (is_ptr) "pointerout" else "mouseout";
+    const leave_name: []const u8 = if (is_ptr) "pointerleave" else "mouseleave";
+    const over_name: []const u8 = if (is_ptr) "pointerover" else "mouseover";
+    const enter_name: []const u8 = if (is_ptr) "pointerenter" else "mouseenter";
+
+    if (wkfIsObj(prev)) {
+        const o1 = wkfMakePointerOrMouseOpts(ctx, is_ptr, true, true, true, x, y, dx, dy, btn_num, effective_buttons, target);
+        const ev1 = wkfNewEvent2(ctx, ctor, out_name, o1);
+        JS_FreeValue(ctx, o1);
+        * = wkfDispatchTrusted(ctx, global, prev, ev1);
+        JS_FreeValue(ctx, ev1);
+
+        for (le of left_els) {
+            const ol = wkfMakePointerOrMouseOpts(ctx, is_ptr, false, false, false, x, y, dx, dy, btn_num, effective_buttons, target);
+            const evl = wkfNewEvent2(ctx, ctor, leave_name, ol);
+            JS_FreeValue(ctx, ol);
+            * = wkfDispatchTrusted(ctx, global, le, evl);
+            JS_FreeValue(ctx, evl);
+        }
+    }
+    if (wkfIsObj(target)) {
+        const o2 = wkfMakePointerOrMouseOpts(ctx, is_ptr, true, true, true, x, y, dx, dy, btn_num, effective_buttons, prev);
+        const ev2 = wkfNewEvent2(ctx, ctor, over_name, o2);
+        JS_FreeValue(ctx, o2);
+        * = wkfDispatchTrusted(ctx, global, target, ev2);
+        JS_FreeValue(ctx, ev2);
+
+        for (ee of entered_els) {
+            const oe = wkfMakePointerOrMouseOpts(ctx, is_ptr, false, false, false, x, y, dx, dy, btn_num, effective_buttons, prev);
+            const eve = wkfNewEvent2(ctx, ctor, enter_name, oe);
+            JS_FreeValue(ctx, oe);
+            * = wkfDispatchTrusted(ctx, global, ee, eve);
+            JS_FreeValue(ctx, eve);
+        }
+    }
+}
+
+fn wkfDispatchPointerAndMouseBoundary(
+    ctx: *JSContext,
+    global: JSValue,
+    target: JSValue,
+    x: f64,
+    y: f64,
+    dx: f64,
+    dy: f64,
+    btn_num: i32,
+    effective_buttons: i32,
+) {
+    const nid = if (wkfIsObj(target)) wkfGetPropI32(ctx, target, "_nid", 0) else 0;
+    unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_hovered_nid", jsInt(nid)); }
+
+    const prev = wkfGetStrProp(ctx, global, "__capsurf_last_hovered_el");
+    defer JS_FreeValue(ctx, prev);
+    if ((wkfIsObj(prev) && wkfIsObj(target) && wkfSameObj(prev, target)) || (!wkfIsObj(prev) && !wkfIsObj(target))) {
+        return;
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_last_hovered_el", if (wkfIsObj(target)) JS_DupValue(ctx, target) else jsNull()); }
+
+    const alloc = std.heap.page_allocator;
+    let prev_anc: std.ArrayListUnmanaged(JSValue) = .empty;
+    if (wkfIsObj(prev)) prev_anc = wkfGetElementAncestors(ctx, alloc, prev);
+    let next_anc: std.ArrayListUnmanaged(JSValue) = .empty;
+    if (wkfIsObj(target)) next_anc = wkfGetElementAncestors(ctx, alloc, target);
+    defer {
+        for (a of prev_anc.items) JS_FreeValue(ctx, a);
+        prev_anc.deinit(alloc);
+        for (a of next_anc.items) JS_FreeValue(ctx, a);
+        next_anc.deinit(alloc);
+    }
+
+    let common_idx_prev: usize = prev_anc.items.len;
+    let pi: usize = 0;
+    outer: while (pi < prev_anc.items.len) : (pi += 1) {
+        for (na of next_anc.items) {
+            if (wkfSameObj(prev_anc.items[pi], na)) {
+                common_idx_prev = pi;
+                break :outer;
+            }
+        }
+    }
+    const common_el = if (common_idx_prev < prev_anc.items.len) prev_anc.items[common_idx_prev] else jsNull();
+    const left_els = prev_anc.items[0..common_idx_prev];
+
+    let entered_els: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer entered_els.deinit(alloc);
+    for (na of next_anc.items) {
+        if (wkfIsObj(common_el) && wkfSameObj(na, common_el)) break;
+        entered_els.append(alloc, na) catch {};
+    }
+    std.mem.reverse(JSValue, entered_els.items);
+
+    const ptr_ctor = wkfGetEventCtorFallback(ctx, global, "PointerEvent", "MouseEvent");
+    const mouse_ctor = wkfGetEventCtorFallback(ctx, global, "MouseEvent", "Event");
+    defer JS_FreeValue(ctx, ptr_ctor);
+    defer JS_FreeValue(ctx, mouse_ctor);
+
+    wkfDispatchBoundarySeq(ctx, global, ptr_ctor, true, prev, target, left_els, entered_els.items, x, y, dx, dy, btn_num, effective_buttons);
+    if (!wkf_pointer_down_prevented) {
+        wkfDispatchBoundarySeq(ctx, global, mouse_ctor, false, prev, target, left_els, entered_els.items, x, y, dx, dy, btn_num, effective_buttons);
+    }
+}
+
+fn wkfActivateControl(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator, ctrl: JSValue) {
+    if (!wkfIsObj(ctrl) || wkfGetPropBool(ctx, ctrl, "disabled") || wkfHasAttribute(ctx, ctrl, "disabled")) return;
+    const tag = wkfGetTagLower(ctx, alloc, ctrl);
+    defer alloc.free(tag);
+    if (wkfEql(tag, "input")) {
+        const av = wkfGetAttribute(ctx, ctrl, "type");
+        let itype = if (!jsIsNull(av) && !jsIsUndefined(av)) wkfToSlice(ctx, alloc, av) else alloc.dupe(u8, "text") catch unreachable;
+        JS_FreeValue(ctx, av);
+        const low = wkfToLower(alloc, itype);
+        alloc.free(itype);
+        defer alloc.free(low);
+        if (wkfEql(low, "submit") || wkfEql(low, "image")) {
+            const form = wkfFindAssociatedForm(ctx, global, ctrl);
+            defer JS_FreeValue(ctx, form);
+            if (wkfIsObj(form)) wkfSubmitForm(ctx, global, form, ctrl);
+        } else if (wkfEql(low, "file")) {
+            const nfc = wkfGetStrProp(ctx, global, "__capsurf_notifyFileChooser");
+            if (JS_IsFunction(ctx, nfc)) {
+                let args: [1]JSValue = [ctrl];
+                const r = unsafe { JS_Call(ctx, nfc, global, 1, &args) };
+                if (jsIsException(r)) wkfClearExc(ctx);
+                else JS_FreeValue(ctx, r);
+            }
+            JS_FreeValue(ctx, nfc);
+        }
+    } else if (wkfEql(tag, "button")) {
+        const av = wkfGetAttribute(ctx, ctrl, "type");
+        let btype = if (!jsIsNull(av) && !jsIsUndefined(av)) wkfToSlice(ctx, alloc, av) else alloc.dupe(u8, "submit") catch unreachable;
+        JS_FreeValue(ctx, av);
+        const low = wkfToLower(alloc, btype);
+        alloc.free(btype);
+        defer alloc.free(low);
+        if (wkfEql(low, "submit")) {
+            const form = wkfFindAssociatedForm(ctx, global, ctrl);
+            defer JS_FreeValue(ctx, form);
+            if (wkfIsObj(form)) wkfSubmitForm(ctx, global, form, ctrl);
+        }
+    }
+}
+
+@c fn wkfForwardClickDispatchFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const control = unsafe { func_data[0] };
+    const fwd_ev = unsafe { func_data[1] };
+    const is_trusted = jsToBool(ctx, unsafe { func_data[2] });
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    if (is_trusted) return jsBool(wkfDispatchTrusted(ctx, global, control, fwd_ev));
+    const de = wkfGetStrProp(ctx, control, "dispatchEvent");
+    if (JS_IsFunction(ctx, de)) {
+        JS_FreeValue(ctx, de);
+        return wkfCallMethod1(ctx, control, "dispatchEvent", fwd_ev);
+    }
+    JS_FreeValue(ctx, de);
+    return jsBool(true);
+}
+
+fn wkfActivateClickedElement(ctx: *JSContext, global: JSValue, target: JSValue, is_trusted_click: bool, x: f64, y: f64, detail: i32) {
+    const alloc = std.heap.page_allocator;
+    const mouse_ctor = wkfGetEventCtorFallback(ctx, global, "MouseEvent", "Event");
+    defer JS_FreeValue(ctx, mouse_ctor);
+
+    const upg_fn = wkfGetStrProp(ctx, global, "__capsurf_upgradeElement");
+    defer JS_FreeValue(ctx, upg_fn);
+
+    let cur = JS_DupValue(ctx, target);
+    let d: i32 = 0;
+    while (wkfIsObj(cur) && d < 64) : (d += 1) {
+        if (wkfGetNodeType(ctx, cur) == 1) {
+            if (JS_IsFunction(ctx, upg_fn)) {
+                let uargs: [1]JSValue = [cur];
+                const ur = unsafe { JS_Call(ctx, upg_fn, global, 1, &uargs) };
+                if (jsIsException(ur)) wkfClearExc(ctx);
+                else JS_FreeValue(ctx, ur);
+            }
+            const ctag = wkfGetTagLower(ctx, alloc, cur);
+            if (wkfEql(ctag, "button") || wkfEql(ctag, "input")) {
+                alloc.free(ctag);
+                wkfActivateControl(ctx, global, alloc, cur);
+                break;
+            }
+            if (wkfEql(ctag, "select") || wkfEql(ctag, "textarea")) {
+                alloc.free(ctag);
+                break;
+            }
+            if (wkfEql(ctag, "a") || wkfEql(ctag, "area")) {
+                const href_v = wkfGetAttribute(ctx, cur, "href");
+                if (!jsIsNull(href_v) && !jsIsUndefined(href_v)) {
+                    const href = wkfToSlice(ctx, alloc, href_v);
+                    JS_FreeValue(ctx, href_v);
+                    defer alloc.free(href);
+
+                    const tgt_v = wkfGetAttribute(ctx, cur, "target");
+                    let tgt_s = if (!jsIsNull(tgt_v) && !jsIsUndefined(tgt_v)) wkfToSlice(ctx, alloc, tgt_v) else wkfGetPropSlice(ctx, alloc, cur, "target");
+                    JS_FreeValue(ctx, tgt_v);
+                    const tgt_low = wkfToLower(alloc, tgt_s);
+                    alloc.free(tgt_s);
+                    defer alloc.free(tgt_low);
+
+                    if (wkfEql(tgt_low, "_blank")) {
+                        const rel_v = wkfGetAttribute(ctx, cur, "rel");
+                        let rel_s = if (!jsIsNull(rel_v) && !jsIsUndefined(rel_v)) wkfToSlice(ctx, alloc, rel_v) else wkfGetPropSlice(ctx, alloc, cur, "rel");
+                        JS_FreeValue(ctx, rel_v);
+                        const rel_low = wkfToLower(alloc, rel_s);
+                        alloc.free(rel_s);
+                        const is_noop = wkfContains(rel_low, "noopener") || wkfContains(rel_low, "noreferrer");
+                        alloc.free(rel_low);
+
+                        const open_fn = wkfGetStrProp(ctx, global, "open");
+                        if (JS_IsFunction(ctx, open_fn)) {
+                            const ujs = jsNewString(ctx, href);
+                            const tjs = jsNewString(ctx, "_blank");
+                            const fjs = jsNewString(ctx, if (is_noop) "noopener" else "");
+                            let oargs: [3]JSValue = [ujs, tjs, fjs];
+                            const open_res = unsafe { JS_Call(ctx, open_fn, global, 3, &oargs) };
+                            if (jsIsException(open_res)) wkfClearExc(ctx);
+                            else JS_FreeValue(ctx, open_res);
+                            JS_FreeValue(ctx, ujs);
+                            JS_FreeValue(ctx, tjs);
+                            JS_FreeValue(ctx, fjs);
+                        }
+                        JS_FreeValue(ctx, open_fn);
+                    } else {
+                        const loc = wkfGetStrProp(ctx, global, "location");
+                        defer JS_FreeValue(ctx, loc);
+                        if (wkfIsObj(loc) && href.len > 0) {
+                            if (wkfStartsWith(href, "#")) {
+                                unsafe { * = JS_SetPropertyStr(ctx, loc, "hash", jsNewString(ctx, href)); }
+                            } else {
+                                if (wkfHasAttribute(ctx, cur, "download")) {
+                                    const dl_v = wkfGetAttribute(ctx, cur, "download");
+                                    let dl_s = if (!jsIsNull(dl_v) && !jsIsUndefined(dl_v)) wkfToSlice(ctx, alloc, dl_v) else alloc.dupe(u8, "") catch unreachable;
+                                    JS_FreeValue(ctx, dl_v);
+                                    const dl_final: []const u8 = if (dl_s.len > 0) dl_s else "__1__";
+                                    unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_pending_download", jsNewString(ctx, dl_final)); }
+                                    alloc.free(dl_s);
+                                }
+                                const chref = wkfGetPropSlice(ctx, alloc, cur, "href");
+                                const final_href: []const u8 = if (chref.len > 0) chref else href;
+                                unsafe { * = JS_SetPropertyStr(ctx, loc, "href", jsNewString(ctx, final_href)); }
+                                alloc.free(chref);
+                            }
+                        }
+                    }
+                    alloc.free(ctag);
+                    break;
+                }
+                JS_FreeValue(ctx, href_v);
+            }
+            if (wkfEql(ctag, "label")) {
+                alloc.free(ctag);
+                const control = wkfGetStrProp(ctx, cur, "control");
+                defer JS_FreeValue(ctx, control);
+                if (wkfIsObj(control) && JS_IsFunction(ctx, upg_fn)) {
+                    let uargs: [1]JSValue = [control];
+                    const ur = unsafe { JS_Call(ctx, upg_fn, global, 1, &uargs) };
+                    if (jsIsException(ur)) wkfClearExc(ctx);
+                    else JS_FreeValue(ctx, ur);
+                }
+                let ctrl_contains_tgt = false;
+                if (wkfIsObj(control)) {
+                    const cr = wkfCallMethod1(ctx, control, "contains", target);
+                    ctrl_contains_tgt = jsToBool(ctx, cr);
+                    JS_FreeValue(ctx, cr);
+                }
+                if (wkfIsObj(control) && !wkfSameObj(control, target) && !ctrl_contains_tgt) {
+                    const is_ctrl_dis = wkfGetPropBool(ctx, control, "disabled") || wkfHasAttribute(ctx, control, "disabled");
+                    if (!is_ctrl_dis) {
+                        const opts = JS_NewObject(ctx);
+                        unsafe {
+                            * = JS_SetPropertyStr(ctx, opts, "bubbles", jsBool(true));
+                            * = JS_SetPropertyStr(ctx, opts, "cancelable", jsBool(true));
+                            * = JS_SetPropertyStr(ctx, opts, "composed", jsBool(true));
+                            * = JS_SetPropertyStr(ctx, opts, "clientX", jsFloat(x));
+                            * = JS_SetPropertyStr(ctx, opts, "clientY", jsFloat(y));
+                            * = JS_SetPropertyStr(ctx, opts, "button", jsInt(0));
+                            * = JS_SetPropertyStr(ctx, opts, "detail", jsInt(if (detail > 0) detail else 1));
+                        }
+                        const fwd_ev = wkfNewEvent2(ctx, mouse_ctor, "click", opts);
+                        JS_FreeValue(ctx, opts);
+                        defer JS_FreeValue(ctx, fwd_ev);
+
+                        let fdata: [3]JSValue = [JS_DupValue(ctx, control), JS_DupValue(ctx, fwd_ev), jsBool(is_trusted_click)];
+                        const disp_fwd = unsafe { JS_NewCFunctionData2(ctx, wkfForwardClickDispatchFn, "", 0, 0, 3, &fdata) };
+                        JS_FreeValue(ctx, fdata[0]);
+                        JS_FreeValue(ctx, fdata[1]);
+                        defer JS_FreeValue(ctx, disp_fwd);
+
+                        const run_act = wkfGetStrProp(ctx, global, "__capsurf_runCheckableClickActivation");
+                        if (JS_IsFunction(ctx, run_act) && is_trusted_click) {
+                            let rargs: [3]JSValue = [control, fwd_ev, disp_fwd];
+                            const rr = unsafe { JS_Call(ctx, run_act, global, 3, &rargs) };
+                            if (jsIsException(rr)) wkfClearExc(ctx);
+                            else JS_FreeValue(ctx, rr);
+                        } else {
+                            let empty_args: [0]JSValue = [];
+                            const rr = unsafe { JS_Call(ctx, disp_fwd, global, 0, &empty_args) };
+                            if (jsIsException(rr)) wkfClearExc(ctx);
+                            else JS_FreeValue(ctx, rr);
+                        }
+                        JS_FreeValue(ctx, run_act);
+
+                        if (!wkfGetPropBool(ctx, fwd_ev, "defaultPrevented") && !wkfGetPropBool(ctx, fwd_ev, "_activationHandled")) {
+                            wkfActivateControl(ctx, global, alloc, control);
+                        }
+                    }
+                }
+                break;
+            }
+            alloc.free(ctag);
+        }
+        const pn = wkfGetStrProp(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = pn;
+    }
+    JS_FreeValue(ctx, cur);
+}
+
+@c fn wkfActivateClickedElementFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const target = unsafe { argv[0] };
+    const is_trusted = if (argc > 1) jsToBool(ctx, unsafe { argv[1] }) else false;
+    const x = if (argc > 2) wkfToF64(ctx, unsafe { argv[2] }, 0.0) else 0.0;
+    const y = if (argc > 3) wkfToF64(ctx, unsafe { argv[3] }, 0.0) else 0.0;
+    const detail = if (argc > 4) wkfToI32(ctx, unsafe { argv[4] }, 1) else 1;
+    wkfActivateClickedElement(ctx, global, target, is_trusted, x, y, detail);
+    return jsUndefined();
+}
+
+@c fn wkfClickDispatchFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    return jsBool(wkfDispatchTrusted(ctx, global, unsafe { func_data[0] }, unsafe { func_data[1] }));
+}
+
+fn wkfMakeHandledObj(ctx: *JSContext, handled: bool): JSValue {
+    const o = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, o, "handled", jsBool(handled)); }
+    return o;
+}
+
+@c fn wkfDispatchMouseEventFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const alloc = std.heap.page_allocator;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const type_s = if (argc > 0) wkfToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(type_s);
+    const x = if (argc > 1) wkfToF64(ctx, unsafe { argv[1] }, 0.0) else 0.0;
+    const y = if (argc > 2) wkfToF64(ctx, unsafe { argv[2] }, 0.0) else 0.0;
+    const button = if (argc > 3) unsafe { argv[3] } else jsUndefined();
+    const buttons_v = if (argc > 4) unsafe { argv[4] } else jsUndefined();
+    const click_count = if (argc > 5) wkfToI32(ctx, unsafe { argv[5] }, 1) else 1;
+    const skip_synth = if (argc > 6) jsToBool(ctx, unsafe { argv[6] }) else false;
+
+    const doc = wkfGetDoc(ctx, global);
+    defer JS_FreeValue(ctx, doc);
+
+    const target = wkfHitTestElement(ctx, global, x, y, jsUndefined(), 0);
+    defer JS_FreeValue(ctx, target);
+    if (!wkfIsObj(target)) return wkfMakeHandledObj(ctx, false);
+
+    const btn_num = wkfMouseButtonToNum(ctx, button);
+    const btn_mask = wkfMouseButtonToMask(ctx, button);
+    const has_explicit_buttons = wkfIsNum(buttons_v);
+    const explicit_buttons = if (has_explicit_buttons) wkfToI32(ctx, buttons_v, 0) else 0;
+    const detail: i32 = if (click_count > 0) click_count else 1;
+
+    const ptr_ctor = wkfGetEventCtorFallback(ctx, global, "PointerEvent", "MouseEvent");
+    const mouse_ctor = wkfGetEventCtorFallback(ctx, global, "MouseEvent", "Event");
+    defer JS_FreeValue(ctx, ptr_ctor);
+    defer JS_FreeValue(ctx, mouse_ctor);
+
+    if (wkfEql(type_s, "mousePressed")) {
+        const eff = if (has_explicit_buttons) (explicit_buttons | btn_mask) else (wkf_held_buttons_mask | btn_mask);
+        wkf_held_buttons_mask = eff;
+        wkf_has_last_mouse = true;
+        wkf_last_mouse_x = x;
+        wkf_last_mouse_y = y;
+        wkf_pointer_down_prevented = false;
+
+        const po = wkfMakePointerOrMouseOpts(ctx, true, true, true, true, x, y, 0.0, 0.0, btn_num, eff, jsNull());
+        const ptr_ev = wkfNewEvent2(ctx, ptr_ctor, "pointerdown", po);
+        JS_FreeValue(ctx, po);
+        * = wkfDispatchTrusted(ctx, global, target, ptr_ev);
+        const pd_prev = wkfGetPropBool(ctx, ptr_ev, "defaultPrevented");
+        JS_FreeValue(ctx, ptr_ev);
+
+        if (pd_prev) {
+            wkf_pointer_down_prevented = true;
+        } else {
+            const mo = wkfMakePointerOrMouseOpts(ctx, false, true, true, true, x, y, 0.0, 0.0, btn_num, eff, jsNull());
+            unsafe { * = JS_SetPropertyStr(ctx, mo, "detail", jsInt(detail)); }
+            const md_ev = wkfNewEvent2(ctx, mouse_ctor, "mousedown", mo);
+            JS_FreeValue(ctx, mo);
+            * = wkfDispatchTrusted(ctx, global, target, md_ev);
+            const md_prev = wkfGetPropBool(ctx, md_ev, "defaultPrevented");
+            JS_FreeValue(ctx, md_ev);
+
+            if (!md_prev) {
+                const focusable = wkfFindFocusableAncestor(ctx, target);
+                defer JS_FreeValue(ctx, focusable);
+                if (wkfIsObj(focusable)) {
+                    if (wkfIsObj(doc)) {
+                        const ae = wkfGetStrProp(ctx, doc, "activeElement");
+                        const same = wkfSameObj(ae, focusable);
+                        JS_FreeValue(ctx, ae);
+                        if (!same) {
+                            const fr = wkfCallMethod0(ctx, focusable, "focus");
+                            JS_FreeValue(ctx, fr);
+                        }
+                    }
+                } else if (wkfIsObj(doc)) {
+                    const ae = wkfGetStrProp(ctx, doc, "activeElement");
+                    const body = wkfGetStrProp(ctx, doc, "body");
+                    const de = wkfGetStrProp(ctx, doc, "documentElement");
+                    if (wkfIsObj(ae) && !wkfSameObj(ae, body) && !wkfSameObj(ae, de)) {
+                        const br = wkfCallMethod0(ctx, ae, "blur");
+                        JS_FreeValue(ctx, br);
+                        const next_ae = if (wkfIsObj(body)) JS_DupValue(ctx, body) else if (wkfIsObj(de)) JS_DupValue(ctx, de) else jsNull();
+                        unsafe { * = JS_SetPropertyStr(ctx, doc, "activeElement", next_ae); }
+                    }
+                    JS_FreeValue(ctx, ae);
+                    JS_FreeValue(ctx, body);
+                    JS_FreeValue(ctx, de);
+                }
+
+                const tag = wkfGetTagLower(ctx, alloc, target);
+                const is_ta_inp = wkfEql(tag, "textarea") || wkfEql(tag, "input");
+                alloc.free(tag);
+                if (is_ta_inp) {
+                    const raw_val = wkfGetValueRaw(ctx, global, alloc, target);
+                    defer alloc.free(raw_val);
+                    let offset: i32 = @as(i32, @intCast(raw_val.len));
+                    const r = wkfCallMethod0(ctx, target, "getBoundingClientRect");
+                    if (wkfIsObj(r)) {
+                        const rw = wkfGetPropF64(ctx, r, "width", 0.0);
+                        if (rw > 0.0) {
+                            const rel_x = x - wkfGetPropF64(ctx, r, "left", 0.0);
+                            if (rel_x <= 4.0) {
+                                offset = 0;
+                            } else {
+                                const rounded = @as(i32, @intFromFloat(@round(rel_x / 8.0)));
+                                offset = @max(@as(i32, 0), @min(@as(i32, @intCast(raw_val.len)), rounded));
+                            }
+                        }
+                    }
+                    JS_FreeValue(ctx, r);
+                    unsafe {
+                        * = JS_SetPropertyStr(ctx, target, "_selectionStart", jsInt(offset));
+                        * = JS_SetPropertyStr(ctx, target, "_selectionEnd", jsInt(offset));
+                        * = JS_SetPropertyStr(ctx, target, "_selectionDirection", jsNewString(ctx, "none"));
+                    }
+                }
+            }
+        }
+        return wkfMakeHandledObj(ctx, true);
+    }
+
+    if (wkfEql(type_s, "mouseMoved")) {
+        const eff = if (has_explicit_buttons) explicit_buttons else (wkf_held_buttons_mask | btn_mask);
+        const dx: f64 = if (!wkf_has_last_mouse) 0.0 else (x - wkf_last_mouse_x);
+        const dy: f64 = if (!wkf_has_last_mouse) 0.0 else (y - wkf_last_mouse_y);
+        wkf_has_last_mouse = true;
+        wkf_last_mouse_x = x;
+        wkf_last_mouse_y = y;
+
+        wkfDispatchPointerAndMouseBoundary(ctx, global, target, x, y, dx, dy, btn_num, eff);
+
+        const po = wkfMakePointerOrMouseOpts(ctx, true, true, false, true, x, y, dx, dy, btn_num, eff, jsNull());
+        const ptr_ev = wkfNewEvent2(ctx, ptr_ctor, "pointermove", po);
+        JS_FreeValue(ctx, po);
+        * = wkfDispatchTrusted(ctx, global, target, ptr_ev);
+        JS_FreeValue(ctx, ptr_ev);
+
+        if (!wkf_pointer_down_prevented) {
+            const mo = wkfMakePointerOrMouseOpts(ctx, false, true, true, true, x, y, dx, dy, btn_num, eff, jsNull());
+            const mm_ev = wkfNewEvent2(ctx, mouse_ctor, "mousemove", mo);
+            JS_FreeValue(ctx, mo);
+            * = wkfDispatchTrusted(ctx, global, target, mm_ev);
+            JS_FreeValue(ctx, mm_ev);
+        }
+        return wkfMakeHandledObj(ctx, true);
+    }
+
+    if (wkfEql(type_s, "mouseReleased")) {
+        const eff = if (has_explicit_buttons) (explicit_buttons & ~btn_mask) else (wkf_held_buttons_mask & ~btn_mask);
+        wkf_held_buttons_mask = eff;
+        wkf_has_last_mouse = true;
+        wkf_last_mouse_x = x;
+        wkf_last_mouse_y = y;
+
+        const po = wkfMakePointerOrMouseOpts(ctx, true, true, true, true, x, y, 0.0, 0.0, btn_num, eff, jsNull());
+        const ptr_ev = wkfNewEvent2(ctx, ptr_ctor, "pointerup", po);
+        JS_FreeValue(ctx, po);
+        * = wkfDispatchTrusted(ctx, global, target, ptr_ev);
+        JS_FreeValue(ctx, ptr_ev);
+
+        const suppressed = wkf_pointer_down_prevented;
+        wkf_pointer_down_prevented = false;
+        if (!suppressed) {
+            const mo = wkfMakePointerOrMouseOpts(ctx, false, true, true, true, x, y, 0.0, 0.0, btn_num, eff, jsNull());
+            unsafe { * = JS_SetPropertyStr(ctx, mo, "detail", jsInt(detail)); }
+            const mu_ev = wkfNewEvent2(ctx, mouse_ctor, "mouseup", mo);
+            JS_FreeValue(ctx, mo);
+            * = wkfDispatchTrusted(ctx, global, target, mu_ev);
+            JS_FreeValue(ctx, mu_ev);
+        }
+
+        const has_pending_nav = wkfGetPropBool(ctx, global, "__capsurf_pending_navigation");
+        if (!skip_synth && !has_pending_nav && btn_num == 0) {
+            const co = wkfMakePointerOrMouseOpts(ctx, false, true, true, true, x, y, 0.0, 0.0, 0, eff, jsNull());
+            unsafe { * = JS_SetPropertyStr(ctx, co, "detail", jsInt(detail)); }
+            const click_ev = wkfNewEvent2(ctx, mouse_ctor, "click", co);
+            JS_FreeValue(ctx, co);
+            defer JS_FreeValue(ctx, click_ev);
+
+            const run_act = wkfGetStrProp(ctx, global, "__capsurf_runCheckableClickActivation");
+            if (JS_IsFunction(ctx, run_act)) {
+                let cdata: [2]JSValue = [JS_DupValue(ctx, target), JS_DupValue(ctx, click_ev)];
+                const disp_cb = unsafe { JS_NewCFunctionData2(ctx, wkfClickDispatchFn, "", 0, 0, 2, &cdata) };
+                JS_FreeValue(ctx, cdata[0]);
+                JS_FreeValue(ctx, cdata[1]);
+                let rargs: [3]JSValue = [target, click_ev, disp_cb];
+                const rr = unsafe { JS_Call(ctx, run_act, global, 3, &rargs) };
+                if (jsIsException(rr)) wkfClearExc(ctx);
+                else JS_FreeValue(ctx, rr);
+                JS_FreeValue(ctx, disp_cb);
+            } else {
+                * = wkfDispatchTrusted(ctx, global, target, click_ev);
+            }
+            JS_FreeValue(ctx, run_act);
+
+            if (!wkfGetPropBool(ctx, click_ev, "defaultPrevented") && !wkfGetPropBool(ctx, click_ev, "_activationHandled")) {
+                wkfActivateClickedElement(ctx, global, target, true, x, y, detail);
+            }
+        }
+        return wkfMakeHandledObj(ctx, true);
+    }
+
+    return wkfMakeHandledObj(ctx, false);
+}
+
+fn wkfSnapWheelDelta(before: f64, delta: f64, max_scroll: f64?, cell: f64): f64 {
+    let movement = delta;
+    if (ms := max_scroll) {
+        movement = @max(-before, @min(delta, ms - before));
+    } else if (before + delta < 0.0) {
+        movement = -before;
+    }
+    if (cell > 0.0) movement = @trunc(movement / cell) * cell;
+    return movement;
+}
+
+@c fn wkfDispatchWheelEventFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const alloc = std.heap.page_allocator;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const x = if (argc > 0) wkfToF64(ctx, unsafe { argv[0] }, 0.0) else 0.0;
+    const y = if (argc > 1) wkfToF64(ctx, unsafe { argv[1] }, 0.0) else 0.0;
+    const dx = if (argc > 2) wkfToF64(ctx, unsafe { argv[2] }, 0.0) else 0.0;
+    const dy = if (argc > 3) wkfToF64(ctx, unsafe { argv[3] }, 0.0) else 0.0;
+    const mods = if (argc > 4) wkfToI32(ctx, unsafe { argv[4] }, 0) else 0;
+
+    const doc = wkfGetDoc(ctx, global);
+    defer JS_FreeValue(ctx, doc);
+
+    let target = wkfHitTestElement(ctx, global, x, y, jsUndefined(), 0);
+    if (!wkfIsObj(target) && wkfIsObj(doc)) {
+        JS_FreeValue(ctx, target);
+        target = wkfGetStrProp(ctx, doc, "body");
+        if (!wkfIsObj(target)) {
+            JS_FreeValue(ctx, target);
+            target = wkfGetStrProp(ctx, doc, "documentElement");
+        }
+    }
+    defer JS_FreeValue(ctx, target);
+
+    if (!wkfIsObj(target)) {
+        const ret = JS_NewArray(ctx);
+        * = JS_SetPropertyUint32(ctx, ret, 0, jsFloat(wkfGetPropF64(ctx, global, "scrollX", 0.0)));
+        * = JS_SetPropertyUint32(ctx, ret, 1, jsFloat(wkfGetPropF64(ctx, global, "scrollY", 0.0)));
+        return ret;
+    }
+
+    const wheel_ctor = wkfGetEventCtorFallback(ctx, global, "WheelEvent", "MouseEvent");
+    defer JS_FreeValue(ctx, wheel_ctor);
+    const opts = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, opts, "bubbles", jsBool(true));
+        * = JS_SetPropertyStr(ctx, opts, "cancelable", jsBool(true));
+        * = JS_SetPropertyStr(ctx, opts, "composed", jsBool(true));
+        * = JS_SetPropertyStr(ctx, opts, "clientX", jsFloat(x));
+        * = JS_SetPropertyStr(ctx, opts, "clientY", jsFloat(y));
+        * = JS_SetPropertyStr(ctx, opts, "deltaX", jsFloat(dx));
+        * = JS_SetPropertyStr(ctx, opts, "deltaY", jsFloat(dy));
+        * = JS_SetPropertyStr(ctx, opts, "deltaZ", jsFloat(0.0));
+        * = JS_SetPropertyStr(ctx, opts, "deltaMode", jsInt(0));
+        * = JS_SetPropertyStr(ctx, opts, "altKey", jsBool((mods & 1) != 0));
+        * = JS_SetPropertyStr(ctx, opts, "ctrlKey", jsBool((mods & 2) != 0));
+        * = JS_SetPropertyStr(ctx, opts, "metaKey", jsBool((mods & 4) != 0));
+        * = JS_SetPropertyStr(ctx, opts, "shiftKey", jsBool((mods & 8) != 0));
+    }
+    const ev = wkfNewEvent2(ctx, wheel_ctor, "wheel", opts);
+    JS_FreeValue(ctx, opts);
+    * = wkfDispatchTrusted(ctx, global, target, ev);
+    const ev_prev = wkfGetPropBool(ctx, ev, "defaultPrevented");
+    JS_FreeValue(ctx, ev);
+
+    if (!ev_prev) {
+        let cell_x: f64 = 0.0;
+        let cell_y: f64 = 0.0;
+        const sym_ctor = wkfGetStrProp(ctx, global, "Symbol");
+        if (JS_IsFunction(ctx, sym_ctor)) {
+            const sk = jsNewString(ctx, "kitesurf.internals");
+            const sym = wkfCallMethod1(ctx, sym_ctor, "for", sk);
+            JS_FreeValue(ctx, sk);
+            if (!jsIsUndefined(sym)) {
+                const atom = JS_ValueToAtom(ctx, sym);
+                const ksi = JS_GetProperty(ctx, global, atom);
+                JS_FreeAtom(ctx, atom);
+                if (wkfIsObj(ksi)) {
+                    cell_x = @max(0.0, wkfGetPropF64(ctx, ksi, "ttyCellWidth", 0.0));
+                    cell_y = @max(0.0, wkfGetPropF64(ctx, ksi, "ttyCellHeight", 0.0));
+                }
+                JS_FreeValue(ctx, ksi);
+            }
+            JS_FreeValue(ctx, sym);
+        }
+        JS_FreeValue(ctx, sym_ctor);
+
+        let rem_x = dx;
+        let rem_y = dy;
+        let cur = JS_DupValue(ctx, target);
+        const doc_el = wkfGetStrProp(ctx, doc, "documentElement");
+        const doc_body = wkfGetStrProp(ctx, doc, "body");
+        defer JS_FreeValue(ctx, doc_el);
+        defer JS_FreeValue(ctx, doc_body);
+
+        let safety: i32 = 0;
+        while (wkfIsObj(cur) && safety < 64) : (safety += 1) {
+            if (wkfSameObj(cur, doc) || wkfSameObj(cur, doc_el) || wkfSameObj(cur, doc_body)) break;
+            if (wkfGetNodeType(ctx, cur) == 1) {
+                let cs = wkfGetComputedStyle(ctx, global, cur, null);
+                if (!wkfIsObj(cs)) {
+                    JS_FreeValue(ctx, cs);
+                    cs = wkfGetStrProp(ctx, cur, "style");
+                }
+                defer JS_FreeValue(ctx, cs);
+                let ox = wkfGetPropSlice(ctx, alloc, cs, "overflowX");
+                if (ox.len == 0) {
+                    alloc.free(ox);
+                    ox = wkfGetPropSlice(ctx, alloc, cs, "overflow");
+                }
+                let oy = wkfGetPropSlice(ctx, alloc, cs, "overflowY");
+                if (oy.len == 0) {
+                    alloc.free(oy);
+                    oy = wkfGetPropSlice(ctx, alloc, cs, "overflow");
+                }
+                if ((wkfEql(ox, "auto") || wkfEql(ox, "scroll")) && rem_x != 0.0) {
+                    const cw = wkfGetPropF64(ctx, cur, "clientWidth", 0.0);
+                    const sw = wkfGetPropF64(ctx, cur, "scrollWidth", 0.0);
+                    const max_x: f64? = if (cw > 0.0) @max(0.0, sw - cw) else null;
+                    const cur_x = wkfGetPropF64(ctx, cur, "scrollLeft", 0.0);
+                    const mv_x = wkfSnapWheelDelta(cur_x, rem_x, max_x, cell_x);
+                    if (mv_x != 0.0) {
+                        unsafe { * = JS_SetPropertyStr(ctx, cur, "scrollLeft", jsFloat(cur_x + mv_x)); }
+                        const after_x = wkfGetPropF64(ctx, cur, "scrollLeft", cur_x);
+                        rem_x -= (after_x - cur_x);
+                    }
+                }
+                if ((wkfEql(oy, "auto") || wkfEql(oy, "scroll")) && rem_y != 0.0) {
+                    const ch = wkfGetPropF64(ctx, cur, "clientHeight", 0.0);
+                    const sh = wkfGetPropF64(ctx, cur, "scrollHeight", 0.0);
+                    const max_y: f64? = if (ch > 0.0) @max(0.0, sh - ch) else null;
+                    const cur_y = wkfGetPropF64(ctx, cur, "scrollTop", 0.0);
+                    const mv_y = wkfSnapWheelDelta(cur_y, rem_y, max_y, cell_y);
+                    if (mv_y != 0.0) {
+                        unsafe { * = JS_SetPropertyStr(ctx, cur, "scrollTop", jsFloat(cur_y + mv_y)); }
+                        const after_y = wkfGetPropF64(ctx, cur, "scrollTop", cur_y);
+                        rem_y -= (after_y - cur_y);
+                    }
+                }
+                alloc.free(ox);
+                alloc.free(oy);
+
+                let obx = wkfGetPropSlice(ctx, alloc, cs, "overscrollBehaviorX");
+                if (obx.len == 0) {
+                    alloc.free(obx);
+                    obx = wkfGetPropSlice(ctx, alloc, cs, "overscrollBehavior");
+                }
+                let oby = wkfGetPropSlice(ctx, alloc, cs, "overscrollBehaviorY");
+                if (oby.len == 0) {
+                    alloc.free(oby);
+                    oby = wkfGetPropSlice(ctx, alloc, cs, "overscrollBehavior");
+                }
+                if (wkfEql(obx, "contain") || wkfEql(obx, "none")) rem_x = 0.0;
+                if (wkfEql(oby, "contain") || wkfEql(oby, "none")) rem_y = 0.0;
+                alloc.free(obx);
+                alloc.free(oby);
+                if (rem_x == 0.0 && rem_y == 0.0) break;
+            }
+            let nxt = wkfGetStrProp(ctx, cur, "parentElement");
+            if (!wkfIsObj(nxt)) {
+                JS_FreeValue(ctx, nxt);
+                nxt = wkfGetStrProp(ctx, cur, "parentNode");
+            }
+            if (!wkfIsObj(nxt)) {
+                JS_FreeValue(ctx, nxt);
+                nxt = wkfGetStrProp(ctx, cur, "host");
+            }
+            JS_FreeValue(ctx, cur);
+            cur = nxt;
+        }
+        JS_FreeValue(ctx, cur);
+
+        if (cell_x > 0.0) rem_x = @trunc(rem_x / cell_x) * cell_x;
+        if (cell_y > 0.0) rem_y = @trunc(rem_y / cell_y) * cell_y;
+        if (rem_x != 0.0 || rem_y != 0.0) {
+            const sr = wkfCallMethod2(ctx, global, "scrollBy", jsFloat(rem_x), jsFloat(rem_y));
+            JS_FreeValue(ctx, sr);
+        }
+    }
+
+    const ret = JS_NewArray(ctx);
+    * = JS_SetPropertyUint32(ctx, ret, 0, jsFloat(wkfGetPropF64(ctx, global, "scrollX", 0.0)));
+    * = JS_SetPropertyUint32(ctx, ret, 1, jsFloat(wkfGetPropF64(ctx, global, "scrollY", 0.0)));
+    return ret;
+}
+
+@c {
+    "quickjs.h",
+    fn JS_ValueToAtom(ctx: *JSContext, val: JSValue): u32;
+    fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
+    fn JS_GetOwnPropertyNames(ctx: *JSContext, ptab: *[*]JSPropertyEnum!, plen: *u32, obj: JSValue, flags: i32): i32;
+    fn JS_FreePropertyEnum(ctx: *JSContext, tab: [*]JSPropertyEnum!, len: u32);
+    struct JSPropertyEnum {
+        is_enumerable: i32,
+        atom: u32,
+    }
+}
+
+fn wkfMakeTouchObj(
+    ctx: *JSContext,
+    touch_ctor: JSValue,
+    id: f64,
+    target: JSValue,
+    x: f64,
+    y: f64,
+    sx: f64,
+    sy: f64,
+    rx: f64,
+    ry: f64,
+    rot: f64,
+    force: f64,
+): JSValue {
+    const init = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, init, "identifier", jsFloat(id));
+        * = JS_SetPropertyStr(ctx, init, "target", JS_DupValue(ctx, target));
+        * = JS_SetPropertyStr(ctx, init, "clientX", jsFloat(x));
+        * = JS_SetPropertyStr(ctx, init, "clientY", jsFloat(y));
+        * = JS_SetPropertyStr(ctx, init, "screenX", jsFloat(x));
+        * = JS_SetPropertyStr(ctx, init, "screenY", jsFloat(y));
+        * = JS_SetPropertyStr(ctx, init, "pageX", jsFloat(x + sx));
+        * = JS_SetPropertyStr(ctx, init, "pageY", jsFloat(y + sy));
+        * = JS_SetPropertyStr(ctx, init, "radiusX", jsFloat(rx));
+        * = JS_SetPropertyStr(ctx, init, "radiusY", jsFloat(ry));
+        * = JS_SetPropertyStr(ctx, init, "rotationAngle", jsFloat(rot));
+        * = JS_SetPropertyStr(ctx, init, "force", jsFloat(force));
+    }
+    if (JS_IsFunction(ctx, touch_ctor)) {
+        let args: [1]JSValue = [init];
+        const t = unsafe { JS_CallConstructor(ctx, touch_ctor, 1, &args) };
+        JS_FreeValue(ctx, init);
+        if (!jsIsException(t)) return t;
+        wkfClearExc(ctx);
+        return jsUndefined();
+    }
+    return init;
+}
+
+fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
+    let m = wkfGetStrProp(ctx, global, "__capsurf_active_touches");
+    if (!wkfIsObj(m)) {
+        JS_FreeValue(ctx, m);
+        m = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_active_touches", JS_DupValue(ctx, m)); }
+    }
+    return m;
+}
+
+@c fn wkfDispatchTouchEventFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const alloc = std.heap.page_allocator;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const cdp_type = if (argc > 0) wkfToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(cdp_type);
+
+    let dom_type: []const u8 = "";
+    if (wkfEql(cdp_type, "touchStart")) dom_type = "touchstart";
+    else if (wkfEql(cdp_type, "touchMove")) dom_type = "touchmove";
+    else if (wkfEql(cdp_type, "touchEnd")) dom_type = "touchend";
+    else if (wkfEql(cdp_type, "touchCancel")) dom_type = "touchcancel";
+    else return wkfMakeHandledObj(ctx, false);
+
+    const doc = wkfGetDoc(ctx, global);
+    defer JS_FreeValue(ctx, doc);
+    let fallback_target = wkfGetStrProp(ctx, doc, "body");
+    if (!wkfIsObj(fallback_target)) {
+        JS_FreeValue(ctx, fallback_target);
+        fallback_target = wkfGetStrProp(ctx, doc, "documentElement");
+    }
+    if (!wkfIsObj(fallback_target)) {
+        JS_FreeValue(ctx, fallback_target);
+        fallback_target = JS_DupValue(ctx, global);
+    }
+    defer JS_FreeValue(ctx, fallback_target);
+
+    const pts_arg = if (argc > 1 && JS_IsArray(unsafe { argv[1] })) unsafe { argv[1] } else jsUndefined();
+    const pts_len = wkfGetArrayLen(ctx, pts_arg);
+    const mods = if (argc > 2) wkfToI32(ctx, unsafe { argv[2] }, 0) else 0;
+    const sx = wkfGetPropF64(ctx, global, "scrollX", 0.0);
+    const sy = wkfGetPropF64(ctx, global, "scrollY", 0.0);
+
+    const touch_ctor = wkfGetEventCtor(ctx, global, "Touch");
+    const touch_ev_ctor = wkfGetEventCtorFallback(ctx, global, "TouchEvent", "Event");
+    defer JS_FreeValue(ctx, touch_ctor);
+    defer JS_FreeValue(ctx, touch_ev_ctor);
+
+    const active_map = wkfGetActiveTouchesMap(ctx, global);
+    defer JS_FreeValue(ctx, active_map);
+
+    let changed: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer {
+        for (ch_it of changed.items) JS_FreeValue(ctx, ch_it);
+        changed.deinit(alloc);
+    }
+
+    if (wkfEql(cdp_type, "touchStart") || wkfEql(cdp_type, "touchMove")) {
+        const is_move = wkfEql(cdp_type, "touchMove");
+        let i: u32 = 0;
+        while (i < pts_len) : (i += 1) {
+            const pt = JS_GetPropertyUint32(ctx, pts_arg, i);
+            const id = wkfGetPropF64(ctx, pt, "id", @as(f64, @floatFromInt(i)));
+            const x = wkfGetPropF64(ctx, pt, "x", 0.0);
+            const y = wkfGetPropF64(ctx, pt, "y", 0.0);
+            const rx = wkfGetPropF64(ctx, pt, "radiusX", 1.0);
+            const ry = wkfGetPropF64(ctx, pt, "radiusY", 1.0);
+            const rot = wkfGetPropF64(ctx, pt, "rotationAngle", 0.0);
+            const force = wkfGetPropF64(ctx, pt, "force", 1.0);
+            JS_FreeValue(ctx, pt);
+
+            const key_s = std.fmt.allocPrint(alloc, "{d}", .{id}) catch "0";
+            const key_z = wkfDupeZ(alloc, key_s);
+            alloc.free(key_s);
+
+            let tgt = jsUndefined();
+            if (is_move) {
+                if (kz := key_z) {
+                    const prev = wkfGetStrProp(ctx, active_map, kz.ptr);
+                    tgt = wkfGetStrProp(ctx, prev, "target");
+                    JS_FreeValue(ctx, prev);
+                }
+            }
+            if (!wkfIsObj(tgt)) {
+                JS_FreeValue(ctx, tgt);
+                tgt = wkfHitTestElement(ctx, global, x, y, jsUndefined(), 0);
+            }
+            if (!wkfIsObj(tgt)) {
+                JS_FreeValue(ctx, tgt);
+                tgt = JS_DupValue(ctx, fallback_target);
+            }
+            const t = wkfMakeTouchObj(ctx, touch_ctor, id, tgt, x, y, sx, sy, rx, ry, rot, force);
+            JS_FreeValue(ctx, tgt);
+            if (kz := key_z) {
+                unsafe { * = JS_SetPropertyStr(ctx, active_map, kz.ptr, JS_DupValue(ctx, t)); }
+                alloc.free(kz);
+            }
+            changed.append(alloc, t) catch JS_FreeValue(ctx, t);
+        }
+    } else {
+        if (pts_len == 0) {
+            let ptab: [*]JSPropertyEnum! = undefined;
+            let plen: u32 = 0;
+            if (unsafe { JS_GetOwnPropertyNames(ctx, &ptab, &plen, active_map, 1) } == 0) {
+                let ki: u32 = 0;
+                while (ki < plen) : (ki += 1) {
+                    const atom = unsafe { ptab[ki].atom };
+                    const prev = JS_GetProperty(ctx, active_map, atom);
+                    if (wkfIsObj(prev)) {
+                        let tgt = wkfGetStrProp(ctx, prev, "target");
+                        if (!wkfIsObj(tgt)) {
+                            JS_FreeValue(ctx, tgt);
+                            tgt = JS_DupValue(ctx, fallback_target);
+                        }
+                        const t = wkfMakeTouchObj(
+                            ctx,
+                            touch_ctor,
+                            wkfGetPropF64(ctx, prev, "identifier", 0.0),
+                            tgt,
+                            wkfGetPropF64(ctx, prev, "clientX", 0.0),
+                            wkfGetPropF64(ctx, prev, "clientY", 0.0),
+                            sx,
+                            sy,
+                            wkfGetPropF64(ctx, prev, "radiusX", 1.0),
+                            wkfGetPropF64(ctx, prev, "radiusY", 1.0),
+                            wkfGetPropF64(ctx, prev, "rotationAngle", 0.0),
+                            0.0,
+                        );
+                        JS_FreeValue(ctx, tgt);
+                        changed.append(alloc, t) catch JS_FreeValue(ctx, t);
+                    }
+                    JS_FreeValue(ctx, prev);
+                    * = JS_DeleteProperty(ctx, active_map, atom, 0);
+                }
+                JS_FreePropertyEnum(ctx, ptab, plen);
+            }
+        } else {
+            let i: u32 = 0;
+            while (i < pts_len) : (i += 1) {
+                const pt = JS_GetPropertyUint32(ctx, pts_arg, i);
+                const id = wkfGetPropF64(ctx, pt, "id", @as(f64, @floatFromInt(i)));
+                const key_s = std.fmt.allocPrint(alloc, "{d}", .{id}) catch "0";
+                const key_z = wkfDupeZ(alloc, key_s);
+                alloc.free(key_s);
+
+                const prev = if (kz := key_z) wkfGetStrProp(ctx, active_map, kz.ptr) else jsUndefined();
+                const x = wkfGetPropF64(ctx, pt, "x", wkfGetPropF64(ctx, prev, "clientX", 0.0));
+                const y = wkfGetPropF64(ctx, pt, "y", wkfGetPropF64(ctx, prev, "clientY", 0.0));
+                const rx = wkfGetPropF64(ctx, pt, "radiusX", wkfGetPropF64(ctx, prev, "radiusX", 1.0));
+                const ry = wkfGetPropF64(ctx, pt, "radiusY", wkfGetPropF64(ctx, prev, "radiusY", 1.0));
+                const rot = wkfGetPropF64(ctx, pt, "rotationAngle", wkfGetPropF64(ctx, prev, "rotationAngle", 0.0));
+                const force = wkfGetPropF64(ctx, pt, "force", 0.0);
+
+                let tgt = wkfGetStrProp(ctx, prev, "target");
+                if (!wkfIsObj(tgt)) {
+                    JS_FreeValue(ctx, tgt);
+                    tgt = wkfHitTestElement(ctx, global, x, y, jsUndefined(), 0);
+                }
+                if (!wkfIsObj(tgt)) {
+                    JS_FreeValue(ctx, tgt);
+                    tgt = JS_DupValue(ctx, fallback_target);
+                }
+                const t = wkfMakeTouchObj(ctx, touch_ctor, id, tgt, x, y, sx, sy, rx, ry, rot, force);
+                JS_FreeValue(ctx, tgt);
+                JS_FreeValue(ctx, prev);
+                JS_FreeValue(ctx, pt);
+                if (kz := key_z) {
+                    const atom = JS_NewAtom(ctx, kz.ptr);
+                    * = JS_DeleteProperty(ctx, active_map, atom, 0);
+                    JS_FreeAtom(ctx, atom);
+                    alloc.free(kz);
+                }
+                changed.append(alloc, t) catch JS_FreeValue(ctx, t);
+            }
+        }
+    }
+
+    const all_active = JS_NewArray(ctx);
+    defer JS_FreeValue(ctx, all_active);
+    let all_items: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer {
+        for (a of all_items.items) JS_FreeValue(ctx, a);
+        all_items.deinit(alloc);
+    }
+    let ptab2: [*]JSPropertyEnum! = undefined;
+    let plen2: u32 = 0;
+    if (unsafe { JS_GetOwnPropertyNames(ctx, &ptab2, &plen2, active_map, 1) } == 0) {
+        let ki: u32 = 0;
+        let idx: u32 = 0;
+        while (ki < plen2) : (ki += 1) {
+            const val = JS_GetProperty(ctx, active_map, unsafe { ptab2[ki].atom });
+            if (wkfIsObj(val)) {
+                * = JS_SetPropertyUint32(ctx, all_active, idx, JS_DupValue(ctx, val));
+                all_items.append(alloc, val) catch JS_FreeValue(ctx, val);
+                idx += 1;
+            } else {
+                JS_FreeValue(ctx, val);
+            }
+        }
+        JS_FreePropertyEnum(ctx, ptab2, plen2);
+    }
+
+    const alt_k = (mods & 1) != 0;
+    const ctrl_k = (mods & 2) != 0;
+    const meta_k = (mods & 4) != 0;
+    const shift_k = (mods & 8) != 0;
+    const cancelable = !wkfEql(dom_type, "touchcancel");
+
+    if (changed.items.len == 0) {
+        const de_fn = wkfGetStrProp(ctx, fallback_target, "dispatchEvent");
+        const is_fn = JS_IsFunction(ctx, de_fn);
+        JS_FreeValue(ctx, de_fn);
+        if (is_fn) {
+            const tt = JS_NewArray(ctx);
+            let ti: u32 = 0;
+            for (a of all_items.items) {
+                const at = wkfGetStrProp(ctx, a, "target");
+                const same = wkfSameObj(at, fallback_target);
+                JS_FreeValue(ctx, at);
+                if (same) {
+                    * = JS_SetPropertyUint32(ctx, tt, ti, JS_DupValue(ctx, a));
+                    ti += 1;
+                }
+            }
+            const ct = JS_NewArray(ctx);
+            const opts = JS_NewObject(ctx);
+            unsafe {
+                * = JS_SetPropertyStr(ctx, opts, "bubbles", jsBool(true));
+                * = JS_SetPropertyStr(ctx, opts, "cancelable", jsBool(cancelable));
+                * = JS_SetPropertyStr(ctx, opts, "composed", jsBool(true));
+                * = JS_SetPropertyStr(ctx, opts, "view", JS_DupValue(ctx, global));
+                * = JS_SetPropertyStr(ctx, opts, "touches", JS_DupValue(ctx, all_active));
+                * = JS_SetPropertyStr(ctx, opts, "targetTouches", tt);
+                * = JS_SetPropertyStr(ctx, opts, "changedTouches", ct);
+                * = JS_SetPropertyStr(ctx, opts, "altKey", jsBool(alt_k));
+                * = JS_SetPropertyStr(ctx, opts, "ctrlKey", jsBool(ctrl_k));
+                * = JS_SetPropertyStr(ctx, opts, "metaKey", jsBool(meta_k));
+                * = JS_SetPropertyStr(ctx, opts, "shiftKey", jsBool(shift_k));
+            }
+            const ev = wkfNewEvent2(ctx, touch_ev_ctor, dom_type, opts);
+            JS_FreeValue(ctx, opts);
+            * = wkfDispatchTrusted(ctx, global, fallback_target, ev);
+            JS_FreeValue(ctx, ev);
+        }
+    } else {
+        let targets: std.ArrayListUnmanaged(JSValue) = .empty;
+        defer {
+            for (t of targets.items) JS_FreeValue(ctx, t);
+            targets.deinit(alloc);
+        }
+        for (ch_it of changed.items) {
+            let tgt = wkfGetStrProp(ctx, ch_it, "target");
+            if (!wkfIsObj(tgt)) {
+                JS_FreeValue(ctx, tgt);
+                tgt = JS_DupValue(ctx, fallback_target);
+            }
+            let seen = false;
+            for (existing of targets.items) {
+                if (wkfSameObj(existing, tgt)) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) targets.append(alloc, tgt) catch JS_FreeValue(ctx, tgt);
+            else JS_FreeValue(ctx, tgt);
+        }
+
+        for (tgt of targets.items) {
+            const de_fn = wkfGetStrProp(ctx, tgt, "dispatchEvent");
+            const is_fn = JS_IsFunction(ctx, de_fn);
+            JS_FreeValue(ctx, de_fn);
+            if (!is_fn) continue;
+
+            const changed_for_tgt = JS_NewArray(ctx);
+            let ci: u32 = 0;
+            for (ch_it of changed.items) {
+                let ct_v = wkfGetStrProp(ctx, ch_it, "target");
+                if (!wkfIsObj(ct_v)) {
+                    JS_FreeValue(ctx, ct_v);
+                    ct_v = JS_DupValue(ctx, fallback_target);
+                }
+                const same = wkfSameObj(ct_v, tgt);
+                JS_FreeValue(ctx, ct_v);
+                if (same) {
+                    * = JS_SetPropertyUint32(ctx, changed_for_tgt, ci, JS_DupValue(ctx, ch_it));
+                    ci += 1;
+                }
+            }
+
+            const target_touches = JS_NewArray(ctx);
+            let ti: u32 = 0;
+            for (a of all_items.items) {
+                let at_v = wkfGetStrProp(ctx, a, "target");
+                if (!wkfIsObj(at_v)) {
+                    JS_FreeValue(ctx, at_v);
+                    at_v = JS_DupValue(ctx, fallback_target);
+                }
+                const same = wkfSameObj(at_v, tgt);
+                JS_FreeValue(ctx, at_v);
+                if (same) {
+                    * = JS_SetPropertyUint32(ctx, target_touches, ti, JS_DupValue(ctx, a));
+                    ti += 1;
+                }
+            }
+
+            const opts = JS_NewObject(ctx);
+            unsafe {
+                * = JS_SetPropertyStr(ctx, opts, "bubbles", jsBool(true));
+                * = JS_SetPropertyStr(ctx, opts, "cancelable", jsBool(cancelable));
+                * = JS_SetPropertyStr(ctx, opts, "composed", jsBool(true));
+                * = JS_SetPropertyStr(ctx, opts, "view", JS_DupValue(ctx, global));
+                * = JS_SetPropertyStr(ctx, opts, "touches", JS_DupValue(ctx, all_active));
+                * = JS_SetPropertyStr(ctx, opts, "targetTouches", target_touches);
+                * = JS_SetPropertyStr(ctx, opts, "changedTouches", changed_for_tgt);
+                * = JS_SetPropertyStr(ctx, opts, "altKey", jsBool(alt_k));
+                * = JS_SetPropertyStr(ctx, opts, "ctrlKey", jsBool(ctrl_k));
+                * = JS_SetPropertyStr(ctx, opts, "metaKey", jsBool(meta_k));
+                * = JS_SetPropertyStr(ctx, opts, "shiftKey", jsBool(shift_k));
+            }
+            const ev = wkfNewEvent2(ctx, touch_ev_ctor, dom_type, opts);
+            JS_FreeValue(ctx, opts);
+            * = wkfDispatchTrusted(ctx, global, tgt, ev);
+            JS_FreeValue(ctx, ev);
+        }
+    }
+
+    return wkfMakeHandledObj(ctx, true);
+}
+
+// ============================================================================
+// Entry Point & Installer
+// ============================================================================
+
+@c fn installWindowKbdFocusFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    wkf_last_key_down_prevented = false;
+    wkf_pointer_down_prevented = false;
+    wkf_held_buttons_mask = 0;
+    wkf_has_last_mouse = false;
+    wkf_pseudo_epoch = -1.0;
+    wkf_pseudo_has_rules = false;
+
+    installNamedGlobalsHooks(ctx, global);
+    installElementFromPointWrapper(ctx, global);
+
+    const kbd_fn = JS_NewCFunction2(ctx, wkfDispatchKeyEventFn, "__capsurf_dispatch_key_event", 5, JS_CFUNC_generic, 0);
+    wkfSetOnAllGlobals(ctx, global, "__capsurf_dispatch_key_event", kbd_fn);
+    JS_FreeValue(ctx, kbd_fn);
+
+    const stk = wkfGetActiveWindowStack(ctx, global);
+    JS_FreeValue(ctx, stk);
+
+    const pm_fn = JS_NewCFunction2(ctx, wkfDispatchPostMessageFn, "__capsurf_postMessage", 4, JS_CFUNC_generic, 0);
+    unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_postMessage", JS_DupValue(ctx, pm_fn)); }
+    const gt = wkfGetStrProp(ctx, global, "globalThis");
+    if (wkfIsObj(gt) && !wkfSameObj(gt, global)) {
+        unsafe { * = JS_SetPropertyStr(ctx, gt, "__capsurf_postMessage", JS_DupValue(ctx, pm_fn)); }
+    }
+    JS_FreeValue(ctx, gt);
+    JS_FreeValue(ctx, pm_fn);
+
+    const wpm_fn = JS_NewCFunction2(ctx, wkfWindowPostMessageFn, "postMessage", 3, JS_CFUNC_generic, 0);
+    wkfSetOnAllGlobals(ctx, global, "postMessage", wpm_fn);
+    JS_FreeValue(ctx, wpm_fn);
+
+    const eval_fn = JS_NewCFunction2(ctx, wkfEvalInIframeFn, "__capsurf_eval_in_iframe", 3, JS_CFUNC_generic, 0);
+    wkfSetOnAllGlobals(ctx, global, "__capsurf_eval_in_iframe", eval_fn);
+    JS_FreeValue(ctx, eval_fn);
+
+    const act_fn = JS_NewCFunction2(ctx, wkfActivateClickedElementFn, "__capsurf_activate_clicked_element", 5, JS_CFUNC_generic, 0);
+    wkfSetOnAllGlobals(ctx, global, "__capsurf_activate_clicked_element", act_fn);
+    JS_FreeValue(ctx, act_fn);
+
+    const mouse_fn = JS_NewCFunction2(ctx, wkfDispatchMouseEventFn, "__capsurf_dispatch_mouse_event", 7, JS_CFUNC_generic, 0);
+    wkfSetOnAllGlobals(ctx, global, "__capsurf_dispatch_mouse_event", mouse_fn);
+    JS_FreeValue(ctx, mouse_fn);
+
+    const wheel_fn = JS_NewCFunction2(ctx, wkfDispatchWheelEventFn, "__capsurf_dispatch_wheel_event", 5, JS_CFUNC_generic, 0);
+    wkfSetOnAllGlobals(ctx, global, "__capsurf_dispatch_wheel_event", wheel_fn);
+    JS_FreeValue(ctx, wheel_fn);
+
+    const touch_fn = JS_NewCFunction2(ctx, wkfDispatchTouchEventFn, "__capsurf_dispatch_touch_event", 3, JS_CFUNC_generic, 0);
+    wkfSetOnAllGlobals(ctx, global, "__capsurf_dispatch_touch_event", touch_fn);
+    JS_FreeValue(ctx, touch_fn);
+
+    return jsUndefined();
+}
+
+pub fn registerWindowKbdFocus(ctx: *JSContext, global: JSValue) {
+    const fn_val = JS_NewCFunction2(ctx, installWindowKbdFocusFn, "__capsurf_install_window_kbd_focus", 0, JS_CFUNC_generic, 0);
+    unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_install_window_kbd_focus", fn_val); }
+}

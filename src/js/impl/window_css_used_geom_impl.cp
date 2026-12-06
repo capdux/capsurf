@@ -1,0 +1,3228 @@
+// src/js/impl/window_css_used_geom_impl.cp
+// Pure CP implementation of CSS length/angle/shadow/basic-shape evaluation
+// and element used width/height computation.
+// Sunk from src/js/shim/window.js:
+// - formatCssPx
+// - getViewportMetricsForElement
+// - resolveComputedUrlString
+// - evalCssLengthExpr
+// - hasLayoutBox
+// - syncAnimMapForUsedSize
+// - computeElementUsedWidthPx
+// - computeElementUsedHeightPx
+// - findStickyScrollportSize
+// - evalCssAngleDeg
+// - resolveTextShadowValue
+// - makeEvalLinLenPctTok
+// - evalBasicShapeComputedWithCtx
+
+import {
+    JSContext,
+    JSValue,
+    JS_TAG_STRING,
+    JS_TAG_OBJECT,
+    JS_TAG_INT,
+    JS_TAG_FLOAT64,
+    JS_TAG_BOOL,
+    JS_TAG_NULL,
+    JS_TAG_UNDEFINED,
+    JS_DupValue,
+    JS_FreeValue,
+    JS_ToCStringLen2,
+    JS_FreeCString,
+    JS_GetGlobalObject,
+    JS_GetPropertyStr,
+    JS_SetPropertyStr,
+    JS_GetPropertyUint32,
+    JS_SetPropertyUint32,
+    JS_NewObject,
+    JS_NewArray,
+    JS_NewCFunctionData2,
+    JS_Call,
+    JS_CallConstructor,
+    JS_GetException,
+    JS_IsArray,
+    JS_IsFunction,
+    JS_ToInt32,
+    JS_ToFloat64,
+    JS_ToBool,
+    jsUndefined,
+    jsNull,
+    jsBool,
+    jsInt,
+    jsFloat,
+    jsIsException,
+    jsNewString,
+    defineMethod,
+} from "../qjs_engine.cp";
+
+// =========================================================================
+// 1. Context, Re-entrancy Guards & Basic Helpers
+// =========================================================================
+
+const UgCtx = struct {
+    ctx: *JSContext,
+    global_obj: JSValue,
+    alloc: std.mem.Allocator,
+};
+
+const UgViewport = struct {
+    vw: f64,
+    vh: f64,
+    vi: f64,
+    vb: f64,
+};
+
+const UgPctPx = struct {
+    pct: f64,
+    px: f64,
+};
+
+@tls let ug_in_root_wm: bool = false;
+@tls let ug_in_root_fs: bool = false;
+@tls let ug_in_root_lh: bool = false;
+
+fn ugIsWs(c: u8): bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0c' || c == '\x0b';
+}
+
+fn ugTrim(s: []const u8): []const u8 {
+    return std.mem.trim(u8, s, " \t\n\r\x0c\x0b");
+}
+
+fn ugIsAlpha(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+fn ugIsDigit(c: u8): bool {
+    return c >= '0' && c <= '9';
+}
+
+fn ugIsIdentChar(c: u8): bool {
+    return ugIsAlpha(c) || ugIsDigit(c) || c == '_' || c == '-';
+}
+
+fn ugToLowerAscii(c: u8): u8 {
+    if (c >= 'A' && c <= 'Z') return c + 32;
+    return c;
+}
+
+fn ugToLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    let out = alloc.alloc(u8, s.len) catch return s;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        out[i] = ugToLowerAscii(s[i]);
+    }
+    return out;
+}
+
+fn ugEqlIgnoreCase(a: []const u8, b: []const u8): bool {
+    if (a.len != b.len) return false;
+    let i: usize = 0;
+    while (i < a.len) : (i += 1) {
+        if (ugToLowerAscii(a[i]) != ugToLowerAscii(b[i])) return false;
+    }
+    return true;
+}
+
+fn ugStartsWith(s: []const u8, prefix: []const u8): bool {
+    if (s.len < prefix.len) return false;
+    return std.mem.eql(u8, s[0..prefix.len], prefix);
+}
+
+fn ugStartsWithIgnoreCase(s: []const u8, prefix: []const u8): bool {
+    if (s.len < prefix.len) return false;
+    return ugEqlIgnoreCase(s[0..prefix.len], prefix);
+}
+
+fn ugIndexOfIgnoreCase(haystack: []const u8, needle: []const u8): usize? {
+    if (needle.len == 0) return 0;
+    if (haystack.len < needle.len) return null;
+    let i: usize = 0;
+    while (i + needle.len <= haystack.len) : (i += 1) {
+        if (ugEqlIgnoreCase(haystack[i .. i + needle.len], needle)) return i;
+    }
+    return null;
+}
+
+fn ugDupeZ(alloc: std.mem.Allocator, s: []const u8): [:0]const u8 {
+    const buf = alloc.allocSentinel(u8, s.len, 0) catch return "";
+    unsafe { @memcpy(buf[0..s.len], s); }
+    return buf;
+}
+
+fn ugClearEx(ctx: *JSContext) {
+    const ex = JS_GetException(ctx);
+    JS_FreeValue(ctx, ex);
+}
+
+fn ugIsNullOrUndef(val: JSValue): bool {
+    return val.tag == JS_TAG_NULL || val.tag == JS_TAG_UNDEFINED;
+}
+
+fn ugIsValidObj(val: JSValue): bool {
+    return val.tag == JS_TAG_OBJECT;
+}
+
+fn ugSameJsValue(a: JSValue, b: JSValue): bool {
+    if (a.tag != b.tag) return false;
+    return unsafe { a.u.uint64 == b.u.uint64 };
+}
+
+fn ugJsToStr(uctx: UgCtx, val: JSValue): []const u8 {
+    if (ugIsNullOrUndef(val)) return "";
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(uctx.ctx, &len, val, 0);
+    if (ptr == null) return "";
+    defer JS_FreeCString(uctx.ctx, ptr);
+    const slice = unsafe { ptr.?[0..len] };
+    return uctx.alloc.dupe(u8, slice) catch "";
+}
+
+fn ugJsToF64Opt(ctx: *JSContext, val: JSValue): f64? {
+    if (ugIsNullOrUndef(val)) return null;
+    let out: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &out, val) != 0) {
+        ugClearEx(ctx);
+        return null;
+    }
+    return out;
+}
+
+fn ugGetPropStr(ctx: *JSContext, obj: JSValue, name: [*c]const u8): JSValue {
+    if (!ugIsValidObj(obj)) return jsUndefined();
+    const res = JS_GetPropertyStr(ctx, obj, name);
+    if (jsIsException(res)) {
+        ugClearEx(ctx);
+        return jsUndefined();
+    }
+    return res;
+}
+
+fn ugGetIntProp(ctx: *JSContext, obj: JSValue, name: [*c]const u8, fallback: i32): i32 {
+    if (!ugIsValidObj(obj)) return fallback;
+    const v = ugGetPropStr(ctx, obj, name);
+    defer JS_FreeValue(ctx, v);
+    if (ugIsNullOrUndef(v)) return fallback;
+    let out: i32 = fallback;
+    if (JS_ToInt32(ctx, &out, v) != 0) {
+        ugClearEx(ctx);
+        return fallback;
+    }
+    return out;
+}
+
+fn ugGetF64Prop(ctx: *JSContext, obj: JSValue, name: [*c]const u8): f64? {
+    if (!ugIsValidObj(obj)) return null;
+    const val = ugGetPropStr(ctx, obj, name);
+    defer JS_FreeValue(ctx, val);
+    if (val.tag != JS_TAG_INT && val.tag != JS_TAG_FLOAT64) return null;
+    return ugJsToF64Opt(ctx, val);
+}
+
+fn ugGetStrProp(uctx: UgCtx, obj: JSValue, name: [*c]const u8): []const u8 {
+    if (!ugIsValidObj(obj)) return "";
+    const prop_val = ugGetPropStr(uctx.ctx, obj, name);
+    defer JS_FreeValue(uctx.ctx, prop_val);
+    if (ugIsNullOrUndef(prop_val)) return "";
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(uctx.ctx, &len, prop_val, 0);
+    if (ptr == null) return "";
+    defer JS_FreeCString(uctx.ctx, ptr);
+    const slice = unsafe { ptr.?[0..len] };
+    return uctx.alloc.dupe(u8, slice) catch "";
+}
+
+fn ugCallWinHelper(ctx: *JSContext, global_obj: JSValue, primary: [*c]const u8, fallback: [*c]const u8, argc: i32, argv: [*]const JSValue!): JSValue {
+    let fn_val = ugGetPropStr(ctx, global_obj, primary);
+    if (!JS_IsFunction(ctx, fn_val)) {
+        JS_FreeValue(ctx, fn_val);
+        fn_val = ugGetPropStr(ctx, global_obj, fallback);
+    }
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    const res = JS_Call(ctx, fn_val, global_obj, argc, argv);
+    if (jsIsException(res)) {
+        ugClearEx(ctx);
+        return jsUndefined();
+    }
+    return res;
+}
+
+fn ugMapHas(ctx: *JSContext, map_obj: JSValue, key: []const u8): bool {
+    if (!ugIsValidObj(map_obj)) return false;
+    const has_fn = ugGetPropStr(ctx, map_obj, "has");
+    defer JS_FreeValue(ctx, has_fn);
+    if (!JS_IsFunction(ctx, has_fn)) return false;
+    const j_k = jsNewString(ctx, key);
+    defer JS_FreeValue(ctx, j_k);
+    let args: [1]JSValue = [j_k];
+    const res = JS_Call(ctx, has_fn, map_obj, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        ugClearEx(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, res);
+    return JS_ToBool(ctx, res) > 0;
+}
+
+fn ugMapGetStr(uctx: UgCtx, map_obj: JSValue, key: []const u8): []const u8 {
+    if (!ugIsValidObj(map_obj)) return "";
+    const get_fn = ugGetPropStr(uctx.ctx, map_obj, "get");
+    defer JS_FreeValue(uctx.ctx, get_fn);
+    if (!JS_IsFunction(uctx.ctx, get_fn)) return "";
+    const j_k = jsNewString(uctx.ctx, key);
+    defer JS_FreeValue(uctx.ctx, j_k);
+    let args: [1]JSValue = [j_k];
+    const res = JS_Call(uctx.ctx, get_fn, map_obj, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        ugClearEx(uctx.ctx);
+        return "";
+    }
+    defer JS_FreeValue(uctx.ctx, res);
+    if (ugIsNullOrUndef(res)) return "";
+    let s_len: usize = 0;
+    const s_ptr = JS_ToCStringLen2(uctx.ctx, &s_len, res, 0);
+    if (s_ptr == null) return "";
+    defer JS_FreeCString(uctx.ctx, s_ptr);
+    const s_slice = unsafe { s_ptr.?[0..s_len] };
+    return uctx.alloc.dupe(u8, s_slice) catch "";
+}
+
+fn ugCollectRawComputedMap(uctx: UgCtx, el: JSValue, pseudo: []const u8): JSValue {
+    const j_p = jsNewString(uctx.ctx, pseudo);
+    defer JS_FreeValue(uctx.ctx, j_p);
+    let args: [2]JSValue = [el, j_p];
+    return ugCallWinHelper(uctx.ctx, uctx.global_obj, "__capsurf_win_collectRawComputedMap", "collectRawComputedMap", 2, unsafe { @ptrCast(&args[0]) });
+}
+
+fn ugCollectRawComputedMapReadonly(uctx: UgCtx, el: JSValue, pseudo: []const u8): JSValue {
+    const j_p = jsNewString(uctx.ctx, pseudo);
+    defer JS_FreeValue(uctx.ctx, j_p);
+    let args: [2]JSValue = [el, j_p];
+    return ugCallWinHelper(uctx.ctx, uctx.global_obj, "__capsurf_win_collectRawComputedMapReadonly", "collectRawComputedMapReadonly", 2, unsafe { @ptrCast(&args[0]) });
+}
+
+fn ugGetDefaultDisplay(uctx: UgCtx, el: JSValue): []const u8 {
+    let args: [1]JSValue = [el];
+    const res = ugCallWinHelper(uctx.ctx, uctx.global_obj, "__capsurf_win_getDefaultDisplayForElement", "getDefaultDisplayForElement", 1, unsafe { @ptrCast(&args[0]) });
+    defer JS_FreeValue(uctx.ctx, res);
+    if (ugIsNullOrUndef(res)) return "inline";
+    let s_len: usize = 0;
+    const s_ptr = JS_ToCStringLen2(uctx.ctx, &s_len, res, 0);
+    if (s_ptr == null) return "inline";
+    defer JS_FreeCString(uctx.ctx, s_ptr);
+    if (s_len == 0) return "inline";
+    const s_slice = unsafe { s_ptr.?[0..s_len] };
+    return uctx.alloc.dupe(u8, s_slice) catch "inline";
+}
+
+fn ugGetStyleNodesForElement(uctx: UgCtx, el: JSValue): JSValue {
+    let args: [1]JSValue = [el];
+    return ugCallWinHelper(uctx.ctx, uctx.global_obj, "__capsurf_win_getStyleNodesForElement", "getStyleNodesForElement", 1, unsafe { @ptrCast(&args[0]) });
+}
+
+fn ugResolveVarsInMap(uctx: UgCtx, r_map: JSValue) {
+    let args: [1]JSValue = [r_map];
+    const r = ugCallWinHelper(uctx.ctx, uctx.global_obj, "__capsurf_win_resolveVarsInMap", "resolveVarsInMap", 1, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(uctx.ctx, r);
+}
+
+fn ugGetComputedPropNative(uctx: UgCtx, el: JSValue, prop: []const u8): []const u8 {
+    if (!ugIsValidObj(el)) return "";
+    const nid = ugGetIntProp(uctx.ctx, el, "_nid", 0);
+    if (nid <= 0) return "";
+    const fn_val = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_get_computed_prop");
+    defer JS_FreeValue(uctx.ctx, fn_val);
+    if (!JS_IsFunction(uctx.ctx, fn_val)) return "";
+    const j_prop = jsNewString(uctx.ctx, prop);
+    defer JS_FreeValue(uctx.ctx, j_prop);
+    let args: [2]JSValue = [jsInt(nid), j_prop];
+    const res = JS_Call(uctx.ctx, fn_val, uctx.global_obj, 2, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        ugClearEx(uctx.ctx);
+        return "";
+    }
+    defer JS_FreeValue(uctx.ctx, res);
+    if (ugIsNullOrUndef(res)) return "";
+    let s_len: usize = 0;
+    const s_ptr = JS_ToCStringLen2(uctx.ctx, &s_len, res, 0);
+    if (s_ptr == null) return "";
+    defer JS_FreeCString(uctx.ctx, s_ptr);
+    const s_slice = unsafe { s_ptr.?[0..s_len] };
+    return uctx.alloc.dupe(u8, s_slice) catch "";
+}
+
+fn ugGetActiveComputedEl(uctx: UgCtx): JSValue {
+    return ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_activeComputedEl");
+}
+
+fn ugSetActiveComputedEl(uctx: UgCtx, el: JSValue): JSValue {
+    const prev = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_activeComputedEl");
+    * = JS_SetPropertyStr(uctx.ctx, uctx.global_obj, "__capsurf_activeComputedEl", JS_DupValue(uctx.ctx, el));
+    return prev;
+}
+
+fn ugRestoreActiveComputedEl(uctx: UgCtx, prev: JSValue) {
+    * = JS_SetPropertyStr(uctx.ctx, uctx.global_obj, "__capsurf_activeComputedEl", prev);
+}
+
+fn ugGetParentElOrNode(ctx: *JSContext, el: JSValue): JSValue {
+    if (!ugIsValidObj(el)) return jsNull();
+    let p = ugGetPropStr(ctx, el, "parentElement");
+    if (!ugIsNullOrUndef(p)) return p;
+    JS_FreeValue(ctx, p);
+    return ugGetPropStr(ctx, el, "parentNode");
+}
+
+fn ugGetElTagLower(uctx: UgCtx, el: JSValue): []const u8 {
+    if (!ugIsValidObj(el)) return "";
+    const tn = ugGetStrProp(uctx, el, "tagName");
+    if (tn.len > 0) return ugToLowerAlloc(uctx.alloc, tn);
+    const ln = ugGetStrProp(uctx, el, "localName");
+    if (ln.len > 0) return ugToLowerAlloc(uctx.alloc, ln);
+    return "";
+}
+
+// =========================================================================
+// 2. Number Formatting Helpers (formatCssPx, toFixed, toPrecision)
+// =========================================================================
+
+fn ugStripTrailingZeros(s: []const u8): []const u8 {
+    if (std.mem.indexOfScalar(u8, s, '.') == null) return s;
+    let end = s.len;
+    while (end > 0 && s[end - 1] == '0') : (end -= 1) {}
+    if (end > 0 && s[end - 1] == '.') end -= 1;
+    const trimmed = s[0..end];
+    if (std.mem.eql(u8, trimmed, "-0")) return "0";
+    return trimmed;
+}
+
+fn ugFmtFixed4(alloc: std.mem.Allocator, n: f64): []const u8 {
+    if (std.math.isNan(n) || std.math.isInf(n) || @abs(n) < 1.0e-9) return "0";
+    const scaled = @round(n * 10000.0) / 10000.0;
+    if (@abs(scaled) < 1.0e-9) return "0";
+    const raw = std.fmt.allocPrint(alloc, "{d:.4}", .{scaled}) catch return "0";
+    if (std.mem.indexOfScalar(u8, raw, '.') == null) return raw;
+    let end = raw.len;
+    while (end > 0 && raw[end - 1] == '0') : (end -= 1) {}
+    if (end > 0 && raw[end - 1] == '.') end -= 1;
+    const trimmed = raw[0..end];
+    if (std.mem.eql(u8, trimmed, "-0")) return "0";
+    return trimmed;
+}
+
+fn ugFmtFixed6(alloc: std.mem.Allocator, n: f64): []const u8 {
+    if (std.math.isNan(n) || std.math.isInf(n) || @abs(n) < 1.0e-12) return "0";
+    const scaled = @round(n * 1000000.0) / 1000000.0;
+    if (@abs(scaled) < 1.0e-12) return "0";
+    const raw = std.fmt.allocPrint(alloc, "{d:.6}", .{scaled}) catch return "0";
+    if (std.mem.indexOfScalar(u8, raw, '.') == null) return raw;
+    let end = raw.len;
+    while (end > 0 && raw[end - 1] == '0') : (end -= 1) {}
+    if (end > 0 && raw[end - 1] == '.') end -= 1;
+    const trimmed = raw[0..end];
+    if (std.mem.eql(u8, trimmed, "-0")) return "0";
+    return trimmed;
+}
+
+fn ugFmtPrecision6(alloc: std.mem.Allocator, n: f64): []const u8 {
+    if (std.math.isNan(n) || std.math.isInf(n) || @abs(n) < 1.0e-9) return "0";
+    const a = @abs(n);
+    const exp_f = @floor(@log10(a));
+    const exp_i = @as(i32, @intFromFloat(exp_f));
+    const dec_places_i = 5 - exp_i;
+    if (dec_places_i <= 0) {
+        const factor = std.math.pow(f64, 10.0, @as(f64, @floatFromInt(dec_places_i)));
+        const rounded = @round(n * factor) / factor;
+        const raw = std.fmt.allocPrint(alloc, "{d:.0}", .{rounded}) catch return "0";
+        if (std.mem.eql(u8, raw, "-0")) return "0";
+        return raw;
+    }
+    if (dec_places_i > 12) {
+        return ugFmtFixed6(alloc, n);
+    }
+    const factor = std.math.pow(f64, 10.0, @as(f64, @floatFromInt(dec_places_i)));
+    const rounded = @round(n * factor) / factor;
+    const raw = switch (dec_places_i) {
+        1 => std.fmt.allocPrint(alloc, "{d:.1}", .{rounded}) catch return "0",
+        2 => std.fmt.allocPrint(alloc, "{d:.2}", .{rounded}) catch return "0",
+        3 => std.fmt.allocPrint(alloc, "{d:.3}", .{rounded}) catch return "0",
+        4 => std.fmt.allocPrint(alloc, "{d:.4}", .{rounded}) catch return "0",
+        5 => std.fmt.allocPrint(alloc, "{d:.5}", .{rounded}) catch return "0",
+        6 => std.fmt.allocPrint(alloc, "{d:.6}", .{rounded}) catch return "0",
+        7 => std.fmt.allocPrint(alloc, "{d:.7}", .{rounded}) catch return "0",
+        8 => std.fmt.allocPrint(alloc, "{d:.8}", .{rounded}) catch return "0",
+        9 => std.fmt.allocPrint(alloc, "{d:.9}", .{rounded}) catch return "0",
+        10 => std.fmt.allocPrint(alloc, "{d:.10}", .{rounded}) catch return "0",
+        11 => std.fmt.allocPrint(alloc, "{d:.11}", .{rounded}) catch return "0",
+        else => std.fmt.allocPrint(alloc, "{d:.12}", .{rounded}) catch return "0",
+    };
+    if (std.mem.indexOfScalar(u8, raw, '.') == null) return raw;
+    let end = raw.len;
+    while (end > 0 && raw[end - 1] == '0') : (end -= 1) {}
+    if (end > 0 && raw[end - 1] == '.') end -= 1;
+    const trimmed = raw[0..end];
+    if (std.mem.eql(u8, trimmed, "-0")) return "0";
+    return trimmed;
+}
+
+fn ugFormatCssPx(alloc: std.mem.Allocator, n: f64): []const u8 {
+    if (std.math.isNan(n) || std.math.isInf(n) || @abs(n) < 1.0e-9) return "0px";
+    const num_s = ugFmtFixed4(alloc, n);
+    return std.fmt.allocPrint(alloc, "{s}px", .{num_s}) catch "0px";
+}
+
+// =========================================================================
+// 3. Viewport Metrics & URL Resolution
+// =========================================================================
+
+fn ugGetViewportMetrics(uctx: UgCtx, el: JSValue): UgViewport {
+    let target_win = jsUndefined();
+    if (ugIsValidObj(el)) {
+        const od = ugGetPropStr(uctx.ctx, el, "ownerDocument");
+        defer JS_FreeValue(uctx.ctx, od);
+        if (ugIsValidObj(od)) {
+            target_win = ugGetPropStr(uctx.ctx, od, "defaultView");
+        }
+    }
+    if (!ugIsValidObj(target_win)) {
+        JS_FreeValue(uctx.ctx, target_win);
+        target_win = JS_DupValue(uctx.ctx, uctx.global_obj);
+    }
+    defer JS_FreeValue(uctx.ctx, target_win);
+
+    let vw: f64 = 800.0;
+    if (w_win := ugGetF64Prop(uctx.ctx, target_win, "innerWidth")) {
+        if (w_win > 0.0) vw = w_win;
+    } else if (w_glob := ugGetF64Prop(uctx.ctx, uctx.global_obj, "innerWidth")) {
+        if (w_glob > 0.0) vw = w_glob;
+    }
+
+    let vh: f64 = 600.0;
+    if (h_win := ugGetF64Prop(uctx.ctx, target_win, "innerHeight")) {
+        if (h_win > 0.0) vh = h_win;
+    } else if (h_glob := ugGetF64Prop(uctx.ctx, uctx.global_obj, "innerHeight")) {
+        if (h_glob > 0.0) vh = h_glob;
+    }
+
+    let is_vertical_root = false;
+    if (!ug_in_root_wm) {
+        let target_el = jsNull();
+        if (ugIsValidObj(el) && ugGetIntProp(uctx.ctx, el, "nodeType", 0) == 1) {
+            target_el = JS_DupValue(uctx.ctx, el);
+        } else {
+            if (ugIsValidObj(el)) {
+                const od = ugGetPropStr(uctx.ctx, el, "ownerDocument");
+                defer JS_FreeValue(uctx.ctx, od);
+                if (ugIsValidObj(od)) {
+                    target_el = ugGetPropStr(uctx.ctx, od, "documentElement");
+                }
+            }
+            if (!ugIsValidObj(target_el)) {
+                JS_FreeValue(uctx.ctx, target_el);
+                const doc = ugGetPropStr(uctx.ctx, uctx.global_obj, "document");
+                defer JS_FreeValue(uctx.ctx, doc);
+                if (ugIsValidObj(doc)) {
+                    target_el = ugGetPropStr(uctx.ctx, doc, "documentElement");
+                }
+            }
+        }
+        defer JS_FreeValue(uctx.ctx, target_el);
+
+        if (ugIsValidObj(target_el) && ugGetIntProp(uctx.ctx, target_el, "nodeType", 0) == 1) {
+            ug_in_root_wm = true;
+            defer ug_in_root_wm = false;
+            const r_map = ugCollectRawComputedMap(uctx, target_el, "");
+            defer JS_FreeValue(uctx.ctx, r_map);
+            let r_wm = ugMapGetStr(uctx, r_map, "writing-mode");
+            if (r_wm.len == 0) r_wm = "horizontal-tb";
+            const wm_low = ugToLowerAlloc(uctx.alloc, ugTrim(r_wm));
+            if (std.mem.eql(u8, wm_low, "vertical-rl") ||
+                std.mem.eql(u8, wm_low, "vertical-lr") ||
+                std.mem.eql(u8, wm_low, "sideways-rl") ||
+                std.mem.eql(u8, wm_low, "sideways-lr")) {
+                is_vertical_root = true;
+            }
+        }
+    }
+
+    return UgViewport{
+        vw: vw,
+        vh: vh,
+        vi: if (is_vertical_root) vh else vw,
+        vb: if (is_vertical_root) vw else vh,
+    };
+}
+
+@c fn qjs_ug_url_resolver_cb(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc < 1) return jsNewString(ctx, "");
+    const u_val = unsafe { argv[0] };
+    const base_val = unsafe { func_data[0] };
+
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    let u_len: usize = 0;
+    const u_ptr = JS_ToCStringLen2(ctx, &u_len, u_val, 0);
+    if (u_ptr == null) return JS_DupValue(ctx, u_val);
+    defer JS_FreeCString(ctx, u_ptr);
+    const u_str = unsafe { u_ptr.?[0..u_len] };
+
+    if (u_str.len == 0 ||
+        u_str[0] == '#' ||
+        ugStartsWithIgnoreCase(u_str, "data:") ||
+        ugStartsWithIgnoreCase(u_str, "blob:") ||
+        ugStartsWithIgnoreCase(u_str, "about:") ||
+        ugStartsWithIgnoreCase(u_str, "javascript:") ||
+        std.mem.indexOf(u8, u_str, "{{") != null) {
+        return JS_DupValue(ctx, u_val);
+    }
+
+    let b_len: usize = 0;
+    const b_ptr = JS_ToCStringLen2(ctx, &b_len, base_val, 0);
+    if (b_ptr != null) {
+        defer JS_FreeCString(ctx, b_ptr);
+        const b_str = unsafe { b_ptr.?[0..b_len] };
+        if (b_str.len > 0) {
+            const global_obj = JS_GetGlobalObject(ctx);
+            defer JS_FreeValue(ctx, global_obj);
+            const url_ctor = ugGetPropStr(ctx, global_obj, "URL");
+            defer JS_FreeValue(ctx, url_ctor);
+            if (JS_IsFunction(ctx, url_ctor)) {
+                let c_args: [2]JSValue = [u_val, base_val];
+                const url_obj = JS_CallConstructor(ctx, url_ctor, 2, unsafe { @ptrCast(&c_args[0]) });
+                if (jsIsException(url_obj)) {
+                    ugClearEx(ctx);
+                } else {
+                    defer JS_FreeValue(ctx, url_obj);
+                    const href_val = ugGetPropStr(ctx, url_obj, "href");
+                    if (href_val.tag == JS_TAG_STRING) return href_val;
+                    JS_FreeValue(ctx, href_val);
+                }
+            }
+        }
+    }
+    * = alloc;
+    return JS_DupValue(ctx, u_val);
+}
+
+fn ugResolveComputedUrlString(uctx: UgCtx, raw_str: []const u8, element: JSValue): []const u8 {
+    if (raw_str.len == 0) return raw_str;
+    if (ugIndexOfIgnoreCase(raw_str, "url(") == null) return raw_str;
+
+    let j_base = jsUndefined();
+    if (ugIsValidObj(element)) {
+        const od = ugGetPropStr(uctx.ctx, element, "ownerDocument");
+        defer JS_FreeValue(uctx.ctx, od);
+        if (ugIsValidObj(od)) {
+            const b1 = ugGetPropStr(uctx.ctx, od, "baseURI");
+            if (b1.tag == JS_TAG_STRING && ugJsToStr(uctx, b1).len > 0) {
+                j_base = b1;
+            } else {
+                JS_FreeValue(uctx.ctx, b1);
+                const b2 = ugGetPropStr(uctx.ctx, od, "URL");
+                if (b2.tag == JS_TAG_STRING && ugJsToStr(uctx, b2).len > 0) {
+                    j_base = b2;
+                } else {
+                    JS_FreeValue(uctx.ctx, b2);
+                }
+            }
+        }
+    }
+    if (ugIsNullOrUndef(j_base)) {
+        const doc = ugGetPropStr(uctx.ctx, uctx.global_obj, "document");
+        defer JS_FreeValue(uctx.ctx, doc);
+        if (ugIsValidObj(doc)) {
+            const b1 = ugGetPropStr(uctx.ctx, doc, "baseURI");
+            if (b1.tag == JS_TAG_STRING && ugJsToStr(uctx, b1).len > 0) {
+                j_base = b1;
+            } else {
+                JS_FreeValue(uctx.ctx, b1);
+                const b2 = ugGetPropStr(uctx.ctx, doc, "URL");
+                if (b2.tag == JS_TAG_STRING && ugJsToStr(uctx, b2).len > 0) {
+                    j_base = b2;
+                } else {
+                    JS_FreeValue(uctx.ctx, b2);
+                }
+            }
+        }
+    }
+    if (ugIsNullOrUndef(j_base)) {
+        const loc = ugGetPropStr(uctx.ctx, uctx.global_obj, "location");
+        defer JS_FreeValue(uctx.ctx, loc);
+        if (ugIsValidObj(loc)) {
+            const b1 = ugGetPropStr(uctx.ctx, loc, "href");
+            if (b1.tag == JS_TAG_STRING && ugJsToStr(uctx, b1).len > 0) {
+                j_base = b1;
+            } else {
+                JS_FreeValue(uctx.ctx, b1);
+            }
+        }
+    }
+    if (ugIsNullOrUndef(j_base)) {
+        const b1 = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurfWptBaseUrl");
+        if (b1.tag == JS_TAG_STRING && ugJsToStr(uctx, b1).len > 0) {
+            j_base = b1;
+        } else {
+            JS_FreeValue(uctx.ctx, b1);
+            j_base = jsNewString(uctx.ctx, "");
+        }
+    }
+    defer JS_FreeValue(uctx.ctx, j_base);
+
+    const norm_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_normalizeCssUrlCalls");
+    defer JS_FreeValue(uctx.ctx, norm_fn);
+    if (!JS_IsFunction(uctx.ctx, norm_fn)) return raw_str;
+
+    let fdata: [1]JSValue = [j_base];
+    const cb = JS_NewCFunctionData2(uctx.ctx, qjs_ug_url_resolver_cb, "urlResolve", 1, 0, 1, unsafe { @ptrCast(&fdata[0]) });
+    defer JS_FreeValue(uctx.ctx, cb);
+
+    const j_raw = jsNewString(uctx.ctx, raw_str);
+    defer JS_FreeValue(uctx.ctx, j_raw);
+    let args: [2]JSValue = [j_raw, cb];
+    const res = JS_Call(uctx.ctx, norm_fn, uctx.global_obj, 2, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        ugClearEx(uctx.ctx);
+        return raw_str;
+    }
+    defer JS_FreeValue(uctx.ctx, res);
+    if (ugIsNullOrUndef(res)) return raw_str;
+    let s_len: usize = 0;
+    const s_ptr = JS_ToCStringLen2(uctx.ctx, &s_len, res, 0);
+    if (s_ptr == null) return raw_str;
+    defer JS_FreeCString(uctx.ctx, s_ptr);
+    const s_slice = unsafe { s_ptr.?[0..s_len] };
+    return uctx.alloc.dupe(u8, s_slice) catch raw_str;
+}
+
+// =========================================================================
+// 4. CSS Number & Unit Parsing + Math Level 4 / Recursive Descent
+// =========================================================================
+
+const UgNumUnit = struct {
+    num: f64,
+    unit: []const u8,
+    end_pos: usize,
+};
+
+fn ugParseNumberPrefix(s: []const u8, start: usize): UgNumUnit? {
+    let i = start;
+    if (i >= s.len) return null;
+    if (s[i] == '+' || s[i] == '-') i += 1;
+    let has_digits = false;
+    while (i < s.len && ugIsDigit(s[i])) : (i += 1) {
+        has_digits = true;
+    }
+    if (i < s.len && s[i] == '.') {
+        i += 1;
+        while (i < s.len && ugIsDigit(s[i])) : (i += 1) {
+            has_digits = true;
+        }
+    }
+    if (!has_digits) return null;
+    if (i < s.len && (s[i] == 'e' || s[i] == 'E')) {
+        let j = i + 1;
+        if (j < s.len && (s[j] == '+' || s[j] == '-')) j += 1;
+        if (j < s.len && ugIsDigit(s[j])) {
+            i = j;
+            while (i < s.len && ugIsDigit(s[i])) : (i += 1) {}
+        }
+    }
+    const num_str = s[start..i];
+    const num = std.fmt.parseFloat(f64, num_str) catch return null;
+    if (s[start..i].len == 0) return null;
+
+    let u_end = i;
+    if (i < s.len && s[i] == '%') {
+        u_end = i + 1;
+    } else {
+        while (u_end < s.len && ugIsAlpha(s[u_end])) : (u_end += 1) {}
+    }
+    return UgNumUnit{
+        num: num,
+        unit: s[i..u_end],
+        end_pos: u_end,
+    };
+}
+
+fn ugIsKnownLengthUnit(u: []const u8): bool {
+    if (u.len == 0) return false;
+    if (std.mem.eql(u8, u, "%")) return true;
+    const ul = u;
+    return ugEqlIgnoreCase(ul, "px") || ugEqlIgnoreCase(ul, "em") || ugEqlIgnoreCase(ul, "rem") ||
+        ugEqlIgnoreCase(ul, "pt") || ugEqlIgnoreCase(ul, "pc") || ugEqlIgnoreCase(ul, "in") ||
+        ugEqlIgnoreCase(ul, "cm") || ugEqlIgnoreCase(ul, "mm") || ugEqlIgnoreCase(ul, "q") ||
+        ugEqlIgnoreCase(ul, "vw") || ugEqlIgnoreCase(ul, "vh") || ugEqlIgnoreCase(ul, "vi") ||
+        ugEqlIgnoreCase(ul, "vb") || ugEqlIgnoreCase(ul, "vmin") || ugEqlIgnoreCase(ul, "vmax") ||
+        ugEqlIgnoreCase(ul, "svw") || ugEqlIgnoreCase(ul, "svh") || ugEqlIgnoreCase(ul, "svi") ||
+        ugEqlIgnoreCase(ul, "svb") || ugEqlIgnoreCase(ul, "svmin") || ugEqlIgnoreCase(ul, "svmax") ||
+        ugEqlIgnoreCase(ul, "lvw") || ugEqlIgnoreCase(ul, "lvh") || ugEqlIgnoreCase(ul, "lvi") ||
+        ugEqlIgnoreCase(ul, "lvb") || ugEqlIgnoreCase(ul, "lvmin") || ugEqlIgnoreCase(ul, "lvmax") ||
+        ugEqlIgnoreCase(ul, "dvw") || ugEqlIgnoreCase(ul, "dvh") || ugEqlIgnoreCase(ul, "dvi") ||
+        ugEqlIgnoreCase(ul, "dvb") || ugEqlIgnoreCase(ul, "dvmin") || ugEqlIgnoreCase(ul, "dvmax") ||
+        ugEqlIgnoreCase(ul, "ex") || ugEqlIgnoreCase(ul, "rex") || ugEqlIgnoreCase(ul, "cap") ||
+        ugEqlIgnoreCase(ul, "rcap") || ugEqlIgnoreCase(ul, "ch") || ugEqlIgnoreCase(ul, "rch") ||
+        ugEqlIgnoreCase(ul, "ic") || ugEqlIgnoreCase(ul, "ric") || ugEqlIgnoreCase(ul, "lh") ||
+        ugEqlIgnoreCase(ul, "rlh") || ugEqlIgnoreCase(ul, "cqw") || ugEqlIgnoreCase(ul, "cqi") ||
+        ugEqlIgnoreCase(ul, "cqh") || ugEqlIgnoreCase(ul, "cqb") || ugEqlIgnoreCase(ul, "cqmin") ||
+        ugEqlIgnoreCase(ul, "cqmax");
+}
+
+fn ugSyncRootAnimMap(uctx: UgCtx, root_el: JSValue, r_map: JSValue) {
+    if (!ugIsValidObj(root_el) || !ugIsValidObj(r_map)) return;
+    const sync_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_syncCssTransitionsAndAnimations");
+    defer JS_FreeValue(uctx.ctx, sync_fn);
+    if (!JS_IsFunction(uctx.ctx, sync_fn)) return;
+
+    let has_anim = ugMapHas(uctx.ctx, r_map, "animation") ||
+        ugMapHas(uctx.ctx, r_map, "animation-name") ||
+        ugMapHas(uctx.ctx, r_map, "transition") ||
+        ugMapHas(uctx.ctx, r_map, "transition-property");
+    if (!has_anim) {
+        const has_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_hasCssAnimState");
+        defer JS_FreeValue(uctx.ctx, has_fn);
+        if (JS_IsFunction(uctx.ctx, has_fn)) {
+            const j_empty = jsNewString(uctx.ctx, "");
+            defer JS_FreeValue(uctx.ctx, j_empty);
+            let h_args: [2]JSValue = [root_el, j_empty];
+            const h_res = JS_Call(uctx.ctx, has_fn, uctx.global_obj, 2, unsafe { @ptrCast(&h_args[0]) });
+            if (jsIsException(h_res)) {
+                ugClearEx(uctx.ctx);
+            } else {
+                defer JS_FreeValue(uctx.ctx, h_res);
+                has_anim = JS_ToBool(uctx.ctx, h_res) > 0;
+            }
+        }
+    }
+    if (!has_anim) return;
+
+    const sn = ugGetStyleNodesForElement(uctx, root_el);
+    defer JS_FreeValue(uctx.ctx, sn);
+    const j_empty = jsNewString(uctx.ctx, "");
+    defer JS_FreeValue(uctx.ctx, j_empty);
+    let s_args: [4]JSValue = [root_el, r_map, sn, j_empty];
+    const s_res = JS_Call(uctx.ctx, sync_fn, uctx.global_obj, 4, unsafe { @ptrCast(&s_args[0]) });
+    if (jsIsException(s_res)) {
+        ugClearEx(uctx.ctx);
+    } else {
+        JS_FreeValue(uctx.ctx, s_res);
+    }
+}
+
+fn ugGetRootFontSize(uctx: UgCtx): f64 {
+    let r_fs: f64 = 16.0;
+    if (!ug_in_root_fs) {
+        const doc = ugGetPropStr(uctx.ctx, uctx.global_obj, "document");
+        defer JS_FreeValue(uctx.ctx, doc);
+        if (ugIsValidObj(doc)) {
+            const doc_el = ugGetPropStr(uctx.ctx, doc, "documentElement");
+            defer JS_FreeValue(uctx.ctx, doc_el);
+            if (ugIsValidObj(doc_el) && ugGetIntProp(uctx.ctx, doc_el, "nodeType", 0) == 1) {
+                ug_in_root_fs = true;
+                defer ug_in_root_fs = false;
+                const r_map = ugCollectRawComputedMap(uctx, doc_el, "");
+                defer JS_FreeValue(uctx.ctx, r_map);
+                ugSyncRootAnimMap(uctx, doc_el, r_map);
+                let r_raw = ugMapGetStr(uctx, r_map, "font-size");
+                r_raw = ugTrim(r_raw);
+                if (r_raw.len == 0) r_raw = "16px";
+                if (r_val := ugEvalCssLengthExpr(uctx, r_raw, 16.0, 16.0, 19.2)) {
+                    if (r_val > 0.0) r_fs = r_val;
+                }
+            }
+        }
+    }
+    return r_fs;
+}
+
+fn ugGetRootLineHeightPx(uctx: UgCtx): f64 {
+    const r_fs = ugGetRootFontSize(uctx);
+    let r_lh = r_fs * 1.2;
+    if (!ug_in_root_lh) {
+        const doc = ugGetPropStr(uctx.ctx, uctx.global_obj, "document");
+        defer JS_FreeValue(uctx.ctx, doc);
+        if (ugIsValidObj(doc)) {
+            const doc_el = ugGetPropStr(uctx.ctx, doc, "documentElement");
+            defer JS_FreeValue(uctx.ctx, doc_el);
+            if (ugIsValidObj(doc_el) && ugGetIntProp(uctx.ctx, doc_el, "nodeType", 0) == 1) {
+                ug_in_root_lh = true;
+                defer ug_in_root_lh = false;
+                const r_map = ugCollectRawComputedMap(uctx, doc_el, "");
+                defer JS_FreeValue(uctx.ctx, r_map);
+                ugSyncRootAnimMap(uctx, doc_el, r_map);
+                let r_lh_raw = ugMapGetStr(uctx, r_map, "line-height");
+                r_lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(r_lh_raw));
+                if (r_lh_raw.len > 0 && !std.mem.eql(u8, r_lh_raw, "normal")) {
+                    if (nu := ugParseNumberPrefix(r_lh_raw, 0)) {
+                        if (nu.end_pos == r_lh_raw.len && nu.unit.len == 0) {
+                            if (!std.math.isNan(nu.num) && !std.math.isInf(nu.num) && nu.num >= 0.0) {
+                                return nu.num * r_fs;
+                            }
+                        }
+                    }
+                    if (v := ugEvalCssLengthExpr(uctx, r_lh_raw, r_fs, r_fs, r_fs * 1.2)) {
+                        if (!std.math.isNan(v) && !std.math.isInf(v) && v >= 0.0) {
+                            r_lh = v;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return r_lh;
+}
+
+fn ugHasWordAhem(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 4 <= s.len) : (i += 1) {
+        if (ugEqlIgnoreCase(s[i .. i + 4], "ahem")) {
+            const left_ok = i == 0 || (!ugIsAlpha(s[i - 1]) && !ugIsDigit(s[i - 1]) && s[i - 1] != '_');
+            const right_ok = (i + 4 == s.len) || (!ugIsAlpha(s[i + 4]) && !ugIsDigit(s[i + 4]) && s[i + 4] != '_');
+            if (left_ok && right_ok) return true;
+        }
+    }
+    return false;
+}
+
+fn ugResolveCqAxis(uctx: UgCtx, active_el: JSValue, need_block: bool, vp: UgViewport): f64 {
+    let cur = if (ugIsValidObj(active_el)) ugGetPropStr(uctx.ctx, active_el, "parentElement") else jsNull();
+    while (ugIsValidObj(cur)) {
+        const p_map = ugCollectRawComputedMapReadonly(uctx, cur, "");
+        let ct = ugMapGetStr(uctx, p_map, "container-type");
+        if (ct.len == 0) ct = ugGetComputedPropNative(uctx, cur, "container-type");
+        const ct_low = ugToLowerAlloc(uctx.alloc, ct);
+        const is_match = if (need_block)
+            std.mem.eql(u8, ct_low, "size")
+        else
+            (std.mem.indexOf(u8, ct_low, "inline-size") != null || std.mem.eql(u8, ct_low, "size"));
+        if (is_match) {
+            const prop_s: []const u8 = if (need_block) "height" else "width";
+            let raw = ugTrim(ugMapGetStr(uctx, p_map, prop_s));
+            if (raw.len == 0) raw = ugTrim(ugGetComputedPropNative(uctx, cur, prop_s));
+            if (nu := ugParseNumberPrefix(raw, 0)) {
+                if (nu.end_pos == raw.len && ugEqlIgnoreCase(nu.unit, "px")) {
+                    JS_FreeValue(uctx.ctx, p_map);
+                    JS_FreeValue(uctx.ctx, cur);
+                    return nu.num;
+                }
+            }
+            JS_FreeValue(uctx.ctx, p_map);
+            if (!need_block) {
+                const uw = ugComputeElementUsedWidthPx(uctx, cur, 0, jsNull());
+                if (!std.math.isNan(uw) && !std.math.isInf(uw) && uw >= 0.0) {
+                    JS_FreeValue(uctx.ctx, cur);
+                    return uw;
+                }
+            } else {
+                const uh = ugComputeElementUsedHeightPx(uctx, cur, 0, false);
+                if (!std.math.isNan(uh) && !std.math.isInf(uh) && uh >= 0.0) {
+                    JS_FreeValue(uctx.ctx, cur);
+                    return uh;
+                }
+            }
+        } else {
+            JS_FreeValue(uctx.ctx, p_map);
+        }
+        const nxt = ugGetPropStr(uctx.ctx, cur, "parentElement");
+        JS_FreeValue(uctx.ctx, cur);
+        cur = nxt;
+    }
+    JS_FreeValue(uctx.ctx, cur);
+    return if (need_block) vp.vh else vp.vw;
+}
+
+fn ugResolveUnitPx(uctx: UgCtx, num: f64, unit_raw: []const u8, ref_px_opt: f64?, font_size_px: f64, lh_px_opt: f64?): f64? {
+    const unit = ugToLowerAlloc(uctx.alloc, unit_raw);
+    const fs = if (!std.math.isNan(font_size_px) && font_size_px != 0.0) font_size_px else 16.0;
+    if (unit.len == 0 || std.mem.eql(u8, unit, "px")) return num;
+    if (std.mem.eql(u8, unit, "%")) {
+        if (rp := ref_px_opt) return (num / 100.0) * rp;
+        return null;
+    }
+    if (std.mem.eql(u8, unit, "em")) return num * fs;
+    if (std.mem.eql(u8, unit, "rem")) return num * ugGetRootFontSize(uctx);
+    if (std.mem.eql(u8, unit, "pt")) return num * (96.0 / 72.0);
+    if (std.mem.eql(u8, unit, "pc")) return num * 16.0;
+    if (std.mem.eql(u8, unit, "in")) return num * 96.0;
+    if (std.mem.eql(u8, unit, "cm")) return num * (96.0 / 2.54);
+    if (std.mem.eql(u8, unit, "mm")) return num * (96.0 / 25.4);
+    if (std.mem.eql(u8, unit, "q")) return num * (96.0 / 101.6);
+
+    const active_el = ugGetActiveComputedEl(uctx);
+    defer JS_FreeValue(uctx.ctx, active_el);
+    const vp = ugGetViewportMetrics(uctx, active_el);
+
+    if (std.mem.eql(u8, unit, "vw") || std.mem.eql(u8, unit, "svw") || std.mem.eql(u8, unit, "lvw") || std.mem.eql(u8, unit, "dvw")) return (num / 100.0) * vp.vw;
+    if (std.mem.eql(u8, unit, "vh") || std.mem.eql(u8, unit, "svh") || std.mem.eql(u8, unit, "lvh") || std.mem.eql(u8, unit, "dvh")) return (num / 100.0) * vp.vh;
+    if (std.mem.eql(u8, unit, "vi") || std.mem.eql(u8, unit, "svi") || std.mem.eql(u8, unit, "lvi") || std.mem.eql(u8, unit, "dvi")) return (num / 100.0) * vp.vi;
+    if (std.mem.eql(u8, unit, "vb") || std.mem.eql(u8, unit, "svb") || std.mem.eql(u8, unit, "lvb") || std.mem.eql(u8, unit, "dvb")) return (num / 100.0) * vp.vb;
+    if (std.mem.eql(u8, unit, "vmin") || std.mem.eql(u8, unit, "svmin") || std.mem.eql(u8, unit, "lvmin") || std.mem.eql(u8, unit, "dvmin")) return (num / 100.0) * @min(vp.vw, vp.vh);
+    if (std.mem.eql(u8, unit, "vmax") || std.mem.eql(u8, unit, "svmax") || std.mem.eql(u8, unit, "lvmax") || std.mem.eql(u8, unit, "dvmax")) return (num / 100.0) * @max(vp.vw, vp.vh);
+
+    if (std.mem.eql(u8, unit, "ex")) {
+        let ex_factor: f64 = 0.5;
+        if (ugIsValidObj(active_el)) {
+            const st = ugGetPropStr(uctx.ctx, active_el, "style");
+            defer JS_FreeValue(uctx.ctx, st);
+            let ff = ugGetStrProp(uctx, st, "fontFamily");
+            if (ff.len == 0) ff = ugGetComputedPropNative(uctx, active_el, "font-family");
+            if (ugHasWordAhem(ff)) ex_factor = 0.8;
+        }
+        return num * fs * ex_factor;
+    }
+    if (std.mem.eql(u8, unit, "rex")) return num * ugGetRootFontSize(uctx) * 0.5;
+    if (std.mem.eql(u8, unit, "cap")) return num * fs * 0.7;
+    if (std.mem.eql(u8, unit, "rcap")) return num * ugGetRootFontSize(uctx) * 0.7;
+    if (std.mem.eql(u8, unit, "ic")) return num * fs;
+    if (std.mem.eql(u8, unit, "ric")) return num * ugGetRootFontSize(uctx);
+
+    if (std.mem.eql(u8, unit, "cqw") || std.mem.eql(u8, unit, "cqi")) return (num / 100.0) * ugResolveCqAxis(uctx, active_el, false, vp);
+    if (std.mem.eql(u8, unit, "cqh") || std.mem.eql(u8, unit, "cqb")) return (num / 100.0) * ugResolveCqAxis(uctx, active_el, true, vp);
+    if (std.mem.eql(u8, unit, "cqmin") || std.mem.eql(u8, unit, "cqmax")) {
+        const cw_axis = ugResolveCqAxis(uctx, active_el, false, vp);
+        const ch_axis = ugResolveCqAxis(uctx, active_el, true, vp);
+        return (num / 100.0) * (if (std.mem.eql(u8, unit, "cqmin")) @min(cw_axis, ch_axis) else @max(cw_axis, ch_axis));
+    }
+
+    if (std.mem.eql(u8, unit, "ch")) {
+        let cw = fs * 0.5;
+        if (gw := ugGetF64Prop(uctx.ctx, uctx.global_obj, "__capsurf_tty_cell_w")) {
+            if (gw > 0.0) cw = gw;
+        }
+        return num * cw;
+    }
+    if (std.mem.eql(u8, unit, "rch")) {
+        let cw = ugGetRootFontSize(uctx) * 0.5;
+        if (gw := ugGetF64Prop(uctx.ctx, uctx.global_obj, "__capsurf_tty_cell_w")) {
+            if (gw > 0.0) cw = gw;
+        }
+        return num * cw;
+    }
+    if (std.mem.eql(u8, unit, "lh")) {
+        let ch = fs * 1.2;
+        if (lh := lh_px_opt) {
+            if (lh > 0.0) ch = lh;
+        } else if (gh := ugGetF64Prop(uctx.ctx, uctx.global_obj, "__capsurf_tty_cell_h")) {
+            if (gh > 0.0) ch = gh;
+        }
+        return num * ch;
+    }
+    if (std.mem.eql(u8, unit, "rlh")) return num * ugGetRootLineHeightPx(uctx);
+    return null;
+}
+
+fn ugHasMathLevel4Keyword(s: []const u8): bool {
+    const kws: [18][]const u8 = [
+        "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan",
+        "atan2", "pow", "sqrt", "hypot", "log", "exp", "pi", "infinity", "nan",
+    ];
+    let i: usize = 0;
+    while (i < s.len) {
+        if (ugIsAlpha(s[i])) {
+            let j = i + 1;
+            while (j < s.len && ugIsIdentChar(s[j])) : (j += 1) {}
+            const word = s[i..j];
+            if (ugEqlIgnoreCase(word, "e")) {
+                const left_ok = i == 0 || !ugIsDigit(s[i - 1]);
+                if (left_ok) return true;
+            }
+            for (kw of kws) {
+                if (ugEqlIgnoreCase(word, kw)) return true;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    return false;
+}
+
+const UgExprParser = struct {
+    uctx: UgCtx,
+    s: []const u8,
+    pos: usize,
+    ref_px_opt: f64?,
+    font_size_px: f64,
+    lh_px_opt: f64?,
+};
+
+fn ugSkipWs(p: *UgExprParser) {
+    while (p.pos < p.s.len && ugIsWs(p.s[p.pos])) : (p.pos += 1) {}
+}
+
+fn ugParseAddSub(p: *UgExprParser): f64? {
+    let left_opt = ugParseMulDiv(p);
+    if (left_opt == null) return null;
+    let left = left_opt.?;
+    while (true) {
+        ugSkipWs(p);
+        if (p.pos < p.s.len && (p.s[p.pos] == '+' || p.s[p.pos] == '-')) {
+            const op = p.s[p.pos];
+            p.pos += 1;
+            const right_opt = ugParseMulDiv(p);
+            if (right_opt == null) return null;
+            const right = right_opt.?;
+            left = if (op == '+') (left + right) else (left - right);
+        } else {
+            break;
+        }
+    }
+    return left;
+}
+
+fn ugParseMulDiv(p: *UgExprParser): f64? {
+    let left_opt = ugParsePrimary(p);
+    if (left_opt == null) return null;
+    let left = left_opt.?;
+    while (true) {
+        ugSkipWs(p);
+        if (p.pos < p.s.len && (p.s[p.pos] == '*' || p.s[p.pos] == '/')) {
+            const op = p.s[p.pos];
+            p.pos += 1;
+            const right_opt = ugParsePrimary(p);
+            if (right_opt == null) return null;
+            const right = right_opt.?;
+            left = if (op == '*') (left * right) else (if (right != 0.0) (left / right) else 0.0);
+        } else {
+            break;
+        }
+    }
+    return left;
+}
+
+fn ugParsePrimary(p: *UgExprParser): f64? {
+    ugSkipWs(p);
+    if (p.pos >= p.s.len) return null;
+
+    if (p.s[p.pos] == '+' || p.s[p.pos] == '-') {
+        const nxt_is_num = (p.pos + 1 < p.s.len) && (ugIsDigit(p.s[p.pos + 1]) || p.s[p.pos + 1] == '.');
+        if (!nxt_is_num) {
+            const sign: f64 = if (p.s[p.pos] == '-') -1.0 else 1.0;
+            p.pos += 1;
+            const v_opt = ugParsePrimary(p);
+            if (v_opt == null) return null;
+            return sign * v_opt.?;
+        }
+    }
+
+    if (p.s[p.pos] == '(') {
+        p.pos += 1;
+        const v_opt = ugParseAddSub(p);
+        ugSkipWs(p);
+        if (p.pos < p.s.len && p.s[p.pos] == ')') p.pos += 1;
+        return v_opt;
+    }
+
+    if (ugIsAlpha(p.s[p.pos])) {
+        const id_start = p.pos;
+        let id_end = p.pos;
+        while (id_end < p.s.len && (ugIsAlpha(p.s[id_end]) || ugIsDigit(p.s[id_end]))) : (id_end += 1) {}
+        const fn_name = ugToLowerAlloc(p.uctx.alloc, p.s[id_start..id_end]);
+        let after_ws = id_end;
+        while (after_ws < p.s.len && ugIsWs(p.s[after_ws])) : (after_ws += 1) {}
+        if (after_ws < p.s.len && p.s[after_ws] == '(') {
+            p.pos = after_ws + 1;
+            let args: std.ArrayListUnmanaged(f64) = .empty;
+            while (p.pos < p.s.len) {
+                const v_opt = ugParseAddSub(p);
+                if (v_opt == null) return null;
+                args.append(p.uctx.alloc, v_opt.?) catch return null;
+                ugSkipWs(p);
+                if (p.pos < p.s.len && p.s[p.pos] == ',') {
+                    p.pos += 1;
+                    continue;
+                }
+                if (p.pos < p.s.len && p.s[p.pos] == ')') {
+                    p.pos += 1;
+                    break;
+                }
+                return null;
+            }
+            const a = args.items;
+            if (std.mem.eql(u8, fn_name, "calc")) return if (a.len == 1) a[0] else null;
+            if (std.mem.eql(u8, fn_name, "sign")) {
+                if (a.len != 1) return null;
+                if (std.math.isNan(a[0])) return std.math.nan(f64);
+                if (a[0] > 0.0) return 1.0;
+                if (a[0] < 0.0) return -1.0;
+                return a[0];
+            }
+            if (std.mem.eql(u8, fn_name, "abs")) return if (a.len == 1) @abs(a[0]) else null;
+            if (std.mem.eql(u8, fn_name, "min")) {
+                if (a.len == 0) return null;
+                let m = a[0];
+                for (v of a[1..]) {
+                    if (std.math.isNan(v)) return std.math.nan(f64);
+                    if (v < m) m = v;
+                }
+                return m;
+            }
+            if (std.mem.eql(u8, fn_name, "max")) {
+                if (a.len == 0) return null;
+                let m = a[0];
+                for (v of a[1..]) {
+                    if (std.math.isNan(v)) return std.math.nan(f64);
+                    if (v > m) m = v;
+                }
+                return m;
+            }
+            if (std.mem.eql(u8, fn_name, "clamp")) {
+                if (a.len != 3) return null;
+                return @max(a[0], @min(a[1], a[2]));
+            }
+            if (std.mem.eql(u8, fn_name, "pow")) return if (a.len == 2) std.math.pow(f64, a[0], a[1]) else null;
+            if (std.mem.eql(u8, fn_name, "sqrt")) return if (a.len == 1) std.math.sqrt(a[0]) else null;
+            if (std.mem.eql(u8, fn_name, "hypot")) {
+                if (a.len == 0) return null;
+                let sum: f64 = 0.0;
+                for (v of a) sum += v * v;
+                return std.math.sqrt(sum);
+            }
+            if (std.mem.eql(u8, fn_name, "exp")) return if (a.len == 1) std.math.exp(a[0]) else null;
+            if (std.mem.eql(u8, fn_name, "log")) {
+                if (a.len == 1) return std.math.log(f64, std.math.e, a[0]);
+                if (a.len == 2) return std.math.log(f64, std.math.e, a[0]) / std.math.log(f64, std.math.e, a[1]);
+                return null;
+            }
+            if (std.mem.eql(u8, fn_name, "sin")) return if (a.len == 1) std.math.sin(a[0]) else null;
+            if (std.mem.eql(u8, fn_name, "cos")) return if (a.len == 1) std.math.cos(a[0]) else null;
+            if (std.mem.eql(u8, fn_name, "tan")) return if (a.len == 1) std.math.tan(a[0]) else null;
+            if (std.mem.eql(u8, fn_name, "asin")) return if (a.len == 1) std.math.asin(a[0]) else null;
+            if (std.mem.eql(u8, fn_name, "acos")) return if (a.len == 1) std.math.acos(a[0]) else null;
+            if (std.mem.eql(u8, fn_name, "atan")) return if (a.len == 1) std.math.atan(a[0]) else null;
+            if (std.mem.eql(u8, fn_name, "atan2")) return if (a.len == 2) std.math.atan2(a[0], a[1]) else null;
+            if (std.mem.eql(u8, fn_name, "round")) {
+                if (a.len == 1) return @round(a[0]);
+                if (a.len == 2 && a[1] != 0.0) return @round(a[0] / a[1]) * a[1];
+                return null;
+            }
+            if (std.mem.eql(u8, fn_name, "mod")) {
+                if (a.len == 2 && a[1] != 0.0) return a[0] - @floor(a[0] / a[1]) * a[1];
+                return null;
+            }
+            if (std.mem.eql(u8, fn_name, "rem")) {
+                if (a.len == 2 && a[1] != 0.0) return @rem(a[0], a[1]);
+                return null;
+            }
+            return null;
+        }
+
+        // Math constants: pi, e, infinity, nan
+        const next_ok = id_end >= p.s.len || !ugIsIdentChar(p.s[id_end]);
+        if (next_ok) {
+            if (std.mem.eql(u8, fn_name, "pi")) { p.pos = id_end; return std.math.pi; }
+            if (std.mem.eql(u8, fn_name, "e")) { p.pos = id_end; return std.math.e; }
+            if (std.mem.eql(u8, fn_name, "infinity")) { p.pos = id_end; return std.math.inf(f64); }
+            if (std.mem.eql(u8, fn_name, "nan")) { p.pos = id_end; return std.math.nan(f64); }
+        }
+        return null;
+    }
+
+    if (nu := ugParseNumberPrefix(p.s, p.pos)) {
+        if (nu.unit.len == 0 || ugIsKnownLengthUnit(nu.unit)) {
+            p.pos = nu.end_pos;
+            return ugResolveUnitPx(p.uctx, nu.num, nu.unit, p.ref_px_opt, p.font_size_px, p.lh_px_opt);
+        }
+        return null;
+    }
+    return null;
+}
+
+fn ugEvalCssLengthExpr(uctx: UgCtx, expr_raw: []const u8, ref_px_opt: f64?, font_size_px: f64, lh_px_opt: f64?): f64? {
+    const s = ugTrim(expr_raw);
+    if (s.len == 0) return null;
+    if (std.mem.eql(u8, s, "0")) return 0.0;
+
+    if (nu := ugParseNumberPrefix(s, 0)) {
+        if (nu.end_pos == s.len && (nu.unit.len == 0 || ugIsKnownLengthUnit(nu.unit))) {
+            return ugResolveUnitPx(uctx, nu.num, nu.unit, ref_px_opt, font_size_px, lh_px_opt);
+        }
+    }
+
+    const math_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_eval_css_math");
+    defer JS_FreeValue(uctx.ctx, math_fn);
+    if (JS_IsFunction(uctx.ctx, math_fn) && ugHasMathLevel4Keyword(s)) {
+        let trimmed_semi = s;
+        while (trimmed_semi.len > 0 && trimmed_semi[trimmed_semi.len - 1] == ';') {
+            trimmed_semi = trimmed_semi[0 .. trimmed_semi.len - 1];
+        }
+        let norm_buf: std.ArrayListUnmanaged(u8) = .empty;
+        let has_unresolved = false;
+        let idx: usize = 0;
+        while (idx < trimmed_semi.len) {
+            const left_ok = idx == 0 || (!ugIsAlpha(trimmed_semi[idx - 1]) && !ugIsDigit(trimmed_semi[idx - 1]));
+            if (left_ok) {
+                if (nu := ugParseNumberPrefix(trimmed_semi, idx)) {
+                    if (nu.unit.len > 0 && ugIsKnownLengthUnit(nu.unit)) {
+                        if (px := ugResolveUnitPx(uctx, nu.num, nu.unit, ref_px_opt, font_size_px, lh_px_opt)) {
+                            const ps = std.fmt.allocPrint(uctx.alloc, "{d}", .{px}) catch "";
+                            norm_buf.appendSlice(uctx.alloc, ps) catch {};
+                        } else {
+                            has_unresolved = true;
+                            norm_buf.appendSlice(uctx.alloc, trimmed_semi[idx..nu.end_pos]) catch {};
+                        }
+                        idx = nu.end_pos;
+                        continue;
+                    }
+                }
+            }
+            norm_buf.append(uctx.alloc, trimmed_semi[idx]) catch {};
+            idx += 1;
+        }
+        if (!has_unresolved) {
+            let open: usize = 0;
+            for (c of norm_buf.items) {
+                if (c == '(') open += 1 else if (c == ')' && open > 0) open -= 1;
+            }
+            while (open > 0) : (open -= 1) {
+                norm_buf.append(uctx.alloc, ')') catch break;
+            }
+            const j_norm = jsNewString(uctx.ctx, norm_buf.items);
+            defer JS_FreeValue(uctx.ctx, j_norm);
+            let m_args: [1]JSValue = [j_norm];
+            const m_res = JS_Call(uctx.ctx, math_fn, uctx.global_obj, 1, unsafe { @ptrCast(&m_args[0]) });
+            if (jsIsException(m_res)) {
+                ugClearEx(uctx.ctx);
+            } else {
+                defer JS_FreeValue(uctx.ctx, m_res);
+                if (m_res.tag == JS_TAG_INT || m_res.tag == JS_TAG_FLOAT64) {
+                    if (mv := ugJsToF64Opt(uctx.ctx, m_res)) return mv;
+                }
+            }
+        }
+    }
+
+    let parser = UgExprParser{
+        uctx: uctx,
+        s: s,
+        pos: 0,
+        ref_px_opt: ref_px_opt,
+        font_size_px: font_size_px,
+        lh_px_opt: lh_px_opt,
+    };
+    const res_opt = ugParseAddSub(&parser);
+    if (res_opt == null) return null;
+    ugSkipWs(&parser);
+    if (parser.pos < s.len) return null;
+    return res_opt.?;
+}
+
+// =========================================================================
+// 5. hasLayoutBox, syncAnimMapForUsedSize, Used Width & Height
+// =========================================================================
+
+fn ugHasLayoutBox(uctx: UgCtx, element: JSValue, raw_map: JSValue): bool {
+    if (!ugIsValidObj(element) || ugGetIntProp(uctx.ctx, element, "nodeType", 0) != 1) return false;
+    let own_disp = ugMapGetStr(uctx, raw_map, "display");
+    if (own_disp.len == 0) own_disp = ugGetDefaultDisplay(uctx, element);
+    const own_low = ugToLowerAlloc(uctx.alloc, ugTrim(own_disp));
+    if (std.mem.eql(u8, own_low, "none") || std.mem.eql(u8, own_low, "contents")) return false;
+
+    let p = ugGetParentElOrNode(uctx.ctx, element);
+    while (ugIsValidObj(p) && ugGetIntProp(uctx.ctx, p, "nodeType", 0) == 1) {
+        const p_map = ugCollectRawComputedMap(uctx, p, "");
+        let p_disp = ugMapGetStr(uctx, p_map, "display");
+        if (p_disp.len == 0) p_disp = ugGetDefaultDisplay(uctx, p);
+        JS_FreeValue(uctx.ctx, p_map);
+        const p_low = ugToLowerAlloc(uctx.alloc, ugTrim(p_disp));
+        if (std.mem.eql(u8, p_low, "none")) {
+            JS_FreeValue(uctx.ctx, p);
+            return false;
+        }
+        const nxt = ugGetParentElOrNode(uctx.ctx, p);
+        JS_FreeValue(uctx.ctx, p);
+        p = nxt;
+    }
+    JS_FreeValue(uctx.ctx, p);
+    return true;
+}
+
+@c fn qjs_ug_collect_custom_cb(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc < 2) return jsUndefined();
+    const v = unsafe { argv[0] };
+    const k = unsafe { argv[1] };
+    const target_map = unsafe { func_data[0] };
+
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, k, 0);
+    if (ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, ptr);
+    const ks = unsafe { ptr.?[0..len] };
+    if (ugStartsWith(ks, "--")) {
+        const set_fn = ugGetPropStr(ctx, target_map, "set");
+        defer JS_FreeValue(ctx, set_fn);
+        if (JS_IsFunction(ctx, set_fn)) {
+            let args: [2]JSValue = [k, v];
+            const r = JS_Call(ctx, set_fn, target_map, 2, unsafe { @ptrCast(&args[0]) });
+            if (jsIsException(r)) ugClearEx(ctx) else JS_FreeValue(ctx, r);
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ug_copy_all_cb(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc < 2) return jsUndefined();
+    const v = unsafe { argv[0] };
+    const k = unsafe { argv[1] };
+    const target_map = unsafe { func_data[0] };
+    const set_fn = ugGetPropStr(ctx, target_map, "set");
+    defer JS_FreeValue(ctx, set_fn);
+    if (JS_IsFunction(ctx, set_fn)) {
+        let args: [2]JSValue = [k, v];
+        const r = JS_Call(ctx, set_fn, target_map, 2, unsafe { @ptrCast(&args[0]) });
+        if (jsIsException(r)) ugClearEx(ctx) else JS_FreeValue(ctx, r);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_ug_diff_custom_cb(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc < 2) return jsUndefined();
+    const v = unsafe { argv[0] };
+    const k = unsafe { argv[1] };
+    const pre_map = unsafe { func_data[0] };
+    const state_obj = unsafe { func_data[1] };
+
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, k, 0);
+    if (ptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, ptr);
+    const ks = unsafe { ptr.?[0..len] };
+    if (ugStartsWith(ks, "--")) {
+        const get_fn = ugGetPropStr(ctx, pre_map, "get");
+        defer JS_FreeValue(ctx, get_fn);
+        if (JS_IsFunction(ctx, get_fn)) {
+            let args: [1]JSValue = [k];
+            const prev_v = JS_Call(ctx, get_fn, pre_map, 1, unsafe { @ptrCast(&args[0]) });
+            if (jsIsException(prev_v)) {
+                ugClearEx(ctx);
+            } else {
+                defer JS_FreeValue(ctx, prev_v);
+                if (!ugSameJsValue(v, prev_v)) {
+                    * = JS_SetPropertyStr(ctx, state_obj, "changed", jsBool(true));
+                }
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+fn ugSyncAnimMapForUsedSize(uctx: UgCtx, el: JSValue, r_map: JSValue) {
+    if (!ugIsValidObj(el) || !ugIsValidObj(r_map)) return;
+    const sync_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_syncCssTransitionsAndAnimations");
+    defer JS_FreeValue(uctx.ctx, sync_fn);
+    if (!JS_IsFunction(uctx.ctx, sync_fn)) return;
+
+    let has_anim = ugMapHas(uctx.ctx, r_map, "transition-property") ||
+        ugMapHas(uctx.ctx, r_map, "transition-duration") ||
+        ugMapHas(uctx.ctx, r_map, "transition") ||
+        ugMapHas(uctx.ctx, r_map, "animation-name") ||
+        ugMapHas(uctx.ctx, r_map, "animation");
+    if (!has_anim) {
+        const has_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_hasCssAnimState");
+        defer JS_FreeValue(uctx.ctx, has_fn);
+        if (JS_IsFunction(uctx.ctx, has_fn)) {
+            const j_empty = jsNewString(uctx.ctx, "");
+            defer JS_FreeValue(uctx.ctx, j_empty);
+            let h_args: [2]JSValue = [el, j_empty];
+            const h_res = JS_Call(uctx.ctx, has_fn, uctx.global_obj, 2, unsafe { @ptrCast(&h_args[0]) });
+            if (jsIsException(h_res)) {
+                ugClearEx(uctx.ctx);
+            } else {
+                defer JS_FreeValue(uctx.ctx, h_res);
+                has_anim = JS_ToBool(uctx.ctx, h_res) > 0;
+            }
+        }
+    }
+    if (!has_anim) return;
+
+    const map_ctor = ugGetPropStr(uctx.ctx, uctx.global_obj, "Map");
+    defer JS_FreeValue(uctx.ctx, map_ctor);
+    let pre_custom = jsNull();
+    if (JS_IsFunction(uctx.ctx, map_ctor)) {
+        let m_args: [1]JSValue = [jsUndefined()];
+        pre_custom = JS_CallConstructor(uctx.ctx, map_ctor, 0, unsafe { @ptrCast(&m_args[0]) });
+        if (jsIsException(pre_custom)) {
+            ugClearEx(uctx.ctx);
+            pre_custom = jsNull();
+        }
+    }
+    defer JS_FreeValue(uctx.ctx, pre_custom);
+
+    if (ugIsValidObj(pre_custom)) {
+        const fe_fn = ugGetPropStr(uctx.ctx, r_map, "forEach");
+        defer JS_FreeValue(uctx.ctx, fe_fn);
+        if (JS_IsFunction(uctx.ctx, fe_fn)) {
+            let fdata: [1]JSValue = [pre_custom];
+            const cb = JS_NewCFunctionData2(uctx.ctx, qjs_ug_collect_custom_cb, "collectCustom", 2, 0, 1, unsafe { @ptrCast(&fdata[0]) });
+            defer JS_FreeValue(uctx.ctx, cb);
+            let fe_args: [1]JSValue = [cb];
+            const r = JS_Call(uctx.ctx, fe_fn, r_map, 1, unsafe { @ptrCast(&fe_args[0]) });
+            if (jsIsException(r)) ugClearEx(uctx.ctx) else JS_FreeValue(uctx.ctx, r);
+        }
+    }
+
+    const sn = ugGetStyleNodesForElement(uctx, el);
+    defer JS_FreeValue(uctx.ctx, sn);
+    const j_empty = jsNewString(uctx.ctx, "");
+    defer JS_FreeValue(uctx.ctx, j_empty);
+    let s_args: [4]JSValue = [el, r_map, sn, j_empty];
+    const s_res = JS_Call(uctx.ctx, sync_fn, uctx.global_obj, 4, unsafe { @ptrCast(&s_args[0]) });
+    if (jsIsException(s_res)) {
+        ugClearEx(uctx.ctx);
+    } else {
+        JS_FreeValue(uctx.ctx, s_res);
+    }
+
+    const var_tpls = ugGetPropStr(uctx.ctx, r_map, "_varTemplates");
+    defer JS_FreeValue(uctx.ctx, var_tpls);
+    if (ugIsValidObj(var_tpls) && ugIsValidObj(pre_custom)) {
+        const state_obj = JS_NewObject(uctx.ctx);
+        defer JS_FreeValue(uctx.ctx, state_obj);
+        * = JS_SetPropertyStr(uctx.ctx, state_obj, "changed", jsBool(false));
+
+        const fe_fn = ugGetPropStr(uctx.ctx, r_map, "forEach");
+        defer JS_FreeValue(uctx.ctx, fe_fn);
+        if (JS_IsFunction(uctx.ctx, fe_fn)) {
+            let d_data: [2]JSValue = [pre_custom, state_obj];
+            const d_cb = JS_NewCFunctionData2(uctx.ctx, qjs_ug_diff_custom_cb, "diffCustom", 2, 0, 2, unsafe { @ptrCast(&d_data[0]) });
+            defer JS_FreeValue(uctx.ctx, d_cb);
+            let fe_args: [1]JSValue = [d_cb];
+            const r = JS_Call(uctx.ctx, fe_fn, r_map, 1, unsafe { @ptrCast(&fe_args[0]) });
+            if (jsIsException(r)) ugClearEx(uctx.ctx) else JS_FreeValue(uctx.ctx, r);
+        }
+
+        const ch_v = ugGetPropStr(uctx.ctx, state_obj, "changed");
+        defer JS_FreeValue(uctx.ctx, ch_v);
+        if (JS_ToBool(uctx.ctx, ch_v) > 0) {
+            const tpl_fe = ugGetPropStr(uctx.ctx, var_tpls, "forEach");
+            defer JS_FreeValue(uctx.ctx, tpl_fe);
+            if (JS_IsFunction(uctx.ctx, tpl_fe)) {
+                let c_data: [1]JSValue = [r_map];
+                const c_cb = JS_NewCFunctionData2(uctx.ctx, qjs_ug_copy_all_cb, "copyTpl", 2, 0, 1, unsafe { @ptrCast(&c_data[0]) });
+                defer JS_FreeValue(uctx.ctx, c_cb);
+                let t_args: [1]JSValue = [c_cb];
+                const r = JS_Call(uctx.ctx, tpl_fe, var_tpls, 1, unsafe { @ptrCast(&t_args[0]) });
+                if (jsIsException(r)) ugClearEx(uctx.ctx) else JS_FreeValue(uctx.ctx, r);
+            }
+            ugResolveVarsInMap(uctx, r_map);
+        }
+    }
+}
+
+fn ugSetHas(ctx: *JSContext, set_obj: JSValue, item: JSValue): bool {
+    if (!ugIsValidObj(set_obj)) return false;
+    const has_fn = ugGetPropStr(ctx, set_obj, "has");
+    defer JS_FreeValue(ctx, has_fn);
+    if (!JS_IsFunction(ctx, has_fn)) return false;
+    let args: [1]JSValue = [item];
+    const res = JS_Call(ctx, has_fn, set_obj, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) { ugClearEx(ctx); return false; }
+    defer JS_FreeValue(ctx, res);
+    return JS_ToBool(ctx, res) > 0;
+}
+
+fn ugSetAdd(ctx: *JSContext, set_obj: JSValue, item: JSValue) {
+    if (!ugIsValidObj(set_obj)) return;
+    const add_fn = ugGetPropStr(ctx, set_obj, "add");
+    defer JS_FreeValue(ctx, add_fn);
+    if (!JS_IsFunction(ctx, add_fn)) return;
+    let args: [1]JSValue = [item];
+    const res = JS_Call(ctx, add_fn, set_obj, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) ugClearEx(ctx) else JS_FreeValue(ctx, res);
+}
+
+fn ugSetDelete(ctx: *JSContext, set_obj: JSValue, item: JSValue) {
+    if (!ugIsValidObj(set_obj)) return;
+    const del_fn = ugGetPropStr(ctx, set_obj, "delete");
+    defer JS_FreeValue(ctx, del_fn);
+    if (!JS_IsFunction(ctx, del_fn)) return;
+    let args: [1]JSValue = [item];
+    const res = JS_Call(ctx, del_fn, set_obj, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) ugClearEx(ctx) else JS_FreeValue(ctx, res);
+}
+
+fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visited_in: JSValue): f64 {
+    const vp_w = ugGetViewportMetrics(uctx, element).vw;
+    if (!ugIsValidObj(element) || ugGetIntProp(uctx.ctx, element, "nodeType", 0) != 1 || depth > 24) return vp_w;
+
+    const prev_active = ugSetActiveComputedEl(uctx, element);
+    defer ugRestoreActiveComputedEl(uctx, prev_active);
+
+    let visited = jsNull();
+    if (ugIsValidObj(visited_in)) {
+        visited = JS_DupValue(uctx.ctx, visited_in);
+    } else {
+        const set_ctor = ugGetPropStr(uctx.ctx, uctx.global_obj, "Set");
+        defer JS_FreeValue(uctx.ctx, set_ctor);
+        if (JS_IsFunction(uctx.ctx, set_ctor)) {
+            let s_args: [1]JSValue = [jsUndefined()];
+            visited = JS_CallConstructor(uctx.ctx, set_ctor, 0, unsafe { @ptrCast(&s_args[0]) });
+            if (jsIsException(visited)) {
+                ugClearEx(uctx.ctx);
+                visited = jsNull();
+            }
+        }
+    }
+    defer JS_FreeValue(uctx.ctx, visited);
+
+    if (ugSetHas(uctx.ctx, visited, element)) return 0.0;
+    ugSetAdd(uctx.ctx, visited, element);
+    defer ugSetDelete(uctx.ctx, visited, element);
+
+    const raw_map = ugCollectRawComputedMap(uctx, element, "");
+    defer JS_FreeValue(uctx.ctx, raw_map);
+    ugSyncAnimMapForUsedSize(uctx, element, raw_map);
+
+    let disp = ugMapGetStr(uctx, raw_map, "display");
+    if (disp.len == 0) disp = ugGetDefaultDisplay(uctx, element);
+    const disp_low = ugToLowerAlloc(uctx.alloc, ugTrim(disp));
+    if (std.mem.eql(u8, disp_low, "contents")) {
+        const p_el = ugGetParentElOrNode(uctx.ctx, element);
+        defer JS_FreeValue(uctx.ctx, p_el);
+        return ugComputeElementUsedWidthPx(uctx, p_el, depth + 1, visited);
+    }
+
+    let fs_raw = ugMapGetStr(uctx, raw_map, "font-size");
+    if (fs_raw.len == 0) fs_raw = "16px";
+    let font_size: f64 = 16.0;
+    if (fs_v := ugEvalCssLengthExpr(uctx, fs_raw, 16.0, 16.0, null)) {
+        if (fs_v != 0.0 && !std.math.isNan(fs_v)) font_size = fs_v;
+    }
+
+    let lh_px = font_size * 1.2;
+    const lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "line-height")));
+    if (lh_raw.len > 0 && !std.mem.eql(u8, lh_raw, "normal")) {
+        let parsed_num = false;
+        if (nu := ugParseNumberPrefix(lh_raw, 0)) {
+            if (nu.end_pos == lh_raw.len && nu.unit.len == 0) {
+                lh_px = nu.num * font_size;
+                parsed_num = true;
+            }
+        }
+        if (!parsed_num) {
+            if (lp := ugEvalCssLengthExpr(uctx, lh_raw, font_size, font_size, null)) {
+                if (lp > 0.0) lh_px = lp;
+            }
+        }
+    }
+
+    const parent_el = ugGetParentElOrNode(uctx.ctx, element);
+    defer JS_FreeValue(uctx.ctx, parent_el);
+    const cb_w = if (ugIsValidObj(parent_el) && ugGetIntProp(uctx.ctx, parent_el, "nodeType", 0) == 1)
+        ugComputeElementUsedWidthPx(uctx, parent_el, depth + 1, visited)
+    else
+        vp_w;
+
+    let w_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "width")));
+    if (w_raw.len == 0 ||
+        std.mem.eql(u8, w_raw, "initial") ||
+        std.mem.eql(u8, w_raw, "unset") ||
+        std.mem.eql(u8, w_raw, "revert") ||
+        std.mem.eql(u8, w_raw, "revert-layer")) {
+        w_raw = "auto";
+    }
+
+    let pos_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "position")));
+    if (pos_raw.len == 0) pos_raw = "static";
+    const el_tag = ugGetElTagLower(uctx, element);
+    const is_abs_auto = (std.mem.eql(u8, pos_raw, "absolute") || std.mem.eql(u8, pos_raw, "fixed")) &&
+        (!ugMapHas(uctx.ctx, raw_map, "left") || !ugMapHas(uctx.ctx, raw_map, "right"));
+
+    let w: f64 = cb_w;
+    if (std.mem.eql(u8, el_tag, "img") && (std.mem.eql(u8, w_raw, "auto") || w_raw.len == 0)) {
+        w = ugGetF64Prop(uctx.ctx, element, "naturalWidth") ?? 0.0;
+        if (std.math.isNan(w)) w = 0.0;
+    } else if (std.mem.eql(u8, w_raw, "auto") && !is_abs_auto) {
+        let ml_raw = ugMapGetStr(uctx, raw_map, "margin-left");
+        if (ml_raw.len == 0) ml_raw = "0px";
+        let mr_raw = ugMapGetStr(uctx, raw_map, "margin-right");
+        if (mr_raw.len == 0) mr_raw = "0px";
+        const ml = ugEvalCssLengthExpr(uctx, ml_raw, cb_w, font_size, null) ?? 0.0;
+        const mr = ugEvalCssLengthExpr(uctx, mr_raw, cb_w, font_size, null) ?? 0.0;
+        w = @max(0.0, cb_w - ml - mr);
+    } else if (std.mem.eql(u8, w_raw, "auto") || std.mem.eql(u8, w_raw, "min-content") || std.mem.eql(u8, w_raw, "max-content")) {
+        let max_child_w: f64 = 0.0;
+        let ch = ugGetPropStr(uctx.ctx, element, "firstChild");
+        while (ugIsValidObj(ch)) {
+            if (ugGetIntProp(uctx.ctx, ch, "nodeType", 0) == 1) {
+                const cw = ugComputeElementUsedWidthPx(uctx, ch, depth + 1, visited);
+                if (cw > max_child_w) max_child_w = cw;
+            }
+            const nxt = ugGetPropStr(uctx.ctx, ch, "nextSibling");
+            JS_FreeValue(uctx.ctx, ch);
+            ch = nxt;
+        }
+        JS_FreeValue(uctx.ctx, ch);
+        w = max_child_w;
+    } else {
+        w = ugEvalCssLengthExpr(uctx, w_raw, cb_w, font_size, lh_px) ?? cb_w;
+    }
+
+    const max_w_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "max-width")));
+    if (max_w_raw.len > 0 && !std.mem.eql(u8, max_w_raw, "none")) {
+        if (max_w := ugEvalCssLengthExpr(uctx, max_w_raw, cb_w, font_size, null)) {
+            if (w > max_w) w = max_w;
+        }
+    }
+    const min_w_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "min-width")));
+    if (min_w_raw.len > 0 && !std.mem.eql(u8, min_w_raw, "auto")) {
+        if (min_w := ugEvalCssLengthExpr(uctx, min_w_raw, cb_w, font_size, null)) {
+            if (w < min_w) w = min_w;
+        }
+    }
+    return w;
+}
+
+fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_parent_walk: bool): f64 {
+    const vh = ugGetViewportMetrics(uctx, element).vh;
+    if (!ugIsValidObj(element) || ugGetIntProp(uctx.ctx, element, "nodeType", 0) != 1 || depth > 24) return vh;
+
+    const prev_active = ugSetActiveComputedEl(uctx, element);
+    defer ugRestoreActiveComputedEl(uctx, prev_active);
+
+    const raw_map = ugCollectRawComputedMap(uctx, element, "");
+    defer JS_FreeValue(uctx.ctx, raw_map);
+    ugSyncAnimMapForUsedSize(uctx, element, raw_map);
+
+    let fs_raw = ugMapGetStr(uctx, raw_map, "font-size");
+    if (fs_raw.len == 0) fs_raw = "16px";
+    let font_size: f64 = 16.0;
+    if (fs_v := ugEvalCssLengthExpr(uctx, fs_raw, 16.0, 16.0, null)) {
+        if (fs_v != 0.0 && !std.math.isNan(fs_v)) font_size = fs_v;
+    }
+
+    const bs = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "block-size")));
+    let h_raw = if (bs.len > 0) bs else ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "height")));
+    if (h_raw.len == 0 ||
+        std.mem.eql(u8, h_raw, "initial") ||
+        std.mem.eql(u8, h_raw, "unset") ||
+        std.mem.eql(u8, h_raw, "revert") ||
+        std.mem.eql(u8, h_raw, "revert-layer")) {
+        h_raw = "auto";
+    }
+
+    if (h_raw.len > 0 &&
+        !std.mem.eql(u8, h_raw, "auto") &&
+        !std.mem.eql(u8, h_raw, "min-content") &&
+        !std.mem.eql(u8, h_raw, "max-content")) {
+        let cb_h: f64 = 0.0;
+        if (std.mem.indexOfScalar(u8, h_raw, '%') != null) {
+            const parent_el = ugGetParentElOrNode(uctx.ctx, element);
+            defer JS_FreeValue(uctx.ctx, parent_el);
+            cb_h = if (ugIsValidObj(parent_el) && ugGetIntProp(uctx.ctx, parent_el, "nodeType", 0) == 1)
+                ugComputeElementUsedHeightPx(uctx, parent_el, depth + 1, true)
+            else
+                vh;
+        }
+        if (h := ugEvalCssLengthExpr(uctx, h_raw, cb_h, font_size, null)) {
+            return @max(0.0, h);
+        }
+    }
+
+    const tag = ugGetElTagLower(uctx, element);
+    if (from_parent_walk) {
+        return if (std.mem.eql(u8, tag, "html") || std.mem.eql(u8, tag, "body")) vh else 0.0;
+    }
+    if (std.mem.eql(u8, tag, "img")) {
+        const nh = ugGetF64Prop(uctx.ctx, element, "naturalHeight") ?? 0.0;
+        return if (std.math.isNan(nh)) 0.0 else nh;
+    }
+
+    const ch_arr = ugGetPropStr(uctx.ctx, element, "children");
+    defer JS_FreeValue(uctx.ctx, ch_arr);
+    let sum: f64 = 0.0;
+    if (ugIsValidObj(ch_arr)) {
+        const len = ugGetIntProp(uctx.ctx, ch_arr, "length", 0);
+        let i: i32 = 0;
+        while (i < len) : (i += 1) {
+            const child = JS_GetPropertyUint32(uctx.ctx, ch_arr, @as(u32, @intCast(i)));
+            defer JS_FreeValue(uctx.ctx, child);
+            sum += ugComputeElementUsedHeightPx(uctx, child, depth + 1, false);
+        }
+    }
+    return sum;
+}
+
+fn ugFindStickyScrollportSize(uctx: UgCtx, element: JSValue, axis: []const u8): f64 {
+    const is_x = std.mem.eql(u8, axis, "x");
+    const prop: []const u8 = if (is_x) "overflow-x" else "overflow-y";
+    let p = ugGetParentElOrNode(uctx.ctx, element);
+    while (ugIsValidObj(p) && ugGetIntProp(uctx.ctx, p, "nodeType", 0) == 1) {
+        const p_map = ugCollectRawComputedMap(uctx, p, "");
+        let ov = ugMapGetStr(uctx, p_map, prop);
+        JS_FreeValue(uctx.ctx, p_map);
+        if (ov.len == 0) ov = "visible";
+        const ov_low = ugToLowerAlloc(uctx.alloc, ugTrim(ov));
+        if (std.mem.eql(u8, ov_low, "hidden") || std.mem.eql(u8, ov_low, "scroll") || std.mem.eql(u8, ov_low, "auto")) {
+            const res = if (is_x)
+                ugComputeElementUsedWidthPx(uctx, p, 0, jsNull())
+            else
+                ugComputeElementUsedHeightPx(uctx, p, 0, false);
+            JS_FreeValue(uctx.ctx, p);
+            return res;
+        }
+        const nxt = ugGetParentElOrNode(uctx.ctx, p);
+        JS_FreeValue(uctx.ctx, p);
+        p = nxt;
+    }
+    JS_FreeValue(uctx.ctx, p);
+    return if (is_x) 800.0 else 600.0;
+}
+
+// =========================================================================
+// 6. evalCssAngleDeg & resolveTextShadowValue
+// =========================================================================
+
+fn ugIsAngleMathUnit(u: []const u8): bool {
+    return ugEqlIgnoreCase(u, "px") || ugEqlIgnoreCase(u, "em") || ugEqlIgnoreCase(u, "rem") ||
+        ugEqlIgnoreCase(u, "ex") || ugEqlIgnoreCase(u, "ch") || ugEqlIgnoreCase(u, "pt") ||
+        ugEqlIgnoreCase(u, "pc") || ugEqlIgnoreCase(u, "in") || ugEqlIgnoreCase(u, "cm") ||
+        ugEqlIgnoreCase(u, "mm") || ugEqlIgnoreCase(u, "q") || ugEqlIgnoreCase(u, "vw") ||
+        ugEqlIgnoreCase(u, "vh") || ugEqlIgnoreCase(u, "vi") || ugEqlIgnoreCase(u, "vb") ||
+        ugEqlIgnoreCase(u, "vmin") || ugEqlIgnoreCase(u, "vmax") || ugEqlIgnoreCase(u, "svw") ||
+        ugEqlIgnoreCase(u, "svh") || ugEqlIgnoreCase(u, "svi") || ugEqlIgnoreCase(u, "svb") ||
+        ugEqlIgnoreCase(u, "svmin") || ugEqlIgnoreCase(u, "svmax") || ugEqlIgnoreCase(u, "lvw") ||
+        ugEqlIgnoreCase(u, "lvh") || ugEqlIgnoreCase(u, "lvi") || ugEqlIgnoreCase(u, "lvb") ||
+        ugEqlIgnoreCase(u, "lvmin") || ugEqlIgnoreCase(u, "lvmax") || ugEqlIgnoreCase(u, "dvw") ||
+        ugEqlIgnoreCase(u, "dvh") || ugEqlIgnoreCase(u, "dvi") || ugEqlIgnoreCase(u, "dvb") ||
+        ugEqlIgnoreCase(u, "dvmin") || ugEqlIgnoreCase(u, "dvmax") || ugEqlIgnoreCase(u, "ms") ||
+        ugEqlIgnoreCase(u, "s");
+}
+
+fn ugEvalCssAngleDeg(uctx: UgCtx, expr_raw: []const u8): f64? {
+    const s = ugToLowerAlloc(uctx.alloc, ugTrim(expr_raw));
+    if (s.len == 0) return null;
+
+    if (nu := ugParseNumberPrefix(s, 0)) {
+        if (nu.end_pos == s.len) {
+            if (std.mem.eql(u8, nu.unit, "deg")) return nu.num;
+            if (std.mem.eql(u8, nu.unit, "grad")) return nu.num * 0.9;
+            if (std.mem.eql(u8, nu.unit, "rad")) return nu.num * (180.0 / std.math.pi);
+            if (std.mem.eql(u8, nu.unit, "turn")) return nu.num * 360.0;
+        }
+    }
+
+    const math_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_eval_css_math");
+    defer JS_FreeValue(uctx.ctx, math_fn);
+    if (JS_IsFunction(uctx.ctx, math_fn)) {
+        let trimmed_semi = s;
+        while (trimmed_semi.len > 0 && trimmed_semi[trimmed_semi.len - 1] == ';') {
+            trimmed_semi = trimmed_semi[0 .. trimmed_semi.len - 1];
+        }
+        const active_el = ugGetActiveComputedEl(uctx);
+        defer JS_FreeValue(uctx.ctx, active_el);
+        const vp = ugGetViewportMetrics(uctx, active_el);
+
+        let norm_ang: std.ArrayListUnmanaged(u8) = .empty;
+        let idx: usize = 0;
+        while (idx < trimmed_semi.len) {
+            const left_ok = idx == 0 || (!ugIsAlpha(trimmed_semi[idx - 1]) && !ugIsDigit(trimmed_semi[idx - 1]));
+            if (left_ok) {
+                if (nu := ugParseNumberPrefix(trimmed_semi, idx)) {
+                    if (nu.unit.len > 0 && ugIsAngleMathUnit(nu.unit)) {
+                        const ul = nu.unit;
+                        let val_rep: f64 = nu.num;
+                        if (std.mem.eql(u8, ul, "px") || std.mem.eql(u8, ul, "s")) val_rep = nu.num
+                        else if (std.mem.eql(u8, ul, "ms")) val_rep = nu.num / 1000.0
+                        else if (std.mem.eql(u8, ul, "em") || std.mem.eql(u8, ul, "rem") || std.mem.eql(u8, ul, "pc")) val_rep = nu.num * 16.0
+                        else if (std.mem.eql(u8, ul, "ex") || std.mem.eql(u8, ul, "ch")) val_rep = nu.num * 8.0
+                        else if (std.mem.eql(u8, ul, "pt")) val_rep = nu.num * (96.0 / 72.0)
+                        else if (std.mem.eql(u8, ul, "in")) val_rep = nu.num * 96.0
+                        else if (std.mem.eql(u8, ul, "cm")) val_rep = nu.num * (96.0 / 2.54)
+                        else if (std.mem.eql(u8, ul, "mm")) val_rep = nu.num * (96.0 / 25.4)
+                        else if (std.mem.eql(u8, ul, "q")) val_rep = nu.num * (96.0 / 101.6)
+                        else if (std.mem.eql(u8, ul, "vw") || std.mem.eql(u8, ul, "svw") || std.mem.eql(u8, ul, "lvw") || std.mem.eql(u8, ul, "dvw")) val_rep = (nu.num / 100.0) * vp.vw
+                        else if (std.mem.eql(u8, ul, "vh") || std.mem.eql(u8, ul, "svh") || std.mem.eql(u8, ul, "lvh") || std.mem.eql(u8, ul, "dvh")) val_rep = (nu.num / 100.0) * vp.vh
+                        else if (std.mem.eql(u8, ul, "vi") || std.mem.eql(u8, ul, "svi") || std.mem.eql(u8, ul, "lvi") || std.mem.eql(u8, ul, "dvi")) val_rep = (nu.num / 100.0) * vp.vi
+                        else if (std.mem.eql(u8, ul, "vb") || std.mem.eql(u8, ul, "svb") || std.mem.eql(u8, ul, "lvb") || std.mem.eql(u8, ul, "dvb")) val_rep = (nu.num / 100.0) * vp.vb
+                        else if (std.mem.eql(u8, ul, "vmax") || std.mem.eql(u8, ul, "svmax") || std.mem.eql(u8, ul, "lvmax") || std.mem.eql(u8, ul, "dvmax")) val_rep = (nu.num / 100.0) * @max(vp.vw, vp.vh)
+                        else if (std.mem.eql(u8, ul, "vmin") || std.mem.eql(u8, ul, "svmin") || std.mem.eql(u8, ul, "lvmin") || std.mem.eql(u8, ul, "dvmin")) val_rep = (nu.num / 100.0) * @min(vp.vw, vp.vh);
+
+                        const vs = std.fmt.allocPrint(uctx.alloc, "{d}", .{val_rep}) catch "";
+                        norm_ang.appendSlice(uctx.alloc, vs) catch {};
+                        idx = nu.end_pos;
+                        continue;
+                    }
+                }
+            }
+            norm_ang.append(uctx.alloc, trimmed_semi[idx]) catch {};
+            idx += 1;
+        }
+        let open: usize = 0;
+        for (c of norm_ang.items) {
+            if (c == '(') open += 1 else if (c == ')' && open > 0) open -= 1;
+        }
+        while (open > 0) : (open -= 1) {
+            norm_ang.append(uctx.alloc, ')') catch break;
+        }
+        const j_norm = jsNewString(uctx.ctx, norm_ang.items);
+        defer JS_FreeValue(uctx.ctx, j_norm);
+        let m_args: [1]JSValue = [j_norm];
+        const m_res = JS_Call(uctx.ctx, math_fn, uctx.global_obj, 1, unsafe { @ptrCast(&m_args[0]) });
+        if (jsIsException(m_res)) {
+            ugClearEx(uctx.ctx);
+        } else {
+            defer JS_FreeValue(uctx.ctx, m_res);
+            if (m_res.tag == JS_TAG_INT || m_res.tag == JS_TAG_FLOAT64) {
+                if (rad := ugJsToF64Opt(uctx.ctx, m_res)) {
+                    return rad * (180.0 / std.math.pi);
+                }
+            }
+        }
+    }
+
+    const fns: [5][]const u8 = ["hypot(", "abs(", "min(", "max(", "calc("];
+    for (prefix of fns) {
+        if (ugStartsWith(s, prefix) && s[s.len - 1] == ')') {
+            const fn_name = prefix[0 .. prefix.len - 1];
+            const inner = s[prefix.len .. s.len - 1];
+            let args: std.ArrayListUnmanaged(f64) = .empty;
+            let it = std.mem.splitScalar(u8, inner, ',');
+            while (part := it.next()) {
+                const av_opt = ugEvalCssAngleDeg(uctx, part);
+                if (av_opt == null) return null;
+                const av = av_opt.?;
+                if (std.math.isNan(av)) return null;
+                args.append(uctx.alloc, av) catch return null;
+            }
+            const a = args.items;
+            if (a.len == 0) return null;
+            if (std.mem.eql(u8, fn_name, "hypot")) {
+                let sum: f64 = 0.0;
+                for (v of a) sum += v * v;
+                return std.math.sqrt(sum);
+            }
+            if (std.mem.eql(u8, fn_name, "abs")) return @abs(a[0]);
+            if (std.mem.eql(u8, fn_name, "min")) {
+                let m = a[0];
+                for (v of a[1..]) { if (v < m) m = v; }
+                return m;
+            }
+            if (std.mem.eql(u8, fn_name, "max")) {
+                let m = a[0];
+                for (v of a[1..]) { if (v > m) m = v; }
+                return m;
+            }
+            if (std.mem.eql(u8, fn_name, "calc")) return a[0];
+        }
+    }
+    return null;
+}
+
+fn ugNormalizeSingleColor(uctx: UgCtx, col_tok: []const u8): []const u8 {
+    const fn_val = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_normalizeSingleColor");
+    defer JS_FreeValue(uctx.ctx, fn_val);
+    if (!JS_IsFunction(uctx.ctx, fn_val)) return col_tok;
+    const j_col = jsNewString(uctx.ctx, col_tok);
+    defer JS_FreeValue(uctx.ctx, j_col);
+    let args: [1]JSValue = [j_col];
+    const res = JS_Call(uctx.ctx, fn_val, uctx.global_obj, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        ugClearEx(uctx.ctx);
+        return col_tok;
+    }
+    defer JS_FreeValue(uctx.ctx, res);
+    if (ugIsNullOrUndef(res)) return col_tok;
+    let s_len: usize = 0;
+    const s_ptr = JS_ToCStringLen2(uctx.ctx, &s_len, res, 0);
+    if (s_ptr == null) return col_tok;
+    defer JS_FreeCString(uctx.ctx, s_ptr);
+    const s_slice = unsafe { s_ptr.?[0..s_len] };
+    return uctx.alloc.dupe(u8, s_slice) catch col_tok;
+}
+
+fn ugResolveTextShadowValue(uctx: UgCtx, raw: []const u8, font_size: f64, el_color: []const u8): []const u8 {
+    const tsh_raw = ugTrim(raw);
+    if (tsh_raw.len == 0 ||
+        ugEqlIgnoreCase(tsh_raw, "none") ||
+        ugEqlIgnoreCase(tsh_raw, "initial") ||
+        ugEqlIgnoreCase(tsh_raw, "revert") ||
+        ugEqlIgnoreCase(tsh_raw, "revert-layer")) {
+        return "none";
+    }
+
+    let layers: std.ArrayListUnmanaged([]const u8) = .empty;
+    let l_start: usize = 0;
+    let l_d: usize = 0;
+    let i: usize = 0;
+    while (i < tsh_raw.len) : (i += 1) {
+        const ch = tsh_raw[i];
+        if (ch == '(') l_d += 1 else if (ch == ')' && l_d > 0) l_d -= 1;
+        if (l_d == 0 && ch == ',') {
+            layers.append(uctx.alloc, ugTrim(tsh_raw[l_start..i])) catch {};
+            l_start = i + 1;
+        }
+    }
+    const tail = ugTrim(tsh_raw[l_start..]);
+    if (tail.len > 0) layers.append(uctx.alloc, tail) catch {};
+
+    let out_layers: std.ArrayListUnmanaged([]const u8) = .empty;
+    for (layer of layers.items) {
+        let toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        let t_cur: std.ArrayListUnmanaged(u8) = .empty;
+        let td: usize = 0;
+        for (ch of layer) {
+            if (ch == '(') td += 1 else if (ch == ')' && td > 0) td -= 1;
+            if (td == 0 && ugIsWs(ch)) {
+                if (t_cur.items.len > 0) {
+                    toks.append(uctx.alloc, t_cur.items) catch {};
+                    t_cur = .empty;
+                }
+            } else {
+                t_cur.append(uctx.alloc, ch) catch {};
+            }
+        }
+        if (t_cur.items.len > 0) toks.append(uctx.alloc, t_cur.items) catch {};
+
+        let col = el_color;
+        let lens: std.ArrayListUnmanaged([]const u8) = .empty;
+        for (t of toks.items) {
+            const first_num = t.len > 0 && (ugIsDigit(t[0]) || t[0] == '.' ||
+                ((t[0] == '+' || t[0] == '-') && t.len > 1 && (ugIsDigit(t[1]) || t[1] == '.')));
+            if (first_num || ugStartsWithIgnoreCase(t, "calc(")) {
+                if (px := ugEvalCssLengthExpr(uctx, t, 0.0, font_size, null)) {
+                    lens.append(uctx.alloc, ugFormatCssPx(uctx.alloc, px)) catch {};
+                } else {
+                    lens.append(uctx.alloc, t) catch {};
+                }
+            } else {
+                col = if (ugEqlIgnoreCase(t, "currentcolor")) el_color else ugNormalizeSingleColor(uctx, t);
+            }
+        }
+        if (lens.items.len == 2) {
+            lens.append(uctx.alloc, "0px") catch {};
+        }
+        if (lens.items.len >= 3) {
+            const l2 = lens.items[2];
+            if (l2.len >= 4 && l2[0] == '-' && std.mem.endsWith(u8, l2, "px")) {
+                let all_num = true;
+                for (c of l2[1 .. l2.len - 2]) {
+                    if (!ugIsDigit(c) && c != '.') { all_num = false; break; }
+                }
+                if (all_num) lens.items[2] = "0px";
+            }
+        }
+        let line: std.ArrayListUnmanaged(u8) = .empty;
+        line.appendSlice(uctx.alloc, col) catch {};
+        for (l_item of lens.items) {
+            line.append(uctx.alloc, ' ') catch {};
+            line.appendSlice(uctx.alloc, l_item) catch {};
+        }
+        out_layers.append(uctx.alloc, line.items) catch {};
+    }
+    return std.mem.join(uctx.alloc, ", ", out_layers.items) catch tsh_raw;
+}
+
+// =========================================================================
+// 7. makeEvalLinLenPctTok & Pure Arithmetic Evaluator
+// =========================================================================
+
+const UgArithParser = struct {
+    s: []const u8,
+    pos: usize,
+};
+
+fn ugArithSkipWs(p: *UgArithParser) {
+    while (p.pos < p.s.len && ugIsWs(p.s[p.pos])) : (p.pos += 1) {}
+}
+
+fn ugArithAddSub(p: *UgArithParser): f64? {
+    let left_opt = ugArithMulDiv(p);
+    if (left_opt == null) return null;
+    let left = left_opt.?;
+    while (true) {
+        ugArithSkipWs(p);
+        if (p.pos < p.s.len && (p.s[p.pos] == '+' || p.s[p.pos] == '-')) {
+            const op = p.s[p.pos];
+            p.pos += 1;
+            const right_opt = ugArithMulDiv(p);
+            if (right_opt == null) return null;
+            const right = right_opt.?;
+            left = if (op == '+') (left + right) else (left - right);
+        } else {
+            break;
+        }
+    }
+    return left;
+}
+
+fn ugArithMulDiv(p: *UgArithParser): f64? {
+    let left_opt = ugArithPrimary(p);
+    if (left_opt == null) return null;
+    let left = left_opt.?;
+    while (true) {
+        ugArithSkipWs(p);
+        if (p.pos < p.s.len && (p.s[p.pos] == '*' || p.s[p.pos] == '/')) {
+            const op = p.s[p.pos];
+            p.pos += 1;
+            const right_opt = ugArithPrimary(p);
+            if (right_opt == null) return null;
+            const right = right_opt.?;
+            left = if (op == '*') (left * right) else (if (right != 0.0) (left / right) else std.math.nan(f64));
+        } else {
+            break;
+        }
+    }
+    return left;
+}
+
+fn ugArithPrimary(p: *UgArithParser): f64? {
+    ugArithSkipWs(p);
+    if (p.pos >= p.s.len) return null;
+    if (p.s[p.pos] == '+' || p.s[p.pos] == '-') {
+        const sign: f64 = if (p.s[p.pos] == '-') -1.0 else 1.0;
+        p.pos += 1;
+        const v_opt = ugArithPrimary(p);
+        if (v_opt == null) return null;
+        return sign * v_opt.?;
+    }
+    if (p.s[p.pos] == '(') {
+        p.pos += 1;
+        const v_opt = ugArithAddSub(p);
+        if (v_opt == null) return null;
+        ugArithSkipWs(p);
+        if (p.pos >= p.s.len || p.s[p.pos] != ')') return null;
+        p.pos += 1;
+        return v_opt.?;
+    }
+    if (nu := ugParseNumberPrefix(p.s, p.pos)) {
+        if (nu.unit.len == 0) {
+            p.pos = nu.end_pos;
+            return nu.num;
+        }
+    }
+    return null;
+}
+
+fn ugEvalArithExpr(s: []const u8): f64? {
+    let p = UgArithParser{ s: s, pos: 0 };
+    const v_opt = ugArithAddSub(&p);
+    if (v_opt == null) return null;
+    const val = v_opt.?;
+    ugArithSkipWs(&p);
+    if (p.pos < s.len) return null;
+    if (std.math.isNan(val) || std.math.isInf(val)) return null;
+    return val;
+}
+
+fn ugReplaceUnitScaled(alloc: std.mem.Allocator, s: []const u8, unit: []const u8, scale: f64): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        const left_ok = i == 0 || (!ugIsAlpha(s[i - 1]) && !ugIsDigit(s[i - 1]));
+        if (left_ok) {
+            if (nu := ugParseNumberPrefix(s, i)) {
+                if (ugEqlIgnoreCase(nu.unit, unit)) {
+                    const val = nu.num * scale;
+                    const vs = std.fmt.allocPrint(alloc, "{d}", .{val}) catch "";
+                    out.appendSlice(alloc, vs) catch {};
+                    i = nu.end_pos;
+                    continue;
+                }
+            }
+        }
+        out.append(alloc, s[i]) catch {};
+        i += 1;
+    }
+    return out.items;
+}
+
+fn ugEvalLinLenPctTok(uctx: UgCtx, tok: []const u8, font_size: f64, ch_unit_text: f64, ex_unit_text: f64): []const u8 {
+    const tl = ugToLowerAlloc(uctx.alloc, tok);
+    if (nu := ugParseNumberPrefix(tl, 0)) {
+        if (nu.end_pos == tl.len && nu.unit.len == 0 && nu.num == 0.0) return "0px";
+        if (nu.end_pos == tl.len && std.mem.eql(u8, nu.unit, "%")) return tl;
+    }
+    if (std.mem.indexOfScalar(u8, tl, '%') == null) {
+        let rep = ugReplaceUnitScaled(uctx.alloc, tl, "ch", ch_unit_text);
+        // Append "px" by multiplying and re-formatting with "px"
+        let rep1: std.ArrayListUnmanaged(u8) = .empty;
+        let i: usize = 0;
+        while (i < tl.len) {
+            const left_ok = i == 0 || (!ugIsAlpha(tl[i - 1]) && !ugIsDigit(tl[i - 1]));
+            if (left_ok) {
+                if (nu := ugParseNumberPrefix(tl, i)) {
+                    if (ugEqlIgnoreCase(nu.unit, "ch")) {
+                        const vs = std.fmt.allocPrint(uctx.alloc, "{d}px", .{nu.num * ch_unit_text}) catch "";
+                        rep1.appendSlice(uctx.alloc, vs) catch {};
+                        i = nu.end_pos;
+                        continue;
+                    }
+                    if (ugEqlIgnoreCase(nu.unit, "ex")) {
+                        const vs = std.fmt.allocPrint(uctx.alloc, "{d}px", .{nu.num * ex_unit_text}) catch "";
+                        rep1.appendSlice(uctx.alloc, vs) catch {};
+                        i = nu.end_pos;
+                        continue;
+                    }
+                }
+            }
+            rep1.append(uctx.alloc, tl[i]) catch {};
+            i += 1;
+        }
+        * = rep;
+        if (px := ugEvalCssLengthExpr(uctx, rep1.items, 0.0, font_size, null)) {
+            return ugFormatCssPx(uctx.alloc, px);
+        }
+    } else if (ugStartsWithIgnoreCase(tl, "calc(") && tl[tl.len - 1] == ')') {
+        const inner = ugTrim(tl[5 .. tl.len - 1]);
+        const eval_lin = struct {
+            static fn eval(alloc: std.mem.Allocator, expr_in: []const u8, pct_v: f64, px_v: f64, fs: f64, ch_u: f64, ex_u: f64): f64? {
+                let s = ugReplaceUnitScaled(alloc, expr_in, "%", pct_v);
+                s = ugReplaceUnitScaled(alloc, s, "em", fs * px_v);
+                s = ugReplaceUnitScaled(alloc, s, "ch", ch_u * px_v);
+                s = ugReplaceUnitScaled(alloc, s, "ex", ex_u * px_v);
+                s = ugReplaceUnitScaled(alloc, s, "px", px_v);
+                return ugEvalArithExpr(s);
+            }
+        }.eval;
+
+        const px_c_opt = eval_lin(uctx.alloc, inner, 0.0, 1.0, font_size, ch_unit_text, ex_unit_text);
+        const pct_c_opt = eval_lin(uctx.alloc, inner, 1.0, 0.0, font_size, ch_unit_text, ex_unit_text);
+        if (px_c := px_c_opt) {
+            if (pct_c := pct_c_opt) {
+                const p_r = @round(pct_c * 1000000.0) / 1000000.0;
+                const x_r = @round(px_c * 1000000.0) / 1000000.0;
+                const p_str = ugFmtFixed6(uctx.alloc, p_r);
+                if (@abs(x_r) < 1.0e-12) return std.fmt.allocPrint(uctx.alloc, "{s}%", .{p_str}) catch tl;
+                if (@abs(p_r) < 1.0e-12) {
+                    const x_part = if (x_r < 0.0)
+                        std.fmt.allocPrint(uctx.alloc, " - {s}", .{ugFormatCssPx(uctx.alloc, -x_r)}) catch ""
+                    else
+                        std.fmt.allocPrint(uctx.alloc, " + {s}", .{ugFormatCssPx(uctx.alloc, x_r)}) catch "";
+                    return std.fmt.allocPrint(uctx.alloc, "calc(0%{s})", .{x_part}) catch tl;
+                }
+                const x_part = if (x_r < 0.0)
+                    std.fmt.allocPrint(uctx.alloc, " - {s}", .{ugFormatCssPx(uctx.alloc, -x_r)}) catch ""
+                else
+                    std.fmt.allocPrint(uctx.alloc, " + {s}", .{ugFormatCssPx(uctx.alloc, x_r)}) catch "";
+                return std.fmt.allocPrint(uctx.alloc, "calc({s}%{s})", .{p_str, x_part}) catch tl;
+            }
+        }
+    }
+    return tl;
+}
+
+@c fn qjs_ug_lin_len_pct_tok(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc < 1) return jsNewString(ctx, "");
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const uctx = UgCtx{ ctx: ctx, global_obj: global_obj, alloc: arena.allocator() };
+
+    const tok = ugJsToStr(uctx, unsafe { argv[0] });
+    const fs = ugJsToF64Opt(ctx, unsafe { func_data[0] }) ?? 16.0;
+    const ch_u = ugJsToF64Opt(ctx, unsafe { func_data[1] }) ?? 8.0;
+    const ex_u = ugJsToF64Opt(ctx, unsafe { func_data[2] }) ?? 8.0;
+    const res = ugEvalLinLenPctTok(uctx, tok, fs, ch_u, ex_u);
+    return jsNewString(ctx, res);
+}
+
+// =========================================================================
+// 8. evalBasicShapeComputedWithCtx
+// =========================================================================
+
+fn ugSplitWsTopLevel(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
+    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let cur: std.ArrayListUnmanaged(u8) = .empty;
+    let pd: usize = 0;
+    for (c of s) {
+        if (c == '(') pd += 1 else if (c == ')' && pd > 0) pd -= 1;
+        if (pd == 0 && ugIsWs(c)) {
+            if (cur.items.len > 0) {
+                out.append(alloc, cur.items) catch {};
+                cur = .empty;
+            }
+        } else {
+            cur.append(alloc, c) catch {};
+        }
+    }
+    if (cur.items.len > 0) out.append(alloc, cur.items) catch {};
+    return out.items;
+}
+
+fn ugCollapse4(alloc: std.mem.Allocator, arr: []const []const u8): [][]const u8 {
+    let len = arr.len;
+    if (len == 4 && std.mem.eql(u8, arr[1], arr[3])) len = 3;
+    if (len == 3 && std.mem.eql(u8, arr[0], arr[2])) len = 2;
+    if (len == 2 && std.mem.eql(u8, arr[0], arr[1])) len = 1;
+    return alloc.dupe([]const u8, arr[0..len]) catch [];
+}
+
+fn ugParsePctPx(ev_in: []const u8): UgPctPx? {
+    const ev = ugTrim(ev_in);
+    if (nu := ugParseNumberPrefix(ev, 0)) {
+        if (nu.end_pos == ev.len && std.mem.eql(u8, nu.unit, "%")) {
+            return UgPctPx{ pct: nu.num, px: 0.0 };
+        }
+        if (nu.end_pos == ev.len && ugEqlIgnoreCase(nu.unit, "px")) {
+            return UgPctPx{ pct: 0.0, px: nu.num };
+        }
+    }
+    if (ugStartsWithIgnoreCase(ev, "calc(") && ev.len > 6 && ev[ev.len - 1] == ')') {
+        const inner = ugTrim(ev[5 .. ev.len - 1]);
+        if (nu1 := ugParseNumberPrefix(inner, 0)) {
+            if (std.mem.eql(u8, nu1.unit, "%")) {
+                let p = nu1.end_pos;
+                while (p < inner.len && ugIsWs(inner[p])) : (p += 1) {}
+                if (p < inner.len && (inner[p] == '+' || inner[p] == '-')) {
+                    const sign: f64 = if (inner[p] == '-') -1.0 else 1.0;
+                    p += 1;
+                    while (p < inner.len && ugIsWs(inner[p])) : (p += 1) {}
+                    if (nu2 := ugParseNumberPrefix(inner, p)) {
+                        if (nu2.end_pos == inner.len && ugEqlIgnoreCase(nu2.unit, "px")) {
+                            return UgPctPx{ pct: nu1.num, px: sign * nu2.num };
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return null;
+}
+
+fn ugSub100Sum(alloc: std.mem.Allocator, ev1: []const u8, ev2_opt: ([]const u8)?): []const u8 {
+    const a_opt = ugParsePctPx(ev1);
+    const b_opt: UgPctPx? = if (e2 := ev2_opt) ugParsePctPx(e2) else UgPctPx{ pct: 0.0, px: 0.0 };
+    if (a := a_opt) {
+        if (b := b_opt) {
+            const p_rem = @round((100.0 - a.pct - b.pct) * 1000000.0) / 1000000.0;
+            const x_rem = @round((-a.px - b.px) * 1000000.0) / 1000000.0;
+            const p_s = ugFmtFixed6(alloc, p_rem);
+            if (@abs(x_rem) < 1.0e-12) return std.fmt.allocPrint(alloc, "{s}%", .{p_s}) catch ev1;
+            if (x_rem < 0.0) {
+                return std.fmt.allocPrint(alloc, "calc({s}% - {s}px)", .{p_s, ugFmtFixed6(alloc, -x_rem)}) catch ev1;
+            }
+            return std.fmt.allocPrint(alloc, "calc({s}% + {s}px)", .{p_s, ugFmtFixed6(alloc, x_rem)}) catch ev1;
+        }
+    }
+    if (ev2_opt != null) {
+        return std.fmt.allocPrint(alloc, "calc(100% - ({s} + {s}))", .{ev1, ev2_opt.?}) catch ev1;
+    }
+    return std.fmt.allocPrint(alloc, "calc(100% - ({s}))", .{ev1}) catch ev1;
+}
+
+fn ugClamp0(t: []const u8): []const u8 {
+    if (t.len >= 2 && t[0] == '-' && ugIsDigit(t[1])) return "0px";
+    return t;
+}
+
+fn ugIsCalcZeroPctPx(t: []const u8): bool {
+    if (pp := ugParsePctPx(t)) {
+        return pp.pct == 0.0 && ugStartsWithIgnoreCase(ugTrim(t), "calc(");
+    }
+    return false;
+}
+
+fn ugReplaceSiblingIndex(alloc: std.mem.Allocator, expr: []const u8, si: usize): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    const target = "sibling-index()";
+    while (i < expr.len) {
+        if (i + target.len <= expr.len && ugEqlIgnoreCase(expr[i .. i + target.len], target)) {
+            const si_s = std.fmt.allocPrint(alloc, "{d}", .{si}) catch "1";
+            out.appendSlice(alloc, si_s) catch {};
+            i += target.len;
+        } else {
+            out.append(alloc, expr[i]) catch {};
+            i += 1;
+        }
+    }
+    return out.items;
+}
+
+fn ugShapeEvalTok(
+    uctx: UgCtx,
+    t: []const u8,
+    element: JSValue,
+    font_size: f64,
+    ch_unit_text: f64,
+    ex_unit_text: f64,
+    eval_lin_fn: JSValue,
+    eval_sign_fn: JSValue,
+): []const u8 {
+    const first_num = t.len > 0 && (ugIsDigit(t[0]) || t[0] == '.' ||
+        ((t[0] == '+' || t[0] == '-') && t.len > 1 && (ugIsDigit(t[1]) || t[1] == '.')));
+    if (!(first_num || ugStartsWithIgnoreCase(t, "calc(") || ugStartsWithIgnoreCase(t, "min(") ||
+        ugStartsWithIgnoreCase(t, "max(") || ugStartsWithIgnoreCase(t, "clamp("))) {
+        return t;
+    }
+
+    let expr = t;
+    if (ugIndexOfIgnoreCase(expr, "sibling-index()") != null) {
+        let si: usize = 1;
+        if (ugIsValidObj(element)) {
+            const pe = ugGetPropStr(uctx.ctx, element, "parentElement");
+            defer JS_FreeValue(uctx.ctx, pe);
+            if (ugIsValidObj(pe)) {
+                const ch = ugGetPropStr(uctx.ctx, pe, "children");
+                defer JS_FreeValue(uctx.ctx, ch);
+                if (ugIsValidObj(ch)) {
+                    const len = ugGetIntProp(uctx.ctx, ch, "length", 0);
+                    let k: i32 = 0;
+                    while (k < len) : (k += 1) {
+                        const c = JS_GetPropertyUint32(uctx.ctx, ch, @as(u32, @intCast(k)));
+                        defer JS_FreeValue(uctx.ctx, c);
+                        if (ugSameJsValue(c, element)) {
+                            si = @as(usize, @intCast(k + 1));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        expr = ugReplaceSiblingIndex(uctx.alloc, expr, si);
+    }
+
+    if (ugIndexOfIgnoreCase(expr, "sign(") != null && JS_IsFunction(uctx.ctx, eval_sign_fn)) {
+        const j_e = jsNewString(uctx.ctx, expr);
+        defer JS_FreeValue(uctx.ctx, j_e);
+        let s_args: [2]JSValue = [j_e, element];
+        const s_res = JS_Call(uctx.ctx, eval_sign_fn, uctx.global_obj, 2, unsafe { @ptrCast(&s_args[0]) });
+        if (jsIsException(s_res)) {
+            ugClearEx(uctx.ctx);
+        } else {
+            defer JS_FreeValue(uctx.ctx, s_res);
+            if (s_res.tag == JS_TAG_STRING) {
+                let s_len: usize = 0;
+                const s_ptr = JS_ToCStringLen2(uctx.ctx, &s_len, s_res, 0);
+                if (s_ptr != null) {
+                    defer JS_FreeCString(uctx.ctx, s_ptr);
+                    const s_slice = unsafe { s_ptr.?[0..s_len] };
+                    expr = uctx.alloc.dupe(u8, s_slice) catch expr;
+                }
+            }
+        }
+    }
+
+    if (std.mem.indexOfScalar(u8, expr, '%') == null) {
+        const low = ugToLowerAlloc(uctx.alloc, expr);
+        let rep: std.ArrayListUnmanaged(u8) = .empty;
+        let i: usize = 0;
+        while (i < low.len) {
+            const left_ok = i == 0 || (!ugIsAlpha(low[i - 1]) && !ugIsDigit(low[i - 1]));
+            if (left_ok) {
+                if (nu := ugParseNumberPrefix(low, i)) {
+                    if (ugEqlIgnoreCase(nu.unit, "ch")) {
+                        const vs = std.fmt.allocPrint(uctx.alloc, "{d}px", .{nu.num * ch_unit_text}) catch "";
+                        rep.appendSlice(uctx.alloc, vs) catch {};
+                        i = nu.end_pos;
+                        continue;
+                    }
+                    if (ugEqlIgnoreCase(nu.unit, "ex")) {
+                        const vs = std.fmt.allocPrint(uctx.alloc, "{d}px", .{nu.num * ex_unit_text}) catch "";
+                        rep.appendSlice(uctx.alloc, vs) catch {};
+                        i = nu.end_pos;
+                        continue;
+                    }
+                }
+            }
+            rep.append(uctx.alloc, low[i]) catch {};
+            i += 1;
+        }
+        if (px := ugEvalCssLengthExpr(uctx, rep.items, 0.0, font_size, null)) {
+            if (!std.math.isNan(px) && !std.math.isInf(px)) {
+                const p_s = if (@abs(px) < 1.0e-9) "0" else ugFmtPrecision6(uctx.alloc, px);
+                return std.fmt.allocPrint(uctx.alloc, "{s}px", .{p_s}) catch t;
+            }
+        }
+    }
+
+    if (JS_IsFunction(uctx.ctx, eval_lin_fn)) {
+        const j_e = jsNewString(uctx.ctx, expr);
+        defer JS_FreeValue(uctx.ctx, j_e);
+        let l_args: [1]JSValue = [j_e];
+        const l_res = JS_Call(uctx.ctx, eval_lin_fn, uctx.global_obj, 1, unsafe { @ptrCast(&l_args[0]) });
+        if (jsIsException(l_res)) {
+            ugClearEx(uctx.ctx);
+        } else {
+            defer JS_FreeValue(uctx.ctx, l_res);
+            if (!ugIsNullOrUndef(l_res)) {
+                let s_len: usize = 0;
+                const s_ptr = JS_ToCStringLen2(uctx.ctx, &s_len, l_res, 0);
+                if (s_ptr != null) {
+                    defer JS_FreeCString(uctx.ctx, s_ptr);
+                    const s_slice = unsafe { s_ptr.?[0..s_len] };
+                    return uctx.alloc.dupe(u8, s_slice) catch expr;
+                }
+            }
+        }
+    }
+    return ugEvalLinLenPctTok(uctx, expr, font_size, ch_unit_text, ex_unit_text);
+}
+
+fn ugShapeResolvePos(
+    uctx: UgCtx,
+    pt: []const []const u8,
+    element: JSValue,
+    font_size: f64,
+    ch_unit_text: f64,
+    ex_unit_text: f64,
+    eval_lin_fn: JSValue,
+    eval_sign_fn: JSValue,
+): []const u8 {
+    const is_x = struct {
+        static fn f(w: []const u8): bool { return std.mem.eql(u8, w, "left") || std.mem.eql(u8, w, "right"); }
+    }.f;
+    const is_y = struct {
+        static fn f(w: []const u8): bool { return std.mem.eql(u8, w, "top") || std.mem.eql(u8, w, "bottom"); }
+    }.f;
+    const is_kw = struct {
+        static fn f(w: []const u8): bool { return is_x(w) || is_y(w) || std.mem.eql(u8, w, "center"); }
+    }.f;
+
+    const axis_val = struct {
+        static fn f(
+            uc: UgCtx,
+            kw: []const u8,
+            off: ([]const u8)?,
+            el: JSValue,
+            fs: f64,
+            ch_u: f64,
+            ex_u: f64,
+            lin_fn: JSValue,
+            sign_fn: JSValue,
+        ): []const u8 {
+            if (off != null) {
+                const ev = ugShapeEvalTok(uc, off.?, el, fs, ch_u, ex_u, lin_fn, sign_fn);
+                if (std.mem.eql(u8, kw, "right") || std.mem.eql(u8, kw, "bottom")) {
+                    return ugSub100Sum(uc.alloc, ev, null);
+                }
+                return ev;
+            }
+            if (std.mem.eql(u8, kw, "left") || std.mem.eql(u8, kw, "top")) return "0%";
+            if (std.mem.eql(u8, kw, "center")) return "50%";
+            if (std.mem.eql(u8, kw, "right") || std.mem.eql(u8, kw, "bottom")) return "100%";
+            return ugShapeEvalTok(uc, kw, el, fs, ch_u, ex_u, lin_fn, sign_fn);
+        }
+    }.f;
+
+    if (pt.len == 1) {
+        const t0 = ugToLowerAlloc(uctx.alloc, pt[0]);
+        const v0 = axis_val(uctx, t0, null, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
+        if (is_y(t0)) return std.fmt.allocPrint(uctx.alloc, "50% {s}", .{v0}) catch "";
+        return std.fmt.allocPrint(uctx.alloc, "{s} 50%", .{v0}) catch "";
+    }
+    if (pt.len == 2) {
+        const a = ugToLowerAlloc(uctx.alloc, pt[0]);
+        const b = ugToLowerAlloc(uctx.alloc, pt[1]);
+        const va = axis_val(uctx, a, null, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
+        const vb = axis_val(uctx, b, null, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
+        if (is_y(a) && (is_x(b) || std.mem.eql(u8, b, "center"))) {
+            return std.fmt.allocPrint(uctx.alloc, "{s} {s}", .{vb, va}) catch "";
+        }
+        return std.fmt.allocPrint(uctx.alloc, "{s} {s}", .{va, vb}) catch "";
+    }
+
+    let x_kw: []const u8 = "center";
+    let x_off: ([]const u8)? = null;
+    let y_kw: []const u8 = "center";
+    let y_off: ([]const u8)? = null;
+    let idx: usize = 0;
+    while (idx < pt.len) : (idx += 1) {
+        const w = ugToLowerAlloc(uctx.alloc, pt[idx]);
+        const nxt: ([]const u8)? = if (idx + 1 < pt.len) pt[idx + 1] else null;
+        let nxt_is_off = false;
+        if (nv := nxt) {
+            nxt_is_off = !is_kw(ugToLowerAlloc(uctx.alloc, nv));
+        }
+        if (is_x(w)) {
+            x_kw = w;
+            if (nxt_is_off) { x_off = nxt; idx += 1; }
+        } else if (is_y(w)) {
+            y_kw = w;
+            if (nxt_is_off) { y_off = nxt; idx += 1; }
+        } else if (std.mem.eql(u8, w, "center")) {
+            if (idx == 0) x_kw = "center" else y_kw = "center";
+        }
+    }
+    const xv = axis_val(uctx, x_kw, x_off, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
+    const yv = axis_val(uctx, y_kw, y_off, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
+    return std.fmt.allocPrint(uctx.alloc, "{s} {s}", .{xv, yv}) catch "";
+}
+
+fn ugTokenizeSvgPath(alloc: std.mem.Allocator, raw_d: []const u8): [][]const u8 {
+    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let i: usize = 0;
+    while (i < raw_d.len) {
+        const c = raw_d[i];
+        if (ugIsAlpha(c)) {
+            out.append(alloc, raw_d[i .. i + 1]) catch {};
+            i += 1;
+            continue;
+        }
+        if (nu := ugParseNumberPrefix(raw_d, i)) {
+            if (nu.unit.len == 0) {
+                out.append(alloc, raw_d[i..nu.end_pos]) catch {};
+                i = nu.end_pos;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    return out.items;
+}
+
+const UgShapeResult = struct {
+    res: []const u8,
+    tail: []const u8,
+};
+
+fn ugEvalBasicShapeComputedWithCtx(
+    uctx: UgCtx,
+    shape_input: []const u8,
+    element: JSValue,
+    font_size: f64,
+    ch_unit_text: f64,
+    ex_unit_text: f64,
+    eval_lin_fn: JSValue,
+    eval_sign_fn: JSValue,
+): UgShapeResult {
+    const fns: [8][]const u8 = ["inset(", "circle(", "ellipse(", "polygon(", "shape(", "rect(", "xywh(", "path("];
+    let matched_fn: []const u8 = "";
+    for (p of fns) {
+        if (ugStartsWithIgnoreCase(shape_input, p)) {
+            matched_fn = p[0 .. p.len - 1];
+            break;
+        }
+    }
+    if (matched_fn.len == 0) return UgShapeResult{ res: shape_input, tail: "" };
+    const fn_name = ugToLowerAlloc(uctx.alloc, matched_fn);
+
+    let d: usize = 1;
+    let i: usize = matched_fn.len + 1;
+    let q: u8 = 0;
+    while (i < shape_input.len && d > 0) : (i += 1) {
+        const ch = shape_input[i];
+        if (q != 0) {
+            if (ch == '\\' && i + 1 < shape_input.len) {
+                i += 1;
+            } else if (ch == q) {
+                q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { q = ch; continue; }
+        if (ch == '(') d += 1 else if (ch == ')') d -= 1;
+    }
+    if (d != 0) return UgShapeResult{ res: shape_input, tail: "" };
+
+    const inner = ugTrim(shape_input[matched_fn.len + 1 .. i - 1]);
+    const tail = ugTrim(shape_input[i..]);
+    let res: []const u8 = shape_input;
+
+    if (std.mem.eql(u8, fn_name, "circle") || std.mem.eql(u8, fn_name, "ellipse")) {
+        const toks = ugSplitWsTopLevel(uctx.alloc, inner);
+        let at_i: usize? = null;
+        let ti: usize = 0;
+        while (ti < toks.len) : (ti += 1) {
+            if (ugEqlIgnoreCase(toks[ti], "at")) { at_i = ti; break; }
+        }
+        const pre_end = at_i ?? toks.len;
+        let pre: std.ArrayListUnmanaged([]const u8) = .empty;
+        for (t of toks[0..pre_end]) {
+            pre.append(uctx.alloc, ugClamp0(ugShapeEvalTok(uctx, t, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn))) catch {};
+        }
+        let pos_str: []const u8 = "";
+        if (ai := at_i) {
+            if (ai + 1 < toks.len) {
+                pos_str = ugShapeResolvePos(uctx, toks[ai + 1 ..], element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
+            }
+        }
+        const pre_str = std.mem.join(uctx.alloc, " ", pre.items) catch "";
+        if (pos_str.len > 0) {
+            if (pre_str.len > 0) {
+                res = std.fmt.allocPrint(uctx.alloc, "{s}({s} at {s})", .{fn_name, pre_str, pos_str}) catch shape_input;
+            } else {
+                res = std.fmt.allocPrint(uctx.alloc, "{s}(at {s})", .{fn_name, pos_str}) catch shape_input;
+            }
+        } else {
+            res = std.fmt.allocPrint(uctx.alloc, "{s}({s})", .{fn_name, pre_str}) catch shape_input;
+        }
+    } else if (std.mem.eql(u8, fn_name, "inset")) {
+        const toks = ugSplitWsTopLevel(uctx.alloc, inner);
+        let r_i: usize? = null;
+        let ti: usize = 0;
+        while (ti < toks.len) : (ti += 1) {
+            if (ugEqlIgnoreCase(toks[ti], "round")) { r_i = ti; break; }
+        }
+        const pre_end = r_i ?? toks.len;
+        let pre_raw: std.ArrayListUnmanaged([]const u8) = .empty;
+        for (t of toks[0..pre_end]) {
+            const ev_t = if (ugIsCalcZeroPctPx(t)) t else ugShapeEvalTok(uctx, t, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
+            pre_raw.append(uctx.alloc, ev_t) catch {};
+        }
+        const pre = ugCollapse4(uctx.alloc, pre_raw.items);
+        let post_str: []const u8 = "";
+        if (ri := r_i) {
+            let r_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+            let all_zero_or_slash = true;
+            let slash_idx: usize? = null;
+            for (t of toks[ri + 1 ..]) {
+                const rt = if (std.mem.eql(u8, t, "/")) "/" else ugClamp0(ugShapeEvalTok(uctx, t, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn));
+                if (!std.mem.eql(u8, rt, "0px") && !std.mem.eql(u8, rt, "0%") && !std.mem.eql(u8, rt, "/")) all_zero_or_slash = false;
+                if (slash_idx == null && std.mem.eql(u8, rt, "/")) slash_idx = r_toks.items.len;
+                r_toks.append(uctx.alloc, rt) catch {};
+            }
+            if (!all_zero_or_slash) {
+                if (sl := slash_idx) {
+                    const rx = std.mem.join(uctx.alloc, " ", ugCollapse4(uctx.alloc, r_toks.items[0..sl])) catch "";
+                    const ry = std.mem.join(uctx.alloc, " ", ugCollapse4(uctx.alloc, r_toks.items[sl + 1 ..])) catch "";
+                    if (std.mem.eql(u8, rx, ry)) {
+                        post_str = std.fmt.allocPrint(uctx.alloc, " round {s}", .{rx}) catch "";
+                    } else {
+                        post_str = std.fmt.allocPrint(uctx.alloc, " round {s} / {s}", .{rx, ry}) catch "";
+                    }
+                } else {
+                    const rj = std.mem.join(uctx.alloc, " ", ugCollapse4(uctx.alloc, r_toks.items)) catch "";
+                    post_str = std.fmt.allocPrint(uctx.alloc, " round {s}", .{rj}) catch "";
+                }
+            }
+        }
+        const pre_j = std.mem.join(uctx.alloc, " ", pre) catch "";
+        res = std.fmt.allocPrint(uctx.alloc, "inset({s}{s})", .{pre_j, post_str}) catch shape_input;
+    } else if (std.mem.eql(u8, fn_name, "rect") || std.mem.eql(u8, fn_name, "xywh")) {
+        const toks = ugSplitWsTopLevel(uctx.alloc, inner);
+        let r_i: usize? = null;
+        let ti: usize = 0;
+        while (ti < toks.len) : (ti += 1) {
+            if (ugEqlIgnoreCase(toks[ti], "round")) { r_i = ti; break; }
+        }
+        const raw4 = toks[0 .. r_i ?? toks.len];
+        let t_val: []const u8 = "0%";
+        let r_val: []const u8 = "0%";
+        let b_val: []const u8 = "0%";
+        let l_val: []const u8 = "0%";
+        if (std.mem.eql(u8, fn_name, "rect") && raw4.len >= 4) {
+            t_val = if (ugEqlIgnoreCase(raw4[0], "auto")) "0%" else ugShapeEvalTok(uctx, raw4[0], element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
+            r_val = if (ugEqlIgnoreCase(raw4[1], "auto")) "0%" else ugSub100Sum(uctx.alloc, ugShapeEvalTok(uctx, raw4[1], element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn), null);
+            b_val = if (ugEqlIgnoreCase(raw4[2], "auto")) "0%" else ugSub100Sum(uctx.alloc, ugShapeEvalTok(uctx, raw4[2], element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn), null);
+            l_val = if (ugEqlIgnoreCase(raw4[3], "auto")) "0%" else ugShapeEvalTok(uctx, raw4[3], element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
+        } else if (std.mem.eql(u8, fn_name, "xywh") && raw4.len >= 4) {
+            const x_ev = ugShapeEvalTok(uctx, raw4[0], element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
+            const y_ev = ugShapeEvalTok(uctx, raw4[1], element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
+            const w_ev = ugShapeEvalTok(uctx, raw4[2], element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
+            const h_ev = ugShapeEvalTok(uctx, raw4[3], element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn);
+            l_val = x_ev;
+            t_val = y_ev;
+            r_val = ugSub100Sum(uctx.alloc, x_ev, w_ev);
+            b_val = ugSub100Sum(uctx.alloc, y_ev, h_ev);
+        }
+        const sides_arr: [4][]const u8 = [t_val, r_val, b_val, l_val];
+        const sides = ugCollapse4(uctx.alloc, &sides_arr);
+        let post_str: []const u8 = "";
+        if (ri := r_i) {
+            let r_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+            let all_zero_or_slash = true;
+            for (t of toks[ri + 1 ..]) {
+                const rt = if (std.mem.eql(u8, t, "/")) "/" else ugClamp0(ugShapeEvalTok(uctx, t, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn));
+                if (!std.mem.eql(u8, rt, "0px") && !std.mem.eql(u8, rt, "0%") && !std.mem.eql(u8, rt, "/")) all_zero_or_slash = false;
+                r_toks.append(uctx.alloc, rt) catch {};
+            }
+            if (!all_zero_or_slash) {
+                const rj = std.mem.join(uctx.alloc, " ", r_toks.items) catch "";
+                post_str = std.fmt.allocPrint(uctx.alloc, " round {s}", .{rj}) catch "";
+            }
+        }
+        const sj = std.mem.join(uctx.alloc, " ", sides) catch "";
+        res = std.fmt.allocPrint(uctx.alloc, "inset({s}{s})", .{sj, post_str}) catch shape_input;
+    } else if (std.mem.eql(u8, fn_name, "path")) {
+        let is_evenodd = false;
+        let str_tok = inner;
+        if (ci := std.mem.indexOfScalar(u8, inner, ',')) {
+            const p0 = ugTrim(inner[0..ci]);
+            if (ugEqlIgnoreCase(p0, "nonzero") || ugEqlIgnoreCase(p0, "evenodd")) {
+                if (ugEqlIgnoreCase(p0, "evenodd")) is_evenodd = true;
+                str_tok = ugTrim(inner[ci + 1 ..]);
+            }
+        }
+        let raw_d = str_tok;
+        if (raw_d.len > 0 && (raw_d[0] == '\'' || raw_d[0] == '"')) raw_d = raw_d[1..];
+        if (raw_d.len > 0 && (raw_d[raw_d.len - 1] == '\'' || raw_d[raw_d.len - 1] == '"')) raw_d = raw_d[0 .. raw_d.len - 1];
+        raw_d = ugTrim(raw_d);
+
+        const toks = ugTokenizeSvgPath(uctx.alloc, raw_d);
+        let ti: usize = 0;
+        let cmd: u8 = 0;
+        let cx: f64 = 0.0;
+        let cy: f64 = 0.0;
+        let sx: f64 = 0.0;
+        let sy: f64 = 0.0;
+        let out: std.ArrayListUnmanaged([]const u8) = .empty;
+
+        const is_num = struct {
+            static fn f(tk_arr: []const []const u8, idx: usize): bool {
+                if (idx >= tk_arr.len) return false;
+                const s0 = tk_arr[idx];
+                return !(s0.len == 1 && ugIsAlpha(s0[0]));
+            }
+        }.f;
+        const next_n = struct {
+            static fn f(tk_arr: []const []const u8, idx: *usize): f64 {
+                const parsed_val = std.fmt.parseFloat(f64, tk_arr[idx.*]) catch 0.0;
+                idx.* += 1;
+                return parsed_val;
+            }
+        }.f;
+
+        while (ti < toks.len) {
+            if (toks[ti].len == 1 && ugIsAlpha(toks[ti][0])) {
+                cmd = toks[ti][0];
+                ti += 1;
+            }
+            if (cmd == 0) break;
+            const up = if (cmd >= 'a' && cmd <= 'z') (cmd - 32) else cmd;
+            const rel = cmd != up;
+            if (up == 'Z') {
+                cx = sx;
+                cy = sy;
+                out.append(uctx.alloc, "Z") catch {};
+                cmd = 0;
+                continue;
+            }
+            if (!is_num(toks, ti)) break;
+            if (up == 'M') {
+                let first = true;
+                while (is_num(toks, ti)) {
+                    const x = next_n(toks, &ti);
+                    const y = next_n(toks, &ti);
+                    cx = if (rel) (cx + x) else x;
+                    cy = if (rel) (cy + y) else y;
+                    if (first) {
+                        sx = cx;
+                        sy = cy;
+                        out.append(uctx.alloc, "M") catch {};
+                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
+                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                        first = false;
+                        cmd = if (rel) 'l' else 'L';
+                    } else {
+                        out.append(uctx.alloc, "L") catch {};
+                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
+                        out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                    }
+                }
+            } else if (up == 'L' || up == 'T') {
+                const op_s: []const u8 = if (up == 'L') "L" else "T";
+                while (is_num(toks, ti)) {
+                    const x = next_n(toks, &ti);
+                    const y = next_n(toks, &ti);
+                    cx = if (rel) (cx + x) else x;
+                    cy = if (rel) (cy + y) else y;
+                    out.append(uctx.alloc, op_s) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                }
+            } else if (up == 'H') {
+                while (is_num(toks, ti)) {
+                    const x = next_n(toks, &ti);
+                    cx = if (rel) (cx + x) else x;
+                    out.append(uctx.alloc, "H") catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
+                }
+            } else if (up == 'V') {
+                while (is_num(toks, ti)) {
+                    const y = next_n(toks, &ti);
+                    cy = if (rel) (cy + y) else y;
+                    out.append(uctx.alloc, "V") catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                }
+            } else if (up == 'C') {
+                while (is_num(toks, ti)) {
+                    const x1 = next_n(toks, &ti);
+                    const y1 = next_n(toks, &ti);
+                    const x2 = next_n(toks, &ti);
+                    const y2 = next_n(toks, &ti);
+                    const x = next_n(toks, &ti);
+                    const y = next_n(toks, &ti);
+                    const ax1 = if (rel) (cx + x1) else x1;
+                    const ay1 = if (rel) (cy + y1) else y1;
+                    const ax2 = if (rel) (cx + x2) else x2;
+                    const ay2 = if (rel) (cy + y2) else y2;
+                    cx = if (rel) (cx + x) else x;
+                    cy = if (rel) (cy + y) else y;
+                    out.append(uctx.alloc, "C") catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ax1)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ay1)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ax2)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ay2)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                }
+            } else if (up == 'S' || up == 'Q') {
+                const op_s: []const u8 = if (up == 'S') "S" else "Q";
+                while (is_num(toks, ti)) {
+                    const x1 = next_n(toks, &ti);
+                    const y1 = next_n(toks, &ti);
+                    const x = next_n(toks, &ti);
+                    const y = next_n(toks, &ti);
+                    const ax1 = if (rel) (cx + x1) else x1;
+                    const ay1 = if (rel) (cy + y1) else y1;
+                    cx = if (rel) (cx + x) else x;
+                    cy = if (rel) (cy + y) else y;
+                    out.append(uctx.alloc, op_s) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ax1)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ay1)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                }
+            } else if (up == 'A') {
+                while (is_num(toks, ti)) {
+                    const rx = next_n(toks, &ti);
+                    const ry = next_n(toks, &ti);
+                    const rot = next_n(toks, &ti);
+                    const large = next_n(toks, &ti);
+                    const sweep = next_n(toks, &ti);
+                    const x = next_n(toks, &ti);
+                    const y = next_n(toks, &ti);
+                    cx = if (rel) (cx + x) else x;
+                    cy = if (rel) (cy + y) else y;
+                    out.append(uctx.alloc, "A") catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, rx)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, ry)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, rot)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, large)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, sweep)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cx)) catch {};
+                    out.append(uctx.alloc, ugFmtFixed6(uctx.alloc, cy)) catch {};
+                }
+            } else {
+                break;
+            }
+        }
+        const oj = std.mem.join(uctx.alloc, " ", out.items) catch "";
+        const fr_prefix: []const u8 = if (is_evenodd) "evenodd, " else "";
+        res = std.fmt.allocPrint(uctx.alloc, "path({s}\"{s}\")", .{fr_prefix, oj}) catch shape_input;
+    } else {
+        let segs: std.ArrayListUnmanaged([]const u8) = .empty;
+        let cur: std.ArrayListUnmanaged(u8) = .empty;
+        let pd: usize = 0;
+        for (c of inner) {
+            if (c == '(') pd += 1 else if (c == ')' && pd > 0) pd -= 1;
+            if (pd == 0 && c == ',') {
+                segs.append(uctx.alloc, ugTrim(cur.items)) catch {};
+                cur = .empty;
+            } else {
+                cur.append(uctx.alloc, c) catch {};
+            }
+        }
+        const last_seg = ugTrim(cur.items);
+        if (last_seg.len > 0) segs.append(uctx.alloc, last_seg) catch {};
+
+        let out_segs: std.ArrayListUnmanaged([]const u8) = .empty;
+        const is_shape = std.mem.eql(u8, fn_name, "shape");
+        for (seg of segs.items) {
+            const w_toks = ugSplitWsTopLevel(uctx.alloc, seg);
+            let out_w: std.ArrayListUnmanaged([]const u8) = .empty;
+            for (tk of w_toks) {
+                if (is_shape) {
+                    const tl = ugToLowerAlloc(uctx.alloc, tk);
+                    if (std.mem.eql(u8, tl, "left") || std.mem.eql(u8, tl, "top") ||
+                        std.mem.eql(u8, tl, "x-start") || std.mem.eql(u8, tl, "y-start")) {
+                        out_w.append(uctx.alloc, "0%") catch {};
+                        continue;
+                    }
+                    if (std.mem.eql(u8, tl, "center")) {
+                        out_w.append(uctx.alloc, "50%") catch {};
+                        continue;
+                    }
+                    if (std.mem.eql(u8, tl, "right") || std.mem.eql(u8, tl, "bottom") ||
+                        std.mem.eql(u8, tl, "x-end") || std.mem.eql(u8, tl, "y-end")) {
+                        out_w.append(uctx.alloc, "100%") catch {};
+                        continue;
+                    }
+                    if (nu := ugParseNumberPrefix(tl, 0)) {
+                        if (nu.end_pos == tl.len && (std.mem.eql(u8, nu.unit, "deg") ||
+                            std.mem.eql(u8, nu.unit, "rad") || std.mem.eql(u8, nu.unit, "grad") ||
+                            std.mem.eql(u8, nu.unit, "turn"))) {
+                            if (deg := ugEvalCssAngleDeg(uctx, tl)) {
+                                if (!std.math.isNan(deg) && !std.math.isInf(deg)) {
+                                    out_w.append(uctx.alloc, std.fmt.allocPrint(uctx.alloc, "{s}deg", .{ugFmtFixed6(uctx.alloc, deg)}) catch tk) catch {};
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+                out_w.append(uctx.alloc, ugShapeEvalTok(uctx, tk, element, font_size, ch_unit_text, ex_unit_text, eval_lin_fn, eval_sign_fn)) catch {};
+            }
+            out_segs.append(uctx.alloc, std.mem.join(uctx.alloc, " ", out_w.items) catch "") catch {};
+        }
+
+        let start_seg: usize = 0;
+        if (std.mem.eql(u8, fn_name, "polygon") && out_segs.items.len > 1 && std.mem.eql(u8, out_segs.items[0], "round 0px")) {
+            start_seg = 1;
+        }
+        const sj = std.mem.join(uctx.alloc, ", ", out_segs.items[start_seg..]) catch "";
+        res = std.fmt.allocPrint(uctx.alloc, "{s}({s})", .{fn_name, sj}) catch shape_input;
+    }
+
+    return UgShapeResult{ res: res, tail: tail };
+}
+
+// =========================================================================
+// 9. QJS Entrypoints
+// =========================================================================
+
+@c fn qjs_win_formatCssPx(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNewString(ctx, "0px");
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const n_opt = ugJsToF64Opt(ctx, unsafe { argv[0] });
+    if (n_opt == null) return jsNewString(ctx, "0px");
+    return jsNewString(ctx, ugFormatCssPx(arena.allocator(), n_opt.?));
+}
+
+@c fn qjs_win_getViewportMetricsForElement(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const uctx = UgCtx{ ctx: ctx, global_obj: global_obj, alloc: arena.allocator() };
+    const el = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const vp = ugGetViewportMetrics(uctx, el);
+    const obj = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, obj, "vw", jsFloat(vp.vw));
+    * = JS_SetPropertyStr(ctx, obj, "vh", jsFloat(vp.vh));
+    * = JS_SetPropertyStr(ctx, obj, "vi", jsFloat(vp.vi));
+    * = JS_SetPropertyStr(ctx, obj, "vb", jsFloat(vp.vb));
+    return obj;
+}
+
+@c fn qjs_win_resolveComputedUrlString(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const raw_val = unsafe { argv[0] };
+    if (raw_val.tag != JS_TAG_STRING) return JS_DupValue(ctx, raw_val);
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const uctx = UgCtx{ ctx: ctx, global_obj: global_obj, alloc: arena.allocator() };
+    const raw_str = ugJsToStr(uctx, raw_val);
+    const el = if (argc >= 2) unsafe { argv[1] } else jsNull();
+    const res = ugResolveComputedUrlString(uctx, raw_str, el);
+    return jsNewString(ctx, res);
+}
+
+@c fn qjs_win_evalCssLengthExpr(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNull();
+    const expr_val = unsafe { argv[0] };
+    if (expr_val.tag != JS_TAG_STRING) return jsNull();
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const uctx = UgCtx{ ctx: ctx, global_obj: global_obj, alloc: arena.allocator() };
+
+    const expr = ugJsToStr(uctx, expr_val);
+    const ref_px_opt: f64? = if (argc >= 2) ugJsToF64Opt(ctx, unsafe { argv[1] }) else null;
+    const fs_px: f64 = (if (argc >= 3) ugJsToF64Opt(ctx, unsafe { argv[2] }) else null) ?? 16.0;
+    const lh_px_opt: f64? = if (argc >= 4) ugJsToF64Opt(ctx, unsafe { argv[3] }) else null;
+
+    if (res := ugEvalCssLengthExpr(uctx, expr, ref_px_opt, fs_px, lh_px_opt)) {
+        return jsFloat(res);
+    }
+    return jsNull();
+}
+
+@c fn qjs_win_hasLayoutBox(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsBool(false);
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const uctx = UgCtx{ ctx: ctx, global_obj: global_obj, alloc: arena.allocator() };
+    return jsBool(ugHasLayoutBox(uctx, unsafe { argv[0] }, unsafe { argv[1] }));
+}
+
+@c fn qjs_win_syncAnimMapForUsedSize(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const uctx = UgCtx{ ctx: ctx, global_obj: global_obj, alloc: arena.allocator() };
+    ugSyncAnimMapForUsedSize(uctx, unsafe { argv[0] }, unsafe { argv[1] });
+    return jsUndefined();
+}
+
+@c fn qjs_win_computeElementUsedWidthPx(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const uctx = UgCtx{ ctx: ctx, global_obj: global_obj, alloc: arena.allocator() };
+    const el = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    let depth: i32 = 0;
+    if (argc >= 2 && !ugIsNullOrUndef(unsafe { argv[1] })) {
+        * = JS_ToInt32(ctx, &depth, unsafe { argv[1] });
+    }
+    const visited = if (argc >= 3) unsafe { argv[2] } else jsNull();
+    return jsFloat(ugComputeElementUsedWidthPx(uctx, el, depth, visited));
+}
+
+@c fn qjs_win_computeElementUsedHeightPx(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const uctx = UgCtx{ ctx: ctx, global_obj: global_obj, alloc: arena.allocator() };
+    const el = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    let depth: i32 = 0;
+    if (argc >= 2 && !ugIsNullOrUndef(unsafe { argv[1] })) {
+        * = JS_ToInt32(ctx, &depth, unsafe { argv[1] });
+    }
+    const from_pw = if (argc >= 3) (JS_ToBool(ctx, unsafe { argv[2] }) > 0) else false;
+    return jsFloat(ugComputeElementUsedHeightPx(uctx, el, depth, from_pw));
+}
+
+@c fn qjs_win_findStickyScrollportSize(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsFloat(600.0);
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const uctx = UgCtx{ ctx: ctx, global_obj: global_obj, alloc: arena.allocator() };
+    const axis = ugJsToStr(uctx, unsafe { argv[1] });
+    return jsFloat(ugFindStickyScrollportSize(uctx, unsafe { argv[0] }, axis));
+}
+
+@c fn qjs_win_evalCssAngleDeg(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNull();
+    const expr_val = unsafe { argv[0] };
+    if (expr_val.tag != JS_TAG_STRING) return jsNull();
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const uctx = UgCtx{ ctx: ctx, global_obj: global_obj, alloc: arena.allocator() };
+    const expr = ugJsToStr(uctx, expr_val);
+    if (res := ugEvalCssAngleDeg(uctx, expr)) {
+        return jsFloat(res);
+    }
+    return jsNull();
+}
+
+@c fn qjs_win_resolveTextShadowValue(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNewString(ctx, "none");
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const uctx = UgCtx{ ctx: ctx, global_obj: global_obj, alloc: arena.allocator() };
+    const raw = ugJsToStr(uctx, unsafe { argv[0] });
+    const fs = (if (argc >= 2) ugJsToF64Opt(ctx, unsafe { argv[1] }) else null) ?? 16.0;
+    const el_color = if (argc >= 3) ugJsToStr(uctx, unsafe { argv[2] }) else "";
+    return jsNewString(ctx, ugResolveTextShadowValue(uctx, raw, fs, el_color));
+}
+
+@c fn qjs_win_makeEvalLinLenPctTok(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const fs = (if (argc >= 1) ugJsToF64Opt(ctx, unsafe { argv[0] }) else null) ?? 16.0;
+    const ch_u = (if (argc >= 2) ugJsToF64Opt(ctx, unsafe { argv[1] }) else null) ?? 8.0;
+    const ex_u = (if (argc >= 3) ugJsToF64Opt(ctx, unsafe { argv[2] }) else null) ?? 8.0;
+    let fdata: [3]JSValue = [jsFloat(fs), jsFloat(ch_u), jsFloat(ex_u)];
+    return JS_NewCFunctionData2(ctx, qjs_ug_lin_len_pct_tok, "evalLinLenPctTok", 1, 0, 3, unsafe { @ptrCast(&fdata[0]) });
+}
+
+@c fn qjs_win_evalBasicShapeComputedWithCtx(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const uctx = UgCtx{ ctx: ctx, global_obj: global_obj, alloc: arena.allocator() };
+
+    const shape_input = if (argc >= 1) ugJsToStr(uctx, unsafe { argv[0] }) else "";
+    const element = if (argc >= 2) unsafe { argv[1] } else jsNull();
+    const fs = (if (argc >= 3) ugJsToF64Opt(ctx, unsafe { argv[2] }) else null) ?? 16.0;
+    const ch_u = (if (argc >= 4) ugJsToF64Opt(ctx, unsafe { argv[3] }) else null) ?? 8.0;
+    const ex_u = (if (argc >= 5) ugJsToF64Opt(ctx, unsafe { argv[4] }) else null) ?? 8.0;
+    const lin_fn = if (argc >= 6) unsafe { argv[5] } else jsNull();
+    const sign_fn = if (argc >= 7) unsafe { argv[6] } else jsNull();
+
+    const r = ugEvalBasicShapeComputedWithCtx(uctx, shape_input, element, fs, ch_u, ex_u, lin_fn, sign_fn);
+    const obj = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, obj, "res", jsNewString(ctx, r.res));
+    * = JS_SetPropertyStr(ctx, obj, "tail", jsNewString(ctx, r.tail));
+    return obj;
+}
+
+// =========================================================================
+// 10. Registration Entrypoint
+// =========================================================================
+
+pub fn registerWindowCssUsedGeom(ctx: *JSContext, global: JSValue) {
+    defineMethod(ctx, global, "__capsurf_win_formatCssPx", qjs_win_formatCssPx, 1);
+    defineMethod(ctx, global, "__capsurf_win_getViewportMetricsForElement", qjs_win_getViewportMetricsForElement, 1);
+    defineMethod(ctx, global, "__capsurf_win_resolveComputedUrlString", qjs_win_resolveComputedUrlString, 2);
+    defineMethod(ctx, global, "__capsurf_win_evalCssLengthExpr", qjs_win_evalCssLengthExpr, 4);
+    defineMethod(ctx, global, "__capsurf_win_hasLayoutBox", qjs_win_hasLayoutBox, 2);
+    defineMethod(ctx, global, "__capsurf_win_syncAnimMapForUsedSize", qjs_win_syncAnimMapForUsedSize, 2);
+    defineMethod(ctx, global, "__capsurf_win_computeElementUsedWidthPx", qjs_win_computeElementUsedWidthPx, 3);
+    defineMethod(ctx, global, "__capsurf_win_computeElementUsedHeightPx", qjs_win_computeElementUsedHeightPx, 3);
+    defineMethod(ctx, global, "__capsurf_win_findStickyScrollportSize", qjs_win_findStickyScrollportSize, 2);
+    defineMethod(ctx, global, "__capsurf_win_evalCssAngleDeg", qjs_win_evalCssAngleDeg, 1);
+    defineMethod(ctx, global, "__capsurf_win_resolveTextShadowValue", qjs_win_resolveTextShadowValue, 3);
+    defineMethod(ctx, global, "__capsurf_win_makeEvalLinLenPctTok", qjs_win_makeEvalLinLenPctTok, 3);
+    defineMethod(ctx, global, "__capsurf_win_evalBasicShapeComputedWithCtx", qjs_win_evalBasicShapeComputedWithCtx, 7);
+}

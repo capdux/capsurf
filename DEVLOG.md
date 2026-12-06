@@ -4323,3 +4323,7 @@
   - `node_core_impl.cp` 扩展后一次通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,145,546` B（累计瘦身 3,138,470 B，减幅达 73.26%）。
 - **Phase 1362A — `CharacterData`/`Text` 构造器与 `Node.prototype.tagName` 下沉 CP 底座**:
   - `node_core_impl.cp` 扩展后一次通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,136,298` B（累计瘦身 3,147,718 B，减幅达 73.48%）。
+
+## Phase 1363: `window.js` 全量主力与 `node-base.js` 下沉 CP（`runtime.js` 323 KB）
+- **核心架构**：将 `window.js` 中 CSSOM `getComputedStyle`（拆分为 7 个模块并通过 `__capsurf_win_applyUsedValuesToComputedMap` 串接 `Part1 -> Mid -> Part2` 共享 `stateObj`）、Typed OM、`Document` 成员与生命周期、键盘/焦点/鼠标事件派发、Worker/WebRTC/Permissions/IdleDetector 及尾部全局对象全部下沉至 `src/js/impl/window_*.cp`；同时将 `node-base.js` 剩余 995 行下沉至 `src/js/impl/node_dom_core_impl.cp`。
+- **验证**：`cpc fix` + `cpc brief -n 8` 4 门禁全过，`node -c src/js/runtime.js` 通过，`cap run test/unit/js/test_js_dom.cp` 9/9 全绿；`runtime.js` 体积由 `1,136,298` B 降至 `323,049` B（累计 `-92.46%`）。

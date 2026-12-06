@@ -6621,3 +6621,17 @@
 - **Phase 1362A (`node_core_impl.cp` `CharacterData`/`Text` Constructors Native CP Sink)**:
   - `src/js/impl/node_core_impl.cp` (修改): 新增 `CharacterData`、`Text` 原生构造器与 `Node.prototype.tagName` 包装。
   - `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `node-base.js` 245 行；`runtime.js` 降至 `1,136,298` B（-9,248 B）。
+
+### Phase 1363 (2026-12-07)
+- **新增 CP 模块**：
+  - `src/js/impl/window_css_rules_impl.cp`、`src/js/impl/window_css_rawmap_impl.cp`、`src/js/impl/window_css_used_geom_impl.cp`、`src/js/impl/window_css_used_p1_impl.cp`、`src/js/impl/window_css_used_mid_impl.cp`、`src/js/impl/window_css_used_p2_impl.cp`、`src/js/impl/window_css_gcs_impl.cp`（CSSOM `getComputedStyle` 全栈 CP 化）
+  - `src/js/impl/window_css_typed_om_impl.cp`（CSS Typed OM 与 `DOMMatrix`）
+  - `src/js/impl/window_lifecycle_doc_impl.cp`（HTML5 生命周期派发、`DocumentType` 与 `Document` 成员）
+  - `src/js/impl/window_kbd_focus_impl.cp`（Named Globals、键盘/Tab 焦点导航、`postMessage`/iframe 求值、Pointer/Mouse/Wheel/Touch 派发）
+  - `src/js/impl/window_hit_pointer_impl.cp`（`syncNamedGlobals`、`window.on*` 事件处理器、Worker/SharedWorker、WebRTC、Permissions、IdleDetector、Autofill）
+  - `src/js/impl/window_tail_globals_impl.cp`（`Intl`、`Notification`、`console`、`CacheStorage`、`open`、Wasm、`btoa`/`atob`、`SharedArrayBuffer`）
+  - `src/js/impl/node_dom_core_impl.cp`（`Node` 核心、`executeConnectedScripts`、`moveBefore`、`innerHTML`、命名空间方法）
+- **修改**：
+  - `src/js/impl/cssom_props_impl.cp`（新增 `CSS.registerProperty`、`CSS.<unit>`、`CSS.elementSources`、`__capsurf_parsePropertySyntax`）
+  - `src/js/dom_binding.cp`（挂载上述 13 个 CP 模块注册函数）
+  - `src/js/shim/window.js`（755 KB -> 49.6 KB）、`src/js/shim/node-base.js`（100% 清空）、`src/js/runtime.js`（`323,049` B）、`src/js/runtime_source.cp`
