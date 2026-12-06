@@ -4207,3 +4207,5 @@
   - `canvas2d_impl.cp` 完整接管 `CanvasRenderingContext2D`/`Path2D`/`ImageData`/`TextMetrics`/`CanvasGradient`/`CanvasPattern`，`runtime.js` 累计瘦身达 745,011 B（`3.53 MB`）。
 - **Phase 1333A — XPath 1.0 解析与求值引擎全面下沉 CP 底座**:
   - `xpath_impl.cp` 上线，`src/js/shim/xpath.js` 彻底清零，`runtime.js` 跌破 3.50 MB（`3,494,404` B，累计瘦身 789,612 B）。
+- **Phase 1333B — 视口/导航/媒体/字幕杂项 Web API 下沉 CP 底座**:
+  - `web_apis_misc_impl.cp` 上线，累计瘦身突破 803 KB（`3,480,720` B）。
