@@ -41,6 +41,7 @@ import { registerFetchCore } from "./impl/fetch_core_impl.cp";
 import { registerIndexedDBClasses } from "./impl/idb_impl.cp";
 import { registerEventsCoreClasses } from "./impl/events_core_impl.cp";
 import { registerSelectorHelpers } from "./impl/selector_impl.cp";
+import { registerCustomElementAndDialogClasses } from "./impl/html_element_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5346,6 +5347,17 @@ let g_dom_raw_rt_ptr: *!? = null;
     return jsUndefined();
 }
 
+@c fn js_capsurf_register_custom_element_and_dialog(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    if (ptr := g_dom_raw_rt_ptr) {
+        const rt = unsafe { @as(*JSRuntime, @ptrCast(ptr)) };
+        const g = JS_GetGlobalObject(ctx);
+        registerCustomElementAndDialogClasses(ctx, rt, g);
+        JS_FreeValue(ctx, g);
+    }
+    return jsUndefined();
+}
+
 @c fn js_capsurf_native_pump_timers(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const ptr = JS_GetContextOpaque(ctx);
@@ -5660,6 +5672,7 @@ pub fn mountDom(
     defineMethod(raw_ctx, global_obj, "__capsurf_register_web_apis_misc_classes", js_capsurf_register_web_apis_misc_classes, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_fetch_core", js_capsurf_register_fetch_core, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_indexeddb_classes", js_capsurf_register_indexeddb_classes, 0);
+    defineMethod(raw_ctx, global_obj, "__capsurf_register_custom_element_and_dialog", js_capsurf_register_custom_element_and_dialog, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_doc", js_capsurf_parse_html_doc, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_event_subclasses", js_capsurf_register_event_subclasses, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_messaging_classes", js_capsurf_register_messaging_classes, 0);

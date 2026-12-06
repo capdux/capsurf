@@ -835,8 +835,8 @@ function installShim(global) {
   if (typeof installLabelElement === "function") {
     installLabelElement(global);
   }
-  if (typeof installDialogElement === "function") {
-    installDialogElement(global);
+  if (typeof global.__capsurf_register_custom_element_and_dialog === "function") {
+    global.__capsurf_register_custom_element_and_dialog();
   }
 
   // 12. Install window environment

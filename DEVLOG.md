@@ -4221,3 +4221,5 @@
   - `events_core_impl.cp` 上线，`src/js/shim/events/event.js` 与 `dispatch.js` 彻底清零，`runtime.js` 降至 `3,104,725` B（累计瘦身 1,179,291 B）。
 - **Phase 1336B — CSS 选择器解析与 DOM 匹配引擎下沉 CP 底座**:
   - `selector_impl.cp` 一次通过编译与测试，`runtime.js` 降至 `3,029,561` B（累计瘦身 1,254,455 B）。
+- **Phase 1337A — Custom Elements v1 与 `HTMLDialogElement` 下沉 CP 底座（跌破 3.00 MB）**:
+  - `html_element_impl.cp` 一次通过编译与测试，`runtime.js` 降至 `2,997,536` B（累计瘦身 1,286,480 B，-30.0%）。

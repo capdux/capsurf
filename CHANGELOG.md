@@ -6468,3 +6468,6 @@
 - **Phase 1336B (CSS Selector Parser & Matcher Native CP Sink — 累计瘦身突破 1.25 MB)**:
   - `src/js/impl/selector_impl.cp` (新增/接入): 原生实现完整 CSS 选择器预处理、规范化、伪类/属性/组合子匹配与子树遍历引擎。
   - `src/js/dom_binding.cp`, `src/js/shim/selector.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简 `selector.js` 至 20 行桥接；`runtime.js` 降至 `3,029,561` B（-75,164 B）。
+- **Phase 1337A (`CustomElements`/`ElementInternals`/`HTMLDialogElement` Native CP Sink — 正式跌破 3.00 MB 大关)**:
+  - `src/js/impl/html_element_impl.cp` (新增/接入): 原生实现 `CustomElementRegistry`、`ElementInternals`、`CustomStateSet`、`HTMLDialogElement` 与自定义元素升级链路。
+  - `src/js/dom_binding.cp`, `src/js/shim/index.js`, `src/js/shim/element/custom-element.js`, `src/js/shim/element/dialog.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并彻底清空 `custom-element.js` 与 `dialog.js`；`runtime.js` 降至 `2,997,536` B（-32,025 B）。
