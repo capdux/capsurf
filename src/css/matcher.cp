@@ -164,6 +164,9 @@ pub enum PseudoKind {
     Link,
     Visited,
     PopoverOpen,
+    Checked,
+    Disabled,
+    Enabled,
 }
 
 pub enum ComponentKind {
@@ -845,6 +848,15 @@ pub struct SelectorParser {
                 } else if (std.ascii.eqlIgnoreCase(p_name, "popover-open")) {
                     p_comp.pseudo_kind = PseudoKind.PopoverOpen;
                     spec.class_like_selectors += 1;
+                } else if (std.ascii.eqlIgnoreCase(p_name, "checked")) {
+                    p_comp.pseudo_kind = PseudoKind.Checked;
+                    spec.class_like_selectors += 1;
+                } else if (std.ascii.eqlIgnoreCase(p_name, "disabled")) {
+                    p_comp.pseudo_kind = PseudoKind.Disabled;
+                    spec.class_like_selectors += 1;
+                } else if (std.ascii.eqlIgnoreCase(p_name, "enabled")) {
+                    p_comp.pseudo_kind = PseudoKind.Enabled;
+                    spec.class_like_selectors += 1;
                 } else if (std.ascii.eqlIgnoreCase(p_name, "before") || std.ascii.eqlIgnoreCase(p_name, "after") || std.ascii.eqlIgnoreCase(p_name, "first-letter") || std.ascii.eqlIgnoreCase(p_name, "first-line")) {
                     p_comp.kind = ComponentKind.PseudoElement;
                     spec.element_selectors += 1;
@@ -1361,6 +1373,9 @@ pub struct Matcher {
             .Link => (std.ascii.eqlIgnoreCase(node.tag_name, "a") || std.ascii.eqlIgnoreCase(node.tag_name, "area") || std.ascii.eqlIgnoreCase(node.tag_name, "link")) && node.getAttribute("href") != null,
             .Visited => false,
             .PopoverOpen => node_id != NULL_NODE && node.popover_open,
+            .Checked => node_id != NULL_NODE && node.isChecked(),
+            .Disabled => node_id != NULL_NODE && doc.isElementDisabled(node_id),
+            .Enabled => node_id != NULL_NODE && doc.isElementEnabled(node_id),
         };
     }
 
@@ -1548,20 +1563,117 @@ pub struct Matcher {
         return max_spec;
     }
 
-    /// Cache-friendly O(N) linear scan over `doc.nodes.items[1..]` returning the first matching `NodeId` with an explicit `:scope` root.
+    /// Pre-order subtree traversal under `root_scope_node` (strict descendants) returning the first matching `NodeId`.
     static fn querySelectorScoped(doc: *const Document, root_scope_node: NodeId, selector_str: []const u8): NodeId {
+        if (root_scope_node == NULL_NODE || @as(usize, root_scope_node) >= doc.nodes.items.len) {
+            return NULL_NODE;
+        }
         const prev_scope = g_scope_root_node;
         g_scope_root_node = root_scope_node;
         defer g_scope_root_node = prev_scope;
-        return Matcher.querySelector(doc, selector_str);
+
+        let fallback_list = SelectorList{};
+        const cached_idx = g_selector_cache.acquire(selector_str);
+        defer {
+            if (idx := cached_idx) {
+                g_selector_cache.releasePin(idx);
+            }
+        }
+        let list_ptr: *const SelectorList = undefined;
+        if (idx := cached_idx) {
+            list_ptr = &g_selector_cache.slots[idx].list;
+        } else {
+            fallback_list = SelectorList.parse(selector_str);
+            list_ptr = &fallback_list;
+        }
+        if (list_ptr.count == 0) {
+            return NULL_NODE;
+        }
+
+        let curr = doc.nodes.items[@as(usize, root_scope_node)].first_child;
+        while (curr != NULL_NODE && @as(usize, curr) < doc.nodes.items.len) {
+            const cn = &doc.nodes.items[@as(usize, curr)];
+            if (cn.node_type == NodeType.Element) {
+                if (Matcher.matchesSelectorListPtr(doc, curr, list_ptr)) {
+                    return curr;
+                }
+            }
+            if (cn.first_child != NULL_NODE) {
+                curr = cn.first_child;
+            } else {
+                while (curr != NULL_NODE && curr != root_scope_node) {
+                    const n = &doc.nodes.items[@as(usize, curr)];
+                    if (n.next_sibling != NULL_NODE) {
+                        curr = n.next_sibling;
+                        break;
+                    }
+                    curr = n.parent;
+                }
+                if (curr == root_scope_node) {
+                    break;
+                }
+            }
+        }
+        return NULL_NODE;
     }
 
-    /// Cache-friendly O(N) linear scan over `doc.nodes.items[1..]` writing all matching `NodeId`s into `out_ids` with an explicit `:scope` root.
+    /// Pre-order subtree traversal under `root_scope_node` (strict descendants) writing all matching `NodeId`s into `out_ids`.
     static fn querySelectorAllScoped(doc: *const Document, root_scope_node: NodeId, selector_str: []const u8, out_ids: []NodeId): usize {
+        if (root_scope_node == NULL_NODE || @as(usize, root_scope_node) >= doc.nodes.items.len || out_ids.len == 0) {
+            return 0;
+        }
         const prev_scope = g_scope_root_node;
         g_scope_root_node = root_scope_node;
         defer g_scope_root_node = prev_scope;
-        return Matcher.querySelectorAll(doc, selector_str, out_ids);
+
+        let fallback_list = SelectorList{};
+        const cached_idx = g_selector_cache.acquire(selector_str);
+        defer {
+            if (idx := cached_idx) {
+                g_selector_cache.releasePin(idx);
+            }
+        }
+        let list_ptr: *const SelectorList = undefined;
+        if (idx := cached_idx) {
+            list_ptr = &g_selector_cache.slots[idx].list;
+        } else {
+            fallback_list = SelectorList.parse(selector_str);
+            list_ptr = &fallback_list;
+        }
+        if (list_ptr.count == 0) {
+            return 0;
+        }
+
+        let count: usize = 0;
+        let curr = doc.nodes.items[@as(usize, root_scope_node)].first_child;
+        while (curr != NULL_NODE && @as(usize, curr) < doc.nodes.items.len && count < out_ids.len) {
+            const cn = &doc.nodes.items[@as(usize, curr)];
+            if (cn.node_type == NodeType.Element) {
+                if (Matcher.matchesSelectorListPtr(doc, curr, list_ptr)) {
+                    out_ids[count] = curr;
+                    count += 1;
+                    if (count >= out_ids.len) {
+                        break;
+                    }
+                }
+            }
+            if (cn.first_child != NULL_NODE) {
+                curr = cn.first_child;
+            } else {
+                while (curr != NULL_NODE && curr != root_scope_node) {
+                    const n = &doc.nodes.items[@as(usize, curr)];
+                    if (n.next_sibling != NULL_NODE) {
+                        curr = n.next_sibling;
+                        break;
+                    }
+                    curr = n.parent;
+                }
+                if (curr == root_scope_node) {
+                    break;
+                }
+            }
+        }
+        return count;
     }
 
     /// Cache-friendly O(N) linear scan over `doc.nodes.items[1..]` returning the first matching `NodeId`.

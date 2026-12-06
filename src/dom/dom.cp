@@ -165,6 +165,9 @@ pub struct NodeData {
     needs_layout: bool = false;
     is_display_none: bool = false;
     popover_open: bool = false;
+    checked_state: bool? = null;
+    selected_state: bool? = null;
+    disabled_state: bool? = null;
     source_line: u32 = 0;
 
     static fn hashLowerAscii(s: []const u8): u32 {
@@ -296,6 +299,52 @@ pub struct NodeData {
 
     fn hasAttribute(attr_name: []const u8): bool {
         return _.getAttribute(attr_name) != null;
+    }
+
+    fn isChecked(): bool {
+        if (_.node_type != NodeType.Element) {
+            return false;
+        }
+        if (std.ascii.eqlIgnoreCase(_.tag_name, "input")) {
+            if (t := _.getAttribute("type")) {
+                if (!std.ascii.eqlIgnoreCase(t, "checkbox") && !std.ascii.eqlIgnoreCase(t, "radio")) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+            if (v := _.checked_state) {
+                return v;
+            }
+            return _.hasAttribute("checked");
+        }
+        if (std.ascii.eqlIgnoreCase(_.tag_name, "option")) {
+            if (v := _.selected_state) {
+                return v;
+            }
+            return _.hasAttribute("selected");
+        }
+        return false;
+    }
+
+    fn canBeDisabled(): bool {
+        if (_.node_type != NodeType.Element) {
+            return false;
+        }
+        return std.ascii.eqlIgnoreCase(_.tag_name, "button") ||
+            std.ascii.eqlIgnoreCase(_.tag_name, "input") ||
+            std.ascii.eqlIgnoreCase(_.tag_name, "select") ||
+            std.ascii.eqlIgnoreCase(_.tag_name, "textarea") ||
+            std.ascii.eqlIgnoreCase(_.tag_name, "fieldset") ||
+            std.ascii.eqlIgnoreCase(_.tag_name, "optgroup") ||
+            std.ascii.eqlIgnoreCase(_.tag_name, "option");
+    }
+
+    fn hasOwnDisabled(): bool {
+        if (v := _.disabled_state) {
+            return v;
+        }
+        return _.hasAttribute("disabled");
     }
 
     fn setAttribute(*_, name: []const u8, value: []const u8) {
@@ -1229,6 +1278,99 @@ pub struct Document {
 
         // HTML default directionality is LTR
         return want_ltr;
+    }
+
+    fn isInFirstLegendOfFieldset(node_id: NodeId, fieldset_id: NodeId): bool {
+        const fs = &_.nodes.items[@as(usize, fieldset_id)];
+        let first_legend: NodeId = NULL_NODE;
+        let ch = fs.first_child;
+        while (ch != NULL_NODE && @as(usize, ch) < _.nodes.items.len) {
+            const cnode = &_.nodes.items[@as(usize, ch)];
+            if (cnode.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(cnode.tag_name, "legend")) {
+                first_legend = ch;
+                break;
+            }
+            ch = cnode.next_sibling;
+        }
+        if (first_legend == NULL_NODE) {
+            return false;
+        }
+        let cur = node_id;
+        let guard: usize = 0;
+        while (cur != NULL_NODE && cur != fieldset_id && @as(usize, cur) < _.nodes.items.len && guard < 1024) : (guard += 1) {
+            if (cur == first_legend) {
+                return true;
+            }
+            cur = _.nodes.items[@as(usize, cur)].parent;
+        }
+        return false;
+    }
+
+    fn isElementDisabled(node_id: NodeId): bool {
+        if (node_id == NULL_NODE || @as(usize, node_id) >= _.nodes.items.len) {
+            return false;
+        }
+        const node = &_.nodes.items[@as(usize, node_id)];
+        if (!node.canBeDisabled()) {
+            return false;
+        }
+        if (node.hasOwnDisabled()) {
+            return true;
+        }
+        if (std.ascii.eqlIgnoreCase(node.tag_name, "button") ||
+            std.ascii.eqlIgnoreCase(node.tag_name, "input") ||
+            std.ascii.eqlIgnoreCase(node.tag_name, "select") ||
+            std.ascii.eqlIgnoreCase(node.tag_name, "textarea"))
+        {
+            let cur = node.parent;
+            let guard: usize = 0;
+            while (cur != NULL_NODE && @as(usize, cur) < _.nodes.items.len && guard < 1024) : (guard += 1) {
+                const p = &_.nodes.items[@as(usize, cur)];
+                if (p.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(p.tag_name, "fieldset") && p.hasOwnDisabled()) {
+                    if (!_.isInFirstLegendOfFieldset(node_id, cur)) {
+                        return true;
+                    }
+                }
+                cur = p.parent;
+            }
+            return false;
+        }
+        if (std.ascii.eqlIgnoreCase(node.tag_name, "optgroup")) {
+            let cur = node.parent;
+            let guard: usize = 0;
+            while (cur != NULL_NODE && @as(usize, cur) < _.nodes.items.len && guard < 1024) : (guard += 1) {
+                const p = &_.nodes.items[@as(usize, cur)];
+                if (p.node_type == NodeType.Element) {
+                    if (std.ascii.eqlIgnoreCase(p.tag_name, "datalist")) return false;
+                    if (std.ascii.eqlIgnoreCase(p.tag_name, "select")) return _.isElementDisabled(cur);
+                }
+                cur = p.parent;
+            }
+            return false;
+        }
+        if (std.ascii.eqlIgnoreCase(node.tag_name, "option")) {
+            let cur = node.parent;
+            let guard: usize = 0;
+            while (cur != NULL_NODE && @as(usize, cur) < _.nodes.items.len && guard < 1024) : (guard += 1) {
+                const p = &_.nodes.items[@as(usize, cur)];
+                if (p.node_type == NodeType.Element) {
+                    if (std.ascii.eqlIgnoreCase(p.tag_name, "datalist")) return false;
+                    if (std.ascii.eqlIgnoreCase(p.tag_name, "optgroup") && p.hasOwnDisabled()) return true;
+                    if (std.ascii.eqlIgnoreCase(p.tag_name, "select")) return _.isElementDisabled(cur);
+                }
+                cur = p.parent;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    fn isElementEnabled(node_id: NodeId): bool {
+        if (node_id == NULL_NODE || @as(usize, node_id) >= _.nodes.items.len) {
+            return false;
+        }
+        const node = &_.nodes.items[@as(usize, node_id)];
+        return node.canBeDisabled() && !_.isElementDisabled(node_id);
     }
 
     pub fn getAutoDirection(node_id: NodeId): []const u8 {

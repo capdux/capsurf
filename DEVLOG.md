@@ -4163,3 +4163,5 @@
   - `NodeType.DocumentFragment` 与 `appendChild`/`insertBefore` 碎片展开已全部进入 `src/dom/dom.cp` 底座，并通过 `resolveOrCreateNativeChild`（`{ ... }` 作用域隔离 `ctx` 借用）平滑兼容 JS 侧既有 `DocumentFragment`/`Comment` 对象。
 - **Phase 1321B — `TextDecoder`/`TextEncoder` 全面下沉 CP 底座**:
   - 在 `encoding_impl.cp` 中实现 `TextDecoder` 全量流式/BOM/fatal 状态机与单字节/CJK 查找表，消除 JS 逐字节解码循环；`encoding/api-basics` 6/6、`encoding/streams/` 10/14 (111/118) 稳定通过。
+- **Phase 1322A — 原生 CSS 选择器引擎补全表单伪类与作用域前序遍历**:
+  - 为 `src/css/matcher.cp` 补齐 `:checked`、`:disabled`、`:enabled` 及严格子树前序遍历的 `querySelectorScoped`/`querySelectorAllScoped`，为下一步整块移除 `src/js/shim/selector.js` 扫清核心底座障碍。

@@ -6368,3 +6368,6 @@
 - **Phase 1321B (`TextDecoder` & `TextEncoder` CP Sink)**:
   - `src/js/impl/encoding_impl.cp` (新增): 基于 `cap:encoding` `lookupEncodingLabel` 与静态代码页表实现 `TextDecoder`/`TextEncoder` 原生 QuickJS 类与流式状态机。
   - `src/js/dom_binding.cp`, `src/js/shim/file.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `registerEncodingClasses` 并删除 `file.js` L1807-2264；`runtime.js` 降至 `4,161,032` B（-20,242 B）。
+- **Phase 1322A (`Matcher` `:checked`/`:disabled`/`:enabled` & Pre-order Scoped Queries)**:
+  - `src/dom/dom.cp`: 新增 `NodeData` 表单状态字段与 `isChecked`/`canBeDisabled`/`isElementDisabled`/`isElementEnabled`。
+  - `src/css/matcher.cp`: 新增 `PseudoKind.{Checked, Disabled, Enabled}` 与严格前序子树遍历的 `querySelectorScoped`/`querySelectorAllScoped`（跳过全文档 `#id` 快速路径并支持断连子树）。
