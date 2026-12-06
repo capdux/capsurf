@@ -6459,3 +6459,6 @@
 - **Phase 1335A (`fetch` Core Engine Native CP Sink — 累计瘦身突破 1.10 MB)**:
   - `src/js/impl/fetch_core_impl.cp` (新增/接入): 原生实现 `fetch` / `__capsurf_native_fetch` 全协议与 CORS/Redirect 状态机。
   - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 3,066 行；`runtime.js` 降至 `3,183,276` B（-147,783 B）。
+- **Phase 1335B (IndexedDB `cap:web/idb` Native CP Sink)**:
+  - `src/js/impl/idb_impl.cp` (新增/接入): 基于官方标准库 `cap:web/idb` 原生实现完整 IndexedDB 引擎（`IDBFactory`..`IDBKeyRange`）。
+  - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 356 行；`runtime.js` 降至 `3,170,203` B（-13,073 B）。

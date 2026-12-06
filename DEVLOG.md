@@ -4215,3 +4215,5 @@
   - `collections_node_impl.cp` 上线，`collections.js` 35 KB 几乎清零，`runtime.js` 累计瘦身达 952,957 B（`3.33 MB`）。
 - **Phase 1335A — WHATWG `fetch()` 核心引擎下沉 CP 底座（累计瘦身突破 1.10 MB）**:
   - `fetch_core_impl.cp` 单波削减 `window.js` 3,066 行（-147,783 B），`runtime.js` 降至 `3,183,276` B（累计瘦身 1,100,740 B）。
+- **Phase 1335B — IndexedDB 全栈基于 `cap:web/idb` 正式上线**:
+  - 在 `cp_agy` 修复 `cap:web/idb/cursor.cp` 后第一时间解封接入，`runtime.js` 降至 `3,170,203` B（累计瘦身 1,113,813 B）。
