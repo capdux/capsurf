@@ -316,6 +316,7 @@ pub struct PendingFetchBody {
     has_meta: bool = false,
     failed: bool = false,
     active: bool = false,
+    session_ptr: (*void)? = null,
 }
 
 const MAX_PENDING_FETCH_BODIES: usize = 32;
@@ -359,6 +360,7 @@ fn freePendingRedirectHop(hop: *PendingRedirectHop) {
 }
 
 fn writePendingFetchSlot(
+    session_ptr: (*void)?,
     url: []const u8,
     final_url: []const u8,
     body: []const u8,
@@ -442,18 +444,27 @@ fn writePendingFetchSlot(
         };
     }
     slot.active = true;
+    slot.session_ptr = session_ptr;
 }
 
 pub fn recordPendingFetchBody(url: []const u8, body: []const u8) {
-    writePendingFetchSlot(url, "", body, 200, "OK", "", "", "", "", 0, 0, [], false, false);
+    writePendingFetchSlot(null, url, "", body, 200, "OK", "", "", "", "", 0, 0, [], false, false);
+}
+
+pub fn recordPendingFetchBodyForSession(session_ptr: (*void)?, url: []const u8, body: []const u8) {
+    writePendingFetchSlot(session_ptr, url, "", body, 200, "OK", "", "", "", "", 0, 0, [], false, false);
 }
 
 pub fn recordPendingFetchFailed(url: []const u8) {
-    writePendingFetchSlot(url, "", "", 0, "", "", "", "", "", 0, 0, [], false, true);
+    writePendingFetchSlot(null, url, "", "", 0, "", "", "", "", "", 0, 0, [], false, true);
 }
 
 pub fn recordPendingFetchFailedWithError(url: []const u8, err_text: []const u8) {
-    writePendingFetchSlot(url, "", "", 0, err_text, "", "", "", "", 0, 0, [], false, true);
+    writePendingFetchSlot(null, url, "", "", 0, err_text, "", "", "", "", 0, 0, [], false, true);
+}
+
+pub fn recordPendingFetchFailedWithErrorForSession(session_ptr: (*void)?, url: []const u8, err_text: []const u8) {
+    writePendingFetchSlot(session_ptr, url, "", "", 0, err_text, "", "", "", "", 0, 0, [], false, true);
 }
 
 pub fn recordPendingFetchMeta(
@@ -467,7 +478,22 @@ pub fn recordPendingFetchMeta(
     resp_headers_text: []const u8,
     wire_body_len: usize,
 ) {
-    writePendingFetchSlot(url, "", body, status_code, status_text, raw_headers, mime_type, req_headers_text, resp_headers_text, wire_body_len, 0, [], true, false);
+    writePendingFetchSlot(null, url, "", body, status_code, status_text, raw_headers, mime_type, req_headers_text, resp_headers_text, wire_body_len, 0, [], true, false);
+}
+
+pub fn recordPendingFetchMetaForSession(
+    session_ptr: (*void)?,
+    url: []const u8,
+    body: []const u8,
+    status_code: u32,
+    status_text: []const u8,
+    raw_headers: []const u8,
+    mime_type: []const u8,
+    req_headers_text: []const u8,
+    resp_headers_text: []const u8,
+    wire_body_len: usize,
+) {
+    writePendingFetchSlot(session_ptr, url, "", body, status_code, status_text, raw_headers, mime_type, req_headers_text, resp_headers_text, wire_body_len, 0, [], true, false);
 }
 
 pub fn recordPendingFetchMetaWithRedirects(
@@ -484,7 +510,25 @@ pub fn recordPendingFetchMetaWithRedirects(
     redirect_count: usize,
     redirect_hops: [6]RedirectHop,
 ) {
-    writePendingFetchSlot(url, final_url, body, status_code, status_text, raw_headers, mime_type, req_headers_text, resp_headers_text, wire_body_len, redirect_count, redirect_hops[0..], true, false);
+    writePendingFetchSlot(null, url, final_url, body, status_code, status_text, raw_headers, mime_type, req_headers_text, resp_headers_text, wire_body_len, redirect_count, redirect_hops[0..], true, false);
+}
+
+pub fn recordPendingFetchMetaWithRedirectsForSession(
+    session_ptr: (*void)?,
+    url: []const u8,
+    final_url: []const u8,
+    body: []const u8,
+    status_code: u32,
+    status_text: []const u8,
+    raw_headers: []const u8,
+    mime_type: []const u8,
+    req_headers_text: []const u8,
+    resp_headers_text: []const u8,
+    wire_body_len: usize,
+    redirect_count: usize,
+    redirect_hops: [6]RedirectHop,
+) {
+    writePendingFetchSlot(session_ptr, url, final_url, body, status_code, status_text, raw_headers, mime_type, req_headers_text, resp_headers_text, wire_body_len, redirect_count, redirect_hops[0..], true, false);
 }
 
 pub struct PendingFetchResult {
@@ -506,50 +550,73 @@ pub struct PendingFetchResult {
     failed: bool = false,
 }
 
+fn takePendingFetchSlot(slot: *PendingFetchBody): PendingFetchResult {
+    const b = slot.body;
+    const fu = slot.final_url;
+    const h = slot.raw_headers;
+    const req_ht = slot.req_headers_text;
+    const resp_ht = slot.resp_headers_text;
+    const rc = slot.redirect_count;
+    const is_failed = slot.failed;
+    slot.body = [];
+    slot.final_url = [];
+    slot.raw_headers = [];
+    slot.req_headers_text = [];
+    slot.resp_headers_text = [];
+    slot.redirect_count = 0;
+    slot.failed = false;
+    slot.active = false;
+    slot.session_ptr = null;
+    let res = PendingFetchResult{
+        found: true,
+        final_url: fu,
+        body: b,
+        status_code: slot.status_code,
+        status_text_len: slot.status_text_len,
+        mime_len: slot.mime_len,
+        raw_headers: h,
+        req_headers_text: req_ht,
+        resp_headers_text: resp_ht,
+        wire_body_len: slot.wire_body_len,
+        redirect_count: rc,
+        has_meta: slot.has_meta,
+        failed: is_failed,
+    };
+    let hi: usize = 0;
+    while (hi < 6) : (hi += 1) {
+        res.redirect_hops[hi] = slot.redirect_hops[hi];
+        slot.redirect_hops[hi] = PendingRedirectHop{};
+    }
+    if (slot.status_text_len > 0) @memcpy(res.status_text_buf[0..slot.status_text_len], slot.status_text_buf[0..slot.status_text_len]);
+    if (slot.mime_len > 0) @memcpy(res.mime_buf[0..slot.mime_len], slot.mime_buf[0..slot.mime_len]);
+    return res;
+}
+
 pub fn consumePendingFetchBody(url: []const u8): PendingFetchResult {
+    return consumePendingFetchBodyForSession(null, url);
+}
+
+pub fn consumePendingFetchBodyForSession(session_ptr: (*void)?, url: []const u8): PendingFetchResult {
     if (url.len == 0) return PendingFetchResult{};
     let i: usize = 0;
     while (i < MAX_PENDING_FETCH_BODIES) : (i += 1) {
         let slot = &g_pending_fetch_bodies[i];
-        if (slot.active && std.mem.eql(u8, slot.url_buf[0..slot.url_len], url)) {
-            const b = slot.body;
-            const fu = slot.final_url;
-            const h = slot.raw_headers;
-            const req_ht = slot.req_headers_text;
-            const resp_ht = slot.resp_headers_text;
-            const rc = slot.redirect_count;
-            const is_failed = slot.failed;
-            slot.body = [];
-            slot.final_url = [];
-            slot.raw_headers = [];
-            slot.req_headers_text = [];
-            slot.resp_headers_text = [];
-            slot.redirect_count = 0;
-            slot.failed = false;
-            slot.active = false;
-            let res = PendingFetchResult{
-                found: true,
-                final_url: fu,
-                body: b,
-                status_code: slot.status_code,
-                status_text_len: slot.status_text_len,
-                mime_len: slot.mime_len,
-                raw_headers: h,
-                req_headers_text: req_ht,
-                resp_headers_text: resp_ht,
-                wire_body_len: slot.wire_body_len,
-                redirect_count: rc,
-                has_meta: slot.has_meta,
-                failed: is_failed,
-            };
-            let hi: usize = 0;
-            while (hi < 6) : (hi += 1) {
-                res.redirect_hops[hi] = slot.redirect_hops[hi];
-                slot.redirect_hops[hi] = PendingRedirectHop{};
+        if (!slot.active || !std.mem.eql(u8, slot.url_buf[0..slot.url_len], url)) continue;
+        if (session_ptr != null) {
+            if (slot.session_ptr != null && unsafe { @intFromPtr(slot.session_ptr.?) == @intFromPtr(session_ptr.?) }) {
+                return takePendingFetchSlot(slot);
             }
-            if (slot.status_text_len > 0) @memcpy(res.status_text_buf[0..slot.status_text_len], slot.status_text_buf[0..slot.status_text_len]);
-            if (slot.mime_len > 0) @memcpy(res.mime_buf[0..slot.mime_len], slot.mime_buf[0..slot.mime_len]);
-            return res;
+        } else if (slot.session_ptr == null) {
+            return takePendingFetchSlot(slot);
+        }
+    }
+    if (session_ptr != null) {
+        let j: usize = 0;
+        while (j < MAX_PENDING_FETCH_BODIES) : (j += 1) {
+            let slot = &g_pending_fetch_bodies[j];
+            if (slot.active && slot.session_ptr == null && std.mem.eql(u8, slot.url_buf[0..slot.url_len], url)) {
+                return takePendingFetchSlot(slot);
+            }
         }
     }
     return PendingFetchResult{};

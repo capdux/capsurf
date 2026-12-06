@@ -371,15 +371,29 @@ fn hlPushHistoryEntry(ctx: *JSContext, nav: *NavState, state_val: JSValue, url: 
     }) catch {};
 }
 
+fn hlGetNativeEventCtor(ctx: *JSContext, global: JSValue, name: [*:0]const u8): JSValue {
+    const ne = hlGetPropStr(ctx, global, "__capsurf_nativeEvents");
+    if (!jsIsUndefined(ne) && !jsIsNull(ne)) {
+        const c = hlGetPropStr(ctx, ne, name);
+        if (JS_IsFunction(ctx, c)) {
+            JS_FreeValue(ctx, ne);
+            return c;
+        }
+        JS_FreeValue(ctx, c);
+    }
+    JS_FreeValue(ctx, ne);
+    return hlGetPropStr(ctx, global, name);
+}
+
 fn hlDispatchHashChangeNow(ctx: *JSContext, global: JSValue, old_url: []const u8, new_url: []const u8) {
-    let ev_ctor = hlGetPropStr(ctx, global, "HashChangeEvent");
+    let ev_ctor = hlGetNativeEventCtor(ctx, global, "HashChangeEvent");
     let use_hash_ctor = JS_IsFunction(ctx, ev_ctor);
     if (!use_hash_ctor) {
         JS_FreeValue(ctx, ev_ctor);
         ev_ctor = hlGetPropStr(ctx, global, "NativeEvent");
         if (!JS_IsFunction(ctx, ev_ctor)) {
             JS_FreeValue(ctx, ev_ctor);
-            ev_ctor = hlGetPropStr(ctx, global, "Event");
+            ev_ctor = hlGetNativeEventCtor(ctx, global, "Event");
         }
     }
     defer JS_FreeValue(ctx, ev_ctor);
@@ -415,14 +429,14 @@ fn hlDispatchHashChangeNow(ctx: *JSContext, global: JSValue, old_url: []const u8
 }
 
 fn hlDispatchPopStateNow(ctx: *JSContext, global: JSValue, state_val: JSValue, old_url: []const u8, new_url: []const u8) {
-    let ev_ctor = hlGetPropStr(ctx, global, "PopStateEvent");
+    let ev_ctor = hlGetNativeEventCtor(ctx, global, "PopStateEvent");
     let use_pop_ctor = JS_IsFunction(ctx, ev_ctor);
     if (!use_pop_ctor) {
         JS_FreeValue(ctx, ev_ctor);
         ev_ctor = hlGetPropStr(ctx, global, "NativeEvent");
         if (!JS_IsFunction(ctx, ev_ctor)) {
             JS_FreeValue(ctx, ev_ctor);
-            ev_ctor = hlGetPropStr(ctx, global, "Event");
+            ev_ctor = hlGetNativeEventCtor(ctx, global, "Event");
         }
     }
     defer JS_FreeValue(ctx, ev_ctor);

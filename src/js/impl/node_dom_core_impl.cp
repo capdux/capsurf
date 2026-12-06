@@ -1225,6 +1225,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                         }
                         if (is_dropped) return;
 
+                        * = JS_SetPropertyStr(ctx, node, "_capsurfScriptFetched", jsBool(true));
                         const g = JS_GetGlobalObject(ctx);
                         let native_fetch = JS_GetPropertyStr(ctx, g, "__capsurf_native_fetch");
                         if (!JS_IsFunction(ctx, native_fetch)) {

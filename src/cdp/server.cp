@@ -1352,6 +1352,9 @@ pub struct CdpServer {
         if (bctx.len > 0) {
             new_sess.setContextId(bctx);
         }
+        if (dctx := new_sess.dom_ctx) {
+            dctx.cookie_jar = new_sess.getActiveCookieJar();
+        }
         _.tab_sessions[slot_idx] = TabSessionSlot{};
         if (sid.len > 0) {
             if (tid := _.session.target_registry.findTargetIdBySessionId(sid)) {
@@ -3508,11 +3511,35 @@ fn findHeaderCaseInsensitive(headers: []const u8, name: []const u8): usize? {
                                 let tnet_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
                                 const tnet_cnt = tab_sess.pollNetworkEvents(&tnet_evts);
                                 if (tnet_cnt > 0) {
-                                    let tneti: usize = 0;
-                                    while (tneti < tnet_cnt) : (tneti += 1) {
-                                        if (tnet_evts[tneti].session_id.len == 0 && tab_sid.len > 0) tnet_evts[tneti].session_id = tab_sid;
+                                    if (tab_sess.network_enabled_sid_count > 0) {
+                                        let si: usize = 0;
+                                        while (si < tab_sess.network_enabled_sid_count) : (si += 1) {
+                                            const net_sid = tab_sess.network_enabled_sids[si][0..tab_sess.network_enabled_sid_lens[si]];
+                                            if (net_sid.len == 0) continue;
+                                            let sid_evts: [MAX_CDP_EVENTS]CdpEvent = [CdpEvent{}; MAX_CDP_EVENTS];
+                                            let sid_cnt: usize = 0;
+                                            let tneti: usize = 0;
+                                            while (tneti < tnet_cnt) : (tneti += 1) {
+                                                if (tnet_evts[tneti].session_id.len == 0) {
+                                                    sid_evts[sid_cnt] = tnet_evts[tneti];
+                                                    sid_evts[sid_cnt].session_id = net_sid;
+                                                    sid_cnt += 1;
+                                                } else if (si == 0) {
+                                                    sid_evts[sid_cnt] = tnet_evts[tneti];
+                                                    sid_cnt += 1;
+                                                }
+                                            }
+                                            if (sid_cnt > 0) {
+                                                * = _.broadcastCdpEvents(&sid_evts, sid_cnt);
+                                            }
+                                        }
+                                    } else {
+                                        let tneti: usize = 0;
+                                        while (tneti < tnet_cnt) : (tneti += 1) {
+                                            if (tnet_evts[tneti].session_id.len == 0 && tab_sid.len > 0) tnet_evts[tneti].session_id = tab_sid;
+                                        }
+                                        * = _.broadcastCdpEvents(&tnet_evts, tnet_cnt);
                                     }
-                                    * = _.broadcastCdpEvents(&tnet_evts, tnet_cnt);
                                 }
                             }
                             {

@@ -21,7 +21,7 @@ import { ScreenshotOptions, CanvasBitmap, SelectionSpan, FormControlValue, Scrol
 import { CssColor } from "cap:css";
 import { Base64 } from "cap:encoding";
 import { uncompress } from "cap:pack";
-import { recordResponseBody, recordResponseBodyForSession, recordPendingFetchBody, recordPendingFetchMeta, recordPendingFetchMetaWithRedirects, recordPendingFetchFailed, recordPendingFetchFailedWithError, consumePendingFetchBody, formatHttpHeadersJson, formatHttpHeadersExtraInfoJson } from "./network.cp";
+import { recordResponseBody, recordResponseBodyForSession, recordPendingFetchBody, recordPendingFetchBodyForSession, recordPendingFetchMeta, recordPendingFetchMetaForSession, recordPendingFetchMetaWithRedirects, recordPendingFetchMetaWithRedirectsForSession, recordPendingFetchFailed, recordPendingFetchFailedWithError, recordPendingFetchFailedWithErrorForSession, consumePendingFetchBody, consumePendingFetchBodyForSession, formatHttpHeadersJson, formatHttpHeadersExtraInfoJson } from "./network.cp";
 import { TargetRegistry } from "./target.cp";
 import { DedicatedWorkerPool } from "./workers.cp";
 import { DebuggerState, makeCompiledScriptMeta, emitScriptParsedEvent } from "./debugger.cp";
@@ -79,24 +79,25 @@ fn sessionHttpGetHook(session_ptr: *void, url: []const u8, out_buf: []u8): i64 {
 fn sessionHttpGetWithType(session_ptr: *void, url: []const u8, rtype: []const u8, out_buf: []u8): i64 {
     let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
     if (sess.network_offline && (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://"))) {
-        recordPendingFetchFailedWithError(url, "net::ERR_INTERNET_DISCONNECTED");
+        recordPendingFetchFailedWithErrorForSession(session_ptr, url, "net::ERR_INTERNET_DISCONNECTED");
         return -1;
     }
     let fetch_res: HttpLoaderResult = undefined;
     if (sess.fetch_enabled || sess.fetch_state.enabled) {
         fetch_res = sess.fetchSubresourceWithFetchHook(url, sess.url, rtype, "*/*", out_buf) catch |e| {
-            recordPendingFetchFailedWithError(url, mapSubresourceErrorText(@errorName(e)));
+            recordPendingFetchFailedWithErrorForSession(session_ptr, url, mapSubresourceErrorText(@errorName(e)));
             return -1;
         };
     } else {
         fetch_res = HttpLoader.fetchDocumentWithReferrerType(sess, url, out_buf, 0, sess.url, rtype) catch |e| {
             const ename = @errorName(e);
-            recordPendingFetchFailedWithError(url, mapSubresourceErrorText(ename));
+            recordPendingFetchFailedWithErrorForSession(session_ptr, url, mapSubresourceErrorText(ename));
             if (std.mem.eql(u8, ename, "TruncatedHttpResponse")) return -2;
             return -1;
         };
     }
-    recordPendingFetchMetaWithRedirects(
+    recordPendingFetchMetaWithRedirectsForSession(
+        session_ptr,
         url,
         fetch_res.final_url,
         fetch_res.html,
@@ -182,7 +183,7 @@ fn stripUaFromHeadersJson(headers_json: []const u8, out_buf: []u8): []const u8 {
 fn sessionHttpRequestHook(session_ptr: *void, url: []const u8, method: []const u8, post_data: []const u8, content_type: []const u8, headers_json: []const u8, out_buf: []u8): i64 {
     let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
     if (sess.network_offline && (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://"))) {
-        recordPendingFetchFailedWithError(url, "net::ERR_INTERNET_DISCONNECTED");
+        recordPendingFetchFailedWithErrorForSession(session_ptr, url, "net::ERR_INTERNET_DISCONNECTED");
         return -1;
     }
     const prev_extra_headers = sess.extra_headers;
@@ -214,11 +215,12 @@ fn sessionHttpRequestHook(session_ptr: *void, url: []const u8, method: []const u
     defer sess.extra_headers = prev_extra_headers;
     const is_options_req = std.ascii.eqlIgnoreCase(method, "OPTIONS");
     const fetch_res = HttpLoader.fetchDocumentWithMethod(sess, url, method, post_data, out_buf, 0, "Fetch") catch |e| {
-        if (!is_options_req) recordPendingFetchFailedWithError(url, mapSubresourceErrorText(@errorName(e)));
+        if (!is_options_req) recordPendingFetchFailedWithErrorForSession(session_ptr, url, mapSubresourceErrorText(@errorName(e)));
         return -1;
     };
     if (!is_options_req) {
-        recordPendingFetchMetaWithRedirects(
+        recordPendingFetchMetaWithRedirectsForSession(
+            session_ptr,
             url,
             fetch_res.final_url,
             fetch_res.html,
@@ -264,7 +266,7 @@ fn sessionHttpRequestHook(session_ptr: *void, url: []const u8, method: []const u
 fn sessionSyncXhrHook(session_ptr: *void, url: []const u8, method: []const u8, post_data: []const u8, content_type: []const u8, headers_json: []const u8, out_buf: []u8): i64 {
     let sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(session_ptr)) };
     if (sess.network_offline && (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://"))) {
-        recordPendingFetchFailedWithError(url, "net::ERR_INTERNET_DISCONNECTED");
+        recordPendingFetchFailedWithErrorForSession(session_ptr, url, "net::ERR_INTERNET_DISCONNECTED");
         return -1;
     }
     const prev_extra_headers = sess.extra_headers;
@@ -3755,6 +3757,7 @@ pub struct CdpPageSession {
                 }
             }
             terminateWorkersForRuntime(_.rt.raw_rt);
+            unregisterCtxSession(_.ctx.raw_ctx);
             _.ctx.deinit();
             _.rt.deinit();
             _.rt = JsRuntime.init(512 * 1024 * 1024, 40000) catch return error.JsRuntimeFailed;
@@ -4058,7 +4061,7 @@ pub struct CdpPageSession {
                                 loaded_css = MockFixtures.handleFixtureRequest(href_a, "", _.user_agent, tmp_css_buf, null);
                             }
                             if (lcss := loaded_css) {
-                                recordPendingFetchBody(full_u, lcss);
+                                recordPendingFetchBodyForSession(unsafe { @ptrCast(_) }, full_u, lcss);
                             }
                         }
                     } else if (is_http_css) {
@@ -4072,7 +4075,8 @@ pub struct CdpPageSession {
                                 break :blk HttpLoaderResult{};
                             };
                             if (fetch_ok) {
-                                recordPendingFetchMeta(
+                                recordPendingFetchMetaForSession(
+                                    unsafe { @ptrCast(_) },
                                     full_u,
                                     fetch_res.html,
                                     fetch_res.status_code,
@@ -4107,7 +4111,7 @@ pub struct CdpPageSession {
                                     }
                                 }
                             } else {
-                                recordPendingFetchFailedWithError(full_u, fetch_err_text);
+                                recordPendingFetchFailedWithErrorForSession(unsafe { @ptrCast(_) }, full_u, fetch_err_text);
                             }
                         }
                     }
@@ -6692,7 +6696,7 @@ pub struct CdpPageSession {
                     defer _.allocator.free(w_buf);
                     const esc_expr = escapeJsonString(expr, w_buf);
                     const prefix = "with(window){var __r=\"";
-                    const suffix = "\";try{return eval('('+__r+')');}catch(e){if(e instanceof SyntaxError)return eval(__r);throw e;}}";
+                    const suffix = "\";try{return eval('('+__r+'\\n)');}catch(e){if(e instanceof SyntaxError)return eval(__r);throw e;}}";
                     if (full_buf := _.allocator.alloc(u8, prefix.len + esc_expr.len + suffix.len) catch null) {
                         defer _.allocator.free(full_buf);
                         @memcpy(full_buf[0..prefix.len], prefix);
@@ -7881,11 +7885,11 @@ pub struct CdpPageSession {
                     if_html_buf = _.allocator.alloc(u8, 65536) catch null;
                     if (if_html_buf == null) continue;
                     if (MockFixtures.isFixtureUrl(full_if_url)) {
-                        if (fh := MockFixtures.handleFixtureRequest(full_if_url, "", _.user_agent, if_html_buf.?, null)) {
+                        if (fh := MockFixtures.handleFixtureRequest(full_if_url, "", _.user_agent, if_html_buf.?, _.getActiveCookieJar())) {
                             child_html = fh;
                         }
                     } else if (MockFixtures.isFixtureUrl(if_src)) {
-                        if (fh := MockFixtures.handleFixtureRequest(if_src, "", _.user_agent, if_html_buf.?, null)) {
+                        if (fh := MockFixtures.handleFixtureRequest(if_src, "", _.user_agent, if_html_buf.?, _.getActiveCookieJar())) {
                             child_html = fh;
                         }
                     }
@@ -7905,7 +7909,7 @@ pub struct CdpPageSession {
                 c_layout.viewport_width = @as(f32, @floatFromInt(iw));
                 c_layout.viewport_height = @as(f32, @floatFromInt(ih));
 
-                let child_dom_ctx = mountDom(&child_ctx, &child_doc, &c_layout, null, "") catch continue;
+                let child_dom_ctx = mountDom(&child_ctx, &child_doc, &c_layout, _.getActiveCookieJar(), "") catch continue;
                 defer {
                     child_dom_ctx.deinitDomMutations();
                     std.heap.c_allocator.destroy(child_dom_ctx);
@@ -9315,7 +9319,7 @@ pub struct CdpPageSession {
                 }
                 const lid = if (rec.getLoaderId().len > 0) rec.getLoaderId() else _.loader_id;
 
-                const pending = consumePendingFetchBody(fetch_url);
+                const pending = consumePendingFetchBodyForSession(unsafe { @ptrCast(_) }, fetch_url);
                 if (skip_child_doc_dup) {
                     if (pending.found) {
                         if (pending.body.len > 0) std.heap.c_allocator.free(pending.body);

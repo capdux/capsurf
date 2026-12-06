@@ -3442,7 +3442,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                             JS_FreeValue(ctx, sld);
                             if (!already) {
                                 * = unsafe { JS_SetPropertyStr(ctx, st_el, "_styleLoadDispatched", jsTrue()) };
-                                const ev_ctor = getPropStr(ctx, global, "Event");
+                                const ev_ctor = getNativeEventCtor(ctx, global, "Event");
                                 if (JS_IsFunction(ctx, ev_ctor)) {
                                     const lstr = newJsStr(ctx, "load");
                                     const lopts = JS_NewObject(ctx);
@@ -3715,7 +3715,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
     }
 
     // Activation target & pre-click state
-    const mc_ctor = getPropStr(ctx, global, "MouseEvent");
+    const mc_ctor = getNativeEventCtor(ctx, global, "MouseEvent");
     defer JS_FreeValue(ctx, mc_ctor);
     const is_click_act = std.mem.eql(u8, event_type, "click") && (!JS_IsFunction(ctx, mc_ctor) || JS_IsInstanceOf(ctx, event, mc_ctor) > 0);
     let act_info = if (is_click_act) findActivationTarget(ctx, post_path, is_bubbles, target) else ActivationInfo{ node: jsNull(), kind: 0, control: jsNull() };
@@ -3887,7 +3887,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             const is_conn = jsToBool(ctx, ic);
             JS_FreeValue(ctx, ic);
             if (pre_click.active && is_conn && (pre_click.kind == 1 || !pre_click.pre_checked)) {
-                const ev_ctor = getPropStr(ctx, global, "Event");
+                const ev_ctor = getNativeEventCtor(ctx, global, "Event");
                 if (JS_IsFunction(ctx, ev_ctor)) {
                     const in_str = newJsStr(ctx, "input");
                     const in_opts = JS_NewObject(ctx);
@@ -4018,7 +4018,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                 JS_FreeValue(ctx, ov);
                 * = unsafe { JS_SetPropertyStr(ctx, parent, "open", jsBool(!cur_open)) };
                 const p_disp = getPropStr(ctx, parent, "dispatchEvent");
-                const ev_ctor = getPropStr(ctx, global, "Event");
+                const ev_ctor = getNativeEventCtor(ctx, global, "Event");
                 if (JS_IsFunction(ctx, p_disp) && JS_IsFunction(ctx, ev_ctor)) {
                     const t_str = newJsStr(ctx, "toggle");
                     const t_opts = JS_NewObject(ctx);
@@ -4045,9 +4045,9 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             const ctrl = act_info.control;
             const c_disp = getPropStr(ctx, ctrl, "dispatchEvent");
             if (ctrl.tag == JS_TAG_OBJECT && JS_IsFunction(ctx, c_disp)) {
-                const pe_ctor = getPropStr(ctx, global, "PointerEvent");
+                const pe_ctor = getNativeEventCtor(ctx, global, "PointerEvent");
                 const is_pe = JS_IsFunction(ctx, pe_ctor) && JS_IsInstanceOf(ctx, event, pe_ctor) > 0;
-                let fwd_ctor = if (is_pe) JS_DupValue(ctx, pe_ctor) else if (JS_IsFunction(ctx, mc_ctor)) JS_DupValue(ctx, mc_ctor) else getPropStr(ctx, global, "Event");
+                let fwd_ctor = if (is_pe) JS_DupValue(ctx, pe_ctor) else if (JS_IsFunction(ctx, mc_ctor)) JS_DupValue(ctx, mc_ctor) else getNativeEventCtor(ctx, global, "Event");
                 JS_FreeValue(ctx, pe_ctor);
                 if (JS_IsFunction(ctx, fwd_ctor)) {
                     const finit = JS_NewObject(ctx);
@@ -4154,6 +4154,20 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
     return internalDispatch(ctx, this_val, event, trusted);
 }
 
+fn getNativeEventCtor(ctx: *JSContext, global: JSValue, name: [*:0]const u8): JSValue {
+    const ne = getPropStr(ctx, global, "__capsurf_nativeEvents");
+    if (ne.tag == JS_TAG_OBJECT) {
+        const c = getPropStr(ctx, ne, name);
+        if (JS_IsFunction(ctx, c)) {
+            JS_FreeValue(ctx, ne);
+            return c;
+        }
+        JS_FreeValue(ctx, c);
+    }
+    JS_FreeValue(ctx, ne);
+    return getPropStr(ctx, global, name);
+}
+
 @c fn qjs_capsurf_dispatch_trusted_event(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsFalse();
@@ -4169,10 +4183,10 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
         JS_FreeValue(ctx, tt);
         if (!has_str_type) {
             const global = JS_GetGlobalObject(ctx);
-            let ctor = getPropStr(ctx, global, "MouseEvent");
+            let ctor = getNativeEventCtor(ctx, global, "MouseEvent");
             if (!JS_IsFunction(ctx, ctor)) {
                 JS_FreeValue(ctx, ctor);
-                ctor = getPropStr(ctx, global, "Event");
+                ctor = getNativeEventCtor(ctx, global, "Event");
             }
             JS_FreeValue(ctx, global);
             if (JS_IsFunction(ctx, ctor)) {

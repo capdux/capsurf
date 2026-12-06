@@ -6,7 +6,7 @@ import { JsDomContext } from "../js/dom_binding.cp";
 import { CookieJar, RequestContext } from "../net/cookies.cp";
 import { MockFixtures } from "../net/mock_fixtures.cp";
 import { CspPolicy, parseCsp, verifySriIntegrity, isScriptNosniffBlocked, isInlineScriptAllowed, isExternalScriptAllowed } from "../net/csp.cp";
-import { recordPendingFetchBody } from "./network.cp";
+import { recordPendingFetchBody, recordPendingFetchBodyForSession } from "./network.cp";
 import { getSystemMilliTimestamp } from "../eval/host_clock.cp";
 import { DedicatedWorkerPool, MAX_DEDICATED_WORKERS } from "./workers.cp";
 import { TargetRegistry } from "./target.cp";
@@ -155,7 +155,7 @@ struct CtxSessionEntry {
     session_ptr: (*void)? = null,
 }
 
-@tls let g_ctx_sessions: [32]CtxSessionEntry = [CtxSessionEntry{}; 32];
+@tls let g_ctx_sessions: [256]CtxSessionEntry = [CtxSessionEntry{}; 256];
 
 struct WptStashEntry {
     active: bool = false,
@@ -271,6 +271,28 @@ fn lookupSessionByCtx(ctx: *JSContext): (*void)? {
                 }
             }
         }
+    }
+    return null;
+}
+
+fn resolveSessionForCtx(ctx: *JSContext): (*void)? {
+    if (s := lookupSessionByCtx(ctx)) {
+        return s;
+    }
+    if (fallback := g_http_session_ptr) {
+        const fb_sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(fallback)) };
+        if (opaq := JS_GetContextOpaque(ctx)) {
+            const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(opaq)) };
+            if (jar := dom_ctx.cookie_jar) {
+                const fb_jar = fb_sess.getActiveCookieJar();
+                if (unsafe { @intFromPtr(jar) != @intFromPtr(fb_jar) }) {
+                    return null;
+                }
+            }
+        } else if (fb_sess.current_browser_context_id_len > 0) {
+            return null;
+        }
+        return fallback;
     }
     return null;
 }
@@ -486,7 +508,7 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
     defer JS_FreeCString(ctx, url_ptr);
     const url = unsafe { url_ptr.?[0..url_len] };
     if (hook := g_http_get_hook) {
-        const resolved_sess_ptr = lookupSessionByCtx(ctx) ?? g_http_session_ptr;
+        const resolved_sess_ptr = resolveSessionForCtx(ctx);
         if (sess_ptr := resolved_sess_ptr) {
             const buf = std.heap.c_allocator.alloc(u8, 524288) catch return jsNull();
             defer std.heap.c_allocator.free(buf);
@@ -569,7 +591,7 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
     }
     defer if (hj_ptr != null) JS_FreeCString(ctx, hj_ptr);
 
-    const resolved_sess_ptr = lookupSessionByCtx(ctx) ?? g_http_session_ptr;
+    const resolved_sess_ptr = resolveSessionForCtx(ctx);
     if (sess_ptr := resolved_sess_ptr) {
         const sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(sess_ptr)) };
         const is_worker_ctx = unsafe { @intFromPtr(sess.ctx.raw_ctx) != @intFromPtr(ctx) };
@@ -677,7 +699,7 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
     defer if (fid_ptr != null) JS_FreeCString(ctx, fid_ptr);
 
     if (hook := g_http_req_async_hook) {
-        const resolved_sess_ptr = lookupSessionByCtx(ctx) ?? g_http_session_ptr;
+        const resolved_sess_ptr = resolveSessionForCtx(ctx);
         if (sess_ptr := resolved_sess_ptr) {
             let resolving_funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
             const promise = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&resolving_funcs) });
@@ -767,7 +789,7 @@ pub fn registerFetchPauseHook(session_ptr: *void, hook: FetchPauseHookFn) {
     }
     defer if (hj_ptr != null) JS_FreeCString(ctx, hj_ptr);
 
-    const resolved_sess_ptr = lookupSessionByCtx(ctx) ?? g_http_session_ptr;
+    const resolved_sess_ptr = resolveSessionForCtx(ctx);
     if (sess_ptr := resolved_sess_ptr) {
         if (hook := g_sync_xhr_hook) {
             const buf = std.heap.c_allocator.alloc(u8, 2097152) catch return jsNull();
@@ -1355,7 +1377,7 @@ pub fn isModuleUrlAllowedByCsp(doc_origin: []const u8, doc_csp: []const u8, targ
     }
     if (is_worker_mode) {
         if (hook := g_http_get_hook) {
-            const resolved_sess_ptr = lookupSessionByCtx(ctx) ?? g_http_session_ptr;
+            const resolved_sess_ptr = resolveSessionForCtx(ctx);
             if (sess_ptr := resolved_sess_ptr) {
                 const http_buf = std.heap.c_allocator.alloc(u8, 524288) catch return jsNull();
                 defer std.heap.c_allocator.free(http_buf);
@@ -1405,7 +1427,7 @@ pub fn isModuleUrlAllowedByCsp(doc_origin: []const u8, doc_csp: []const u8, targ
     if (opaq := JS_GetContextOpaque(ctx)) {
         const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(opaq)) };
         dom_ctx.addFetchRecord(url, mime);
-        recordPendingFetchBody(url, body);
+        recordPendingFetchBodyForSession(resolveSessionForCtx(ctx), url, body);
     }
     return jsUndefined();
 }
@@ -1913,7 +1935,7 @@ fn resolveWorkerPoolAndRegistry(
             }
         }
     }
-    if (sess_ptr := lookupSessionByCtx(ctx) ?? g_http_session_ptr) {
+    if (sess_ptr := resolveSessionForCtx(ctx)) {
         const sess: *CdpPageSession = unsafe { @ptrCast(@alignCast(sess_ptr)) };
         out_pool.* = &sess.dedicated_workers;
         out_registry.* = sess.getBrowserTargetRegistry();
@@ -2354,7 +2376,7 @@ fn findPoolForNativeWid(wid: i32): (*DedicatedWorkerPool)? {
     defer JS_FreeCString(ctx, url_ptr);
     const url = unsafe { url_ptr.?[0..url_len] };
 
-    const resolved_sess_ptr = lookupSessionByCtx(ctx) ?? g_http_session_ptr;
+    const resolved_sess_ptr = resolveSessionForCtx(ctx);
     if (sess_ptr := resolved_sess_ptr) {
         let buf = std.heap.c_allocator.alloc(u8, 524288) catch return jsNewString(ctx, "ERR_OOM");
         defer std.heap.c_allocator.free(buf);
@@ -3118,7 +3140,7 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
         return jsNewString(ctx, "NO_SLOT");
     }
 
-    const resolved_sess_ptr = lookupSessionByCtx(ctx) ?? g_http_session_ptr;
+    const resolved_sess_ptr = resolveSessionForCtx(ctx);
     const caller_rt = JS_GetRuntime(ctx);
     const w_ctx_opt = JS_NewContext(caller_rt);
     if (w_ctx_opt == null) return jsNewString(ctx, "NO_SLOT");
@@ -3818,7 +3840,17 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "    }\n" ++
     "  }\n" ++
     "  function resolveUrlAbs(raw, base) {\n" ++
-    "    try { return new URL(raw, base || (g.location ? g.location.href : 'http://127.0.0.1:8787/')).href; } catch (e) { return raw; }\n" ++
+    "    try {\n" ++
+    "      var b = base;\n" ++
+    "      if (!b) {\n" ++
+    "        var stack = g.__capsurf_active_window_stack;\n" ++
+    "        var win = (_OrigArray && _OrigArray.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : null;\n" ++
+    "        if (win && win.location && win.location.href) b = win.location.href;\n" ++
+    "        else if (g.location && g.location.href) b = g.location.href;\n" ++
+    "        else b = 'http://127.0.0.1:8787/';\n" ++
+    "      }\n" ++
+    "      return new URL(raw, b).href;\n" ++
+    "    } catch (e) { return raw; }\n" ++
     "  }\n" ++
     "  function getSessionExtraHeadersJson() {\n" ++
     "    try {\n" ++
@@ -3966,8 +3998,14 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "  var OrigFetch = g.fetch;\n" ++
     "  if (typeof OrigFetch === 'function') {\n" ++
     "    var wrappedFetch = function(input, init) {\n" ++
+    "      var fetchBase = (this && this !== g && this.location && this.location.href) ? String(this.location.href) : undefined;\n" ++
+    "      if (!fetchBase) {\n" ++
+    "        var fStack = g.__capsurf_active_window_stack;\n" ++
+    "        var fWin = (_OrigArray && _OrigArray.isArray(fStack) && fStack.length > 0) ? fStack[fStack.length - 1] : null;\n" ++
+    "        if (fWin && fWin.location && fWin.location.href) fetchBase = String(fWin.location.href);\n" ++
+    "      }\n" ++
     "      var urlStr = (typeof input === 'string') ? input : (input && input.url ? String(input.url) : String(input));\n" ++
-    "      var absCheck = resolveUrlAbs(urlStr);\n" ++
+    "      var absCheck = resolveUrlAbs(urlStr, fetchBase);\n" ++
     "      if (isOutboundRejectedUrl(absCheck)) {\n" ++
     "        return Promise.reject(new TypeError('Failed to fetch'));\n" ++
     "      }\n" ++
@@ -4661,7 +4699,7 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    if (typeof window !== 'undefined') window.__capsurf_dispatch_mouse_event = wrappedDispatchMouse;\n" ++
     "  }\n" ++
     "  var pageOrigin = (g.location && g.location.origin && g.location.origin !== 'null') ? String(g.location.origin) : 'null';\n" ++
-    "  function resolveUrlAbs(raw, base) { try { return new URL(raw, base || (g.location ? g.location.href : 'http://127.0.0.1:8787/')).href; } catch (e) { return raw; } }\n" ++
+    "  function resolveUrlAbs(raw, base) { try { var b = base; if (!b) { var stack = g.__capsurf_active_window_stack; var win = (Array.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : null; b = (win && win.location && win.location.href) ? win.location.href : (g.location ? g.location.href : 'http://127.0.0.1:8787/'); } return new URL(raw, b).href; } catch (e) { return raw; } }\n" ++
     "  function getSessionExtraHeadersJson() { try { if (typeof g.__capsurf_get_extra_headers === 'function') { var v = g.__capsurf_get_extra_headers(); if (typeof v === 'string' && v.length > 0) return v; } } catch (e) {} return (typeof g.__capsurf_session_extra_headers === 'string') ? g.__capsurf_session_extra_headers : '{}'; }\n" ++
     "  var INSERTED_SCRIPT_CAP = 1024; var insertedExtCount = 0; var moduleInflight = Object.create(null);\n" ++
     "  function fireScriptEvent(node, evName) { var evt = new Event(evName, { bubbles: false, cancelable: false }); var prop = evName === 'load' ? 'onload' : 'onerror'; if (typeof node.dispatchEvent === 'function') { try { node.dispatchEvent(evt); } catch (e) {} } else if (typeof node[prop] === 'function') { try { node[prop].call(node, evt); } catch (e) {} } }\n" ++

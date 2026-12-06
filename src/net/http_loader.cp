@@ -714,6 +714,124 @@ pub struct HttpLoader {
         return buf[0..pos];
     }
 
+    static fn stripCookieHeader(allocator: std.mem.Allocator, raw_headers: []const u8): []const u8 {
+        if (raw_headers.len == 0) return "";
+        const trimmed = std.mem.trim(u8, raw_headers, " \t\r\n");
+        if (trimmed.len == 0) return "";
+        if (trimmed[0] == '{') return raw_headers;
+        let buf = allocator.alloc(u8, raw_headers.len + 2) catch return raw_headers;
+        let pos: usize = 0;
+        let it = std.mem.splitScalar(u8, raw_headers, '\n');
+        while (raw_line := it.next()) {
+            const line = std.mem.trim(u8, raw_line, " \t\r");
+            if (line.len == 0) continue;
+            if (colon := std.mem.indexOfScalar(u8, line, ':')) {
+                const name = std.mem.trim(u8, line[0..colon], " \t");
+                if (std.ascii.eqlIgnoreCase(name, "cookie")) continue;
+            }
+            if (pos + line.len + 2 <= buf.len) {
+                @memcpy(buf[pos .. pos + line.len], line);
+                pos += line.len;
+                buf[pos] = '\r';
+                buf[pos + 1] = '\n';
+                pos += 2;
+            }
+        }
+        if (pos == 0) {
+            allocator.free(buf);
+            return "";
+        }
+        return buf[0..pos];
+    }
+
+    static fn tryServeFixture(
+        session: *CdpPageSession,
+        target_url: []const u8,
+        method: []const u8,
+        post_data: []const u8,
+        out_buf: []u8,
+        initiator_url: []const u8,
+        extra: []const u8,
+        strip_credentials: bool,
+        dupe_final_url: bool,
+    ): (HttpLoaderResult)? {
+        const ua = session.user_agent;
+        const active_jar = session.getActiveCookieJar();
+        let req_ctx = RequestContext {
+            initiator_origin: initiator_url,
+            top_level: true,
+            method: if (method.len > 0) method else "GET",
+        };
+        const ctx_ptr: (*const RequestContext)? = if (initiator_url.len > 0 || !std.ascii.eqlIgnoreCase(req_ctx.method, "GET")) &req_ctx else null;
+        let wba_hdrs = WbaHeaders{};
+        let wba_extra_buf: [2048]u8 = undefined;
+        let eff_extra = extra;
+        if (wbaHeadersForUrl(target_url, &wba_hdrs)) {
+            if (extra.len == 0) {
+                eff_extra = std.fmt.bufPrint(
+                    &wba_extra_buf,
+                    "signature: {s}\nsignature-input: {s}\nsignature-agent: {s}",
+                    .{ wba_hdrs.signature, wba_hdrs.signature_input, wba_hdrs.signature_agent },
+                ) catch extra;
+            } else if (std.mem.indexOfScalar(u8, extra, '{') == null) {
+                eff_extra = std.fmt.bufPrint(
+                    &wba_extra_buf,
+                    "{s}\nsignature: {s}\nsignature-input: {s}\nsignature-agent: {s}",
+                    .{ extra, wba_hdrs.signature, wba_hdrs.signature_input, wba_hdrs.signature_agent },
+                ) catch extra;
+            }
+        }
+        if (fixture_res := MockFixtures.handleFixtureRequestWithBody(target_url, "", ua, out_buf, active_jar, eff_extra, ctx_ptr, strip_credentials, post_data)) {
+            const st_code: u32 = if (std.mem.indexOf(u8, target_url, "/status-204") != null) 204 else 200;
+            let fix_raw_hdrs: []const u8 = "";
+            if (std.mem.indexOf(u8, target_url, "/echo-headers.json") != null || std.mem.indexOf(u8, target_url, "/echo-request.json") != null) {
+                let req_orig: []const u8 = "null";
+                if (std.mem.startsWith(u8, initiator_url, "http://") || std.mem.startsWith(u8, initiator_url, "https://")) {
+                    const scheme_end = (std.mem.indexOf(u8, initiator_url, "://") orelse 0) + 3;
+                    const slash_idx = std.mem.indexOfScalarPos(u8, initiator_url, scheme_end, '/') orelse initiator_url.len;
+                    req_orig = initiator_url[0..slash_idx];
+                } else if (initiator_url.len > 0 && !std.mem.eql(u8, initiator_url, "about:blank")) {
+                    req_orig = "*";
+                }
+                fix_raw_hdrs = std.fmt.allocPrint(
+                    session.allocator,
+                    "Access-Control-Allow-Origin: {s}\r\nAccess-Control-Allow-Credentials: true\r\n",
+                    .{req_orig},
+                ) catch "Access-Control-Allow-Origin: *\r\n";
+            } else if (std.mem.indexOf(u8, target_url, "/policy-script.js") != null) {
+                fix_raw_hdrs = "Access-Control-Allow-Origin: *\r\n";
+            } else if (std.mem.indexOf(u8, target_url, "/allow-headers") != null) {
+                if (raw_allow := MockFixtures.extractQueryParam(target_url, "allow")) {
+                    let dec_buf: [1024]u8 = undefined;
+                    const allow_val = MockFixtures.decodeUri(raw_allow, &dec_buf);
+                    if (allow_val.len > 0) {
+                        fix_raw_hdrs = std.fmt.allocPrint(
+                            session.allocator,
+                            "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: {s}\r\n",
+                            .{allow_val},
+                        ) catch "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n";
+                    } else {
+                        fix_raw_hdrs = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n";
+                    }
+                } else {
+                    fix_raw_hdrs = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n";
+                }
+            }
+            const res_final_url = if (dupe_final_url) (session.allocator.dupe(u8, target_url) catch target_url) else target_url;
+            return HttpLoaderResult{
+                status_code: st_code,
+                final_url: res_final_url,
+                html: fixture_res,
+                content_type: MockFixtures.getContentType(target_url),
+                content_disposition: MockFixtures.getContentDisposition(target_url),
+                raw_headers: fix_raw_hdrs,
+                raw_body: fixture_res,
+                raw_body_base64: false,
+            };
+        }
+        return null;
+    }
+
     /// Perform HTTP/HTTPS fetch pipeline with cookie injection, interception, and Set-Cookie storage
     static fn fetchDocument(
         session: *CdpPageSession,
@@ -870,6 +988,7 @@ pub struct HttpLoader {
         inherited_headers: []const u8,
         inherited_intercepted_headers: bool,
     ): (HttpLoaderResult)! {
+        let eff_strip_credentials = strip_credentials;
         const effective_type = if (resource_type.len > 0) resource_type else "Document";
         if (session.network_offline && (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://"))) {
             return error.InternetDisconnected;
@@ -988,7 +1107,7 @@ pub struct HttpLoader {
             if (next_slice := HttpLoader.resolveMockRedirectTarget(url, &next_buf)) {
                 const next_url = session.allocator.dupe(u8, next_slice) catch return error.OutOfMemory;
                 const cross_origin = !HttpLoader.isSameOrigin(url, next_url);
-                const next_strip = strip_credentials || cross_origin;
+                const next_strip = eff_strip_credentials || cross_origin;
                 let ref_buf: [512]u8 = undefined;
                 const next_ref = HttpLoader.nextRedirectReferrer(referrer_url, url, next_url, &ref_buf);
                 const cur_method = if (method.len > 0) method else "GET";
@@ -1035,61 +1154,9 @@ pub struct HttpLoader {
 
         // 2.5. Check for test fixtures (e.g. echo-headers, static pages, dynamic endpoints)
         if (MockFixtures.isFixtureUrl(url)) {
-            const ua = session.user_agent;
             const extra = if (redirect_depth == 0) session.extra_headers else inherited_headers;
-            const active_jar = session.getActiveCookieJar();
-            let req_ctx = RequestContext {
-                initiator_origin: initiator_url,
-                top_level: true,
-                method: if (method.len > 0) method else "GET",
-            };
-            const ctx_ptr: (*const RequestContext)? = if (initiator_url.len > 0 || !std.ascii.eqlIgnoreCase(req_ctx.method, "GET")) &req_ctx else null;
-            let wba_hdrs = WbaHeaders{};
-            let wba_extra_buf: [2048]u8 = undefined;
-            let eff_extra = extra;
-            if (wbaHeadersForUrl(url, &wba_hdrs)) {
-                if (extra.len == 0) {
-                    eff_extra = std.fmt.bufPrint(
-                        &wba_extra_buf,
-                        "signature: {s}\nsignature-input: {s}\nsignature-agent: {s}",
-                        .{ wba_hdrs.signature, wba_hdrs.signature_input, wba_hdrs.signature_agent },
-                    ) catch extra;
-                } else if (std.mem.indexOfScalar(u8, extra, '{') == null) {
-                    eff_extra = std.fmt.bufPrint(
-                        &wba_extra_buf,
-                        "{s}\nsignature: {s}\nsignature-input: {s}\nsignature-agent: {s}",
-                        .{ extra, wba_hdrs.signature, wba_hdrs.signature_input, wba_hdrs.signature_agent },
-                    ) catch extra;
-                }
-            }
-            if (fixture_res := MockFixtures.handleFixtureRequestWithBody(url, "", ua, out_buf, active_jar, eff_extra, ctx_ptr, strip_credentials, post_data)) {
-                const st_code: u32 = if (std.mem.indexOf(u8, url, "/status-204") != null) 204 else 200;
-                let fix_raw_hdrs: []const u8 = "";
-                if (std.mem.indexOf(u8, url, "/echo-headers.json") != null || std.mem.indexOf(u8, url, "/echo-request.json") != null) {
-                    let req_orig: []const u8 = "null";
-                    if (std.mem.startsWith(u8, initiator_url, "http://") || std.mem.startsWith(u8, initiator_url, "https://")) {
-                        const scheme_end = (std.mem.indexOf(u8, initiator_url, "://") orelse 0) + 3;
-                        const slash_idx = std.mem.indexOfScalarPos(u8, initiator_url, scheme_end, '/') orelse initiator_url.len;
-                        req_orig = initiator_url[0..slash_idx];
-                    } else if (initiator_url.len > 0 && !std.mem.eql(u8, initiator_url, "about:blank")) {
-                        req_orig = "*";
-                    }
-                    fix_raw_hdrs = std.fmt.allocPrint(
-                        session.allocator,
-                        "Access-Control-Allow-Origin: {s}\r\nAccess-Control-Allow-Credentials: true\r\n",
-                        .{req_orig},
-                    ) catch "Access-Control-Allow-Origin: *\r\n";
-                }
-                return HttpLoaderResult{
-                    status_code: st_code,
-                    final_url: url,
-                    html: fixture_res,
-                    content_type: MockFixtures.getContentType(url),
-                    content_disposition: MockFixtures.getContentDisposition(url),
-                    raw_headers: fix_raw_hdrs,
-                    raw_body: fixture_res,
-                    raw_body_base64: false,
-                };
+            if (fix_res := HttpLoader.tryServeFixture(session, url, method, post_data, out_buf, initiator_url, extra, eff_strip_credentials, false)) {
+                return fix_res;
             }
         }
 
@@ -1316,6 +1383,24 @@ pub struct HttpLoader {
             }
         }
 
+        if (fetch_url_overridden && !HttpLoader.isSameOrigin(url, fetch_url)) {
+            eff_strip_credentials = true;
+            if (fetch_headers.len > 0) {
+                fetch_headers = HttpLoader.stripCookieHeader(session.allocator, fetch_headers);
+            }
+        }
+
+        if (fetch_url_overridden && MockFixtures.isFixtureUrl(fetch_url)) {
+            const base_extra = if (redirect_depth == 0) session.extra_headers else inherited_headers;
+            let eff_fix_extra = if (fetch_headers.len > 0) HttpLoader.mergeRedirectExtraHeaders(session.allocator, fetch_headers, if (redirect_depth == 0) session.extra_headers else "") else base_extra;
+            if (eff_strip_credentials && eff_fix_extra.len > 0) {
+                eff_fix_extra = HttpLoader.stripCookieHeader(session.allocator, eff_fix_extra);
+            }
+            if (fix_res := HttpLoader.tryServeFixture(session, fetch_url, fetch_method, fetch_post_data, out_buf, initiator_url, eff_fix_extra, eff_strip_credentials, true)) {
+                return fix_res;
+            }
+        }
+
         // 4. Parse HTTP/HTTPS URL
         const parsed_opt = HttpLoader.parseHttpUrl(fetch_url);
         if (parsed_opt == null) return error.InvalidUrl;
@@ -1349,7 +1434,10 @@ pub struct HttpLoader {
         const has_fetch_accept = HttpLoader.hasHeaderIgnoreCase(fetch_headers, "accept");
         const has_fetch_ae = HttpLoader.hasHeaderIgnoreCase(fetch_headers, "accept-encoding");
         const has_fetch_conn = HttpLoader.hasHeaderIgnoreCase(fetch_headers, "connection");
-        const active_extra_headers = if (redirect_depth == 0) session.extra_headers else "";
+        let active_extra_headers: []const u8 = if (redirect_depth == 0) session.extra_headers else "";
+        if (fetch_url_overridden && !HttpLoader.isSameOrigin(url, fetch_url) && active_extra_headers.len > 0) {
+            active_extra_headers = HttpLoader.stripCookieHeader(session.allocator, active_extra_headers);
+        }
         const has_extra_ae = HttpLoader.containsIgnoreCase(active_extra_headers, "accept-encoding");
 
         const rl_start = std.fmt.bufPrint(req_buf[req_pos..], "{s} {s} HTTP/1.1\r\n", .{ fetch_method, parsed.path }) catch return error.BufferOverflow;

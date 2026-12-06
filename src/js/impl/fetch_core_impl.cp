@@ -1222,6 +1222,7 @@ fn fcExecuteHttpFetch(
     req_referrer: []const u8,
     doc_url: []const u8,
     doc_origin: []const u8,
+    cache_mode: []const u8,
     initial_body: []const u8,
     initial_mime: []const u8,
     req_headers: *std.ArrayListUnmanaged(FetchHeaderEntry),
@@ -1289,7 +1290,27 @@ fn fcExecuteHttpFetch(
             }
         }
 
+        let added_cache_cc = false;
+        let added_cache_pragma = false;
+        if (std.mem.eql(u8, cache_mode, "no-store") || std.mem.eql(u8, cache_mode, "reload")) {
+            if (fcFindHeader(req_headers.items, "cache-control") == null) {
+                fcSetOrUpdateHeader(alloc, req_headers, "cache-control", "no-cache");
+                added_cache_cc = true;
+            }
+            if (fcFindHeader(req_headers.items, "pragma") == null) {
+                fcSetOrUpdateHeader(alloc, req_headers, "pragma", "no-cache");
+                added_cache_pragma = true;
+            }
+        } else if (std.mem.eql(u8, cache_mode, "no-cache")) {
+            if (fcFindHeader(req_headers.items, "cache-control") == null) {
+                fcSetOrUpdateHeader(alloc, req_headers, "cache-control", "max-age=0");
+                added_cache_cc = true;
+            }
+        }
+
         const hdrs_json = fcStringifyHeadersJson(ctx, req_headers.items, alloc);
+        if (added_cache_cc) fcRemoveHeader(alloc, req_headers, "cache-control");
+        if (added_cache_pragma) fcRemoveHeader(alloc, req_headers, "pragma");
         const raw_resp = fcCallHostHttp(ctx, cur_url, cur_method, cur_body, cur_mime, hdrs_json);
         fcFreeSlice(alloc, hdrs_json);
 
@@ -1346,6 +1367,7 @@ fn fcExecuteHttpFetch(
                     const resp_url_raw = fcGetPropStrDup(ctx, meta, "url", alloc);
                     const final_url = if (resp_url_raw.len > 0) resp_url_raw else fcAllocCopy(alloc, cur_url);
                     if (resp_url_raw.len > 0) {} else fcFreeSlice(alloc, resp_url_raw);
+                    const final_is_cross = if (doc_origin.len == 0 || std.mem.eql(u8, doc_origin, "null")) true else isCrossOrigin(if (doc_url.len > 0) doc_url else doc_origin, final_url);
 
                     const redir_val = unsafe { JS_GetPropertyStr(ctx, meta, "redirected") };
                     const host_redir = jsToBool(ctx, redir_val);
@@ -1484,7 +1506,7 @@ fn fcExecuteHttpFetch(
                     }
 
                     // CORS response check
-                    if (is_cross && std.mem.eql(u8, mode, "cors")) {
+                    if (final_is_cross && std.mem.eql(u8, mode, "cors")) {
                         const acao = fcFindHeader(resp_hdrs.items, "access-control-allow-origin") ?? "";
                         const acac = fcFindHeader(resp_hdrs.items, "access-control-allow-credentials") ?? "";
                         const allow_creds = std.mem.eql(u8, stripHttpWhitespace(acac), "true");
@@ -1524,7 +1546,7 @@ fn fcExecuteHttpFetch(
                         fcFreeSlice(alloc, b64_s);
                     }
 
-                    const res_type: []const u8 = if (is_same) "basic" else "cors";
+                    const res_type: []const u8 = if (!final_is_cross) "basic" else "cors";
                     const resp = fcMakeFetchedResponse(ctx, body_js, status_i, st_text, final_url, res_type, resp_redirected, resp_hdrs_obj);
                     JS_FreeValue(ctx, body_js);
                     fcFreeHeaderEntries(alloc, &resp_hdrs);
@@ -1632,6 +1654,11 @@ fn fcExecuteHttpFetch(
     const redir_s = if (redir_raw.len > 0) fcAllocCopy(alloc, redir_raw) else fcAllocCopy(alloc, "follow");
     defer fcFreeSlice(alloc, redir_s);
 
+    const cache_raw = fcGetPropStrDup(ctx, req_obj, "cache", alloc);
+    defer fcFreeSlice(alloc, cache_raw);
+    const cache_s = if (cache_raw.len > 0) fcAllocCopy(alloc, cache_raw) else fcAllocCopy(alloc, "default");
+    defer fcFreeSlice(alloc, cache_s);
+
     const rp_s = fcGetPropStrDup(ctx, req_obj, "referrerPolicy", alloc);
     defer fcFreeSlice(alloc, rp_s);
     const ref_s = fcGetPropStrDup(ctx, req_obj, "referrer", alloc);
@@ -1714,6 +1741,7 @@ fn fcExecuteHttpFetch(
         ref_s,
         loc_info.href,
         loc_info.origin,
+        cache_s,
         body_bytes,
         mime_s,
         &req_headers,

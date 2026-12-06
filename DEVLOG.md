@@ -4451,3 +4451,10 @@
   - **Element 自有属性洁净化与 `[[IsHTMLDDA]]`**：将 `_styleProxy`/`_styleAttrBaseURL`/`_popoverTargetExplicit`/`_settingPopoverTarget` 全部迁入 `WeakMap`，并为 `document.all` 绑定 QuickJS `JS_SetIsHTMLDDA`。
   - **AXTree 与 CSS `attr()` 级联**：修复 `visibility:visible` 覆盖继承隐藏与相对 `href` 解析；在 `resolvePropCascade` 补全 `attr()` 展开。
 - **验证**：`cpc brief -n 8` 12 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9、`test_traversal_range.cp` PASS；`bin/main` 重建通过；9 大目标 E2E 套件全部全绿，`--smoke` 3/3 PASS。
+
+## Phase 1388: 多上下文隔离 (`browser-context` 5/5)、重定向 CORS (`14/14`) 与原生事件保护 (`window-global-scope` 6/6)
+- **核心排障**：
+  - **跨 Context Cookie 与 Network 串扰**：`CdpPageSession.navigate` 销毁 `ctx` 前未注销 `g_ctx_sessions` 导致 32 槽溢出回退至全局 `g_http_session_ptr`；`PendingFetchBody` 缺 `session_ptr` 键且 `pollNetworkEvents` 仅填 `tab_sid`。修复后 `browser-context` 5/5 全绿。
+  - **重定向后 CORS 漏检**：`fetch_core_impl.cp` 在 `final_url` 返回后仍沿用请求前 `is_cross`，重算 `final_is_cross` 后 `redirect-per-hop-gating` 14/14 全绿。
+  - **页面覆写全局 Event 构造器**：`events_core_impl.cp` 与 `history_location_impl.cp` 优先读取 `__capsurf_nativeEvents` 后，`window-global-scope` 6/6 全绿。
+- **验证**：`cpc brief -n 8` 10 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9、`test_native_webapis.cp` 7/7；`bin/main` 重建通过，`--smoke` 3/3 PASS。

@@ -6795,3 +6795,11 @@
   - `src/js/qjs_engine.cp` & `src/js/impl/index_doc_ext_impl.cp`（绑定 `JS_SetIsHTMLDDA` 修复 `document.all`）
   - `src/js/impl/fragment_shadow_impl.cp`（`qjs_document_fragment_ctor` 异常回退修复 `createContextualFragment`）
   - `test/e2e/harness.ts`（`Page.click` 检查 `_activationHandled` 避免 `<label>` 二次翻转）
+
+### Phase 1388 (2026-12-07)
+- **修改**：
+  - `src/net/http_loader.cp` & `src/js/impl/fetch_core_impl.cp`（CORS cache 模式头、跨源 redirect `final_is_cross`、intercept URL 改写剥离 Cookie 与重路由 Fixture）
+  - `src/cdp/{session,session_hooks,network,server}.cp`（`browserContextId` CookieJar 隔离、`PendingFetchBody` 会话归属、`network_enabled_sids` 事件路由、子 iframe Jar/base URL）
+  - `src/js/impl/{events_core,history_location}_impl.cp`（`__capsurf_nativeEvents` 原生事件构造器防覆写保护）
+  - `src/js/impl/{window_kbd_focus,node_dom_core}_impl.cp`（动态 `<script>` 双向互斥去重）
+  - `GEMINI.md`（追加 3 小时效率审计固化规则）
