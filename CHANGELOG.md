@@ -6365,3 +6365,6 @@
   - `src/dom/dom.cp`, `src/layout/box_builder.cp`, `src/layout/box_retained.cp`, `src/cdp/dom.cp`: 新增 `NodeType.DocumentFragment`、`createDocumentFragment` 与碎片展开语义。
   - `src/js/dom_binding.cp`: 新增 `js_document_create_document_fragment`、`js_document_get_parent_node`，扩展 `resolveOrCreateNativeChild` 支持 `Comment`/`DocumentFragment`。
   - `src/js/shim/index.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `docProto` 重复 `parentNode`/`appendChild`/`querySelector` 包装；`runtime.js` 降至 `4,181,274` B（-974 B）。
+- **Phase 1321B (`TextDecoder` & `TextEncoder` CP Sink)**:
+  - `src/js/impl/encoding_impl.cp` (新增): 基于 `cap:encoding` `lookupEncodingLabel` 与静态代码页表实现 `TextDecoder`/`TextEncoder` 原生 QuickJS 类与流式状态机。
+  - `src/js/dom_binding.cp`, `src/js/shim/file.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `registerEncodingClasses` 并删除 `file.js` L1807-2264；`runtime.js` 降至 `4,161,032` B（-20,242 B）。

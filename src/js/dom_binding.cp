@@ -8,6 +8,7 @@ import { registerCanvas2dHelpers } from "./impl/canvas2d_impl.cp";
 import { registerCssomHelpers } from "./impl/cssom_impl.cp";
 import { registerCssStyleDeclHelpers } from "./impl/css_style_decl_impl.cp";
 import { register_html_reflect_all } from "./gen/html_reflect_idl.cp";
+import { registerEncodingClasses } from "./impl/encoding_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5282,6 +5283,7 @@ pub fn mountDom(
     registerCssomHelpers(raw_ctx, global_obj);
     registerCssStyleDeclHelpers(raw_ctx, global_obj);
     register_html_reflect_all(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerEncodingClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
 
     const saved_limit = ctx.runtime.state.reduction_limit;
     ctx.runtime.state.reduction_limit = 0;
