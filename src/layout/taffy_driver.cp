@@ -2186,6 +2186,24 @@ fn td_buildTaffySubtree(
                     }
                 }
             }
+        } else {
+            let ic_id = node.first_child;
+            while (ic_id != NULL_BOX_ID) {
+                const ic_node = &ctx.box_tree.nodes.items[@as(usize, ic_id)];
+                if (ic_node.style.display == .Inline && ic_node.kind != .Replaced && !ic_node.style.position.isOutOfFlow()) {
+                    const ic_tid = ctx.box_to_taffy.items[@as(usize, ic_id)];
+                    if (ic_tid != NULL_TAFFY_NODE) {
+                        if (ic_style_val := ctx.taffy_tree.style(ic_tid) catch null) {
+                            let ic_style = ic_style_val;
+                            if (ic_style.max_size.width.isAuto()) {
+                                ic_style.max_size.width = taffy.Dimension.percent(1.0);
+                                ctx.taffy_tree.setStyle(ic_tid, ic_style)?;
+                            }
+                        }
+                    }
+                }
+                ic_id = ic_node.next_sibling;
+            }
         }
         if (has_br_child) {
             let line_ids = std.ArrayListUnmanaged(taffy.NodeId).empty;

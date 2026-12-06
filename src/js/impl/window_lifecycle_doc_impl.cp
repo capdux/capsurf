@@ -1216,6 +1216,56 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+
+    const dt_info = unsafe { JS_GetPropertyStr(ctx, this_val, "_doctypeInfo") };
+    defer JS_FreeValue(ctx, dt_info);
+    if (jsIsNull(dt_info)) {
+        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_doctype", jsNull()); }
+        return jsNull();
+    }
+    if (wldIsObj(dt_info)) {
+        const dt_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DocumentType") };
+        defer JS_FreeValue(ctx, dt_ctor);
+        if (JS_IsFunction(ctx, dt_ctor)) {
+            let dt_name = unsafe { JS_GetPropertyStr(ctx, dt_info, "name") };
+            if (dt_name.tag != JS_TAG_STRING) {
+                JS_FreeValue(ctx, dt_name);
+                dt_name = jsNewString(ctx, "");
+            }
+            let dt_pub = unsafe { JS_GetPropertyStr(ctx, dt_info, "publicId") };
+            if (dt_pub.tag != JS_TAG_STRING) {
+                JS_FreeValue(ctx, dt_pub);
+                dt_pub = jsNewString(ctx, "");
+            }
+            let dt_sys = unsafe { JS_GetPropertyStr(ctx, dt_info, "systemId") };
+            if (dt_sys.tag != JS_TAG_STRING) {
+                JS_FreeValue(ctx, dt_sys);
+                dt_sys = jsNewString(ctx, "");
+            }
+            let args: [3]JSValue = [dt_name, dt_pub, dt_sys];
+            const dt = unsafe { JS_CallConstructor(ctx, dt_ctor, 3, @ptrCast(&args[0])) };
+            JS_FreeValue(ctx, args[0]);
+            JS_FreeValue(ctx, args[1]);
+            JS_FreeValue(ctx, args[2]);
+            if (jsIsException(dt)) {
+                wldClearExc(ctx);
+                return jsNull();
+            }
+            if (wldIsObj(dt)) {
+                unsafe { * = JS_SetPropertyStr(ctx, dt, "parentNode", JS_DupValue(ctx, this_val)); }
+                unsafe { * = JS_SetPropertyStr(ctx, dt, "ownerDocument", JS_DupValue(ctx, this_val)); }
+                unsafe { * = JS_SetPropertyStr(ctx, dt, "previousSibling", jsNull()); }
+                let ns_data: [1]JSValue = [this_val];
+                const ns_g = unsafe { JS_NewCFunctionData2(ctx, qjs_wld_dt_next_sibling_get, "get nextSibling", 0, 0, 1, @ptrCast(&ns_data[0])) };
+                const ns_atom = JS_NewAtom(ctx, "nextSibling");
+                unsafe { * = JS_DefinePropertyGetSet(ctx, dt, ns_atom, ns_g, jsUndefined(), JS_PROP_CONFIGURABLE); }
+                JS_FreeAtom(ctx, ns_atom);
+                unsafe { * = JS_SetPropertyStr(ctx, this_val, "_doctype", JS_DupValue(ctx, dt)); }
+            }
+            return dt;
+        }
+    }
+
     const main_doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
     const is_main = wldSameObj(this_val, main_doc);
     JS_FreeValue(ctx, main_doc);

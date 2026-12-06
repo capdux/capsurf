@@ -4704,6 +4704,15 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     * = JS_SetPropertyStr(ctx, doc_val, "_isHtml", jsTrue());
     * = JS_SetPropertyStr(ctx, doc_val, "_contentType", jsNewString(ctx, "text/html"));
     * = JS_DefinePropertyValueStr(ctx, doc_val, "contentType", jsNewString(ctx, "text/html"), 7);
+    if (new_doc.has_doctype) {
+        const dt_info = JS_NewObject(ctx);
+        * = JS_SetPropertyStr(ctx, dt_info, "name", jsNewString(ctx, new_doc.doctype_name));
+        * = JS_SetPropertyStr(ctx, dt_info, "publicId", jsNewString(ctx, new_doc.doctype_public_id));
+        * = JS_SetPropertyStr(ctx, dt_info, "systemId", jsNewString(ctx, new_doc.doctype_system_id));
+        * = JS_SetPropertyStr(ctx, doc_val, "_doctypeInfo", dt_info);
+    } else {
+        * = JS_SetPropertyStr(ctx, doc_val, "_doctypeInfo", jsNull());
+    }
 
     if (argc >= 2 && unsafe { argv[1] }.tag != JS_TAG_NULL && unsafe { argv[1] }.tag != JS_TAG_UNDEFINED) {
         const url_str = jsToSlice(ctx, unsafe { argv[1] });

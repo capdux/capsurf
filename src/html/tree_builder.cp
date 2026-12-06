@@ -1010,6 +1010,18 @@ pub struct TreeBuilder {
                 return NextTokenizerState.Data;
             },
             .Doctype => |dt| {
+                _.doc.has_doctype = true;
+                _.doc.doctype_name = _.doc.allocString(dt.name) catch "";
+                if (pub_id := dt.public_id) {
+                    _.doc.doctype_public_id = _.doc.allocString(pub_id) catch "";
+                } else {
+                    _.doc.doctype_public_id = "";
+                }
+                if (sys_id := dt.system_id) {
+                    _.doc.doctype_system_id = _.doc.allocString(sys_id) catch "";
+                } else {
+                    _.doc.doctype_system_id = "";
+                }
                 _.doc.in_quirks_mode = dt.force_quirks || !std.ascii.eqlIgnoreCase(dt.name, "html");
                 _.mode = InsertionMode.BeforeHtml;
                 return NextTokenizerState.Data;

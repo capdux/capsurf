@@ -771,6 +771,10 @@ pub struct Document {
     focused_node: NodeId = NULL_NODE;
     hovered_node: NodeId = NULL_NODE;
     in_quirks_mode: bool = false;
+    has_doctype: bool = false;
+    doctype_name: []const u8 = "";
+    doctype_public_id: []const u8 = "";
+    doctype_system_id: []const u8 = "";
 
     static fn init(allocator: std.mem.Allocator): Document! {
         let doc = Document {

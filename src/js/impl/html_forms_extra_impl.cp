@@ -259,7 +259,7 @@ fn feGetPropBool(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): bool {
 }
 
 fn feGetPropU32(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): u32 {
-    if (!feIsObj(obj)) return 0;
+    if (!feIsObj(obj) && obj.tag != -7) return 0;
     const v = unsafe { JS_GetPropertyStr(ctx, obj, name) };
     defer JS_FreeValue(ctx, v);
     let n: i32 = 0;

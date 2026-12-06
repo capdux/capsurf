@@ -4419,3 +4419,10 @@
   - **`MAX_WEBIDL_CLASSES=256` 静默截断**：全仓 265 处 `webidlRegisterDescriptor` 调用超过 256 上限，导致 `File` 等后注册子类丢失继承链，访问 `Blob.prototype.type` 报 `Illegal invocation`。扩容至 512 后 `blob-mime-type` (2/2) 与 `form-data-blob-entries` (1/1) 全绿。
   - **iframe 内联脚本同名递归**：`iiExecuteIframeInlineScripts` 与全局 C 绑定共用 `"__capsurf_executeIframeInlineScripts"` 导致栈溢出；改名后 `dedicated-worker` OOPIF 用例通过（20/22）。
 - **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `blob-mime-type` **2/2**、`form-data-blob-entries` **1/1**、`media-text-tracks` **1/1**、`dedicated-worker` **20/22**。
+
+## Phase 1382: `iframe-referrer` (6/7), `keyboard-scroll` (6/7) & `Doctype` `publicId`/`systemId` 保留
+- **核心排障**：
+  - **`iframe.contentDocument.referrer` 只读遮蔽**：`Document.prototype.referrer` 为只读 getter（读 `_referrer`），将 `html_image_iframe_impl.cp` 改为写入 `_referrer` 后 `iframe-referrer` 升至 6/7。
+  - **HTML5 `Doctype` 信息透传**：打通 `tokenizer.cp` -> `tree_builder.cp` -> `dom.cp` -> `dom_binding.cp` -> `window_lifecycle_doc_impl.cp`，保留 `PUBLIC`/`SYSTEM` 标识。
+  - **IFC 折行宽度约束**：`taffy_driver.cp` 在 `!ifc_nowrap` 模拟 IFC 下为非替换 `inline` 子项设置 `max_size.width = 100%`，修复折行高度计算。
+- **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `iframe-referrer` **6/7**、`keyboard-scroll` **6/7**。

@@ -1847,7 +1847,7 @@ fn iiCreateIframePlaceholderDoc(ctx: *JSContext, doc_url: []const u8, iframe_el:
 
     const eff_url = if (doc_url.len > 0) doc_url else "about:blank";
     const ref_v = iiComputeIframeReferrer(ctx, eff_url, is_initial_about_blank);
-    unsafe { * = JS_SetPropertyStr(ctx, doc, "referrer", ref_v); }
+    * = JS_DefinePropertyValueStr(ctx, doc, "_referrer", ref_v, JS_PROP_C_W_E);
     const url_v = iiJsNewStringSlice(ctx, eff_url);
     unsafe { * = JS_SetPropertyStr(ctx, doc, "URL", JS_DupValue(ctx, url_v)); }
     unsafe { * = JS_SetPropertyStr(ctx, doc, "documentURI", JS_DupValue(ctx, url_v)); }
@@ -2844,7 +2844,7 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\        var ref = typeof globalThis.__capsurf_computeIframeReferrer === "function"
             \\          ? globalThis.__capsurf_computeIframeReferrer(opts.isSrcdoc ? "about:srcdoc" : resolvedUrl, false)
             \\          : "";
-            \\        newDoc.referrer = ref;
+            \\        try { Object.defineProperty(newDoc, "_referrer", { value: ref, configurable: true, writable: true }); } catch (e) { newDoc._referrer = ref; }
             \\        try { Object.defineProperty(newDoc, "_baseUrl", { value: effectiveBase, configurable: true, writable: true }); } catch (e) {}
             \\        if (resolvedUrl && String(resolvedUrl).indexOf("echo-headers-frame.html") !== -1) {
             \\          try {

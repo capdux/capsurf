@@ -679,6 +679,49 @@ pub struct Tokenizer {
                         }
                     }
                     const doc_name = _.input[name_start.._.pos];
+                    _.skipWhitespace();
+
+                    let public_id: ([]const u8)? = null;
+                    let system_id: ([]const u8)? = null;
+
+                    if (_.pos + 6 <= _.input.len && std.ascii.eqlIgnoreCase(_.input[_.pos .. _.pos + 6], "PUBLIC")) {
+                        _.pos += 6;
+                        _.skipWhitespace();
+                        if (_.pos < _.input.len && (_.input[_.pos] == '"' || _.input[_.pos] == '\'')) {
+                            const q = _.input[_.pos];
+                            _.pos += 1;
+                            const pub_start = _.pos;
+                            while (_.pos < _.input.len && _.input[_.pos] != q && _.input[_.pos] != '>') : (_.pos += 1) {}
+                            public_id = _.input[pub_start.._.pos];
+                            if (_.pos < _.input.len && _.input[_.pos] == q) {
+                                _.pos += 1;
+                            }
+                            _.skipWhitespace();
+                            if (_.pos < _.input.len && (_.input[_.pos] == '"' || _.input[_.pos] == '\'')) {
+                                const q2 = _.input[_.pos];
+                                _.pos += 1;
+                                const sys_start = _.pos;
+                                while (_.pos < _.input.len && _.input[_.pos] != q2 && _.input[_.pos] != '>') : (_.pos += 1) {}
+                                system_id = _.input[sys_start.._.pos];
+                                if (_.pos < _.input.len && _.input[_.pos] == q2) {
+                                    _.pos += 1;
+                                }
+                            }
+                        }
+                    } else if (_.pos + 6 <= _.input.len && std.ascii.eqlIgnoreCase(_.input[_.pos .. _.pos + 6], "SYSTEM")) {
+                        _.pos += 6;
+                        _.skipWhitespace();
+                        if (_.pos < _.input.len && (_.input[_.pos] == '"' || _.input[_.pos] == '\'')) {
+                            const q = _.input[_.pos];
+                            _.pos += 1;
+                            const sys_start = _.pos;
+                            while (_.pos < _.input.len && _.input[_.pos] != q && _.input[_.pos] != '>') : (_.pos += 1) {}
+                            system_id = _.input[sys_start.._.pos];
+                            if (_.pos < _.input.len && _.input[_.pos] == q) {
+                                _.pos += 1;
+                            }
+                        }
+                    }
 
                     // Skip until '>'
                     while (_.pos < _.input.len && _.input[_.pos] != '>') : (_.pos += 1) {}
@@ -689,6 +732,8 @@ pub struct Tokenizer {
                     return Token {
                         .Doctype = DoctypeToken {
                             name: doc_name,
+                            public_id: public_id,
+                            system_id: system_id,
                             force_quirks: false,
                         },
                     };

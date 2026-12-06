@@ -197,6 +197,15 @@ fn wcrSameJsValue(a: JSValue, b: JSValue): bool {
     return unsafe { a.u.uint64 == b.u.uint64 };
 }
 
+fn wcrSameNode(ctx: *JSContext, a: JSValue, b: JSValue): bool {
+    if (!wcrIsValidObj(a) || !wcrIsValidObj(b)) return false;
+    if (wcrSameJsValue(a, b)) return true;
+    const na = wcrGetIntProp(ctx, a, "_nid", 0);
+    if (na <= 0) return false;
+    const nb = wcrGetIntProp(ctx, b, "_nid", 0);
+    return na == nb;
+}
+
 fn wcrClearException(ctx: *JSContext) {
     const ex = JS_GetException(ctx);
     JS_FreeValue(ctx, ex);
@@ -1628,10 +1637,10 @@ fn wcrIsElementFocused(wctx: WcrCtx, el: JSValue): bool {
     if (!wcrIsValidObj(doc)) return false;
     const ae1 = JS_GetPropertyStr(wctx.ctx, doc, "_activeElement");
     defer JS_FreeValue(wctx.ctx, ae1);
-    if (wcrSameJsValue(ae1, el)) return true;
+    if (wcrSameNode(wctx.ctx, ae1, el)) return true;
     const ae2 = JS_GetPropertyStr(wctx.ctx, doc, "activeElement");
     defer JS_FreeValue(wctx.ctx, ae2);
-    return wcrSameJsValue(ae2, el);
+    return wcrSameNode(wctx.ctx, ae2, el);
 }
 
 fn wcrHasWsToken(hay: []const u8, tok: []const u8): bool {
@@ -1817,7 +1826,7 @@ fn wcrMatchesSingleSelector(wctx: WcrCtx, el: JSValue, sel: []const u8, scope_el
                 while (j < len) : (j += 1) {
                     const item = JS_GetPropertyUint32(wctx.ctx, list, j);
                     defer JS_FreeValue(wctx.ctx, item);
-                    if (wcrSameJsValue(item, el)) return true;
+                    if (wcrSameNode(wctx.ctx, item, el)) return true;
                 }
             }
         }
@@ -2684,7 +2693,7 @@ fn wcrCollectFromText(
                 continue;
             }
             if (sel.len == 0 && raw_css.len > 0 && wcrIsValidObj(scope_root) && wcrIndexOfByte(raw_css, ':') != null && wcrIndexOfByte(raw_css, '{') == null && !wcrStartsWith(raw_css, "@")) {
-                if (wcrSameJsValue(element, scope_root) && normalized_pseudo.len == 0) {
+                if (wcrSameNode(wctx.ctx, element, scope_root) && normalized_pseudo.len == 0) {
                     matched.append(wctx.alloc, WcrMatchedRule{
                         decl: raw_css,
                         layer: layer_prefix,
@@ -2813,7 +2822,7 @@ fn wcrCollectFromText(
                     let excluded = false;
                     if (end_sel := end_opt) {
                         let ec = JS_DupValue(wctx.ctx, element);
-                        while (wcrIsValidObj(ec) && wcrGetIntProp(wctx.ctx, ec, "nodeType", 0) == 1 && !wcrSameJsValue(ec, c_root)) {
+                        while (wcrIsValidObj(ec) && wcrGetIntProp(wctx.ctx, ec, "nodeType", 0) == 1 && !wcrSameNode(wctx.ctx, ec, c_root)) {
                             if (wcrMatchesSingleSelector(wctx, ec, end_sel, c_root, jsUndefined())) {
                                 excluded = true;
                                 break;

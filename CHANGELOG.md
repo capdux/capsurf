@@ -6754,3 +6754,11 @@
   - `src/js/impl/html_media_track_impl.cp`（`<track default>` 初始化 `_mode = "showing"`）
   - `src/js/impl/html_image_iframe_impl.cp`（`iiExecuteIframeInlineScripts` 缓存键改为 `__capsurf_executeIframeInlineScriptsImpl`）
   - `src/js/impl/window_css_rawmap_impl.cp`（ShadowRoot 作用域按宿主 `isConnected` 判定）
+
+### Phase 1382 (2026-12-07)
+- **修改**：
+  - `src/js/impl/html_forms_extra_impl.cp`（`feGetPropU32` 支持 `JS_TAG_STRING` `.length`）
+  - `src/js/impl/html_image_iframe_impl.cp`（iframe `contentDocument` 写入 `_referrer`）
+  - `src/dom/dom.cp`、`src/html/{tokenizer,tree_builder}.cp`、`src/js/dom_binding.cp`、`src/js/impl/window_lifecycle_doc_impl.cp`（`Doctype` `PUBLIC`/`SYSTEM` 解析保存与 `_doctypeInfo` 透传）
+  - `src/js/impl/window_css_rules_impl.cp`（`wcrSameNode` 基于 `_nid` 比对）
+  - `src/layout/taffy_driver.cp`（`!ifc_nowrap` 下非替换 `inline` `max_size.width = 100%`）
