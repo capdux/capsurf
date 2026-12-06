@@ -4231,3 +4231,5 @@
   - `cssom_style_decl_impl.cp` 上线，`runtime.js` 降至 `2,573,514` B（累计瘦身 1,710,502 B）。
 - **Phase 1339A — `DOMParser` 与 `XMLSerializer` 下沉 CP 底座**:
   - `dom_parser_impl.cp` 上线，`runtime.js` 降至 `2,565,671` B（累计瘦身 1,718,345 B）。
+- **Phase 1339B — `Element.prototype` 核心属性与 Shadow/Scroll 接口下沉 CP 底座**:
+  - `element_core_impl.cp` 一次通过编译与测试，`runtime.js` 降至 `2,516,756` B（累计瘦身 1,767,260 B）。

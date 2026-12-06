@@ -6484,3 +6484,6 @@
 - **Phase 1339A (`DOMParser`/`XMLSerializer` Native CP Sink)**:
   - `src/js/impl/dom_parser_impl.cp` (新增/接入): 原生实现 `DOMParser`、`XMLSerializer`、`serializeXmlNode` 与实体解码。
   - `src/js/dom_binding.cp`, `src/js/shim/parser.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `parser.js` 189 行；`runtime.js` 降至 `2,565,671` B（-7,843 B）。
+- **Phase 1339B (`Element.prototype` Core Attributes/Shadow/Scroll Native CP Sink)**:
+  - `src/js/impl/element_core_impl.cp` (新增/接入): 原生实现 `Element.prototype` 26 个高频属性与方法（属性操作、邻接插入、滚动几何、Shadow DOM）。
+  - `src/js/dom_binding.cp`, `src/js/shim/element/element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `element.js` 1,168 行；`runtime.js` 降至 `2,516,756` B（-48,915 B）。
