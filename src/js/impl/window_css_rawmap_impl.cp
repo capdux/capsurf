@@ -2497,10 +2497,16 @@ fn collectElementOwnDeclarationsImpl(
                     JS_FreeValue(ctx, r);
                 }
                 if (rwIsValidObj(sh)) {
+                    const has_mut = rwGetBoolProp(ctx, sh, "_hasCssomMutation", false);
                     const ct = rwGetPropStr(ctx, sh, "_cascadeCssText");
                     defer JS_FreeValue(ctx, ct);
                     if (ct.tag == JS_TAG_STRING) {
-                        text = rwToAllocStr(ctx, alloc, ct) ?? "";
+                        const ct_s = rwToAllocStr(ctx, alloc, ct) ?? "";
+                        if (has_mut || ct_s.len > 0) {
+                            text = ct_s;
+                        } else {
+                            text = rwGetStrProp(ctx, alloc, sn, "textContent") ?? "";
+                        }
                     } else {
                         text = rwGetStrProp(ctx, alloc, sn, "textContent") ?? "";
                     }

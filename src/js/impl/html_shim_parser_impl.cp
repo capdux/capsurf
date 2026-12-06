@@ -4050,10 +4050,13 @@ fn isValidXmlName(s: []const u8): bool {
 
 @c fn qjs_parsed_document_query_selector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc == 0) return webidlThrowTypeError(ctx, "querySelector: 1 argument required");
-    const sel_v = unsafe { argv[0] };
+    const eff = validateAndStripSelector(ctx, unsafe { argv[0] }, false);
+    if (jsIsException(eff)) return eff;
+    defer JS_FreeValue(ctx, eff);
+    if (!jsToBool(ctx, eff)) return jsNull();
     const alloc = std.heap.c_allocator;
-    const sel_s = jsValToOwnedSlice(ctx, alloc, sel_v) catch return jsException();
-    defer alloc.free(sel_s);
+    const eff_s = jsValToOwnedSlice(ctx, alloc, eff) catch return jsException();
+    defer alloc.free(eff_s);
 
     const kids = JS_GetPropertyStr(ctx, this_val, "_children");
     defer JS_FreeValue(ctx, kids);
@@ -4062,8 +4065,8 @@ fn isValidXmlName(s: []const u8): bool {
     while (i < len) : (i += 1) {
         const root = JS_GetPropertyUint32(ctx, kids, i);
         if (getNodeTypeInt(ctx, root) == NODE_ELEMENT) {
-            if (matchesSelectorStr(ctx, root, sel_s)) return root;
-            const found = callMethod1(ctx, root, "querySelector", sel_v);
+            if (matchesSelectorStr(ctx, root, eff_s)) return root;
+            const found = callMethod1(ctx, root, "querySelector", eff);
             if (!jsIsNull(found) && !jsIsUndefined(found)) {
                 JS_FreeValue(ctx, root);
                 return found;
@@ -4077,10 +4080,13 @@ fn isValidXmlName(s: []const u8): bool {
 
 @c fn qjs_parsed_document_query_selector_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc == 0) return webidlThrowTypeError(ctx, "querySelectorAll: 1 argument required");
-    const sel_v = unsafe { argv[0] };
+    const eff = validateAndStripSelector(ctx, unsafe { argv[0] }, false);
+    if (jsIsException(eff)) return eff;
+    defer JS_FreeValue(ctx, eff);
+    if (!jsToBool(ctx, eff)) return newEmptyNodeList(ctx);
     const alloc = std.heap.c_allocator;
-    const sel_s = jsValToOwnedSlice(ctx, alloc, sel_v) catch return jsException();
-    defer alloc.free(sel_s);
+    const eff_s = jsValToOwnedSlice(ctx, alloc, eff) catch return jsException();
+    defer alloc.free(eff_s);
 
     const list = JS_NewArray(ctx);
     defer JS_FreeValue(ctx, list);
@@ -4091,10 +4097,10 @@ fn isValidXmlName(s: []const u8): bool {
     while (i < len) : (i += 1) {
         const root = JS_GetPropertyUint32(ctx, kids, i);
         if (getNodeTypeInt(ctx, root) == NODE_ELEMENT) {
-            if (matchesSelectorStr(ctx, root, sel_s)) {
+            if (matchesSelectorStr(ctx, root, eff_s)) {
                 jsArrayPush(ctx, list, root);
             }
-            const sub = callMethod1(ctx, root, "querySelectorAll", sel_v);
+            const sub = callMethod1(ctx, root, "querySelectorAll", eff);
             const slen = jsArrayLen(ctx, sub);
             let j: u32 = 0;
             while (j < slen) : (j += 1) {

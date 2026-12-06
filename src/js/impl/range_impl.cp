@@ -1376,7 +1376,9 @@ fn markScriptsExecutable(ctx: *JSContext, n: JSValue) {
         const cstr = JS_ToCStringLen2(ctx, &len, tn, 0);
         if (cstr != null) {
             if (std.ascii.eqlIgnoreCase(unsafe { cstr.?[0..len] }, "script")) {
-                unsafe { * = JS_SetPropertyStr(ctx, n, "_alreadyStarted", jsBool(false)); }
+                if (unsafe { JS_SetPropertyStr(ctx, n, "_alreadyStarted", jsBool(false)) } < 0) {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
             }
             JS_FreeCString(ctx, cstr);
         }
@@ -1411,6 +1413,122 @@ fn getLowerTagNameLen(ctx: *JSContext, el: JSValue, buf: *[64]u8): usize {
         buf[i] = std.ascii.toLower(unsafe { cstr.?[i] });
     }
     return n;
+}
+
+fn cfAsciiContainsIgnoreCase(haystack: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (haystack.len < needle.len) return false;
+    let i: usize = 0;
+    const limit = haystack.len - needle.len;
+    while (i <= limit) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+fn cfIsTableCtxTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "table") ||
+        std.mem.eql(u8, tag, "tbody") ||
+        std.mem.eql(u8, tag, "thead") ||
+        std.mem.eql(u8, tag, "tfoot") ||
+        std.mem.eql(u8, tag, "tr") ||
+        std.mem.eql(u8, tag, "colgroup") ||
+        std.mem.eql(u8, tag, "caption");
+}
+
+fn cfIsOrphanTableTag(tag: []const u8): bool {
+    return cfIsTableCtxTag(tag) ||
+        std.mem.eql(u8, tag, "td") ||
+        std.mem.eql(u8, tag, "th") ||
+        std.mem.eql(u8, tag, "col");
+}
+
+fn cfUnwrapOrphanTableChildren(ctx: *JSContext, container: JSValue) {
+    if (!jsIsObj(container)) return;
+    const ins_fn = jsGetProp(ctx, container, "insertBefore");
+    const rm_fn = jsGetProp(ctx, container, "removeChild");
+    defer {
+        JS_FreeValue(ctx, ins_fn);
+        JS_FreeValue(ctx, rm_fn);
+    }
+    if (!JS_IsFunction(ctx, ins_fn) || !JS_IsFunction(ctx, rm_fn)) return;
+
+    let changed = true;
+    let guard: u32 = 0;
+    while (changed && guard < 100) : (guard += 1) {
+        changed = false;
+        const cn = getChildNodesProp(ctx, container);
+        const len = getArrayLen(ctx, cn);
+        let i: u32 = 0;
+        while (i < len) : (i += 1) {
+            const k = jsClearException(ctx, JS_GetPropertyUint32(ctx, cn, i));
+            if (jsIsObj(k) && getNodeType(ctx, k) == 1) {
+                let kbuf: [64]u8 = [0; 64];
+                const klen = getLowerTagNameLen(ctx, k, &kbuf);
+                if (cfIsOrphanTableTag(kbuf[0..klen])) {
+                    let g_guard: u32 = 0;
+                    while (g_guard < 10000) : (g_guard += 1) {
+                        const gk = getFirstChild(ctx, k);
+                        if (!jsIsObj(gk)) {
+                            JS_FreeValue(ctx, gk);
+                            break;
+                        }
+                        let iargs: [2]JSValue = [gk, k];
+                        const ir = jsClearException(ctx, JS_Call(ctx, ins_fn, container, 2, unsafe { @ptrCast(&iargs[0]) }));
+                        JS_FreeValue(ctx, ir);
+                        JS_FreeValue(ctx, gk);
+                    }
+                    let rargs: [1]JSValue = [k];
+                    const rr = jsClearException(ctx, JS_Call(ctx, rm_fn, container, 1, unsafe { @ptrCast(&rargs[0]) }));
+                    JS_FreeValue(ctx, rr);
+                    JS_FreeValue(ctx, k);
+                    changed = true;
+                    break;
+                }
+            }
+            JS_FreeValue(ctx, k);
+        }
+        JS_FreeValue(ctx, cn);
+    }
+}
+
+fn cfMaybeDemandFontOutlines(ctx: *JSContext, global: JSValue, ctx_tag: []const u8, markup: []const u8) {
+    if (!cfAsciiContainsIgnoreCase(markup, "<text")) return;
+    if (!std.mem.eql(u8, ctx_tag, "svg") && !cfAsciiContainsIgnoreCase(markup, "<svg")) return;
+
+    const sym_ctor = jsGetProp(ctx, global, "Symbol");
+    defer JS_FreeValue(ctx, sym_ctor);
+    if (!JS_IsFunction(ctx, sym_ctor)) return;
+    const for_fn = jsGetProp(ctx, sym_ctor, "for");
+    defer JS_FreeValue(ctx, for_fn);
+    if (!JS_IsFunction(ctx, for_fn)) return;
+
+    const key_s = jsNewString(ctx, "kitesurf.internals");
+    let fargs: [1]JSValue = [key_s];
+    const sym = jsClearException(ctx, JS_Call(ctx, for_fn, sym_ctor, 1, unsafe { @ptrCast(&fargs[0]) }));
+    JS_FreeValue(ctx, key_s);
+    defer JS_FreeValue(ctx, sym);
+    if (jsIsNull(sym) || jsIsUndefined(sym)) return;
+
+    const reflect_obj = jsGetProp(ctx, global, "Reflect");
+    defer JS_FreeValue(ctx, reflect_obj);
+    if (!jsIsObj(reflect_obj)) return;
+    const get_fn = jsGetProp(ctx, reflect_obj, "get");
+    defer JS_FreeValue(ctx, get_fn);
+    if (!JS_IsFunction(ctx, get_fn)) return;
+
+    let gargs: [2]JSValue = [global, sym];
+    const internals = jsClearException(ctx, JS_Call(ctx, get_fn, reflect_obj, 2, unsafe { @ptrCast(&gargs[0]) }));
+    defer JS_FreeValue(ctx, internals);
+    if (!jsIsObj(internals)) return;
+
+    const dfo = jsGetProp(ctx, internals, "demandFontOutlines");
+    defer JS_FreeValue(ctx, dfo);
+    if (JS_IsFunction(ctx, dfo)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const res = jsClearException(ctx, JS_Call(ctx, dfo, internals, 0, unsafe { @ptrCast(&dummy[0]) }));
+        JS_FreeValue(ctx, res);
+    }
 }
 
 @c fn qjs_range_create_contextual_fragment(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1554,7 +1672,12 @@ fn getLowerTagNameLen(ctx: *JSContext, el: JSValue, buf: *[64]u8): usize {
             JS_FreeValue(ctx, r);
         } else {
             const html_dup = JS_DupValue(ctx, html_val);
-            unsafe { * = JS_SetPropertyStr(ctx, temp, "innerHTML", html_dup); }
+            if (unsafe { JS_SetPropertyStr(ctx, temp, "innerHTML", html_dup) } < 0) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+        }
+        if (depth == 0 && !cfIsTableCtxTag(tag)) {
+            cfUnwrapOrphanTableChildren(ctx, temp);
         }
     }
 
@@ -1591,7 +1714,9 @@ fn getLowerTagNameLen(ctx: *JSContext, el: JSValue, buf: *[64]u8): usize {
     const frag = newDocumentFragment(ctx);
     if (!jsIsObj(frag)) return frag;
     const doc_dup = JS_DupValue(ctx, doc);
-    unsafe { * = JS_SetPropertyStr(ctx, frag, "ownerDocument", doc_dup); }
+    if (unsafe { JS_DefinePropertyValueStr(ctx, frag, "ownerDocument", doc_dup, JS_PROP_C_W_E) } < 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
 
     const rm_fn = jsGetProp(ctx, source, "removeChild");
     const app_fn = jsGetProp(ctx, frag, "appendChild");
@@ -1638,6 +1763,7 @@ fn getLowerTagNameLen(ctx: *JSContext, el: JSValue, buf: *[64]u8): usize {
     }
 
     markScriptsExecutable(ctx, frag);
+    cfMaybeDemandFontOutlines(ctx, global, tag, markup);
     return frag;
 }
 

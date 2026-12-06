@@ -1072,11 +1072,84 @@ fn replaceChildrenImpl(ctx: *JSContext, parent: JSValue, argc: i32, argv: [*]con
     return replaceChildrenImpl(ctx, this_val, argc, argv);
 }
 
+fn fsCollectFragmentMatches(
+    ctx: *JSContext,
+    node: JSValue,
+    sel: JSValue,
+    out: JSValue,
+    first_only: bool,
+    visited_any: *bool,
+): JSValue {
+    const kids = fsGetKidsArrayCopy(ctx, node);
+    defer JS_FreeValue(ctx, kids);
+    const len = fsGetArrayLen(ctx, kids);
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const k = JS_GetPropertyUint32(ctx, kids, i);
+        if (k.tag == JS_TAG_OBJECT && fsGetIntProp(ctx, k, "nodeType", 0) == ELEMENT_NODE) {
+            visited_any.* = true;
+            const m = fsCallProtoMethod1(ctx, "Element", "matches", k, sel);
+            if (jsIsException(m)) {
+                JS_FreeValue(ctx, k);
+                return m;
+            }
+            const matched = jsToBool(ctx, m);
+            JS_FreeValue(ctx, m);
+            if (matched) {
+                if (first_only) return k;
+                fsArrayPush(ctx, out, k);
+            }
+            const sub = fsCollectFragmentMatches(ctx, k, sel, out, first_only, visited_any);
+            if (jsIsException(sub)) {
+                JS_FreeValue(ctx, k);
+                return sub;
+            }
+            if (first_only && sub.tag == JS_TAG_OBJECT) {
+                JS_FreeValue(ctx, k);
+                return sub;
+            }
+            JS_FreeValue(ctx, sub);
+        }
+        JS_FreeValue(ctx, k);
+    }
+    return if (first_only) jsNull() else jsUndefined();
+}
+
+fn fsValidateSelectorOnEmptyFragment(ctx: *JSContext, this_val: JSValue, sel: JSValue): JSValue {
+    const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+    defer JS_FreeValue(ctx, od);
+    const doc = fsResolveDoc(ctx, od);
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag == JS_TAG_OBJECT) {
+        const div_str = jsNewString(ctx, "div");
+        defer JS_FreeValue(ctx, div_str);
+        const probe = fsCallMethod1(ctx, doc, "createElement", div_str);
+        defer JS_FreeValue(ctx, probe);
+        if (probe.tag == JS_TAG_OBJECT) {
+            const v = fsCallProtoMethod1(ctx, "Element", "querySelector", probe, sel);
+            if (jsIsException(v)) return v;
+            JS_FreeValue(ctx, v);
+        }
+    }
+    return jsUndefined();
+}
+
 @c fn qjs_parent_query_selector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const sel = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const nt = fsGetIntProp(ctx, this_val, "nodeType", 0);
     if (nt == DOCUMENT_FRAGMENT_NODE) {
-        return fsCallProtoMethod1(ctx, "DocumentFragment", "querySelector", this_val, sel);
+        let visited_any = false;
+        const found = fsCollectFragmentMatches(ctx, this_val, sel, jsUndefined(), true, &visited_any);
+        if (jsIsException(found)) return found;
+        if (!visited_any) {
+            const val_res = fsValidateSelectorOnEmptyFragment(ctx, this_val, sel);
+            if (jsIsException(val_res)) {
+                JS_FreeValue(ctx, found);
+                return val_res;
+            }
+            JS_FreeValue(ctx, val_res);
+        }
+        return found;
     }
     return fsCallProtoMethod1(ctx, "Element", "querySelector", this_val, sel);
 }
@@ -1085,7 +1158,23 @@ fn replaceChildrenImpl(ctx: *JSContext, parent: JSValue, argc: i32, argv: [*]con
     const sel = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const nt = fsGetIntProp(ctx, this_val, "nodeType", 0);
     if (nt == DOCUMENT_FRAGMENT_NODE) {
-        return fsCallProtoMethod1(ctx, "DocumentFragment", "querySelectorAll", this_val, sel);
+        const out = JS_NewArray(ctx);
+        let visited_any = false;
+        const res = fsCollectFragmentMatches(ctx, this_val, sel, out, false, &visited_any);
+        if (jsIsException(res)) {
+            JS_FreeValue(ctx, out);
+            return res;
+        }
+        JS_FreeValue(ctx, res);
+        if (!visited_any) {
+            const val_res = fsValidateSelectorOnEmptyFragment(ctx, this_val, sel);
+            if (jsIsException(val_res)) {
+                JS_FreeValue(ctx, out);
+                return val_res;
+            }
+            JS_FreeValue(ctx, val_res);
+        }
+        return out;
     }
     return fsCallProtoMethod1(ctx, "Element", "querySelectorAll", this_val, sel);
 }

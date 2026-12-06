@@ -6696,3 +6696,12 @@
   - `src/js/impl/events_core_impl.cp`（`reportListenerError` 重入深度限制 `>= 8` -> `>= 1`）
   - `test/e2e/harness.ts`（移除客户端 `autoReloadCount` 冗余循环）
   - `src/js/impl/{index_doc_ext_impl,html_forms_core_impl,html_input_impl,window_kbd_focus_impl,formdata_filereader_impl,element_core_impl,cssom_rules_impl}.cp`（live collections、离屏表单关联、`reset` 控件激活、`FormData` 防遮蔽、移除 `"id"` 自有属性遮蔽、`_cascadeCssText` & epoch 失效）
+
+### Phase 1374 (2026-12-07)
+- **修改**：
+  - `src/js/impl/window_lifecycle_doc_impl.cp`（`qjs_wld_doc_doctype_get` 补齐 `DocumentType.nextSibling` 动态 getter）
+  - `src/js/impl/element_ext_impl.cp`（本地 `extConvertNodesToFragment`、`extTrySvgShapeBoundingRect` 支持 SVG 图形 `getBoundingClientRect`）
+  - `src/js/impl/fragment_shadow_impl.cp`（`fsCollectFragmentMatches` 消除 `DocumentFragment.querySelector` 自我递归）
+  - `src/js/impl/window_hit_pointer_impl.cp`（`Worker` / `RTCError` `JS_SetConstructorBit` 与 `whpWorkerCtorFn` 实例构造返回）
+  - `src/js/impl/html_shim_parser_impl.cp`（`ParsedDocument.querySelector` / `_all` 接入 `validateAndStripSelector` 与 `NodeList` 包装）
+  - `src/js/impl/{cssom_rules_impl,window_css_gcs_impl,window_css_rawmap_impl,html_image_iframe_impl,range_impl}.cp`（`_hasCssomMutation` 失效回退、iframe charset 解码、`createContextualFragment` 修复）

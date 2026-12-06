@@ -1176,6 +1176,15 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
     return inst;
 }
 
+@c fn qjs_wld_dt_next_sibling_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const doc_ref = unsafe { func_data[0] };
+    const de = unsafe { JS_GetPropertyStr(ctx, doc_ref, "documentElement") };
+    if (wldIsObj(de)) return de;
+    JS_FreeValue(ctx, de);
+    return jsNull();
+}
+
 @c fn qjs_wld_doc_doctype_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     if (!wldIsObj(this_val)) return jsNull();
@@ -1254,6 +1263,12 @@ fn wldDefineDocLocation(ctx: *JSContext, g: JSValue, target_doc: JSValue) {
             if (wldIsObj(dt)) {
                 unsafe { * = JS_SetPropertyStr(ctx, dt, "parentNode", JS_DupValue(ctx, this_val)); }
                 unsafe { * = JS_SetPropertyStr(ctx, dt, "ownerDocument", JS_DupValue(ctx, this_val)); }
+                unsafe { * = JS_SetPropertyStr(ctx, dt, "previousSibling", jsNull()); }
+                let ns_data: [1]JSValue = [this_val];
+                const ns_g = unsafe { JS_NewCFunctionData2(ctx, qjs_wld_dt_next_sibling_get, "get nextSibling", 0, 0, 1, @ptrCast(&ns_data[0])) };
+                const ns_atom = JS_NewAtom(ctx, "nextSibling");
+                unsafe { * = JS_DefinePropertyGetSet(ctx, dt, ns_atom, ns_g, jsUndefined(), JS_PROP_CONFIGURABLE); }
+                JS_FreeAtom(ctx, ns_atom);
                 unsafe { * = JS_SetPropertyStr(ctx, this_val, "_doctype", JS_DupValue(ctx, dt)); }
             }
             return dt;

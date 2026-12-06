@@ -1948,6 +1948,7 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
     }
     setOptSlice(&data.cascade_css_text, buf.items);
     * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_cascadeCssText", jsNewString(ctx, buf.items)) };
+    * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_hasCssomMutation", jsBool(true)) };
 
     const sync_fn = getGlobalHelperFn(ctx, "__capsurf_syncAdoptedAndInvalidate");
     if (!jsIsUndefined(sync_fn)) {

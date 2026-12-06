@@ -37,6 +37,7 @@ import {
     JS_CFUNC_generic,
     JS_SetPrototype,
     JS_SetConstructor,
+    JS_SetConstructorBit,
     JS_Call,
     JS_CallConstructor,
     JS_ToCStringLen2,
@@ -2766,15 +2767,12 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
         return webidlThrowTypeError(ctx, "Failed to construct 'Worker': 1 argument required, but only 0 present.");
     }
     const wstate = unsafe { func_data[0] };
-    const w_ctor = unsafe { JS_GetPropertyStr(ctx, wstate, "worker_ctor") };
-    defer JS_FreeValue(ctx, w_ctor);
-    if (!whpIsObj(this_val) || JS_IsInstanceOf(ctx, this_val, w_ctor) != 1) {
+    if (!JS_IsFunction(ctx, this_val)) {
         return webidlThrowTypeError(ctx, "Failed to construct 'Worker': Please use the 'new' operator.");
     }
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    whpCallEventTargetInit(ctx, global, this_val);
 
     let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
@@ -2851,6 +2849,21 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
         const de = whpNewDOMException(ctx, global, msg, "SecurityError");
         return JS_Throw(ctx, de);
     }
+
+    const worker_obj = JS_NewObject(ctx);
+    if (jsIsException(worker_obj)) return worker_obj;
+    const nt_proto = unsafe { JS_GetPropertyStr(ctx, this_val, "prototype") };
+    if (whpIsObj(nt_proto)) {
+        * = JS_SetPrototype(ctx, worker_obj, nt_proto);
+    } else {
+        const w_ctor = unsafe { JS_GetPropertyStr(ctx, wstate, "worker_ctor") };
+        const fallback_proto = unsafe { JS_GetPropertyStr(ctx, w_ctor, "prototype") };
+        if (whpIsObj(fallback_proto)) * = JS_SetPrototype(ctx, worker_obj, fallback_proto);
+        JS_FreeValue(ctx, fallback_proto);
+        JS_FreeValue(ctx, w_ctor);
+    }
+    JS_FreeValue(ctx, nt_proto);
+    whpCallEventTargetInit(ctx, global, worker_obj);
 
     const nid_v = unsafe { JS_GetPropertyStr(ctx, wstate, "next_wid") };
     let id_i: i32 = 1;
@@ -2934,7 +2947,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     const ws = JS_NewObject(ctx);
     unsafe {
         * = JS_SetPropertyStr(ctx, ws, "id", jsInt(id_i));
-        * = JS_SetPropertyStr(ctx, ws, "owner", JS_DupValue(ctx, this_val));
+        * = JS_SetPropertyStr(ctx, ws, "owner", JS_DupValue(ctx, worker_obj));
         * = JS_SetPropertyStr(ctx, ws, "origin", JS_DupValue(ctx, orig_v));
         * = JS_SetPropertyStr(ctx, ws, "href", JS_DupValue(ctx, href_v));
         * = JS_SetPropertyStr(ctx, ws, "protocol", JS_DupValue(ctx, proto_v));
@@ -2945,7 +2958,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
         * = JS_SetPropertyStr(ctx, ws, "queue", JS_NewArray(ctx));
         * = JS_SetPropertyStr(ctx, ws, "created", jsBool(false));
         * = JS_SetPropertyStr(ctx, ws, "done", jsBool(false));
-        * = JS_SetPropertyStr(ctx, this_val, "_ws", JS_DupValue(ctx, ws));
+        * = JS_SetPropertyStr(ctx, worker_obj, "_ws", JS_DupValue(ctx, ws));
     }
 
     const live = unsafe { JS_GetPropertyStr(ctx, wstate, "live_workers") };
@@ -2978,7 +2991,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     JS_FreeValue(ctx, prom_ctor);
     JS_FreeValue(ctx, ws);
 
-    return jsUndefined();
+    return worker_obj;
 }
 
 @c fn whpWorkerPostMessageFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3122,7 +3135,8 @@ fn installDedicatedWorkers(ctx: *JSContext, global: JSValue) {
     JS_FreeValue(ctx, gt);
     JS_FreeValue(ctx, up_fn);
 
-    const w_ctor = unsafe { JS_NewCFunctionData2(ctx, whpWorkerCtorFn, "Worker", 2, WHP_CFUNC_CONSTRUCTOR_OR_FUNC, 1, @ptrCast(&wdata[0])) };
+    const w_ctor = unsafe { JS_NewCFunctionData2(ctx, whpWorkerCtorFn, "Worker", 2, 0, 1, @ptrCast(&wdata[0])) };
+    * = unsafe { JS_SetConstructorBit(ctx, w_ctor, true) };
     unsafe { * = JS_SetPropertyStr(ctx, wstate, "worker_ctor", JS_DupValue(ctx, w_ctor)); }
     const w_proto = whpInheritEventTarget(ctx, global, w_ctor);
 
@@ -4914,7 +4928,8 @@ fn installWebRtcAndMisc(ctx: *JSContext, global: JSValue) {
     JS_FreeValue(ctx, de_proto);
     JS_FreeValue(ctx, de_ctor);
     let rtce_data: [1]JSValue = [ rtce_proto ];
-    const rtce_ctor = unsafe { JS_NewCFunctionData2(ctx, whpRtcErrorCtorFn, "RTCError", 2, WHP_CFUNC_CONSTRUCTOR_OR_FUNC, 1, @ptrCast(&rtce_data[0])) };
+    const rtce_ctor = unsafe { JS_NewCFunctionData2(ctx, whpRtcErrorCtorFn, "RTCError", 2, 0, 1, @ptrCast(&rtce_data[0])) };
+    * = unsafe { JS_SetConstructorBit(ctx, rtce_ctor, true) };
     JS_SetConstructor(ctx, rtce_ctor, rtce_proto);
     unsafe { * = JS_SetPropertyStr(ctx, rtce_data[0], "constructor", JS_DupValue(ctx, rtce_ctor)); }
     // Note: whpRtcErrorCtorFn reads func_data[0] as ctor; let's point func_data[0] to ctor? No, in CFunctionData2 func_data is copied!

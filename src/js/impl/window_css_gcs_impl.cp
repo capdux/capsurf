@@ -1352,6 +1352,7 @@ fn gcsTryNativeComputedProp(
             let has_anim_css = false;
             let has_data_link = false;
             let has_imp_col = false;
+            let has_cssom_sheet = false;
             let sn_args: [1]JSValue = [element];
             const sns = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_getStyleNodesForElement", "getStyleNodesForElement", 1, unsafe { @ptrCast(&sn_args[0]) });
             defer JS_FreeValue(ctx, sns);
@@ -1372,10 +1373,19 @@ fn gcsTryNativeComputedProp(
                 const sheet = JS_GetPropertyStr(ctx, sn, "_sheet");
                 defer JS_FreeValue(ctx, sheet);
                 if (gcsIsObj(sheet)) {
+                    const hcm = JS_GetPropertyStr(ctx, sheet, "_hasCssomMutation");
+                    const is_mut = JS_ToBool(ctx, hcm) != 0;
+                    JS_FreeValue(ctx, hcm);
+                    if (is_mut) has_cssom_sheet = true;
                     const ct = JS_GetPropertyStr(ctx, sheet, "_cascadeCssText");
                     defer JS_FreeValue(ctx, ct);
                     if (t_opt := gcsToStrOpt(ctx, alloc, ct)) {
-                        txt = t_opt;
+                        if (is_mut || t_opt.len > 0) {
+                            if (t_opt.len > 0) has_cssom_sheet = true;
+                            txt = t_opt;
+                        } else {
+                            txt = gcsGetStrProp(ctx, alloc, sn, "textContent");
+                        }
                     } else {
                         txt = gcsGetStrProp(ctx, alloc, sn, "textContent");
                     }
@@ -1401,6 +1411,7 @@ fn gcsTryNativeComputedProp(
             * = JS_SetPropertyStr(ctx, cache, "hasAnimOrTransCss", jsBool(has_anim_css));
             * = JS_SetPropertyStr(ctx, cache, "hasDataLink", jsBool(has_data_link));
             * = JS_SetPropertyStr(ctx, cache, "hasImportantColor", jsBool(has_imp_col));
+            * = JS_SetPropertyStr(ctx, cache, "hasCssomSheet", jsBool(has_cssom_sheet));
             * = JS_SetPropertyStr(ctx, live_doc, "_layerCheckCache", JS_DupValue(ctx, cache));
         }
         defer JS_FreeValue(ctx, cache);
@@ -1408,12 +1419,14 @@ fn gcsTryNativeComputedProp(
         const ha = JS_GetPropertyStr(ctx, cache, "hasAnimOrTransCss");
         const hd = JS_GetPropertyStr(ctx, cache, "hasDataLink");
         const hi = JS_GetPropertyStr(ctx, cache, "hasImportantColor");
-        const blocked = (JS_ToBool(ctx, hl) != 0) || (JS_ToBool(ctx, ha) != 0) || (JS_ToBool(ctx, hd) != 0);
+        const hc = JS_GetPropertyStr(ctx, cache, "hasCssomSheet");
+        const blocked = (JS_ToBool(ctx, hl) != 0) || (JS_ToBool(ctx, ha) != 0) || (JS_ToBool(ctx, hd) != 0) || (JS_ToBool(ctx, hc) != 0);
         has_important_color = JS_ToBool(ctx, hi) != 0;
         JS_FreeValue(ctx, hl);
         JS_FreeValue(ctx, ha);
         JS_FreeValue(ctx, hd);
         JS_FreeValue(ctx, hi);
+        JS_FreeValue(ctx, hc);
         if (blocked) return null;
     }
 

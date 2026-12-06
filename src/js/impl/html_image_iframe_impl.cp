@@ -2830,10 +2830,17 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          resolvedCharset = globalThis.__capsurf_detectCharsetFromHtmlString(html);
             \\        }
             \\        if (!resolvedCharset) resolvedCharset = "UTF-8";
-            \\        newDoc.characterSet = resolvedCharset;
-            \\        newDoc.charset = resolvedCharset;
-            \\        newDoc.inputEncoding = resolvedCharset;
-            \\        newDoc._explicitCharset = resolvedCharset;
+            \\        if (resolvedCharset && typeof globalThis.__capsurf_resolveEncodingLabel === "function") {
+            \\          resolvedCharset = globalThis.__capsurf_resolveEncodingLabel(resolvedCharset) || resolvedCharset;
+            \\        }
+            \\        try {
+            \\          Object.defineProperty(newDoc, "_explicitCharset", { value: resolvedCharset, configurable: true, writable: true });
+            \\        } catch (e) {
+            \\          newDoc._explicitCharset = resolvedCharset;
+            \\        }
+            \\        try { Object.defineProperty(newDoc, "characterSet", { value: resolvedCharset, configurable: true }); } catch (e) {}
+            \\        try { Object.defineProperty(newDoc, "charset", { value: resolvedCharset, configurable: true }); } catch (e) {}
+            \\        try { Object.defineProperty(newDoc, "inputEncoding", { value: resolvedCharset, configurable: true }); } catch (e) {}
             \\        var ref = typeof globalThis.__capsurf_computeIframeReferrer === "function"
             \\          ? globalThis.__capsurf_computeIframeReferrer(opts.isSrcdoc ? "about:srcdoc" : resolvedUrl, false)
             \\          : "";
@@ -3148,7 +3155,37 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\        var mimeInfo = (ct && typeof globalThis.__capsurf_extractMimeInfo === "function") ? globalThis.__capsurf_extractMimeInfo(ct) : null;
             \\        var headerMime = mimeInfo ? (mimeInfo.essence || null) : (ct ? String(ct).split(";")[0].trim().toLowerCase() : null);
             \\        var rawCs = mimeInfo ? mimeInfo.charset : ((ct && typeof globalThis.__capsurf_extractCharsetFromContentType === "function") ? globalThis.__capsurf_extractCharsetFromContentType(ct) : null);
-            \\        var headerCharset = (rawCs && typeof globalThis.resolveEncodingLabel === "function") ? globalThis.resolveEncodingLabel(rawCs) : rawCs;
+            \\        var resolveEnc = typeof globalThis.__capsurf_resolveEncodingLabel === "function"
+            \\          ? globalThis.__capsurf_resolveEncodingLabel
+            \\          : (typeof globalThis.resolveEncodingLabel === "function" ? globalThis.resolveEncodingLabel : null);
+            \\        var headerCharset = (rawCs && resolveEnc) ? resolveEnc(rawCs) : rawCs;
+            \\        if (res && typeof res.arrayBuffer === "function") {
+            \\          return res.arrayBuffer().then(function (ab) {
+            \\            var bytes = new Uint8Array(ab);
+            \\            var charset = headerCharset;
+            \\            if (!charset && typeof globalThis.__capsurf_detectCharsetFromHtmlString === "function") {
+            \\              var sniffLen = bytes.length < 2048 ? bytes.length : 2048;
+            \\              var latin1 = "";
+            \\              for (var si = 0; si < sniffLen; si++) latin1 += String.fromCharCode(bytes[si]);
+            \\              charset = globalThis.__capsurf_detectCharsetFromHtmlString(latin1);
+            \\            }
+            \\            if (charset && resolveEnc) charset = resolveEnc(charset) || charset;
+            \\            var decodeCs = charset || "utf-8";
+            \\            var txt = "";
+            \\            if (typeof TextDecoder === "function") {
+            \\              try {
+            \\                txt = new TextDecoder(decodeCs).decode(bytes);
+            \\              } catch (e) {
+            \\                try { txt = new TextDecoder("utf-8").decode(bytes); } catch (e2) {
+            \\                  for (var bi2 = 0; bi2 < bytes.length; bi2++) txt += String.fromCharCode(bytes[bi2]);
+            \\                }
+            \\              }
+            \\            } else {
+            \\              for (var bi3 = 0; bi3 < bytes.length; bi3++) txt += String.fromCharCode(bytes[bi3]);
+            \\            }
+            \\            return { html: txt, charset: charset || null, mimeType: headerMime, referrerPolicy: rp };
+            \\          });
+            \\        }
             \\        return res.text().then(function (txt) {
             \\          return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp };
             \\        });
@@ -3167,12 +3204,6 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\            try {
             \\              var meta = JSON.parse(body);
             \\              if (meta && typeof meta === "object" && typeof meta.status === "number" && typeof meta.bodyBase64 === "string") {
-            \\                var binStr = meta.bodyBase64 && typeof atob === "function" ? atob(meta.bodyBase64) : "";
-            \\                var u8b = new Uint8Array(binStr.length);
-            \\                for (var bi = 0; bi < binStr.length; bi++) u8b[bi] = binStr.charCodeAt(bi) & 255;
-            \\                if (typeof TextDecoder === "function") {
-            \\                  try { htmlStr = new TextDecoder("utf-8").decode(u8b); } catch (e) { htmlStr = binStr; }
-            \\                } else { htmlStr = binStr; }
             \\                if (meta.headers && typeof meta.headers === "object") {
             \\                  var ct2 = meta.headers["content-type"] || meta.headers["Content-Type"];
             \\                  if (ct2) {
@@ -3182,6 +3213,22 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\                    }
             \\                  }
             \\                }
+            \\                var binStr = meta.bodyBase64 && typeof atob === "function" ? atob(meta.bodyBase64) : "";
+            \\                var u8b = new Uint8Array(binStr.length);
+            \\                for (var bi = 0; bi < binStr.length; bi++) u8b[bi] = binStr.charCodeAt(bi) & 255;
+            \\                if (!hdrCharset && typeof globalThis.__capsurf_detectCharsetFromHtmlString === "function") {
+            \\                  hdrCharset = globalThis.__capsurf_detectCharsetFromHtmlString(binStr.slice(0, 2048));
+            \\                }
+            \\                if (hdrCharset && typeof globalThis.__capsurf_resolveEncodingLabel === "function") {
+            \\                  hdrCharset = globalThis.__capsurf_resolveEncodingLabel(hdrCharset) || hdrCharset;
+            \\                }
+            \\                if (typeof TextDecoder === "function") {
+            \\                  try {
+            \\                    htmlStr = new TextDecoder(hdrCharset || "utf-8").decode(u8b);
+            \\                  } catch (e) {
+            \\                    try { htmlStr = new TextDecoder("utf-8").decode(u8b); } catch (e2) { htmlStr = binStr; }
+            \\                  }
+            \\                } else { htmlStr = binStr; }
             \\              }
             \\            } catch (e) {}
             \\          }

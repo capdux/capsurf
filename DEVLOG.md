@@ -4372,3 +4372,9 @@
   - **嵌套 `window.onerror` 越界**：`EventsCoreState.error_reporting_depth` 上限误设为 `8`，收窄为 `>= 1` 后严格满足 HTML error reporting mode。
   - **自重载上限叠加（13 vs 4）**：服务端 `checkAndRecordAutoReload` 已原生实现 `<= 3` 次自动重载，移除 `harness.ts` 遗留的客户端 `autoReloadCount` 循环后恢复精确 `4` 次。
 - **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `computed-style-used-values` **9/9**、`document-node-members` **1/1**、`event-handler-idl` **3/3**、`location-assign-navigates` **4/4** 全部全绿。
+
+## Phase 1374: `DocumentType.nextSibling` 打通树遍历、`document-collections` (2/2) & `svg-shape-client-rect` (1/1) 全绿
+- **核心排障**：
+  - **`DocumentType.nextSibling` 缺失导致树遍历在首节点截断**：`qjs_wld_doc_doctype_get` 未设置 `dt.nextSibling`，导致 `deCollectLiveElements` 与 `walkCollectFormControls` 在 `doc.firstChild` 后立即终止，同步修复 `document-collections` 与 `form-named-properties`（`elements`/`FormData`/离屏关联）。
+  - **SVG 图形元素 `getBoundingClientRect`**：在 `element_ext_impl.cp` 新增 `extSvgLocalBBox` 与 `extTrySvgShapeBoundingRect`，基于祖先 `<svg>` 框与逐级 `transform="translate(...)"` 计算包围盒，通过 `svg-shape-client-rect` 全部断言。
+- **验证**：7 套 CP 单元测试全部 100% 通过；E2E `document-collections` **2/2**、`svg-shape-client-rect` **1/1**、`form-named-properties` **4/6**。

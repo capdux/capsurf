@@ -1213,13 +1213,100 @@ fn extMakeArgArray(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue
     return arr;
 }
 
+fn extIsNode(ctx: *JSContext, val: JSValue): bool {
+    if (val.tag != JS_TAG_OBJECT) return false;
+    const nt = JS_GetPropertyStr(ctx, val, "nodeType");
+    defer JS_FreeValue(ctx, nt);
+    return nt.tag == JS_TAG_INT || nt.tag == JS_TAG_FLOAT64;
+}
+
+fn extResolveDoc(ctx: *JSContext, owner_doc: JSValue): JSValue {
+    if (owner_doc.tag == JS_TAG_OBJECT) return JS_DupValue(ctx, owner_doc);
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const doc = JS_GetPropertyStr(ctx, global, "document");
+    if (doc.tag == JS_TAG_OBJECT) return doc;
+    JS_FreeValue(ctx, doc);
+    return jsNull();
+}
+
+fn extCreateTextNode(ctx: *JSContext, doc: JSValue, text_val: JSValue): JSValue {
+    const str_val = extToStringVal(ctx, text_val);
+    defer JS_FreeValue(ctx, str_val);
+
+    if (doc.tag == JS_TAG_OBJECT) {
+        const create_fn = JS_GetPropertyStr(ctx, doc, "createTextNode");
+        defer JS_FreeValue(ctx, create_fn);
+        if (JS_IsFunction(ctx, create_fn)) {
+            let args: [1]JSValue = [str_val];
+            return unsafe { JS_Call(ctx, create_fn, doc, 1, @ptrCast(&args[0])) };
+        }
+    }
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const text_ctor = JS_GetPropertyStr(ctx, global, "Text");
+    defer JS_FreeValue(ctx, text_ctor);
+    if (JS_IsFunction(ctx, text_ctor)) {
+        let args: [1]JSValue = [str_val];
+        return unsafe { JS_CallConstructor(ctx, text_ctor, 1, @ptrCast(&args[0])) };
+    }
+    return jsUndefined();
+}
+
+fn extCreateDocumentFragment(ctx: *JSContext, doc: JSValue): JSValue {
+    if (doc.tag == JS_TAG_OBJECT) {
+        const create_fn = JS_GetPropertyStr(ctx, doc, "createDocumentFragment");
+        defer JS_FreeValue(ctx, create_fn);
+        if (JS_IsFunction(ctx, create_fn)) {
+            let dummy: [1]JSValue = [jsUndefined()];
+            return unsafe { JS_Call(ctx, create_fn, doc, 0, @ptrCast(&dummy[0])) };
+        }
+    }
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const df_ctor = JS_GetPropertyStr(ctx, global, "DocumentFragment");
+    defer JS_FreeValue(ctx, df_ctor);
+    if (JS_IsFunction(ctx, df_ctor)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        return unsafe { JS_CallConstructor(ctx, df_ctor, 0, @ptrCast(&dummy[0])) };
+    }
+    return jsUndefined();
+}
+
+fn extConvertNodesToFragment(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, owner_doc: JSValue): JSValue {
+    const doc = extResolveDoc(ctx, owner_doc);
+    defer JS_FreeValue(ctx, doc);
+    if (argc == 1) {
+        const n = unsafe { argv[0] };
+        if (extIsNode(ctx, n)) return JS_DupValue(ctx, n);
+        return extCreateTextNode(ctx, doc, n);
+    }
+    const frag = extCreateDocumentFragment(ctx, doc);
+    if (jsIsException(frag) || frag.tag != JS_TAG_OBJECT) return frag;
+    let i: i32 = 0;
+    while (i < argc) : (i += 1) {
+        const n = unsafe { argv[i] };
+        const node = if (extIsNode(ctx, n)) JS_DupValue(ctx, n) else extCreateTextNode(ctx, doc, n);
+        if (jsIsException(node)) {
+            JS_FreeValue(ctx, frag);
+            return node;
+        }
+        const res = extCallMethod1(ctx, frag, "appendChild", node);
+        JS_FreeValue(ctx, node);
+        if (jsIsException(res)) {
+            JS_FreeValue(ctx, frag);
+            return res;
+        }
+        JS_FreeValue(ctx, res);
+    }
+    return frag;
+}
+
 @c fn qjs_element_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc == 0) return jsUndefined();
-    const arr = extMakeArgArray(ctx, argc, argv);
-    defer JS_FreeValue(ctx, arr);
     const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     defer JS_FreeValue(ctx, od);
-    const frag = extCallGlobal2(ctx, "convertNodesToFragment", arr, od);
+    const frag = extConvertNodesToFragment(ctx, argc, argv, od);
     if (jsIsException(frag)) return frag;
     defer JS_FreeValue(ctx, frag);
     const res = extCallMethod1(ctx, this_val, "appendChild", frag);
@@ -1230,11 +1317,9 @@ fn extMakeArgArray(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue
 
 @c fn qjs_element_prepend(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc == 0) return jsUndefined();
-    const arr = extMakeArgArray(ctx, argc, argv);
-    defer JS_FreeValue(ctx, arr);
     const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     defer JS_FreeValue(ctx, od);
-    const frag = extCallGlobal2(ctx, "convertNodesToFragment", arr, od);
+    const frag = extConvertNodesToFragment(ctx, argc, argv, od);
     if (jsIsException(frag)) return frag;
     defer JS_FreeValue(ctx, frag);
     let fc = JS_GetPropertyStr(ctx, this_val, "firstChild");
@@ -3947,6 +4032,210 @@ fn extGetWinScroll(ctx: *JSContext, win: JSValue, prop1: [*c]const u8, prop2: [*
 
 let g_in_sibling_offset_calc: bool = false;
 
+struct SvgPt {
+    tx: f64,
+    ty: f64,
+}
+
+struct SvgBBox {
+    valid: bool,
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+}
+
+fn extSvgGetAttrAlloc(ctx: *JSContext, el: JSValue, name: []const u8): ([]u8)? {
+    const ga = JS_GetPropertyStr(ctx, el, "getAttribute");
+    defer JS_FreeValue(ctx, ga);
+    if (!JS_IsFunction(ctx, ga)) return null;
+    const ns = unsafe { JS_NewStringLen(ctx, name.ptr, name.len) };
+    defer JS_FreeValue(ctx, ns);
+    let args: [1]JSValue = [ns];
+    const rv = unsafe { JS_Call(ctx, ga, el, 1, @ptrCast(&args[0])) };
+    if (jsIsException(rv)) {
+        extClearExc(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, rv);
+    if (jsIsNull(rv) || jsIsUndefined(rv)) return null;
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, rv, 0);
+    if (cstr == null) return null;
+    defer JS_FreeCString(ctx, cstr);
+    const out = std.heap.c_allocator.alloc(u8, len) catch return null;
+    if (len > 0) @memcpy(out, unsafe { cstr.?[0..len] });
+    return out;
+}
+
+fn extSvgGetNumAttr(ctx: *JSContext, el: JSValue, name: []const u8, fallback: f64): f64 {
+    const s = extSvgGetAttrAlloc(ctx, el, name) orelse return fallback;
+    defer std.heap.c_allocator.free(s);
+    const t = std.mem.trim(u8, s, " \t\n\r\x0c");
+    if (t.len == 0) return fallback;
+    return extParseFloatPrefix(t);
+}
+
+fn extSvgParseTranslate(ctx: *JSContext, el: JSValue): SvgPt {
+    const s = extSvgGetAttrAlloc(ctx, el, "transform") orelse return SvgPt{ tx: 0.0, ty: 0.0 };
+    defer std.heap.c_allocator.free(s);
+    let tx: f64 = 0.0;
+    let ty: f64 = 0.0;
+    let pos: usize = 0;
+    while (pos < s.len) {
+        const idx_opt = std.mem.indexOfPos(u8, s, pos, "translate(");
+        const idx = idx_opt orelse break;
+        const start = idx + "translate(".len;
+        const end_opt = std.mem.indexOfScalarPos(u8, s, start, ')');
+        const end_i = end_opt orelse break;
+        const inner = s[start..end_i];
+        let it = std.mem.tokenizeAny(u8, inner, " ,\t\n\r\x0c");
+        if (t0 := it.next()) {
+            tx += extParseFloatPrefix(t0);
+            if (t1 := it.next()) {
+                ty += extParseFloatPrefix(t1);
+            }
+        }
+        pos = end_i + 1;
+    }
+    return SvgPt{ tx: tx, ty: ty };
+}
+
+fn extIsSvgShapeTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "rect") ||
+        std.mem.eql(u8, tag, "circle") ||
+        std.mem.eql(u8, tag, "ellipse") ||
+        std.mem.eql(u8, tag, "line") ||
+        std.mem.eql(u8, tag, "polygon") ||
+        std.mem.eql(u8, tag, "polyline") ||
+        std.mem.eql(u8, tag, "path") ||
+        std.mem.eql(u8, tag, "text") ||
+        std.mem.eql(u8, tag, "use") ||
+        std.mem.eql(u8, tag, "g");
+}
+
+fn extSvgLocalBBox(ctx: *JSContext, el: JSValue, depth: u32): SvgBBox {
+    if (depth > 32 || el.tag != JS_TAG_OBJECT) return SvgBBox{ valid: false, x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 };
+    let tbuf: [32]u8 = [0; 32];
+    const tag_len = extGetElementLowerTagLen(ctx, el, tbuf[0..]);
+    const tag = tbuf[0..tag_len];
+    if (std.mem.eql(u8, tag, "rect")) {
+        const x = extSvgGetNumAttr(ctx, el, "x", 0.0);
+        const y = extSvgGetNumAttr(ctx, el, "y", 0.0);
+        const w = extSvgGetNumAttr(ctx, el, "width", 0.0);
+        const h = extSvgGetNumAttr(ctx, el, "height", 0.0);
+        return SvgBBox{ valid: true, x1: x, y1: y, x2: x + w, y2: y + h };
+    }
+    if (std.mem.eql(u8, tag, "circle")) {
+        const cx = extSvgGetNumAttr(ctx, el, "cx", 0.0);
+        const cy = extSvgGetNumAttr(ctx, el, "cy", 0.0);
+        const r = extSvgGetNumAttr(ctx, el, "r", 0.0);
+        return SvgBBox{ valid: true, x1: cx - r, y1: cy - r, x2: cx + r, y2: cy + r };
+    }
+    if (std.mem.eql(u8, tag, "ellipse")) {
+        const cx = extSvgGetNumAttr(ctx, el, "cx", 0.0);
+        const cy = extSvgGetNumAttr(ctx, el, "cy", 0.0);
+        const rx = extSvgGetNumAttr(ctx, el, "rx", 0.0);
+        const ry = extSvgGetNumAttr(ctx, el, "ry", 0.0);
+        return SvgBBox{ valid: true, x1: cx - rx, y1: cy - ry, x2: cx + rx, y2: cy + ry };
+    }
+    if (std.mem.eql(u8, tag, "line")) {
+        const x1 = extSvgGetNumAttr(ctx, el, "x1", 0.0);
+        const y1 = extSvgGetNumAttr(ctx, el, "y1", 0.0);
+        const x2 = extSvgGetNumAttr(ctx, el, "x2", 0.0);
+        const y2 = extSvgGetNumAttr(ctx, el, "y2", 0.0);
+        return SvgBBox{
+            valid: true,
+            x1: if (x1 < x2) x1 else x2,
+            y1: if (y1 < y2) y1 else y2,
+            x2: if (x1 > x2) x1 else x2,
+            y2: if (y1 > y2) y1 else y2,
+        };
+    }
+    if (std.mem.eql(u8, tag, "g")) {
+        let has_any = false;
+        let min_x: f64 = 0.0;
+        let min_y: f64 = 0.0;
+        let max_x: f64 = 0.0;
+        let max_y: f64 = 0.0;
+        let ch = JS_GetPropertyStr(ctx, el, "firstElementChild");
+        while (ch.tag == JS_TAG_OBJECT) {
+            const cb = extSvgLocalBBox(ctx, ch, depth + 1);
+            if (cb.valid) {
+                const tr = extSvgParseTranslate(ctx, ch);
+                const cx1 = cb.x1 + tr.tx;
+                const cy1 = cb.y1 + tr.ty;
+                const cx2 = cb.x2 + tr.tx;
+                const cy2 = cb.y2 + tr.ty;
+                if (!has_any) {
+                    has_any = true;
+                    min_x = cx1; min_y = cy1; max_x = cx2; max_y = cy2;
+                } else {
+                    if (cx1 < min_x) min_x = cx1;
+                    if (cy1 < min_y) min_y = cy1;
+                    if (cx2 > max_x) max_x = cx2;
+                    if (cy2 > max_y) max_y = cy2;
+                }
+            }
+            const nxt = JS_GetPropertyStr(ctx, ch, "nextElementSibling");
+            JS_FreeValue(ctx, ch);
+            ch = nxt;
+        }
+        JS_FreeValue(ctx, ch);
+        return SvgBBox{ valid: has_any, x1: min_x, y1: min_y, x2: max_x, y2: max_y };
+    }
+    return SvgBBox{ valid: false, x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 };
+}
+
+fn extTrySvgShapeBoundingRect(ctx: *JSContext, el: JSValue): JSValue? {
+    let tbuf: [32]u8 = [0; 32];
+    const tag_len = extGetElementLowerTagLen(ctx, el, tbuf[0..]);
+    const tag = tbuf[0..tag_len];
+    if (!extIsSvgShapeTag(tag)) return null;
+
+    let svg_root = jsUndefined();
+    let acc_tx: f64 = 0.0;
+    let acc_ty: f64 = 0.0;
+    let cur = JS_DupValue(ctx, el);
+    while (cur.tag == JS_TAG_OBJECT) {
+        let cbuf: [32]u8 = [0; 32];
+        const ctag_len = extGetElementLowerTagLen(ctx, cur, cbuf[0..]);
+        const ctag = cbuf[0..ctag_len];
+        if (std.mem.eql(u8, ctag, "svg")) {
+            svg_root = cur;
+            break;
+        }
+        const tr = extSvgParseTranslate(ctx, cur);
+        acc_tx += tr.tx;
+        acc_ty += tr.ty;
+        const p = JS_GetPropertyStr(ctx, cur, "parentElement");
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    if (svg_root.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, cur);
+        return null;
+    }
+    defer JS_FreeValue(ctx, svg_root);
+
+    const bbox = extSvgLocalBBox(ctx, el, 0);
+    if (!bbox.valid) return null;
+
+    const gbr = JS_GetPropertyStr(ctx, svg_root, "getBoundingClientRect");
+    defer JS_FreeValue(ctx, gbr);
+    if (!JS_IsFunction(ctx, gbr)) return null;
+    let dummy: [1]JSValue = [jsUndefined()];
+    const sr = unsafe { JS_Call(ctx, gbr, svg_root, 0, @ptrCast(&dummy[0])) };
+    if (jsIsException(sr)) {
+        extClearExc(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, sr);
+    const sx = extGetCssPxProp(ctx, sr, "x");
+    const sy = extGetCssPxProp(ctx, sr, "y");
+    return extMakeDomRect(ctx, sx + acc_tx + bbox.x1, sy + acc_ty + bbox.y1, bbox.x2 - bbox.x1, bbox.y2 - bbox.y1);
+}
+
 @c fn qjs_element_get_bounding_client_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -3963,6 +4252,10 @@ let g_in_sibling_offset_calc: bool = false;
     const is_none = extIsTruthy(ctx, fast_chk);
     JS_FreeValue(ctx, fast_chk);
     if (is_none) return extMakeDomRect(ctx, 0.0, 0.0, 0.0, 0.0);
+
+    if (svg_rect := extTrySvgShapeBoundingRect(ctx, this_val)) {
+        return svg_rect;
+    }
 
     let raw_r = jsUndefined();
     if (has_nid && JS_IsFunction(ctx, st.orig_get_bounding_client_rect)) {
