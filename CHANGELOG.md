@@ -6594,3 +6594,6 @@
 - **Phase 1357B (`cssom_rules_impl.cp` `StyleSheetList`/`adoptedStyleSheets` Native CP Sink)**:
   - `src/js/impl/cssom_rules_impl.cp` (修改): 新增 `getOrCreateStyleSheetList`、`document.styleSheets` 与 `adoptedStyleSheets`。
   - `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `cssom.js` 第 3~7.5 节剩余 217 行；`runtime.js` 降至 `1,161,824` B（-7,744 B）。
+- **Phase 1358A (`node_core_impl.cp` `baseURI` Native CP Sink)**:
+  - `src/js/impl/node_core_impl.cp` (修改): 新增 `__capsurf_computeDocumentBaseURI` 与 `Node.prototype.baseURI`。
+  - `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 精简 `node-base.js` 35 行；`runtime.js` 降至 `1,160,504` B（-1,320 B）。

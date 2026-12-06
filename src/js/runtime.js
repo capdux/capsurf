@@ -3283,43 +3283,7 @@
     return parent ? parent.lookupPrefix(ns) : null;
   };
 
-  function computeDocumentBaseURI(doc) {
-    if (!doc) return "about:blank";
-    const docUrl = doc.URL || doc.documentURI || (doc.location && doc.location.href) || (typeof location !== "undefined" && location && location.href) || "about:blank";
-    let baseEl = null;
-    if (typeof findInSubtree === "function") {
-      baseEl = findInSubtree(doc, function (el) {
-        return el && el.nodeType === 1 &&
-          String(el.localName || el.tagName || "").toLowerCase() === "base" &&
-          typeof el.hasAttribute === "function" && el.hasAttribute("href");
-      }, true);
-    } else if (typeof doc.querySelector === "function") {
-      baseEl = doc.querySelector("base[href]");
-    }
-    if (baseEl && typeof baseEl.getAttribute === "function") {
-      const bHref = baseEl.getAttribute("href");
-      if (bHref !== null) {
-        try {
-          const resolved = new URL(String(bHref).trim(), docUrl);
-          if (resolved.protocol !== "data:" && resolved.protocol !== "javascript:") {
-            return resolved.href;
-          }
-        } catch (e) {}
-      }
-    }
-    return String(docUrl);
-  }
-  if (typeof globalThis !== "undefined") globalThis.__capsurf_computeDocumentBaseURI = computeDocumentBaseURI;
-
-  Object.defineProperty(Node.prototype, "baseURI", {
-    get: function () {
-      const doc = this.nodeType === 9 ? this : (this.ownerDocument || (typeof document !== "undefined" ? document : null));
-      return computeDocumentBaseURI(doc);
-    },
-    configurable: true,
-  });
-
-
+  function computeDocumentBaseURI(doc) { return typeof globalThis.__capsurf_computeDocumentBaseURI === "function" ? globalThis.__capsurf_computeDocumentBaseURI(doc) : "about:blank"; }
   markNative(Node, "Node");
   markNative(Node.prototype.lookupNamespaceURI, "lookupNamespaceURI");
   markNative(Node.prototype.lookupPrefix, "lookupPrefix");

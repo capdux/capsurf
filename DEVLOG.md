@@ -4305,3 +4305,5 @@
   - `cssom_rules_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,169,568` B（累计瘦身 3,114,448 B，减幅达 72.70%）。
 - **Phase 1357B — `StyleSheetList` 与 `adoptedStyleSheets` 全量下沉 CP 底座**:
   - `cssom_rules_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,161,824` B（累计瘦身 3,122,192 B，减幅达 72.88%）。
+- **Phase 1358A — `computeDocumentBaseURI` 与 `Node.prototype.baseURI` 下沉 CP 底座**:
+  - `node_core_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,160,504` B（累计瘦身 3,123,512 B，减幅达 72.91%）。

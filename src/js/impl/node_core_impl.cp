@@ -3374,4 +3374,179 @@ pub fn registerNodeCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineMethod(ctx, global_obj, "__capsurf_notifyMutation", qjs_notify_mutation_global, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_suppressChildListMutations", qjs_suppress_child_list_mutations, 2);
     webidlDefineMethod(ctx, global_obj, "__capsurf_patchNodeCore", qjs_patch_node_core, 4);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_computeDocumentBaseURI", qjs_compute_doc_base_uri, 1);
+    const node_ctor = JS_GetPropertyStr(ctx, global_obj, "Node");
+    const node_proto = JS_GetPropertyStr(ctx, node_ctor, "prototype");
+    if (node_proto.tag == JS_TAG_OBJECT) {
+        defineGetterSetter(ctx, node_proto, "baseURI", qjs_node_get_base_uri, null, JS_PROP_CONFIGURABLE);
+    }
+    JS_FreeValue(ctx, node_proto);
+    JS_FreeValue(ctx, node_ctor);
+}
+
+// ============================================================================
+// Node.prototype.baseURI & __capsurf_computeDocumentBaseURI
+// ============================================================================
+
+fn ncFindFirstBaseHrefEl(ctx: *JSContext, node: JSValue): JSValue {
+    if (node.tag != JS_TAG_OBJECT || jsIsNull(node)) return jsNull();
+    const nt = getNodeType(ctx, node);
+    if (nt == 1) {
+        let tag_v = JS_GetPropertyStr(ctx, node, "localName");
+        if (jsIsUndefined(tag_v) || jsIsNull(tag_v)) {
+            JS_FreeValue(ctx, tag_v);
+            tag_v = JS_GetPropertyStr(ctx, node, "tagName");
+        }
+        let tl: usize = 0;
+        const tp = JS_ToCStringLen2(ctx, &tl, tag_v, 0);
+        let is_base = false;
+        if (tp != null) {
+            is_base = std.ascii.eqlIgnoreCase(unsafe { tp.?[0..tl] }, "base");
+            JS_FreeCString(ctx, tp);
+        }
+        JS_FreeValue(ctx, tag_v);
+        if (is_base) {
+            const ha = JS_GetPropertyStr(ctx, node, "hasAttribute");
+            let has_href = false;
+            if (JS_IsFunction(ctx, ha)) {
+                let args: [1]JSValue = [jsNewString(ctx, "href")];
+                const r = unsafe { JS_Call(ctx, ha, node, 1, @ptrCast(&args[0])) };
+                JS_FreeValue(ctx, args[0]);
+                if (!jsIsException(r)) has_href = jsToBool(ctx, r) else JS_FreeValue(ctx, JS_GetException(ctx));
+                JS_FreeValue(ctx, r);
+            }
+            JS_FreeValue(ctx, ha);
+            if (has_href) return JS_DupValue(ctx, node);
+        }
+    }
+    let c = JS_GetPropertyStr(ctx, node, "firstChild");
+    while (c.tag == JS_TAG_OBJECT && !jsIsNull(c)) {
+        const found = ncFindFirstBaseHrefEl(ctx, c);
+        if (found.tag == JS_TAG_OBJECT && !jsIsNull(found)) {
+            JS_FreeValue(ctx, c);
+            return found;
+        }
+        JS_FreeValue(ctx, found);
+        const nxt = JS_GetPropertyStr(ctx, c, "nextSibling");
+        JS_FreeValue(ctx, c);
+        c = nxt;
+    }
+    JS_FreeValue(ctx, c);
+    return jsNull();
+}
+
+@c fn qjs_compute_doc_base_uri(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1 || unsafe { argv[0].tag != JS_TAG_OBJECT } || jsIsNull(unsafe { argv[0] })) {
+        return jsNewString(ctx, "about:blank");
+    }
+    const doc = unsafe { argv[0] };
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+
+    let doc_url = JS_GetPropertyStr(ctx, doc, "URL");
+    if (jsIsUndefined(doc_url) || jsIsNull(doc_url) || !jsToBool(ctx, doc_url)) {
+        JS_FreeValue(ctx, doc_url);
+        doc_url = JS_GetPropertyStr(ctx, doc, "documentURI");
+    }
+    if (jsIsUndefined(doc_url) || jsIsNull(doc_url) || !jsToBool(ctx, doc_url)) {
+        JS_FreeValue(ctx, doc_url);
+        const loc = JS_GetPropertyStr(ctx, doc, "location");
+        doc_url = if (loc.tag == JS_TAG_OBJECT && !jsIsNull(loc)) JS_GetPropertyStr(ctx, loc, "href") else jsUndefined();
+        JS_FreeValue(ctx, loc);
+    }
+    if (jsIsUndefined(doc_url) || jsIsNull(doc_url) || !jsToBool(ctx, doc_url)) {
+        JS_FreeValue(ctx, doc_url);
+        const loc = JS_GetPropertyStr(ctx, g, "location");
+        doc_url = if (loc.tag == JS_TAG_OBJECT && !jsIsNull(loc)) JS_GetPropertyStr(ctx, loc, "href") else jsUndefined();
+        JS_FreeValue(ctx, loc);
+    }
+    if (jsIsUndefined(doc_url) || jsIsNull(doc_url) || !jsToBool(ctx, doc_url)) {
+        JS_FreeValue(ctx, doc_url);
+        doc_url = jsNewString(ctx, "about:blank");
+    }
+    defer JS_FreeValue(ctx, doc_url);
+
+    const base_el = ncFindFirstBaseHrefEl(ctx, doc);
+    defer JS_FreeValue(ctx, base_el);
+    if (base_el.tag == JS_TAG_OBJECT && !jsIsNull(base_el)) {
+        const ga = JS_GetPropertyStr(ctx, base_el, "getAttribute");
+        if (JS_IsFunction(ctx, ga)) {
+            let args: [1]JSValue = [jsNewString(ctx, "href")];
+            const b_href = unsafe { JS_Call(ctx, ga, base_el, 1, @ptrCast(&args[0])) };
+            JS_FreeValue(ctx, args[0]);
+            if (!jsIsException(b_href) && !jsIsNull(b_href) && !jsIsUndefined(b_href)) {
+                let bl: usize = 0;
+                const bp = JS_ToCStringLen2(ctx, &bl, b_href, 0);
+                if (bp != null) {
+                    const tr = std.mem.trim(u8, unsafe { bp.?[0..bl] }, " \t\r\n\x0c");
+                    const url_ctor = JS_GetPropertyStr(ctx, g, "URL");
+                    if (JS_IsFunction(ctx, url_ctor)) {
+                        let uargs: [2]JSValue = [jsNewString(ctx, tr), doc_url];
+                        const res_u = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&uargs[0])) };
+                        JS_FreeValue(ctx, uargs[0]);
+                        if (!jsIsException(res_u)) {
+                            const prot_v = JS_GetPropertyStr(ctx, res_u, "protocol");
+                            let pl: usize = 0;
+                            const pp = JS_ToCStringLen2(ctx, &pl, prot_v, 0);
+                            let ok_prot = true;
+                            if (pp != null) {
+                                const ps = unsafe { pp.?[0..pl] };
+                                if (std.mem.eql(u8, ps, "data:") || std.mem.eql(u8, ps, "javascript:")) ok_prot = false;
+                                JS_FreeCString(ctx, pp);
+                            }
+                            JS_FreeValue(ctx, prot_v);
+                            if (ok_prot) {
+                                const href_v = JS_GetPropertyStr(ctx, res_u, "href");
+                                JS_FreeValue(ctx, res_u);
+                                JS_FreeValue(ctx, url_ctor);
+                                JS_FreeCString(ctx, bp);
+                                JS_FreeValue(ctx, b_href);
+                                JS_FreeValue(ctx, ga);
+                                return href_v;
+                            }
+                            JS_FreeValue(ctx, res_u);
+                        } else {
+                            JS_FreeValue(ctx, JS_GetException(ctx));
+                        }
+                    }
+                    JS_FreeValue(ctx, url_ctor);
+                    JS_FreeCString(ctx, bp);
+                }
+                JS_FreeValue(ctx, b_href);
+            } else if (jsIsException(b_href)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+        }
+        JS_FreeValue(ctx, ga);
+    }
+
+    let dl: usize = 0;
+    const dp = JS_ToCStringLen2(ctx, &dl, doc_url, 0);
+    if (dp != null) {
+        const res = jsNewString(ctx, unsafe { dp.?[0..dl] });
+        JS_FreeCString(ctx, dp);
+        return res;
+    }
+    return jsNewString(ctx, "about:blank");
+}
+
+@c fn qjs_node_get_base_uri(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const nt = getNodeType(ctx, this_val);
+    let doc = jsNull();
+    if (nt == 9) {
+        doc = JS_DupValue(ctx, this_val);
+    } else {
+        doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+        if (jsIsUndefined(doc) || jsIsNull(doc)) {
+            JS_FreeValue(ctx, doc);
+            const g = JS_GetGlobalObject(ctx);
+            doc = JS_GetPropertyStr(ctx, g, "document");
+            JS_FreeValue(ctx, g);
+        }
+    }
+    defer JS_FreeValue(ctx, doc);
+    let args: [1]JSValue = [doc];
+    return qjs_compute_doc_base_uri(ctx, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
 }
