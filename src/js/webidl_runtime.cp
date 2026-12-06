@@ -29,11 +29,9 @@ import {
     JS_ToFloat64,
     JS_GetArrayBuffer,
     JS_GetTypedArrayBuffer,
-    JS_IsObject,
+    JS_TAG_OBJECT,
     JS_PROP_C_W_E,
     JS_CFUNC_generic,
-    JS_CFUNC_getter,
-    JS_CFUNC_setter,
     jsUndefined,
     jsNull,
     jsException,
@@ -92,7 +90,7 @@ fn webidlIsSubtype(actual_cid: u32, expected_cid: u32): bool {
 }
 
 pub fn webidlCheckBrand(ctx: *JSContext, val: JSValue, expected_cid: u32): *!? {
-    if (!JS_IsObject(val)) {
+    if (val.tag != JS_TAG_OBJECT) {
         * = webidlThrowTypeError(ctx, "Illegal invocation");
         return null;
     }
@@ -217,10 +215,10 @@ pub fn webidlDefineGetterSetter(
     const atom = unsafe { JS_NewAtom(ctx, @ptrCast(&name_buf)) };
     defer JS_FreeAtom(ctx, atom);
 
-    const g_fn = unsafe { JS_NewCFunction2(ctx, getter, @ptrCast(&name_buf), 0, JS_CFUNC_getter, 0) };
+    const g_fn = unsafe { JS_NewCFunction2(ctx, getter, @ptrCast(&name_buf), 0, JS_CFUNC_generic, 0) };
     let s_fn = jsUndefined();
     if (s := setter) {
-        s_fn = unsafe { JS_NewCFunction2(ctx, s, @ptrCast(&name_buf), 1, JS_CFUNC_setter, 0) };
+        s_fn = unsafe { JS_NewCFunction2(ctx, s, @ptrCast(&name_buf), 1, JS_CFUNC_generic, 0) };
     }
     * = JS_DefinePropertyGetSet(ctx, obj, atom, g_fn, s_fn, JS_PROP_C_W_E);
 }

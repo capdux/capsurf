@@ -6322,3 +6322,7 @@
 ## [Phase 1313] WebCryptoAPI/import_export 7,283/7,667 (95.0%)
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `pkcs8`/`raw` 字节长度校验、`OKP` JWK `x`/`d` 长度校验及 `unwrapKey` 接入 `importKey`。
 - `test/stats.md`: 更新 `/WebCryptoAPI/import_export/` (**7,283/7,667, 95.0%**)。
+
+## [Phase 1314] 第 1 刀：DOMException 原生下沉 CP + 物理删除 127 行 JS
+- `src/js/impl/core_events_impl.cp`, `src/js/webidl_runtime.cp`, `src/js/qjs_engine.cp`, `src/js/dom_binding.cp`: 原生注册 `DOMException`（`JSClassDef` + `Error.prototype` 继承 + 品牌校验 + 25 个错误码常量）。
+- `src/js/shim/constants.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 127 行 JS `DOMException` 实现，`runtime.js` 从 `4,284,016` 字节降至 **`4,280,220` 字节（-3,796 B）**；`test_js_dom.cp` **9/9 PASS**，`getRandomValues` **39/39**、`digest.https.any` **116/116**、`es-exceptions` **126/128**。

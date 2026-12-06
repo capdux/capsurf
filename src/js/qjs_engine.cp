@@ -113,7 +113,6 @@ pub @c {
     fn JS_SetConstructorBit(ctx: *JSContext, func_obj: JSValue, val: bool): bool;
     fn JS_Throw(ctx: *JSContext, obj: JSValue): JSValue;
     fn JS_CallConstructor(ctx: *JSContext, func_obj: JSValue, argc: i32, argv: [*]const JSValue!): JSValue;
-    fn JS_IsObject(val: JSValue): bool;
 }
 
 pub const JS_PROP_CONFIGURABLE: i32 = 1;
@@ -121,6 +120,7 @@ pub const JS_PROP_WRITABLE: i32 = 2;
 pub const JS_PROP_ENUMERABLE: i32 = 4;
 pub const JS_PROP_C_W_E: i32 = 7;
 pub const JS_CFUNC_generic: i32 = 0;
+pub const JS_CFUNC_constructor: i32 = 2;
 pub const JS_CFUNC_getter: i32 = 8;
 pub const JS_CFUNC_setter: i32 = 9;
 

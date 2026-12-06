@@ -3,6 +3,7 @@
 // Mounts W3C DOM Living Standard APIs onto QuickJS-NG for native headless execution.
 
 import { mountNativeWebApis } from "./native_webapis.cp";
+import { registerNativeDomException } from "./impl/core_events_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5204,6 +5205,8 @@ pub fn mountDom(
     defineMethod(raw_ctx, global_obj, "__capsurf_is_valid_css_content_visibility", js_capsurf_is_valid_css_content_visibility, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_is_valid_css_isolation", js_capsurf_is_valid_css_isolation, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_is_valid_css_mix_blend_mode", js_capsurf_is_valid_css_mix_blend_mode, 1);
+
+    registerNativeDomException(raw_ctx, ctx.runtime.raw_rt, global_obj);
 
     const saved_limit = ctx.runtime.state.reduction_limit;
     ctx.runtime.state.reduction_limit = 0;

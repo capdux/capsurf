@@ -9881,3 +9881,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1313]** **`WebCryptoAPI/import_export/` 7,048 -> 7,283/7,667 (95.0%)**：
   - `src/js/shim/window.js` + `src/js/runtime{,_source.cp}`：补齐 `pkcs8`/`raw` 长度校验、`OKP` JWK `x`/`d` 长度校验、`unwrapKey` 接入 `importKey`。
   - 验证（`CAPSURF_RUNTIME_JS=src/js/runtime.js`）：`WebCryptoAPI/import_export/` **7,283/7,667 (95.0%)**（12/20 全绿；`raw_format_aliases` 于上轮通过）。
+
+- **[2026-12-06 Phase 1314]** **第 1 刀：`DOMException` 下沉 CP 原生接管 + 删减 JS shim**：
+  - 新建 `src/js/impl/core_events_impl.cp`，修正 `qjs_engine.cp` (`JS_CFUNC_constructor = 2`) 与 `webidl_runtime.cp` (`JS_CFUNC_generic`、`JS_TAG_OBJECT`)，在 `dom_binding.cp` eval `runtime.js` 前原生注册 `DOMException`。
+  - 从 `src/js/shim/constants.js` 物理删除 127 行 JS `DOMException` 实现，`runtime.js` 体积：`4,284,016 -> 4,280,220` 字节（**-3,796 B**）。
+  - 验证：`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**，`getRandomValues` **39/39**，`digest.https.any` **116/116**，`webidl/ecmascript-binding/es-exceptions` **4/6 (126/128)**。
