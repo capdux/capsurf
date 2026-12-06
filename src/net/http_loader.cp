@@ -518,6 +518,7 @@ pub struct HttpLoader {
         return std.mem.endsWith(u8, path_only, "/loud-redirect") ||
             std.mem.endsWith(u8, path_only, "/cors-redirect") ||
             std.mem.endsWith(u8, path_only, "/redirect-hop") ||
+            std.mem.endsWith(u8, path_only, "/response-shapes/redirect") ||
             std.mem.endsWith(u8, path_only, "/invalid-location-redirect");
     }
 
@@ -541,6 +542,8 @@ pub struct HttpLoader {
             } else {
                 target_raw = std.fmt.bufPrint(&hop_buf, "/__fixtures/redirect-hop?n={d}", .{ hop + 1 }) catch "/__fixtures/lifecycle.html";
             }
+        } else if (std.mem.endsWith(u8, path_only, "/response-shapes/redirect")) {
+            target_raw = "/__fixtures/response-shapes/page.html";
         } else if (raw_to := MockFixtures.extractQueryParam(url, "to")) {
             target_raw = MockFixtures.decodeUri(raw_to, &decoded_buf);
         }

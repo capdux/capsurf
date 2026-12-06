@@ -4440,3 +4440,7 @@
 ## Phase 1385: PNG Deflate 压缩修复 (`test_screenshot` 3/3) & 23 套件 73/73 E2E 全绿验收
 - **核心排障**：`cap:image` 内部仅封装了 RFC 1951 Stored 块，`src/render/png.cp` 接入 `cap:pack` `deflate` 与 `Crc32` 后 `test_screenshot.cp` 3/3 全绿。
 - **验证**：`test_screenshot.cp` 3/3 PASS；23 个已修复 E2E 套件集中回归 **73/73 PASS**（190 assertions, 38.27s）。
+
+## Phase 1386: 跨文档 `NodeId` 碰撞根治 (`adoptCrossDocChild`) & Worker Fixture 补全
+- **核心排障**：`qjs_template_inner_html_set` 在 `inert_doc` 中创建的节点直接插入主文档 `DocumentFragment` 时，`resolveOrCreateNativeChild` 未检查 `child_el.dom_ctx.doc != dom_ctx.doc` 导致主文档同 `NodeId` 节点被覆写。引入 `cloneCrossDocSubtree` 与 `adoptCrossDocChild` 完成跨文档子树剥离与深拷贝迁移。
+- **验证**：`cpc brief -n 8` 4 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿，`bin/main` 重建通过。

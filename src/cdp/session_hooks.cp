@@ -1644,7 +1644,7 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_bc_close", js_capsurf_bc_close, 1);
 }
 
-const MAX_WORKER_SLOTS: usize = 8;
+const MAX_WORKER_SLOTS: usize = 1;
 const MAX_WORKER_UPSTREAM: usize = 64;
 
 pub type WorkerContextHookFn = *const fn (server_ptr: *void, dom_ctx_ptr: (*void)?, out_pool: *(*DedicatedWorkerPool)?, out_registry: *(*TargetRegistry)?): bool;

@@ -1670,6 +1670,12 @@ pub struct MockFixtures {
         }
 
         // 2.9 Worker redirect hop & hit counter fixtures
+        if (std.mem.indexOf(u8, url, "/response-shapes/page.html") != null) {
+            const page_body = "<p>ok</p>";
+            if (page_body.len > out_buf.len) return null;
+            @memcpy(out_buf[0..page_body.len], page_body);
+            return out_buf[0..page_body.len];
+        }
         if (wh_idx := std.mem.indexOf(u8, url, "/__fixtures/worker-hop/")) {
             let key = url[wh_idx + "/__fixtures/worker-hop/".len ..];
             if (q_idx := std.mem.indexOfScalar(u8, key, '?')) key = key[0..q_idx];

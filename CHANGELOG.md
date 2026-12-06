@@ -6779,3 +6779,9 @@
 ### Phase 1385 (2026-12-07)
 - **修改**：
   - `src/render/png.cp`（`PngCodec.encodeRgbaWithLevel` 接入 `cap:pack` `deflate` 与 `Crc32` 压缩编码）
+
+### Phase 1386 (2026-12-07)
+- **修改**：
+  - `src/js/dom_binding.cp`（新增 `cloneCrossDocSubtree`/`adoptCrossDocChild`，根治跨文档 `NodeId` 碰撞）
+  - `src/net/{mock_fixtures,http_loader}.cp`（`/response-shapes/page.html` 与 `/response-shapes/redirect`）
+  - `src/cdp/session_hooks.cp`（`MAX_WORKER_SLOTS = 1`）

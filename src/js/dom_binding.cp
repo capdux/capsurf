@@ -874,10 +874,149 @@ fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
     return jsBool(node.getAttribute(attr_name) != null);
 }
 
-fn resolveOrCreateNativeChild(ctx: *JSContext, doc: *Document, child_val: JSValue): NodeId {
+fn formatWrapperCacheKey(dom_ctx: *JsDomContext, node_id: NodeId, key_z: *[65]u8): []const u8 {
+    let key_buf: [64]u8 = undefined;
+    const key = std.fmt.bufPrint(&key_buf, "w{d}:{d}", .{ unsafe { @intFromPtr(dom_ctx) }, node_id }) catch "";
+    if (key.len > 0) {
+        @memcpy(key_z[0..key.len], key);
+        key_z[key.len] = 0;
+    }
+    return key_z[0..key.len];
+}
+
+fn cloneCrossDocSubtree(
+    ctx: *JSContext,
+    src_dom_ctx: *JsDomContext,
+    dst_dom_ctx: *JsDomContext,
+    src_nid: NodeId,
+    cache: JSValue,
+): NodeId {
+    const src_doc = src_dom_ctx.doc;
+    const dst_doc = dst_dom_ctx.doc;
+    if (src_nid == NULL_NODE || @as(usize, src_nid) >= src_doc.nodes.items.len) return NULL_NODE;
+
+    const sn_type = src_doc.nodes.items[@as(usize, src_nid)].node_type;
+    const sn_first_child = src_doc.nodes.items[@as(usize, src_nid)].first_child;
+    let new_id: NodeId = NULL_NODE;
+
+    if (sn_type == NodeType.Element) {
+        const src = &src_doc.nodes.items[@as(usize, src_nid)];
+        const tag = dst_doc.allocString(src.tag_name) catch return NULL_NODE;
+        new_id = dst_doc.createElement(tag) catch return NULL_NODE;
+        const cloned_id = dst_doc.allocString(src.id_attr) catch "";
+        const cloned_cls = dst_doc.allocString(src.class_attr) catch "";
+        const cloned_sty = dst_doc.allocString(src.inline_style) catch "";
+        const cloned_txt = dst_doc.allocString(src.text_content) catch "";
+        let dst = &dst_doc.nodes.items[@as(usize, new_id)];
+        dst.local_name_hash = src.local_name_hash;
+        dst.id_attr = cloned_id;
+        dst.class_attr = cloned_cls;
+        dst.inline_style = cloned_sty;
+        dst.text_content = cloned_txt;
+        dst.is_display_none = src.is_display_none;
+        dst.checked_state = src.checked_state;
+        dst.selected_state = src.selected_state;
+        dst.disabled_state = src.disabled_state;
+        dst.source_line = src.source_line;
+        dst.class_count = @min(src.class_count, 16);
+        let ci: usize = 0;
+        while (ci < dst.class_count) : (ci += 1) {
+            dst.classes[ci] = dst_doc.allocString(src.classes[ci]) catch "";
+        }
+        dst.attr_count = @min(src.attr_count, 16);
+        let ai: usize = 0;
+        while (ai < dst.attr_count) : (ai += 1) {
+            dst.attrs[ai].name = dst_doc.allocString(src.attrs[ai].name) catch "";
+            dst.attrs[ai].value = dst_doc.allocString(src.attrs[ai].value) catch "";
+            dst.attrs[ai].namespace = dst_doc.allocString(src.attrs[ai].namespace) catch "";
+        }
+        if (cloned_id.len > 0) {
+            dst_doc.idMapAdd(cloned_id, new_id);
+        }
+    } else if (sn_type == NodeType.Text) {
+        const txt = dst_doc.allocString(src_doc.nodes.items[@as(usize, src_nid)].text_content) catch return NULL_NODE;
+        new_id = dst_doc.createTextNode(txt) catch return NULL_NODE;
+    } else if (sn_type == NodeType.Comment) {
+        const txt = dst_doc.allocString(src_doc.nodes.items[@as(usize, src_nid)].text_content) catch return NULL_NODE;
+        new_id = dst_doc.createCommentNode(txt) catch return NULL_NODE;
+    } else if (sn_type == NodeType.DocumentFragment) {
+        new_id = dst_doc.createDocumentFragment() catch return NULL_NODE;
+    } else {
+        return NULL_NODE;
+    }
+
+    if (jsIsObject(cache)) {
+        let old_key_z: [65]u8 = undefined;
+        let new_key_z: [65]u8 = undefined;
+        const old_key = formatWrapperCacheKey(src_dom_ctx, src_nid, &old_key_z);
+        const new_key = formatWrapperCacheKey(dst_dom_ctx, new_id, &new_key_z);
+        if (old_key.len > 0 && new_key.len > 0) {
+            const hit = JS_GetPropertyStr(ctx, cache, unsafe { @ptrCast(&old_key_z) });
+            if (jsIsObject(hit)) {
+                const w_ptr = JS_GetOpaque(hit, g_element_class_id);
+                if (w_ptr != null) {
+                    const w_el: *JsElement = unsafe { @ptrCast(@alignCast(w_ptr.?)) };
+                    w_el.dom_ctx = dst_dom_ctx;
+                    w_el.node_id = new_id;
+                    * = JS_DefinePropertyValueStr(ctx, hit, "_nid", jsInt(@intCast(new_id)), 3);
+                    * = JS_DefinePropertyValueStr(ctx, hit, "_id", jsInt(@intCast(new_id)), 3);
+                    * = JS_SetPropertyStr(ctx, cache, unsafe { @ptrCast(&new_key_z) }, JS_DupValue(ctx, hit));
+                    * = JS_SetPropertyStr(ctx, cache, unsafe { @ptrCast(&old_key_z) }, jsUndefined());
+                }
+            }
+            JS_FreeValue(ctx, hit);
+        }
+    }
+
+    let child = sn_first_child;
+    while (child != NULL_NODE && @as(usize, child) < src_doc.nodes.items.len) {
+        const next_child = src_doc.nodes.items[@as(usize, child)].next_sibling;
+        const clone_child = cloneCrossDocSubtree(ctx, src_dom_ctx, dst_dom_ctx, child, cache);
+        if (clone_child != NULL_NODE) {
+            dst_doc.appendChild(new_id, clone_child);
+        }
+        child = next_child;
+    }
+    return new_id;
+}
+
+fn adoptCrossDocChild(ctx: *JSContext, dst_dom_ctx: *JsDomContext, child_val: JSValue, child_el: *JsElement): NodeId {
+    const src_dom_ctx = child_el.dom_ctx;
+    const src_nid = child_el.node_id;
+    if (src_dom_ctx.doc == dst_dom_ctx.doc) return src_nid;
+    if (src_nid == NULL_NODE || @as(usize, src_nid) >= src_dom_ctx.doc.nodes.items.len) return NULL_NODE;
+
+    src_dom_ctx.doc.removeChild(src_nid);
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const cache = JS_GetPropertyStr(ctx, global_obj, "__capsurf_wrappers");
+    defer JS_FreeValue(ctx, cache);
+
+    const new_id = cloneCrossDocSubtree(ctx, src_dom_ctx, dst_dom_ctx, src_nid, cache);
+    if (new_id != NULL_NODE) {
+        child_el.dom_ctx = dst_dom_ctx;
+        child_el.node_id = new_id;
+        * = JS_DefinePropertyValueStr(ctx, child_val, "_nid", jsInt(@intCast(new_id)), 3);
+        * = JS_DefinePropertyValueStr(ctx, child_val, "_id", jsInt(@intCast(new_id)), 3);
+        if (jsIsObject(cache)) {
+            let new_key_z: [65]u8 = undefined;
+            const new_key = formatWrapperCacheKey(dst_dom_ctx, new_id, &new_key_z);
+            if (new_key.len > 0) {
+                * = JS_SetPropertyStr(ctx, cache, unsafe { @ptrCast(&new_key_z) }, JS_DupValue(ctx, child_val));
+            }
+        }
+    }
+    return new_id;
+}
+
+fn resolveOrCreateNativeChild(ctx: *JSContext, dom_ctx: *JsDomContext, child_val: JSValue): NodeId {
+    const doc = dom_ctx.doc;
     const child_ptr = JS_GetOpaque(child_val, g_element_class_id);
     if (child_ptr != null) {
         const child_el: *JsElement = unsafe { @ptrCast(@alignCast(child_ptr.?)) };
+        if (child_el.dom_ctx.doc != doc) {
+            return adoptCrossDocChild(ctx, dom_ctx, child_val, child_el);
+        }
         return child_el.node_id;
     }
     let nt_kind: u8 = 0;
@@ -911,7 +1050,7 @@ fn resolveOrCreateNativeChild(ctx: *JSContext, doc: *Document, child_val: JSValu
                 let ki: u32 = 0;
                 while (ki < @as(u32, @intCast(len_i32))) : (ki += 1) {
                     const kid_val = JS_GetPropertyUint32(ctx, kids_val, ki);
-                    const kid_id = resolveOrCreateNativeChild(ctx, doc, kid_val);
+                    const kid_id = resolveOrCreateNativeChild(ctx, dom_ctx, kid_val);
                     JS_FreeValue(ctx, kid_val);
                     if (kid_id != NULL_NODE) {
                         doc.appendChild(frag_id, kid_id);
@@ -986,7 +1125,7 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(opaque_ptr.?)) };
     const parent_nid = resolveNodeIdArg(ctx, unsafe { argv[0] });
     if (parent_nid == NULL_NODE || @as(usize, parent_nid) >= dom_ctx.doc.nodes.items.len) return jsFalse();
-    const child_nid = resolveOrCreateNativeChild(ctx, dom_ctx.doc, unsafe { argv[1] });
+    const child_nid = resolveOrCreateNativeChild(ctx, dom_ctx, unsafe { argv[1] });
     if (child_nid == NULL_NODE || @as(usize, child_nid) >= dom_ctx.doc.nodes.items.len) return jsFalse();
     const old_parent = dom_ctx.doc.nodes.items[@as(usize, child_nid)].parent;
     if (old_parent != NULL_NODE) {
@@ -1008,7 +1147,7 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(opaque_ptr.?)) };
     const parent_nid = resolveNodeIdArg(ctx, unsafe { argv[0] });
     if (parent_nid == NULL_NODE || @as(usize, parent_nid) >= dom_ctx.doc.nodes.items.len) return jsFalse();
-    const child_nid = resolveOrCreateNativeChild(ctx, dom_ctx.doc, unsafe { argv[1] });
+    const child_nid = resolveOrCreateNativeChild(ctx, dom_ctx, unsafe { argv[1] });
     if (child_nid == NULL_NODE || @as(usize, child_nid) >= dom_ctx.doc.nodes.items.len) return jsFalse();
     let ref_nid: NodeId = NULL_NODE;
     if (argc >= 3) {
@@ -1051,7 +1190,7 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
     if (ptr == null) return jsUndefined();
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
-    const child_nid = resolveOrCreateNativeChild(ctx, el.dom_ctx.doc, unsafe { argv[0] });
+    const child_nid = resolveOrCreateNativeChild(ctx, el.dom_ctx, unsafe { argv[0] });
     if (child_nid == NULL_NODE) return jsUndefined();
     if (@as(usize, child_nid) < el.dom_ctx.doc.nodes.items.len) {
         const old_parent = el.dom_ctx.doc.nodes.items[@as(usize, child_nid)].parent;
@@ -1074,7 +1213,7 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
     if (ptr == null) return jsUndefined();
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
-    const child_nid = resolveOrCreateNativeChild(ctx, el.dom_ctx.doc, unsafe { argv[0] });
+    const child_nid = resolveOrCreateNativeChild(ctx, el.dom_ctx, unsafe { argv[0] });
     if (child_nid == NULL_NODE) return jsUndefined();
 
     let ref_node_id: NodeId = NULL_NODE;
@@ -1082,7 +1221,9 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
         const ref_ptr = JS_GetOpaque(unsafe { argv[1] }, g_element_class_id);
         if (ref_ptr != null) {
             const ref_el: *JsElement = unsafe { @ptrCast(@alignCast(ref_ptr.?)) };
-            ref_node_id = ref_el.node_id;
+            if (ref_el.dom_ctx.doc == el.dom_ctx.doc) {
+                ref_node_id = ref_el.node_id;
+            }
         }
     }
     if (@as(usize, child_nid) < el.dom_ctx.doc.nodes.items.len) {
@@ -1109,6 +1250,7 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     const child_ptr = JS_GetOpaque(unsafe { argv[0] }, g_element_class_id);
     if (child_ptr == null) return jsUndefined();
     const child_el: *JsElement = unsafe { @ptrCast(@alignCast(child_ptr.?)) };
+    if (child_el.dom_ctx.doc != el.dom_ctx.doc) return JS_DupValue(ctx, unsafe { argv[0] });
     let parent_id: NodeId = el.node_id;
     if (@as(usize, child_el.node_id) < el.dom_ctx.doc.nodes.items.len) {
         const p = el.dom_ctx.doc.nodes.items[@as(usize, child_el.node_id)].parent;
@@ -1125,25 +1267,25 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
     if (ptr == null) return jsUndefined();
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
-    const new_ptr = JS_GetOpaque(unsafe { argv[0] }, g_element_class_id);
-    if (new_ptr == null) return jsUndefined();
-    const new_el: *JsElement = unsafe { @ptrCast(@alignCast(new_ptr.?)) };
+    const new_nid = resolveOrCreateNativeChild(ctx, el.dom_ctx, unsafe { argv[0] });
+    if (new_nid == NULL_NODE) return jsUndefined();
     const old_ptr = JS_GetOpaque(unsafe { argv[1] }, g_element_class_id);
     if (old_ptr == null) return jsUndefined();
     const old_el: *JsElement = unsafe { @ptrCast(@alignCast(old_ptr.?)) };
-    if (@as(usize, new_el.node_id) < el.dom_ctx.doc.nodes.items.len) {
-        const old_parent = el.dom_ctx.doc.nodes.items[@as(usize, new_el.node_id)].parent;
+    if (old_el.dom_ctx.doc != el.dom_ctx.doc) return JS_DupValue(ctx, unsafe { argv[1] });
+    if (@as(usize, new_nid) < el.dom_ctx.doc.nodes.items.len) {
+        const old_parent = el.dom_ctx.doc.nodes.items[@as(usize, new_nid)].parent;
         if (old_parent != NULL_NODE) {
-            el.dom_ctx.recordChildRemoved(old_parent, new_el.node_id);
+            el.dom_ctx.recordChildRemoved(old_parent, new_nid);
         }
     }
     el.dom_ctx.recordChildRemoved(el.node_id, old_el.node_id);
-    el.dom_ctx.doc.replaceChild(el.node_id, new_el.node_id, old_el.node_id);
+    el.dom_ctx.doc.replaceChild(el.node_id, new_nid, old_el.node_id);
     let prev_id: NodeId = NULL_NODE;
-    if (@as(usize, new_el.node_id) < el.dom_ctx.doc.nodes.items.len) {
-        prev_id = el.dom_ctx.doc.nodes.items[@as(usize, new_el.node_id)].prev_sibling;
+    if (@as(usize, new_nid) < el.dom_ctx.doc.nodes.items.len) {
+        prev_id = el.dom_ctx.doc.nodes.items[@as(usize, new_nid)].prev_sibling;
     }
-    el.dom_ctx.recordChildInserted(el.node_id, prev_id, new_el.node_id);
+    el.dom_ctx.recordChildInserted(el.node_id, prev_id, new_nid);
     el.dom_ctx.layout_dirty = true;
     return JS_DupValue(ctx, unsafe { argv[1] });
 }
