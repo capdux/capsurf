@@ -4229,3 +4229,5 @@
   - `animations_impl.cp` + `animations_css_impl.cp` 上线，`src/js/shim/animations.js` 124.5 KB 彻底清零，`runtime.js` 降至 `2,612,323` B（累计瘦身 1,671,693 B）。
 - **Phase 1338B — `CSSStyleDeclaration` 与规则样式声明 Exotic 代理下沉 CP 底座**:
   - `cssom_style_decl_impl.cp` 上线，`runtime.js` 降至 `2,573,514` B（累计瘦身 1,710,502 B）。
+- **Phase 1339A — `DOMParser` 与 `XMLSerializer` 下沉 CP 底座**:
+  - `dom_parser_impl.cp` 上线，`runtime.js` 降至 `2,565,671` B（累计瘦身 1,718,345 B）。

@@ -6481,3 +6481,6 @@
 - **Phase 1338B (`CSSStyleDeclaration` & `RuleStyleDeclaration` Native CP Sink)**:
   - `src/js/impl/cssom_style_decl_impl.cp` (新增/接入): 原生实现 `CSSStyleDeclaration` 与 `RuleStyleDeclaration`（QuickJS Exotic 代理 + `margin`/`overflow`/`gap` 简写折叠序列化）。
   - `src/js/dom_binding.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `cssom.js` 865 行；`runtime.js` 降至 `2,573,514` B（-38,809 B）。
+- **Phase 1339A (`DOMParser`/`XMLSerializer` Native CP Sink)**:
+  - `src/js/impl/dom_parser_impl.cp` (新增/接入): 原生实现 `DOMParser`、`XMLSerializer`、`serializeXmlNode` 与实体解码。
+  - `src/js/dom_binding.cp`, `src/js/shim/parser.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `parser.js` 189 行；`runtime.js` 降至 `2,565,671` B（-7,843 B）。
