@@ -644,6 +644,11 @@ pub fn registerWindowPageOps(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, global, "__capsurf_makeTagNSCollection", qjs_po_make_tag_ns_collection, 3);
     webidlDefineMethod(ctx, global, "__capsurf_makeClassCollection", qjs_po_make_class_collection, 2);
     webidlDefineMethod(ctx, global, "__capsurf_install_proxy_fmt_hook", qjs_po_install_proxy_fmt_hook, 0);
+    webidlDefineMethod(ctx, global, "__capsurf_escapeHtml", qjs_po_escape_html, 1);
+    webidlDefineMethod(ctx, global, "__capsurf_unescapeHtml", qjs_po_unescape_html, 1);
+    webidlDefineMethod(ctx, global, "__capsurf_normalizeAttributeName", qjs_po_norm_attr_name, 1);
+    webidlDefineMethod(ctx, global, "__capsurf_normalizeErrorMessage", qjs_po_norm_err_msg, 1);
+    webidlDefineMethod(ctx, global, "__capsurf_install_error_tostr", qjs_po_install_error_tostr, 0);
 }
 
 // ============================================================================
@@ -1394,5 +1399,190 @@ fn poWrapHtmlCollection(ctx: *JSContext, g: JSValue, get_list_fn: JSValue): JSVa
     }
     JS_FreeValue(ctx, orig_proxy);
     webidlDefineMethod(ctx, g, "__capsurf_fmt_hook", qjs_po_fmt_hook, 2);
+    return jsUndefined();
+}
+
+// ============================================================================
+// String & Error Normalization Utilities (from util/strings.js)
+// ============================================================================
+
+@c fn qjs_po_escape_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const alloc = std.heap.c_allocator;
+    const s = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
+    defer alloc.free(s);
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    defer out.deinit(alloc);
+    for (c of s) {
+        if (c == '&') * = out.appendSlice(alloc, "&amp;") catch {}
+        else if (c == '<') * = out.appendSlice(alloc, "&lt;") catch {}
+        else if (c == '>') * = out.appendSlice(alloc, "&gt;") catch {}
+        else if (c == '"') * = out.appendSlice(alloc, "&quot;") catch {}
+        else if (c == '\'') * = out.appendSlice(alloc, "&#39;") catch {}
+        else * = out.append(alloc, c) catch {};
+    }
+    return jsNewString(ctx, out.items);
+}
+
+@c fn qjs_po_unescape_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const alloc = std.heap.c_allocator;
+    const s = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
+    defer alloc.free(s);
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    defer out.deinit(alloc);
+    let i: usize = 0;
+    while (i < s.len) {
+        if (i + 6 <= s.len && std.mem.eql(u8, s[i .. i + 6], "&quot;")) { * = out.append(alloc, '"') catch {}; i += 6; }
+        else if (i + 5 <= s.len && std.mem.eql(u8, s[i .. i + 5], "&#39;")) { * = out.append(alloc, '\'') catch {}; i += 5; }
+        else if (i + 4 <= s.len && std.mem.eql(u8, s[i .. i + 4], "&lt;")) { * = out.append(alloc, '<') catch {}; i += 4; }
+        else if (i + 4 <= s.len && std.mem.eql(u8, s[i .. i + 4], "&gt;")) { * = out.append(alloc, '>') catch {}; i += 4; }
+        else if (i + 5 <= s.len && std.mem.eql(u8, s[i .. i + 5], "&amp;")) { * = out.append(alloc, '&') catch {}; i += 5; }
+        else { * = out.append(alloc, s[i]) catch {}; i += 1; }
+    }
+    return jsNewString(ctx, out.items);
+}
+
+@c fn qjs_po_norm_attr_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const alloc = std.heap.c_allocator;
+    const s = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
+    defer alloc.free(s);
+    const tr = std.mem.trim(u8, s, " \t\r\n\x0c");
+    let out = alloc.alloc(u8, tr.len) catch return jsNewString(ctx, "");
+    defer alloc.free(out);
+    let i: usize = 0;
+    while (i < tr.len) : (i += 1) out[i] = std.ascii.toLower(tr[i]);
+    return jsNewString(ctx, out);
+}
+
+fn poNormErrMsgAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        const is_read_lo = i + 22 <= s.len && std.mem.eql(u8, s[i .. i + 22], "cannot read property '");
+        const is_read_hi = i + 22 <= s.len && std.mem.eql(u8, s[i .. i + 22], "Cannot read property '");
+        const is_set_lo = i + 21 <= s.len && std.mem.eql(u8, s[i .. i + 21], "cannot set property '");
+        const is_set_hi = i + 21 <= s.len && std.mem.eql(u8, s[i .. i + 21], "Cannot set property '");
+        if (is_read_lo || is_read_hi || is_set_lo || is_set_hi) {
+            const prefix_len: usize = if (is_read_lo || is_read_hi) 22 else 21;
+            const p_start = i + prefix_len;
+            if (q_idx := std.mem.indexOfScalarPos(u8, s, p_start, '\'')) {
+                const after_q = s[q_idx + 1 ..];
+                let tgt_len: usize = 0;
+                let tgt_str: []const u8 = "";
+                if (std.mem.startsWith(u8, after_q, " of null")) {
+                    tgt_len = 8;
+                    tgt_str = "null";
+                } else if (std.mem.startsWith(u8, after_q, " of undefined")) {
+                    tgt_len = 13;
+                    tgt_str = "undefined";
+                }
+                if (tgt_len > 0) {
+                    const prop_name = s[p_start..q_idx];
+                    if (is_read_lo) * = out.appendSlice(alloc, "cannot read properties of ") catch {}
+                    else if (is_read_hi) * = out.appendSlice(alloc, "Cannot read properties of ") catch {}
+                    else if (is_set_lo) * = out.appendSlice(alloc, "cannot set properties of ") catch {}
+                    else * = out.appendSlice(alloc, "Cannot set properties of ") catch {};
+                    * = out.appendSlice(alloc, tgt_str) catch {};
+                    * = out.appendSlice(alloc, if (is_read_lo || is_read_hi) " (reading '" else " (setting '") catch {};
+                    * = out.appendSlice(alloc, prop_name) catch {};
+                    * = out.appendSlice(alloc, "')") catch {};
+                    i = q_idx + 1 + tgt_len;
+                    continue;
+                }
+            }
+        }
+        * = out.append(alloc, s[i]) catch {};
+        i += 1;
+    }
+    return out.toOwnedSlice(alloc) catch alloc.dupe(u8, s) catch unreachable;
+}
+
+@c fn qjs_po_norm_err_msg(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const v = unsafe { argv[0] };
+    if (v.tag != JS_TAG_STRING) return JS_DupValue(ctx, v);
+    const alloc = std.heap.c_allocator;
+    const s = poToSlice(ctx, alloc, v);
+    defer alloc.free(s);
+    const out = poNormErrMsgAlloc(alloc, s);
+    defer alloc.free(out);
+    return jsNewString(ctx, out);
+}
+
+@c fn qjs_po_err_tostr_wrap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = argc; * = argv; * = magic;
+    const orig_fn = unsafe { func_data[0] };
+    const alloc = std.heap.c_allocator;
+    if (poIsObj(this_val)) {
+        const mv = unsafe { JS_GetPropertyStr(ctx, this_val, "message") };
+        if (mv.tag == JS_TAG_STRING) {
+            const ms = poToSlice(ctx, alloc, mv);
+            const nm = poNormErrMsgAlloc(alloc, ms);
+            * = unsafe { JS_SetPropertyStr(ctx, this_val, "message", jsNewString(ctx, nm)) };
+            alloc.free(nm);
+            alloc.free(ms);
+        }
+        JS_FreeValue(ctx, mv);
+    }
+    let res = jsUndefined();
+    if (JS_IsFunction(ctx, orig_fn)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        res = unsafe { JS_Call(ctx, orig_fn, this_val, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(res)) return res;
+    } else {
+        const nv = unsafe { JS_GetPropertyStr(ctx, this_val, "name") };
+        const mv = unsafe { JS_GetPropertyStr(ctx, this_val, "message") };
+        const ns = poToSlice(ctx, alloc, nv);
+        const ms = poToSlice(ctx, alloc, mv);
+        JS_FreeValue(ctx, nv);
+        JS_FreeValue(ctx, mv);
+        const comb = std.fmt.allocPrint(alloc, "{s}: {s}", .{ ns, ms }) catch "";
+        res = jsNewString(ctx, comb);
+        if (comb.len > 0) alloc.free(comb);
+        alloc.free(ns);
+        alloc.free(ms);
+    }
+    if (res.tag == JS_TAG_STRING) {
+        const rs = poToSlice(ctx, alloc, res);
+        const nr = poNormErrMsgAlloc(alloc, rs);
+        JS_FreeValue(ctx, res);
+        res = jsNewString(ctx, nr);
+        alloc.free(nr);
+        alloc.free(rs);
+    }
+    return res;
+}
+
+@c fn qjs_po_install_error_tostr(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const names: [7][*:0]const u8 = [
+        @as([*:0]const u8, "Error"),
+        @as([*:0]const u8, "TypeError"),
+        @as([*:0]const u8, "RangeError"),
+        @as([*:0]const u8, "SyntaxError"),
+        @as([*:0]const u8, "ReferenceError"),
+        @as([*:0]const u8, "URIError"),
+        @as([*:0]const u8, "EvalError"),
+    ];
+    for (n of names) {
+        const ctor = unsafe { JS_GetPropertyStr(ctx, g, n) };
+        if (JS_IsFunction(ctx, ctor) || poIsObj(ctor)) {
+            const proto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
+            if (poIsObj(proto)) {
+                const orig = unsafe { JS_GetPropertyStr(ctx, proto, "toString") };
+                let fd: [1]JSValue = [orig];
+                const wrap = unsafe { JS_NewCFunctionData2(ctx, qjs_po_err_tostr_wrap, "toString", 0, 0, 1, @ptrCast(&fd[0])) };
+                * = unsafe { JS_SetPropertyStr(ctx, proto, "toString", wrap) };
+                JS_FreeValue(ctx, orig);
+            }
+            JS_FreeValue(ctx, proto);
+        }
+        JS_FreeValue(ctx, ctor);
+    }
     return jsUndefined();
 }

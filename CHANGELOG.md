@@ -6603,3 +6603,6 @@
 - **Phase 1359A (`window_page_ops_impl.cp` Proxy/FormatHook Native CP Sink)**:
   - `src/js/impl/window_page_ops_impl.cp` (修改): 新增 `__capsurf_install_proxy_fmt_hook`（`Proxy` 追踪包装与 `__capsurf_fmt_hook`）。
   - `src/js/shim/index.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `index.js` 50 行；`runtime.js` 降至 `1,155,674` B（-2,134 B）。
+- **Phase 1359B (`window_page_ops_impl.cp` `util/strings.js` Native CP Sink)**:
+  - `src/js/impl/window_page_ops_impl.cp` (修改): 新增 HTML 转义、属性名规范化与 `Error.prototype.toString` 消息规范化。
+  - `src/js/shim/util/strings.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 精简 `strings.js` 为 8 行桥接；`runtime.js` 降至 `1,153,788` B（-1,886 B）。

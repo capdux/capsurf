@@ -4311,3 +4311,5 @@
   - `window_page_ops_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,157,808` B（累计瘦身 3,126,208 B，减幅达 72.97%）。
 - **Phase 1359A — `Proxy` 追踪包装与 `__capsurf_fmt_hook` 下沉 CP 底座**:
   - `window_page_ops_impl.cp` 一次编译通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,155,674` B（累计瘦身 3,128,342 B，减幅达 73.02%）。
+- **Phase 1359B — `util/strings.js` 字符串与错误消息规范化下沉 CP 底座**:
+  - `window_page_ops_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,153,788` B（累计瘦身 3,130,228 B，减幅达 73.07%）。
