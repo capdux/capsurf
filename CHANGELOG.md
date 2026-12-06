@@ -6406,3 +6406,6 @@
   - `src/js/impl/storage_impl.cp` (新增): 原生 `Storage`（`JSClassExoticMethods` 拦截属性读写删与枚举，5MB `QuotaExceededError`）。
   - `src/js/impl/traversal_impl.cp` (新增): 原生 `NodeFilter`、`TreeWalker`、`NodeIterator` 与活体移除钩子 `__capsurf_onNodeRemovedForIterators`。
   - `src/js/dom_binding.cp`, `src/cdp/session.cp`, `src/js/shim/window.js`, `src/js/shim/traversal.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `registerStorageClasses` 与 `registerTraversalClasses`，移除 `window.js` `Storage` 垫片并清空 `traversal.js`；`runtime.js` 降至 `3,949,113` B（-17,760 B）。
+- **Phase 1327B (`AbortController` & `AbortSignal` Native CP Sink)**:
+  - `src/js/impl/abort_impl.cp` (新增): 原生实现 `AbortSignal`（`aborted`/`reason`/`onabort`/`throwIfAborted`/`abort`/`timeout`/`any`）与 `AbortController`。
+  - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `__capsurf_register_abort_classes` 并删除 `window.js` 176 行；`runtime.js` 降至 `3,943,261` B（-5,852 B）。

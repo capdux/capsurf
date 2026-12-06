@@ -18,6 +18,7 @@ import { registerGeometryClasses } from "./impl/geometry_impl.cp";
 import { registerRangeClasses } from "./impl/range_impl.cp";
 import { registerStorageClasses } from "./impl/storage_impl.cp";
 import { registerTraversalClasses } from "./impl/traversal_impl.cp";
+import { registerAbortClasses } from "./impl/abort_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5179,6 +5180,17 @@ let g_dom_raw_rt_ptr: *!? = null;
     return jsUndefined();
 }
 
+@c fn js_capsurf_register_abort_classes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    if (ptr := g_dom_raw_rt_ptr) {
+        const rt = unsafe { @as(*JSRuntime, @ptrCast(ptr)) };
+        const g = JS_GetGlobalObject(ctx);
+        registerAbortClasses(ctx, rt, g);
+        JS_FreeValue(ctx, g);
+    }
+    return jsUndefined();
+}
+
 @c fn js_capsurf_native_pump_timers(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const ptr = JS_GetContextOpaque(ctx);
@@ -5476,6 +5488,7 @@ pub fn mountDom(
     defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_doc", js_capsurf_parse_html_doc, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_event_subclasses", js_capsurf_register_event_subclasses, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_messaging_classes", js_capsurf_register_messaging_classes, 0);
+    defineMethod(raw_ctx, global_obj, "__capsurf_register_abort_classes", js_capsurf_register_abort_classes, 0);
 
     const saved_limit = ctx.runtime.state.reduction_limit;
     ctx.runtime.state.reduction_limit = 0;

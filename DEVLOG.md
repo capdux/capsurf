@@ -4183,3 +4183,5 @@
   - `geometry_impl.cp` 与 `range_impl.cp` 单波合计削减 JS shim 1,284 行（~47.5 KB），`runtime.js` 从最初 `4,284,016` B 降至 `3,966,873` B（累计削减 317.1 KB）。
 - **Phase 1327A — `Storage` 与 `TreeWalker`/`NodeIterator` 下沉 CP 底座**:
   - `storage_impl.cp` 利用 `JSClassExoticMethods` 彻底移除 `Storage` 的 JS `Proxy` 包装，并同步调整 `session.cp` 使用标准 `localStorage.length/key/getItem`；`traversal_impl.cp` 接管全量 `NodeIterator`/`TreeWalker` 与节点移除修正钩子。
+- **Phase 1327B — `AbortController` / `AbortSignal` 下沉 CP 底座**:
+  - 在 `abort_impl.cp` 中原生维护依赖信号链表与 `gc_mark`，支持 `AbortSignal.any()` 级联中止与 `AbortSignal.timeout()`。
