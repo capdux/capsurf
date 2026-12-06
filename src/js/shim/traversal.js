@@ -1,2 +1,1 @@
-// src/js/shim/traversal.js
-// NodeFilter, TreeWalker, NodeIterator -> native CP (src/js/impl/traversal_impl.cp)
+// src/js/shim/traversal.js -> 100% sunk to CP

@@ -1,1 +1,1 @@
-// src/js/shim/canvas2d.js — completely sunk to src/js/impl/canvas2d_impl.cp
+// src/js/shim/canvas2d.js -> 100% sunk to CP

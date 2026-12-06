@@ -1,1 +1,1 @@
-// Replaced by src/js/impl/streams_core_impl.cp & src/js/impl/encoding_impl.cp
+// src/js/shim/streams.js -> 100% sunk to CP

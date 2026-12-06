@@ -29,6 +29,7 @@ import {
     JS_CFUNC_constructor,
     JS_SetPrototype,
     JS_SetConstructor,
+    JS_SetConstructorBit,
     JS_Call,
     JS_CallConstructor,
     JS_ToCStringLen2,
@@ -1411,7 +1412,8 @@ fn poWrapHtmlCollection(ctx: *JSContext, g: JSValue, get_list_fn: JSValue): JSVa
         const wm = unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) };
         JS_FreeValue(ctx, wm_ctor);
         let fd: [2]JSValue = [orig_proxy, wm];
-        const wp = unsafe { JS_NewCFunctionData2(ctx, qjs_po_wrapped_proxy, "Proxy", 2, JS_CFUNC_constructor, 2, @ptrCast(&fd[0])) };
+        const wp = unsafe { JS_NewCFunctionData2(ctx, qjs_po_wrapped_proxy, "Proxy", 2, 0, 2, @ptrCast(&fd[0])) };
+        * = unsafe { JS_SetConstructorBit(ctx, wp, true) };
         const rev = unsafe { JS_NewCFunctionData2(ctx, qjs_po_proxy_revocable, "revocable", 2, 0, 2, @ptrCast(&fd[0])) };
         * = unsafe { JS_SetPropertyStr(ctx, wp, "revocable", rev) };
         * = unsafe { JS_SetPropertyStr(ctx, g, "Proxy", wp) };

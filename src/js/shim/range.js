@@ -1,3 +1,1 @@
-// src/js/shim/range.js
-// AbstractRange, StaticRange, Range -> native CP (src/js/impl/range_impl.cp)
-// Selection -> native CP (src/js/impl/selection_impl.cp)
+// src/js/shim/range.js -> 100% sunk to CP

@@ -1,1 +1,1 @@
-// Replaced by src/js/impl/events_core_impl.cp
+// src/js/shim/events/dispatch.js -> 100% sunk to CP

@@ -12,6 +12,7 @@ pub const SHOW_ELEMENT: u32 = 0x00000001;
 pub const SHOW_TEXT: u32 = 0x00000004;
 pub const SHOW_COMMENT: u32 = 0x00000080;
 pub const SHOW_DOCUMENT: u32 = 0x00000100;
+pub const SHOW_DOCUMENT_FRAGMENT: u32 = 0x00000400;
 
 pub fn nodeTypeToWhatToShow(nt: NodeType): u32 {
     return switch (nt) {
@@ -19,6 +20,7 @@ pub fn nodeTypeToWhatToShow(nt: NodeType): u32 {
         .Text => SHOW_TEXT,
         .Comment => SHOW_COMMENT,
         .Document => SHOW_DOCUMENT,
+        .DocumentFragment => SHOW_DOCUMENT_FRAGMENT,
     };
 }
 

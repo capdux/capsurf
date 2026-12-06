@@ -6674,3 +6674,11 @@
   - `src/js/dom_binding.cp`（删除第 5859~6652 行内联 JS 字符串，改调 `registerDomBindingTail`）
   - `src/main.cp`（`ensureMinStackLimit(64 * 1024 * 1024)` 自动 `setrlimit(RLIMIT_STACK)`）
   - `test/e2e/harness.ts`（补齐 `Page.javascriptDialogOpening` 处理）
+
+### Phase 1371 (2026-12-07)
+- **新增**：`src/js/impl/shim_boot_bridges_impl.cp`（整合 `src/js/shim/` 全部剩余启动桥接与别名注册）
+- **修改**：
+  - `src/js/impl/cssom_computed_impl.cp`（`qjs_installGetComputedStyle` 在覆盖 getter/setter 前保留已有 `getComputedStyle` 函数）
+  - `src/js/impl/window_page_ops_impl.cp`（`qjs_po_install_proxy_fmt_hook` 为 `Proxy` 包装函数调用 `JS_SetConstructorBit`）
+  - `src/dom/traversal.cp`（`nodeTypeToWhatToShow` 补齐 `.DocumentFragment => SHOW_DOCUMENT_FRAGMENT`）
+  - `src/js/dom_binding.cp`（调用 `registerShimBootBridges`）、`src/js/shim/**/*.js`（100% 清空）、`src/js/runtime.js`（`8,087` B）、`src/js/runtime_source.cp`（1 chunk）

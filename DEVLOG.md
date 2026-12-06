@@ -4355,3 +4355,7 @@
 ## Phase 1370: `dom_binding.cp` 内联 JS 尾部下沉 CP & `bin/main` E2E 冒烟 3/3 全绿
 - **核心架构**：将 `dom_binding.cp` 剩余 793 行内联 JS 字符串迁移至 `dom_binding_tail_impl.cp`；在 `src/main.cp` 启动时调用 `setrlimit(RLIMIT_STACK, 64MB)` 根除默认 8 MB Linux 栈下的 `SIGSEGV`；在 `test/e2e/harness.ts` 接入 `Page.javascriptDialogOpening` 消除 `alert` 阻塞。
 - **验证**：`cpc brief -n 8` 4 门禁 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿；`cap build -r -f src/main.cp` 构建通过（`bin/main`），`python3 scripts/e2e_suite.py --smoke` 无需 `ulimit` **3/3 套件 (6 pass, 0 fail, 1.79s)** 全绿。
+
+## Phase 1371: `src/js/shim/` 100% 下沉 CP（`runtime.js` 8.08 KB，-99.81%）& `Proxy`/`getComputedStyle` 全局修复
+- **核心架构**：完成 `shim_boot_bridges_impl.cp` 并清空 `src/js/shim/` 全部 36 个 JS 模块残留逻辑，`runtime.js` 从 `4,284,016` B 降至 `8,087` B（1 个 chunk，`-99.81%`）；修复 `JS_NewCFunctionData2` 包装 `Proxy` 缺少 `JS_SetConstructorBit` 导致的全局 `new Proxy` 失败，以及 `qjs_installGetComputedStyle` 时序覆盖问题。
+- **验证**：`cpc brief -n 8` PASS，`node -c src/js/runtime.js` 通过，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9、`test_traversal_range.cp` 全绿。

@@ -49,6 +49,7 @@ import { registerIndexDocExt } from "./impl/index_doc_ext_impl.cp";
 import { registerConstantsAndMasquerade } from "./impl/constants_impl.cp";
 import { registerFormsInputGlue } from "./impl/forms_input_glue_impl.cp";
 import { registerDomBindingTail } from "./impl/dom_binding_tail_impl.cp";
+import { registerShimBootBridges } from "./impl/shim_boot_bridges_impl.cp";
 import { registerWindowCoreEnv } from "./impl/window_core_env_impl.cp";
 import { registerCssValuesValidHelpers } from "./impl/css_values_valid_impl.cp";
 import { registerAnimationsClasses } from "./impl/animations_impl.cp";
@@ -5857,6 +5858,7 @@ pub fn mountDom(
     }
     ctx.freeValue(shim_val);
 
+    registerShimBootBridges(raw_ctx, global_obj);
     registerDomBindingTail(raw_ctx, global_obj);
 
     mountNativeWebApis(ctx) catch {};

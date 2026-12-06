@@ -1,1 +1,1 @@
-// Replaced by src/js/impl/xpath_impl.cp
+// src/js/shim/xpath.js -> 100% sunk to CP

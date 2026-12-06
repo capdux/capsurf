@@ -3138,12 +3138,23 @@ fn wrapComputedStyleDecl(
 
     const state = unsafe { func_data[0] };
     const enhanced = unsafe { func_data[1] };
-    let data: [2]JSValue = [state, enhanced];
-
-    const getter = JS_NewCFunctionData2(ctx, qjs_gcs_getter, "get", 0, 0, 2, unsafe { @ptrCast(&data[0]) });
-    const setter = JS_NewCFunctionData2(ctx, qjs_gcs_setter, "set", 1, 0, 2, unsafe { @ptrCast(&data[0]) });
     const atom = JS_NewAtom(ctx, "getComputedStyle");
     defer JS_FreeAtom(ctx, atom);
+
+    const existing = JS_GetProperty(ctx, target_obj, atom);
+    if (JS_IsFunction(ctx, existing) && !cmSameJsValue(existing, enhanced)) {
+        const cap = JS_GetPropertyStr(ctx, state, "captured");
+        const has_cap = cap.tag != JS_TAG_NULL && cap.tag != JS_TAG_UNDEFINED;
+        JS_FreeValue(ctx, cap);
+        if (!has_cap) {
+            * = JS_SetPropertyStr(ctx, state, "captured", JS_DupValue(ctx, existing));
+        }
+    }
+    JS_FreeValue(ctx, existing);
+
+    let data: [2]JSValue = [state, enhanced];
+    const getter = JS_NewCFunctionData2(ctx, qjs_gcs_getter, "get", 0, 0, 2, unsafe { @ptrCast(&data[0]) });
+    const setter = JS_NewCFunctionData2(ctx, qjs_gcs_setter, "set", 1, 0, 2, unsafe { @ptrCast(&data[0]) });
     * = JS_DefinePropertyGetSet(ctx, target_obj, atom, getter, setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     return jsUndefined();
 }

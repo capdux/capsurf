@@ -1,1 +1,1 @@
-// Replaced by src/js/impl/html_element_impl.cp
+// src/js/shim/element/dialog.js -> 100% sunk to CP
