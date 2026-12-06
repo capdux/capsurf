@@ -4097,6 +4097,7 @@ fn heDispatchFocusEvent(ctx: *JSContext, target: JSValue, ev_name: string, bubbl
         }
 
         unsafe { * = JS_SetPropertyStr(ctx, doc, "activeElement", JS_DupValue(ctx, this_val)); }
+        heSyncFocusedNode(ctx, global, this_val);
 
         const alloc = std.heap.c_allocator;
         if (tag := heElGetTagNameFirstLower(ctx, this_val, alloc)) {
@@ -4239,13 +4240,16 @@ fn heDispatchFocusEvent(ctx: *JSContext, target: JSValue, ev_name: string, bubbl
         if (is_ae) {
             if (!jsIsNull(next_target)) {
                 unsafe { * = JS_SetPropertyStr(ctx, doc, "activeElement", JS_DupValue(ctx, next_target)); }
+                heSyncFocusedNode(ctx, global, next_target);
             } else {
                 let body = unsafe { JS_GetPropertyStr(ctx, doc, "body") };
                 if (JS_ToBool(ctx, body) <= 0) {
                     JS_FreeValue(ctx, body);
                     body = jsNull();
                 }
-                unsafe { * = JS_SetPropertyStr(ctx, doc, "activeElement", body); }
+                unsafe { * = JS_SetPropertyStr(ctx, doc, "activeElement", JS_DupValue(ctx, body)); }
+                heSyncFocusedNode(ctx, global, body);
+                JS_FreeValue(ctx, body);
             }
         }
     }
@@ -4269,15 +4273,31 @@ fn heSetPopoverOpenFlag(ctx: *JSContext, global: JSValue, el: JSValue, open: boo
     }
 }
 
-fn heBumpDomMutationEpoch(ctx: *JSContext, global: JSValue) {
-    const ep = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_domMutationEpoch") };
+fn heBumpGlobalEpoch(ctx: *JSContext, global: JSValue, prop: [*:0]const u8) {
+    const ep = unsafe { JS_GetPropertyStr(ctx, global, prop) };
     let v: f64 = 0.0;
     if (JS_ToFloat64(ctx, &v, ep) < 0 || std.math.isNan(v)) {
         heClearExc(ctx);
         v = 0.0;
     }
     JS_FreeValue(ctx, ep);
-    unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_domMutationEpoch", jsFloat(v + 1.0)); }
+    unsafe { * = JS_SetPropertyStr(ctx, global, prop, jsFloat(v + 1.0)); }
+}
+
+fn heBumpDomMutationEpoch(ctx: *JSContext, global: JSValue) {
+    heBumpGlobalEpoch(ctx, global, "__capsurf_domMutationEpoch");
+}
+
+fn heSyncFocusedNode(ctx: *JSContext, global: JSValue, el_or_null: JSValue) {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_setFocusedNode") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (JS_IsFunction(ctx, fn_val)) {
+        const res = jsCall1(ctx, fn_val, global, el_or_null);
+        if (jsIsException(res)) heClearExc(ctx);
+        JS_FreeValue(ctx, res);
+    }
+    heBumpGlobalEpoch(ctx, global, "__capsurf_cssom_epoch");
+    heBumpGlobalEpoch(ctx, global, "__capsurf_domMutationEpoch");
 }
 
 @c fn qjs_he_get_popover(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

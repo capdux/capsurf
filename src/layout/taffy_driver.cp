@@ -2170,6 +2170,12 @@ fn td_buildTaffySubtree(
             || ((before_text.len > 0 || after_text.len > 0)
                 && (node.establishes_ifc || node.style.display == .InlineBlock || child_taffy_ids.items.len > 1))))
     {
+        let ifc_nowrap: bool = false;
+        if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+            const ws = cv.inherited_text.white_space;
+            ifc_nowrap = ws == .NoWrap || ws == .Pre;
+        }
+        const ifc_wrap: taffy.FlexWrap = if (ifc_nowrap) .NoWrap else .Wrap;
         if (has_br_child) {
             let line_ids = std.ArrayListUnmanaged(taffy.NodeId).empty;
             defer line_ids.deinit(ctx.allocator);
@@ -2186,7 +2192,7 @@ fn td_buildTaffySubtree(
                         let row_style = taffy.Style{};
                         row_style.display = .Flex;
                         row_style.flex_direction = .Row;
-                        row_style.flex_wrap = .Wrap;
+                        row_style.flex_wrap = ifc_wrap;
                         row_style.align_items = .Baseline;
                         const row_tid = ctx.taffy_tree.newWithChildren(row_style, child_taffy_ids.items[seg_start..ci])?;
                         line_ids.append(ctx.allocator, row_tid)?;
@@ -2213,8 +2219,48 @@ fn td_buildTaffySubtree(
         } else {
             style.display = .Flex;
             style.flex_direction = .Row;
-            style.flex_wrap = .Wrap;
+            style.flex_wrap = ifc_wrap;
             style.align_items = .Baseline;
+            if (ifc_nowrap && style.size.height.isAuto() && style.min_size.height.isAuto()) {
+                const strut = td_measureLeafText(ctx, node.dom_node, node, " ", null);
+                if (strut.line_count > 0 && strut.height > strut.first_baseline) {
+                    let max_above: f32 = strut.first_baseline;
+                    let max_below: f32 = strut.height - strut.first_baseline;
+                    let sc_id = node.first_child;
+                    while (sc_id != NULL_BOX_ID) {
+                        const sc_node = &ctx.box_tree.nodes.items[@as(usize, sc_id)];
+                        if (sc_node.style.position != .Fixed && !sc_node.style.out_of_flow) {
+                            const sc_tid = ctx.box_to_taffy.items[@as(usize, sc_id)];
+                            if (sc_tid != NULL_TAFFY_NODE) {
+                                const sc_bl = ctx.box_baseline.items[@as(usize, sc_id)];
+                                if (sc_style := ctx.taffy_tree.style(sc_tid) catch null) {
+                                    if (sc_style.size.height.kind == .Length) {
+                                        const ch = sc_style.size.height.value;
+                                        if (sc_bl >= 0.0 && sc_bl <= ch) {
+                                            if (sc_bl > max_above) max_above = sc_bl;
+                                            if (ch - sc_bl > max_below) max_below = ch - sc_bl;
+                                        } else if (sc_node.style.display == .InlineBlock || sc_node.kind == .Replaced) {
+                                            if (ch > max_above) max_above = ch;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        sc_id = sc_node.next_sibling;
+                    }
+                    let min_line_h = max_above + max_below;
+                    if (style.box_sizing == .BorderBox) {
+                        const pad_t = style.padding.top.resolveOrZero(parent_avail_w);
+                        const pad_b = style.padding.bottom.resolveOrZero(parent_avail_w);
+                        const bdr_t = style.border.top.resolveOrZero(parent_avail_w);
+                        const bdr_b = style.border.bottom.resolveOrZero(parent_avail_w);
+                        min_line_h += pad_t + pad_b + bdr_t + bdr_b;
+                    }
+                    if (min_line_h > 0.0) {
+                        style.min_size.height = taffy.Dimension.length(min_line_h);
+                    }
+                }
+            }
         }
     }
 
@@ -2545,8 +2591,18 @@ fn td_resolveOutOfFlowBox(
         t_layout.* = ctx.taffy_tree.layout(tid)?;
     }
 
-    const fallback_x = if (is_fixed) cb_x + t_layout.location.x else static_x;
-    const fallback_y = if (is_fixed) cb_y + t_layout.location.y else static_y;
+    const fallback_x = if (is_fixed && left_px == null && right_px == null)
+        static_x
+    else if (is_fixed)
+        cb_x + t_layout.location.x
+    else
+        static_x;
+    const fallback_y = if (is_fixed && top_px == null && bottom_px == null)
+        static_y
+    else if (is_fixed)
+        cb_y + t_layout.location.y
+    else
+        static_y;
 
     const abs_x = td_resolveOofAxisPos(
         cb_x,

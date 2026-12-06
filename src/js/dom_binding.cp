@@ -1849,6 +1849,40 @@ fn appendAdoptedCss(buf: []u8, cur_len: usize, adopted: ([]u8)?): usize {
     return jsUndefined();
 }
 
+@c fn js_capsurf_set_focused_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const opaque_ptr = JS_GetContextOpaque(ctx);
+    if (opaque_ptr == null) return jsUndefined();
+    const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(opaque_ptr.?)) };
+
+    let target_nid: NodeId = NULL_NODE;
+    if (argc >= 1) {
+        const arg0 = unsafe { argv[0] };
+        let nid_i32: i32 = 0;
+        if (arg0.tag == JS_TAG_OBJECT) {
+            const nid_val = JS_GetPropertyStr(ctx, arg0, "_nid");
+            const rc = JS_ToInt32(ctx, &nid_i32, nid_val);
+            JS_FreeValue(ctx, nid_val);
+            if (rc == 0 && nid_i32 > 0) {
+                const nid_u = @as(usize, @intCast(nid_i32));
+                if (nid_u < dom_ctx.doc.nodes.items.len) {
+                    target_nid = @as(NodeId, @intCast(nid_i32));
+                }
+            }
+        } else if (JS_ToInt32(ctx, &nid_i32, arg0) == 0 && nid_i32 > 0) {
+            const nid_u = @as(usize, @intCast(nid_i32));
+            if (nid_u < dom_ctx.doc.nodes.items.len) {
+                target_nid = @as(NodeId, @intCast(nid_i32));
+            }
+        }
+    }
+
+    dom_ctx.doc.focused_node = target_nid;
+    dom_ctx.invalidateCachedStyles();
+    dom_ctx.layout_dirty = true;
+    return jsUndefined();
+}
+
 fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
     let anim_buf: [4096]u8 = [0; 4096];
     let anim_len: usize = 0;
@@ -5581,6 +5615,7 @@ pub fn mountDom(
     defineMethod(raw_ctx, global_obj, "__capsurf_get_root_scroll_size", js_capsurf_get_root_scroll_size, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_set_adopted_css", js_set_adopted_css, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_set_popover_open", js_set_popover_open, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_setFocusedNode", js_capsurf_set_focused_node, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_attach_shadow_native", js_capsurf_attach_shadow_native, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_node_append_child", js_capsurf_node_append_child, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_node_insert_before", js_capsurf_node_insert_before, 3);

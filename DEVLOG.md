@@ -4397,3 +4397,9 @@
   - **Fixture CORS 响应头补全**：`MockFixtures` 合成的 `/echo-headers.json` 在 `http_loader.cp` 中未返回 `Access-Control-Allow-Origin`，导致从 `about:blank` (`Origin: null`) 发起的 `fetch` 失败。补全后 `accept-encoding` 3/3 全绿。
   - **惰性模板 `innerHTML` 传播 `ownerDocument`**：`qjs_ndc_inner_html_set` 递归传播宿主 `ownerDocument` 并在 `_isInertTemplateDocument`/`_isTemplateDoc` 下跳过 `upgradeTreeOnInnerHtml`，`custom-element-import-node` 1/1 全绿。
 - **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `accept-encoding` **3/3**、`custom-element-import-node` **1/1**。
+
+## Phase 1378: `tab-focus` (1/1) 全绿 & `taffy_driver` `fixed`/`nowrap` 修复 (`intersection-observer` 16/18)
+- **核心排障**：
+  - **`:focus` 伪类同步断点**：`HTMLElement.focus()`/`blur()` 原仅更新 JS 侧 `document.activeElement`，未更新原生 `Document.focused_node`（`matcher.cp` `.Focus` 依赖字段）。在 `dom_binding.cp` 新增 `__capsurf_setFocusedNode` 并在 `html_element_impl.cp` 同步后，`tab-focus` 1/1 全绿。
+  - **`position: fixed` `auto` inset 与 `nowrap` strut descent**：修复 `td_resolveOutOfFlowBox` 回退到 `static_x`/`static_y`，并在 `td_buildTaffySubtree` 中支持 `.NoWrap` 与 strut descent 高度，使 `intersection-observer` 升至 16/18。
+- **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `tab-focus` **1/1**、`intersection-observer` **16/18**。

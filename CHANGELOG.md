@@ -6728,3 +6728,9 @@
   - `src/net/http_loader.cp`（为 `/echo-headers.json` 与 `/echo-request.json` Fixture 补齐 `Access-Control-Allow-Origin` / `Access-Control-Allow-Credentials`）
   - `src/js/impl/{node_dom_core_impl,node_core_impl}.cp`（`qjs_ndc_inner_html_set` 传播 `ownerDocument` 并跳过惰性模板文档自定义元素升级、`cloneNodeImpl` 保留片段 `ownerDocument`）
   - `src/js/impl/shim_boot_bridges_impl.cp`（补充调用 `__capsurf_register_forms_extra`）
+
+### Phase 1378 (2026-12-07)
+- **修改**：
+  - `src/layout/taffy_driver.cp`（`td_resolveOutOfFlowBox` `fixed` auto inset 静态位置回退、`white-space: nowrap`/`pre` `.NoWrap` 与 strut descent）
+  - `src/js/dom_binding.cp`（新增 `__capsurf_setFocusedNode` 同步 `Document.focused_node` 与样式失效）
+  - `src/js/impl/html_element_impl.cp`（`focus`/`blur` 同步原生焦点并递增样式 epoch）
