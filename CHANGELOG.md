@@ -6635,3 +6635,7 @@
   - `src/js/impl/cssom_props_impl.cp`（新增 `CSS.registerProperty`、`CSS.<unit>`、`CSS.elementSources`、`__capsurf_parsePropertySyntax`）
   - `src/js/dom_binding.cp`（挂载上述 13 个 CP 模块注册函数）
   - `src/js/shim/window.js`（755 KB -> 49.6 KB）、`src/js/shim/node-base.js`（100% 清空）、`src/js/runtime.js`（`323,049` B）、`src/js/runtime_source.cp`
+
+### Phase 1364 (2026-12-07)
+- **新增**：`src/js/impl/cssom_shorthand_tok_impl.cp`（`__capsurf_parseContainIntrinsicSize`、`__capsurf_splitCssTokens`、`__capsurf_shorthandLonghands` 81 组映射、`__capsurf_allExpandLonghands`、`__capsurf_serializeShorthandMap`、`__capsurf_normalizeCssUrlCalls`）
+- **修改**：`src/js/dom_binding.cp`（调用 `registerCssomShorthandTok`）、`src/js/shim/cssom.js`（裁剪为 12 行薄入口，94.1 KB -> 581 B）、`src/js/runtime.js`（`226,089` B）、`src/js/runtime_source.cp`

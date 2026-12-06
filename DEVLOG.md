@@ -4327,3 +4327,7 @@
 ## Phase 1363: `window.js` 全量主力与 `node-base.js` 下沉 CP（`runtime.js` 323 KB）
 - **核心架构**：将 `window.js` 中 CSSOM `getComputedStyle`（拆分为 7 个模块并通过 `__capsurf_win_applyUsedValuesToComputedMap` 串接 `Part1 -> Mid -> Part2` 共享 `stateObj`）、Typed OM、`Document` 成员与生命周期、键盘/焦点/鼠标事件派发、Worker/WebRTC/Permissions/IdleDetector 及尾部全局对象全部下沉至 `src/js/impl/window_*.cp`；同时将 `node-base.js` 剩余 995 行下沉至 `src/js/impl/node_dom_core_impl.cp`。
 - **验证**：`cpc fix` + `cpc brief -n 8` 4 门禁全过，`node -c src/js/runtime.js` 通过，`cap run test/unit/js/test_js_dom.cp` 9/9 全绿；`runtime.js` 体积由 `1,136,298` B 降至 `323,049` B（累计 `-92.46%`）。
+
+## Phase 1364: `cssom.js` 100% 下沉 CP（`runtime.js` 226 KB）
+- **核心架构**：完成 `cssom.js` 剩余 shorthand 展开映射表、CSS token 分词、`contain-intrinsic-size` 解析及 `url()` 修饰符规范化的纯 CP 实现（`cssom_shorthand_tok_impl.cp`），将 `cssom.js` 彻底瘦身为 12 行薄引导。
+- **验证**：`cpc brief -n 8` 4 门禁 PASS，`node -c src/js/runtime.js` 通过，`cap run test/unit/js/test_js_dom.cp` 9/9 全绿；`runtime.js` 体积降至 `226,089` B（累计 `-94.72%`）。
