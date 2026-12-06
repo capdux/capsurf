@@ -50,6 +50,7 @@ import { registerCssStyleDeclClass } from "./impl/cssom_style_decl_impl.cp";
 import { registerDomParserAndSerializer } from "./impl/dom_parser_impl.cp";
 import { registerElementCoreHelpers } from "./impl/element_core_impl.cp";
 import { registerNodeCoreClasses } from "./impl/node_core_impl.cp";
+import { registerCssomRuleClasses } from "./impl/cssom_rules_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5657,6 +5658,7 @@ pub fn mountDom(
     registerCssomPropsHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssValuesValidHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssStyleDeclClass(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerCssomRuleClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerDomParserAndSerializer(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerElementCoreHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerNodeCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

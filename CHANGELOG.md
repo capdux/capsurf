@@ -6490,3 +6490,6 @@
 - **Phase 1340A (`Node` Core & `MutationObserver` Native CP Sink)**:
   - `src/js/impl/node_core_impl.cp` (新增/接入): 原生实现 `MutationObserver`、`MutationRecord`、`CharacterData`、`Text` 与 `Node.prototype` 核心方法（`appendChild`/`insertBefore`/`removeChild`/`replaceChild`/`cloneNode`/`contains`/`compareDocumentPosition`/`normalize`/`getRootNode`/`textContent`）。
   - `src/js/dom_binding.cp`, `src/js/shim/mutations/observer.js`, `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简 `observer.js` 至 2 行、删除 `node-base.js` 179 行；`runtime.js` 降至 `2,504,646` B（-12,110 B）。
+- **Phase 1340B (`MediaList`/`CSSRule*`/`CSSStyleSheet`/`StyleSheetList` Native CP Sink)**:
+  - `src/js/impl/cssom_rules_impl.cp` (新增/接入): 原生实现 `MediaList`、`CSSRuleList`、`CSSRule`（含 `Style`/`Import`/`Media`/`Supports`/`Keyframes`/`Keyframe`/`FontFace`/`Namespace`/`Property`/`Layer*` 等全部子类）、`StyleSheet`、`CSSStyleSheet`、`StyleSheetList`。
+  - `src/js/dom_binding.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `cssom.js` 3,030 行；`runtime.js` 降至 `2,381,658` B（-122,988 B）。
