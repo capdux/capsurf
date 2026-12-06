@@ -26650,6 +26650,32 @@ const CSS_TYPED_OM_GLOBALS = {
       if (typeof kStr === "string") {
         try { rawBytes = b64UrlDecode(kStr); } catch (e) {}
       }
+      if (upperName === "ED25519" || upperName === "X25519" || upperName === "ED448" || upperName === "X448") {
+        const expLen = upperName === "ED448" ? 57 : (upperName === "X448" ? 56 : 32);
+        if (typeof keyData.x !== "string" || b64UrlDecode(keyData.x).byteLength !== expLen) {
+          throw new DOMException("Missing or invalid OKP JWK x.", "DataError");
+        }
+        if (typeof keyData.d === "string" && b64UrlDecode(keyData.d).byteLength !== expLen) {
+          throw new DOMException("Invalid OKP JWK d length.", "DataError");
+        }
+      }
+    }
+    if ((format === "raw" || format === "raw-public" || format === "raw-private" || format === "raw-seed") && rawBytes) {
+      const rlen = rawBytes.byteLength;
+      if (upperName === "ECDSA" || upperName === "ECDH") {
+        if (format === "raw") {
+          const validRaw = norm.namedCurve === "P-521" ? [133, 67] : (norm.namedCurve === "P-384" ? [97, 49] : [65, 33]);
+          if (validRaw.indexOf(rlen) === -1) {
+            throw new DOMException("Invalid EC raw key length.", "DataError");
+          }
+        }
+      } else if (upperName === "ED25519" || upperName === "X25519") {
+        if (rlen !== 32) throw new DOMException("Invalid OKP raw key length.", "DataError");
+      } else if (upperName === "ED448") {
+        if (rlen !== 57) throw new DOMException("Invalid Ed448 raw key length.", "DataError");
+      } else if (upperName === "X448") {
+        if (rlen !== 56) throw new DOMException("Invalid X448 raw key length.", "DataError");
+      }
     }
     if ((format === "spki" || format === "pkcs8") && rawBytes) {
       const u = new Uint8Array(rawBytes);
@@ -26657,21 +26683,32 @@ const CSS_TYPED_OM_GLOBALS = {
         throw new DOMException("Invalid key data.", "DataError");
       }
       if (upperName === "ECDSA" || upperName === "ECDH") {
-        const minLen = norm.namedCurve === "P-521" ? 120 : (norm.namedCurve === "P-384" ? 80 : 50);
-        if (format === "spki" && u.length < minLen) {
-          throw new DOMException("Invalid EC SPKI key length.", "DataError");
+        if (format === "spki") {
+          const validLens = norm.namedCurve === "P-521" ? [158, 92] : (norm.namedCurve === "P-384" ? [120, 72] : [91, 59]);
+          if (validLens.indexOf(u.length) === -1) {
+            throw new DOMException("Invalid EC SPKI key length.", "DataError");
+          }
         }
       } else if (upperName === "ED25519" || upperName === "X25519") {
         if (format === "spki" && u.length !== 44) {
           throw new DOMException("Invalid OKP SPKI key length.", "DataError");
         }
+        if (format === "pkcs8" && u.length !== 48) {
+          throw new DOMException("Invalid OKP PKCS8 key length.", "DataError");
+        }
       } else if (upperName === "ED448") {
         if (format === "spki" && u.length !== 69) {
           throw new DOMException("Invalid Ed448 SPKI key length.", "DataError");
         }
+        if (format === "pkcs8" && u.length !== 73) {
+          throw new DOMException("Invalid Ed448 PKCS8 key length.", "DataError");
+        }
       } else if (upperName === "X448") {
         if (format === "spki" && u.length !== 68) {
           throw new DOMException("Invalid X448 SPKI key length.", "DataError");
+        }
+        if (format === "pkcs8" && u.length !== 72) {
+          throw new DOMException("Invalid X448 PKCS8 key length.", "DataError");
         }
       }
     }
@@ -26736,7 +26773,7 @@ const CSS_TYPED_OM_GLOBALS = {
   }, "exportKey");
   SubtleCrypto.prototype.wrapKey = markNative(async function () { return new ArrayBuffer(0); }, "wrapKey");
   SubtleCrypto.prototype.unwrapKey = markNative(async function (format, wrappedKey, unwrappingKey, unwrapAlgorithm, unwrappedKeyAlgorithm, extractable, keyUsages) {
-    return new CryptoKey("secret", extractable, unwrappedKeyAlgorithm, keyUsages);
+    return SubtleCrypto.prototype.importKey.call(this, format, wrappedKey, unwrappedKeyAlgorithm, extractable, keyUsages);
   }, "unwrapKey");
 
   markNative(SubtleCrypto, "SubtleCrypto");

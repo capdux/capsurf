@@ -6318,3 +6318,7 @@
 ## [Phase 1312] WebCryptoAPI/import_export 12/20 (7,048/7,667, 91.9%)
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `HKDF`/`PBKDF2`、`spki` DER 长度校验、`X25519`/`X448` JWK 成员对齐。
 - `test/stats.md`: 更新 `/WebCryptoAPI/import_export/` (**12/20, 7,048/7,667**)。
+
+## [Phase 1313] WebCryptoAPI/import_export 7,283/7,667 (95.0%)
+- `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `pkcs8`/`raw` 字节长度校验、`OKP` JWK `x`/`d` 长度校验及 `unwrapKey` 接入 `importKey`。
+- `test/stats.md`: 更新 `/WebCryptoAPI/import_export/` (**7,283/7,667, 95.0%**)。
