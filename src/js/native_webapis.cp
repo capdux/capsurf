@@ -5,6 +5,13 @@
 
 import { URLPattern } from "cap:url/pattern";
 import { parseDataUrl, isSameSite, registrableDomain } from "cap:url";
+import {
+    fillRandom,
+    randomUUIDInto,
+    hmacSha256Raw,
+    hmacSha512Raw,
+    pbkdf2Raw,
+} from "cap:crypto";
 import { CloneGraph, structuredClone } from "cap:web/clone";
 import {
     OpfsStorage,
@@ -40,9 +47,15 @@ import {
     defineMethod,
     JS_GetGlobalObject,
     JS_FreeValue,
+    JS_GetException,
     JS_ToCStringLen2,
     JS_FreeCString,
+    JS_ToInt32,
+    JS_NewArrayBufferCopy,
+    JS_GetArrayBuffer,
+    JS_GetTypedArrayBuffer,
 } from "./qjs_engine.cp";
+import { webidlExtractBytes } from "./webidl_runtime.cp";
 
 @c fn nwaUrlPatternTest(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
@@ -544,6 +557,122 @@ fn nwaIsSafeDbName(name: []const u8): bool {
     return jsNull();
 }
 
+@c fn nwaCryptoFillRandom(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsFalse();
+    const target = unsafe { argv[0] };
+    let offset: usize = 0;
+    let byte_len: usize = 0;
+    let bpe: usize = 0;
+    const view_ab = JS_GetTypedArrayBuffer(ctx, target, &offset, &byte_len, &bpe);
+    if (jsIsException(view_ab)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return jsFalse();
+    }
+    defer JS_FreeValue(ctx, view_ab);
+    if (byte_len == 0) return jsTrue();
+    let full_len: usize = 0;
+    if (full_ptr := JS_GetArrayBuffer(ctx, &full_len, view_ab)) {
+        if (offset + byte_len <= full_len) {
+            const dst = unsafe { full_ptr[offset .. offset + byte_len] };
+            fillRandom(dst);
+            return jsTrue();
+        }
+    }
+    return jsFalse();
+}
+
+@c fn nwaCryptoRandomUuid(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    let buf: [36]u8 = [0; 36];
+    randomUUIDInto(&buf);
+    return jsNewString(ctx, buf[0..36]);
+}
+
+@c fn nwaSubtleDigestBuf(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsNull();
+    let algo_len: usize = 0;
+    const algo_ptr = JS_ToCStringLen2(ctx, &algo_len, unsafe { argv[0] }, 0);
+    if (algo_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, algo_ptr);
+    const algo = unsafe { algo_ptr.?[0..algo_len] };
+
+    const alloc = std.heap.c_allocator;
+    const raw = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (alloc.alloc(u8, 0) catch return jsNull());
+    defer alloc.free(raw);
+
+    if (std.ascii.eqlIgnoreCase(algo, "SHA-256")) {
+        let h: [32]u8 = [0; 32];
+        std.crypto.hash.sha2.Sha256.hash(raw, &h, .{});
+        return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&h), 32) };
+    } else if (std.ascii.eqlIgnoreCase(algo, "SHA-384")) {
+        let h: [48]u8 = [0; 48];
+        std.crypto.hash.sha2.Sha384.hash(raw, &h, .{});
+        return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&h), 48) };
+    } else if (std.ascii.eqlIgnoreCase(algo, "SHA-512")) {
+        let h: [64]u8 = [0; 64];
+        std.crypto.hash.sha2.Sha512.hash(raw, &h, .{});
+        return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&h), 64) };
+    } else if (std.ascii.eqlIgnoreCase(algo, "SHA-1")) {
+        let h: [20]u8 = [0; 20];
+        std.crypto.hash.Sha1.hash(raw, &h, .{});
+        return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&h), 20) };
+    }
+    return jsNull();
+}
+
+@c fn nwaSubtleHmacSign(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsNull();
+    let algo_len: usize = 0;
+    const algo_ptr = JS_ToCStringLen2(ctx, &algo_len, unsafe { argv[0] }, 0);
+    if (algo_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, algo_ptr);
+    const algo = unsafe { algo_ptr.?[0..algo_len] };
+
+    const alloc = std.heap.c_allocator;
+    const key_bytes = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (alloc.alloc(u8, 0) catch return jsNull());
+    defer alloc.free(key_bytes);
+    const data_bytes = webidlExtractBytes(ctx, unsafe { argv[2] }, alloc) orelse (alloc.alloc(u8, 0) catch return jsNull());
+    defer alloc.free(data_bytes);
+
+    if (std.ascii.eqlIgnoreCase(algo, "SHA-256")) {
+        let h: [32]u8 = [0; 32];
+        hmacSha256Raw(&h, key_bytes, data_bytes);
+        return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&h), 32) };
+    } else if (std.ascii.eqlIgnoreCase(algo, "SHA-512")) {
+        let h: [64]u8 = [0; 64];
+        hmacSha512Raw(&h, key_bytes, data_bytes);
+        return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&h), 64) };
+    }
+    return jsNull();
+}
+
+@c fn nwaSubtlePbkdf2(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 4) return jsNull();
+    const alloc = std.heap.c_allocator;
+    const pass_bytes = webidlExtractBytes(ctx, unsafe { argv[0] }, alloc) orelse (alloc.alloc(u8, 0) catch return jsNull());
+    defer alloc.free(pass_bytes);
+    const salt_bytes = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (alloc.alloc(u8, 0) catch return jsNull());
+    defer alloc.free(salt_bytes);
+
+    let iters: i32 = 1;
+    let byte_len: i32 = 32;
+    * = JS_ToInt32(ctx, &iters, unsafe { argv[2] });
+    * = JS_ToInt32(ctx, &byte_len, unsafe { argv[3] });
+    if (iters <= 0 || byte_len <= 0) {
+        return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(pass_bytes.ptr), 0) };
+    }
+    const derived = pbkdf2Raw(pass_bytes, salt_bytes, @intCast(iters), @intCast(byte_len));
+    defer std.heap.page_allocator.free(derived);
+    return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(derived.ptr), derived.len) };
+}
+
 const URLPATTERN_WRAPPER_JS: []const u8 =
     "(function(){if(typeof globalThis.URLPattern==='undefined'){globalThis.URLPattern=class URLPattern{constructor(pattern,baseURL){this._pattern=typeof pattern==='string'?pattern:String(pattern);this._baseURL=baseURL;}test(input,baseURL){return __capsurf_urlpattern_test(this._pattern,String(input),this._baseURL,baseURL);}};}})();";
 
@@ -566,6 +695,11 @@ pub fn mountNativeWebApis(ctx: *JsContext)! {
     defineMethod(raw, global, "__capsurf_idb_get", nwaIdbGet, 2);
     defineMethod(raw, global, "__capsurf_stream_roundtrip", nwaStreamRoundtrip, 1);
     defineMethod(raw, global, "__capsurf_sha_digest_b64", nwaShaDigestB64, 2);
+    defineMethod(raw, global, "__capsurf_crypto_fill_random", nwaCryptoFillRandom, 1);
+    defineMethod(raw, global, "__capsurf_crypto_random_uuid", nwaCryptoRandomUuid, 0);
+    defineMethod(raw, global, "__capsurf_subtle_digest_buf", nwaSubtleDigestBuf, 2);
+    defineMethod(raw, global, "__capsurf_subtle_hmac_sign", nwaSubtleHmacSign, 3);
+    defineMethod(raw, global, "__capsurf_subtle_pbkdf2", nwaSubtlePbkdf2, 4);
 
     const res = ctx.evalWithFilename(URLPATTERN_WRAPPER_JS, "<native_webapis>");
     defer ctx.freeValue(res);

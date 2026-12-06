@@ -5205,29 +5205,55 @@ pub fn mountDom(
     defineMethod(raw_ctx, global_obj, "__capsurf_is_valid_css_isolation", js_capsurf_is_valid_css_isolation, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_is_valid_css_mix_blend_mode", js_capsurf_is_valid_css_mix_blend_mode, 1);
 
-    // Assemble and evaluate modular runtime shim
-    let total_len: usize = 0;
-    let chunk_idx: usize = 0;
-    while (chunk_idx < RUNTIME_CHUNKS.len) : (chunk_idx += 1) {
-        total_len += RUNTIME_CHUNKS[chunk_idx].len;
-    }
-
-    const runtime_buf = std.heap.page_allocator.alloc(u8, total_len) catch return error.RuntimeSourceAllocFailed;
-    defer std.heap.page_allocator.free(runtime_buf);
-
-    let offset: usize = 0;
-    let copy_idx: usize = 0;
-    while (copy_idx < RUNTIME_CHUNKS.len) : (copy_idx += 1) {
-        const chunk = RUNTIME_CHUNKS[copy_idx];
-        @memcpy(runtime_buf[offset .. offset + chunk.len], chunk);
-        offset += chunk.len;
-    }
-
     const saved_limit = ctx.runtime.state.reduction_limit;
     ctx.runtime.state.reduction_limit = 0;
     ctx.runtime.resetReductions();
 
-    const shim_val = ctx.eval(runtime_buf);
+    let shim_val = jsUndefined();
+    let used_ext = false;
+    if (ext_cstr := std.c.getenv("CAPSURF_RUNTIME_JS")) {
+        const ext_path = std.mem.span(ext_cstr);
+        if (ext_path.len > 0) {
+            const fd = std.c.open(ext_cstr, .{});
+            if (fd >= 0) {
+                defer * = std.c.close(fd);
+                let out = std.ArrayListUnmanaged(u8).empty;
+                defer out.deinit(std.heap.page_allocator);
+                let chunk: [8192]u8 = [0; 8192];
+                while (true) {
+                    const n = std.c.read(fd, &chunk, chunk.len);
+                    if (n <= 0) break;
+                    const un: usize = @intCast(n);
+                    out.appendSlice(std.heap.page_allocator, chunk[0..un]) catch break;
+                }
+                if (out.items.len > 0) {
+                    shim_val = ctx.eval(out.items);
+                    used_ext = true;
+                }
+            }
+        }
+    }
+    if (!used_ext) {
+        // Assemble and evaluate modular runtime shim
+        let total_len: usize = 0;
+        let chunk_idx: usize = 0;
+        while (chunk_idx < RUNTIME_CHUNKS.len) : (chunk_idx += 1) {
+            total_len += RUNTIME_CHUNKS[chunk_idx].len;
+        }
+
+        const runtime_buf = std.heap.page_allocator.alloc(u8, total_len) catch return error.RuntimeSourceAllocFailed;
+        defer std.heap.page_allocator.free(runtime_buf);
+
+        let offset: usize = 0;
+        let copy_idx: usize = 0;
+        while (copy_idx < RUNTIME_CHUNKS.len) : (copy_idx += 1) {
+            const chunk = RUNTIME_CHUNKS[copy_idx];
+            @memcpy(runtime_buf[offset .. offset + chunk.len], chunk);
+            offset += chunk.len;
+        }
+
+        shim_val = ctx.eval(runtime_buf);
+    }
 
     ctx.runtime.state.reduction_limit = saved_limit;
     ctx.runtime.resetReductions();

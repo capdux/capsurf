@@ -6294,3 +6294,9 @@
 ## [Phase 1307] WebMessaging MessageEvent 4/5 (13/14) + WebCryptoAPI digest 112/535 + SVG CSS 几何属性
 - `src/js/shim/window.js`, `src/css/cascade.cp`, `src/render/painter.cp`, `src/js/runtime{,_source.cp}`: `MessagePort._scheduleFlush` 单条消费解除 `infinite_loop` 阻塞、统一走 `global.__capsurf_dispatchTrustedEvent`；`digest` detached buffer 防护；`generateKey` usages/hash 规范化；`cascade.cp` 新增 `PROP_SVG_CX..RY` (`137..141`) 支持 `<circle>`/`<ellipse>` CSS 几何属性。
 - `test/stats.md`: 更新 `/WebCryptoAPI/digest/` (**112/535**)。
+
+## [Phase 1308] WebIDL->QuickJS-CP 生成器基建 + cap:crypto 零拷贝下沉 + digest.https.any 116/116
+- `scripts/webidl2cp.py`, `src/js/webidl_runtime.cp`, `src/js/idl/core_events.webidl`, `src/js/gen/core_events_idl.cp`, `src/js/qjs_engine.cp`: 落地 Moli 同款品牌注册表与 WebIDL -> QuickJS-CP 代码生成流水线（`cpc brief` 4 门禁 PASS）。
+- `src/js/native_webapis.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `getRandomValues`/`randomUUID`/`digest`/`hmac`/`pbkdf2` 对接 `cap:crypto` 零拷贝原语；`digest.https.any.html` **116/116** 全绿。
+- `src/js/dom_binding.cp`: 新增 `CAPSURF_RUNTIME_JS` 测试期热加载通道。
+- `test/stats.md`: 更新 `WebCryptoAPI/digest.https.any` (**1/1, 116/116**)。

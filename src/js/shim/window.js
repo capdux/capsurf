@@ -26421,7 +26421,7 @@ const CSS_TYPED_OM_GLOBALS = {
   markNative(SubtleCrypto.prototype.deriveBits, "deriveBits");
 
   SubtleCrypto.prototype.digest = async function digest(algorithm, data) {
-    const rawName = typeof algorithm === "object" && algorithm !== null ? algorithm.name : String(algorithm || "");
+    const rawName = getAlgName(algorithm);
     const upperName = String(rawName).toUpperCase();
     if (!CRYPTO_DIGESTS.has(upperName)) {
       throw new DOMException("Unrecognized or unsupported digest algorithm '" + rawName + "'.", "NotSupportedError");
@@ -26435,6 +26435,10 @@ const CSS_TYPED_OM_GLOBALS = {
       u8 = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     } else {
       u8 = new Uint8Array(0);
+    }
+    if (typeof globalThis.__capsurf_subtle_digest_buf === "function") {
+      const ab = globalThis.__capsurf_subtle_digest_buf(upperName, u8);
+      if (ab instanceof ArrayBuffer) return ab;
     }
     if (typeof globalThis.__capsurf_sha_digest_b64 === "function") {
       const parts = [];
@@ -26493,6 +26497,11 @@ const CSS_TYPED_OM_GLOBALS = {
     if (typedArray.byteLength > 65536) {
       throw new DOMException("The requested length exceeds 65,536 bytes", "QuotaExceededError");
     }
+    if (typeof globalThis.__capsurf_crypto_fill_random === "function") {
+      if (globalThis.__capsurf_crypto_fill_random(typedArray)) {
+        return typedArray;
+      }
+    }
     const u8 = new Uint8Array(typedArray.buffer, typedArray.byteOffset, typedArray.byteLength);
     for (let i = 0; i < u8.length; i++) {
       u8[i] = Math.floor(Math.random() * 256);
@@ -26501,6 +26510,10 @@ const CSS_TYPED_OM_GLOBALS = {
   }
 
   function randomUUID() {
+    if (typeof globalThis.__capsurf_crypto_random_uuid === "function") {
+      const s = globalThis.__capsurf_crypto_random_uuid();
+      if (typeof s === "string" && s.length === 36) return s;
+    }
     const bytes = new Uint8Array(16);
     for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
     bytes[6] = (bytes[6] & 0x0f) | 0x40;

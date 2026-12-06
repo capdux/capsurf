@@ -104,6 +104,16 @@ pub @c {
     fn JS_ToFloat64(ctx: *JSContext, pres: *f64, val: JSValue): i32;
     fn JS_GetUint8Array(ctx: *const JSContext, psize: *usize, obj: JSValue): [*]u8!?;
     fn JS_NewUint8ArrayCopy(ctx: *JSContext, buf: [*]const u8, len: usize): JSValue;
+    fn JS_NewArrayBufferCopy(ctx: *JSContext, buf: [*]const u8, len: usize): JSValue;
+    fn JS_GetArrayBuffer(ctx: *const JSContext, psize: *usize, obj: JSValue): [*]u8!?;
+    fn JS_GetTypedArrayBuffer(ctx: *JSContext, obj: JSValue, pbyte_offset: *usize, pbyte_length: *usize, pbytes_per_element: *usize): JSValue;
+    fn JS_GetTypedArrayType(obj: JSValue): i32;
+    fn JS_SetPrototype(ctx: *JSContext, obj: JSValue, proto_val: JSValue): i32;
+    fn JS_SetConstructor(ctx: *JSContext, func_obj: JSValue, proto: JSValue): i32;
+    fn JS_SetConstructorBit(ctx: *JSContext, func_obj: JSValue, val: bool): bool;
+    fn JS_Throw(ctx: *JSContext, obj: JSValue): JSValue;
+    fn JS_CallConstructor(ctx: *JSContext, func_obj: JSValue, argc: i32, argv: [*]const JSValue!): JSValue;
+    fn JS_IsObject(val: JSValue): bool;
 }
 
 pub const JS_PROP_CONFIGURABLE: i32 = 1;

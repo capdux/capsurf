@@ -187,7 +187,7 @@
 | `/css/CSS2/normal-flow/` | **16/16 (26/26)** | Phase 1290 (`display: flow-root` BFC 建立，全绿) |
 | `/css/css-contain/` | **69/69 (78/78)** | Phase 1292 (全绿) |
 | `/css/css-counter-styles/` | **11/11 (154/154)** | Phase 1293 (`WebIDLParser.js` -> `webidl2.js` 映射，全绿) |
-| `/WebCryptoAPI/getRandomValues` + `randomUUID` | **2/2 (42/42)** | Phase 1306 (`TypeMismatchError` 浮点/DataView 拦截 + `assert_throws_quotaexceedederror`) |
+| `/WebCryptoAPI/getRandomValues` + `randomUUID` + `digest.https.any` | **3/3 (158/158)** | Phase 1306-1308 (`cap:crypto` 零拷贝原生接入 + `TypeMismatchError`/`detached`/`getAlgName` 全绿) |
 
 ### 0.2 持续推进中的 WPT 目录（零 CDP 16 线程最新实测）
 
@@ -351,7 +351,7 @@
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **0/19 (274/12,496, 0.0%)** | Phase 1236 摸底；`pbkdf2` usage/参数校验、`hkdf`/`ecdh` P-521 与 `cfrg`/`argon2` 不匹配 |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **0/9 (295/813, 0.0%)** | Phase 1236 摸底；detached `ArrayBuffer` `verify()`/`sign()` 未拒与 `eddsa_small_order_points` 误返回 `true` |
 | `/WebCryptoAPI/encrypt_decrypt/` (7 全量) | **0/7 (15/1,753, 0.9%)** | Phase 1237 摸底；`SubtleCrypto` `aes_cbc`/`aes_ctr`/`aes_gcm`/`aes_ocb`/`chacha20_poly1305`/`rsa_oaep` 校验失败 |
-| `/WebCryptoAPI/digest/` (5 全量) | **0/5 (112/535)** | Phase 1307 修复 `digest.https.any.html` detached buffer 校验（仅余非标准算法 `cSHAKE`/`SHA3`/`KT`/`TurboSHAKE`） |
+| `/WebCryptoAPI/digest/` (5 全量) | **1/5 (116/535)** | Phase 1308 `cap:crypto` 零拷贝接入，`digest.https.any.html` **116/116** 全绿（余 4 项非标准算法 `cSHAKE`/`SHA3`/`KT`/`TurboSHAKE`） |
 | `/WebCryptoAPI/wrapKey_unwrapKey/` (1 全量) | **0/1 (309/505, 61.2%)** | Phase 1239 摸底；`RSA-OAEP` wrap/unwrap 公钥触发 `AssertionError is not defined` |
 | `/encoding/legacy-mb-schinese/` (4 全量) | **0/4 (10/660, 0.0%)** | Phase 1240 摸底；`gb18030`/`gbk` 编解码码表缺失 |
 | `/encoding/` (非 `streams`/`legacy-mb-*` 49 项) | **12/49 (3,884/11,982, 24.5%)** | Phase 1240 摸底；单字节/`iso-2022-jp`/`euc-kr` 标签缺失(14)、字符集嗅探/BOM(6)、非 ASCII 空白校验(4) 等 |

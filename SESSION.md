@@ -9853,3 +9853,10 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/css/cascade.cp` + `src/render/painter.cp`：新增 `PROP_SVG_CX`..`PROP_SVG_RY` (`137..141`)，`ComputedStyle` 保存 `svg_cx`/`cy`/`r`/`rx`/`ry`，`<circle>`/`<ellipse>` 优先读取样式几何属性并恢复 `<ellipse>` `stroke` 渲染。
   - 验证：`cpc fix`/`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**，`webmessaging/MessageEvent` **4/5 (13/14)**，`WebCryptoAPI/digest` **112/535**，`svg/` **35/65**。
 - **[2026-12-06 架构决策]** 用户拍板 **A 方案**：全面吸收 Moli 资产与架构，建立「WebIDL → QuickJS-CP 代码生成器 + `cap:*` 原生库下沉 + JS shim 最小化」全局重构路线。
+
+- **[2026-12-06 Phase 1308]** **WebIDL → QuickJS-CP 代码生成器基建 + `cap:crypto` 零拷贝原生下沉 + `CAPSURF_RUNTIME_JS` 热加载**：
+  - `src/js/qjs_engine.cp` + `src/js/webidl_runtime.cp`：补齐 `JS_SetPrototype`/`JS_SetConstructor`/`JS_Throw`/`JS_CallConstructor`/`JS_NewArrayBufferCopy`/`JS_GetArrayBuffer`/`JS_GetTypedArrayBuffer`，建立 Moli 同款 `ClassDescriptor` 品牌注册表与参数校验辅助。
+  - `scripts/webidl2cp.py` + `src/js/idl/core_events.webidl` → `src/js/gen/core_events_idl.cp`：试点生成 `DOMException`/`Event`/`CustomEvent`/`EventTarget` 绑定（`cpc brief` 4 门禁 PASS）。
+  - `src/js/native_webapis.cp` + `src/js/shim/window.js`：接入 `cap:crypto`（`fillRandom`, `randomUUIDInto`, `hmacSha256Raw`, `hmacSha512Raw`, `pbkdf2Raw`）与零 base64 往返 `ArrayBuffer` 摘要；`digest` 改用 `getAlgName`。
+  - `src/js/dom_binding.cp`：新增 `CAPSURF_RUNTIME_JS` 测试期热加载（改 JS shim 后 0.5s 打包免编译直接验证）。
+  - 验证：`test_js_dom.cp` **9/9 PASS**，`WebCryptoAPI/getRandomValues` **39/39**、`randomUUID` **3/3**、`digest/digest.https.any.html` **116/116**（1.28s 跑完）。
