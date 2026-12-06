@@ -60,6 +60,7 @@ import { registerEditingModelContext } from "./impl/editing_modelcontext_impl.cp
 import { registerCssomNormHelpers } from "./impl/cssom_norm_impl.cp";
 import { registerLocksAndWsClasses } from "./impl/locks_ws_impl.cp";
 import { registerGeoAudioClasses } from "./impl/geo_audio_impl.cp";
+import { registerSvgClasses } from "./impl/svg_classes_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5680,6 +5681,7 @@ pub fn mountDom(
     registerHtmlClassesBatch1(raw_ctx, global_obj);
     registerHtmlClassesBatch2(raw_ctx, global_obj);
     registerHtmlClassesBatch3(raw_ctx, global_obj);
+    registerSvgClasses(raw_ctx, global_obj);
     registerEventsCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerStandaloneEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerUiEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

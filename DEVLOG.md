@@ -4261,3 +4261,5 @@
   - `cssom_norm_impl.cp` 上线并删减 `cssom.js` 4,020 行，`runtime.js` 降至 `1,891,249` B（累计瘦身 2,392,767 B，减幅达 55.85%）。
 - **Phase 1346B — Web Locks / WebSocket / Geolocation / AudioContext 下沉 CP 底座**:
   - `locks_ws_impl.cp` 与 `geo_audio_impl.cp` 上线并一次通过 9/9，`runtime.js` 降至 `1,876,134` B（累计瘦身 2,407,882 B）。
+- **Phase 1347A — SVG 类体系与 `MathMLElement` 下沉 CP 底座**:
+  - `svg_classes_impl.cp` 一次编译通过 9/9，`runtime.js` 降至 `1,860,771` B（累计瘦身 2,423,245 B）。

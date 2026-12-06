@@ -6528,3 +6528,6 @@
 - **Phase 1346B (`Lock`/`LockManager`/`WebSocket`/`Geolocation`/`AudioContext` Native CP Sink)**:
   - `src/js/impl/locks_ws_impl.cp` & `src/js/impl/geo_audio_impl.cp` (新增/接入): 原生实现 Web Locks API、`WebSocket`（含 PNA 与状态机）、`Geolocation` 与 `AudioContext`。
   - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 354 行；`runtime.js` 降至 `1,876,134` B（-15,115 B）。
+- **Phase 1347A (`SVG*Element` & `MathMLElement` Native CP Sink)**:
+  - `src/js/impl/svg_classes_impl.cp` (新增/接入): 原生实现 `SVGAnimatedString`、`SVGElement`、`SVGAnimatedEnumeration`、`SVGUnitTypes`、37 个 `SVG*Element` 子类、`MathMLElement` 与 `Element.prototype.viewBox`/`getTotalLength`。
+  - `src/js/dom_binding.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `html-classes.js` 391 行；`runtime.js` 降至 `1,860,771` B（-15,363 B）。
