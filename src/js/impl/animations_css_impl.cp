@@ -4470,6 +4470,69 @@ fn callAnimMethodZero(ctx: *JSContext, anim: JSValue, method: [*c]const u8) {
     }
 }
 
+fn checkTransitionStatus(ctx: *JSContext, tr: *const TransitionRecord, now: f64): i32 {
+    if (tr.anim.tag == JS_TAG_OBJECT) {
+        const ct = unsafe { JS_GetPropertyStr(ctx, tr.anim, "currentTime") };
+        if (jsIsException(ct)) {
+            clearPendingException(ctx);
+        } else {
+            JS_FreeValue(ctx, ct);
+        }
+        const ps = unsafe { JS_GetPropertyStr(ctx, tr.anim, "playState") };
+        if (jsIsException(ps)) {
+            clearPendingException(ctx);
+            return 0;
+        }
+        defer JS_FreeValue(ctx, ps);
+        const alloc = std.heap.c_allocator;
+        if (ps_s := jsValToDupeStr(ctx, ps, alloc)) {
+            defer freeSlice(alloc, ps_s);
+            if (std.mem.eql(u8, ps_s, "finished")) return 1;
+            if (std.mem.eql(u8, ps_s, "idle")) return 2;
+        }
+        return 0;
+    }
+    if ((now - tr.start_time) - tr.delay_ms >= tr.duration_ms) return 1;
+    return 0;
+}
+
+fn processFinishedTransitions(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, st: *SubAnimState, now: f64) {
+    if (st.transitions.items.len == 0) return;
+    let done = std.ArrayListUnmanaged(TransitionRecord).empty;
+    let done_status = std.ArrayListUnmanaged(i32).empty;
+    defer done.deinit(alloc);
+    defer done_status.deinit(alloc);
+
+    let ti: usize = 0;
+    while (ti < st.transitions.items.len) {
+        const status = checkTransitionStatus(ctx, &st.transitions.items[ti], now);
+        if (status != 0) {
+            let rem = st.transitions.swapRemove(ti);
+            * = done.append(alloc, rem) catch {
+                freeTransitionRecord(JS_GetRuntime(ctx), alloc, &rem);
+                continue;
+            };
+            * = done_status.append(alloc, status) catch {};
+        } else {
+            ti += 1;
+        }
+    }
+
+    let di: usize = 0;
+    while (di < done.items.len) : (di += 1) {
+        let rec = &done.items[di];
+        const status = if (di < done_status.items.len) done_status.items[di] else 1;
+        if (rec.anim.tag == JS_TAG_OBJECT) {
+            unregisterAnimInEngine(ctx, rec.anim);
+        }
+        if (status == 1) {
+            const end_elapsed = @max(0.0, rec.duration_ms) / 1000.0;
+            fireTransitionEvent(ctx, el, "transitionend", rec.prop, end_elapsed);
+        }
+        freeTransitionRecord(JS_GetRuntime(ctx), alloc, rec);
+    }
+}
+
 @c fn qjs_sync_css_transitions_and_animations(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const el = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
@@ -4506,6 +4569,9 @@ fn callAnimMethodZero(ctx: *JSContext, anim: JSValue, method: [*c]const u8) {
             break;
         }
     }
+
+    // Finish completed transitions before checking removals/retargeting
+    processFinishedTransitions(ctx, alloc, el, st, now);
 
     // Cancel removed transitions
     if (st.transitions.items.len > 0) {
@@ -5128,7 +5194,7 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     if (eng.active_elements.items.len == 0) return newJsStr(ctx, "");
 
     const alloc = std.heap.c_allocator;
-    const now = getPerfNowMs(ctx);
+    const now = getCssAnimNow(ctx, eng);
     let kf_map = std.ArrayListUnmanaged(KfEntry).empty;
     let kf_loaded = false;
     defer freeKfMap(alloc, &kf_map);
@@ -5155,7 +5221,12 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
             JS_FreeValue(ctx, rem);
             continue;
         }
-        const st = &el_st.?.base;
+        const st_opt = getOrCreateSubState(el_st.?, "");
+        if (st_opt == null) {
+            ei += 1;
+            continue;
+        }
+        let st = st_opt.?;
 
         let decls = std.ArrayListUnmanaged(u8).empty;
         defer decls.deinit(alloc);
@@ -5171,6 +5242,7 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
                 * = decls.appendSlice(alloc, tr.to_val) catch {};
             }
         }
+        processFinishedTransitions(ctx, alloc, el, st, now);
 
         if (st.animations.items.len > 0) {
             if (!kf_loaded) {
@@ -5225,6 +5297,11 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
             }
             * = lines.appendSlice(alloc, decls.items) catch {};
         }
+        if (ei < eng.active_elements.items.len && sameJsObj(eng.active_elements.items[ei], el) && st.transitions.items.len == 0 && st.animations.items.len == 0) {
+            const rem = eng.active_elements.swapRemove(ei);
+            JS_FreeValue(ctx, rem);
+            continue;
+        }
         ei += 1;
     }
 
@@ -5238,10 +5315,10 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     const el = unsafe { argv[0] };
     if (el.tag != JS_TAG_OBJECT) return out;
     const eng = getEngineState(ctx) ?? return out;
-    const el_st = getElAnimStateObj(ctx, eng, el) ?? return out;
-    const st = &el_st.base;
+    let el_st = getElAnimStateObj(ctx, eng, el) ?? return out;
+    let st = getOrCreateSubState(el_st, "") ?? return out;
     const alloc = std.heap.c_allocator;
-    const now = getPerfNowMs(ctx);
+    const now = getCssAnimNow(ctx, eng);
 
     for (tr of st.transitions.items) {
         if (tv := evalTransitionValue(ctx, alloc, &tr, now)) {
@@ -5251,6 +5328,10 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
                 * = unsafe { JS_SetPropertyStr(ctx, out, p_z.ptr, newJsStr(ctx, tv)) };
             }
         }
+    }
+    processFinishedTransitions(ctx, alloc, el, st, now);
+    if (st.transitions.items.len == 0 && st.animations.items.len == 0) {
+        removeActiveElement(ctx, eng, el);
     }
 
     if (st.animations.items.len > 0) {

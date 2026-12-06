@@ -1032,6 +1032,68 @@ fn getDynamicLinkOverrides(cctx: CmCtx, element: JSValue): std.StringHashMapUnma
                 const rn_host = JS_GetPropertyStr(cctx.ctx, rn, "host");
                 defer JS_FreeValue(cctx.ctx, rn_host);
                 if (JS_ToInt32(cctx.ctx, &rn_nt, rn_nt_val) == 0 && rn_nt == 11 && !cmIsNullOrUndef(rn_host) && JS_ToBool(cctx.ctx, rn_host) > 0) {
+                    const sr_qsa = JS_GetPropertyStr(cctx.ctx, rn, "querySelectorAll");
+                    defer JS_FreeValue(cctx.ctx, sr_qsa);
+                    if (JS_IsFunction(cctx.ctx, sr_qsa)) {
+                        const j_st_tag = jsNewString(cctx.ctx, "style");
+                        defer JS_FreeValue(cctx.ctx, j_st_tag);
+                        let sq_args: [1]JSValue = [j_st_tag];
+                        const sr_styles = JS_Call(cctx.ctx, sr_qsa, rn, 1, unsafe { @ptrCast(&sq_args[0]) });
+                        if (jsIsException(sr_styles)) {
+                            cmClearException(cctx.ctx);
+                        } else {
+                            defer JS_FreeValue(cctx.ctx, sr_styles);
+                            let sr_st_len: i32 = 0;
+                            if (cmIsObject(sr_styles)) {
+                                const j_slen = JS_GetPropertyStr(cctx.ctx, sr_styles, "length");
+                                defer JS_FreeValue(cctx.ctx, j_slen);
+                                * = JS_ToInt32(cctx.ctx, &sr_st_len, j_slen);
+                            }
+                            let si: u32 = 0;
+                            const sr_st_u = if (sr_st_len > 0) @as(u32, @intCast(sr_st_len)) else @as(u32, 0);
+                            while (si < sr_st_u) : (si += 1) {
+                                const st = JS_GetPropertyUint32(cctx.ctx, sr_styles, si);
+                                defer JS_FreeValue(cctx.ctx, st);
+                                if (!cmIsObject(st)) continue;
+
+                                const st_grn = JS_GetPropertyStr(cctx.ctx, st, "getRootNode");
+                                defer JS_FreeValue(cctx.ctx, st_grn);
+                                if (JS_IsFunction(cctx.ctx, st_grn)) {
+                                    const st_rn = JS_Call(cctx.ctx, st_grn, st, 0, cmDummyPtr());
+                                    if (jsIsException(st_rn)) {
+                                        cmClearException(cctx.ctx);
+                                        continue;
+                                    }
+                                    defer JS_FreeValue(cctx.ctx, st_rn);
+                                    if (!cmIsObject(st_rn) || st_rn.u.uint64 != rn.u.uint64) continue;
+                                }
+
+                                if (cmSheetIsDisabled(cctx.ctx, st)) continue;
+                                let css_txt: []const u8 = "";
+                                const st_sheet = JS_GetPropertyStr(cctx.ctx, st, "sheet");
+                                defer JS_FreeValue(cctx.ctx, st_sheet);
+                                if (cmIsObject(st_sheet)) {
+                                    if (cmSheetIsDisabled(cctx.ctx, st_sheet)) continue;
+                                    const sheet_css = cmGetPropStrAlloc(cctx, st_sheet, "_cascadeCssText") ?? "";
+                                    if (sheet_css.len > 0) {
+                                        css_txt = sheet_css;
+                                    } else {
+                                        const hcm = JS_GetPropertyStr(cctx.ctx, st_sheet, "_hasCssomMutation");
+                                        defer JS_FreeValue(cctx.ctx, hcm);
+                                        if (JS_ToBool(cctx.ctx, hcm) <= 0) {
+                                            css_txt = cmGetPropStrAlloc(cctx, st, "textContent") ?? "";
+                                        }
+                                    }
+                                } else {
+                                    css_txt = cmGetPropStrAlloc(cctx, st, "textContent") ?? "";
+                                }
+                                if (css_txt.len > 0) {
+                                    applySheetCssTextOverrides(cctx.ctx, cctx.alloc, css_txt, element, false, &overrides, &has_overrides);
+                                }
+                            }
+                        }
+                    }
+
                     const rn_adopted = JS_GetPropertyStr(cctx.ctx, rn, "adoptedStyleSheets");
                     defer JS_FreeValue(cctx.ctx, rn_adopted);
                     const sr_sheets = cmCollectAdoptedSheetsDedup(cctx.ctx, cctx.alloc, rn_adopted);

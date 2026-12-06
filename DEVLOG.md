@@ -4407,3 +4407,9 @@
 ## Phase 1379: Shadow DOM 快路径回退、`nowrap` `flex_shrink` & `scrollTop` 视图兼容
 - **核心修改**：在 `window_css_gcs_impl.cp` 为 ShadowRoot 作用域样式补齐快路径回退；在 `taffy_driver.cp` 为 `ifc_nowrap` 子节点设置 `flex_shrink = 0.0`；在 `element_ext_impl.cp` 新增 `extHasActiveView` 统一处理 `scrollTop`/`scrollLeft`。
 - **验证**：`cpc brief -n 8` 3 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿，`bin/main` 重建通过。
+
+## Phase 1380: `trusted-events` (1/1) 全绿 & CSS Transition 结束事件机制落地
+- **核心排障**：
+  - **表单品牌防篡改**：`qjs_form_reset` 通过对比 `__capsurf_getCanonicalId(this_val)` 与 `this_val._id` 及标签名校验，阻止 `form._id = button._id` 伪造调用，`trusted-events` 1/1 全绿。
+  - **动画记录清理与 `ctx` 借用冲突消除**：`processFinishedTransitions` 先 `swapRemove` 已完成 `TransitionRecord` 至局部队列后再释放 `TransitionRecord` 并派发 `transitionend`，避免在循环内保留 `JS_GetRuntime(ctx)` 借用引发 `E0202`。
+- **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `trusted-events` **1/1**。

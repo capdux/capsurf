@@ -6740,3 +6740,9 @@
   - `src/js/impl/window_css_gcs_impl.cp`（`gcsTryNativeComputedProp` 在 Shadow DOM / Host / slotted 场景回退 `collectRawComputedMap`）
   - `src/layout/taffy_driver.cp`（`ifc_nowrap` 子节点设置 `flex_shrink = 0.0`）
   - `src/js/impl/element_ext_impl.cp`（`extHasActiveView` 兼容 `scrollTop`/`scrollLeft` 读取）
+
+### Phase 1380 (2026-12-07)
+- **修改**：
+  - `src/js/impl/html_forms_core_impl.cp`（`qjs_form_reset` 增加标签名与 `__capsurf_getCanonicalId` 品牌防篡改校验）
+  - `src/js/impl/cssom_computed_impl.cp`（`getDynamicLinkOverrides` 收集 `ShadowRoot` 内部 `<style>` 规则）
+  - `src/js/impl/animations_css_impl.cp`（`getCssAnimNow` 时钟缓存与 `processFinishedTransitions` `transitionend` 派发）

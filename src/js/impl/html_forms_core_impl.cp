@@ -2261,6 +2261,8 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
         }
     }
     let valid_ns = true;
+    let valid_tag = true;
+    let valid_id = true;
     if (is_form) {
         const ns_v = unsafe { JS_GetPropertyStr(ctx, this_val, "namespaceURI") };
         if (!jsIsNull(ns_v) && !jsIsUndefined(ns_v)) {
@@ -2270,8 +2272,30 @@ fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const 
             }
         }
         JS_FreeValue(ctx, ns_v);
+
+        let tbuf: [32]u8 = [0; 32];
+        const tag_n = fcGetTagLowerLen(ctx, this_val, tbuf[0..]);
+        if (tag_n > 0 && !std.mem.eql(u8, tbuf[0..tag_n], "form")) {
+            valid_tag = false;
+        }
+
+        const g = JS_GetGlobalObject(ctx);
+        const get_cid = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getCanonicalId") };
+        if (JS_IsFunction(ctx, get_cid)) {
+            const cid = fcCall1(ctx, get_cid, g, this_val);
+            const tid = unsafe { JS_GetPropertyStr(ctx, this_val, "_id") };
+            if (!jsIsUndefined(cid) && !jsIsUndefined(tid)) {
+                if (cid.tag != tid.tag || cid.u.uint64 != tid.u.uint64) {
+                    valid_id = false;
+                }
+            }
+            JS_FreeValue(ctx, tid);
+            JS_FreeValue(ctx, cid);
+        }
+        JS_FreeValue(ctx, get_cid);
+        JS_FreeValue(ctx, g);
     }
-    if (!is_form || !valid_ns) {
+    if (!is_form || !valid_ns || !valid_tag || !valid_id) {
         return webidlThrowTypeError(ctx, "Failed to execute 'reset' on 'HTMLFormElement': Illegal invocation");
     }
 
