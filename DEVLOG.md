@@ -4199,3 +4199,5 @@
   - `history_location_impl.cp` 与 `xhr_sse_impl.cp` 单波削减 `window.js` 1,096 行（-48,464 B），`runtime.js` 累计瘦身达 542,572 B。
 - **Phase 1331A — `Blob`/`File` 与纯属性反射 HTML 接口下沉 CP 底座**:
   - `blob_file_impl.cp` 与 `html_reflect_idl.cp`（`HTMLFontElement`/`HTMLDetailsElement`）上线，`runtime.js` 降至 `3,730,552` B（累计瘦身 553,464 B）。
+- **Phase 1331B — Fetch `Request`/`Response` 与 `FormData`/`FileReader` 下沉 CP 底座**:
+  - `request_response_impl.cp` 与 `formdata_filereader_impl.cp` 单波削减 `runtime.js` 70,633 B，累计瘦身突破 624 KB（`3.65 MB`）。

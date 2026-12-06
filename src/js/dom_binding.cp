@@ -30,6 +30,8 @@ import { registerFetchClasses } from "./impl/fetch_impl.cp";
 import { registerHistoryLocationClasses } from "./impl/history_location_impl.cp";
 import { registerXhrSseClasses } from "./impl/xhr_sse_impl.cp";
 import { registerBlobFileClasses } from "./impl/blob_file_impl.cp";
+import { registerRequestResponseClasses } from "./impl/request_response_impl.cp";
+import { registerFormDataFileReaderClasses } from "./impl/formdata_filereader_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5280,6 +5282,28 @@ let g_dom_raw_rt_ptr: *!? = null;
     return jsUndefined();
 }
 
+@c fn js_capsurf_register_request_response_classes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    if (ptr := g_dom_raw_rt_ptr) {
+        const rt = unsafe { @as(*JSRuntime, @ptrCast(ptr)) };
+        const g = JS_GetGlobalObject(ctx);
+        registerRequestResponseClasses(ctx, rt, g);
+        JS_FreeValue(ctx, g);
+    }
+    return jsUndefined();
+}
+
+@c fn js_capsurf_register_formdata_filereader_classes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    if (ptr := g_dom_raw_rt_ptr) {
+        const rt = unsafe { @as(*JSRuntime, @ptrCast(ptr)) };
+        const g = JS_GetGlobalObject(ctx);
+        registerFormDataFileReaderClasses(ctx, rt, g);
+        JS_FreeValue(ctx, g);
+    }
+    return jsUndefined();
+}
+
 @c fn js_capsurf_native_pump_timers(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const ptr = JS_GetContextOpaque(ctx);
@@ -5580,6 +5604,8 @@ pub fn mountDom(
     registerFetchClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerBlobFileClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_pure_html_reflect_classes", js_capsurf_register_pure_html_reflect_classes, 0);
+    defineMethod(raw_ctx, global_obj, "__capsurf_register_request_response_classes", js_capsurf_register_request_response_classes, 0);
+    defineMethod(raw_ctx, global_obj, "__capsurf_register_formdata_filereader_classes", js_capsurf_register_formdata_filereader_classes, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_doc", js_capsurf_parse_html_doc, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_event_subclasses", js_capsurf_register_event_subclasses, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_messaging_classes", js_capsurf_register_messaging_classes, 0);

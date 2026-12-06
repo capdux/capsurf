@@ -238,28 +238,32 @@ function installShim(global) {
     return obj;
   };
 
-  // 4. Expose FormData, Blob, File, FileList and DataTransfer
-  global.FormData = FormData;
+  // 4. Register native FormData, FileReader, Request, Response and expose FileList/DataTransfer
+  if (typeof global.__capsurf_register_formdata_filereader_classes === "function") {
+    global.__capsurf_register_formdata_filereader_classes();
+  }
+  if (typeof global.__capsurf_register_request_response_classes === "function") {
+    global.__capsurf_register_request_response_classes();
+  }
   global.Blob = Blob;
   global.File = File;
-  global.FileReader = FileReader;
   if (typeof FileList !== "undefined") global.FileList = FileList;
   if (typeof DataTransfer !== "undefined") global.DataTransfer = DataTransfer;
   if (typeof DataTransferItem !== "undefined") global.DataTransferItem = DataTransferItem;
   if (typeof DataTransferItemList !== "undefined") global.DataTransferItemList = DataTransferItemList;
   if (typeof globalThis !== "undefined") {
-    globalThis.FormData = FormData;
+    if (typeof global.FormData !== "undefined") globalThis.FormData = global.FormData;
     globalThis.Blob = Blob;
     globalThis.File = File;
-    globalThis.FileReader = FileReader;
+    if (typeof global.FileReader !== "undefined") globalThis.FileReader = global.FileReader;
     if (typeof FileList !== "undefined") globalThis.FileList = FileList;
     if (typeof DataTransfer !== "undefined") globalThis.DataTransfer = DataTransfer;
     if (typeof DataTransferItem !== "undefined") globalThis.DataTransferItem = DataTransferItem;
     if (typeof DataTransferItemList !== "undefined") globalThis.DataTransferItemList = DataTransferItemList;
   }
   if (typeof Headers !== "undefined") global.Headers = Headers;
-  if (typeof Request !== "undefined") global.Request = Request;
-  if (typeof Response !== "undefined") global.Response = Response;
+  if (typeof global.Request !== "undefined" && typeof globalThis !== "undefined") globalThis.Request = global.Request;
+  if (typeof global.Response !== "undefined" && typeof globalThis !== "undefined") globalThis.Response = global.Response;
   if (typeof History !== "undefined") {
     Object.defineProperty(global, "History", { value: History, writable: true, enumerable: false, configurable: true });
     if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, "History", { value: History, writable: true, enumerable: false, configurable: true });

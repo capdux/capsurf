@@ -6434,3 +6434,7 @@
 - **Phase 1331A (`Blob`/`File` + Pure HTML Reflect IDL Sink)**:
   - `src/js/impl/blob_file_impl.cp` (新增/接入): 原生实现 `Blob`（含 `_bytes` 兼容 getter）、`File`、`FileList`。
   - `src/js/dom_binding.cp`, `src/js/shim/file.js`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `Blob`/`File` 与 `HTMLFontElement`/`HTMLDetailsElement`（经 `html_reflect_idl.cp`），删除 `file.js` 243 行与 `html-classes.js` 79 行；`runtime.js` 降至 `3,730,552` B（-10,892 B）。
+- **Phase 1331B (`Request`/`Response` + `FormData`/`FileReader` Native CP Sink)**:
+  - `src/js/impl/request_response_impl.cp` (新增/接入): 原生实现 `Request` 与 `Response` 全套 WebIDL 属性与方法。
+  - `src/js/impl/formdata_filereader_impl.cp` (新增/接入): 原生实现 `FormData`、`FormData Iterator` 与 `FileReader`（复用 `cap:encoding`）。
+  - `src/js/dom_binding.cp`, `src/js/shim/index.js`, `src/js/shim/form-data.js`, `src/js/shim/file.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并清空 `form-data.js` 与删除 `file.js` 1,508 行；`runtime.js` 降至 `3,659,919` B（-70,633 B）。
