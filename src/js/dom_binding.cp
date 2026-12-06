@@ -55,6 +55,7 @@ import { registerHtmlClassesBatch1 } from "./impl/html_classes_batch1_impl.cp";
 import { registerHtmlClassesBatch2 } from "./impl/html_classes_batch2_impl.cp";
 import { registerHtmlClassesBatch3 } from "./impl/html_classes_batch3_impl.cp";
 import { registerHtmlShimParser } from "./impl/html_shim_parser_impl.cp";
+import { registerFontsClasses } from "./impl/fonts_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5678,6 +5679,7 @@ pub fn mountDom(
     registerStandaloneEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerUiEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCanvas2DClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerFontsClasses(raw_ctx, global_obj);
     registerEncodingClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCryptoClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCollectionClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

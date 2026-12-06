@@ -6516,3 +6516,6 @@
 - **Phase 1344B (`Clipboard` Native CP Sink & QueuingStrategy Dead Code Removal)**:
   - `src/js/impl/web_apis_misc_impl.cp` (增强): 新增原生 `Clipboard` 与 `__capsurf_clipboard_instance`。
   - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `Clipboard` 与 `CountQueuingStrategy`/`ByteLengthQueuingStrategy` 冗余代码；`runtime.js` 降至 `2,121,921` B（-3,381 B）。
+- **Phase 1345A (`FontFace`/`FontFaceSet`/`FontFaceSetLoadEvent` & `document.fonts` Native CP Sink)**:
+  - `src/js/impl/fonts_impl.cp` (新增/接入): 原生实现 `FontFace`、`FontFaceSet`、`FontFaceSetLoadEvent` 与 `document.fonts` 扫描/加载。
+  - `src/js/dom_binding.cp`, `src/js/shim/fonts.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简 `fonts.js` 至 2 行；`runtime.js` 降至 `2,109,465` B（-12,456 B）。
