@@ -6576,3 +6576,6 @@
 - **Phase 1354B (`web_apis_misc_impl.cp` Window Misc Tail Native CP Sink)**:
   - `src/js/impl/web_apis_misc_impl.cp` (修改): 新增 `__capsurf_install_window_misc_tail`（`kitesurf.internals`、`nodeName` 一致性与 `innerHTML` 脚本标记）。
   - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `window.js` 第 12、13、16 节；`runtime.js` 降至 `1,369,205` B（-4,033 B）。
+- **Phase 1355A (`html_innertext_slot_impl.cp` + `html_image_iframe_impl.cp` + `html_media_track_impl.cp` Full `html-classes.js` Native CP Sink)**:
+  - `src/js/impl/html_innertext_slot_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`, `src/js/impl/html_media_track_impl.cp` (新增/接入): 全量迁移 `html-classes.js`（4,163 行）全部核心类与渲染/导航/媒体轨道逻辑。
+  - `src/js/impl/html_classes_batch3_impl.cp`, `src/js/dom_binding.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简 `html-classes.js` 为 6 行桥接；`runtime.js` 降至 `1,193,240` B（-175,965 B）。

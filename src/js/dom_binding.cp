@@ -74,6 +74,9 @@ import { registerHtmlFormsCore } from "./impl/html_forms_core_impl.cp";
 import { registerHtmlElementCore } from "./impl/html_element_impl.cp";
 import { registerHtmlFormsExtra } from "./impl/html_forms_extra_impl.cp";
 import { registerElementExt } from "./impl/element_ext_impl.cp";
+import { registerHtmlInnerTextAndSlot } from "./impl/html_innertext_slot_impl.cp";
+import { registerHtmlImageAndIframe } from "./impl/html_image_iframe_impl.cp";
+import { registerHtmlMediaAndTrack } from "./impl/html_media_track_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5707,6 +5710,9 @@ pub fn mountDom(
     registerHtmlElementCore(raw_ctx, global_obj);
     registerHtmlFormsExtra(raw_ctx, global_obj);
     registerElementExt(raw_ctx, global_obj);
+    registerHtmlInnerTextAndSlot(raw_ctx, global_obj);
+    registerHtmlImageAndIframe(raw_ctx, global_obj);
+    registerHtmlMediaAndTrack(raw_ctx, global_obj);
     registerEventsCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerStandaloneEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerUiEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

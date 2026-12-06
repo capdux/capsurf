@@ -88,6 +88,7 @@ import {
 } from "./html_reflect_impl.cp";
 
 pub let g_batch3_realm_state_class_id: u32 = 0;
+pub fn getBatch3RealmStateClassId(): u32 { return g_batch3_realm_state_class_id; }
 pub let g_html_slot_element_class_id: u32 = 0;
 pub let g_html_picture_element_class_id: u32 = 0;
 pub let g_html_source_element_class_id: u32 = 0;
