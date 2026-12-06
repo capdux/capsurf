@@ -16,69 +16,11 @@ function normalizeBlobType(type) {
 }
 
 function stringToUtf8(str) {
-  const bytes = [];
-  for (let i = 0; i < str.length; i++) {
-    let codePoint = str.charCodeAt(i);
-    if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
-      if (i + 1 < str.length) {
-        const next = str.charCodeAt(i + 1);
-        if (next >= 0xdc00 && next <= 0xdfff) {
-          codePoint = ((codePoint - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
-          i++;
-        } else {
-          codePoint = 0xfffd;
-        }
-      } else {
-        codePoint = 0xfffd;
-      }
-    } else if (codePoint >= 0xdc00 && codePoint <= 0xdfff) {
-      codePoint = 0xfffd;
-    }
-    if (codePoint < 0x80) {
-      bytes.push(codePoint);
-    } else if (codePoint < 0x800) {
-      bytes.push(0xc0 | (codePoint >> 6));
-      bytes.push(0x80 | (codePoint & 0x3f));
-    } else if (codePoint < 0x10000) {
-      bytes.push(0xe0 | (codePoint >> 12));
-      bytes.push(0x80 | ((codePoint >> 6) & 0x3f));
-      bytes.push(0x80 | (codePoint & 0x3f));
-    } else {
-      bytes.push(0xf0 | (codePoint >> 18));
-      bytes.push(0x80 | ((codePoint >> 12) & 0x3f));
-      bytes.push(0x80 | ((codePoint >> 6) & 0x3f));
-      bytes.push(0x80 | (codePoint & 0x3f));
-    }
-  }
-  return new Uint8Array(bytes);
+  return typeof globalThis.__capsurf_utf8_encode === "function" ? globalThis.__capsurf_utf8_encode(String(str)) : new Uint8Array(0);
 }
 
 function utf8ToString(bytes) {
-  let str = "";
-  let i = 0;
-  while (i < bytes.length) {
-    const b1 = bytes[i++];
-    if (b1 < 0x80) {
-      str += String.fromCharCode(b1);
-    } else if ((b1 >> 5) === 0x06) {
-      const b2 = bytes[i++];
-      str += String.fromCharCode(((b1 & 0x1f) << 6) | (b2 & 0x3f));
-    } else if ((b1 >> 4) === 0x0e) {
-      const b2 = bytes[i++];
-      const b3 = bytes[i++];
-      str += String.fromCharCode(((b1 & 0x0f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f));
-    } else if ((b1 >> 3) === 0x1e) {
-      const b2 = bytes[i++];
-      const b3 = bytes[i++];
-      const b4 = bytes[i++];
-      let cp = ((b1 & 0x07) << 18) | ((b2 & 0x3f) << 12) | ((b3 & 0x3f) << 6) | (b4 & 0x3f);
-      cp -= 0x10000;
-      str += String.fromCharCode((cp >> 10) + 0xd800, (cp & 0x3ff) + 0xdc00);
-    } else {
-      str += String.fromCharCode(b1);
-    }
-  }
-  return str;
+  return typeof globalThis.__capsurf_utf8_decode === "function" ? globalThis.__capsurf_utf8_decode(bytes) : "";
 }
 
 function normalizeNativeEndings(str) {
@@ -2411,29 +2353,8 @@ markNative(TextEncoder.prototype.encodeInto, "encodeInto");
 // -------------------------------------------------------------
 // FileReader
 // -------------------------------------------------------------
-const _b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 function base64Encode(bytes) {
-  let result = "";
-  let i = 0;
-  const len = bytes.length;
-  for (; i + 2 < len; i += 3) {
-    result += _b64chars[bytes[i] >> 2];
-    result += _b64chars[((bytes[i] & 3) << 4) | (bytes[i + 1] >> 4)];
-    result += _b64chars[((bytes[i + 1] & 15) << 2) | (bytes[i + 2] >> 6)];
-    result += _b64chars[bytes[i + 2] & 63];
-  }
-  if (i < len) {
-    result += _b64chars[bytes[i] >> 2];
-    if (i + 1 < len) {
-      result += _b64chars[((bytes[i] & 3) << 4) | (bytes[i + 1] >> 4)];
-      result += _b64chars[(bytes[i + 1] & 15) << 2];
-      result += "=";
-    } else {
-      result += _b64chars[(bytes[i] & 3) << 4];
-      result += "==";
-    }
-  }
-  return result;
+  return typeof globalThis.__capsurf_base64_encode === "function" ? globalThis.__capsurf_base64_encode(bytes) : "";
 }
 
 function _safeQueueMicrotask(fn) {

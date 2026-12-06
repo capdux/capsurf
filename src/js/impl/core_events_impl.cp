@@ -17,6 +17,7 @@ import {
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
     JS_CFUNC_constructor,
+    JS_NewError,
     JS_NewStringLen,
     JS_ToCStringLen2,
     JS_FreeCString,
@@ -145,6 +146,16 @@ fn lookupDomExceptionCode(name: []const u8): u16 {
         * = JS_SetPrototype(ctx, obj, nt_proto);
     }
     JS_FreeValue(ctx, nt_proto);
+    const tmp_err = JS_NewError(ctx);
+    if (!jsIsUndefined(tmp_err)) {
+        const stack_val = unsafe { JS_GetPropertyStr(ctx, tmp_err, "stack") };
+        if (!jsIsUndefined(stack_val)) {
+            unsafe { * = JS_DefinePropertyValueStr(ctx, obj, "stack", stack_val, JS_PROP_C_W_E); }
+        } else {
+            JS_FreeValue(ctx, stack_val);
+        }
+        JS_FreeValue(ctx, tmp_err);
+    }
     * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
     return obj;
 }

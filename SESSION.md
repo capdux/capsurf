@@ -9886,3 +9886,8 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - 新建 `src/js/impl/core_events_impl.cp`，修正 `qjs_engine.cp` (`JS_CFUNC_constructor = 2`) 与 `webidl_runtime.cp` (`JS_CFUNC_generic`、`JS_TAG_OBJECT`)，在 `dom_binding.cp` eval `runtime.js` 前原生注册 `DOMException`。
   - 从 `src/js/shim/constants.js` 物理删除 127 行 JS `DOMException` 实现，`runtime.js` 体积：`4,284,016 -> 4,280,220` 字节（**-3,796 B**）。
   - 验证：`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**，`getRandomValues` **39/39**，`digest.https.any` **116/116**，`webidl/ecmascript-binding/es-exceptions` **4/6 (126/128)**。
+
+- **[2026-12-06 Phase 1315]** **第 2 刀：`file.js` UTF-8/Base64 下沉 CP + `DOMException.stack` 补齐**：
+  - `src/js/native_webapis.cp` + `src/js/shim/file.js`：下沉 `stringToUtf8`/`utf8ToString`/`base64Encode` 与 Latin1 快速解码至 CP，`runtime.js` 降至 **`4,277,639` 字节（-2,581 B）**。
+  - `src/js/impl/core_events_impl.cp`：补齐 `DOMException.stack`。
+  - 验证：`test_js_dom.cp` **9/9 PASS**，`webidl/ecmascript-binding/es-exceptions` **5/6 (127/128)**，`encoding/api-basics` **6/6**，`FileAPI/Blob` **5/5**。

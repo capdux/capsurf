@@ -52,6 +52,7 @@ import {
     JS_FreeCString,
     JS_ToInt32,
     JS_NewArrayBufferCopy,
+    JS_NewUint8ArrayCopy,
     JS_GetArrayBuffer,
     JS_GetTypedArrayBuffer,
 } from "./qjs_engine.cp";
@@ -673,6 +674,76 @@ fn nwaIsSafeDbName(name: []const u8): bool {
     return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(derived.ptr), derived.len) };
 }
 
+@c fn nwaUtf8Encode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) {
+        let empty: [0]u8 = [];
+        return unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(&empty), 0) };
+    }
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, ptr);
+    return JS_NewUint8ArrayCopy(ctx, ptr.?, len);
+}
+
+@c fn nwaUtf8Decode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNewString(ctx, "");
+    const alloc = std.heap.c_allocator;
+    const raw = webidlExtractBytes(ctx, unsafe { argv[0] }, alloc) orelse return jsNewString(ctx, "");
+    defer alloc.free(raw);
+    return jsNewString(ctx, raw);
+}
+
+@c fn nwaBase64Encode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNewString(ctx, "");
+    const alloc = std.heap.c_allocator;
+    const raw = webidlExtractBytes(ctx, unsafe { argv[0] }, alloc) orelse return jsNewString(ctx, "");
+    defer alloc.free(raw);
+    const enc_len = std.base64.standard.Encoder.calcSize(raw.len);
+    const out = alloc.alloc(u8, enc_len) catch return jsNewString(ctx, "");
+    defer alloc.free(out);
+    const enc = std.base64.standard.Encoder.encode(out, raw);
+    return jsNewString(ctx, enc);
+}
+
+@c fn nwaTextDecodeFast(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 4) return jsNull();
+    let enc_len: usize = 0;
+    const enc_ptr = JS_ToCStringLen2(ctx, &enc_len, unsafe { argv[0] }, 0);
+    if (enc_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, enc_ptr);
+    const enc_name = unsafe { enc_ptr.?[0..enc_len] };
+
+    if (!std.ascii.eqlIgnoreCase(enc_name, "windows-1252") && !std.ascii.eqlIgnoreCase(enc_name, "iso-8859-1")) {
+        return jsNull();
+    }
+
+    const alloc = std.heap.c_allocator;
+    const raw = webidlExtractBytes(ctx, unsafe { argv[1] }, alloc) orelse (alloc.alloc(u8, 0) catch return jsNull());
+    defer alloc.free(raw);
+
+    let out_buf = alloc.alloc(u8, raw.len * 3 + 4) catch return jsNull();
+    defer alloc.free(out_buf);
+    let pos: usize = 0;
+    let i: usize = 0;
+    while (i < raw.len) : (i += 1) {
+        const b = raw[i];
+        if (b < 0x80) {
+            out_buf[pos] = b;
+            pos += 1;
+        } else {
+            out_buf[pos] = 0xC0 | (b >> 6);
+            out_buf[pos + 1] = 0x80 | (b & 0x3F);
+            pos += 2;
+        }
+    }
+    return jsNewString(ctx, out_buf[0..pos]);
+}
+
 const URLPATTERN_WRAPPER_JS: []const u8 =
     "(function(){if(typeof globalThis.URLPattern==='undefined'){globalThis.URLPattern=class URLPattern{constructor(pattern,baseURL){this._pattern=typeof pattern==='string'?pattern:String(pattern);this._baseURL=baseURL;}test(input,baseURL){return __capsurf_urlpattern_test(this._pattern,String(input),this._baseURL,baseURL);}};}})();";
 
@@ -700,6 +771,10 @@ pub fn mountNativeWebApis(ctx: *JsContext)! {
     defineMethod(raw, global, "__capsurf_subtle_digest_buf", nwaSubtleDigestBuf, 2);
     defineMethod(raw, global, "__capsurf_subtle_hmac_sign", nwaSubtleHmacSign, 3);
     defineMethod(raw, global, "__capsurf_subtle_pbkdf2", nwaSubtlePbkdf2, 4);
+    defineMethod(raw, global, "__capsurf_utf8_encode", nwaUtf8Encode, 1);
+    defineMethod(raw, global, "__capsurf_utf8_decode", nwaUtf8Decode, 1);
+    defineMethod(raw, global, "__capsurf_base64_encode", nwaBase64Encode, 1);
+    defineMethod(raw, global, "__capsurf_text_decode_fast", nwaTextDecodeFast, 4);
 
     const res = ctx.evalWithFilename(URLPATTERN_WRAPPER_JS, "<native_webapis>");
     defer ctx.freeValue(res);

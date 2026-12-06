@@ -6326,3 +6326,7 @@
 ## [Phase 1314] 第 1 刀：DOMException 原生下沉 CP + 物理删除 127 行 JS
 - `src/js/impl/core_events_impl.cp`, `src/js/webidl_runtime.cp`, `src/js/qjs_engine.cp`, `src/js/dom_binding.cp`: 原生注册 `DOMException`（`JSClassDef` + `Error.prototype` 继承 + 品牌校验 + 25 个错误码常量）。
 - `src/js/shim/constants.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 127 行 JS `DOMException` 实现，`runtime.js` 从 `4,284,016` 字节降至 **`4,280,220` 字节（-3,796 B）**；`test_js_dom.cp` **9/9 PASS**，`getRandomValues` **39/39**、`digest.https.any` **116/116**、`es-exceptions` **126/128**。
+
+## [Phase 1315] 第 2 刀：file.js UTF-8/Base64 下沉 CP + DOMException stack (es-exceptions 5/6)
+- `src/js/native_webapis.cp`, `src/js/shim/file.js`: 新增 `__capsurf_utf8_encode`/`__capsurf_utf8_decode`/`__capsurf_base64_encode`/`__capsurf_text_decode_fast`，物理删除 `file.js` 手写 UTF-8/Base64 JS 循环（`runtime.js` 再降 **-2,581 B** 至 **`4,277,639` 字节**）。
+- `src/js/impl/core_events_impl.cp`: 为原生 `DOMException` 补齐 `stack` 属性，`webidl/ecmascript-binding/es-exceptions` **4/6 -> 5/6 (127/128 PASS)**；`encoding/api-basics` **6/6**、`FileAPI/Blob` **5/5**。
