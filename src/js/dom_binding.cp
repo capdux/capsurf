@@ -63,6 +63,7 @@ import { registerGeoAudioClasses } from "./impl/geo_audio_impl.cp";
 import { registerSvgClasses } from "./impl/svg_classes_impl.cp";
 import { registerElementStyleDirHelpers } from "./impl/element_style_dir_impl.cp";
 import { registerCssomColorHelpers } from "./impl/cssom_color_impl.cp";
+import { registerElementScrollGeomHelpers } from "./impl/element_scroll_geom_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5676,6 +5677,7 @@ pub fn mountDom(
     registerHtmlShimParser(raw_ctx, global_obj);
     registerElementCoreHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerElementStyleDirHelpers(raw_ctx, global_obj);
+    registerElementScrollGeomHelpers(raw_ctx, global_obj);
     registerNodeCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerAnimationsClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerAnimationsCssClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
