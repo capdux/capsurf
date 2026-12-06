@@ -1142,6 +1142,28 @@ export class Page {
     this.cdp.on("Page.domContentEventFired", (e: any) => {
       this.emit("domcontentloaded", e);
     });
+    this.cdp.on("Page.javascriptDialogOpening", (params: any) => {
+      let handled = false;
+      const sendHandle = async (accept: boolean, promptText?: string) => {
+        if (handled) return;
+        handled = true;
+        try {
+          await this.cdp.send("Page.handleJavaScriptDialog", promptText !== undefined ? { accept, promptText } : { accept });
+        } catch {}
+      };
+      if (this.listenerCount("dialog") > 0) {
+        const dialog = {
+          type: () => String(params?.type || "alert"),
+          message: () => String(params?.message || ""),
+          defaultValue: () => String(params?.defaultPrompt || ""),
+          accept: (promptText?: string) => sendHandle(true, promptText),
+          dismiss: () => sendHandle(false),
+        };
+        this.emit("dialog", dialog);
+      } else {
+        void sendHandle(params?.type === "alert");
+      }
+    });
     this.cdp.on("Page.navigatedWithinDocument", (e: any) => {
       if (e && e.url) {
         this._url = e.url;

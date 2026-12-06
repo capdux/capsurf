@@ -18,6 +18,29 @@ import { renderDocumentToPng, ScreenshotOptions } from "./render/painter.cp";
 import { renderPdfWithDocAlloc } from "./render/pdf.cp";
 import { setGlobalWbaConfig } from "./eval/web_bot_auth.cp";
 
+@c {
+    "sys/resource.h",
+    struct rlimit {
+        rlim_cur: u64,
+        rlim_max: u64,
+    }
+    fn getrlimit(resource: i32, rlim: *rlimit): i32;
+    fn setrlimit(resource: i32, rlim: *const rlimit): i32;
+}
+
+fn ensureMinStackLimit(min_bytes: u64) {
+    let rl: rlimit = { rlim_cur: 0, rlim_max: 0 };
+    if (unsafe { getrlimit(3, &rl) } == 0) { // RLIMIT_STACK = 3 on Linux
+        if (rl.rlim_cur < min_bytes) {
+            const target = if (rl.rlim_max > 0 && rl.rlim_max < min_bytes) rl.rlim_max else min_bytes;
+            if (target > rl.rlim_cur) {
+                rl.rlim_cur = target;
+                * = unsafe { setrlimit(3, &rl) };
+            }
+        }
+    }
+}
+
 fn printUsage() {
     std.debug.print(
         "CapSurf: Million-Agent Native Headless Browser in CP\n\n" ++
@@ -333,6 +356,7 @@ pub fn runDemo() {
 }
 
 pub fn main()! {
+    ensureMinStackLimit(64 * 1024 * 1024);
     const opts = CliOptions.parseFromProcess();
     if (opts.wba_jwk.len > 0 || opts.wba_signature_agent.len > 0) {
         setGlobalWbaConfig(opts.wba_jwk, opts.wba_signature_agent);

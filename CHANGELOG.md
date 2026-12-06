@@ -6667,3 +6667,10 @@
 ### Phase 1369 (2026-12-07)
 - **新增**：`src/js/impl/forms_input_glue_impl.cp`（`input.js` 与 `file.js` 全部逻辑下沉 CP）
 - **修改**：`src/js/dom_binding.cp`（调用 `registerFormsInputGlue`）、`src/js/shim/element/forms/input.js`（清空）、`src/js/shim/file.js`（清空）、`src/js/runtime.js`（`18,152` B）、`src/js/runtime_source.cp`
+
+### Phase 1370 (2026-12-07)
+- **新增**：`src/js/impl/dom_binding_tail_impl.cp`（Remote Objects/CDP Eval 辅助、`getComputedStyle` Proxy 与 DOM/CSS 补丁、UA `<select>`/`<img>`/`<input type="radio">` 钩子）
+- **修改**：
+  - `src/js/dom_binding.cp`（删除第 5859~6652 行内联 JS 字符串，改调 `registerDomBindingTail`）
+  - `src/main.cp`（`ensureMinStackLimit(64 * 1024 * 1024)` 自动 `setrlimit(RLIMIT_STACK)`）
+  - `test/e2e/harness.ts`（补齐 `Page.javascriptDialogOpening` 处理）

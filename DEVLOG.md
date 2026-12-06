@@ -4351,3 +4351,7 @@
 ## Phase 1369: `element/forms/input.js` 与 `file.js` 100% 下沉 CP（`runtime.js` 18.1 KB，-99.58%）
 - **核心架构**：将 `input.js`（类型归一化、值模式、关联表单查找）与 `file.js`（UTF-8 编解码桥接与 `createFileList`）下沉至 `forms_input_glue_impl.cp`，使 `runtime.js` 缩减至 `18,152` B（`-99.58%`）。
 - **验证**：`cpc brief -n 8` 4 门禁 PASS，`node -c src/js/runtime.js` 通过，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿。
+
+## Phase 1370: `dom_binding.cp` 内联 JS 尾部下沉 CP & `bin/main` E2E 冒烟 3/3 全绿
+- **核心架构**：将 `dom_binding.cp` 剩余 793 行内联 JS 字符串迁移至 `dom_binding_tail_impl.cp`；在 `src/main.cp` 启动时调用 `setrlimit(RLIMIT_STACK, 64MB)` 根除默认 8 MB Linux 栈下的 `SIGSEGV`；在 `test/e2e/harness.ts` 接入 `Page.javascriptDialogOpening` 消除 `alert` 阻塞。
+- **验证**：`cpc brief -n 8` 4 门禁 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿；`cap build -r -f src/main.cp` 构建通过（`bin/main`），`python3 scripts/e2e_suite.py --smoke` 无需 `ulimit` **3/3 套件 (6 pass, 0 fail, 1.79s)** 全绿。
