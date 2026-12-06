@@ -72,6 +72,7 @@ import { registerHtmlInputElement } from "./impl/html_input_impl.cp";
 import { registerHtmlFormsAux } from "./impl/html_forms_aux_impl.cp";
 import { registerHtmlFormsCore } from "./impl/html_forms_core_impl.cp";
 import { registerHtmlElementCore } from "./impl/html_element_impl.cp";
+import { registerHtmlFormsExtra } from "./impl/html_forms_extra_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5703,6 +5704,7 @@ pub fn mountDom(
     registerHtmlFormsAux(raw_ctx, global_obj);
     registerHtmlFormsCore(raw_ctx, global_obj);
     registerHtmlElementCore(raw_ctx, global_obj);
+    registerHtmlFormsExtra(raw_ctx, global_obj);
     registerEventsCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerStandaloneEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerUiEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

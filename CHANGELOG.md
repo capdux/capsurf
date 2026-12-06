@@ -6564,3 +6564,6 @@
 - **Phase 1352B (`cssom_computed_impl.cp` `getComputedStyle` Wrapper Native CP Sink)**:
   - `src/js/impl/cssom_computed_impl.cp` (新增/接入): 原生实现 `getComputedStyle` Proxy 包装、颜色/渐变/变换归一化与计算属性展开。
   - `src/js/dom_binding.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `cssom.js` 第 2312~3643 行；`runtime.js` 降至 `1,497,711` B（-67,234 B）。
+- **Phase 1353A (`html_forms_extra_impl.cp` Validity/Selection/Button Native CP Sink)**:
+  - `src/js/impl/html_forms_extra_impl.cp` (新增/接入): 原生实现 `ValidityState`、表单校验/步进、Selection Mixin 与 `HTMLButtonElement`。
+  - `src/js/dom_binding.cp`, `src/js/shim/element/forms/validity.js`, `selection.js`, `button.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并清空 `forms/{validity,selection,button}.js`；`runtime.js` 降至 `1,453,624` B（-44,087 B）。
