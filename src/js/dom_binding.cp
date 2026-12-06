@@ -66,6 +66,7 @@ import { registerCssomColorHelpers } from "./impl/cssom_color_impl.cp";
 import { registerElementScrollGeomHelpers } from "./impl/element_scroll_geom_impl.cp";
 import { registerCssomCascadeHelpers } from "./impl/cssom_cascade_impl.cp";
 import { registerTimersAndRaf } from "./impl/timers_raf_impl.cp";
+import { registerFragmentAndShadowClasses } from "./impl/fragment_shadow_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5682,6 +5683,7 @@ pub fn mountDom(
     registerElementStyleDirHelpers(raw_ctx, global_obj);
     registerElementScrollGeomHelpers(raw_ctx, global_obj);
     registerNodeCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerFragmentAndShadowClasses(raw_ctx, global_obj);
     registerAnimationsClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerAnimationsCssClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomHelpers(raw_ctx, global_obj);

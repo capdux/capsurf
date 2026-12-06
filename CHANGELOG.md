@@ -6546,3 +6546,6 @@
 - **Phase 1349B (`timers_raf_impl.cp` Timers/Microtask/RAF Scheduler Native CP Sink)**:
   - `src/js/impl/timers_raf_impl.cp` (新增/接入): 原生实现 `setTimeout`/`clearTimeout`/`setInterval`/`clearInterval`/`queueMicrotask`/`requestAnimationFrame`/`cancelAnimationFrame` 与 `pumpRaf`/`pumpTimers` 调度器。
   - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 530 行；`runtime.js` 降至 `1,722,678` B（-18,499 B）。
+- **Phase 1350A (`fragment_shadow_impl.cp` `DocumentFragment`/`ShadowRoot` Native CP Sink)**:
+  - `src/js/impl/fragment_shadow_impl.cp` (新增/接入): 原生实现 `DocumentFragment`、`ShadowRoot`、`getHTML`、`before`/`after`/`replaceWith`/`remove` 与 `prepend`/`append`/`replaceChildren`。
+  - `src/js/dom_binding.cp`, `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `node-base.js` 824 行；`runtime.js` 降至 `1,690,500` B（-32,178 B）。

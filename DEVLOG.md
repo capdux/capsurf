@@ -4273,3 +4273,5 @@
   - `cssom_cascade_impl.cp` 上线并删减 `cssom.js` 309 行，`runtime.js` 降至 `1,741,177` B（累计瘦身 2,542,839 B）。
 - **Phase 1349B — 定时器/微任务/RAF 调度器下沉 CP 底座**:
   - `timers_raf_impl.cp` 上线并删减 `window.js` 530 行，`runtime.js` 降至 `1,722,678` B（累计瘦身 2,561,338 B）。
+- **Phase 1350A — `DocumentFragment` 与 `ShadowRoot` 全量下沉 CP 底座（跌破 1.70 MB 大关）**:
+  - `fragment_shadow_impl.cp` 上线并删减 `node-base.js` 824 行，`runtime.js` 降至 `1,690,500` B（累计瘦身 2,593,516 B，减幅达 60.54%）。
