@@ -2487,6 +2487,30 @@ fn defineGetter(
     return jsBool(true);
 }
 
+pub fn elementNativeGetAttr(ctx: *JSContext, this_val: JSValue, attr: []const u8): JSValue {
+    let args: [1]JSValue = [jsNewString(ctx, attr)];
+    defer JS_FreeValue(ctx, args[0]);
+    return unsafe { qjs_element_get_attribute(ctx, this_val, 1, @ptrCast(&args[0])) };
+}
+
+pub fn elementNativeSetAttr(ctx: *JSContext, this_val: JSValue, attr: []const u8, val_js: JSValue): JSValue {
+    let args: [2]JSValue = [jsNewString(ctx, attr), val_js];
+    defer JS_FreeValue(ctx, args[0]);
+    return unsafe { qjs_element_set_attribute(ctx, this_val, 2, @ptrCast(&args[0])) };
+}
+
+pub fn elementNativeRemoveAttr(ctx: *JSContext, this_val: JSValue, attr: []const u8): JSValue {
+    let args: [1]JSValue = [jsNewString(ctx, attr)];
+    defer JS_FreeValue(ctx, args[0]);
+    return unsafe { qjs_element_remove_attribute(ctx, this_val, 1, @ptrCast(&args[0])) };
+}
+
+pub fn elementNativeHasAttr(ctx: *JSContext, this_val: JSValue, attr: []const u8): JSValue {
+    let args: [1]JSValue = [jsNewString(ctx, attr)];
+    defer JS_FreeValue(ctx, args[0]);
+    return unsafe { qjs_element_has_attribute(ctx, this_val, 1, @ptrCast(&args[0])) };
+}
+
 pub fn registerElementCoreHelpers(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     registerCoreStateClass(rt, &g_element_core_state_class_id, "__CapsurfElementCoreState", qjs_element_core_state_finalizer, qjs_element_core_state_gc_mark);
 

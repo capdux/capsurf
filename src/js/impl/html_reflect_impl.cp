@@ -5,8 +5,6 @@ import {
     JSContext,
     JSValue,
     JS_TAG_OBJECT,
-    JS_GetPropertyStr,
-    JS_Call,
     JS_ToCStringLen2,
     JS_FreeCString,
     JS_ToBool,
@@ -23,39 +21,29 @@ import {
     jsIsException,
 } from "../qjs_engine.cp";
 import { webidlThrowTypeError } from "../webidl_runtime.cp";
+import {
+    elementNativeGetAttr,
+    elementNativeSetAttr,
+    elementNativeRemoveAttr,
+    elementNativeHasAttr,
+} from "./element_core_impl.cp";
 
 fn callElGetAttr(ctx: *JSContext, this_val: JSValue, attr: []const u8): JSValue {
-    const f = JS_GetPropertyStr(ctx, this_val, "getAttribute");
-    defer JS_FreeValue(ctx, f);
-    let args: [1]JSValue = [jsNewString(ctx, attr)];
-    defer JS_FreeValue(ctx, args[0]);
-    return JS_Call(ctx, f, this_val, 1, &args);
+    return elementNativeGetAttr(ctx, this_val, attr);
 }
 
 fn callElSetAttr(ctx: *JSContext, this_val: JSValue, attr: []const u8, val_js: JSValue) {
-    const f = JS_GetPropertyStr(ctx, this_val, "setAttribute");
-    defer JS_FreeValue(ctx, f);
-    let args: [2]JSValue = [jsNewString(ctx, attr), val_js];
-    defer JS_FreeValue(ctx, args[0]);
-    const res = JS_Call(ctx, f, this_val, 2, &args);
+    const res = elementNativeSetAttr(ctx, this_val, attr, val_js);
     JS_FreeValue(ctx, res);
 }
 
 fn callElRemoveAttr(ctx: *JSContext, this_val: JSValue, attr: []const u8) {
-    const f = JS_GetPropertyStr(ctx, this_val, "removeAttribute");
-    defer JS_FreeValue(ctx, f);
-    let args: [1]JSValue = [jsNewString(ctx, attr)];
-    defer JS_FreeValue(ctx, args[0]);
-    const res = JS_Call(ctx, f, this_val, 1, &args);
+    const res = elementNativeRemoveAttr(ctx, this_val, attr);
     JS_FreeValue(ctx, res);
 }
 
 fn callElHasAttr(ctx: *JSContext, this_val: JSValue, attr: []const u8): bool {
-    const f = JS_GetPropertyStr(ctx, this_val, "hasAttribute");
-    defer JS_FreeValue(ctx, f);
-    let args: [1]JSValue = [jsNewString(ctx, attr)];
-    defer JS_FreeValue(ctx, args[0]);
-    const res = JS_Call(ctx, f, this_val, 1, &args);
+    const res = elementNativeHasAttr(ctx, this_val, attr);
     defer JS_FreeValue(ctx, res);
     if (jsIsException(res)) return false;
     return JS_ToBool(ctx, res) > 0;

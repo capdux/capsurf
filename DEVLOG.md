@@ -4458,3 +4458,10 @@
   - **重定向后 CORS 漏检**：`fetch_core_impl.cp` 在 `final_url` 返回后仍沿用请求前 `is_cross`，重算 `final_is_cross` 后 `redirect-per-hop-gating` 14/14 全绿。
   - **页面覆写全局 Event 构造器**：`events_core_impl.cp` 与 `history_location_impl.cp` 优先读取 `__capsurf_nativeEvents` 后，`window-global-scope` 6/6 全绿。
 - **验证**：`cpc brief -n 8` 10 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9、`test_native_webapis.cp` 7/7；`bin/main` 重建通过，`--smoke` 3/3 PASS。
+
+## Phase 1389: `no-cors`、`header-intrinsic-tamper`、`script-element-idl`、`script-nomodule` 等 5 套件全绿 & `script-gate` 18/20
+- **核心排障**：
+  - **`JS_ParseJSON` 非 NUL 缓冲区缺陷**：`qjs_response_get_status` 将栈上 `bufPrint` 结果直接传入 `JS_ParseJSON` 触发 `SyntaxError`；改为 `jsInt` 后 `fetch-cache-mode-cors` (2/2) 与 `no-cors-opaque` (5/5) 全绿。
+  - **IDL 属性反射递归 & `forceAsync`**：`html_reflect_impl.cp` 与 `html_classes_batch2_impl.cp` 通过 `elementNative*Attr` 绕开 JS 属性派发，并对接 `force_async_scripts` WeakSet，`script-element-idl` (3/3) 全绿。
+  - **动态 `<script>` 统一执行与 CSP**：清除 `wkfWrappedAppendChildFn` 旁路并补全 `isModule` CSP 门禁，`script-nomodule` (2/2) 全绿，`script-gate` 跃升至 18/20。
+- **验证**：`cpc brief -n 8` 9 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9、`test_native_webapis.cp` 7/7；`bin/main` 重建通过，`--smoke` 3/3 PASS。

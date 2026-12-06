@@ -61,6 +61,7 @@ import {
     JS_GetArrayBuffer,
     JS_GetTypedArrayBuffer,
     JS_PROP_C_W_E,
+    jsInt,
     jsBool,
     jsToBool,
     jsNewString,
@@ -352,18 +353,65 @@ fn rrNewHeaders(ctx: *JSContext, init_arg: JSValue, guard_str: []const u8): JSVa
     defer JS_FreeValue(ctx, global);
     const hdr_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Headers") };
     defer JS_FreeValue(ctx, hdr_ctor);
-    let hdr_obj = jsUndefined();
-    if (jsIsUndefined(init_arg)) {
-        let empty_args: [0]JSValue = [];
-        hdr_obj = JS_CallConstructor(ctx, hdr_ctor, 0, unsafe { @ptrCast(&empty_args) });
-    } else {
-        let args: [1]JSValue = [init_arg];
-        hdr_obj = JS_CallConstructor(ctx, hdr_ctor, 1, unsafe { @ptrCast(&args[0]) });
-    }
+    let empty_args: [0]JSValue = [];
+    const hdr_obj = JS_CallConstructor(ctx, hdr_ctor, 0, unsafe { @ptrCast(&empty_args) });
     if (jsIsException(hdr_obj)) return hdr_obj;
     if (guard_str.len > 0) {
         const g_val = jsNewString(ctx, guard_str);
         unsafe { * = JS_SetPropertyStr(ctx, hdr_obj, "_guard", g_val); }
+    }
+    if (!jsIsUndefined(init_arg)) {
+        let args: [1]JSValue = [init_arg];
+        const tmp_hdr = JS_CallConstructor(ctx, hdr_ctor, 1, unsafe { @ptrCast(&args[0]) });
+        if (jsIsException(tmp_hdr)) {
+            JS_FreeValue(ctx, hdr_obj);
+            return tmp_hdr;
+        }
+        defer JS_FreeValue(ctx, tmp_hdr);
+        const entries_fn = unsafe { JS_GetPropertyStr(ctx, tmp_hdr, "entries") };
+        const append_fn = unsafe { JS_GetPropertyStr(ctx, hdr_obj, "append") };
+        defer JS_FreeValue(ctx, entries_fn);
+        defer JS_FreeValue(ctx, append_fn);
+        if (JS_IsFunction(ctx, entries_fn) && JS_IsFunction(ctx, append_fn)) {
+            const it = JS_Call(ctx, entries_fn, tmp_hdr, 0, unsafe { @ptrCast(&empty_args) });
+            if (jsIsException(it)) {
+                JS_FreeValue(ctx, hdr_obj);
+                return it;
+            }
+            defer JS_FreeValue(ctx, it);
+            const next_fn = unsafe { JS_GetPropertyStr(ctx, it, "next") };
+            defer JS_FreeValue(ctx, next_fn);
+            if (JS_IsFunction(ctx, next_fn)) {
+                while (true) {
+                    const step = JS_Call(ctx, next_fn, it, 0, unsafe { @ptrCast(&empty_args) });
+                    if (jsIsException(step)) {
+                        JS_FreeValue(ctx, hdr_obj);
+                        return step;
+                    }
+                    const done_v = unsafe { JS_GetPropertyStr(ctx, step, "done") };
+                    const is_done = jsToBool(ctx, done_v);
+                    JS_FreeValue(ctx, done_v);
+                    if (is_done) {
+                        JS_FreeValue(ctx, step);
+                        break;
+                    }
+                    const pair = unsafe { JS_GetPropertyStr(ctx, step, "value") };
+                    JS_FreeValue(ctx, step);
+                    const k = unsafe { JS_GetPropertyUint32(ctx, pair, 0) };
+                    const v = unsafe { JS_GetPropertyUint32(ctx, pair, 1) };
+                    JS_FreeValue(ctx, pair);
+                    let app_args: [2]JSValue = [k, v];
+                    const app_res = JS_Call(ctx, append_fn, hdr_obj, 2, unsafe { @ptrCast(&app_args[0]) });
+                    JS_FreeValue(ctx, k);
+                    JS_FreeValue(ctx, v);
+                    if (jsIsException(app_res)) {
+                        JS_FreeValue(ctx, hdr_obj);
+                        return app_res;
+                    }
+                    JS_FreeValue(ctx, app_res);
+                }
+            }
+        }
     }
     return hdr_obj;
 }
@@ -2899,12 +2947,7 @@ fn rrValidateStatusText(ctx: *JSContext, st_val: JSValue, alloc: std.mem.Allocat
     * = this_val; * = argc; * = argv;
     const init = JS_NewObject(ctx);
     defer JS_FreeValue(ctx, init);
-    unsafe {
-        * = JS_SetPropertyStr(ctx, init, "status", jsBool(false));
-        * = JS_SetPropertyStr(ctx, init, "status", JS_NewObject(ctx)); // placeholder overwritten below
-    }
-    // Set integer 0 cleanly via JS_ParseJSON or JS_ToFloat64? We can use JS_SetPropertyStr with JS_ParseJSON("0") or qjs_response_ctor directly
-    const zero = unsafe { JS_ParseJSON(ctx, "0", 1, "<num>") };
+    const zero = jsInt(0);
     unsafe {
         * = JS_SetPropertyStr(ctx, init, "status", zero);
         * = JS_SetPropertyStr(ctx, init, "statusText", jsNewString(ctx, ""));
@@ -2953,9 +2996,7 @@ fn rrValidateStatusText(ctx: *JSContext, st_val: JSValue, alloc: std.mem.Allocat
 
     const init = JS_NewObject(ctx);
     defer JS_FreeValue(ctx, init);
-    let st_buf: [16]u8 = undefined;
-    const st_str = std.fmt.bufPrint(&st_buf, "{d}", .{st}) catch "302";
-    const st_val = unsafe { JS_ParseJSON(ctx, st_str.ptr, st_str.len, "<num>") };
+    const st_val = jsInt(st);
     unsafe {
         * = JS_SetPropertyStr(ctx, init, "status", st_val);
         * = JS_SetPropertyStr(ctx, init, "headers", hdrs);
@@ -3008,9 +3049,7 @@ fn rrValidateStatusText(ctx: *JSContext, st_val: JSValue, alloc: std.mem.Allocat
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_response_class_id) ?? return jsException();
     const data = unsafe { @as(*ResponseData, @ptrCast(ptr)) };
-    let buf: [16]u8 = undefined;
-    const s = std.fmt.bufPrint(&buf, "{d}", .{data.status}) catch "200";
-    return unsafe { JS_ParseJSON(ctx, s.ptr, s.len, "<num>") };
+    return jsInt(@as(i32, data.status));
 }
 
 @c fn qjs_response_get_status_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

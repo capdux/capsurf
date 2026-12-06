@@ -3,6 +3,9 @@
 // MediaList, CSSRuleList, CSSRule & subclasses, StyleSheet, CSSStyleSheet, StyleSheetList.
 
 import {
+    isCrossOrigin,
+} from "../../net/redirect_walk.cp";
+import {
     JSRuntime,
     JSContext,
     JSClassDef,
@@ -2036,6 +2039,100 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
     sheetNotifyRemirror(ctx, sheet_val, data);
 }
 
+fn sheetIsLinkElement(ctx: *JSContext, el: JSValue): bool {
+    if (el.tag != JS_TAG_OBJECT || jsIsNull(el)) return false;
+    let tag_v = unsafe { JS_GetPropertyStr(ctx, el, "localName") };
+    if (jsIsUndefined(tag_v) || jsIsNull(tag_v)) {
+        JS_FreeValue(ctx, tag_v);
+        tag_v = unsafe { JS_GetPropertyStr(ctx, el, "tagName") };
+    }
+    defer JS_FreeValue(ctx, tag_v);
+    let l: usize = 0;
+    const p = JS_ToCStringLen2(ctx, &l, tag_v, 0);
+    if (p == null) return false;
+    defer JS_FreeCString(ctx, p);
+    return std.ascii.eqlIgnoreCase(unsafe { p.?[0..l] }, "link");
+}
+
+fn sheetGetDocOriginUrl(ctx: *JSContext, owner: JSValue): ([]u8)? {
+    const doc_val = unsafe { JS_GetPropertyStr(ctx, owner, "ownerDocument") };
+    defer JS_FreeValue(ctx, doc_val);
+    if (doc_val.tag == JS_TAG_OBJECT && !jsIsNull(doc_val)) {
+        const u_val = unsafe { JS_GetPropertyStr(ctx, doc_val, "URL") };
+        defer JS_FreeValue(ctx, u_val);
+        if (u_val.tag == JS_TAG_STRING) {
+            if (u := jsValToSliceAlloc(ctx, u_val)) {
+                if (u.len > 0 && !std.mem.eql(u8, u, "about:blank")) return u;
+                freeSliceAlloc(u);
+            }
+        }
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const loc = unsafe { JS_GetPropertyStr(ctx, g, "location") };
+    defer JS_FreeValue(ctx, loc);
+    if (loc.tag == JS_TAG_OBJECT && !jsIsNull(loc)) {
+        const href_v = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+        defer JS_FreeValue(ctx, href_v);
+        if (href_v.tag == JS_TAG_STRING) {
+            return jsValToSliceAlloc(ctx, href_v);
+        }
+    }
+    return null;
+}
+
+fn sheetRefreshOriginClean(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetData) {
+    let clean = data.origin_clean;
+    const oc_prop = unsafe { JS_GetPropertyStr(ctx, sheet_val, "_originClean") };
+    const has_oc_prop = !jsIsUndefined(oc_prop) && !jsIsNull(oc_prop);
+    const oc_prop_val = if (has_oc_prop) jsToBool(ctx, oc_prop) else true;
+    JS_FreeValue(ctx, oc_prop);
+    if (has_oc_prop && !oc_prop_val) {
+        clean = false;
+    }
+
+    if (sheetIsLinkElement(ctx, data.owner_node)) {
+        const href_v = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "href") };
+        defer JS_FreeValue(ctx, href_v);
+        if (href_v.tag == JS_TAG_STRING) {
+            if (href_s := jsValToSliceAlloc(ctx, href_v)) {
+                defer freeSliceAlloc(href_s);
+                if (std.mem.startsWith(u8, href_s, "http://") || std.mem.startsWith(u8, href_s, "https://")) {
+                    if (doc_url := sheetGetDocOriginUrl(ctx, data.owner_node)) {
+                        defer freeSliceAlloc(doc_url);
+                        if (isCrossOrigin(doc_url, href_s)) {
+                            let has_co = false;
+                            const ha = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "hasAttribute") };
+                            if (JS_IsFunction(ctx, ha)) {
+                                let args: [1]JSValue = [jsNewString(ctx, "crossorigin")];
+                                const r = unsafe { JS_Call(ctx, ha, data.owner_node, 1, @ptrCast(&args[0])) };
+                                JS_FreeValue(ctx, args[0]);
+                                if (jsIsException(r)) {
+                                    JS_FreeValue(ctx, JS_GetException(ctx));
+                                } else {
+                                    has_co = jsToBool(ctx, r);
+                                    JS_FreeValue(ctx, r);
+                                }
+                            }
+                            JS_FreeValue(ctx, ha);
+                            if (!has_co || (has_oc_prop && !oc_prop_val)) {
+                                clean = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (!clean) {
+        data.origin_clean = false;
+        * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_originClean", jsBool(false)) };
+    } else if (!has_oc_prop) {
+        * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_originClean", jsBool(true)) };
+    }
+}
+
 @c fn qjs_css_style_sheet_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target;
     const obj = JS_NewObjectClass(ctx, g_css_style_sheet_class_id);
@@ -2122,6 +2219,7 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
     * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
+    sheetRefreshOriginClean(ctx, obj, data);
     return obj;
 }
 
@@ -2200,9 +2298,10 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
 @c fn qjs_css_style_sheet_get_css_rules(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_css_style_sheet_class_id) orelse return jsException();
-    const data = unsafe { @as(*const CSSStyleSheetData, @ptrCast(ptr)) };
+    let data = unsafe { @as(*CSSStyleSheetData, @ptrCast(ptr)) };
+    sheetRefreshOriginClean(ctx, this_val, data);
     if (!data.origin_clean) {
-        return webidlThrowDOMException(ctx, "Failed to read the 'cssRules' property from 'CSSStyleSheet': Cannot access rules", "SecurityError");
+        return createCSSRuleListInstance(ctx);
     }
     return JS_DupValue(ctx, data.rules_list);
 }
@@ -2210,6 +2309,7 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
 @c fn qjs_css_style_sheet_insert_rule(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_css_style_sheet_class_id) orelse return jsException();
     let data = unsafe { @as(*CSSStyleSheetData, @ptrCast(ptr)) };
+    sheetRefreshOriginClean(ctx, this_val, data);
     if (!data.origin_clean) {
         return webidlThrowDOMException(ctx, "Failed to execute 'insertRule' on 'CSSStyleSheet': Cannot access StyleSheet to insertRule", "SecurityError");
     }
@@ -2242,6 +2342,7 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
 @c fn qjs_css_style_sheet_delete_rule(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_css_style_sheet_class_id) orelse return jsException();
     let data = unsafe { @as(*CSSStyleSheetData, @ptrCast(ptr)) };
+    sheetRefreshOriginClean(ctx, this_val, data);
     if (!data.origin_clean) {
         return webidlThrowDOMException(ctx, "Failed to execute 'deleteRule' on 'CSSStyleSheet': Cannot access StyleSheet to deleteRule", "SecurityError");
     }

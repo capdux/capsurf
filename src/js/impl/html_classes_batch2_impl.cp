@@ -41,6 +41,7 @@ import {
     JS_ToFloat64,
     JS_FreeValue,
     JS_FreeValueRT,
+    JS_GetException,
     JS_DupValue,
     JS_GetOpaque,
     JS_SetOpaque,
@@ -79,6 +80,12 @@ import {
     htmlReflectGetBool,
     htmlReflectSetBool,
 } from "./html_reflect_impl.cp";
+import {
+    elementNativeGetAttr,
+    elementNativeSetAttr,
+    elementNativeRemoveAttr,
+    elementNativeHasAttr,
+} from "./element_core_impl.cp";
 
 pub let g_batch2_realm_state_class_id: u32 = 0;
 pub let g_html_anchor_element_class_id: u32 = 0;
@@ -165,21 +172,11 @@ fn jsToSliceAlloc(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u
 }
 
 fn callGetAttribute(ctx: *JSContext, el: JSValue, attr: []const u8): JSValue {
-    const f = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
-    defer JS_FreeValue(ctx, f);
-    if (!JS_IsFunction(ctx, f)) return jsNull();
-    const a = jsNewString(ctx, attr);
-    defer JS_FreeValue(ctx, a);
-    return jsCall1(ctx, f, el, a);
+    return elementNativeGetAttr(ctx, el, attr);
 }
 
 fn callSetAttribute(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValue) {
-    const f = unsafe { JS_GetPropertyStr(ctx, el, "setAttribute") };
-    defer JS_FreeValue(ctx, f);
-    if (!JS_IsFunction(ctx, f)) return;
-    const a = jsNewString(ctx, attr);
-    defer JS_FreeValue(ctx, a);
-    const res = jsCall2(ctx, f, el, a, val);
+    const res = elementNativeSetAttr(ctx, el, attr, val);
     JS_FreeValue(ctx, res);
 }
 
@@ -190,22 +187,12 @@ fn callSetAttributeStr(ctx: *JSContext, el: JSValue, attr: []const u8, s: []cons
 }
 
 fn callRemoveAttribute(ctx: *JSContext, el: JSValue, attr: []const u8) {
-    const f = unsafe { JS_GetPropertyStr(ctx, el, "removeAttribute") };
-    defer JS_FreeValue(ctx, f);
-    if (!JS_IsFunction(ctx, f)) return;
-    const a = jsNewString(ctx, attr);
-    defer JS_FreeValue(ctx, a);
-    const res = jsCall1(ctx, f, el, a);
+    const res = elementNativeRemoveAttr(ctx, el, attr);
     JS_FreeValue(ctx, res);
 }
 
 fn callHasAttribute(ctx: *JSContext, el: JSValue, attr: []const u8): bool {
-    const f = unsafe { JS_GetPropertyStr(ctx, el, "hasAttribute") };
-    defer JS_FreeValue(ctx, f);
-    if (!JS_IsFunction(ctx, f)) return false;
-    const a = jsNewString(ctx, attr);
-    defer JS_FreeValue(ctx, a);
-    const res = jsCall1(ctx, f, el, a);
+    const res = elementNativeHasAttr(ctx, el, attr);
     defer JS_FreeValue(ctx, res);
     if (jsIsException(res)) return false;
     return JS_ToBool(ctx, res) > 0;
@@ -1134,6 +1121,28 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
         * = JS_ToInt32(ctx, &h, hv);
         if (w > 0 || h > 0) return .{ w: w, h: h };
     }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const get_dims_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getImageResolvedDimensions") };
+    defer JS_FreeValue(ctx, get_dims_fn);
+    if (JS_IsFunction(ctx, get_dims_fn)) {
+        let args: [1]JSValue = [img];
+        const res = JS_Call(ctx, get_dims_fn, g, 1, unsafe { @ptrCast(&args[0]) });
+        defer JS_FreeValue(ctx, res);
+        if (jsIsException(res)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else if (isObjectOrFunction(res)) {
+            const wv = unsafe { JS_GetPropertyStr(ctx, res, "width") };
+            const hv = unsafe { JS_GetPropertyStr(ctx, res, "height") };
+            defer JS_FreeValue(ctx, wv);
+            defer JS_FreeValue(ctx, hv);
+            let w: i32 = 0;
+            let h: i32 = 0;
+            * = JS_ToInt32(ctx, &w, wv);
+            * = JS_ToInt32(ctx, &h, hv);
+            return .{ w: w, h: h };
+        }
+    }
     const raw_src = callGetAttribute(ctx, img, "src");
     defer JS_FreeValue(ctx, raw_src);
     if (!jsIsNull(raw_src) && !jsIsUndefined(raw_src)) {
@@ -1739,16 +1748,37 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
     * = argc;
     * = argv;
     if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    const fa = unsafe { JS_GetPropertyStr(ctx, this_val, "_forceAsync") };
-    const is_fa = JS_ToBool(ctx, fa) > 0;
-    JS_FreeValue(ctx, fa);
-    if (is_fa) return jsBool(true);
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const is_fa_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_isScriptForceAsync") };
+    defer JS_FreeValue(ctx, is_fa_fn);
+    if (JS_IsFunction(ctx, is_fa_fn)) {
+        const fa_res = jsCall1(ctx, is_fa_fn, g, this_val);
+        const is_fa = !jsIsException(fa_res) && JS_ToBool(ctx, fa_res) > 0;
+        if (jsIsException(fa_res)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        }
+        JS_FreeValue(ctx, fa_res);
+        if (is_fa) return jsBool(true);
+    }
     return jsBool(callHasAttribute(ctx, this_val, "async"));
 }
 
 @c fn qjs_script_async_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
-    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_forceAsync", jsBool(false)); }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const clr_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_clearScriptForceAsync") };
+    defer JS_FreeValue(ctx, clr_fn);
+    if (JS_IsFunction(ctx, clr_fn)) {
+        const res = jsCall1(ctx, clr_fn, g, this_val);
+        if (jsIsException(res)) {
+            const ex = JS_GetException(ctx);
+            JS_FreeValue(ctx, ex);
+        }
+        JS_FreeValue(ctx, res);
+    }
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetBool(ctx, this_val, "async", v);
 }

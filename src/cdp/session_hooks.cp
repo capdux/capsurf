@@ -4903,15 +4903,15 @@ pub const PAGE_INSERTED_SCRIPT_HOOKS_JS: []const u8 =
     "    if (rawSrc.indexOf('data:') === 0) { var decoded = decodeDataScriptUrl(rawSrc); Promise.resolve().then(function() { evalClassicCode(node, decoded, false); fireScriptEvent(node, 'load'); }); return; }\n" ++
     "    var absUrl = resolveUrlAbs(rawSrc);\n" ++
     "    if (isModule) {\n" ++
-    "      if (absUrl.indexOf('/__fixtures/') === -1 && typeof g.__capsurf_eval_module_script === 'function') {\n" ++
-    "        if (docCsp.length > 0 && typeof g.__capsurf_script_gate === 'function') {\n" ++
-    "          var gatedMod = g.__capsurf_script_gate('external', docOrigin, docCsp, absUrl, nonceAttr, integrityAttr, '0');\n" ++
-    "          if (gatedMod === null || gatedMod === undefined) {\n" ++
-    "            dispatchCspViolation(node, absUrl, 'script-src-elem', 'script-src', docCsp, '');\n" ++
-    "            Promise.resolve().then(function() { fireScriptEvent(node, 'error'); });\n" ++
-    "            return;\n" ++
-    "          }\n" ++
+    "      if (docCsp.length > 0 && typeof g.__capsurf_script_gate === 'function') {\n" ++
+    "        var gatedMod = g.__capsurf_script_gate('external', docOrigin, docCsp, absUrl, nonceAttr, integrityAttr, '0');\n" ++
+    "        if (gatedMod === null || gatedMod === undefined) {\n" ++
+    "          dispatchCspViolation(node, absUrl, 'script-src-elem', 'script-src', docCsp, '');\n" ++
+    "          Promise.resolve().then(function() { fireScriptEvent(node, 'error'); });\n" ++
+    "          return;\n" ++
     "        }\n" ++
+    "      }\n" ++
+    "      if (absUrl.indexOf('/__fixtures/') === -1 && typeof g.__capsurf_eval_module_script === 'function') {\n" ++
     "        if (typeof g.__capsurf_should_intercept_fetch === 'function' && g.__capsurf_should_intercept_fetch(absUrl, 'Script') && typeof g.fetch === 'function') {\n" ++
     "          g.fetch(absUrl, { _resourceType: 'script' }).then(function(res) {\n" ++
     "            if (!res || !res.ok) { fireScriptEvent(node, 'error'); return; }\n" ++

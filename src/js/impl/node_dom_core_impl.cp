@@ -1141,6 +1141,13 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                 JS_FreeValue(ctx, g);
             }
         } else if (std.mem.eql(u8, tag, "script")) {
+            const g_chk = JS_GetGlobalObject(ctx);
+            const h_ins = JS_GetPropertyStr(ctx, g_chk, "__capsurf_handle_inserted_script");
+            const has_ins_hook = JS_IsFunction(ctx, h_ins);
+            JS_FreeValue(ctx, h_ins);
+            JS_FreeValue(ctx, g_chk);
+            if (has_ins_hook) return;
+
             if (getPropBool(ctx, node, "_alreadyStarted")) {
                 if (!getPropBool(ctx, node, "_capsurfPendingScriptCheck")) {
                     * = JS_SetPropertyStr(ctx, node, "_capsurfPendingScriptCheck", jsBool(true));
@@ -1172,7 +1179,9 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                 }
 
                 if (is_js) {
-                    const has_nomodule = nodeHasAttr(ctx, node, "nomodule");
+                    const has_nomodule = nodeHasAttr(ctx, node, "nomodule") || getPropBool(ctx, node, "noModule");
+                    if (!is_module && has_nomodule) return;
+                    if (is_module) return;
                     const has_src_attr = nodeHasAttr(ctx, node, "src");
                     const raw_src_attr = nodeGetAttr(ctx, node, "src");
                     defer JS_FreeValue(ctx, raw_src_attr);

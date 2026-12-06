@@ -13,6 +13,7 @@ import {
 } from "../../net/forbidden_headers.cp";
 import {
     isSafelistMethod,
+    isSafelistRequestHeader,
     isCorsUnsafeRequestHeader,
     needsPreflight,
     checkCorsResponse,
@@ -1689,7 +1690,7 @@ fn fcExecuteHttpFetch(
                 JS_FreeValue(ctx, req_hdrs_val);
                 return fcRejectTypeError(ctx, "Failed to execute 'fetch': invalid header");
             }
-            if (!isForbiddenRequestHeader(uh.name, uh.value)) {
+            if (!isForbiddenRequestHeader(uh.name, uh.value) && (!std.mem.eql(u8, mode_s, "no-cors") || isSafelistRequestHeader(uh.name, uh.value))) {
                 fcSetOrUpdateHeader(alloc, &req_headers, uh.name, uh.value);
             }
         }

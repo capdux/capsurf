@@ -896,43 +896,6 @@ fn wkfIsJsMime(ct: []const u8): bool {
         if (wkfEql(tag, "iframe") || wkfEql(tag, "frame")) {
             const cw = wkfGetStrProp(ctx, child, "contentWindow");
             JS_FreeValue(ctx, cw);
-        } else if (wkfEql(tag, "script")) {
-            const src_val = wkfGetStrProp(ctx, child, "src");
-            defer JS_FreeValue(ctx, src_val);
-            const already = wkfGetPropBool(ctx, child, "_capsurfScriptFetched") || wkfGetPropBool(ctx, child, "_alreadyStarted");
-            if (!already && jsToBool(ctx, src_val)) {
-                const s_src = wkfToSlice(ctx, alloc, src_val);
-                defer alloc.free(s_src);
-                if (s_src.len > 0 && !wkfEndsWith(s_src, "/testharness.js") && !wkfEndsWith(s_src, "/testharnessreport.js")) {
-                    unsafe {
-                        * = JS_SetPropertyStr(ctx, child, "_capsurfScriptFetched", jsBool(true));
-                        * = JS_SetPropertyStr(ctx, child, "_alreadyStarted", jsBool(true));
-                    }
-                    const fetch_fn = wkfGetStrProp(ctx, global, "fetch");
-                    defer JS_FreeValue(ctx, fetch_fn);
-                    if (JS_IsFunction(ctx, fetch_fn)) {
-                        const src_js = jsNewString(ctx, s_src);
-                        defer JS_FreeValue(ctx, src_js);
-                        let fargs: [1]JSValue = [src_js];
-                        const prom = unsafe { JS_Call(ctx, fetch_fn, global, 1, &fargs) };
-                        if (jsIsException(prom)) {
-                            wkfClearExc(ctx);
-                        } else {
-                            defer JS_FreeValue(ctx, prom);
-                            if (wkfIsObj(prom)) {
-                                let tdata: [1]JSValue = [JS_DupValue(ctx, child)];
-                                const on_ok = unsafe { JS_NewCFunctionData2(ctx, wkfScriptFetchThenFn, "", 1, 0, 1, &tdata) };
-                                const on_err = unsafe { JS_NewCFunctionData2(ctx, wkfScriptFetchErrFn, "", 0, 0, 1, &tdata) };
-                                JS_FreeValue(ctx, tdata[0]);
-                                defer JS_FreeValue(ctx, on_ok);
-                                defer JS_FreeValue(ctx, on_err);
-                                const p2 = wkfCallMethod2(ctx, prom, "then", on_ok, on_err);
-                                JS_FreeValue(ctx, p2);
-                            }
-                        }
-                    }
-                }
-            }
         } else if (wkfEql(tag, "audio") || wkfEql(tag, "video")) {
             const src_val = wkfGetStrProp(ctx, child, "src");
             defer JS_FreeValue(ctx, src_val);

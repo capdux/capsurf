@@ -6803,3 +6803,12 @@
   - `src/js/impl/{events_core,history_location}_impl.cp`（`__capsurf_nativeEvents` 原生事件构造器防覆写保护）
   - `src/js/impl/{window_kbd_focus,node_dom_core}_impl.cp`（动态 `<script>` 双向互斥去重）
   - `GEMINI.md`（追加 3 小时效率审计固化规则）
+
+### Phase 1389 (2026-12-07)
+- **修改**：
+  - `src/js/impl/request_response_impl.cp`（`jsInt` 替换 `JS_ParseJSON` 状态码构造 + `rrNewHeaders` 先设 `_guard`）
+  - `src/js/impl/fetch_core_impl.cp`（`no-cors` 请求头 `isSafelistRequestHeader` 过滤）
+  - `src/js/impl/cssom_rules_impl.cp`（`sheetRefreshOriginClean` 跨源 `<link>` `origin_clean` 校验）
+  - `src/js/impl/html_classes_batch2_impl.cp`（`__capsurf_getImageResolvedDimensions` 回退、原生属性反射、`force_async_scripts` 对接）
+  - `src/js/impl/{element_core,html_reflect}_impl.cp`（`elementNative*Attr` 消除 `setAttribute` 覆写递归）
+  - `src/js/impl/{window_kbd_focus,node_dom_core}_impl.cp` & `src/cdp/session_hooks.cp`（统一动态 `<script>` 路径与 `isModule` CSP 门禁）
