@@ -6351,3 +6351,6 @@
   - `src/js/impl/css_style_decl_impl.cp` (新增): 实现完整内联样式解析、简写展开/折叠、`!important`、`pendingVar`、Proxy get/set/keys/descriptor 与序列化。
   - `src/js/qjs_engine.cp`, `src/js/dom_binding.cp`: 修复 `JS_IsArray` 为 QuickJS-NG 单参 `bool` 签名并注册 `registerCssStyleDeclHelpers`。
   - `src/js/shim/element/element.js`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 L7-1071 并替换为极简 Proxy 壳；`runtime.js` 降至 `4,201,064` B（-38,821 B）。
+- **Phase 1319B (`animations.js` Easing & Color CP Sink)**:
+  - `src/js/impl/cssom_impl.cp`: 对接 `cap:css` `CssEasingFunction.parse`/`.sample(t)`，暴露 `__capsurf_validate_easing` 与 `__capsurf_eval_easing`。
+  - `src/js/shim/animations.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `solveCubicBezier` 与手写 cubic-bezier/steps/color 解析，改调 CP 原生实现（保留 `linear(...)` 兜底）；`runtime.js` 降至 `4,196,228` B（-4,836 B）。

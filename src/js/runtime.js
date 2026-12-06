@@ -57634,38 +57634,11 @@
   function validateEasingString(easing) {
     if (easing === undefined || easing === null) return "linear";
     const s = String(easing).trim().toLowerCase();
-    if (
-      s === "linear" ||
-      s === "ease" ||
-      s === "ease-in" ||
-      s === "ease-out" ||
-      s === "ease-in-out" ||
-      s === "step-start" ||
-      s === "step-end"
-    ) {
+    if (typeof globalThis.__capsurf_validate_easing === "function" && globalThis.__capsurf_validate_easing(s)) {
       return s;
     }
-    const cb = s.match(/^cubic-bezier\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*\)$/);
-    if (cb) {
-      const x1 = parseFloat(cb[1]);
-      const y1 = parseFloat(cb[2]);
-      const x2 = parseFloat(cb[3]);
-      const y2 = parseFloat(cb[4]);
-      if (
-        isFinite(x1) && isFinite(y1) && isFinite(x2) && isFinite(y2) &&
-        x1 >= 0 && x1 <= 1 && x2 >= 0 && x2 <= 1
-      ) {
-        return s;
-      }
+    if (s.startsWith("cubic-bezier(")) {
       throw new TypeError("Failed to parse easing '" + easing + "': cubic-bezier x values must be in [0, 1].");
-    }
-    const st = s.match(/^steps\(\s*(\d+)(?:\s*,\s*(start|end|jump-start|jump-end|jump-none|jump-both))?\s*\)$/);
-    if (st) {
-      const count = parseInt(st[1], 10);
-      const jump = st[2] || "end";
-      if (count > 0 && !(jump === "jump-none" && count < 2)) {
-        return s;
-      }
     }
     if (s.startsWith("linear(") && s.endsWith(")")) {
       const body = s.slice(7, -1).trim();
@@ -57759,90 +57732,13 @@
     return frames;
   }
 
-  function solveCubicBezier(x1, y1, x2, y2, t) {
-    if (t === 0) return 0;
-    if (t === 1) return 1;
-    if (t < 0) {
-      let slope = 0;
-      if (x1 > 0) slope = y1 / x1;
-      else if (x1 === 0 && y1 === 0 && x2 > 0) slope = y2 / x2;
-      return slope * t;
-    }
-    if (t > 1) {
-      let slope = 0;
-      if (x2 < 1) slope = (1 - y2) / (1 - x2);
-      else if (x2 === 1 && y2 === 1 && x1 < 1) slope = (1 - y1) / (1 - x1);
-      return 1 + slope * (t - 1);
-    }
-    // Solve B_x(u) = t for u in [0, 1] using Newton-Raphson + bisection fallback
-    const sampleX = function (u) {
-      const inv = 1 - u;
-      return 3 * inv * inv * u * x1 + 3 * inv * u * u * x2 + u * u * u;
-    };
-    const sampleDX = function (u) {
-      const inv = 1 - u;
-      return 3 * inv * inv * x1 + 6 * inv * u * (x2 - x1) + 3 * u * u * (1 - x2);
-    };
-    const sampleY = function (u) {
-      const inv = 1 - u;
-      return 3 * inv * inv * u * y1 + 3 * inv * u * u * y2 + u * u * u;
-    };
-    let u = t;
-    for (let i = 0; i < 8; i++) {
-      const err = sampleX(u) - t;
-      if (Math.abs(err) < 1e-10) return sampleY(u);
-      const d = sampleDX(u);
-      if (Math.abs(d) < 1e-10) break;
-      u -= err / d;
-      if (u < 0 || u > 1) break;
-    }
-    let lo = 0, hi = 1;
-    u = t;
-    for (let i = 0; i < 32; i++) {
-      const x = sampleX(u);
-      if (Math.abs(x - t) < 1e-10) break;
-      if (x < t) lo = u;
-      else hi = u;
-      u = 0.5 * (lo + hi);
-    }
-    return sampleY(u);
-  }
-
   function evaluateAnimationEasing(easing, t) {
     if (!easing || easing === "linear") return t;
     const s = String(easing).trim().toLowerCase();
     if (s === "linear") return t;
-    if (s === "ease") return solveCubicBezier(0.25, 0.1, 0.25, 1.0, t);
-    if (s === "ease-in") return solveCubicBezier(0.42, 0.0, 1.0, 1.0, t);
-    if (s === "ease-out") return solveCubicBezier(0.0, 0.0, 0.58, 1.0, t);
-    if (s === "ease-in-out") return solveCubicBezier(0.42, 0.0, 0.58, 1.0, t);
-    const cb = s.match(/^cubic-bezier\(\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^)]+)\s*\)$/);
-    if (cb) {
-      const x1 = parseFloat(cb[1]);
-      const y1 = parseFloat(cb[2]);
-      const x2 = parseFloat(cb[3]);
-      const y2 = parseFloat(cb[4]);
-      if (!isNaN(x1) && !isNaN(y1) && !isNaN(x2) && !isNaN(y2)) {
-        return solveCubicBezier(x1, y1, x2, y2, t);
-      }
-    }
-    let stEff = s;
-    if (s === "step-start") stEff = "steps(1, start)";
-    else if (s === "step-end") stEff = "steps(1, end)";
-    const st = stEff.match(/^steps\(\s*(\d+)(?:\s*,\s*(start|end|jump-start|jump-end|jump-none|jump-both))?\s*\)$/);
-    if (st) {
-      const steps = parseInt(st[1], 10);
-      const jump = st[2] || "end";
-      let currentStep = Math.floor(t * steps);
-      if (jump === "start" || jump === "jump-start" || jump === "jump-both") {
-        currentStep += 1;
-      }
-      let jumps = steps;
-      if (jump === "jump-none") jumps = steps - 1;
-      else if (jump === "jump-both") jumps = steps + 1;
-      if (t >= 0 && currentStep < 0) currentStep = 0;
-      if (t <= 1 && currentStep > jumps) currentStep = jumps;
-      return jumps > 0 ? currentStep / jumps : 1;
+    if (typeof globalThis.__capsurf_eval_easing === "function") {
+      const nativeRes = globalThis.__capsurf_eval_easing(s, t);
+      if (nativeRes !== null && nativeRes !== undefined) return nativeRes;
     }
     if (s.startsWith("linear(") && s.endsWith(")")) {
       const rawStops = s.slice(7, -1).split(",").map((x) => x.trim()).filter(Boolean);
@@ -57908,46 +57804,9 @@
   }
 
   function parseAnimColor(str) {
-    if (typeof str !== "string") return null;
-    const s = str.trim().toLowerCase();
-    const named = {
-      black: [0, 0, 0, 1], white: [255, 255, 255, 1], red: [255, 0, 0, 1],
-      green: [0, 128, 0, 1], blue: [0, 0, 255, 1], yellow: [255, 255, 0, 1],
-      transparent: [0, 0, 0, 0],
-    };
-    if (Object.prototype.hasOwnProperty.call(named, s)) return named[s];
-    if (s.startsWith("#")) {
-      const hex = s.slice(1);
-      if (hex.length === 3) {
-        return [
-          parseInt(hex[0] + hex[0], 16),
-          parseInt(hex[1] + hex[1], 16),
-          parseInt(hex[2] + hex[2], 16),
-          1,
-        ];
-      }
-      if (hex.length === 6) {
-        return [
-          parseInt(hex.slice(0, 2), 16),
-          parseInt(hex.slice(2, 4), 16),
-          parseInt(hex.slice(4, 6), 16),
-          1,
-        ];
-      }
-      if (hex.length === 8) {
-        return [
-          parseInt(hex.slice(0, 2), 16),
-          parseInt(hex.slice(2, 4), 16),
-          parseInt(hex.slice(4, 6), 16),
-          parseInt(hex.slice(6, 8), 16) / 255,
-        ];
-      }
-    }
-    const m = s.match(/^rgba?\(\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)(?:\s*[,/]\s*([0-9.]+))?\s*\)$/);
-    if (m) {
-      return [parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]), m[4] !== undefined ? parseFloat(m[4]) : 1];
-    }
-    return null;
+    return (typeof str === "string" && typeof globalThis.__capsurf_css_parse_rgba === "function")
+      ? globalThis.__capsurf_css_parse_rgba(str)
+      : null;
   }
 
   function splitTopLevelCommas(str) {
