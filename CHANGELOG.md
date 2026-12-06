@@ -6374,3 +6374,9 @@
 - **Phase 1322B (`DOMParser.parseFromString("text/html")` Native HTML5 Sink)**:
   - `src/js/dom_binding.cp`: 新增 `js_capsurf_parse_html_doc`（`__capsurf_parse_html_doc`），以 `new_doc.allocString` 持久化 HTML 缓冲并调用 `Document.parseHtml`。
   - `src/js/shim/parser.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 移除 `parser.js` 手写 JS HTML 正则分词器改调 `__capsurf_parse_html_doc`；`runtime.js` 降至 `4,156,265` B（-4,767 B）。
+- **Phase 1323A (`Element.prototype.{querySelector, querySelectorAll, matches, closest}` Native Binding)**:
+  - `src/js/dom_binding.cp`, `src/js/shim/index.js`: 新增 `js_element_query_selector*`/`js_element_matches`/`js_element_closest` 并挂载到 `el_proto`，在 `index.js` 启用原生作用域查询快路径。
+- **Phase 1323B (`Crypto`, `SubtleCrypto`, `CryptoKey`, `CryptoKeyPair` Native CP Sink)**:
+  - `src/js/qjs_engine.cp`: 新增 `JSGCObjectHeader`、`JS_MarkValue`、`JS_FreeValueRT`、`JS_NewPromiseCapability`、`JS_ParseJSON` 与 `JSClassDef.gc_mark` 类型签名。
+  - `src/js/impl/crypto_impl.cp` (新增): 完整原生实现 WebCrypto API（`getRandomValues`、`randomUUID`、`digest`、`generateKey`、`importKey`、`exportKey`、`deriveBits`、`deriveKey`、`unwrapKey` 等）。
+  - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 调用 `registerCryptoClasses` 并删除 `window.js` L26277-26807；`runtime.js` 降至 `4,128,619` B（-27,646 B）。

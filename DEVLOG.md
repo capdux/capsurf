@@ -4167,3 +4167,5 @@
   - 为 `src/css/matcher.cp` 补齐 `:checked`、`:disabled`、`:enabled` 及严格子树前序遍历的 `querySelectorScoped`/`querySelectorAllScoped`，为下一步整块移除 `src/js/shim/selector.js` 扫清核心底座障碍。
 - **Phase 1322B — `DOMParser` HTML5 原生解析桥接与零拷贝生命周期修复**:
   - `Document.parseHtml` 在 Arena 中保存对输入 HTML 字符串的零拷贝切片；JS 桥接层先经 `new_doc.allocString(html_str)` 移交 Arena 所有权后再调用 `parseHtml`，彻底消除临时缓冲 `free` 导致的指针失效。
+- **Phase 1323 — `Element` 原生选择器与 WebCrypto API 全面下沉**:
+  - `el_proto.{querySelector, querySelectorAll, matches, closest}` 直连 `Matcher.querySelectorScoped` / `matchesSelectorList`；`crypto_impl.cp` 以 `JS_NewPromiseCapability` 与 `CryptoKeyData` 接管全套 WebCrypto 接口，`window.js` 单次削减 530 行（~27.6 KB），`/WebCryptoAPI/` 一次通过 16,957 个子测试。

@@ -9,6 +9,7 @@ import { registerCssomHelpers } from "./impl/cssom_impl.cp";
 import { registerCssStyleDeclHelpers } from "./impl/css_style_decl_impl.cp";
 import { register_html_reflect_all } from "./gen/html_reflect_idl.cp";
 import { registerEncodingClasses } from "./impl/encoding_impl.cp";
+import { registerCryptoClasses } from "./impl/crypto_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -70,7 +71,7 @@ import {
 } from "./qjs_engine.cp";
 
 import { Document, NodeId, NULL_NODE, NodeType, containsDisplayNone } from "../dom/dom.cp";
-import { Matcher } from "../css/matcher.cp";
+import { Matcher, SelectorList } from "../css/matcher.cp";
 import {
     StyleSheet,
     Cascade,
@@ -4190,6 +4191,87 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     return arr;
 }
 
+@c fn js_element_query_selector(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsNull();
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsNull();
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const doc = el.dom_ctx.doc;
+    if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return jsNull();
+    const sel_str = jsToSlice(ctx, unsafe { argv[0] });
+    defer std.heap.page_allocator.free(sel_str);
+    const target_id = Matcher.querySelectorScoped(doc, el.node_id, sel_str);
+    if (target_id == NULL_NODE) return jsNull();
+    return createJsElement(ctx, el.dom_ctx, target_id);
+}
+
+@c fn js_element_query_selector_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return JS_NewArray(ctx);
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return JS_NewArray(ctx);
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const doc = el.dom_ctx.doc;
+    if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return JS_NewArray(ctx);
+    const max_cap = doc.nodes.items.len;
+    if (max_cap == 0) return JS_NewArray(ctx);
+    const matched_ids = std.heap.page_allocator.alloc(NodeId, max_cap) catch return JS_NewArray(ctx);
+    defer std.heap.page_allocator.free(matched_ids);
+    let matched_count: usize = 0;
+    {
+        const sel_str = jsToSlice(ctx, unsafe { argv[0] });
+        defer std.heap.page_allocator.free(sel_str);
+        matched_count = Matcher.querySelectorAllScoped(doc, el.node_id, sel_str, matched_ids);
+    }
+    const arr = JS_NewArray(ctx);
+    let i: u32 = 0;
+    while (i < matched_count) : (i += 1) {
+        const el_val = createJsElement(ctx, el.dom_ctx, matched_ids[@as(usize, i)]);
+        * = JS_SetPropertyUint32(ctx, arr, i, el_val);
+    }
+    return arr;
+}
+
+@c fn js_element_matches(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsBool(false);
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsBool(false);
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const doc = el.dom_ctx.doc;
+    if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return jsBool(false);
+    if (doc.nodes.items[@as(usize, el.node_id)].node_type != NodeType.Element) return jsBool(false);
+    const sel_str = jsToSlice(ctx, unsafe { argv[0] });
+    defer std.heap.page_allocator.free(sel_str);
+    const list = SelectorList.parse(sel_str);
+    if (list.count == 0) return jsBool(false);
+    return jsBool(Matcher.matchesSelectorList(doc, el.node_id, list));
+}
+
+@c fn js_element_closest(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsNull();
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsNull();
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const doc = el.dom_ctx.doc;
+    if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return jsNull();
+    const sel_str = jsToSlice(ctx, unsafe { argv[0] });
+    defer std.heap.page_allocator.free(sel_str);
+    const list = SelectorList.parse(sel_str);
+    if (list.count == 0) return jsNull();
+    let curr: NodeId = el.node_id;
+    while (curr != NULL_NODE && @as(usize, curr) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, curr)];
+        if (cn.node_type == NodeType.Element) {
+            if (Matcher.matchesSelectorList(doc, curr, list)) {
+                return createJsElement(ctx, el.dom_ctx, curr);
+            }
+        } else {
+            break;
+        }
+        curr = cn.parent;
+    }
+    return jsNull();
+}
+
 @c fn js_document_get_element_by_id(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) return jsNull();
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
@@ -5145,6 +5227,10 @@ pub fn mountDom(
     defineMethod(raw_ctx, el_proto, "removeChild", js_element_remove_child, 1);
     defineMethod(raw_ctx, el_proto, "replaceChild", js_element_replace_child, 2);
     defineMethod(raw_ctx, el_proto, "getBoundingClientRect", js_element_get_bounding_client_rect, 0);
+    defineMethod(raw_ctx, el_proto, "querySelector", js_element_query_selector, 1);
+    defineMethod(raw_ctx, el_proto, "querySelectorAll", js_element_query_selector_all, 1);
+    defineMethod(raw_ctx, el_proto, "matches", js_element_matches, 1);
+    defineMethod(raw_ctx, el_proto, "closest", js_element_closest, 1);
 
     defineGetterSetter(raw_ctx, el_proto, "id", js_element_get_id, js_element_set_id);
     defineGetterSetter(raw_ctx, el_proto, "className", js_element_get_class_name, js_element_set_class_name);
@@ -5346,6 +5432,7 @@ pub fn mountDom(
     registerCssStyleDeclHelpers(raw_ctx, global_obj);
     register_html_reflect_all(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerEncodingClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerCryptoClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_doc", js_capsurf_parse_html_doc, 2);
 
     const saved_limit = ctx.runtime.state.reduction_limit;

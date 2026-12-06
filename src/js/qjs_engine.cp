@@ -6,6 +6,7 @@ pub @c {
     @opaque struct JSRuntime {}
     @opaque struct JSContext {}
     @opaque struct JSModuleDef {}
+    @opaque struct JSGCObjectHeader {}
 
     struct JSValueUnion {
         uint64: u64;
@@ -19,7 +20,7 @@ pub @c {
     struct JSClassDef {
         class_name: [*c]const u8;
         finalizer: (@c fn(rt: *JSRuntime, val: JSValue))?;
-        gc_mark: *!?;
+        gc_mark: (@c fn(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?))?;
         call_fn: *!?;
         exotic: *!?;
     }
@@ -27,6 +28,7 @@ pub @c {
     fn JS_NewRuntime(): (*JSRuntime)?;
     fn JS_FreeRuntime(rt: *JSRuntime);
     fn JS_RunGC(rt: *JSRuntime);
+    fn JS_MarkValue(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?);
     fn JS_SetMemoryLimit(rt: *JSRuntime, limit: usize);
     fn JS_SetMaxStackSize(rt: *JSRuntime, stack_size: usize);
     fn JS_UpdateStackTop(rt: *JSRuntime);
@@ -95,11 +97,13 @@ pub @c {
     fn JS_ToCStringLen2(ctx: *const JSContext, plen: *usize, val: JSValue, cesu8: i32): [*]const u8!?;
     fn JS_FreeCString(ctx: *const JSContext, ptr: [*]const u8!?);
     fn JS_FreeValue(ctx: *const JSContext, v: JSValue);
+    fn JS_FreeValueRT(rt: *JSRuntime, v: JSValue);
     fn JS_DupValue(ctx: *const JSContext, v: JSValue): JSValue;
     fn JS_IsPromise(val: JSValue): bool;
     fn JS_PromiseState(ctx: *JSContext, promise: JSValue): i32;
     fn JS_PromiseResult(ctx: *JSContext, promise: JSValue): JSValue;
     fn JS_JSONStringify(ctx: *JSContext, obj: JSValue, replacer: JSValue, space0: JSValue): JSValue;
+    fn JS_ParseJSON(ctx: *const JSContext, buf: [*c]const u8, buf_len: usize, filename: [*c]const u8): JSValue;
     fn JS_ToBool(ctx: *JSContext, val: JSValue): i32;
     fn JS_ToInt32(ctx: *JSContext, pres: *i32, val: JSValue): i32;
     fn JS_ToInt64(ctx: *JSContext, pres: *i64, val: JSValue): i32;
@@ -110,6 +114,7 @@ pub @c {
     fn JS_GetArrayBuffer(ctx: *const JSContext, psize: *usize, obj: JSValue): [*]u8!?;
     fn JS_GetTypedArrayBuffer(ctx: *JSContext, obj: JSValue, pbyte_offset: *usize, pbyte_length: *usize, pbytes_per_element: *usize): JSValue;
     fn JS_GetTypedArrayType(obj: JSValue): i32;
+    fn JS_NewPromiseCapability(ctx: *JSContext, resolving_funcs: [*]JSValue!): JSValue;
     fn JS_SetPrototype(ctx: *JSContext, obj: JSValue, proto_val: JSValue): i32;
     fn JS_SetConstructor(ctx: *JSContext, func_obj: JSValue, proto: JSValue): i32;
     fn JS_SetConstructorBit(ctx: *JSContext, func_obj: JSValue, val: bool): bool;

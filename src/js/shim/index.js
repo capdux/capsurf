@@ -742,7 +742,13 @@ function installShim(global) {
     }, "getContext");
     
     // Add selector methods
+    const _origElQS = global.Element.prototype.querySelector;
+    const _origElQSA = global.Element.prototype.querySelectorAll;
     global.Element.prototype.querySelector = wrapQuerySelector(function(sel) {
+        if (_origElQS && typeof sel === "string" && !(this._shadowRoot || this.shadowRoot) &&
+            !/:(?:dir|focus|state|valid|invalid|defined)|::slotted|&|\\|\0|[^\x00-\x7f]/i.test(sel)) {
+            return _origElQS.call(this, sel);
+        }
         if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
             const self = this;
             return findInScope(self, sel, function (el) {
@@ -752,6 +758,10 @@ function installShim(global) {
         return null;
     });
     global.Element.prototype.querySelectorAll = wrapQuerySelectorAll(function(sel) {
+        if (_origElQSA && typeof sel === "string" && !(this._shadowRoot || this.shadowRoot) &&
+            !/:(?:dir|focus|state|valid|invalid|defined)|::slotted|&|\\|\0|[^\x00-\x7f]/i.test(sel)) {
+            return _origElQSA.call(this, sel);
+        }
         if (typeof findInScope === "function" && typeof matchesElementSelector === "function") {
             const self = this;
             return findInScope(self, sel, function (el) {
