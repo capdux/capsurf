@@ -4197,3 +4197,5 @@
   - `event.js` 仅余基类 `Event`/`CustomEvent`（~390 行），其余 32 个子类已全部下沉 CP；`fetch_impl.cp` 通过 `_guard` getter/setter 与 `Request`/`Response` 无缝衔接。
 - **Phase 1330B — `History`/`Location` 与 `XMLHttpRequest`/`EventSource` 下沉 CP 底座**:
   - `history_location_impl.cp` 与 `xhr_sse_impl.cp` 单波削减 `window.js` 1,096 行（-48,464 B），`runtime.js` 累计瘦身达 542,572 B。
+- **Phase 1331A — `Blob`/`File` 与纯属性反射 HTML 接口下沉 CP 底座**:
+  - `blob_file_impl.cp` 与 `html_reflect_idl.cp`（`HTMLFontElement`/`HTMLDetailsElement`）上线，`runtime.js` 降至 `3,730,552` B（累计瘦身 553,464 B）。

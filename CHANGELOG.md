@@ -6431,3 +6431,6 @@
   - `src/js/impl/history_location_impl.cp` (新增): 原生实现 `History`、`Location` 及状态栈/URL 解析同步。
   - `src/js/impl/xhr_sse_impl.cp` (新增): 原生实现 `XMLHttpRequestEventTarget`、`XMLHttpRequestUpload`、`XMLHttpRequest` 与 `EventSource`。
   - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 1,096 行；`runtime.js` 降至 `3,741,444` B（-48,464 B）。
+- **Phase 1331A (`Blob`/`File` + Pure HTML Reflect IDL Sink)**:
+  - `src/js/impl/blob_file_impl.cp` (新增/接入): 原生实现 `Blob`（含 `_bytes` 兼容 getter）、`File`、`FileList`。
+  - `src/js/dom_binding.cp`, `src/js/shim/file.js`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `Blob`/`File` 与 `HTMLFontElement`/`HTMLDetailsElement`（经 `html_reflect_idl.cp`），删除 `file.js` 243 行与 `html-classes.js` 79 行；`runtime.js` 降至 `3,730,552` B（-10,892 B）。

@@ -1196,41 +1196,6 @@ function installHtmlClasses(global) {
   if (typeof globalThis !== "undefined") globalThis.HTMLStyleElement = HTMLStyleElement;
   if (typeof window !== "undefined") window.HTMLStyleElement = HTMLStyleElement;
 
-  // 1.055 HTMLFontElement
-  function HTMLFontElement() {
-    if (HTMLElement._upgradeTarget) {
-      const target = HTMLElement._upgradeTarget;
-      HTMLElement._upgradeTarget = null;
-      return target;
-    }
-    throw new TypeError("Illegal constructor");
-  }
-  HTMLFontElement.prototype = Object.create(HTMLElementProto);
-  HTMLFontElement.prototype.constructor = HTMLFontElement;
-  Object.defineProperty(HTMLFontElement.prototype, Symbol.toStringTag, {
-    value: "HTMLFontElement",
-    configurable: true,
-  });
-  Object.defineProperty(HTMLFontElement.prototype, "color", {
-    get: function () { return this.getAttribute("color") || ""; },
-    set: function (v) { this.setAttribute("color", v === null ? "" : String(v)); },
-    configurable: true,
-  });
-  Object.defineProperty(HTMLFontElement.prototype, "face", {
-    get: function () { return this.getAttribute("face") || ""; },
-    set: function (v) { this.setAttribute("face", String(v)); },
-    configurable: true,
-  });
-  Object.defineProperty(HTMLFontElement.prototype, "size", {
-    get: function () { return this.getAttribute("size") || ""; },
-    set: function (v) { this.setAttribute("size", String(v)); },
-    configurable: true,
-  });
-  markNative(HTMLFontElement, "HTMLFontElement");
-  global.HTMLFontElement = HTMLFontElement;
-  if (typeof globalThis !== "undefined") globalThis.HTMLFontElement = HTMLFontElement;
-  if (typeof window !== "undefined") window.HTMLFontElement = HTMLFontElement;
-
   function defineAttrTokenList(proto, propName, attrName, supportedSet) {
     const slot = "_dtl_" + propName;
     Object.defineProperty(proto, propName, {
@@ -6417,50 +6382,9 @@ function installHtmlClasses(global) {
     globalThis.HTMLTemplateElement = HTMLTemplateElement;
   }
 
-  // 7.5 HTMLDetailsElement
-  function HTMLDetailsElement() {
-    HTMLElement.call(this);
-  }
-  HTMLDetailsElement.prototype = Object.create(HTMLElement.prototype);
-  HTMLDetailsElement.prototype.constructor = HTMLDetailsElement;
-  Object.defineProperty(HTMLDetailsElement.prototype, Symbol.toStringTag, {
-    value: "HTMLDetailsElement",
-    configurable: true,
-  });
-  Object.defineProperty(HTMLDetailsElement.prototype, "open", {
-    get: function () {
-      return typeof this.hasAttribute === "function" ? this.hasAttribute("open") : Boolean(this._open);
-    },
-    set: function (v) {
-      const boolVal = Boolean(v);
-      this._open = boolVal;
-      if (boolVal) {
-        if (typeof this.setAttribute === "function") this.setAttribute("open", "");
-      } else {
-        if (typeof this.removeAttribute === "function") this.removeAttribute("open");
-      }
-    },
-    configurable: true,
-  });
-  Object.defineProperty(HTMLDetailsElement.prototype, "name", {
-    get: function () {
-      const v = typeof this.getAttribute === "function" ? this.getAttribute("name") : this._name;
-      return v == null ? "" : String(v);
-    },
-    set: function (v) {
-      const str = v == null ? "" : String(v);
-      this._name = str;
-      if (typeof this.setAttribute === "function") this.setAttribute("name", str);
-    },
-    configurable: true,
-  });
-  markNative(HTMLDetailsElement, "HTMLDetailsElement");
-  global.HTMLDetailsElement = HTMLDetailsElement;
-  if (typeof globalThis !== "undefined") {
-    globalThis.HTMLDetailsElement = HTMLDetailsElement;
-  }
-  if (typeof window !== "undefined") {
-    window.HTMLDetailsElement = HTMLDetailsElement;
+  // 7.5 HTMLFontElement & HTMLDetailsElement registered via native CP html_reflect_idl
+  if (typeof global.__capsurf_register_pure_html_reflect_classes === "function") {
+    global.__capsurf_register_pure_html_reflect_classes();
   }
 
   // 8. SVG Interfaces & AnimatedString

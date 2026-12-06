@@ -75,6 +75,14 @@ pub let g_htmltimeelement_class_id: u32 = 0;
 pub let g_htmlquoteelement_class_id: u32 = 0;
 pub let g_htmlmodelement_class_id: u32 = 0;
 pub let g_htmlparamelement_class_id: u32 = 0;
+pub let g_htmlfontelement_class_id: u32 = 0;
+pub let g_htmlareaelement_class_id: u32 = 0;
+pub let g_htmlbaseelement_class_id: u32 = 0;
+pub let g_htmlsourceelement_class_id: u32 = 0;
+pub let g_htmlembedelement_class_id: u32 = 0;
+pub let g_htmlframeelement_class_id: u32 = 0;
+pub let g_htmltemplateelement_class_id: u32 = 0;
+pub let g_htmldetailselement_class_id: u32 = 0;
 pub let g_svggraphicselement_class_id: u32 = 0;
 pub let g_svggeometryelement_class_id: u32 = 0;
 pub let g_svgsvgelement_class_id: u32 = 0;
@@ -565,6 +573,26 @@ pub fn register_htmlbodyelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj:
     JS_FreeValue(ctx, proto);
 }
 
+@c fn qjs_htmlframesetelement_get_rows(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "rows");
+}
+
+@c fn qjs_htmlframesetelement_set_rows(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLFrameSetElement", "set rows")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "rows", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlframesetelement_get_cols(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "cols");
+}
+
+@c fn qjs_htmlframesetelement_set_cols(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLFrameSetElement", "set cols")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "cols", unsafe { argv[0] });
+}
+
 @c fn qjs_htmlframesetelement_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target;
     * = argc;
@@ -589,6 +617,8 @@ pub fn register_htmlframesetelement_idl(ctx: *JSContext, rt: *JSRuntime, global_
         JS_FreeValue(ctx, p_proto);
     }
     JS_FreeValue(ctx, p_ctor);
+    webidlDefineGetterSetter(ctx, proto, "rows", qjs_htmlframesetelement_get_rows, qjs_htmlframesetelement_set_rows);
+    webidlDefineGetterSetter(ctx, proto, "cols", qjs_htmlframesetelement_get_cols, qjs_htmlframesetelement_set_cols);
     webidlDefineToStringTag(ctx, proto, "HTMLFrameSetElement");
     JS_SetClassProto(ctx, g_htmlframesetelement_class_id, JS_DupValue(ctx, proto));
     const ctor = unsafe { JS_NewCFunction2(ctx, qjs_htmlframesetelement_ctor, "HTMLFrameSetElement", 0, 2, 0) };
@@ -1260,6 +1290,625 @@ pub fn register_htmlparamelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj
     const ctor = unsafe { JS_NewCFunction2(ctx, qjs_htmlparamelement_ctor, "HTMLParamElement", 0, 2, 0) };
     * = JS_SetConstructor(ctx, ctor, proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLParamElement", ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, proto);
+}
+
+@c fn qjs_htmlfontelement_get_color(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "color");
+}
+
+@c fn qjs_htmlfontelement_set_color(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLFontElement", "set color")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "color", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlfontelement_get_face(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "face");
+}
+
+@c fn qjs_htmlfontelement_set_face(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLFontElement", "set face")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "face", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlfontelement_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "size");
+}
+
+@c fn qjs_htmlfontelement_set_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLFontElement", "set size")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "size", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlfontelement_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+pub fn register_htmlfontelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    if (g_htmlfontelement_class_id == 0) {
+        * = JS_NewClassID(rt, &g_htmlfontelement_class_id);
+    }
+    let class_def = JSClassDef { class_name: "HTMLFontElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_htmlfontelement_class_id, &class_def);
+    webidlRegisterDescriptor(g_htmlfontelement_class_id, 0, "HTMLFontElement");
+    const proto = JS_NewObject(ctx);
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLElement") };
+    if (!jsIsUndefined(p_ctor)) {
+        const p_proto = unsafe { JS_GetPropertyStr(ctx, p_ctor, "prototype") };
+        if (!jsIsUndefined(p_proto)) {
+            * = JS_SetPrototype(ctx, proto, p_proto);
+        }
+        JS_FreeValue(ctx, p_proto);
+    }
+    JS_FreeValue(ctx, p_ctor);
+    webidlDefineGetterSetter(ctx, proto, "color", qjs_htmlfontelement_get_color, qjs_htmlfontelement_set_color);
+    webidlDefineGetterSetter(ctx, proto, "face", qjs_htmlfontelement_get_face, qjs_htmlfontelement_set_face);
+    webidlDefineGetterSetter(ctx, proto, "size", qjs_htmlfontelement_get_size, qjs_htmlfontelement_set_size);
+    webidlDefineToStringTag(ctx, proto, "HTMLFontElement");
+    JS_SetClassProto(ctx, g_htmlfontelement_class_id, JS_DupValue(ctx, proto));
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_htmlfontelement_ctor, "HTMLFontElement", 0, 2, 0) };
+    * = JS_SetConstructor(ctx, ctor, proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLFontElement", ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, proto);
+}
+
+@c fn qjs_htmlareaelement_get_alt(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "alt");
+}
+
+@c fn qjs_htmlareaelement_set_alt(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLAreaElement", "set alt")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "alt", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlareaelement_get_coords(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "coords");
+}
+
+@c fn qjs_htmlareaelement_set_coords(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLAreaElement", "set coords")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "coords", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlareaelement_get_shape(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "shape");
+}
+
+@c fn qjs_htmlareaelement_set_shape(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLAreaElement", "set shape")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "shape", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlareaelement_get_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "target");
+}
+
+@c fn qjs_htmlareaelement_set_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLAreaElement", "set target")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "target", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlareaelement_get_download(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "download");
+}
+
+@c fn qjs_htmlareaelement_set_download(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLAreaElement", "set download")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "download", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlareaelement_get_rel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "rel");
+}
+
+@c fn qjs_htmlareaelement_set_rel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLAreaElement", "set rel")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "rel", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlareaelement_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+pub fn register_htmlareaelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    if (g_htmlareaelement_class_id == 0) {
+        * = JS_NewClassID(rt, &g_htmlareaelement_class_id);
+    }
+    let class_def = JSClassDef { class_name: "HTMLAreaElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_htmlareaelement_class_id, &class_def);
+    webidlRegisterDescriptor(g_htmlareaelement_class_id, 0, "HTMLAreaElement");
+    const proto = JS_NewObject(ctx);
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLElement") };
+    if (!jsIsUndefined(p_ctor)) {
+        const p_proto = unsafe { JS_GetPropertyStr(ctx, p_ctor, "prototype") };
+        if (!jsIsUndefined(p_proto)) {
+            * = JS_SetPrototype(ctx, proto, p_proto);
+        }
+        JS_FreeValue(ctx, p_proto);
+    }
+    JS_FreeValue(ctx, p_ctor);
+    webidlDefineGetterSetter(ctx, proto, "alt", qjs_htmlareaelement_get_alt, qjs_htmlareaelement_set_alt);
+    webidlDefineGetterSetter(ctx, proto, "coords", qjs_htmlareaelement_get_coords, qjs_htmlareaelement_set_coords);
+    webidlDefineGetterSetter(ctx, proto, "shape", qjs_htmlareaelement_get_shape, qjs_htmlareaelement_set_shape);
+    webidlDefineGetterSetter(ctx, proto, "target", qjs_htmlareaelement_get_target, qjs_htmlareaelement_set_target);
+    webidlDefineGetterSetter(ctx, proto, "download", qjs_htmlareaelement_get_download, qjs_htmlareaelement_set_download);
+    webidlDefineGetterSetter(ctx, proto, "rel", qjs_htmlareaelement_get_rel, qjs_htmlareaelement_set_rel);
+    webidlDefineToStringTag(ctx, proto, "HTMLAreaElement");
+    JS_SetClassProto(ctx, g_htmlareaelement_class_id, JS_DupValue(ctx, proto));
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_htmlareaelement_ctor, "HTMLAreaElement", 0, 2, 0) };
+    * = JS_SetConstructor(ctx, ctor, proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLAreaElement", ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, proto);
+}
+
+@c fn qjs_htmlbaseelement_get_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "target");
+}
+
+@c fn qjs_htmlbaseelement_set_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLBaseElement", "set target")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "target", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlbaseelement_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+pub fn register_htmlbaseelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    if (g_htmlbaseelement_class_id == 0) {
+        * = JS_NewClassID(rt, &g_htmlbaseelement_class_id);
+    }
+    let class_def = JSClassDef { class_name: "HTMLBaseElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_htmlbaseelement_class_id, &class_def);
+    webidlRegisterDescriptor(g_htmlbaseelement_class_id, 0, "HTMLBaseElement");
+    const proto = JS_NewObject(ctx);
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLElement") };
+    if (!jsIsUndefined(p_ctor)) {
+        const p_proto = unsafe { JS_GetPropertyStr(ctx, p_ctor, "prototype") };
+        if (!jsIsUndefined(p_proto)) {
+            * = JS_SetPrototype(ctx, proto, p_proto);
+        }
+        JS_FreeValue(ctx, p_proto);
+    }
+    JS_FreeValue(ctx, p_ctor);
+    webidlDefineGetterSetter(ctx, proto, "target", qjs_htmlbaseelement_get_target, qjs_htmlbaseelement_set_target);
+    webidlDefineToStringTag(ctx, proto, "HTMLBaseElement");
+    JS_SetClassProto(ctx, g_htmlbaseelement_class_id, JS_DupValue(ctx, proto));
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_htmlbaseelement_ctor, "HTMLBaseElement", 0, 2, 0) };
+    * = JS_SetConstructor(ctx, ctor, proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLBaseElement", ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, proto);
+}
+
+@c fn qjs_htmlsourceelement_get_srcset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "srcset");
+}
+
+@c fn qjs_htmlsourceelement_set_srcset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLSourceElement", "set srcset")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "srcset", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlsourceelement_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "type");
+}
+
+@c fn qjs_htmlsourceelement_set_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLSourceElement", "set type")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "type", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlsourceelement_get_media(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "media");
+}
+
+@c fn qjs_htmlsourceelement_set_media(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLSourceElement", "set media")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "media", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlsourceelement_get_sizes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "sizes");
+}
+
+@c fn qjs_htmlsourceelement_set_sizes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLSourceElement", "set sizes")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "sizes", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlsourceelement_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetUInt(ctx, this_val, "width", 0);
+}
+
+@c fn qjs_htmlsourceelement_set_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLSourceElement", "set width")) return jsException();
+    return htmlReflectSetUInt(ctx, this_val, "width", unsafe { argv[0] }, 0);
+}
+
+@c fn qjs_htmlsourceelement_get_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetUInt(ctx, this_val, "height", 0);
+}
+
+@c fn qjs_htmlsourceelement_set_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLSourceElement", "set height")) return jsException();
+    return htmlReflectSetUInt(ctx, this_val, "height", unsafe { argv[0] }, 0);
+}
+
+@c fn qjs_htmlsourceelement_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+pub fn register_htmlsourceelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    if (g_htmlsourceelement_class_id == 0) {
+        * = JS_NewClassID(rt, &g_htmlsourceelement_class_id);
+    }
+    let class_def = JSClassDef { class_name: "HTMLSourceElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_htmlsourceelement_class_id, &class_def);
+    webidlRegisterDescriptor(g_htmlsourceelement_class_id, 0, "HTMLSourceElement");
+    const proto = JS_NewObject(ctx);
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLElement") };
+    if (!jsIsUndefined(p_ctor)) {
+        const p_proto = unsafe { JS_GetPropertyStr(ctx, p_ctor, "prototype") };
+        if (!jsIsUndefined(p_proto)) {
+            * = JS_SetPrototype(ctx, proto, p_proto);
+        }
+        JS_FreeValue(ctx, p_proto);
+    }
+    JS_FreeValue(ctx, p_ctor);
+    webidlDefineGetterSetter(ctx, proto, "srcset", qjs_htmlsourceelement_get_srcset, qjs_htmlsourceelement_set_srcset);
+    webidlDefineGetterSetter(ctx, proto, "type", qjs_htmlsourceelement_get_type, qjs_htmlsourceelement_set_type);
+    webidlDefineGetterSetter(ctx, proto, "media", qjs_htmlsourceelement_get_media, qjs_htmlsourceelement_set_media);
+    webidlDefineGetterSetter(ctx, proto, "sizes", qjs_htmlsourceelement_get_sizes, qjs_htmlsourceelement_set_sizes);
+    webidlDefineGetterSetter(ctx, proto, "width", qjs_htmlsourceelement_get_width, qjs_htmlsourceelement_set_width);
+    webidlDefineGetterSetter(ctx, proto, "height", qjs_htmlsourceelement_get_height, qjs_htmlsourceelement_set_height);
+    webidlDefineToStringTag(ctx, proto, "HTMLSourceElement");
+    JS_SetClassProto(ctx, g_htmlsourceelement_class_id, JS_DupValue(ctx, proto));
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_htmlsourceelement_ctor, "HTMLSourceElement", 0, 2, 0) };
+    * = JS_SetConstructor(ctx, ctor, proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLSourceElement", ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, proto);
+}
+
+@c fn qjs_htmlembedelement_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "type");
+}
+
+@c fn qjs_htmlembedelement_set_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLEmbedElement", "set type")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "type", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlembedelement_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "width");
+}
+
+@c fn qjs_htmlembedelement_set_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLEmbedElement", "set width")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "width", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlembedelement_get_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "height");
+}
+
+@c fn qjs_htmlembedelement_set_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLEmbedElement", "set height")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "height", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlembedelement_get_align(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "align");
+}
+
+@c fn qjs_htmlembedelement_set_align(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLEmbedElement", "set align")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "align", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlembedelement_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "name");
+}
+
+@c fn qjs_htmlembedelement_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLEmbedElement", "set name")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "name", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlembedelement_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+pub fn register_htmlembedelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    if (g_htmlembedelement_class_id == 0) {
+        * = JS_NewClassID(rt, &g_htmlembedelement_class_id);
+    }
+    let class_def = JSClassDef { class_name: "HTMLEmbedElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_htmlembedelement_class_id, &class_def);
+    webidlRegisterDescriptor(g_htmlembedelement_class_id, 0, "HTMLEmbedElement");
+    const proto = JS_NewObject(ctx);
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLElement") };
+    if (!jsIsUndefined(p_ctor)) {
+        const p_proto = unsafe { JS_GetPropertyStr(ctx, p_ctor, "prototype") };
+        if (!jsIsUndefined(p_proto)) {
+            * = JS_SetPrototype(ctx, proto, p_proto);
+        }
+        JS_FreeValue(ctx, p_proto);
+    }
+    JS_FreeValue(ctx, p_ctor);
+    webidlDefineGetterSetter(ctx, proto, "type", qjs_htmlembedelement_get_type, qjs_htmlembedelement_set_type);
+    webidlDefineGetterSetter(ctx, proto, "width", qjs_htmlembedelement_get_width, qjs_htmlembedelement_set_width);
+    webidlDefineGetterSetter(ctx, proto, "height", qjs_htmlembedelement_get_height, qjs_htmlembedelement_set_height);
+    webidlDefineGetterSetter(ctx, proto, "align", qjs_htmlembedelement_get_align, qjs_htmlembedelement_set_align);
+    webidlDefineGetterSetter(ctx, proto, "name", qjs_htmlembedelement_get_name, qjs_htmlembedelement_set_name);
+    webidlDefineToStringTag(ctx, proto, "HTMLEmbedElement");
+    JS_SetClassProto(ctx, g_htmlembedelement_class_id, JS_DupValue(ctx, proto));
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_htmlembedelement_ctor, "HTMLEmbedElement", 0, 2, 0) };
+    * = JS_SetConstructor(ctx, ctor, proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLEmbedElement", ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, proto);
+}
+
+@c fn qjs_htmlframeelement_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "name");
+}
+
+@c fn qjs_htmlframeelement_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLFrameElement", "set name")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "name", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlframeelement_get_scrolling(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "scrolling");
+}
+
+@c fn qjs_htmlframeelement_set_scrolling(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLFrameElement", "set scrolling")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "scrolling", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlframeelement_get_frameBorder(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "frameborder");
+}
+
+@c fn qjs_htmlframeelement_set_frameBorder(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLFrameElement", "set frameBorder")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "frameborder", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlframeelement_get_marginHeight(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "marginheight");
+}
+
+@c fn qjs_htmlframeelement_set_marginHeight(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLFrameElement", "set marginHeight")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "marginheight", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlframeelement_get_marginWidth(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "marginwidth");
+}
+
+@c fn qjs_htmlframeelement_set_marginWidth(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLFrameElement", "set marginWidth")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "marginwidth", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlframeelement_get_longDesc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "longdesc");
+}
+
+@c fn qjs_htmlframeelement_set_longDesc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLFrameElement", "set longDesc")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "longdesc", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlframeelement_get_noResize(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetBool(ctx, this_val, "noresize");
+}
+
+@c fn qjs_htmlframeelement_set_noResize(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLFrameElement", "set noResize")) return jsException();
+    return htmlReflectSetBool(ctx, this_val, "noresize", unsafe { argv[0] });
+}
+
+@c fn qjs_htmlframeelement_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+pub fn register_htmlframeelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    if (g_htmlframeelement_class_id == 0) {
+        * = JS_NewClassID(rt, &g_htmlframeelement_class_id);
+    }
+    let class_def = JSClassDef { class_name: "HTMLFrameElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_htmlframeelement_class_id, &class_def);
+    webidlRegisterDescriptor(g_htmlframeelement_class_id, 0, "HTMLFrameElement");
+    const proto = JS_NewObject(ctx);
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLElement") };
+    if (!jsIsUndefined(p_ctor)) {
+        const p_proto = unsafe { JS_GetPropertyStr(ctx, p_ctor, "prototype") };
+        if (!jsIsUndefined(p_proto)) {
+            * = JS_SetPrototype(ctx, proto, p_proto);
+        }
+        JS_FreeValue(ctx, p_proto);
+    }
+    JS_FreeValue(ctx, p_ctor);
+    webidlDefineGetterSetter(ctx, proto, "name", qjs_htmlframeelement_get_name, qjs_htmlframeelement_set_name);
+    webidlDefineGetterSetter(ctx, proto, "scrolling", qjs_htmlframeelement_get_scrolling, qjs_htmlframeelement_set_scrolling);
+    webidlDefineGetterSetter(ctx, proto, "frameBorder", qjs_htmlframeelement_get_frameBorder, qjs_htmlframeelement_set_frameBorder);
+    webidlDefineGetterSetter(ctx, proto, "marginHeight", qjs_htmlframeelement_get_marginHeight, qjs_htmlframeelement_set_marginHeight);
+    webidlDefineGetterSetter(ctx, proto, "marginWidth", qjs_htmlframeelement_get_marginWidth, qjs_htmlframeelement_set_marginWidth);
+    webidlDefineGetterSetter(ctx, proto, "longDesc", qjs_htmlframeelement_get_longDesc, qjs_htmlframeelement_set_longDesc);
+    webidlDefineGetterSetter(ctx, proto, "noResize", qjs_htmlframeelement_get_noResize, qjs_htmlframeelement_set_noResize);
+    webidlDefineToStringTag(ctx, proto, "HTMLFrameElement");
+    JS_SetClassProto(ctx, g_htmlframeelement_class_id, JS_DupValue(ctx, proto));
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_htmlframeelement_ctor, "HTMLFrameElement", 0, 2, 0) };
+    * = JS_SetConstructor(ctx, ctor, proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLFrameElement", ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, proto);
+}
+
+@c fn qjs_htmltemplateelement_get_shadowRootDelegatesFocus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetBool(ctx, this_val, "shadowrootdelegatesfocus");
+}
+
+@c fn qjs_htmltemplateelement_set_shadowRootDelegatesFocus(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLTemplateElement", "set shadowRootDelegatesFocus")) return jsException();
+    return htmlReflectSetBool(ctx, this_val, "shadowrootdelegatesfocus", unsafe { argv[0] });
+}
+
+@c fn qjs_htmltemplateelement_get_shadowRootClonable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetBool(ctx, this_val, "shadowrootclonable");
+}
+
+@c fn qjs_htmltemplateelement_set_shadowRootClonable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLTemplateElement", "set shadowRootClonable")) return jsException();
+    return htmlReflectSetBool(ctx, this_val, "shadowrootclonable", unsafe { argv[0] });
+}
+
+@c fn qjs_htmltemplateelement_get_shadowRootSerializable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetBool(ctx, this_val, "shadowrootserializable");
+}
+
+@c fn qjs_htmltemplateelement_set_shadowRootSerializable(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLTemplateElement", "set shadowRootSerializable")) return jsException();
+    return htmlReflectSetBool(ctx, this_val, "shadowrootserializable", unsafe { argv[0] });
+}
+
+@c fn qjs_htmltemplateelement_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+pub fn register_htmltemplateelement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    if (g_htmltemplateelement_class_id == 0) {
+        * = JS_NewClassID(rt, &g_htmltemplateelement_class_id);
+    }
+    let class_def = JSClassDef { class_name: "HTMLTemplateElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_htmltemplateelement_class_id, &class_def);
+    webidlRegisterDescriptor(g_htmltemplateelement_class_id, 0, "HTMLTemplateElement");
+    const proto = JS_NewObject(ctx);
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLElement") };
+    if (!jsIsUndefined(p_ctor)) {
+        const p_proto = unsafe { JS_GetPropertyStr(ctx, p_ctor, "prototype") };
+        if (!jsIsUndefined(p_proto)) {
+            * = JS_SetPrototype(ctx, proto, p_proto);
+        }
+        JS_FreeValue(ctx, p_proto);
+    }
+    JS_FreeValue(ctx, p_ctor);
+    webidlDefineGetterSetter(ctx, proto, "shadowRootDelegatesFocus", qjs_htmltemplateelement_get_shadowRootDelegatesFocus, qjs_htmltemplateelement_set_shadowRootDelegatesFocus);
+    webidlDefineGetterSetter(ctx, proto, "shadowRootClonable", qjs_htmltemplateelement_get_shadowRootClonable, qjs_htmltemplateelement_set_shadowRootClonable);
+    webidlDefineGetterSetter(ctx, proto, "shadowRootSerializable", qjs_htmltemplateelement_get_shadowRootSerializable, qjs_htmltemplateelement_set_shadowRootSerializable);
+    webidlDefineToStringTag(ctx, proto, "HTMLTemplateElement");
+    JS_SetClassProto(ctx, g_htmltemplateelement_class_id, JS_DupValue(ctx, proto));
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_htmltemplateelement_ctor, "HTMLTemplateElement", 0, 2, 0) };
+    * = JS_SetConstructor(ctx, ctor, proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLTemplateElement", ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, proto);
+}
+
+@c fn qjs_htmldetailselement_get_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetBool(ctx, this_val, "open");
+}
+
+@c fn qjs_htmldetailselement_set_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLDetailsElement", "set open")) return jsException();
+    return htmlReflectSetBool(ctx, this_val, "open", unsafe { argv[0] });
+}
+
+@c fn qjs_htmldetailselement_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "name");
+}
+
+@c fn qjs_htmldetailselement_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!webidlRequireArgc(ctx, argc, 1, "HTMLDetailsElement", "set name")) return jsException();
+    return htmlReflectSetStr(ctx, this_val, "name", unsafe { argv[0] });
+}
+
+@c fn qjs_htmldetailselement_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+pub fn register_htmldetailselement_idl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    if (g_htmldetailselement_class_id == 0) {
+        * = JS_NewClassID(rt, &g_htmldetailselement_class_id);
+    }
+    let class_def = JSClassDef { class_name: "HTMLDetailsElement", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_htmldetailselement_class_id, &class_def);
+    webidlRegisterDescriptor(g_htmldetailselement_class_id, 0, "HTMLDetailsElement");
+    const proto = JS_NewObject(ctx);
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLElement") };
+    if (!jsIsUndefined(p_ctor)) {
+        const p_proto = unsafe { JS_GetPropertyStr(ctx, p_ctor, "prototype") };
+        if (!jsIsUndefined(p_proto)) {
+            * = JS_SetPrototype(ctx, proto, p_proto);
+        }
+        JS_FreeValue(ctx, p_proto);
+    }
+    JS_FreeValue(ctx, p_ctor);
+    webidlDefineGetterSetter(ctx, proto, "open", qjs_htmldetailselement_get_open, qjs_htmldetailselement_set_open);
+    webidlDefineGetterSetter(ctx, proto, "name", qjs_htmldetailselement_get_name, qjs_htmldetailselement_set_name);
+    webidlDefineToStringTag(ctx, proto, "HTMLDetailsElement");
+    JS_SetClassProto(ctx, g_htmldetailselement_class_id, JS_DupValue(ctx, proto));
+    const ctor = unsafe { JS_NewCFunction2(ctx, qjs_htmldetailselement_ctor, "HTMLDetailsElement", 0, 2, 0) };
+    * = JS_SetConstructor(ctx, ctor, proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "HTMLDetailsElement", ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, proto);
 }
 
@@ -3281,6 +3930,14 @@ pub fn register_html_reflect_all(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     register_htmlquoteelement_idl(ctx, rt, global_obj);
     register_htmlmodelement_idl(ctx, rt, global_obj);
     register_htmlparamelement_idl(ctx, rt, global_obj);
+    register_htmlfontelement_idl(ctx, rt, global_obj);
+    register_htmlareaelement_idl(ctx, rt, global_obj);
+    register_htmlbaseelement_idl(ctx, rt, global_obj);
+    register_htmlsourceelement_idl(ctx, rt, global_obj);
+    register_htmlembedelement_idl(ctx, rt, global_obj);
+    register_htmlframeelement_idl(ctx, rt, global_obj);
+    register_htmltemplateelement_idl(ctx, rt, global_obj);
+    register_htmldetailselement_idl(ctx, rt, global_obj);
     register_svggraphicselement_idl(ctx, rt, global_obj);
     register_svggeometryelement_idl(ctx, rt, global_obj);
     register_svgsvgelement_idl(ctx, rt, global_obj);

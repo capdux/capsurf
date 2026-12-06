@@ -22,7 +22,10 @@ interface HTMLPreElement : HTMLElement {};
 interface HTMLBRElement : HTMLElement {};
 interface HTMLHRElement : HTMLElement {};
 interface HTMLBodyElement : HTMLElement {};
-interface HTMLFrameSetElement : HTMLElement {};
+interface HTMLFrameSetElement : HTMLElement {
+  [Reflect="rows"] attribute DOMString rows;
+  [Reflect="cols"] attribute DOMString cols;
+};
 interface HTMLHeadElement : HTMLElement {};
 interface HTMLHtmlElement : HTMLElement {};
 interface HTMLTitleElement : HTMLElement {};
@@ -59,6 +62,63 @@ interface HTMLModElement : HTMLElement {};
 interface HTMLParamElement : HTMLElement {
   [Reflect="name"] attribute DOMString name;
   [Reflect="value"] attribute DOMString value;
+};
+
+interface HTMLFontElement : HTMLElement {
+  [Reflect="color"] attribute DOMString color;
+  [Reflect="face"] attribute DOMString face;
+  [Reflect="size"] attribute DOMString size;
+};
+
+interface HTMLAreaElement : HTMLElement {
+  [Reflect="alt"] attribute DOMString alt;
+  [Reflect="coords"] attribute DOMString coords;
+  [Reflect="shape"] attribute DOMString shape;
+  [Reflect="target"] attribute DOMString target;
+  [Reflect="download"] attribute DOMString download;
+  [Reflect="rel"] attribute DOMString rel;
+};
+
+interface HTMLBaseElement : HTMLElement {
+  [Reflect="target"] attribute DOMString target;
+};
+
+interface HTMLSourceElement : HTMLElement {
+  [Reflect="srcset"] attribute DOMString srcset;
+  [Reflect="type"] attribute DOMString type;
+  [Reflect="media"] attribute DOMString media;
+  [Reflect="sizes"] attribute DOMString sizes;
+  [Reflect="width", ReflectDefault=0] attribute unsigned long width;
+  [Reflect="height", ReflectDefault=0] attribute unsigned long height;
+};
+
+interface HTMLEmbedElement : HTMLElement {
+  [Reflect="type"] attribute DOMString type;
+  [Reflect="width"] attribute DOMString width;
+  [Reflect="height"] attribute DOMString height;
+  [Reflect="align"] attribute DOMString align;
+  [Reflect="name"] attribute DOMString name;
+};
+
+interface HTMLFrameElement : HTMLElement {
+  [Reflect="name"] attribute DOMString name;
+  [Reflect="scrolling"] attribute DOMString scrolling;
+  [Reflect="frameborder"] attribute DOMString frameBorder;
+  [Reflect="marginheight"] attribute DOMString marginHeight;
+  [Reflect="marginwidth"] attribute DOMString marginWidth;
+  [Reflect="longdesc"] attribute DOMString longDesc;
+  [Reflect="noresize"] attribute boolean noResize;
+};
+
+interface HTMLTemplateElement : HTMLElement {
+  [Reflect="shadowrootdelegatesfocus"] attribute boolean shadowRootDelegatesFocus;
+  [Reflect="shadowrootclonable"] attribute boolean shadowRootClonable;
+  [Reflect="shadowrootserializable"] attribute boolean shadowRootSerializable;
+};
+
+interface HTMLDetailsElement : HTMLElement {
+  [Reflect="open"] attribute boolean open;
+  [Reflect="name"] attribute DOMString name;
 };
 
 interface SVGGraphicsElement : SVGElement {};
