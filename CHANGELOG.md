@@ -6504,3 +6504,6 @@
 - **Phase 1342B (`canvas2d.js` Complete Native CP Sink)**:
   - `src/js/impl/canvas2d_impl.cp` (增强): 新增原生 `OffscreenCanvas`、`OffscreenCanvasRenderingContext2D`、`__capsurf_encode_png_base64` 与 `__capsurf_get_canvas_bitmaps`。
   - `src/js/dom_binding.cp`, `src/js/shim/canvas2d.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 调整注册顺序并彻底清空 `canvas2d.js`；`runtime.js` 降至 `2,184,381` B（-6,431 B）。
+- **Phase 1343A (`DataTransfer*` & `file.js` Native CP Sink)**:
+  - `src/js/impl/blob_file_impl.cp` (增强): 新增原生 `DataTransferItem`、`DataTransferItemList`（Exotic 索引）、`DataTransfer` 与 `__capsurf_createFileList`。
+  - `src/js/shim/file.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 精简 `file.js` 至 9 行桥接；`runtime.js` 降至 `2,170,802` B（-13,579 B）。

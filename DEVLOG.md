@@ -4245,3 +4245,5 @@
   - `html_shim_parser_impl.cp` 上线并彻底清空 `parser.js`，`runtime.js` 降至 `2,190,812` B（累计瘦身 2,093,204 B）。
 - **Phase 1342B — `OffscreenCanvas` 与 `canvas2d.js` 全量下沉 CP 底座**:
   - `canvas2d.js` 彻底清空，`OffscreenCanvas` 原生通过 Test 7；`runtime.js` 降至 `2,184,381` B（累计瘦身 2,099,635 B）。
+- **Phase 1343A — `DataTransfer` 与 `file.js` 全量下沉 CP 底座**:
+  - `blob_file_impl.cp` 补齐 `DataTransfer`/`DataTransferItem`/`DataTransferItemList` 与 `createFileList` 桥接，`file.js` 精简至 9 行，`runtime.js` 降至 `2,170,802` B（累计瘦身 2,113,214 B）。

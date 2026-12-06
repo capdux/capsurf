@@ -23,6 +23,8 @@ import {
     JS_GetGlobalObject,
     JS_GetProperty,
     JS_GetPropertyStr,
+    JS_GetPropertyUint32,
+    JS_SetPropertyStr,
     JS_SetPropertyUint32,
     JS_DefinePropertyValue,
     JS_DefinePropertyValueStr,
@@ -74,6 +76,7 @@ import {
     webidlRegisterDescriptor,
     webidlCheckBrand,
     webidlThrowTypeError,
+    webidlThrowDOMException,
     webidlDefineMethod,
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
@@ -86,6 +89,9 @@ import {
 let g_blob_class_id: u32 = 0;
 let g_file_class_id: u32 = 0;
 let g_filelist_class_id: u32 = 0;
+let g_dti_class_id: u32 = 0;
+let g_dtil_class_id: u32 = 0;
+let g_dt_class_id: u32 = 0;
 
 struct BlobData {
     bytes: []u8,
@@ -1214,4 +1220,657 @@ pub fn registerBlobFileClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "FileList", fl_ctor, JS_PROP_C_W_E); }
 
     JS_FreeValue(ctx, fl_proto);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_createFileList", qjs_create_file_list_global, 1);
+    registerDataTransferClasses(ctx, rt, global_obj);
+}
+
+// ============================================================================
+// DataTransferItem, DataTransferItemList, DataTransfer
+// ============================================================================
+
+struct DataTransferItemData {
+    kind: []u8; // "string" | "file"
+    mime: []u8;
+    str_val: []u8;
+    file_val: JSValue;
+}
+
+struct DataTransferData {
+    items: std.ArrayListUnmanaged(JSValue) = .empty;
+    drop_effect: []u8;
+    effect_allowed: []u8;
+    item_list: JSValue;
+}
+
+struct DataTransferItemListData {
+    dt: JSValue;
+}
+
+@c fn qjs_create_file_list_global(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const alloc = std.heap.c_allocator;
+    let files: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer {
+        for (f of files.items) JS_FreeValue(ctx, f);
+        files.deinit(alloc);
+    }
+    if (argc >= 1 && unsafe { argv[0].tag == JS_TAG_OBJECT }) {
+        const len_v = unsafe { JS_GetPropertyStr(ctx, argv[0], "length") };
+        let f_len: f64 = 0.0;
+        * = JS_ToFloat64(ctx, &f_len, len_v);
+        JS_FreeValue(ctx, len_v);
+        const n: i32 = if (f_len > 0.0) @as(i32, @intFromFloat(@min(f_len, 4096.0))) else 0;
+        let i: i32 = 0;
+        while (i < n) : (i += 1) {
+            files.append(alloc, JS_GetPropertyUint32(ctx, unsafe { argv[0] }, @as(u32, @intCast(i)))) catch {};
+        }
+    }
+    return createFileListJS(ctx, files.items);
+}
+
+fn dtNormalizeFormat(alloc: std.mem.Allocator, fmt: []const u8): []u8 {
+    const low = std.ascii.allocLowerString(alloc, fmt) catch return alloc.dupe(u8, "") catch unreachable;
+    if (std.mem.eql(u8, low, "text")) {
+        alloc.free(low);
+        return alloc.dupe(u8, "text/plain") catch unreachable;
+    }
+    if (std.mem.eql(u8, low, "url")) {
+        alloc.free(low);
+        return alloc.dupe(u8, "text/uri-list") catch unreachable;
+    }
+    return low;
+}
+
+fn dtJsToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) return alloc.dupe(u8, "") catch unreachable;
+    defer JS_FreeCString(ctx, ptr);
+    const out = alloc.alloc(u8, len) catch return alloc.dupe(u8, "") catch unreachable;
+    unsafe { @memcpy(out, ptr.?[0..len]); }
+    return out;
+}
+
+@c fn qjs_dti_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_dti_class_id)) {
+        let d = unsafe { @as(*DataTransferItemData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        alloc.free(d.kind);
+        alloc.free(d.mime);
+        alloc.free(d.str_val);
+        JS_FreeValueRT(rt, d.file_val);
+        alloc.destroy(d);
+    }
+}
+
+@c fn qjs_dti_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_dti_class_id)) {
+        const d = unsafe { @as(*DataTransferItemData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, d.file_val, mark_func);
+    }
+}
+
+@c fn qjs_dti_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+fn createDtiJS(ctx: *JSContext, kind: []const u8, mime: []const u8, str_val: []const u8, file_val: JSValue): JSValue {
+    const alloc = std.heap.c_allocator;
+    const obj = JS_NewObjectClass(ctx, g_dti_class_id);
+    if (jsIsException(obj)) return obj;
+    let d = alloc.create(DataTransferItemData) catch return jsException();
+    d.* = DataTransferItemData{
+        kind: alloc.dupe(u8, kind) catch unreachable,
+        mime: alloc.dupe(u8, mime) catch unreachable,
+        str_val: alloc.dupe(u8, str_val) catch unreachable,
+        file_val: JS_DupValue(ctx, file_val),
+    };
+    * = unsafe { JS_SetOpaque(obj, @ptrCast(d)) };
+    return obj;
+}
+
+@c fn qjs_dti_get_kind(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_dti_class_id);
+    if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const d = unsafe { @as(*DataTransferItemData, @ptrCast(ptr.?)) };
+    return jsNewString(ctx, d.kind);
+}
+
+@c fn qjs_dti_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_dti_class_id);
+    if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const d = unsafe { @as(*DataTransferItemData, @ptrCast(ptr.?)) };
+    return jsNewString(ctx, d.mime);
+}
+
+@c fn qjs_dti_get_as_file(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_dti_class_id);
+    if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const d = unsafe { @as(*DataTransferItemData, @ptrCast(ptr.?)) };
+    if (std.mem.eql(u8, d.kind, "file")) return JS_DupValue(ctx, d.file_val);
+    return jsNull();
+}
+
+@c fn qjs_dti_get_as_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = JS_GetOpaque(this_val, g_dti_class_id);
+    if (ptr == null) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const d = unsafe { @as(*DataTransferItemData, @ptrCast(ptr.?)) };
+    if (!std.mem.eql(u8, d.kind, "string")) return jsUndefined();
+    const cb = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (!JS_IsFunction(ctx, cb)) return jsUndefined();
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const st_fn = unsafe { JS_GetPropertyStr(ctx, g, "setTimeout") };
+    defer JS_FreeValue(ctx, st_fn);
+    const str_js = jsNewString(ctx, d.str_val);
+    if (JS_IsFunction(ctx, st_fn)) {
+        // Queue via setTimeout(function(){ cb(str); }, 0) or direct microtask
+        const qmt = unsafe { JS_GetPropertyStr(ctx, g, "queueMicrotask") };
+        if (JS_IsFunction(ctx, qmt)) {
+            let args: [1]JSValue = [str_js];
+            const r = unsafe { JS_Call(ctx, cb, jsUndefined(), 1, @ptrCast(&args[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+        } else {
+            let args: [1]JSValue = [str_js];
+            const r = unsafe { JS_Call(ctx, cb, jsUndefined(), 1, @ptrCast(&args[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+        }
+        JS_FreeValue(ctx, qmt);
+    } else {
+        let args: [1]JSValue = [str_js];
+        const r = unsafe { JS_Call(ctx, cb, jsUndefined(), 1, @ptrCast(&args[0])) };
+        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, str_js);
+    return jsUndefined();
+}
+
+@c fn qjs_dtil_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_dtil_class_id)) {
+        let d = unsafe { @as(*DataTransferItemListData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, d.dt);
+        std.heap.c_allocator.destroy(d);
+    }
+}
+
+@c fn qjs_dtil_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_dtil_class_id)) {
+        const d = unsafe { @as(*DataTransferItemListData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, d.dt, mark_func);
+    }
+}
+
+fn getDtDataFromDtil(ctx: *JSContext, dtil_val: JSValue): (*DataTransferData)? {
+    * = ctx;
+    const lp = JS_GetOpaque(dtil_val, g_dtil_class_id) orelse return null;
+    const ld = unsafe { @as(*DataTransferItemListData, @ptrCast(lp)) };
+    const dp = JS_GetOpaque(ld.dt, g_dt_class_id) orelse return null;
+    return unsafe { @as(*DataTransferData, @ptrCast(dp)) };
+}
+
+@c fn qjs_dtil_get_own_property(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32 {
+    const dtd = getDtDataFromDtil(ctx, obj) orelse return 0;
+    let len: usize = 0;
+    const cstr = JS_AtomToCStringLen(ctx, &len, prop);
+    if (cstr == null) return 0;
+    defer JS_FreeCString(ctx, cstr);
+    const name = unsafe { cstr.?[0..len] };
+    if (name.len == 0) return 0;
+    for (ch of name) {
+        if (ch < '0' || ch > '9') return 0;
+    }
+    const idx = std.fmt.parseInt(usize, name, 10) catch return 0;
+    if (idx < dtd.items.items.len) {
+        desc.flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+        desc.value = JS_DupValue(ctx, dtd.items.items[idx]);
+        desc.getter = jsUndefined();
+        desc.setter = jsUndefined();
+        return 1;
+    }
+    return 0;
+}
+
+const DTIL_EXOTIC = JSClassExoticMethods{
+    get_own_property: qjs_dtil_get_own_property,
+    get_own_property_names: null,
+    delete_property: null,
+    define_own_property: null,
+    has_property: null,
+    get_property: null,
+    set_property: null,
+};
+
+@c fn qjs_dtil_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_dtil_get_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const dtd = getDtDataFromDtil(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsInt(@as(i32, @intCast(dtd.items.items.len)));
+}
+
+@c fn qjs_dtil_add(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let dtd = getDtDataFromDtil(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'add' on 'DataTransferItemList': 1 argument required, but only 0 present.");
+    }
+    const alloc = std.heap.c_allocator;
+    const data_v = unsafe { argv[0] };
+    if (argc == 1) {
+        if (JS_GetOpaque(data_v, g_file_class_id) == null) {
+            return webidlThrowTypeError(ctx, "Failed to execute 'add' on 'DataTransferItemList': parameter 1 is not of type 'File'.");
+        }
+        const tv = unsafe { JS_GetPropertyStr(ctx, data_v, "type") };
+        const mime = dtJsToSlice(ctx, alloc, tv);
+        defer alloc.free(mime);
+        JS_FreeValue(ctx, tv);
+        const item = createDtiJS(ctx, "file", mime, "", data_v);
+        if (!jsIsException(item)) dtd.items.append(alloc, JS_DupValue(ctx, item)) catch {};
+        return item;
+    }
+    const raw_type = dtJsToSlice(ctx, alloc, unsafe { argv[1] });
+    defer alloc.free(raw_type);
+    const norm = dtNormalizeFormat(alloc, raw_type);
+    defer alloc.free(norm);
+    const str_val = dtJsToSlice(ctx, alloc, data_v);
+    defer alloc.free(str_val);
+
+    for (it of dtd.items.items) {
+        if (p := JS_GetOpaque(it, g_dti_class_id)) {
+            const idata = unsafe { @as(*DataTransferItemData, @ptrCast(p)) };
+            if (std.mem.eql(u8, idata.kind, "string") && std.mem.eql(u8, idata.mime, norm)) {
+                return webidlThrowDOMException(ctx, "An item already exists for this type.", "NotSupportedError");
+            }
+        }
+    }
+    const item = createDtiJS(ctx, "string", norm, str_val, jsNull());
+    if (!jsIsException(item)) dtd.items.append(alloc, JS_DupValue(ctx, item)) catch {};
+    return item;
+}
+
+@c fn qjs_dtil_remove(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let dtd = getDtDataFromDtil(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return jsUndefined();
+    let f: f64 = 0.0;
+    * = JS_ToFloat64(ctx, &f, unsafe { argv[0] });
+    const idx: usize = if (std.math.isNan(f) || std.math.isInf(f) || f < 0.0) 0 else @as(usize, @intFromFloat(@trunc(f)));
+    if (idx >= dtd.items.items.len) return jsUndefined();
+    const removed = dtd.items.orderedRemove(idx);
+    JS_FreeValue(ctx, removed);
+    return jsUndefined();
+}
+
+@c fn qjs_dtil_clear(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    let dtd = getDtDataFromDtil(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    for (it of dtd.items.items) JS_FreeValue(ctx, it);
+    dtd.items.clearRetainingCapacity();
+    return jsUndefined();
+}
+
+@c fn qjs_dtil_iterator(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const dtd = getDtDataFromDtil(ctx, this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    const arr = JS_NewArray(ctx);
+    let i: usize = 0;
+    while (i < dtd.items.items.len) : (i += 1) {
+        * = JS_SetPropertyUint32(ctx, arr, @as(u32, @intCast(i)), JS_DupValue(ctx, dtd.items.items[i]));
+    }
+    const sym_atom = bfGetSymbolIteratorAtom(ctx);
+    if (sym_atom != 0) {
+        const iter_fn = JS_GetProperty(ctx, arr, sym_atom);
+        JS_FreeAtom(ctx, sym_atom);
+        if (JS_IsFunction(ctx, iter_fn)) {
+            let dummy: [1]JSValue = [jsUndefined()];
+            const it = unsafe { JS_Call(ctx, iter_fn, arr, 0, @ptrCast(&dummy[0])) };
+            JS_FreeValue(ctx, iter_fn);
+            JS_FreeValue(ctx, arr);
+            return it;
+        }
+        JS_FreeValue(ctx, iter_fn);
+    }
+    return arr;
+}
+
+@c fn qjs_dt_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_dt_class_id)) {
+        let d = unsafe { @as(*DataTransferData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        for (it of d.items.items) JS_FreeValueRT(rt, it);
+        d.items.deinit(alloc);
+        alloc.free(d.drop_effect);
+        alloc.free(d.effect_allowed);
+        JS_FreeValueRT(rt, d.item_list);
+        alloc.destroy(d);
+    }
+}
+
+@c fn qjs_dt_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_dt_class_id)) {
+        const d = unsafe { @as(*DataTransferData, @ptrCast(ptr)) };
+        for (it of d.items.items) JS_MarkValue(rt, it, mark_func);
+        JS_MarkValue(rt, d.item_list, mark_func);
+    }
+}
+
+@c fn qjs_dt_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'DataTransfer': Please use the 'new' operator.");
+    }
+    const obj = JS_NewObjectClass(ctx, g_dt_class_id);
+    if (jsIsException(obj)) return obj;
+    const alloc = std.heap.c_allocator;
+    let d = alloc.create(DataTransferData) catch return jsException();
+    const dtil = JS_NewObjectClass(ctx, g_dtil_class_id);
+    if (!jsIsException(dtil)) {
+        let ld = alloc.create(DataTransferItemListData) catch return jsException();
+        ld.* = DataTransferItemListData{ dt: JS_DupValue(ctx, obj) };
+        * = unsafe { JS_SetOpaque(dtil, @ptrCast(ld)) };
+    }
+    d.* = DataTransferData{
+        items: .empty,
+        drop_effect: alloc.dupe(u8, "none") catch unreachable,
+        effect_allowed: alloc.dupe(u8, "uninitialized") catch unreachable,
+        item_list: dtil,
+    };
+    * = unsafe { JS_SetOpaque(obj, @ptrCast(d)) };
+    return obj;
+}
+
+@c fn qjs_dt_get_drop_effect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    const d = unsafe { @as(*DataTransferData, @ptrCast(ptr)) };
+    return jsNewString(ctx, d.drop_effect);
+}
+
+@c fn qjs_dt_set_drop_effect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let d = unsafe { @as(*DataTransferData, @ptrCast(JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
+    if (argc < 1) return jsUndefined();
+    const alloc = std.heap.c_allocator;
+    const s = dtJsToSlice(ctx, alloc, unsafe { argv[0] });
+    if (std.mem.eql(u8, s, "none") || std.mem.eql(u8, s, "copy") || std.mem.eql(u8, s, "link") || std.mem.eql(u8, s, "move")) {
+        alloc.free(d.drop_effect);
+        d.drop_effect = s;
+    } else {
+        alloc.free(s);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_dt_get_effect_allowed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    const d = unsafe { @as(*DataTransferData, @ptrCast(ptr)) };
+    return jsNewString(ctx, d.effect_allowed);
+}
+
+@c fn qjs_dt_set_effect_allowed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let d = unsafe { @as(*DataTransferData, @ptrCast(JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
+    if (argc < 1) return jsUndefined();
+    const alloc = std.heap.c_allocator;
+    const s = dtJsToSlice(ctx, alloc, unsafe { argv[0] });
+    if (std.mem.eql(u8, s, "none") || std.mem.eql(u8, s, "copy") || std.mem.eql(u8, s, "copyLink") ||
+        std.mem.eql(u8, s, "copyMove") || std.mem.eql(u8, s, "link") || std.mem.eql(u8, s, "linkMove") ||
+        std.mem.eql(u8, s, "move") || std.mem.eql(u8, s, "all") || std.mem.eql(u8, s, "uninitialized")) {
+        alloc.free(d.effect_allowed);
+        d.effect_allowed = s;
+    } else {
+        alloc.free(s);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_dt_get_items(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    const d = unsafe { @as(*DataTransferData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, d.item_list);
+}
+
+@c fn qjs_dt_get_files(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    const d = unsafe { @as(*DataTransferData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    let files: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer files.deinit(alloc);
+    for (it of d.items.items) {
+        if (ip := JS_GetOpaque(it, g_dti_class_id)) {
+            const idata = unsafe { @as(*DataTransferItemData, @ptrCast(ip)) };
+            if (std.mem.eql(u8, idata.kind, "file")) {
+                files.append(alloc, idata.file_val) catch {};
+            }
+        }
+    }
+    return createFileListJS(ctx, files.items);
+}
+
+@c fn qjs_dt_get_types(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    const d = unsafe { @as(*DataTransferData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    let seen: std.ArrayListUnmanaged([]const u8) = .empty;
+    defer seen.deinit(alloc);
+    const out = JS_NewArray(ctx);
+    let idx: u32 = 0;
+    let has_files = false;
+    for (it of d.items.items) {
+        if (ip := JS_GetOpaque(it, g_dti_class_id)) {
+            const idata = unsafe { @as(*DataTransferItemData, @ptrCast(ip)) };
+            if (std.mem.eql(u8, idata.kind, "file")) {
+                has_files = true;
+            } else {
+                let dup = false;
+                for (s of seen.items) {
+                    if (std.mem.eql(u8, s, idata.mime)) { dup = true; break; }
+                }
+                if (!dup) {
+                    seen.append(alloc, idata.mime) catch {};
+                    * = JS_SetPropertyUint32(ctx, out, idx, jsNewString(ctx, idata.mime));
+                    idx += 1;
+                }
+            }
+        }
+    }
+    if (has_files) {
+        let dup = false;
+        for (s of seen.items) {
+            if (std.mem.eql(u8, s, "Files")) { dup = true; break; }
+        }
+        if (!dup) * = JS_SetPropertyUint32(ctx, out, idx, jsNewString(ctx, "Files"));
+    }
+    return out;
+}
+
+@c fn qjs_dt_set_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let d = unsafe { @as(*DataTransferData, @ptrCast(JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
+    const alloc = std.heap.c_allocator;
+    const raw_fmt = if (argc >= 1) dtJsToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(raw_fmt);
+    const norm = dtNormalizeFormat(alloc, raw_fmt);
+    defer alloc.free(norm);
+    const str_val = if (argc >= 2 && !jsIsNull(unsafe { argv[1] }) && !jsIsUndefined(unsafe { argv[1] })) dtJsToSlice(ctx, alloc, unsafe { argv[1] }) else alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(str_val);
+
+    for (it of d.items.items) {
+        if (ip := JS_GetOpaque(it, g_dti_class_id)) {
+            let idata = unsafe { @as(*DataTransferItemData, @ptrCast(ip)) };
+            if (std.mem.eql(u8, idata.kind, "string") && std.mem.eql(u8, idata.mime, norm)) {
+                alloc.free(idata.str_val);
+                idata.str_val = alloc.dupe(u8, str_val) catch unreachable;
+                return jsUndefined();
+            }
+        }
+    }
+    const item = createDtiJS(ctx, "string", norm, str_val, jsNull());
+    if (!jsIsException(item)) d.items.append(alloc, item) catch {};
+    return jsUndefined();
+}
+
+@c fn qjs_dt_get_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
+    const d = unsafe { @as(*DataTransferData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const raw_fmt = if (argc >= 1) dtJsToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(raw_fmt);
+    const norm = dtNormalizeFormat(alloc, raw_fmt);
+    defer alloc.free(norm);
+
+    for (it of d.items.items) {
+        if (ip := JS_GetOpaque(it, g_dti_class_id)) {
+            const idata = unsafe { @as(*DataTransferItemData, @ptrCast(ip)) };
+            if (std.mem.eql(u8, idata.kind, "string") && std.mem.eql(u8, idata.mime, norm)) {
+                return jsNewString(ctx, idata.str_val);
+            }
+        }
+    }
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_dt_clear_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let d = unsafe { @as(*DataTransferData, @ptrCast(JS_GetOpaque(this_val, g_dt_class_id) orelse return webidlThrowTypeError(ctx, "Illegal invocation"))) };
+    const alloc = std.heap.c_allocator;
+    if (argc < 1 || jsIsUndefined(unsafe { argv[0] })) {
+        let i: usize = d.items.items.len;
+        while (i > 0) {
+            i -= 1;
+            const it = d.items.items[i];
+            if (ip := JS_GetOpaque(it, g_dti_class_id)) {
+                const idata = unsafe { @as(*DataTransferItemData, @ptrCast(ip)) };
+                if (std.mem.eql(u8, idata.kind, "string")) {
+                    JS_FreeValue(ctx, d.items.orderedRemove(i));
+                }
+            }
+        }
+        return jsUndefined();
+    }
+    const raw_fmt = dtJsToSlice(ctx, alloc, unsafe { argv[0] });
+    defer alloc.free(raw_fmt);
+    const norm = dtNormalizeFormat(alloc, raw_fmt);
+    defer alloc.free(norm);
+    let i: usize = d.items.items.len;
+    while (i > 0) {
+        i -= 1;
+        const it = d.items.items[i];
+        if (ip := JS_GetOpaque(it, g_dti_class_id)) {
+            const idata = unsafe { @as(*DataTransferItemData, @ptrCast(ip)) };
+            if (std.mem.eql(u8, idata.kind, "string") && std.mem.eql(u8, idata.mime, norm)) {
+                JS_FreeValue(ctx, d.items.orderedRemove(i));
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_dt_set_drag_image(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsUndefined();
+}
+
+fn registerDataTransferClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    if (g_dti_class_id == 0) * = JS_NewClassID(rt, &g_dti_class_id);
+    let dti_def = JSClassDef{
+        class_name: "DataTransferItem",
+        finalizer: qjs_dti_finalizer,
+        gc_mark: qjs_dti_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_dti_class_id, &dti_def);
+    const dti_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, dti_proto, "kind", qjs_dti_get_kind, null);
+    webidlDefineGetterSetter(ctx, dti_proto, "type", qjs_dti_get_type, null);
+    webidlDefineMethod(ctx, dti_proto, "getAsFile", qjs_dti_get_as_file, 0);
+    webidlDefineMethod(ctx, dti_proto, "getAsString", qjs_dti_get_as_string, 1);
+    webidlDefineToStringTag(ctx, dti_proto, "DataTransferItem");
+    JS_SetClassProto(ctx, g_dti_class_id, JS_DupValue(ctx, dti_proto));
+    const dti_ctor = unsafe { JS_NewCFunction2(ctx, qjs_dti_ctor, "DataTransferItem", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, dti_ctor, dti_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "DataTransferItem", dti_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, dti_proto);
+
+    if (g_dtil_class_id == 0) * = JS_NewClassID(rt, &g_dtil_class_id);
+    let dtil_def = JSClassDef{
+        class_name: "DataTransferItemList",
+        finalizer: qjs_dtil_finalizer,
+        gc_mark: qjs_dtil_gc_mark,
+        call_fn: null,
+        exotic: unsafe { @ptrCast(@constCast(&DTIL_EXOTIC)) },
+    };
+    * = JS_NewClass(rt, g_dtil_class_id, &dtil_def);
+    const dtil_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, dtil_proto, "length", qjs_dtil_get_length, null);
+    webidlDefineMethod(ctx, dtil_proto, "add", qjs_dtil_add, 1);
+    webidlDefineMethod(ctx, dtil_proto, "remove", qjs_dtil_remove, 1);
+    webidlDefineMethod(ctx, dtil_proto, "clear", qjs_dtil_clear, 0);
+    const iter_atom = bfGetSymbolIteratorAtom(ctx);
+    if (iter_atom != 0) {
+        const iter_fn = unsafe { JS_NewCFunction2(ctx, qjs_dtil_iterator, "[Symbol.iterator]", 0, JS_CFUNC_generic, 0) };
+        * = JS_DefinePropertyValue(ctx, dtil_proto, iter_atom, iter_fn, JS_PROP_C_W_E);
+        JS_FreeAtom(ctx, iter_atom);
+    }
+    webidlDefineToStringTag(ctx, dtil_proto, "DataTransferItemList");
+    JS_SetClassProto(ctx, g_dtil_class_id, JS_DupValue(ctx, dtil_proto));
+    const dtil_ctor = unsafe { JS_NewCFunction2(ctx, qjs_dtil_ctor, "DataTransferItemList", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, dtil_ctor, dtil_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "DataTransferItemList", dtil_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, dtil_proto);
+
+    if (g_dt_class_id == 0) * = JS_NewClassID(rt, &g_dt_class_id);
+    let dt_def = JSClassDef{
+        class_name: "DataTransfer",
+        finalizer: qjs_dt_finalizer,
+        gc_mark: qjs_dt_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_dt_class_id, &dt_def);
+    const dt_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, dt_proto, "dropEffect", qjs_dt_get_drop_effect, qjs_dt_set_drop_effect);
+    webidlDefineGetterSetter(ctx, dt_proto, "effectAllowed", qjs_dt_get_effect_allowed, qjs_dt_set_effect_allowed);
+    webidlDefineGetterSetter(ctx, dt_proto, "items", qjs_dt_get_items, null);
+    webidlDefineGetterSetter(ctx, dt_proto, "files", qjs_dt_get_files, null);
+    webidlDefineGetterSetter(ctx, dt_proto, "types", qjs_dt_get_types, null);
+    webidlDefineMethod(ctx, dt_proto, "setData", qjs_dt_set_data, 2);
+    webidlDefineMethod(ctx, dt_proto, "getData", qjs_dt_get_data, 1);
+    webidlDefineMethod(ctx, dt_proto, "clearData", qjs_dt_clear_data, 0);
+    webidlDefineMethod(ctx, dt_proto, "setDragImage", qjs_dt_set_drag_image, 3);
+    webidlDefineToStringTag(ctx, dt_proto, "DataTransfer");
+    JS_SetClassProto(ctx, g_dt_class_id, JS_DupValue(ctx, dt_proto));
+    const dt_ctor = unsafe { JS_NewCFunction2(ctx, qjs_dt_ctor, "DataTransfer", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, dt_ctor, dt_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "DataTransfer", dt_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, dt_proto);
 }
