@@ -1029,6 +1029,7 @@ fn getStyleNodesForElementImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.
     defer JS_FreeValue(ctx, root_node);
 
     let style_scope = doc;
+    let is_shadow_scope = false;
     if (rwIsValidObj(root_node)) {
         const rnt = rwGetIntProp(ctx, root_node, "nodeType", 0);
         if (rnt == 9) {
@@ -1036,10 +1037,16 @@ fn getStyleNodesForElementImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.
         } else if (rnt == 11) {
             const host = rwGetPropStr(ctx, root_node, "host");
             const has_host = JS_ToBool(ctx, host) > 0;
-            JS_FreeValue(ctx, host);
             if (has_host) {
-                style_scope = root_node;
+                const hconn_v = rwGetPropStr(ctx, host, "isConnected");
+                const hconn = !(hconn_v.tag == JS_TAG_BOOL && JS_ToBool(ctx, hconn_v) == 0);
+                JS_FreeValue(ctx, hconn_v);
+                if (hconn) {
+                    style_scope = root_node;
+                    is_shadow_scope = true;
+                }
             }
+            JS_FreeValue(ctx, host);
         }
     }
 
@@ -1080,10 +1087,12 @@ fn getStyleNodesForElementImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.
                 const node = JS_GetPropertyUint32(ctx, list, i);
                 defer JS_FreeValue(ctx, node);
                 if (!rwIsValidObj(node)) continue;
-                const conn_v = rwGetPropStr(ctx, node, "isConnected");
-                const is_conn = !(conn_v.tag == JS_TAG_BOOL && JS_ToBool(ctx, conn_v) == 0);
-                JS_FreeValue(ctx, conn_v);
-                if (!is_conn) continue;
+                if (!is_shadow_scope) {
+                    const conn_v = rwGetPropStr(ctx, node, "isConnected");
+                    const is_conn = !(conn_v.tag == JS_TAG_BOOL && JS_ToBool(ctx, conn_v) == 0);
+                    JS_FreeValue(ctx, conn_v);
+                    if (!is_conn) continue;
+                }
                 const tag = rwGetTagLower(ctx, alloc, node);
                 if (std.mem.eql(u8, tag, "style")) {
                     rwArrayPush(ctx, style_nodes, &out_idx, node);

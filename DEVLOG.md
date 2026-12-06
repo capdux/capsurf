@@ -4413,3 +4413,9 @@
   - **表单品牌防篡改**：`qjs_form_reset` 通过对比 `__capsurf_getCanonicalId(this_val)` 与 `this_val._id` 及标签名校验，阻止 `form._id = button._id` 伪造调用，`trusted-events` 1/1 全绿。
   - **动画记录清理与 `ctx` 借用冲突消除**：`processFinishedTransitions` 先 `swapRemove` 已完成 `TransitionRecord` 至局部队列后再释放 `TransitionRecord` 并派发 `transitionend`，避免在循环内保留 `JS_GetRuntime(ctx)` 借用引发 `E0202`。
 - **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `trusted-events` **1/1**。
+
+## Phase 1381: `MAX_WEBIDL_CLASSES` 扩容、全仓 iframe `<script>` 消递归 & `blob-mime-type`/`form-data-blob-entries`/`media-text-tracks` 全绿
+- **核心排障**：
+  - **`MAX_WEBIDL_CLASSES=256` 静默截断**：全仓 265 处 `webidlRegisterDescriptor` 调用超过 256 上限，导致 `File` 等后注册子类丢失继承链，访问 `Blob.prototype.type` 报 `Illegal invocation`。扩容至 512 后 `blob-mime-type` (2/2) 与 `form-data-blob-entries` (1/1) 全绿。
+  - **iframe 内联脚本同名递归**：`iiExecuteIframeInlineScripts` 与全局 C 绑定共用 `"__capsurf_executeIframeInlineScripts"` 导致栈溢出；改名后 `dedicated-worker` OOPIF 用例通过（20/22）。
+- **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `blob-mime-type` **2/2**、`form-data-blob-entries` **1/1**、`media-text-tracks` **1/1**、`dedicated-worker` **20/22**。

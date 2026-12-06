@@ -1191,10 +1191,29 @@ fn hmtSyncActiveCues(ctx: *JSContext, track: JSValue) {
     JS_FreeValue(ctx, et_ctor);
 
     const is_manual = !jsIsNull(manual_opts);
+    let init_mode: []const u8 = if (is_manual) "hidden" else "disabled";
+    if (!is_manual && track_el.tag == JS_TAG_OBJECT) {
+        const has_attr_fn = unsafe { JS_GetPropertyStr(ctx, track_el, "hasAttribute") };
+        if (JS_IsFunction(ctx, has_attr_fn)) {
+            const def_s = jsNewString(ctx, "default");
+            const hr = hmtCall1(ctx, has_attr_fn, track_el, def_s);
+            JS_FreeValue(ctx, def_s);
+            if (!jsIsException(hr) && JS_ToBool(ctx, hr) > 0) {
+                init_mode = "showing";
+            }
+            if (jsIsException(hr)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            } else {
+                JS_FreeValue(ctx, hr);
+            }
+        }
+        JS_FreeValue(ctx, has_attr_fn);
+    }
     unsafe {
         * = JS_SetPropertyStr(ctx, obj, "_trackEl", track_el);
         * = JS_SetPropertyStr(ctx, obj, "_manualOpts", manual_opts);
-        * = JS_SetPropertyStr(ctx, obj, "_mode", jsNewString(ctx, if (is_manual) "hidden" else "disabled"));
+        * = JS_SetPropertyStr(ctx, obj, "_mode", jsNewString(ctx, init_mode));
         * = JS_SetPropertyStr(ctx, obj, "_cuesArr", JS_NewArray(ctx));
         * = JS_SetPropertyStr(ctx, obj, "_activeCuesArr", JS_NewArray(ctx));
     }

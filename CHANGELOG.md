@@ -6746,3 +6746,11 @@
   - `src/js/impl/html_forms_core_impl.cp`（`qjs_form_reset` 增加标签名与 `__capsurf_getCanonicalId` 品牌防篡改校验）
   - `src/js/impl/cssom_computed_impl.cp`（`getDynamicLinkOverrides` 收集 `ShadowRoot` 内部 `<style>` 规则）
   - `src/js/impl/animations_css_impl.cp`（`getCssAnimNow` 时钟缓存与 `processFinishedTransitions` `transitionend` 派发）
+
+### Phase 1381 (2026-12-07)
+- **修改**：
+  - `src/js/webidl_runtime.cp`（`MAX_WEBIDL_CLASSES` 256 -> 512）
+  - `src/js/impl/request_response_impl.cp`（`rrExtractMimeFromHeaders` 保留 MIME 参数值原始大小写）
+  - `src/js/impl/html_media_track_impl.cp`（`<track default>` 初始化 `_mode = "showing"`）
+  - `src/js/impl/html_image_iframe_impl.cp`（`iiExecuteIframeInlineScripts` 缓存键改为 `__capsurf_executeIframeInlineScriptsImpl`）
+  - `src/js/impl/window_css_rawmap_impl.cp`（ShadowRoot 作用域按宿主 `isConnected` 判定）

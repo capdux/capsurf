@@ -426,9 +426,23 @@ fn rrExtractMimeFromHeaders(ctx: *JSContext, headers_obj: JSValue, alloc: std.me
     // Lowercase and strip whitespace per MIME essence/raw type
     const trimmed = std.mem.trim(u8, s, " \t\r\n");
     let out = alloc.alloc(u8, trimmed.len) catch return rrAllocCopy(alloc, "");
+    let in_param_val = false;
+    let seen_semi = false;
     let i: usize = 0;
     while (i < trimmed.len) : (i += 1) {
-        out[i] = std.ascii.toLower(trimmed[i]);
+        const ch = trimmed[i];
+        if (ch == ';') {
+            seen_semi = true;
+            in_param_val = false;
+            out[i] = ch;
+        } else if (seen_semi && !in_param_val && ch == '=') {
+            in_param_val = true;
+            out[i] = ch;
+        } else if (in_param_val) {
+            out[i] = ch;
+        } else {
+            out[i] = std.ascii.toLower(ch);
+        }
     }
     return out;
 }

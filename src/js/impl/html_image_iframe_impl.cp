@@ -2100,7 +2100,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
     if (!iiIsObjectOrFunction(win) || !iiIsObjectOrFunction(doc)) return iiPromiseResolveUndefined(ctx);
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    let helper = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_executeIframeInlineScripts") };
+    let helper = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_executeIframeInlineScriptsImpl") };
     if (!JS_IsFunction(ctx, helper)) {
         JS_FreeValue(ctx, helper);
         const js_src =
@@ -2319,7 +2319,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
         ;
         helper = iiEvalCode(ctx, js_src, "capsurf_exec_iframe_scripts.js");
         if (!jsIsException(helper)) {
-            unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_executeIframeInlineScripts", JS_DupValue(ctx, helper)); }
+            unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_executeIframeInlineScriptsImpl", JS_DupValue(ctx, helper)); }
         }
     }
     if (JS_IsFunction(ctx, helper)) {

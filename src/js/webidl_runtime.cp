@@ -51,7 +51,7 @@ pub struct ClassDescriptor {
     name: []const u8,
 }
 
-const MAX_WEBIDL_CLASSES: usize = 256;
+const MAX_WEBIDL_CLASSES: usize = 512;
 let g_class_descs: [MAX_WEBIDL_CLASSES]ClassDescriptor = [ClassDescriptor { class_id: 0, parent_id: 0, name: "" }; MAX_WEBIDL_CLASSES];
 let g_class_desc_count: usize = 0;
 
