@@ -6487,3 +6487,6 @@
 - **Phase 1339B (`Element.prototype` Core Attributes/Shadow/Scroll Native CP Sink)**:
   - `src/js/impl/element_core_impl.cp` (新增/接入): 原生实现 `Element.prototype` 26 个高频属性与方法（属性操作、邻接插入、滚动几何、Shadow DOM）。
   - `src/js/dom_binding.cp`, `src/js/shim/element/element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `element.js` 1,168 行；`runtime.js` 降至 `2,516,756` B（-48,915 B）。
+- **Phase 1340A (`Node` Core & `MutationObserver` Native CP Sink)**:
+  - `src/js/impl/node_core_impl.cp` (新增/接入): 原生实现 `MutationObserver`、`MutationRecord`、`CharacterData`、`Text` 与 `Node.prototype` 核心方法（`appendChild`/`insertBefore`/`removeChild`/`replaceChild`/`cloneNode`/`contains`/`compareDocumentPosition`/`normalize`/`getRootNode`/`textContent`）。
+  - `src/js/dom_binding.cp`, `src/js/shim/mutations/observer.js`, `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简 `observer.js` 至 2 行、删除 `node-base.js` 179 行；`runtime.js` 降至 `2,504,646` B（-12,110 B）。

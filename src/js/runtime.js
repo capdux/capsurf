@@ -319,219 +319,9 @@
   // =============================================================
   // Module: mutations/observer.js
   // =============================================================
-  // src/js/shim/mutations/observer.js
-  // Aligned with vendor/kitesurf/packages/dom-shim/src/mutations/observer.ts
-
-  const _mrState = new WeakMap();
-  const _moState = new WeakMap();
-  const _suppressedMutationTargets = new WeakMap();
-
-  function suppressChildListMutations(target, fn) {
-    const prev = _suppressedMutationTargets.get(target) || 0;
-    _suppressedMutationTargets.set(target, prev + 1);
-    try {
-      return fn();
-    } finally {
-      if (prev === 0) _suppressedMutationTargets.delete(target);
-      else _suppressedMutationTargets.set(target, prev);
-    }
-  }
-
-  function MutationRecord(type, target) {
-    if (arguments.length === 0) {
-      throw new TypeError("Illegal constructor");
-    }
-    _mrState.set(this, {
-      type: type,
-      target: target,
-      addedNodes: [],
-      removedNodes: [],
-      previousSibling: null,
-      nextSibling: null,
-      attributeName: null,
-      attributeNamespace: null,
-      oldValue: null,
-    });
-  }
-  ["type", "target", "addedNodes", "removedNodes", "previousSibling", "nextSibling", "attributeName", "attributeNamespace", "oldValue"].forEach(function (prop) {
-    Object.defineProperty(MutationRecord.prototype, prop, {
-      get: function () {
-        const st = _mrState.get(this);
-        if (!st) throw new TypeError("Illegal invocation");
-        return st[prop];
-      },
-      set: function (v) {
-        const st = _mrState.get(this);
-        if (st) st[prop] = v;
-      },
-      configurable: true,
-      enumerable: true,
-    });
-  });
-  markNative(MutationRecord, "MutationRecord");
-
-  const activeObservers = new Set();
-  let mutationScheduled = false;
-
-  function scheduleMutationDelivery() {
-    if (mutationScheduled) return;
-    mutationScheduled = true;
-    Promise.resolve().then(function () {
-      mutationScheduled = false;
-      for (const obs of activeObservers) {
-        const st = _moState.get(obs);
-        if (st) {
-          st.transientTargets = [];
-          if (st.records.length > 0) {
-            const batch = st.records.splice(0, st.records.length);
-            try {
-              st.callback.call(obs, batch, obs);
-            } catch (e) {
-              if (typeof reportError === "function") reportError(e);
-              else if (typeof console !== "undefined" && console.error) console.error(e);
-            }
-          }
-        }
-      }
-    });
-  }
-
-  function isSameTarget(a, b) {
-    if (a === b) return true;
-    if (a && b && a.nodeType !== 9 && b.nodeType !== 9 && a._nid !== undefined && b._nid !== undefined && a._nid === b._nid && a.ownerDocument === b.ownerDocument) return true;
-    return false;
-  }
-
-  function matchesObserverRecord(sub, record) {
-    if (record.type === "attributes" && sub.options.attributes) {
-      return !sub.options.attributeFilter || sub.options.attributeFilter.indexOf(record.attributeName) !== -1;
-    }
-    if (record.type === "childList" && sub.options.childList) {
-      return true;
-    }
-    if (record.type === "characterData" && sub.options.characterData) {
-      return true;
-    }
-    return false;
-  }
-
-  function cloneMutationRecordForObserver(record, options) {
-    const rec = new MutationRecord(record.type, record.target);
-    rec.addedNodes = record.addedNodes;
-    rec.removedNodes = record.removedNodes;
-    rec.previousSibling = record.previousSibling;
-    rec.nextSibling = record.nextSibling;
-    rec.attributeName = record.attributeName;
-    rec.attributeNamespace = record.attributeNamespace;
-    if (record.type === "attributes") {
-      rec.oldValue = options && options.attributeOldValue ? record.oldValue : null;
-    } else if (record.type === "characterData") {
-      rec.oldValue = options && options.characterDataOldValue ? record.oldValue : null;
-    } else {
-      rec.oldValue = null;
-    }
-    return rec;
-  }
-
-  function notifyMutation(record) {
-    if (typeof globalThis !== "undefined") {
-      globalThis.__treeSeq = (globalThis.__treeSeq || 0) + 1;
-    }
-    if (activeObservers.size === 0 && !(record && record.type === "childList" && record.removedNodes && record.removedNodes.length > 0 && typeof global.__capsurf_onNodeRemovedForIterators === "function")) {
-      return;
-    }
-    if (record && record.type === "childList" && record.removedNodes && record.removedNodes.length > 0 && typeof global.__capsurf_onNodeRemovedForIterators === "function") {
-      for (let ri = 0; ri < record.removedNodes.length; ri++) {
-        const nextSib = (ri + 1 < record.removedNodes.length) ? record.removedNodes[ri + 1] : record.nextSibling;
-        global.__capsurf_onNodeRemovedForIterators(record.target, record.removedNodes[ri], record.previousSibling, nextSib);
-      }
-    }
-    if (record && record.type === "childList" && record.target && _suppressedMutationTargets.has(record.target)) {
-      return;
-    }
-    for (const obs of activeObservers) {
-      const st = _moState.get(obs);
-      if (!st) continue;
-      let matched = false;
-      for (const sub of st.targets) {
-        if (isSameTarget(sub.target, record.target) || (sub.options.subtree && sub.target.contains && sub.target.contains(record.target))) {
-          if (record.type === "childList" && sub.options.subtree && record.removedNodes && record.removedNodes.length > 0) {
-            if (!st.transientTargets) st.transientTargets = [];
-            for (let ri = 0; ri < record.removedNodes.length; ri++) {
-              const rn = record.removedNodes[ri];
-              if (rn) st.transientTargets.push({ target: rn, options: sub.options });
-            }
-            scheduleMutationDelivery();
-          }
-          if (!matched && matchesObserverRecord(sub, record)) {
-            st.records.push(cloneMutationRecordForObserver(record, sub.options));
-            scheduleMutationDelivery();
-            matched = true;
-          }
-        }
-      }
-      if (!matched && st.transientTargets && st.transientTargets.length > 0) {
-        for (const tsub of st.transientTargets) {
-          if (isSameTarget(tsub.target, record.target) || (tsub.options.subtree && tsub.target.contains && tsub.target.contains(record.target))) {
-            if (matchesObserverRecord(tsub, record)) {
-              st.records.push(cloneMutationRecordForObserver(record, tsub.options));
-              scheduleMutationDelivery();
-              break;
-            }
-          }
-        }
-      }
-    }
-  }
-
-  function MutationObserver(callback) {
-    if (typeof callback !== "function") throw new TypeError("Callback required");
-    _moState.set(this, {
-      callback: callback,
-      records: [],
-      targets: [],
-      transientTargets: [],
-    });
-  }
-
-  MutationObserver.prototype.observe = function (target, options) {
-    const st = _moState.get(this);
-    if (!st) throw new TypeError("Illegal invocation");
-    if (!target) throw new TypeError("Target required");
-    const opts = options || {};
-    // Update existing observation of this target if present
-    for (let i = 0; i < st.targets.length; i++) {
-      if (isSameTarget(st.targets[i].target, target)) {
-        st.targets[i].options = opts;
-        activeObservers.add(this);
-        return;
-      }
-    }
-    st.targets.push({ target: target, options: opts });
-    activeObservers.add(this);
-  };
-
-  MutationObserver.prototype.disconnect = function () {
-    const st = _moState.get(this);
-    if (!st) throw new TypeError("Illegal invocation");
-    st.records = [];
-    st.targets = [];
-    st.transientTargets = [];
-    activeObservers.delete(this);
-  };
-
-  MutationObserver.prototype.takeRecords = function () {
-    const st = _moState.get(this);
-    if (!st) throw new TypeError("Illegal invocation");
-    const records = st.records.slice();
-    st.records = [];
-    return records;
-  };
-
-  markNative(MutationObserver, "MutationObserver");
-  markNative(MutationObserver.prototype.observe, "observe");
-  markNative(MutationObserver.prototype.disconnect, "disconnect");
-  markNative(MutationObserver.prototype.takeRecords, "takeRecords");
+  // src/js/shim/mutations/observer.js (MutationObserver & MutationRecord sunk to src/js/impl/node_core_impl.cp)
+  const notifyMutation = global.__capsurf_notifyMutation;
+  const suppressChildListMutations = global.__capsurf_suppressChildListMutations;
 
   // =============================================================
   // Module: collections.js
@@ -12907,186 +12697,6 @@
     configurable: true,
   });
 
-  Node.prototype.getRootNode = function (options) {
-    let n = this;
-    let p;
-    while ((p = n.parentNode)) n = p;
-
-    if (options && options.composed) {
-      while (n && n.nodeType === DOCUMENT_FRAGMENT_NODE && n.host) {
-        let hop = n.host;
-        let hp;
-        while ((hp = hop.parentNode)) hop = hp;
-        n = hop;
-      }
-    }
-    return n;
-  };
-
-  Node.prototype.normalize = function () {
-    const visit = (parent) => {
-      if (!parent) return;
-      let children = [];
-      if (parent._children && parent._children.length > 0) {
-        children = parent._children.slice();
-      } else if (parent.childNodes && parent.childNodes.length > 0) {
-        children = Array.from(parent.childNodes);
-      } else if (parent.nodeType === 9 && parent.documentElement) {
-        children = [parent.documentElement];
-      } else if (nativeElementFirstChild) {
-        let c = null;
-        try { c = nativeElementFirstChild.call(parent); } catch (e) {}
-        while (c) {
-          children.push(c);
-          try { c = nativeElementNextSibling.call(c); } catch (e) { c = null; }
-        }
-      }
-      for (let i = 0; i < children.length; i++) {
-        const c = children[i];
-        if (!c) continue;
-        const t = c.nodeType;
-        if (t === TEXT_NODE) {
-          const cData = c.data !== undefined ? c.data : (c.textContent || "");
-          if (cData.length === 0) {
-            try {
-              parent.removeChild(c);
-            } catch (e) {}
-            children[i] = null;
-            continue;
-          }
-          let merged = cData;
-          let j = i + 1;
-          while (j < children.length) {
-            const nx = children[j];
-            if (!nx) break;
-            if (nx.nodeType !== TEXT_NODE) break;
-            const nxData = nx.data !== undefined ? nx.data : (nx.textContent || "");
-            merged += nxData;
-            try {
-              parent.removeChild(nx);
-            } catch (e) {}
-            children[j] = null;
-            j++;
-          }
-          if (c.data !== merged) {
-            c.data = merged;
-          }
-          i = j - 1;
-        } else if (t === ELEMENT_NODE || t === DOCUMENT_NODE || t === DOCUMENT_FRAGMENT_NODE) {
-          visit(c);
-        }
-      }
-    };
-    visit(this);
-  };
-
-  Object.defineProperty(Node.prototype, "ownerDocument", {
-    get: function () {
-      if (this.nodeType === DOCUMENT_NODE) return null;
-      if (this._ownerDocument !== undefined) return this._ownerDocument;
-      return typeof document !== "undefined" ? document : null;
-    },
-    set: function (doc) {
-      Object.defineProperty(this, "_ownerDocument", { value: doc, writable: true, configurable: true, enumerable: false });
-    },
-    configurable: true,
-  });
-
-  Node.prototype.toJSON = function () {
-    return {};
-  };
-
-  Node.prototype.contains = function (other) {
-    if (!other) return false;
-    let curr = other;
-    while (curr) {
-      if (
-        curr === this ||
-        (this.nodeType !== 9 &&
-          curr.nodeType !== 9 &&
-          this._nid !== undefined &&
-          curr._nid !== undefined &&
-          curr._nid === this._nid &&
-          this.ownerDocument === curr.ownerDocument)
-      ) {
-        return true;
-      }
-      curr = curr.parentNode || curr.parentElement;
-    }
-    return false;
-  };
-
-  const _rootOrderMap = new WeakMap();
-  let _rootOrderSeq = 0;
-  function getRootOrder(root) {
-    if (!root || (typeof root !== "object" && typeof root !== "function")) return 0;
-    let ord = _rootOrderMap.get(root);
-    if (ord === undefined) {
-      ord = ++_rootOrderSeq;
-      _rootOrderMap.set(root, ord);
-    }
-    return ord;
-  }
-
-  Node.prototype.compareDocumentPosition = function (other) {
-    if (this === other) return 0;
-    if (!other || !other.nodeType) return DOCUMENT_POSITION_DISCONNECTED;
-
-    if (this.contains(other)) {
-      return DOCUMENT_POSITION_CONTAINED_BY | DOCUMENT_POSITION_FOLLOWING;
-    }
-    if (other.contains(this)) {
-      return DOCUMENT_POSITION_CONTAINS | DOCUMENT_POSITION_PRECEDING;
-    }
-
-    // Find lowest common ancestor
-    const pathA = [];
-    let currA = this;
-    while (currA) {
-      pathA.unshift(currA);
-      currA = currA.parentNode || currA.parentElement;
-    }
-
-    const pathB = [];
-    let currB = other;
-    while (currB) {
-      pathB.unshift(currB);
-      currB = currB.parentNode || currB.parentElement;
-    }
-
-    if (pathA[0] !== pathB[0]) {
-      const ordA = getRootOrder(pathA[0]);
-      const ordB = getRootOrder(pathB[0]);
-      const dir = ordA < ordB ? DOCUMENT_POSITION_FOLLOWING : DOCUMENT_POSITION_PRECEDING;
-      return DOCUMENT_POSITION_DISCONNECTED | DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC | dir;
-    }
-
-    let i = 0;
-    while (i < pathA.length && i < pathB.length && pathA[i] === pathB[i]) {
-      i++;
-    }
-
-    const childA = pathA[i];
-    const childB = pathB[i];
-    const parent = pathA[i - 1];
-
-    if (parent && childA && childB) {
-      let child = parent.firstChild;
-      while (child) {
-        if (child === childA) return DOCUMENT_POSITION_FOLLOWING;
-        if (child === childB) return DOCUMENT_POSITION_PRECEDING;
-        child = child.nextSibling;
-      }
-    }
-
-    // Node ID comparison fallback
-    if (typeof this._nid === "number" && typeof other._nid === "number") {
-      if (this._nid < other._nid) return DOCUMENT_POSITION_FOLLOWING;
-      return DOCUMENT_POSITION_PRECEDING;
-    }
-    return DOCUMENT_POSITION_DISCONNECTED;
-  };
-
   let _cloneDepth = 0;
   Node.prototype.cloneNode = function (deep) {
     if (_cloneDepth > 128) {
@@ -16287,6 +15897,28 @@
     if (typeof global !== "undefined" && global.document && Object.prototype.hasOwnProperty.call(global.document, "importNode")) {
       try { global.document.importNode = Document.prototype.importNode; } catch (e) {}
     }
+  }
+  global.executeConnectedScripts = executeConnectedScripts;
+  global.notifyConnectedCustomElements = notifyConnectedCustomElements;
+  global.notifyDisconnectedCustomElements = notifyDisconnectedCustomElements;
+  global.adoptSubtreeOnInsert = adoptSubtreeOnInsert;
+  if (typeof global.__capsurf_patchNodeCore === "function") {
+    global.__capsurf_patchNodeCore(
+      typeof Node !== "undefined" ? Node.prototype : undefined,
+      typeof CharacterData !== "undefined" ? CharacterData.prototype : undefined,
+      typeof Text !== "undefined" ? Text.prototype : undefined,
+      typeof Element !== "undefined" ? Element.prototype : undefined,
+      {
+        appendChild: nativeElementAppendChild,
+        insertBefore: nativeElementInsertBefore,
+        removeChild: nativeElementRemoveChild,
+        replaceChild: nativeElementReplaceChild,
+        getTextContent: nativeElementGetTextContent,
+        setTextContent: nativeElementSetTextContent,
+        firstChild: nativeElementFirstChild,
+        nextSibling: nativeElementNextSibling,
+      }
+    );
   }
 
   // =============================================================

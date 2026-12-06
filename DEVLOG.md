@@ -4233,3 +4233,5 @@
   - `dom_parser_impl.cp` 上线，`runtime.js` 降至 `2,565,671` B（累计瘦身 1,718,345 B）。
 - **Phase 1339B — `Element.prototype` 核心属性与 Shadow/Scroll 接口下沉 CP 底座**:
   - `element_core_impl.cp` 一次通过编译与测试，`runtime.js` 降至 `2,516,756` B（累计瘦身 1,767,260 B）。
+- **Phase 1340A — `Node` 核心方法与 `MutationObserver` 下沉 CP 底座**:
+  - `node_core_impl.cp` 通过 `qjs_patch_node_core` 显式接收原生 `Element.prototype` 方法与 `textContent`/`firstChild`/`nextSibling` 描述符，确保动态 `<script>` 注入与 Arena DOM 同步无损；`runtime.js` 降至 `2,504,646` B（累计瘦身 1,779,370 B）。

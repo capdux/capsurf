@@ -120,186 +120,6 @@ Object.defineProperty(Node.prototype, "nextSibling", {
   configurable: true,
 });
 
-Node.prototype.getRootNode = function (options) {
-  let n = this;
-  let p;
-  while ((p = n.parentNode)) n = p;
-
-  if (options && options.composed) {
-    while (n && n.nodeType === DOCUMENT_FRAGMENT_NODE && n.host) {
-      let hop = n.host;
-      let hp;
-      while ((hp = hop.parentNode)) hop = hp;
-      n = hop;
-    }
-  }
-  return n;
-};
-
-Node.prototype.normalize = function () {
-  const visit = (parent) => {
-    if (!parent) return;
-    let children = [];
-    if (parent._children && parent._children.length > 0) {
-      children = parent._children.slice();
-    } else if (parent.childNodes && parent.childNodes.length > 0) {
-      children = Array.from(parent.childNodes);
-    } else if (parent.nodeType === 9 && parent.documentElement) {
-      children = [parent.documentElement];
-    } else if (nativeElementFirstChild) {
-      let c = null;
-      try { c = nativeElementFirstChild.call(parent); } catch (e) {}
-      while (c) {
-        children.push(c);
-        try { c = nativeElementNextSibling.call(c); } catch (e) { c = null; }
-      }
-    }
-    for (let i = 0; i < children.length; i++) {
-      const c = children[i];
-      if (!c) continue;
-      const t = c.nodeType;
-      if (t === TEXT_NODE) {
-        const cData = c.data !== undefined ? c.data : (c.textContent || "");
-        if (cData.length === 0) {
-          try {
-            parent.removeChild(c);
-          } catch (e) {}
-          children[i] = null;
-          continue;
-        }
-        let merged = cData;
-        let j = i + 1;
-        while (j < children.length) {
-          const nx = children[j];
-          if (!nx) break;
-          if (nx.nodeType !== TEXT_NODE) break;
-          const nxData = nx.data !== undefined ? nx.data : (nx.textContent || "");
-          merged += nxData;
-          try {
-            parent.removeChild(nx);
-          } catch (e) {}
-          children[j] = null;
-          j++;
-        }
-        if (c.data !== merged) {
-          c.data = merged;
-        }
-        i = j - 1;
-      } else if (t === ELEMENT_NODE || t === DOCUMENT_NODE || t === DOCUMENT_FRAGMENT_NODE) {
-        visit(c);
-      }
-    }
-  };
-  visit(this);
-};
-
-Object.defineProperty(Node.prototype, "ownerDocument", {
-  get: function () {
-    if (this.nodeType === DOCUMENT_NODE) return null;
-    if (this._ownerDocument !== undefined) return this._ownerDocument;
-    return typeof document !== "undefined" ? document : null;
-  },
-  set: function (doc) {
-    Object.defineProperty(this, "_ownerDocument", { value: doc, writable: true, configurable: true, enumerable: false });
-  },
-  configurable: true,
-});
-
-Node.prototype.toJSON = function () {
-  return {};
-};
-
-Node.prototype.contains = function (other) {
-  if (!other) return false;
-  let curr = other;
-  while (curr) {
-    if (
-      curr === this ||
-      (this.nodeType !== 9 &&
-        curr.nodeType !== 9 &&
-        this._nid !== undefined &&
-        curr._nid !== undefined &&
-        curr._nid === this._nid &&
-        this.ownerDocument === curr.ownerDocument)
-    ) {
-      return true;
-    }
-    curr = curr.parentNode || curr.parentElement;
-  }
-  return false;
-};
-
-const _rootOrderMap = new WeakMap();
-let _rootOrderSeq = 0;
-function getRootOrder(root) {
-  if (!root || (typeof root !== "object" && typeof root !== "function")) return 0;
-  let ord = _rootOrderMap.get(root);
-  if (ord === undefined) {
-    ord = ++_rootOrderSeq;
-    _rootOrderMap.set(root, ord);
-  }
-  return ord;
-}
-
-Node.prototype.compareDocumentPosition = function (other) {
-  if (this === other) return 0;
-  if (!other || !other.nodeType) return DOCUMENT_POSITION_DISCONNECTED;
-
-  if (this.contains(other)) {
-    return DOCUMENT_POSITION_CONTAINED_BY | DOCUMENT_POSITION_FOLLOWING;
-  }
-  if (other.contains(this)) {
-    return DOCUMENT_POSITION_CONTAINS | DOCUMENT_POSITION_PRECEDING;
-  }
-
-  // Find lowest common ancestor
-  const pathA = [];
-  let currA = this;
-  while (currA) {
-    pathA.unshift(currA);
-    currA = currA.parentNode || currA.parentElement;
-  }
-
-  const pathB = [];
-  let currB = other;
-  while (currB) {
-    pathB.unshift(currB);
-    currB = currB.parentNode || currB.parentElement;
-  }
-
-  if (pathA[0] !== pathB[0]) {
-    const ordA = getRootOrder(pathA[0]);
-    const ordB = getRootOrder(pathB[0]);
-    const dir = ordA < ordB ? DOCUMENT_POSITION_FOLLOWING : DOCUMENT_POSITION_PRECEDING;
-    return DOCUMENT_POSITION_DISCONNECTED | DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC | dir;
-  }
-
-  let i = 0;
-  while (i < pathA.length && i < pathB.length && pathA[i] === pathB[i]) {
-    i++;
-  }
-
-  const childA = pathA[i];
-  const childB = pathB[i];
-  const parent = pathA[i - 1];
-
-  if (parent && childA && childB) {
-    let child = parent.firstChild;
-    while (child) {
-      if (child === childA) return DOCUMENT_POSITION_FOLLOWING;
-      if (child === childB) return DOCUMENT_POSITION_PRECEDING;
-      child = child.nextSibling;
-    }
-  }
-
-  // Node ID comparison fallback
-  if (typeof this._nid === "number" && typeof other._nid === "number") {
-    if (this._nid < other._nid) return DOCUMENT_POSITION_FOLLOWING;
-    return DOCUMENT_POSITION_PRECEDING;
-  }
-  return DOCUMENT_POSITION_DISCONNECTED;
-};
-
 let _cloneDepth = 0;
 Node.prototype.cloneNode = function (deep) {
   if (_cloneDepth > 128) {
@@ -3500,4 +3320,26 @@ if (typeof Document !== "undefined" && Document.prototype) {
   if (typeof global !== "undefined" && global.document && Object.prototype.hasOwnProperty.call(global.document, "importNode")) {
     try { global.document.importNode = Document.prototype.importNode; } catch (e) {}
   }
+}
+global.executeConnectedScripts = executeConnectedScripts;
+global.notifyConnectedCustomElements = notifyConnectedCustomElements;
+global.notifyDisconnectedCustomElements = notifyDisconnectedCustomElements;
+global.adoptSubtreeOnInsert = adoptSubtreeOnInsert;
+if (typeof global.__capsurf_patchNodeCore === "function") {
+  global.__capsurf_patchNodeCore(
+    typeof Node !== "undefined" ? Node.prototype : undefined,
+    typeof CharacterData !== "undefined" ? CharacterData.prototype : undefined,
+    typeof Text !== "undefined" ? Text.prototype : undefined,
+    typeof Element !== "undefined" ? Element.prototype : undefined,
+    {
+      appendChild: nativeElementAppendChild,
+      insertBefore: nativeElementInsertBefore,
+      removeChild: nativeElementRemoveChild,
+      replaceChild: nativeElementReplaceChild,
+      getTextContent: nativeElementGetTextContent,
+      setTextContent: nativeElementSetTextContent,
+      firstChild: nativeElementFirstChild,
+      nextSibling: nativeElementNextSibling,
+    }
+  );
 }
