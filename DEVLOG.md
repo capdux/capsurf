@@ -4287,3 +4287,5 @@
   - `cssom_computed_impl.cp` 修正 `cmDupeZ`、`tv`/`val` 借用链与 `JS_Call` 指针强转后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,497,711` B（累计瘦身 2,786,305 B，减幅达 65.04%）。
 - **Phase 1353A — `forms/` 目录全量收官下沉 CP 底座**:
   - `html_forms_extra_impl.cp` 修正 `feFreeAlloc`、`comptime_int` 与指针整型比较后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,453,624` B（累计瘦身 2,830,392 B，减幅达 66.07%）。
+- **Phase 1353B — `Element.prototype` 全量扩展下沉 CP 底座（跌破 1.40 MB 大关）**:
+  - `element_ext_impl.cp` 修正两处 `ArrayListUnmanaged` 后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,376,404` B（累计瘦身 2,907,612 B，减幅达 67.87%）。

@@ -6567,3 +6567,6 @@
 - **Phase 1353A (`html_forms_extra_impl.cp` Validity/Selection/Button Native CP Sink)**:
   - `src/js/impl/html_forms_extra_impl.cp` (新增/接入): 原生实现 `ValidityState`、表单校验/步进、Selection Mixin 与 `HTMLButtonElement`。
   - `src/js/dom_binding.cp`, `src/js/shim/element/forms/validity.js`, `selection.js`, `button.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并清空 `forms/{validity,selection,button}.js`；`runtime.js` 降至 `1,453,624` B（-44,087 B）。
+- **Phase 1353B (`element_ext_impl.cp` `Element.prototype` Full Extensions Native CP Sink)**:
+  - `src/js/impl/element_ext_impl.cp` (新增/接入): 原生实现 `installElementExtensions` 全部属性、方法、选择器、ARIA 与几何逻辑。
+  - `src/js/dom_binding.cp`, `src/js/shim/element/element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简 `element.js` 为 3 行桥接；`runtime.js` 降至 `1,376,404` B（-77,220 B）。
