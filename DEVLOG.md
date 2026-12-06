@@ -4179,3 +4179,5 @@
   - 通过在 `event.js` 定义 `Event` 后即时触发 `__capsurf_register_event_subclasses`，使原生 `ErrorEvent`/`MessageEvent` 等类直接继承 `Event.prototype` 并与 `dispatch.js` 无缝兼容。
 - **Phase 1326A — `structuredClone`/`MessageChannel`/`BroadcastChannel` 下沉 CP 底座**:
   - 使用槽位 ID 表管理 `MessagePort` 纠缠对端生命周期，杜绝 GC finalizer 引发的悬垂指针，同时与 `session_hooks.cp` `__capsurf_bc_*` 无缝对接。
+- **Phase 1326B — 几何与 Range 全家桶下沉 CP，`runtime.js` 正式跌破 4.0 MB**:
+  - `geometry_impl.cp` 与 `range_impl.cp` 单波合计削减 JS shim 1,284 行（~47.5 KB），`runtime.js` 从最初 `4,284,016` B 降至 `3,966,873` B（累计削减 317.1 KB）。

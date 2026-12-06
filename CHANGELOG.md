@@ -6398,3 +6398,7 @@
 - **Phase 1326A (`structuredClone`, `MessagePort`, `MessageChannel`, `BroadcastChannel` Native CP Sink)**:
   - `src/js/impl/messaging_impl.cp` (新增): 原生实现 `structuredClone`（循环引用/transferList/`ArrayBuffer` & `MessagePort` 转移）、`MessagePort`/`MessageChannel`（槽位表防悬垂）与 `BroadcastChannel`（跨上下文 + 同上下文 peers 投递）。
   - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 暴露 `__capsurf_register_messaging_classes` 并删除 `window.js` 581 行；`runtime.js` 降至 `4,014,338` B（-21,143 B）。
+- **Phase 1326B (`DOMPoint*`, `DOMRect*`, `DOMRectList`, `AbstractRange`, `StaticRange`, `Range` Native CP Sink — `< 4.0 MB` Milestone!)**:
+  - `src/js/impl/geometry_impl.cp` (新增): 原生实现 `DOMPointReadOnly`、`DOMPoint`、`DOMRectReadOnly`、`DOMRect`、`DOMRectList` 及 `__capsurf_createDOMRectList`。
+  - `src/js/impl/range_impl.cp` (新增): 原生实现 `AbstractRange`、`StaticRange`、`Range` 与活体 Range DOM 变更联动钩子。
+  - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/shim/range.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `registerGeometryClasses` 与 `registerRangeClasses`，删除 `window.js` 323 行与 `range.js` 961 行；`runtime.js` 降至 `3,966,873` B（-47,465 B）。

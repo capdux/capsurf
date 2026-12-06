@@ -14,6 +14,8 @@ import { registerCollectionClasses } from "./impl/collections_impl.cp";
 import { registerURLClasses } from "./impl/url_impl.cp";
 import { registerStandaloneEventSubclasses } from "./impl/events_sub_impl.cp";
 import { registerMessagingClasses } from "./impl/messaging_impl.cp";
+import { registerGeometryClasses } from "./impl/geometry_impl.cp";
+import { registerRangeClasses } from "./impl/range_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5465,6 +5467,8 @@ pub fn mountDom(
     registerCryptoClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCollectionClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerURLClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerGeometryClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerRangeClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_doc", js_capsurf_parse_html_doc, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_event_subclasses", js_capsurf_register_event_subclasses, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_messaging_classes", js_capsurf_register_messaging_classes, 0);
