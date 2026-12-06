@@ -6582,3 +6582,6 @@
 - **Phase 1355B (`window_page_ops_impl.cp` Window EventTarget/PageOps/HTMLDocument Native CP Sink)**:
   - `src/js/impl/window_page_ops_impl.cp` (新增/接入): 原生实现 `window` 事件方法、`getSelection`、`__capsurf_find_node_by_id`、`__capsurf_setControlValueJson`、`HTML*Element` 构造器原型链与 `HTMLDocument`。
   - `src/js/dom_binding.cp`, `src/js/shim/index.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删减 `index.js` 第 2843~3066 行；`runtime.js` 降至 `1,183,193` B（-10,047 B）。
+- **Phase 1356A (`window_page_ops_impl.cp` Index Tail Native CP Sink)**:
+  - `src/js/impl/window_page_ops_impl.cp` (修改): 新增 `__capsurf_install_index_tail`（`kitesurf.internals` 锁定、`__ks_import`、`Object.prototype.fetch`、`global.eval` 包装与构造器不可枚举化）。
+  - `src/js/shim/index.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `index.js` 末尾 101 行；`runtime.js` 降至 `1,179,183` B（-4,010 B）。

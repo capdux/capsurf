@@ -15,9 +15,14 @@ import {
     JS_GetPropertyStr,
     JS_SetPropertyStr,
     JS_GetPropertyUint32,
+    JS_GetProperty,
     JS_DefinePropertyValueStr,
+    JS_DefinePropertyValue,
+    JS_ValueToAtom,
+    JS_FreeAtom,
     JS_NewObject,
     JS_NewCFunction2,
+    JS_NewCFunctionData2,
     JS_CFUNC_generic,
     JS_CFUNC_constructor,
     JS_SetPrototype,
@@ -632,4 +637,278 @@ fn poGetPrototype(ctx: *JSContext, g: JSValue, obj: JSValue): JSValue {
 
 pub fn registerWindowPageOps(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, global, "__capsurf_install_window_page_ops", qjs_install_window_page_ops, 0);
+    webidlDefineMethod(ctx, global, "__capsurf_install_index_tail", qjs_install_index_tail, 0);
+}
+
+// ============================================================================
+// Index Tail (__ks_import, __ks_resolve_import_map, Object.prototype.fetch, eval wrap, PascalCase non-enum)
+// ============================================================================
+
+@c fn qjs_it_noop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx; * = this_val; * = argc; * = argv;
+    return jsUndefined();
+}
+
+@c fn qjs_it_zero(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx; * = this_val; * = argc; * = argv;
+    return jsInt(0);
+}
+
+@c fn qjs_it_promise_undef(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Promise") };
+    defer JS_FreeValue(ctx, p_ctor);
+    const res_fn = unsafe { JS_GetPropertyStr(ctx, p_ctor, "resolve") };
+    defer JS_FreeValue(ctx, res_fn);
+    let dummy: [1]JSValue = [jsUndefined()];
+    return unsafe { JS_Call(ctx, res_fn, p_ctor, 0, @ptrCast(&dummy[0])) };
+}
+
+@c fn qjs_it_ks_import(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const alloc = std.heap.c_allocator;
+    const spec = if (argc >= 1) poToSlice(ctx, alloc, unsafe { argv[0] }) else alloc.dupe(u8, "undefined") catch unreachable;
+    defer alloc.free(spec);
+    const msg = std.fmt.allocPrint(alloc, "Dynamic import not supported: {s}", .{spec}) catch "Dynamic import not supported";
+    defer if (msg.len > 28) alloc.free(msg);
+    const te_ctor = unsafe { JS_GetPropertyStr(ctx, g, "TypeError") };
+    defer JS_FreeValue(ctx, te_ctor);
+    let targs: [1]JSValue = [jsNewString(ctx, msg)];
+    const err_obj = unsafe { JS_CallConstructor(ctx, te_ctor, 1, @ptrCast(&targs[0])) };
+    JS_FreeValue(ctx, targs[0]);
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Promise") };
+    defer JS_FreeValue(ctx, p_ctor);
+    const rej_fn = unsafe { JS_GetPropertyStr(ctx, p_ctor, "reject") };
+    defer JS_FreeValue(ctx, rej_fn);
+    let rargs: [1]JSValue = [err_obj];
+    const r = unsafe { JS_Call(ctx, rej_fn, p_ctor, 1, @ptrCast(&rargs[0])) };
+    JS_FreeValue(ctx, err_obj);
+    return r;
+}
+
+@c fn qjs_it_ks_resolve_import_map(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx; * = this_val;
+    if (argc >= 1) return JS_DupValue(ctx, unsafe { argv[0] });
+    return jsUndefined();
+}
+
+@c fn qjs_it_obj_fetch_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx; * = this_val; * = argc; * = argv;
+    return jsUndefined();
+}
+
+@c fn qjs_it_obj_fetch_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    const obj_proto = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "prototype") };
+    defer JS_FreeValue(ctx, obj_proto);
+    if (!poSameObj(this_val, obj_proto)) {
+        const dp = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "defineProperty") };
+        defer JS_FreeValue(ctx, dp);
+        const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+        const desc = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, desc, "value", JS_DupValue(ctx, v)) };
+        * = unsafe { JS_SetPropertyStr(ctx, desc, "writable", jsBool(true)) };
+        * = unsafe { JS_SetPropertyStr(ctx, desc, "enumerable", jsBool(true)) };
+        * = unsafe { JS_SetPropertyStr(ctx, desc, "configurable", jsBool(true)) };
+        let dargs: [3]JSValue = [this_val, jsNewString(ctx, "fetch"), desc];
+        const r = unsafe { JS_Call(ctx, dp, obj_ctor, 3, @ptrCast(&dargs[0])) };
+        if (jsIsException(r)) poClearExc(ctx) else JS_FreeValue(ctx, r);
+        JS_FreeValue(ctx, dargs[1]);
+        JS_FreeValue(ctx, desc);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_it_wrapped_eval(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig_eval = unsafe { func_data[0] };
+    let code = if (argc >= 1) JS_DupValue(ctx, unsafe { argv[0] }) else jsUndefined();
+    if (code.tag == JS_TAG_STRING) {
+        const g = JS_GetGlobalObject(ctx);
+        const on_eval = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_on_eval") };
+        if (JS_IsFunction(ctx, on_eval)) {
+            let eargs: [1]JSValue = [code];
+            const nc = unsafe { JS_Call(ctx, on_eval, g, 1, @ptrCast(&eargs[0])) };
+            if (jsIsException(nc)) {
+                poClearExc(ctx);
+            } else {
+                JS_FreeValue(ctx, code);
+                code = nc;
+            }
+        }
+        JS_FreeValue(ctx, on_eval);
+        JS_FreeValue(ctx, g);
+    }
+    let cargs: [1]JSValue = [code];
+    const r = unsafe { JS_Call(ctx, orig_eval, this_val, if (argc >= 1) 1 else 0, @ptrCast(&cargs[0])) };
+    JS_FreeValue(ctx, code);
+    return r;
+}
+
+@c fn qjs_install_index_tail(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    const gopd = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyDescriptor") };
+    defer JS_FreeValue(ctx, gopd);
+    const dp = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "defineProperty") };
+    defer JS_FreeValue(ctx, dp);
+    const gopn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyNames") };
+    defer JS_FreeValue(ctx, gopn);
+
+    // 1. kitesurf.internals sealing + pumpDueTimers + __ks_import + __ks_resolve_import_map
+    const sym_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Symbol") };
+    defer JS_FreeValue(ctx, sym_ctor);
+    if (JS_IsFunction(ctx, sym_ctor)) {
+        const for_fn = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "for") };
+        defer JS_FreeValue(ctx, for_fn);
+        if (JS_IsFunction(ctx, for_fn)) {
+            let sargs: [1]JSValue = [jsNewString(ctx, "kitesurf.internals")];
+            const sym = unsafe { JS_Call(ctx, for_fn, sym_ctor, 1, @ptrCast(&sargs[0])) };
+            JS_FreeValue(ctx, sargs[0]);
+            if (!jsIsException(sym)) {
+                const atom = JS_ValueToAtom(ctx, sym);
+                let rec = JS_GetProperty(ctx, g, atom);
+                if (!poIsObj(rec)) {
+                    JS_FreeValue(ctx, rec);
+                    rec = JS_NewObject(ctx);
+                    * = unsafe { JS_SetPropertyStr(ctx, rec, "canvasPushMs", jsInt(0)) };
+                    webidlDefineMethod(ctx, rec, "demandFontOutlines", qjs_it_noop, 0);
+                    webidlDefineMethod(ctx, rec, "fontsInflightCount", qjs_it_zero, 0);
+                    webidlDefineMethod(ctx, rec, "fontsReady", qjs_it_promise_undef, 0);
+                }
+                const pdt = unsafe { JS_GetPropertyStr(ctx, rec, "pumpDueTimers") };
+                if (!JS_IsFunction(ctx, pdt)) {
+                    const nat_pdt = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_pump_timers") };
+                    if (JS_IsFunction(ctx, nat_pdt)) {
+                        * = unsafe { JS_SetPropertyStr(ctx, rec, "pumpDueTimers", JS_DupValue(ctx, nat_pdt)) };
+                    }
+                    JS_FreeValue(ctx, nat_pdt);
+                }
+                JS_FreeValue(ctx, pdt);
+                let gargs: [2]JSValue = [g, sym];
+                const cur_d = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&gargs[0])) };
+                let can_def = true;
+                if (!jsIsException(cur_d) && poIsObj(cur_d)) {
+                    can_def = poGetPropBool(ctx, cur_d, "configurable");
+                } else if (jsIsException(cur_d)) {
+                    poClearExc(ctx);
+                }
+                JS_FreeValue(ctx, cur_d);
+                if (can_def) {
+                    const nd = JS_NewObject(ctx);
+                    * = unsafe { JS_SetPropertyStr(ctx, nd, "value", JS_DupValue(ctx, rec)) };
+                    * = unsafe { JS_SetPropertyStr(ctx, nd, "enumerable", jsBool(false)) };
+                    * = unsafe { JS_SetPropertyStr(ctx, nd, "writable", jsBool(false)) };
+                    * = unsafe { JS_SetPropertyStr(ctx, nd, "configurable", jsBool(false)) };
+                    let dargs: [3]JSValue = [g, sym, nd];
+                    const dr = unsafe { JS_Call(ctx, dp, obj_ctor, 3, @ptrCast(&dargs[0])) };
+                    if (jsIsException(dr)) poClearExc(ctx) else JS_FreeValue(ctx, dr);
+                    JS_FreeValue(ctx, nd);
+                }
+                JS_FreeValue(ctx, rec);
+                JS_FreeAtom(ctx, atom);
+            } else {
+                poClearExc(ctx);
+            }
+            JS_FreeValue(ctx, sym);
+        }
+    }
+
+    const ks_imp = unsafe { JS_NewCFunction2(ctx, qjs_it_ks_import, "__ks_import", 1, JS_CFUNC_generic, 0) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, g, "__ks_import", ks_imp, 0); }
+    const ks_res = unsafe { JS_NewCFunction2(ctx, qjs_it_ks_resolve_import_map, "__ks_resolve_import_map", 1, JS_CFUNC_generic, 0) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, g, "__ks_resolve_import_map", ks_res, 0); }
+
+    // 2. Object.prototype.fetch
+    const obj_proto = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "prototype") };
+    if (poIsObj(obj_proto)) {
+        const refl = unsafe { JS_GetPropertyStr(ctx, g, "Reflect") };
+        const del_p = unsafe { JS_GetPropertyStr(ctx, refl, "deleteProperty") };
+        if (JS_IsFunction(ctx, del_p)) {
+            let rargs: [2]JSValue = [obj_proto, jsNewString(ctx, "fetch")];
+            const rr = unsafe { JS_Call(ctx, del_p, refl, 2, @ptrCast(&rargs[0])) };
+            if (jsIsException(rr)) poClearExc(ctx) else JS_FreeValue(ctx, rr);
+            JS_FreeValue(ctx, rargs[1]);
+        }
+        JS_FreeValue(ctx, del_p);
+        JS_FreeValue(ctx, refl);
+        const fget = unsafe { JS_NewCFunction2(ctx, qjs_it_obj_fetch_get, "get fetch", 0, JS_CFUNC_generic, 0) };
+        const fset = unsafe { JS_NewCFunction2(ctx, qjs_it_obj_fetch_set, "set fetch", 1, JS_CFUNC_generic, 0) };
+        const fdesc = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, fdesc, "get", fget) };
+        * = unsafe { JS_SetPropertyStr(ctx, fdesc, "set", fset) };
+        * = unsafe { JS_SetPropertyStr(ctx, fdesc, "enumerable", jsBool(false)) };
+        * = unsafe { JS_SetPropertyStr(ctx, fdesc, "configurable", jsBool(true)) };
+        let dargs: [3]JSValue = [obj_proto, jsNewString(ctx, "fetch"), fdesc];
+        const dr = unsafe { JS_Call(ctx, dp, obj_ctor, 3, @ptrCast(&dargs[0])) };
+        if (jsIsException(dr)) poClearExc(ctx) else JS_FreeValue(ctx, dr);
+        JS_FreeValue(ctx, dargs[1]);
+        JS_FreeValue(ctx, fdesc);
+    }
+    JS_FreeValue(ctx, obj_proto);
+
+    // 3. Wrap global.eval
+    const orig_eval = unsafe { JS_GetPropertyStr(ctx, g, "eval") };
+    if (JS_IsFunction(ctx, orig_eval) && !poGetPropBool(ctx, orig_eval, "__capsurf_wrapped")) {
+        let fd: [1]JSValue = [orig_eval];
+        const wrap_eval = unsafe { JS_NewCFunctionData2(ctx, qjs_it_wrapped_eval, "_capsurfEval", 1, 0, 1, @ptrCast(&fd[0])) };
+        * = unsafe { JS_SetPropertyStr(ctx, wrap_eval, "__capsurf_wrapped", jsBool(true)) };
+        * = unsafe { JS_SetPropertyStr(ctx, g, "eval", wrap_eval) };
+    }
+    JS_FreeValue(ctx, orig_eval);
+
+    // 4. Make PascalCase constructors non-enumerable
+    const alloc = std.heap.c_allocator;
+    let kargs: [1]JSValue = [g];
+    const keys = unsafe { JS_Call(ctx, gopn, obj_ctor, 1, @ptrCast(&kargs[0])) };
+    if (!jsIsException(keys)) {
+        const klen_v = unsafe { JS_GetPropertyStr(ctx, keys, "length") };
+        let klen: i32 = 0;
+        * = JS_ToInt32(ctx, &klen, klen_v);
+        JS_FreeValue(ctx, klen_v);
+        let ki: u32 = 0;
+        while (ki < @as(u32, @intCast(if (klen > 0) klen else 0))) : (ki += 1) {
+            const kv = JS_GetPropertyUint32(ctx, keys, ki);
+            const ks = poToSlice(ctx, alloc, kv);
+            if (ks.len > 0 && ks[0] >= 'A' && ks[0] <= 'Z') {
+                let gargs: [2]JSValue = [g, kv];
+                const d = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&gargs[0])) };
+                if (!jsIsException(d) && poIsObj(d)) {
+                    const dv = unsafe { JS_GetPropertyStr(ctx, d, "value") };
+                    if (JS_IsFunction(ctx, dv) && poGetPropBool(ctx, d, "enumerable") && poGetPropBool(ctx, d, "configurable")) {
+                        const nd = JS_NewObject(ctx);
+                        * = unsafe { JS_SetPropertyStr(ctx, nd, "value", JS_DupValue(ctx, dv)) };
+                        const w_prop = unsafe { JS_GetPropertyStr(ctx, d, "writable") };
+                        * = unsafe { JS_SetPropertyStr(ctx, nd, "writable", w_prop) };
+                        * = unsafe { JS_SetPropertyStr(ctx, nd, "enumerable", jsBool(false)) };
+                        * = unsafe { JS_SetPropertyStr(ctx, nd, "configurable", jsBool(true)) };
+                        let dargs: [3]JSValue = [g, kv, nd];
+                        const dr = unsafe { JS_Call(ctx, dp, obj_ctor, 3, @ptrCast(&dargs[0])) };
+                        if (jsIsException(dr)) poClearExc(ctx) else JS_FreeValue(ctx, dr);
+                        JS_FreeValue(ctx, nd);
+                    }
+                    JS_FreeValue(ctx, dv);
+                } else if (jsIsException(d)) {
+                    poClearExc(ctx);
+                }
+                JS_FreeValue(ctx, d);
+            }
+            alloc.free(ks);
+            JS_FreeValue(ctx, kv);
+        }
+        JS_FreeValue(ctx, keys);
+    } else {
+        poClearExc(ctx);
+    }
+    return jsUndefined();
 }

@@ -4297,3 +4297,5 @@
   - 三路分治迁移 `html_innertext_slot_impl.cp`、`html_image_iframe_impl.cp`、`html_media_track_impl.cp` 联合通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,193,240` B（累计瘦身 3,090,776 B，减幅达 72.15%）。
 - **Phase 1355B — `window` 事件方法、PageOps 控件设值与 `HTMLDocument` 下沉 CP 底座**:
   - `window_page_ops_impl.cp` 一次通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,183,193` B（累计瘦身 3,100,823 B，减幅达 72.38%）。
+- **Phase 1356A — `index.js` 收尾安装与 `eval`/`fetch`/`__ks_import` 下沉 CP 底座**:
+  - `window_page_ops_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,179,183` B（累计瘦身 3,104,833 B，减幅达 72.48%）。
