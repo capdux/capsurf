@@ -17,6 +17,28 @@ pub @c {
         tag: i64;
     }
 
+    struct JSPropertyEnum {
+        is_enumerable: bool;
+        atom: u32;
+    }
+
+    struct JSPropertyDescriptor {
+        flags: i32;
+        value: JSValue;
+        getter: JSValue;
+        setter: JSValue;
+    }
+
+    struct JSClassExoticMethods {
+        get_own_property: (@c fn(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32)?;
+        get_own_property_names: (@c fn(ctx: *JSContext, ptab: *([*]JSPropertyEnum!?), plen: *u32, obj: JSValue): i32)?;
+        delete_property: *!?;
+        define_own_property: *!?;
+        has_property: *!?;
+        get_property: *!?;
+        set_property: *!?;
+    }
+
     struct JSClassDef {
         class_name: [*c]const u8;
         finalizer: (@c fn(rt: *JSRuntime, val: JSValue))?;
@@ -67,12 +89,16 @@ pub @c {
     fn JS_GetGlobalObject(ctx: *JSContext): JSValue;
     fn JS_SetPropertyStr(ctx: *JSContext, this_obj: JSValue, prop: [*c]const u8, val: JSValue): i32;
     fn JS_GetPropertyStr(ctx: *JSContext, this_obj: JSValue, prop: [*c]const u8): JSValue;
+    fn JS_GetProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): JSValue;
     fn JS_SetPropertyUint32(ctx: *JSContext, this_obj: JSValue, idx: u32, val: JSValue): i32;
     fn JS_GetPropertyUint32(ctx: *JSContext, this_obj: JSValue, idx: u32): JSValue;
 
     fn JS_NewAtom(ctx: *JSContext, str: [*c]const u8): u32;
+    fn JS_NewAtomUInt32(ctx: *JSContext, n: u32): u32;
+    fn JS_AtomToCStringLen(ctx: *const JSContext, plen: *usize, atom: u32): [*]const u8!?;
     fn JS_FreeAtom(ctx: *JSContext, v: u32);
     fn JS_ValueToAtom(ctx: *JSContext, val: JSValue): u32;
+    fn js_malloc(ctx: *JSContext, size: usize): *!?;
     fn JS_DefinePropertyValue(ctx: *JSContext, this_obj: JSValue, prop: u32, val: JSValue, flags: i32): i32;
     fn JS_DefinePropertyGetSet(ctx: *JSContext, this_obj: JSValue, prop: u32, getter: JSValue, setter: JSValue, flags: i32): i32;
     fn JS_DefinePropertyValueStr(ctx: *JSContext, this_obj: JSValue, prop: [*c]const u8, val: JSValue, flags: i32): i32;

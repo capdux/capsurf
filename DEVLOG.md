@@ -4173,3 +4173,5 @@
   - 通过 `JS_NewCFunctionData2` 将原生 opaque 实例绑定至 `TransformStream` 的 `transform`/`flush` 回调，在 CP 层直接完成 UTF-16 跨 chunk 代理对合并与 `TextDecoder` 流式解码。
 - **Phase 1324B — `serializeComputedTransform` 与 CSS Color 4 下沉 CP**:
   - 在 `cssom_impl.cp` 中以栈上 `[16]f64` 矩阵完成 2D/3D Transform 累乘与科学计数法/有效数字格式化，并放开 `CssColor.parseColorToCssomString` 全量 CSS Color 4 通道。
+- **Phase 1325A — `DOMTokenList` (Exotic) 与 `URL`/`URLSearchParams` 全面下沉 CP 底座**:
+  - 首次在 `qjs_engine.cp` 启用 `JSClassExoticMethods` 原生拦截数字索引与属性枚举，消除 `DOMTokenList` 的 JS `Proxy` 包装；同时将 1,090 行 `URL`/`URLSearchParams` 及 Punycode/IPv4/IPv6 解析逻辑整体迁入 `url_impl.cp`，单波削减 JS shim 47 KB。

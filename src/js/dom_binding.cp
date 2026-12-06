@@ -10,6 +10,8 @@ import { registerCssStyleDeclHelpers } from "./impl/css_style_decl_impl.cp";
 import { register_html_reflect_all } from "./gen/html_reflect_idl.cp";
 import { registerEncodingClasses } from "./impl/encoding_impl.cp";
 import { registerCryptoClasses } from "./impl/crypto_impl.cp";
+import { registerCollectionClasses } from "./impl/collections_impl.cp";
+import { registerURLClasses } from "./impl/url_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5433,6 +5435,8 @@ pub fn mountDom(
     register_html_reflect_all(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerEncodingClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCryptoClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerCollectionClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerURLClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_doc", js_capsurf_parse_html_doc, 2);
 
     const saved_limit = ctx.runtime.state.reduction_limit;

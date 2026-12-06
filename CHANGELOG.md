@@ -6387,3 +6387,8 @@
 - **Phase 1324B (`CSSColor4` + `serializeComputedTransform` Native CP Sink)**:
   - `src/js/impl/cssom_impl.cp`: 新增 `__capsurf_parse_color_css4` 与 `__capsurf_serialize_transform`。
   - `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `sysColorMap` 与 `serializeComputedTransform` 矩阵/角度求值 JS 实现（315 行）；`runtime.js` 降至 `4,109,909` B（-12,944 B）。
+- **Phase 1325A (`DOMTokenList`, `URL`, `URLSearchParams` Native CP Sink)**:
+  - `src/js/qjs_engine.cp`: 新增 `JSClassExoticMethods`、`JSPropertyEnum`、`JSPropertyDescriptor`、`js_malloc`、`JS_NewAtomUInt32`、`JS_AtomToCStringLen`、`JS_GetProperty`。
+  - `src/js/impl/collections_impl.cp` (新增): 原生 `DOMTokenList`（含 exotic 数组索引与枚举、`supports`/`replace`/`toggle` 等）。
+  - `src/js/impl/url_impl.cp` (新增): 原生 `URL`、`URLSearchParams` 及迭代器（含 Punycode/IDNA、IPv4/IPv6 归一化、10 个 setter 与双向同步）。
+  - `src/js/dom_binding.cp`, `src/js/shim/collections.js`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `registerCollectionClasses` 与 `registerURLClasses`，删除 `collections.js` L4-198 与 `window.js` `DOMException` 冗余 + `URL`/`URLSearchParams`；`runtime.js` 降至 `4,062,915` B（-46,994 B）。

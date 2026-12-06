@@ -1,0 +1,2912 @@
+// src/js/impl/url_impl.cp
+// Native CP implementation for WHATWG URL & URLSearchParams
+
+import {
+    JSRuntime,
+    JSContext,
+    JSClassDef,
+    JSGCObjectHeader,
+    JSValue,
+    JS_TAG_OBJECT,
+    JS_TAG_STRING,
+    JS_NewClassID,
+    JS_NewClass,
+    JS_NewObject,
+    JS_NewObjectClass,
+    JS_NewArray,
+    JS_IsArray,
+    JS_IsFunction,
+    JS_SetClassProto,
+    JS_SetPrototype,
+    JS_SetConstructor,
+    JS_GetGlobalObject,
+    JS_GetPropertyStr,
+    JS_GetPropertyUint32,
+    JS_SetPropertyStr,
+    JS_SetPropertyUint32,
+    JS_DefinePropertyValue,
+    JS_DefinePropertyValueStr,
+    JS_NewAtom,
+    JS_FreeAtom,
+    JS_ValueToAtom,
+    JS_NewCFunction2,
+    JS_CFUNC_constructor,
+    JS_Call,
+    JS_NewStringLen,
+    JS_ToCStringLen2,
+    JS_ToFloat64,
+    JS_FreeCString,
+    JS_FreeValue,
+    JS_FreeValueRT,
+    JS_MarkValue,
+    JS_DupValue,
+    JS_GetOpaque,
+    JS_SetOpaque,
+    JS_GetException,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_C_W_E,
+    jsInt,
+    jsBool,
+    jsNewString,
+    jsUndefined,
+    jsNull,
+    jsException,
+    jsIsUndefined,
+    jsIsNull,
+    jsIsException,
+} from "../qjs_engine.cp";
+import {
+    webidlRegisterDescriptor,
+    webidlCheckBrand,
+    webidlThrowTypeError,
+    webidlDefineMethod,
+    webidlDefineGetterSetter,
+    webidlDefineToStringTag,
+} from "../webidl_runtime.cp";
+
+pub let g_url_class_id: u32 = 0;
+pub let g_url_search_params_class_id: u32 = 0;
+pub let g_url_sp_iter_class_id: u32 = 0;
+
+struct ParsedURL {
+    protocol: []u8,
+    username: []u8,
+    password: []u8,
+    host: []u8,
+    hostname: []u8,
+    port: []u8,
+    pathname: []u8,
+    search: []u8,
+    hash: []u8,
+    origin: []u8,
+    href: []u8,
+}
+
+fn freeSlice(alloc: std.mem.Allocator, s: []u8) {
+    if (s.len > 0) alloc.free(s);
+}
+
+fn dupSlice(alloc: std.mem.Allocator, s: []const u8): []u8 {
+    if (s.len == 0) {
+        let empty: [0]u8 = [];
+        return empty[0..0];
+    }
+    const buf = alloc.alloc(u8, s.len) catch {
+        let empty: [0]u8 = [];
+        return empty[0..0];
+    };
+    @memcpy(buf, s);
+    return buf;
+}
+
+fn listToOwned(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(u8)): []u8 {
+    return list.toOwnedSlice(alloc) catch {
+        let empty: [0]u8 = [];
+        return empty[0..0];
+    };
+}
+
+fn freeParsedURL(alloc: std.mem.Allocator, p: *ParsedURL) {
+    freeSlice(alloc, p.protocol);
+    freeSlice(alloc, p.username);
+    freeSlice(alloc, p.password);
+    freeSlice(alloc, p.host);
+    freeSlice(alloc, p.hostname);
+    freeSlice(alloc, p.port);
+    freeSlice(alloc, p.pathname);
+    freeSlice(alloc, p.search);
+    freeSlice(alloc, p.hash);
+    freeSlice(alloc, p.origin);
+    freeSlice(alloc, p.href);
+}
+
+struct URLData {
+    parsed: ParsedURL,
+    search_params_obj: JSValue,
+}
+
+struct SearchParamEntry {
+    name: []u8,
+    value: []u8,
+}
+
+struct URLSearchParamsData {
+    entries: std.ArrayListUnmanaged(SearchParamEntry) = .empty,
+    url_obj: JSValue,
+}
+
+struct SearchParamsIterData {
+    kind: u8,
+    idx: usize,
+    sp_obj: JSValue,
+}
+
+struct HostPortResult {
+    hostname: []u8,
+    port: []u8,
+    host: []u8,
+}
+
+struct AuthorityResult {
+    username: []u8,
+    password: []u8,
+    hostname: []u8,
+    port: []u8,
+    host: []u8,
+}
+
+// ---------------------------------------------------------------------------
+// UTF-8 / USVString / Hex Helpers
+// ---------------------------------------------------------------------------
+
+fn hexUpperChar(n: u8): u8 {
+    if (n < 10) return '0' + n;
+    return 'A' + (n - 10);
+}
+
+fn parseHexDigit(ch: u8): i32 {
+    if (ch >= '0' && ch <= '9') return (ch - '0') as i32;
+    if (ch >= 'a' && ch <= 'f') return (ch - 'a' + 10) as i32;
+    if (ch >= 'A' && ch <= 'F') return (ch - 'A' + 10) as i32;
+    return -1;
+}
+
+fn appendPercentEncodedByte(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), b: u8) {
+    out.append(alloc, '%') catch {};
+    out.append(alloc, hexUpperChar((b >> 4) & 0x0F)) catch {};
+    out.append(alloc, hexUpperChar(b & 0x0F)) catch {};
+}
+
+fn sanitizeUsvBytes(alloc: std.mem.Allocator, input: []const u8): []u8 {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = 0;
+    while (i < input.len) {
+        const b0 = input[i];
+        if (b0 < 0x80) {
+            out.append(alloc, b0) catch {};
+            i += 1;
+            continue;
+        }
+        // Check CESU-8 lone surrogate: ED [A0..BF] [80..BF]
+        if (b0 == 0xED && i + 2 < input.len && input[i + 1] >= 0xA0 && input[i + 1] <= 0xBF && input[i + 2] >= 0x80 && input[i + 2] <= 0xBF) {
+            // U+FFFD in UTF-8: EF BF BD
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            i += 3;
+            continue;
+        }
+        const seq_len = std.unicode.utf8ByteSequenceLength(b0) catch {
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            i += 1;
+            continue;
+        };
+        if (i + seq_len > input.len) {
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            i += 1;
+            continue;
+        }
+        const cp = std.unicode.utf8Decode(input[i .. i + seq_len]) catch {
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+            i += 1;
+            continue;
+        };
+        if (cp >= 0xD800 && cp <= 0xDFFF) {
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {};
+        } else {
+            out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+        }
+        i += seq_len;
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return dupSlice(alloc, "");
+    };
+}
+
+fn jsValToUsvSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([]u8)? {
+    let slen: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &slen, val, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(ctx, ptr);
+    const raw = unsafe { ptr.?[0..slen] };
+    return sanitizeUsvBytes(alloc, raw);
+}
+
+fn compareUtf16Order(a: []const u8, b: []const u8): i32 {
+    let ia: usize = 0;
+    let ib: usize = 0;
+    let a_surr: u16 = 0;
+    let b_surr: u16 = 0;
+    while (true) {
+        let ua: u32 = 0;
+        let has_a = false;
+        if (a_surr != 0) {
+            ua = a_surr as u32;
+            a_surr = 0;
+            has_a = true;
+        } else if (ia < a.len) {
+            const sl = std.unicode.utf8ByteSequenceLength(a[ia]) catch 1;
+            if (ia + sl <= a.len) {
+                const cp = std.unicode.utf8Decode(a[ia .. ia + sl]) catch 0xFFFD;
+                ia += sl;
+                if (cp > 0xFFFF) {
+                    const adj = (cp - 0x10000) as u32;
+                    ua = @as(u32, 0xD800) + (adj >> 10);
+                    a_surr = (@as(u32, 0xDC00) + (adj & 0x3FF)) as u16;
+                } else {
+                    ua = cp as u32;
+                }
+            } else {
+                ua = a[ia] as u32;
+                ia += 1;
+            }
+            has_a = true;
+        }
+
+        let ub: u32 = 0;
+        let has_b = false;
+        if (b_surr != 0) {
+            ub = b_surr as u32;
+            b_surr = 0;
+            has_b = true;
+        } else if (ib < b.len) {
+            const sl = std.unicode.utf8ByteSequenceLength(b[ib]) catch 1;
+            if (ib + sl <= b.len) {
+                const cp = std.unicode.utf8Decode(b[ib .. ib + sl]) catch 0xFFFD;
+                ib += sl;
+                if (cp > 0xFFFF) {
+                    const adj = (cp - 0x10000) as u32;
+                    ub = @as(u32, 0xD800) + (adj >> 10);
+                    b_surr = (@as(u32, 0xDC00) + (adj & 0x3FF)) as u16;
+                } else {
+                    ub = cp as u32;
+                }
+            } else {
+                ub = b[ib] as u32;
+                ib += 1;
+            }
+            has_b = true;
+        }
+
+        if (!has_a && !has_b) return 0;
+        if (!has_a) return -1;
+        if (!has_b) return 1;
+        if (ua < ub) return -1;
+        if (ua > ub) return 1;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WHATWG URL Helpers: Path, Punycode, IPv4, IPv6, Authority, Percent-Encoding
+// ---------------------------------------------------------------------------
+
+fn isSpecialProtocol(protocol: []const u8): bool {
+    return std.mem.eql(u8, protocol, "http:") ||
+        std.mem.eql(u8, protocol, "https:") ||
+        std.mem.eql(u8, protocol, "ws:") ||
+        std.mem.eql(u8, protocol, "wss:") ||
+        std.mem.eql(u8, protocol, "ftp:") ||
+        std.mem.eql(u8, protocol, "file:");
+}
+
+fn stripDefaultPort(protocol: []const u8, port: []const u8): []const u8 {
+    if ((std.mem.eql(u8, protocol, "http:") || std.mem.eql(u8, protocol, "ws:")) && std.mem.eql(u8, port, "80")) {
+        return "";
+    }
+    if ((std.mem.eql(u8, protocol, "https:") || std.mem.eql(u8, protocol, "wss:")) && std.mem.eql(u8, port, "443")) {
+        return "";
+    }
+    if (std.mem.eql(u8, protocol, "ftp:") && std.mem.eql(u8, port, "21")) {
+        return "";
+    }
+    return port;
+}
+
+fn hasForbiddenHostChar(s: []const u8): bool {
+    for (ch of s) {
+        if (ch == 0 || ch == '\t' || ch == '\n' || ch == '\r' || ch == ' ' ||
+            ch == '#' || ch == '/' || ch == ':' || ch == '<' || ch == '>' ||
+            ch == '?' || ch == '@' || ch == '[' || ch == '\\' || ch == ']' ||
+            ch == '^' || ch == '|') {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn hasWhitespaceChar(s: []const u8): bool {
+    for (ch of s) {
+        if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == 0x0B || ch == 0x0C) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn hasNonAscii(s: []const u8): bool {
+    for (ch of s) {
+        if (ch >= 0x80) return true;
+    }
+    return false;
+}
+
+fn resolveRelativePath(alloc: std.mem.Allocator, p: []const u8): []u8 {
+    let segs = std.ArrayListUnmanaged([]const u8).empty;
+    defer segs.deinit(alloc);
+
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i <= p.len) : (i += 1) {
+        if (i == p.len || p[i] == '/') {
+            const seg = p[start..i];
+            const is_last = (i == p.len);
+            if (std.mem.eql(u8, seg, ".")) {
+                if (is_last) segs.append(alloc, "") catch {};
+            } else if (std.mem.eql(u8, seg, "..")) {
+                if (segs.items.len > 1) {
+                    * = segs.pop();
+                }
+                if (is_last) segs.append(alloc, "") catch {};
+            } else {
+                segs.append(alloc, seg) catch {};
+            }
+            start = i + 1;
+        }
+    }
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let seg_idx: usize = 0;
+    for (seg of segs.items) {
+        if (seg_idx > 0) out.append(alloc, '/') catch {};
+        out.appendSlice(alloc, seg) catch {};
+        seg_idx += 1;
+    }
+    if (out.items.len == 0 || out.items[0] != '/') {
+        out.insert(alloc, 0, '/') catch {};
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return dupSlice(alloc, "/");
+    };
+}
+
+fn punycodeAdapt(delta_in: u32, num_points: u32, first_time: bool): u32 {
+    const base: u32 = 36;
+    const t_min: u32 = 1;
+    const t_max: u32 = 26;
+    const skew: u32 = 38;
+    const damp: u32 = 700;
+    let d: u32 = if (first_time) delta_in / damp else delta_in >> 1;
+    d += d / num_points;
+    let k: u32 = 0;
+    while (d > ((base - t_min) * t_max) >> 1) {
+        d /= (base - t_min);
+        k += base;
+    }
+    return k + (((base - t_min + 1) * d) / (d + skew));
+}
+
+fn punycodeEncodeDigit(d: u32): u8 {
+    if (d < 26) return ('a' as u32 + d) as u8;
+    return ('0' as u32 + (d - 26)) as u8;
+}
+
+fn punycodeEncodeLabel(alloc: std.mem.Allocator, input: []const u8): []u8 {
+    const base: u32 = 36;
+    const t_min: u32 = 1;
+    const t_max: u32 = 26;
+    const initial_bias: u32 = 72;
+    const initial_n: u32 = 128;
+
+    let cps = std.ArrayListUnmanaged(u32).empty;
+    defer cps.deinit(alloc);
+
+    let i: usize = 0;
+    while (i < input.len) {
+        const sl = std.unicode.utf8ByteSequenceLength(input[i]) catch 1;
+        if (i + sl <= input.len) {
+            const cp = std.unicode.utf8Decode(input[i .. i + sl]) catch 0xFFFD;
+            cps.append(alloc, cp as u32) catch {};
+            i += sl;
+        } else {
+            cps.append(alloc, input[i] as u32) catch {};
+            i += 1;
+        }
+    }
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    out.appendSlice(alloc, "xn--") catch {};
+
+    let basic_count: u32 = 0;
+    for (cp of cps.items) {
+        if (cp < 0x80) {
+            out.append(alloc, cp as u8) catch {};
+            basic_count += 1;
+        }
+    }
+    if (basic_count == cps.items.len as u32) {
+        out.deinit(alloc);
+        return dupSlice(alloc, input);
+    }
+    if (basic_count > 0) {
+        out.append(alloc, '-') catch {};
+    }
+
+    let n: u32 = initial_n;
+    let delta: u32 = 0;
+    let bias: u32 = initial_bias;
+    let handled: u32 = basic_count;
+
+    while (handled < cps.items.len as u32) {
+        let m: u32 = 0x7FFFFFFF;
+        for (cp of cps.items) {
+            if (cp >= n && cp < m) m = cp;
+        }
+        delta += (m - n) * (handled + 1);
+        n = m;
+        for (c of cps.items) {
+            if (c < n) delta += 1;
+            if (c == n) {
+                let q = delta;
+                let k: u32 = base;
+                while (true) : (k += base) {
+                    const t: u32 = if (k <= bias) t_min else if (k >= bias + t_max) t_max else k - bias;
+                    if (q < t) break;
+                    out.append(alloc, punycodeEncodeDigit(t + ((q - t) % (base - t)))) catch {};
+                    q = (q - t) / (base - t);
+                }
+                out.append(alloc, punycodeEncodeDigit(q)) catch {};
+                bias = punycodeAdapt(delta, handled + 1, handled == basic_count);
+                delta = 0;
+                handled += 1;
+            }
+        }
+        delta += 1;
+        n += 1;
+    }
+
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return dupSlice(alloc, input);
+    };
+}
+
+fn toAsciiLowercase(alloc: std.mem.Allocator, s: []const u8): []u8 {
+    let out = alloc.alloc(u8, s.len) catch return dupSlice(alloc, s);
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        out[i] = std.ascii.toLower(s[i]);
+    }
+    return out;
+}
+
+fn domainToAscii(alloc: std.mem.Allocator, domain: []const u8): []u8 {
+    const lower = toAsciiLowercase(alloc, domain);
+    if (!hasNonAscii(lower)) return lower;
+    defer alloc.free(lower);
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let start: usize = 0;
+    let i: usize = 0;
+    let first = true;
+    while (i <= lower.len) : (i += 1) {
+        if (i == lower.len || lower[i] == '.') {
+            if (!first) out.append(alloc, '.') catch {};
+            first = false;
+            const label = lower[start..i];
+            if (label.len > 0 && hasNonAscii(label)) {
+                const enc = punycodeEncodeLabel(alloc, label);
+                out.appendSlice(alloc, enc) catch {};
+                alloc.free(enc);
+            } else {
+                out.appendSlice(alloc, label) catch {};
+            }
+            start = i + 1;
+        }
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return dupSlice(alloc, "");
+    };
+}
+
+fn parseIPv4Number(input: []const u8): u64? {
+    let radix: u64 = 10;
+    let s = input;
+    if (s.len >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+        radix = 16;
+        s = s[2..];
+    } else if (s.len >= 2 && s[0] == '0') {
+        radix = 8;
+        s = s[1..];
+    }
+    if (s.len == 0) return 0;
+    let val: u64 = 0;
+    for (ch of s) {
+        let d: u64 = 0;
+        if (radix == 10) {
+            if (ch < '0' || ch > '9') return null;
+            d = (ch - '0') as u64;
+        } else if (radix == 8) {
+            if (ch < '0' || ch > '7') return null;
+            d = (ch - '0') as u64;
+        } else {
+            const hd = parseHexDigit(ch);
+            if (hd < 0) return null;
+            d = hd as u64;
+        }
+        if (val > (0xFFFFFFFFFFFF / radix)) return null;
+        val = val * radix + d;
+    }
+    return val;
+}
+
+fn endsInANumber(input: []const u8): bool {
+    let s = input;
+    if (s.len > 0 && s[s.len - 1] == '.') {
+        if (s.len == 1) return false;
+        s = s[0 .. s.len - 1];
+    }
+    let last = s;
+    if (dot_idx := std.mem.lastIndexOfScalar(u8, s, '.')) {
+        last = s[dot_idx + 1 ..];
+    }
+    if (last.len == 0) return true;
+    let all_digits = true;
+    for (ch of last) {
+        if (ch < '0' || ch > '9') {
+            all_digits = false;
+            break;
+        }
+    }
+    if (all_digits) return true;
+    if (last.len >= 2 && last[0] == '0' && (last[1] == 'x' || last[1] == 'X')) {
+        for (ch of last[2..]) {
+            if (parseHexDigit(ch) < 0) return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+fn parseIPv4(alloc: std.mem.Allocator, input: []const u8): ([]u8)? {
+    let parts = std.ArrayListUnmanaged([]const u8).empty;
+    defer parts.deinit(alloc);
+
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i <= input.len) : (i += 1) {
+        if (i == input.len || input[i] == '.') {
+            parts.append(alloc, input[start..i]) catch {};
+            start = i + 1;
+        }
+    }
+    if (parts.items.len > 1 && parts.items[parts.items.len - 1].len == 0) {
+        * = parts.pop();
+    }
+    if (parts.items.len == 0 || parts.items.len > 4) return null;
+
+    let nums: [4]u64 = [0; 4];
+    let count: usize = 0;
+    for (part of parts.items) {
+        if (part.len == 0) return null;
+        const n = parseIPv4Number(part) ?? return null;
+        nums[count] = n;
+        count += 1;
+    }
+
+    let j: usize = 0;
+    while (j < count - 1) : (j += 1) {
+        if (nums[j] > 255) return null;
+    }
+    let limit: u64 = 1;
+    let k: usize = 0;
+    while (k < 5 - count) : (k += 1) {
+        limit *= 256;
+    }
+    if (nums[count - 1] >= limit) return null;
+
+    let ipv4: u64 = nums[count - 1];
+    j = 0;
+    while (j < count - 1) : (j += 1) {
+        let mul: u64 = 1;
+        let m: usize = 0;
+        while (m < 3 - j) : (m += 1) {
+            mul *= 256;
+        }
+        ipv4 += nums[j] * mul;
+    }
+
+    const b0 = (ipv4 >> 24) & 0xFF;
+    const b1 = (ipv4 >> 16) & 0xFF;
+    const b2 = (ipv4 >> 8) & 0xFF;
+    const b3 = ipv4 & 0xFF;
+    let buf: [32]u8 = [0; 32];
+    const formatted = std.fmt.bufPrint(&buf, "{d}.{d}.{d}.{d}", .{ b0, b1, b2, b3 }) catch return null;
+    return dupSlice(alloc, formatted);
+}
+
+fn parseEmbeddedIPv4(v4_str: []const u8): ([2]u16)? {
+    let segs: [4][]const u8 = [""; 4];
+    let count: usize = 0;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i <= v4_str.len) : (i += 1) {
+        if (i == v4_str.len || v4_str[i] == '.') {
+            if (count >= 4) return null;
+            segs[count] = v4_str[start..i];
+            count += 1;
+            start = i + 1;
+        }
+    }
+    if (count != 4) return null;
+    let bytes: [4]u16 = [0; 4];
+    let idx: usize = 0;
+    while (idx < 4) : (idx += 1) {
+        const s = segs[idx];
+        if (s.len == 0) return null;
+        if (s.len > 1 && s[0] == '0') return null;
+        let val: u32 = 0;
+        for (ch of s) {
+            if (ch < '0' || ch > '9') return null;
+            val = val * 10 + ((ch - '0') as u32);
+            if (val > 255) return null;
+        }
+        bytes[idx] = val as u16;
+    }
+    let res: [2]u16 = [ (bytes[0] << 8) | bytes[1], (bytes[2] << 8) | bytes[3] ];
+    return res;
+}
+
+fn parseHexGroupList(str: []const u8, out: *[8]u16, count: *usize): bool {
+    count.* = 0;
+    if (str.len == 0) return true;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i <= str.len) : (i += 1) {
+        if (i == str.len || str[i] == ':') {
+            const seg = str[start..i];
+            if (seg.len == 0 || seg.len > 4) return false;
+            if (count.* >= 8) return false;
+            let val: u16 = 0;
+            for (ch of seg) {
+                const hd = parseHexDigit(ch);
+                if (hd < 0) return false;
+                val = (val << 4) | (hd as u16);
+            }
+            out.*[count.*] = val;
+            count.* += 1;
+            start = i + 1;
+        }
+    }
+    return true;
+}
+
+fn parseAndNormalizeIPv6(alloc: std.mem.Allocator, ipv6_inner: []const u8): ([]u8)? {
+    if (ipv6_inner.len == 0) return null;
+    let has_colon = false;
+    let has_dot = false;
+    for (ch of ipv6_inner) {
+        if (ch == ':') has_colon = true
+        else if (ch == '.') has_dot = true
+        else if (parseHexDigit(ch) < 0) return null;
+    }
+    if (!has_colon) return null;
+    if (ipv6_inner[0] == ':' && !std.mem.startsWith(u8, ipv6_inner, "::")) return null;
+    if (ipv6_inner[ipv6_inner.len - 1] == ':' && !std.mem.endsWith(u8, ipv6_inner, "::")) return null;
+
+    let has_compress = false;
+    let left_str = ipv6_inner;
+    let right_str: []const u8 = "";
+    if (dc_idx := std.mem.indexOf(u8, ipv6_inner, "::")) {
+        has_compress = true;
+        left_str = ipv6_inner[0..dc_idx];
+        right_str = ipv6_inner[dc_idx + 2 ..];
+        if (std.mem.indexOf(u8, right_str, "::") != null) return null;
+    }
+
+    let has_ipv4 = false;
+    let ipv4_groups: [2]u16 = [0; 2];
+    if (has_dot) {
+        if (has_compress) {
+            if (std.mem.indexOfScalar(u8, left_str, '.') != null || right_str.len == 0) return null;
+            if (last_colon := std.mem.lastIndexOfScalar(u8, right_str, ':')) {
+                const v4_str = right_str[last_colon + 1 ..];
+                right_str = right_str[0..last_colon];
+                if (std.mem.indexOfScalar(u8, right_str, '.') != null) return null;
+                ipv4_groups = parseEmbeddedIPv4(v4_str) ?? return null;
+            } else {
+                const v4_str = right_str;
+                right_str = "";
+                ipv4_groups = parseEmbeddedIPv4(v4_str) ?? return null;
+            }
+            has_ipv4 = true;
+        } else {
+            const last_colon = std.mem.lastIndexOfScalar(u8, left_str, ':') ?? return null;
+            const v4_str = left_str[last_colon + 1 ..];
+            left_str = left_str[0..last_colon];
+            if (std.mem.indexOfScalar(u8, left_str, '.') != null) return null;
+            ipv4_groups = parseEmbeddedIPv4(v4_str) ?? return null;
+            has_ipv4 = true;
+        }
+    }
+
+    let left_groups: [8]u16 = [0; 8];
+    let left_count: usize = 0;
+    if (!parseHexGroupList(left_str, &left_groups, &left_count)) return null;
+
+    let right_groups: [8]u16 = [0; 8];
+    let right_count: usize = 0;
+    if (!parseHexGroupList(right_str, &right_groups, &right_count)) return null;
+
+    const hex_count = left_count + right_count;
+    const total_count = hex_count + (if (has_ipv4) @as(usize, 2) else @as(usize, 0));
+
+    if (has_compress) {
+        if (total_count > 7 || (has_ipv4 && hex_count > 5)) return null;
+    } else {
+        if (total_count != 8) return null;
+    }
+
+    const zeros_needed = 8 - total_count;
+    let address: [8]u16 = [0; 8];
+    let pos: usize = 0;
+    let i: usize = 0;
+    while (i < left_count) : (i += 1) {
+        address[pos] = left_groups[i];
+        pos += 1;
+    }
+    i = 0;
+    while (i < zeros_needed) : (i += 1) {
+        address[pos] = 0;
+        pos += 1;
+    }
+    i = 0;
+    while (i < right_count) : (i += 1) {
+        address[pos] = right_groups[i];
+        pos += 1;
+    }
+    if (has_ipv4) {
+        address[pos] = ipv4_groups[0];
+        address[pos + 1] = ipv4_groups[1];
+    }
+
+    let best_start: isize = -1;
+    let best_len: usize = 0;
+    let cur_start: isize = -1;
+    let cur_len: usize = 0;
+    i = 0;
+    while (i < 8) : (i += 1) {
+        if (address[i] == 0) {
+            if (cur_start == -1) {
+                cur_start = i as isize;
+                cur_len = 1;
+            } else {
+                cur_len += 1;
+            }
+            if (cur_len > best_len) {
+                best_start = cur_start;
+                best_len = cur_len;
+            }
+        } else {
+            cur_start = -1;
+            cur_len = 0;
+        }
+    }
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    out.append(alloc, '[') catch {};
+    let idx: usize = 0;
+    while (idx < 8) {
+        if (best_len > 1 && idx == (best_start as usize)) {
+            if (idx == 0) out.appendSlice(alloc, "::") catch {}
+            else out.append(alloc, ':') catch {};
+            idx += best_len;
+            if (idx < 8 && idx > 0 && (best_start as usize) == 0) {
+                // already wrote "::"
+            }
+        } else {
+            if (idx > 0 && !(best_len > 1 && idx == (best_start as usize) + best_len && (best_start as usize) == 0)) {
+                out.append(alloc, ':') catch {};
+            }
+            let hex_buf: [8]u8 = [0; 8];
+            const hs = std.fmt.bufPrint(&hex_buf, "{x}", .{address[idx]}) catch "";
+            out.appendSlice(alloc, hs) catch {};
+            idx += 1;
+        }
+    }
+    out.append(alloc, ']') catch {};
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return null;
+    };
+}
+
+fn parsePortSlice(alloc: std.mem.Allocator, port_str: []const u8): ([]u8)? {
+    if (port_str.len == 0) return dupSlice(alloc, "");
+    let val: u32 = 0;
+    for (ch of port_str) {
+        if (ch < '0' || ch > '9') return null;
+        val = val * 10 + ((ch - '0') as u32);
+        if (val > 65535) return null;
+    }
+    let buf: [16]u8 = [0; 16];
+    const ps = std.fmt.bufPrint(&buf, "{d}", .{val}) catch return null;
+    return dupSlice(alloc, ps);
+}
+
+fn parseHostPort(alloc: std.mem.Allocator, auth_host: []const u8): (HostPortResult)? {
+    let hostname: []u8 = dupSlice(alloc, "");
+    let port: []u8 = dupSlice(alloc, "");
+    if (std.mem.startsWith(u8, auth_host, "[")) {
+        const close_bracket_opt = std.mem.indexOfScalar(u8, auth_host, ']');
+        if (close_bracket_opt == null) {
+            freeSlice(alloc, hostname);
+            freeSlice(alloc, port);
+            return null;
+        }
+        const close_bracket = close_bracket_opt.?;
+        const ipv6_inner = auth_host[1..close_bracket];
+        freeSlice(alloc, hostname);
+        const v6_opt = parseAndNormalizeIPv6(alloc, ipv6_inner);
+        if (v6_opt == null) {
+            freeSlice(alloc, port);
+            return null;
+        }
+        hostname = v6_opt.?;
+        const after = auth_host[close_bracket + 1 ..];
+        if (std.mem.startsWith(u8, after, ":")) {
+            freeSlice(alloc, port);
+            const p_opt = parsePortSlice(alloc, after[1..]);
+            if (p_opt == null) {
+                freeSlice(alloc, hostname);
+                return null;
+            }
+            port = p_opt.?;
+        } else if (after.len > 0) {
+            freeSlice(alloc, hostname);
+            freeSlice(alloc, port);
+            return null;
+        }
+    } else {
+        let raw_host = auth_host;
+        if (colon_idx := std.mem.indexOfScalar(u8, auth_host, ':')) {
+            raw_host = auth_host[0..colon_idx];
+            const rest_port = auth_host[colon_idx + 1 ..];
+            if (std.mem.indexOfScalar(u8, rest_port, ':') != null) {
+                freeSlice(alloc, hostname);
+                freeSlice(alloc, port);
+                return null;
+            }
+            freeSlice(alloc, port);
+            const p_opt = parsePortSlice(alloc, rest_port);
+            if (p_opt == null) {
+                freeSlice(alloc, hostname);
+                return null;
+            }
+            port = p_opt.?;
+        }
+        if (hasForbiddenHostChar(raw_host)) {
+            freeSlice(alloc, hostname);
+            freeSlice(alloc, port);
+            return null;
+        }
+        freeSlice(alloc, hostname);
+        hostname = domainToAscii(alloc, raw_host);
+        if (hasForbiddenHostChar(hostname)) {
+            freeSlice(alloc, hostname);
+            freeSlice(alloc, port);
+            return null;
+        }
+        if (hostname.len > 0 && endsInANumber(hostname)) {
+            const v4_opt = parseIPv4(alloc, hostname);
+            if (v4_opt == null) {
+                freeSlice(alloc, hostname);
+                freeSlice(alloc, port);
+                return null;
+            }
+            freeSlice(alloc, hostname);
+            hostname = v4_opt.?;
+        }
+    }
+
+    let host_out = std.ArrayListUnmanaged(u8).empty;
+    host_out.appendSlice(alloc, hostname) catch {};
+    if (port.len > 0) {
+        host_out.append(alloc, ':') catch {};
+        host_out.appendSlice(alloc, port) catch {};
+    }
+    const host = host_out.toOwnedSlice(alloc) catch {
+        host_out.deinit(alloc);
+        freeSlice(alloc, hostname);
+        freeSlice(alloc, port);
+        return null;
+    };
+    return HostPortResult{ hostname: hostname, port: port, host: host };
+}
+
+fn parseAuthority(alloc: std.mem.Allocator, auth_host_in: []const u8, protocol: []const u8, is_special: bool): (AuthorityResult)? {
+    let username: []u8 = dupSlice(alloc, "");
+    let password: []u8 = dupSlice(alloc, "");
+    let auth_host = auth_host_in;
+    if (at_idx := std.mem.lastIndexOfScalar(u8, auth_host_in, '@')) {
+        const user_pass = auth_host_in[0..at_idx];
+        auth_host = auth_host_in[at_idx + 1 ..];
+        if (colon_idx := std.mem.indexOfScalar(u8, user_pass, ':')) {
+            freeSlice(alloc, username);
+            freeSlice(alloc, password);
+            username = dupSlice(alloc, user_pass[0..colon_idx]);
+            password = dupSlice(alloc, user_pass[colon_idx + 1 ..]);
+        } else {
+            freeSlice(alloc, username);
+            username = dupSlice(alloc, user_pass);
+        }
+    }
+    if (auth_host.len == 0 && std.mem.eql(u8, protocol, "file:")) {
+        return AuthorityResult{
+            username: username,
+            password: password,
+            hostname: dupSlice(alloc, ""),
+            port: dupSlice(alloc, ""),
+            host: dupSlice(alloc, ""),
+        };
+    }
+    const hp_opt = parseHostPort(alloc, auth_host);
+    if (hp_opt == null) {
+        freeSlice(alloc, username);
+        freeSlice(alloc, password);
+        return null;
+    }
+    const hp = hp_opt.?;
+    let port = hp.port;
+    if (std.mem.eql(u8, protocol, "file:")) {
+        freeSlice(alloc, port);
+        port = dupSlice(alloc, "");
+    } else if (is_special && port.len > 0) {
+        const stripped = stripDefaultPort(protocol, port);
+        if (stripped.len == 0) {
+            freeSlice(alloc, port);
+            port = dupSlice(alloc, "");
+        }
+    }
+    freeSlice(alloc, hp.host);
+    let host_out = std.ArrayListUnmanaged(u8).empty;
+    host_out.appendSlice(alloc, hp.hostname) catch {};
+    if (port.len > 0) {
+        host_out.append(alloc, ':') catch {};
+        host_out.appendSlice(alloc, port) catch {};
+    }
+    const host = host_out.toOwnedSlice(alloc) catch {
+        host_out.deinit(alloc);
+        freeSlice(alloc, username);
+        freeSlice(alloc, password);
+        freeSlice(alloc, hp.hostname);
+        freeSlice(alloc, port);
+        return null;
+    };
+    return AuthorityResult{
+        username: username,
+        password: password,
+        hostname: hp.hostname,
+        port: port,
+        host: host,
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Component Percent-Encoding
+// ---------------------------------------------------------------------------
+
+fn encodeComponentBytes(alloc: std.mem.Allocator, input: []const u8, mode: u8): []u8 {
+    // mode:
+    // 0 = special pathname / non-special pathname with host
+    // 1 = non-special pathname without host (c0 + >=0x7F)
+    // 2 = special search (after '?')
+    // 3 = non-special search (after '?')
+    // 4 = hash (after '#')
+    // 5 = username / password
+    // 6 = pathname setter (includes '#')
+    let out = std.ArrayListUnmanaged(u8).empty;
+    for (ch of input) {
+        let should_encode = false;
+        if (mode == 0) {
+            should_encode = (ch <= 0x20 || ch == '"' || ch == '<' || ch == '>' || ch == '`' || ch == '?' || ch == '{' || ch == '}' || ch >= 0x7F);
+        } else if (mode == 1) {
+            should_encode = (ch <= 0x1F || ch >= 0x7F);
+        } else if (mode == 2) {
+            should_encode = (ch <= 0x20 || ch == '"' || ch == '<' || ch == '>' || ch == '\'' || ch >= 0x7F);
+        } else if (mode == 3) {
+            should_encode = (ch <= 0x20 || ch == '"' || ch == '<' || ch == '>' || ch == '#' || ch >= 0x7F);
+        } else if (mode == 4) {
+            should_encode = (ch <= 0x20 || ch == '"' || ch == '<' || ch == '>' || ch == '`' || ch >= 0x7F);
+        } else if (mode == 5) {
+            should_encode = (ch <= 0x20 || ch == '"' || ch == '<' || ch == '>' || ch == '`' || ch == '?' || ch == '{' || ch == '}' ||
+                ch == '#' || ch == '/' || ch == ':' || ch == ';' || ch == '=' || ch == '@' || ch == '[' || ch == '\\' ||
+                ch == ']' || ch == '^' || ch == '|' || ch >= 0x7F);
+        } else {
+            should_encode = (ch <= 0x20 || ch == '"' || ch == '<' || ch == '>' || ch == '`' || ch == '?' || ch == '#' || ch == '{' || ch == '}' || ch >= 0x7F);
+        }
+        if (should_encode) {
+            appendPercentEncodedByte(alloc, &out, ch);
+        } else {
+            out.append(alloc, ch) catch {};
+        }
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return dupSlice(alloc, "");
+    };
+}
+
+fn rebuildUrlHref(alloc: std.mem.Allocator, p: *const ParsedURL): []u8 {
+    const is_special = isSpecialProtocol(p.protocol);
+    let out = std.ArrayListUnmanaged(u8).empty;
+    out.appendSlice(alloc, p.protocol) catch {};
+    if (p.host.len > 0 || is_special) {
+        out.appendSlice(alloc, "//") catch {};
+        if (p.username.len > 0 || p.password.len > 0) {
+            out.appendSlice(alloc, p.username) catch {};
+            if (p.password.len > 0) {
+                out.append(alloc, ':') catch {};
+                out.appendSlice(alloc, p.password) catch {};
+            }
+            out.append(alloc, '@') catch {};
+        }
+        out.appendSlice(alloc, p.host) catch {};
+    }
+    out.appendSlice(alloc, p.pathname) catch {};
+    out.appendSlice(alloc, p.search) catch {};
+    out.appendSlice(alloc, p.hash) catch {};
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return dupSlice(alloc, "");
+    };
+}
+
+fn parseSchemeEnd(s: []const u8): usize? {
+    if (s.len == 0) return null;
+    const c0 = s[0];
+    if (!((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z'))) return null;
+    let i: usize = 1;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (ch == ':') return i;
+        const ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '+' || ch == '-' || ch == '.';
+        if (!ok) return null;
+    }
+    return null;
+}
+
+fn trimAndStripUrlInput(alloc: std.mem.Allocator, raw: []const u8): []u8 {
+    let start: usize = 0;
+    let end: usize = raw.len;
+    while (start < end && raw[start] <= 0x20) : (start += 1) {}
+    while (end > start && raw[end - 1] <= 0x20) : (end -= 1) {}
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = start;
+    while (i < end) : (i += 1) {
+        const ch = raw[i];
+        if (ch == '\t' || ch == '\n' || ch == '\r') continue;
+        out.append(alloc, ch) catch {};
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return dupSlice(alloc, "");
+    };
+}
+
+fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*const ParsedURL)?): (ParsedURL)? {
+    const in_str = trimAndStripUrlInput(alloc, input_raw);
+    defer alloc.free(in_str);
+
+    let protocol: []u8 = dupSlice(alloc, "");
+    let rest: []const u8 = in_str;
+    let has_scheme = false;
+
+    if (colon_idx := parseSchemeEnd(in_str)) {
+        has_scheme = true;
+        const lower_scheme = toAsciiLowercase(alloc, in_str[0..colon_idx]);
+        let p_out = std.ArrayListUnmanaged(u8).empty;
+        p_out.appendSlice(alloc, lower_scheme) catch {};
+        p_out.append(alloc, ':') catch {};
+        alloc.free(lower_scheme);
+        freeSlice(alloc, protocol);
+        protocol = p_out.toOwnedSlice(alloc) catch {
+            p_out.deinit(alloc);
+            return null;
+        };
+        rest = in_str[colon_idx + 1 ..];
+    } else if (base_p := base_opt) {
+        freeSlice(alloc, protocol);
+        protocol = dupSlice(alloc, base_p.protocol);
+    } else {
+        freeSlice(alloc, protocol);
+        return null;
+    }
+
+    let username: []u8 = dupSlice(alloc, "");
+    let password: []u8 = dupSlice(alloc, "");
+    let host: []u8 = dupSlice(alloc, "");
+    let hostname: []u8 = dupSlice(alloc, "");
+    let port: []u8 = dupSlice(alloc, "");
+    let pathname: []u8 = dupSlice(alloc, "");
+    let search: []u8 = dupSlice(alloc, "");
+    let hash: []u8 = dupSlice(alloc, "");
+
+    if (hash_idx := std.mem.indexOfScalar(u8, rest, '#')) {
+        freeSlice(alloc, hash);
+        hash = dupSlice(alloc, rest[hash_idx..]);
+        rest = rest[0..hash_idx];
+    }
+
+    if (search_idx := std.mem.indexOfScalar(u8, rest, '?')) {
+        freeSlice(alloc, search);
+        search = dupSlice(alloc, rest[search_idx..]);
+        rest = rest[0..search_idx];
+    }
+
+    const is_special = isSpecialProtocol(protocol);
+
+    if (is_special) {
+        // Replace '\' with '/'
+        let rest_norm = alloc.alloc(u8, rest.len) catch {
+            freeSlice(alloc, protocol);
+            freeSlice(alloc, username);
+            freeSlice(alloc, password);
+            freeSlice(alloc, host);
+            freeSlice(alloc, hostname);
+            freeSlice(alloc, port);
+            freeSlice(alloc, pathname);
+            freeSlice(alloc, search);
+            freeSlice(alloc, hash);
+            return null;
+        };
+        defer alloc.free(rest_norm);
+        let ri: usize = 0;
+        while (ri < rest.len) : (ri += 1) {
+            rest_norm[ri] = if (rest[ri] == '\\') '/' else rest[ri];
+        }
+        const rslice: []const u8 = rest_norm;
+
+        if (has_scheme && std.mem.startsWith(u8, rslice, "//")) {
+            const after_sl = rslice[2..];
+            let auth_host: []const u8 = after_sl;
+            let raw_path: []const u8 = "/";
+            if (sl_idx := std.mem.indexOfScalar(u8, after_sl, '/')) {
+                auth_host = after_sl[0..sl_idx];
+                raw_path = after_sl[sl_idx..];
+            }
+            const auth_opt = parseAuthority(alloc, auth_host, protocol, true);
+            if (auth_opt == null) {
+                freeSlice(alloc, protocol);
+                freeSlice(alloc, username);
+                freeSlice(alloc, password);
+                freeSlice(alloc, host);
+                freeSlice(alloc, hostname);
+                freeSlice(alloc, port);
+                freeSlice(alloc, pathname);
+                freeSlice(alloc, search);
+                freeSlice(alloc, hash);
+                return null;
+            }
+            const auth = auth_opt.?;
+            freeSlice(alloc, username); username = auth.username;
+            freeSlice(alloc, password); password = auth.password;
+            freeSlice(alloc, hostname); hostname = auth.hostname;
+            freeSlice(alloc, port); port = auth.port;
+            freeSlice(alloc, host); host = auth.host;
+            if ((!std.mem.eql(u8, protocol, "file:") && hostname.len == 0) || hasWhitespaceChar(hostname)) {
+                freeSlice(alloc, protocol);
+                freeSlice(alloc, username);
+                freeSlice(alloc, password);
+                freeSlice(alloc, host);
+                freeSlice(alloc, hostname);
+                freeSlice(alloc, port);
+                freeSlice(alloc, pathname);
+                freeSlice(alloc, search);
+                freeSlice(alloc, hash);
+                return null;
+            }
+            freeSlice(alloc, pathname);
+            pathname = resolveRelativePath(alloc, if (raw_path.len > 0) raw_path else "/");
+        } else if (!has_scheme && base_opt != null) {
+            const bp = base_opt.?;
+            freeSlice(alloc, host); host = dupSlice(alloc, bp.host);
+            freeSlice(alloc, hostname); hostname = dupSlice(alloc, bp.hostname);
+            freeSlice(alloc, port); port = dupSlice(alloc, bp.port);
+            freeSlice(alloc, username); username = dupSlice(alloc, bp.username);
+            freeSlice(alloc, password); password = dupSlice(alloc, bp.password);
+
+            if (std.mem.startsWith(u8, rslice, "//")) {
+                const after_sl = rslice[2..];
+                let auth_host: []const u8 = after_sl;
+                let raw_path: []const u8 = "/";
+                if (sl_idx := std.mem.indexOfScalar(u8, after_sl, '/')) {
+                    auth_host = after_sl[0..sl_idx];
+                    raw_path = after_sl[sl_idx..];
+                }
+                const auth_opt = parseAuthority(alloc, auth_host, protocol, true);
+                if (auth_opt == null) {
+                    freeSlice(alloc, protocol);
+                    freeSlice(alloc, username);
+                    freeSlice(alloc, password);
+                    freeSlice(alloc, host);
+                    freeSlice(alloc, hostname);
+                    freeSlice(alloc, port);
+                    freeSlice(alloc, pathname);
+                    freeSlice(alloc, search);
+                    freeSlice(alloc, hash);
+                    return null;
+                }
+                const auth = auth_opt.?;
+                freeSlice(alloc, username); username = auth.username;
+                freeSlice(alloc, password); password = auth.password;
+                freeSlice(alloc, hostname); hostname = auth.hostname;
+                freeSlice(alloc, port); port = auth.port;
+                freeSlice(alloc, host); host = auth.host;
+                if ((!std.mem.eql(u8, protocol, "file:") && hostname.len == 0) || hasWhitespaceChar(hostname)) {
+                    freeSlice(alloc, protocol);
+                    freeSlice(alloc, username);
+                    freeSlice(alloc, password);
+                    freeSlice(alloc, host);
+                    freeSlice(alloc, hostname);
+                    freeSlice(alloc, port);
+                    freeSlice(alloc, pathname);
+                    freeSlice(alloc, search);
+                    freeSlice(alloc, hash);
+                    return null;
+                }
+                freeSlice(alloc, pathname);
+                pathname = resolveRelativePath(alloc, if (raw_path.len > 0) raw_path else "/");
+            } else if (std.mem.startsWith(u8, rslice, "/")) {
+                freeSlice(alloc, pathname);
+                pathname = resolveRelativePath(alloc, rslice);
+            } else if (rslice.len == 0 && search.len == 0) {
+                freeSlice(alloc, pathname);
+                pathname = dupSlice(alloc, bp.pathname);
+                freeSlice(alloc, search);
+                search = dupSlice(alloc, bp.search);
+            } else if (rslice.len == 0 && search.len != 0) {
+                freeSlice(alloc, pathname);
+                pathname = dupSlice(alloc, bp.pathname);
+            } else {
+                const base_path = if (bp.pathname.len > 0) bp.pathname else "/";
+                let dir: []const u8 = "/";
+                if (last_sl := std.mem.lastIndexOfScalar(u8, base_path, '/')) {
+                    dir = base_path[0 .. last_sl + 1];
+                }
+                let combined = std.ArrayListUnmanaged(u8).empty;
+                combined.appendSlice(alloc, dir) catch {};
+                combined.appendSlice(alloc, rslice) catch {};
+                const comb_slice = combined.toOwnedSlice(alloc) catch {
+                    combined.deinit(alloc);
+                    return null;
+                };
+                freeSlice(alloc, pathname);
+                pathname = resolveRelativePath(alloc, comb_slice);
+                alloc.free(comb_slice);
+            }
+        } else {
+            if (rslice.len == 0) {
+                freeSlice(alloc, pathname);
+                pathname = resolveRelativePath(alloc, "/");
+            } else if (rslice[0] == '/') {
+                freeSlice(alloc, pathname);
+                pathname = resolveRelativePath(alloc, rslice);
+            } else {
+                let tmp = std.ArrayListUnmanaged(u8).empty;
+                tmp.append(alloc, '/') catch {};
+                tmp.appendSlice(alloc, rslice) catch {};
+                const tmp_s = tmp.toOwnedSlice(alloc) catch {
+                    tmp.deinit(alloc);
+                    return null;
+                };
+                freeSlice(alloc, pathname);
+                pathname = resolveRelativePath(alloc, tmp_s);
+                alloc.free(tmp_s);
+            }
+        }
+    } else {
+        if ((has_scheme || base_opt != null) && std.mem.startsWith(u8, rest, "//")) {
+            const after_sl = rest[2..];
+            let auth_host: []const u8 = after_sl;
+            let raw_path: []const u8 = "";
+            if (sl_idx := std.mem.indexOfScalar(u8, after_sl, '/')) {
+                auth_host = after_sl[0..sl_idx];
+                raw_path = after_sl[sl_idx..];
+            }
+            const auth_opt = parseAuthority(alloc, auth_host, protocol, false);
+            if (auth_opt == null) {
+                freeSlice(alloc, protocol);
+                freeSlice(alloc, username);
+                freeSlice(alloc, password);
+                freeSlice(alloc, host);
+                freeSlice(alloc, hostname);
+                freeSlice(alloc, port);
+                freeSlice(alloc, pathname);
+                freeSlice(alloc, search);
+                freeSlice(alloc, hash);
+                return null;
+            }
+            const auth = auth_opt.?;
+            freeSlice(alloc, username); username = auth.username;
+            freeSlice(alloc, password); password = auth.password;
+            freeSlice(alloc, hostname); hostname = auth.hostname;
+            freeSlice(alloc, port); port = auth.port;
+            freeSlice(alloc, host); host = auth.host;
+            if (raw_path.len > 0) {
+                freeSlice(alloc, pathname);
+                pathname = resolveRelativePath(alloc, raw_path);
+            }
+        } else if (has_scheme) {
+            freeSlice(alloc, pathname);
+            pathname = dupSlice(alloc, rest);
+        } else if (base_p := base_opt) {
+            freeSlice(alloc, host); host = dupSlice(alloc, base_p.host);
+            freeSlice(alloc, hostname); hostname = dupSlice(alloc, base_p.hostname);
+            freeSlice(alloc, port); port = dupSlice(alloc, base_p.port);
+            freeSlice(alloc, username); username = dupSlice(alloc, base_p.username);
+            freeSlice(alloc, password); password = dupSlice(alloc, base_p.password);
+            if (rest.len == 0 && search.len == 0) {
+                freeSlice(alloc, pathname); pathname = dupSlice(alloc, base_p.pathname);
+                freeSlice(alloc, search); search = dupSlice(alloc, base_p.search);
+            } else if (rest.len == 0 && search.len != 0) {
+                freeSlice(alloc, pathname); pathname = dupSlice(alloc, base_p.pathname);
+            } else if (std.mem.startsWith(u8, rest, "/")) {
+                freeSlice(alloc, pathname); pathname = resolveRelativePath(alloc, rest);
+            } else if (base_p.pathname.len > 0 && base_p.pathname[0] == '/') {
+                let dir: []const u8 = "/";
+                if (last_sl := std.mem.lastIndexOfScalar(u8, base_p.pathname, '/')) {
+                    dir = base_p.pathname[0 .. last_sl + 1];
+                }
+                let combined = std.ArrayListUnmanaged(u8).empty;
+                combined.appendSlice(alloc, dir) catch {};
+                combined.appendSlice(alloc, rest) catch {};
+                const comb_slice = combined.toOwnedSlice(alloc) catch {
+                    combined.deinit(alloc);
+                    return null;
+                };
+                freeSlice(alloc, pathname);
+                pathname = resolveRelativePath(alloc, comb_slice);
+                alloc.free(comb_slice);
+            } else {
+                freeSlice(alloc, pathname);
+                pathname = dupSlice(alloc, rest);
+            }
+        } else {
+            freeSlice(alloc, pathname);
+            pathname = dupSlice(alloc, rest);
+        }
+    }
+
+    // Sanitize and percent-encode pathname, search, hash
+    if (is_special) {
+        const p_usv = sanitizeUsvBytes(alloc, if (pathname.len > 0) pathname else "/");
+        const p_enc = encodeComponentBytes(alloc, p_usv, 0);
+        alloc.free(p_usv);
+        freeSlice(alloc, pathname);
+        pathname = p_enc;
+        if (search.len > 0) {
+            const s_usv = sanitizeUsvBytes(alloc, search[1..]);
+            const s_enc = encodeComponentBytes(alloc, s_usv, 2);
+            alloc.free(s_usv);
+            let s_out = std.ArrayListUnmanaged(u8).empty;
+            s_out.append(alloc, '?') catch {};
+            s_out.appendSlice(alloc, s_enc) catch {};
+            alloc.free(s_enc);
+            freeSlice(alloc, search);
+            search = s_out.toOwnedSlice(alloc) catch {
+                s_out.deinit(alloc);
+                return null;
+            };
+        }
+    } else {
+        const p_mode: u8 = if (host.len > 0) 0 else 1;
+        const p_usv = sanitizeUsvBytes(alloc, pathname);
+        const p_enc = encodeComponentBytes(alloc, p_usv, p_mode);
+        alloc.free(p_usv);
+        freeSlice(alloc, pathname);
+        pathname = p_enc;
+        if (search.len > 0) {
+            const s_usv = sanitizeUsvBytes(alloc, search[1..]);
+            const s_enc = encodeComponentBytes(alloc, s_usv, 3);
+            alloc.free(s_usv);
+            let s_out = std.ArrayListUnmanaged(u8).empty;
+            s_out.append(alloc, '?') catch {};
+            s_out.appendSlice(alloc, s_enc) catch {};
+            alloc.free(s_enc);
+            freeSlice(alloc, search);
+            search = s_out.toOwnedSlice(alloc) catch {
+                s_out.deinit(alloc);
+                return null;
+            };
+        }
+    }
+
+    if (hash.len > 0) {
+        const h_usv = sanitizeUsvBytes(alloc, hash[1..]);
+        const h_enc = encodeComponentBytes(alloc, h_usv, 4);
+        alloc.free(h_usv);
+        let h_out = std.ArrayListUnmanaged(u8).empty;
+        h_out.append(alloc, '#') catch {};
+        h_out.appendSlice(alloc, h_enc) catch {};
+        alloc.free(h_enc);
+        freeSlice(alloc, hash);
+        hash = h_out.toOwnedSlice(alloc) catch {
+            h_out.deinit(alloc);
+            return null;
+        };
+    }
+
+    let origin: []u8 = dupSlice(alloc, "null");
+    if (is_special && !std.mem.eql(u8, protocol, "file:") && host.len > 0) {
+        let o_out = std.ArrayListUnmanaged(u8).empty;
+        o_out.appendSlice(alloc, protocol) catch {};
+        o_out.appendSlice(alloc, "//") catch {};
+        o_out.appendSlice(alloc, host) catch {};
+        freeSlice(alloc, origin);
+        origin = o_out.toOwnedSlice(alloc) catch {
+            o_out.deinit(alloc);
+            return null;
+        };
+    } else if (std.mem.eql(u8, protocol, "blob:")) {
+        if (inner_opt := parseUrlString(alloc, pathname, null)) {
+            let inner = inner_opt;
+            if (std.mem.eql(u8, inner.protocol, "http:") || std.mem.eql(u8, inner.protocol, "https:")) {
+                freeSlice(alloc, origin);
+                origin = dupSlice(alloc, inner.origin);
+            }
+            freeParsedURL(alloc, &inner);
+        }
+    }
+
+    let parsed = ParsedURL{
+        protocol: protocol,
+        username: username,
+        password: password,
+        host: host,
+        hostname: hostname,
+        port: port,
+        pathname: pathname,
+        search: search,
+        hash: hash,
+        origin: origin,
+        href: dupSlice(alloc, ""),
+    };
+    freeSlice(alloc, parsed.href);
+    parsed.href = rebuildUrlHref(alloc, &parsed);
+    return parsed;
+}
+
+// ---------------------------------------------------------------------------
+// Form-Urlencoded Encoding/Decoding for URLSearchParams
+// ---------------------------------------------------------------------------
+
+fn isFormUnencoded(ch: u8): bool {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+        ch == '-' || ch == '_' || ch == '.' || ch == '*';
+}
+
+fn encodeFormComponent(alloc: std.mem.Allocator, s: []const u8): []u8 {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    for (ch of s) {
+        if (ch == ' ') {
+            out.append(alloc, '+') catch {};
+        } else if (isFormUnencoded(ch)) {
+            out.append(alloc, ch) catch {};
+        } else {
+            appendPercentEncodedByte(alloc, &out, ch);
+        }
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return dupSlice(alloc, "");
+    };
+}
+
+fn decodeFormComponent(alloc: std.mem.Allocator, s: []const u8): []u8 {
+    let raw = std.ArrayListUnmanaged(u8).empty;
+    defer raw.deinit(alloc);
+    let i: usize = 0;
+    while (i < s.len) {
+        const ch = s[i];
+        if (ch == '+') {
+            raw.append(alloc, ' ') catch {};
+            i += 1;
+        } else if (ch == '%' && i + 2 < s.len) {
+            const hi = parseHexDigit(s[i + 1]);
+            const lo = parseHexDigit(s[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                raw.append(alloc, ((hi << 4) | lo) as u8) catch {};
+                i += 3;
+            } else {
+                raw.append(alloc, ch) catch {};
+                i += 1;
+            }
+        } else {
+            raw.append(alloc, ch) catch {};
+            i += 1;
+        }
+    }
+    return sanitizeUsvBytes(alloc, raw.items);
+}
+
+fn clearSearchParamsEntries(alloc: std.mem.Allocator, entries: *std.ArrayListUnmanaged(SearchParamEntry)) {
+    for (entry of entries.items) {
+        freeSlice(alloc, entry.name);
+        freeSlice(alloc, entry.value);
+    }
+    entries.clearRetainingCapacity();
+}
+
+fn parseSearchParamsString(alloc: std.mem.Allocator, init_str: []const u8, entries: *std.ArrayListUnmanaged(SearchParamEntry)) {
+    clearSearchParamsEntries(alloc, entries);
+    const s = if (std.mem.startsWith(u8, init_str, "?")) init_str[1..] else init_str;
+    if (s.len == 0) return;
+
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i <= s.len) : (i += 1) {
+        if (i == s.len || s[i] == '&') {
+            const part = s[start..i];
+            if (part.len > 0) {
+                if (eq_idx := std.mem.indexOfScalar(u8, part, '=')) {
+                    const k = decodeFormComponent(alloc, part[0..eq_idx]);
+                    const v = decodeFormComponent(alloc, part[eq_idx + 1 ..]);
+                    entries.append(alloc, SearchParamEntry{ name: k, value: v }) catch {};
+                } else {
+                    const k = decodeFormComponent(alloc, part);
+                    const v = dupSlice(alloc, "");
+                    entries.append(alloc, SearchParamEntry{ name: k, value: v }) catch {};
+                }
+            }
+            start = i + 1;
+        }
+    }
+}
+
+fn serializeSearchParams(alloc: std.mem.Allocator, entries: []const SearchParamEntry): []u8 {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let idx: usize = 0;
+    for (entry of entries) {
+        if (idx > 0) out.append(alloc, '&') catch {};
+        const ek = encodeFormComponent(alloc, entry.name);
+        const ev = encodeFormComponent(alloc, entry.value);
+        out.appendSlice(alloc, ek) catch {};
+        out.append(alloc, '=') catch {};
+        out.appendSlice(alloc, ev) catch {};
+        alloc.free(ek);
+        alloc.free(ev);
+        idx += 1;
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return dupSlice(alloc, "");
+    };
+}
+
+fn urlSyncToSearchParams(url_data: *URLData) {
+    if (jsIsUndefined(url_data.search_params_obj)) return;
+    if (sp_ptr := JS_GetOpaque(url_data.search_params_obj, g_url_search_params_class_id)) {
+        const sp_data = unsafe { @as(*URLSearchParamsData, @ptrCast(sp_ptr)) };
+        parseSearchParamsString(std.heap.c_allocator, url_data.parsed.search, &sp_data.entries);
+    }
+}
+
+fn spSyncToUrl(sp_data: *URLSearchParamsData) {
+    if (jsIsUndefined(sp_data.url_obj)) return;
+    if (url_ptr := JS_GetOpaque(sp_data.url_obj, g_url_class_id)) {
+        const url_data = unsafe { @as(*URLData, @ptrCast(url_ptr)) };
+        const alloc = std.heap.c_allocator;
+        const ser = serializeSearchParams(alloc, sp_data.entries.items);
+        defer alloc.free(ser);
+        freeSlice(alloc, url_data.parsed.search);
+        if (ser.len > 0) {
+            let s_out = std.ArrayListUnmanaged(u8).empty;
+            s_out.append(alloc, '?') catch {};
+            s_out.appendSlice(alloc, ser) catch {};
+            url_data.parsed.search = listToOwned(alloc, &s_out);
+        } else {
+            url_data.parsed.search = dupSlice(alloc, "");
+        }
+        freeSlice(alloc, url_data.parsed.href);
+        url_data.parsed.href = rebuildUrlHref(alloc, &url_data.parsed);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// URL QuickJS Class Implementation
+// ---------------------------------------------------------------------------
+
+@c fn qjs_url_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_url_class_id)) {
+        const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+        if (!jsIsUndefined(data.search_params_obj)) {
+            JS_FreeValueRT(rt, data.search_params_obj);
+        }
+        const alloc = std.heap.c_allocator;
+        freeParsedURL(alloc, &data.parsed);
+        alloc.destroy(data);
+    }
+}
+
+@c fn qjs_url_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_url_class_id)) {
+        const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+        if (!jsIsUndefined(data.search_params_obj)) {
+            JS_MarkValue(rt, data.search_params_obj, mark_func);
+        }
+    }
+}
+
+fn parseUrlFromArgs(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): (ParsedURL)? {
+    const alloc = std.heap.c_allocator;
+    const url_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return null;
+    defer alloc.free(url_s);
+
+    let has_base_parsed = false;
+    let base_parsed_owned = ParsedURL{
+        protocol: dupSlice(alloc, ""),
+        username: dupSlice(alloc, ""),
+        password: dupSlice(alloc, ""),
+        host: dupSlice(alloc, ""),
+        hostname: dupSlice(alloc, ""),
+        port: dupSlice(alloc, ""),
+        pathname: dupSlice(alloc, ""),
+        search: dupSlice(alloc, ""),
+        hash: dupSlice(alloc, ""),
+        origin: dupSlice(alloc, ""),
+        href: dupSlice(alloc, ""),
+    };
+    defer freeParsedURL(alloc, &base_parsed_owned);
+    let base_ptr: (*const ParsedURL)? = null;
+
+    if (argc >= 2) {
+        const arg1 = unsafe { argv[1] };
+        if (!jsIsUndefined(arg1) && !jsIsNull(arg1)) {
+            if (bptr := JS_GetOpaque(arg1, g_url_class_id)) {
+                const bdata = unsafe { @as(*URLData, @ptrCast(bptr)) };
+                base_ptr = &bdata.parsed;
+            } else {
+                const base_s = jsValToUsvSlice(ctx, alloc, arg1) ?? return null;
+                defer alloc.free(base_s);
+                const bp_opt = parseUrlString(alloc, base_s, null);
+                if (bp_opt == null) {
+                    * = webidlThrowTypeError(ctx, "Invalid base URL");
+                    return null;
+                }
+                freeParsedURL(alloc, &base_parsed_owned);
+                base_parsed_owned = bp_opt.?;
+                has_base_parsed = true;
+                base_ptr = &base_parsed_owned;
+            }
+        }
+    }
+    * = has_base_parsed;
+
+    const parsed_opt = parseUrlString(alloc, url_s, base_ptr);
+    if (parsed_opt == null) {
+        * = webidlThrowTypeError(ctx, "Invalid URL");
+        return null;
+    }
+    return parsed_opt.?;
+}
+
+@c fn qjs_url_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Constructor URL requires 'new'");
+    }
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'URL': 1 argument required, but only 0 present.");
+    }
+    const parsed = parseUrlFromArgs(ctx, argc, argv) ?? return jsException();
+
+    const alloc = std.heap.c_allocator;
+    let data = alloc.create(URLData) catch {
+        let p_mut = parsed;
+        freeParsedURL(alloc, &p_mut);
+        return jsException();
+    };
+    data.* = URLData{
+        parsed: parsed,
+        search_params_obj: jsUndefined(),
+    };
+
+    const obj = JS_NewObjectClass(ctx, g_url_class_id);
+    if (jsIsException(obj)) {
+        freeParsedURL(alloc, &data.parsed);
+        alloc.destroy(data);
+        return obj;
+    }
+    const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (!jsIsException(nt_proto) && nt_proto.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, obj, nt_proto);
+    }
+    JS_FreeValue(ctx, nt_proto);
+    * = JS_SetOpaque(obj, unsafe { @ptrCast(data) });
+    return obj;
+}
+
+@c fn qjs_url_can_parse(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsBool(false);
+    const parsed_opt = parseUrlFromArgs(ctx, argc, argv);
+    if (parsed_opt == null) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return jsBool(false);
+    }
+    let p = parsed_opt.?;
+    freeParsedURL(std.heap.c_allocator, &p);
+    return jsBool(true);
+}
+
+@c fn qjs_url_parse(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNull();
+    const parsed_opt = parseUrlFromArgs(ctx, argc, argv);
+    if (parsed_opt == null) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return jsNull();
+    }
+    const parsed = parsed_opt.?;
+    const alloc = std.heap.c_allocator;
+    let data = alloc.create(URLData) catch {
+        let p_mut = parsed;
+        freeParsedURL(alloc, &p_mut);
+        return jsNull();
+    };
+    data.* = URLData{
+        parsed: parsed,
+        search_params_obj: jsUndefined(),
+    };
+    const obj = JS_NewObjectClass(ctx, g_url_class_id);
+    if (jsIsException(obj)) {
+        freeParsedURL(alloc, &data.parsed);
+        alloc.destroy(data);
+        return jsNull();
+    }
+    * = JS_SetOpaque(obj, unsafe { @ptrCast(data) });
+    return obj;
+}
+
+@c fn qjs_url_get_href(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    return jsNewString(ctx, data.parsed.href);
+}
+
+@c fn qjs_url_set_href(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to set 'href' on 'URL': 1 argument required.");
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(val_s);
+    const next = parseUrlString(alloc, val_s, null) ?? return webidlThrowTypeError(ctx, "Invalid URL");
+    freeParsedURL(alloc, &data.parsed);
+    data.parsed = next;
+    urlSyncToSearchParams(data);
+    return jsUndefined();
+}
+
+@c fn qjs_url_get_origin(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    return jsNewString(ctx, data.parsed.origin);
+}
+
+@c fn qjs_url_get_protocol(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    return jsNewString(ctx, data.parsed.protocol);
+}
+
+@c fn qjs_url_set_protocol(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    if (argc < 1) return jsUndefined();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(val_s);
+
+    let proto_buf = std.ArrayListUnmanaged(u8).empty;
+    defer proto_buf.deinit(alloc);
+    proto_buf.appendSlice(alloc, val_s) catch {};
+    if (!std.mem.endsWith(u8, val_s, ":")) proto_buf.append(alloc, ':') catch {};
+    const next_proto = toAsciiLowercase(alloc, proto_buf.items);
+    defer alloc.free(next_proto);
+
+    if (isSpecialProtocol(data.parsed.protocol) != isSpecialProtocol(next_proto)) {
+        return jsUndefined();
+    }
+    let full = std.ArrayListUnmanaged(u8).empty;
+    defer full.deinit(alloc);
+    full.appendSlice(alloc, proto_buf.items) catch {};
+    if (data.parsed.href.len >= data.parsed.protocol.len) {
+        full.appendSlice(alloc, data.parsed.href[data.parsed.protocol.len..]) catch {};
+    }
+    if (next_opt := parseUrlString(alloc, full.items, null)) {
+        freeParsedURL(alloc, &data.parsed);
+        data.parsed = next_opt;
+        urlSyncToSearchParams(data);
+    }
+    return jsUndefined();
+}
+
+fn buildAuthPrefix(alloc: std.mem.Allocator, username: []const u8, password: []const u8): []u8 {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    if (username.len > 0 || password.len > 0) {
+        out.appendSlice(alloc, username) catch {};
+        if (password.len > 0) {
+            out.append(alloc, ':') catch {};
+            out.appendSlice(alloc, password) catch {};
+        }
+        out.append(alloc, '@') catch {};
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return dupSlice(alloc, "");
+    };
+}
+
+fn reparseWithAuthorityAndHost(alloc: std.mem.Allocator, data: *URLData, auth: []const u8, new_host: []const u8) {
+    let full = std.ArrayListUnmanaged(u8).empty;
+    defer full.deinit(alloc);
+    full.appendSlice(alloc, data.parsed.protocol) catch {};
+    full.appendSlice(alloc, "//") catch {};
+    full.appendSlice(alloc, auth) catch {};
+    full.appendSlice(alloc, new_host) catch {};
+    full.appendSlice(alloc, data.parsed.pathname) catch {};
+    full.appendSlice(alloc, data.parsed.search) catch {};
+    full.appendSlice(alloc, data.parsed.hash) catch {};
+    if (next_opt := parseUrlString(alloc, full.items, null)) {
+        freeParsedURL(alloc, &data.parsed);
+        data.parsed = next_opt;
+        urlSyncToSearchParams(data);
+    }
+}
+
+@c fn qjs_url_get_host(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    return jsNewString(ctx, data.parsed.host);
+}
+
+@c fn qjs_url_set_host(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    if (argc < 1) return jsUndefined();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    if (data.parsed.host.len == 0 && !std.mem.eql(u8, data.parsed.protocol, "file:")) return jsUndefined();
+
+    const alloc = std.heap.c_allocator;
+    const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(val_s);
+
+    let v: []const u8 = val_s;
+    if (v.len > 0 && v[v.len - 1] == ':' && (!std.mem.startsWith(u8, v, "[") || std.mem.endsWith(u8, v, "]:"))) {
+        v = v[0 .. v.len - 1];
+    }
+    const hp = parseHostPort(alloc, v) ?? return jsUndefined();
+    defer {
+        freeSlice(alloc, hp.hostname);
+        freeSlice(alloc, hp.port);
+        freeSlice(alloc, hp.host);
+    }
+    if (hp.hostname.len == 0) return jsUndefined();
+
+    let new_host_buf = std.ArrayListUnmanaged(u8).empty;
+    defer new_host_buf.deinit(alloc);
+    if (hp.port.len > 0) {
+        new_host_buf.appendSlice(alloc, hp.host) catch {};
+    } else if (data.parsed.port.len > 0) {
+        new_host_buf.appendSlice(alloc, hp.hostname) catch {};
+        new_host_buf.append(alloc, ':') catch {};
+        new_host_buf.appendSlice(alloc, data.parsed.port) catch {};
+    } else {
+        new_host_buf.appendSlice(alloc, hp.hostname) catch {};
+    }
+    const auth = buildAuthPrefix(alloc, data.parsed.username, data.parsed.password);
+    defer alloc.free(auth);
+    reparseWithAuthorityAndHost(alloc, data, auth, new_host_buf.items);
+    return jsUndefined();
+}
+
+@c fn qjs_url_get_hostname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    return jsNewString(ctx, data.parsed.hostname);
+}
+
+@c fn qjs_url_set_hostname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    if (argc < 1) return jsUndefined();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    if (data.parsed.host.len == 0 && !std.mem.eql(u8, data.parsed.protocol, "file:")) return jsUndefined();
+
+    const alloc = std.heap.c_allocator;
+    const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(val_s);
+    if (val_s.len == 0) return jsUndefined();
+
+    const hp = parseHostPort(alloc, val_s) ?? return jsUndefined();
+    defer {
+        freeSlice(alloc, hp.hostname);
+        freeSlice(alloc, hp.port);
+        freeSlice(alloc, hp.host);
+    }
+    if (hp.hostname.len == 0 || hp.port.len > 0) return jsUndefined();
+
+    let new_host_buf = std.ArrayListUnmanaged(u8).empty;
+    defer new_host_buf.deinit(alloc);
+    new_host_buf.appendSlice(alloc, hp.hostname) catch {};
+    if (data.parsed.port.len > 0) {
+        new_host_buf.append(alloc, ':') catch {};
+        new_host_buf.appendSlice(alloc, data.parsed.port) catch {};
+    }
+    const auth = buildAuthPrefix(alloc, data.parsed.username, data.parsed.password);
+    defer alloc.free(auth);
+    reparseWithAuthorityAndHost(alloc, data, auth, new_host_buf.items);
+    return jsUndefined();
+}
+
+@c fn qjs_url_get_port(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    return jsNewString(ctx, data.parsed.port);
+}
+
+@c fn qjs_url_set_port(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    if (argc < 1) return jsUndefined();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    if (data.parsed.host.len == 0 || std.mem.eql(u8, data.parsed.protocol, "file:")) return jsUndefined();
+
+    const alloc = std.heap.c_allocator;
+    const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(val_s);
+
+    const trimmed = std.mem.trim(u8, val_s, " \t\n\r");
+    let new_port_buf: [16]u8 = [0; 16];
+    let new_port: []const u8 = "";
+    if (trimmed.len > 0) {
+        let end_digits: usize = 0;
+        while (end_digits < trimmed.len && trimmed[end_digits] >= '0' && trimmed[end_digits] <= '9') : (end_digits += 1) {}
+        if (end_digits == 0) return jsUndefined();
+        let num: u32 = 0;
+        for (ch of trimmed[0..end_digits]) {
+            num = num * 10 + ((ch - '0') as u32);
+            if (num > 65535) return jsUndefined();
+        }
+        new_port = std.fmt.bufPrint(&new_port_buf, "{d}", .{num}) catch return jsUndefined();
+    }
+
+    let new_host_buf = std.ArrayListUnmanaged(u8).empty;
+    defer new_host_buf.deinit(alloc);
+    new_host_buf.appendSlice(alloc, data.parsed.hostname) catch {};
+    if (new_port.len > 0) {
+        new_host_buf.append(alloc, ':') catch {};
+        new_host_buf.appendSlice(alloc, new_port) catch {};
+    }
+    const auth = buildAuthPrefix(alloc, data.parsed.username, data.parsed.password);
+    defer alloc.free(auth);
+    reparseWithAuthorityAndHost(alloc, data, auth, new_host_buf.items);
+    return jsUndefined();
+}
+
+@c fn qjs_url_get_username(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    return jsNewString(ctx, data.parsed.username);
+}
+
+@c fn qjs_url_set_username(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    if (argc < 1) return jsUndefined();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    if (data.parsed.host.len == 0 || std.mem.eql(u8, data.parsed.protocol, "file:")) return jsUndefined();
+
+    const alloc = std.heap.c_allocator;
+    const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(val_s);
+    const enc = encodeComponentBytes(alloc, val_s, 5);
+    defer alloc.free(enc);
+
+    const auth = buildAuthPrefix(alloc, enc, data.parsed.password);
+    defer alloc.free(auth);
+    reparseWithAuthorityAndHost(alloc, data, auth, data.parsed.host);
+    return jsUndefined();
+}
+
+@c fn qjs_url_get_password(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    return jsNewString(ctx, data.parsed.password);
+}
+
+@c fn qjs_url_set_password(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    if (argc < 1) return jsUndefined();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    if (data.parsed.host.len == 0 || std.mem.eql(u8, data.parsed.protocol, "file:")) return jsUndefined();
+
+    const alloc = std.heap.c_allocator;
+    const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(val_s);
+    const enc = encodeComponentBytes(alloc, val_s, 5);
+    defer alloc.free(enc);
+
+    const auth = buildAuthPrefix(alloc, data.parsed.username, enc);
+    defer alloc.free(auth);
+    reparseWithAuthorityAndHost(alloc, data, auth, data.parsed.host);
+    return jsUndefined();
+}
+
+@c fn qjs_url_get_pathname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    return jsNewString(ctx, data.parsed.pathname);
+}
+
+@c fn qjs_url_set_pathname(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    if (argc < 1) return jsUndefined();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    const is_special = isSpecialProtocol(data.parsed.protocol);
+    if (!is_special && data.parsed.host.len == 0) return jsUndefined();
+
+    const alloc = std.heap.c_allocator;
+    const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(val_s);
+
+    let normalized: []u8 = dupSlice(alloc, "");
+    if (is_special) {
+        let tmp = std.ArrayListUnmanaged(u8).empty;
+        if (val_s.len == 0 || (val_s[0] != '/' && val_s[0] != '\\')) {
+            tmp.append(alloc, '/') catch {};
+        }
+        for (ch of val_s) {
+            tmp.append(alloc, if (ch == '\\') '/' else ch) catch {};
+        }
+        const tmp_s = tmp.toOwnedSlice(alloc) catch dupSlice(alloc, "/");
+        freeSlice(alloc, normalized);
+        normalized = resolveRelativePath(alloc, tmp_s);
+        alloc.free(tmp_s);
+    } else {
+        let tmp = std.ArrayListUnmanaged(u8).empty;
+        if ((val_s.len == 0 || val_s[0] != '/') && (data.parsed.host.len > 0 || std.mem.eql(u8, data.parsed.protocol, "file:"))) {
+            tmp.append(alloc, '/') catch {};
+        }
+        tmp.appendSlice(alloc, val_s) catch {};
+        freeSlice(alloc, normalized);
+        normalized = listToOwned(alloc, &tmp);
+    }
+    defer alloc.free(normalized);
+
+    const enc = encodeComponentBytes(alloc, normalized, 6);
+    freeSlice(alloc, data.parsed.pathname);
+    data.parsed.pathname = enc;
+    freeSlice(alloc, data.parsed.href);
+    data.parsed.href = rebuildUrlHref(alloc, &data.parsed);
+    return jsUndefined();
+}
+
+@c fn qjs_url_get_search(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    return jsNewString(ctx, data.parsed.search);
+}
+
+@c fn qjs_url_set_search(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    if (argc < 1) return jsUndefined();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(val_s);
+
+    freeSlice(alloc, data.parsed.search);
+    if (val_s.len == 0 || std.mem.eql(u8, val_s, "?")) {
+        data.parsed.search = dupSlice(alloc, "");
+    } else {
+        const body = if (val_s[0] == '?') val_s[1..] else val_s;
+        const mode: u8 = if (isSpecialProtocol(data.parsed.protocol)) 2 else 3;
+        const enc = encodeComponentBytes(alloc, body, mode);
+        defer alloc.free(enc);
+        let s_out = std.ArrayListUnmanaged(u8).empty;
+        s_out.append(alloc, '?') catch {};
+        s_out.appendSlice(alloc, enc) catch {};
+        data.parsed.search = listToOwned(alloc, &s_out);
+    }
+    freeSlice(alloc, data.parsed.href);
+    data.parsed.href = rebuildUrlHref(alloc, &data.parsed);
+    urlSyncToSearchParams(data);
+    return jsUndefined();
+}
+
+@c fn qjs_url_get_hash(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    return jsNewString(ctx, data.parsed.hash);
+}
+
+@c fn qjs_url_set_hash(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    if (argc < 1) return jsUndefined();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const val_s = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(val_s);
+
+    freeSlice(alloc, data.parsed.hash);
+    if (val_s.len == 0 || std.mem.eql(u8, val_s, "#")) {
+        data.parsed.hash = dupSlice(alloc, "");
+    } else {
+        const body = if (val_s[0] == '#') val_s[1..] else val_s;
+        const enc = encodeComponentBytes(alloc, body, 4);
+        defer alloc.free(enc);
+        let h_out = std.ArrayListUnmanaged(u8).empty;
+        h_out.append(alloc, '#') catch {};
+        h_out.appendSlice(alloc, enc) catch {};
+        data.parsed.hash = listToOwned(alloc, &h_out);
+    }
+    freeSlice(alloc, data.parsed.href);
+    data.parsed.href = rebuildUrlHref(alloc, &data.parsed);
+    return jsUndefined();
+}
+
+@c fn qjs_url_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    return jsNewString(ctx, data.parsed.href);
+}
+
+@c fn qjs_url_get_search_params(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLData, @ptrCast(ptr)) };
+    if (!jsIsUndefined(data.search_params_obj)) {
+        return JS_DupValue(ctx, data.search_params_obj);
+    }
+
+    const alloc = std.heap.c_allocator;
+    let sp_data = alloc.create(URLSearchParamsData) catch return jsException();
+    sp_data.* = URLSearchParamsData{
+        entries: .empty,
+        url_obj: JS_DupValue(ctx, this_val),
+    };
+    parseSearchParamsString(alloc, data.parsed.search, &sp_data.entries);
+
+    const sp_obj = JS_NewObjectClass(ctx, g_url_search_params_class_id);
+    if (jsIsException(sp_obj)) {
+        JS_FreeValue(ctx, sp_data.url_obj);
+        clearSearchParamsEntries(alloc, &sp_data.entries);
+        sp_data.entries.deinit(alloc);
+        alloc.destroy(sp_data);
+        return sp_obj;
+    }
+    * = JS_SetOpaque(sp_obj, unsafe { @ptrCast(sp_data) });
+    data.search_params_obj = JS_DupValue(ctx, sp_obj);
+    return sp_obj;
+}
+
+// ---------------------------------------------------------------------------
+// URLSearchParams & Iterator QuickJS Implementation
+// ---------------------------------------------------------------------------
+
+@c fn qjs_sp_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_url_search_params_class_id)) {
+        const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
+        if (!jsIsUndefined(data.url_obj)) {
+            JS_FreeValueRT(rt, data.url_obj);
+        }
+        const alloc = std.heap.c_allocator;
+        clearSearchParamsEntries(alloc, &data.entries);
+        data.entries.deinit(alloc);
+        alloc.destroy(data);
+    }
+}
+
+@c fn qjs_sp_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_url_search_params_class_id)) {
+        const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
+        if (!jsIsUndefined(data.url_obj)) {
+            JS_MarkValue(rt, data.url_obj, mark_func);
+        }
+    }
+}
+
+fn getSymbolIteratorAtom(ctx: *JSContext): u32 {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const sym_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Symbol") };
+    defer JS_FreeValue(ctx, sym_ctor);
+    if (jsIsUndefined(sym_ctor) || jsIsException(sym_ctor)) return 0;
+    const iter_sym = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") };
+    defer JS_FreeValue(ctx, iter_sym);
+    if (jsIsUndefined(iter_sym) || jsIsException(iter_sym)) return 0;
+    return JS_ValueToAtom(ctx, iter_sym);
+}
+
+@c fn qjs_sp_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Constructor URLSearchParams requires 'new'");
+    }
+    const alloc = std.heap.c_allocator;
+    let data = alloc.create(URLSearchParamsData) catch return jsException();
+    data.* = URLSearchParamsData{
+        entries: .empty,
+        url_obj: jsUndefined(),
+    };
+
+    let init_ok = true;
+    if (argc >= 1) {
+        const init_val = unsafe { argv[0] };
+        if (!jsIsUndefined(init_val)) {
+            if (init_val.tag == JS_TAG_STRING) {
+                if (s := jsValToUsvSlice(ctx, alloc, init_val)) {
+                    parseSearchParamsString(alloc, s, &data.entries);
+                    alloc.free(s);
+                } else {
+                    init_ok = false;
+                }
+            } else if (JS_IsArray(init_val)) {
+                const len_v = unsafe { JS_GetPropertyStr(ctx, init_val, "length") };
+                let len_f: f64 = 0.0;
+                * = JS_ToFloat64(ctx, &len_f, len_v);
+                JS_FreeValue(ctx, len_v);
+                const arr_len: u32 = if (len_f > 0.0) @as(u32, @intFromFloat(len_f)) else 0;
+                let idx: u32 = 0;
+                while (idx < arr_len) : (idx += 1) {
+                    const pair = JS_GetPropertyUint32(ctx, init_val, idx);
+                    if (jsIsException(pair)) {
+                        init_ok = false;
+                        break;
+                    }
+                    let pair_len: i32 = -1;
+                    if (pair.tag == JS_TAG_OBJECT) {
+                        const plen_v = unsafe { JS_GetPropertyStr(ctx, pair, "length") };
+                        let plen_f: f64 = -1.0;
+                        if (JS_ToFloat64(ctx, &plen_f, plen_v) == 0 && plen_f == 2.0) {
+                            pair_len = 2;
+                        }
+                        JS_FreeValue(ctx, plen_v);
+                    }
+                    if (pair_len != 2) {
+                        JS_FreeValue(ctx, pair);
+                        * = webidlThrowTypeError(ctx, "Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements");
+                        init_ok = false;
+                        break;
+                    }
+                    const k_v = JS_GetPropertyUint32(ctx, pair, 0);
+                    const v_v = JS_GetPropertyUint32(ctx, pair, 1);
+                    JS_FreeValue(ctx, pair);
+                    const ks = jsValToUsvSlice(ctx, alloc, k_v);
+                    const vs = jsValToUsvSlice(ctx, alloc, v_v);
+                    JS_FreeValue(ctx, k_v);
+                    JS_FreeValue(ctx, v_v);
+                    if (ks == null || vs == null) {
+                        if (ks != null) alloc.free(ks.?);
+                        if (vs != null) alloc.free(vs.?);
+                        init_ok = false;
+                        break;
+                    }
+                    data.entries.append(alloc, SearchParamEntry{ name: ks.?, value: vs.? }) catch {};
+                }
+            } else if (!jsIsNull(init_val) && init_val.tag == JS_TAG_OBJECT) {
+                const iter_atom = getSymbolIteratorAtom(ctx);
+                let has_iter = false;
+                if (iter_atom != 0) {
+                    const global = JS_GetGlobalObject(ctx);
+                    const sym_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Symbol") };
+                    const iter_sym = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") };
+                    // Check if init_val[Symbol.iterator] is a function via Reflect.get or JS_GetProperty
+                    const reflect_obj = unsafe { JS_GetPropertyStr(ctx, global, "Reflect") };
+                    const reflect_get = unsafe { JS_GetPropertyStr(ctx, reflect_obj, "get") };
+                    let r_args: [2]JSValue = [init_val, iter_sym];
+                    const iter_prop = unsafe { JS_Call(ctx, reflect_get, reflect_obj, 2, @ptrCast(&r_args)) };
+                    has_iter = !jsIsException(iter_prop) && JS_IsFunction(ctx, iter_prop);
+                    JS_FreeValue(ctx, iter_prop);
+                    JS_FreeValue(ctx, reflect_get);
+                    JS_FreeValue(ctx, reflect_obj);
+                    JS_FreeValue(ctx, iter_sym);
+                    JS_FreeValue(ctx, sym_ctor);
+                    JS_FreeValue(ctx, global);
+                    JS_FreeAtom(ctx, iter_atom);
+                }
+
+                if (has_iter) {
+                    const global = JS_GetGlobalObject(ctx);
+                    const arr_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Array") };
+                    const from_fn = unsafe { JS_GetPropertyStr(ctx, arr_ctor, "from") };
+                    let f_args: [1]JSValue = [init_val];
+                    const seq_arr = unsafe { JS_Call(ctx, from_fn, arr_ctor, 1, @ptrCast(&f_args)) };
+                    if (jsIsException(seq_arr)) {
+                        init_ok = false;
+                    } else {
+                        const len_v = unsafe { JS_GetPropertyStr(ctx, seq_arr, "length") };
+                        let len_f: f64 = 0.0;
+                        * = JS_ToFloat64(ctx, &len_f, len_v);
+                        JS_FreeValue(ctx, len_v);
+                        const arr_len: u32 = if (len_f > 0.0) @as(u32, @intFromFloat(len_f)) else 0;
+                        let idx: u32 = 0;
+                        while (idx < arr_len) : (idx += 1) {
+                            const raw_pair = JS_GetPropertyUint32(ctx, seq_arr, idx);
+                            let p_args: [1]JSValue = [raw_pair];
+                            const pair = unsafe { JS_Call(ctx, from_fn, arr_ctor, 1, @ptrCast(&p_args)) };
+                            JS_FreeValue(ctx, raw_pair);
+                            if (jsIsException(pair)) {
+                                init_ok = false;
+                                break;
+                            }
+                            const plen_v = unsafe { JS_GetPropertyStr(ctx, pair, "length") };
+                            let plen_f: f64 = -1.0;
+                            * = JS_ToFloat64(ctx, &plen_f, plen_v);
+                            JS_FreeValue(ctx, plen_v);
+                            if (plen_f != 2.0) {
+                                JS_FreeValue(ctx, pair);
+                                * = webidlThrowTypeError(ctx, "Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements");
+                                init_ok = false;
+                                break;
+                            }
+                            const k_v = JS_GetPropertyUint32(ctx, pair, 0);
+                            const v_v = JS_GetPropertyUint32(ctx, pair, 1);
+                            JS_FreeValue(ctx, pair);
+                            const ks = jsValToUsvSlice(ctx, alloc, k_v);
+                            const vs = jsValToUsvSlice(ctx, alloc, v_v);
+                            JS_FreeValue(ctx, k_v);
+                            JS_FreeValue(ctx, v_v);
+                            if (ks == null || vs == null) {
+                                if (ks != null) alloc.free(ks.?);
+                                if (vs != null) alloc.free(vs.?);
+                                init_ok = false;
+                                break;
+                            }
+                            data.entries.append(alloc, SearchParamEntry{ name: ks.?, value: vs.? }) catch {};
+                        }
+                    }
+                    JS_FreeValue(ctx, seq_arr);
+                    JS_FreeValue(ctx, from_fn);
+                    JS_FreeValue(ctx, arr_ctor);
+                    JS_FreeValue(ctx, global);
+                } else {
+                    const global = JS_GetGlobalObject(ctx);
+                    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
+                    const keys_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "keys") };
+                    let k_args: [1]JSValue = [init_val];
+                    const keys_arr = unsafe { JS_Call(ctx, keys_fn, obj_ctor, 1, @ptrCast(&k_args)) };
+                    JS_FreeValue(ctx, keys_fn);
+                    JS_FreeValue(ctx, obj_ctor);
+                    JS_FreeValue(ctx, global);
+                    if (jsIsException(keys_arr)) {
+                        init_ok = false;
+                    } else {
+                        const len_v = unsafe { JS_GetPropertyStr(ctx, keys_arr, "length") };
+                        let len_f: f64 = 0.0;
+                        * = JS_ToFloat64(ctx, &len_f, len_v);
+                        JS_FreeValue(ctx, len_v);
+                        const arr_len: u32 = if (len_f > 0.0) @as(u32, @intFromFloat(len_f)) else 0;
+                        let idx: u32 = 0;
+                        while (idx < arr_len) : (idx += 1) {
+                            const key_v = JS_GetPropertyUint32(ctx, keys_arr, idx);
+                            const key_atom = JS_ValueToAtom(ctx, key_v);
+                            const prop_val = unsafe { JS_GetPropertyStr(ctx, init_val, "") };
+                            JS_FreeValue(ctx, prop_val);
+                            // Use Reflect.get for arbitrary key string
+                            const g2 = JS_GetGlobalObject(ctx);
+                            const r_obj = unsafe { JS_GetPropertyStr(ctx, g2, "Reflect") };
+                            const r_get = unsafe { JS_GetPropertyStr(ctx, r_obj, "get") };
+                            let rg_args: [2]JSValue = [init_val, key_v];
+                            const val_v = unsafe { JS_Call(ctx, r_get, r_obj, 2, @ptrCast(&rg_args)) };
+                            JS_FreeValue(ctx, r_get);
+                            JS_FreeValue(ctx, r_obj);
+                            JS_FreeValue(ctx, g2);
+                            JS_FreeAtom(ctx, key_atom);
+
+                            if (jsIsException(val_v)) {
+                                JS_FreeValue(ctx, key_v);
+                                init_ok = false;
+                                break;
+                            }
+                            const ks = jsValToUsvSlice(ctx, alloc, key_v);
+                            const vs = jsValToUsvSlice(ctx, alloc, val_v);
+                            JS_FreeValue(ctx, key_v);
+                            JS_FreeValue(ctx, val_v);
+                            if (ks == null || vs == null) {
+                                if (ks != null) alloc.free(ks.?);
+                                if (vs != null) alloc.free(vs.?);
+                                init_ok = false;
+                                break;
+                            }
+                            let replaced = false;
+                            for (*entry of data.entries.items) {
+                                if (std.mem.eql(u8, entry.name, ks.?)) {
+                                    freeSlice(alloc, entry.value);
+                                    entry.value = vs.?;
+                                    alloc.free(ks.?);
+                                    replaced = true;
+                                    break;
+                                }
+                            }
+                            if (!replaced) {
+                                data.entries.append(alloc, SearchParamEntry{ name: ks.?, value: vs.? }) catch {};
+                            }
+                        }
+                        JS_FreeValue(ctx, keys_arr);
+                    }
+                }
+            } else {
+                if (s := jsValToUsvSlice(ctx, alloc, init_val)) {
+                    parseSearchParamsString(alloc, s, &data.entries);
+                    alloc.free(s);
+                } else {
+                    init_ok = false;
+                }
+            }
+        }
+    }
+
+    if (!init_ok) {
+        clearSearchParamsEntries(alloc, &data.entries);
+        data.entries.deinit(alloc);
+        alloc.destroy(data);
+        return jsException();
+    }
+
+    const obj = JS_NewObjectClass(ctx, g_url_search_params_class_id);
+    if (jsIsException(obj)) {
+        clearSearchParamsEntries(alloc, &data.entries);
+        data.entries.deinit(alloc);
+        alloc.destroy(data);
+        return obj;
+    }
+    const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (!jsIsException(nt_proto) && nt_proto.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, obj, nt_proto);
+    }
+    JS_FreeValue(ctx, nt_proto);
+    * = JS_SetOpaque(obj, unsafe { @ptrCast(data) });
+    return obj;
+}
+
+@c fn qjs_sp_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_search_params_class_id) ?? return jsException();
+    if (argc < 2) return webidlThrowTypeError(ctx, "Failed to execute 'append' on 'URLSearchParams': 2 arguments required.");
+    const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const ks = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    const vs_opt = jsValToUsvSlice(ctx, alloc, unsafe { argv[1] });
+    if (vs_opt == null) {
+        alloc.free(ks);
+        return jsException();
+    }
+    const vs = vs_opt.?;
+    data.entries.append(alloc, SearchParamEntry{ name: ks, value: vs }) catch {};
+    spSyncToUrl(data);
+    return jsUndefined();
+}
+
+@c fn qjs_sp_delete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_search_params_class_id) ?? return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'delete' on 'URLSearchParams': 1 argument required.");
+    const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const ks = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(ks);
+
+    let has_val = false;
+    let vs: []u8 = dupSlice(alloc, "");
+    defer freeSlice(alloc, vs);
+    if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] })) {
+        has_val = true;
+        freeSlice(alloc, vs);
+        vs = jsValToUsvSlice(ctx, alloc, unsafe { argv[1] }) ?? return jsException();
+    }
+
+    let write_idx: usize = 0;
+    let read_idx: usize = 0;
+    while (read_idx < data.entries.items.len) : (read_idx += 1) {
+        const entry = data.entries.items[read_idx];
+        const match_key = std.mem.eql(u8, entry.name, ks);
+        const match_val = !has_val || std.mem.eql(u8, entry.value, vs);
+        if (match_key && match_val) {
+            freeSlice(alloc, entry.name);
+            freeSlice(alloc, entry.value);
+        } else {
+            data.entries.items[write_idx] = entry;
+            write_idx += 1;
+        }
+    }
+    data.entries.items.len = write_idx;
+    spSyncToUrl(data);
+    return jsUndefined();
+}
+
+@c fn qjs_sp_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_search_params_class_id) ?? return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'get' on 'URLSearchParams': 1 argument required.");
+    const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const ks = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(ks);
+
+    for (entry of data.entries.items) {
+        if (std.mem.eql(u8, entry.name, ks)) {
+            return jsNewString(ctx, entry.value);
+        }
+    }
+    return jsNull();
+}
+
+@c fn qjs_sp_get_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_search_params_class_id) ?? return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'getAll' on 'URLSearchParams': 1 argument required.");
+    const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const ks = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(ks);
+
+    const arr = JS_NewArray(ctx);
+    let out_idx: u32 = 0;
+    for (entry of data.entries.items) {
+        if (std.mem.eql(u8, entry.name, ks)) {
+            * = JS_SetPropertyUint32(ctx, arr, out_idx, jsNewString(ctx, entry.value));
+            out_idx += 1;
+        }
+    }
+    return arr;
+}
+
+@c fn qjs_sp_has(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_search_params_class_id) ?? return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'has' on 'URLSearchParams': 1 argument required.");
+    const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const ks = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    defer alloc.free(ks);
+
+    let has_val = false;
+    let vs: []u8 = dupSlice(alloc, "");
+    defer freeSlice(alloc, vs);
+    if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] })) {
+        has_val = true;
+        freeSlice(alloc, vs);
+        vs = jsValToUsvSlice(ctx, alloc, unsafe { argv[1] }) ?? return jsException();
+    }
+
+    for (entry of data.entries.items) {
+        if (std.mem.eql(u8, entry.name, ks) && (!has_val || std.mem.eql(u8, entry.value, vs))) {
+            return jsBool(true);
+        }
+    }
+    return jsBool(false);
+}
+
+@c fn qjs_sp_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_search_params_class_id) ?? return jsException();
+    if (argc < 2) return webidlThrowTypeError(ctx, "Failed to execute 'set' on 'URLSearchParams': 2 arguments required.");
+    const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const ks = jsValToUsvSlice(ctx, alloc, unsafe { argv[0] }) ?? return jsException();
+    const vs_opt = jsValToUsvSlice(ctx, alloc, unsafe { argv[1] });
+    if (vs_opt == null) {
+        alloc.free(ks);
+        return jsException();
+    }
+    const vs = vs_opt.?;
+
+    let found = false;
+    let write_idx: usize = 0;
+    let read_idx: usize = 0;
+    while (read_idx < data.entries.items.len) : (read_idx += 1) {
+        let entry = data.entries.items[read_idx];
+        if (std.mem.eql(u8, entry.name, ks)) {
+            if (!found) {
+                freeSlice(alloc, entry.value);
+                entry.value = vs;
+                data.entries.items[write_idx] = entry;
+                write_idx += 1;
+                found = true;
+            } else {
+                freeSlice(alloc, entry.name);
+                freeSlice(alloc, entry.value);
+            }
+        } else {
+            data.entries.items[write_idx] = entry;
+            write_idx += 1;
+        }
+    }
+    data.entries.items.len = write_idx;
+    if (!found) {
+        data.entries.append(alloc, SearchParamEntry{ name: ks, value: vs }) catch {};
+    } else {
+        alloc.free(ks);
+    }
+    spSyncToUrl(data);
+    return jsUndefined();
+}
+
+@c fn qjs_sp_sort(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_search_params_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
+    // Stable insertion sort by UTF-16 code unit order
+    let items = data.entries.items;
+    let i: usize = 1;
+    while (i < items.len) : (i += 1) {
+        const key = items[i];
+        let j: usize = i;
+        while (j > 0 && compareUtf16Order(items[j - 1].name, key.name) > 0) : (j -= 1) {
+            items[j] = items[j - 1];
+        }
+        items[j] = key;
+    }
+    spSyncToUrl(data);
+    return jsUndefined();
+}
+
+@c fn qjs_sp_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_search_params_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const ser = serializeSearchParams(alloc, data.entries.items);
+    defer alloc.free(ser);
+    return jsNewString(ctx, ser);
+}
+
+@c fn qjs_sp_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_search_params_class_id) ?? return jsException();
+    const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
+    return jsInt(data.entries.items.len as i32);
+}
+
+@c fn qjs_sp_for_each(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_search_params_class_id) ?? return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'forEach' on 'URLSearchParams': 1 argument required.");
+    const cb = unsafe { argv[0] };
+    if (!JS_IsFunction(ctx, cb)) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'forEach' on 'URLSearchParams': parameter 1 is not of type 'Function'.");
+    }
+    const this_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    const data = unsafe { @as(*URLSearchParamsData, @ptrCast(ptr)) };
+
+    let i: usize = 0;
+    while (i < data.entries.items.len) : (i += 1) {
+        const entry = data.entries.items[i];
+        const v_val = jsNewString(ctx, entry.value);
+        const k_val = jsNewString(ctx, entry.name);
+        let c_args: [3]JSValue = [v_val, k_val, this_val];
+        const res = unsafe { JS_Call(ctx, cb, this_arg, 3, @ptrCast(&c_args)) };
+        JS_FreeValue(ctx, v_val);
+        JS_FreeValue(ctx, k_val);
+        if (jsIsException(res)) return jsException();
+        JS_FreeValue(ctx, res);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_sp_iter_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_url_sp_iter_class_id)) {
+        const data = unsafe { @as(*SearchParamsIterData, @ptrCast(ptr)) };
+        if (!jsIsUndefined(data.sp_obj)) {
+            JS_FreeValueRT(rt, data.sp_obj);
+        }
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_sp_iter_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_url_sp_iter_class_id)) {
+        const data = unsafe { @as(*SearchParamsIterData, @ptrCast(ptr)) };
+        if (!jsIsUndefined(data.sp_obj)) {
+            JS_MarkValue(rt, data.sp_obj, mark_func);
+        }
+    }
+}
+
+@c fn qjs_sp_iter_next(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_url_sp_iter_class_id) ?? return jsException();
+    const iter_data = unsafe { @as(*SearchParamsIterData, @ptrCast(ptr)) };
+
+    const res_obj = JS_NewObject(ctx);
+    let done = true;
+    let val = jsUndefined();
+
+    if (sp_ptr := JS_GetOpaque(iter_data.sp_obj, g_url_search_params_class_id)) {
+        const sp_data = unsafe { @as(*URLSearchParamsData, @ptrCast(sp_ptr)) };
+        if (iter_data.idx < sp_data.entries.items.len) {
+            const entry = sp_data.entries.items[iter_data.idx];
+            iter_data.idx += 1;
+            done = false;
+            if (iter_data.kind == 0) {
+                val = jsNewString(ctx, entry.name);
+            } else if (iter_data.kind == 1) {
+                val = jsNewString(ctx, entry.value);
+            } else {
+                const pair = JS_NewArray(ctx);
+                * = JS_SetPropertyUint32(ctx, pair, 0, jsNewString(ctx, entry.name));
+                * = JS_SetPropertyUint32(ctx, pair, 1, jsNewString(ctx, entry.value));
+                val = pair;
+            }
+        }
+    }
+
+    unsafe {
+        * = JS_SetPropertyStr(ctx, res_obj, "value", val);
+        * = JS_SetPropertyStr(ctx, res_obj, "done", jsBool(done));
+    }
+    return res_obj;
+}
+
+@c fn qjs_sp_iter_self(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return JS_DupValue(ctx, this_val);
+}
+
+fn makeSpIterator(ctx: *JSContext, this_val: JSValue, kind: u8): JSValue {
+    * = webidlCheckBrand(ctx, this_val, g_url_search_params_class_id) ?? return jsException();
+    const alloc = std.heap.c_allocator;
+    let iter_data = alloc.create(SearchParamsIterData) catch return jsException();
+    iter_data.* = SearchParamsIterData{
+        kind: kind,
+        idx: 0,
+        sp_obj: JS_DupValue(ctx, this_val),
+    };
+    const obj = JS_NewObjectClass(ctx, g_url_sp_iter_class_id);
+    if (jsIsException(obj)) {
+        JS_FreeValue(ctx, iter_data.sp_obj);
+        alloc.destroy(iter_data);
+        return obj;
+    }
+    * = JS_SetOpaque(obj, unsafe { @ptrCast(iter_data) });
+    return obj;
+}
+
+@c fn qjs_sp_keys(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return makeSpIterator(ctx, this_val, 0);
+}
+
+@c fn qjs_sp_values(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return makeSpIterator(ctx, this_val, 1);
+}
+
+@c fn qjs_sp_entries(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return makeSpIterator(ctx, this_val, 2);
+}
+
+// ---------------------------------------------------------------------------
+// Registration
+// ---------------------------------------------------------------------------
+
+pub fn registerURLClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    // 1. URLSearchParamsIterator
+    if (g_url_sp_iter_class_id == 0) * = JS_NewClassID(rt, &g_url_sp_iter_class_id);
+    let iter_def = JSClassDef{
+        class_name: "URLSearchParams Iterator",
+        finalizer: qjs_sp_iter_finalizer,
+        gc_mark: qjs_sp_iter_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_url_sp_iter_class_id, &iter_def);
+    webidlRegisterDescriptor(g_url_sp_iter_class_id, 0, "URLSearchParams Iterator");
+    const iter_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, iter_proto, "next", qjs_sp_iter_next, 0);
+    const iter_atom = getSymbolIteratorAtom(ctx);
+    if (iter_atom != 0) {
+        const self_fn = unsafe { JS_NewCFunction2(ctx, qjs_sp_iter_self, "[Symbol.iterator]", 0, 0, 0) };
+        * = JS_DefinePropertyValue(ctx, iter_proto, iter_atom, self_fn, JS_PROP_C_W_E);
+    }
+    webidlDefineToStringTag(ctx, iter_proto, "URLSearchParams Iterator");
+    JS_SetClassProto(ctx, g_url_sp_iter_class_id, iter_proto);
+
+    // 2. URLSearchParams
+    if (g_url_search_params_class_id == 0) * = JS_NewClassID(rt, &g_url_search_params_class_id);
+    let sp_def = JSClassDef{
+        class_name: "URLSearchParams",
+        finalizer: qjs_sp_finalizer,
+        gc_mark: qjs_sp_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_url_search_params_class_id, &sp_def);
+    webidlRegisterDescriptor(g_url_search_params_class_id, 0, "URLSearchParams");
+    const sp_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, sp_proto, "append", qjs_sp_append, 2);
+    webidlDefineMethod(ctx, sp_proto, "delete", qjs_sp_delete, 1);
+    webidlDefineMethod(ctx, sp_proto, "get", qjs_sp_get, 1);
+    webidlDefineMethod(ctx, sp_proto, "getAll", qjs_sp_get_all, 1);
+    webidlDefineMethod(ctx, sp_proto, "has", qjs_sp_has, 1);
+    webidlDefineMethod(ctx, sp_proto, "set", qjs_sp_set, 2);
+    webidlDefineMethod(ctx, sp_proto, "sort", qjs_sp_sort, 0);
+    webidlDefineMethod(ctx, sp_proto, "toString", qjs_sp_to_string, 0);
+    webidlDefineMethod(ctx, sp_proto, "keys", qjs_sp_keys, 0);
+    webidlDefineMethod(ctx, sp_proto, "values", qjs_sp_values, 0);
+    webidlDefineMethod(ctx, sp_proto, "entries", qjs_sp_entries, 0);
+    webidlDefineMethod(ctx, sp_proto, "forEach", qjs_sp_for_each, 1);
+    webidlDefineGetterSetter(ctx, sp_proto, "size", qjs_sp_get_size, null);
+    if (iter_atom != 0) {
+        const entries_fn = unsafe { JS_GetPropertyStr(ctx, sp_proto, "entries") };
+        * = JS_DefinePropertyValue(ctx, sp_proto, iter_atom, entries_fn, JS_PROP_CONFIGURABLE | 2);
+        JS_FreeAtom(ctx, iter_atom);
+    }
+    webidlDefineToStringTag(ctx, sp_proto, "URLSearchParams");
+    JS_SetClassProto(ctx, g_url_search_params_class_id, JS_DupValue(ctx, sp_proto));
+    const sp_ctor = unsafe { JS_NewCFunction2(ctx, qjs_sp_ctor, "URLSearchParams", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, sp_ctor, sp_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "URLSearchParams", sp_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, sp_proto);
+
+    // 3. URL
+    if (g_url_class_id == 0) * = JS_NewClassID(rt, &g_url_class_id);
+    let url_def = JSClassDef{
+        class_name: "URL",
+        finalizer: qjs_url_finalizer,
+        gc_mark: qjs_url_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_url_class_id, &url_def);
+    webidlRegisterDescriptor(g_url_class_id, 0, "URL");
+    const url_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, url_proto, "href", qjs_url_get_href, qjs_url_set_href);
+    webidlDefineGetterSetter(ctx, url_proto, "origin", qjs_url_get_origin, null);
+    webidlDefineGetterSetter(ctx, url_proto, "protocol", qjs_url_get_protocol, qjs_url_set_protocol);
+    webidlDefineGetterSetter(ctx, url_proto, "username", qjs_url_get_username, qjs_url_set_username);
+    webidlDefineGetterSetter(ctx, url_proto, "password", qjs_url_get_password, qjs_url_set_password);
+    webidlDefineGetterSetter(ctx, url_proto, "host", qjs_url_get_host, qjs_url_set_host);
+    webidlDefineGetterSetter(ctx, url_proto, "hostname", qjs_url_get_hostname, qjs_url_set_hostname);
+    webidlDefineGetterSetter(ctx, url_proto, "port", qjs_url_get_port, qjs_url_set_port);
+    webidlDefineGetterSetter(ctx, url_proto, "pathname", qjs_url_get_pathname, qjs_url_set_pathname);
+    webidlDefineGetterSetter(ctx, url_proto, "search", qjs_url_get_search, qjs_url_set_search);
+    webidlDefineGetterSetter(ctx, url_proto, "hash", qjs_url_get_hash, qjs_url_set_hash);
+    webidlDefineGetterSetter(ctx, url_proto, "searchParams", qjs_url_get_search_params, null);
+    webidlDefineMethod(ctx, url_proto, "toString", qjs_url_to_string, 0);
+    webidlDefineMethod(ctx, url_proto, "toJSON", qjs_url_to_string, 0);
+    webidlDefineToStringTag(ctx, url_proto, "URL");
+    JS_SetClassProto(ctx, g_url_class_id, JS_DupValue(ctx, url_proto));
+    const url_ctor = unsafe { JS_NewCFunction2(ctx, qjs_url_ctor, "URL", 1, JS_CFUNC_constructor, 0) };
+    webidlDefineMethod(ctx, url_ctor, "canParse", qjs_url_can_parse, 1);
+    webidlDefineMethod(ctx, url_ctor, "parse", qjs_url_parse, 1);
+    * = JS_SetConstructor(ctx, url_ctor, url_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "URL", url_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, url_proto);
+}
