@@ -80,6 +80,7 @@ let g_navigate_event_class_id: u32 = 0;
 let g_navigation_class_id: u32 = 0;
 let g_cookie_change_event_class_id: u32 = 0;
 let g_cookie_store_class_id: u32 = 0;
+let g_clipboard_class_id: u32 = 0;
 
 fn wmGetArg(argc: i32, argv: [*]const JSValue!, idx: i32): JSValue {
     if (idx < argc) return unsafe { argv[idx] };
@@ -883,6 +884,84 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     JS_FreeValue(ctx, cs_inst);
     JS_FreeValue(ctx, cs_ctor);
     JS_FreeValue(ctx, cs_proto);
+
+    // 9. Clipboard + __capsurf_clipboard_instance
+    if (g_clipboard_class_id == 0) * = JS_NewClassID(rt, &g_clipboard_class_id);
+    let cb_def = JSClassDef{ class_name: "Clipboard", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_clipboard_class_id, &cb_def);
+    webidlRegisterDescriptor(g_clipboard_class_id, 0, "Clipboard");
+    const cb_proto = JS_NewObject(ctx);
+    if (et_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, cb_proto, et_proto);
+    webidlDefineMethod(ctx, cb_proto, "readText", qjs_clipboard_read_text, 0);
+    webidlDefineMethod(ctx, cb_proto, "writeText", qjs_clipboard_write_text, 1);
+    webidlDefineToStringTag(ctx, cb_proto, "Clipboard");
+    JS_SetClassProto(ctx, g_clipboard_class_id, JS_DupValue(ctx, cb_proto));
+    const cb_ctor = unsafe { JS_NewCFunction2(ctx, qjs_clipboard_ctor, "Clipboard", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, cb_ctor, cb_proto);
+    wmInstallGlobalAlias(ctx, global_obj, "Clipboard", cb_ctor);
+    const cb_inst = JS_NewObjectClass(ctx, g_clipboard_class_id);
+    if (!jsIsException(cb_inst)) {
+        const et_ctor2 = unsafe { JS_GetPropertyStr(ctx, global_obj, "EventTarget") };
+        if (JS_IsFunction(ctx, et_ctor2)) {
+            const r = unsafe { JS_Call(ctx, et_ctor2, cb_inst, 0, @ptrCast(&dummy[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+        }
+        JS_FreeValue(ctx, et_ctor2);
+        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_clipboard_instance", cb_inst, JS_PROP_C_W_E); }
+    }
+    JS_FreeValue(ctx, cb_ctor);
+    JS_FreeValue(ctx, cb_proto);
+}
+
+@c fn qjs_clipboard_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_clipboard_read_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    let rf: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
+    if (jsIsException(p)) return p;
+    const g = JS_GetGlobalObject(ctx);
+    const de_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DOMException") };
+    let err_obj = jsUndefined();
+    if (JS_IsFunction(ctx, de_ctor)) {
+        let args: [2]JSValue = [jsNewString(ctx, "Read permission denied."), jsNewString(ctx, "NotAllowedError")];
+        err_obj = unsafe { JS_CallConstructor(ctx, de_ctor, 2, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, args[0]);
+        JS_FreeValue(ctx, args[1]);
+    } else {
+        err_obj = jsNewString(ctx, "Read permission denied.");
+    }
+    JS_FreeValue(ctx, de_ctor);
+    JS_FreeValue(ctx, g);
+    let rargs: [1]JSValue = [err_obj];
+    const rr = unsafe { JS_Call(ctx, rf[1], jsUndefined(), 1, @ptrCast(&rargs[0])) };
+    JS_FreeValue(ctx, rr);
+    JS_FreeValue(ctx, err_obj);
+    JS_FreeValue(ctx, rf[0]);
+    JS_FreeValue(ctx, rf[1]);
+    return p;
+}
+
+@c fn qjs_clipboard_write_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) {
+        return csRejectTypeError(ctx, "Failed to execute 'writeText' on 'Clipboard': 1 argument required, but only 0 present.");
+    }
+    const alloc = std.heap.c_allocator;
+    const s = csToSlice(ctx, alloc, unsafe { argv[0] });
+    defer alloc.free(s);
+    const g = JS_GetGlobalObject(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, g, "__capsurf_clipboard_text", jsNewString(ctx, s)) };
+    JS_FreeValue(ctx, g);
+    return csResolveValue(ctx, jsUndefined());
 }
 
 // ============================================================================

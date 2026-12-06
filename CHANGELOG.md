@@ -6513,3 +6513,6 @@
 - **Phase 1344A (`CookieStore` & `cookieStore` Native CP Sink)**:
   - `src/js/impl/web_apis_misc_impl.cp` (增强): 新增原生 `CookieStore` 与 `global.cookieStore`（`get`/`getAll`/`set`/`delete`/`onchange` + `CookieChangeEvent`）。
   - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `window.js` 118 行；`runtime.js` 降至 `2,125,302` B（-5,455 B）。
+- **Phase 1344B (`Clipboard` Native CP Sink & QueuingStrategy Dead Code Removal)**:
+  - `src/js/impl/web_apis_misc_impl.cp` (增强): 新增原生 `Clipboard` 与 `__capsurf_clipboard_instance`。
+  - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `Clipboard` 与 `CountQueuingStrategy`/`ByteLengthQueuingStrategy` 冗余代码；`runtime.js` 降至 `2,121,921` B（-3,381 B）。

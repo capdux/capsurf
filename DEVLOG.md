@@ -4251,3 +4251,5 @@
   - `html_classes_batch3_impl.cp` 一次编译通过，`html-classes.js` 删减 923 行，`runtime.js` 降至 `2,130,757` B（累计瘦身 2,153,259 B）。
 - **Phase 1344A — `CookieStore` 与 `cookieStore` 下沉 CP 底座**:
   - `web_apis_misc_impl.cp` 补齐 `CookieStore` 原生存储与过期/事件派发，`runtime.js` 降至 `2,125,302` B（累计瘦身 2,158,714 B）。
+- **Phase 1344B — `Clipboard` 下沉与流策略冗余代码清理**:
+  - `web_apis_misc_impl.cp` 新增 `Clipboard`，`runtime.js` 降至 `2,121,921` B（累计瘦身 2,162,095 B）。

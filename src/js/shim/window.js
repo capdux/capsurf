@@ -807,48 +807,7 @@ function installWindow(global) {
     });
   } catch (_eci) {}
 
-  // Clipboard API (W3C Clipboard API & Events)
-  (function () {
-    const _clipToken = Symbol("ClipboardInternal");
-    function Clipboard(token) {
-      if (token !== _clipToken) {
-        throw new TypeError("Illegal constructor");
-      }
-      if (typeof EventTarget === "function") {
-        try { EventTarget.call(this); } catch (e) {}
-      }
-    }
-    Clipboard.prototype = Object.create(typeof EventTarget !== "undefined" ? EventTarget.prototype : Object.prototype);
-    Clipboard.prototype.constructor = Clipboard;
-    Object.defineProperty(Clipboard.prototype, Symbol.toStringTag, { value: "Clipboard", configurable: true });
-    Clipboard.prototype.readText = markNative(function () {
-      const msg = "Read permission denied.";
-      const err = typeof DOMException === "function"
-        ? new DOMException(msg, "NotAllowedError")
-        : Object.assign(new Error(msg), { name: "NotAllowedError" });
-      return Promise.reject(err);
-    }, "readText");
-    Clipboard.prototype.writeText = markNative(function (data) {
-      if (arguments.length < 1) {
-        return Promise.reject(new TypeError("Failed to execute 'writeText' on 'Clipboard': 1 argument required, but only 0 present."));
-      }
-      try {
-        if (typeof globalThis !== "undefined") globalThis.__capsurf_clipboard_text = String(data);
-      } catch (e) {}
-      return Promise.resolve(undefined);
-    }, "writeText");
-    markNative(Clipboard, "Clipboard");
-    global.Clipboard = Clipboard;
-    if (typeof window !== "undefined") window.Clipboard = Clipboard;
-    if (typeof globalThis !== "undefined") globalThis.Clipboard = Clipboard;
-
-    const clipboardInstance = new Clipboard(_clipToken);
-    Object.defineProperty(navigatorObj, "clipboard", {
-      get: function () { return clipboardInstance; },
-      configurable: true,
-      enumerable: true,
-    });
-  })();
+  Object.defineProperty(navigatorObj, "clipboard", { get: function () { return global.__capsurf_clipboard_instance || null; }, configurable: true, enumerable: true });
 
   if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_register_history_location_classes === "function") globalThis.__capsurf_register_history_location_classes();
   // 4. Screen & ScreenOrientation -> native CP (src/js/impl/navigator_impl.cp)
@@ -1819,34 +1778,6 @@ function installWindow(global) {
   // W3C Server-Sent Events (EventSource)
   if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_register_xhr_sse_classes === "function") globalThis.__capsurf_register_xhr_sse_classes();
 
-  // WHATWG Streams: CountQueuingStrategy & ByteLengthQueuingStrategy
-  if (typeof global.CountQueuingStrategy === "undefined") {
-    function makeQueuingStrategy(name, sizeFn) {
-      function Strategy(init) {
-        if (!init || typeof init !== "object") {
-          throw new TypeError("Failed to construct '" + name + "': 1 argument required, but only 0 present.");
-        }
-        if (!("highWaterMark" in init) || init.highWaterMark === undefined) {
-          throw new TypeError("Failed to construct '" + name + "': Failed to read the 'highWaterMark' property from 'QueuingStrategyInit': Required member is undefined.");
-        }
-        const hwm = Number(init.highWaterMark);
-        Object.defineProperty(this, "_highWaterMark", { value: hwm, enumerable: false, configurable: false, writable: false });
-      }
-      Object.defineProperty(Strategy.prototype, "highWaterMark", {
-        get: function () { return this._highWaterMark; },
-        enumerable: true,
-        configurable: true,
-      });
-      Strategy.prototype.size = sizeFn;
-      Object.defineProperty(Strategy.prototype, Symbol.toStringTag, { value: name, configurable: true });
-      markNative(Strategy, name);
-      global[name] = Strategy;
-      if (typeof window !== "undefined") window[name] = Strategy;
-      if (typeof globalThis !== "undefined") globalThis[name] = Strategy;
-    }
-    makeQueuingStrategy("CountQueuingStrategy", function () { return 1; });
-    makeQueuingStrategy("ByteLengthQueuingStrategy", function (chunk) { return chunk.byteLength; });
-  }
 
   // =============================================================
   if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_register_performance_classes === "function") globalThis.__capsurf_register_performance_classes();
