@@ -9903,3 +9903,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1317]** **第 4 刀：`Canvas2D` `fill`/`stroke` 光栅化下沉 `cap:gfx`**：
   - `src/js/impl/canvas2d_impl.cp` + `src/js/shim/canvas2d.js`：接入 `cap:gfx.fillPath` / `strokePath` 零拷贝渲染，物理删除 277 行 JS 扫描线与扁平化循环，`runtime.js` 降至 **`4,256,048` 字节（-8,909 B，累计 -27,968 B）**。
   - 验证：`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**，`2d.path.stroke` **13/13** + `2d.path.fill` **9/9** + `drawing-rectangles` **32/32** = **54/54 PASS**。
+
+- **[2026-12-06 Phase 1318A]** **清理 `cssom.js` 重复函数与 `element.js` 死代码（-11.2 KB）**：
+  - 删除 `src/js/shim/cssom.js` 重复定义（144 行）与 `src/js/shim/element/element.js` 几何属性死代码（86 行），`runtime.js` 降至 **`4,244,849` 字节（-11,199 B，累计 -39,167 B）**。
+  - 验证：`css/cssom/cssom-ruleTypeAndOrder` **7/7 PASS**，`css/css-color/parsing/color-valid` 零回归（6/11, 2,146/2,704）。

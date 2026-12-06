@@ -6339,3 +6339,6 @@
 
 ## [Phase 1317] 第 4 刀：Canvas2D fill/stroke 扫描线光栅化下沉 cap:gfx (-8.9KB runtime.js)
 - `src/js/impl/canvas2d_impl.cp`, `src/js/shim/canvas2d.js`: 新增 `__capsurf_canvas_fill_ops` 与 `__capsurf_canvas_stroke_ops` 零拷贝直连 `cap:gfx` `Canvas2D` (`fillPath` / `strokePath`)，物理删除 `canvas2d.js` 中 277 行 `_flattenPathOps` 与扫描线光栅化循环；`runtime.js` 再降 **-8,909 B** 至 **`4,256,048` 字节**（`test_js_dom.cp` **9/9 PASS**，Canvas2D `2d.path.stroke` **13/13** + `2d.path.fill` **9/9** + `drawing-rectangles` **32/32** = **54/54 PASS**）。
+
+## [Phase 1318A] 清理 cssom.js 重复定义与 element.js 几何死代码 (-11.2KB runtime.js)
+- `src/js/shim/cssom.js`, `src/js/shim/element/element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `cssom.js` 重复的 `evalComputedLengthExprPx` / `getPseudoHitRect`（144 行）与 `element.js` 已被 `dom_binding.cp` 覆盖的 `offset*`/`client*` 死代码（86 行）；`runtime.js` 再降 **-11,199 B** 至 **`4,244,849` 字节**（`cssom-ruleTypeAndOrder` **7/7 PASS**）。
