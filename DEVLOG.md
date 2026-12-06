@@ -4331,3 +4331,7 @@
 ## Phase 1364: `cssom.js` 100% 下沉 CP（`runtime.js` 226 KB）
 - **核心架构**：完成 `cssom.js` 剩余 shorthand 展开映射表、CSS token 分词、`contain-intrinsic-size` 解析及 `url()` 修饰符规范化的纯 CP 实现（`cssom_shorthand_tok_impl.cp`），将 `cssom.js` 彻底瘦身为 12 行薄引导。
 - **验证**：`cpc brief -n 8` 4 门禁 PASS，`node -c src/js/runtime.js` 通过，`cap run test/unit/js/test_js_dom.cp` 9/9 全绿；`runtime.js` 体积降至 `226,089` B（累计 `-94.72%`）。
+
+## Phase 1365: `window.js` 100% 下沉 CP & `index_boot_impl.cp` 接线（`runtime.js` 177 KB）
+- **核心架构**：`window.js` 剩余第 1~1094 行（`NativeEvent`、`Window`/`navigator`、`blob:` URL、`Fetch` 校验与子系统注册串联）下沉至 `window_core_env_impl.cp`，`index.js` 前半部分下沉至 `index_boot_impl.cp`。
+- **验证**：`cpc brief -n 8` 4 门禁 PASS，`node -c src/js/runtime.js` 通过，`cap run test/unit/js/test_js_dom.cp` 9/9 全绿；`runtime.js` 降至 `177,149` B（突破 `< 200 KB` 目标，累计 `-95.87%`）。

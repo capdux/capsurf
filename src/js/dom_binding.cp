@@ -44,6 +44,8 @@ import { registerSelectorHelpers } from "./impl/selector_impl.cp";
 import { registerCustomElementAndDialogClasses } from "./impl/html_element_impl.cp";
 import { registerCssomPropsHelpers } from "./impl/cssom_props_impl.cp";
 import { registerCssomShorthandTok } from "./impl/cssom_shorthand_tok_impl.cp";
+import { registerIndexBoot } from "./impl/index_boot_impl.cp";
+import { registerWindowCoreEnv } from "./impl/window_core_env_impl.cp";
 import { registerCssValuesValidHelpers } from "./impl/css_values_valid_impl.cp";
 import { registerAnimationsClasses } from "./impl/animations_impl.cp";
 import { registerAnimationsCssClasses } from "./impl/animations_css_impl.cp";
@@ -5697,6 +5699,8 @@ pub fn mountDom(
     registerSelectorHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomPropsHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomShorthandTok(raw_ctx, global_obj);
+    registerIndexBoot(raw_ctx, global_obj);
+    registerWindowCoreEnv(raw_ctx, global_obj);
     registerCssValuesValidHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomNormHelpers(raw_ctx, global_obj);
     registerCssomColorHelpers(raw_ctx, global_obj);

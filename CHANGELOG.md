@@ -6639,3 +6639,9 @@
 ### Phase 1364 (2026-12-07)
 - **新增**：`src/js/impl/cssom_shorthand_tok_impl.cp`（`__capsurf_parseContainIntrinsicSize`、`__capsurf_splitCssTokens`、`__capsurf_shorthandLonghands` 81 组映射、`__capsurf_allExpandLonghands`、`__capsurf_serializeShorthandMap`、`__capsurf_normalizeCssUrlCalls`）
 - **修改**：`src/js/dom_binding.cp`（调用 `registerCssomShorthandTok`）、`src/js/shim/cssom.js`（裁剪为 12 行薄入口，94.1 KB -> 581 B）、`src/js/runtime.js`（`226,089` B）、`src/js/runtime_source.cp`
+
+### Phase 1365 (2026-12-07)
+- **新增**：
+  - `src/js/impl/window_core_env_impl.cp`（`Window` 构造器、`ActiveWindow`、`blobUrlRegistry`、`navigatorObj`、`sendBeacon`、`setUserAgent`、`Promise.prototype.then` 隔离包装、Fetch 前置校验与访问器、子系统串联）
+  - `src/js/impl/index_boot_impl.cp`（`index.js` 第 1~1500 行：全局类暴露、原生构造包装、`Element.prototype`/`Document.prototype` 增强与 `upgradeElement` 体系）
+- **修改**：`src/js/dom_binding.cp`（挂载 `registerIndexBoot` 与 `registerWindowCoreEnv`）、`src/js/shim/window.js`（49.6 KB -> 2.1 KB 薄壳）、`src/js/runtime.js`（`177,149` B）、`src/js/runtime_source.cp`
