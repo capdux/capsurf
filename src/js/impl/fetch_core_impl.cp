@@ -1,0 +1,1738 @@
+// src/js/impl/fetch_core_impl.cp
+// Native CP implementation for window.fetch core logic (WHATWG Fetch)
+
+import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
+import {
+    stripHttpWhitespace,
+    isValidHeaderName,
+    isValidHeaderValue,
+} from "../../net/headers_parser.cp";
+import {
+    isForbiddenRequestHeader,
+    isForbiddenMethod,
+} from "../../net/forbidden_headers.cp";
+import {
+    isSafelistMethod,
+    isCorsUnsafeRequestHeader,
+    needsPreflight,
+    checkCorsResponse,
+    checkCorsPreflight,
+    preflightCacheLookup,
+    preflightCacheStore,
+} from "../../net/cors.cp";
+import {
+    ReferrerPolicy,
+    parseReferrerPolicy,
+    determineReferrer,
+} from "../../net/referrer_policy.cp";
+import {
+    isRedirectStatus,
+    originOfUrl,
+    isCrossOrigin,
+    isProtocolDowngrade,
+    computeNextMethod,
+    shouldDiscardRequestBody,
+    shouldStripReferrerOnRedirect,
+    shouldStripAuthorizationOnRedirect,
+    isBodyRelatedHeader,
+    checkRedirectLoop,
+} from "../../net/redirect_walk.cp";
+import {
+    headersGetClassId,
+} from "./fetch_impl.cp";
+import {
+    requestGetClassId,
+    responseGetClassId,
+} from "./request_response_impl.cp";
+import {
+    JSRuntime,
+    JSContext,
+    JSClassDef,
+    JSGCObjectHeader,
+    JSValue,
+    JSPropertyEnum,
+    JS_TAG_OBJECT,
+    JS_TAG_STRING,
+    JS_NewClassID,
+    JS_NewClass,
+    JS_NewObject,
+    JS_NewObjectClass,
+    JS_NewArray,
+    JS_IsArray,
+    JS_IsFunction,
+    JS_SetClassProto,
+    JS_GetGlobalObject,
+    JS_GetPropertyStr,
+    JS_GetPropertyUint32,
+    JS_SetPropertyStr,
+    JS_SetPropertyUint32,
+    JS_DefinePropertyValueStr,
+    JS_NewCFunction2,
+    JS_NewCFunctionData2,
+    JS_Call,
+    JS_CallConstructor,
+    JS_ToCStringLen2,
+    JS_ToFloat64,
+    JS_FreeCString,
+    JS_FreeValue,
+    JS_FreeValueRT,
+    JS_MarkValue,
+    JS_DupValue,
+    JS_GetOpaque,
+    JS_SetOpaque,
+    JS_GetException,
+    JS_ParseJSON,
+    JS_JSONStringify,
+    JS_NewPromiseCapability,
+    JS_NewUint8ArrayCopy,
+    JS_PROP_C_W_E,
+    jsInt,
+    jsBool,
+    jsToBool,
+    jsNewString,
+    jsUndefined,
+    jsNull,
+    jsException,
+    jsIsUndefined,
+    jsIsNull,
+    jsIsException,
+} from "../qjs_engine.cp";
+import {
+    webidlCheckBrand,
+    webidlDefineMethod,
+    webidlExtractBytes,
+} from "../webidl_runtime.cp";
+
+@c {
+    fn JS_GetOwnPropertyNames(ctx: *JSContext, ptab: *([*]JSPropertyEnum!?), plen: *u32, obj: JSValue, flags: i32): i32;
+    fn JS_FreePropertyEnum(ctx: *JSContext, tab: [*]JSPropertyEnum!?, len: u32);
+    fn JS_AtomToCStringLen(ctx: *const JSContext, plen: *usize, atom: u32): [*]const u8!?;
+    fn JS_GetProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): JSValue;
+}
+
+const JS_GPN_STRING_MASK: i32 = 1;
+const JS_GPN_ENUM_ONLY: i32 = 16;
+const MAX_REDIRECT_COUNT: usize = 20;
+
+let g_empty_u8: [0]u8 = [];
+let g_fetch_state_class_id: u32 = 0;
+
+// ---------------------------------------------------------------------------
+// GC-Tracked Async State for Fetch Continuations
+// ---------------------------------------------------------------------------
+
+pub struct FetchHeaderEntry {
+    name: []u8,
+    value: []u8,
+}
+
+pub struct FetchAsyncState {
+    req_obj: JSValue,
+    resolve_fn: JSValue,
+    reject_fn: JSValue,
+    extra_val: JSValue,
+    url: []u8,
+    method: []u8,
+    mode: []u8,
+    credentials: []u8,
+    redirect_mode: []u8,
+    referrer_policy: []u8,
+    referrer: []u8,
+    doc_origin: []u8,
+    doc_url: []u8,
+    range_header: []u8,
+    has_range: bool,
+    redirected: bool,
+}
+
+@c fn qjs_fetch_state_finalizer(rt: *JSRuntime, val: JSValue) {
+    const ptr = JS_GetOpaque(val, g_fetch_state_class_id);
+    if (ptr == null) return;
+    let st = unsafe { @as(*FetchAsyncState, @ptrCast(ptr.?)) };
+    JS_FreeValueRT(rt, st.req_obj);
+    JS_FreeValueRT(rt, st.resolve_fn);
+    JS_FreeValueRT(rt, st.reject_fn);
+    JS_FreeValueRT(rt, st.extra_val);
+    const alloc = std.heap.c_allocator;
+    if (st.url.len > 0) alloc.free(st.url);
+    if (st.method.len > 0) alloc.free(st.method);
+    if (st.mode.len > 0) alloc.free(st.mode);
+    if (st.credentials.len > 0) alloc.free(st.credentials);
+    if (st.redirect_mode.len > 0) alloc.free(st.redirect_mode);
+    if (st.referrer_policy.len > 0) alloc.free(st.referrer_policy);
+    if (st.referrer.len > 0) alloc.free(st.referrer);
+    if (st.doc_origin.len > 0) alloc.free(st.doc_origin);
+    if (st.doc_url.len > 0) alloc.free(st.doc_url);
+    if (st.range_header.len > 0) alloc.free(st.range_header);
+    alloc.destroy(st);
+}
+
+@c fn qjs_fetch_state_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    const ptr = JS_GetOpaque(val, g_fetch_state_class_id);
+    if (ptr == null) return;
+    const st = unsafe { @as(*FetchAsyncState, @ptrCast(ptr.?)) };
+    JS_MarkValue(rt, st.req_obj, mark_func);
+    JS_MarkValue(rt, st.resolve_fn, mark_func);
+    JS_MarkValue(rt, st.reject_fn, mark_func);
+    JS_MarkValue(rt, st.extra_val, mark_func);
+}
+
+// ---------------------------------------------------------------------------
+// Memory, String & Promise Helpers
+// ---------------------------------------------------------------------------
+
+fn fcAllocCopy(alloc: std.mem.Allocator, s: []const u8): []u8 {
+    if (s.len == 0) return g_empty_u8[0..0];
+    const out = alloc.alloc(u8, s.len) catch return g_empty_u8[0..0];
+    @memcpy(out, s);
+    return out;
+}
+
+fn fcFreeSlice(alloc: std.mem.Allocator, s: []u8) {
+    if (s.len > 0) alloc.free(s);
+}
+
+fn fcToLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []u8 {
+    if (s.len == 0) return g_empty_u8[0..0];
+    let out = alloc.alloc(u8, s.len) catch return g_empty_u8[0..0];
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        out[i] = std.ascii.toLower(s[i]);
+    }
+    return out;
+}
+
+fn fcToUpperAlloc(alloc: std.mem.Allocator, s: []const u8): []u8 {
+    if (s.len == 0) return g_empty_u8[0..0];
+    let out = alloc.alloc(u8, s.len) catch return g_empty_u8[0..0];
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        out[i] = std.ascii.toUpper(s[i]);
+    }
+    return out;
+}
+
+fn fcJsStrDup(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): []u8 {
+    let len: usize = 0;
+    const ptr_opt = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr_opt == null) return g_empty_u8[0..0];
+    const slice = unsafe { ptr_opt.?[0..len] };
+    const out = fcAllocCopy(alloc, slice);
+    JS_FreeCString(ctx, ptr_opt);
+    return out;
+}
+
+fn fcGetPropStrDup(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8, alloc: std.mem.Allocator): []u8 {
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, prop) };
+    defer JS_FreeValue(ctx, v);
+    if (jsIsUndefined(v) || jsIsNull(v) || jsIsException(v)) return g_empty_u8[0..0];
+    return fcJsStrDup(ctx, v, alloc);
+}
+
+fn fcMakeTypeErrorVal(ctx: *JSContext, msg: []const u8): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, global, "TypeError") };
+    defer JS_FreeValue(ctx, ctor);
+    const msg_val = jsNewString(ctx, msg);
+    let args: [1]JSValue = [msg_val];
+    const err_obj = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, msg_val);
+    return err_obj;
+}
+
+fn fcMakeAbortReason(ctx: *JSContext, signal: JSValue): JSValue {
+    const reason = unsafe { JS_GetPropertyStr(ctx, signal, "reason") };
+    if (!jsIsUndefined(reason) && !jsIsException(reason)) return reason;
+    JS_FreeValue(ctx, reason);
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, global, "DOMException") };
+    defer JS_FreeValue(ctx, ctor);
+    if (JS_IsFunction(ctx, ctor)) {
+        const m = jsNewString(ctx, "This operation was aborted");
+        const n = jsNewString(ctx, "AbortError");
+        let args: [2]JSValue = [m, n];
+        const dom_err = unsafe { JS_CallConstructor(ctx, ctor, 2, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, m);
+        JS_FreeValue(ctx, n);
+        return dom_err;
+    }
+    return fcMakeTypeErrorVal(ctx, "This operation was aborted");
+}
+
+fn fcIsSignalAborted(ctx: *JSContext, signal: JSValue): bool {
+    if (signal.tag != JS_TAG_OBJECT) return false;
+    const ab = unsafe { JS_GetPropertyStr(ctx, signal, "aborted") };
+    const res = jsToBool(ctx, ab);
+    JS_FreeValue(ctx, ab);
+    return res;
+}
+
+fn fcMakeResolvedPromise(ctx: *JSContext, val: JSValue): JSValue {
+    let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const promise = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&funcs[0]) });
+    if (jsIsException(promise)) {
+        JS_FreeValue(ctx, val);
+        return promise;
+    }
+    let args: [1]JSValue = [val];
+    const r = JS_Call(ctx, funcs[0], jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, r);
+    JS_FreeValue(ctx, val);
+    JS_FreeValue(ctx, funcs[0]);
+    JS_FreeValue(ctx, funcs[1]);
+    return promise;
+}
+
+fn fcMakeRejectedPromise(ctx: *JSContext, err_val: JSValue): JSValue {
+    let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const promise = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&funcs[0]) });
+    if (jsIsException(promise)) {
+        JS_FreeValue(ctx, err_val);
+        return promise;
+    }
+    let args: [1]JSValue = [err_val];
+    const r = JS_Call(ctx, funcs[1], jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, r);
+    JS_FreeValue(ctx, err_val);
+    JS_FreeValue(ctx, funcs[0]);
+    JS_FreeValue(ctx, funcs[1]);
+    return promise;
+}
+
+fn fcRejectTypeError(ctx: *JSContext, msg: []const u8): JSValue {
+    return fcMakeRejectedPromise(ctx, fcMakeTypeErrorVal(ctx, msg));
+}
+
+fn fcChainThen(ctx: *JSContext, promise: JSValue, on_fulfill: JSValue, on_reject: JSValue): JSValue {
+    const then_fn = unsafe { JS_GetPropertyStr(ctx, promise, "then") };
+    if (!JS_IsFunction(ctx, then_fn)) {
+        JS_FreeValue(ctx, then_fn);
+        JS_FreeValue(ctx, promise);
+        JS_FreeValue(ctx, on_fulfill);
+        JS_FreeValue(ctx, on_reject);
+        return fcRejectTypeError(ctx, "Failed to fetch: invalid promise");
+    }
+    let args: [2]JSValue = [on_fulfill, on_reject];
+    const next_p = JS_Call(ctx, then_fn, promise, 2, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, then_fn);
+    JS_FreeValue(ctx, promise);
+    JS_FreeValue(ctx, on_fulfill);
+    JS_FreeValue(ctx, on_reject);
+    return next_p;
+}
+
+// ---------------------------------------------------------------------------
+// URL & Header Helpers
+// ---------------------------------------------------------------------------
+
+fn fcStartsWithIgnoreCase(s: []const u8, prefix: []const u8): bool {
+    if (s.len < prefix.len) return false;
+    return std.ascii.eqlIgnoreCase(s[0..prefix.len], prefix);
+}
+
+fn fcStripFragment(url: []const u8): []const u8 {
+    if (idx := std.mem.indexOfScalar(u8, url, '#')) {
+        return url[0..idx];
+    }
+    return url;
+}
+
+fn fcHasCredentialsInUrl(url: []const u8): bool {
+    const scheme_end = std.mem.indexOf(u8, url, "://") ?? return false;
+    const after_scheme = url[scheme_end + 3..];
+    let slash_idx = after_scheme.len;
+    if (si := std.mem.indexOfScalar(u8, after_scheme, '/')) slash_idx = si;
+    if (qi := std.mem.indexOfScalar(u8, after_scheme[0..slash_idx], '?')) slash_idx = qi;
+    if (fi := std.mem.indexOfScalar(u8, after_scheme[0..slash_idx], '#')) slash_idx = fi;
+    const authority = after_scheme[0..slash_idx];
+    return std.mem.indexOfScalar(u8, authority, '@') != null;
+}
+
+fn fcResolveUrl(ctx: *JSContext, raw_url: []const u8, base_url: []const u8, alloc: std.mem.Allocator): ([]u8)? {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const url_ctor = unsafe { JS_GetPropertyStr(ctx, global, "URL") };
+    defer JS_FreeValue(ctx, url_ctor);
+    if (!JS_IsFunction(ctx, url_ctor)) {
+        return fcAllocCopy(alloc, raw_url);
+    }
+    const u_val = jsNewString(ctx, raw_url);
+    const b_val = jsNewString(ctx, base_url);
+    let args: [2]JSValue = [u_val, b_val];
+    const argc_n: i32 = if (base_url.len > 0) 2 else 1;
+    const url_obj = unsafe { JS_CallConstructor(ctx, url_ctor, argc_n, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, u_val);
+    JS_FreeValue(ctx, b_val);
+    if (jsIsException(url_obj)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return null;
+    }
+    const href = fcGetPropStrDup(ctx, url_obj, "href", alloc);
+    JS_FreeValue(ctx, url_obj);
+    return href;
+}
+
+fn fcGetWindowLocation(ctx: *JSContext, this_val: JSValue, alloc: std.mem.Allocator): { href: []u8, origin: []u8 } {
+    let href: []u8 = g_empty_u8[0..0];
+    let origin: []u8 = g_empty_u8[0..0];
+
+    let loc_obj = jsUndefined();
+    if (this_val.tag == JS_TAG_OBJECT) {
+        loc_obj = unsafe { JS_GetPropertyStr(ctx, this_val, "location") };
+    }
+    if (jsIsUndefined(loc_obj) || jsIsNull(loc_obj) || jsIsException(loc_obj)) {
+        JS_FreeValue(ctx, loc_obj);
+        const global = JS_GetGlobalObject(ctx);
+        loc_obj = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+        JS_FreeValue(ctx, global);
+    }
+    if (loc_obj.tag == JS_TAG_OBJECT) {
+        href = fcGetPropStrDup(ctx, loc_obj, "href", alloc);
+        origin = fcGetPropStrDup(ctx, loc_obj, "origin", alloc);
+    }
+    JS_FreeValue(ctx, loc_obj);
+
+    if (origin.len == 0 || std.mem.eql(u8, origin, "about:") || std.mem.eql(u8, href, "about:blank")) {
+        fcFreeSlice(alloc, origin);
+        origin = fcAllocCopy(alloc, "null");
+    }
+    return { href: href, origin: origin };
+}
+
+fn fcFreeHeaderEntries(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry)) {
+    for (entry of list.items) {
+        fcFreeSlice(alloc, entry.name);
+        fcFreeSlice(alloc, entry.value);
+    }
+    list.deinit(alloc);
+}
+
+fn fcSetOrUpdateHeader(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry), name: []const u8, value: []const u8) {
+    const low_name = fcToLowerAlloc(alloc, name);
+    for (*entry of list.items) {
+        if (std.mem.eql(u8, entry.name, low_name)) {
+            fcFreeSlice(alloc, low_name);
+            fcFreeSlice(alloc, entry.value);
+            entry.value = fcAllocCopy(alloc, value);
+            return;
+        }
+    }
+    const v_copy = fcAllocCopy(alloc, value);
+    list.append(alloc, FetchHeaderEntry{ name: low_name, value: v_copy }) catch {
+        fcFreeSlice(alloc, low_name);
+        fcFreeSlice(alloc, v_copy);
+    };
+}
+
+fn fcAppendHeader(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry), name: []const u8, value: []const u8) {
+    const low_name = fcToLowerAlloc(alloc, name);
+    for (*entry of list.items) {
+        if (std.mem.eql(u8, entry.name, low_name)) {
+            fcFreeSlice(alloc, low_name);
+            let combined = alloc.alloc(u8, entry.value.len + 2 + value.len) catch return;
+            @memcpy(combined[0..entry.value.len], entry.value);
+            combined[entry.value.len] = ',';
+            combined[entry.value.len + 1] = ' ';
+            @memcpy(combined[entry.value.len + 2..], value);
+            fcFreeSlice(alloc, entry.value);
+            entry.value = combined;
+            return;
+        }
+    }
+    const v_copy = fcAllocCopy(alloc, value);
+    list.append(alloc, FetchHeaderEntry{ name: low_name, value: v_copy }) catch {
+        fcFreeSlice(alloc, low_name);
+        fcFreeSlice(alloc, v_copy);
+    };
+}
+
+fn fcFindHeader(list: []const FetchHeaderEntry, name_lower: []const u8): ([]const u8)? {
+    for (entry of list) {
+        if (std.mem.eql(u8, entry.name, name_lower)) return entry.value;
+    }
+    return null;
+}
+
+fn fcRemoveHeader(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry), name_lower: []const u8) {
+    let i: usize = 0;
+    while (i < list.items.len) {
+        if (std.mem.eql(u8, list.items[i].name, name_lower)) {
+            fcFreeSlice(alloc, list.items[i].name);
+            fcFreeSlice(alloc, list.items[i].value);
+            * = list.orderedRemove(i);
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn fcExtractHeadersFromJS(ctx: *JSContext, hdrs_val: JSValue, alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry)) {
+    if (hdrs_val.tag != JS_TAG_OBJECT) return;
+    const entries_fn = unsafe { JS_GetPropertyStr(ctx, hdrs_val, "entries") };
+    if (JS_IsFunction(ctx, entries_fn)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const iter = JS_Call(ctx, entries_fn, hdrs_val, 0, unsafe { @ptrCast(&dummy[0]) });
+        JS_FreeValue(ctx, entries_fn);
+        if (iter.tag == JS_TAG_OBJECT) {
+            const next_fn = unsafe { JS_GetPropertyStr(ctx, iter, "next") };
+            if (JS_IsFunction(ctx, next_fn)) {
+                while (true) {
+                    let step_dummy: [1]JSValue = [jsUndefined()];
+                    const step = JS_Call(ctx, next_fn, iter, 0, unsafe { @ptrCast(&step_dummy[0]) });
+                    if (jsIsException(step) || step.tag != JS_TAG_OBJECT) {
+                        JS_FreeValue(ctx, step);
+                        break;
+                    }
+                    const done_val = unsafe { JS_GetPropertyStr(ctx, step, "done") };
+                    const is_done = jsToBool(ctx, done_val);
+                    JS_FreeValue(ctx, done_val);
+                    if (is_done) {
+                        JS_FreeValue(ctx, step);
+                        break;
+                    }
+                    const pair = unsafe { JS_GetPropertyStr(ctx, step, "value") };
+                    JS_FreeValue(ctx, step);
+                    if (JS_IsArray(pair)) {
+                        const k_val = JS_GetPropertyUint32(ctx, pair, 0);
+                        const v_val = JS_GetPropertyUint32(ctx, pair, 1);
+                        const k_str = fcJsStrDup(ctx, k_val, alloc);
+                        const v_str = fcJsStrDup(ctx, v_val, alloc);
+                        JS_FreeValue(ctx, k_val);
+                        JS_FreeValue(ctx, v_val);
+                        if (k_str.len > 0) {
+                            fcAppendHeader(alloc, list, k_str, v_str);
+                        }
+                        fcFreeSlice(alloc, k_str);
+                        fcFreeSlice(alloc, v_str);
+                    }
+                    JS_FreeValue(ctx, pair);
+                }
+            }
+            JS_FreeValue(ctx, next_fn);
+        }
+        JS_FreeValue(ctx, iter);
+        return;
+    }
+    JS_FreeValue(ctx, entries_fn);
+
+    // Fallback: plain JS object keys
+    let ptab: [*]JSPropertyEnum!? = null;
+    let plen: u32 = 0;
+    if (JS_GetOwnPropertyNames(ctx, &ptab, &plen, hdrs_val, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+        if (ptab != null) {
+            let idx: u32 = 0;
+            while (idx < plen) : (idx += 1) {
+                const atom = unsafe { ptab.?[idx].atom };
+                let klen: usize = 0;
+                const kptr = JS_AtomToCStringLen(ctx, &klen, atom);
+                if (kptr != null) {
+                    const k_slice = unsafe { kptr.?[0..klen] };
+                    const v_val = JS_GetProperty(ctx, hdrs_val, atom);
+                    if (!jsIsUndefined(v_val) && !jsIsNull(v_val)) {
+                        const v_str = fcJsStrDup(ctx, v_val, alloc);
+                        fcSetOrUpdateHeader(alloc, list, k_slice, v_str);
+                        fcFreeSlice(alloc, v_str);
+                    }
+                    JS_FreeValue(ctx, v_val);
+                    JS_FreeCString(ctx, kptr);
+                }
+            }
+            JS_FreePropertyEnum(ctx, ptab, plen);
+        }
+    }
+}
+
+fn fcHeadersListToJSObject(ctx: *JSContext, list: []const FetchHeaderEntry): JSValue {
+    const obj = JS_NewObject(ctx);
+    for (entry of list) {
+        if (entry.name.len == 0 || entry.name[0] == '_') continue;
+        const c_key = std.heap.c_allocator.allocSentinel(u8, entry.name.len, 0) catch continue;
+        @memcpy(c_key[0..entry.name.len], entry.name);
+        const v_js = jsNewString(ctx, entry.value);
+        * = unsafe { JS_SetPropertyStr(ctx, obj, c_key.ptr, v_js) };
+        std.heap.c_allocator.free(c_key);
+    }
+    return obj;
+}
+
+// ---------------------------------------------------------------------------
+// Response Construction Helper
+// ---------------------------------------------------------------------------
+
+fn fcMakeFetchedResponse(
+    ctx: *JSContext,
+    body_val: JSValue,
+    status: i32,
+    status_text: []const u8,
+    url: []const u8,
+    res_type: []const u8,
+    redirected: bool,
+    headers_js: JSValue,
+): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const resp_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Response") };
+    defer JS_FreeValue(ctx, resp_ctor);
+
+    const init_obj = JS_NewObject(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "status", jsIntVal(status)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "statusText", jsNewString(ctx, status_text)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "url", jsNewString(ctx, url)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "type", jsNewString(ctx, res_type)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "redirected", jsBool(redirected)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "_immutableHeaders", jsBool(true)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "_allowAnyStatus", jsBool(true)) };
+    if (!jsIsUndefined(headers_js) && !jsIsNull(headers_js)) {
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "headers", JS_DupValue(ctx, headers_js)) };
+    }
+
+    if (JS_IsFunction(ctx, resp_ctor)) {
+        let args: [2]JSValue = [body_val, init_obj];
+        const resp = unsafe { JS_CallConstructor(ctx, resp_ctor, 2, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, init_obj);
+        if (!jsIsException(resp)) {
+            return resp;
+        }
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        JS_FreeValue(ctx, init_obj);
+    }
+    return jsUndefined();
+}
+
+fn jsIntVal(n: i32): JSValue {
+    return jsInt(n);
+}
+
+// ---------------------------------------------------------------------------
+// data: URL Processor (WHATWG Fetch)
+// ---------------------------------------------------------------------------
+
+fn fcIsHttpTokenChar(c: u8): bool {
+    if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) return true;
+    return switch (c) {
+        '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~' => true,
+        else => false,
+    };
+}
+
+fn fcIsHttpTokenStr(s: []const u8): bool {
+    if (s.len == 0) return false;
+    for (c of s) {
+        if (!fcIsHttpTokenChar(c)) return false;
+    }
+    return true;
+}
+
+fn fcNormalizeDataMime(alloc: std.mem.Allocator, raw_mime: []const u8): []u8 {
+    const trimmed = stripHttpWhitespace(raw_mime);
+    if (trimmed.len == 0) return fcAllocCopy(alloc, "text/plain;charset=US-ASCII");
+    const slash_idx = std.mem.indexOfScalar(u8, trimmed, '/') ?? return fcAllocCopy(alloc, "text/plain;charset=US-ASCII");
+    if (slash_idx == 0) return fcAllocCopy(alloc, "text/plain;charset=US-ASCII");
+    const type_part = trimmed[0..slash_idx];
+    if (!fcIsHttpTokenStr(type_part)) return fcAllocCopy(alloc, "text/plain;charset=US-ASCII");
+
+    const after_slash = trimmed[slash_idx + 1..];
+    const semi_idx_opt = std.mem.indexOfScalar(u8, after_slash, ';');
+    const sub_raw = if (semi_idx_opt != null) after_slash[0..semi_idx_opt.?] else after_slash;
+    const sub_part = std.mem.trimEnd(u8, sub_raw, " \t\r\n");
+    if (!fcIsHttpTokenStr(sub_part)) return fcAllocCopy(alloc, "text/plain;charset=US-ASCII");
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    const low_type = fcToLowerAlloc(alloc, type_part);
+    const low_sub = fcToLowerAlloc(alloc, sub_part);
+    out.appendSlice(alloc, low_type) catch {};
+    out.append(alloc, '/') catch {};
+    out.appendSlice(alloc, low_sub) catch {};
+    fcFreeSlice(alloc, low_type);
+    fcFreeSlice(alloc, low_sub);
+
+    if (semi_idx_opt != null) {
+        const rest_params = stripHttpWhitespace(after_slash[semi_idx_opt.? + 1..]);
+        if (rest_params.len > 0) {
+            out.append(alloc, ';') catch {};
+            out.appendSlice(alloc, rest_params) catch {};
+        }
+    }
+    if (s := out.toOwnedSlice(alloc) catch null) return s;
+    return fcAllocCopy(alloc, "text/plain;charset=US-ASCII");
+}
+
+fn fcHexVal(c: u8): u8? {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return null;
+}
+
+fn fcPercentDecodeAlloc(alloc: std.mem.Allocator, input: []const u8): []u8 {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = 0;
+    while (i < input.len) {
+        if (input[i] == '%' && i + 2 < input.len) {
+            const hi = fcHexVal(input[i + 1]);
+            const lo = fcHexVal(input[i + 2]);
+            if (hi != null && lo != null) {
+                out.append(alloc, (hi.? << 4) | lo.?) catch {};
+                i += 3;
+                continue;
+            }
+        }
+        out.append(alloc, input[i]) catch {};
+        i += 1;
+    }
+    if (s := out.toOwnedSlice(alloc) catch null) return s;
+    return g_empty_u8[0..0];
+}
+
+fn fcHandleDataUrl(ctx: *JSContext, url_str: []const u8, method: []const u8, redirected: bool): JSValue {
+    const alloc = std.heap.c_allocator;
+    const no_frag = fcStripFragment(url_str);
+    if (no_frag.len < 5) {
+        return fcRejectTypeError(ctx, "Failed to fetch: invalid data URL");
+    }
+    const data_raw = no_frag[5..];
+    const comma_idx = std.mem.indexOfScalar(u8, data_raw, ',') ?? {
+        return fcRejectTypeError(ctx, "Failed to fetch: invalid data URL");
+    };
+    const meta_raw = stripHttpWhitespace(data_raw[0..comma_idx]);
+    const payload_raw = data_raw[comma_idx + 1..];
+
+    let is_base64 = false;
+    let mime_raw = meta_raw;
+    if (meta_raw.len >= 7 && fcStartsWithIgnoreCase(meta_raw[meta_raw.len - 7..], ";base64")) {
+        is_base64 = true;
+        mime_raw = stripHttpWhitespace(meta_raw[0..meta_raw.len - 7]);
+    }
+
+    let mime_owned: []u8 = g_empty_u8[0..0];
+    if (mime_raw.len == 0) {
+        mime_owned = fcAllocCopy(alloc, "text/plain;charset=US-ASCII");
+    } else if (mime_raw[0] == ';') {
+        const prefixed = alloc.alloc(u8, 10 + mime_raw.len) catch return fcRejectTypeError(ctx, "Out of memory");
+        @memcpy(prefixed[0..10], "text/plain");
+        @memcpy(prefixed[10..], mime_raw);
+        mime_owned = fcNormalizeDataMime(alloc, prefixed);
+        alloc.free(prefixed);
+    } else {
+        mime_owned = fcNormalizeDataMime(alloc, mime_raw);
+    }
+    defer fcFreeSlice(alloc, mime_owned);
+
+    let body_js = jsNull();
+    if (!std.mem.eql(u8, method, "HEAD")) {
+        const pct_decoded = fcPercentDecodeAlloc(alloc, payload_raw);
+        defer fcFreeSlice(alloc, pct_decoded);
+
+        if (is_base64) {
+            let clean_b64 = std.ArrayListUnmanaged(u8).empty;
+            defer clean_b64.deinit(alloc);
+            for (c of pct_decoded) {
+                if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != 0x0C) {
+                    clean_b64.append(alloc, c) catch {};
+                }
+            }
+            const b64_slice = clean_b64.items;
+            const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_slice) catch {
+                return fcRejectTypeError(ctx, "Failed to fetch: invalid base64 in data URL");
+            };
+            const dec_buf = alloc.alloc(u8, dec_len) catch return fcRejectTypeError(ctx, "Out of memory");
+            defer alloc.free(dec_buf);
+            std.base64.standard.Decoder.decode(dec_buf, b64_slice) catch {
+                return fcRejectTypeError(ctx, "Failed to fetch: invalid base64 in data URL");
+            };
+            body_js = JS_NewUint8ArrayCopy(ctx, dec_buf.ptr, dec_buf.len);
+        } else {
+            body_js = JS_NewUint8ArrayCopy(ctx, pct_decoded.ptr, pct_decoded.len);
+        }
+    }
+
+    const hdrs_js = JS_NewObject(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, hdrs_js, "content-type", jsNewString(ctx, mime_owned)) };
+    const resp = fcMakeFetchedResponse(ctx, body_js, 200, "OK", no_frag, "basic", redirected, hdrs_js);
+    JS_FreeValue(ctx, body_js);
+    JS_FreeValue(ctx, hdrs_js);
+    return fcMakeResolvedPromise(ctx, resp);
+}
+
+// ---------------------------------------------------------------------------
+// blob: URL Processor
+// ---------------------------------------------------------------------------
+
+fn fcParseRangeHeader(raw: []const u8, total_len: usize): { ok: bool, start: usize, end: usize } {
+    const trimmed = stripHttpWhitespace(raw);
+    if (!fcStartsWithIgnoreCase(trimmed, "bytes=")) return { ok: false, start: 0, end: 0 };
+    const spec = stripHttpWhitespace(trimmed[6..]);
+    const dash_idx = std.mem.indexOfScalar(u8, spec, '-') ?? return { ok: false, start: 0, end: 0 };
+    const start_s = stripHttpWhitespace(spec[0..dash_idx]);
+    const end_s = stripHttpWhitespace(spec[dash_idx + 1..]);
+    if (start_s.len == 0 && end_s.len == 0) return { ok: false, start: 0, end: 0 };
+    if (total_len == 0) return { ok: false, start: 0, end: 0 };
+
+    if (start_s.len == 0) {
+        const suffix = std.fmt.parseInt(usize, end_s, 10) catch return { ok: false, start: 0, end: 0 };
+        if (suffix == 0) return { ok: false, start: 0, end: 0 };
+        const s_idx = if (suffix >= total_len) 0 else total_len - suffix;
+        return { ok: true, start: s_idx, end: total_len - 1 };
+    }
+    const s_idx = std.fmt.parseInt(usize, start_s, 10) catch return { ok: false, start: 0, end: 0 };
+    let e_idx = total_len - 1;
+    if (end_s.len > 0) {
+        const parsed_e = std.fmt.parseInt(usize, end_s, 10) catch return { ok: false, start: 0, end: 0 };
+        if (parsed_e < e_idx) e_idx = parsed_e;
+    }
+    if (s_idx >= total_len || s_idx > e_idx) return { ok: false, start: 0, end: 0 };
+    return { ok: true, start: s_idx, end: e_idx };
+}
+
+@c fn qjs_blob_ab_then_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = magic;
+    if (argc < 1) return fcRejectTypeError(ctx, "Failed to fetch blob URL");
+    const ab_val = unsafe { argv[0] };
+    const url_val = unsafe { func_data[0] };
+    const mime_val = unsafe { func_data[1] };
+    const has_range_val = unsafe { func_data[2] };
+    const range_val = unsafe { func_data[3] };
+
+    const alloc = std.heap.c_allocator;
+    const url_s = fcJsStrDup(ctx, url_val, alloc);
+    defer fcFreeSlice(alloc, url_s);
+    const mime_s = fcJsStrDup(ctx, mime_val, alloc);
+    defer fcFreeSlice(alloc, mime_s);
+
+    const bytes = webidlExtractBytes(ctx, ab_val, alloc) ?? g_empty_u8[0..0];
+    defer fcFreeSlice(alloc, bytes);
+
+    const has_range = jsToBool(ctx, has_range_val);
+    if (has_range) {
+        const range_s = fcJsStrDup(ctx, range_val, alloc);
+        defer fcFreeSlice(alloc, range_s);
+        const parsed = fcParseRangeHeader(range_s, bytes.len);
+        if (!parsed.ok) {
+            return fcRejectTypeError(ctx, "Failed to fetch blob URL: Range not satisfiable");
+        }
+        const slice = bytes[parsed.start..parsed.end + 1];
+        const body_u8 = JS_NewUint8ArrayCopy(ctx, slice.ptr, slice.len);
+        const hdrs_js = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, hdrs_js, "content-type", jsNewString(ctx, mime_s)) };
+        let len_buf: [32]u8 = undefined;
+        const len_str = std.fmt.bufPrint(&len_buf, "{d}", .{ slice.len }) catch "0";
+        * = unsafe { JS_SetPropertyStr(ctx, hdrs_js, "content-length", jsNewString(ctx, len_str)) };
+        let cr_buf: [96]u8 = undefined;
+        const cr_str = std.fmt.bufPrint(&cr_buf, "bytes {d}-{d}/{d}", .{ parsed.start, parsed.end, bytes.len }) catch "";
+        * = unsafe { JS_SetPropertyStr(ctx, hdrs_js, "content-range", jsNewString(ctx, cr_str)) };
+        const resp = fcMakeFetchedResponse(ctx, body_u8, 206, "Partial Content", url_s, "basic", false, hdrs_js);
+        JS_FreeValue(ctx, body_u8);
+        JS_FreeValue(ctx, hdrs_js);
+        return resp;
+    }
+
+    const body_u8 = JS_NewUint8ArrayCopy(ctx, bytes.ptr, bytes.len);
+    const hdrs_js = JS_NewObject(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, hdrs_js, "content-type", jsNewString(ctx, mime_s)) };
+    let len_buf: [32]u8 = undefined;
+    const len_str = std.fmt.bufPrint(&len_buf, "{d}", .{ bytes.len }) catch "0";
+    * = unsafe { JS_SetPropertyStr(ctx, hdrs_js, "content-length", jsNewString(ctx, len_str)) };
+    const resp = fcMakeFetchedResponse(ctx, body_u8, 200, "OK", url_s, "basic", false, hdrs_js);
+    JS_FreeValue(ctx, body_u8);
+    JS_FreeValue(ctx, hdrs_js);
+    return resp;
+}
+
+fn fcHandleBlobUrl(
+    ctx: *JSContext,
+    req_obj: JSValue,
+    url_str: []const u8,
+    method: []const u8,
+    req_headers: []const FetchHeaderEntry,
+): JSValue {
+    if (!std.mem.eql(u8, method, "GET")) {
+        return fcRejectTypeError(ctx, "Failed to fetch blob URL: method must be GET");
+    }
+    const blob_key = fcStripFragment(url_str);
+    let blob_obj = unsafe { JS_GetPropertyStr(ctx, req_obj, "_blobObj") };
+    if (blob_obj.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, blob_obj);
+        const global = JS_GetGlobalObject(ctx);
+        const reg = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_blob_registry") };
+        JS_FreeValue(ctx, global);
+        if (reg.tag == JS_TAG_OBJECT) {
+            const get_fn = unsafe { JS_GetPropertyStr(ctx, reg, "get") };
+            if (JS_IsFunction(ctx, get_fn)) {
+                const k_val = jsNewString(ctx, blob_key);
+                let args: [1]JSValue = [k_val];
+                blob_obj = JS_Call(ctx, get_fn, reg, 1, unsafe { @ptrCast(&args[0]) });
+                JS_FreeValue(ctx, k_val);
+            } else {
+                blob_obj = jsUndefined();
+            }
+            JS_FreeValue(ctx, get_fn);
+        } else {
+            blob_obj = jsUndefined();
+        }
+        JS_FreeValue(ctx, reg);
+    }
+    if (blob_obj.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, blob_obj);
+        return fcRejectTypeError(ctx, "Failed to fetch blob URL");
+    }
+
+    const alloc = std.heap.c_allocator;
+    const blob_mime = fcGetPropStrDup(ctx, blob_obj, "type", alloc);
+    defer fcFreeSlice(alloc, blob_mime);
+    const ab_fn = unsafe { JS_GetPropertyStr(ctx, blob_obj, "arrayBuffer") };
+    if (!JS_IsFunction(ctx, ab_fn)) {
+        JS_FreeValue(ctx, ab_fn);
+        JS_FreeValue(ctx, blob_obj);
+        return fcRejectTypeError(ctx, "Failed to fetch blob URL: invalid Blob");
+    }
+    let dummy: [1]JSValue = [jsUndefined()];
+    const p_buf = JS_Call(ctx, ab_fn, blob_obj, 0, unsafe { @ptrCast(&dummy[0]) });
+    JS_FreeValue(ctx, ab_fn);
+    JS_FreeValue(ctx, blob_obj);
+    if (jsIsException(p_buf)) {
+        const exc = JS_GetException(ctx);
+        return fcMakeRejectedPromise(ctx, exc);
+    }
+
+    const range_opt = fcFindHeader(req_headers, "range");
+    const url_v = jsNewString(ctx, blob_key);
+    const mime_v = jsNewString(ctx, blob_mime);
+    const has_r_v = jsBool(range_opt != null);
+    const r_v = jsNewString(ctx, range_opt ?? "");
+    let cb_data: [4]JSValue = [url_v, mime_v, has_r_v, r_v];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_blob_ab_then_cb, "onBlobBuf", 1, 0, 4, @ptrCast(&cb_data[0])) };
+    JS_FreeValue(ctx, url_v);
+    JS_FreeValue(ctx, mime_v);
+    JS_FreeValue(ctx, has_r_v);
+    JS_FreeValue(ctx, r_v);
+
+    const then_fn = unsafe { JS_GetPropertyStr(ctx, p_buf, "then") };
+    if (!JS_IsFunction(ctx, then_fn)) {
+        JS_FreeValue(ctx, then_fn);
+        JS_FreeValue(ctx, p_buf);
+        JS_FreeValue(ctx, cb);
+        return fcRejectTypeError(ctx, "Failed to fetch blob URL");
+    }
+    let targs: [1]JSValue = [cb];
+    const res_p = JS_Call(ctx, then_fn, p_buf, 1, unsafe { @ptrCast(&targs[0]) });
+    JS_FreeValue(ctx, then_fn);
+    JS_FreeValue(ctx, p_buf);
+    JS_FreeValue(ctx, cb);
+    return res_p;
+}
+
+// ---------------------------------------------------------------------------
+// Host HTTP Transport, Cookies, Extra Headers, CORS & Redirect Loop
+// ---------------------------------------------------------------------------
+
+fn fcCallRecordFetchHook(ctx: *JSContext, url: []const u8, mime: []const u8, method: []const u8, body_str: []const u8) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const rec_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_native_record_fetch") };
+    defer JS_FreeValue(ctx, rec_fn);
+    if (!JS_IsFunction(ctx, rec_fn)) return;
+    const u_v = jsNewString(ctx, url);
+    const m_v = jsNewString(ctx, mime);
+    const mt_v = jsNewString(ctx, method);
+    const b_v = jsNewString(ctx, body_str);
+    let args: [4]JSValue = [u_v, m_v, mt_v, b_v];
+    const r = JS_Call(ctx, rec_fn, jsUndefined(), 4, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, r);
+    JS_FreeValue(ctx, u_v);
+    JS_FreeValue(ctx, m_v);
+    JS_FreeValue(ctx, mt_v);
+    JS_FreeValue(ctx, b_v);
+}
+
+fn fcMergeExtraHeaders(ctx: *JSContext, alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry)) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const extra_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_get_extra_headers") };
+    defer JS_FreeValue(ctx, extra_fn);
+    if (!JS_IsFunction(ctx, extra_fn)) return;
+
+    let dummy: [1]JSValue = [jsUndefined()];
+    const raw_val = JS_Call(ctx, extra_fn, jsUndefined(), 0, unsafe { @ptrCast(&dummy[0]) });
+    defer JS_FreeValue(ctx, raw_val);
+    if (raw_val.tag != JS_TAG_STRING) return;
+
+    const raw_str = fcJsStrDup(ctx, raw_val, alloc);
+    defer fcFreeSlice(alloc, raw_str);
+    if (raw_str.len == 0) return;
+
+    const c_str = alloc.allocSentinel(u8, raw_str.len, 0) catch return;
+    @memcpy(c_str[0..raw_str.len], raw_str);
+    defer alloc.free(c_str);
+
+    let parsed = JS_ParseJSON(ctx, c_str.ptr, raw_str.len, "<extra_headers>");
+    if (jsIsException(parsed)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return;
+    }
+    defer JS_FreeValue(ctx, parsed);
+    if (parsed.tag != JS_TAG_OBJECT) return;
+
+    const params = unsafe { JS_GetPropertyStr(ctx, parsed, "params") };
+    let target = if (params.tag == JS_TAG_OBJECT) params else JS_DupValue(ctx, parsed);
+    JS_FreeValue(ctx, params);
+    const hdrs_sub = unsafe { JS_GetPropertyStr(ctx, target, "headers") };
+    if (hdrs_sub.tag == JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, target);
+        target = hdrs_sub;
+    } else {
+        JS_FreeValue(ctx, hdrs_sub);
+    }
+
+    let tmp_list = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
+    defer fcFreeHeaderEntries(alloc, &tmp_list);
+    fcExtractHeadersFromJS(ctx, target, alloc, &tmp_list);
+    JS_FreeValue(ctx, target);
+
+    for (e_item of tmp_list.items) {
+        if (!fcStartsWithIgnoreCase(e_item.name, "x-kitesurf-")) {
+            fcSetOrUpdateHeader(alloc, list, e_item.name, e_item.value);
+        }
+    }
+}
+
+fn fcApplyCookieHeader(ctx: *JSContext, url: []const u8, credentials: []const u8, is_same_origin: bool, alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(FetchHeaderEntry)) {
+    const include_creds = std.mem.eql(u8, credentials, "include") || (std.mem.eql(u8, credentials, "same-origin") && is_same_origin);
+    if (!include_creds) return;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const cookie_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_get_cookie_header") };
+    defer JS_FreeValue(ctx, cookie_fn);
+    if (!JS_IsFunction(ctx, cookie_fn)) return;
+
+    const u_v = jsNewString(ctx, url);
+    let args: [1]JSValue = [u_v];
+    const res = JS_Call(ctx, cookie_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, u_v);
+    defer JS_FreeValue(ctx, res);
+    if (res.tag == JS_TAG_STRING) {
+        const ck = fcJsStrDup(ctx, res, alloc);
+        if (ck.len > 0) {
+            fcSetOrUpdateHeader(alloc, list, "cookie", ck);
+        }
+        fcFreeSlice(alloc, ck);
+    }
+}
+
+fn fcSetCookieFromResponse(ctx: *JSContext, url: []const u8, val: []const u8) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_set_cookie") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return;
+    const u_v = jsNewString(ctx, url);
+    const c_v = jsNewString(ctx, val);
+    let args: [2]JSValue = [u_v, c_v];
+    const r = JS_Call(ctx, fn_val, jsUndefined(), 2, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, r);
+    JS_FreeValue(ctx, u_v);
+    JS_FreeValue(ctx, c_v);
+}
+
+fn fcCallHostHttp(
+    ctx: *JSContext,
+    url: []const u8,
+    method: []const u8,
+    body_str: []const u8,
+    content_type: []const u8,
+    headers_json: []const u8,
+): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const http_req = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_http_request") };
+    if (JS_IsFunction(ctx, http_req)) {
+        const u_v = jsNewString(ctx, url);
+        const m_v = jsNewString(ctx, method);
+        const b_v = jsNewString(ctx, body_str);
+        const ct_v = jsNewString(ctx, content_type);
+        const h_v = jsNewString(ctx, headers_json);
+        let args: [5]JSValue = [u_v, m_v, b_v, ct_v, h_v];
+        const res = JS_Call(ctx, http_req, jsUndefined(), 5, unsafe { @ptrCast(&args[0]) });
+        JS_FreeValue(ctx, u_v);
+        JS_FreeValue(ctx, m_v);
+        JS_FreeValue(ctx, b_v);
+        JS_FreeValue(ctx, ct_v);
+        JS_FreeValue(ctx, h_v);
+        JS_FreeValue(ctx, http_req);
+        return res;
+    }
+    JS_FreeValue(ctx, http_req);
+
+    const http_get = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_http_get") };
+    if (JS_IsFunction(ctx, http_get)) {
+        const u_v = jsNewString(ctx, url);
+        let args: [1]JSValue = [u_v];
+        const res = JS_Call(ctx, http_get, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
+        JS_FreeValue(ctx, u_v);
+        JS_FreeValue(ctx, http_get);
+        return res;
+    }
+    JS_FreeValue(ctx, http_get);
+    return jsNull();
+}
+
+fn fcStringifyHeadersJson(ctx: *JSContext, list: []const FetchHeaderEntry, alloc: std.mem.Allocator): []u8 {
+    const obj = fcHeadersListToJSObject(ctx, list);
+    defer JS_FreeValue(ctx, obj);
+    const json_v = JS_JSONStringify(ctx, obj, jsUndefined(), jsUndefined());
+    defer JS_FreeValue(ctx, json_v);
+    if (json_v.tag == JS_TAG_STRING) {
+        return fcJsStrDup(ctx, json_v, alloc);
+    }
+    return fcAllocCopy(alloc, "{}");
+}
+
+fn fcRunCorsPreflight(
+    ctx: *JSContext,
+    url: []const u8,
+    method: []const u8,
+    origin: []const u8,
+    credentials: []const u8,
+    req_headers: []const FetchHeaderEntry,
+    alloc: std.mem.Allocator,
+): bool {
+    let unsafe_names = std.ArrayListUnmanaged([]const u8).empty;
+    defer unsafe_names.deinit(alloc);
+
+    for (entry of req_headers) {
+        if (isCorsUnsafeRequestHeader(entry.name, entry.value)) {
+            unsafe_names.append(alloc, entry.name) catch {};
+        }
+    }
+    const has_unsafe = unsafe_names.items.len > 0;
+    if (!needsPreflight(method, has_unsafe)) return true;
+
+    let acrh_buf = std.ArrayListUnmanaged(u8).empty;
+    defer acrh_buf.deinit(alloc);
+    let idx_i: usize = 0;
+    for (name_item of unsafe_names.items) {
+        if (idx_i > 0) acrh_buf.appendSlice(alloc, ", ") catch {};
+        acrh_buf.appendSlice(alloc, name_item) catch {};
+        idx_i += 1;
+    }
+    const acrh_str = acrh_buf.items;
+    const cred_include = std.mem.eql(u8, credentials, "include");
+    const now_ms = getHostMilliTimestamp();
+
+    if (preflightCacheLookup("", origin, url, method, acrh_str, cred_include, now_ms)) {
+        return true;
+    }
+
+    let pf_hdrs = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
+    defer fcFreeHeaderEntries(alloc, &pf_hdrs);
+    fcSetOrUpdateHeader(alloc, &pf_hdrs, "origin", origin);
+    fcSetOrUpdateHeader(alloc, &pf_hdrs, "access-control-request-method", method);
+    if (acrh_str.len > 0) {
+        fcSetOrUpdateHeader(alloc, &pf_hdrs, "access-control-request-headers", acrh_str);
+    }
+    if (ua := fcFindHeader(req_headers, "user-agent")) {
+        fcSetOrUpdateHeader(alloc, &pf_hdrs, "user-agent", ua);
+    }
+    if (ref_hdr := fcFindHeader(req_headers, "referer")) {
+        fcSetOrUpdateHeader(alloc, &pf_hdrs, "referer", ref_hdr);
+    }
+
+    const pf_json = fcStringifyHeadersJson(ctx, pf_hdrs.items, alloc);
+    defer fcFreeSlice(alloc, pf_json);
+
+    const pf_raw = fcCallHostHttp(ctx, url, "OPTIONS", "", "", pf_json);
+    defer JS_FreeValue(ctx, pf_raw);
+    if (jsIsNull(pf_raw) || jsIsUndefined(pf_raw) || jsIsException(pf_raw)) {
+        return false;
+    }
+
+    if (pf_raw.tag != JS_TAG_STRING) return false;
+    const pf_s = fcJsStrDup(ctx, pf_raw, alloc);
+    defer fcFreeSlice(alloc, pf_s);
+    if (pf_s.len == 0 || pf_s[0] != '{') return false;
+
+    const c_pf = alloc.allocSentinel(u8, pf_s.len, 0) catch return false;
+    @memcpy(c_pf[0..pf_s.len], pf_s);
+    defer alloc.free(c_pf);
+
+    const meta = JS_ParseJSON(ctx, c_pf.ptr, pf_s.len, "<preflight>");
+    if (jsIsException(meta) || meta.tag != JS_TAG_OBJECT) {
+        if (jsIsException(meta)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        } else {
+            JS_FreeValue(ctx, meta);
+        }
+        return false;
+    }
+    defer JS_FreeValue(ctx, meta);
+
+    let st_f: f64 = 0;
+    const st_val = unsafe { JS_GetPropertyStr(ctx, meta, "status") };
+    const st_ok = JS_ToFloat64(ctx, &st_f, st_val) == 0;
+    JS_FreeValue(ctx, st_val);
+    if (!st_ok || st_f < 200.0 || st_f >= 300.0) return false;
+
+    const hdrs_obj = unsafe { JS_GetPropertyStr(ctx, meta, "headers") };
+    defer JS_FreeValue(ctx, hdrs_obj);
+    let resp_hdrs = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
+    defer fcFreeHeaderEntries(alloc, &resp_hdrs);
+    fcExtractHeadersFromJS(ctx, hdrs_obj, alloc, &resp_hdrs);
+
+    const acao = fcFindHeader(resp_hdrs.items, "access-control-allow-origin") ?? "";
+    const acam = fcFindHeader(resp_hdrs.items, "access-control-allow-methods") ?? "";
+    const acah = fcFindHeader(resp_hdrs.items, "access-control-allow-headers") ?? "";
+    const acac = fcFindHeader(resp_hdrs.items, "access-control-allow-credentials") ?? "";
+    const acma = fcFindHeader(resp_hdrs.items, "access-control-max-age") ?? "0";
+    const allow_creds = std.mem.eql(u8, stripHttpWhitespace(acac), "true");
+
+    if (!checkCorsPreflight(origin, method, acrh_str, acao, acam, acah, allow_creds)) {
+        return false;
+    }
+
+    const ttl_sec = std.fmt.parseInt(u32, stripHttpWhitespace(acma), 10) catch 0;
+    if (ttl_sec > 0) {
+        preflightCacheStore("", origin, url, cred_include, acam, acah, ttl_sec, now_ms);
+    }
+    return true;
+}
+
+fn fcExecuteHttpFetch(
+    ctx: *JSContext,
+    initial_url: []const u8,
+    initial_method: []const u8,
+    mode: []const u8,
+    credentials: []const u8,
+    redirect_mode: []const u8,
+    referrer_policy_str: []const u8,
+    req_referrer: []const u8,
+    doc_url: []const u8,
+    doc_origin: []const u8,
+    initial_body: []const u8,
+    initial_mime: []const u8,
+    req_headers: *std.ArrayListUnmanaged(FetchHeaderEntry),
+): JSValue {
+    const alloc = std.heap.c_allocator;
+    let cur_url = fcAllocCopy(alloc, fcStripFragment(initial_url));
+    defer fcFreeSlice(alloc, cur_url);
+    let cur_method = fcAllocCopy(alloc, initial_method);
+    defer fcFreeSlice(alloc, cur_method);
+    let cur_body = fcAllocCopy(alloc, initial_body);
+    defer fcFreeSlice(alloc, cur_body);
+    let cur_mime = fcAllocCopy(alloc, initial_mime);
+    defer fcFreeSlice(alloc, cur_mime);
+
+    let visited = std.ArrayListUnmanaged([]u8).empty;
+    defer {
+        for (v of visited.items) fcFreeSlice(alloc, v);
+        visited.deinit(alloc);
+    }
+
+    const ref_policy = parseReferrerPolicy(referrer_policy_str);
+    let is_redirected = false;
+    let redirect_count: usize = 0;
+
+    while (true) {
+        if (std.mem.eql(u8, mode, "cors") && fcHasCredentialsInUrl(cur_url)) {
+            return fcRejectTypeError(ctx, "Failed to fetch: Request cannot be constructed from a URL that includes credentials");
+        }
+
+        const is_cross = if (doc_origin.len == 0 || std.mem.eql(u8, doc_origin, "null")) true else isCrossOrigin(if (doc_url.len > 0) doc_url else doc_origin, cur_url);
+        const is_same = !is_cross;
+
+        if (std.mem.eql(u8, mode, "same-origin") && is_cross) {
+            return fcRejectTypeError(ctx, "Failed to fetch: same-origin mode violation");
+        }
+
+        // Referrer calculation
+        if (std.mem.eql(u8, req_referrer, "no-referrer") || std.mem.eql(u8, req_referrer, "")) {
+            fcRemoveHeader(alloc, req_headers, "referer");
+        } else {
+            const src_ref = if (std.mem.eql(u8, req_referrer, "about:client")) doc_url else req_referrer;
+            if (src_ref.len > 0 && !std.mem.eql(u8, src_ref, "about:blank")) {
+                const computed_ref = determineReferrer(src_ref, cur_url, ref_policy);
+                if (computed_ref.len > 0) {
+                    fcSetOrUpdateHeader(alloc, req_headers, "referer", computed_ref);
+                } else {
+                    fcRemoveHeader(alloc, req_headers, "referer");
+                }
+            }
+        }
+
+        // Origin header for CORS / non-GET/HEAD
+        if (!is_same || (!std.mem.eql(u8, cur_method, "GET") && !std.mem.eql(u8, cur_method, "HEAD"))) {
+            if (fcFindHeader(req_headers.items, "origin") == null) {
+                fcSetOrUpdateHeader(alloc, req_headers, "origin", if (doc_origin.len > 0) doc_origin else "null");
+            }
+        }
+
+        fcCallRecordFetchHook(ctx, cur_url, cur_mime, cur_method, cur_body);
+        fcApplyCookieHeader(ctx, cur_url, credentials, is_same, alloc, req_headers);
+
+        if (is_cross && !std.mem.eql(u8, mode, "no-cors")) {
+            if (!fcRunCorsPreflight(ctx, cur_url, cur_method, doc_origin, credentials, req_headers.items, alloc)) {
+                return fcRejectTypeError(ctx, "Failed to fetch: CORS preflight failed");
+            }
+        }
+
+        const hdrs_json = fcStringifyHeadersJson(ctx, req_headers.items, alloc);
+        const raw_resp = fcCallHostHttp(ctx, cur_url, cur_method, cur_body, cur_mime, hdrs_json);
+        fcFreeSlice(alloc, hdrs_json);
+
+        if (jsIsException(raw_resp)) {
+            const exc = JS_GetException(ctx);
+            return fcMakeRejectedPromise(ctx, exc);
+        }
+        if (jsIsNull(raw_resp) || jsIsUndefined(raw_resp)) {
+            JS_FreeValue(ctx, raw_resp);
+            if (is_cross && std.mem.eql(u8, mode, "no-cors")) {
+                const empty_h = JS_NewObject(ctx);
+                const opaque_resp = fcMakeFetchedResponse(ctx, jsNull(), 0, "", "", "opaque", false, empty_h);
+                JS_FreeValue(ctx, empty_h);
+                return fcMakeResolvedPromise(ctx, opaque_resp);
+            }
+            return fcRejectTypeError(ctx, "Failed to fetch: network error");
+        }
+
+        if (is_cross && std.mem.eql(u8, mode, "no-cors")) {
+            JS_FreeValue(ctx, raw_resp);
+            const empty_h = JS_NewObject(ctx);
+            const opaque_resp = fcMakeFetchedResponse(ctx, jsNull(), 0, "", "", "opaque", false, empty_h);
+            JS_FreeValue(ctx, empty_h);
+            return fcMakeResolvedPromise(ctx, opaque_resp);
+        }
+
+        if (raw_resp.tag != JS_TAG_STRING) {
+            JS_FreeValue(ctx, raw_resp);
+            return fcRejectTypeError(ctx, "Failed to fetch: invalid host response");
+        }
+
+        const raw_s = fcJsStrDup(ctx, raw_resp, alloc);
+        JS_FreeValue(ctx, raw_resp);
+        defer fcFreeSlice(alloc, raw_s);
+
+        let is_json_meta = false;
+        if (raw_s.len > 0 && raw_s[0] == '{') {
+            const c_raw = alloc.allocSentinel(u8, raw_s.len, 0) catch return fcRejectTypeError(ctx, "Out of memory");
+            @memcpy(c_raw[0..raw_s.len], raw_s);
+            const meta = JS_ParseJSON(ctx, c_raw.ptr, raw_s.len, "<http_resp>");
+            alloc.free(c_raw);
+            if (!jsIsException(meta) && meta.tag == JS_TAG_OBJECT) {
+                let st_f: f64 = 0;
+                const st_val = unsafe { JS_GetPropertyStr(ctx, meta, "status") };
+                const has_st = JS_ToFloat64(ctx, &st_f, st_val) == 0;
+                JS_FreeValue(ctx, st_val);
+                const b64_val = unsafe { JS_GetPropertyStr(ctx, meta, "bodyBase64") };
+                const has_b64 = b64_val.tag == JS_TAG_STRING;
+                if (has_st && has_b64) {
+                    is_json_meta = true;
+                    const status_i: i32 = @as(i32, @intFromFloat(st_f));
+                    const status_u16: u16 = if (status_i >= 0 && status_i <= 65535) @as(u16, @intCast(status_i)) else 0;
+                    const st_text = fcGetPropStrDup(ctx, meta, "statusText", alloc);
+                    const resp_url_raw = fcGetPropStrDup(ctx, meta, "url", alloc);
+                    const final_url = if (resp_url_raw.len > 0) resp_url_raw else fcAllocCopy(alloc, cur_url);
+                    if (resp_url_raw.len > 0) {} else fcFreeSlice(alloc, resp_url_raw);
+
+                    const redir_val = unsafe { JS_GetPropertyStr(ctx, meta, "redirected") };
+                    const host_redir = jsToBool(ctx, redir_val);
+                    JS_FreeValue(ctx, redir_val);
+                    const resp_redirected = host_redir || is_redirected;
+
+                    const resp_hdrs_obj = unsafe { JS_GetPropertyStr(ctx, meta, "headers") };
+                    let resp_hdrs = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
+                    fcExtractHeadersFromJS(ctx, resp_hdrs_obj, alloc, &resp_hdrs);
+
+                    // Record Set-Cookie if present
+                    if (sc_val := fcFindHeader(resp_hdrs.items, "set-cookie")) {
+                        fcSetCookieFromResponse(ctx, final_url, sc_val);
+                    }
+
+                    // Redirect handling
+                    if (isRedirectStatus(status_u16)) {
+                        if (std.mem.eql(u8, redirect_mode, "error")) {
+                            fcFreeHeaderEntries(alloc, &resp_hdrs);
+                            JS_FreeValue(ctx, resp_hdrs_obj);
+                            JS_FreeValue(ctx, b64_val);
+                            JS_FreeValue(ctx, meta);
+                            fcFreeSlice(alloc, st_text);
+                            fcFreeSlice(alloc, final_url);
+                            return fcRejectTypeError(ctx, "Failed to fetch: redirect mode is error");
+                        }
+                        if (std.mem.eql(u8, redirect_mode, "manual")) {
+                            fcFreeHeaderEntries(alloc, &resp_hdrs);
+                            JS_FreeValue(ctx, resp_hdrs_obj);
+                            JS_FreeValue(ctx, b64_val);
+                            JS_FreeValue(ctx, meta);
+                            fcFreeSlice(alloc, st_text);
+                            fcFreeSlice(alloc, final_url);
+                            const empty_h = JS_NewObject(ctx);
+                            const op_redir = fcMakeFetchedResponse(ctx, jsNull(), 0, "", "", "opaqueredirect", false, empty_h);
+                            JS_FreeValue(ctx, empty_h);
+                            return fcMakeResolvedPromise(ctx, op_redir);
+                        }
+                        if (loc_hdr := fcFindHeader(resp_hdrs.items, "location")) {
+                            redirect_count += 1;
+                            if (redirect_count > MAX_REDIRECT_COUNT) {
+                                fcFreeHeaderEntries(alloc, &resp_hdrs);
+                                JS_FreeValue(ctx, resp_hdrs_obj);
+                                JS_FreeValue(ctx, b64_val);
+                                JS_FreeValue(ctx, meta);
+                                fcFreeSlice(alloc, st_text);
+                                fcFreeSlice(alloc, final_url);
+                                return fcRejectTypeError(ctx, "Failed to fetch: too many redirects");
+                            }
+                            const next_url_opt = fcResolveUrl(ctx, loc_hdr, cur_url, alloc);
+                            if (next_url_opt == null) {
+                                fcFreeHeaderEntries(alloc, &resp_hdrs);
+                                JS_FreeValue(ctx, resp_hdrs_obj);
+                                JS_FreeValue(ctx, b64_val);
+                                JS_FreeValue(ctx, meta);
+                                fcFreeSlice(alloc, st_text);
+                                fcFreeSlice(alloc, final_url);
+                                return fcRejectTypeError(ctx, "Failed to fetch: invalid redirect Location");
+                            }
+                            const next_url = next_url_opt.?;
+                            if (!fcStartsWithIgnoreCase(next_url, "http://") && !fcStartsWithIgnoreCase(next_url, "https://")) {
+                                fcFreeSlice(alloc, next_url);
+                                fcFreeHeaderEntries(alloc, &resp_hdrs);
+                                JS_FreeValue(ctx, resp_hdrs_obj);
+                                JS_FreeValue(ctx, b64_val);
+                                JS_FreeValue(ctx, meta);
+                                fcFreeSlice(alloc, st_text);
+                                fcFreeSlice(alloc, final_url);
+                                return fcRejectTypeError(ctx, "Failed to fetch: invalid redirect scheme");
+                            }
+                            if (std.mem.eql(u8, mode, "cors") && fcHasCredentialsInUrl(next_url)) {
+                                fcFreeSlice(alloc, next_url);
+                                fcFreeHeaderEntries(alloc, &resp_hdrs);
+                                JS_FreeValue(ctx, resp_hdrs_obj);
+                                JS_FreeValue(ctx, b64_val);
+                                JS_FreeValue(ctx, meta);
+                                fcFreeSlice(alloc, st_text);
+                                fcFreeSlice(alloc, final_url);
+                                return fcRejectTypeError(ctx, "Failed to fetch: redirect URL contains credentials in cors mode");
+                            }
+
+                            visited.append(alloc, fcAllocCopy(alloc, cur_url)) catch {};
+                            let visited_views = std.ArrayListUnmanaged([]const u8).empty;
+                            for (vu of visited.items) visited_views.append(alloc, vu) catch {};
+                            const is_loop = checkRedirectLoop(visited_views.items, next_url);
+                            visited_views.deinit(alloc);
+                            if (is_loop) {
+                                fcFreeSlice(alloc, next_url);
+                                fcFreeHeaderEntries(alloc, &resp_hdrs);
+                                JS_FreeValue(ctx, resp_hdrs_obj);
+                                JS_FreeValue(ctx, b64_val);
+                                JS_FreeValue(ctx, meta);
+                                fcFreeSlice(alloc, st_text);
+                                fcFreeSlice(alloc, final_url);
+                                return fcRejectTypeError(ctx, "Failed to fetch: redirect loop detected");
+                            }
+
+                            if (shouldStripAuthorizationOnRedirect(cur_url, next_url)) {
+                                fcRemoveHeader(alloc, req_headers, "authorization");
+                            }
+                            if (shouldStripReferrerOnRedirect(cur_url, next_url)) {
+                                fcRemoveHeader(alloc, req_headers, "referer");
+                            }
+                            const next_m = computeNextMethod(status_u16, cur_method);
+                            if (shouldDiscardRequestBody(status_u16, cur_method)) {
+                                fcFreeSlice(alloc, cur_body);
+                                cur_body = g_empty_u8[0..0];
+                                fcFreeSlice(alloc, cur_mime);
+                                cur_mime = g_empty_u8[0..0];
+                                let hi: usize = 0;
+                                while (hi < req_headers.items.len) {
+                                    if (isBodyRelatedHeader(req_headers.items[hi].name)) {
+                                        fcFreeSlice(alloc, req_headers.items[hi].name);
+                                        fcFreeSlice(alloc, req_headers.items[hi].value);
+                                        * = req_headers.orderedRemove(hi);
+                                    } else {
+                                        hi += 1;
+                                    }
+                                }
+                            }
+                            const next_m_copy = fcAllocCopy(alloc, next_m);
+                            fcFreeSlice(alloc, cur_method);
+                            cur_method = next_m_copy;
+                            fcFreeSlice(alloc, cur_url);
+                            cur_url = next_url;
+                            is_redirected = true;
+
+                            fcFreeHeaderEntries(alloc, &resp_hdrs);
+                            JS_FreeValue(ctx, resp_hdrs_obj);
+                            JS_FreeValue(ctx, b64_val);
+                            JS_FreeValue(ctx, meta);
+                            fcFreeSlice(alloc, st_text);
+                            fcFreeSlice(alloc, final_url);
+                            continue;
+                        }
+                    }
+
+                    // CORS response check
+                    if (is_cross && std.mem.eql(u8, mode, "cors")) {
+                        const acao = fcFindHeader(resp_hdrs.items, "access-control-allow-origin") ?? "";
+                        const acac = fcFindHeader(resp_hdrs.items, "access-control-allow-credentials") ?? "";
+                        const allow_creds = std.mem.eql(u8, stripHttpWhitespace(acac), "true");
+                        const eff_creds = std.mem.eql(u8, credentials, "include");
+                        if (!checkCorsResponse(doc_origin, acao, eff_creds && allow_creds) && !checkCorsResponse(doc_origin, acao, eff_creds)) {
+                            fcFreeHeaderEntries(alloc, &resp_hdrs);
+                            JS_FreeValue(ctx, resp_hdrs_obj);
+                            JS_FreeValue(ctx, b64_val);
+                            JS_FreeValue(ctx, meta);
+                            fcFreeSlice(alloc, st_text);
+                            fcFreeSlice(alloc, final_url);
+                            return fcRejectTypeError(ctx, "Failed to fetch: CORS header 'Access-Control-Allow-Origin' missing");
+                        }
+                    }
+
+                    // Decode bodyBase64
+                    const is_null_body = (status_i == 204 || status_i == 205 || status_i == 304 || std.mem.eql(u8, cur_method, "HEAD"));
+                    let body_js = jsNull();
+                    if (!is_null_body) {
+                        const b64_s = fcJsStrDup(ctx, b64_val, alloc);
+                        if (b64_s.len > 0) {
+                            const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64_s) catch 0;
+                            if (dec_len > 0) {
+                                if (dec_buf := alloc.alloc(u8, dec_len) catch null) {
+                                    std.base64.standard.Decoder.decode(dec_buf, b64_s) catch {};
+                                    body_js = JS_NewUint8ArrayCopy(ctx, dec_buf.ptr, dec_buf.len);
+                                    alloc.free(dec_buf);
+                                } else {
+                                    body_js = JS_NewUint8ArrayCopy(ctx, g_empty_u8[0..0].ptr, 0);
+                                }
+                            } else {
+                                body_js = JS_NewUint8ArrayCopy(ctx, g_empty_u8[0..0].ptr, 0);
+                            }
+                        } else {
+                            body_js = JS_NewUint8ArrayCopy(ctx, g_empty_u8[0..0].ptr, 0);
+                        }
+                        fcFreeSlice(alloc, b64_s);
+                    }
+
+                    const res_type: []const u8 = if (is_same) "basic" else "cors";
+                    const resp = fcMakeFetchedResponse(ctx, body_js, status_i, st_text, final_url, res_type, resp_redirected, resp_hdrs_obj);
+                    JS_FreeValue(ctx, body_js);
+                    fcFreeHeaderEntries(alloc, &resp_hdrs);
+                    JS_FreeValue(ctx, resp_hdrs_obj);
+                    JS_FreeValue(ctx, b64_val);
+                    JS_FreeValue(ctx, meta);
+                    fcFreeSlice(alloc, st_text);
+                    fcFreeSlice(alloc, final_url);
+                    return fcMakeResolvedPromise(ctx, resp);
+                }
+                JS_FreeValue(ctx, b64_val);
+                JS_FreeValue(ctx, meta);
+            } else {
+                if (jsIsException(meta)) {
+                    const exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc);
+                } else {
+                    JS_FreeValue(ctx, meta);
+                }
+            }
+        }
+
+        if (!is_json_meta) {
+            if (is_cross) {
+                return fcRejectTypeError(ctx, "Failed to fetch: CORS header 'Access-Control-Allow-Origin' missing");
+            }
+            const hdrs_obj = JS_NewObject(ctx);
+            if (cur_mime.len > 0) {
+                * = unsafe { JS_SetPropertyStr(ctx, hdrs_obj, "content-type", jsNewString(ctx, cur_mime)) };
+            }
+            const body_js = if (std.mem.eql(u8, cur_method, "HEAD")) jsNull() else jsNewString(ctx, raw_s);
+            const resp = fcMakeFetchedResponse(ctx, body_js, 200, "OK", cur_url, "basic", is_redirected, hdrs_obj);
+            JS_FreeValue(ctx, body_js);
+            JS_FreeValue(ctx, hdrs_obj);
+            return fcMakeResolvedPromise(ctx, resp);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Core fetch(input, init) Entry Point
+// ---------------------------------------------------------------------------
+
+@c fn qjs_fetch(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) {
+        return fcRejectTypeError(ctx, "Failed to execute 'fetch' on 'Window': 1 argument required, but only 0 present.");
+    }
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    // 1. Construct new Request(input, init)
+    const req_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Request") };
+    if (!JS_IsFunction(ctx, req_ctor)) {
+        JS_FreeValue(ctx, req_ctor);
+        return fcRejectTypeError(ctx, "Request constructor is not available");
+    }
+
+    const input_val = unsafe { argv[0] };
+    const init_val = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    let ctor_args: [2]JSValue = [input_val, init_val];
+    const ctor_argc: i32 = if (argc >= 2 && !jsIsUndefined(init_val)) 2 else 1;
+    const req_obj = unsafe { JS_CallConstructor(ctx, req_ctor, ctor_argc, @ptrCast(&ctor_args[0])) };
+    JS_FreeValue(ctx, req_ctor);
+    if (jsIsException(req_obj)) {
+        const exc = JS_GetException(ctx);
+        return fcMakeRejectedPromise(ctx, exc);
+    }
+    defer JS_FreeValue(ctx, req_obj);
+
+    // 2. Check signal.aborted
+    const sig_val = unsafe { JS_GetPropertyStr(ctx, req_obj, "signal") };
+    if (fcIsSignalAborted(ctx, sig_val)) {
+        const reason = fcMakeAbortReason(ctx, sig_val);
+        JS_FreeValue(ctx, sig_val);
+        return fcMakeRejectedPromise(ctx, reason);
+    }
+    JS_FreeValue(ctx, sig_val);
+
+    // 3. Extract Request fields
+    const alloc = std.heap.c_allocator;
+    const url_s = fcGetPropStrDup(ctx, req_obj, "url", alloc);
+    defer fcFreeSlice(alloc, url_s);
+    const method_raw = fcGetPropStrDup(ctx, req_obj, "method", alloc);
+    defer fcFreeSlice(alloc, method_raw);
+    const method_s = if (method_raw.len > 0) fcToUpperAlloc(alloc, method_raw) else fcAllocCopy(alloc, "GET");
+    defer fcFreeSlice(alloc, method_s);
+
+    if (isForbiddenMethod(method_s)) {
+        return fcRejectTypeError(ctx, "Failed to execute 'fetch': forbidden method");
+    }
+
+    const mode_raw = fcGetPropStrDup(ctx, req_obj, "mode", alloc);
+    defer fcFreeSlice(alloc, mode_raw);
+    const mode_s = if (mode_raw.len > 0) fcAllocCopy(alloc, mode_raw) else fcAllocCopy(alloc, "cors");
+    defer fcFreeSlice(alloc, mode_s);
+
+    const cred_raw = fcGetPropStrDup(ctx, req_obj, "credentials", alloc);
+    defer fcFreeSlice(alloc, cred_raw);
+    const cred_s = if (cred_raw.len > 0) fcAllocCopy(alloc, cred_raw) else fcAllocCopy(alloc, "same-origin");
+    defer fcFreeSlice(alloc, cred_s);
+
+    const redir_raw = fcGetPropStrDup(ctx, req_obj, "redirect", alloc);
+    defer fcFreeSlice(alloc, redir_raw);
+    const redir_s = if (redir_raw.len > 0) fcAllocCopy(alloc, redir_raw) else fcAllocCopy(alloc, "follow");
+    defer fcFreeSlice(alloc, redir_s);
+
+    const rp_s = fcGetPropStrDup(ctx, req_obj, "referrerPolicy", alloc);
+    defer fcFreeSlice(alloc, rp_s);
+    const ref_s = fcGetPropStrDup(ctx, req_obj, "referrer", alloc);
+    defer fcFreeSlice(alloc, ref_s);
+
+    // 4. Collect & validate headers
+    let req_headers = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
+    defer fcFreeHeaderEntries(alloc, &req_headers);
+
+    const nav_obj = unsafe { JS_GetPropertyStr(ctx, global, "navigator") };
+    const ua_s = if (nav_obj.tag == JS_TAG_OBJECT) fcGetPropStrDup(ctx, nav_obj, "userAgent", alloc) else g_empty_u8[0..0];
+    JS_FreeValue(ctx, nav_obj);
+    fcSetOrUpdateHeader(alloc, &req_headers, "user-agent", if (ua_s.len > 0) ua_s else "CapSurf/1.0.0");
+    fcFreeSlice(alloc, ua_s);
+    fcSetOrUpdateHeader(alloc, &req_headers, "accept", "*/*");
+    fcSetOrUpdateHeader(alloc, &req_headers, "accept-language", "*");
+    fcSetOrUpdateHeader(alloc, &req_headers, "accept-encoding", "gzip, br");
+
+    fcMergeExtraHeaders(ctx, alloc, &req_headers);
+
+    const req_hdrs_val = unsafe { JS_GetPropertyStr(ctx, req_obj, "headers") };
+    if (req_hdrs_val.tag == JS_TAG_OBJECT) {
+        let user_hdrs = std.ArrayListUnmanaged(FetchHeaderEntry).empty;
+        fcExtractHeadersFromJS(ctx, req_hdrs_val, alloc, &user_hdrs);
+        for (uh of user_hdrs.items) {
+            if (!isValidHeaderName(uh.name) || !isValidHeaderValue(uh.value)) {
+                fcFreeHeaderEntries(alloc, &user_hdrs);
+                JS_FreeValue(ctx, req_hdrs_val);
+                return fcRejectTypeError(ctx, "Failed to execute 'fetch': invalid header");
+            }
+            if (!isForbiddenRequestHeader(uh.name, uh.value)) {
+                fcSetOrUpdateHeader(alloc, &req_headers, uh.name, uh.value);
+            }
+        }
+        fcFreeHeaderEntries(alloc, &user_hdrs);
+    }
+    JS_FreeValue(ctx, req_hdrs_val);
+
+    // 5. Scheme dispatch: data: / blob: / about: / http(s):
+    if (fcStartsWithIgnoreCase(url_s, "data:")) {
+        return fcHandleDataUrl(ctx, url_s, method_s, false);
+    }
+    if (fcStartsWithIgnoreCase(url_s, "blob:")) {
+        return fcHandleBlobUrl(ctx, req_obj, url_s, method_s, req_headers.items);
+    }
+    if (fcStartsWithIgnoreCase(url_s, "about:")) {
+        if (std.mem.eql(u8, fcStripFragment(url_s), "about:blank")) {
+            return fcRejectTypeError(ctx, "Failed to fetch: URL scheme \"about\" is not supported");
+        }
+        return fcRejectTypeError(ctx, "Failed to fetch: unsupported about: URL");
+    }
+    if (!fcStartsWithIgnoreCase(url_s, "http://") && !fcStartsWithIgnoreCase(url_s, "https://")) {
+        return fcRejectTypeError(ctx, "Failed to fetch: unsupported URL scheme");
+    }
+
+    // 6. Extract body bytes (if any)
+    let body_bytes: []u8 = g_empty_u8[0..0];
+    defer fcFreeSlice(alloc, body_bytes);
+    const body_prop = unsafe { JS_GetPropertyStr(ctx, req_obj, "_body") };
+    if (!jsIsNull(body_prop) && !jsIsUndefined(body_prop)) {
+        if (extracted := webidlExtractBytes(ctx, body_prop, alloc)) {
+            body_bytes = extracted;
+        }
+    }
+    JS_FreeValue(ctx, body_prop);
+
+    const mime_s = fcFindHeader(req_headers.items, "content-type") ?? "";
+    const loc_info = fcGetWindowLocation(ctx, this_val, alloc);
+    defer fcFreeSlice(alloc, loc_info.href);
+    defer fcFreeSlice(alloc, loc_info.origin);
+
+    return fcExecuteHttpFetch(
+        ctx,
+        url_s,
+        method_s,
+        mode_s,
+        cred_s,
+        redir_s,
+        rp_s,
+        ref_s,
+        loc_info.href,
+        loc_info.origin,
+        body_bytes,
+        mime_s,
+        &req_headers,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Registration
+// ---------------------------------------------------------------------------
+
+pub fn registerFetchCore(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    * = headersGetClassId();
+    * = requestGetClassId();
+    * = responseGetClassId();
+
+    if (g_fetch_state_class_id == 0) * = JS_NewClassID(rt, &g_fetch_state_class_id);
+    let state_def = JSClassDef{
+        class_name: "FetchAsyncState",
+        finalizer: qjs_fetch_state_finalizer,
+        gc_mark: qjs_fetch_state_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_fetch_state_class_id, &state_def);
+    const proto = JS_NewObject(ctx);
+    JS_SetClassProto(ctx, g_fetch_state_class_id, proto);
+
+    webidlDefineMethod(ctx, global_obj, "fetch", qjs_fetch, 1);
+    const fetch_fn = unsafe { JS_NewCFunction2(ctx, qjs_fetch, "fetch", 1, 0, 0) };
+    * = unsafe { JS_SetPropertyStr(ctx, global_obj, "__capsurf_native_fetch", fetch_fn) };
+}

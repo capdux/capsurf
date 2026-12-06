@@ -6456,3 +6456,6 @@
 - **Phase 1334B (`HTMLCollection`/`NodeList` Collections Native CP Sink)**:
   - `src/js/impl/collections_node_impl.cp` (新增/接入): 原生实现 `HTMLCollection`、`HTMLFormControlsCollection`、`RadioNodeList`、`HTMLOptionsCollection`、`HTMLAllCollection`、`NodeList`（含 QuickJS Exotic 代理与 `HTMLAllCollection` `call_fn`）。
   - `src/js/dom_binding.cp`, `src/js/shim/collections.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简 `collections.js` 至 50 行桥接；`runtime.js` 降至 `3,331,059` B（-34,952 B）。
+- **Phase 1335A (`fetch` Core Engine Native CP Sink — 累计瘦身突破 1.10 MB)**:
+  - `src/js/impl/fetch_core_impl.cp` (新增/接入): 原生实现 `fetch` / `__capsurf_native_fetch` 全协议与 CORS/Redirect 状态机。
+  - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 3,066 行；`runtime.js` 降至 `3,183,276` B（-147,783 B）。

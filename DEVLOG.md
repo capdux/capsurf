@@ -4213,3 +4213,5 @@
   - `css_typed_om_impl.cp` 单波削减 `window.js` 3,209 行（-114,709 B），`runtime.js` 跌破 3.40 MB（`3,366,011` B，累计瘦身 918,005 B）。
 - **Phase 1334B — DOM 集合族（`HTMLCollection`/`NodeList`/`HTMLAllCollection`）下沉 CP 底座**:
   - `collections_node_impl.cp` 上线，`collections.js` 35 KB 几乎清零，`runtime.js` 累计瘦身达 952,957 B（`3.33 MB`）。
+- **Phase 1335A — WHATWG `fetch()` 核心引擎下沉 CP 底座（累计瘦身突破 1.10 MB）**:
+  - `fetch_core_impl.cp` 单波削减 `window.js` 3,066 行（-147,783 B），`runtime.js` 降至 `3,183,276` B（累计瘦身 1,100,740 B）。

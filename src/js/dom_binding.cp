@@ -37,6 +37,7 @@ import { registerXPathClasses } from "./impl/xpath_impl.cp";
 import { registerWebApisMiscClasses } from "./impl/web_apis_misc_impl.cp";
 import { registerCssTypedOmClasses } from "./impl/css_typed_om_impl.cp";
 import { registerCollectionsNodeClasses } from "./impl/collections_node_impl.cp";
+import { registerFetchCore } from "./impl/fetch_core_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5320,6 +5321,17 @@ let g_dom_raw_rt_ptr: *!? = null;
     return jsUndefined();
 }
 
+@c fn js_capsurf_register_fetch_core(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    if (ptr := g_dom_raw_rt_ptr) {
+        const rt = unsafe { @as(*JSRuntime, @ptrCast(ptr)) };
+        const g = JS_GetGlobalObject(ctx);
+        registerFetchCore(ctx, rt, g);
+        JS_FreeValue(ctx, g);
+    }
+    return jsUndefined();
+}
+
 @c fn js_capsurf_native_pump_timers(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const ptr = JS_GetContextOpaque(ctx);
@@ -5628,6 +5640,7 @@ pub fn mountDom(
     defineMethod(raw_ctx, global_obj, "__capsurf_register_request_response_classes", js_capsurf_register_request_response_classes, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_formdata_filereader_classes", js_capsurf_register_formdata_filereader_classes, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_web_apis_misc_classes", js_capsurf_register_web_apis_misc_classes, 0);
+    defineMethod(raw_ctx, global_obj, "__capsurf_register_fetch_core", js_capsurf_register_fetch_core, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_doc", js_capsurf_parse_html_doc, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_event_subclasses", js_capsurf_register_event_subclasses, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_messaging_classes", js_capsurf_register_messaging_classes, 0);
