@@ -6722,3 +6722,9 @@
   - `src/js/impl/fetch_core_impl.cp`（`fcRunCorsPreflight` 跳过浏览器自注入标头）
   - `src/js/impl/element_ext_impl.cp`（`qjs_element_set_data` 回退读取 `this_val.textContent` 长度）
   - `src/js/impl/{index_boot_impl,node_core_impl}.cp`（`createElement` 跳过惰性模板文档、`cloneNodeImpl` 空命名空间处理）
+
+### Phase 1377 (2026-12-07)
+- **修改**：
+  - `src/net/http_loader.cp`（为 `/echo-headers.json` 与 `/echo-request.json` Fixture 补齐 `Access-Control-Allow-Origin` / `Access-Control-Allow-Credentials`）
+  - `src/js/impl/{node_dom_core_impl,node_core_impl}.cp`（`qjs_ndc_inner_html_set` 传播 `ownerDocument` 并跳过惰性模板文档自定义元素升级、`cloneNodeImpl` 保留片段 `ownerDocument`）
+  - `src/js/impl/shim_boot_bridges_impl.cp`（补充调用 `__capsurf_register_forms_extra`）

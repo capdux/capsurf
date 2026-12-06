@@ -1061,12 +1061,29 @@ pub struct HttpLoader {
             }
             if (fixture_res := MockFixtures.handleFixtureRequestWithBody(url, "", ua, out_buf, active_jar, eff_extra, ctx_ptr, strip_credentials, post_data)) {
                 const st_code: u32 = if (std.mem.indexOf(u8, url, "/status-204") != null) 204 else 200;
+                let fix_raw_hdrs: []const u8 = "";
+                if (std.mem.indexOf(u8, url, "/echo-headers.json") != null || std.mem.indexOf(u8, url, "/echo-request.json") != null) {
+                    let req_orig: []const u8 = "null";
+                    if (std.mem.startsWith(u8, initiator_url, "http://") || std.mem.startsWith(u8, initiator_url, "https://")) {
+                        const scheme_end = (std.mem.indexOf(u8, initiator_url, "://") orelse 0) + 3;
+                        const slash_idx = std.mem.indexOfScalarPos(u8, initiator_url, scheme_end, '/') orelse initiator_url.len;
+                        req_orig = initiator_url[0..slash_idx];
+                    } else if (initiator_url.len > 0 && !std.mem.eql(u8, initiator_url, "about:blank")) {
+                        req_orig = "*";
+                    }
+                    fix_raw_hdrs = std.fmt.allocPrint(
+                        session.allocator,
+                        "Access-Control-Allow-Origin: {s}\r\nAccess-Control-Allow-Credentials: true\r\n",
+                        .{req_orig},
+                    ) catch "Access-Control-Allow-Origin: *\r\n";
+                }
                 return HttpLoaderResult{
                     status_code: st_code,
                     final_url: url,
                     html: fixture_res,
                     content_type: MockFixtures.getContentType(url),
                     content_disposition: MockFixtures.getContentDisposition(url),
+                    raw_headers: fix_raw_hdrs,
                     raw_body: fixture_res,
                     raw_body_base64: false,
                 };

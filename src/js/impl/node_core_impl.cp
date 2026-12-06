@@ -2545,6 +2545,9 @@ fn cloneNodeImpl(ctx: *JSContext, node: JSValue, deep: bool): JSValue {
             frag = if (JS_IsFunction(ctx, ctor)) unsafe { JS_CallConstructor(ctx, ctor, 0, @ptrCast(&dummy[0])) } else jsNull();
             JS_FreeValue(ctx, ctor);
         }
+        if (frag.tag == JS_TAG_OBJECT && doc.tag == JS_TAG_OBJECT) {
+            * = JS_SetPropertyStr(ctx, frag, "ownerDocument", JS_DupValue(ctx, doc));
+        }
         if (deep && frag.tag == JS_TAG_OBJECT) {
             const kids = ensureChildren(ctx, node);
             defer JS_FreeValue(ctx, kids);

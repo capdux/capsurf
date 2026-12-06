@@ -2543,18 +2543,36 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
-    const upgrade_fn = JS_GetPropertyStr(ctx, g, "upgradeCustomElement");
-    const get_def = JS_GetPropertyStr(ctx, g, "__capsurf_getCustomElementDefinition");
-    if (JS_IsFunction(ctx, upgrade_fn) && JS_IsFunction(ctx, get_def)) {
-        let ni: i32 = 0;
-        while (ni < new_len) : (ni += 1) {
-            const nk = JS_GetPropertyUint32(ctx, new_kids, @as(u32, @intCast(ni)));
-            upgradeTreeOnInnerHtml(ctx, nk, get_def, upgrade_fn, g);
+    const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+    defer JS_FreeValue(ctx, od);
+    let is_inert_tpl = false;
+    if (od.tag == JS_TAG_OBJECT) {
+        const it_v = JS_GetPropertyStr(ctx, od, "_isInertTemplateDocument");
+        const td_v = JS_GetPropertyStr(ctx, od, "_isTemplateDoc");
+        is_inert_tpl = jsToBool(ctx, it_v) || jsToBool(ctx, td_v);
+        JS_FreeValue(ctx, it_v);
+        JS_FreeValue(ctx, td_v);
+        let oi: i32 = 0;
+        while (oi < new_len) : (oi += 1) {
+            const nk = JS_GetPropertyUint32(ctx, new_kids, @as(u32, @intCast(oi)));
+            adoptSubtreeOnInsertHelper(ctx, nk, od, od);
             JS_FreeValue(ctx, nk);
         }
     }
-    JS_FreeValue(ctx, get_def);
-    JS_FreeValue(ctx, upgrade_fn);
+    if (!is_inert_tpl) {
+        const upgrade_fn = JS_GetPropertyStr(ctx, g, "upgradeCustomElement");
+        const get_def = JS_GetPropertyStr(ctx, g, "__capsurf_getCustomElementDefinition");
+        if (JS_IsFunction(ctx, upgrade_fn) && JS_IsFunction(ctx, get_def)) {
+            let ni: i32 = 0;
+            while (ni < new_len) : (ni += 1) {
+                const nk = JS_GetPropertyUint32(ctx, new_kids, @as(u32, @intCast(ni)));
+                upgradeTreeOnInnerHtml(ctx, nk, get_def, upgrade_fn, g);
+                JS_FreeValue(ctx, nk);
+            }
+        }
+        JS_FreeValue(ctx, get_def);
+        JS_FreeValue(ctx, upgrade_fn);
+    }
 
     if (std.mem.eql(u8, ctx_tag, "style")) {
         * = JS_SetPropertyStr(ctx, this_val, "_sheet", jsNull());

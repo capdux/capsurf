@@ -4391,3 +4391,9 @@
   - **`HTMLElement` 注册时序倒置**：`__capsurf_register_html_element_core` 原先在 `__capsurf_register_html_innertext_slot` 创建 `HTMLElement` 之前执行并早退，导致 `click`/`focus`/`blur` 缺失且 `HTMLInputElement.prototype` 原型链错落至 `Element.prototype`。调整顺序并重挂原型后 `form-named-properties` 6/6 全绿。
   - **`Document.prototype.querySelector` 未接入校验**：`index_doc_ext_impl.cp` 覆盖 `Document.prototype` 时未通过 `wrapQuerySelector`/`wrapQuerySelectorAll` 包装，接入后 `invalid-selector-throws` 2/2 全绿。
 - **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `form-named-properties` **6/6**、`invalid-selector-throws` **2/2**、`shadow-dom` Test 2 **PASS**。
+
+## Phase 1377: `accept-encoding` (3/3) & `custom-element-import-node` (1/1) 全绿
+- **核心排障**：
+  - **Fixture CORS 响应头补全**：`MockFixtures` 合成的 `/echo-headers.json` 在 `http_loader.cp` 中未返回 `Access-Control-Allow-Origin`，导致从 `about:blank` (`Origin: null`) 发起的 `fetch` 失败。补全后 `accept-encoding` 3/3 全绿。
+  - **惰性模板 `innerHTML` 传播 `ownerDocument`**：`qjs_ndc_inner_html_set` 递归传播宿主 `ownerDocument` 并在 `_isInertTemplateDocument`/`_isTemplateDoc` 下跳过 `upgradeTreeOnInnerHtml`，`custom-element-import-node` 1/1 全绿。
+- **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `accept-encoding` **3/3**、`custom-element-import-node` **1/1**。

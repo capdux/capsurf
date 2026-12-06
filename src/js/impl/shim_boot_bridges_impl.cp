@@ -441,6 +441,7 @@ pub fn registerShimBootBridges(ctx: *JSContext, global: JSValue) {
     sbCallGlobalFn0(ctx, global, "__capsurf_register_html_media_track");
     sbCallGlobalFn0(ctx, global, "__capsurf_register_html_forms_core");
     sbCallGlobalFn0(ctx, global, "__capsurf_register_forms_aux");
+    sbCallGlobalFn0(ctx, global, "__capsurf_register_forms_extra");
 
     // Form/label helper aliases (element/forms/form.js & element/forms/label.js)
     sbAliasOrFallback(ctx, global, "__capsurf_collectFormControls", "collectFormControls", qjs_sb_fallback_empty_array, 1);
