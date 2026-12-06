@@ -4243,3 +4243,5 @@
   - 清除 `node-base.js` 中已被 `node_core_impl.cp` 原生接管的 1,141 行 `Node.prototype` 树操作与属性实现，`runtime.js` 降至 `2,270,274` B（累计瘦身 2,013,742 B）。
 - **Phase 1342A — `parser.js` 轻量 HTML/XML 解析器全量下沉 CP 底座**:
   - `html_shim_parser_impl.cp` 上线并彻底清空 `parser.js`，`runtime.js` 降至 `2,190,812` B（累计瘦身 2,093,204 B）。
+- **Phase 1342B — `OffscreenCanvas` 与 `canvas2d.js` 全量下沉 CP 底座**:
+  - `canvas2d.js` 彻底清空，`OffscreenCanvas` 原生通过 Test 7；`runtime.js` 降至 `2,184,381` B（累计瘦身 2,099,635 B）。

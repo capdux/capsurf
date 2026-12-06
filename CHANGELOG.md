@@ -6501,3 +6501,6 @@
 - **Phase 1342A (`parser.js` Complete Native CP Sink)**:
   - `src/js/impl/html_shim_parser_impl.cp` (新增/接入): 原生实现 `ParsedDocument`、`ParsedElement`、`ParsedText`、`ParsedComment`、`ParsedDocumentType`、`ParsedFragment` 及 `parseHTML`/`parseHTMLFragment`。
   - `src/js/dom_binding.cp`, `src/js/shim/parser.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并彻底清空 `parser.js`；`runtime.js` 降至 `2,190,812` B（-79,462 B）。
+- **Phase 1342B (`canvas2d.js` Complete Native CP Sink)**:
+  - `src/js/impl/canvas2d_impl.cp` (增强): 新增原生 `OffscreenCanvas`、`OffscreenCanvasRenderingContext2D`、`__capsurf_encode_png_base64` 与 `__capsurf_get_canvas_bitmaps`。
+  - `src/js/dom_binding.cp`, `src/js/shim/canvas2d.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 调整注册顺序并彻底清空 `canvas2d.js`；`runtime.js` 降至 `2,184,381` B（-6,431 B）。

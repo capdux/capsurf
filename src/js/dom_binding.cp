@@ -5653,7 +5653,6 @@ pub fn mountDom(
 
     registerNativeDomException(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCanvas2dHelpers(raw_ctx, global_obj);
-    registerCanvas2DClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerXPathClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssTypedOmClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCollectionsNodeClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
@@ -5676,6 +5675,7 @@ pub fn mountDom(
     registerEventsCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerStandaloneEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerUiEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerCanvas2DClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerEncodingClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCryptoClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCollectionClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

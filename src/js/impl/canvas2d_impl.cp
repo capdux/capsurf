@@ -29,7 +29,10 @@ import {
     JS_NewObjectClass,
     JS_NewArray,
     JS_SetClassProto,
+    JS_SetPrototype,
     JS_SetConstructor,
+    JS_IsFunction,
+    JS_NewPromiseCapability,
     JS_GetGlobalObject,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
@@ -504,7 +507,7 @@ fn clearPendingException(ctx: *JSContext) {
 fn toNumberF64(ctx: *JSContext, val: JSValue, fallback: f64): f64 {
     let res: f64 = fallback;
     if (JS_ToFloat64(ctx, &res, val) < 0) {
-        clearPendingException(ctx);
+        JS_FreeValue(ctx, JS_GetException(ctx));
         return fallback;
     }
     return res;
@@ -539,7 +542,7 @@ fn jsValToOwnedString(ctx: *JSContext, val: JSValue): ([]u8)? {
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) {
-        clearPendingException(ctx);
+        JS_FreeValue(ctx, JS_GetException(ctx));
         return null;
     }
     defer JS_FreeCString(ctx, ptr);
@@ -582,7 +585,7 @@ fn isInstanceOfGlobal(ctx: *JSContext, val: JSValue, ctor_name: [*c]const u8): b
     const res = unsafe { JS_Call(ctx, is_proto_fn, proto, 1, @ptrCast(&arg)) };
     defer JS_FreeValue(ctx, res);
     if (jsIsException(res)) {
-        clearPendingException(ctx);
+        JS_FreeValue(ctx, JS_GetException(ctx));
         return false;
     }
     return jsToBool(ctx, res);
@@ -1808,7 +1811,7 @@ fn getCanvasDim(ctx: *JSContext, canvas_val: JSValue, prop: [*c]const u8, defaul
     if (jsIsUndefined(v) || jsIsNull(v)) return default_dim;
     let dim_i: i32 = 0;
     if (JS_ToInt32(ctx, &dim_i, v) < 0) {
-        clearPendingException(ctx);
+        JS_FreeValue(ctx, JS_GetException(ctx));
         return default_dim;
     }
     if (dim_i > 0) return @intCast(dim_i);
@@ -1822,7 +1825,7 @@ fn ensureCtxBitmap(ctx: *JSContext, c: *CanvasRenderingContext2DNative): ([]u8)?
         const byte_len: usize = @as(usize, w) * @as(usize, h) * 4;
         const arr = newUint8ClampedArray(ctx, byte_len);
         if (jsIsException(arr)) {
-            clearPendingException(ctx);
+            JS_FreeValue(ctx, JS_GetException(ctx));
             return null;
         }
         JS_FreeValue(ctx, c.bitmap_val);
@@ -1835,7 +1838,7 @@ fn ensureCtxBitmap(ctx: *JSContext, c: *CanvasRenderingContext2DNative): ([]u8)?
     let bpe: usize = 0;
     const ab = JS_GetTypedArrayBuffer(ctx, c.bitmap_val, &offset, &byte_len, &bpe);
     if (jsIsException(ab)) {
-        clearPendingException(ctx);
+        JS_FreeValue(ctx, JS_GetException(ctx));
         return null;
     }
     defer JS_FreeValue(ctx, ab);
@@ -1850,7 +1853,7 @@ fn parseJsCssColor(ctx: *JSContext, val: JSValue): (CssColor)? {
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) {
-        clearPendingException(ctx);
+        JS_FreeValue(ctx, JS_GetException(ctx));
         return null;
     }
     defer JS_FreeCString(ctx, ptr);
@@ -2657,7 +2660,7 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
         let src_offset: usize = 0; let src_len: usize = 0; let src_bpe: usize = 0;
         const src_ab = JS_GetTypedArrayBuffer(ctx, src_c.bitmap_val, &src_offset, &src_len, &src_bpe);
         if (jsIsException(src_ab)) {
-            clearPendingException(ctx);
+            JS_FreeValue(ctx, JS_GetException(ctx));
             return jsUndefined();
         }
         defer JS_FreeValue(ctx, src_ab);
@@ -2885,7 +2888,7 @@ fn computeRectPixelBounds(c: *const CanvasRenderingContext2DNative, x: f64, y: f
     let in_off: usize = 0; let in_len: usize = 0; let in_bpe: usize = 0;
     const in_ab = JS_GetTypedArrayBuffer(ctx, in_data_val, &in_off, &in_len, &in_bpe);
     if (jsIsException(in_ab)) {
-        clearPendingException(ctx);
+        JS_FreeValue(ctx, JS_GetException(ctx));
         return jsUndefined();
     }
     defer JS_FreeValue(ctx, in_ab);
@@ -3514,4 +3517,383 @@ pub fn registerCanvas2DClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     JS_FreeValue(ctx, ctx_proto);
 
     webidlDefineMethod(ctx, global_obj, "__capsurf_createCanvasRenderingContext2D", qjs_create_ctx2d_factory, 1);
+    registerOffscreenCanvasClasses(ctx, rt, global_obj, ctx_ctor);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_encode_png_base64", qjs_canvas2d_encode_png_data_url, 3);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_get_canvas_bitmaps", qjs_get_canvas_bitmaps, 0);
+}
+
+@c fn qjs_offscreen_ctx2d_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_offscreen_canvas_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'OffscreenCanvas': Please use the 'new' operator");
+    }
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'OffscreenCanvas': 2 arguments required");
+    }
+    const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    const obj = JS_NewObject(ctx);
+    if (proto.tag == JS_TAG_OBJECT) {
+        * = unsafe { JS_SetPrototype(ctx, obj, proto) };
+    }
+    JS_FreeValue(ctx, proto);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, g, "EventTarget") };
+    if (JS_IsFunction(ctx, et_ctor)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const r = unsafe { JS_Call(ctx, et_ctor, obj, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, et_ctor);
+
+    let wf: f64 = 0.0;
+    let hf: f64 = 0.0;
+    * = JS_ToFloat64(ctx, &wf, unsafe { argv[0] });
+    * = JS_ToFloat64(ctx, &hf, unsafe { argv[1] });
+    const w: i32 = if (std.math.isNan(wf) || std.math.isInf(wf)) 0 else @as(i32, @intCast(@as(u32, @truncate(@as(u64, @bitCast(@as(i64, @intFromFloat(@trunc(wf)))))))));
+    const h: i32 = if (std.math.isNan(hf) || std.math.isInf(hf)) 0 else @as(i32, @intCast(@as(u32, @truncate(@as(u64, @bitCast(@as(i64, @intFromFloat(@trunc(hf)))))))));
+
+    let backing = jsNull();
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    if (doc.tag == JS_TAG_OBJECT) {
+        const ce = unsafe { JS_GetPropertyStr(ctx, doc, "createElement") };
+        if (JS_IsFunction(ctx, ce)) {
+            let args: [1]JSValue = [jsNewString(ctx, "canvas")];
+            backing = unsafe { JS_Call(ctx, ce, doc, 1, @ptrCast(&args[0])) };
+            JS_FreeValue(ctx, args[0]);
+            if (jsIsException(backing)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                backing = jsNull();
+            }
+        }
+        JS_FreeValue(ctx, ce);
+    }
+    JS_FreeValue(ctx, doc);
+
+    if (backing.tag == JS_TAG_OBJECT) {
+        * = unsafe { JS_SetPropertyStr(ctx, backing, "width", jsInt(w)) };
+        * = unsafe { JS_SetPropertyStr(ctx, backing, "height", jsInt(h)) };
+    }
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "_width", jsInt(w)) };
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "_height", jsInt(h)) };
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "__backingCanvas", backing) };
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "_ctx2d", jsNull()) };
+    return obj;
+}
+
+@c fn qjs_offscreen_get_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const bc = unsafe { JS_GetPropertyStr(ctx, this_val, "__backingCanvas") };
+    defer JS_FreeValue(ctx, bc);
+    if (bc.tag == JS_TAG_OBJECT) {
+        return unsafe { JS_GetPropertyStr(ctx, bc, "width") };
+    }
+    const w = unsafe { JS_GetPropertyStr(ctx, this_val, "_width") };
+    if (jsIsUndefined(w) || jsIsNull(w)) {
+        JS_FreeValue(ctx, w);
+        return jsInt(0);
+    }
+    return w;
+}
+
+@c fn qjs_offscreen_set_width(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsUndefined();
+    let wf: f64 = 0.0;
+    * = JS_ToFloat64(ctx, &wf, unsafe { argv[0] });
+    const w: i32 = if (std.math.isNan(wf) || std.math.isInf(wf)) 0 else @as(i32, @intCast(@as(u32, @truncate(@as(u64, @bitCast(@as(i64, @intFromFloat(@trunc(wf)))))))));
+    * = unsafe { JS_SetPropertyStr(ctx, this_val, "_width", jsInt(w)) };
+    const bc = unsafe { JS_GetPropertyStr(ctx, this_val, "__backingCanvas") };
+    if (bc.tag == JS_TAG_OBJECT) {
+        * = unsafe { JS_SetPropertyStr(ctx, bc, "width", jsInt(w)) };
+    }
+    JS_FreeValue(ctx, bc);
+    return jsUndefined();
+}
+
+@c fn qjs_offscreen_get_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const bc = unsafe { JS_GetPropertyStr(ctx, this_val, "__backingCanvas") };
+    defer JS_FreeValue(ctx, bc);
+    if (bc.tag == JS_TAG_OBJECT) {
+        return unsafe { JS_GetPropertyStr(ctx, bc, "height") };
+    }
+    const h = unsafe { JS_GetPropertyStr(ctx, this_val, "_height") };
+    if (jsIsUndefined(h) || jsIsNull(h)) {
+        JS_FreeValue(ctx, h);
+        return jsInt(0);
+    }
+    return h;
+}
+
+@c fn qjs_offscreen_set_height(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsUndefined();
+    let hf: f64 = 0.0;
+    * = JS_ToFloat64(ctx, &hf, unsafe { argv[0] });
+    const h: i32 = if (std.math.isNan(hf) || std.math.isInf(hf)) 0 else @as(i32, @intCast(@as(u32, @truncate(@as(u64, @bitCast(@as(i64, @intFromFloat(@trunc(hf)))))))));
+    * = unsafe { JS_SetPropertyStr(ctx, this_val, "_height", jsInt(h)) };
+    const bc = unsafe { JS_GetPropertyStr(ctx, this_val, "__backingCanvas") };
+    if (bc.tag == JS_TAG_OBJECT) {
+        * = unsafe { JS_SetPropertyStr(ctx, bc, "height", jsInt(h)) };
+    }
+    JS_FreeValue(ctx, bc);
+    return jsUndefined();
+}
+
+@c fn qjs_offscreen_get_context(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const type_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const t_str = jsValToOwnedString(ctx, type_v) orelse return jsNull();
+    defer freeOwnedSlice(t_str);
+    if (!std.ascii.eqlIgnoreCase(t_str, "2d")) return jsNull();
+
+    const cached = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctx2d") };
+    if (cached.tag == JS_TAG_OBJECT) return cached;
+    JS_FreeValue(ctx, cached);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let c2d = jsNull();
+    const bc = unsafe { JS_GetPropertyStr(ctx, this_val, "__backingCanvas") };
+    if (bc.tag == JS_TAG_OBJECT) {
+        const gc_fn = unsafe { JS_GetPropertyStr(ctx, bc, "getContext") };
+        if (JS_IsFunction(ctx, gc_fn)) {
+            let args: [2]JSValue = [type_v, if (argc >= 2) unsafe { argv[1] } else jsUndefined()];
+            c2d = unsafe { JS_Call(ctx, gc_fn, bc, argc, @ptrCast(&args[0])) };
+            if (jsIsException(c2d)) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                c2d = jsNull();
+            }
+        }
+        JS_FreeValue(ctx, gc_fn);
+    }
+    JS_FreeValue(ctx, bc);
+
+    if (c2d.tag != JS_TAG_OBJECT) {
+        let a: [1]JSValue = [this_val];
+        c2d = qjs_create_ctx2d_factory(ctx, g, 1, unsafe { @ptrCast(&a[0]) });
+    }
+    if (c2d.tag == JS_TAG_OBJECT) {
+        const oc_ctor = unsafe { JS_GetPropertyStr(ctx, g, "OffscreenCanvasRenderingContext2D") };
+        if (oc_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, oc_ctor)) {
+            const oc_proto = unsafe { JS_GetPropertyStr(ctx, oc_ctor, "prototype") };
+            if (oc_proto.tag == JS_TAG_OBJECT) {
+                * = unsafe { JS_SetPrototype(ctx, c2d, oc_proto) };
+            }
+            JS_FreeValue(ctx, oc_proto);
+        }
+        JS_FreeValue(ctx, oc_ctor);
+        * = unsafe { JS_SetPropertyStr(ctx, this_val, "_ctx2d", JS_DupValue(ctx, c2d)) };
+    }
+    return c2d;
+}
+
+@c fn qjs_offscreen_convert_to_blob(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let rf: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
+    if (jsIsException(p)) return p;
+    defer {
+        JS_FreeValue(ctx, rf[0]);
+        JS_FreeValue(ctx, rf[1]);
+    }
+
+    let w: i32 = 0;
+    let h: i32 = 0;
+    const wv = unsafe { JS_GetPropertyStr(ctx, this_val, "_width") };
+    const hv = unsafe { JS_GetPropertyStr(ctx, this_val, "_height") };
+    * = JS_ToInt32(ctx, &w, wv);
+    * = JS_ToInt32(ctx, &h, hv);
+    JS_FreeValue(ctx, wv);
+    JS_FreeValue(ctx, hv);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+
+    if (w == 0 || h == 0) {
+        const de_ctor = unsafe { JS_GetPropertyStr(ctx, g, "DOMException") };
+        let err_obj = jsUndefined();
+        if (JS_IsFunction(ctx, de_ctor)) {
+            let args: [2]JSValue = [
+                jsNewString(ctx, "Index or size is negative or greater than the allowed amount"),
+                jsNewString(ctx, "IndexSizeError"),
+            ];
+            err_obj = unsafe { JS_CallConstructor(ctx, de_ctor, 2, @ptrCast(&args[0])) };
+            JS_FreeValue(ctx, args[0]);
+            JS_FreeValue(ctx, args[1]);
+        } else {
+            err_obj = jsNewString(ctx, "IndexSizeError");
+        }
+        JS_FreeValue(ctx, de_ctor);
+        let rargs: [1]JSValue = [err_obj];
+        const rr = unsafe { JS_Call(ctx, rf[1], jsUndefined(), 1, @ptrCast(&rargs[0])) };
+        JS_FreeValue(ctx, rr);
+        JS_FreeValue(ctx, err_obj);
+        return p;
+    }
+
+    let mime = jsNewString(ctx, "image/png");
+    if (argc >= 1 && unsafe { argv[0].tag == JS_TAG_OBJECT }) {
+        const tv = unsafe { JS_GetPropertyStr(ctx, argv[0], "type") };
+        if (jsToBool(ctx, tv)) {
+            JS_FreeValue(ctx, mime);
+            mime = tv;
+        } else {
+            JS_FreeValue(ctx, tv);
+        }
+    }
+    defer JS_FreeValue(ctx, mime);
+
+    const blob_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Blob") };
+    defer JS_FreeValue(ctx, blob_ctor);
+    let res_obj = jsUndefined();
+    if (JS_IsFunction(ctx, blob_ctor)) {
+        const opts = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, opts, "type", JS_DupValue(ctx, mime)) };
+        const arr = JS_NewArray(ctx);
+        let bargs: [2]JSValue = [arr, opts];
+        res_obj = unsafe { JS_CallConstructor(ctx, blob_ctor, 2, @ptrCast(&bargs[0])) };
+        JS_FreeValue(ctx, arr);
+        JS_FreeValue(ctx, opts);
+    } else {
+        res_obj = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, res_obj, "type", JS_DupValue(ctx, mime)) };
+        * = unsafe { JS_SetPropertyStr(ctx, res_obj, "size", jsInt(67)) };
+    }
+    let rargs: [1]JSValue = [res_obj];
+    const rr = unsafe { JS_Call(ctx, rf[0], jsUndefined(), 1, @ptrCast(&rargs[0])) };
+    JS_FreeValue(ctx, rr);
+    JS_FreeValue(ctx, res_obj);
+    return p;
+}
+
+@c fn qjs_offscreen_transfer_to_image_bitmap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    return JS_NewObject(ctx);
+}
+
+@c fn qjs_get_canvas_bitmaps(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag != JS_TAG_OBJECT) return jsNewString(ctx, "");
+    const qsa = unsafe { JS_GetPropertyStr(ctx, doc, "querySelectorAll") };
+    defer JS_FreeValue(ctx, qsa);
+    if (!JS_IsFunction(ctx, qsa)) return jsNewString(ctx, "");
+
+    let qargs: [1]JSValue = [jsNewString(ctx, "canvas")];
+    const list = unsafe { JS_Call(ctx, qsa, doc, 1, @ptrCast(&qargs[0])) };
+    JS_FreeValue(ctx, qargs[0]);
+    if (jsIsException(list)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsNewString(ctx, "");
+    }
+    defer JS_FreeValue(ctx, list);
+
+    const len_v = unsafe { JS_GetPropertyStr(ctx, list, "length") };
+    let len: i32 = 0;
+    * = JS_ToInt32(ctx, &len, len_v);
+    JS_FreeValue(ctx, len_v);
+
+    const alloc = std.heap.c_allocator;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    defer out.deinit(alloc);
+
+    let i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const c = JS_GetPropertyUint32(ctx, list, @as(u32, @intCast(i)));
+        defer JS_FreeValue(ctx, c);
+        if (c.tag != JS_TAG_OBJECT) continue;
+        const nid_v = unsafe { JS_GetPropertyStr(ctx, c, "_nid") };
+        let nid: i32 = 0;
+        * = JS_ToInt32(ctx, &nid, nid_v);
+        JS_FreeValue(ctx, nid_v);
+        if (nid <= 0) continue;
+
+        const c2d = unsafe { JS_GetPropertyStr(ctx, c, "_ctx2d") };
+        defer JS_FreeValue(ctx, c2d);
+        if (c2d.tag != JS_TAG_OBJECT) continue;
+
+        const bm_v = unsafe { JS_GetPropertyStr(ctx, c2d, "_bitmap") };
+        const bw_v = unsafe { JS_GetPropertyStr(ctx, c2d, "_bitmapWidth") };
+        const bh_v = unsafe { JS_GetPropertyStr(ctx, c2d, "_bitmapHeight") };
+        defer JS_FreeValue(ctx, bm_v);
+        defer JS_FreeValue(ctx, bw_v);
+        defer JS_FreeValue(ctx, bh_v);
+        let bw: i32 = 0;
+        let bh: i32 = 0;
+        * = JS_ToInt32(ctx, &bw, bw_v);
+        * = JS_ToInt32(ctx, &bh, bh_v);
+        if (bw <= 0 || bh <= 0 || bm_v.tag != JS_TAG_OBJECT) continue;
+
+        const need: usize = @as(usize, @intCast(bw)) * @as(usize, @intCast(bh)) * 4;
+        if (raw := webidlExtractBytes(ctx, bm_v, alloc)) {
+            defer alloc.free(raw);
+            if (raw.len >= need) {
+                const slice = raw[0..need];
+                const enc_len = std.base64.standard.Encoder.calcSize(slice.len);
+                if (b64 := alloc.alloc(u8, enc_len) catch null) {
+                    defer alloc.free(b64);
+                    * = std.base64.standard.Encoder.encode(b64, slice);
+                    if (out.items.len > 0) out.append(alloc, ';') catch {};
+                    const hdr = std.fmt.allocPrint(alloc, "{d}:{d}:{d}:", .{ nid, bw, bh }) catch continue;
+                    defer alloc.free(hdr);
+                    out.appendSlice(alloc, hdr) catch {};
+                    out.appendSlice(alloc, b64) catch {};
+                }
+            }
+        }
+    }
+    return jsNewString(ctx, out.items);
+}
+
+fn registerOffscreenCanvasClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue, ctx2d_ctor: JSValue) {
+    * = rt;
+    const oc_ctx_proto = JS_NewObject(ctx);
+    const c2d_proto = unsafe { JS_GetPropertyStr(ctx, ctx2d_ctor, "prototype") };
+    if (c2d_proto.tag == JS_TAG_OBJECT) {
+        * = unsafe { JS_SetPrototype(ctx, oc_ctx_proto, c2d_proto) };
+    }
+    JS_FreeValue(ctx, c2d_proto);
+    webidlDefineToStringTag(ctx, oc_ctx_proto, "OffscreenCanvasRenderingContext2D");
+    const oc_ctx_ctor = unsafe { JS_NewCFunction2(ctx, qjs_offscreen_ctx2d_ctor, "OffscreenCanvasRenderingContext2D", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, oc_ctx_ctor, oc_ctx_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "OffscreenCanvasRenderingContext2D", oc_ctx_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, oc_ctx_proto);
+
+    const oc_proto = JS_NewObject(ctx);
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "EventTarget") };
+    if (et_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, et_ctor)) {
+        const et_proto = unsafe { JS_GetPropertyStr(ctx, et_ctor, "prototype") };
+        if (et_proto.tag == JS_TAG_OBJECT) {
+            * = unsafe { JS_SetPrototype(ctx, oc_proto, et_proto) };
+        }
+        JS_FreeValue(ctx, et_proto);
+    }
+    JS_FreeValue(ctx, et_ctor);
+
+    webidlDefineMethod(ctx, oc_proto, "getContext", qjs_offscreen_get_context, 2);
+    webidlDefineMethod(ctx, oc_proto, "convertToBlob", qjs_offscreen_convert_to_blob, 1);
+    webidlDefineMethod(ctx, oc_proto, "transferToImageBitmap", qjs_offscreen_transfer_to_image_bitmap, 0);
+    webidlDefineGetterSetter(ctx, oc_proto, "width", qjs_offscreen_get_width, qjs_offscreen_set_width);
+    webidlDefineGetterSetter(ctx, oc_proto, "height", qjs_offscreen_get_height, qjs_offscreen_set_height);
+    webidlDefineToStringTag(ctx, oc_proto, "OffscreenCanvas");
+
+    const oc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_offscreen_canvas_ctor, "OffscreenCanvas", 2, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, oc_ctor, oc_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "OffscreenCanvas", oc_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, oc_proto);
 }
