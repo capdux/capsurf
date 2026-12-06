@@ -6384,3 +6384,6 @@
   - `src/js/qjs_engine.cp`: 导出 `JS_NewCFunctionData2`。
   - `src/js/impl/encoding_impl.cp`: 新增 `CountQueuingStrategy`、`ByteLengthQueuingStrategy`、`TextEncoderStream`、`TextDecoderStream` 并在 `registerEncodingClasses` 注册。
   - `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 144 行 JS 实现；`runtime.js` 降至 `4,122,853` B（-5,766 B）。
+- **Phase 1324B (`CSSColor4` + `serializeComputedTransform` Native CP Sink)**:
+  - `src/js/impl/cssom_impl.cp`: 新增 `__capsurf_parse_color_css4` 与 `__capsurf_serialize_transform`。
+  - `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `sysColorMap` 与 `serializeComputedTransform` 矩阵/角度求值 JS 实现（315 行）；`runtime.js` 降至 `4,109,909` B（-12,944 B）。

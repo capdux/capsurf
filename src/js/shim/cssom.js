@@ -16136,12 +16136,8 @@
     }
     const namedRgb = lookupNamedColorRgb(s);
     if (namedRgb) return namedRgb;
-    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_parse_color === "function" &&
-        (((s.startsWith("#") && (s.length === 4 || s.length === 7))) ||
-         (/^(?:rgb|hsl)\(/.test(s) && s.indexOf("/") === -1 && s.indexOf(",") === -1)) &&
-        s.indexOf("none") === -1 && s.indexOf("calc(") === -1 && s.indexOf("var(") === -1 &&
-        s.indexOf("env(") === -1 && s.indexOf("nan") === -1 && s.indexOf("infinity") === -1) {
-      const nativeCol = globalThis.__capsurf_parse_color(s);
+    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_parse_color_css4 === "function") {
+      const nativeCol = globalThis.__capsurf_parse_color_css4(s);
       if (nativeCol) return nativeCol;
     }
     if (s.startsWith("#")) {
@@ -16601,52 +16597,6 @@
         }
       }
     }
-    const sysColorMap = {
-      canvas: "rgb(255, 255, 255)",
-      canvastext: "rgb(0, 0, 0)",
-      linktext: "rgb(0, 0, 238)",
-      visitedtext: "rgb(85, 26, 139)",
-      activetext: "rgb(255, 0, 0)",
-      buttonface: "rgb(240, 240, 240)",
-      buttontext: "rgb(0, 0, 0)",
-      buttonborder: "rgb(118, 118, 118)",
-      field: "rgb(255, 255, 255)",
-      fieldtext: "rgb(0, 0, 0)",
-      highlight: "rgb(0, 120, 215)",
-      highlighttext: "rgb(255, 255, 255)",
-      selecteditem: "rgb(0, 120, 215)",
-      selecteditemtext: "rgb(255, 255, 255)",
-      mark: "rgb(255, 255, 0)",
-      marktext: "rgb(0, 0, 0)",
-      graytext: "rgb(109, 109, 109)",
-      accentcolor: "rgb(0, 120, 215)",
-      accentcolortext: "rgb(255, 255, 255)",
-      activeborder: "rgb(180, 180, 180)",
-      activecaption: "rgb(153, 180, 209)",
-      appworkspace: "rgb(171, 171, 171)",
-      background: "rgb(0, 0, 0)",
-      buttonhighlight: "rgb(255, 255, 255)",
-      buttonshadow: "rgb(160, 160, 160)",
-      captiontext: "rgb(0, 0, 0)",
-      inactiveborder: "rgb(244, 247, 252)",
-      inactivecaption: "rgb(191, 205, 219)",
-      inactivecaptiontext: "rgb(0, 0, 0)",
-      infobackground: "rgb(255, 255, 225)",
-      infotext: "rgb(0, 0, 0)",
-      menu: "rgb(240, 240, 240)",
-      menutext: "rgb(0, 0, 0)",
-      scrollbar: "rgb(200, 200, 200)",
-      threeddarkshadow: "rgb(105, 105, 105)",
-      threedface: "rgb(240, 240, 240)",
-      threedhighlight: "rgb(255, 255, 255)",
-      threedlightshadow: "rgb(227, 227, 227)",
-      threedshadow: "rgb(160, 160, 160)",
-      window: "rgb(255, 255, 255)",
-      windowframe: "rgb(100, 100, 100)",
-      windowtext: "rgb(0, 0, 0)",
-    };
-    const sysVal = sysColorMap[s.toLowerCase()];
-    if (sysVal) return sysVal;
     return val;
   }
 
@@ -17124,102 +17074,12 @@
 
   let _capturedGetComputedStyle = null;
 
-  function formatCssMatrixNumber(n) {
-    if (!isFinite(n) || Math.abs(n) < 1e-12) return "0";
-    const expStr = n.toExponential(5);
-    const parts = expStr.split("e");
-    const exp = parseInt(parts[1], 10);
-    if (exp < -4 || exp >= 6) {
-      const mant = parts[0].replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
-      const sign = exp >= 0 ? "+" : "-";
-      const absExp = Math.abs(exp);
-      const expPad = absExp < 10 ? "0" + absExp : String(absExp);
-      return mant + "e" + sign + expPad;
-    }
-    let s = Number(n.toPrecision(6)).toString();
-    if (s === "-0") s = "0";
-    return s;
-  }
-
-  function evalTransformAngleExprRad(expr) {
-    let s = String(expr || "").trim().toLowerCase();
-    if (!s) return 0;
-    let d = 0;
-    for (let i = 0; i < s.length; i++) {
-      if (s[i] === "(") d++;
-      else if (s[i] === ")") d = Math.max(0, d - 1);
-    }
-    if (d > 0) s += ")".repeat(d);
-    if (/^(?:calc|min|max|clamp)\(/.test(s)) {
-      const m = /^(calc|min|max|clamp)\((.*)\)$/.exec(s);
-      if (m) {
-        const fn = m[1], inner = m[2];
-        if (fn === "calc") return evalTransformAngleExprRad(inner);
-        const parts = [];
-        let cur = "", pd = 0;
-        for (let i = 0; i < inner.length; i++) {
-          const c = inner[i];
-          if (c === "(") pd++;
-          else if (c === ")") pd--;
-          if (pd === 0 && c === ",") { parts.push(cur.trim()); cur = ""; }
-          else cur += c;
-        }
-        parts.push(cur.trim());
-        const vals = parts.map(evalTransformAngleExprRad);
-        if (fn === "min") return Math.min(...vals);
-        if (fn === "max") return Math.max(...vals);
-        if (fn === "clamp" && vals.length === 3) return Math.max(vals[0], Math.min(vals[1], vals[2]));
-      }
-    }
-    const replaced = s
-      .replace(/\bpi\b/g, String(Math.PI))
-      .replace(/\be\b/g, String(Math.E))
-      .replace(/([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(deg|grad|turn|rad)\b/gi, function (_, n, u) {
-        const v = parseFloat(n);
-        if (u === "deg") return String(v * Math.PI / 180);
-        if (u === "grad") return String(v * Math.PI / 200);
-        if (u === "turn") return String(v * Math.PI * 2);
-        return String(v);
-      });
-    if (/^[0-9eE.+\-*/()\s]+$/.test(replaced)) {
-      try {
-        const v = Function("return (" + replaced + ")")();
-        if (typeof v === "number" && Number.isFinite(v)) return v;
-      } catch (_) {}
-    }
-    const num = parseFloat(s) || 0;
-    if (s.endsWith("deg")) return num * Math.PI / 180;
-    if (s.endsWith("turn")) return num * Math.PI * 2;
-    if (s.endsWith("grad")) return num * Math.PI / 200;
-    return num;
-  }
-
-  function parseTransformAngleRad(raw) {
-    return evalTransformAngleExprRad(raw);
-  }
-
-  function exactCosSin(raw) {
-    const s = String(raw || "0").trim().toLowerCase();
-    if (s.endsWith("deg")) {
-      const deg = parseFloat(s) || 0;
-      const mod = ((deg % 360) + 360) % 360;
-      if (Math.abs(mod) < 1e-9 || Math.abs(mod - 360) < 1e-9) return [1, 0];
-      if (Math.abs(mod - 180) < 1e-9) return [-1, 0];
-    }
-    const rad = parseTransformAngleRad(raw);
-    return [Math.cos(rad), Math.sin(rad)];
-  }
-
   function serializeComputedTransform(val, element, computedDecl) {
     if (!val || typeof val !== "string") return val;
     const trimmed = val.trim();
     if (!trimmed || trimmed === "none") return trimmed;
-
-    // If element (or an ancestor) has display: none, transform resolves to "none" when it cannot be resolved
     const disp = computedDecl && computedDecl.getPropertyValue ? String(computedDecl.getPropertyValue("display") || "").trim().toLowerCase() : "";
     if (disp === "none") return "none";
-
-    // Resolve element reference box width/height for percentage translations
     let refW = 0, refH = 0;
     if (computedDecl && computedDecl.getPropertyValue) {
       const wStr = computedDecl.getPropertyValue("width");
@@ -17227,186 +17087,11 @@
       if (wStr && wStr.endsWith("px")) refW = parseFloat(wStr) || 0;
       if (hStr && hStr.endsWith("px")) refH = parseFloat(hStr) || 0;
     }
-    const parseLen = function (raw, refPx) {
-      const s = String(raw || "0").trim().toLowerCase();
-      if (s.endsWith("%")) return (parseFloat(s) / 100) * refPx;
-      return parseFloat(s) || 0;
-    };
-
-    // 4x4 column-major matrix (identity)
-    let M = [
-      1, 0, 0, 0,
-      0, 1, 0, 0,
-      0, 0, 1, 0,
-      0, 0, 0, 1,
-    ];
-    const mul4 = function (B) {
-      const R = new Array(16);
-      for (let col = 0; col < 4; col++) {
-        for (let row = 0; row < 4; row++) {
-          R[col * 4 + row] =
-            M[0 * 4 + row] * B[col * 4 + 0] +
-            M[1 * 4 + row] * B[col * 4 + 1] +
-            M[2 * 4 + row] * B[col * 4 + 2] +
-            M[3 * 4 + row] * B[col * 4 + 3];
-        }
-      }
-      M = R;
-    };
-
-    let matched = false;
-    let ti = 0;
-    while (ti < trimmed.length) {
-      const rest = trimmed.slice(ti);
-      const fm = /^([a-zA-Z0-9_-]+)\s*\(/.exec(rest);
-      if (!fm) { ti++; continue; }
-      const fn = fm[1].toLowerCase();
-      let start = ti + fm[0].length;
-      let p = start, depth = 1;
-      while (p < trimmed.length && depth > 0) {
-        if (trimmed[p] === "(") depth++;
-        else if (trimmed[p] === ")") depth--;
-        p++;
-      }
-      const rawArgs = trimmed.slice(start, depth === 0 ? p - 1 : p);
-      ti = p;
-      const args = [];
-      let curA = "", ad = 0;
-      for (let ai = 0; ai < rawArgs.length; ai++) {
-        const ch = rawArgs[ai];
-        if (ch === "(") ad++;
-        else if (ch === ")" && ad > 0) ad--;
-        if (ad === 0 && ch === ",") {
-          if (curA.trim()) args.push(curA.trim());
-          curA = "";
-        } else {
-          curA += ch;
-        }
-      }
-      if (curA.trim()) args.push(curA.trim());
-      if (fn === "scale") {
-        const sx = parseFloat(args[0]);
-        const sy = args.length > 1 ? parseFloat(args[1]) : sx;
-        if (!isNaN(sx) && !isNaN(sy)) {
-          mul4([sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-          matched = true;
-        }
-      } else if (fn === "scalex") {
-        const sx = parseFloat(args[0]);
-        if (!isNaN(sx)) { mul4([sx, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]); matched = true; }
-      } else if (fn === "scaley") {
-        const sy = parseFloat(args[0]);
-        if (!isNaN(sy)) { mul4([1, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]); matched = true; }
-      } else if (fn === "scalez") {
-        const sz = parseFloat(args[0]);
-        if (!isNaN(sz)) { mul4([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1]); matched = true; }
-      } else if (fn === "scale3d" && args.length >= 3) {
-        const sx = parseFloat(args[0]), sy = parseFloat(args[1]), sz = parseFloat(args[2]);
-        if (!isNaN(sx) && !isNaN(sy) && !isNaN(sz)) {
-          mul4([sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1]);
-          matched = true;
-        }
-      } else if (fn === "translate") {
-        const tx = parseLen(args[0], refW);
-        const ty = args.length > 1 ? parseLen(args[1], refH) : 0;
-        mul4([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, ty, 0, 1]);
-        matched = true;
-      } else if (fn === "translatex") {
-        const tx = parseLen(args[0], refW);
-        mul4([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, 0, 0, 1]);
-        matched = true;
-      } else if (fn === "translatey") {
-        const ty = parseLen(args[0], refH);
-        mul4([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, ty, 0, 1]);
-        matched = true;
-      } else if (fn === "translatez") {
-        const tz = parseLen(args[0], 0);
-        mul4([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, tz, 1]);
-        matched = true;
-      } else if (fn === "translate3d" && args.length >= 3) {
-        const tx = parseLen(args[0], refW);
-        const ty = parseLen(args[1], refH);
-        const tz = parseLen(args[2], 0);
-        mul4([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, ty, tz, 1]);
-        matched = true;
-      } else if (fn === "rotate" || fn === "rotatez") {
-        const [cos, sin] = exactCosSin(args[0]);
-        mul4([cos, sin, 0, 0, -sin, cos, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-        matched = true;
-      } else if (fn === "rotatex") {
-        const [cos, sin] = exactCosSin(args[0]);
-        mul4([1, 0, 0, 0, 0, cos, sin, 0, 0, -sin, cos, 0, 0, 0, 0, 1]);
-        matched = true;
-      } else if (fn === "rotatey") {
-        const [cos, sin] = exactCosSin(args[0]);
-        mul4([cos, 0, -sin, 0, 0, 1, 0, 0, sin, 0, cos, 0, 0, 0, 0, 1]);
-        matched = true;
-      } else if (fn === "rotate3d" && args.length >= 4) {
-        let x = parseFloat(args[0]) || 0;
-        let y = parseFloat(args[1]) || 0;
-        let z = parseFloat(args[2]) || 0;
-        const len = Math.hypot(x, y, z);
-        if (len > 0) {
-          x /= len; y /= len; z /= len;
-          const [c, s] = exactCosSin(args[3]);
-          const t = 1 - c;
-          mul4([
-            t * x * x + c,       t * x * y + z * s,   t * x * z - y * s,   0,
-            t * x * y - z * s,   t * y * y + c,       t * y * z + x * s,   0,
-            t * x * z + y * s,   t * y * z - x * s,   t * z * z + c,       0,
-            0,                   0,                   0,                   1,
-          ]);
-        }
-        matched = true;
-      } else if (fn === "skew") {
-        const ax = parseTransformAngleRad(args[0]);
-        const ay = args.length > 1 ? parseTransformAngleRad(args[1]) : 0;
-        mul4([1, Math.tan(ay), 0, 0, Math.tan(ax), 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-        matched = true;
-      } else if (fn === "skewx") {
-        const ax = parseTransformAngleRad(args[0]);
-        mul4([1, 0, 0, 0, Math.tan(ax), 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-        matched = true;
-      } else if (fn === "skewy") {
-        const ay = parseTransformAngleRad(args[0]);
-        mul4([1, Math.tan(ay), 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-        matched = true;
-      } else if (fn === "perspective") {
-        const d = parseFloat(args[0]);
-        if (!isNaN(d) && d > 0) {
-          mul4([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1 / d, 0, 0, 0, 1]);
-          matched = true;
-        }
-      } else if (fn === "matrix" && args.length >= 6) {
-        const nums = args.map(parseFloat);
-        if (nums.every((n) => !isNaN(n))) {
-          mul4([nums[0], nums[1], 0, 0, nums[2], nums[3], 0, 0, 0, 0, 1, 0, nums[4], nums[5], 0, 1]);
-          matched = true;
-        }
-      } else if (fn === "matrix3d" && args.length >= 16) {
-        const nums = args.map(parseFloat);
-        if (nums.every((n) => !isNaN(n))) {
-          mul4(nums.slice(0, 16));
-          matched = true;
-        }
-      } else {
-        return trimmed;
-      }
+    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_serialize_transform === "function") {
+      const nativeRes = globalThis.__capsurf_serialize_transform(trimmed, refW, refH);
+      if (nativeRes !== null) return nativeRes;
     }
-    if (!matched) return trimmed;
-
-    const eps = 1e-12;
-    const is2D =
-      Math.abs(M[2]) < eps && Math.abs(M[3]) < eps &&
-      Math.abs(M[6]) < eps && Math.abs(M[7]) < eps &&
-      Math.abs(M[8]) < eps && Math.abs(M[9]) < eps &&
-      Math.abs(M[10] - 1) < eps && Math.abs(M[11]) < eps &&
-      Math.abs(M[14]) < eps && Math.abs(M[15] - 1) < eps;
-
-    if (is2D) {
-      return "matrix(" + [M[0], M[1], M[4], M[5], M[12], M[13]].map(formatCssMatrixNumber).join(", ") + ")";
-    }
-    return "matrix3d(" + M.map(formatCssMatrixNumber).join(", ") + ")";
+    return trimmed;
   }
 
   function evalLinkMediaMatchesScreen(mediaAttr) {

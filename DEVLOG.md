@@ -4171,3 +4171,5 @@
   - `el_proto.{querySelector, querySelectorAll, matches, closest}` 直连 `Matcher.querySelectorScoped` / `matchesSelectorList`；`crypto_impl.cp` 以 `JS_NewPromiseCapability` 与 `CryptoKeyData` 接管全套 WebCrypto 接口，`window.js` 单次削减 530 行（~27.6 KB），`/WebCryptoAPI/` 一次通过 16,957 个子测试。
 - **Phase 1324A — `TextEncoderStream`/`TextDecoderStream` 与 `QueuingStrategy` 下沉 CP 底座**:
   - 通过 `JS_NewCFunctionData2` 将原生 opaque 实例绑定至 `TransformStream` 的 `transform`/`flush` 回调，在 CP 层直接完成 UTF-16 跨 chunk 代理对合并与 `TextDecoder` 流式解码。
+- **Phase 1324B — `serializeComputedTransform` 与 CSS Color 4 下沉 CP**:
+  - 在 `cssom_impl.cp` 中以栈上 `[16]f64` 矩阵完成 2D/3D Transform 累乘与科学计数法/有效数字格式化，并放开 `CssColor.parseColorToCssomString` 全量 CSS Color 4 通道。
