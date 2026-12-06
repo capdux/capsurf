@@ -57,6 +57,7 @@ import { registerHtmlClassesBatch3 } from "./impl/html_classes_batch3_impl.cp";
 import { registerHtmlShimParser } from "./impl/html_shim_parser_impl.cp";
 import { registerFontsClasses } from "./impl/fonts_impl.cp";
 import { registerEditingModelContext } from "./impl/editing_modelcontext_impl.cp";
+import { registerCssomNormHelpers } from "./impl/cssom_norm_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5662,6 +5663,7 @@ pub fn mountDom(
     registerSelectorHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomPropsHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssValuesValidHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerCssomNormHelpers(raw_ctx, global_obj);
     registerCssStyleDeclClass(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomRuleClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerDomParserAndSerializer(raw_ctx, ctx.runtime.raw_rt, global_obj);

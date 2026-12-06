@@ -6522,3 +6522,6 @@
 - **Phase 1345B (`ModelContext` & `execCommand` Editing Commands Native CP Sink)**:
   - `src/js/impl/editing_modelcontext_impl.cp` (新增/接入): 原生实现 `ModelContext`、`__capsurf_getOrCreateDocModelContext` 与 `__capsurf_installEditingCommands`（`execCommand`/`queryCommandSupported`/`queryCommandState`/`queryCommandValue`/`queryCommandEnabled`/`queryCommandIndeterm`）。
   - `src/js/dom_binding.cp`, `src/js/shim/index.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `index.js` 474 行；`runtime.js` 降至 `2,090,471` B（-18,994 B）。
+- **Phase 1346A (`cssom_norm_impl.cp` CSS Value Normalization & Shorthand Engine Native CP Sink)**:
+  - `src/js/impl/cssom_norm_impl.cp` (新增/接入): 原生实现 `canonicalizeDisplayValue`、`normalizeCssSpecifiedValue`、`expandCssShorthand`、`serializeExpandedShorthand` 全套 CSS 规范化与简写展开/序列化引擎。
+  - `src/js/dom_binding.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `cssom.js` 4,020 行；`runtime.js` 降至 `1,891,249` B（-199,222 B）。
