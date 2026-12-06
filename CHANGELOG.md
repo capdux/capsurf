@@ -6419,3 +6419,7 @@
   - `src/js/impl/observer_impl.cp` (新增): 原生实现 `IntersectionObserverEntry`、`IntersectionObserver`、`ResizeObserver` 及微任务调度。
   - `src/js/impl/highlight_scheduler_impl.cp` (新增): 原生实现 `Highlight`、`HighlightRegistry`、`TaskSignal`、`TaskController`、`Scheduler`。
   - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `window.js` 863 行；`runtime.js` 降至 `3,859,147` B（-38,459 B）。
+- **Phase 1329B (`Attr`, `NamedNodeMap`, `Screen`, `MediaQueryList`, `matchMedia` Native CP Sink)**:
+  - `src/js/impl/attr_map_impl.cp` (新增): 原生实现 `Attr` 与 `NamedNodeMap`（`JSClassExoticMethods`）。
+  - `src/js/impl/navigator_impl.cp` (新增): 原生实现 `Navigator`、`Screen`、`ScreenOrientation`、`MediaQueryList`、`MediaQueryListEvent`、`matchMedia`。
+  - `src/js/dom_binding.cp`, `src/js/shim/collections.js`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `collections.js` 403 行与 `window.js` 321 行；`runtime.js` 降至 `3,829,909` B（-29,238 B）。

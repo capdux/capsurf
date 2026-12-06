@@ -4191,3 +4191,5 @@
   - 用 `cap:perf` 单调纳秒时钟替代 JS `Date.now()` 估算，并以 `JS_EnqueueJob` 驱动 `PerformanceObserver` 异步微任务回调。
 - **Phase 1329A — 现代观察者与优先级任务调度下沉 CP 底座**:
   - `observer_impl.cp` 与 `highlight_scheduler_impl.cp` 单波削减 `window.js` 863 行（~38.5 KB），累计瘦身突破 424 KB。
+- **Phase 1329B — `Attr`/`NamedNodeMap` 与 `Screen`/`matchMedia` 下沉 CP 底座**:
+  - `collections.js` 仅余 `HTMLCollection`/`RadioNodeList`；`matchMedia` 与 `Screen` 全部原生化。
