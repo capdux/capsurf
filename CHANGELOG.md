@@ -6300,3 +6300,9 @@
 - `src/js/native_webapis.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: `getRandomValues`/`randomUUID`/`digest`/`hmac`/`pbkdf2` 对接 `cap:crypto` 零拷贝原语；`digest.https.any.html` **116/116** 全绿。
 - `src/js/dom_binding.cp`: 新增 `CAPSURF_RUNTIME_JS` 测试期热加载通道。
 - `test/stats.md`: 更新 `WebCryptoAPI/digest.https.any` (**1/1, 116/116**)。
+
+## [Phase 1309] png.cp 委托 cap:image + 跨 Worker BroadcastChannel 路由表 + WebCryptoAPI/generateKey 24/38
+- `src/render/png.cp`: 从 325 行手写打包精简为 68 行，全面委托 `cap:image` (`Png.encodeRgbaWithFilter` + `Png.decode`)（`test_png_encoder.cp` **4/4 PASS**）。
+- `src/cdp/session_hooks.cp`, `src/js/shim/window.js`: 实现 CP `@tls` 跨 Worker `BroadcastChannel` 原生路由表与 Worker `Event.isTrusted`（`webmessaging/broadcastchannel/` **4/12**）。
+- `src/js/shim/window.js`, `src/js/runtime{,_source.cp}`: 补齐 `WebCryptoAPI/generateKey` AES/ECDSA/ECDH/HMAC/RSA 参数校验（`generateKey/` **14/38 -> 24/38, 5,790/9,087**）。
+- `test/stats.md`: 更新 `/WebCryptoAPI/generateKey/` (**24/38**) 与 `/webmessaging/broadcastchannel/` (**4/12**)。

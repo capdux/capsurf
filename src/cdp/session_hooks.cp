@@ -1624,6 +1624,9 @@ pub fn registerSessionHooksNative(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_match", js_capsurf_cache_match, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_has", js_capsurf_cache_has, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_cache_delete", js_capsurf_cache_delete, 3);
+    defineMethod(raw_ctx, global_obj, "__capsurf_bc_open", js_capsurf_bc_open, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_bc_post", js_capsurf_bc_post, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_bc_close", js_capsurf_bc_close, 1);
 }
 
 pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
@@ -1636,6 +1639,9 @@ pub fn registerWorkerHooksOnly(raw_ctx: *JSContext) {
     defineMethod(raw_ctx, global_obj, "__capsurf_hr_now", js_capsurf_hr_now, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_wpt_stash_put", js_capsurf_wpt_stash_put, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_wpt_stash_take", js_capsurf_wpt_stash_take, 1);
+    defineMethod(raw_ctx, global_obj, "__capsurf_bc_open", js_capsurf_bc_open, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_bc_post", js_capsurf_bc_post, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_bc_close", js_capsurf_bc_close, 1);
 }
 
 const MAX_WORKER_SLOTS: usize = 8;
@@ -1675,6 +1681,219 @@ struct WorkerUpstreamItem {
 @tls let g_worker_upstream_head: usize = 0;
 @tls let g_worker_upstream_tail: usize = 0;
 @tls let g_worker_upstream_count: usize = 0;
+
+const MAX_BC_CHANNELS: usize = 128;
+const MAX_BC_PENDING: usize = 128;
+
+struct BroadcastChannelEntry {
+    active: bool = false,
+    channel_id: i32 = 0,
+    origin: [256]u8 = [0; 256],
+    origin_len: usize = 0,
+    name: [256]u8 = [0; 256],
+    name_len: usize = 0,
+    owner_ctx: (*JSContext)? = null,
+}
+
+struct BroadcastPendingMsg {
+    used: bool = false,
+    target_channel_id: i32 = 0,
+    target_ctx: (*JSContext)? = null,
+    origin: [256]u8 = [0; 256],
+    origin_len: usize = 0,
+    payload: []u8 = "",
+}
+
+@tls let g_bc_channels: [MAX_BC_CHANNELS]BroadcastChannelEntry = [BroadcastChannelEntry{}; MAX_BC_CHANNELS];
+@tls let g_bc_next_id: i32 = 1;
+@tls let g_bc_pending: [MAX_BC_PENDING]BroadcastPendingMsg = [BroadcastPendingMsg{}; MAX_BC_PENDING];
+
+fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
+    if (target_ctx := target_ctx_opt) {
+        let i: usize = 0;
+        while (i < MAX_BC_CHANNELS) : (i += 1) {
+            if (g_bc_channels[i].active) {
+                if (oc := g_bc_channels[i].owner_ctx) {
+                    if (oc == target_ctx) {
+                        g_bc_channels[i].active = false;
+                        g_bc_channels[i].owner_ctx = null;
+                    }
+                }
+            }
+        }
+        let j: usize = 0;
+        while (j < MAX_BC_PENDING) : (j += 1) {
+            if (g_bc_pending[j].used) {
+                if (tc := g_bc_pending[j].target_ctx) {
+                    if (tc == target_ctx) {
+                        if (g_bc_pending[j].payload.len > 0) {
+                            std.heap.page_allocator.free(g_bc_pending[j].payload);
+                        }
+                        g_bc_pending[j] = BroadcastPendingMsg{};
+                    }
+                }
+            }
+        }
+    }
+}
+
+@c fn js_capsurf_bc_open(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsInt(0);
+    let olen: usize = 0;
+    const optr = JS_ToCStringLen2(ctx, &olen, unsafe { argv[0] }, 0);
+    if (optr == null) return jsInt(0);
+    defer JS_FreeCString(ctx, optr);
+    const oslice = unsafe { optr.?[0..olen] };
+
+    let nlen: usize = 0;
+    const nptr = JS_ToCStringLen2(ctx, &nlen, unsafe { argv[1] }, 0);
+    if (nptr == null) return jsInt(0);
+    defer JS_FreeCString(ctx, nptr);
+    const nslice = unsafe { nptr.?[0..nlen] };
+
+    let i: usize = 0;
+    while (i < MAX_BC_CHANNELS) : (i += 1) {
+        if (!g_bc_channels[i].active) {
+            const cid = g_bc_next_id;
+            g_bc_next_id += 1;
+            let entry = BroadcastChannelEntry{
+                active: true,
+                channel_id: cid,
+                owner_ctx: ctx,
+            };
+            const oc = @min(oslice.len, entry.origin.len);
+            @memcpy(entry.origin[0..oc], oslice[0..oc]);
+            entry.origin_len = oc;
+            const nc = @min(nslice.len, entry.name.len);
+            @memcpy(entry.name[0..nc], nslice[0..nc]);
+            entry.name_len = nc;
+            g_bc_channels[i] = entry;
+            return jsInt(cid);
+        }
+    }
+    return jsInt(0);
+}
+
+@c fn js_capsurf_bc_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    let cid: i32 = 0;
+    * = JS_ToInt32(ctx, &cid, unsafe { argv[0] });
+    if (cid <= 0) return jsUndefined();
+    let i: usize = 0;
+    while (i < MAX_BC_CHANNELS) : (i += 1) {
+        if (g_bc_channels[i].active && g_bc_channels[i].channel_id == cid) {
+            g_bc_channels[i].active = false;
+            g_bc_channels[i].owner_ctx = null;
+        }
+    }
+    let j: usize = 0;
+    while (j < MAX_BC_PENDING) : (j += 1) {
+        if (g_bc_pending[j].used && g_bc_pending[j].target_channel_id == cid) {
+            if (g_bc_pending[j].payload.len > 0) {
+                std.heap.page_allocator.free(g_bc_pending[j].payload);
+            }
+            g_bc_pending[j] = BroadcastPendingMsg{};
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn js_capsurf_bc_post(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    let src_id: i32 = 0;
+    * = JS_ToInt32(ctx, &src_id, unsafe { argv[0] });
+    if (src_id <= 0) return jsUndefined();
+
+    let plen: usize = 0;
+    const pptr = JS_ToCStringLen2(ctx, &plen, unsafe { argv[1] }, 0);
+    if (pptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, pptr);
+    const pslice = unsafe { pptr.?[0..plen] };
+
+    let src_idx_opt: (usize)? = null;
+    let si: usize = 0;
+    while (si < MAX_BC_CHANNELS) : (si += 1) {
+        if (g_bc_channels[si].active && g_bc_channels[si].channel_id == src_id) {
+            src_idx_opt = si;
+            break;
+        }
+    }
+    const src_idx = src_idx_opt orelse return jsUndefined();
+    const src_origin = g_bc_channels[src_idx].origin[0..g_bc_channels[src_idx].origin_len];
+    const src_name = g_bc_channels[src_idx].name[0..g_bc_channels[src_idx].name_len];
+
+    let ti: usize = 0;
+    while (ti < MAX_BC_CHANNELS) : (ti += 1) {
+        if (!g_bc_channels[ti].active || g_bc_channels[ti].channel_id == src_id) continue;
+        // Cross-context only: same-context peers are delivered by JS local registry
+        if (oc := g_bc_channels[ti].owner_ctx) {
+            if (oc == ctx) continue;
+        } else {
+            continue;
+        }
+        const t_origin = g_bc_channels[ti].origin[0..g_bc_channels[ti].origin_len];
+        const t_name = g_bc_channels[ti].name[0..g_bc_channels[ti].name_len];
+        if (!std.mem.eql(u8, src_origin, t_origin) || !std.mem.eql(u8, src_name, t_name)) continue;
+
+        let pi: usize = 0;
+        while (pi < MAX_BC_PENDING) : (pi += 1) {
+            if (!g_bc_pending[pi].used) {
+                const copy = std.heap.page_allocator.alloc(u8, pslice.len) catch break;
+                @memcpy(copy, pslice);
+                let msg = BroadcastPendingMsg{
+                    used: true,
+                    target_channel_id: g_bc_channels[ti].channel_id,
+                    target_ctx: g_bc_channels[ti].owner_ctx,
+                    origin_len: src_origin.len,
+                    payload: copy,
+                };
+                @memcpy(msg.origin[0..src_origin.len], src_origin);
+                g_bc_pending[pi] = msg;
+                break;
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+fn drainBroadcastPendingForCtx(target_ctx: *JSContext): bool {
+    let any_delivered = false;
+    const fn_val = getGlobalProp(target_ctx, "__capsurf_bc_deliver");
+    const has_fn = JS_IsFunction(target_ctx, fn_val);
+    const gobj = JS_GetGlobalObject(target_ctx);
+    let i: usize = 0;
+    while (i < MAX_BC_PENDING) : (i += 1) {
+        if (g_bc_pending[i].used) {
+            if (tc := g_bc_pending[i].target_ctx) {
+                if (tc == target_ctx) {
+                    const item = g_bc_pending[i];
+                    g_bc_pending[i] = BroadcastPendingMsg{};
+                    if (has_fn) {
+                        let dargs: [3]JSValue = [
+                            jsInt(item.target_channel_id),
+                            jsNewString(target_ctx, item.origin[0..item.origin_len]),
+                            jsNewString(target_ctx, item.payload),
+                        ];
+                        const r = JS_Call(target_ctx, fn_val, gobj, 3, &dargs);
+                        JS_FreeValue(target_ctx, r);
+                        JS_FreeValue(target_ctx, dargs[1]);
+                        JS_FreeValue(target_ctx, dargs[2]);
+                        any_delivered = true;
+                    }
+                    if (item.payload.len > 0) {
+                        std.heap.page_allocator.free(item.payload);
+                    }
+                }
+            }
+        }
+    }
+    JS_FreeValue(target_ctx, gobj);
+    JS_FreeValue(target_ctx, fn_val);
+    return any_delivered;
+}
 
 fn resolveWorkerPoolAndRegistry(
     ctx: *JSContext,
@@ -1772,6 +1991,7 @@ fn freeWorkerSlot(slot_idx: usize) {
     }
     g_worker_slots[slot_idx] = NativeWorkerSlot{};
 
+    cleanupBroadcastForCtx(w_ctx_opt);
     terminateInPoolByNativeWid(pool_opt, reg_opt, wid);
     if (w_ctx := w_ctx_opt) {
         const shut_fn = getGlobalProp(w_ctx, "__capsurf_worker_shutdown");
@@ -2183,8 +2403,10 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.bubbles = Boolean(init && init.bubbles);\n" ++
     "    this.cancelable = Boolean(init && init.cancelable);\n" ++
     "    this.defaultPrevented = false;\n" ++
+    "    this._trusted = Boolean(init && init._trusted);\n" ++
     "    this.target = null; this.currentTarget = null; this.srcElement = null;\n" ++
     "  }\n" ++
+    "  Object.defineProperty(Event.prototype, 'isTrusted', { get: function() { return Boolean(this._trusted); }, configurable: false, enumerable: true });\n" ++
     "  Event.prototype.preventDefault = function() { if (this.cancelable) this.defaultPrevented = true; };\n" ++
     "  Event.prototype.stopPropagation = function() {};\n" ++
     "  Event.prototype.stopImmediatePropagation = function() {};\n" ++
@@ -2572,8 +2794,70 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.__capsurf_worker_deliver = function(jsonStr) {\n" ++
     "    if (_closing) return;\n" ++
     "    var data = _decodePayload(jsonStr);\n" ++
-    "    dispatchOnScope('message', new MessageEvent('message', { data: data }));\n" ++
+    "    dispatchOnScope('message', new MessageEvent('message', { data: data, _trusted: true }));\n" ++
     "  };\n" ++
+    "  var _workerBcMap = new Map();\n" ++
+    "  g.__capsurf_bc_deliver = function(channelId, origin, jsonStr) {\n" ++
+    "    if (_closing) return;\n" ++
+    "    var ch = _workerBcMap.get(channelId);\n" ++
+    "    if (!ch || ch._closed) return;\n" ++
+    "    var data = _decodePayload(jsonStr);\n" ++
+    "    var evt = new MessageEvent('message', { data: data, origin: origin, _trusted: true });\n" ++
+    "    evt.target = ch; evt.currentTarget = ch;\n" ++
+    "    ch.dispatchEvent(evt);\n" ++
+    "  };\n" ++
+    "  function BroadcastChannel(name) {\n" ++
+    "    if (!(this instanceof BroadcastChannel)) throw new TypeError(\"Illegal constructor\");\n" ++
+    "    if (arguments.length === 0) throw new TypeError(\"1 argument required\");\n" ++
+    "    this.name = String(name);\n" ++
+    "    this._origin = (_creatorOrigin && _creatorOrigin !== 'null') ? _creatorOrigin : ((g.location && g.location.origin) ? String(g.location.origin) : 'null');\n" ++
+    "    this._closed = false;\n" ++
+    "    this._listeners = new Map();\n" ++
+    "    this.onmessage = null; this.onmessageerror = null;\n" ++
+    "    this._bcId = typeof g.__capsurf_bc_open === 'function' ? g.__capsurf_bc_open(this._origin, this.name) : 0;\n" ++
+    "    if (this._bcId > 0) _workerBcMap.set(this._bcId, this);\n" ++
+    "  }\n" ++
+    "  BroadcastChannel.prototype.addEventListener = function(type, fn) {\n" ++
+    "    if (typeof fn !== 'function') return;\n" ++
+    "    var arr = this._listeners.get(String(type)) || [];\n" ++
+    "    if (arr.indexOf(fn) === -1) arr.push(fn);\n" ++
+    "    this._listeners.set(String(type), arr);\n" ++
+    "  };\n" ++
+    "  BroadcastChannel.prototype.removeEventListener = function(type, fn) {\n" ++
+    "    var arr = this._listeners.get(String(type));\n" ++
+    "    if (!arr) return;\n" ++
+    "    var idx = arr.indexOf(fn);\n" ++
+    "    if (idx !== -1) arr.splice(idx, 1);\n" ++
+    "  };\n" ++
+    "  BroadcastChannel.prototype.dispatchEvent = function(evt) {\n" ++
+    "    if (!evt) return true;\n" ++
+    "    var t = String(evt.type);\n" ++
+    "    var propFn = this['on' + t];\n" ++
+    "    if (typeof propFn === 'function') { try { propFn.call(this, evt); } catch (e) {} }\n" ++
+    "    var arr = (this._listeners.get(t) || []).slice();\n" ++
+    "    for (var i = 0; i < arr.length; i++) { try { arr[i].call(this, evt); } catch (e) {} }\n" ++
+    "    return !evt.defaultPrevented;\n" ++
+    "  };\n" ++
+    "  BroadcastChannel.prototype.postMessage = function(msg) {\n" ++
+    "    if (arguments.length === 0) throw new TypeError(\"1 argument required\");\n" ++
+    "    if (this._closed) throw new DOMException('Channel is closed', 'InvalidStateError');\n" ++
+    "    var enc = _encodePayload(msg);\n" ++
+    "    if (this._bcId > 0 && typeof g.__capsurf_bc_post === 'function') g.__capsurf_bc_post(this._bcId, enc);\n" ++
+    "    var selfCh = this;\n" ++
+    "    _workerBcMap.forEach(function(peer) {\n" ++
+    "      if (peer !== selfCh && !peer._closed && peer._origin === selfCh._origin && peer.name === selfCh.name) {\n" ++
+    "        var evt = new MessageEvent('message', { data: _decodePayload(enc), origin: selfCh._origin, _trusted: true });\n" ++
+    "        evt.target = peer; evt.currentTarget = peer;\n" ++
+    "        peer.dispatchEvent(evt);\n" ++
+    "      }\n" ++
+    "    });\n" ++
+    "  };\n" ++
+    "  BroadcastChannel.prototype.close = function() {\n" ++
+    "    if (this._closed) return;\n" ++
+    "    this._closed = true;\n" ++
+    "    if (this._bcId > 0) { _workerBcMap.delete(this._bcId); if (typeof g.__capsurf_bc_close === 'function') g.__capsurf_bc_close(this._bcId); }\n" ++
+    "  };\n" ++
+    "  g.BroadcastChannel = BroadcastChannel;\n" ++
     "  g.fetch = function(resource, init) {\n" ++
     "    var uStr = typeof resource === 'string' ? resource : String(resource && resource.url ? resource.url : resource);\n" ++
     "    var base = (_creatorOrigin && _creatorOrigin !== 'null') ? (_creatorOrigin + '/') : 'http://127.0.0.1:8787/';\n" ++
@@ -3036,6 +3320,9 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
                                 deliverDownQueueToWorker(w_ctx, pool, @as(u32, @intCast(g_worker_slots[i].worker_id)));
                             }
                         }
+                        if (drainBroadcastPendingForCtx(w_ctx)) {
+                            min_delay = 0;
+                        }
                         const p_fn = getGlobalProp(w_ctx, "__capsurf_worker_pump_timers");
                         if (JS_IsFunction(w_ctx, p_fn)) {
                             const wg = JS_GetGlobalObject(w_ctx);
@@ -3085,6 +3372,10 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     }
     JS_FreeValue(ctx, pg);
     JS_FreeValue(ctx, up_fn);
+
+    if (drainBroadcastPendingForCtx(ctx)) {
+        min_delay = 0;
+    }
 
     return jsInt(min_delay);
 }

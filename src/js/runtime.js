@@ -67931,6 +67931,33 @@
       return "null";
     }
 
+    const _bcLocalIdMap = new Map();
+    global.__capsurf_bc_deliver = function (channelId, origin, jsonStr) {
+      const ch = _bcLocalIdMap.get(channelId);
+      if (!ch || ch._closed) return;
+      let data = undefined;
+      try {
+        data = JSON.parse(jsonStr);
+      } catch (e) {
+        data = jsonStr;
+      }
+      let evt;
+      if (typeof MessageEvent !== "undefined") {
+        evt = new MessageEvent("message", { data: data, origin: origin, _preserveUndefinedData: true });
+      } else {
+        evt = new Event("message");
+        evt.data = data;
+        evt.origin = origin;
+      }
+      evt.target = ch;
+      evt.currentTarget = ch;
+      if (typeof global.__capsurf_dispatchTrustedEvent === "function") {
+        global.__capsurf_dispatchTrustedEvent(ch, evt);
+      } else {
+        ch.dispatchEvent(evt);
+      }
+    };
+
     function BroadcastChannel(name) {
       if (!(this instanceof BroadcastChannel)) {
         throw new TypeError("Failed to construct 'BroadcastChannel': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
@@ -67944,6 +67971,8 @@
       this._closed = false;
       this._onmessage = null;
       this._onmessageerror = null;
+      this._bcId = typeof global.__capsurf_bc_open === "function" ? global.__capsurf_bc_open(this._origin, this._name) : 0;
+      if (this._bcId > 0) _bcLocalIdMap.set(this._bcId, this);
 
       const key = this._origin + "\0" + this._name;
       let peers = _broadcastChannelRegistry.get(key);
@@ -68006,6 +68035,12 @@
       }
 
       const clonedBase = _structuredClone(message, undefined, null).data;
+      if (this._bcId > 0 && typeof global.__capsurf_bc_post === "function") {
+        let jsonStr = "null";
+        try { jsonStr = JSON.stringify(clonedBase); } catch (e) {}
+        if (jsonStr === undefined) jsonStr = "null";
+        global.__capsurf_bc_post(this._bcId, jsonStr);
+      }
       const key = this._origin + "\0" + this._name;
       const peers = _broadcastChannelRegistry.get(key);
       if (!peers || peers.size === 0) return;
@@ -68051,6 +68086,12 @@
     BroadcastChannel.prototype.close = function () {
       if (this._closed) return;
       this._closed = true;
+      if (this._bcId > 0) {
+        _bcLocalIdMap.delete(this._bcId);
+        if (typeof global.__capsurf_bc_close === "function") {
+          global.__capsurf_bc_close(this._bcId);
+        }
+      }
       const key = this._origin + "\0" + this._name;
       const peers = _broadcastChannelRegistry.get(key);
       if (peers) {
@@ -89148,9 +89189,65 @@
         : { name: entry.name };
       if (entry.hash && normHashName) {
         normAlg.hash = { name: normHashName };
-        if (upperName === "HMAC" && normAlg.length === undefined) {
-          normAlg.length = (normHashName === "SHA-384" || normHashName === "SHA-512") ? 1024 : 512;
+        if (upperName === "HMAC") {
+          if (normAlg.length !== undefined) {
+            const hl = Number(normAlg.length);
+            if (!Number.isFinite(hl) || hl < 0 || hl > 0xffffffff || Math.floor(hl) !== hl) {
+              throw new TypeError("HMAC length must be a valid unsigned long.");
+            }
+            if (hl === 0) {
+              throw new DOMException("HMAC key length cannot be 0.", "OperationError");
+            }
+            normAlg.length = hl;
+          } else {
+            normAlg.length = (normHashName === "SHA-384" || normHashName === "SHA-512") ? 1024 : 512;
+          }
         }
+      }
+      if (upperName === "AES-CTR" || upperName === "AES-CBC" || upperName === "AES-GCM" || upperName === "AES-KW") {
+        if (typeof algorithm !== "object" || algorithm === null || algorithm.length === undefined) {
+          throw new TypeError("AES algorithm requires length.");
+        }
+        const al = Number(algorithm.length);
+        if (!Number.isFinite(al) || al < 0 || al > 65535 || Math.floor(al) !== al) {
+          throw new TypeError("AES length must be an unsigned short.");
+        }
+        if (al !== 128 && al !== 192 && al !== 256) {
+          throw new DOMException("AES key length must be 128, 192, or 256 bits.", "OperationError");
+        }
+        normAlg.length = al;
+      } else if (upperName === "ECDSA" || upperName === "ECDH") {
+        if (typeof algorithm !== "object" || algorithm === null || algorithm.namedCurve === undefined) {
+          throw new TypeError("EC algorithm requires namedCurve.");
+        }
+        const nc = String(algorithm.namedCurve);
+        if (nc !== "P-256" && nc !== "P-384" && nc !== "P-521") {
+          throw new DOMException("Unsupported namedCurve '" + nc + "'.", "NotSupportedError");
+        }
+        normAlg.namedCurve = nc;
+      } else if (upperName === "RSASSA-PKCS1-V1_5" || upperName === "RSA-PSS" || upperName === "RSA-OAEP") {
+        if (typeof algorithm !== "object" || algorithm === null || algorithm.modulusLength === undefined || algorithm.publicExponent === undefined) {
+          throw new TypeError("RSA algorithm requires modulusLength and publicExponent.");
+        }
+        const ml = Number(algorithm.modulusLength);
+        if (!Number.isFinite(ml) || ml < 0 || ml > 0xffffffff || Math.floor(ml) !== ml) {
+          throw new TypeError("RSA modulusLength must be an unsigned long.");
+        }
+        if (ml < 256 || (ml % 8) !== 0) {
+          throw new DOMException("Invalid RSA modulusLength.", "OperationError");
+        }
+        if (!(algorithm.publicExponent instanceof Uint8Array) || algorithm.publicExponent.length === 0) {
+          throw new TypeError("RSA publicExponent must be a non-empty Uint8Array.");
+        }
+        let peVal = 0;
+        for (let pei = 0; pei < algorithm.publicExponent.length; pei++) {
+          peVal = peVal * 256 + algorithm.publicExponent[pei];
+        }
+        if (peVal < 3 || (algorithm.publicExponent[algorithm.publicExponent.length - 1] & 1) === 0) {
+          throw new DOMException("RSA publicExponent must be an odd integer >= 3.", "OperationError");
+        }
+        normAlg.modulusLength = ml;
+        normAlg.publicExponent = new Uint8Array(algorithm.publicExponent);
       }
 
       for (let ui = 0; ui < usages.length; ui++) {

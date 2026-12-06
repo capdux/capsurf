@@ -339,14 +339,14 @@
 | `/selection/shadow-dom/` (19 全量) | **9/19 (14/58, 47.4%)** | Phase 1227 摸底；`Selection.prototype.getComposedRanges` 未实现(7)、`host` 未定义(2) 与 `attachShadow()` 0 参 |
 | `/streams/readable-byte-streams/` (10 全量) | **0/10 (67/233, 0.0%)** | Phase 1227 摸底；`ReadableByteStreamController`/`byobRequest` 未实现、BYOB `getReader` 与缓冲转移 |
 | `/webmessaging/message-channels/` (14 全量) | **7/14 (15/25, 50.0%)** | Phase 1254 `MessagePort` `onclose` 派发、`postMessage` options/iterable 区分、`userActivation` 与 `FRAME_WINDOW_GLOBALS` 补 `MessageChannel`/`MessagePort`（**+2/+5**） |
-| `/webmessaging/broadcastchannel/` (12 全量) | **3/12 (22/49, 25.0%)** | Phase 1256 `BroadcastChannel` `onmessage` 改用 `__capsurf_setEventHandlerSlot`（`basics` 通过，**+1/+2**）；余 Worker/跨文档 |
+| `/webmessaging/broadcastchannel/` (12 全量) | **4/12 (24/49, 33.3%)** | Phase 1309 CP `@tls` 跨 Worker `BroadcastChannel` 路由表 + Worker `Event.isTrusted` 注入（+1 文件） |
 | `/wasm/webapi/` (16 全量) | **0/16 (32/196, 0.0%)** | Phase 1229 摸底；`WebAssembly.compileStreaming` 缺失、`instantiateStreaming` 被禁用与 `WebIDL2` |
 | `/fetch/content-encoding/` (10 全量) | **0/10 (5/33, 0.0%)** | Phase 1230 摸底；`br`/`gzip`/`zstd` 响应解码、坏压缩体拒绝及 `byob` 读取 |
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |
 | `/WebCryptoAPI/import_export/` (20 全量) | **0/20 (61/7,667, 0.0%)** | Phase 1233 摸底；`spki`/`jwk` 公钥 `type` 误为 `secret`、坏 `usages` 未拒与 `algorithm.length` 缺失 |
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
-| `/WebCryptoAPI/generateKey/` (38 全量) | **0/38 (1,242/9,087, 0.0%)** | Phase 1235 摸底；坏 `usages`/参数未拒、`usages` 未去重、`algorithm.hash` 缺失与大小写 |
+| `/WebCryptoAPI/generateKey/` (38 全量) | **24/38 (5,790/9,087, 63.2%)** | Phase 1309 修复 `toKeyUsages` 去重排序、`normAlg.hash`/公私钥 usages 拆分、AES/EC/HMAC/RSA 参数校验（+24 文件 / +4,548 子测） |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
 | `/WebCryptoAPI/derive_bits_keys/` (19 全量) | **0/19 (274/12,496, 0.0%)** | Phase 1236 摸底；`pbkdf2` usage/参数校验、`hkdf`/`ecdh` P-521 与 `cfrg`/`argon2` 不匹配 |
 | `/WebCryptoAPI/sign_verify/` (9 全量) | **0/9 (295/813, 0.0%)** | Phase 1236 摸底；detached `ArrayBuffer` `verify()`/`sign()` 未拒与 `eddsa_small_order_points` 误返回 `true` |
