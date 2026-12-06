@@ -1163,7 +1163,7 @@ fn findAssociatedForm(ctx: *JSContext, element: JSValue): JSValue {
         if (jsIsNull(form_attr_v) || jsIsUndefined(form_attr_v)) return jsNull();
         const form_id = jsValToAlloc(ctx, form_attr_v) ?? return jsNull();
         defer std.heap.c_allocator.free(form_id);
-        if (form_id.len == 0 || !getPropBool(ctx, element, "isConnected")) return jsNull();
+        if (form_id.len == 0) return jsNull();
 
         const root = callMethod0(ctx, element, "getRootNode");
         defer JS_FreeValue(ctx, root);

@@ -4365,3 +4365,10 @@
   - **QuickJS `get_own_property` `ReleaseFast` 段错误根治**：QuickJS 在 `JS_HasProperty()` 路径会向 `JSClassExoticMethods.get_own_property` 传入 `desc = NULL`。此前将参数声明为非空 `*JSPropertyDescriptor` 并写 `@intFromPtr(desc) != 0` 在 Zig `ReleaseFast` 下被 LLVM 视为非空指针而消除判空，导致解引用崩溃。统一改为 `desc: (*JSPropertyDescriptor)?` + `if (d := desc)` 后彻底消除崩溃。
   - **`JS_NewCFunctionData2` 传参错位批量修复**：修正 17 处将 `JS_CFUNC_generic` 误传给 `magic` 槽且 `data_len` 传 `0` 的调用为 `0, <fd_len>`，恢复 `FileReader`、`Event`、`AudioContext` 等内置构造与闭包数据读取。
 - **验证**：`cpc brief -n 8` 15 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿；`bin/main` 重建后 `attributes-live-namednodemap`、`inline-style-flush`、`window-navigation`、`form-controls-named-item` 100% 通过。
+
+## Phase 1373: ComputedStyle Used Values (9/9), Node Members, EventHandler IDL & Reload Cap 全绿
+- **核心排障**：
+  - **`new Document()` 返回 `undefined`**：`qjs_ib_document_ctor` 误将 `JS_CFUNC_constructor` 的第 2 参 `new_target` 当作已分配 `this_val` 且返回 `jsUndefined()`；改为按 `new_target.prototype` 创建 `JS_NewObject` 并初始化文档属性。
+  - **嵌套 `window.onerror` 越界**：`EventsCoreState.error_reporting_depth` 上限误设为 `8`，收窄为 `>= 1` 后严格满足 HTML error reporting mode。
+  - **自重载上限叠加（13 vs 4）**：服务端 `checkAndRecordAutoReload` 已原生实现 `<= 3` 次自动重载，移除 `harness.ts` 遗留的客户端 `autoReloadCount` 循环后恢复精确 `4` 次。
+- **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `computed-style-used-values` **9/9**、`document-node-members` **1/1**、`event-handler-idl` **3/3**、`location-assign-navigates` **4/4** 全部全绿。

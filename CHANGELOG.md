@@ -6688,3 +6688,11 @@
   - `src/js/qjs_engine.cp`、`src/js/impl/{attr_map_impl,storage_impl,cssom_rules_impl,collections_impl,blob_file_impl,collections_node_impl,cssom_style_decl_impl}.cp`（`get_own_property` 的 `desc` 统一为 `(*JSPropertyDescriptor)?` + `if (d := desc)` 安全解包）
   - `src/js/impl/{cssom_norm_impl,css_style_decl_impl}.cp`（CSS Color 4 `rgb(...none...)` 行内指定值保留与序列化修复）
   - `src/js/impl/{window_core_env_impl,web_apis_misc_impl,window_lifecycle_doc_impl,window_hit_pointer_impl,index_boot_impl}.cp`、`src/js/impl/{html_forms_aux_impl,geo_audio_impl,locks_ws_impl}.cp`（`JS_NewCFunctionData2` 参数错位、`new Document()`、`navigation` 桩移除、原生 `Event` 构造器返回实例、`document.firstChild` 回退及事件处理器对象兼容）
+
+### Phase 1373 (2026-12-07)
+- **修改**：
+  - `src/js/impl/window_css_gcs_impl.cp`（`gcsTryNativeComputedProp` 非替换 inline `margin-*` 与非 flex/grid `min-width/min-height: auto` 回退）
+  - `src/js/impl/index_boot_impl.cp`（`qjs_ib_document_ctor` 创建并初始化 `Document` 实例返回）
+  - `src/js/impl/events_core_impl.cp`（`reportListenerError` 重入深度限制 `>= 8` -> `>= 1`）
+  - `test/e2e/harness.ts`（移除客户端 `autoReloadCount` 冗余循环）
+  - `src/js/impl/{index_doc_ext_impl,html_forms_core_impl,html_input_impl,window_kbd_focus_impl,formdata_filereader_impl,element_core_impl,cssom_rules_impl}.cp`（live collections、离屏表单关联、`reset` 控件激活、`FormData` 防遮蔽、移除 `"id"` 自有属性遮蔽、`_cascadeCssText` & epoch 失效）

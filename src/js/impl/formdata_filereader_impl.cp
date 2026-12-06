@@ -515,7 +515,11 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
     defer JS_FreeValue(ctx, global);
 
     let controls = jsUndefined();
-    const collect_fn = unsafe { JS_GetPropertyStr(ctx, global, "collectFormControls") };
+    let collect_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_collectFormControls") };
+    if (!JS_IsFunction(ctx, collect_fn)) {
+        JS_FreeValue(ctx, collect_fn);
+        collect_fn = unsafe { JS_GetPropertyStr(ctx, global, "collectFormControls") };
+    }
     if (JS_IsFunction(ctx, collect_fn)) {
         let args: [1]JSValue = [form];
         controls = unsafe { JS_Call(ctx, collect_fn, global, 1, @ptrCast(&args)) };

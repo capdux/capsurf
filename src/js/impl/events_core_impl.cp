@@ -1624,7 +1624,7 @@ fn reportErrorNative(ctx: *JSContext, err_val: JSValue) {
 }
 
 fn reportListenerError(ctx: *JSContext, core: *EventsCoreState, e: JSValue, cb: JSValue) {
-    if (core.error_reporting_depth >= 8) return;
+    if (core.error_reporting_depth >= 1) return;
     core.error_reporting_depth += 1;
     defer core.error_reporting_depth -= 1;
 

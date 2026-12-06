@@ -511,41 +511,58 @@ fn ibDefStrIfMissing(ctx: *JSContext, obj: JSValue, prop: [*:0]const u8, val: []
     }
 }
 
-@c fn qjs_ib_document_ctor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn qjs_ib_document_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!ibIsObj(this_val)) return jsUndefined();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let proto = if (ibIsObj(new_target)) JS_GetPropertyStr(ctx, new_target, "prototype") else jsUndefined();
+    if (!ibIsObj(proto)) {
+        JS_FreeValue(ctx, proto);
+        const doc_ctor = JS_GetPropertyStr(ctx, global, "Document");
+        proto = if (ibIsObj(doc_ctor)) JS_GetPropertyStr(ctx, doc_ctor, "prototype") else JS_NewObject(ctx);
+        JS_FreeValue(ctx, doc_ctor);
+    }
+
+    const inst = JS_NewObject(ctx);
+    if (ibIsObj(proto)) {
+        unsafe { * = JS_SetPrototype(ctx, inst, proto); }
+    }
+    JS_FreeValue(ctx, proto);
+    if (!ibIsObj(inst)) return inst;
+
     unsafe {
-        * = JS_SetPropertyStr(ctx, this_val, "_children", JS_NewArray(ctx));
-        * = JS_SetPropertyStr(ctx, this_val, "_isJsDocument", jsBool(true));
+        * = JS_SetPropertyStr(ctx, inst, "_children", JS_NewArray(ctx));
+        * = JS_SetPropertyStr(ctx, inst, "_isJsDocument", jsBool(true));
     }
-    if (ibGetNodeType(ctx, this_val) != 9) {
-        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "nodeType", jsInt(9), IB_PROP_C_W); }
+    if (ibGetNodeType(ctx, inst) != 9) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "nodeType", jsInt(9), IB_PROP_C_W); }
     }
-    const nn = JS_GetPropertyStr(ctx, this_val, "nodeName");
+    const nn = JS_GetPropertyStr(ctx, inst, "nodeName");
     const nn_ok = ibIsStr(nn);
     JS_FreeValue(ctx, nn);
     if (!nn_ok) {
-        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "nodeName", jsNewString(ctx, "#document"), IB_PROP_C_W); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "nodeName", jsNewString(ctx, "#document"), IB_PROP_C_W); }
     }
-    ibDefStrIfMissing(ctx, this_val, "URL", "about:blank");
-    ibDefStrIfMissing(ctx, this_val, "documentURI", "about:blank");
-    ibDefStrIfMissing(ctx, this_val, "compatMode", "CSS1Compat");
-    ibDefStrIfMissing(ctx, this_val, "characterSet", "UTF-8");
-    ibDefStrIfMissing(ctx, this_val, "charset", "UTF-8");
-    ibDefStrIfMissing(ctx, this_val, "inputEncoding", "UTF-8");
+    ibDefStrIfMissing(ctx, inst, "URL", "about:blank");
+    ibDefStrIfMissing(ctx, inst, "documentURI", "about:blank");
+    ibDefStrIfMissing(ctx, inst, "compatMode", "CSS1Compat");
+    ibDefStrIfMissing(ctx, inst, "characterSet", "UTF-8");
+    ibDefStrIfMissing(ctx, inst, "charset", "UTF-8");
+    ibDefStrIfMissing(ctx, inst, "inputEncoding", "UTF-8");
     unsafe {
-        * = JS_SetPropertyStr(ctx, this_val, "_contentType", jsNewString(ctx, "application/xml"));
-        * = JS_DefinePropertyValueStr(ctx, this_val, "contentType", jsNewString(ctx, "application/xml"), IB_PROP_C_W);
+        * = JS_SetPropertyStr(ctx, inst, "_contentType", jsNewString(ctx, "application/xml"));
+        * = JS_DefinePropertyValueStr(ctx, inst, "contentType", jsNewString(ctx, "application/xml"), IB_PROP_C_W);
     }
-    ibDefStrIfMissing(ctx, this_val, "readyState", "complete");
-    const loc = JS_GetPropertyStr(ctx, this_val, "location");
+    ibDefStrIfMissing(ctx, inst, "readyState", "complete");
+    const loc = JS_GetPropertyStr(ctx, inst, "location");
     const loc_undef = jsIsUndefined(loc);
     JS_FreeValue(ctx, loc);
     if (loc_undef) {
-        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, "location", jsNull(), IB_PROP_C_W); }
+        unsafe { * = JS_DefinePropertyValueStr(ctx, inst, "location", jsNull(), IB_PROP_C_W); }
     }
-    return jsUndefined();
+    return inst;
 }
 
 fn ibInstallNativeCtors(ctx: *JSContext, global: JSValue, gt: JSValue, win: JSValue) {

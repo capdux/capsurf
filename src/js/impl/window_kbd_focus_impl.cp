@@ -3655,6 +3655,28 @@ fn wkfDispatchPointerAndMouseBoundary(
     }
 }
 
+fn wkfResetForm(ctx: *JSContext, global: JSValue, form: JSValue) {
+    const ctor = wkfGetStrProp(ctx, global, "HTMLFormElement");
+    defer JS_FreeValue(ctx, ctor);
+    if (wkfIsObj(ctor) || JS_IsFunction(ctx, ctor)) {
+        const proto = wkfGetStrProp(ctx, ctor, "prototype");
+        defer JS_FreeValue(ctx, proto);
+        if (wkfIsObj(proto)) {
+            const proto_reset = wkfGetStrProp(ctx, proto, "reset");
+            defer JS_FreeValue(ctx, proto_reset);
+            if (JS_IsFunction(ctx, proto_reset)) {
+                let empty_args: [0]JSValue = [];
+                const r = unsafe { JS_Call(ctx, proto_reset, form, 0, &empty_args) };
+                if (jsIsException(r)) wkfClearExc(ctx);
+                else JS_FreeValue(ctx, r);
+                return;
+            }
+        }
+    }
+    const r = wkfCallMethod0(ctx, form, "reset");
+    JS_FreeValue(ctx, r);
+}
+
 fn wkfActivateControl(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator, ctrl: JSValue) {
     if (!wkfIsObj(ctrl) || wkfGetPropBool(ctx, ctrl, "disabled") || wkfHasAttribute(ctx, ctrl, "disabled")) return;
     const tag = wkfGetTagLower(ctx, alloc, ctrl);
@@ -3670,6 +3692,10 @@ fn wkfActivateControl(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator
             const form = wkfFindAssociatedForm(ctx, global, ctrl);
             defer JS_FreeValue(ctx, form);
             if (wkfIsObj(form)) wkfSubmitForm(ctx, global, form, ctrl);
+        } else if (wkfEql(low, "reset")) {
+            const form = wkfFindAssociatedForm(ctx, global, ctrl);
+            defer JS_FreeValue(ctx, form);
+            if (wkfIsObj(form)) wkfResetForm(ctx, global, form);
         } else if (wkfEql(low, "file")) {
             const nfc = wkfGetStrProp(ctx, global, "__capsurf_notifyFileChooser");
             if (JS_IsFunction(ctx, nfc)) {
@@ -3691,6 +3717,10 @@ fn wkfActivateControl(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator
             const form = wkfFindAssociatedForm(ctx, global, ctrl);
             defer JS_FreeValue(ctx, form);
             if (wkfIsObj(form)) wkfSubmitForm(ctx, global, form, ctrl);
+        } else if (wkfEql(low, "reset")) {
+            const form = wkfFindAssociatedForm(ctx, global, ctrl);
+            defer JS_FreeValue(ctx, form);
+            if (wkfIsObj(form)) wkfResetForm(ctx, global, form);
         }
     }
 }

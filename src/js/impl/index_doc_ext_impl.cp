@@ -2898,6 +2898,42 @@ fn deElemHasAttr(ctx: *JSContext, el: JSValue, attr: []const u8): bool {
     return jsToBool(ctx, r);
 }
 
+fn deCollectLiveElements(ctx: *JSContext, global: JSValue, parent: JSValue, magic: i32, out: JSValue, start_oi: u32, depth: i32): u32 {
+    if (!deIsObj(parent) || depth > 256) return start_oi;
+    let oi = start_oi;
+    let cur = JS_GetPropertyStr(ctx, parent, "firstChild");
+    let guard: i32 = 0;
+    while (deIsObj(cur) && guard < 16384) : (guard += 1) {
+        if (deGetNodeType(ctx, cur) == 1) {
+            let keep = false;
+            if (magic == 0) {
+                keep = deMatchElemTag(ctx, cur, "img");
+            } else if (magic == 1) {
+                keep = deMatchElemTag(ctx, cur, "form");
+            } else if (magic == 2) {
+                keep = deMatchElemTag(ctx, cur, "script");
+            } else if (magic == 3) {
+                keep = deMatchElemTag(ctx, cur, "embed");
+            } else if (magic == 4) {
+                keep = (deMatchElemTag(ctx, cur, "a") || deMatchElemTag(ctx, cur, "area")) && deElemHasAttr(ctx, cur, "href");
+            } else if (magic == 5) {
+                keep = deMatchElemTag(ctx, cur, "a") && deElemHasAttr(ctx, cur, "name");
+            }
+            if (keep) {
+                const up = deCallUpgradeElement(ctx, global, cur);
+                * = JS_SetPropertyUint32(ctx, out, oi, up);
+                oi += 1;
+            }
+            oi = deCollectLiveElements(ctx, global, cur, magic, out, oi, depth + 1);
+        }
+        const next = JS_GetPropertyStr(ctx, cur, "nextSibling");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return oi;
+}
+
 // magic: 0=img, 1=form, 2=script, 3=embed(embeds/plugins), 4=links, 5=anchors, 6=applets(empty)
 @c fn qjs_de_live_col_compute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
@@ -2907,41 +2943,8 @@ fn deElemHasAttr(ctx: *JSContext, el: JSValue, attr: []const u8): bool {
     const global = unsafe { func_data[0] };
     const doc = unsafe { func_data[1] };
 
-    const gae = deGetGlobalOrFallback(ctx, global, "getAllDocumentElements");
-    defer JS_FreeValue(ctx, gae);
-    if (!JS_IsFunction(ctx, gae)) return JS_NewArray(ctx);
-    let gargs: [1]JSValue = [doc];
-    const all = JS_Call(ctx, gae, jsUndefined(), 1, &gargs);
-    if (jsIsException(all)) return all;
-    defer JS_FreeValue(ctx, all);
-
     const out = JS_NewArray(ctx);
-    const len = deGetArrayLen(ctx, all);
-    let oi: u32 = 0;
-    let i: i32 = 0;
-    while (i < len) : (i += 1) {
-        const el = JS_GetPropertyUint32(ctx, all, @as(u32, i));
-        let keep = false;
-        if (magic == 0) {
-            keep = deMatchElemTag(ctx, el, "img");
-        } else if (magic == 1) {
-            keep = deMatchElemTag(ctx, el, "form");
-        } else if (magic == 2) {
-            keep = deMatchElemTag(ctx, el, "script");
-        } else if (magic == 3) {
-            keep = deMatchElemTag(ctx, el, "embed");
-        } else if (magic == 4) {
-            keep = (deMatchElemTag(ctx, el, "a") || deMatchElemTag(ctx, el, "area")) && deElemHasAttr(ctx, el, "href");
-        } else if (magic == 5) {
-            keep = deMatchElemTag(ctx, el, "a") && deElemHasAttr(ctx, el, "name");
-        }
-        if (keep) {
-            * = JS_SetPropertyUint32(ctx, out, oi, el);
-            oi += 1;
-        } else {
-            JS_FreeValue(ctx, el);
-        }
-    }
+    * = deCollectLiveElements(ctx, global, doc, magic, out, 0, 0);
     return out;
 }
 

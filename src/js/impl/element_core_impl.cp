@@ -700,7 +700,6 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     } else if (std.ascii.eqlIgnoreCase(key, "async")) {
         callGlobal1(ctx, "__capsurf_clearScriptForceAsync", this_val);
     } else if (std.ascii.eqlIgnoreCase(key, "id")) {
-        * = JS_SetPropertyStr(ctx, this_val, "id", JS_DupValue(ctx, val_js));
         if (isElementConnected(ctx, this_val)) {
             callGlobal0(ctx, "__capsurf_syncNamedGlobals");
         }
@@ -1243,9 +1242,7 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     if (std.ascii.eqlIgnoreCase(qname, "async") || std.ascii.eqlIgnoreCase(local_name, "async")) {
         callGlobal1(ctx, "__capsurf_clearScriptForceAsync", this_val);
     }
-    if (ns_str == null && std.ascii.eqlIgnoreCase(qname, "id")) {
-        * = JS_SetPropertyStr(ctx, this_val, "id", JS_DupValue(ctx, val_js));
-    } else if (ns_str == null && std.ascii.eqlIgnoreCase(qname, "class")) {
+    if (ns_str == null && std.ascii.eqlIgnoreCase(qname, "class")) {
         * = JS_SetPropertyStr(ctx, this_val, "className", JS_DupValue(ctx, val_js));
     }
 

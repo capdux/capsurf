@@ -1454,38 +1454,8 @@ export class Page {
       } catch {}
     }
 
-    // Auto-reload loop capping (e.g. reload-loop.html capped at 3 reloads, total 4 loads)
-    let autoReloadCount = 0;
-    while (autoReloadCount < 3) {
-      const checkPending: any = await this.cdp.send("Runtime.evaluate", {
-        ...ctxParams,
-        expression: "(function() { var p = globalThis.__capsurf_pending_navigation; if (p) { delete globalThis.__capsurf_pending_navigation; return p; } return null; })()",
-        returnByValue: true,
-      });
-      const pending = checkPending?.result?.value;
-      if (pending && pending !== "about:blank") {
-        autoReloadCount++;
-        this._url = pending;
-        await this.cdp.send("Page.navigate", { ...ctxParams, url: pending });
-        try {
-          await this.cdp.send("Runtime.evaluate", {
-            ...ctxParams,
-            expression: `(function(){ if (typeof __capsurf_set_document_url === 'function') __capsurf_set_document_url(${JSON.stringify(pending)}); })()`,
-          });
-        } catch {}
-      } else {
-        break;
-      }
-    }
-
-    if (autoReloadCount >= 3) {
-      try {
-        await this.cdp.send("Runtime.evaluate", {
-          ...ctxParams,
-          expression: "delete globalThis.__capsurf_pending_navigation;",
-        });
-      } catch {}
-    }
+    // Server-side CDP engine (checkAndRecordAutoReload) handles auto-reload loop capping
+    // (capped at 3 reloads, total 4 loads) asynchronously without client-side Page.navigate retries.
 
     const navResponse = {
       ...(typeof res === "object" && res !== null ? res : {}),

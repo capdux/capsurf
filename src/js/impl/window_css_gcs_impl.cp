@@ -1515,6 +1515,12 @@ fn gcsTryNativeComputedProp(
         return null;
     }
     if (std.mem.endsWith(u8, kebab_prop, "-radius") && std.mem.indexOf(u8, res, "calc(") != null) return null;
+    if ((std.mem.eql(u8, kebab_prop, "min-width") || std.mem.eql(u8, kebab_prop, "min-height") ||
+         std.mem.eql(u8, kebab_prop, "min-block-size") || std.mem.eql(u8, kebab_prop, "min-inline-size")) &&
+        std.mem.eql(u8, res, "auto")) {
+        alloc.free(res);
+        return null;
+    }
 
     if (std.mem.eql(u8, kebab_prop, "background-color") && std.mem.eql(u8, res, "rgba(0, 0, 0, 0)")) {
         const p_el = JS_GetPropertyStr(ctx, element, "parentElement");
@@ -1570,7 +1576,11 @@ fn gcsTryNativeComputedProp(
         }
         if (std.mem.eql(u8, el_disp, "inline") &&
             (std.mem.eql(u8, kebab_prop, "width") || std.mem.eql(u8, kebab_prop, "height") ||
-             std.mem.eql(u8, kebab_prop, "block-size") || std.mem.eql(u8, kebab_prop, "inline-size"))) {
+             std.mem.eql(u8, kebab_prop, "block-size") || std.mem.eql(u8, kebab_prop, "inline-size") ||
+             std.mem.eql(u8, kebab_prop, "margin-left") || std.mem.eql(u8, kebab_prop, "margin-right") ||
+             std.mem.eql(u8, kebab_prop, "margin-top") || std.mem.eql(u8, kebab_prop, "margin-bottom") ||
+             std.mem.eql(u8, kebab_prop, "margin-block-start") || std.mem.eql(u8, kebab_prop, "margin-block-end") ||
+             std.mem.eql(u8, kebab_prop, "margin-inline-start") || std.mem.eql(u8, kebab_prop, "margin-inline-end"))) {
             let el_tag = gcsGetStrProp(ctx, alloc, element, "localName");
             if (el_tag.len == 0) el_tag = gcsGetStrProp(ctx, alloc, element, "tagName");
             el_tag = gcsToLowerAlloc(alloc, el_tag);

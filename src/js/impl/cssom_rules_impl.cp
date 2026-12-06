@@ -59,6 +59,8 @@ import {
     JS_PROP_WRITABLE,
     JS_TAG_OBJECT,
     JS_TAG_STRING,
+    JS_TAG_INT,
+    JS_TAG_FLOAT64,
     jsInt,
     jsBool,
     jsToBool,
@@ -301,6 +303,7 @@ fn createMediaListInstance(ctx: *JSContext, initial_text: []const u8, on_mutate:
         mediaListSetTextInternal(data, initial_text);
     }
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
     return obj;
 }
 
@@ -533,6 +536,7 @@ fn createCSSRuleListInstance(ctx: *JSContext): JSValue {
         rules: .empty,
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
     return obj;
 }
 
@@ -805,6 +809,7 @@ fn createCSSRuleInstance(ctx: *JSContext, cid: u32, rule_type: i32): JSValue {
         inherits: false,
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
     return obj;
 }
 
@@ -1910,6 +1915,19 @@ fn freeCSSStyleSheetData(rt: *JSRuntime, ptr: *!?) {
     return jsNewString(ctx, "text/css");
 }
 
+fn bumpGlobalEpoch(ctx: *JSContext, g: JSValue, name: [*:0]const u8) {
+    const cur = JS_GetPropertyStr(ctx, g, name);
+    defer JS_FreeValue(ctx, cur);
+    let next: i32 = 1;
+    if (cur.tag == JS_TAG_INT || cur.tag == JS_TAG_FLOAT64) {
+        let v: i32 = 0;
+        if (JS_ToInt32(ctx, &v, cur) == 0) {
+            next = v + 1;
+        }
+    }
+    * = unsafe { JS_SetPropertyStr(ctx, g, name, jsInt(next)) };
+}
+
 fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetData) {
     const alloc = std.heap.c_allocator;
     let buf: std.ArrayListUnmanaged(u8) = .empty;
@@ -1929,6 +1947,7 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
         }
     }
     setOptSlice(&data.cascade_css_text, buf.items);
+    * = unsafe { JS_SetPropertyStr(ctx, sheet_val, "_cascadeCssText", jsNewString(ctx, buf.items)) };
 
     const sync_fn = getGlobalHelperFn(ctx, "__capsurf_syncAdoptedAndInvalidate");
     if (!jsIsUndefined(sync_fn)) {
@@ -1941,6 +1960,11 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
         let args: [1]JSValue = [doc_val];
         const res = JS_Call(ctx, sync_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
         JS_FreeValue(ctx, res);
+    } else {
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        bumpGlobalEpoch(ctx, g, "__capsurf_cssom_epoch");
+        bumpGlobalEpoch(ctx, g, "__capsurf_domMutationEpoch");
     }
     * = sheet_val;
 }
@@ -2096,6 +2120,7 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
         origin_clean: true,
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
     return obj;
 }
 
@@ -2473,6 +2498,7 @@ let STYLE_SHEET_LIST_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
         source_fn: src_fn,
     };
     JS_SetOpaque(obj, unsafe { @ptrCast(data) });
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "_cascadeCssText", jsNewString(ctx, "")) };
     return obj;
 }
 
