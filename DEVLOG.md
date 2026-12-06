@@ -4151,3 +4151,5 @@
 - **Phase 1318B — CSSOM 颜色表与 `@supports` 原生下沉**:
   - 用 `cap:css` `CssColor.parse` 替换 `cssom.js` 中硬编码的 148 色 `NAMED_COLORS_MAP`（限定纯 ASCII 字母输入且 `c.a == 255` 或 `transparent`，避免误匹配 `currentcolor` 与十六进制）。
   - 公开 `cascade.cp` `cssEvalSupports`/`cssEvalSupportsDecl` 至 `cssom_impl.cp`，同时保留 `cssom.js` `declSupported` 精细逐属性校验以保证 `css-conditional/` 113/135 通过率零回退。
+- **Phase 1319A — `CSSStyleDeclaration` 下沉与 `JS_IsArray` 签名修正**:
+  - `src/js/impl/css_style_decl_impl.cp` 使用 `ArenaAllocator` 每调用作用域隔离内联样式 `StyleMap`，避免跨调用悬垂与泄漏；将 `JS_IsArray` 从旧版 2 参 `i32` 修正为 QuickJS-NG 单参 `bool`，彻底修复 `expandShorthand` 对 `flex: 1 0 stretch` 等简写数组返回值的识别。

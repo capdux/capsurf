@@ -6347,3 +6347,7 @@
   - `src/js/impl/cssom_impl.cp` (新增): 暴露 `__capsurf_css_eval_supports`、`__capsurf_css_decl_supported`（对接 `src/css/cascade.cp`）与 `__capsurf_named_color_rgb`（对接 `cap:css` `CssColor.parse`）。
   - `src/css/cascade.cp`, `src/js/dom_binding.cp`: 公开 `cssEvalSupports`/`cssEvalSupportsDecl` 并注册 `registerCssomHelpers`。
   - `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `NAMED_COLORS_MAP` 并改为调用 `__capsurf_named_color_rgb`；`runtime.js` 降至 `4,239,885` B（-4,964 B）。
+- **Phase 1319A (`CSSStyleDeclaration` CP Sink)**:
+  - `src/js/impl/css_style_decl_impl.cp` (新增): 实现完整内联样式解析、简写展开/折叠、`!important`、`pendingVar`、Proxy get/set/keys/descriptor 与序列化。
+  - `src/js/qjs_engine.cp`, `src/js/dom_binding.cp`: 修复 `JS_IsArray` 为 QuickJS-NG 单参 `bool` 签名并注册 `registerCssStyleDeclHelpers`。
+  - `src/js/shim/element/element.js`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 L7-1071 并替换为极简 Proxy 壳；`runtime.js` 降至 `4,201,064` B（-38,821 B）。

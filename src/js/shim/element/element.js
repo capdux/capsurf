@@ -9,312 +9,6 @@ const STYLE_DECL_MEMBERS = new Set([
   "getPropertyValue", "getPropertyPriority", "removeProperty"
 ]);
 
-const STYLE_LEGACY_ALIASES = {
-  "cssfloat": "float",
-  "css-float": "float",
-  "grid-row-gap": "row-gap",
-  "grid-column-gap": "column-gap",
-  "grid-gap": "gap",
-  "word-wrap": "overflow-wrap",
-  "-webkit-border-radius": "border-radius",
-  "-webkit-border-top-left-radius": "border-top-left-radius",
-  "-webkit-border-top-right-radius": "border-top-right-radius",
-  "-webkit-border-bottom-right-radius": "border-bottom-right-radius",
-  "-webkit-border-bottom-left-radius": "border-bottom-left-radius",
-  "-webkit-appearance": "appearance",
-  "-webkit-align-content": "align-content",
-  "-webkit-align-items": "align-items",
-  "-webkit-align-self": "align-self",
-  "-webkit-flex": "flex",
-  "-webkit-flex-basis": "flex-basis",
-  "-webkit-flex-direction": "flex-direction",
-  "-webkit-flex-flow": "flex-flow",
-  "-webkit-flex-grow": "flex-grow",
-  "-webkit-flex-shrink": "flex-shrink",
-  "-webkit-flex-wrap": "flex-wrap",
-  "-webkit-justify-content": "justify-content",
-  "-webkit-order": "order",
-};
-
-const BG_LONGHANDS = [
-  "background-image",
-  "background-position",
-  "background-size",
-  "background-repeat",
-  "background-attachment",
-  "background-origin",
-  "background-clip",
-  "background-color",
-];
-
-const CSS_WIDE_KEYWORDS = new Set(["initial", "inherit", "unset", "revert", "revert-layer", "revert-rule"]);
-
-function normalizeStylePropKey(p) {
-  const str = String(p).trim();
-  if (str.startsWith("--")) return str;
-  const lower = str.toLowerCase();
-  return STYLE_LEGACY_ALIASES[lower] || lower;
-}
-
-function splitCssWhitespaceTokens(val) {
-  const tokens = [];
-  let cur = "";
-  let depth = 0;
-  let quote = "";
-  for (let i = 0; i < val.length; i++) {
-    const ch = val[i];
-    if (quote) {
-      cur += ch;
-      if (ch === quote && val[i - 1] !== "\\") quote = "";
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-      cur += ch;
-    } else if (ch === "(") {
-      depth++;
-      cur += ch;
-    } else if (ch === ")") {
-      if (depth > 0) depth--;
-      cur += ch;
-    } else if (depth === 0 && /\s/.test(ch)) {
-      if (cur) {
-        tokens.push(cur);
-        cur = "";
-      }
-    } else {
-      cur += ch;
-    }
-  }
-  if (cur) tokens.push(cur);
-  return tokens;
-}
-
-function expandFourSideValues(val) {
-  const parts = splitCssWhitespaceTokens(val);
-  if (parts.length === 1) return [parts[0], parts[0], parts[0], parts[0]];
-  if (parts.length === 2) return [parts[0], parts[1], parts[0], parts[1]];
-  if (parts.length === 3) return [parts[0], parts[1], parts[2], parts[1]];
-  if (parts.length === 4) return [parts[0], parts[1], parts[2], parts[3]];
-  return null;
-}
-
-function collapseFourSideValues(vals) {
-  if (vals[0] === vals[1] && vals[1] === vals[2] && vals[2] === vals[3]) return vals[0];
-  if (vals[0] === vals[2] && vals[1] === vals[3]) return vals[0] + " " + vals[1];
-  if (vals[1] === vals[3]) return vals[0] + " " + vals[1] + " " + vals[2];
-  return vals.join(" ");
-}
-
-function isValidInlinePropValue(key, val) {
-  const v = String(val).trim();
-  if (!v) return false;
-  if (key === "size" || key === "page-orientation") return false;
-  if (key.startsWith("--")) return key.length > 2;
-  const lower = v.toLowerCase();
-  if (CSS_WIDE_KEYWORDS.has(lower)) return true;
-  if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_isValidCssValue === "function" && !globalThis.__capsurf_isValidCssValue(key, v)) {
-    return false;
-  }
-  if (key === "z-index") {
-    if (lower === "auto") return true;
-    if (/^[+-]?\d+$/.test(v)) return true;
-    if (/^(?:calc|min|max|clamp|round|mod|rem|abs|sign|var|env)\s*\(/i.test(v)) return true;
-    return false;
-  }
-  return true;
-}
-
-function serializeInlineSpecifiedValue(key, val) {
-  if (!val || typeof val !== "string") return val || "";
-  if (key.startsWith("--")) return val;
-  const v = val.trim();
-  if (/^url\([^)]*$/i.test(v)) return v + ")";
-  if (key === "border-shape") return v.replace(/\bat\s+center\s*\)$/i, "at center center)");
-  if (key === "flow-tolerance" && (v === "0" || v === "+0" || v === "-0")) return "0px";
-  if ((key === "grid" || key === "grid-template" || key === "grid-template-areas") &&
-      typeof globalThis.__capsurf_normalizeCssValue === "function") {
-    return globalThis.__capsurf_normalizeCssValue(key, v);
-  }
-  // CSS Color 4: legacy rgb()/rgba() with `none` channel serializes `none` as `0` for specified value
-  if ((key === "color" || key.endsWith("-color")) && /^rgba?\s*\(/i.test(v) && /\bnone\b/i.test(v)) {
-    const m = v.match(/^rgba?\(\s*([^\s,/]+)\s+([^\s,/]+)\s+([^\s,/]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i);
-    if (m) {
-      const parseC = function (c) {
-        const cl = c.toLowerCase();
-        if (cl === "none") return 0;
-        if (cl.endsWith("%")) return Math.round((parseFloat(cl) / 100) * 255);
-        return Math.round(parseFloat(cl));
-      };
-      const r = Math.min(255, Math.max(0, parseC(m[1])));
-      const g = Math.min(255, Math.max(0, parseC(m[2])));
-      const b = Math.min(255, Math.max(0, parseC(m[3])));
-      if (!isNaN(r) && !isNaN(g) && !isNaN(b)) {
-        if (m[4] !== undefined) {
-          const al = m[4].toLowerCase();
-          const a = al === "none" ? 0 : (al.endsWith("%") ? parseFloat(al) / 100 : parseFloat(al));
-          if (!isNaN(a) && a < 1) {
-            return "rgba(" + r + ", " + g + ", " + b + ", " + a + ")";
-          }
-        }
-        return "rgb(" + r + ", " + g + ", " + b + ")";
-      }
-    }
-  }
-  return v;
-}
-
-function setEntryInStyleMap(map, key, rawName, val, pri) {
-  if (key === "margin" || key === "padding") {
-    const sides = expandFourSideValues(val);
-    if (sides) {
-      map.delete(key);
-      const names = [key + "-top", key + "-right", key + "-bottom", key + "-left"];
-      for (let i = 0; i < 4; i++) {
-        map.delete(names[i]);
-        map.set(names[i], { name: names[i], value: sides[i], priority: pri });
-      }
-      return;
-    }
-  }
-  if (key === "gap") {
-    const parts = splitCssWhitespaceTokens(val);
-    if (parts.length === 1 || parts.length === 2) {
-      map.delete("gap");
-      map.delete("grid-gap");
-      map.delete("row-gap");
-      map.delete("column-gap");
-      map.set("row-gap", { name: "row-gap", value: parts[0], priority: pri });
-      map.set("column-gap", { name: "column-gap", value: parts.length === 2 ? parts[1] : parts[0], priority: pri });
-      return;
-    }
-  }
-  if (key !== "background" && !key.startsWith("--") && typeof globalThis !== "undefined" &&
-      typeof globalThis.__capsurf_shorthandLonghands === "object" &&
-      globalThis.__capsurf_shorthandLonghands[key] &&
-      typeof globalThis.__capsurf_expandShorthand === "function") {
-    const expanded = globalThis.__capsurf_expandShorthand(key, val);
-    if (expanded) {
-      map.delete(key);
-      for (let i = 0; i < expanded.length; i++) {
-        const [lh, lv] = expanded[i];
-        const cur = map.get(lh);
-        if (cur && cur.priority === "important" && pri !== "important") continue;
-        map.delete(lh);
-        map.set(lh, { name: lh, value: lv, priority: pri });
-      }
-      return;
-    }
-  }
-  if (key === "background") {
-    const expFn = typeof globalThis !== "undefined" && typeof globalThis.__capsurf_expandShorthand === "function" ? globalThis.__capsurf_expandShorthand : null;
-    const expanded = expFn ? expFn("background", val) : null;
-    if (expanded) {
-      map.delete("background");
-      map.delete("background-position-x");
-      map.delete("background-position-y");
-      for (let i = 0; i < expanded.length; i++) {
-        const [lh, lv] = expanded[i];
-        map.delete(lh);
-        map.set(lh, { name: lh, value: lv, priority: pri });
-      }
-      return;
-    }
-    map.delete("background");
-    map.delete("background-position-x");
-    map.delete("background-position-y");
-    const lower = val.trim().toLowerCase();
-    const defaults = {
-      "background-image": "none",
-      "background-position": "0% 0%",
-      "background-size": "auto",
-      "background-repeat": "repeat",
-      "background-attachment": "scroll",
-      "background-origin": "padding-box",
-      "background-clip": "border-box",
-      "background-color": "transparent",
-    };
-    if (lower !== "none" && lower !== "initial" && lower !== "transparent") {
-      if (lower.indexOf("url(") !== -1 || lower.indexOf("gradient(") !== -1) {
-        defaults["background-image"] = val;
-      } else {
-        defaults["background-color"] = val;
-      }
-    }
-    for (let i = 0; i < BG_LONGHANDS.length; i++) {
-      const lh = BG_LONGHANDS[i];
-      map.delete(lh);
-      map.set(lh, { name: lh, value: defaults[lh], priority: pri });
-    }
-    return;
-  }
-  if (!key.startsWith("--") && typeof globalThis !== "undefined" && typeof globalThis.__capsurf_normalizeCssValue === "function") {
-    val = globalThis.__capsurf_normalizeCssValue(key, val);
-  }
-  map.delete(key);
-  map.set(key, { name: key.startsWith("--") ? rawName : key, value: val, priority: pri });
-}
-
-function removeKeyFromStyleMap(map, key) {
-  let oldVal = "";
-  if (key === "margin" || key === "padding") {
-    if (map.has(key)) {
-      oldVal = map.get(key).value;
-      map.delete(key);
-    }
-    const names = [key + "-top", key + "-right", key + "-bottom", key + "-left"];
-    for (let i = 0; i < 4; i++) {
-      if (map.has(names[i])) {
-        if (!oldVal) oldVal = map.get(names[i]).value;
-        map.delete(names[i]);
-      }
-    }
-    return oldVal;
-  }
-  if (key === "gap") {
-    if (map.has("gap")) { oldVal = map.get("gap").value; map.delete("gap"); }
-    if (map.has("row-gap")) { if (!oldVal) oldVal = map.get("row-gap").value; map.delete("row-gap"); }
-    if (map.has("column-gap")) { if (!oldVal) oldVal = map.get("column-gap").value; map.delete("column-gap"); }
-    return oldVal;
-  }
-  if (key === "grid" || key === "grid-template" || key === "overscroll-behavior" || key === "overflow") {
-    const lhs = typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[key];
-    if (lhs) {
-      if (map.has(key)) { oldVal = map.get(key).value; map.delete(key); }
-      for (let i = 0; i < lhs.length; i++) {
-        if (map.has(lhs[i])) {
-          if (!oldVal) oldVal = map.get(lhs[i]).value;
-          map.delete(lhs[i]);
-        }
-      }
-      return oldVal;
-    }
-  }
-  if (key === "background") {
-    if (map.has("background")) { oldVal = map.get("background").value; map.delete("background"); }
-    for (let i = 0; i < BG_LONGHANDS.length; i++) {
-      if (map.has(BG_LONGHANDS[i])) {
-        if (!oldVal) oldVal = map.get(BG_LONGHANDS[i]).value;
-        map.delete(BG_LONGHANDS[i]);
-      }
-    }
-    map.delete("background-position-x");
-    map.delete("background-position-y");
-    return oldVal;
-  }
-  if (key === "background-position") {
-    map.delete("background-position-x");
-    map.delete("background-position-y");
-  }
-  const old = map.get(key);
-  map.delete(key);
-  if (key === "float") map.delete("css-float");
-  if (key === "transform" || key === "-webkit-transform" || key === "-moz-transform") {
-    map.delete("transform");
-    map.delete("-webkit-transform");
-    map.delete("-moz-transform");
-  }
-  return old ? old.value : "";
-}
-
 function getStyleBaseURL(el) {
   try {
     if (el && el.ownerDocument && el.ownerDocument.baseURI) return String(el.ownerDocument.baseURI);
@@ -324,733 +18,132 @@ function getStyleBaseURL(el) {
   return "";
 }
 
-function parseStyleMapForEl(element, rawOverride) {
-  const raw = rawOverride !== undefined ? rawOverride : (element.getAttribute("style") || "");
-  if (!raw) return new Map();
-  const baseForParse = rawOverride !== undefined ? getStyleBaseURL(element) : (element._styleAttrBaseURL || getStyleBaseURL(element));
-  const map = new Map();
-  const parts = raw.split(";");
-  for (let i = 0; i < parts.length; i++) {
-    const p = parts[i].trim();
-    if (!p) continue;
-    const colon = p.indexOf(":");
-    if (colon !== -1) {
-      const rawKey = p.slice(0, colon).trim();
-      const k = normalizeStylePropKey(rawKey);
-      if (k === "--") continue;
-      let rawV = p.slice(colon + 1);
-      let v = rawV.trim();
-      let pri = "";
-      if (/!\s*important\s*$/i.test(v)) {
-        pri = "important";
-        v = v.replace(/\s*!\s*important\s*$/i, "").trim();
-      }
-      v = v.replace(/^(?:\/\*[\s\S]*?\*\/\s*)+/, "").replace(/(?:\s*\/\*[\s\S]*?\*\/)+$/, "").trim();
-      if (k.startsWith("--")) {
-        if (v === "") v = " ";
-        const cur = map.get(k);
-        if (!cur || cur.priority !== "important" || pri === "important") {
-          setEntryInStyleMap(map, k, rawKey, v, pri);
-        }
-        continue;
-      }
-      if (v !== "") {
-        if (!k.startsWith("--") && typeof globalThis !== "undefined" &&
-            typeof globalThis.__isCssPropertySupported === "function" &&
-            !globalThis.__isCssPropertySupported(k) &&
-            !Object.prototype.hasOwnProperty.call(LEGACY_CSS_ALIASES, k)) {
-          continue;
-        }
-        if (!k.startsWith("--") && /(?:^|[^a-z0-9_-])var\(/i.test(v) && !isValidInlinePropValue(k, v)) continue;
-        if (k === "all" || k === "place-self" || k === "place-items" || k === "place-content") {
-          if (isValidInlinePropValue(k, v)) setEntryWithShorthand(map, k, rawKey, v, pri);
-        } else if (k === "border-radius" || k === "column-rule" || k === "columns" || k === "border-color" || k === "border-style" || k === "border-width" || k === "overscroll-behavior" || k === "overflow" ||
-            (v.indexOf("var(") !== -1 && (k === "margin" || k === "padding" || (typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[k])))) {
-          setEntryWithShorthand(map, k, rawKey, v, pri);
-        } else {
-          if (!k.startsWith("--") && /(?:^|[^a-z0-9_-])env\(/i.test(v) && !isValidInlinePropValue(k, v)) continue;
-          const cur = map.get(k);
-          if (!cur || cur.priority !== "important" || pri === "important") {
-            setEntryInStyleMap(map, k, k === "appearance" ? "appearance" : rawKey, v, pri);
-          }
-        }
-      }
-    }
-  }
-  return map;
+const styleTargetInfoMap = new WeakMap();
+
+function _elStyleRaw(el) {
+  return el ? (el.getAttribute("style") || "") : "";
 }
 
-function formatStyleMap(map) {
-  if (map.size === 0) return "";
-  if (map.size === 1) {
-    const entry = map.values().next().value;
-    if (!entry.pendingVar) {
-      return entry.name + ": " + entry.value + (entry.priority ? " !" + entry.priority : "") + ";";
-    }
-  }
-  const arr = [];
-    const skip = new Set();
-    const foldPairs = [
-      ["flex", ["flex-grow", "flex-shrink", "flex-basis"]],
-      ["flex-flow", ["flex-direction", "flex-wrap"]],
-      ["gap", ["row-gap", "column-gap"]]
-    ];
-    const folded = new Map();
-    for (let fi = 0; fi < foldPairs.length; fi++) {
-      const [sh, lhs] = foldPairs[fi];
-      const entries = lhs.map((lh) => map.get(lh));
-      if (entries.every((e) => e && entries[0] && e.priority === entries[0].priority && /^(?:inherit|initial|unset|revert|revert-layer)$/i.test(e.value) && e.value.toLowerCase() === entries[0].value.toLowerCase())) {
-        lhs.forEach((lh) => skip.add(lh));
-        folded.set(lhs[0], { name: sh, value: entries[0].value.toLowerCase(), priority: entries[0].priority });
-      }
-    }
-    const brLhs = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"];
-    const brEntries = brLhs.map((lh) => map.get(lh));
-    const brHasWide = brEntries.some((e) => e && CSS_WIDE_KEYWORDS.has(String(e.value || "").toLowerCase()));
-    const brAllSameWide = brHasWide && brEntries.every((e) => e && brEntries[0] && String(e.value || "").toLowerCase() === String(brEntries[0].value || "").toLowerCase());
-    if (brEntries.every((e) => e && brEntries[0] && e.priority === brEntries[0].priority) &&
-        (!brHasWide || brAllSameWide) &&
-        typeof globalThis !== "undefined" && typeof globalThis.__capsurf_serializeShorthand === "function") {
-      const brVal = globalThis.__capsurf_serializeShorthand("border-radius", (lh) => map.get(lh).value);
-      if (brVal) {
-        brLhs.forEach((lh) => skip.add(lh));
-        folded.set(brLhs[0], { name: "border-radius", value: brVal, priority: brEntries[0].priority });
-      }
-    }
-    if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_serializeShorthand === "function") {
-      const foldShorthand = (shName, lhs, requireContiguous) => {
-        const entries = lhs.map((lh) => map.get(lh));
-        if (!entries.every((e) => e && !e.pendingVar && !/\bvar\(/i.test(e.value) && entries[0] && e.priority === entries[0].priority)) return false;
-        const val = globalThis.__capsurf_serializeShorthand(shName, (lh) => map.get(lh).value);
-        if (!val) return false;
-        const lhSet = new Set(lhs);
-        let firstKey = lhs[0];
-        let minIdx = -1, maxIdx = -1, idx = 0;
-        for (const mk of map.keys()) {
-          if (lhSet.has(mk)) {
-            if (minIdx === -1) { minIdx = idx; firstKey = mk; }
-            maxIdx = idx;
-          }
-          idx++;
-        }
-        if (requireContiguous && (minIdx === -1 || (maxIdx - minIdx + 1) !== lhs.length)) return false;
-        lhs.forEach((lh) => skip.add(lh));
-        folded.set(firstKey, { name: shName, value: val, priority: entries[0].priority });
-        return true;
-      };
-      if (!foldShorthand("grid", ["grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns"])) {
-        foldShorthand("grid-template", ["grid-template-rows", "grid-template-columns", "grid-template-areas"]);
-      }
-      foldShorthand("overscroll-behavior", ["overscroll-behavior-x", "overscroll-behavior-y"]);
-      foldShorthand("overflow", ["overflow-x", "overflow-y"]);
-      foldShorthand("gap", ["row-gap", "column-gap"]);
-      foldShorthand("margin", ["margin-top", "margin-right", "margin-bottom", "margin-left"], true);
-      foldShorthand("padding", ["padding-top", "padding-right", "padding-bottom", "padding-left"], true);
-      foldShorthand("margin-inline", ["margin-inline-start", "margin-inline-end"], true);
-      foldShorthand("margin-block", ["margin-block-start", "margin-block-end"], true);
-      foldShorthand("padding-inline", ["padding-inline-start", "padding-inline-end"], true);
-      foldShorthand("padding-block", ["padding-block-start", "padding-block-end"], true);
-    }
-    const bgEntries = BG_LONGHANDS.map((lh) => map.get(lh));
-    if (bgEntries.every((e) => e && !e.pendingVar && bgEntries[0] && e.priority === bgEntries[0].priority) &&
-        bgEntries[0].value === "none" && bgEntries[1].value === "0% 0%" && bgEntries[2].value === "auto" &&
-        bgEntries[3].value === "repeat" && bgEntries[4].value === "scroll" && bgEntries[5].value === "padding-box" &&
-        bgEntries[6].value === "border-box" && bgEntries[7].value) {
-      BG_LONGHANDS.forEach((lh) => skip.add(lh));
-      folded.set(BG_LONGHANDS[0], { name: "background", value: bgEntries[7].value, priority: bgEntries[0].priority });
-    }
-    for (const [k, entry] of map.entries()) {
-      if (folded.has(k)) {
-        const fe = folded.get(k);
-        let s = fe.name + ": " + fe.value;
-        if (fe.priority) s += " !" + fe.priority;
-        arr.push(s + ";");
-        continue;
-      }
-      if (skip.has(k)) continue;
-      if (entry.pendingVar && entry.pendingOwner) {
-        const owner = entry.pendingOwner;
-        const pv = entry.pendingVar;
-        const pPri = entry.priority;
-        for (const [ok, oe] of map.entries()) {
-          if (oe.pendingOwner === owner && oe.pendingVar === pv && oe.priority === pPri) {
-            skip.add(ok);
-          }
-        }
-        let s = owner + ": " + pv;
-        if (pPri) s += " !" + pPri;
-        arr.push(s + ";");
-        continue;
-      }
-      let s = entry.name + ": " + entry.value;
-      if (entry.priority) s += " !" + entry.priority;
-      arr.push(s + ";");
-    }
-    return arr.join(" ");
-  }
-
-function serializeStyleMapForEl(element, map) {
+function _commitStyleUpdate(el, cssText, displayNoneState) {
   if (typeof globalThis !== "undefined" && typeof globalThis.__capsurf_ensureBeforeChangeSnapshot === "function") {
-    globalThis.__capsurf_ensureBeforeChangeSnapshot(element);
+    globalThis.__capsurf_ensureBeforeChangeSnapshot(el);
   }
-  const res = formatStyleMap(map);
-  if (res.length > 0) {
-    element.setAttribute("style", res);
-  } else {
-    element.setAttribute("style", "");
-  }
+  el.setAttribute("style", cssText || "");
+  if (displayNoneState === 1) el._displayNone = true;
+  else if (displayNoneState === 0) el._displayNone = false;
 }
 
-function propToKebab(p) {
-    if (typeof p !== "string") return "";
-    if (p.startsWith("--")) return p;
-    if (p === "cssFloat") return "float";
-    let body = p;
-    let prefix = "";
-    if (p.startsWith("webkit") || p.startsWith("Webkit")) {
-      prefix = "-webkit-";
-      body = p.slice(6);
-    } else if (p.startsWith("Moz")) {
-      prefix = "-moz-";
-      body = p.slice(3);
-    }
-    if (body.length > 0) {
-      body = body[0].toLowerCase() + body.slice(1);
-    }
-    return prefix + body.replace(/[A-Z]/g, function (m) { return "-" + m.toLowerCase(); });
-  }
+const INLINE_STYLE_METHODS = {
+  item: function (idx) {
+    const element = styleTargetInfoMap.get(this);
+    return element ? globalThis.__capsurf_style_item(_elStyleRaw(element), Number(idx) >>> 0) : "";
+  },
+  getPropertyValue: function (p) {
+    const element = styleTargetInfoMap.get(this);
+    return element ? globalThis.__capsurf_style_get_prop(_elStyleRaw(element), String(p), false) : "";
+  },
+  getPropertyPriority: function (p) {
+    const element = styleTargetInfoMap.get(this);
+    return element ? globalThis.__capsurf_style_get_priority(_elStyleRaw(element), String(p)) : "";
+  },
+  setProperty: function (p, val, priority) {
+    const element = styleTargetInfoMap.get(this);
+    if (!element) return;
+    const res = globalThis.__capsurf_style_set_prop(
+      _elStyleRaw(element),
+      String(p),
+      val === null || val === undefined ? "" : String(val),
+      priority === undefined || priority === null ? "" : String(priority),
+      false
+    );
+    if (res && res[0]) _commitStyleUpdate(element, res[1], res[2]);
+    else if (res && res[2] === 0) element._displayNone = false;
+  },
+  removeProperty: function (p) {
+    const element = styleTargetInfoMap.get(this);
+    if (!element) return "";
+    const res = globalThis.__capsurf_style_remove_prop(_elStyleRaw(element), String(p));
+    if (res && res[3]) element._displayNone = false;
+    if (res && res[0]) _commitStyleUpdate(element, res[2], -1);
+    return res ? res[1] : "";
+  },
+};
 
-  function lookupPropertyValue(map, key) {
-    const entry = map.get(key);
-    if (entry && key !== "font") return serializeInlineSpecifiedValue(key, entry.value);
-    if (key === "margin" || key === "padding") {
-      const names = [key + "-top", key + "-right", key + "-bottom", key + "-left"];
-      const vals = [];
-      let pri = null;
-      let pVar = null;
-      let hasPVar = false;
-      let allPVar = true;
-      for (let i = 0; i < 4; i++) {
-        const e = map.get(names[i]);
-        if (!e) return "";
-        if (pri === null) pri = e.priority;
-        else if (pri !== e.priority) return "";
-        if (e.pendingVar) {
-          hasPVar = true;
-          if (pVar === null) pVar = e.pendingVar;
-          else if (pVar !== e.pendingVar || e.pendingOwner !== key) return "";
-        } else {
-          allPVar = false;
-          if (/\bvar\(/i.test(e.value)) return "";
-        }
-        vals.push(e.value);
+const INLINE_STYLE_PROXY_HANDLER = {
+  get: function (target, prop) {
+    const element = styleTargetInfoMap.get(target);
+    if (typeof prop === "symbol") {
+      if (prop === Symbol.iterator) {
+        return function* () {
+          const keys = globalThis.__capsurf_style_keys(_elStyleRaw(element));
+          for (let i = 0; i < keys.length; i++) yield keys[i];
+        };
       }
-      if (hasPVar) return allPVar ? pVar : "";
-      return collapseFourSideValues(vals);
+      return target[prop];
     }
-    if (key === "gap") {
-      const rg = map.get("row-gap");
-      const cg = map.get("column-gap");
-      if (rg && cg && rg.priority === cg.priority) {
-        if (rg.pendingVar && cg.pendingVar && rg.pendingVar === cg.pendingVar) return rg.pendingVar;
-        if ((!rg.pendingVar && /\bvar\(/i.test(rg.value)) || (!cg.pendingVar && /\bvar\(/i.test(cg.value))) return "";
-        return rg.value === cg.value ? rg.value : (rg.value + " " + cg.value);
-      }
-      return "";
-    }
-    if (key === "all" && typeof globalThis !== "undefined" && Array.isArray(globalThis.__capsurf_allExpandLonghands)) {
-      const allLhs = globalThis.__capsurf_allExpandLonghands;
-      let kw = null, pri = null;
-      for (let i = 0; i < allLhs.length; i++) {
-        const le = map.get(allLhs[i]);
-        if (!le) return "";
-        const v = String(le.value || "").trim().toLowerCase();
-        if (kw === null) {
-          if (!CSS_WIDE_KEYWORDS.has(v)) return "";
-          kw = v;
-          pri = le.priority;
-        } else if (v !== kw || le.priority !== pri) {
-          return "";
-        }
-      }
-      return kw || "";
-    }
-    if (typeof globalThis.__capsurf_shorthandLonghands === "object" &&
-        globalThis.__capsurf_shorthandLonghands[key] &&
-        typeof globalThis.__capsurf_serializeShorthand === "function") {
-      const lhs = globalThis.__capsurf_shorthandLonghands[key];
-      let pri = null;
-      let pVar = null;
-      let hasPVar = false;
-      let allPVar = true;
-      for (let i = 0; i < lhs.length; i++) {
-        const e = map.get(lhs[i]);
-        if (!e) return "";
-        if (pri === null) pri = e.priority;
-        else if (pri !== e.priority) return "";
-        if (e.pendingVar) {
-          hasPVar = true;
-          if (pVar === null) pVar = e.pendingVar;
-          else if (pVar !== e.pendingVar || e.pendingOwner !== key) return "";
-        } else {
-          allPVar = false;
-          if (/\bvar\(/i.test(e.value)) return "";
-        }
-      }
-      if (hasPVar) return allPVar ? pVar : "";
-      if (key === "font" && globalThis.__capsurf_shorthandLonghands["font-variant"]) {
-        const fvLhs = globalThis.__capsurf_shorthandLonghands["font-variant"];
-        for (let i = 0; i < fvLhs.length; i++) {
-          const lh = fvLhs[i];
-          if (lh === "font-variant-caps") continue;
-          const fe = map.get(lh);
-          if (fe && (fe.value !== "normal" || fe.priority !== pri)) return "";
-        }
-      }
-      return globalThis.__capsurf_serializeShorthand(key, (lh) => map.get(lh).value);
-    }
-    if (Object.prototype.hasOwnProperty.call(LEGACY_CSS_ALIASES, key)) {
-      return lookupPropertyValue(map, LEGACY_CSS_ALIASES[key]);
-    }
-    if (key === "font" && map.has("font")) {
-      const fVal = map.get("font").value;
-      let fv = lookupPropertyValue(map, "font-variant");
-      if (!fv && map.has("font-variant")) fv = map.get("font-variant").value;
-      if (!fv && map.has("font-variant-caps")) {
-        const capsVal = map.get("font-variant-caps").value;
-        const otherFv = ["font-variant-ligatures", "font-variant-alternates", "font-variant-numeric", "font-variant-east-asian", "font-variant-position", "font-variant-emoji"];
-        const allOtherNormal = otherFv.every((k) => !map.has(k) || map.get(k).value === "normal");
-        fv = allOtherNormal ? capsVal : "__non_css2__";
-      }
-      if (fv && fv !== "normal") {
-        if (fv === "small-caps") return fVal.startsWith("small-caps ") ? fVal : ("small-caps " + fVal);
-        return "";
-      }
-      return fVal;
-    }
-    if (key === "float") {
-      const e = map.get("css-float");
-      if (e) return e.value;
-    } else if (key === "-webkit-transform") {
-      const e = map.get("transform");
-      if (e) return e.value;
-    } else if (key === "transform") {
-      const e = map.get("-webkit-transform");
-      if (e) return e.value;
-    } else if (key === "font-stretch") {
-      const e = map.get("font-width");
-      if (e) return e.value;
-    } else if (key === "font-width") {
-      const e = map.get("font-stretch");
-      if (e) return e.value;
-    } else if (key === "-webkit-align-content") {
-      const e = map.get("align-content");
-      if (e) return e.value;
-    } else if (key === "align-content") {
-      const e = map.get("-webkit-align-content");
-      if (e) return e.value;
-    } else if (key === "-webkit-appearance") {
-      const e = map.get("appearance");
-      if (e) return e.value;
-    } else if (key === "appearance") {
-      const e = map.get("-webkit-appearance");
-      if (e) return e.value;
-    }
-    return "";
-  }
-
-  const LEGACY_CSS_ALIASES = {
-    "-webkit-border-radius": "border-radius",
-    "-webkit-border-top-left-radius": "border-top-left-radius",
-    "-webkit-border-top-right-radius": "border-top-right-radius",
-    "-webkit-border-bottom-right-radius": "border-bottom-right-radius",
-    "-webkit-border-bottom-left-radius": "border-bottom-left-radius",
-    "-webkit-appearance": "appearance",
-    "-webkit-align-content": "align-content",
-    "-webkit-align-items": "align-items",
-    "-webkit-align-self": "align-self",
-    "-webkit-flex": "flex",
-    "-webkit-flex-basis": "flex-basis",
-    "-webkit-flex-direction": "flex-direction",
-    "-webkit-flex-flow": "flex-flow",
-    "-webkit-flex-grow": "flex-grow",
-    "-webkit-flex-shrink": "flex-shrink",
-    "-webkit-flex-wrap": "flex-wrap",
-    "-webkit-justify-content": "justify-content",
-    "-webkit-order": "order",
-    "font-stretch": "font-width"
-  };
-
-  function setEntryWithShorthand(map, key, rawName, normV, pri) {
-    if (Object.prototype.hasOwnProperty.call(LEGACY_CSS_ALIASES, key)) {
-      const target = LEGACY_CSS_ALIASES[key];
-      setEntryWithShorthand(map, target, target, normV, pri);
-      return;
-    }
-    if (!key.startsWith("--") && typeof globalThis.__capsurf_expandShorthand === "function") {
-      let expanded = globalThis.__capsurf_expandShorthand(key, normV);
-      const isPendingVar = normV.indexOf("var(") !== -1;
-      if (!expanded && isPendingVar && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[key]) {
-        expanded = globalThis.__capsurf_shorthandLonghands[key].map((lh) => [lh, ""]);
-      }
-      if (expanded) {
-        map.delete(key);
-        for (let i = 0; i < expanded.length; i++) {
-          const lh = expanded[i][0];
-          const cur = map.get(lh);
-          if (cur && cur.priority === "important" && pri !== "important") continue;
-          if (isPendingVar) {
-            map.delete(lh);
-            map.set(lh, { name: lh, value: "", priority: pri, pendingVar: normV, pendingOwner: key });
-          } else {
-            setEntryInStyleMap(map, lh, lh, expanded[i][1], pri);
-          }
-        }
-        if (key === "font" && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands["font-variant"]) {
-          const fvLhs = globalThis.__capsurf_shorthandLonghands["font-variant"];
-          for (let i = 0; i < fvLhs.length; i++) {
-            const lh = fvLhs[i];
-            if (lh === "font-variant-caps") continue;
-            const cur = map.get(lh);
-            if (cur && cur.priority === "important" && pri !== "important") continue;
-            if (isPendingVar) {
-              map.delete(lh);
-              map.set(lh, { name: lh, value: "", priority: pri, pendingVar: normV, pendingOwner: key });
-            } else {
-              setEntryInStyleMap(map, lh, lh, "normal", pri);
-            }
-          }
-        }
-        return;
-      }
-    }
-    setEntryInStyleMap(map, key, rawName, normV, pri);
-    if (key === "font" && !/\bvar\(/i.test(normV) && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands["font-variant"]) {
-      const fvLhs = globalThis.__capsurf_shorthandLonghands["font-variant"];
-      for (let i = 0; i < fvLhs.length; i++) {
-        setEntryInStyleMap(map, fvLhs[i], fvLhs[i], "normal", pri);
-      }
-    }
-  }
-
-  function removeKeyWithShorthand(map, key) {
-    if (Object.prototype.hasOwnProperty.call(LEGACY_CSS_ALIASES, key)) {
-      return removeKeyWithShorthand(map, LEGACY_CSS_ALIASES[key]);
-    }
-    let prev = removeKeyFromStyleMap(map, key);
-    if (key === "all") {
-      const toDelete = [];
-      for (const k of map.keys()) {
-        if (!k.startsWith("--") && k !== "direction" && k !== "unicode-bidi") {
-          toDelete.push(k);
-        }
-      }
-      for (let i = 0; i < toDelete.length; i++) {
-        const p = removeKeyFromStyleMap(map, toDelete[i]);
-        if (!prev && p) prev = p;
-      }
-      return prev;
-    }
-    if (!key.startsWith("--") && typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[key]) {
-      const lhs = globalThis.__capsurf_shorthandLonghands[key];
-      for (let i = 0; i < lhs.length; i++) {
-        const p = removeKeyFromStyleMap(map, lhs[i]);
-        if (!prev && p) prev = p;
-      }
-    }
-    return prev;
-  }
-
-  const styleTargetInfoMap = new WeakMap();
-
-  const INLINE_STYLE_METHODS = {
-    item: function (idx) {
-      const element = styleTargetInfoMap.get(this);
-      if (!element) return "";
-      const i = Number(idx) >>> 0;
-      const map = parseStyleMapForEl(element);
-      let count = 0;
-      for (const entry of map.values()) {
-        if (count === i) return entry.name;
-        count++;
-      }
-      return "";
-    },
-    getPropertyValue: function (p) {
-      const element = styleTargetInfoMap.get(this);
-      if (!element) return "";
-      const pRaw = String(p);
-      if (pRaw.startsWith("--") && /\s/.test(pRaw)) return "";
-      const map = parseStyleMapForEl(element);
-      const key = normalizeStylePropKey(p);
-      return lookupPropertyValue(map, key);
-    },
-    getPropertyPriority: function (p) {
-      const element = styleTargetInfoMap.get(this);
-      if (!element) return "";
-      const map = parseStyleMapForEl(element);
-      const key = normalizeStylePropKey(p);
-      const entry = map.get(key);
-      if (entry) return entry.priority;
-      if (key === "all" && typeof globalThis !== "undefined" && Array.isArray(globalThis.__capsurf_allExpandLonghands)) {
-        const allLhs = globalThis.__capsurf_allExpandLonghands;
-        let kw = null, pri = null;
-        for (let i = 0; i < allLhs.length; i++) {
-          const le = map.get(allLhs[i]);
-          if (!le) return "";
-          const v = String(le.value || "").trim().toLowerCase();
-          if (kw === null) {
-            if (!CSS_WIDE_KEYWORDS.has(v)) return "";
-            kw = v;
-            pri = le.priority;
-          } else if (v !== kw || le.priority !== pri) {
-            return "";
-          }
-        }
-        return pri || "";
-      }
-      if (typeof globalThis.__capsurf_shorthandLonghands === "object" && globalThis.__capsurf_shorthandLonghands[key]) {
-        const lhs = globalThis.__capsurf_shorthandLonghands[key];
-        let pri = null;
-        for (let i = 0; i < lhs.length; i++) {
-          const le = map.get(lhs[i]);
-          if (!le) return "";
-          if (pri === null) pri = le.priority;
-          else if (pri !== le.priority) return "";
-        }
-        return pri || "";
-      }
-      return "";
-    },
-    setProperty: function (p, val, priority) {
-      const element = styleTargetInfoMap.get(this);
-      if (!element) return;
-      if (priority !== undefined && priority !== null && priority !== "") {
-        if (priority !== "important" && priority !== "!important") return;
-      }
-      const pPriority = (priority === "important" || priority === "!important") ? "important" : "";
-      const pRaw = String(p);
-      if (pRaw.startsWith("--") && (/\s/.test(pRaw) || pRaw === "--")) return;
-      const map = parseStyleMapForEl(element);
-      const rawStr = pRaw.trim();
-      const key = normalizeStylePropKey(rawStr);
-      const rawValStr = val === null || val === undefined ? "" : String(val);
-      let vStr = rawValStr.trim();
-      if (key.startsWith("--") && rawValStr !== "" && vStr === "") {
-        vStr = " ";
-      }
-      if (vStr === "") {
-        const sizeBefore = map.size;
-        const prev = removeKeyWithShorthand(map, key);
-        if (key === "display") element._displayNone = false;
-        if (prev || map.size !== sizeBefore) serializeStyleMapForEl(element, map);
-        return;
-      }
-      if (!isValidInlinePropValue(key, vStr)) return;
-      let normV = (!key.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
-        ? globalThis.__capsurf_normalizeCssValue(key, vStr)
-        : vStr;
-      const existing = map.get(key);
-      if (existing && existing.value === normV && existing.priority === pPriority && !existing.pendingVar) {
-        return;
-      }
-      setEntryWithShorthand(map, key, rawStr, normV, pPriority);
-      if (key === "display") {
-        element._displayNone = (vStr.toLowerCase() === "none");
-      }
-      serializeStyleMapForEl(element, map);
-    },
-    removeProperty: function (p) {
-      const element = styleTargetInfoMap.get(this);
-      if (!element) return "";
-      const map = parseStyleMapForEl(element);
-      const key = normalizeStylePropKey(p);
-      const sizeBefore = map.size;
-      const prevLookup = lookupPropertyValue(map, key);
-      const prev = removeKeyWithShorthand(map, key);
-      if (key === "display" || key === "all") {
-        element._displayNone = false;
-      }
-      if (prev || map.size !== sizeBefore) serializeStyleMapForEl(element, map);
-      return prevLookup || prev;
-    },
-  };
-
-  const INLINE_STYLE_PROXY_HANDLER = {
-    get: function (target, prop, receiver) {
-      const element = styleTargetInfoMap.get(target);
-      if (typeof prop === "symbol") {
-        if (prop === Symbol.iterator) {
-          return function* () {
-            const map = parseStyleMapForEl(element);
-            for (const entry of map.values()) yield entry.name;
-          };
-        }
-        return target[prop];
-      }
-      if (typeof prop !== "string") return undefined;
-      if (prop === "cssText") return formatStyleMap(parseStyleMapForEl(element));
-      if (prop === "length") return parseStyleMapForEl(element).size;
-      if (prop === "parentRule") return null;
-      if (Object.prototype.hasOwnProperty.call(INLINE_STYLE_METHODS, prop)) return INLINE_STYLE_METHODS[prop];
-      if (prop in target) return target[prop];
-
-      if (prop === "cssFloat" || prop === "float") {
-        const map = parseStyleMapForEl(element);
-        const e = map.get("float") || map.get("css-float");
-        return e ? e.value : "";
-      }
-      if (prop === "webkitTransform") {
-        const map = parseStyleMapForEl(element);
-        const e = map.get("-webkit-transform") || map.get("transform");
-        return e ? e.value : "";
-      }
-      if (prop === "transform") {
-        const map = parseStyleMapForEl(element);
-        const e = map.get("transform") || map.get("-webkit-transform");
-        return e ? e.value : "";
-      }
-
-      if (!prop.startsWith("--") && typeof globalThis !== "undefined" &&
-          typeof globalThis.__isCssPropertySupported === "function" &&
-          !globalThis.__isCssPropertySupported(propToKebab(prop))) {
-        return undefined;
-      }
-      const map = parseStyleMapForEl(element);
-      if (prop !== "font" && map.has(prop)) return serializeInlineSpecifiedValue(prop, map.get(prop).value);
-      const kebab = normalizeStylePropKey(propToKebab(prop));
-      return lookupPropertyValue(map, kebab);
-    },
-    set: function (target, prop, value) {
-      const element = styleTargetInfoMap.get(target);
-      if (typeof prop === "symbol") {
-        target[prop] = value;
-        return true;
-      }
-      if (typeof prop !== "string") return true;
-      if (prop === "cssText") {
-        const valStr = String(value);
-        element._styleAttrBaseURL = getStyleBaseURL(element);
-        serializeStyleMapForEl(element, parseStyleMapForEl(element, valStr));
-        element._displayNone = /(?:^|;)\s*display\s*:\s*none\b/i.test(valStr);
-        return true;
-      }
-      if (prop === "cssFloat" || prop === "float") {
-        const map = parseStyleMapForEl(element);
-        const hadCssFloat = map.delete("css-float");
-        const vStr = value === null ? "" : String(value).trim();
-        if (vStr === "") {
-          const hadFloat = map.delete("float");
-          if (hadFloat || hadCssFloat) serializeStyleMapForEl(element, map);
-        } else {
-          if (!isValidInlinePropValue("float", vStr)) return true;
-          const existingFloat = map.get("float");
-          if (existingFloat && existingFloat.value === vStr && existingFloat.priority === "" && !hadCssFloat) {
-            return true;
-          }
-          map.set("float", { name: "float", value: vStr, priority: "" });
-          serializeStyleMapForEl(element, map);
-        }
-        return true;
-      }
-      const rawKey = propToKebab(prop);
-      const normKey = normalizeStylePropKey(rawKey);
-      if (!prop.startsWith("--") &&
-          !Object.prototype.hasOwnProperty.call(STYLE_LEGACY_ALIASES, rawKey.toLowerCase()) &&
-          typeof globalThis !== "undefined" &&
-          typeof globalThis.__isCssPropertySupported === "function" &&
-          !globalThis.__isCssPropertySupported(rawKey)) {
-        return true;
-      }
-      const map = parseStyleMapForEl(element);
-      const vStr = value === null ? "" : String(value).trim();
-      if (vStr === "") {
-        const sizeBefore = map.size;
-        const prev = removeKeyWithShorthand(map, normKey);
-        if (normKey === "display") element._displayNone = false;
-        if (prev || map.size !== sizeBefore) serializeStyleMapForEl(element, map);
-      } else {
-        if (!isValidInlinePropValue(normKey, vStr)) return true;
-        let normV = (!normKey.startsWith("--") && typeof globalThis.__capsurf_normalizeCssValue === "function")
-          ? globalThis.__capsurf_normalizeCssValue(normKey, vStr)
-          : vStr;
-        const existing = map.get(normKey);
-        if (existing && existing.value === normV && existing.priority === "" && !existing.pendingVar) {
-          return true;
-        }
-        setEntryWithShorthand(map, normKey, rawKey, normV, "");
-        if (normKey === "display") {
-          element._displayNone = (vStr.toLowerCase() === "none");
-        }
-        serializeStyleMapForEl(element, map);
-      }
+    if (typeof prop !== "string") return undefined;
+    if (prop === "cssText") return globalThis.__capsurf_style_format(_elStyleRaw(element));
+    if (prop === "length") return globalThis.__capsurf_style_length(_elStyleRaw(element));
+    if (prop === "parentRule") return null;
+    if (Object.prototype.hasOwnProperty.call(INLINE_STYLE_METHODS, prop)) return INLINE_STYLE_METHODS[prop];
+    if (prop in target) return target[prop];
+    return globalThis.__capsurf_style_get_prop(_elStyleRaw(element), prop, true);
+  },
+  set: function (target, prop, value) {
+    const element = styleTargetInfoMap.get(target);
+    if (typeof prop === "symbol") { target[prop] = value; return true; }
+    if (typeof prop !== "string") return true;
+    if (prop === "cssText") {
+      const valStr = String(value);
+      element._styleAttrBaseURL = getStyleBaseURL(element);
+      const formatted = globalThis.__capsurf_style_format(valStr);
+      const isNone = /(?:^|;)\s*display\s*:\s*none\b/i.test(valStr) ? 1 : 0;
+      _commitStyleUpdate(element, formatted, isNone);
       return true;
-    },
-    has: function (target, prop) {
-      if (typeof prop === "symbol") return prop === Symbol.iterator || prop in target;
-      const pStr = String(prop);
-      if (pStr === "cssFloat" || pStr === "float") return true;
-      if (STYLE_DECL_MEMBERS.has(pStr)) return true;
-      if (prop in target) return true;
-      if (pStr.startsWith("--")) return false;
-      if (/^(?:webkit|moz|ms|o)-/.test(pStr)) return false;
-      if (!pStr.includes("-") && /^(?:moz|ms|o)[A-Z]/.test(pStr)) return false;
-      const kebabKey = propToKebab(pStr);
-      if (typeof global !== "undefined" && typeof global.__isCssPropertySupported === "function") {
-        return global.__isCssPropertySupported(kebabKey);
-      }
-      if (typeof globalThis !== "undefined" && typeof globalThis.__isCssPropertySupported === "function") {
-        return globalThis.__isCssPropertySupported(kebabKey);
-      }
-      return false;
-    },
-    ownKeys: function (target) {
-      const element = styleTargetInfoMap.get(target);
-      const map = parseStyleMapForEl(element);
-      const keys = [];
-      const seen = new Set();
-      for (const [k, entry] of map.entries()) {
-        const rawName = entry && entry.name ? entry.name : k;
-        const name = rawName.startsWith("--") ? rawName : rawName.replace(/-([a-z])/g, function (_, c) { return c.toUpperCase(); });
-        if (!seen.has(name)) {
-          seen.add(name);
-          keys.push(name);
-        }
-      }
-      const targetKeys = Reflect.ownKeys(target);
-      for (let i = 0; i < targetKeys.length; i++) {
-        const k = targetKeys[i];
-        if (!seen.has(k)) {
-          seen.add(k);
-          keys.push(k);
-        }
-      }
-      return keys;
-    },
-    getOwnPropertyDescriptor: function (target, prop) {
-      const own = Reflect.getOwnPropertyDescriptor(target, prop);
-      if (own) return own;
-      if (typeof prop === "string") {
-        const element = styleTargetInfoMap.get(target);
-        const map = parseStyleMapForEl(element);
-        if (map.has(prop)) {
-          return { value: map.get(prop).value, writable: true, enumerable: true, configurable: true };
-        }
-        const kebab = propToKebab(prop);
-        if (map.has(kebab)) {
-          return { value: map.get(kebab).value, writable: true, enumerable: true, configurable: true };
-        }
-        const lower = prop.startsWith("--") ? prop : prop.toLowerCase();
-        if (map.has(lower)) {
-          return { value: map.get(lower).value, writable: true, enumerable: true, configurable: true };
-        }
-      }
-      return undefined;
-    },
-    preventExtensions: function () {
-      return false;
     }
-  };
+    const res = globalThis.__capsurf_style_set_prop(
+      _elStyleRaw(element),
+      prop,
+      value === null || value === undefined ? "" : String(value),
+      "",
+      true
+    );
+    if (res && res[0]) _commitStyleUpdate(element, res[1], res[2]);
+    else if (res && res[2] === 0) element._displayNone = false;
+    return true;
+  },
+  has: function (target, prop) {
+    if (typeof prop === "symbol") return prop === Symbol.iterator || prop in target;
+    const pStr = String(prop);
+    if (pStr === "cssFloat" || pStr === "float") return true;
+    if (STYLE_DECL_MEMBERS.has(pStr)) return true;
+    if (prop in target) return true;
+    if (pStr.startsWith("--") || /^(?:webkit|moz|ms|o)-/.test(pStr) || (!pStr.includes("-") && /^(?:moz|ms|o)[A-Z]/.test(pStr))) return false;
+    const kebab = pStr.startsWith("webkit") || pStr.startsWith("Webkit") ? "-webkit-" + pStr.slice(6).replace(/[A-Z]/g, (m) => "-" + m.toLowerCase()).replace(/^-/, "") : pStr.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+    return typeof globalThis.__isCssPropertySupported === "function" ? globalThis.__isCssPropertySupported(kebab) : false;
+  },
+  ownKeys: function (target) {
+    const element = styleTargetInfoMap.get(target);
+    const keys = globalThis.__capsurf_style_keys(_elStyleRaw(element));
+    const seen = new Set(keys);
+    const targetKeys = Reflect.ownKeys(target);
+    for (let i = 0; i < targetKeys.length; i++) {
+      if (!seen.has(targetKeys[i])) { seen.add(targetKeys[i]); keys.push(targetKeys[i]); }
+    }
+    return keys;
+  },
+  getOwnPropertyDescriptor: function (target, prop) {
+    const own = Reflect.getOwnPropertyDescriptor(target, prop);
+    if (own) return own;
+    if (typeof prop === "string") {
+      const element = styleTargetInfoMap.get(target);
+      const val = globalThis.__capsurf_style_get_desc(_elStyleRaw(element), prop);
+      if (val !== null) return { value: val, writable: true, enumerable: true, configurable: true };
+    }
+    return undefined;
+  },
+  preventExtensions: function () { return false; }
+};
 
 function createStyleProxy(element) {
   if (element && !element._styleAttrBaseURL) {

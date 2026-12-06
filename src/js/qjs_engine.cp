@@ -75,7 +75,7 @@ pub @c {
 
     fn JS_NewObject(ctx: *JSContext): JSValue;
     fn JS_NewArray(ctx: *JSContext): JSValue;
-    fn JS_IsArray(ctx: *JSContext, val: JSValue): i32;
+    fn JS_IsArray(val: JSValue): bool;
     fn JS_IsFunction(ctx: *JSContext, val: JSValue): bool;
     fn JS_NewCFunction2(
         ctx: *JSContext,
@@ -791,7 +791,7 @@ pub struct JsContext {
     }
 
     fn isArray(val: JSValue): bool {
-        return JS_IsArray(_.raw_ctx, val) != 0;
+        return JS_IsArray(val);
     }
 
     fn isFunction(val: JSValue): bool {

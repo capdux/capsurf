@@ -10127,7 +10127,10 @@
     return vals.join(" ");
   }
   global.__capsurf_serializeShorthand = serializeExpandedShorthand;
-  if (typeof globalThis !== "undefined") globalThis.__capsurf_serializeShorthand = serializeExpandedShorthand;
+  if (typeof globalThis !== "undefined") {
+    globalThis.__capsurf_serializeShorthand = serializeExpandedShorthand;
+    globalThis.__capsurf_serializeShorthandMap = (sh, obj) => serializeExpandedShorthand(sh, (k) => obj[k]);
+  }
 
   function declSupported(name, value) {
     if (!name || typeof name !== "string") return false;

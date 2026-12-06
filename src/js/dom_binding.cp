@@ -6,6 +6,7 @@ import { mountNativeWebApis } from "./native_webapis.cp";
 import { registerNativeDomException } from "./impl/core_events_impl.cp";
 import { registerCanvas2dHelpers } from "./impl/canvas2d_impl.cp";
 import { registerCssomHelpers } from "./impl/cssom_impl.cp";
+import { registerCssStyleDeclHelpers } from "./impl/css_style_decl_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5211,6 +5212,7 @@ pub fn mountDom(
     registerNativeDomException(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCanvas2dHelpers(raw_ctx, global_obj);
     registerCssomHelpers(raw_ctx, global_obj);
+    registerCssStyleDeclHelpers(raw_ctx, global_obj);
 
     const saved_limit = ctx.runtime.state.reduction_limit;
     ctx.runtime.state.reduction_limit = 0;

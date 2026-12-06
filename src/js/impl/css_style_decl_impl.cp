@@ -1,0 +1,1500 @@
+// src/js/impl/css_style_decl_impl.cp
+// Native CP implementation for CSSStyleDeclaration inline style engine (Phase 1319A)
+
+import {
+    JSContext,
+    JSValue,
+    JS_GetGlobalObject,
+    JS_IsArray,
+    JS_IsFunction,
+    JS_NewObject,
+    JS_NewArray,
+    JS_GetPropertyStr,
+    JS_SetPropertyStr,
+    JS_GetPropertyUint32,
+    JS_SetPropertyUint32,
+    JS_Call,
+    JS_ToCStringLen2,
+    JS_FreeCString,
+    JS_ToInt32,
+    JS_FreeValue,
+    jsInt,
+    jsBool,
+    jsToBool,
+    jsNull,
+    jsUndefined,
+    jsNewString,
+    jsIsException,
+    jsIsUndefined,
+    jsIsNull,
+    defineMethod,
+} from "../qjs_engine.cp";
+
+struct StyleEntry {
+    key: []const u8,
+    name: []const u8,
+    value: []const u8,
+    priority: []const u8,
+    pending_var: []const u8,
+    pending_owner: []const u8,
+}
+
+struct StyleMap {
+    entries: std.ArrayListUnmanaged(StyleEntry) = .empty,
+
+    fn findIdx(key: []const u8): usize? {
+        let i: usize = 0;
+        while (i < _.entries.items.len) : (i += 1) {
+            if (std.mem.eql(u8, _.entries.items[i].key, key)) return i;
+        }
+        return null;
+    }
+
+    fn get(key: []const u8): StyleEntry? {
+        if (idx := _.findIdx(key)) {
+            return _.entries.items[idx];
+        }
+        return null;
+    }
+
+    fn delete(*_, key: []const u8): bool {
+        if (idx := _.findIdx(key)) {
+            * = _.entries.orderedRemove(idx);
+            return true;
+        }
+        return false;
+    }
+
+    fn set(*_, alloc: std.mem.Allocator, key: []const u8, name: []const u8, value: []const u8, priority: []const u8, pending_var: []const u8, pending_owner: []const u8) {
+        * = _.delete(key);
+        _.entries.append(alloc, StyleEntry{
+            key: key,
+            name: name,
+            value: value,
+            priority: priority,
+            pending_var: pending_var,
+            pending_owner: pending_owner,
+        }) catch {};
+    }
+}
+
+fn isWs(c: u8): bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0c';
+}
+
+fn containsIgnoreCase(hay: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (hay.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= hay.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(hay[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+fn hasVarCall(s: []const u8): bool {
+    return containsIgnoreCase(s, "var(");
+}
+
+fn hasEnvCall(s: []const u8): bool {
+    return containsIgnoreCase(s, "env(");
+}
+
+fn isCssWideKeyword(s: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(s, "initial") ||
+        std.ascii.eqlIgnoreCase(s, "inherit") ||
+        std.ascii.eqlIgnoreCase(s, "unset") ||
+        std.ascii.eqlIgnoreCase(s, "revert") ||
+        std.ascii.eqlIgnoreCase(s, "revert-layer") ||
+        std.ascii.eqlIgnoreCase(s, "revert-rule");
+}
+
+fn lookupStyleAlias(lower: []const u8): ([]const u8)? {
+    if (std.mem.eql(u8, lower, "cssfloat")) return "float";
+    if (std.mem.eql(u8, lower, "css-float")) return "float";
+    if (std.mem.eql(u8, lower, "grid-row-gap")) return "row-gap";
+    if (std.mem.eql(u8, lower, "grid-column-gap")) return "column-gap";
+    if (std.mem.eql(u8, lower, "grid-gap")) return "gap";
+    if (std.mem.eql(u8, lower, "word-wrap")) return "overflow-wrap";
+    if (std.mem.eql(u8, lower, "-webkit-border-radius")) return "border-radius";
+    if (std.mem.eql(u8, lower, "-webkit-border-top-left-radius")) return "border-top-left-radius";
+    if (std.mem.eql(u8, lower, "-webkit-border-top-right-radius")) return "border-top-right-radius";
+    if (std.mem.eql(u8, lower, "-webkit-border-bottom-right-radius")) return "border-bottom-right-radius";
+    if (std.mem.eql(u8, lower, "-webkit-border-bottom-left-radius")) return "border-bottom-left-radius";
+    if (std.mem.eql(u8, lower, "-webkit-appearance")) return "appearance";
+    if (std.mem.eql(u8, lower, "-webkit-align-content")) return "align-content";
+    if (std.mem.eql(u8, lower, "-webkit-align-items")) return "align-items";
+    if (std.mem.eql(u8, lower, "-webkit-align-self")) return "align-self";
+    if (std.mem.eql(u8, lower, "-webkit-flex")) return "flex";
+    if (std.mem.eql(u8, lower, "-webkit-flex-basis")) return "flex-basis";
+    if (std.mem.eql(u8, lower, "-webkit-flex-direction")) return "flex-direction";
+    if (std.mem.eql(u8, lower, "-webkit-flex-flow")) return "flex-flow";
+    if (std.mem.eql(u8, lower, "-webkit-flex-grow")) return "flex-grow";
+    if (std.mem.eql(u8, lower, "-webkit-flex-shrink")) return "flex-shrink";
+    if (std.mem.eql(u8, lower, "-webkit-flex-wrap")) return "flex-wrap";
+    if (std.mem.eql(u8, lower, "-webkit-justify-content")) return "justify-content";
+    if (std.mem.eql(u8, lower, "-webkit-order")) return "order";
+    return null;
+}
+
+fn lookupLegacyAlias(k: []const u8): ([]const u8)? {
+    if (std.mem.eql(u8, k, "font-stretch")) return "font-width";
+    return lookupStyleAlias(k);
+}
+
+fn normalizeStylePropKey(alloc: std.mem.Allocator, p: []const u8): []const u8 {
+    const trimmed = std.mem.trim(u8, p, " \t\n\r\x0c");
+    if (std.mem.startsWith(u8, trimmed, "--")) return trimmed;
+    const lower = std.ascii.allocLowerString(alloc, trimmed) catch return trimmed;
+    if (alias := lookupStyleAlias(lower)) return alloc.dupe(u8, alias) catch lower;
+    return lower;
+}
+
+fn propToKebab(alloc: std.mem.Allocator, p: []const u8): []const u8 {
+    if (std.mem.startsWith(u8, p, "--")) return p;
+    if (std.mem.eql(u8, p, "cssFloat")) return "float";
+    let body = p;
+    let prefix: []const u8 = "";
+    if (std.mem.startsWith(u8, p, "webkit") || std.mem.startsWith(u8, p, "Webkit")) {
+        prefix = "-webkit-";
+        body = p[6..];
+    } else if (std.mem.startsWith(u8, p, "Moz")) {
+        prefix = "-moz-";
+        body = p[3..];
+    }
+    let out = std.ArrayListUnmanaged(u8).empty;
+    out.appendSlice(alloc, prefix) catch {};
+    let i: usize = 0;
+    while (i < body.len) : (i += 1) {
+        const ch = body[i];
+        if (i == 0) {
+            out.append(alloc, std.ascii.toLower(ch)) catch {};
+        } else if (ch >= 'A' && ch <= 'Z') {
+            out.append(alloc, '-') catch {};
+            out.append(alloc, ch + 32) catch {};
+        } else {
+            out.append(alloc, ch) catch {};
+        }
+    }
+    return out.items;
+}
+
+fn kebabToCamel(alloc: std.mem.Allocator, raw_name: []const u8): []const u8 {
+    if (std.mem.startsWith(u8, raw_name, "--")) return raw_name;
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = 0;
+    while (i < raw_name.len) : (i += 1) {
+        const ch = raw_name[i];
+        if (ch == '-' && i + 1 < raw_name.len && raw_name[i + 1] >= 'a' && raw_name[i + 1] <= 'z') {
+            out.append(alloc, raw_name[i + 1] - 32) catch {};
+            i += 1;
+        } else {
+            out.append(alloc, ch) catch {};
+        }
+    }
+    return out.items;
+}
+
+fn splitCssWhitespaceTokens(alloc: std.mem.Allocator, val: []const u8): [][]const u8 {
+    let tokens = std.ArrayListUnmanaged([]const u8).empty;
+    let cur = std.ArrayListUnmanaged(u8).empty;
+    let depth: usize = 0;
+    let quote: u8 = 0;
+    let i: usize = 0;
+    while (i < val.len) : (i += 1) {
+        const ch = val[i];
+        if (quote != 0) {
+            cur.append(alloc, ch) catch {};
+            if (ch == quote && (i == 0 || val[i - 1] != '\\')) quote = 0;
+        } else if (ch == '"' || ch == '\'') {
+            quote = ch;
+            cur.append(alloc, ch) catch {};
+        } else if (ch == '(') {
+            depth += 1;
+            cur.append(alloc, ch) catch {};
+        } else if (ch == ')') {
+            if (depth > 0) depth -= 1;
+            cur.append(alloc, ch) catch {};
+        } else if (depth == 0 && isWs(ch)) {
+            if (cur.items.len > 0) {
+                tokens.append(alloc, cur.items) catch {};
+                cur = std.ArrayListUnmanaged(u8).empty;
+            }
+        } else {
+            cur.append(alloc, ch) catch {};
+        }
+    }
+    if (cur.items.len > 0) {
+        tokens.append(alloc, cur.items) catch {};
+    }
+    return tokens.items;
+}
+
+fn collapseFourSideValues(alloc: std.mem.Allocator, v0: []const u8, v1: []const u8, v2: []const u8, v3: []const u8): []const u8 {
+    if (std.mem.eql(u8, v0, v1) && std.mem.eql(u8, v1, v2) && std.mem.eql(u8, v2, v3)) return v0;
+    if (std.mem.eql(u8, v0, v2) && std.mem.eql(u8, v1, v3)) {
+        return std.fmt.allocPrint(alloc, "{s} {s}", .{ v0, v1 }) catch v0;
+    }
+    if (std.mem.eql(u8, v1, v3)) {
+        return std.fmt.allocPrint(alloc, "{s} {s} {s}", .{ v0, v1, v2 }) catch v0;
+    }
+    return std.fmt.allocPrint(alloc, "{s} {s} {s} {s}", .{ v0, v1, v2, v3 }) catch v0;
+}
+
+fn jsValToStr(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue, out: *([]const u8)): bool {
+    if (jsIsUndefined(val) || jsIsNull(val) || jsIsException(val)) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) return false;
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    out.* = alloc.dupe(u8, s) catch return false;
+    return true;
+}
+
+fn jsValToAllocStr(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([]const u8)? {
+    if (jsIsUndefined(val) || jsIsNull(val) || jsIsException(val)) return null;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    return alloc.dupe(u8, s) catch null;
+}
+
+fn callGlobalBool1(ctx: *JSContext, global_obj: JSValue, fn_name: [*:0]const u8, a0: []const u8, default_val: bool): bool {
+    const f = JS_GetPropertyStr(ctx, global_obj, fn_name);
+    defer JS_FreeValue(ctx, f);
+    if (!JS_IsFunction(ctx, f)) return default_val;
+    let args: [1]JSValue = [jsNewString(ctx, a0)];
+    defer JS_FreeValue(ctx, args[0]);
+    const res = JS_Call(ctx, f, global_obj, 1, &args);
+    defer JS_FreeValue(ctx, res);
+    if (jsIsException(res)) return default_val;
+    return jsToBool(ctx, res);
+}
+
+fn callGlobalBool2(ctx: *JSContext, global_obj: JSValue, fn_name: [*:0]const u8, a0: []const u8, a1: []const u8, default_val: bool): bool {
+    const f = JS_GetPropertyStr(ctx, global_obj, fn_name);
+    defer JS_FreeValue(ctx, f);
+    if (!JS_IsFunction(ctx, f)) return default_val;
+    let args: [2]JSValue = [jsNewString(ctx, a0), jsNewString(ctx, a1)];
+    defer {
+        JS_FreeValue(ctx, args[0]);
+        JS_FreeValue(ctx, args[1]);
+    }
+    const res = JS_Call(ctx, f, global_obj, 2, &args);
+    defer JS_FreeValue(ctx, res);
+    if (jsIsException(res)) return default_val;
+    return jsToBool(ctx, res);
+}
+
+fn callGlobalStr2(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, fn_name: [*:0]const u8, a0: []const u8, a1: []const u8): ([]const u8)? {
+    const f = JS_GetPropertyStr(ctx, global_obj, fn_name);
+    defer JS_FreeValue(ctx, f);
+    if (!JS_IsFunction(ctx, f)) return null;
+    let args: [2]JSValue = [jsNewString(ctx, a0), jsNewString(ctx, a1)];
+    defer {
+        JS_FreeValue(ctx, args[0]);
+        JS_FreeValue(ctx, args[1]);
+    }
+    const res = JS_Call(ctx, f, global_obj, 2, &args);
+    defer JS_FreeValue(ctx, res);
+    return jsValToAllocStr(ctx, alloc, res);
+}
+
+fn isCssPropSupported(ctx: *JSContext, global_obj: JSValue, prop: []const u8): bool {
+    return callGlobalBool1(ctx, global_obj, "__isCssPropertySupported", prop, true);
+}
+
+fn isValidInlinePropValue(ctx: *JSContext, global_obj: JSValue, key: []const u8, val: []const u8): bool {
+    const v = std.mem.trim(u8, val, " \t\n\r\x0c");
+    if (v.len == 0) return false;
+    if (std.mem.eql(u8, key, "size") || std.mem.eql(u8, key, "page-orientation")) return false;
+    if (std.mem.startsWith(u8, key, "--")) return key.len > 2;
+    if (isCssWideKeyword(v)) return true;
+    if (!callGlobalBool2(ctx, global_obj, "__capsurf_isValidCssValue", key, v, true)) return false;
+    if (std.mem.eql(u8, key, "z-index")) {
+        if (std.ascii.eqlIgnoreCase(v, "auto")) return true;
+        let idx: usize = 0;
+        if (v[0] == '+' || v[0] == '-') idx = 1;
+        if (idx < v.len) {
+            let all_digits = true;
+            let k = idx;
+            while (k < v.len) : (k += 1) {
+                if (v[k] < '0' || v[k] > '9') {
+                    all_digits = false;
+                    break;
+                }
+            }
+            if (all_digits) return true;
+        }
+        if (containsIgnoreCase(v, "(")) return true;
+        return false;
+    }
+    return true;
+}
+
+fn normalizeCssVal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, v: []const u8, out: *([]const u8)) {
+    if (std.mem.startsWith(u8, key, "--")) {
+        out.* = alloc.dupe(u8, v) catch "";
+        return;
+    }
+    if (res := callGlobalStr2(ctx, alloc, global_obj, "__capsurf_normalizeCssValue", key, v)) {
+        out.* = res;
+        return;
+    }
+    out.* = alloc.dupe(u8, v) catch "";
+}
+
+fn serializeInlineSpecifiedValue(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, val: []const u8): []const u8 {
+    if (val.len == 0) return "";
+    if (std.mem.startsWith(u8, key, "--")) return val;
+    const v = std.mem.trim(u8, val, " \t\n\r\x0c");
+    if (v.len >= 4 && std.ascii.eqlIgnoreCase(v[0..4], "url(") && std.mem.indexOfScalar(u8, v[4..], ')') == null) {
+        return std.fmt.allocPrint(alloc, "{s})", .{v}) catch std.mem.trim(u8, val, " \t\n\r\x0c");
+    }
+    if (std.mem.eql(u8, key, "flow-tolerance") && (std.mem.eql(u8, v, "0") || std.mem.eql(u8, v, "+0") || std.mem.eql(u8, v, "-0"))) {
+        return "0px";
+    }
+    if (std.mem.eql(u8, key, "grid") || std.mem.eql(u8, key, "grid-template") || std.mem.eql(u8, key, "grid-template-areas")) {
+        let norm: []const u8 = "";
+        normalizeCssVal(ctx, alloc, global_obj, key, std.mem.trim(u8, val, " \t\n\r\x0c"), &norm);
+        return alloc.dupe(u8, norm) catch "";
+    }
+    return std.mem.trim(u8, val, " \t\n\r\x0c");
+}
+
+struct ExpandedPair {
+    lh: []const u8,
+    lv: []const u8,
+}
+
+fn callExpandShorthand(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, val: []const u8): ([]ExpandedPair)? {
+    const f = JS_GetPropertyStr(ctx, global_obj, "__capsurf_expandShorthand");
+    defer JS_FreeValue(ctx, f);
+    if (!JS_IsFunction(ctx, f)) return null;
+    let args: [2]JSValue = [jsNewString(ctx, key), jsNewString(ctx, val)];
+    defer {
+        JS_FreeValue(ctx, args[0]);
+        JS_FreeValue(ctx, args[1]);
+    }
+    const res = JS_Call(ctx, f, global_obj, 2, &args);
+    defer JS_FreeValue(ctx, res);
+    if (!JS_IsArray(res)) return null;
+    const len_v = JS_GetPropertyStr(ctx, res, "length");
+    defer JS_FreeValue(ctx, len_v);
+    let len_i: i32 = 0;
+    if (JS_ToInt32(ctx, &len_i, len_v) != 0 || len_i <= 0) return null;
+
+    let out = std.ArrayListUnmanaged(ExpandedPair).empty;
+    let i: u32 = 0;
+    while (i < @as(u32, @intCast(len_i))) : (i += 1) {
+        const pair = JS_GetPropertyUint32(ctx, res, i);
+        defer JS_FreeValue(ctx, pair);
+        const lh_v = JS_GetPropertyUint32(ctx, pair, 0);
+        const lv_v = JS_GetPropertyUint32(ctx, pair, 1);
+        defer {
+            JS_FreeValue(ctx, lh_v);
+            JS_FreeValue(ctx, lv_v);
+        }
+        const lh = jsValToAllocStr(ctx, alloc, lh_v) ?? continue;
+        const lv = jsValToAllocStr(ctx, alloc, lv_v) ?? "";
+        out.append(alloc, ExpandedPair{ lh: lh, lv: lv }) catch {};
+    }
+    return out.items;
+}
+
+fn getStringArrayProp(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, prop_name: [*:0]const u8): ([][]const u8)? {
+    const arr = JS_GetPropertyStr(ctx, obj, prop_name);
+    defer JS_FreeValue(ctx, arr);
+    if (!JS_IsArray(arr)) return null;
+    const len_v = JS_GetPropertyStr(ctx, arr, "length");
+    defer JS_FreeValue(ctx, len_v);
+    let len_i: i32 = 0;
+    if (JS_ToInt32(ctx, &len_i, len_v) != 0 || len_i <= 0) return null;
+    let out = std.ArrayListUnmanaged([]const u8).empty;
+    let i: u32 = 0;
+    while (i < @as(u32, @intCast(len_i))) : (i += 1) {
+        const item = JS_GetPropertyUint32(ctx, arr, i);
+        defer JS_FreeValue(ctx, item);
+        if (s := jsValToAllocStr(ctx, alloc, item)) {
+            out.append(alloc, s) catch {};
+        }
+    }
+    return out.items;
+}
+
+fn dupeZ(alloc: std.mem.Allocator, s: []const u8): ([:0]u8)? {
+    const buf = alloc.allocSentinel(u8, s.len, 0) catch return null;
+    @memcpy(buf, s);
+    return buf;
+}
+
+fn getShorthandLonghands(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8): ([][]const u8)? {
+    const sh_map = JS_GetPropertyStr(ctx, global_obj, "__capsurf_shorthandLonghands");
+    defer JS_FreeValue(ctx, sh_map);
+    if (jsIsUndefined(sh_map) || jsIsNull(sh_map)) return null;
+    const key_z = dupeZ(alloc, key) ?? return null;
+    return getStringArrayProp(ctx, alloc, sh_map, key_z.ptr);
+}
+
+fn getAllExpandLonghands(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue): ([][]const u8)? {
+    return getStringArrayProp(ctx, alloc, global_obj, "__capsurf_allExpandLonghands");
+}
+
+fn callSerializeShorthandMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, sh_name: []const u8, lhs: []const []const u8, map: *const StyleMap): ([]const u8)? {
+    const f = JS_GetPropertyStr(ctx, global_obj, "__capsurf_serializeShorthandMap");
+    defer JS_FreeValue(ctx, f);
+    if (!JS_IsFunction(ctx, f)) return null;
+    const obj = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, obj);
+    for (lh of lhs) {
+        if (entry := map.get(lh)) {
+            const lh_z = dupeZ(alloc, lh) ?? continue;
+            * = JS_SetPropertyStr(ctx, obj, lh_z.ptr, jsNewString(ctx, entry.value));
+        }
+    }
+    let args: [2]JSValue = [jsNewString(ctx, sh_name), obj];
+    defer JS_FreeValue(ctx, args[0]);
+    const res = JS_Call(ctx, f, global_obj, 2, &args);
+    defer JS_FreeValue(ctx, res);
+    return jsValToAllocStr(ctx, alloc, res);
+}
+
+fn setEntryInStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, map: *StyleMap, key: []const u8, raw_name: []const u8, val_in: []const u8, pri: []const u8) {
+    if (std.mem.eql(u8, key, "margin") || std.mem.eql(u8, key, "padding")) {
+        const parts = splitCssWhitespaceTokens(alloc, val_in);
+        if (parts.len >= 1 && parts.len <= 4) {
+            const s0 = parts[0];
+            const s1 = if (parts.len >= 2) parts[1] else parts[0];
+            const s2 = if (parts.len >= 3) parts[2] else parts[0];
+            const s3 = if (parts.len == 4) parts[3] else s1;
+            const sides: [4][]const u8 = [s0, s1, s2, s3];
+            const suffixes: [4][]const u8 = ["-top", "-right", "-bottom", "-left"];
+            * = map.delete(key);
+            let i: usize = 0;
+            while (i < 4) : (i += 1) {
+                const lh = std.fmt.allocPrint(alloc, "{s}{s}", .{ key, suffixes[i] }) catch continue;
+                map.set(alloc, lh, lh, sides[i], pri, "", "");
+            }
+            return;
+        }
+    }
+    if (std.mem.eql(u8, key, "gap")) {
+        const parts = splitCssWhitespaceTokens(alloc, val_in);
+        if (parts.len == 1 || parts.len == 2) {
+            * = map.delete("gap");
+            * = map.delete("grid-gap");
+            const v1 = if (parts.len == 2) parts[1] else parts[0];
+            map.set(alloc, "row-gap", "row-gap", parts[0], pri, "", "");
+            map.set(alloc, "column-gap", "column-gap", v1, pri, "", "");
+            return;
+        }
+    }
+    if (!std.mem.eql(u8, key, "background") && !std.mem.startsWith(u8, key, "--")) {
+        if (getShorthandLonghands(ctx, alloc, global_obj, key) != null) {
+            if (expanded := callExpandShorthand(ctx, alloc, global_obj, key, val_in)) {
+                * = map.delete(key);
+                for (pair of expanded) {
+                    if (cur := map.get(pair.lh)) {
+                        if (std.mem.eql(u8, cur.priority, "important") && !std.mem.eql(u8, pri, "important")) continue;
+                    }
+                    map.set(alloc, pair.lh, pair.lh, pair.lv, pri, "", "");
+                }
+                return;
+            }
+        }
+    }
+    if (std.mem.eql(u8, key, "background")) {
+        * = map.delete("background");
+        * = map.delete("background-position-x");
+        * = map.delete("background-position-y");
+        if (expanded := callExpandShorthand(ctx, alloc, global_obj, "background", val_in)) {
+            for (pair of expanded) {
+                map.set(alloc, pair.lh, pair.lh, pair.lv, pri, "", "");
+            }
+            return;
+        }
+        const trimmed = std.mem.trim(u8, val_in, " \t\n\r\x0c");
+        let bg_img: []const u8 = "none";
+        let bg_col: []const u8 = "transparent";
+        if (!std.ascii.eqlIgnoreCase(trimmed, "none") &&
+            !std.ascii.eqlIgnoreCase(trimmed, "initial") &&
+            !std.ascii.eqlIgnoreCase(trimmed, "transparent"))
+        {
+            if (containsIgnoreCase(trimmed, "url(") || containsIgnoreCase(trimmed, "gradient(")) {
+                bg_img = val_in;
+            } else {
+                bg_col = val_in;
+            }
+        }
+        map.set(alloc, "background-image", "background-image", bg_img, pri, "", "");
+        map.set(alloc, "background-position", "background-position", "0% 0%", pri, "", "");
+        map.set(alloc, "background-size", "background-size", "auto", pri, "", "");
+        map.set(alloc, "background-repeat", "background-repeat", "repeat", pri, "", "");
+        map.set(alloc, "background-attachment", "background-attachment", "scroll", pri, "", "");
+        map.set(alloc, "background-origin", "background-origin", "padding-box", pri, "", "");
+        map.set(alloc, "background-clip", "background-clip", "border-box", pri, "", "");
+        map.set(alloc, "background-color", "background-color", bg_col, pri, "", "");
+        return;
+    }
+    let final_v: []const u8 = "";
+    normalizeCssVal(ctx, alloc, global_obj, key, val_in, &final_v);
+    const stored_name = if (std.mem.startsWith(u8, key, "--")) raw_name else key;
+    map.set(alloc, key, stored_name, final_v, pri, "", "");
+}
+
+fn setEntryWithShorthand(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, map: *StyleMap, key: []const u8, raw_name: []const u8, norm_v: []const u8, pri: []const u8) {
+    if (alias := lookupLegacyAlias(key)) {
+        setEntryWithShorthand(ctx, alloc, global_obj, map, alias, alias, norm_v, pri);
+        return;
+    }
+    if (!std.mem.startsWith(u8, key, "--")) {
+        let expanded_opt = callExpandShorthand(ctx, alloc, global_obj, key, norm_v);
+        const is_pending_var = hasVarCall(norm_v);
+        if (expanded_opt == null && is_pending_var) {
+            if (lhs := getShorthandLonghands(ctx, alloc, global_obj, key)) {
+                let tmp = std.ArrayListUnmanaged(ExpandedPair).empty;
+                for (lh of lhs) {
+                    tmp.append(alloc, ExpandedPair{ lh: lh, lv: "" }) catch {};
+                }
+                expanded_opt = tmp.items;
+            }
+        }
+        if (expanded := expanded_opt) {
+            * = map.delete(key);
+            for (pair of expanded) {
+                if (cur := map.get(pair.lh)) {
+                    if (std.mem.eql(u8, cur.priority, "important") && !std.mem.eql(u8, pri, "important")) continue;
+                }
+                if (is_pending_var) {
+                    map.set(alloc, pair.lh, pair.lh, "", pri, norm_v, key);
+                } else {
+                    setEntryInStyleMap(ctx, alloc, global_obj, map, pair.lh, pair.lh, pair.lv, pri);
+                }
+            }
+            if (std.mem.eql(u8, key, "font")) {
+                if (fv_lhs := getShorthandLonghands(ctx, alloc, global_obj, "font-variant")) {
+                    for (lh of fv_lhs) {
+                        if (std.mem.eql(u8, lh, "font-variant-caps")) continue;
+                        if (cur := map.get(lh)) {
+                            if (std.mem.eql(u8, cur.priority, "important") && !std.mem.eql(u8, pri, "important")) continue;
+                        }
+                        if (is_pending_var) {
+                            map.set(alloc, lh, lh, "", pri, norm_v, key);
+                        } else {
+                            setEntryInStyleMap(ctx, alloc, global_obj, map, lh, lh, "normal", pri);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+    }
+    setEntryInStyleMap(ctx, alloc, global_obj, map, key, raw_name, norm_v, pri);
+    if (std.mem.eql(u8, key, "font") && !hasVarCall(norm_v)) {
+        if (fv_lhs := getShorthandLonghands(ctx, alloc, global_obj, "font-variant")) {
+            for (lh of fv_lhs) {
+                setEntryInStyleMap(ctx, alloc, global_obj, map, lh, lh, "normal", pri);
+            }
+        }
+    }
+}
+
+fn removeKeyFromStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, map: *StyleMap, key: []const u8, out_prev: *([]const u8)) {
+    let old_val: []const u8 = "";
+    if (std.mem.eql(u8, key, "margin") || std.mem.eql(u8, key, "padding")) {
+        if (e := map.get(key)) { old_val = e.value; * = map.delete(key); }
+        const suffixes: [4][]const u8 = ["-top", "-right", "-bottom", "-left"];
+        for (suf of suffixes) {
+            const lh = std.fmt.allocPrint(alloc, "{s}{s}", .{ key, suf }) catch continue;
+            if (e := map.get(lh)) {
+                if (old_val.len == 0) old_val = e.value;
+                * = map.delete(lh);
+            }
+        }
+        if (out_prev.*.len == 0 && old_val.len > 0) out_prev.* = old_val;
+        return;
+    }
+    if (std.mem.eql(u8, key, "gap")) {
+        const keys: [3][]const u8 = ["gap", "row-gap", "column-gap"];
+        for (k of keys) {
+            if (e := map.get(k)) {
+                if (old_val.len == 0) old_val = e.value;
+                * = map.delete(k);
+            }
+        }
+        if (out_prev.*.len == 0 && old_val.len > 0) out_prev.* = old_val;
+        return;
+    }
+    if (std.mem.eql(u8, key, "grid") || std.mem.eql(u8, key, "grid-template") || std.mem.eql(u8, key, "overscroll-behavior") || std.mem.eql(u8, key, "overflow")) {
+        if (lhs := getShorthandLonghands(ctx, alloc, global_obj, key)) {
+            if (e := map.get(key)) { old_val = e.value; * = map.delete(key); }
+            for (lh of lhs) {
+                if (e := map.get(lh)) {
+                    if (old_val.len == 0) old_val = e.value;
+                    * = map.delete(lh);
+                }
+            }
+            if (out_prev.*.len == 0 && old_val.len > 0) out_prev.* = old_val;
+            return;
+        }
+    }
+    if (std.mem.eql(u8, key, "background")) {
+        const bg_keys: [9][]const u8 = [
+            "background", "background-image", "background-position", "background-size",
+            "background-repeat", "background-attachment", "background-origin", "background-clip", "background-color"
+        ];
+        for (k of bg_keys) {
+            if (e := map.get(k)) {
+                if (old_val.len == 0) old_val = e.value;
+                * = map.delete(k);
+            }
+        }
+        * = map.delete("background-position-x");
+        * = map.delete("background-position-y");
+        if (out_prev.*.len == 0 && old_val.len > 0) out_prev.* = old_val;
+        return;
+    }
+    if (std.mem.eql(u8, key, "background-position")) {
+        * = map.delete("background-position-x");
+        * = map.delete("background-position-y");
+    }
+    if (e := map.get(key)) old_val = e.value;
+    * = map.delete(key);
+    if (std.mem.eql(u8, key, "float")) * = map.delete("css-float");
+    if (std.mem.eql(u8, key, "transform") || std.mem.eql(u8, key, "-webkit-transform") || std.mem.eql(u8, key, "-moz-transform")) {
+        * = map.delete("transform");
+        * = map.delete("-webkit-transform");
+        * = map.delete("-moz-transform");
+    }
+    if (out_prev.*.len == 0 && old_val.len > 0) out_prev.* = old_val;
+}
+
+fn removeKeyWithShorthand(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, map: *StyleMap, key: []const u8, out_prev: *([]const u8)) {
+    let target_key = key;
+    if (alias := lookupLegacyAlias(key)) target_key = alias;
+    removeKeyFromStyleMap(ctx, alloc, global_obj, map, target_key, out_prev);
+    if (std.mem.eql(u8, target_key, "all")) {
+        let to_del = std.ArrayListUnmanaged([]const u8).empty;
+        for (entry of map.entries.items) {
+            if (!std.mem.startsWith(u8, entry.key, "--") &&
+                !std.mem.eql(u8, entry.key, "direction") &&
+                !std.mem.eql(u8, entry.key, "unicode-bidi"))
+            {
+                to_del.append(alloc, entry.key) catch {};
+            }
+        }
+        for (dk of to_del.items) {
+            removeKeyFromStyleMap(ctx, alloc, global_obj, map, dk, out_prev);
+        }
+        return;
+    }
+    if (!std.mem.startsWith(u8, target_key, "--")) {
+        if (lhs := getShorthandLonghands(ctx, alloc, global_obj, target_key)) {
+            for (lh of lhs) {
+                removeKeyFromStyleMap(ctx, alloc, global_obj, map, lh, out_prev);
+            }
+        }
+    }
+}
+
+fn stripLeadingTrailingComments(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
+    let s = std.mem.trim(u8, raw, " \t\n\r\x0c");
+    while (std.mem.startsWith(u8, s, "/*")) {
+        if (end := std.mem.indexOf(u8, s[2..], "*/")) {
+            s = std.mem.trim(u8, s[2 + end + 2 ..], " \t\n\r\x0c");
+        } else {
+            break;
+        }
+    }
+    while (std.mem.endsWith(u8, s, "*/")) {
+        if (start := std.mem.lastIndexOf(u8, s[0 .. s.len - 2], "/*")) {
+            s = std.mem.trim(u8, s[0..start], " \t\n\r\x0c");
+        } else {
+            break;
+        }
+    }
+    * = alloc;
+    return s;
+}
+
+fn parseStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, raw: []const u8): StyleMap {
+    let map = StyleMap{};
+    if (raw.len == 0) return map;
+    let it = std.mem.splitScalar(u8, raw, ';');
+    while (part := it.next()) {
+        const p = std.mem.trim(u8, part, " \t\n\r\x0c");
+        if (p.len == 0) continue;
+        const colon = std.mem.indexOfScalar(u8, p, ':') ?? continue;
+        const raw_key = std.mem.trim(u8, p[0..colon], " \t\n\r\x0c");
+        const k = normalizeStylePropKey(alloc, raw_key);
+        if (std.mem.eql(u8, k, "--")) continue;
+        let v_raw = std.mem.trim(u8, p[colon + 1 ..], " \t\n\r\x0c");
+        let pri: []const u8 = "";
+        if (v_raw.len >= 10 && std.ascii.endsWithIgnoreCase(v_raw, "important")) {
+            if (bang := std.mem.lastIndexOfScalar(u8, v_raw, '!')) {
+                const after = std.mem.trim(u8, v_raw[bang + 1 ..], " \t\n\r\x0c");
+                if (std.ascii.eqlIgnoreCase(after, "important")) {
+                    pri = "important";
+                    v_raw = std.mem.trim(u8, v_raw[0..bang], " \t\n\r\x0c");
+                }
+            }
+        }
+        let v = stripLeadingTrailingComments(alloc, v_raw);
+        if (std.mem.startsWith(u8, k, "--")) {
+            if (v.len == 0) v = " ";
+            if (cur := map.get(k)) {
+                if (std.mem.eql(u8, cur.priority, "important") && !std.mem.eql(u8, pri, "important")) continue;
+            }
+            setEntryInStyleMap(ctx, alloc, global_obj, &map, k, raw_key, v, pri);
+            continue;
+        }
+        if (v.len == 0) continue;
+        if (!isCssPropSupported(ctx, global_obj, k) && lookupLegacyAlias(k) == null) continue;
+        if (hasVarCall(v) && !isValidInlinePropValue(ctx, global_obj, k, v)) continue;
+        if (std.mem.eql(u8, k, "all") || std.mem.eql(u8, k, "place-self") ||
+            std.mem.eql(u8, k, "place-items") || std.mem.eql(u8, k, "place-content"))
+        {
+            if (isValidInlinePropValue(ctx, global_obj, k, v)) {
+                setEntryWithShorthand(ctx, alloc, global_obj, &map, k, raw_key, v, pri);
+            }
+        } else if (std.mem.eql(u8, k, "border-radius") || std.mem.eql(u8, k, "column-rule") ||
+            std.mem.eql(u8, k, "columns") || std.mem.eql(u8, k, "border-color") ||
+            std.mem.eql(u8, k, "border-style") || std.mem.eql(u8, k, "border-width") ||
+            std.mem.eql(u8, k, "overscroll-behavior") || std.mem.eql(u8, k, "overflow") ||
+            (hasVarCall(v) && (std.mem.eql(u8, k, "margin") || std.mem.eql(u8, k, "padding") || getShorthandLonghands(ctx, alloc, global_obj, k) != null)))
+        {
+            setEntryWithShorthand(ctx, alloc, global_obj, &map, k, raw_key, v, pri);
+        } else {
+            if (hasEnvCall(v) && !isValidInlinePropValue(ctx, global_obj, k, v)) continue;
+            if (cur := map.get(k)) {
+                if (std.mem.eql(u8, cur.priority, "important") && !std.mem.eql(u8, pri, "important")) continue;
+            }
+            const stored_raw = if (std.mem.eql(u8, k, "appearance")) "appearance" else raw_key;
+            setEntryInStyleMap(ctx, alloc, global_obj, &map, k, stored_raw, v, pri);
+        }
+    }
+    return map;
+}
+
+fn lookupPropertyValue(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, map: *const StyleMap, key: []const u8): []const u8 {
+    if (entry := map.get(key)) {
+        if (!std.mem.eql(u8, key, "font")) {
+            return serializeInlineSpecifiedValue(ctx, alloc, global_obj, key, entry.value);
+        }
+    }
+    if (std.mem.eql(u8, key, "margin") || std.mem.eql(u8, key, "padding")) {
+        const suffixes: [4][]const u8 = ["-top", "-right", "-bottom", "-left"];
+        let vals: [4][]const u8 = ["", "", "", ""];
+        let pri: ([]const u8)? = null;
+        let p_var: ([]const u8)? = null;
+        let has_p_var = false;
+        let all_p_var = true;
+        let i: usize = 0;
+        while (i < 4) : (i += 1) {
+            const lh = std.fmt.allocPrint(alloc, "{s}{s}", .{ key, suffixes[i] }) catch return "";
+            const e = map.get(lh) ?? return "";
+            if (p := pri) {
+                if (!std.mem.eql(u8, p, e.priority)) return "";
+            } else {
+                pri = e.priority;
+            }
+            if (e.pending_var.len > 0) {
+                has_p_var = true;
+                if (pv := p_var) {
+                    if (!std.mem.eql(u8, pv, e.pending_var) || !std.mem.eql(u8, e.pending_owner, key)) return "";
+                } else {
+                    p_var = e.pending_var;
+                }
+            } else {
+                all_p_var = false;
+                if (hasVarCall(e.value)) return "";
+            }
+            vals[i] = e.value;
+        }
+        if (has_p_var) return if (all_p_var) (p_var ?? "") else "";
+        return collapseFourSideValues(alloc, vals[0], vals[1], vals[2], vals[3]);
+    }
+    if (std.mem.eql(u8, key, "gap")) {
+        if (rg := map.get("row-gap")) {
+            if (cg := map.get("column-gap")) {
+                if (std.mem.eql(u8, rg.priority, cg.priority)) {
+                    if (rg.pending_var.len > 0 && cg.pending_var.len > 0 && std.mem.eql(u8, rg.pending_var, cg.pending_var)) {
+                        return rg.pending_var;
+                    }
+                    if ((rg.pending_var.len == 0 && hasVarCall(rg.value)) || (cg.pending_var.len == 0 && hasVarCall(cg.value))) return "";
+                    if (std.mem.eql(u8, rg.value, cg.value)) return rg.value;
+                    return std.fmt.allocPrint(alloc, "{s} {s}", .{ rg.value, cg.value }) catch "";
+                }
+            }
+        }
+        return "";
+    }
+    if (std.mem.eql(u8, key, "all")) {
+        if (all_lhs := getAllExpandLonghands(ctx, alloc, global_obj)) {
+            let kw: ([]const u8)? = null;
+            let pri: ([]const u8)? = null;
+            for (lh of all_lhs) {
+                const le = map.get(lh) ?? return "";
+                const v = std.ascii.allocLowerString(alloc, std.mem.trim(u8, le.value, " \t\n\r\x0c")) catch return "";
+                if (k0 := kw) {
+                    if (!std.mem.eql(u8, v, k0) || !std.mem.eql(u8, le.priority, pri ?? "")) return "";
+                } else {
+                    if (!isCssWideKeyword(v)) return "";
+                    kw = v;
+                    pri = le.priority;
+                }
+            }
+            return alloc.dupe(u8, kw ?? "") catch "";
+        }
+    }
+    if (lhs := getShorthandLonghands(ctx, alloc, global_obj, key)) {
+        let pri: ([]const u8)? = null;
+        let p_var: ([]const u8)? = null;
+        let has_p_var = false;
+        let all_p_var = true;
+        for (lh of lhs) {
+            const e = map.get(lh) ?? return "";
+            if (p := pri) {
+                if (!std.mem.eql(u8, p, e.priority)) return "";
+            } else {
+                pri = e.priority;
+            }
+            if (e.pending_var.len > 0) {
+                has_p_var = true;
+                if (pv := p_var) {
+                    if (!std.mem.eql(u8, pv, e.pending_var) || !std.mem.eql(u8, e.pending_owner, key)) return "";
+                } else {
+                    p_var = e.pending_var;
+                }
+            } else {
+                all_p_var = false;
+                if (hasVarCall(e.value)) return "";
+            }
+        }
+        if (has_p_var) return if (all_p_var) (p_var ?? "") else "";
+        if (std.mem.eql(u8, key, "font")) {
+            if (fv_lhs := getShorthandLonghands(ctx, alloc, global_obj, "font-variant")) {
+                for (lh of fv_lhs) {
+                    if (std.mem.eql(u8, lh, "font-variant-caps")) continue;
+                    if (fe := map.get(lh)) {
+                        if (!std.mem.eql(u8, fe.value, "normal") || !std.mem.eql(u8, fe.priority, pri ?? "")) return "";
+                    }
+                }
+            }
+        }
+        return callSerializeShorthandMap(ctx, alloc, global_obj, key, lhs, map) ?? "";
+    }
+    if (alias := lookupLegacyAlias(key)) {
+        const res = lookupPropertyValue(ctx, alloc, global_obj, map, alias);
+        return alloc.dupe(u8, res) catch "";
+    }
+    if (std.mem.eql(u8, key, "float")) {
+        if (e := map.get("css-float")) return e.value;
+    } else if (std.mem.eql(u8, key, "-webkit-transform")) {
+        if (e := map.get("transform")) return e.value;
+    } else if (std.mem.eql(u8, key, "transform")) {
+        if (e := map.get("-webkit-transform")) return e.value;
+    } else if (std.mem.eql(u8, key, "font-stretch")) {
+        if (e := map.get("font-width")) return e.value;
+    } else if (std.mem.eql(u8, key, "font-width")) {
+        if (e := map.get("font-stretch")) return e.value;
+    } else if (std.mem.eql(u8, key, "-webkit-align-content")) {
+        if (e := map.get("align-content")) return e.value;
+    } else if (std.mem.eql(u8, key, "align-content")) {
+        if (e := map.get("-webkit-align-content")) return e.value;
+    } else if (std.mem.eql(u8, key, "-webkit-appearance")) {
+        if (e := map.get("appearance")) return e.value;
+    } else if (std.mem.eql(u8, key, "appearance")) {
+        if (e := map.get("-webkit-appearance")) return e.value;
+    }
+    return "";
+}
+
+fn lookupPropertyValueOut(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, map: *const StyleMap, key: []const u8, out_val: *([]const u8)) {
+    out_val.* = alloc.dupe(u8, lookupPropertyValue(ctx, alloc, global_obj, map, key)) catch "";
+}
+
+fn tryFoldShorthand(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    global_obj: JSValue,
+    map: *const StyleMap,
+    skip: *std.ArrayListUnmanaged([]const u8),
+    folded_keys: *std.ArrayListUnmanaged([]const u8),
+    folded_entries: *std.ArrayListUnmanaged(StyleEntry),
+    sh_name: []const u8,
+    lhs: []const []const u8,
+    require_contiguous: bool,
+): bool {
+    let pri: ([]const u8)? = null;
+    for (lh of lhs) {
+        const e = map.get(lh) ?? return false;
+        if (e.pending_var.len > 0 || hasVarCall(e.value)) return false;
+        if (p := pri) {
+            if (!std.mem.eql(u8, p, e.priority)) return false;
+        } else {
+            pri = e.priority;
+        }
+    }
+    const val = callSerializeShorthandMap(ctx, alloc, global_obj, sh_name, lhs, map) ?? return false;
+    if (val.len == 0) return false;
+    let first_key = lhs[0];
+    let min_idx: isize = -1;
+    let max_idx: isize = -1;
+    let idx: isize = 0;
+    for (entry of map.entries.items) {
+        let matched = false;
+        for (lh of lhs) {
+            if (std.mem.eql(u8, entry.key, lh)) { matched = true; break; }
+        }
+        if (matched) {
+            if (min_idx == -1) { min_idx = idx; first_key = entry.key; }
+            max_idx = idx;
+        }
+        idx += 1;
+    }
+    if (require_contiguous && (min_idx == -1 || (max_idx - min_idx + 1) != @as(isize, @intCast(lhs.len)))) {
+        return false;
+    }
+    for (lh of lhs) {
+        skip.append(alloc, lh) catch {};
+    }
+    folded_keys.append(alloc, first_key) catch {};
+    folded_entries.append(alloc, StyleEntry{
+        key: first_key,
+        name: sh_name,
+        value: val,
+        priority: pri ?? "",
+        pending_var: "",
+        pending_owner: "",
+    }) catch {};
+    return true;
+}
+
+fn containsSlice(list: []const []const u8, target: []const u8): bool {
+    for (s of list) {
+        if (std.mem.eql(u8, s, target)) return true;
+    }
+    return false;
+}
+
+fn formatStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, map: *const StyleMap, out_str: *([]const u8)) {
+    if (map.entries.items.len == 0) { out_str.* = ""; return; }
+    if (map.entries.items.len == 1) {
+        const e = map.entries.items[0];
+        if (e.pending_var.len == 0) {
+            if (e.priority.len > 0) {
+                out_str.* = std.fmt.allocPrint(alloc, "{s}: {s} !{s};", .{ e.name, e.value, e.priority }) catch "";
+                return;
+            }
+            out_str.* = std.fmt.allocPrint(alloc, "{s}: {s};", .{ e.name, e.value }) catch "";
+            return;
+        }
+    }
+
+    let skip = std.ArrayListUnmanaged([]const u8).empty;
+    let folded_keys = std.ArrayListUnmanaged([]const u8).empty;
+    let folded_entries = std.ArrayListUnmanaged(StyleEntry).empty;
+
+    const flex_lhs: [3][]const u8 = ["flex-grow", "flex-shrink", "flex-basis"];
+    const flex_flow_lhs: [2][]const u8 = ["flex-direction", "flex-wrap"];
+    const gap_lhs: [2][]const u8 = ["row-gap", "column-gap"];
+
+    const wide_groups: [3][]const []const u8 = [flex_lhs[0..], flex_flow_lhs[0..], gap_lhs[0..]];
+    const wide_names: [3][]const u8 = ["flex", "flex-flow", "gap"];
+    let gi: usize = 0;
+    while (gi < 3) : (gi += 1) {
+        const lhs = wide_groups[gi];
+        let all_same_wide = true;
+        let first_val: []const u8 = "";
+        let first_pri: []const u8 = "";
+        let li: usize = 0;
+        while (li < lhs.len) : (li += 1) {
+            if (e := map.get(lhs[li])) {
+                if (!isCssWideKeyword(e.value)) { all_same_wide = false; break; }
+                if (li == 0) {
+                    first_val = std.ascii.allocLowerString(alloc, e.value) catch e.value;
+                    first_pri = e.priority;
+                } else {
+                    const lv = std.ascii.allocLowerString(alloc, e.value) catch e.value;
+                    if (!std.mem.eql(u8, lv, first_val) || !std.mem.eql(u8, e.priority, first_pri)) {
+                        all_same_wide = false;
+                        break;
+                    }
+                }
+            } else {
+                all_same_wide = false;
+                break;
+            }
+        }
+        if (all_same_wide) {
+            for (lh of lhs) skip.append(alloc, lh) catch {};
+            folded_keys.append(alloc, lhs[0]) catch {};
+            folded_entries.append(alloc, StyleEntry{
+                key: lhs[0],
+                name: wide_names[gi],
+                value: first_val,
+                priority: first_pri,
+                pending_var: "",
+                pending_owner: "",
+            }) catch {};
+        }
+    }
+
+    const br_lhs: [4][]const u8 = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"];
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "border-radius", br_lhs[0..], false);
+
+    const grid_lhs: [6][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns"];
+    if (!tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "grid", grid_lhs[0..], false)) {
+        const gt_lhs: [3][]const u8 = ["grid-template-rows", "grid-template-columns", "grid-template-areas"];
+        * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "grid-template", gt_lhs[0..], false);
+    }
+
+    const ob_lhs: [2][]const u8 = ["overscroll-behavior-x", "overscroll-behavior-y"];
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "overscroll-behavior", ob_lhs[0..], false);
+    const ov_lhs: [2][]const u8 = ["overflow-x", "overflow-y"];
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "overflow", ov_lhs[0..], false);
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "gap", gap_lhs[0..], false);
+
+    const margin_lhs: [4][]const u8 = ["margin-top", "margin-right", "margin-bottom", "margin-left"];
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "margin", margin_lhs[0..], true);
+    const padding_lhs: [4][]const u8 = ["padding-top", "padding-right", "padding-bottom", "padding-left"];
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "padding", padding_lhs[0..], true);
+
+    const mi_lhs: [2][]const u8 = ["margin-inline-start", "margin-inline-end"];
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "margin-inline", mi_lhs[0..], true);
+    const mb_lhs: [2][]const u8 = ["margin-block-start", "margin-block-end"];
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "margin-block", mb_lhs[0..], true);
+    const pi_lhs: [2][]const u8 = ["padding-inline-start", "padding-inline-end"];
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "padding-inline", pi_lhs[0..], true);
+    const pb_lhs: [2][]const u8 = ["padding-block-start", "padding-block-end"];
+    * = tryFoldShorthand(ctx, alloc, global_obj, map, &skip, &folded_keys, &folded_entries, "padding-block", pb_lhs[0..], true);
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let first_out = true;
+    for (entry of map.entries.items) {
+        let fi: usize = 0;
+        let found_fold: StyleEntry? = null;
+        while (fi < folded_keys.items.len) : (fi += 1) {
+            if (std.mem.eql(u8, folded_keys.items[fi], entry.key)) {
+                found_fold = folded_entries.items[fi];
+                break;
+            }
+        }
+        if (fe := found_fold) {
+            if (!first_out) out.append(alloc, ' ') catch {};
+            first_out = false;
+            out.appendSlice(alloc, fe.name) catch {};
+            out.appendSlice(alloc, ": ") catch {};
+            out.appendSlice(alloc, fe.value) catch {};
+            if (fe.priority.len > 0) {
+                out.appendSlice(alloc, " !") catch {};
+                out.appendSlice(alloc, fe.priority) catch {};
+            }
+            out.append(alloc, ';') catch {};
+            continue;
+        }
+        if (containsSlice(skip.items, entry.key)) continue;
+        if (entry.pending_var.len > 0 && entry.pending_owner.len > 0) {
+            for (oe of map.entries.items) {
+                if (std.mem.eql(u8, oe.pending_owner, entry.pending_owner) &&
+                    std.mem.eql(u8, oe.pending_var, entry.pending_var) &&
+                    std.mem.eql(u8, oe.priority, entry.priority))
+                {
+                    skip.append(alloc, oe.key) catch {};
+                }
+            }
+            if (!first_out) out.append(alloc, ' ') catch {};
+            first_out = false;
+            out.appendSlice(alloc, entry.pending_owner) catch {};
+            out.appendSlice(alloc, ": ") catch {};
+            out.appendSlice(alloc, entry.pending_var) catch {};
+            if (entry.priority.len > 0) {
+                out.appendSlice(alloc, " !") catch {};
+                out.appendSlice(alloc, entry.priority) catch {};
+            }
+            out.append(alloc, ';') catch {};
+            continue;
+        }
+        if (!first_out) out.append(alloc, ' ') catch {};
+        first_out = false;
+        out.appendSlice(alloc, entry.name) catch {};
+        out.appendSlice(alloc, ": ") catch {};
+        out.appendSlice(alloc, entry.value) catch {};
+        if (entry.priority.len > 0) {
+            out.appendSlice(alloc, " !") catch {};
+            out.appendSlice(alloc, entry.priority) catch {};
+        }
+        out.append(alloc, ';') catch {};
+    }
+    out_str.* = out.items;
+}
+
+@c fn qjs_style_format(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNewString(ctx, "");
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const raw = jsValToAllocStr(ctx, alloc, unsafe { argv[0] }) ?? "";
+    const map = parseStyleMap(ctx, alloc, global_obj, raw);
+    let fmt: []const u8 = "";
+    formatStyleMap(ctx, alloc, global_obj, &map, &fmt);
+    return jsNewString(ctx, fmt);
+}
+
+@c fn qjs_style_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsInt(0);
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const raw = jsValToAllocStr(ctx, alloc, unsafe { argv[0] }) ?? "";
+    const map = parseStyleMap(ctx, alloc, global_obj, raw);
+    return jsInt(@as(i32, @intCast(map.entries.items.len)));
+}
+
+@c fn qjs_style_item(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsNewString(ctx, "");
+    let idx: i32 = 0;
+    if (JS_ToInt32(ctx, &idx, unsafe { argv[1] }) != 0 || idx < 0) return jsNewString(ctx, "");
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const raw = jsValToAllocStr(ctx, alloc, unsafe { argv[0] }) ?? "";
+    const map = parseStyleMap(ctx, alloc, global_obj, raw);
+    const u_idx = @as(usize, @intCast(idx));
+    if (u_idx >= map.entries.items.len) return jsNewString(ctx, "");
+    return jsNewString(ctx, map.entries.items[u_idx].name);
+}
+
+@c fn qjs_style_get_prop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsNewString(ctx, "");
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    let raw: []const u8 = "";
+    * = jsValToStr(ctx, alloc, unsafe { argv[0] }, &raw);
+    let prop: []const u8 = "";
+    * = jsValToStr(ctx, alloc, unsafe { argv[1] }, &prop);
+    const is_proxy = argc >= 3 && jsToBool(ctx, unsafe { argv[2] });
+    if (!is_proxy && std.mem.startsWith(u8, prop, "--")) {
+        for (ch of prop) {
+            if (isWs(ch)) return jsNewString(ctx, "");
+        }
+    }
+    const map = parseStyleMap(ctx, alloc, global_obj, raw);
+    if (is_proxy) {
+        if (std.mem.eql(u8, prop, "cssFloat") || std.mem.eql(u8, prop, "float")) {
+            if (e := map.get("float")) return jsNewString(ctx, e.value);
+            if (e := map.get("css-float")) return jsNewString(ctx, e.value);
+            return jsNewString(ctx, "");
+        }
+        if (std.mem.eql(u8, prop, "webkitTransform")) {
+            if (e := map.get("-webkit-transform")) return jsNewString(ctx, e.value);
+            if (e := map.get("transform")) return jsNewString(ctx, e.value);
+            return jsNewString(ctx, "");
+        }
+        if (std.mem.eql(u8, prop, "transform")) {
+            if (e := map.get("transform")) return jsNewString(ctx, e.value);
+            if (e := map.get("-webkit-transform")) return jsNewString(ctx, e.value);
+            return jsNewString(ctx, "");
+        }
+        const raw_kebab = propToKebab(alloc, prop);
+        if (!std.mem.startsWith(u8, prop, "--") && !isCssPropSupported(ctx, global_obj, raw_kebab)) {
+            return jsUndefined();
+        }
+        if (!std.mem.eql(u8, prop, "font")) {
+            if (e := map.get(prop)) {
+                return jsNewString(ctx, serializeInlineSpecifiedValue(ctx, alloc, global_obj, prop, e.value));
+            }
+        }
+        const key = normalizeStylePropKey(alloc, raw_kebab);
+        return jsNewString(ctx, lookupPropertyValue(ctx, alloc, global_obj, &map, key));
+    }
+    const key = normalizeStylePropKey(alloc, prop);
+    return jsNewString(ctx, lookupPropertyValue(ctx, alloc, global_obj, &map, key));
+}
+
+@c fn qjs_style_get_priority(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsNewString(ctx, "");
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    let raw: []const u8 = "";
+    * = jsValToStr(ctx, alloc, unsafe { argv[0] }, &raw);
+    let prop: []const u8 = "";
+    * = jsValToStr(ctx, alloc, unsafe { argv[1] }, &prop);
+    const map = parseStyleMap(ctx, alloc, global_obj, raw);
+    const key = normalizeStylePropKey(alloc, prop);
+    if (e := map.get(key)) return jsNewString(ctx, e.priority);
+    if (std.mem.eql(u8, key, "all")) {
+        if (all_lhs := getAllExpandLonghands(ctx, alloc, global_obj)) {
+            let kw: ([]const u8)? = null;
+            let pri: ([]const u8)? = null;
+            for (lh of all_lhs) {
+                const le = map.get(lh) ?? return jsNewString(ctx, "");
+                const v = std.ascii.allocLowerString(alloc, std.mem.trim(u8, le.value, " \t\n\r\x0c")) catch return jsNewString(ctx, "");
+                if (k0 := kw) {
+                    if (!std.mem.eql(u8, v, k0) || !std.mem.eql(u8, le.priority, pri ?? "")) return jsNewString(ctx, "");
+                } else {
+                    if (!isCssWideKeyword(v)) return jsNewString(ctx, "");
+                    kw = v;
+                    pri = le.priority;
+                }
+            }
+            return jsNewString(ctx, pri ?? "");
+        }
+    }
+    if (lhs := getShorthandLonghands(ctx, alloc, global_obj, key)) {
+        let pri: ([]const u8)? = null;
+        for (lh of lhs) {
+            const le = map.get(lh) ?? return jsNewString(ctx, "");
+            if (p := pri) {
+                if (!std.mem.eql(u8, p, le.priority)) return jsNewString(ctx, "");
+            } else {
+                pri = le.priority;
+            }
+        }
+        return jsNewString(ctx, pri ?? "");
+    }
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_style_set_prop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const out = JS_NewArray(ctx);
+    * = JS_SetPropertyUint32(ctx, out, 0, jsBool(false));
+    const empty0 = jsNewString(ctx, "");
+    * = JS_SetPropertyUint32(ctx, out, 1, empty0);
+    * = JS_SetPropertyUint32(ctx, out, 2, jsInt(-1));
+    if (argc < 3) return out;
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+
+    let raw: []const u8 = "";
+    * = jsValToStr(ctx, alloc, unsafe { argv[0] }, &raw);
+    let p_raw: []const u8 = "";
+    * = jsValToStr(ctx, alloc, unsafe { argv[1] }, &p_raw);
+    let val_raw: []const u8 = "";
+    if (!jsIsNull(unsafe { argv[2] }) && !jsIsUndefined(unsafe { argv[2] })) {
+        * = jsValToStr(ctx, alloc, unsafe { argv[2] }, &val_raw);
+    }
+    let pri_raw: []const u8 = "";
+    if (argc >= 4 && !jsIsNull(unsafe { argv[3] }) && !jsIsUndefined(unsafe { argv[3] })) {
+        * = jsValToStr(ctx, alloc, unsafe { argv[3] }, &pri_raw);
+    }
+    const is_proxy = argc >= 5 && jsToBool(ctx, unsafe { argv[4] });
+
+    if (pri_raw.len > 0 && !std.mem.eql(u8, pri_raw, "important") && !std.mem.eql(u8, pri_raw, "!important")) {
+        return out;
+    }
+    const p_pri: []const u8 = if (pri_raw.len > 0) "important" else "";
+
+    if (!is_proxy && std.mem.startsWith(u8, p_raw, "--")) {
+        if (std.mem.eql(u8, p_raw, "--")) return out;
+        for (ch of p_raw) {
+            if (isWs(ch)) return out;
+        }
+    }
+
+    let map = parseStyleMap(ctx, alloc, global_obj, raw);
+    if (is_proxy && (std.mem.eql(u8, p_raw, "cssFloat") || std.mem.eql(u8, p_raw, "float"))) {
+        const had_css_float = map.delete("css-float");
+        const v_str = std.mem.trim(u8, val_raw, " \t\n\r\x0c");
+        if (v_str.len == 0) {
+            const had_float = map.delete("float");
+            if (had_float || had_css_float) {
+                * = JS_SetPropertyUint32(ctx, out, 0, jsBool(true));
+                let fmt_s: []const u8 = "";
+    formatStyleMap(ctx, alloc, global_obj, &map, &fmt_s);
+    const js_s = jsNewString(ctx, fmt_s);
+    * = JS_SetPropertyUint32(ctx, out, 1, js_s);
+            }
+            return out;
+        }
+        if (!isValidInlinePropValue(ctx, global_obj, "float", v_str)) return out;
+        if (ef := map.get("float")) {
+            if (std.mem.eql(u8, ef.value, v_str) && ef.priority.len == 0 && !had_css_float) return out;
+        }
+        map.set(alloc, "float", "float", v_str, "", "", "");
+        * = JS_SetPropertyUint32(ctx, out, 0, jsBool(true));
+        let fmt_s: []const u8 = "";
+    formatStyleMap(ctx, alloc, global_obj, &map, &fmt_s);
+    const js_s = jsNewString(ctx, fmt_s);
+    * = JS_SetPropertyUint32(ctx, out, 1, js_s);
+        return out;
+    }
+
+    const raw_key = if (is_proxy) propToKebab(alloc, p_raw) else std.mem.trim(u8, p_raw, " \t\n\r\x0c");
+    const key = normalizeStylePropKey(alloc, raw_key);
+    if (is_proxy && !std.mem.startsWith(u8, p_raw, "--")) {
+        const rk_low = std.ascii.allocLowerString(alloc, raw_key) catch raw_key;
+        if (lookupStyleAlias(rk_low) == null && !isCssPropSupported(ctx, global_obj, raw_key)) {
+            return out;
+        }
+    }
+
+    let v_str = std.mem.trim(u8, val_raw, " \t\n\r\x0c");
+    if (std.mem.startsWith(u8, key, "--") && val_raw.len > 0 && v_str.len == 0) {
+        v_str = " ";
+    }
+    if (v_str.len == 0) {
+        const size_before = map.entries.items.len;
+        let prev: []const u8 = "";
+    removeKeyWithShorthand(ctx, alloc, global_obj, &map, key, &prev);
+        if (std.mem.eql(u8, key, "display")) {
+            * = JS_SetPropertyUint32(ctx, out, 2, jsInt(0));
+        }
+        if (prev.len > 0 || map.entries.items.len != size_before) {
+            * = JS_SetPropertyUint32(ctx, out, 0, jsBool(true));
+            let fmt_s: []const u8 = "";
+    formatStyleMap(ctx, alloc, global_obj, &map, &fmt_s);
+    const js_s = jsNewString(ctx, fmt_s);
+    * = JS_SetPropertyUint32(ctx, out, 1, js_s);
+        }
+        return out;
+    }
+    if (!isValidInlinePropValue(ctx, global_obj, key, v_str)) return out;
+    let norm_v: []const u8 = "";
+    normalizeCssVal(ctx, alloc, global_obj, key, v_str, &norm_v);
+    if (existing := map.get(key)) {
+        if (std.mem.eql(u8, existing.value, norm_v) &&
+            std.mem.eql(u8, existing.priority, p_pri) &&
+            existing.pending_var.len == 0)
+        {
+            return out;
+        }
+    }
+    setEntryWithShorthand(ctx, alloc, global_obj, &map, key, raw_key, norm_v, p_pri);
+    if (std.mem.eql(u8, key, "display")) {
+        const is_none = std.ascii.eqlIgnoreCase(v_str, "none");
+        * = JS_SetPropertyUint32(ctx, out, 2, jsInt(if (is_none) 1 else 0));
+    }
+    * = JS_SetPropertyUint32(ctx, out, 0, jsBool(true));
+    let fmt_s: []const u8 = "";
+    formatStyleMap(ctx, alloc, global_obj, &map, &fmt_s);
+    const js_s = jsNewString(ctx, fmt_s);
+    * = JS_SetPropertyUint32(ctx, out, 1, js_s);
+    return out;
+}
+
+@c fn qjs_style_remove_prop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const out = JS_NewArray(ctx);
+    * = JS_SetPropertyUint32(ctx, out, 0, jsBool(false));
+    const empty0 = jsNewString(ctx, "");
+    * = JS_SetPropertyUint32(ctx, out, 1, empty0);
+    const empty2 = jsNewString(ctx, "");
+    * = JS_SetPropertyUint32(ctx, out, 2, empty2);
+    * = JS_SetPropertyUint32(ctx, out, 3, jsBool(false));
+    if (argc < 2) return out;
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+
+    let raw: []const u8 = "";
+    * = jsValToStr(ctx, alloc, unsafe { argv[0] }, &raw);
+    let prop: []const u8 = "";
+    * = jsValToStr(ctx, alloc, unsafe { argv[1] }, &prop);
+    let map = parseStyleMap(ctx, alloc, global_obj, raw);
+    const key = normalizeStylePropKey(alloc, prop);
+    const size_before = map.entries.items.len;
+    let prev_lookup: []const u8 = "";
+    lookupPropertyValueOut(ctx, alloc, global_obj, &map, key, &prev_lookup);
+    let prev: []const u8 = "";
+    removeKeyWithShorthand(ctx, alloc, global_obj, &map, key, &prev);
+    if (std.mem.eql(u8, key, "display") || std.mem.eql(u8, key, "all")) {
+        * = JS_SetPropertyUint32(ctx, out, 3, jsBool(true));
+    }
+    const changed = prev.len > 0 || map.entries.items.len != size_before;
+    if (changed) {
+        * = JS_SetPropertyUint32(ctx, out, 0, jsBool(true));
+        let fmt4: []const u8 = "";
+        formatStyleMap(ctx, alloc, global_obj, &map, &fmt4);
+        const js4 = jsNewString(ctx, fmt4);
+        * = JS_SetPropertyUint32(ctx, out, 2, js4);
+    }
+    const prev_js = jsNewString(ctx, if (prev_lookup.len > 0) prev_lookup else prev);
+    * = JS_SetPropertyUint32(ctx, out, 1, prev_js);
+    return out;
+}
+
+@c fn qjs_style_keys(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const out = JS_NewArray(ctx);
+    if (argc < 1) return out;
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const raw = jsValToAllocStr(ctx, alloc, unsafe { argv[0] }) ?? "";
+    const map = parseStyleMap(ctx, alloc, global_obj, raw);
+    let seen = std.ArrayListUnmanaged([]const u8).empty;
+    let idx: u32 = 0;
+    for (entry of map.entries.items) {
+        const raw_name = if (entry.name.len > 0) entry.name else entry.key;
+        const camel = kebabToCamel(alloc, raw_name);
+        if (!containsSlice(seen.items, camel)) {
+            seen.append(alloc, camel) catch {};
+            * = JS_SetPropertyUint32(ctx, out, idx, jsNewString(ctx, camel));
+            idx += 1;
+        }
+    }
+    return out;
+}
+
+@c fn qjs_style_get_desc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsNull();
+    let arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    let raw: []const u8 = "";
+    * = jsValToStr(ctx, alloc, unsafe { argv[0] }, &raw);
+    let prop: []const u8 = "";
+    * = jsValToStr(ctx, alloc, unsafe { argv[1] }, &prop);
+    const map = parseStyleMap(ctx, alloc, global_obj, raw);
+    if (e := map.get(prop)) return jsNewString(ctx, e.value);
+    const kebab = propToKebab(alloc, prop);
+    if (e := map.get(kebab)) return jsNewString(ctx, e.value);
+    const lower = if (std.mem.startsWith(u8, prop, "--")) prop else (std.ascii.allocLowerString(alloc, prop) catch prop);
+    if (e := map.get(lower)) return jsNewString(ctx, e.value);
+    return jsNull();
+}
+
+pub fn registerCssStyleDeclHelpers(ctx: *JSContext, global_obj: JSValue) {
+    defineMethod(ctx, global_obj, "__capsurf_style_format", qjs_style_format, 1);
+    defineMethod(ctx, global_obj, "__capsurf_style_length", qjs_style_length, 1);
+    defineMethod(ctx, global_obj, "__capsurf_style_item", qjs_style_item, 2);
+    defineMethod(ctx, global_obj, "__capsurf_style_get_prop", qjs_style_get_prop, 3);
+    defineMethod(ctx, global_obj, "__capsurf_style_get_priority", qjs_style_get_priority, 2);
+    defineMethod(ctx, global_obj, "__capsurf_style_set_prop", qjs_style_set_prop, 5);
+    defineMethod(ctx, global_obj, "__capsurf_style_remove_prop", qjs_style_remove_prop, 2);
+    defineMethod(ctx, global_obj, "__capsurf_style_keys", qjs_style_keys, 1);
+    defineMethod(ctx, global_obj, "__capsurf_style_get_desc", qjs_style_get_desc, 2);
+}
