@@ -67,6 +67,7 @@ import { registerElementScrollGeomHelpers } from "./impl/element_scroll_geom_imp
 import { registerCssomCascadeHelpers } from "./impl/cssom_cascade_impl.cp";
 import { registerTimersAndRaf } from "./impl/timers_raf_impl.cp";
 import { registerFragmentAndShadowClasses } from "./impl/fragment_shadow_impl.cp";
+import { registerHtmlInputElement } from "./impl/html_input_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5693,6 +5694,7 @@ pub fn mountDom(
     registerHtmlClassesBatch2(raw_ctx, global_obj);
     registerHtmlClassesBatch3(raw_ctx, global_obj);
     registerSvgClasses(raw_ctx, global_obj);
+    registerHtmlInputElement(raw_ctx, global_obj);
     registerEventsCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerStandaloneEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerUiEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

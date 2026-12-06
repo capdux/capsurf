@@ -4275,3 +4275,5 @@
   - `timers_raf_impl.cp` 上线并删减 `window.js` 530 行，`runtime.js` 降至 `1,722,678` B（累计瘦身 2,561,338 B）。
 - **Phase 1350A — `DocumentFragment` 与 `ShadowRoot` 全量下沉 CP 底座（跌破 1.70 MB 大关）**:
   - `fragment_shadow_impl.cp` 上线并删减 `node-base.js` 824 行，`runtime.js` 降至 `1,690,500` B（累计瘦身 2,593,516 B，减幅达 60.54%）。
+- **Phase 1350B — `HTMLInputElement` 全量下沉 CP 底座**:
+  - `html_input_impl.cp` 一次编译通过 9/9，`runtime.js` 降至 `1,666,563` B（累计瘦身 2,617,453 B，减幅达 61.10%）。
