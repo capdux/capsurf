@@ -4165,3 +4165,5 @@
   - 在 `encoding_impl.cp` 中实现 `TextDecoder` 全量流式/BOM/fatal 状态机与单字节/CJK 查找表，消除 JS 逐字节解码循环；`encoding/api-basics` 6/6、`encoding/streams/` 10/14 (111/118) 稳定通过。
 - **Phase 1322A — 原生 CSS 选择器引擎补全表单伪类与作用域前序遍历**:
   - 为 `src/css/matcher.cp` 补齐 `:checked`、`:disabled`、`:enabled` 及严格子树前序遍历的 `querySelectorScoped`/`querySelectorAllScoped`，为下一步整块移除 `src/js/shim/selector.js` 扫清核心底座障碍。
+- **Phase 1322B — `DOMParser` HTML5 原生解析桥接与零拷贝生命周期修复**:
+  - `Document.parseHtml` 在 Arena 中保存对输入 HTML 字符串的零拷贝切片；JS 桥接层先经 `new_doc.allocString(html_str)` 移交 Arena 所有权后再调用 `parseHtml`，彻底消除临时缓冲 `free` 导致的指针失效。

@@ -1992,140 +1992,18 @@ function parseDocument(str, mime) {
   }
 
   let input = (typeof str === "string" ? str : String(str ?? "")).replace(/\r\n?/g, "\n");
-  const trimmed = input.replace(/^\uFEFF/, "").trim();
   const isHtml = type === "text/html";
+  if (isHtml && typeof globalThis.__capsurf_parse_html_doc === "function") {
+    const baseHref = (typeof location !== "undefined" && location && location.href) ? String(location.href) : "";
+    const nativeDoc = globalThis.__capsurf_parse_html_doc(input, baseHref);
+    if (nativeDoc) return nativeDoc;
+  }
+  const trimmed = input.replace(/^\uFEFF/, "").trim();
   const compatMode = isHtml ? (/^<!doctype\s+html\s*>/i.test(trimmed) ? "CSS1Compat" : "BackCompat") : "CSS1Compat";
   const doc = new ParsedDocument(type, compatMode);
   doc._doctypeInfo = leadingDoctype(trimmed, isHtml);
 
-  if (isHtml) {
-    if (input.startsWith("<?")) {
-      const end = input.indexOf(">");
-      const rawPI = input.slice(1, end < 0 ? undefined : end);
-      const cNode = doc.createComment(rawPI);
-      cNode.parentNode = doc;
-      doc._children.push(cNode);
-      input = end < 0 ? "" : input.slice(end + 1);
-    }
-
-    const root = doc.createElement("html");
-    const head = doc.createElement("head");
-    const body = doc.createElement("body");
-    root.appendChild(head);
-    root.appendChild(body);
-    root.parentNode = doc;
-    doc._children.push(root);
-    doc.documentElement = root;
-    doc.head = head;
-    doc.body = body;
-
-    const tokenRegex = /<!--([\s\S]*?)-->|<!\[CDATA\[([\s\S]*?)\]\]>|<!doctype[^>]*>|<\?([\s\S]*?)\?>|<\/([a-zA-Z0-9_:-]+)\s*>|<([a-zA-Z0-9_:-]+)((?:\s+[^=>/\s]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^>\s]+))?)*)\s*(\/?)>/gi;
-    let stack = [body];
-    let lastIndex = 0;
-    let match;
-
-    while ((match = tokenRegex.exec(input)) !== null) {
-      if (match.index > lastIndex) {
-        const text = unescapeEntities(input.slice(lastIndex, match.index));
-        if (text.length > 0) {
-          const tNode = doc.createTextNode(text);
-          stack[stack.length - 1].appendChild(tNode);
-        }
-      }
-      lastIndex = tokenRegex.lastIndex;
-
-      if (match[1] !== undefined) {
-        // Comment
-        const cNode = doc.createComment(match[1]);
-        stack[stack.length - 1].appendChild(cNode);
-      } else if (match[2] !== undefined) {
-        // CDATA
-        const tNode = doc.createTextNode(match[2]);
-        stack[stack.length - 1].appendChild(tNode);
-      } else if (match[3] !== undefined) {
-        // PI
-        const cNode = doc.createComment("?" + match[3]);
-        stack[stack.length - 1].appendChild(cNode);
-      } else if (match[4] !== undefined) {
-        // End tag
-        const endTag = match[4].toLowerCase();
-        for (let i = stack.length - 1; i > 0; i--) {
-          if (stack[i].localName === endTag) {
-            stack.length = i;
-            break;
-          }
-        }
-      } else if (match[5] !== undefined) {
-        // Start tag
-        const tagName = match[5];
-        const lowerTag = tagName.toLowerCase();
-        const attrStr = match[6] || "";
-        const isSelfClosing = Boolean(match[7]);
-
-        if (lowerTag === "html") {
-          applyAttributes(root, attrStr);
-        } else if (lowerTag === "head") {
-          applyAttributes(head, attrStr);
-          stack = [head];
-        } else if (lowerTag === "body") {
-          applyAttributes(body, attrStr);
-          stack = [body];
-        } else if (lowerTag === "frameset" && stack.length === 1 && stack[0] === body && body._children.length === 0) {
-          const el = doc.createElement(tagName);
-          applyAttributes(el, attrStr);
-          root.removeChild(body);
-          root.appendChild(el);
-          doc.body = el;
-          if (!isSelfClosing) {
-            stack = [el];
-          }
-        } else {
-          const el = doc.createElement(tagName);
-          applyAttributes(el, attrStr);
-
-          const appendRawTextIfNeeded = (tagEl, lTag) => {
-            if (lTag === "style" || lTag === "script" || lTag === "title" || lTag === "textarea") {
-              const closeRe = new RegExp("</" + lTag + "\\s*>", "i");
-              const rest = input.slice(tokenRegex.lastIndex);
-              const cm = closeRe.exec(rest);
-              const rawEnd = cm ? tokenRegex.lastIndex + cm.index : input.length;
-              const rawBody = input.slice(tokenRegex.lastIndex, rawEnd);
-              const textBody = (lTag === "title" || lTag === "textarea") ? unescapeEntities(rawBody) : rawBody;
-              if (textBody.length > 0) tagEl.appendChild(doc.createTextNode(textBody));
-              tokenRegex.lastIndex = cm ? (rawEnd + cm[0].length) : input.length;
-              return true;
-            }
-            return false;
-          };
-
-          if (lowerTag === "title" || lowerTag === "meta" || lowerTag === "link" || lowerTag === "style") {
-            head.appendChild(el);
-            if ((lowerTag === "title" || lowerTag === "style") && !isSelfClosing) {
-              if (!appendRawTextIfNeeded(el, lowerTag)) stack.push(el);
-            }
-          } else {
-            stack[stack.length - 1].appendChild(el);
-            if (!isSelfClosing && !HTML_VOID_TAGS.has(lowerTag)) {
-              if (!appendRawTextIfNeeded(el, lowerTag)) stack.push(el);
-            }
-          }
-        }
-      }
-    }
-
-    if (lastIndex < input.length) {
-      const text = unescapeEntities(input.slice(lastIndex));
-      if (text.length > 0) {
-        const tNode = doc.createTextNode(text);
-        stack[stack.length - 1].appendChild(tNode);
-      }
-    }
-
-    const titleEl = head.querySelector("title");
-    if (titleEl) {
-      doc._title = titleEl.textContent;
-    }
-  } else {
+  {
     // XML / SVG mode
     const tokenRegex = /<!--([\s\S]*?)-->|<!\[CDATA\[([\s\S]*?)\]\]>|<!doctype[^>]*>|<\?([\s\S]*?)\?>|<\/([a-zA-Z0-9_:-]+)\s*>|<([a-zA-Z0-9_:-]+)((?:\s+[^=>/\s]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^>\s]+))?)*)\s*(\/?)>/gi;
     let stack = [doc];

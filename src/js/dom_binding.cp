@@ -4452,6 +4452,68 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     return doc_val;
 }
 
+@c fn js_capsurf_parse_html_doc(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNull();
+    const parent_opaque = JS_GetContextOpaque(ctx);
+    if (parent_opaque == null) return jsNull();
+    const parent_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(parent_opaque)) };
+
+    const html_str = jsToSlice(ctx, unsafe { argv[0] });
+    defer std.heap.page_allocator.free(html_str);
+
+    const alloc = std.heap.c_allocator;
+    let new_doc = alloc.create(Document) catch return jsNull();
+    new_doc.* = Document.init(alloc) catch {
+        alloc.destroy(new_doc);
+        return jsNull();
+    };
+    const owned_html = new_doc.allocString(html_str) catch {
+        new_doc.deinit();
+        alloc.destroy(new_doc);
+        return jsNull();
+    };
+    new_doc.parseHtml(owned_html) catch {
+        new_doc.deinit();
+        alloc.destroy(new_doc);
+        return jsNull();
+    };
+
+    let new_ctx = alloc.create(JsDomContext) catch {
+        new_doc.deinit();
+        alloc.destroy(new_doc);
+        return jsNull();
+    };
+    new_ctx.* = JsDomContext {
+        doc: new_doc,
+        layout: null,
+        element_class_id: parent_ctx.element_class_id,
+        document_class_id: parent_ctx.document_class_id,
+        raw_ctx: ctx,
+    };
+
+    const doc_val = JS_NewObjectClass(ctx, parent_ctx.document_class_id);
+    * = JS_SetOpaque(doc_val, unsafe { @ptrCast(new_ctx) });
+    * = JS_SetPropertyStr(ctx, doc_val, "_nid", jsInt(0));
+    * = JS_SetPropertyStr(ctx, doc_val, "_isHtml", jsTrue());
+    * = JS_SetPropertyStr(ctx, doc_val, "_contentType", jsNewString(ctx, "text/html"));
+    * = JS_DefinePropertyValueStr(ctx, doc_val, "contentType", jsNewString(ctx, "text/html"), 7);
+
+    if (argc >= 2 && unsafe { argv[1] }.tag != JS_TAG_NULL && unsafe { argv[1] }.tag != JS_TAG_UNDEFINED) {
+        const url_str = jsToSlice(ctx, unsafe { argv[1] });
+        defer std.heap.page_allocator.free(url_str);
+        const eff_url = if (url_str.len > 0) url_str else "about:blank";
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "URL", jsNewString(ctx, eff_url), 7);
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "documentURI", jsNewString(ctx, eff_url), 7);
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "baseURI", jsNewString(ctx, eff_url), 7);
+    } else {
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "URL", jsNewString(ctx, "about:blank"), 7);
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "documentURI", jsNewString(ctx, "about:blank"), 7);
+        * = JS_DefinePropertyValueStr(ctx, doc_val, "baseURI", jsNewString(ctx, "about:blank"), 7);
+    }
+    return doc_val;
+}
+
 @c fn js_document_get_implementation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     * = argc;
@@ -5284,6 +5346,7 @@ pub fn mountDom(
     registerCssStyleDeclHelpers(raw_ctx, global_obj);
     register_html_reflect_all(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerEncodingClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_doc", js_capsurf_parse_html_doc, 2);
 
     const saved_limit = ctx.runtime.state.reduction_limit;
     ctx.runtime.state.reduction_limit = 0;

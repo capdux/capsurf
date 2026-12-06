@@ -6371,3 +6371,6 @@
 - **Phase 1322A (`Matcher` `:checked`/`:disabled`/`:enabled` & Pre-order Scoped Queries)**:
   - `src/dom/dom.cp`: 新增 `NodeData` 表单状态字段与 `isChecked`/`canBeDisabled`/`isElementDisabled`/`isElementEnabled`。
   - `src/css/matcher.cp`: 新增 `PseudoKind.{Checked, Disabled, Enabled}` 与严格前序子树遍历的 `querySelectorScoped`/`querySelectorAllScoped`（跳过全文档 `#id` 快速路径并支持断连子树）。
+- **Phase 1322B (`DOMParser.parseFromString("text/html")` Native HTML5 Sink)**:
+  - `src/js/dom_binding.cp`: 新增 `js_capsurf_parse_html_doc`（`__capsurf_parse_html_doc`），以 `new_doc.allocString` 持久化 HTML 缓冲并调用 `Document.parseHtml`。
+  - `src/js/shim/parser.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 移除 `parser.js` 手写 JS HTML 正则分词器改调 `__capsurf_parse_html_doc`；`runtime.js` 降至 `4,156,265` B（-4,767 B）。
