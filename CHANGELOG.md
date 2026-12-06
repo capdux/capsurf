@@ -6475,3 +6475,6 @@
   - `src/js/impl/cssom_props_impl.cp` (新增/接入): 原生实现 CSS 属性支持、颜色校验、`@supports` 条件求值与 `@property` 语法校验。
   - `src/js/impl/css_values_valid_impl.cp` (新增/接入): 原生实现 `isValidCssValue` 全量 CSS 值校验引擎。
   - `src/js/dom_binding.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `cssom.js` 4,796 行；`runtime.js` 降至 `2,742,454` B（-255,082 B）。
+- **Phase 1338A (Web Animations & CSS Transitions/Animations Native CP Sink)**:
+  - `src/js/impl/animations_impl.cp` + `src/js/impl/animations_css_impl.cp` (新增/接入): 原生实现 Web Animations API 全部接口与 CSS 动画/过渡插值采样引擎。
+  - `src/js/dom_binding.cp`, `src/js/shim/index.js`, `src/js/shim/animations.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并彻底清空 `src/js/shim/animations.js`；`runtime.js` 降至 `2,612,323` B（-130,131 B）。

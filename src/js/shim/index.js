@@ -325,11 +325,7 @@ function installShim(global) {
     if (typeof globalThis !== "undefined") globalThis.OffscreenCanvas = OffscreenCanvas;
   }
 
-  // 9. Expose Web Animations
-  global.Animation = Animation;
-  global.KeyframeEffect = KeyframeEffect;
-  global.AnimationTimeline = AnimationTimeline;
-  global.DocumentTimeline = DocumentTimeline;
+  // 9. Web Animations registered via native CP (animations_impl.cp + animations_css_impl.cp)
 
   // 10. Install Element & HTML extensions
   if (global.Element && typeof global.Element !== "function") {
@@ -715,11 +711,11 @@ function installShim(global) {
     }
 
     global.Element.prototype.animate = markNative(function (keyframes, options) {
-      return animateElement(this, keyframes, options);
+      return globalThis.__capsurf_animateElement(this, keyframes, options);
     }, "animate");
 
     global.Element.prototype.getAnimations = markNative(function () {
-      return animationsFor(this);
+      return globalThis.__capsurf_animationsFor(this);
     }, "getAnimations");
 
     global.Element.prototype.getContext = markNative(function (type) {
@@ -2375,7 +2371,7 @@ function installShim(global) {
     }, "getSelection");
 
     docProto.getAnimations = markNative(function () {
-      return animationsFor(this);
+      return globalThis.__capsurf_animationsFor(this);
     }, "getAnimations");
 
     if (typeof ParsedDocument !== "undefined" && ParsedDocument.prototype) {
@@ -2595,7 +2591,12 @@ function installShim(global) {
     }
 
     Object.defineProperty(docProto, "timeline", {
-      get: function () { return globalDocTimeline; },
+      get: function () {
+        if (!this._defaultTimeline && typeof DocumentTimeline === "function") {
+          this._defaultTimeline = new DocumentTimeline();
+        }
+        return this._defaultTimeline || null;
+      },
       configurable: true,
     });
 

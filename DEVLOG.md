@@ -4225,3 +4225,5 @@
   - `html_element_impl.cp` 一次通过编译与测试，`runtime.js` 降至 `2,997,536` B（累计瘦身 1,286,480 B，-30.0%）。
 - **Phase 1337B — CSS 属性/颜色/全量值校验引擎下沉 CP 底座（单波 -255,082 B）**:
   - `cssom_props_impl.cp` 与 `css_values_valid_impl.cp` 联合上线，削减 `cssom.js` 4,796 行，`runtime.js` 跌破 2.80 MB（`2,742,454` B，累计瘦身 1,541,562 B）。
+- **Phase 1338A — Web Animations 与 CSS 动画插值采样引擎下沉 CP 底座**:
+  - `animations_impl.cp` + `animations_css_impl.cp` 上线，`src/js/shim/animations.js` 124.5 KB 彻底清零，`runtime.js` 降至 `2,612,323` B（累计瘦身 1,671,693 B）。
