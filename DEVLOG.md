@@ -4335,3 +4335,7 @@
 ## Phase 1365: `window.js` 100% 下沉 CP & `index_boot_impl.cp` 接线（`runtime.js` 177 KB）
 - **核心架构**：`window.js` 剩余第 1~1094 行（`NativeEvent`、`Window`/`navigator`、`blob:` URL、`Fetch` 校验与子系统注册串联）下沉至 `window_core_env_impl.cp`，`index.js` 前半部分下沉至 `index_boot_impl.cp`。
 - **验证**：`cpc brief -n 8` 4 门禁 PASS，`node -c src/js/runtime.js` 通过，`cap run test/unit/js/test_js_dom.cp` 9/9 全绿；`runtime.js` 降至 `177,149` B（突破 `< 200 KB` 目标，累计 `-95.87%`）。
+
+## Phase 1366: `index.js` 100% 下沉 CP（`runtime.js` 30.2 KB，累计瘦身 `-99.29%`）
+- **核心架构**：将 `index.js` 剩余第 1550~3058 行下沉至 `index_doc_ext_impl.cp`，保留 16 行薄引导串联 `installElementExtensions`、`installHtmlClasses`、表单元素与 `installWindow`；统一 `node_core_impl.cp` 与 `node_dom_core_impl.cp` 的 `__capsurf_nodeChildrenMap` 与 `Node.prototype` 原型链，并修复 `window_page_ops_impl.cp` 事件方法独立回调。
+- **验证**：`cpc brief -n 8` 4 门禁 PASS，`node -c src/js/runtime.js` 通过，`test_js_dom.cp` 9/9、`test_native_webapis.cp` 7/7、`test_qjs_eval_and_error_edge.cp` 4/4、`test_qjs_interrupt_and_budget.cp` 4/4 全绿；`runtime.js` 降至 `30,251` B（`-99.29%`）。

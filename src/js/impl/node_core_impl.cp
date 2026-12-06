@@ -2023,6 +2023,24 @@ fn validateInsertionTypes(ctx: *JSContext, parent_nt: i32, child_nt: i32, method
     return jsBool(nodeContains(ctx, this_val, unsafe { argv[0] }));
 }
 
+@c fn qjs_node_get_child_nodes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (this_val.tag != JS_TAG_OBJECT) return jsUndefined();
+    const kids = ensureChildren(ctx, this_val);
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const nl_ctor = JS_GetPropertyStr(ctx, global, "NodeList");
+    defer JS_FreeValue(ctx, nl_ctor);
+    if (JS_IsFunction(ctx, nl_ctor)) {
+        let args: [1]JSValue = [kids];
+        const nl = unsafe { JS_CallConstructor(ctx, nl_ctor, 1, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, kids);
+        return nl;
+    }
+    return kids;
+}
+
 @c fn qjs_node_has_child_nodes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -3270,6 +3288,7 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
         webidlDefineMethod(ctx, node_proto, "getRootNode", qjs_node_get_root_node, 0);
         webidlDefineMethod(ctx, node_proto, "toJSON", qjs_node_to_json, 0);
 
+        defineGetterSetter(ctx, node_proto, "childNodes", qjs_node_get_child_nodes, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, node_proto, "firstChild", qjs_node_get_first_child, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, node_proto, "lastChild", qjs_node_get_last_child, null, JS_PROP_CONFIGURABLE);
         defineGetterSetter(ctx, node_proto, "previousSibling", qjs_node_get_previous_sibling, null, JS_PROP_CONFIGURABLE);
@@ -3342,6 +3361,7 @@ pub fn registerNodeCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
         const holder = JS_NewObjectClass(ctx, g_node_core_state_class_id);
         * = unsafe { JS_SetOpaque(holder, @ptrCast(core)) };
         * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_node_core_state", holder, JS_PROP_CONFIGURABLE);
+        * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_nodeChildrenMap", JS_DupValue(ctx, core.children_wm), JS_PROP_CONFIGURABLE);
     }
     JS_FreeValue(ctx, wm_proto);
     JS_FreeValue(ctx, wm_ctor);

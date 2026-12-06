@@ -127,7 +127,7 @@ fn poCheckWindowReceiver(ctx: *JSContext, this_val: JSValue): (JSValue)? {
     return null;
 }
 
-@c fn qjs_win_event_method(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32): JSValue {
+fn winEventMethodCommon(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32): JSValue {
     const target = poCheckWindowReceiver(ctx, this_val) orelse {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     };
@@ -147,6 +147,18 @@ fn poCheckWindowReceiver(ctx: *JSContext, this_val: JSValue): (JSValue)? {
     defer JS_FreeValue(ctx, fn_v);
     if (!JS_IsFunction(ctx, fn_v)) return jsUndefined();
     return unsafe { JS_Call(ctx, fn_v, target, argc, argv) };
+}
+
+@c fn qjs_win_add_event_listener(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return winEventMethodCommon(ctx, this_val, argc, argv, 0);
+}
+
+@c fn qjs_win_remove_event_listener(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return winEventMethodCommon(ctx, this_val, argc, argv, 1);
+}
+
+@c fn qjs_win_dispatch_event(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return winEventMethodCommon(ctx, this_val, argc, argv, 2);
 }
 
 @c fn qjs_win_get_selection(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -511,9 +523,9 @@ fn poGetPrototype(ctx: *JSContext, g: JSValue, obj: JSValue): JSValue {
     defer JS_FreeValue(ctx, g);
 
     // 1. window EventTarget methods + getSelection
-    const add_fn = unsafe { JS_NewCFunction2(ctx, @ptrCast(&qjs_win_event_method), "addEventListener", 3, JS_CFUNC_generic, 0) };
-    const rem_fn = unsafe { JS_NewCFunction2(ctx, @ptrCast(&qjs_win_event_method), "removeEventListener", 3, JS_CFUNC_generic, 1) };
-    const disp_fn = unsafe { JS_NewCFunction2(ctx, @ptrCast(&qjs_win_event_method), "dispatchEvent", 1, JS_CFUNC_generic, 2) };
+    const add_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_add_event_listener, "addEventListener", 3, JS_CFUNC_generic, 0) };
+    const rem_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_remove_event_listener, "removeEventListener", 3, JS_CFUNC_generic, 0) };
+    const disp_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_dispatch_event, "dispatchEvent", 1, JS_CFUNC_generic, 0) };
     const sel_fn = unsafe { JS_NewCFunction2(ctx, qjs_win_get_selection, "getSelection", 0, JS_CFUNC_generic, 0) };
     * = unsafe { JS_SetPropertyStr(ctx, g, "addEventListener", JS_DupValue(ctx, add_fn)) };
     * = unsafe { JS_SetPropertyStr(ctx, g, "removeEventListener", JS_DupValue(ctx, rem_fn)) };

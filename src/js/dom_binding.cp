@@ -45,6 +45,7 @@ import { registerCustomElementAndDialogClasses } from "./impl/html_element_impl.
 import { registerCssomPropsHelpers } from "./impl/cssom_props_impl.cp";
 import { registerCssomShorthandTok } from "./impl/cssom_shorthand_tok_impl.cp";
 import { registerIndexBoot } from "./impl/index_boot_impl.cp";
+import { registerIndexDocExt } from "./impl/index_doc_ext_impl.cp";
 import { registerWindowCoreEnv } from "./impl/window_core_env_impl.cp";
 import { registerCssValuesValidHelpers } from "./impl/css_values_valid_impl.cp";
 import { registerAnimationsClasses } from "./impl/animations_impl.cp";
@@ -5700,6 +5701,7 @@ pub fn mountDom(
     registerCssomPropsHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomShorthandTok(raw_ctx, global_obj);
     registerIndexBoot(raw_ctx, global_obj);
+    registerIndexDocExt(raw_ctx, global_obj);
     registerWindowCoreEnv(raw_ctx, global_obj);
     registerCssValuesValidHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomNormHelpers(raw_ctx, global_obj);
@@ -5714,6 +5716,9 @@ pub fn mountDom(
     registerElementStyleDirHelpers(raw_ctx, global_obj);
     registerElementScrollGeomHelpers(raw_ctx, global_obj);
     registerNodeCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerEventsCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerStandaloneEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerUiEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerNodeDomCore(raw_ctx, global_obj);
     registerFragmentAndShadowClasses(raw_ctx, global_obj);
     registerAnimationsClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
@@ -5747,9 +5752,6 @@ pub fn mountDom(
     registerWindowTailGlobals(raw_ctx, global_obj);
     registerWindowKbdFocus(raw_ctx, global_obj);
     registerWindowHitPointer(raw_ctx, global_obj);
-    registerEventsCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
-    registerStandaloneEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
-    registerUiEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCanvas2DClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerFontsClasses(raw_ctx, global_obj);
     registerEditingModelContext(raw_ctx, global_obj);

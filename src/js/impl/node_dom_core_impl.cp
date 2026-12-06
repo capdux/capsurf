@@ -2942,11 +2942,15 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
         * = JS_SetPropertyStr(ctx, global, "__parsedNodeRegistry", JS_DupValue(ctx, pnr));
     }
 
-    // Create _nodeChildrenMap WeakMap
-    const wm_ctor = JS_GetPropertyStr(ctx, global, "WeakMap");
-    let dummy_wm: [1]JSValue = [jsUndefined()];
-    const ncm = if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy_wm[0])) } else JS_NewObject(ctx);
-    JS_FreeValue(ctx, wm_ctor);
+    // Reuse _nodeChildrenMap WeakMap from node_core_impl if present
+    let ncm = JS_GetPropertyStr(ctx, global, "__capsurf_nodeChildrenMap");
+    if (ncm.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, ncm);
+        const wm_ctor = JS_GetPropertyStr(ctx, global, "WeakMap");
+        let dummy_wm: [1]JSValue = [jsUndefined()];
+        ncm = if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy_wm[0])) } else JS_NewObject(ctx);
+        JS_FreeValue(ctx, wm_ctor);
+    }
 
     // Capture Element.prototype native methods & descriptors before patching
     const el_ctor = JS_GetPropertyStr(ctx, global, "Element");
@@ -3037,12 +3041,16 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
         JS_FreeValue(ctx, pnr);
     }
 
-    // Build Node constructor & prototype
+    // Build Node constructor & preserve existing native Node.prototype if present
     const et_ctor = JS_GetPropertyStr(ctx, global, "EventTarget");
     const et_proto = if (et_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, et_ctor)) JS_GetPropertyStr(ctx, et_ctor, "prototype") else jsUndefined();
     JS_FreeValue(ctx, et_ctor);
 
-    const node_proto = JS_NewObject(ctx);
+    const existing_node_ctor = JS_GetPropertyStr(ctx, global, "Node");
+    const existing_node_proto = if (existing_node_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, existing_node_ctor)) JS_GetPropertyStr(ctx, existing_node_ctor, "prototype") else jsUndefined();
+    JS_FreeValue(ctx, existing_node_ctor);
+
+    const node_proto = if (existing_node_proto.tag == JS_TAG_OBJECT) existing_node_proto else JS_NewObject(ctx);
     if (et_proto.tag == JS_TAG_OBJECT) {
         * = JS_SetPrototype(ctx, node_proto, et_proto);
     }

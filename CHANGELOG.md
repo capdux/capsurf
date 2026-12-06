@@ -6645,3 +6645,12 @@
   - `src/js/impl/window_core_env_impl.cp`（`Window` 构造器、`ActiveWindow`、`blobUrlRegistry`、`navigatorObj`、`sendBeacon`、`setUserAgent`、`Promise.prototype.then` 隔离包装、Fetch 前置校验与访问器、子系统串联）
   - `src/js/impl/index_boot_impl.cp`（`index.js` 第 1~1500 行：全局类暴露、原生构造包装、`Element.prototype`/`Document.prototype` 增强与 `upgradeElement` 体系）
 - **修改**：`src/js/dom_binding.cp`（挂载 `registerIndexBoot` 与 `registerWindowCoreEnv`）、`src/js/shim/window.js`（49.6 KB -> 2.1 KB 薄壳）、`src/js/runtime.js`（`177,149` B）、`src/js/runtime_source.cp`
+
+### Phase 1366 (2026-12-07)
+- **新增**：`src/js/impl/index_doc_ext_impl.cp`（`index.js` 第 1550~3058 行：`Document.prototype` 扩展、live collections、`Document.prototype.implementation`、`deMarkAllShimBuiltinsNative`）
+- **修改**：
+  - `src/js/impl/node_core_impl.cp`（暴露 `__capsurf_nodeChildrenMap`、补齐 `Node.prototype.childNodes` getter）
+  - `src/js/impl/node_dom_core_impl.cp`（复用已有 `Node.prototype` 与 `__capsurf_nodeChildrenMap`）
+  - `src/js/impl/window_page_ops_impl.cp`（拆分 `addEventListener`/`removeEventListener`/`dispatchEvent` 独立 `@c fn` 避免 `JS_CFUNC_generic` magic 未初始化）
+  - `src/js/dom_binding.cp`（挂载 `registerIndexDocExt` 并调整 `EventTarget` + `NodeDomCore` 注册顺序）
+  - `src/js/shim/index.js`（142.2 KB -> 893 B 薄入口）、`src/js/runtime.js`（`30,251` B）、`src/js/runtime_source.cp`
