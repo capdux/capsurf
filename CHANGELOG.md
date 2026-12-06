@@ -6579,3 +6579,6 @@
 - **Phase 1355A (`html_innertext_slot_impl.cp` + `html_image_iframe_impl.cp` + `html_media_track_impl.cp` Full `html-classes.js` Native CP Sink)**:
   - `src/js/impl/html_innertext_slot_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`, `src/js/impl/html_media_track_impl.cp` (新增/接入): 全量迁移 `html-classes.js`（4,163 行）全部核心类与渲染/导航/媒体轨道逻辑。
   - `src/js/impl/html_classes_batch3_impl.cp`, `src/js/dom_binding.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简 `html-classes.js` 为 6 行桥接；`runtime.js` 降至 `1,193,240` B（-175,965 B）。
+- **Phase 1355B (`window_page_ops_impl.cp` Window EventTarget/PageOps/HTMLDocument Native CP Sink)**:
+  - `src/js/impl/window_page_ops_impl.cp` (新增/接入): 原生实现 `window` 事件方法、`getSelection`、`__capsurf_find_node_by_id`、`__capsurf_setControlValueJson`、`HTML*Element` 构造器原型链与 `HTMLDocument`。
+  - `src/js/dom_binding.cp`, `src/js/shim/index.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删减 `index.js` 第 2843~3066 行；`runtime.js` 降至 `1,183,193` B（-10,047 B）。

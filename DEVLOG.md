@@ -4295,3 +4295,5 @@
   - `web_apis_misc_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,369,205` B（累计瘦身 2,914,811 B，减幅达 68.04%）。
 - **Phase 1355A — `html-classes.js`（168.5 KB）全量清零下沉 CP 底座（连破 1.30 MB & 1.20 MB，累计瘦身突破 3.09 MB）**:
   - 三路分治迁移 `html_innertext_slot_impl.cp`、`html_image_iframe_impl.cp`、`html_media_track_impl.cp` 联合通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,193,240` B（累计瘦身 3,090,776 B，减幅达 72.15%）。
+- **Phase 1355B — `window` 事件方法、PageOps 控件设值与 `HTMLDocument` 下沉 CP 底座**:
+  - `window_page_ops_impl.cp` 一次通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,183,193` B（累计瘦身 3,100,823 B，减幅达 72.38%）。
