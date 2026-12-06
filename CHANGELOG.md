@@ -6573,3 +6573,6 @@
 - **Phase 1354A (`web_apis_misc_impl.cp` Prompts & CDP Binding Queue Native CP Sink)**:
   - `src/js/impl/web_apis_misc_impl.cp` (修改): 新增 `alert`/`confirm`/`prompt`/`stop` 与 `__capsurf_call_binding`/`__capsurf_drain_bindings`。
   - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `window.js` 第 9、12 节；`runtime.js` 降至 `1,373,238` B（-3,166 B）。
+- **Phase 1354B (`web_apis_misc_impl.cp` Window Misc Tail Native CP Sink)**:
+  - `src/js/impl/web_apis_misc_impl.cp` (修改): 新增 `__capsurf_install_window_misc_tail`（`kitesurf.internals`、`nodeName` 一致性与 `innerHTML` 脚本标记）。
+  - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `window.js` 第 12、13、16 节；`runtime.js` 降至 `1,369,205` B（-4,033 B）。

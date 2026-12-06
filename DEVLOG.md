@@ -4291,3 +4291,5 @@
   - `element_ext_impl.cp` 修正两处 `ArrayListUnmanaged` 后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,376,404` B（累计瘦身 2,907,612 B，减幅达 67.87%）。
 - **Phase 1354A — `alert`/`confirm`/`prompt`/`stop` 与 CDP 绑定队列下沉 CP 底座**:
   - `web_apis_misc_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,373,238` B（累计瘦身 2,910,778 B，减幅达 67.95%）。
+- **Phase 1354B — `kitesurf.internals`、`nodeName` 与 `innerHTML` 脚本标记下沉 CP 底座**:
+  - `web_apis_misc_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,369,205` B（累计瘦身 2,914,811 B，减幅达 68.04%）。

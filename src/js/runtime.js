@@ -21436,84 +21436,8 @@
       }
     } catch (e) {}
 
-    // 12. kitesurf internals & demandFontOutlines
-    const ksInternalsSym = Symbol.for("kitesurf.internals");
-    if (!globalThis[ksInternalsSym]) {
-      globalThis[ksInternalsSym] = {
-        demandFontOutlines: function () {},
-        fontsInflightCount: function () { return 0; },
-        fontsReady: function () { return Promise.resolve(); },
-      };
-    } else {
-      if (typeof globalThis[ksInternalsSym].fontsInflightCount !== "function") {
-        globalThis[ksInternalsSym].fontsInflightCount = function () { return 0; };
-      }
-      if (typeof globalThis[ksInternalsSym].fontsReady !== "function") {
-        globalThis[ksInternalsSym].fontsReady = function () { return Promise.resolve(); };
-      }
-      if (typeof globalThis[ksInternalsSym].demandFontOutlines !== "function") {
-        globalThis[ksInternalsSym].demandFontOutlines = function () {};
-      }
-    }
-    if (!global[ksInternalsSym]) {
-      global[ksInternalsSym] = globalThis[ksInternalsSym];
-    }
-    if (typeof window !== "undefined" && !window[ksInternalsSym]) {
-      window[ksInternalsSym] = globalThis[ksInternalsSym];
-    }
-
-    // 13. NodeName conformance: text nodes must return "#text" (lowercase), comments "#comment"
-    if (typeof Element !== "undefined" && Element.prototype) {
-      Object.defineProperty(Element.prototype, "nodeName", {
-        get: function () {
-          if (this.nodeType === 3) return "#text";
-          if (this.nodeType === 8) return "#comment";
-          if (this.nodeType === 11) return "#document-fragment";
-          if (this.nodeType === 9) return "#document";
-          return this.tagName || "";
-        },
-        set: function (v) {},
-        configurable: true,
-      });
-    }
-    if (typeof Node !== "undefined" && Node.prototype) {
-      Object.defineProperty(Node.prototype, "nodeName", {
-        get: function () {
-          if (this.nodeType === 3) return "#text";
-          if (this.nodeType === 8) return "#comment";
-          if (this.nodeType === 11) return "#document-fragment";
-          if (this.nodeType === 9) return "#document";
-          if (this.nodeType === 4) return "#cdata-section";
-          if (this.nodeType === 7) return this.target || "";
-          if (this.nodeType === 10) return this.name || "";
-          if (this.nodeType === 2) return this.name || "";
-          return this.tagName || "";
-        },
-        set: function (v) {},
-        configurable: true,
-      });
-    }
-    if (typeof Text !== "undefined" && Text.prototype) {
-      Object.defineProperty(Text.prototype, "nodeName", {
-        get: function () { return "#text"; },
-        set: function (v) {},
-        configurable: true,
-      });
-    }
-    if (typeof Comment !== "undefined" && Comment.prototype) {
-      Object.defineProperty(Comment.prototype, "nodeName", {
-        get: function () { return "#comment"; },
-        set: function (v) {},
-        configurable: true,
-      });
-    }
-    if (typeof DocumentFragment !== "undefined" && DocumentFragment.prototype) {
-      Object.defineProperty(DocumentFragment.prototype, "nodeName", {
-        get: function () { return "#document-fragment"; },
-        set: function (v) {},
-        configurable: true,
-      });
-    }
+    // 12-13. kitesurf internals & nodeName conformance -> native CP (web_apis_misc_impl.cp)
+    if (typeof global.__capsurf_install_window_misc_tail === "function") global.__capsurf_install_window_misc_tail();
 
     // 14. Named Globals on window for elements with IDs inserted into document
     function stampNamedGlobals(node) {
@@ -21658,37 +21582,7 @@
       Element.prototype.insertBefore = wrappedInsertBefore;
     }
 
-    // 16. Mark scripts created by innerHTML as already started
-    function markSubtreeScripts(root) {
-      if (!root || typeof root !== "object") return;
-      let curr = root.firstChild;
-      while (curr) {
-        const tag = String(curr.localName || curr.tagName || "").toLowerCase();
-        if (tag === "script") {
-          curr._alreadyStarted = true;
-        }
-        markSubtreeScripts(curr);
-        curr = curr.nextSibling;
-      }
-    }
-
-    const elInnerDesc = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
-    if (elInnerDesc && elInnerDesc.set) {
-      const prevSetInner = elInnerDesc.set;
-      Object.defineProperty(Element.prototype, "innerHTML", {
-        get: elInnerDesc.get,
-        set: function (v) {
-          prevSetInner.call(this, v);
-          try {
-            if (typeof v === "string" ? v.toLowerCase().indexOf("<script") !== -1 : String(v).toLowerCase().indexOf("<script") !== -1) {
-              markSubtreeScripts(this);
-            }
-          } catch (e) {}
-        },
-        configurable: true,
-        enumerable: elInnerDesc.enumerable,
-      });
-    }
+    // 16. Mark scripts created by innerHTML -> native CP (web_apis_misc_impl.cp)
 
     // 17. WebCrypto API (Crypto, SubtleCrypto, CryptoKey, CryptoKeyPair) -> native CP (src/js/impl/crypto_impl.cp)
 
