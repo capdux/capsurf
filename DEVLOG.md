@@ -4187,3 +4187,5 @@
   - 在 `abort_impl.cp` 中原生维护依赖信号链表与 `gc_mark`，支持 `AbortSignal.any()` 级联中止与 `AbortSignal.timeout()`。
 - **Phase 1328A — `Selection` 下沉 CP 底座，`range.js` 全面清零**:
   - 继 `traversal.js` 清空后，`range.js` 亦实现 100% 清零；`Selection` 与 `Range` 均已由原生 CP 对象托管。
+- **Phase 1328B — `Performance` 与 `PerformanceObserver` 下沉 CP 底座**:
+  - 用 `cap:perf` 单调纳秒时钟替代 JS `Date.now()` 估算，并以 `JS_EnqueueJob` 驱动 `PerformanceObserver` 异步微任务回调。

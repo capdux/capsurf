@@ -1,0 +1,2266 @@
+// src/js/impl/performance_impl.cp
+// Native CP implementation for Performance, PerformanceEntry, PerformanceMark,
+// PerformanceMeasure, PerformanceResourceTiming, PerformanceNavigationTiming,
+// PerformanceTiming, PerformanceNavigation, PerformanceObserverEntryList,
+// PerformanceObserver using cap:perf monotonic clock & QuickJS GC marking.
+
+import { osMonotonicNs } from "cap:perf";
+import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
+import {
+    JSRuntime,
+    JSContext,
+    JSClassDef,
+    JSGCObjectHeader,
+    JSValue,
+    JS_TAG_OBJECT,
+    JS_TAG_STRING,
+    JS_TAG_INT,
+    JS_TAG_FLOAT64,
+    JS_NewClassID,
+    JS_NewClass,
+    JS_NewObject,
+    JS_NewObjectClass,
+    JS_NewArray,
+    JS_SetClassProto,
+    JS_SetPrototype,
+    JS_SetConstructor,
+    JS_GetGlobalObject,
+    JS_GetPropertyStr,
+    JS_GetPropertyUint32,
+    JS_SetPropertyStr,
+    JS_SetPropertyUint32,
+    JS_DefinePropertyValueStr,
+    JS_NewCFunction2,
+    JS_CFUNC_constructor,
+    JS_Call,
+    JS_IsArray,
+    JS_IsFunction,
+    JS_ToCStringLen2,
+    JS_ToFloat64,
+    JS_FreeCString,
+    JS_FreeValue,
+    JS_FreeValueRT,
+    JS_MarkValue,
+    JS_DupValue,
+    JS_GetOpaque,
+    JS_SetOpaque,
+    JS_GetException,
+    JS_PROP_C_W_E,
+    jsInt,
+    jsFloat,
+    jsBool,
+    jsToBool,
+    jsNewString,
+    jsUndefined,
+    jsNull,
+    jsException,
+    jsIsUndefined,
+    jsIsNull,
+    jsIsException,
+} from "../qjs_engine.cp";
+import {
+    webidlRegisterDescriptor,
+    webidlCheckBrand,
+    webidlThrowTypeError,
+    webidlThrowError,
+    webidlThrowDOMException,
+    webidlRequireArgc,
+    webidlDefineMethod,
+    webidlDefineGetterSetter,
+    webidlDefineToStringTag,
+    webidlDefineConstant,
+} from "../webidl_runtime.cp";
+
+@c {
+    "quickjs.h",
+    fn JS_EnqueueJob(
+        ctx: *JSContext,
+        job_func: (@c fn(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue),
+        argc: i32,
+        argv: [*]const JSValue!,
+    ): i32;
+}
+
+// ---------------------------------------------------------------------------
+// Class IDs & Origin Monotonic Baseline
+// ---------------------------------------------------------------------------
+
+pub let g_perf_entry_class_id: u32 = 0;
+pub let g_perf_mark_class_id: u32 = 0;
+pub let g_perf_measure_class_id: u32 = 0;
+pub let g_perf_resource_class_id: u32 = 0;
+pub let g_perf_nav_timing_class_id: u32 = 0;
+pub let g_perf_timing_class_id: u32 = 0;
+pub let g_perf_nav_class_id: u32 = 0;
+pub let g_perf_class_id: u32 = 0;
+pub let g_perf_obs_entry_list_class_id: u32 = 0;
+pub let g_perf_obs_class_id: u32 = 0;
+
+let g_origin_mono_ns: u64 = 0;
+let g_origin_epoch_ms: f64 = 0.0;
+
+// Observer type bitmask flags
+const OBS_TYPE_MARK: u8 = 1;
+const OBS_TYPE_MEASURE: u8 = 2;
+const OBS_TYPE_NAVIGATION: u8 = 4;
+const OBS_TYPE_PAINT: u8 = 8;
+const OBS_TYPE_RESOURCE: u8 = 16;
+
+// ---------------------------------------------------------------------------
+// Backing Data Structs
+// ---------------------------------------------------------------------------
+
+struct PerfEntryData {
+    name: []u8,
+    entry_type: []u8,
+    start_time: f64,
+    duration: f64,
+    detail: JSValue,
+    // ResourceTiming fields
+    initiator_type: []u8,
+    next_hop_protocol: []u8,
+    worker_start: f64,
+    redirect_start: f64,
+    redirect_end: f64,
+    fetch_start: f64,
+    domain_lookup_start: f64,
+    domain_lookup_end: f64,
+    connect_start: f64,
+    connect_end: f64,
+    secure_connection_start: f64,
+    request_start: f64,
+    response_start: f64,
+    response_end: f64,
+    transfer_size: f64,
+    encoded_body_size: f64,
+    decoded_body_size: f64,
+    // NavigationTiming fields
+    nav_type: []u8,
+    redirect_count: f64,
+    unload_event_start: f64,
+    unload_event_end: f64,
+    dom_interactive: f64,
+    dom_content_loaded_event_start: f64,
+    dom_content_loaded_event_end: f64,
+    dom_complete: f64,
+    load_event_start: f64,
+    load_event_end: f64,
+    has_custom_name: bool,
+}
+
+struct PerfTimingData {
+    navigation_start: f64,
+    unload_event_start: f64,
+    unload_event_end: f64,
+    redirect_start: f64,
+    redirect_end: f64,
+    fetch_start: f64,
+    domain_lookup_start: f64,
+    domain_lookup_end: f64,
+    connect_start: f64,
+    connect_end: f64,
+    secure_connection_start: f64,
+    request_start: f64,
+    response_start: f64,
+    response_end: f64,
+    dom_loading: f64,
+    dom_interactive: f64,
+    dom_content_loaded_event_start: f64,
+    dom_content_loaded_event_end: f64,
+    dom_complete: f64,
+    load_event_start: f64,
+    load_event_end: f64,
+}
+
+struct PerfNavData {
+    nav_type: i32,
+    redirect_count: i32,
+}
+
+struct PerfData {
+    time_origin: f64,
+    origin_mono_ns: u64,
+    entries: []JSValue,
+    entries_cap: usize,
+    observers: []JSValue,
+    observers_cap: usize,
+    timing: JSValue,
+    navigation: JSValue,
+    resource_timing_buffer_size: f64,
+}
+
+struct PerfObsEntryListData {
+    entries: []JSValue,
+}
+
+struct PerfObsData {
+    callback: JSValue,
+    records: []JSValue,
+    records_cap: usize,
+    type_mask: u8,
+    scheduled: bool,
+    observe_mode: u8, // 0 = unset, 1 = entryTypes, 2 = type
+    active: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Allocator, Arg & String Helpers
+// ---------------------------------------------------------------------------
+
+fn getArg(argc: i32, argv: [*]const JSValue!, idx: i32): JSValue {
+    if (idx < 0 || idx >= argc) return jsUndefined();
+    return unsafe { argv[@as(usize, @intCast(idx))] };
+}
+
+fn emptyU8Slice(): []u8 {
+    let empty: [0]u8 = [];
+    return empty[0..0];
+}
+
+fn emptyJsSlice(): []JSValue {
+    let empty: [0]JSValue = [];
+    return empty[0..0];
+}
+
+fn dupeBytesC(s: []const u8): []u8 {
+    if (s.len == 0) return emptyU8Slice();
+    return std.heap.c_allocator.dupe(u8, s) catch { return emptyU8Slice(); };
+}
+
+fn freeBytesC(s: []u8) {
+    if (s.len > 0) {
+        std.heap.c_allocator.free(s);
+    }
+}
+
+fn jsValToCAllocString(ctx: *JSContext, val: JSValue): []u8 {
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) return emptyU8Slice();
+    defer JS_FreeCString(ctx, ptr);
+    if (len == 0) return emptyU8Slice();
+    const slice = unsafe { ptr.?[0..len] };
+    return std.heap.c_allocator.dupe(u8, slice) catch { return emptyU8Slice(); };
+}
+
+fn pushJsValList(old: []JSValue, cap: *usize, item: JSValue): []JSValue {
+    const old_len = old.len;
+    const old_cap = cap.*;
+    if (old_len < old_cap) {
+        let new_slice = unsafe { old.ptr[0 .. old_len + 1] };
+        new_slice[old_len] = item;
+        return new_slice;
+    }
+    const new_cap: usize = if (old_cap == 0) 8 else old_cap * 2;
+    let buf = std.heap.c_allocator.alloc(JSValue, new_cap) catch return old;
+    if (old_len > 0) {
+        @memcpy(buf[0..old_len], old);
+    }
+    if (old_cap > 0) {
+        const old_full = unsafe { old.ptr[0..old_cap] };
+        std.heap.c_allocator.free(old_full);
+    }
+    buf[old_len] = item;
+    cap.* = new_cap;
+    return buf[0 .. old_len + 1];
+}
+
+fn freeJsValListRT(rt: *JSRuntime, list: []JSValue, cap: usize) {
+    for (it of list) {
+        JS_FreeValueRT(rt, it);
+    }
+    if (cap > 0) {
+        const full = unsafe { list.ptr[0..cap] };
+        std.heap.c_allocator.free(full);
+    }
+}
+
+fn monotonicNowMs(origin_ns: u64): f64 {
+    const now_ns = osMonotonicNs();
+    const diff_ns: u64 = if (now_ns >= origin_ns) now_ns - origin_ns else 0;
+    return @as(f64, @floatFromInt(diff_ns)) / 1000000.0;
+}
+
+fn toNumberOrDefault(ctx: *JSContext, val: JSValue, def_val: f64): f64 {
+    if (jsIsUndefined(val)) return def_val;
+    let out: f64 = def_val;
+    if (JS_ToFloat64(ctx, &out, val) < 0) return 0.0;
+    return out;
+}
+
+fn entryTypeToMask(s: []const u8): u8 {
+    if (std.mem.eql(u8, s, "mark")) return OBS_TYPE_MARK;
+    if (std.mem.eql(u8, s, "measure")) return OBS_TYPE_MEASURE;
+    if (std.mem.eql(u8, s, "navigation")) return OBS_TYPE_NAVIGATION;
+    if (std.mem.eql(u8, s, "paint")) return OBS_TYPE_PAINT;
+    if (std.mem.eql(u8, s, "resource")) return OBS_TYPE_RESOURCE;
+    return 0;
+}
+
+fn getGlobalPerfData(ctx: *JSContext): (*PerfData)? {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const perf_val = unsafe { JS_GetPropertyStr(ctx, global, "performance") };
+    defer JS_FreeValue(ctx, perf_val);
+    if (perf_val.tag != JS_TAG_OBJECT) return null;
+    if (ptr := JS_GetOpaque(perf_val, g_perf_class_id)) {
+        return unsafe { @as(*PerfData, @ptrCast(ptr)) };
+    }
+    return null;
+}
+
+// ---------------------------------------------------------------------------
+// PerfEntryData Helpers, Finalizer & GC Mark
+// ---------------------------------------------------------------------------
+
+fn allocPerfEntryData(): (*PerfEntryData)? {
+    let data = std.heap.c_allocator.create(PerfEntryData) catch return null;
+    data.* = PerfEntryData{
+        name: emptyU8Slice(),
+        entry_type: emptyU8Slice(),
+        start_time: 0.0,
+        duration: 0.0,
+        detail: jsUndefined(),
+        initiator_type: emptyU8Slice(),
+        next_hop_protocol: emptyU8Slice(),
+        worker_start: 0.0,
+        redirect_start: 0.0,
+        redirect_end: 0.0,
+        fetch_start: 0.0,
+        domain_lookup_start: 0.0,
+        domain_lookup_end: 0.0,
+        connect_start: 0.0,
+        connect_end: 0.0,
+        secure_connection_start: 0.0,
+        request_start: 0.0,
+        response_start: 0.0,
+        response_end: 0.0,
+        transfer_size: 0.0,
+        encoded_body_size: 0.0,
+        decoded_body_size: 0.0,
+        nav_type: emptyU8Slice(),
+        redirect_count: 0.0,
+        unload_event_start: 0.0,
+        unload_event_end: 0.0,
+        dom_interactive: 0.0,
+        dom_content_loaded_event_start: 0.0,
+        dom_content_loaded_event_end: 0.0,
+        dom_complete: 0.0,
+        load_event_start: 0.0,
+        load_event_end: 0.0,
+        has_custom_name: false,
+    };
+    return data;
+}
+
+fn getEntryOpaqueAny(val: JSValue): *!? {
+    if (p := JS_GetOpaque(val, g_perf_entry_class_id)) return p;
+    if (p := JS_GetOpaque(val, g_perf_mark_class_id)) return p;
+    if (p := JS_GetOpaque(val, g_perf_measure_class_id)) return p;
+    if (p := JS_GetOpaque(val, g_perf_resource_class_id)) return p;
+    if (p := JS_GetOpaque(val, g_perf_nav_timing_class_id)) return p;
+    return null;
+}
+
+@c fn qjs_perf_entry_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := getEntryOpaqueAny(val)) {
+        const data = unsafe { @as(*PerfEntryData, @ptrCast(ptr)) };
+        freeBytesC(data.name);
+        freeBytesC(data.entry_type);
+        freeBytesC(data.initiator_type);
+        freeBytesC(data.next_hop_protocol);
+        freeBytesC(data.nav_type);
+        if (!jsIsUndefined(data.detail)) {
+            JS_FreeValueRT(rt, data.detail);
+        }
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_perf_entry_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := getEntryOpaqueAny(val)) {
+        const data = unsafe { @as(*PerfEntryData, @ptrCast(ptr)) };
+        if (!jsIsUndefined(data.detail)) {
+            JS_MarkValue(rt, data.detail, mark_func);
+        }
+    }
+}
+
+fn getEntryPtr(ctx: *JSContext, val: JSValue): (*PerfEntryData)? {
+    if (ptr := webidlCheckBrand(ctx, val, g_perf_entry_class_id)) {
+        return unsafe { @as(*PerfEntryData, @ptrCast(ptr)) };
+    }
+    return null;
+}
+
+fn getResourcePtr(ctx: *JSContext, val: JSValue): (*PerfEntryData)? {
+    if (ptr := webidlCheckBrand(ctx, val, g_perf_resource_class_id)) {
+        return unsafe { @as(*PerfEntryData, @ptrCast(ptr)) };
+    }
+    return null;
+}
+
+fn getNavTimingPtr(ctx: *JSContext, val: JSValue): (*PerfEntryData)? {
+    if (ptr := webidlCheckBrand(ctx, val, g_perf_nav_timing_class_id)) {
+        return unsafe { @as(*PerfEntryData, @ptrCast(ptr)) };
+    }
+    return null;
+}
+
+// ---------------------------------------------------------------------------
+// PerformanceEntry Getters & Methods
+// ---------------------------------------------------------------------------
+
+@c fn qjs_perf_entry_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (data := getEntryPtr(ctx, this_val)) {
+        return jsNewString(ctx, data.name);
+    }
+    return jsException();
+}
+
+@c fn qjs_perf_entry_get_entry_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (data := getEntryPtr(ctx, this_val)) {
+        return jsNewString(ctx, data.entry_type);
+    }
+    return jsException();
+}
+
+@c fn qjs_perf_entry_get_start_time(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (data := getEntryPtr(ctx, this_val)) {
+        return jsFloat(data.start_time);
+    }
+    return jsException();
+}
+
+@c fn qjs_perf_entry_get_duration(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (data := getEntryPtr(ctx, this_val)) {
+        return jsFloat(data.duration);
+    }
+    return jsException();
+}
+
+@c fn qjs_perf_entry_to_json(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (data := getEntryPtr(ctx, this_val)) {
+        const obj = JS_NewObject(ctx);
+        if (jsIsException(obj)) return obj;
+        unsafe {
+            * = JS_SetPropertyStr(ctx, obj, "name", jsNewString(ctx, data.name));
+            * = JS_SetPropertyStr(ctx, obj, "entryType", jsNewString(ctx, data.entry_type));
+            * = JS_SetPropertyStr(ctx, obj, "startTime", jsFloat(data.start_time));
+            * = JS_SetPropertyStr(ctx, obj, "duration", jsFloat(data.duration));
+        }
+        return obj;
+    }
+    return jsException();
+}
+
+@c fn qjs_perf_entry_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
+    const obj = JS_NewObjectClass(ctx, g_perf_entry_class_id);
+    if (jsIsException(obj)) {
+        std.heap.c_allocator.destroy(data);
+        return obj;
+    }
+    const a0 = getArg(argc, argv, 0);
+    const a1 = getArg(argc, argv, 1);
+    const a2 = getArg(argc, argv, 2);
+    const a3 = getArg(argc, argv, 3);
+    if (!jsIsUndefined(a0)) {
+        data.name = jsValToCAllocString(ctx, a0);
+    }
+    if (!jsIsUndefined(a1)) {
+        data.entry_type = jsValToCAllocString(ctx, a1);
+    }
+    if (argc >= 3) {
+        data.start_time = toNumberOrDefault(ctx, a2, 0.0);
+    }
+    if (argc >= 4) {
+        data.duration = toNumberOrDefault(ctx, a3, 0.0);
+    }
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+// ---------------------------------------------------------------------------
+// PerformanceMark
+// ---------------------------------------------------------------------------
+
+fn makePerformanceMark(ctx: *JSContext, name: []const u8, start_time: f64, detail: JSValue): JSValue {
+    const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
+    const obj = JS_NewObjectClass(ctx, g_perf_mark_class_id);
+    if (jsIsException(obj)) {
+        std.heap.c_allocator.destroy(data);
+        return obj;
+    }
+    data.name = dupeBytesC(name);
+    data.entry_type = dupeBytesC("mark");
+    data.start_time = start_time;
+    data.duration = 0.0;
+    data.detail = JS_DupValue(ctx, detail);
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+@c fn qjs_perf_mark_get_detail(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (ptr := webidlCheckBrand(ctx, this_val, g_perf_mark_class_id)) {
+        const data = unsafe { @as(*PerfEntryData, @ptrCast(ptr)) };
+        if (jsIsUndefined(data.detail)) return jsNull();
+        return JS_DupValue(ctx, data.detail);
+    }
+    return jsException();
+}
+
+@c fn qjs_perf_mark_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    if (argc == 0) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'PerformanceMark': 1 argument required, but only 0 present.");
+    }
+    const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
+    const obj = JS_NewObjectClass(ctx, g_perf_mark_class_id);
+    if (jsIsException(obj)) {
+        std.heap.c_allocator.destroy(data);
+        return obj;
+    }
+    const a0 = getArg(argc, argv, 0);
+    const a1 = getArg(argc, argv, 1);
+    data.name = jsValToCAllocString(ctx, a0);
+    data.entry_type = dupeBytesC("mark");
+    data.duration = 0.0;
+
+    let has_start = false;
+    let start_time: f64 = 0.0;
+    let detail = jsNull();
+
+    if (argc >= 2 && a1.tag == JS_TAG_OBJECT) {
+        const st_val = unsafe { JS_GetPropertyStr(ctx, a1, "startTime") };
+        if (!jsIsUndefined(st_val) && !jsIsException(st_val)) {
+            has_start = true;
+            start_time = toNumberOrDefault(ctx, st_val, 0.0);
+        }
+        JS_FreeValue(ctx, st_val);
+
+        const det_val = unsafe { JS_GetPropertyStr(ctx, a1, "detail") };
+        if (!jsIsUndefined(det_val) && !jsIsException(det_val)) {
+            detail = det_val;
+        } else {
+            JS_FreeValue(ctx, det_val);
+        }
+    }
+
+    if (!has_start) {
+        if (pdata := getGlobalPerfData(ctx)) {
+            start_time = monotonicNowMs(pdata.origin_mono_ns);
+        } else {
+            start_time = monotonicNowMs(g_origin_mono_ns);
+        }
+    }
+
+    data.start_time = start_time;
+    data.detail = detail;
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+// ---------------------------------------------------------------------------
+// PerformanceMeasure
+// ---------------------------------------------------------------------------
+
+fn makePerformanceMeasure(ctx: *JSContext, name: []const u8, start_time: f64, duration: f64, detail: JSValue): JSValue {
+    const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
+    const obj = JS_NewObjectClass(ctx, g_perf_measure_class_id);
+    if (jsIsException(obj)) {
+        std.heap.c_allocator.destroy(data);
+        return obj;
+    }
+    data.name = dupeBytesC(name);
+    data.entry_type = dupeBytesC("measure");
+    data.start_time = start_time;
+    data.duration = duration;
+    data.detail = JS_DupValue(ctx, detail);
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+@c fn qjs_perf_measure_get_detail(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (ptr := webidlCheckBrand(ctx, this_val, g_perf_measure_class_id)) {
+        const data = unsafe { @as(*PerfEntryData, @ptrCast(ptr)) };
+        if (jsIsUndefined(data.detail)) return jsNull();
+        return JS_DupValue(ctx, data.detail);
+    }
+    return jsException();
+}
+
+@c fn qjs_perf_measure_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
+    const obj = JS_NewObjectClass(ctx, g_perf_measure_class_id);
+    if (jsIsException(obj)) {
+        std.heap.c_allocator.destroy(data);
+        return obj;
+    }
+    const a0 = getArg(argc, argv, 0);
+    const a1 = getArg(argc, argv, 1);
+    if (!jsIsUndefined(a0)) {
+        data.name = jsValToCAllocString(ctx, a0);
+    }
+    data.entry_type = dupeBytesC("measure");
+    let start_time: f64 = 0.0;
+    let duration: f64 = 0.0;
+    let detail = jsNull();
+
+    if (argc >= 2 && a1.tag == JS_TAG_OBJECT) {
+        const st_val = unsafe { JS_GetPropertyStr(ctx, a1, "startTime") };
+        start_time = toNumberOrDefault(ctx, st_val, 0.0);
+        JS_FreeValue(ctx, st_val);
+
+        const dur_val = unsafe { JS_GetPropertyStr(ctx, a1, "duration") };
+        duration = toNumberOrDefault(ctx, dur_val, 0.0);
+        JS_FreeValue(ctx, dur_val);
+
+        const det_val = unsafe { JS_GetPropertyStr(ctx, a1, "detail") };
+        if (!jsIsUndefined(det_val) && !jsIsException(det_val)) {
+            detail = det_val;
+        } else {
+            JS_FreeValue(ctx, det_val);
+        }
+    }
+
+    data.start_time = start_time;
+    data.duration = duration;
+    data.detail = detail;
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+// ---------------------------------------------------------------------------
+// PerformanceResourceTiming
+// ---------------------------------------------------------------------------
+
+fn initResourceDataFromOpts(ctx: *JSContext, data: *PerfEntryData, name_val: JSValue, opts_val: JSValue) {
+    if (!jsIsUndefined(name_val)) {
+        data.name = jsValToCAllocString(ctx, name_val);
+    }
+    data.entry_type = dupeBytesC("resource");
+
+    if (opts_val.tag == JS_TAG_OBJECT) {
+        const st_val = unsafe { JS_GetPropertyStr(ctx, opts_val, "startTime") };
+        const st = toNumberOrDefault(ctx, st_val, 0.0);
+        JS_FreeValue(ctx, st_val);
+
+        const dur_val = unsafe { JS_GetPropertyStr(ctx, opts_val, "duration") };
+        const dur = toNumberOrDefault(ctx, dur_val, 0.0);
+        JS_FreeValue(ctx, dur_val);
+
+        const init_val = unsafe { JS_GetPropertyStr(ctx, opts_val, "initiatorType") };
+        if (!jsIsUndefined(init_val) && !jsIsNull(init_val) && !jsIsException(init_val)) {
+            data.initiator_type = jsValToCAllocString(ctx, init_val);
+        }
+        JS_FreeValue(ctx, init_val);
+
+        data.start_time = st;
+        data.duration = dur;
+        data.fetch_start = st;
+        data.response_end = st;
+    }
+}
+
+@c fn qjs_perf_res_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
+    const obj = JS_NewObjectClass(ctx, g_perf_resource_class_id);
+    if (jsIsException(obj)) {
+        std.heap.c_allocator.destroy(data);
+        return obj;
+    }
+    const name_val = getArg(argc, argv, 0);
+    const opts_val = getArg(argc, argv, 1);
+    initResourceDataFromOpts(ctx, data, name_val, opts_val);
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+@c fn qjs_perf_res_get_initiator_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsNewString(ctx, d.initiator_type);
+    return jsException();
+}
+@c fn qjs_perf_res_get_next_hop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsNewString(ctx, d.next_hop_protocol);
+    return jsException();
+}
+@c fn qjs_perf_res_get_worker_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.worker_start);
+    return jsException();
+}
+@c fn qjs_perf_res_get_redirect_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.redirect_start);
+    return jsException();
+}
+@c fn qjs_perf_res_get_redirect_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.redirect_end);
+    return jsException();
+}
+@c fn qjs_perf_res_get_fetch_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.fetch_start);
+    return jsException();
+}
+@c fn qjs_perf_res_get_dns_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.domain_lookup_start);
+    return jsException();
+}
+@c fn qjs_perf_res_get_dns_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.domain_lookup_end);
+    return jsException();
+}
+@c fn qjs_perf_res_get_connect_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.connect_start);
+    return jsException();
+}
+@c fn qjs_perf_res_get_connect_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.connect_end);
+    return jsException();
+}
+@c fn qjs_perf_res_get_ssl_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.secure_connection_start);
+    return jsException();
+}
+@c fn qjs_perf_res_get_req_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.request_start);
+    return jsException();
+}
+@c fn qjs_perf_res_get_res_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.response_start);
+    return jsException();
+}
+@c fn qjs_perf_res_get_res_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.response_end);
+    return jsException();
+}
+@c fn qjs_perf_res_get_transfer_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.transfer_size);
+    return jsException();
+}
+@c fn qjs_perf_res_get_encoded_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.encoded_body_size);
+    return jsException();
+}
+@c fn qjs_perf_res_get_decoded_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getResourcePtr(ctx, this_val)) return jsFloat(d.decoded_body_size);
+    return jsException();
+}
+
+// ---------------------------------------------------------------------------
+// PerformanceNavigationTiming
+// ---------------------------------------------------------------------------
+
+fn resolveNavTimingNameVal(ctx: *JSContext, data: *PerfEntryData): JSValue {
+    if (!data.has_custom_name) {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+        defer JS_FreeValue(ctx, loc);
+        if (loc.tag == JS_TAG_OBJECT) {
+            const href = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+            if (href.tag == JS_TAG_STRING) {
+                let len: usize = 0;
+                const p = JS_ToCStringLen2(ctx, &len, href, 0);
+                if (p != null) {
+                    JS_FreeCString(ctx, p);
+                    if (len > 0) return href;
+                }
+            }
+            JS_FreeValue(ctx, href);
+        }
+    }
+    if (data.name.len > 0) return jsNewString(ctx, data.name);
+    return jsNewString(ctx, "about:blank");
+}
+
+fn makeNavigationTimingInstance(ctx: *JSContext, name: []const u8, nav_type: []const u8): JSValue {
+    const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
+    const obj = JS_NewObjectClass(ctx, g_perf_nav_timing_class_id);
+    if (jsIsException(obj)) {
+        std.heap.c_allocator.destroy(data);
+        return obj;
+    }
+    data.name = dupeBytesC(name);
+    data.entry_type = dupeBytesC("navigation");
+    data.nav_type = dupeBytesC(nav_type);
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+@c fn qjs_perf_nav_timing_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    const data = allocPerfEntryData() ?? return webidlThrowTypeError(ctx, "Out of memory");
+    const obj = JS_NewObjectClass(ctx, g_perf_nav_timing_class_id);
+    if (jsIsException(obj)) {
+        std.heap.c_allocator.destroy(data);
+        return obj;
+    }
+    const name_val = getArg(argc, argv, 0);
+    const opts_val = getArg(argc, argv, 1);
+    initResourceDataFromOpts(ctx, data, name_val, opts_val);
+    freeBytesC(data.entry_type);
+    data.entry_type = dupeBytesC("navigation");
+    if (opts_val.tag == JS_TAG_OBJECT) {
+        const type_val = unsafe { JS_GetPropertyStr(ctx, opts_val, "type") };
+        if (!jsIsUndefined(type_val) && !jsIsNull(type_val) && !jsIsException(type_val)) {
+            data.nav_type = jsValToCAllocString(ctx, type_val);
+        } else {
+            data.nav_type = dupeBytesC("navigate");
+        }
+        JS_FreeValue(ctx, type_val);
+    } else {
+        data.nav_type = dupeBytesC("navigate");
+    }
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+@c fn qjs_perf_nav_timing_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getNavTimingPtr(ctx, this_val)) return resolveNavTimingNameVal(ctx, d);
+    return jsException();
+}
+
+@c fn qjs_perf_nav_timing_set_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc == 0) return jsUndefined();
+    if (d := getNavTimingPtr(ctx, this_val)) {
+        freeBytesC(d.name);
+        d.name = jsValToCAllocString(ctx, getArg(argc, argv, 0));
+        d.has_custom_name = true;
+        return jsUndefined();
+    }
+    return jsException();
+}
+
+@c fn qjs_perf_nav_timing_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getNavTimingPtr(ctx, this_val)) return jsNewString(ctx, d.nav_type);
+    return jsException();
+}
+@c fn qjs_perf_nav_timing_get_redirect_count(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getNavTimingPtr(ctx, this_val)) return jsFloat(d.redirect_count);
+    return jsException();
+}
+@c fn qjs_perf_nav_timing_get_unload_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getNavTimingPtr(ctx, this_val)) return jsFloat(d.unload_event_start);
+    return jsException();
+}
+@c fn qjs_perf_nav_timing_get_unload_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getNavTimingPtr(ctx, this_val)) return jsFloat(d.unload_event_end);
+    return jsException();
+}
+@c fn qjs_perf_nav_timing_get_dom_interactive(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getNavTimingPtr(ctx, this_val)) return jsFloat(d.dom_interactive);
+    return jsException();
+}
+@c fn qjs_perf_nav_timing_get_dcl_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getNavTimingPtr(ctx, this_val)) return jsFloat(d.dom_content_loaded_event_start);
+    return jsException();
+}
+@c fn qjs_perf_nav_timing_get_dcl_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getNavTimingPtr(ctx, this_val)) return jsFloat(d.dom_content_loaded_event_end);
+    return jsException();
+}
+@c fn qjs_perf_nav_timing_get_dom_complete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getNavTimingPtr(ctx, this_val)) return jsFloat(d.dom_complete);
+    return jsException();
+}
+@c fn qjs_perf_nav_timing_get_load_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getNavTimingPtr(ctx, this_val)) return jsFloat(d.load_event_start);
+    return jsException();
+}
+@c fn qjs_perf_nav_timing_get_load_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getNavTimingPtr(ctx, this_val)) return jsFloat(d.load_event_end);
+    return jsException();
+}
+
+@c fn qjs_perf_nav_timing_to_json(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (d := getNavTimingPtr(ctx, this_val)) {
+        const obj = JS_NewObject(ctx);
+        if (jsIsException(obj)) return obj;
+        unsafe {
+            * = JS_SetPropertyStr(ctx, obj, "name", resolveNavTimingNameVal(ctx, d));
+            * = JS_SetPropertyStr(ctx, obj, "entryType", jsNewString(ctx, d.entry_type));
+            * = JS_SetPropertyStr(ctx, obj, "startTime", jsFloat(d.start_time));
+            * = JS_SetPropertyStr(ctx, obj, "duration", jsFloat(d.duration));
+            * = JS_SetPropertyStr(ctx, obj, "initiatorType", jsNewString(ctx, d.initiator_type));
+            * = JS_SetPropertyStr(ctx, obj, "type", jsNewString(ctx, d.nav_type));
+            * = JS_SetPropertyStr(ctx, obj, "redirectCount", jsFloat(d.redirect_count));
+            * = JS_SetPropertyStr(ctx, obj, "unloadEventStart", jsFloat(d.unload_event_start));
+            * = JS_SetPropertyStr(ctx, obj, "unloadEventEnd", jsFloat(d.unload_event_end));
+            * = JS_SetPropertyStr(ctx, obj, "domInteractive", jsFloat(d.dom_interactive));
+            * = JS_SetPropertyStr(ctx, obj, "domContentLoadedEventStart", jsFloat(d.dom_content_loaded_event_start));
+            * = JS_SetPropertyStr(ctx, obj, "domContentLoadedEventEnd", jsFloat(d.dom_content_loaded_event_end));
+            * = JS_SetPropertyStr(ctx, obj, "domComplete", jsFloat(d.dom_complete));
+            * = JS_SetPropertyStr(ctx, obj, "loadEventStart", jsFloat(d.load_event_start));
+            * = JS_SetPropertyStr(ctx, obj, "loadEventEnd", jsFloat(d.load_event_end));
+        }
+        return obj;
+    }
+    return jsException();
+}
+
+// ---------------------------------------------------------------------------
+// PerformanceTiming
+// ---------------------------------------------------------------------------
+
+@c fn qjs_perf_timing_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    if (ptr := JS_GetOpaque(val, g_perf_timing_class_id)) {
+        std.heap.c_allocator.destroy(unsafe { @as(*PerfTimingData, @ptrCast(ptr)) });
+    }
+}
+
+fn getTimingPtr(ctx: *JSContext, val: JSValue): (*PerfTimingData)? {
+    if (ptr := webidlCheckBrand(ctx, val, g_perf_timing_class_id)) {
+        return unsafe { @as(*PerfTimingData, @ptrCast(ptr)) };
+    }
+    return null;
+}
+
+fn makePerfTimingInstance(ctx: *JSContext, base: f64): JSValue {
+    const obj = JS_NewObjectClass(ctx, g_perf_timing_class_id);
+    if (jsIsException(obj)) return obj;
+    let data = std.heap.c_allocator.create(PerfTimingData) catch {
+        JS_FreeValue(ctx, obj);
+        return webidlThrowTypeError(ctx, "Out of memory");
+    };
+    data.* = PerfTimingData{
+        navigation_start: base,
+        unload_event_start: 0.0,
+        unload_event_end: 0.0,
+        redirect_start: 0.0,
+        redirect_end: 0.0,
+        fetch_start: base,
+        domain_lookup_start: base,
+        domain_lookup_end: base,
+        connect_start: base,
+        connect_end: base,
+        secure_connection_start: 0.0,
+        request_start: base + 1.0,
+        response_start: base + 2.0,
+        response_end: base + 3.0,
+        dom_loading: base + 3.0,
+        dom_interactive: base + 4.0,
+        dom_content_loaded_event_start: base + 4.0,
+        dom_content_loaded_event_end: base + 5.0,
+        dom_complete: base + 6.0,
+        load_event_start: base + 6.0,
+        load_event_end: base + 7.0,
+    };
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+@c fn qjs_perf_timing_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    let base: f64 = @as(f64, @floatFromInt(getHostMilliTimestamp()));
+    const a0 = getArg(argc, argv, 0);
+    if (argc >= 1 && (a0.tag == JS_TAG_INT || a0.tag == JS_TAG_FLOAT64)) {
+        let out: f64 = base;
+        if (JS_ToFloat64(ctx, &out, a0) >= 0) {
+            base = out;
+        }
+    }
+    return makePerfTimingInstance(ctx, base);
+}
+
+@c fn qjs_pt_nav_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.navigation_start);
+    return jsException();
+}
+@c fn qjs_pt_unload_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.unload_event_start);
+    return jsException();
+}
+@c fn qjs_pt_unload_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.unload_event_end);
+    return jsException();
+}
+@c fn qjs_pt_redirect_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.redirect_start);
+    return jsException();
+}
+@c fn qjs_pt_redirect_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.redirect_end);
+    return jsException();
+}
+@c fn qjs_pt_fetch_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.fetch_start);
+    return jsException();
+}
+@c fn qjs_pt_dns_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.domain_lookup_start);
+    return jsException();
+}
+@c fn qjs_pt_dns_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.domain_lookup_end);
+    return jsException();
+}
+@c fn qjs_pt_connect_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.connect_start);
+    return jsException();
+}
+@c fn qjs_pt_connect_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.connect_end);
+    return jsException();
+}
+@c fn qjs_pt_ssl_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.secure_connection_start);
+    return jsException();
+}
+@c fn qjs_pt_req_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.request_start);
+    return jsException();
+}
+@c fn qjs_pt_res_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.response_start);
+    return jsException();
+}
+@c fn qjs_pt_res_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.response_end);
+    return jsException();
+}
+@c fn qjs_pt_dom_loading(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.dom_loading);
+    return jsException();
+}
+@c fn qjs_pt_dom_interactive(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.dom_interactive);
+    return jsException();
+}
+@c fn qjs_pt_dcl_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.dom_content_loaded_event_start);
+    return jsException();
+}
+@c fn qjs_pt_dcl_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.dom_content_loaded_event_end);
+    return jsException();
+}
+@c fn qjs_pt_dom_complete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.dom_complete);
+    return jsException();
+}
+@c fn qjs_pt_load_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.load_event_start);
+    return jsException();
+}
+@c fn qjs_pt_load_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getTimingPtr(ctx, this_val)) return jsFloat(d.load_event_end);
+    return jsException();
+}
+
+@c fn qjs_perf_timing_to_json(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (d := getTimingPtr(ctx, this_val)) {
+        const obj = JS_NewObject(ctx);
+        if (jsIsException(obj)) return obj;
+        unsafe {
+            * = JS_SetPropertyStr(ctx, obj, "navigationStart", jsFloat(d.navigation_start));
+            * = JS_SetPropertyStr(ctx, obj, "unloadEventStart", jsFloat(d.unload_event_start));
+            * = JS_SetPropertyStr(ctx, obj, "unloadEventEnd", jsFloat(d.unload_event_end));
+            * = JS_SetPropertyStr(ctx, obj, "redirectStart", jsFloat(d.redirect_start));
+            * = JS_SetPropertyStr(ctx, obj, "redirectEnd", jsFloat(d.redirect_end));
+            * = JS_SetPropertyStr(ctx, obj, "fetchStart", jsFloat(d.fetch_start));
+            * = JS_SetPropertyStr(ctx, obj, "domainLookupStart", jsFloat(d.domain_lookup_start));
+            * = JS_SetPropertyStr(ctx, obj, "domainLookupEnd", jsFloat(d.domain_lookup_end));
+            * = JS_SetPropertyStr(ctx, obj, "connectStart", jsFloat(d.connect_start));
+            * = JS_SetPropertyStr(ctx, obj, "connectEnd", jsFloat(d.connect_end));
+            * = JS_SetPropertyStr(ctx, obj, "secureConnectionStart", jsFloat(d.secure_connection_start));
+            * = JS_SetPropertyStr(ctx, obj, "requestStart", jsFloat(d.request_start));
+            * = JS_SetPropertyStr(ctx, obj, "responseStart", jsFloat(d.response_start));
+            * = JS_SetPropertyStr(ctx, obj, "responseEnd", jsFloat(d.response_end));
+            * = JS_SetPropertyStr(ctx, obj, "domLoading", jsFloat(d.dom_loading));
+            * = JS_SetPropertyStr(ctx, obj, "domInteractive", jsFloat(d.dom_interactive));
+            * = JS_SetPropertyStr(ctx, obj, "domContentLoadedEventStart", jsFloat(d.dom_content_loaded_event_start));
+            * = JS_SetPropertyStr(ctx, obj, "domContentLoadedEventEnd", jsFloat(d.dom_content_loaded_event_end));
+            * = JS_SetPropertyStr(ctx, obj, "domComplete", jsFloat(d.dom_complete));
+            * = JS_SetPropertyStr(ctx, obj, "loadEventStart", jsFloat(d.load_event_start));
+            * = JS_SetPropertyStr(ctx, obj, "loadEventEnd", jsFloat(d.load_event_end));
+        }
+        return obj;
+    }
+    return jsException();
+}
+
+// ---------------------------------------------------------------------------
+// PerformanceNavigation
+// ---------------------------------------------------------------------------
+
+@c fn qjs_perf_nav_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    if (ptr := JS_GetOpaque(val, g_perf_nav_class_id)) {
+        std.heap.c_allocator.destroy(unsafe { @as(*PerfNavData, @ptrCast(ptr)) });
+    }
+}
+
+fn getNavPtr(ctx: *JSContext, val: JSValue): (*PerfNavData)? {
+    if (ptr := webidlCheckBrand(ctx, val, g_perf_nav_class_id)) {
+        return unsafe { @as(*PerfNavData, @ptrCast(ptr)) };
+    }
+    return null;
+}
+
+fn makePerfNavInstance(ctx: *JSContext): JSValue {
+    const obj = JS_NewObjectClass(ctx, g_perf_nav_class_id);
+    if (jsIsException(obj)) return obj;
+    let data = std.heap.c_allocator.create(PerfNavData) catch {
+        JS_FreeValue(ctx, obj);
+        return webidlThrowTypeError(ctx, "Out of memory");
+    };
+    data.* = PerfNavData{
+        nav_type: 0,
+        redirect_count: 0,
+    };
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+@c fn qjs_perf_nav_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return makePerfNavInstance(ctx);
+}
+
+@c fn qjs_perf_nav_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getNavPtr(ctx, this_val)) return jsInt(d.nav_type);
+    return jsException();
+}
+
+@c fn qjs_perf_nav_get_redirect_count(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getNavPtr(ctx, this_val)) return jsInt(d.redirect_count);
+    return jsException();
+}
+
+@c fn qjs_perf_nav_to_json(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (d := getNavPtr(ctx, this_val)) {
+        const obj = JS_NewObject(ctx);
+        if (jsIsException(obj)) return obj;
+        unsafe {
+            * = JS_SetPropertyStr(ctx, obj, "type", jsInt(d.nav_type));
+            * = JS_SetPropertyStr(ctx, obj, "redirectCount", jsInt(d.redirect_count));
+        }
+        return obj;
+    }
+    return jsException();
+}
+
+// ---------------------------------------------------------------------------
+// PerformanceObserverEntryList
+// ---------------------------------------------------------------------------
+
+@c fn qjs_perf_obs_list_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_perf_obs_entry_list_class_id)) {
+        const data = unsafe { @as(*PerfObsEntryListData, @ptrCast(ptr)) };
+        for (it of data.entries) {
+            JS_FreeValueRT(rt, it);
+        }
+        if (data.entries.len > 0) {
+            std.heap.c_allocator.free(data.entries);
+        }
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_perf_obs_list_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_perf_obs_entry_list_class_id)) {
+        const data = unsafe { @as(*PerfObsEntryListData, @ptrCast(ptr)) };
+        for (it of data.entries) {
+            JS_MarkValue(rt, it, mark_func);
+        }
+    }
+}
+
+fn getObsListPtr(ctx: *JSContext, val: JSValue): (*PerfObsEntryListData)? {
+    if (ptr := webidlCheckBrand(ctx, val, g_perf_obs_entry_list_class_id)) {
+        return unsafe { @as(*PerfObsEntryListData, @ptrCast(ptr)) };
+    }
+    return null;
+}
+
+fn makeObsEntryListFromSlice(ctx: *JSContext, items: []JSValue): JSValue {
+    const obj = JS_NewObjectClass(ctx, g_perf_obs_entry_list_class_id);
+    if (jsIsException(obj)) return obj;
+    let data = std.heap.c_allocator.create(PerfObsEntryListData) catch {
+        JS_FreeValue(ctx, obj);
+        return webidlThrowTypeError(ctx, "Out of memory");
+    };
+    if (items.len == 0) {
+        data.* = PerfObsEntryListData{ entries: emptyJsSlice() };
+    } else {
+        let buf = std.heap.c_allocator.alloc(JSValue, items.len) catch {
+            std.heap.c_allocator.destroy(data);
+            JS_FreeValue(ctx, obj);
+            return webidlThrowTypeError(ctx, "Out of memory");
+        };
+        let i: usize = 0;
+        while (i < items.len) : (i += 1) {
+            buf[i] = JS_DupValue(ctx, items[i]);
+        }
+        data.* = PerfObsEntryListData{ entries: buf };
+    }
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+@c fn qjs_perf_obs_list_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    const obj = JS_NewObjectClass(ctx, g_perf_obs_entry_list_class_id);
+    if (jsIsException(obj)) return obj;
+    let data = std.heap.c_allocator.create(PerfObsEntryListData) catch {
+        JS_FreeValue(ctx, obj);
+        return webidlThrowTypeError(ctx, "Out of memory");
+    };
+    data.* = PerfObsEntryListData{ entries: emptyJsSlice() };
+    const a0 = getArg(argc, argv, 0);
+    if (argc >= 1 && JS_IsArray(a0)) {
+        const len_val = unsafe { JS_GetPropertyStr(ctx, a0, "length") };
+        const len_f = toNumberOrDefault(ctx, len_val, 0.0);
+        JS_FreeValue(ctx, len_val);
+        const count: usize = if (len_f > 0.0) @as(usize, @intFromFloat(len_f)) else 0;
+        if (count > 0) {
+            let buf = std.heap.c_allocator.alloc(JSValue, count) catch {
+                std.heap.c_allocator.destroy(data);
+                JS_FreeValue(ctx, obj);
+                return webidlThrowTypeError(ctx, "Out of memory");
+            };
+            let i: usize = 0;
+            while (i < count) : (i += 1) {
+                buf[i] = JS_GetPropertyUint32(ctx, a0, @as(u32, @intCast(i)));
+            }
+            data.entries = buf;
+        }
+    }
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+fn filterEntriesToJsArray(ctx: *JSContext, items: []JSValue, name_filter: ([]const u8)?, type_filter: ([]const u8)?): JSValue {
+    const arr = JS_NewArray(ctx);
+    if (jsIsException(arr)) return arr;
+    let out_idx: u32 = 0;
+    for (item of items) {
+        let matched = true;
+        if (nf := name_filter) {
+            const nval = unsafe { JS_GetPropertyStr(ctx, item, "name") };
+            const nstr = jsValToCAllocString(ctx, nval);
+            JS_FreeValue(ctx, nval);
+            if (!std.mem.eql(u8, nstr, nf)) matched = false;
+            freeBytesC(nstr);
+        }
+        if (matched) {
+            if (tf := type_filter) {
+                const tval = unsafe { JS_GetPropertyStr(ctx, item, "entryType") };
+                const tstr = jsValToCAllocString(ctx, tval);
+                JS_FreeValue(ctx, tval);
+                if (!std.mem.eql(u8, tstr, tf)) matched = false;
+                freeBytesC(tstr);
+            }
+        }
+        if (matched) {
+            * = JS_SetPropertyUint32(ctx, arr, out_idx, JS_DupValue(ctx, item));
+            out_idx += 1;
+        }
+    }
+    return arr;
+}
+
+@c fn qjs_perf_obs_list_get_entries(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getObsListPtr(ctx, this_val)) {
+        return filterEntriesToJsArray(ctx, d.entries, null, null);
+    }
+    return jsException();
+}
+
+@c fn qjs_perf_obs_list_get_by_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (d := getObsListPtr(ctx, this_val)) {
+        const type_val = getArg(argc, argv, 0);
+        const tstr = jsValToCAllocString(ctx, type_val);
+        defer freeBytesC(tstr);
+        return filterEntriesToJsArray(ctx, d.entries, null, tstr);
+    }
+    return jsException();
+}
+
+@c fn qjs_perf_obs_list_get_by_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (d := getObsListPtr(ctx, this_val)) {
+        const name_val = getArg(argc, argv, 0);
+        const nstr = jsValToCAllocString(ctx, name_val);
+        defer freeBytesC(nstr);
+        const a1 = getArg(argc, argv, 1);
+        if (argc >= 2 && !jsIsUndefined(a1)) {
+            const tstr = jsValToCAllocString(ctx, a1);
+            defer freeBytesC(tstr);
+            return filterEntriesToJsArray(ctx, d.entries, nstr, tstr);
+        }
+        return filterEntriesToJsArray(ctx, d.entries, nstr, null);
+    }
+    return jsException();
+}
+
+// ---------------------------------------------------------------------------
+// PerformanceObserver
+// ---------------------------------------------------------------------------
+
+@c fn qjs_perf_obs_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_perf_obs_class_id)) {
+        const data = unsafe { @as(*PerfObsData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, data.callback);
+        freeJsValListRT(rt, data.records, data.records_cap);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_perf_obs_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_perf_obs_class_id)) {
+        const data = unsafe { @as(*PerfObsData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.callback, mark_func);
+        for (rec of data.records) {
+            JS_MarkValue(rt, rec, mark_func);
+        }
+    }
+}
+
+fn getObsPtr(ctx: *JSContext, val: JSValue): (*PerfObsData)? {
+    if (ptr := webidlCheckBrand(ctx, val, g_perf_obs_class_id)) {
+        return unsafe { @as(*PerfObsData, @ptrCast(ptr)) };
+    }
+    return null;
+}
+
+@c fn qjs_perf_obs_flush_job(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsInt(0);
+    const obs_val = getArg(argc, argv, 0);
+    if (ptr := JS_GetOpaque(obs_val, g_perf_obs_class_id)) {
+        const data = unsafe { @as(*PerfObsData, @ptrCast(ptr)) };
+        data.scheduled = false;
+        if (data.records.len > 0 && data.active) {
+            const list_obj = makeObsEntryListFromSlice(ctx, data.records);
+            let i: usize = 0;
+            while (i < data.records.len) : (i += 1) {
+                JS_FreeValue(ctx, data.records[i]);
+            }
+            data.records = unsafe { data.records.ptr[0..0] };
+
+            let cb_args: [2]JSValue = [list_obj, obs_val];
+            const res = unsafe { JS_Call(ctx, data.callback, obs_val, 2, @ptrCast(&cb_args)) };
+            if (jsIsException(res)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            } else {
+                JS_FreeValue(ctx, res);
+            }
+            JS_FreeValue(ctx, list_obj);
+        }
+    }
+    return jsInt(0);
+}
+
+fn scheduleObserverDelivery(ctx: *JSContext, obs_val: JSValue, obs_data: *PerfObsData) {
+    if (obs_data.records.len > 0 && !obs_data.scheduled) {
+        obs_data.scheduled = true;
+        let job_args: [1]JSValue = [obs_val];
+        * = unsafe { JS_EnqueueJob(ctx, qjs_perf_obs_flush_job, 1, @ptrCast(&job_args)) };
+    }
+}
+
+fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_val: JSValue) {
+    if (mask == 0) return;
+    for (obs_val of perf_data.observers) {
+        if (ptr := JS_GetOpaque(obs_val, g_perf_obs_class_id)) {
+            const obs_data = unsafe { @as(*PerfObsData, @ptrCast(ptr)) };
+            if (obs_data.active && (obs_data.type_mask & mask) != 0) {
+                obs_data.records = pushJsValList(obs_data.records, &obs_data.records_cap, JS_DupValue(ctx, entry_val));
+                scheduleObserverDelivery(ctx, obs_val, obs_data);
+            }
+        }
+    }
+}
+
+@c fn qjs_perf_obs_get_supported_types(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const arr = JS_NewArray(ctx);
+    if (jsIsException(arr)) return arr;
+    * = JS_SetPropertyUint32(ctx, arr, 0, jsNewString(ctx, "mark"));
+    * = JS_SetPropertyUint32(ctx, arr, 1, jsNewString(ctx, "measure"));
+    * = JS_SetPropertyUint32(ctx, arr, 2, jsNewString(ctx, "navigation"));
+    * = JS_SetPropertyUint32(ctx, arr, 3, jsNewString(ctx, "paint"));
+    * = JS_SetPropertyUint32(ctx, arr, 4, jsNewString(ctx, "resource"));
+    return arr;
+}
+
+@c fn qjs_perf_obs_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    const a0 = getArg(argc, argv, 0);
+    if (argc == 0 || !JS_IsFunction(ctx, a0)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'PerformanceObserver': parameter 1 is not of type 'Function'.");
+    }
+    const obj = JS_NewObjectClass(ctx, g_perf_obs_class_id);
+    if (jsIsException(obj)) return obj;
+    let data = std.heap.c_allocator.create(PerfObsData) catch {
+        JS_FreeValue(ctx, obj);
+        return webidlThrowTypeError(ctx, "Out of memory");
+    };
+    data.* = PerfObsData{
+        callback: JS_DupValue(ctx, a0),
+        records: emptyJsSlice(),
+        records_cap: 0,
+        type_mask: 0,
+        scheduled: false,
+        observe_mode: 0,
+        active: false,
+    };
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+@c fn qjs_perf_obs_observe(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const data = getObsPtr(ctx, this_val) ?? return jsException();
+    const opts = getArg(argc, argv, 0);
+    if (argc == 0 || opts.tag != JS_TAG_OBJECT) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'PerformanceObserver': 1 argument required.");
+    }
+    const et_val = unsafe { JS_GetPropertyStr(ctx, opts, "entryTypes") };
+    defer JS_FreeValue(ctx, et_val);
+    const t_val = unsafe { JS_GetPropertyStr(ctx, opts, "type") };
+    defer JS_FreeValue(ctx, t_val);
+
+    const has_entry_types = !jsIsUndefined(et_val);
+    const has_type = !jsIsUndefined(t_val);
+
+    if (!has_entry_types && !has_type) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'PerformanceObserver': An observe() call must include either 'entryTypes' or 'type'.");
+    }
+    if (has_entry_types && has_type) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'observe' on 'PerformanceObserver': Cannot specify both 'entryTypes' and 'type'.");
+    }
+
+    const mode: u8 = if (has_entry_types) 1 else 2;
+    if (data.observe_mode != 0 && data.observe_mode != mode) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'observe' on 'PerformanceObserver': An observer cannot switch between 'entryTypes' and 'type'.", "InvalidModificationError");
+    }
+    data.observe_mode = mode;
+    data.type_mask = 0;
+
+    if (has_entry_types) {
+        if (et_val.tag == JS_TAG_OBJECT) {
+            const len_val = unsafe { JS_GetPropertyStr(ctx, et_val, "length") };
+            const len_f = toNumberOrDefault(ctx, len_val, 0.0);
+            JS_FreeValue(ctx, len_val);
+            const count: usize = if (len_f > 0.0) @as(usize, @intFromFloat(len_f)) else 0;
+            let i: usize = 0;
+            while (i < count) : (i += 1) {
+                const item = JS_GetPropertyUint32(ctx, et_val, @as(u32, @intCast(i)));
+                const s = jsValToCAllocString(ctx, item);
+                JS_FreeValue(ctx, item);
+                data.type_mask |= entryTypeToMask(s);
+                freeBytesC(s);
+            }
+        }
+    } else {
+        const s = jsValToCAllocString(ctx, t_val);
+        const mask = entryTypeToMask(s);
+        data.type_mask |= mask;
+
+        const buf_val = unsafe { JS_GetPropertyStr(ctx, opts, "buffered") };
+        const is_buffered = jsToBool(ctx, buf_val);
+        JS_FreeValue(ctx, buf_val);
+
+        if (is_buffered && mask != 0) {
+            if (pdata := getGlobalPerfData(ctx)) {
+                for (entry_item of pdata.entries) {
+                    const et_prop = unsafe { JS_GetPropertyStr(ctx, entry_item, "entryType") };
+                    const et_s = jsValToCAllocString(ctx, et_prop);
+                    JS_FreeValue(ctx, et_prop);
+                    if (std.mem.eql(u8, et_s, s)) {
+                        data.records = pushJsValList(data.records, &data.records_cap, JS_DupValue(ctx, entry_item));
+                    }
+                    freeBytesC(et_s);
+                }
+            }
+        }
+        freeBytesC(s);
+    }
+
+    if (!data.active) {
+        data.active = true;
+        if (pdata := getGlobalPerfData(ctx)) {
+            pdata.observers = pushJsValList(pdata.observers, &pdata.observers_cap, JS_DupValue(ctx, this_val));
+        }
+    }
+    scheduleObserverDelivery(ctx, this_val, data);
+    return jsUndefined();
+}
+
+@c fn qjs_perf_obs_disconnect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const data = getObsPtr(ctx, this_val) ?? return jsException();
+    data.active = false;
+    data.type_mask = 0;
+    let i: usize = 0;
+    while (i < data.records.len) : (i += 1) {
+        JS_FreeValue(ctx, data.records[i]);
+    }
+    data.records = unsafe { data.records.ptr[0..0] };
+
+    if (pdata := getGlobalPerfData(ctx)) {
+        let j: usize = 0;
+        let write_idx: usize = 0;
+        while (j < pdata.observers.len) : (j += 1) {
+            const cur = pdata.observers[j];
+            if (JS_GetOpaque(cur, g_perf_obs_class_id) == data) {
+                JS_FreeValue(ctx, cur);
+            } else {
+                pdata.observers[write_idx] = cur;
+                write_idx += 1;
+            }
+        }
+        pdata.observers = unsafe { pdata.observers.ptr[0..write_idx] };
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_perf_obs_take_records(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const data = getObsPtr(ctx, this_val) ?? return jsException();
+    const arr = JS_NewArray(ctx);
+    if (jsIsException(arr)) return arr;
+    let i: usize = 0;
+    while (i < data.records.len) : (i += 1) {
+        * = JS_SetPropertyUint32(ctx, arr, @as(u32, @intCast(i)), data.records[i]);
+    }
+    data.records = unsafe { data.records.ptr[0..0] };
+    return arr;
+}
+
+// ---------------------------------------------------------------------------
+// Performance
+// ---------------------------------------------------------------------------
+
+@c fn qjs_perf_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_perf_class_id)) {
+        const data = unsafe { @as(*PerfData, @ptrCast(ptr)) };
+        freeJsValListRT(rt, data.entries, data.entries_cap);
+        freeJsValListRT(rt, data.observers, data.observers_cap);
+        JS_FreeValueRT(rt, data.timing);
+        JS_FreeValueRT(rt, data.navigation);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_perf_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_perf_class_id)) {
+        const data = unsafe { @as(*PerfData, @ptrCast(ptr)) };
+        for (it of data.entries) {
+            JS_MarkValue(rt, it, mark_func);
+        }
+        for (obs of data.observers) {
+            JS_MarkValue(rt, obs, mark_func);
+        }
+        JS_MarkValue(rt, data.timing, mark_func);
+        JS_MarkValue(rt, data.navigation, mark_func);
+    }
+}
+
+fn getPerfPtr(ctx: *JSContext, val: JSValue): (*PerfData)? {
+    if (ptr := webidlCheckBrand(ctx, val, g_perf_class_id)) {
+        return unsafe { @as(*PerfData, @ptrCast(ptr)) };
+    }
+    return null;
+}
+
+fn makePerformanceInstance(ctx: *JSContext, origin_mono: u64, origin_epoch: f64): JSValue {
+    const obj = JS_NewObjectClass(ctx, g_perf_class_id);
+    if (jsIsException(obj)) return obj;
+    let data = std.heap.c_allocator.create(PerfData) catch {
+        JS_FreeValue(ctx, obj);
+        return webidlThrowTypeError(ctx, "Out of memory");
+    };
+    data.* = PerfData{
+        time_origin: origin_epoch,
+        origin_mono_ns: origin_mono,
+        entries: emptyJsSlice(),
+        entries_cap: 0,
+        observers: emptyJsSlice(),
+        observers_cap: 0,
+        timing: makePerfTimingInstance(ctx, origin_epoch),
+        navigation: makePerfNavInstance(ctx),
+        resource_timing_buffer_size: 250.0,
+    };
+    const nav_entry = makeNavigationTimingInstance(ctx, "about:blank", "navigate");
+    if (!jsIsException(nav_entry)) {
+        data.entries = pushJsValList(data.entries, &data.entries_cap, nav_entry);
+    }
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+@c fn qjs_perf_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return makePerformanceInstance(ctx, g_origin_mono_ns, g_origin_epoch_ms);
+}
+
+@c fn qjs_perf_get_time_origin(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getPerfPtr(ctx, this_val)) return jsFloat(d.time_origin);
+    return jsException();
+}
+
+@c fn qjs_perf_get_timing(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getPerfPtr(ctx, this_val)) return JS_DupValue(ctx, d.timing);
+    return jsException();
+}
+
+@c fn qjs_perf_get_navigation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getPerfPtr(ctx, this_val)) return JS_DupValue(ctx, d.navigation);
+    return jsException();
+}
+
+@c fn qjs_perf_now(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (d := getPerfPtr(ctx, this_val)) {
+        return jsFloat(monotonicNowMs(d.origin_mono_ns));
+    }
+    return jsException();
+}
+
+@c fn qjs_perf_mark(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Performance", "mark")) return jsException();
+
+    const a0 = getArg(argc, argv, 0);
+    const a1 = getArg(argc, argv, 1);
+    const name_s = jsValToCAllocString(ctx, a0);
+    defer freeBytesC(name_s);
+
+    let start_time = monotonicNowMs(data.origin_mono_ns);
+    let detail = jsNull();
+    let free_detail = false;
+
+    if (argc >= 2 && a1.tag == JS_TAG_OBJECT) {
+        const st_val = unsafe { JS_GetPropertyStr(ctx, a1, "startTime") };
+        if (!jsIsUndefined(st_val) && !jsIsException(st_val)) {
+            start_time = toNumberOrDefault(ctx, st_val, 0.0);
+        }
+        JS_FreeValue(ctx, st_val);
+
+        const det_val = unsafe { JS_GetPropertyStr(ctx, a1, "detail") };
+        if (!jsIsUndefined(det_val) && !jsIsException(det_val)) {
+            detail = det_val;
+            free_detail = true;
+        } else {
+            JS_FreeValue(ctx, det_val);
+        }
+    }
+
+    const mark = makePerformanceMark(ctx, name_s, start_time, detail);
+    if (free_detail) JS_FreeValue(ctx, detail);
+    if (jsIsException(mark)) return mark;
+
+    data.entries = pushJsValList(data.entries, &data.entries_cap, JS_DupValue(ctx, mark));
+    notifyPerfObservers(ctx, data, OBS_TYPE_MARK, mark);
+    return mark;
+}
+
+fn resolveMarkOrTiming(ctx: *JSContext, data: *PerfData, mark_name: []const u8): f64? {
+    let idx: usize = data.entries.len;
+    while (idx > 0) {
+        idx -= 1;
+        const item = data.entries[idx];
+        const et_val = unsafe { JS_GetPropertyStr(ctx, item, "entryType") };
+        const et_s = jsValToCAllocString(ctx, et_val);
+        JS_FreeValue(ctx, et_val);
+        const is_mark = std.mem.eql(u8, et_s, "mark");
+        freeBytesC(et_s);
+        if (is_mark) {
+            const n_val = unsafe { JS_GetPropertyStr(ctx, item, "name") };
+            const n_s = jsValToCAllocString(ctx, n_val);
+            JS_FreeValue(ctx, n_val);
+            const matched = std.mem.eql(u8, n_s, mark_name);
+            freeBytesC(n_s);
+            if (matched) {
+                const st_val = unsafe { JS_GetPropertyStr(ctx, item, "startTime") };
+                const st = toNumberOrDefault(ctx, st_val, 0.0);
+                JS_FreeValue(ctx, st_val);
+                return st;
+            }
+        }
+    }
+
+    if (data.timing.tag == JS_TAG_OBJECT) {
+        let key_buf: [128]u8 = [0; 128];
+        if (mark_name.len < key_buf.len) {
+            @memcpy(key_buf[0..mark_name.len], mark_name);
+            key_buf[mark_name.len] = 0;
+            const val = unsafe { JS_GetPropertyStr(ctx, data.timing, @ptrCast(&key_buf)) };
+            defer JS_FreeValue(ctx, val);
+            if (val.tag == JS_TAG_INT || val.tag == JS_TAG_FLOAT64) {
+                const v = toNumberOrDefault(ctx, val, 0.0);
+                if (std.mem.eql(u8, mark_name, "navigationStart")) return 0.0;
+                if (v == 0.0) return 0.0;
+                const nav_val = unsafe { JS_GetPropertyStr(ctx, data.timing, "navigationStart") };
+                const nav_start = toNumberOrDefault(ctx, nav_val, 0.0);
+                JS_FreeValue(ctx, nav_val);
+                const diff = v - nav_start;
+                return if (diff > 0.0) diff else 0.0;
+            }
+        }
+    }
+
+    let msg_buf: [256]u8 = [0; 256];
+    const msg = std.fmt.bufPrint(&msg_buf, "Failed to execute 'measure' on 'Performance': The mark '{s}' does not exist.", .{ mark_name }) catch "The mark does not exist.";
+    * = webidlThrowError(ctx, "SyntaxError", msg);
+    return null;
+}
+
+fn resolveTimeArg(ctx: *JSContext, data: *PerfData, val: JSValue): f64? {
+    if (val.tag == JS_TAG_STRING) {
+        const s = jsValToCAllocString(ctx, val);
+        defer freeBytesC(s);
+        return resolveMarkOrTiming(ctx, data, s);
+    }
+    return toNumberOrDefault(ctx, val, 0.0);
+}
+
+@c fn qjs_perf_measure(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Performance", "measure")) return jsException();
+
+    const a0 = getArg(argc, argv, 0);
+    const a1 = getArg(argc, argv, 1);
+    const a2 = getArg(argc, argv, 2);
+    const name_s = jsValToCAllocString(ctx, a0);
+    defer freeBytesC(name_s);
+
+    let start_time: f64 = 0.0;
+    let duration: f64 = 0.0;
+    let detail = jsNull();
+    let free_detail = false;
+
+    if (argc >= 2 && a1.tag == JS_TAG_OBJECT) {
+        const det_val = unsafe { JS_GetPropertyStr(ctx, a1, "detail") };
+        if (!jsIsUndefined(det_val) && !jsIsException(det_val)) {
+            detail = det_val;
+            free_detail = true;
+        } else {
+            JS_FreeValue(ctx, det_val);
+        }
+
+        const start_val = unsafe { JS_GetPropertyStr(ctx, a1, "start") };
+        defer JS_FreeValue(ctx, start_val);
+        const end_val = unsafe { JS_GetPropertyStr(ctx, a1, "end") };
+        defer JS_FreeValue(ctx, end_val);
+        const dur_val = unsafe { JS_GetPropertyStr(ctx, a1, "duration") };
+        defer JS_FreeValue(ctx, dur_val);
+
+        const has_start = !jsIsUndefined(start_val);
+        const has_end = !jsIsUndefined(end_val);
+        const has_dur = !jsIsUndefined(dur_val);
+
+        let s: f64 = 0.0;
+        if (has_start) {
+            if (sv := resolveTimeArg(ctx, data, start_val)) {
+                s = sv;
+            } else {
+                if (free_detail) JS_FreeValue(ctx, detail);
+                return jsException();
+            }
+        }
+        let e: f64 = 0.0;
+        if (has_end) {
+            if (ev := resolveTimeArg(ctx, data, end_val)) {
+                e = ev;
+            } else {
+                if (free_detail) JS_FreeValue(ctx, detail);
+                return jsException();
+            }
+        }
+
+        if (has_start && has_end) {
+            start_time = s;
+            duration = e - s;
+        } else if (has_start && has_dur) {
+            start_time = s;
+            duration = toNumberOrDefault(ctx, dur_val, 0.0);
+        } else if (has_end && has_dur) {
+            duration = toNumberOrDefault(ctx, dur_val, 0.0);
+            start_time = e - duration;
+        } else if (has_start) {
+            start_time = s;
+            duration = monotonicNowMs(data.origin_mono_ns) - s;
+        } else if (has_end) {
+            start_time = 0.0;
+            duration = e;
+        } else if (has_dur) {
+            start_time = 0.0;
+            duration = toNumberOrDefault(ctx, dur_val, 0.0);
+        } else {
+            start_time = 0.0;
+            duration = monotonicNowMs(data.origin_mono_ns);
+        }
+    } else {
+        if (argc >= 2 && !jsIsUndefined(a1)) {
+            start_time = resolveTimeArg(ctx, data, a1) ?? return jsException();
+        }
+        let end_time: f64 = 0.0;
+        if (argc >= 3 && !jsIsUndefined(a2)) {
+            end_time = resolveTimeArg(ctx, data, a2) ?? return jsException();
+        } else {
+            end_time = monotonicNowMs(data.origin_mono_ns);
+        }
+        duration = end_time - start_time;
+    }
+
+    const measure = makePerformanceMeasure(ctx, name_s, start_time, duration, detail);
+    if (free_detail) JS_FreeValue(ctx, detail);
+    if (jsIsException(measure)) return measure;
+
+    data.entries = pushJsValList(data.entries, &data.entries_cap, JS_DupValue(ctx, measure));
+    notifyPerfObservers(ctx, data, OBS_TYPE_MEASURE, measure);
+    return measure;
+}
+
+@c fn qjs_perf_get_entries(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    return filterEntriesToJsArray(ctx, data.entries, null, null);
+}
+
+@c fn qjs_perf_get_entries_by_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    const name_val = getArg(argc, argv, 0);
+    const nstr = jsValToCAllocString(ctx, name_val);
+    defer freeBytesC(nstr);
+    const a1 = getArg(argc, argv, 1);
+    if (argc >= 2 && !jsIsUndefined(a1)) {
+        const tstr = jsValToCAllocString(ctx, a1);
+        defer freeBytesC(tstr);
+        return filterEntriesToJsArray(ctx, data.entries, nstr, tstr);
+    }
+    return filterEntriesToJsArray(ctx, data.entries, nstr, null);
+}
+
+@c fn qjs_perf_get_entries_by_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    const type_val = getArg(argc, argv, 0);
+    const tstr = jsValToCAllocString(ctx, type_val);
+    defer freeBytesC(tstr);
+    return filterEntriesToJsArray(ctx, data.entries, null, tstr);
+}
+
+fn clearEntriesByTypeAndName(ctx: *JSContext, data: *PerfData, target_type: []const u8, target_name: ([]const u8)?) {
+    let i: usize = 0;
+    let write_idx: usize = 0;
+    while (i < data.entries.len) : (i += 1) {
+        const item = data.entries[i];
+        const et_val = unsafe { JS_GetPropertyStr(ctx, item, "entryType") };
+        const et_s = jsValToCAllocString(ctx, et_val);
+        JS_FreeValue(ctx, et_val);
+        const type_match = std.mem.eql(u8, et_s, target_type);
+        freeBytesC(et_s);
+
+        let should_remove = type_match;
+        if (should_remove) {
+            if (tn := target_name) {
+                const n_val = unsafe { JS_GetPropertyStr(ctx, item, "name") };
+                const n_s = jsValToCAllocString(ctx, n_val);
+                JS_FreeValue(ctx, n_val);
+                should_remove = std.mem.eql(u8, n_s, tn);
+                freeBytesC(n_s);
+            }
+        }
+        if (should_remove) {
+            JS_FreeValue(ctx, item);
+        } else {
+            data.entries[write_idx] = item;
+            write_idx += 1;
+        }
+    }
+    data.entries = unsafe { data.entries.ptr[0..write_idx] };
+}
+
+@c fn qjs_perf_clear_marks(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    const a0 = getArg(argc, argv, 0);
+    if (argc >= 1 && !jsIsUndefined(a0)) {
+        const nstr = jsValToCAllocString(ctx, a0);
+        defer freeBytesC(nstr);
+        clearEntriesByTypeAndName(ctx, data, "mark", nstr);
+    } else {
+        clearEntriesByTypeAndName(ctx, data, "mark", null);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_perf_clear_measures(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    const a0 = getArg(argc, argv, 0);
+    if (argc >= 1 && !jsIsUndefined(a0)) {
+        const nstr = jsValToCAllocString(ctx, a0);
+        defer freeBytesC(nstr);
+        clearEntriesByTypeAndName(ctx, data, "measure", nstr);
+    } else {
+        clearEntriesByTypeAndName(ctx, data, "measure", null);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_perf_clear_resource_timings(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    clearEntriesByTypeAndName(ctx, data, "resource", null);
+    return jsUndefined();
+}
+
+@c fn qjs_perf_set_resource_buf_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    if (!webidlRequireArgc(ctx, argc, 1, "Performance", "setResourceTimingBufferSize")) return jsException();
+    data.resource_timing_buffer_size = toNumberOrDefault(ctx, getArg(argc, argv, 0), 250.0);
+    return jsUndefined();
+}
+
+@c fn qjs_perf_to_json(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const data = getPerfPtr(ctx, this_val) ?? return jsException();
+    const obj = JS_NewObject(ctx);
+    if (jsIsException(obj)) return obj;
+    unsafe {
+        * = JS_SetPropertyStr(ctx, obj, "timeOrigin", jsFloat(data.time_origin));
+    }
+    const t_tojson = unsafe { JS_GetPropertyStr(ctx, data.timing, "toJSON") };
+    if (JS_IsFunction(ctx, t_tojson)) {
+        const tres = unsafe { JS_Call(ctx, t_tojson, data.timing, 0, @ptrCast(&t_tojson)) };
+        unsafe { * = JS_SetPropertyStr(ctx, obj, "timing", tres); }
+    }
+    JS_FreeValue(ctx, t_tojson);
+
+    const n_tojson = unsafe { JS_GetPropertyStr(ctx, data.navigation, "toJSON") };
+    if (JS_IsFunction(ctx, n_tojson)) {
+        const nres = unsafe { JS_Call(ctx, n_tojson, data.navigation, 0, @ptrCast(&n_tojson)) };
+        unsafe { * = JS_SetPropertyStr(ctx, obj, "navigation", nres); }
+    }
+    JS_FreeValue(ctx, n_tojson);
+    return obj;
+}
+
+// ---------------------------------------------------------------------------
+// Registration Entry Point
+// ---------------------------------------------------------------------------
+
+pub fn registerPerformanceClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    if (g_origin_mono_ns == 0) {
+        g_origin_mono_ns = osMonotonicNs();
+        g_origin_epoch_ms = @as(f64, @floatFromInt(getHostMilliTimestamp()));
+    }
+
+    if (g_perf_entry_class_id == 0) * = JS_NewClassID(rt, &g_perf_entry_class_id);
+    if (g_perf_mark_class_id == 0) * = JS_NewClassID(rt, &g_perf_mark_class_id);
+    if (g_perf_measure_class_id == 0) * = JS_NewClassID(rt, &g_perf_measure_class_id);
+    if (g_perf_resource_class_id == 0) * = JS_NewClassID(rt, &g_perf_resource_class_id);
+    if (g_perf_nav_timing_class_id == 0) * = JS_NewClassID(rt, &g_perf_nav_timing_class_id);
+    if (g_perf_timing_class_id == 0) * = JS_NewClassID(rt, &g_perf_timing_class_id);
+    if (g_perf_nav_class_id == 0) * = JS_NewClassID(rt, &g_perf_nav_class_id);
+    if (g_perf_class_id == 0) * = JS_NewClassID(rt, &g_perf_class_id);
+    if (g_perf_obs_entry_list_class_id == 0) * = JS_NewClassID(rt, &g_perf_obs_entry_list_class_id);
+    if (g_perf_obs_class_id == 0) * = JS_NewClassID(rt, &g_perf_obs_class_id);
+
+    // 1. PerformanceEntry
+    let entry_def = JSClassDef{ class_name: "PerformanceEntry", finalizer: qjs_perf_entry_finalizer, gc_mark: qjs_perf_entry_gc_mark, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_perf_entry_class_id, &entry_def);
+    webidlRegisterDescriptor(g_perf_entry_class_id, 0, "PerformanceEntry");
+    const entry_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, entry_proto, "name", qjs_perf_entry_get_name, null);
+    webidlDefineGetterSetter(ctx, entry_proto, "entryType", qjs_perf_entry_get_entry_type, null);
+    webidlDefineGetterSetter(ctx, entry_proto, "startTime", qjs_perf_entry_get_start_time, null);
+    webidlDefineGetterSetter(ctx, entry_proto, "duration", qjs_perf_entry_get_duration, null);
+    webidlDefineMethod(ctx, entry_proto, "toJSON", qjs_perf_entry_to_json, 0);
+    webidlDefineToStringTag(ctx, entry_proto, "PerformanceEntry");
+    JS_SetClassProto(ctx, g_perf_entry_class_id, JS_DupValue(ctx, entry_proto));
+    const entry_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_entry_ctor, "PerformanceEntry", 4, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, entry_ctor, entry_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceEntry", entry_ctor, JS_PROP_C_W_E); }
+
+    // 2. PerformanceMark (extends PerformanceEntry)
+    let mark_def = JSClassDef{ class_name: "PerformanceMark", finalizer: qjs_perf_entry_finalizer, gc_mark: qjs_perf_entry_gc_mark, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_perf_mark_class_id, &mark_def);
+    webidlRegisterDescriptor(g_perf_mark_class_id, g_perf_entry_class_id, "PerformanceMark");
+    const mark_proto = JS_NewObject(ctx);
+    * = JS_SetPrototype(ctx, mark_proto, entry_proto);
+    webidlDefineGetterSetter(ctx, mark_proto, "detail", qjs_perf_mark_get_detail, null);
+    webidlDefineToStringTag(ctx, mark_proto, "PerformanceMark");
+    JS_SetClassProto(ctx, g_perf_mark_class_id, JS_DupValue(ctx, mark_proto));
+    const mark_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_mark_ctor, "PerformanceMark", 1, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, mark_ctor, mark_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceMark", mark_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, mark_proto);
+
+    // 3. PerformanceMeasure (extends PerformanceEntry)
+    let measure_def = JSClassDef{ class_name: "PerformanceMeasure", finalizer: qjs_perf_entry_finalizer, gc_mark: qjs_perf_entry_gc_mark, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_perf_measure_class_id, &measure_def);
+    webidlRegisterDescriptor(g_perf_measure_class_id, g_perf_entry_class_id, "PerformanceMeasure");
+    const measure_proto = JS_NewObject(ctx);
+    * = JS_SetPrototype(ctx, measure_proto, entry_proto);
+    webidlDefineGetterSetter(ctx, measure_proto, "detail", qjs_perf_measure_get_detail, null);
+    webidlDefineToStringTag(ctx, measure_proto, "PerformanceMeasure");
+    JS_SetClassProto(ctx, g_perf_measure_class_id, JS_DupValue(ctx, measure_proto));
+    const measure_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_measure_ctor, "PerformanceMeasure", 2, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, measure_ctor, measure_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceMeasure", measure_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, measure_proto);
+
+    // 4. PerformanceResourceTiming (extends PerformanceEntry)
+    let res_def = JSClassDef{ class_name: "PerformanceResourceTiming", finalizer: qjs_perf_entry_finalizer, gc_mark: qjs_perf_entry_gc_mark, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_perf_resource_class_id, &res_def);
+    webidlRegisterDescriptor(g_perf_resource_class_id, g_perf_entry_class_id, "PerformanceResourceTiming");
+    const res_proto = JS_NewObject(ctx);
+    * = JS_SetPrototype(ctx, res_proto, entry_proto);
+    webidlDefineGetterSetter(ctx, res_proto, "initiatorType", qjs_perf_res_get_initiator_type, null);
+    webidlDefineGetterSetter(ctx, res_proto, "nextHopProtocol", qjs_perf_res_get_next_hop, null);
+    webidlDefineGetterSetter(ctx, res_proto, "workerStart", qjs_perf_res_get_worker_start, null);
+    webidlDefineGetterSetter(ctx, res_proto, "redirectStart", qjs_perf_res_get_redirect_start, null);
+    webidlDefineGetterSetter(ctx, res_proto, "redirectEnd", qjs_perf_res_get_redirect_end, null);
+    webidlDefineGetterSetter(ctx, res_proto, "fetchStart", qjs_perf_res_get_fetch_start, null);
+    webidlDefineGetterSetter(ctx, res_proto, "domainLookupStart", qjs_perf_res_get_dns_start, null);
+    webidlDefineGetterSetter(ctx, res_proto, "domainLookupEnd", qjs_perf_res_get_dns_end, null);
+    webidlDefineGetterSetter(ctx, res_proto, "connectStart", qjs_perf_res_get_connect_start, null);
+    webidlDefineGetterSetter(ctx, res_proto, "connectEnd", qjs_perf_res_get_connect_end, null);
+    webidlDefineGetterSetter(ctx, res_proto, "secureConnectionStart", qjs_perf_res_get_ssl_start, null);
+    webidlDefineGetterSetter(ctx, res_proto, "requestStart", qjs_perf_res_get_req_start, null);
+    webidlDefineGetterSetter(ctx, res_proto, "responseStart", qjs_perf_res_get_res_start, null);
+    webidlDefineGetterSetter(ctx, res_proto, "responseEnd", qjs_perf_res_get_res_end, null);
+    webidlDefineGetterSetter(ctx, res_proto, "transferSize", qjs_perf_res_get_transfer_size, null);
+    webidlDefineGetterSetter(ctx, res_proto, "encodedBodySize", qjs_perf_res_get_encoded_size, null);
+    webidlDefineGetterSetter(ctx, res_proto, "decodedBodySize", qjs_perf_res_get_decoded_size, null);
+    webidlDefineToStringTag(ctx, res_proto, "PerformanceResourceTiming");
+    JS_SetClassProto(ctx, g_perf_resource_class_id, JS_DupValue(ctx, res_proto));
+    const res_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_res_ctor, "PerformanceResourceTiming", 2, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, res_ctor, res_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceResourceTiming", res_ctor, JS_PROP_C_W_E); }
+
+    // 5. PerformanceNavigationTiming (extends PerformanceResourceTiming)
+    let navt_def = JSClassDef{ class_name: "PerformanceNavigationTiming", finalizer: qjs_perf_entry_finalizer, gc_mark: qjs_perf_entry_gc_mark, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_perf_nav_timing_class_id, &navt_def);
+    webidlRegisterDescriptor(g_perf_nav_timing_class_id, g_perf_resource_class_id, "PerformanceNavigationTiming");
+    const navt_proto = JS_NewObject(ctx);
+    * = JS_SetPrototype(ctx, navt_proto, res_proto);
+    webidlDefineGetterSetter(ctx, navt_proto, "name", qjs_perf_nav_timing_get_name, qjs_perf_nav_timing_set_name);
+    webidlDefineGetterSetter(ctx, navt_proto, "type", qjs_perf_nav_timing_get_type, null);
+    webidlDefineGetterSetter(ctx, navt_proto, "redirectCount", qjs_perf_nav_timing_get_redirect_count, null);
+    webidlDefineGetterSetter(ctx, navt_proto, "unloadEventStart", qjs_perf_nav_timing_get_unload_start, null);
+    webidlDefineGetterSetter(ctx, navt_proto, "unloadEventEnd", qjs_perf_nav_timing_get_unload_end, null);
+    webidlDefineGetterSetter(ctx, navt_proto, "domInteractive", qjs_perf_nav_timing_get_dom_interactive, null);
+    webidlDefineGetterSetter(ctx, navt_proto, "domContentLoadedEventStart", qjs_perf_nav_timing_get_dcl_start, null);
+    webidlDefineGetterSetter(ctx, navt_proto, "domContentLoadedEventEnd", qjs_perf_nav_timing_get_dcl_end, null);
+    webidlDefineGetterSetter(ctx, navt_proto, "domComplete", qjs_perf_nav_timing_get_dom_complete, null);
+    webidlDefineGetterSetter(ctx, navt_proto, "loadEventStart", qjs_perf_nav_timing_get_load_start, null);
+    webidlDefineGetterSetter(ctx, navt_proto, "loadEventEnd", qjs_perf_nav_timing_get_load_end, null);
+    webidlDefineMethod(ctx, navt_proto, "toJSON", qjs_perf_nav_timing_to_json, 0);
+    webidlDefineToStringTag(ctx, navt_proto, "PerformanceNavigationTiming");
+    JS_SetClassProto(ctx, g_perf_nav_timing_class_id, JS_DupValue(ctx, navt_proto));
+    const navt_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_nav_timing_ctor, "PerformanceNavigationTiming", 2, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, navt_ctor, navt_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceNavigationTiming", navt_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, navt_proto);
+    JS_FreeValue(ctx, res_proto);
+    JS_FreeValue(ctx, entry_proto);
+
+    // 6. PerformanceTiming
+    let pt_def = JSClassDef{ class_name: "PerformanceTiming", finalizer: qjs_perf_timing_finalizer, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_perf_timing_class_id, &pt_def);
+    webidlRegisterDescriptor(g_perf_timing_class_id, 0, "PerformanceTiming");
+    const pt_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, pt_proto, "navigationStart", qjs_pt_nav_start, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "unloadEventStart", qjs_pt_unload_start, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "unloadEventEnd", qjs_pt_unload_end, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "redirectStart", qjs_pt_redirect_start, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "redirectEnd", qjs_pt_redirect_end, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "fetchStart", qjs_pt_fetch_start, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "domainLookupStart", qjs_pt_dns_start, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "domainLookupEnd", qjs_pt_dns_end, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "connectStart", qjs_pt_connect_start, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "connectEnd", qjs_pt_connect_end, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "secureConnectionStart", qjs_pt_ssl_start, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "requestStart", qjs_pt_req_start, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "responseStart", qjs_pt_res_start, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "responseEnd", qjs_pt_res_end, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "domLoading", qjs_pt_dom_loading, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "domInteractive", qjs_pt_dom_interactive, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "domContentLoadedEventStart", qjs_pt_dcl_start, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "domContentLoadedEventEnd", qjs_pt_dcl_end, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "domComplete", qjs_pt_dom_complete, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "loadEventStart", qjs_pt_load_start, null);
+    webidlDefineGetterSetter(ctx, pt_proto, "loadEventEnd", qjs_pt_load_end, null);
+    webidlDefineMethod(ctx, pt_proto, "toJSON", qjs_perf_timing_to_json, 0);
+    webidlDefineToStringTag(ctx, pt_proto, "PerformanceTiming");
+    JS_SetClassProto(ctx, g_perf_timing_class_id, JS_DupValue(ctx, pt_proto));
+    const pt_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_timing_ctor, "PerformanceTiming", 1, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, pt_ctor, pt_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceTiming", pt_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, pt_proto);
+
+    // 7. PerformanceNavigation
+    let pn_def = JSClassDef{ class_name: "PerformanceNavigation", finalizer: qjs_perf_nav_finalizer, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_perf_nav_class_id, &pn_def);
+    webidlRegisterDescriptor(g_perf_nav_class_id, 0, "PerformanceNavigation");
+    const pn_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, pn_proto, "type", qjs_perf_nav_get_type, null);
+    webidlDefineGetterSetter(ctx, pn_proto, "redirectCount", qjs_perf_nav_get_redirect_count, null);
+    webidlDefineMethod(ctx, pn_proto, "toJSON", qjs_perf_nav_to_json, 0);
+    webidlDefineToStringTag(ctx, pn_proto, "PerformanceNavigation");
+    JS_SetClassProto(ctx, g_perf_nav_class_id, JS_DupValue(ctx, pn_proto));
+    const pn_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_nav_ctor, "PerformanceNavigation", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, pn_ctor, pn_proto);
+    webidlDefineConstant(ctx, pn_ctor, pn_proto, "TYPE_NAVIGATE", 0);
+    webidlDefineConstant(ctx, pn_ctor, pn_proto, "TYPE_RELOAD", 1);
+    webidlDefineConstant(ctx, pn_ctor, pn_proto, "TYPE_BACK_FORWARD", 2);
+    webidlDefineConstant(ctx, pn_ctor, pn_proto, "TYPE_RESERVED", 255);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceNavigation", pn_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, pn_proto);
+
+    // 8. Performance (inherits EventTarget.prototype)
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "EventTarget") };
+    defer JS_FreeValue(ctx, et_ctor);
+    let et_proto = jsUndefined();
+    if (!jsIsUndefined(et_ctor) && !jsIsException(et_ctor)) {
+        et_proto = unsafe { JS_GetPropertyStr(ctx, et_ctor, "prototype") };
+    }
+    defer JS_FreeValue(ctx, et_proto);
+
+    let perf_def = JSClassDef{ class_name: "Performance", finalizer: qjs_perf_finalizer, gc_mark: qjs_perf_gc_mark, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_perf_class_id, &perf_def);
+    webidlRegisterDescriptor(g_perf_class_id, 0, "Performance");
+    const perf_proto = JS_NewObject(ctx);
+    if (!jsIsUndefined(et_proto) && !jsIsException(et_proto) && et_proto.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, perf_proto, et_proto);
+    }
+    webidlDefineGetterSetter(ctx, perf_proto, "timeOrigin", qjs_perf_get_time_origin, null);
+    webidlDefineGetterSetter(ctx, perf_proto, "timing", qjs_perf_get_timing, null);
+    webidlDefineGetterSetter(ctx, perf_proto, "navigation", qjs_perf_get_navigation, null);
+    webidlDefineMethod(ctx, perf_proto, "now", qjs_perf_now, 0);
+    webidlDefineMethod(ctx, perf_proto, "mark", qjs_perf_mark, 1);
+    webidlDefineMethod(ctx, perf_proto, "measure", qjs_perf_measure, 1);
+    webidlDefineMethod(ctx, perf_proto, "getEntries", qjs_perf_get_entries, 0);
+    webidlDefineMethod(ctx, perf_proto, "getEntriesByName", qjs_perf_get_entries_by_name, 1);
+    webidlDefineMethod(ctx, perf_proto, "getEntriesByType", qjs_perf_get_entries_by_type, 1);
+    webidlDefineMethod(ctx, perf_proto, "clearMarks", qjs_perf_clear_marks, 0);
+    webidlDefineMethod(ctx, perf_proto, "clearMeasures", qjs_perf_clear_measures, 0);
+    webidlDefineMethod(ctx, perf_proto, "clearResourceTimings", qjs_perf_clear_resource_timings, 0);
+    webidlDefineMethod(ctx, perf_proto, "setResourceTimingBufferSize", qjs_perf_set_resource_buf_size, 1);
+    webidlDefineMethod(ctx, perf_proto, "toJSON", qjs_perf_to_json, 0);
+    webidlDefineToStringTag(ctx, perf_proto, "Performance");
+    JS_SetClassProto(ctx, g_perf_class_id, JS_DupValue(ctx, perf_proto));
+    const perf_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_ctor, "Performance", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, perf_ctor, perf_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Performance", perf_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, perf_proto);
+
+    // 9. PerformanceObserverEntryList
+    let list_def = JSClassDef{ class_name: "PerformanceObserverEntryList", finalizer: qjs_perf_obs_list_finalizer, gc_mark: qjs_perf_obs_list_gc_mark, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_perf_obs_entry_list_class_id, &list_def);
+    webidlRegisterDescriptor(g_perf_obs_entry_list_class_id, 0, "PerformanceObserverEntryList");
+    const list_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, list_proto, "getEntries", qjs_perf_obs_list_get_entries, 0);
+    webidlDefineMethod(ctx, list_proto, "getEntriesByType", qjs_perf_obs_list_get_by_type, 1);
+    webidlDefineMethod(ctx, list_proto, "getEntriesByName", qjs_perf_obs_list_get_by_name, 1);
+    webidlDefineToStringTag(ctx, list_proto, "PerformanceObserverEntryList");
+    JS_SetClassProto(ctx, g_perf_obs_entry_list_class_id, JS_DupValue(ctx, list_proto));
+    const list_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_obs_list_ctor, "PerformanceObserverEntryList", 1, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, list_ctor, list_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceObserverEntryList", list_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, list_proto);
+
+    // 10. PerformanceObserver
+    let obs_def = JSClassDef{ class_name: "PerformanceObserver", finalizer: qjs_perf_obs_finalizer, gc_mark: qjs_perf_obs_gc_mark, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_perf_obs_class_id, &obs_def);
+    webidlRegisterDescriptor(g_perf_obs_class_id, 0, "PerformanceObserver");
+    const obs_proto = JS_NewObject(ctx);
+    webidlDefineMethod(ctx, obs_proto, "observe", qjs_perf_obs_observe, 1);
+    webidlDefineMethod(ctx, obs_proto, "disconnect", qjs_perf_obs_disconnect, 0);
+    webidlDefineMethod(ctx, obs_proto, "takeRecords", qjs_perf_obs_take_records, 0);
+    webidlDefineToStringTag(ctx, obs_proto, "PerformanceObserver");
+    JS_SetClassProto(ctx, g_perf_obs_class_id, JS_DupValue(ctx, obs_proto));
+    const obs_ctor = unsafe { JS_NewCFunction2(ctx, qjs_perf_obs_ctor, "PerformanceObserver", 1, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, obs_ctor, obs_proto);
+    webidlDefineGetterSetter(ctx, obs_ctor, "supportedEntryTypes", qjs_perf_obs_get_supported_types, null);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "PerformanceObserver", obs_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, obs_proto);
+
+    // 11. Global performance instance
+    const perf_instance = makePerformanceInstance(ctx, g_origin_mono_ns, g_origin_epoch_ms);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "performance", perf_instance, JS_PROP_C_W_E); }
+}

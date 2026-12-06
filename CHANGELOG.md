@@ -6412,3 +6412,6 @@
 - **Phase 1328A (`Selection` Native CP Sink — `range.js` 100% Emptied!)**:
   - `src/js/impl/selection_impl.cp` (新增): 原生实现 `Selection`、`compareBoundaryPointsInternal` 与 `scheduleDocumentSelectionChange`。
   - `src/js/dom_binding.cp`, `src/js/shim/range.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `registerSelectionClasses` 并彻底清空 `range.js`；`runtime.js` 降至 `3,920,011` B（-23,250 B）。
+- **Phase 1328B (`Performance` & `PerformanceObserver` Native CP Sink — `< 3.90 MB`!)**:
+  - `src/js/impl/performance_impl.cp` (新增): 基于 `cap:perf` `osMonotonicNs()` 原生实现 `Performance` 全家桶与 `PerformanceObserver` 微任务派发。
+  - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `__capsurf_register_performance_classes` 并删除 `window.js` 571 行；`runtime.js` 降至 `3,897,606` B（-22,405 B）。
