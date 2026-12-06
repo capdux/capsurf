@@ -42,6 +42,8 @@ import { registerIndexedDBClasses } from "./impl/idb_impl.cp";
 import { registerEventsCoreClasses } from "./impl/events_core_impl.cp";
 import { registerSelectorHelpers } from "./impl/selector_impl.cp";
 import { registerCustomElementAndDialogClasses } from "./impl/html_element_impl.cp";
+import { registerCssomPropsHelpers } from "./impl/cssom_props_impl.cp";
+import { registerCssValuesValidHelpers } from "./impl/css_values_valid_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5646,6 +5648,8 @@ pub fn mountDom(
     registerCssTypedOmClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCollectionsNodeClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerSelectorHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerCssomPropsHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerCssValuesValidHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomHelpers(raw_ctx, global_obj);
     registerCssStyleDeclHelpers(raw_ctx, global_obj);
     register_html_reflect_all(raw_ctx, ctx.runtime.raw_rt, global_obj);

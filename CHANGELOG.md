@@ -6471,3 +6471,7 @@
 - **Phase 1337A (`CustomElements`/`ElementInternals`/`HTMLDialogElement` Native CP Sink — 正式跌破 3.00 MB 大关)**:
   - `src/js/impl/html_element_impl.cp` (新增/接入): 原生实现 `CustomElementRegistry`、`ElementInternals`、`CustomStateSet`、`HTMLDialogElement` 与自定义元素升级链路。
   - `src/js/dom_binding.cp`, `src/js/shim/index.js`, `src/js/shim/element/custom-element.js`, `src/js/shim/element/dialog.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并彻底清空 `custom-element.js` 与 `dialog.js`；`runtime.js` 降至 `2,997,536` B（-32,025 B）。
+- **Phase 1337B (`cssom_props_impl` + `css_values_valid_impl` Native CP Sink — 单波暴减 255 KB)**:
+  - `src/js/impl/cssom_props_impl.cp` (新增/接入): 原生实现 CSS 属性支持、颜色校验、`@supports` 条件求值与 `@property` 语法校验。
+  - `src/js/impl/css_values_valid_impl.cp` (新增/接入): 原生实现 `isValidCssValue` 全量 CSS 值校验引擎。
+  - `src/js/dom_binding.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `cssom.js` 4,796 行；`runtime.js` 降至 `2,742,454` B（-255,082 B）。
