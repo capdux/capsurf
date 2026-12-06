@@ -6357,3 +6357,7 @@
 - **Phase 1320A (`native_webapis.cp` `src/net/` + `TextEncoder.encodeInto` + WebCrypto/Headers JS Cut)**:
   - `src/js/native_webapis.cp`: 接入 `src/net/{headers_parser,forbidden_headers,cors,referrer_policy,private_network}.cp` 暴露 `__capsurf_net_*`，并新增 `nwaUtf8EncodeInto`（`__capsurf_utf8_encode_into`）。
   - `src/js/shim/file.js`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `Headers` 校验循环、`TextEncoder.encodeInto` UTF-16->UTF-8 手写循环、`FileReader` binaryString/btoa 循环及 WebCrypto 冗余 fallback；`runtime.js` 降至 `4,190,745` B（-5,483 B）。
+- **Phase 1320B (WebIDL `[Reflect*]` Codegen & 90 HTML/SVG Classes)**:
+  - `scripts/webidl2cp.py`, `src/js/webidl_runtime.cp`, `src/js/qjs_engine.cp`: 新增 `[Reflect*]` 属性反射、`const` 常量、`Symbol.toStringTag` 与外部父类继承支持。
+  - `src/js/impl/html_reflect_impl.cp`, `src/js/idl/html_reflect.webidl`, `src/js/gen/html_reflect_idl.cp` (新增): 通用 HTML/SVG 属性反射辅助函数与 90 个自动生成的 WebIDL 接口。
+  - `src/js/dom_binding.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `register_html_reflect_all` 并清理 JS 构造函数与反射样板；`runtime.js` 降至 `4,182,248` B（-8,497 B）。

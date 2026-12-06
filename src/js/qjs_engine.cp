@@ -70,6 +70,8 @@ pub @c {
 
     fn JS_NewAtom(ctx: *JSContext, str: [*c]const u8): u32;
     fn JS_FreeAtom(ctx: *JSContext, v: u32);
+    fn JS_ValueToAtom(ctx: *JSContext, val: JSValue): u32;
+    fn JS_DefinePropertyValue(ctx: *JSContext, this_obj: JSValue, prop: u32, val: JSValue, flags: i32): i32;
     fn JS_DefinePropertyGetSet(ctx: *JSContext, this_obj: JSValue, prop: u32, getter: JSValue, setter: JSValue, flags: i32): i32;
     fn JS_DefinePropertyValueStr(ctx: *JSContext, this_obj: JSValue, prop: [*c]const u8, val: JSValue, flags: i32): i32;
 

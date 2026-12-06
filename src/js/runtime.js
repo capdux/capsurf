@@ -39121,55 +39121,23 @@
     if (typeof window !== "undefined") Object.defineProperty(window, "Audio", { value: Audio, writable: true, enumerable: false, configurable: true });
 
     const SIMPLE_HTML_CLASSES = [
-      "HTMLDivElement",
-      "HTMLHeadingElement",
-      "HTMLSpanElement",
-      "HTMLParagraphElement",
-      "HTMLUListElement",
-      "HTMLOListElement",
-      "HTMLDListElement",
-      "HTMLLIElement",
-      "HTMLPreElement",
-      "HTMLBRElement",
-      "HTMLHRElement",
-      "HTMLBodyElement",
-      "HTMLFrameSetElement",
-      "HTMLHeadElement",
-      "HTMLHtmlElement",
-      "HTMLTitleElement",
-      "HTMLMetaElement",
-      "HTMLTableElement",
-      "HTMLTableRowElement",
-      "HTMLTableCellElement",
-      "HTMLTableSectionElement",
-      "HTMLOutputElement",
-      "HTMLProgressElement",
-      "HTMLMeterElement",
-      "HTMLMarqueeElement",
-      "HTMLTimeElement",
-      "HTMLQuoteElement",
-      "HTMLParamElement",
+      "HTMLDivElement", "HTMLHeadingElement", "HTMLSpanElement", "HTMLParagraphElement",
+      "HTMLUListElement", "HTMLOListElement", "HTMLDListElement", "HTMLLIElement",
+      "HTMLPreElement", "HTMLBRElement", "HTMLHRElement", "HTMLBodyElement",
+      "HTMLFrameSetElement", "HTMLHeadElement", "HTMLHtmlElement", "HTMLTitleElement",
+      "HTMLMetaElement", "HTMLTableElement", "HTMLTableRowElement", "HTMLTableCellElement",
+      "HTMLTableSectionElement", "HTMLOutputElement", "HTMLProgressElement", "HTMLMeterElement",
+      "HTMLMarqueeElement", "HTMLTimeElement", "HTMLQuoteElement", "HTMLModElement", "HTMLParamElement"
     ];
     for (let i = 0; i < SIMPLE_HTML_CLASSES.length; i++) {
       const clsName = SIMPLE_HTML_CLASSES[i];
-      const Ctor = function () {
-        if (!new.target || new.target === Ctor) {
-          throw new TypeError("Illegal constructor");
-        }
-        if (typeof HTMLElement === "function") {
-          return Reflect.construct(HTMLElement, [], new.target);
-        }
-      };
-      Ctor.prototype = Object.create(HTMLElementProto);
-      Ctor.prototype.constructor = Ctor;
-      Object.defineProperty(Ctor.prototype, Symbol.toStringTag, {
-        value: clsName,
-        configurable: true,
-      });
-      markNative(Ctor, clsName);
-      Object.defineProperty(global, clsName, { value: Ctor, writable: true, enumerable: false, configurable: true });
-      if (typeof globalThis !== "undefined") Object.defineProperty(globalThis, clsName, { value: Ctor, writable: true, enumerable: false, configurable: true });
-      if (typeof window !== "undefined") Object.defineProperty(window, clsName, { value: Ctor, writable: true, enumerable: false, configurable: true });
+      const Ctor = global[clsName];
+      if (typeof Ctor === "function") {
+        Object.setPrototypeOf(Ctor.prototype, HTMLElementProto);
+        if (typeof HTMLElement === "function") Object.setPrototypeOf(Ctor, HTMLElement);
+        markNative(Ctor, clsName);
+        if (typeof window !== "undefined") window[clsName] = Ctor;
+      }
     }
 
     // HTMLTitleElement.prototype.text
@@ -39195,73 +39163,6 @@
       });
     }
 
-    const defStrAttr = function (ctorName, prop, attr) {
-      const C = global[ctorName];
-      if (typeof C !== "function") return;
-      Object.defineProperty(C.prototype, prop, {
-        get: function () { const v = this.getAttribute(attr); return v === null ? "" : String(v); },
-        set: function (v) { this.setAttribute(attr, String(v)); },
-        enumerable: true,
-        configurable: true,
-      });
-    };
-    const defBoolAttr = function (ctorName, prop, attr) {
-      const C = global[ctorName];
-      if (typeof C !== "function") return;
-      Object.defineProperty(C.prototype, prop, {
-        get: function () { return this.hasAttribute(attr); },
-        set: function (v) { if (v) this.setAttribute(attr, ""); else this.removeAttribute(attr); },
-        enumerable: true,
-        configurable: true,
-      });
-    };
-    const defIntAttr = function (ctorName, prop, attr, defVal) {
-      const C = global[ctorName];
-      if (typeof C !== "function") return;
-      Object.defineProperty(C.prototype, prop, {
-        get: function () {
-          const v = this.getAttribute(attr);
-          if (v === null) return defVal;
-          const n = parseInt(String(v).trim(), 10);
-          return Number.isNaN(n) ? defVal : n;
-        },
-        set: function (v) {
-          const n = Number(v) | 0;
-          this.setAttribute(attr, String(n));
-        },
-        enumerable: true,
-        configurable: true,
-      });
-    };
-
-    const defUnsignedIntAttr = function (ctorName, prop, attr, defVal) {
-      const C = global[ctorName];
-      if (typeof C !== "function") return;
-      Object.defineProperty(C.prototype, prop, {
-        get: function () {
-          const v = this.getAttribute(attr);
-          if (v === null) return defVal;
-          const s = String(v).replace(/^[\t\n\f\r ]+/, "");
-          const m = /^(\d+)/.exec(s);
-          if (!m) return defVal;
-          const n = Number(m[1]);
-          return (Number.isFinite(n) && n >= 0 && n <= 2147483647) ? n : defVal;
-        },
-        set: function (v) {
-          const u = Number(v) >>> 0;
-          const val = u <= 2147483647 ? u : defVal;
-          this.setAttribute(attr, String(val));
-        },
-        enumerable: true,
-        configurable: true,
-      });
-    };
-
-    defIntAttr("HTMLOListElement", "start", "start", 1);
-    defBoolAttr("HTMLOListElement", "reversed", "reversed");
-    defStrAttr("HTMLOListElement", "type", "type");
-    defIntAttr("HTMLLIElement", "value", "value", 0);
-    defStrAttr("HTMLTimeElement", "dateTime", "datetime");
     for (const citeCtor of [global.HTMLQuoteElement, global.HTMLModElement]) {
       if (citeCtor && citeCtor.prototype) {
         Object.defineProperty(citeCtor.prototype, "cite", {
@@ -39283,19 +39184,6 @@
         });
       }
     }
-    defStrAttr("HTMLParamElement", "name", "name");
-    defStrAttr("HTMLParamElement", "value", "value");
-    defStrAttr("HTMLMarqueeElement", "behavior", "behavior");
-    defStrAttr("HTMLMarqueeElement", "bgColor", "bgcolor");
-    defStrAttr("HTMLMarqueeElement", "direction", "direction");
-    defStrAttr("HTMLMarqueeElement", "height", "height");
-    defStrAttr("HTMLMarqueeElement", "width", "width");
-    defBoolAttr("HTMLMarqueeElement", "trueSpeed", "truespeed");
-    defUnsignedIntAttr("HTMLMarqueeElement", "hspace", "hspace", 0);
-    defUnsignedIntAttr("HTMLMarqueeElement", "vspace", "vspace", 0);
-    defIntAttr("HTMLMarqueeElement", "loop", "loop", -1);
-    defUnsignedIntAttr("HTMLMarqueeElement", "scrollAmount", "scrollamount", 6);
-    defUnsignedIntAttr("HTMLMarqueeElement", "scrollDelay", "scrolldelay", 85);
 
     // HTMLProgressElement & HTMLMeterElement shared float parser
     const parseValidHtmlFloat = function (s) {
@@ -40207,23 +40095,6 @@
     global.SVGAnimatedEnumeration = SVGAnimatedEnumeration;
     if (typeof globalThis !== "undefined") globalThis.SVGAnimatedEnumeration = SVGAnimatedEnumeration;
 
-    function defSvgSub(name, BaseCtor, constants) {
-      const fn = function () { BaseCtor.call(this); };
-      fn.prototype = Object.create(BaseCtor.prototype);
-      fn.prototype.constructor = fn;
-      Object.defineProperty(fn.prototype, Symbol.toStringTag, { value: name, configurable: true });
-      if (constants) {
-        for (const k in constants) {
-          Object.defineProperty(fn, k, { value: constants[k], enumerable: true });
-          Object.defineProperty(fn.prototype, k, { value: constants[k], enumerable: true });
-        }
-      }
-      markNative(fn, name);
-      global[name] = fn;
-      if (typeof globalThis !== "undefined") globalThis[name] = fn;
-      return fn;
-    }
-
     function SVGUnitTypes() {}
     SVGUnitTypes.SVG_UNIT_TYPE_UNKNOWN = 0;
     SVGUnitTypes.SVG_UNIT_TYPE_USERSPACEONUSE = 1;
@@ -40232,112 +40103,27 @@
     global.SVGUnitTypes = SVGUnitTypes;
     if (typeof globalThis !== "undefined") globalThis.SVGUnitTypes = SVGUnitTypes;
 
-    const SVGGraphicsElement = defSvgSub("SVGGraphicsElement", SVGElement);
-    const SVGGeometryElement = defSvgSub("SVGGeometryElement", SVGGraphicsElement);
-    const SVGSVGElement = defSvgSub("SVGSVGElement", SVGGraphicsElement);
-    const SVGGElement = defSvgSub("SVGGElement", SVGGraphicsElement);
-    const SVGDefsElement = defSvgSub("SVGDefsElement", SVGGraphicsElement);
-    const SVGSymbolElement = defSvgSub("SVGSymbolElement", SVGGraphicsElement);
-    const SVGAElement = defSvgSub("SVGAElement", SVGGraphicsElement);
-    const SVGUseElement = defSvgSub("SVGUseElement", SVGGraphicsElement);
-    const SVGSwitchElement = defSvgSub("SVGSwitchElement", SVGGraphicsElement);
-    const SVGForeignObjectElement = defSvgSub("SVGForeignObjectElement", SVGGraphicsElement);
-    const SVGImageElement = defSvgSub("SVGImageElement", SVGGraphicsElement);
-
-    defSvgSub("SVGPathElement", SVGGeometryElement);
-    defSvgSub("SVGRectElement", SVGGeometryElement);
-    defSvgSub("SVGCircleElement", SVGGeometryElement);
-    defSvgSub("SVGEllipseElement", SVGGeometryElement);
-    defSvgSub("SVGLineElement", SVGGeometryElement);
-    defSvgSub("SVGPolylineElement", SVGGeometryElement);
-    defSvgSub("SVGPolygonElement", SVGGeometryElement);
-
-    const SVGTextContentElement = defSvgSub("SVGTextContentElement", SVGGraphicsElement, {
-      LENGTHADJUST_UNKNOWN: 0,
-      LENGTHADJUST_SPACING: 1,
-      LENGTHADJUST_SPACINGANDGLYPHS: 2,
-    });
-    const SVGTextPositioningElement = defSvgSub("SVGTextPositioningElement", SVGTextContentElement);
-    defSvgSub("SVGTextElement", SVGTextPositioningElement);
-    defSvgSub("SVGTSpanElement", SVGTextPositioningElement);
-    defSvgSub("SVGTextPathElement", SVGTextContentElement, {
-      TEXTPATH_METHODTYPE_UNKNOWN: 0,
-      TEXTPATH_METHODTYPE_ALIGN: 1,
-      TEXTPATH_METHODTYPE_STRETCH: 2,
-      TEXTPATH_SPACINGTYPE_UNKNOWN: 0,
-      TEXTPATH_SPACINGTYPE_AUTO: 1,
-      TEXTPATH_SPACINGTYPE_EXACT: 2,
-    });
-
-    const SVGGradientElement = defSvgSub("SVGGradientElement", SVGElement, {
-      SVG_SPREADMETHOD_UNKNOWN: 0,
-      SVG_SPREADMETHOD_PAD: 1,
-      SVG_SPREADMETHOD_REFLECT: 2,
-      SVG_SPREADMETHOD_REPEAT: 3,
-    });
-    defSvgSub("SVGLinearGradientElement", SVGGradientElement);
-    defSvgSub("SVGRadialGradientElement", SVGGradientElement);
-    defSvgSub("SVGStopElement", SVGElement);
-    defSvgSub("SVGClipPathElement", SVGElement);
-    defSvgSub("SVGMaskElement", SVGElement);
-    defSvgSub("SVGMarkerElement", SVGElement, {
-      SVG_MARKERUNITS_UNKNOWN: 0,
-      SVG_MARKERUNITS_USERSPACEONUSE: 1,
-      SVG_MARKERUNITS_STROKEWIDTH: 2,
-      SVG_MARKER_ORIENT_UNKNOWN: 0,
-      SVG_MARKER_ORIENT_AUTO: 1,
-      SVG_MARKER_ORIENT_ANGLE: 2,
-    });
-    defSvgSub("SVGPatternElement", SVGElement);
-    defSvgSub("SVGViewElement", SVGElement);
-    defSvgSub("SVGTitleElement", SVGElement);
-    defSvgSub("SVGDescElement", SVGElement);
-    defSvgSub("SVGMetadataElement", SVGElement);
-    const FEBLEND_MODES = {
-      SVG_FEBLEND_MODE_UNKNOWN: 0,
-      SVG_FEBLEND_MODE_NORMAL: 1,
-      SVG_FEBLEND_MODE_MULTIPLY: 2,
-      SVG_FEBLEND_MODE_SCREEN: 3,
-      SVG_FEBLEND_MODE_DARKEN: 4,
-      SVG_FEBLEND_MODE_LIGHTEN: 5,
-      SVG_FEBLEND_MODE_OVERLAY: 6,
-      SVG_FEBLEND_MODE_COLOR_DODGE: 7,
-      SVG_FEBLEND_MODE_COLOR_BURN: 8,
-      SVG_FEBLEND_MODE_HARD_LIGHT: 9,
-      SVG_FEBLEND_MODE_SOFT_LIGHT: 10,
-      SVG_FEBLEND_MODE_DIFFERENCE: 11,
-      SVG_FEBLEND_MODE_EXCLUSION: 12,
-      SVG_FEBLEND_MODE_HUE: 13,
-      SVG_FEBLEND_MODE_SATURATION: 14,
-      SVG_FEBLEND_MODE_COLOR: 15,
-      SVG_FEBLEND_MODE_LUMINOSITY: 16,
-    };
-    defSvgSub("SVGFilterElement", SVGElement);
-    defSvgSub("SVGFEBlendElement", SVGElement, FEBLEND_MODES);
-    defSvgSub("SVGFEColorMatrixElement", SVGElement);
-    defSvgSub("SVGFEComponentTransferElement", SVGElement);
-    defSvgSub("SVGFECompositeElement", SVGElement);
-    defSvgSub("SVGFEConvolveMatrixElement", SVGElement);
-    defSvgSub("SVGFEDiffuseLightingElement", SVGElement);
-    defSvgSub("SVGFEDisplacementMapElement", SVGElement);
-    defSvgSub("SVGFEDistantLightElement", SVGElement);
-    defSvgSub("SVGFEDropShadowElement", SVGElement);
-    defSvgSub("SVGFEFloodElement", SVGElement);
-    defSvgSub("SVGFEFuncAElement", SVGElement);
-    defSvgSub("SVGFEFuncBElement", SVGElement);
-    defSvgSub("SVGFEFuncGElement", SVGElement);
-    defSvgSub("SVGFEFuncRElement", SVGElement);
-    defSvgSub("SVGFEGaussianBlurElement", SVGElement);
-    defSvgSub("SVGFEImageElement", SVGElement);
-    defSvgSub("SVGFEMergeElement", SVGElement);
-    defSvgSub("SVGFEMergeNodeElement", SVGElement);
-    defSvgSub("SVGFEMorphologyElement", SVGElement);
-    defSvgSub("SVGFEOffsetElement", SVGElement);
-    defSvgSub("SVGFEPointLightElement", SVGElement);
-    defSvgSub("SVGFESpecularLightingElement", SVGElement);
-    defSvgSub("SVGFESpotLightElement", SVGElement);
-    defSvgSub("SVGFETileElement", SVGElement);
-    defSvgSub("SVGFETurbulenceElement", SVGElement);
+    const SVG_DIRECT_SUBS = [
+      "SVGGraphicsElement", "SVGGradientElement", "SVGStopElement", "SVGClipPathElement",
+      "SVGMaskElement", "SVGMarkerElement", "SVGPatternElement", "SVGViewElement",
+      "SVGTitleElement", "SVGDescElement", "SVGMetadataElement", "SVGFilterElement",
+      "SVGFEBlendElement", "SVGFEColorMatrixElement", "SVGFEComponentTransferElement",
+      "SVGFECompositeElement", "SVGFEConvolveMatrixElement", "SVGFEDiffuseLightingElement",
+      "SVGFEDisplacementMapElement", "SVGFEDistantLightElement", "SVGFEDropShadowElement",
+      "SVGFEFloodElement", "SVGFEFuncAElement", "SVGFEFuncBElement", "SVGFEFuncGElement",
+      "SVGFEFuncRElement", "SVGFEGaussianBlurElement", "SVGFEImageElement", "SVGFEMergeElement",
+      "SVGFEMergeNodeElement", "SVGFEMorphologyElement", "SVGFEOffsetElement",
+      "SVGFEPointLightElement", "SVGFESpecularLightingElement", "SVGFESpotLightElement",
+      "SVGFETileElement", "SVGFETurbulenceElement"
+    ];
+    for (let i = 0; i < SVG_DIRECT_SUBS.length; i++) {
+      const fn = global[SVG_DIRECT_SUBS[i]];
+      if (typeof fn === "function") {
+        Object.setPrototypeOf(fn.prototype, SVGElement.prototype);
+        Object.setPrototypeOf(fn, SVGElement);
+        markNative(fn, SVG_DIRECT_SUBS[i]);
+      }
+    }
     const FEBLEND_STR_TO_NUM = {
       "normal": 1, "multiply": 2, "screen": 3, "darken": 4, "lighten": 5,
       "overlay": 6, "color-dodge": 7, "color-burn": 8, "hard-light": 9,

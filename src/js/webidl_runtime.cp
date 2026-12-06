@@ -8,10 +8,15 @@ import {
     JS_GetGlobalObject,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
+    JS_DefinePropertyValue,
     JS_DefinePropertyValueStr,
     JS_DefinePropertyGetSet,
     JS_NewAtom,
     JS_FreeAtom,
+    JS_ValueToAtom,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_ENUMERABLE,
+    jsInt,
     JS_NewObject,
     JS_NewCFunction2,
     JS_NewStringLen,
@@ -254,4 +259,30 @@ pub fn webidlExtractBytes(ctx: *JSContext, val: JSValue, allocator: std.mem.Allo
         }
     }
     return allocator.alloc(u8, 0) catch null;
+}
+
+pub fn webidlDefineToStringTag(ctx: *JSContext, proto: JSValue, name: []const u8) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const sym_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Symbol") };
+    defer JS_FreeValue(ctx, sym_ctor);
+    if (jsIsUndefined(sym_ctor) || jsIsException(sym_ctor)) return;
+
+    const tag_sym = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "toStringTag") };
+    defer JS_FreeValue(ctx, tag_sym);
+    if (jsIsUndefined(tag_sym) || jsIsException(tag_sym)) return;
+
+    const atom = JS_ValueToAtom(ctx, tag_sym);
+    defer JS_FreeAtom(ctx, atom);
+
+    const name_val = unsafe { JS_NewStringLen(ctx, @ptrCast(name.ptr), name.len) };
+    * = JS_DefinePropertyValue(ctx, proto, atom, name_val, JS_PROP_CONFIGURABLE);
+}
+
+pub fn webidlDefineConstant(ctx: *JSContext, ctor: JSValue, proto: JSValue, name: [*:0]const u8, val: i32) {
+    unsafe {
+        * = JS_DefinePropertyValueStr(ctx, ctor, name, jsInt(val), JS_PROP_ENUMERABLE);
+        * = JS_DefinePropertyValueStr(ctx, proto, name, jsInt(val), JS_PROP_ENUMERABLE);
+    }
 }

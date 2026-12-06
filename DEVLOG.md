@@ -4157,3 +4157,5 @@
   - 复用 `cap:css` `CssEasingFunction`（keywords / `cubic-bezier` / `steps`）与 `canvas2d_impl.cp` 已注册的 `__capsurf_css_parse_rgba`，削减 `animations.js` 141 行手写解析与牛顿迭代代码，`css-animations/` 57/58 与 `css-transitions/` 19/20 稳定通过。
 - **Phase 1320A — 网络校验、UTF-8 `encodeInto` 与 WebCrypto 清理**:
   - 将 `src/net/` 既有的 Header 名称/值、禁止头（含 `x-kitesurf-`）、CORS 安全头、ReferrerPolicy 与 Private Network Access 全部直接桥接至 QuickJS，`fetch/api/headers/` 12/12 (286/286) 全绿通过。
+- **Phase 1320B — WebIDL 代码生成扩展至 HTML/SVG 反射体系**:
+  - 在 `scripts/webidl2cp.py` 中实现 `[Reflect]` / `[ReflectDefault]` 与 `const` 代码生成，并通过 `JS_ValueToAtom` + `JS_DefinePropertyValue` 原生设置 `Symbol.toStringTag`，使 90 个 HTML/SVG 元素类在 QuickJS 侧零 JS 样板自动挂载。
