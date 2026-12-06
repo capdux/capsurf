@@ -22,6 +22,7 @@ import {
     JS_SetClassProto,
     JS_SetConstructor,
     JS_GetGlobalObject,
+    JS_GetProperty,
     JS_GetPropertyStr,
     JS_GetPropertyUint32,
     JS_SetPropertyStr,
@@ -32,6 +33,7 @@ import {
     JS_FreeAtom,
     JS_NewAtom,
     JS_NewCFunction2,
+    JS_NewCFunctionData2,
     JS_CFUNC_constructor,
     JS_CFUNC_generic,
     JS_Call,
@@ -54,6 +56,7 @@ import {
     JS_PROP_C_W_E,
     JS_PROP_ENUMERABLE,
     JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
     JS_TAG_OBJECT,
     JS_TAG_STRING,
     jsInt,
@@ -2821,6 +2824,9 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineMethod(ctx, global_obj, "__capsurf_resolveUrlsInCssText", qjs_cr_resolve_urls_in_css_text, 2);
     webidlDefineMethod(ctx, global_obj, "__capsurf_detachStyleSheet", qjs_cr_detach_stylesheet, 1);
     webidlDefineMethod(ctx, global_obj, "getOrCreateStyleSheet", qjs_cr_get_or_create_stylesheet, 1);
+    webidlDefineMethod(ctx, global_obj, "getOrCreateStyleSheetList", qjs_cr_get_or_create_stylesheet_list, 1);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_defineAdoptedStyleSheets", qjs_cr_define_adopted_stylesheets, 1);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_install_stylesheet_lists", qjs_cr_install_stylesheet_lists, 0);
 }
 
 // ============================================================================
@@ -3239,4 +3245,420 @@ fn crStripHtmlCommentMarkers(s_in: []const u8): []const u8 {
         * = unsafe { JS_SetPropertyStr(ctx, owner, "_sheet", JS_DupValue(ctx, sh)) };
     }
     return sh;
+}
+
+// ============================================================================
+// StyleSheetList & adoptedStyleSheets Helpers
+// ============================================================================
+
+fn crHasDisabledAttr(ctx: *JSContext, el: JSValue): bool {
+    const ha = unsafe { JS_GetPropertyStr(ctx, el, "hasAttribute") };
+    defer JS_FreeValue(ctx, ha);
+    if (!JS_IsFunction(ctx, ha)) return false;
+    let args: [1]JSValue = [jsNewString(ctx, "disabled")];
+    const r = unsafe { JS_Call(ctx, ha, el, 1, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, args[0]);
+    if (jsIsException(r)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    const b = jsToBool(ctx, r);
+    JS_FreeValue(ctx, r);
+    return b;
+}
+
+fn crIsLinkStylesheet(ctx: *JSContext, el: JSValue): bool {
+    const ga = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
+    defer JS_FreeValue(ctx, ga);
+    if (!JS_IsFunction(ctx, ga)) return false;
+    let args: [1]JSValue = [jsNewString(ctx, "rel")];
+    const rv = unsafe { JS_Call(ctx, ga, el, 1, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, args[0]);
+    if (jsIsException(rv)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    defer JS_FreeValue(ctx, rv);
+    if (jsIsUndefined(rv) || jsIsNull(rv)) return false;
+    let l: usize = 0;
+    const p = JS_ToCStringLen2(ctx, &l, rv, 0);
+    if (p == null) return false;
+    defer JS_FreeCString(ctx, p);
+    let it = std.mem.tokenizeAny(u8, unsafe { p.?[0..l] }, " \t\r\n\x0c");
+    while (tok := it.next()) {
+        if (std.ascii.eqlIgnoreCase(tok, "stylesheet")) {
+            return !crHasDisabledAttr(ctx, el);
+        }
+    }
+    return false;
+}
+
+fn crWalkStyleAndLink(ctx: *JSContext, node: JSValue, list: JSValue, idx: *u32) {
+    if (node.tag != JS_TAG_OBJECT || jsIsNull(node)) return;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, node, "nodeType") };
+    let nt: i32 = 0;
+    * = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (nt == 1) {
+        let tag_v = unsafe { JS_GetPropertyStr(ctx, node, "localName") };
+        if (jsIsUndefined(tag_v) || jsIsNull(tag_v)) {
+            JS_FreeValue(ctx, tag_v);
+            tag_v = unsafe { JS_GetPropertyStr(ctx, node, "tagName") };
+        }
+        let l: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &l, tag_v, 0);
+        if (p != null) {
+            const ts = unsafe { p.?[0..l] };
+            if (std.ascii.eqlIgnoreCase(ts, "style") || std.ascii.eqlIgnoreCase(ts, "link")) {
+                * = unsafe { JS_SetPropertyUint32(ctx, list, idx.*, JS_DupValue(ctx, node)) };
+                idx.* += 1;
+            }
+            JS_FreeCString(ctx, p);
+        }
+        JS_FreeValue(ctx, tag_v);
+    }
+    let c = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
+    while (c.tag == JS_TAG_OBJECT && !jsIsNull(c)) {
+        crWalkStyleAndLink(ctx, c, list, idx);
+        const nxt = unsafe { JS_GetPropertyStr(ctx, c, "nextSibling") };
+        JS_FreeValue(ctx, c);
+        c = nxt;
+    }
+    JS_FreeValue(ctx, c);
+}
+
+@c fn qjs_cr_get_sheets_for_root(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const root = unsafe { func_data[0] };
+    const sheets = JS_NewArray(ctx);
+    if (root.tag != JS_TAG_OBJECT || jsIsNull(root)) return sheets;
+
+    let elements = jsUndefined();
+    const qsa = unsafe { JS_GetPropertyStr(ctx, root, "querySelectorAll") };
+    if (JS_IsFunction(ctx, qsa)) {
+        let qargs: [1]JSValue = [jsNewString(ctx, "style, link")];
+        elements = unsafe { JS_Call(ctx, qsa, root, 1, @ptrCast(&qargs[0])) };
+        JS_FreeValue(ctx, qargs[0]);
+        if (jsIsException(elements)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            elements = jsUndefined();
+        }
+    }
+    JS_FreeValue(ctx, qsa);
+
+    let el_len: i32 = 0;
+    if (elements.tag == JS_TAG_OBJECT && !jsIsNull(elements)) {
+        const lv = unsafe { JS_GetPropertyStr(ctx, elements, "length") };
+        * = JS_ToInt32(ctx, &el_len, lv);
+        JS_FreeValue(ctx, lv);
+    }
+    if (el_len <= 0) {
+        JS_FreeValue(ctx, elements);
+        elements = JS_NewArray(ctx);
+        let widx: u32 = 0;
+        crWalkStyleAndLink(ctx, root, elements, &widx);
+        el_len = @as(i32, @intCast(widx));
+    }
+    defer JS_FreeValue(ctx, elements);
+
+    let out_idx: u32 = 0;
+    let i: u32 = 0;
+    while (i < @as(u32, @intCast(if (el_len > 0) el_len else 0))) : (i += 1) {
+        const el = JS_GetPropertyUint32(ctx, elements, i);
+        if (el.tag != JS_TAG_OBJECT || jsIsNull(el)) {
+            JS_FreeValue(ctx, el);
+            continue;
+        }
+        const ic = unsafe { JS_GetPropertyStr(ctx, el, "isConnected") };
+        const disc = (ic.tag == 1 && !jsToBool(ctx, ic));
+        JS_FreeValue(ctx, ic);
+        if (disc) {
+            JS_FreeValue(ctx, el);
+            continue;
+        }
+        let tag_v = unsafe { JS_GetPropertyStr(ctx, el, "localName") };
+        if (jsIsUndefined(tag_v) || jsIsNull(tag_v)) {
+            JS_FreeValue(ctx, tag_v);
+            tag_v = unsafe { JS_GetPropertyStr(ctx, el, "tagName") };
+        }
+        let tl: usize = 0;
+        const tp = JS_ToCStringLen2(ctx, &tl, tag_v, 0);
+        let is_style = false;
+        let is_link = false;
+        if (tp != null) {
+            const ts = unsafe { tp.?[0..tl] };
+            is_style = std.ascii.eqlIgnoreCase(ts, "style");
+            is_link = std.ascii.eqlIgnoreCase(ts, "link");
+            JS_FreeCString(ctx, tp);
+        }
+        JS_FreeValue(ctx, tag_v);
+
+        if (is_style || (is_link && crIsLinkStylesheet(ctx, el))) {
+            const sh = unsafe { JS_GetPropertyStr(ctx, el, "sheet") };
+            if (!jsIsUndefined(sh) && !jsIsNull(sh) && jsToBool(ctx, sh)) {
+                * = unsafe { JS_SetPropertyUint32(ctx, sheets, out_idx, sh) };
+                out_idx += 1;
+            } else {
+                JS_FreeValue(ctx, sh);
+            }
+        }
+        JS_FreeValue(ctx, el);
+    }
+    return sheets;
+}
+
+fn crGetOrCreateWeakMap(ctx: *JSContext, g: JSValue, prop_name: [*:0]const u8): JSValue {
+    const cur = unsafe { JS_GetPropertyStr(ctx, g, prop_name) };
+    if (cur.tag == JS_TAG_OBJECT && !jsIsNull(cur)) return cur;
+    JS_FreeValue(ctx, cur);
+    const wm_ctor = unsafe { JS_GetPropertyStr(ctx, g, "WeakMap") };
+    defer JS_FreeValue(ctx, wm_ctor);
+    let dummy: [1]JSValue = [jsUndefined()];
+    const wm = unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, g, prop_name, JS_DupValue(ctx, wm), 0); }
+    return wm;
+}
+
+@c fn qjs_cr_get_or_create_stylesheet_list(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ssl_ctor = unsafe { JS_GetPropertyStr(ctx, g, "StyleSheetList") };
+    defer JS_FreeValue(ctx, ssl_ctor);
+    if (argc < 1 || unsafe { argv[0].tag != JS_TAG_OBJECT } || jsIsNull(unsafe { argv[0] })) {
+        let fdata: [1]JSValue = [jsNull()];
+        const gfn = unsafe { JS_NewCFunctionData2(ctx, qjs_cr_get_sheets_for_root, "getSheets", 0, 0, 1, @ptrCast(&fdata[0])) };
+        let cargs: [1]JSValue = [gfn];
+        const r = unsafe { JS_CallConstructor(ctx, ssl_ctor, 1, @ptrCast(&cargs[0])) };
+        JS_FreeValue(ctx, gfn);
+        return r;
+    }
+    const root = unsafe { argv[0] };
+    const cache = crGetOrCreateWeakMap(ctx, g, "__capsurf_styleSheetListCache");
+    defer JS_FreeValue(ctx, cache);
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, cache, "get") };
+    defer JS_FreeValue(ctx, get_fn);
+    let gargs: [1]JSValue = [root];
+    const cached = unsafe { JS_Call(ctx, get_fn, cache, 1, @ptrCast(&gargs[0])) };
+    if (!jsIsUndefined(cached) && !jsIsNull(cached)) return cached;
+    JS_FreeValue(ctx, cached);
+
+    let fdata: [1]JSValue = [root];
+    const gfn = unsafe { JS_NewCFunctionData2(ctx, qjs_cr_get_sheets_for_root, "getSheets", 0, 0, 1, @ptrCast(&fdata[0])) };
+    let cargs: [1]JSValue = [gfn];
+    const ssl = unsafe { JS_CallConstructor(ctx, ssl_ctor, 1, @ptrCast(&cargs[0])) };
+    JS_FreeValue(ctx, gfn);
+    if (!jsIsException(ssl)) {
+        const set_fn = unsafe { JS_GetPropertyStr(ctx, cache, "set") };
+        let sargs: [2]JSValue = [root, ssl];
+        const sr = unsafe { JS_Call(ctx, set_fn, cache, 2, @ptrCast(&sargs[0])) };
+        JS_FreeValue(ctx, sr);
+        JS_FreeValue(ctx, set_fn);
+    }
+    return ssl;
+}
+
+@c fn qjs_cr_stylesheets_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    let args: [1]JSValue = [this_val];
+    return qjs_cr_get_or_create_stylesheet_list(ctx, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
+}
+
+@c fn qjs_cr_adopted_mutator_wrap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const target = unsafe { func_data[0] };
+    const orig_fn = unsafe { func_data[1] };
+    const res = unsafe { JS_Call(ctx, orig_fn, this_val, argc, argv) };
+    if (jsIsException(res)) return res;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const sync_fn = unsafe { JS_GetPropertyStr(ctx, g, "syncAdoptedAndInvalidate") };
+    if (JS_IsFunction(ctx, sync_fn)) {
+        let sargs: [1]JSValue = [target];
+        const sr = unsafe { JS_Call(ctx, sync_fn, g, 1, @ptrCast(&sargs[0])) };
+        if (jsIsException(sr)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, sr);
+    }
+    JS_FreeValue(ctx, sync_fn);
+    return res;
+}
+
+fn crWrapAdoptedArray(ctx: *JSContext, g: JSValue, target: JSValue, arr: JSValue): JSValue {
+    const arr_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Array") };
+    defer JS_FreeValue(ctx, arr_ctor);
+    const arr_proto = unsafe { JS_GetPropertyStr(ctx, arr_ctor, "prototype") };
+    defer JS_FreeValue(ctx, arr_proto);
+    const muts: [5][*:0]const u8 = [
+        @as([*:0]const u8, "push"),
+        @as([*:0]const u8, "pop"),
+        @as([*:0]const u8, "splice"),
+        @as([*:0]const u8, "shift"),
+        @as([*:0]const u8, "unshift"),
+    ];
+    for (m of muts) {
+        const orig_fn = unsafe { JS_GetPropertyStr(ctx, arr_proto, m) };
+        if (JS_IsFunction(ctx, orig_fn)) {
+            let fd: [2]JSValue = [target, orig_fn];
+            const wfn = unsafe { JS_NewCFunctionData2(ctx, qjs_cr_adopted_mutator_wrap, m, 0, 0, 2, @ptrCast(&fd[0])) };
+            unsafe { * = JS_DefinePropertyValueStr(ctx, arr, m, wfn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
+        }
+        JS_FreeValue(ctx, orig_fn);
+    }
+    return arr;
+}
+
+@c fn qjs_cr_adopted_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const cache = crGetOrCreateWeakMap(ctx, g, "__capsurf_adoptedSheetsMap");
+    defer JS_FreeValue(ctx, cache);
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, cache, "get") };
+    defer JS_FreeValue(ctx, get_fn);
+    let gargs: [1]JSValue = [this_val];
+    let arr = unsafe { JS_Call(ctx, get_fn, cache, 1, @ptrCast(&gargs[0])) };
+    if (jsIsUndefined(arr) || jsIsNull(arr)) {
+        JS_FreeValue(ctx, arr);
+        arr = crWrapAdoptedArray(ctx, g, this_val, JS_NewArray(ctx));
+        const set_fn = unsafe { JS_GetPropertyStr(ctx, cache, "set") };
+        let sargs: [2]JSValue = [this_val, arr];
+        const sr = unsafe { JS_Call(ctx, set_fn, cache, 2, @ptrCast(&sargs[0])) };
+        JS_FreeValue(ctx, sr);
+        JS_FreeValue(ctx, set_fn);
+    }
+    return arr;
+}
+
+@c fn qjs_cr_adopted_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const sym_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Symbol") };
+    const iter_sym = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") };
+    JS_FreeValue(ctx, sym_ctor);
+    let has_iter = false;
+    if (val.tag == JS_TAG_OBJECT && !jsIsNull(val)) {
+        const atom = JS_ValueToAtom(ctx, iter_sym);
+        const it_fn = JS_GetProperty(ctx, val, atom);
+        has_iter = JS_IsFunction(ctx, it_fn);
+        JS_FreeValue(ctx, it_fn);
+        JS_FreeAtom(ctx, atom);
+    }
+    JS_FreeValue(ctx, iter_sym);
+    if (!has_iter) {
+        return webidlThrowTypeError(ctx, "Failed to set 'adoptedStyleSheets': Value cannot be converted to sequence.");
+    }
+    const arr_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Array") };
+    const from_fn = unsafe { JS_GetPropertyStr(ctx, arr_ctor, "from") };
+    let fargs: [1]JSValue = [val];
+    const next = unsafe { JS_Call(ctx, from_fn, arr_ctor, 1, @ptrCast(&fargs[0])) };
+    JS_FreeValue(ctx, from_fn);
+    JS_FreeValue(ctx, arr_ctor);
+    if (jsIsException(next)) return next;
+
+    const nlen_v = unsafe { JS_GetPropertyStr(ctx, next, "length") };
+    let nlen: i32 = 0;
+    * = JS_ToInt32(ctx, &nlen, nlen_v);
+    JS_FreeValue(ctx, nlen_v);
+    let i: u32 = 0;
+    while (i < @as(u32, @intCast(if (nlen > 0) nlen else 0))) : (i += 1) {
+        const item = JS_GetPropertyUint32(ctx, next, i);
+        const is_inst = JS_GetOpaque(item, g_css_style_sheet_class_id) != null;
+        JS_FreeValue(ctx, item);
+        if (!is_inst) {
+            JS_FreeValue(ctx, next);
+            return webidlThrowTypeError(ctx, "Failed to set 'adoptedStyleSheets': Failed to convert value to 'CSSStyleSheet'.");
+        }
+    }
+
+    const wrapped = crWrapAdoptedArray(ctx, g, this_val, next);
+    const cache = crGetOrCreateWeakMap(ctx, g, "__capsurf_adoptedSheetsMap");
+    const set_fn = unsafe { JS_GetPropertyStr(ctx, cache, "set") };
+    let sargs: [2]JSValue = [this_val, wrapped];
+    const sr = unsafe { JS_Call(ctx, set_fn, cache, 2, @ptrCast(&sargs[0])) };
+    JS_FreeValue(ctx, sr);
+    JS_FreeValue(ctx, set_fn);
+    JS_FreeValue(ctx, cache);
+    JS_FreeValue(ctx, wrapped);
+
+    const sync_fn = unsafe { JS_GetPropertyStr(ctx, g, "syncAdoptedAndInvalidate") };
+    if (JS_IsFunction(ctx, sync_fn)) {
+        let aargs: [1]JSValue = [this_val];
+        const ar = unsafe { JS_Call(ctx, sync_fn, g, 1, @ptrCast(&aargs[0])) };
+        if (jsIsException(ar)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, ar);
+    }
+    JS_FreeValue(ctx, sync_fn);
+    return jsUndefined();
+}
+
+fn crHasOwnPropStr(ctx: *JSContext, g: JSValue, obj: JSValue, prop: [*:0]const u8): bool {
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    const gopd = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyDescriptor") };
+    defer JS_FreeValue(ctx, gopd);
+    let args: [2]JSValue = [obj, jsNewString(ctx, std.mem.span(prop))];
+    const d = unsafe { JS_Call(ctx, gopd, obj_ctor, 2, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, args[1]);
+    if (jsIsException(d)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    const ok = !jsIsUndefined(d) && !jsIsNull(d);
+    JS_FreeValue(ctx, d);
+    return ok;
+}
+
+fn crInstallAdoptedOnTarget(ctx: *JSContext, g: JSValue, target: JSValue) {
+    if (target.tag != JS_TAG_OBJECT || jsIsNull(target)) return;
+    if (!crHasOwnPropStr(ctx, g, target, "adoptedStyleSheets")) {
+        webidlDefineGetterSetter(ctx, target, "adoptedStyleSheets", qjs_cr_adopted_get, qjs_cr_adopted_set);
+    }
+}
+
+@c fn qjs_cr_define_adopted_stylesheets(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    crInstallAdoptedOnTarget(ctx, g, unsafe { argv[0] });
+    return jsUndefined();
+}
+
+@c fn qjs_cr_install_stylesheet_lists(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+
+    const doc_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Document") };
+    const doc_proto = unsafe { JS_GetPropertyStr(ctx, doc_ctor, "prototype") };
+    JS_FreeValue(ctx, doc_ctor);
+    if (doc_proto.tag == JS_TAG_OBJECT && !jsIsNull(doc_proto)) {
+        if (!crHasOwnPropStr(ctx, g, doc_proto, "styleSheets")) {
+            webidlDefineGetterSetter(ctx, doc_proto, "styleSheets", qjs_cr_stylesheets_get, null);
+        }
+        crInstallAdoptedOnTarget(ctx, g, doc_proto);
+    }
+    JS_FreeValue(ctx, doc_proto);
+
+    const doc_inst = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    if (doc_inst.tag == JS_TAG_OBJECT && !jsIsNull(doc_inst)) {
+        if (!crHasOwnPropStr(ctx, g, doc_inst, "styleSheets")) {
+            webidlDefineGetterSetter(ctx, doc_inst, "styleSheets", qjs_cr_stylesheets_get, null);
+        }
+        crInstallAdoptedOnTarget(ctx, g, doc_inst);
+    }
+    JS_FreeValue(ctx, doc_inst);
+
+    const sr_ctor = unsafe { JS_GetPropertyStr(ctx, g, "ShadowRoot") };
+    const sr_proto = unsafe { JS_GetPropertyStr(ctx, sr_ctor, "prototype") };
+    JS_FreeValue(ctx, sr_ctor);
+    crInstallAdoptedOnTarget(ctx, g, sr_proto);
+    JS_FreeValue(ctx, sr_proto);
+
+    const pd_ctor = unsafe { JS_GetPropertyStr(ctx, g, "ParsedDocument") };
+    const pd_proto = unsafe { JS_GetPropertyStr(ctx, pd_ctor, "prototype") };
+    JS_FreeValue(ctx, pd_ctor);
+    crInstallAdoptedOnTarget(ctx, g, pd_proto);
+    JS_FreeValue(ctx, pd_proto);
+
+    return jsUndefined();
 }
