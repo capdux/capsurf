@@ -4241,3 +4241,5 @@
   - `html_classes_batch1_impl.cp` 与 `html_classes_batch2_impl.cp` 上线，`html-classes.js` 删减 1,451 行，`runtime.js` 降至 `2,320,570` B（累计瘦身 1,963,446 B）。
 - **Phase 1341B — `node-base.js` 冗余 JS 清理（累计瘦身破 2.01 MB）**:
   - 清除 `node-base.js` 中已被 `node_core_impl.cp` 原生接管的 1,141 行 `Node.prototype` 树操作与属性实现，`runtime.js` 降至 `2,270,274` B（累计瘦身 2,013,742 B）。
+- **Phase 1342A — `parser.js` 轻量 HTML/XML 解析器全量下沉 CP 底座**:
+  - `html_shim_parser_impl.cp` 上线并彻底清空 `parser.js`，`runtime.js` 降至 `2,190,812` B（累计瘦身 2,093,204 B）。

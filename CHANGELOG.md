@@ -6498,3 +6498,6 @@
   - `src/js/dom_binding.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `html-classes.js` 1,451 行；`runtime.js` 降至 `2,320,570` B（-61,088 B）。
 - **Phase 1341B (`node-base.js` Redundant JS Pruning)**:
   - `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 1,141 行已由 `node_core_impl.cp` 接管的 `Node.prototype` 重复实现；`runtime.js` 降至 `2,270,274` B（-50,296 B）。
+- **Phase 1342A (`parser.js` Complete Native CP Sink)**:
+  - `src/js/impl/html_shim_parser_impl.cp` (新增/接入): 原生实现 `ParsedDocument`、`ParsedElement`、`ParsedText`、`ParsedComment`、`ParsedDocumentType`、`ParsedFragment` 及 `parseHTML`/`parseHTMLFragment`。
+  - `src/js/dom_binding.cp`, `src/js/shim/parser.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并彻底清空 `parser.js`；`runtime.js` 降至 `2,190,812` B（-79,462 B）。

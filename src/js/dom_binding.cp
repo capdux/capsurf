@@ -53,6 +53,7 @@ import { registerNodeCoreClasses } from "./impl/node_core_impl.cp";
 import { registerCssomRuleClasses } from "./impl/cssom_rules_impl.cp";
 import { registerHtmlClassesBatch1 } from "./impl/html_classes_batch1_impl.cp";
 import { registerHtmlClassesBatch2 } from "./impl/html_classes_batch2_impl.cp";
+import { registerHtmlShimParser } from "./impl/html_shim_parser_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5662,6 +5663,7 @@ pub fn mountDom(
     registerCssStyleDeclClass(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerCssomRuleClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerDomParserAndSerializer(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerHtmlShimParser(raw_ctx, global_obj);
     registerElementCoreHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerNodeCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerAnimationsClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
