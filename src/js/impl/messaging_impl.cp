@@ -1,0 +1,1898 @@
+// src/js/impl/messaging_impl.cp
+// Native CP implementation for structuredClone, MessagePort, MessageChannel, and BroadcastChannel.
+
+import {
+    JSRuntime,
+    JSContext,
+    JSClassDef,
+    JSGCObjectHeader,
+    JSPropertyEnum,
+    JSValue,
+    JSValueUnion,
+    JS_TAG_OBJECT,
+    JS_TAG_STRING,
+    JS_TAG_INT,
+    JS_TAG_BOOL,
+    JS_TAG_NULL,
+    JS_TAG_UNDEFINED,
+    JS_TAG_EXCEPTION,
+    JS_TAG_FLOAT64,
+    JS_NewClassID,
+    JS_NewClass,
+    JS_NewObject,
+    JS_NewObjectClass,
+    JS_NewArray,
+    JS_SetClassProto,
+    JS_SetPrototype,
+    JS_SetConstructor,
+    JS_GetGlobalObject,
+    JS_GetPropertyStr,
+    JS_GetProperty,
+    JS_GetPropertyUint32,
+    JS_SetPropertyStr,
+    JS_SetPropertyUint32,
+    JS_DefinePropertyValue,
+    JS_DefinePropertyValueStr,
+    JS_NewCFunction2,
+    JS_NewCFunctionData2,
+    JS_CFUNC_constructor,
+    JS_CFUNC_generic,
+    JS_Call,
+    JS_CallConstructor,
+    JS_NewStringLen,
+    JS_ToCStringLen2,
+    JS_ToFloat64,
+    JS_ToInt32,
+    JS_FreeCString,
+    JS_FreeValue,
+    JS_FreeValueRT,
+    JS_FreeAtom,
+    JS_ValueToAtom,
+    JS_MarkValue,
+    JS_DupValue,
+    JS_GetOpaque,
+    JS_SetOpaque,
+    JS_IsArray,
+    JS_IsFunction,
+    JS_GetArrayBuffer,
+    JS_NewArrayBufferCopy,
+    JS_GetTypedArrayBuffer,
+    JS_GetTypedArrayType,
+    JS_JSONStringify,
+    JS_ParseJSON,
+    JS_GetException,
+    JS_Throw,
+    JS_PROP_C_W_E,
+    jsInt,
+    jsFloat,
+    jsBool,
+    jsToBool,
+    jsNewString,
+    jsUndefined,
+    jsNull,
+    jsException,
+    jsIsUndefined,
+    jsIsNull,
+    jsIsException,
+} from "../qjs_engine.cp";
+import {
+    webidlRegisterDescriptor,
+    webidlCheckBrand,
+    webidlThrowTypeError,
+    webidlThrowDOMException,
+    webidlDefineMethod,
+    webidlDefineGetterSetter,
+    webidlDefineToStringTag,
+} from "../webidl_runtime.cp";
+
+@c {
+    fn JS_GetOwnPropertyNames(ctx: *JSContext, ptab: *([*]JSPropertyEnum!?), plen: *u32, obj: JSValue, flags: i32): i32;
+    fn JS_FreePropertyEnum(ctx: *JSContext, tab: [*]JSPropertyEnum!?, len: u32);
+    fn JS_DetachArrayBuffer(ctx: *JSContext, obj: JSValue);
+    fn JS_IsArrayBuffer(obj: JSValue): bool;
+    fn JS_IsDate(v: JSValue): bool;
+    fn JS_NewDate(ctx: *JSContext, epoch_ms: f64): JSValue;
+    fn JS_IsRegExp(val: JSValue): bool;
+    fn JS_IsMap(val: JSValue): bool;
+    fn JS_IsSet(val: JSValue): bool;
+    fn JS_IsError(val: JSValue): bool;
+}
+
+const JS_TAG_BIG_INT_VAL: i64 = -9;
+const JS_TAG_SYMBOL_VAL: i64 = -8;
+const JS_TAG_SHORT_BIG_INT_VAL: i64 = 7;
+const JS_GPN_STRING_MASK: i32 = 1;
+const JS_GPN_ENUM_ONLY: i32 = 16;
+
+pub let g_messageport_class_id: u32 = 0;
+pub let g_messagechannel_class_id: u32 = 0;
+pub let g_broadcastchannel_class_id: u32 = 0;
+
+// ---------------------------------------------------------------------------
+// Shared Helpers
+// ---------------------------------------------------------------------------
+
+fn newJsStr(ctx: *JSContext, s: []const u8): JSValue {
+    if (s.len == 0) return unsafe { JS_NewStringLen(ctx, "", 0) };
+    return unsafe { JS_NewStringLen(ctx, @ptrCast(s.ptr), s.len) };
+}
+
+fn freeOptSlice(alloc: std.mem.Allocator, s: []u8) {
+    if (s.len > 0) alloc.free(s);
+}
+
+fn dupeSlice(alloc: std.mem.Allocator, s: []const u8): []u8 {
+    if (s.len == 0) {
+        let empty: [0]u8 = [];
+        return empty[0..0];
+    }
+    const out = alloc.alloc(u8, s.len) catch {
+        let empty: [0]u8 = [];
+        return empty[0..0];
+    };
+    @memcpy(out, s);
+    return out;
+}
+
+fn clearPendingException(ctx: *JSContext) {
+    const exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+}
+
+fn isInstanceOfGlobal(ctx: *JSContext, val: JSValue, ctor_name: [*c]const u8): bool {
+    if (val.tag != JS_TAG_OBJECT) return false;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, global, ctor_name) };
+    defer JS_FreeValue(ctx, ctor);
+    if (jsIsUndefined(ctor) || jsIsNull(ctor) || jsIsException(ctor)) return false;
+    // Check via prototype chain walk: Object.getPrototypeOf vs ctor.prototype
+    const ctor_proto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
+    defer JS_FreeValue(ctx, ctor_proto);
+    if (ctor_proto.tag != JS_TAG_OBJECT) return false;
+
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    const get_proto = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "getPrototypeOf") };
+    defer JS_FreeValue(ctx, get_proto);
+    if (!JS_IsFunction(ctx, get_proto)) return false;
+
+    let cur = JS_DupValue(ctx, val);
+    let guard: usize = 0;
+    while (cur.tag == JS_TAG_OBJECT && guard < 32) : (guard += 1) {
+        let args: [1]JSValue = [cur];
+        const next_proto = unsafe { JS_Call(ctx, get_proto, obj_ctor, 1, @ptrCast(&args)) };
+        JS_FreeValue(ctx, cur);
+        if (jsIsException(next_proto)) {
+            clearPendingException(ctx);
+            return false;
+        }
+        if (next_proto.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, next_proto);
+            return false;
+        }
+        if (next_proto.u.uint64 == ctor_proto.u.uint64) {
+            JS_FreeValue(ctx, next_proto);
+            return true;
+        }
+        cur = next_proto;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn enqueueMessageTask(ctx: *JSContext, task_fn: JSValue) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const enq = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_enqueue_message_task") };
+    defer JS_FreeValue(ctx, enq);
+    if (JS_IsFunction(ctx, enq)) {
+        let args: [1]JSValue = [task_fn];
+        const res = unsafe { JS_Call(ctx, enq, global, 1, @ptrCast(&args)) };
+        if (jsIsException(res)) clearPendingException(ctx) else JS_FreeValue(ctx, res);
+        return;
+    }
+    // Fallback: Promise.resolve().then(task_fn)
+    const prom_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Promise") };
+    defer JS_FreeValue(ctx, prom_ctor);
+    const res_fn = unsafe { JS_GetPropertyStr(ctx, prom_ctor, "resolve") };
+    defer JS_FreeValue(ctx, res_fn);
+    if (JS_IsFunction(ctx, res_fn)) {
+        let empty_args: [0]JSValue = [];
+        const p = unsafe { JS_Call(ctx, res_fn, prom_ctor, 0, @ptrCast(&empty_args)) };
+        defer JS_FreeValue(ctx, p);
+        if (!jsIsException(p)) {
+            const then_fn = unsafe { JS_GetPropertyStr(ctx, p, "then") };
+            defer JS_FreeValue(ctx, then_fn);
+            if (JS_IsFunction(ctx, then_fn)) {
+                let args: [1]JSValue = [task_fn];
+                const r = unsafe { JS_Call(ctx, then_fn, p, 1, @ptrCast(&args)) };
+                if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+            }
+        } else {
+            clearPendingException(ctx);
+        }
+    }
+}
+
+fn dispatchEventOnTarget(ctx: *JSContext, target: JSValue, evt: JSValue) {
+    * = unsafe { JS_SetPropertyStr(ctx, evt, "target", JS_DupValue(ctx, target)) };
+    * = unsafe { JS_SetPropertyStr(ctx, evt, "currentTarget", JS_DupValue(ctx, target)) };
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const dte = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_dispatchTrustedEvent") };
+    defer JS_FreeValue(ctx, dte);
+    if (JS_IsFunction(ctx, dte)) {
+        let args: [2]JSValue = [target, evt];
+        const res = unsafe { JS_Call(ctx, dte, global, 2, @ptrCast(&args)) };
+        if (jsIsException(res)) clearPendingException(ctx) else JS_FreeValue(ctx, res);
+        return;
+    }
+    const disp = unsafe { JS_GetPropertyStr(ctx, target, "dispatchEvent") };
+    defer JS_FreeValue(ctx, disp);
+    if (JS_IsFunction(ctx, disp)) {
+        let args: [1]JSValue = [evt];
+        const res = unsafe { JS_Call(ctx, disp, target, 1, @ptrCast(&args)) };
+        if (jsIsException(res)) clearPendingException(ctx) else JS_FreeValue(ctx, res);
+    }
+}
+
+fn createMessageEventObj(ctx: *JSContext, evt_type: []const u8, data: JSValue, ports: JSValue, origin: []const u8, include_ua: bool): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const me_ctor = unsafe { JS_GetPropertyStr(ctx, global, "MessageEvent") };
+    defer JS_FreeValue(ctx, me_ctor);
+
+    const type_val = newJsStr(ctx, evt_type);
+    if (JS_IsFunction(ctx, me_ctor)) {
+        const init_obj = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "data", JS_DupValue(ctx, data)) };
+        if (!jsIsUndefined(ports)) {
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "ports", JS_DupValue(ctx, ports)) };
+        }
+        if (origin.len > 0) {
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "origin", newJsStr(ctx, origin)) };
+        }
+        * = unsafe { JS_SetPropertyStr(ctx, init_obj, "_preserveUndefinedData", jsBool(true)) };
+        if (include_ua) {
+            const ua = JS_NewObject(ctx);
+            * = unsafe { JS_SetPropertyStr(ctx, ua, "isActive", jsBool(false)) };
+            * = unsafe { JS_SetPropertyStr(ctx, ua, "hasBeenActive", jsBool(false)) };
+            * = unsafe { JS_SetPropertyStr(ctx, init_obj, "userActivation", ua) };
+        }
+        let args: [2]JSValue = [type_val, init_obj];
+        const evt = unsafe { JS_CallConstructor(ctx, me_ctor, 2, @ptrCast(&args)) };
+        JS_FreeValue(ctx, type_val);
+        JS_FreeValue(ctx, init_obj);
+        if (!jsIsException(evt)) return evt;
+        clearPendingException(ctx);
+    } else {
+        JS_FreeValue(ctx, type_val);
+    }
+
+    const ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Event") };
+    defer JS_FreeValue(ctx, ev_ctor);
+    const t2 = newJsStr(ctx, evt_type);
+    let args2: [1]JSValue = [t2];
+    const evt2 = unsafe { JS_CallConstructor(ctx, ev_ctor, 1, @ptrCast(&args2)) };
+    JS_FreeValue(ctx, t2);
+    if (jsIsException(evt2)) {
+        clearPendingException(ctx);
+        return JS_NewObject(ctx);
+    }
+    * = unsafe { JS_SetPropertyStr(ctx, evt2, "data", JS_DupValue(ctx, data)) };
+    if (!jsIsUndefined(ports)) {
+        * = unsafe { JS_SetPropertyStr(ctx, evt2, "ports", JS_DupValue(ctx, ports)) };
+    }
+    if (origin.len > 0) {
+        * = unsafe { JS_SetPropertyStr(ctx, evt2, "origin", newJsStr(ctx, origin)) };
+    }
+    return evt2;
+}
+
+fn createSimpleEventObj(ctx: *JSContext, evt_type: []const u8): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Event") };
+    defer JS_FreeValue(ctx, ev_ctor);
+    const t = newJsStr(ctx, evt_type);
+    let args: [1]JSValue = [t];
+    const evt = unsafe { JS_CallConstructor(ctx, ev_ctor, 1, @ptrCast(&args)) };
+    JS_FreeValue(ctx, t);
+    if (jsIsException(evt)) {
+        clearPendingException(ctx);
+        const obj = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, obj, "type", newJsStr(ctx, evt_type)) };
+        return obj;
+    }
+    return evt;
+}
+
+// ---------------------------------------------------------------------------
+// MessagePort Slot Table & Data
+// ---------------------------------------------------------------------------
+
+struct QueuedPortMessage {
+    data: JSValue,
+    ports: JSValue,
+    include_ua: bool,
+}
+
+struct MessagePortData {
+    slot_id: u32,
+    entangled_slot: u32,
+    started: bool,
+    closed: bool,
+    flush_scheduled: bool,
+    pending_close: bool,
+    onmessage: JSValue,
+    onclose: JSValue,
+    queue: std.ArrayListUnmanaged(QueuedPortMessage),
+}
+
+struct PortSlot {
+    active: bool,
+    ctx: (*JSContext)?,
+    port_obj: JSValue,
+    data_ptr: (*MessagePortData)?,
+}
+
+let g_port_slots: std.ArrayListUnmanaged(PortSlot) = std.ArrayListUnmanaged(PortSlot).empty;
+
+fn allocPortSlot(ctx: *JSContext, port_obj: JSValue, data: *MessagePortData): u32 {
+    const alloc = std.heap.c_allocator;
+    if (g_port_slots.items.len == 0) {
+        // Slot 0 is reserved sentinel
+        g_port_slots.append(alloc, PortSlot{
+            active: false,
+            ctx: null,
+            port_obj: jsUndefined(),
+            data_ptr: null,
+        }) catch return 0;
+    }
+    let i: usize = 1;
+    while (i < g_port_slots.items.len) : (i += 1) {
+        if (!g_port_slots.items[i].active) {
+            g_port_slots.items[i] = PortSlot{
+                active: true,
+                ctx: ctx,
+                port_obj: port_obj,
+                data_ptr: data,
+            };
+            return @intCast(i);
+        }
+    }
+    const id: u32 = @intCast(g_port_slots.items.len);
+    g_port_slots.append(alloc, PortSlot{
+        active: true,
+        ctx: ctx,
+        port_obj: port_obj,
+        data_ptr: data,
+    }) catch return 0;
+    return id;
+}
+
+fn freePortSlot(slot_id: u32) {
+    if (slot_id == 0 || slot_id >= g_port_slots.items.len) return;
+    g_port_slots.items[slot_id].active = false;
+    g_port_slots.items[slot_id].ctx = null;
+    g_port_slots.items[slot_id].port_obj = jsUndefined();
+    g_port_slots.items[slot_id].data_ptr = null;
+}
+
+fn getPortSlot(slot_id: u32): (*PortSlot)? {
+    if (slot_id == 0 || slot_id >= g_port_slots.items.len) return null;
+    if (!g_port_slots.items[slot_id].active) return null;
+    return &g_port_slots.items[slot_id];
+}
+
+fn createInternalMessagePort(ctx: *JSContext): JSValue {
+    const alloc = std.heap.c_allocator;
+    const obj = JS_NewObjectClass(ctx, g_messageport_class_id);
+    if (jsIsException(obj)) return obj;
+
+    let data = alloc.create(MessagePortData) catch {
+        JS_FreeValue(ctx, obj);
+        return webidlThrowTypeError(ctx, "Out of memory");
+    };
+    data.* = MessagePortData{
+        slot_id: 0,
+        entangled_slot: 0,
+        started: false,
+        closed: false,
+        flush_scheduled: false,
+        pending_close: false,
+        onmessage: jsNull(),
+        onclose: jsNull(),
+        queue: std.ArrayListUnmanaged(QueuedPortMessage).empty,
+    };
+    data.slot_id = allocPortSlot(ctx, obj, data);
+    * = JS_SetOpaque(obj, unsafe { @ptrCast(data) });
+    return obj;
+}
+
+// ---------------------------------------------------------------------------
+// MessagePort Finalizer, GC Mark, Flush, Methods & Accessors
+// ---------------------------------------------------------------------------
+
+@c fn qjs_messageport_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_messageport_class_id)) {
+        const data = unsafe { @as(*MessagePortData, @ptrCast(ptr)) };
+        freePortSlot(data.slot_id);
+        JS_FreeValueRT(rt, data.onmessage);
+        JS_FreeValueRT(rt, data.onclose);
+        for (item of data.queue.items) {
+            JS_FreeValueRT(rt, item.data);
+            JS_FreeValueRT(rt, item.ports);
+        }
+        data.queue.deinit(std.heap.c_allocator);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_messageport_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_messageport_class_id)) {
+        const data = unsafe { @as(*MessagePortData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.onmessage, mark_func);
+        JS_MarkValue(rt, data.onclose, mark_func);
+        for (item of data.queue.items) {
+            JS_MarkValue(rt, item.data, mark_func);
+            JS_MarkValue(rt, item.ports, mark_func);
+        }
+    }
+}
+
+@c fn qjs_messageport_flush_task(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const port_obj = unsafe { func_data[0] };
+    const ptr = JS_GetOpaque(port_obj, g_messageport_class_id);
+    if (ptr == null) return jsUndefined();
+    const data = unsafe { @as(*MessagePortData, @ptrCast(ptr.?)) };
+    data.flush_scheduled = false;
+
+    if (data.started && !data.closed && data.queue.items.len > 0) {
+        const item = data.queue.orderedRemove(0);
+        const evt = createMessageEventObj(ctx, "message", item.data, item.ports, "", item.include_ua);
+        JS_FreeValue(ctx, item.data);
+        JS_FreeValue(ctx, item.ports);
+        dispatchEventOnTarget(ctx, port_obj, evt);
+        JS_FreeValue(ctx, evt);
+    }
+    if (data.started && !data.closed && data.queue.items.len == 0 && data.pending_close) {
+        data.pending_close = false;
+        const close_evt = createSimpleEventObj(ctx, "close");
+        dispatchEventOnTarget(ctx, port_obj, close_evt);
+        JS_FreeValue(ctx, close_evt);
+    }
+    if (data.started && !data.closed && (data.queue.items.len > 0 || data.pending_close)) {
+        schedulePortFlush(ctx, port_obj, data);
+    }
+    return jsUndefined();
+}
+
+fn schedulePortFlush(ctx: *JSContext, port_obj: JSValue, data: *MessagePortData) {
+    if (data.flush_scheduled || !data.started || data.closed) return;
+    if (data.queue.items.len == 0 && !data.pending_close) return;
+    data.flush_scheduled = true;
+    let fdata: [1]JSValue = [port_obj];
+    const task_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_messageport_flush_task, "portFlush", 0, 0, 1, @ptrCast(&fdata)) };
+    enqueueMessageTask(ctx, task_fn);
+    JS_FreeValue(ctx, task_fn);
+}
+
+@c fn qjs_messageport_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_messageport_get_onmessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_messageport_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*MessagePortData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.onmessage);
+}
+
+@c fn qjs_messageport_set_onmessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_messageport_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*MessagePortData, @ptrCast(ptr.?)) };
+    JS_FreeValue(ctx, data.onmessage);
+    if (argc >= 1 && JS_IsFunction(ctx, unsafe { argv[0] })) {
+        data.onmessage = JS_DupValue(ctx, unsafe { argv[0] });
+    } else {
+        data.onmessage = jsNull();
+    }
+    if (!data.started) {
+        data.started = true;
+        schedulePortFlush(ctx, this_val, data);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_messageport_get_onclose(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_messageport_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*MessagePortData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.onclose);
+}
+
+@c fn qjs_messageport_set_onclose(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_messageport_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*MessagePortData, @ptrCast(ptr.?)) };
+    JS_FreeValue(ctx, data.onclose);
+    if (argc >= 1 && JS_IsFunction(ctx, unsafe { argv[0] })) {
+        data.onclose = JS_DupValue(ctx, unsafe { argv[0] });
+    } else {
+        data.onclose = jsNull();
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_messageport_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_messageport_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*MessagePortData, @ptrCast(ptr.?)) };
+    if (data.started) return jsUndefined();
+    data.started = true;
+    schedulePortFlush(ctx, this_val, data);
+    return jsUndefined();
+}
+
+@c fn qjs_messageport_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_messageport_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*MessagePortData, @ptrCast(ptr.?)) };
+    if (data.closed) return jsUndefined();
+    data.closed = true;
+    for (item of data.queue.items) {
+        JS_FreeValue(ctx, item.data);
+        JS_FreeValue(ctx, item.ports);
+    }
+    data.queue.clearRetainingCapacity();
+
+    const peer_slot_id = data.entangled_slot;
+    data.entangled_slot = 0;
+    if (slot := getPortSlot(peer_slot_id)) {
+        if (peer_data := slot.data_ptr) {
+            if (!peer_data.closed) {
+                peer_data.entangled_slot = 0;
+                peer_data.pending_close = true;
+                if (peer_data.started) {
+                    schedulePortFlush(ctx, slot.port_obj, peer_data);
+                }
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_messageport_postmessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_messageport_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*MessagePortData, @ptrCast(ptr.?)) };
+
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'postMessage' on 'MessagePort': 1 argument required, but only 0 present.");
+    }
+
+    let transfer_list = jsUndefined();
+    let include_ua = false;
+    if (argc >= 2) {
+        const opt = unsafe { argv[1] };
+        if (!jsIsUndefined(opt)) {
+            if (JS_IsArray(opt)) {
+                transfer_list = JS_DupValue(ctx, opt);
+            } else if (opt.tag == JS_TAG_OBJECT && !jsIsNull(opt)) {
+                // Check Symbol.iterator first
+                let is_iterable = false;
+                const global = JS_GetGlobalObject(ctx);
+                const sym_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Symbol") };
+                const iter_sym = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") };
+                if (!jsIsUndefined(iter_sym) && !jsIsException(iter_sym)) {
+                    const iter_atom = JS_ValueToAtom(ctx, iter_sym);
+                    const iter_fn = JS_GetProperty(ctx, opt, iter_atom);
+                    is_iterable = JS_IsFunction(ctx, iter_fn);
+                    JS_FreeValue(ctx, iter_fn);
+                    JS_FreeAtom(ctx, iter_atom);
+                }
+                JS_FreeValue(ctx, iter_sym);
+                JS_FreeValue(ctx, sym_ctor);
+                JS_FreeValue(ctx, global);
+
+                if (is_iterable) {
+                    transfer_list = JS_DupValue(ctx, opt);
+                } else {
+                    const t_prop = unsafe { JS_GetPropertyStr(ctx, opt, "transfer") };
+                    if (jsIsException(t_prop)) return jsException();
+                    transfer_list = t_prop;
+                    const ua_prop = unsafe { JS_GetPropertyStr(ctx, opt, "includeUserActivation") };
+                    if (jsIsException(ua_prop)) {
+                        JS_FreeValue(ctx, transfer_list);
+                        return jsException();
+                    }
+                    include_ua = jsToBool(ctx, ua_prop);
+                    JS_FreeValue(ctx, ua_prop);
+                }
+            } else {
+                transfer_list = JS_DupValue(ctx, opt);
+            }
+        }
+    }
+    defer JS_FreeValue(ctx, transfer_list);
+
+    const clone_res = structuredCloneInternal(ctx, unsafe { argv[0] }, transfer_list, this_val);
+    if (!clone_res.ok) return jsException();
+
+    if (data.closed) {
+        JS_FreeValue(ctx, clone_res.data);
+        JS_FreeValue(ctx, clone_res.ports);
+        return jsUndefined();
+    }
+
+    if (slot := getPortSlot(data.entangled_slot)) {
+        if (peer_data := slot.data_ptr) {
+            if (!peer_data.closed) {
+                peer_data.queue.append(std.heap.c_allocator, QueuedPortMessage{
+                    data: clone_res.data,
+                    ports: clone_res.ports,
+                    include_ua: include_ua,
+                }) catch {
+                    JS_FreeValue(ctx, clone_res.data);
+                    JS_FreeValue(ctx, clone_res.ports);
+                    return webidlThrowTypeError(ctx, "Out of memory");
+                };
+                if (peer_data.started) {
+                    schedulePortFlush(ctx, slot.port_obj, peer_data);
+                }
+                return jsUndefined();
+            }
+        }
+    }
+
+    JS_FreeValue(ctx, clone_res.data);
+    JS_FreeValue(ctx, clone_res.ports);
+    return jsUndefined();
+}
+
+// ---------------------------------------------------------------------------
+// MessageChannel Constructor
+// ---------------------------------------------------------------------------
+
+@c fn qjs_messagechannel_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'MessageChannel': Please use the 'new' operator.");
+    }
+    const obj = JS_NewObjectClass(ctx, g_messagechannel_class_id);
+    if (jsIsException(obj)) return obj;
+
+    const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (!jsIsUndefined(nt_proto) && !jsIsException(nt_proto) && nt_proto.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, obj, nt_proto);
+    }
+    JS_FreeValue(ctx, nt_proto);
+
+    const p1 = createInternalMessagePort(ctx);
+    if (jsIsException(p1)) {
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    }
+    const p2 = createInternalMessagePort(ctx);
+    if (jsIsException(p2)) {
+        JS_FreeValue(ctx, p1);
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    }
+
+    const ptr1 = JS_GetOpaque(p1, g_messageport_class_id);
+    const ptr2 = JS_GetOpaque(p2, g_messageport_class_id);
+    if (ptr1 != null && ptr2 != null) {
+        const d1 = unsafe { @as(*MessagePortData, @ptrCast(ptr1.?)) };
+        const d2 = unsafe { @as(*MessagePortData, @ptrCast(ptr2.?)) };
+        d1.entangled_slot = d2.slot_id;
+        d2.entangled_slot = d1.slot_id;
+    }
+
+    * = unsafe { JS_DefinePropertyValueStr(ctx, obj, "port1", p1, JS_PROP_C_W_E) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, obj, "port2", p2, JS_PROP_C_W_E) };
+    return obj;
+}
+
+// ---------------------------------------------------------------------------
+// Structured Clone Engine (with memo, transferList, ArrayBuffer & MessagePort)
+// ---------------------------------------------------------------------------
+
+struct ClonePair {
+    key_ptr: u64,
+    val: JSValue,
+}
+
+struct PortTransferPair {
+    orig: JSValue,
+    cloned: JSValue,
+}
+
+struct CloneResult {
+    ok: bool,
+    data: JSValue,
+    ports: JSValue,
+}
+
+struct CloneState {
+    ctx: *JSContext,
+    memo: std.ArrayListUnmanaged(ClonePair),
+    transfer_map: std.ArrayListUnmanaged(ClonePair),
+    transferred_ports: std.ArrayListUnmanaged(JSValue),
+    port_transfers: std.ArrayListUnmanaged(PortTransferPair),
+}
+
+fn findClonePair(list: *std.ArrayListUnmanaged(ClonePair), key_ptr: u64): (*ClonePair)? {
+    let i: usize = 0;
+    while (i < list.items.len) : (i += 1) {
+        if (list.items[i].key_ptr == key_ptr) return &list.items[i];
+    }
+    return null;
+}
+
+fn freeCloneState(state: *CloneState) {
+    const alloc = std.heap.c_allocator;
+    for (entry of state.memo.items) {
+        JS_FreeValue(state.ctx, entry.val);
+    }
+    state.memo.deinit(alloc);
+    for (entry of state.transfer_map.items) {
+        JS_FreeValue(state.ctx, entry.val);
+    }
+    state.transfer_map.deinit(alloc);
+    for (p of state.transferred_ports.items) {
+        JS_FreeValue(state.ctx, p);
+    }
+    state.transferred_ports.deinit(alloc);
+    for (pt of state.port_transfers.items) {
+        JS_FreeValue(state.ctx, pt.orig);
+        JS_FreeValue(state.ctx, pt.cloned);
+    }
+    state.port_transfers.deinit(alloc);
+}
+
+fn detachAndCopyArrayBuffer(ctx: *JSContext, ab: JSValue): JSValue {
+    let ab_len: usize = 0;
+    const ab_ptr = JS_GetArrayBuffer(ctx, &ab_len, ab);
+    if (ab_ptr == null) {
+        clearPendingException(ctx);
+        return webidlThrowDOMException(ctx, "ArrayBuffer is already detached.", "DataCloneError");
+    }
+    let copy = jsUndefined();
+    if (ab_len == 0) {
+        let empty: [1]u8 = [0];
+        copy = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&empty), 0) };
+    } else {
+        copy = JS_NewArrayBufferCopy(ctx, ab_ptr.?, ab_len);
+    }
+    if (!jsIsException(copy)) {
+        JS_DetachArrayBuffer(ctx, ab);
+    }
+    return copy;
+}
+
+fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
+    const ctx = state.ctx;
+    if (depth > 2048) {
+        return webidlThrowDOMException(ctx, "Maximum structuredClone depth exceeded.", "DataCloneError");
+    }
+
+    if (v.tag == JS_TAG_NULL || v.tag == JS_TAG_UNDEFINED || v.tag == JS_TAG_BOOL || v.tag == JS_TAG_INT || v.tag == JS_TAG_FLOAT64 || v.tag == JS_TAG_STRING || v.tag == JS_TAG_BIG_INT_VAL || v.tag == JS_TAG_SHORT_BIG_INT_VAL) {
+        return JS_DupValue(ctx, v);
+    }
+    if (v.tag == JS_TAG_SYMBOL_VAL || JS_IsFunction(ctx, v)) {
+        return webidlThrowDOMException(ctx, "Failed to clone value of non-cloneable type.", "DataCloneError");
+    }
+    if (v.tag != JS_TAG_OBJECT) {
+        return webidlThrowDOMException(ctx, "Failed to clone unsupported value.", "DataCloneError");
+    }
+
+    const alloc = std.heap.c_allocator;
+    const key = v.u.uint64;
+
+    if (tentry := findClonePair(&state.transfer_map, key)) {
+        if (!jsIsNull(tentry.val)) {
+            return JS_DupValue(ctx, tentry.val);
+        }
+        const transferred = detachAndCopyArrayBuffer(ctx, v);
+        if (jsIsException(transferred)) return jsException();
+        tentry.val = JS_DupValue(ctx, transferred);
+        return transferred;
+    }
+
+    if (mentry := findClonePair(&state.memo, key)) {
+        return JS_DupValue(ctx, mentry.val);
+    }
+
+    if (JS_GetOpaque(v, g_messageport_class_id) != null) {
+        return webidlThrowDOMException(ctx, "MessagePort must be in transfer list to be cloned.", "DataCloneError");
+    }
+
+    if (isInstanceOfGlobal(ctx, v, "SharedArrayBuffer")) {
+        return webidlThrowDOMException(ctx, "SharedArrayBuffer cannot be cloned.", "DataCloneError");
+    }
+
+    // ArrayBuffer
+    if (JS_IsArrayBuffer(v)) {
+        let ab_len: usize = 0;
+        const ab_ptr = JS_GetArrayBuffer(ctx, &ab_len, v);
+        if (ab_ptr == null) {
+            clearPendingException(ctx);
+            return webidlThrowDOMException(ctx, "Cannot clone a detached ArrayBuffer.", "DataCloneError");
+        }
+        let copy = jsUndefined();
+        if (ab_len == 0) {
+            let empty: [1]u8 = [0];
+            copy = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&empty), 0) };
+        } else {
+            copy = JS_NewArrayBufferCopy(ctx, ab_ptr.?, ab_len);
+        }
+        if (jsIsException(copy)) return jsException();
+        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, copy) }) catch {};
+        return copy;
+    }
+
+    // TypedArray / DataView (ArrayBuffer.isView)
+    {
+        let offset: usize = 0;
+        let byte_len: usize = 0;
+        let bpe: usize = 0;
+        const view_ab = JS_GetTypedArrayBuffer(ctx, v, &offset, &byte_len, &bpe);
+        if (!jsIsException(view_ab)) {
+            defer JS_FreeValue(ctx, view_ab);
+            if (isInstanceOfGlobal(ctx, view_ab, "SharedArrayBuffer")) {
+                return webidlThrowDOMException(ctx, "SharedArrayBuffer cannot be cloned.", "DataCloneError");
+            }
+            const cloned_buf = cloneValueRec(state, view_ab, depth + 1);
+            if (jsIsException(cloned_buf)) return jsException();
+            defer JS_FreeValue(ctx, cloned_buf);
+
+            if (isInstanceOfGlobal(ctx, v, "DataView")) {
+                const global = JS_GetGlobalObject(ctx);
+                defer JS_FreeValue(ctx, global);
+                const dv_ctor = unsafe { JS_GetPropertyStr(ctx, global, "DataView") };
+                defer JS_FreeValue(ctx, dv_ctor);
+                let args: [3]JSValue = [cloned_buf, jsInt(@intCast(offset)), jsInt(@intCast(byte_len))];
+                const dv = unsafe { JS_CallConstructor(ctx, dv_ctor, 3, @ptrCast(&args)) };
+                if (jsIsException(dv)) return jsException();
+                state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, dv) }) catch {};
+                return dv;
+            }
+            const ctor = unsafe { JS_GetPropertyStr(ctx, v, "constructor") };
+            defer JS_FreeValue(ctx, ctor);
+            const count = if (bpe > 0) byte_len / bpe else byte_len;
+            let args: [3]JSValue = [cloned_buf, jsInt(@intCast(offset)), jsInt(@intCast(count))];
+            const ta = unsafe { JS_CallConstructor(ctx, ctor, 3, @ptrCast(&args)) };
+            if (jsIsException(ta)) return jsException();
+            state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, ta) }) catch {};
+            return ta;
+        }
+        clearPendingException(ctx);
+    }
+
+    // Date
+    if (JS_IsDate(v)) {
+        const get_time = unsafe { JS_GetPropertyStr(ctx, v, "getTime") };
+        defer JS_FreeValue(ctx, get_time);
+        let empty_args: [0]JSValue = [];
+        const ts_val = unsafe { JS_Call(ctx, get_time, v, 0, @ptrCast(&empty_args)) };
+        if (jsIsException(ts_val)) return jsException();
+        let ms: f64 = 0.0;
+        * = JS_ToFloat64(ctx, &ms, ts_val);
+        JS_FreeValue(ctx, ts_val);
+        const d = JS_NewDate(ctx, ms);
+        if (jsIsException(d)) return jsException();
+        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, d) }) catch {};
+        return d;
+    }
+
+    // RegExp
+    if (JS_IsRegExp(v)) {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const re_ctor = unsafe { JS_GetPropertyStr(ctx, global, "RegExp") };
+        defer JS_FreeValue(ctx, re_ctor);
+        const src = unsafe { JS_GetPropertyStr(ctx, v, "source") };
+        const flags = unsafe { JS_GetPropertyStr(ctx, v, "flags") };
+        const last_idx = unsafe { JS_GetPropertyStr(ctx, v, "lastIndex") };
+        let args: [2]JSValue = [src, flags];
+        const re = unsafe { JS_CallConstructor(ctx, re_ctor, 2, @ptrCast(&args)) };
+        JS_FreeValue(ctx, src);
+        JS_FreeValue(ctx, flags);
+        if (jsIsException(re)) {
+            JS_FreeValue(ctx, last_idx);
+            return jsException();
+        }
+        * = unsafe { JS_SetPropertyStr(ctx, re, "lastIndex", last_idx) };
+        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, re) }) catch {};
+        return re;
+    }
+
+    // Map
+    if (JS_IsMap(v)) {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const map_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Map") };
+        defer JS_FreeValue(ctx, map_ctor);
+        let empty_args: [0]JSValue = [];
+        const m = unsafe { JS_CallConstructor(ctx, map_ctor, 0, @ptrCast(&empty_args)) };
+        if (jsIsException(m)) return jsException();
+        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, m) }) catch {};
+
+        const arr_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Array") };
+        defer JS_FreeValue(ctx, arr_ctor);
+        const from_fn = unsafe { JS_GetPropertyStr(ctx, arr_ctor, "from") };
+        defer JS_FreeValue(ctx, from_fn);
+        const entries_fn = unsafe { JS_GetPropertyStr(ctx, v, "entries") };
+        defer JS_FreeValue(ctx, entries_fn);
+        const it = unsafe { JS_Call(ctx, entries_fn, v, 0, @ptrCast(&empty_args)) };
+        if (jsIsException(it)) {
+            JS_FreeValue(ctx, m);
+            return jsException();
+        }
+        let from_args: [1]JSValue = [it];
+        const pairs = unsafe { JS_Call(ctx, from_fn, arr_ctor, 1, @ptrCast(&from_args)) };
+        JS_FreeValue(ctx, it);
+        if (jsIsException(pairs)) {
+            JS_FreeValue(ctx, m);
+            return jsException();
+        }
+        defer JS_FreeValue(ctx, pairs);
+
+        const len_val = unsafe { JS_GetPropertyStr(ctx, pairs, "length") };
+        let plen: i32 = 0;
+        * = JS_ToInt32(ctx, &plen, len_val);
+        JS_FreeValue(ctx, len_val);
+
+        const set_fn = unsafe { JS_GetPropertyStr(ctx, m, "set") };
+        defer JS_FreeValue(ctx, set_fn);
+
+        let i: i32 = 0;
+        while (i < plen) : (i += 1) {
+            const pair = JS_GetPropertyUint32(ctx, pairs, @intCast(i));
+            const mk = JS_GetPropertyUint32(ctx, pair, 0);
+            const mv = JS_GetPropertyUint32(ctx, pair, 1);
+            JS_FreeValue(ctx, pair);
+            const ck = cloneValueRec(state, mk, depth + 1);
+            JS_FreeValue(ctx, mk);
+            if (jsIsException(ck)) {
+                JS_FreeValue(ctx, mv);
+                JS_FreeValue(ctx, m);
+                return jsException();
+            }
+            const cv = cloneValueRec(state, mv, depth + 1);
+            JS_FreeValue(ctx, mv);
+            if (jsIsException(cv)) {
+                JS_FreeValue(ctx, ck);
+                JS_FreeValue(ctx, m);
+                return jsException();
+            }
+            let set_args: [2]JSValue = [ck, cv];
+            const sr = unsafe { JS_Call(ctx, set_fn, m, 2, @ptrCast(&set_args)) };
+            JS_FreeValue(ctx, ck);
+            JS_FreeValue(ctx, cv);
+            if (jsIsException(sr)) {
+                JS_FreeValue(ctx, m);
+                return jsException();
+            }
+            JS_FreeValue(ctx, sr);
+        }
+        return m;
+    }
+
+    // Set
+    if (JS_IsSet(v)) {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const set_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Set") };
+        defer JS_FreeValue(ctx, set_ctor);
+        let empty_args: [0]JSValue = [];
+        const s = unsafe { JS_CallConstructor(ctx, set_ctor, 0, @ptrCast(&empty_args)) };
+        if (jsIsException(s)) return jsException();
+        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, s) }) catch {};
+
+        const arr_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Array") };
+        defer JS_FreeValue(ctx, arr_ctor);
+        const from_fn = unsafe { JS_GetPropertyStr(ctx, arr_ctor, "from") };
+        defer JS_FreeValue(ctx, from_fn);
+        const vals_fn = unsafe { JS_GetPropertyStr(ctx, v, "values") };
+        defer JS_FreeValue(ctx, vals_fn);
+        const it = unsafe { JS_Call(ctx, vals_fn, v, 0, @ptrCast(&empty_args)) };
+        if (jsIsException(it)) {
+            JS_FreeValue(ctx, s);
+            return jsException();
+        }
+        let from_args: [1]JSValue = [it];
+        const elems = unsafe { JS_Call(ctx, from_fn, arr_ctor, 1, @ptrCast(&from_args)) };
+        JS_FreeValue(ctx, it);
+        if (jsIsException(elems)) {
+            JS_FreeValue(ctx, s);
+            return jsException();
+        }
+        defer JS_FreeValue(ctx, elems);
+
+        const len_val = unsafe { JS_GetPropertyStr(ctx, elems, "length") };
+        let slen: i32 = 0;
+        * = JS_ToInt32(ctx, &slen, len_val);
+        JS_FreeValue(ctx, len_val);
+
+        const add_fn = unsafe { JS_GetPropertyStr(ctx, s, "add") };
+        defer JS_FreeValue(ctx, add_fn);
+
+        let i: i32 = 0;
+        while (i < slen) : (i += 1) {
+            const sv = JS_GetPropertyUint32(ctx, elems, @intCast(i));
+            const cv = cloneValueRec(state, sv, depth + 1);
+            JS_FreeValue(ctx, sv);
+            if (jsIsException(cv)) {
+                JS_FreeValue(ctx, s);
+                return jsException();
+            }
+            let add_args: [1]JSValue = [cv];
+            const ar = unsafe { JS_Call(ctx, add_fn, s, 1, @ptrCast(&add_args)) };
+            JS_FreeValue(ctx, cv);
+            if (jsIsException(ar)) {
+                JS_FreeValue(ctx, s);
+                return jsException();
+            }
+            JS_FreeValue(ctx, ar);
+        }
+        return s;
+    }
+
+    // Array
+    if (JS_IsArray(v)) {
+        const arr = JS_NewArray(ctx);
+        if (jsIsException(arr)) return jsException();
+        const len_val = unsafe { JS_GetPropertyStr(ctx, v, "length") };
+        * = unsafe { JS_SetPropertyStr(ctx, arr, "length", len_val) };
+        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, arr) }) catch {};
+
+        let ptab: [*]JSPropertyEnum!? = null;
+        let plen: u32 = 0;
+        if (JS_GetOwnPropertyNames(ctx, &ptab, &plen, v, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
+            JS_FreeValue(ctx, arr);
+            return jsException();
+        }
+        defer JS_FreePropertyEnum(ctx, ptab, plen);
+
+        let i: u32 = 0;
+        while (i < plen) : (i += 1) {
+            const atom = unsafe { ptab.?[i].atom };
+            const prop_val = JS_GetProperty(ctx, v, atom);
+            if (jsIsException(prop_val)) {
+                JS_FreeValue(ctx, arr);
+                return jsException();
+            }
+            const cloned_prop = cloneValueRec(state, prop_val, depth + 1);
+            JS_FreeValue(ctx, prop_val);
+            if (jsIsException(cloned_prop)) {
+                JS_FreeValue(ctx, arr);
+                return jsException();
+            }
+            * = JS_DefinePropertyValue(ctx, arr, atom, cloned_prop, JS_PROP_C_W_E);
+        }
+        return arr;
+    }
+
+    // DOMException
+    if (isInstanceOfGlobal(ctx, v, "DOMException")) {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const ctor = unsafe { JS_GetPropertyStr(ctx, global, "DOMException") };
+        defer JS_FreeValue(ctx, ctor);
+        const msg = unsafe { JS_GetPropertyStr(ctx, v, "message") };
+        const name = unsafe { JS_GetPropertyStr(ctx, v, "name") };
+        let args: [2]JSValue = [msg, name];
+        const de = unsafe { JS_CallConstructor(ctx, ctor, 2, @ptrCast(&args)) };
+        JS_FreeValue(ctx, msg);
+        JS_FreeValue(ctx, name);
+        if (jsIsException(de)) return jsException();
+        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, de) }) catch {};
+        return de;
+    }
+
+    // Error
+    if (JS_IsError(v)) {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const name_val = unsafe { JS_GetPropertyStr(ctx, v, "name") };
+        const msg_val = unsafe { JS_GetPropertyStr(ctx, v, "message") };
+        let err_ctor = jsUndefined();
+        if (name_val.tag == JS_TAG_STRING) {
+            let nlen: usize = 0;
+            if (nptr := JS_ToCStringLen2(ctx, &nlen, name_val, 0)) {
+                err_ctor = unsafe { JS_GetPropertyStr(ctx, global, @ptrCast(nptr)) };
+                JS_FreeCString(ctx, nptr);
+            }
+        }
+        if (!JS_IsFunction(ctx, err_ctor)) {
+            JS_FreeValue(ctx, err_ctor);
+            err_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Error") };
+        }
+        let args: [1]JSValue = [msg_val];
+        const err_obj = unsafe { JS_CallConstructor(ctx, err_ctor, 1, @ptrCast(&args)) };
+        JS_FreeValue(ctx, err_ctor);
+        JS_FreeValue(ctx, name_val);
+        JS_FreeValue(ctx, msg_val);
+        if (jsIsException(err_obj)) return jsException();
+        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, err_obj) }) catch {};
+        return err_obj;
+    }
+
+    // Plain object (own enumerable string properties)
+    const out = JS_NewObject(ctx);
+    if (jsIsException(out)) return jsException();
+    state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, out) }) catch {};
+
+    let ptab: [*]JSPropertyEnum!? = null;
+    let plen: u32 = 0;
+    if (JS_GetOwnPropertyNames(ctx, &ptab, &plen, v, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
+        JS_FreeValue(ctx, out);
+        return jsException();
+    }
+    defer JS_FreePropertyEnum(ctx, ptab, plen);
+
+    let i: u32 = 0;
+    while (i < plen) : (i += 1) {
+        const atom = unsafe { ptab.?[i].atom };
+        const prop_val = JS_GetProperty(ctx, v, atom);
+        if (jsIsException(prop_val)) {
+            JS_FreeValue(ctx, out);
+            return jsException();
+        }
+        const cloned_prop = cloneValueRec(state, prop_val, depth + 1);
+        JS_FreeValue(ctx, prop_val);
+        if (jsIsException(cloned_prop)) {
+            JS_FreeValue(ctx, out);
+            return jsException();
+        }
+        * = JS_DefinePropertyValue(ctx, out, atom, cloned_prop, JS_PROP_C_W_E);
+    }
+    return out;
+}
+
+fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSValue, source_port: JSValue): CloneResult {
+    const alloc = std.heap.c_allocator;
+    let state = CloneState{
+        ctx: ctx,
+        memo: std.ArrayListUnmanaged(ClonePair).empty,
+        transfer_map: std.ArrayListUnmanaged(ClonePair).empty,
+        transferred_ports: std.ArrayListUnmanaged(JSValue).empty,
+        port_transfers: std.ArrayListUnmanaged(PortTransferPair).empty,
+    };
+    defer freeCloneState(&state);
+
+    let ab_transfers = std.ArrayListUnmanaged(JSValue).empty;
+    defer {
+        for (ab of ab_transfers.items) {
+            JS_FreeValue(ctx, ab);
+        }
+        ab_transfers.deinit(alloc);
+    }
+
+    if (!jsIsUndefined(transfer_list)) {
+        if (jsIsNull(transfer_list) || transfer_list.tag != JS_TAG_OBJECT) {
+            * = webidlThrowTypeError(ctx, "Transfer list must be iterable");
+            return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+        }
+        const global = JS_GetGlobalObject(ctx);
+        const arr_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Array") };
+        const from_fn = unsafe { JS_GetPropertyStr(ctx, arr_ctor, "from") };
+        let from_args: [1]JSValue = [transfer_list];
+        const items = unsafe { JS_Call(ctx, from_fn, arr_ctor, 1, @ptrCast(&from_args)) };
+        JS_FreeValue(ctx, from_fn);
+        JS_FreeValue(ctx, arr_ctor);
+        JS_FreeValue(ctx, global);
+
+        if (jsIsException(items)) {
+            return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+        }
+        defer JS_FreeValue(ctx, items);
+
+        const len_val = unsafe { JS_GetPropertyStr(ctx, items, "length") };
+        let tlen: i32 = 0;
+        * = JS_ToInt32(ctx, &tlen, len_val);
+        JS_FreeValue(ctx, len_val);
+
+        let i: i32 = 0;
+        while (i < tlen) : (i += 1) {
+            const item = JS_GetPropertyUint32(ctx, items, @intCast(i));
+            if (jsIsNull(item) || item.tag != JS_TAG_OBJECT) {
+                JS_FreeValue(ctx, item);
+                * = webidlThrowDOMException(ctx, "Value in transfer list is not transferable.", "DataCloneError");
+                return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+            }
+            const key = item.u.uint64;
+            if (findClonePair(&state.transfer_map, key) != null) {
+                JS_FreeValue(ctx, item);
+                * = webidlThrowDOMException(ctx, "Transfer list contains duplicate object.", "DataCloneError");
+                return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+            }
+
+            if (pptr := JS_GetOpaque(item, g_messageport_class_id)) {
+                if (source_port.tag == JS_TAG_OBJECT && source_port.u.uint64 == key) {
+                    JS_FreeValue(ctx, item);
+                    * = webidlThrowDOMException(ctx, "Port in transfer list is the source port.", "DataCloneError");
+                    return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+                }
+                const pdata = unsafe { @as(*MessagePortData, @ptrCast(pptr)) };
+                if (pdata.closed) {
+                    JS_FreeValue(ctx, item);
+                    * = webidlThrowDOMException(ctx, "Port in transfer list is already closed.", "DataCloneError");
+                    return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+                }
+                const cloned_port = createInternalMessagePort(ctx);
+                if (jsIsException(cloned_port)) {
+                    JS_FreeValue(ctx, item);
+                    return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+                }
+                state.port_transfers.append(alloc, PortTransferPair{
+                    orig: JS_DupValue(ctx, item),
+                    cloned: JS_DupValue(ctx, cloned_port),
+                }) catch {};
+                state.transferred_ports.append(alloc, JS_DupValue(ctx, cloned_port)) catch {};
+                state.transfer_map.append(alloc, ClonePair{ key_ptr: key, val: cloned_port }) catch {};
+                JS_FreeValue(ctx, item);
+            } else if (JS_IsArrayBuffer(item)) {
+                let ab_len: usize = 0;
+                if (JS_GetArrayBuffer(ctx, &ab_len, item) == null) {
+                    clearPendingException(ctx);
+                    JS_FreeValue(ctx, item);
+                    * = webidlThrowDOMException(ctx, "ArrayBuffer in transfer list is already detached.", "DataCloneError");
+                    return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+                }
+                state.transfer_map.append(alloc, ClonePair{ key_ptr: key, val: jsNull() }) catch {};
+                ab_transfers.append(alloc, item) catch {
+                    JS_FreeValue(ctx, item);
+                };
+            } else {
+                JS_FreeValue(ctx, item);
+                * = webidlThrowDOMException(ctx, "Value in transfer list cannot be transferred.", "DataCloneError");
+                return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+            }
+        }
+    }
+
+    const cloned_data = cloneValueRec(&state, value, 0);
+    if (jsIsException(cloned_data)) {
+        return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+    }
+
+    // Detach any transferred ArrayBuffers that were not referenced inside value
+    for (ab of ab_transfers.items) {
+        if (tentry := findClonePair(&state.transfer_map, ab.u.uint64)) {
+            if (jsIsNull(tentry.val)) {
+                const detached_copy = detachAndCopyArrayBuffer(ctx, ab);
+                if (!jsIsException(detached_copy)) {
+                    tentry.val = detached_copy;
+                } else {
+                    clearPendingException(ctx);
+                }
+            }
+        }
+    }
+
+    // Finalize transferred MessagePorts
+    for (pt of state.port_transfers.items) {
+        const optr = JS_GetOpaque(pt.orig, g_messageport_class_id);
+        const cptr = JS_GetOpaque(pt.cloned, g_messageport_class_id);
+        if (optr != null && cptr != null) {
+            const odata = unsafe { @as(*MessagePortData, @ptrCast(optr.?)) };
+            const cdata = unsafe { @as(*MessagePortData, @ptrCast(cptr.?)) };
+            for (qitem of odata.queue.items) {
+                cdata.queue.append(alloc, qitem) catch {};
+            }
+            odata.queue.clearRetainingCapacity();
+            const peer_slot_id = odata.entangled_slot;
+            if (pslot := getPortSlot(peer_slot_id)) {
+                if (pdata := pslot.data_ptr) {
+                    if (!pdata.closed) {
+                        pdata.entangled_slot = cdata.slot_id;
+                        cdata.entangled_slot = pdata.slot_id;
+                    }
+                }
+            }
+            odata.entangled_slot = 0;
+            odata.closed = true;
+        }
+    }
+
+    const ports_arr = JS_NewArray(ctx);
+    let idx: u32 = 0;
+    for (tp of state.transferred_ports.items) {
+        * = JS_SetPropertyUint32(ctx, ports_arr, idx, JS_DupValue(ctx, tp));
+        idx += 1;
+    }
+
+    return CloneResult{ ok: true, data: cloned_data, ports: ports_arr };
+}
+
+@c fn qjs_structured_clone(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let transfer = jsUndefined();
+    if (argc >= 2) {
+        const opt = unsafe { argv[1] };
+        if (opt.tag == JS_TAG_OBJECT && !jsIsNull(opt)) {
+            transfer = unsafe { JS_GetPropertyStr(ctx, opt, "transfer") };
+            if (jsIsException(transfer)) return jsException();
+        }
+    }
+    defer JS_FreeValue(ctx, transfer);
+
+    const res = structuredCloneInternal(ctx, val, transfer, jsUndefined());
+    if (!res.ok) return jsException();
+    JS_FreeValue(ctx, res.ports);
+    return res.data;
+}
+
+@c fn qjs_capsurf_structured_clone(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const transfer = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    const src_port = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
+
+    const res = structuredCloneInternal(ctx, val, transfer, src_port);
+    if (!res.ok) return jsException();
+
+    const out = JS_NewObject(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, out, "data", res.data) };
+    * = unsafe { JS_SetPropertyStr(ctx, out, "ports", res.ports) };
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// BroadcastChannel
+// ---------------------------------------------------------------------------
+
+struct BroadcastChannelData {
+    slot_id: u32,
+    bc_id: i64,
+    name: []u8,
+    origin: []u8,
+    closed: bool,
+    onmessage: JSValue,
+    onmessageerror: JSValue,
+}
+
+struct BcSlot {
+    active: bool,
+    ctx: (*JSContext)?,
+    bc_obj: JSValue,
+    data_ptr: (*BroadcastChannelData)?,
+}
+
+let g_bc_slots: std.ArrayListUnmanaged(BcSlot) = std.ArrayListUnmanaged(BcSlot).empty;
+
+fn allocBcSlot(ctx: *JSContext, bc_obj: JSValue, data: *BroadcastChannelData): u32 {
+    const alloc = std.heap.c_allocator;
+    if (g_bc_slots.items.len == 0) {
+        g_bc_slots.append(alloc, BcSlot{
+            active: false,
+            ctx: null,
+            bc_obj: jsUndefined(),
+            data_ptr: null,
+        }) catch return 0;
+    }
+    let i: usize = 1;
+    while (i < g_bc_slots.items.len) : (i += 1) {
+        if (!g_bc_slots.items[i].active) {
+            g_bc_slots.items[i] = BcSlot{
+                active: true,
+                ctx: ctx,
+                bc_obj: bc_obj,
+                data_ptr: data,
+            };
+            return @intCast(i);
+        }
+    }
+    const id: u32 = @intCast(g_bc_slots.items.len);
+    g_bc_slots.append(alloc, BcSlot{
+        active: true,
+        ctx: ctx,
+        bc_obj: bc_obj,
+        data_ptr: data,
+    }) catch return 0;
+    return id;
+}
+
+fn freeBcSlot(slot_id: u32) {
+    if (slot_id == 0 || slot_id >= g_bc_slots.items.len) return;
+    g_bc_slots.items[slot_id].active = false;
+    g_bc_slots.items[slot_id].ctx = null;
+    g_bc_slots.items[slot_id].bc_obj = jsUndefined();
+    g_bc_slots.items[slot_id].data_ptr = null;
+}
+
+@c fn qjs_broadcastchannel_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_broadcastchannel_class_id)) {
+        const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr)) };
+        freeBcSlot(data.slot_id);
+        JS_FreeValueRT(rt, data.onmessage);
+        JS_FreeValueRT(rt, data.onmessageerror);
+        const alloc = std.heap.c_allocator;
+        freeOptSlice(alloc, data.name);
+        freeOptSlice(alloc, data.origin);
+        alloc.destroy(data);
+    }
+}
+
+@c fn qjs_broadcastchannel_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_broadcastchannel_class_id)) {
+        const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.onmessage, mark_func);
+        JS_MarkValue(rt, data.onmessageerror, mark_func);
+    }
+}
+
+fn getBroadcastOrigin(ctx: *JSContext): []u8 {
+    const alloc = std.heap.c_allocator;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+    defer JS_FreeValue(ctx, loc);
+    if (loc.tag == JS_TAG_OBJECT && !jsIsNull(loc)) {
+        const orig = unsafe { JS_GetPropertyStr(ctx, loc, "origin") };
+        defer JS_FreeValue(ctx, orig);
+        if (!jsIsUndefined(orig) && !jsIsNull(orig) && !jsIsException(orig) && jsToBool(ctx, orig)) {
+            let olen: usize = 0;
+            if (optr := JS_ToCStringLen2(ctx, &olen, orig, 0)) {
+                const res = dupeSlice(alloc, unsafe { optr[0..olen] });
+                JS_FreeCString(ctx, optr);
+                return res;
+            }
+        }
+    }
+    return dupeSlice(alloc, "null");
+}
+
+@c fn qjs_broadcastchannel_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'BroadcastChannel': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.");
+    }
+
+    let nlen: usize = 0;
+    const nptr = JS_ToCStringLen2(ctx, &nlen, unsafe { argv[0] }, 0);
+    if (nptr == null) return jsException();
+    const alloc = std.heap.c_allocator;
+    const name_owned = dupeSlice(alloc, unsafe { nptr.?[0..nlen] });
+    JS_FreeCString(ctx, nptr);
+
+    const origin_owned = getBroadcastOrigin(ctx);
+
+    let bc_id: i64 = 0;
+    const global = JS_GetGlobalObject(ctx);
+    const bc_open = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_bc_open") };
+    if (JS_IsFunction(ctx, bc_open)) {
+        const orig_val = newJsStr(ctx, origin_owned);
+        const name_val = newJsStr(ctx, name_owned);
+        let args: [2]JSValue = [orig_val, name_val];
+        const id_val = unsafe { JS_Call(ctx, bc_open, global, 2, @ptrCast(&args)) };
+        JS_FreeValue(ctx, orig_val);
+        JS_FreeValue(ctx, name_val);
+        if (!jsIsException(id_val)) {
+            let id32: i32 = 0;
+            * = JS_ToInt32(ctx, &id32, id_val);
+            bc_id = @intCast(id32);
+            JS_FreeValue(ctx, id_val);
+        } else {
+            clearPendingException(ctx);
+        }
+    }
+    JS_FreeValue(ctx, bc_open);
+    JS_FreeValue(ctx, global);
+
+    const obj = JS_NewObjectClass(ctx, g_broadcastchannel_class_id);
+    if (jsIsException(obj)) {
+        freeOptSlice(alloc, name_owned);
+        freeOptSlice(alloc, origin_owned);
+        return obj;
+    }
+
+    const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (!jsIsUndefined(nt_proto) && !jsIsException(nt_proto) && nt_proto.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, obj, nt_proto);
+    }
+    JS_FreeValue(ctx, nt_proto);
+
+    let data = alloc.create(BroadcastChannelData) catch {
+        freeOptSlice(alloc, name_owned);
+        freeOptSlice(alloc, origin_owned);
+        JS_FreeValue(ctx, obj);
+        return webidlThrowTypeError(ctx, "Out of memory");
+    };
+    data.* = BroadcastChannelData{
+        slot_id: 0,
+        bc_id: bc_id,
+        name: name_owned,
+        origin: origin_owned,
+        closed: false,
+        onmessage: jsNull(),
+        onmessageerror: jsNull(),
+    };
+    data.slot_id = allocBcSlot(ctx, obj, data);
+    * = JS_SetOpaque(obj, unsafe { @ptrCast(data) });
+    return obj;
+}
+
+@c fn qjs_broadcastchannel_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_broadcastchannel_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr.?)) };
+    return newJsStr(ctx, data.name);
+}
+
+@c fn qjs_broadcastchannel_get_onmessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_broadcastchannel_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.onmessage);
+}
+
+@c fn qjs_broadcastchannel_set_onmessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_broadcastchannel_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr.?)) };
+    JS_FreeValue(ctx, data.onmessage);
+    if (argc >= 1 && JS_IsFunction(ctx, unsafe { argv[0] })) {
+        data.onmessage = JS_DupValue(ctx, unsafe { argv[0] });
+    } else {
+        data.onmessage = jsNull();
+    }
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const set_slot = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_setEventHandlerSlot") };
+    defer JS_FreeValue(ctx, set_slot);
+    if (JS_IsFunction(ctx, set_slot)) {
+        const msg_str = newJsStr(ctx, "message");
+        let args: [3]JSValue = [this_val, msg_str, data.onmessage];
+        const r = unsafe { JS_Call(ctx, set_slot, global, 3, @ptrCast(&args)) };
+        JS_FreeValue(ctx, msg_str);
+        if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_broadcastchannel_get_onmessageerror(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_broadcastchannel_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr.?)) };
+    return JS_DupValue(ctx, data.onmessageerror);
+}
+
+@c fn qjs_broadcastchannel_set_onmessageerror(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_broadcastchannel_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr.?)) };
+    JS_FreeValue(ctx, data.onmessageerror);
+    if (argc >= 1 && JS_IsFunction(ctx, unsafe { argv[0] })) {
+        data.onmessageerror = JS_DupValue(ctx, unsafe { argv[0] });
+    } else {
+        data.onmessageerror = jsNull();
+    }
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const set_slot = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_setEventHandlerSlot") };
+    defer JS_FreeValue(ctx, set_slot);
+    if (JS_IsFunction(ctx, set_slot)) {
+        const msg_str = newJsStr(ctx, "messageerror");
+        let args: [3]JSValue = [this_val, msg_str, data.onmessageerror];
+        const r = unsafe { JS_Call(ctx, set_slot, global, 3, @ptrCast(&args)) };
+        JS_FreeValue(ctx, msg_str);
+        if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_bc_deliver_task(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const peer_obj = unsafe { func_data[0] };
+    const peer_data_val = unsafe { func_data[1] };
+    const origin_val = unsafe { func_data[2] };
+
+    const ptr = JS_GetOpaque(peer_obj, g_broadcastchannel_class_id);
+    if (ptr == null) return jsUndefined();
+    const pdata = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr.?)) };
+    if (pdata.closed) return jsUndefined();
+
+    let olen: usize = 0;
+    let origin_slice: []const u8 = "null";
+    let optr: [*]const u8!? = null;
+    if (origin_val.tag == JS_TAG_STRING) {
+        optr = JS_ToCStringLen2(ctx, &olen, origin_val, 0);
+        if (optr != null) {
+            origin_slice = unsafe { optr.?[0..olen] };
+        }
+    }
+    const evt = createMessageEventObj(ctx, "message", peer_data_val, jsUndefined(), origin_slice, false);
+    if (optr != null) JS_FreeCString(ctx, optr);
+    dispatchEventOnTarget(ctx, peer_obj, evt);
+    JS_FreeValue(ctx, evt);
+    return jsUndefined();
+}
+
+@c fn qjs_broadcastchannel_postmessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_broadcastchannel_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr.?)) };
+
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'postMessage' on 'BroadcastChannel': 1 argument required, but only 0 present.");
+    }
+    if (data.closed) {
+        return webidlThrowDOMException(ctx, "Failed to execute 'postMessage' on 'BroadcastChannel': Channel is closed", "InvalidStateError");
+    }
+
+    const clone_res = structuredCloneInternal(ctx, unsafe { argv[0] }, jsUndefined(), jsUndefined());
+    if (!clone_res.ok) return jsException();
+    JS_FreeValue(ctx, clone_res.ports);
+    const cloned_base = clone_res.data;
+    defer JS_FreeValue(ctx, cloned_base);
+
+    // Cross-context bridge via __capsurf_bc_post
+    if (data.bc_id > 0) {
+        const global = JS_GetGlobalObject(ctx);
+        const bc_post = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_bc_post") };
+        if (JS_IsFunction(ctx, bc_post)) {
+            let json_val = JS_JSONStringify(ctx, cloned_base, jsUndefined(), jsUndefined());
+            if (jsIsException(json_val)) {
+                clearPendingException(ctx);
+                json_val = newJsStr(ctx, "null");
+            } else if (jsIsUndefined(json_val)) {
+                json_val = newJsStr(ctx, "null");
+            }
+            let args: [2]JSValue = [jsInt(@intCast(data.bc_id)), json_val];
+            const r = unsafe { JS_Call(ctx, bc_post, global, 2, @ptrCast(&args)) };
+            JS_FreeValue(ctx, json_val);
+            if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+        }
+        JS_FreeValue(ctx, bc_post);
+        JS_FreeValue(ctx, global);
+    }
+
+    // Same-context peers
+    const origin_val = newJsStr(ctx, data.origin);
+    defer JS_FreeValue(ctx, origin_val);
+
+    let first_peer = true;
+    for (slot of g_bc_slots.items) {
+        if (!slot.active) continue;
+        if (slot_ctx := slot.ctx) {
+            if (slot_ctx != ctx) continue;
+        } else {
+            continue;
+        }
+        if (pdata := slot.data_ptr) {
+            if (pdata.slot_id == data.slot_id || pdata.closed) continue;
+            if (!std.mem.eql(u8, pdata.origin, data.origin)) continue;
+            if (!std.mem.eql(u8, pdata.name, data.name)) continue;
+
+            let peer_data = jsUndefined();
+            if (first_peer) {
+                peer_data = JS_DupValue(ctx, cloned_base);
+                first_peer = false;
+            } else {
+                const c2 = structuredCloneInternal(ctx, cloned_base, jsUndefined(), jsUndefined());
+                if (!c2.ok) {
+                    clearPendingException(ctx);
+                    continue;
+                }
+                JS_FreeValue(ctx, c2.ports);
+                peer_data = c2.data;
+            }
+            let fdata: [3]JSValue = [slot.bc_obj, peer_data, origin_val];
+            const task_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_bc_deliver_task, "bcDeliver", 0, 0, 3, @ptrCast(&fdata)) };
+            JS_FreeValue(ctx, peer_data);
+            enqueueMessageTask(ctx, task_fn);
+            JS_FreeValue(ctx, task_fn);
+        }
+    }
+
+    return jsUndefined();
+}
+
+@c fn qjs_broadcastchannel_close(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_broadcastchannel_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr.?)) };
+    if (data.closed) return jsUndefined();
+    data.closed = true;
+    if (data.bc_id > 0) {
+        const global = JS_GetGlobalObject(ctx);
+        const bc_close = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_bc_close") };
+        if (JS_IsFunction(ctx, bc_close)) {
+            let args: [1]JSValue = [jsInt(@intCast(data.bc_id))];
+            const r = unsafe { JS_Call(ctx, bc_close, global, 1, @ptrCast(&args)) };
+            if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+        }
+        JS_FreeValue(ctx, bc_close);
+        JS_FreeValue(ctx, global);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_capsurf_bc_deliver(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    let ch_id32: i32 = 0;
+    if (JS_ToInt32(ctx, &ch_id32, unsafe { argv[0] }) < 0) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    const ch_id: i64 = @intCast(ch_id32);
+
+    let target_obj = jsUndefined();
+    let found = false;
+    for (slot of g_bc_slots.items) {
+        if (!slot.active) continue;
+        if (pdata := slot.data_ptr) {
+            if (pdata.bc_id == ch_id && !pdata.closed) {
+                target_obj = slot.bc_obj;
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found) return jsUndefined();
+
+    const origin_arg = unsafe { argv[1] };
+    let olen: usize = 0;
+    let origin_slice: []const u8 = "null";
+    let optr: [*]const u8!? = null;
+    if (!jsIsUndefined(origin_arg) && !jsIsNull(origin_arg)) {
+        optr = JS_ToCStringLen2(ctx, &olen, origin_arg, 0);
+        if (optr != null) origin_slice = unsafe { optr.?[0..olen] };
+    }
+
+    const json_arg = unsafe { argv[2] };
+    let msg_data = jsUndefined();
+    let jlen: usize = 0;
+    if (jptr := JS_ToCStringLen2(ctx, &jlen, json_arg, 0)) {
+        msg_data = unsafe { JS_ParseJSON(ctx, @ptrCast(jptr), jlen, "<bc>") };
+        if (jsIsException(msg_data)) {
+            clearPendingException(ctx);
+            msg_data = JS_DupValue(ctx, json_arg);
+        }
+        JS_FreeCString(ctx, jptr);
+    } else {
+        clearPendingException(ctx);
+        msg_data = JS_DupValue(ctx, json_arg);
+    }
+
+    const evt = createMessageEventObj(ctx, "message", msg_data, jsUndefined(), origin_slice, false);
+    if (optr != null) JS_FreeCString(ctx, optr);
+    JS_FreeValue(ctx, msg_data);
+    dispatchEventOnTarget(ctx, target_obj, evt);
+    JS_FreeValue(ctx, evt);
+    return jsUndefined();
+}
+
+// ---------------------------------------------------------------------------
+// Registration Entry Point
+// ---------------------------------------------------------------------------
+
+pub fn registerMessagingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    // Resolve EventTarget.prototype
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "EventTarget") };
+    defer JS_FreeValue(ctx, et_ctor);
+    let et_proto = jsUndefined();
+    if (!jsIsUndefined(et_ctor) && !jsIsException(et_ctor)) {
+        et_proto = unsafe { JS_GetPropertyStr(ctx, et_ctor, "prototype") };
+    }
+    defer JS_FreeValue(ctx, et_proto);
+
+    // 1. structuredClone & __capsurf_structured_clone
+    webidlDefineMethod(ctx, global_obj, "structuredClone", qjs_structured_clone, 1);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_structured_clone", qjs_capsurf_structured_clone, 3);
+
+    // 2. MessagePort (inherits EventTarget.prototype)
+    if (g_messageport_class_id == 0) * = JS_NewClassID(rt, &g_messageport_class_id);
+    let mp_def = JSClassDef{
+        class_name: "MessagePort",
+        finalizer: qjs_messageport_finalizer,
+        gc_mark: qjs_messageport_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_messageport_class_id, &mp_def);
+    webidlRegisterDescriptor(g_messageport_class_id, 0, "MessagePort");
+    const mp_proto = JS_NewObject(ctx);
+    if (!jsIsUndefined(et_proto) && !jsIsException(et_proto) && et_proto.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, mp_proto, et_proto);
+    }
+    webidlDefineGetterSetter(ctx, mp_proto, "onmessage", qjs_messageport_get_onmessage, qjs_messageport_set_onmessage);
+    webidlDefineGetterSetter(ctx, mp_proto, "onclose", qjs_messageport_get_onclose, qjs_messageport_set_onclose);
+    webidlDefineMethod(ctx, mp_proto, "start", qjs_messageport_start, 0);
+    webidlDefineMethod(ctx, mp_proto, "close", qjs_messageport_close, 0);
+    webidlDefineMethod(ctx, mp_proto, "postMessage", qjs_messageport_postmessage, 1);
+    webidlDefineToStringTag(ctx, mp_proto, "MessagePort");
+    JS_SetClassProto(ctx, g_messageport_class_id, JS_DupValue(ctx, mp_proto));
+    const mp_ctor = unsafe { JS_NewCFunction2(ctx, qjs_messageport_ctor, "MessagePort", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, mp_ctor, mp_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "MessagePort", mp_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, mp_proto);
+
+    // 3. MessageChannel
+    if (g_messagechannel_class_id == 0) * = JS_NewClassID(rt, &g_messagechannel_class_id);
+    let mc_def = JSClassDef{
+        class_name: "MessageChannel",
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_messagechannel_class_id, &mc_def);
+    webidlRegisterDescriptor(g_messagechannel_class_id, 0, "MessageChannel");
+    const mc_proto = JS_NewObject(ctx);
+    webidlDefineToStringTag(ctx, mc_proto, "MessageChannel");
+    JS_SetClassProto(ctx, g_messagechannel_class_id, JS_DupValue(ctx, mc_proto));
+    const mc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_messagechannel_ctor, "MessageChannel", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, mc_ctor, mc_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "MessageChannel", mc_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, mc_proto);
+
+    // 4. BroadcastChannel (inherits EventTarget.prototype)
+    if (g_broadcastchannel_class_id == 0) * = JS_NewClassID(rt, &g_broadcastchannel_class_id);
+    let bc_def = JSClassDef{
+        class_name: "BroadcastChannel",
+        finalizer: qjs_broadcastchannel_finalizer,
+        gc_mark: qjs_broadcastchannel_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_broadcastchannel_class_id, &bc_def);
+    webidlRegisterDescriptor(g_broadcastchannel_class_id, 0, "BroadcastChannel");
+    const bc_proto = JS_NewObject(ctx);
+    if (!jsIsUndefined(et_proto) && !jsIsException(et_proto) && et_proto.tag == JS_TAG_OBJECT) {
+        * = JS_SetPrototype(ctx, bc_proto, et_proto);
+    }
+    webidlDefineGetterSetter(ctx, bc_proto, "name", qjs_broadcastchannel_get_name, null);
+    webidlDefineGetterSetter(ctx, bc_proto, "onmessage", qjs_broadcastchannel_get_onmessage, qjs_broadcastchannel_set_onmessage);
+    webidlDefineGetterSetter(ctx, bc_proto, "onmessageerror", qjs_broadcastchannel_get_onmessageerror, qjs_broadcastchannel_set_onmessageerror);
+    webidlDefineMethod(ctx, bc_proto, "postMessage", qjs_broadcastchannel_postmessage, 1);
+    webidlDefineMethod(ctx, bc_proto, "close", qjs_broadcastchannel_close, 0);
+    webidlDefineToStringTag(ctx, bc_proto, "BroadcastChannel");
+    JS_SetClassProto(ctx, g_broadcastchannel_class_id, JS_DupValue(ctx, bc_proto));
+    const bc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_broadcastchannel_ctor, "BroadcastChannel", 1, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, bc_ctor, bc_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "BroadcastChannel", bc_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, bc_proto);
+
+    webidlDefineMethod(ctx, global_obj, "__capsurf_bc_deliver", qjs_capsurf_bc_deliver, 3);
+}

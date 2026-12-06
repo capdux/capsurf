@@ -6395,3 +6395,6 @@
 - **Phase 1325B (19 Standalone `Event` Subclasses Native CP Sink)**:
   - `src/js/impl/events_sub_impl.cp` (新增): 原生实现 `ErrorEvent`/`MessageEvent`/`StorageEvent`/`TransitionEvent`/`AnimationEvent` 等 19 个类（含 `gc_mark` 与 `Event` 基类继承）。
   - `src/js/dom_binding.cp`, `src/js/shim/events/event.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 暴露 `__capsurf_register_event_subclasses` 并删除 `event.js` 669 行；`runtime.js` 降至 `4,035,481` B（-27,434 B）。
+- **Phase 1326A (`structuredClone`, `MessagePort`, `MessageChannel`, `BroadcastChannel` Native CP Sink)**:
+  - `src/js/impl/messaging_impl.cp` (新增): 原生实现 `structuredClone`（循环引用/transferList/`ArrayBuffer` & `MessagePort` 转移）、`MessagePort`/`MessageChannel`（槽位表防悬垂）与 `BroadcastChannel`（跨上下文 + 同上下文 peers 投递）。
+  - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 暴露 `__capsurf_register_messaging_classes` 并删除 `window.js` 581 行；`runtime.js` 降至 `4,014,338` B（-21,143 B）。
