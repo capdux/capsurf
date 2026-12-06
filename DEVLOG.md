@@ -4265,3 +4265,5 @@
   - `svg_classes_impl.cp` 一次编译通过 9/9，`runtime.js` 降至 `1,860,771` B（累计瘦身 2,423,245 B）。
 - **Phase 1347B — `Element.style` 代理与方向性/禁用状态引擎下沉 CP 底座**:
   - `element_style_dir_impl.cp` 上线并一次通过 9/9，`runtime.js` 降至 `1,842,014` B（累计瘦身 2,442,002 B）。
+- **Phase 1348A — CSS Color 4 与相对颜色引擎下沉 CP 底座（突破 2.50 MB 瘦身）**:
+  - `cssom_color_impl.cp` 上线并删减 `cssom.js` 1,270 行，`runtime.js` 降至 `1,781,304` B（累计瘦身 2,502,712 B）。
