@@ -6423,3 +6423,7 @@
   - `src/js/impl/attr_map_impl.cp` (新增): 原生实现 `Attr` 与 `NamedNodeMap`（`JSClassExoticMethods`）。
   - `src/js/impl/navigator_impl.cp` (新增): 原生实现 `Navigator`、`Screen`、`ScreenOrientation`、`MediaQueryList`、`MediaQueryListEvent`、`matchMedia`。
   - `src/js/dom_binding.cp`, `src/js/shim/collections.js`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `collections.js` 403 行与 `window.js` 321 行；`runtime.js` 降至 `3,829,909` B（-29,238 B）。
+- **Phase 1330A (13 UI Event Subclasses + `Headers` Native CP Sink)**:
+  - `src/js/impl/ui_events_impl.cp` (新增): 原生实现 `UIEvent`..`TouchEvent` 13 个事件与触摸类。
+  - `src/js/impl/fetch_impl.cp` (新增): 原生实现 `Headers`、`Headers Iterator` 与五态 guard 校验。
+  - `src/js/dom_binding.cp`, `src/js/shim/events/event.js`, `src/js/shim/file.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `event.js` 755 行与 `file.js` 266 行；`runtime.js` 降至 `3,789,908` B（-40,001 B）。

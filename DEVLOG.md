@@ -4193,3 +4193,5 @@
   - `observer_impl.cp` 与 `highlight_scheduler_impl.cp` 单波削减 `window.js` 863 行（~38.5 KB），累计瘦身突破 424 KB。
 - **Phase 1329B — `Attr`/`NamedNodeMap` 与 `Screen`/`matchMedia` 下沉 CP 底座**:
   - `collections.js` 仅余 `HTMLCollection`/`RadioNodeList`；`matchMedia` 与 `Screen` 全部原生化。
+- **Phase 1330A — UI 事件群与 Fetch `Headers` 下沉 CP 底座**:
+  - `event.js` 仅余基类 `Event`/`CustomEvent`（~390 行），其余 32 个子类已全部下沉 CP；`fetch_impl.cp` 通过 `_guard` getter/setter 与 `Request`/`Response` 无缝衔接。

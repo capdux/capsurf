@@ -25,6 +25,8 @@ import { registerObserverClasses } from "./impl/observer_impl.cp";
 import { registerHighlightSchedulerClasses } from "./impl/highlight_scheduler_impl.cp";
 import { registerAttrMapClasses } from "./impl/attr_map_impl.cp";
 import { registerNavigatorClasses } from "./impl/navigator_impl.cp";
+import { registerUiEventSubclasses } from "./impl/ui_events_impl.cp";
+import { registerFetchClasses } from "./impl/fetch_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5230,6 +5232,17 @@ let g_dom_raw_rt_ptr: *!? = null;
     return jsUndefined();
 }
 
+@c fn js_capsurf_register_ui_event_subclasses(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    if (ptr := g_dom_raw_rt_ptr) {
+        const rt = unsafe { @as(*JSRuntime, @ptrCast(ptr)) };
+        const g = JS_GetGlobalObject(ctx);
+        registerUiEventSubclasses(ctx, rt, g);
+        JS_FreeValue(ctx, g);
+    }
+    return jsUndefined();
+}
+
 @c fn js_capsurf_native_pump_timers(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     const ptr = JS_GetContextOpaque(ctx);
@@ -5527,6 +5540,7 @@ pub fn mountDom(
     registerSelectionClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerObserverClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerAttrMapClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerFetchClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_doc", js_capsurf_parse_html_doc, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_event_subclasses", js_capsurf_register_event_subclasses, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_messaging_classes", js_capsurf_register_messaging_classes, 0);
@@ -5534,6 +5548,7 @@ pub fn mountDom(
     defineMethod(raw_ctx, global_obj, "__capsurf_register_performance_classes", js_capsurf_register_performance_classes, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_highlight_scheduler_classes", js_capsurf_register_highlight_scheduler_classes, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_navigator_classes", js_capsurf_register_navigator_classes, 0);
+    defineMethod(raw_ctx, global_obj, "__capsurf_register_ui_event_subclasses", js_capsurf_register_ui_event_subclasses, 0);
 
     const saved_limit = ctx.runtime.state.reduction_limit;
     ctx.runtime.state.reduction_limit = 0;
