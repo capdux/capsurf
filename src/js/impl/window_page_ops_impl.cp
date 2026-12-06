@@ -15,6 +15,8 @@ import {
     JS_GetPropertyStr,
     JS_SetPropertyStr,
     JS_GetPropertyUint32,
+    JS_SetPropertyUint32,
+    JS_NewArray,
     JS_GetProperty,
     JS_DefinePropertyValueStr,
     JS_DefinePropertyValue,
@@ -638,6 +640,9 @@ fn poGetPrototype(ctx: *JSContext, g: JSValue, obj: JSValue): JSValue {
 pub fn registerWindowPageOps(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, global, "__capsurf_install_window_page_ops", qjs_install_window_page_ops, 0);
     webidlDefineMethod(ctx, global, "__capsurf_install_index_tail", qjs_install_index_tail, 0);
+    webidlDefineMethod(ctx, global, "__capsurf_makeTagCollection", qjs_po_make_tag_collection, 2);
+    webidlDefineMethod(ctx, global, "__capsurf_makeTagNSCollection", qjs_po_make_tag_ns_collection, 3);
+    webidlDefineMethod(ctx, global, "__capsurf_makeClassCollection", qjs_po_make_class_collection, 2);
 }
 
 // ============================================================================
@@ -911,4 +916,251 @@ pub fn registerWindowPageOps(ctx: *JSContext, global: JSValue) {
         poClearExc(ctx);
     }
     return jsUndefined();
+}
+
+// ============================================================================
+// Live HTMLCollection Helpers (_makeTagCollection, _makeTagNSCollection, _makeClassCollection)
+// ============================================================================
+
+fn poGetOwnerDocHtmlFlag(ctx: *JSContext, root: JSValue): bool {
+    const od = unsafe { JS_GetPropertyStr(ctx, root, "ownerDocument") };
+    const doc = if (poIsObj(od)) od else JS_DupValue(ctx, root);
+    if (poIsObj(od)) {} else JS_FreeValue(ctx, od);
+    defer JS_FreeValue(ctx, doc);
+    const ct_v = unsafe { JS_GetPropertyStr(ctx, doc, "contentType") };
+    defer JS_FreeValue(ctx, ct_v);
+    if (jsIsUndefined(ct_v) || jsIsNull(ct_v)) return true;
+    const alloc = std.heap.c_allocator;
+    const ct = poToSlice(ctx, alloc, ct_v);
+    defer alloc.free(ct);
+    return !std.mem.eql(u8, ct, "application/xml") && !std.mem.eql(u8, ct, "text/xml");
+}
+
+fn poWalkElementsUpgrade(ctx: *JSContext, g: JSValue, node: JSValue, arr: JSValue, idx: *u32, mode: i32, q: []const u8, ns: []const u8, has_ns: bool, cls_tokens: []const []const u8, is_html_doc: bool) {
+    if (!poIsObj(node)) return;
+    const alloc = std.heap.c_allocator;
+    const up_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_upgradeElement") };
+    defer JS_FreeValue(ctx, up_fn);
+
+    let stack: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer {
+        for (sv of stack.items) JS_FreeValue(ctx, sv);
+        stack.deinit(alloc);
+    }
+    let cur = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
+    while (poIsObj(cur)) {
+        let matched = false;
+        const nt_v = unsafe { JS_GetPropertyStr(ctx, cur, "nodeType") };
+        let nt: i32 = 0;
+        * = JS_ToInt32(ctx, &nt, nt_v);
+        JS_FreeValue(ctx, nt_v);
+        if (nt == 1) {
+            if (mode == 0) {
+                if (std.mem.eql(u8, q, "*")) {
+                    matched = true;
+                } else {
+                    let tn = unsafe { JS_GetPropertyStr(ctx, cur, "tagName") };
+                    if (jsIsUndefined(tn) || jsIsNull(tn)) { JS_FreeValue(ctx, tn); tn = unsafe { JS_GetPropertyStr(ctx, cur, "nodeName") }; }
+                    const ts = poToSlice(ctx, alloc, tn);
+                    JS_FreeValue(ctx, tn);
+                    const ns_v = unsafe { JS_GetPropertyStr(ctx, cur, "namespaceURI") };
+                    let is_html_el = jsIsUndefined(ns_v) || jsIsNull(ns_v) || !jsToBool(ctx, ns_v);
+                    if (!is_html_el) {
+                        const nss = poToSlice(ctx, alloc, ns_v);
+                        is_html_el = std.mem.eql(u8, nss, "http://www.w3.org/1999/xhtml");
+                        alloc.free(nss);
+                    }
+                    JS_FreeValue(ctx, ns_v);
+                    matched = if (is_html_doc && is_html_el) std.ascii.eqlIgnoreCase(ts, q) else std.mem.eql(u8, ts, q);
+                    alloc.free(ts);
+                }
+            } else if (mode == 1) {
+                const ns_v = unsafe { JS_GetPropertyStr(ctx, cur, "namespaceURI") };
+                let ns_match = false;
+                if (has_ns && std.mem.eql(u8, ns, "*")) {
+                    ns_match = true;
+                } else if (!has_ns) {
+                    ns_match = jsIsNull(ns_v);
+                } else if (jsIsUndefined(ns_v)) {
+                    ns_match = std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml");
+                } else if (!jsIsNull(ns_v)) {
+                    const nss = poToSlice(ctx, alloc, ns_v);
+                    ns_match = std.mem.eql(u8, nss, ns);
+                    alloc.free(nss);
+                }
+                JS_FreeValue(ctx, ns_v);
+                if (ns_match) {
+                    if (std.mem.eql(u8, q, "*")) {
+                        matched = true;
+                    } else {
+                        const ln_v = unsafe { JS_GetPropertyStr(ctx, cur, "localName") };
+                        let lns: []u8 = undefined;
+                        if (!jsIsUndefined(ln_v) && !jsIsNull(ln_v) && jsToBool(ctx, ln_v)) {
+                            lns = poToSlice(ctx, alloc, ln_v);
+                        } else {
+                            let tn = unsafe { JS_GetPropertyStr(ctx, cur, "tagName") };
+                            if (jsIsUndefined(tn) || jsIsNull(tn)) { JS_FreeValue(ctx, tn); tn = unsafe { JS_GetPropertyStr(ctx, cur, "nodeName") }; }
+                            lns = poToSlice(ctx, alloc, tn);
+                            JS_FreeValue(ctx, tn);
+                            let li: usize = 0;
+                            while (li < lns.len) : (li += 1) lns[li] = std.ascii.toLower(lns[li]);
+                        }
+                        JS_FreeValue(ctx, ln_v);
+                        matched = std.mem.eql(u8, lns, q);
+                        alloc.free(lns);
+                    }
+                }
+            } else {
+                const ga = unsafe { JS_GetPropertyStr(ctx, cur, "getAttribute") };
+                let cv = jsUndefined();
+                if (JS_IsFunction(ctx, ga)) {
+                    let gargs: [1]JSValue = [jsNewString(ctx, "class")];
+                    cv = unsafe { JS_Call(ctx, ga, cur, 1, @ptrCast(&gargs[0])) };
+                    JS_FreeValue(ctx, gargs[0]);
+                    if (jsIsException(cv)) { poClearExc(ctx); cv = jsUndefined(); }
+                } else {
+                    cv = unsafe { JS_GetPropertyStr(ctx, cur, "className") };
+                }
+                JS_FreeValue(ctx, ga);
+                if (!jsIsUndefined(cv) && !jsIsNull(cv)) {
+                    const cs = poToSlice(ctx, alloc, cv);
+                    if (cs.len > 0) {
+                        matched = true;
+                        for (tok of cls_tokens) {
+                            let found_t = false;
+                            let it = std.mem.tokenizeAny(u8, cs, " \t\r\n\x0c");
+                            while (et := it.next()) {
+                                if (std.mem.eql(u8, et, tok)) { found_t = true; break; }
+                            }
+                            if (!found_t) { matched = false; break; }
+                        }
+                    }
+                    alloc.free(cs);
+                }
+                JS_FreeValue(ctx, cv);
+            }
+        }
+
+        if (matched) {
+            let item = JS_DupValue(ctx, cur);
+            if (JS_IsFunction(ctx, up_fn)) {
+                let uargs: [1]JSValue = [item];
+                const ur = unsafe { JS_Call(ctx, up_fn, g, 1, @ptrCast(&uargs[0])) };
+                if (!jsIsException(ur)) { JS_FreeValue(ctx, item); item = ur; } else poClearExc(ctx);
+            }
+            * = unsafe { JS_SetPropertyUint32(ctx, arr, idx.*, item) };
+            idx.* += 1;
+        }
+
+        const fc = unsafe { JS_GetPropertyStr(ctx, cur, "firstChild") };
+        const nsib = unsafe { JS_GetPropertyStr(ctx, cur, "nextSibling") };
+        JS_FreeValue(ctx, cur);
+        if (poIsObj(fc)) {
+            if (poIsObj(nsib)) stack.append(alloc, nsib) catch JS_FreeValue(ctx, nsib);
+            cur = fc;
+        } else {
+            JS_FreeValue(ctx, fc);
+            if (poIsObj(nsib)) {
+                cur = nsib;
+            } else if (stack.items.len > 0) {
+                cur = stack.pop().?;
+            } else {
+                cur = jsNull();
+            }
+        }
+    }
+    JS_FreeValue(ctx, cur);
+}
+
+@c fn qjs_po_col_get_list(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    const root = unsafe { func_data[0] };
+    const arg1 = unsafe { func_data[1] };
+    const arg2 = unsafe { func_data[2] };
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const arr = JS_NewArray(ctx);
+    if (!poIsObj(root)) return arr;
+
+    const alloc = std.heap.c_allocator;
+    let idx: u32 = 0;
+    const empty_toks: [0][]const u8 = [];
+    if (magic == 0) {
+        const q = poToSlice(ctx, alloc, arg1);
+        defer alloc.free(q);
+        const is_html_doc = poGetOwnerDocHtmlFlag(ctx, root);
+        poWalkElementsUpgrade(ctx, g, root, arr, &idx, 0, q, "", false, empty_toks[0..], is_html_doc);
+    } else if (magic == 1) {
+        const has_ns = !jsIsNull(arg1) && !jsIsUndefined(arg1) && jsToBool(ctx, arg1);
+        const ns = if (has_ns) poToSlice(ctx, alloc, arg1) else alloc.dupe(u8, "") catch unreachable;
+        defer alloc.free(ns);
+        const ln = poToSlice(ctx, alloc, arg2);
+        defer alloc.free(ln);
+        poWalkElementsUpgrade(ctx, g, root, arr, &idx, 1, ln, ns, has_ns, empty_toks[0..], false);
+    } else {
+        const cs = poToSlice(ctx, alloc, arg1);
+        defer alloc.free(cs);
+        let toks: std.ArrayListUnmanaged([]const u8) = .empty;
+        defer toks.deinit(alloc);
+        let it = std.mem.tokenizeAny(u8, cs, " \t\r\n\x0c");
+        while (t := it.next()) {
+            toks.append(alloc, t) catch {};
+        }
+        if (toks.items.len > 0) {
+            poWalkElementsUpgrade(ctx, g, root, arr, &idx, 2, "", "", false, toks.items, false);
+        }
+    }
+    return arr;
+}
+
+fn poWrapHtmlCollection(ctx: *JSContext, g: JSValue, get_list_fn: JSValue): JSValue {
+    const mhc = unsafe { JS_GetPropertyStr(ctx, g, "makeHtmlCollection") };
+    defer JS_FreeValue(ctx, mhc);
+    if (JS_IsFunction(ctx, mhc)) {
+        let args: [1]JSValue = [get_list_fn];
+        const r = unsafe { JS_Call(ctx, mhc, g, 1, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, get_list_fn);
+        return r;
+    }
+    let dummy: [1]JSValue = [jsUndefined()];
+    const r = unsafe { JS_Call(ctx, get_list_fn, g, 0, @ptrCast(&dummy[0])) };
+    JS_FreeValue(ctx, get_list_fn);
+    return r;
+}
+
+@c fn qjs_po_make_tag_collection(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const root = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const q = if (argc >= 2) unsafe { argv[1] } else jsNewString(ctx, "");
+    let fdata: [3]JSValue = [root, q, jsUndefined()];
+    const gfn = unsafe { JS_NewCFunctionData2(ctx, qjs_po_col_get_list, "getList", 0, 0, 3, @ptrCast(&fdata[0])) };
+    if (argc < 2) JS_FreeValue(ctx, q);
+    return poWrapHtmlCollection(ctx, g, gfn);
+}
+
+@c fn qjs_po_make_tag_ns_collection(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const root = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const ns = if (argc >= 2) unsafe { argv[1] } else jsNull();
+    const ln = if (argc >= 3) unsafe { argv[2] } else jsNewString(ctx, "");
+    let fdata: [3]JSValue = [root, ns, ln];
+    const gfn = unsafe { JS_NewCFunctionData2(ctx, qjs_po_col_get_list, "getList", 0, 1, 3, @ptrCast(&fdata[0])) };
+    if (argc < 3) JS_FreeValue(ctx, ln);
+    return poWrapHtmlCollection(ctx, g, gfn);
+}
+
+@c fn qjs_po_make_class_collection(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const root = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const cls = if (argc >= 2) unsafe { argv[1] } else jsNewString(ctx, "");
+    let fdata: [3]JSValue = [root, cls, jsUndefined()];
+    const gfn = unsafe { JS_NewCFunctionData2(ctx, qjs_po_col_get_list, "getList", 0, 2, 3, @ptrCast(&fdata[0])) };
+    if (argc < 2) JS_FreeValue(ctx, cls);
+    return poWrapHtmlCollection(ctx, g, gfn);
 }

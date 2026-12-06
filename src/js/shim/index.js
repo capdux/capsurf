@@ -2,68 +2,9 @@
 // Aligned with vendor/kitesurf/packages/dom-shim/src/index.ts
 // Entry point for CapSurf Web API Runtime Shim.
 
-function _makeTagCollection(root, qualifiedName) {
-  const q = String(qualifiedName);
-  const isWildcard = (q === "*");
-  const qLower = q.toLowerCase();
-  const getList = function () {
-    if (typeof findInSubtree !== "function") return [];
-    const isHtmlDoc = !root.ownerDocument ? (root.contentType !== "application/xml" && root.contentType !== "text/xml") : (root.ownerDocument.contentType !== "application/xml" && root.ownerDocument.contentType !== "text/xml");
-    const list = findInSubtree(root, function (el) {
-      if (isWildcard) return true;
-      const tag = el.tagName || el.nodeName || "";
-      const isHtmlEl = !el.namespaceURI || el.namespaceURI === "http://www.w3.org/1999/xhtml";
-      return (isHtmlDoc && isHtmlEl) ? (tag.toLowerCase() === qLower) : (tag === q);
-    }, false) || [];
-    if (typeof upgradeElement === "function") {
-      for (let i = 0; i < list.length; i++) list[i] = upgradeElement(list[i]);
-    }
-    return list;
-  };
-  return (typeof makeHtmlCollection === "function") ? makeHtmlCollection(getList) : getList();
-}
-
-function _makeTagNSCollection(root, namespace, localName) {
-  const ns = (namespace === null || namespace === undefined || namespace === "") ? null : String(namespace);
-  const ln = String(localName);
-  const getList = function () {
-    if (typeof findInSubtree !== "function") return [];
-    const list = findInSubtree(root, function (el) {
-      const elNs = el.namespaceURI !== undefined ? el.namespaceURI : "http://www.w3.org/1999/xhtml";
-      const elLn = el.localName || (el.tagName || el.nodeName || "").toLowerCase();
-      const nsMatch = (ns === "*") || (elNs === ns);
-      const lnMatch = (ln === "*") || (elLn === ln);
-      return nsMatch && lnMatch;
-    }, false) || [];
-    if (typeof upgradeElement === "function") {
-      for (let i = 0; i < list.length; i++) list[i] = upgradeElement(list[i]);
-    }
-    return list;
-  };
-  return (typeof makeHtmlCollection === "function") ? makeHtmlCollection(getList) : getList();
-}
-
-function _makeClassCollection(root, classNames) {
-  const tokens = String(classNames).split(/[ \t\r\n\f]+/).filter(Boolean);
-  const getList = function () {
-    if (tokens.length === 0 || typeof findInSubtree !== "function") return [];
-    const list = findInSubtree(root, function (el) {
-      const cls = (typeof el.getAttribute === "function" ? el.getAttribute("class") : el.className) || "";
-      if (!cls) return false;
-      const elTokens = String(cls).split(/[ \t\r\n\f]+/);
-      for (let i = 0; i < tokens.length; i++) {
-        if (elTokens.indexOf(tokens[i]) === -1) return false;
-      }
-      return true;
-    }, false) || [];
-    if (typeof upgradeElement === "function") {
-      for (let i = 0; i < list.length; i++) list[i] = upgradeElement(list[i]);
-    }
-    return list;
-  };
-  return (typeof makeHtmlCollection === "function") ? makeHtmlCollection(getList) : getList();
-}
-
+function _makeTagCollection(root, q) { return globalThis.__capsurf_makeTagCollection(root, q); }
+function _makeTagNSCollection(root, ns, ln) { return globalThis.__capsurf_makeTagNSCollection(root, ns, ln); }
+function _makeClassCollection(root, cls) { return globalThis.__capsurf_makeClassCollection(root, cls); }
 function installShim(global) {
   try {
     Object.defineProperty(global, "__capsurf_nativeEvents", {

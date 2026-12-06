@@ -6597,3 +6597,6 @@
 - **Phase 1358A (`node_core_impl.cp` `baseURI` Native CP Sink)**:
   - `src/js/impl/node_core_impl.cp` (修改): 新增 `__capsurf_computeDocumentBaseURI` 与 `Node.prototype.baseURI`。
   - `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 精简 `node-base.js` 35 行；`runtime.js` 降至 `1,160,504` B（-1,320 B）。
+- **Phase 1358B (`window_page_ops_impl.cp` Live Collection Helpers Native CP Sink)**:
+  - `src/js/impl/window_page_ops_impl.cp` (修改): 新增 `__capsurf_makeTagCollection`/`__capsurf_makeTagNSCollection`/`__capsurf_makeClassCollection`。
+  - `src/js/shim/index.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 精简 `index.js` 61 行；`runtime.js` 降至 `1,157,808` B（-2,696 B）。
