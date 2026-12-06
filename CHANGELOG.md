@@ -6336,3 +6336,6 @@
 
 ## [Phase 1316B] 第 3 刀二波：Canvas2D SVG Path2D 解析下沉 cap:gfx (-4.8KB runtime.js)
 - `src/js/impl/canvas2d_impl.cp`, `src/js/shim/canvas2d.js`: 接入 `cap:gfx` `Path2D.parseSvgPath`，物理删除 `canvas2d.js` 中 150 行 `_parseSvgPathData` JS 实现；`runtime.js` 再降 **-4,845 B** 至 **`4,264,957` 字节**（`test_js_dom.cp` **9/9 PASS**，`2d.path.stroke` **13/13** + `drawing-rectangles` **32/32** = **45/45 PASS**）。
+
+## [Phase 1317] 第 4 刀：Canvas2D fill/stroke 扫描线光栅化下沉 cap:gfx (-8.9KB runtime.js)
+- `src/js/impl/canvas2d_impl.cp`, `src/js/shim/canvas2d.js`: 新增 `__capsurf_canvas_fill_ops` 与 `__capsurf_canvas_stroke_ops` 零拷贝直连 `cap:gfx` `Canvas2D` (`fillPath` / `strokePath`)，物理删除 `canvas2d.js` 中 277 行 `_flattenPathOps` 与扫描线光栅化循环；`runtime.js` 再降 **-8,909 B** 至 **`4,256,048` 字节**（`test_js_dom.cp` **9/9 PASS**，Canvas2D `2d.path.stroke` **13/13** + `2d.path.fill` **9/9** + `drawing-rectangles` **32/32** = **54/54 PASS**）。

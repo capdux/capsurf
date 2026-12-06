@@ -9899,3 +9899,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1316B]** **第 3 刀二波：`Canvas2D` SVG `Path2D` 解析下沉 `cap:gfx`**：
   - `src/js/impl/canvas2d_impl.cp` + `src/js/shim/canvas2d.js`：接入 `cap:gfx.Path2D.parseSvgPath`，删除 150 行 `_parseSvgPathData` JS 实现，`runtime.js` 降至 **`4,264,957` 字节（-4,845 B，累计 -19,059 B）**。
   - 验证：`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**，`html/canvas/element/path-objects/2d.path.stroke` **13/13** + `drawing-rectangles-to-the-canvas/` **32/32** = **45/45 PASS**。
+
+- **[2026-12-06 Phase 1317]** **第 4 刀：`Canvas2D` `fill`/`stroke` 光栅化下沉 `cap:gfx`**：
+  - `src/js/impl/canvas2d_impl.cp` + `src/js/shim/canvas2d.js`：接入 `cap:gfx.fillPath` / `strokePath` 零拷贝渲染，物理删除 277 行 JS 扫描线与扁平化循环，`runtime.js` 降至 **`4,256,048` 字节（-8,909 B，累计 -27,968 B）**。
+  - 验证：`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**，`2d.path.stroke` **13/13** + `2d.path.fill` **9/9** + `drawing-rectangles` **32/32** = **54/54 PASS**。
