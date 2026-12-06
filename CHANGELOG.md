@@ -6588,3 +6588,6 @@
 - **Phase 1356B (`cssom_computed_impl.cp` `CSSStyleValue`/`computedStyleMap` Native CP Sink)**:
   - `src/js/impl/cssom_computed_impl.cp` (修改): 新增 `__capsurf_install_cssom_typed_tail`（`CSSStyleValue`/`CSSUnitValue`/`CSSUnparsedValue` 与 `Element.prototype.computedStyleMap`）。
   - `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `cssom.js` 末尾 63 行；`runtime.js` 降至 `1,175,829` B（-3,354 B）。
+- **Phase 1357A (`cssom_rules_impl.cp` Stylesheet Helpers Native CP Sink)**:
+  - `src/js/impl/cssom_rules_impl.cp` (修改): 新增 `parseScopePrelude`、`splitStylesheetRules`、`resolveUrlsInCssText`、`detachStyleSheet` 与 `getOrCreateStyleSheet`。
+  - `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `cssom.js` 159 行；`runtime.js` 降至 `1,169,568` B（-6,261 B）。

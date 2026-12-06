@@ -4301,3 +4301,5 @@
   - `window_page_ops_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,179,183` B（累计瘦身 3,104,833 B，减幅达 72.48%）。
 - **Phase 1356B — `CSSStyleValue`/`CSSUnitValue`/`CSSUnparsedValue` 与 `computedStyleMap` 下沉 CP 底座**:
   - `cssom_computed_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,175,829` B（累计瘦身 3,108,187 B，减幅达 72.55%）。
+- **Phase 1357A — `parseScopePrelude`/`splitStylesheetRules`/`resolveUrlsInCssText` 下沉 CP 底座**:
+  - `cssom_rules_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,169,568` B（累计瘦身 3,114,448 B，减幅达 72.70%）。

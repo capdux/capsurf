@@ -35,9 +35,11 @@ import {
     JS_CFUNC_constructor,
     JS_CFUNC_generic,
     JS_Call,
+    JS_CallConstructor,
     JS_ToCStringLen2,
     JS_FreeCString,
     JS_FreeValue,
+    JS_GetException,
     JS_FreeValueRT,
     JS_MarkValue,
     JS_DupValue,
@@ -53,6 +55,7 @@ import {
     JS_PROP_ENUMERABLE,
     JS_PROP_CONFIGURABLE,
     JS_TAG_OBJECT,
+    JS_TAG_STRING,
     jsInt,
     jsBool,
     jsToBool,
@@ -2811,4 +2814,429 @@ pub fn registerCssomRuleClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     * = JS_SetConstructor(ctx, ssl_ctor, ssl_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "StyleSheetList", ssl_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, ssl_proto);
+
+    webidlDefineMethod(ctx, global_obj, "parseScopePrelude", qjs_cr_parse_scope_prelude, 1);
+    webidlDefineMethod(ctx, global_obj, "splitStylesheetRules", qjs_cr_split_stylesheet_rules, 1);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_splitStylesheetRules", qjs_cr_split_stylesheet_rules, 1);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_resolveUrlsInCssText", qjs_cr_resolve_urls_in_css_text, 2);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_detachStyleSheet", qjs_cr_detach_stylesheet, 1);
+    webidlDefineMethod(ctx, global_obj, "getOrCreateStyleSheet", qjs_cr_get_or_create_stylesheet, 1);
+}
+
+// ============================================================================
+// Stylesheet Helpers (parseScopePrelude, splitStylesheetRules, resolveUrlsInCssText, detachStyleSheet, getOrCreateStyleSheet)
+// ============================================================================
+
+fn crTrim(s: []const u8): []const u8 {
+    return std.mem.trim(u8, s, " \t\r\n\x0c");
+}
+
+fn crStripCommentsAlloc(alloc: std.mem.Allocator, src: []const u8): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < src.len) {
+        if (i + 1 < src.len && src[i] == '/' && src[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < src.len && !(src[i] == '*' && src[i + 1] == '/')) : (i += 1) {}
+            if (i + 1 < src.len) i += 2 else i = src.len;
+            continue;
+        }
+        * = out.append(alloc, src[i]) catch {};
+        i += 1;
+    }
+    return out.toOwnedSlice(alloc) catch alloc.dupe(u8, "") catch unreachable;
+}
+
+fn crStripHtmlCommentMarkers(s_in: []const u8): []const u8 {
+    let s = s_in;
+    while (std.mem.startsWith(u8, s, "<!--") || std.mem.startsWith(u8, s, "-->")) {
+        const off: usize = if (std.mem.startsWith(u8, s, "<!--")) 4 else 3;
+        s = crTrim(s[off..]);
+    }
+    return s;
+}
+
+@c fn qjs_cr_parse_scope_prelude(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const alloc = std.heap.c_allocator;
+    const raw = if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] }) && !jsIsNull(unsafe { argv[0] })) blk_r: {
+        let l: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &l, unsafe { argv[0] }, 0);
+        if (p == null) break :blk_r alloc.dupe(u8, "") catch unreachable;
+        defer JS_FreeCString(ctx, p);
+        break :blk_r alloc.dupe(u8, crTrim(unsafe { p.?[0..l] })) catch unreachable;
+    } else alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(raw);
+
+    const out = JS_NewObject(ctx);
+    if (raw.len == 0) {
+        * = unsafe { JS_SetPropertyStr(ctx, out, "start", jsNull()) };
+        * = unsafe { JS_SetPropertyStr(ctx, out, "end", jsNull()) };
+        * = unsafe { JS_SetPropertyStr(ctx, out, "valid", jsBool(true)) };
+        return out;
+    }
+
+    let pos: usize = 0;
+    while (pos < raw.len && (raw[pos] == ' ' || raw[pos] == '\t' || raw[pos] == '\r' || raw[pos] == '\n' || raw[pos] == '\x0c')) : (pos += 1) {}
+    let start_s: ([]const u8)? = null;
+    if (pos < raw.len && raw[pos] == '(') {
+        let d: i32 = 0;
+        let q: u8 = 0;
+        const begin = pos + 1;
+        let found = false;
+        while (pos < raw.len) : (pos += 1) {
+            const c = raw[pos];
+            if (q != 0) {
+                if (c == '\\' && pos + 1 < raw.len) { pos += 1; continue; }
+                if (c == q) q = 0;
+                continue;
+            }
+            if (c == '"' || c == '\'') q = c
+            else if (c == '(') d += 1
+            else if (c == ')') {
+                d -= 1;
+                if (d == 0) {
+                    start_s = crTrim(raw[begin..pos]);
+                    pos += 1;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found) {
+            * = unsafe { JS_SetPropertyStr(ctx, out, "start", jsNull()) };
+            * = unsafe { JS_SetPropertyStr(ctx, out, "end", jsNull()) };
+            * = unsafe { JS_SetPropertyStr(ctx, out, "valid", jsBool(false)) };
+            return out;
+        }
+        while (pos < raw.len && (raw[pos] == ' ' || raw[pos] == '\t' || raw[pos] == '\r' || raw[pos] == '\n' || raw[pos] == '\x0c')) : (pos += 1) {}
+    }
+
+    let end_s: ([]const u8)? = null;
+    if (pos < raw.len) {
+        if (pos + 2 > raw.len || !std.ascii.eqlIgnoreCase(raw[pos .. pos + 2], "to")) {
+            * = unsafe { JS_SetPropertyStr(ctx, out, "start", jsNull()) };
+            * = unsafe { JS_SetPropertyStr(ctx, out, "end", jsNull()) };
+            * = unsafe { JS_SetPropertyStr(ctx, out, "valid", jsBool(false)) };
+            return out;
+        }
+        pos += 2;
+        while (pos < raw.len && (raw[pos] == ' ' || raw[pos] == '\t' || raw[pos] == '\r' || raw[pos] == '\n' || raw[pos] == '\x0c')) : (pos += 1) {}
+        if (pos >= raw.len || raw[pos] != '(') {
+            * = unsafe { JS_SetPropertyStr(ctx, out, "start", jsNull()) };
+            * = unsafe { JS_SetPropertyStr(ctx, out, "end", jsNull()) };
+            * = unsafe { JS_SetPropertyStr(ctx, out, "valid", jsBool(false)) };
+            return out;
+        }
+        let d: i32 = 0;
+        let q: u8 = 0;
+        const begin = pos + 1;
+        let found = false;
+        while (pos < raw.len) : (pos += 1) {
+            const c = raw[pos];
+            if (q != 0) {
+                if (c == '\\' && pos + 1 < raw.len) { pos += 1; continue; }
+                if (c == q) q = 0;
+                continue;
+            }
+            if (c == '"' || c == '\'') q = c
+            else if (c == '(') d += 1
+            else if (c == ')') {
+                d -= 1;
+                if (d == 0) {
+                    end_s = crTrim(raw[begin..pos]);
+                    pos += 1;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found) {
+            * = unsafe { JS_SetPropertyStr(ctx, out, "start", jsNull()) };
+            * = unsafe { JS_SetPropertyStr(ctx, out, "end", jsNull()) };
+            * = unsafe { JS_SetPropertyStr(ctx, out, "valid", jsBool(false)) };
+            return out;
+        }
+        while (pos < raw.len && (raw[pos] == ' ' || raw[pos] == '\t' || raw[pos] == '\r' || raw[pos] == '\n' || raw[pos] == '\x0c')) : (pos += 1) {}
+    }
+
+    if (pos < raw.len) {
+        * = unsafe { JS_SetPropertyStr(ctx, out, "start", jsNull()) };
+        * = unsafe { JS_SetPropertyStr(ctx, out, "end", jsNull()) };
+        * = unsafe { JS_SetPropertyStr(ctx, out, "valid", jsBool(false)) };
+        return out;
+    }
+    * = unsafe { JS_SetPropertyStr(ctx, out, "start", if (ss := start_s) jsNewString(ctx, ss) else jsNull()) };
+    * = unsafe { JS_SetPropertyStr(ctx, out, "end", if (es := end_s) jsNewString(ctx, es) else jsNull()) };
+    * = unsafe { JS_SetPropertyStr(ctx, out, "valid", jsBool(true)) };
+    return out;
+}
+
+@c fn qjs_cr_split_stylesheet_rules(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const alloc = std.heap.c_allocator;
+    const src = if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] }) && !jsIsNull(unsafe { argv[0] })) blk_s: {
+        let l: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &l, unsafe { argv[0] }, 0);
+        if (p == null) break :blk_s alloc.dupe(u8, "") catch unreachable;
+        defer JS_FreeCString(ctx, p);
+        break :blk_s alloc.dupe(u8, unsafe { p.?[0..l] }) catch unreachable;
+    } else alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(src);
+
+    const text = crStripCommentsAlloc(alloc, src);
+    defer alloc.free(text);
+    const out = JS_NewArray(ctx);
+    let out_idx: u32 = 0;
+    let i: usize = 0;
+    let chunk_start: usize = 0;
+    let depth: i32 = 0;
+    let paren_depth: i32 = 0;
+    let brace_open_at: isize = -1;
+    let in_str: u8 = 0;
+
+    while (i < text.len) {
+        const ch = text[i];
+        if (in_str != 0) {
+            if (ch == '\\') { i += 2; continue; }
+            if (ch == in_str) in_str = 0;
+            i += 1;
+            continue;
+        }
+        if (ch == '\\') { i += 2; continue; }
+        if (ch == '"' || ch == '\'') { in_str = ch; i += 1; continue; }
+        if (ch == '(') { paren_depth += 1; i += 1; continue; }
+        if (ch == ')' && paren_depth > 0) { paren_depth -= 1; i += 1; continue; }
+        if (ch == '{') {
+            if (depth == 0) brace_open_at = @as(isize, @intCast(i));
+            depth += 1;
+            i += 1;
+            continue;
+        }
+        if (ch == '}') {
+            depth -= 1;
+            if (depth == 0 && brace_open_at >= 0) {
+                const bo = @as(usize, @intCast(brace_open_at));
+                const sel = crStripHtmlCommentMarkers(crTrim(text[chunk_start..bo]));
+                const decl = crTrim(text[bo + 1 .. i]);
+                const css_t = if (sel.len > 0)
+                    (std.fmt.allocPrint(alloc, "{s} {{ {s} }}", .{ sel, decl }) catch alloc.dupe(u8, "") catch unreachable)
+                else
+                    (alloc.dupe(u8, crTrim(text[chunk_start .. i + 1])) catch unreachable);
+                const item = JS_NewObject(ctx);
+                * = unsafe { JS_SetPropertyStr(ctx, item, "cssText", jsNewString(ctx, css_t)) };
+                * = unsafe { JS_SetPropertyStr(ctx, item, "selectorText", jsNewString(ctx, sel)) };
+                * = unsafe { JS_SetPropertyStr(ctx, item, "declText", jsNewString(ctx, decl)) };
+                alloc.free(css_t);
+                * = unsafe { JS_SetPropertyUint32(ctx, out, out_idx, item) };
+                out_idx += 1;
+                chunk_start = i + 1;
+                brace_open_at = -1;
+            }
+            i += 1;
+            continue;
+        }
+        if (depth == 0 && paren_depth == 0 && ch == ';') {
+            const raw = crTrim(text[chunk_start .. i + 1]);
+            if (raw.len > 0) {
+                const item = JS_NewObject(ctx);
+                * = unsafe { JS_SetPropertyStr(ctx, item, "cssText", jsNewString(ctx, raw)) };
+                * = unsafe { JS_SetPropertyStr(ctx, item, "selectorText", jsNewString(ctx, "")) };
+                * = unsafe { JS_SetPropertyStr(ctx, item, "declText", jsNewString(ctx, "")) };
+                * = unsafe { JS_SetPropertyUint32(ctx, out, out_idx, item) };
+                out_idx += 1;
+            }
+            chunk_start = i + 1;
+        }
+        i += 1;
+    }
+
+    if (depth > 0 && brace_open_at >= 0) {
+        const bo = @as(usize, @intCast(brace_open_at));
+        const sel = crStripHtmlCommentMarkers(crTrim(text[chunk_start..bo]));
+        const decl = crTrim(text[bo + 1 ..]);
+        const css_t = if (sel.len > 0)
+            (std.fmt.allocPrint(alloc, "{s} {{ {s} }}", .{ sel, decl }) catch alloc.dupe(u8, "") catch unreachable)
+        else
+            (alloc.dupe(u8, crTrim(text[chunk_start..])) catch unreachable);
+        const item = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, item, "cssText", jsNewString(ctx, css_t)) };
+        * = unsafe { JS_SetPropertyStr(ctx, item, "selectorText", jsNewString(ctx, sel)) };
+        * = unsafe { JS_SetPropertyStr(ctx, item, "declText", jsNewString(ctx, decl)) };
+        alloc.free(css_t);
+        * = unsafe { JS_SetPropertyUint32(ctx, out, out_idx, item) };
+        * = unsafe { JS_SetPropertyStr(ctx, out, "trailingGarbage", jsNewString(ctx, "")) };
+        * = unsafe { JS_SetPropertyStr(ctx, out, "unbalanced", jsBool(true)) };
+        return out;
+    }
+
+    const tail = if (chunk_start <= text.len) crTrim(text[chunk_start..]) else "";
+    if (depth == 0 && paren_depth == 0 && in_str == 0 && tail.len >= 13 && std.ascii.eqlIgnoreCase(tail[0..13], "@custom-media") && (tail.len == 13 || tail[13] == ' ' || tail[13] == '\t' || tail[13] == '(')) {
+        const item = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, item, "cssText", jsNewString(ctx, tail)) };
+        * = unsafe { JS_SetPropertyStr(ctx, item, "selectorText", jsNewString(ctx, "")) };
+        * = unsafe { JS_SetPropertyStr(ctx, item, "declText", jsNewString(ctx, "")) };
+        * = unsafe { JS_SetPropertyUint32(ctx, out, out_idx, item) };
+        * = unsafe { JS_SetPropertyStr(ctx, out, "trailingGarbage", jsNewString(ctx, "")) };
+    } else {
+        * = unsafe { JS_SetPropertyStr(ctx, out, "trailingGarbage", jsNewString(ctx, tail)) };
+    }
+    * = unsafe { JS_SetPropertyStr(ctx, out, "unbalanced", jsBool(depth != 0 || paren_depth != 0 || in_str != 0)) };
+    return out;
+}
+
+@c fn qjs_cr_resolve_urls_in_css_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2 || unsafe { argv[0].tag != JS_TAG_STRING } || jsIsUndefined(unsafe { argv[1] }) || jsIsNull(unsafe { argv[1] })) {
+        return if (argc >= 1) JS_DupValue(ctx, unsafe { argv[0] }) else jsUndefined();
+    }
+    const alloc = std.heap.c_allocator;
+    let css_len: usize = 0;
+    const css_ptr = JS_ToCStringLen2(ctx, &css_len, unsafe { argv[0] }, 0);
+    if (css_ptr == null) return JS_DupValue(ctx, unsafe { argv[0] });
+    defer JS_FreeCString(ctx, css_ptr);
+    const css_s = unsafe { css_ptr.?[0..css_len] };
+    if (std.mem.indexOf(u8, css_s, "url(") == null && std.mem.indexOf(u8, css_s, "URL(") == null) {
+        return JS_DupValue(ctx, unsafe { argv[0] });
+    }
+    let base_len: usize = 0;
+    const base_ptr = JS_ToCStringLen2(ctx, &base_len, unsafe { argv[1] }, 0);
+    if (base_ptr == null || base_len == 0) {
+        if (base_ptr != null) JS_FreeCString(ctx, base_ptr);
+        return JS_DupValue(ctx, unsafe { argv[0] });
+    }
+    defer JS_FreeCString(ctx, base_ptr);
+    const base_v = jsNewString(ctx, unsafe { base_ptr.?[0..base_len] });
+    defer JS_FreeValue(ctx, base_v);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const url_ctor = unsafe { JS_GetPropertyStr(ctx, g, "URL") };
+    defer JS_FreeValue(ctx, url_ctor);
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    defer out.deinit(alloc);
+    let i: usize = 0;
+    while (i < css_s.len) {
+        if (i + 4 <= css_s.len && std.ascii.eqlIgnoreCase(css_s[i .. i + 4], "url(")) {
+            let j = i + 4;
+            while (j < css_s.len && (css_s[j] == ' ' || css_s[j] == '\t' || css_s[j] == '\r' || css_s[j] == '\n')) : (j += 1) {}
+            let q: u8 = 0;
+            let raw_start = j;
+            let raw_end = j;
+            let close_at = j;
+            let ok = false;
+            if (j < css_s.len && (css_s[j] == '"' || css_s[j] == '\'')) {
+                q = css_s[j];
+                j += 1;
+                raw_start = j;
+                while (j < css_s.len && css_s[j] != q) : (j += 1) {}
+                if (j < css_s.len) {
+                    raw_end = j;
+                    j += 1;
+                    while (j < css_s.len && (css_s[j] == ' ' || css_s[j] == '\t' || css_s[j] == '\r' || css_s[j] == '\n')) : (j += 1) {}
+                    if (j < css_s.len && css_s[j] == ')') {
+                        close_at = j + 1;
+                        ok = true;
+                    }
+                }
+            } else {
+                raw_start = j;
+                while (j < css_s.len && css_s[j] != ')' && css_s[j] != ' ' && css_s[j] != '\t' && css_s[j] != '"' && css_s[j] != '\'') : (j += 1) {}
+                raw_end = j;
+                while (j < css_s.len && (css_s[j] == ' ' || css_s[j] == '\t' || css_s[j] == '\r' || css_s[j] == '\n')) : (j += 1) {}
+                if (j < css_s.len && css_s[j] == ')') {
+                    close_at = j + 1;
+                    ok = true;
+                }
+            }
+            if (ok) {
+                const raw = crTrim(css_s[raw_start..raw_end]);
+                if (raw.len == 0) {
+                    * = out.appendSlice(alloc, "url(\"\")") catch {};
+                    i = close_at;
+                    continue;
+                }
+                if (raw[0] == '#') {
+                    * = out.appendSlice(alloc, "url(\"") catch {};
+                    * = out.appendSlice(alloc, raw) catch {};
+                    * = out.appendSlice(alloc, "\")") catch {};
+                    i = close_at;
+                    continue;
+                }
+                if ((raw.len >= 5 && std.ascii.eqlIgnoreCase(raw[0..5], "data:")) ||
+                    (raw.len >= 5 && std.ascii.eqlIgnoreCase(raw[0..5], "blob:")) ||
+                    (raw.len >= 6 && std.ascii.eqlIgnoreCase(raw[0..6], "about:")) ||
+                    (raw.len >= 11 && std.ascii.eqlIgnoreCase(raw[0..11], "javascript:")))
+                {
+                    * = out.appendSlice(alloc, css_s[i..close_at]) catch {};
+                    i = close_at;
+                    continue;
+                }
+                if (JS_IsFunction(ctx, url_ctor)) {
+                    let uargs: [2]JSValue = [jsNewString(ctx, raw), base_v];
+                    const u_obj = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&uargs[0])) };
+                    JS_FreeValue(ctx, uargs[0]);
+                    if (!jsIsException(u_obj)) {
+                        const href_v = unsafe { JS_GetPropertyStr(ctx, u_obj, "href") };
+                        let hl: usize = 0;
+                        const hp = JS_ToCStringLen2(ctx, &hl, href_v, 0);
+                        if (hp != null) {
+                            const qch: u8 = if (q == '\'') '\'' else '"';
+                            * = out.appendSlice(alloc, "url(") catch {};
+                            * = out.append(alloc, qch) catch {};
+                            * = out.appendSlice(alloc, unsafe { hp.?[0..hl] }) catch {};
+                            * = out.append(alloc, qch) catch {};
+                            * = out.append(alloc, ')') catch {};
+                            JS_FreeCString(ctx, hp);
+                            JS_FreeValue(ctx, href_v);
+                            JS_FreeValue(ctx, u_obj);
+                            i = close_at;
+                            continue;
+                        }
+                        JS_FreeValue(ctx, href_v);
+                        JS_FreeValue(ctx, u_obj);
+                    } else {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    }
+                }
+            }
+        }
+        * = out.append(alloc, css_s[i]) catch {};
+        i += 1;
+    }
+    return jsNewString(ctx, out.items);
+}
+
+@c fn qjs_cr_detach_stylesheet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    const sh = unsafe { argv[0] };
+    if (sh.tag == JS_TAG_OBJECT && !jsIsNull(sh)) {
+        * = unsafe { JS_SetPropertyStr(ctx, sh, "_ownerNode", jsNull()) };
+        * = unsafe { JS_SetPropertyStr(ctx, sh, "ownerNode", jsNull()) };
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_cr_get_or_create_stylesheet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, "CSSStyleSheet") };
+    defer JS_FreeValue(ctx, ctor);
+    if (argc < 1 || unsafe { argv[0].tag != JS_TAG_OBJECT } || jsIsNull(unsafe { argv[0] })) {
+        let args: [1]JSValue = [jsNull()];
+        return unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args[0])) };
+    }
+    const owner = unsafe { argv[0] };
+    const cur = unsafe { JS_GetPropertyStr(ctx, owner, "_sheet") };
+    if (!jsIsUndefined(cur) && !jsIsNull(cur)) return cur;
+    JS_FreeValue(ctx, cur);
+    let args: [1]JSValue = [owner];
+    const sh = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args[0])) };
+    if (!jsIsException(sh)) {
+        * = unsafe { JS_SetPropertyStr(ctx, owner, "_sheet", JS_DupValue(ctx, sh)) };
+    }
+    return sh;
 }
