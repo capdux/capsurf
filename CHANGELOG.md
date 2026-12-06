@@ -6519,3 +6519,6 @@
 - **Phase 1345A (`FontFace`/`FontFaceSet`/`FontFaceSetLoadEvent` & `document.fonts` Native CP Sink)**:
   - `src/js/impl/fonts_impl.cp` (新增/接入): 原生实现 `FontFace`、`FontFaceSet`、`FontFaceSetLoadEvent` 与 `document.fonts` 扫描/加载。
   - `src/js/dom_binding.cp`, `src/js/shim/fonts.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简 `fonts.js` 至 2 行；`runtime.js` 降至 `2,109,465` B（-12,456 B）。
+- **Phase 1345B (`ModelContext` & `execCommand` Editing Commands Native CP Sink)**:
+  - `src/js/impl/editing_modelcontext_impl.cp` (新增/接入): 原生实现 `ModelContext`、`__capsurf_getOrCreateDocModelContext` 与 `__capsurf_installEditingCommands`（`execCommand`/`queryCommandSupported`/`queryCommandState`/`queryCommandValue`/`queryCommandEnabled`/`queryCommandIndeterm`）。
+  - `src/js/dom_binding.cp`, `src/js/shim/index.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `index.js` 474 行；`runtime.js` 降至 `2,090,471` B（-18,994 B）。

@@ -4255,3 +4255,5 @@
   - `web_apis_misc_impl.cp` 新增 `Clipboard`，`runtime.js` 降至 `2,121,921` B（累计瘦身 2,162,095 B）。
 - **Phase 1345A — CSS Font Loading (`FontFace`/`FontFaceSet`) 下沉 CP 底座**:
   - `fonts_impl.cp` 上线并精简 `fonts.js` 至 2 行，`runtime.js` 降至 `2,109,465` B（累计瘦身 2,174,551 B）。
+- **Phase 1345B — `ModelContext` 与富文本编辑命令下沉 CP 底座**:
+  - `editing_modelcontext_impl.cp` 上线并一次通过 Test 9，`runtime.js` 降至 `2,090,471` B（累计瘦身 2,193,545 B）。

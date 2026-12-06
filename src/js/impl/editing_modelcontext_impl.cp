@@ -1,0 +1,1941 @@
+// src/js/impl/editing_modelcontext_impl.cp
+// Native CP implementation for ModelContext (WebMCP) and W3C Editing Commands
+// (execCommand, queryCommandSupported, queryCommandState, queryCommandValue,
+//  queryCommandEnabled, queryCommandIndeterm)
+
+import {
+    JSRuntime,
+    JSContext,
+    JSClassDef,
+    JSGCObjectHeader,
+    JSValue,
+    JS_TAG_OBJECT,
+    JS_TAG_INT,
+    JS_TAG_FLOAT64,
+    JS_NewClassID,
+    JS_NewClass,
+    JS_NewObject,
+    JS_NewObjectClass,
+    JS_NewArray,
+    JS_SetClassProto,
+    JS_SetPrototype,
+    JS_SetConstructor,
+    JS_GetGlobalObject,
+    JS_GetPropertyStr,
+    JS_SetPropertyStr,
+    JS_GetProperty,
+    JS_SetPropertyUint32,
+    JS_GetPropertyUint32,
+    JS_DefinePropertyValue,
+    JS_DefinePropertyValueStr,
+    JS_NewAtom,
+    JS_FreeAtom,
+    JS_NewCFunction2,
+    JS_NewCFunctionData2,
+    JS_CFUNC_generic,
+    JS_CFUNC_constructor,
+    JS_NewPromiseCapability,
+    JS_GetException,
+    JS_Call,
+    JS_CallConstructor,
+    JS_ToCStringLen2,
+    JS_ToInt32,
+    JS_ToFloat64,
+    JS_FreeCString,
+    JS_FreeValue,
+    JS_FreeValueRT,
+    JS_MarkValue,
+    JS_DupValue,
+    JS_GetOpaque,
+    JS_SetOpaque,
+    JS_IsArray,
+    JS_IsFunction,
+    JS_GetRuntime,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_WRITABLE,
+    JS_PROP_ENUMERABLE,
+    JS_PROP_C_W_E,
+    jsInt,
+    jsFloat,
+    jsBool,
+    jsNewString,
+    jsUndefined,
+    jsNull,
+    jsException,
+    jsIsUndefined,
+    jsIsNull,
+    jsIsException,
+    jsToBool,
+} from "../qjs_engine.cp";
+
+import {
+    webidlRegisterDescriptor,
+    webidlThrowTypeError,
+    webidlDefineMethod,
+    webidlDefineGetterSetter,
+    webidlDefineToStringTag,
+} from "../webidl_runtime.cp";
+
+@c {
+    fn JS_NewAtomLen(ctx: *JSContext, str: [*c]const u8, len: usize): u32;
+    fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
+}
+
+pub let g_modelcontext_class_id: u32 = 0;
+
+struct ToolEntry {
+    name: []u8;
+    tool_val: JSValue;
+}
+
+struct ModelContextData {
+    tools: std.ArrayListUnmanaged(ToolEntry);
+}
+
+// ============================================================================
+// Common Helpers
+// ============================================================================
+
+fn jsIsObj(v: JSValue): bool {
+    return v.tag == JS_TAG_OBJECT;
+}
+
+fn jsStrictEq(a: JSValue, b: JSValue): bool {
+    return a.tag == b.tag && a.u.uint64 == b.u.uint64;
+}
+
+fn valueToSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    return alloc.dupe(u8, s) catch null;
+}
+
+fn valueToLowerSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u8)? {
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    let out = alloc.alloc(u8, s.len) catch return null;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        out[i] = std.ascii.toLower(s[i]);
+    }
+    return out;
+}
+
+fn getPropCStr(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
+    if (!jsIsObj(obj)) return jsUndefined();
+    return unsafe { JS_GetPropertyStr(ctx, obj, name) };
+}
+
+fn getPropSliceString(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, alloc: std.mem.Allocator): ([]u8)? {
+    const v = getPropCStr(ctx, obj, name);
+    defer JS_FreeValue(ctx, v);
+    if (jsIsUndefined(v) || jsIsNull(v) || jsIsException(v)) return null;
+    return valueToSlice(ctx, v, alloc);
+}
+
+fn getPropInt(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, default_val: i32): i32 {
+    const v = getPropCStr(ctx, obj, name);
+    defer JS_FreeValue(ctx, v);
+    if (jsIsUndefined(v) || jsIsNull(v) || jsIsException(v)) return default_val;
+    let out: i32 = default_val;
+    if (JS_ToInt32(ctx, &out, v) < 0) return default_val;
+    return out;
+}
+
+fn makePromiseResolved(ctx: *JSContext, val: JSValue): JSValue {
+    let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const promise = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&funcs[0])) };
+    if (jsIsException(promise)) return promise;
+    let arg_arr: [1]JSValue = [val];
+    const r = unsafe { JS_Call(ctx, funcs[0], jsUndefined(), 1, @ptrCast(&arg_arr[0])) };
+    JS_FreeValue(ctx, r);
+    JS_FreeValue(ctx, funcs[0]);
+    JS_FreeValue(ctx, funcs[1]);
+    return promise;
+}
+
+fn makePromiseRejected(ctx: *JSContext, reason: JSValue): JSValue {
+    let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const promise = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&funcs[0])) };
+    if (jsIsException(promise)) return promise;
+    let arg_arr: [1]JSValue = [reason];
+    const r = unsafe { JS_Call(ctx, funcs[1], jsUndefined(), 1, @ptrCast(&arg_arr[0])) };
+    JS_FreeValue(ctx, r);
+    JS_FreeValue(ctx, funcs[0]);
+    JS_FreeValue(ctx, funcs[1]);
+    return promise;
+}
+
+fn newTypeErrorObj(ctx: *JSContext, msg: []const u8): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = getPropCStr(ctx, g, "TypeError");
+    defer JS_FreeValue(ctx, ctor);
+    if (JS_IsFunction(ctx, ctor)) {
+        const s = jsNewString(ctx, msg);
+        defer JS_FreeValue(ctx, s);
+        let args: [1]JSValue = [s];
+        const obj = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args[0])) };
+        if (!jsIsException(obj)) return obj;
+        * = JS_GetException(ctx);
+    }
+    return jsUndefined();
+}
+
+fn newErrorObj(ctx: *JSContext, msg: []const u8): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = getPropCStr(ctx, g, "Error");
+    defer JS_FreeValue(ctx, ctor);
+    if (JS_IsFunction(ctx, ctor)) {
+        const s = jsNewString(ctx, msg);
+        defer JS_FreeValue(ctx, s);
+        let args: [1]JSValue = [s];
+        const obj = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args[0])) };
+        if (!jsIsException(obj)) return obj;
+        * = JS_GetException(ctx);
+    }
+    return jsUndefined();
+}
+
+fn newAbortErrorObj(ctx: *JSContext): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const dom_exc = getPropCStr(ctx, g, "DOMException");
+    defer JS_FreeValue(ctx, dom_exc);
+    if (JS_IsFunction(ctx, dom_exc)) {
+        const msg = jsNewString(ctx, "This operation was aborted");
+        const name = jsNewString(ctx, "AbortError");
+        defer JS_FreeValue(ctx, msg);
+        defer JS_FreeValue(ctx, name);
+        let args: [2]JSValue = [msg, name];
+        const obj = unsafe { JS_CallConstructor(ctx, dom_exc, 2, @ptrCast(&args[0])) };
+        if (!jsIsException(obj)) return obj;
+        * = JS_GetException(ctx);
+    }
+    const err_obj = newErrorObj(ctx, "Aborted");
+    if (jsIsObj(err_obj)) {
+        unsafe { * = JS_SetPropertyStr(ctx, err_obj, "name", jsNewString(ctx, "AbortError")); }
+    }
+    return err_obj;
+}
+
+fn dispatchToolChangeEvent(ctx: *JSContext, target: JSValue) {
+    if (!jsIsObj(target)) return;
+    const disp_fn = getPropCStr(ctx, target, "dispatchEvent");
+    defer JS_FreeValue(ctx, disp_fn);
+    if (!JS_IsFunction(ctx, disp_fn)) return;
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ev_ctor = getPropCStr(ctx, g, "Event");
+    defer JS_FreeValue(ctx, ev_ctor);
+    if (!JS_IsFunction(ctx, ev_ctor)) return;
+
+    const ev_name = jsNewString(ctx, "toolchange");
+    defer JS_FreeValue(ctx, ev_name);
+    let ev_args: [1]JSValue = [ev_name];
+    const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 1, @ptrCast(&ev_args[0])) };
+    if (jsIsException(ev)) {
+        * = JS_GetException(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, ev);
+
+    let call_args: [1]JSValue = [ev];
+    const r = unsafe { JS_Call(ctx, disp_fn, target, 1, @ptrCast(&call_args[0])) };
+    if (jsIsException(r)) {
+        * = JS_GetException(ctx);
+        return;
+    }
+    JS_FreeValue(ctx, r);
+}
+
+fn deleteGlobalToolProp(ctx: *JSContext, name: []const u8) {
+    if (name.len == 0) return;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const atom = unsafe { JS_NewAtomLen(ctx, name.ptr, name.len) };
+    defer JS_FreeAtom(ctx, atom);
+
+    const win = getPropCStr(ctx, g, "window");
+    defer JS_FreeValue(ctx, win);
+    if (jsIsObj(win)) {
+        const cur = JS_GetProperty(ctx, win, atom);
+        const truthy = jsToBool(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        if (truthy) {
+            * = JS_DeleteProperty(ctx, win, atom, 0);
+        }
+    }
+
+    const gt = getPropCStr(ctx, g, "globalThis");
+    defer JS_FreeValue(ctx, gt);
+    if (jsIsObj(gt)) {
+        const cur = JS_GetProperty(ctx, gt, atom);
+        const truthy = jsToBool(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        if (truthy) {
+            * = JS_DeleteProperty(ctx, gt, atom, 0);
+        }
+    }
+}
+
+// ============================================================================
+// Part 1: ModelContext (WebMCP Registration Stub)
+// ============================================================================
+
+fn mcFindIndex(data: *const ModelContextData, name: []const u8): usize? {
+    let i: usize = 0;
+    while (i < data.tools.items.len) : (i += 1) {
+        if (std.mem.eql(u8, data.tools.items[i].name, name)) return i;
+    }
+    return null;
+}
+
+fn mcSetTool(ctx: *JSContext, data: *ModelContextData, name: []const u8, tool_val: JSValue) {
+    const alloc = std.heap.c_allocator;
+    if (idx := mcFindIndex(data, name)) {
+        JS_FreeValue(ctx, data.tools.items[idx].tool_val);
+        data.tools.items[idx].tool_val = JS_DupValue(ctx, tool_val);
+        return;
+    }
+    const name_copy = alloc.dupe(u8, name) catch return;
+    data.tools.append(alloc, ToolEntry{
+        name: name_copy,
+        tool_val: JS_DupValue(ctx, tool_val),
+    }) catch {
+        alloc.free(name_copy);
+    };
+}
+
+fn mcDeleteTool(ctx: *JSContext, data: *ModelContextData, name: []const u8) {
+    const alloc = std.heap.c_allocator;
+    if (idx := mcFindIndex(data, name)) {
+        const removed = data.tools.orderedRemove(idx);
+        alloc.free(removed.name);
+        JS_FreeValue(ctx, removed.tool_val);
+    }
+}
+
+fn getOrInitModelContextData(ctx: *JSContext, obj: JSValue): (*ModelContextData)? {
+    if (!jsIsObj(obj)) return null;
+    if (ptr := JS_GetOpaque(obj, g_modelcontext_class_id)) {
+        return unsafe { @as(*ModelContextData, @ptrCast(ptr)) };
+    }
+    const alloc = std.heap.c_allocator;
+    let data = alloc.create(ModelContextData) catch return null;
+    data.tools = std.ArrayListUnmanaged(ToolEntry).empty;
+    * = JS_SetOpaque(obj, data);
+    return data;
+}
+
+@c fn qjs_modelcontext_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_modelcontext_class_id)) {
+        let data = unsafe { @as(*ModelContextData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        let i: usize = 0;
+        while (i < data.tools.items.len) : (i += 1) {
+            alloc.free(data.tools.items[i].name);
+            JS_FreeValueRT(rt, data.tools.items[i].tool_val);
+        }
+        data.tools.deinit(alloc);
+        alloc.destroy(data);
+    }
+}
+
+@c fn qjs_modelcontext_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_modelcontext_class_id)) {
+        let data = unsafe { @as(*ModelContextData, @ptrCast(ptr)) };
+        let i: usize = 0;
+        while (i < data.tools.items.len) : (i += 1) {
+            JS_MarkValue(rt, data.tools.items[i].tool_val, mark_func);
+        }
+    }
+}
+
+@c fn qjs_modelcontext_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    let obj = jsUndefined();
+    if (!jsIsUndefined(new_target)) {
+        const proto = getPropCStr(ctx, new_target, "prototype");
+        defer JS_FreeValue(ctx, proto);
+        obj = JS_NewObjectClass(ctx, g_modelcontext_class_id);
+        if (jsIsException(obj)) return obj;
+        if (jsIsObj(proto)) {
+            * = JS_SetPrototype(ctx, obj, proto);
+        }
+    } else {
+        obj = JS_NewObjectClass(ctx, g_modelcontext_class_id);
+        if (jsIsException(obj)) return obj;
+    }
+
+    const alloc = std.heap.c_allocator;
+    let data = alloc.create(ModelContextData) catch {
+        JS_FreeValue(ctx, obj);
+        return jsException();
+    };
+    data.tools = std.ArrayListUnmanaged(ToolEntry).empty;
+    * = JS_SetOpaque(obj, data);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, obj, "_isEventTarget", jsBool(true), JS_PROP_CONFIGURABLE); }
+    return obj;
+}
+
+// Closure data[0]=tool, data[1]=signal
+@c fn qjs_mc_global_tool_wrapper(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    const tool = unsafe { func_data[0] };
+    const signal = unsafe { func_data[1] };
+    const exec_fn = getPropCStr(ctx, tool, "execute");
+    defer JS_FreeValue(ctx, exec_fn);
+    if (!JS_IsFunction(ctx, exec_fn)) return jsUndefined();
+
+    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const opts = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, opts);
+    unsafe { * = JS_SetPropertyStr(ctx, opts, "signal", JS_DupValue(ctx, signal)); }
+
+    let call_args: [2]JSValue = [arg0, opts];
+    return unsafe { JS_Call(ctx, exec_fn, tool, 2, @ptrCast(&call_args[0])) };
+}
+
+// Closure data[0]=mc_self, data[1]=name_str, data[2]=signal, data[3]=reject_fn, data[4]=state_obj
+@c fn qjs_mc_register_on_abort(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+
+    const mc_self = unsafe { func_data[0] };
+    const name_val = unsafe { func_data[1] };
+    const signal = unsafe { func_data[2] };
+    const reject_fn = unsafe { func_data[3] };
+    const state_obj = unsafe { func_data[4] };
+
+    const settled_val = getPropCStr(ctx, state_obj, "settled");
+    const was_settled = jsToBool(ctx, settled_val);
+    JS_FreeValue(ctx, settled_val);
+
+    const alloc = std.heap.c_allocator;
+    const name_slice = valueToSlice(ctx, name_val, alloc) orelse (alloc.dupe(u8, "") catch return jsUndefined());
+    defer alloc.free(name_slice);
+
+    if (data := getOrInitModelContextData(ctx, mc_self)) {
+        mcDeleteTool(ctx, data, name_slice);
+    }
+    deleteGlobalToolProp(ctx, name_slice);
+    dispatchToolChangeEvent(ctx, mc_self);
+
+    if (was_settled) return jsUndefined();
+    unsafe { * = JS_SetPropertyStr(ctx, state_obj, "settled", jsBool(true)); }
+
+    const reason = getPropCStr(ctx, signal, "reason");
+    let rej_arg = jsUndefined();
+    if (!jsIsUndefined(reason) && !jsIsNull(reason)) {
+        rej_arg = reason;
+    } else {
+        JS_FreeValue(ctx, reason);
+        rej_arg = newAbortErrorObj(ctx);
+    }
+    defer JS_FreeValue(ctx, rej_arg);
+
+    let call_args: [1]JSValue = [rej_arg];
+    const r = unsafe { JS_Call(ctx, reject_fn, jsUndefined(), 1, @ptrCast(&call_args[0])) };
+    JS_FreeValue(ctx, r);
+    return jsUndefined();
+}
+
+// Closure data[0]=mc_self, data[1]=resolve_fn, data[2]=state_obj
+@c fn qjs_mc_register_on_microtask(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+
+    const mc_self = unsafe { func_data[0] };
+    const resolve_fn = unsafe { func_data[1] };
+    const state_obj = unsafe { func_data[2] };
+
+    const settled_val = getPropCStr(ctx, state_obj, "settled");
+    const was_settled = jsToBool(ctx, settled_val);
+    JS_FreeValue(ctx, settled_val);
+    if (was_settled) return jsUndefined();
+
+    unsafe { * = JS_SetPropertyStr(ctx, state_obj, "settled", jsBool(true)); }
+    dispatchToolChangeEvent(ctx, mc_self);
+
+    let call_args: [1]JSValue = [jsUndefined()];
+    const r = unsafe { JS_Call(ctx, resolve_fn, jsUndefined(), 1, @ptrCast(&call_args[0])) };
+    JS_FreeValue(ctx, r);
+    return jsUndefined();
+}
+
+@c fn qjs_mc_register_tool(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const tool = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (!jsIsObj(tool)) {
+        const err_obj = newTypeErrorObj(ctx, "registerTool: tool must be an object");
+        defer JS_FreeValue(ctx, err_obj);
+        return makePromiseRejected(ctx, err_obj);
+    }
+
+    const alloc = std.heap.c_allocator;
+    const raw_name_val = getPropCStr(ctx, tool, "name");
+    defer JS_FreeValue(ctx, raw_name_val);
+
+    let name_slice: []u8 = [];
+    let has_name = false;
+    if (!jsIsUndefined(raw_name_val) && !jsIsNull(raw_name_val) && jsToBool(ctx, raw_name_val)) {
+        if (s := valueToSlice(ctx, raw_name_val, alloc)) {
+            name_slice = s;
+            has_name = name_slice.len > 0;
+        }
+    }
+    defer if (name_slice.len > 0) alloc.free(name_slice);
+
+    if (!has_name) {
+        const err_obj = newTypeErrorObj(ctx, "registerTool: tool.name is required");
+        defer JS_FreeValue(ctx, err_obj);
+        return makePromiseRejected(ctx, err_obj);
+    }
+
+    const options = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    let signal = jsUndefined();
+    if (jsIsObj(options)) {
+        signal = getPropCStr(ctx, options, "signal");
+    }
+    defer JS_FreeValue(ctx, signal);
+
+    if (jsIsObj(signal)) {
+        const aborted_v = getPropCStr(ctx, signal, "aborted");
+        const is_aborted = jsToBool(ctx, aborted_v);
+        JS_FreeValue(ctx, aborted_v);
+        if (is_aborted) {
+            const reason = getPropCStr(ctx, signal, "reason");
+            if (!jsIsUndefined(reason)) {
+                defer JS_FreeValue(ctx, reason);
+                return makePromiseRejected(ctx, reason);
+            }
+            JS_FreeValue(ctx, reason);
+            const abort_err = newAbortErrorObj(ctx);
+            defer JS_FreeValue(ctx, abort_err);
+            return makePromiseRejected(ctx, abort_err);
+        }
+    }
+
+    let data = getOrInitModelContextData(ctx, this_val) orelse return jsException();
+    mcSetTool(ctx, data, name_slice, tool);
+
+    const exec_fn = getPropCStr(ctx, tool, "execute");
+    defer JS_FreeValue(ctx, exec_fn);
+    if (JS_IsFunction(ctx, exec_fn)) {
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const atom = unsafe { JS_NewAtomLen(ctx, name_slice.ptr, name_slice.len) };
+        defer JS_FreeAtom(ctx, atom);
+
+        let wrap_data: [2]JSValue = [tool, signal];
+        const win = getPropCStr(ctx, g, "window");
+        defer JS_FreeValue(ctx, win);
+        if (jsIsObj(win)) {
+            const w_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_mc_global_tool_wrapper, "toolWrapper", 1, 0, 2, @ptrCast(&wrap_data[0])) };
+            * = JS_DefinePropertyValue(ctx, win, atom, w_fn, JS_PROP_C_W_E);
+        }
+
+        const gt = getPropCStr(ctx, g, "globalThis");
+        defer JS_FreeValue(ctx, gt);
+        if (jsIsObj(gt)) {
+            const g_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_mc_global_tool_wrapper, "toolWrapper", 1, 0, 2, @ptrCast(&wrap_data[0])) };
+            * = JS_DefinePropertyValue(ctx, gt, atom, g_fn, JS_PROP_C_W_E);
+        }
+    }
+
+    let resolving: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const promise = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&resolving[0])) };
+    if (jsIsException(promise)) return promise;
+    defer JS_FreeValue(ctx, resolving[0]);
+    defer JS_FreeValue(ctx, resolving[1]);
+
+    const state_obj = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, state_obj);
+    unsafe { * = JS_SetPropertyStr(ctx, state_obj, "settled", jsBool(false)); }
+
+    if (jsIsObj(signal)) {
+        const add_ev = getPropCStr(ctx, signal, "addEventListener");
+        defer JS_FreeValue(ctx, add_ev);
+        if (JS_IsFunction(ctx, add_ev)) {
+            const name_js = jsNewString(ctx, name_slice);
+            defer JS_FreeValue(ctx, name_js);
+            let abort_data: [5]JSValue = [this_val, name_js, signal, resolving[1], state_obj];
+            const on_abort = unsafe { JS_NewCFunctionData2(ctx, qjs_mc_register_on_abort, "onabort", 0, 0, 5, @ptrCast(&abort_data[0])) };
+            defer JS_FreeValue(ctx, on_abort);
+
+            const ev_str = jsNewString(ctx, "abort");
+            defer JS_FreeValue(ctx, ev_str);
+            const once_opts = JS_NewObject(ctx);
+            defer JS_FreeValue(ctx, once_opts);
+            unsafe { * = JS_SetPropertyStr(ctx, once_opts, "once", jsBool(true)); }
+
+            let add_args: [3]JSValue = [ev_str, on_abort, once_opts];
+            const add_r = unsafe { JS_Call(ctx, add_ev, signal, 3, @ptrCast(&add_args[0])) };
+            if (jsIsException(add_r)) * = JS_GetException(ctx) else JS_FreeValue(ctx, add_r);
+        }
+    }
+
+    // Schedule microtask via Promise.resolve().then(...)
+    const resolved_p = makePromiseResolved(ctx, jsUndefined());
+    defer JS_FreeValue(ctx, resolved_p);
+    const then_fn = getPropCStr(ctx, resolved_p, "then");
+    defer JS_FreeValue(ctx, then_fn);
+    if (JS_IsFunction(ctx, then_fn)) {
+        let mt_data: [3]JSValue = [this_val, resolving[0], state_obj];
+        const on_mt = unsafe { JS_NewCFunctionData2(ctx, qjs_mc_register_on_microtask, "onmicrotask", 0, 0, 3, @ptrCast(&mt_data[0])) };
+        defer JS_FreeValue(ctx, on_mt);
+        let then_args: [1]JSValue = [on_mt];
+        const then_r = unsafe { JS_Call(ctx, then_fn, resolved_p, 1, @ptrCast(&then_args[0])) };
+        if (jsIsException(then_r)) * = JS_GetException(ctx) else JS_FreeValue(ctx, then_r);
+    }
+
+    return promise;
+}
+
+@c fn qjs_mc_unregister_tool(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const alloc = std.heap.c_allocator;
+    let key: []u8 = [];
+    if (argc >= 1) {
+        const arg0 = unsafe { argv[0] };
+        if (!jsIsUndefined(arg0) && !jsIsNull(arg0) && jsToBool(ctx, arg0)) {
+            if (s := valueToSlice(ctx, arg0, alloc)) {
+                key = s;
+            }
+        }
+    }
+    defer if (key.len > 0) alloc.free(key);
+
+    if (data := getOrInitModelContextData(ctx, this_val)) {
+        mcDeleteTool(ctx, data, key);
+    }
+    deleteGlobalToolProp(ctx, key);
+    dispatchToolChangeEvent(ctx, this_val);
+    return makePromiseResolved(ctx, jsUndefined());
+}
+
+@c fn qjs_mc_get_tools(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const list = JS_NewArray(ctx);
+    if (jsIsException(list)) return list;
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const loc = getPropCStr(ctx, g, "location");
+    defer JS_FreeValue(ctx, loc);
+    let default_origin = jsUndefined();
+    if (jsIsObj(loc)) {
+        default_origin = getPropCStr(ctx, loc, "origin");
+    } else {
+        default_origin = jsNewString(ctx, "null");
+    }
+    defer JS_FreeValue(ctx, default_origin);
+
+    if (data := getOrInitModelContextData(ctx, this_val)) {
+        let i: usize = 0;
+        while (i < data.tools.items.len) : (i += 1) {
+            const t = data.tools.items[i].tool_val;
+            const item = JS_NewObject(ctx);
+
+            const t_name = getPropCStr(ctx, t, "name");
+            unsafe { * = JS_SetPropertyStr(ctx, item, "name", t_name); }
+
+            const t_desc = getPropCStr(ctx, t, "description");
+            if (jsToBool(ctx, t_desc)) {
+                unsafe { * = JS_SetPropertyStr(ctx, item, "description", t_desc); }
+            } else {
+                JS_FreeValue(ctx, t_desc);
+                unsafe { * = JS_SetPropertyStr(ctx, item, "description", jsNewString(ctx, "")); }
+            }
+
+            const t_schema = getPropCStr(ctx, t, "inputSchema");
+            if (jsToBool(ctx, t_schema)) {
+                unsafe { * = JS_SetPropertyStr(ctx, item, "inputSchema", t_schema); }
+            } else {
+                JS_FreeValue(ctx, t_schema);
+                unsafe { * = JS_SetPropertyStr(ctx, item, "inputSchema", jsNull()); }
+            }
+
+            const t_origin = getPropCStr(ctx, t, "origin");
+            if (jsToBool(ctx, t_origin)) {
+                unsafe { * = JS_SetPropertyStr(ctx, item, "origin", t_origin); }
+            } else {
+                JS_FreeValue(ctx, t_origin);
+                unsafe { * = JS_SetPropertyStr(ctx, item, "origin", JS_DupValue(ctx, default_origin)); }
+            }
+
+            * = JS_SetPropertyUint32(ctx, list, @as(u32, @intCast(i)), item);
+        }
+    }
+
+    const p = makePromiseResolved(ctx, list);
+    JS_FreeValue(ctx, list);
+    return p;
+}
+
+@c fn qjs_mc_execute_tool(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const tool_or_name = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const alloc = std.heap.c_allocator;
+    let name_slice: []u8 = [];
+    if (jsIsObj(tool_or_name)) {
+        const tn = getPropCStr(ctx, tool_or_name, "name");
+        defer JS_FreeValue(ctx, tn);
+        if (s := valueToSlice(ctx, tn, alloc)) name_slice = s;
+    } else {
+        if (s := valueToSlice(ctx, tool_or_name, alloc)) name_slice = s;
+    }
+    defer if (name_slice.len > 0) alloc.free(name_slice);
+
+    let found_tool = jsUndefined();
+    if (data := getOrInitModelContextData(ctx, this_val)) {
+        if (idx := mcFindIndex(data, name_slice)) {
+            found_tool = data.tools.items[idx].tool_val;
+        }
+    }
+
+    const exec_fn = getPropCStr(ctx, found_tool, "execute");
+    defer JS_FreeValue(ctx, exec_fn);
+    if (!jsIsObj(found_tool) || !JS_IsFunction(ctx, exec_fn)) {
+        let msg_buf = std.ArrayListUnmanaged(u8).empty;
+        defer msg_buf.deinit(alloc);
+        msg_buf.appendSlice(alloc, "executeTool: no tool named '") catch return jsException();
+        msg_buf.appendSlice(alloc, name_slice) catch return jsException();
+        msg_buf.appendSlice(alloc, "'") catch return jsException();
+        const err_obj = newErrorObj(ctx, msg_buf.items);
+        defer JS_FreeValue(ctx, err_obj);
+        return makePromiseRejected(ctx, err_obj);
+    }
+
+    const input_obj = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    const options = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
+    let call_args: [2]JSValue = [input_obj, options];
+    const res = unsafe { JS_Call(ctx, exec_fn, found_tool, 2, @ptrCast(&call_args[0])) };
+    if (jsIsException(res)) {
+        const exc = JS_GetException(ctx);
+        defer JS_FreeValue(ctx, exc);
+        return makePromiseRejected(ctx, exc);
+    }
+    const p = makePromiseResolved(ctx, res);
+    JS_FreeValue(ctx, res);
+    return p;
+}
+
+fn getOrCreateDocModelContextInternal(ctx: *JSContext, doc: JSValue): JSValue {
+    if (!jsIsObj(doc)) return jsUndefined();
+    const existing = getPropCStr(ctx, doc, "_modelContext");
+    if (jsToBool(ctx, existing)) return existing;
+    JS_FreeValue(ctx, existing);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const mc_ctor = getPropCStr(ctx, g, "ModelContext");
+    defer JS_FreeValue(ctx, mc_ctor);
+    if (!JS_IsFunction(ctx, mc_ctor)) return jsUndefined();
+
+    let dummy_mc: [1]JSValue = [jsUndefined()];
+    const mc = unsafe { JS_CallConstructor(ctx, mc_ctor, 0, @ptrCast(&dummy_mc[0])) };
+    if (jsIsException(mc)) return mc;
+    unsafe { * = JS_SetPropertyStr(ctx, doc, "_modelContext", JS_DupValue(ctx, mc)); }
+    return mc;
+}
+
+@c fn qjs_get_or_create_doc_model_context(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    return getOrCreateDocModelContextInternal(ctx, unsafe { argv[0] });
+}
+
+@c fn qjs_doc_get_model_context(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return getOrCreateDocModelContextInternal(ctx, this_val);
+}
+
+// ============================================================================
+// Part 2: W3C Editing API (execCommand / queryCommand*)
+// ============================================================================
+
+fn isSupportedEditingCommand(cmd: []const u8): bool {
+    if (std.mem.eql(u8, cmd, "bold")) return true;
+    if (std.mem.eql(u8, cmd, "italic")) return true;
+    if (std.mem.eql(u8, cmd, "underline")) return true;
+    if (std.mem.eql(u8, cmd, "strikethrough")) return true;
+    if (std.mem.eql(u8, cmd, "subscript")) return true;
+    if (std.mem.eql(u8, cmd, "superscript")) return true;
+    if (std.mem.eql(u8, cmd, "stylewithcss")) return true;
+    if (std.mem.eql(u8, cmd, "usecss")) return true;
+    if (std.mem.eql(u8, cmd, "defaultparagraphseparator")) return true;
+    if (std.mem.eql(u8, cmd, "inserttext")) return true;
+    if (std.mem.eql(u8, cmd, "inserthtml")) return true;
+    if (std.mem.eql(u8, cmd, "delete")) return true;
+    if (std.mem.eql(u8, cmd, "forwarddelete")) return true;
+    if (std.mem.eql(u8, cmd, "selectall")) return true;
+    if (std.mem.eql(u8, cmd, "removeformat")) return true;
+    if (std.mem.eql(u8, cmd, "copy")) return true;
+    if (std.mem.eql(u8, cmd, "unlink")) return true;
+    return false;
+}
+
+fn commandTagName(cmd: []const u8): []const u8 {
+    if (std.mem.eql(u8, cmd, "bold")) return "b";
+    if (std.mem.eql(u8, cmd, "italic")) return "i";
+    if (std.mem.eql(u8, cmd, "underline")) return "u";
+    if (std.mem.eql(u8, cmd, "strikethrough")) return "strike";
+    if (std.mem.eql(u8, cmd, "subscript")) return "sub";
+    if (std.mem.eql(u8, cmd, "superscript")) return "sup";
+    return "";
+}
+
+fn isStyleCommand(cmd: []const u8): bool {
+    return std.mem.eql(u8, cmd, "bold") ||
+        std.mem.eql(u8, cmd, "italic") ||
+        std.mem.eql(u8, cmd, "underline") ||
+        std.mem.eql(u8, cmd, "strikethrough");
+}
+
+fn getEditingStateObj(ctx: *JSContext, doc: JSValue): JSValue {
+    if (!jsIsObj(doc)) {
+        const st = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, st, "styleWithCSS", jsBool(false));
+            * = JS_SetPropertyStr(ctx, st, "defaultParagraphSeparator", jsNewString(ctx, "div"));
+        }
+        return st;
+    }
+    const existing = getPropCStr(ctx, doc, "__capsurf_editing_state");
+    if (jsIsObj(existing)) return existing;
+    JS_FreeValue(ctx, existing);
+
+    const st = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, st, "styleWithCSS", jsBool(false));
+        * = JS_SetPropertyStr(ctx, st, "defaultParagraphSeparator", jsNewString(ctx, "div"));
+        * = JS_DefinePropertyValueStr(ctx, doc, "__capsurf_editing_state", JS_DupValue(ctx, st), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+    return st;
+}
+
+fn isNodeEditable(ctx: *JSContext, node: JSValue): bool {
+    if (!jsIsObj(node)) return false;
+    const alloc = std.heap.c_allocator;
+
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+    let cur = if (nt == 1) JS_DupValue(ctx, node) else getPropCStr(ctx, node, "parentNode");
+
+    while (jsIsObj(cur)) {
+        const cur_nt = getPropInt(ctx, cur, "nodeType", 0);
+        if (cur_nt == 1) {
+            const get_attr = getPropCStr(ctx, cur, "getAttribute");
+            const has_get_attr = JS_IsFunction(ctx, get_attr);
+            if (has_get_attr) {
+                const ce_key = jsNewString(ctx, "contenteditable");
+                let args: [1]JSValue = [ce_key];
+                const ce_val = unsafe { JS_Call(ctx, get_attr, cur, 1, @ptrCast(&args[0])) };
+                JS_FreeValue(ctx, ce_key);
+                JS_FreeValue(ctx, get_attr);
+                if (jsIsException(ce_val)) {
+                    * = JS_GetException(ctx);
+                } else {
+                    defer JS_FreeValue(ctx, ce_val);
+                    if (!jsIsNull(ce_val) && !jsIsUndefined(ce_val)) {
+                        if (s := valueToLowerSlice(ctx, ce_val, alloc)) {
+                            defer alloc.free(s);
+                            JS_FreeValue(ctx, cur);
+                            return !std.mem.eql(u8, s, "false");
+                        }
+                        JS_FreeValue(ctx, cur);
+                        return true;
+                    }
+                }
+            } else {
+                JS_FreeValue(ctx, get_attr);
+            }
+        }
+        if (cur_nt == 9) {
+            const dm = getPropCStr(ctx, cur, "designMode");
+            if (!jsIsUndefined(dm) && !jsIsNull(dm) && !jsIsException(dm)) {
+                if (s := valueToLowerSlice(ctx, dm, alloc)) {
+                    const is_on = std.mem.eql(u8, s, "on");
+                    alloc.free(s);
+                    if (is_on) {
+                        JS_FreeValue(ctx, dm);
+                        JS_FreeValue(ctx, cur);
+                        return true;
+                    }
+                }
+            }
+            JS_FreeValue(ctx, dm);
+        }
+        const next = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn getSelectionObj(ctx: *JSContext, doc: JSValue): JSValue {
+    if (jsIsObj(doc)) {
+        const get_sel = getPropCStr(ctx, doc, "getSelection");
+        if (JS_IsFunction(ctx, get_sel)) {
+            let dummy0: [1]JSValue = [jsUndefined()];
+            const sel = unsafe { JS_Call(ctx, get_sel, doc, 0, @ptrCast(&dummy0[0])) };
+            JS_FreeValue(ctx, get_sel);
+            if (jsIsException(sel)) {
+                * = JS_GetException(ctx);
+                return jsNull();
+            }
+            return sel;
+        }
+        JS_FreeValue(ctx, get_sel);
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const g_get_sel = getPropCStr(ctx, g, "getSelection");
+    if (JS_IsFunction(ctx, g_get_sel)) {
+        let dummy1: [1]JSValue = [jsUndefined()];
+        const sel = unsafe { JS_Call(ctx, g_get_sel, g, 0, @ptrCast(&dummy1[0])) };
+        JS_FreeValue(ctx, g_get_sel);
+        if (jsIsException(sel)) {
+            * = JS_GetException(ctx);
+            return jsNull();
+        }
+        return sel;
+    }
+    JS_FreeValue(ctx, g_get_sel);
+    return jsNull();
+}
+
+fn getActiveEditingRange(ctx: *JSContext, doc: JSValue): JSValue {
+    const sel = getSelectionObj(ctx, doc);
+    defer JS_FreeValue(ctx, sel);
+    if (!jsIsObj(sel)) return jsNull();
+    const rc = getPropInt(ctx, sel, "rangeCount", 0);
+    if (rc <= 0) return jsNull();
+    const get_range = getPropCStr(ctx, sel, "getRangeAt");
+    defer JS_FreeValue(ctx, get_range);
+    if (!JS_IsFunction(ctx, get_range)) return jsNull();
+    let args: [1]JSValue = [jsInt(0)];
+    const r = unsafe { JS_Call(ctx, get_range, sel, 1, @ptrCast(&args[0])) };
+    if (jsIsException(r)) {
+        * = JS_GetException(ctx);
+        return jsNull();
+    }
+    return r;
+}
+
+fn isNodeStyledForCommand(ctx: *JSContext, node: JSValue, cmd: []const u8): bool {
+    if (!jsIsObj(node)) return false;
+    const alloc = std.heap.c_allocator;
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+    let cur = if (nt == 1) JS_DupValue(ctx, node) else getPropCStr(ctx, node, "parentNode");
+
+    while (jsIsObj(cur)) {
+        const cur_nt = getPropInt(ctx, cur, "nodeType", 0);
+        if (cur_nt != 1) break;
+
+        let tag_s: []u8 = [];
+        const ln = getPropCStr(ctx, cur, "localName");
+        if (jsToBool(ctx, ln)) {
+            if (s := valueToLowerSlice(ctx, ln, alloc)) tag_s = s;
+        } else {
+            const tn = getPropCStr(ctx, cur, "tagName");
+            if (jsToBool(ctx, tn)) {
+                if (s := valueToLowerSlice(ctx, tn, alloc)) tag_s = s;
+            }
+            JS_FreeValue(ctx, tn);
+        }
+        JS_FreeValue(ctx, ln);
+
+        const style_obj = getPropCStr(ctx, cur, "style");
+
+        let matched = false;
+        if (std.mem.eql(u8, cmd, "bold")) {
+            if (std.mem.eql(u8, tag_s, "b") || std.mem.eql(u8, tag_s, "strong")) {
+                matched = true;
+            } else if (jsIsObj(style_obj)) {
+                const fw = getPropCStr(ctx, style_obj, "fontWeight");
+                if (jsToBool(ctx, fw)) {
+                    if (s := valueToLowerSlice(ctx, fw, alloc)) {
+                        if (std.mem.eql(u8, s, "bold")) {
+                            matched = true;
+                        } else {
+                            let fval: f64 = 0.0;
+                            if (JS_ToFloat64(ctx, &fval, fw) == 0 && fval >= 600.0) {
+                                matched = true;
+                            }
+                        }
+                        alloc.free(s);
+                    }
+                }
+                JS_FreeValue(ctx, fw);
+            }
+        } else if (std.mem.eql(u8, cmd, "italic")) {
+            if (std.mem.eql(u8, tag_s, "i") || std.mem.eql(u8, tag_s, "em")) {
+                matched = true;
+            } else if (jsIsObj(style_obj)) {
+                const fs = getPropCStr(ctx, style_obj, "fontStyle");
+                if (s := valueToLowerSlice(ctx, fs, alloc)) {
+                    if (std.mem.eql(u8, s, "italic")) matched = true;
+                    alloc.free(s);
+                }
+                JS_FreeValue(ctx, fs);
+            }
+        } else if (std.mem.eql(u8, cmd, "underline")) {
+            if (std.mem.eql(u8, tag_s, "u")) {
+                matched = true;
+            } else if (jsIsObj(style_obj)) {
+                const td = getPropCStr(ctx, style_obj, "textDecoration");
+                if (s := valueToLowerSlice(ctx, td, alloc)) {
+                    if (std.mem.indexOf(u8, s, "underline") != null) matched = true;
+                    alloc.free(s);
+                }
+                JS_FreeValue(ctx, td);
+            }
+        } else if (std.mem.eql(u8, cmd, "strikethrough")) {
+            if (std.mem.eql(u8, tag_s, "s") || std.mem.eql(u8, tag_s, "strike") || std.mem.eql(u8, tag_s, "del")) {
+                matched = true;
+            }
+        }
+
+        JS_FreeValue(ctx, style_obj);
+        if (tag_s.len > 0) alloc.free(tag_s);
+
+        if (matched) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const next = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn getNodeTextLen(ctx: *JSContext, node: JSValue): i32 {
+    const data_v = getPropCStr(ctx, node, "data");
+    if (!jsIsUndefined(data_v) && !jsIsNull(data_v) && jsToBool(ctx, data_v)) {
+        const len_v = getPropInt(ctx, data_v, "length", 0);
+        JS_FreeValue(ctx, data_v);
+        return len_v;
+    }
+    JS_FreeValue(ctx, data_v);
+
+    const tc_v = getPropCStr(ctx, node, "textContent");
+    if (!jsIsUndefined(tc_v) && !jsIsNull(tc_v) && jsToBool(ctx, tc_v)) {
+        const len_v = getPropInt(ctx, tc_v, "length", 0);
+        JS_FreeValue(ctx, tc_v);
+        return len_v;
+    }
+    JS_FreeValue(ctx, tc_v);
+    return 0;
+}
+
+struct WalkCtx {
+    sc: JSValue;
+    ec: JSValue;
+    so: i32;
+    eo: i32;
+    started: bool;
+    done: bool;
+    out: *std.ArrayListUnmanaged(JSValue);
+}
+
+fn collectNodeChildren(ctx: *JSContext, node: JSValue, kids: *std.ArrayListUnmanaged(JSValue)) {
+    const alloc = std.heap.c_allocator;
+    const cn = getPropCStr(ctx, node, "childNodes");
+    const cn_len = getPropInt(ctx, cn, "length", 0);
+    if (jsIsObj(cn) && cn_len > 0) {
+        let i: i32 = 0;
+        while (i < cn_len) : (i += 1) {
+            const ch = JS_GetPropertyUint32(ctx, cn, @as(u32, @intCast(i)));
+            kids.append(alloc, ch) catch JS_FreeValue(ctx, ch);
+        }
+        JS_FreeValue(ctx, cn);
+        return;
+    }
+    JS_FreeValue(ctx, cn);
+
+    const uc = getPropCStr(ctx, node, "_children");
+    const uc_len = getPropInt(ctx, uc, "length", 0);
+    if (jsIsObj(uc) && uc_len > 0) {
+        let i: i32 = 0;
+        while (i < uc_len) : (i += 1) {
+            const ch = JS_GetPropertyUint32(ctx, uc, @as(u32, @intCast(i)));
+            kids.append(alloc, ch) catch JS_FreeValue(ctx, ch);
+        }
+        JS_FreeValue(ctx, uc);
+        return;
+    }
+    JS_FreeValue(ctx, uc);
+
+    let ch = getPropCStr(ctx, node, "firstChild");
+    while (jsIsObj(ch)) {
+        const next = getPropCStr(ctx, ch, "nextSibling");
+        kids.append(alloc, ch) catch JS_FreeValue(ctx, ch);
+        ch = next;
+    }
+    JS_FreeValue(ctx, ch);
+}
+
+fn walkRangeTextNodes(ctx: *JSContext, node: JSValue, w: *WalkCtx) {
+    if (!jsIsObj(node) || w.done) return;
+    const alloc = std.heap.c_allocator;
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+
+    if (jsStrictEq(node, w.sc) && nt == 3) {
+        w.started = true;
+        if (getNodeTextLen(ctx, node) > w.so) {
+            w.out.append(alloc, JS_DupValue(ctx, node)) catch {};
+        }
+        if (jsStrictEq(node, w.ec)) {
+            w.done = true;
+            return;
+        }
+        return;
+    }
+    if (jsStrictEq(node, w.ec) && nt == 3) {
+        if (w.eo > 0) {
+            w.out.append(alloc, JS_DupValue(ctx, node)) catch {};
+        }
+        w.done = true;
+        return;
+    }
+    if (nt == 3) {
+        if (w.started && getNodeTextLen(ctx, node) > 0) {
+            w.out.append(alloc, JS_DupValue(ctx, node)) catch {};
+        }
+        return;
+    }
+
+    let kids = std.ArrayListUnmanaged(JSValue).empty;
+    defer {
+        let k: usize = 0;
+        while (k < kids.items.len) : (k += 1) {
+            JS_FreeValue(ctx, kids.items[k]);
+        }
+        kids.deinit(alloc);
+    }
+    collectNodeChildren(ctx, node, &kids);
+
+    if (kids.items.len == 0 && nt == 1 && w.started) {
+        const tc_v = getPropCStr(ctx, node, "textContent");
+        const tc_len = getPropInt(ctx, tc_v, "length", 0);
+        JS_FreeValue(ctx, tc_v);
+        if (tc_len > 0) {
+            w.out.append(alloc, JS_DupValue(ctx, node)) catch {};
+        }
+    }
+
+    let i: usize = 0;
+    while (i < kids.items.len) : (i += 1) {
+        const ii = @as(i32, @intCast(i));
+        if (jsStrictEq(node, w.sc) && ii == w.so) w.started = true;
+        if (jsStrictEq(node, w.ec) && ii == w.eo) {
+            w.done = true;
+            return;
+        }
+        walkRangeTextNodes(ctx, kids.items[i], w);
+        if (w.done) return;
+    }
+
+    const klen = @as(i32, @intCast(kids.items.len));
+    if (jsStrictEq(node, w.sc) && w.so >= klen) w.started = true;
+    if (jsStrictEq(node, w.ec) && w.eo >= klen) w.done = true;
+}
+
+fn collectRangeTextNodes(ctx: *JSContext, range: JSValue, out: *std.ArrayListUnmanaged(JSValue)) {
+    if (!jsIsObj(range)) return;
+    const alloc = std.heap.c_allocator;
+    const sc = getPropCStr(ctx, range, "startContainer");
+    const ec = getPropCStr(ctx, range, "endContainer");
+    defer JS_FreeValue(ctx, sc);
+    defer JS_FreeValue(ctx, ec);
+    const so = getPropInt(ctx, range, "startOffset", 0);
+    const eo = getPropInt(ctx, range, "endOffset", 0);
+
+    if (jsStrictEq(sc, ec) && jsIsObj(sc) && getPropInt(ctx, sc, "nodeType", 0) == 3) {
+        if (eo > so) {
+            out.append(alloc, JS_DupValue(ctx, sc)) catch {};
+        }
+        return;
+    }
+
+    let ancestor = getPropCStr(ctx, range, "commonAncestorContainer");
+    if (!jsIsObj(ancestor)) {
+        JS_FreeValue(ctx, ancestor);
+        ancestor = if (jsIsObj(sc)) getPropCStr(ctx, sc, "parentNode") else jsNull();
+    }
+    defer JS_FreeValue(ctx, ancestor);
+    if (!jsIsObj(ancestor)) return;
+
+    let w = WalkCtx{
+        sc: sc,
+        ec: ec,
+        so: so,
+        eo: eo,
+        started: false,
+        done: false,
+        out: out,
+    };
+    walkRangeTextNodes(ctx, ancestor, &w);
+}
+
+fn freeJSValueList(ctx: *JSContext, list: *std.ArrayListUnmanaged(JSValue)) {
+    const alloc = std.heap.c_allocator;
+    let i: usize = 0;
+    while (i < list.items.len) : (i += 1) {
+        JS_FreeValue(ctx, list.items[i]);
+    }
+    list.deinit(alloc);
+}
+
+fn collectAnchorAncestors(ctx: *JSContext, node: JSValue, anchors: *std.ArrayListUnmanaged(JSValue)) {
+    const alloc = std.heap.c_allocator;
+    let cur = JS_DupValue(ctx, node);
+    while (jsIsObj(cur)) {
+        if (getPropInt(ctx, cur, "nodeType", 0) == 1) {
+            let is_a = false;
+            const ln = getPropCStr(ctx, cur, "localName");
+            if (jsToBool(ctx, ln)) {
+                if (s := valueToLowerSlice(ctx, ln, alloc)) {
+                    is_a = std.mem.eql(u8, s, "a");
+                    alloc.free(s);
+                }
+            } else {
+                const tn = getPropCStr(ctx, cur, "tagName");
+                if (jsToBool(ctx, tn)) {
+                    if (s := valueToLowerSlice(ctx, tn, alloc)) {
+                        is_a = std.mem.eql(u8, s, "a");
+                        alloc.free(s);
+                    }
+                }
+                JS_FreeValue(ctx, tn);
+            }
+            JS_FreeValue(ctx, ln);
+
+            if (is_a) {
+                let dup = false;
+                let k: usize = 0;
+                while (k < anchors.items.len) : (k += 1) {
+                    if (jsStrictEq(anchors.items[k], cur)) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    anchors.append(alloc, JS_DupValue(ctx, cur)) catch {};
+                }
+            }
+        }
+        const next = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+}
+
+fn performUnlink(ctx: *JSContext, range: JSValue) {
+    const alloc = std.heap.c_allocator;
+    let anchors = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &anchors);
+
+    const sc = getPropCStr(ctx, range, "startContainer");
+    const ec = getPropCStr(ctx, range, "endContainer");
+    defer JS_FreeValue(ctx, sc);
+    defer JS_FreeValue(ctx, ec);
+
+    collectAnchorAncestors(ctx, sc, &anchors);
+    collectAnchorAncestors(ctx, ec, &anchors);
+
+    let texts = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &texts);
+    collectRangeTextNodes(ctx, range, &texts);
+    let i: usize = 0;
+    while (i < texts.items.len) : (i += 1) {
+        collectAnchorAncestors(ctx, texts.items[i], &anchors);
+    }
+
+    let j: usize = 0;
+    while (j < anchors.items.len) : (j += 1) {
+        const a = anchors.items[j];
+        const parent = getPropCStr(ctx, a, "parentNode");
+        if (!jsIsObj(parent)) {
+            JS_FreeValue(ctx, parent);
+            continue;
+        }
+        const attrs = getPropCStr(ctx, a, "attributes");
+        const attrs_len = getPropInt(ctx, attrs, "length", 0);
+        let only_href = true;
+        if (jsIsObj(attrs)) {
+            let k: i32 = 0;
+            while (k < attrs_len) : (k += 1) {
+                const at = JS_GetPropertyUint32(ctx, attrs, @as(u32, @intCast(k)));
+                const aname = getPropCStr(ctx, at, "name");
+                JS_FreeValue(ctx, at);
+                let is_href = false;
+                if (s := valueToLowerSlice(ctx, aname, alloc)) {
+                    is_href = std.mem.eql(u8, s, "href");
+                    alloc.free(s);
+                }
+                JS_FreeValue(ctx, aname);
+                if (!is_href) {
+                    only_href = false;
+                    break;
+                }
+            }
+        }
+        JS_FreeValue(ctx, attrs);
+
+        if (only_href) {
+            const ins_fn = getPropCStr(ctx, parent, "insertBefore");
+            const rem_fn = getPropCStr(ctx, parent, "removeChild");
+            if (JS_IsFunction(ctx, ins_fn)) {
+                while (true) {
+                    const fc = getPropCStr(ctx, a, "firstChild");
+                    if (!jsIsObj(fc)) {
+                        JS_FreeValue(ctx, fc);
+                        break;
+                    }
+                    let ins_args: [2]JSValue = [fc, a];
+                    const r = unsafe { JS_Call(ctx, ins_fn, parent, 2, @ptrCast(&ins_args[0])) };
+                    if (jsIsException(r)) * = JS_GetException(ctx) else JS_FreeValue(ctx, r);
+                    JS_FreeValue(ctx, fc);
+                }
+            }
+            if (JS_IsFunction(ctx, rem_fn)) {
+                let rem_args: [1]JSValue = [a];
+                const r = unsafe { JS_Call(ctx, rem_fn, parent, 1, @ptrCast(&rem_args[0])) };
+                if (jsIsException(r)) * = JS_GetException(ctx) else JS_FreeValue(ctx, r);
+            }
+            JS_FreeValue(ctx, ins_fn);
+            JS_FreeValue(ctx, rem_fn);
+        } else {
+            const rem_attr = getPropCStr(ctx, a, "removeAttribute");
+            if (JS_IsFunction(ctx, rem_attr)) {
+                const href_s = jsNewString(ctx, "href");
+                let ra_args: [1]JSValue = [href_s];
+                const r = unsafe { JS_Call(ctx, rem_attr, a, 1, @ptrCast(&ra_args[0])) };
+                if (jsIsException(r)) * = JS_GetException(ctx) else JS_FreeValue(ctx, r);
+                JS_FreeValue(ctx, href_s);
+            }
+            JS_FreeValue(ctx, rem_attr);
+        }
+        JS_FreeValue(ctx, parent);
+    }
+}
+
+@c fn qjs_edit_query_command_supported(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsBool(false);
+    const arg0 = unsafe { argv[0] };
+    if (jsIsUndefined(arg0) || jsIsNull(arg0) || !jsToBool(ctx, arg0)) return jsBool(false);
+    const alloc = std.heap.c_allocator;
+    const cmd = valueToLowerSlice(ctx, arg0, alloc) orelse return jsBool(false);
+    defer alloc.free(cmd);
+    return jsBool(isSupportedEditingCommand(cmd));
+}
+
+@c fn qjs_edit_query_command_enabled(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsBool(false);
+    const arg0 = unsafe { argv[0] };
+    if (jsIsUndefined(arg0) || jsIsNull(arg0) || !jsToBool(ctx, arg0)) return jsBool(false);
+    const alloc = std.heap.c_allocator;
+    const cmd = valueToLowerSlice(ctx, arg0, alloc) orelse return jsBool(false);
+    defer alloc.free(cmd);
+
+    if (!isSupportedEditingCommand(cmd)) return jsBool(false);
+    if (std.mem.eql(u8, cmd, "stylewithcss") || std.mem.eql(u8, cmd, "defaultparagraphseparator")) {
+        return jsBool(true);
+    }
+    const range = getActiveEditingRange(ctx, this_val);
+    defer JS_FreeValue(ctx, range);
+    if (!jsIsObj(range)) return jsBool(false);
+    const sc = getPropCStr(ctx, range, "startContainer");
+    const ec = getPropCStr(ctx, range, "endContainer");
+    defer JS_FreeValue(ctx, sc);
+    defer JS_FreeValue(ctx, ec);
+    return jsBool(isNodeEditable(ctx, sc) && isNodeEditable(ctx, ec));
+}
+
+@c fn qjs_edit_query_command_state(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsBool(false);
+    const arg0 = unsafe { argv[0] };
+    const alloc = std.heap.c_allocator;
+    let cmd: []u8 = [];
+    if (!jsIsUndefined(arg0) && !jsIsNull(arg0) && jsToBool(ctx, arg0)) {
+        if (s := valueToLowerSlice(ctx, arg0, alloc)) cmd = s;
+    }
+    defer if (cmd.len > 0) alloc.free(cmd);
+
+    const st = getEditingStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+
+    if (std.mem.eql(u8, cmd, "stylewithcss")) {
+        const v = getPropCStr(ctx, st, "styleWithCSS");
+        const b = jsToBool(ctx, v);
+        JS_FreeValue(ctx, v);
+        return jsBool(b);
+    }
+    if (isStyleCommand(cmd)) {
+        const range = getActiveEditingRange(ctx, this_val);
+        defer JS_FreeValue(ctx, range);
+        if (!jsIsObj(range)) return jsBool(false);
+
+        let texts = std.ArrayListUnmanaged(JSValue).empty;
+        defer freeJSValueList(ctx, &texts);
+        collectRangeTextNodes(ctx, range, &texts);
+
+        if (texts.items.len == 0) {
+            const sc = getPropCStr(ctx, range, "startContainer");
+            defer JS_FreeValue(ctx, sc);
+            return jsBool(isNodeStyledForCommand(ctx, sc, cmd));
+        }
+        let i: usize = 0;
+        while (i < texts.items.len) : (i += 1) {
+            if (!isNodeStyledForCommand(ctx, texts.items[i], cmd)) return jsBool(false);
+        }
+        return jsBool(true);
+    }
+    if (std.mem.eql(u8, cmd, "usecss")) {
+        return jsBool(true);
+    }
+    if (std.mem.eql(u8, cmd, "unlink")) {
+        const range = getActiveEditingRange(ctx, this_val);
+        defer JS_FreeValue(ctx, range);
+        if (!jsIsObj(range)) return jsBool(false);
+        performUnlink(ctx, range);
+        return jsBool(true);
+    }
+    return jsBool(false);
+}
+
+@c fn qjs_edit_query_command_indeterm(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsBool(false);
+    const arg0 = unsafe { argv[0] };
+    const alloc = std.heap.c_allocator;
+    let cmd: []u8 = [];
+    if (!jsIsUndefined(arg0) && !jsIsNull(arg0) && jsToBool(ctx, arg0)) {
+        if (s := valueToLowerSlice(ctx, arg0, alloc)) cmd = s;
+    }
+    defer if (cmd.len > 0) alloc.free(cmd);
+
+    if (isStyleCommand(cmd)) {
+        const range = getActiveEditingRange(ctx, this_val);
+        defer JS_FreeValue(ctx, range);
+        if (!jsIsObj(range)) return jsBool(false);
+
+        let texts = std.ArrayListUnmanaged(JSValue).empty;
+        defer freeJSValueList(ctx, &texts);
+        collectRangeTextNodes(ctx, range, &texts);
+        if (texts.items.len < 2) return jsBool(false);
+
+        let has_true = false;
+        let has_false = false;
+        let i: usize = 0;
+        while (i < texts.items.len) : (i += 1) {
+            if (isNodeStyledForCommand(ctx, texts.items[i], cmd)) has_true = true else has_false = true;
+            if (has_true && has_false) return jsBool(true);
+        }
+    }
+    return jsBool(false);
+}
+
+@c fn qjs_edit_query_command_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsNewString(ctx, "");
+    const arg0 = unsafe { argv[0] };
+    const alloc = std.heap.c_allocator;
+    let cmd: []u8 = [];
+    if (!jsIsUndefined(arg0) && !jsIsNull(arg0) && jsToBool(ctx, arg0)) {
+        if (s := valueToLowerSlice(ctx, arg0, alloc)) cmd = s;
+    }
+    defer if (cmd.len > 0) alloc.free(cmd);
+
+    const st = getEditingStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+
+    if (std.mem.eql(u8, cmd, "defaultparagraphseparator")) {
+        return getPropCStr(ctx, st, "defaultParagraphSeparator");
+    }
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_edit_exec_command(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1) return jsBool(false);
+    const arg0 = unsafe { argv[0] };
+    const alloc = std.heap.c_allocator;
+    let cmd: []u8 = [];
+    if (!jsIsUndefined(arg0) && !jsIsNull(arg0) && jsToBool(ctx, arg0)) {
+        if (s := valueToLowerSlice(ctx, arg0, alloc)) cmd = s;
+    }
+    defer if (cmd.len > 0) alloc.free(cmd);
+
+    if (!isSupportedEditingCommand(cmd)) return jsBool(false);
+
+    const st = getEditingStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    const value = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
+
+    if (std.mem.eql(u8, cmd, "stylewithcss")) {
+        let is_false = false;
+        if (!jsIsUndefined(value) && !jsIsNull(value)) {
+            if (vs := valueToLowerSlice(ctx, value, alloc)) {
+                is_false = std.mem.eql(u8, vs, "false");
+                alloc.free(vs);
+            }
+        }
+        unsafe { * = JS_SetPropertyStr(ctx, st, "styleWithCSS", jsBool(!is_false)); }
+        return jsBool(true);
+    }
+
+    if (std.mem.eql(u8, cmd, "defaultparagraphseparator")) {
+        if (!jsIsUndefined(value) && !jsIsNull(value)) {
+            if (vs := valueToLowerSlice(ctx, value, alloc)) {
+                defer alloc.free(vs);
+                if (std.mem.eql(u8, vs, "p") || std.mem.eql(u8, vs, "div")) {
+                    unsafe { * = JS_SetPropertyStr(ctx, st, "defaultParagraphSeparator", jsNewString(ctx, vs)); }
+                    return jsBool(true);
+                }
+            }
+        }
+        return jsBool(false);
+    }
+
+    if (std.mem.eql(u8, cmd, "selectall")) {
+        const sel = getSelectionObj(ctx, this_val);
+        defer JS_FreeValue(ctx, sel);
+
+        let root = jsNull();
+        const ae = getPropCStr(ctx, this_val, "activeElement");
+        if (jsIsObj(ae) && isNodeEditable(ctx, ae)) {
+            root = ae;
+        } else {
+            JS_FreeValue(ctx, ae);
+            const body = getPropCStr(ctx, this_val, "body");
+            if (jsIsObj(body)) {
+                root = body;
+            } else {
+                JS_FreeValue(ctx, body);
+                root = getPropCStr(ctx, this_val, "documentElement");
+            }
+        }
+        defer JS_FreeValue(ctx, root);
+
+        const cr_fn = getPropCStr(ctx, this_val, "createRange");
+        defer JS_FreeValue(ctx, cr_fn);
+        if (jsIsObj(sel) && jsIsObj(root) && JS_IsFunction(ctx, cr_fn)) {
+            let dummy2: [1]JSValue = [jsUndefined()];
+            const r = unsafe { JS_Call(ctx, cr_fn, this_val, 0, @ptrCast(&dummy2[0])) };
+            if (jsIsException(r)) {
+                * = JS_GetException(ctx);
+                return jsBool(false);
+            }
+            defer JS_FreeValue(ctx, r);
+
+            const snc = getPropCStr(ctx, r, "selectNodeContents");
+            const rar = getPropCStr(ctx, sel, "removeAllRanges");
+            const ar = getPropCStr(ctx, sel, "addRange");
+            defer JS_FreeValue(ctx, snc);
+            defer JS_FreeValue(ctx, rar);
+            defer JS_FreeValue(ctx, ar);
+
+            if (JS_IsFunction(ctx, snc)) {
+                let a1: [1]JSValue = [root];
+                const rr = unsafe { JS_Call(ctx, snc, r, 1, @ptrCast(&a1[0])) };
+                if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+            }
+            if (JS_IsFunction(ctx, rar)) {
+                let dummy3: [1]JSValue = [jsUndefined()];
+                const rr = unsafe { JS_Call(ctx, rar, sel, 0, @ptrCast(&dummy3[0])) };
+                if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+            }
+            if (JS_IsFunction(ctx, ar)) {
+                let a2: [1]JSValue = [r];
+                const rr = unsafe { JS_Call(ctx, ar, sel, 1, @ptrCast(&a2[0])) };
+                if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+            }
+            return jsBool(true);
+        }
+        return jsBool(false);
+    }
+
+    if (std.mem.eql(u8, cmd, "copy")) {
+        const sel = getSelectionObj(ctx, this_val);
+        defer JS_FreeValue(ctx, sel);
+        let clip_val = jsNewString(ctx, "");
+        if (jsIsObj(sel)) {
+            const to_str = getPropCStr(ctx, sel, "toString");
+            if (JS_IsFunction(ctx, to_str)) {
+                let dummy4: [1]JSValue = [jsUndefined()];
+                const s_val = unsafe { JS_Call(ctx, to_str, sel, 0, @ptrCast(&dummy4[0])) };
+                if (jsIsException(s_val)) {
+                    * = JS_GetException(ctx);
+                } else if (jsToBool(ctx, s_val)) {
+                    JS_FreeValue(ctx, clip_val);
+                    clip_val = s_val;
+                } else {
+                    JS_FreeValue(ctx, s_val);
+                }
+            }
+            JS_FreeValue(ctx, to_str);
+        }
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const gt = getPropCStr(ctx, g, "globalThis");
+        defer JS_FreeValue(ctx, gt);
+        if (jsIsObj(gt)) {
+            unsafe { * = JS_SetPropertyStr(ctx, gt, "__capsurf_clipboard_text", clip_val); }
+        } else {
+            unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_clipboard_text", clip_val); }
+        }
+        return jsBool(true);
+    }
+
+    const range = getActiveEditingRange(ctx, this_val);
+    defer JS_FreeValue(ctx, range);
+    if (!jsIsObj(range)) return jsBool(false);
+    const sc = getPropCStr(ctx, range, "startContainer");
+    const ec = getPropCStr(ctx, range, "endContainer");
+    defer JS_FreeValue(ctx, sc);
+    defer JS_FreeValue(ctx, ec);
+    if (!isNodeEditable(ctx, sc) || !isNodeEditable(ctx, ec)) return jsBool(false);
+
+    const tag_name = commandTagName(cmd);
+    if (tag_name.len > 0) {
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const this_ce = getPropCStr(ctx, this_val, "createElement");
+        const has_this_ce = JS_IsFunction(ctx, this_ce);
+        JS_FreeValue(ctx, this_ce);
+
+        let doc = jsUndefined();
+        if (jsIsObj(this_val) && has_this_ce) {
+            doc = JS_DupValue(ctx, this_val);
+        } else {
+            doc = getPropCStr(ctx, g, "document");
+        }
+        defer JS_FreeValue(ctx, doc);
+
+        const ce_fn = getPropCStr(ctx, doc, "createElement");
+        const ct_fn = getPropCStr(ctx, doc, "createTextNode");
+        defer JS_FreeValue(ctx, ce_fn);
+        defer JS_FreeValue(ctx, ct_fn);
+
+        if (jsStrictEq(sc, ec) && getPropInt(ctx, sc, "nodeType", 0) == 3) {
+            const text_node = sc;
+            const parent = getPropCStr(ctx, text_node, "parentNode");
+            defer JS_FreeValue(ctx, parent);
+
+            const data_v = getPropCStr(ctx, text_node, "data");
+            let full_s: []u8 = [];
+            if (!jsIsUndefined(data_v)) {
+                if (s := valueToSlice(ctx, data_v, alloc)) full_s = s;
+            } else {
+                const tc_v = getPropCStr(ctx, text_node, "textContent");
+                if (jsToBool(ctx, tc_v)) {
+                    if (s := valueToSlice(ctx, tc_v, alloc)) full_s = s;
+                }
+                JS_FreeValue(ctx, tc_v);
+            }
+            JS_FreeValue(ctx, data_v);
+            defer if (full_s.len > 0) alloc.free(full_s);
+
+            const r_so = getPropInt(ctx, range, "startOffset", 0);
+            const r_eo = getPropInt(ctx, range, "endOffset", 0);
+            const flen = @as(i32, @intCast(full_s.len));
+            const so = if (r_so < 0) @as(i32, 0) else if (r_so > flen) flen else r_so;
+            const eo = if (r_eo < so) so else if (r_eo > flen) flen else r_eo;
+
+            if (eo > so && jsIsObj(parent) && JS_IsFunction(ctx, ce_fn)) {
+                const u_so = @as(usize, @intCast(so));
+                const u_eo = @as(usize, @intCast(eo));
+                const before = full_s[0..u_so];
+                const selected = full_s[u_so..u_eo];
+                const after = full_s[u_eo..full_s.len];
+
+                const tag_js = jsNewString(ctx, tag_name);
+                defer JS_FreeValue(ctx, tag_js);
+                let ce_args: [1]JSValue = [tag_js];
+                const wrapper = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&ce_args[0])) };
+                if (jsIsException(wrapper)) {
+                    * = JS_GetException(ctx);
+                    return jsBool(false);
+                }
+                defer JS_FreeValue(ctx, wrapper);
+
+                unsafe { * = JS_SetPropertyStr(ctx, wrapper, "textContent", jsNewString(ctx, selected)); }
+
+                const ins_fn = getPropCStr(ctx, parent, "insertBefore");
+                const rem_fn = getPropCStr(ctx, parent, "removeChild");
+                defer JS_FreeValue(ctx, ins_fn);
+                defer JS_FreeValue(ctx, rem_fn);
+
+                if (before.len > 0 && JS_IsFunction(ctx, ct_fn) && JS_IsFunction(ctx, ins_fn)) {
+                    const b_js = jsNewString(ctx, before);
+                    defer JS_FreeValue(ctx, b_js);
+                    let ct_a: [1]JSValue = [b_js];
+                    const b_node = unsafe { JS_Call(ctx, ct_fn, doc, 1, @ptrCast(&ct_a[0])) };
+                    if (!jsIsException(b_node)) {
+                        let ia: [2]JSValue = [b_node, text_node];
+                        const ir = unsafe { JS_Call(ctx, ins_fn, parent, 2, @ptrCast(&ia[0])) };
+                        if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+                        JS_FreeValue(ctx, b_node);
+                    } else {
+                        * = JS_GetException(ctx);
+                    }
+                }
+                if (JS_IsFunction(ctx, ins_fn)) {
+                    let ia2: [2]JSValue = [wrapper, text_node];
+                    const ir2 = unsafe { JS_Call(ctx, ins_fn, parent, 2, @ptrCast(&ia2[0])) };
+                    if (jsIsException(ir2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir2);
+                }
+                if (after.len > 0 && JS_IsFunction(ctx, ct_fn) && JS_IsFunction(ctx, ins_fn)) {
+                    const a_js = jsNewString(ctx, after);
+                    defer JS_FreeValue(ctx, a_js);
+                    let ct_a2: [1]JSValue = [a_js];
+                    const a_node = unsafe { JS_Call(ctx, ct_fn, doc, 1, @ptrCast(&ct_a2[0])) };
+                    if (!jsIsException(a_node)) {
+                        let ia3: [2]JSValue = [a_node, text_node];
+                        const ir3 = unsafe { JS_Call(ctx, ins_fn, parent, 2, @ptrCast(&ia3[0])) };
+                        if (jsIsException(ir3)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir3);
+                        JS_FreeValue(ctx, a_node);
+                    } else {
+                        * = JS_GetException(ctx);
+                    }
+                }
+                if (JS_IsFunction(ctx, rem_fn)) {
+                    let ra: [1]JSValue = [text_node];
+                    const rr = unsafe { JS_Call(ctx, rem_fn, parent, 1, @ptrCast(&ra[0])) };
+                    if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+                }
+
+                const w_fc = getPropCStr(ctx, wrapper, "firstChild");
+                const inner_node = if (jsToBool(ctx, w_fc)) w_fc else JS_DupValue(ctx, wrapper);
+                if (!jsToBool(ctx, w_fc)) JS_FreeValue(ctx, w_fc);
+                defer JS_FreeValue(ctx, inner_node);
+
+                const ss_fn = getPropCStr(ctx, range, "setStart");
+                const se_fn = getPropCStr(ctx, range, "setEnd");
+                defer JS_FreeValue(ctx, ss_fn);
+                defer JS_FreeValue(ctx, se_fn);
+
+                if (JS_IsFunction(ctx, ss_fn)) {
+                    let ssa: [2]JSValue = [inner_node, jsInt(0)];
+                    const sr = unsafe { JS_Call(ctx, ss_fn, range, 2, @ptrCast(&ssa[0])) };
+                    if (jsIsException(sr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, sr);
+                }
+                if (JS_IsFunction(ctx, se_fn)) {
+                    let end_off: i32 = 1;
+                    if (getPropInt(ctx, inner_node, "nodeType", 0) == 3) {
+                        end_off = @as(i32, @intCast(selected.len));
+                    } else {
+                        const cn = getPropCStr(ctx, wrapper, "childNodes");
+                        if (jsIsObj(cn)) {
+                            end_off = getPropInt(ctx, cn, "length", 1);
+                        }
+                        JS_FreeValue(ctx, cn);
+                    }
+                    let sea: [2]JSValue = [inner_node, jsInt(end_off)];
+                    const er = unsafe { JS_Call(ctx, se_fn, range, 2, @ptrCast(&sea[0])) };
+                    if (jsIsException(er)) * = JS_GetException(ctx) else JS_FreeValue(ctx, er);
+                }
+                return jsBool(true);
+            }
+        }
+
+        let texts = std.ArrayListUnmanaged(JSValue).empty;
+        defer freeJSValueList(ctx, &texts);
+        collectRangeTextNodes(ctx, range, &texts);
+        let i: usize = 0;
+        while (i < texts.items.len) : (i += 1) {
+            const t = texts.items[i];
+            if (!isNodeStyledForCommand(ctx, t, cmd)) {
+                const t_parent = getPropCStr(ctx, t, "parentNode");
+                if (jsIsObj(t_parent) && JS_IsFunction(ctx, ce_fn)) {
+                    const tag_js = jsNewString(ctx, tag_name);
+                    let ce_args: [1]JSValue = [tag_js];
+                    const wrapper = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&ce_args[0])) };
+                    JS_FreeValue(ctx, tag_js);
+                    if (!jsIsException(wrapper)) {
+                        const ins_fn = getPropCStr(ctx, t_parent, "insertBefore");
+                        const app_fn = getPropCStr(ctx, wrapper, "appendChild");
+                        if (JS_IsFunction(ctx, ins_fn)) {
+                            let ia: [2]JSValue = [wrapper, t];
+                            const ir = unsafe { JS_Call(ctx, ins_fn, t_parent, 2, @ptrCast(&ia[0])) };
+                            if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+                        }
+                        if (JS_IsFunction(ctx, app_fn)) {
+                            let aa: [1]JSValue = [t];
+                            const ar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&aa[0])) };
+                            if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+                        }
+                        JS_FreeValue(ctx, ins_fn);
+                        JS_FreeValue(ctx, app_fn);
+                        JS_FreeValue(ctx, wrapper);
+                    } else {
+                        * = JS_GetException(ctx);
+                    }
+                }
+                JS_FreeValue(ctx, t_parent);
+            }
+        }
+        return jsBool(true);
+    }
+
+    if (std.mem.eql(u8, cmd, "usecss")) {
+        return jsBool(true);
+    }
+
+    if (std.mem.eql(u8, cmd, "unlink")) {
+        performUnlink(ctx, range);
+        return jsBool(true);
+    }
+
+    return jsBool(false);
+}
+
+fn installEditingCommandsOnTarget(ctx: *JSContext, target: JSValue) {
+    if (!jsIsObj(target)) return;
+    webidlDefineMethod(ctx, target, "queryCommandSupported", qjs_edit_query_command_supported, 1);
+    webidlDefineMethod(ctx, target, "queryCommandEnabled", qjs_edit_query_command_enabled, 1);
+    webidlDefineMethod(ctx, target, "queryCommandState", qjs_edit_query_command_state, 1);
+    webidlDefineMethod(ctx, target, "queryCommandIndeterm", qjs_edit_query_command_indeterm, 1);
+    webidlDefineMethod(ctx, target, "queryCommandValue", qjs_edit_query_command_value, 1);
+    webidlDefineMethod(ctx, target, "execCommand", qjs_edit_exec_command, 3);
+}
+
+@c fn qjs_install_editing_commands(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    installEditingCommandsOnTarget(ctx, unsafe { argv[0] });
+    return jsUndefined();
+}
+
+// ============================================================================
+// Registration Entry Point
+// ============================================================================
+
+pub fn registerEditingModelContext(ctx: *JSContext, global: JSValue) {
+    const rt: *JSRuntime = unsafe { @ptrFromInt(@intFromPtr(JS_GetRuntime(ctx))) };
+
+    // Resolve EventTarget.prototype
+    const et_ctor = getPropCStr(ctx, global, "EventTarget");
+    defer JS_FreeValue(ctx, et_ctor);
+    let et_proto = jsUndefined();
+    if (jsIsObj(et_ctor)) {
+        et_proto = getPropCStr(ctx, et_ctor, "prototype");
+    }
+    defer JS_FreeValue(ctx, et_proto);
+
+    // 1. Register ModelContext class
+    if (g_modelcontext_class_id == 0) {
+        * = JS_NewClassID(rt, &g_modelcontext_class_id);
+    }
+    let mc_def = JSClassDef{
+        class_name: "ModelContext",
+        finalizer: qjs_modelcontext_finalizer,
+        gc_mark: qjs_modelcontext_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_modelcontext_class_id, &mc_def);
+    webidlRegisterDescriptor(g_modelcontext_class_id, 0, "ModelContext");
+
+    const mc_proto = JS_NewObject(ctx);
+    if (jsIsObj(et_proto)) {
+        * = JS_SetPrototype(ctx, mc_proto, et_proto);
+    }
+    webidlDefineMethod(ctx, mc_proto, "registerTool", qjs_mc_register_tool, 2);
+    webidlDefineMethod(ctx, mc_proto, "unregisterTool", qjs_mc_unregister_tool, 1);
+    webidlDefineMethod(ctx, mc_proto, "getTools", qjs_mc_get_tools, 0);
+    webidlDefineMethod(ctx, mc_proto, "executeTool", qjs_mc_execute_tool, 3);
+    webidlDefineToStringTag(ctx, mc_proto, "ModelContext");
+    JS_SetClassProto(ctx, g_modelcontext_class_id, JS_DupValue(ctx, mc_proto));
+
+    const mc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_modelcontext_ctor, "ModelContext", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, mc_ctor, mc_proto);
+    JS_FreeValue(ctx, mc_proto);
+
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global, "ModelContext", JS_DupValue(ctx, mc_ctor), JS_PROP_C_W_E); }
+
+    const gt = getPropCStr(ctx, global, "globalThis");
+    defer JS_FreeValue(ctx, gt);
+    if (jsIsObj(gt)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, gt, "ModelContext", JS_DupValue(ctx, mc_ctor), JS_PROP_C_W_E); }
+    }
+    const win = getPropCStr(ctx, global, "window");
+    defer JS_FreeValue(ctx, win);
+    if (jsIsObj(win)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, win, "ModelContext", JS_DupValue(ctx, mc_ctor), JS_PROP_C_W_E); }
+    }
+    JS_FreeValue(ctx, mc_ctor);
+
+    // 2. Expose __capsurf_getOrCreateDocModelContext and __capsurf_installEditingCommands on global
+    webidlDefineMethod(ctx, global, "__capsurf_getOrCreateDocModelContext", qjs_get_or_create_doc_model_context, 1);
+    webidlDefineMethod(ctx, global, "__capsurf_installEditingCommands", qjs_install_editing_commands, 1);
+
+    // 3. Also attach onto Document.prototype and global.document if already present
+    const doc_ctor = getPropCStr(ctx, global, "Document");
+    defer JS_FreeValue(ctx, doc_ctor);
+    if (jsIsObj(doc_ctor)) {
+        const doc_proto = getPropCStr(ctx, doc_ctor, "prototype");
+        defer JS_FreeValue(ctx, doc_proto);
+        if (jsIsObj(doc_proto)) {
+            webidlDefineGetterSetter(ctx, doc_proto, "modelContext", qjs_doc_get_model_context, null);
+            installEditingCommandsOnTarget(ctx, doc_proto);
+        }
+    }
+
+    const doc_obj = getPropCStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, doc_obj);
+    if (jsIsObj(doc_obj)) {
+        const existing_mc = getPropCStr(ctx, doc_obj, "modelContext");
+        const has_mc = jsToBool(ctx, existing_mc);
+        JS_FreeValue(ctx, existing_mc);
+        if (!has_mc) {
+            webidlDefineGetterSetter(ctx, doc_obj, "modelContext", qjs_doc_get_model_context, null);
+        }
+        const existing_exec = getPropCStr(ctx, doc_obj, "execCommand");
+        const has_exec = JS_IsFunction(ctx, existing_exec);
+        JS_FreeValue(ctx, existing_exec);
+        if (!has_exec) {
+            installEditingCommandsOnTarget(ctx, doc_obj);
+        }
+    }
+}
