@@ -2176,6 +2176,17 @@ fn td_buildTaffySubtree(
             ifc_nowrap = ws == .NoWrap || ws == .Pre;
         }
         const ifc_wrap: taffy.FlexWrap = if (ifc_nowrap) .NoWrap else .Wrap;
+        if (ifc_nowrap) {
+            for (c_tid of child_taffy_ids.items) {
+                if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                    let c_style = c_style_val;
+                    if (c_style.flex_shrink != 0.0) {
+                        c_style.flex_shrink = 0.0;
+                        ctx.taffy_tree.setStyle(c_tid, c_style)?;
+                    }
+                }
+            }
+        }
         if (has_br_child) {
             let line_ids = std.ArrayListUnmanaged(taffy.NodeId).empty;
             defer line_ids.deinit(ctx.allocator);

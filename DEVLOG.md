@@ -4403,3 +4403,7 @@
   - **`:focus` 伪类同步断点**：`HTMLElement.focus()`/`blur()` 原仅更新 JS 侧 `document.activeElement`，未更新原生 `Document.focused_node`（`matcher.cp` `.Focus` 依赖字段）。在 `dom_binding.cp` 新增 `__capsurf_setFocusedNode` 并在 `html_element_impl.cp` 同步后，`tab-focus` 1/1 全绿。
   - **`position: fixed` `auto` inset 与 `nowrap` strut descent**：修复 `td_resolveOutOfFlowBox` 回退到 `static_x`/`static_y`，并在 `td_buildTaffySubtree` 中支持 `.NoWrap` 与 strut descent 高度，使 `intersection-observer` 升至 16/18。
 - **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `tab-focus` **1/1**、`intersection-observer` **16/18**。
+
+## Phase 1379: Shadow DOM 快路径回退、`nowrap` `flex_shrink` & `scrollTop` 视图兼容
+- **核心修改**：在 `window_css_gcs_impl.cp` 为 ShadowRoot 作用域样式补齐快路径回退；在 `taffy_driver.cp` 为 `ifc_nowrap` 子节点设置 `flex_shrink = 0.0`；在 `element_ext_impl.cp` 新增 `extHasActiveView` 统一处理 `scrollTop`/`scrollLeft`。
+- **验证**：`cpc brief -n 8` 3 文件 PASS，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿，`bin/main` 重建通过。

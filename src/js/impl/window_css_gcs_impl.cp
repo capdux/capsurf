@@ -1237,6 +1237,36 @@ fn gcsTryNativeComputedProp(
     if (gcsIsObj(live_doc) && gcsIsObj(g_doc)) {
         if (live_doc.u.uint64 != g_doc.u.uint64) return null;
     }
+
+    // Native computed prop lookup only sees document-tree styles; fall back to
+    // rawmap for Shadow DOM elements, shadow hosts (:host), and slotted elements (::slotted).
+    const grn_fn = JS_GetPropertyStr(ctx, element, "getRootNode");
+    defer JS_FreeValue(ctx, grn_fn);
+    if (JS_IsFunction(ctx, grn_fn)) {
+        let empty_grn: [1]JSValue = [jsUndefined()];
+        const rn = JS_Call(ctx, grn_fn, element, 0, unsafe { @ptrCast(&empty_grn[0]) });
+        if (jsIsException(rn)) {
+            gcsClearEx(ctx);
+        } else {
+            defer JS_FreeValue(ctx, rn);
+            if (gcsIsObj(rn) && gcsGetNodeType(ctx, rn) == 11) {
+                const sr_host = JS_GetPropertyStr(ctx, rn, "host");
+                const has_sr_host = gcsIsObj(sr_host);
+                JS_FreeValue(ctx, sr_host);
+                if (has_sr_host) return null;
+            }
+        }
+    }
+
+    const own_shadow = JS_GetPropertyStr(ctx, element, "_shadowRoot");
+    const has_own_shadow = gcsIsObj(own_shadow);
+    JS_FreeValue(ctx, own_shadow);
+    if (has_own_shadow) return null;
+
+    const assigned_slot = JS_GetPropertyStr(ctx, element, "assignedSlot");
+    const has_assigned_slot = gcsIsObj(assigned_slot);
+    JS_FreeValue(ctx, assigned_slot);
+    if (has_assigned_slot) return null;
     if (prop_name.len == 0 || std.mem.startsWith(u8, prop_name, "--")) return null;
     const nid = gcsGetNid(ctx, element);
     if (nid <= 0) return null;

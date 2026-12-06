@@ -6734,3 +6734,9 @@
   - `src/layout/taffy_driver.cp`（`td_resolveOutOfFlowBox` `fixed` auto inset 静态位置回退、`white-space: nowrap`/`pre` `.NoWrap` 与 strut descent）
   - `src/js/dom_binding.cp`（新增 `__capsurf_setFocusedNode` 同步 `Document.focused_node` 与样式失效）
   - `src/js/impl/html_element_impl.cp`（`focus`/`blur` 同步原生焦点并递增样式 epoch）
+
+### Phase 1379 (2026-12-07)
+- **修改**：
+  - `src/js/impl/window_css_gcs_impl.cp`（`gcsTryNativeComputedProp` 在 Shadow DOM / Host / slotted 场景回退 `collectRawComputedMap`）
+  - `src/layout/taffy_driver.cp`（`ifc_nowrap` 子节点设置 `flex_shrink = 0.0`）
+  - `src/js/impl/element_ext_impl.cp`（`extHasActiveView` 兼容 `scrollTop`/`scrollLeft` 读取）

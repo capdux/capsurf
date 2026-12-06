@@ -3636,16 +3636,34 @@ fn extTriggerScrollEvents(ctx: *JSContext, el: JSValue) {
     }
 }
 
+fn extHasActiveView(ctx: *JSContext, el: JSValue): bool {
+    const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    defer JS_FreeValue(ctx, od);
+    if (od.tag == JS_TAG_OBJECT) {
+        const dv = JS_GetPropertyStr(ctx, od, "defaultView");
+        const has_dv = extIsTruthy(ctx, dv);
+        JS_FreeValue(ctx, dv);
+        return has_dv;
+    }
+    const conn = JS_GetPropertyStr(ctx, el, "isConnected");
+    const is_conn = extIsTruthy(ctx, conn);
+    JS_FreeValue(ctx, conn);
+    if (!is_conn) return false;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const doc = JS_GetPropertyStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag != JS_TAG_OBJECT) return false;
+    const dv = JS_GetPropertyStr(ctx, doc, "defaultView");
+    const has_dv = extIsTruthy(ctx, dv);
+    JS_FreeValue(ctx, dv);
+    return has_dv;
+}
+
 @c fn qjs_element_get_scroll_top(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
-    defer JS_FreeValue(ctx, od);
-    if (od.tag != JS_TAG_OBJECT) return jsInt(0);
-    const dv = JS_GetPropertyStr(ctx, od, "defaultView");
-    const has_dv = extIsTruthy(ctx, dv);
-    JS_FreeValue(ctx, dv);
-    if (!has_dv) return jsInt(0);
+    if (!extHasActiveView(ctx, this_val)) return jsInt(0);
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -3681,13 +3699,7 @@ fn extTriggerScrollEvents(ctx: *JSContext, el: JSValue) {
 }
 
 @c fn qjs_element_set_scroll_top(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
-    defer JS_FreeValue(ctx, od);
-    if (od.tag != JS_TAG_OBJECT) return jsUndefined();
-    const dv = JS_GetPropertyStr(ctx, od, "defaultView");
-    const has_dv = extIsTruthy(ctx, dv);
-    JS_FreeValue(ctx, dv);
-    if (!has_dv) return jsUndefined();
+    if (!extHasActiveView(ctx, this_val)) return jsUndefined();
 
     const v = if (argc >= 1) unsafe { argv[0] } else jsInt(0);
     let num = extGetFloat64(ctx, v);
@@ -3748,13 +3760,7 @@ fn extTriggerScrollEvents(ctx: *JSContext, el: JSValue) {
 @c fn qjs_element_get_scroll_left(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
-    defer JS_FreeValue(ctx, od);
-    if (od.tag != JS_TAG_OBJECT) return jsInt(0);
-    const dv = JS_GetPropertyStr(ctx, od, "defaultView");
-    const has_dv = extIsTruthy(ctx, dv);
-    JS_FreeValue(ctx, dv);
-    if (!has_dv) return jsInt(0);
+    if (!extHasActiveView(ctx, this_val)) return jsInt(0);
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -3790,13 +3796,7 @@ fn extTriggerScrollEvents(ctx: *JSContext, el: JSValue) {
 }
 
 @c fn qjs_element_set_scroll_left(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
-    defer JS_FreeValue(ctx, od);
-    if (od.tag != JS_TAG_OBJECT) return jsUndefined();
-    const dv = JS_GetPropertyStr(ctx, od, "defaultView");
-    const has_dv = extIsTruthy(ctx, dv);
-    JS_FreeValue(ctx, dv);
-    if (!has_dv) return jsUndefined();
+    if (!extHasActiveView(ctx, this_val)) return jsUndefined();
 
     const v = if (argc >= 1) unsafe { argv[0] } else jsInt(0);
     let num = extGetFloat64(ctx, v);
