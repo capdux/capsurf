@@ -505,7 +505,7 @@ function Headers(init) {
 
 function validateHeaderName(k) {
   const s = String(k);
-  if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(s)) {
+  if (!globalThis.__capsurf_net_is_valid_header_name(s)) {
     throw new TypeError("Failed to execute on 'Headers': Invalid name '" + s + "'");
   }
   return s.toLowerCase();
@@ -514,10 +514,10 @@ function validateHeaderName(k) {
 function normalizeHeaderValue(v) {
   const s = String(v).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
   for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c === 0 || c === 10 || c === 13 || c > 255) {
-      throw new TypeError("Failed to execute on 'Headers': Invalid value");
-    }
+    if (s.charCodeAt(i) > 255) throw new TypeError("Failed to execute on 'Headers': Invalid value");
+  }
+  if (!globalThis.__capsurf_net_is_valid_header_value(s)) {
+    throw new TypeError("Failed to execute on 'Headers': Invalid value");
   }
   return s;
 }
@@ -538,57 +538,12 @@ function getSortedHeaderEntries(headers) {
   return out;
 }
 
-const _FORBIDDEN_REQUEST_HEADERS = new Set([
-  "accept-charset", "accept-encoding", "access-control-request-headers",
-  "access-control-request-method", "connection", "content-length", "cookie",
-  "cookie2", "date", "dnt", "expect", "host", "keep-alive", "origin",
-  "referer", "set-cookie", "te", "trailer", "transfer-encoding", "upgrade", "via"
-]);
-
 function isForbiddenRequestHeader(key, val) {
-  if (_FORBIDDEN_REQUEST_HEADERS.has(key) || key.startsWith("proxy-") || key.startsWith("sec-")) {
-    return true;
-  }
-  if (key === "x-http-method" || key === "x-http-method-override" || key === "x-method-override") {
-    if (val === undefined) return true;
-    const parts = String(val).split(",");
-    for (let i = 0; i < parts.length; i++) {
-      const m = parts[i].trim().toUpperCase();
-      if (m === "CONNECT" || m === "TRACE" || m === "TRACK") return true;
-    }
-  }
-  return false;
-}
-
-function hasCorsUnsafeRequestHeaderByte(val) {
-  for (let i = 0; i < val.length; i++) {
-    const c = val.charCodeAt(i);
-    if ((c < 0x20 && c !== 0x09) || c === 0x22 || c === 0x28 || c === 0x29 ||
-        c === 0x3a || c === 0x3c || c === 0x3e || c === 0x3f || c === 0x40 ||
-        (c >= 0x5b && c <= 0x5d) || c === 0x7b || c === 0x7d || c === 0x7f) {
-      return true;
-    }
-  }
-  return false;
+  return globalThis.__capsurf_net_is_forbidden_req_header(key, val);
 }
 
 function isNoCorsSafelistedHeader(key, val) {
-  if (val.length > 128) return false;
-  if (key === "accept") {
-    return !hasCorsUnsafeRequestHeaderByte(val);
-  }
-  if (key === "accept-language" || key === "content-language") {
-    return /^[0-9A-Za-z *,\-.;=]*$/.test(val);
-  }
-  if (key === "content-type") {
-    if (hasCorsUnsafeRequestHeaderByte(val)) return false;
-    const mime = val.split(";")[0].trim().toLowerCase();
-    return mime === "application/x-www-form-urlencoded" || mime === "multipart/form-data" || mime === "text/plain";
-  }
-  if (key === "range") {
-    return /^bytes=\d+-\d*$/.test(val);
-  }
-  return false;
+  return globalThis.__capsurf_net_is_cors_safelist_header(key, val);
 }
 
 Headers.prototype.append = function (k, v) {
@@ -2302,49 +2257,7 @@ TextEncoder.prototype.encodeInto = function (source, destination) {
   if (!(destination instanceof Uint8Array)) {
     throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
   }
-  const str = String(source);
-  const destLen = destination.length;
-  let read = 0;
-  let written = 0;
-  for (let i = 0; i < str.length; i++) {
-    let cp = str.charCodeAt(i);
-    let step = 1;
-    if (cp >= 0xd800 && cp <= 0xdbff) {
-      if (i + 1 < str.length) {
-        const next = str.charCodeAt(i + 1);
-        if (next >= 0xdc00 && next <= 0xdfff) {
-          cp = ((cp - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
-          step = 2;
-        } else {
-          cp = 0xfffd;
-        }
-      } else {
-        cp = 0xfffd;
-      }
-    } else if (cp >= 0xdc00 && cp <= 0xdfff) {
-      cp = 0xfffd;
-    }
-    const need = cp < 0x80 ? 1 : (cp < 0x800 ? 2 : (cp < 0x10000 ? 3 : 4));
-    if (written + need > destLen) break;
-    if (need === 1) {
-      destination[written++] = cp;
-    } else if (need === 2) {
-      destination[written++] = 0xc0 | (cp >> 6);
-      destination[written++] = 0x80 | (cp & 0x3f);
-    } else if (need === 3) {
-      destination[written++] = 0xe0 | (cp >> 12);
-      destination[written++] = 0x80 | ((cp >> 6) & 0x3f);
-      destination[written++] = 0x80 | (cp & 0x3f);
-    } else {
-      destination[written++] = 0xf0 | (cp >> 18);
-      destination[written++] = 0x80 | ((cp >> 12) & 0x3f);
-      destination[written++] = 0x80 | ((cp >> 6) & 0x3f);
-      destination[written++] = 0x80 | (cp & 0x3f);
-    }
-    read += step;
-    if (step === 2) i++;
-  }
-  return { read: read, written: written };
+  return globalThis.__capsurf_utf8_encode_into(String(source), destination);
 };
 markNative(TextEncoder, "TextEncoder");
 markNative(TextEncoder.prototype.encode, "encode");
@@ -2509,11 +2422,7 @@ FileReader.prototype._read = function (blob, readType, encoding) {
         }
         result = binaryString;
       } else {
-        let binaryString = "";
-        for (let i = 0; i < bytes.length; i++) {
-          binaryString += String.fromCharCode(bytes[i]);
-        }
-        const base64 = (typeof btoa === "function") ? btoa(binaryString) : base64Encode(bytes);
+        const base64 = globalThis.__capsurf_base64_encode(bytes);
         const mediaType = (blob.type && String(blob.type)) || "application/octet-stream";
         result = "data:" + mediaType + ";base64," + base64;
       }

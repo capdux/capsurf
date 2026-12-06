@@ -32,6 +32,11 @@ import {
     pipeTo,
     pipeThrough,
 } from "cap:web/streams";
+import { isValidHeaderName, isValidHeaderValue } from "../net/headers_parser.cp";
+import { isForbiddenRequestHeader, isForbiddenMethod } from "../net/forbidden_headers.cp";
+import { isSafelistRequestHeader } from "../net/cors.cp";
+import { parseReferrerPolicy, determineReferrer, isPotentiallyTrustworthy } from "../net/referrer_policy.cp";
+import { privateNetworkRefusal } from "../net/private_network.cp";
 import {
     JSContext,
     JSValue,
@@ -40,6 +45,7 @@ import {
     jsTrue,
     jsFalse,
     jsBool,
+    jsInt,
     jsIsNull,
     jsIsUndefined,
     jsIsException,
@@ -51,10 +57,13 @@ import {
     JS_ToCStringLen2,
     JS_FreeCString,
     JS_ToInt32,
+    JS_NewObject,
+    JS_SetPropertyStr,
     JS_NewArrayBufferCopy,
     JS_NewUint8ArrayCopy,
     JS_GetArrayBuffer,
     JS_GetTypedArrayBuffer,
+    JS_GetUint8Array,
 } from "./qjs_engine.cp";
 import { webidlExtractBytes } from "./webidl_runtime.cp";
 
@@ -744,6 +753,170 @@ fn nwaIsSafeDbName(name: []const u8): bool {
     return jsNewString(ctx, out_buf[0..pos]);
 }
 
+@c fn nwaUtf8EncodeInto(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const obj = JS_NewObject(ctx);
+    if (argc < 2) {
+        * = JS_SetPropertyStr(ctx, obj, "read", jsInt(0));
+        * = JS_SetPropertyStr(ctx, obj, "written", jsInt(0));
+        return obj;
+    }
+    let dst_len: usize = 0;
+    const dst_ptr = JS_GetUint8Array(ctx, &dst_len, unsafe { argv[1] });
+    if (dst_ptr == null) {
+        * = JS_SetPropertyStr(ctx, obj, "read", jsInt(0));
+        * = JS_SetPropertyStr(ctx, obj, "written", jsInt(0));
+        return obj;
+    }
+    const dst = unsafe { dst_ptr.?[0..dst_len] };
+    let src_len: usize = 0;
+    const src_ptr = JS_ToCStringLen2(ctx, &src_len, unsafe { argv[0] }, 0);
+    if (src_ptr == null) {
+        * = JS_SetPropertyStr(ctx, obj, "read", jsInt(0));
+        * = JS_SetPropertyStr(ctx, obj, "written", jsInt(0));
+        return obj;
+    }
+    defer JS_FreeCString(ctx, src_ptr);
+    const src = unsafe { src_ptr.?[0..src_len] };
+
+    let i: usize = 0;
+    let written: usize = 0;
+    let read: usize = 0;
+    while (i < src.len) {
+        const b = src[i];
+        let seq_len: usize = 1;
+        let utf16_units: usize = 1;
+        if (b < 0x80) {
+            seq_len = 1;
+        } else if (b < 0xE0) {
+            seq_len = 2;
+        } else if (b < 0xF0) {
+            seq_len = 3;
+        } else {
+            seq_len = 4;
+            utf16_units = 2;
+        }
+        if (i + seq_len > src.len) seq_len = src.len - i;
+        if (written + seq_len > dst.len) break;
+        @memcpy(dst[written .. written + seq_len], src[i .. i + seq_len]);
+        i += seq_len;
+        written += seq_len;
+        read += utf16_units;
+    }
+    * = JS_SetPropertyStr(ctx, obj, "read", jsInt(@as(i32, @intCast(read))));
+    * = JS_SetPropertyStr(ctx, obj, "written", jsInt(@as(i32, @intCast(written))));
+    return obj;
+}
+
+@c fn nwaNetIsValidHeaderName(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsFalse();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, ptr);
+    return jsBool(isValidHeaderName(unsafe { ptr.?[0..len] }));
+}
+
+@c fn nwaNetIsValidHeaderValue(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsFalse();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, ptr);
+    return jsBool(isValidHeaderValue(unsafe { ptr.?[0..len] }));
+}
+
+@c fn nwaNetIsForbiddenReqHeader(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsFalse();
+    let n_len: usize = 0;
+    const n_ptr = JS_ToCStringLen2(ctx, &n_len, unsafe { argv[0] }, 0);
+    if (n_ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, n_ptr);
+    const name = unsafe { n_ptr.?[0..n_len] };
+    if (std.ascii.startsWithIgnoreCase(name, "x-kitesurf-")) return jsTrue();
+    let val: []const u8 = "";
+    if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] }) && !jsIsNull(unsafe { argv[1] })) {
+        let v_len: usize = 0;
+        const v_ptr = JS_ToCStringLen2(ctx, &v_len, unsafe { argv[1] }, 0);
+        if (v_ptr != null) {
+            defer JS_FreeCString(ctx, v_ptr);
+            val = unsafe { v_ptr.?[0..v_len] };
+            return jsBool(isForbiddenRequestHeader(name, val));
+        }
+    }
+    return jsBool(isForbiddenRequestHeader(name, val));
+}
+
+@c fn nwaNetIsCorsSafelistHeader(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsFalse();
+    let n_len: usize = 0;
+    const n_ptr = JS_ToCStringLen2(ctx, &n_len, unsafe { argv[0] }, 0);
+    if (n_ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, n_ptr);
+    let v_len: usize = 0;
+    const v_ptr = JS_ToCStringLen2(ctx, &v_len, unsafe { argv[1] }, 0);
+    if (v_ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, v_ptr);
+    return jsBool(isSafelistRequestHeader(unsafe { n_ptr.?[0..n_len] }, unsafe { v_ptr.?[0..v_len] }));
+}
+
+@c fn nwaNetIsForbiddenMethod(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsFalse();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, ptr);
+    return jsBool(isForbiddenMethod(unsafe { ptr.?[0..len] }));
+}
+
+@c fn nwaNetDetermineReferrer(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsNewString(ctx, "");
+    let s_len: usize = 0;
+    const s_ptr = JS_ToCStringLen2(ctx, &s_len, unsafe { argv[0] }, 0);
+    if (s_ptr == null) return jsNewString(ctx, "");
+    defer JS_FreeCString(ctx, s_ptr);
+    let d_len: usize = 0;
+    const d_ptr = JS_ToCStringLen2(ctx, &d_len, unsafe { argv[1] }, 0);
+    if (d_ptr == null) return jsNewString(ctx, "");
+    defer JS_FreeCString(ctx, d_ptr);
+    let p_len: usize = 0;
+    const p_ptr = JS_ToCStringLen2(ctx, &p_len, unsafe { argv[2] }, 0);
+    if (p_ptr == null) return jsNewString(ctx, "");
+    defer JS_FreeCString(ctx, p_ptr);
+    const pol = parseReferrerPolicy(unsafe { p_ptr.?[0..p_len] });
+    return jsNewString(ctx, determineReferrer(unsafe { s_ptr.?[0..s_len] }, unsafe { d_ptr.?[0..d_len] }, pol));
+}
+
+@c fn nwaNetIsTrustworthy(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsFalse();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 0);
+    if (ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, ptr);
+    return jsBool(isPotentiallyTrustworthy(unsafe { ptr.?[0..len] }));
+}
+
+@c fn nwaNetPrivateNetworkRefusal(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsFalse();
+    let t_len: usize = 0;
+    const t_ptr = JS_ToCStringLen2(ctx, &t_len, unsafe { argv[0] }, 0);
+    if (t_ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, t_ptr);
+    let i_len: usize = 0;
+    const i_ptr = JS_ToCStringLen2(ctx, &i_len, unsafe { argv[1] }, 0);
+    if (i_ptr == null) return jsFalse();
+    defer JS_FreeCString(ctx, i_ptr);
+    return jsBool(privateNetworkRefusal(unsafe { t_ptr.?[0..t_len] }, unsafe { i_ptr.?[0..i_len] }));
+}
+
 const URLPATTERN_WRAPPER_JS: []const u8 =
     "(function(){if(typeof globalThis.URLPattern==='undefined'){globalThis.URLPattern=class URLPattern{constructor(pattern,baseURL){this._pattern=typeof pattern==='string'?pattern:String(pattern);this._baseURL=baseURL;}test(input,baseURL){return __capsurf_urlpattern_test(this._pattern,String(input),this._baseURL,baseURL);}};}})();";
 
@@ -775,6 +948,15 @@ pub fn mountNativeWebApis(ctx: *JsContext)! {
     defineMethod(raw, global, "__capsurf_utf8_decode", nwaUtf8Decode, 1);
     defineMethod(raw, global, "__capsurf_base64_encode", nwaBase64Encode, 1);
     defineMethod(raw, global, "__capsurf_text_decode_fast", nwaTextDecodeFast, 4);
+    defineMethod(raw, global, "__capsurf_utf8_encode_into", nwaUtf8EncodeInto, 2);
+    defineMethod(raw, global, "__capsurf_net_is_valid_header_name", nwaNetIsValidHeaderName, 1);
+    defineMethod(raw, global, "__capsurf_net_is_valid_header_value", nwaNetIsValidHeaderValue, 1);
+    defineMethod(raw, global, "__capsurf_net_is_forbidden_req_header", nwaNetIsForbiddenReqHeader, 2);
+    defineMethod(raw, global, "__capsurf_net_is_cors_safelist_header", nwaNetIsCorsSafelistHeader, 2);
+    defineMethod(raw, global, "__capsurf_net_is_forbidden_method", nwaNetIsForbiddenMethod, 1);
+    defineMethod(raw, global, "__capsurf_net_determine_referrer", nwaNetDetermineReferrer, 3);
+    defineMethod(raw, global, "__capsurf_net_is_trustworthy", nwaNetIsTrustworthy, 1);
+    defineMethod(raw, global, "__capsurf_net_private_network_refusal", nwaNetPrivateNetworkRefusal, 2);
 
     const res = ctx.evalWithFilename(URLPATTERN_WRAPPER_JS, "<native_webapis>");
     defer ctx.freeValue(res);

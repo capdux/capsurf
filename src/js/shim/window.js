@@ -5371,19 +5371,7 @@ function installWindow(global) {
   const _origHeadersCtor = typeof Headers === "function" ? Headers : null;
 
   function isForbiddenRequestHeader(nameLower, rawVal) {
-    if (FORBIDDEN_REQUEST_HEADERS.has(nameLower)) return true;
-    if (nameLower.startsWith("proxy-") || nameLower.startsWith("sec-")) return true;
-    if (nameLower.startsWith("x-kitesurf-")) return true;
-    if (nameLower === "x-http-method" || nameLower === "x-http-method-override" || nameLower === "x-method-override") {
-      if (rawVal !== undefined && rawVal !== null) {
-        const parts = String(rawVal).split(",");
-        for (let i = 0; i < parts.length; i++) {
-          const m = parts[i].trim().toUpperCase();
-          if (m === "TRACE" || m === "TRACK" || m === "CONNECT") return true;
-        }
-      }
-    }
-    return false;
+    return globalThis.__capsurf_net_is_forbidden_req_header(nameLower, rawVal);
   }
 
   function applyPageHeader(reqHeaders, rawName, rawVal, seenPageHeaders) {
@@ -26566,21 +26554,6 @@ const CSS_TYPED_OM_GLOBALS = {
       const ab = globalThis.__capsurf_subtle_digest_buf(upperName, u8);
       if (ab instanceof ArrayBuffer) return ab;
     }
-    if (typeof globalThis.__capsurf_sha_digest_b64 === "function") {
-      const parts = [];
-      for (let i = 0; i < u8.length; i += 8192) {
-        const end = Math.min(i + 8192, u8.length);
-        parts.push(String.fromCharCode.apply(null, u8.subarray(i, end)));
-      }
-      const bin = parts.join("");
-      const resB64 = globalThis.__capsurf_sha_digest_b64(upperName, btoa(bin));
-      if (resB64) {
-        const dec = atob(resB64);
-        const out = new Uint8Array(dec.length);
-        for (let j = 0; j < dec.length; j++) out[j] = dec.charCodeAt(j);
-        return out.buffer;
-      }
-    }
     const byteLen = upperName === "SHA-512" ? 64 : upperName === "SHA-384" ? 48 : 32;
     return new ArrayBuffer(byteLen);
   };
@@ -26594,9 +26567,7 @@ const CSS_TYPED_OM_GLOBALS = {
     return new CryptoKey("secret", extractable, derivedKeyType, keyUsages);
   }, "deriveKey");
   function b64UrlEncode(u8) {
-    let bin = "";
-    for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
-    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return globalThis.__capsurf_base64_encode(u8).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
 
   function b64UrlDecode(str) {
@@ -26798,27 +26769,11 @@ const CSS_TYPED_OM_GLOBALS = {
         return typedArray;
       }
     }
-    const u8 = new Uint8Array(typedArray.buffer, typedArray.byteOffset, typedArray.byteLength);
-    for (let i = 0; i < u8.length; i++) {
-      u8[i] = Math.floor(Math.random() * 256);
-    }
     return typedArray;
   }
 
   function randomUUID() {
-    if (typeof globalThis.__capsurf_crypto_random_uuid === "function") {
-      const s = globalThis.__capsurf_crypto_random_uuid();
-      if (typeof s === "string" && s.length === 36) return s;
-    }
-    const bytes = new Uint8Array(16);
-    for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    const hex = [];
-    for (let i = 0; i < 16; i++) {
-      hex.push((bytes[i] < 16 ? "0" : "") + bytes[i].toString(16));
-    }
-    return `${hex[0]}${hex[1]}${hex[2]}${hex[3]}-${hex[4]}${hex[5]}-${hex[6]}${hex[7]}-${hex[8]}${hex[9]}-${hex[10]}${hex[11]}${hex[12]}${hex[13]}${hex[14]}${hex[15]}`;
+    return globalThis.__capsurf_crypto_random_uuid();
   }
 
   function Crypto() {

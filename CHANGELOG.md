@@ -6354,3 +6354,6 @@
 - **Phase 1319B (`animations.js` Easing & Color CP Sink)**:
   - `src/js/impl/cssom_impl.cp`: 对接 `cap:css` `CssEasingFunction.parse`/`.sample(t)`，暴露 `__capsurf_validate_easing` 与 `__capsurf_eval_easing`。
   - `src/js/shim/animations.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `solveCubicBezier` 与手写 cubic-bezier/steps/color 解析，改调 CP 原生实现（保留 `linear(...)` 兜底）；`runtime.js` 降至 `4,196,228` B（-4,836 B）。
+- **Phase 1320A (`native_webapis.cp` `src/net/` + `TextEncoder.encodeInto` + WebCrypto/Headers JS Cut)**:
+  - `src/js/native_webapis.cp`: 接入 `src/net/{headers_parser,forbidden_headers,cors,referrer_policy,private_network}.cp` 暴露 `__capsurf_net_*`，并新增 `nwaUtf8EncodeInto`（`__capsurf_utf8_encode_into`）。
+  - `src/js/shim/file.js`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `Headers` 校验循环、`TextEncoder.encodeInto` UTF-16->UTF-8 手写循环、`FileReader` binaryString/btoa 循环及 WebCrypto 冗余 fallback；`runtime.js` 降至 `4,190,745` B（-5,483 B）。

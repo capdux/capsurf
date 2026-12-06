@@ -4155,3 +4155,5 @@
   - `src/js/impl/css_style_decl_impl.cp` 使用 `ArenaAllocator` 每调用作用域隔离内联样式 `StyleMap`，避免跨调用悬垂与泄漏；将 `JS_IsArray` 从旧版 2 参 `i32` 修正为 QuickJS-NG 单参 `bool`，彻底修复 `expandShorthand` 对 `flex: 1 0 stretch` 等简写数组返回值的识别。
 - **Phase 1319B — `animations.js` 缓动与颜色下沉 `cap:css`**:
   - 复用 `cap:css` `CssEasingFunction`（keywords / `cubic-bezier` / `steps`）与 `canvas2d_impl.cp` 已注册的 `__capsurf_css_parse_rgba`，削减 `animations.js` 141 行手写解析与牛顿迭代代码，`css-animations/` 57/58 与 `css-transitions/` 19/20 稳定通过。
+- **Phase 1320A — 网络校验、UTF-8 `encodeInto` 与 WebCrypto 清理**:
+  - 将 `src/net/` 既有的 Header 名称/值、禁止头（含 `x-kitesurf-`）、CORS 安全头、ReferrerPolicy 与 Private Network Access 全部直接桥接至 QuickJS，`fetch/api/headers/` 12/12 (286/286) 全绿通过。
