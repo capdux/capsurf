@@ -9873,3 +9873,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1311]** **`WebCryptoAPI/import_export/` 0/20 -> 9/20 (6,980/7,667, 91.0%)**：
   - `src/js/shim/window.js` + `src/js/runtime{,_source.cp}`：加入 `Argon2d`/`Argon2i`/`Argon2id`、`b64UrlDecode` JWK 往返、`raw` 非对称公钥判定与对称密钥 `length` 推导。
   - 验证（`CAPSURF_RUNTIME_JS=src/js/runtime.js`）：`WebCryptoAPI/import_export/` **9/20 (6,980/7,667)**（+9 文件 / +1,367 子测）。
+
+- **[2026-12-06 Phase 1312]** **`WebCryptoAPI/import_export/` 9/20 -> 12/20 (7,048/7,667, 91.9%)**：
+  - `src/js/shim/window.js` + `src/js/runtime{,_source.cp}`：加入 `HKDF`/`PBKDF2`、`spki` DER 长度校验与 `X25519`/`X448` JWK 字段对齐。
+  - 验证（`CAPSURF_RUNTIME_JS=src/js/runtime.js`）：`WebCryptoAPI/import_export/` **12/20 (7,048/7,667)**。

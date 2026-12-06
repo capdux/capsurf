@@ -6314,3 +6314,7 @@
 ## [Phase 1311] WebCryptoAPI/import_export 9/20 (6,980/7,667, 91.0%)
 - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 新增 `Argon2d`/`Argon2i`/`Argon2id`、`b64UrlDecode` JWK 往返、`format === "raw"` 非对称公钥判定、`AES`/`HMAC`/`KMAC` 字节长度自动推导。
 - `test/stats.md`: 更新 `/WebCryptoAPI/import_export/` (**9/20, 6,980/7,667**)。
+
+## [Phase 1312] WebCryptoAPI/import_export 12/20 (7,048/7,667, 91.9%)
+- `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 补齐 `HKDF`/`PBKDF2`、`spki` DER 长度校验、`X25519`/`X448` JWK 成员对齐。
+- `test/stats.md`: 更新 `/WebCryptoAPI/import_export/` (**12/20, 7,048/7,667**)。

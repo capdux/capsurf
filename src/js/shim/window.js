@@ -26351,6 +26351,8 @@ const CSS_TYPED_OM_GLOBALS = {
     ["ARGON2D", { name: "Argon2d", hash: false, asymmetric: false, allowed: ["deriveKey", "deriveBits"] }],
     ["ARGON2I", { name: "Argon2i", hash: false, asymmetric: false, allowed: ["deriveKey", "deriveBits"] }],
     ["ARGON2ID", { name: "Argon2id", hash: false, asymmetric: false, allowed: ["deriveKey", "deriveBits"] }],
+    ["HKDF", { name: "HKDF", hash: false, asymmetric: false, allowed: ["deriveKey", "deriveBits"] }],
+    ["PBKDF2", { name: "PBKDF2", hash: false, asymmetric: false, allowed: ["deriveKey", "deriveBits"] }],
   ]);
 
   const CRYPTO_GEN_PASSTHROUGH = new Set([]);
@@ -26649,6 +26651,30 @@ const CSS_TYPED_OM_GLOBALS = {
         try { rawBytes = b64UrlDecode(kStr); } catch (e) {}
       }
     }
+    if ((format === "spki" || format === "pkcs8") && rawBytes) {
+      const u = new Uint8Array(rawBytes);
+      if (u.length < 16 || u[0] !== 0x30) {
+        throw new DOMException("Invalid key data.", "DataError");
+      }
+      if (upperName === "ECDSA" || upperName === "ECDH") {
+        const minLen = norm.namedCurve === "P-521" ? 120 : (norm.namedCurve === "P-384" ? 80 : 50);
+        if (format === "spki" && u.length < minLen) {
+          throw new DOMException("Invalid EC SPKI key length.", "DataError");
+        }
+      } else if (upperName === "ED25519" || upperName === "X25519") {
+        if (format === "spki" && u.length !== 44) {
+          throw new DOMException("Invalid OKP SPKI key length.", "DataError");
+        }
+      } else if (upperName === "ED448") {
+        if (format === "spki" && u.length !== 69) {
+          throw new DOMException("Invalid Ed448 SPKI key length.", "DataError");
+        }
+      } else if (upperName === "X448") {
+        if (format === "spki" && u.length !== 68) {
+          throw new DOMException("Invalid X448 SPKI key length.", "DataError");
+        }
+      }
+    }
     if (rawBytes && norm.length === undefined && (upperName.indexOf("AES-") === 0 || upperName === "HMAC" || upperName.indexOf("KMAC") === 0)) {
       if (upperName !== "AES-OCB" || format === "raw-secret" || format === "raw" || format === "jwk") {
         if (upperName !== "CHACHA20-POLY1305") norm.length = rawBytes.byteLength * 8;
@@ -26673,6 +26699,9 @@ const CSS_TYPED_OM_GLOBALS = {
       if (key._jwk && typeof key._jwk === "object") {
         const outJwk = Object.assign({}, key._jwk, { ext: true, key_ops: Array.from(key.usages) });
         if (outJwk.alg === "EdDSA") outJwk.alg = key.algorithm.name;
+        if ((key.algorithm && (key.algorithm.name === "X25519" || key.algorithm.name === "X448")) && "alg" in outJwk) {
+          delete outJwk.alg;
+        }
         return outJwk;
       }
       const algName = String(key.algorithm && key.algorithm.name || "").toUpperCase();

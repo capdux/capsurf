@@ -345,7 +345,7 @@
 | `/fetch/content-encoding/` (10 全量) | **0/10 (5/33, 0.0%)** | Phase 1230 摸底；`br`/`gzip`/`zstd` 响应解码、坏压缩体拒绝及 `byob` 读取 |
 | `/selection/contenteditable/` (8 全量) | **1/8 (22/188, 12.5%)** | Phase 1232 摸底；`Selection.modify()` 边界、`action_sequence()`、`collapse()` 与 `focus()` 初选区 |
 | `/intersection-observer/v2/` (38 全量) | **12/38 (23/61, 31.6%)** | Phase 1233 摸底；动态遮挡/滤镜/阴影重通知、SVG 滤镜遮挡与跨域 iframe 超时 |
-| `/WebCryptoAPI/import_export/` (20 全量) | **9/20 (6,980/7,667, 91.0%)** | Phase 1311 `importKey`/`exportKey` JWK 解码、算法 `length` 推导与 `raw` 公钥类型（+9 文件 / +1,367 子测）；余 DER `spki`/`pkcs8` 长度校验与 `HKDF` |
+| `/WebCryptoAPI/import_export/` (20 全量) | **12/20 (7,048/7,667, 91.9%)** | Phase 1312 补齐 `HKDF`/`PBKDF2`、`spki` DER 长度校验与 `X25519`/`X448` JWK 导出（+3 文件 / +68 子测） |
 | `/uievents/order-of-events/` (16 全量) | **3/16 (2/15, 18.8%)** | Phase 1234 摸底；焦点/鼠标/滚轮异步事件超时(10) 与 `action_sequence()` 未实现(2) |
 | `/WebCryptoAPI/generateKey/` (38 全量) | **38/38 (9,087/9,087, 100.0%)** | Phase 1310 **全绿通关**（已同步记入 §0.1） |
 | `/fetch/http-cache/` (12 全量) | **0/12 (0/136, 0.0%)** | Phase 1235 摸底；`.py` 服务端处理器 (`http-cache.py`) 未执行 |
