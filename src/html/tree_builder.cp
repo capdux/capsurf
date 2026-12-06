@@ -1011,7 +1011,20 @@ pub struct TreeBuilder {
             },
             .Doctype => |dt| {
                 _.doc.has_doctype = true;
-                _.doc.doctype_name = _.doc.allocString(dt.name) catch "";
+                if (dt.name.len > 0) {
+                    if (dn_buf := _.doc.allocator.alloc(u8, dt.name.len) catch null) {
+                        let dn = dn_buf;
+                        let di: usize = 0;
+                        while (di < dt.name.len) : (di += 1) {
+                            dn[di] = std.ascii.toLower(dt.name[di]);
+                        }
+                        _.doc.doctype_name = dn;
+                    } else {
+                        _.doc.doctype_name = _.doc.allocString(dt.name) catch "";
+                    }
+                } else {
+                    _.doc.doctype_name = "";
+                }
                 if (pub_id := dt.public_id) {
                     _.doc.doctype_public_id = _.doc.allocString(pub_id) catch "";
                 } else {

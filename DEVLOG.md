@@ -4426,3 +4426,9 @@
   - **HTML5 `Doctype` 信息透传**：打通 `tokenizer.cp` -> `tree_builder.cp` -> `dom.cp` -> `dom_binding.cp` -> `window_lifecycle_doc_impl.cp`，保留 `PUBLIC`/`SYSTEM` 标识。
   - **IFC 折行宽度约束**：`taffy_driver.cp` 在 `!ifc_nowrap` 模拟 IFC 下为非替换 `inline` 子项设置 `max_size.width = 100%`，修复折行高度计算。
 - **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `iframe-referrer` **6/7**、`keyboard-scroll` **6/7**。
+
+## Phase 1383: `iframe-referrer` (7/7) & `mousedown-focus-default-action` (4/4) 全绿
+- **核心排障**：
+  - **`fcGetPropU32` 忽略字符串 `.length`**：`html_forms_core_impl.cp` 中 `fcGetPropU32` 拒绝 `JS_TAG_STRING`，导致 `textarea.setSelectionRange` 将光标钳位为 0；放行 `JS_TAG_STRING` 并在 `src/cdp/input.cp` 补齐 UTF-16 代理对删除后，`mousedown-focus-default-action` 4/4 全绿。
+  - **HTML5 `Doctype` 名称小写化**：`tree_builder.cp` 对 `dt.name` 执行 ASCII 小写化，`iframe-referrer` 7/7 全绿。
+- **验证**：`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9；E2E `iframe-referrer` **7/7**、`mousedown-focus-default-action` **4/4**、`keyboard-scroll` **6/7**。

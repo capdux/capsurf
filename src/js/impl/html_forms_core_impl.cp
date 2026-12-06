@@ -318,7 +318,7 @@ fn fcGetPropI32(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, fallback: i3
 }
 
 fn fcGetPropU32(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): u32 {
-    if (!fcIsObj(obj)) return 0;
+    if (!fcIsObj(obj) && obj.tag != -7) return 0;
     const v = unsafe { JS_GetPropertyStr(ctx, obj, name) };
     defer JS_FreeValue(ctx, v);
     let out: i32 = 0;

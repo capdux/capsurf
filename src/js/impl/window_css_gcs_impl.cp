@@ -1232,6 +1232,8 @@ fn gcsTryNativeComputedProp(
     let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
     if (normalized_pseudo.len > 0) return null;
     if (!gcsIsObj(element) || !gcsIsConnected(ctx, element)) return null;
+    const tty_ua_css = gcsGetStrProp(ctx, alloc, global_obj, "__capsurf_tty_ua_css_text");
+    if (tty_ua_css.len > 0) return null;
     const g_doc = JS_GetPropertyStr(ctx, global_obj, "document");
     defer JS_FreeValue(ctx, g_doc);
     if (gcsIsObj(live_doc) && gcsIsObj(g_doc)) {
