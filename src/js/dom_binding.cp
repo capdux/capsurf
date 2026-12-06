@@ -68,6 +68,7 @@ import { registerCssomCascadeHelpers } from "./impl/cssom_cascade_impl.cp";
 import { registerTimersAndRaf } from "./impl/timers_raf_impl.cp";
 import { registerFragmentAndShadowClasses } from "./impl/fragment_shadow_impl.cp";
 import { registerHtmlInputElement } from "./impl/html_input_impl.cp";
+import { registerHtmlFormsAux } from "./impl/html_forms_aux_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5695,6 +5696,7 @@ pub fn mountDom(
     registerHtmlClassesBatch3(raw_ctx, global_obj);
     registerSvgClasses(raw_ctx, global_obj);
     registerHtmlInputElement(raw_ctx, global_obj);
+    registerHtmlFormsAux(raw_ctx, global_obj);
     registerEventsCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerStandaloneEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerUiEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

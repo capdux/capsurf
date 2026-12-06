@@ -6552,3 +6552,6 @@
 - **Phase 1350B (`html_input_impl.cp` `HTMLInputElement` Native CP Sink)**:
   - `src/js/impl/html_input_impl.cp` (新增/接入): 原生实现 `HTMLInputElement` 全部核心属性、步进、表单约束校验与选区接口。
   - `src/js/dom_binding.cp`, `src/js/shim/element/forms/input.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `input.js` 629 行；`runtime.js` 降至 `1,666,563` B（-23,937 B）。
+- **Phase 1351A (`html_forms_aux_impl.cp` FieldSet/Legend/Label Native CP Sink)**:
+  - `src/js/impl/html_forms_aux_impl.cp` (新增/接入): 原生实现 `HTMLFieldSetElement`、`HTMLLegendElement`、`HTMLLabelElement` 与 `Element.prototype.labels`。
+  - `src/js/dom_binding.cp`, `src/js/shim/element/forms/fieldset.js`, `src/js/shim/element/forms/label.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并精简为薄桥接；`runtime.js` 降至 `1,656,949` B（-9,614 B）。
