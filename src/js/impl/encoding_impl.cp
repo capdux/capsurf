@@ -6,6 +6,7 @@ import {
     JSRuntime,
     JSContext,
     JSClassDef,
+    JSGCObjectHeader,
     JSValue,
     JS_TAG_OBJECT,
     JS_NewClassID,
@@ -15,15 +16,22 @@ import {
     JS_SetClassProto,
     JS_SetPrototype,
     JS_SetConstructor,
+    JS_GetGlobalObject,
     JS_GetPropertyStr,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
+    JS_NewCFunctionData2,
     JS_CFUNC_constructor,
+    JS_Call,
+    JS_CallConstructor,
     JS_NewStringLen,
     JS_NewUint8ArrayCopy,
     JS_ToCStringLen2,
+    JS_ToFloat64,
     JS_FreeCString,
     JS_FreeValue,
+    JS_FreeValueRT,
+    JS_MarkValue,
     JS_DupValue,
     JS_GetOpaque,
     JS_SetOpaque,
@@ -34,6 +42,7 @@ import {
     JS_SetPropertyStr,
     JS_PROP_C_W_E,
     jsInt,
+    jsFloat,
     jsBool,
     jsToBool,
     jsNewString,
@@ -56,6 +65,10 @@ import {
 
 pub let g_textdecoder_class_id: u32 = 0;
 pub let g_textencoder_class_id: u32 = 0;
+pub let g_count_qs_class_id: u32 = 0;
+pub let g_bytelength_qs_class_id: u32 = 0;
+pub let g_textencoderstream_class_id: u32 = 0;
+pub let g_textdecoderstream_class_id: u32 = 0;
 
 struct CodePair {
     key: u16,
@@ -873,6 +886,522 @@ fn resolveDecoderKind(raw: []const u8): struct { kind: DecoderKind, name: []cons
     return obj;
 }
 
+// ==================== CountQueuingStrategy & ByteLengthQueuingStrategy ====================
+
+struct QueuingStrategyData {
+    hwm: f64;
+}
+
+@c fn qjs_qs_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    if (ptr := JS_GetOpaque(val, g_count_qs_class_id)) {
+        std.heap.c_allocator.destroy(unsafe { @as(*QueuingStrategyData, @ptrCast(ptr)) });
+        return;
+    }
+    if (ptr := JS_GetOpaque(val, g_bytelength_qs_class_id)) {
+        std.heap.c_allocator.destroy(unsafe { @as(*QueuingStrategyData, @ptrCast(ptr)) });
+    }
+}
+
+@c fn qjs_count_qs_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx; * = this_val; * = argc; * = argv;
+    return jsInt(1);
+}
+
+@c fn qjs_bytelength_qs_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return unsafe { JS_GetPropertyStr(ctx, jsUndefined(), "byteLength") };
+    return unsafe { JS_GetPropertyStr(ctx, argv[0], "byteLength") };
+}
+
+fn qsCtorImpl(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!, cid: u32, name: []const u8): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct QueuingStrategy: Please use the 'new' operator.");
+    }
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "QueuingStrategy requires an options object with highWaterMark");
+    }
+    const init_val = unsafe { argv[0] };
+    if (init_val.tag != JS_TAG_OBJECT) {
+        return webidlThrowTypeError(ctx, "QueuingStrategy requires an options object with highWaterMark");
+    }
+    const hwm_v = unsafe { JS_GetPropertyStr(ctx, init_val, "highWaterMark") };
+    defer JS_FreeValue(ctx, hwm_v);
+    if (jsIsUndefined(hwm_v)) {
+        return webidlThrowTypeError(ctx, "QueuingStrategy requires an options object with highWaterMark");
+    }
+    let hwm: f64 = 0.0;
+    * = JS_ToFloat64(ctx, &hwm, hwm_v);
+    * = name;
+
+    const alloc = std.heap.c_allocator;
+    let data = alloc.create(QueuingStrategyData) catch return jsException();
+    data.* = QueuingStrategyData { hwm: hwm };
+    const obj = JS_NewObjectClass(ctx, cid);
+    if (jsIsException(obj)) {
+        alloc.destroy(data);
+        return obj;
+    }
+    * = JS_SetOpaque(obj, data);
+    return obj;
+}
+
+@c fn qjs_count_qs_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return qsCtorImpl(ctx, new_target, argc, argv, g_count_qs_class_id, "CountQueuingStrategy");
+}
+
+@c fn qjs_bytelength_qs_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return qsCtorImpl(ctx, new_target, argc, argv, g_bytelength_qs_class_id, "ByteLengthQueuingStrategy");
+}
+
+@c fn qjs_count_qs_get_hwm(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_count_qs_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*QueuingStrategyData, @ptrCast(ptr.?)) };
+    return jsFloat(data.hwm);
+}
+
+@c fn qjs_bytelength_qs_get_hwm(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_bytelength_qs_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*QueuingStrategyData, @ptrCast(ptr.?)) };
+    return jsFloat(data.hwm);
+}
+
+@c fn qjs_count_qs_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_count_qs_class_id) == null) return jsException();
+    return unsafe { JS_NewCFunction2(ctx, qjs_count_qs_size, "size", 0, 0, 0) };
+}
+
+@c fn qjs_bytelength_qs_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (webidlCheckBrand(ctx, this_val, g_bytelength_qs_class_id) == null) return jsException();
+    return unsafe { JS_NewCFunction2(ctx, qjs_bytelength_qs_size, "size", 1, 0, 0) };
+}
+
+// ==================== TextEncoderStream & TextDecoderStream ====================
+
+struct TextEncoderStreamData {
+    pending_high_surrogate: u16;
+}
+
+@c fn qjs_tes_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    if (ptr := JS_GetOpaque(val, g_textencoderstream_class_id)) {
+        std.heap.c_allocator.destroy(unsafe { @as(*TextEncoderStreamData, @ptrCast(ptr)) });
+    }
+}
+
+fn emitUtf8Codepoint(out: [*]u8, pos: usize, cp: u32): usize {
+    if (cp <= 0x7F) {
+        unsafe { out[pos] = @as(u8, @intCast(cp)); }
+        return 1;
+    } else if (cp <= 0x7FF) {
+        unsafe {
+            out[pos] = @as(u8, @intCast(0xC0 | (cp >> 6)));
+            out[pos + 1] = @as(u8, @intCast(0x80 | (cp & 0x3F)));
+        }
+        return 2;
+    } else if (cp <= 0xFFFF) {
+        unsafe {
+            out[pos] = @as(u8, @intCast(0xE0 | (cp >> 12)));
+            out[pos + 1] = @as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F)));
+            out[pos + 2] = @as(u8, @intCast(0x80 | (cp & 0x3F)));
+        }
+        return 3;
+    } else {
+        unsafe {
+            out[pos] = @as(u8, @intCast(0xF0 | (cp >> 18)));
+            out[pos + 1] = @as(u8, @intCast(0x80 | ((cp >> 12) & 0x3F)));
+            out[pos + 2] = @as(u8, @intCast(0x80 | ((cp >> 6) & 0x3F)));
+            out[pos + 3] = @as(u8, @intCast(0x80 | (cp & 0x3F)));
+        }
+        return 4;
+    }
+}
+
+fn callControllerEnqueue(ctx: *JSContext, controller: JSValue, chunk: JSValue) {
+    const enq = unsafe { JS_GetPropertyStr(ctx, controller, "enqueue") };
+    if (!jsIsUndefined(enq)) {
+        let args: [1]JSValue = [chunk];
+        const r = JS_Call(ctx, enq, controller, 1, unsafe { @ptrCast(&args[0]) });
+        JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, enq);
+    JS_FreeValue(ctx, chunk);
+}
+
+@c fn qjs_tes_transform(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = magic;
+    if (argc < 2) return jsUndefined();
+    const ptr = JS_GetOpaque(unsafe { func_data[0] }, g_textencoderstream_class_id);
+    if (ptr == null) return jsUndefined();
+    let data = unsafe { @as(*TextEncoderStreamData, @ptrCast(ptr.?)) };
+
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, unsafe { argv[0] }, 1);
+    if (cstr == null) return jsException();
+    defer JS_FreeCString(ctx, cstr);
+    if (len == 0) return jsUndefined();
+
+    const s = unsafe { cstr.?[0..len] };
+    const alloc = std.heap.c_allocator;
+    let out = alloc.alloc(u8, len + 6) catch return jsException();
+    defer alloc.free(out);
+
+    let out_len: usize = 0;
+    let pos: usize = 0;
+
+    if (data.pending_high_surrogate != 0) {
+        if (s.len >= 3 && s[0] == 0xED && s[1] >= 0xB0 && s[1] <= 0xBF && s[2] >= 0x80 && s[2] <= 0xBF) {
+            const hi: u32 = @as(u32, data.pending_high_surrogate);
+            const lo: u32 = 0xDC00 | (@as(u32, @intCast(s[1] & 0x0F)) << 6) | @as(u32, @intCast(s[2] & 0x3F));
+            const cp: u32 = 0x10000 + (((hi - 0xD800) << 10) | (lo - 0xDC00));
+            out_len += emitUtf8Codepoint(out.ptr, out_len, cp);
+            pos = 3;
+        } else {
+            out[out_len] = 0xEF;
+            out[out_len + 1] = 0xBF;
+            out[out_len + 2] = 0xBD;
+            out_len += 3;
+        }
+        data.pending_high_surrogate = 0;
+    }
+
+    while (pos < s.len) {
+        const b = s[pos];
+        if (b < 0x80) {
+            out[out_len] = b;
+            out_len += 1;
+            pos += 1;
+        } else if (b < 0xE0) {
+            const n = if (pos + 2 <= s.len) 2 else (s.len - pos);
+            @memcpy(out[out_len .. out_len + n], s[pos .. pos + n]);
+            out_len += n;
+            pos += n;
+        } else if (b < 0xF0) {
+            if (pos + 3 <= s.len && b == 0xED && s[pos + 1] >= 0xA0 && s[pos + 1] <= 0xAF && s[pos + 2] >= 0x80 && s[pos + 2] <= 0xBF) {
+                const hi: u16 = 0xD800 | (@as(u16, @intCast(s[pos + 1] & 0x0F)) << 6) | @as(u16, @intCast(s[pos + 2] & 0x3F));
+                if (pos + 3 == s.len) {
+                    data.pending_high_surrogate = hi;
+                    pos += 3;
+                    break;
+                } else if (pos + 6 <= s.len && s[pos + 3] == 0xED && s[pos + 4] >= 0xB0 && s[pos + 4] <= 0xBF && s[pos + 5] >= 0x80 && s[pos + 5] <= 0xBF) {
+                    const lo: u32 = 0xDC00 | (@as(u32, @intCast(s[pos + 4] & 0x0F)) << 6) | @as(u32, @intCast(s[pos + 5] & 0x3F));
+                    const cp: u32 = 0x10000 + (((@as(u32, hi) - 0xD800) << 10) | (lo - 0xDC00));
+                    out_len += emitUtf8Codepoint(out.ptr, out_len, cp);
+                    pos += 6;
+                } else {
+                    out[out_len] = 0xEF;
+                    out[out_len + 1] = 0xBF;
+                    out[out_len + 2] = 0xBD;
+                    out_len += 3;
+                    pos += 3;
+                }
+            } else if (pos + 3 <= s.len && b == 0xED && s[pos + 1] >= 0xB0 && s[pos + 1] <= 0xBF) {
+                out[out_len] = 0xEF;
+                out[out_len + 1] = 0xBF;
+                out[out_len + 2] = 0xBD;
+                out_len += 3;
+                pos += 3;
+            } else {
+                const n = if (pos + 3 <= s.len) 3 else (s.len - pos);
+                @memcpy(out[out_len .. out_len + n], s[pos .. pos + n]);
+                out_len += n;
+                pos += n;
+            }
+        } else {
+            const n = if (pos + 4 <= s.len) 4 else (s.len - pos);
+            @memcpy(out[out_len .. out_len + n], s[pos .. pos + n]);
+            out_len += n;
+            pos += n;
+        }
+    }
+
+    if (out_len > 0) {
+        const u8arr = unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(out.ptr), out_len) };
+        callControllerEnqueue(ctx, unsafe { argv[1] }, u8arr);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_tes_flush(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = magic;
+    if (argc < 1) return jsUndefined();
+    const ptr = JS_GetOpaque(unsafe { func_data[0] }, g_textencoderstream_class_id);
+    if (ptr == null) return jsUndefined();
+    let data = unsafe { @as(*TextEncoderStreamData, @ptrCast(ptr.?)) };
+    if (data.pending_high_surrogate != 0) {
+        data.pending_high_surrogate = 0;
+        const rep: [3]u8 = [0xEF, 0xBF, 0xBD];
+        const u8arr = unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(&rep[0]), 3) };
+        callControllerEnqueue(ctx, unsafe { argv[0] }, u8arr);
+    }
+    return jsUndefined();
+}
+
+fn createTransformStreamPair(ctx: *JSContext, transformer: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    const ts_ctor = unsafe { JS_GetPropertyStr(ctx, g, "TransformStream") };
+    JS_FreeValue(ctx, g);
+    if (jsIsUndefined(ts_ctor)) {
+        JS_FreeValue(ctx, ts_ctor);
+        return webidlThrowTypeError(ctx, "TransformStream is not available");
+    }
+    let args: [1]JSValue = [transformer];
+    const ts = JS_CallConstructor(ctx, ts_ctor, 1, unsafe { @ptrCast(&args[0]) });
+    JS_FreeValue(ctx, ts_ctor);
+    return ts;
+}
+
+@c fn qjs_tes_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    const alloc = std.heap.c_allocator;
+    let data = alloc.create(TextEncoderStreamData) catch return jsException();
+    data.* = TextEncoderStreamData { pending_high_surrogate: 0 };
+    const obj = JS_NewObjectClass(ctx, g_textencoderstream_class_id);
+    if (jsIsException(obj)) {
+        alloc.destroy(data);
+        return obj;
+    }
+    * = JS_SetOpaque(obj, data);
+
+    let fdata: [1]JSValue = [obj];
+    const tf_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_tes_transform, "transform", 2, 0, 1, @ptrCast(&fdata[0])) };
+    const fl_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_tes_flush, "flush", 1, 0, 1, @ptrCast(&fdata[0])) };
+    const transformer = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, transformer, "transform", tf_fn); }
+    unsafe { * = JS_SetPropertyStr(ctx, transformer, "flush", fl_fn); }
+
+    const ts = createTransformStreamPair(ctx, transformer);
+    JS_FreeValue(ctx, transformer);
+    if (jsIsException(ts)) {
+        JS_FreeValue(ctx, obj);
+        return ts;
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "readable", JS_GetPropertyStr(ctx, ts, "readable")); }
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "writable", JS_GetPropertyStr(ctx, ts, "writable")); }
+    JS_FreeValue(ctx, ts);
+    return obj;
+}
+
+@c fn qjs_tes_get_encoding(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    return jsNewString(ctx, "utf-8");
+}
+
+// TextDecoderStream
+struct TextDecoderStreamData {
+    decoder_val: JSValue;
+    encoding_norm: []u8;
+    fatal: bool;
+    ignore_bom: bool;
+}
+
+@c fn qjs_tds_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_textdecoderstream_class_id)) {
+        const data = unsafe { @as(*TextDecoderStreamData, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, data.decoder_val);
+        if (data.encoding_norm.len > 0) std.heap.c_allocator.free(data.encoding_norm);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_tds_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_textdecoderstream_class_id)) {
+        const data = unsafe { @as(*TextDecoderStreamData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.decoder_val, mark_func);
+    }
+}
+
+@c fn qjs_tds_transform(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = magic;
+    if (argc < 2) return jsUndefined();
+    const ptr = JS_GetOpaque(unsafe { func_data[0] }, g_textdecoderstream_class_id);
+    if (ptr == null) return jsUndefined();
+    const data = unsafe { @as(*TextDecoderStreamData, @ptrCast(ptr.?)) };
+    const chunk = unsafe { argv[0] };
+
+    // Validate BufferSource
+    let is_buf = false;
+    if (chunk.tag == JS_TAG_OBJECT) {
+        let ab_sz: usize = 0;
+        if (JS_GetArrayBuffer(ctx, &ab_sz, chunk) != null) {
+            is_buf = true;
+        } else {
+            let bo: usize = 0; let bl: usize = 0; let bpe: usize = 0;
+            const ab = JS_GetTypedArrayBuffer(ctx, chunk, &bo, &bl, &bpe);
+            if (!jsIsException(ab)) {
+                JS_FreeValue(ctx, ab);
+                is_buf = true;
+            } else {
+                const ex = JS_GetException(ctx);
+                JS_FreeValue(ctx, ex);
+            }
+        }
+    }
+    if (!is_buf) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'transform' on 'TextDecoderStream': parameter 1 is not of type 'BufferSource'.");
+    }
+
+    const opts = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, opts, "stream", jsBool(true)); }
+    let d_args: [2]JSValue = [chunk, opts];
+    const out = qjs_textdecoder_decode(ctx, data.decoder_val, 2, unsafe { @ptrCast(&d_args[0]) });
+    JS_FreeValue(ctx, opts);
+    if (jsIsException(out)) return out;
+
+    let out_len: usize = 0;
+    const ostr = JS_ToCStringLen2(ctx, &out_len, out, 0);
+    if (ostr != null) JS_FreeCString(ctx, ostr);
+    if (out_len > 0) {
+        callControllerEnqueue(ctx, unsafe { argv[1] }, out);
+    } else {
+        JS_FreeValue(ctx, out);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_tds_flush(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = magic;
+    if (argc < 1) return jsUndefined();
+    const ptr = JS_GetOpaque(unsafe { func_data[0] }, g_textdecoderstream_class_id);
+    if (ptr == null) return jsUndefined();
+    const data = unsafe { @as(*TextDecoderStreamData, @ptrCast(ptr.?)) };
+    let dummy: [1]JSValue = [jsUndefined()];
+    const out = qjs_textdecoder_decode(ctx, data.decoder_val, 0, unsafe { @ptrCast(&dummy[0]) });
+    if (jsIsException(out)) return out;
+    let out_len: usize = 0;
+    const ostr = JS_ToCStringLen2(ctx, &out_len, out, 0);
+    if (ostr != null) JS_FreeCString(ctx, ostr);
+    if (out_len > 0) {
+        callControllerEnqueue(ctx, unsafe { argv[0] }, out);
+    } else {
+        JS_FreeValue(ctx, out);
+    }
+    return jsUndefined();
+}
+
+fn normalizeTdsEncoding(raw: []const u8): []const u8 {
+    if (std.ascii.eqlIgnoreCase(raw, "latin1") || std.ascii.eqlIgnoreCase(raw, "iso-8859-1") ||
+        std.ascii.eqlIgnoreCase(raw, "ascii") || std.ascii.eqlIgnoreCase(raw, "us-ascii")) return "windows-1252";
+    if (std.ascii.eqlIgnoreCase(raw, "utf-16")) return "utf-16le";
+    if (std.ascii.eqlIgnoreCase(raw, "sjis")) return "shift_jis";
+    if (std.ascii.eqlIgnoreCase(raw, "gb2312")) return "gbk";
+    return raw;
+}
+
+@c fn qjs_tds_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] })) {
+        let l_len: usize = 0;
+        const l_ptr = JS_ToCStringLen2(ctx, &l_len, unsafe { argv[0] }, 0);
+        if (l_ptr == null) return jsException();
+        const l_slice = unsafe { l_ptr.?[0..l_len] };
+        const trimmed = std.mem.trim(u8, l_slice, " \t\n\r\x0c");
+        const is_kr = std.ascii.eqlIgnoreCase(trimmed, "iso-2022-kr");
+        JS_FreeCString(ctx, l_ptr);
+        if (is_kr) {
+            return webidlThrowRangeError(ctx, "Failed to construct 'TextDecoderStream': The encoding label provided ('iso-2022-kr') is invalid.");
+        }
+    }
+
+    const decoder_val = qjs_textdecoder_ctor(ctx, jsUndefined(), argc, argv);
+    if (jsIsException(decoder_val)) return decoder_val;
+
+    const enc_v = qjs_textdecoder_get_encoding(ctx, decoder_val, 0, argv);
+    let e_len: usize = 0;
+    const e_ptr = JS_ToCStringLen2(ctx, &e_len, enc_v, 0);
+    let enc_norm: []u8 = [];
+    if (e_ptr != null) {
+        const norm = normalizeTdsEncoding(unsafe { e_ptr.?[0..e_len] });
+        enc_norm = std.heap.c_allocator.alloc(u8, norm.len) catch {
+            JS_FreeCString(ctx, e_ptr);
+            JS_FreeValue(ctx, enc_v);
+            JS_FreeValue(ctx, decoder_val);
+            return jsException();
+        };
+        @memcpy(enc_norm, norm);
+        JS_FreeCString(ctx, e_ptr);
+    }
+    JS_FreeValue(ctx, enc_v);
+
+    const fatal_v = qjs_textdecoder_get_fatal(ctx, decoder_val, 0, argv);
+    const fatal_b = jsToBool(ctx, fatal_v);
+    JS_FreeValue(ctx, fatal_v);
+
+    const bom_v = qjs_textdecoder_get_ignore_bom(ctx, decoder_val, 0, argv);
+    const bom_b = jsToBool(ctx, bom_v);
+    JS_FreeValue(ctx, bom_v);
+
+    const alloc = std.heap.c_allocator;
+    let data = alloc.create(TextDecoderStreamData) catch {
+        if (enc_norm.len > 0) alloc.free(enc_norm);
+        JS_FreeValue(ctx, decoder_val);
+        return jsException();
+    };
+    data.* = TextDecoderStreamData {
+        decoder_val: decoder_val,
+        encoding_norm: enc_norm,
+        fatal: fatal_b,
+        ignore_bom: bom_b,
+    };
+
+    const obj = JS_NewObjectClass(ctx, g_textdecoderstream_class_id);
+    if (jsIsException(obj)) {
+        JS_FreeValue(ctx, decoder_val);
+        if (enc_norm.len > 0) alloc.free(enc_norm);
+        alloc.destroy(data);
+        return obj;
+    }
+    * = JS_SetOpaque(obj, data);
+
+    let fdata: [1]JSValue = [obj];
+    const tf_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_tds_transform, "transform", 2, 0, 1, @ptrCast(&fdata[0])) };
+    const fl_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_tds_flush, "flush", 1, 0, 1, @ptrCast(&fdata[0])) };
+    const transformer = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, transformer, "transform", tf_fn); }
+    unsafe { * = JS_SetPropertyStr(ctx, transformer, "flush", fl_fn); }
+
+    const ts = createTransformStreamPair(ctx, transformer);
+    JS_FreeValue(ctx, transformer);
+    if (jsIsException(ts)) {
+        JS_FreeValue(ctx, obj);
+        return ts;
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "readable", JS_GetPropertyStr(ctx, ts, "readable")); }
+    unsafe { * = JS_SetPropertyStr(ctx, obj, "writable", JS_GetPropertyStr(ctx, ts, "writable")); }
+    JS_FreeValue(ctx, ts);
+    return obj;
+}
+
+@c fn qjs_tds_get_encoding(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_textdecoderstream_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TextDecoderStreamData, @ptrCast(ptr.?)) };
+    return jsNewString(ctx, data.encoding_norm);
+}
+
+@c fn qjs_tds_get_fatal(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_textdecoderstream_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TextDecoderStreamData, @ptrCast(ptr.?)) };
+    return jsBool(data.fatal);
+}
+
+@c fn qjs_tds_get_ignore_bom(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_textdecoderstream_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*TextDecoderStreamData, @ptrCast(ptr.?)) };
+    return jsBool(data.ignore_bom);
+}
+
 pub fn registerEncodingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
     if (g_textdecoder_class_id == 0) * = JS_NewClassID(rt, &g_textdecoder_class_id);
     let td_def = JSClassDef{ class_name: "TextDecoder", finalizer: qjs_textdecoder_finalizer, gc_mark: null, call_fn: null, exotic: null };
@@ -904,4 +1433,60 @@ pub fn registerEncodingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     * = JS_SetConstructor(ctx, te_ctor, te_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "TextEncoder", te_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, te_proto);
+
+    if (g_count_qs_class_id == 0) * = JS_NewClassID(rt, &g_count_qs_class_id);
+    let cqs_def = JSClassDef{ class_name: "CountQueuingStrategy", finalizer: qjs_qs_finalizer, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_count_qs_class_id, &cqs_def);
+    webidlRegisterDescriptor(g_count_qs_class_id, 0, "CountQueuingStrategy");
+    const cqs_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, cqs_proto, "highWaterMark", qjs_count_qs_get_hwm, null);
+    webidlDefineGetterSetter(ctx, cqs_proto, "size", qjs_count_qs_get_size, null);
+    webidlDefineToStringTag(ctx, cqs_proto, "CountQueuingStrategy");
+    JS_SetClassProto(ctx, g_count_qs_class_id, JS_DupValue(ctx, cqs_proto));
+    const cqs_ctor = unsafe { JS_NewCFunction2(ctx, qjs_count_qs_ctor, "CountQueuingStrategy", 1, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, cqs_ctor, cqs_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CountQueuingStrategy", cqs_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, cqs_proto);
+
+    if (g_bytelength_qs_class_id == 0) * = JS_NewClassID(rt, &g_bytelength_qs_class_id);
+    let bqs_def = JSClassDef{ class_name: "ByteLengthQueuingStrategy", finalizer: qjs_qs_finalizer, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_bytelength_qs_class_id, &bqs_def);
+    webidlRegisterDescriptor(g_bytelength_qs_class_id, 0, "ByteLengthQueuingStrategy");
+    const bqs_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, bqs_proto, "highWaterMark", qjs_bytelength_qs_get_hwm, null);
+    webidlDefineGetterSetter(ctx, bqs_proto, "size", qjs_bytelength_qs_get_size, null);
+    webidlDefineToStringTag(ctx, bqs_proto, "ByteLengthQueuingStrategy");
+    JS_SetClassProto(ctx, g_bytelength_qs_class_id, JS_DupValue(ctx, bqs_proto));
+    const bqs_ctor = unsafe { JS_NewCFunction2(ctx, qjs_bytelength_qs_ctor, "ByteLengthQueuingStrategy", 1, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, bqs_ctor, bqs_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "ByteLengthQueuingStrategy", bqs_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, bqs_proto);
+
+    if (g_textencoderstream_class_id == 0) * = JS_NewClassID(rt, &g_textencoderstream_class_id);
+    let tes_def = JSClassDef{ class_name: "TextEncoderStream", finalizer: qjs_tes_finalizer, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_textencoderstream_class_id, &tes_def);
+    webidlRegisterDescriptor(g_textencoderstream_class_id, 0, "TextEncoderStream");
+    const tes_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, tes_proto, "encoding", qjs_tes_get_encoding, null);
+    webidlDefineToStringTag(ctx, tes_proto, "TextEncoderStream");
+    JS_SetClassProto(ctx, g_textencoderstream_class_id, JS_DupValue(ctx, tes_proto));
+    const tes_ctor = unsafe { JS_NewCFunction2(ctx, qjs_tes_ctor, "TextEncoderStream", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, tes_ctor, tes_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "TextEncoderStream", tes_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, tes_proto);
+
+    if (g_textdecoderstream_class_id == 0) * = JS_NewClassID(rt, &g_textdecoderstream_class_id);
+    let tds_def = JSClassDef{ class_name: "TextDecoderStream", finalizer: qjs_tds_finalizer, gc_mark: qjs_tds_gc_mark, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_textdecoderstream_class_id, &tds_def);
+    webidlRegisterDescriptor(g_textdecoderstream_class_id, 0, "TextDecoderStream");
+    const tds_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, tds_proto, "encoding", qjs_tds_get_encoding, null);
+    webidlDefineGetterSetter(ctx, tds_proto, "fatal", qjs_tds_get_fatal, null);
+    webidlDefineGetterSetter(ctx, tds_proto, "ignoreBOM", qjs_tds_get_ignore_bom, null);
+    webidlDefineToStringTag(ctx, tds_proto, "TextDecoderStream");
+    JS_SetClassProto(ctx, g_textdecoderstream_class_id, JS_DupValue(ctx, tds_proto));
+    const tds_ctor = unsafe { JS_NewCFunction2(ctx, qjs_tds_ctor, "TextDecoderStream", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, tds_ctor, tds_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "TextDecoderStream", tds_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, tds_proto);
 }

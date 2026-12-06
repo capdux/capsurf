@@ -14,57 +14,7 @@
     return { promise: promise, resolve: resolve, reject: reject };
   }
 
-  const _countSizeFn = () => 1;
-  Object.defineProperty(_countSizeFn, "name", { value: "size", configurable: true });
-  function CountQueuingStrategy(init) {
-    if (!(this instanceof CountQueuingStrategy)) {
-      throw new TypeError("Failed to construct 'CountQueuingStrategy': Please use the 'new' operator.");
-    }
-    if (!init || (typeof init !== "object" && typeof init !== "function") || init.highWaterMark === undefined) {
-      throw new TypeError("CountQueuingStrategy requires an options object with highWaterMark");
-    }
-    this._highWaterMark = Number(init.highWaterMark);
-  }
-  Object.defineProperty(CountQueuingStrategy.prototype, "highWaterMark", {
-    get: function () {
-      if (!(this instanceof CountQueuingStrategy)) throw new TypeError("Illegal invocation");
-      return this._highWaterMark;
-    },
-    configurable: true,
-  });
-  Object.defineProperty(CountQueuingStrategy.prototype, "size", {
-    get: function () {
-      if (!(this instanceof CountQueuingStrategy)) throw new TypeError("Illegal invocation");
-      return _countSizeFn;
-    },
-    configurable: true,
-  });
-
-  const _byteLengthSizeFn = (chunk) => chunk.byteLength;
-  Object.defineProperty(_byteLengthSizeFn, "name", { value: "size", configurable: true });
-  function ByteLengthQueuingStrategy(init) {
-    if (!(this instanceof ByteLengthQueuingStrategy)) {
-      throw new TypeError("Failed to construct 'ByteLengthQueuingStrategy': Please use the 'new' operator.");
-    }
-    if (!init || (typeof init !== "object" && typeof init !== "function") || init.highWaterMark === undefined) {
-      throw new TypeError("ByteLengthQueuingStrategy requires an options object with highWaterMark");
-    }
-    this._highWaterMark = Number(init.highWaterMark);
-  }
-  Object.defineProperty(ByteLengthQueuingStrategy.prototype, "highWaterMark", {
-    get: function () {
-      if (!(this instanceof ByteLengthQueuingStrategy)) throw new TypeError("Illegal invocation");
-      return this._highWaterMark;
-    },
-    configurable: true,
-  });
-  Object.defineProperty(ByteLengthQueuingStrategy.prototype, "size", {
-    get: function () {
-      if (!(this instanceof ByteLengthQueuingStrategy)) throw new TypeError("Illegal invocation");
-      return _byteLengthSizeFn;
-    },
-    configurable: true,
-  });
+  // CountQueuingStrategy & ByteLengthQueuingStrategy -> native CP (src/js/impl/encoding_impl.cp)
 
   function extractSize(strategy, defaultHwm) {
     if (strategy === undefined) {
@@ -1728,93 +1678,7 @@
     configurable: true,
   });
 
-  // ==================== TextEncoderStream & TextDecoderStream ====================
-  function TextEncoderStream() {
-    const encoder = new TextEncoder();
-    let pendingHighSurrogate = null;
-    const ts = new TransformStream({
-      transform: function (chunk, controller) {
-        let str = String(chunk);
-        if (str.length === 0) return;
-        if (pendingHighSurrogate !== null) {
-          const first = str.charCodeAt(0);
-          if (first >= 0xDC00 && first <= 0xDFFF) {
-            str = pendingHighSurrogate + str;
-          } else {
-            str = "\uFFFD" + str;
-          }
-          pendingHighSurrogate = null;
-        }
-        const last = str.charCodeAt(str.length - 1);
-        if (last >= 0xD800 && last <= 0xDBFF) {
-          pendingHighSurrogate = str.charAt(str.length - 1);
-          str = str.slice(0, -1);
-        }
-        if (str.length > 0) {
-          controller.enqueue(encoder.encode(str));
-        }
-      },
-      flush: function (controller) {
-        if (pendingHighSurrogate !== null) {
-          pendingHighSurrogate = null;
-          controller.enqueue(new Uint8Array([0xef, 0xbf, 0xbd]));
-        }
-      },
-    });
-    this.readable = ts.readable;
-    this.writable = ts.writable;
-  }
-  Object.defineProperty(TextEncoderStream.prototype, "encoding", {
-    get: function () { return "utf-8"; },
-    configurable: true,
-  });
-
-  function TextDecoderStream(label, options) {
-    if (label !== undefined && String(label).trim().toLowerCase() === "iso-2022-kr") {
-      throw new RangeError("Failed to construct 'TextDecoderStream': The encoding label provided ('iso-2022-kr') is invalid.");
-    }
-    const decoder = new TextDecoder(label, options);
-    const enc = String(decoder.encoding || "utf-8").toLowerCase();
-    const ENC_NORM = {
-      "latin1": "windows-1252",
-      "iso-8859-1": "windows-1252",
-      "ascii": "windows-1252",
-      "us-ascii": "windows-1252",
-      "utf-16": "utf-16le",
-      "sjis": "shift_jis",
-      "gb2312": "gbk",
-    };
-    this._encoding = ENC_NORM[enc] || enc;
-    this._fatal = decoder.fatal;
-    this._ignoreBOM = decoder.ignoreBOM;
-    const ts = new TransformStream({
-      transform: function (chunk, controller) {
-        if (!(chunk instanceof ArrayBuffer) && !ArrayBuffer.isView(chunk)) {
-          throw new TypeError("Failed to execute 'transform' on 'TextDecoderStream': parameter 1 is not of type 'BufferSource'.");
-        }
-        const out = decoder.decode(chunk, { stream: true });
-        if (out.length > 0) controller.enqueue(out);
-      },
-      flush: function (controller) {
-        const out = decoder.decode();
-        if (out.length > 0) controller.enqueue(out);
-      },
-    });
-    this.readable = ts.readable;
-    this.writable = ts.writable;
-  }
-  Object.defineProperty(TextDecoderStream.prototype, "encoding", {
-    get: function () { return this._encoding; },
-    configurable: true,
-  });
-  Object.defineProperty(TextDecoderStream.prototype, "fatal", {
-    get: function () { return this._fatal; },
-    configurable: true,
-  });
-  Object.defineProperty(TextDecoderStream.prototype, "ignoreBOM", {
-    get: function () { return this._ignoreBOM; },
-    configurable: true,
-  });
+  // TextEncoderStream & TextDecoderStream -> native CP (src/js/impl/encoding_impl.cp)
 
   const exports = {
     ReadableStream: ReadableStream,
@@ -1825,10 +1689,6 @@
     WritableStreamDefaultController: WritableStreamDefaultController,
     TransformStream: TransformStream,
     TransformStreamDefaultController: TransformStreamDefaultController,
-    TextEncoderStream: TextEncoderStream,
-    TextDecoderStream: TextDecoderStream,
-    CountQueuingStrategy: CountQueuingStrategy,
-    ByteLengthQueuingStrategy: ByteLengthQueuingStrategy,
   };
   for (const k of Object.keys(exports)) {
     global[k] = exports[k];

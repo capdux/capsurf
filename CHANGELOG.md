@@ -6380,3 +6380,7 @@
   - `src/js/qjs_engine.cp`: 新增 `JSGCObjectHeader`、`JS_MarkValue`、`JS_FreeValueRT`、`JS_NewPromiseCapability`、`JS_ParseJSON` 与 `JSClassDef.gc_mark` 类型签名。
   - `src/js/impl/crypto_impl.cp` (新增): 完整原生实现 WebCrypto API（`getRandomValues`、`randomUUID`、`digest`、`generateKey`、`importKey`、`exportKey`、`deriveBits`、`deriveKey`、`unwrapKey` 等）。
   - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 调用 `registerCryptoClasses` 并删除 `window.js` L26277-26807；`runtime.js` 降至 `4,128,619` B（-27,646 B）。
+- **Phase 1324A (`TextEncoderStream`, `TextDecoderStream`, `CountQueuingStrategy`, `ByteLengthQueuingStrategy` Native CP Sink)**:
+  - `src/js/qjs_engine.cp`: 导出 `JS_NewCFunctionData2`。
+  - `src/js/impl/encoding_impl.cp`: 新增 `CountQueuingStrategy`、`ByteLengthQueuingStrategy`、`TextEncoderStream`、`TextDecoderStream` 并在 `registerEncodingClasses` 注册。
+  - `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 144 行 JS 实现；`runtime.js` 降至 `4,122,853` B（-5,766 B）。

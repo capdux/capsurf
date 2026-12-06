@@ -89,6 +89,15 @@ pub @c {
         cproto: i32,
         magic: i32,
     ): JSValue;
+    fn JS_NewCFunctionData2(
+        ctx: *JSContext,
+        func: (@c fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue),
+        name: [*c]const u8,
+        length: i32,
+        magic: i32,
+        data_len: i32,
+        data: [*]const JSValue!,
+    ): JSValue;
     fn JS_NewStringLen(ctx: *const JSContext, str: [*c]const u8, len: usize): JSValue;
 
     fn JS_Eval(ctx: *const JSContext, input: [*c]const u8, input_len: usize, filename: [*c]const u8, eval_flags: i32): JSValue;

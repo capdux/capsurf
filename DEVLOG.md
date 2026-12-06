@@ -4169,3 +4169,5 @@
   - `Document.parseHtml` 在 Arena 中保存对输入 HTML 字符串的零拷贝切片；JS 桥接层先经 `new_doc.allocString(html_str)` 移交 Arena 所有权后再调用 `parseHtml`，彻底消除临时缓冲 `free` 导致的指针失效。
 - **Phase 1323 — `Element` 原生选择器与 WebCrypto API 全面下沉**:
   - `el_proto.{querySelector, querySelectorAll, matches, closest}` 直连 `Matcher.querySelectorScoped` / `matchesSelectorList`；`crypto_impl.cp` 以 `JS_NewPromiseCapability` 与 `CryptoKeyData` 接管全套 WebCrypto 接口，`window.js` 单次削减 530 行（~27.6 KB），`/WebCryptoAPI/` 一次通过 16,957 个子测试。
+- **Phase 1324A — `TextEncoderStream`/`TextDecoderStream` 与 `QueuingStrategy` 下沉 CP 底座**:
+  - 通过 `JS_NewCFunctionData2` 将原生 opaque 实例绑定至 `TransformStream` 的 `transform`/`flush` 回调，在 CP 层直接完成 UTF-16 跨 chunk 代理对合并与 `TextDecoder` 流式解码。
