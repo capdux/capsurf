@@ -4201,3 +4201,5 @@
   - `blob_file_impl.cp` 与 `html_reflect_idl.cp`（`HTMLFontElement`/`HTMLDetailsElement`）上线，`runtime.js` 降至 `3,730,552` B（累计瘦身 553,464 B）。
 - **Phase 1331B — Fetch `Request`/`Response` 与 `FormData`/`FileReader` 下沉 CP 底座**:
   - `request_response_impl.cp` 与 `formdata_filereader_impl.cp` 单波削减 `runtime.js` 70,633 B，累计瘦身突破 624 KB（`3.65 MB`）。
+- **Phase 1332A — WHATWG Streams 核心引擎全面下沉 CP 底座**:
+  - `streams_core_impl.cp` 上线，`src/js/shim/streams.js` 彻底清零，`runtime.js` 跌破 3.60 MB（`3,591,705` B，累计瘦身 692,311 B）。

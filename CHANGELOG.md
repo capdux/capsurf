@@ -6438,3 +6438,6 @@
   - `src/js/impl/request_response_impl.cp` (新增/接入): 原生实现 `Request` 与 `Response` 全套 WebIDL 属性与方法。
   - `src/js/impl/formdata_filereader_impl.cp` (新增/接入): 原生实现 `FormData`、`FormData Iterator` 与 `FileReader`（复用 `cap:encoding`）。
   - `src/js/dom_binding.cp`, `src/js/shim/index.js`, `src/js/shim/form-data.js`, `src/js/shim/file.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并清空 `form-data.js` 与删除 `file.js` 1,508 行；`runtime.js` 降至 `3,659,919` B（-70,633 B）。
+- **Phase 1332A (WHATWG Streams Core Native CP Sink)**:
+  - `src/js/impl/streams_core_impl.cp` (新增/接入): 原生实现 `ReadableStream`/`WritableStream`/`TransformStream` 及 BYOB Reader/Controller 全套 11 个核心类。
+  - `src/js/dom_binding.cp`, `src/js/shim/streams.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并彻底清空 `src/js/shim/streams.js`；`runtime.js` 降至 `3,591,705` B（-68,214 B）。

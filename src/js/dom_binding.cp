@@ -32,6 +32,7 @@ import { registerXhrSseClasses } from "./impl/xhr_sse_impl.cp";
 import { registerBlobFileClasses } from "./impl/blob_file_impl.cp";
 import { registerRequestResponseClasses } from "./impl/request_response_impl.cp";
 import { registerFormDataFileReaderClasses } from "./impl/formdata_filereader_impl.cp";
+import { registerStreamsCoreClasses } from "./impl/streams_core_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5603,6 +5604,7 @@ pub fn mountDom(
     registerAttrMapClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerFetchClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerBlobFileClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerStreamsCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_pure_html_reflect_classes", js_capsurf_register_pure_html_reflect_classes, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_request_response_classes", js_capsurf_register_request_response_classes, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_formdata_filereader_classes", js_capsurf_register_formdata_filereader_classes, 0);
