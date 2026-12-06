@@ -6663,3 +6663,7 @@
 ### Phase 1368 (2026-12-07)
 - **新增**：`src/js/impl/constants_impl.cp`（DOM 常量、`Function.prototype.toString` 原生伪装、`__CAP_RENDER_CONFIG`、`internals` 与 `DocumentFragment` 选择器挂载）
 - **修改**：`src/js/dom_binding.cp`（调用 `registerConstantsAndMasquerade`）、`src/js/shim/constants.js`（清空）、`src/js/shim/selector.js`（清空）、`src/js/runtime.js`（`21,744` B）、`src/js/runtime_source.cp`（2 chunks）
+
+### Phase 1369 (2026-12-07)
+- **新增**：`src/js/impl/forms_input_glue_impl.cp`（`input.js` 与 `file.js` 全部逻辑下沉 CP）
+- **修改**：`src/js/dom_binding.cp`（调用 `registerFormsInputGlue`）、`src/js/shim/element/forms/input.js`（清空）、`src/js/shim/file.js`（清空）、`src/js/runtime.js`（`18,152` B）、`src/js/runtime_source.cp`

@@ -47,6 +47,7 @@ import { registerCssomShorthandTok } from "./impl/cssom_shorthand_tok_impl.cp";
 import { registerIndexBoot } from "./impl/index_boot_impl.cp";
 import { registerIndexDocExt } from "./impl/index_doc_ext_impl.cp";
 import { registerConstantsAndMasquerade } from "./impl/constants_impl.cp";
+import { registerFormsInputGlue } from "./impl/forms_input_glue_impl.cp";
 import { registerWindowCoreEnv } from "./impl/window_core_env_impl.cp";
 import { registerCssValuesValidHelpers } from "./impl/css_values_valid_impl.cp";
 import { registerAnimationsClasses } from "./impl/animations_impl.cp";
@@ -5718,6 +5719,7 @@ pub fn mountDom(
     registerElementScrollGeomHelpers(raw_ctx, global_obj);
     registerNodeCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerConstantsAndMasquerade(raw_ctx, global_obj);
+    registerFormsInputGlue(raw_ctx, global_obj);
     registerEventsCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerStandaloneEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerUiEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

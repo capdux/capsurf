@@ -4347,3 +4347,7 @@
 ## Phase 1368: `constants.js` 与 `selector.js` 100% 下沉 CP（`runtime.js` 21.7 KB，-99.49%）
 - **核心架构**：将 `constants.js` 全部常量、原生函数伪装（`Function.prototype.toString` / `markNative`）、`__CAP_RENDER_CONFIG`、`internals` 及 `selector.js` 收敛至 `constants_impl.cp`，使 `runtime.js` 缩减至 `21,744` B（仅 2 个 chunk）。
 - **验证**：`cpc brief -n 8` 4 门禁 PASS，`node -c src/js/runtime.js` 通过，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿。
+
+## Phase 1369: `element/forms/input.js` 与 `file.js` 100% 下沉 CP（`runtime.js` 18.1 KB，-99.58%）
+- **核心架构**：将 `input.js`（类型归一化、值模式、关联表单查找）与 `file.js`（UTF-8 编解码桥接与 `createFileList`）下沉至 `forms_input_glue_impl.cp`，使 `runtime.js` 缩减至 `18,152` B（`-99.58%`）。
+- **验证**：`cpc brief -n 8` 4 门禁 PASS，`node -c src/js/runtime.js` 通过，`test_js_dom.cp` 9/9、`test_dom_events.cp` 9/9 全绿。
