@@ -9891,3 +9891,7 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
   - `src/js/native_webapis.cp` + `src/js/shim/file.js`：下沉 `stringToUtf8`/`utf8ToString`/`base64Encode` 与 Latin1 快速解码至 CP，`runtime.js` 降至 **`4,277,639` 字节（-2,581 B）**。
   - `src/js/impl/core_events_impl.cp`：补齐 `DOMException.stack`。
   - 验证：`test_js_dom.cp` **9/9 PASS**，`webidl/ecmascript-binding/es-exceptions` **5/6 (127/128)**，`encoding/api-basics` **6/6**，`FileAPI/Blob` **5/5**。
+
+- **[2026-12-06 Phase 1316A]** **第 3 刀首波：`Canvas2D` 颜色解析 & PNG 编码下沉 CP**：
+  - 新建 `src/js/impl/canvas2d_impl.cp`（接入 `cap:css` `CssColor.parse` + `PngCodec` `cap:image`），从 `src/js/shim/canvas2d.js` 删除 229 行 JS，`runtime.js` 降至 **`4,269,802` 字节（-7,837 B，累计 -14,214 B）**。
+  - 验证：`cpc brief` PASS，`test_js_dom.cp` **9/9 PASS**，`html/canvas/element/drawing-rectangles-to-the-canvas/` **32/32 PASS**。

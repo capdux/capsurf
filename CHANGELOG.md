@@ -6330,3 +6330,6 @@
 ## [Phase 1315] 第 2 刀：file.js UTF-8/Base64 下沉 CP + DOMException stack (es-exceptions 5/6)
 - `src/js/native_webapis.cp`, `src/js/shim/file.js`: 新增 `__capsurf_utf8_encode`/`__capsurf_utf8_decode`/`__capsurf_base64_encode`/`__capsurf_text_decode_fast`，物理删除 `file.js` 手写 UTF-8/Base64 JS 循环（`runtime.js` 再降 **-2,581 B** 至 **`4,277,639` 字节**）。
 - `src/js/impl/core_events_impl.cp`: 为原生 `DOMException` 补齐 `stack` 属性，`webidl/ecmascript-binding/es-exceptions` **4/6 -> 5/6 (127/128 PASS)**；`encoding/api-basics` **6/6**、`FileAPI/Blob` **5/5**。
+
+## [Phase 1316A] 第 3 刀首波：Canvas2D 颜色解析 (cap:css) 与 PNG DataURL 编码 (cap:image) 下沉 CP
+- `src/js/impl/canvas2d_impl.cp`, `src/js/dom_binding.cp`, `src/js/shim/canvas2d.js`: 新建 `canvas2d_impl.cp` 接入 `CssColor.parse` 与 `PngCodec.encodeRgbaWithLevel`，物理删除 `canvas2d.js` 中 229 行手写颜色表与 zlib/CRC32/PNG 编码循环；`runtime.js` 再降 **-7,837 B** 至 **`4,269,802` 字节**（`test_js_dom.cp` **9/9 PASS**，`html/canvas/element/drawing-rectangles-to-the-canvas/` **32/32 PASS**）。
