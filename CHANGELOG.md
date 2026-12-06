@@ -6531,3 +6531,6 @@
 - **Phase 1347A (`SVG*Element` & `MathMLElement` Native CP Sink)**:
   - `src/js/impl/svg_classes_impl.cp` (新增/接入): 原生实现 `SVGAnimatedString`、`SVGElement`、`SVGAnimatedEnumeration`、`SVGUnitTypes`、37 个 `SVG*Element` 子类、`MathMLElement` 与 `Element.prototype.viewBox`/`getTotalLength`。
   - `src/js/dom_binding.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `html-classes.js` 391 行；`runtime.js` 降至 `1,860,771` B（-15,363 B）。
+- **Phase 1347B (`element_style_dir_impl.cp` Style Proxy & Directionality Native CP Sink)**:
+  - `src/js/impl/element_style_dir_impl.cp` (新增/接入): 原生实现 `__capsurf_createStyleProxy`、`__capsurf_isElementActuallyDisabled`、`__capsurf_getComputedDirection`、`__capsurf_getNodeDirectionality`。
+  - `src/js/dom_binding.cp`, `src/js/shim/element/element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `element.js` 452 行；`runtime.js` 降至 `1,842,014` B（-18,757 B）。

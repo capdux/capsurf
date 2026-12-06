@@ -4263,3 +4263,5 @@
   - `locks_ws_impl.cp` 与 `geo_audio_impl.cp` 上线并一次通过 9/9，`runtime.js` 降至 `1,876,134` B（累计瘦身 2,407,882 B）。
 - **Phase 1347A — SVG 类体系与 `MathMLElement` 下沉 CP 底座**:
   - `svg_classes_impl.cp` 一次编译通过 9/9，`runtime.js` 降至 `1,860,771` B（累计瘦身 2,423,245 B）。
+- **Phase 1347B — `Element.style` 代理与方向性/禁用状态引擎下沉 CP 底座**:
+  - `element_style_dir_impl.cp` 上线并一次通过 9/9，`runtime.js` 降至 `1,842,014` B（累计瘦身 2,442,002 B）。
