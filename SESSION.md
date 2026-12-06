@@ -9907,3 +9907,5 @@ Log: file:///root/.agy/node3/.gemini/antigravity-cli/brain/cc6b0bf7-3cec-401a-a4
 - **[2026-12-06 Phase 1318A]** **清理 `cssom.js` 重复函数与 `element.js` 死代码（-11.2 KB）**：
   - 删除 `src/js/shim/cssom.js` 重复定义（144 行）与 `src/js/shim/element/element.js` 几何属性死代码（86 行），`runtime.js` 降至 **`4,244,849` 字节（-11,199 B，累计 -39,167 B）**。
   - 验证：`css/cssom/cssom-ruleTypeAndOrder` **7/7 PASS**，`css/css-color/parsing/color-valid` 零回归（6/11, 2,146/2,704）。
+
+- [Phase 1318B] [Agent] 完成 Cut 5B（`src/js/impl/cssom_impl.cp`）：公开 `cascade.cp` `cssEvalSupports`/`cssEvalSupportsDecl`，注册 `__capsurf_css_eval_supports`/`__capsurf_css_decl_supported` 及基于 `cap:css` `CssColor.parse` 的 `__capsurf_named_color_rgb`，删除 `cssom.js` `NAMED_COLORS_MAP`（52 行）；`runtime.js` `4,244,849` -> `4,239,885` B（-4,964 B，累计 -44,131 B）；`test_js_dom.cp` 9/9、`cssom-ruleTypeAndOrder` 7/7、`color-valid` 6/11 (2,146/2,704)、`css-conditional/` 113/135 (1,806/1,835)、`css-sizing/` 32/32。并完成 Phase 1319 双路调研（`CSSStyleDeclaration` ~41.8 KB、`node-base.js` + `events/` ~84.8 KB）。

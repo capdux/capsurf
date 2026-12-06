@@ -6342,3 +6342,8 @@
 
 ## [Phase 1318A] 清理 cssom.js 重复定义与 element.js 几何死代码 (-11.2KB runtime.js)
 - `src/js/shim/cssom.js`, `src/js/shim/element/element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `cssom.js` 重复的 `evalComputedLengthExprPx` / `getPseudoHitRect`（144 行）与 `element.js` 已被 `dom_binding.cp` 覆盖的 `offset*`/`client*` 死代码（86 行）；`runtime.js` 再降 **-11,199 B** 至 **`4,244,849` 字节**（`cssom-ruleTypeAndOrder` **7/7 PASS**）。
+
+- **Phase 1318B (`cssom_impl.cp` & `cssom.js` Cut 5B)**:
+  - `src/js/impl/cssom_impl.cp` (新增): 暴露 `__capsurf_css_eval_supports`、`__capsurf_css_decl_supported`（对接 `src/css/cascade.cp`）与 `__capsurf_named_color_rgb`（对接 `cap:css` `CssColor.parse`）。
+  - `src/css/cascade.cp`, `src/js/dom_binding.cp`: 公开 `cssEvalSupports`/`cssEvalSupportsDecl` 并注册 `registerCssomHelpers`。
+  - `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `NAMED_COLORS_MAP` 并改为调用 `__capsurf_named_color_rgb`；`runtime.js` 降至 `4,239,885` B（-4,964 B）。

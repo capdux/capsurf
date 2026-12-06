@@ -9392,7 +9392,7 @@ fn cssHasInvalidValueTokens(val: []const u8): bool {
     return in_quote != 0 || p_depth != 0 || b_depth != 0;
 }
 
-fn cssEvalSupportsDecl(p_name: []const u8, p_val_raw: []const u8, ns_prefixes: []const []const u8): bool {
+pub fn cssEvalSupportsDecl(p_name: []const u8, p_val_raw: []const u8, ns_prefixes: []const []const u8): bool {
     let p_val = std.mem.trim(u8, p_val_raw, " \t\r\n");
     if (p_val.len >= 10 && std.ascii.endsWithIgnoreCase(p_val, "important")) {
         if (bang := std.mem.lastIndexOfScalar(u8, p_val, '!')) {
@@ -9645,7 +9645,7 @@ fn cssEvalSupportsCond(s: []const u8, pos: *usize, ns_prefixes: []const []const 
     return if (acc) SupportsEvalState.True else SupportsEvalState.False;
 }
 
-fn cssEvalSupports(cond_raw: []const u8, ns_prefixes: []const []const u8): bool {
+pub fn cssEvalSupports(cond_raw: []const u8, ns_prefixes: []const []const u8): bool {
     let s = std.mem.trim(u8, cond_raw, " \t\r\n");
     if (s.len >= 9 && std.ascii.startsWithIgnoreCase(s, "@supports")) {
         if (s.len == 9 || cssIsWs(s[9]) || s[9] == '(') {
