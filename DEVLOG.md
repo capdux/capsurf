@@ -4249,3 +4249,5 @@
   - `blob_file_impl.cp` 补齐 `DataTransfer`/`DataTransferItem`/`DataTransferItemList` 与 `createFileList` 桥接，`file.js` 精简至 9 行，`runtime.js` 降至 `2,170,802` B（累计瘦身 2,113,214 B）。
 - **Phase 1343B — Batch 3 媒体/Slot/Template 类下沉 CP 底座**:
   - `html_classes_batch3_impl.cp` 一次编译通过，`html-classes.js` 删减 923 行，`runtime.js` 降至 `2,130,757` B（累计瘦身 2,153,259 B）。
+- **Phase 1344A — `CookieStore` 与 `cookieStore` 下沉 CP 底座**:
+  - `web_apis_misc_impl.cp` 补齐 `CookieStore` 原生存储与过期/事件派发，`runtime.js` 降至 `2,125,302` B（累计瘦身 2,158,714 B）。

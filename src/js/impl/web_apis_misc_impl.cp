@@ -21,9 +21,14 @@ import {
     JS_GetGlobalObject,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
+    JS_SetPropertyUint32,
     JS_DefinePropertyValueStr,
     JS_NewCFunction2,
+    JS_NewCFunctionData2,
+    JS_CFUNC_generic,
     JS_CFUNC_constructor,
+    JS_NewPromiseCapability,
+    JS_GetException,
     JS_Call,
     JS_CallConstructor,
     JS_ToCStringLen2,
@@ -63,6 +68,7 @@ import {
     webidlDefineToStringTag,
     webidlDefineConstant,
 } from "../webidl_runtime.cp";
+import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
 
 let g_timeranges_class_id: u32 = 0;
 let g_mediaerror_class_id: u32 = 0;
@@ -73,6 +79,7 @@ let g_vtt_region_class_id: u32 = 0;
 let g_navigate_event_class_id: u32 = 0;
 let g_navigation_class_id: u32 = 0;
 let g_cookie_change_event_class_id: u32 = 0;
+let g_cookie_store_class_id: u32 = 0;
 
 fn wmGetArg(argc: i32, argv: [*]const JSValue!, idx: i32): JSValue {
     if (idx < argc) return unsafe { argv[idx] };
@@ -845,4 +852,525 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     wmInstallGlobalAlias(ctx, global_obj, "CookieChangeEvent", cce_ctor);
     JS_FreeValue(ctx, cce_ctor);
     JS_FreeValue(ctx, cce_proto);
+
+    // 8. CookieStore + global.cookieStore
+    if (g_cookie_store_class_id == 0) * = JS_NewClassID(rt, &g_cookie_store_class_id);
+    let cs_def = JSClassDef{
+        class_name: "CookieStore",
+        finalizer: qjs_cookie_store_finalizer,
+        gc_mark: qjs_cookie_store_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_cookie_store_class_id, &cs_def);
+    webidlRegisterDescriptor(g_cookie_store_class_id, 0, "CookieStore");
+    const cs_proto = JS_NewObject(ctx);
+    if (et_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, cs_proto, et_proto);
+    webidlDefineGetterSetter(ctx, cs_proto, "onchange", qjs_cs_get_onchange, qjs_cs_set_onchange);
+    webidlDefineMethod(ctx, cs_proto, "get", qjs_cs_get, 1);
+    webidlDefineMethod(ctx, cs_proto, "getAll", qjs_cs_get_all, 1);
+    webidlDefineMethod(ctx, cs_proto, "set", qjs_cs_set, 2);
+    webidlDefineMethod(ctx, cs_proto, "delete", qjs_cs_delete, 1);
+    webidlDefineToStringTag(ctx, cs_proto, "CookieStore");
+    JS_SetClassProto(ctx, g_cookie_store_class_id, JS_DupValue(ctx, cs_proto));
+    const cs_ctor = unsafe { JS_NewCFunction2(ctx, qjs_cookie_store_ctor, "CookieStore", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, cs_ctor, cs_proto);
+    wmInstallGlobalAlias(ctx, global_obj, "CookieStore", cs_ctor);
+    const cs_inst = JS_CallConstructor(ctx, cs_ctor, 0, unsafe { @ptrCast(&dummy[0]) });
+    if (!jsIsException(cs_inst)) {
+        wmInstallGlobalAlias(ctx, global_obj, "cookieStore", cs_inst);
+    }
+    JS_FreeValue(ctx, cs_inst);
+    JS_FreeValue(ctx, cs_ctor);
+    JS_FreeValue(ctx, cs_proto);
+}
+
+// ============================================================================
+// CookieStore Implementation
+// ============================================================================
+
+struct CookieEntry {
+    name: []u8;
+    value: []u8;
+    domain: ([]u8)?;
+    path: []u8;
+    expires: f64;
+    has_expires: bool;
+    same_site: []u8;
+    partitioned: bool;
+    secure: bool;
+}
+
+struct CookieStoreData {
+    entries: std.ArrayListUnmanaged(CookieEntry) = .empty;
+    onchange: JSValue;
+    onchange_wrapper: JSValue;
+}
+
+fn csFreeEntry(alloc: std.mem.Allocator, e: *CookieEntry) {
+    alloc.free(e.name);
+    alloc.free(e.value);
+    if (d := e.domain) alloc.free(d);
+    alloc.free(e.path);
+    alloc.free(e.same_site);
+}
+
+fn csToSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8 {
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) return alloc.dupe(u8, "") catch unreachable;
+    defer JS_FreeCString(ctx, ptr);
+    const out = alloc.alloc(u8, len) catch return alloc.dupe(u8, "") catch unreachable;
+    unsafe { @memcpy(out, ptr.?[0..len]); }
+    return out;
+}
+
+fn csEntryToJS(ctx: *JSContext, e: CookieEntry, include_val: bool): JSValue {
+    const obj = JS_NewObject(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "name", jsNewString(ctx, e.name)) };
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "value", if (include_val) jsNewString(ctx, e.value) else jsUndefined()) };
+    if (d := e.domain) {
+        * = unsafe { JS_SetPropertyStr(ctx, obj, "domain", jsNewString(ctx, d)) };
+    } else {
+        * = unsafe { JS_SetPropertyStr(ctx, obj, "domain", jsNull()) };
+    }
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "path", jsNewString(ctx, e.path)) };
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "expires", if (e.has_expires) jsFloat(e.expires) else jsNull()) };
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "sameSite", jsNewString(ctx, e.same_site)) };
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "partitioned", jsBool(e.partitioned)) };
+    * = unsafe { JS_SetPropertyStr(ctx, obj, "secure", jsBool(e.secure)) };
+    return obj;
+}
+
+fn csRejectTypeError(ctx: *JSContext, msg: [*:0]const u8): JSValue {
+    let rf: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
+    if (jsIsException(p)) return p;
+    const g = JS_GetGlobalObject(ctx);
+    const te_ctor = unsafe { JS_GetPropertyStr(ctx, g, "TypeError") };
+    let e_val = jsNewString(ctx, std.mem.span(msg));
+    if (JS_IsFunction(ctx, te_ctor)) {
+        let margs: [1]JSValue = [e_val];
+        const err_obj = unsafe { JS_CallConstructor(ctx, te_ctor, 1, @ptrCast(&margs[0])) };
+        JS_FreeValue(ctx, e_val);
+        e_val = err_obj;
+    }
+    JS_FreeValue(ctx, te_ctor);
+    JS_FreeValue(ctx, g);
+    let rargs: [1]JSValue = [e_val];
+    const rr = unsafe { JS_Call(ctx, rf[1], jsUndefined(), 1, @ptrCast(&rargs[0])) };
+    JS_FreeValue(ctx, rr);
+    JS_FreeValue(ctx, e_val);
+    JS_FreeValue(ctx, rf[0]);
+    JS_FreeValue(ctx, rf[1]);
+    return p;
+}
+
+fn csResolveValue(ctx: *JSContext, val: JSValue): JSValue {
+    let rf: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const p = unsafe { JS_NewPromiseCapability(ctx, @ptrCast(&rf[0])) };
+    if (jsIsException(p)) return p;
+    let rargs: [1]JSValue = [val];
+    const rr = unsafe { JS_Call(ctx, rf[0], jsUndefined(), 1, @ptrCast(&rargs[0])) };
+    JS_FreeValue(ctx, rr);
+    JS_FreeValue(ctx, rf[0]);
+    JS_FreeValue(ctx, rf[1]);
+    return p;
+}
+
+@c fn qjs_cookie_store_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_cookie_store_class_id)) {
+        let d = unsafe { @as(*CookieStoreData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        let i: usize = 0;
+        while (i < d.entries.items.len) : (i += 1) {
+            csFreeEntry(alloc, &d.entries.items[i]);
+        }
+        d.entries.deinit(alloc);
+        JS_FreeValueRT(rt, d.onchange);
+        JS_FreeValueRT(rt, d.onchange_wrapper);
+        alloc.destroy(d);
+    }
+}
+
+@c fn qjs_cookie_store_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?) {
+    if (ptr := JS_GetOpaque(val, g_cookie_store_class_id)) {
+        const d = unsafe { @as(*CookieStoreData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, d.onchange, mark_func);
+        JS_MarkValue(rt, d.onchange_wrapper, mark_func);
+    }
+}
+
+@c fn qjs_cookie_store_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    * = new_target;
+    const obj = JS_NewObjectClass(ctx, g_cookie_store_class_id);
+    if (jsIsException(obj)) return obj;
+    const g = JS_GetGlobalObject(ctx);
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, g, "EventTarget") };
+    if (JS_IsFunction(ctx, et_ctor)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const r = unsafe { JS_Call(ctx, et_ctor, obj, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, et_ctor);
+    JS_FreeValue(ctx, g);
+    let d = std.heap.c_allocator.create(CookieStoreData) catch return jsException();
+    d.* = CookieStoreData{ entries: .empty, onchange: jsNull(), onchange_wrapper: jsNull() };
+    * = unsafe { JS_SetOpaque(obj, @ptrCast(d)) };
+    return obj;
+}
+
+@c fn qjs_cs_onchange_wrapper_fn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const fn_val = unsafe { func_data[0] };
+    if (JS_IsFunction(ctx, fn_val)) {
+        return unsafe { JS_Call(ctx, fn_val, this_val, argc, argv) };
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_cs_get_onchange(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = JS_GetOpaque(this_val, g_cookie_store_class_id) orelse return jsNull();
+    const d = unsafe { @as(*CookieStoreData, @ptrCast(ptr)) };
+    return JS_DupValue(ctx, d.onchange);
+}
+
+@c fn qjs_cs_set_onchange(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = JS_GetOpaque(this_val, g_cookie_store_class_id) orelse return jsUndefined();
+    let d = unsafe { @as(*CookieStoreData, @ptrCast(ptr)) };
+    if (!jsIsNull(d.onchange_wrapper) && !jsIsUndefined(d.onchange_wrapper)) {
+        const rem = unsafe { JS_GetPropertyStr(ctx, this_val, "removeEventListener") };
+        if (JS_IsFunction(ctx, rem)) {
+            let args: [2]JSValue = [jsNewString(ctx, "change"), d.onchange_wrapper];
+            const r = unsafe { JS_Call(ctx, rem, this_val, 2, @ptrCast(&args[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, args[0]);
+        }
+        JS_FreeValue(ctx, rem);
+        JS_FreeValue(ctx, d.onchange_wrapper);
+        d.onchange_wrapper = jsNull();
+    }
+    JS_FreeValue(ctx, d.onchange);
+    const v = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    if (JS_IsFunction(ctx, v)) {
+        d.onchange = JS_DupValue(ctx, v);
+        let fd: [1]JSValue = [v];
+        const wrap = unsafe { JS_NewCFunctionData2(ctx, qjs_cs_onchange_wrapper_fn, "onchange", 1, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+        d.onchange_wrapper = wrap;
+        const add = unsafe { JS_GetPropertyStr(ctx, this_val, "addEventListener") };
+        if (JS_IsFunction(ctx, add)) {
+            let args: [2]JSValue = [jsNewString(ctx, "change"), wrap];
+            const r = unsafe { JS_Call(ctx, add, this_val, 2, @ptrCast(&args[0])) };
+            if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, args[0]);
+        }
+        JS_FreeValue(ctx, add);
+    } else {
+        d.onchange = jsNull();
+    }
+    return jsUndefined();
+}
+
+fn csExtractNameOpt(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([]u8)? {
+    if (val.tag == JS_TAG_OBJECT) {
+        const nv = unsafe { JS_GetPropertyStr(ctx, val, "name") };
+        defer JS_FreeValue(ctx, nv);
+        if (jsIsUndefined(nv) || jsIsNull(nv)) return null;
+        return csToSlice(ctx, alloc, nv);
+    }
+    if (jsIsUndefined(val) || jsIsNull(val)) return null;
+    return csToSlice(ctx, alloc, val);
+}
+
+@c fn qjs_cs_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 1 || jsIsUndefined(unsafe { argv[0] })) {
+        return csRejectTypeError(ctx, "Failed to execute 'get' on 'CookieStore': 1 argument required.");
+    }
+    const ptr = JS_GetOpaque(this_val, g_cookie_store_class_id) orelse return csResolveValue(ctx, jsNull());
+    let d = unsafe { @as(*CookieStoreData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const name = csExtractNameOpt(ctx, alloc, unsafe { argv[0] }) orelse return csResolveValue(ctx, jsNull());
+    defer alloc.free(name);
+    if (name.len == 0) return csResolveValue(ctx, jsNull());
+
+    const now = @as(f64, @floatFromInt(getHostMilliTimestamp()));
+    let i: usize = 0;
+    while (i < d.entries.items.len) : (i += 1) {
+        if (std.mem.eql(u8, d.entries.items[i].name, name)) {
+            if (d.entries.items[i].has_expires && d.entries.items[i].expires <= now) {
+                let rem = d.entries.orderedRemove(i);
+                csFreeEntry(alloc, &rem);
+                return csResolveValue(ctx, jsNull());
+            }
+            const js_obj = csEntryToJS(ctx, d.entries.items[i], true);
+            const res = csResolveValue(ctx, js_obj);
+            JS_FreeValue(ctx, js_obj);
+            return res;
+        }
+    }
+    return csResolveValue(ctx, jsNull());
+}
+
+@c fn qjs_cs_get_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = JS_GetOpaque(this_val, g_cookie_store_class_id) orelse {
+        const arr = JS_NewArray(ctx);
+        defer JS_FreeValue(ctx, arr);
+        return csResolveValue(ctx, arr);
+    };
+    let d = unsafe { @as(*CookieStoreData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const name_opt = if (argc >= 1) csExtractNameOpt(ctx, alloc, unsafe { argv[0] }) else null;
+    defer if (n := name_opt) alloc.free(n);
+
+    const now = @as(f64, @floatFromInt(getHostMilliTimestamp()));
+    const out = JS_NewArray(ctx);
+    let out_idx: u32 = 0;
+    let i: usize = 0;
+    while (i < d.entries.items.len) {
+        if (d.entries.items[i].has_expires && d.entries.items[i].expires <= now) {
+            let rem = d.entries.orderedRemove(i);
+            csFreeEntry(alloc, &rem);
+            continue;
+        }
+        const is_match = if (n := name_opt) (n.len == 0 || std.mem.eql(u8, d.entries.items[i].name, n)) else true;
+        if (is_match) {
+            * = unsafe { JS_SetPropertyUint32(ctx, out, out_idx, csEntryToJS(ctx, d.entries.items[i], true)) };
+            out_idx += 1;
+        }
+        i += 1;
+    }
+    const res = csResolveValue(ctx, out);
+    JS_FreeValue(ctx, out);
+    return res;
+}
+
+@c fn qjs_cs_dispatch_change_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const cs_obj = unsafe { func_data[0] };
+    const evt = unsafe { func_data[1] };
+    const disp = unsafe { JS_GetPropertyStr(ctx, cs_obj, "dispatchEvent") };
+    if (JS_IsFunction(ctx, disp)) {
+        let args: [1]JSValue = [evt];
+        const r = unsafe { JS_Call(ctx, disp, cs_obj, 1, @ptrCast(&args[0])) };
+        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, disp);
+    return jsUndefined();
+}
+
+fn csScheduleChangeEvent(ctx: *JSContext, cs_obj: JSValue, changed_arr: JSValue, deleted_arr: JSValue) {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const cce_ctor = unsafe { JS_GetPropertyStr(ctx, g, "CookieChangeEvent") };
+    defer JS_FreeValue(ctx, cce_ctor);
+    if (!JS_IsFunction(ctx, cce_ctor)) return;
+    const init_obj = JS_NewObject(ctx);
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "changed", JS_DupValue(ctx, changed_arr)) };
+    * = unsafe { JS_SetPropertyStr(ctx, init_obj, "deleted", JS_DupValue(ctx, deleted_arr)) };
+    let args: [2]JSValue = [jsNewString(ctx, "change"), init_obj];
+    const evt = unsafe { JS_CallConstructor(ctx, cce_ctor, 2, @ptrCast(&args[0])) };
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, init_obj);
+    if (jsIsException(evt)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    defer JS_FreeValue(ctx, evt);
+
+    const qmt = unsafe { JS_GetPropertyStr(ctx, g, "queueMicrotask") };
+    defer JS_FreeValue(ctx, qmt);
+    if (JS_IsFunction(ctx, qmt)) {
+        let fd: [2]JSValue = [cs_obj, evt];
+        const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_cs_dispatch_change_cb, "csChange", 0, JS_CFUNC_generic, 0, @ptrCast(&fd[0])) };
+        let qargs: [1]JSValue = [cb];
+        const r = unsafe { JS_Call(ctx, qmt, jsUndefined(), 1, @ptrCast(&qargs[0])) };
+        if (jsIsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r);
+        JS_FreeValue(ctx, cb);
+    }
+}
+
+@c fn qjs_cs_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = JS_GetOpaque(this_val, g_cookie_store_class_id) orelse return csResolveValue(ctx, jsUndefined());
+    let d = unsafe { @as(*CookieStoreData, @ptrCast(ptr)) };
+    const arg0 = wmGetArg(argc, argv, 0);
+    if (arg0.tag != JS_TAG_OBJECT && argc < 2) {
+        return csRejectTypeError(ctx, "Failed to execute 'set' on 'CookieStore': 2 arguments required when passing a string name.");
+    }
+    const alloc = std.heap.c_allocator;
+    let name: []u8 = undefined;
+    let value: []u8 = undefined;
+    let domain: ([]u8)? = null;
+    let path: []u8 = alloc.dupe(u8, "/") catch unreachable;
+    let same_site: []u8 = alloc.dupe(u8, "strict") catch unreachable;
+    let has_expires = false;
+    let expires: f64 = 0.0;
+    let partitioned = false;
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const sec_v = unsafe { JS_GetPropertyStr(ctx, g, "isSecureContext") };
+    let secure = jsToBool(ctx, sec_v);
+    JS_FreeValue(ctx, sec_v);
+
+    if (arg0.tag == JS_TAG_OBJECT) {
+        const ma_v = unsafe { JS_GetPropertyStr(ctx, arg0, "maxAge") };
+        const ex_v = unsafe { JS_GetPropertyStr(ctx, arg0, "expires") };
+        const has_ma = !jsIsUndefined(ma_v) && !jsIsNull(ma_v);
+        const has_ex = !jsIsUndefined(ex_v) && !jsIsNull(ex_v);
+        if (has_ma && has_ex) {
+            JS_FreeValue(ctx, ma_v);
+            JS_FreeValue(ctx, ex_v);
+            alloc.free(path);
+            alloc.free(same_site);
+            return csRejectTypeError(ctx, "Failed to execute 'set' on 'CookieStore': Cannot specify both 'maxAge' and 'expires'.");
+        }
+        const nv = unsafe { JS_GetPropertyStr(ctx, arg0, "name") };
+        name = if (!jsIsUndefined(nv) && !jsIsNull(nv)) csToSlice(ctx, alloc, nv) else alloc.dupe(u8, "") catch unreachable;
+        JS_FreeValue(ctx, nv);
+        const vv = unsafe { JS_GetPropertyStr(ctx, arg0, "value") };
+        value = if (!jsIsUndefined(vv) && !jsIsNull(vv)) csToSlice(ctx, alloc, vv) else alloc.dupe(u8, "") catch unreachable;
+        JS_FreeValue(ctx, vv);
+
+        if (has_ma) {
+            let ma: f64 = 0.0;
+            * = JS_ToFloat64(ctx, &ma, ma_v);
+            JS_FreeValue(ctx, ma_v);
+            JS_FreeValue(ctx, ex_v);
+            if (std.math.isNan(ma) || std.math.isInf(ma) || ma <= 0.0) {
+                let i: usize = 0;
+                while (i < d.entries.items.len) : (i += 1) {
+                    if (std.mem.eql(u8, d.entries.items[i].name, name)) {
+                        let rem = d.entries.orderedRemove(i);
+                        csFreeEntry(alloc, &rem);
+                        break;
+                    }
+                }
+                alloc.free(name);
+                alloc.free(value);
+                alloc.free(path);
+                alloc.free(same_site);
+                return csResolveValue(ctx, jsUndefined());
+            }
+            has_expires = true;
+            expires = @as(f64, @floatFromInt(getHostMilliTimestamp())) + ma * 1000.0;
+        } else {
+            JS_FreeValue(ctx, ma_v);
+            if (has_ex) {
+                * = JS_ToFloat64(ctx, &expires, ex_v);
+                has_expires = true;
+            }
+            JS_FreeValue(ctx, ex_v);
+        }
+
+        const dv = unsafe { JS_GetPropertyStr(ctx, arg0, "domain") };
+        if (!jsIsUndefined(dv) && !jsIsNull(dv)) domain = csToSlice(ctx, alloc, dv);
+        JS_FreeValue(ctx, dv);
+
+        const pv = unsafe { JS_GetPropertyStr(ctx, arg0, "path") };
+        if (!jsIsUndefined(pv) && !jsIsNull(pv)) {
+            alloc.free(path);
+            path = csToSlice(ctx, alloc, pv);
+        }
+        JS_FreeValue(ctx, pv);
+
+        const ssv = unsafe { JS_GetPropertyStr(ctx, arg0, "sameSite") };
+        if (!jsIsUndefined(ssv) && !jsIsNull(ssv)) {
+            alloc.free(same_site);
+            same_site = csToSlice(ctx, alloc, ssv);
+        }
+        JS_FreeValue(ctx, ssv);
+
+        const partv = unsafe { JS_GetPropertyStr(ctx, arg0, "partitioned") };
+        partitioned = jsToBool(ctx, partv);
+        JS_FreeValue(ctx, partv);
+
+        const sec_opt = unsafe { JS_GetPropertyStr(ctx, arg0, "secure") };
+        if (!jsIsUndefined(sec_opt)) secure = jsToBool(ctx, sec_opt);
+        JS_FreeValue(ctx, sec_opt);
+    } else {
+        name = csToSlice(ctx, alloc, arg0);
+        const arg1 = wmGetArg(argc, argv, 1);
+        value = if (!jsIsUndefined(arg1) && !jsIsNull(arg1)) csToSlice(ctx, alloc, arg1) else alloc.dupe(u8, "") catch unreachable;
+    }
+
+    const entry = CookieEntry{
+        name: name,
+        value: value,
+        domain: domain,
+        path: path,
+        expires: expires,
+        has_expires: has_expires,
+        same_site: same_site,
+        partitioned: partitioned,
+        secure: secure,
+    };
+
+    let replaced = false;
+    let i: usize = 0;
+    while (i < d.entries.items.len) : (i += 1) {
+        if (std.mem.eql(u8, d.entries.items[i].name, entry.name)) {
+            csFreeEntry(alloc, &d.entries.items[i]);
+            d.entries.items[i] = entry;
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced) {
+        d.entries.append(alloc, entry) catch {};
+    }
+
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    if (doc.tag == JS_TAG_OBJECT) {
+        const cookie_line = std.fmt.allocPrint(alloc, "{s}={s}", .{ entry.name, entry.value }) catch null;
+        if (cl := cookie_line) {
+            * = unsafe { JS_SetPropertyStr(ctx, doc, "cookie", jsNewString(ctx, cl)) };
+            alloc.free(cl);
+        }
+    }
+    JS_FreeValue(ctx, doc);
+
+    const ch_arr = JS_NewArray(ctx);
+    const del_arr = JS_NewArray(ctx);
+    * = unsafe { JS_SetPropertyUint32(ctx, ch_arr, 0, csEntryToJS(ctx, entry, true)) };
+    csScheduleChangeEvent(ctx, this_val, ch_arr, del_arr);
+    JS_FreeValue(ctx, ch_arr);
+    JS_FreeValue(ctx, del_arr);
+
+    return csResolveValue(ctx, jsUndefined());
+}
+
+@c fn qjs_cs_delete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = JS_GetOpaque(this_val, g_cookie_store_class_id) orelse return csResolveValue(ctx, jsUndefined());
+    let d = unsafe { @as(*CookieStoreData, @ptrCast(ptr)) };
+    const alloc = std.heap.c_allocator;
+    const name = if (argc >= 1) (csExtractNameOpt(ctx, alloc, unsafe { argv[0] }) orelse alloc.dupe(u8, "") catch unreachable) else alloc.dupe(u8, "") catch unreachable;
+    defer alloc.free(name);
+
+    let i: usize = 0;
+    while (i < d.entries.items.len) : (i += 1) {
+        if (std.mem.eql(u8, d.entries.items[i].name, name)) {
+            let rem = d.entries.orderedRemove(i);
+            const ch_arr = JS_NewArray(ctx);
+            const del_arr = JS_NewArray(ctx);
+            * = unsafe { JS_SetPropertyUint32(ctx, del_arr, 0, csEntryToJS(ctx, rem, false)) };
+            csScheduleChangeEvent(ctx, this_val, ch_arr, del_arr);
+            JS_FreeValue(ctx, ch_arr);
+            JS_FreeValue(ctx, del_arr);
+            csFreeEntry(alloc, &rem);
+            break;
+        }
+    }
+    return csResolveValue(ctx, jsUndefined());
 }

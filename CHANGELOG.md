@@ -6510,3 +6510,6 @@
 - **Phase 1343B (11 `HTML*Element` Classes Native CP Sink — Batch 3)**:
   - `src/js/impl/html_classes_batch3_impl.cp` (新增/接入): 原生实现 Slot/Picture/Source/DataList/Embed/Track/Media/Video/Audio(+`Audio`)/Template 共 11 个 HTML 元素类。
   - `src/js/dom_binding.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `html-classes.js` 923 行；`runtime.js` 降至 `2,130,757` B（-40,045 B）。
+- **Phase 1344A (`CookieStore` & `cookieStore` Native CP Sink)**:
+  - `src/js/impl/web_apis_misc_impl.cp` (增强): 新增原生 `CookieStore` 与 `global.cookieStore`（`get`/`getAll`/`set`/`delete`/`onchange` + `CookieChangeEvent`）。
+  - `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删除 `window.js` 118 行；`runtime.js` 降至 `2,125,302` B（-5,455 B）。
