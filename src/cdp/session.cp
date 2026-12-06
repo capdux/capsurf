@@ -3432,7 +3432,7 @@ pub struct CdpPageSession {
     fn saveCurrentOriginStorage(*_) {
         const orig = extractUrlOrigin(_.url);
         if (orig.len == 0 || orig.len > 256) return;
-        const v = _.ctx.eval("(function(){try{if(typeof localStorage!=='undefined'&&localStorage._data)return JSON.stringify(Array.from(localStorage._data.entries()));}catch(e){}return '';})()");
+        const v = _.ctx.eval("(function(){try{if(typeof localStorage!=='undefined'){var a=[];for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);a.push([k,localStorage.getItem(k)]);}return JSON.stringify(a);}}catch(e){}return '';})()");
         defer _.ctx.freeValue(v);
         if (jsIsException(v)) return;
         const json_str = _.ctx.toCString(v);

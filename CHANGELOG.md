@@ -6402,3 +6402,7 @@
   - `src/js/impl/geometry_impl.cp` (新增): 原生实现 `DOMPointReadOnly`、`DOMPoint`、`DOMRectReadOnly`、`DOMRect`、`DOMRectList` 及 `__capsurf_createDOMRectList`。
   - `src/js/impl/range_impl.cp` (新增): 原生实现 `AbstractRange`、`StaticRange`、`Range` 与活体 Range DOM 变更联动钩子。
   - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/shim/range.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `registerGeometryClasses` 与 `registerRangeClasses`，删除 `window.js` 323 行与 `range.js` 961 行；`runtime.js` 降至 `3,966,873` B（-47,465 B）。
+- **Phase 1327A (`Storage` + `NodeFilter` / `TreeWalker` / `NodeIterator` Native CP Sink)**:
+  - `src/js/impl/storage_impl.cp` (新增): 原生 `Storage`（`JSClassExoticMethods` 拦截属性读写删与枚举，5MB `QuotaExceededError`）。
+  - `src/js/impl/traversal_impl.cp` (新增): 原生 `NodeFilter`、`TreeWalker`、`NodeIterator` 与活体移除钩子 `__capsurf_onNodeRemovedForIterators`。
+  - `src/js/dom_binding.cp`, `src/cdp/session.cp`, `src/js/shim/window.js`, `src/js/shim/traversal.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `registerStorageClasses` 与 `registerTraversalClasses`，移除 `window.js` `Storage` 垫片并清空 `traversal.js`；`runtime.js` 降至 `3,949,113` B（-17,760 B）。
