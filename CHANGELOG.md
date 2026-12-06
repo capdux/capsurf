@@ -6561,3 +6561,6 @@
 - **Phase 1352A (`html_element_impl.cp` `HTMLElement` Core Native CP Sink)**:
   - `src/js/impl/html_element_impl.cp` (新增/接入): 原生实现 `DOMStringMap`、`dataset`、`__capsurf_notifyFileChooser`、`HTMLElement` 核心属性、焦点/点击与 Popover API。
   - `src/js/dom_binding.cp`, `src/js/shim/element/html-element.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并清空 `html-element.js`；`runtime.js` 降至 `1,564,945` B（-24,311 B）。
+- **Phase 1352B (`cssom_computed_impl.cp` `getComputedStyle` Wrapper Native CP Sink)**:
+  - `src/js/impl/cssom_computed_impl.cp` (新增/接入): 原生实现 `getComputedStyle` Proxy 包装、颜色/渐变/变换归一化与计算属性展开。
+  - `src/js/dom_binding.cp`, `src/js/shim/cssom.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `cssom.js` 第 2312~3643 行；`runtime.js` 降至 `1,497,711` B（-67,234 B）。

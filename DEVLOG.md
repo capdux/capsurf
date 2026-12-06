@@ -4283,3 +4283,5 @@
   - `html_forms_core_impl.cp` 修复 `JSValueUnion.u.uint64`、`allocSentinel`、`JS_NewClassID(rt, ...)` 与 `JSClassDef.call_fn` 后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,589,256` B（累计瘦身 2,694,760 B，减幅达 62.90%）。
 - **Phase 1352A — `HTMLElement` 核心属性与 Popover/Focus/Dataset 全量下沉 CP 底座**:
   - `html_element_impl.cp` 修正 `JS_ToBool` 运算符优先级与 `JS_IsArray` 单参签名后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,564,945` B（累计瘦身 2,719,071 B，减幅达 63.47%）。
+- **Phase 1352B — `getComputedStyle` Proxy 与计算样式归一化下沉 CP 底座（跌破 1.50 MB 大关）**:
+  - `cssom_computed_impl.cp` 修正 `cmDupeZ`、`tv`/`val` 借用链与 `JS_Call` 指针强转后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,497,711` B（累计瘦身 2,786,305 B，减幅达 65.04%）。

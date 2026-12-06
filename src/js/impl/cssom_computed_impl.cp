@@ -1,0 +1,3180 @@
+// src/js/impl/cssom_computed_impl.cp
+// Pure CP CSSOM getComputedStyle enhancement & override layer.
+// Sunk from src/js/shim/cssom.js:
+// evalComputedLengthExprPx, getPseudoHitRect, serializeComputedTransform,
+// evalLinkMediaMatchesScreen, dedupAdoptedSheetsLast, applySheetCssTextOverrides,
+// getDynamicLinkOverrides, serializeComputedGradient, normalizePropColors,
+// resolveVarsWithOverrides, wrapComputedStyleDecl, enhancedGetComputedStyle,
+// installGetComputedStyle.
+
+import {
+    JSContext,
+    JSRuntime,
+    JSValue,
+    JS_TAG_STRING,
+    JS_TAG_OBJECT,
+    JS_TAG_INT,
+    JS_TAG_FLOAT64,
+    JS_TAG_BOOL,
+    JS_TAG_NULL,
+    JS_TAG_UNDEFINED,
+    JS_PROP_CONFIGURABLE,
+    JS_PROP_ENUMERABLE,
+    JS_CFUNC_generic,
+    JS_GetRuntime,
+    JS_DupValue,
+    JS_FreeValue,
+    JS_ToCStringLen2,
+    JS_FreeCString,
+    JS_GetGlobalObject,
+    JS_GetPropertyStr,
+    JS_SetPropertyStr,
+    JS_GetProperty,
+    JS_GetPropertyUint32,
+    JS_SetPropertyUint32,
+    JS_ValueToAtom,
+    JS_NewAtom,
+    JS_FreeAtom,
+    JS_DefinePropertyGetSet,
+    JS_NewObject,
+    JS_NewArray,
+    JS_NewCFunction2,
+    JS_NewCFunctionData2,
+    JS_Call,
+    JS_CallConstructor,
+    JS_Eval,
+    JS_GetException,
+    JS_IsArray,
+    JS_IsFunction,
+    JS_ToInt32,
+    JS_ToFloat64,
+    JS_ToBool,
+    JS_Throw,
+    jsUndefined,
+    jsNull,
+    jsBool,
+    jsInt,
+    jsFloat,
+    jsIsException,
+    jsNewString,
+    defineMethod,
+} from "../qjs_engine.cp";
+
+// =========================================================================
+// 1. Basic ASCII, String & JS Helpers
+// =========================================================================
+
+const CmCtx = struct {
+    ctx: *JSContext,
+    global_obj: JSValue,
+    alloc: std.mem.Allocator,
+};
+
+fn cmIsWs(c: u8): bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0c' || c == '\x0b';
+}
+
+fn cmDummyPtr(): [*]const JSValue { let d: [1]JSValue = [jsUndefined()]; return unsafe { @ptrCast(&d[0]) }; }
+
+fn cmDupeZ(alloc: std.mem.Allocator, s: []const u8): [:0]const u8 {
+    const buf = alloc.allocSentinel(u8, s.len, 0) catch return "";
+    unsafe { @memcpy(buf[0..s.len], s); }
+    return buf;
+}
+
+fn cmTrim(s: []const u8): []const u8 {
+    return std.mem.trim(u8, s, " \t\n\r\x0c\x0b");
+}
+
+fn cmIsAlpha(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+fn cmIsDigit(c: u8): bool {
+    return c >= '0' && c <= '9';
+}
+
+fn cmToLowerAscii(c: u8): u8 {
+    if (c >= 'A' && c <= 'Z') return c + 32;
+    return c;
+}
+
+fn cmToLowerAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    let out = alloc.alloc(u8, s.len) catch return s;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        out[i] = cmToLowerAscii(s[i]);
+    }
+    return out;
+}
+
+fn cmEqlIgnoreCase(a: []const u8, b: []const u8): bool {
+    if (a.len != b.len) return false;
+    let i: usize = 0;
+    while (i < a.len) : (i += 1) {
+        if (cmToLowerAscii(a[i]) != cmToLowerAscii(b[i])) return false;
+    }
+    return true;
+}
+
+fn cmStartsWithIgnoreCase(s: []const u8, prefix: []const u8): bool {
+    if (s.len < prefix.len) return false;
+    return cmEqlIgnoreCase(s[0..prefix.len], prefix);
+}
+
+fn cmEndsWithIgnoreCase(s: []const u8, suffix: []const u8): bool {
+    if (s.len < suffix.len) return false;
+    return cmEqlIgnoreCase(s[s.len - suffix.len .. s.len], suffix);
+}
+
+fn cmIndexOfIgnoreCase(haystack: []const u8, needle: []const u8): usize? {
+    if (needle.len == 0) return 0;
+    if (haystack.len < needle.len) return null;
+    let i: usize = 0;
+    while (i + needle.len <= haystack.len) : (i += 1) {
+        if (cmEqlIgnoreCase(haystack[i .. i + needle.len], needle)) return i;
+    }
+    return null;
+}
+
+fn cmCollapseWsAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let in_ws = false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (cmIsWs(s[i])) {
+            if (!in_ws && out.items.len > 0) {
+                out.append(alloc, ' ') catch return s;
+                in_ws = true;
+            }
+        } else {
+            out.append(alloc, s[i]) catch return s;
+            in_ws = false;
+        }
+    }
+    while (out.items.len > 0 && cmIsWs(out.items[out.items.len - 1])) {
+        * = out.pop();
+    }
+    return out.items;
+}
+
+fn cmJsToStr(cctx: CmCtx, val: JSValue): []const u8 {
+    if (val.tag == JS_TAG_UNDEFINED || val.tag == JS_TAG_NULL) return "";
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(cctx.ctx, &len, val, 0);
+    if (ptr == null) return "";
+    defer JS_FreeCString(cctx.ctx, ptr);
+    const slice = unsafe { ptr.?[0..len] };
+    return cctx.alloc.dupe(u8, slice) catch "";
+}
+
+fn cmJsToStrIfString(cctx: CmCtx, val: JSValue): ([]const u8)? {
+    if (val.tag != JS_TAG_STRING) return null;
+    return cmJsToStr(cctx, val);
+}
+
+fn cmClearException(ctx: *JSContext) {
+    const ex = JS_GetException(ctx);
+    JS_FreeValue(ctx, ex);
+}
+
+fn cmIsObject(val: JSValue): bool {
+    return val.tag == JS_TAG_OBJECT;
+}
+
+fn cmIsNullOrUndef(val: JSValue): bool {
+    return val.tag == JS_TAG_NULL || val.tag == JS_TAG_UNDEFINED;
+}
+
+fn cmSameJsValue(a: JSValue, b: JSValue): bool {
+    if (a.tag != b.tag) return false;
+    return unsafe { a.u.uint64 == b.u.uint64 };
+}
+
+fn cmCallGlobalStr1(cctx: CmCtx, fn_name: [*c]const u8, arg0: []const u8): ([]const u8)? {
+    const f = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, fn_name);
+    defer JS_FreeValue(cctx.ctx, f);
+    if (!JS_IsFunction(cctx.ctx, f)) return null;
+    const j0 = jsNewString(cctx.ctx, arg0);
+    defer JS_FreeValue(cctx.ctx, j0);
+    let args: [1]JSValue = [j0];
+    const res = JS_Call(cctx.ctx, f, cctx.global_obj, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        cmClearException(cctx.ctx);
+        return null;
+    }
+    defer JS_FreeValue(cctx.ctx, res);
+    if (res.tag == JS_TAG_NULL || res.tag == JS_TAG_UNDEFINED) return null;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(cctx.ctx, &len, res, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(cctx.ctx, ptr);
+    const slice = unsafe { ptr.?[0..len] };
+    return cctx.alloc.dupe(u8, slice) catch null;
+}
+
+fn cmCallGlobalStr2(cctx: CmCtx, fn_name: [*c]const u8, arg0: []const u8, arg1: []const u8): ([]const u8)? {
+    const f = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, fn_name);
+    defer JS_FreeValue(cctx.ctx, f);
+    if (!JS_IsFunction(cctx.ctx, f)) return null;
+    const j0 = jsNewString(cctx.ctx, arg0);
+    defer JS_FreeValue(cctx.ctx, j0);
+    const j1 = jsNewString(cctx.ctx, arg1);
+    defer JS_FreeValue(cctx.ctx, j1);
+    let args: [2]JSValue = [j0, j1];
+    const res = JS_Call(cctx.ctx, f, cctx.global_obj, 2, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        cmClearException(cctx.ctx);
+        return null;
+    }
+    defer JS_FreeValue(cctx.ctx, res);
+    if (res.tag == JS_TAG_NULL || res.tag == JS_TAG_UNDEFINED) return null;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(cctx.ctx, &len, res, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(cctx.ctx, ptr);
+    const slice = unsafe { ptr.?[0..len] };
+    return cctx.alloc.dupe(u8, slice) catch null;
+}
+
+fn cmCallGlobalElStr1(cctx: CmCtx, fn_name: [*c]const u8, el: JSValue, arg1: []const u8): []const u8 {
+    const f = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, fn_name);
+    defer JS_FreeValue(cctx.ctx, f);
+    if (!JS_IsFunction(cctx.ctx, f)) return arg1;
+    const j1 = jsNewString(cctx.ctx, arg1);
+    defer JS_FreeValue(cctx.ctx, j1);
+    let args: [2]JSValue = [el, j1];
+    const res = JS_Call(cctx.ctx, f, cctx.global_obj, 2, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        cmClearException(cctx.ctx);
+        return arg1;
+    }
+    defer JS_FreeValue(cctx.ctx, res);
+    if (res.tag == JS_TAG_NULL || res.tag == JS_TAG_UNDEFINED) return arg1;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(cctx.ctx, &len, res, 0);
+    if (ptr == null) return arg1;
+    defer JS_FreeCString(cctx.ctx, ptr);
+    const slice = unsafe { ptr.?[0..len] };
+    return cctx.alloc.dupe(u8, slice) catch arg1;
+}
+
+fn cmCallGlobalElStr2(cctx: CmCtx, fn_name: [*c]const u8, el: JSValue, arg1: []const u8, arg2: []const u8): []const u8 {
+    const f = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, fn_name);
+    defer JS_FreeValue(cctx.ctx, f);
+    if (!JS_IsFunction(cctx.ctx, f)) return arg2;
+    const j1 = jsNewString(cctx.ctx, arg1);
+    defer JS_FreeValue(cctx.ctx, j1);
+    const j2 = jsNewString(cctx.ctx, arg2);
+    defer JS_FreeValue(cctx.ctx, j2);
+    let args: [3]JSValue = [el, j1, j2];
+    const res = JS_Call(cctx.ctx, f, cctx.global_obj, 3, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        cmClearException(cctx.ctx);
+        return arg2;
+    }
+    defer JS_FreeValue(cctx.ctx, res);
+    if (res.tag == JS_TAG_NULL || res.tag == JS_TAG_UNDEFINED) return arg2;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(cctx.ctx, &len, res, 0);
+    if (ptr == null) return arg2;
+    defer JS_FreeCString(cctx.ctx, ptr);
+    const slice = unsafe { ptr.?[0..len] };
+    return cctx.alloc.dupe(u8, slice) catch arg2;
+}
+
+fn cmElMatches(ctx: *JSContext, el: JSValue, sel: []const u8): bool {
+    if (!cmIsObject(el)) return false;
+    const m_fn = JS_GetPropertyStr(ctx, el, "matches");
+    defer JS_FreeValue(ctx, m_fn);
+    if (!JS_IsFunction(ctx, m_fn)) return false;
+    const js_sel = jsNewString(ctx, sel);
+    defer JS_FreeValue(ctx, js_sel);
+    let args: [1]JSValue = [js_sel];
+    const res = JS_Call(ctx, m_fn, el, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        cmClearException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, res);
+    return JS_ToBool(ctx, res) > 0;
+}
+
+fn cmGetPropertyValueStr(cctx: CmCtx, decl: JSValue, prop: []const u8): ([]const u8)? {
+    if (!cmIsObject(decl)) return null;
+    const gpv = JS_GetPropertyStr(cctx.ctx, decl, "getPropertyValue");
+    defer JS_FreeValue(cctx.ctx, gpv);
+    if (JS_IsFunction(cctx.ctx, gpv)) {
+        const jp = jsNewString(cctx.ctx, prop);
+        defer JS_FreeValue(cctx.ctx, jp);
+        let args: [1]JSValue = [jp];
+        const res = JS_Call(cctx.ctx, gpv, decl, 1, unsafe { @ptrCast(&args[0]) });
+        if (jsIsException(res)) {
+            cmClearException(cctx.ctx);
+            return null;
+        }
+        defer JS_FreeValue(cctx.ctx, res);
+        if (res.tag == JS_TAG_NULL || res.tag == JS_TAG_UNDEFINED) return null;
+        let len: usize = 0;
+        const ptr = JS_ToCStringLen2(cctx.ctx, &len, res, 0);
+        if (ptr == null) return null;
+        defer JS_FreeCString(cctx.ctx, ptr);
+        const slice = unsafe { ptr.?[0..len] };
+        return cctx.alloc.dupe(u8, slice) catch null;
+    }
+    const prop_z = cmDupeZ(cctx.alloc, prop);
+    const val = JS_GetPropertyStr(cctx.ctx, decl, prop_z.ptr);
+    if (jsIsException(val)) {
+        cmClearException(cctx.ctx);
+        return null;
+    }
+    defer JS_FreeValue(cctx.ctx, val);
+    if (val.tag == JS_TAG_NULL || val.tag == JS_TAG_UNDEFINED) return null;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(cctx.ctx, &len, val, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(cctx.ctx, ptr);
+    const slice = unsafe { ptr.?[0..len] };
+    return cctx.alloc.dupe(u8, slice) catch null;
+}
+
+fn cmGetPropStrAlloc(cctx: CmCtx, obj: JSValue, prop: []const u8): ([]const u8)? {
+    if (!cmIsObject(obj)) return null;
+    const prop_z = cmDupeZ(cctx.alloc, prop);
+    const val = JS_GetPropertyStr(cctx.ctx, obj, prop_z.ptr);
+    if (jsIsException(val)) {
+        cmClearException(cctx.ctx);
+        return null;
+    }
+    defer JS_FreeValue(cctx.ctx, val);
+    if (val.tag == JS_TAG_NULL || val.tag == JS_TAG_UNDEFINED) return null;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(cctx.ctx, &len, val, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(cctx.ctx, ptr);
+    const slice = unsafe { ptr.?[0..len] };
+    return cctx.alloc.dupe(u8, slice) catch null;
+}
+
+fn cmCssPropCamelToKebab(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    if (s.len >= 2 && s[0] == '-' && s[1] == '-') return s;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c >= 'A' && c <= 'Z') {
+            out.append(alloc, '-') catch return s;
+            out.append(alloc, c + 32) catch return s;
+        } else {
+            out.append(alloc, c) catch return s;
+        }
+    }
+    return out.items;
+}
+
+// =========================================================================
+// 2. Pure CP CSS Token & Rule Splitters
+// =========================================================================
+
+fn cmSplitTopLevelComma(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
+    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let depth: i32 = 0;
+    let quote: u8 = 0;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (quote != 0) {
+            if (c == '\\' && i + 1 < s.len) {
+                i += 1;
+            } else if (c == quote) {
+                quote = 0;
+            }
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '(' || c == '[' || c == '{') {
+            depth += 1;
+        } else if (c == ')' || c == ']' || c == '}') {
+            if (depth > 0) depth -= 1;
+        } else if (c == ',' && depth == 0) {
+            out.append(alloc, cmTrim(s[start..i])) catch break;
+            start = i + 1;
+        }
+    }
+    if (start <= s.len) {
+        const tail = cmTrim(s[start..s.len]);
+        if (tail.len > 0 || out.items.len > 0) {
+            out.append(alloc, tail) catch {};
+        }
+    }
+    return out.items;
+}
+
+fn cmSplitCssTokens(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
+    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let depth: i32 = 0;
+    let quote: u8 = 0;
+    let start: usize = 0;
+    let in_tok = false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (!in_tok) {
+            if (cmIsWs(c)) continue;
+            in_tok = true;
+            start = i;
+            if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '(' || c == '[' || c == '{') {
+                depth = 1;
+            }
+            continue;
+        }
+        if (quote != 0) {
+            if (c == '\\' && i + 1 < s.len) {
+                i += 1;
+            } else if (c == quote) {
+                quote = 0;
+            }
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '(' || c == '[' || c == '{') {
+            depth += 1;
+        } else if (c == ')' || c == ']' || c == '}') {
+            if (depth > 0) depth -= 1;
+        } else if (cmIsWs(c) && depth == 0) {
+            out.append(alloc, s[start..i]) catch break;
+            in_tok = false;
+        }
+    }
+    if (in_tok && start < s.len) {
+        out.append(alloc, s[start..s.len]) catch {};
+    }
+    return out.items;
+}
+
+fn cmStripCssComments(alloc: std.mem.Allocator, src: []const u8): []const u8 {
+    if (std.mem.indexOf(u8, src, "/*") == null) return src;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    let quote: u8 = 0;
+    while (i < src.len) {
+        const c = src[i];
+        if (quote != 0) {
+            out.append(alloc, c) catch return src;
+            if (c == '\\' && i + 1 < src.len) {
+                i += 1;
+                out.append(alloc, src[i]) catch return src;
+            } else if (c == quote) {
+                quote = 0;
+            }
+            i += 1;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            quote = c;
+            out.append(alloc, c) catch return src;
+            i += 1;
+            continue;
+        }
+        if (c == '/' && i + 1 < src.len && src[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < src.len && !(src[i] == '*' && src[i + 1] == '/')) : (i += 1) {}
+            if (i + 1 < src.len) i += 2 else i = src.len;
+            continue;
+        }
+        out.append(alloc, c) catch return src;
+        i += 1;
+    }
+    return out.items;
+}
+
+fn cmSplitStylesheetRules(alloc: std.mem.Allocator, src: []const u8): [][]const u8 {
+    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let depth: i32 = 0;
+    let paren: i32 = 0;
+    let quote: u8 = 0;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i < src.len) : (i += 1) {
+        const c = src[i];
+        if (quote != 0) {
+            if (c == '\\' && i + 1 < src.len) {
+                i += 1;
+            } else if (c == quote) {
+                quote = 0;
+            }
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '(') {
+            paren += 1;
+        } else if (c == ')') {
+            if (paren > 0) paren -= 1;
+        } else if (c == '{' && paren == 0) {
+            depth += 1;
+        } else if (c == '}' && paren == 0) {
+            if (depth > 0) depth -= 1;
+            if (depth == 0) {
+                const chunk = cmTrim(src[start .. i + 1]);
+                if (chunk.len > 0) out.append(alloc, chunk) catch break;
+                start = i + 1;
+            }
+        } else if (c == ';' && depth == 0 && paren == 0) {
+            start = i + 1;
+        }
+    }
+    return out.items;
+}
+
+// =========================================================================
+// 3. evalComputedLengthExprPx
+// =========================================================================
+
+const LenParser = struct {
+    s: []const u8,
+    pos: usize,
+    font_px: f64,
+    root_px: f64,
+    vw: f64,
+    vh: f64,
+    failed: bool,
+
+    fn skipWs(*_) {
+        while (_.pos < _.s.len && cmIsWs(_.s[_.pos])) : (_.pos += 1) {}
+    }
+
+    fn parseExpr(*_): f64 {
+        let left = _.parseTerm();
+        if (_.failed) return 0.0;
+        while (true) {
+            _.skipWs();
+            if (_.pos >= _.s.len) break;
+            const op = _.s[_.pos];
+            if (op == '+' || op == '-') {
+                _.pos += 1;
+                const right = _.parseTerm();
+                if (_.failed) return 0.0;
+                if (op == '+') left += right else left -= right;
+            } else {
+                break;
+            }
+        }
+        return left;
+    }
+
+    fn parseTerm(*_): f64 {
+        let left = _.parseFactor();
+        if (_.failed) return 0.0;
+        while (true) {
+            _.skipWs();
+            if (_.pos >= _.s.len) break;
+            const op = _.s[_.pos];
+            if (op == '*' || op == '/') {
+                _.pos += 1;
+                const right = _.parseFactor();
+                if (_.failed) return 0.0;
+                if (op == '*') {
+                    left *= right;
+                } else {
+                    if (right == 0.0) {
+                        _.failed = true;
+                        return 0.0;
+                    }
+                    left /= right;
+                }
+            } else {
+                break;
+            }
+        }
+        return left;
+    }
+
+    fn parseFactor(*_): f64 {
+        _.skipWs();
+        if (_.pos >= _.s.len) {
+            _.failed = true;
+            return 0.0;
+        }
+        const c = _.s[_.pos];
+        if (c == '+') {
+            _.pos += 1;
+            return _.parseFactor();
+        }
+        if (c == '-') {
+            _.pos += 1;
+            return -_.parseFactor();
+        }
+        if (c == '(') {
+            _.pos += 1;
+            const v = _.parseExpr();
+            if (_.failed) return 0.0;
+            _.skipWs();
+            if (_.pos >= _.s.len || _.s[_.pos] != ')') {
+                _.failed = true;
+                return 0.0;
+            }
+            _.pos += 1;
+            return v;
+        }
+        const num_start = _.pos;
+        let has_digit = false;
+        while (_.pos < _.s.len && cmIsDigit(_.s[_.pos])) : (_.pos += 1) {
+            has_digit = true;
+        }
+        if (_.pos < _.s.len && _.s[_.pos] == '.') {
+            _.pos += 1;
+            while (_.pos < _.s.len && cmIsDigit(_.s[_.pos])) : (_.pos += 1) {
+                has_digit = true;
+            }
+        }
+        if (!has_digit) {
+            _.failed = true;
+            return 0.0;
+        }
+        if (_.pos < _.s.len && (_.s[_.pos] == 'e' || _.s[_.pos] == 'E')) {
+            const exp_save = _.pos;
+            _.pos += 1;
+            if (_.pos < _.s.len && (_.s[_.pos] == '+' || _.s[_.pos] == '-')) _.pos += 1;
+            let exp_digits = false;
+            while (_.pos < _.s.len && cmIsDigit(_.s[_.pos])) : (_.pos += 1) {
+                exp_digits = true;
+            }
+            if (!exp_digits) _.pos = exp_save;
+        }
+        const num_slice = _.s[num_start.._.pos];
+        const v = std.fmt.parseFloat(f64, num_slice) catch {
+            _.failed = true;
+            return 0.0;
+        };
+        _.skipWs();
+        const u_start = _.pos;
+        while (_.pos < _.s.len && cmIsAlpha(_.s[_.pos])) : (_.pos += 1) {}
+        const unit = _.s[u_start.._.pos];
+        if (unit.len == 0 || std.mem.eql(u8, unit, "px")) return v;
+        if (std.mem.eql(u8, unit, "em")) return v * _.font_px;
+        if (std.mem.eql(u8, unit, "rem")) return v * _.root_px;
+        if (std.mem.eql(u8, unit, "pt")) return v * 96.0 / 72.0;
+        if (std.mem.eql(u8, unit, "pc")) return v * 16.0;
+        if (std.mem.eql(u8, unit, "in")) return v * 96.0;
+        if (std.mem.eql(u8, unit, "cm")) return v * 96.0 / 2.54;
+        if (std.mem.eql(u8, unit, "mm")) return v * 96.0 / 25.4;
+        if (std.mem.eql(u8, unit, "q")) return v * 96.0 / 101.6;
+        if (std.mem.eql(u8, unit, "vw")) return v * _.vw / 100.0;
+        if (std.mem.eql(u8, unit, "vh")) return v * _.vh / 100.0;
+        if (std.mem.eql(u8, unit, "vmin")) return v * @min(_.vw, _.vh) / 100.0;
+        if (std.mem.eql(u8, unit, "vmax")) return v * @max(_.vw, _.vh) / 100.0;
+        _.failed = true;
+        return 0.0;
+    }
+};
+
+fn evalComputedLengthExprPx(alloc: std.mem.Allocator, expr: []const u8, font_px: f64, root_px: f64, vw: f64, vh: f64): f64? {
+    const s = cmToLowerAlloc(alloc, cmTrim(expr));
+    if (s.len == 0) return null;
+
+    if (s[s.len - 1] == ')') {
+        let fn_name: []const u8 = "";
+        let inner_start: usize = 0;
+        if (std.mem.startsWith(u8, s, "calc(")) {
+            fn_name = "calc";
+            inner_start = 5;
+        } else if (std.mem.startsWith(u8, s, "min(")) {
+            fn_name = "min";
+            inner_start = 4;
+        } else if (std.mem.startsWith(u8, s, "max(")) {
+            fn_name = "max";
+            inner_start = 4;
+        } else if (std.mem.startsWith(u8, s, "clamp(")) {
+            fn_name = "clamp";
+            inner_start = 6;
+        }
+        if (fn_name.len > 0) {
+            const inner = s[inner_start .. s.len - 1];
+            if (std.mem.eql(u8, fn_name, "calc")) {
+                return evalComputedLengthExprPx(alloc, inner, font_px, root_px, vw, vh);
+            }
+            const parts = cmSplitTopLevelComma(alloc, inner);
+            if (parts.len == 0) return null;
+            let vals: std.ArrayListUnmanaged(f64) = .empty;
+            for (p of parts) {
+                if (pv := evalComputedLengthExprPx(alloc, p, font_px, root_px, vw, vh)) {
+                    vals.append(alloc, pv) catch return null;
+                } else {
+                    return null;
+                }
+            }
+            if (std.mem.eql(u8, fn_name, "min")) {
+                let m = vals.items[0];
+                for (v of vals.items[1..]) {
+                    if (v < m) m = v;
+                }
+                return m;
+            }
+            if (std.mem.eql(u8, fn_name, "max")) {
+                let m = vals.items[0];
+                for (v of vals.items[1..]) {
+                    if (v > m) m = v;
+                }
+                return m;
+            }
+            if (std.mem.eql(u8, fn_name, "clamp") && vals.items.len == 3) {
+                return @max(vals.items[0], @min(vals.items[1], vals.items[2]));
+            }
+            return null;
+        }
+    }
+
+    let parser = LenParser{
+        s: s,
+        pos: 0,
+        font_px: font_px,
+        root_px: root_px,
+        vw: vw,
+        vh: vh,
+        failed: false,
+    };
+    const val_px: f64 = parser.parseExpr();
+    parser.skipWs();
+    if (parser.failed || parser.pos != s.len || !std.math.isFinite(val_px)) return null;
+    return val_px;
+}
+
+fn cmGetViewportDims(ctx: *JSContext, global_obj: JSValue): [2]f64 {
+    let vw: f64 = 800.0;
+    let vh: f64 = 600.0;
+    const win = JS_GetPropertyStr(ctx, global_obj, "window");
+    defer JS_FreeValue(ctx, win);
+    if (cmIsObject(win)) {
+        const jw = JS_GetPropertyStr(ctx, win, "innerWidth");
+        defer JS_FreeValue(ctx, jw);
+        let wv: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &wv, jw) == 0 && std.math.isFinite(wv) && wv > 0.0) vw = wv;
+        const jh = JS_GetPropertyStr(ctx, win, "innerHeight");
+        defer JS_FreeValue(ctx, jh);
+        let hv: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &hv, jh) == 0 && std.math.isFinite(hv) && hv > 0.0) vh = hv;
+    }
+    let out: [2]f64 = [vw, vh];
+    return out;
+}
+
+// =========================================================================
+// 4. serializeComputedTransform
+// =========================================================================
+
+fn cmParsePxFloat(s: []const u8): f64 {
+    const t = cmTrim(s);
+    if (!cmEndsWithIgnoreCase(t, "px")) return 0.0;
+    const num_s = cmTrim(t[0 .. t.len - 2]);
+    const v = std.fmt.parseFloat(f64, num_s) catch return 0.0;
+    if (!std.math.isFinite(v)) return 0.0;
+    return v;
+}
+
+fn serializeComputedTransform(cctx: CmCtx, val_s: []const u8, computed_decl: JSValue): []const u8 {
+    const trimmed = cmTrim(val_s);
+    if (trimmed.len == 0 || std.mem.eql(u8, trimmed, "none")) return trimmed;
+
+    if (disp := cmGetPropertyValueStr(cctx, computed_decl, "display")) {
+        if (cmEqlIgnoreCase(cmTrim(disp), "none")) return "none";
+    }
+
+    let ref_w: f64 = 0.0;
+    let ref_h: f64 = 0.0;
+    if (w_str := cmGetPropertyValueStr(cctx, computed_decl, "width")) {
+        ref_w = cmParsePxFloat(w_str);
+    }
+    if (h_str := cmGetPropertyValueStr(cctx, computed_decl, "height")) {
+        ref_h = cmParsePxFloat(h_str);
+    }
+
+    const ser_fn = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "__capsurf_serialize_transform");
+    defer JS_FreeValue(cctx.ctx, ser_fn);
+    if (JS_IsFunction(cctx.ctx, ser_fn)) {
+        const jv = jsNewString(cctx.ctx, trimmed);
+        defer JS_FreeValue(cctx.ctx, jv);
+        let args: [3]JSValue = [jv, jsFloat(ref_w), jsFloat(ref_h)];
+        const res = JS_Call(cctx.ctx, ser_fn, cctx.global_obj, 3, unsafe { @ptrCast(&args[0]) });
+        if (jsIsException(res)) {
+            cmClearException(cctx.ctx);
+        } else {
+            defer JS_FreeValue(cctx.ctx, res);
+            if (res.tag != JS_TAG_NULL && res.tag != JS_TAG_UNDEFINED) {
+                let len: usize = 0;
+                const ptr = JS_ToCStringLen2(cctx.ctx, &len, res, 0);
+                if (ptr != null) {
+                    defer JS_FreeCString(cctx.ctx, ptr);
+                    const slice = unsafe { ptr.?[0..len] };
+                    return cctx.alloc.dupe(u8, slice) catch trimmed;
+                }
+                return trimmed;
+            }
+        }
+    }
+    return trimmed;
+}
+
+// =========================================================================
+// 5. evalLinkMediaMatchesScreen & Dynamic Link/Shadow Overrides
+// =========================================================================
+
+fn evalLinkMediaMatchesScreen(alloc: std.mem.Allocator, media_attr: []const u8): bool {
+    const raw = cmToLowerAlloc(alloc, cmTrim(media_attr));
+    if (raw.len == 0 || std.mem.eql(u8, raw, "all") || std.mem.eql(u8, raw, "screen")) return true;
+    let it = std.mem.splitScalar(u8, raw, ',');
+    while (part := it.next()) {
+        const q = cmTrim(part);
+        if (q.len == 0) continue;
+        if (std.mem.eql(u8, q, "all") || std.mem.eql(u8, q, "screen") ||
+            std.mem.eql(u8, q, "only screen") || std.mem.eql(u8, q, "only all"))
+        {
+            return true;
+        }
+        if (std.mem.startsWith(u8, q, "not print")) return true;
+        if (std.mem.eql(u8, q, "print") || std.mem.eql(u8, q, "only print") ||
+            std.mem.eql(u8, q, "speech") || std.mem.eql(u8, q, "not screen") ||
+            std.mem.eql(u8, q, "not all"))
+        {
+            continue;
+        }
+        if (std.mem.indexOf(u8, q, "print") == null) return true;
+    }
+    return false;
+}
+
+fn cmStripTrailingImportant(s: []const u8): []const u8 {
+    const t = cmTrim(s);
+    if (t.len >= 10 && cmEndsWithIgnoreCase(t, "important")) {
+        let i = t.len - 9;
+        while (i > 0 && cmIsWs(t[i - 1])) : (i -= 1) {}
+        if (i > 0 && t[i - 1] == '!') {
+            return cmTrim(t[0 .. i - 1]);
+        }
+    }
+    return t;
+}
+
+fn cmMatchShadowRule(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue, sel_text: []const u8): bool {
+    const parts = cmSplitTopLevelComma(alloc, sel_text);
+    for (p of parts) {
+        const s = cmTrim(p);
+        if (s.len == 0 || std.mem.eql(u8, s, ":host") || std.mem.startsWith(u8, s, ":host(")) continue;
+        if (cmElMatches(ctx, element, s)) return true;
+    }
+    return false;
+}
+
+fn cmMatchHostRule(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue, sel_text: []const u8): bool {
+    const parts = cmSplitTopLevelComma(alloc, sel_text);
+    for (p of parts) {
+        const s = cmTrim(p);
+        if (std.mem.eql(u8, s, ":host")) return true;
+        if (std.mem.startsWith(u8, s, ":host(") && s[s.len - 1] == ')') {
+            const inner = cmTrim(s[6 .. s.len - 1]);
+            if (inner.len > 0 && cmElMatches(ctx, element, inner)) return true;
+        }
+    }
+    return false;
+}
+
+fn cmParseDeclsIntoOverrides(
+    alloc: std.mem.Allocator,
+    body_text: []const u8,
+    preserve_custom: bool,
+    overrides: *std.StringHashMapUnmanaged([]const u8),
+) {
+    let it = std.mem.splitScalar(u8, body_text, ';');
+    while (decl := it.next()) {
+        const colon = std.mem.indexOfScalar(u8, decl, ':') orelse continue;
+        if (colon == 0) continue;
+        const prop_name = cmTrim(decl[0..colon]);
+        const norm_name = if (preserve_custom && std.mem.startsWith(u8, prop_name, "--"))
+            prop_name
+        else
+            cmToLowerAlloc(alloc, prop_name);
+        const prop_val = cmStripTrailingImportant(decl[colon + 1 .. decl.len]);
+        if (norm_name.len > 0 && prop_val.len > 0) {
+            overrides.put(alloc, norm_name, prop_val) catch {};
+        }
+    }
+}
+
+fn applySheetCssTextOverrides(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    css_text: []const u8,
+    element: JSValue,
+    is_host_rule: bool,
+    overrides: *std.StringHashMapUnmanaged([]const u8),
+    has_overrides: *bool,
+) {
+    if (css_text.len == 0) return;
+    const clean = cmStripCssComments(alloc, css_text);
+    const chunks = cmSplitStylesheetRules(alloc, clean);
+    for (raw_chunk of chunks) {
+        const chunk = cmTrim(raw_chunk);
+        if (chunk.len == 0 || chunk[0] == '@') continue;
+        const brace = std.mem.indexOfScalar(u8, chunk, '{') orelse continue;
+        const close = std.mem.lastIndexOfScalar(u8, chunk, '}') orelse continue;
+        if (brace == 0 || close <= brace) continue;
+        const sel_text = cmTrim(chunk[0..brace]);
+        const body_text = cmTrim(chunk[brace + 1 .. close]);
+        const matched = if (is_host_rule)
+            cmMatchHostRule(ctx, alloc, element, sel_text)
+        else
+            cmMatchShadowRule(ctx, alloc, element, sel_text);
+        if (!matched) continue;
+        has_overrides.* = true;
+        cmParseDeclsIntoOverrides(alloc, body_text, true, overrides);
+    }
+}
+
+fn cmCollectAdoptedSheetsDedup(ctx: *JSContext, alloc: std.mem.Allocator, sheets_arr: JSValue): []JSValue {
+    if (!JS_IsArray(sheets_arr)) return [];
+    const len_val = JS_GetPropertyStr(ctx, sheets_arr, "length");
+    defer JS_FreeValue(ctx, len_val);
+    let len_i: i32 = 0;
+    if (JS_ToInt32(ctx, &len_i, len_val) != 0 || len_i <= 0) return [];
+    const len_u = @as(u32, @intCast(len_i));
+
+    let rev: std.ArrayListUnmanaged(JSValue) = .empty;
+    let i: u32 = len_u;
+    while (i > 0) {
+        i -= 1;
+        const s = JS_GetPropertyUint32(ctx, sheets_arr, i);
+        if (!cmIsObject(s)) {
+            JS_FreeValue(ctx, s);
+            continue;
+        }
+        let seen = false;
+        for (ex of rev.items) {
+            if (cmSameJsValue(ex, s)) {
+                seen = true;
+                break;
+            }
+        }
+        if (seen) {
+            JS_FreeValue(ctx, s);
+            continue;
+        }
+        rev.append(alloc, s) catch {
+            JS_FreeValue(ctx, s);
+            break;
+        };
+    }
+    std.mem.reverse(JSValue, rev.items);
+    return rev.items;
+}
+
+fn cmFreeSheetSlice(ctx: *JSContext, sheets: []JSValue) {
+    for (s of sheets) {
+        JS_FreeValue(ctx, s);
+    }
+}
+
+fn cmSheetIsDisabled(ctx: *JSContext, sheet: JSValue): bool {
+    const dis = JS_GetPropertyStr(ctx, sheet, "disabled");
+    defer JS_FreeValue(ctx, dis);
+    return JS_ToBool(ctx, dis) > 0;
+}
+
+fn getDynamicLinkOverrides(cctx: CmCtx, element: JSValue): std.StringHashMapUnmanaged([]const u8)? {
+    if (!cmIsObject(element)) return null;
+    const nt_val = JS_GetPropertyStr(cctx.ctx, element, "nodeType");
+    defer JS_FreeValue(cctx.ctx, nt_val);
+    let nt: i32 = 0;
+    if (JS_ToInt32(cctx.ctx, &nt, nt_val) != 0 || nt != 1) return null;
+
+    const ic_val = JS_GetPropertyStr(cctx.ctx, element, "isConnected");
+    defer JS_FreeValue(cctx.ctx, ic_val);
+    if (ic_val.tag == JS_TAG_BOOL && JS_ToBool(cctx.ctx, ic_val) == 0) return null;
+
+    let overrides: std.StringHashMapUnmanaged([]const u8) = .empty;
+    let has_overrides = false;
+
+    const sr = JS_GetPropertyStr(cctx.ctx, element, "_shadowRoot");
+    defer JS_FreeValue(cctx.ctx, sr);
+    if (cmIsObject(sr)) {
+        const sr_adopted = JS_GetPropertyStr(cctx.ctx, sr, "adoptedStyleSheets");
+        defer JS_FreeValue(cctx.ctx, sr_adopted);
+        const host_sheets = cmCollectAdoptedSheetsDedup(cctx.ctx, cctx.alloc, sr_adopted);
+        defer cmFreeSheetSlice(cctx.ctx, host_sheets);
+        for (s of host_sheets) {
+            if (cmSheetIsDisabled(cctx.ctx, s)) continue;
+            const css_txt = cmGetPropStrAlloc(cctx, s, "_cascadeCssText") ?? "";
+            applySheetCssTextOverrides(cctx.ctx, cctx.alloc, css_txt, element, true, &overrides, &has_overrides);
+        }
+    }
+
+    const grn_fn = JS_GetPropertyStr(cctx.ctx, element, "getRootNode");
+    defer JS_FreeValue(cctx.ctx, grn_fn);
+    if (JS_IsFunction(cctx.ctx, grn_fn)) {
+        const rn = JS_Call(cctx.ctx, grn_fn, element, 0, cmDummyPtr());
+        if (jsIsException(rn)) {
+            cmClearException(cctx.ctx);
+        } else {
+            defer JS_FreeValue(cctx.ctx, rn);
+            if (cmIsObject(rn)) {
+                const rn_nt_val = JS_GetPropertyStr(cctx.ctx, rn, "nodeType");
+                defer JS_FreeValue(cctx.ctx, rn_nt_val);
+                let rn_nt: i32 = 0;
+                const rn_host = JS_GetPropertyStr(cctx.ctx, rn, "host");
+                defer JS_FreeValue(cctx.ctx, rn_host);
+                if (JS_ToInt32(cctx.ctx, &rn_nt, rn_nt_val) == 0 && rn_nt == 11 && !cmIsNullOrUndef(rn_host) && JS_ToBool(cctx.ctx, rn_host) > 0) {
+                    const rn_adopted = JS_GetPropertyStr(cctx.ctx, rn, "adoptedStyleSheets");
+                    defer JS_FreeValue(cctx.ctx, rn_adopted);
+                    const sr_sheets = cmCollectAdoptedSheetsDedup(cctx.ctx, cctx.alloc, rn_adopted);
+                    defer cmFreeSheetSlice(cctx.ctx, sr_sheets);
+                    for (s of sr_sheets) {
+                        if (cmSheetIsDisabled(cctx.ctx, s)) continue;
+                        const css_txt = cmGetPropStrAlloc(cctx, s, "_cascadeCssText") ?? "";
+                        applySheetCssTextOverrides(cctx.ctx, cctx.alloc, css_txt, element, false, &overrides, &has_overrides);
+                    }
+                    if (has_overrides) return overrides;
+                    return null;
+                }
+            }
+        }
+    }
+
+    let doc = JS_GetPropertyStr(cctx.ctx, element, "ownerDocument");
+    if (!cmIsObject(doc)) {
+        JS_FreeValue(cctx.ctx, doc);
+        doc = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "document");
+    }
+    defer JS_FreeValue(cctx.ctx, doc);
+    if (!cmIsObject(doc)) {
+        if (has_overrides) return overrides;
+        return null;
+    }
+
+    const qsa_fn = JS_GetPropertyStr(cctx.ctx, doc, "querySelectorAll");
+    defer JS_FreeValue(cctx.ctx, qsa_fn);
+    if (!JS_IsFunction(cctx.ctx, qsa_fn)) {
+        if (has_overrides) return overrides;
+        return null;
+    }
+
+    let inline_only: f64 = 0.0;
+    const j_inline = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "__capsurf_inlineStyleEpoch");
+    defer JS_FreeValue(cctx.ctx, j_inline);
+    * = JS_ToFloat64(cctx.ctx, &inline_only, j_inline);
+    if (!std.math.isFinite(inline_only)) inline_only = 0.0;
+
+    let dom_epoch: f64 = 0.0;
+    const j_dom = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "__capsurf_domMutationEpoch");
+    defer JS_FreeValue(cctx.ctx, j_dom);
+    * = JS_ToFloat64(cctx.ctx, &dom_epoch, j_dom);
+    if (!std.math.isFinite(dom_epoch)) dom_epoch = 0.0;
+
+    const cur_dom_epoch = dom_epoch - inline_only;
+    const j_cached = JS_GetPropertyStr(cctx.ctx, doc, "_noLinkCacheEpoch");
+    defer JS_FreeValue(cctx.ctx, j_cached);
+    let cached_epoch: f64 = -1.0;
+    if (j_cached.tag == JS_TAG_INT || j_cached.tag == JS_TAG_FLOAT64) {
+        * = JS_ToFloat64(cctx.ctx, &cached_epoch, j_cached);
+        if (cached_epoch == cur_dom_epoch) {
+            if (has_overrides) return overrides;
+            return null;
+        }
+    }
+
+    const j_link_tag = jsNewString(cctx.ctx, "link");
+    defer JS_FreeValue(cctx.ctx, j_link_tag);
+    let q_args: [1]JSValue = [j_link_tag];
+    const links = JS_Call(cctx.ctx, qsa_fn, doc, 1, unsafe { @ptrCast(&q_args[0]) });
+    if (jsIsException(links)) {
+        cmClearException(cctx.ctx);
+        if (has_overrides) return overrides;
+        return null;
+    }
+    defer JS_FreeValue(cctx.ctx, links);
+
+    let links_len: i32 = 0;
+    if (cmIsObject(links)) {
+        const j_len = JS_GetPropertyStr(cctx.ctx, links, "length");
+        defer JS_FreeValue(cctx.ctx, j_len);
+        * = JS_ToInt32(cctx.ctx, &links_len, j_len);
+    }
+    if (links_len <= 0) {
+        * = JS_SetPropertyStr(cctx.ctx, doc, "_noLinkCacheEpoch", jsFloat(cur_dom_epoch));
+        if (has_overrides) return overrides;
+        return null;
+    }
+
+    let li: u32 = 0;
+    const links_u = @as(u32, @intCast(links_len));
+    while (li < links_u) : (li += 1) {
+        const link = JS_GetPropertyUint32(cctx.ctx, links, li);
+        defer JS_FreeValue(cctx.ctx, link);
+        if (!cmIsObject(link)) continue;
+
+        const l_ic = JS_GetPropertyStr(cctx.ctx, link, "isConnected");
+        defer JS_FreeValue(cctx.ctx, l_ic);
+        if (l_ic.tag == JS_TAG_BOOL && JS_ToBool(cctx.ctx, l_ic) == 0) continue;
+
+        const get_attr = JS_GetPropertyStr(cctx.ctx, link, "getAttribute");
+        defer JS_FreeValue(cctx.ctx, get_attr);
+        if (!JS_IsFunction(cctx.ctx, get_attr)) continue;
+
+        const l_dis = JS_GetPropertyStr(cctx.ctx, link, "disabled");
+        defer JS_FreeValue(cctx.ctx, l_dis);
+        if (JS_ToBool(cctx.ctx, l_dis) > 0) continue;
+
+        const has_attr = JS_GetPropertyStr(cctx.ctx, link, "hasAttribute");
+        defer JS_FreeValue(cctx.ctx, has_attr);
+        if (JS_IsFunction(cctx.ctx, has_attr)) {
+            const j_dis_s = jsNewString(cctx.ctx, "disabled");
+            defer JS_FreeValue(cctx.ctx, j_dis_s);
+            let ha_args: [1]JSValue = [j_dis_s];
+            const ha_res = JS_Call(cctx.ctx, has_attr, link, 1, unsafe { @ptrCast(&ha_args[0]) });
+            if (jsIsException(ha_res)) {
+                cmClearException(cctx.ctx);
+            } else {
+                defer JS_FreeValue(cctx.ctx, ha_res);
+                if (JS_ToBool(cctx.ctx, ha_res) > 0) continue;
+            }
+        }
+
+        const j_rel_s = jsNewString(cctx.ctx, "rel");
+        defer JS_FreeValue(cctx.ctx, j_rel_s);
+        let rel_args: [1]JSValue = [j_rel_s];
+        const rel_val = JS_Call(cctx.ctx, get_attr, link, 1, unsafe { @ptrCast(&rel_args[0]) });
+        if (jsIsException(rel_val)) {
+            cmClearException(cctx.ctx);
+            continue;
+        }
+        const rel_str = cmToLowerAlloc(cctx.alloc, cmTrim(cmJsToStr(cctx, rel_val)));
+        JS_FreeValue(cctx.ctx, rel_val);
+
+        let has_stylesheet = false;
+        let has_alternate = false;
+        let rit = std.mem.tokenizeAny(u8, rel_str, " \t\n\r\x0c\x0b");
+        while (tok := rit.next()) {
+            if (std.mem.eql(u8, tok, "stylesheet")) has_stylesheet = true;
+            if (std.mem.eql(u8, tok, "alternate")) has_alternate = true;
+        }
+        if (!has_stylesheet) continue;
+        if (has_alternate) {
+            const exp_en = JS_GetPropertyStr(cctx.ctx, link, "_explicitlyEnabled");
+            defer JS_FreeValue(cctx.ctx, exp_en);
+            if (JS_ToBool(cctx.ctx, exp_en) == 0) continue;
+        }
+
+        const j_media_s = jsNewString(cctx.ctx, "media");
+        defer JS_FreeValue(cctx.ctx, j_media_s);
+        let media_args: [1]JSValue = [j_media_s];
+        const media_val = JS_Call(cctx.ctx, get_attr, link, 1, unsafe { @ptrCast(&media_args[0]) });
+        if (jsIsException(media_val)) {
+            cmClearException(cctx.ctx);
+            continue;
+        }
+        const media_str = cmJsToStr(cctx, media_val);
+        JS_FreeValue(cctx.ctx, media_val);
+        if (!evalLinkMediaMatchesScreen(cctx.alloc, media_str)) continue;
+
+        const sheet = JS_GetPropertyStr(cctx.ctx, link, "sheet");
+        defer JS_FreeValue(cctx.ctx, sheet);
+        if (!cmIsObject(sheet) || cmSheetIsDisabled(cctx.ctx, sheet)) continue;
+
+        const load_fn = JS_GetPropertyStr(cctx.ctx, sheet, "_loadLinkSheet");
+        defer JS_FreeValue(cctx.ctx, load_fn);
+        if (JS_IsFunction(cctx.ctx, load_fn)) {
+            const lr = JS_Call(cctx.ctx, load_fn, sheet, 0, cmDummyPtr());
+            if (jsIsException(lr)) cmClearException(cctx.ctx) else JS_FreeValue(cctx.ctx, lr);
+        }
+
+        const raw_css = cmGetPropStrAlloc(cctx, sheet, "_cascadeCssText") ?? "";
+        if (raw_css.len == 0) continue;
+        const clean_css = cmStripCssComments(cctx.alloc, raw_css);
+        const chunks = cmSplitStylesheetRules(cctx.alloc, clean_css);
+        for (raw_chunk of chunks) {
+            const chunk = cmTrim(raw_chunk);
+            if (chunk.len == 0 || chunk[0] == '@') continue;
+            const brace = std.mem.indexOfScalar(u8, chunk, '{') orelse continue;
+            const close = std.mem.lastIndexOfScalar(u8, chunk, '}') orelse continue;
+            if (brace == 0 || close <= brace) continue;
+            const sel_text = cmTrim(chunk[0..brace]);
+            const body_text = cmTrim(chunk[brace + 1 .. close]);
+            if (!cmElMatches(cctx.ctx, element, sel_text)) continue;
+            has_overrides = true;
+            cmParseDeclsIntoOverrides(cctx.alloc, body_text, false, &overrides);
+        }
+    }
+
+    if (has_overrides) return overrides;
+    return null;
+}
+
+// =========================================================================
+// 6. serializeComputedGradient & normalizePropColors
+// =========================================================================
+
+fn cmIsColorFuncToken(t: []const u8): bool {
+    if (t.len == 0) return false;
+    if (t[0] == '#') return true;
+    return cmStartsWithIgnoreCase(t, "rgb(") ||
+        cmStartsWithIgnoreCase(t, "rgba(") ||
+        cmStartsWithIgnoreCase(t, "hsl(") ||
+        cmStartsWithIgnoreCase(t, "hsla(") ||
+        cmStartsWithIgnoreCase(t, "hwb(") ||
+        cmStartsWithIgnoreCase(t, "lab(") ||
+        cmStartsWithIgnoreCase(t, "lch(") ||
+        cmStartsWithIgnoreCase(t, "oklab(") ||
+        cmStartsWithIgnoreCase(t, "oklch(") ||
+        cmStartsWithIgnoreCase(t, "color(");
+}
+
+fn cmIsGradientCall(s: []const u8): bool {
+    const t = cmTrim(s);
+    const body = if (cmStartsWithIgnoreCase(t, "repeating-")) t[10..t.len] else t;
+    return cmStartsWithIgnoreCase(body, "linear-gradient(") ||
+        cmStartsWithIgnoreCase(body, "radial-gradient(") ||
+        cmStartsWithIgnoreCase(body, "conic-gradient(");
+}
+
+fn cmContainsGradientCall(s: []const u8): bool {
+    return cmIndexOfIgnoreCase(s, "linear-gradient(") != null ||
+        cmIndexOfIgnoreCase(s, "radial-gradient(") != null ||
+        cmIndexOfIgnoreCase(s, "conic-gradient(") != null;
+}
+
+fn cmContainsNonLegacyColorFunc(s: []const u8): bool {
+    const funcs: [6][]const u8 = [
+        "lab(",
+        "oklab(",
+        "lch(",
+        "oklch(",
+        "color(",
+        "color-mix(",
+    ];
+    for (fn_p of funcs) {
+        let pos: usize = 0;
+        while (pos < s.len) {
+            const idx = cmIndexOfIgnoreCase(s[pos..s.len], fn_p) orelse break;
+            const abs_idx = pos + idx;
+            if (abs_idx == 0 || (!cmIsAlpha(s[abs_idx - 1]) && !cmIsDigit(s[abs_idx - 1]) && s[abs_idx - 1] != '-' && s[abs_idx - 1] != '_')) {
+                return true;
+            }
+            pos = abs_idx + fn_p.len;
+        }
+    }
+    return false;
+}
+
+fn cmIsRectInterpSpace(sp: []const u8): bool {
+    return std.mem.eql(u8, sp, "srgb") ||
+        std.mem.eql(u8, sp, "srgb-linear") ||
+        std.mem.eql(u8, sp, "display-p3") ||
+        std.mem.eql(u8, sp, "a98-rgb") ||
+        std.mem.eql(u8, sp, "prophoto-rgb") ||
+        std.mem.eql(u8, sp, "rec2020") ||
+        std.mem.eql(u8, sp, "lab") ||
+        std.mem.eql(u8, sp, "oklab") ||
+        std.mem.eql(u8, sp, "xyz") ||
+        std.mem.eql(u8, sp, "xyz-d50") ||
+        std.mem.eql(u8, sp, "xyz-d65");
+}
+
+fn cmIsPolarInterpSpace(sp: []const u8): bool {
+    return std.mem.eql(u8, sp, "hsl") ||
+        std.mem.eql(u8, sp, "hwb") ||
+        std.mem.eql(u8, sp, "lch") ||
+        std.mem.eql(u8, sp, "oklch");
+}
+
+fn cmIsHueMethod(hm: []const u8): bool {
+    return std.mem.eql(u8, hm, "shorter") ||
+        std.mem.eql(u8, hm, "longer") ||
+        std.mem.eql(u8, hm, "increasing") ||
+        std.mem.eql(u8, hm, "decreasing");
+}
+
+fn cmJoinTokens(alloc: std.mem.Allocator, toks: []const []const u8, sep: []const u8): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let first = true;
+    for (t of toks) {
+        if (t.len == 0) continue;
+        if (!first) out.appendSlice(alloc, sep) catch return "";
+        out.appendSlice(alloc, t) catch return "";
+        first = false;
+    }
+    return out.items;
+}
+
+fn cmNormGradientStop(cctx: CmCtx, stop_str: []const u8): []const u8 {
+    const toks = cmSplitCssTokens(cctx.alloc, cmTrim(stop_str));
+    let out_toks: std.ArrayListUnmanaged([]const u8) = .empty;
+    for (t of toks) {
+        const tl = cmToLowerAlloc(cctx.alloc, t);
+        if (named := cmCallGlobalStr1(cctx, "__capsurf_lookupNamedColorRgb", tl)) {
+            if (named.len > 0) {
+                out_toks.append(cctx.alloc, named) catch continue;
+                continue;
+            }
+        }
+        if (cmIsColorFuncToken(t)) {
+            if (nc := cmCallGlobalStr1(cctx, "__capsurf_normalizeCssColor", t)) {
+                out_toks.append(cctx.alloc, nc) catch continue;
+                continue;
+            }
+        }
+        out_toks.append(cctx.alloc, t) catch continue;
+    }
+    return cctx.alloc.dupe(u8, cmJoinTokens(cctx.alloc, out_toks.items, " ")) catch "";
+}
+
+fn cmHasWordIgnoreCase(s: []const u8, word: []const u8): bool {
+    let pos: usize = 0;
+    while (pos < s.len) {
+        const idx = cmIndexOfIgnoreCase(s[pos..s.len], word) orelse return false;
+        const abs_idx = pos + idx;
+        const left_ok = abs_idx == 0 || (!cmIsAlpha(s[abs_idx - 1]) && !cmIsDigit(s[abs_idx - 1]) && s[abs_idx - 1] != '-' && s[abs_idx - 1] != '_');
+        const right_pos = abs_idx + word.len;
+        const right_ok = right_pos >= s.len || (!cmIsAlpha(s[right_pos]) && !cmIsDigit(s[right_pos]) && s[right_pos] != '-' && s[right_pos] != '_');
+        if (left_ok && right_ok) return true;
+        pos = abs_idx + 1;
+    }
+    return false;
+}
+
+fn serializeComputedGradient(cctx: CmCtx, alloc: std.mem.Allocator, val_s: []const u8): []const u8 {
+    const t = cmTrim(val_s);
+    if (!cmIsGradientCall(t) || t[t.len - 1] != ')') return val_s;
+    const paren = std.mem.indexOfScalar(u8, t, '(') orelse return val_s;
+    const fn_name = cmToLowerAlloc(alloc, t[0..paren]);
+    const inner = t[paren + 1 .. t.len - 1];
+    const raw_args = cmSplitTopLevelComma(alloc, inner);
+    if (raw_args.len == 0) return val_s;
+
+    let args: std.ArrayListUnmanaged([]const u8) = .empty;
+    for (a of raw_args) {
+        args.append(alloc, a) catch return val_s;
+    }
+
+    if (args.items.len >= 2) {
+        const toks0 = cmSplitCssTokens(alloc, args.items[0]);
+        let in_idx: usize? = null;
+        let ti: usize = 0;
+        while (ti < toks0.len) : (ti += 1) {
+            if (cmEqlIgnoreCase(toks0[ti], "in")) {
+                in_idx = ti;
+                break;
+            }
+        }
+
+        let interp_str: []const u8 = "";
+        let rem_toks0: std.ArrayListUnmanaged([]const u8) = .empty;
+        let used_in = false;
+        if (ii := in_idx) {
+            if (ii + 1 < toks0.len) {
+                const sp_l = cmToLowerAlloc(alloc, toks0[ii + 1]);
+                if (cmIsRectInterpSpace(sp_l)) {
+                    const mapped_sp = if (std.mem.eql(u8, sp_l, "xyz")) "xyz-d65" else sp_l;
+                    interp_str = std.fmt.allocPrint(alloc, "in {s}", .{mapped_sp}) catch "";
+                    for (rt_tok of toks0[0..ii]) { rem_toks0.append(alloc, rt_tok) catch {}; }
+                    for (rt_tok of toks0[ii + 2 .. toks0.len]) { rem_toks0.append(alloc, rt_tok) catch {}; }
+                    used_in = true;
+                } else if (cmIsPolarInterpSpace(sp_l)) {
+                    let end_idx = ii + 2;
+                    let hue_part: []const u8 = "";
+                    if (ii + 3 < toks0.len &&
+                        cmIsHueMethod(cmToLowerAlloc(alloc, toks0[ii + 2])) &&
+                        cmEqlIgnoreCase(toks0[ii + 3], "hue"))
+                    {
+                        const hm = cmToLowerAlloc(alloc, toks0[ii + 2]);
+                        if (!std.mem.eql(u8, hm, "shorter")) {
+                            hue_part = std.fmt.allocPrint(alloc, "{s} hue", .{hm}) catch "";
+                        }
+                        end_idx = ii + 4;
+                    }
+                    if (hue_part.len > 0) {
+                        interp_str = std.fmt.allocPrint(alloc, "in {s} {s}", .{ sp_l, hue_part }) catch "";
+                    } else {
+                        interp_str = std.fmt.allocPrint(alloc, "in {s}", .{sp_l}) catch "";
+                    }
+                    for (rt_tok of toks0[0..ii]) { rem_toks0.append(alloc, rt_tok) catch {}; }
+                    for (rt_tok of toks0[end_idx..toks0.len]) { rem_toks0.append(alloc, rt_tok) catch {}; }
+                    used_in = true;
+                }
+            }
+        }
+        if (!used_in) {
+            for (rt_tok of toks0) { rem_toks0.append(alloc, rt_tok) catch {}; }
+        }
+
+        if (interp_str.len > 0) {
+            let has_non_legacy = false;
+            for (a of args.items[1..]) {
+                if (cmContainsNonLegacyColorFunc(a)) {
+                    has_non_legacy = true;
+                    break;
+                }
+            }
+            if ((!has_non_legacy && std.mem.eql(u8, interp_str, "in srgb")) ||
+                (has_non_legacy && std.mem.eql(u8, interp_str, "in oklab")))
+            {
+                interp_str = "";
+            }
+        }
+
+        const rem_str = cmTrim(cmJoinTokens(alloc, rem_toks0.items, " "));
+        const rem_low = cmToLowerAlloc(alloc, cmCollapseWsAlloc(alloc, rem_str));
+
+        if (std.mem.eql(u8, fn_name, "linear-gradient") || std.mem.eql(u8, fn_name, "repeating-linear-gradient")) {
+            const is_default_dir = std.mem.eql(u8, rem_low, "to bottom") || std.mem.eql(u8, rem_low, "180deg");
+            const head = if (is_default_dir) "" else rem_str;
+            const head_parts: [2][]const u8 = [head, interp_str];
+            const comb = cmTrim(cmJoinTokens(alloc, &head_parts, " "));
+            let start_idx: usize = 0;
+            if (comb.len > 0) {
+                args.items[0] = comb;
+            } else if (in_idx != null || is_default_dir) {
+                start_idx = 1;
+            }
+            let mapped: std.ArrayListUnmanaged([]const u8) = .empty;
+            let idx = start_idx;
+            while (idx < args.items.len) : (idx += 1) {
+                if (idx == 0 && comb.len > 0) {
+                    mapped.append(alloc, args.items[idx]) catch {};
+                } else {
+                    mapped.append(alloc, cmNormGradientStop(cctx, args.items[idx])) catch {};
+                }
+            }
+            return std.fmt.allocPrint(alloc, "{s}({s})", .{ fn_name, cmJoinTokens(alloc, mapped.items, ", ") }) catch val_s;
+        }
+
+        if (std.mem.eql(u8, fn_name, "radial-gradient") || std.mem.eql(u8, fn_name, "repeating-radial-gradient")) {
+            let head = rem_str;
+            const has_radial_kw = cmHasWordIgnoreCase(rem_low, "ellipse") ||
+                cmHasWordIgnoreCase(rem_low, "circle") ||
+                cmHasWordIgnoreCase(rem_low, "closest-side") ||
+                cmHasWordIgnoreCase(rem_low, "closest-corner") ||
+                cmHasWordIgnoreCase(rem_low, "farthest-side") ||
+                cmHasWordIgnoreCase(rem_low, "farthest-corner") ||
+                cmHasWordIgnoreCase(rem_low, "at");
+            if (has_radial_kw) {
+                const at_idx = std.mem.indexOf(u8, rem_low, " at ");
+                let shape_part: []const u8 = "";
+                let pos_part: []const u8 = "";
+                if (ai := at_idx) {
+                    shape_part = if (ai <= rem_str.len) rem_str[0..ai] else rem_str;
+                    pos_part = if (ai + 1 <= rem_str.len) rem_str[ai + 1 .. rem_str.len] else "";
+                } else if (std.mem.startsWith(u8, rem_low, "at ")) {
+                    pos_part = rem_str;
+                } else {
+                    shape_part = rem_str;
+                }
+                if (shape_part.len > 0) {
+                    const s_toks = cmSplitCssTokens(alloc, shape_part);
+                    let kept: std.ArrayListUnmanaged([]const u8) = .empty;
+                    for (st of s_toks) {
+                        const stl = cmToLowerAlloc(alloc, st);
+                        if (!std.mem.eql(u8, stl, "ellipse") && !std.mem.eql(u8, stl, "farthest-corner")) {
+                            kept.append(alloc, st) catch {};
+                        }
+                    }
+                    shape_part = cmJoinTokens(alloc, kept.items, " ");
+                }
+                const sp_parts: [2][]const u8 = [shape_part, pos_part];
+                head = cmTrim(cmJoinTokens(alloc, &sp_parts, " "));
+            }
+            const head_parts: [2][]const u8 = [head, interp_str];
+            const comb = cmTrim(cmJoinTokens(alloc, &head_parts, " "));
+            const has_default_radial = cmHasWordIgnoreCase(rem_low, "ellipse") || cmHasWordIgnoreCase(rem_low, "farthest-corner");
+            let start_idx: usize = 0;
+            if (comb.len > 0) {
+                args.items[0] = comb;
+            } else if (in_idx != null || has_default_radial) {
+                start_idx = 1;
+            }
+            let mapped: std.ArrayListUnmanaged([]const u8) = .empty;
+            let idx = start_idx;
+            while (idx < args.items.len) : (idx += 1) {
+                if (idx == 0 && comb.len > 0) {
+                    mapped.append(alloc, args.items[idx]) catch {};
+                } else {
+                    mapped.append(alloc, cmNormGradientStop(cctx, args.items[idx])) catch {};
+                }
+            }
+            return std.fmt.allocPrint(alloc, "{s}({s})", .{ fn_name, cmJoinTokens(alloc, mapped.items, ", ") }) catch val_s;
+        }
+
+        if (in_idx != null) {
+            const head_parts: [2][]const u8 = [rem_str, interp_str];
+            const comb = cmTrim(cmJoinTokens(alloc, &head_parts, " "));
+            let start_idx: usize = 0;
+            if (comb.len > 0) {
+                args.items[0] = comb;
+            } else {
+                start_idx = 1;
+            }
+            let mapped: std.ArrayListUnmanaged([]const u8) = .empty;
+            let idx = start_idx;
+            while (idx < args.items.len) : (idx += 1) {
+                if (idx == 0 && comb.len > 0) {
+                    mapped.append(alloc, args.items[idx]) catch {};
+                } else {
+                    mapped.append(alloc, cmNormGradientStop(cctx, args.items[idx])) catch {};
+                }
+            }
+            return std.fmt.allocPrint(alloc, "{s}({s})", .{ fn_name, cmJoinTokens(alloc, mapped.items, ", ") }) catch val_s;
+        }
+    }
+
+    let mapped: std.ArrayListUnmanaged([]const u8) = .empty;
+    for (a of args.items) {
+        mapped.append(alloc, cmNormGradientStop(cctx, a)) catch {};
+    }
+    return std.fmt.allocPrint(alloc, "{s}({s})", .{ fn_name, cmJoinTokens(alloc, mapped.items, ", ") }) catch val_s;
+}
+
+fn cmIsMultiColorProp(k: []const u8): bool {
+    return std.mem.eql(u8, k, "border-color") ||
+        std.mem.eql(u8, k, "border-block-color") ||
+        std.mem.eql(u8, k, "border-inline-color") ||
+        std.mem.eql(u8, k, "caret-color") ||
+        std.mem.eql(u8, k, "scrollbar-color");
+}
+
+fn cmIsColorSkipProp(k: []const u8): bool {
+    return std.mem.eql(u8, k, "animation-name") ||
+        std.mem.eql(u8, k, "font-family") ||
+        std.mem.eql(u8, k, "content") ||
+        std.mem.eql(u8, k, "quotes") ||
+        std.mem.eql(u8, k, "grid-row-start") ||
+        std.mem.eql(u8, k, "grid-row-end") ||
+        std.mem.eql(u8, k, "grid-column-start") ||
+        std.mem.eql(u8, k, "grid-column-end") ||
+        std.mem.eql(u8, k, "grid-row") ||
+        std.mem.eql(u8, k, "grid-column") ||
+        std.mem.eql(u8, k, "grid-area");
+}
+
+fn cmIsShadowLengthTok(tl: []const u8): bool {
+    if (tl.len == 0) return false;
+    let i: usize = 0;
+    if (tl[0] == '+' || tl[0] == '-') i = 1;
+    if (i < tl.len && (cmIsDigit(tl[i]) || tl[i] == '.')) return true;
+    return std.mem.startsWith(u8, tl, "calc(") ||
+        std.mem.startsWith(u8, tl, "min(") ||
+        std.mem.startsWith(u8, tl, "max(") ||
+        std.mem.startsWith(u8, tl, "clamp(");
+}
+
+fn cmContainsFromKeyword(s: []const u8): bool {
+    let pos: usize = 0;
+    while (pos < s.len) {
+        const idx = cmIndexOfIgnoreCase(s[pos..s.len], "from") orelse return false;
+        const abs_idx = pos + idx;
+        const left_ok = abs_idx == 0 || (!cmIsAlpha(s[abs_idx - 1]) && !cmIsDigit(s[abs_idx - 1]) && s[abs_idx - 1] != '-' && s[abs_idx - 1] != '_');
+        const right_pos = abs_idx + 4;
+        if (left_ok && right_pos < s.len && cmIsWs(s[right_pos])) return true;
+        pos = abs_idx + 1;
+    }
+    return false;
+}
+
+fn cmReplaceCurrentColorAlloc(alloc: std.mem.Allocator, s: []const u8, cc: []const u8): []const u8 {
+    if (!cmHasWordIgnoreCase(s, "currentcolor")) return s;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let pos: usize = 0;
+    while (pos < s.len) {
+        const idx = cmIndexOfIgnoreCase(s[pos..s.len], "currentcolor") orelse {
+            out.appendSlice(alloc, s[pos..s.len]) catch return s;
+            break;
+        };
+        const abs_idx = pos + idx;
+        const left_ok = abs_idx == 0 || (!cmIsAlpha(s[abs_idx - 1]) && !cmIsDigit(s[abs_idx - 1]) && s[abs_idx - 1] != '-' && s[abs_idx - 1] != '_');
+        const right_pos = abs_idx + 12;
+        const right_ok = right_pos >= s.len || (!cmIsAlpha(s[right_pos]) && !cmIsDigit(s[right_pos]) && s[right_pos] != '-' && s[right_pos] != '_');
+        if (left_ok && right_ok) {
+            out.appendSlice(alloc, s[pos..abs_idx]) catch return s;
+            out.appendSlice(alloc, cc) catch return s;
+            pos = right_pos;
+        } else {
+            out.appendSlice(alloc, s[pos .. abs_idx + 1]) catch return s;
+            pos = abs_idx + 1;
+        }
+    }
+    return out.items;
+}
+
+fn cmIsPlainNumberStr(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let i: usize = 0;
+    if (s[i] == '+' || s[i] == '-') i += 1;
+    let has_digit = false;
+    while (i < s.len && cmIsDigit(s[i])) : (i += 1) has_digit = true;
+    if (i < s.len && s[i] == '.') {
+        i += 1;
+        while (i < s.len && cmIsDigit(s[i])) : (i += 1) has_digit = true;
+    }
+    return has_digit && i == s.len;
+}
+
+fn cmNormalizeHwbPercent(alloc: std.mem.Allocator, out: []const u8): []const u8 {
+    if (!std.mem.startsWith(u8, out, "hwb(") || out[out.len - 1] != ')') return out;
+    const inner = cmTrim(out[4 .. out.len - 1]);
+    let slash_idx: usize? = std.mem.indexOfScalar(u8, inner, '/');
+    const main_part = if (si := slash_idx) cmTrim(inner[0..si]) else inner;
+    const alpha_part = if (si := slash_idx) cmTrim(inner[si + 1 .. inner.len]) else "";
+    const toks = cmSplitCssTokens(alloc, main_part);
+    if (toks.len != 3) return out;
+    const w_str = if (cmIsPlainNumberStr(toks[1]))
+        (std.fmt.allocPrint(alloc, "{s}%", .{toks[1]}) catch toks[1])
+    else
+        toks[1];
+    const b_str = if (cmIsPlainNumberStr(toks[2]))
+        (std.fmt.allocPrint(alloc, "{s}%", .{toks[2]}) catch toks[2])
+    else
+        toks[2];
+    if (alpha_part.len > 0) {
+        return std.fmt.allocPrint(alloc, "hwb({s} {s} {s} / {s})", .{ toks[0], w_str, b_str, alpha_part }) catch out;
+    }
+    return std.fmt.allocPrint(alloc, "hwb({s} {s} {s})", .{ toks[0], w_str, b_str }) catch out;
+}
+
+fn normalizePropColors(cctx: CmCtx, alloc: std.mem.Allocator, k: []const u8, val: []const u8, cur_color: []const u8): []const u8 {
+    if (val.len == 0) return val;
+    if (cmIsGradientCall(val)) {
+        return serializeComputedGradient(cctx, alloc, val);
+    }
+    if (std.mem.eql(u8, k, "cursor") && cmContainsGradientCall(val)) {
+        const parts = cmSplitTopLevelComma(alloc, val);
+        if (parts.len > 0) {
+            let out_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+            for (p of parts) {
+                const pt = cmTrim(p);
+                if (cmIsGradientCall(pt)) {
+                    out_parts.append(alloc, serializeComputedGradient(cctx, alloc, pt)) catch {};
+                } else {
+                    out_parts.append(alloc, pt) catch {};
+                }
+            }
+            return alloc.dupe(u8, cmJoinTokens(alloc, out_parts.items, ", ")) catch val;
+        }
+    }
+    if ((std.mem.eql(u8, k, "box-shadow") || std.mem.eql(u8, k, "text-shadow")) && !cmEqlIgnoreCase(cmTrim(val), "none")) {
+        const layers = cmSplitTopLevelComma(alloc, val);
+        if (layers.len > 0) {
+            const eff_cc = if (cur_color.len > 0) cur_color else "rgb(0, 0, 0)";
+            let out_layers: std.ArrayListUnmanaged([]const u8) = .empty;
+            for (layer of layers) {
+                const toks = cmSplitCssTokens(alloc, cmTrim(layer));
+                let col: []const u8 = "";
+                let has_inset = false;
+                let lens: std.ArrayListUnmanaged([]const u8) = .empty;
+                for (t of toks) {
+                    const tl = cmToLowerAlloc(alloc, t);
+                    if (std.mem.eql(u8, tl, "inset")) {
+                        has_inset = true;
+                    } else if (cmIsShadowLengthTok(tl)) {
+                        lens.append(alloc, if (std.mem.eql(u8, tl, "0")) "0px" else t) catch {};
+                    } else if (std.mem.eql(u8, tl, "currentcolor")) {
+                        col = eff_cc;
+                    } else {
+                        col = cmCallGlobalStr1(cctx, "__capsurf_normalizeCssColor", t) ?? t;
+                    }
+                }
+                let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+                if (col.len > 0) parts.append(alloc, col) catch {};
+                for (ln of lens.items) parts.append(alloc, ln) catch {};
+                if (has_inset) parts.append(alloc, "inset") catch {};
+                out_layers.append(alloc, cmJoinTokens(alloc, parts.items, " ")) catch {};
+            }
+            return alloc.dupe(u8, cmJoinTokens(alloc, out_layers.items, ", ")) catch val;
+        }
+    }
+    if (std.mem.eql(u8, k, "outline-color")) {
+        const vl = cmToLowerAlloc(alloc, cmTrim(val));
+        if (std.mem.eql(u8, vl, "auto")) return vl;
+    }
+    if (cmIsColorSkipProp(k)) return val;
+
+    const eff_cc = if (cur_color.len > 0) cur_color else "rgb(0, 0, 0)";
+    if (cmIsMultiColorProp(k)) {
+        if (std.mem.eql(u8, k, "caret-color") && cmEqlIgnoreCase(cmTrim(val), "auto")) return "auto";
+        const toks = cmSplitCssTokens(alloc, val);
+        let arr: std.ArrayListUnmanaged([]const u8) = .empty;
+        for (t of toks) {
+            const tl = cmToLowerAlloc(alloc, cmTrim(t));
+            if (std.mem.eql(u8, tl, "currentcolor") || (std.mem.eql(u8, k, "caret-color") && std.mem.eql(u8, tl, "auto"))) {
+                arr.append(alloc, eff_cc) catch {};
+            } else if (cmContainsFromKeyword(t)) {
+                arr.append(alloc, cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", t, eff_cc) ?? t) catch {};
+            } else {
+                arr.append(alloc, cmCallGlobalStr1(cctx, "__capsurf_normalizeCssColor", t) ?? t) catch {};
+            }
+        }
+        if ((std.mem.eql(u8, k, "border-block-color") || std.mem.eql(u8, k, "border-inline-color")) &&
+            arr.items.len == 2 && std.mem.eql(u8, arr.items[0], arr.items[1]))
+        {
+            return arr.items[0];
+        }
+        return alloc.dupe(u8, cmJoinTokens(alloc, arr.items, " ")) catch val;
+    }
+
+    let resolved_val = cmReplaceCurrentColorAlloc(alloc, val, eff_cc);
+    if (cmContainsFromKeyword(resolved_val)) {
+        resolved_val = cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", resolved_val, eff_cc) ?? resolved_val;
+    }
+    const norm_out = cmCallGlobalStr1(cctx, "__capsurf_normalizeCssColor", resolved_val) ?? resolved_val;
+    if (std.mem.startsWith(u8, norm_out, "hwb(")) {
+        const hwb_s = cmNormalizeHwbPercent(alloc, norm_out);
+        return alloc.dupe(u8, hwb_s) catch norm_out;
+    }
+    return norm_out;
+}
+
+// =========================================================================
+// 7. resolveVarsWithOverrides
+// =========================================================================
+
+fn cmIsCustomPropIdentChar(c: u8): bool {
+    return cmIsAlpha(c) || cmIsDigit(c) || c == '_' || c == '-';
+}
+
+fn resolveVarsWithOverrides(
+    cctx: CmCtx,
+    element: JSValue,
+    val: []const u8,
+    overrides: std.StringHashMapUnmanaged([]const u8)?,
+): []const u8 {
+    if (std.mem.indexOf(u8, val, "var(") == null) return val;
+    let cur = val;
+    if (ov_map := overrides) {
+        let pass: u32 = 0;
+        while (pass < 8 && std.mem.indexOf(u8, cur, "var(") != null) : (pass += 1) {
+            let changed = false;
+            let out: std.ArrayListUnmanaged(u8) = .empty;
+            let i: usize = 0;
+            while (i < cur.len) {
+                const v_idx = std.mem.indexOfPos(u8, cur, i, "var(") orelse {
+                    out.appendSlice(cctx.alloc, cur[i..cur.len]) catch break;
+                    break;
+                };
+                out.appendSlice(cctx.alloc, cur[i..v_idx]) catch break;
+                let p = v_idx + 4;
+                while (p < cur.len && cmIsWs(cur[p])) : (p += 1) {}
+                if (p + 2 <= cur.len && cur[p] == '-' && cur[p + 1] == '-') {
+                    const name_start = p;
+                    p += 2;
+                    while (p < cur.len && cmIsCustomPropIdentChar(cur[p])) : (p += 1) {}
+                    const var_name = cur[name_start..p];
+                    while (p < cur.len && cmIsWs(cur[p])) : (p += 1) {}
+                    let close_pos: usize? = null;
+                    if (p < cur.len && cur[p] == ')') {
+                        close_pos = p;
+                    } else if (p < cur.len && cur[p] == ',') {
+                        p += 1;
+                        while (p < cur.len && cur[p] != ')') : (p += 1) {}
+                        if (p < cur.len && cur[p] == ')') close_pos = p;
+                    }
+                    if (cp := close_pos) {
+                        if (ov_val := ov_map.get(var_name)) {
+                            if (ov_val.len > 0) {
+                                out.appendSlice(cctx.alloc, ov_val) catch break;
+                                changed = true;
+                                i = cp + 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                out.appendSlice(cctx.alloc, "var(") catch break;
+                i = v_idx + 4;
+            }
+            if (!changed) break;
+            cur = out.items;
+        }
+    }
+    return cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, cur);
+}
+
+// =========================================================================
+// 8. Cascade Winning Decl Helper (for border-*-width)
+// =========================================================================
+
+fn cmFindWinningDeclValue(
+    cctx: CmCtx,
+    element: JSValue,
+    prop: []const u8,
+    cascade: JSValue,
+): ([]const u8)? {
+    if (!cmIsObject(cascade)) return null;
+    const rules = JS_GetPropertyStr(cctx.ctx, cascade, "rules");
+    defer JS_FreeValue(cctx.ctx, rules);
+    if (!JS_IsArray(rules)) return null;
+    const calc_fn = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "__capsurf_calcMatchingSpecificity");
+    defer JS_FreeValue(cctx.ctx, calc_fn);
+    if (!JS_IsFunction(cctx.ctx, calc_fn)) return null;
+
+    const j_len = JS_GetPropertyStr(cctx.ctx, rules, "length");
+    defer JS_FreeValue(cctx.ctx, j_len);
+    let len_i: i32 = 0;
+    if (JS_ToInt32(cctx.ctx, &len_i, j_len) != 0 || len_i <= 0) return null;
+    const len_u = @as(u32, @intCast(len_i));
+    const j_prop = jsNewString(cctx.ctx, prop);
+    defer JS_FreeValue(cctx.ctx, j_prop);
+
+    let best_imp: i32 = -1;
+    let best_layer: f64 = -1.0e18;
+    let best_spec: f64 = -1.0;
+    let best_rule_ord: f64 = -1.0;
+    let best_seq: f64 = -1.0;
+    let best_val: ([]const u8)? = null;
+
+    let ri: u32 = 0;
+    while (ri < len_u) : (ri += 1) {
+        const r = JS_GetPropertyUint32(cctx.ctx, rules, ri);
+        defer JS_FreeValue(cctx.ctx, r);
+        if (!cmIsObject(r)) continue;
+        const decls = JS_GetPropertyStr(cctx.ctx, r, "decls");
+        defer JS_FreeValue(cctx.ctx, decls);
+        if (!cmIsObject(decls)) continue;
+        const get_fn = JS_GetPropertyStr(cctx.ctx, decls, "get");
+        defer JS_FreeValue(cctx.ctx, get_fn);
+        if (!JS_IsFunction(cctx.ctx, get_fn)) continue;
+
+        let g_args: [1]JSValue = [j_prop];
+        const d_obj = JS_Call(cctx.ctx, get_fn, decls, 1, unsafe { @ptrCast(&g_args[0]) });
+        if (jsIsException(d_obj)) {
+            cmClearException(cctx.ctx);
+            continue;
+        }
+        defer JS_FreeValue(cctx.ctx, d_obj);
+        if (!cmIsObject(d_obj)) continue;
+
+        const sel_txt = JS_GetPropertyStr(cctx.ctx, r, "selectorText");
+        defer JS_FreeValue(cctx.ctx, sel_txt);
+        const ns_map = JS_GetPropertyStr(cctx.ctx, r, "nsMap");
+        defer JS_FreeValue(cctx.ctx, ns_map);
+        let c_args: [3]JSValue = [element, sel_txt, ns_map];
+        const spec_val = JS_Call(cctx.ctx, calc_fn, cctx.global_obj, 3, unsafe { @ptrCast(&c_args[0]) });
+        if (jsIsException(spec_val)) {
+            cmClearException(cctx.ctx);
+            continue;
+        }
+        defer JS_FreeValue(cctx.ctx, spec_val);
+        if (spec_val.tag == JS_TAG_NULL || spec_val.tag == JS_TAG_UNDEFINED) continue;
+
+        let spec: f64 = -1.0;
+        if (JS_ToFloat64(cctx.ctx, &spec, spec_val) != 0 || spec < 0.0) continue;
+
+        const prio_s = cmGetPropStrAlloc(cctx, d_obj, "priority") ?? "";
+        const imp: i32 = if (std.mem.eql(u8, prio_s, "important")) 1 else 0;
+
+        let layer_ord: f64 = 0.0;
+        const j_lo = JS_GetPropertyStr(cctx.ctx, r, "layerOrder");
+        defer JS_FreeValue(cctx.ctx, j_lo);
+        * = JS_ToFloat64(cctx.ctx, &layer_ord, j_lo);
+
+        let rule_ord: f64 = 0.0;
+        const j_ro = JS_GetPropertyStr(cctx.ctx, r, "ruleOrder");
+        defer JS_FreeValue(cctx.ctx, j_ro);
+        * = JS_ToFloat64(cctx.ctx, &rule_ord, j_ro);
+
+        let seq: f64 = 0.0;
+        const j_sq = JS_GetPropertyStr(cctx.ctx, d_obj, "seq");
+        defer JS_FreeValue(cctx.ctx, j_sq);
+        * = JS_ToFloat64(cctx.ctx, &seq, j_sq);
+
+        let wins = false;
+        if (imp > best_imp) {
+            wins = true;
+        } else if (imp == best_imp) {
+            if (layer_ord > best_layer) {
+                wins = true;
+            } else if (layer_ord == best_layer) {
+                if (spec > best_spec) {
+                    wins = true;
+                } else if (spec == best_spec) {
+                    if (rule_ord > best_rule_ord) {
+                        wins = true;
+                    } else if (rule_ord == best_rule_ord && seq > best_seq) {
+                        wins = true;
+                    }
+                }
+            }
+        }
+        if (wins) {
+            best_imp = imp;
+            best_layer = layer_ord;
+            best_spec = spec;
+            best_rule_ord = rule_ord;
+            best_seq = seq;
+            best_val = cmGetPropStrAlloc(cctx, d_obj, "value");
+        }
+    }
+    return best_val;
+}
+
+// =========================================================================
+// 9. getPseudoHitRect
+// =========================================================================
+
+fn cmParsePseudoEdge(s: []const u8, dim: f64): f64? {
+    const t = cmTrim(s);
+    if (t.len == 0 || std.mem.eql(u8, t, "auto")) return null;
+    const is_pct = t[t.len - 1] == '%';
+    const num_s = if (is_pct) cmTrim(t[0 .. t.len - 1]) else t;
+    let end: usize = 0;
+    if (end < num_s.len && (num_s[end] == '+' || num_s[end] == '-')) end += 1;
+    let has_digit = false;
+    while (end < num_s.len && (cmIsDigit(num_s[end]) || num_s[end] == '.')) : (end += 1) {
+        if (cmIsDigit(num_s[end])) has_digit = true;
+    }
+    if (!has_digit) return null;
+    const v = std.fmt.parseFloat(f64, num_s[0..end]) catch return null;
+    if (!std.math.isFinite(v)) return null;
+    return if (is_pct) (v * dim / 100.0) else v;
+}
+
+const PseudoRect = struct {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    width: f64,
+    height: f64,
+};
+
+fn cmReadJsRect(ctx: *JSContext, r_val: JSValue): PseudoRect? {
+    if (!cmIsObject(r_val)) return null;
+    let left: f64 = 0.0;
+    let top: f64 = 0.0;
+    let right: f64 = 0.0;
+    let bottom: f64 = 0.0;
+    let width: f64 = 0.0;
+    let height: f64 = 0.0;
+
+    const jl = JS_GetPropertyStr(ctx, r_val, "left");
+    defer JS_FreeValue(ctx, jl);
+    * = JS_ToFloat64(ctx, &left, jl);
+    const jt = JS_GetPropertyStr(ctx, r_val, "top");
+    defer JS_FreeValue(ctx, jt);
+    * = JS_ToFloat64(ctx, &top, jt);
+    const jr = JS_GetPropertyStr(ctx, r_val, "right");
+    defer JS_FreeValue(ctx, jr);
+    * = JS_ToFloat64(ctx, &right, jr);
+    const jb = JS_GetPropertyStr(ctx, r_val, "bottom");
+    defer JS_FreeValue(ctx, jb);
+    * = JS_ToFloat64(ctx, &bottom, jb);
+    const jw = JS_GetPropertyStr(ctx, r_val, "width");
+    defer JS_FreeValue(ctx, jw);
+    * = JS_ToFloat64(ctx, &width, jw);
+    const jh = JS_GetPropertyStr(ctx, r_val, "height");
+    defer JS_FreeValue(ctx, jh);
+    * = JS_ToFloat64(ctx, &height, jh);
+
+    return PseudoRect{
+        left: left,
+        top: top,
+        right: right,
+        bottom: bottom,
+        width: width,
+        height: height,
+    };
+}
+
+fn cmMakeJsRect(ctx: *JSContext, r: PseudoRect): JSValue {
+    const obj = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, obj, "left", jsFloat(r.left));
+    * = JS_SetPropertyStr(ctx, obj, "top", jsFloat(r.top));
+    * = JS_SetPropertyStr(ctx, obj, "right", jsFloat(r.right));
+    * = JS_SetPropertyStr(ctx, obj, "bottom", jsFloat(r.bottom));
+    * = JS_SetPropertyStr(ctx, obj, "width", jsFloat(r.width));
+    * = JS_SetPropertyStr(ctx, obj, "height", jsFloat(r.height));
+    return obj;
+}
+
+@c fn qjs_getPseudoHitRect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsNull();
+    const el = unsafe { argv[0] };
+    const pseudo_val = unsafe { argv[1] };
+    if (!cmIsObject(el)) return jsNull();
+
+    const nt_val = JS_GetPropertyStr(ctx, el, "nodeType");
+    defer JS_FreeValue(ctx, nt_val);
+    let nt: i32 = 0;
+    if (JS_ToInt32(ctx, &nt, nt_val) != 0 || nt != 1) return jsNull();
+
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+
+    let doc = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    if (!cmIsObject(doc)) {
+        JS_FreeValue(ctx, doc);
+        doc = JS_GetPropertyStr(ctx, global_obj, "document");
+    }
+    defer JS_FreeValue(ctx, doc);
+    if (!cmIsObject(doc)) return jsNull();
+
+    const qsa_fn = JS_GetPropertyStr(ctx, doc, "querySelectorAll");
+    defer JS_FreeValue(ctx, qsa_fn);
+    if (!JS_IsFunction(ctx, qsa_fn)) return jsNull();
+
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cctx = CmCtx{ ctx: ctx, global_obj: global_obj, alloc: alloc };
+
+    const j_style_tag = jsNewString(ctx, "style");
+    defer JS_FreeValue(ctx, j_style_tag);
+    let q_args: [1]JSValue = [j_style_tag];
+    const styles = JS_Call(ctx, qsa_fn, doc, 1, unsafe { @ptrCast(&q_args[0]) });
+    if (jsIsException(styles)) {
+        cmClearException(ctx);
+        return jsNull();
+    }
+    defer JS_FreeValue(ctx, styles);
+
+    let has_pseudo = false;
+    let styles_len: i32 = 0;
+    if (cmIsObject(styles)) {
+        const j_len = JS_GetPropertyStr(ctx, styles, "length");
+        defer JS_FreeValue(ctx, j_len);
+        * = JS_ToInt32(ctx, &styles_len, j_len);
+    }
+    if (styles_len > 0) {
+        let si: u32 = 0;
+        const sl_u = @as(u32, @intCast(styles_len));
+        while (si < sl_u) : (si += 1) {
+            const st = JS_GetPropertyUint32(ctx, styles, si);
+            defer JS_FreeValue(ctx, st);
+            const txt = cmGetPropStrAlloc(cctx, st, "textContent") ?? "";
+            if (std.mem.indexOf(u8, txt, "::before") != null || std.mem.indexOf(u8, txt, "::after") != null) {
+                has_pseudo = true;
+                break;
+            }
+        }
+    }
+    if (!has_pseudo) return jsNull();
+
+    const cdc_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_collectDocCascadeData");
+    defer JS_FreeValue(ctx, cdc_fn);
+    if (!JS_IsFunction(ctx, cdc_fn)) return jsNull();
+    let c_args: [1]JSValue = [el];
+    const cascade = JS_Call(ctx, cdc_fn, global_obj, 1, unsafe { @ptrCast(&c_args[0]) });
+    if (jsIsException(cascade)) {
+        cmClearException(ctx);
+        return jsNull();
+    }
+    defer JS_FreeValue(ctx, cascade);
+
+    const rules = JS_GetPropertyStr(ctx, cascade, "rules");
+    defer JS_FreeValue(ctx, rules);
+    if (!JS_IsArray(rules)) return jsNull();
+
+    const p_low = cmToLowerAlloc(alloc, cmJsToStr(cctx, pseudo_val));
+    let props: std.StringHashMapUnmanaged([]const u8) = .empty;
+
+    const j_rlen = JS_GetPropertyStr(ctx, rules, "length");
+    defer JS_FreeValue(ctx, j_rlen);
+    let rlen_i: i32 = 0;
+    * = JS_ToInt32(ctx, &rlen_i, j_rlen);
+    if (rlen_i > 0) {
+        let ri: u32 = 0;
+        const rlen_u = @as(u32, @intCast(rlen_i));
+        while (ri < rlen_u) : (ri += 1) {
+            const r = JS_GetPropertyUint32(ctx, rules, ri);
+            defer JS_FreeValue(ctx, r);
+            const sel_txt = cmGetPropStrAlloc(cctx, r, "selectorText") ?? "";
+            const sel_parts = cmSplitTopLevelComma(alloc, sel_txt);
+            let matched = false;
+            for (raw_sp of sel_parts) {
+                const sp = cmTrim(raw_sp);
+                if (sp.len >= p_low.len && cmEndsWithIgnoreCase(sp, p_low)) {
+                    const base_raw = cmTrim(sp[0 .. sp.len - p_low.len]);
+                    const base = if (base_raw.len > 0) base_raw else "*";
+                    if (cmElMatches(ctx, el, base)) {
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+            if (!matched) continue;
+
+            const decls = JS_GetPropertyStr(ctx, r, "decls");
+            defer JS_FreeValue(ctx, decls);
+            const entries_fn = JS_GetPropertyStr(ctx, decls, "entries");
+            defer JS_FreeValue(ctx, entries_fn);
+            if (!JS_IsFunction(ctx, entries_fn)) continue;
+            const iter = JS_Call(ctx, entries_fn, decls, 0, cmDummyPtr());
+            if (jsIsException(iter)) {
+                cmClearException(ctx);
+                continue;
+            }
+            defer JS_FreeValue(ctx, iter);
+            const next_fn = JS_GetPropertyStr(ctx, iter, "next");
+            defer JS_FreeValue(ctx, next_fn);
+            if (!JS_IsFunction(ctx, next_fn)) continue;
+            while (true) {
+                const step = JS_Call(ctx, next_fn, iter, 0, cmDummyPtr());
+                if (jsIsException(step)) {
+                    cmClearException(ctx);
+                    break;
+                }
+                defer JS_FreeValue(ctx, step);
+                const done_v = JS_GetPropertyStr(ctx, step, "done");
+                const is_done = JS_ToBool(ctx, done_v) > 0;
+                JS_FreeValue(ctx, done_v);
+                if (is_done) break;
+                const pair = JS_GetPropertyStr(ctx, step, "value");
+                defer JS_FreeValue(ctx, pair);
+                const jk = JS_GetPropertyUint32(ctx, pair, 0);
+                const jd = JS_GetPropertyUint32(ctx, pair, 1);
+                const k_s = cmJsToStr(cctx, jk);
+                const v_s = cmGetPropStrAlloc(cctx, jd, "value") ?? "";
+                JS_FreeValue(ctx, jk);
+                JS_FreeValue(ctx, jd);
+                if (k_s.len > 0) props.put(alloc, k_s, v_s) catch {};
+            }
+        }
+    }
+
+    const content = props.get("content") orelse return jsNull();
+    if (std.mem.eql(u8, content, "none") || std.mem.eql(u8, content, "normal")) return jsNull();
+    if (disp := props.get("display")) {
+        if (std.mem.eql(u8, disp, "none")) return jsNull();
+    }
+    if (pe := props.get("pointer-events")) {
+        if (std.mem.eql(u8, pe, "none")) return jsNull();
+    }
+    if (vis := props.get("visibility")) {
+        if (std.mem.eql(u8, vis, "hidden")) return jsNull();
+    }
+
+    const pos = cmToLowerAlloc(alloc, props.get("position") ?? "static");
+    if (std.mem.eql(u8, pos, "absolute") || std.mem.eql(u8, pos, "fixed")) {
+        let cb_rect: PseudoRect? = null;
+        if (std.mem.eql(u8, pos, "fixed")) {
+            const dims = cmGetViewportDims(ctx, global_obj);
+            cb_rect = PseudoRect{
+                left: 0.0,
+                top: 0.0,
+                right: dims[0],
+                bottom: dims[1],
+                width: dims[0],
+                height: dims[1],
+            };
+        } else {
+            const gcs_fn = JS_GetPropertyStr(ctx, global_obj, "getComputedStyle");
+            defer JS_FreeValue(ctx, gcs_fn);
+            let cur = JS_GetPropertyStr(ctx, el, "parentElement");
+            while (cmIsObject(cur)) {
+                const c_nt_v = JS_GetPropertyStr(ctx, cur, "nodeType");
+                let c_nt: i32 = 0;
+                const ok_nt = JS_ToInt32(ctx, &c_nt, c_nt_v) == 0 && c_nt == 1;
+                JS_FreeValue(ctx, c_nt_v);
+                if (!ok_nt) {
+                    JS_FreeValue(ctx, cur);
+                    break;
+                }
+                if (JS_IsFunction(ctx, gcs_fn)) {
+                    let g_args: [1]JSValue = [cur];
+                    const pcs = JS_Call(ctx, gcs_fn, global_obj, 1, unsafe { @ptrCast(&g_args[0]) });
+                    if (jsIsException(pcs)) {
+                        cmClearException(ctx);
+                    } else {
+                        defer JS_FreeValue(ctx, pcs);
+                        const ppos = cmGetPropStrAlloc(cctx, pcs, "position") ?? "";
+                        if (ppos.len > 0 && !std.mem.eql(u8, ppos, "static")) {
+                            const gbr = JS_GetPropertyStr(ctx, cur, "getBoundingClientRect");
+                            defer JS_FreeValue(ctx, gbr);
+                            if (JS_IsFunction(ctx, gbr)) {
+                                const r_val = JS_Call(ctx, gbr, cur, 0, cmDummyPtr());
+                                if (jsIsException(r_val)) {
+                                    cmClearException(ctx);
+                                } else {
+                                    cb_rect = cmReadJsRect(ctx, r_val);
+                                    JS_FreeValue(ctx, r_val);
+                                    JS_FreeValue(ctx, cur);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                const next_cur = JS_GetPropertyStr(ctx, cur, "parentElement");
+                JS_FreeValue(ctx, cur);
+                cur = next_cur;
+            }
+            if (cb_rect == null) {
+                const doc_el = JS_GetPropertyStr(ctx, doc, "documentElement");
+                defer JS_FreeValue(ctx, doc_el);
+                if (cmIsObject(doc_el)) {
+                    const gbr = JS_GetPropertyStr(ctx, doc_el, "getBoundingClientRect");
+                    defer JS_FreeValue(ctx, gbr);
+                    if (JS_IsFunction(ctx, gbr)) {
+                        const r_val = JS_Call(ctx, gbr, doc_el, 0, cmDummyPtr());
+                        if (jsIsException(r_val)) {
+                            cmClearException(ctx);
+                        } else {
+                            cb_rect = cmReadJsRect(ctx, r_val);
+                            JS_FreeValue(ctx, r_val);
+                        }
+                    }
+                }
+            }
+        }
+
+        const cb = cb_rect orelse return jsNull();
+        if (cb.width <= 0.0 || cb.height <= 0.0) return jsNull();
+
+        let inset_parts: [][]const u8 = [];
+        if (ins := props.get("inset")) {
+            if (ins.len > 0) inset_parts = cmSplitCssTokens(alloc, ins);
+        }
+        const top_raw = props.get("top") ?? (if (inset_parts.len > 0) inset_parts[0] else "");
+        const right_raw = props.get("right") ?? (if (inset_parts.len > 1) inset_parts[1] else if (inset_parts.len > 0) inset_parts[0] else "");
+        const bottom_raw = props.get("bottom") ?? (if (inset_parts.len > 2) inset_parts[2] else if (inset_parts.len > 0) inset_parts[0] else "");
+        const left_raw = props.get("left") ?? (if (inset_parts.len > 3) inset_parts[3] else if (inset_parts.len > 1) inset_parts[1] else if (inset_parts.len > 0) inset_parts[0] else "");
+
+        const t_off = cmParsePseudoEdge(top_raw, cb.height) ?? 0.0;
+        const l_off = cmParsePseudoEdge(left_raw, cb.width) ?? 0.0;
+        const r_off = cmParsePseudoEdge(right_raw, cb.width);
+        const b_off = cmParsePseudoEdge(bottom_raw, cb.height);
+        const w_val = cmParsePseudoEdge(props.get("width") ?? "", cb.width);
+        const h_val = cmParsePseudoEdge(props.get("height") ?? "", cb.height);
+
+        const left = cb.left + l_off;
+        const top = cb.top + t_off;
+        let right: f64 = cb.right;
+        if (wv := w_val) {
+            right = left + wv;
+        } else if (rv := r_off) {
+            right = cb.right - rv;
+        }
+        let bottom: f64 = cb.bottom;
+        if (hv := h_val) {
+            bottom = top + hv;
+        } else if (bv := b_off) {
+            bottom = cb.bottom - bv;
+        }
+
+        return cmMakeJsRect(ctx, PseudoRect{
+            left: left,
+            top: top,
+            right: right,
+            bottom: bottom,
+            width: @max(0.0, right - left),
+            height: @max(0.0, bottom - top),
+        });
+    }
+
+    const gbr = JS_GetPropertyStr(ctx, el, "getBoundingClientRect");
+    defer JS_FreeValue(ctx, gbr);
+    if (JS_IsFunction(ctx, gbr)) {
+        const r_val = JS_Call(ctx, gbr, el, 0, cmDummyPtr());
+        if (jsIsException(r_val)) {
+            cmClearException(ctx);
+            return jsNull();
+        }
+        if (rc := cmReadJsRect(ctx, r_val)) {
+            if (rc.width > 0.0 && rc.height > 0.0) return r_val;
+        }
+        JS_FreeValue(ctx, r_val);
+    }
+    return jsNull();
+}
+
+// =========================================================================
+// 10. wrapComputedStyleDecl Proxy Traps
+// =========================================================================
+
+fn cmNormalizeAlignKeywords(alloc: std.mem.Allocator, k: []const u8, v: []const u8): []const u8 {
+    if (!std.mem.eql(u8, k, "align-content") && !std.mem.eql(u8, k, "align-items") &&
+        !std.mem.eql(u8, k, "align-self") && !std.mem.eql(u8, k, "justify-items") &&
+        !std.mem.eql(u8, k, "justify-self"))
+    {
+        return v;
+    }
+    const ov = cmToLowerAlloc(alloc, cmCollapseWsAlloc(alloc, v));
+    if (std.mem.eql(u8, ov, "first baseline")) return "baseline";
+    if (std.mem.eql(u8, k, "justify-items")) {
+        if (std.mem.eql(u8, ov, "left legacy")) return "legacy left";
+        if (std.mem.eql(u8, ov, "right legacy")) return "legacy right";
+        if (std.mem.eql(u8, ov, "center legacy")) return "legacy center";
+    }
+    return ov;
+}
+
+fn cmNormalizePathSingleQuotes(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    if (cmIndexOfIgnoreCase(s, "path(") == null) return s;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        const idx = cmIndexOfIgnoreCase(s[i..s.len], "path(") orelse {
+            out.appendSlice(alloc, s[i..s.len]) catch return s;
+            break;
+        };
+        const abs_idx = i + idx;
+        const left_ok = abs_idx == 0 || (!cmIsAlpha(s[abs_idx - 1]) && !cmIsDigit(s[abs_idx - 1]) && s[abs_idx - 1] != '-' && s[abs_idx - 1] != '_');
+        if (!left_ok) {
+            out.appendSlice(alloc, s[i .. abs_idx + 5]) catch return s;
+            i = abs_idx + 5;
+            continue;
+        }
+        let p = abs_idx + 5;
+        while (p < s.len && cmIsWs(s[p])) : (p += 1) {}
+        if (p < s.len && s[p] == '\'') {
+            const q_start = p + 1;
+            let q_end = q_start;
+            while (q_end < s.len && s[q_end] != '\'') : (q_end += 1) {}
+            if (q_end < s.len && s[q_end] == '\'') {
+                let tail = q_end + 1;
+                while (tail < s.len && cmIsWs(s[tail])) : (tail += 1) {}
+                if (tail < s.len && s[tail] == ')') {
+                    out.appendSlice(alloc, s[i..abs_idx]) catch return s;
+                    out.appendSlice(alloc, "path(\"") catch return s;
+                    out.appendSlice(alloc, s[q_start..q_end]) catch return s;
+                    out.appendSlice(alloc, "\")") catch return s;
+                    i = tail + 1;
+                    continue;
+                }
+            }
+        }
+        out.appendSlice(alloc, s[i .. abs_idx + 5]) catch return s;
+        i = abs_idx + 5;
+    }
+    return out.items;
+}
+
+fn cmNeedsCurColorNorm(val: []const u8): bool {
+    return cmHasWordIgnoreCase(val, "currentcolor") ||
+        cmContainsFromKeyword(val) ||
+        cmIndexOfIgnoreCase(val, "contrast-color(") != null;
+}
+
+fn cmIsValidRgbColorFast(s: []const u8): bool {
+    if (std.mem.startsWith(u8, s, "rgb(") && s[s.len - 1] == ')') {
+        const inner = s[4 .. s.len - 1];
+        let commas: usize = 0;
+        let i: usize = 0;
+        while (i < inner.len) : (i += 1) {
+            const c = inner[i];
+            if (c == ',') commas += 1 else if (!cmIsDigit(c) && c != ' ') return false;
+        }
+        return commas == 2;
+    }
+    if (std.mem.startsWith(u8, s, "rgba(") && s[s.len - 1] == ')') {
+        const inner = s[5 .. s.len - 1];
+        let commas: usize = 0;
+        let i: usize = 0;
+        while (i < inner.len) : (i += 1) {
+            const c = inner[i];
+            if (c == ',') commas += 1 else if (!cmIsDigit(c) && c != ' ' && c != '.') return false;
+        }
+        return commas == 3;
+    }
+    return false;
+}
+
+fn cmGetReceiverColor(cctx: CmCtx, receiver: JSValue): []const u8 {
+    return cmGetPropStrAlloc(cctx, receiver, "color") ?? "";
+}
+
+fn cmFormatFloat6(alloc: std.mem.Allocator, val: f64): []const u8 {
+    const scaled = @round(val * 1000000.0) / 1000000.0;
+    const raw = std.fmt.allocPrint(alloc, "{d:.6}", .{scaled}) catch return "0";
+    if (std.mem.indexOfScalar(u8, raw, '.') != null) {
+        let end = raw.len;
+        while (end > 0 && raw[end - 1] == '0') : (end -= 1) {}
+        if (end > 0 && raw[end - 1] == '.') end -= 1;
+        return raw[0..end];
+    }
+    return raw;
+}
+
+fn cmOverridesObjToMap(cctx: CmCtx, ov_obj: JSValue): std.StringHashMapUnmanaged([]const u8)? {
+    if (!cmIsObject(ov_obj)) return null;
+    const keys_fn = JS_Eval(cctx.ctx, "Object.keys", 11, "<ok>", 0);
+    if (jsIsException(keys_fn)) {
+        cmClearException(cctx.ctx);
+        return null;
+    }
+    defer JS_FreeValue(cctx.ctx, keys_fn);
+    let args: [1]JSValue = [ov_obj];
+    const keys = JS_Call(cctx.ctx, keys_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(keys)) {
+        cmClearException(cctx.ctx);
+        return null;
+    }
+    defer JS_FreeValue(cctx.ctx, keys);
+    const j_len = JS_GetPropertyStr(cctx.ctx, keys, "length");
+    defer JS_FreeValue(cctx.ctx, j_len);
+    let len_i: i32 = 0;
+    if (JS_ToInt32(cctx.ctx, &len_i, j_len) != 0 || len_i <= 0) return null;
+    let map: std.StringHashMapUnmanaged([]const u8) = .empty;
+    let i: u32 = 0;
+    const len_u = @as(u32, @intCast(len_i));
+    while (i < len_u) : (i += 1) {
+        const jk = JS_GetPropertyUint32(cctx.ctx, keys, i);
+        const ks = cmJsToStr(cctx, jk);
+        JS_FreeValue(cctx.ctx, jk);
+        if (ks.len > 0) {
+            if (vs := cmGetPropStrAlloc(cctx, ov_obj, ks)) {
+                map.put(cctx.alloc, ks, vs) catch {};
+            }
+        }
+    }
+    return map;
+}
+
+fn cmMapToOverridesObj(ctx: *JSContext, alloc: std.mem.Allocator, map: std.StringHashMapUnmanaged([]const u8)): JSValue {
+    const obj = JS_NewObject(ctx);
+    let it = map.iterator();
+    while (entry := it.next()) {
+        const kz = cmDupeZ(alloc, entry.key_ptr.*);
+        * = JS_SetPropertyStr(ctx, obj, kz.ptr, jsNewString(ctx, entry.value_ptr.*));
+    }
+    return obj;
+}
+
+@c fn qjs_computed_get_property_value(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc < 1) return jsNewString(ctx, "");
+
+    const target = unsafe { func_data[0] };
+    const receiver = unsafe { func_data[1] };
+    const element = unsafe { func_data[2] };
+    const ov_obj = unsafe { func_data[3] };
+
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const cctx = CmCtx{ ctx: ctx, global_obj: global_obj, alloc: alloc };
+
+    const raw_name = cmTrim(cmJsToStr(cctx, unsafe { argv[0] }));
+    if (raw_name.len == 0) return jsNewString(ctx, "");
+    const k = if (std.mem.startsWith(u8, raw_name, "--")) raw_name else cmToLowerAlloc(alloc, raw_name);
+
+    const ov_map = cmOverridesObjToMap(cctx, ov_obj);
+    if (om := ov_map) {
+        if (ov_raw := om.get(k)) {
+            let ov = resolveVarsWithOverrides(cctx, element, ov_raw, ov_map);
+            const cur_col = if (std.mem.eql(u8, k, "color"))
+                (cmGetPropertyValueStr(cctx, target, "color") ?? "rgb(0, 0, 0)")
+            else
+                cmGetReceiverColor(cctx, receiver);
+            if (std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color")) {
+                ov = normalizePropColors(cctx, alloc, k, ov, cur_col);
+            }
+            ov = cmNormalizeAlignKeywords(alloc, k, ov);
+            return jsNewString(ctx, ov);
+        }
+    }
+
+    if (std.mem.eql(u8, k, "-webkit-transform") || std.mem.eql(u8, k, "transform")) {
+        const tv0 = cmGetPropertyValueStr(cctx, target, "transform") ?? "";
+        const tv1 = if (tv0.len == 0) (cmGetPropertyValueStr(cctx, target, "-webkit-transform") ?? "") else tv0;
+        const tv2 = if (tv1.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, tv1) else tv1;
+        const tv3 = if (tv2.len > 0) serializeComputedTransform(cctx, tv2, target) else tv2;
+        return jsNewString(ctx, if (tv3.len > 0) tv3 else "none");
+    }
+
+    let val_js = jsUndefined();
+    const k_z = cmDupeZ(alloc, k);
+    val_js = JS_GetPropertyStr(ctx, receiver, k_z.ptr);
+    if (jsIsException(val_js)) {
+        cmClearException(ctx);
+        val_js = jsUndefined();
+    }
+    if (cmIsNullOrUndef(val_js) || (val_js.tag == JS_TAG_STRING && cmJsToStr(cctx, val_js).len == 0)) {
+        JS_FreeValue(ctx, val_js);
+        const s_val = cmGetPropertyValueStr(cctx, target, raw_name) ?? "";
+        val_js = jsNewString(ctx, s_val);
+    }
+
+    let val_s = cmJsToStrIfString(cctx, val_js);
+    if (val_s == null || val_s.?.len == 0) {
+        if (std.mem.startsWith(u8, k, "-webkit-") || std.mem.startsWith(u8, k, "-moz-")) {
+            const unprefixed = if (std.mem.startsWith(u8, k, "-webkit-")) k[8..k.len] else k[5..k.len];
+            const u_z = cmDupeZ(alloc, unprefixed);
+            if (u_z.len > 0) {
+                JS_FreeValue(ctx, val_js);
+                val_js = JS_GetPropertyStr(ctx, receiver, u_z.ptr);
+                if (jsIsException(val_js)) {
+                    cmClearException(ctx);
+                    val_js = jsUndefined();
+                }
+                if (cmIsNullOrUndef(val_js) || (val_js.tag == JS_TAG_STRING && cmJsToStr(cctx, val_js).len == 0)) {
+                    JS_FreeValue(ctx, val_js);
+                    const s2 = cmGetPropertyValueStr(cctx, target, unprefixed) ?? "";
+                    val_js = jsNewString(ctx, s2);
+                }
+                val_s = cmJsToStrIfString(cctx, val_js);
+            }
+        }
+    }
+
+    if (vs_raw := val_s) {
+        JS_FreeValue(ctx, val_js);
+        let vs = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, k, vs_raw);
+        if (!std.mem.startsWith(u8, k, "--")) {
+            vs = cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, vs);
+        }
+        if (std.mem.eql(u8, k, "outline-color") && cmEqlIgnoreCase(cmTrim(vs), "auto")) {
+            const os = cmGetPropertyValueStr(cctx, target, "outline-style") ?? "";
+            if (!cmEqlIgnoreCase(cmTrim(os), "auto")) {
+                const rc = cmGetReceiverColor(cctx, receiver);
+                vs = if (rc.len > 0) rc else "rgb(0, 0, 0)";
+            }
+        }
+        if ((std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color")) && cmEqlIgnoreCase(cmTrim(vs), "currentcolor")) {
+            const rc = cmGetReceiverColor(cctx, receiver);
+            vs = if (rc.len > 0) rc else "rgb(0, 0, 0)";
+        }
+        if ((std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color")) && cmContainsFromKeyword(vs)) {
+            const rc = cmGetReceiverColor(cctx, receiver);
+            const eff = if (rc.len > 0) rc else "rgb(0, 0, 0)";
+            vs = cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", vs, eff) ?? vs;
+        }
+        if (std.mem.eql(u8, k, "shape-outside") || std.mem.eql(u8, k, "clip-path") || std.mem.eql(u8, k, "offset-path")) {
+            vs = cmNormalizePathSingleQuotes(alloc, vs);
+        }
+        if (!std.mem.startsWith(u8, k, "--") &&
+            !std.mem.eql(u8, k, "shape-outside") &&
+            !std.mem.eql(u8, k, "clip-path") &&
+            !std.mem.eql(u8, k, "offset-path"))
+        {
+            const needs_cc = std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color") || cmNeedsCurColorNorm(vs);
+            const cc = if (needs_cc) cmGetReceiverColor(cctx, receiver) else "";
+            return jsNewString(ctx, normalizePropColors(cctx, alloc, k, vs, cc));
+        }
+        return jsNewString(ctx, vs);
+    }
+
+    if (cmIsNullOrUndef(val_js) || JS_ToBool(ctx, val_js) == 0) {
+        JS_FreeValue(ctx, val_js);
+        return jsNewString(ctx, "");
+    }
+    return val_js;
+}
+
+@c fn qjs_computed_proxy_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc < 3) return jsUndefined();
+
+    const target = unsafe { argv[0] };
+    const prop = unsafe { argv[1] };
+    const receiver = unsafe { argv[2] };
+    const element = unsafe { func_data[1] };
+    const ov_obj = unsafe { func_data[2] };
+
+    if (prop.tag != JS_TAG_STRING) {
+        const atom = JS_ValueToAtom(ctx, prop);
+        defer JS_FreeAtom(ctx, atom);
+        return JS_GetProperty(ctx, target, atom);
+    }
+
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const cctx = CmCtx{ ctx: ctx, global_obj: global_obj, alloc: alloc };
+
+    const prop_s = cmJsToStr(cctx, prop);
+
+    if (std.mem.eql(u8, prop_s, "getPropertyValue")) {
+        let gpv_data: [4]JSValue = [target, receiver, element, ov_obj];
+        return JS_NewCFunctionData2(ctx, qjs_computed_get_property_value, "getPropertyValue", 1, 0, 4, unsafe { @ptrCast(&gpv_data[0]) });
+    }
+
+    if (std.mem.eql(u8, prop_s, "cssFloat") || std.mem.eql(u8, prop_s, "float")) {
+        const fv = cmGetPropertyValueStr(cctx, target, "float") ?? "";
+        return jsNewString(ctx, fv);
+    }
+
+    if (std.mem.eql(u8, prop_s, "webkitTransform") || std.mem.eql(u8, prop_s, "-webkit-transform") || std.mem.eql(u8, prop_s, "transform")) {
+        const tv0 = cmGetPropertyValueStr(cctx, target, "transform") ?? "";
+        const tv1 = if (tv0.len == 0) (cmGetPropertyValueStr(cctx, target, "-webkit-transform") ?? "") else tv0;
+        const tv2 = if (tv1.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, tv1) else tv1;
+        const tv3 = if (tv2.len > 0) serializeComputedTransform(cctx, tv2, target) else tv2;
+        return jsNewString(ctx, if (tv3.len > 0) tv3 else "none");
+    }
+
+    const kebab = cmCssPropCamelToKebab(alloc, prop_s);
+    const ov_map = cmOverridesObjToMap(cctx, ov_obj);
+    if (om := ov_map) {
+        if (ov_raw := om.get(kebab)) {
+            const ov0 = resolveVarsWithOverrides(cctx, element, ov_raw, ov_map);
+            const cur_col = if (std.mem.eql(u8, kebab, "color"))
+                (cmGetPropertyValueStr(cctx, target, "color") ?? "rgb(0, 0, 0)")
+            else
+                cmGetReceiverColor(cctx, receiver);
+            const ov1 = if (std.mem.eql(u8, kebab, "color") || std.mem.endsWith(u8, kebab, "-color"))
+                normalizePropColors(cctx, alloc, kebab, ov0, cur_col)
+            else
+                ov0;
+            return jsNewString(ctx, ov1);
+        }
+    }
+
+    if (std.mem.eql(u8, kebab, "color")) {
+        const val0 = cmGetPropertyValueStr(cctx, target, "color") ?? "";
+        const val1 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, "color", val0);
+        if (val1.len > 0) {
+            if (cmIsValidRgbColorFast(val1)) return jsNewString(ctx, val1);
+            let parent_col: []const u8 = "rgb(0, 0, 0)";
+            if (cmNeedsCurColorNorm(val1) && cmIsObject(element)) {
+                const parent_el = JS_GetPropertyStr(ctx, element, "parentElement");
+                defer JS_FreeValue(ctx, parent_el);
+                const gcs_fn = JS_GetPropertyStr(ctx, global_obj, "getComputedStyle");
+                defer JS_FreeValue(ctx, gcs_fn);
+                if (cmIsObject(parent_el) && JS_IsFunction(ctx, gcs_fn)) {
+                    let g_args: [1]JSValue = [parent_el];
+                    const pcs = JS_Call(ctx, gcs_fn, global_obj, 1, unsafe { @ptrCast(&g_args[0]) });
+                    if (jsIsException(pcs)) {
+                        cmClearException(ctx);
+                    } else {
+                        defer JS_FreeValue(ctx, pcs);
+                        if (pc := cmGetPropStrAlloc(cctx, pcs, "color")) {
+                            if (pc.len > 0) parent_col = pc;
+                        }
+                    }
+                }
+            }
+            const val2 = normalizePropColors(cctx, alloc, "color", val1, parent_col);
+            return jsNewString(ctx, if (val2.len > 0) val2 else "rgb(0, 0, 0)");
+        }
+        return jsNewString(ctx, "rgb(0, 0, 0)");
+    }
+
+    if (std.mem.eql(u8, kebab, "direction")) {
+        const val0 = cmGetPropertyValueStr(cctx, target, "direction") ?? "";
+        if (val0.len > 0) {
+            const val1 = cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val0);
+            const lower = cmToLowerAlloc(alloc, cmTrim(val1));
+            if (std.mem.eql(u8, lower, "ltr") || std.mem.eql(u8, lower, "rtl")) {
+                return jsNewString(ctx, lower);
+            }
+        }
+        const gd_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_getComputedDirection");
+        defer JS_FreeValue(ctx, gd_fn);
+        if (JS_IsFunction(ctx, gd_fn)) {
+            let args: [1]JSValue = [element];
+            const gd_res = JS_Call(ctx, gd_fn, global_obj, 1, unsafe { @ptrCast(&args[0]) });
+            if (!jsIsException(gd_res)) {
+                const dir_s = cmJsToStr(cctx, gd_res);
+                JS_FreeValue(ctx, gd_res);
+                return jsNewString(ctx, dir_s);
+            }
+            cmClearException(ctx);
+        }
+        return jsNewString(ctx, "ltr");
+    }
+
+    if (std.mem.eql(u8, kebab, "background-color")) {
+        const val0 = cmGetPropertyValueStr(cctx, target, "background-color") ?? "";
+        const val1 = if (val0.len == 0) (cmGetPropertyValueStr(cctx, target, "background") ?? "") else val0;
+        const val2 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, "background-color", val1);
+        if (val2.len > 0) {
+            const val3 = cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val2);
+            const rc = cmGetReceiverColor(cctx, receiver);
+            const eff = if (rc.len > 0) rc else "rgb(0, 0, 0)";
+            const val4 = if (cmContainsFromKeyword(val3))
+                (cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", val3, eff) ?? val3)
+            else
+                val3;
+            return jsNewString(ctx, normalizePropColors(cctx, alloc, "background-color", val4, rc));
+        }
+        return jsNewString(ctx, val2);
+    }
+
+    if (std.mem.endsWith(u8, kebab, "-color")) {
+        const val0 = cmGetPropertyValueStr(cctx, target, kebab) ?? "";
+        const val1 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, val0);
+        if (val1.len > 0) {
+            const val2 = cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val1);
+            const rc = cmGetReceiverColor(cctx, receiver);
+            const eff_rc = if (rc.len > 0) rc else "rgb(0, 0, 0)";
+            let val3 = val2;
+            if (std.mem.eql(u8, kebab, "outline-color") && cmEqlIgnoreCase(cmTrim(val2), "auto")) {
+                const os = cmGetPropertyValueStr(cctx, target, "outline-style") ?? "";
+                if (!cmEqlIgnoreCase(cmTrim(os), "auto")) val3 = eff_rc;
+            }
+            const val4 = if (cmEqlIgnoreCase(cmTrim(val3), "currentcolor")) eff_rc else val3;
+            const val5 = if (cmContainsFromKeyword(val4)) (cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", val4, eff_rc) ?? val4) else val4;
+            return jsNewString(ctx, normalizePropColors(cctx, alloc, kebab, val5, rc));
+        }
+        return jsNewString(ctx, val1);
+    }
+
+    if (std.mem.eql(u8, kebab, "shape-outside") || std.mem.eql(u8, kebab, "clip-path") || std.mem.eql(u8, kebab, "offset-path")) {
+        const val0 = cmGetPropertyValueStr(cctx, target, kebab) ?? "";
+        if (val0.len > 0) {
+            const val1 = cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val0);
+            return jsNewString(ctx, cmNormalizePathSingleQuotes(alloc, val1));
+        }
+        return jsNewString(ctx, val0);
+    }
+
+    if (std.mem.eql(u8, kebab, "border-top-width") ||
+        std.mem.eql(u8, kebab, "border-right-width") ||
+        std.mem.eql(u8, kebab, "border-bottom-width") ||
+        std.mem.eql(u8, kebab, "border-left-width"))
+    {
+        const val0 = cmGetPropertyValueStr(cctx, target, kebab) ?? "";
+        const val1 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, val0);
+        const val = if (val1.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val1) else val1;
+
+        const side = kebab[7 .. kebab.len - 6];
+        const style_prop = std.fmt.allocPrint(alloc, "border-{s}-style", .{side}) catch "";
+        const b_style0 = cmGetPropertyValueStr(cctx, target, style_prop) ?? "";
+        let b_style = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, style_prop, b_style0);
+
+        let is_el = false;
+        if (cmIsObject(element)) {
+            const nt_v = JS_GetPropertyStr(ctx, element, "nodeType");
+            defer JS_FreeValue(ctx, nt_v);
+            let nt: i32 = 0;
+            is_el = JS_ToInt32(ctx, &nt, nt_v) == 0 && nt == 1;
+        }
+
+        let cascade = jsUndefined();
+        defer JS_FreeValue(ctx, cascade);
+        if (is_el && (b_style.len == 0 || std.mem.eql(u8, b_style, "none"))) {
+            const cdc_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_collectDocCascadeData");
+            defer JS_FreeValue(ctx, cdc_fn);
+            if (JS_IsFunction(ctx, cdc_fn)) {
+                let c_args: [1]JSValue = [element];
+                cascade = JS_Call(ctx, cdc_fn, global_obj, 1, unsafe { @ptrCast(&c_args[0]) });
+                if (jsIsException(cascade)) {
+                    cmClearException(ctx);
+                    cascade = jsUndefined();
+                } else {
+                    if (win_style := cmFindWinningDeclValue(cctx, element, style_prop, cascade)) {
+                        if (win_style.len > 0) b_style = win_style;
+                    }
+                }
+            }
+        }
+        if (b_style.len > 0) b_style = cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, b_style);
+        const b_style_low = cmToLowerAlloc(alloc, cmTrim(b_style));
+        if (b_style_low.len == 0 || std.mem.eql(u8, b_style_low, "none") || std.mem.eql(u8, b_style_low, "hidden")) {
+            return jsNewString(ctx, "0px");
+        }
+
+        let authored: []const u8 = "";
+        if (cmIsObject(element)) {
+            const st_obj = JS_GetPropertyStr(ctx, element, "style");
+            defer JS_FreeValue(ctx, st_obj);
+            if (cmIsObject(st_obj)) {
+                authored = cmGetPropertyValueStr(cctx, st_obj, kebab) ?? "";
+            }
+        }
+        if (authored.len == 0 && is_el) {
+            if (cmIsNullOrUndef(cascade)) {
+                const cdc_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_collectDocCascadeData");
+                defer JS_FreeValue(ctx, cdc_fn);
+                if (JS_IsFunction(ctx, cdc_fn)) {
+                    let c_args: [1]JSValue = [element];
+                    cascade = JS_Call(ctx, cdc_fn, global_obj, 1, unsafe { @ptrCast(&c_args[0]) });
+                    if (jsIsException(cascade)) {
+                        cmClearException(ctx);
+                        cascade = jsUndefined();
+                    }
+                }
+            }
+            if (!cmIsNullOrUndef(cascade)) {
+                if (win_auth := cmFindWinningDeclValue(cctx, element, kebab, cascade)) {
+                    if (win_auth.len > 0) authored = win_auth;
+                }
+            }
+        }
+        if (authored.len > 0) authored = cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, authored);
+        const auth_low = cmToLowerAlloc(alloc, cmTrim(authored));
+        if ((auth_low.len == 0 || std.mem.eql(u8, auth_low, "initial") || std.mem.eql(u8, auth_low, "unset") ||
+            std.mem.eql(u8, auth_low, "revert") || std.mem.eql(u8, auth_low, "medium")) &&
+            (val.len == 0 || std.mem.eql(u8, val, "0px")))
+        {
+            return jsNewString(ctx, "3px");
+        }
+        if (authored.len > 0 && (cmStartsWithIgnoreCase(cmTrim(authored), "calc(") ||
+            cmStartsWithIgnoreCase(cmTrim(authored), "min(") ||
+            cmStartsWithIgnoreCase(cmTrim(authored), "max(") ||
+            cmStartsWithIgnoreCase(cmTrim(authored), "clamp(")))
+        {
+            const fs_raw = cmGetPropStrAlloc(cctx, receiver, "fontSize") ??
+                (cmGetPropertyValueStr(cctx, target, "font-size") ?? "16px");
+            let font_px = std.fmt.parseFloat(f64, cmTrim(if (cmEndsWithIgnoreCase(cmTrim(fs_raw), "px")) cmTrim(fs_raw)[0 .. cmTrim(fs_raw).len - 2] else fs_raw)) catch 16.0;
+            if (!std.math.isFinite(font_px) || font_px == 0.0) font_px = 16.0;
+            let root_px: f64 = 16.0;
+            if (cmIsObject(element)) {
+                const od = JS_GetPropertyStr(ctx, element, "ownerDocument");
+                defer JS_FreeValue(ctx, od);
+                if (cmIsObject(od)) {
+                    const doc_el = JS_GetPropertyStr(ctx, od, "documentElement");
+                    defer JS_FreeValue(ctx, doc_el);
+                    if (cmIsObject(doc_el)) {
+                        if (cmSameJsValue(doc_el, element)) {
+                            root_px = font_px;
+                        } else {
+                            const gcs_fn = JS_GetPropertyStr(ctx, global_obj, "getComputedStyle");
+                            defer JS_FreeValue(ctx, gcs_fn);
+                            if (JS_IsFunction(ctx, gcs_fn)) {
+                                let g_args: [1]JSValue = [doc_el];
+                                const rcs = JS_Call(ctx, gcs_fn, global_obj, 1, unsafe { @ptrCast(&g_args[0]) });
+                                if (jsIsException(rcs)) {
+                                    cmClearException(ctx);
+                                } else {
+                                    defer JS_FreeValue(ctx, rcs);
+                                    if (rfs := cmGetPropStrAlloc(cctx, rcs, "fontSize")) {
+                                        const r_t = cmTrim(rfs);
+                                        const r_num = if (cmEndsWithIgnoreCase(r_t, "px")) r_t[0 .. r_t.len - 2] else r_t;
+                                        const rp = std.fmt.parseFloat(f64, r_num) catch 16.0;
+                                        if (std.math.isFinite(rp) && rp > 0.0) root_px = rp;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            const dims = cmGetViewportDims(ctx, global_obj);
+            if (px_val := evalComputedLengthExprPx(alloc, authored, font_px, root_px, dims[0], dims[1])) {
+                const clamped = @max(0.0, px_val);
+                const out_s = std.fmt.allocPrint(alloc, "{s}px", .{cmFormatFloat6(alloc, clamped)}) catch "0px";
+                return jsNewString(ctx, out_s);
+            }
+        }
+        return jsNewString(ctx, if (val.len > 0) val else "0px");
+    }
+
+    if (std.mem.startsWith(u8, kebab, "padding-")) {
+        const val0 = cmGetPropertyValueStr(cctx, target, kebab) ?? "";
+        const val1 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, val0);
+        if (val1.len == 0) {
+            const sh = cmGetPropertyValueStr(cctx, target, "padding") ?? "";
+            const val2 = if (sh.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, sh) else val1;
+            return jsNewString(ctx, val2);
+        } else {
+            return jsNewString(ctx, cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val1));
+        }
+    }
+
+    if (std.mem.startsWith(u8, kebab, "margin-")) {
+        const val0 = cmGetPropertyValueStr(cctx, target, kebab) ?? "";
+        const val1 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, val0);
+        if (val1.len == 0) {
+            const sh = cmGetPropertyValueStr(cctx, target, "margin") ?? "";
+            const val2 = if (sh.len > 0) cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, sh) else val1;
+            return jsNewString(ctx, val2);
+        } else {
+            return jsNewString(ctx, cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, val1));
+        }
+    }
+
+    const prop_z = cmDupeZ(alloc, prop_s);
+    const tval = JS_GetPropertyStr(ctx, target, prop_z.ptr);
+    if (jsIsException(tval)) {
+        cmClearException(ctx);
+        return jsUndefined();
+    }
+    if (tval.tag == JS_TAG_STRING) {
+        const vs0 = cmJsToStr(cctx, tval);
+        JS_FreeValue(ctx, tval);
+        const vs1 = cmCallGlobalElStr2(cctx, "__capsurf_resolveWithCascadeIfNeeded", element, kebab, vs0);
+        const vs2 = if (!std.mem.startsWith(u8, prop_s, "--"))
+            cmCallGlobalElStr1(cctx, "__capsurf_resolveCssVars", element, vs1)
+        else
+            vs1;
+        if (!std.mem.startsWith(u8, prop_s, "--") && !cmIsColorSkipProp(kebab)) {
+            const rc = cmGetReceiverColor(cctx, receiver);
+            return jsNewString(ctx, normalizePropColors(cctx, alloc, "background-color", vs2, rc));
+        }
+        return jsNewString(ctx, vs2);
+    }
+    return tval;
+}
+
+@c fn qjs_computed_proxy_has(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+): JSValue {
+    * = this_val;
+    if (argc < 2) return jsBool(false);
+    const target = unsafe { argv[0] };
+    const prop = unsafe { argv[1] };
+
+    const atom = JS_ValueToAtom(ctx, prop);
+    const cur = JS_GetProperty(ctx, target, atom);
+    JS_FreeAtom(ctx, atom);
+    const in_target = cur.tag != JS_TAG_UNDEFINED;
+    JS_FreeValue(ctx, cur);
+    if (in_target) return jsBool(true);
+
+    if (prop.tag == JS_TAG_STRING) {
+        let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const alloc = arena.allocator();
+        const global_obj = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global_obj);
+        const cctx = CmCtx{ ctx: ctx, global_obj: global_obj, alloc: alloc };
+        const prop_s = cmJsToStr(cctx, prop);
+        const k = cmCssPropCamelToKebab(alloc, prop_s);
+        if (std.mem.eql(u8, k, "border") || std.mem.eql(u8, k, "border-top") ||
+            std.mem.eql(u8, k, "border-right") || std.mem.eql(u8, k, "border-bottom") ||
+            std.mem.eql(u8, k, "border-left") || std.mem.eql(u8, k, "font") ||
+            std.mem.eql(u8, k, "margin") || std.mem.eql(u8, k, "padding") ||
+            std.mem.eql(u8, k, "background") || std.mem.eql(u8, k, "outline"))
+        {
+            return jsBool(true);
+        }
+        const sh_map = JS_GetPropertyStr(ctx, global_obj, "__capsurf_shorthandLonghands");
+        defer JS_FreeValue(ctx, sh_map);
+        if (cmIsObject(sh_map)) {
+            const kz = cmDupeZ(alloc, k);
+            const entry = JS_GetPropertyStr(ctx, sh_map, kz.ptr);
+            const has_k = entry.tag != JS_TAG_UNDEFINED;
+            JS_FreeValue(ctx, entry);
+            if (has_k) return jsBool(true);
+        }
+    }
+    return jsBool(false);
+}
+
+fn wrapComputedStyleDecl(
+    ctx: *JSContext,
+    global_obj: JSValue,
+    decl: JSValue,
+    element: JSValue,
+    pseudo_elt: JSValue,
+): JSValue {
+    if (!cmIsObject(decl)) return JS_DupValue(ctx, decl);
+
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cctx = CmCtx{ ctx: ctx, global_obj: global_obj, alloc: alloc };
+
+    const pseudo_s = cmTrim(cmJsToStr(cctx, pseudo_elt));
+    const has_pseudo = pseudo_s.len > 0;
+    let ov_obj = jsNull();
+    if (!has_pseudo) {
+        if (ov_map := getDynamicLinkOverrides(cctx, element)) {
+            ov_obj = cmMapToOverridesObj(ctx, alloc, ov_map);
+        }
+    }
+    defer JS_FreeValue(ctx, ov_obj);
+
+    const proxy_ctor = JS_GetPropertyStr(ctx, global_obj, "Proxy");
+    defer JS_FreeValue(ctx, proxy_ctor);
+    if (!JS_IsFunction(ctx, proxy_ctor)) return JS_DupValue(ctx, decl);
+
+    const handler = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, handler);
+
+    let trap_data: [3]JSValue = [decl, element, ov_obj];
+    const get_trap = JS_NewCFunctionData2(ctx, qjs_computed_proxy_get, "get", 3, 0, 3, unsafe { @ptrCast(&trap_data[0]) });
+    const has_trap = JS_NewCFunction2(ctx, qjs_computed_proxy_has, "has", 2, JS_CFUNC_generic, 0);
+    * = JS_SetPropertyStr(ctx, handler, "get", get_trap);
+    * = JS_SetPropertyStr(ctx, handler, "has", has_trap);
+
+    let p_args: [2]JSValue = [decl, handler];
+    const proxied = JS_CallConstructor(ctx, proxy_ctor, 2, unsafe { @ptrCast(&p_args[0]) });
+    if (jsIsException(proxied)) {
+        cmClearException(ctx);
+        return JS_DupValue(ctx, decl);
+    }
+    return proxied;
+}
+
+// =========================================================================
+// 11. enhancedGetComputedStyle & installGetComputedStyle
+// =========================================================================
+
+@c fn qjs_enhanced_get_computed_style(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = magic;
+    const state = unsafe { func_data[0] };
+    const captured = JS_GetPropertyStr(ctx, state, "captured");
+    defer JS_FreeValue(ctx, captured);
+    if (!JS_IsFunction(ctx, captured)) {
+        const te = JS_Eval(ctx, "new TypeError('getComputedStyle is not initialized')", 48, "<gcs>", 0);
+        return JS_Throw(ctx, te);
+    }
+
+    const element = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const pseudo_elt = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+
+    if (cmIsObject(element)) {
+        const nt_v = JS_GetPropertyStr(ctx, element, "nodeType");
+        let nt: i32 = 0;
+        const is_el = JS_ToInt32(ctx, &nt, nt_v) == 0 && nt == 1;
+        JS_FreeValue(ctx, nt_v);
+        if (is_el) {
+            const sync_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_syncAtProperties");
+            defer JS_FreeValue(ctx, sync_fn);
+            if (JS_IsFunction(ctx, sync_fn)) {
+                const od = JS_GetPropertyStr(ctx, element, "ownerDocument");
+                defer JS_FreeValue(ctx, od);
+                let s_args: [1]JSValue = [od];
+                const sr = JS_Call(ctx, sync_fn, global_obj, 1, unsafe { @ptrCast(&s_args[0]) });
+                if (jsIsException(sr)) cmClearException(ctx) else JS_FreeValue(ctx, sr);
+            }
+        }
+    }
+
+    let c_args: [2]JSValue = [element, pseudo_elt];
+    const raw = JS_Call(ctx, captured, this_val, 2, unsafe { @ptrCast(&c_args[0]) });
+    if (jsIsException(raw)) return raw;
+    defer JS_FreeValue(ctx, raw);
+    return wrapComputedStyleDecl(ctx, global_obj, raw, element, pseudo_elt);
+}
+
+@c fn qjs_gcs_getter(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const state = unsafe { func_data[0] };
+    const enhanced = unsafe { func_data[1] };
+
+    const ov = JS_GetPropertyStr(ctx, state, "override");
+    if (ov.tag != JS_TAG_NULL && ov.tag != JS_TAG_UNDEFINED) return ov;
+    JS_FreeValue(ctx, ov);
+
+    const cap = JS_GetPropertyStr(ctx, state, "captured");
+    const has_cap = cap.tag != JS_TAG_NULL && cap.tag != JS_TAG_UNDEFINED;
+    JS_FreeValue(ctx, cap);
+    if (has_cap) return JS_DupValue(ctx, enhanced);
+    return jsUndefined();
+}
+
+@c fn qjs_gcs_setter(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc < 1) return jsUndefined();
+    const fn_val = unsafe { argv[0] };
+    const state = unsafe { func_data[0] };
+    const enhanced = unsafe { func_data[1] };
+
+    if (cmSameJsValue(fn_val, enhanced)) return jsUndefined();
+    const cap = JS_GetPropertyStr(ctx, state, "captured");
+    defer JS_FreeValue(ctx, cap);
+    if (cmSameJsValue(fn_val, cap)) return jsUndefined();
+
+    if ((cap.tag == JS_TAG_NULL || cap.tag == JS_TAG_UNDEFINED) && JS_IsFunction(ctx, fn_val)) {
+        * = JS_SetPropertyStr(ctx, state, "captured", JS_DupValue(ctx, fn_val));
+    } else {
+        * = JS_SetPropertyStr(ctx, state, "override", JS_DupValue(ctx, fn_val));
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_installGetComputedStyle(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc < 1) return jsUndefined();
+    const target_obj = unsafe { argv[0] };
+    if (!cmIsObject(target_obj)) return jsUndefined();
+
+    const state = unsafe { func_data[0] };
+    const enhanced = unsafe { func_data[1] };
+    let data: [2]JSValue = [state, enhanced];
+
+    const getter = JS_NewCFunctionData2(ctx, qjs_gcs_getter, "get", 0, 0, 2, unsafe { @ptrCast(&data[0]) });
+    const setter = JS_NewCFunctionData2(ctx, qjs_gcs_setter, "set", 1, 0, 2, unsafe { @ptrCast(&data[0]) });
+    const atom = JS_NewAtom(ctx, "getComputedStyle");
+    defer JS_FreeAtom(ctx, atom);
+    * = JS_DefinePropertyGetSet(ctx, target_obj, atom, getter, setter, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    return jsUndefined();
+}
+
+// =========================================================================
+// 12. Registration Entrypoint
+// =========================================================================
+
+pub fn registerCssomComputedHelpers(ctx: *JSContext, global: JSValue) {
+    const rt: *JSRuntime = unsafe { @ptrFromInt(@intFromPtr(JS_GetRuntime(ctx))) };
+    * = rt;
+
+    defineMethod(ctx, global, "__capsurf_getPseudoHitRect", qjs_getPseudoHitRect, 2);
+
+    const state = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, state);
+    * = JS_SetPropertyStr(ctx, state, "captured", jsNull());
+    * = JS_SetPropertyStr(ctx, state, "override", jsNull());
+
+    let e_data: [1]JSValue = [state];
+    const enhanced_fn = JS_NewCFunctionData2(ctx, qjs_enhanced_get_computed_style, "getComputedStyle", 2, 0, 1, unsafe { @ptrCast(&e_data[0]) });
+    defer JS_FreeValue(ctx, enhanced_fn);
+
+    const mark_fn = JS_GetPropertyStr(ctx, global, "markNative");
+    defer JS_FreeValue(ctx, mark_fn);
+    if (JS_IsFunction(ctx, mark_fn)) {
+        const j_name = jsNewString(ctx, "getComputedStyle");
+        defer JS_FreeValue(ctx, j_name);
+        let m_args: [2]JSValue = [enhanced_fn, j_name];
+        const mr = JS_Call(ctx, mark_fn, global, 2, unsafe { @ptrCast(&m_args[0]) });
+        if (jsIsException(mr)) cmClearException(ctx) else JS_FreeValue(ctx, mr);
+    }
+
+    * = JS_SetPropertyStr(ctx, global, "__capsurf_enhancedGetComputedStyle", JS_DupValue(ctx, enhanced_fn));
+
+    let i_data: [2]JSValue = [state, enhanced_fn];
+    const install_fn = JS_NewCFunctionData2(ctx, qjs_installGetComputedStyle, "__capsurf_installGetComputedStyle", 1, 0, 2, unsafe { @ptrCast(&i_data[0]) });
+    * = JS_SetPropertyStr(ctx, global, "__capsurf_installGetComputedStyle", install_fn);
+}
