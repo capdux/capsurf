@@ -6409,3 +6409,6 @@
 - **Phase 1327B (`AbortController` & `AbortSignal` Native CP Sink)**:
   - `src/js/impl/abort_impl.cp` (新增): 原生实现 `AbortSignal`（`aborted`/`reason`/`onabort`/`throwIfAborted`/`abort`/`timeout`/`any`）与 `AbortController`。
   - `src/js/dom_binding.cp`, `src/js/shim/window.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `__capsurf_register_abort_classes` 并删除 `window.js` 176 行；`runtime.js` 降至 `3,943,261` B（-5,852 B）。
+- **Phase 1328A (`Selection` Native CP Sink — `range.js` 100% Emptied!)**:
+  - `src/js/impl/selection_impl.cp` (新增): 原生实现 `Selection`、`compareBoundaryPointsInternal` 与 `scheduleDocumentSelectionChange`。
+  - `src/js/dom_binding.cp`, `src/js/shim/range.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册 `registerSelectionClasses` 并彻底清空 `range.js`；`runtime.js` 降至 `3,920,011` B（-23,250 B）。

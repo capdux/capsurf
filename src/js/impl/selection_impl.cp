@@ -1,0 +1,1753 @@
+// src/js/impl/selection_impl.cp
+// Native CP implementation for DOM Selection API
+
+import {
+    JSRuntime,
+    JSContext,
+    JSClassDef,
+    JSGCObjectHeader,
+    JSValue,
+    JS_TAG_OBJECT,
+    JS_TAG_INT,
+    JS_TAG_FLOAT64,
+    JS_TAG_STRING,
+    JS_NewClassID,
+    JS_NewClass,
+    JS_NewObject,
+    JS_NewObjectClass,
+    JS_SetClassProto,
+    JS_SetConstructor,
+    JS_GetGlobalObject,
+    JS_GetPropertyStr,
+    JS_SetPropertyStr,
+    JS_GetPropertyUint32,
+    JS_DefinePropertyValueStr,
+    JS_NewCFunction2,
+    JS_NewCFunctionData2,
+    JS_CFUNC_constructor,
+    JS_CFUNC_generic,
+    JS_Call,
+    JS_CallConstructor,
+    JS_NewStringLen,
+    JS_ToCStringLen2,
+    JS_ToInt32,
+    JS_ToFloat64,
+    JS_FreeCString,
+    JS_FreeValue,
+    JS_FreeValueRT,
+    JS_MarkValue,
+    JS_DupValue,
+    JS_GetOpaque,
+    JS_SetOpaque,
+    JS_GetException,
+    JS_IsFunction,
+    JS_PROP_C_W_E,
+    jsInt,
+    jsBool,
+    jsToBool,
+    jsNewString,
+    jsUndefined,
+    jsNull,
+    jsIsUndefined,
+    jsIsNull,
+    jsIsException,
+} from "../qjs_engine.cp";
+import {
+    webidlRegisterDescriptor,
+    webidlCheckBrand,
+    webidlThrowTypeError,
+    webidlThrowDOMException,
+    webidlRequireArgc,
+    webidlDefineMethod,
+    webidlDefineGetterSetter,
+    webidlDefineToStringTag,
+} from "../webidl_runtime.cp";
+
+pub let g_selection_class_id: u32 = 0;
+let g_sel_suppress_depth: i32 = 0;
+
+const DIR_NONE: u8 = 0;
+const DIR_FORWARD: u8 = 1;
+const DIR_BACKWARD: u8 = 2;
+
+struct SelectionData {
+    doc: JSValue,
+    range: JSValue,
+    direction: u8,
+}
+
+// ---- Small JS Helpers ----
+
+fn jsSameObj(a: JSValue, b: JSValue): bool {
+    return a.tag == b.tag && a.u.uint64 == b.u.uint64;
+}
+
+fn jsIsObj(v: JSValue): bool {
+    return v.tag == JS_TAG_OBJECT;
+}
+
+fn jsClearException(ctx: *JSContext, v: JSValue): JSValue {
+    if (jsIsException(v)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return jsUndefined();
+    }
+    return v;
+}
+
+fn jsGetProp(ctx: *JSContext, obj: JSValue, name: [*c]const u8): JSValue {
+    if (!jsIsObj(obj)) return jsUndefined();
+    return jsClearException(ctx, unsafe { JS_GetPropertyStr(ctx, obj, name) });
+}
+
+fn jsToDoubleOr(ctx: *JSContext, val: JSValue, fallback: f64): f64 {
+    let d: f64 = fallback;
+    if (JS_ToFloat64(ctx, &d, val) < 0) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return fallback;
+    }
+    if (std.math.isNan(d)) return fallback;
+    return d;
+}
+
+fn jsToUint32(ctx: *JSContext, val: JSValue): u32 {
+    let d: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &d, val) < 0) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return 0;
+    }
+    if (!std.math.isFinite(d) || d == 0.0) return 0;
+    const trunc = @trunc(d);
+    const mod_val = @mod(trunc, 4294967296.0);
+    const u64_val: u64 = if (mod_val < 0.0) @intFromFloat(mod_val + 4294967296.0) else @intFromFloat(mod_val);
+    return @truncate(u64_val);
+}
+
+fn jsStrEq(ctx: *JSContext, val: JSValue, target: []const u8): bool {
+    if (val.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) return false;
+    defer JS_FreeCString(ctx, ptr);
+    if (len != target.len) return false;
+    const slice = unsafe { ptr.?[0..len] };
+    return std.mem.eql(u8, slice, target);
+}
+
+fn jsStrEqIgnoreCase(ctx: *JSContext, val: JSValue, target_lower: []const u8): bool {
+    if (val.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) return false;
+    defer JS_FreeCString(ctx, ptr);
+    if (len != target_lower.len) return false;
+    const slice = unsafe { ptr.?[0..len] };
+    return std.ascii.eqlIgnoreCase(slice, target_lower);
+}
+
+fn getJsStringLength(ctx: *JSContext, s_val: JSValue): u32 {
+    if (s_val.tag != JS_TAG_STRING) return 0;
+    const len_v = unsafe { JS_GetPropertyStr(ctx, s_val, "length") };
+    defer JS_FreeValue(ctx, len_v);
+    return jsToUint32(ctx, len_v);
+}
+
+fn jsStringSlice(ctx: *JSContext, s_val: JSValue, start: u32, end_opt: u32?): JSValue {
+    const slice_fn = jsGetProp(ctx, s_val, "slice");
+    defer JS_FreeValue(ctx, slice_fn);
+    if (!JS_IsFunction(ctx, slice_fn)) return jsNewString(ctx, "");
+    if (end_v := end_opt) {
+        let args: [2]JSValue = [jsInt(@intCast(start)), jsInt(@intCast(end_v))];
+        return jsClearException(ctx, JS_Call(ctx, slice_fn, s_val, 2, unsafe { @ptrCast(&args[0]) }));
+    }
+    let args: [1]JSValue = [jsInt(@intCast(start))];
+    return jsClearException(ctx, JS_Call(ctx, slice_fn, s_val, 1, unsafe { @ptrCast(&args[0]) }));
+}
+
+fn appendJsString(ctx: *JSContext, buf: *std.ArrayListUnmanaged(u8), s_val: JSValue) {
+    if (s_val.tag != JS_TAG_STRING) return;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, s_val, 0);
+    if (ptr == null) return;
+    defer JS_FreeCString(ctx, ptr);
+    if (len > 0) {
+        * = buf.appendSlice(std.heap.c_allocator, unsafe { ptr.?[0..len] }) catch {};
+    }
+}
+
+fn jsToStringVal(ctx: *JSContext, val: JSValue): JSValue {
+    if (val.tag == JS_TAG_STRING) return JS_DupValue(ctx, val);
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const str_ctor = jsGetProp(ctx, global, "String");
+    defer JS_FreeValue(ctx, str_ctor);
+    if (JS_IsFunction(ctx, str_ctor)) {
+        let args: [1]JSValue = [val];
+        const res = jsClearException(ctx, JS_Call(ctx, str_ctor, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) }));
+        if (res.tag == JS_TAG_STRING) return res;
+        JS_FreeValue(ctx, res);
+    }
+    return jsNewString(ctx, "");
+}
+
+// ---- DOM Traversal Helpers ----
+
+fn getNodeType(ctx: *JSContext, node: JSValue): i32 {
+    if (!jsIsObj(node)) return -1;
+    const nt = jsGetProp(ctx, node, "nodeType");
+    defer JS_FreeValue(ctx, nt);
+    if (nt.tag != JS_TAG_INT && nt.tag != JS_TAG_FLOAT64) return -1;
+    let v: i32 = -1;
+    if (JS_ToInt32(ctx, &v, nt) < 0) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return -1;
+    }
+    return v;
+}
+
+fn getParentNode(ctx: *JSContext, node: JSValue): JSValue {
+    if (!jsIsObj(node)) return jsNull();
+    const p = jsGetProp(ctx, node, "parentNode");
+    if (jsIsObj(p)) return p;
+    JS_FreeValue(ctx, p);
+    const pe = jsGetProp(ctx, node, "parentElement");
+    if (jsIsObj(pe)) return pe;
+    JS_FreeValue(ctx, pe);
+    return jsNull();
+}
+
+fn getFirstChild(ctx: *JSContext, node: JSValue): JSValue {
+    return jsGetProp(ctx, node, "firstChild");
+}
+
+fn getNextSibling(ctx: *JSContext, node: JSValue): JSValue {
+    return jsGetProp(ctx, node, "nextSibling");
+}
+
+fn getChildNodesProp(ctx: *JSContext, node: JSValue): JSValue {
+    const cn = jsGetProp(ctx, node, "childNodes");
+    if (jsIsObj(cn)) return cn;
+    JS_FreeValue(ctx, cn);
+    const ch = jsGetProp(ctx, node, "_children");
+    if (jsIsObj(ch)) return ch;
+    JS_FreeValue(ctx, ch);
+    return jsUndefined();
+}
+
+fn getArrayLen(ctx: *JSContext, arr: JSValue): u32 {
+    if (!jsIsObj(arr)) return 0;
+    const lv = jsGetProp(ctx, arr, "length");
+    defer JS_FreeValue(ctx, lv);
+    return jsToUint32(ctx, lv);
+}
+
+fn getNodeLength(ctx: *JSContext, node: JSValue): u32 {
+    const nt = getNodeType(ctx, node);
+    if (nt == 3 || nt == 4 || nt == 7 || nt == 8) {
+        const d = jsGetProp(ctx, node, "data");
+        defer JS_FreeValue(ctx, d);
+        if (d.tag == JS_TAG_STRING) {
+            return getJsStringLength(ctx, d);
+        }
+        const tc = jsGetProp(ctx, node, "textContent");
+        defer JS_FreeValue(ctx, tc);
+        if (tc.tag == JS_TAG_STRING) {
+            return getJsStringLength(ctx, tc);
+        }
+        return 0;
+    }
+    const cn = getChildNodesProp(ctx, node);
+    defer JS_FreeValue(ctx, cn);
+    return getArrayLen(ctx, cn);
+}
+
+fn getNodeTextString(ctx: *JSContext, node: JSValue): JSValue {
+    const d = jsGetProp(ctx, node, "data");
+    if (!jsIsUndefined(d) && !jsIsNull(d)) {
+        const s = jsToStringVal(ctx, d);
+        JS_FreeValue(ctx, d);
+        return s;
+    }
+    JS_FreeValue(ctx, d);
+    const tc = jsGetProp(ctx, node, "textContent");
+    if (!jsIsUndefined(tc) && !jsIsNull(tc)) {
+        const s = jsToStringVal(ctx, tc);
+        JS_FreeValue(ctx, tc);
+        return s;
+    }
+    JS_FreeValue(ctx, tc);
+    return jsNewString(ctx, "");
+}
+
+fn getNodeRoot(ctx: *JSContext, node: JSValue): JSValue {
+    if (!jsIsObj(node)) return jsNull();
+    let cur = JS_DupValue(ctx, node);
+    let guard: usize = 0;
+    while (guard < 4096) : (guard += 1) {
+        const p = getParentNode(ctx, cur);
+        if (!jsIsObj(p)) {
+            JS_FreeValue(ctx, p);
+            return cur;
+        }
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    return cur;
+}
+
+fn resolveDoc(ctx: *JSContext, data_doc: JSValue): JSValue {
+    if (jsIsObj(data_doc)) return JS_DupValue(ctx, data_doc);
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const d = jsGetProp(ctx, global, "document");
+    if (jsIsObj(d)) return d;
+    JS_FreeValue(ctx, d);
+    return jsNull();
+}
+
+fn isNodeInDocument(ctx: *JSContext, node: JSValue, doc_opt: JSValue): bool {
+    if (!jsIsObj(node)) return false;
+    const doc = resolveDoc(ctx, doc_opt);
+    defer JS_FreeValue(ctx, doc);
+    if (!jsIsObj(doc)) return true;
+    if (jsSameObj(node, doc)) return true;
+
+    let curr = JS_DupValue(ctx, node);
+    let guard: usize = 0;
+    while (jsIsObj(curr) && guard < 4096) : (guard += 1) {
+        if (jsSameObj(curr, doc)) {
+            JS_FreeValue(ctx, curr);
+            return true;
+        }
+        let next = getParentNode(ctx, curr);
+        if (!jsIsObj(next)) {
+            JS_FreeValue(ctx, next);
+            if (getNodeType(ctx, curr) == 11) {
+                next = jsGetProp(ctx, curr, "host");
+            } else {
+                next = jsNull();
+            }
+        }
+        JS_FreeValue(ctx, curr);
+        curr = next;
+    }
+    JS_FreeValue(ctx, curr);
+    return false;
+}
+
+fn isInclusiveAncestorNode(ctx: *JSContext, a: JSValue, b: JSValue): bool {
+    if (!jsIsObj(a) || !jsIsObj(b)) return false;
+    if (jsSameObj(a, b)) return true;
+    let cur = getParentNode(ctx, b);
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 4096) : (guard += 1) {
+        if (jsSameObj(cur, a)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const next = getParentNode(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn findChildUnderAncestor(ctx: *JSContext, ancestor: JSValue, descendant: JSValue): JSValue {
+    let child = JS_DupValue(ctx, descendant);
+    let guard: usize = 0;
+    while (jsIsObj(child) && guard < 4096) : (guard += 1) {
+        const p = getParentNode(ctx, child);
+        if (jsSameObj(p, ancestor)) {
+            JS_FreeValue(ctx, p);
+            return child;
+        }
+        JS_FreeValue(ctx, child);
+        child = p;
+    }
+    JS_FreeValue(ctx, child);
+    return jsNull();
+}
+
+fn childIndexBySibling(ctx: *JSContext, parent: JSValue, child: JSValue): u32 {
+    let idx: u32 = 0;
+    let sib = getFirstChild(ctx, parent);
+    let guard: usize = 0;
+    while (jsIsObj(sib) && guard < 100000) : (guard += 1) {
+        if (jsSameObj(sib, child)) {
+            JS_FreeValue(ctx, sib);
+            return idx;
+        }
+        idx += 1;
+        const next = getNextSibling(ctx, sib);
+        JS_FreeValue(ctx, sib);
+        sib = next;
+    }
+    JS_FreeValue(ctx, sib);
+    return idx;
+}
+
+fn compareBoundaryPointsInternal(ctx: *JSContext, nodeA: JSValue, offsetA: u32, nodeB: JSValue, offsetB: u32): i32 {
+    if (jsSameObj(nodeA, nodeB)) {
+        if (offsetA == offsetB) return 0;
+        return if (offsetA < offsetB) -1 else 1;
+    }
+
+    if (isInclusiveAncestorNode(ctx, nodeA, nodeB)) {
+        const child = findChildUnderAncestor(ctx, nodeA, nodeB);
+        defer JS_FreeValue(ctx, child);
+        if (jsIsObj(child)) {
+            const idx = childIndexBySibling(ctx, nodeA, child);
+            return if (idx < offsetA) 1 else -1;
+        }
+    }
+
+    if (isInclusiveAncestorNode(ctx, nodeB, nodeA)) {
+        const child = findChildUnderAncestor(ctx, nodeB, nodeA);
+        defer JS_FreeValue(ctx, child);
+        if (jsIsObj(child)) {
+            const idx = childIndexBySibling(ctx, nodeB, child);
+            return if (offsetB <= idx) 1 else -1;
+        }
+    }
+
+    let ancestorsA: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer {
+        for (anc of ancestorsA.items) {
+            JS_FreeValue(ctx, anc);
+        }
+        ancestorsA.deinit(std.heap.c_allocator);
+    }
+
+    let cur = JS_DupValue(ctx, nodeA);
+    let guardA: usize = 0;
+    while (jsIsObj(cur) && guardA < 4096) : (guardA += 1) {
+        * = ancestorsA.append(std.heap.c_allocator, cur) catch {
+            JS_FreeValue(ctx, cur);
+            break;
+        };
+        cur = getParentNode(ctx, cur);
+    }
+    if (!jsIsObj(cur)) {
+        JS_FreeValue(ctx, cur);
+    }
+
+    let curB = JS_DupValue(ctx, nodeB);
+    let prevB = jsNull();
+    defer {
+        JS_FreeValue(ctx, curB);
+        JS_FreeValue(ctx, prevB);
+    }
+
+    let guardB: usize = 0;
+    while (jsIsObj(curB) && guardB < 4096) : (guardB += 1) {
+        let idxA: usize = 0;
+        let found = false;
+        while (idxA < ancestorsA.items.len) : (idxA += 1) {
+            if (jsSameObj(ancestorsA.items[idxA], curB)) {
+                found = true;
+                break;
+            }
+        }
+        if (found && idxA > 0 && jsIsObj(prevB)) {
+            const childA = ancestorsA.items[idxA - 1];
+            let s = getNextSibling(ctx, childA);
+            let sguard: usize = 0;
+            while (jsIsObj(s) && sguard < 100000) : (sguard += 1) {
+                if (jsSameObj(s, prevB)) {
+                    JS_FreeValue(ctx, s);
+                    return -1;
+                }
+                const next = getNextSibling(ctx, s);
+                JS_FreeValue(ctx, s);
+                s = next;
+            }
+            JS_FreeValue(ctx, s);
+            return 1;
+        }
+        JS_FreeValue(ctx, prevB);
+        prevB = curB;
+        curB = getParentNode(ctx, prevB);
+    }
+
+    const cmp_fn = jsGetProp(ctx, nodeA, "compareDocumentPosition");
+    defer JS_FreeValue(ctx, cmp_fn);
+    if (JS_IsFunction(ctx, cmp_fn)) {
+        let args: [1]JSValue = [nodeB];
+        const pos_v = jsClearException(ctx, JS_Call(ctx, cmp_fn, nodeA, 1, unsafe { @ptrCast(&args[0]) }));
+        defer JS_FreeValue(ctx, pos_v);
+        let pos: i32 = 0;
+        if (JS_ToInt32(ctx, &pos, pos_v) == 0) {
+            if ((pos & 4) != 0) return -1;
+            if ((pos & 2) != 0) return 1;
+        }
+    }
+    return 0;
+}
+
+// ---- Selection Change Event Scheduling ----
+
+@c fn qjs_selection_fire_change(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const target_doc = unsafe { func_data[0] };
+    if (!jsIsObj(target_doc)) return jsUndefined();
+
+    * = unsafe { JS_SetPropertyStr(ctx, target_doc, "__capsurf_sel_pending", jsBool(false)) };
+
+    const disp_fn = jsGetProp(ctx, target_doc, "dispatchEvent");
+    defer JS_FreeValue(ctx, disp_fn);
+    if (!JS_IsFunction(ctx, disp_fn)) return jsUndefined();
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ev_ctor = jsGetProp(ctx, global, "Event");
+    defer JS_FreeValue(ctx, ev_ctor);
+    if (!JS_IsFunction(ctx, ev_ctor)) return jsUndefined();
+
+    const ev_name = jsNewString(ctx, "selectionchange");
+    defer JS_FreeValue(ctx, ev_name);
+    let ctor_args: [1]JSValue = [ev_name];
+    const ev = jsClearException(ctx, JS_CallConstructor(ctx, ev_ctor, 1, unsafe { @ptrCast(&ctor_args[0]) }));
+    defer JS_FreeValue(ctx, ev);
+    if (!jsIsObj(ev)) return jsUndefined();
+
+    let call_args: [1]JSValue = [ev];
+    const res = jsClearException(ctx, JS_Call(ctx, disp_fn, target_doc, 1, unsafe { @ptrCast(&call_args[0]) }));
+    JS_FreeValue(ctx, res);
+    return jsUndefined();
+}
+
+fn scheduleDocumentSelectionChange(ctx: *JSContext, doc_opt: JSValue) {
+    const target_doc = resolveDoc(ctx, doc_opt);
+    defer JS_FreeValue(ctx, target_doc);
+    if (!jsIsObj(target_doc)) return;
+
+    const disp_fn = jsGetProp(ctx, target_doc, "dispatchEvent");
+    defer JS_FreeValue(ctx, disp_fn);
+    if (!JS_IsFunction(ctx, disp_fn)) return;
+
+    const pending = jsGetProp(ctx, target_doc, "__capsurf_sel_pending");
+    const is_pending = jsToBool(ctx, pending);
+    JS_FreeValue(ctx, pending);
+    if (is_pending) return;
+
+    * = unsafe { JS_SetPropertyStr(ctx, target_doc, "__capsurf_sel_pending", jsBool(true)) };
+
+    let fdata: [1]JSValue = [target_doc];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_selection_fire_change, "selectionchange", 0, 0, 1, @ptrCast(&fdata[0])) };
+    defer JS_FreeValue(ctx, cb);
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const st_fn = jsGetProp(ctx, global, "setTimeout");
+    if (JS_IsFunction(ctx, st_fn)) {
+        let args: [2]JSValue = [cb, jsInt(0)];
+        const res = jsClearException(ctx, JS_Call(ctx, st_fn, jsUndefined(), 2, unsafe { @ptrCast(&args[0]) }));
+        JS_FreeValue(ctx, res);
+        JS_FreeValue(ctx, st_fn);
+        return;
+    }
+    JS_FreeValue(ctx, st_fn);
+
+    const qm_fn = jsGetProp(ctx, global, "queueMicrotask");
+    if (JS_IsFunction(ctx, qm_fn)) {
+        let args: [1]JSValue = [cb];
+        const res = jsClearException(ctx, JS_Call(ctx, qm_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) }));
+        JS_FreeValue(ctx, res);
+        JS_FreeValue(ctx, qm_fn);
+        return;
+    }
+    JS_FreeValue(ctx, qm_fn);
+
+    let args: [1]JSValue = [jsUndefined()];
+    const res = jsClearException(ctx, JS_Call(ctx, cb, jsUndefined(), 0, unsafe { @ptrCast(&args[0]) }));
+    JS_FreeValue(ctx, res);
+}
+
+fn selScheduleChange(ctx: *JSContext, data: *const SelectionData) {
+    scheduleDocumentSelectionChange(ctx, data.doc);
+}
+
+// ---- Finalizer & GC Mark ----
+
+@c fn qjs_selection_finalizer(rt: *JSRuntime, val: JSValue) {
+    const ptr = JS_GetOpaque(val, g_selection_class_id);
+    if (p := ptr) {
+        const data = unsafe { @as(*SelectionData, @ptrCast(p)) };
+        JS_FreeValueRT(rt, data.doc);
+        JS_FreeValueRT(rt, data.range);
+        std.heap.c_allocator.destroy(data);
+    }
+}
+
+@c fn qjs_selection_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
+    const ptr = JS_GetOpaque(val, g_selection_class_id);
+    if (p := ptr) {
+        const data = unsafe { @as(*SelectionData, @ptrCast(p)) };
+        JS_MarkValue(rt, data.doc, mark_func);
+        JS_MarkValue(rt, data.range, mark_func);
+    }
+}
+
+// ---- Internal Selection State Helpers ----
+
+fn createSelectionObject(ctx: *JSContext, proto_override: JSValue?, doc: JSValue): JSValue {
+    let data = std.heap.c_allocator.create(SelectionData) catch return webidlThrowDOMException(ctx, "Out of memory", "UnknownError");
+    if (jsIsObj(doc)) {
+        data.doc = JS_DupValue(ctx, doc);
+    } else {
+        const global = JS_GetGlobalObject(ctx);
+        const gdoc = jsGetProp(ctx, global, "document");
+        JS_FreeValue(ctx, global);
+        if (jsIsObj(gdoc)) {
+            data.doc = gdoc;
+        } else {
+            JS_FreeValue(ctx, gdoc);
+            data.doc = jsNull();
+        }
+    }
+    data.range = jsNull();
+    data.direction = DIR_NONE;
+
+    const obj = JS_NewObjectClass(ctx, g_selection_class_id);
+    if (jsIsException(obj)) {
+        JS_FreeValue(ctx, data.doc);
+        std.heap.c_allocator.destroy(data);
+        return obj;
+    }
+    if (po := proto_override) {
+        if (jsIsObj(po)) {
+            * = unsafe { JS_SetPropertyStr(ctx, obj, "__proto__", JS_DupValue(ctx, po)) };
+        }
+    }
+    JS_SetOpaque(obj, data);
+    return obj;
+}
+
+fn detachRangeSelection(ctx: *JSContext, sel_obj: JSValue, range_obj: JSValue) {
+    if (!jsIsObj(range_obj)) return;
+    const cur_sel = jsGetProp(ctx, range_obj, "_selection");
+    const same = jsSameObj(cur_sel, sel_obj);
+    JS_FreeValue(ctx, cur_sel);
+    if (same) {
+        * = unsafe { JS_SetPropertyStr(ctx, range_obj, "_selection", jsNull()) };
+    }
+}
+
+fn attachRangeSelection(ctx: *JSContext, sel_obj: JSValue, range_obj: JSValue) {
+    if (!jsIsObj(range_obj)) return;
+    * = unsafe { JS_SetPropertyStr(ctx, range_obj, "_selection", JS_DupValue(ctx, sel_obj)) };
+}
+
+fn selEnsureLive(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData): bool {
+    if (!jsIsObj(data.range)) return false;
+
+    const sc = jsGetProp(ctx, data.range, "startContainer");
+    const sc_ok = !jsIsObj(sc) || isNodeInDocument(ctx, sc, data.doc);
+    JS_FreeValue(ctx, sc);
+    if (!sc_ok) {
+        detachRangeSelection(ctx, sel_obj, data.range);
+        JS_FreeValue(ctx, data.range);
+        data.range = jsNull();
+        data.direction = DIR_NONE;
+        return false;
+    }
+
+    const ec = jsGetProp(ctx, data.range, "endContainer");
+    const ec_ok = !jsIsObj(ec) || isNodeInDocument(ctx, ec, data.doc);
+    JS_FreeValue(ctx, ec);
+    if (!ec_ok) {
+        detachRangeSelection(ctx, sel_obj, data.range);
+        JS_FreeValue(ctx, data.range);
+        data.range = jsNull();
+        data.direction = DIR_NONE;
+        return false;
+    }
+
+    return true;
+}
+
+fn createNewRange(ctx: *JSContext): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const range_ctor = jsGetProp(ctx, global, "Range");
+    defer JS_FreeValue(ctx, range_ctor);
+    if (!JS_IsFunction(ctx, range_ctor)) return jsNull();
+    let args: [1]JSValue = [jsUndefined()];
+    return JS_CallConstructor(ctx, range_ctor, 0, unsafe { @ptrCast(&args[0]) });
+}
+
+fn callRangeSetPoint(ctx: *JSContext, range_obj: JSValue, method_name: [*c]const u8, node: JSValue, offset: u32): bool {
+    const fn_val = jsGetProp(ctx, range_obj, method_name);
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return false;
+    let args: [2]JSValue = [node, jsInt(@intCast(offset))];
+    const res = JS_Call(ctx, fn_val, range_obj, 2, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        const ex = JS_GetException(ctx);
+        JS_FreeValue(ctx, ex);
+        return false;
+    }
+    JS_FreeValue(ctx, res);
+    return true;
+}
+
+fn getAnchorNodeInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData): JSValue {
+    if (!selEnsureLive(ctx, sel_obj, data)) return jsNull();
+    if (data.direction == DIR_BACKWARD) return jsGetProp(ctx, data.range, "endContainer");
+    return jsGetProp(ctx, data.range, "startContainer");
+}
+
+fn getAnchorOffsetInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData): u32 {
+    if (!selEnsureLive(ctx, sel_obj, data)) return 0;
+    const prop_v = if (data.direction == DIR_BACKWARD) jsGetProp(ctx, data.range, "endOffset") else jsGetProp(ctx, data.range, "startOffset");
+    defer JS_FreeValue(ctx, prop_v);
+    return jsToUint32(ctx, prop_v);
+}
+
+fn getFocusNodeInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData): JSValue {
+    if (!selEnsureLive(ctx, sel_obj, data)) return jsNull();
+    if (data.direction == DIR_BACKWARD) return jsGetProp(ctx, data.range, "startContainer");
+    return jsGetProp(ctx, data.range, "endContainer");
+}
+
+fn getFocusOffsetInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData): u32 {
+    if (!selEnsureLive(ctx, sel_obj, data)) return 0;
+    const prop_v = if (data.direction == DIR_BACKWARD) jsGetProp(ctx, data.range, "startOffset") else jsGetProp(ctx, data.range, "endOffset");
+    defer JS_FreeValue(ctx, prop_v);
+    return jsToUint32(ctx, prop_v);
+}
+
+fn removeAllRangesInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData) {
+    const had_range = jsIsObj(data.range);
+    if (had_range) {
+        detachRangeSelection(ctx, sel_obj, data.range);
+        JS_FreeValue(ctx, data.range);
+        data.range = jsNull();
+    }
+    data.direction = DIR_NONE;
+    if (had_range) {
+        selScheduleChange(ctx, data);
+    }
+}
+
+fn collapseInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node: JSValue, offset_val: JSValue): JSValue {
+    if (jsIsNull(node) || jsIsUndefined(node)) {
+        removeAllRangesInternal(ctx, sel_obj, data);
+        return jsUndefined();
+    }
+    const o_f = if (jsIsUndefined(offset_val)) 0.0 else jsToDoubleOr(ctx, offset_val, 0.0);
+    if (o_f < 0.0) {
+        return webidlThrowDOMException(ctx, "collapse: offset out of bounds", "IndexSizeError");
+    }
+    const max_len = getNodeLength(ctx, node);
+    if (o_f > @as(f64, @floatFromInt(max_len))) {
+        return webidlThrowDOMException(ctx, "collapse: offset out of bounds", "IndexSizeError");
+    }
+    const o: u32 = @intFromFloat(o_f);
+    if (!isNodeInDocument(ctx, node, data.doc)) {
+        return jsUndefined();
+    }
+    const r = createNewRange(ctx);
+    if (!jsIsObj(r)) {
+        JS_FreeValue(ctx, r);
+        return jsUndefined();
+    }
+    * = callRangeSetPoint(ctx, r, "setStart", node, o);
+    * = callRangeSetPoint(ctx, r, "setEnd", node, o);
+
+    if (jsIsObj(data.range)) {
+        detachRangeSelection(ctx, sel_obj, data.range);
+        JS_FreeValue(ctx, data.range);
+    }
+    data.range = r;
+    attachRangeSelection(ctx, sel_obj, r);
+    data.direction = DIR_NONE;
+    selScheduleChange(ctx, data);
+    return jsUndefined();
+}
+
+fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node: JSValue, offset_val: JSValue): JSValue {
+    if (!jsIsObj(node)) {
+        return webidlThrowTypeError(ctx, "extend: node required");
+    }
+    if (!selEnsureLive(ctx, sel_obj, data)) {
+        return webidlThrowDOMException(ctx, "extend: there is no selection", "InvalidStateError");
+    }
+    const o_f = if (jsIsUndefined(offset_val)) 0.0 else jsToDoubleOr(ctx, offset_val, 0.0);
+    if (o_f < 0.0) {
+        return webidlThrowDOMException(ctx, "extend: offset out of bounds", "IndexSizeError");
+    }
+    const max_len = getNodeLength(ctx, node);
+    if (o_f > @as(f64, @floatFromInt(max_len))) {
+        return webidlThrowDOMException(ctx, "extend: offset out of bounds", "IndexSizeError");
+    }
+    const o: u32 = @intFromFloat(o_f);
+    if (!isNodeInDocument(ctx, node, data.doc)) {
+        return jsUndefined();
+    }
+
+    const anchor_node = getAnchorNodeInternal(ctx, sel_obj, data);
+    defer JS_FreeValue(ctx, anchor_node);
+    const anchor_offset = getAnchorOffsetInternal(ctx, sel_obj, data);
+    if (!jsIsObj(anchor_node)) return jsUndefined();
+
+    const cmp = compareBoundaryPointsInternal(ctx, anchor_node, anchor_offset, node, o);
+    let is_backward = false;
+    let start_node = anchor_node;
+    let start_offset = anchor_offset;
+    let end_node = node;
+    let end_offset = o;
+    if (cmp > 0) {
+        is_backward = true;
+        start_node = node;
+        start_offset = o;
+        end_node = anchor_node;
+        end_offset = anchor_offset;
+    }
+
+    g_sel_suppress_depth += 1;
+    * = callRangeSetPoint(ctx, data.range, "setStart", start_node, start_offset);
+    * = callRangeSetPoint(ctx, data.range, "setEnd", end_node, end_offset);
+    g_sel_suppress_depth -= 1;
+
+    if (jsSameObj(start_node, end_node) && start_offset == end_offset) {
+        data.direction = DIR_NONE;
+    } else if (is_backward) {
+        data.direction = DIR_BACKWARD;
+    } else {
+        data.direction = DIR_FORWARD;
+    }
+    selScheduleChange(ctx, data);
+    return jsUndefined();
+}
+
+// ---- Constructor ----
+
+@c fn qjs_selection_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    let proto = jsUndefined();
+    if (jsIsObj(new_target)) {
+        proto = jsGetProp(ctx, new_target, "prototype");
+    }
+    defer JS_FreeValue(ctx, proto);
+
+    const doc = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return createSelectionObject(ctx, if (jsIsObj(proto)) proto else null, doc);
+}
+
+// ---- Getters ----
+
+@c fn qjs_sel_get_range_count(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    return jsInt(if (selEnsureLive(ctx, this_val, data)) 1 else 0);
+}
+
+@c fn qjs_sel_get_is_collapsed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    if (!selEnsureLive(ctx, this_val, data)) return jsBool(true);
+    const col_v = jsGetProp(ctx, data.range, "collapsed");
+    defer JS_FreeValue(ctx, col_v);
+    return jsBool(jsToBool(ctx, col_v));
+}
+
+@c fn qjs_sel_get_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    if (!selEnsureLive(ctx, this_val, data)) return jsNewString(ctx, "None");
+    const col_v = jsGetProp(ctx, data.range, "collapsed");
+    const is_col = jsToBool(ctx, col_v);
+    JS_FreeValue(ctx, col_v);
+    return jsNewString(ctx, if (is_col) "Caret" else "Range");
+}
+
+@c fn qjs_sel_get_direction(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    if (!selEnsureLive(ctx, this_val, data)) return jsNewString(ctx, "none");
+    if (data.direction == DIR_FORWARD) return jsNewString(ctx, "forward");
+    if (data.direction == DIR_BACKWARD) return jsNewString(ctx, "backward");
+    return jsNewString(ctx, "none");
+}
+
+@c fn qjs_sel_get_anchor_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    return getAnchorNodeInternal(ctx, this_val, data);
+}
+
+@c fn qjs_sel_get_anchor_offset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    return jsInt(@intCast(getAnchorOffsetInternal(ctx, this_val, data)));
+}
+
+@c fn qjs_sel_get_focus_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    return getFocusNodeInternal(ctx, this_val, data);
+}
+
+@c fn qjs_sel_get_focus_offset(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    return jsInt(@intCast(getFocusOffsetInternal(ctx, this_val, data)));
+}
+
+// ---- Methods ----
+
+@c fn qjs_sel_get_range_at(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    if (!webidlRequireArgc(ctx, argc, 1, "Selection", "getRangeAt")) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    if (!selEnsureLive(ctx, this_val, data)) {
+        return webidlThrowDOMException(ctx, "Selection.getRangeAt: index out of range", "IndexSizeError");
+    }
+    const idx = jsToUint32(ctx, unsafe { argv[0] });
+    if (idx != 0) {
+        return webidlThrowDOMException(ctx, "Selection.getRangeAt: index out of range", "IndexSizeError");
+    }
+    return JS_DupValue(ctx, data.range);
+}
+
+@c fn qjs_sel_delete_from_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    if (selEnsureLive(ctx, this_val, data)) {
+        g_sel_suppress_depth += 1;
+        const del_fn = jsGetProp(ctx, data.range, "deleteContents");
+        if (JS_IsFunction(ctx, del_fn)) {
+            let args: [1]JSValue = [jsUndefined()];
+            const res = jsClearException(ctx, JS_Call(ctx, del_fn, data.range, 0, unsafe { @ptrCast(&args[0]) }));
+            JS_FreeValue(ctx, res);
+        }
+        JS_FreeValue(ctx, del_fn);
+        g_sel_suppress_depth -= 1;
+        selScheduleChange(ctx, data);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_sel_add_range(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    if (argc < 1 || !jsIsObj(unsafe { argv[0] })) return jsUndefined();
+    const range_obj = unsafe { argv[0] };
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+
+    const sc = jsGetProp(ctx, range_obj, "startContainer");
+    const ec = jsGetProp(ctx, range_obj, "endContainer");
+    const in_doc = isNodeInDocument(ctx, sc, data.doc) && isNodeInDocument(ctx, ec, data.doc);
+    JS_FreeValue(ctx, sc);
+    JS_FreeValue(ctx, ec);
+    if (!in_doc) return jsUndefined();
+
+    if (selEnsureLive(ctx, this_val, data)) return jsUndefined();
+
+    if (jsIsObj(data.range)) {
+        detachRangeSelection(ctx, this_val, data.range);
+        JS_FreeValue(ctx, data.range);
+    }
+    data.range = JS_DupValue(ctx, range_obj);
+    attachRangeSelection(ctx, this_val, range_obj);
+
+    const col_v = jsGetProp(ctx, range_obj, "collapsed");
+    const is_col = jsToBool(ctx, col_v);
+    JS_FreeValue(ctx, col_v);
+    data.direction = if (is_col) DIR_NONE else DIR_FORWARD;
+    selScheduleChange(ctx, data);
+    return jsUndefined();
+}
+
+@c fn qjs_sel_remove_range(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    if (!webidlRequireArgc(ctx, argc, 1, "Selection", "removeRange")) return jsNull();
+    const range_obj = unsafe { argv[0] };
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    if (!selEnsureLive(ctx, this_val, data) || !jsSameObj(data.range, range_obj)) {
+        return webidlThrowDOMException(ctx, "removeRange: the given Range is not in the selection", "NotFoundError");
+    }
+    detachRangeSelection(ctx, this_val, data.range);
+    JS_FreeValue(ctx, data.range);
+    data.range = jsNull();
+    data.direction = DIR_NONE;
+    selScheduleChange(ctx, data);
+    return jsUndefined();
+}
+
+@c fn qjs_sel_remove_all_ranges(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    removeAllRangesInternal(ctx, this_val, data);
+    return jsUndefined();
+}
+
+@c fn qjs_sel_empty(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    removeAllRangesInternal(ctx, this_val, data);
+    return jsUndefined();
+}
+
+@c fn qjs_sel_collapse(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    const node = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const off_v = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    return collapseInternal(ctx, this_val, data, node, off_v);
+}
+
+@c fn qjs_sel_set_position(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    const node = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const off_v = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    return collapseInternal(ctx, this_val, data, node, off_v);
+}
+
+@c fn qjs_sel_collapse_to_start(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    if (!selEnsureLive(ctx, this_val, data)) {
+        return webidlThrowDOMException(ctx, "collapseToStart: there is no selection", "InvalidStateError");
+    }
+    const sc = jsGetProp(ctx, data.range, "startContainer");
+    defer JS_FreeValue(ctx, sc);
+    const so = jsGetProp(ctx, data.range, "startOffset");
+    defer JS_FreeValue(ctx, so);
+    return collapseInternal(ctx, this_val, data, sc, so);
+}
+
+@c fn qjs_sel_collapse_to_end(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    if (!selEnsureLive(ctx, this_val, data)) {
+        return webidlThrowDOMException(ctx, "collapseToEnd: there is no selection", "InvalidStateError");
+    }
+    const ec = jsGetProp(ctx, data.range, "endContainer");
+    defer JS_FreeValue(ctx, ec);
+    const eo = jsGetProp(ctx, data.range, "endOffset");
+    defer JS_FreeValue(ctx, eo);
+    return collapseInternal(ctx, this_val, data, ec, eo);
+}
+
+@c fn qjs_sel_extend(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    const node = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    const off_v = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
+    return extendInternal(ctx, this_val, data, node, off_v);
+}
+
+@c fn qjs_sel_set_base_and_extent(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    if (argc < 3) return webidlThrowTypeError(ctx, "setBaseAndExtent: nodes required");
+    const anchor_node = unsafe { argv[0] };
+    const anchor_off_v = unsafe { argv[1] };
+    const focus_node = unsafe { argv[2] };
+    const focus_off_v = if (argc >= 4) unsafe { argv[3] } else jsUndefined();
+    if (!jsIsObj(anchor_node) || !jsIsObj(focus_node)) {
+        return webidlThrowTypeError(ctx, "setBaseAndExtent: nodes required");
+    }
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+
+    const ao_f = if (jsIsUndefined(anchor_off_v)) 0.0 else jsToDoubleOr(ctx, anchor_off_v, 0.0);
+    const fo_f = if (jsIsUndefined(focus_off_v)) 0.0 else jsToDoubleOr(ctx, focus_off_v, 0.0);
+    if (ao_f < 0.0 || ao_f > @as(f64, @floatFromInt(getNodeLength(ctx, anchor_node)))) {
+        return webidlThrowDOMException(ctx, "setBaseAndExtent: anchor offset out of bounds", "IndexSizeError");
+    }
+    if (fo_f < 0.0 || fo_f > @as(f64, @floatFromInt(getNodeLength(ctx, focus_node)))) {
+        return webidlThrowDOMException(ctx, "setBaseAndExtent: focus offset out of bounds", "IndexSizeError");
+    }
+    const ao: u32 = @intFromFloat(ao_f);
+    const fo: u32 = @intFromFloat(fo_f);
+
+    if (!isNodeInDocument(ctx, anchor_node, data.doc) || !isNodeInDocument(ctx, focus_node, data.doc)) {
+        return jsUndefined();
+    }
+
+    const cmp = compareBoundaryPointsInternal(ctx, anchor_node, ao, focus_node, fo);
+    let is_backward = false;
+    let start_node = anchor_node;
+    let start_offset = ao;
+    let end_node = focus_node;
+    let end_offset = fo;
+    if (cmp > 0) {
+        is_backward = true;
+        start_node = focus_node;
+        start_offset = fo;
+        end_node = anchor_node;
+        end_offset = ao;
+    }
+
+    const r = createNewRange(ctx);
+    if (!jsIsObj(r)) {
+        JS_FreeValue(ctx, r);
+        return jsUndefined();
+    }
+    * = callRangeSetPoint(ctx, r, "setStart", start_node, start_offset);
+    * = callRangeSetPoint(ctx, r, "setEnd", end_node, end_offset);
+
+    if (jsIsObj(data.range)) {
+        detachRangeSelection(ctx, this_val, data.range);
+        JS_FreeValue(ctx, data.range);
+    }
+    data.range = r;
+    attachRangeSelection(ctx, this_val, r);
+    if (jsSameObj(start_node, end_node) && start_offset == end_offset) {
+        data.direction = DIR_NONE;
+    } else if (is_backward) {
+        data.direction = DIR_BACKWARD;
+    } else {
+        data.direction = DIR_FORWARD;
+    }
+    selScheduleChange(ctx, data);
+    return jsUndefined();
+}
+
+@c fn qjs_sel_select_all_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    if (argc < 1 || !jsIsObj(unsafe { argv[0] })) {
+        return webidlThrowTypeError(ctx, "selectAllChildren: node required");
+    }
+    const node = unsafe { argv[0] };
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    if (!isNodeInDocument(ctx, node, data.doc)) return jsUndefined();
+
+    const cn = getChildNodesProp(ctx, node);
+    const child_count = getArrayLen(ctx, cn);
+    JS_FreeValue(ctx, cn);
+
+    const r = createNewRange(ctx);
+    if (!jsIsObj(r)) {
+        JS_FreeValue(ctx, r);
+        return jsUndefined();
+    }
+    * = callRangeSetPoint(ctx, r, "setStart", node, 0);
+    * = callRangeSetPoint(ctx, r, "setEnd", node, child_count);
+
+    if (jsIsObj(data.range)) {
+        detachRangeSelection(ctx, this_val, data.range);
+        JS_FreeValue(ctx, data.range);
+    }
+    data.range = r;
+    attachRangeSelection(ctx, this_val, r);
+    data.direction = DIR_FORWARD;
+    selScheduleChange(ctx, data);
+    return jsUndefined();
+}
+
+@c fn qjs_sel_contains_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    if (!selEnsureLive(ctx, this_val, data) || argc < 1 || !jsIsObj(unsafe { argv[0] })) {
+        return jsBool(false);
+    }
+    const node = unsafe { argv[0] };
+    const allow_partial = if (argc >= 2) jsToBool(ctx, unsafe { argv[1] }) else false;
+    if (!isNodeInDocument(ctx, node, data.doc)) return jsBool(false);
+
+    const parent = jsGetProp(ctx, node, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    if (!jsIsObj(parent)) return jsBool(false);
+
+    const kids = getChildNodesProp(ctx, parent);
+    defer JS_FreeValue(ctx, kids);
+    const klen = getArrayLen(ctx, kids);
+    let idx: i32 = -1;
+    let i: u32 = 0;
+    while (i < klen) : (i += 1) {
+        const kid = jsClearException(ctx, JS_GetPropertyUint32(ctx, kids, i));
+        const is_match = jsSameObj(kid, node);
+        JS_FreeValue(ctx, kid);
+        if (is_match) {
+            idx = @intCast(i);
+            break;
+        }
+    }
+    if (idx < 0) return jsBool(false);
+    const uidx: u32 = @intCast(idx);
+
+    const sc = jsGetProp(ctx, data.range, "startContainer");
+    defer JS_FreeValue(ctx, sc);
+    const ec = jsGetProp(ctx, data.range, "endContainer");
+    defer JS_FreeValue(ctx, ec);
+    const so_v = jsGetProp(ctx, data.range, "startOffset");
+    const so = jsToUint32(ctx, so_v);
+    JS_FreeValue(ctx, so_v);
+    const eo_v = jsGetProp(ctx, data.range, "endOffset");
+    const eo = jsToUint32(ctx, eo_v);
+    JS_FreeValue(ctx, eo_v);
+
+    if (allow_partial) {
+        const col_v = jsGetProp(ctx, data.range, "collapsed");
+        const is_col = jsToBool(ctx, col_v);
+        JS_FreeValue(ctx, col_v);
+        const cmp1 = compareBoundaryPointsInternal(ctx, parent, uidx, ec, eo);
+        const start_before_end = cmp1 < 0 || (cmp1 == 0 && is_col);
+        const cmp2 = compareBoundaryPointsInternal(ctx, parent, uidx + 1, sc, so);
+        const end_after_start = cmp2 > 0 || (cmp2 == 0 && is_col);
+        return jsBool(start_before_end && end_after_start);
+    }
+
+    const c_start = compareBoundaryPointsInternal(ctx, parent, uidx, sc, so);
+    const c_end = compareBoundaryPointsInternal(ctx, parent, uidx + 1, ec, eo);
+    return jsBool(c_start >= 0 && c_end <= 0);
+}
+
+// ---- modify() ----
+
+fn collectTextNodesWalk(ctx: *JSContext, n: JSValue, list: *std.ArrayListUnmanaged(JSValue), depth: usize) {
+    if (!jsIsObj(n) || depth > 512) return;
+    if (getNodeType(ctx, n) == 3) {
+        * = list.append(std.heap.c_allocator, JS_DupValue(ctx, n)) catch {};
+        return;
+    }
+    const kids = getChildNodesProp(ctx, n);
+    defer JS_FreeValue(ctx, kids);
+    const klen = getArrayLen(ctx, kids);
+    let i: u32 = 0;
+    while (i < klen) : (i += 1) {
+        const kid = jsClearException(ctx, JS_GetPropertyUint32(ctx, kids, i));
+        collectTextNodesWalk(ctx, kid, list, depth + 1);
+        JS_FreeValue(ctx, kid);
+    }
+}
+
+fn isAsciiSpace(c: u8): bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0c || c == 0x0b;
+}
+
+@c fn qjs_sel_modify(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+    if (!selEnsureLive(ctx, this_val, data)) return jsUndefined();
+
+    const alt_s = if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] }) && !jsIsNull(unsafe { argv[0] })) jsToStringVal(ctx, unsafe { argv[0] }) else jsNewString(ctx, "move");
+    defer JS_FreeValue(ctx, alt_s);
+    const dir_s = if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] }) && !jsIsNull(unsafe { argv[1] })) jsToStringVal(ctx, unsafe { argv[1] }) else jsNewString(ctx, "forward");
+    defer JS_FreeValue(ctx, dir_s);
+    const gran_s = if (argc >= 3 && !jsIsUndefined(unsafe { argv[2] }) && !jsIsNull(unsafe { argv[2] })) jsToStringVal(ctx, unsafe { argv[2] }) else jsNewString(ctx, "character");
+    defer JS_FreeValue(ctx, gran_s);
+
+    const is_extend = jsStrEqIgnoreCase(ctx, alt_s, "extend");
+    const is_fwd = jsStrEqIgnoreCase(ctx, dir_s, "forward") || jsStrEqIgnoreCase(ctx, dir_s, "right");
+
+    let cur_node = getFocusNodeInternal(ctx, this_val, data);
+    if (!jsIsObj(cur_node)) {
+        JS_FreeValue(ctx, cur_node);
+        return jsUndefined();
+    }
+    defer JS_FreeValue(ctx, cur_node);
+    let cur_offset = getFocusOffsetInternal(ctx, this_val, data);
+
+    const doc = resolveDoc(ctx, data.doc);
+    defer JS_FreeValue(ctx, doc);
+    let root = jsNull();
+    if (jsIsObj(doc)) {
+        const body = jsGetProp(ctx, doc, "body");
+        if (jsIsObj(body)) {
+            root = body;
+        } else {
+            JS_FreeValue(ctx, body);
+            const de = jsGetProp(ctx, doc, "documentElement");
+            if (jsIsObj(de)) {
+                root = de;
+            } else {
+                JS_FreeValue(ctx, de);
+            }
+        }
+    }
+    if (!jsIsObj(root)) {
+        JS_FreeValue(ctx, root);
+        root = getNodeRoot(ctx, cur_node);
+    }
+    defer JS_FreeValue(ctx, root);
+
+    let text_nodes: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer {
+        for (tn of text_nodes.items) {
+            JS_FreeValue(ctx, tn);
+        }
+        text_nodes.deinit(std.heap.c_allocator);
+    }
+    collectTextNodesWalk(ctx, root, &text_nodes, 0);
+
+    if (getNodeType(ctx, cur_node) != 3) {
+        let found_tn = jsNull();
+        let i: usize = 0;
+        while (i < text_nodes.items.len) : (i += 1) {
+            const tn = if (is_fwd) text_nodes.items[i] else text_nodes.items[text_nodes.items.len - 1 - i];
+            const tlen = getNodeLength(ctx, tn);
+            if (tlen == 0) continue;
+            if (is_fwd) {
+                if (compareBoundaryPointsInternal(ctx, tn, 0, cur_node, cur_offset) >= 0) {
+                    found_tn = JS_DupValue(ctx, tn);
+                    break;
+                }
+            } else {
+                if (compareBoundaryPointsInternal(ctx, tn, tlen, cur_node, cur_offset) <= 0) {
+                    found_tn = JS_DupValue(ctx, tn);
+                    break;
+                }
+            }
+        }
+        if (!jsIsObj(found_tn)) {
+            JS_FreeValue(ctx, found_tn);
+            return jsUndefined();
+        }
+        JS_FreeValue(ctx, cur_node);
+        cur_node = found_tn;
+        cur_offset = if (is_fwd) 0 else getNodeLength(ctx, cur_node);
+    }
+
+    const txt_val = getNodeTextString(ctx, cur_node);
+    defer JS_FreeValue(ctx, txt_val);
+    let txt_len: usize = 0;
+    const txt_cptr = JS_ToCStringLen2(ctx, &txt_len, txt_val, 0);
+    defer if (txt_cptr != null) JS_FreeCString(ctx, txt_cptr);
+    const txt_js_len: u32 = getJsStringLength(ctx, txt_val);
+
+    let new_node = JS_DupValue(ctx, cur_node);
+    defer JS_FreeValue(ctx, new_node);
+    let new_offset: u32 = cur_offset;
+
+    let cur_idx: usize = text_nodes.items.len;
+    let ti: usize = 0;
+    while (ti < text_nodes.items.len) : (ti += 1) {
+        if (jsSameObj(text_nodes.items[ti], cur_node)) {
+            cur_idx = ti;
+            break;
+        }
+    }
+
+    if (jsStrEqIgnoreCase(ctx, gran_s, "character")) {
+        if (is_fwd) {
+            if (cur_offset < txt_js_len) {
+                new_offset = cur_offset + 1;
+            } else if (cur_idx < text_nodes.items.len) {
+                let j = cur_idx + 1;
+                while (j < text_nodes.items.len) : (j += 1) {
+                    if (getNodeLength(ctx, text_nodes.items[j]) > 0) {
+                        JS_FreeValue(ctx, new_node);
+                        new_node = JS_DupValue(ctx, text_nodes.items[j]);
+                        new_offset = 1;
+                        break;
+                    }
+                }
+            }
+        } else {
+            if (cur_offset > 0) {
+                new_offset = cur_offset - 1;
+            } else if (cur_idx < text_nodes.items.len && cur_idx > 0) {
+                let j = cur_idx;
+                while (j > 0) {
+                    j -= 1;
+                    const l = getNodeLength(ctx, text_nodes.items[j]);
+                    if (l > 0) {
+                        JS_FreeValue(ctx, new_node);
+                        new_node = JS_DupValue(ctx, text_nodes.items[j]);
+                        new_offset = l - 1;
+                        break;
+                    }
+                }
+            }
+        }
+    } else if (jsStrEqIgnoreCase(ctx, gran_s, "word")) {
+        if (txt_cptr != null) {
+            const bytes = unsafe { txt_cptr.?[0..txt_len] };
+            if (is_fwd) {
+                let pos: usize = @min(@as(usize, cur_offset), txt_len);
+                while (pos < txt_len && isAsciiSpace(bytes[pos])) : (pos += 1) {}
+                while (pos < txt_len && !isAsciiSpace(bytes[pos])) : (pos += 1) {}
+                if (pos == @as(usize, cur_offset) && @as(usize, cur_offset) >= txt_len && cur_idx < text_nodes.items.len) {
+                    let j = cur_idx + 1;
+                    while (j < text_nodes.items.len) : (j += 1) {
+                        const nt_val = getNodeTextString(ctx, text_nodes.items[j]);
+                        let nt_len: usize = 0;
+                        const nt_ptr = JS_ToCStringLen2(ctx, &nt_len, nt_val, 0);
+                        if (nt_len > 0 && nt_ptr != null) {
+                            const nb = unsafe { nt_ptr.?[0..nt_len] };
+                            let k: usize = 0;
+                            while (k < nt_len && isAsciiSpace(nb[k])) : (k += 1) {}
+                            while (k < nt_len && !isAsciiSpace(nb[k])) : (k += 1) {}
+                            JS_FreeValue(ctx, new_node);
+                            new_node = JS_DupValue(ctx, text_nodes.items[j]);
+                            new_offset = @intCast(k);
+                            JS_FreeCString(ctx, nt_ptr);
+                            JS_FreeValue(ctx, nt_val);
+                            break;
+                        }
+                        if (nt_ptr != null) JS_FreeCString(ctx, nt_ptr);
+                        JS_FreeValue(ctx, nt_val);
+                    }
+                } else {
+                    new_offset = @intCast(pos);
+                }
+            } else {
+                let pos: usize = @min(@as(usize, cur_offset), txt_len);
+                while (pos > 0 && isAsciiSpace(bytes[pos - 1])) : (pos -= 1) {}
+                while (pos > 0 && !isAsciiSpace(bytes[pos - 1])) : (pos -= 1) {}
+                new_offset = @intCast(pos);
+            }
+        }
+    } else if (jsStrEqIgnoreCase(ctx, gran_s, "line") || jsStrEqIgnoreCase(ctx, gran_s, "paragraph") || jsStrEqIgnoreCase(ctx, gran_s, "sentence")) {
+        new_offset = if (is_fwd) txt_js_len else 0;
+    } else if (jsStrEqIgnoreCase(ctx, gran_s, "documentboundary")) {
+        if (text_nodes.items.len > 0) {
+            const target_tn = if (is_fwd) text_nodes.items[text_nodes.items.len - 1] else text_nodes.items[0];
+            JS_FreeValue(ctx, new_node);
+            new_node = JS_DupValue(ctx, target_tn);
+            new_offset = if (is_fwd) getNodeLength(ctx, target_tn) else 0;
+        }
+    }
+
+    const off_js = jsInt(@intCast(new_offset));
+    if (is_extend) {
+        return extendInternal(ctx, this_val, data, new_node, off_js);
+    }
+    return collapseInternal(ctx, this_val, data, new_node, off_js);
+}
+
+// ---- toString() ----
+
+fn isElementInert(ctx: *JSContext, el: JSValue): bool {
+    if (getNodeType(ctx, el) != 1) return false;
+    const ns = jsGetProp(ctx, el, "namespaceURI");
+    const ns_ok = jsIsNull(ns) || jsIsUndefined(ns) || jsStrEq(ctx, ns, "http://www.w3.org/1999/xhtml");
+    JS_FreeValue(ctx, ns);
+    if (!ns_ok) return false;
+    const has_fn = jsGetProp(ctx, el, "hasAttribute");
+    defer JS_FreeValue(ctx, has_fn);
+    if (!JS_IsFunction(ctx, has_fn)) return false;
+    const attr_name = jsNewString(ctx, "inert");
+    defer JS_FreeValue(ctx, attr_name);
+    let args: [1]JSValue = [attr_name];
+    const res = jsClearException(ctx, JS_Call(ctx, has_fn, el, 1, unsafe { @ptrCast(&args[0]) }));
+    const b = jsToBool(ctx, res);
+    JS_FreeValue(ctx, res);
+    return b;
+}
+
+fn isHtmlInert(ctx: *JSContext, node: JSValue): bool {
+    let cur = JS_DupValue(ctx, node);
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 4096) : (guard += 1) {
+        if (isElementInert(ctx, cur)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const p = jsGetProp(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn walkNonInert(
+    ctx: *JSContext,
+    n: JSValue,
+    sc: JSValue,
+    so: u32,
+    ec: JSValue,
+    eo: u32,
+    buf: *std.ArrayListUnmanaged(u8),
+    depth: usize,
+) {
+    if (!jsIsObj(n) || depth > 512) return;
+    const nt = getNodeType(ctx, n);
+    if (nt == 1 && isElementInert(ctx, n)) return;
+    if (nt == 3) {
+        if (isHtmlInert(ctx, n)) return;
+        const txt = getNodeTextString(ctx, n);
+        defer JS_FreeValue(ctx, txt);
+        const same_s = jsSameObj(n, sc);
+        const same_e = jsSameObj(n, ec);
+        if (same_s && same_e) {
+            const sl = jsStringSlice(ctx, txt, so, eo);
+            appendJsString(ctx, buf, sl);
+            JS_FreeValue(ctx, sl);
+        } else if (same_s) {
+            const sl = jsStringSlice(ctx, txt, so, null);
+            appendJsString(ctx, buf, sl);
+            JS_FreeValue(ctx, sl);
+        } else if (same_e) {
+            const sl = jsStringSlice(ctx, txt, 0, eo);
+            appendJsString(ctx, buf, sl);
+            JS_FreeValue(ctx, sl);
+        } else {
+            const tlen = getJsStringLength(ctx, txt);
+            if (compareBoundaryPointsInternal(ctx, n, tlen, sc, so) > 0 &&
+                compareBoundaryPointsInternal(ctx, n, 0, ec, eo) < 0)
+            {
+                appendJsString(ctx, buf, txt);
+            }
+        }
+        return;
+    }
+
+    const kids = getChildNodesProp(ctx, n);
+    defer JS_FreeValue(ctx, kids);
+    const klen = getArrayLen(ctx, kids);
+    let i: u32 = 0;
+    while (i < klen) : (i += 1) {
+        const kid = jsClearException(ctx, JS_GetPropertyUint32(ctx, kids, i));
+        walkNonInert(ctx, kid, sc, so, ec, eo, buf, depth + 1);
+        JS_FreeValue(ctx, kid);
+    }
+}
+
+@c fn qjs_sel_to_string(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_selection_class_id);
+    if (ptr == null) return jsNull();
+    const data = unsafe { @as(*SelectionData, @ptrCast(ptr.?)) };
+
+    if (selEnsureLive(ctx, this_val, data)) {
+        const col_v = jsGetProp(ctx, data.range, "collapsed");
+        const is_col = jsToBool(ctx, col_v);
+        JS_FreeValue(ctx, col_v);
+        if (!is_col) {
+            const root = jsGetProp(ctx, data.range, "commonAncestorContainer");
+            defer JS_FreeValue(ctx, root);
+            if (jsIsObj(root)) {
+                const sc = jsGetProp(ctx, data.range, "startContainer");
+                defer JS_FreeValue(ctx, sc);
+                const ec = jsGetProp(ctx, data.range, "endContainer");
+                defer JS_FreeValue(ctx, ec);
+                const so_v = jsGetProp(ctx, data.range, "startOffset");
+                const so = jsToUint32(ctx, so_v);
+                JS_FreeValue(ctx, so_v);
+                const eo_v = jsGetProp(ctx, data.range, "endOffset");
+                const eo = jsToUint32(ctx, eo_v);
+                JS_FreeValue(ctx, eo_v);
+
+                let buf: std.ArrayListUnmanaged(u8) = .empty;
+                defer buf.deinit(std.heap.c_allocator);
+                walkNonInert(ctx, root, sc, so, ec, eo, &buf, 0);
+                if (buf.items.len == 0) return jsNewString(ctx, "");
+                return unsafe { JS_NewStringLen(ctx, buf.items.ptr, buf.items.len) };
+            }
+            const ts_fn = jsGetProp(ctx, data.range, "toString");
+            defer JS_FreeValue(ctx, ts_fn);
+            if (JS_IsFunction(ctx, ts_fn)) {
+                let args: [1]JSValue = [jsUndefined()];
+                return jsClearException(ctx, JS_Call(ctx, ts_fn, data.range, 0, unsafe { @ptrCast(&args[0]) }));
+            }
+            return jsNewString(ctx, "");
+        }
+    }
+
+    const doc = resolveDoc(ctx, data.doc);
+    defer JS_FreeValue(ctx, doc);
+    if (jsIsObj(doc)) {
+        const ae = jsGetProp(ctx, doc, "activeElement");
+        defer JS_FreeValue(ctx, ae);
+        if (jsIsObj(ae) && getNodeType(ctx, ae) == 1) {
+            let tag_v = jsGetProp(ctx, ae, "tagName");
+            if (tag_v.tag != JS_TAG_STRING) {
+                JS_FreeValue(ctx, tag_v);
+                tag_v = jsGetProp(ctx, ae, "localName");
+            }
+            const is_input = jsStrEqIgnoreCase(ctx, tag_v, "input") || jsStrEqIgnoreCase(ctx, tag_v, "textarea");
+            JS_FreeValue(ctx, tag_v);
+            if (is_input) {
+                const sv = jsGetProp(ctx, ae, "_selectionStart");
+                const s = jsToUint32(ctx, sv);
+                JS_FreeValue(ctx, sv);
+                const ev = jsGetProp(ctx, ae, "_selectionEnd");
+                const e = jsToUint32(ctx, ev);
+                JS_FreeValue(ctx, ev);
+                if (e > s) {
+                    const global = JS_GetGlobalObject(ctx);
+                    defer JS_FreeValue(ctx, global);
+                    const gvr = jsGetProp(ctx, global, "getValueRaw");
+                    let raw_val = jsUndefined();
+                    if (JS_IsFunction(ctx, gvr)) {
+                        let args: [1]JSValue = [ae];
+                        raw_val = jsClearException(ctx, JS_Call(ctx, gvr, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) }));
+                    } else {
+                        raw_val = jsGetProp(ctx, ae, "_value");
+                        if (jsIsUndefined(raw_val)) {
+                            JS_FreeValue(ctx, raw_val);
+                            raw_val = jsGetProp(ctx, ae, "value");
+                        }
+                    }
+                    JS_FreeValue(ctx, gvr);
+                    defer JS_FreeValue(ctx, raw_val);
+                    const s_val = if (jsIsNull(raw_val) || jsIsUndefined(raw_val)) jsNewString(ctx, "") else jsToStringVal(ctx, raw_val);
+                    defer JS_FreeValue(ctx, s_val);
+                    return jsStringSlice(ctx, s_val, s, e);
+                }
+            }
+        }
+    }
+
+    return jsNewString(ctx, "");
+}
+
+// ---- Global Hooks ----
+
+@c fn qjs_sel_on_range_mutated(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (g_sel_suppress_depth > 0 || argc < 2) return jsUndefined();
+    const sel_obj = unsafe { argv[0] };
+    const range_obj = unsafe { argv[1] };
+    const ptr = JS_GetOpaque(sel_obj, g_selection_class_id);
+    if (p := ptr) {
+        const data = unsafe { @as(*SelectionData, @ptrCast(p)) };
+        if (jsSameObj(range_obj, data.range)) {
+            selScheduleChange(ctx, data);
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_capsurf_get_selection(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    let target_doc = if (argc >= 1 && jsIsObj(unsafe { argv[0] })) JS_DupValue(ctx, unsafe { argv[0] }) else jsNull();
+    if (!jsIsObj(target_doc)) {
+        const global = JS_GetGlobalObject(ctx);
+        const gdoc = jsGetProp(ctx, global, "document");
+        JS_FreeValue(ctx, global);
+        if (jsIsObj(gdoc)) {
+            target_doc = gdoc;
+        } else {
+            JS_FreeValue(ctx, gdoc);
+        }
+    }
+    defer JS_FreeValue(ctx, target_doc);
+
+    if (jsIsObj(target_doc)) {
+        const existing = jsGetProp(ctx, target_doc, "_selection");
+        if (jsIsObj(existing) && JS_GetOpaque(existing, g_selection_class_id) != null) {
+            return existing;
+        }
+        JS_FreeValue(ctx, existing);
+        const sel = createSelectionObject(ctx, null, target_doc);
+        if (jsIsObj(sel)) {
+            * = unsafe { JS_SetPropertyStr(ctx, target_doc, "_selection", JS_DupValue(ctx, sel)) };
+        }
+        return sel;
+    }
+
+    return createSelectionObject(ctx, null, jsNull());
+}
+
+// ---- Registration ----
+
+pub fn registerSelectionClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    if (g_selection_class_id == 0) * = JS_NewClassID(rt, &g_selection_class_id);
+    let sel_def = JSClassDef{
+        class_name: "Selection",
+        finalizer: qjs_selection_finalizer,
+        gc_mark: qjs_selection_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_selection_class_id, &sel_def);
+    webidlRegisterDescriptor(g_selection_class_id, 0, "Selection");
+
+    const sel_proto = JS_NewObject(ctx);
+    webidlDefineGetterSetter(ctx, sel_proto, "anchorNode", qjs_sel_get_anchor_node, null);
+    webidlDefineGetterSetter(ctx, sel_proto, "anchorOffset", qjs_sel_get_anchor_offset, null);
+    webidlDefineGetterSetter(ctx, sel_proto, "focusNode", qjs_sel_get_focus_node, null);
+    webidlDefineGetterSetter(ctx, sel_proto, "focusOffset", qjs_sel_get_focus_offset, null);
+    webidlDefineGetterSetter(ctx, sel_proto, "isCollapsed", qjs_sel_get_is_collapsed, null);
+    webidlDefineGetterSetter(ctx, sel_proto, "rangeCount", qjs_sel_get_range_count, null);
+    webidlDefineGetterSetter(ctx, sel_proto, "type", qjs_sel_get_type, null);
+    webidlDefineGetterSetter(ctx, sel_proto, "direction", qjs_sel_get_direction, null);
+
+    webidlDefineMethod(ctx, sel_proto, "getRangeAt", qjs_sel_get_range_at, 1);
+    webidlDefineMethod(ctx, sel_proto, "addRange", qjs_sel_add_range, 1);
+    webidlDefineMethod(ctx, sel_proto, "removeRange", qjs_sel_remove_range, 1);
+    webidlDefineMethod(ctx, sel_proto, "removeAllRanges", qjs_sel_remove_all_ranges, 0);
+    webidlDefineMethod(ctx, sel_proto, "empty", qjs_sel_empty, 0);
+    webidlDefineMethod(ctx, sel_proto, "collapse", qjs_sel_collapse, 1);
+    webidlDefineMethod(ctx, sel_proto, "setPosition", qjs_sel_set_position, 1);
+    webidlDefineMethod(ctx, sel_proto, "collapseToStart", qjs_sel_collapse_to_start, 0);
+    webidlDefineMethod(ctx, sel_proto, "collapseToEnd", qjs_sel_collapse_to_end, 0);
+    webidlDefineMethod(ctx, sel_proto, "extend", qjs_sel_extend, 1);
+    webidlDefineMethod(ctx, sel_proto, "setBaseAndExtent", qjs_sel_set_base_and_extent, 4);
+    webidlDefineMethod(ctx, sel_proto, "selectAllChildren", qjs_sel_select_all_children, 1);
+    webidlDefineMethod(ctx, sel_proto, "containsNode", qjs_sel_contains_node, 1);
+    webidlDefineMethod(ctx, sel_proto, "deleteFromDocument", qjs_sel_delete_from_document, 0);
+    webidlDefineMethod(ctx, sel_proto, "modify", qjs_sel_modify, 0);
+    webidlDefineMethod(ctx, sel_proto, "toString", qjs_sel_to_string, 0);
+
+    webidlDefineToStringTag(ctx, sel_proto, "Selection");
+    JS_SetClassProto(ctx, g_selection_class_id, JS_DupValue(ctx, sel_proto));
+
+    const sel_ctor = unsafe { JS_NewCFunction2(ctx, qjs_selection_ctor, "Selection", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, sel_ctor, sel_proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Selection", sel_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, sel_proto);
+
+    webidlDefineMethod(ctx, global_obj, "__capsurf_getSelection", qjs_capsurf_get_selection, 1);
+    webidlDefineMethod(ctx, global_obj, "selOnRangeMutated", qjs_sel_on_range_mutated, 2);
+}

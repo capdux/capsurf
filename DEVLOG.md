@@ -4185,3 +4185,5 @@
   - `storage_impl.cp` 利用 `JSClassExoticMethods` 彻底移除 `Storage` 的 JS `Proxy` 包装，并同步调整 `session.cp` 使用标准 `localStorage.length/key/getItem`；`traversal_impl.cp` 接管全量 `NodeIterator`/`TreeWalker` 与节点移除修正钩子。
 - **Phase 1327B — `AbortController` / `AbortSignal` 下沉 CP 底座**:
   - 在 `abort_impl.cp` 中原生维护依赖信号链表与 `gc_mark`，支持 `AbortSignal.any()` 级联中止与 `AbortSignal.timeout()`。
+- **Phase 1328A — `Selection` 下沉 CP 底座，`range.js` 全面清零**:
+  - 继 `traversal.js` 清空后，`range.js` 亦实现 100% 清零；`Selection` 与 `Range` 均已由原生 CP 对象托管。

@@ -19,6 +19,7 @@ import { registerRangeClasses } from "./impl/range_impl.cp";
 import { registerStorageClasses } from "./impl/storage_impl.cp";
 import { registerTraversalClasses } from "./impl/traversal_impl.cp";
 import { registerAbortClasses } from "./impl/abort_impl.cp";
+import { registerSelectionClasses } from "./impl/selection_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -5485,6 +5486,7 @@ pub fn mountDom(
     registerRangeClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerStorageClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerTraversalClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
+    registerSelectionClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     defineMethod(raw_ctx, global_obj, "__capsurf_parse_html_doc", js_capsurf_parse_html_doc, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_event_subclasses", js_capsurf_register_event_subclasses, 0);
     defineMethod(raw_ctx, global_obj, "__capsurf_register_messaging_classes", js_capsurf_register_messaging_classes, 0);
