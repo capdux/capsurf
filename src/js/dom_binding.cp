@@ -53,6 +53,7 @@ import { registerNodeCoreClasses } from "./impl/node_core_impl.cp";
 import { registerCssomRuleClasses } from "./impl/cssom_rules_impl.cp";
 import { registerHtmlClassesBatch1 } from "./impl/html_classes_batch1_impl.cp";
 import { registerHtmlClassesBatch2 } from "./impl/html_classes_batch2_impl.cp";
+import { registerHtmlClassesBatch3 } from "./impl/html_classes_batch3_impl.cp";
 import { registerHtmlShimParser } from "./impl/html_shim_parser_impl.cp";
 import {
     JSRuntime,
@@ -5672,6 +5673,7 @@ pub fn mountDom(
     register_html_reflect_all(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerHtmlClassesBatch1(raw_ctx, global_obj);
     registerHtmlClassesBatch2(raw_ctx, global_obj);
+    registerHtmlClassesBatch3(raw_ctx, global_obj);
     registerEventsCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerStandaloneEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerUiEventSubclasses(raw_ctx, ctx.runtime.raw_rt, global_obj);

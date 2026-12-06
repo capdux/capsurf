@@ -6507,3 +6507,6 @@
 - **Phase 1343A (`DataTransfer*` & `file.js` Native CP Sink)**:
   - `src/js/impl/blob_file_impl.cp` (增强): 新增原生 `DataTransferItem`、`DataTransferItemList`（Exotic 索引）、`DataTransfer` 与 `__capsurf_createFileList`。
   - `src/js/shim/file.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 精简 `file.js` 至 9 行桥接；`runtime.js` 降至 `2,170,802` B（-13,579 B）。
+- **Phase 1343B (11 `HTML*Element` Classes Native CP Sink — Batch 3)**:
+  - `src/js/impl/html_classes_batch3_impl.cp` (新增/接入): 原生实现 Slot/Picture/Source/DataList/Embed/Track/Media/Video/Audio(+`Audio`)/Template 共 11 个 HTML 元素类。
+  - `src/js/dom_binding.cp`, `src/js/shim/element/html-classes.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 注册并删除 `html-classes.js` 923 行；`runtime.js` 降至 `2,130,757` B（-40,045 B）。

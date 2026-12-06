@@ -4247,3 +4247,5 @@
   - `canvas2d.js` 彻底清空，`OffscreenCanvas` 原生通过 Test 7；`runtime.js` 降至 `2,184,381` B（累计瘦身 2,099,635 B）。
 - **Phase 1343A — `DataTransfer` 与 `file.js` 全量下沉 CP 底座**:
   - `blob_file_impl.cp` 补齐 `DataTransfer`/`DataTransferItem`/`DataTransferItemList` 与 `createFileList` 桥接，`file.js` 精简至 9 行，`runtime.js` 降至 `2,170,802` B（累计瘦身 2,113,214 B）。
+- **Phase 1343B — Batch 3 媒体/Slot/Template 类下沉 CP 底座**:
+  - `html_classes_batch3_impl.cp` 一次编译通过，`html-classes.js` 删减 923 行，`runtime.js` 降至 `2,130,757` B（累计瘦身 2,153,259 B）。

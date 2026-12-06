@@ -1,0 +1,3584 @@
+// src/js/impl/html_classes_batch3_impl.cp
+// Native CP implementation for Batch 3 HTML Element classes:
+// HTMLSlotElement, HTMLPictureElement, HTMLSourceElement, HTMLDataListElement,
+// HTMLTrackElement, HTMLMediaElement, HTMLVideoElement, HTMLAudioElement (+ Audio),
+// HTMLTemplateElement, HTMLEmbedElement
+
+import {
+    JSRuntime,
+    JSContext,
+    JSClassDef,
+    JSGCObjectHeader,
+    JSValue,
+    JS_GetRuntime,
+    JS_NewClassID,
+    JS_NewClass,
+    JS_NewObject,
+    JS_NewObjectClass,
+    JS_NewArray,
+    JS_IsFunction,
+    JS_IsArray,
+    JS_SetClassProto,
+    JS_SetPrototype,
+    JS_SetConstructor,
+    JS_GetPropertyStr,
+    JS_SetPropertyStr,
+    JS_GetProperty,
+    JS_DefinePropertyValue,
+    JS_GetPropertyUint32,
+    JS_SetPropertyUint32,
+    JS_NewAtom,
+    JS_FreeAtom,
+    JS_ValueToAtom,
+    JS_AtomToCStringLen,
+    JS_DefinePropertyGetSet,
+    JS_DefinePropertyValueStr,
+    JS_NewCFunction2,
+    JS_NewCFunctionData2,
+    JS_CFUNC_generic,
+    JS_CFUNC_constructor,
+    JS_Call,
+    JS_CallConstructor,
+    JS_ToCStringLen2,
+    JS_FreeCString,
+    JS_ToBool,
+    JS_ToInt32,
+    JS_ToFloat64,
+    JS_FreeValue,
+    JS_FreeValueRT,
+    JS_DupValue,
+    JS_GetOpaque,
+    JS_SetOpaque,
+    JS_MarkValue,
+    JS_GetGlobalObject,
+    JS_GetException,
+    JS_NewPromiseCapability,
+    JS_PROP_C_W_E,
+    JS_PROP_CONFIGURABLE,
+    JS_TAG_OBJECT,
+    JS_TAG_UNDEFINED,
+    JS_TAG_NULL,
+    JS_TAG_BOOL,
+    JS_TAG_INT,
+    JS_TAG_STRING,
+    jsInt,
+    jsFloat,
+    jsBool,
+    jsNull,
+    jsUndefined,
+    jsException,
+    jsNewString,
+    jsIsNull,
+    jsIsUndefined,
+    jsIsException,
+} from "../qjs_engine.cp";
+import {
+    webidlRegisterDescriptor,
+    webidlThrowTypeError,
+    webidlThrowDOMException,
+    webidlDefineMethod,
+    webidlDefineGetterSetter,
+    webidlDefineToStringTag,
+} from "../webidl_runtime.cp";
+import {
+    htmlReflectGetStr,
+    htmlReflectSetStr,
+    htmlReflectGetBool,
+    htmlReflectSetBool,
+} from "./html_reflect_impl.cp";
+
+pub let g_batch3_realm_state_class_id: u32 = 0;
+pub let g_html_slot_element_class_id: u32 = 0;
+pub let g_html_picture_element_class_id: u32 = 0;
+pub let g_html_source_element_class_id: u32 = 0;
+pub let g_html_datalist_element_class_id: u32 = 0;
+pub let g_html_track_element_class_id: u32 = 0;
+pub let g_html_media_element_class_id: u32 = 0;
+pub let g_html_video_element_class_id: u32 = 0;
+pub let g_html_audio_element_class_id: u32 = 0;
+pub let g_html_template_element_class_id: u32 = 0;
+pub let g_html_embed_element_class_id: u32 = 0;
+
+struct Batch3RealmState {
+    media_state: JSValue,
+}
+
+@c fn qjs_batch3_realm_state_gc_mark(
+    rt: *JSRuntime,
+    val: JSValue,
+    mark_func: (@c fn(*JSRuntime, *JSGCObjectHeader))?,
+) {
+    if (ptr := JS_GetOpaque(val, g_batch3_realm_state_class_id)) {
+        const s = unsafe { @as(*Batch3RealmState, @ptrCast(ptr)) };
+        JS_MarkValue(rt, s.media_state, mark_func);
+    }
+}
+
+@c fn qjs_batch3_realm_state_finalizer(rt: *JSRuntime, val: JSValue) {
+    if (ptr := JS_GetOpaque(val, g_batch3_realm_state_class_id)) {
+        const s = unsafe { @as(*Batch3RealmState, @ptrCast(ptr)) };
+        JS_FreeValueRT(rt, s.media_state);
+        std.heap.c_allocator.destroy(s);
+    }
+}
+
+// ============================================================================
+// JS Call & Value Helpers
+// ============================================================================
+
+fn isObjectOrFunction(v: JSValue): bool {
+    return v.tag == JS_TAG_OBJECT;
+}
+
+fn jsCall0(ctx: *JSContext, func: JSValue, this_val: JSValue): JSValue {
+    let dummy: [1]JSValue = [jsUndefined()];
+    return JS_Call(ctx, func, this_val, 0, unsafe { @ptrCast(&dummy[0]) });
+}
+
+fn jsCall1(ctx: *JSContext, func: JSValue, this_val: JSValue, a0: JSValue): JSValue {
+    let args: [1]JSValue = [a0];
+    return JS_Call(ctx, func, this_val, 1, unsafe { @ptrCast(&args[0]) });
+}
+
+fn jsCall2(ctx: *JSContext, func: JSValue, this_val: JSValue, a0: JSValue, a1: JSValue): JSValue {
+    let args: [2]JSValue = [a0, a1];
+    return JS_Call(ctx, func, this_val, 2, unsafe { @ptrCast(&args[0]) });
+}
+
+fn jsNewGlobalInstance(ctx: *JSContext, ctor_name: [*:0]const u8): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, ctor_name) };
+    defer JS_FreeValue(ctx, ctor);
+    if (!JS_IsFunction(ctx, ctor)) return jsUndefined();
+    let dummy: [1]JSValue = [jsUndefined()];
+    return JS_CallConstructor(ctx, ctor, 0, unsafe { @ptrCast(&dummy[0]) });
+}
+
+fn jsNewGlobalInstance1(ctx: *JSContext, ctor_name: [*:0]const u8, a0: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, ctor_name) };
+    defer JS_FreeValue(ctx, ctor);
+    if (!JS_IsFunction(ctx, ctor)) return jsUndefined();
+    let args: [1]JSValue = [a0];
+    return JS_CallConstructor(ctx, ctor, 1, unsafe { @ptrCast(&args[0]) });
+}
+
+fn jsNewGlobalInstance2(ctx: *JSContext, ctor_name: [*:0]const u8, a0: JSValue, a1: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, g, ctor_name) };
+    defer JS_FreeValue(ctx, ctor);
+    if (!JS_IsFunction(ctx, ctor)) return jsUndefined();
+    let args: [2]JSValue = [a0, a1];
+    return JS_CallConstructor(ctx, ctor, 2, unsafe { @ptrCast(&args[0]) });
+}
+
+fn jsObjectIs(ctx: *JSContext, a: JSValue, b: JSValue): bool {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    const is_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "is") };
+    defer JS_FreeValue(ctx, is_fn);
+    if (JS_IsFunction(ctx, is_fn)) {
+        const res = jsCall2(ctx, is_fn, obj_ctor, a, b);
+        const eq = JS_ToBool(ctx, res) > 0;
+        JS_FreeValue(ctx, res);
+        return eq;
+    }
+    return false;
+}
+
+fn getJsArrayLen(ctx: *JSContext, arr: JSValue): u32 {
+    const lv = unsafe { JS_GetPropertyStr(ctx, arr, "length") };
+    defer JS_FreeValue(ctx, lv);
+    let n: i32 = 0;
+    * = JS_ToInt32(ctx, &n, lv);
+    return if (n > 0) @as(u32, @intCast(n)) else 0;
+}
+
+fn jsArrayFrom(ctx: *JSContext, val: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const arr_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Array") };
+    defer JS_FreeValue(ctx, arr_ctor);
+    const from_fn = unsafe { JS_GetPropertyStr(ctx, arr_ctor, "from") };
+    defer JS_FreeValue(ctx, from_fn);
+    if (JS_IsFunction(ctx, from_fn)) {
+        return jsCall1(ctx, from_fn, arr_ctor, val);
+    }
+    return JS_NewArray(ctx);
+}
+
+fn getBatch3MediaWeakMap(ctx: *JSContext): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const holder = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_batch3_realm_state") };
+    defer JS_FreeValue(ctx, holder);
+    if (ptr := JS_GetOpaque(holder, g_batch3_realm_state_class_id)) {
+        const s = unsafe { @as(*Batch3RealmState, @ptrCast(ptr)) };
+        return s.media_state;
+    }
+    return jsUndefined();
+}
+
+fn toJsStringVal(ctx: *JSContext, v: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const str_ctor = unsafe { JS_GetPropertyStr(ctx, g, "String") };
+    defer JS_FreeValue(ctx, str_ctor);
+    if (JS_IsFunction(ctx, str_ctor)) {
+        return jsCall1(ctx, str_ctor, jsUndefined(), v);
+    }
+    return JS_DupValue(ctx, v);
+}
+
+fn callGetAttribute(ctx: *JSContext, el: JSValue, attr_name: []const u8): JSValue {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsNull();
+    const k = jsNewString(ctx, attr_name);
+    defer JS_FreeValue(ctx, k);
+    return jsCall1(ctx, fn_val, el, k);
+}
+
+fn callSetAttribute(ctx: *JSContext, el: JSValue, attr_name: []const u8, val: JSValue): JSValue {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, el, "setAttribute") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    const k = jsNewString(ctx, attr_name);
+    defer JS_FreeValue(ctx, k);
+    const s = toJsStringVal(ctx, val);
+    defer JS_FreeValue(ctx, s);
+    return jsCall2(ctx, fn_val, el, k, s);
+}
+
+fn callRemoveAttribute(ctx: *JSContext, el: JSValue, attr_name: []const u8): JSValue {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, el, "removeAttribute") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    const k = jsNewString(ctx, attr_name);
+    defer JS_FreeValue(ctx, k);
+    return jsCall1(ctx, fn_val, el, k);
+}
+
+fn callHasAttribute(ctx: *JSContext, el: JSValue, attr_name: []const u8): bool {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, el, "hasAttribute") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return false;
+    const k = jsNewString(ctx, attr_name);
+    defer JS_FreeValue(ctx, k);
+    const res = jsCall1(ctx, fn_val, el, k);
+    const b = JS_ToBool(ctx, res) > 0;
+    JS_FreeValue(ctx, res);
+    return b;
+}
+
+fn upgradeElementIfAvail(ctx: *JSContext, node: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const upg = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_upgradeElement") };
+    defer JS_FreeValue(ctx, upg);
+    if (JS_IsFunction(ctx, upg)) {
+        const res = jsCall1(ctx, upg, jsUndefined(), node);
+        if (!jsIsException(res) && !jsIsUndefined(res)) return res;
+        JS_FreeValue(ctx, res);
+    }
+    return JS_DupValue(ctx, node);
+}
+
+fn dispatchSimpleEvent(ctx: *JSContext, target: JSValue, ev_name: []const u8, bubbles: bool, cancelable: bool, composed: bool) {
+    if (!isObjectOrFunction(target)) return;
+    const disp = unsafe { JS_GetPropertyStr(ctx, target, "dispatchEvent") };
+    defer JS_FreeValue(ctx, disp);
+    if (!JS_IsFunction(ctx, disp)) return;
+    const ename = jsNewString(ctx, ev_name);
+    defer JS_FreeValue(ctx, ename);
+    const opts = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, opts, "bubbles", jsBool(bubbles));
+        * = JS_SetPropertyStr(ctx, opts, "cancelable", jsBool(cancelable));
+        * = JS_SetPropertyStr(ctx, opts, "composed", jsBool(composed));
+    }
+    defer JS_FreeValue(ctx, opts);
+    const ev = jsNewGlobalInstance2(ctx, "Event", ename, opts);
+    defer JS_FreeValue(ctx, ev);
+    if (isObjectOrFunction(ev)) {
+        const res = jsCall1(ctx, disp, target, ev);
+        JS_FreeValue(ctx, res);
+    }
+}
+
+fn scheduleMicrotaskWithData(ctx: *JSContext, cb: @c fn(*JSContext, JSValue, i32, [*]const JSValue!, i32, [*]JSValue!): JSValue, data_len: i32, data: [*]JSValue!) {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_val = unsafe { JS_NewCFunctionData2(ctx, cb, "", 0, 0, data_len, data) };
+    defer JS_FreeValue(ctx, fn_val);
+    const qm = unsafe { JS_GetPropertyStr(ctx, g, "queueMicrotask") };
+    defer JS_FreeValue(ctx, qm);
+    if (JS_IsFunction(ctx, qm)) {
+        const res = jsCall1(ctx, qm, jsUndefined(), fn_val);
+        JS_FreeValue(ctx, res);
+        return;
+    }
+    const prom_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Promise") };
+    defer JS_FreeValue(ctx, prom_ctor);
+    const resolve_fn = unsafe { JS_GetPropertyStr(ctx, prom_ctor, "resolve") };
+    defer JS_FreeValue(ctx, resolve_fn);
+    if (JS_IsFunction(ctx, resolve_fn)) {
+        const p = jsCall0(ctx, resolve_fn, prom_ctor);
+        defer JS_FreeValue(ctx, p);
+        const then_fn = unsafe { JS_GetPropertyStr(ctx, p, "then") };
+        defer JS_FreeValue(ctx, then_fn);
+        if (JS_IsFunction(ctx, then_fn)) {
+            const res = jsCall1(ctx, then_fn, p, fn_val);
+            JS_FreeValue(ctx, res);
+        }
+    }
+}
+
+fn asciiLowerEq(a: []const u8, b_lower: []const u8): bool {
+    if (a.len != b_lower.len) return false;
+    let i: usize = 0;
+    while (i < a.len) : (i += 1) {
+        let ch = a[i];
+        if (ch >= 'A' && ch <= 'Z') ch += 32;
+        if (ch != b_lower[i]) return false;
+    }
+    return true;
+}
+
+fn asciiStartsWith(s: []const u8, prefix: []const u8): bool {
+    if (s.len < prefix.len) return false;
+    return std.mem.eql(u8, s[0..prefix.len], prefix);
+}
+
+fn asciiTrimSpace(s: []const u8): []const u8 {
+    let start: usize = 0;
+    while (start < s.len && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r' || s[start] == '\x0c')) : (start += 1) {}
+    let end: usize = s.len;
+    while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\n' || s[end - 1] == '\r' || s[end - 1] == '\x0c')) : (end -= 1) {}
+    return s[start..end];
+}
+
+fn asciiTrimControl(s: []const u8): []const u8 {
+    let start: usize = 0;
+    while (start < s.len && s[start] <= 0x20) : (start += 1) {}
+    let end: usize = s.len;
+    while (end > start && s[end - 1] <= 0x20) : (end -= 1) {}
+    return s[start..end];
+}
+
+fn getLowerTagName(ctx: *JSContext, node: JSValue): []const u8 {
+    let tag_v = unsafe { JS_GetPropertyStr(ctx, node, "localName") };
+    if (jsIsUndefined(tag_v) || jsIsNull(tag_v)) {
+        JS_FreeValue(ctx, tag_v);
+        tag_v = unsafe { JS_GetPropertyStr(ctx, node, "tagName") };
+    }
+    if (jsIsUndefined(tag_v) || jsIsNull(tag_v)) {
+        JS_FreeValue(ctx, tag_v);
+        return "";
+    }
+    let tlen: usize = 0;
+    const tptr = JS_ToCStringLen2(ctx, &tlen, tag_v, 0);
+    defer {
+        if (tptr != null) JS_FreeCString(ctx, tptr);
+        JS_FreeValue(ctx, tag_v);
+    }
+    if (tptr == null) return "";
+    const ts = unsafe { tptr.?[0..tlen] };
+    if (asciiLowerEq(ts, "slot")) return "slot";
+    if (asciiLowerEq(ts, "option")) return "option";
+    if (asciiLowerEq(ts, "track")) return "track";
+    return "";
+}
+
+fn resolveUrlAgainstBase(ctx: *JSContext, raw_js: JSValue, base_js: JSValue): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const url_ctor = unsafe { JS_GetPropertyStr(ctx, g, "URL") };
+    defer JS_FreeValue(ctx, url_ctor);
+    if (!JS_IsFunction(ctx, url_ctor)) return JS_DupValue(ctx, raw_js);
+    let args: [2]JSValue = [raw_js, base_js];
+    const u = JS_CallConstructor(ctx, url_ctor, 2, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(u)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return JS_DupValue(ctx, raw_js);
+    }
+    defer JS_FreeValue(ctx, u);
+    const href = unsafe { JS_GetPropertyStr(ctx, u, "href") };
+    if (jsIsUndefined(href) || jsIsException(href)) {
+        if (jsIsException(href)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
+        JS_FreeValue(ctx, href);
+        return JS_DupValue(ctx, raw_js);
+    }
+    return href;
+}
+
+fn getDocOrLocationBaseURI(ctx: *JSContext, fallback_url: []const u8): JSValue {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    if (isObjectOrFunction(doc)) {
+        const bu = unsafe { JS_GetPropertyStr(ctx, doc, "baseURI") };
+        JS_FreeValue(ctx, doc);
+        if (!jsIsUndefined(bu) && !jsIsNull(bu) && JS_ToBool(ctx, bu) > 0) {
+            return bu;
+        }
+        JS_FreeValue(ctx, bu);
+    } else {
+        JS_FreeValue(ctx, doc);
+    }
+    const loc = unsafe { JS_GetPropertyStr(ctx, g, "location") };
+    if (isObjectOrFunction(loc)) {
+        const lh = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+        JS_FreeValue(ctx, loc);
+        if (!jsIsUndefined(lh) && !jsIsNull(lh) && JS_ToBool(ctx, lh) > 0) {
+            return lh;
+        }
+        JS_FreeValue(ctx, lh);
+    } else {
+        JS_FreeValue(ctx, loc);
+    }
+    return jsNewString(ctx, fallback_url);
+}
+
+fn resolveMediaUrlJS(ctx: *JSContext, el: JSValue, raw: JSValue): JSValue {
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
+    const str_val = toJsStringVal(ctx, raw);
+    defer JS_FreeValue(ctx, str_val);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, str_val, 0);
+    if (ptr == null) return jsNewString(ctx, "");
+    const trimmed = asciiTrimControl(unsafe { ptr.?[0..len] });
+    const trimmed_js = jsNewString(ctx, trimmed);
+    JS_FreeCString(ctx, ptr);
+    defer JS_FreeValue(ctx, trimmed_js);
+
+    let base_js = jsUndefined();
+    if (isObjectOrFunction(el)) {
+        const owner_doc = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+        if (isObjectOrFunction(owner_doc)) {
+            const bu = unsafe { JS_GetPropertyStr(ctx, owner_doc, "baseURI") };
+            if (!jsIsUndefined(bu) && !jsIsNull(bu)) {
+                let blen: usize = 0;
+                const bptr = JS_ToCStringLen2(ctx, &blen, bu, 0);
+                if (bptr != null) {
+                    const bs = unsafe { bptr.?[0..blen] };
+                    if (bs.len > 0 && !std.mem.eql(u8, bs, "about:blank")) {
+                        base_js = JS_DupValue(ctx, bu);
+                    }
+                    JS_FreeCString(ctx, bptr);
+                }
+            }
+            JS_FreeValue(ctx, bu);
+        }
+        JS_FreeValue(ctx, owner_doc);
+    }
+    if (jsIsUndefined(base_js)) {
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const loc = unsafe { JS_GetPropertyStr(ctx, g, "location") };
+        if (isObjectOrFunction(loc)) {
+            const lh = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+            if (!jsIsUndefined(lh) && !jsIsNull(lh) && JS_ToBool(ctx, lh) > 0) {
+                base_js = lh;
+            } else {
+                JS_FreeValue(ctx, lh);
+            }
+        }
+        JS_FreeValue(ctx, loc);
+    }
+    if (jsIsUndefined(base_js)) {
+        base_js = jsNewString(ctx, "about:blank");
+    }
+    defer JS_FreeValue(ctx, base_js);
+    return resolveUrlAgainstBase(ctx, trimmed_js, base_js);
+}
+
+// ============================================================================
+// Reflected Attribute Helpers
+// ============================================================================
+
+const B3_STR_ATTRS: [11][]const u8 = [
+    "name",
+    "srcset",
+    "type",
+    "media",
+    "sizes",
+    "width",
+    "height",
+    "align",
+    "srclang",
+    "label",
+    "preload",
+];
+
+@c fn qjs_b3_reflect_str_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    if (magic < 0 || magic >= 11) return jsNewString(ctx, "");
+    const attr = B3_STR_ATTRS[@as(usize, @intCast(magic))];
+    return htmlReflectGetStr(ctx, this_val, attr);
+}
+
+@c fn qjs_b3_reflect_str_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = func_data;
+    if (magic < 0 || magic >= 11) return jsUndefined();
+    const attr = B3_STR_ATTRS[@as(usize, @intCast(magic))];
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, attr, v);
+}
+
+fn defineB3ReflectStr(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, magic: i32) {
+    const atom = unsafe { JS_NewAtom(ctx, prop_name) };
+    defer JS_FreeAtom(ctx, atom);
+    let dummy: [1]JSValue = [jsUndefined()];
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b3_reflect_str_get, prop_name, 0, magic, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b3_reflect_str_set, prop_name, 1, magic, 0, @ptrCast(&dummy[0])) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+const B3_BOOL_ATTRS: [8][]const u8 = [
+    "default",
+    "autoplay",
+    "controls",
+    "loop",
+    "muted",
+    "shadowrootdelegatesfocus",
+    "shadowrootclonable",
+    "shadowrootserializable",
+];
+
+@c fn qjs_b3_reflect_bool_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    if (magic < 0 || magic >= 8) return jsBool(false);
+    const attr = B3_BOOL_ATTRS[@as(usize, @intCast(magic))];
+    return htmlReflectGetBool(ctx, this_val, attr);
+}
+
+@c fn qjs_b3_reflect_bool_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = func_data;
+    if (magic < 0 || magic >= 8) return jsUndefined();
+    const attr = B3_BOOL_ATTRS[@as(usize, @intCast(magic))];
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetBool(ctx, this_val, attr, v);
+}
+
+fn defineB3ReflectBool(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, magic: i32) {
+    const atom = unsafe { JS_NewAtom(ctx, prop_name) };
+    defer JS_FreeAtom(ctx, atom);
+    let dummy: [1]JSValue = [jsUndefined()];
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_b3_reflect_bool_get, prop_name, 0, magic, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_b3_reflect_bool_set, prop_name, 1, magic, 0, @ptrCast(&dummy[0])) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
+}
+
+// ============================================================================
+// 1. HTMLSlotElement
+// ============================================================================
+
+fn collectSlotsWalk(ctx: *JSContext, node: JSValue, slots_arr: JSValue, idx_ptr: *u32) {
+    if (!isObjectOrFunction(node)) return;
+    let kids = unsafe { JS_GetPropertyStr(ctx, node, "_children") };
+    if (!JS_IsArray(kids)) {
+        JS_FreeValue(ctx, kids);
+        const cn = unsafe { JS_GetPropertyStr(ctx, node, "childNodes") };
+        if (isObjectOrFunction(cn)) {
+            kids = jsArrayFrom(ctx, cn);
+        } else {
+            kids = JS_NewArray(ctx);
+        }
+        JS_FreeValue(ctx, cn);
+    }
+    defer JS_FreeValue(ctx, kids);
+    const len = getJsArrayLen(ctx, kids);
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const c = JS_GetPropertyUint32(ctx, kids, i);
+        defer JS_FreeValue(ctx, c);
+        if (!isObjectOrFunction(c)) continue;
+        const ntv = unsafe { JS_GetPropertyStr(ctx, c, "nodeType") };
+        let nt: i32 = 0;
+        * = JS_ToInt32(ctx, &nt, ntv);
+        JS_FreeValue(ctx, ntv);
+        if (nt == 1) {
+            const tag = getLowerTagName(ctx, c);
+            if (std.mem.eql(u8, tag, "slot")) {
+                const up = upgradeElementIfAvail(ctx, c);
+                * = JS_SetPropertyUint32(ctx, slots_arr, idx_ptr.*, up);
+                idx_ptr.* += 1;
+            }
+            collectSlotsWalk(ctx, c, slots_arr, idx_ptr);
+        }
+    }
+}
+
+fn collectSlotsInShadowRootJS(ctx: *JSContext, root: JSValue): JSValue {
+    const slots = JS_NewArray(ctx);
+    let idx: u32 = 0;
+    if (isObjectOrFunction(root)) {
+        collectSlotsWalk(ctx, root, slots, &idx);
+    }
+    return slots;
+}
+
+fn getAttrStrOrEmpty(ctx: *JSContext, el: JSValue, attr: []const u8): JSValue {
+    const v = callGetAttribute(ctx, el, attr);
+    if (jsIsNull(v) || jsIsUndefined(v)) {
+        JS_FreeValue(ctx, v);
+        return jsNewString(ctx, "");
+    }
+    const sv = toJsStringVal(ctx, v);
+    JS_FreeValue(ctx, v);
+    return sv;
+}
+
+fn jsStringsEqual(ctx: *JSContext, a: JSValue, b: JSValue): bool {
+    let alen: usize = 0;
+    const aptr = JS_ToCStringLen2(ctx, &alen, a, 0);
+    let blen: usize = 0;
+    const bptr = JS_ToCStringLen2(ctx, &blen, b, 0);
+    defer {
+        if (aptr != null) JS_FreeCString(ctx, aptr);
+        if (bptr != null) JS_FreeCString(ctx, bptr);
+    }
+    if (aptr == null || bptr == null) return false;
+    return std.mem.eql(u8, unsafe { aptr.?[0..alen] }, unsafe { bptr.?[0..blen] });
+}
+
+fn computeAssignedNodesForSlotJS(ctx: *JSContext, slot: JSValue): JSValue {
+    const empty = JS_NewArray(ctx);
+    if (!isObjectOrFunction(slot)) return empty;
+    const grn = unsafe { JS_GetPropertyStr(ctx, slot, "getRootNode") };
+    defer JS_FreeValue(ctx, grn);
+    if (!JS_IsFunction(ctx, grn)) return empty;
+    const root = jsCall0(ctx, grn, slot);
+    defer JS_FreeValue(ctx, root);
+    if (!isObjectOrFunction(root)) return empty;
+    const host = unsafe { JS_GetPropertyStr(ctx, root, "host") };
+    defer JS_FreeValue(ctx, host);
+    if (!isObjectOrFunction(host)) return empty;
+
+    const sa = unsafe { JS_GetPropertyStr(ctx, root, "slotAssignment") };
+    let is_manual = false;
+    if (!jsIsUndefined(sa) && !jsIsNull(sa)) {
+        let salen: usize = 0;
+        const saptr = JS_ToCStringLen2(ctx, &salen, sa, 0);
+        if (saptr != null) {
+            is_manual = std.mem.eql(u8, unsafe { saptr.?[0..salen] }, "manual");
+            JS_FreeCString(ctx, saptr);
+        }
+    }
+    JS_FreeValue(ctx, sa);
+
+    if (is_manual) {
+        const manual = unsafe { JS_GetPropertyStr(ctx, slot, "_manualAssignedNodes") };
+        defer JS_FreeValue(ctx, manual);
+        if (!JS_IsArray(manual)) return empty;
+        const mlen = getJsArrayLen(ctx, manual);
+        let out_idx: u32 = 0;
+        let i: u32 = 0;
+        while (i < mlen) : (i += 1) {
+            const n = JS_GetPropertyUint32(ctx, manual, i);
+            if (isObjectOrFunction(n)) {
+                const pn = unsafe { JS_GetPropertyStr(ctx, n, "parentNode") };
+                const ms = unsafe { JS_GetPropertyStr(ctx, n, "_manualSlot") };
+                const ok = jsObjectIs(ctx, pn, host) && jsObjectIs(ctx, ms, slot);
+                JS_FreeValue(ctx, pn);
+                JS_FreeValue(ctx, ms);
+                if (ok) {
+                    * = JS_SetPropertyUint32(ctx, empty, out_idx, n);
+                    out_idx += 1;
+                    continue;
+                }
+            }
+            JS_FreeValue(ctx, n);
+        }
+        return empty;
+    }
+
+    const slot_name = getAttrStrOrEmpty(ctx, slot, "name");
+    defer JS_FreeValue(ctx, slot_name);
+    const slots = collectSlotsInShadowRootJS(ctx, root);
+    defer JS_FreeValue(ctx, slots);
+    const slen = getJsArrayLen(ctx, slots);
+    let first_match = jsNull();
+    let si: u32 = 0;
+    while (si < slen) : (si += 1) {
+        const s = JS_GetPropertyUint32(ctx, slots, si);
+        const sname = getAttrStrOrEmpty(ctx, s, "name");
+        const eq = jsStringsEqual(ctx, sname, slot_name);
+        JS_FreeValue(ctx, sname);
+        if (eq) {
+            first_match = s;
+            break;
+        }
+        JS_FreeValue(ctx, s);
+    }
+    defer JS_FreeValue(ctx, first_match);
+    if (!jsObjectIs(ctx, first_match, slot)) return empty;
+
+    let host_kids = unsafe { JS_GetPropertyStr(ctx, host, "childNodes") };
+    if (isObjectOrFunction(host_kids)) {
+        const arr = jsArrayFrom(ctx, host_kids);
+        JS_FreeValue(ctx, host_kids);
+        host_kids = arr;
+    } else {
+        JS_FreeValue(ctx, host_kids);
+        const ch = unsafe { JS_GetPropertyStr(ctx, host, "_children") };
+        host_kids = if (isObjectOrFunction(ch)) jsArrayFrom(ctx, ch) else JS_NewArray(ctx);
+        JS_FreeValue(ctx, ch);
+    }
+    defer JS_FreeValue(ctx, host_kids);
+
+    let slot_name_len: usize = 0;
+    const sn_ptr = JS_ToCStringLen2(ctx, &slot_name_len, slot_name, 0);
+    const is_empty_slot_name = slot_name_len == 0;
+    if (sn_ptr != null) JS_FreeCString(ctx, sn_ptr);
+
+    const hlen = getJsArrayLen(ctx, host_kids);
+    let out_idx: u32 = 0;
+    let hi: u32 = 0;
+    while (hi < hlen) : (hi += 1) {
+        const child = JS_GetPropertyUint32(ctx, host_kids, hi);
+        if (!isObjectOrFunction(child)) {
+            JS_FreeValue(ctx, child);
+            continue;
+        }
+        const ntv = unsafe { JS_GetPropertyStr(ctx, child, "nodeType") };
+        let nt: i32 = 0;
+        * = JS_ToInt32(ctx, &nt, ntv);
+        JS_FreeValue(ctx, ntv);
+        if (nt == 1) {
+            const cslot = getAttrStrOrEmpty(ctx, child, "slot");
+            const eq = jsStringsEqual(ctx, cslot, slot_name);
+            JS_FreeValue(ctx, cslot);
+            if (eq) {
+                * = JS_SetPropertyUint32(ctx, empty, out_idx, child);
+                out_idx += 1;
+                continue;
+            }
+        } else if (nt == 3 && is_empty_slot_name) {
+            * = JS_SetPropertyUint32(ctx, empty, out_idx, child);
+            out_idx += 1;
+            continue;
+        }
+        JS_FreeValue(ctx, child);
+    }
+    return empty;
+}
+
+fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_scheduleSlotChange") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (JS_IsFunction(ctx, fn_val)) {
+        const res = jsCall1(ctx, fn_val, jsUndefined(), host);
+        JS_FreeValue(ctx, res);
+    }
+}
+
+@c fn qjs_slot_assign(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    let i: i32 = 0;
+    while (i < argc) : (i += 1) {
+        const n = unsafe { argv[i] };
+        let ok = false;
+        if (isObjectOrFunction(n)) {
+            const ntv = unsafe { JS_GetPropertyStr(ctx, n, "nodeType") };
+            let nt: i32 = 0;
+            * = JS_ToInt32(ctx, &nt, ntv);
+            JS_FreeValue(ctx, ntv);
+            if (nt == 1 || nt == 3) ok = true;
+        }
+        if (!ok) {
+            let buf: [160]u8 = undefined;
+            const msg = std.fmt.bufPrint(&buf, "Failed to execute 'assign' on 'HTMLSlotElement': parameter {d} is not of type '(Element or Text)'.", .{i + 1}) catch "Failed to execute 'assign' on 'HTMLSlotElement': invalid parameter.";
+            return webidlThrowTypeError(ctx, msg);
+        }
+    }
+
+    let root = jsNull();
+    const grn = unsafe { JS_GetPropertyStr(ctx, this_val, "getRootNode") };
+    if (JS_IsFunction(ctx, grn)) {
+        root = jsCall0(ctx, grn, this_val);
+    }
+    JS_FreeValue(ctx, grn);
+    defer JS_FreeValue(ctx, root);
+
+    let prev = unsafe { JS_GetPropertyStr(ctx, this_val, "_manualAssignedNodes") };
+    if (!JS_IsArray(prev)) {
+        JS_FreeValue(ctx, prev);
+        prev = JS_NewArray(ctx);
+    }
+    defer JS_FreeValue(ctx, prev);
+
+    const prev_len = getJsArrayLen(ctx, prev);
+    let pi: u32 = 0;
+    while (pi < prev_len) : (pi += 1) {
+        const pn = JS_GetPropertyUint32(ctx, prev, pi);
+        if (isObjectOrFunction(pn)) {
+            const ms = unsafe { JS_GetPropertyStr(ctx, pn, "_manualSlot") };
+            if (jsObjectIs(ctx, ms, this_val)) {
+                unsafe { * = JS_SetPropertyStr(ctx, pn, "_manualSlot", jsNull()); }
+            }
+            JS_FreeValue(ctx, ms);
+        }
+        JS_FreeValue(ctx, pn);
+    }
+
+    const next = JS_NewArray(ctx);
+    const seen = jsNewGlobalInstance(ctx, "Set");
+    defer JS_FreeValue(ctx, seen);
+    const stolen_hosts = JS_NewArray(ctx);
+    defer JS_FreeValue(ctx, stolen_hosts);
+    let stolen_count: u32 = 0;
+    let next_idx: u32 = 0;
+
+    let ni: i32 = 0;
+    while (ni < argc) : (ni += 1) {
+        const n = unsafe { argv[ni] };
+        if (!isObjectOrFunction(n)) continue;
+        // seen.has(n)
+        const has_fn = unsafe { JS_GetPropertyStr(ctx, seen, "has") };
+        const has_res = if (JS_IsFunction(ctx, has_fn)) jsCall1(ctx, has_fn, seen, n) else jsBool(false);
+        JS_FreeValue(ctx, has_fn);
+        const already = JS_ToBool(ctx, has_res) > 0;
+        JS_FreeValue(ctx, has_res);
+        if (already) continue;
+
+        const add_fn = unsafe { JS_GetPropertyStr(ctx, seen, "add") };
+        if (JS_IsFunction(ctx, add_fn)) {
+            const ar = jsCall1(ctx, add_fn, seen, n);
+            JS_FreeValue(ctx, ar);
+        }
+        JS_FreeValue(ctx, add_fn);
+
+        const old_slot = unsafe { JS_GetPropertyStr(ctx, n, "_manualSlot") };
+        if (isObjectOrFunction(old_slot) && !jsObjectIs(ctx, old_slot, this_val)) {
+            unsafe { * = JS_SetPropertyStr(ctx, old_slot, "_slotchangeDirty", jsBool(true)); }
+            const old_arr = unsafe { JS_GetPropertyStr(ctx, old_slot, "_manualAssignedNodes") };
+            if (JS_IsArray(old_arr)) {
+                const filtered = JS_NewArray(ctx);
+                const olen = getJsArrayLen(ctx, old_arr);
+                let fi: u32 = 0;
+                let oi: u32 = 0;
+                while (oi < olen) : (oi += 1) {
+                    const item = JS_GetPropertyUint32(ctx, old_arr, oi);
+                    if (!jsObjectIs(ctx, item, n)) {
+                        * = JS_SetPropertyUint32(ctx, filtered, fi, item);
+                        fi += 1;
+                    } else {
+                        JS_FreeValue(ctx, item);
+                    }
+                }
+                unsafe { * = JS_SetPropertyStr(ctx, old_slot, "_manualAssignedNodes", filtered); }
+            }
+            JS_FreeValue(ctx, old_arr);
+
+            const old_grn = unsafe { JS_GetPropertyStr(ctx, old_slot, "getRootNode") };
+            const old_root = if (JS_IsFunction(ctx, old_grn)) jsCall0(ctx, old_grn, old_slot) else jsNull();
+            JS_FreeValue(ctx, old_grn);
+            if (isObjectOrFunction(old_root)) {
+                const old_host = unsafe { JS_GetPropertyStr(ctx, old_root, "host") };
+                const old_sa = unsafe { JS_GetPropertyStr(ctx, old_root, "slotAssignment") };
+                let old_manual = false;
+                let salen: usize = 0;
+                const saptr = JS_ToCStringLen2(ctx, &salen, old_sa, 0);
+                if (saptr != null) {
+                    old_manual = std.mem.eql(u8, unsafe { saptr.?[0..salen] }, "manual");
+                    JS_FreeCString(ctx, saptr);
+                }
+                JS_FreeValue(ctx, old_sa);
+                if (isObjectOrFunction(old_host) && old_manual) {
+                    let pss = unsafe { JS_GetPropertyStr(ctx, old_host, "_pendingSlotSet") };
+                    if (!isObjectOrFunction(pss)) {
+                        JS_FreeValue(ctx, pss);
+                        pss = jsNewGlobalInstance(ctx, "Set");
+                        unsafe { * = JS_SetPropertyStr(ctx, old_host, "_pendingSlotSet", JS_DupValue(ctx, pss)); }
+                    }
+                    const sadd = unsafe { JS_GetPropertyStr(ctx, pss, "add") };
+                    if (JS_IsFunction(ctx, sadd)) {
+                        const sr = jsCall1(ctx, sadd, pss, old_slot);
+                        JS_FreeValue(ctx, sr);
+                    }
+                    JS_FreeValue(ctx, sadd);
+                    JS_FreeValue(ctx, pss);
+                    * = JS_SetPropertyUint32(ctx, stolen_hosts, stolen_count, JS_DupValue(ctx, old_host));
+                    stolen_count += 1;
+                }
+                JS_FreeValue(ctx, old_host);
+            }
+            JS_FreeValue(ctx, old_root);
+        }
+        JS_FreeValue(ctx, old_slot);
+
+        unsafe { * = JS_SetPropertyStr(ctx, n, "_manualSlot", JS_DupValue(ctx, this_val)); }
+        * = JS_SetPropertyUint32(ctx, next, next_idx, JS_DupValue(ctx, n));
+        next_idx += 1;
+    }
+
+    let self_changed = prev_len != next_idx;
+    if (!self_changed) {
+        let ci: u32 = 0;
+        while (ci < next_idx) : (ci += 1) {
+            const a = JS_GetPropertyUint32(ctx, prev, ci);
+            const b = JS_GetPropertyUint32(ctx, next, ci);
+            const eq = jsObjectIs(ctx, a, b);
+            JS_FreeValue(ctx, a);
+            JS_FreeValue(ctx, b);
+            if (!eq) {
+                self_changed = true;
+                break;
+            }
+        }
+    }
+    if (self_changed) {
+        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_slotchangeDirty", jsBool(true)); }
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_manualAssignedNodes", next); }
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ep = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_domMutationEpoch") };
+    let ep_n: i32 = 0;
+    * = JS_ToInt32(ctx, &ep_n, ep);
+    JS_FreeValue(ctx, ep);
+    unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_domMutationEpoch", jsInt(ep_n + 1)); }
+
+    let root_host = jsNull();
+    let root_manual = false;
+    if (isObjectOrFunction(root)) {
+        root_host = unsafe { JS_GetPropertyStr(ctx, root, "host") };
+        const rsa = unsafe { JS_GetPropertyStr(ctx, root, "slotAssignment") };
+        let rsalen: usize = 0;
+        const rsaptr = JS_ToCStringLen2(ctx, &rsalen, rsa, 0);
+        if (rsaptr != null) {
+            root_manual = std.mem.eql(u8, unsafe { rsaptr.?[0..rsalen] }, "manual");
+            JS_FreeCString(ctx, rsaptr);
+        }
+        JS_FreeValue(ctx, rsa);
+    }
+    defer JS_FreeValue(ctx, root_host);
+
+    let shi: u32 = 0;
+    while (shi < stolen_count) : (shi += 1) {
+        const sh = JS_GetPropertyUint32(ctx, stolen_hosts, shi);
+        if (!isObjectOrFunction(root) || !jsObjectIs(ctx, sh, root_host)) {
+            callScheduleSlotChange(ctx, sh);
+        }
+        JS_FreeValue(ctx, sh);
+    }
+
+    if (isObjectOrFunction(root_host) && root_manual) {
+        let pss = unsafe { JS_GetPropertyStr(ctx, root_host, "_pendingSlotSet") };
+        if (!isObjectOrFunction(pss)) {
+            JS_FreeValue(ctx, pss);
+            pss = jsNewGlobalInstance(ctx, "Set");
+            unsafe { * = JS_SetPropertyStr(ctx, root_host, "_pendingSlotSet", JS_DupValue(ctx, pss)); }
+        }
+        const sadd = unsafe { JS_GetPropertyStr(ctx, pss, "add") };
+        if (JS_IsFunction(ctx, sadd)) {
+            const sr = jsCall1(ctx, sadd, pss, this_val);
+            JS_FreeValue(ctx, sr);
+        }
+        JS_FreeValue(ctx, sadd);
+        JS_FreeValue(ctx, pss);
+        callScheduleSlotChange(ctx, root_host);
+    }
+
+    return jsUndefined();
+}
+
+@c fn qjs_slot_assigned_nodes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const assigned = computeAssignedNodesForSlotJS(ctx, this_val);
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_lastAssignedNodes", JS_DupValue(ctx, assigned)); }
+
+    let flatten = false;
+    if (argc >= 1 && isObjectOrFunction(unsafe { argv[0] })) {
+        const fv = unsafe { JS_GetPropertyStr(ctx, argv[0], "flatten") };
+        flatten = JS_ToBool(ctx, fv) > 0;
+        JS_FreeValue(ctx, fv);
+    }
+    if (!flatten) return assigned;
+
+    const alen = getJsArrayLen(ctx, assigned);
+    let base = jsUndefined();
+    if (alen > 0) {
+        base = assigned;
+    } else {
+        JS_FreeValue(ctx, assigned);
+        let cn = unsafe { JS_GetPropertyStr(ctx, this_val, "childNodes") };
+        if (!isObjectOrFunction(cn)) {
+            JS_FreeValue(ctx, cn);
+            cn = unsafe { JS_GetPropertyStr(ctx, this_val, "_children") };
+        }
+        base = if (isObjectOrFunction(cn)) jsArrayFrom(ctx, cn) else JS_NewArray(ctx);
+        JS_FreeValue(ctx, cn);
+    }
+    defer JS_FreeValue(ctx, base);
+
+    const out = JS_NewArray(ctx);
+    let out_idx: u32 = 0;
+    const blen = getJsArrayLen(ctx, base);
+    let i: u32 = 0;
+    while (i < blen) : (i += 1) {
+        const n = JS_GetPropertyUint32(ctx, base, i);
+        if (isObjectOrFunction(n)) {
+            const ntv = unsafe { JS_GetPropertyStr(ctx, n, "nodeType") };
+            let nt: i32 = 0;
+            * = JS_ToInt32(ctx, &nt, ntv);
+            JS_FreeValue(ctx, ntv);
+            if (nt == 1 && std.mem.eql(u8, getLowerTagName(ctx, n), "slot")) {
+                const grn = unsafe { JS_GetPropertyStr(ctx, n, "getRootNode") };
+                const rn = if (JS_IsFunction(ctx, grn)) jsCall0(ctx, grn, n) else jsNull();
+                JS_FreeValue(ctx, grn);
+                let is_shadow_slot = false;
+                if (isObjectOrFunction(rn)) {
+                    const rnt_v = unsafe { JS_GetPropertyStr(ctx, rn, "nodeType") };
+                    let rnt: i32 = 0;
+                    * = JS_ToInt32(ctx, &rnt, rnt_v);
+                    JS_FreeValue(ctx, rnt_v);
+                    const rhost = unsafe { JS_GetPropertyStr(ctx, rn, "host") };
+                    is_shadow_slot = (rnt == 11) && isObjectOrFunction(rhost);
+                    JS_FreeValue(ctx, rhost);
+                }
+                JS_FreeValue(ctx, rn);
+                if (is_shadow_slot) {
+                    const an_fn = unsafe { JS_GetPropertyStr(ctx, n, "assignedNodes") };
+                    if (JS_IsFunction(ctx, an_fn)) {
+                        const opts = JS_NewObject(ctx);
+                        unsafe { * = JS_SetPropertyStr(ctx, opts, "flatten", jsBool(true)); }
+                        const sub = jsCall1(ctx, an_fn, n, opts);
+                        JS_FreeValue(ctx, opts);
+                        if (JS_IsArray(sub)) {
+                            const slen = getJsArrayLen(ctx, sub);
+                            let j: u32 = 0;
+                            while (j < slen) : (j += 1) {
+                                * = JS_SetPropertyUint32(ctx, out, out_idx, JS_GetPropertyUint32(ctx, sub, j));
+                                out_idx += 1;
+                            }
+                        }
+                        JS_FreeValue(ctx, sub);
+                    }
+                    JS_FreeValue(ctx, an_fn);
+                    JS_FreeValue(ctx, n);
+                    continue;
+                }
+            }
+        }
+        * = JS_SetPropertyUint32(ctx, out, out_idx, n);
+        out_idx += 1;
+    }
+    return out;
+}
+
+@c fn qjs_slot_assigned_elements(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const an_fn = unsafe { JS_GetPropertyStr(ctx, this_val, "assignedNodes") };
+    defer JS_FreeValue(ctx, an_fn);
+    let nodes = jsUndefined();
+    if (JS_IsFunction(ctx, an_fn)) {
+        nodes = if (argc >= 1) jsCall1(ctx, an_fn, this_val, unsafe { argv[0] }) else jsCall0(ctx, an_fn, this_val);
+    } else {
+        nodes = computeAssignedNodesForSlotJS(ctx, this_val);
+    }
+    if (jsIsException(nodes)) return nodes;
+    defer JS_FreeValue(ctx, nodes);
+    const els = JS_NewArray(ctx);
+    const nlen = getJsArrayLen(ctx, nodes);
+    let out_idx: u32 = 0;
+    let i: u32 = 0;
+    while (i < nlen) : (i += 1) {
+        const n = JS_GetPropertyUint32(ctx, nodes, i);
+        if (isObjectOrFunction(n)) {
+            const ntv = unsafe { JS_GetPropertyStr(ctx, n, "nodeType") };
+            let nt: i32 = 0;
+            * = JS_ToInt32(ctx, &nt, ntv);
+            JS_FreeValue(ctx, ntv);
+            if (nt == 1) {
+                * = JS_SetPropertyUint32(ctx, els, out_idx, n);
+                out_idx += 1;
+                continue;
+            }
+        }
+        JS_FreeValue(ctx, n);
+    }
+    return els;
+}
+
+// ============================================================================
+// 2 & 3. HTMLSourceElement & HTMLEmbedElement
+// ============================================================================
+
+@c fn qjs_source_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = callGetAttribute(ctx, this_val, "src");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
+    const base = getDocOrLocationBaseURI(ctx, "http://localhost/");
+    defer JS_FreeValue(ctx, base);
+    return resolveUrlAgainstBase(ctx, raw, base);
+}
+
+@c fn qjs_source_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const res = callSetAttribute(ctx, this_val, "src", v);
+    JS_FreeValue(ctx, res);
+    return jsUndefined();
+}
+
+@c fn qjs_source_uint_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    const attr: []const u8 = if (magic == 0) "width" else "height";
+    const raw = callGetAttribute(ctx, this_val, attr);
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsInt(0);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, raw, 0);
+    if (ptr == null) return jsInt(0);
+    defer JS_FreeCString(ctx, ptr);
+    const trimmed = asciiTrimSpace(unsafe { ptr.?[0..len] });
+    if (trimmed.len == 0) return jsInt(0);
+    // parseInt base 10 prefix
+    let i: usize = 0;
+    let neg = false;
+    if (trimmed[0] == '-') {
+        neg = true;
+        i = 1;
+    } else if (trimmed[0] == '+') {
+        i = 1;
+    }
+    if (i >= trimmed.len || trimmed[i] < '0' || trimmed[i] > '9') return jsInt(0);
+    let acc: i64 = 0;
+    while (i < trimmed.len && trimmed[i] >= '0' && trimmed[i] <= '9') : (i += 1) {
+        acc = acc * 10 + @as(i64, trimmed[i] - '0');
+        if (acc > 2147483647) return jsInt(0);
+    }
+    if (neg) return jsInt(0);
+    return jsInt(@as(i32, @intCast(acc)));
+}
+
+@c fn qjs_source_uint_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = func_data;
+    const attr: []const u8 = if (magic == 0) "width" else "height";
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let f: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &f, v) != 0) return jsException();
+    let u: u32 = 0;
+    if (!std.math.isNan(f) && !std.math.isInf(f) && f >= 0.0) {
+        const iv = @as(i64, @intFromFloat(f));
+        u = @as(u32, @truncate(@as(u64, @bitCast(iv))));
+    }
+    let buf: [24]u8 = undefined;
+    const s = std.fmt.bufPrint(&buf, "{d}", .{u}) catch "0";
+    const jstr = jsNewString(ctx, s);
+    defer JS_FreeValue(ctx, jstr);
+    const res = callSetAttribute(ctx, this_val, attr, jstr);
+    JS_FreeValue(ctx, res);
+    return jsUndefined();
+}
+
+// ============================================================================
+// 4. HTMLDataListElement
+// ============================================================================
+
+fn collectDatalistOptionsWalk(ctx: *JSContext, node: JSValue, out: JSValue, idx_ptr: *u32) {
+    let ch = unsafe { JS_GetPropertyStr(ctx, node, "firstChild") };
+    while (isObjectOrFunction(ch)) {
+        const ntv = unsafe { JS_GetPropertyStr(ctx, ch, "nodeType") };
+        let nt: i32 = 0;
+        * = JS_ToInt32(ctx, &nt, ntv);
+        JS_FreeValue(ctx, ntv);
+        if (nt == 1) {
+            if (std.mem.eql(u8, getLowerTagName(ctx, ch), "option")) {
+                const up = upgradeElementIfAvail(ctx, ch);
+                * = JS_SetPropertyUint32(ctx, out, idx_ptr.*, up);
+                idx_ptr.* += 1;
+            }
+            collectDatalistOptionsWalk(ctx, ch, out, idx_ptr);
+        }
+        const next = unsafe { JS_GetPropertyStr(ctx, ch, "nextSibling") };
+        JS_FreeValue(ctx, ch);
+        ch = next;
+    }
+    JS_FreeValue(ctx, ch);
+}
+
+@c fn qjs_datalist_options_source(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const dl = unsafe { func_data[0] };
+    const out = JS_NewArray(ctx);
+    let idx: u32 = 0;
+    if (isObjectOrFunction(dl)) {
+        collectDatalistOptionsWalk(ctx, dl, out, &idx);
+    }
+    return out;
+}
+
+@c fn qjs_datalist_options_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    let data: [1]JSValue = [this_val];
+    const src_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_datalist_options_source, "", 0, 0, 1, @ptrCast(&data[0])) };
+    defer JS_FreeValue(ctx, src_fn);
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const make_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_makeHtmlCollection") };
+    defer JS_FreeValue(ctx, make_fn);
+    if (JS_IsFunction(ctx, make_fn)) {
+        return jsCall1(ctx, make_fn, jsUndefined(), src_fn);
+    }
+    return jsNewGlobalInstance1(ctx, "HTMLCollection", src_fn);
+}
+
+// ============================================================================
+// 5. HTMLTrackElement & VTT Loader
+// ============================================================================
+
+fn getOrCreateTrackObjectJS(ctx: *JSContext, track_el: JSValue): JSValue {
+    if (!isObjectOrFunction(track_el)) return jsNull();
+    const existing = unsafe { JS_GetPropertyStr(ctx, track_el, "_textTrack") };
+    if (isObjectOrFunction(existing)) return existing;
+    JS_FreeValue(ctx, existing);
+    const tt = jsNewGlobalInstance1(ctx, "TextTrack", track_el);
+    if (!jsIsUndefined(tt) && !jsIsException(tt)) {
+        unsafe { * = JS_SetPropertyStr(ctx, track_el, "_textTrack", JS_DupValue(ctx, tt)); }
+    }
+    return tt;
+}
+
+fn parseVttTimestamp(s: []const u8): f64 {
+    const t = asciiTrimSpace(s);
+    if (t.len < 9) return std.math.nan(f64);
+    // Find dot or comma for ms
+    let sep_idx: usize = t.len;
+    let i: usize = 0;
+    while (i < t.len) : (i += 1) {
+        if (t[i] == '.' || t[i] == ',') {
+            sep_idx = i;
+            break;
+        }
+    }
+    if (sep_idx + 4 != t.len) return std.math.nan(f64);
+    const ms_s = t[sep_idx + 1 .. t.len];
+    let ms: i64 = 0;
+    let mi: usize = 0;
+    while (mi < 3) : (mi += 1) {
+        if (ms_s[mi] < '0' || ms_s[mi] > '9') return std.math.nan(f64);
+        ms = ms * 10 + @as(i64, ms_s[mi] - '0');
+    }
+    const hms = t[0..sep_idx];
+    // Split by ':' from right
+    let parts: [3]i64 = [0, 0, 0];
+    let p_count: usize = 0;
+    let end: usize = hms.len;
+    let k: usize = hms.len;
+    while (k > 0) {
+        k -= 1;
+        if (hms[k] == ':') {
+            if (p_count >= 2) return std.math.nan(f64);
+            const seg = hms[k + 1 .. end];
+            if (seg.len != 2) return std.math.nan(f64);
+            let v: i64 = 0;
+            if (seg[0] < '0' || seg[0] > '9' || seg[1] < '0' || seg[1] > '9') return std.math.nan(f64);
+            v = @as(i64, seg[0] - '0') * 10 + @as(i64, seg[1] - '0');
+            parts[p_count] = v;
+            p_count += 1;
+            end = k;
+        }
+    }
+    const first = hms[0..end];
+    if (first.len == 0) return std.math.nan(f64);
+    if (p_count == 1 && first.len != 2) return std.math.nan(f64);
+    let fv: i64 = 0;
+    let fi: usize = 0;
+    while (fi < first.len) : (fi += 1) {
+        if (first[fi] < '0' || first[fi] > '9') return std.math.nan(f64);
+        fv = fv * 10 + @as(i64, first[fi] - '0');
+    }
+    parts[p_count] = fv;
+    const sec = parts[0];
+    const min = parts[1];
+    const hr = if (p_count == 2) parts[2] else 0;
+    return @as(f64, @floatFromInt(hr * 3600 + min * 60 + sec)) + @as(f64, @floatFromInt(ms)) / 1000.0;
+}
+
+fn finishTrackVtt(ctx: *JSContext, track_el: JSValue, seq: i32, vtt_text: []const u8) {
+    const cur_seq_v = unsafe { JS_GetPropertyStr(ctx, track_el, "_vttSeq") };
+    let cur_seq: i32 = 0;
+    * = JS_ToInt32(ctx, &cur_seq, cur_seq_v);
+    JS_FreeValue(ctx, cur_seq_v);
+    if (cur_seq != seq) return;
+
+    const tt = getOrCreateTrackObjectJS(ctx, track_el);
+    defer JS_FreeValue(ctx, tt);
+    const add_cue = unsafe { JS_GetPropertyStr(ctx, tt, "addCue") };
+    defer JS_FreeValue(ctx, add_cue);
+
+    // Parse blocks separated by blank lines (\n\n or \r\n\r\n)
+    let pos: usize = 0;
+    while (pos < vtt_text.len) {
+        // Skip leading newlines
+        while (pos < vtt_text.len && (vtt_text[pos] == '\n' || vtt_text[pos] == '\r')) : (pos += 1) {}
+        if (pos >= vtt_text.len) break;
+        // Find block end (double newline)
+        let block_end = pos;
+        while (block_end < vtt_text.len) {
+            if (vtt_text[block_end] == '\n') {
+                if (block_end + 1 < vtt_text.len && (vtt_text[block_end + 1] == '\n' || (vtt_text[block_end + 1] == '\r' && block_end + 2 < vtt_text.len && vtt_text[block_end + 2] == '\n'))) {
+                    break;
+                }
+            } else if (vtt_text[block_end] == '\r' && block_end + 1 < vtt_text.len && vtt_text[block_end + 1] == '\n') {
+                if (block_end + 2 < vtt_text.len && vtt_text[block_end + 2] == '\r' && block_end + 3 < vtt_text.len && vtt_text[block_end + 3] == '\n') {
+                    break;
+                }
+            }
+            block_end += 1;
+        }
+        const block = vtt_text[pos..block_end];
+        pos = block_end;
+
+        // Collect non-empty lines in block
+        let line_starts: [32]usize = undefined;
+        let line_ends: [32]usize = undefined;
+        let line_count: usize = 0;
+        let lp: usize = 0;
+        while (lp < block.len && line_count < 32) {
+            let le = lp;
+            while (le < block.len && block[le] != '\n' && block[le] != '\r') : (le += 1) {}
+            const trimmed = asciiTrimSpace(block[lp..le]);
+            if (trimmed.len > 0) {
+                line_starts[line_count] = unsafe { @intFromPtr(trimmed.ptr) - @intFromPtr(block.ptr) };
+                line_ends[line_count] = line_starts[line_count] + trimmed.len;
+                line_count += 1;
+            }
+            lp = le;
+            if (lp < block.len && block[lp] == '\r') lp += 1;
+            if (lp < block.len && block[lp] == '\n') lp += 1;
+        }
+        if (line_count == 0) continue;
+
+        let arrow_idx: usize = line_count;
+        let arrow_pos: usize = 0;
+        let li: usize = 0;
+        while (li < line_count) : (li += 1) {
+            const ln = block[line_starts[li]..line_ends[li]];
+            if (idx := std.mem.indexOf(u8, ln, "-->")) {
+                arrow_idx = li;
+                arrow_pos = idx;
+                break;
+            }
+        }
+        if (arrow_idx >= line_count) continue;
+
+        const arrow_ln = block[line_starts[arrow_idx]..line_ends[arrow_idx]];
+        const t1_s = arrow_ln[0..arrow_pos];
+        const rest_s = asciiTrimSpace(arrow_ln[arrow_pos + 3 .. arrow_ln.len]);
+        let t2_end: usize = 0;
+        while (t2_end < rest_s.len && rest_s[t2_end] != ' ' && rest_s[t2_end] != '\t') : (t2_end += 1) {}
+        const t2_s = rest_s[0..t2_end];
+        const start_t = parseVttTimestamp(t1_s);
+        const end_t = parseVttTimestamp(t2_s);
+        if (!std.math.isNan(start_t) && !std.math.isNan(end_t)) {
+            // Join payload lines with \n
+            let payload_buf: [4096]u8 = undefined;
+            let plen: usize = 0;
+            let pi: usize = arrow_idx + 1;
+            while (pi < line_count) : (pi += 1) {
+                if (pi > arrow_idx + 1 && plen < payload_buf.len) {
+                    payload_buf[plen] = '\n';
+                    plen += 1;
+                }
+                const pl = block[line_starts[pi]..line_ends[pi]];
+                const copy_n = @min(pl.len, payload_buf.len - plen);
+                @memcpy(payload_buf[plen .. plen + copy_n], pl[0..copy_n]);
+                plen += copy_n;
+            }
+            const g = JS_GetGlobalObject(ctx);
+            const vc_ctor = unsafe { JS_GetPropertyStr(ctx, g, "VTTCue") };
+            JS_FreeValue(ctx, g);
+            if (JS_IsFunction(ctx, vc_ctor)) {
+                const txt_js = jsNewString(ctx, payload_buf[0..plen]);
+                let cargs: [3]JSValue = [jsFloat(start_t), jsFloat(end_t), txt_js];
+                const cue = JS_CallConstructor(ctx, vc_ctor, 3, unsafe { @ptrCast(&cargs[0]) });
+                JS_FreeValue(ctx, txt_js);
+                if (isObjectOrFunction(cue)) {
+                    if (arrow_idx > 0) {
+                        const id_js = jsNewString(ctx, block[line_starts[0]..line_ends[0]]);
+                        unsafe { * = JS_SetPropertyStr(ctx, cue, "id", id_js); }
+                    }
+                    if (JS_IsFunction(ctx, add_cue)) {
+                        const ar = jsCall1(ctx, add_cue, tt, cue);
+                        JS_FreeValue(ctx, ar);
+                    }
+                }
+                JS_FreeValue(ctx, cue);
+            }
+            JS_FreeValue(ctx, vc_ctor);
+        }
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, track_el, "_readyState", jsInt(2)); }
+    dispatchSimpleEvent(ctx, track_el, "load", false, false, false);
+}
+
+@c fn qjs_track_fetch_ok(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    const track_el = unsafe { func_data[0] };
+    const vtt_js = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, vtt_js, 0);
+    if (ptr != null) {
+        finishTrackVtt(ctx, track_el, magic, unsafe { ptr.?[0..len] });
+        JS_FreeCString(ctx, ptr);
+    } else {
+        finishTrackVtt(ctx, track_el, magic, "");
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_track_fetch_err(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const track_el = unsafe { func_data[0] };
+    const cur_seq_v = unsafe { JS_GetPropertyStr(ctx, track_el, "_vttSeq") };
+    let cur_seq: i32 = 0;
+    * = JS_ToInt32(ctx, &cur_seq, cur_seq_v);
+    JS_FreeValue(ctx, cur_seq_v);
+    if (cur_seq == magic) {
+        unsafe { * = JS_SetPropertyStr(ctx, track_el, "_readyState", jsInt(3)); }
+        dispatchSimpleEvent(ctx, track_el, "error", false, false, false);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_track_fetch_res(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    * = func_data;
+    const res = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (isObjectOrFunction(res)) {
+        const okv = unsafe { JS_GetPropertyStr(ctx, res, "ok") };
+        const is_ok = JS_ToBool(ctx, okv) > 0;
+        JS_FreeValue(ctx, okv);
+        if (is_ok) {
+            const text_fn = unsafe { JS_GetPropertyStr(ctx, res, "text") };
+            defer JS_FreeValue(ctx, text_fn);
+            if (JS_IsFunction(ctx, text_fn)) {
+                return jsCall0(ctx, text_fn, res);
+            }
+        }
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Promise") };
+    defer JS_FreeValue(ctx, p_ctor);
+    const rej_fn = unsafe { JS_GetPropertyStr(ctx, p_ctor, "reject") };
+    defer JS_FreeValue(ctx, rej_fn);
+    if (JS_IsFunction(ctx, rej_fn)) return jsCall0(ctx, rej_fn, p_ctor);
+    return jsUndefined();
+}
+
+@c fn qjs_track_load_microtask(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const track_el = unsafe { func_data[0] };
+    const resolved_js = unsafe { func_data[1] };
+    const cur_seq_v = unsafe { JS_GetPropertyStr(ctx, track_el, "_vttSeq") };
+    let cur_seq: i32 = 0;
+    * = JS_ToInt32(ctx, &cur_seq, cur_seq_v);
+    JS_FreeValue(ctx, cur_seq_v);
+    if (cur_seq != magic) return jsUndefined();
+
+    let rlen: usize = 0;
+    const rptr = JS_ToCStringLen2(ctx, &rlen, resolved_js, 0);
+    if (rptr == null) return jsUndefined();
+    const rs = unsafe { rptr.?[0..rlen] };
+    const is_data = asciiStartsWith(rs, "data:");
+    if (is_data) {
+        let comma_idx: usize = rs.len;
+        if (ci := std.mem.indexOf(u8, rs, ",")) comma_idx = ci;
+        const raw_data = if (comma_idx < rs.len) rs[comma_idx + 1 .. rs.len] else "";
+        const raw_js = jsNewString(ctx, raw_data);
+        JS_FreeCString(ctx, rptr);
+        defer JS_FreeValue(ctx, raw_js);
+
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const dec_fn = unsafe { JS_GetPropertyStr(ctx, g, "decodeURIComponent") };
+        defer JS_FreeValue(ctx, dec_fn);
+        let decoded_js = JS_DupValue(ctx, raw_js);
+        if (JS_IsFunction(ctx, dec_fn)) {
+            const d = jsCall1(ctx, dec_fn, jsUndefined(), raw_js);
+            if (!jsIsException(d)) {
+                JS_FreeValue(ctx, decoded_js);
+                decoded_js = d;
+            } else {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            }
+        }
+        defer JS_FreeValue(ctx, decoded_js);
+        let dlen: usize = 0;
+        const dptr = JS_ToCStringLen2(ctx, &dlen, decoded_js, 0);
+        if (dptr != null) {
+            finishTrackVtt(ctx, track_el, magic, unsafe { dptr.?[0..dlen] });
+            JS_FreeCString(ctx, dptr);
+        }
+        return jsUndefined();
+    }
+    JS_FreeCString(ctx, rptr);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let fetch_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_fetch") };
+    if (!JS_IsFunction(ctx, fetch_fn)) {
+        JS_FreeValue(ctx, fetch_fn);
+        fetch_fn = unsafe { JS_GetPropertyStr(ctx, g, "fetch") };
+    }
+    defer JS_FreeValue(ctx, fetch_fn);
+    if (JS_IsFunction(ctx, fetch_fn)) {
+        const fp = jsCall1(ctx, fetch_fn, jsUndefined(), resolved_js);
+        if (isObjectOrFunction(fp)) {
+            const then1 = unsafe { JS_GetPropertyStr(ctx, fp, "then") };
+            if (JS_IsFunction(ctx, then1)) {
+                let dummy: [1]JSValue = [jsUndefined()];
+                const cb1 = unsafe { JS_NewCFunctionData2(ctx, qjs_track_fetch_res, "", 1, 0, 0, @ptrCast(&dummy[0])) };
+                const fp2 = jsCall1(ctx, then1, fp, cb1);
+                JS_FreeValue(ctx, cb1);
+                if (isObjectOrFunction(fp2)) {
+                    const then2 = unsafe { JS_GetPropertyStr(ctx, fp2, "then") };
+                    if (JS_IsFunction(ctx, then2)) {
+                        let fdata: [1]JSValue = [track_el];
+                        const ok_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_track_fetch_ok, "", 1, magic, 1, @ptrCast(&fdata[0])) };
+                        const err_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_track_fetch_err, "", 1, magic, 1, @ptrCast(&fdata[0])) };
+                        const fp3 = jsCall2(ctx, then2, fp2, ok_cb, err_cb);
+                        JS_FreeValue(ctx, ok_cb);
+                        JS_FreeValue(ctx, err_cb);
+                        JS_FreeValue(ctx, fp3);
+                    }
+                    JS_FreeValue(ctx, then2);
+                }
+                JS_FreeValue(ctx, fp2);
+            }
+            JS_FreeValue(ctx, then1);
+        }
+        JS_FreeValue(ctx, fp);
+    }
+    return jsUndefined();
+}
+
+fn loadTrackVttJS(ctx: *JSContext, track_el: JSValue) {
+    if (!isObjectOrFunction(track_el)) return;
+    const src_raw = callGetAttribute(ctx, track_el, "src");
+    defer JS_FreeValue(ctx, src_raw);
+    if (jsIsNull(src_raw) || jsIsUndefined(src_raw) || JS_ToBool(ctx, src_raw) == 0) return;
+
+    const seq_v = unsafe { JS_GetPropertyStr(ctx, track_el, "_vttSeq") };
+    let seq: i32 = 0;
+    * = JS_ToInt32(ctx, &seq, seq_v);
+    JS_FreeValue(ctx, seq_v);
+    seq += 1;
+    unsafe {
+        * = JS_SetPropertyStr(ctx, track_el, "_vttSeq", jsInt(seq));
+        * = JS_SetPropertyStr(ctx, track_el, "_readyState", jsInt(1));
+    }
+    const resolved = resolveMediaUrlJS(ctx, track_el, src_raw);
+    defer JS_FreeValue(ctx, resolved);
+
+    let data: [2]JSValue = [track_el, resolved];
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Promise") };
+    defer JS_FreeValue(ctx, p_ctor);
+    const res_fn = unsafe { JS_GetPropertyStr(ctx, p_ctor, "resolve") };
+    defer JS_FreeValue(ctx, res_fn);
+    if (JS_IsFunction(ctx, res_fn)) {
+        const p = jsCall0(ctx, res_fn, p_ctor);
+        defer JS_FreeValue(ctx, p);
+        const then_fn = unsafe { JS_GetPropertyStr(ctx, p, "then") };
+        defer JS_FreeValue(ctx, then_fn);
+        if (JS_IsFunction(ctx, then_fn)) {
+            const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_track_load_microtask, "", 0, seq, 2, @ptrCast(&data[0])) };
+            const r = jsCall1(ctx, then_fn, p, cb);
+            JS_FreeValue(ctx, cb);
+            JS_FreeValue(ctx, r);
+        }
+    }
+}
+
+@c fn qjs_track_kind_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const tt = getOrCreateTrackObjectJS(ctx, this_val);
+    defer JS_FreeValue(ctx, tt);
+    if (!isObjectOrFunction(tt)) return jsNewString(ctx, "metadata");
+    return unsafe { JS_GetPropertyStr(ctx, tt, "kind") };
+}
+
+@c fn qjs_track_kind_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const res = callSetAttribute(ctx, this_val, "kind", v);
+    JS_FreeValue(ctx, res);
+    return jsUndefined();
+}
+
+@c fn qjs_track_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = callGetAttribute(ctx, this_val, "src");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
+    return resolveMediaUrlJS(ctx, this_val, raw);
+}
+
+@c fn qjs_track_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const res = callSetAttribute(ctx, this_val, "src", v);
+    JS_FreeValue(ctx, res);
+    loadTrackVttJS(ctx, this_val);
+    return jsUndefined();
+}
+
+@c fn qjs_track_track_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return getOrCreateTrackObjectJS(ctx, this_val);
+}
+
+@c fn qjs_track_ready_state_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const rs = unsafe { JS_GetPropertyStr(ctx, this_val, "_readyState") };
+    defer JS_FreeValue(ctx, rs);
+    if (rs.tag == JS_TAG_INT) return JS_DupValue(ctx, rs);
+    return jsInt(0);
+}
+
+// ============================================================================
+// 6. HTMLMediaElement, HTMLVideoElement, HTMLAudioElement, Audio
+// ============================================================================
+
+fn getMediaStateObj(ctx: *JSContext, el: JSValue): JSValue {
+    const wm = getBatch3MediaWeakMap(ctx);
+    if (!isObjectOrFunction(wm)) return JS_NewObject(ctx);
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, wm, "get") };
+    let st = if (JS_IsFunction(ctx, get_fn)) jsCall1(ctx, get_fn, wm, el) else jsUndefined();
+    JS_FreeValue(ctx, get_fn);
+    if (isObjectOrFunction(st)) return st;
+    JS_FreeValue(ctx, st);
+
+    st = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, st, "paused", jsBool(true));
+        * = JS_SetPropertyStr(ctx, st, "volume", jsFloat(1.0));
+        * = JS_SetPropertyStr(ctx, st, "muted", jsBool(false));
+        * = JS_SetPropertyStr(ctx, st, "playbackRate", jsFloat(1.0));
+        * = JS_SetPropertyStr(ctx, st, "defaultPlaybackRate", jsFloat(1.0));
+        * = JS_SetPropertyStr(ctx, st, "currentTime", jsFloat(0.0));
+        * = JS_SetPropertyStr(ctx, st, "duration", jsFloat(std.math.nan(f64)));
+        * = JS_SetPropertyStr(ctx, st, "ended", jsBool(false));
+        * = JS_SetPropertyStr(ctx, st, "seeking", jsBool(false));
+        * = JS_SetPropertyStr(ctx, st, "readyState", jsInt(0));
+        * = JS_SetPropertyStr(ctx, st, "networkState", jsInt(0));
+        * = JS_SetPropertyStr(ctx, st, "currentSrc", jsNewString(ctx, ""));
+    }
+    const set_fn = unsafe { JS_GetPropertyStr(ctx, wm, "set") };
+    if (JS_IsFunction(ctx, set_fn)) {
+        const sr = jsCall2(ctx, set_fn, wm, el, st);
+        JS_FreeValue(ctx, sr);
+    }
+    JS_FreeValue(ctx, set_fn);
+    return st;
+}
+
+@c fn qjs_media_cross_origin_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = callGetAttribute(ctx, this_val, "crossorigin");
+    defer JS_FreeValue(ctx, v);
+    if (jsIsNull(v) || jsIsUndefined(v)) return jsNull();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return jsNewString(ctx, "anonymous");
+    const is_uc = asciiLowerEq(unsafe { ptr.?[0..len] }, "use-credentials");
+    JS_FreeCString(ctx, ptr);
+    return jsNewString(ctx, if (is_uc) "use-credentials" else "anonymous");
+}
+
+@c fn qjs_media_cross_origin_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (jsIsNull(v) || jsIsUndefined(v)) {
+        const res = callRemoveAttribute(ctx, this_val, "crossorigin");
+        JS_FreeValue(ctx, res);
+    } else {
+        const res = callSetAttribute(ctx, this_val, "crossorigin", v);
+        JS_FreeValue(ctx, res);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_media_state_prop_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    if (magic == 0) return unsafe { JS_GetPropertyStr(ctx, st, "paused") };
+    if (magic == 1) return unsafe { JS_GetPropertyStr(ctx, st, "volume") };
+    if (magic == 2) return unsafe { JS_GetPropertyStr(ctx, st, "muted") };
+    if (magic == 3) return unsafe { JS_GetPropertyStr(ctx, st, "playbackRate") };
+    if (magic == 4) return unsafe { JS_GetPropertyStr(ctx, st, "defaultPlaybackRate") };
+    if (magic == 5) return unsafe { JS_GetPropertyStr(ctx, st, "currentTime") };
+    if (magic == 6) return unsafe { JS_GetPropertyStr(ctx, st, "duration") };
+    if (magic == 7) return unsafe { JS_GetPropertyStr(ctx, st, "ended") };
+    if (magic == 8) return unsafe { JS_GetPropertyStr(ctx, st, "seeking") };
+    if (magic == 9) return unsafe { JS_GetPropertyStr(ctx, st, "readyState") };
+    if (magic == 10) return unsafe { JS_GetPropertyStr(ctx, st, "networkState") };
+    return jsUndefined();
+}
+
+@c fn qjs_media_volume_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let num: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &num, v) != 0) return jsException();
+    if (std.math.isNan(num) || std.math.isInf(num) || num < 0.0 || num > 1.0) {
+        let buf: [160]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "Failed to set the 'volume' property on 'HTMLMediaElement': The volume provided ({d}) is outside the range [0, 1].", .{num}) catch "Invalid volume";
+        return webidlThrowDOMException(ctx, msg, "IndexSizeError");
+    }
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    unsafe { * = JS_SetPropertyStr(ctx, st, "volume", jsFloat(num)); }
+    return jsUndefined();
+}
+
+@c fn qjs_media_muted_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    unsafe { * = JS_SetPropertyStr(ctx, st, "muted", jsBool(JS_ToBool(ctx, v) > 0)); }
+    return jsUndefined();
+}
+
+@c fn qjs_media_rate_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = func_data;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let num: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &num, v) != 0) return jsException();
+    if (std.math.isNan(num) || std.math.isInf(num)) {
+        const msg = if (magic == 0)
+            "Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided double value is non-finite."
+        else
+            "Failed to set the 'defaultPlaybackRate' property on 'HTMLMediaElement': The provided double value is non-finite.";
+        return webidlThrowTypeError(ctx, msg);
+    }
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    if (magic == 0) {
+        unsafe { * = JS_SetPropertyStr(ctx, st, "playbackRate", jsFloat(num)); }
+    } else {
+        unsafe { * = JS_SetPropertyStr(ctx, st, "defaultPlaybackRate", jsFloat(num)); }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_media_current_time_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let num: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &num, v) != 0) return jsException();
+    if (std.math.isNan(num) || std.math.isInf(num)) {
+        return webidlThrowTypeError(ctx, "Failed to set the 'currentTime' property on 'HTMLMediaElement': The provided double value is non-finite.");
+    }
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    unsafe { * = JS_SetPropertyStr(ctx, st, "currentTime", jsFloat(if (num < 0.0) 0.0 else num)); }
+    return jsUndefined();
+}
+
+fn finishMediaLoadJS(ctx: *JSContext, el: JSValue, st: JSValue, seq: i32, ok: bool) {
+    const cur_v = unsafe { JS_GetPropertyStr(ctx, st, "_loadSeq") };
+    let cur_seq: i32 = 0;
+    * = JS_ToInt32(ctx, &cur_seq, cur_v);
+    JS_FreeValue(ctx, cur_v);
+    if (cur_seq != seq) return;
+    if (ok) {
+        unsafe { * = JS_SetPropertyStr(ctx, st, "readyState", jsInt(4)); }
+    }
+    dispatchSimpleEvent(ctx, el, if (ok) "loadeddata" else "error", false, false, false);
+    const cb = if (ok) unsafe { JS_GetPropertyStr(ctx, el, "onload") } else unsafe { JS_GetPropertyStr(ctx, el, "onerror") };
+    defer JS_FreeValue(ctx, cb);
+    if (JS_IsFunction(ctx, cb)) {
+        const ename = jsNewString(ctx, if (ok) "load" else "error");
+        defer JS_FreeValue(ctx, ename);
+        const opts = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, opts, "bubbles", jsBool(false));
+            * = JS_SetPropertyStr(ctx, opts, "cancelable", jsBool(false));
+        }
+        defer JS_FreeValue(ctx, opts);
+        const ev = jsNewGlobalInstance2(ctx, "Event", ename, opts);
+        defer JS_FreeValue(ctx, ev);
+        const r = jsCall1(ctx, cb, el, ev);
+        if (jsIsException(r)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        } else {
+            JS_FreeValue(ctx, r);
+        }
+    }
+}
+
+@c fn qjs_media_fetch_ok(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    const el = unsafe { func_data[0] };
+    const st = unsafe { func_data[1] };
+    const res = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let ok = false;
+    if (isObjectOrFunction(res)) {
+        const okv = unsafe { JS_GetPropertyStr(ctx, res, "ok") };
+        if (JS_ToBool(ctx, okv) > 0) ok = true;
+        JS_FreeValue(ctx, okv);
+        if (!ok) {
+            const tv = unsafe { JS_GetPropertyStr(ctx, res, "type") };
+            let tlen: usize = 0;
+            const tptr = JS_ToCStringLen2(ctx, &tlen, tv, 0);
+            if (tptr != null) {
+                ok = std.mem.eql(u8, unsafe { tptr.?[0..tlen] }, "opaque");
+                JS_FreeCString(ctx, tptr);
+            }
+            JS_FreeValue(ctx, tv);
+        }
+    }
+    finishMediaLoadJS(ctx, el, st, magic, ok);
+    return jsUndefined();
+}
+
+@c fn qjs_media_fetch_err(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const el = unsafe { func_data[0] };
+    const st = unsafe { func_data[1] };
+    finishMediaLoadJS(ctx, el, st, magic, false);
+    return jsUndefined();
+}
+
+@c fn qjs_media_src_microtask(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const el = unsafe { func_data[0] };
+    const st = unsafe { func_data[1] };
+    const resolved_js = unsafe { func_data[2] };
+
+    const cur_v = unsafe { JS_GetPropertyStr(ctx, st, "_loadSeq") };
+    let cur_seq: i32 = 0;
+    * = JS_ToInt32(ctx, &cur_seq, cur_v);
+    JS_FreeValue(ctx, cur_v);
+    if (cur_seq != magic) return jsUndefined();
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let fetch_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_native_fetch") };
+    if (!JS_IsFunction(ctx, fetch_fn)) {
+        JS_FreeValue(ctx, fetch_fn);
+        fetch_fn = unsafe { JS_GetPropertyStr(ctx, g, "fetch") };
+    }
+    defer JS_FreeValue(ctx, fetch_fn);
+    if (!JS_IsFunction(ctx, fetch_fn)) {
+        finishMediaLoadJS(ctx, el, st, magic, true);
+        return jsUndefined();
+    }
+
+    const has_cross = callHasAttribute(ctx, el, "crossorigin");
+    let fp = jsUndefined();
+    if (has_cross) {
+        fp = jsCall1(ctx, fetch_fn, jsUndefined(), resolved_js);
+    } else {
+        const opts = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, opts, "mode", jsNewString(ctx, "no-cors")); }
+        fp = jsCall2(ctx, fetch_fn, jsUndefined(), resolved_js, opts);
+        JS_FreeValue(ctx, opts);
+    }
+    if (isObjectOrFunction(fp)) {
+        const then_fn = unsafe { JS_GetPropertyStr(ctx, fp, "then") };
+        if (JS_IsFunction(ctx, then_fn)) {
+            let fdata: [2]JSValue = [el, st];
+            const ok_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_media_fetch_ok, "", 1, magic, 2, @ptrCast(&fdata[0])) };
+            const err_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_media_fetch_err, "", 1, magic, 2, @ptrCast(&fdata[0])) };
+            const fp2 = jsCall2(ctx, then_fn, fp, ok_cb, err_cb);
+            JS_FreeValue(ctx, ok_cb);
+            JS_FreeValue(ctx, err_cb);
+            JS_FreeValue(ctx, fp2);
+        }
+        JS_FreeValue(ctx, then_fn);
+    }
+    JS_FreeValue(ctx, fp);
+    return jsUndefined();
+}
+
+@c fn qjs_media_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = callGetAttribute(ctx, this_val, "src");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
+    return resolveMediaUrlJS(ctx, this_val, raw);
+}
+
+@c fn qjs_media_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const s = toJsStringVal(ctx, v);
+    defer JS_FreeValue(ctx, s);
+    const ar = callSetAttribute(ctx, this_val, "src", s);
+    JS_FreeValue(ctx, ar);
+
+    const resolved = resolveMediaUrlJS(ctx, this_val, s);
+    defer JS_FreeValue(ctx, resolved);
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    unsafe { * = JS_SetPropertyStr(ctx, st, "currentSrc", JS_DupValue(ctx, resolved)); }
+
+    const seq_v = unsafe { JS_GetPropertyStr(ctx, st, "_loadSeq") };
+    let seq: i32 = 0;
+    * = JS_ToInt32(ctx, &seq, seq_v);
+    JS_FreeValue(ctx, seq_v);
+    seq += 1;
+    unsafe { * = JS_SetPropertyStr(ctx, st, "_loadSeq", jsInt(seq)); }
+
+    if (JS_ToBool(ctx, resolved) > 0) {
+        let data: [3]JSValue = [this_val, st, resolved];
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const p_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Promise") };
+        defer JS_FreeValue(ctx, p_ctor);
+        const res_fn = unsafe { JS_GetPropertyStr(ctx, p_ctor, "resolve") };
+        defer JS_FreeValue(ctx, res_fn);
+        if (JS_IsFunction(ctx, res_fn)) {
+            const p = jsCall0(ctx, res_fn, p_ctor);
+            defer JS_FreeValue(ctx, p);
+            const then_fn = unsafe { JS_GetPropertyStr(ctx, p, "then") };
+            defer JS_FreeValue(ctx, then_fn);
+            if (JS_IsFunction(ctx, then_fn)) {
+                const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_media_src_microtask, "", 0, seq, 3, @ptrCast(&data[0])) };
+                const r = jsCall1(ctx, then_fn, p, cb);
+                JS_FreeValue(ctx, cb);
+                JS_FreeValue(ctx, r);
+            }
+        }
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_media_current_src_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    const cs = unsafe { JS_GetPropertyStr(ctx, st, "currentSrc") };
+    if (JS_ToBool(ctx, cs) > 0) return cs;
+    JS_FreeValue(ctx, cs);
+    const raw = callGetAttribute(ctx, this_val, "src");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw) || JS_ToBool(ctx, raw) == 0) return jsNewString(ctx, "");
+    return resolveMediaUrlJS(ctx, this_val, raw);
+}
+
+@c fn qjs_media_preload_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = callGetAttribute(ctx, this_val, "preload");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "metadata");
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, raw, 0);
+    if (ptr == null) return jsNewString(ctx, "metadata");
+    const s = unsafe { ptr.?[0..len] };
+    const is_auto = s.len == 0 || asciiLowerEq(s, "auto");
+    const is_none = asciiLowerEq(s, "none");
+    JS_FreeCString(ctx, ptr);
+    if (is_auto) return jsNewString(ctx, "auto");
+    if (is_none) return jsNewString(ctx, "none");
+    return jsNewString(ctx, "metadata");
+}
+
+@c fn qjs_media_preload_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const r = callSetAttribute(ctx, this_val, "preload", v);
+    JS_FreeValue(ctx, r);
+    return jsUndefined();
+}
+
+@c fn qjs_media_play_microtask(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const media_el = unsafe { func_data[0] };
+    const st = unsafe { func_data[1] };
+    const resolve_fn = unsafe { func_data[2] };
+    const reject_fn = unsafe { func_data[3] };
+
+    const pending = unsafe { JS_GetPropertyStr(ctx, st, "_pendingPlayReject") };
+    const is_same = jsObjectIs(ctx, pending, reject_fn);
+    JS_FreeValue(ctx, pending);
+    if (!is_same) return jsUndefined();
+
+    unsafe { * = JS_SetPropertyStr(ctx, st, "_pendingPlayReject", jsNull()); }
+    const pv = unsafe { JS_GetPropertyStr(ctx, st, "paused") };
+    const is_paused = JS_ToBool(ctx, pv) > 0;
+    JS_FreeValue(ctx, pv);
+
+    if (!is_paused) {
+        unsafe { * = JS_SetPropertyStr(ctx, st, "_hasPlayed", jsBool(true)); }
+        const g = JS_GetGlobalObject(ctx);
+        const sync_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_syncActiveCues") };
+        JS_FreeValue(ctx, g);
+        if (JS_IsFunction(ctx, sync_fn)) {
+            const tracks2 = unsafe { JS_GetPropertyStr(ctx, media_el, "textTracks") };
+            if (isObjectOrFunction(tracks2)) {
+                const tlen = getJsArrayLen(ctx, tracks2);
+                let ti: u32 = 0;
+                while (ti < tlen) : (ti += 1) {
+                    const tt = JS_GetPropertyUint32(ctx, tracks2, ti);
+                    const sr = jsCall1(ctx, sync_fn, jsUndefined(), tt);
+                    JS_FreeValue(ctx, sr);
+                    JS_FreeValue(ctx, tt);
+                }
+            }
+            JS_FreeValue(ctx, tracks2);
+        }
+        JS_FreeValue(ctx, sync_fn);
+        dispatchSimpleEvent(ctx, media_el, "playing", false, false, false);
+        const rr = jsCall0(ctx, resolve_fn, jsUndefined());
+        JS_FreeValue(ctx, rr);
+    } else {
+        const msg = jsNewString(ctx, "The play() request was interrupted by a call to pause().");
+        const name = jsNewString(ctx, "AbortError");
+        const err_obj = jsNewGlobalInstance2(ctx, "DOMException", msg, name);
+        JS_FreeValue(ctx, msg);
+        JS_FreeValue(ctx, name);
+        const rr = jsCall1(ctx, reject_fn, jsUndefined(), err_obj);
+        JS_FreeValue(ctx, err_obj);
+        JS_FreeValue(ctx, rr);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_media_play(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    const pv = unsafe { JS_GetPropertyStr(ctx, st, "paused") };
+    const was_paused = JS_ToBool(ctx, pv) > 0;
+    JS_FreeValue(ctx, pv);
+    if (was_paused) {
+        unsafe { * = JS_SetPropertyStr(ctx, st, "paused", jsBool(false)); }
+        const tracks = unsafe { JS_GetPropertyStr(ctx, this_val, "textTracks") };
+        if (isObjectOrFunction(tracks)) {
+            const tlen = getJsArrayLen(ctx, tracks);
+            let ti: u32 = 0;
+            while (ti < tlen) : (ti += 1) {
+                const tt = JS_GetPropertyUint32(ctx, tracks, ti);
+                if (isObjectOrFunction(tt)) {
+                    const tel = unsafe { JS_GetPropertyStr(ctx, tt, "_trackEl") };
+                    const has_def = if (isObjectOrFunction(tel)) callHasAttribute(ctx, tel, "default") else false;
+                    JS_FreeValue(ctx, tel);
+                    if (has_def) {
+                        const mv = unsafe { JS_GetPropertyStr(ctx, tt, "_mode") };
+                        let mlen: usize = 0;
+                        const mptr = JS_ToCStringLen2(ctx, &mlen, mv, 0);
+                        if (mptr != null) {
+                            if (std.mem.eql(u8, unsafe { mptr.?[0..mlen] }, "disabled")) {
+                                unsafe { * = JS_SetPropertyStr(ctx, tt, "_mode", jsNewString(ctx, "showing")); }
+                            }
+                            JS_FreeCString(ctx, mptr);
+                        }
+                        JS_FreeValue(ctx, mv);
+                    }
+                }
+                JS_FreeValue(ctx, tt);
+            }
+        }
+        JS_FreeValue(ctx, tracks);
+        dispatchSimpleEvent(ctx, this_val, "play", false, false, false);
+    }
+
+    let funcs: [2]JSValue = [jsUndefined(), jsUndefined()];
+    const promise = JS_NewPromiseCapability(ctx, unsafe { @ptrCast(&funcs[0]) });
+    if (jsIsException(promise)) return promise;
+    const resolve_fn = funcs[0];
+    const reject_fn = funcs[1];
+    defer {
+        JS_FreeValue(ctx, resolve_fn);
+        JS_FreeValue(ctx, reject_fn);
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, st, "_pendingPlayReject", JS_DupValue(ctx, reject_fn)); }
+    let data: [4]JSValue = [this_val, st, resolve_fn, reject_fn];
+    scheduleMicrotaskWithData(ctx, qjs_media_play_microtask, 4, unsafe { @ptrCast(&data[0]) });
+    return promise;
+}
+
+@c fn qjs_media_pause(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    const pv = unsafe { JS_GetPropertyStr(ctx, st, "paused") };
+    const is_paused = JS_ToBool(ctx, pv) > 0;
+    JS_FreeValue(ctx, pv);
+    if (!is_paused) {
+        unsafe { * = JS_SetPropertyStr(ctx, st, "paused", jsBool(true)); }
+        const rej = unsafe { JS_GetPropertyStr(ctx, st, "_pendingPlayReject") };
+        if (JS_IsFunction(ctx, rej)) {
+            unsafe { * = JS_SetPropertyStr(ctx, st, "_pendingPlayReject", jsNull()); }
+            const msg = jsNewString(ctx, "The play() request was interrupted by a call to pause().");
+            const name = jsNewString(ctx, "AbortError");
+            const err_obj = jsNewGlobalInstance2(ctx, "DOMException", msg, name);
+            JS_FreeValue(ctx, msg);
+            JS_FreeValue(ctx, name);
+            const rr = jsCall1(ctx, rej, jsUndefined(), err_obj);
+            JS_FreeValue(ctx, err_obj);
+            JS_FreeValue(ctx, rr);
+        }
+        JS_FreeValue(ctx, rej);
+        dispatchSimpleEvent(ctx, this_val, "pause", false, false, false);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_media_load(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const st = getMediaStateObj(ctx, this_val);
+    defer JS_FreeValue(ctx, st);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, st, "paused", jsBool(true));
+        * = JS_SetPropertyStr(ctx, st, "readyState", jsInt(0));
+        * = JS_SetPropertyStr(ctx, st, "networkState", jsInt(0));
+    }
+    const rej = unsafe { JS_GetPropertyStr(ctx, st, "_pendingPlayReject") };
+    if (JS_IsFunction(ctx, rej)) {
+        unsafe { * = JS_SetPropertyStr(ctx, st, "_pendingPlayReject", jsNull()); }
+        const msg = jsNewString(ctx, "The play() request was interrupted by a new load request.");
+        const name = jsNewString(ctx, "AbortError");
+        const err_obj = jsNewGlobalInstance2(ctx, "DOMException", msg, name);
+        JS_FreeValue(ctx, msg);
+        JS_FreeValue(ctx, name);
+        const rr = jsCall1(ctx, rej, jsUndefined(), err_obj);
+        JS_FreeValue(ctx, err_obj);
+        JS_FreeValue(ctx, rr);
+    }
+    JS_FreeValue(ctx, rej);
+    dispatchSimpleEvent(ctx, this_val, "emptied", false, false, false);
+    return jsUndefined();
+}
+
+fn codecAllowedForContainer(mime_lower: []const u8, base_codec: []const u8): bool {
+    if (std.mem.eql(u8, mime_lower, "audio/mpeg")) return std.mem.eql(u8, base_codec, "mp3");
+    if (std.mem.eql(u8, mime_lower, "video/mp4")) {
+        return std.mem.eql(u8, base_codec, "avc1") || std.mem.eql(u8, base_codec, "avc3") ||
+            std.mem.eql(u8, base_codec, "mp4a") || std.mem.eql(u8, base_codec, "hev1") ||
+            std.mem.eql(u8, base_codec, "hvc1") || std.mem.eql(u8, base_codec, "vp09") ||
+            std.mem.eql(u8, base_codec, "av01");
+    }
+    if (std.mem.eql(u8, mime_lower, "audio/mp4")) {
+        return std.mem.eql(u8, base_codec, "mp4a") || std.mem.eql(u8, base_codec, "ac-3") ||
+            std.mem.eql(u8, base_codec, "ec-3") || std.mem.eql(u8, base_codec, "opus") ||
+            std.mem.eql(u8, base_codec, "flac");
+    }
+    if (std.mem.eql(u8, mime_lower, "video/webm")) {
+        return std.mem.eql(u8, base_codec, "vp8") || std.mem.eql(u8, base_codec, "vp9") ||
+            std.mem.eql(u8, base_codec, "vp09") || std.mem.eql(u8, base_codec, "av01") ||
+            std.mem.eql(u8, base_codec, "vorbis") || std.mem.eql(u8, base_codec, "opus");
+    }
+    if (std.mem.eql(u8, mime_lower, "audio/webm")) {
+        return std.mem.eql(u8, base_codec, "vorbis") || std.mem.eql(u8, base_codec, "opus");
+    }
+    if (std.mem.eql(u8, mime_lower, "video/ogg")) {
+        return std.mem.eql(u8, base_codec, "theora") || std.mem.eql(u8, base_codec, "opus") ||
+            std.mem.eql(u8, base_codec, "vorbis") || std.mem.eql(u8, base_codec, "flac");
+    }
+    if (std.mem.eql(u8, mime_lower, "audio/ogg")) {
+        return std.mem.eql(u8, base_codec, "vorbis") || std.mem.eql(u8, base_codec, "opus") ||
+            std.mem.eql(u8, base_codec, "flac") || std.mem.eql(u8, base_codec, "speex");
+    }
+    if (std.mem.eql(u8, mime_lower, "audio/wav")) return std.mem.eql(u8, base_codec, "1");
+    return false;
+}
+
+@c fn qjs_media_can_play_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsNewString(ctx, "");
+    const tv = toJsStringVal(ctx, unsafe { argv[0] });
+    defer JS_FreeValue(ctx, tv);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
+    if (ptr == null) return jsNewString(ctx, "");
+    defer JS_FreeCString(ctx, ptr);
+    const orig = asciiTrimSpace(unsafe { ptr.?[0..len] });
+    if (orig.len == 0) return jsNewString(ctx, "");
+
+    let semi_idx: usize = orig.len;
+    if (si := std.mem.indexOf(u8, orig, ";")) semi_idx = si;
+    const mime_raw = asciiTrimSpace(orig[0..semi_idx]);
+    if (mime_raw.len > 64) return jsNewString(ctx, "");
+    let mime_buf: [64]u8 = undefined;
+    let mi: usize = 0;
+    while (mi < mime_raw.len) : (mi += 1) {
+        let ch = mime_raw[mi];
+        if (ch >= 'A' && ch <= 'Z') ch += 32;
+        mime_buf[mi] = ch;
+    }
+    const mime = mime_buf[0..mime_raw.len];
+
+    const is_single = std.mem.eql(u8, mime, "audio/mp3") || std.mem.eql(u8, mime, "audio/aac") || std.mem.eql(u8, mime, "audio/flac");
+    const is_container = std.mem.eql(u8, mime, "audio/mpeg") || std.mem.eql(u8, mime, "video/mp4") ||
+        std.mem.eql(u8, mime, "audio/mp4") || std.mem.eql(u8, mime, "video/webm") ||
+        std.mem.eql(u8, mime, "audio/webm") || std.mem.eql(u8, mime, "video/ogg") ||
+        std.mem.eql(u8, mime, "audio/ogg") || std.mem.eql(u8, mime, "audio/wav");
+
+    if (!is_single && !is_container) return jsNewString(ctx, "");
+
+    // Extract codecs=... from params
+    const params = if (semi_idx < orig.len) asciiTrimSpace(orig[semi_idx + 1 .. orig.len]) else "";
+    let codecs_slice: []const u8 = "";
+    let has_codecs = false;
+    if (params.len > 0) {
+        let pp: usize = 0;
+        while (pp < params.len) {
+            let p_end = params.len;
+            if (ni := std.mem.indexOfPos(u8, params, pp, ";")) p_end = ni;
+            const part = asciiTrimSpace(params[pp..p_end]);
+            if (part.len >= 7 && asciiLowerEq(part[0..6], "codecs")) {
+                const after_key = asciiTrimSpace(part[6..part.len]);
+                if (after_key.len >= 1 && after_key[0] == '=') {
+                    const raw_val = asciiTrimSpace(after_key[1..after_key.len]);
+                    if (raw_val.len >= 2 && ((raw_val[0] == '"' && raw_val[raw_val.len - 1] == '"') || (raw_val[0] == '\'' && raw_val[raw_val.len - 1] == '\''))) {
+                        codecs_slice = asciiTrimSpace(raw_val[1 .. raw_val.len - 1]);
+                    } else {
+                        codecs_slice = raw_val;
+                    }
+                    has_codecs = true;
+                    break;
+                }
+            }
+            pp = if (p_end < params.len) p_end + 1 else params.len;
+        }
+    }
+
+    if (is_single) {
+        if (has_codecs && codecs_slice.len > 0) return jsNewString(ctx, "");
+        return jsNewString(ctx, "probably");
+    }
+
+    if (!has_codecs || codecs_slice.len == 0) {
+        return jsNewString(ctx, if (std.mem.eql(u8, mime, "audio/mpeg")) "probably" else "maybe");
+    }
+
+    let all_have_profile = true;
+    let cp: usize = 0;
+    let non_empty_parts: usize = 0;
+    while (cp < codecs_slice.len) {
+        let c_end = codecs_slice.len;
+        if (ci := std.mem.indexOfPos(u8, codecs_slice, cp, ",")) c_end = ci;
+        const c = asciiTrimSpace(codecs_slice[cp..c_end]);
+        cp = if (c_end < codecs_slice.len) c_end + 1 else codecs_slice.len;
+        if (c.len == 0) continue;
+        non_empty_parts += 1;
+
+        let dot_idx: usize = c.len;
+        if (di := std.mem.indexOf(u8, c, ".")) dot_idx = di;
+        const base_codec = c[0..dot_idx];
+        if (!codecAllowedForContainer(mime, base_codec)) return jsNewString(ctx, "");
+        if (std.mem.eql(u8, base_codec, "mp4a")) {
+            let dot_count: usize = 0;
+            let k: usize = 0;
+            while (k < c.len) : (k += 1) {
+                if (c[k] == '.') dot_count += 1;
+            }
+            if (dot_count < 2) all_have_profile = false;
+        } else if (dot_idx == c.len &&
+            !std.mem.eql(u8, base_codec, "vp8") &&
+            !std.mem.eql(u8, base_codec, "vp9") &&
+            !std.mem.eql(u8, base_codec, "opus") &&
+            !std.mem.eql(u8, base_codec, "vorbis") &&
+            !std.mem.eql(u8, base_codec, "flac") &&
+            !std.mem.eql(u8, base_codec, "1") &&
+            !std.mem.eql(u8, base_codec, "mp3")) {
+            all_have_profile = false;
+        }
+    }
+    if (non_empty_parts == 0) {
+        return jsNewString(ctx, if (std.mem.eql(u8, mime, "audio/mpeg")) "probably" else "maybe");
+    }
+    return jsNewString(ctx, if (all_have_profile) "probably" else "maybe");
+}
+
+fn collectTextTracksArray(ctx: *JSContext, media_el: JSValue): JSValue {
+    const out = JS_NewArray(ctx);
+    let out_idx: u32 = 0;
+    if (!isObjectOrFunction(media_el)) return out;
+    let child = unsafe { JS_GetPropertyStr(ctx, media_el, "firstChild") };
+    while (isObjectOrFunction(child)) {
+        const ntv = unsafe { JS_GetPropertyStr(ctx, child, "nodeType") };
+        let nt: i32 = 0;
+        * = JS_ToInt32(ctx, &nt, ntv);
+        JS_FreeValue(ctx, ntv);
+        if (nt == 1 && std.mem.eql(u8, getLowerTagName(ctx, child), "track")) {
+            const up = upgradeElementIfAvail(ctx, child);
+            const tt = getOrCreateTrackObjectJS(ctx, up);
+            JS_FreeValue(ctx, up);
+            * = JS_SetPropertyUint32(ctx, out, out_idx, tt);
+            out_idx += 1;
+        }
+        const next = unsafe { JS_GetPropertyStr(ctx, child, "nextSibling") };
+        JS_FreeValue(ctx, child);
+        child = next;
+    }
+    JS_FreeValue(ctx, child);
+
+    const manual = unsafe { JS_GetPropertyStr(ctx, media_el, "_manualTextTracks") };
+    if (JS_IsArray(manual)) {
+        const mlen = getJsArrayLen(ctx, manual);
+        let mi: u32 = 0;
+        while (mi < mlen) : (mi += 1) {
+            * = JS_SetPropertyUint32(ctx, out, out_idx, JS_GetPropertyUint32(ctx, manual, mi));
+            out_idx += 1;
+        }
+    }
+    JS_FreeValue(ctx, manual);
+    return out;
+}
+
+@c fn qjs_ttl_get_track_by_id(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    const media_el = unsafe { func_data[0] };
+    const needle = if (argc >= 1) toJsStringVal(ctx, unsafe { argv[0] }) else jsNewString(ctx, "undefined");
+    defer JS_FreeValue(ctx, needle);
+    const list = collectTextTracksArray(ctx, media_el);
+    defer JS_FreeValue(ctx, list);
+    const len = getJsArrayLen(ctx, list);
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const tr = JS_GetPropertyUint32(ctx, list, i);
+        if (isObjectOrFunction(tr)) {
+            const tid = unsafe { JS_GetPropertyStr(ctx, tr, "id") };
+            const eq = jsStringsEqual(ctx, tid, needle);
+            JS_FreeValue(ctx, tid);
+            if (eq) return tr;
+        }
+        JS_FreeValue(ctx, tr);
+    }
+    return jsNull();
+}
+
+@c fn qjs_ttl_iter_next(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const arr = unsafe { func_data[0] };
+    const state = unsafe { func_data[1] };
+    const iv = unsafe { JS_GetPropertyStr(ctx, state, "idx") };
+    let idx: i32 = 0;
+    * = JS_ToInt32(ctx, &idx, iv);
+    JS_FreeValue(ctx, iv);
+    const len = getJsArrayLen(ctx, arr);
+    const res = JS_NewObject(ctx);
+    if (idx >= 0 && @as(u32, @intCast(idx)) < len) {
+        unsafe {
+            * = JS_SetPropertyStr(ctx, state, "idx", jsInt(idx + 1));
+            * = JS_SetPropertyStr(ctx, res, "value", JS_GetPropertyUint32(ctx, arr, @as(u32, @intCast(idx))));
+            * = JS_SetPropertyStr(ctx, res, "done", jsBool(false));
+        }
+    } else {
+        unsafe {
+            * = JS_SetPropertyStr(ctx, res, "value", jsUndefined());
+            * = JS_SetPropertyStr(ctx, res, "done", jsBool(true));
+        }
+    }
+    return res;
+}
+
+@c fn qjs_ttl_iter(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const media_el = unsafe { func_data[0] };
+    const arr = collectTextTracksArray(ctx, media_el);
+    defer JS_FreeValue(ctx, arr);
+    const state = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, state, "idx", jsInt(0)); }
+    defer JS_FreeValue(ctx, state);
+    let data: [2]JSValue = [arr, state];
+    const next_fn = unsafe { JS_NewCFunctionData2(ctx, qjs_ttl_iter_next, "next", 0, 0, 2, @ptrCast(&data[0])) };
+    const iter_obj = JS_NewObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, iter_obj, "next", next_fn); }
+    return iter_obj;
+}
+
+fn isAllDigits(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] < '0' || s[i] > '9') return false;
+    }
+    return true;
+}
+
+@c fn qjs_ttl_proxy_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc < 2) return jsUndefined();
+    const t = unsafe { argv[0] };
+    const prop = unsafe { argv[1] };
+    const media_el = unsafe { func_data[0] };
+
+    const g = JS_GetGlobalObject(ctx);
+    const sym_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Symbol") };
+    const sym_iter = unsafe { JS_GetPropertyStr(ctx, sym_ctor, "iterator") };
+    JS_FreeValue(ctx, sym_ctor);
+    JS_FreeValue(ctx, g);
+    const is_iter = jsObjectIs(ctx, prop, sym_iter);
+    JS_FreeValue(ctx, sym_iter);
+    if (is_iter) {
+        let data: [1]JSValue = [media_el];
+        return unsafe { JS_NewCFunctionData2(ctx, qjs_ttl_iter, "", 0, 0, 1, @ptrCast(&data[0])) };
+    }
+
+    if (prop.tag == JS_TAG_STRING) {
+        let plen: usize = 0;
+        const pptr = JS_ToCStringLen2(ctx, &plen, prop, 0);
+        if (pptr != null) {
+            const ps = unsafe { pptr.?[0..plen] };
+            const is_len = std.mem.eql(u8, ps, "length");
+            const is_num = isAllDigits(ps);
+            JS_FreeCString(ctx, pptr);
+            if (is_len) {
+                const arr = collectTextTracksArray(ctx, media_el);
+                const alen = getJsArrayLen(ctx, arr);
+                JS_FreeValue(ctx, arr);
+                return jsInt(@as(i32, @intCast(alen)));
+            }
+            if (is_num) {
+                let idx: i32 = 0;
+                * = JS_ToInt32(ctx, &idx, prop);
+                const arr = collectTextTracksArray(ctx, media_el);
+                const alen = getJsArrayLen(ctx, arr);
+                let out = jsUndefined();
+                if (idx >= 0 && @as(u32, @intCast(idx)) < alen) {
+                    out = JS_GetPropertyUint32(ctx, arr, @as(u32, @intCast(idx)));
+                }
+                JS_FreeValue(ctx, arr);
+                return out;
+            }
+        }
+    }
+    const atom = JS_ValueToAtom(ctx, prop);
+    const val = unsafe { JS_GetProperty(ctx, t, atom) };
+    JS_FreeAtom(ctx, atom);
+    return val;
+}
+
+@c fn qjs_ttl_proxy_has(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    if (argc < 2) return jsBool(false);
+    const t = unsafe { argv[0] };
+    const prop = unsafe { argv[1] };
+    const media_el = unsafe { func_data[0] };
+    if (prop.tag == JS_TAG_STRING) {
+        let plen: usize = 0;
+        const pptr = JS_ToCStringLen2(ctx, &plen, prop, 0);
+        if (pptr != null) {
+            const ps = unsafe { pptr.?[0..plen] };
+            const is_len = std.mem.eql(u8, ps, "length");
+            const is_num = isAllDigits(ps);
+            JS_FreeCString(ctx, pptr);
+            if (is_len) return jsBool(true);
+            if (is_num) {
+                let idx: i32 = 0;
+                * = JS_ToInt32(ctx, &idx, prop);
+                const arr = collectTextTracksArray(ctx, media_el);
+                const alen = getJsArrayLen(ctx, arr);
+                JS_FreeValue(ctx, arr);
+                return jsBool(idx >= 0 && @as(u32, @intCast(idx)) < alen);
+            }
+        }
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const refl = unsafe { JS_GetPropertyStr(ctx, g, "Reflect") };
+    defer JS_FreeValue(ctx, refl);
+    const has_fn = unsafe { JS_GetPropertyStr(ctx, refl, "has") };
+    defer JS_FreeValue(ctx, has_fn);
+    if (JS_IsFunction(ctx, has_fn)) {
+        return jsCall2(ctx, has_fn, refl, t, prop);
+    }
+    return jsBool(false);
+}
+
+@c fn qjs_ttl_proxy_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = magic;
+    * = func_data;
+    if (argc < 3) return jsBool(false);
+    const t = unsafe { argv[0] };
+    const prop = unsafe { argv[1] };
+    const val = unsafe { argv[2] };
+    if (prop.tag == JS_TAG_STRING) {
+        let plen: usize = 0;
+        const pptr = JS_ToCStringLen2(ctx, &plen, prop, 0);
+        if (pptr != null) {
+            const is_num = isAllDigits(unsafe { pptr.?[0..plen] });
+            JS_FreeCString(ctx, pptr);
+            if (is_num) return jsBool(false);
+        }
+    }
+    const atom = JS_ValueToAtom(ctx, prop);
+    * = JS_DefinePropertyValue(ctx, t, atom, JS_DupValue(ctx, val), JS_PROP_C_W_E);
+    JS_FreeAtom(ctx, atom);
+    return jsBool(true);
+}
+
+@c fn qjs_media_text_tracks_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const existing = unsafe { JS_GetPropertyStr(ctx, this_val, "_textTracks") };
+    if (isObjectOrFunction(existing)) return existing;
+    JS_FreeValue(ctx, existing);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ttl_ctor = unsafe { JS_GetPropertyStr(ctx, g, "TextTrackList") };
+    defer JS_FreeValue(ctx, ttl_ctor);
+    const ttl_proto = if (isObjectOrFunction(ttl_ctor)) unsafe { JS_GetPropertyStr(ctx, ttl_ctor, "prototype") } else jsUndefined();
+    defer JS_FreeValue(ctx, ttl_proto);
+
+    const target = JS_NewObject(ctx);
+    if (isObjectOrFunction(ttl_proto)) {
+        * = JS_SetPrototype(ctx, target, ttl_proto);
+    }
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, g, "EventTarget") };
+    if (JS_IsFunction(ctx, et_ctor)) {
+        const er = jsCall0(ctx, et_ctor, target);
+        JS_FreeValue(ctx, er);
+    }
+    JS_FreeValue(ctx, et_ctor);
+
+    let data: [1]JSValue = [this_val];
+    const get_by_id = unsafe { JS_NewCFunctionData2(ctx, qjs_ttl_get_track_by_id, "getTrackById", 1, 0, 1, @ptrCast(&data[0])) };
+    unsafe { * = JS_SetPropertyStr(ctx, target, "getTrackById", get_by_id); }
+
+    const handler = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, handler, "get", JS_NewCFunctionData2(ctx, qjs_ttl_proxy_get, "get", 2, 0, 1, @ptrCast(&data[0])));
+        * = JS_SetPropertyStr(ctx, handler, "has", JS_NewCFunctionData2(ctx, qjs_ttl_proxy_has, "has", 2, 0, 1, @ptrCast(&data[0])));
+        * = JS_SetPropertyStr(ctx, handler, "set", JS_NewCFunctionData2(ctx, qjs_ttl_proxy_set, "set", 3, 0, 1, @ptrCast(&data[0])));
+    }
+    const proxy = jsNewGlobalInstance2(ctx, "Proxy", target, handler);
+    JS_FreeValue(ctx, target);
+    JS_FreeValue(ctx, handler);
+    if (isObjectOrFunction(proxy)) {
+        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_textTracks", JS_DupValue(ctx, proxy)); }
+    }
+    return proxy;
+}
+
+@c fn qjs_media_add_text_track(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'addTextTrack' on 'HTMLMediaElement': 1 argument required.");
+    const k_js = toJsStringVal(ctx, unsafe { argv[0] });
+    defer JS_FreeValue(ctx, k_js);
+    let klen: usize = 0;
+    const kptr = JS_ToCStringLen2(ctx, &klen, k_js, 0);
+    if (kptr == null) return webidlThrowTypeError(ctx, "Invalid kind");
+    const ks = unsafe { kptr.?[0..klen] };
+    const valid = std.mem.eql(u8, ks, "subtitles") || std.mem.eql(u8, ks, "captions") ||
+        std.mem.eql(u8, ks, "descriptions") || std.mem.eql(u8, ks, "chapters") ||
+        std.mem.eql(u8, ks, "metadata");
+    if (!valid) {
+        let buf: [192]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "Failed to execute 'addTextTrack' on 'HTMLMediaElement': The provided value '{s}' is not a valid enum value of type TextTrackKind.", .{ks}) catch "Invalid TextTrackKind";
+        JS_FreeCString(ctx, kptr);
+        return webidlThrowTypeError(ctx, msg);
+    }
+    JS_FreeCString(ctx, kptr);
+
+    const opts = JS_NewObject(ctx);
+    const lbl_js = if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] })) toJsStringVal(ctx, unsafe { argv[1] }) else jsNewString(ctx, "");
+    const lang_js = if (argc >= 3 && !jsIsUndefined(unsafe { argv[2] })) toJsStringVal(ctx, unsafe { argv[2] }) else jsNewString(ctx, "");
+    unsafe {
+        * = JS_SetPropertyStr(ctx, opts, "kind", JS_DupValue(ctx, k_js));
+        * = JS_SetPropertyStr(ctx, opts, "label", lbl_js);
+        * = JS_SetPropertyStr(ctx, opts, "language", lang_js);
+    }
+    const tr = jsNewGlobalInstance2(ctx, "TextTrack", jsNull(), opts);
+    JS_FreeValue(ctx, opts);
+    if (isObjectOrFunction(tr)) {
+        let arr = unsafe { JS_GetPropertyStr(ctx, this_val, "_manualTextTracks") };
+        if (!JS_IsArray(arr)) {
+            JS_FreeValue(ctx, arr);
+            arr = JS_NewArray(ctx);
+            unsafe { * = JS_SetPropertyStr(ctx, this_val, "_manualTextTracks", JS_DupValue(ctx, arr)); }
+        }
+        unsafe { * = JS_SetPropertyStr(ctx, tr, "_mediaEl", JS_DupValue(ctx, this_val)); }
+        const alen = getJsArrayLen(ctx, arr);
+        * = JS_SetPropertyUint32(ctx, arr, alen, JS_DupValue(ctx, tr));
+        JS_FreeValue(ctx, arr);
+    }
+    return tr;
+}
+
+@c fn qjs_video_poster_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = callGetAttribute(ctx, this_val, "poster");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
+    return resolveMediaUrlJS(ctx, this_val, raw);
+}
+
+@c fn qjs_video_poster_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const r = callSetAttribute(ctx, this_val, "poster", v);
+    JS_FreeValue(ctx, r);
+    return jsUndefined();
+}
+
+@c fn qjs_zero_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    * = argc;
+    * = argv;
+    return jsInt(0);
+}
+
+@c fn qjs_audio_loadstart_microtask(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const el = unsafe { func_data[0] };
+    dispatchSimpleEvent(ctx, el, "loadstart", false, false, false);
+    return jsUndefined();
+}
+
+@c fn qjs_audio_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'Audio': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    defer JS_FreeValue(ctx, doc);
+    let el = jsUndefined();
+    if (isObjectOrFunction(doc)) {
+        const ce = unsafe { JS_GetPropertyStr(ctx, doc, "createElement") };
+        if (JS_IsFunction(ctx, ce)) {
+            const tag = jsNewString(ctx, "audio");
+            el = jsCall1(ctx, ce, doc, tag);
+            JS_FreeValue(ctx, tag);
+        }
+        JS_FreeValue(ctx, ce);
+    }
+    if (jsIsException(el)) return el;
+    if (jsIsUndefined(el)) {
+        el = JS_NewObjectClass(ctx, g_html_audio_element_class_id);
+    }
+    const preload_v = jsNewString(ctx, "auto");
+    const sr = callSetAttribute(ctx, el, "preload", preload_v);
+    JS_FreeValue(ctx, preload_v);
+    JS_FreeValue(ctx, sr);
+
+    if (argc >= 1 && !jsIsUndefined(unsafe { argv[0] })) {
+        const sr2 = callSetAttribute(ctx, el, "src", unsafe { argv[0] });
+        JS_FreeValue(ctx, sr2);
+        let data: [1]JSValue = [el];
+        const p_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Promise") };
+        const res_fn = unsafe { JS_GetPropertyStr(ctx, p_ctor, "resolve") };
+        if (JS_IsFunction(ctx, res_fn)) {
+            const p = jsCall0(ctx, res_fn, p_ctor);
+            const then_fn = unsafe { JS_GetPropertyStr(ctx, p, "then") };
+            if (JS_IsFunction(ctx, then_fn)) {
+                const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_audio_loadstart_microtask, "", 0, 0, 1, @ptrCast(&data[0])) };
+                const r = jsCall1(ctx, then_fn, p, cb);
+                JS_FreeValue(ctx, cb);
+                JS_FreeValue(ctx, r);
+            }
+            JS_FreeValue(ctx, then_fn);
+            JS_FreeValue(ctx, p);
+        }
+        JS_FreeValue(ctx, res_fn);
+        JS_FreeValue(ctx, p_ctor);
+    }
+    return el;
+}
+
+// ============================================================================
+// 7. HTMLTemplateElement
+// ============================================================================
+
+fn getInertTemplateDocJS(ctx: *JSContext, doc: JSValue): JSValue {
+    if (!isObjectOrFunction(doc)) return jsNull();
+    const existing = unsafe { JS_GetPropertyStr(ctx, doc, "_inertTemplateDoc") };
+    if (isObjectOrFunction(existing)) return existing;
+    JS_FreeValue(ctx, existing);
+
+    let inert = jsNull();
+    const impl_obj = unsafe { JS_GetPropertyStr(ctx, doc, "implementation") };
+    if (isObjectOrFunction(impl_obj)) {
+        const chd = unsafe { JS_GetPropertyStr(ctx, impl_obj, "createHTMLDocument") };
+        if (JS_IsFunction(ctx, chd)) {
+            const empty_s = jsNewString(ctx, "");
+            const d = jsCall1(ctx, chd, impl_obj, empty_s);
+            JS_FreeValue(ctx, empty_s);
+            if (!jsIsException(d) && isObjectOrFunction(d)) {
+                inert = d;
+            } else {
+                if (jsIsException(d)) {
+                    const exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc);
+                } else {
+                    JS_FreeValue(ctx, d);
+                }
+            }
+        }
+        JS_FreeValue(ctx, chd);
+    }
+    JS_FreeValue(ctx, impl_obj);
+
+    if (!isObjectOrFunction(inert)) {
+        inert = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, inert, "nodeType", jsInt(9)); }
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, doc, "_inertTemplateDoc", JS_DupValue(ctx, inert)); }
+    return inert;
+}
+
+fn initTemplateContentJS(ctx: *JSContext, template: JSValue): JSValue {
+    const existing = unsafe { JS_GetPropertyStr(ctx, template, "_templateContent") };
+    if (isObjectOrFunction(existing)) return existing;
+    JS_FreeValue(ctx, existing);
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let doc = unsafe { JS_GetPropertyStr(ctx, template, "ownerDocument") };
+    if (!isObjectOrFunction(doc)) {
+        JS_FreeValue(ctx, doc);
+        doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    }
+    defer JS_FreeValue(ctx, doc);
+    const inert_doc = getInertTemplateDocJS(ctx, doc);
+    defer JS_FreeValue(ctx, inert_doc);
+
+    let frag = jsUndefined();
+    if (isObjectOrFunction(doc)) {
+        const cdf = unsafe { JS_GetPropertyStr(ctx, doc, "createDocumentFragment") };
+        if (JS_IsFunction(ctx, cdf)) {
+            frag = jsCall0(ctx, cdf, doc);
+        }
+        JS_FreeValue(ctx, cdf);
+    }
+    if (!isObjectOrFunction(frag)) {
+        JS_FreeValue(ctx, frag);
+        frag = jsNewGlobalInstance(ctx, "DocumentFragment");
+    }
+    if (isObjectOrFunction(inert_doc) && isObjectOrFunction(frag)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, frag, "ownerDocument", JS_DupValue(ctx, inert_doc), JS_PROP_C_W_E); }
+    } else if (isObjectOrFunction(doc) && isObjectOrFunction(frag)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, frag, "ownerDocument", JS_DupValue(ctx, doc), JS_PROP_C_W_E); }
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, template, "_templateContent", JS_DupValue(ctx, frag)); }
+
+    const append_fn = unsafe { JS_GetPropertyStr(ctx, frag, "appendChild") };
+    defer JS_FreeValue(ctx, append_fn);
+
+    // Move JS _children
+    const js_kids = unsafe { JS_GetPropertyStr(ctx, template, "_children") };
+    if (JS_IsArray(js_kids)) {
+        const klen = getJsArrayLen(ctx, js_kids);
+        if (klen > 0) {
+            const copy = JS_NewArray(ctx);
+            let i: u32 = 0;
+            while (i < klen) : (i += 1) {
+                * = JS_SetPropertyUint32(ctx, copy, i, JS_GetPropertyUint32(ctx, js_kids, i));
+            }
+            unsafe { * = JS_SetPropertyStr(ctx, js_kids, "length", jsInt(0)); }
+            i = 0;
+            while (i < klen) : (i += 1) {
+                const k = JS_GetPropertyUint32(ctx, copy, i);
+                if (isObjectOrFunction(k) && JS_IsFunction(ctx, append_fn)) {
+                    const up = upgradeElementIfAvail(ctx, k);
+                    const ar = jsCall1(ctx, append_fn, frag, up);
+                    JS_FreeValue(ctx, ar);
+                    JS_FreeValue(ctx, up);
+                }
+                JS_FreeValue(ctx, k);
+            }
+            JS_FreeValue(ctx, copy);
+        }
+    }
+    JS_FreeValue(ctx, js_kids);
+
+    // Move native CP children
+    const n_fc = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_nativeElementFirstChild") };
+    const n_ns = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_nativeElementNextSibling") };
+    const n_rc = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_nativeElementRemoveChild") };
+    defer {
+        JS_FreeValue(ctx, n_fc);
+        JS_FreeValue(ctx, n_ns);
+        JS_FreeValue(ctx, n_rc);
+    }
+    if (JS_IsFunction(ctx, n_fc)) {
+        const native_kids = JS_NewArray(ctx);
+        defer JS_FreeValue(ctx, native_kids);
+        let nlen: u32 = 0;
+        let c = jsCall0(ctx, n_fc, template);
+        if (jsIsException(c)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+            c = jsNull();
+        }
+        while (isObjectOrFunction(c)) {
+            * = JS_SetPropertyUint32(ctx, native_kids, nlen, JS_DupValue(ctx, c));
+            nlen += 1;
+            let next = jsNull();
+            if (JS_IsFunction(ctx, n_ns)) {
+                next = jsCall0(ctx, n_ns, c);
+                if (jsIsException(next)) {
+                    const exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc);
+                    next = jsNull();
+                }
+            }
+            JS_FreeValue(ctx, c);
+            c = next;
+        }
+        JS_FreeValue(ctx, c);
+
+        let ni: u32 = 0;
+        while (ni < nlen) : (ni += 1) {
+            const k = JS_GetPropertyUint32(ctx, native_kids, ni);
+            if (JS_IsFunction(ctx, n_rc)) {
+                const rr = jsCall1(ctx, n_rc, template, k);
+                if (jsIsException(rr)) {
+                    const exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc);
+                } else {
+                    JS_FreeValue(ctx, rr);
+                }
+            }
+            const up = upgradeElementIfAvail(ctx, k);
+            if (isObjectOrFunction(up)) {
+                unsafe { * = JS_SetPropertyStr(ctx, up, "_ownerFragment", JS_DupValue(ctx, frag)); }
+                if (JS_IsFunction(ctx, append_fn)) {
+                    const ar = jsCall1(ctx, append_fn, frag, up);
+                    JS_FreeValue(ctx, ar);
+                }
+            }
+            JS_FreeValue(ctx, up);
+            JS_FreeValue(ctx, k);
+        }
+    }
+    return frag;
+}
+
+@c fn qjs_template_content_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return initTemplateContentJS(ctx, this_val);
+}
+
+@c fn qjs_template_inner_html_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const content = unsafe { JS_GetPropertyStr(ctx, this_val, "content") };
+    defer JS_FreeValue(ctx, content);
+    if (!isObjectOrFunction(content)) return jsNewString(ctx, "");
+
+    let kids = unsafe { JS_GetPropertyStr(ctx, content, "childNodes") };
+    if (!isObjectOrFunction(kids)) {
+        JS_FreeValue(ctx, kids);
+        kids = unsafe { JS_GetPropertyStr(ctx, content, "_children") };
+    }
+    if (!isObjectOrFunction(kids)) {
+        JS_FreeValue(ctx, kids);
+        return jsNewString(ctx, "");
+    }
+    defer JS_FreeValue(ctx, kids);
+
+    let html = jsNewString(ctx, "");
+    const len = getJsArrayLen(ctx, kids);
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const k = JS_GetPropertyUint32(ctx, kids, i);
+        if (isObjectOrFunction(k)) {
+            const ntv = unsafe { JS_GetPropertyStr(ctx, k, "nodeType") };
+            let nt: i32 = 0;
+            * = JS_ToInt32(ctx, &nt, ntv);
+            JS_FreeValue(ctx, ntv);
+            let piece = jsUndefined();
+            if (nt == 1) {
+                piece = unsafe { JS_GetPropertyStr(ctx, k, "outerHTML") };
+            } else if (nt == 3) {
+                piece = unsafe { JS_GetPropertyStr(ctx, k, "textContent") };
+            } else if (nt == 8) {
+                const dv = unsafe { JS_GetPropertyStr(ctx, k, "data") };
+                const c0 = jsNewString(ctx, "<!--");
+                const c1 = jsNewString(ctx, "-->");
+                const ds = if (jsIsNull(dv) || jsIsUndefined(dv)) jsNewString(ctx, "") else toJsStringVal(ctx, dv);
+                const cat_fn = unsafe { JS_GetPropertyStr(ctx, c0, "concat") };
+                if (JS_IsFunction(ctx, cat_fn)) {
+                    piece = jsCall2(ctx, cat_fn, c0, ds, c1);
+                }
+                JS_FreeValue(ctx, cat_fn);
+                JS_FreeValue(ctx, ds);
+                JS_FreeValue(ctx, c1);
+                JS_FreeValue(ctx, c0);
+                JS_FreeValue(ctx, dv);
+            }
+            if (!jsIsUndefined(piece) && !jsIsNull(piece)) {
+                const cat_fn = unsafe { JS_GetPropertyStr(ctx, html, "concat") };
+                if (JS_IsFunction(ctx, cat_fn)) {
+                    const next_html = jsCall1(ctx, cat_fn, html, piece);
+                    JS_FreeValue(ctx, html);
+                    html = next_html;
+                }
+                JS_FreeValue(ctx, cat_fn);
+            }
+            JS_FreeValue(ctx, piece);
+        }
+        JS_FreeValue(ctx, k);
+    }
+    return html;
+}
+
+@c fn qjs_template_inner_html_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const content = unsafe { JS_GetPropertyStr(ctx, this_val, "content") };
+    defer JS_FreeValue(ctx, content);
+    if (!isObjectOrFunction(content)) return jsUndefined();
+
+    const rem_fn = unsafe { JS_GetPropertyStr(ctx, content, "removeChild") };
+    defer JS_FreeValue(ctx, rem_fn);
+    if (JS_IsFunction(ctx, rem_fn)) {
+        while (true) {
+            const fc = unsafe { JS_GetPropertyStr(ctx, content, "firstChild") };
+            if (!isObjectOrFunction(fc)) {
+                JS_FreeValue(ctx, fc);
+                break;
+            }
+            const rr = jsCall1(ctx, rem_fn, content, fc);
+            JS_FreeValue(ctx, rr);
+            JS_FreeValue(ctx, fc);
+        }
+    }
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    let doc = unsafe { JS_GetPropertyStr(ctx, this_val, "ownerDocument") };
+    if (!isObjectOrFunction(doc)) {
+        JS_FreeValue(ctx, doc);
+        doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    }
+    defer JS_FreeValue(ctx, doc);
+    if (isObjectOrFunction(doc)) {
+        const ce = unsafe { JS_GetPropertyStr(ctx, doc, "createElement") };
+        if (JS_IsFunction(ctx, ce)) {
+            const div_s = jsNewString(ctx, "div");
+            const temp = jsCall1(ctx, ce, doc, div_s);
+            JS_FreeValue(ctx, div_s);
+            if (isObjectOrFunction(temp)) {
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, temp, "_skipTableUnwrap", jsBool(true));
+                    * = JS_SetPropertyStr(ctx, temp, "innerHTML", JS_DupValue(ctx, val));
+                }
+                const app_fn = unsafe { JS_GetPropertyStr(ctx, content, "appendChild") };
+                if (JS_IsFunction(ctx, app_fn)) {
+                    while (true) {
+                        const fc = unsafe { JS_GetPropertyStr(ctx, temp, "firstChild") };
+                        if (!isObjectOrFunction(fc)) {
+                            JS_FreeValue(ctx, fc);
+                            break;
+                        }
+                        const ar = jsCall1(ctx, app_fn, content, fc);
+                        JS_FreeValue(ctx, ar);
+                        JS_FreeValue(ctx, fc);
+                    }
+                }
+                JS_FreeValue(ctx, app_fn);
+            }
+            JS_FreeValue(ctx, temp);
+        }
+        JS_FreeValue(ctx, ce);
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_template_shadow_root_mode_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const raw = callGetAttribute(ctx, this_val, "shadowrootmode");
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsNewString(ctx, "");
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, raw, 0);
+    if (ptr == null) return jsNewString(ctx, "");
+    const s = unsafe { ptr.?[0..len] };
+    const is_open = asciiLowerEq(s, "open");
+    const is_closed = asciiLowerEq(s, "closed");
+    JS_FreeCString(ctx, ptr);
+    if (is_open) return jsNewString(ctx, "open");
+    if (is_closed) return jsNewString(ctx, "closed");
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_template_shadow_root_mode_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const r = callSetAttribute(ctx, this_val, "shadowrootmode", v);
+    JS_FreeValue(ctx, r);
+    return jsUndefined();
+}
+
+// ============================================================================
+// Class Registration Helpers
+// ============================================================================
+
+@c fn qjs_html_batch3_elem_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const html_el = unsafe { JS_GetPropertyStr(ctx, g, "HTMLElement") };
+    defer JS_FreeValue(ctx, html_el);
+    if (JS_IsFunction(ctx, html_el)) {
+        const res = jsCall0(ctx, html_el, jsUndefined());
+        if (jsIsException(res)) return res;
+        if (!jsIsUndefined(res) && !jsIsNull(res) && JS_ToBool(ctx, res) > 0) {
+            return res;
+        }
+        JS_FreeValue(ctx, res);
+    }
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_html_batch3_noop_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (jsIsUndefined(new_target)) return jsUndefined();
+    const obj = JS_NewObject(ctx);
+    const proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (isObjectOrFunction(proto)) {
+        * = JS_SetPrototype(ctx, obj, proto);
+    }
+    JS_FreeValue(ctx, proto);
+    return obj;
+}
+
+@c fn qjs_html_batch3_illegal_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+fn initBatch3Class(
+    ctx: *JSContext,
+    rt: *JSRuntime,
+    global_obj: JSValue,
+    cid: *u32,
+    name: [*:0]const u8,
+    name_slice: []const u8,
+    parent_ctor: JSValue,
+    parent_proto: JSValue,
+    ctor_fn: @c fn(*JSContext, JSValue, i32, [*]const JSValue!): JSValue,
+): JSValue {
+    if (cid.* == 0) {
+        * = JS_NewClassID(rt, cid);
+    }
+    let class_def = JSClassDef {
+        class_name: name,
+        finalizer: null,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, cid.*, &class_def);
+    webidlRegisterDescriptor(cid.*, 0, name_slice);
+
+    const proto = JS_NewObject(ctx);
+    if (isObjectOrFunction(parent_proto)) {
+        * = JS_SetPrototype(ctx, proto, parent_proto);
+    }
+    webidlDefineToStringTag(ctx, proto, name_slice);
+
+    JS_SetClassProto(ctx, cid.*, JS_DupValue(ctx, proto));
+    const ctor = unsafe { JS_NewCFunction2(ctx, ctor_fn, name, 0, JS_CFUNC_constructor, 0) };
+    if (isObjectOrFunction(parent_ctor)) {
+        * = JS_SetPrototype(ctx, ctor, parent_ctor);
+    }
+    * = JS_SetConstructor(ctx, ctor, proto);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, name, JS_DupValue(ctx, ctor), JS_PROP_C_W_E); }
+    const gt = unsafe { JS_GetPropertyStr(ctx, global_obj, "globalThis") };
+    if (isObjectOrFunction(gt) && !jsObjectIs(ctx, gt, global_obj)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, gt, name, JS_DupValue(ctx, ctor), JS_PROP_C_W_E); }
+    }
+    JS_FreeValue(ctx, gt);
+    const win = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
+    if (isObjectOrFunction(win)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, win, name, ctor, JS_PROP_C_W_E); }
+    } else {
+        JS_FreeValue(ctx, ctor);
+    }
+    JS_FreeValue(ctx, win);
+    return proto;
+}
+
+fn defineConstOnCtorAndProto(ctx: *JSContext, ctor: JSValue, proto: JSValue, name: [*:0]const u8, val: i32) {
+    if (isObjectOrFunction(ctor)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, ctor, name, jsInt(val), JS_PROP_C_W_E); }
+    }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, proto, name, jsInt(val), JS_PROP_C_W_E); }
+}
+
+fn defineMediaStateProp(ctx: *JSContext, proto: JSValue, name: [*:0]const u8, magic: i32, setter: JSValue) {
+    let dummy: [1]JSValue = [jsUndefined()];
+    const p_atom = unsafe { JS_NewAtom(ctx, name) };
+    const pg = unsafe { JS_NewCFunctionData2(ctx, qjs_media_state_prop_get, name, 0, magic, 0, @ptrCast(&dummy[0])) };
+    * = JS_DefinePropertyGetSet(ctx, proto, p_atom, pg, setter, JS_PROP_CONFIGURABLE);
+    JS_FreeAtom(ctx, p_atom);
+}
+
+fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValue) {
+    // 0. Realm state with gc_mark & finalizer
+    if (g_batch3_realm_state_class_id == 0) {
+        * = JS_NewClassID(rt, &g_batch3_realm_state_class_id);
+    }
+    let state_def = JSClassDef {
+        class_name: "__CapsurfBatch3RealmState",
+        finalizer: qjs_batch3_realm_state_finalizer,
+        gc_mark: qjs_batch3_realm_state_gc_mark,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_batch3_realm_state_class_id, &state_def);
+    const rs = std.heap.c_allocator.create(Batch3RealmState) catch null;
+    if (state_ptr := rs) {
+        state_ptr.* = Batch3RealmState {
+            media_state: jsNewGlobalInstance(ctx, "WeakMap"),
+        };
+        const holder = JS_NewObjectClass(ctx, g_batch3_realm_state_class_id);
+        if (!jsIsUndefined(holder) && !jsIsException(holder)) {
+            * = unsafe { JS_SetOpaque(holder, @ptrCast(state_ptr)) };
+            unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_batch3_realm_state", holder, 0); }
+        } else {
+            JS_FreeValue(ctx, state_ptr.media_state);
+            std.heap.c_allocator.destroy(state_ptr);
+        }
+    }
+
+    // Resolve HTMLElement & HTMLElement.prototype
+    const html_el_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLElement") };
+    defer JS_FreeValue(ctx, html_el_ctor);
+    let html_el_proto = jsUndefined();
+    if (!jsIsUndefined(html_el_ctor) && !jsIsNull(html_el_ctor)) {
+        html_el_proto = unsafe { JS_GetPropertyStr(ctx, html_el_ctor, "prototype") };
+    } else {
+        const el_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "Element") };
+        if (!jsIsUndefined(el_ctor) && !jsIsNull(el_ctor)) {
+            html_el_proto = unsafe { JS_GetPropertyStr(ctx, el_ctor, "prototype") };
+        }
+        JS_FreeValue(ctx, el_ctor);
+    }
+    defer JS_FreeValue(ctx, html_el_proto);
+
+    // 1. HTMLSlotElement
+    const slot_proto = initBatch3Class(ctx, rt, global_obj, &g_html_slot_element_class_id, "HTMLSlotElement", "HTMLSlotElement", html_el_ctor, html_el_proto, qjs_html_batch3_elem_ctor);
+    defer JS_FreeValue(ctx, slot_proto);
+    defineB3ReflectStr(ctx, slot_proto, "name", 0);
+    webidlDefineMethod(ctx, slot_proto, "assign", qjs_slot_assign, 0);
+    webidlDefineMethod(ctx, slot_proto, "assignedNodes", qjs_slot_assigned_nodes, 0);
+    webidlDefineMethod(ctx, slot_proto, "assignedElements", qjs_slot_assigned_elements, 0);
+
+    // 2. HTMLPictureElement
+    const pic_proto = initBatch3Class(ctx, rt, global_obj, &g_html_picture_element_class_id, "HTMLPictureElement", "HTMLPictureElement", html_el_ctor, html_el_proto, qjs_html_batch3_noop_ctor);
+    defer JS_FreeValue(ctx, pic_proto);
+
+    // 3. HTMLSourceElement
+    const src_proto = initBatch3Class(ctx, rt, global_obj, &g_html_source_element_class_id, "HTMLSourceElement", "HTMLSourceElement", html_el_ctor, html_el_proto, qjs_html_batch3_noop_ctor);
+    defer JS_FreeValue(ctx, src_proto);
+    webidlDefineGetterSetter(ctx, src_proto, "src", qjs_source_src_get, qjs_source_src_set);
+    defineB3ReflectStr(ctx, src_proto, "srcset", 1);
+    defineB3ReflectStr(ctx, src_proto, "type", 2);
+    defineB3ReflectStr(ctx, src_proto, "media", 3);
+    defineB3ReflectStr(ctx, src_proto, "sizes", 4);
+    {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const w_atom = unsafe { JS_NewAtom(ctx, "width") };
+        const wg = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_get, "width", 0, 0, 0, @ptrCast(&dummy[0])) };
+        const ws = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_set, "width", 1, 0, 0, @ptrCast(&dummy[0])) };
+        * = JS_DefinePropertyGetSet(ctx, src_proto, w_atom, wg, ws, JS_PROP_C_W_E);
+        JS_FreeAtom(ctx, w_atom);
+
+        const h_atom = unsafe { JS_NewAtom(ctx, "height") };
+        const hg = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_get, "height", 0, 1, 0, @ptrCast(&dummy[0])) };
+        const hs = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_set, "height", 1, 1, 0, @ptrCast(&dummy[0])) };
+        * = JS_DefinePropertyGetSet(ctx, src_proto, h_atom, hg, hs, JS_PROP_C_W_E);
+        JS_FreeAtom(ctx, h_atom);
+    }
+
+    // 4. HTMLDataListElement
+    const dl_proto = initBatch3Class(ctx, rt, global_obj, &g_html_datalist_element_class_id, "HTMLDataListElement", "HTMLDataListElement", html_el_ctor, html_el_proto, qjs_html_batch3_noop_ctor);
+    defer JS_FreeValue(ctx, dl_proto);
+    webidlDefineGetterSetter(ctx, dl_proto, "options", qjs_datalist_options_get, null);
+
+    // 5. HTMLEmbedElement
+    const embed_proto = initBatch3Class(ctx, rt, global_obj, &g_html_embed_element_class_id, "HTMLEmbedElement", "HTMLEmbedElement", html_el_ctor, html_el_proto, qjs_html_batch3_noop_ctor);
+    defer JS_FreeValue(ctx, embed_proto);
+    webidlDefineGetterSetter(ctx, embed_proto, "src", qjs_source_src_get, qjs_source_src_set);
+    defineB3ReflectStr(ctx, embed_proto, "type", 2);
+    defineB3ReflectStr(ctx, embed_proto, "width", 5);
+    defineB3ReflectStr(ctx, embed_proto, "height", 6);
+    defineB3ReflectStr(ctx, embed_proto, "align", 7);
+    defineB3ReflectStr(ctx, embed_proto, "name", 0);
+
+    // 6. HTMLTrackElement
+    const track_proto = initBatch3Class(ctx, rt, global_obj, &g_html_track_element_class_id, "HTMLTrackElement", "HTMLTrackElement", html_el_ctor, html_el_proto, qjs_html_batch3_noop_ctor);
+    defer JS_FreeValue(ctx, track_proto);
+    webidlDefineGetterSetter(ctx, track_proto, "kind", qjs_track_kind_get, qjs_track_kind_set);
+    webidlDefineGetterSetter(ctx, track_proto, "src", qjs_track_src_get, qjs_track_src_set);
+    defineB3ReflectStr(ctx, track_proto, "srclang", 8);
+    defineB3ReflectStr(ctx, track_proto, "label", 9);
+    defineB3ReflectBool(ctx, track_proto, "default", 0);
+    webidlDefineGetterSetter(ctx, track_proto, "track", qjs_track_track_get, null);
+    webidlDefineGetterSetter(ctx, track_proto, "readyState", qjs_track_ready_state_get, null);
+    const track_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLTrackElement") };
+    defer JS_FreeValue(ctx, track_ctor);
+    defineConstOnCtorAndProto(ctx, track_ctor, track_proto, "NONE", 0);
+    defineConstOnCtorAndProto(ctx, track_ctor, track_proto, "LOADING", 1);
+    defineConstOnCtorAndProto(ctx, track_ctor, track_proto, "LOADED", 2);
+    defineConstOnCtorAndProto(ctx, track_ctor, track_proto, "ERROR", 3);
+
+    // 7. HTMLMediaElement
+    const media_proto = initBatch3Class(ctx, rt, global_obj, &g_html_media_element_class_id, "HTMLMediaElement", "HTMLMediaElement", html_el_ctor, html_el_proto, qjs_html_batch3_illegal_ctor);
+    defer JS_FreeValue(ctx, media_proto);
+    const media_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLMediaElement") };
+    defer JS_FreeValue(ctx, media_ctor);
+    defineConstOnCtorAndProto(ctx, media_ctor, media_proto, "NETWORK_EMPTY", 0);
+    defineConstOnCtorAndProto(ctx, media_ctor, media_proto, "NETWORK_IDLE", 1);
+    defineConstOnCtorAndProto(ctx, media_ctor, media_proto, "NETWORK_LOADING", 2);
+    defineConstOnCtorAndProto(ctx, media_ctor, media_proto, "NETWORK_NO_SOURCE", 3);
+    defineConstOnCtorAndProto(ctx, media_ctor, media_proto, "HAVE_NOTHING", 0);
+    defineConstOnCtorAndProto(ctx, media_ctor, media_proto, "HAVE_METADATA", 1);
+    defineConstOnCtorAndProto(ctx, media_ctor, media_proto, "HAVE_CURRENT_DATA", 2);
+    defineConstOnCtorAndProto(ctx, media_ctor, media_proto, "HAVE_FUTURE_DATA", 3);
+    defineConstOnCtorAndProto(ctx, media_ctor, media_proto, "HAVE_ENOUGH_DATA", 4);
+
+    webidlDefineGetterSetter(ctx, media_proto, "crossOrigin", qjs_media_cross_origin_get, qjs_media_cross_origin_set);
+    defineMediaStateProp(ctx, media_proto, "paused", 0, jsUndefined());
+    defineMediaStateProp(ctx, media_proto, "volume", 1, unsafe { JS_NewCFunction2(ctx, qjs_media_volume_set, "volume", 1, JS_CFUNC_generic, 0) });
+    defineMediaStateProp(ctx, media_proto, "muted", 2, unsafe { JS_NewCFunction2(ctx, qjs_media_muted_set, "muted", 1, JS_CFUNC_generic, 0) });
+    {
+        let dummy: [1]JSValue = [jsUndefined()];
+        defineMediaStateProp(ctx, media_proto, "playbackRate", 3, unsafe { JS_NewCFunctionData2(ctx, qjs_media_rate_set, "playbackRate", 1, 0, 0, @ptrCast(&dummy[0])) });
+        defineMediaStateProp(ctx, media_proto, "defaultPlaybackRate", 4, unsafe { JS_NewCFunctionData2(ctx, qjs_media_rate_set, "defaultPlaybackRate", 1, 1, 0, @ptrCast(&dummy[0])) });
+    }
+    defineMediaStateProp(ctx, media_proto, "currentTime", 5, unsafe { JS_NewCFunction2(ctx, qjs_media_current_time_set, "currentTime", 1, JS_CFUNC_generic, 0) });
+    defineMediaStateProp(ctx, media_proto, "duration", 6, jsUndefined());
+    defineMediaStateProp(ctx, media_proto, "ended", 7, jsUndefined());
+    defineMediaStateProp(ctx, media_proto, "seeking", 8, jsUndefined());
+    defineMediaStateProp(ctx, media_proto, "readyState", 9, jsUndefined());
+    defineMediaStateProp(ctx, media_proto, "networkState", 10, jsUndefined());
+    webidlDefineGetterSetter(ctx, media_proto, "src", qjs_media_src_get, qjs_media_src_set);
+    webidlDefineGetterSetter(ctx, media_proto, "currentSrc", qjs_media_current_src_get, null);
+    defineB3ReflectBool(ctx, media_proto, "autoplay", 1);
+    defineB3ReflectBool(ctx, media_proto, "controls", 2);
+    defineB3ReflectBool(ctx, media_proto, "loop", 3);
+    defineB3ReflectBool(ctx, media_proto, "defaultMuted", 4);
+    webidlDefineGetterSetter(ctx, media_proto, "preload", qjs_media_preload_get, qjs_media_preload_set);
+    webidlDefineMethod(ctx, media_proto, "play", qjs_media_play, 0);
+    webidlDefineMethod(ctx, media_proto, "pause", qjs_media_pause, 0);
+    webidlDefineMethod(ctx, media_proto, "load", qjs_media_load, 0);
+    webidlDefineMethod(ctx, media_proto, "canPlayType", qjs_media_can_play_type, 1);
+    webidlDefineGetterSetter(ctx, media_proto, "textTracks", qjs_media_text_tracks_get, null);
+    webidlDefineMethod(ctx, media_proto, "addTextTrack", qjs_media_add_text_track, 1);
+
+    // 8. HTMLVideoElement (inherits HTMLMediaElement)
+    const video_proto = initBatch3Class(ctx, rt, global_obj, &g_html_video_element_class_id, "HTMLVideoElement", "HTMLVideoElement", media_ctor, media_proto, qjs_html_batch3_illegal_ctor);
+    defer JS_FreeValue(ctx, video_proto);
+    webidlDefineGetterSetter(ctx, video_proto, "poster", qjs_video_poster_get, qjs_video_poster_set);
+    webidlDefineGetterSetter(ctx, video_proto, "videoWidth", qjs_zero_get, null);
+    webidlDefineGetterSetter(ctx, video_proto, "videoHeight", qjs_zero_get, null);
+
+    // 9. HTMLAudioElement (inherits HTMLMediaElement) & Audio constructor
+    const audio_proto = initBatch3Class(ctx, rt, global_obj, &g_html_audio_element_class_id, "HTMLAudioElement", "HTMLAudioElement", media_ctor, media_proto, qjs_html_batch3_illegal_ctor);
+    defer JS_FreeValue(ctx, audio_proto);
+
+    const audio_ctor = unsafe { JS_NewCFunction2(ctx, qjs_audio_ctor, "Audio", 0, JS_CFUNC_constructor, 0) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, audio_ctor, "prototype", JS_DupValue(ctx, audio_proto), 0); }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Audio", JS_DupValue(ctx, audio_ctor), JS_PROP_C_W_E); }
+    const gt_aud = unsafe { JS_GetPropertyStr(ctx, global_obj, "globalThis") };
+    if (isObjectOrFunction(gt_aud) && !jsObjectIs(ctx, gt_aud, global_obj)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, gt_aud, "Audio", JS_DupValue(ctx, audio_ctor), JS_PROP_C_W_E); }
+    }
+    JS_FreeValue(ctx, gt_aud);
+    const win_aud = unsafe { JS_GetPropertyStr(ctx, global_obj, "window") };
+    if (isObjectOrFunction(win_aud)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, win_aud, "Audio", audio_ctor, JS_PROP_C_W_E); }
+    } else {
+        JS_FreeValue(ctx, audio_ctor);
+    }
+    JS_FreeValue(ctx, win_aud);
+
+    // 10. HTMLTemplateElement
+    const tmpl_proto = initBatch3Class(ctx, rt, global_obj, &g_html_template_element_class_id, "HTMLTemplateElement", "HTMLTemplateElement", html_el_ctor, html_el_proto, qjs_html_batch3_elem_ctor);
+    defer JS_FreeValue(ctx, tmpl_proto);
+    webidlDefineGetterSetter(ctx, tmpl_proto, "content", qjs_template_content_get, null);
+    webidlDefineGetterSetter(ctx, tmpl_proto, "innerHTML", qjs_template_inner_html_get, qjs_template_inner_html_set);
+    webidlDefineGetterSetter(ctx, tmpl_proto, "shadowRootMode", qjs_template_shadow_root_mode_get, qjs_template_shadow_root_mode_set);
+    defineB3ReflectBool(ctx, tmpl_proto, "shadowRootDelegatesFocus", 5);
+    defineB3ReflectBool(ctx, tmpl_proto, "shadowRootClonable", 6);
+    defineB3ReflectBool(ctx, tmpl_proto, "shadowRootSerializable", 7);
+}
+
+@c fn qjs_register_html_classes_batch3(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const rt: *JSRuntime = unsafe { @ptrFromInt(@intFromPtr(JS_GetRuntime(ctx))) };
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    registerHtmlClassesBatch3Impl(ctx, rt, g);
+    return jsUndefined();
+}
+
+pub fn registerHtmlClassesBatch3(ctx: *JSContext, global: JSValue) {
+    webidlDefineMethod(ctx, global, "__capsurf_register_html_classes_batch3", qjs_register_html_classes_batch3, 0);
+}
