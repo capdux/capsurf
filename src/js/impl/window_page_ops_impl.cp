@@ -649,6 +649,9 @@ pub fn registerWindowPageOps(ctx: *JSContext, global: JSValue) {
     webidlDefineMethod(ctx, global, "__capsurf_normalizeAttributeName", qjs_po_norm_attr_name, 1);
     webidlDefineMethod(ctx, global, "__capsurf_normalizeErrorMessage", qjs_po_norm_err_msg, 1);
     webidlDefineMethod(ctx, global, "__capsurf_install_error_tostr", qjs_po_install_error_tostr, 0);
+    webidlDefineMethod(ctx, global, "__capsurf_getSelectOptionsCollection", qjs_po_get_select_options_coll, 1);
+    webidlDefineMethod(ctx, global, "__capsurf_getElementChildren", qjs_po_get_element_children, 1);
+    webidlDefineMethod(ctx, global, "__capsurf_getElementChildrenCollection", qjs_po_get_element_children_coll, 1);
 }
 
 // ============================================================================
@@ -1585,4 +1588,182 @@ fn poNormErrMsgAlloc(alloc: std.mem.Allocator, s: []const u8): []const u8 {
         JS_FreeValue(ctx, ctor);
     }
     return jsUndefined();
+}
+
+// ============================================================================
+// Collection Caches (getSelectOptionsCollection, getElementChildren, getElementChildrenCollection)
+// ============================================================================
+
+fn poGetOrCreateWm(ctx: *JSContext, g: JSValue, prop: [*:0]const u8): JSValue {
+    const cur = unsafe { JS_GetPropertyStr(ctx, g, prop) };
+    if (poIsObj(cur)) return cur;
+    JS_FreeValue(ctx, cur);
+    const wm_ctor = unsafe { JS_GetPropertyStr(ctx, g, "WeakMap") };
+    defer JS_FreeValue(ctx, wm_ctor);
+    let dummy: [1]JSValue = [jsUndefined()];
+    const wm = unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, g, prop, JS_DupValue(ctx, wm), 0); }
+    return wm;
+}
+
+@c fn qjs_po_get_select_options_coll(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1 || !poIsObj(unsafe { argv[0] })) return jsNull();
+    const sel = unsafe { argv[0] };
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const wm = poGetOrCreateWm(ctx, g, "__capsurf_selectOptionsCache");
+    defer JS_FreeValue(ctx, wm);
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, wm, "get") };
+    let gargs: [1]JSValue = [sel];
+    const cached = unsafe { JS_Call(ctx, get_fn, wm, 1, @ptrCast(&gargs[0])) };
+    JS_FreeValue(ctx, get_fn);
+    if (!jsIsUndefined(cached) && !jsIsNull(cached) && jsToBool(ctx, cached)) return cached;
+    JS_FreeValue(ctx, cached);
+
+    const make_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_makeHtmlOptionsCollection") };
+    defer JS_FreeValue(ctx, make_fn);
+    if (!JS_IsFunction(ctx, make_fn)) return jsNull();
+    let margs: [1]JSValue = [sel];
+    const coll = unsafe { JS_Call(ctx, make_fn, g, 1, @ptrCast(&margs[0])) };
+    if (!jsIsException(coll)) {
+        const set_fn = unsafe { JS_GetPropertyStr(ctx, wm, "set") };
+        let sargs: [2]JSValue = [sel, coll];
+        const sr = unsafe { JS_Call(ctx, set_fn, wm, 2, @ptrCast(&sargs[0])) };
+        JS_FreeValue(ctx, sr);
+        JS_FreeValue(ctx, set_fn);
+    }
+    return coll;
+}
+
+@c fn qjs_po_get_element_children(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const kids = JS_NewArray(ctx);
+    if (argc < 1 || !poIsObj(unsafe { argv[0] })) return kids;
+    const parent = unsafe { argv[0] };
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const up_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_upgradeElement") };
+    defer JS_FreeValue(ctx, up_fn);
+
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, parent, "nodeType") };
+    let nt: i32 = 0;
+    * = JS_ToInt32(ctx, &nt, nt_v);
+    JS_FreeValue(ctx, nt_v);
+
+    if (nt == 9) {
+        const de = unsafe { JS_GetPropertyStr(ctx, parent, "documentElement") };
+        if (poIsObj(de)) {
+            const dnt_v = unsafe { JS_GetPropertyStr(ctx, de, "nodeType") };
+            let dnt: i32 = 0;
+            * = JS_ToInt32(ctx, &dnt, dnt_v);
+            JS_FreeValue(ctx, dnt_v);
+            if (dnt == 1) {
+                if (JS_IsFunction(ctx, up_fn)) {
+                    let uargs: [1]JSValue = [de];
+                    const ur = unsafe { JS_Call(ctx, up_fn, g, 1, @ptrCast(&uargs[0])) };
+                    if (jsIsException(ur)) poClearExc(ctx) else JS_FreeValue(ctx, ur);
+                }
+                * = unsafe { JS_SetPropertyUint32(ctx, kids, 0, JS_DupValue(ctx, de)) };
+            }
+        }
+        JS_FreeValue(ctx, de);
+        return kids;
+    }
+
+    let out_idx: u32 = 0;
+    const fc = unsafe { JS_GetPropertyStr(ctx, parent, "firstChild") };
+    if (!jsIsUndefined(fc)) {
+        let child = fc;
+        while (poIsObj(child)) {
+            const cnt_v = unsafe { JS_GetPropertyStr(ctx, child, "nodeType") };
+            let cnt: i32 = 0;
+            * = JS_ToInt32(ctx, &cnt, cnt_v);
+            JS_FreeValue(ctx, cnt_v);
+            if (cnt == 1) {
+                if (JS_IsFunction(ctx, up_fn)) {
+                    let uargs: [1]JSValue = [child];
+                    const ur = unsafe { JS_Call(ctx, up_fn, g, 1, @ptrCast(&uargs[0])) };
+                    if (jsIsException(ur)) poClearExc(ctx) else JS_FreeValue(ctx, ur);
+                }
+                * = unsafe { JS_SetPropertyUint32(ctx, kids, out_idx, JS_DupValue(ctx, child)) };
+                out_idx += 1;
+            }
+            const nxt = unsafe { JS_GetPropertyStr(ctx, child, "nextSibling") };
+            JS_FreeValue(ctx, child);
+            child = nxt;
+        }
+        JS_FreeValue(ctx, child);
+        return kids;
+    }
+    JS_FreeValue(ctx, fc);
+
+    const ch_arr = unsafe { JS_GetPropertyStr(ctx, parent, "_children") };
+    if (poIsObj(ch_arr)) {
+        const lv = unsafe { JS_GetPropertyStr(ctx, ch_arr, "length") };
+        let clen: i32 = 0;
+        * = JS_ToInt32(ctx, &clen, lv);
+        JS_FreeValue(ctx, lv);
+        let i: u32 = 0;
+        while (i < @as(u32, @intCast(if (clen > 0) clen else 0))) : (i += 1) {
+            const c = JS_GetPropertyUint32(ctx, ch_arr, i);
+            if (poIsObj(c)) {
+                const cnt_v = unsafe { JS_GetPropertyStr(ctx, c, "nodeType") };
+                let cnt: i32 = 0;
+                * = JS_ToInt32(ctx, &cnt, cnt_v);
+                JS_FreeValue(ctx, cnt_v);
+                if (cnt == 1) {
+                    if (JS_IsFunction(ctx, up_fn)) {
+                        let uargs: [1]JSValue = [c];
+                        const ur = unsafe { JS_Call(ctx, up_fn, g, 1, @ptrCast(&uargs[0])) };
+                        if (jsIsException(ur)) poClearExc(ctx) else JS_FreeValue(ctx, ur);
+                    }
+                    * = unsafe { JS_SetPropertyUint32(ctx, kids, out_idx, JS_DupValue(ctx, c)) };
+                    out_idx += 1;
+                }
+            }
+            JS_FreeValue(ctx, c);
+        }
+    }
+    JS_FreeValue(ctx, ch_arr);
+    return kids;
+}
+
+@c fn qjs_po_el_children_getter(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    let args: [1]JSValue = [unsafe { func_data[0] }];
+    return qjs_po_get_element_children(ctx, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
+}
+
+@c fn qjs_po_get_element_children_coll(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1 || !poIsObj(unsafe { argv[0] })) return jsNull();
+    const el = unsafe { argv[0] };
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const wm = poGetOrCreateWm(ctx, g, "__capsurf_elementChildrenCache");
+    defer JS_FreeValue(ctx, wm);
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, wm, "get") };
+    let gargs: [1]JSValue = [el];
+    const cached = unsafe { JS_Call(ctx, get_fn, wm, 1, @ptrCast(&gargs[0])) };
+    JS_FreeValue(ctx, get_fn);
+    if (!jsIsUndefined(cached) && !jsIsNull(cached) && jsToBool(ctx, cached)) return cached;
+    JS_FreeValue(ctx, cached);
+
+    const make_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_makeHtmlCollection") };
+    defer JS_FreeValue(ctx, make_fn);
+    if (!JS_IsFunction(ctx, make_fn)) return jsNull();
+    let fdata: [1]JSValue = [el];
+    const gfn = unsafe { JS_NewCFunctionData2(ctx, qjs_po_el_children_getter, "getChildren", 0, 0, 1, @ptrCast(&fdata[0])) };
+    let margs: [1]JSValue = [gfn];
+    const coll = unsafe { JS_Call(ctx, make_fn, g, 1, @ptrCast(&margs[0])) };
+    JS_FreeValue(ctx, gfn);
+    if (!jsIsException(coll)) {
+        const set_fn = unsafe { JS_GetPropertyStr(ctx, wm, "set") };
+        let sargs: [2]JSValue = [el, coll];
+        const sr = unsafe { JS_Call(ctx, set_fn, wm, 2, @ptrCast(&sargs[0])) };
+        JS_FreeValue(ctx, sr);
+        JS_FreeValue(ctx, set_fn);
+    }
+    return coll;
 }
