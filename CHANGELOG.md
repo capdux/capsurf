@@ -6618,3 +6618,6 @@
 - **Phase 1361B (`node_core_impl.cp` `Comment`/`CDATASection`/`ProcessingInstruction` Native CP Sink)**:
   - `src/js/impl/node_core_impl.cp` (修改): 新增 `Comment`、`CDATASection`、`ProcessingInstruction` 原生构造器与原型。
   - `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `node-base.js` 42 行；`runtime.js` 降至 `1,145,546` B（-2,017 B）。
+- **Phase 1362A (`node_core_impl.cp` `CharacterData`/`Text` Constructors Native CP Sink)**:
+  - `src/js/impl/node_core_impl.cp` (修改): 新增 `CharacterData`、`Text` 原生构造器与 `Node.prototype.tagName` 包装。
+  - `src/js/shim/node-base.js`, `src/js/runtime.js`, `src/js/runtime_source.cp`: 删减 `node-base.js` 245 行；`runtime.js` 降至 `1,136,298` B（-9,248 B）。

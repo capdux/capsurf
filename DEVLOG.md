@@ -4321,3 +4321,5 @@
   - `node_core_impl.cp` 扩展后通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,147,563` B（累计瘦身 3,136,453 B，减幅达 73.21%）。
 - **Phase 1361B — `Comment`/`CDATASection`/`ProcessingInstruction` 下沉 CP 底座**:
   - `node_core_impl.cp` 扩展后一次通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,145,546` B（累计瘦身 3,138,470 B，减幅达 73.26%）。
+- **Phase 1362A — `CharacterData`/`Text` 构造器与 `Node.prototype.tagName` 下沉 CP 底座**:
+  - `node_core_impl.cp` 扩展后一次通过 4 门禁与 9/9 测试，`runtime.js` 降至 `1,136,298` B（累计瘦身 3,147,718 B，减幅达 73.48%）。
